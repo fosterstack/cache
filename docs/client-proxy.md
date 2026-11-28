@@ -69,9 +69,10 @@ entry, described in [Maven setup](maven.md).
 
 ## Check it
 
-Run `curl -s -o /dev/null -w '%{http_code}\n' https://cache.example.com/healthz`
-from the build machine, adding `--noproxy cache.example.com` for the straight
-route. `200` means that route reaches the cache.
+Run `curl -s -o /dev/null -w '%{http_code}\n' -x http://proxy.example.com:8080 https://cache.example.com/healthz`
+from the build machine, adding `-U your-proxy-user:your-proxy-password` if the
+proxy asks for a login. For the straight route, use `--noproxy cache.example.com`
+instead of `-x`. `200` means that route reaches the cache.
 
 ## Locked-down networks
 
