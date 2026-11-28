@@ -16,7 +16,7 @@ import json
 import sys
 
 MAX_TOKENS = 4096        # one reply is one short action; the owner's token budget is the real bound, enforced by the agent
-
+RETRIES = 6              # the SDK retries a 5xx, an overloaded answer, a timeout or a 429 with backoff (0.5 to 8 s), never another 4xx; its default of 2 was not enough for a provider 500
 
 def fail(msg):
     sys.stderr.write("persona-uat-provider: %s\n" % msg)
@@ -30,8 +30,8 @@ def finding(f):
     return {"kind": f["kind"], "text": f["text"]}
 
 
-def parse_action(text, shape=""):
-    """the first JSON object in the reply that carries an `action` (a reply may wrap it in prose)"""
+def find_action(text):
+    """the first JSON object in the reply that carries an `action` (a reply may wrap it in prose), else None"""
     dec = json.JSONDecoder()
     for i, ch in enumerate(text):
         if ch != "{":
@@ -41,9 +41,17 @@ def parse_action(text, shape=""):
         except ValueError:
             continue
         if isinstance(obj, dict) and "action" in obj:
-            break
-    else:
+            return obj
+
+
+def parse_action(text, shape=""):
+    obj = find_action(text)
+    if obj is None:
         fail("the reply holds no JSON action" + shape)
+    return check_action(obj)
+
+
+def check_action(obj):
     kind = obj.get("action")
     if kind == "shell":
         tool = obj.get("tool")
@@ -77,6 +85,9 @@ def reply_shape(resp, text):
     return " (stop_reason=%s; blocks=%s; text_len=%d)" % (word(getattr(resp, "stop_reason", None)), blocks, len(text))
 
 
+ASK_ACTION = "Your reply held no JSON action. Reply with the JSON action only, as the instructions say."
+
+
 def serve():
     client = None
     for line in sys.stdin:
@@ -91,15 +102,24 @@ def serve():
             fail("the request needs a model, a system prompt and messages")
         if client is None:
             import anthropic    # imported only here: the SDK is installed (hash-pinned) by the persona jobs and nowhere else
-            client = anthropic.Anthropic()
-        resp = client.messages.create(model=req["model"], max_tokens=MAX_TOKENS, system=req["system"], messages=req["messages"])
-        text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
-        u = resp.usage
-        tokens = getattr(u, "input_tokens", None), getattr(u, "output_tokens", None)
-        if any(isinstance(t, bool) or not isinstance(t, int) or t < 0 for t in tokens):
-            fail("the reply carries no usable token count")
-        action = parse_action(text, reply_shape(resp, text))
-        print(json.dumps({"usage": {"tokens": tokens[0] + tokens[1]}, "action": action}), flush=True)
+            client = anthropic.Anthropic(max_retries=RETRIES)
+        messages, total = req["messages"], 0
+        for attempt in range(2):
+            resp = client.messages.create(model=req["model"], max_tokens=MAX_TOKENS, system=req["system"], messages=messages)
+            text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
+            u = resp.usage
+            tokens = getattr(u, "input_tokens", None), getattr(u, "output_tokens", None)
+            if any(isinstance(t, bool) or not isinstance(t, int) or t < 0 for t in tokens):
+                fail("the reply carries no usable token count")
+            total += tokens[0] + tokens[1]
+            obj = find_action(text)
+            if obj is not None:
+                break
+            if attempt:
+                fail("the reply holds no JSON action" + reply_shape(resp, text))
+            # a model may end its turn (thinking on) with prose and no action: one corrective turn asks for the action alone
+            messages = messages + ([{"role": "assistant", "content": text}] if text.strip() else []) + [{"role": "user", "content": ASK_ACTION}]
+        print(json.dumps({"usage": {"tokens": total}, "action": check_action(obj)}), flush=True)
 
 
 try:
