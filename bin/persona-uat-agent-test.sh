@@ -1049,6 +1049,8 @@ class _Msg:
         self.stop_reason = os.environ.get("SDK_STOP", "end_turn")
         if os.environ.get("SDK_DETAILS"):       # SDK_DETAILS: a JSON object, the reply's stop_details (type, category, explanation)
             self.stop_details = type("D", (), json.loads(os.environ["SDK_DETAILS"]))()
+        if os.environ.get("SDK_RESP_ID"):       # SDK_RESP_ID: the response's request id, as the real SDK exposes it
+            self._request_id = os.environ["SDK_RESP_ID"]
         self.usage = type("U", (), {"input_tokens": i, "output_tokens": o})()
 class Anthropic:
     def __init__(self, *a, **k):
@@ -1067,6 +1069,7 @@ class Anthropic:
             for k in ("error", "error_description", "request_id"):      # SDK_ERR / SDK_ERR_DESC / SDK_REQ_ID: the attributes of an identity-federation error (an unset variable leaves the attribute off)
                 v = os.environ.get({"error": "SDK_ERR", "error_description": "SDK_ERR_DESC", "request_id": "SDK_REQ_ID"}[k])
                 if v is not None: setattr(e, k, v)
+            if os.environ.get("SDK_BODY"): e.body = json.loads(os.environ["SDK_BODY"])      # SDK_BODY: the API error body (JSON), e.g. {"error":{"type":"api_error"}}
             raise e
         open(os.environ["SDK_LOG"], "a").write(json.dumps({"create": {k: v for k, v in kw.items()}}) + "\n")
         texts = json.loads(os.environ["SDK_TEXTS"]) if os.environ.get("SDK_TEXTS") else None     # SDK_TEXTS: a JSON list, the reply of the N-th create() (the last one repeats)
@@ -1246,6 +1249,23 @@ for rf in 'cyber|{"type":"refusal","category":"cyber","explanation":"SECRET-EXPL
   check grep -qx "persona-uat-provider: the reply holds no JSON action (stop_reason=refusal; blocks=none; text_len=0$suffix)" "$work/pm-refusal-$nm/err"
   check test "$(grep -c 'SECRET' "$work/pm-refusal-$nm/err")" -eq 0
 done
+# AC2: the refusal line ends with '; request_id=<id>' inside the parentheses when the response has an id of only letters, digits, _ and - (at most 64); else nothing
+SDK_RESP_ID=req_011CZabc-9 SDK_STOP=refusal SDK_EMPTY=1 SDK_DETAILS='{"type":"refusal","category":"reasoning_extraction","explanation":"SECRET-EXPLANATION"}' SDK_TEXT=unused provm pm-refusal-reqid "$R1"
+CASE="refusal request id (AC2): a response id is appended inside the parentheses after the category; still one line, no explanation"
+check test "$rc" -eq 1 -a "$(grep -c . "$work/pm-refusal-reqid/err")" -eq 1 -a "$(grep -c SECRET "$work/pm-refusal-reqid/err")" -eq 0
+check grep -qx 'persona-uat-provider: the reply holds no JSON action (stop_reason=refusal; blocks=none; text_len=0; category=reasoning_extraction; request_id=req_011CZabc-9)' "$work/pm-refusal-reqid/err"
+SDK_RESP_ID=req_x SDK_STOP=refusal SDK_EMPTY=1 SDK_TEXT=unused provm pm-refusal-reqnocat "$R1"
+CASE="refusal request id (AC2): without a category the id still ends the parentheses"
+check grep -qx 'persona-uat-provider: the reply holds no JSON action (stop_reason=refusal; blocks=none; text_len=0; request_id=req_x)' "$work/pm-refusal-reqnocat/err"
+SDK_RESP_ID=req_x SDK_TEXTS='["no json at all"]' provm pm-badreply-reqid "$R1"
+CASE="request id (AC2): a non-refusal reply without an action carries the id too"
+check grep -qx 'persona-uat-provider: the reply holds no JSON action (stop_reason=end_turn; blocks=text; text_len=14; request_id=req_x)' "$work/pm-badreply-reqid/err"
+for bad in 'has space' 'semi;colon' "$(printf 'a%.0s' $(seq 65))" 'new
+line'; do
+  SDK_RESP_ID="$bad" SDK_STOP=refusal SDK_EMPTY=1 SDK_TEXT=unused provm pm-refusal-badid "$R1"
+  CASE="request id (AC2): an id with a character outside letters, digits, _ and -, or longer than 64, is left out (id '$(printf %.12s "$bad" | tr '\n' ' ')')"
+  check grep -qx 'persona-uat-provider: the reply holds no JSON action (stop_reason=refusal; blocks=none; text_len=0)' "$work/pm-refusal-badid/err"
+done
 SDK_STOP=max_tokens SDK_TEXTS='["prose only","{\"action\":\"shell\",\"command\":\"ls\"}"]' provm pm-maxcorr "$R1"
 CASE="refusal does not change the corrective call: a max_tokens reply without an action is still corrected once (two create calls, the action of the second is the answer)"
 check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/pm-maxcorr/sdk.log")" -eq 2
@@ -1254,8 +1274,10 @@ SDK_RAISE_AT=1 SDK_RAISE=RateLimitError:429 SDK_TEXT='{"action":"shell","command
 CASE="persistent provider: an SDK error on request 2 writes the fixed reason line first, then the provider's own line (today's two lines, the exception's message nowhere in the marker), nothing on stdout for it, exit 1, no third request served, one client in all"
 check test "$rc" -eq 1 -a "$(wc -l <"$work/pm-sdkerr/out" | tr -d ' ')" -eq 1 -a "$(grep -c '"create"' "$work/pm-sdkerr/sdk.log")" -eq 1 -a "$(grep -c '"init"' "$work/pm-sdkerr/sdk.log")" -eq 1
 check test "$(sed -n 1p "$work/pm-sdkerr/err")" = "persona-uat-provider-reason: RateLimitError HTTP 429"
-check test "$(sed -n 2p "$work/pm-sdkerr/err" | cut -c1-21)" = "persona-uat-provider:"
-check test "$(grep -c . "$work/pm-sdkerr/err")" -eq 2
+CASE="persistent provider (AC1): the detail line of a failure on request 2 counts the request being sent (3 messages, sys two + first + x + second = 19 chars), then the provider's own line; three lines in all"
+check test "$(sed -n 2p "$work/pm-sdkerr/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none messages=3 chars=19 max_tokens=N"
+check test "$(sed -n 3p "$work/pm-sdkerr/err" | cut -c1-21)" = "persona-uat-provider:"
+check test "$(grep -c . "$work/pm-sdkerr/err")" -eq 3
 SDK_RAISE_AT=1 SDK_RAISE=WorkloadIdentityError:401 SDK_ERR=invalid_grant SDK_ERR_DESC=jti_reused SDK_REQ_ID=req_abc SDK_TEXT='{"action":"shell","command":"ls"}' provm pm-wie "$R1"$'\n'"$R2"
 CASE="persistent provider: a WorkloadIdentityError raised on request 2 keeps its three stderr lines (reason, detail 'invalid_grant jti_reused req_abc', own line), exit 1, one answer line on stdout"
 check test "$rc" -eq 1 -a "$(wc -l <"$work/pm-wie/out" | tr -d ' ')" -eq 1
@@ -1271,7 +1293,7 @@ for rz in RateLimitError:429 APIConnectionError:none InternalServerError:503; do
   CASE="provider: an SDK call that raises ${rz%%:*} (status ${rz#*:}) writes the fixed reason line first, then its own line; exit 1 and nothing on stdout"
   want="persona-uat-provider-reason: ${rz%%:*} HTTP ${rz#*:}"
   check test "$rc" -eq 1 -a ! -s "$work/$nm/out" -a "$(head -1 "$work/$nm/err")" = "$want"
-  check test "$(sed -n 2p "$work/$nm/err" | cut -c1-21)" = "persona-uat-provider:"
+  check test "$(sed -n 3p "$work/$nm/err" | cut -c1-21)" = "persona-uat-provider:"
   CASE="provider: the marker line of ${rz%%:*} holds only the class name and the status, never the exception's message"
   check test "$(head -1 "$work/$nm/err" | grep -cE 'sk-abcdefghijklmnop|Bearer abc')" -eq 0
 done
@@ -1305,17 +1327,57 @@ check test "$(sed -n 2p "$work/p-wie-ws/err")" = "persona-uat-provider-detail: i
 check test "$(sed -n 3p "$work/p-wie-ws/err" | cut -c1-21)" = "persona-uat-provider:"
 check test "$(grep -c '^persona-uat-provider-detail: ' "$work/p-wie-ws/err")" -eq 1
 for rz in RateLimitError:429 APIConnectionError:none InternalServerError:503; do
-  nm="p-nodetail-${rz%%:*}"
+  nm="p-detail-${rz%%:*}"
   rawl "$nm" "$rz" SDK_ERR=invalid_grant SDK_ERR_DESC=jti_reused SDK_REQ_ID=req_abc
-  CASE="provider: ${rz%%:*} with error, error_description and request_id set still writes no detail line; line 2 is the provider's own line"
+  CASE="provider (AC1): ${rz%%:*} gets the new detail line 'request_id=<id> error_type=<word> messages=<N> chars=<M> max_tokens=<K>' (not the identity-federation form), then the provider's own line"
   check test "$rc" -eq 1 -a ! -s "$work/$nm/out"
   check test "$(sed -n 1p "$work/$nm/err")" = "persona-uat-provider-reason: ${rz%%:*} HTTP ${rz#*:}"
-  check test "$(sed -n 2p "$work/$nm/err" | cut -c1-21)" = "persona-uat-provider:"
-  check test "$(grep -c 'persona-uat-provider-detail' "$work/$nm/err")" -eq 0
+  check test "$(sed -n 2p "$work/$nm/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_abc error_type=none messages=1 chars=2 max_tokens=N"
+  check test "$(sed -n 3p "$work/$nm/err" | cut -c1-21)" = "persona-uat-provider:"
+  check test "$(grep -c '^persona-uat-provider-detail: ' "$work/$nm/err")" -eq 1
 done
 rawl p-lookalike WorkloadIdentityErrors:401 SDK_ERR=invalid_grant SDK_ERR_DESC=jti_reused SDK_REQ_ID=req_abc
-CASE="provider: a class whose name only starts with WorkloadIdentityError gets no detail line"
-check test "$(grep -c 'persona-uat-provider-detail' "$work/p-lookalike/err")" -eq 0
+CASE="provider (AC1): a class whose name only starts with WorkloadIdentityError gets the new detail line, not the identity form"
+check test "$(sed -n 2p "$work/p-lookalike/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_abc error_type=none messages=1 chars=2 max_tokens=N"
+# AC1 details: the live HTTP 500 case, the error body's type, the request-id and error-type rules, the max_tokens value, the request's size, no content
+rawl p-d500 InternalServerError:500 SDK_REQ_ID=req_011CZ-x_9 'SDK_BODY={"type":"error","error":{"type":"api_error","message":"SECRET-BODY-MESSAGE"}}'
+CASE="provider (AC1): an HTTP 500 with a request id and an error body gives 'request_id=req_011CZ-x_9 error_type=api_error messages=1 chars=2', once, never the body's message"
+check test "$(sed -n 1p "$work/p-d500/err")" = "persona-uat-provider-reason: InternalServerError HTTP 500"
+check test "$(sed -n 2p "$work/p-d500/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_011CZ-x_9 error_type=api_error messages=1 chars=2 max_tokens=N"
+check test "$(grep -c 'SECRET-BODY-MESSAGE' "$work/p-d500/err")" -eq 0
+check test "$(grep -c '^persona-uat-provider-detail: ' "$work/p-d500/err")" -eq 1
+CASE="provider (AC1): max_tokens in the detail line is the MAX_TOKENS value the request carries"
+mt=$(python3 -c 'import json,sys; print([json.loads(l) for l in open(sys.argv[1]) if '"'"'"create"'"'"' in l][0]["create"]["max_tokens"])' "$work/pm-three/sdk.log")
+check test "$(sed -n 2p "$work/p-d500/err" | sed 's/.* max_tokens=//')" = "$mt"
+for bid in 'has space' 'semi;colon' 'a.b' "$(printf 'a%.0s' $(seq 65))"; do
+  rawl p-d-badid InternalServerError:500 "SDK_REQ_ID=$bid"
+  CASE="provider (AC1): a request id with a character outside letters, digits, _ and -, or longer than 64, is written as none (id '$(printf %.12s "$bid")')"
+  check test "$(sed -n 2p "$work/p-d-badid/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none messages=1 chars=2 max_tokens=N"
+done
+rawl p-d-id64 InternalServerError:500 "SDK_REQ_ID=$(printf 'a%.0s' $(seq 64))"
+CASE="provider (AC1): a request id of exactly 64 allowed characters is kept"
+check test "$(sed -n 2p "$work/p-d-id64/err" | cut -d' ' -f2)" = "request_id=$(printf 'a%.0s' $(seq 64))"
+for eb in '[1,2]' '{"error":"api_error"}' '{"error":{"type":5}}' '{"error":{"type":"has space"}}' '{"error":{"type":"api-error"}}' '{"error":{"type":"'"$(printf 'a%.0s' $(seq 41))"'"}}'; do
+  rawl p-d-badtype InternalServerError:500 "SDK_BODY=$eb"
+  CASE="provider (AC1): an error body that is not {error:{type:<letters and underscore, at most 40>}} gives error_type=none (body '$(printf %.30s "$eb")')"
+  check test "$(sed -n 2p "$work/p-d-badtype/err" | cut -d' ' -f3)" = "error_type=none"
+done
+rawl p-d-type40 InternalServerError:500 'SDK_BODY={"error":{"type":"'"$(printf 'a%.0s' $(seq 40))"'"}}'
+CASE="provider (AC1): an error type of exactly 40 letters is kept"
+check test "$(sed -n 2p "$work/p-d-type40/err" | cut -d' ' -f3)" = "error_type=$(printf 'a%.0s' $(seq 40))"
+# the content of the system prompt and the messages never reaches the detail line (only counts)
+mkdir -p "$work/p-dcontent"; : >"$work/p-dcontent/sdk.log"; rc=0
+SDK_RAISE=InternalServerError:500 SDK_TEXT=x SDK_LOG="$work/p-dcontent/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
+  python3 "$provider" <<<'{"model":"M","system":"SYSMARK-12","messages":[{"role":"user","content":"USERMARK-1234"},{"role":"assistant","content":"ASSTMARK-5"}]}' >"$work/p-dcontent/out" 2>"$work/p-dcontent/err" || rc=$?
+CASE="provider (AC1): the detail line counts messages and the characters of system plus all contents (2 messages, 10 + 13 + 10 = 33) and holds none of that content anywhere on stderr"
+check test "$rc" -eq 1
+check test "$(sed -n 2p "$work/p-dcontent/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none messages=2 chars=33 max_tokens=N"
+check test "$(grep -c 'SYSMARK\|USERMARK\|ASSTMARK' "$work/p-dcontent/err")" -eq 0
+# a failure before any request was sent (client construction refused): messages=0 chars=0
+CASE="provider (AC1): a failure while building the client (before any request was sent) writes the detail line with messages=0 chars=0, and no content"
+check test "$(sed -n 1p "$work/p-stale/err")" = "persona-uat-provider-reason: RuntimeError HTTP none"
+check test "$(sed -n 2p "$work/p-stale/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none messages=0 chars=0 max_tokens=N"
+check test "$(grep -c '^persona-uat-provider-detail: ' "$work/p-stale/err")" -eq 1
 # the agent keeps the provider's marker line in its own failure line, which is where the driver reads it
 agent provmarker '[{"exit":1,"stderr":"persona-uat-provider-reason: RateLimitError HTTP 429\npersona-uat-provider: RateLimitError: rejected"}]'
 CASE="a failing provider's reason marker line is in the agent's stderr whole (the driver finds it there), with nothing on stdout and a non-zero exit"

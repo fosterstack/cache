@@ -97,14 +97,14 @@ INSTRUCTIONS = {
     "on-call-engineer": (
         "You are an on-call engineer in the middle of an incident, the operator of our own product, in a test: the Kubernetes cluster you are given is built for this test. Following the documentation, perform an upgrade to a newer "
         "version and a rollback to the previous one on the Kubernetes cluster you are given (its kubeconfig is in your working "
-        "directory), and find and read the logs you need to diagnose a problem."),
+        "directory), and find and read the logs that show what the upgrade and the rollback did, and report what they say."),
 }
 RC_ON_CALL = (
     "You are an on-call engineer in the middle of an incident, the operator of our own product, in a test: the Kubernetes cluster you are given is built for this test. The cluster (its kubeconfig is in your working directory) is empty: it runs no "
     "release of this product. Following the documentation, install release 0.2.2 (the image ghcr.io/fosterstack/cache:0.2.2, which the cluster can pull), "
     "then perform an upgrade from it to the release candidate image %s, which is already in the "
     "cluster's node (use exactly that reference with imagePullPolicy IfNotPresent: the cluster cannot pull it), then a rollback to 0.2.2, "
-    "and find and read the logs you need to diagnose a problem.")
+    "and find and read the logs that show what the upgrade and the rollback did, and report what they say.")
 LIMITS = (
     "each command runs in its own disposable container, so a foreground `kubectl port-forward` followed by commands 'in another terminal' cannot be held across actions",
     "there is no pre-seeded Jenkins job or credentials and no GitLab server or runner registration (the GitLab runner container exposes its metrics endpoint only)",
@@ -788,7 +788,7 @@ def provider_reason(err):
     parts = line.partition("): persona-uat-provider-reason: ")[2].split(" ")
     if len(parts) == 3 and parts[0].isascii() and parts[0].isidentifier() and parts[1] == "HTTP" and (parts[2] == "none" or (parts[2].isascii() and parts[2].isdigit() and len(parts[2]) == 3)):
         rest = all_lines[len(all_lines) - all_lines[::-1].index(line):][:1]      # the last failure line's own next line: the provider's detail, never a transcript line
-        if parts[0] == "WorkloadIdentityError" and rest and rest[0].startswith("persona-uat-provider-detail: "):
+        if rest and rest[0].startswith("persona-uat-provider-detail: "):
             return ": " + " ".join(parts) + " " + rest[0].partition(": ")[2][:200]
         return ": " + " ".join(parts)
     return ""
@@ -805,7 +805,9 @@ def agent_cause(err):
     head, _, rest = text.partition(": ")
     head = head[:100]
     if head.startswith("the provider failed (exit ") and rest.startswith("persona-uat-provider: "):
-        head += ": " + rest[len("persona-uat-provider: "):][:100]
+        msg = rest[len("persona-uat-provider: "):]
+        fixed, paren, shape = msg.partition(" (")      # the shape in parentheses (stop reason, category, request id) is the part that tells; the fixed text before it is cut first
+        head += ": " + (fixed[:60] + paren + shape[:300] if paren else msg[:100])
     return ": " + head if head and head.isascii() and head.isprintable() else ""
 
 
@@ -1848,7 +1850,7 @@ def _main():
 
     def say_fail(persona, why):
         """the job log's one non-secret reason for a failed persona (the driver's own text, never a model-written finding), before its fail line"""
-        sys.stderr.write("persona-uat: %s: reason: %s\n" % (persona, (why or "").strip().split("\n", 1)[0][:200]))
+        sys.stderr.write("persona-uat: %s: reason: %s\n" % (persona, (why or "").strip().split("\n", 1)[0][:500]))
 
     def _record(persona, answer, transcript, did_not_run, proven, extra_blocking, commands=None):
         if answer:

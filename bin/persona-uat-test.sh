@@ -1092,7 +1092,7 @@ PY
 decout() { rm -rf "${work:?}/$1/plain"; python3 "$work/dec.py" "$work/$1/out" "$work/$1/plain" "${2:-$work/test.key}"; }
 # publiclog <case>: the job log (stdout + stderr) is ONLY `persona-uat: <persona>|overall: pass|fail` lines, one per persona and overall, agreeing with the
 # encrypted reports (friction reads pass) and with each other (overall fails iff a persona does): no finding, doc name, host, model name or transcript text.
-# The one other line is the reason of a failed persona, `persona-uat: <persona>: reason: <text>` (one line, 1-200 characters), written immediately before that persona's
+# The one other line is the reason of a failed persona, `persona-uat: <persona>: reason: <text>` (one line, 1-500 characters), written immediately before that persona's
 # fail line and never for a persona that passes; the step summary stays the plain pass/fail lines.
 publiclog() { python3 - "$work/$1" "${2:-$PERSONAS}" <<'PYL'
 import re, sys
@@ -1106,7 +1106,7 @@ def without_reasons(raw):     # the log minus its reason lines, each of which mu
     while i < len(raw):
         m = rpat.match(raw[i])
         if m:
-            assert len(m.group(2)) <= 200 and m.group(2) == m.group(2).strip(), ("a reason is one line of at most 200 characters", raw[i])
+            assert len(m.group(2)) <= 500 and m.group(2) == m.group(2).strip(), ("a reason is one line of at most 500 characters", raw[i])
             assert i + 1 < len(raw) and raw[i + 1] == "persona-uat: %s: fail" % m.group(1), ("a reason line must come immediately before its persona's fail line", raw[i:i + 2])
             assert m.group(1) not in why, ("two reason lines for one persona", raw[i]); why[m.group(1)] = m.group(2)
         else: out.append(raw[i])
@@ -1554,6 +1554,10 @@ for p, words in need.items():
         assert w in rows[p].lower(), (p, w)
 for w in ("operator of our own product", "in a test", "built for this test"):
     assert w in rows["on-call-engineer"].lower(), ("on-call default text must say it is the operator of our own product, in a test", w)
+oc = " ".join(rows["on-call-engineer"].lower().split())
+assert "diagnos" not in oc, ("AC5: the on-call text must not contain the words diagnose or diagnosis", rows["on-call-engineer"])
+assert "kubeconfig" in oc and "upgrade" in oc and "rollback" in oc, oc
+assert "and find and read the logs that show what the upgrade and the rollback did, and report what they say." in oc, ("AC5: the new log step", rows["on-call-engineer"])
 low = rows["compliance-reviewer"].lower()
 assert "--key" in low and "release.rsa.pub" in low, "the reviewer must be told the --key form of the guide"
 assert "certificate identity" not in low and "certificate-identity" not in low, "no verifying by certificate identity"
@@ -1971,9 +1975,12 @@ for w in ("empty", "install", "0.2.2", "ghcr.io/fosterstack/cache:0.2.2", "upgra
     assert w in low, (w, t)
 assert "latest published release" not in low, ("the instruction still names the latest published release", t)
 assert "roll back" in low or "rollback" in low, ("no rollback to 0.2.2", t)
+assert "diagnos" not in low, ("AC5: the rc on-call text must not contain the words diagnose or diagnosis", t)
+assert "and find and read the logs that show what the upgrade and the rollback did, and report what they say." in " ".join(low.split()), ("AC5: the new log step", t)
 for w in ("operator of our own product", "in a test", "built for this test"):
     assert w in low, ("rc on-call text must say it is the operator of our own product, in a test", w)
-i_inst, i_up, i_rb, i_logs = low.index("install"), low.index("upgrade"), max(low.rfind("roll back"), low.rfind("rollback")), low.index("logs")
+i_logs = low.index("find and read the logs")      # the new log step itself names the upgrade and the rollback, so the rollback step is looked for before it
+i_inst, i_up, i_rb = low.index("install"), low.index("upgrade"), max(low.rfind("roll back", 0, i_logs), low.rfind("rollback", 0, i_logs))
 assert i_inst < low.index("0.2.2") and i_inst < i_up < i_rb < i_logs, ("order: install, upgrade, roll back, logs", t)
 assert low.rfind("0.2.2") > i_up, ("the rollback does not name 0.2.2", t)
 assert t.count(ref) >= 1 and "@sha256" not in t, "the image is named by the tag, never by a digest"
@@ -2461,11 +2468,11 @@ assert re.fullmatch(r"the agent failed \(exit [0-9]+\): APIConnectionError HTTP 
 for secret in ("sk-abcdefghijklmnop", "Bearer abc.def", "connection refused", "MODEL-DEFAULT-X", "PARTIAL-TRANSCRIPT"):
     assert secret not in out, ("the public log carries " + secret, out)
 PY
-# a marker line with an enormous class name: the reason is still ONE line of at most 200 characters
+# a marker line with an enormous class name: the reason is still ONE line of at most 500 characters
 run rsnlong "{\"gradle-platform-engineer\":{\"crash\":true,\"crash_lines\":[\"persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: $(printf 'C%.0s' $(seq 600)) HTTP 500\"]}}" rc
-CASE="reason: a reason is cut to 200 characters and stays on one line"
+CASE="reason: a reason is cut to 500 characters and stays on one line"
 check publiclog rsnlong
-check test "$(reason_of rsnlong gradle-platform-engineer | wc -c | tr -d ' ')" -le 201 -a "$(reason_of rsnlong gradle-platform-engineer | wc -l | tr -d ' ')" -eq 1
+check test "$(reason_of rsnlong gradle-platform-engineer | wc -c | tr -d ' ')" -gt 201 -a "$(reason_of rsnlong gradle-platform-engineer | wc -c | tr -d ' ')" -le 501 -a "$(reason_of rsnlong gradle-platform-engineer | wc -l | tr -d ' ')" -eq 1
 # the marker string in the transcript (which comes first in the agent's stderr) before the real failure, and a marker of the wrong shape in the failure line: neither reaches the log
 run rsntrans '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-provider-reason: FakeTranscriptError HTTP 418","persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: LeakedText sk-abcdefghijklmnop HTTP 500","persona-uat-agent: the provider failed (exit 1): the provider timed out"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-provider-reason: FakeTranscriptError HTTP 418","persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: Bad Shape sk-abcdefghijklmnop"]}}' rc
 CASE="reason: a marker in the transcript, or one that is not '<ClassName> HTTP <3 digits or none>', adds no marker suffix: the cause is the last agent line cut at its first ': ' ('the provider failed (exit 1)') and nothing after it"
@@ -2478,17 +2485,17 @@ CASE="reason: a well-formed marker line in the transcript followed by a failure 
 check publiclog rsnforge
 check test "$(reason_of rsnforge gradle-platform-engineer)" = "the agent failed (exit 7): the provider's answer is not JSON"
 check none_match 'ForgedClassName' "$work/rsnforge/stdout" "$work/rsnforge/stderr" "$work/rsnforge/summary.md"
-# the provider's detail line (WorkloadIdentityError only), directly after the agent's failure line, is appended to the reason
+# the provider's detail line, directly after the agent's failure line, is appended to the reason (any class)
 F1='persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: WorkloadIdentityError HTTP 401'
 run rsnwie '{"gradle-platform-engineer":{"crash":true,"crash_lines":["'"$F1"'","persona-uat-provider-detail: invalid_grant jti_reused req_abc"]}}' rc
 CASE="reason: a WorkloadIdentityError failure line followed directly by a detail line shows 'WorkloadIdentityError HTTP 401 invalid_grant jti_reused req_abc'"
 check publiclog rsnwie
 check test "$(reason_of rsnwie gradle-platform-engineer)" = "the agent failed (exit 7): WorkloadIdentityError HTTP 401 invalid_grant jti_reused req_abc"
-# other classes, a detail line in the transcript before the failure line, and one behind a failure line of another kind add nothing
-run rsndet '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: RateLimitError HTTP 429","persona-uat-provider-detail: LEAKED-OTHER-CLASS x y"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-provider-detail: LEAKED-TRANSCRIPT x y","'"$F1"'"]},"on-call-engineer":{"crash":true,"crash_lines":["persona-uat-provider-detail: LEAKED-FORGED x y","persona-uat-agent: the provider'"'"'s answer is not JSON"]},"readme-evaluator":{"crash":true,"crash_lines":["'"$F1"'","persona-uat-agent: another line","persona-uat-provider-detail: LEAKED-NOT-NEXT x y"]}}' rc
-CASE="reason: a detail line after another class, before the failure line, behind a failure of another kind, or not directly after the failure line adds nothing"
+# any class gets its detail line (AC4); a detail line in the transcript before the failure line, one behind a failure line of another kind, and one not directly after the failure line add nothing
+run rsndet '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: InternalServerError HTTP 500","persona-uat-provider-detail: request_id=req_x error_type=api_error messages=3 chars=1234 max_tokens=16000"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-provider-detail: LEAKED-TRANSCRIPT x y","'"$F1"'"]},"on-call-engineer":{"crash":true,"crash_lines":["persona-uat-provider-detail: LEAKED-FORGED x y","persona-uat-agent: the provider'"'"'s answer is not JSON"]},"readme-evaluator":{"crash":true,"crash_lines":["'"$F1"'","persona-uat-agent: another line","persona-uat-provider-detail: LEAKED-NOT-NEXT x y"]}}' rc
+CASE="reason: a detail line directly after the failure line of ANY class is added (HTTP 500 reads 'InternalServerError HTTP 500 request_id=req_x error_type=api_error messages=3 chars=1234 max_tokens=16000'); one before the failure line, behind a failure of another kind, or not directly after the failure line adds nothing"
 check publiclog rsndet
-check test "$(reason_of rsndet gradle-platform-engineer)" = "the agent failed (exit 7): RateLimitError HTTP 429"
+check test "$(reason_of rsndet gradle-platform-engineer)" = "the agent failed (exit 7): InternalServerError HTTP 500 request_id=req_x error_type=api_error messages=3 chars=1234 max_tokens=16000"
 check test "$(reason_of rsndet maven-jenkins-ci)" = "the agent failed (exit 7): WorkloadIdentityError HTTP 401"
 check test "$(reason_of rsndet on-call-engineer)" = "the agent failed (exit 7): the provider's answer is not JSON" -a "$(reason_of rsndet readme-evaluator)" = "the agent failed (exit 7): another line"
 check none_match 'LEAKED' "$work/rsndet/stdout" "$work/rsndet/stderr" "$work/rsndet/summary.md"
@@ -2513,7 +2520,7 @@ assert "ghp_abcdefghij" not in r.stderr, r.stderr
 t = m.provider_reason(r.stderr)
 assert t == ": WorkloadIdentityError HTTP 401 invalid_grant key=[scrubbed] req_abc", (t, r.stderr)
 PY
-CASE="reason: provider_reason() adds the detail remainder cut to 200 characters, and nothing for another class, a detail not next, or a line without the prefix"
+CASE="reason: provider_reason() adds the detail remainder (any class) cut to 200 characters, and nothing for a detail not next, one before the failure line, or a line without the prefix"
 check python3 - "$driver" <<'PY'
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location("persona_uat_under_test", sys.argv[1])
@@ -2528,7 +2535,9 @@ r = m.provider_reason("%s\n%s%s" % (F, P, long))
 assert r == ": WorkloadIdentityError HTTP 401 " + "d" * 200, r
 assert m.provider_reason("%s\nother line\n%sx y z\n" % (F, P)) == ": WorkloadIdentityError HTTP 401"
 assert m.provider_reason("%s\nx y z\n" % F) == ": WorkloadIdentityError HTTP 401"
-assert m.provider_reason("persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: RateLimitError HTTP 429\n%sx y z\n" % P) == ": RateLimitError HTTP 429"
+assert m.provider_reason("persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: RateLimitError HTTP 429\n%sx y z\n" % P) == ": RateLimitError HTTP 429 x y z"
+assert m.provider_reason("persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: InternalServerError HTTP 500\n%srequest_id=req_x error_type=api_error messages=3 chars=1234 max_tokens=16000\n" % P) == ": InternalServerError HTTP 500 request_id=req_x error_type=api_error messages=3 chars=1234 max_tokens=16000"
+assert m.provider_reason("persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: RateLimitError HTTP 429\nother line\n%sx y z\n" % P) == ": RateLimitError HTTP 429"
 assert m.provider_reason("%sx y z\n%s\n" % (P, F)) == ": WorkloadIdentityError HTTP 401"
 PY
 CASE="reason: provider_reason() reads the detail after the last failure line, never after an identical earlier copy of it in the transcript"
@@ -2541,6 +2550,18 @@ P = "persona-uat-provider-detail: "
 r = m.provider_reason("%s\n%sTRANSCRIPT-TEXT\n%s\n%sREAL-DETAIL\n" % (F, P, F, P))
 assert r == ": WorkloadIdentityError HTTP 401 REAL-DETAIL", r
 PY
+# AC3: a provider's fixed-message exit keeps the parenthesised shape WHOLE (up to 300 characters) and cuts the fixed text first (to 60); text without a parenthesised tail is cut at 100 as before
+SH='(stop_reason=refusal; blocks=none; text_len=0; category=reasoning_extraction; request_id=req_011CZabc)'
+SH250="(stop_reason=refusal; blocks=none; text_len=0; category=reasoning_extraction; request_id=req_011CZabc; $(printf 'z%.0s' $(seq 150)))"
+X100=$(printf 'X%.0s' $(seq 100))
+run rsnshape '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action '"$SH"'"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: '"$X100"' '"$SH"'"]},"on-call-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action '"$SH250"'"]},"readme-evaluator":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: '"$X100"'"]}}' rc
+CASE="reason (AC3): a refusal's fixed text and its whole parenthesised shape, ending with 'category=reasoning_extraction; request_id=req_011CZabc)', are kept"
+check publiclog rsnshape
+check test "$(reason_of rsnshape gradle-platform-engineer)" = "the agent failed (exit 7): the provider failed (exit 1): the reply holds no JSON action $SH"
+CASE="reason (AC3): a fixed text longer than 60 characters is cut to 60 first and the shape stays whole; a long shape (250 characters) is kept whole too; a text with no parenthesised tail is cut at 100"
+check test "$(reason_of rsnshape maven-jenkins-ci)" = "the agent failed (exit 7): the provider failed (exit 1): $(printf 'X%.0s' $(seq 60)) $SH"
+check test "$(reason_of rsnshape on-call-engineer)" = "the agent failed (exit 7): the provider failed (exit 1): the reply holds no JSON action $SH250"
+check test "$(reason_of rsnshape readme-evaluator)" = "the agent failed (exit 7): the provider failed (exit 1): $X100"
 # R1-R3: the cause of a failed agent is the text of its LAST "persona-uat-agent: " line up to the first ": ", cut to 100 printable ASCII characters
 L150=$(printf 'X%.0s' $(seq 150))
 run rsncause '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider'"'"'s answer is not JSON"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action"]},"on-call-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the agent crashed (ValueError)"]},"readme-evaluator":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 3): docker said sk-abcdefghijklmnop at /home/runner/secret/path Bearer abc.def ghp_abcdefghij0123456789ABCDEF"]}}' rc
@@ -2850,7 +2871,7 @@ assert rc == 1, rc
 left = [os.path.join(r, f) for r, _, fs in os.walk(d + "/out") for f in fs] if os.path.isdir(d + "/out") else []
 assert left == [], ("an uploadable file survived a failed encryption (a failed destination, or an earlier persona's artifact)", left)
 lines = [l for f in ("stdout", "stderr", "summary.md") for l in open(d + "/" + f).read().splitlines() if l.strip()]
-assert all(re.match(r"^persona-uat: (([a-z-]+|overall): (pass|fail)|[a-z-]+: reason: .{1,200})$", l) for l in lines), lines
+assert all(re.match(r"^persona-uat: (([a-z-]+|overall): (pass|fail)|[a-z-]+: reason: .{1,500})$", l) for l in lines), lines
 assert "persona-uat: overall: fail" in lines
 failed = {"1": personas, "partial": personas, "first": personas[:1], "3": [personas[2]]}[mode]
 for p in failed:
@@ -3460,7 +3481,7 @@ CASE="timeout: every persona's reason line is the existing 'timed out after 8s'"
 check test "$(grep -c '^persona-uat: [a-z-]*: reason: timed out after 8s$' "$work/integt/stderr")" -eq 4
 # a model call that raises (the real agent and provider, a fake SDK exception with a status code, then one without): the reason names the class and the status and nothing of the exception's message
 for rz in "RateLimitError:429|the agent failed \\(exit [0-9]+\\): RateLimitError HTTP 429" "APIConnectionError:none|the agent failed \\(exit [0-9]+\\): APIConnectionError HTTP none"; do
-  fz=${rz%%|*}; rx=${rz#*|}; zd="integr-${fz%%:*}"
+  fz=${rz%%|*}; rx="${rz#*|} request_id=[A-Za-z0-9_-]+ error_type=[A-Za-z_]+ messages=[0-9]+ chars=[0-9]+ max_tokens=[0-9]+"; zd="integr-${fz%%:*}"     # AC4: the provider's detail line follows for any class
   mkdir -p "$work/$zd"; echo FIXTURE-OIDC-TOKEN >"$work/$zd/token"; : >"$work/$zd/docker.log"; : >"$work/$zd/gh.log"; : >"$work/sdk/sdk.log"; rc=0
   sed "s#__LOG__#$work/$zd/docker.log#" "$work/docker.tmpl" >"$work/$zd/docker"; chmod +x "$work/$zd/docker"; mkhost "$work/$zd"
   ( cd "$root" && env -u PERSONA_UAT_TOKEN_BUDGET -u ANTHROPIC_API_KEY PATH="$work/pybin:$work/$zd/hostbin:$PATH" GITHUB_RUN_ID=4242 \
@@ -6085,7 +6106,7 @@ out = open(d + "/stdout").read() + open(d + "/stderr").read()
 assert rc == 1, rc
 assert "Traceback" not in out and "PRIVATE-DOCS-LEAK" not in out and "/secret/path" not in out, out[:300]
 lines = [l for l in out.splitlines() if l.strip()]
-pat = re.compile(r"^persona-uat: ((%s|overall): (pass|fail)|(%s): reason: .{1,200}|driver error)$" % ("|".join(personas), "|".join(personas)))
+pat = re.compile(r"^persona-uat: ((%s|overall): (pass|fail)|(%s): reason: .{1,500}|driver error)$" % ("|".join(personas), "|".join(personas)))
 assert all(pat.match(l) for l in lines), lines
 assert lines.count("persona-uat: driver error") == 1 and "persona-uat: overall: fail" in lines, lines
 assert len(glob.glob(d + "/out/*.cms")) == 4
