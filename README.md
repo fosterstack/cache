@@ -13,6 +13,38 @@ FosterStack Cache is a self-hosted, drop-in remote build cache for **Gradle**. I
 
 It ships as a single static binary or a minimal container image (no shell, no base image). It is MIT-licensed. Security patches follow a standing policy ([SECURITY.md](SECURITY.md)).
 
+## Quickstart (Docker)
+
+For a first look, run `:latest`:
+
+```sh
+docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest
+curl localhost:8080/healthz   # -> ok
+```
+
+For anything more, pin a version instead of `:latest`:
+
+```sh
+docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:X.Y.Z
+curl localhost:8080/healthz   # -> ok
+```
+
+The port is open to this machine only. To serve other machines, turn on Basic Auth first: see [One-command Docker deploy](docs/docker-deploy.md).
+
+Replace `X.Y.Z` with a version number. The badge above shows the current version, and [`docs/docker-deploy.md`](docs/docker-deploy.md) covers pinning by digest.
+
+The same images, with the same digests, are mirrored at `docker.io/fosterstack/cache` for tooling that defaults to Docker Hub. GHCR is canonical. Docker Hub's anonymous pull limits apply to whoever pulls, not to us. If they block you, authenticate or pull from GHCR.
+
+That's the whole install. There is no registration and no license key for the Community tier. Pull, run, and point your build tool at it (below).
+
+### Next: a real setup
+
+1. **HTTPS and logins.** [Docker with HTTPS and Basic Auth](docs/docker-deploy.md#a-slightly-more-real-deployment-docker-compose), and [trying it out without HTTPS](docs/gradle.md#3-trying-it-out-without-tls).
+2. **Gradle.** [Gradle setup](docs/gradle.md).
+3. **Maven.** [Maven setup](docs/maven.md).
+4. **Behind a company proxy.** [Gradle and Maven behind a company proxy](docs/client-proxy.md).
+5. **A disconnected (air-gapped) network.** [Installing on disconnected networks](docs/offline-install.md).
+
 Every release is signed, and you can check the signatures yourself:
 
 - Every image is signed with the release signing key and recorded in the Sigstore transparency log.
@@ -65,7 +97,7 @@ Not yet shipped:
 
 We track this work in this repo's issues, which is also where you can argue with the roadmap. There is no published schedule. The list above shows direction, not dates.
 
-There is no waitlist and no signup. Pull the image and run it. The quickstart below is the whole gate.
+There is no waitlist and no signup. Pull the image and run it. The quickstart above is the whole gate.
 
 The full core (eviction, size limits, metrics) is free under MIT: see [`LICENSE`](LICENSE). Paid tiers add single sign-on (SSO), high-availability (HA) replication, a 48-hour CVE response target, and compliance support. They sit on top of the same open core. Nothing is withheld from the free tier for security.
 
@@ -81,20 +113,6 @@ From v0.3.0 <!-- pinned: historical --> each release also carries signed Check r
 
 The Compliance tier sells the authored analysis, the vendor signature, and the hours. It never sells access to the bytes or the evidence.
 
-## Quickstart (Docker)
-
-```sh
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest
-curl localhost:8080/healthz   # -> ok
-```
-
-The port is open to this machine only. To serve other machines, turn on Basic Auth first: see [One-command Docker deploy](docs/docker-deploy.md).
-
-Pin a specific version for anything beyond a first look. The badge above shows the current version, and [`docs/docker-deploy.md`](docs/docker-deploy.md) covers pinning by digest.
-
-The same images, with the same digests, are mirrored at `docker.io/fosterstack/cache` for tooling that defaults to Docker Hub. GHCR is canonical. Docker Hub's anonymous pull limits apply to whoever pulls, not to us. If they block you, authenticate or pull from GHCR.
-
-That's the whole install. There is no registration and no license key for the Community tier. Pull, run, and point your build tool at it (below).
 
 ## Supported platforms
 
