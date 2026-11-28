@@ -88,6 +88,12 @@ def replay(act):
     return json.dumps({"action" if k == "type" else k: v for k, v in act.items()})
 
 
+def add_turn(messages, act, turn, text):
+    """the model's action and its result: as the provider's tool call when it was one (the result answers its tool_use_id), else as the protocol's own JSON text"""
+    messages.append({"role": "assistant", "content": turn["assistant"] if turn else replay(act)})
+    messages.append(dict({"role": "user", "content": text}, **({"tool_use_id": turn["tool_use_id"]} if turn else {})))
+
+
 def valid_findings(fs):
     return (isinstance(fs, list) and all(isinstance(f, dict) and sorted(f) == ["kind", "text"] and f["kind"] in ("blocking", "friction")
                                          and isinstance(f["text"], str) for f in fs))
@@ -157,18 +163,21 @@ def call_provider(provider, model, system, messages, timeout):
     act = a.get("action") if isinstance(a, dict) else None
     if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0 or not isinstance(act, dict):
         raise Fail("the provider's answer is outside the protocol")
+    turn = {}
+    if isinstance(a.get("assistant"), list) and isinstance(a.get("tool_use_id"), str):      # the provider's tool call: its blocks go back to the API as they came (thinking included)
+        turn = {"assistant": a["assistant"], "tool_use_id": a["tool_use_id"]}
     if act.get("type") == "shell":
         t = act.get("tool", "shell")
         if not isinstance(t, str):
             raise Fail("the provider's action is outside the protocol")
         if t == "shell" or "tool" not in act:
             if isinstance(act.get("command"), str) and act["command"].strip() and "args" not in act:
-                return tokens, act
+                return tokens, act, turn
         else:
             if "command" not in act and isinstance(act.get("args"), list) and act["args"] and all(isinstance(x, str) for x in act["args"]):
-                return tokens, act
+                return tokens, act, turn
     if act.get("type") == "finish" and valid_findings(act.get("findings")):
-        return tokens, act
+        return tokens, act, turn
     raise Fail("the provider's action is outside the protocol")
 
 
@@ -176,8 +185,8 @@ JOURNAL_MAX_BYTES = 16 * 1024 * 1024         # the journal never grows past this
 JOURNAL_LINE_MAX = 200000                    # a command longer than this many characters is journaled cut to it, with command_truncated true and its original length
 TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024      # the streamed transcript file never grows past this; the first actions are kept and one marker says the rest was not written
 RESERVE = 0.15                       # of the token budget: kept for the forced final finish call
-FORCED_FINISH = ("You have reached your token budget and cannot run any more commands. Reply now with a finish action: "
-                 "{\"action\": \"finish\", \"findings\": [...]} reporting your findings so far (what you observed, quoting the failing step), and nothing else.")
+FORCED_FINISH = ("You have reached your token budget and cannot run any more commands. Finish now, "
+                 "by calling the act tool with {\"action\": \"finish\", \"findings\": [...]}, reporting your findings so far (what you observed, quoting the failing step), and nothing else.")
 NETWORK_RE = re.compile(r"^container:persona-uat-[0-9a-f]{8}-holder\Z")      # the ONLY network a tool container may join: the persona's own holder (never the host's)
 LABEL_RE = re.compile(r"^persona-uat=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 SCRUB = [re.compile(x) for x in (r"gh[pousr]_[A-Za-z0-9]{8,}", r"github_pat_[A-Za-z0-9_]{8,}", r"\bsk-[A-Za-z0-9_-]{12,}", r"\b(AKIA|ASIA)[0-9A-Z]{12,}", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,}", r"-----BEGIN", r"(?i)bearer[\s-]+\S+", r"(?i)password\s*[=:]\s*\S+")]
@@ -223,7 +232,7 @@ def system_prompt(req):
         "Do not clone the repository, do not read its source, do not look for internal documents: a real customer cannot.",
         "Follow the documentation as written, step by step, with shell commands. Each command runs in a fresh minimal container whose "
         "working directory is /work (your documentation) on your private network, where the endpoint and tool endpoints below are reachable by the names given.",
-        "Reply with exactly one JSON object and nothing else. To run a command: {\"action\": \"shell\", \"tool\": \"shell\", \"command\": \"<sh command>\"}. "
+        "Every turn ends with a call to the `act` tool, and with nothing after it. Its input is one JSON object. To run a command: {\"action\": \"shell\", \"tool\": \"shell\", \"command\": \"<sh command>\"}. "
         "To run another tool (cosign, kubectl, gradle, maven) give its args as a list: {\"action\": \"shell\", \"tool\": \"cosign\", \"args\": [\"version\"]}. "
         "For gradle and maven the FIRST element of args is the program (\"gradle\", \"mvn\"); for cosign and kubectl it is the subcommand. ",
         "When you are done: {\"action\": \"finish\", \"findings\": [{\"kind\": \"blocking\" or \"friction\", \"text\": \"<what happened>\"}]}.",
@@ -320,9 +329,9 @@ def main():
             if used >= req["token_budget"] * (1 - RESERVE):
                 # the reserve: ONE forced call asks for the findings so far; whatever else comes back, the persona did not finish within its budget
                 note("[token budget reached: one forced finish call, then no more]")
-                messages[-1] = {"role": "user", "content": messages[-1]["content"] + "\n\n" + FORCED_FINISH}      # the last message is always the user's (the task or a tool result)
+                messages[-1] = dict(messages[-1], content=messages[-1]["content"] + "\n\n" + FORCED_FINISH)      # the last message is always the user's (the task or a tool result)
                 try:
-                    tokens, act = call_provider(provider, req["model"], system, messages, a.provider_timeout)
+                    tokens, act, _ = call_provider(provider, req["model"], system, messages, a.provider_timeout)
                     used += tokens
                 except Fail:
                     act = None
@@ -339,7 +348,7 @@ def main():
                 ended = "steplimit"
                 findings = [{"kind": "blocking", "text": "the persona did not finish: the step limit (%d model calls) was reached" % a.max_steps}]
                 break
-            tokens, act = call_provider(provider, req["model"], system, messages, a.provider_timeout)
+            tokens, act, turn = call_provider(provider, req["model"], system, messages, a.provider_timeout)
             steps += 1
             used += tokens
             if act["type"] == "finish":
@@ -351,8 +360,7 @@ def main():
             if tool not in ACTION_TOOLS or tool not in tools:
                 text = "refused: unknown tool %r; the tools are %s" % (tool, ", ".join(ACTION_TOOLS))
                 note("$ %s\n%s" % (label, text))
-                messages.append({"role": "assistant", "content": replay(act)})
-                messages.append({"role": "user", "content": text})
+                add_turn(messages, act, turn, text)
                 continue
             shells += 1
             commands.append(label)
@@ -368,8 +376,7 @@ def main():
             journal({"t": "result", "id": jid, "exit": res[0] if res else 124, "bytes": {"stdout": len(o_.encode("utf-8", "replace")), "stderr": len(e_.encode("utf-8", "replace"))},
                      "truncated": {"stdout": len(o_) > OUT_LIMIT, "stderr": len(e_) > OUT_LIMIT}})
             note("$ %s\n%s" % (label, text))
-            messages.append({"role": "assistant", "content": replay(act)})
-            messages.append({"role": "user", "content": text})
+            add_turn(messages, act, turn, text)
         findings = list(findings or [])
         # a pass must be earned: the persona ran something, and a clean finish needs an answer from the endpoint
         if ended == "finish" and shells == 0:

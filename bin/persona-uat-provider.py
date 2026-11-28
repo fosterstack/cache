@@ -13,10 +13,32 @@ the persona as did-not-run, never as a pass. Authentication is whatever the SDK 
 passes down (the federated identity variables or a key); nothing is read or logged here.
 """
 import json
+import os
 import sys
+import time
 
 MAX_TOKENS = 16000       # thinking counts toward max_tokens, so a reply needs room for the thinking and the action (4096 ran out); no budget_tokens, current models reject it; the owner's token budget is the real bound, enforced by the agent
 RETRIES = 6              # the SDK retries a 5xx, an overloaded answer, a timeout or a 429 with backoff (0.5 to 8 s), never another 4xx; its default of 2 was not enough for a provider 500
+
+RETRY_PAUSE = float(os.environ.get("PERSONA_UAT_RETRY_PAUSE", "30"))      # a 5xx that outlived the SDK's retries gets one more try after this many seconds (the tests set it to 0)
+TOOL = {      # the action as a tool: the API hands it back as a tool_use block with its input already parsed; check_action still validates every field
+    "name": "act",
+    "description": "Your next action: run a command, or finish with your findings. Every turn ends with a call to this tool.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "action": {"type": "string", "enum": ["shell", "finish"]},
+            "tool": {"type": "string"},
+            "command": {"type": "string"},
+            "args": {"type": "array", "items": {"type": "string"}},
+            "findings": {"type": "array", "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["blocking", "friction"]}, "text": {"type": "string"}},
+                                                      "required": ["kind", "text"]}},
+        },
+        "required": ["action"],
+    },
+}
+TOOL_CHOICE = {"type": "auto", "disable_parallel_tool_use": True}      # current models reject a forced tool_choice when they think; the system prompt asks for the call and the corrective turn asks again
+
 
 def fail(msg):
     sys.stderr.write("persona-uat-provider: %s\n" % msg)
@@ -93,7 +115,7 @@ def reply_shape(resp, text):
     return shape + ("; category=%s" % category if category != "other" else "") + ("; request_id=%s)" % rid if rid != "none" else ")")
 
 
-ASK_ACTION = "Your reply held no JSON action. Reply with the JSON action only, as the instructions say."
+ASK_ACTION = "Your reply did not call the act tool. Call the act tool now with your next action (the JSON action, nothing else)."
 
 
 SENT = [0, 0]      # the request being sent: its message count and characters (system plus contents), never the content
@@ -109,6 +131,41 @@ def size(req):
     def chars(c):
         return len(c) if isinstance(c, str) else sum(len(b.get("text", "")) if isinstance(b, dict) and isinstance(b.get("text"), str) else 0 for b in c) if isinstance(c, list) else 0
     return len(req["messages"]), len(req["system"]) + sum(chars(m.get("content")) if isinstance(m, dict) else 0 for m in req["messages"])
+
+
+def wire(m):
+    """a message as the API takes it: a user message that answers a tool call (tool_use_id) becomes its tool_result block; an assistant message
+    holding the blocks of a tool call (thinking included) goes back untouched"""
+    if isinstance(m, dict) and "tool_use_id" in m:
+        return {"role": m["role"], "content": [{"type": "tool_result", "tool_use_id": m["tool_use_id"], "content": m["content"]}]}
+    return m
+
+
+def create(client, req, messages):
+    """one model call; a 5xx the SDK's own retries did not clear is tried once more after a pause, and each failed attempt's request id is printed"""
+    for attempt in range(2):
+        SENT[:] = size({"system": req["system"], "messages": messages})
+        try:
+            return client.messages.create(model=req["model"], max_tokens=MAX_TOKENS, system=req["system"], messages=[wire(m) for m in messages],
+                                          tools=[TOOL], tool_choice=TOOL_CHOICE)
+        except Exception as e:
+            status = getattr(e, "status_code", None)
+            if not isinstance(status, int) or status < 500:
+                raise
+            sys.stderr.write("persona-uat-provider-attempt: request_id=%s status=%d\n" % (safe_id(getattr(e, "request_id", None)), status))
+            if attempt:
+                raise
+            time.sleep(RETRY_PAUSE)
+
+
+def tool_call(resp):
+    """the tool_use block of a reply that ended in one (a reply cut off by max_tokens holds a partial input: not an action), else None"""
+    if getattr(resp, "stop_reason", None) != "tool_use":
+        return None
+    call = next((b for b in resp.content if getattr(b, "type", None) == "tool_use"), None)
+    if call is not None and getattr(call, "name", None) != "act":
+        fail("the reply calls a tool that is not the act tool")
+    return call
 
 
 def serve():
@@ -127,15 +184,21 @@ def serve():
             import anthropic    # imported only here: the SDK is installed (hash-pinned) by the persona jobs and nowhere else
             client = anthropic.Anthropic(max_retries=RETRIES)
         messages, total = req["messages"], 0
+        extra = {}
         for attempt in range(2):
-            SENT[:] = size({"system": req["system"], "messages": messages})
-            resp = client.messages.create(model=req["model"], max_tokens=MAX_TOKENS, system=req["system"], messages=messages)
+            resp = create(client, req, messages)
             text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
             u = resp.usage
             tokens = getattr(u, "input_tokens", None), getattr(u, "output_tokens", None)
             if any(isinstance(t, bool) or not isinstance(t, int) or t < 0 for t in tokens):
                 fail("the reply carries no usable token count")
             total += tokens[0] + tokens[1]
+            call = tool_call(resp)
+            if call is not None:
+                obj = call.input
+                # the turn goes back to the API exactly as received (thinking blocks included): the agent keeps it and replays it with the tool's result
+                extra = {"assistant": [b.model_dump(mode="json", exclude_none=True) for b in resp.content], "tool_use_id": call.id}
+                break
             obj = find_action(text)
             if obj is not None:
                 break
@@ -143,7 +206,9 @@ def serve():
                 fail("the reply holds no JSON action" + reply_shape(resp, text))
             # a model may end its turn (thinking on) with prose and no action: one corrective turn asks for the action alone
             messages = messages + ([{"role": "assistant", "content": text}] if text.strip() else []) + [{"role": "user", "content": ASK_ACTION}]
-        print(json.dumps({"usage": {"tokens": total}, "action": check_action(obj)}), flush=True)
+        if not isinstance(obj, dict):
+            fail("the tool call's input is not an object")
+        print(json.dumps(dict({"usage": {"tokens": total}, "action": check_action(obj)}, **extra)), flush=True)
 
 
 try:
