@@ -4620,8 +4620,7 @@ requirements:
       Real-run evidence for this group is PENDING the runner proof; the seal is not counted as proven until then; the
       earlier Addenda A-C ran on an older commit of the scripts. Tested with stub melange, sudo and unshare; the real
       melange run, the bubblewrap runner and the kernel seal will be proven on the Linux runner.
-      build/keys/release.rsa.pub is a placeholder file: the PR that commits the real public half must change the
-      placeholder test and the key-shape test. The three-step recipes (setup, build, record, stamp) generated from
+      build/keys/release.rsa.pub is the real public half of the release key. The three-step recipes (setup, build, record, stamp) generated from
       build/melange.yaml.tmpl have NOT been run with real melange yet: the runner proof is pending.
       build/locks/melange.lock holds the whole resolved build-tool closure (resolved against live Wolfi on 2026-10-09
       by real apko) and the recipes pin the same list; the daily refresh job keeps both current. The Go stamp check
@@ -4681,7 +4680,7 @@ requirements:
       - id: REQ-BUILDAPK-001-AC8
         given: "the key files build/keys/assembly.rsa, build/keys/assembly.rsa.pub and build/keys/release.rsa.pub"
         when: "they are read"
-        then: "the assembly pair is committed and starts with the line saying it is a non-secret assembly key that signs nothing a customer trusts; the third file, release.rsa.pub, holds no key and no PEM block (plain placeholder text) until a human commits the real public half of the release signing key; release signing refuses with 'not a readable public key' while it is a placeholder; and no private key text appears under build/keys except in the committed non-secret assembly.rsa"
+        then: "the assembly pair is committed and starts with the line saying it is a non-secret assembly key that signs nothing a customer trusts; the third file, release.rsa.pub, is the real public half of the release signing key (one PUBLIC KEY block, RSA-4096, not the assembly key); release signing refuses a signature that does not verify under it; and no private key text appears under build/keys except in the committed non-secret assembly.rsa"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-BUILDAPK-001-AC9

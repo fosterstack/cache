@@ -166,9 +166,8 @@ client address.
 
 ## The apk release key
 
-The apks of a release are signed with one release key; its public half will be committed at
-[`build/keys/release.rsa.pub`](build/keys/release.rsa.pub) once the key is set
-(the file there today is a placeholder, not a key).
+The apks of a release are signed with one release key; its public half is committed at
+[`build/keys/release.rsa.pub`](build/keys/release.rsa.pub).
 
 - The key is rotated every year.
 - A suspected leak is not waited out: the key is rotated at once.

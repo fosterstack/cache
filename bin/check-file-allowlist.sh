@@ -146,6 +146,8 @@ ALLOW_PATTERNS=(
   '^\.github/policy/cosign-signing-config\.json$'
   '^\.github/policy/rekor\.pub$'
   '^\.github/policy/fulcio-chain\.pem$'
+  '^\.github/policy/release-key-root\.pub$'
+  '^\.github/policy/release-key-manifest\.sig$'
   '^test-evidence/witness-real/(build|apk|scanners)-collection\.real\.txt$'
   '^results/\.gitkeep$'
   # The v0.3.0 release chain, Build and Rebuild (PR 2): the Witness wrapper, the per-job stage scripts and their snapshot variants, the version

@@ -91,12 +91,14 @@ The release signing key is made by a terraform apply of the release signing
 key (the role `fosterstack-cache-release-signing` and the alias
 `alias/fosterstack-release-signing`), and that apply is the precondition of a
 real release: without it Sign's jobs cannot sign (Release's `release-sign` step
-holds no key and only pushes what they signed). Before the first
-release, once the key exists, a person commits its public half as
-`build/keys/release.rsa.pub`, replacing the placeholder there (the output of
-`cosign public-key --key awskms:///alias/fosterstack-release-signing`).
+holds no key and only pushes what they signed). The public half of that key
+is committed as `build/keys/release.rsa.pub` (the output of
+`cosign public-key --key awskms:///alias/fosterstack-release-signing`), and the
+offline root key's public half, the key manifest and its signature are committed in
+`.github/policy/` as `release-key-root.pub`, `release-key-manifest.json` and
+`release-key-manifest.sig`.
 
-The release APKs are signed with the same key. Until the public half is committed, the placeholder stays and the APK signing step refuses every release.
+The release APKs are signed with the same key.
 
 ```sh
 git tag -s -m "..." vX.Y.Z
