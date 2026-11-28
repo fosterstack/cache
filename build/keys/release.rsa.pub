@@ -1,2 +1,14 @@
-PLACEHOLDER: the real public half of the release key is committed by a human in the first chain release PR (REQ-BUILDAPK-001-AC8 in requirements/requirements.yaml says what the file is and when it changes).
-This file is deliberately NOT a key; nobody holds a private half of it, and release-sign-apks.sh refuses every release until it is replaced.
+-----BEGIN PUBLIC KEY-----
+MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAq5ufhIMA69MdqzNmomgE
+rUGueNLvcM8arwVAEbDzVuAbv+HY3oOoq+0Cy0hjFVyNwJRDgfhCnkHyjDNfWy7p
+6duWw/qtUjV8sb/11iGFDeJ9p9VzU4wSmutcVviYHHnWbk6/iOEgdfrfBDjhMmnI
+vnbmjXvmcBLO+e5SiYPV3hI4Rbc1ZnH6nwQH7Xjsdw/iL63Mpg13mD+ODUQrvTye
+dIu2k1ubAXO8f7qYccCHDAHHOfpFl83Q17oceJPLD34p3/0DafobihPSVzZFAcpV
+kDRe2+whoDK+Lyo1Gde4MVLmVb/0y/LW3h2XNTYRH4/CohIp/Ro2uJlFg2BKjA+v
+0Ex+mkxqHnnDSlL5Uzm1NVHAdW63AC7eNO3N4kLxVZ5id7jrj5kzN4jsiBtWcAhV
+OldWfsjzCKv2eTZ+d8UfAuS+o0a2J+gG/WSRH1SWy2e6YN/jBJoanO92GX5HSsdB
+P3hymT5TrtSWiunBmAJJ1qN4E+xAdmO+u5oXbVo81Qhr0w2s9dt7IER4BC9kAB4D
+4ffiDZifi0PU+DKhMZ+xDtR7NYCP8XkNNEGo7m5AzJG+VdkmEL5vIDU6lW/X4s6y
+Ex9G17QJO+oGyMWJzppTC1QtBVlXfieSRZuAHJybC32qPiBxw8PDGiMjObhlafVC
+FBVfayhR+waW4p21TlZ0/J8CAwEAAQ==
+-----END PUBLIC KEY-----
