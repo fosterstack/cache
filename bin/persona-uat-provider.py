@@ -30,7 +30,7 @@ def finding(f):
     return {"kind": f["kind"], "text": f["text"]}
 
 
-def parse_action(text):
+def parse_action(text, shape=""):
     """the first JSON object in the reply that carries an `action` (a reply may wrap it in prose)"""
     dec = json.JSONDecoder()
     for i, ch in enumerate(text):
@@ -43,7 +43,7 @@ def parse_action(text):
         if isinstance(obj, dict) and "action" in obj:
             break
     else:
-        fail("the reply holds no JSON action")
+        fail("the reply holds no JSON action" + shape)
     kind = obj.get("action")
     if kind == "shell":
         tool = obj.get("tool")
@@ -69,6 +69,14 @@ def parse_action(text):
     fail("unknown action")
 
 
+def reply_shape(resp, text):
+    """what a reply without an action says about itself: the stop reason, the content block types and the text length, never the text"""
+    def word(v):
+        return v if isinstance(v, str) and v.isascii() and v.replace("_", "").isalnum() and len(v) <= 20 else "other"
+    blocks = ",".join(word(getattr(b, "type", None)) for b in list(resp.content)[:5]) or "none"
+    return " (stop_reason=%s; blocks=%s; text_len=%d)" % (word(getattr(resp, "stop_reason", None)), blocks, len(text))
+
+
 def serve():
     client = None
     for line in sys.stdin:
@@ -90,7 +98,7 @@ def serve():
         tokens = getattr(u, "input_tokens", None), getattr(u, "output_tokens", None)
         if any(isinstance(t, bool) or not isinstance(t, int) or t < 0 for t in tokens):
             fail("the reply carries no usable token count")
-        action = parse_action(text)
+        action = parse_action(text, reply_shape(resp, text))
         print(json.dumps({"usage": {"tokens": tokens[0] + tokens[1]}, "action": action}), flush=True)
 
 

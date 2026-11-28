@@ -1042,6 +1042,7 @@ def _calls():       # how many create() calls this process has made (the log is 
 class _Msg:
     def __init__(self, text, i, o):
         self.content = [type("B", (), {"type": "text", "text": text})()]
+        self.stop_reason = os.environ.get("SDK_STOP", "end_turn")
         self.usage = type("U", (), {"input_tokens": i, "output_tokens": o})()
 class Anthropic:
     def __init__(self, *a, **k):
@@ -1218,7 +1219,12 @@ done
 SDK_TEXTS='["{\"action\":\"shell\",\"command\":\"ls\"}","no json at all","{\"action\":\"shell\",\"command\":\"ls\"}"]' provm pm-badreply "$R1"$'\n'"$R2"$'\n'"$R3"
 CASE="persistent provider: a reply outside the protocol on request 2 writes nothing on stdout for it (one answer line in all), exits 1 with 'persona-uat-provider: the reply holds no JSON action', and request 3 is never sent to the SDK"
 check test "$rc" -eq 1 -a "$(wc -l <"$work/pm-badreply/out" | tr -d ' ')" -eq 1 -a "$(grep -c '"create"' "$work/pm-badreply/sdk.log")" -eq 2
-check grep -qx 'persona-uat-provider: the reply holds no JSON action' "$work/pm-badreply/err"
+check grep -qx 'persona-uat-provider: the reply holds no JSON action (stop_reason=end_turn; blocks=text; text_len=14)' "$work/pm-badreply/err"
+SDK_STOP=max_tokens SDK_TEXT='SECRET-REPLY-TEXT sk-abcdefghijklmnop' provm pm-shape "$R1"
+CASE="persistent provider: a reply without an action names its stop_reason, its block types and its text length, and never its text"
+check test "$rc" -eq 1
+check grep -qx 'persona-uat-provider: the reply holds no JSON action (stop_reason=max_tokens; blocks=text; text_len=37)' "$work/pm-shape/err"
+check test "$(grep -c SECRET-REPLY "$work/pm-shape/err")" -eq 0
 SDK_RAISE_AT=1 SDK_RAISE=RateLimitError:429 SDK_TEXT='{"action":"shell","command":"ls"}' provm pm-sdkerr "$R1"$'\n'"$R2"$'\n'"$R3"
 CASE="persistent provider: an SDK error on request 2 writes the fixed reason line first, then the provider's own line (today's two lines, the exception's message nowhere in the marker), nothing on stdout for it, exit 1, no third request served, one client in all"
 check test "$rc" -eq 1 -a "$(wc -l <"$work/pm-sdkerr/out" | tr -d ' ')" -eq 1 -a "$(grep -c '"create"' "$work/pm-sdkerr/sdk.log")" -eq 1 -a "$(grep -c '"init"' "$work/pm-sdkerr/sdk.log")" -eq 1
