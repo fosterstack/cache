@@ -1490,8 +1490,9 @@ for _k in evil cachex prerelease xrelease otherref nosite; do
   expect_refuse "Q2b a provenance whose calling workflow is $_k (not exactly release.yml of this repository at the tag) is refused" "workflow" verify $(V) --stage sign $(rec sign_wf_$_k)
 done
 expect_refuse "Q3 a provenance with no externalParameters.ref is refused (with no certificate the ref is what ties it to the tag)" "ref" verify $(V) --stage sign $(rec sign_noref)
-# the committed key manifest does not exist until the owner makes the offline root key: that absence is ONE fail-closed case, not a failure of every case that makes a policy
-expect_refuse "P1 with the committed policy directory (no release-key-root.pub yet) policy make fails closed at the manifest" "manifest|release-key-root.pub" policy make --template "$root/.github/policy/release-policy.template.json" --tag v0.3.0 --out "$work/policy-committed.json"
+# the committed key manifest (the owner's offline root key, the release key and its validity window) is the one policy make takes by default: it passes its own check, and the policy holds build/keys/release.rsa.pub
+expect_ok "P1 with the committed policy directory policy make passes the committed manifest" policy make --template "$root/.github/policy/release-policy.template.json" --tag v0.3.0 --out "$work/policy-committed.json"
+python3 -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if p["release_key"]["public_key"].strip()==open(sys.argv[2]).read().strip() else 1)' "$work/policy-committed.json" "$root/build/keys/release.rsa.pub" 2> /dev/null && ok "P1 the policy made from the committed manifest holds build/keys/release.rsa.pub" || bad "P1 the committed manifest's key is not build/keys/release.rsa.pub in the policy"
 # the building jobs' local records (*.local.json, the throwaway-key form) are never read as a record, and must not sit beside a trusted one
 mkdir -p "$work/ldir" "$work/ldir2"
 cp "$work/build_coll.json" "$work/ldir/build-collection.json"; cp "$work/build_coll.json" "$work/ldir/apk-collection.local.json"
