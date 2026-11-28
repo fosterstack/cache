@@ -1552,6 +1552,8 @@ need = {"gradle-platform-engineer": ("first-time", "gradle", "proxy"), "maven-je
 for p, words in need.items():
     for w in words:
         assert w in rows[p].lower(), (p, w)
+for w in ("operator of our own product", "in a test", "built for this test"):
+    assert w in rows["on-call-engineer"].lower(), ("on-call default text must say it is the operator of our own product, in a test", w)
 low = rows["compliance-reviewer"].lower()
 assert "--key" in low and "release.rsa.pub" in low, "the reviewer must be told the --key form of the guide"
 assert "certificate identity" not in low and "certificate-identity" not in low, "no verifying by certificate identity"
@@ -1969,6 +1971,8 @@ for w in ("empty", "install", "0.2.2", "ghcr.io/fosterstack/cache:0.2.2", "upgra
     assert w in low, (w, t)
 assert "latest published release" not in low, ("the instruction still names the latest published release", t)
 assert "roll back" in low or "rollback" in low, ("no rollback to 0.2.2", t)
+for w in ("operator of our own product", "in a test", "built for this test"):
+    assert w in low, ("rc on-call text must say it is the operator of our own product, in a test", w)
 i_inst, i_up, i_rb, i_logs = low.index("install"), low.index("upgrade"), max(low.rfind("roll back"), low.rfind("rollback")), low.index("logs")
 assert i_inst < low.index("0.2.2") and i_inst < i_up < i_rb < i_logs, ("order: install, upgrade, roll back, logs", t)
 assert low.rfind("0.2.2") > i_up, ("the rollback does not name 0.2.2", t)

@@ -117,6 +117,8 @@ without it (it refuses the name `localhost` too; see the local-only quickstart):
 >   cache against, this bites early and looks like our problem. It isn't: either
 >   use TLS, or disable the `checkstyleNohttp` task for the throwaway test.
 
+Behind a company proxy? See [Gradle and Maven behind a company proxy](client-proxy.md).
+
 ## 4. Push vs. pull-only
 
 `isPush = true` everywhere is the simplest starting point and matches how
