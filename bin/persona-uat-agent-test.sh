@@ -1044,7 +1044,11 @@ class _Msg:
         self.content = [type("B", (), {"type": "text", "text": text})()]
         if os.environ.get("SDK_BLOCKS"):       # SDK_BLOCKS=thinking: a thinking block (no text attribute) comes first, then the text block
             self.content = [type("B", (), {"type": "thinking", "thinking": "pondering"})()] + self.content
+        if os.environ.get("SDK_EMPTY"):       # SDK_EMPTY=1: a reply with no content block at all (a refusal)
+            self.content = []
         self.stop_reason = os.environ.get("SDK_STOP", "end_turn")
+        if os.environ.get("SDK_DETAILS"):       # SDK_DETAILS: a JSON object, the reply's stop_details (type, category, explanation)
+            self.stop_details = type("D", (), json.loads(os.environ["SDK_DETAILS"]))()
         self.usage = type("U", (), {"input_tokens": i, "output_tokens": o})()
 class Anthropic:
     def __init__(self, *a, **k):
@@ -1120,7 +1124,8 @@ import json, sys
 c = [json.loads(l)["create"] for l in open(sys.argv[1]) if '"create"' in l]
 assert len(c) == 1 and c[0]["model"] == "SDK-MODEL-Z" and c[0]["system"] == "be a persona", c
 assert c[0]["messages"] == [{"role": "user", "content": "start"}], c
-assert isinstance(c[0]["max_tokens"], int) and 0 < c[0]["max_tokens"] <= 8192, c
+assert isinstance(c[0]["max_tokens"], int) and 16000 <= c[0]["max_tokens"] <= 21000, c
+assert "thinking" not in c[0] and "stream" not in c[0] and "budget_tokens" not in json.dumps(c[0]), c
 PY
 CASE="provider: maps a shell reply to a shell action and counts input + output tokens (150)"
 check python3 - "$work/p-shell/out" <<'PY'
@@ -1198,7 +1203,7 @@ import json, sys
 c = [json.loads(l)["create"] for l in open(sys.argv[1]) if '"create"' in l]
 assert [x["model"] for x in c] == ["MODEL-ONE", "MODEL-TWO", "MODEL-THREE"], c
 assert [x["system"] for x in c] == ["sys one", "sys two", "sys three"], c
-assert [len(x["messages"]) for x in c] == [1, 3, 1] and all(0 < x["max_tokens"] <= 8192 for x in c), c
+assert [len(x["messages"]) for x in c] == [1, 3, 1] and all(16000 <= x["max_tokens"] <= 21000 and "thinking" not in x for x in c), c
 PY
 provm pm-empty ""
 CASE="persistent provider: stdin closed with no request at all exits 0 with nothing on stdout or stderr, and never imports the SDK"
@@ -1227,6 +1232,24 @@ CASE="persistent provider: a reply without an action names its stop_reason, its 
 check test "$rc" -eq 1
 check grep -qx 'persona-uat-provider: the reply holds no JSON action (stop_reason=max_tokens; blocks=text; text_len=37)' "$work/pm-shape/err"
 check test "$(grep -c SECRET-REPLY "$work/pm-shape/err")" -eq 0
+# a refusal (stop_reason refusal, no content): a failure with its reason, NO corrective retry, one stderr line; the category is shown only as a short ascii word; text and explanation never
+for rf in 'cyber|{"type":"refusal","category":"cyber","explanation":"SECRET-EXPLANATION sk-abcdefghijklmnop"}|; category=cyber' \
+          'nodetails||' \
+          'nonecat|{"type":"refusal","category":null,"explanation":"SECRET-EXPLANATION sk-abcdefghijklmnop"}|' \
+          'hostile|{"type":"refusal","category":"cyber\\nSECRET-EXPLANATION sk-abc; rm -rf","explanation":"SECRET-EXPLANATION"}|' \
+          'toolong|{"type":"refusal","category":"abcdefghijklmnopqrstu","explanation":"SECRET-EXPLANATION"}|'; do
+  IFS='|' read -r nm det suffix <<<"$rf"
+  SDK_STOP=refusal SDK_EMPTY=1 SDK_DETAILS="$det" SDK_TEXT=unused provm "pm-refusal-$nm" "$R1"
+  CASE="refusal ($nm): stop_reason refusal with empty content exits 1, writes nothing on stdout, makes exactly ONE create call (no corrective retry), and stderr is exactly the one line with the shape suffix '$suffix', never the explanation"
+  check test "$rc" -eq 1 -a ! -s "$work/pm-refusal-$nm/out" -a "$(grep -c '"create"' "$work/pm-refusal-$nm/sdk.log")" -eq 1
+  check test "$(grep -c . "$work/pm-refusal-$nm/err")" -eq 1
+  check grep -qx "persona-uat-provider: the reply holds no JSON action (stop_reason=refusal; blocks=none; text_len=0$suffix)" "$work/pm-refusal-$nm/err"
+  check test "$(grep -c 'SECRET' "$work/pm-refusal-$nm/err")" -eq 0
+done
+SDK_STOP=max_tokens SDK_TEXTS='["prose only","{\"action\":\"shell\",\"command\":\"ls\"}"]' provm pm-maxcorr "$R1"
+CASE="refusal does not change the corrective call: a max_tokens reply without an action is still corrected once (two create calls, the action of the second is the answer)"
+check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/pm-maxcorr/sdk.log")" -eq 2
+check grep -q '"command": "ls"' "$work/pm-maxcorr/out"
 SDK_RAISE_AT=1 SDK_RAISE=RateLimitError:429 SDK_TEXT='{"action":"shell","command":"ls"}' provm pm-sdkerr "$R1"$'\n'"$R2"$'\n'"$R3"
 CASE="persistent provider: an SDK error on request 2 writes the fixed reason line first, then the provider's own line (today's two lines, the exception's message nowhere in the marker), nothing on stdout for it, exit 1, no third request served, one client in all"
 check test "$rc" -eq 1 -a "$(wc -l <"$work/pm-sdkerr/out" | tr -d ' ')" -eq 1 -a "$(grep -c '"create"' "$work/pm-sdkerr/sdk.log")" -eq 1 -a "$(grep -c '"init"' "$work/pm-sdkerr/sdk.log")" -eq 1

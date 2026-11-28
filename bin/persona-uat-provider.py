@@ -15,7 +15,7 @@ passes down (the federated identity variables or a key); nothing is read or logg
 import json
 import sys
 
-MAX_TOKENS = 4096        # one reply is one short action; the owner's token budget is the real bound, enforced by the agent
+MAX_TOKENS = 16000       # thinking counts toward max_tokens, so a reply needs room for the thinking and the action (4096 ran out); no budget_tokens, current models reject it; the owner's token budget is the real bound, enforced by the agent
 RETRIES = 6              # the SDK retries a 5xx, an overloaded answer, a timeout or a 429 with backoff (0.5 to 8 s), never another 4xx; its default of 2 was not enough for a provider 500
 
 def fail(msg):
@@ -82,7 +82,9 @@ def reply_shape(resp, text):
     def word(v):
         return v if isinstance(v, str) and v.isascii() and v.replace("_", "").isalnum() and len(v) <= 20 else "other"
     blocks = ",".join(word(getattr(b, "type", None)) for b in list(resp.content)[:5]) or "none"
-    return " (stop_reason=%s; blocks=%s; text_len=%d)" % (word(getattr(resp, "stop_reason", None)), blocks, len(text))
+    shape = " (stop_reason=%s; blocks=%s; text_len=%d" % (word(getattr(resp, "stop_reason", None)), blocks, len(text))
+    category = word(getattr(getattr(resp, "stop_details", None), "category", None))      # why a refusal was made, if the API names it
+    return shape + ("; category=%s)" % category if category != "other" else ")")
 
 
 ASK_ACTION = "Your reply held no JSON action. Reply with the JSON action only, as the instructions say."
@@ -115,7 +117,7 @@ def serve():
             obj = find_action(text)
             if obj is not None:
                 break
-            if attempt:
+            if attempt or getattr(resp, "stop_reason", None) == "refusal":      # a refused turn is a failure with its reason: asking again gets the same refusal
                 fail("the reply holds no JSON action" + reply_shape(resp, text))
             # a model may end its turn (thinking on) with prose and no action: one corrective turn asks for the action alone
             messages = messages + ([{"role": "assistant", "content": text}] if text.strip() else []) + [{"role": "user", "content": ASK_ACTION}]
