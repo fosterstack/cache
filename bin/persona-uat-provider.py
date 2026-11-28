@@ -77,6 +77,11 @@ def check_action(obj):
     fail("unknown action")
 
 
+def safe_id(v):
+    """a request id as the API writes it (letters, digits, _ and -), else "none": it reaches the job log"""
+    return v if isinstance(v, str) and v.isascii() and v.replace("_", "").replace("-", "").isalnum() and len(v) <= 64 else "none"
+
+
 def reply_shape(resp, text):
     """what a reply without an action says about itself: the stop reason, the content block types and the text length, never the text"""
     def word(v):
@@ -84,10 +89,26 @@ def reply_shape(resp, text):
     blocks = ",".join(word(getattr(b, "type", None)) for b in list(resp.content)[:5]) or "none"
     shape = " (stop_reason=%s; blocks=%s; text_len=%d" % (word(getattr(resp, "stop_reason", None)), blocks, len(text))
     category = word(getattr(getattr(resp, "stop_details", None), "category", None))      # why a refusal was made, if the API names it
-    return shape + ("; category=%s)" % category if category != "other" else ")")
+    rid = safe_id(getattr(resp, "_request_id", None))
+    return shape + ("; category=%s" % category if category != "other" else "") + ("; request_id=%s)" % rid if rid != "none" else ")")
 
 
 ASK_ACTION = "Your reply held no JSON action. Reply with the JSON action only, as the instructions say."
+
+
+SENT = [0, 0]      # the request being sent: its message count and characters (system plus contents), never the content
+
+
+def error_type(e):
+    body = getattr(e, "body", None)
+    t = body.get("error", {}).get("type") if isinstance(body, dict) and isinstance(body.get("error"), dict) else None
+    return t if isinstance(t, str) and t.isascii() and t.replace("_", "").isalpha() and len(t) <= 40 else "none"
+
+
+def size(req):
+    def chars(c):
+        return len(c) if isinstance(c, str) else sum(len(b.get("text", "")) if isinstance(b, dict) and isinstance(b.get("text"), str) else 0 for b in c) if isinstance(c, list) else 0
+    return len(req["messages"]), len(req["system"]) + sum(chars(m.get("content")) if isinstance(m, dict) else 0 for m in req["messages"])
 
 
 def serve():
@@ -107,6 +128,7 @@ def serve():
             client = anthropic.Anthropic(max_retries=RETRIES)
         messages, total = req["messages"], 0
         for attempt in range(2):
+            SENT[:] = size({"system": req["system"], "messages": messages})
             resp = client.messages.create(model=req["model"], max_tokens=MAX_TOKENS, system=req["system"], messages=messages)
             text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
             u = resp.usage
@@ -131,7 +153,11 @@ except SystemExit:
 except Exception as e:      # an SDK error, an auth error, a network error: the persona did not run
     # the one line the driver may print in the job log: the error class and HTTP status, never the message (it can quote a request)
     sys.stderr.write("persona-uat-provider-reason: %s HTTP %s\n" % (type(e).__name__, getattr(e, "status_code", None) or "none"))
-    if type(e).__name__ == "WorkloadIdentityError":
+    if type(e).__name__ != "WorkloadIdentityError":
+        # what the API said about the request, never its content: the id to quote to support, the error's type and the request's size (a 500 can be a request that ran out of time)
+        sys.stderr.write("persona-uat-provider-detail: request_id=%s error_type=%s messages=%d chars=%d max_tokens=%d\n"
+                         % (safe_id(getattr(e, "request_id", None)), error_type(e), SENT[0], SENT[1], MAX_TOKENS))
+    else:
         # the SDK holds only the provider's OAuth fields in this error (no token): the one line that says why the sign-in was refused
         vals = [" ".join(v.split()) if isinstance(v, str) and v.strip() else "none" for v in (getattr(e, a, None) for a in ("error", "error_description", "request_id"))]
         sys.stderr.write("persona-uat-provider-detail: %s\n" % " ".join(vals))
