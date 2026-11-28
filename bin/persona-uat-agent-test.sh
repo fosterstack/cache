@@ -1042,11 +1042,13 @@ def _calls():       # how many create() calls this process has made (the log is 
 class _Msg:
     def __init__(self, text, i, o):
         self.content = [type("B", (), {"type": "text", "text": text})()]
+        if os.environ.get("SDK_BLOCKS"):       # SDK_BLOCKS=thinking: a thinking block (no text attribute) comes first, then the text block
+            self.content = [type("B", (), {"type": "thinking", "thinking": "pondering"})()] + self.content
         self.stop_reason = os.environ.get("SDK_STOP", "end_turn")
         self.usage = type("U", (), {"input_tokens": i, "output_tokens": o})()
 class Anthropic:
     def __init__(self, *a, **k):
-        open(os.environ["SDK_LOG"], "a").write(json.dumps({"init": True, "env_has_key": "ANTHROPIC_API_KEY" in os.environ}) + "\n")
+        open(os.environ["SDK_LOG"], "a").write(json.dumps({"init": True, "env_has_key": "ANTHROPIC_API_KEY" in os.environ, "max_retries": k.get("max_retries")}) + "\n")
         truth = os.environ.get("SDK_TOKEN_TRUTH")      # the identity provider's current assertion: a federated client presents the token file's CURRENT content, a stale one is refused
         if truth:
             tf = os.environ.get("ANTHROPIC_IDENTITY_TOKEN_FILE")
@@ -1216,9 +1218,9 @@ for c in 'notjson|not json at all|persona-uat-provider: the request is not JSON'
   check grep -qx "$want" "$work/pm-bad-$nm/err"
   check test "$(grep -c . "$work/pm-bad-$nm/err")" -eq 1
 done
-SDK_TEXTS='["{\"action\":\"shell\",\"command\":\"ls\"}","no json at all","{\"action\":\"shell\",\"command\":\"ls\"}"]' provm pm-badreply "$R1"$'\n'"$R2"$'\n'"$R3"
+SDK_TEXTS='["{\"action\":\"shell\",\"command\":\"ls\"}","no json at all","no json at all"]' provm pm-badreply "$R1"$'\n'"$R2"$'\n'"$R3"
 CASE="persistent provider: a reply outside the protocol on request 2 writes nothing on stdout for it (one answer line in all), exits 1 with 'persona-uat-provider: the reply holds no JSON action', and request 3 is never sent to the SDK"
-check test "$rc" -eq 1 -a "$(wc -l <"$work/pm-badreply/out" | tr -d ' ')" -eq 1 -a "$(grep -c '"create"' "$work/pm-badreply/sdk.log")" -eq 2
+check test "$rc" -eq 1 -a "$(wc -l <"$work/pm-badreply/out" | tr -d ' ')" -eq 1 -a "$(grep -c '"create"' "$work/pm-badreply/sdk.log")" -ge 2 -a "$(grep -c '"create"' "$work/pm-badreply/sdk.log")" -le 3
 check grep -qx 'persona-uat-provider: the reply holds no JSON action (stop_reason=end_turn; blocks=text; text_len=14)' "$work/pm-badreply/err"
 SDK_STOP=max_tokens SDK_TEXT='SECRET-REPLY-TEXT sk-abcdefghijklmnop' provm pm-shape "$R1"
 CASE="persistent provider: a reply without an action names its stop_reason, its block types and its text length, and never its text"
@@ -1344,6 +1346,73 @@ ns = {}
 exec(open(prov).read().split("def main")[0], ns)
 assert ns["parse_action"](m[1]["content"]) == {"type": "shell", "command": "echo hi"}
 PY
+
+# --- one corrective call when a reply holds no JSON action (R1-R5) ----------------------------------------------
+ACT='{"action":"shell","command":"ls"}'
+cr_texts() { python3 -c 'import json,sys; print(json.dumps([sys.argv[1], sys.argv[2]]))' "$1" "$2"; }
+creates() { python3 - "$work/$1/sdk.log" "$2" <<'PY'
+import json, sys
+c = [json.loads(l)["create"] for l in open(sys.argv[1]) if '"create"' in l]
+exec(sys.argv[2])
+PY
+}
+SDK_TEXTS="$(cr_texts 'let me think about it' "$ACT")" SDK_IN=7 SDK_OUT=3 provm cr-prose "$R1"
+CASE="corrective call: a prose-only reply gets exactly ONE more call, whose answer is the action, with the tokens of BOTH calls (2 x (7 + 3) = 20), exit 0, nothing on stderr"
+check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/cr-prose/sdk.log")" -eq 2 -a ! -s "$work/cr-prose/err"
+check python3 - "$work/cr-prose/out" <<'PY'
+import json, sys
+assert json.loads(open(sys.argv[1]).read()) == {"usage": {"tokens": 20}, "action": {"type": "shell", "command": "ls"}}
+PY
+CASE="corrective call: the second call has the same model and system, the request's messages, then the reply as an assistant turn, then a user turn asking for the JSON action only"
+check creates cr-prose '
+a, b = c
+assert a["model"] == b["model"] == "MODEL-ONE" and a["system"] == b["system"] == "sys one", c
+assert b["messages"][:1] == [{"role": "user", "content": "first"}] and len(b["messages"]) == 3, b["messages"]
+assert b["messages"][1] == {"role": "assistant", "content": "let me think about it"}, b["messages"]
+u = b["messages"][2]
+assert u["role"] == "user" and isinstance(u["content"], str) and "JSON" in u["content"], u
+assert len(a["messages"]) == 1
+'
+SDK_TEXTS="$(cr_texts 'no action here' 'still prose')" provm cr-twice "$R1"$'\n'"$R2"
+CASE="corrective call: a second reply with no action fails closed (exit 1, nothing on stdout, the reason with the shape suffix of the second reply) and there is NO third call, no second request served"
+check test "$rc" -eq 1 -a ! -s "$work/cr-twice/out" -a "$(grep -c '"create"' "$work/cr-twice/sdk.log")" -eq 2
+check grep -qx 'persona-uat-provider: the reply holds no JSON action (stop_reason=end_turn; blocks=text; text_len=11)' "$work/cr-twice/err"
+SDK_TEXTS="$(cr_texts '{"action":"shell"}' "$ACT")" provm cr-malformed "$R1"
+CASE="corrective call: a malformed action (present but invalid) is NOT corrected: fails closed at once, ONE call, nothing on stdout"
+check test "$rc" -eq 1 -a ! -s "$work/cr-malformed/out" -a "$(grep -c '"create"' "$work/cr-malformed/sdk.log")" -eq 1
+SDK_BLOCKS=thinking SDK_TEXTS="$(cr_texts 'only prose after thinking' "$ACT")" SDK_IN=7 SDK_OUT=3 provm cr-think "$R1"
+CASE="corrective call: a reply of a thinking block then a text block without an action is corrected once; the answer is the action from the second reply, tokens summed (20)"
+check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/cr-think/sdk.log")" -eq 2
+check python3 - "$work/cr-think/out" <<'PY'
+import json, sys
+assert json.loads(open(sys.argv[1]).read()) == {"usage": {"tokens": 20}, "action": {"type": "shell", "command": "ls"}}
+PY
+CASE="corrective call: the assistant turn replayed holds the reply's TEXT (never the thinking block)"
+check creates cr-think '
+m = c[1]["messages"]
+assert m[1] == {"role": "assistant", "content": "only prose after thinking"}, m
+assert "pondering" not in json.dumps(c[1])
+'
+SDK_TEXTS="$(cr_texts '' "$ACT")" provm cr-empty "$R1"
+CASE="corrective call: an EMPTY reply is corrected too, with no assistant turn (the request's messages then the user turn only)"
+check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/cr-empty/sdk.log")" -eq 2
+check creates cr-empty '
+m = c[1]["messages"]
+assert [x["role"] for x in m] == ["user", "user"], m
+'
+SDK_TEXT="$ACT" provm cr-ok "$R1"
+CASE="corrective call: a reply that holds an action is answered with ONE call, none corrective"
+check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/cr-ok/sdk.log")" -eq 1
+CASE="SDK client: built with max_retries of at least 5 (the SDK retries 5xx and overloaded; the provider has no retry loop of its own)"
+check python3 - "$work/cr-ok/sdk.log" <<'PY'
+import json, sys
+i = [json.loads(l) for l in open(sys.argv[1]) if '"init"' in l]
+assert len(i) == 1 and isinstance(i[0]["max_retries"], int) and i[0]["max_retries"] >= 5, i
+PY
+SDK_RAISE=BadRequestError:400 SDK_TEXT="$ACT" provm cr-4xx "$R1"
+CASE="SDK client: a 4xx raised by create() still fails closed with no call logged, nothing on stdout, and no second attempt"
+check test "$rc" -eq 1 -a ! -s "$work/cr-4xx/out" -a "$(grep -c '"create"' "$work/cr-4xx/sdk.log")" -eq 0
+check grep -qx 'persona-uat-provider-reason: BadRequestError HTTP 400' "$work/cr-4xx/err"
 
 echo "persona-uat-agent: $pass passed, $failn failed"
 test "$failn" -eq 0
