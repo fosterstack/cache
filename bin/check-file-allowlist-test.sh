@@ -724,6 +724,8 @@ runeach fail "feature/x" "v030: lock one directory up refused" "build/melange.lo
 runeach fail "feature/x" "v030: lock traversal refused"   "build/locks/../melange.lock"
 runeach fail "feature/x" "v030: lock with a suffix refused" "build/locks/melange.lock.bak" "build/locks/apko.base.lock.json.orig"
 
+passfam "feature/x" "v030: the owner's public release-key root and its signed manifest" ".github/policy/release-key-root.pub" ".github/policy/release-key-manifest.sig"
+runeach fail "feature/x" "v030: a near-miss release-key name is refused" ".github/policy/release-key-root.pubx" ".github/policy/release-key-manifest.sigx"
 passfam "feature/x" "v030: the assembly key pair and the release public key" "build/keys/assembly.rsa" "build/keys/assembly.rsa.pub" "build/keys/release.rsa.pub"
 runeach fail "feature/x" "v030: other key names refused" "build/keys/other.rsa" "build/keys/other.rsa.pub" "build/keys/release.rsa" "build/keys/Assembly.rsa" "build/keys/assemblyXrsa" "build/keys/release.rsa.pub.pem" "build/keys/assembly.rsa.pubx" "build/keys/assembly.pem"
 runeach fail "feature/x" "v030: nested key refused"      "build/keys/x/assembly.rsa" "build/keys/sub/release.rsa.pub"
