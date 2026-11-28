@@ -15,9 +15,17 @@ It ships as a single static binary or a minimal container image (no shell, no ba
 
 ## Quickstart (Docker)
 
+For a first look, run `:latest`:
+
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest   # a first look
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:X.Y.Z    # pinned: use this for anything more
+docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest
+curl localhost:8080/healthz   # -> ok
+```
+
+For anything more, pin a version instead of `:latest`:
+
+```sh
+docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:X.Y.Z
 curl localhost:8080/healthz   # -> ok
 ```
 
@@ -34,7 +42,8 @@ That's the whole install. There is no registration and no license key for the Co
 1. **HTTPS and logins.** [Docker with HTTPS and Basic Auth](docs/docker-deploy.md#a-slightly-more-real-deployment-docker-compose), and [trying it out without HTTPS](docs/gradle.md#3-trying-it-out-without-tls).
 2. **Gradle.** [Gradle setup](docs/gradle.md).
 3. **Maven.** [Maven setup](docs/maven.md).
-4. **A private registry or mirror.** [Installing on disconnected networks](docs/offline-install.md).
+4. **Behind a company proxy.** [Gradle and Maven behind a company proxy](docs/client-proxy.md).
+5. **A disconnected (air-gapped) network.** [Installing on disconnected networks](docs/offline-install.md).
 
 Every release is signed, and you can check the signatures yourself:
 
