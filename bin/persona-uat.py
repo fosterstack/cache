@@ -95,12 +95,12 @@ INSTRUCTIONS = {
         "You are an evaluator who has only the README and ten minutes. Decide, from the README alone, what the product is, and try "
         "to get a working result within ten minutes. Do not open any other document."),
     "on-call-engineer": (
-        "You are an on-call engineer in the middle of an incident. Following the documentation, perform an upgrade to a newer "
+        "You are an on-call engineer in the middle of an incident, the operator of our own product, in a test: the Kubernetes cluster you are given is built for this test. Following the documentation, perform an upgrade to a newer "
         "version and a rollback to the previous one on the Kubernetes cluster you are given (its kubeconfig is in your working "
         "directory), and find and read the logs you need to diagnose a problem."),
 }
 RC_ON_CALL = (
-    "You are an on-call engineer in the middle of an incident. The Kubernetes cluster you are given (its kubeconfig is in your working directory) is empty: it runs no "
+    "You are an on-call engineer in the middle of an incident, the operator of our own product, in a test: the Kubernetes cluster you are given is built for this test. The cluster (its kubeconfig is in your working directory) is empty: it runs no "
     "release of this product. Following the documentation, install release 0.2.2 (the image ghcr.io/fosterstack/cache:0.2.2, which the cluster can pull), "
     "then perform an upgrade from it to the release candidate image %s, which is already in the "
     "cluster's node (use exactly that reference with imagePullPolicy IfNotPresent: the cluster cannot pull it), then a rollback to 0.2.2, "
