@@ -27,7 +27,7 @@ request path, so `curl` exercises the whole round trip:
 
 ```sh
 curl -s localhost:8080/healthz                                   # -> ok
-curl -s -X PUT --data-binary 'hello' localhost:8080/testkey123   # -> 201
+curl -s -w '%{http_code}\n' -X PUT --data-binary 'hello' localhost:8080/testkey123   # -> 201
 curl -s localhost:8080/testkey123                                # -> hello
 docker volume inspect fscache-data                               # where the data lives
 ```

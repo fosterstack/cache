@@ -87,6 +87,8 @@ The `<server>` `id` must match the `<remote id="...">` from step 2. If
 your server has `FSCACHE_USERNAME`/`FSCACHE_PASSWORD` unset (the default —
 open, self-hosted-on-a-trusted-network posture), skip this step entirely.
 
+Behind a company proxy? See [Gradle and Maven behind a company proxy](client-proxy.md).
+
 ## 4. Build
 
 ```sh
