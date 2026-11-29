@@ -121,7 +121,7 @@ set -euo pipefail
 SEG_SHARDS=3
 # The cases each shard must pass: counted from the unsharded suite (734 in all) and checked by the gate, so a case that is skipped, run twice, moved out of its section or
 # made by another shard fails the step. A case added or removed changes a shard's number: the gate names it, and this line is updated with the case.
-SEG_CASES="223 198 341"
+SEG_CASES="224 198 341"
 SEG_DEADLINE=${PERSONA_UAT_SHARD_DEADLINE:-3000}   # seconds one shard may run; a hung shard is killed (its whole process group) and counts as failed (exit 124)
 # SHARDS. Run plain, this script runs the driver suite as SEG_SHARDS shards at once (PERSONA_UAT_SHARD=I/N each, below), prints their outputs one after the other and
 # fails unless every shard passed and the shards together ran every section of this file exactly once (the gate). PERSONA_UAT_SHARD=I/N runs one shard;
@@ -2023,7 +2023,7 @@ for p, t in list(rc.items()) + list(rel.items()):
         continue
     assert ref.lower() not in t.lower() and "release candidate image" not in t.lower(), p
 PY
-CASE="rc: the on-call engineer's text sends it, after the rollback, to the product's running endpoint (the one on its 'Endpoint:' line): one request, curl its /healthz, report the answer, and says this endpoint runs the same release candidate image outside the cluster (the cluster's own pods never touch the endpoint whose request counter the guarantee reads); the non-rc on-call text and the other personas' texts are unchanged"
+CASE="rc: the on-call engineer's text sends it, first (before the install, the upgrade and the rollback), to the product's running endpoint (the one on its 'Endpoint:' line): one request, curl its /healthz, report the answer, and says this endpoint runs the same release candidate image outside the cluster (the cluster's own pods never touch the endpoint whose request counter the guarantee reads); the non-rc on-call text and the other personas' texts are unchanged"
 check python3 - "$work/rc3" "$driver" <<'PY'
 import importlib.util, json, sys
 rc = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
@@ -2031,7 +2031,8 @@ sp = importlib.util.spec_from_file_location("drv", sys.argv[2]); m = importlib.u
 low = " ".join(rc["on-call-engineer"].lower().split())
 for w in ("endpoint:", "/healthz", "curl", "outside the cluster", "same release candidate image", "one request"):
     assert w in low, (w, rc["on-call-engineer"])
-assert low.index("/healthz") > low.index("rollback"), ("the endpoint step comes after the rollback", rc["on-call-engineer"])
+for w in ("install", "rollback"):
+    assert low.index("/healthz") < low.index(w), ("the endpoint step comes first, before the " + w, rc["on-call-engineer"])
 assert "report" in low[low.index("/healthz"):], rc["on-call-engineer"]
 assert rc["on-call-engineer"].count("/healthz") == 1, rc["on-call-engineer"]
 for w in ("and find and read the logs that show what the upgrade and the rollback did, and report what they say.", "install", "0.2.2", "imagepullpolicy"):
@@ -2042,6 +2043,18 @@ for p, t in rc.items():                       # the others are exactly their own
         assert "healthz" not in t.lower() and "outside the cluster" not in t.lower(), p
 oc = m.INSTRUCTIONS["on-call-engineer"].lower()      # the non-rc text
 assert "healthz" not in oc and "endpoint" not in oc and "outside the cluster" not in oc, oc
+PY
+CASE="rc: the on-call engineer's text says a foreground 'kubectl logs -f' never returns while the pod runs (read logs with a bounded command such as --tail or --since instead) and that kubectl needs '--kubeconfig kubeconfig'; the non-rc on-call text is unchanged"
+check python3 - "$work/rc3" "$driver" <<'PY'
+import importlib.util, json, sys
+rc = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
+sp = importlib.util.spec_from_file_location("drv", sys.argv[2]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+low = " ".join(rc["on-call-engineer"].lower().split())
+for w in ("--kubeconfig kubeconfig", "logs -f", "--tail"):
+    assert w in low, (w, rc["on-call-engineer"])
+assert "never returns" in low or "does not return" in low or "never return" in low, rc["on-call-engineer"]
+oc = m.INSTRUCTIONS["on-call-engineer"].lower()
+assert "logs -f" not in oc and "--kubeconfig" not in oc, oc
 PY
 CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is judged as written: if it fails, that is blocking.'; it is still introduced as friction, not as blocking"
 check python3 - "$work/rc3" "$driver" <<'PY'
@@ -5814,6 +5827,13 @@ for missing in ("9 packets captured\n", "9 packets received by filter\n", "0 pac
     r = m.parse_capture(t, False)
     assert r["reason"] and "summary" in r["reason"], (missing, r)
 assert P("")["reason"] is None
+# tcpdump's own parenthesised notice line (no 'tcpdump:' prefix) is accepted, before or after the packets
+NOTE = '(Promiscuous mode not supported on the "any" device)\n'
+assert m.parse_capture(H + NOTE + F, False)["reason"] is None
+r = m.parse_capture(H + NOTE + "1.0 IP 172.18.0.2.4000 > 8.8.4.4.443: Flags [S], seq 1, win 1, length 0\n" + F, False)
+assert r["reason"] is None and r["addrs"] == {"8.8.4.4"}, r
+assert P(NOTE)["reason"] is None
+assert "unrecognized" in (P(NOTE + "1.0 this is not a packet line at all\n")["reason"] or "")
 assert m.parse_capture(H + "1 packet captured\n1 packet received by filter\n0 packets dropped by kernel\n", False)["reason"] is None
 PY
 python3 - "$work" <<'PY'

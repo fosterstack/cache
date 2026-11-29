@@ -100,13 +100,17 @@ INSTRUCTIONS = {
         "directory), and find and read the logs that show what the upgrade and the rollback did, and report what they say."),
 }
 RC_ON_CALL = (
-    "You are an on-call engineer in the middle of an incident, the operator of our own product, in a test: the Kubernetes cluster you are given is built for this test. The cluster (its kubeconfig is in your working directory) is empty: it runs no "
+    "You are an on-call engineer in the middle of an incident, the operator of our own product, in a test: the Kubernetes cluster you are given is built for this test. "
+    "First, before anything else, make one request to the product's running endpoint (the one on your Endpoint: line): curl its /healthz, and report the answer. "
+    "That endpoint runs the same release candidate image as the one you are given below, outside the cluster. "
+    "The cluster (its kubeconfig is in your working directory) is empty: it runs no "
     "release of this product. Following the documentation, install release 0.2.2 (the image ghcr.io/fosterstack/cache:0.2.2, which the cluster can pull), "
     "then perform an upgrade from it to the release candidate image %s, which is already in the "
     "cluster's node (use exactly that reference with imagePullPolicy IfNotPresent: the cluster cannot pull it), then a rollback to 0.2.2, "
     "and find and read the logs that show what the upgrade and the rollback did, and report what they say. "
-    "Last, make one request to the product's running endpoint (the one on your Endpoint: line): curl its /healthz, and report the answer. "
-    "That endpoint runs the same release candidate image as the one you upgraded to, outside the cluster.")
+    "Every kubectl command needs `--kubeconfig kubeconfig` (the file in your working directory). "
+    "A foreground `kubectl logs -f` never returns while the pod runs and is cut off after 300 seconds (limit (a): each command runs in its own container), so read logs with a bounded command "
+    "such as `kubectl logs --tail=200 deploy/fscache`, never with -f.")
 LIMITS = (
     "each command runs in its own disposable container, so a foreground `kubectl port-forward` followed by commands 'in another terminal' cannot be held across actions",
     "there is no pre-seeded Jenkins job or credentials and no GitLab server or runner registration (the GitLab runner container exposes its metrics endpoint only)",
@@ -217,8 +221,8 @@ def parse_capture(text, hit_cap):
         if ln.startswith("listening on "):
             header = True
             continue
-        if ln.startswith("tcpdump:"):
-            continue
+        if ln.startswith("tcpdump:") or ln.startswith("(Promiscuous mode not supported on"):
+            continue                        # tcpdump's own notices (the second is printed for `-i any`)
         hit = False
         for key, rx in _FOOT:
             if rx.match(ln):
