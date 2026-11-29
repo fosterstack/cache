@@ -19,6 +19,7 @@ GDB_FROM="https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.9_2026-10-
 export FAKE_DB_FROM="$GDB_FROM" FAKE_DB_BUILT=2026-10-09T06:30:41Z FAKE_DB_RC=0
 export COPYFILE_DISABLE=1   # macOS bsdtar would add AppleDouble ._ members for extended attributes; the archive member lists are asserted exactly
 export FAKE_OSV_DB_RC=0 FAKE_OSV_ZIP=ok FAKE_OSV_MODIFIED=2026-10-09T20:00:00Z FAKE_OSV_ECOS="Go Debian:12"
+export FAKE_OSV_EXPORT_MODIFIED="Fri, 09 Oct 2026 20:00:00 GMT" FAKE_OSV_EXPORT_RC=0 FAKE_OSV_EXPORT_HEADERS=ok
 # REAL OCI image layouts : an index of linux/amd64 and linux/arm64 child manifests, each with a config blob
 # and a layer blob, every blob under the name of its sha256; the digest Build records is the index blob's.
 # SEED makes two layouts valid and different. LIE_ARCH makes every config say another architecture than the
@@ -253,6 +254,32 @@ EOF
 }
 mkfake grype 0 120; mkfake osv-scanner 0 80; mkfake trivy 0 5
 printf '#!/usr/bin/env bash\n[ "$*" != "+%%s" ] || { echo "$FAKE_NOW"; exit 0; }\nexec /bin/date "$@"\n' > "$fake/date"; chmod +x "$fake/date"
+# AC15: a fake curl for OSV's all-ecosystems export. Logs `curl ARGS`; with --head and the export URL it prints the response headers (also to the file of -D/--dump-header/-o/--output).
+# FAKE_OSV_EXPORT_MODIFIED = the Last-Modified value (default 4 h before FAKE_NOW), FAKE_OSV_EXPORT_RC = exit code,
+# FAKE_OSV_EXPORT_HEADERS = ok | none (no last-modified line) | garbage (an unparsable one)
+cat > "$fake/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "curl $*" >> "$FAKE_LOG"
+[ "${FAKE_OSV_EXPORT_RC:-0}" = 0 ] || exit "$FAKE_OSV_EXPORT_RC"
+head=0; url=""; dest=""; prev=""
+for a in "$@"; do
+  case "$a" in --head|-I) head=1;; https://osv-vulnerabilities.storage.googleapis.com/all.zip) url=$a;; esac
+  case "$prev" in -D|--dump-header|-o|--output) dest=$a;; esac
+  prev=$a
+done
+[ "$head" = 1 ] && [ -n "$url" ] || exit 0
+h=$(printf 'HTTP/2 200\r\n'
+    case "${FAKE_OSV_EXPORT_HEADERS:-ok}" in
+      none) ;;
+      garbage) printf 'last-modified: not a date at all\r\n';;
+      *) printf 'last-modified: %s\r\n' "${FAKE_OSV_EXPORT_MODIFIED:-Fri, 09 Oct 2026 20:00:00 GMT}";;
+    esac
+    printf 'content-length: 1\r\n\r\n')
+printf '%s\n' "$h"
+case "$dest" in ""|-) ;; *) printf '%s\n' "$h" > "$dest";; esac
+exit 0
+EOF
+chmod +x "$fake/curl"
 run() { # run SCRIPT ARGS...  -> sets rc, out; runs in the fake tree with the fakes first on PATH
   local s=$1; shift; : > "$work/log"; rc=0
   out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" FAKE_DIR="$work/fakedir" bash "bin/$s" "$@") 2>&1) || rc=$?
@@ -679,7 +706,23 @@ if grep -q '^osvcache-before 0$' "$work/log" && grep -E '^osv-scanner .*--offlin
 if jq -e '[.scanners[] | select(.name == "osv-scanner")] | length == 1 and (.[0] | ([keys[] | select(startswith("db_"))] | length == 0) and (.databases | length > 0))' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 the osv result entry has no scanner-level db_* keys (its databases are listed in a non-empty databases list)"; else bad "AC15 osv entry keys: $(jq -c '[.scanners[] | select(.name == "osv-scanner") | keys]' "$fx/out/scan-results.json" 2>&1 | cut -c1-160)"; fi
 pre="$work/precache"; mkdir -p "$pre/Go"; : > "$pre/Go/all.zip"
 OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$pre" want_rc "AC15 a pre-set osv cache directory (here a populated one) is refused before anything runs (the databases must be downloaded fresh in this job)" 2 "${SCAN[@]}"
-FAKE_OSV_MODIFIED=2026-10-07T00:00:00Z want_fail "AC15 an osv database whose newest record is 72 h old fails closed (not refreshed)" "older than 48 hours" "${SCAN[@]}"
+# the export's Last-Modified (OSV's all-ecosystems export, fetched once per run with a HEAD request), not the newest record's age, says whether OSV refreshed
+rm -f "$fx/out/scan-results.json"; FAKE_OSV_MODIFIED=2026-10-07T00:00:00Z want_ok "AC15 a fresh export (4 h before now) with a newest record 72 h old passes: a quiet weekend does not make a freshly downloaded database stale" "${SCAN[@]}"
+if [ -f "$fx/out/scan-results.json" ] && jq -e '[.scanners[] | select(.name == "osv-scanner") | .databases[]] | length > 0 and all(.[]; .db_export_modified == "2026-10-09T20:00:00Z" and .db_newest_record_modified == "2026-10-07T00:00:00Z")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 each osv database entry carries db_export_modified (the export's Last-Modified, UTC) beside db_newest_record_modified"; else bad "AC15 db_export_modified: $(jq -c '[.scanners[] | select(.name == "osv-scanner") | .databases]' "$fx/out/scan-results.json" 2>&1 | cut -c1-200)"; fi
+FAKE_OSV_EXPORT_MODIFIED="Wed, 07 Oct 2026 00:00:00 GMT" want_fail "AC15 an osv export last modified 72 h before now fails closed (not refreshed)" "older than 48 hours" "${SCAN[@]}"
+if grep -Fqi export <<< "$out"; then ok "AC15 the stale-export message names the export"; else bad "AC15 stale-export message lacks 'export': ${out:0:140}"; fi
+FAKE_OSV_EXPORT_MODIFIED="Wed, 07 Oct 2026 00:00:00 GMT" FAKE_OSV_MODIFIED=2026-10-09T23:00:00Z want_fail "AC15 a stale export (72 h) fails even when the newest record is fresh" "older than 48 hours" "${SCAN[@]}"
+FAKE_OSV_EXPORT_MODIFIED="Sun, 11 Oct 2026 00:00:00 GMT" want_fail "AC15 an osv export last modified a day after now fails closed" "future" "${SCAN[@]}"
+rm -f "$fx/out/scan-results.json"; FAKE_OSV_EXPORT_HEADERS=none want_fail "AC15 export headers without Last-Modified fail closed" "Last-Modified" "${SCAN[@]}"
+FAKE_OSV_EXPORT_HEADERS=garbage want_fail "AC15 an unparsable export Last-Modified fails closed" "Last-Modified" "${SCAN[@]}"
+rm -f "$fx/out/scan-results.json"; FAKE_OSV_EXPORT_RC=22 run "${SCAN[@]}"
+if [ "$rc" = 1 ] && ! jq -e 'any(.scanners[]?; .verdict == "pass")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 a curl that exits 22 for the export headers fails closed and nothing is recorded as clean"; else bad "AC15 export curl exit 22 -> rc=$rc: ${out:0:140}"; fi
+run "${SCAN[@]}"
+nh=$(grep -c '^curl .*--head' "$work/log" || true); nu=$(grep -c '^curl .*https://osv-vulnerabilities.storage.googleapis.com/all.zip' "$work/log" || true); nc=$(grep -c '^curl ' "$work/log" || true)
+if [ "$rc" = 0 ] && [ "$nh" = 1 ] && [ "$nu" = 1 ] && [ "$nc" = 1 ] && grep -q -- '--max-time 60' "$work/log"; then ok "AC15 the export headers are fetched once per run: one curl --head --max-time 60 of $O/all.zip"; else bad "AC15 curl calls: rc=$rc head=$nh url=$nu total=$nc: $(grep '^curl' "$work/log" | head -3 | tr '\n' ' ' | cut -c1-200)"; fi
+printf '{"scanners":["grype"]}\n' > "$fx/.github/policy/scanners.json"; run "${SCAN[@]}"
+if [ "$rc" = 0 ] && ! grep -q '^curl' "$work/log"; then ok "AC15 a run without osv-scanner among the scanners makes no curl call"; else bad "AC15 grype-only run -> rc=$rc, curl lines: $(grep -c '^curl' "$work/log")"; fi
+printf '{"scanners":["osv-scanner"]}\n' > "$fx/.github/policy/scanners.json"
 FAKE_OSV_MODIFIED=2026-10-11T00:00:00Z want_fail "AC15 an osv database whose newest record is modified a day after now fails closed" "future" "${SCAN[@]}"
 FAKE_OSV_ZIP=none want_fail "AC15 no osv database zip in the cache after the run fails closed" "no osv database" "${SCAN[@]}"
 FAKE_OSV_ZIP=empty want_fail "AC15 an osv database zip without records fails closed" "no record" "${SCAN[@]}"
@@ -692,14 +735,15 @@ FAKE_OSV_ZIP_DIRS="Go Debian:11" want_fail "AC15 rc-5a E: a zip for another rele
 FAKE_OSV_ECOS="Go" want_fail "AC15 rc-5a E: a reported ecosystem (Debian:12) with no osv database zip fails closed, even when another ecosystem has one" "no osv database zip for" "${SCAN[@]}"
 # check-osv-db.py on its own: a future date is refused, and records that mix a time zone and none give a named error, not a traceback
 od="$work/osvdb"; mkdir -p "$od/cache/Go"; printf 'Go\n' > "$od/ecos"
-osvdb() { # osvdb MODIFIED... : a zip of one record per date; runs the check at FAKE_NOW with a 48 h limit
+HDR="$od/headers"; hdr() { printf 'HTTP/2 200\r\nlast-modified: %s\r\ncontent-length: 1\r\n\r\n' "$1" > "$HDR"; }; hdr "Fri, 09 Oct 2026 20:00:00 GMT"
+osvdb() { # osvdb MODIFIED... : a zip of one record per date; runs the check at FAKE_NOW with a 48 h limit and the header file $HDR (fresh by default)
   python3 - "$od/cache/Go/all.zip" "$@" <<'PYZ'
 import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     for i, m in enumerate(sys.argv[2:]):
         z.writestr("GO-%d.json" % i, json.dumps({"id": "GO-%d" % i, "modified": m}))
 PYZ
-  rc=0; out=$(python3 -I "$root/bin/check-osv-db.py" "$od/cache" "$od/ecos" "$FAKE_NOW" 172800 2>&1) || rc=$?
+  rc=0; out=$(python3 -I "$root/bin/check-osv-db.py" "$od/cache" "$od/ecos" "$FAKE_NOW" 172800 "$HDR" 2>&1) || rc=$?
 }
 osvdb 2026-10-09T20:00:00Z 2026-10-09T21:00:00Z
 if [ "$rc" = 0 ]; then ok "AC15 check-osv-db accepts fresh records that all carry a time zone"; else bad "AC15 check-osv-db on fresh records -> rc=$rc: ${out:0:140}"; fi
@@ -707,6 +751,21 @@ osvdb 2026-10-09T20:00:00Z 2026-10-11T00:00:00Z
 if [ "$rc" = 1 ] && grep -Fqi future <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a record modified in the future"; else bad "AC15 check-osv-db future date -> rc=$rc: ${out:0:140}"; fi
 osvdb 2026-10-09T20:00:00Z 2026-10-09T21:00:00
 if [ "$rc" = 1 ] && grep -Eqi 'time ?zone|offset|naive' <<< "$out" && ! grep -q 'Traceback\|TypeError' <<< "$out"; then ok "AC15 check-osv-db names mixed time-zone and naive dates instead of raising TypeError"; else bad "AC15 check-osv-db mixed dates -> rc=$rc: ${out:0:160}"; fi
+osvdb 2026-10-06T00:00:00Z 2026-10-07T00:00:00Z
+if [ "$rc" = 0 ]; then ok "AC15 check-osv-db accepts a fresh export header with a newest record 3 days old"; else bad "AC15 check-osv-db fresh header, old records -> rc=$rc: ${out:0:140}"; fi
+hdr "Wed, 07 Oct 2026 00:00:00 GMT"; osvdb 2026-10-09T23:00:00Z
+if [ "$rc" = 1 ] && grep -Fq 'older than 48 hours' <<< "$out" && grep -Fqi export <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a 3-day-old export header"; else bad "AC15 check-osv-db stale header -> rc=$rc: ${out:0:140}"; fi
+hdr "Sun, 11 Oct 2026 00:00:00 GMT"; osvdb 2026-10-09T23:00:00Z
+if [ "$rc" = 1 ] && grep -Fqi future <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses an export header dated in the future"; else bad "AC15 check-osv-db future header -> rc=$rc: ${out:0:140}"; fi
+printf 'HTTP/2 200\r\ncontent-length: 1\r\n\r\n' > "$HDR"; osvdb 2026-10-09T23:00:00Z
+if [ "$rc" = 1 ] && grep -Fq 'Last-Modified' <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a header file without Last-Modified"; else bad "AC15 check-osv-db no Last-Modified -> rc=$rc: ${out:0:140}"; fi
+hdr "garbled, not a date"; osvdb 2026-10-09T23:00:00Z
+if [ "$rc" = 1 ] && grep -Fq 'Last-Modified' <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a garbled Last-Modified"; else bad "AC15 check-osv-db garbled header -> rc=$rc: ${out:0:140}"; fi
+HDR="$od/no-such-header"; osvdb 2026-10-09T23:00:00Z
+if [ "$rc" = 1 ] && grep -Fq 'Last-Modified' <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a missing header file without a traceback"; else bad "AC15 check-osv-db missing header file -> rc=$rc: ${out:0:140}"; fi
+HDR="$od/headers"; hdr "Fri, 09 Oct 2026 20:00:00 GMT"
+osvdb 2026-10-09T20:00:00Z 2026-10-11T00:00:00Z
+if [ "$rc" = 1 ] && grep -Fqi future <<< "$out"; then ok "AC15 check-osv-db still refuses a newest record in the future beside a fresh export"; else bad "AC15 check-osv-db future record, fresh header -> rc=$rc: ${out:0:140}"; fi
 rm -f "$fx/out/scan-results.json"; FAKE_OSV_DB_RC=3 run "${SCAN[@]}"
 if [ "$rc" = 1 ] && grep -Fq "osv-scanner could not run" <<< "$out" && ! jq -e 'any(.scanners[]?; .verdict == "pass")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 an osv database download failure (non-zero exit) fails closed and nothing is recorded as clean"; else bad "AC15 osv download failure -> rc=$rc: ${out:0:140}"; fi
 printf '{"scanners":["grype","osv-scanner"]}\n' > "$fx/.github/policy/scanners.json"
