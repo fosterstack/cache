@@ -1,10 +1,8 @@
-# Verify a FosterStack Cache release (v0.3.0 and later) <!-- pinned: historical -->
+# Verify a FosterStack Cache release
 
 Status: draft. A command marked "Not run before release" needs the published image, or a file the pre-release checks do not hold, so the release runs it right after it publishes; a TO-VERIFY mark means we have not yet run the command against a real release.
 
-For v0.2.x releases, use [Verify our images](verify-images.md).
-
-Every image and file of a v0.3.0 and later release is signed with the release key. <!-- pinned: historical -->
+Every image and file of a release is signed with the release key.
 Each step checks a signature with the release public key and a Rekor entry, not with a workflow identity.
 
 You need cosign and jq. The steps cover both images: production and -fips.

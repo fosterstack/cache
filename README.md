@@ -109,7 +109,7 @@ The security evidence itself is public and free. These are published with every 
 - VEX statements (our statements on whether a known vulnerability affects an image)
 - the FIPS 140-3 module certificate number
 
-From v0.3.0 <!-- pinned: historical --> each release also carries signed Check records. They bind the scan results, by hash, to the image digests they cover. The results file itself is not attached. The FIPS-mode image is publicly pullable too.
+Each release also carries signed Check records. They bind the scan results, by hash, to the image digests they cover. The results file itself is not attached. The FIPS-mode image is publicly pullable too.
 
 The Compliance tier sells the authored analysis, the vendor signature, and the hours. It never sells access to the bytes or the evidence.
 
@@ -137,7 +137,7 @@ The server cannot verify any outside certificate. It serves HTTPS from the certi
 
 To troubleshoot, attach a second container from the outside ([below](#debugging-a-running-container)). See also [the variant docs](docs/verify-images.md).
 
-There is no debug image from v0.3.0 <!-- pinned: historical -->. See
+There is no debug image. See
 [the images have no shell](docs/verify-images.md#the-images-have-no-shell) and
 [troubleshooting without a shell](docs/docker-deploy.md#troubleshooting-without-a-shell-in-the-image).
 

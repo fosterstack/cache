@@ -15,9 +15,8 @@ move the files in and how to verify them offline.
 ## Supported platforms
 
 Every release builds both platforms in the table, from the same source, in the
-same CI run. From v0.3.0 the release carries Linux archives only. <!-- pinned: historical -->
-It has no macOS binary and no darwin archive on the release page. Releases before v0.3.0 <!-- pinned: historical -->
-had one.
+same CI run. The release carries Linux archives only: no macOS binary and no
+darwin archive on the release page.
 
 | Platform | Archive | Notes |
 |---|---|---|
@@ -127,16 +126,6 @@ LINE=$(awk -v name="${BIN}_${VERSION}_${PLATFORM}.tar.gz" '$2 == name { print; f
 The signature proves that we signed the checksums file with our release key. The checksums in that file then cover every archive.
 
 To check that this key is the one the release names, follow [Check the release key](verify-key.md).
-
-Releases before v0.3.0 carry a short-lived certificate instead of a key. For v0.2.x it names the `stage-promote.yml` workflow at the release tag (for v0.1.0, see [Verify our images](verify-images.md)): <!-- pinned: historical -->
-
-```sh
-cosign verify-blob \
-  --bundle checksums.txt.bundle \
-  --certificate-identity="https://github.com/fosterstack/cache/.github/workflows/stage-promote.yml@refs/tags/v${VERSION}" \
-  --certificate-oidc-issuer='https://token.actions.githubusercontent.com' \
-  checksums.txt
-```
 
 For more detail, including image signatures and SLSA provenance (the signed
 record of how an image was built), see

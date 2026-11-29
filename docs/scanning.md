@@ -1,7 +1,7 @@
 # Scanning FosterStack in your compliance pipeline
 
 Every scanner in [the repo's scanner list](../.github/policy/scanners.json)
-runs in the release pipeline's Check stage against the exact image digests of every release from v0.3.0 on, <!-- pinned: historical -->
+runs in the release pipeline's Check stage against the exact image digests of every release,
 and the current release's images are rescanned daily; [`RELEASING.md`](../RELEASING.md) states exactly what the
 release scan does and does not attach to. This page is about what to expect
 when *you* scan our image, since a minimal image scans differently from a
@@ -47,13 +47,10 @@ gate a pipeline purely on the raw exit code** — a broken scan and a clean
 scan can both look like "exit 0" or both look like "exit 1" depending on
 flags, and conflating them ships a green gate that checks nothing.
 
-## There is no debug image from v0.3.0 <!-- pinned: historical -->
+## There is no debug image
 
-Releases before v0.3.0 also shipped a `:debug` tag with a busybox shell; it <!-- pinned: historical -->
-showed more in a scan than the production image because busybox itself
-carries a package surface. From v0.3.0 the release carries two images, <!-- pinned: historical -->
-production and `-fips`, and neither contains busybox, so there is no
-debug variant to scan or to exclude from a gate. To troubleshoot a running
+The release carries two images, production and `-fips`, and neither contains
+busybox, so there is no debug variant to scan or to exclude from a gate. To troubleshoot a running
 container use a separate helper container instead; see [troubleshooting
 without a shell](docker-deploy.md#troubleshooting-without-a-shell-in-the-image).
 
@@ -69,7 +66,7 @@ check them against the signed release manifest as described in
 |---|---|---|
 | Grype | `fosterstack-cache.openvex.json` | `grype IMAGE --vex fosterstack-cache.openvex.json` |
 | Trivy | `fosterstack-cache.openvex.json` | `trivy image --vex fosterstack-cache.openvex.json IMAGE` |
-| Docker Scout | none | No file needed: Scout reads our statements from the image itself. From v0.3.0; not yet confirmed on a published release (see [Docker Scout](#docker-scout)). | <!-- pinned: historical -->
+| Docker Scout | none | No file needed: Scout reads our statements from the image itself. Not yet confirmed on a published release (see [Docker Scout](#docker-scout)). |
 | Amazon Inspector | `fosterstack-cache-<version>.inspector-filters.json` | one suppression rule for each product scope and package a `not_affected` or `fixed` statement names: `aws inspector2 create-filter`, one rule per call |
 | Google Artifact Analysis | `fosterstack-cache-<version>.csaf.json` | `gcloud artifacts vulnerabilities load-vex`, see [`.vex/README.md`](../.vex/README.md) for naming your image path |
 
@@ -106,7 +103,7 @@ statement**.
 Docker Scout does not apply a VEX file you give it on the command line. The
 `--vex-location` option is accepted, but our statements are not applied on any Scout
 release we tested, from 1.9.3 through 1.26.0 (Docker's open report is <!-- pinned: upstream -->
-[docker/scout-cli#207](https://github.com/docker/scout-cli/issues/207)). From v0.3.0 our <!-- pinned: historical -->
+[docker/scout-cli#207](https://github.com/docker/scout-cli/issues/207)). Our
 releases attach the statements to each image instead, and
 [Using our VEX files](using-our-vex.md#docker-scout) gives the Scout command. We have not
 yet confirmed on a published release that Scout applies them, so read a Scout scan
@@ -166,7 +163,7 @@ statements that apply, which is how you audit them.
 ## Marketing claim, with the receipt
 
 "Every scanner in the repo's list runs on every release" is not a claim we're
-asking you to take on faith. From v0.3.0 the release's signed Check records bind <!-- pinned: historical -->
+asking you to take on faith. The release's signed Check records bind
 the scan results file (`scan-results.json`, one file for all scanners), by hash,
 to the image digests; the results file itself is not attached to the release.
 The records are among the signed evidence files described in

@@ -30,17 +30,6 @@ response.
 The targets do not cover fix-authorship timelines for code this project
 doesn't control.
 
-## v0.1.0 and the pre-remediation pipeline <!-- pinned: historical -->
-
-v0.1.0 (tagged Aug 21, 2026) was built and published by the pre-remediation <!-- pinned: historical -->
-release pipeline. Its published images were not scanned before publication:
-the pipeline scanned a snapshot build and published a separate build of the
-same commit. The published v0.1.0 digests have been rescanned since, at <!-- pinned: historical -->
-every severity, with the published VEX applied — see the
-[rescan run](https://github.com/fosterstack/cache/actions/runs/34551059239)
-for the verdicts. The next release is the first to carry the full evidence
-chain: one build, scanned and tested by digest, promoted without a rebuild.
-
 ## Nothing ships with a known CVE
 
 The policy: no artifact is published with a known CVE at any severity,
@@ -54,7 +43,7 @@ The scanner set is [one list in the repo](.github/policy/scanners.json);
 the check script runs exactly the scanners it knows how to run (today Grype and
 OSV-Scanner), and a scanner on the list that it cannot run fails the run.
 
-What the release workflow does from v0.3.0, stated exactly: there is one build. <!-- pinned: historical -->
+What the release workflow does, stated exactly: there is one build.
 Its images are assembled as OCI layouts and handed to the later stages as
 workflow artifacts; every scanner in the list scans those exact images, and
 the acceptance suites run against them; the Release stage first verifies the signed
