@@ -1835,5 +1835,53 @@ assert re.search(r"\bact\b", s) and "act tool" in s.replace("`", "") or "`act`" 
 assert "exactly one JSON object" not in s and "JSON object and nothing else" not in s, s
 PY
 
+# an unbounded `kubectl logs -f` never returns while the pod runs: refused without a container, the model is told how to bound it
+fplan() { printf '[{"usage":{"tokens":10},"action":%s},{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]' "$1"; }
+i=0
+for act in \
+  '{"type":"shell","tool":"kubectl","args":["logs","-f","deploy/x"]}' \
+  '{"type":"shell","tool":"kubectl","args":["logs","deploy/x","--follow"]}' \
+  '{"type":"shell","tool":"kubectl","args":["logs","--follow=true","deploy/x","--kubeconfig","kubeconfig"]}' \
+  '{"type":"shell","tool":"kubectl","args":["logs","-f","--tail=20","deploy/x"]}' \
+  '{"type":"shell","tool":"kubectl","args":["logs","-fn","default","deploy/x"]}' \
+  '{"type":"shell","command":"kubectl logs -f deploy/x --kubeconfig kubeconfig"}' \
+  '{"type":"shell","command":"kubectl --kubeconfig kubeconfig logs deploy/x --follow"}' \
+  '{"type":"shell","command":"echo start; kubectl logs deploy/x -f | head"}'; do
+  i=$((i+1)); agent "follow$i" "$(fplan "$act")"
+  CASE="unbounded follow $act: refused without running a container, the model is told 'refused: ' with 'kubectl logs -f' and '--tail', the action runs nothing and the persona cannot finish clean"
+  check python3 - "$work/follow$i" <<'PY'
+import json, sys
+d = sys.argv[1]
+assert open(d + "/fd.log").read() == "", "a follow reached docker"
+calls = [json.loads(l) for l in open(d + "/fp.log")]
+assert len(calls) == 2, len(calls)
+told = calls[1]["req"]["messages"][-1]["content"]
+assert told.startswith("refused: ") and "\n" not in told.strip() and "kubectl logs -f" in told and "--tail" in told, told
+a = json.load(open(d + "/out.json"))
+assert a["commands"] == [], a["commands"]
+assert any(f["kind"] == "blocking" and "without running" in f["text"].lower() for f in a["findings"]), a
+PY
+done
+i=0
+for act in \
+  '{"type":"shell","tool":"kubectl","args":["logs","--tail=50","deploy/x"]}' \
+  '{"type":"shell","tool":"kubectl","args":["logs","--since=10m","deploy/x"]}' \
+  '{"type":"shell","tool":"kubectl","args":["logs","deploy/x","--tail","20","--kubeconfig","kubeconfig"]}' \
+  '{"type":"shell","command":"kubectl logs --tail 50 deploy/x"}' \
+  '{"type":"shell","command":"timeout 10 kubectl logs -f deploy/x"}' \
+  '{"type":"shell","command":"kubectl get pods -o name"}'; do
+  i=$((i+1)); agent "bounded$i" "$(fplan "$act")"
+  CASE="bounded logs $act: NOT refused, exactly one container runs and the persona may finish clean"
+  check python3 - "$work/bounded$i" <<'PY'
+import json, sys
+d = sys.argv[1]
+rows = [json.loads(l) for l in open(d + "/fd.log")]
+assert len(rows) == 1, rows
+told = json.loads(open(d + "/fp.log").readlines()[1])["req"]["messages"][-1]["content"]
+assert not told.startswith("refused: "), told
+assert len(json.load(open(d + "/out.json"))["commands"]) == 1
+PY
+done
+
 echo "persona-uat-agent: $pass passed, $failn failed"
 test "$failn" -eq 0

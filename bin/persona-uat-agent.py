@@ -200,6 +200,14 @@ def scrub(text, model):
     return text
 
 
+def unbounded_follow(act):
+    """a `kubectl logs` that follows (-f, --follow, a short-flag cluster holding f) with no `timeout` before it never returns; the action runner cuts it off only after the whole shell timeout"""
+    words = act["command"].replace(";", " ; ").replace("|", " | ").replace("&", " & ").split() if "command" in act else list(act["args"])
+    if "timeout" in words or "logs" not in words or ("command" in act and "kubectl" not in words):
+        return False
+    return any(w == "--follow" or w.startswith("--follow=") or (w.startswith("-") and not w.startswith("--") and "f" in w[1:2]) for w in words)
+
+
 def run_shell(docker, image, sandbox, act, timeout, label=None, network=None):
     # FIXED argument vector (pinned by the tests): the model's text is only ever after the image
     tail = ["sh", "-c", act["command"]] if "command" in act else list(act["args"])
@@ -359,6 +367,11 @@ def main():
             label = act["command"] if "command" in act else "%s %s" % (tool, " ".join(act["args"]))
             if tool not in ACTION_TOOLS or tool not in tools:
                 text = "refused: unknown tool %r; the tools are %s" % (tool, ", ".join(ACTION_TOOLS))
+                note("$ %s\n%s" % (label, text))
+                add_turn(messages, act, turn, text)
+                continue
+            if tool in ("shell", "kubectl") and unbounded_follow(act):
+                text = "refused: `kubectl logs -f` never returns; read logs with a bounded command such as `kubectl logs --tail=200 deploy/fscache`"
                 note("$ %s\n%s" % (label, text))
                 add_turn(messages, act, turn, text)
                 continue
