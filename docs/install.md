@@ -121,7 +121,7 @@ curl -fsSLO "https://raw.githubusercontent.com/fosterstack/cache/v${VERSION}/bui
 
 cosign verify-blob --key release.rsa.pub --bundle checksums.txt.bundle checksums.txt
 
-LINE=$(grep -F "${BIN}_${VERSION}_${PLATFORM}.tar.gz" checksums.txt) && echo "$LINE" | sha256sum -c -
+LINE=$(awk -v name="${BIN}_${VERSION}_${PLATFORM}.tar.gz" '$2 == name { print; found = 1 } END { exit !found }' checksums.txt) && echo "$LINE" | sha256sum -c -
 ```
 
 The signature proves that we signed the checksums file with our release key. The checksums in that file then cover every archive.
