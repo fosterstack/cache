@@ -60,7 +60,7 @@ With `strategy: Recreate` the old pod is stopped first and the new pod starts af
 
 What the lines tell you (the full list is in [logging](logging.md)):
 
-- **Did the old server stop cleanly?** In `fscache-old-pod.log`, `fscache: shutting down` means it received `SIGTERM` and began to stop. Then look for the lines that say it did not finish cleanly: `fscache: store close failed; unclean marker kept` and `fscache: shutdown marker not cleared; next start will reconcile` (every version), and `fscache: unclean marker kept, next start reconciles` (v0.3 and later). If none of them follows, the server closed its stores and cleared its marker. A pod killed after `terminationGracePeriodSeconds` writes none of these lines, so a log that stops without `shutting down` is an unclean stop.
+- **Did the old server stop cleanly?** In `fscache-old-pod.log`, `fscache: shutting down` means it received `SIGTERM` and began to stop. Then look for the lines that say it did not finish cleanly: `fscache: store close failed; unclean marker kept` and `fscache: shutdown marker not cleared; next start will reconcile` (every version), and `fscache: unclean marker kept, next start reconciles` (v0.3 and later). The old log alone cannot show a clean stop: a pod killed after `terminationGracePeriodSeconds` can end at `shutting down` with none of these lines after it. The sure signal is in the new pod's log, in the next point.
 - **Did the new server reconcile?** In `fscache-new-pod.log`, `fscache: unclean shutdown detected, reconciling stores before serving` followed by `fscache: reconciled` (with `adopted_blobs`, `dropped_records` and `removed_temp_files`) means the data directory was left unclean by the run before it. A log with neither line means the run before it had stopped cleanly. This holds the same way when the new server is the earlier version after a rollback.
 
 ## Go back
@@ -83,7 +83,7 @@ This is what the code of v0.2.2 and of v0.3 shows. Both keep the same three thin
 
 The differences are small, and the first one matters:
 
-- A key whose last path segment starts with two dots (`..`) is stored in a different folder by v0.3 than by v0.2.2. The earlier version looks for it in its own folder and does not find it, so that entry is a cache miss. Every other key is stored in the same place by both.
+- A key whose last path segment starts with two dots (`..`) is stored in a different folder by v0.3 than by v0.2.2. The earlier version looks for it in its own folder and does not find it, so on v0.2.2 a request for such a key can fail with a server error (500) instead of missing. Every other key is stored in the same place by both.
 - v0.3 writes the files of uploads in progress to `blobs/+tmp`. If the stores were not closed cleanly, the earlier version removes the leftover files there on its next start. It leaves the empty `+tmp` directory in place.
 - The earlier version does not remove the folders that eviction leaves empty. v0.3 does.
 
