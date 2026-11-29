@@ -1052,6 +1052,20 @@ class _Msg:
         if os.environ.get("SDK_RESP_ID"):       # SDK_RESP_ID: the response's request id, as the real SDK exposes it
             self._request_id = os.environ["SDK_RESP_ID"]
         self.usage = type("U", (), {"input_tokens": i, "output_tokens": o})()
+class _Blk:       # a content block as the real SDK holds it: attributes plus model_dump() (None-valued fields included unless exclude_none)
+    def __init__(self, d):
+        self._d = dict(d)
+        for k, v in d.items():
+            setattr(self, k, v)
+    def model_dump(self, **k):
+        return {a: b for a, b in self._d.items() if not (k.get("exclude_none") and b is None)}
+class _Rep:       # SDK_REPLIES: a JSON list, one object per create() (the last repeats): {"blocks": [block dicts], "stop_reason": str, "in": N, "out": N}
+    def __init__(self, r):
+        self.content = [_Blk(b) for b in r["blocks"]]
+        self.stop_reason = r.get("stop_reason", "end_turn")
+        self.usage = type("U", (), {"input_tokens": r.get("in", 100), "output_tokens": r.get("out", 50)})()
+def _attempts():       # failed create() attempts logged so far (SDK_RAISE_TIMES=N: only the first N attempts raise, then calls succeed)
+    return sum(1 for l in open(os.environ["SDK_LOG"]) if '"attempt"' in l)
 class Anthropic:
     def __init__(self, *a, **k):
         open(os.environ["SDK_LOG"], "a").write(json.dumps({"init": True, "env_has_key": "ANTHROPIC_API_KEY" in os.environ, "max_retries": k.get("max_retries")}) + "\n")
@@ -1062,7 +1076,7 @@ class Anthropic:
                 raise RuntimeError("federation refused: the identity assertion is expired")
         self.messages = self
     def create(self, **kw):
-        if os.environ.get("SDK_RAISE") and os.environ.get("SDK_RAISE_AT", str(_calls())) == str(_calls()):       # SDK_RAISE_AT=N: only the N-th create() (from 0) raises; #  CLASS:STATUS (STATUS may be the word none): the SDK raises that class, status_code set unless none; its MESSAGE holds secret-looking text
+        if os.environ.get("SDK_RAISE") and os.environ.get("SDK_RAISE_AT", str(_calls())) == str(_calls()) and _attempts() < int(os.environ.get("SDK_RAISE_TIMES", "999")):       # SDK_RAISE_AT=N: only the N-th create() (from 0) raises; #  CLASS:STATUS (STATUS may be the word none): the SDK raises that class, status_code set unless none; its MESSAGE holds secret-looking text
             n, st = os.environ["SDK_RAISE"].split(":")
             e = type(n, (Exception,), {})("rejected sk-abcdefghijklmnop with Bearer abc.def")
             if st != "none": e.status_code = int(st)
@@ -1070,8 +1084,12 @@ class Anthropic:
                 v = os.environ.get({"error": "SDK_ERR", "error_description": "SDK_ERR_DESC", "request_id": "SDK_REQ_ID"}[k])
                 if v is not None: setattr(e, k, v)
             if os.environ.get("SDK_BODY"): e.body = json.loads(os.environ["SDK_BODY"])      # SDK_BODY: the API error body (JSON), e.g. {"error":{"type":"api_error"}}
+            open(os.environ["SDK_LOG"], "a").write(json.dumps({"attempt": _attempts() + 1}) + "\n")
             raise e
         open(os.environ["SDK_LOG"], "a").write(json.dumps({"create": {k: v for k, v in kw.items()}}) + "\n")
+        if os.environ.get("SDK_REPLIES"):
+            reps = json.loads(os.environ["SDK_REPLIES"])
+            return _Rep(reps[min(_calls() - 1, len(reps) - 1)])
         texts = json.loads(os.environ["SDK_TEXTS"]) if os.environ.get("SDK_TEXTS") else None     # SDK_TEXTS: a JSON list, the reply of the N-th create() (the last one repeats)
         text = texts[min(_calls() - 1, len(texts) - 1)] if texts else os.environ["SDK_TEXT"]
         return _Msg(text, int(os.environ.get("SDK_IN", "100")), int(os.environ.get("SDK_OUT", "50")))
@@ -1288,20 +1306,24 @@ check test "$(sed -n 3p "$work/pm-wie/err" | cut -c1-21)" = "persona-uat-provide
 # own `persona-uat-provider: ...` line; exit 1, nothing on stdout; the exception's message (a token-looking string) is never in the marker line
 for rz in RateLimitError:429 APIConnectionError:none InternalServerError:503; do
   nm="p-raise-${rz%%:*}"; mkdir -p "$work/$nm"; : >"$work/$nm/sdk.log"; rc=0
-  SDK_RAISE="$rz" SDK_TEXT=x SDK_LOG="$work/$nm/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
+  PERSONA_UAT_RETRY_PAUSE=0 SDK_RAISE="$rz" SDK_TEXT=x SDK_LOG="$work/$nm/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
     python3 "$provider" <<<'{"model":"M","system":"s","messages":[{"role":"user","content":"a"}]}' >"$work/$nm/out" 2>"$work/$nm/err" || rc=$?
   CASE="provider: an SDK call that raises ${rz%%:*} (status ${rz#*:}) writes the fixed reason line first, then its own line; exit 1 and nothing on stdout"
   want="persona-uat-provider-reason: ${rz%%:*} HTTP ${rz#*:}"
-  check test "$rc" -eq 1 -a ! -s "$work/$nm/out" -a "$(head -1 "$work/$nm/err")" = "$want"
-  check test "$(sed -n 3p "$work/$nm/err" | cut -c1-21)" = "persona-uat-provider:"
+  off=0; att=1; [ "${rz#*:}" = 503 ] && { off=2; att=2; }      # a 5xx is tried twice: one attempt line per failed attempt come first
+  check test "$rc" -eq 1 -a ! -s "$work/$nm/out" -a "$(sed -n "$((off+1))p" "$work/$nm/err")" = "$want"
+  check test "$(sed -n "$((off+3))p" "$work/$nm/err" | cut -c1-21)" = "persona-uat-provider:"
+  CASE="provider: ${rz%%:*} is tried $att time(s) (a 5xx once more after the pause, any other error never again)"
+  check test "$(grep -c '"attempt"' "$work/$nm/sdk.log")" -eq "$att" -a "$(grep -c '^persona-uat-provider-attempt: ' "$work/$nm/err")" -eq "$((att == 2 ? 2 : 0))"
   CASE="provider: the marker line of ${rz%%:*} holds only the class name and the status, never the exception's message"
   check test "$(head -1 "$work/$nm/err" | grep -cE 'sk-abcdefghijklmnop|Bearer abc')" -eq 0
 done
 # WorkloadIdentityError (R1): ONE extra stderr line `persona-uat-provider-detail: <error> <error_description> <request_id>` between the reason line and the provider's own line; nothing else of the exception
 rawl() { # <case> <CLASS:STATUS> [env assignments...]; the fake SDK raises; sets rc; stderr in $work/<case>/err
   local nm=$1 rz=$2; shift 2; mkdir -p "$work/$nm"; : >"$work/$nm/sdk.log"; rc=0
-  env "$@" SDK_RAISE="$rz" SDK_TEXT=x SDK_LOG="$work/$nm/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
+  env PERSONA_UAT_RETRY_PAUSE=0 "$@" SDK_RAISE="$rz" SDK_TEXT=x SDK_LOG="$work/$nm/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
     python3 "$provider" <<<'{"model":"M","system":"s","messages":[{"role":"user","content":"a"}]}' >"$work/$nm/out" 2>"$work/$nm/err" || rc=$?
+  grep -v '^persona-uat-provider-attempt: ' "$work/$nm/err" >"$work/$nm/err.noattempt" || true; mv "$work/$nm/err.noattempt" "$work/$nm/err"      # a 5xx's attempt lines are checked in their own cases
 }
 rawl p-wie WorkloadIdentityError:401 SDK_ERR=invalid_grant SDK_ERR_DESC=jti_reused SDK_REQ_ID=req_abc
 CASE="provider: a WorkloadIdentityError writes the reason line, then exactly 'persona-uat-provider-detail: <error> <error_description> <request_id>', then its own line; exit 1, nothing on stdout"
@@ -1367,8 +1389,9 @@ CASE="provider (AC1): an error type of exactly 40 letters is kept"
 check test "$(sed -n 2p "$work/p-d-type40/err" | cut -d' ' -f3)" = "error_type=$(printf 'a%.0s' $(seq 40))"
 # the content of the system prompt and the messages never reaches the detail line (only counts)
 mkdir -p "$work/p-dcontent"; : >"$work/p-dcontent/sdk.log"; rc=0
-SDK_RAISE=InternalServerError:500 SDK_TEXT=x SDK_LOG="$work/p-dcontent/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
+PERSONA_UAT_RETRY_PAUSE=0 SDK_RAISE=InternalServerError:500 SDK_TEXT=x SDK_LOG="$work/p-dcontent/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
   python3 "$provider" <<<'{"model":"M","system":"SYSMARK-12","messages":[{"role":"user","content":"USERMARK-1234"},{"role":"assistant","content":"ASSTMARK-5"}]}' >"$work/p-dcontent/out" 2>"$work/p-dcontent/err" || rc=$?
+grep -v '^persona-uat-provider-attempt: ' "$work/p-dcontent/err" >"$work/p-dcontent/err.na" || true; mv "$work/p-dcontent/err.na" "$work/p-dcontent/err"
 CASE="provider (AC1): the detail line counts messages and the characters of system plus all contents (2 messages, 10 + 13 + 10 = 33) and holds none of that content anywhere on stderr"
 check test "$rc" -eq 1
 check test "$(sed -n 2p "$work/p-dcontent/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none messages=2 chars=33 max_tokens=N"
@@ -1498,6 +1521,220 @@ SDK_RAISE=BadRequestError:400 SDK_TEXT="$ACT" provm cr-4xx "$R1"
 CASE="SDK client: a 4xx raised by create() still fails closed with no call logged, nothing on stdout, and no second attempt"
 check test "$rc" -eq 1 -a ! -s "$work/cr-4xx/out" -a "$(grep -c '"create"' "$work/cr-4xx/sdk.log")" -eq 0
 check grep -qx 'persona-uat-provider-reason: BadRequestError HTTP 400' "$work/cr-4xx/err"
+
+# --- the `act` tool: the action comes as a tool call, the reply's blocks are replayed as they came (R1-R6 of the tool-action change) ----------------------------------------------
+# SDK_REPLIES (fake SDK): a JSON list, the reply of the N-th create() (the last repeats): {"blocks": [block dicts], "stop_reason": str, "in": N, "out": N}
+rep() { python3 -c 'import json,sys; print(json.dumps([json.loads(a) for a in sys.argv[1:]]))' "$@"; }
+TH='{"type":"thinking","thinking":"","signature":"SIG-abc=="}'
+TX='{"type":"text","text":"I will list the files {\"action\":\"finish\",\"findings\":[]}","citations":null}'
+TXP='{"type":"text","text":"calling"}'
+TU='{"type":"tool_use","id":"toolu_01A-b_c","name":"act","input":{"action":"shell","command":"ls"},"caller":null}'
+reply() { printf '{"blocks":[%s],"stop_reason":"%s","in":%s,"out":%s}' "$1" "${2:-tool_use}" "${3:-100}" "${4:-50}"; }
+SDK_REPLIES="$(rep "$(reply "$TH,$TX,$TU")")" provm tu-ok "$R1"
+CASE="act tool (R1): create() gets exactly one tool, named act, an object schema whose only required property is action (shell|finish)"
+check creates tu-ok '
+t = c[0]["tools"]
+assert len(t) == 1 and t[0]["name"] == "act", t
+s = t[0]["input_schema"]
+assert s["type"] == "object" and s["required"] == ["action"], s
+assert sorted(s["properties"]) == ["action", "args", "command", "findings", "tool"], s
+assert sorted(s["properties"]["action"]["enum"]) == ["finish", "shell"], s
+assert s["properties"]["tool"]["type"] == "string" and s["properties"]["command"]["type"] == "string", s
+assert s["properties"]["args"]["type"] == "array" and s["properties"]["args"]["items"]["type"] == "string", s
+f = s["properties"]["findings"]
+assert f["type"] == "array" and f["items"]["type"] == "object", f
+assert sorted(f["items"]["properties"]["kind"]["enum"]) == ["blocking", "friction"] and f["items"]["properties"]["text"]["type"] == "string", f
+'
+CASE="act tool (R1): tool_choice is auto with parallel tool use disabled (never forced), no thinking parameter, the system string and model unchanged"
+check creates tu-ok '
+assert c[0]["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}, c[0]
+assert "thinking" not in c[0] and c[0]["system"] == "sys one" and c[0]["model"] == "MODEL-ONE", c[0]
+'
+CASE="tool-use reply (R2): the action is read from the tool input (any JSON in the text block is ignored), one create call, tokens counted as before (150), exit 0, nothing on stderr"
+check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/tu-ok/sdk.log")" -eq 1 -a ! -s "$work/tu-ok/err"
+check python3 - "$work/tu-ok/out" <<'PY'
+import json, sys
+a = json.loads(open(sys.argv[1]).read())
+assert a["usage"] == {"tokens": 150} and a["action"] == {"type": "shell", "command": "ls"}, a
+PY
+CASE="tool-use reply (R2): the answer line carries the reply's blocks as plain dicts in their order (empty thinking text and signature kept, None-valued fields left out) and the tool_use id"
+check python3 - "$work/tu-ok/out" <<'PY'
+import json, sys
+a = json.loads(open(sys.argv[1]).read())
+assert a["assistant"] == [{"type": "thinking", "thinking": "", "signature": "SIG-abc=="},
+    {"type": "text", "text": "I will list the files {\"action\":\"finish\",\"findings\":[]}"},
+    {"type": "tool_use", "id": "toolu_01A-b_c", "name": "act", "input": {"action": "shell", "command": "ls"}}], a
+assert a["tool_use_id"] == "toolu_01A-b_c" and sorted(a) == ["action", "assistant", "tool_use_id", "usage"], a
+PY
+SDK_REPLIES="$(rep "$(reply "$(printf '{"type":"tool_use","id":"toolu_2","name":"act","input":{"action":"finish","findings":[{"kind":"friction","text":"slow"}]}}')")" "$(reply "$(printf '{"type":"tool_use","id":"toolu_3","name":"act","input":{"action":"shell","tool":"cosign","args":["version"]}}')")")" provm tu-two "$R1"$'\n'"$R3"
+CASE="tool-use reply (R2): finish and tool-shell inputs are validated and normalised as a text action is, one answer line per request"
+check python3 - "$work/tu-two/out" <<'PY'
+import json, sys
+r = [json.loads(l) for l in open(sys.argv[1])]
+assert r[0]["action"] == {"type": "finish", "findings": [{"kind": "friction", "text": "slow"}]} and r[0]["tool_use_id"] == "toolu_2", r
+assert r[1]["action"] == {"type": "shell", "tool": "cosign", "args": ["version"]} and r[1]["tool_use_id"] == "toolu_3", r
+PY
+SDK_REPLIES="$(rep "$(reply "$TU" max_tokens)")" provm tu-trunc "$R1"
+CASE="tool-use reply (R2): a tool_use block of a reply cut off at max_tokens is NOT an action: it gets the one corrective call, and a second such reply fails closed with the shape line"
+check test "$rc" -eq 1 -a ! -s "$work/tu-trunc/out" -a "$(grep -c '"create"' "$work/tu-trunc/sdk.log")" -eq 2
+check grep -q '^persona-uat-provider: the reply holds no JSON action (stop_reason=max_tokens; blocks=tool_use' "$work/tu-trunc/err"
+SDK_REPLIES="$(rep "$(reply "$TU" max_tokens)" "$(reply '{"type":"tool_use","id":"toolu_9","name":"act","input":{"action":"finish","findings":[]}}')")" provm tu-trunc-ok "$R1"
+CASE="tool-use reply (R2): after a truncated tool call, the corrective reply's tool call is the answer (tokens of both calls, 300)"
+check python3 - "$work/tu-trunc-ok/out" "$rc" <<'PY'
+import json, sys
+a = json.loads(open(sys.argv[1]).read())
+assert sys.argv[2] == "0" and a["usage"] == {"tokens": 300} and a["action"] == {"type": "finish", "findings": []} and a["tool_use_id"] == "toolu_9", a
+PY
+for bad in 'othername|{"type":"tool_use","id":"t1","name":"other","input":{"action":"shell","command":"ls"}}|persona-uat-provider: ' \
+           'nocmd|{"type":"tool_use","id":"t1","name":"act","input":{"action":"shell"}}|persona-uat-provider: a shell action needs a non-empty command and no args' \
+           'badaction|{"type":"tool_use","id":"t1","name":"act","input":{"action":"dance"}}|persona-uat-provider: unknown action' \
+           'badfinding|{"type":"tool_use","id":"t1","name":"act","input":{"action":"finish","findings":[{"kind":"x","text":"y"}]}}|persona-uat-provider: a finding is not exactly {kind: blocking|friction, text: non-empty string}'; do
+  IFS='|' read -r nm blk want <<<"$bad"
+  SDK_REPLIES="$(rep "$(reply "$TXP,$blk")")" provm "tu-bad-$nm" "$R1"
+  CASE="tool-use reply (R2): a bad tool call ($nm) fails closed like a bad text action: exit 1, nothing on stdout, stderr starts '$want'"
+  check test "$rc" -eq 1 -a ! -s "$work/tu-bad-$nm/out"
+  check grep -q "^$(printf '%s' "$want" | sed 's/[][\.*^$|]/\\&/g')" "$work/tu-bad-$nm/err"
+done
+CASE="tool-use reply (R2): a tool call with a non-act name or an invalid input is never corrected: ONE create call"
+check test "$(grep -c '"create"' "$work/tu-bad-nocmd/sdk.log")" -eq 1 -a "$(grep -c '"create"' "$work/tu-bad-othername/sdk.log")" -eq 1
+# R3: no tool call
+SDK_TEXTS="$(cr_texts 'let me think about it' "$ACT")" provm tu-corr "$R1"
+CASE="no tool call (R3): the corrective call still carries the act tool and the auto tool_choice, and its user turn tells the model to call the act tool"
+check creates tu-corr '
+for x in c:
+    assert [t["name"] for t in x["tools"]] == ["act"] and x["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}, x
+import re
+u = c[1]["messages"][-1]
+assert u["role"] == "user" and re.search(r"\bact\b", u["content"]) and "tool" in u["content"].lower(), u
+'
+CASE="no tool call (R3): a text-JSON reply is still accepted as the fallback, with no assistant and no tool_use_id in the answer line"
+check python3 - "$work/tu-corr/out" <<'PY'
+import json, sys
+a = json.loads(open(sys.argv[1]).read())
+assert a == {"usage": {"tokens": 300}, "action": {"type": "shell", "command": "ls"}}, a
+PY
+SDK_REPLIES="$(rep "$(reply "$TXP" end_turn)" "$(reply "$TH,$TU")")" provm tu-corr-tool "$R1"
+CASE="no tool call (R3): the corrective reply's tool call is read as an action, with its blocks and id in the answer line"
+check python3 - "$work/tu-corr-tool/out" "$rc" "$work/tu-corr-tool/sdk.log" <<'PY'
+import json, sys
+a = json.loads(open(sys.argv[1]).read())
+assert sys.argv[2] == "0" and a["tool_use_id"] == "toolu_01A-b_c" and a["assistant"][0]["signature"] == "SIG-abc==" and len(a["assistant"]) == 2, a
+assert sum(1 for l in open(sys.argv[3]) if '"create"' in l) == 2
+PY
+# R4: replay shape
+export ASSTM='{"role":"assistant","content":[{"type":"thinking","thinking":"","signature":"SIG-abc=="},{"type":"text","text":"ok"},{"type":"tool_use","id":"toolu_01A-b_c","name":"act","input":{"action":"shell","command":"ls"}}]}'
+RP='{"model":"MODEL-ONE","system":"sys one","messages":[{"role":"user","content":"first"},'"$ASSTM"',{"role":"user","content":"README.md\n","tool_use_id":"toolu_01A-b_c"},{"role":"assistant","content":"plain"},{"role":"user","content":"plain user"}]}'
+SDK_REPLIES="$(rep "$(reply "$TU")")" provm tu-replay "$RP"
+CASE="replay (R4): an assistant message with a list of blocks reaches the SDK untouched (thinking first, signature intact), and a user message with tool_use_id becomes a tool_result block without the key"
+check test "$rc" -eq 0
+check creates tu-replay '
+m = c[0]["messages"]
+assert len(m) == 5, m
+assert m[1] == json.loads(__import__("os").environ["ASSTM"]), m[1]
+assert m[1]["content"][0] == {"type": "thinking", "thinking": "", "signature": "SIG-abc=="}, m[1]
+assert m[2] == {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "toolu_01A-b_c", "content": "README.md\n"}]}, m[2]
+assert "tool_use_id" not in m[2]
+'
+CASE="replay (R4): messages without these shapes are sent as before"
+check creates tu-replay '
+m = c[0]["messages"]
+assert m[0] == {"role": "user", "content": "first"} and m[3] == {"role": "assistant", "content": "plain"} and m[4] == {"role": "user", "content": "plain user"}, m
+'
+SDK_RAISE=RateLimitError:429 SDK_TEXT=x provm tu-size "$RP"
+CASE="replay (R4): the failure detail line counts such messages (5) without crashing, and still writes reason, detail and the provider's own line"
+check test "$rc" -eq 1 -a ! -s "$work/tu-size/out" -a "$(grep -c . "$work/tu-size/err")" -eq 3
+check grep -qE '^persona-uat-provider-detail: request_id=none error_type=none messages=5 chars=[0-9]+ max_tokens=[0-9]+$' "$work/tu-size/err"
+
+# R6: a 5xx from create() is retried once after PERSONA_UAT_RETRY_PAUSE seconds; every failed attempt writes one attempt line (the id as safe_id, never a reply text or token)
+ATT='persona-uat-provider-attempt: request_id=req_a-1 status=503'
+SDK_RAISE=InternalServerError:503 SDK_RAISE_TIMES=1 SDK_REQ_ID=req_a-1 SDK_IN=7 SDK_OUT=3 PERSONA_UAT_RETRY_PAUSE=0 SDK_TEXT="$ACT" provm rt-once "$R1"
+CASE="5xx retry (R6): a 503 then a success gives the normal answer, tokens of the successful call only (10), exit 0"
+check python3 - "$work/rt-once/out" "$rc" <<'PY'
+import json, sys
+assert sys.argv[2] == "0" and json.loads(open(sys.argv[1]).read()) == {"usage": {"tokens": 10}, "action": {"type": "shell", "command": "ls"}}
+PY
+CASE="5xx retry (R6): the failed attempt writes exactly one attempt line (and nothing else on stderr); two attempts, one successful create"
+check test "$(cat "$work/rt-once/err")" = "$ATT" -a "$(grep -c '"attempt"' "$work/rt-once/sdk.log")" -eq 1 -a "$(grep -c '"create"' "$work/rt-once/sdk.log")" -eq 1
+SDK_RAISE=InternalServerError:500 SDK_REQ_ID=req_a-1 PERSONA_UAT_RETRY_PAUSE=0 SDK_TEXT="$ACT" provm rt-twice "$R1"$'\n'"$R3"
+CASE="5xx retry (R6): a 5xx that fails again fails as today: reason, detail and own line after two attempt lines, exit 1, nothing on stdout, no second request served"
+check test "$rc" -eq 1 -a ! -s "$work/rt-twice/out" -a "$(grep -c '"attempt"' "$work/rt-twice/sdk.log")" -eq 2 -a "$(grep -c . "$work/rt-twice/err")" -eq 5
+check test "$(sed -n 1p "$work/rt-twice/err")" = "persona-uat-provider-attempt: request_id=req_a-1 status=500" -a "$(sed -n 2p "$work/rt-twice/err")" = "persona-uat-provider-attempt: request_id=req_a-1 status=500"
+check test "$(sed -n 3p "$work/rt-twice/err")" = "persona-uat-provider-reason: InternalServerError HTTP 500" -a "$(sed -n 4p "$work/rt-twice/err" | cut -c1-31)" = "persona-uat-provider-detail: re"
+check test "$(sed -n 5p "$work/rt-twice/err" | cut -c1-21)" = "persona-uat-provider:"
+CASE="5xx retry (R6): no secret-looking text of the exception is printed in any attempt line"
+check test "$(grep -c '^persona-uat-provider-attempt: ' "$work/rt-twice/err")" -eq 2 -a "$(grep '^persona-uat-provider-attempt: ' "$work/rt-twice/err" | grep -cE 'sk-abcdefghijklmnop|Bearer abc|SECRET')" -eq 0
+for bid in 'has space' 'a.b'; do
+  SDK_RAISE=InternalServerError:502 SDK_RAISE_TIMES=1 SDK_REQ_ID="$bid" PERSONA_UAT_RETRY_PAUSE=0 SDK_TEXT="$ACT" provm rt-badid "$R1"
+  CASE="5xx retry (R6): an attempt line writes request_id=none for an id outside letters, digits, _ and - (id '$bid'), with the status 502"
+  check test "$(cat "$work/rt-badid/err")" = "persona-uat-provider-attempt: request_id=none status=502"
+done
+t0=$(date +%s%N); SDK_RAISE=InternalServerError:503 SDK_RAISE_TIMES=1 PERSONA_UAT_RETRY_PAUSE=1 SDK_TEXT="$ACT" provm rt-pause "$R1"; t1=$(date +%s%N)
+CASE="5xx retry (R6): the retry waits PERSONA_UAT_RETRY_PAUSE seconds (1 s here) before the second attempt"
+check test $(( (t1 - t0) / 1000000 )) -ge 950 -a "$rc" -eq 0
+for rz in RateLimitError:429 APIConnectionError:none WorkloadIdentityError:401 BadRequestError:400; do
+  SDK_RAISE=$rz PERSONA_UAT_RETRY_PAUSE=0 SDK_TEXT="$ACT" provm "rt-no-${rz%%:*}" "$R1"
+  CASE="5xx retry (R6): ${rz%%:*} (status ${rz#*:}) is NOT retried: exactly one attempt, exit 1, nothing on stdout"
+  check test "$rc" -eq 1 -a ! -s "$work/rt-no-${rz%%:*}/out" -a "$(grep -c '"attempt"' "$work/rt-no-${rz%%:*}/sdk.log")" -eq 1
+done
+SDK_RAISE_AT=1 SDK_RAISE=InternalServerError:503 SDK_RAISE_TIMES=1 SDK_REQ_ID=req_a-1 PERSONA_UAT_RETRY_PAUSE=0 SDK_TEXTS="$(cr_texts 'let me think about it' "$ACT")" SDK_IN=7 SDK_OUT=3 provm rt-corr "$R1"
+CASE="5xx retry (R6): the corrective call is retried after a 5xx too: answer is the action, tokens of the two successful calls (20), one attempt line"
+check python3 - "$work/rt-corr/out" "$rc" "$work/rt-corr/err" <<'PY'
+import json, sys
+assert sys.argv[2] == "0" and json.loads(open(sys.argv[1]).read()) == {"usage": {"tokens": 20}, "action": {"type": "shell", "command": "ls"}}
+assert open(sys.argv[3]).read() == "persona-uat-provider-attempt: request_id=req_a-1 status=503\n"
+PY
+
+# R5: the agent replays the provider's blocks and answers with the tool result
+TUA='{"usage":{"tokens":10},"action":{"type":"shell","command":"echo hi"},"assistant":[{"type":"thinking","thinking":"","signature":"S1"},{"type":"tool_use","id":"toolu_AAA","name":"act","input":{"action":"shell","command":"echo hi"}}],"tool_use_id":"toolu_AAA"}'
+TUB='{"usage":{"tokens":10},"action":{"type":"shell","tool":"nosuchtool","args":["x"]},"assistant":[{"type":"tool_use","id":"toolu_BBB","name":"act","input":{"action":"shell","tool":"nosuchtool","args":["x"]}}],"tool_use_id":"toolu_BBB"}'
+TUC='{"usage":{"tokens":10},"action":{"type":"finish","findings":[]},"assistant":[{"type":"tool_use","id":"toolu_CCC","name":"act","input":{"action":"finish","findings":[]}}],"tool_use_id":"toolu_CCC"}'
+agent tl-loop "[$TUA,$TUB,$TUC]"
+CASE="agent loop (R5): an answer with assistant and tool_use_id is replayed unchanged as the next assistant message, followed by a user message with the tool result text and that tool_use_id"
+check python3 - "$work/tl-loop/fp.log" <<'PY'
+import json, sys
+c = [json.loads(l)["req"]["messages"] for l in open(sys.argv[1])]
+assert len(c) == 3, len(c)
+m = c[1]
+assert [x["role"] for x in m] == ["user", "assistant", "user"], m
+assert m[1] == {"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": "S1"}, {"type": "tool_use", "id": "toolu_AAA", "name": "act", "input": {"action": "shell", "command": "echo hi"}}]}, m[1]
+assert m[2]["tool_use_id"] == "toolu_AAA" and isinstance(m[2]["content"], str) and "hi" in m[2]["content"], m[2]
+PY
+CASE="agent loop (R5): the refused-unknown-tool path replays the blocks and answers with the refusal text and the tool_use_id too"
+check python3 - "$work/tl-loop/fp.log" <<'PY'
+import json, sys
+m = [json.loads(l)["req"]["messages"] for l in open(sys.argv[1])][2]
+assert [x["role"] for x in m] == ["user", "assistant", "user", "assistant", "user"], m
+assert m[3]["content"] == [{"type": "tool_use", "id": "toolu_BBB", "name": "act", "input": {"action": "shell", "tool": "nosuchtool", "args": ["x"]}}], m[3]
+assert m[4]["tool_use_id"] == "toolu_BBB" and m[4]["content"].startswith("refused: unknown tool"), m[4]
+assert m[2].get("tool_use_id") == "toolu_AAA"
+PY
+agent tl-plain '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo hi"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]'
+CASE="agent loop (R5): an answer without assistant and tool_use_id behaves as today: the assistant content is the JSON replay string and the user message has no tool_use_id key"
+check python3 - "$work/tl-plain/fp.log" <<'PY'
+import json, sys
+m = [json.loads(l)["req"]["messages"] for l in open(sys.argv[1])][1]
+assert isinstance(m[1]["content"], str) and json.loads(m[1]["content"]) == {"action": "shell", "command": "echo hi"}, m[1]
+assert sorted(m[2]) == ["content", "role"] and "hi" in m[2]["content"], m[2]
+PY
+BUDGET=1000 agent tl-forced "[$(printf '%s' "$TUA" | sed 's/"tokens":10/"tokens":400/g')]"
+CASE="agent loop (R5): the forced final-finish call keeps the tool_use_id on its last message, with the finish instruction appended to the tool result text and asking for a finish through the act tool"
+check python3 - "$work/tl-forced/fp.log" <<'PY'
+import json, sys
+calls = [json.loads(l)["req"]["messages"] for l in open(sys.argv[1])]
+assert len(calls) == 4, len(calls)
+last = calls[-1][-1]
+assert last["role"] == "user" and last["tool_use_id"] == "toolu_AAA", last
+t = last["content"].lower()
+assert "hi" in t and "token budget" in t and "findings so far" in t and "finish" in t and "act" in t, t
+assert calls[-1][-2]["content"][-1]["id"] == "toolu_AAA", calls[-1][-2]
+PY
+CASE="agent loop (R5): the system prompt names the act tool and no longer says to reply with a JSON object and nothing else"
+check python3 - "$work/tl-loop/fp.log" <<'PY'
+import json, re, sys
+s = json.loads(open(sys.argv[1]).readline())["req"]["system"]
+assert re.search(r"\bact\b", s) and "act tool" in s.replace("`", "") or "`act`" in s, s
+assert "exactly one JSON object" not in s and "JSON object and nothing else" not in s, s
+PY
 
 echo "persona-uat-agent: $pass passed, $failn failed"
 test "$failn" -eq 0
