@@ -1590,13 +1590,112 @@ for bad in 'othername|{"type":"tool_use","id":"t1","name":"other","input":{"acti
            'badaction|{"type":"tool_use","id":"t1","name":"act","input":{"action":"dance"}}|persona-uat-provider: unknown action' \
            'badfinding|{"type":"tool_use","id":"t1","name":"act","input":{"action":"finish","findings":[{"kind":"x","text":"y"}]}}|persona-uat-provider: a finding is not exactly {kind: blocking|friction, text: non-empty string}'; do
   IFS='|' read -r nm blk want <<<"$bad"
-  SDK_REPLIES="$(rep "$(reply "$TXP,$blk")")" provm "tu-bad-$nm" "$R1"
+  one="$(reply "$TXP,$blk")"      # an invalid act input is corrected twice (see below): the model repeats the same call, and the third fails closed
+  SDK_REPLIES="$(rep "$one" "$one" "$one")" provm "tu-bad-$nm" "$R1"
   CASE="tool-use reply (R2): a bad tool call ($nm) fails closed like a bad text action: exit 1, nothing on stdout, stderr starts '$want'"
   check test "$rc" -eq 1 -a ! -s "$work/tu-bad-$nm/out"
   check grep -q "^$(printf '%s' "$want" | sed 's/[][\.*^$|]/\\&/g')" "$work/tu-bad-$nm/err"
 done
-CASE="tool-use reply (R2): a tool call with a non-act name or an invalid input is never corrected: ONE create call"
-check test "$(grep -c '"create"' "$work/tu-bad-nocmd/sdk.log")" -eq 1 -a "$(grep -c '"create"' "$work/tu-bad-othername/sdk.log")" -eq 1
+CASE="tool-use reply (R2): a tool call with a non-act name is never corrected (ONE create call); an invalid input is corrected twice, so the third repeat fails (THREE create calls)"
+check test "$(grep -c '"create"' "$work/tu-bad-nocmd/sdk.log")" -eq 3 -a "$(grep -c '"create"' "$work/tu-bad-othername/sdk.log")" -eq 1
+# act-call correction (R1-R3, R5, R6): a tool call whose input fails the action check is answered with an is_error tool_result, at most twice per request line
+BADC='{"type":"tool_use","id":"toolu_bad1","name":"act","input":{"action":"shell","tool":"cosign","command":"cosign version"},"caller":null}'
+BADC2='{"type":"tool_use","id":"toolu_bad2","name":"act","input":{"action":"shell","tool":"cosign","command":"cosign version"}}'
+BADC3='{"type":"tool_use","id":"toolu_bad3","name":"act","input":{"action":"shell","tool":"cosign","command":"cosign version"}}'
+GOODC='{"type":"tool_use","id":"toolu_good","name":"act","input":{"action":"shell","tool":"cosign","args":["version"]}}'
+NOARGS='a tool action needs args (a list of strings) and no command'
+SDK_REPLIES="$(rep "$(reply "$TH,$TXP,$BADC" tool_use 100 50)" "$(reply "$GOODC" tool_use 10 5)")" provm ac-one "$R1"
+CASE="act correction (R1): a malformed act call (tool with command, not args) is not fatal: exit 0, TWO create calls, nothing on stderr"
+check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/ac-one/sdk.log")" -eq 2 -a ! -s "$work/ac-one/err"
+CASE="act correction (R1): the second call's messages are the request's, then the model's own turn (the reply's blocks as dicts), then a user tool_result with is_error true and the fixed reason for that tool_use id"
+check creates ac-one '
+m = c[1]["messages"]
+assert m[:1] == c[0]["messages"] and len(m) == 3, m
+assert m[1] == {"role": "assistant", "content": [{"type": "thinking", "thinking": "", "signature": "SIG-abc=="}, {"type": "text", "text": "calling"},
+    {"type": "tool_use", "id": "toolu_bad1", "name": "act", "input": {"action": "shell", "tool": "cosign", "command": "cosign version"}}]}, m[1]
+u = m[2]
+assert u["role"] == "user" and isinstance(u["content"], list) and len(u["content"]) == 1, u
+b = u["content"][0]
+assert b["type"] == "tool_result" and b["tool_use_id"] == "toolu_bad1" and b["is_error"] is True, b
+assert "a tool action needs args (a list of strings) and no command" in json.dumps(b["content"]), b
+assert "tool_use_id" not in u, u
+assert [t["name"] for t in c[1]["tools"]] == ["act"] and c[1]["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}, c[1]
+'
+CASE="act correction (R2): one answer line with the GOOD action, the good call's blocks and tool_use_id, and tokens summed over both calls (150 + 15 = 165)"
+check python3 - "$work/ac-one/out" <<'PY'
+import json, sys
+t = open(sys.argv[1]).read()
+assert t.endswith("\n") and t.count("\n") == 1, t
+a = json.loads(t)
+assert a["action"] == {"type": "shell", "tool": "cosign", "args": ["version"]} and a["usage"] == {"tokens": 165}, a
+assert a["tool_use_id"] == "toolu_good" and a["assistant"] == [{"type": "tool_use", "id": "toolu_good", "name": "act", "input": {"action": "shell", "tool": "cosign", "args": ["version"]}}], a
+assert sorted(a) == ["action", "assistant", "tool_use_id", "usage"], a
+PY
+CASE="act correction (R6): neither stdout nor stderr of the corrected run holds the text of the model's reply"
+check test -s "$work/ac-one/out"
+check none_match 'calling' "$work/ac-one/err" "$work/ac-one/out"
+SDK_REPLIES="$(rep "$(reply "$BADC" tool_use 10 5)" "$(reply "$BADC2" tool_use 10 5)" "$(reply "$GOODC" tool_use 10 5)")" provm ac-two "$R1"
+CASE="act correction (R2): two malformed calls then a good one pass: exit 0, three create calls, one answer line with the good action and id, tokens of all three calls (45)"
+check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/ac-two/sdk.log")" -eq 3 -a "$(wc -l <"$work/ac-two/out" | tr -d ' ')" -eq 1 -a ! -s "$work/ac-two/err"
+check python3 - "$work/ac-two/out" <<'PY'
+import json, sys
+a = json.loads(open(sys.argv[1]).read())
+assert a["usage"] == {"tokens": 45} and a["tool_use_id"] == "toolu_good" and a["action"] == {"type": "shell", "tool": "cosign", "args": ["version"]}, a
+PY
+CASE="act correction (R1): the third call's messages hold both corrections in order (request, turn 1, error 1, turn 2, error 2), each error naming its own tool_use id"
+check creates ac-two '
+m = c[2]["messages"]
+assert len(m) == 5 and m[:3] == c[1]["messages"], m
+assert m[3]["role"] == "assistant" and m[3]["content"][0]["id"] == "toolu_bad2", m[3]
+b = m[4]["content"][0]
+assert m[4]["role"] == "user" and b["type"] == "tool_result" and b["tool_use_id"] == "toolu_bad2" and b["is_error"] is True, m[4]
+assert "a tool action needs args (a list of strings) and no command" in json.dumps(b["content"]), b
+'
+SDK_REPLIES="$(rep "$(reply "$TH,$TXP,$BADC" tool_use 10 5)" "$(reply "$BADC2" tool_use 10 5)" "$(reply "$BADC3" tool_use 10 5)" "$(reply "$GOODC" tool_use 10 5)")" provm ac-three "$R1"
+CASE="act correction (R3): a third malformed call in one turn fails as today: exit 1, nothing on stdout, exactly THREE create calls (the good fourth reply is never fetched)"
+check test "$rc" -eq 1 -a ! -s "$work/ac-three/out" -a "$(grep -c '"create"' "$work/ac-three/sdk.log")" -eq 3
+CASE="act correction (R3): stderr is the one line 'persona-uat-provider: <reason of the third malformed call>', with no reply text"
+check test "$(cat "$work/ac-three/err")" = "persona-uat-provider: $NOARGS"
+SDK_REPLIES="$(rep "$(reply "$BADC" tool_use 10 5)" "$(reply "$GOODC" tool_use 10 5)")" provm ac-line2 "$R1"$'\n'"$R3"
+CASE="act correction (R3): the limit is per request line: each of two request lines gets its own corrections (two answer lines, 3 create calls in all for a bad+good, then the second line's own calls)"
+check test "$rc" -eq 0 -a "$(wc -l <"$work/ac-line2/out" | tr -d ' ')" -eq 2
+for bad in 'noargs-shell|{"action":"shell"}|a shell action needs a non-empty command and no args' \
+           'nofind|{"action":"finish"}|' \
+           'unknown|{"action":"dance"}|unknown action' \
+           'badfinding|{"action":"finish","findings":[{"kind":"x","text":"y"}]}|a finding is not exactly {kind: blocking|friction, text: non-empty string}' \
+           'notobj|"shell"|'; do
+  IFS='|' read -r nm inp want <<<"$bad"
+  blk="{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"act\",\"input\":$inp}"
+  SDK_REPLIES="$(rep "$(reply "$blk" tool_use 10 5)" "$(reply "$GOODC" tool_use 10 5)")" provm "ac-kind-$nm" "$R1"
+  CASE="act correction (R1): a malformed act call of kind '$nm' is answered with an is_error tool_result (exit 0, two calls, the good action is the answer)"
+  check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/ac-kind-$nm/sdk.log")" -eq 2
+  check creates "ac-kind-$nm" '
+b = c[1]["messages"][-1]["content"][0]
+assert b["type"] == "tool_result" and b["tool_use_id"] == "toolu_x" and b["is_error"] is True and b["content"], b
+'
+done
+CASE="act correction (R4): the text-fallback path is unchanged: a reply with no tool call still gets the one corrective call and a second prose reply fails with the shape line (2 calls)"
+SDK_REPLIES="$(rep "$(reply "$TXP" end_turn)")" provm ac-text "$R1"
+check test "$rc" -eq 1 -a ! -s "$work/ac-text/out" -a "$(grep -c '"create"' "$work/ac-text/sdk.log")" -eq 2
+check grep -q '^persona-uat-provider: the reply holds no JSON action' "$work/ac-text/err"
+CASE="act schema (R5): the input_schema sent to the SDK is exact, down to required and additionalProperties false at top level and in a finding"
+check creates ac-one '
+s = c[0]["tools"][0]["input_schema"]
+want = {"type": "object",
+  "properties": {"action": {"type": "string", "enum": ["shell", "finish"]}, "tool": {"type": "string"}, "command": {"type": "string"},
+                 "args": {"type": "array", "items": {"type": "string"}},
+                 "findings": {"type": "array", "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["blocking", "friction"]}, "text": {"type": "string"}},
+                                                         "required": ["kind", "text"], "additionalProperties": False}}},
+  "required": ["action"], "additionalProperties": False}
+def strip(x):      # descriptions are free text; everything else is exact
+    if isinstance(x, dict): return {k: strip(v) for k, v in x.items() if k != "description"}
+    if isinstance(x, list): return [strip(v) for v in x]
+    return x
+got = strip(s)
+assert got["additionalProperties"] is False and got["required"] == ["action"], got
+assert got["properties"]["findings"]["items"]["additionalProperties"] is False and got["properties"]["findings"]["items"]["required"] == ["kind", "text"], got
+assert got == want, got
+'
 # R3: no tool call
 SDK_TEXTS="$(cr_texts 'let me think about it' "$ACT")" provm tu-corr "$R1"
 CASE="no tool call (R3): the corrective call still carries the act tool and the auto tool_choice, and its user turn tells the model to call the act tool"

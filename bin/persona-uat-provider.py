@@ -32,12 +32,20 @@ TOOL = {      # the action as a tool: the API hands it back as a tool_use block 
             "command": {"type": "string"},
             "args": {"type": "array", "items": {"type": "string"}},
             "findings": {"type": "array", "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["blocking", "friction"]}, "text": {"type": "string"}},
-                                                      "required": ["kind", "text"]}},
+                                                      "required": ["kind", "text"], "additionalProperties": False}},
         },
         "required": ["action"],
+        "additionalProperties": False,
     },
 }
 TOOL_CHOICE = {"type": "auto", "disable_parallel_tool_use": True}      # current models reject a forced tool_choice when they think; the system prompt asks for the call and the corrective turn asks again
+
+
+CORRECTIONS = 2          # a tool call whose input fails the action check is answered with an error result this many times per request, then the persona fails
+
+
+class BadAction(Exception):
+    """an action that fails its check: said back to the model for a tool call, a failure for a reply in text"""
 
 
 def fail(msg):
@@ -48,7 +56,7 @@ def fail(msg):
 def finding(f):
     if (not isinstance(f, dict) or sorted(f) != ["kind", "text"] or f["kind"] not in ("blocking", "friction")
             or not isinstance(f["text"], str) or not f["text"].strip()):
-        fail("a finding is not exactly {kind: blocking|friction, text: non-empty string}")
+        raise BadAction("a finding is not exactly {kind: blocking|friction, text: non-empty string}")
     return {"kind": f["kind"], "text": f["text"]}
 
 
@@ -70,7 +78,10 @@ def parse_action(text, shape=""):
     obj = find_action(text)
     if obj is None:
         fail("the reply holds no JSON action" + shape)
-    return check_action(obj)
+    try:
+        return check_action(obj)
+    except BadAction as e:
+        fail(str(e))
 
 
 def check_action(obj):
@@ -78,25 +89,25 @@ def check_action(obj):
     if kind == "shell":
         tool = obj.get("tool")
         if "tool" in obj and not isinstance(tool, str):
-            fail("tool is not a string")
+            raise BadAction("tool is not a string")
         if "tool" not in obj or tool == "shell":
             cmd = obj.get("command")
             if not isinstance(cmd, str) or not cmd.strip() or "args" in obj:
-                fail("a shell action needs a non-empty command and no args")
+                raise BadAction("a shell action needs a non-empty command and no args")
             out = {"type": "shell", "command": cmd}
             if "tool" in obj:
                 out = {"type": "shell", "tool": tool, "command": cmd}
             return out
         args = obj.get("args")
         if "command" in obj or not isinstance(args, list) or not args or not all(isinstance(x, str) for x in args):
-            fail("a tool action needs args (a list of strings) and no command")
+            raise BadAction("a tool action needs args (a list of strings) and no command")
         return {"type": "shell", "tool": tool, "args": args}
     if kind == "finish":
         fs = obj.get("findings")
         if not isinstance(fs, list):
-            fail("a finish needs a findings list")
+            raise BadAction("a finish needs a findings list")
         return {"type": "finish", "findings": [finding(f) for f in fs]}
-    fail("unknown action")
+    raise BadAction("unknown action")
 
 
 def safe_id(v):
@@ -137,7 +148,10 @@ def wire(m):
     """a message as the API takes it: a user message that answers a tool call (tool_use_id) becomes its tool_result block; an assistant message
     holding the blocks of a tool call (thinking included) goes back untouched"""
     if isinstance(m, dict) and "tool_use_id" in m:
-        return {"role": m["role"], "content": [{"type": "tool_result", "tool_use_id": m["tool_use_id"], "content": m["content"]}]}
+        result = {"type": "tool_result", "tool_use_id": m["tool_use_id"], "content": m["content"]}
+        if m.get("is_error"):
+            result["is_error"] = True
+        return {"role": m["role"], "content": [result]}
     return m
 
 
@@ -183,9 +197,8 @@ def serve():
         if client is None:
             import anthropic    # imported only here: the SDK is installed (hash-pinned) by the persona jobs and nowhere else
             client = anthropic.Anthropic(max_retries=RETRIES)
-        messages, total = req["messages"], 0
-        extra = {}
-        for attempt in range(2):
+        messages, total, asked, fixes = req["messages"], 0, False, 0
+        while True:
             resp = create(client, req, messages)
             text = "".join(b.text for b in resp.content if getattr(b, "type", None) == "text")
             u = resp.usage
@@ -195,21 +208,34 @@ def serve():
             total += tokens[0] + tokens[1]
             call = tool_call(resp)
             if call is not None:
-                obj = call.input
                 # the turn goes back to the API exactly as received (thinking blocks included): the agent keeps it and replays it with the tool's result
-                extra = {"assistant": [b.model_dump(mode="json", exclude_none=True) for b in resp.content], "tool_use_id": call.id}
+                turn = [b.model_dump(mode="json", exclude_none=True) for b in resp.content]
+                try:
+                    if not isinstance(call.input, dict):
+                        raise BadAction("the tool call's input is not an object")
+                    action = check_action(call.input)
+                except BadAction as e:
+                    if fixes == CORRECTIONS:
+                        fail(str(e))
+                    fixes += 1      # the model is told what was wrong, as the tool's error result, and answers again
+                    messages = messages + [{"role": "assistant", "content": turn}, {"role": "user", "tool_use_id": call.id, "content": str(e), "is_error": True}]
+                    continue
+                extra = {"assistant": turn, "tool_use_id": call.id}
                 break
             obj = find_action(text)
             if obj is not None:
+                try:
+                    action = check_action(obj)
+                except BadAction as e:
+                    fail(str(e))
+                extra = {}
                 break
-            if attempt or getattr(resp, "stop_reason", None) == "refusal":      # a refused turn is a failure with its reason: asking again gets the same refusal
+            if asked or getattr(resp, "stop_reason", None) == "refusal":      # a refused turn is a failure with its reason: asking again gets the same refusal
                 fail("the reply holds no JSON action" + reply_shape(resp, text))
             # a model may end its turn (thinking on) with prose and no action: one corrective turn asks for the action alone
+            asked = True
             messages = messages + ([{"role": "assistant", "content": text}] if text.strip() else []) + [{"role": "user", "content": ASK_ACTION}]
-        if not isinstance(obj, dict):
-            fail("the tool call's input is not an object")
-        print(json.dumps(dict({"usage": {"tokens": total}, "action": check_action(obj)}, **extra)), flush=True)
-
+        print(json.dumps(dict({"usage": {"tokens": total}, "action": action}, **extra)), flush=True)
 
 try:
     serve()
