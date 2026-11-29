@@ -9,12 +9,13 @@ Please use [GitHub's private vulnerability reporting](https://github.com/fosters
 for this repository rather than a public issue. If that's unavailable, open
 an issue asking for a private channel and we'll follow up.
 
-## Patch commitment
+## Patch targets
 
 Security patches are never withheld from the free tier — the same fix ships
-to every user, on the same day, regardless of license. Paid tiers add a
-written SLA commitment; the free tier gets the same patches on a
-best-effort basis.
+to every user, on the same day, regardless of license. Our security response
+targets are the same for every user: critical and high, 14 days; medium,
+30 days; low, the next regular release. A written statement counts as a
+response. These are targets, not guarantees, and there are no service credits.
 
 **Scope of the target (commercially reasonable efforts, target 48 hours):**
 
