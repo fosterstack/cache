@@ -61,7 +61,7 @@ With `strategy: Recreate` the old pod is stopped first and the new pod starts af
 What the lines tell you (the full list is in [logging](logging.md)):
 
 - **Did the old server stop cleanly?** In `fscache-old-pod.log`, `fscache: shutting down` means it received `SIGTERM` and began to stop. Then look for the lines that say it did not finish cleanly: `fscache: store close failed; unclean marker kept` and `fscache: shutdown marker not cleared; next start will reconcile` (every version), and `fscache: unclean marker kept, next start reconciles` (v0.3 and later). The old log alone cannot show a clean stop: a pod killed after `terminationGracePeriodSeconds` can end at `shutting down` with none of these lines after it. The sure signal is in the new pod's log, in the next point.
-- **Did the new server reconcile?** In `fscache-new-pod.log`, `fscache: unclean shutdown detected, reconciling stores before serving` followed by `fscache: reconciled` (with `adopted_blobs`, `dropped_records` and `removed_temp_files`) means the data directory was left unclean by the run before it. A log with neither line means the run before it had stopped cleanly. This holds the same way when the new server is the earlier version after a rollback.
+- **Did the new server reconcile?** In `fscache-new-pod.log`, `fscache: unclean shutdown detected, reconciling stores before serving` followed by `fscache: reconciled` (with `adopted_blobs`, `dropped_records` and `removed_temp_files`) means the data directory was left unclean by the run before it. If the log reaches `fscache: starting` with neither line before it, the run before it had stopped cleanly. This holds the same way when the new server is the earlier version after a rollback.
 
 ## Go back
 
