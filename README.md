@@ -93,13 +93,13 @@ Not yet shipped:
 - **Production use beyond our own CI.** Nobody is running this in a real build pipeline yet except us.
 - **A Helm chart.** To deploy to Kubernetes today, you apply the plain manifests in [docs/kubernetes.md](docs/kubernetes.md).
 - **The paid tiers.** Single sign-on, high-availability replication, and the license key that unlocks them are not built. Everything in this repository is the free MIT core.
-- **A CVE patch commitment you can hold us to.** We aim to ship fixes for dependency CVEs (publicly listed security vulnerabilities) within 48 hours of public disclosure. That is an intention, not a contractual promise. It will not become one until the paid tiers exist. The detection half already runs today. We rescan the current release's images daily. If a CVE is disclosed against bytes we already shipped, an issue is raised without anyone remembering to look.
+- **Published security response targets.** Our security response targets: critical and high, 14 days; medium, 30 days; low, the next regular release. The detection half already runs today. We rescan the current release's images daily. If a CVE is disclosed against bytes we already shipped, an issue is raised without anyone remembering to look.
 
 We track this work in this repo's issues, which is also where you can argue with the roadmap. There is no published schedule. The list above shows direction, not dates.
 
 There is no waitlist and no signup. Pull the image and run it. The quickstart above is the whole gate.
 
-The full core (eviction, size limits, metrics) is free under MIT: see [`LICENSE`](LICENSE). Paid tiers add single sign-on (SSO), high-availability (HA) replication, a 48-hour CVE response target, and compliance support. They sit on top of the same open core. Nothing is withheld from the free tier for security.
+The full core (eviction, size limits, metrics) is free under MIT: see [`LICENSE`](LICENSE). Paid tiers add single sign-on (SSO), high-availability (HA) replication, and compliance support. They sit on top of the same open core. Nothing is withheld from the free tier for security.
 
 The security evidence itself is public and free. These are published with every release, and anyone can verify them with no account and no purchase:
 
@@ -258,7 +258,7 @@ We extracted the first set of requirements from the code and docs. Since Sep 8, 
   When paid features ship, there will be traffic that you configure: an identity provider for SSO, and peer replicas for replication. Those are connections to endpoints you choose, never to FosterStack.
 
   You can check the current behavior yourself. Run `lsof -nP -a -p <pid> -i` against a running server. It shows one listening socket and accepted inbound connections, nothing else.
-- See [`SECURITY.md`](SECURITY.md) for the vulnerability disclosure process and the 48-hour response target.
+- See [`SECURITY.md`](SECURITY.md) for the vulnerability disclosure process and our published security response targets.
 
 ## License
 

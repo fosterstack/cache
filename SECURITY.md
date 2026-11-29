@@ -15,20 +15,20 @@ Security patches are never withheld from the free tier — the same fix ships
 to every user, on the same day, regardless of license. Our security response
 targets are the same for every user: critical and high, 14 days; medium,
 30 days; low, the next regular release. A written statement counts as a
-response. These are targets, not guarantees, and there are no service credits.
+response.
 
-**Scope of the target (commercially reasonable efforts, target 48 hours):**
+**What the targets cover:**
 
 - **Upstream fix exists** (the common case — a dependency ships a patched
-  version): remediation is the version bump, shipped within the target
-  window.
-- **No upstream fix exists**: within the same window we publish an
+  version): remediation is the version bump, shipped within the target for
+  its severity.
+- **No upstream fix exists**: within the same target we publish an
   assessment (affected / not-affected, with justification — a VEX
   statement) plus a mitigation path (config workaround, feature disable, or
   a vendored patch for small pure-Go dependencies), and track to closure.
 
-This is a target, not a contractual penalty clause, and it does not promise
-fix-authorship timelines for code this project doesn't control.
+The targets do not cover fix-authorship timelines for code this project
+doesn't control.
 
 ## v0.1.0 and the pre-remediation pipeline <!-- pinned: historical -->
 
