@@ -339,15 +339,14 @@ files on the GitHub release — see [Verify our images](verify-images.md).
 
 There are no darwin or windows images: containers on those platforms run a
 Linux VM, and it pulls `linux/*` like any other Linux host. There is no native
-macOS binary from v0.3.0 either; on a Mac, run the image. <!-- pinned: historical -->
+macOS binary either; on a Mac, run the image.
 
 ## Troubleshooting without a shell in the image
 
 The production image has no shell, so `docker exec ... sh` into it fails.
 That is deliberate — see [Platforms and multi-arch images](#platforms-and-multi-arch-images)
 above and the [variant docs](verify-images.md#the-images-have-no-shell).
-From v0.3.0 there is no `:debug` image (it is only on earlier releases, see <!-- pinned: historical -->
-[verify-images.md](verify-images.md#releases-before-v030)): you bring the
+There is no `:debug` image: you bring the
 tools in a separate container that shares the server's namespaces.
 
 ```sh

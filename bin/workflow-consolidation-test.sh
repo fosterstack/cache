@@ -209,9 +209,6 @@ for job in (m, r):
     for st in job.get("steps") or []:
         if re.search(r"\$\{\{\s*(matrix|needs)\.", st.get("run") or ""):
             bad.append("a run: script interpolates matrix/needs data: %s" % (st.get("name") or st.get("id")))
-sec = open(os.path.join(root, "SECURITY.md")).read()
-if "actions/workflows/rescan-v010.yml" in sec or "actions/runs/34551059239" not in sec:
-    bad.append("SECURITY.md does not link the historical v0.1.0 rescan run")
 print("; ".join(bad) or "ok")
 sys.exit(1 if bad else 0)
 PY

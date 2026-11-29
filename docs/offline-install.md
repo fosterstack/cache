@@ -103,8 +103,6 @@ for on the disconnected side too: run the two verify steps of
 [Copy-paste: the whole set](#copy-paste-the-whole-set-on-the-connected-machine),
 the release key check and the checksum check, before you transfer anything.
 
-A release before v0.3.0 carries a short-lived certificate instead of a key: verify it as shown in [Install FosterStack Cache](install.md). <!-- pinned: historical -->
-
 For a container tarball, verify the pulled image before exporting it (same
 `cosign verify` invocation as [Verify our images](verify-images.md)) — do
 this step while you still have registry access.

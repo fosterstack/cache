@@ -79,11 +79,11 @@ With the container or the binary, run the earlier tag, digest or archive the sam
 
 ### Can an earlier version read a data directory a later version wrote?
 
-This is what the code of v0.2.2 and of v0.3 shows. Both keep the same three things in the data directory: the file `.unclean-shutdown`, the `blobs` directory and the index `meta.db`. Neither writes a version number into them, and neither refuses a directory because of which version wrote it. The index is a bbolt database with one bucket, `entries`, whose records are the same 16 bytes in both. Both versions use the same bbolt version.
+This is what the code of v0.2.2 and of v0.3 shows. Both keep the same three things in the data directory: the file `.unclean-shutdown`, the `blobs` directory and the index `meta.db`. Neither writes a version number into them, and neither refuses a directory because of which version wrote it. The index is a bbolt database with one bucket, `entries`, whose records are the same 16 bytes in both. Both versions use the same bbolt version. <!-- pinned: historical -->
 
 The differences are small, and the first one matters:
 
-- A key whose last path segment starts with two dots (`..`) is stored in a different folder by v0.3 than by v0.2.2. The earlier version looks for it in its own folder and does not find it, so on v0.2.2 a request for such a key can fail with a server error (500) instead of missing. Every other key is stored in the same place by both.
+- A key whose last path segment starts with two dots (`..`) is stored in a different folder by v0.3 than by v0.2.2. The earlier version looks for it in its own folder and does not find it, so on v0.2.2 a request for such a key can fail with a server error (500) instead of missing. Every other key is stored in the same place by both. <!-- pinned: historical -->
 - v0.3 writes the files of uploads in progress to `blobs/+tmp`. If the stores were not closed cleanly, the earlier version removes the leftover files there on its next start. It leaves the empty `+tmp` directory in place.
 - The earlier version does not remove the folders that eviction leaves empty. v0.3 does.
 

@@ -2,15 +2,12 @@
 
 Every FosterStack Cache release is signed and provenance-attested — not by
 us claiming it, but by a chain you can check yourself
-in under a minute, with `cosign` and `gh` plus standard tools (`curl`,
+in under a minute, with `cosign` plus standard tools (`curl`,
 `sed`, `jq`, `base64`, `sha256sum` or `shasum`).
 
-None of the commands below for v0.3.0 and later needs a GitHub token or a registry <!-- pinned: historical -->
+None of the commands below needs a GitHub token or a registry
 login. They find the release and fetch files with `curl`, and check them
 with `cosign`, `sha256sum` or `shasum`, `jq` and `base64`.
-
-Only the `gh attestation verify` commands of the earlier chain read GitHub's
-attestation API, and those need a token. They are marked "before v0.3.0". <!-- pinned: historical -->
 
 Run this once to find the current release. The other commands use the result:
 
@@ -18,14 +15,6 @@ Run this once to find the current release. The other commands use the result:
 VER=$(curl -fsSL https://api.github.com/repos/fosterstack/cache/releases/latest \
         | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
 ```
-
-This page covers v0.3.0 and later. <!-- pinned: historical -->
-
-A release before v0.3.0 was built by the <!-- pinned: historical -->
-earlier eight-stage chain. It has a `-debug` image and darwin archives.
-Where its commands differ, they are marked "before v0.3.0", <!-- pinned: historical -->
-and they are gathered under
-[Releases before v0.3.0](#releases-before-v030). <!-- pinned: historical -->
 
 ## 1. Verify the signature
 
@@ -49,26 +38,6 @@ signatures the Sign stage made, after checking each against the public key.
 Each signature is also recorded in Rekor, a public
 transparency log.
 
-A release before v0.3.0 carries a short-lived certificate instead of a key. <!-- pinned: historical -->
-The command below is for v0.2.x. Verify it against the exact identity of the signing workflow, tied to the
-release tag, and not against "any workflow in this repo":
-
-```sh
-cosign verify ghcr.io/fosterstack/cache:${VER} \
-  --certificate-identity="https://github.com/fosterstack/cache/.github/workflows/stage-promote.yml@refs/tags/v${VER}" \
-  --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
-```
-
-The signing workflow depends on the release. The v0.2.x releases of the earlier chain <!-- pinned: historical -->
-were signed by `stage-promote.yml` (the one in the command above), a workflow file
-that exists in those releases' tags and not in v0.3.0 and later. The earliest release, <!-- pinned: historical -->
-v0.1.0, was signed by the old `release.yml`. For that release, use <!-- pinned: historical -->
-`--certificate-identity-regexp='^https://github.com/fosterstack/cache/.github/workflows/release.yml@'` instead. <!-- pinned: historical -->
-
-Sigstore's Fulcio (its certificate service) issued that certificate from a
-GitHub Actions OIDC token (a short-lived proof of identity from GitHub) at the
-moment the release workflow ran.
-
 ## 2. Verify the provenance
 
 **The provenance** answers a different question: what *produced* these
@@ -77,7 +46,7 @@ which workflow file and which run. That is more than a signature over the
 artifact. A valid signature with no provenance tells you who signed, but not
 how the thing was built.
 
-From v0.3.0 the Sign stage (the `sign` job of `release.yml`) writes and signs the provenance. <!-- pinned: historical -->
+The Sign stage (the `sign` job of `release.yml`) writes and signs the provenance.
 It signs with the release key, through the cloud key service (the `kms-sign` step).
 The Release stage verifies the provenance before anything is published.
 
@@ -100,7 +69,7 @@ chain" below.
 
 ## 2b. Verify the whole chain
 
-From v0.3.0 the chain has five stages: Build, Sign, Rebuild, Check and Release <!-- pinned: historical -->
+The chain has five stages: Build, Sign, Rebuild, Check and Release
 (see [`RELEASING.md`](../RELEASING.md)). Each stage checks the work before it:
 
 - Release verifies the signed records of the stages before it.
@@ -159,15 +128,13 @@ Witness can check. The release guide,
 
 **Verifying the release manifest.** Before the GitHub release is published, the
 Release stage attaches the release manifest to each public image digest
-(production and `-fips`; releases before v0.3.0 also `-debug`). <!-- pinned: historical -->
+(production and `-fips`).
 It attaches the manifest as a cosign attestation (predicate type
 `https://fosterstack.com/attestations/release-manifest/v1`), signed with the
 release key. The attestation is stored as a referrer of the image, so you find it
 through the image digest and not through a separate tag. It goes to GHCR, which is
 authoritative, and to the Docker Hub mirror, on a best-effort basis.
 
-The attestation exists from v0.2.1 on. v0.1.0 has none, so the command below fails there. <!-- pinned: historical -->
-v0.3.0 and later attach it too, signed with our release key. <!-- pinned: historical -->
 The Sign stage made that signature, with the release key. `release-manifest.json` is also a release file, covered by the signed `release-files.sha256`.
 
 The `release-manifest.json` on the release page has the same content. It has
@@ -181,11 +148,7 @@ cosign verify-attestation --key release.rsa.pub \
   ghcr.io/fosterstack/cache:${VER} > manifest-att.json
 ```
 
-`release.rsa.pub` is the release public key that you fetched in section 1. For a
-v0.2.x release, whose attestation carries a certificate made for `stage-promote.yml`, replace <!-- pinned: historical -->
-`--key release.rsa.pub` with `--certificate-identity
-"https://github.com/fosterstack/cache/.github/workflows/stage-promote.yml@refs/tags/v${VER}"
---certificate-oidc-issuer https://token.actions.githubusercontent.com`.
+`release.rsa.pub` is the release public key that you fetched in section 1.
 
 The OpenVEX, CSAF and inspector-filters files on the release page have no
 signature of their own. Two things cover them: the sha256 values recorded in the
@@ -226,90 +189,6 @@ One practical note: Docker Hub limits anonymous pulls by the **puller's** IP
 and login, not by anything we control. If you hit a limit, authenticate with
 any free Docker account or pull from GHCR.
 
-### Releases before v0.3.0 <!-- pinned: historical -->
-
-The rest of this section, and the `-debug` image in section 3, describe the
-earlier eight-stage chain, releases v0.2.x. Its stages were the `stage-*.yml`
-workflow files in those releases' tags; v0.3.0 and later have no such files, and <!-- pinned: historical -->
-`release.yml` signs everything. It signed one predicate (a signed statement) per
-stage on the image digest.
-
-Every stage of the release chain signs its own statement about the exact
-digest you pulled, and you can verify each one independently. This is the one
-that implies all the others:
-
-```sh
-gh attestation verify oci://ghcr.io/fosterstack/cache:${VER} \
-  --repo fosterstack/cache \
-  --signer-workflow fosterstack/cache/.github/workflows/stage-authorize.yml \
-  --predicate-type https://fosterstack.com/attestations/release-authorization/v1
-```
-
-That statement exists only if the authorization stage verified the full
-graph for this digest: admission, build, image assembly, reproducibility,
-one scan verdict per scanner, and acceptance. Its predicate body lists the
-Rekor log index of everything it checked. Pinning `--signer-workflow` is what
-makes this "signed by the authorization stage" and not merely "signed by
-something in this repo."
-
-**These chain predicates exist for releases built by the new chain (v0.2.1 and later, the first published release built by the new chain). The previous release carries only the image signature and SLSA provenance shown above.** <!-- pinned: historical -->
-
-`gh attestation verify` reads GitHub's attestation API, so it needs a token in
-the environment (`GH_TOKEN` or `gh auth login`), even for a public repo. The
-token authenticates you to the API, not to the image. The image pull and the
-**cosign** verification below are the fully anonymous routes. Use those when
-you need "no credentials."
-
-The individual statements can all be verified with the same command shape
-(`--predicate-type <type>`):
-
-| Predicate type | Signed by | Says |
-|---|---|---|
-| `https://fosterstack.com/attestations/image-build/v1` | the image-assembly stage | how this digest was assembled: base digest, binary hashes, Dockerfile hash |
-| `https://fosterstack.com/attestations/reproducibility/v1` | the reproducibility stage | an independent rebuild produced this exact digest |
-| `https://fosterstack.com/attestations/scan-trivy/v1` (also `-grype`, `-snyk`) | the verification stage | this digest was scanned clean by that scanner, with its version and database state |
-| `https://fosterstack.com/attestations/acceptance/v1` | the acceptance stage | the per-AC acceptance results for this digest |
-| `https://fosterstack.com/attestations/release-authorization/v1` | the authorization stage | the whole graph above verified; this digest is approved for this version |
-| `https://fosterstack.com/attestations/publication/v1` | the promotion stage | the publication-phase results: the anonymous verification and every-tag anonymous pull passed for this digest |
-
-**Resolving the deferred release ACs.** Because the release manifest is
-attached BEFORE publication, its `ac_results` shows the two publication
-ACs (the release is signed and attested; it is available anonymously) as
-`deferred-to-publication`, and its `publication_evidence` field points
-here. Their **pass** outcome lives in the separate publication attestation
-above — verify it (needs a token), pinned to the promotion workflow and
-this release ref:
-
-```sh
-# Verify the attestation AND extract its predicate as JSON, then assert
-# the two release ACs are pass and bound to this tag/digest - a signature
-# alone is not the outcome.
-gh attestation verify oci://ghcr.io/fosterstack/cache:${VER} \
-  --repo fosterstack/cache \
-  --predicate-type https://fosterstack.com/attestations/publication/v1 \
-  --signer-workflow fosterstack/cache/.github/workflows/stage-promote.yml \
-  --source-ref "refs/tags/v${VER}" \
-  --format json \
-  --jq '.[0].verificationResult.statement.predicate' > /tmp/pub.json
-
-# tag binding, then both ACs pass:
-jq -e --arg t "v${VER}" '.tag == $t' /tmp/pub.json >/dev/null \
-  && jq -e '[.publication_ac_results[] | select(.ac=="REQ-REL-001-AC1" or .ac=="REQ-REL-002-AC1") | .result] | (length==2 and all(.=="pass"))' /tmp/pub.json >/dev/null \
-  && echo "publication outcomes: REQ-REL-001-AC1 and REQ-REL-002-AC1 both pass for v${VER}"
-```
-
-The `--jq` and `jq` commands read the predicate's `publication_ac_results`
-directly. That way you check the outcome fields, and not only that a
-signature exists.
-
-The scanner list lives in
-[`.github/policy/scanners.json`](../.github/policy/scanners.json). The
-per-scanner types follow that list, not this table.
-
-`release-manifest.json` on the release page carries the same evidence in
-one file: every digest, both registry references, the result for each
-acceptance criterion, and the Rekor log indexes.
-
 ## 3. Which tags to verify
 
 | Tag | Shell | What it is |
@@ -319,14 +198,12 @@ acceptance criterion, and the Rekor log indexes.
 | `X.Y` | — | Floating: moves to every final release of that line |
 | `X` / `latest` | — | Floating: move only when the release is the highest released version |
 
-There is no base image from v0.3.0 on: each image holds only the packages named in <!-- pinned: historical -->
+There is no base image: each image holds only the packages named in <!-- pinned: historical -->
 [`build/apko.yaml`](../build/apko.yaml) (base layout, time zone data and `fscache`),
 pinned by the lock files in `build/locks/`.
 
 Both variants of every release are signed the same way. The `-fips` image has
-its exact tag only; it has no floating tags. Releases before v0.3.0 also had <!-- pinned: historical -->
-`X.Y.Z-debug` and the floating `debug` and `fips` tags; v0.3.0 and later do <!-- pinned: historical -->
-not.
+its exact tag only; it has no floating tags.
 
 ### The images have no shell
 
@@ -376,18 +253,6 @@ vulnerability affects the image.) These children list with the platform
 lines. Signatures and the other attestations are separate artifacts, tied to the
 index digest. The digests we sign and attest for a release are the final
 index's digests.
-
-### The `-debug` image, before v0.3.0 <!-- pinned: historical -->
-
-Those releases also shipped `:X.Y.Z-debug` (and `:debug`) on Google's
-`gcr.io/distroless/static:debug-nonroot` base, which adds busybox under
-`/busybox/` (no `/bin/sh`, no package manager; the shell is `/busybox/sh`,
-uid 65532):
-
-```sh
-docker run -it --entrypoint /busybox/sh ghcr.io/fosterstack/cache:debug
-kubectl exec -it <pod> -- /busybox/sh      # a pod running the :debug tag
-```
 
 ## 4. Verify the binary archives
 
@@ -440,12 +305,6 @@ spec:
                       (the contents of release.rsa.pub, fetched from the release tag)
                       -----END PUBLIC KEY-----
 ```
-
-This policy is for v0.3.0 and later, whose images are signed with the release key. <!-- pinned: historical -->
-A release before v0.3.0 carries a certificate. <!-- pinned: historical -->
-For v0.2.x, use a certificate attestor with the identity of
-`stage-promote.yml` at the release tag and the issuer
-`https://token.actions.githubusercontent.com` instead.
 
 This is a starting point, not a turnkey compliance artifact. Review it against
 your own cluster's admission-control setup.
