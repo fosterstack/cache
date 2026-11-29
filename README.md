@@ -87,13 +87,13 @@ Shipped:
 - **Release pipeline.** We publish signed container images (production and `-fips`) on GHCR (GitHub's container registry), with provenance attached. We also publish bare Linux binaries and a signed checksums file. Only CI builds a release. Each release image is built once, then built a second time independently to check the two match. The scans and acceptance tests run on the first build's exact digest, and that same digest is what we publish: the bytes we tested are the bytes you pull. A daily rescan re-checks the current release. [`RELEASING.md`](RELEASING.md) describes the pipeline stage by stage.
 - **Acceptance tests.** Acceptance tests run before every release. They build a real multi-module Gradle project from scratch, twice. The second build must get real `FROM-CACHE` hits (Gradle's label for a task result restored from a cache). The sample's local build cache is off, so a hit is evidence that the remote cache served it. There is no benchmark suite yet. These tests check correctness, not speed.
 - **Deployment docs.** [Install](docs/install.md) (binaries and systemd), [Docker](docs/docker-deploy.md) (with sizing), [Kubernetes](docs/kubernetes.md), [Gradle](docs/gradle.md), [Maven](docs/maven.md), and [disconnected networks](docs/offline-install.md).
+- **Security response targets.** We publish them in [`SECURITY.md`](SECURITY.md): critical and high, 14 days; medium, 30 days; low, the next regular release. We rescan the current release's images daily. If a CVE is disclosed against bytes we already shipped, an issue is raised without anyone remembering to look.
 
 Not yet shipped:
 
 - **Production use beyond our own CI.** Nobody is running this in a real build pipeline yet except us.
 - **A Helm chart.** To deploy to Kubernetes today, you apply the plain manifests in [docs/kubernetes.md](docs/kubernetes.md).
 - **The paid tiers.** Single sign-on, high-availability replication, and the license key that unlocks them are not built. Everything in this repository is the free MIT core.
-- **Published security response targets.** Our security response targets: critical and high, 14 days; medium, 30 days; low, the next regular release. The detection half already runs today. We rescan the current release's images daily. If a CVE is disclosed against bytes we already shipped, an issue is raised without anyone remembering to look.
 
 We track this work in this repo's issues, which is also where you can argue with the roadmap. There is no published schedule. The list above shows direction, not dates.
 
