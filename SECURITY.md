@@ -166,5 +166,4 @@ The apks of a release are signed with one release key; its public half is commit
 
 ## Supported versions
 
-Latest minor release. This section will be updated once a release history
-exists.
+Only the latest minor release gets fixes.
