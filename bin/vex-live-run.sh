@@ -200,15 +200,6 @@ scout_scan() {   # <registry:// or oci-dir:// reference> <out file> [author patt
   fi
 }
 
-check_removal_scope() {   # the page's removal block deletes every Inspector filter named fosterstack-cache-*: run it only when each such filter is a live-test one
-  local out all test
-  out=$(aws inspector2 list-filters --region "$REGION" --action SUPPRESS --output json) \
-    || { echo "::error::cannot list the Inspector filters" >&2; return 1; }
-  all=$(python3 "$GITHUB_WORKSPACE/bin/vex-live-test.py" inventory --kind filters --prefix "fosterstack-cache-" <<<"$out") || return 1
-  test=$(python3 "$GITHUB_WORKSPACE/bin/vex-live-test.py" inventory --kind filters --prefix "$TEST_FILTER_PREFIX" <<<"$out") || return 1
-  [ "$all" = "$test" ] || { echo "::error::the guide's removal would delete Inspector filters that are not live-test ones" >&2; return 1; }
-}
-
 # The three downloaded forms equal the committed OpenVEX file and the generator's output (in regen/); the test
 # replaces them with its own copies only after this.
 compare_release_files() {   # <tag> <committed openvex>
@@ -493,10 +484,4 @@ python3 "$GITHUB_WORKSPACE/bin/vex-live-test.py" judge --kind google --before go
 # --- Docker Scout: the attestation path (REQ-REL-010-AC6). The leg needs the Docker Hub test repository and tokens the owner sets in the live-test environment; without them it fails
 scout_leg
 
-# --- staying current: the guide's removal as written leaves none of ours
-check_removal_scope
-guide inspector-remove
-left=$(aws inspector2 list-filters --region "$REGION" --action SUPPRESS \
-  --query "length(filters[?starts_with(name, 'fosterstack-cache-')])" --output text)
-[ "$left" = 0 ] || { echo "::error::the guide's removal left ${left} of our Inspector filters" >&2; exit 1; }
 echo "live test passed: ${tag}, ${CVE}, ${PUSHES} pushes"

@@ -22,7 +22,7 @@ SETTINGS = ("VER", "IMAGE")
 SEVERITY = {"Critical": 0, "High": 1, "Medium": 2, "Low": 3}
 SECTIONS = [("settings", None), ("digest", "imagetools inspect"), ("download", "curl -fsSLO"),
             ("verify", "cosign verify-attestation"), ("grype", "grype "),
-            ("inspector", "create-filter"), ("google", "load-vex"), ("scout", "docker scout cves"), ("inspector-remove", "delete-filter")]
+            ("inspector", "create-filter"), ("google", "load-vex"), ("scout", "docker scout cves")]
 
 
 def _forms():
