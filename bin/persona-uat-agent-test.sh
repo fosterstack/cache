@@ -1387,6 +1387,63 @@ done
 rawl p-d-type40 InternalServerError:500 'SDK_BODY={"error":{"type":"'"$(printf 'a%.0s' $(seq 40))"'"}}'
 CASE="provider (AC1): an error type of exactly 40 letters is kept"
 check test "$(sed -n 2p "$work/p-d-type40/err" | cut -d' ' -f3)" = "error_type=$(printf 'a%.0s' $(seq 40))"
+# R1 (message line): a 4xx status with a body {"error":{"message":<string>}} adds exactly ONE line `persona-uat-provider-message: <m>` directly after the detail line and before the provider's own line;
+# m is the message with each run of whitespace made one space and the ends stripped, every character outside printable ASCII made `?`, then cut to 200 characters
+mbody() { printf '{"type":"error","error":{"type":"invalid_request_error","message":%s}}' "$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
+nmsg() { grep -c '^persona-uat-provider-message: ' "$work/$1/err" || true; }
+for rz in BadRequestError:400 NotFoundError:404 RateLimitError:429; do
+  nm="p-msg-${rz%%:*}"
+  rawl "$nm" "$rz" SDK_REQ_ID=req_abc "SDK_BODY=$(mbody 'prompt is too long: 250000 tokens > 200000 maximum')"
+  CASE="provider (R1): ${rz%%:*} (status ${rz#*:}) with an error body message writes reason, detail, 'persona-uat-provider-message: <message>', then its own line, in that order, exit 1 and nothing on stdout"
+  check test "$rc" -eq 1 -a ! -s "$work/$nm/out"
+  check test "$(sed -n 1p "$work/$nm/err")" = "persona-uat-provider-reason: ${rz%%:*} HTTP ${rz#*:}"
+  check test "$(sed -n 2p "$work/$nm/err" | cut -c1-29)" = "persona-uat-provider-detail: "
+  check test "$(sed -n 3p "$work/$nm/err")" = "persona-uat-provider-message: prompt is too long: 250000 tokens > 200000 maximum"
+  check test "$(sed -n 4p "$work/$nm/err" | cut -c1-21)" = "persona-uat-provider:"
+  check test "$(nmsg "$nm")" -eq 1
+done
+for n in 199 200 201 400; do
+  rawl p-msg-len BadRequestError:400 "SDK_BODY=$(mbody "$(printf 'a%.0s' $(seq "$n"))")"
+  CASE="provider (R1): a message of $n characters is written whole up to 200 and cut at 200 beyond, on one line"
+  check test "$(sed -n 3p "$work/p-msg-len/err")" = "persona-uat-provider-message: $(printf 'a%.0s' $(seq $((n > 200 ? 200 : n))))"
+  check test "$(nmsg p-msg-len)" -eq 1
+done
+rawl p-msg-ws BadRequestError:400 "SDK_BODY=$(mbody "$(printf '  first line\n\nsecond\t\tline   third \r\n ')")"
+CASE="provider (R1): runs of whitespace (newlines, tabs, spaces) in the message become one space and the ends are stripped, so the message is one line"
+check test "$(sed -n 3p "$work/p-msg-ws/err")" = "persona-uat-provider-message: first line second line third"
+check test "$(nmsg p-msg-ws)" -eq 1
+rawl p-msg-wscut BadRequestError:400 "SDK_BODY=$(mbody "$(printf 'a%.0s' $(seq 198))   $(printf 'b%.0s' $(seq 10))")"
+CASE="provider (R1): whitespace is collapsed before the cut at 200 (198 a, a run of spaces, then b gives 198 a, one space, one b)"
+check test "$(sed -n 3p "$work/p-msg-wscut/err")" = "persona-uat-provider-message: $(printf 'a%.0s' $(seq 198)) b"
+rawl p-msg-uni BadRequestError:400 "SDK_BODY=$(mbody "$(printf 'caf\xc3\xa9 \xe2\x82\xac100 a\x07b \xf0\x9f\x98\x80')")"
+CASE="provider (R1): each character outside printable ASCII (accent, euro sign, control character, emoji) becomes one '?'"
+check test "$(sed -n 3p "$work/p-msg-uni/err")" = "persona-uat-provider-message: caf? ?100 a?b ?"
+for mb in '{"error":{"type":"x"}}' '{"error":{"message":5}}' '{"error":{"message":null}}' '{"error":{"message":["a"]}}' '{"error":{"message":"   "}}' '{"error":{"message":" \n\t "}}' '{"error":{"message":""}}' '{"error":"text"}' '{"message":"top level"}' '[1,2]'; do
+  rawl p-msg-none BadRequestError:400 "SDK_BODY=$mb"
+  CASE="provider (R1): a 400 whose body is not {error:{message:<non-blank string>}} writes no message line (body '$(printf %.30s "$mb")')"
+  check test "$(nmsg p-msg-none)" -eq 0
+  check test "$(sed -n 3p "$work/p-msg-none/err" | cut -c1-21)" = "persona-uat-provider:"
+done
+for rz in InternalServerError:500 InternalServerError:503 OverloadedError:529; do
+  rawl p-msg-5xx "$rz" "SDK_BODY=$(mbody 'SECRET-BODY-MESSAGE')"
+  CASE="provider (R1): ${rz%%:*} (status ${rz#*:}) writes no message line and never the body's message"
+  check test "$(nmsg p-msg-5xx)" -eq 0 -a "$(grep -c 'SECRET-BODY-MESSAGE' "$work/p-msg-5xx/err")" -eq 0
+done
+rawl p-msg-nostatus APIConnectionError:none "SDK_BODY=$(mbody 'SECRET-BODY-MESSAGE')"
+CASE="provider (R1): an error without an integer status writes no message line"
+check test "$(nmsg p-msg-nostatus)" -eq 0 -a "$(grep -c 'SECRET-BODY-MESSAGE' "$work/p-msg-nostatus/err")" -eq 0
+rawl p-msg-wie WorkloadIdentityError:401 SDK_ERR=invalid_grant SDK_ERR_DESC=jti_reused SDK_REQ_ID=req_abc "SDK_BODY=$(mbody 'SECRET-BODY-MESSAGE')"
+CASE="provider (R1): a WorkloadIdentityError writes no message line even with a body message"
+check test "$(nmsg p-msg-wie)" -eq 0 -a "$(grep -c 'SECRET-BODY-MESSAGE' "$work/p-msg-wie/err")" -eq 0
+check test "$(sed -n 2p "$work/p-msg-wie/err")" = "persona-uat-provider-detail: invalid_grant jti_reused req_abc"
+# the message line holds the body's message only: no request content, no key, nothing of the exception's own text
+mkdir -p "$work/p-msg-content"; : >"$work/p-msg-content/sdk.log"; rc=0
+env PERSONA_UAT_RETRY_PAUSE=0 SDK_RAISE=BadRequestError:400 "SDK_BODY=$(mbody 'bad thing')" SDK_TEXT=x SDK_LOG="$work/p-msg-content/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
+  python3 "$provider" <<<'{"model":"M","system":"SYSMARK-12","messages":[{"role":"user","content":"USERMARK-1234"}]}' >"$work/p-msg-content/out" 2>"$work/p-msg-content/err" || rc=$?
+CASE="provider (R1): the message line holds the body's message only, and no request content, key or exception text is anywhere on stderr"
+check test "$rc" -eq 1 -a "$(sed -n 3p "$work/p-msg-content/err")" = "persona-uat-provider-message: bad thing"
+check test "$(sed -n 1,3p "$work/p-msg-content/err" | grep -c 'SYSMARK\|USERMARK\|SECRET-MODEL-KEY\|sk-abcdefghijklmnop\|Bearer abc')" -eq 0
+check test "$(grep -c 'SYSMARK\|USERMARK\|SECRET-MODEL-KEY' "$work/p-msg-content/err")" -eq 0
 # the content of the system prompt and the messages never reaches the detail line (only counts)
 mkdir -p "$work/p-dcontent"; : >"$work/p-dcontent/sdk.log"; rc=0
 PERSONA_UAT_RETRY_PAUSE=0 SDK_RAISE=InternalServerError:500 SDK_TEXT=x SDK_LOG="$work/p-dcontent/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
@@ -1882,6 +1939,60 @@ assert not told.startswith("refused: "), told
 assert len(json.load(open(d + "/out.json"))["commands"]) == 1
 PY
 done
+
+# R3 (documentation, expected to pass already): the on-call-engineer's first model request is valid by the Messages API's documented rules, built as the job builds it, and has the structure of the readme-evaluator's
+mkdir -p "$work/r3"
+python3 - "$root/bin/persona-uat.py" "$agent" "$provider" >"$work/r3/out" 2>&1 <<'PY' || true
+import importlib.util, json, re, sys
+def load(n, p):
+    s = importlib.util.spec_from_file_location(n, p); m = importlib.util.module_from_spec(s); s.loader.exec_module(m); return m
+drv, ag, pv = (load("r3_" + str(i), p) for i, p in enumerate(sys.argv[1:4]))
+tools = {"kind": {"endpoint": "https://kind:6443", "kubeconfig": "kubeconfig", "namespace": "persona"}}
+def request(instr):
+    req = {"persona": "x", "instructions": instr, "docs_dir": "/d", "endpoint": "http://127.0.0.1:18080", "image": "ghcr.io/fosterstack/cache:rc", "model": "M", "token_budget": 1000, "tools": tools}
+    return {"system": ag.system_prompt(req), "messages": [{"role": "user", "content": ag.first_message(req)}], "tools": [pv.TOOL], "tool_choice": pv.TOOL_CHOICE, "max_tokens": pv.MAX_TOKENS}
+oncall = request(drv.RC_ON_CALL % "ghcr.io/fosterstack/cache:rc" + " " + drv.CLASSIFY)
+readme = request(drv.INSTRUCTIONS["readme-evaluator"] + " " + drv.CLASSIFY)
+def text_ok(s):
+    assert isinstance(s, str) and s.strip(), s
+    assert "\x00" not in s and not re.search("[\ud800-\udfff]", s)
+    s.encode("utf-8")
+def schema_ok(s):
+    assert isinstance(s, dict) and s.get("type") in ("string", "number", "integer", "boolean", "array", "object", "null"), s
+    if "enum" in s:
+        assert isinstance(s["enum"], list) and s["enum"] and all(isinstance(e, str) for e in s["enum"]), s
+    if s["type"] == "array" and "items" in s:
+        schema_ok(s["items"])
+    if s["type"] == "object":
+        props = s.get("properties", {})
+        assert isinstance(props, dict)
+        for v in props.values():
+            schema_ok(v)
+        assert isinstance(s.get("required", []), list) and all(r in props for r in s.get("required", [])), s
+def valid(r):
+    text_ok(r["system"])
+    assert len(r["messages"]) == 1 and r["messages"][0]["role"] == "user"
+    text_ok(r["messages"][0]["content"])
+    assert r["tools"]
+    for t in r["tools"]:
+        assert re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", t["name"]), t["name"]
+        assert t["input_schema"]["type"] == "object"
+        schema_ok(t["input_schema"])
+    tc = r["tool_choice"]
+    assert tc["type"] == "auto" and isinstance(tc["disable_parallel_tool_use"], bool), tc
+    assert isinstance(r["max_tokens"], int) and not isinstance(r["max_tokens"], bool) and r["max_tokens"] > 0
+valid(oncall)
+print("valid")
+for k in ("tools", "tool_choice", "max_tokens"):
+    assert oncall[k] == readme[k], k
+assert [m["role"] for m in oncall["messages"]] == [m["role"] for m in readme["messages"]]
+assert set(oncall) == set(readme)
+print("same-structure")
+PY
+CASE="on-call request (R3): the on-call-engineer's first request, built as the job builds it (RC_ON_CALL + CLASSIFY, kind tool), is valid by the Messages API rules: system and one user message are non-empty UTF-8 text, the tool name and schema are valid, tool_choice is auto, max_tokens is a positive integer"
+check grep -qx valid "$work/r3/out"
+CASE="on-call request (R3): it has the same tools, tool_choice, max_tokens and message roles as the readme-evaluator's request, differing only in the system and message text"
+check grep -qx same-structure "$work/r3/out"
 
 echo "persona-uat-agent: $pass passed, $failn failed"
 test "$failn" -eq 0

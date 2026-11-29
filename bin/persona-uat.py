@@ -806,7 +806,9 @@ def provider_reason(err):
     if len(parts) == 3 and parts[0].isascii() and parts[0].isidentifier() and parts[1] == "HTTP" and (parts[2] == "none" or (parts[2].isascii() and parts[2].isdigit() and len(parts[2]) == 3)):
         rest = all_lines[len(all_lines) - all_lines[::-1].index(line):][:1]      # the last failure line's own next line: the provider's detail, never a transcript line
         if rest and rest[0].startswith("persona-uat-provider-detail: "):
-            return ": " + " ".join(parts) + " " + rest[0].partition(": ")[2][:200]
+            after = all_lines[len(all_lines) - all_lines[::-1].index(line) + 1:][:1]      # the provider's message line, only when it directly follows the detail
+            said = " message=" + after[0].partition(": ")[2][:200] if after and after[0].startswith("persona-uat-provider-message: ") else ""
+            return ": " + " ".join(parts) + " " + rest[0].partition(": ")[2][:200] + said
         return ": " + " ".join(parts)
     return ""
 

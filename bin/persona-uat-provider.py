@@ -138,6 +138,17 @@ def error_type(e):
     return t if isinstance(t, str) and t.isascii() and t.replace("_", "").isalpha() and len(t) <= 40 else "none"
 
 
+def api_message(e):
+    """the API's own words for a 4xx (the error body's message, which never holds the request): printable ASCII, one line, 200 characters at most, else "" """
+    body = getattr(e, "body", None)
+    err = body.get("error") if isinstance(body, dict) else None
+    msg = err.get("message") if isinstance(err, dict) else None
+    status = getattr(e, "status_code", None)
+    if not isinstance(msg, str) or isinstance(status, bool) or not isinstance(status, int) or not 400 <= status < 500:
+        return ""
+    return "".join(c if " " <= c <= "~" else "?" for c in " ".join(msg.split()))[:200]
+
+
 def size(req):
     def chars(c):
         return len(c) if isinstance(c, str) else sum(len(b.get("text", "")) if isinstance(b, dict) and isinstance(b.get("text"), str) else 0 for b in c) if isinstance(c, list) else 0
@@ -248,6 +259,8 @@ except Exception as e:      # an SDK error, an auth error, a network error: the 
         # what the API said about the request, never its content: the id to quote to support, the error's type and the request's size (a 500 can be a request that ran out of time)
         sys.stderr.write("persona-uat-provider-detail: request_id=%s error_type=%s messages=%d chars=%d max_tokens=%d\n"
                          % (safe_id(getattr(e, "request_id", None)), error_type(e), SENT[0], SENT[1], MAX_TOKENS))
+        if api_message(e):      # a 4xx says what is wrong with the request: without it a 400 is blind
+            sys.stderr.write("persona-uat-provider-message: %s\n" % api_message(e))
     else:
         # the SDK holds only the provider's OAuth fields in this error (no token): the one line that says why the sign-in was refused
         vals = [" ".join(v.split()) if isinstance(v, str) and v.strip() else "none" for v in (getattr(e, a, None) for a in ("error", "error_description", "request_id"))]
