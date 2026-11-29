@@ -350,9 +350,10 @@ for s in "${scanners[@]}"; do
   dbs="[]"
   if [ "$s" = osv-scanner ]; then   # the databases the scans used, read from the downloaded files (REQ-CHAIN-006-AC15)
     # OSV rewrites an ecosystem's all.zip only when that ecosystem changes, so over a quiet weekend its newest record is old though it was downloaded fresh in this job;
-    # the age of OSV's own export is the Last-Modified of the all-ecosystems all.zip, which every export run rewrites (HEAD only: the 3 GB file is not downloaded)
+    # the age of OSV's own export is the Last-Modified of the all-ecosystems all.zip, which every export run rewrites (HEAD only: the 3 GB file is not downloaded); the clock is read again after the HEAD, since an export OSV publishes during the scans is newer than `$now`
     if curl --fail --silent --show-error --head --max-time 60 https://osv-vulnerabilities.storage.googleapis.com/all.zip > "$tmp/osv-export.headers" \
-       && dbs=$(python3 bin/check-osv-db.py "$osvcache" "$tmp/osv-ecos" "$now" "$MAX_AGE" "$tmp/osv-export.headers"); then :
+       && osv_now=$(date +%s) && [[ "$osv_now" =~ ^[0-9]+$ ]] \
+       && dbs=$(python3 bin/check-osv-db.py "$osvcache" "$tmp/osv-ecos" "$osv_now" "$MAX_AGE" "$tmp/osv-export.headers"); then :
     else dbs="[]"; verdict=fail; echo "check-scan: the osv databases could not be judged: OSV's export time was not read or a database check failed" >&2; fi
   elif [ -z "$db_url" ]; then
     verdict=fail

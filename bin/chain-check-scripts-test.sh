@@ -253,7 +253,16 @@ EOF
   chmod +x "$fake/$1"
 }
 mkfake grype 0 120; mkfake osv-scanner 0 80; mkfake trivy 0 5
-printf '#!/usr/bin/env bash\n[ "$*" != "+%%s" ] || { echo "$FAKE_NOW"; exit 0; }\nexec /bin/date "$@"\n' > "$fake/date"; chmod +x "$fake/date"
+# the fake clock prints FAKE_NOW; once the fake curl has logged a --head call (the log is emptied per run) and FAKE_NOW_AFTER_HEAD is set, that later value
+cat > "$fake/date" <<'EOF'
+#!/usr/bin/env bash
+if [ "$*" = "+%s" ]; then
+  if [ -n "${FAKE_NOW_AFTER_HEAD:-}" ] && grep -q '^curl .*--head' "$FAKE_LOG" 2>/dev/null; then echo "$FAKE_NOW_AFTER_HEAD"; else echo "$FAKE_NOW"; fi
+  exit 0
+fi
+exec /bin/date "$@"
+EOF
+chmod +x "$fake/date"
 # AC15: a fake curl for OSV's all-ecosystems export. Logs `curl ARGS`; with --head and the export URL it prints the response headers (also to the file of -D/--dump-header/-o/--output).
 # FAKE_OSV_EXPORT_MODIFIED = the Last-Modified value (default 4 h before FAKE_NOW), FAKE_OSV_EXPORT_RC = exit code,
 # FAKE_OSV_EXPORT_HEADERS = ok | none (no last-modified line) | garbage (an unparsable one)
@@ -713,6 +722,10 @@ FAKE_OSV_EXPORT_MODIFIED="Wed, 07 Oct 2026 00:00:00 GMT" want_fail "AC15 an osv 
 if grep -Fqi export <<< "$out"; then ok "AC15 the stale-export message names the export"; else bad "AC15 stale-export message lacks 'export': ${out:0:140}"; fi
 FAKE_OSV_EXPORT_MODIFIED="Wed, 07 Oct 2026 00:00:00 GMT" FAKE_OSV_MODIFIED=2026-10-09T23:00:00Z want_fail "AC15 a stale export (72 h) fails even when the newest record is fresh" "older than 48 hours" "${SCAN[@]}"
 FAKE_OSV_EXPORT_MODIFIED="Sun, 11 Oct 2026 00:00:00 GMT" want_fail "AC15 an osv export last modified a day after now fails closed" "future" "${SCAN[@]}"
+# the HEAD runs after the scans: an export OSV publishes during them is dated after the scan-start clock, and is judged by the clock read after the HEAD
+FAKE_NOW_AFTER_HEAD=$((FAKE_NOW + 3600)) FAKE_OSV_EXPORT_MODIFIED="Sat, 10 Oct 2026 00:20:00 GMT" want_ok "AC15 an osv export published 20 min after the scan started, before the clock read after the HEAD, passes" "${SCAN[@]}"
+if grep -Fqi future <<< "$out"; then bad "AC15 an export published during the scans was called future: ${out:0:140}"; else ok "AC15 an export published during the scans is not reported as in the future"; fi
+FAKE_NOW_AFTER_HEAD=$((FAKE_NOW + 3600)) FAKE_OSV_EXPORT_MODIFIED="Sat, 10 Oct 2026 02:00:00 GMT" want_fail "AC15 an osv export dated after the clock read after the HEAD still fails closed" "future" "${SCAN[@]}"
 rm -f "$fx/out/scan-results.json"; FAKE_OSV_EXPORT_HEADERS=none want_fail "AC15 export headers without Last-Modified fail closed" "Last-Modified" "${SCAN[@]}"
 FAKE_OSV_EXPORT_HEADERS=garbage want_fail "AC15 an unparsable export Last-Modified fails closed" "Last-Modified" "${SCAN[@]}"
 rm -f "$fx/out/scan-results.json"; FAKE_OSV_EXPORT_RC=22 run "${SCAN[@]}"
