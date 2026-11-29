@@ -2023,24 +2023,31 @@ for p, t in list(rc.items()) + list(rel.items()):
         continue
     assert ref.lower() not in t.lower() and "release candidate image" not in t.lower(), p
 PY
-CASE="rc: the on-call engineer's text sends it, first (before the install, the upgrade and the rollback), to the product's running endpoint (the one on its 'Endpoint:' line): one request, curl its /healthz, report the answer, and says this endpoint runs the same release candidate image outside the cluster (the cluster's own pods never touch the endpoint whose request counter the guarantee reads); the non-rc on-call text and the other personas' texts are unchanged"
+CASE="rc: the on-call engineer's text sends it, first (before the install, the upgrade and the rollback), to the product's running endpoint (the one on its 'Endpoint:' line): two requests the request counter counts, a PUT of a small test blob (curl -X PUT) to a cache path and a GET of the same path, report the answers; /healthz is no longer an instruction (at most named in the why-sentence); says this endpoint runs the same release candidate image outside the cluster; the non-rc on-call text and the other personas' texts are unchanged"
 check python3 - "$work/rc3" "$driver" <<'PY'
 import importlib.util, json, sys
 rc = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
 sp = importlib.util.spec_from_file_location("drv", sys.argv[2]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
-low = " ".join(rc["on-call-engineer"].lower().split())
-for w in ("endpoint:", "/healthz", "curl", "outside the cluster", "same release candidate image", "one request"):
-    assert w in low, (w, rc["on-call-engineer"])
-for w in ("install", "rollback"):
-    assert low.index("/healthz") < low.index(w), ("the endpoint step comes first, before the " + w, rc["on-call-engineer"])
-assert "report" in low[low.index("/healthz"):], rc["on-call-engineer"]
-assert rc["on-call-engineer"].count("/healthz") == 1, rc["on-call-engineer"]
+t = rc["on-call-engineer"]
+low = " ".join(t.lower().split())
+for w in ("endpoint:", "curl", "outside the cluster", "same release candidate image", "counter", "put", "get"):
+    assert w in low, (w, t)
+assert "-x put" in low, ("a curl PUT with a small body", t)
+for w in ("counter", "put", "get"):
+    for later in ("install", "upgrade", "rollback"):
+        assert low.index(w) < low.index(later), ("the endpoint step comes first: " + w + " before " + later, t)
+assert low.index("put") < low.index("get"), t
+assert "report" in low[low.index("put"):], t
+assert t.count("/healthz") <= 1, t
+if "/healthz" in t:                           # only in the why-sentence, never an instruction to curl it
+    assert "curl /healthz" not in low and "curl the /healthz" not in low and "curl its /healthz" not in low, t
+    assert "not count" in low or "never count" in low or "does not" in low or "not counted" in low, t
 for w in ("and find and read the logs that show what the upgrade and the rollback did, and report what they say.", "install", "0.2.2", "imagepullpolicy"):
     assert w in low, w
-for p, t in rc.items():                       # the others are exactly their own text plus the classification text
+for p, tt in rc.items():                      # the others are exactly their own text plus the classification text
     if p != "on-call-engineer":
-        assert t == m.INSTRUCTIONS[p] + " " + m.CLASSIFY, p
-        assert "healthz" not in t.lower() and "outside the cluster" not in t.lower(), p
+        assert tt == m.INSTRUCTIONS[p] + " " + m.CLASSIFY, p
+        assert "healthz" not in tt.lower() and "outside the cluster" not in tt.lower(), p
 oc = m.INSTRUCTIONS["on-call-engineer"].lower()      # the non-rc text
 assert "healthz" not in oc and "endpoint" not in oc and "outside the cluster" not in oc, oc
 PY
@@ -5834,6 +5841,15 @@ r = m.parse_capture(H + NOTE + "1.0 IP 172.18.0.2.4000 > 8.8.4.4.443: Flags [S],
 assert r["reason"] is None and r["addrs"] == {"8.8.4.4"}, r
 assert P(NOTE)["reason"] is None
 assert "unrecognized" in (P(NOTE + "1.0 this is not a packet line at all\n")["reason"] or "")
+# tcpdump -Z root prints `dropped privs to root` (no 'tcpdump:' prefix): a notice like the others, the capture stays complete
+DROP = "dropped privs to root\n"
+assert m.parse_capture(H + DROP + F, False)["reason"] is None
+r = m.parse_capture(H + DROP + "1.0 IP 172.18.0.2.4000 > 8.8.4.4.443: Flags [S], seq 1, win 1, length 0\n" + F, False)
+assert r["reason"] is None and r["addrs"] == {"8.8.4.4"}, r
+assert m.parse_capture(H + "1.0 IP 172.18.0.2.4000 > 8.8.4.4.443: Flags [S], seq 1, win 1, length 0\n" + DROP + F, False)["reason"] is None
+assert P(DROP)["reason"] is None
+assert "unrecognized" in (P(DROP + "dropped privs to nobody\n")["reason"] or "")
+assert "unrecognized" in (P(DROP + "1.0 this is not a packet line at all\n")["reason"] or "")
 assert m.parse_capture(H + "1 packet captured\n1 packet received by filter\n0 packets dropped by kernel\n", False)["reason"] is None
 PY
 python3 - "$work" <<'PY'
