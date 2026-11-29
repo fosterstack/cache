@@ -171,7 +171,7 @@ ok(all(c in rel_cmds for c in cnr_cos), "%s: every cosign command of the cannot-
 # verify-key.md; no other such line; and the fenced text of each file is the text it had before the pointer (a hash), so no command changed.
 import hashlib
 POINTER = re.compile(r"\]\((?:\./|docs/)?verify-key\.md(#[^)]*)?\)")
-for var, steps, digest in (("INSTALL_DOC", 1, "6b6b650e5b71a45d"), ("OFFLINE_DOC", 1, "c75993fe0923fc77"), ("VEX_DOC", 1, "78465f536ebd9e2d")):
+for var, steps, digest in (("INSTALL_DOC", 1, "f01e6911814dc427"), ("OFFLINE_DOC", 1, "7545a1d47b7a5b31"), ("VEX_DOC", 1, "78465f536ebd9e2d")):
     path = os.environ[var]
     text = open(path).read()
     lines = text.split("\n")
@@ -191,13 +191,28 @@ for var, steps, digest in (("INSTALL_DOC", 1, "6b6b650e5b71a45d"), ("OFFLINE_DOC
         ok(len(near) == 1, "%s: one pointer within 6 lines of the release key step at line %d (found %d)" % (path, a + 1, len(near)))
     ok(hashlib.sha256("\n".join(re.findall(r"^```.*?^```", text, re.S | re.M)).encode()).hexdigest()[:16] == digest, "%s: its fenced commands are unchanged" % path)
 # Archive checksum step must fail loudly: no fenced `sha256sum -c` line hides or filters its result, and each page
-# (install, offline-install, verify-images) holds the agreed grep -F + sha256sum -c - form.
-AGREED = re.compile(r'LINE=\$\(grep -F "[^"]*" checksums\.txt\) && echo "\$LINE" \| sha256sum -c -')
+# (install, offline-install, verify-images) holds the agreed exact-name awk + sha256sum -c - form.
+AGREED = re.compile(r'LINE=\$\(awk -v name="\$\{BIN\}_\$\{(?:VERSION|VER)\}_\$\{PLATFORM\}\.tar\.gz" \'\$2 == name \{ print; found = 1 \} END \{ exit !found \}\' checksums\.txt\) && echo "\$LINE" \| sha256sum -c -')
 for path in (os.environ["INSTALL_DOC"], os.environ["OFFLINE_DOC"], os.environ["VERIFY_ONE"]):
     fenced = "\n".join(re.findall(r"^```.*?^```", open(path).read(), re.S | re.M)).split("\n")
     checks = [l for l in fenced if "sha256sum -c" in l]
     ok(not [l for l in checks if "2>/dev/null" in l or "grep OK" in l], "%s: no fenced sha256sum -c line hides its errors or filters for OK" % path)
-    ok(any(AGREED.search(l) for l in fenced), "%s: a fence holds the agreed grep -F checksums.txt && sha256sum -c - step" % path)
+    ok(any(AGREED.search(l) for l in fenced), "%s: a fence holds the agreed exact-name awk checksums.txt && sha256sum -c - step" % path)
+    # Behaviour: run the fenced step against a checksums.txt that also lists the archive's .sbom.json (must pass) and one without the archive (must fail).
+    import subprocess, tempfile
+    step = next(l for l in fenced if AGREED.search(l))
+    vvar = "VER" if "${VER}" in step else "VERSION"
+    with tempfile.TemporaryDirectory() as d:
+        arc = "fscache_0.2.2_linux_amd64.tar.gz"
+        open(os.path.join(d, arc), "w").write("dummy archive\n")
+        sha = hashlib.sha256(b"dummy archive\n").hexdigest()
+        sbom = hashlib.sha256(b"sbom").hexdigest()
+        env = dict(os.environ, BIN="fscache", PLATFORM="linux_amd64"); env[vvar] = "0.2.2"
+        def run(sums):
+            open(os.path.join(d, "checksums.txt"), "w").write(sums)
+            return subprocess.run(["bash", "-c", step], cwd=d, env=env, capture_output=True, text=True).returncode
+        ok(run("%s  %s.sbom.json\n%s  %s\n" % (sbom, arc, sha, arc)) == 0, "%s: the checksum step passes when checksums.txt also lists the archive's .sbom.json" % path)
+        ok(run("%s  %s.sbom.json\n" % (sbom, arc)) != 0, "%s: the checksum step fails when checksums.txt has no line for the archive" % path)
 sys.exit(fails)
 PY
 }
@@ -258,6 +273,6 @@ for v in INSTALL_DOC OFFLINE_DOC VEX_DOC; do
   mutant "$v: the release key command changed, its key name kept" "$v" 's=s.replace("-fsSLO","-fsSL",1)'
 done
 # Checksum step back to the old form that hides errors and filters for OK.
-mutant "install.md: the checksum step back to 2>/dev/null | grep OK" INSTALL_DOC 'import re; s=re.sub(r"LINE=\$\(grep -F [^\n]*sha256sum -c -","grep -F checksums.txt | sha256sum -c - 2>/dev/null | grep OK",s,count=1)'
+mutant "install.md: the checksum step back to 2>/dev/null | grep OK" INSTALL_DOC 'import re; s=re.sub(r"LINE=\$\(awk [^\n]*sha256sum -c -","grep -F checksums.txt | sha256sum -c - 2>/dev/null | grep OK",s,count=1)'
 echo "mutants caught: $caught/$mut"
 [ "$rc" -eq 0 ] && [ "$caught" -eq "$mut" ]

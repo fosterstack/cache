@@ -45,6 +45,46 @@ The cache keeps its entries in one data directory, and the metadata index in it 
 
 If the old server did not exit cleanly, the new one reconciles the store before it serves (see [Kubernetes](kubernetes.md) for how long that can take and how to give it room).
 
+## Keep the old server's log lines
+
+A pod that is replaced takes its log with it, and `kubectl logs deploy/fscache` shows only the current pod. The server writes only to standard output. If your cluster already ships container logs somewhere, the old pod's lines are there. If it does not, capture them yourself before each step: start a follow on the running pod, leave it running through the step, and save the new pod's log once it is up.
+
+```sh
+kubectl logs -f deploy/fscache > fscache-old-pod.log &
+kubectl set image deploy/fscache fscache=ghcr.io/fosterstack/cache:X.Y.Z
+kubectl rollout status deploy/fscache
+kubectl logs deploy/fscache > fscache-new-pod.log
+```
+
+With `strategy: Recreate` the old pod is stopped first and the new pod starts after it, so the two logs never overlap. The container is named `fscache` in the [manifest](kubernetes.md#deployment); use your own name if you changed it.
+
+What the lines tell you (the full list is in [logging](logging.md)):
+
+- **Did the old server stop cleanly?** In `fscache-old-pod.log`, `fscache: shutting down` means it received `SIGTERM` and began to stop. Then look for the lines that say it did not finish cleanly: `fscache: store close failed; unclean marker kept` and `fscache: shutdown marker not cleared; next start will reconcile` (every version), and `fscache: unclean marker kept, next start reconciles` (v0.3 and later). The old log alone cannot show a clean stop: a pod killed after `terminationGracePeriodSeconds` can end at `shutting down` with none of these lines after it. The sure signal is in the new pod's log, in the next point.
+- **Did the new server reconcile?** In `fscache-new-pod.log`, `fscache: unclean shutdown detected, reconciling stores before serving` followed by `fscache: reconciled` (with `adopted_blobs`, `dropped_records` and `removed_temp_files`) means the data directory was left unclean by the run before it. If the log reaches `fscache: starting` with neither line before it, the run before it had stopped cleanly. This holds the same way when the new server is the earlier version after a rollback.
+
 ## Go back
 
-Run the earlier tag or digest the same way. This page does not state whether an older version reads a data directory written by a newer one; if you are unsure, start the earlier version on a fresh data directory ([resetting the cache](docker-deploy.md#resetting-the-cache)).
+Roll back the Deployment to its previous revision, or name the earlier tag or digest, and keep the logs the same way:
+
+```sh
+kubectl logs -f deploy/fscache > fscache-new-pod.log &
+kubectl rollout undo deploy/fscache
+# or: kubectl set image deploy/fscache fscache=ghcr.io/fosterstack/cache:X.Y.Z
+kubectl rollout status deploy/fscache
+kubectl logs deploy/fscache > fscache-rolled-back-pod.log
+```
+
+With the container or the binary, run the earlier tag, digest or archive the same way you ran the new one.
+
+### Can an earlier version read a data directory a later version wrote?
+
+This is what the code of v0.2.2 and of v0.3 shows. Both keep the same three things in the data directory: the file `.unclean-shutdown`, the `blobs` directory and the index `meta.db`. Neither writes a version number into them, and neither refuses a directory because of which version wrote it. The index is a bbolt database with one bucket, `entries`, whose records are the same 16 bytes in both. Both versions use the same bbolt version.
+
+The differences are small, and the first one matters:
+
+- A key whose last path segment starts with two dots (`..`) is stored in a different folder by v0.3 than by v0.2.2. The earlier version looks for it in its own folder and does not find it, so on v0.2.2 a request for such a key can fail with a server error (500) instead of missing. Every other key is stored in the same place by both.
+- v0.3 writes the files of uploads in progress to `blobs/+tmp`. If the stores were not closed cleanly, the earlier version removes the leftover files there on its next start. It leaves the empty `+tmp` directory in place.
+- The earlier version does not remove the folders that eviction leaves empty. v0.3 does.
+
+If you want a certain answer for your own data, copy the data volume first and start the earlier version on the copy, or start it on a fresh data directory ([resetting the cache](docker-deploy.md#resetting-the-cache)).
