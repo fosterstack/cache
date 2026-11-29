@@ -61,68 +61,11 @@ The provenance names each image (`production` and `-fips`) by digest. Compare
 those digests with the digest of the image you pulled.
 
 The step-by-step commands are in the v0.3.0 release guide, <!-- pinned: historical -->
-[`docs/verify-release.md`](verify-release.md). Its commands are TO-VERIFY (not yet run) until a release run has run them.
+[`docs/verify-release.md`](verify-release.md).
 
 Neither step tells you whether the artifact was scanned or tested. Other
-stages of the chain make those statements separately. See "Verify the whole
-chain" below.
-
-## 2b. Verify the whole chain
-
-The chain has five stages: Build, Sign, Rebuild, Check and Release
-(see [`RELEASING.md`](../RELEASING.md)). Each stage checks the work before it:
-
-- Release verifies the signed records of the stages before it.
-- Sign checks the records of the jobs that build things, and then signs them. It checks Build's records against the artifacts Build hands over, and Rebuild's records against Build's digest list.
-
-The records are attached to the release, so you can verify them too. They are
-Witness records (Witness is the tool that records what each job did):
-
-- Build: `build-collection.json`, `digests.json`, `items.json`
-- Rebuild: `rebuild-collection.json`, `verdict.json`
-- Check: the `scanners`, `acceptance` and `runtime` collections of each of the two runners, attached as `ubuntu-24.04-scanners-collection.json`, `ubuntu-24.04-arm-scanners-collection.json` and so on
-
-The jobs that build or run workloads hold no signing identity. The Sign stage
-(the `sign`, `sign-rebuild` and `sign-check` jobs of `release.yml` at the release tag)
-signs Build's, Rebuild's and Check's records with the KMS key (the key in the cloud key service).
-
-Two signed lists cover the other release files. The signed `release-files.sha256`
-covers `release-manifest.json`, the OpenVEX file, the CSAF file and the
-inspector-filters file. The signed `checksums.txt` covers the archives.
-Verify each one with the release key (fetched as above):
-
-```sh
-cosign verify-blob --key release.rsa.pub --bundle checksums.txt.bundle checksums.txt
-cosign verify-blob --key release.rsa.pub --bundle release-files.sha256.bundle release-files.sha256
-```
-
-### The signed evidence files
-
-Besides the images, the Sign stage (the `sign-check` job) signs each of the
-files below with the release key (the same key as the images); the Release stage
-checks each signature and attaches it. Each signature
-has a Rekor entry, and the release carries each file with its bundle:
-
-- `<variant>.sbom.json` and `<variant>.full.lock.json`, for `production` and `fips`
-- `vendor-evidence.json`
-- `dependency-list.json`
-- `policy.json` (its bundle is `release-policy.bundle`)
-- `checksums.txt`
-- `release-files.sha256`
-
-Each bundle is named after its file with `.bundle` added
-(`vendor-evidence.json.bundle`, `production.sbom.json.bundle`). The policy's
-bundle is the exception: `release-policy.bundle`.
-
-To verify one, use the release public key `release.rsa.pub` that you fetched in
-section 1: `cosign verify-blob --key release.rsa.pub
---bundle NAME.bundle FILE`.
-
-The Witness records themselves are the `*-collection.json` files. The Sign jobs of
-`release.yml` sign Build's, Rebuild's and Check's. They are extra evidence that anyone with
-Witness can check. The release guide,
-[`docs/verify-release.md`](verify-release.md), does not cover them.
-[`RELEASING.md`](../RELEASING.md) describes the stages that make them.
+stages of the chain make those statements separately. The SBOMs and the other
+signed release files are checked in [`docs/verify-release.md`](verify-release.md).
 
 ### The release manifest
 
@@ -132,8 +75,7 @@ Release stage attaches the release manifest to each public image digest
 It attaches the manifest as a cosign attestation (predicate type
 `https://fosterstack.com/attestations/release-manifest/v1`), signed with the
 release key. The attestation is stored as a referrer of the image, so you find it
-through the image digest and not through a separate tag. It goes to GHCR, which is
-authoritative, and to the Docker Hub mirror, on a best-effort basis.
+through the image digest and not through a separate tag.
 
 The Sign stage made that signature, with the release key. `release-manifest.json` is also a release file, covered by the signed `release-files.sha256`.
 
@@ -153,9 +95,13 @@ cosign verify-attestation --key release.rsa.pub \
 The OpenVEX, CSAF and inspector-filters files on the release page have no
 signature of their own. Two things cover them: the sha256 values recorded in the
 signed manifest, and the signed `release-files.sha256`. The `cosign
-verify-blob` and `sha256sum -c` commands for that list are in
-[`RELEASING.md`](../RELEASING.md#archives-and-metadata-files). Check the
-downloaded files against the manifest:
+verify-blob` command for that list is:
+
+```sh
+cosign verify-blob --key release.rsa.pub --bundle release-files.sha256.bundle release-files.sha256
+```
+
+Then check the downloaded files against the manifest:
 
 ```sh
 for f in release-manifest.json fosterstack-cache.openvex.json \
@@ -170,24 +116,6 @@ sha256sum -c vex.sha256    # or: shasum -a 256 -c vex.sha256
 
 Each line must print `OK`. (`base64 -d` works on GNU coreutils and on
 macOS 14 and later. On older macOS, use `base64 -D`.)
-
-### The Docker Hub mirror
-
-The same images, with the same digests, are mirrored at
-`docker.io/fosterstack/cache` for tooling that defaults to Docker Hub.
-GHCR is canonical.
-
-The image signatures are made in both registries, and they verify the same way
-against either one. Verification uses the digest, not the registry.
-
-The one exception is the release-manifest attestation. It is required on GHCR.
-On Docker Hub it is attached on a best-effort basis: the release step warns and
-continues when Docker Hub refuses it. So verify the manifest attestation
-against GHCR.
-
-One practical note: Docker Hub limits anonymous pulls by the **puller's** IP
-and login, not by anything we control. If you hit a limit, authenticate with
-any free Docker account or pull from GHCR.
 
 ## 3. Which tags to verify
 

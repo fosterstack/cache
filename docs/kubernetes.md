@@ -479,44 +479,6 @@ spec:
           port: 80
 ```
 
-<details>
-<summary>Legacy Ingress — only if your platform already runs a supported ingress controller</summary>
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: fscache
-  annotations:
-    # ingress-nginx-family syntax. Other controllers spell this differently,
-    # and Gateway API does not use annotations for it at all.
-    nginx.ingress.kubernetes.io/proxy-body-size: "1024m"
-spec:
-  ingressClassName: your-controller
-  tls:
-    - hosts: [cache.example.com]
-      secretName: fscache-tls
-  rules:
-    - host: cache.example.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: fscache
-                port:
-                  number: 80
-```
-
-Note that `ingress-nginx` reached end of maintenance in March 2026 — no further
-releases, bug fixes, or security patches. If that is what your cluster runs, the
-migration is yours to plan; we are not going to recommend you install it. The
-Kubernetes Ingress API itself is not deprecated, and other ingress controllers
-remain actively maintained.
-
-</details>
-
 **Whatever sits in front, it must pass large bodies.** Cache entries are
 routinely tens of megabytes and most proxies default to 1 MiB, which turns into
 silently failed uploads rather than a visible error. The annotation above is

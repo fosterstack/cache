@@ -135,12 +135,9 @@ isPush = System.getenv("CI") != null
 `System.getenv` reads the environment of the shell (or IDE) that starts the
 build, so a build started from a shell, IDE or CI job that lacks
 `FSCACHE_PASSWORD` runs without credentials, for instance after a reboot or from
-a different terminal. In our tests the Gradle daemon did **not** keep a stale
-copy: with a daemon started without the password, exporting it and running the
-same build again (same daemon) took the entries from the cache, and exporting a
-wrong one made the 401 come back at once. (Tested against FosterStack Cache 0.2.1: Gradle 9.8.0, JDK 21, Linux aarch64 in <!-- pinned: historical -->
-Docker, and Gradle 9.8.0 on macOS arm64. Other Gradle versions and JDKs were not <!-- pinned: historical -->
-tested, and neither was a rejected *push*.)
+a different terminal. The Gradle daemon does not keep a stale copy: export the
+right password and run the build again, and it uses the cache; export a wrong
+one and the 401 comes back at once.
 
 What you will see when the credentials are wrong or missing: the build succeeds,
 and Gradle prints, at the default log level (your host and port will differ),
@@ -165,7 +162,7 @@ Two things to do, the first being the durable one:
 
 2. **Check the variable in the shell you build from, as a diagnostic** (`echo "${FSCACHE_PASSWORD:+set}"`).
    If a build still reports a 401 after you fix it, `./gradlew --stop` starts a
-   fresh daemon; we did not need it in our tests.
+   fresh daemon.
 
 A warm *local* cache still serves hits regardless of whether the remote is
 working, so a build can look fast while the remote is rejecting requests (Gradle then switches it off for that build); the

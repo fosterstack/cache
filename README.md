@@ -51,14 +51,14 @@ Every release is signed, and you can check the signatures yourself:
 - Every binary archive is covered by a signed checksums file.
 - The release pipeline's Sign stage signs a SLSA provenance statement (a signed record of how the images were built). The statement names every image by its digest (the hash that identifies the exact image).
 
-["Verifying a release"][releasing-verify] has the commands.
+["Verify a FosterStack Cache release"][releasing-verify] has the commands.
 
 **Website:** [fosterstack.com](https://fosterstack.com) · **Docs:**
 [Install](docs/install.md) · [Docker](docs/docker-deploy.md) ·
 [Kubernetes](docs/kubernetes.md) · [Gradle](docs/gradle.md) ·
 [Maven](docs/maven.md)
 
-[releasing-verify]: RELEASING.md#verifying-a-release
+[releasing-verify]: docs/verify-release.md
 
 ## Why this exists
 
@@ -84,7 +84,7 @@ Shipped:
 - **HTTP surface.** The server answers `GET`, `PUT` and `HEAD`. Basic Auth is optional. Prometheus metrics are at `/metrics`, and a liveness check is at `/healthz`.
 - **A static binary.** It is built with `CGO_ENABLED=0`. It builds and runs today (see below).
 - **CI checks.** CI runs the tests (race-enabled), `go vet`, golangci-lint (staticcheck, plus a repo-wide ban on importing `crypto/md5` and `crypto/sha1`), govulncheck, CodeQL, the full test suite under `GODEBUG=fips140=only`, and the tests of the allowlist check that keeps the public repo to approved files. It also [scans the candidate images](.github/workflows/scan.yml), and OpenSSF Scorecard runs too. The long test suites and the acceptance tests run every night and before each release candidate.
-- **Release pipeline.** We publish signed container images (production and `-fips`) on GHCR (GitHub's container registry), with provenance attached. We also publish bare Linux binaries and a signed checksums file. Only CI builds a release. Each release image is built once, then built a second time independently to check the two match. The scans and acceptance tests run on the first build's exact digest, and that same digest is what we publish: the bytes we tested are the bytes you pull. A daily rescan re-checks the current release. [`RELEASING.md`](RELEASING.md) describes the pipeline stage by stage.
+- **Release pipeline.** We publish signed container images (production and `-fips`) on GHCR (GitHub's container registry), with provenance attached. We also publish bare Linux binaries and a signed checksums file. Only CI builds a release. Each release image is built once, then built a second time independently to check the two match. The scans and acceptance tests run on the first build's exact digest, and that same digest is what we publish: the bytes we tested are the bytes you pull. A daily rescan re-checks the current release.
 - **Acceptance tests.** Acceptance tests run before every release. They build a real multi-module Gradle project from scratch, twice. The second build must get real `FROM-CACHE` hits (Gradle's label for a task result restored from a cache). The sample's local build cache is off, so a hit is evidence that the remote cache served it. There is no benchmark suite yet. These tests check correctness, not speed.
 - **Deployment docs.** [Install](docs/install.md) (binaries and systemd), [Docker](docs/docker-deploy.md) (with sizing), [Kubernetes](docs/kubernetes.md), [Gradle](docs/gradle.md), [Maven](docs/maven.md), and [disconnected networks](docs/offline-install.md).
 - **Security response targets.** We publish them in [`SECURITY.md`](SECURITY.md): critical and high, 14 days; medium, 30 days; low, the next regular release. We rescan the current release's images daily. If a CVE is disclosed against bytes we already shipped, an issue is raised without anyone remembering to look.
@@ -247,7 +247,7 @@ We extracted the first set of requirements from the code and docs. Since Sep 8, 
 - [Installing on disconnected networks](docs/offline-install.md)
 - [FIPS 140-3](docs/fips.md) · [Verify a release](docs/verify-release.md) · [Using our VEX](docs/using-our-vex.md)
 - [Verify our images](docs/verify-images.md) · [Scanning FosterStack in your compliance pipeline](docs/scanning.md)
-- [Releasing](RELEASING.md) · [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 ## Security
 

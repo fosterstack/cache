@@ -2,8 +2,7 @@
 
 Every scanner in [the repo's scanner list](../.github/policy/scanners.json)
 runs in the release pipeline's Check stage against the exact image digests of every release,
-and the current release's images are rescanned daily; [`RELEASING.md`](../RELEASING.md) states exactly what the
-release scan does and does not attach to. This page is about what to expect
+and the current release's images are rescanned daily. This page is about what to expect
 when *you* scan our image, since a minimal image scans differently from a
 typical distro image in ways that surprise people the first time.
 
@@ -68,7 +67,7 @@ check them against the signed release manifest as described in
 | Trivy | `fosterstack-cache.openvex.json` | `trivy image --vex fosterstack-cache.openvex.json IMAGE` |
 | Docker Scout | none | No file needed: Scout reads our statements from the image itself. Not yet confirmed on a published release (see [Docker Scout](#docker-scout)). |
 | Amazon Inspector | `fosterstack-cache-<version>.inspector-filters.json` | one suppression rule for each product scope and package a `not_affected` or `fixed` statement names: `aws inspector2 create-filter`, one rule per call |
-| Google Artifact Analysis | `fosterstack-cache-<version>.csaf.json` | `gcloud artifacts vulnerabilities load-vex`, see [`.vex/README.md`](../.vex/README.md) for naming your image path |
+| Google Artifact Analysis | `fosterstack-cache-<version>.csaf.json` | `gcloud artifacts vulnerabilities load-vex`, see [Google Artifact Analysis](using-our-vex.md#google-artifact-analysis) for naming your image path |
 
 The three files are generated from the same statements. The OpenVEX file carries
 every statement. The CSAF file leaves out a Go standard library version the release
@@ -76,7 +75,7 @@ is not built with and carries every other statement about this release's images;
 Inspector file leaves out that same version and carries one rule for each product scope and package
 that a `not_affected` or `fixed` statement names, and none for `affected`, `under_investigation`
 or a statement that names no package. Google applies
-whole-image statements only. [`.vex/README.md`](../.vex/README.md) has the detail.
+whole-image statements only.
 
 ## Suppression rules
 
@@ -85,8 +84,8 @@ so ours work in one direction: **every suppression traces to a published
 statement**.
 
 - **Our rules.** We keep no scanner-side ignore that stands alone. A suppression in
-  our repository must cite the statement that governs it
-  ([`.vex/README.md`](../.vex/README.md)), and the Inspector rules above are
+  our repository must cite the statement that governs it,
+  and the Inspector rules above are
   generated from the statements, never written by hand.
 - **Which statements become rules.** A `not_affected` or `fixed` statement
   becomes one suppression rule for each product scope and package it names. `affected` and `under_investigation`
@@ -160,12 +159,8 @@ vulnerability database snapshot (do not update the database between them):
 the difference is then the set of findings suppressed by the published VEX
 statements that apply, which is how you audit them.
 
-## Marketing claim, with the receipt
+## Where the scan results are recorded
 
-"Every scanner in the repo's list runs on every release" is not a claim we're
-asking you to take on faith. The release's signed Check records bind
+Every scanner in the repo's list runs on every release. The release's signed Check records bind
 the scan results file (`scan-results.json`, one file for all scanners), by hash,
 to the image digests; the results file itself is not attached to the release.
-The records are among the signed evidence files described in
-[Verify our images](verify-images.md#the-signed-evidence-files); that page does not
-yet give a command for checking the Check records themselves.

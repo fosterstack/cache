@@ -189,5 +189,5 @@ CGO_ENABLED=0 go build -o fscache ./cmd/fscache
 ```
 
 A build from source is not a released artifact. Only this repo's CI builds
-releases (see [`RELEASING.md`](../RELEASING.md)), and the signatures and
+releases, and the signatures and
 provenance vouch for those builds.

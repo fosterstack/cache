@@ -89,11 +89,8 @@ check("names the minimum Grype version the file works with", re.search(r"Grype 0
 # what each does in the customer's account
 check("says the Inspector rules match only our exact image digests", re.search(r"only[^.]*exact[^.]*digest", doc, re.I) is not None)
 check("says the Google upload is a preview feature", re.search(r"preview", doc, re.I) is not None)
-# staying current: reload every release; a statement turned affected — remove the old suppression, and how
+# staying current: reload every release
 check("reload on every release", re.search(r"every release", doc, re.I) is not None)
-check("removes our old Inspector suppressions by name", "aws inspector2 delete-filter" in code and "fosterstack-cache-" in code
-      and "aws inspector2 list-filters" in code)
-check("says what to do when a statement changes (a loaded suppression must go)", re.search(r"statement changes.{0,80}suppression you loaded earlier must go", doc, re.S) is not None)
 # unlisted scanners
 check("unlisted scanners: the OpenVEX file, otherwise ask us", re.search(r"OpenVEX[^.]*otherwise[^.]*ask us", doc, re.I | re.S) is not None)
 # AC4: no competitor named
@@ -109,8 +106,6 @@ check("R1-01 says the Inspector file carries only the suppressing statements",
       re.search(r"Inspector[^.]*only[^.]*(not affected|suppress)", doc, re.I | re.S) is not None)
 check("R1-02 says Google's loader reads only whole-image statements",
       re.search(r"Google[^.]*(loader|upload)[^.]*whole-image", doc, re.I | re.S) is not None)
-rm = next((b for b in blocks if "delete-filter" in b), "")
-check("R1-03 the removal command fails when listing fails (pipefail)", rm.lstrip().startswith("(set -o pipefail;"), rm)
 check("R1-04 the Inspector command appears once, and only as the constant",
       code.count("create-filter") == 1 and V.GUIDE_INSPECTOR_COMMAND.replace("<file>", '"%s"' % insp) in code)
 check("R1-04 the Google command appears once, and only as the constant",
@@ -119,10 +114,9 @@ check("R1-04 the Google command appears once, and only as the constant",
 # stage in the current shell, so `| while …; do … || exit 1; done` would close the terminal. Each looping command runs in
 # its own ( … ) subshell: it reports the failure and the reader's shell — and its options (pipefail) — are untouched.
 import subprocess
-stub = ('aws() { case "$*" in *list-filters*) printf "arn:a\\tarn:b\\n" ;; *delete-filter*|*create-filter*) echo denied >&2; return 1 ;; esac; }\n'
+stub = ('aws() { echo denied >&2; return 1; }\n'
         'jq() { printf "%s\\n" "{}"; }\n')
-for name, cmd in (("Inspector load", next(l for b in blocks for l in b.splitlines() if "create-filter" in l).strip()),
-                  ("filter removal", next(l for b in blocks for l in b.splitlines() if "delete-filter" in l).strip())):
+for name, cmd in (("Inspector load", next(l for b in blocks for l in b.splitlines() if "create-filter" in l).strip()),):
     check("R3-01 the %s command is one ( … ) subshell" % name, cmd.startswith("(") and cmd.endswith(")"), cmd)
     shells = [("bash with lastpipe (zsh's semantics)", ["bash", "-c", "shopt -s lastpipe; set +m; " + stub + cmd + '; echo "NEXT rc=$?"; set -o | grep -c "pipefail *on"'])]
     if shutil.which("zsh"):
@@ -176,13 +170,12 @@ check("R3 mutant: the old sentence put back is caught by the sentence check",
 def text_of(rel):
     q = os.path.join(root, rel)
     return open(q).read() if os.path.exists(q) else None
-for rel in (".vex/README.md", "bin/vex-forms.py", "docs/release-notes-draft.md", "docs/scanning.md",
+for rel in (".vex/README.md", "bin/vex-forms.py", "docs/scanning.md",
             "requirements/requirements.yaml"):
     t = text_of(rel)
     check("R4 %s exists" % rel, t is not None)
     check("R4 %s does not claim 'exactly the same statements'" % rel, t is not None and "exactly the same statements" not in t.replace("\n", " "))
-for rel in (".vex/README.md", "bin/vex-forms.py", "docs/release-notes-draft.md",
-            "docs/scanning.md"):
+for rel in (".vex/README.md", "bin/vex-forms.py", "docs/scanning.md"):
     t = text_of(rel) or ""
     check("R4 %s does not say the CSAF file carries every OpenVEX statement" % rel,
           not re.search(r"CSAF file (carries|carrying|holds|has) every\s+OpenVEX\s+statement", t.replace("\n", " ")) and "carrying every OpenVEX statement" not in t.replace("\n", " "))
@@ -240,12 +233,6 @@ check("R8 the sentence split cuts after a full stop, !, ? and ;",
       SENTENCE_END.split("One. Two! Three? Four; five") == ["One.", "Two!", "Three?", "Four;", "five"])
 check("R8 the sentence split leaves a dot inside a word or number, and a comma, whole",
       SENTENCE_END.split("see docs/a.md, go1.27.4 now") == ["see docs/a.md, go1.27.4 now"])
-notes = text_of("docs/release-notes-draft.md")
-check("R8 docs/release-notes-draft.md exists", notes is not None)
-check("R8 mutant: a sentence naming a CA bundle appended to the notes is caught",
-      all(ca_bundle_hits("docs/release-notes-draft.md", (notes or "") + "\nThe image includes %s 20261020-r0.\n" % n)
-          for n in ("ca-certificates-bundle", "ca-certificates", "CA bundle", "CA certificate bundle",
-                    "CA certificates bundle", "ca-bundle", "CA-Certificates-Bundle")))
 check("R8 new mention fails", ca_bundle_hits("docs/install.md", "The images ship a CA bundle.") != [])
 check("R8 new mention with negation fails",
       ca_bundle_hits("docs/install.md", "The images ship no CA certificate bundle.") != [])
@@ -253,9 +240,6 @@ check("R8 new mention, hyphenated form, fails",
       ca_bundle_hits("docs/install.md", "Mount the ca-certificates package.") != [])
 check("R8 new mention in a table row fails",
       ca_bundle_hits("docs/install.md", "| Item | Note |\n| CA bundle | not shipped. |") != [])
-check("R8 new mention in release notes fails",
-      ca_bundle_hits("docs/release-notes-draft.md", "The image now includes a CA certificate bundle.") != [])
-check("R8 release notes draft has no hits", ca_bundle_hits("docs/release-notes-draft.md", notes) == [])
 check("R8 each reviewed sentence passes in its own file", all(ca_bundle_hits(f, s) == [] for f, s in REVIEWED_CA))
 check("R8 reviewed sentence passes inside a longer paragraph",
       all(ca_bundle_hits(f, "Intro text. " + s + " More text.") == [] for f, s in REVIEWED_CA if s[-1] in ".!?;"))

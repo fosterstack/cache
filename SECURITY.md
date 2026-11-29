@@ -52,8 +52,7 @@ registry and signing secrets; they push the same image bytes by digest to the
 public registries and read each registry back, and the release stops if a digest read back differs
 from the attested one. The scan verdict attaches to the published digests because they are the
 scanned digests. The release's signed Check records bind the scan results file (`scan-results.json`, one file for
-all scanners), by hash, to the image digests (see
-[the signed evidence files](docs/verify-images.md#the-signed-evidence-files)); the results file
+all scanners), by hash, to the image digests; the results file
 itself is not attached to the release. The daily rescan
 re-checks the current release's published digests against newly disclosed CVEs.
 

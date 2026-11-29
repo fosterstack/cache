@@ -65,7 +65,7 @@ Releases are built by the release chain; the lines below describe it.
   scanned digest after every copy ([release chain](../.github/workflows/release.yml)).
 - **Every record is signed by a stage that builds nothing.** Build, Rebuild and Check
   record what they did and hold no release signing key; the Sign stage checks and signs each
-  record, and the next stage verifies it ([RELEASING.md](../RELEASING.md)).
+  record, and the next stage verifies it.
 - **Pinned toolchain.** The build uses the Go version from `go.mod` with downloads
   of a newer toolchain disabled, and module manifests are verified, never rewritten
   ([build jobs](../.github/workflows/release.yml)).
@@ -93,8 +93,7 @@ Releases are built by the release chain; the lines below describe it.
   [release jobs](../.github/workflows/release.yml)).
 - **Every build is its own job.** Each build, for each architecture, runs
   in a fresh virtual machine that holds no stored secret, and no build shares a
-  machine with the job that signs or the job that publishes
-  ([build and signing-key isolation](build-and-signing-isolation.md) explains it).
+  machine with the job that signs or the job that publishes.
 - **The signer never receives an apk or an image that Rebuild made.** The
   release job publishes Build's exact artifacts, after checking each
   against the digest Build attested; the rebuilt files only feed the comparison. Only
@@ -145,17 +144,16 @@ Releases are built by the release chain; the lines below describe it.
 - **Signed provenance.** The images and archives Build made have signed build
   provenance naming the commit and the CI run that made them
   ([verify-images.md](verify-images.md)).
-- **An SBOM for every archive**, published with the release ([RELEASING.md](../RELEASING.md)).
+- **An SBOM for every archive**, published with the release.
 - **The VEX document ships with every release** as `fosterstack-cache.openvex.json`
-  ([RELEASING.md](../RELEASING.md#vex-statements)).
+  ([using our VEX statements](using-our-vex.md)).
 - **The release stage checks every earlier stage first.** Before it publishes
   anything it verifies the tag, the release policy and each earlier stage's signed
   record, in order ([release jobs](../.github/workflows/release.yml)).
 - **Builds and signing are kept apart.** Every build is its own job on its own
   virtual machine, only the Sign stage's jobs and the evidence letter's `sign` job can use the signing
   key (the release job, builds and pull requests never can), and the comparison of the rebuilt files
-  runs in a job with no secrets
-  ([build and signing-key isolation](build-and-signing-isolation.md)).
+  runs in a job with no secrets.
 - **The release is checked as a customer would.** After promotion the public digests
   are verified and pulled anonymously, and only then is the release published
   ([release jobs](../.github/workflows/release.yml)).

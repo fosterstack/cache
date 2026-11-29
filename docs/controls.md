@@ -9,9 +9,8 @@ No release built by this chain has been published yet, so none of the commands b
 Each one says so. The published release files are the evidence; this page names the file that carries each one.
 
 Version 1 is the first version of this document. The version changes only when the build chain changes, never for a
-patch release. Each version is signed once, with the signer's typed name and title, and the plain-words change note for
-it is in [controls-change-notes.md](controls-change-notes.md). Earlier versions and the differences between them are in
-this repository's history.
+patch release. Each version is signed once, with the signer's typed name and title. Earlier versions and the differences between
+them are in this repository's history.
 
 ## Version history
 
@@ -33,8 +32,6 @@ The Build stage refuses a tag whose signature does not verify against the mainta
 | Check | `check-govulncheck`, `check` | Runs the scanners in [scanners.json](../.github/policy/scanners.json), the build-tool, Kubernetes and no-outbound suites and the FIPS check against the exact candidate images. |
 | Release | `release-compare`, `release-verify`, `release` | Compares the packages of Build and Rebuild in a job with no secret, verifies every earlier record, then publishes the images by digest and attaches the evidence to the release. |
 
-The longer account is in [build and signing-key isolation](build-and-signing-isolation.md) and [RELEASING.md](../RELEASING.md).
-
 ## The controls
 
 Control numbers are from NIST SP 800-53 Rev. 5. In every command, `<IMAGE_REF>`, `<IMAGE_REF_FIPS>` and `<TAG>` are the
@@ -54,6 +51,5 @@ ones defined in [verify-release.md](verify-release.md), which also tells you how
 
 - The Rebuild stage's records (`rebuild-collection.json` and its `.rekor.json`) are attached to every release. No command
   that checks them is published yet, so no row above relies on them.
-- Hardware separation of builds is not something GitHub-hosted runners let us show; the other known gaps are listed in
-  [build and signing-key isolation](build-and-signing-isolation.md).
+- Hardware separation of builds is not something GitHub-hosted runners let us show.
 - No automated rotation of the release key is claimed.
