@@ -119,13 +119,23 @@ LIMITS = (
     "the provenance step that needs GitHub's attestation store (`gh attestation verify`) cannot run in the sandbox",
     "the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)",
 )
-ENV_LIMITS = ("Environment limits (report each as friction, not as blocking; they are limits of this test environment, not defects of the documentation): "
-              + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", LIMITS))
-              + ". A step that can run in the sandbox is judged as written: if it fails, that is blocking. ")
-CLASSIFY = ENV_LIMITS + (
+def limits_for(rc):
+    """limit (e) is true only while the image under test is a release candidate: the release-mode reviewer tests the published release"""
+    return LIMITS if rc else LIMITS[:-1]
+
+
+def env_limits(rc):
+    return ("Environment limits (report each as friction, not as blocking; they are limits of this test environment, not defects of the documentation): "
+            + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", limits_for(rc)))
+            + ". A step that can run in the sandbox is judged as written: if it fails, that is blocking. ")
+
+
+ENV_LIMITS = env_limits(True)
+CLASSIFY_TAIL = (
     "Classify everything you find. A finding is blocking when it is broken behavior or a documented step that fails as written "
     "(quote the step and what happened). A finding is friction when everything works but something is confusing, slow or easy to "
     "get wrong. Report nothing you did not observe.")
+CLASSIFY = ENV_LIMITS + CLASSIFY_TAIL
 
 # The driver's own source holds no model or vendor name (a rule the tests enforce), so the scan's list is assembled from parts.
 CRED_RES = [re.compile(x) for x in (
@@ -1415,7 +1425,8 @@ HOSTS_LABEL = "Hosts named in its commands (read from the command text only; wha
 OBSERVED_LABEL = "Hosts observed on the network (DNS names and connection destinations seen on the persona's own network while it ran; its public-docs hosts and its own network members are left out):"
 ADDR_LABEL = "Addresses observed with no DNS name in the capture (flagged):"
 NO_OBSERVED = "No outside hosts observed on the network."
-ENV_LIMITS_LINE = "Environment limits of this run (reported as friction, never blocking): " + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", LIMITS))
+def env_limits_line(rc):
+    return "Environment limits of this run (reported as friction, never blocking): " + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", limits_for(rc)))
 COUNTER_GUARANTEE = ("Counter guarantee: this persona ran against its OWN fresh container of the image under test, published on a host port of its own, and its request counter "
                      "was read from that container only, at its start and again at its end, each time once it had been unchanged for 3 seconds (the closing reading after its processes and "
                      "action containers were removed); the container was removed afterwards, so a request of an earlier persona can only land "
@@ -1548,7 +1559,7 @@ def verified_digest(answer, image, key_ok=False):
 
 def report_text(persona, verdict, findings, tokens, capped, did_not_run=None, hosts=None, unparsed=0, flags=None, observed=None):
     lines = ["VERDICT: %s" % verdict, "persona: %s" % persona, ""]
-    lines += [ENV_LIMITS_LINE, COUNTER_GUARANTEE, ""]
+    lines += [env_limits_line(ACTIVE != list(RELEASE_PERSONAS)), COUNTER_GUARANTEE, ""]
     if hosts is not None:
         lines += ["%s %s" % (HOSTS_LABEL, ", ".join(hosts) if hosts else "none")]
         if unparsed:
@@ -2039,7 +2050,7 @@ def _main():
                     continue
                 request = {
                     "docs_dir": sandbox, "endpoint": "http://endpoint:8080", "image": a.image,
-                    "instructions": (RC_ON_CALL % rc_ref if a.mode == "rc" and persona == "on-call-engineer" else INSTRUCTIONS[persona]) + " " + CLASSIFY,
+                    "instructions": (RC_ON_CALL % rc_ref if a.mode == "rc" and persona == "on-call-engineer" else INSTRUCTIONS[persona]) + " " + env_limits(a.mode == "rc") + CLASSIFY_TAIL,
                     "model": models["PERSONA_UAT_COMPLIANCE_MODEL" if persona == "compliance-reviewer" else "PERSONA_UAT_MODEL"],
                     "persona": persona, "token_budget": budget, "tools": req_tools,
                 }

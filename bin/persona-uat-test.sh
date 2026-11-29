@@ -121,7 +121,7 @@ set -euo pipefail
 SEG_SHARDS=3
 # The cases each shard must pass: counted from the unsharded suite (734 in all) and checked by the gate, so a case that is skipped, run twice, moved out of its section or
 # made by another shard fails the step. A case added or removed changes a shard's number: the gate names it, and this line is updated with the case.
-SEG_CASES="224 198 342"
+SEG_CASES="225 198 342"
 SEG_DEADLINE=${PERSONA_UAT_SHARD_DEADLINE:-3000}   # seconds one shard may run; a hung shard is killed (its whole process group) and counts as failed (exit 124)
 # SHARDS. Run plain, this script runs the driver suite as SEG_SHARDS shards at once (PERSONA_UAT_SHARD=I/N each, below), prints their outputs one after the other and
 # fails unless every shard passed and the shards together ran every section of this file exactly once (the gate). PERSONA_UAT_SHARD=I/N runs one shard;
@@ -2078,6 +2078,18 @@ for t in list(rows.values()) + [m.CLASSIFY]:
     assert "(f)" not in t and "report each as friction, not as blocking" in t
 for k, lim in zip("abcd", m.LIMITS[:4]):
     assert "(%s) %s" % (k, lim) in m.ENV_LIMITS, k
+PY
+CASE="environment limits (e) belong to --mode rc only: the rc report line carries (e); the --mode release instructions and report carry (a)-(d) and no '(e)' and no 'is not published yet' (the release under test is published)"
+check python3 - "$work/rel1" "$(out rel1)" "$(out rc3)" <<'PY'
+import json, sys
+E = "(e) the release under test is not published yet"
+assert E in open(sys.argv[3] + "/readme-evaluator.report.md").read()
+rel = [json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")]
+rel.append(open(sys.argv[2] + "/compliance-reviewer.report.md").read())
+assert len(rel) == 2, len(rel)
+for t in rel:
+    assert "is not published yet" not in t and "(e)" not in t, t
+    assert "(a) " in t and "(d) the provenance step that needs GitHub's attestation store" in t, t
 PY
 CASE="kind: the admin kubeconfig is a DRIVER-PRIVATE file: outside every sandbox, the output directory and the repository, in a directory (or a file) closed to others, and gone when the run ends"
 check python3 - "$work/clean" "$work" "$repo" <<'PY'
