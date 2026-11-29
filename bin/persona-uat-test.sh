@@ -121,7 +121,7 @@ set -euo pipefail
 SEG_SHARDS=3
 # The cases each shard must pass: counted from the unsharded suite (734 in all) and checked by the gate, so a case that is skipped, run twice, moved out of its section or
 # made by another shard fails the step. A case added or removed changes a shard's number: the gate names it, and this line is updated with the case.
-SEG_CASES="221 195 336"
+SEG_CASES="223 198 341"
 SEG_DEADLINE=${PERSONA_UAT_SHARD_DEADLINE:-3000}   # seconds one shard may run; a hung shard is killed (its whole process group) and counts as failed (exit 124)
 # SHARDS. Run plain, this script runs the driver suite as SEG_SHARDS shards at once (PERSONA_UAT_SHARD=I/N each, below), prints their outputs one after the other and
 # fails unless every shard passed and the shards together ran every section of this file exactly once (the gate). PERSONA_UAT_SHARD=I/N runs one shard;
@@ -2022,6 +2022,42 @@ for p, t in list(rc.items()) + list(rel.items()):
     if p == "on-call-engineer":
         continue
     assert ref.lower() not in t.lower() and "release candidate image" not in t.lower(), p
+PY
+CASE="rc: the on-call engineer's text sends it, after the rollback, to the product's running endpoint (the one on its 'Endpoint:' line): one request, curl its /healthz, report the answer, and says this endpoint runs the same release candidate image outside the cluster (the cluster's own pods never touch the endpoint whose request counter the guarantee reads); the non-rc on-call text and the other personas' texts are unchanged"
+check python3 - "$work/rc3" "$driver" <<'PY'
+import importlib.util, json, sys
+rc = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
+sp = importlib.util.spec_from_file_location("drv", sys.argv[2]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+low = " ".join(rc["on-call-engineer"].lower().split())
+for w in ("endpoint:", "/healthz", "curl", "outside the cluster", "same release candidate image", "one request"):
+    assert w in low, (w, rc["on-call-engineer"])
+assert low.index("/healthz") > low.index("rollback"), ("the endpoint step comes after the rollback", rc["on-call-engineer"])
+assert "report" in low[low.index("/healthz"):], rc["on-call-engineer"]
+assert rc["on-call-engineer"].count("/healthz") == 1, rc["on-call-engineer"]
+for w in ("and find and read the logs that show what the upgrade and the rollback did, and report what they say.", "install", "0.2.2", "imagepullpolicy"):
+    assert w in low, w
+for p, t in rc.items():                       # the others are exactly their own text plus the classification text
+    if p != "on-call-engineer":
+        assert t == m.INSTRUCTIONS[p] + " " + m.CLASSIFY, p
+        assert "healthz" not in t.lower() and "outside the cluster" not in t.lower(), p
+oc = m.INSTRUCTIONS["on-call-engineer"].lower()      # the non-rc text
+assert "healthz" not in oc and "endpoint" not in oc and "outside the cluster" not in oc, oc
+PY
+CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is judged as written: if it fails, that is blocking.'; it is still introduced as friction, not as blocking"
+check python3 - "$work/rc3" "$driver" <<'PY'
+import importlib.util, json, sys
+rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
+sp = importlib.util.spec_from_file_location("drv", sys.argv[2]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+E = "(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)"
+END = ". A step that can run in the sandbox is judged as written: if it fails, that is blocking. "
+assert len(rows) == 4 and E in m.ENV_LIMITS, (list(rows), m.ENV_LIMITS)
+for t in list(rows.values()) + [m.CLASSIFY]:
+    assert t.count(E) == 1, t
+    assert t.index(E) > t.index("(d) the provenance step that needs GitHub's attestation store"), t
+    assert t.index(E) + len(E) == t.index(END), ("(e) is the last limit, then the closing sentence", t)
+    assert "(f)" not in t and "report each as friction, not as blocking" in t
+for k, lim in zip("abcd", m.LIMITS[:4]):
+    assert "(%s) %s" % (k, lim) in m.ENV_LIMITS, k
 PY
 CASE="kind: the admin kubeconfig is a DRIVER-PRIVATE file: outside every sandbox, the output directory and the repository, in a directory (or a file) closed to others, and gone when the run ends"
 check python3 - "$work/clean" "$work" "$repo" <<'PY'
@@ -4192,6 +4228,18 @@ PY
 check test "$rc" -eq 1
 check publiclog rcproof2
 check none_match 'never exercised' "$work/rcproof2/stdout" "$work/rcproof2/stderr"
+IMAGE="$IMG2" run rcoc '{"on-call-engineer":{"requests":0}}' rc
+CASE="rc: the on-call engineer whose endpoint counter did not move is BLOCKING with exactly 'the persona did not exercise the image under test: the endpoint was never exercised (its request counter did not move during this persona's run)' (the guarantee is as strict as before; the other personas, exercised, are not blocking)"
+check python3 - "$(out rcoc)" "$rc" <<'PY'
+import sys
+o, rc = sys.argv[1], int(sys.argv[2])
+assert rc == 1, rc
+r = open(o + "/on-call-engineer.report.md").read()
+assert r.splitlines()[0] == "VERDICT: blocking", r
+assert "the persona did not exercise the image under test: the endpoint was never exercised (its request counter did not move during this persona's run)" in r, r
+for p in ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator"):
+    assert "did not exercise" not in open(o + "/" + p + ".report.md").read(), p
+PY
 CASE="rc: the persona's reason line is the fixed driver text; the persona that was exercised has none"
 check test "$(reason_of rcproof2 maven-jenkins-ci)" = "a blocking finding (see the encrypted report)" -a -z "$(reason_of rcproof2 readme-evaluator)"
 # surviving work: a timed-out agent that started work in its own session must not leak it into the next persona's window
@@ -5370,7 +5418,7 @@ for case in ("cap1", "cap2", "capfail"):
         r = open("%s/%s/plain/%s.report.md" % (sys.argv[1], case, p)).read()
         assert r.splitlines()[0] == "VERDICT: pass", (case, p, r.splitlines()[0])
 PY
-CASE="capture: the sidecar's docker arguments are exactly the pinned list: run -d, the persona's holder's network (container:<holder>), cap-drop ALL then cap-add NET_RAW only, read-only root, no-new-privileges, the entrypoint tcpdump itself, the digest-pinned image, then the FIXED tcpdump arguments (no shell, no mount, no -e/--env/--env-file, no model value)"
+CASE="capture: the sidecar's docker arguments are exactly the pinned list: run -d, the persona's holder's network (container:<holder>), cap-drop ALL then cap-add NET_RAW, SETUID and SETGID only (tcpdump -Z root needs the last two), read-only root, no-new-privileges, the entrypoint tcpdump itself, the digest-pinned image, then the FIXED tcpdump arguments (no shell, no mount, no -e/--env/--env-file, no model value)"
 check python3 - "$work/cap1/docker.log" "$NSH" <<'PY'
 import re, sys
 NSH = sys.argv[2]
@@ -5379,7 +5427,7 @@ rows = [l.rstrip("\n") for l in open(sys.argv[1]) if "--entrypoint /usr/bin/tcpd
 assert len(rows) == 4, rows
 labels = set()
 for l in rows:
-    m = re.fullmatch(r"run -d --network (container:persona-uat-[0-9a-f]{8}-holder) --cap-drop ALL --cap-add NET_RAW --read-only --security-opt no-new-privileges --entrypoint /usr/bin/tcpdump (\S+) (.*)", l)
+    m = re.fullmatch(r"run -d --network (container:persona-uat-[0-9a-f]{8}-holder) --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID --read-only --security-opt no-new-privileges --entrypoint /usr/bin/tcpdump (\S+) (.*)", l)
     assert m, l
     labels.add(m.group(1))
     assert m.group(2) == NSH, l
@@ -5387,10 +5435,39 @@ for l in rows:
     t = l.split()
     for bad in ("-e", "--env", "--env-file", "-v", "--mount", "--privileged", "sh", "-c", "bash", "--user", "--pid", "--ipc", "--cap-add=ALL"):
         assert bad not in t, (bad, l)
-    assert t.count("--cap-add") == 1 and t.count("--cap-drop") == 1
+    assert t.count("--cap-add") == 3 and t.count("--cap-drop") == 1
+    assert [t[i + 1] for i, x in enumerate(t) if x == "--cap-add"] == ["NET_RAW", "SETUID", "SETGID"], l
     for secret in ("MODEL-", "ALLOWED-MODEL-CRED", "SECRET-"):
         assert secret not in l, l
 assert len(labels) == 4, labels
+PY
+CASE="capture (cap-add): capture_command adds exactly NET_RAW, SETUID and SETGID after --cap-drop ALL (tcpdump -Z root calls initgroups/setgid/setuid, which need SETGID and SETUID) and nothing else: no other capability, mount, environment or user"
+check python3 - "$driver" <<'PY'
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("drv", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+img, holder = "docker.io/x/y@sha256:" + "b" * 64, "persona-uat-abcd1234-holder"
+c = m.capture_command(img, holder)
+want = ["run", "-d", "--network", "container:" + holder, "--cap-drop", "ALL", "--cap-add", "NET_RAW", "--cap-add", "SETUID", "--cap-add", "SETGID", "--read-only",
+        "--security-opt", "no-new-privileges", "--entrypoint", "/usr/bin/tcpdump", img] + m.CAPTURE_ARGS
+assert c == want, c
+assert "-Z" in c and c[c.index("-Z") + 1] == "root", c
+PY
+CASE="capture (start): a sidecar that exits at start gives the reason 'the capture sidecar exited at start: <its own last non-empty output line>' (so a next run shows the cause, e.g. tcpdump's Couldn't change to 'root'); with an empty or blank log the reason is exactly 'the capture sidecar exited at start'; a sidecar that is listening is still ready"
+check python3 - "$driver" <<'PY'
+import importlib.util, subprocess, sys
+sp = importlib.util.spec_from_file_location("drv", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+class D:
+    def __init__(self, alive): self.alive = alive
+    def call(self, *a, **k): return subprocess.CompletedProcess(a, 0, "cap-1\n", "")
+    def running(self, cid): return self.alive
+def start(log, alive=False):
+    m.capture_logs = lambda docker, cid, cap=0: (log, False)
+    return m.start_capture(D(alive), "img@sha256:" + "a" * 64, "holder", ready_seconds=2)
+cause = "tcpdump: Couldn't change to 'root' uid=0 gid=0: Operation not permitted"
+assert start("warming up\n" + cause + "\n\n  \n") == ("cap-1", "the capture sidecar exited at start: " + cause)
+assert start("") == ("cap-1", "the capture sidecar exited at start")
+assert start("\n  \n") == ("cap-1", "the capture sidecar exited at start")
+assert start("tcpdump: listening on any, link-type EN10MB\n", alive=True) == ("cap-1", None)
 PY
 CASE="capture: the sidecar starts BEFORE the persona's first command and is stopped after the persona ends and before its container is removed: per persona the docker log has the sidecar's run, then the sidecar's stop, then the persona container's rm"
 check python3 - "$work/cap1/docker.log" "$NSH" <<'PY'

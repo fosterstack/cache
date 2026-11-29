@@ -104,15 +104,18 @@ RC_ON_CALL = (
     "release of this product. Following the documentation, install release 0.2.2 (the image ghcr.io/fosterstack/cache:0.2.2, which the cluster can pull), "
     "then perform an upgrade from it to the release candidate image %s, which is already in the "
     "cluster's node (use exactly that reference with imagePullPolicy IfNotPresent: the cluster cannot pull it), then a rollback to 0.2.2, "
-    "and find and read the logs that show what the upgrade and the rollback did, and report what they say.")
+    "and find and read the logs that show what the upgrade and the rollback did, and report what they say. "
+    "Last, make one request to the product's running endpoint (the one on your Endpoint: line): curl its /healthz, and report the answer. "
+    "That endpoint runs the same release candidate image as the one you upgraded to, outside the cluster.")
 LIMITS = (
     "each command runs in its own disposable container, so a foreground `kubectl port-forward` followed by commands 'in another terminal' cannot be held across actions",
     "there is no pre-seeded Jenkins job or credentials and no GitLab server or runner registration (the GitLab runner container exposes its metrics endpoint only)",
     "these tools are not in the sandbox: gh, docker, jq (and kubectl exec is not permitted)",
     "the provenance step that needs GitHub's attestation store (`gh attestation verify`) cannot run in the sandbox",
+    "the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)",
 )
 ENV_LIMITS = ("Environment limits (report each as friction, not as blocking; they are limits of this test environment, not defects of the documentation): "
-              + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcd", LIMITS))
+              + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", LIMITS))
               + ". A step that can run in the sandbox is judged as written: if it fails, that is blocking. ")
 CLASSIFY = ENV_LIMITS + (
     "Classify everything you find. A finding is blocking when it is broken behavior or a documented step that fails as written "
@@ -305,10 +308,19 @@ def holder_command(net, image):
 
 
 def capture_command(image, holder):
-    """the sidecar's `docker run` arguments: FIXED. The holder's network namespace (so it sees everything the short-lived tool containers do), NET_RAW alone, a read-only root, no mount, no
+    """the sidecar's `docker run` arguments: FIXED. The holder's network namespace (so it sees everything the short-lived tool containers do), NET_RAW, plus SETUID and SETGID that `-Z root` needs (without them tcpdump exits at once on "Couldn't change to 'root'"), a read-only root, no mount, no
     environment, tcpdump itself as the entrypoint with a fixed argument list: no shell is involved"""
-    return ["run", "-d", "--network", "container:" + holder, "--cap-drop", "ALL", "--cap-add", "NET_RAW", "--read-only", "--security-opt", "no-new-privileges",
+    return ["run", "-d", "--network", "container:" + holder, "--cap-drop", "ALL", "--cap-add", "NET_RAW", "--cap-add", "SETUID", "--cap-add", "SETGID", "--read-only", "--security-opt", "no-new-privileges",
             "--entrypoint", "/usr/bin/tcpdump", image] + CAPTURE_ARGS
+
+
+def sidecar_cause(docker, cid):
+    """": <the sidecar's last output line>" so a sidecar that dies at start says why; empty when there is none"""
+    try:
+        lines = [x.strip() for x in capture_logs(docker, cid, 65536)[0].splitlines() if x.strip()]
+    except Exception:
+        return ""
+    return ": " + lines[-1][:200] if lines else ""
 
 
 def start_capture(docker, image, holder, ready_seconds=CAPTURE_READY_SECONDS):
@@ -324,7 +336,7 @@ def start_capture(docker, image, holder, ready_seconds=CAPTURE_READY_SECONDS):
     while True:
         try:
             if not docker.running(cid):
-                return cid, "the capture sidecar exited at start"
+                return cid, "the capture sidecar exited at start" + sidecar_cause(docker, cid)
             text, _ = capture_logs(docker, cid, 65536)
             if "listening on " in text:
                 return cid, None
@@ -1396,7 +1408,7 @@ HOSTS_LABEL = "Hosts named in its commands (read from the command text only; wha
 OBSERVED_LABEL = "Hosts observed on the network (DNS names and connection destinations seen on the persona's own network while it ran; its public-docs hosts and its own network members are left out):"
 ADDR_LABEL = "Addresses observed with no DNS name in the capture (flagged):"
 NO_OBSERVED = "No outside hosts observed on the network."
-ENV_LIMITS_LINE = "Environment limits of this run (reported as friction, never blocking): " + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcd", LIMITS))
+ENV_LIMITS_LINE = "Environment limits of this run (reported as friction, never blocking): " + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", LIMITS))
 COUNTER_GUARANTEE = ("Counter guarantee: this persona ran against its OWN fresh container of the image under test, published on a host port of its own, and its request counter "
                      "was read from that container only, at its start and again at its end, each time once it had been unchanged for 3 seconds (the closing reading after its processes and "
                      "action containers were removed); the container was removed afterwards, so a request of an earlier persona can only land "
