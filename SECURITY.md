@@ -27,8 +27,17 @@ response.
   statement) plus a mitigation path (config workaround, feature disable, or
   a vendored patch for small pure-Go dependencies), and track to closure.
 
-The targets do not cover fix-authorship timelines for code this project
-doesn't control.
+**How we keep it patched.** This automation is in place, and we are still making it more reliable:
+
+- **Dependabot** keeps every dependency on its latest version. When an update breaks something, an automated reviewer fixes it before it merges.
+- **A daily job** updates the operating-system packages in our images to their latest versions.
+- **A daily CVE audit** scans the current release with four different scanners. For each finding, an LLM decides whether it is:
+  1. a real vulnerability fixed by a dependency update, which we ship as a patch release;
+  2. a scanner false positive;
+  3. not reachable from our product or container image;
+  4. real, with a fix that exists but is not pullable by us: it sits in a dependency of one of our dependencies (sometimes compiled into it), and that dependency has to ship the fix first.
+
+  For 2–4 it publishes a VEX statement, which you can load into your own scanner.
 
 ## Nothing ships with a known CVE
 
