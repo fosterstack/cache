@@ -9,36 +9,26 @@ Please use [GitHub's private vulnerability reporting](https://github.com/fosters
 for this repository rather than a public issue. If that's unavailable, open
 an issue asking for a private channel and we'll follow up.
 
-## Patch commitment
+## Patch targets
 
 Security patches are never withheld from the free tier — the same fix ships
-to every user, on the same day, regardless of license. Paid tiers add a
-written SLA commitment; the free tier gets the same patches on a
-best-effort basis.
+to every user, on the same day, regardless of license. Our security response
+targets are the same for every user: critical and high, 14 days; medium,
+30 days; low, the next regular release. A written statement counts as a
+response.
 
-**Scope of the target (commercially reasonable efforts, target 48 hours):**
+**What the targets cover:**
 
 - **Upstream fix exists** (the common case — a dependency ships a patched
-  version): remediation is the version bump, shipped within the target
-  window.
-- **No upstream fix exists**: within the same window we publish an
+  version): remediation is the version bump, shipped within the target for
+  its severity.
+- **No upstream fix exists**: within the same target we publish an
   assessment (affected / not-affected, with justification — a VEX
   statement) plus a mitigation path (config workaround, feature disable, or
   a vendored patch for small pure-Go dependencies), and track to closure.
 
-This is a target, not a contractual penalty clause, and it does not promise
-fix-authorship timelines for code this project doesn't control.
-
-## v0.1.0 and the pre-remediation pipeline <!-- pinned: historical -->
-
-v0.1.0 (tagged Aug 21, 2026) was built and published by the pre-remediation <!-- pinned: historical -->
-release pipeline. Its published images were not scanned before publication:
-the pipeline scanned a snapshot build and published a separate build of the
-same commit. The published v0.1.0 digests have been rescanned since, at <!-- pinned: historical -->
-every severity, with the published VEX applied — see the
-[rescan run](https://github.com/fosterstack/cache/actions/runs/34551059239)
-for the verdicts. The next release is the first to carry the full evidence
-chain: one build, scanned and tested by digest, promoted without a rebuild.
+The targets do not cover fix-authorship timelines for code this project
+doesn't control.
 
 ## Nothing ships with a known CVE
 
@@ -53,7 +43,7 @@ The scanner set is [one list in the repo](.github/policy/scanners.json);
 the check script runs exactly the scanners it knows how to run (today Grype and
 OSV-Scanner), and a scanner on the list that it cannot run fails the run.
 
-What the release workflow does from v0.3.0, stated exactly: there is one build. <!-- pinned: historical -->
+What the release workflow does, stated exactly: there is one build.
 Its images are assembled as OCI layouts and handed to the later stages as
 workflow artifacts; every scanner in the list scans those exact images, and
 the acceptance suites run against them; the Release stage first verifies the signed

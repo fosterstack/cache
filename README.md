@@ -87,19 +87,19 @@ Shipped:
 - **Release pipeline.** We publish signed container images (production and `-fips`) on GHCR (GitHub's container registry), with provenance attached. We also publish bare Linux binaries and a signed checksums file. Only CI builds a release. Each release image is built once, then built a second time independently to check the two match. The scans and acceptance tests run on the first build's exact digest, and that same digest is what we publish: the bytes we tested are the bytes you pull. A daily rescan re-checks the current release. [`RELEASING.md`](RELEASING.md) describes the pipeline stage by stage.
 - **Acceptance tests.** Acceptance tests run before every release. They build a real multi-module Gradle project from scratch, twice. The second build must get real `FROM-CACHE` hits (Gradle's label for a task result restored from a cache). The sample's local build cache is off, so a hit is evidence that the remote cache served it. There is no benchmark suite yet. These tests check correctness, not speed.
 - **Deployment docs.** [Install](docs/install.md) (binaries and systemd), [Docker](docs/docker-deploy.md) (with sizing), [Kubernetes](docs/kubernetes.md), [Gradle](docs/gradle.md), [Maven](docs/maven.md), and [disconnected networks](docs/offline-install.md).
+- **Security response targets.** We publish them in [`SECURITY.md`](SECURITY.md): critical and high, 14 days; medium, 30 days; low, the next regular release. We rescan the current release's images daily. If a CVE is disclosed against bytes we already shipped, an issue is raised without anyone remembering to look.
 
 Not yet shipped:
 
 - **Production use beyond our own CI.** Nobody is running this in a real build pipeline yet except us.
 - **A Helm chart.** To deploy to Kubernetes today, you apply the plain manifests in [docs/kubernetes.md](docs/kubernetes.md).
 - **The paid tiers.** Single sign-on, high-availability replication, and the license key that unlocks them are not built. Everything in this repository is the free MIT core.
-- **A CVE patch commitment you can hold us to.** We aim to ship fixes for dependency CVEs (publicly listed security vulnerabilities) within 48 hours of public disclosure. That is an intention, not a contractual promise. It will not become one until the paid tiers exist. The detection half already runs today. We rescan the current release's images daily. If a CVE is disclosed against bytes we already shipped, an issue is raised without anyone remembering to look.
 
 We track this work in this repo's issues, which is also where you can argue with the roadmap. There is no published schedule. The list above shows direction, not dates.
 
 There is no waitlist and no signup. Pull the image and run it. The quickstart above is the whole gate.
 
-The full core (eviction, size limits, metrics) is free under MIT: see [`LICENSE`](LICENSE). Paid tiers add single sign-on (SSO), high-availability (HA) replication, a 48-hour CVE response target, and compliance support. They sit on top of the same open core. Nothing is withheld from the free tier for security.
+The full core (eviction, size limits, metrics) is free under MIT: see [`LICENSE`](LICENSE). Paid tiers add single sign-on (SSO), high-availability (HA) replication, and compliance support. They sit on top of the same open core. Nothing is withheld from the free tier for security.
 
 The security evidence itself is public and free. These are published with every release, and anyone can verify them with no account and no purchase:
 
@@ -109,7 +109,7 @@ The security evidence itself is public and free. These are published with every 
 - VEX statements (our statements on whether a known vulnerability affects an image)
 - the FIPS 140-3 module certificate number
 
-From v0.3.0 <!-- pinned: historical --> each release also carries signed Check records. They bind the scan results, by hash, to the image digests they cover. The results file itself is not attached. The FIPS-mode image is publicly pullable too.
+Each release also carries signed Check records. They bind the scan results, by hash, to the image digests they cover. The results file itself is not attached. The FIPS-mode image is publicly pullable too.
 
 The Compliance tier sells the authored analysis, the vendor signature, and the hours. It never sells access to the bytes or the evidence.
 
@@ -137,7 +137,7 @@ The server cannot verify any outside certificate. It serves HTTPS from the certi
 
 To troubleshoot, attach a second container from the outside ([below](#debugging-a-running-container)). See also [the variant docs](docs/verify-images.md).
 
-There is no debug image from v0.3.0 <!-- pinned: historical -->. See
+There is no debug image. See
 [the images have no shell](docs/verify-images.md#the-images-have-no-shell) and
 [troubleshooting without a shell](docs/docker-deploy.md#troubleshooting-without-a-shell-in-the-image).
 
@@ -258,7 +258,7 @@ We extracted the first set of requirements from the code and docs. Since Sep 8, 
   When paid features ship, there will be traffic that you configure: an identity provider for SSO, and peer replicas for replication. Those are connections to endpoints you choose, never to FosterStack.
 
   You can check the current behavior yourself. Run `lsof -nP -a -p <pid> -i` against a running server. It shows one listening socket and accepted inbound connections, nothing else.
-- See [`SECURITY.md`](SECURITY.md) for the vulnerability disclosure process and the 48-hour response target.
+- See [`SECURITY.md`](SECURITY.md) for the vulnerability disclosure process and our published security response targets.
 
 ## License
 
