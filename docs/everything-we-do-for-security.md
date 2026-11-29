@@ -107,7 +107,7 @@ Releases are built by the release chain; the lines below describe it.
   module, announces itself at startup, and the whole test suite runs in
   `fips140=only` mode on every pull request and every push to `main`
   ([CI](../.github/workflows/ci.yml),
-  [SECURITY.md](../SECURITY.md#approved-only-cryptography)).
+  [SECURITY.md](../SECURITY.md#fips-140-3)).
 - **Approved-only cryptography is checked by lint too.** A lint rule denies the
   third-party cryptographic packages we name, such as `golang.org/x/crypto`, so code
   reaches for the validated module instead ([`.golangci.yml`](../.golangci.yml)).
@@ -117,7 +117,7 @@ Releases are built by the release chain; the lines below describe it.
 - **Scanners with different databases block every release.** The set is one list in
   the repository, each scanner blocks at every severity including unknown, and
   nothing hard-codes a name or a count ([scanner list](../.github/policy/scanners.json),
-  [SECURITY.md](../SECURITY.md#nothing-ships-with-a-known-cve)).
+  [SECURITY.md](../SECURITY.md#known-vulnerabilities)).
 - **Scanned on every pull request, every push to `main` and every day.** The scan
   builds the same image the release would ship and scans it. A release is built and tested on its release branch
   and published only after the acceptance and persona tests pass

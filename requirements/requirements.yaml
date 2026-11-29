@@ -1347,7 +1347,7 @@ requirements:
       against a GOFIPS140 build, and a depguard allowlist shall permit only
       in-boundary crypto imports; the two are described publicly as the
       executing and static halves, neither complete alone.
-    source: [SECURITY.md "Approved-only cryptography", .github/workflows/ci.yml fips140-only, .golangci.yml]
+    source: [SECURITY.md "FIPS 140-3", .github/workflows/ci.yml fips140-only, .golangci.yml]
     tier: community
     introduced: v0.1.0
     confidence: documented

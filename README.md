@@ -252,7 +252,7 @@ We extracted the first set of requirements from the code and docs. Since Sep 8, 
 ## Security
 
 - A static binary with zero CGO. The image has no shell and no package manager, and a small OS package surface (base layout, time zone data). We patch by publishing a new image, never on a running one.
-- CI runs the full test suite under `GODEBUG=fips140=only`. In that mode, Go's FIPS 140-3 module makes non-approved algorithms fail. The mode is a best-effort test aid, and the released `-fips` build runs with FIPS mode on. A `depguard` allowlist covers the static side. It permits only in-boundary crypto imports and denies third-party crypto outright. [`SECURITY.md`](SECURITY.md) describes both, including what each does and does not prove.
+- CI runs the full test suite under `GODEBUG=fips140=only`. In that mode, Go's FIPS 140-3 module makes non-approved algorithms fail. The mode is a best-effort test aid, and the released `-fips` build runs with FIPS mode on. A `depguard` allowlist covers the static side. It permits only in-boundary crypto imports and denies third-party crypto outright. [`docs/fips.md`](docs/fips.md) says what the validation covers.
 - **No telemetry and no required FosterStack connection.** The server reports nothing to us: no usage reporting, no license check, no update ping. Today's free core makes no outbound connections at all, so it runs the same on a host with no route to the internet.
 
   When paid features ship, there will be traffic that you configure: an identity provider for SSO, and peer replicas for replication. Those are connections to endpoints you choose, never to FosterStack.

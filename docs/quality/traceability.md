@@ -556,7 +556,7 @@ The startup log and /statusz shall report the actual FIPS operating mode and the
 
 Every commit shall run the full test suite under GODEBUG=fips140=only against a GOFIPS140 build, and a depguard allowlist shall permit only in-boundary crypto imports; the two are described publicly as the executing and static halves, neither complete alone.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: SECURITY.md "Approved-only cryptography"; .github/workflows/ci.yml fips140-only; .golangci.yml*
+*Introduced v0.1.0 · tier community · confidence documented · source: SECURITY.md "FIPS 140-3"; .github/workflows/ci.yml fips140-only; .golangci.yml*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
