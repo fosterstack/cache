@@ -405,7 +405,7 @@ cosign verify-blob --key release.rsa.pub --bundle checksums.txt.bundle checksums
 # Check the archive you downloaded (VER is set at the top of this page; PLATFORM and BIN as in the install page)
 PLATFORM=linux_amd64   # or linux_arm64
 BIN=fscache            # fscache-fips for the FIPS build (Linux only)
-LINE=$(grep -F "${BIN}_${VER}_${PLATFORM}.tar.gz" checksums.txt) && echo "$LINE" | sha256sum -c -
+LINE=$(awk -v name="${BIN}_${VER}_${PLATFORM}.tar.gz" '$2 == name { print; found = 1 } END { exit !found }' checksums.txt) && echo "$LINE" | sha256sum -c -
 ```
 
 ## 5. Enforcing this in your own cluster (Kyverno)

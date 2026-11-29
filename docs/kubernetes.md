@@ -122,6 +122,7 @@ spec:
       labels:
         app.kubernetes.io/name: fscache
     spec:
+      enableServiceLinks: false   # keeps Service variables out of the pod
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532
@@ -186,6 +187,8 @@ spec:
           persistentVolumeClaim:
             claimName: fscache-data
 ```
+
+**`enableServiceLinks: false`.** Kubernetes puts variables for every Service in the namespace into a pod, and a Service named `fscache` produces names such as `FSCACHE_SERVICE_HOST` and `FSCACHE_PORT`. They start with `FSCACHE_`, so the server logs a warning for each (`fscache: unknown environment variable ignored`); turning the links off removes them.
 
 **No `cpu` limit, on purpose.** A CPU limit throttles rather than protects
 here; the `requests` reserve what the server needs and the memory limit is
@@ -576,6 +579,7 @@ spec:
       labels:
         app.kubernetes.io/name: fscache
     spec:
+      enableServiceLinks: false   # keeps Service variables out of the pod
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532

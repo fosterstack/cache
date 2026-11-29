@@ -38,7 +38,7 @@ curl -fsSLO "https://raw.githubusercontent.com/fosterstack/cache/v${VERSION}/bui
 cosign verify-blob --key release.rsa.pub --bundle checksums.txt.bundle checksums.txt
 
 # 2. Prove your archive matches it — just the one line you care about
-LINE=$(grep -F "${BIN}_${VERSION}_${PLATFORM}.tar.gz" checksums.txt) && echo "$LINE" | sha256sum -c -
+LINE=$(awk -v name="${BIN}_${VERSION}_${PLATFORM}.tar.gz" '$2 == name { print; found = 1 } END { exit !found }' checksums.txt) && echo "$LINE" | sha256sum -c -
 ```
 
 To check that this key is the one the release names, follow [Check the release key](verify-key.md).
