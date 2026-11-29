@@ -121,7 +121,7 @@ set -euo pipefail
 SEG_SHARDS=3
 # The cases each shard must pass: counted from the unsharded suite (734 in all) and checked by the gate, so a case that is skipped, run twice, moved out of its section or
 # made by another shard fails the step. A case added or removed changes a shard's number: the gate names it, and this line is updated with the case.
-SEG_CASES="224 198 341"
+SEG_CASES="224 198 342"
 SEG_DEADLINE=${PERSONA_UAT_SHARD_DEADLINE:-3000}   # seconds one shard may run; a hung shard is killed (its whole process group) and counts as failed (exit 124)
 # SHARDS. Run plain, this script runs the driver suite as SEG_SHARDS shards at once (PERSONA_UAT_SHARD=I/N each, below), prints their outputs one after the other and
 # fails unless every shard passed and the shards together ran every section of this file exactly once (the gate). PERSONA_UAT_SHARD=I/N runs one shard;
@@ -2605,6 +2605,38 @@ F = "persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reaso
 P = "persona-uat-provider-detail: "
 r = m.provider_reason("%s\n%sTRANSCRIPT-TEXT\n%s\n%sREAL-DETAIL\n" % (F, P, F, P))
 assert r == ": WorkloadIdentityError HTTP 401 REAL-DETAIL", r
+PY
+CASE="reason (R2): provider_reason() appends ' message=<text>' after the detail when the line directly after the detail line is a message line, cut to 200 characters, and adds nothing for a message line that is not directly after the detail, has no detail before it, or comes from an earlier identical failure"
+check python3 - "$driver" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("persona_uat_under_test", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+F = "persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: BadRequestError HTTP 400"
+D = "persona-uat-provider-detail: request_id=req_x error_type=invalid_request_error messages=3 chars=1234 max_tokens=16000"
+M = "persona-uat-provider-message: "
+B = ": BadRequestError HTTP 400 " + D.partition(": ")[2]
+r = m.provider_reason("%s\n%s\n%sprompt is too long\npersona-uat-provider: BadRequestError: refused\n" % (F, D, M))
+assert r == B + " message=prompt is too long", r
+r = m.provider_reason("%s\n%s\n%s%s\n" % (F, D, M, "m" * 500))
+assert r == B + " message=" + "m" * 200, r
+r = m.provider_reason("%s\n%s\n%s%s" % (F, D, M, "m" * 500))
+assert r == B + " message=" + "m" * 200, r
+r = m.provider_reason("%s\n%s\n%sa b: c\n" % (F, D, M))
+assert r == B + " message=a b: c", r
+r = m.provider_reason("%s\n%s\nother line\n%sx\n" % (F, D, M))
+assert r == B, r
+r = m.provider_reason("%s\n%s\n" % (F, D))
+assert r == B, r
+r = m.provider_reason("%s\n%sx\n" % (F, M))
+assert r == ": BadRequestError HTTP 400", r
+r = m.provider_reason("%s\nother\n%s\n%sx\n" % (F, D, M))
+assert r == ": BadRequestError HTTP 400", r
+r = m.provider_reason("%sx\n%s\n%s\n" % (M, F, D))
+assert r == B, r
+r = m.provider_reason("%s\n%s\n%sTRANSCRIPT-TEXT\n%s\n%s\n%sREAL\n" % (F, D, M, F, D, M))
+assert r == B + " message=REAL", r
+r = m.provider_reason("%s\n%s\n%sTRANSCRIPT-TEXT\n%s\n%s\n" % (F, D, M, F, D))
+assert r == B, r
 PY
 # AC3: a provider's fixed-message exit keeps the parenthesised shape WHOLE (up to 300 characters) and cuts the fixed text first (to 60); text without a parenthesised tail is cut at 100 as before
 SH='(stop_reason=refusal; blocks=none; text_len=0; category=reasoning_extraction; request_id=req_011CZabc)'
