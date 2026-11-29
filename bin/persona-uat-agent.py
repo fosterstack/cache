@@ -42,6 +42,7 @@ ERR_LIMIT = 4000                     # characters of the provider's own stderr k
 OUT_LIMIT = 8000                     # characters of each stream returned to the model
 ACTION_TOOLS = ("shell", "cosign", "kubectl", "gradle", "maven")
 DIGEST_REF = re.compile(r"^[a-z0-9][^\s@]*@sha256:[0-9a-f]{64}$")
+ATTEMPT = "persona-uat-provider-attempt: "      # the provider's line for each failed 5xx attempt
 DOCKER_OWN_FAILURE = 125             # docker's exit status for ITS failure (daemon, image); 126/127 are indistinguishable from the command's own
 
 
@@ -153,7 +154,9 @@ def call_provider(provider, model, system, messages, timeout):
         provider.stop()
         provider.err.seek(0)
         err = provider.err.read().decode("utf-8", "replace")
-        raise Fail("the provider failed (exit %s): %s" % (why, clip(scrub(err.strip(), model), ERR_LIMIT)))
+        lines = err.strip().split("\n")      # the final failure's marker lines first: the attempt lines of a 5xx (an earlier recovered one too) come after them
+        err = "\n".join([l for l in lines if not l.startswith(ATTEMPT)] + [l for l in lines if l.startswith(ATTEMPT)])
+        raise Fail("the provider failed (exit %s): %s" % (why, clip(scrub(err, model), ERR_LIMIT)))
     try:
         a = json.loads(out)
     except ValueError:
@@ -201,11 +204,15 @@ def scrub(text, model):
 
 
 def unbounded_follow(act):
-    """a `kubectl logs` that follows (-f, --follow, a short-flag cluster holding f) with no `timeout` before it never returns; the action runner cuts it off only after the whole shell timeout"""
-    words = act["command"].replace(";", " ; ").replace("|", " | ").replace("&", " & ").split() if "command" in act else list(act["args"])
-    if "timeout" in words or "logs" not in words or ("command" in act and "kubectl" not in words):
-        return False
-    return any(w == "--follow" or w.startswith("--follow=") or (w.startswith("-") and not w.startswith("--") and "f" in w[1:2]) for w in words)
+    """a `kubectl logs` command that follows (-f, --follow, a short-flag cluster starting with f) with no `timeout` in it never returns; the action runner cuts it off only after the whole shell timeout.
+    Only that command's own words are judged, between shell separators."""
+    text = act["command"].replace(";", " ; ").replace("|", " | ").replace("&", " & ") if "command" in act else None
+    segments = [[]]
+    for w in text.split() if text is not None else act["args"]:
+        segments.append([]) if w in (";", "|", "&") else segments[-1].append(w)
+    return any("logs" in words and "timeout" not in words and ("kubectl" in words or text is None)
+               and any(w == "--follow" or (w.startswith("--follow=") and w != "--follow=false") or (w.startswith("-") and not w.startswith("--") and "f" in w[1:2]) for w in words)
+               for words in segments)
 
 
 def run_shell(docker, image, sandbox, act, timeout, label=None, network=None):
@@ -219,7 +226,7 @@ def run_shell(docker, image, sandbox, act, timeout, label=None, network=None):
             run_bounded(docker + ["rm", "-f"] + ids, None, 60, child_env(False))
         return "timed out after %ss (the command was cut off)" % timeout, None, False
     if rc == DOCKER_OWN_FAILURE:
-        raise Fail("docker could not run the shell action: %s" % err.strip()[:200])
+        raise Fail("docker could not run the shell action: %s" % " ".join(err.split())[:200])      # one line: no part of docker's stderr can start a line of the agent's stderr
     return "exit status: %d\nstdout:\n%s\nstderr:\n%s" % (rc, clip(out), clip(err)), (rc, out, err), True
 
 

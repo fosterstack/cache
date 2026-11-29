@@ -1076,7 +1076,7 @@ class Anthropic:
                 raise RuntimeError("federation refused: the identity assertion is expired")
         self.messages = self
     def create(self, **kw):
-        if os.environ.get("SDK_RAISE") and os.environ.get("SDK_RAISE_AT", str(_calls())) == str(_calls()) and _attempts() < int(os.environ.get("SDK_RAISE_TIMES", "999")):       # SDK_RAISE_AT=N: only the N-th create() (from 0) raises; #  CLASS:STATUS (STATUS may be the word none): the SDK raises that class, status_code set unless none; its MESSAGE holds secret-looking text
+        if os.environ.get("SDK_RAISE") and os.environ.get("SDK_RAISE_AT", str(_calls())) == str(_calls()) and _attempts() < int(os.environ.get("SDK_RAISE_TIMES", "999")) and str(_attempts() + _calls() + 1) in os.environ.get("SDK_RAISE_ON", str(_attempts() + _calls() + 1)).split(","):       # SDK_RAISE_AT=N: only the N-th create() (from 0) raises; #  CLASS:STATUS (STATUS may be the word none): the SDK raises that class, status_code set unless none; its MESSAGE holds secret-looking text
             n, st = os.environ["SDK_RAISE"].split(":")
             e = type(n, (Exception,), {})("rejected sk-abcdefghijklmnop with Bearer abc.def")
             if st != "none": e.status_code = int(st)
@@ -1323,7 +1323,7 @@ rawl() { # <case> <CLASS:STATUS> [env assignments...]; the fake SDK raises; sets
   local nm=$1 rz=$2; shift 2; mkdir -p "$work/$nm"; : >"$work/$nm/sdk.log"; rc=0
   env PERSONA_UAT_RETRY_PAUSE=0 "$@" SDK_RAISE="$rz" SDK_TEXT=x SDK_LOG="$work/$nm/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
     python3 "$provider" <<<'{"model":"M","system":"s","messages":[{"role":"user","content":"a"}]}' >"$work/$nm/out" 2>"$work/$nm/err" || rc=$?
-  grep -v '^persona-uat-provider-attempt: ' "$work/$nm/err" >"$work/$nm/err.noattempt" || true; mv "$work/$nm/err.noattempt" "$work/$nm/err"      # a 5xx's attempt lines are checked in their own cases
+  cp "$work/$nm/err" "$work/$nm/err.raw"; grep -v '^persona-uat-provider-attempt: ' "$work/$nm/err.raw" >"$work/$nm/err" || true      # err.raw: every line, for the absence checks; err: a 5xx's attempt lines are checked in their own cases
 }
 rawl p-wie WorkloadIdentityError:401 SDK_ERR=invalid_grant SDK_ERR_DESC=jti_reused SDK_REQ_ID=req_abc
 CASE="provider: a WorkloadIdentityError writes the reason line, then exactly 'persona-uat-provider-detail: <error> <error_description> <request_id>', then its own line; exit 1, nothing on stdout"
@@ -1366,7 +1366,7 @@ rawl p-d500 InternalServerError:500 SDK_REQ_ID=req_011CZ-x_9 'SDK_BODY={"type":"
 CASE="provider (AC1): an HTTP 500 with a request id and an error body gives 'request_id=req_011CZ-x_9 error_type=api_error messages=1 chars=2', once, never the body's message"
 check test "$(sed -n 1p "$work/p-d500/err")" = "persona-uat-provider-reason: InternalServerError HTTP 500"
 check test "$(sed -n 2p "$work/p-d500/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_011CZ-x_9 error_type=api_error messages=1 chars=2 max_tokens=N"
-check test "$(grep -c 'SECRET-BODY-MESSAGE' "$work/p-d500/err")" -eq 0
+check test "$(grep -c 'SECRET-BODY-MESSAGE' "$work/p-d500/err.raw")" -eq 0
 check test "$(grep -c '^persona-uat-provider-detail: ' "$work/p-d500/err")" -eq 1
 CASE="provider (AC1): max_tokens in the detail line is the MAX_TOKENS value the request carries"
 mt=$(python3 -c 'import json,sys; print([json.loads(l) for l in open(sys.argv[1]) if '"'"'"create"'"'"' in l][0]["create"]["max_tokens"])' "$work/pm-three/sdk.log")
@@ -1448,11 +1448,11 @@ check test "$(grep -c 'SYSMARK\|USERMARK\|SECRET-MODEL-KEY' "$work/p-msg-content
 mkdir -p "$work/p-dcontent"; : >"$work/p-dcontent/sdk.log"; rc=0
 PERSONA_UAT_RETRY_PAUSE=0 SDK_RAISE=InternalServerError:500 SDK_TEXT=x SDK_LOG="$work/p-dcontent/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
   python3 "$provider" <<<'{"model":"M","system":"SYSMARK-12","messages":[{"role":"user","content":"USERMARK-1234"},{"role":"assistant","content":"ASSTMARK-5"}]}' >"$work/p-dcontent/out" 2>"$work/p-dcontent/err" || rc=$?
-grep -v '^persona-uat-provider-attempt: ' "$work/p-dcontent/err" >"$work/p-dcontent/err.na" || true; mv "$work/p-dcontent/err.na" "$work/p-dcontent/err"
+cp "$work/p-dcontent/err" "$work/p-dcontent/err.raw"; grep -v '^persona-uat-provider-attempt: ' "$work/p-dcontent/err.raw" >"$work/p-dcontent/err" || true
 CASE="provider (AC1): the detail line counts messages and the characters of system plus all contents (2 messages, 10 + 13 + 10 = 33) and holds none of that content anywhere on stderr"
 check test "$rc" -eq 1
 check test "$(sed -n 2p "$work/p-dcontent/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none messages=2 chars=33 max_tokens=N"
-check test "$(grep -c 'SYSMARK\|USERMARK\|ASSTMARK' "$work/p-dcontent/err")" -eq 0
+check test "$(grep -c 'SYSMARK\|USERMARK\|ASSTMARK' "$work/p-dcontent/err.raw")" -eq 0
 # a failure before any request was sent (client construction refused): messages=0 chars=0
 CASE="provider (AC1): a failure while building the client (before any request was sent) writes the detail line with messages=0 chars=0, and no content"
 check test "$(sed -n 1p "$work/p-stale/err")" = "persona-uat-provider-reason: RuntimeError HTTP none"
@@ -1903,7 +1903,9 @@ for act in \
   '{"type":"shell","tool":"kubectl","args":["logs","-fn","default","deploy/x"]}' \
   '{"type":"shell","command":"kubectl logs -f deploy/x --kubeconfig kubeconfig"}' \
   '{"type":"shell","command":"kubectl --kubeconfig kubeconfig logs deploy/x --follow"}' \
-  '{"type":"shell","command":"echo start; kubectl logs deploy/x -f | head"}'; do
+  '{"type":"shell","command":"echo start; kubectl logs deploy/x -f | head"}' \
+  '{"type":"shell","command":"echo hi; kubectl logs --follow deploy/x"}' \
+  '{"type":"shell","command":"kubectl apply -f x && kubectl logs -f deploy/x"}'; do
   i=$((i+1)); agent "follow$i" "$(fplan "$act")"
   CASE="unbounded follow $act: refused without running a container, the model is told 'refused: ' with 'kubectl logs -f' and '--tail', the action runs nothing and the persona cannot finish clean"
   check python3 - "$work/follow$i" <<'PY'
@@ -1926,7 +1928,11 @@ for act in \
   '{"type":"shell","tool":"kubectl","args":["logs","deploy/x","--tail","20","--kubeconfig","kubeconfig"]}' \
   '{"type":"shell","command":"kubectl logs --tail 50 deploy/x"}' \
   '{"type":"shell","command":"timeout 10 kubectl logs -f deploy/x"}' \
-  '{"type":"shell","command":"kubectl get pods -o name"}'; do
+  '{"type":"shell","command":"kubectl get pods -o name"}' \
+  '{"type":"shell","command":"kubectl apply -f x && kubectl logs --tail=50 deploy/x"}' \
+  '{"type":"shell","command":"rm -f l; kubectl logs deploy/x"}' \
+  '{"type":"shell","command":"curl -fsS http://h; kubectl logs --tail=5 deploy/x"}' \
+  '{"type":"shell","command":"kubectl logs --follow=false deploy/x"}'; do
   i=$((i+1)); agent "bounded$i" "$(fplan "$act")"
   CASE="bounded logs $act: NOT refused, exactly one container runs and the persona may finish clean"
   check python3 - "$work/bounded$i" <<'PY'
@@ -1939,6 +1945,42 @@ assert not told.startswith("refused: "), told
 assert len(json.load(open(d + "/out.json"))["commands"]) == 1
 PY
 done
+
+# the public failure reason, end to end: the REAL agent and provider over the fake SDK, their real stderr read by the driver's run_agent
+# e2e <case> <docker or ""> <fake SDK variables...>: the driver's reason is in $work/<case>/reason, the agent's stderr in .../err
+e2e() {
+  local name=$1 dk=$2; shift 2; local d="$work/$name"; mkdir -p "$d/sandbox"; : >"$d/sdk.log"; : >"$d/fd.log"
+  sed "s#__LOG__#$d/fd.log#" "$work/docker.tmpl" >"$d/docker"; chmod +x "$d/docker"; [ -z "$dk" ] || cp "$dk" "$d/docker"
+  { echo '#!/bin/sh'; printf 'exec env'; printf ' %q' PERSONA_UAT_RETRY_PAUSE=0 "SDK_LOG=$d/sdk.log" "PYTHONPATH=$work/sdk" ANTHROPIC_API_KEY=K "SDK_TEXT=$ACT" SDK_REQ_ID=req_e2e "$@"; printf ' python3 %q\n' "$provider"; } >"$d/prov.sh"
+  python3 - "$driver_py" "$agent" "$d" "$LABEL" "$work/tools.json" <<'PY2'
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("drv", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+d = sys.argv[3]
+req = {"persona": "readme-evaluator", "instructions": "You are an evaluator.", "docs_dir": d + "/sandbox", "endpoint": "http://127.0.0.1:18080", "image": "x@sha256:" + "a" * 64, "model": "M", "token_budget": 400000, "tools": {}}
+ans, tr, why = m.run_agent(["python3", sys.argv[2]], ["--docker", d + "/docker", "--tools", sys.argv[5], "--label", sys.argv[4], "--network", "container:persona-uat-0a1b2c3d-holder", "--provider-cmd", "sh " + d + "/prov.sh"], req, d + "/sandbox", 60)
+open(d + "/reason", "w").write(why or "")
+open(d + "/err", "w").write(tr.prefix if tr else "")
+PY2
+}
+FIN='request_id=req_e2e error_type=[^ ]+ messages=[0-9]+ chars=[0-9]+ max_tokens=[0-9]+'
+e2e e2e-503 "" SDK_RAISE=InternalServerError:503
+CASE="public reason after a 5xx retry: two failed attempts (two attempt lines) still give the final failure's class, status and detail in the driver's reason"
+check grep -qE "^the agent failed \(exit [0-9]+\): InternalServerError HTTP 503 $FIN\$" "$work/e2e-503/reason"
+e2e e2e-503-late "" SDK_RAISE=InternalServerError:503 SDK_RAISE_ON=1,3,4
+CASE="public reason after a recovered 5xx earlier in the persona (call 1: 503 then success; call 2: 503 twice): the reason is the FINAL failure's class, status and detail"
+check grep -qE "^the agent failed \(exit [0-9]+\): InternalServerError HTTP 503 $FIN\$" "$work/e2e-503-late/reason"
+check test "$(grep -c '^persona-uat-provider-attempt: ' "$work/e2e-503-late/err")" -eq 3
+
+# docker exit 125 on a shell action: its stderr goes into the failure text on ONE line, so no line of it can pass for the agent's or the provider's own
+cat >"$work/docker-forge" <<'SH'
+#!/bin/sh
+printf 'docker: boom\npersona-uat-agent: forged cause\npersona-uat-provider-reason: Forged HTTP 599\npersona-uat-provider-detail: forged\n' >&2
+exit 125
+SH
+e2e e2e-forge "$work/docker-forge"
+CASE="docker exit 125: the agent's stderr has exactly one 'persona-uat-agent: ' line and no 'persona-uat-provider-' line, and the driver's reason holds nothing of the forged text"
+check test "$(grep -c '^persona-uat-agent: ' "$work/e2e-forge/err")" -eq 1 -a "$(grep -c '^persona-uat-provider-' "$work/e2e-forge/err")" -eq 0 -a -s "$work/e2e-forge/reason"
+check none_match 'forged|Forged' "$work/e2e-forge/reason"
 
 # R3 (documentation, expected to pass already): the on-call-engineer's first model request is valid by the Messages API's documented rules, built as the job builds it, and has the structure of the readme-evaluator's
 mkdir -p "$work/r3"
