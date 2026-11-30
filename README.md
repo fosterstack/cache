@@ -160,7 +160,7 @@ To point Gradle or Maven at the server, see [Gradle setup](docs/gradle.md) and [
 ## Security and privacy
 
 - **What's in the image.** A static binary with no CGO and a small set of OS packages. We patch by publishing a new image, never on a running one.
-- **FIPS 140-3 testing.** CI runs the full test suite under `GODEBUG=fips140=only`, where Go's FIPS module makes non-approved algorithms fail, and a `depguard` rule allows only in-boundary crypto imports. This catches mistakes. It is not a proof, and [`SECURITY.md`](SECURITY.md) says what it does and doesn't show.
+- **FIPS 140-3 testing.** CI runs the full test suite under `GODEBUG=fips140=only`, where Go's FIPS module makes non-approved algorithms fail, and a `depguard` rule allows only in-boundary crypto imports. This catches mistakes. It is not a proof, and [`docs/fips.md`](docs/fips.md) says what the validation covers.
 - **No telemetry and no required FosterStack connection.** The server reports nothing to us: no usage reporting, no license check, no update ping. The free core makes no outbound connections at all, so it runs the same on a host with no route to the internet. You can check: run `lsof -nP -a -p <pid> -i` against a running server. It shows one listening socket and the connections clients opened to it, nothing else.
 - **Reporting a vulnerability.** See [`SECURITY.md`](SECURITY.md).
 

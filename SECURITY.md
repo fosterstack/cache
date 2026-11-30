@@ -1,8 +1,5 @@
 # Security policy
 
-This page is the policy. The full list of what we do is in
-[Everything we do for security](docs/everything-we-do-for-security.md).
-
 ## Reporting a vulnerability
 
 Please use [GitHub's private vulnerability reporting](https://github.com/fosterstack/cache/security/advisories/new)
@@ -17,152 +14,52 @@ targets are the same for every user: critical and high, 14 days; medium,
 30 days; low, the next regular release. A written statement counts as a
 response.
 
-**What the targets cover:**
+**How we keep it patched.** This automation is in place, and we are still making it more reliable:
 
-- **Upstream fix exists** (the common case — a dependency ships a patched
-  version): remediation is the version bump, shipped within the target for
-  its severity.
-- **No upstream fix exists**: within the same target we publish an
-  assessment (affected / not-affected, with justification — a VEX
-  statement) plus a mitigation path (config workaround, feature disable, or
-  a vendored patch for small pure-Go dependencies), and track to closure.
+- **Dependabot** keeps every dependency on its latest version. When an update breaks something, an automated reviewer fixes it before it merges.
+- **A daily job** updates the operating-system packages in our images to their latest versions.
+- **A daily CVE audit** scans the current release with four different scanners. For each finding, an LLM decides whether it is:
+  1. a real vulnerability fixed by a dependency update, which we ship as a patch release;
+  2. a scanner false positive;
+  3. not reachable from our product or container image;
+  4. real, with a fix that exists but is not pullable by us: it sits in a dependency of one of our dependencies (sometimes compiled into it), and that dependency has to ship the fix first.
 
-The targets do not cover fix-authorship timelines for code this project
-doesn't control.
+  For 2–4 it publishes a VEX statement, which you can load into your own scanner.
 
-## Nothing ships with a known CVE
+## Known vulnerabilities
 
-The policy: no artifact is published with a known CVE at any severity,
-unless a published VEX statement explains why the finding does not apply.
-How completely the pipeline enforces that policy today is stated below,
-exactly.
+You will run our images inside your own security boundary, so you need to know they carry no known vulnerabilities when we ship them. Every release is scanned by two independent scanners, and a finding at any severity stops the release. The only exception is a finding we have looked at and shown does not affect you; for each one we publish a VEX statement that says why, which your own scanner can read.
 
-Independent scanners with deliberately different vulnerability databases run
-in the release workflow, each blocking at every severity including UNKNOWN.
-The scanner set is [one list in the repo](.github/policy/scanners.json);
-the check script runs exactly the scanners it knows how to run (today two), and a scanner on the list that it cannot run fails the run.
-
-What the release workflow does, stated exactly: there is one build.
-Its images are assembled as OCI layouts and handed to the later stages as
-workflow artifacts; every scanner in the list scans those exact images, and
-the acceptance suites run against them; the Release stage first verifies the signed
-record of every earlier stage, and only the steps after that one read the
-registry and signing secrets; they push the same image bytes by digest to the
-public registries and read each registry back, and the release stops if a digest read back differs
-from the attested one. The scan verdict attaches to the published digests because they are the
-scanned digests. The release's signed Check records bind the scan results file (`scan-results.json`, one file for
-all scanners), by hash, to the image digests; the results file
-itself is not attached to the release. The daily rescan
-re-checks the current release's published digests against newly disclosed CVEs.
-
-The pairing is deliberate. The first scanner is best-in-class at finding CVEs in binary
-artifacts. Its partner is chosen for a different database and matcher,
-built on upstream advisory sources that partly overlap with
-the first one's (both consume the GitHub Advisory and Go Vulnerability databases),
-so the two are different databases, not different
-sources. A disagreement between
-them is a signal to investigate, never proof of a false positive.
-
-Exceptions are OpenVEX documents in [`.vex/`](.vex/), published as a release
-asset. One scanner reads the document itself; the other cannot, so the release gate
-holds its findings to the same document.
-VEX is the single source of truth: any tool-specific ignore must cite the
-statement that governs it and may never stand alone. No statement, no exception, no push.
-
-The current release's images are also rescanned daily at every severity the
-scanners report (critical through low, and unknown), so a CVE disclosed against
-bytes we already shipped raises a tracked issue (or a new comment on the open
-one for that image and scanner) rather than waiting for someone to look.
+[Using our VEX with your scanner](docs/using-our-vex.md) shows how.
 
 ## FIPS 140-3
 
-The fscache-fips build uses the Go Cryptographic Module: FIPS 140-3 Inside, Certificate #5247, when the module is operated in approved mode. FIPS mode is on by default. That gives you a FIPS-validated cryptographic module for control SC-13 in the NIST SP 800-53B low, moderate and high baselines. [`docs/fips.md`](docs/fips.md) states the limit that goes with it and how to check it.
+Some customers may only use cryptography approved under FIPS 140-3. For them we ship a -fips image built on Go's FIPS 140-3 validated cryptographic module. We run our whole test suite with that module set to refuse any algorithm the standard does not approve, so a stray use of unapproved cryptography fails before release. The image turns FIPS mode on by default but does not force approved-only use.
 
-## Approved-only cryptography
-
-Enforcement is delegated to the validated module rather than to a list.
-
-CI runs the full test suite under `GODEBUG=fips140=only` against the FIPS
-build, where Go's FIPS 140-3 validated module (CMVP certificate #5247)
-makes non-approved algorithms fail at runtime, as a best-effort test aid.
-When the mode catches a reach for non-approved cryptography — ours or a
-dependency's — that commit's `fips140-only` check fails.
-
-Two limits of that claim, stated so it cannot be over-read: the check proves
-the paths the test suite executes, built in FIPS mode; and its status as a
-merge-blocking check is set by the repository ruleset.
-
-Separately, before anything is published, the release's Check stage binds each
-built candidate image to Build's recorded digest. On amd64 it starts the
-production and `-fips` images and reads their `/statusz`: the standard image must
-report the validated module off and the `-fips` image must report the
-validated-module line. The artifact checks start both images and serve cache
-traffic on amd64 and on a hosted arm64 runner; on arm64 the `/statusz` posture
-is read from the binaries, not from the running images. This tests the images as
-built, before publication.
-
-A `golangci-lint` `depguard` allowlist covers the static side: only
-in-boundary crypto imports are permitted, and third-party cryptographic
-implementations are denied outright, because `GOFIPS140` does not govern
-code outside the module.
-
-**What each half proves, stated plainly.** `fips140=only` checks the paths
-the tests execute; it says nothing about a path no test reaches. The
-allowlist is a static check: it sees imports, not behaviour. Together they
-cover more than either does alone, and neither is a proof of total coverage.
-
-The `-fips` build announces itself at startup, so the property is
-observable at runtime rather than taken on trust:
-
-```
-"fips140":"active (Go validated module ..., CMVP cert #5247)"
-```
-
-Standard builds report `"fips140":"off"`.
+[FIPS 140-3 in our images](docs/fips.md) gives the certificate, what the validation covers, and how to check that your image is the -fips build.
 
 ## Data handling
 
-The server sends **no telemetry and requires no FosterStack connection** —
-no usage reporting, no licence check, no update ping, ever. Today's free
-core initiates no outbound network connections at all, so it behaves
-identically on a host with no route to the internet — which is also why the
-air-gapped install path is a supported configuration rather than a
-workaround. When the paid features ship, traffic that you configure will
-exist — an identity provider for SSO, peer replicas for replication — and
-those are connections to endpoints you choose; nothing will ever connect to
-FosterStack.
+The server may sit in a network that nothing outside should see, so you need to know what it sends and what it keeps. It sends no telemetry and never contacts FosterStack: no usage reporting, no licence check, no update ping. It makes no outbound connections at all, so it behaves the same on a host with no route to the internet.
 
-This is a mechanical property, not a policy promise, and it is checkable in a
-minute against a running server:
+You can check this on a running server:
 
 ```sh
 lsof -nP -a -p "$(pgrep -n fscache)" -i
 ```
 
-Every socket listed should be the listener itself or a connection *accepted* on
-the listen port. An outbound connection would appear with an ephemeral local
-port and a remote address; there are none, at rest or under load.
+Every socket listed should be the listener itself or a connection accepted on the listen port.
 
-The server stores exactly what a build tool sends it: cache keys and the blobs
-they address. It has no notion of users, sessions, or identity beyond the single
-optional Basic Auth credential shared by all of its clients.
-
-There is no request access log. The only per-request logging is on failure — a
-store error or a short write to the client — and those lines carry the HTTP
-method and the cache key, never the request body, never credentials, and never a
-client address.
+The server stores only the cache keys and blobs your build tools send it. It has no users or sessions; there is no per-user identity, only up to two optional shared Basic Auth credentials, one that can read and write and one that can only read. It keeps no request access log. When a request fails, the log line carries the HTTP method and the cache key, never the request body, a credential or a client address ([what the server logs](docs/logging.md)).
 
 ## The apk release key
 
 The apks of a release are signed with one release key; its public half is committed at
 [`build/keys/release.rsa.pub`](build/keys/release.rsa.pub).
 
-- The key is rotated every year.
-- A suspected leak is not waited out: the key is rotated at once.
 - A retired key's public half stays published, so the apks it signed stay verifiable.
 - A leak is disclosed when the key is rotated, in the security advisory for the affected releases.
 
 ## Supported versions
 
-Latest minor release. This section will be updated once a release history
-exists.
+Only the latest minor release gets fixes.

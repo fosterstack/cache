@@ -55,6 +55,10 @@ is the short policy: what we promise and how to report a vulnerability.
   push to `main` ([CI](../.github/workflows/ci.yml), [FIPS](fips.md)).
 - **Lint backs it up.** A lint rule rejects third-party cryptographic packages such
   as `golang.org/x/crypto` ([`.golangci.yml`](../.golangci.yml)).
+- **Neither check is complete alone.** The test run refuses unapproved cryptography
+  only on the paths our tests execute, and the lint rule sees which packages are
+  imported, not how they are used, so together they catch mistakes and do not prove
+  that no unapproved cryptography remains.
 
 ## Scanning
 
