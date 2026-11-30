@@ -1,18 +1,18 @@
 # What the server logs
 
-This page lists what the server writes to its log. It covers the lines you will see most often, not every message.
+This page lists the lines the server writes to its log that you are most likely to see.
 
 ## Format
 
-The server writes one JSON object per line to standard output (Go's `slog` JSON handler). Each line has `time`, `level` and `msg`, plus the fields named below. There is no setting for the log level or the format.
+The server writes one JSON object per line to standard output. Each line has `time`, `level` and `msg`, plus the fields named below. You cannot change the log level or format.
 
 ## No access log
 
-The server does not write a line per request. Requests log only when something goes wrong (a store failure, a short write to the client, a failed metadata or gauge update) or when a write triggers eviction. These lines never carry a request body, a credential or a client address. Per-request counts and statuses are in the metrics instead ([server responses](server-responses.md) says which requests are counted).
+The server does not log each request. A request logs only when something goes wrong (a store failure, a short write to the client, a failed metadata or gauge update) or when a write triggers eviction. These lines never carry a request body, a credential or a client address. Request counts and statuses are in the metrics ([server responses](server-responses.md) says which requests are counted).
 
 ## The startup line
 
-When the listener is open the server writes one line, `fscache: starting`, with these fields:
+Once the server is listening, it writes `fscache: starting` with these fields:
 
 | Field | Value |
 |---|---|
@@ -22,7 +22,7 @@ When the listener is open the server writes one line, `fscache: starting`, with 
 | `max_bytes` | `FSCACHE_MAX_BYTES` as a number (`0` means no cap). |
 | `auth` | `enabled` or `disabled`. |
 | `tls` | `enabled` or `disabled`. |
-| `fips140` | `off`; `off (…)` when the validated module is linked but FIPS 140 mode is off; or `active (…)` when FIPS 140 mode is on, with a short note in brackets. |
+| `fips140` | `off`, or `off (…)` when the validated module is linked but the mode is off, or `active (…)` with a short note when FIPS 140 mode is on. |
 
 ## Other lines
 
@@ -33,7 +33,8 @@ When the listener is open the server writes one line, `fscache: starting`, with 
 | `fscache: reconciled` | info | The reconcile after an unclean shutdown is done. | `duration`, `adopted_blobs`, `dropped_records`, `removed_temp_files` |
 | `cache: reconciliation complete` | info | The same reconcile, logged by the cache. | `adopted_blobs`, `dropped_records`, `removed_temp_files` |
 | `fscache: shutting down` | info | The server received `SIGTERM` or `SIGINT`. | none |
-| `fscache: unclean marker kept, next start reconciles` | warn | The run ended without a clean shutdown (a failed startup reconcile, a serving error or a shutdown error); the next start will reconcile. | none |
+| `fscache: unclean marker kept, next start reconciles` | warn | The run ended without a clean shutdown (a failed startup reconcile, a serving error or a shutdown error). The next start reconciles. | none |
+| `fscache: store close failed; unclean marker kept` and `fscache: shutdown marker not cleared; next start will reconcile` | error | The stores did not close cleanly, or the marker file could not be removed. The next start reconciles. | `error` |
 | `cache: evicted entries to fit size cap` | info | Entries were evicted to stay under `FSCACHE_MAX_BYTES`. | `count`, `max_bytes` |
 | `server: store error` | error | A request hit a store failure and got a 500. | `method`, `key`, `error` |
 | `server: GET: short write to client` | warn | A GET could not be fully written to the client. | `key`, `error` |

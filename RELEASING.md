@@ -10,7 +10,7 @@ laptop cannot forge a release that GitHub's own runners never built).
 
 ## Pipeline (`.github/workflows/release.yml`)
 
-From v0.3.0 the release is five stages in one workflow file, each made of its <!-- pinned: historical -->
+The release is five stages in one workflow file, each made of its
 own jobs, each on a fresh GitHub-hosted runner (Sign is three jobs: for Build's, Rebuild's and Check's
 records). The jobs that build or run workloads (Build, Rebuild and Check)
 hold no signing identity; the Sign stage signs their Witness records:
@@ -80,11 +80,6 @@ rebuilds. Of the jobs above, Release is the only one that holds a registry crede
   `X.Y.Z` tags of `ghcr.io/fosterstack/cache`); the `-fips` image gets its exact
   tag only.
 
-Releases before v0.3.0 were built by the earlier eight-stage chain (source <!-- pinned: historical -->
-admission, build, image assembly, reproducibility, scans and acceptance,
-release authorization, promotion); the image signer of those releases was that
-chain's promotion workflow, which the v0.3.0 chain replaced. <!-- pinned: historical -->
-
 ## Cutting a release
 
 The release signing key is made by a terraform apply of the release signing
@@ -116,7 +111,7 @@ that signed tag.
 
 ## What a release contains
 
-From v0.3.0, with every file below made by the Release stage from what Build <!-- pinned: historical -->
+Every file below is made by the Release stage from what Build
 made (nothing is rebuilt). The images and the release files are signed with
 the release signing key, a key held in a cloud key service that the Sign jobs
 reach with short-lived credentials, each with an entry in Rekor. Sign's
@@ -130,8 +125,7 @@ the same key, and Release's `release-apks` step attaches the signatures; no apk 
   at `ghcr.io/fosterstack/cache` and mirrored, same digests, at
   `docker.io/fosterstack/cache`. Tags: `:X.Y.Z` and `:X.Y.Z-fips` exactly;
   `:X.Y` moves to every final release of that line; `:X` and `:latest` move
-  only when the release is the highest released version. Releases before
-  v0.3.0 also had a `-debug` variant; v0.3.0 and later do not. <!-- pinned: historical -->
+  only when the release is the highest released version.
 - Per image: a cosign signature by digest in both registries, made with the
   release signing key by the Sign stage (`sign-check`) and pushed by the Release stage. Sign's SLSA provenance, signed by the
   `sign` job, is verified by Release before anything is published.
@@ -156,14 +150,6 @@ the same key, and Release's `release-apks` step attaches the signatures; no apk 
   one of the kinds that carry their own signature (an apk, a Witness record,
   Build's digest and item lists). The gate runs again on what the release
   stores after the upload.
-
-### Earlier releases and the `:debug` base
-
-Releases built by the earlier eight-stage chain shipped a `-debug` variant on
-the unmodified `gcr.io/distroless/static:debug-nonroot` base (shell at
-`/busybox/sh`, no `/bin/sh`). Those releases are
-verified as their own documentation says; see
-[docs/verify-images.md](docs/verify-images.md).
 
 The `-fips` variant has `GOFIPS140=v1.0.0` baked in at compile time <!-- pinned: upstream -->
 (Go's CMVP FIPS 140-3 validated module, cert #5247).
@@ -241,8 +227,8 @@ a file that anyone could have written.
 Any scanner finding we ship past is answered by a published statement in
 [`.vex/`](.vex/), attached to the release as
 `fosterstack-cache.openvex.json` and, generated from it, as a CSAF file and an
-Inspector filters file. Grype reads it, and the release gate holds OSV-Scanner's findings
-to the same document (`bin/check-osv-vex.py`), so an exception is one public
+Inspector filters file. One of the two release scanners reads it, and the release gate holds the other's findings
+to the same document, so an exception is one public
 claim rather than two tool-local suppressions. No statement, no
 exception, no push.
 
@@ -255,13 +241,3 @@ fresh record, whenever `dependency-provenance.json` is regenerated (a module add
 bumped). CI runs `bin/vendor-provenance.py check`, which verifies the module set, the `go.sum`
 hashes and the form of each entry, and does not re-verify the log, so the log claim is as current as the last run of
 `build`.
-
-## CI-only releases, verified in practice
-
-`v0.1.0` was cut four times before it published. <!-- pinned: historical -->
-A Go stdlib CVE
-(govulncheck and Grype caught it independently), an EOL debug base image,
-and a cosign v3 flag change were each caught by the pipeline before
-anything shipped. Every fix was a normal signed
-commit to `main`, same as any other change; nothing was ever hand-pushed
-to a registry to route around a failing gate.

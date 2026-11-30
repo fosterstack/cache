@@ -40,8 +40,7 @@ exactly.
 Independent scanners with deliberately different vulnerability databases run
 in the release workflow, each blocking at every severity including UNKNOWN.
 The scanner set is [one list in the repo](.github/policy/scanners.json);
-the check script runs exactly the scanners it knows how to run (today Grype and
-OSV-Scanner), and a scanner on the list that it cannot run fails the run.
+the check script runs exactly the scanners it knows how to run (today two), and a scanner on the list that it cannot run fails the run.
 
 What the release workflow does, stated exactly: there is one build.
 Its images are assembled as OCI layouts and handed to the later stages as
@@ -52,22 +51,21 @@ registry and signing secrets; they push the same image bytes by digest to the
 public registries and read each registry back, and the release stops if a digest read back differs
 from the attested one. The scan verdict attaches to the published digests because they are the
 scanned digests. The release's signed Check records bind the scan results file (`scan-results.json`, one file for
-all scanners), by hash, to the image digests (see
-[the signed evidence files](docs/verify-images.md#the-signed-evidence-files)); the results file
+all scanners), by hash, to the image digests; the results file
 itself is not attached to the release. The daily rescan
 re-checks the current release's published digests against newly disclosed CVEs.
 
-The pairing is deliberate. Grype is best-in-class at finding CVEs in binary
-artifacts. Its partner is chosen for a different database and matcher
-(OSV.dev's), built on upstream advisory sources that partly overlap with
-Grype's (it imports the GitHub Advisory and Go Vulnerability databases, which
-Grype also consumes), so the two are different databases, not different
+The pairing is deliberate. The first scanner is best-in-class at finding CVEs in binary
+artifacts. Its partner is chosen for a different database and matcher,
+built on upstream advisory sources that partly overlap with
+the first one's (both consume the GitHub Advisory and Go Vulnerability databases),
+so the two are different databases, not different
 sources. A disagreement between
 them is a signal to investigate, never proof of a false positive.
 
 Exceptions are OpenVEX documents in [`.vex/`](.vex/), published as a release
-asset. Grype reads the document itself; OSV-Scanner cannot, so the release gate
-holds OSV-Scanner's findings to the same document with `bin/check-osv-vex.py`.
+asset. One scanner reads the document itself; the other cannot, so the release gate
+holds its findings to the same document.
 VEX is the single source of truth: any tool-specific ignore must cite the
 statement that governs it and may never stand alone. No statement, no exception, no push.
 

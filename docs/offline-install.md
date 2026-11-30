@@ -1,22 +1,14 @@
 # Installing on disconnected networks
 
-This page covers **only what differs on an air-gapped network**. The base
-install — supported platforms, which archive to pick, `tar`/`install`, the
-systemd unit, configuration — is in [Install FosterStack
-Cache](install.md); nothing on that page needs connectivity once the file
-is across the gap.
+This page covers only what differs on a network with no internet access. The rest of the install is in [Install FosterStack Cache](install.md), and nothing on that page needs a connection once the files are across the gap.
 
-FosterStack Cache is a single static binary with zero runtime dependencies
-(`CGO_ENABLED=0`, a minimal image — nothing to `apt-get` on the
-host, nothing the binary reaches out for at startup), so an air-gapped
-install is cheap: move the artifact across, verify it, run it.
+The server is one static binary with no runtime dependencies and makes no outbound connection at startup or at runtime. So an air-gapped install means moving the files across, verifying them and running them.
 
 ## What to bring across the gap
 
 ### Copy-paste: the whole set, on the connected machine
 
-Run this and everything you need is in the current directory. Set `BIN` once;
-the rest follows.
+This puts what you need in the current directory. Set `BIN` once.
 
 ```sh
 VERSION=$(curl -fsSL https://api.github.com/repos/fosterstack/cache/releases/latest \
@@ -30,7 +22,7 @@ curl -fsSLO "${BASE}/checksums.txt"
 curl -fsSLO "${BASE}/checksums.txt.bundle"
 ```
 
-Verify before the transfer, while you still have a network. Both steps matter:
+Verify before the transfer, while you still have a network. Do both steps:
 
 ```sh
 # 1. Prove the checksums file is ours (the release key is in the repository at the release tag)
@@ -43,35 +35,18 @@ LINE=$(awk -v name="${BIN}_${VERSION}_${PLATFORM}.tar.gz" '$2 == name { print; f
 
 To check that this key is the one the release names, follow [Check the release key](verify-key.md).
 
-`sha256sum -c checksums.txt` on its own fails on the archives you did not
-download. The `grep` form checks only what you have, and stops with no output
-if `checksums.txt` has no line for your archive, so a wrong `BIN`, `VERSION` or
-`PLATFORM` cannot pass as a successful check.
+`sha256sum -c checksums.txt` on its own fails, because you did not download every archive. The `awk` step picks out your archive's line and fails if there is none, so a wrong `BIN`, `VERSION` or `PLATFORM` cannot pass.
 
-**Bring `cosign` too.** It is a single static binary, and it will not be on a
-fresh air-gapped box — download it from
-[sigstore/cosign releases](https://github.com/sigstore/cosign/releases) and
-carry it across in the same package. Without it you can still run
-`sha256sum -c`, but be clear about what that proves: only that the archive
-matches the checksums file you carried in beside it. Nothing ties that file to
-us. The signature is what makes the chain mean anything, and it is the step an
-auditor will ask about.
+**Bring `cosign` too.** It is a single static binary that a fresh air-gapped machine will not have: download it from [sigstore/cosign releases](https://github.com/sigstore/cosign/releases) and carry it across with the rest. Without it, `sha256sum -c` proves only that the archive matches the checksums file you carried in beside it. The signature is what ties that file to us.
 
 ### The full list
 
-From a release page (e.g. `https://github.com/fosterstack/cache/releases/tag/vX.Y.Z`)
-on a connected machine, download:
+From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z`), download:
 
-- `cosign` for your platform (single static binary, no dependencies).
-
-- The bare binary archive for your platform — see the [supported platforms
-  table](install.md#supported-platforms) for the exact filename, e.g.
-  `fscache_X.Y.Z_linux_amd64.tar.gz` (or `fscache-fips_X.Y.Z_linux_amd64.tar.gz`
-  for the FIPS build; FIPS is Linux-only).
-- `checksums.txt` and `checksums.txt.bundle` (the cosign signature over the
-  checksums file).
-- If you're deploying via container instead of a bare binary: the image
-  tarball —
+- `cosign` for your platform.
+- The archive for your platform: see the [supported platforms table](install.md#supported-platforms) for the file name, for example `fscache_X.Y.Z_linux_amd64.tar.gz`, or `fscache-fips_X.Y.Z_linux_amd64.tar.gz` for the FIPS build.
+- `checksums.txt` and `checksums.txt.bundle` (the signature over the checksums file).
+- To run the container instead of the binary, the image tarball:
 
   ```sh
   # On the connected machine, with docker/skopeo/crane available:
@@ -80,39 +55,25 @@ on a connected machine, download:
   crane pull ghcr.io/fosterstack/cache:X.Y.Z-fips fscache-X.Y.Z-fips.tar
   ```
 
-  Published images are multi-arch (`linux/amd64` + `linux/arm64`). `crane
-  pull` takes the manifest for the machine you run it on, so pull on a host
-  matching the *destination* architecture, or pass `--platform` explicitly:
+  Images cover `linux/amd64` and `linux/arm64`. `crane pull` takes the one for the machine you run it on, so pull on a host with the destination architecture, or pass `--platform`:
 
   ```sh
   crane pull --platform linux/arm64 ghcr.io/fosterstack/cache:X.Y.Z fscache-X.Y.Z-arm64.tar
   ```
 
-  This is the one place the multi-arch manifest can bite you — with a
-  registry in reach, the right image is selected automatically; across a gap
-  you are choosing it by hand.
+  With a registry in reach the right image is selected for you. Across a gap, you choose it.
 
-Move these files across your air gap by whatever sanctioned mechanism your
-environment uses (this product has no opinion on that part).
+Move the files across by whatever method your environment allows.
 
 ## Verify before you trust it — on the connected side, before the transfer
 
-Do this on the connected machine, so verification happens against the real
-Sigstore/Rekor infrastructure rather than something you'd need connectivity
-for on the disconnected side too: run the two verify steps of
-[Copy-paste: the whole set](#copy-paste-the-whole-set-on-the-connected-machine),
-the release key check and the checksum check, before you transfer anything.
+Verify on the connected machine, before you transfer anything: run the two steps in [Copy-paste: the whole set](#copy-paste-the-whole-set-on-the-connected-machine), the release key check and the checksum check.
 
-For a container tarball, verify the pulled image before exporting it (same
-`cosign verify` invocation as [Verify our images](verify-images.md)) — do
-this step while you still have registry access.
+To verify an image tarball, check the image before you export it, while you still have registry access, with the commands in [Verify our images](verify-images.md).
 
 ## Install: bare binary
 
-Follow [Install FosterStack Cache](install.md#install) from the `tar xzf`
-step — you already have the archive, so skip the download — and use the
-[systemd unit](install.md#run-it-as-a-service-systemd) from the same page.
-There is no disconnected-specific install procedure.
+Follow [Install](install.md#install) from the `tar xzf` step, since you already have the archive, and use the [systemd unit](install.md#run-it-as-a-service-systemd) from the same page.
 
 ## Install: container tarball
 
@@ -124,43 +85,20 @@ docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/foste
 # containerd/nerdctl or podman: same idea, their own `load` equivalent
 ```
 
-The port is open to this machine only. To serve other machines, set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`: see [docker-deploy.md](docker-deploy.md).
-
-See [One-command Docker deploy](docker-deploy.md) for why the volume mounts
-where it does, and for the compose form.
+The port is open to this machine only. To serve other machines, set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`. [One-command Docker deploy](docker-deploy.md) explains the volume path and the compose form.
 
 ## Ongoing operation without connectivity
 
-- The server makes no outbound network calls at runtime — it's a pure
-  HTTP server over local state. Nothing in normal operation needs the
-  network beyond what your build tools' own traffic requires to reach it.
-- Patch delivery has to be a manual re-import of a newer release across
-  the gap — there's no phone-home update mechanism, deliberately. Track
-  new releases (and the security advisories that trigger them) through
-  whatever channel your environment allows outbound (RSS on the GitHub
-  releases feed, a mirrored changelog, etc.).
-- The public changelog and CVE-status information (see
-  ["Scanning FosterStack in your compliance pipeline"](scanning.md)) is
-  the same evidence trail whether or not your deployment can reach it
-  directly — bring the pages across along with the binary if your
-  assessor wants the paper trail on the disconnected side too.
+- The server makes no outbound network calls. Normal operation needs only the traffic of your own build tools.
+- Updates are a manual import: there is no automatic update check. Follow new releases and security advisories through whatever channel your environment allows, such as the GitHub releases feed.
+- If your assessor wants our CVE status information on the disconnected side, bring the pages in [Scanning FosterStack in your compliance pipeline](scanning.md) across with the binary.
 
 ## FIPS build note
 
-The `-fips` variant (`GOFIPS140=v1.0.0` <!-- pinned: upstream -->) is a second build of the same
-source, not a different distribution channel — everything above applies
-identically. It is built for `linux/amd64` and `linux/arm64` only, and it is
-publicly downloadable like every other artifact; nothing about the FIPS build
-is gated.
+The `-fips` variant (`GOFIPS140=v1.0.0` <!-- pinned: upstream -->) is the same source as the standard build, and everything above applies to it. It is built for `linux/amd64` and `linux/arm64` and is a free download like every other artifact.
 
-It announces itself at startup, which matters in an air gap where you cannot
-check anything against a registry after the fact:
+It announces itself at startup, which helps in an air gap where you cannot check a registry afterward:
 
 ```json
 {"msg":"fscache: starting","fips140":"active (Go validated module ..., CMVP cert #5247)", ...}
 ```
-
-The Compliance tier sells the authored analysis that pairs with this build for
-a CMMC or NIST SP 800-171 assessment boundary — the applicability statement,
-a monthly attestation letter signed by FosterStack LLC, and questionnaire
-support. The bytes, the evidence, and this binary are free.

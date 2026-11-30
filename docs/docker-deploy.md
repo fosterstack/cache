@@ -6,19 +6,11 @@
 docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:latest
 ```
 
-The `127.0.0.1:` prefix binds the port to loopback: the cache is reachable
-from this machine only, which is the right shape for a trial — a bare
-`-p 8080:8080` publishes to every interface, and on a cloud host that is a
-world-writable, unauthenticated cache the moment the command returns. The
-production shape (all interfaces, Basic Auth on) is the compose example
-below.
+The `127.0.0.1:` prefix keeps the port on this machine. A bare `-p 8080:8080` publishes to every interface, which on a cloud host gives anyone an unauthenticated cache you can write to. For a shared cache, use the compose example below, which turns on Basic Auth and TLS.
 
-That's a working, persistent (named volume) deployment. Point your build
-tool at it — [Gradle setup](gradle.md) / [Maven setup](maven.md) — and
-you're done.
+This gives you a working cache with a named volume that survives restarts. Point your build tool at it: [Gradle setup](gradle.md) or [Maven setup](maven.md).
 
-Pin a version tag for anything real; `:latest` is for a first look.
-How tags move, and how to upgrade, is on [upgrading and pinning](upgrading.md).
+Use `:latest` for a first look. For anything real, pin a version: see [upgrading and pinning](upgrading.md).
 
 ### Verify it is working
 
@@ -32,28 +24,13 @@ curl -s localhost:8080/testkey123                                # -> hello
 docker volume inspect fscache-data                               # where the data lives
 ```
 
-The same bytes coming back from the third command is the whole proof: the blob
-was written, indexed, and served.
+Getting the same bytes back from the third command proves the entry was written and served.
 
-Cache keys are path segments of `[A-Za-z0-9._-]`, so `testkey123` is valid and
-a key with a space or a `/../` is rejected with `400`. There is no `/cache/`
-prefix — the entire request path is the key.
+A cache key is a path of segments made of `A-Za-z0-9._-`, with no `/cache/` prefix. A key with a space or `/../` gets `400`.
 
-Host-side inspection is the only way to look inside: the production image has no
-shell by design, so `docker exec` is deliberately foreclosed. The data sits at
-the nonroot user's home inside the container and in the named volume on the
-host.
+The image has no shell, so you cannot `docker exec` into it. To look inside, see [Troubleshooting](#troubleshooting-without-a-shell-in-the-image).
 
-**Why the volume mounts at `/home/nonroot` and not `/data`:** the image
-sets no `FSCACHE_DATA_DIR`, so the server uses its default of `./data`,
-resolved against the image's working directory `/home/nonroot` — i.e.
-`/home/nonroot/data`. Mounting there is also what gets you a writable
-volume for free: Docker seeds a *fresh* named volume with the ownership of
-the image directory it covers, and `/home/nonroot` is owned by `65532`.
-Mount a fresh named volume anywhere else — `/data` included — and Docker
-creates it `root:root`, which the nonroot server cannot write to. If you
-prefer an explicit `/data`, you must set `FSCACHE_DATA_DIR=/data` **and**
-chown the volume first:
+**Why the volume mounts at `/home/nonroot`.** The image sets no `FSCACHE_DATA_DIR`, so the server uses `./data` in its working directory `/home/nonroot`. Docker gives a fresh named volume the ownership of the directory it covers, and `/home/nonroot` belongs to uid `65532`, the user the server runs as. A fresh volume mounted anywhere else, `/data` included, is owned by root, and the server cannot write to it. To use `/data`, set `FSCACHE_DATA_DIR=/data` and change the owner first:
 
 ```sh
 docker volume create fscache-data
@@ -66,9 +43,7 @@ What the server writes to its log, including the startup line: [logging](logging
 
 ## Sizing
 
-The server is a single static Go binary that idles in tens of megabytes.
-On any of these, the operating system is most of the footprint — you are
-sizing a disk, not a compute tier.
+The server is one static binary that idles in tens of megabytes, so you are sizing a disk, not a compute tier.
 
 | | vCPU | RAM | Disk |
 |---|---|---|---|
@@ -76,17 +51,7 @@ sizing a disk, not a compute tier.
 | **Recommended start** (~5–20 devs + CI) | 1–2 | 2 GB | 25–50 GB SSD |
 | **Larger CI farms** | 2–4 | 4–8 GB | cap + ~20% headroom |
 
-It depends on your build graph. If you are choosing a droplet size, take
-the recommended row. It is hard to be CPU-bound here: the hot path is a
-content-addressed blob read or write, not computation.
-
-**Disk is the real variable.** Size it from your eviction cap plus ~20%
-headroom, not the other way round: set `FSCACHE_MAX_BYTES` (see
-[Configuration](#configuration)) to the cap you want and provision the
-volume above it.
-
-`FSCACHE_MAX_BYTES` is in **bytes**, so the value is easy to get wrong by a
-factor of 1024. Copy one of these rather than doing the arithmetic:
+Start from the recommended row. Size the disk from your cache cap plus about 20%: set `FSCACHE_MAX_BYTES` to the cap you want and give the volume more than that. The value is in bytes, so copy one of these:
 
 | Cap | `FSCACHE_MAX_BYTES` |
 |---|---|
@@ -95,42 +60,17 @@ factor of 1024. Copy one of these rather than doing the arithmetic:
 | 50 GiB | `53687091200` |
 | 100 GiB | `107374182400` |
 
-It must be smaller than the volume. A value that looks like 20 GiB but is
-actually 20 MiB (`20971520`) produces constant eviction and a hit rate that
-never climbs — which reads like "the cache isn't helping" rather than a typo.
-`/statusz` shows the parsed cap next to current usage, which is the fastest way
-to catch it. The server stores an entry first and then evicts
-least-recently-used entries, so the cache is normally kept at or under the cap
-after each write, and the disk can briefly hold more while uploads are in
-flight. Those in-flight bytes sit outside the cap and outside `/statusz`: up to
-`FSCACHE_MAX_CONCURRENT_UPLOADS` uploads (32 by default; `0` removes the bound)
-at once, each at most the smaller of `FSCACHE_MAX_BODY_BYTES` (1 GiB by
-default) and the cap. The ~20% headroom above assumes typical entries of tens
-of megabytes; on a small volume, lower `FSCACHE_MAX_CONCURRENT_UPLOADS` or
-`FSCACHE_MAX_BODY_BYTES` so that product fits in the headroom. Leaving
-`FSCACHE_MAX_BYTES` at its `0` (unbounded) default on a small volume is the
-most common way to fill your disk.
+A cap that is too small, such as `20971520` (20 MiB) instead of 20 GiB, causes constant eviction and a hit rate that never climbs. `/statusz` shows the parsed cap next to current usage, so check there. Leaving `FSCACHE_MAX_BYTES` at its default of `0` (no cap) on a small volume is the most common way to fill a disk.
 
-**At the larger end, the network matters more than the CPU.** Throughput
-and round-trip latency between the cache and your CI runners set your hit
-latency; a colocated 1 vCPU box beats a cross-region 8 vCPU one. Put the
-server in the same region — ideally the same VPC — as the runners that
-hammer it.
+The server stores an entry and then evicts the least recently used, so the cache stays at or under the cap after each write. Uploads in flight sit outside the cap and outside `/statusz`: up to `FSCACHE_MAX_CONCURRENT_UPLOADS` of them (32 by default; `0` removes the limit), each at most the smaller of `FSCACHE_MAX_BODY_BYTES` (1 GiB by default) and the cap. On a small volume, lower those two settings so their product fits in your headroom.
 
-**It runs as nonroot (uid 65532) by default**, set in the
-image — there is no root process in the container and no shell to become one
-with. Whatever storage you attach has
-to be writable by uid 65532; see the mount note above, and
-[`securityContext`](kubernetes.md#securitycontext) on Kubernetes.
+At the larger end, the network matters more than the CPU. Put the server in the same region, ideally the same VPC, as the runners that use it.
+
+**The server runs as uid 65532**, not root, and there is no shell to become root with. Whatever storage you attach must be writable by that uid: see the note above and [`securityContext`](kubernetes.md#securitycontext) on Kubernetes.
 
 ## A slightly more real deployment (docker-compose)
 
-This is the production shape, and it is authenticated on purpose: it
-publishes on every interface so CI runners can reach it, and a cache that
-untrusted parties can write to can feed bytes into your builds — so the
-port never opens beyond loopback without the credential. It also serves
-HTTPS, because over plain HTTP anyone on the network path reads the password
-from every request and can then write to your cache.
+This is the shape for a shared cache. It listens on every interface so CI runners can reach it, so it needs a credential: a cache that anyone can write to can feed bytes into your builds. It also serves HTTPS, because over plain HTTP anyone on the network path can read the password and then write to your cache.
 
 ```yaml
 services:
@@ -153,44 +93,27 @@ volumes:
   fscache-data:
 ```
 
-**No Docker-native `HEALTHCHECK` in the compose file above, on purpose:**
-the image has no shell, no `curl`/`wget`,
-no second binary inside the container to run a healthcheck command with.
-A container-internal `HEALTHCHECK: [...]` directive would have nothing
-valid to execute. Probe `/healthz` from *outside* the container instead —
-your container platform's own HTTP healthcheck (Kubernetes `livenessProbe` with
-`httpGet`, an external monitoring check, or `curl -f
-https://HOST:8080/healthz` from the host/CI runner). This is a direct
-consequence of the minimal-image design; see
-[the images have no shell](verify-images.md#the-images-have-no-shell).
+**The compose file has no `HEALTHCHECK`, on purpose.** The image has no shell or `curl`, so a check inside the container would have nothing to run ([the images have no shell](verify-images.md#3-tags-and-images)). Probe `/healthz` from outside instead, with your platform's HTTP health check or `curl -f https://HOST:8080/healthz` from a runner.
 
-`/healthz` is liveness only and never reports disk trouble. To be told about a
-full or read-only data directory, alert on the `fscache_store_writable`,
-`fscache_store_free_bytes` and `fscache_put_errors_total` metrics (see the
-alerting examples in [Kubernetes](kubernetes.md)).
+`/healthz` is liveness only and never reports disk trouble. To hear about a full or read-only data directory, alert on the `fscache_store_writable`, `fscache_store_free_bytes` and `fscache_put_errors_total` metrics (examples in [Kubernetes](kubernetes.md)).
 
 ## Configuration
 
-All configuration is environment variables. The full table, with defaults, is in the main
-[README](../README.md#build-and-run-from-source). In the image `FSCACHE_DATA_DIR` defaults to
-`./data`, which resolves to `/home/nonroot/data`.
+You configure the server only with environment variables. The full table, with defaults, is in the [README](../README.md#build-and-run-from-source). In the image, `FSCACHE_DATA_DIR` defaults to `/home/nonroot/data`.
 
-Four settings that need more than a table row:
+Four settings need more than a table row:
 
 - **Read-only credentials** — `FSCACHE_RO_USERNAME` / `FSCACHE_RO_PASSWORD`, an
-  optional second username/password pair that can read cache entries but not
-  write them. Point untrusted or CI-only consumers at the read-only pair; a
-  write from it gets `403`.
+  optional second pair that can read cache entries but not write them. Give
+  it to consumers that should only read; a write from it gets `403`.
 - **Upload concurrency** — `FSCACHE_MAX_CONCURRENT_UPLOADS` bounds PUTs in
   flight (default `32`; `0` disables the bound). The request past the limit
   gets `429` with a `Retry-After` header and stores nothing. Build clients
-  treat any error as a cache miss, so a refused upload degrades caching, never
-  the build.
+  treat that as a cache miss, so the build still succeeds.
 - **Oversized entries are refused, not evicted around** — an entry larger than
   the whole cache cap (`FSCACHE_MAX_BYTES`) gets `413` with
   `X-FSCache-Reject: entry-exceeds-cache-cap`, and nothing is evicted to make
-  room. Gradle and Maven builds carry on; the oversized output simply isn't
-  cached.
+  room. The build carries on; that output is just not cached.
 - **HTTPS from the server itself** — `FSCACHE_TLS_CERT` / `FSCACHE_TLS_KEY`,
   a PEM certificate file (it may hold the chain) and its private key file,
   required together and unset by default. With both set, the server serves
@@ -199,9 +122,9 @@ Four settings that need more than a table row:
   `/healthz` checks move to `https://`. Mount the files read-only, for example
   `-v /etc/fscache/tls:/etc/fscache/tls:ro` with
   `-e FSCACHE_TLS_CERT=/etc/fscache/tls/tls.crt -e FSCACHE_TLS_KEY=/etc/fscache/tls/tls.key`.
-  Each file may be at most 1 MiB. The files are read only at startup: replace
-  them, then restart the container. Terminating TLS in a reverse proxy in front
-  of the server remains the other option, and needs neither variable.
+  Each file may be at most 1 MiB. The files are read only at startup, so
+  after you replace them, restart the container. You can also end TLS in a
+  reverse proxy in front of the server, which needs neither variable.
   The image has no CA certificate bundle, so the server cannot verify any
   outside certificate; it only presents the certificate and key you give it.
   If clients cannot connect over TLS, check from the client side:
@@ -209,34 +132,15 @@ Four settings that need more than a table row:
   chain, the negotiated version and cipher, and the alert). The server does not
   log handshake failures at the default log level.
 
-A bad numeric value in any of these stops the server at startup with a message
-naming the variable, rather than silently falling back to a default.
+A bad numeric value stops the server at startup with a message that names the variable.
 
-The server checks everything before it touches the data directory. A bad or
-already-taken `FSCACHE_ADDR` stops the start with a message naming
-`FSCACHE_ADDR` and the address, and leaves `FSCACHE_DATA_DIR` exactly as it
-was (nothing created, no marker written). The listen socket is opened first
-and answers only once the stores are ready, so after a crash, when the server
-reconciles the stores before serving, connections that arrive meanwhile are
-accepted by the kernel and wait in the listen backlog until it finishes. A
-build client waits up to its read timeout instead of getting
-connection-refused. Docker has no probe of its own here (the image ships no
-`HEALTHCHECK`), so nothing restarts the container during that window. On
-Kubernetes it is the liveness probe that can restart the pod; see
-[Kubernetes](kubernetes.md#startup-and-reconcile).
+The server checks its settings before it touches the data directory. A bad or already-used `FSCACHE_ADDR` stops the start with a message naming the variable and the address, and leaves the data directory as it was.
 
-Configuration is environment variables only, on purpose. There is no settings
-page and no runtime reconfiguration, which means the running server always
-matches the deployment manifest in your git repository — diffable, reviewable,
-and with no drift to reconcile. It also means there is no mutable admin surface
-for whoever finds the port.
+After a crash, the server reconciles its stores before it serves. Connections that arrive meanwhile wait in the listen backlog, so a build client waits up to its read timeout and does not get connection-refused. Docker has no probe here, so nothing restarts the container during that window. On Kubernetes, the liveness probe can restart the pod; see [Kubernetes](kubernetes.md#startup-and-reconcile).
 
-Basic Auth is the **client** credential: it lives in every CI runner and every
-developer's `gradle.properties`, and it answers "may you read and write cache
-entries", never "may you reconfigure this server". Read-only status is a fine
-thing to gate behind it; administration is not, and doing that properly would
-mean a second credential system, roles, and an audit log — the appliance path
-this project deliberately avoids.
+There is no settings page and no way to change configuration while the server runs, so the running server always matches the deployment file in your repository. There is also no admin interface for someone who finds the port to misuse.
+
+Basic Auth is a client credential. It lives in every CI runner and every developer's `gradle.properties`, and it answers "may you read and write cache entries", not "may you reconfigure this server".
 
 `/statusz` and the browser landing page sit behind Basic Auth when it is
 enabled. `/healthz` and `/metrics` stay open, so liveness probes and Prometheus
@@ -248,12 +152,7 @@ After a crash or a forced stop the server reconciles its stores before it serves
 
 ## Resetting the cache
 
-There is no purge endpoint and no admin UI, by design — see
-[Configuration](#configuration) and the
-[security policy](../SECURITY.md). The server cannot be reconfigured or emptied
-at runtime by anyone, including us. Resetting means removing the data and
-restarting, which is declarative and leaves an audit trail in whatever manages
-your deployment.
+There is no purge endpoint and no admin interface, by design (see [Configuration](#configuration) and the [security policy](../SECURITY.md)). To reset the cache, remove the data and restart.
 
 **docker compose**
 
@@ -275,14 +174,10 @@ docker volume rm fscache-data
 **Kubernetes**
 
 Scale to zero, delete the PersistentVolumeClaim, create it again from the
-PersistentVolumeClaim manifest in [Kubernetes](kubernetes.md#persistentvolumeclaim),
-then scale back up. A Deployment does not recreate a claim you deleted, so
-without the re-apply the pod stays `Pending` with "persistentvolumeclaim
-fscache-data not found". After the re-apply the pod comes back with a fresh,
-empty volume. Save the PersistentVolumeClaim block from the Kubernetes page as
-`fscache-pvc.yaml` first; if you kept all four manifests in one file as that page
-suggests, apply that file instead (re-applying the unchanged Secret, Deployment
-and Service is harmless).
+manifest in [Kubernetes](kubernetes.md#persistentvolumeclaim), then scale back
+up. A Deployment does not recreate a claim you deleted, so without the re-apply
+the pod stays `Pending`. Save the PersistentVolumeClaim block as
+`fscache-pvc.yaml` first, or apply the file that holds all four manifests.
 
 ```sh
 kubectl scale deploy/fscache --replicas=0
@@ -297,32 +192,22 @@ Stop the process, `rm -rf` the data directory, start it again.
 
 ### Benchmarking honestly
 
-A cold-cache measurement has to purge **both** sides. Gradle's local build cache
-is on by default and will serve hits from the client machine no matter what you
-do to the server:
+For a cold-cache measurement, clear both sides. Gradle's local build cache is on by default and serves hits from the client machine whatever you do to the server:
 
 ```sh
 rm -rf ~/.gradle/caches/build-cache-1     # the client's cache
 ./gradlew --stop                          # and the daemon holding it
 ```
 
-Skip that and your "cold" number is flattered by local hits, which is how a
-remote cache gets credit for work it never did.
+Otherwise local hits flatter your "cold" number.
 
 ## Running on Kubernetes
 
-Plain manifests — Deployment, PVC, Service, `securityContext` — are in
-[Deploying on Kubernetes](kubernetes.md). Note the single-replica
-constraint documented there before you scale anything.
+The manifests are in [Deploying on Kubernetes](kubernetes.md). Run a single replica, as that page explains.
 
 ## Platforms and multi-arch images
 
-Every image tag is a **multi-arch manifest** covering `linux/amd64` and
-`linux/arm64`, so `docker pull` (or Kubernetes, or podman) selects the right
-image for the node automatically — Apple Silicon and Graviton included. You
-never pick an architecture-specific tag.
-
-You can confirm that rather than take our word for it:
+Every image tag covers `linux/amd64` and `linux/arm64`, so `docker pull`, Kubernetes and podman pick the right one for the node, Apple Silicon and Graviton included. You can check:
 
 ```sh
 docker manifest inspect ghcr.io/fosterstack/cache:latest \
@@ -331,23 +216,13 @@ docker manifest inspect ghcr.io/fosterstack/cache:latest \
 # linux/arm64
 ```
 
-Exactly two runnable platforms. The index also holds one VEX attestation child
-per platform; it lists as `unknown/unknown`, which the filter above leaves out.
-The image signature and the release-manifest attestation are stored against
-each digest rather than as entries in this index. The SBOMs and provenance are
-files on the GitHub release — see [Verify our images](verify-images.md).
+The index also holds one VEX attestation entry per platform, which lists as `unknown/unknown` and which the filter leaves out. The image signature and release-manifest attestation are stored against each image digest. SBOMs and provenance are files on the GitHub release: see [Verify our images](verify-images.md).
 
-There are no darwin or windows images: containers on those platforms run a
-Linux VM, and it pulls `linux/*` like any other Linux host. There is no native
-macOS binary either; on a Mac, run the image.
+There are no macOS or Windows images or binaries. Docker on those systems runs a Linux VM and pulls `linux/*`.
 
 ## Troubleshooting without a shell in the image
 
-The production image has no shell, so `docker exec ... sh` into it fails.
-That is deliberate — see [Platforms and multi-arch images](#platforms-and-multi-arch-images)
-above and the [variant docs](verify-images.md#the-images-have-no-shell).
-There is no `:debug` image: you bring the
-tools in a separate container that shares the server's namespaces.
+The images have no shell, so `docker exec ... sh` fails ([why](verify-images.md#3-tags-and-images)). There is no debug image. Instead, run a separate container that shares the server's namespaces.
 
 ```sh
 # a throwaway toolbox that sees the server's network and processes
@@ -371,17 +246,12 @@ On Kubernetes, attach an ephemeral container to the running pod:
 kubectl debug -it <pod> --image=busybox:stable --target=<container>
 ```
 
-The toolbox image is yours to choose and pin; it is not part of the release
-and is not covered by its signatures.
+You choose and pin the toolbox image. It is not part of our release and our signatures do not cover it.
 
 ## Not a container shop? Bare binary + systemd
 
-See [Install FosterStack Cache](install.md) — download, verify, and a
-systemd unit. That page is the base install for every non-container
-deployment; ["Installing on disconnected networks"](offline-install.md)
-covers only the air-gap deltas on top of it.
+See [Install FosterStack Cache](install.md) for the download, verification and a systemd unit. For a network with no internet access, add [Installing on disconnected networks](offline-install.md).
 
 ## Verify what you're running
 
-Before or after deploying, confirm the image is the real, signed,
-attested thing — see [Verify our images](verify-images.md).
+To check that an image is the one we signed, see [Verify our images](verify-images.md).

@@ -73,7 +73,7 @@ requirements:
       /statusz) are outside it, their GET behavior is specified by their own
       requirements (REQ-OBS-001, REQ-OBS-002, REQ-OBS-003, REQ-PROTO-006),
       and reserved-path write handling is specified by REQ-PROTO-007.
-    source: [docs/gradle.md "trailing slash", docs/docker-deploy.md, internal/server/server.go cacheEndpoint]
+    source: [docs/gradle.md "Point it at your server", docs/docker-deploy.md, internal/server/server.go cacheEndpoint]
     tier: community
     introduced: v0.1.0
     confidence: documented
@@ -537,7 +537,7 @@ requirements:
       A server with authentication disabled shall accept requests that carry
       an Authorization header, ignoring the header, so one client
       configuration works against test and production instances.
-    source: [docs/gradle.md §2 "Configure the credentials block unconditionally"]
+    source: [docs/gradle.md §2 "Point it at your server"]
     tier: community
     introduced: v0.1.0
     confidence: documented
@@ -654,7 +654,7 @@ requirements:
       Stored entries shall survive a clean server restart: a key stored
       before shutdown shall be retrievable, byte-identical, after the
       process is stopped and started against the same data directory.
-    source: [docs/docker-deploy.md "persistent (named volume) deployment", docs/install.md systemd unit]
+    source: [docs/docker-deploy.md "The one command", docs/install.md systemd unit]
     tier: community
     introduced: v0.1.0
     confidence: documented
@@ -805,7 +805,7 @@ requirements:
       before any hard disk ceiling is claimed. That exclusion covers in-flight
       temporary disk usage only, never the accuracy of the index once the
       operations have completed (REQ-STORE-001-AC2).
-    source: [README.md "Full core", docs/docker-deploy.md "Sizing", internal/cache/cache.go]
+    source: [README.md "What you get, and what you don't yet", docs/docker-deploy.md "Sizing", internal/cache/cache.go]
     tier: community
     introduced: v0.1.0
     confidence: documented
@@ -1018,7 +1018,7 @@ requirements:
       browsers, with every number read from the same values that feed
       /metrics (counters from the same counter objects, the disk signals from
       the same store sample) so the two cannot disagree.
-    source: [docs/migrate-from-bcn.md "What replaces the UI", docs/gradle.md §6, internal/server/status.go]
+    source: [docs/migrate-from-bcn.md "What you give up", docs/gradle.md §6, internal/server/status.go]
     tier: community
     introduced: v0.2.0
     confidence: documented
@@ -1210,7 +1210,7 @@ requirements:
     statement: >
       The container images shall run as the nonroot user (uid 65532) with
       the server's default data path resolving under that user's home.
-    source: [docs/docker-deploy.md "Why the volume mounts at /home/nonroot", docs/kubernetes.md securityContext]
+    source: [docs/docker-deploy.md "The one command", docs/kubernetes.md securityContext]
     tier: community
     introduced: v0.1.0
     confidence: documented
@@ -2846,7 +2846,7 @@ requirements:
       metrics, status page, FIPS build — shall be MIT-licensed and free;
       security patches shall never be withheld from, delayed for, or
       embargoed against the free tier.
-    source: [LICENSE, README.md "Full core", SECURITY.md, www trust list]
+    source: [LICENSE, README.md "What you get, and what you don't yet", SECURITY.md, www trust list]
     tier: community
     introduced: v0.1.0
     confidence: documented
