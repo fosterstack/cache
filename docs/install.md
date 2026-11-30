@@ -147,4 +147,4 @@ cd cache
 CGO_ENABLED=0 go build -o fscache ./cmd/fscache
 ```
 
-A build from source is not a release. Only our CI builds releases ([`RELEASING.md`](../RELEASING.md)), and our signatures and provenance cover only those.
+A build from source is not a release. Only our CI builds releases, and our signatures and provenance cover only those.

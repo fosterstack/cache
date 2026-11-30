@@ -22,30 +22,11 @@ cosign verify --key release.rsa.pub ghcr.io/fosterstack/cache:${VER}
 
 To check that this key is the one the release names, follow [Check the release key](verify-key.md).
 
-## 2. Verify the provenance and the evidence files
+## 2. Verify the provenance
 
 The provenance is a signed SLSA statement about how the images were built: which repository, which workflow and which run. A signature alone says who signed an image, not how it was made. The provenance is on the release page as `provenance.bundle.json`, signed with the same key and checked the same way. It names each image (production and `-fips`) by digest, so you can compare those digests with the digest of the image you pulled. [Verify a release](verify-release.md) has the commands.
 
-Neither check says whether an image was scanned or tested. The signed evidence files below cover that.
-
-### The signed evidence files
-
-We sign each of these files with the release key and publish it with a bundle that holds the signature and its Rekor entry:
-
-- `production.sbom.json` and `fips.sbom.json`, the lists of what is in each image
-- `production.full.lock.json` and `fips.full.lock.json`, the packages each image was assembled from
-- `vendor-evidence.json` and `dependency-list.json`, which describe the Go dependencies
-- `policy.json`
-- `checksums.txt`, which covers the release archives
-- `release-files.sha256`, which covers the manifest, the VEX files and the other metadata files
-
-A bundle is named after its file with `.bundle` added, for example `vendor-evidence.json.bundle`. The one exception is the policy, whose bundle is `release-policy.bundle`. To check one file:
-
-```sh
-cosign verify-blob --key release.rsa.pub --bundle checksums.txt.bundle checksums.txt
-```
-
-The release also carries the Witness records of each build and check job, as `*-collection.json` files. They are extra evidence for anyone who uses Witness, the tool that recorded each job; you do not need them to verify an image.
+Neither check says whether an image was scanned or tested. The SBOMs and the other signed release files are checked in [Verify a release](verify-release.md).
 
 ### The release manifest
 
@@ -57,7 +38,13 @@ cosign verify-attestation --key release.rsa.pub \
   ghcr.io/fosterstack/cache:${VER} > manifest-att.json
 ```
 
-The OpenVEX, CSAF and inspector-filters files have no signature of their own either. The signed manifest records their checksums, and the signed `release-files.sha256` covers them. Download them and check them against the manifest:
+The OpenVEX, CSAF and inspector-filters files have no signature of their own either. The signed manifest records their checksums, and the signed `release-files.sha256` covers them. Verify that list with the release key (`release.rsa.pub`, fetched in section 1):
+
+```sh
+cosign verify-blob --key release.rsa.pub --bundle release-files.sha256.bundle release-files.sha256
+```
+
+Then download the files and check them against the manifest:
 
 ```sh
 for f in release-manifest.json fosterstack-cache.openvex.json \
@@ -97,10 +84,6 @@ docker manifest inspect ghcr.io/fosterstack/cache:${VER} \
 ```
 
 The two `unknown/unknown` entries are our VEX statements, one per platform, attached to the index. Signatures and the other attestations are separate objects tied to the index digest.
-
-### The Docker Hub mirror
-
-We mirror the same images, with the same digests, at `docker.io/fosterstack/cache`. GHCR is the main copy. Signatures verify the same way against either registry, because verification uses the digest. The release-manifest attestation is required on GHCR and best effort on Docker Hub, so verify it against GHCR. Docker Hub limits anonymous pulls by your IP address; if you hit the limit, sign in with a free Docker account or pull from GHCR.
 
 ## 4. Verify the binary archives
 

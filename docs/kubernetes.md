@@ -363,38 +363,6 @@ spec:
           port: 80
 ```
 
-<details>
-<summary>Legacy Ingress — only if your platform already runs a supported ingress controller</summary>
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: fscache
-  annotations:
-    # ingress-nginx-family syntax. Other controllers spell this differently,
-    # and Gateway API does not use annotations for it at all.
-    nginx.ingress.kubernetes.io/proxy-body-size: "1024m"
-spec:
-  ingressClassName: your-controller
-  tls:
-    - hosts: [cache.example.com]
-      secretName: fscache-tls
-  rules:
-    - host: cache.example.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: fscache
-                port:
-                  number: 80
-```
-
-</details>
-
 **Whatever sits in front must pass large bodies.** Cache entries are often tens of megabytes, and most proxies default to 1 MiB, which makes uploads fail silently. Every proxy in the path must allow bodies at least as large as `FSCACHE_MAX_BODY_BYTES` (1 GiB by default).
 
 ## TLS: in front, or in the server

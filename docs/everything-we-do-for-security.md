@@ -30,10 +30,10 @@ is the short policy: what we promise and how to report a vulnerability.
 
 - **One workflow builds every release.** [`release.yml`](../.github/workflows/release.yml)
   is the only way a release is made; nothing that ships is built on a person's
-  machine ([RELEASING.md](../RELEASING.md)).
+  machine.
 - **Each build is its own job.** Every build runs in a fresh GitHub-hosted virtual
   machine with no stored secret, and none shares a machine with a job that signs or
-  publishes ([how the build and the signing key are kept apart](build-and-signing-isolation.md)).
+  publishes.
 - **Built twice, compared.** A second set of jobs rebuilds the packages and images
   from the same commit, and a job that holds no secret compares the two sets of
   packages before anything is published.
@@ -85,10 +85,9 @@ is the short policy: what we promise and how to report a vulnerability.
   signed with the release key and verified before it is pushed
   ([release.yml](../.github/workflows/release.yml)).
 - **Signed provenance and an SBOM.** Each release carries build provenance naming
-  the commit and CI run, and a software bill of materials for each image
-  ([RELEASING.md](../RELEASING.md)).
+  the commit and CI run, and a software bill of materials for each image.
 - **VEX with every release.** `fosterstack-cache.openvex.json` ships with each
-  release ([RELEASING.md](../RELEASING.md)).
+  release ([using our VEX statements](using-our-vex.md)).
 - **Checked before publishing.** The publishing job first verifies the signed record
   of every earlier stage, and then the published digests are pulled anonymously and
   checked ([release.yml](../.github/workflows/release.yml)).

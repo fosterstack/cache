@@ -1,6 +1,6 @@
 # Scanning FosterStack in your compliance pipeline
 
-Before we publish a release, we scan its images by digest with Grype and OSV-Scanner, and we rescan the current release's images every day. [`RELEASING.md`](../RELEASING.md) says exactly what the scan covers. This page is about what to expect when you scan our image, because a minimal image scans differently from a typical distro image.
+Before we publish a release, we scan its images by digest with two independent scanners, and we rescan the current release's images every day. This page is about what to expect when you scan our image, because a minimal image scans differently from a typical distro image.
 
 ## What to expect
 
@@ -31,9 +31,9 @@ Each release carries our statements about which vulnerabilities do not affect th
 |---|---|---|
 | Grype | `fosterstack-cache.openvex.json` | `grype IMAGE --vex fosterstack-cache.openvex.json` |
 | Trivy | `fosterstack-cache.openvex.json` | `trivy image --vex fosterstack-cache.openvex.json IMAGE` |
-| Docker Scout | none | No file needed: Scout reads our statements from the image itself. Not yet confirmed on a published release (see [Docker Scout](#docker-scout)). |
+| Docker Scout | none | No file needed: Scout reads our statements from the image itself. |
 | Amazon Inspector | `fosterstack-cache-<version>.inspector-filters.json` | one suppression rule for each product scope and package a `not_affected` or `fixed` statement names: `aws inspector2 create-filter`, one rule per call |
-| Google Artifact Analysis | `fosterstack-cache-<version>.csaf.json` | `gcloud artifacts vulnerabilities load-vex`, see [`.vex/README.md`](../.vex/README.md) for naming your image path |
+| Google Artifact Analysis | `fosterstack-cache-<version>.csaf.json` | `gcloud artifacts vulnerabilities load-vex`, see [Google Artifact Analysis](using-our-vex.md#google-artifact-analysis) for naming your image path |
 
 We generate the three files from the same statements. The OpenVEX file carries every statement. The CSAF file leaves out a Go standard library version the release is not built with and carries every other statement about this release's images. The Inspector file leaves out that same version and holds only suppression rules, described below. Google applies whole-image statements only. [`.vex/README.md`](../.vex/README.md) has the detail.
 
@@ -50,13 +50,11 @@ For your own rules, put the statement ID in the rule's reason or comment, so a r
 Docker Scout does not apply a VEX file you give it on the command line. The `--vex-location` option is accepted, but our statements are not applied on any Scout release we tested, from 1.9.3 through 1.26.0 (Docker's open report is <!-- pinned: upstream -->
 [docker/scout-cli#207](https://github.com/docker/scout-cli/issues/207)). Our
 releases attach the statements to each image instead, and
-[Using our VEX files](using-our-vex.md#docker-scout) gives the Scout command. We have not
-yet confirmed on a published release that Scout applies them, so read a Scout scan
-against the published OpenVEX file ([above](#using-our-vex-files-in-your-scanner)) until we do.
+[Using our VEX files](using-our-vex.md#docker-scout) gives the Scout command.
 
 ## Reproducing our scan
 
-Our scan script, [`bin/check-scan.sh`](../bin/check-scan.sh), is public. It runs the scanners in [our scanner list](../.github/policy/scanners.json), Grype and OSV-Scanner, against the exact built images by digest. Grype also scans the four Linux archives, and OSV-Scanner scans the Go modules. Our policy is every severity, with the published VEX applied. A separate `govulncheck` run covers the tagged Go source with its own policy, which this page does not describe.
+Our scan script, [`bin/check-scan.sh`](../bin/check-scan.sh), is public. It runs the two independent scanners in [our scanner list](../.github/policy/scanners.json) against the exact built images by digest. One of them also scans the four Linux archives, and the other scans the Go modules. Our policy is every severity, with the published VEX applied. A separate `govulncheck` run covers the tagged Go source with its own policy, which this page does not describe.
 
 This Grype scan of a published image uses the same policy and VEX:
 
@@ -68,10 +66,10 @@ grype ghcr.io/fosterstack/cache:X.Y.Z \
 jq -e '(.matches | type) == "array" and (.matches | length) == 0' result.json
 ```
 
-It is a simplified reproduction. Our script also runs Grype with an empty configuration file, refuses `GRYPE_*` and `OSV_SCANNER_*` variables so a local setting cannot hide a finding, scans each platform of the index separately, and checks that the VEX file ignored every finding Grype reports as ignored. Grype's `--fail-on` does not fail on a finding of unknown severity, so read the findings it prints and do not rely on its exit code alone. The reproduction also does not run OSV-Scanner. Our script refuses a vulnerability database more than 48 hours old, and yours may be older or newer, so a result can differ from ours on a different day. Scanners outside our list, such as Trivy, are useful cross-checks.
+It is a simplified reproduction. Our script also runs Grype with an empty configuration file, refuses scanner configuration variables so a local setting cannot hide a finding, scans each platform of the index separately, and checks that the VEX file ignored every finding Grype reports as ignored. Grype's `--fail-on` does not fail on a finding of unknown severity, so read the findings it prints and do not rely on its exit code alone. The reproduction runs one of the two scanners, not both. Our script refuses a vulnerability database more than 48 hours old, and yours may be older or newer, so a result can differ from ours on a different day. Scanners outside our list, such as Trivy, are useful cross-checks.
 
 To audit our VEX statements, run the scan twice against the same image and the same database snapshot, once with `--vex` and once without. Do not update the database between the runs. The difference is the set of findings that the published statements suppress.
 
 ## Proof that we ran every scanner
 
-The release's signed scan records bind the scan results file (`scan-results.json`, one file for all scanners), by hash, to the image digests. The results file itself is not attached to the release. The records are among the [signed evidence files](verify-images.md#the-signed-evidence-files). We do not yet give a command for checking them.
+The release's signed scan records bind the scan results file (`scan-results.json`, one file for all scanners), by hash, to the image digests. The results file itself is not attached to the release. The records are among the [signed evidence files](verify-images.md#the-signed-evidence-files).

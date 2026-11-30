@@ -125,16 +125,7 @@ scan's output.
 
 Reload on **every release**: download the new version's files, check them (step 1), and load them (step 2).
 
-If a statement changes, the new release's files say so, and a suppression you loaded earlier must go.
-
 - **Grype:** use the new OpenVEX file. It reads it at each scan, so nothing old remains.
-- **Amazon Inspector:** delete our earlier rules, then load the new file:
-
-  ```sh
-  (set -o pipefail; aws inspector2 list-filters --action SUPPRESS --query "filters[?starts_with(name, 'fosterstack-cache-')].arn" --output text | tr '\t' '\n' | while read -r arn; do if [ -n "$arn" ]; then aws inspector2 delete-filter --arn "$arn" || exit 1; fi; done)
-  ```
-
-  This deletes only rules whose names start with `fosterstack-cache-`.
 - **Google Artifact Analysis:** load the new release's CSAF file for the image you run, with the same command.
 - **Docker Scout:** nothing to load or reload; each release carries its own statements on its image.
 

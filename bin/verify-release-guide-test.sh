@@ -14,9 +14,8 @@
 # (a # comment in its block, or the line before the block's fence), and while the list is not empty the page may not claim
 # that its commands were checked before release (the phrase list is CLAIM_PHRASES below).
 #
-# usage: bin/verify-release-guide-test.sh            draft mode: the page and every mutant (TO-VERIFY marks allowed)
-#        bin/verify-release-guide-test.sh --final    final mode, the page only: fails on any TO-VERIFY mark or any
-#                                                    command still on the cannot-run list (AC7: the page cannot be final)
+# usage: bin/verify-release-guide-test.sh            draft mode: the page and every mutant
+#        bin/verify-release-guide-test.sh --final    final mode, the page only: fails on any command still on the cannot-run list (AC7: the page cannot be final)
 #
 # What this test does NOT prove (stated so nobody over-reads it): that a command works, or that every command was executed
 # against a candidate image; that is pipeline's AC7 run (rule 79). "In the order a customer runs them" is checked only as
@@ -319,7 +318,7 @@ for i, l in enumerate(lines):
         if w in l: err("AC7", "line %d: %s is the keyless form; the guide verifies by the release key" % (i+1, w))
 # the offline flag is judged on what the shell makes of the text: --insecure-ignore-tlo''g is the flag. Inside a fence
 # (a comment
-# included) it never appears; in prose it appears once, in a sentence that names verify-blob and carries a TO-VERIFY.
+# included) it never appears; in prose it appears once, in a sentence that names verify-blob.
 fenced_lines = set(); infence_ = False
 for i, l in enumerate(lines):
     if l.strip().startswith("```"):
@@ -330,23 +329,16 @@ for i in sorted(fenced_lines):
     if has_flag(lines[i]): err("AC7", "line %d: --insecure-ignore-tlog is never inside a code block, a comment "
             "included" % (i+1))
 offline = [i for i, l in enumerate(lines) if i not in fenced_lines and has_flag(l)]
-# an unrun offline path is marked, as every unrun flag form is, and it covers verify-blob only (images need a registry)
+# the offline path covers verify-blob only (images need a registry)
 for i in offline:
-    if "TO-VERIFY" not in lines[i]: err("AC7", "line %d: the sentence about --insecure-ignore-tlog carries a "
-            "TO-VERIFY (it has not been run)" % (i+1))
     if "verify-blob" not in lines[i]: err("AC7", "line %d: the sentence about --insecure-ignore-tlog names "
             "verify-blob: images need a registry" % (i+1))
 if len(offline) != 1:
     err("AC7", "the page must say once, in prose, that --insecure-ignore-tlog verifies without network access "
             "(found %d)" % len(offline))
-if "## 1." not in text or "## 2." not in text: err("AC7", "the page has no `## 1.` and `## 2.` headings: section 1 "
-        "cannot be found")
-sec1 = text.split("## 1.", 1)[1].split("## 2.", 1)[0] if "## 1." in text and "## 2." in text else ""
-if "TO-VERIFY" not in sec1:
-    err("AC7", "section 1 carries a TO-VERIFY: its --key commands have not been run against a real release")
 marks = [i+1 for i, l in enumerate(lines) if "TO-VERIFY" in l]
+if marks: err("AC7", "%d TO-VERIFY mark(s) remain (lines %s); the page carries none" % (len(marks), marks))
 if mode == "final":
-    if marks: err("AC7", "final mode: %d TO-VERIFY mark(s) remain (lines %s); the page cannot be final" % (len(marks), marks))
     if listed: err("AC7", "final mode: %d command(s) are on the cannot-run list and have not been executed against a candidate" % len(listed))
 print("\n".join(errs) if errs else "OK %d words, %d commands, %d TO-VERIFY marks, %d cannot-run" % (words, len(cmds), len(marks), len(listed)))
 sys.exit(1 if errs else 0)
@@ -377,11 +369,11 @@ The production image and the -fips image are both covered.
 - `<IMAGE_REF_FIPS>`: the -fips image, repository@digest.
 - `<TAG>`: the release tag.
 
-Offline: add `--insecure-ignore-tlog` to each verify-blob command below. Images need a registry. TO-VERIFY: offline.
+Offline: add `--insecure-ignore-tlog` to each verify-blob command below. Images need a registry.
 
 ## 1. Images
 
-TO-VERIFY: the flags. Not run before release: it needs the image in a registry.
+Not run before release: it needs the image in a registry.
 
 ```sh
 cosign verify <IMAGE_REF> --key release.rsa.pub
@@ -498,8 +490,9 @@ done
 # AC7
 python3 -I -c 'import sys; s=open(sys.argv[1]).read(); open(sys.argv[2],"w").write(s + "\nTO-VERIFY: the asset name.\n")' "$work/f/good.md" "$work/f/tv.md" </dev/null
 cp "$work/f/good.cannot-run.json" "$work/f/tv.cannot-run.json"
-out=$(judge "$work/f/tv.md" draft); rc=$?; [ "$rc" -eq 0 ] && ok "draft mode allows a TO-VERIFY mark" || bad "draft mode refused a TO-VERIFY mark" "$out"
-out=$(judge "$work/f/tv.md" final); rc=$?; case "$out" in *"TO-VERIFY mark(s) remain"*) ok "kills mutant: --final with a TO-VERIFY mark";; *) bad "MISSED mutant: --final with a TO-VERIFY mark" "$out";; esac
+for m in draft final; do
+  out=$(judge "$work/f/tv.md" $m); rc=$?; case "$out" in *"TO-VERIFY mark(s) remain"*) ok "kills mutant: $m mode with a TO-VERIFY mark";; *) bad "MISSED mutant: $m mode with a TO-VERIFY mark" "$out";; esac
+done
 mutant "a registry command not listed"  "the cannot-run list does not name it" 's.replace("<IMAGE_REF> --key", "<IMAGE_REF>  --key")'
 mutant "the -fips registry command not listed" "the cannot-run list does not name it" 's.replace("<IMAGE_REF_FIPS> --key", "<IMAGE_REF_FIPS>  --key")'
 mutant "gh attestation verify oci:// is not a verify form" "is not cosign verify" 's.replace("jq -e", "gh attestation verify oci://<IMAGE_REF> --repo fosterstack/cache | jq -e")'

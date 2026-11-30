@@ -55,7 +55,7 @@ You can check every release yourself, with no account:
 
 **Website:** [fosterstack.com](https://fosterstack.com)
 
-[releasing-verify]: RELEASING.md#verifying-a-release
+[releasing-verify]: docs/verify-release.md
 
 ## Why this exists
 
@@ -171,7 +171,7 @@ To point Gradle or Maven at the server, see [Gradle setup](docs/gradle.md) and [
 - [Install](docs/install.md) · [Docker](docs/docker-deploy.md) · [Kubernetes](docs/kubernetes.md) · [Disconnected networks](docs/offline-install.md) · [Upgrading](docs/upgrading.md)
 - [Verify a release](docs/verify-release.md) · [Verify our images](docs/verify-images.md) · [Using our VEX](docs/using-our-vex.md) · [FIPS 140-3](docs/fips.md) · [Scanning FosterStack in your compliance pipeline](docs/scanning.md)
 - [What each requirement promises and the evidence for it](docs/quality/traceability.md)
-- [Releasing](RELEASING.md) · [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 
