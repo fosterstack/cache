@@ -72,4 +72,4 @@ To audit our VEX statements, run the scan twice against the same image and the s
 
 ## Proof that we ran every scanner
 
-The release's signed scan records bind the scan results file (`scan-results.json`, one file for all scanners), by hash, to the image digests. The results file itself is not attached to the release. The records are among the [signed evidence files](verify-images.md#the-signed-evidence-files).
+The release's signed scan records bind the scan results file (`scan-results.json`, one file for all scanners), by hash, to the image digests. The results file itself is not attached to the release.

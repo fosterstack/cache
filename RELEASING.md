@@ -125,7 +125,7 @@ the same key, and Release's `release-apks` step attaches the signatures; no apk 
   at `ghcr.io/fosterstack/cache` and mirrored, same digests, at
   `docker.io/fosterstack/cache`. Tags: `:X.Y.Z` and `:X.Y.Z-fips` exactly;
   `:X.Y` moves to every final release of that line; `:X` and `:latest` move
-  only when the release is the highest released version. There is no `-debug` variant.
+  only when the release is the highest released version.
 - Per image: a cosign signature by digest in both registries, made with the
   release signing key by the Sign stage (`sign-check`) and pushed by the Release stage. Sign's SLSA provenance, signed by the
   `sign` job, is verified by Release before anything is published.
@@ -227,8 +227,8 @@ a file that anyone could have written.
 Any scanner finding we ship past is answered by a published statement in
 [`.vex/`](.vex/), attached to the release as
 `fosterstack-cache.openvex.json` and, generated from it, as a CSAF file and an
-Inspector filters file. Grype reads it, and the release gate holds OSV-Scanner's findings
-to the same document (`bin/check-osv-vex.py`), so an exception is one public
+Inspector filters file. One of the two release scanners reads it, and the release gate holds the other's findings
+to the same document, so an exception is one public
 claim rather than two tool-local suppressions. No statement, no
 exception, no push.
 
