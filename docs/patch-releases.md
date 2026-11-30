@@ -1,3 +1,9 @@
 # Automatic patch releases
 
-Fixes ship as patch releases cut by CI. A release that carries only fixes (dependency and image package updates, VEX changes, bug fixes with no behavior change) gets the next patch tag, vX.Y.Z → vX.Y.(Z+1), signed by the one release signing key. A critical or high vulnerability fix can be released as soon as it merges; other fixes are batched, at most one patch a day. Every patch runs the full release chain, is published to GHCR and Docker Hub with identical digests, and gets generated release notes listing each fix. `:X.Y`, `:X` and `:latest` are floating tags and can move; `:X` and `:latest` move only when the release is the highest version. Pin `:X.Y.Z` or a digest. Minor and major releases are tagged by hand.
+We ship fixes as patch releases that our build system cuts and signs with the one release signing key, so no person tags them. A patch carries only fixes: dependency and image package updates, VEX changes, and bug fixes that change no behavior. It gets the next patch number, so v0.3.0 is followed by v0.3.1.
+
+A fix for a critical or high vulnerability is released as soon as it merges. Other fixes are batched, at most one patch a day. Every patch goes through the full release chain, is published to GHCR and Docker Hub with identical digests, and comes with generated release notes that list each fix.
+
+`:X.Y`, `:X` and `:latest` are floating tags and can move. `:X` and `:latest` move only when the release is the highest version. To stay on exactly what you tested, pin `:X.Y.Z` or a digest.
+
+We tag minor and major releases by hand.

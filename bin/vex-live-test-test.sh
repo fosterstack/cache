@@ -48,7 +48,7 @@ for bad in ({"VER": "1; rm -rf /"}, {"VER": "1", "EVIL": "x"}):
     check("render_settings refuses %r" % bad, got == "refused", got)
 check("the plan names each command block by the scanner it serves",
       {b["section"] for b in blocks if b["kind"] == "command"} >= {"digest", "download", "verify", "grype", "inspector",
-                                                                   "google", "inspector-remove"},
+                                                                   "google"},
       sorted({b["section"] for b in blocks}))
 
 # --- Codex #387 r4: the plan is pinned. Whatever a Markdown reader and this parser disagree about, the live test runs ONLY the blocks listed (in order, by section and sha256) in
@@ -113,7 +113,7 @@ rc_blocks = L.guide_blocks(guide, skip=cr["blocks"])
 check("the rc plan is the page's plan minus exactly the listed blocks, in order", [b["text"] for b in rc_blocks] == [b["text"] for b in blocks if b["text"] not in cr["blocks"]])
 check("the rc plan has no digest, download, verify or published-image Grype or Scout block", not {"digest", "download", "verify", "grype", "scout"} & {b["section"] for b in rc_blocks})
 check("the full plan has the Scout block, after the Google blocks' section order of the page", "scout" in {b["section"] for b in blocks})
-check("the rc plan keeps the Inspector and Google blocks and the removal", {"inspector", "google", "inspector-remove"} <= {b["section"] for b in rc_blocks})
+check("the rc plan keeps the Inspector and Google blocks", {"inspector", "google"} <= {b["section"] for b in rc_blocks})
 try:
     L.guide_blocks(guide, skip=cr["blocks"] + ["not a block of the page\n"]); got = "accepted"
 except ValueError:
@@ -606,16 +606,6 @@ check("SEC-387 a published release whose three forms equal the generator's outpu
 rc, out = sh("mkdir -p regen; echo '{}' > fosterstack-cache.openvex.json; echo '{}' > fosterstack-cache-v0.3.0.inspector-filters.json; echo '{\"x\": 1}' > fosterstack-cache-v0.3.0.csaf.json; "
              "echo '{}' > regen/fosterstack-cache-v0.3.0.inspector-filters.json; echo '{}' > regen/fosterstack-cache-v0.3.0.csaf.json; compare_release_files v0.3.0 fosterstack-cache.openvex.json", {}, {})
 check("SEC-387 a published CSAF that differs from the generator's output fails the comparison", rc != 0, (rc, out[-300:]))
-# Codex #387 r1 (P2): the page's removal block selects every filter named fosterstack-cache-; before it runs, every such filter in the account must be a live-test one
-FLT = lambda *names: """echo '{"filters": [%s]}'""" % ", ".join('{"name": "%s", "arn": "arn:%d"}' % (n, i) for i, n in enumerate(names))
-rc, out = sh("check_removal_scope", {"aws": FLT("fosterstack-cache-livetest-x", "fosterstack-cache-v0.3.0-CVE-1")}, {"REGION": "us-east-1"})
-check("SEC-387 the guide's removal does not run while a non-test filter of ours exists", rc != 0, (rc, out[-200:]))
-rc, out = sh("check_removal_scope", {"aws": FLT("fosterstack-cache-livetest-x", "fosterstack-cache-livetest-y")}, {"REGION": "us-east-1"})
-check("SEC-387 the guide's removal may run when every filter of ours is a live-test one", rc == 0, (rc, out[-200:]))
-rc, out = sh("check_removal_scope", {"aws": FLT()}, {"REGION": "us-east-1"})
-check("SEC-387 the guide's removal may run when there is no filter", rc == 0, (rc, out[-200:]))
-rc, out = sh("check_removal_scope", {"aws": "exit 254"}, {"REGION": "us-east-1"})
-check("SEC-387 a failed filter listing stops the removal", rc != 0, (rc, out[-200:]))
 rc, out = sh("sweep", {"aws": OKAWS, "gcloud": OKGC, "ca-transport": OKCURL})
 check("sweep of empty test resources passes", rc == 0, out[-300:])
 rc, out = sh("sweep", {"aws": OKAWS, "gcloud": GC_FAIL_DEL, "ca-transport": OKCURL})

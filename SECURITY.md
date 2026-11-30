@@ -28,7 +28,7 @@ response.
 
 ## Known vulnerabilities
 
-You will run our images inside your own security boundary, so you need to know they carry no known vulnerabilities when we ship them. Every release is scanned by two independent scanners, Grype and OSV-Scanner, and a finding at any severity stops the release. The only exception is a finding we have looked at and shown does not affect you; for each one we publish a VEX statement that says why, which your own scanner can read.
+You will run our images inside your own security boundary, so you need to know they carry no known vulnerabilities when we ship them. Every release is scanned by two independent scanners, and a finding at any severity stops the release. The only exception is a finding we have looked at and shown does not affect you; for each one we publish a VEX statement that says why, which your own scanner can read.
 
 [Using our VEX with your scanner](docs/using-our-vex.md) shows how.
 

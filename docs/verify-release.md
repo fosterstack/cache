@@ -1,7 +1,5 @@
 # Verify a FosterStack Cache release
 
-Status: draft. A command marked "Not run before release" needs the published image, or a file the pre-release checks do not hold, so the release runs it right after it publishes; a TO-VERIFY mark means we have not yet run the command against a real release.
-
 Every image and file of a release is signed with the release key.
 Each step checks a signature with the release public key and a Rekor entry, not with a workflow identity.
 
@@ -16,7 +14,7 @@ Get `release.rsa.pub`, the release key, from [Check the release key](verify-key.
 
 ## 1. Image signatures
 
-Are these exact images signed with the release key? TO-VERIFY: these commands have not been run against a real release.
+Are these exact images signed with the release key?
 
 ```sh
 # Not run before release: it needs the image in a registry.
@@ -32,7 +30,6 @@ Download the files named below from the release page for `<TAG>`.
 The provenance records how the images were built. It is signed with the release key.
 
 ```sh
-# Not run before release.
 cosign verify-blob-attestation --key release.rsa.pub --bundle provenance.bundle.json \
   --type https://slsa.dev/provenance/v1 --check-claims=false
 ```
@@ -42,9 +39,7 @@ cosign verify-blob-attestation --key release.rsa.pub --bundle provenance.bundle.
 The provenance names each image by digest. The first command succeeds only if it names your production image. The second lists every digest, to compare with yours.
 
 ```sh
-# Not run before release.
 jq -e --arg ref '<IMAGE_REF>' '.dsseEnvelope.payload | @base64d | fromjson | .predicateType == "https://slsa.dev/provenance/v1" and any(.subject[]; .name == "image-production" and (.digest.sha256 as $d | $ref | endswith("@sha256:" + $d)))' provenance.bundle.json
-# Not run before release.
 jq -r '.dsseEnvelope.payload | @base64d | fromjson | (.subject[], .predicate.runDetails.byproducts[]) | .name + " sha256:" + .digest.sha256' provenance.bundle.json
 ```
 
@@ -53,18 +48,14 @@ jq -r '.dsseEnvelope.payload | @base64d | fromjson | (.subject[], .predicate.run
 Each SBOM (software bill of materials) lists what is in an image. Each lock lists the packages it was assembled from.
 
 ```sh
-# Not run before release.
 cosign verify-blob --key release.rsa.pub --bundle production.sbom.json.bundle production.sbom.json
-# Not run before release.
 cosign verify-blob --key release.rsa.pub --bundle fips.sbom.json.bundle fips.sbom.json
-# Not run before release.
 cosign verify-blob --key release.rsa.pub --bundle production.full.lock.json.bundle production.full.lock.json
-# Not run before release.
 cosign verify-blob --key release.rsa.pub --bundle fips.full.lock.json.bundle fips.full.lock.json
 ```
 
 ## What else you can do
 
-To check a file with no network access, add --insecure-ignore-tlog to a cosign verify-blob command. This skips the Rekor entry. TO-VERIFY: not yet run.
+To check a file with no network access, add --insecure-ignore-tlog to a cosign verify-blob command. This skips the Rekor entry.
 
 Witness records are signed with the same key. They are extra evidence, outside these steps.

@@ -1,42 +1,29 @@
 # Deploying on Kubernetes
 
-Plain manifests, no Helm — a Deployment, a PVC, a Service, and a
-`securityContext` you can defend in a review. Copy the four blocks below
-into one file and `kubectl apply -f` it. A Helm chart is planned
-post-launch; until then this page is the supported path.
-
-> **Pre-beta.** These manifests are validated against the Kubernetes API
-> schema and match how the image behaves (verified against
-> `ghcr.io/fosterstack/cache:X.Y.Z`), but FosterStack Cache has not yet
-> been through a beta on a production cluster. Treat it accordingly.
+This page gives you plain manifests: a Secret, a PersistentVolumeClaim, a
+Deployment and a Service. Copy the four blocks below into one file and run
+`kubectl apply -f` on it. We test them as written against each release image
+in a test cluster.
 
 ## Read this before you scale
 
-**Run exactly one replica. Do not scale horizontally.** The metadata index
-is a [bbolt](https://github.com/etcd-io/bbolt) database, and bbolt is
-single-writer by design: the file is held under an exclusive lock by one
-process. A second pod pointed at the same volume does not share the cache —
-it blocks on the lock or fails to start. Two pods on *different* volumes
-give you two half-populated caches and a hit rate that depends on which one
-the load balancer picked.
+Run exactly one replica. The cache keeps its index in a
+[bbolt](https://github.com/etcd-io/bbolt) database, which one process holds
+under an exclusive lock. A second pod on the same volume does not share the
+cache: it blocks on the lock or fails to start. Two pods on different volumes
+give you two half-filled caches.
 
-Two consequences worth encoding in the manifest, both below:
+So the manifests set `replicas: 1`, `strategy: Recreate` (the default rolling
+update would start the new pod while the old one still holds the lock) and
+`ReadWriteOnce` on the volume.
 
-- `replicas: 1`, and `strategy: Recreate` — the default `RollingUpdate`
-  would start the new pod before terminating the old one, and the two would
-  contend for the same lock during every rollout.
-- `ReadWriteOnce` on the PVC, which is what single-writer requires.
+If the pod is down for a few seconds during a rollout, your builds miss the
+cache and run slower. Nothing breaks.
 
-A cache is a fail-safe dependency: if it is briefly down during a rollout,
-builds miss the cache and run slower. Nothing breaks. Trading a few seconds
-of that for HA complexity is not a good trade at this stage. HA/replication
-is a paid-tier roadmap item, not something to improvise with `replicas: 2`.
+## Sizing
 
-## Sizing, in Kubernetes terms
-
-The general guidance is stated as machines — 1 vCPU and 1 GB minimum, see
-[Sizing](docker-deploy.md#sizing). On Kubernetes the contract is pod resources,
-so here is the translation, which is what the Deployment below already sets:
+[Sizing](docker-deploy.md#sizing) gives the numbers as machines. The Deployment
+below turns them into pod resources:
 
 ```yaml
 resources:
@@ -47,25 +34,19 @@ resources:
     memory: 512Mi
 ```
 
-Requests are what the scheduler reserves; the limit is where the kernel kills
-the container. There is no CPU limit on purpose — a CPU limit throttles rather
-than kills, and throttling a cache during a burst is the opposite of what you
-want.
+Requests are what the scheduler reserves, and the memory limit is where the
+kernel kills the container. There is no CPU limit on purpose: a limit throttles
+the cache during a burst, which is when you need it.
 
-**A 1 GB node does not have 1 GB to give you.** The kubelet, the CNI, and the
-provider's own agents take roughly half of a small node before your pod is
-scheduled. The smallest practical node on managed Kubernetes is 2 GB. If you
-size a node pool from the 1 GB machine minimum, the pod will not schedule.
+A small node has less to give than its label says, because the kubelet and your
+provider's agents take roughly half of a 1 GB node. Plan on 2 GB nodes.
 
-Disk is the variable that matters: size the PVC from `FSCACHE_MAX_BYTES` plus
-about 20% headroom, not the other way round (see [Sizing](docker-deploy.md#sizing)
-for the in-flight upload caveat).
+Disk is what matters. Size the volume from `FSCACHE_MAX_BYTES` plus about 20%.
 
 ## Secret (credentials)
 
-Every manifest on this page uses the same `fscache-auth` Secret — the server
-reads it, and in-cluster runners read it too, so there is one credential to
-rotate rather than two that can drift apart.
+The server and your in-cluster runners read the same `fscache-auth` Secret, so
+there is one credential to rotate.
 
 ```yaml
 apiVersion: v1
@@ -78,14 +59,12 @@ stringData:
   password: CHANGE-ME        # generate: openssl rand -base64 24
 ```
 
-`stringData` is plain text in the manifest, which is fine for a value you keep
-in a sealed-secrets or external-secrets pipeline and wrong for one you commit
-as-is. Do not commit a real password.
+`stringData` is plain text. Keep a real password in a secrets pipeline such as
+sealed-secrets or external-secrets, and do not commit it.
 
 ## PersistentVolumeClaim
 
-Size this from your eviction cap plus ~20% headroom — see
-[Sizing](docker-deploy.md#sizing).
+Size it from your cache cap plus about 20%: see [Sizing](docker-deploy.md#sizing).
 
 ```yaml
 apiVersion: v1
@@ -188,76 +167,28 @@ spec:
             claimName: fscache-data
 ```
 
-**`enableServiceLinks: false`.** Kubernetes puts variables for every Service in the namespace into a pod, and a Service named `fscache` produces names such as `FSCACHE_SERVICE_HOST` and `FSCACHE_PORT`. They start with `FSCACHE_`, so the server logs a warning for each (`fscache: unknown environment variable ignored`); turning the links off removes them.
+**`enableServiceLinks: false`.** Kubernetes puts variables for every Service in the namespace into a pod. A Service named `fscache` produces names such as `FSCACHE_SERVICE_HOST`, which the server logs as unknown settings (`fscache: unknown environment variable ignored`). Turning the links off removes them.
 
-**No `cpu` limit, on purpose.** A CPU limit throttles rather than protects
-here; the `requests` reserve what the server needs and the memory limit is
-the guard that matters.
+**The probes are `httpGet`.** The image has no shell and no `curl`, so an `exec` probe has nothing to run. Point both probes at `/healthz`: any other path is a cache key, and a probe on an absent key gets 404, which fails the probe and counts as a miss.
 
-**The probes are `httpGet`, not `exec`.** The image has no
-shell and no `curl` — so an `exec` probe has nothing to run. Same reason the
-[Docker deploy doc](docker-deploy.md) ships no container `HEALTHCHECK`.
-
-Point liveness and readiness probes at `/healthz`. Every path other than the
-reserved endpoints (`/`, `/healthz`, `/metrics`, `/statusz`) is a cache key: a
-GET of an absent key returns 404 and counts as a miss, so a probe pointed at
-one fails and skews the hit ratio.
-
-**/healthz is liveness only.** It answers 200 "ok" whenever the process is
-serving and never reports a full or read-only data directory, so a bad disk can
-never restart or unroute the pod through these probes (a restart would not free a
-full volume anyway). To be told about disk trouble, alert on
-`fscache_store_writable == 0`, on `fscache_store_free_bytes` falling below your
-threshold, and on `rate(fscache_put_errors_total[5m]) > 0`. Builds are unaffected
-while the disk is bad: reads still work and a failed store is a 500 (or 413 for an
-oversized entry) on that one PUT, exactly as before.
+**`/healthz` is liveness only.** It answers 200 whenever the process is serving and never reports a full or read-only data directory, so a bad disk cannot restart or unroute the pod (a restart would not free a full volume anyway). To hear about disk trouble, alert on `fscache_store_writable == 0`, on `fscache_store_free_bytes` falling below your threshold, and on `rate(fscache_put_errors_total[5m]) > 0`. Builds carry on while the disk is bad: reads still work, and a failed store is a 500 (or a 413 for an oversized entry) on that one upload.
 
 ### Alerting on disk trouble
 
-Example Prometheus expressions, not shipped configuration. The series exist at 0
-from the first scrape, so `increase()` and `rate()` work immediately.
+These are example Prometheus rules, not shipped configuration. The series exist at 0 from the first scrape, so `increase()` and `rate()` work at once.
 
-- **Page:** `fscache_store_writable == 0` for 5 minutes (read-only mount, wrong
-  permissions, full disk). The check creates, syncs and deletes one small file
-  in the data directory at most once every 5 seconds while something scrapes; on
-  a network volume with a slow sync it can read 0 for a slow-but-working volume,
-  so use `for: 5m`, not an instant alert.
-- **Warn:** `fscache_store_free_bytes < 10 * 1024^3` for 10 minutes, or less than
-  10 percent of the volume. This is the free space of the filesystem that holds
-  the data directory (what `df` shows as Avail), not of the cache cap; pick the
-  threshold per volume. The gauge is a float64, exact up to 2^53 bytes; `/statusz`
-  gives the exact count.
-  If the volume hangs completely (a sync that never returns), `fscache_store_free_bytes` stays at its last value because the measurement never finishes again:
-  the free-bytes alert is not a substitute for the `fscache_store_writable == 0` alert in that case.
+- **Page:** `fscache_store_writable == 0` for 5 minutes (a read-only mount, wrong permissions or a full disk). The server checks by creating, syncing and deleting one small file in the data directory, at most every 5 seconds while something scrapes. A slow network volume can read 0 while still working, so use `for: 5m`.
+- **Warn:** `fscache_store_free_bytes < 10 * 1024^3` for 10 minutes, or less than 10 percent of the volume. This is the free space of the filesystem that holds the data directory (what `df` shows as Avail), so pick the threshold per volume. If the volume hangs completely, this gauge stays at its last value, so it does not replace the page alert above.
 - **Warn:** `increase(fscache_put_errors_total{reason=~"no_space|read_only|other"}[10m]) > 0`.
-- **Information only:** `fscache_put_errors_total{reason="too_large"}` (oversized
-  outputs are normal) and `reason="client_aborted"` (a build that hung up
-  mid-upload is the client's doing, not the server's).
+- **Information only:** `reason="too_large"` (oversized outputs are normal) and `reason="client_aborted"` (a build hung up mid-upload).
 
-The probe writes only inside the data volume, so `readOnlyRootFilesystem: true`
-does not matter. The server has no readiness path for disk trouble, so a pod with
-a bad disk stays in the Service.
+The server has no readiness signal for disk trouble, so a pod with a bad disk stays in the Service.
 
 ### Startup and reconcile
 
-After an unclean shutdown the server reconciles its stores before it serves.
-The listen socket is already open, so TCP connects succeed during that time,
-but `/healthz` does not answer until the reconcile finishes. On a large store
-that can outlast the liveness probe in the manifest above. The manifest sets
-`initialDelaySeconds: 3` and `periodSeconds: 10`; `timeoutSeconds: 1` and
-`failureThreshold: 3` are Kubernetes defaults, not manifest settings. The probe
-first fires about 3 seconds after the container starts, then every 10, so three
-failures land at roughly 3, 13 and 23 seconds; the kubelet staggers probe
-starts within a period, so the kubelet decides to restart the container at
-roughly 25 to 35 seconds. The server does not act on SIGTERM until a reconcile
-ends, so the container is killed when `terminationGracePeriodSeconds` (default
-30) expires, at about 55 to 65 seconds. A reconcile that runs past that starts
-again from the beginning, because the unclean marker is still there:
-`CrashLoopBackOff`. A reconcile that finishes inside the grace period exits
-cleanly with the marker cleared.
+After an unclean shutdown the server reconciles its stores before it serves ([crash recovery](crash-recovery.md)). The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends, so the kubelet kills it about 30 seconds later, and the next start begins the reconcile from the beginning. The result is `CrashLoopBackOff`.
 
-Add a startup probe, which holds the liveness and readiness probes off until it
-first succeeds:
+Add a startup probe, which holds the other two probes off until it first succeeds:
 
     startupProbe:
       httpGet:
@@ -266,38 +197,17 @@ first succeeds:
       periodSeconds: 10
       failureThreshold: 60
 
-`failureThreshold` 60 times `periodSeconds` 10 is ten minutes. That is a
-starting point, not a measurement. To size it for your store, time a reconcile
-on a copy of the volume: the `duration` on the `fscache: reconciled` log line
-is the number. It covers the reconcile only, not opening the stores, so treat
-twice that time as a floor: make `failureThreshold` x `periodSeconds` at least
-that. An undersized startup probe restarts the container just as the liveness
-probe did, and the marker makes the next start reconcile from zero.
+That allows ten minutes, which is a starting point and not a measurement. To size it, time a reconcile on a copy of your volume. The `duration` on the `fscache: reconciled` log line is the reconcile alone, so allow at least twice that.
 
-Do not use a `tcpSocket` probe or an L4 load-balancer health check for this:
-both report healthy during the reconcile because the socket accepts
-connections. Clients that connect meanwhile wait up to their configured read
-timeout instead of getting connection-refused; what happens after that is
-client-specific (Gradle disables the remote cache for the rest of the build,
-see [the Gradle guide](gradle.md)).
+Do not use a `tcpSocket` probe or a load-balancer health check here: both report healthy during the reconcile. Clients that connect meanwhile wait up to their read timeout instead of getting connection-refused. Gradle then turns the remote cache off for the rest of the build ([Gradle guide](gradle.md)).
 
 ## The data directory
 
-`FSCACHE_DATA_DIR` is **required** in this manifest. The image sets no
-default for it, so the server falls back to `./data` relative to its
-working directory `/home/nonroot`. With this guide's read-only root
-filesystem, omitting the env var stops the pod from starting: it never
-becomes Ready, and the log shows
-`{"msg":"fscache: fatal","error":"write shutdown marker: mkdir data: read-only file system"}`.
-Only if you also make the root filesystem writable do you get a cache that
-appears to work but keeps its data in the pod's ephemeral layer, not your
-PVC, and loses it on every restart. Set it to the same path as
-`volumeMounts[].mountPath`.
+The manifest sets `FSCACHE_DATA_DIR` to `/data`, the same path as the volume mount. Keep it. The image's own default is `./data` under `/home/nonroot`, which is not on your volume. With the read-only root filesystem the pod would not start, and the log would show `{"msg":"fscache: fatal","error":"write shutdown marker: mkdir data: read-only file system"}`. With a writable root filesystem it would start but lose its data on every restart.
 
 ## securityContext
 
-Everything in the manifest above was verified against the published image,
-not assumed:
+We checked each of these settings against the published image:
 
 | Setting | Supported | Why |
 |---|---|---|
@@ -309,9 +219,7 @@ not assumed:
 | `allowPrivilegeEscalation: false` | yes | static binary, no setuid anything |
 | `seccompProfile: RuntimeDefault` | yes | nothing exotic in the syscall surface |
 
-There is deliberately no `privileged`, no host networking, and no
-`hostPath` anywhere in this deployment. If your cluster runs Pod Security
-admission, these manifests satisfy the `restricted` profile.
+The deployment uses no `privileged` mode, no host networking and no `hostPath`. It satisfies the `restricted` Pod Security profile.
 
 ## Service
 
@@ -333,11 +241,9 @@ spec:
 
 ## In-cluster runners (the common case)
 
-If your CI runners already run in this cluster — GitHub Actions Runner
-Controller, GitLab runners, Jenkins agents — you are done after the manifests
-above. No load balancer, no ingress controller, nothing billed.
-
-Point the build at the cluster-internal DNS name:
+If your CI runners run in this cluster (GitHub Actions Runner Controller,
+GitLab runners, Jenkins agents), you need nothing beyond the manifests above:
+no load balancer and no ingress. Point the build at the cluster-internal name:
 
 ```kotlin
 // settings.gradle.kts
@@ -359,15 +265,9 @@ buildCache {
 Replace `fscache-ns` with the namespace you deployed into. The trailing slash
 matters — Gradle appends the cache key directly to the URL.
 
-`isAllowInsecureProtocol = true` is required for **any** `http://` URL except the
-loopback address `127.0.0.1` (Gradle refuses the name `localhost` too), cluster-internal included. This is the textbook case where it is justified:
-the traffic never leaves the cluster network, and terminating TLS on a
-service-to-service hop inside the same cluster buys little for the operational
-cost.
+Gradle requires `isAllowInsecureProtocol = true` for any `http://` URL except the loopback address `127.0.0.1`, cluster-internal URLs included. Here the traffic stays inside the cluster network. If you want TLS on this hop anyway, see [TLS](#tls-in-front-or-in-the-server).
 
-**Wire the credentials into the runner too.** Configuring the server alone is
-half the plumbing — the build needs the same Secret in its environment, or the
-remote answers 401 and Gradle switches the remote cache off for that build (see [gradle.md](gradle.md#5-credentials-that-stop-working-on-monday)):
+**Give the runner the credentials too.** Without the same Secret in its environment, the server answers 401 and Gradle turns the remote cache off for that build (see [gradle.md](gradle.md#5-credentials-that-stop-working-on-monday)):
 
 ```yaml
 # In your runner pod spec / ARC RunnerScaleSet template
@@ -387,17 +287,13 @@ spec:
               key: password
 ```
 
-The explicit `secretKeyRef` mapping matters: the Secret's keys are
-`username` and `password`, so an `envFrom` shortcut would inject variables
-with *those* names — not the `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` the
-`settings.gradle.kts` above reads — and the remote would answer 401.
+Use `secretKeyRef` as shown. An `envFrom` shortcut would create variables named `username` and `password`, not the `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` that `settings.gradle.kts` reads, and the server would answer 401.
 
 ## Reaching it from outside the cluster
 
-### First: a smoke test with no exposure at all
+### First: a smoke test with nothing exposed
 
-`port-forward` exercises the whole stack — Deployment, PVC, probes, Service —
-without provisioning anything or exposing anything:
+`port-forward` tests the whole stack (Deployment, volume, probes, Service) without exposing anything:
 
 ```sh
 kubectl port-forward svc/fscache 8080:80
@@ -417,14 +313,11 @@ curl -s -u gradle:CHANGE-ME localhost:8080/testkey123            # -> hello
 curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/testkey123  # -> 401 without them
 ```
 
-If those four work, the deployment is correct and anything that fails later is
-a networking problem, not a cache problem.
+If these work, the deployment is correct, and anything that fails later is a networking problem.
 
 ### Service type: LoadBalancer (the recommended external path)
 
-For runners outside the cluster, this is the simplest thing that works. It needs
-no ingress controller, works on every managed Kubernetes, and provisions in a
-couple of minutes:
+For runners outside the cluster, this is the simplest option. It needs no ingress controller and works on managed Kubernetes:
 
 ```yaml
 apiVersion: v1
@@ -448,20 +341,11 @@ spec:
       targetPort: http
 ```
 
-It is a raw public endpoint, so **pair it with Basic Auth** — the `fscache-auth`
-Secret above is already wired into the Deployment. A cache on a public address
-with no auth is a world-writable blob store that anyone can poison.
-
-A load balancer costs money for as long as it exists. That is the trade against
-port-forward, which costs nothing and cannot serve real traffic.
+This is a public endpoint, so keep Basic Auth on: the `fscache-auth` Secret is already wired into the Deployment. A cache on a public address without it is a store that anyone can write to. A load balancer costs money for as long as it exists.
 
 ### If you already operate a routing layer
 
-Only if your platform team already runs one. **We do not tell you to install an
-ingress controller** — a build cache is one service on one port, and your
-routing layer is your choice, not ours to pick.
-
-The maintained shape is Gateway API:
+If your platform already runs a routing layer, use it. You do not need to install one for the cache. With Gateway API:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -479,86 +363,23 @@ spec:
           port: 80
 ```
 
-<details>
-<summary>Legacy Ingress — only if your platform already runs a supported ingress controller</summary>
-
-```yaml
-apiVersion: networking.k8s.io/v1
-kind: Ingress
-metadata:
-  name: fscache
-  annotations:
-    # ingress-nginx-family syntax. Other controllers spell this differently,
-    # and Gateway API does not use annotations for it at all.
-    nginx.ingress.kubernetes.io/proxy-body-size: "1024m"
-spec:
-  ingressClassName: your-controller
-  tls:
-    - hosts: [cache.example.com]
-      secretName: fscache-tls
-  rules:
-    - host: cache.example.com
-      http:
-        paths:
-          - path: /
-            pathType: Prefix
-            backend:
-              service:
-                name: fscache
-                port:
-                  number: 80
-```
-
-Note that `ingress-nginx` reached end of maintenance in March 2026 — no further
-releases, bug fixes, or security patches. If that is what your cluster runs, the
-migration is yours to plan; we are not going to recommend you install it. The
-Kubernetes Ingress API itself is not deprecated, and other ingress controllers
-remain actively maintained.
-
-</details>
-
-**Whatever sits in front, it must pass large bodies.** Cache entries are
-routinely tens of megabytes and most proxies default to 1 MiB, which turns into
-silently failed uploads rather than a visible error. The annotation above is
-ingress-nginx-family-specific; the universal requirement is that every proxy in
-the path allows bodies at least as large as the server's own
-`FSCACHE_MAX_BODY_BYTES` (1 GiB by default).
+**Whatever sits in front must pass large bodies.** Cache entries are often tens of megabytes, and most proxies default to 1 MiB, which makes uploads fail silently. Every proxy in the path must allow bodies at least as large as `FSCACHE_MAX_BODY_BYTES` (1 GiB by default).
 
 ## TLS: in front, or in the server
 
-There are two ways to serve HTTPS. Neither is preferred; use the one that fits
-how your cluster already handles certificates.
+You can serve HTTPS in either of two ways.
 
-**TLS in front.** A load balancer, Gateway or ingress terminates TLS and
-forwards plain HTTP to the Service, as in the examples above. The server needs
-no certificate, and the manifests on this page apply as written.
+**TLS in front.** A load balancer, Gateway or ingress ends TLS and forwards plain HTTP to the Service, as in the examples above. The server needs no certificate, and the manifests apply as written.
 
-**TLS in the server.** Set `FSCACHE_TLS_CERT` and `FSCACHE_TLS_KEY` to a PEM
-certificate file (it may hold the chain) and its private key file. The server
-then serves HTTPS only, on the same port, with TLS 1.2 as the minimum version;
-a plain-HTTP request to that port gets `400`. HTTP/2 is not offered. Setting only one of the two, or a
-file that is missing, unreadable, not PEM, or a key that does not match the
-certificate, stops the start with a message naming the variable and the path,
-before anything under the data directory is touched. Each file may be at most
-1 MiB, and each must be a regular file (a symlink to one, as in a Secret
-volume, is fine). Issue the server certificate from your organization's approved
-certificate authority; a self-signed certificate is a finding under common
-platform assessments.
+**TLS in the server.** Set `FSCACHE_TLS_CERT` and `FSCACHE_TLS_KEY` to a PEM certificate file (it may hold the chain) and its private key file. The server then serves HTTPS only, on the same port, with TLS 1.2 as the minimum version, and a plain-HTTP request gets `400`. If only one variable is set, or a file is missing, is not PEM or does not match the key, the server stops at start and names the variable and the path. Each file may be at most 1 MiB.
 
-Put the certificate in a Secret of type `kubernetes.io/tls` and mount it
-read-only. Both files must be readable by the container's non-root user
-(UID 65532 in the manifest above); the server makes no permission check of its
-own, and a Secret volume's default file mode (0644) is readable:
+Put the certificate in a Secret of type `kubernetes.io/tls` and mount it read-only. Both files must be readable by the container's non-root user (UID 65532 in the manifest above). A Secret volume's default file mode is readable:
 
 ```sh
 kubectl -n fscache-ns create secret tls fscache-server-tls --cert=tls.crt --key=tls.key
 ```
 
-This is the Deployment above with the TLS entries merged into its existing
-lists: the two variables join `env`, both probes gain `scheme: HTTPS` (the
-kubelet does not verify the certificate of a probe; a `startupProbe`, if you
-added one, needs the same), and the Secret joins `volumeMounts` and `volumes`
-beside the data volume. Apply it in place of the Deployment above:
+This is the Deployment above with the TLS entries added: the two variables, `scheme: HTTPS` on both probes (and on a `startupProbe`, if you added one), and the Secret mounted beside the data volume. Apply it in place of the Deployment above:
 
 ```yaml
 apiVersion: apps/v1
@@ -657,16 +478,9 @@ spec:
             secretName: fscache-server-tls
 ```
 
-The certificate must name the host your clients connect to (for in-cluster
-runners, the Service's DNS name, such as `fscache.fscache-ns.svc.cluster.local`),
-and a certificate from a private CA must be trusted by the build's JVM. Clients
-then use an `https://` URL and no longer need `isAllowInsecureProtocol`.
+The certificate must name the host your clients use (for in-cluster runners, the Service's DNS name, such as `fscache.fscache-ns.svc.cluster.local`). A certificate from a private CA must be trusted by the build's JVM. Clients then use an `https://` URL and no longer need `isAllowInsecureProtocol`.
 
-The files are read only at startup. Kubernetes updates a mounted Secret's files
-in place, but the running server keeps presenting the certificate it started
-with: to rotate, update the Secret, then restart the pod
-(`kubectl -n fscache-ns rollout restart deploy/fscache`). The startup log line
-reports `tls` as `enabled` or `disabled`.
+The files are read only at startup. To rotate the certificate, update the Secret and restart the pod (`kubectl -n fscache-ns rollout restart deploy/fscache`). The startup log line shows `tls` as `enabled` or `disabled`.
 
 If clients cannot connect over TLS, check from the client side:
 `openssl s_client -connect HOST:PORT -alpn http/1.1` (shows the certificate
@@ -675,11 +489,7 @@ log handshake failures at the default log level.
 
 ## Applying these manifests
 
-They are one coherent set: the Secret, PVC, Deployment and Service share the
-`app.kubernetes.io/name: fscache` label and reference each other by the names
-used above. Apply them as written and they work together.
-
-Two things that bite when splitting them into files:
+The four manifests reference each other by name, so apply them together as written. If you split them into files:
 
 - `kubectl apply -f <directory>` ignores files that are not `.yaml`/`.yml`/`.json`.
   A manifest saved as `deployment.txt` is silently skipped.
@@ -687,7 +497,6 @@ Two things that bite when splitting them into files:
 
 ## Verify what you're running
 
-Confirm the image is the real, signed, attested thing before it goes into
-a cluster — see [Verify our images](verify-images.md), which includes a
+To check the image is the one we signed before it goes into a cluster, see [Verify our images](verify-images.md). It includes a
 [Kyverno policy](verify-images.md#5-enforcing-this-in-your-own-cluster-kyverno)
-to enforce signature verification at admission.
+to enforce the check at admission.

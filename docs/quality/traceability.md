@@ -42,7 +42,7 @@ The server shall store a blob on PUT, return the identical bytes on GET, report 
 
 The server shall treat the entire request path, with the leading slash removed, as the cache key - no path prefix exists and none is required on either side. This requirement covers only the non-reserved cache namespace: the reserved application paths ("/", /healthz, /metrics, /statusz) are outside it, their GET behavior is specified by their own requirements (REQ-OBS-001, REQ-OBS-002, REQ-OBS-003, REQ-PROTO-006), and reserved-path write handling is specified by REQ-PROTO-007.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: docs/gradle.md "trailing slash"; docs/docker-deploy.md; internal/server/server.go cacheEndpoint*
+*Introduced v0.1.0 · tier community · confidence documented · source: docs/gradle.md "Point it at your server"; docs/docker-deploy.md; internal/server/server.go cacheEndpoint*
 
 > Recorded at review (Sep 10): a PUT to a reserved path such as /healthz is currently accepted into the cache namespace while its GET answers with the endpoint response. DECIDED (maintainers, 2026-09-11): reserved paths refuse writes — REQ-PROTO-007 is the contract, and the server change ships in v0.2.0.
 
@@ -228,7 +228,7 @@ The server shall compare presented credentials in constant time, with both usern
 
 A server with authentication disabled shall accept requests that carry an Authorization header, ignoring the header, so one client configuration works against test and production instances.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: docs/gradle.md §2 "Configure the credentials block unconditionally"*
+*Introduced v0.1.0 · tier community · confidence documented · source: docs/gradle.md §2 "Point it at your server"*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -276,7 +276,7 @@ The server shall bound concurrent PUT processing: at most FSCACHE_MAX_CONCURRENT
 
 Stored entries shall survive a clean server restart: a key stored before shutdown shall be retrievable, byte-identical, after the process is stopped and started against the same data directory.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: docs/docker-deploy.md "persistent (named volume) deployment"; docs/install.md systemd unit*
+*Introduced v0.1.0 · tier community · confidence documented · source: docs/docker-deploy.md "The one command"; docs/install.md systemd unit*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -336,7 +336,7 @@ The server shall write a marker file at startup and remove it on clean shutdown.
 
 With FSCACHE_MAX_BYTES set, the server shall bound the COMMITTED LIVE-CACHE BLOB BYTES - the total size of indexed, retrievable entries, measured after an operation completes - by evicting least-recently-used entries; with the cap at 0 the store shall be unbounded. This is a bounded live-cache size with documented temporary headroom, not a hard filesystem quota: temporary and in-flight disk usage during writes, and concurrent-write headroom, are outside this requirement and need requirements of their own before any hard disk ceiling is claimed. That exclusion covers in-flight temporary disk usage only, never the accuracy of the index once the operations have completed (REQ-STORE-001-AC2).
 
-*Introduced v0.1.0 · tier community · confidence documented · source: README.md "Full core"; docs/docker-deploy.md "Sizing"; internal/cache/cache.go*
+*Introduced v0.1.0 · tier community · confidence documented · source: README.md "What you get; and what you don't yet"; docs/docker-deploy.md "Sizing"; internal/cache/cache.go*
 
 > Recorded at review (Sep 10): the implementation writes the incoming object before evicting, and an entry LARGER than the whole cap is accepted and then immediately evicted itself (write succeeds, read returns not-found, indexed total returns to zero). The oversized- entry policy is an open product decision in backlog.yaml; this criterion is therefore limited to entries that individually fit within the cap, so it describes the extracted contract without silently strengthening it. DECIDED: oversized entries are rejected — REQ-EVICT-002 is the contract, and the server change ships in v0.2.0.
 
@@ -398,7 +398,7 @@ GET /metrics shall expose, in Prometheus format, at least fscache_http_requests_
 
 GET /statusz shall return the server's state — version, revision, FIPS posture, uptime, store bytes against the configured cap, entry count, hit and miss counts with ratio, evictions, whether the data directory is writable, the free bytes of its filesystem, the PUT error counts by reason, and auth state — as JSON to non-browser clients and HTML to browsers, with every number read from the same values that feed /metrics (counters from the same counter objects, the disk signals from the same store sample) so the two cannot disagree.
 
-*Introduced v0.2.0 · tier community · confidence documented · source: docs/migrate-from-bcn.md "What replaces the UI"; docs/gradle.md §6; internal/server/status.go*
+*Introduced v0.2.0 · tier community · confidence documented · source: docs/migrate-from-bcn.md "What you give up"; docs/gradle.md §6; internal/server/status.go*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -489,7 +489,7 @@ The production and -fips images shall contain no shell.
 
 The container images shall run as the nonroot user (uid 65532) with the server's default data path resolving under that user's home.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: docs/docker-deploy.md "Why the volume mounts at /home/nonroot"; docs/kubernetes.md securityContext*
+*Introduced v0.1.0 · tier community · confidence documented · source: docs/docker-deploy.md "The one command"; docs/kubernetes.md securityContext*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -1085,7 +1085,7 @@ The two workflow files that carry the scanner cloud identities (scan.yml and mai
 
 The complete server — cache protocol, eviction, size caps, auth, metrics, status page, FIPS build — shall be MIT-licensed and free; security patches shall never be withheld from, delayed for, or embargoed against the free tier.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: LICENSE; README.md "Full core"; SECURITY.md; www trust list*
+*Introduced v0.1.0 · tier community · confidence documented · source: LICENSE; README.md "What you get; and what you don't yet"; SECURITY.md; www trust list*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
