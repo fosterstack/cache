@@ -50,7 +50,7 @@ lsof -nP -a -p "$(pgrep -n fscache)" -i
 
 Every socket listed should be the listener itself or a connection accepted on the listen port.
 
-The server stores only the cache keys and blobs your build tools send it. It has no users or sessions; the only identity is one optional Basic Auth credential shared by all clients. It keeps no request access log. When a request fails, the log line carries the HTTP method and the cache key, never the request body, a credential or a client address ([what the server logs](docs/logging.md)).
+The server stores only the cache keys and blobs your build tools send it. It has no users or sessions; there is no per-user identity, only up to two optional shared Basic Auth credentials, one that can read and write and one that can only read. It keeps no request access log. When a request fails, the log line carries the HTTP method and the cache key, never the request body, a credential or a client address ([what the server logs](docs/logging.md)).
 
 ## The apk release key
 
