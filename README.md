@@ -2,8 +2,6 @@
 
 We build tools that help you secure your build pipeline. It made sense to start with the build cache.
 
-We built FosterStack Cache to run inside a secured boundary. The package and image build steps run with the network cut, the builds are reproducible, and the image has no shell and no base image. [The full list](docs/everything-we-do-for-security.md) says what we do and how you can check it.
-
 [![CI](https://github.com/fosterstack/cache/actions/workflows/ci.yml/badge.svg)](https://github.com/fosterstack/cache/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/fosterstack/cache/actions/workflows/codeql.yml/badge.svg)](https://github.com/fosterstack/cache/actions/workflows/codeql.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/fosterstack/cache/badge)](https://scorecard.dev/viewer/?uri=github.com/fosterstack/cache)
@@ -11,7 +9,7 @@ We built FosterStack Cache to run inside a secured boundary. The package and ima
 
 FosterStack Cache is a self-hosted, drop-in remote build cache for **Gradle**. It also works with **Maven**, through the Apache Maven Build Cache Extension.
 
-It ships as a single static binary or a minimal container image. It is MIT-licensed, and security fixes follow the policy in [SECURITY.md](SECURITY.md).
+It ships as a single static binary or a minimal container image, and it is MIT-licensed. We built FosterStack Cache to run inside a secured boundary. If you have one, see [Security and privacy](#security-and-privacy).
 
 ## Quickstart (Docker)
 
@@ -158,7 +156,7 @@ To point Gradle or Maven at the server, see [Gradle setup](docs/gradle.md) and [
 
 We built FosterStack Cache by meticulously following the security guidance that helps our customers run our container images inside their secured boundaries. The package and image build steps run with the network cut, every build step is recorded and digitally signed as it runs, the image is custom built from a minimal set of Wolfi packages with no shell, findings from four scanners get LLM analysis within a day, FIPS 140-3 images, and more. [Read the full list](https://fosterstack.com/everything-we-do-for-security/).
 
-To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
+To report a vulnerability or read our security policies, see [SECURITY.md](SECURITY.md).
 
 ## Documentation
 
