@@ -312,7 +312,7 @@ func TestAnonymousLevelInStartupLineAndStatusz(t *testing.T) {
 					t.Errorf("GET /statusz: %v", err)
 					return
 				}
-				defer resp.Body.Close()
+				defer func() { _ = resp.Body.Close() }()
 				var st struct {
 					Anonymous string `json:"anonymous"`
 				}

@@ -215,7 +215,7 @@ func TestAnonymousStatuszReportsLevel(t *testing.T) {
 			srv := httptest.NewServer(anonHandler(t, level, anonRW, Credentials{}))
 			defer srv.Close()
 			st := decodeStatus(t, srv.URL, &anonRW)
-			if st.Anonymous != want && !(level == "" && st.Anonymous == "") {
+			if st.Anonymous != want && (level != "" || st.Anonymous != "") {
 				t.Errorf("Anonymous = %q, want %q", st.Anonymous, want)
 			}
 		})
