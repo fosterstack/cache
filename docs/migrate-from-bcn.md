@@ -1,12 +1,15 @@
 # Migrate off Build Cache Node in 30 minutes
 
 Gradle Inc. has deprecated the free, standalone Develocity Build Cache Node.
-There is no further distribution, support or update after **December 31, 2026**
-([official notice][bcn-eol]). If you run the free `gradle/build-cache-node`
-image with open-source Gradle, FosterStack Cache replaces it. It speaks the
-same protocol and you host it the same way.
+Its [user manual][bcn-manual] says: "its support ends with the Develocity 2027.1
+release." Gradle's [compatibility page][bcn-compat] adds that the node "will no
+longer be distributed, supported or available starting with Develocity 2027.1."
+If you run the free `gradle/build-cache-node` image with open-source Gradle,
+FosterStack Cache replaces it. It speaks the same protocol and you host it the
+same way.
 
-[bcn-eol]: https://docs.develocity.ai/bcn/21.2/
+[bcn-manual]: https://docs.develocity.ai/bcn/21.2/
+[bcn-compat]: https://docs.develocity.ai/2026.2/miscellaneous/compatibility/
 
 ## There is no data to migrate
 
@@ -73,12 +76,11 @@ On the second run, `FROM-CACHE` appears next to cached tasks.
 
 **4. Retire the old container.** There is nothing to export.
 
-## Why move before December 31
+## Why move now
 
-The Build Cache Node image no longer gets fixes, so its list of known
-vulnerabilities only grows. A pipeline that scans images and fails on known
-vulnerabilities will start flagging it before the end-of-life date. Moving now
-lets you pick the day.
+Gradle has said that support for the Build Cache Node ends with the Develocity
+2027.1 release (see the sources at the top of this page). Moving now lets you
+pick the day instead of having it picked for you.
 
 ## What changes
 
