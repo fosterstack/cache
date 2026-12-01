@@ -40,7 +40,7 @@ Create `.mvn/maven-build-cache-config.xml`:
          https://github.com/fosterstack/cache
          Default @id is "cache" if omitted -->
     <remote enabled="true" id="fosterstack-cache" saveToRemote="true">
-      <url>https://cache.example.com/</url>
+      <url>https://cache.example.com</url>
     </remote>
   </configuration>
 </cache>
@@ -54,8 +54,8 @@ exfiltration to a reviewer who has no context, and the comment explains it.
 build upload: without it the extension only reads from the remote and nothing
 is ever stored.
 
-Replace `https://cache.example.com/` with your server's URL and keep the
-trailing slash, because the extension appends its own path to it.
+Replace `https://cache.example.com` with your server's URL, with no trailing
+slash: the extension adds its own `/`, so a trailing slash shows up as `//`.
 
 ## 3. Credentials (if Basic Auth is enabled on your server)
 
