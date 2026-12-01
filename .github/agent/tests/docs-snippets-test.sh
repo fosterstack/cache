@@ -238,6 +238,10 @@ for f in ("release.rsa.pub", "release-key-root.pub", "release-key-manifest.json"
     ok(f in fl, "the full list names %s" % f)
 ok(len(re.findall(r"(?m)^\s*cosign save --dir \S+ ghcr\.io/fosterstack/cache:X\.Y\.Z$", fl)) == 1 and len(re.findall(r"(?m)^\s*cosign save --dir \S+ ghcr\.io/fosterstack/cache:X\.Y\.Z-fips$", fl)) == 1,
    "the full list has a cosign save --dir command for the production and for the -fips image")
+ok("digests.json" in fl and re.search(r'(?m)^\s*curl -fsSLO "\$\{BASE\}/digests\.json"$', fl) is not None, "the full list names digests.json and holds the fenced line curl -fsSLO \"${BASE}/digests.json\"")
+step3 = re.search(r"(?ms)^### 3\. Check the container image\n(.*?)(?=^#{1,3} |\Z)", gap)
+step3 = step3.group(1) if step3 else ""
+ok("digests.json" in re.sub(r"^```.*?^```", "", step3, flags=re.S | re.M), "gap step 3 prose says to compare with digests.json")
 GAPLINK = "offline-install.md#verify-again-inside-the-gap"
 for path in (os.environ["VERIFY_ONE"], os.environ["VERIFY_RELEASE_DOC"]):
     t = open(path).read()
@@ -300,6 +304,7 @@ for v in INSTALL_DOC OFFLINE_DOC VEX_DOC; do
 done
 # Checksum step back to the old form that hides errors and filters for OK.
 mutant "install.md: the checksum step back to 2>/dev/null | grep OK" INSTALL_DOC 'import re; s=re.sub(r"LINE=\$\(awk [^\n]*sha256sum -c -","grep -F checksums.txt | sha256sum -c - 2>/dev/null | grep OK",s,count=1)'
+mutant "full list: the digests.json curl line removed" OFFLINE_DOC 's=s.replace("    curl -fsSLO \"${BASE}/digests.json\"\n","",1)'
 mutant "gap section removed" OFFLINE_DOC 's=s.replace("## Verify again inside the gap","## Something else",1)'
 mutant "gap section: verify-blob without the log switch" OFFLINE_DOC 's=s.replace("--bundle checksums.txt.bundle --insecure-ignore-tlog checksums.txt","--bundle checksums.txt.bundle checksums.txt",1)'
 mutant "gap section: image verify without --key" OFFLINE_DOC 's=s.replace("cosign verify --key release.rsa.pub --insecure-ignore-tlog 127","cosign verify --insecure-ignore-tlog 127",1)'

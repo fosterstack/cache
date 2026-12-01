@@ -48,12 +48,13 @@ From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z
 - `checksums.txt` and `checksums.txt.bundle` (the signature over the checksums file).
 - The files that let you check all of this again on the disconnected side, with our public key alone. [Verify again inside the gap](#verify-again-inside-the-gap) uses them:
   - `release.rsa.pub`, the release key (made by step 1 above).
-  - `release-key-root.pub`, the root key that vouches for the release key, and `release-key-manifest.json` with `release-key-manifest.sig`, which carry the release key. Fetch them on the connected machine:
+  - `release-key-root.pub`, the root key that vouches for the release key, and `release-key-manifest.json` with `release-key-manifest.sig`, which carry the release key. `digests.json` lists each image's digest, for step 3 inside the gap. Fetch them on the connected machine:
 
     ```sh
     curl -fsSLO "https://raw.githubusercontent.com/fosterstack/cache/v${VERSION}/.github/policy/release-key-root.pub"
     curl -fsSLO "${BASE}/release-key-manifest.json"
     curl -fsSLO "${BASE}/release-key-manifest.sig"
+    curl -fsSLO "${BASE}/digests.json"
     ```
 
   - `jq`, for the same reason as `cosign`: a fresh air-gapped machine may not have it.
@@ -67,7 +68,7 @@ From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z
 
   Carry the whole directory. It holds the image for both `linux/amd64` and `linux/arm64`, and the signature that lets you check the image inside the gap. You also need a container registry inside the gap to load it into; any registry will do.
 
-  A tarball made with `crane pull` holds the image only. It has no signature, so the image can be checked only before the transfer, while you still have registry access. It works with `docker load` below:
+  A `crane pull` tarball holds the image only, with no signature: check it before the transfer. It works with `docker load` below:
 
   ```sh
   # On the connected machine, with docker/skopeo/crane available:
@@ -96,20 +97,16 @@ Then check again on the disconnected side, after the transfer: [Verify again ins
 
 ## Verify again inside the gap
 
-The checks above need a network. These need none: they use our public key alone, with the files you carried across. They tell you that our release key signed these exact files and that nothing changed on the way. They do not check Rekor, our public log of signatures, because that needs the internet. A connected machine gets that extra check from the commands in [Verify our images](verify-images.md).
-
-Each `cosign` command prints a warning that it skipped the log check. That is expected here.
+These checks need no network: they use our public key alone, with the files you carried across, and skip the Rekor log check that [Verify our images](verify-images.md) does when connected.
 
 ### 1. Check the release key
-
-This is the same check as on the Check the release key page. Do it first: it shows that `release.rsa.pub` is the key we publish.
 
 ```sh
 cosign verify-blob --key release-key-root.pub --signature release-key-manifest.sig --insecure-ignore-tlog release-key-manifest.json
 jq -r .public_key release-key-manifest.json > release.rsa.pub
 ```
 
-Run the second command only if the first prints `Verified OK`. Look at `valid_from` and `valid_to` in `release-key-manifest.json` and compare them with this machine's clock. Stop if the time is before `valid_from` or at or after `valid_to` (`valid_to` is optional).
+Run the second command only if the first prints `Verified OK` and this machine's clock is within `valid_from` and `valid_to` (optional) in `release-key-manifest.json`.
 
 ### 2. Check the binary archive
 
@@ -118,7 +115,7 @@ cosign verify-blob --key release.rsa.pub --bundle checksums.txt.bundle --insecur
 LINE=$(awk -v name="${BIN}_${VERSION}_${PLATFORM}.tar.gz" '$2 == name { print; found = 1 } END { exit !found }' checksums.txt) && echo "$LINE" | sha256sum -c -
 ```
 
-Set `BIN`, `VERSION` and `PLATFORM` as in the first section. The first command must print `Verified OK`; the second must print `OK` for your archive. A changed `checksums.txt` fails the first command.
+Set `BIN`, `VERSION` and `PLATFORM` by hand first (for example `VERSION=X.Y.Z`). Expect `Verified OK`, then `OK` for your archive.
 
 ### 3. Check the container image
 
@@ -129,7 +126,7 @@ cosign load --dir fscache-X.Y.Z-signed 127.0.0.1:5000/fscache:X.Y.Z
 cosign verify --key release.rsa.pub --insecure-ignore-tlog 127.0.0.1:5000/fscache:X.Y.Z
 ```
 
-A good result lists the signature checks and the image's digest. Compare that digest with `image-production` (or `image-fips`) in `digests.json` on the release page. A different key, or an image that was changed, fails with `no matching signatures`.
+A good result lists the image's digest: compare it with `image-production` (or `image-fips`) in the carried `digests.json`. A wrong key or a changed image fails with `no matching signatures`.
 
 Run the container from your registry in place of the tarball in the next sections.
 
