@@ -18,18 +18,18 @@ Moving off Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](do
 For a first look, run `:latest`:
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest
+docker run -d -p 127.0.0.1:8080:8080 -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD=change-me ghcr.io/fosterstack/cache:latest
 curl localhost:8080/healthz   # -> ok
 ```
 
 For anything more, pin a version instead of `:latest`:
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:X.Y.Z
+docker run -d -p 127.0.0.1:8080:8080 -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD=change-me ghcr.io/fosterstack/cache:X.Y.Z
 curl localhost:8080/healthz   # -> ok
 ```
 
-The port is open to this machine only. To serve other machines, turn on Basic Auth first: see [One-command Docker deploy](docs/docker-deploy.md).
+The server is closed by default: every request except `/healthz` and `/metrics` needs the login. Choose your own password. To open downloads or everything, see `FSCACHE_ANONYMOUS` below. For the volume and the compose form, see [One-command Docker deploy](docs/docker-deploy.md).
 
 Replace `X.Y.Z` with a version number. The badge above shows the current version, and [`docs/docker-deploy.md`](docs/docker-deploy.md) covers pinning by digest.
 
@@ -134,7 +134,7 @@ If you use Docker Desktop, `docker debug <container>` opens a shell in an attach
 git clone https://github.com/fosterstack/cache.git
 cd cache
 CGO_ENABLED=0 go build -o fscache ./cmd/fscache
-./fscache
+FSCACHE_USERNAME=gradle FSCACHE_PASSWORD=change-me ./fscache
 ```
 
 You configure the server with environment variables; it has no flags.
@@ -144,7 +144,8 @@ You configure the server with environment variables; it has no flags.
 | `FSCACHE_ADDR` | `:8080` | Listen address |
 | `FSCACHE_DATA_DIR` | `./data` | Where blobs and the metadata index live |
 | `FSCACHE_MAX_BYTES` | `0` (unbounded) | Size cap; oldest-unused entries evicted first |
-| `FSCACHE_USERNAME` / `FSCACHE_PASSWORD` | unset (auth disabled) | HTTP Basic Auth, required together |
+| `FSCACHE_USERNAME` / `FSCACHE_PASSWORD` | unset | The read-write login (HTTP Basic Auth), required together. Required unless `FSCACHE_ANONYMOUS=readwrite`: the server will not start without it |
+| `FSCACHE_ANONYMOUS` | `none` | Who may use the cache without the login. `none`: every request needs it. `read`: downloads are open, uploads need the login. `readwrite`: everything is open, and the server logs a warning at every start. Any other value stops the server |
 | `FSCACHE_RO_USERNAME` / `FSCACHE_RO_PASSWORD` | unset | Optional read-only pair: `GET`/`HEAD` only, writes get 403. Requires the read-write pair; usernames must differ |
 | `FSCACHE_MAX_BODY_BYTES` | `1073741824` (1 GiB) | Max accepted blob size per `PUT` |
 | `FSCACHE_MAX_CONCURRENT_UPLOADS` | `32` (`0` disables the bound) | Max `PUT`s in flight; the request past the limit gets `429` with `Retry-After` and stores nothing |

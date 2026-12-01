@@ -2001,7 +2001,7 @@ def _main():
                     started.append(hcid)
                     if not docker.running(hcid):
                         raise RuntimeError("the persona's network holder is not running")
-                    cid = docker.start(a.image, (img_port, 8080), net=net, alias="endpoint")
+                    cid = docker.start(a.image, (img_port, 8080), env="FSCACHE_ANONYMOUS=readwrite", net=net, alias="endpoint")   # the personas probe it without a login
                     ep_cid = cid
                     image_cids.append(cid)
                     started.append(cid)

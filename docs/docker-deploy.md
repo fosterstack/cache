@@ -3,10 +3,10 @@
 ## The one command
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:latest
+docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot -e FSCACHE_ANONYMOUS=readwrite ghcr.io/fosterstack/cache:latest
 ```
 
-The `127.0.0.1:` prefix keeps the port on this machine. A bare `-p 8080:8080` publishes to every interface, which on a cloud host gives anyone an unauthenticated cache you can write to. For a shared cache, use the compose example below, which turns on Basic Auth and TLS.
+`FSCACHE_ANONYMOUS=readwrite` leaves the cache open, for a first try on this machine. The `127.0.0.1:` prefix keeps the port on this machine. A bare `-p 8080:8080` publishes to every interface, which on a cloud host gives anyone a cache they can write to. For a shared cache, use the compose example below, which turns on Basic Auth and TLS.
 
 This gives you a working cache with a named volume that survives restarts. Point your build tool at it: [Gradle setup](gradle.md) or [Maven setup](maven.md).
 
@@ -36,7 +36,7 @@ The image has no shell, so you cannot `docker exec` into it. To look inside, see
 docker volume create fscache-data
 docker run --rm -v fscache-data:/data busybox chown 65532:65532 /data
 docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/data \
-  -e FSCACHE_DATA_DIR=/data ghcr.io/fosterstack/cache:latest
+  -e FSCACHE_DATA_DIR=/data -e FSCACHE_ANONYMOUS=readwrite ghcr.io/fosterstack/cache:latest
 ```
 
 What the server writes to its log, including the startup line: [logging](logging.md).

@@ -102,7 +102,7 @@ last_output() { tail -n 3 "$1" | tr '\n' ' '; }
 # answers fails the check with its last output.
 start_server() {
   local log="$tmp/log-$1" pid
-  FSCACHE_ADDR=127.0.0.1:0 FSCACHE_DATA_DIR="$tmp/data-$1" GODEBUG="${4:-}" "$2" > "$log" 2>&1 &
+  FSCACHE_ANONYMOUS=readwrite FSCACHE_ADDR=127.0.0.1:0 FSCACHE_DATA_DIR="$tmp/data-$1" GODEBUG="${4:-}" "$2" > "$log" 2>&1 &
   pid=$!
   pids+=("$pid")
   port=$(bound_port "$pid" "$log") && healthy "$port" "$pid" ||
@@ -163,7 +163,7 @@ for v in production fips; do
     docker run --pull=never -d --name "$name" -e FSCACHE_USERNAME=acc -e FSCACHE_PASSWORD=accpw -p 127.0.0.1::8080 localhost/fscache-fips-image > /dev/null || fail "the $v image did not start"
     auth=acc:accpw
   else
-    docker run --pull=never -d --name "$name" -p 127.0.0.1::8080 localhost/fscache-production-image > /dev/null || fail "the $v image did not start"
+    docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS=readwrite -p 127.0.0.1::8080 localhost/fscache-production-image > /dev/null || fail "the $v image did not start"
     auth=""
   fi
   port=$(docker port "$name" 8080/tcp | sed -n '1s/.*://p')

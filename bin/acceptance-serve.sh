@@ -9,8 +9,8 @@ LGROOT=$PWD
 lg() { (cd "$LGROOT" && sh bin/loopback-get.sh "$@"); }   # every request to the cache under test goes through the loopback helper (REQ-SUP-001-AC24)
 suite=${1:-} what=${2:-}
 case "$suite:$what" in
-  gradle:main) name=fscache-acc port=18095 envs=() ;;
-  gradle:capped) name=fscache-capped port=18096 envs=(FSCACHE_MAX_BYTES=49152) ;;
+  gradle:main) name=fscache-acc port=18095 envs=(FSCACHE_ANONYMOUS=readwrite) ;;
+  gradle:capped) name=fscache-capped port=18096 envs=(FSCACHE_ANONYMOUS=readwrite FSCACHE_MAX_BYTES=49152) ;;
   maven:main) name=fscache-mvn-acc port=18098 envs=(FSCACHE_USERNAME=mvn FSCACHE_PASSWORD=acceptance-secret) ;;
   maven:capped)
     name=fscache-mvn-capped port=18099

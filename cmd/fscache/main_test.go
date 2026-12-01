@@ -15,9 +15,18 @@ func clearEnv(t *testing.T) {
 	}
 }
 
+// openEnv is clearEnv plus FSCACHE_ANONYMOUS=readwrite: the environment of a
+// test that starts or configures the server with no login and is not about
+// the anonymous level (the default, none, refuses to start without one).
+func openEnv(t *testing.T) {
+	t.Helper()
+	clearEnv(t)
+	t.Setenv("FSCACHE_ANONYMOUS", "readwrite")
+}
+
 // REQ-CFG-001-AC1: bare environment yields the documented defaults.
 func TestDefaultsWithNoEnvironment(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatalf("loadConfig with empty env: %v", err)
@@ -66,7 +75,7 @@ func TestOneCredentialAloneFails(t *testing.T) {
 		{"FSCACHE_PASSWORD", "FSCACHE_USERNAME"},
 	} {
 		t.Run(tc.set+"-only", func(t *testing.T) {
-			clearEnv(t)
+			openEnv(t)
 			t.Setenv(tc.set, "value")
 			_, err := loadConfig()
 			if err == nil {
@@ -96,7 +105,7 @@ func TestInvalidNumericConfigurationFailsStartup(t *testing.T) {
 	for _, envVar := range []string{"FSCACHE_MAX_BYTES", "FSCACHE_MAX_BODY_BYTES"} {
 		for _, tc := range cases {
 			t.Run(envVar+"/"+tc.name, func(t *testing.T) {
-				clearEnv(t)
+				openEnv(t)
 				t.Setenv(envVar, tc.value)
 				_, err := loadConfig()
 				if err == nil {
@@ -117,7 +126,7 @@ func TestInvalidNumericConfigurationFailsStartup(t *testing.T) {
 // "unlimited" for the body cap — fail-closed must not break the documented
 // defaults' semantics.
 func TestZeroRemainsValid(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "0")
 	t.Setenv("FSCACHE_MAX_BODY_BYTES", "0")
 	if _, err := loadConfig(); err != nil {
@@ -223,7 +232,7 @@ func TestLoadConfigReadOnlyCredentials(t *testing.T) {
 func TestInvalidUploadBoundFailsStartupNamingCount(t *testing.T) {
 	for _, value := range []string{"lots", "-1", "4x", "1.5", "92233720368547758080"} {
 		t.Run(value, func(t *testing.T) {
-			clearEnv(t)
+			openEnv(t)
 			t.Setenv("FSCACHE_MAX_CONCURRENT_UPLOADS", value)
 			_, err := loadConfig()
 			if err == nil {
@@ -242,7 +251,7 @@ func TestInvalidUploadBoundFailsStartupNamingCount(t *testing.T) {
 
 // The byte-size variables keep their byte-count wording.
 func TestByteVariablesKeepByteCountWording(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "20GiB")
 	if _, err := loadConfig(); err == nil || !strings.Contains(err.Error(), "byte count") {
 		t.Fatalf("error = %v, want the byte count wording", err)
@@ -258,7 +267,7 @@ func TestNegativeMessageWording(t *testing.T) {
 		"FSCACHE_MAX_BODY_BYTES":         "a byte count cannot be negative",
 	}
 	for name, want := range cases {
-		clearEnv(t)
+		openEnv(t)
 		t.Setenv(name, "-1")
 		_, err := loadConfig()
 		if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), `"-1"`) || !strings.Contains(err.Error(), want) {

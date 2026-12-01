@@ -43,7 +43,8 @@ type Status struct {
 	HitRatio    *float64 `json:"hit_ratio,omitempty"`
 	Evicted     float64  `json:"evicted_entries"`
 
-	AuthEnabled bool `json:"auth_enabled"`
+	AuthEnabled bool   `json:"auth_enabled"`
+	Anonymous   string `json:"anonymous"`
 
 	// Disk signals (REQ-OBS-003-AC3): one shared sample, the same one /metrics reads.
 	StoreWritable  bool               `json:"store_writable"`
@@ -79,6 +80,7 @@ func (s *statusSource) snapshot() Status {
 		Uptime:        up.Round(time.Second).String(),
 		MaxBytes:      s.cfg.MaxBytes,
 		AuthEnabled:   s.cfg.Auth.enabled(),
+		Anonymous:     s.cfg.Anonymous,
 	}
 
 	st.PutErrors = map[string]float64{}
@@ -219,6 +221,7 @@ var statusTmpl = template.Must(template.New("status").Parse(pageHead + `
   <tr><th>Hits / misses</th><td>{{printf "%.0f" .CacheHits}} / {{printf "%.0f" .CacheMisses}} ({{.HitPct}} hit rate)</td></tr>
   <tr><th>Evicted</th><td>{{printf "%.0f" .Evicted}}</td></tr>
   <tr><th>Auth</th><td>{{if .AuthEnabled}}enabled{{else}}disabled{{end}}</td></tr>
+  <tr><th>Anonymous</th><td>{{.Anonymous}}</td></tr>
 </table>
 <p class="sub">Counters are since process start. <a href="/metrics">/metrics</a> has the
 full Prometheus set; this page shows the same numbers.

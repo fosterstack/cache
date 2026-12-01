@@ -75,8 +75,7 @@ In `~/.m2/settings.xml` (or your CI system's equivalent), matching the
 ```
 
 The `<server>` `id` must match the `<remote id="...">` from step 2. If
-your server has no login (`FSCACHE_USERNAME` and `FSCACHE_PASSWORD` unset, the
-default), skip this step. Use plain `http://` only on a network you trust,
+your server is open (`FSCACHE_ANONYMOUS=readwrite`, no login), skip this step. Use plain `http://` only on a network you trust,
 because the login is sent with every request.
 
 Behind a company proxy? See [Gradle and Maven behind a company proxy](client-proxy.md).

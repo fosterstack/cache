@@ -42,7 +42,7 @@ jobs:
 
       - name: start fscache
         run: |
-          FSCACHE_ADDR=:18095 FSCACHE_DATA_DIR=/tmp/fscache-bench-data /tmp/fscache-bench &
+          FSCACHE_ANONYMOUS=readwrite FSCACHE_ADDR=:18095 FSCACHE_DATA_DIR=/tmp/fscache-bench-data /tmp/fscache-bench &
           echo $! > /tmp/fscache-bench.pid
           for _ in $(seq 1 20); do
             curl -sf http://localhost:18095/healthz && exit 0
@@ -63,7 +63,7 @@ jobs:
       - name: start a capped server (source mode)
         run: |
           set -euo pipefail
-          FSCACHE_ADDR=:18096 FSCACHE_DATA_DIR=/tmp/fscache-capped-data \
+          FSCACHE_ANONYMOUS=readwrite FSCACHE_ADDR=:18096 FSCACHE_DATA_DIR=/tmp/fscache-capped-data \
             FSCACHE_MAX_BYTES=49152 /tmp/fscache-bench & echo $! > /tmp/fscache-capped.pid
           for _ in $(seq 1 20); do
             curl -sf http://localhost:18096/healthz && exit 0; sleep 0.5

@@ -36,8 +36,8 @@ import (
 // Credentials, if both fields are non-empty, requires HTTP Basic Auth on
 // every request (matching Maven settings.xml server basic-auth
 // conventions; Gradle's HttpBuildCache also supports basic auth via
-// credentials{} block). Empty Credentials disables auth — the open,
-// self-hosted-on-a-trusted-network default.
+// credentials{} block). Empty Credentials disables auth here; the command
+// passes none only at FSCACHE_ANONYMOUS=readwrite (REQ-AUTH-006).
 type Credentials struct {
 	Username string
 	Password string
@@ -75,6 +75,11 @@ type Config struct {
 	// ROAuth is the optional read-only credential pair (REQ-AUTH-005):
 	// valid for GET and HEAD, refused with 403 for writes.
 	ROAuth Credentials
+	// Anonymous is the level the server was started at (REQ-AUTH-006):
+	// "none", "read" or "readwrite". "read" lets GET and HEAD through
+	// without credentials; for "readwrite" the caller passes empty Auth.
+	// /statusz reports it.
+	Anonymous string
 	// MaxBodyBytes caps request body size for PUT (0 = unlimited). Protects
 	// against unbounded client uploads exhausting disk.
 	MaxBodyBytes int64
@@ -151,14 +156,14 @@ func New(cfg Config) http.Handler {
 	// the client credential — which already lives in every CI runner — is
 	// a fine gate for looking. /healthz and /metrics stay open, matching
 	// what liveness probes and Prometheus scrapers expect.
-	mux.Handle("GET /statusz", withAuth(cfg.Auth, cfg.ROAuth, http.HandlerFunc(status.handleStatus)))
+	mux.Handle("GET /statusz", withAuth(cfg.Auth, cfg.ROAuth, cfg.Anonymous == "read", http.HandlerFunc(status.handleStatus)))
 
 	// Exact-match "/{$}" so ONLY the bare root reaches the landing page.
 	// Go's ServeMux gives the longest pattern precedence, so every real
 	// cache key still routes to the cache handler below.
-	mux.Handle("GET /{$}", withAuth(cfg.Auth, cfg.ROAuth, withMetrics(cfg.Metrics, http.HandlerFunc(status.handleRoot))))
+	mux.Handle("GET /{$}", withAuth(cfg.Auth, cfg.ROAuth, cfg.Anonymous == "read", withMetrics(cfg.Metrics, http.HandlerFunc(status.handleRoot))))
 
-	cacheHandler := withAuth(cfg.Auth, cfg.ROAuth, withMetrics(cfg.Metrics, withUploadBound(cfg, cacheEndpoint(cfg))))
+	cacheHandler := withAuth(cfg.Auth, cfg.ROAuth, cfg.Anonymous == "read", withMetrics(cfg.Metrics, withUploadBound(cfg, cacheEndpoint(cfg))))
 	mux.Handle("/", cacheHandler)
 
 	// The mux alone is not enough for two contracts (REQ-PROTO-003,
@@ -318,7 +323,7 @@ func digestEqual(a, b []byte) bool {
 // verb was refused, so re-presenting the same credentials cannot help.
 // All four comparisons are evaluated on every request; nothing
 // short-circuits on which pair matched.
-func withAuth(creds, ro Credentials, next http.Handler) http.Handler {
+func withAuth(creds, ro Credentials, anonRead bool, next http.Handler) http.Handler {
 	if !creds.enabled() {
 		return next
 	}
@@ -334,6 +339,10 @@ func withAuth(creds, ro Credentials, next http.Handler) http.Handler {
 		isRW := rwUserOK && rwPassOK
 		isRO := ro.enabled() && roUserOK && roPassOK
 		if !ok || (!isRW && !isRO) {
+			if anonRead && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+				next.ServeHTTP(w, r)
+				return
+			}
 			w.Header().Set("WWW-Authenticate", `Basic realm="fosterstack-cache"`)
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
 			return

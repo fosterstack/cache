@@ -144,7 +144,7 @@ docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/foste
 # containerd/nerdctl or podman: same idea, their own `load` equivalent
 ```
 
-The port is open to this machine only. To serve other machines, set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`. [One-command Docker deploy](docker-deploy.md) explains the volume path and the compose form.
+The server is closed by default and will not start without a login. Add `-e FSCACHE_ANONYMOUS=readwrite` to the command for an open cache on this machine, or `-e FSCACHE_USERNAME=<name> -e FSCACHE_PASSWORD=<password>` (also for other machines). [One-command Docker deploy](docker-deploy.md) explains the volume path and the compose form.
 
 ## Ongoing operation without connectivity
 

@@ -41,11 +41,20 @@ type config struct {
 	password             string
 	roUsername           string
 	roPassword           string
+	anonymous            string // none, read or readwrite (REQ-AUTH-006)
 	maxBodyBytes         int64
 	maxConcurrentUploads int64
 	tlsCert              string
 	tlsKey               string
 }
+
+// The anonymous levels of FSCACHE_ANONYMOUS (REQ-AUTH-006): who may use the
+// cache without a login.
+const (
+	anonNone      = "none"
+	anonRead      = "read"
+	anonReadWrite = "readwrite"
+)
 
 func loadConfig() (config, error) {
 	maxBytes, err := envSize("FSCACHE_MAX_BYTES", 0, "byte count")
@@ -68,6 +77,7 @@ func loadConfig() (config, error) {
 		password:             os.Getenv("FSCACHE_PASSWORD"),
 		roUsername:           os.Getenv("FSCACHE_RO_USERNAME"),
 		roPassword:           os.Getenv("FSCACHE_RO_PASSWORD"),
+		anonymous:            envOr("FSCACHE_ANONYMOUS", anonNone),
 		maxBodyBytes:         maxBodyBytes,
 		maxConcurrentUploads: maxUploads,
 		tlsCert:              os.Getenv("FSCACHE_TLS_CERT"),
@@ -89,6 +99,22 @@ func loadConfig() (config, error) {
 			return cfg, errors.New("FSCACHE_RO_USERNAME must differ from FSCACHE_USERNAME: " +
 				"identical usernames make the credential tier ambiguous")
 		}
+	}
+	switch cfg.anonymous {
+	case anonNone:
+		if cfg.username == "" {
+			return cfg, errors.New("FSCACHE_USERNAME and FSCACHE_PASSWORD are not set: the server is closed by default. " +
+				"Set both (every request then needs the login), or set FSCACHE_ANONYMOUS=read (downloads open, uploads need the login) " +
+				"or FSCACHE_ANONYMOUS=readwrite (everything open)")
+		}
+	case anonRead:
+		if cfg.username == "" {
+			return cfg, errors.New("FSCACHE_ANONYMOUS=read requires FSCACHE_USERNAME and FSCACHE_PASSWORD: " +
+				"downloads are open and uploads need the login, so with no login nothing could write")
+		}
+	case anonReadWrite:
+	default:
+		return cfg, fmt.Errorf("FSCACHE_ANONYMOUS=%q is not valid: use none, read or readwrite", cfg.anonymous)
 	}
 	if cfg.tlsCert != "" && cfg.tlsKey == "" {
 		return cfg, fmt.Errorf("FSCACHE_TLS_CERT=%q is set without FSCACHE_TLS_KEY: "+
@@ -237,6 +263,7 @@ var knownEnv = []string{
 	"FSCACHE_MAX_BYTES",
 	"FSCACHE_MAX_BODY_BYTES",
 	"FSCACHE_MAX_CONCURRENT_UPLOADS",
+	"FSCACHE_ANONYMOUS",
 	"FSCACHE_USERNAME",
 	"FSCACHE_PASSWORD",
 	"FSCACHE_RO_USERNAME",
@@ -445,6 +472,9 @@ func reconcileAfterCrash(c *cache.Cache, log *slog.Logger) error {
 // announces the one property the -fips build exists for, so an assessor
 // can see it at runtime.
 func logStarting(log *slog.Logger, ln net.Listener, cfg config, tlsOn bool) {
+	if cfg.anonymous == anonReadWrite {
+		log.Warn("fscache: FSCACHE_ANONYMOUS=readwrite: anyone who can reach this address may read, write and delete cache entries")
+	}
 	bi := buildinfo.Read()
 	log.Info("fscache: starting",
 		"version", bi.Version,
@@ -452,6 +482,7 @@ func logStarting(log *slog.Logger, ln net.Listener, cfg config, tlsOn bool) {
 		"data_dir", cfg.dataDir,
 		"max_bytes", cfg.maxBytes,
 		"auth", enabledOrDisabled(cfg.username != ""),
+		"anonymous", cfg.anonymous,
 		"tls", enabledOrDisabled(tlsOn),
 		"fips140", bi.FIPSNote(),
 	)
@@ -571,14 +602,22 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 	sampler := storesample.New(filepath.Join(cfg.dataDir, "blobs"), storesample.Deps{}, storesample.Options{Log: log})
 	sampler.Start()
 
+	// readwrite serves everything without a login: no pair is handed to the
+	// server, so none is asked for.
+	auth := server.Credentials{Username: cfg.username, Password: cfg.password}
+	roAuth := server.Credentials{Username: cfg.roUsername, Password: cfg.roPassword}
+	if cfg.anonymous == anonReadWrite {
+		auth, roAuth = server.Credentials{}, server.Credentials{}
+	}
 	handler := serverNew(server.Config{
 		Sampler:              sampler,
 		Cache:                c,
 		Metrics:              m,
 		Registry:             metricsGatherer,
 		Log:                  log,
-		Auth:                 server.Credentials{Username: cfg.username, Password: cfg.password},
-		ROAuth:               server.Credentials{Username: cfg.roUsername, Password: cfg.roPassword},
+		Auth:                 auth,
+		ROAuth:               roAuth,
+		Anonymous:            cfg.anonymous,
 		MaxBodyBytes:         cfg.maxBodyBytes,
 		MaxBytes:             cfg.maxBytes,
 		MaxConcurrentUploads: int(cfg.maxConcurrentUploads),

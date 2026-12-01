@@ -27,7 +27,8 @@ Anything that can write to the cache can change what later builds use as task
 outputs, so treat it as part of your supply chain.
 
 - Turn on Basic Auth (`FSCACHE_USERNAME` and `FSCACHE_PASSWORD`) anywhere
-  untrusted parties could reach the port.
+  untrusted parties could reach the port. Build Cache Node's `anonymousLevel`
+  is `FSCACHE_ANONYMOUS` here, with the same values: `none`, `read`, `readwrite`.
 - Share that read-write login only with CI and developers you already trust to
   change your code.
 - Give everyone else the read-only login (`FSCACHE_RO_USERNAME` and
@@ -42,7 +43,7 @@ server has at most these two logins and does not identify individual writers.
 **1. Start FosterStack Cache.**
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:latest
+docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot -e FSCACHE_ANONYMOUS=readwrite ghcr.io/fosterstack/cache:latest
 ```
 
 This listens on this machine only. For a server your team or CI shares, use the

@@ -151,7 +151,7 @@ jobs:
           check() { local name=$1; shift; if "$@"; then echo "pass: ${name}"; else echo "fail: ${name}"; fail=1; fi; }
           trap 'docker rm -f cache >/dev/null 2>&1; docker volume rm -f fscache-data >/dev/null 2>&1; kind delete cluster --name debug-check >/dev/null 2>&1' EXIT
           docker volume create fscache-data >/dev/null
-          docker run -d --name cache -v fscache-data:/home/nonroot "$PERSONA_UAT_IMAGE" >/dev/null
+          docker run -d --name cache -e FSCACHE_ANONYMOUS=readwrite -v fscache-data:/home/nonroot "$PERSONA_UAT_IMAGE" >/dev/null
           sleep 5
           check "README docker without docker debug: busybox sharing the network and process namespaces" \
             bash -c "printf 'wget -qO- http://127.0.0.1:8080/healthz\nps\n' | docker run --rm -i --network=container:cache --pid=container:cache busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec sh -e"

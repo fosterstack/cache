@@ -59,7 +59,7 @@ exfiltration to a reviewer who has no context, and the comment explains it.
 
 Keep the trailing slash on the URL. Gradle appends the cache key to it.
 
-Always include the `credentials` block. A server with no login ignores the
+Always include the `credentials` block. An open server (`FSCACHE_ANONYMOUS=readwrite`) ignores the
 extra header, so the same file works against a test server and a production
 one. A server with a login and a client without credentials answers `401`
 (see section 5).
@@ -186,7 +186,7 @@ local feature and has no effect on the remote cache.
 ## Local-only quickstart
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest
+docker run -d -p 127.0.0.1:8080:8080 -e FSCACHE_ANONYMOUS=readwrite ghcr.io/fosterstack/cache:latest
 ```
 
 ```kotlin

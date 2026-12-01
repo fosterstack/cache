@@ -252,10 +252,10 @@ run_scenario() {
   # read-write TRACE_OUT mount; the read-only TRACE_BIN mount carries
   # the tracer. strace then execs the real entrypoint. SYS_PTRACE and
   # an unconfined seccomp/apparmor profile are required for ptrace.
-  # FSCACHE_* env is inherited unchanged (none is defined here), so the
-  # cache runs identically to a bare `docker run "$REF"`.
+  # The only FSCACHE_* env is FSCACHE_ANONYMOUS=readwrite (the image is closed by
+  # default and no login is set here), so the cache runs as a bare `docker run "$REF"` with that.
   docker tag "$REF" localhost/fscache-egress-candidate
-  docker run --pull=never -d --name "fscache-cand-${label}" --net "container:fscache-net-${label}" --cap-add=SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v "$TRACE_BIN":/trace:ro -v "$TRACE_OUT":/out --entrypoint /trace/strace localhost/fscache-egress-candidate -f -e trace=network -yy -qq -o "/out/${label}.strace" "$CANDIDATE_ENTRYPOINT" >/dev/null
+  docker run --pull=never -d --name "fscache-cand-${label}" --net "container:fscache-net-${label}" --cap-add=SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined -e FSCACHE_ANONYMOUS=readwrite -v "$TRACE_BIN":/trace:ro -v "$TRACE_OUT":/out --entrypoint /trace/strace localhost/fscache-egress-candidate -f -e trace=network -yy -qq -o "/out/${label}.strace" "$CANDIDATE_ENTRYPOINT" >/dev/null
   # ---- startup interval (capture already running) ----
   # The client runs INSIDE the shared netns, so it reaches the server
   # over loopback with no egress and no host port - identical on the

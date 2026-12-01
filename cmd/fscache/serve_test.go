@@ -88,7 +88,7 @@ func boundAddr(t *testing.T, logs fmt.Stringer) string {
 // serve should start, then shut down gracefully when the context is
 // cancelled via the ready hook, returning nil.
 func TestServeGracefulShutdown(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -115,7 +115,7 @@ func TestServeGracefulShutdown(t *testing.T) {
 
 // A bad listen address is refused at startup (REQ-CFG-004).
 func TestServeListenError(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "256.256.256.256:99999") // unbindable
@@ -127,7 +127,7 @@ func TestServeListenError(t *testing.T) {
 
 // A marker present at startup triggers reconciliation before serving.
 func TestServeReconcilesOnUncleanMarker(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -151,7 +151,7 @@ func TestServeReconcilesOnUncleanMarker(t *testing.T) {
 
 // Config errors surface before any store is opened.
 func TestServeConfigError(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "not-a-number")
 	if err := serve(context.Background(), quietLogger(), nil); err == nil {
@@ -165,7 +165,7 @@ func TestServeOpenError(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}
-	clearEnv(t)
+	openEnv(t)
 	parent := t.TempDir()
 	locked := filepath.Join(parent, "locked")
 	if err := os.Mkdir(locked, 0o500); err != nil { // read+execute, no write
@@ -180,7 +180,7 @@ func TestServeOpenError(t *testing.T) {
 
 // runMain maps a config error to exit code 1 and logs it.
 func TestRunMainReturnsOneOnError(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "-5")
 	if code := runMain(); code != 1 {
@@ -191,7 +191,7 @@ func TestRunMainReturnsOneOnError(t *testing.T) {
 // runMain returns 0 after a graceful shutdown driven by a real SIGTERM,
 // covering run's own signal-context path.
 func TestRunMainReturnsZeroOnSignal(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -217,7 +217,7 @@ func TestRunMainReturnsZeroOnSignal(t *testing.T) {
 // main() delegates to runMain and passes the code to osExit. Override the
 // exit seam so the test process survives.
 func TestMainDelegatesToExit(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "garbage") // force runMain -> 1
 	var got int
@@ -260,7 +260,7 @@ func TestWriteMarkerMkdirError(t *testing.T) {
 
 // MAX_CONCURRENT_UPLOADS invalid is rejected by loadConfig.
 func TestLoadConfigInvalidUploads(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	t.Setenv("FSCACHE_MAX_CONCURRENT_UPLOADS", "-1")
 	if _, err := loadConfig(); err == nil {
 		t.Fatal("loadConfig accepted a negative upload bound")
@@ -270,7 +270,7 @@ func TestLoadConfigInvalidUploads(t *testing.T) {
 // serve fails when the blob store cannot be opened (a file sits where the
 // blobs directory must be).
 func TestServeBlobOpenError(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "blobs"), []byte("x"), 0o600); err != nil {
@@ -287,7 +287,7 @@ func TestServeBlobOpenError(t *testing.T) {
 // serve fails when the metadata store cannot be opened (a directory sits
 // where meta.db must be a file).
 func TestServeMetaOpenError(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "meta.db"), 0o750); err != nil {
@@ -306,7 +306,7 @@ func TestServeMetaOpenError(t *testing.T) {
 // are closed and the marker is still present, so the next start
 // reconciles again.
 func TestServeReconcileError(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -352,7 +352,7 @@ func TestServeReconcileError(t *testing.T) {
 // reconcile: the panic is not swallowed, the stores are closed and the
 // marker is still present, so the next start reconciles again.
 func TestServeReconcilePanicKeepsMarker(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -390,7 +390,7 @@ func TestServeReconcilePanicKeepsMarker(t *testing.T) {
 // start runs the real reconcile, logs the reconciled line, adopts the rest
 // and removes the stale temporary file left in +tmp.
 func TestServeReconcileResumesAfterAFailedStart(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -486,7 +486,7 @@ func TestServeReconcileResumesAfterAFailedStart(t *testing.T) {
 
 // A store Close failure at shutdown is logged and keeps the marker.
 func TestServeCloseErrorKeepsMarker(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -514,7 +514,7 @@ func TestServeCloseErrorKeepsMarker(t *testing.T) {
 
 // A Shutdown failure surfaces as a shutdown error.
 func TestServeShutdownError(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -550,7 +550,7 @@ func countCloses(t *testing.T) *int {
 // completed, Serve fails; serve returns an error naming it, the stores are
 // closed once and the marker is still present.
 func TestServeErrorKeepsMarker(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -585,7 +585,7 @@ func TestServeErrorKeepsMarker(t *testing.T) {
 // fails (the grace period expired), the HTTP server is forced closed before
 // the handler finishes, and the marker is still present.
 func TestServeShutdownErrorWithUploadInFlightKeepsMarker(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -656,7 +656,7 @@ func TestServeShutdownErrorWithUploadInFlightKeepsMarker(t *testing.T) {
 // is still present, so the next start reconciles, adopts the blob
 // (adopted_blobs=1) and, after its clean shutdown, clears the marker.
 func TestServeShutdownErrorOrphanAdoptedOnNextStart(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -750,7 +750,7 @@ func TestServeRealServingErrorWithUploadInFlightThenRestart(t *testing.T) {
 }
 
 func realServingErrorThenRestart(t *testing.T, withTLS bool) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -986,7 +986,7 @@ func recoverServe(ctx context.Context, ready func()) (r any) {
 // ready callback, is not a clean shutdown. The panic propagates, the
 // stores are closed once and the marker is still present.
 func TestServePanicInReadyKeepsMarker(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -1006,7 +1006,7 @@ func TestServePanicInReadyKeepsMarker(t *testing.T) {
 
 // The same for a panic while the HTTP handler is built (server.New).
 func TestServePanicInServerNewKeepsMarker(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -1031,7 +1031,7 @@ func TestServePanicInServerNewKeepsMarker(t *testing.T) {
 // Shutdown returns nil, and the serving goroutine then reports a serving
 // error. The error is not swallowed: serve returns it and the marker stays.
 func TestServeErrorAfterShutdownSignalIsReturned(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -1099,7 +1099,7 @@ func TestServeTLSErrorsKeepMarker(t *testing.T) {
 		{name: "clean return", serveTLS: realTLS, keep: false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			clearEnv(t)
+			openEnv(t)
 			freshRegistry(t)
 			dir := t.TempDir()
 			t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -1191,7 +1191,7 @@ func TestServeTLSErrorsKeepMarker(t *testing.T) {
 // markerPresent failing at startup (a non-directory in the data path)
 // aborts serve before anything is opened.
 func TestServeMarkerCheckError(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	notDir := filepath.Join(dir, "afile")
@@ -1271,7 +1271,7 @@ func TestServeAuthAndEviction(t *testing.T) {
 
 // A clearMarker failure during a clean shutdown is logged, not returned.
 func TestServeClearMarkerError(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -1295,7 +1295,7 @@ func TestServeClearMarkerError(t *testing.T) {
 
 // serve() takes the first store sample BEFORE the listener opens: the first scrape, with no request before it, already holds measured values (REQ-OBS-002-AC10).
 func TestServeSeedsTheDiskGaugesBeforeAnyRequest(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -1342,7 +1342,7 @@ func TestServeTakesTheFirstSampleBeforeReady(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
 	}
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0o700); err != nil {
@@ -1389,7 +1389,7 @@ func TestServeHealthyStartThenTheVolumeGoesBadKeepsServingGets(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("a read-only directory does not stop root")
 	}
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -1476,7 +1476,7 @@ func TestServeStartOnAReadOnlyDirectoryFailsFastAndServesNothing(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("a read-only directory does not stop root")
 	}
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0o500); err != nil {

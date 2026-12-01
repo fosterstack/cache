@@ -215,6 +215,27 @@ mappings:
   - ac: REQ-AUTH-005-AC4
     evidence:
       - { type: inspection, ref: "internal/server/server.go withAuth — all four digestEqual calls (ConstantTimeCompare over fixed-size digests) evaluated unconditionally; pair selection happens after all comparisons complete" }
+  - ac: REQ-AUTH-006-AC1
+    evidence:
+      - { type: go-test, ref: "cmd/fscache:TestAnonymousStartupRefusals" }
+      - { type: go-test, ref: "cmd/fscache:TestAnonymousValidConfigurationsStart" }
+  - ac: REQ-AUTH-006-AC2
+    evidence:
+      - { type: go-test, ref: "internal/server:TestAnonymousNoneRequiresLoginEverywhere" }
+      - { type: go-test, ref: "cmd/fscache:TestAnonymousNoneThroughServe" }
+  - ac: REQ-AUTH-006-AC3
+    evidence:
+      - { type: go-test, ref: "internal/server:TestAnonymousReadServesReadsAndGuardsWrites" }
+      - { type: go-test, ref: "cmd/fscache:TestAnonymousReadThroughServe" }
+  - ac: REQ-AUTH-006-AC4
+    evidence:
+      - { type: go-test, ref: "internal/server:TestAnonymousReadwriteServesEverything" }
+      - { type: go-test, ref: "cmd/fscache:TestAnonymousReadwriteThroughServe" }
+      - { type: go-test, ref: "cmd/fscache:TestAnonymousReadwriteWarnsOncePerStart" }
+  - ac: REQ-AUTH-006-AC5
+    evidence:
+      - { type: go-test, ref: "internal/server:TestAnonymousStatuszReportsLevel" }
+      - { type: go-test, ref: "cmd/fscache:TestAnonymousLevelInStartupLineAndStatusz" }
   - ac: REQ-STORE-001-AC1
     evidence:
       - { type: go-test, ref: "internal/cache:TestRestartPersistence" }

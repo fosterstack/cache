@@ -18,7 +18,7 @@ Opening the server's address in a browser shows a short page: the version, the F
 
 `/statusz` returns HTML when the request's `Accept` header contains `text/html`, and JSON otherwise (`curl` gets JSON). Counters are since the process started and are the same numbers `/metrics` reports.
 
-The JSON has these fields: `version`, `revision` and `build_modified` (only when set), `fips140`, `fips140_note`, `uptime_seconds`, `uptime`, `store_bytes`, `max_bytes`, `store_entries`, `cache_hits`, `cache_misses`, `hit_ratio` (only when there is a ratio), `evicted_entries`, `auth_enabled`, `store_writable`, `store_free_bytes` and `put_errors` (a count per reason).
+The JSON has these fields: `version`, `revision` and `build_modified` (only when set), `fips140`, `fips140_note`, `uptime_seconds`, `uptime`, `store_bytes`, `max_bytes`, `store_entries`, `cache_hits`, `cache_misses`, `hit_ratio` (only when there is a ratio), `evicted_entries`, `auth_enabled`, `anonymous` (`none`, `read` or `readwrite`), `store_writable`, `store_free_bytes` and `put_errors` (a count per reason).
 
 ```sh
 curl -s localhost:8080/statusz

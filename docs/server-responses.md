@@ -35,13 +35,13 @@ A request that breaks a rule gets **400 `invalid key`**, with no redirect, and n
 
 ## Authentication
 
-When `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` are set:
+When `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` are set (at `FSCACHE_ANONYMOUS=read`, only `PUT` and `DELETE` need them):
 
 | Status | When |
 |---|---|
 | 401 with `WWW-Authenticate: Basic realm="fosterstack-cache"` | The request has no credentials or the wrong ones. |
 | 403 `read-only credentials` | The credentials are the read-only pair (`FSCACHE_RO_USERNAME`, `FSCACHE_RO_PASSWORD`) and the request is not a `GET` or `HEAD`. There is no `WWW-Authenticate` header, because sending the same credentials again cannot help. |
 
-`/healthz` and `/metrics` stay open without credentials, for probes and scrapers. The cache paths, `/statusz` and the landing page at `/` require them. A server with no credentials set accepts requests that carry an `Authorization` header and ignores it.
+`/healthz` and `/metrics` stay open without credentials, for probes and scrapers. The cache paths, `/statusz` and the landing page at `/` require them. A server at `FSCACHE_ANONYMOUS=readwrite` accepts every request and ignores any `Authorization` header. Without credentials and without that setting the server does not start.
 
 Where to set these variables: [Docker](docker-deploy.md#configuration), [Kubernetes](kubernetes.md), [Gradle](gradle.md), [Maven](maven.md).

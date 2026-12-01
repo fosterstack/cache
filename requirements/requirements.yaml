@@ -593,6 +593,60 @@ requirements:
         verification: { method: inspection, release_blocking: false }
         status: approved
 
+  - id: REQ-AUTH-006
+    title: Closed by default, three anonymous levels
+    statement: >
+      The server shall be closed by default. FSCACHE_ANONYMOUS selects
+      one of three levels, default none; any other value stops startup
+      naming the variable and the value. none: every request to the cache
+      and status surfaces needs a login, and with no read-write pair
+      (FSCACHE_USERNAME and FSCACHE_PASSWORD) the server refuses to start,
+      the error naming both fixes (set the pair, or choose
+      FSCACHE_ANONYMOUS=read or readwrite). read: GET and HEAD are served
+      without credentials; PUT and DELETE need the read-write login (the
+      read-only pair, when set, keeps working as in REQ-AUTH-005); the
+      read-write pair is required, since otherwise nothing could write.
+      readwrite: every request is served without credentials, credentials
+      are optional, and one warning is logged at every start. /healthz and
+      /metrics stay open at every level. The startup line and /statusz
+      show the level.
+    source: [owner decision 2026-12-01 "yes go"; release audit B-F1]
+    tier: community
+    introduced: v0.3.0
+    origin: owner, 2026-12-01
+    confidence: documented
+    acceptance_criteria:
+      - id: REQ-AUTH-006-AC1
+        given: environments with FSCACHE_ANONYMOUS unset or none and no read-write pair, with a value other than none, read or readwrite, and with read and no read-write pair
+        when: the server starts
+        then: each start fails non-zero before binding or touching the data directory; the unset or none error names FSCACHE_USERNAME, FSCACHE_PASSWORD and the values read and readwrite, and the bad-value error names FSCACHE_ANONYMOUS and the value
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-AUTH-006-AC2
+        given: a server at level none with the read-write pair
+        when: requests arrive with no credentials, wrong credentials and the read-write credentials
+        then: the first two receive 401 with WWW-Authenticate for GET, HEAD and PUT, on the cache, /statusz and the landing page, and store nothing; the third succeeds; /healthz and /metrics answer without credentials
+        verification: { method: http-integration, release_blocking: true }
+        status: approved
+      - id: REQ-AUTH-006-AC3
+        given: a server at level read with the read-write pair, and a second with the read-only pair too
+        when: GET, HEAD, PUT and DELETE arrive with no credentials, wrong credentials, read-only credentials and read-write credentials
+        then: GET and HEAD without credentials succeed; PUT and DELETE without or with wrong credentials receive 401 and store nothing; read-only credentials receive 403 for writes; read-write credentials write
+        verification: { method: http-integration, release_blocking: true }
+        status: approved
+      - id: REQ-AUTH-006-AC4
+        given: a server at level readwrite, with and without a credential pair
+        when: GET, HEAD, PUT and DELETE arrive without credentials
+        then: all are served and the writes store; one warning line is logged at every start and none at the other levels
+        verification: { method: http-integration, release_blocking: true }
+        status: approved
+      - id: REQ-AUTH-006-AC5
+        given: a server at each level
+        when: it starts and /statusz is read
+        then: the startup line carries anonymous=<level> and /statusz reports the same level
+        verification: { method: http-integration, release_blocking: false }
+        status: approved
+
   - id: REQ-HTTP-001
     title: Server timeouts
     statement: >

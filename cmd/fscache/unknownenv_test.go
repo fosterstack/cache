@@ -71,7 +71,7 @@ func TestUnknownEnvOneWarningPerName(t *testing.T) {
 // AC1 (exit status): the server starts and shuts down normally with an
 // unknown variable present, and the warning reaches its log.
 func TestUnknownEnvDoesNotStopStartup(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -97,7 +97,7 @@ func TestUnknownEnvDoesNotStopStartup(t *testing.T) {
 // AC1 (config still wins): an invalid configuration still fails before
 // any warning matters - the warning never changes the outcome.
 func TestUnknownEnvDoesNotMaskInvalidConfig(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "20GiB")
 	t.Setenv("FSCACHE_TYPO", "1")
 	if _, err := loadConfig(); err == nil {
@@ -365,7 +365,7 @@ func TestScanEnvNamesRules(t *testing.T) {
 // Backlog (round 2): the "reconciled" line carries a duration, so an
 // operator can size a startupProbe from a copy of the volume.
 func TestReconciledLineCarriesDuration(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	dir := t.TempDir()
 	if err := writeMarker(uncleanMarkerPath(dir)); err != nil {
 		t.Fatal(err)

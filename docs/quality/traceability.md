@@ -16,13 +16,13 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 
 | Metric | Value |
 |---|---|
-| Active requirements | 107 |
-| Acceptance criteria | 548 |
-| Release-blocking ACs | 139 |
-| ACs with mapped evidence | 531 |
-| Release-blocking ACs with mapped evidence | 139 |
+| Active requirements | 108 |
+| Acceptance criteria | 553 |
+| Release-blocking ACs | 143 |
+| ACs with mapped evidence | 536 |
+| Release-blocking ACs with mapped evidence | 143 |
 | Confidence: claimed-unverified | 1 |
-| Confidence: documented | 50 |
+| Confidence: documented | 51 |
 | Confidence: implementation-only | 56 |
 
 ## Cache protocol
@@ -246,6 +246,20 @@ In addition to the read-write credential pair, the server shall support an optio
 | REQ-AUTH-005-AC2 | Given a server with both credential pairs configured; when requests arrive with wrong credentials and with valid read-only credentials; then wrong credentials receive 401 with WWW-Authenticate; valid read-only credentials never receive 401, and their 403 carries no WWW-Authenticate - the identity was accepted, the verb was refused | http-integration | yes | approved | 2 item(s) |
 | REQ-AUTH-005-AC3 | Given environments with an incomplete read-only pair, a read-only pair without the read-write pair, and a read-only username equal to the read-write username; when the server starts; then each start fails non-zero with a message naming the offending variables; a complete, distinct configuration starts | unit | yes | approved | 2 item(s) |
 | REQ-AUTH-005-AC4 | Given the auth implementation with two credential pairs; when it is inspected; then every credential comparison uses crypto/subtle.ConstantTimeCompare and all comparisons are evaluated with no short-circuit that leaks which pair matched | inspection |  | approved | 1 item(s) |
+
+### REQ-AUTH-006 — Closed by default, three anonymous levels
+
+The server shall be closed by default. FSCACHE_ANONYMOUS selects one of three levels, default none; any other value stops startup naming the variable and the value. none: every request to the cache and status surfaces needs a login, and with no read-write pair (FSCACHE_USERNAME and FSCACHE_PASSWORD) the server refuses to start, the error naming both fixes (set the pair, or choose FSCACHE_ANONYMOUS=read or readwrite). read: GET and HEAD are served without credentials; PUT and DELETE need the read-write login (the read-only pair, when set, keeps working as in REQ-AUTH-005); the read-write pair is required, since otherwise nothing could write. readwrite: every request is served without credentials, credentials are optional, and one warning is logged at every start. /healthz and /metrics stay open at every level. The startup line and /statusz show the level.
+
+*Introduced v0.3.0 · tier community · confidence documented · source: owner decision 2026-12-01 "yes go"; release audit B-F1*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-AUTH-006-AC1 | Given environments with FSCACHE_ANONYMOUS unset or none and no read-write pair, with a value other than none, read or readwrite, and with read and no read-write pair; when the server starts; then each start fails non-zero before binding or touching the data directory; the unset or none error names FSCACHE_USERNAME, FSCACHE_PASSWORD and the values read and readwrite, and the bad-value error names FSCACHE_ANONYMOUS and the value | unit | yes | approved | 2 item(s) |
+| REQ-AUTH-006-AC2 | Given a server at level none with the read-write pair; when requests arrive with no credentials, wrong credentials and the read-write credentials; then the first two receive 401 with WWW-Authenticate for GET, HEAD and PUT, on the cache, /statusz and the landing page, and store nothing; the third succeeds; /healthz and /metrics answer without credentials | http-integration | yes | approved | 2 item(s) |
+| REQ-AUTH-006-AC3 | Given a server at level read with the read-write pair, and a second with the read-only pair too; when GET, HEAD, PUT and DELETE arrive with no credentials, wrong credentials, read-only credentials and read-write credentials; then GET and HEAD without credentials succeed; PUT and DELETE without or with wrong credentials receive 401 and store nothing; read-only credentials receive 403 for writes; read-write credentials write | http-integration | yes | approved | 2 item(s) |
+| REQ-AUTH-006-AC4 | Given a server at level readwrite, with and without a credential pair; when GET, HEAD, PUT and DELETE arrive without credentials; then all are served and the writes store; one warning line is logged at every start and none at the other levels | http-integration | yes | approved | 3 item(s) |
+| REQ-AUTH-006-AC5 | Given a server at each level; when it starts and /statusz is read; then the startup line carries anonymous=<level> and /statusz reports the same level | http-integration |  | approved | 2 item(s) |
 
 ## HTTP
 
