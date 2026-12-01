@@ -227,10 +227,10 @@ The images have no shell, so `docker exec ... sh` fails ([why](verify-images.md#
 ```sh
 # a throwaway toolbox that sees the server's network and processes
 docker run --rm -it --pid=container:<name> --network=container:<name> \
-  busybox:stable sh
+  busybox:1.37 sh
 
 # the blob volume, read-only, to inspect what the server sees
-docker run --rm -it -v fscache-data:/data:ro busybox:stable \
+docker run --rm -it -v fscache-data:/data:ro busybox:1.37 \
   sh -c 'du -sh /data; ls -la /data/data/blobs'
 ```
 
@@ -240,11 +240,22 @@ Inside the first one, the server is `localhost:8080`:
 wget -qO- http://localhost:8080/healthz
 ```
 
+The server runs as user 65532, and its files are private to that user. To read them from inside the first toolbox, through the server's own view of the disk, start it with `--cap-add SYS_PTRACE` as well. Without it, `ls /proc/1/root` answers `Permission denied`. Do not add `--user 65532`: that is denied too.
+
+```sh
+docker run --rm -it --pid=container:<name> --network=container:<name> \
+  --cap-add SYS_PTRACE busybox:1.37 sh
+# inside it, with the volume mounted at /home/nonroot as in the command above:
+ls -la /proc/1/root/home/nonroot/data/blobs
+```
+
 On Kubernetes, attach an ephemeral container to the running pod:
 
 ```sh
-kubectl debug -it <pod> --image=busybox:stable --target=<container>
+kubectl debug -it <pod> --image=busybox:1.37 --target=<container> -- sh
 ```
+
+The debug container runs as the pod's user and `kubectl` gives it `SYS_PTRACE`, so `ls /proc/1/root/<data directory>` works there with no extra flag. In our [Deployment](kubernetes.md) the data directory is `/data`.
 
 You choose and pin the toolbox image. It is not part of our release and our signatures do not cover it.
 
