@@ -11,7 +11,7 @@ an issue asking for a private channel and we'll follow up.
 Security patches are never withheld from the free tier — the same fix ships
 to every user, on the same day, regardless of license. Our security response
 targets are the same for every user: critical and high, 14 days; medium,
-30 days; low, the next regular release. A written statement counts as a
+30 days; low, the next regular release; however when you read how we keep it patched you will see that we will probably often do better than our targets. A written statement counts as a
 response.
 
 **How we keep it patched.** This automation is in place, and we are still making it more reliable:
@@ -28,7 +28,7 @@ response.
 
 ## Known vulnerabilities
 
-You will run our images inside your own security boundary, so you need to know they carry no known vulnerabilities when we ship them. Every release is scanned by two independent scanners, and a finding at any severity stops the release. The only exception is a finding we have looked at and shown does not affect you; for each one we publish a VEX statement that says why, which your own scanner can read.
+You will run our images inside your own security boundary, so you need to know they carry no known vulnerabilities when we ship them. Every release is scanned by two independent scanners, and a finding at any severity stops the release. The only exception is a finding we have looked at and shown does not affect you; for each one we publish a VEX statement that says why, which your own scanner can read. Each image is assembled twice, on a fresh runner each time, and the two digests must be equal before it ships.
 
 [Using our VEX with your scanner](docs/using-our-vex.md) shows how.
 
@@ -40,7 +40,7 @@ Some customers may only use cryptography approved under FIPS 140-3. For them we 
 
 ## Data handling
 
-The server may sit in a network that nothing outside should see, so you need to know what it sends and what it keeps. It sends no telemetry and never contacts FosterStack: no usage reporting, no licence check, no update ping. It makes no outbound connections at all, so it behaves the same on a host with no route to the internet.
+The server may sit in a network that nothing outside should see, so you need to know what it sends and what it keeps. It sends no telemetry and never contacts FosterStack: no usage reporting, no licence check, no update ping. It makes no outbound connections at all, so it behaves the same on a host with no route to the internet. The image carries no CA certificate bundle, so the server holds no list of trusted certificate authorities and could not open a verified TLS connection to an outside server.
 
 You can check this on a running server:
 
