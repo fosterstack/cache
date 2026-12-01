@@ -70,8 +70,7 @@ Teams that run the free, standalone build cache node for open-source Gradle need
 ## What you get, and what you don't yet
 
 - **The cache server.** It stores blobs on the filesystem under their content hash, indexes them in a `bbolt` database, and evicts the least recently used entries when it reaches its size cap. Basic Auth is optional. Prometheus metrics are at `/metrics` and a health check is at `/healthz`.
-- **Signed images and archives.** Production and `-fips` container images on GHCR, plus Linux binaries and a signed checksums file. Only our release workflow builds a release. It builds each image twice, independently, and checks that the two match. The scans and acceptance tests run on the first build's exact digest, and that same digest is what we publish, so the bytes we tested are the bytes you pull. We rescan the current release's images every day.
-- **Security fixes on a schedule.** Critical and high: 14 days. Medium: 30 days. Low: the next regular release. [`SECURITY.md`](SECURITY.md) has the details.
+- **Signed images and archives.** Production and `-fips` container images on GHCR, plus Linux binaries and a signed checksums file.
 - **Deployment guides.** [Install](docs/install.md) (binaries and systemd), [Docker](docs/docker-deploy.md), [Kubernetes](docs/kubernetes.md), [Gradle](docs/gradle.md), [Maven](docs/maven.md) and [disconnected networks](docs/offline-install.md).
 
 **Not yet:**
@@ -157,10 +156,9 @@ To point Gradle or Maven at the server, see [Gradle setup](docs/gradle.md) and [
 
 ## Security and privacy
 
-- **What's in the image.** A static binary with no CGO and a small set of OS packages. We patch by publishing a new image, never on a running one.
-- **FIPS 140-3 testing.** CI runs the full test suite under `GODEBUG=fips140=only`, where Go's FIPS module makes non-approved algorithms fail, and a `depguard` rule allows only in-boundary crypto imports. This catches mistakes. It is not a proof, and [`docs/fips.md`](docs/fips.md) says what the validation covers.
-- **No telemetry and no required FosterStack connection.** The server reports nothing to us: no usage reporting, no license check, no update ping. The free core makes no outbound connections at all, so it runs the same on a host with no route to the internet. You can check: run `lsof -nP -a -p <pid> -i` against a running server. It shows one listening socket and the connections clients opened to it, nothing else.
-- **Reporting a vulnerability.** See [`SECURITY.md`](SECURITY.md).
+We built FosterStack Cache by meticulously following the security guidance that helps our customers run our container images inside their secured boundaries. The package and image build steps run with the network cut, every build step is recorded and digitally signed as it runs, the image is custom built from a minimal set of Wolfi packages with no shell, findings from four scanners get LLM analysis within a day, FIPS 140-3 images, and more. [Read the full list](https://fosterstack.com/everything-we-do-for-security/).
+
+To report a vulnerability, see [`SECURITY.md`](SECURITY.md).
 
 ## Documentation
 
