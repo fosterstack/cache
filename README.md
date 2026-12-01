@@ -64,8 +64,6 @@ Teams that run the free, standalone build cache node for open-source Gradle need
 - **Gradle.** It speaks Gradle's documented [`HttpBuildCache`][gradle-http] protocol: plain `GET` and `PUT` over HTTP, with each entry stored under a hash of its content.
 - **Maven.** It speaks the remote HTTP mode of the [Apache Maven Build Cache Extension][maven-cache]: `GET`, `PUT` and `HEAD`.
 
-Before every release we build a real multi-module project with each tool, twice. The second build must restore from the remote cache with byte-identical results, and wrong or missing credentials must fail the documented way. These tests check correctness, not speed. We have no benchmark suite yet.
-
 [gradle-http]: https://docs.gradle.org/current/userguide/build_cache.html#sec:build_cache_configure_remote
 [maven-cache]: https://maven.apache.org/extensions/maven-build-cache-extension/
 
