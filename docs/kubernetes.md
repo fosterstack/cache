@@ -13,12 +13,14 @@ under an exclusive lock. A second pod on the same volume does not share the
 cache: it blocks on the lock or fails to start. Two pods on different volumes
 give you two half-filled caches.
 
-So the manifests set `replicas: 1`, `strategy: Recreate` (the default rolling
-update would start the new pod while the old one still holds the lock) and
-`ReadWriteOnce` on the volume.
+So the manifests set `replicas: 1`, `strategy: Recreate` and `ReadWriteOnce` on
+the volume. Keep `strategy: Recreate` when you copy them: Kubernetes' default is
+a rolling update, which starts the new pod while the old one still holds the
+lock, and your upgrade stalls.
 
 If the pod is down for a few seconds during a rollout, your builds miss the
-cache and run slower. Nothing breaks.
+cache and run slower. Nothing breaks. To move to a new version, see
+[Upgrading](upgrading.md#move-to-another-version).
 
 ## Sizing
 

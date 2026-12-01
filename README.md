@@ -11,6 +11,8 @@ FosterStack Cache is a self-hosted, drop-in remote build cache for **Gradle**. I
 
 It ships as a single static binary or a minimal container image, and it is MIT-licensed. We built FosterStack Cache to run inside a secured boundary. If you have one, see [Security and privacy](#security-and-privacy).
 
+Moving off Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
+
 ## Quickstart (Docker)
 
 For a first look, run `:latest`:
