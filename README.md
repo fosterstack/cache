@@ -125,6 +125,8 @@ docker run --rm -it --network=container:<name> --pid=container:<name> \
 # inside it: wget -qO- http://127.0.0.1:8080/healthz, then ps
 ```
 
+To read the server's files from that container, add `--cap-add SYS_PTRACE` and look under `/proc/1/root`. The [full steps](docs/docker-deploy.md#troubleshooting-without-a-shell-in-the-image) show how.
+
 If you use Docker Desktop, `docker debug <container>` opens a shell in an attached toolbox. [Troubleshooting without a shell](docs/docker-deploy.md#troubleshooting-without-a-shell-in-the-image) has more.
 
 ## Build and run from source
