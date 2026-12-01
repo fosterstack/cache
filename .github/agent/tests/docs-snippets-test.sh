@@ -171,7 +171,7 @@ ok(all(c in rel_cmds for c in cnr_cos), "%s: every cosign command of the cannot-
 # verify-key.md; no other such line; and the fenced text of each file is the text it had before the pointer (a hash), so no command changed.
 import hashlib
 POINTER = re.compile(r"\]\((?:\./|docs/)?verify-key\.md(#[^)]*)?\)")
-for var, steps, digest in (("INSTALL_DOC", 1, "8e8aa53ae04d171c"), ("OFFLINE_DOC", 1, "7545a1d47b7a5b31"), ("VEX_DOC", 1, "78465f536ebd9e2d")):
+for var, steps, digest in (("INSTALL_DOC", 1, "8e8aa53ae04d171c"), ("OFFLINE_DOC", 1, "10ee8ad9fbdc02a5"), ("VEX_DOC", 1, "78465f536ebd9e2d")):
     path = os.environ[var]
     text = open(path).read()
     lines = text.split("\n")
@@ -213,6 +213,36 @@ for path in (os.environ["INSTALL_DOC"], os.environ["OFFLINE_DOC"], os.environ["V
             return subprocess.run(["bash", "-c", step], cwd=d, env=env, capture_output=True, text=True).returncode
         ok(run("%s  %s.sbom.json\n%s  %s\n" % (sbom, arc, sha, arc)) == 0, "%s: the checksum step passes when checksums.txt also lists the archive's .sbom.json" % path)
         ok(run("%s  %s.sbom.json\n" % (sbom, arc)) != 0, "%s: the checksum step fails when checksums.txt has no line for the archive" % path)
+# Verify again inside the gap: offline-install.md has that section, its fenced sh blocks hold exactly the key, archive and image checks with the transparency-log check off and the release key named, and no network fetch;
+# the full list names the files to carry and a cosign save for each image; verify-images.md and verify-release.md link to the section in prose.
+off = open(os.environ["OFFLINE_DOC"]).read()
+sec = re.search(r"(?ms)^## Verify again inside the gap\n(.*?)(?=^## |\Z)", off)
+ok(sec is not None, "%s: has a section headed 'Verify again inside the gap'" % os.environ["OFFLINE_DOC"])
+gap = sec.group(1) if sec else ""
+gcmds = commands("\n".join(re.findall(r"^```sh\n.*?^```", gap, re.S | re.M)))
+WANT = [
+    "cosign verify-blob --key release-key-root.pub --signature release-key-manifest.sig --insecure-ignore-tlog release-key-manifest.json",
+    "jq -r .public_key release-key-manifest.json > release.rsa.pub",
+    "cosign verify-blob --key release.rsa.pub --bundle checksums.txt.bundle --insecure-ignore-tlog checksums.txt",
+    "cosign load --dir fscache-X.Y.Z-signed 127.0.0.1:5000/fscache:X.Y.Z",
+    "cosign verify --key release.rsa.pub --insecure-ignore-tlog 127.0.0.1:5000/fscache:X.Y.Z",
+]
+for w in WANT:
+    ok(w in gcmds, "gap section holds the command: %s" % w)
+ok(any(AGREED.search(c) for c in gcmds), "gap section holds the agreed exact-name awk + sha256sum -c - step")
+ok(not re.search(r"curl|wget|crane|docker pull|skopeo", "\n".join(gcmds)), "gap section's fenced commands fetch nothing from the network")
+ok(all("--insecure-ignore-tlog" in c and "--key " in c for c in gcmds if c.startswith(("cosign verify", "cosign verify-blob"))), "gap section: each cosign verify names a key and turns the log check off")
+full = re.search(r"(?ms)^### The full list\n(.*?)(?=^#{1,3} |\Z)", off)
+fl = full.group(1) if full else ""
+for f in ("release.rsa.pub", "release-key-root.pub", "release-key-manifest.json", "release-key-manifest.sig", "checksums.txt.bundle"):
+    ok(f in fl, "the full list names %s" % f)
+ok(len(re.findall(r"(?m)^\s*cosign save --dir \S+ ghcr\.io/fosterstack/cache:X\.Y\.Z$", fl)) == 1 and len(re.findall(r"(?m)^\s*cosign save --dir \S+ ghcr\.io/fosterstack/cache:X\.Y\.Z-fips$", fl)) == 1,
+   "the full list has a cosign save --dir command for the production and for the -fips image")
+GAPLINK = "offline-install.md#verify-again-inside-the-gap"
+for path in (os.environ["VERIFY_ONE"], os.environ["VERIFY_RELEASE_DOC"]):
+    t = open(path).read()
+    prose = re.sub(r"^```.*?^```", "", t, flags=re.S | re.M)
+    ok(GAPLINK in prose, "%s: links to %s in prose, outside any fence" % (path, GAPLINK))
 sys.exit(fails)
 PY
 }
@@ -270,5 +300,9 @@ for v in INSTALL_DOC OFFLINE_DOC VEX_DOC; do
 done
 # Checksum step back to the old form that hides errors and filters for OK.
 mutant "install.md: the checksum step back to 2>/dev/null | grep OK" INSTALL_DOC 'import re; s=re.sub(r"LINE=\$\(awk [^\n]*sha256sum -c -","grep -F checksums.txt | sha256sum -c - 2>/dev/null | grep OK",s,count=1)'
+mutant "gap section removed" OFFLINE_DOC 's=s.replace("## Verify again inside the gap","## Something else",1)'
+mutant "gap section: verify-blob without the log switch" OFFLINE_DOC 's=s.replace("--bundle checksums.txt.bundle --insecure-ignore-tlog checksums.txt","--bundle checksums.txt.bundle checksums.txt",1)'
+mutant "gap section: image verify without --key" OFFLINE_DOC 's=s.replace("cosign verify --key release.rsa.pub --insecure-ignore-tlog 127","cosign verify --insecure-ignore-tlog 127",1)'
+mutant "verify-images.md: the link to the gap section removed" VERIFY_ONE 's=s.replace("offline-install.md#verify-again-inside-the-gap","offline-install.md",1)'
 echo "mutants caught: $caught/$mut"
 [ "$rc" -eq 0 ] && [ "$caught" -eq "$mut" ]

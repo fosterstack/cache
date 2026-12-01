@@ -22,6 +22,8 @@ cosign verify --key release.rsa.pub ghcr.io/fosterstack/cache:${VER}
 
 To check that this key is the one the release names, follow [Check the release key](verify-key.md).
 
+On a network with no internet access, the log check is skipped and the public key alone is used: see [Verify again inside the gap](offline-install.md#verify-again-inside-the-gap).
+
 ## 2. Verify the provenance
 
 The provenance is a signed SLSA statement about how the images were built: which repository, which workflow and which run. A signature alone says who signed an image, not how it was made. The provenance is on the release page as `provenance.bundle.json`, signed with the same key and checked the same way. It names each image (production and `-fips`) by digest, so you can compare those digests with the digest of the image you pulled. [Verify a release](verify-release.md) has the commands.
