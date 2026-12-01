@@ -69,8 +69,6 @@ Teams that run the free, standalone build cache node for open-source Gradle need
 
 ## What you get, and what you don't yet
 
-**In v0.3:**
-
 - **The cache server.** It stores blobs on the filesystem under their content hash, indexes them in a `bbolt` database, and evicts the least recently used entries when it reaches its size cap. Basic Auth is optional. Prometheus metrics are at `/metrics` and a health check is at `/healthz`.
 - **Signed images and archives.** Production and `-fips` container images on GHCR, plus Linux binaries and a signed checksums file. Only our release workflow builds a release. It builds each image twice, independently, and checks that the two match. The scans and acceptance tests run on the first build's exact digest, and that same digest is what we publish, so the bytes we tested are the bytes you pull. We rescan the current release's images every day.
 - **Security fixes on a schedule.** Critical and high: 14 days. Medium: 30 days. Low: the next regular release. [`SECURITY.md`](SECURITY.md) has the details.
