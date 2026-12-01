@@ -64,14 +64,10 @@ Teams that run the free, standalone build cache node for open-source Gradle need
 - **Gradle.** It speaks Gradle's documented [`HttpBuildCache`][gradle-http] protocol: plain `GET` and `PUT` over HTTP, with each entry stored under a hash of its content.
 - **Maven.** It speaks the remote HTTP mode of the [Apache Maven Build Cache Extension][maven-cache]: `GET`, `PUT` and `HEAD`.
 
-Before every release we build a real multi-module project with each tool, twice. The second build must restore from the remote cache with byte-identical results, and wrong or missing credentials must fail the documented way. These tests check correctness, not speed. We have no benchmark suite yet.
-
 [gradle-http]: https://docs.gradle.org/current/userguide/build_cache.html#sec:build_cache_configure_remote
 [maven-cache]: https://maven.apache.org/extensions/maven-build-cache-extension/
 
 ## What you get, and what you don't yet
-
-**In v0.3:**
 
 - **The cache server.** It stores blobs on the filesystem under their content hash, indexes them in a `bbolt` database, and evicts the least recently used entries when it reaches its size cap. Basic Auth is optional. Prometheus metrics are at `/metrics` and a health check is at `/healthz`.
 - **Signed images and archives.** Production and `-fips` container images on GHCR, plus Linux binaries and a signed checksums file. Only our release workflow builds a release. It builds each image twice, independently, and checks that the two match. The scans and acceptance tests run on the first build's exact digest, and that same digest is what we publish, so the bytes we tested are the bytes you pull. We rescan the current release's images every day.
@@ -128,6 +124,8 @@ docker run --rm -it --network=container:<name> --pid=container:<name> \
   busybox:1.37 sh
 # inside it: wget -qO- http://127.0.0.1:8080/healthz, then ps
 ```
+
+To read the server's files from that container, add `--cap-add SYS_PTRACE` and look under `/proc/1/root`. The [full steps](docs/docker-deploy.md#troubleshooting-without-a-shell-in-the-image) show how.
 
 If you use Docker Desktop, `docker debug <container>` opens a shell in an attached toolbox. [Troubleshooting without a shell](docs/docker-deploy.md#troubleshooting-without-a-shell-in-the-image) has more.
 
