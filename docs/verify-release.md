@@ -56,6 +56,6 @@ cosign verify-blob --key release.rsa.pub --bundle fips.full.lock.json.bundle fip
 
 ## What else you can do
 
-To check a file with no network access, add --insecure-ignore-tlog to a cosign verify-blob command. This skips the Rekor entry.
+To check a file with no network access, add --insecure-ignore-tlog to a cosign verify-blob command. This skips the Rekor entry. The full steps for a disconnected network, with the files to carry across, are in [Verify again inside the gap](offline-install.md#verify-again-inside-the-gap).
 
 Witness records are signed with the same key. They are extra evidence, outside these steps.

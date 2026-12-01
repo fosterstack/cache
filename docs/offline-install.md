@@ -46,7 +46,29 @@ From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z
 - `cosign` for your platform.
 - The archive for your platform: see the [supported platforms table](install.md#supported-platforms) for the file name, for example `fscache_X.Y.Z_linux_amd64.tar.gz`, or `fscache-fips_X.Y.Z_linux_amd64.tar.gz` for the FIPS build.
 - `checksums.txt` and `checksums.txt.bundle` (the signature over the checksums file).
-- To run the container instead of the binary, the image tarball:
+- The files that let you check all of this again on the disconnected side, with our public key alone. [Verify again inside the gap](#verify-again-inside-the-gap) uses them:
+  - `release.rsa.pub`, the release key (made by step 1 above).
+  - `release-key-root.pub`, the root key that vouches for the release key, and `release-key-manifest.json` with `release-key-manifest.sig`, which carry the release key. `digests.json` lists each image's digest, for step 3 inside the gap. Fetch them on the connected machine:
+
+    ```sh
+    curl -fsSLO "https://raw.githubusercontent.com/fosterstack/cache/v${VERSION}/.github/policy/release-key-root.pub"
+    curl -fsSLO "${BASE}/release-key-manifest.json"
+    curl -fsSLO "${BASE}/release-key-manifest.sig"
+    curl -fsSLO "${BASE}/digests.json"
+    ```
+
+  - `jq`, for the same reason as `cosign`: a fresh air-gapped machine may not have it.
+- To run the container instead of the binary, the image with its signatures. Save it on the connected machine, with `cosign` available:
+
+  ```sh
+  cosign save --dir fscache-X.Y.Z-signed ghcr.io/fosterstack/cache:X.Y.Z
+  # or, with the FIPS variant:
+  cosign save --dir fscache-X.Y.Z-fips-signed ghcr.io/fosterstack/cache:X.Y.Z-fips
+  ```
+
+  Carry the whole directory. It holds the image for both `linux/amd64` and `linux/arm64`, and the signature that lets you check the image inside the gap. You also need a container registry inside the gap to load it into; any registry will do.
+
+  A `crane pull` tarball holds the image only, with no signature: check it before the transfer. It works with `docker load` below:
 
   ```sh
   # On the connected machine, with docker/skopeo/crane available:
@@ -70,6 +92,43 @@ Move the files across by whatever method your environment allows.
 Verify on the connected machine, before you transfer anything: run the two steps in [Copy-paste: the whole set](#copy-paste-the-whole-set-on-the-connected-machine), the release key check and the checksum check.
 
 To verify an image tarball, check the image before you export it, while you still have registry access, with the commands in [Verify our images](verify-images.md).
+
+Then check again on the disconnected side, after the transfer: [Verify again inside the gap](#verify-again-inside-the-gap).
+
+## Verify again inside the gap
+
+These checks need no network: they use our public key alone, with the files you carried across, and skip the Rekor log check that [Verify our images](verify-images.md) does when connected.
+
+### 1. Check the release key
+
+```sh
+cosign verify-blob --key release-key-root.pub --signature release-key-manifest.sig --insecure-ignore-tlog release-key-manifest.json
+jq -r .public_key release-key-manifest.json > release.rsa.pub
+```
+
+Run the second command only if the first prints `Verified OK` and this machine's clock is within `valid_from` and `valid_to` (optional) in `release-key-manifest.json`.
+
+### 2. Check the binary archive
+
+```sh
+cosign verify-blob --key release.rsa.pub --bundle checksums.txt.bundle --insecure-ignore-tlog checksums.txt
+LINE=$(awk -v name="${BIN}_${VERSION}_${PLATFORM}.tar.gz" '$2 == name { print; found = 1 } END { exit !found }' checksums.txt) && echo "$LINE" | sha256sum -c -
+```
+
+Set `BIN`, `VERSION` and `PLATFORM` by hand first (for example `VERSION=X.Y.Z`). Expect `Verified OK`, then `OK` for your archive.
+
+### 3. Check the container image
+
+Load the saved image into your registry, then check it there. This example uses a registry on this machine at `127.0.0.1:5000`; use the address of yours. Do the same for the FIPS image, with the directory `fscache-X.Y.Z-fips-signed` and the tag `X.Y.Z-fips`.
+
+```sh
+cosign load --dir fscache-X.Y.Z-signed 127.0.0.1:5000/fscache:X.Y.Z
+cosign verify --key release.rsa.pub --insecure-ignore-tlog 127.0.0.1:5000/fscache:X.Y.Z
+```
+
+A good result lists the image's digest: compare it with `image-production` (or `image-fips`) in the carried `digests.json`. A wrong key or a changed image fails with `no matching signatures`.
+
+Run the container from your registry in place of the tarball in the next sections.
 
 ## Install: bare binary
 
