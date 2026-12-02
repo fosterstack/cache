@@ -910,6 +910,7 @@
         "bash",
         "curl",
         "docker",
+        "openssl",
         "python3",
         "realpath",
         "sed",
@@ -923,7 +924,7 @@
         "bin/loopback-get.sh"
       ],
       "signs": false,
-      "reason": "Check's FIPS check: starts each candidate and reads /statusz (REQ-CHAIN-006-AC6)"
+      "reason": "Check's FIPS check: starts each candidate and reads /statusz (REQ-CHAIN-006-AC6), then takes two TLS 1.2 handshakes with and without the Extended Master Secret (REQ-CHAIN-006-AC19)"
     },
     {
       "path": "bin/check-acceptance.sh",

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-SUP-001-AC42, REQ-SUP-001-AC39, REQ-CHAIN-006-AC18, REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC16, REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1, REQ-CHAIN-006-AC15, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC4, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC6, REQ-CHAIN-006-AC7, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12
+# proves: REQ-SUP-001-AC42, REQ-SUP-001-AC39, REQ-CHAIN-006-AC19, REQ-CHAIN-006-AC18, REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC16, REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1, REQ-CHAIN-006-AC15, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC4, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC6, REQ-CHAIN-006-AC7, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12
 # Behaviour of the Check scripts (bin/check-*.sh, bin/witnessed-local.sh). Each runs in a throw-away tree with
 # fake tools first on PATH (grype, osv-scanner, docker, the download stub, cosign, witness, ...), so the scripts carry no
 # test-only code path. No network, no Docker, no keys.
@@ -790,8 +790,14 @@ case "$1" in
   load) python3 "$(dirname "$0")/dockerload.py" "${3:-x}" "$FAKE_DIR/members-$(basename "${3:-x}" .tar)" "$FAKE_DIR/tag-$(basename "${3:-x}" .tar)" || exit 1;;
   run) for a in "$@"; do case "$a" in fscache:production|*production*) v=production;; fscache:fips|*fips*) v=fips;; esac; done
        [ -f "$FAKE_DIR/run-fails" ] && { echo "docker: start failed" >&2; exit 125; }
-       echo "cid-$v"; echo "$v" > "$FAKE_DIR/last";;
-  port) case "$2" in *production*) echo "127.0.0.1:40001";; *) echo "127.0.0.1:40002";; esac;;
+       cid="cid-$v"; nm=""; prev=""
+       case " $* " in *FSCACHE_TLS_CERT*) cid="cid-$v-tls"; echo "$*" >> "$FAKE_DIR/tlsrun"; : > "$FAKE_DIR/tls-started-$v";; esac
+       for a in "$@"; do case "$prev" in --name) nm=$a;; esac; case "$a" in --name=*) nm=${a#--name=};; esac; prev=$a; done
+       echo "$v" > "$FAKE_DIR/v-$cid"; [ -n "$nm" ] && echo "$v" > "$FAKE_DIR/v-$nm"
+       case " $* " in *FSCACHE_TLS_CERT*) echo "$cid $nm" >> "$FAKE_DIR/tlsnames";; esac
+       echo "$cid"; echo "$v" > "$FAKE_DIR/last";;
+  port) if [ -f "$FAKE_DIR/v-$2" ]; then pv=$(cat "$FAKE_DIR/v-$2"); else case "$2" in *production*) pv=production;; *) pv=fips;; esac; fi
+        case "$pv" in production) echo "127.0.0.1:40001";; *) echo "127.0.0.1:40002";; esac;;
   inspect) echo "$*" >> "$FAKE_DIR/removed"; case "$*" in *--format*localhost/fscache-serve-candidate) if [ -f "$FAKE_DIR/retag" ]; then echo "sha256:$(printf '%064d' 8)"; else echo "sha256:$(printf '%064d' 7)"; fi;; *--format*) echo "sha256:$(printf '%064d' 7)";; esac;;
   rm|stop|logs) echo "$*" >> "$FAKE_DIR/removed";;
 esac
@@ -804,7 +810,38 @@ for a in "$@"; do case "$a" in *:40001/statusz*) f="$FAKE_DIR/status-production.
 [ -n "${f:-}" ] && [ -f "$f" ] && { cat "$f"; exit 0; }
 exit 7
 EOF
-cp "$work/dockerload.py" "$fake/"; chmod +x "$fake/docker" "$fake/curl"
+# fake openssl for the AC19 handshakes. `req -x509 ... -keyout K -out C` writes PEM-looking files. `s_client` prints a trace and exits per scenario
+# files in $FAKE_DIR (all optional): tls-<img>-<with|without> holds accept or refuse (default: fips refuses without EMS, everything else accepts);
+# nohello-<img>-<case> prints no ClientHello; ems-<img>-<case> holds how many extended_master_secret lines the trace shows (default 1 with, 0 without).
+# The image comes from the port of -connect (40001 production, 40002 fips); the case from OPENSSL_CONF (a file holding -ExtendedMasterSecret = without).
+cat > "$fake/openssl" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p "$FAKE_DIR"
+case "$1" in
+  req) echo "req $*" >> "$FAKE_DIR/openssl-req"; k=""; c=""; prev=""
+       for a in "$@"; do case "$prev" in -keyout) k=$a;; -out) c=$a;; esac; prev=$a; done
+       [ -n "$k" ] && [ -n "$c" ] || { echo "fake openssl: req without -keyout and -out" >&2; exit 64; }
+       printf -- '-----BEGIN PRIVATE KEY-----\nZmFrZQ==\n-----END PRIVATE KEY-----\n' > "$k"
+       printf -- '-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----\n' > "$c";;
+  s_client) port=""; prev=""; for a in "$@"; do [ "$prev" = -connect ] && port=${a##*:}; prev=$a; done
+       case "$port" in 40001) v=production;; 40002) v=fips;; *) echo "fake openssl: s_client to unknown port $port" >&2; exit 64;; esac
+       case " $* " in *" -tls1_2 "*) :;; *) echo "fake openssl: s_client without -tls1_2" >&2; exit 64;; esac
+       case " $* " in *" -trace "*) :;; *) echo "fake openssl: s_client without -trace" >&2; exit 64;; esac
+       case="with"; if [ -n "${OPENSSL_CONF:-}" ] && [ -f "$OPENSSL_CONF" ] && grep -Fq -e -ExtendedMasterSecret "$OPENSSL_CONF"; then case="without"; fi
+       echo "s_client $v $case conf=${OPENSSL_CONF:-unset}" >> "$FAKE_DIR/sclient"
+       if [ ! -f "$FAKE_DIR/nohello-$v-$case" ]; then
+         printf 'Sent Record\nHeader:\n  Content Type = Handshake (22)\n    Handshake:\n      Type = ClientHello (1)\n        extensions, length = 40\n'
+         n=0; [ "$case" = with ] && n=1; [ -f "$FAKE_DIR/ems-$v-$case" ] && n=$(cat "$FAKE_DIR/ems-$v-$case")
+         i=0; while [ "$i" -lt "$n" ]; do printf '          extension_type=extended_master_secret(23), length=0\n'; i=$((i + 1)); done
+       fi
+       d=accept; [ "$v-$case" = fips-without ] && d=refuse; [ -f "$FAKE_DIR/tls-$v-$case" ] && d=$(cat "$FAKE_DIR/tls-$v-$case")
+       if [ "$d" = accept ]; then printf 'Received Record\n      Type = ServerHello (2)\nCipher is ECDHE-ECDSA-AES128-GCM-SHA256\n'; exit 0; fi
+       printf 'Received Record\n  Content Type = Alert (21)\n    Level=fatal, description=handshake_failure\nno peer certificate available\n'; exit 1;;
+  *) echo "fake openssl: unexpected arguments: $*" >&2; exit 64;;
+esac
+exit 0
+EOF
+cp "$work/dockerload.py" "$fake/"; chmod +x "$fake/docker" "$fake/curl" "$fake/openssl"
 st() { mkdir -p "$work/fakedir"; printf '%s\n' "$2" > "$work/fakedir/status-$1.json"; }
 GOODF='{"fips140":true,"fips140_note":"active (Go validated module v1.0.0, CMVP cert #5247)"}'
 GOODP='{"fips140":false,"fips140_note":"off"}'
@@ -812,7 +849,7 @@ FIPS=(check-fips.sh --digests digests.json --images images --out out)
 resetf() { rm -rf "$work/fakedir"; mkdir -p "$work/fakedir"; st production "$GOODP"; st fips "$GOODF"; rm -f "$fx/out/fips-result.json"; }
 resetf; want_ok "AC6 fips active with the validated module v1.0.0 and production off: exit 0" "${FIPS[@]}"
 if [ -f "$fx/out/fips-result.json" ] && jq -e '(.images | length) == 2' "$fx/out/fips-result.json" > /dev/null 2>&1 && ! grep -q 5247 "$fx/out/fips-result.json"; then ok "AC6 the result lists both images and does not report the certificate number (it is a documented mapping, not something a binary reports)"; else bad "AC6 fips-result.json shape, or it reports the certificate number"; fi
-if [ "$(grep -c '^docker run' "$work/log" 2> /dev/null || echo 0)" = 2 ] && [ -f "$work/fakedir/removed" ] && [ "$(wc -l < "$work/fakedir/removed")" -ge 2 ]; then ok "AC6 both candidate images were started and both containers removed"; else bad "AC6 each candidate must be started (docker run) and removed"; fi
+if [ "$(grep -c '^docker run' "$work/log" 2> /dev/null || echo 0)" = 4 ] && [ -f "$work/fakedir/removed" ] && [ "$(wc -l < "$work/fakedir/removed")" -ge 2 ]; then ok "AC6 both candidate images were started twice (status, then the AC19 TLS start) and the containers removed"; else bad "AC6 each candidate must be started (docker run) twice and removed"; fi
 # ---- REQ-SUP-001-AC39: docker load gets the layout's named members only (the three Check scripts that load a candidate) --------------------
 orphan=$(printf orphan | python3 -c 'import hashlib,sys;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
 plant_stray() { # LAYOUT: a root manifest.json (docker would read a layout holding one as a docker-save archive), a stray tar and a hash-valid blob nothing names
@@ -946,6 +983,51 @@ for v in fips production; do
   if ! grep -q '^docker' "$work/log"; then ok "AC6 F1 nothing was loaded or started behind the refused $v layout"; else bad "AC6 F1 docker ran on a layout that is not Build's: $(head -2 "$work/log" | tr '\n' '|')"; fi
   rm -rf "$fx/images/$v"; cp -R "$work/keep-$v" "$fx/images/$v"
 done
+# ---- REQ-CHAIN-006-AC19: the TLS 1.2 Extended Master Secret check of check-fips.sh (declared in the file header) ----------------
+# fakedir files (see the fake openssl): tls-<img>-<with|without> accept|refuse, nohello-<img>-<case>, ems-<img>-<case> N
+fail_on() { # fail_on LABEL IMAGE CASE: exit 1 and ONE line of the output names both the image and the case
+  local l=$1 img=$2 cs=$3; run "${FIPS[@]}"
+  if [ "$rc" = 1 ] && grep -i -- "$img" <<< "$out" | grep -Fqi -- "$cs"; then ok "$l (caught: ${out:0:70})"; else bad "$l -> rc=$rc, wanted exit 1 with a line naming '$img' and '$cs': ${out:0:160}"; fi
+}
+tls_removed() { # every TLS container the fake docker started was removed (by its id or its name); at least one was started
+  local n=0 cid nm
+  [ -s "$work/fakedir/tlsnames" ] || return 1
+  while read -r cid nm; do n=$((n + 1)); grep -Fq -e "$cid" "$work/fakedir/removed" 2> /dev/null || { [ -n "$nm" ] && grep -Fq -e "$nm" "$work/fakedir/removed" 2> /dev/null; } || return 1; done < "$work/fakedir/tlsnames"
+  [ "$n" -ge 1 ]
+}
+resetf; rm -f "$fx/out"/*; run "${FIPS[@]}"
+if [ "$rc" = 0 ]; then ok "AC19 fips refuses without EMS and accepts with it, production accepts both: exit 0"; else bad "AC19 the good run -> rc=$rc: ${out:0:160}"; fi
+if jq -e '(.images | map(select(.name == "fips")) | .[0] | .tls12_with_ems == "accepted" and .tls12_without_ems == "refused") and (.images | map(select(.name == "production")) | .[0] | .tls12_with_ems == "accepted" and .tls12_without_ems == "accepted")' "$fx/out/fips-result.json" > /dev/null 2>&1; then ok "AC19 fips-result.json carries tls12_with_ems and tls12_without_ems on each image (fips accepted/refused, production accepted/accepted)"; else bad "AC19 the four outcomes in fips-result.json: $(jq -c . "$fx/out/fips-result.json" 2>&1 | cut -c1-200)"; fi
+if [ "$(grep -c '^docker run' "$work/log")" = 4 ] && [ "$(grep -c FSCACHE_TLS_CERT "$work/fakedir/tlsrun" 2> /dev/null)" = 2 ] && [ "$(grep -c FSCACHE_TLS_KEY "$work/fakedir/tlsrun" 2> /dev/null)" = 2 ]; then ok "AC19 each image is started a second time with FSCACHE_TLS_CERT and FSCACHE_TLS_KEY"; else bad "AC19 the TLS starts: $(tr '\n' '|' < "$work/fakedir/tlsrun" 2> /dev/null | cut -c1-300)"; fi
+# the fake takes a handshake for "without" only when its OPENSSL_CONF holds -ExtendedMasterSecret, so two of each, per image, proves both settings were handed
+if [ "$(grep -c '^s_client fips with conf=' "$work/fakedir/sclient" 2> /dev/null)" = 1 ] && [ "$(grep -c '^s_client production with conf=' "$work/fakedir/sclient" 2> /dev/null)" = 1 ]; then ok "AC19 one handshake with EMS per image, made with no -ExtendedMasterSecret in OPENSSL_CONF"; else bad "AC19 handshakes with EMS seen: $(tr '\n' '|' < "$work/fakedir/sclient" 2> /dev/null)"; fi
+if [ "$(grep -c '^s_client [a-z]* without conf=/' "$work/fakedir/sclient" 2> /dev/null)" = 2 ]; then ok "AC19 the handshake without EMS ran under an OPENSSL_CONF file holding -ExtendedMasterSecret, for each image"; else bad "AC19 no-EMS handshakes seen: $(tr '\n' '|' < "$work/fakedir/sclient" 2> /dev/null)"; fi
+if [ -z "$(find "$fx/out" -type f ! -name '*.json' 2> /dev/null)" ] && ! grep -rlq -e '-----BEGIN' "$fx/out" 2> /dev/null && [ -s "$work/fakedir/openssl-req" ] && ! grep -q "$fx/out" "$work/fakedir/openssl-req" && ! grep -Eq -e "$fx/out|[ =]out/" "$work/fakedir/tlsrun" 2> /dev/null; then ok "AC19 the test certificate and key are made outside out/ and no PEM is left in it"; else bad "AC19 a certificate or key reached out/ (or none was made): $(find "$fx/out" -type f | tr '\n' ' ') req: $(cut -c1-200 "$work/fakedir/openssl-req" 2> /dev/null)"; fi
+if tls_removed; then ok "AC19 both TLS containers were removed after the good run"; else bad "AC19 TLS containers not removed: started [$(tr '\n' '|' < "$work/fakedir/tlsnames" 2> /dev/null)] removed [$(tr '\n' '|' < "$work/fakedir/removed" 2> /dev/null)]"; fi
+resetf; echo accept > "$work/fakedir/tls-fips-without"
+fail_on "AC19 fips accepting the handshake without EMS fails naming fips and tls12-without-ems" fips tls12-without-ems
+if tls_removed; then ok "AC19 the TLS containers are removed also when fips accepts without EMS"; else bad "AC19 no cleanup of the TLS containers after a failure: [$(tr '\n' '|' < "$work/fakedir/tlsnames" 2> /dev/null)] vs [$(tr '\n' '|' < "$work/fakedir/removed" 2> /dev/null)]"; fi
+resetf; echo refuse > "$work/fakedir/tls-fips-with"
+fail_on "AC19 fips refusing the handshake with EMS (never ready) fails naming fips and tls12-with-ems" fips tls12-with-ems
+if tls_removed; then ok "AC19 the TLS containers are removed also when the handshake with EMS never succeeds"; else bad "AC19 no cleanup after a with-EMS timeout: [$(tr '\n' '|' < "$work/fakedir/tlsnames" 2> /dev/null)] vs [$(tr '\n' '|' < "$work/fakedir/removed" 2> /dev/null)]"; fi
+resetf; echo refuse > "$work/fakedir/tls-production-without"
+fail_on "AC19 production refusing the handshake without EMS fails naming production and tls12-without-ems" production tls12-without-ems
+if tls_removed; then ok "AC19 the TLS containers are removed also when production refuses without EMS"; else bad "AC19 no cleanup after a production failure"; fi
+resetf; echo refuse > "$work/fakedir/tls-production-with"
+fail_on "AC19 production refusing the handshake with EMS fails naming production and tls12-with-ems" production tls12-with-ems
+resetf; echo 1 > "$work/fakedir/ems-fips-without"
+fail_on "AC19 a refusal whose trace holds an extended_master_secret extension (the client did not leave EMS out) fails naming fips and tls12-without-ems" fips tls12-without-ems
+resetf; : > "$work/fakedir/nohello-fips-without"
+fail_on "AC19 a refusal whose trace holds no ClientHello (the client never spoke) fails naming fips and tls12-without-ems" fips tls12-without-ems
+resetf; : > "$work/fakedir/nohello-production-without"
+fail_on "AC19 production accepting without EMS but with no ClientHello in the trace fails naming production and tls12-without-ems" production tls12-without-ems
+resetf; echo 0 > "$work/fakedir/ems-fips-with"
+fail_on "AC19 a handshake with EMS whose trace holds no extended_master_secret extension fails naming fips and tls12-with-ems" fips tls12-with-ems
+resetf; : > "$work/fakedir/nohello-production-with"
+fail_on "AC19 a handshake with EMS whose trace holds no ClientHello fails naming production and tls12-with-ems" production tls12-with-ems
+resetf; echo 1 > "$work/fakedir/ems-production-without"
+fail_on "AC19 production's trace without EMS holding an extended_master_secret extension fails naming production and tls12-without-ems" production tls12-without-ems
+rm -f "$fx/out/fips-result.json" "$fake/openssl"
 # ---- the artifact checks ported from stage-acceptance-artifacts.yml: bin/check-artifacts.sh ----------------------
 # artifact checks (each Linux amd64 binary executes: it starts, answers /healthz and round-trips a key), REQ-FIPS-001-AC1 (the module selection is
 # read from the binary's build info), REQ-FIPS-001-AC2 and REQ-FIPS-002-AC1 (three runtime postures; the forced-standard build never claims the module),
