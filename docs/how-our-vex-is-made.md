@@ -49,7 +49,7 @@ Nothing decides alone: the auditor never pushes to `main`, tags a release or pos
 2. The pull request is a draft for a person to review, unless the maintainers have turned auto-merge on. Even then it merges only after all required checks pass.
 3. Once merged, the statement is in `.vex/` and ships with the next release, with the Inspector and CSAF files generated from it. See [Using our VEX files in your scanner](scanning.md#using-our-vex-files-in-your-scanner).
 
-The daily run is a dry run unless the maintainers have switched the schedule to live: it judges everything and writes its report, but opens no pull requests or issues.
+The auditor runs every day after the rescan, judges everything and acts on its findings: it writes its report and opens the pull requests and issues described above.
 
 ## Where you can see it
 
