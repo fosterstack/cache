@@ -45,4 +45,4 @@ If the old server did not exit cleanly, the new one reconciles the store before 
 
 ## Go back
 
-Roll back the way you rolled out. Before you do, copy the data volume, or start the earlier version on a fresh data directory ([resetting the cache](docker-deploy.md#resetting-the-cache)).
+An earlier version can run on the data directory a later one wrote, but it may not find every entry. Nothing is lost that a build can't make again: if you see errors after going back, [reset the cache](docker-deploy.md#resetting-the-cache) and the next builds refill it.
