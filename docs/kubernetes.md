@@ -188,7 +188,7 @@ The server has no readiness signal for disk trouble, so a pod with a bad disk st
 
 ### Startup and reconcile
 
-After an unclean shutdown the server reconciles its stores before it serves ([crash recovery](crash-recovery.md)). The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends, so the kubelet kills it about 30 seconds later, and the next start begins the reconcile from the beginning. The result is `CrashLoopBackOff`.
+After an unclean shutdown the server reconciles its stores before it serves. The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends, so the kubelet kills it about 30 seconds later, and the next start begins the reconcile from the beginning. The result is `CrashLoopBackOff`.
 
 Add a startup probe, which holds the other two probes off until it first succeeds:
 
