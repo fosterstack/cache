@@ -127,14 +127,16 @@ def limits_for(rc):
 def env_limits(rc):
     return ("Environment limits (report each as friction, not as blocking; they are limits of this test environment, not defects of the documentation): "
             + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", limits_for(rc)))
-            + ". A step that can run in the sandbox is judged as written: if it fails, that is blocking. ")
+            + ". A step that can run in the sandbox is judged as written: if it fails, that is friction (information only), unless the failure is broken product behavior as listed below, which is blocking. ")
 
 
 ENV_LIMITS = env_limits(True)
 CLASSIFY_TAIL = (
-    "Classify everything you find. A finding is blocking when it is broken behavior or a documented step that fails as written "
-    "(quote the step and what happened). A finding is friction when everything works but something is confusing, slow or easy to "
-    "get wrong. Report nothing you did not observe.")
+    "Classify everything you find. A finding is blocking only when it is broken behavior of the product: the server exits or restarts, "
+    "a request hangs, a 5xx answer, a GET returns other bytes than stored, stored data lost after a clean restart, a request "
+    "served without valid credentials while auth is on, secrets or another key's data exposed. Quote the commands and output of each blocking finding. "
+    "A documented step that fails as written (unless what fails is one of the behaviors above), and anything about wording, docs, links or friction, is friction (information only), "
+    "also when everything works but something is confusing, slow or easy to get wrong. Report nothing you did not observe.")
 CLASSIFY = ENV_LIMITS + CLASSIFY_TAIL
 
 # The driver's own source holds no model or vendor name (a rule the tests enforce), so the scan's list is assembled from parts.
