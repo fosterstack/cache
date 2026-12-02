@@ -98,14 +98,16 @@ mkdir "$tmp/tls" && chmod 755 "$tmp/tls"
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -keyout "$tmp/tls/key.pem" -out "$tmp/tls/cert.pem" -subj /CN=localhost -days 1 > /dev/null 2>&1 || fail "the test certificate could not be made"
 chmod 644 "$tmp/tls/key.pem" "$tmp/tls/cert.pem"
 printf '%s\n' 'openssl_conf = openssl_init' '[openssl_init]' 'ssl_conf = ssl_sect' '[ssl_sect]' 'system_default = system_default_sect' '[system_default_sect]' 'Options = -ExtendedMasterSecret' > "$tmp/no-ems.cnf"
-# hs IMAGE CASE PORT: one TLS 1.2 handshake, with EMS (the client's default) or, under the configuration above, without it; prints accepted or refused.
-# The trace goes to $tmp/IMAGE-CASE.trace, which trace_ok reads.
+# hs IMAGE CASE PORT: one TLS 1.2 handshake, with EMS (the client's default) or, under the configuration above, without it; prints accepted, refused or failed.
+# refused is only the server's fatal alert in the trace (a Received Record holding Level=fatal); any other non-zero exit (EOF, reset, a timeout, an alert the
+# client sent itself) is failed: no proof the server rejected anything. The trace goes to $tmp/IMAGE-CASE.trace, which trace_ok reads.
 hs() {
   if [ "$2" = with ]; then
-    openssl s_client -connect "127.0.0.1:$3" -tls1_2 -trace < /dev/null > "$tmp/$1-$2.trace" 2>&1 && echo accepted || echo refused
+    openssl s_client -connect "127.0.0.1:$3" -tls1_2 -trace < /dev/null > "$tmp/$1-$2.trace" 2>&1 && { echo accepted; return; }
   else
-    OPENSSL_CONF="$tmp/no-ems.cnf" openssl s_client -connect "127.0.0.1:$3" -tls1_2 -trace < /dev/null > "$tmp/$1-$2.trace" 2>&1 && echo accepted || echo refused
+    OPENSSL_CONF="$tmp/no-ems.cnf" openssl s_client -connect "127.0.0.1:$3" -tls1_2 -trace < /dev/null > "$tmp/$1-$2.trace" 2>&1 && { echo accepted; return; }
   fi
+  awk '/^Sent Record/ {r = 0} /^Received Record/ {r = 1} r && /Level=fatal/ {f = 1} END {exit !f}' "$tmp/$1-$2.trace" && echo refused || echo failed
 }
 # trace_ok IMAGE CASE: the trace shows the ClientHello, so a refusal is not a client that never spoke, and the EMS extension is in the hello exactly when it
 # should be.
@@ -130,11 +132,13 @@ for v in production fips; do
   without=refused
   if [ "$with" = accepted ]; then without=$(hs "$v" without "$port"); fi
   if [ "$with" != accepted ]; then
-    echo "check-fips: $v: tls12-with-ems: a TLS 1.2 handshake with EMS must be accepted; it was refused" >&2; docker logs "$name" >&2 || true; failed=1
+    echo "check-fips: $v: tls12-with-ems: a TLS 1.2 handshake with EMS must be accepted; it was not" >&2; docker logs "$name" >&2 || true; failed=1
   elif ! trace_ok "$v" with; then
     echo "check-fips: $v: tls12-with-ems: the trace of the handshake shows no ClientHello with the EMS extension, so the case proves nothing" >&2; failed=1
   elif ! trace_ok "$v" without; then
     echo "check-fips: $v: tls12-without-ems: the trace of the handshake shows no ClientHello, or one that still offers the EMS extension, so the case proves nothing" >&2; failed=1
+  elif [ "$without" = failed ]; then
+    echo "check-fips: $v: tls12-without-ems: the handshake ended with no fatal alert from the server (EOF, reset or an error), so it is neither accepted nor refused" >&2; failed=1
   elif [ "$v" = fips ] && [ "$without" != refused ]; then
     echo "check-fips: fips: tls12-without-ems: the -fips image must refuse a TLS 1.2 handshake without EMS; it accepted it" >&2; failed=1
   elif [ "$v" = production ] && [ "$without" != accepted ]; then

@@ -812,6 +812,7 @@ exit 7
 EOF
 # fake openssl for the AC19 handshakes. `req -x509 ... -keyout K -out C` writes PEM-looking files. `s_client` prints a trace and exits per scenario
 # files in $FAKE_DIR (all optional): tls-<img>-<with|without> holds accept or refuse (default: fips refuses without EMS, everything else accepts);
+# a third value eof (no alert, only write:errno=104) or selfalert (a fatal alert the client SENT) makes the handshake fail with no alert from the server
 # nohello-<img>-<case> prints no ClientHello; ems-<img>-<case> holds how many extended_master_secret lines the trace shows (default 1 with, 0 without).
 # The image comes from the port of -connect (40001 production, 40002 fips); the case from OPENSSL_CONF (a file holding -ExtendedMasterSecret = without).
 cat > "$fake/openssl" <<'EOF'
@@ -836,6 +837,8 @@ case "$1" in
        fi
        d=accept; [ "$v-$case" = fips-without ] && d=refuse; [ -f "$FAKE_DIR/tls-$v-$case" ] && d=$(cat "$FAKE_DIR/tls-$v-$case")
        if [ "$d" = accept ]; then printf 'Received Record\n      Type = ServerHello (2)\nCipher is ECDHE-ECDSA-AES128-GCM-SHA256\n'; exit 0; fi
+       [ "$d" = eof ] && { printf 'write:errno=104\n'; exit 1; }
+       [ "$d" = selfalert ] && { printf 'Sent Record\nHeader:\n  Content Type = Alert (21)\n    Level=fatal, description=handshake_failure\n'; exit 1; }
        printf 'Received Record\n  Content Type = Alert (21)\n    Level=fatal, description=handshake_failure\nno peer certificate available\n'; exit 1;;
   *) echo "fake openssl: unexpected arguments: $*" >&2; exit 64;;
 esac
@@ -1027,6 +1030,15 @@ resetf; : > "$work/fakedir/nohello-production-with"
 fail_on "AC19 a handshake with EMS whose trace holds no ClientHello fails naming production and tls12-with-ems" production tls12-with-ems
 resetf; echo 1 > "$work/fakedir/ems-production-without"
 fail_on "AC19 production's trace without EMS holding an extended_master_secret extension fails naming production and tls12-without-ems" production tls12-without-ems
+resetf; echo eof > "$work/fakedir/tls-fips-without"
+fail_on "AC19 fips whose handshake without EMS ends in EOF with no alert from the server fails naming fips and tls12-without-ems" fips tls12-without-ems
+if ! jq -e '.images | map(select(.name == "fips")) | .[0] | .tls12_without_ems == "refused"' "$fx/out/fips-result.json" > /dev/null 2>&1; then ok "AC19 an EOF without an alert is not recorded as refused"; else bad "AC19 EOF recorded as refused: $(jq -c . "$fx/out/fips-result.json" 2>&1 | cut -c1-200)"; fi
+if tls_removed; then ok "AC19 the TLS containers are removed also when the handshake without EMS ends in EOF"; else bad "AC19 no cleanup after an EOF: [$(tr '\n' '|' < "$work/fakedir/tlsnames" 2> /dev/null)] vs [$(tr '\n' '|' < "$work/fakedir/removed" 2> /dev/null)]"; fi
+resetf; echo selfalert > "$work/fakedir/tls-fips-without"
+fail_on "AC19 fips whose only fatal alert in the trace was sent by the client fails naming fips and tls12-without-ems" fips tls12-without-ems
+if ! jq -e '.images | map(select(.name == "fips")) | .[0] | .tls12_without_ems == "refused"' "$fx/out/fips-result.json" > /dev/null 2>&1; then ok "AC19 a fatal alert only the client sent is not recorded as refused"; else bad "AC19 a self-sent alert recorded as refused: $(jq -c . "$fx/out/fips-result.json" 2>&1 | cut -c1-200)"; fi
+resetf; echo eof > "$work/fakedir/tls-production-without"
+fail_on "AC19 production whose handshake without EMS ends in EOF fails naming production and tls12-without-ems" production tls12-without-ems
 rm -f "$fx/out/fips-result.json" "$fake/openssl"
 # ---- the artifact checks ported from stage-acceptance-artifacts.yml: bin/check-artifacts.sh ----------------------
 # artifact checks (each Linux amd64 binary executes: it starts, answers /healthz and round-trips a key), REQ-FIPS-001-AC1 (the module selection is
