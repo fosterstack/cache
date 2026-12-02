@@ -185,6 +185,9 @@ REVIEWED_CA = [
     ("README.md",
         'There is no base image, no CA certificate bundle, no shell to exec into and no package '
         'manager.'),
+    ("SECURITY.md",
+        'The image carries no CA certificate bundle, so the server holds no list of trusted '
+        'certificate authorities and could not open a verified TLS connection to an outside server.'),
     ("docs/docker-deploy.md",
         'The image has no CA certificate bundle, so the server cannot verify any outside '
         'certificate;'),

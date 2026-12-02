@@ -66,7 +66,7 @@ Each line must print `OK`. (`base64 -d` works on GNU coreutils and on macOS 14 a
 | Tag | What it is |
 |---|---|
 | `X.Y.Z` | The production image. Deploy this one. |
-| `X.Y.Z-fips` | The same source built with `GOFIPS140=v1.0.0`, Go's FIPS 140-3 validated module. See [FIPS 140-3](fips.md). |
+| `X.Y.Z-fips` | The same source built with `GOFIPS140=v1.0.0` <!-- pinned: upstream -->, Go's FIPS 140-3 validated module. See [FIPS 140-3](fips.md). |
 | `X.Y` | Floating: moves to every final release of that line. |
 | `X` and `latest` | Floating: move only when the release is the highest released version. |
 
