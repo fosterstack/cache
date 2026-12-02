@@ -1568,7 +1568,7 @@ for p, text in rows.items():          # every persona is told how to classify wh
     assert "these tools are not in the sandbox: gh, docker, jq" in low and "kubectl exec" in low, (p, "the missing tools are not named exactly")
     assert "report each as friction, not as blocking" in low, (p, low[-700:])
     assert "never as a step that" not in low, (p, "a blanket exemption of documented steps is back")
-    assert "a step that can run in the sandbox is judged as written" in low, (p, "steps that can run must be judged")
+    assert "a step that can run in the sandbox is judged as written: if it fails, that is friction (information only)" in low, (p, "a failing documented step is friction now")
 PY
 CASE="the environment limits are NAMED, once each, in the prompt and in the encrypted report header (advisor 0250/0207, step 8 round 2): (a) a foreground kubectl port-forward cannot be held across disposable actions, (b) no pre-seeded Jenkins job or credentials and no GitLab server or runner registration, (c) gh, docker, jq not in the sandbox and kubectl exec not permitted, (d) the provenance step needing GitHub's attestation store (gh attestation verify) cannot run; they are friction, never blocking; a step that CAN run is judged as written; the counter's attribution limit (3 seconds) is in every header too"
 check python3 - "$work/clean" "$(out clean)" <<'PY'
@@ -1580,7 +1580,7 @@ for p, t in rows.items():
     low = t.lower()
     for it in ITEMS:
         assert low.count(it) == 1, (p, it, low.count(it))
-    assert low.count("a step that can run in the sandbox is judged as written") == 1, p
+    assert low.count("a step that can run in the sandbox is judged as written: if it fails, that is friction (information only)") == 1, p
     assert "metrics endpoint only" in rows["maven-jenkins-ci"].lower()
 import re
 for p in rows:
@@ -2063,13 +2063,13 @@ assert "never returns" in low or "does not return" in low or "never return" in l
 oc = m.INSTRUCTIONS["on-call-engineer"].lower()
 assert "logs -f" not in oc and "--kubeconfig" not in oc, oc
 PY
-CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is judged as written: if it fails, that is blocking.'; it is still introduced as friction, not as blocking"
+CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is judged as written: if it fails, that is friction (information only).'; it is still introduced as friction, not as blocking"
 check python3 - "$work/rc3" "$driver" <<'PY'
 import importlib.util, json, sys
 rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
 sp = importlib.util.spec_from_file_location("drv", sys.argv[2]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
 E = "(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)"
-END = ". A step that can run in the sandbox is judged as written: if it fails, that is blocking. "
+END = ". A step that can run in the sandbox is judged as written: if it fails, that is friction (information only). "
 assert len(rows) == 4 and E in m.ENV_LIMITS, (list(rows), m.ENV_LIMITS)
 for t in list(rows.values()) + [m.CLASSIFY]:
     assert t.count(E) == 1, t
@@ -2078,6 +2078,28 @@ for t in list(rows.values()) + [m.CLASSIFY]:
     assert "(f)" not in t and "report each as friction, not as blocking" in t
 for k, lim in zip("abcd", m.LIMITS[:4]):
     assert "(%s) %s" % (k, lim) in m.ENV_LIMITS, k
+PY
+CASE="docs are information only (owner, Dec 1-2): every persona's prompt and CLASSIFY say a finding is blocking ONLY for broken product behavior (the server exits or restarts, a request hangs, a 5xx answer, a GET returns other bytes than stored, stored data lost after a clean restart, a request served without valid credentials while auth is on, secrets or another key's data exposed), that a documented step failing as written and anything about wording, docs, links or friction is friction (information only), that blocking findings quote the commands and output; the old doc-step-blocks wording is gone"
+check python3 - "$work/rc3" "$driver" <<'PY'
+import importlib.util, json, sys
+rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
+sp = importlib.util.spec_from_file_location("drv", sys.argv[2]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+BLOCKING = ("the server exits or restarts", "a request hangs", "a 5xx answer", "a get returns other bytes than stored",
+            "stored data lost after a clean restart", "a request served without valid credentials while auth is on",
+            "secrets or another key's data exposed")
+assert len(rows) == 4, list(rows)
+for name, t in list(rows.items()) + [("CLASSIFY", m.CLASSIFY)]:
+    low = " ".join(t.lower().split())
+    assert "blocking only when" in low, (name, "blocking is limited to broken product behavior")
+    for b in BLOCKING:
+        assert b in low, (name, b)
+    assert "a documented step that fails as written" in low, (name, "the doc step is named")
+    assert "is friction (information only)" in low, (name, "docs are information only")
+    assert "wording, docs, links or friction" in low, (name, "wording, docs and links are friction")
+    assert "quote the commands and output" in low, (name, "blocking findings quote commands and output")
+    assert "report nothing you did not observe" in low, name
+    assert "fails as written (quote the step" not in low, (name, "old doc-step-blocks rule")
+    assert "if it fails, that is blocking" not in low, (name, "old env-limits rule")
 PY
 CASE="environment limits (e) belong to --mode rc only: the rc report line carries (e); the --mode release instructions and report carry (a)-(d) and no '(e)' and no 'is not published yet' (the release under test is published)"
 check python3 - "$work/rel1" "$(out rel1)" "$(out rc3)" <<'PY'
