@@ -503,6 +503,11 @@ VERIFY_ONLY = re.compile(r"\b(?:cosign verify-blob-attestation|cosign verify-att
                          r"|cosign verify)(?![\w-])")
 
 
+# The names of a TLS feature (the OpenSSL option and the trace word of the Extended Master Secret, RFC 7627), not credentials: exactly these two tokens,
+# whole, are not scanned. "secret" anywhere else, and these names with any other letter, digit or underscore around them, stay refused.
+TLS_EMS = re.compile(r"(?<!\w)(?:ExtendedMasterSecret|extended_master_secret)(?!\w)")
+
+
 def plain(files):
     bad = []
     for f in files:
@@ -511,7 +516,7 @@ def plain(files):
         for n, l in enumerate(open(f).read().split("\n"), 1):
             if os.path.basename(f) == "check-guide.sh":
                 l = VERIFY_ONLY.sub("", l)
-            m = SIGNING.search(l)
+            m = SIGNING.search(TLS_EMS.sub("", l))
             if m:
                 bad.append("%s:%d names %r: a check script knows nothing about signing, registries, secrets or tokens" % (f, n, m.group(0)))
     return bad

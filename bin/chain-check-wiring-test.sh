@@ -489,6 +489,19 @@ pv p_okv     'case "$1 $2" in "cosign verify"|"cosign verify-attestation"|"cosig
 pm p_okg     check-guide.sh     'gh attestation verify "oci://$REF" --owner o' 'attest' \
    "AC8 the guide check may no longer name gh attestation verify (F2: it verifies by identity)"
 pm p_com     check-fips.sh      '# cosign sign is not used here'      'cosign'            "AC8 a signer named in a comment (over-reports by design)"
+# the two TLS protocol names ExtendedMasterSecret and extended_master_secret are allowed as whole tokens only
+pv p_ems1    'openssl s_client -connect h:443 -ExtendedMasterSecret'                    "AC8 the TLS option -ExtendedMasterSecret is not a secret"
+pv p_ems2    'grep -q extended_master_secret out.txt'                                   "AC8 the TLS extension name extended_master_secret is not a secret"
+pv p_ems3    '# the extended_master_secret extension, as the -ExtendedMasterSecret option names it' "AC8 both TLS names in a comment"
+pm p_emsb    check-guide.sh     'echo secret'                                           'secret' "AC8 a bare secret is still caught"
+pm p_emss    check-guide.sh     'echo "$SIGNING_SECRET"'                                'secret' "AC8 SIGNING_SECRET is still caught"
+pm p_emsp    check-guide.sh     'echo "${{ secrets.X }}"'                               'secret' "AC8 secrets. is still caught"
+pm p_emsn1   check-guide.sh     'x=MyExtendedMasterSecret'                              'secret' "AC8 letters before ExtendedMasterSecret are still caught"
+pm p_emsn2   check-guide.sh     'x=ExtendedMasterSecrets'                               'secret' "AC8 letters after ExtendedMasterSecret are still caught"
+pm p_emsn3   check-guide.sh     'x=xextended_master_secret'                             'secret' "AC8 a letter before extended_master_secret is still caught"
+pm p_emsn4   check-guide.sh     'x=extended_master_secret_x'                            'secret' "AC8 a suffix after extended_master_secret is still caught"
+pm p_emsn5   check-guide.sh     'x=ExtendedMasterSecret2'                               'secret' "AC8 a digit after ExtendedMasterSecret is still caught"
+pm p_emsn6   check-guide.sh     'extended_master_secret and secret'                     'secret' "AC8 an allowed name beside a bare secret is still caught"
 mkdir -p "$work/l" && python3 - "$work/l" <<'PY'
 import json, os, sys
 w = sys.argv[1]

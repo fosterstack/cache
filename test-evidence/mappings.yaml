@@ -1441,6 +1441,9 @@ mappings:
   - ac: REQ-CHAIN-006-AC6
     evidence:
       - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
+  - ac: REQ-CHAIN-006-AC19
+    evidence:
+      - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
   # The credited suite plans the guide's commands; it does not prove the empty cannot-run list.
   - ac: REQ-CHAIN-006-AC7
     evidence:

@@ -6,6 +6,8 @@
 # report fips140 false with the note off. Anything else, or a status
 # that cannot be read, fails naming the image. Writes OUT/fips-result.json with what each image reported: the booleans and the module
 # version only. The certificate number is a documented mapping, not something a binary reports, so it is never written here.
+# Then (REQ-CHAIN-006-AC19) each image is started again with TLS on a throwaway certificate and takes two TLS 1.2 handshakes, with and without the
+# EMS extension (RFC 7627): the -fips image must refuse the one without, the production image must accept both. The outcomes are written beside the status fields.
 set -euo pipefail
 LGROOT=$PWD
 lg() { (cd "$LGROOT" && sh bin/loopback-get.sh "$@"); }   # every request to the cache under test goes through the loopback helper (REQ-SUP-001-AC24)
@@ -38,7 +40,7 @@ trap 'rm -rf "$tmp"' EXIT   # no docker has run yet: the container cleanup below
 # Round 1 F1: the images are the ones Build recorded, bound to digests.json before anything is loaded or started; the bind also lists the files of each
 # layout docker may be given (REQ-SUP-001-AC39)
 python3 bin/check-bind.py --digests "$digests" --images "$images" || exit 1
-cleanup() { rm -rf "$tmp"; for v in production fips; do docker rm -f "fscache-check-$v" > /dev/null 2>&1 || true; done; }
+cleanup() { rm -rf "$tmp"; for v in production fips; do docker rm -f "fscache-check-$v" "fscache-check-$v-tls" > /dev/null 2>&1 || true; done; }
 trap cleanup EXIT
 
 # The -fips image's note is compared WHOLE and together with its boolean (round 1 F5): the note the validated build reports is the documented mapping of
@@ -89,6 +91,61 @@ for v in production fips; do
   esac
   results=$(jq -c --arg n "$v" --arg d "$d" --argjson f "$fips" --argjson m "$module" '. + [{name: $n, digest: $d, fips140: $f, validated_module: $m}]' <<< "$results")
 done
-jq -n --argjson i "$results" '{images: $i}' > "$out/fips-result.json"
+
+# ---- TLS 1.2 with and without EMS (REQ-CHAIN-006-AC19) ----
+# The test certificate is thrown away with $tmp. The image runs as another user, so the files are made readable to all.
+mkdir "$tmp/tls" && chmod 755 "$tmp/tls"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -keyout "$tmp/tls/key.pem" -out "$tmp/tls/cert.pem" -subj /CN=localhost -days 1 > /dev/null 2>&1 || fail "the test certificate could not be made"
+chmod 644 "$tmp/tls/key.pem" "$tmp/tls/cert.pem"
+printf '%s\n' 'openssl_conf = openssl_init' '[openssl_init]' 'ssl_conf = ssl_sect' '[ssl_sect]' 'system_default = system_default_sect' '[system_default_sect]' 'Options = -ExtendedMasterSecret' > "$tmp/no-ems.cnf"
+# hs IMAGE CASE PORT: one TLS 1.2 handshake, with EMS (the client's default) or, under the configuration above, without it; prints accepted, refused or failed.
+# refused is only the server's fatal alert in the trace (a Received Record holding Level=fatal); any other non-zero exit (EOF, reset, a timeout, an alert the
+# client sent itself) is failed: no proof the server rejected anything. The trace goes to $tmp/IMAGE-CASE.trace, which trace_ok reads.
+hs() {
+  if [ "$2" = with ]; then
+    openssl s_client -connect "127.0.0.1:$3" -tls1_2 -trace < /dev/null > "$tmp/$1-$2.trace" 2>&1 && { echo accepted; return; }
+  else
+    OPENSSL_CONF="$tmp/no-ems.cnf" openssl s_client -connect "127.0.0.1:$3" -tls1_2 -trace < /dev/null > "$tmp/$1-$2.trace" 2>&1 && { echo accepted; return; }
+  fi
+  awk '/^Sent Record/ {r = 0} /^Received Record/ {r = 1} r && /Level=fatal/ {f = 1} END {exit !f}' "$tmp/$1-$2.trace" && echo refused || echo failed
+}
+# trace_ok IMAGE CASE: the trace shows the ClientHello, so a refusal is not a client that never spoke, and the EMS extension is in the hello exactly when it
+# should be.
+trace_ok() {
+  local want=0 n
+  [ "$2" = with ] && want=1
+  grep -q ClientHello "$tmp/$1-$2.trace" || return 1
+  n=$(grep -c 'extended_master_secret' "$tmp/$1-$2.trace" || true)
+  if [ "$want" = 1 ]; then [ "$n" -ge 1 ]; else [ "$n" = 0 ]; fi
+}
+tls="{}"
+for v in production fips; do
+  name="fscache-check-$v-tls"
+  if [ "$v" = fips ]; then docker run --pull=never -d --name "$name" -p 127.0.0.1::8080 -v "$tmp/tls:/tls:ro" -e FSCACHE_TLS_CERT=/tls/cert.pem -e FSCACHE_TLS_KEY=/tls/key.pem localhost/fscache-fips-image > /dev/null; else docker run --pull=never -d --name "$name" -p 127.0.0.1::8080 -v "$tmp/tls:/tls:ro" -e FSCACHE_TLS_CERT=/tls/cert.pem -e FSCACHE_TLS_KEY=/tls/key.pem localhost/fscache-production-image > /dev/null; fi || {
+    echo "check-fips: $v: the image did not start with TLS" >&2; failed=1; continue
+  }
+  port=$(docker port "$name" 8080/tcp | sed -n '1s/.*://p')
+  with=refused
+  for _ in $(seq 20); do   # the first handshake with EMS also waits for the server to listen
+    with=$(hs "$v" with "$port"); [ "$with" = accepted ] && break; sleep 0.5
+  done
+  without=refused
+  if [ "$with" = accepted ]; then without=$(hs "$v" without "$port"); fi
+  if [ "$with" != accepted ]; then
+    echo "check-fips: $v: tls12-with-ems: a TLS 1.2 handshake with EMS must be accepted; it was not" >&2; docker logs "$name" >&2 || true; failed=1
+  elif ! trace_ok "$v" with; then
+    echo "check-fips: $v: tls12-with-ems: the trace of the handshake shows no ClientHello with the EMS extension, so the case proves nothing" >&2; failed=1
+  elif ! trace_ok "$v" without; then
+    echo "check-fips: $v: tls12-without-ems: the trace of the handshake shows no ClientHello, or one that still offers the EMS extension, so the case proves nothing" >&2; failed=1
+  elif [ "$without" = failed ]; then
+    echo "check-fips: $v: tls12-without-ems: the handshake ended with no fatal alert from the server (EOF, reset or an error), so it is neither accepted nor refused" >&2; failed=1
+  elif [ "$v" = fips ] && [ "$without" != refused ]; then
+    echo "check-fips: fips: tls12-without-ems: the -fips image must refuse a TLS 1.2 handshake without EMS; it accepted it" >&2; failed=1
+  elif [ "$v" = production ] && [ "$without" != accepted ]; then
+    echo "check-fips: production: tls12-without-ems: the production image must accept a TLS 1.2 handshake without EMS; it refused it" >&2; failed=1
+  fi
+  tls=$(jq -c --arg n "$v" --arg a "$with" --arg b "$without" '. + {($n): {tls12_with_ems: $a, tls12_without_ems: $b}}' <<< "$tls")
+done
+jq -n --argjson i "$results" --argjson t "$tls" '{images: ($i | map(. + ($t[.name] // {})))}' > "$out/fips-result.json"
 [ "$failed" = 0 ] || exit 1
 echo "check-fips: the -fips image runs the validated module v1.0.0 and the production image reports FIPS off"
