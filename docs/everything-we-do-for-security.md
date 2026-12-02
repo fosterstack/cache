@@ -38,6 +38,7 @@ is the short policy: what we promise and how to report a vulnerability.
 - **Three packages per image, no base image.** The production and `-fips` images each hold three packages (our binary, our base layout and time zone data), built from scratch with [apko](https://github.com/chainguard-dev/apko). There is no shell and no package manager ([apko.yaml](../build/apko.yaml), [apko-fips.yaml](../build/apko-fips.yaml)).
 - **No CA certificate bundle.** Neither image carries one, so the server cannot open a verified TLS connection to any outside server. It makes none, and serves HTTPS only from the certificate and key you give it ([SECURITY.md](../SECURITY.md#data-handling)).
 - **Package and image builds run with no network.** The package build and the image assembly each run with the network cut off, from pinned inputs only: our archive checked against recorded hashes, a pinned Go toolchain and lock files ([build-apk.sh](../bin/build-apk.sh), [assemble-image.sh](../bin/assemble-image.sh)).
+- **Each package builds in a sandbox.** melange builds every package inside a bubblewrap sandbox with the network cut off, and the build job holds no key, token or secret; its records are made under a throwaway key ([build-apk-helper.py](../bin/build-apk-helper.py), [release.yml](../.github/workflows/release.yml)).
 - **Pinned base packages and tools.** Image packages come from our own archive,
   named by digest and checked against recorded hashes. Build tools are downloaded at
   an exact version and checked against a checksum before they run.
@@ -75,6 +76,7 @@ is the short policy: what we promise and how to report a vulnerability.
 - **An automated audit.** Each day an automated auditor reads every finding against
   the code and our VEX statements and writes up what each one needs
   ([auditor](../.github/workflows/auditor.yml)).
+- **Known-exploited CVEs count as critical.** When the daily auditor reads the findings on main's candidate image, a CVE on CISA's Known Exploited Vulnerabilities list is held to the same bar as a Critical one. If the list cannot be downloaded, every unfixed finding is held to that bar ([auditor-run.py](../.github/agent/bin/auditor-run.py)).
 - **Exceptions are public.** The only way to except a finding is an OpenVEX
   statement with a justification, published with each release ([`.vex/`](../.vex/),
   [using our VEX](using-our-vex.md)).
