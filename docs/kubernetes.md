@@ -499,6 +499,32 @@ The four manifests reference each other by name, so apply them together as writt
 
 ## Verify what you're running
 
-To check the image is the one we signed before it goes into a cluster, see [Verify our images](verify-images.md). It includes a
-[Kyverno policy](verify-images.md#5-enforcing-this-in-your-own-cluster-kyverno)
-to enforce the check at admission.
+To check the image is the one we signed before it goes into a cluster, see [Verify a release](verify-release.md).
+
+To make your cluster require our signature at admission, start from this Kyverno policy. Put the contents of `release.rsa.pub` in the key.
+
+```yaml
+apiVersion: kyverno.io/v1
+kind: ClusterPolicy
+metadata:
+  name: require-fosterstack-cache-signature
+spec:
+  validationFailureAction: Enforce
+  background: false
+  rules:
+    - name: verify-signature
+      match:
+        any:
+          - resources:
+              kinds: ["Pod"]
+      verifyImages:
+        - imageReferences:
+            - "ghcr.io/fosterstack/cache:*"
+          attestors:
+            - entries:
+                - keys:
+                    publicKeys: |-
+                      -----BEGIN PUBLIC KEY-----
+                      (the contents of release.rsa.pub)
+                      -----END PUBLIC KEY-----
+```

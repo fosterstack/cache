@@ -1481,13 +1481,13 @@ def cosign_operation(argv):
     return (sub, pos, flags) if sub else None
 
 
-# the ONLY flags a proving `cosign verify` may carry (docs/verify-images.md shows exactly the identity and the issuer, or `--key release.rsa.pub` from v0.3.0; the rest is presentation). Anything else - another --key,
+# the ONLY flags a proving `cosign verify` may carry (docs/verify-release.md shows `--key release.rsa.pub`; before v0.3.0 the guide showed the identity and the issuer; the rest is presentation). Anything else - another --key,
 # --certificate, --offline, --insecure-ignore-*, a trusted root or Rekor override - changes WHAT is verified, so it proves nothing about FosterStack's signature.
 PROOF_FLAGS = {"--certificate-identity", "--certificate-identity-regexp", "--certificate-oidc-issuer", "-o", "--output", "--verbose", "-d", "--platform", "-a", "--annotations"}
-RELEASE_KEY_FILE = "release.rsa.pub"                                  # docs/verify-images.md: the release public key, fetched as build/keys/release.rsa.pub at the tag
+RELEASE_KEY_FILE = "release.rsa.pub"                                  # docs/verify-release.md: the release public key, made by the steps of docs/verify-key.md
 IDENTITY_FLAGS = {"--certificate-identity", "--certificate-identity-regexp", "--certificate-oidc-issuer"}
-OIDC_ISSUER = "https://token.actions.githubusercontent.com"       # docs/verify-images.md: --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
-PROMOTION_WORKFLOW = "stage-promote.yml"                           # docs/verify-images.md: the current chain signs the public image in stage-promote.yml
+OIDC_ISSUER = "https://token.actions.githubusercontent.com"       # the identity form of releases before v0.3.0: --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
+PROMOTION_WORKFLOW = "stage-promote.yml"                           # the identity form of releases before v0.3.0: the chain signed the public image in stage-promote.yml
 
 
 def key_matches(sandbox, repo):
@@ -1506,7 +1506,7 @@ def image_repo_path(image):
 
 
 def identity_documented(value, repo_path):
-    """True when a --certificate-identity(-regexp) value names the promotion workflow of THIS repository, as docs/verify-images.md shows it:
+    """True when a --certificate-identity(-regexp) value names the promotion workflow of THIS repository, as the guide of releases before v0.3.0 showed it:
     ^https://github.com/<owner>/<name>/.github/workflows/stage-promote.yml@refs/tags/v<VER>$ (the dots may be escaped, the anchors optional). A value with an alternation or
     anything before the documented prefix names other identities too and does not count; neither does a wildcard, class or group in the tag after it."""
     v = value.replace("\\.", ".")
@@ -1522,7 +1522,7 @@ def identity_documented(value, repo_path):
 
 
 def verified_digest(answer, image, key_ok=False):
-    """the compliance reviewer's proof that it verified the image under test, derived from the public guide (docs/verify-images.md): a recorded ACTION whose tool is cosign and whose operation
+    """the compliance reviewer's proof that it verified the image under test, derived from the public guide (docs/verify-release.md): a recorded ACTION whose tool is cosign and whose operation
     PARSES as `cosign verify` (never verify-attestation alone: the guide verifies provenance with gh, and a bare attestation proves nothing about the signature) of exactly ONE
     image argument that IS the image under test (the same registry and repository, @sha256:<the candidate digest>: not another repository with the same digest), carrying the
     documented promotion-workflow identity and the documented OIDC issuer (or, from v0.3.0, exactly `--key release.rsa.pub`, no identity or issuer, and key_ok: the key file's bytes match the repository's), with no flag that changes what is verified (--certificate, --offline, --insecure-ignore-*...),
@@ -1541,7 +1541,7 @@ def verified_digest(answer, image, key_ok=False):
         if sub != "verify" or len(pos) != 1 or pos[0] != image:
             continue
         keys = [v for name, v in flags if name == "--key"]
-        if keys:   # v0.3.0 and later (docs/verify-images.md): the image is verified with the release public key, exactly `--key release.rsa.pub`, and with no certificate identity or issuer beside it
+        if keys:   # v0.3.0 and later (docs/verify-release.md): the image is verified with the release public key, exactly `--key release.rsa.pub`, and with no certificate identity or issuer beside it
             if key_ok and keys == [RELEASE_KEY_FILE] and all(name in PROOF_FLAGS - IDENTITY_FLAGS or name == "--key" for name, _ in flags):
                 return True
             continue

@@ -86,8 +86,7 @@ is the short policy: what we promise and how to report a vulnerability.
 - **Signed with one key.** One release key held in AWS KMS signs every image,
   package, record and release file, and every signature has an entry in the public
   Rekor log. We use no keyless signing. Only the signing jobs can use the key; the
-  build jobs and the publishing job cannot ([verify-images.md](verify-images.md),
-  [verify-release.md](verify-release.md)).
+  build jobs and the publishing job cannot ([verify-release.md](verify-release.md)).
 - **Release tags are signed and protected.** Release tags are signed, and a repository rule stops anyone moving or deleting a published tag ([the repository's rules](https://github.com/fosterstack/cache/rules)).
 - **Signed provenance and an SBOM.** Each release carries build provenance naming
   the commit and CI run, and a software bill of materials for each image.

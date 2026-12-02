@@ -25,7 +25,7 @@ The release carries two images, production and `-fips`, and neither has a shell,
 
 ## Using our VEX files in your scanner
 
-Each release carries our statements about which vulnerabilities do not affect the image, generated from one source ([`.vex/`](../.vex/)). Download them from the release page (`gh release download v${VER} --repo fosterstack/cache -p 'fosterstack-cache*'`) and check them against the signed release manifest, as [Verify our images](verify-images.md) describes. Then apply the form your scanner reads:
+Each release carries our statements about which vulnerabilities do not affect the image, generated from one source ([`.vex/`](../.vex/)). Download them from the release page (`gh release download v${VER} --repo fosterstack/cache -p 'fosterstack-cache*'`) and check them against the signed release manifest, as [Using our VEX](using-our-vex.md) describes. Then apply the form your scanner reads:
 
 | Your scanner | File | How |
 |---|---|---|

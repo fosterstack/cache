@@ -1177,7 +1177,7 @@ requirements:
     statement: >
       Every release shall ship two image variants — production and -fips —
       each a multi-arch manifest for linux/amd64 and linux/arm64.
-    source: [README.md "Image variants", docs/verify-images.md]
+    source: [README.md "Image variants", docs/docker-deploy.md]
     tier: community
     introduced: v0.1.0
     confidence: documented
@@ -1193,7 +1193,7 @@ requirements:
     title: Shell-lessness per variant
     statement: >
       The production and -fips images shall contain no shell.
-    source: [README.md "Image variants", docs/verify-images.md, release.yml shell assertions]
+    source: [README.md "Image variants", docs/docker-deploy.md, release.yml shell assertions]
     tier: community
     introduced: v0.1.0
     confidence: documented
@@ -1441,7 +1441,7 @@ requirements:
       release signing key and a SLSA provenance attestation per digest; binary
       archives shall be covered by a cosign-signed checksums file; the
       verification commands shall run with no credentials.
-    source: [README.md headline, docs/verify-release.md, docs/verify-images.md]
+    source: [README.md headline, docs/verify-release.md]
     tier: community
     introduced: v0.1.0
     confidence: documented
@@ -5201,8 +5201,7 @@ requirements:
       docs/verify-release.cannot-run.json, marked "Not run before release" on the page, and keeps the page from being
       final (AC7). The page test checks "in the order a customer runs them" only as "a file is verified before jq
       reads it"; the full order is judged by AC8's readers. The page is not linked from the README or any other page
-      until v0.3.0 is live; docs/verify-images.md stays the guide for v0.2.x and gets a pointer to this page only when
-      it is final.
+      until v0.3.0 is live. It replaces docs/verify-images.md, whose parts moved to the pages of their topics.
     acceptance_criteria:
       - id: REQ-GUIDE-001-AC1
         given: "the v0.3.0 customer verification guide"

@@ -312,7 +312,7 @@ assert a["actions"] == [{"tool": "shell", "argv": ["sh", "-c", "exit 3"], "exit"
 assert "exits" not in a, a
 PY
 # --- the compliance reviewer's PROOF identifies the operation actually executed (advisor 0250, step 8 round 2): a recorded action whose TOOL is cosign, whose first
-# argument (the subcommand) is `verify` (the only cosign verification docs/verify-images.md documents for an image; `verify-blob` checks a file, `gh attestation verify`
+# argument (the subcommand) is `verify` (the only cosign verification docs/verify-release.md documents for an image; `verify-blob` checks a file, `gh attestation verify`
 # is not a cosign command), that names the RC image by its DIGEST as an argument, and exited 0. Words in echo, a comment, a quoted string or a shell action are no proof.
 RC="ghcr.io/example/cache@sha256:$(printf 'c%.0s' $(seq 64))"
 OTHER="ghcr.io/example/cache@sha256:$(printf 'd%.0s' $(seq 64))"

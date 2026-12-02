@@ -27,6 +27,12 @@ curl -fsSLO "https://raw.githubusercontent.com/fosterstack/cache/v${VER}/build/k
 
 To check that this key is the one the release names, follow [Check the release key](verify-key.md).
 
+The OpenVEX, CSAF and inspector-filters files have no signature of their own. The signed `release-files.sha256` covers them:
+
+```sh
+cosign verify-blob --key release.rsa.pub --bundle release-files.sha256.bundle release-files.sha256
+```
+
 Before you load anything, check that the files are ours. The image carries a signed list of each file's checksum, and this command compares your downloads with it. Every line must say `OK`; if anything else appears, stop and do not load the files. On macOS, use `shasum -a 256 -c` in place of `sha256sum -c`, and `base64 -D` in place of `base64 -d` before macOS 14.
 
 ```sh

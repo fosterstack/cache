@@ -469,7 +469,7 @@ Every release shall ship static (CGO_ENABLED=0) standard and FIPS-variant binari
 
 Every release shall ship two image variants — production and -fips — each a multi-arch manifest for linux/amd64 and linux/arm64.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: README.md "Image variants"; docs/verify-images.md*
+*Introduced v0.1.0 · tier community · confidence documented · source: README.md "Image variants"; docs/docker-deploy.md*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -479,7 +479,7 @@ Every release shall ship two image variants — production and -fips — each a 
 
 The production and -fips images shall contain no shell.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: README.md "Image variants"; docs/verify-images.md; release.yml shell assertions*
+*Introduced v0.1.0 · tier community · confidence documented · source: README.md "Image variants"; docs/docker-deploy.md; release.yml shell assertions*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -598,7 +598,7 @@ The server shall interoperate with the Apache Maven Build Cache Extension's remo
 
 Every release image shall carry a cosign signature made with the release signing key and a SLSA provenance attestation per digest; binary archives shall be covered by a cosign-signed checksums file; the verification commands shall run with no credentials.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: README.md headline; docs/verify-release.md; docs/verify-images.md*
+*Introduced v0.1.0 · tier community · confidence documented · source: README.md headline; docs/verify-release.md*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -1623,7 +1623,7 @@ The v0.3.0 customer verification guide (docs/verify-release.md) shall be one pag
 
 *Introduced v0.3.0 · tier community · confidence documented · source: v0.3.0 customer verification guide (GUIDE-24); docs/verify-release.md; docs/verify-release.cannot-run.json; bin/verify-release-guide-test.sh*
 
-> The command format is the one the AC7 run (bin/check-guide.sh, REQ-CHAIN-006-AC7) reads: a command is a line of a ```sh fenced block (a line ending in a backslash joins the next, so a continued command counts once; a pipeline counts once), a pipeline of cosign verify, cosign verify-attestation, cosign verify-blob, cosign verify-blob-attestation, gh attestation verify and jq with no other shell syntax. A verify command whose operand is an image reference (<IMAGE_REF>, <IMAGE_REF_FIPS>, oci://..., or a literal registry reference) needs a registry image and cannot run on a candidate, which Check holds as a file: it is listed, with its reason, in docs/verify-release.cannot-run.json, marked "Not run before release" on the page, and keeps the page from being final (AC7). The page test checks "in the order a customer runs them" only as "a file is verified before jq reads it"; the full order is judged by AC8's readers. The page is not linked from the README or any other page until v0.3.0 is live; docs/verify-images.md stays the guide for v0.2.x and gets a pointer to this page only when it is final.
+> The command format is the one the AC7 run (bin/check-guide.sh, REQ-CHAIN-006-AC7) reads: a command is a line of a ```sh fenced block (a line ending in a backslash joins the next, so a continued command counts once; a pipeline counts once), a pipeline of cosign verify, cosign verify-attestation, cosign verify-blob, cosign verify-blob-attestation, gh attestation verify and jq with no other shell syntax. A verify command whose operand is an image reference (<IMAGE_REF>, <IMAGE_REF_FIPS>, oci://..., or a literal registry reference) needs a registry image and cannot run on a candidate, which Check holds as a file: it is listed, with its reason, in docs/verify-release.cannot-run.json, marked "Not run before release" on the page, and keeps the page from being final (AC7). The page test checks "in the order a customer runs them" only as "a file is verified before jq reads it"; the full order is judged by AC8's readers. The page is not linked from the README or any other page until v0.3.0 is live. It replaces docs/verify-images.md, whose parts moved to the pages of their topics.
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
