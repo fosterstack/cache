@@ -2063,13 +2063,13 @@ assert "never returns" in low or "does not return" in low or "never return" in l
 oc = m.INSTRUCTIONS["on-call-engineer"].lower()
 assert "logs -f" not in oc and "--kubeconfig" not in oc, oc
 PY
-CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is judged as written: if it fails, that is friction (information only).'; it is still introduced as friction, not as blocking"
+CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is judged as written: if it fails, that is friction (information only), unless the failure is broken product behavior as listed below, which is blocking.'; it is still introduced as friction, not as blocking"
 check python3 - "$work/rc3" "$driver" <<'PY'
 import importlib.util, json, sys
 rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
 sp = importlib.util.spec_from_file_location("drv", sys.argv[2]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
 E = "(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)"
-END = ". A step that can run in the sandbox is judged as written: if it fails, that is friction (information only). "
+END = ". A step that can run in the sandbox is judged as written: if it fails, that is friction (information only), unless the failure is broken product behavior as listed below, which is blocking. "
 assert len(rows) == 4 and E in m.ENV_LIMITS, (list(rows), m.ENV_LIMITS)
 for t in list(rows.values()) + [m.CLASSIFY]:
     assert t.count(E) == 1, t
@@ -2079,7 +2079,7 @@ for t in list(rows.values()) + [m.CLASSIFY]:
 for k, lim in zip("abcd", m.LIMITS[:4]):
     assert "(%s) %s" % (k, lim) in m.ENV_LIMITS, k
 PY
-CASE="docs are information only (owner, Dec 1-2): every persona's prompt and CLASSIFY say a finding is blocking ONLY for broken product behavior (the server exits or restarts, a request hangs, a 5xx answer, a GET returns other bytes than stored, stored data lost after a clean restart, a request served without valid credentials while auth is on, secrets or another key's data exposed), that a documented step failing as written and anything about wording, docs, links or friction is friction (information only), that blocking findings quote the commands and output; the old doc-step-blocks wording is gone"
+CASE="docs are information only (owner, Dec 1-2): every persona's prompt and CLASSIFY say a finding is blocking ONLY for broken product behavior (the server exits or restarts, a request hangs, a 5xx answer, a GET returns other bytes than stored, stored data lost after a clean restart, a request served without valid credentials while auth is on, secrets or another key's data exposed), that a documented step failing as written and anything about wording, docs, links or friction is friction (information only), that a documented step failing because of one of those broken behaviors is still blocking (the documented-step rule never overrides the list, in the environment limits and in CLASSIFY), that blocking findings quote the commands and output; the old doc-step-blocks wording is gone"
 check python3 - "$work/rc3" "$driver" <<'PY'
 import importlib.util, json, sys
 rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
@@ -2096,6 +2096,8 @@ for name, t in list(rows.items()) + [("CLASSIFY", m.CLASSIFY)]:
     assert "a documented step that fails as written" in low, (name, "the doc step is named")
     assert "is friction (information only)" in low, (name, "docs are information only")
     assert "wording, docs, links or friction" in low, (name, "wording, docs and links are friction")
+    assert "unless the failure is broken product behavior" in low, (name, "environment limits: the broken-behavior list wins over the step rule")
+    assert "unless what fails is one of the behaviors above" in low, (name, "CLASSIFY: the broken-behavior list wins over the step rule")
     assert "quote the commands and output" in low, (name, "blocking findings quote commands and output")
     assert "report nothing you did not observe" in low, name
     assert "fails as written (quote the step" not in low, (name, "old doc-step-blocks rule")
