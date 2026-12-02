@@ -74,9 +74,8 @@ SHELL_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR")
 DOCKER_ENV = ("DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION")
 BASE_ENV = SHELL_ENV + DOCKER_ENV
 MODEL_ENV_PREFIX = "ANTHROPIC_"
-# docs a customer can read: README.md, RELEASING.md (public customer-facing guidance: how a release is verified) and the TOP-LEVEL docs/*.md; unreleased notes are not public yet
+# docs a customer can read: README.md and the TOP-LEVEL docs/*.md; unreleased notes are not public yet
 DOCS_EXCLUDE = ("next-release-notes.md",)
-ROOT_DOCS = ("README.md", "RELEASING.md")
 
 INSTRUCTIONS = {
     "gradle-platform-engineer": (
@@ -546,16 +545,12 @@ def open_modes(sandbox):
 
 
 def read_docs(repo):
-    """{relative name: bytes} for README.md, RELEASING.md and top-level docs/*.md; symlinks, dotfiles, subdirectories, other types are never read"""
+    """{relative name: bytes} for README.md and top-level docs/*.md; symlinks, dotfiles, subdirectories, other types are never read"""
     files = {}
     data = read_regular(os.path.join(repo, "README.md"))
     if data is None:
         return None
     files["README.md"] = data
-    for name in ROOT_DOCS[1:]:
-        extra = read_regular(os.path.join(repo, name))
-        if extra is not None:
-            files[name] = extra
     d = os.path.join(repo, "docs")
     if os.path.isdir(d) and not os.path.islink(d):
         for name in sorted(os.listdir(d)):

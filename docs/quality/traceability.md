@@ -459,7 +459,7 @@ The server shall make no outbound network connections — no telemetry, no updat
 
 Every release shall ship static (CGO_ENABLED=0) standard and FIPS-variant binaries for linux/amd64 and linux/arm64. No macOS or Windows binaries are shipped; the release notes say so and point macOS users to the container image.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: README.md "Supported platforms"; docs/install.md; docs/docker-deploy.md; RELEASING.md; docs/next-release-notes.md; bin/build-archives.py*
+*Introduced v0.1.0 · tier community · confidence documented · source: README.md "Supported platforms"; docs/install.md; docs/docker-deploy.md; docs/next-release-notes.md; bin/build-archives.py*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -598,7 +598,7 @@ The server shall interoperate with the Apache Maven Build Cache Extension's remo
 
 Every release image shall carry a cosign signature made with the release signing key and a SLSA provenance attestation per digest; binary archives shall be covered by a cosign-signed checksums file; the verification commands shall run with no credentials.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: README.md headline; RELEASING.md "Verifying a release"; docs/verify-images.md*
+*Introduced v0.1.0 · tier community · confidence documented · source: README.md headline; docs/verify-release.md; docs/verify-images.md*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -1461,7 +1461,7 @@ The release source shall include vendor/ generated in CI from checksum-verified 
 
 *Introduced v0.3.0 · tier community · confidence implementation-only · source: bin/vendor-provenance.py; bin/vendor-provenance-records.py; bin/vendor-check.sh; bin/vendoring-test.sh; bin/vendor-provenance-test.sh; .github/workflows/ci.yml; bin/check-file-allowlist.sh; vendor/modules.txt; dependency-provenance.json; .github/workflows/dependabot-reviewer.yml*
 
-> Landed in two parts: the regenerate-and-compare check, the required `vendor` job and the vendor/ allowlist pattern (AC2, AC3, AC11 for bin/vendor-check.sh) in the vendor-check PR; the vendored tree, the provenance file and its check, the evidence file and the public wording (AC1, AC4-AC10, AC12-AC14, the provenance step of AC3 and AC11 for bin/vendor-provenance.py) in the vendored-tree PR, whose tests are bin/vendor-provenance-test.sh; the vendor-check cases stay in bin/vendoring-test.sh. The vendor job runs the provenance check; the release stage that assembles the evidence file is a separate release-chain change. AC13's public text (docs/dependencies.md) is a DRAFT. build reads the sumdb record, the origins and the reviewed licenses file as files, so the network fetch of those records is a separate CI step outside this requirement. The SPDX licence id comes from a committed, reviewed licenses file, never from detection.
+> Landed in two parts: the regenerate-and-compare check, the required `vendor` job and the vendor/ allowlist pattern (AC2, AC3, AC11 for bin/vendor-check.sh) in the vendor-check PR; the vendored tree, the provenance file and its check, the evidence file and the public wording (AC1, AC4-AC10, AC12-AC14, the provenance step of AC3 and AC11 for bin/vendor-provenance.py) in the vendored-tree PR, whose tests are bin/vendor-provenance-test.sh; the vendor-check cases stay in bin/vendoring-test.sh. The vendor job runs the provenance check; the release stage that assembles the evidence file is a separate release-chain change. build reads the sumdb record, the origins and the reviewed licenses file as files, so the network fetch of those records is a separate CI step outside this requirement. The SPDX licence id comes from a committed, reviewed licenses file, never from detection.
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|

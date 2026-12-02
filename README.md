@@ -167,6 +167,7 @@ To report a vulnerability or read our security policies, see [SECURITY.md](SECUR
 - [Install](docs/install.md) · [Docker](docs/docker-deploy.md) · [Kubernetes](docs/kubernetes.md) · [Disconnected networks](docs/offline-install.md) · [Upgrading](docs/upgrading.md)
 - [Verify a release](docs/verify-release.md) · [Verify our images](docs/verify-images.md) · [Using our VEX](docs/using-our-vex.md) · [FIPS 140-3](docs/fips.md) · [Scanning FosterStack in your compliance pipeline](docs/scanning.md)
 - [What each requirement promises and the evidence for it](docs/quality/traceability.md)
+- [Patch releases](docs/patch-releases.md)
 - [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
