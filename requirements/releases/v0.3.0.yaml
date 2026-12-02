@@ -176,6 +176,9 @@ release_blocking_acs:
     - id: REQ-CHAIN-006-AC18
       method: unit
       phase: candidate
+    - id: REQ-CHAIN-006-AC19
+      method: acceptance-container
+      phase: candidate
     - id: REQ-CHAIN-006-AC2
       method: ci-workflow
       phase: candidate
