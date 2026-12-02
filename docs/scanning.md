@@ -4,7 +4,7 @@ Before we publish a release, we scan its images by digest with two independent s
 
 ## What to expect
 
-A minimal image with a handful of packages can report a different operating system, or none, depending on the scanner. A scanner also finds nothing for components it holds no package record of. Scan the exact digest you pull and read the result against [the packages the image holds](../build/apko.yaml).
+A minimal image with a handful of packages can report a different operating system, or none, depending on the scanner. A scanner also finds nothing for components it holds no package record of. Scan the exact digest you pull. Each image holds three packages: `fscache`, our program as one statically linked Go binary that carries everything it runs on (the Go runtime and standard library, its TLS and cryptography included, and its Go libraries), so the image needs no C library and no OpenSSL (the `-fips` image holds `fscache-fips` in its place); `fscache-baselayout`, a few files (users and groups, `os-release`, `hosts`, `nsswitch.conf`, `protocols`, `services`) with no shell and no root certificates; and `tzdata`. The Go libraries built into the program, with their versions, are in each release's SBOM; the exact package versions and hashes are in its lock file ([verify a release](verify-release.md#4-the-sbom-and-the-inputs)).
 
 ## Package database checks
 
