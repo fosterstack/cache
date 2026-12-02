@@ -197,6 +197,9 @@ REVIEWED_CA = [
     ("docs/install.md",
         '**The container images carry no CA certificate bundle.** The server makes no outbound '
         'connection and verifies no certificate.'),
+    ("docs/everything-we-do-for-security.md",
+        '- **No CA certificate bundle.** Neither image carries one, so the server cannot open a '
+        'verified TLS connection to any outside server.'),
     ("docs/quality/traceability.md",
         'then the configs declare only our base-layout package fscache-baselayout, tzdata and our '
         'apk, no CA bundle, no base image and no shell, take packages only from /work/archive and '
@@ -243,6 +246,8 @@ check("R8 reviewed sentence passes inside a longer paragraph",
 def changed(s):
     if " no " in s:
         return s.replace(" no ", " a ", 1)
+    if "Neither" in s:
+        return s.replace("Neither", "Either", 1)
     return s.replace("== 0", "== 1", 1) if "== 0" in s else s.replace("needs", "has", 1)
 check("R8 each reviewed sentence with one word changed fails",
       all(ca_bundle_hits(f, changed(s)) != [] for f, s in REVIEWED_CA))
