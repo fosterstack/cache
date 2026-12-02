@@ -31,14 +31,13 @@ is the short policy: what we promise and how to report a vulnerability.
 - **One workflow builds every release.** [`release.yml`](../.github/workflows/release.yml)
   is the only way a release is made; nothing that ships is built on a person's
   machine.
-- **Each build is its own job.** Every build runs in a fresh GitHub-hosted virtual
-  machine with no stored secret, and none shares a machine with a job that signs or
-  publishes.
+- **Every build job runs on a fresh GitHub-hosted runner.** No build or release job runs on a machine of ours, none holds a stored secret, and none shares a machine with a job that signs or publishes ([release.yml](../.github/workflows/release.yml)).
 - **Built twice, compared.** A second set of jobs rebuilds the packages and images
   from the same commit, and a job that holds no secret compares the two sets of
   packages before anything is published.
-- **Minimal images.** The production and `-fips` images contain a few packages and
-  our binary. They have no shell and no package manager.
+- **Three packages per image, no base image.** The production and `-fips` images each hold three packages (our binary, our base layout and time zone data), built from scratch with [apko](https://github.com/chainguard-dev/apko). There is no shell and no package manager ([apko.yaml](../build/apko.yaml), [apko-fips.yaml](../build/apko-fips.yaml)).
+- **No CA certificate bundle.** Neither image carries one, so the server cannot open a verified TLS connection to any outside server. It makes none, and serves HTTPS only from the certificate and key you give it ([SECURITY.md](../SECURITY.md#data-handling)).
+- **Package and image builds run with no network.** The package build and the image assembly each run with the network cut off, from pinned inputs only: our archive checked against recorded hashes, a pinned Go toolchain and lock files ([build-apk.sh](../bin/build-apk.sh), [assemble-image.sh](../bin/assemble-image.sh)).
 - **Pinned base packages and tools.** Image packages come from our own archive,
   named by digest and checked against recorded hashes. Build tools are downloaded at
   an exact version and checked against a checksum before they run.
@@ -47,12 +46,14 @@ is the short policy: what we promise and how to report a vulnerability.
 - **Promoted by digest.** The image that was built and tested is the image that is
   published; it is never rebuilt, and the published digest is checked against the
   tested one.
+- **Build records, signed by a stage that builds nothing.** Every build and check step records its commit, inputs and outputs by digest with [Witness](https://github.com/in-toto/witness). The Sign stage runs none of the build's code. It checks each record against the files it received and signs it with the release key ([release.yml](../.github/workflows/release.yml), [verify-release.md](verify-release.md)).
 
 ## FIPS
 
 - **A `-fips` image.** It uses Go's FIPS 140-3 validated cryptographic module, and
   the whole test suite runs in `fips140=only` mode on every pull request and every
   push to `main` ([CI](../.github/workflows/ci.yml), [FIPS](fips.md)).
+- **`-fips` refuses weak TLS 1.2.** The `-fips` image rejects a TLS 1.2 connection that lacks the Extended Master Secret extension, and every release checks it ([check-fips.sh](../bin/check-fips.sh)).
 - **Lint backs it up.** A lint rule rejects third-party cryptographic packages such
   as `golang.org/x/crypto` ([`.golangci.yml`](../.golangci.yml)).
 - **Neither check is complete alone.** The test run refuses unapproved cryptography
@@ -85,21 +86,18 @@ is the short policy: what we promise and how to report a vulnerability.
   Rekor log. We use no keyless signing. Only the signing jobs can use the key; the
   build jobs and the publishing job cannot ([verify-images.md](verify-images.md),
   [verify-release.md](verify-release.md)).
-- **Signed tags for automatic patches.** The tag of an automatic patch release is
-  signed with the release key and verified before it is pushed
-  ([release.yml](../.github/workflows/release.yml)).
+- **Release tags are signed and protected.** Release tags are signed, and a repository rule stops anyone moving or deleting a published tag ([the repository's rules](https://github.com/fosterstack/cache/rules)).
 - **Signed provenance and an SBOM.** Each release carries build provenance naming
   the commit and CI run, and a software bill of materials for each image.
 - **VEX with every release.** `fosterstack-cache.openvex.json` ships with each
   release ([using our VEX statements](using-our-vex.md)).
-- **Checked before publishing.** The publishing job first verifies the signed record
-  of every earlier stage, and then the published digests are pulled anonymously and
-  checked ([release.yml](../.github/workflows/release.yml)).
+- **Every stage is verified before anything is published.** Before any registry credential exists, the publishing job verifies the signed record of every earlier stage, in order. After publishing, it pulls the published images anonymously and checks their digests ([release.yml](../.github/workflows/release.yml)).
 - **Tested as shipped.** The archives and images that will ship run the customer
   scenarios first: Gradle, Maven, Kubernetes and a check that the server makes no
   outbound connections ([check job](../.github/workflows/release.yml)).
 - **A nightly full test run.** Suites that pull-request CI skips run every night
   ([full suite](../.github/workflows/full-suite.yml)).
+- **Our promises, mapped to tests.** Each requirement, its acceptance criteria and the tests that prove them are listed in one generated page, and CI fails when that page is out of date ([traceability.md](quality/traceability.md)).
 
 ## Runtime
 
