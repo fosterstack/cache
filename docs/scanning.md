@@ -1,6 +1,15 @@
 # Scanning FosterStack in your compliance pipeline
 
-Before we publish a release, we scan its images by digest with two independent scanners, Grype and OSV-Scanner, and every day we rescan the images with four: Grype, Docker Scout, Amazon Inspector and Google Artifact Analysis. This page says what those scanners read from our image and how to use our VEX files in yours.
+We run scanners at four points:
+
+| Where | When | Scanners |
+|---|---|---|
+| Every pull request | before it merges | Grype and Amazon Inspector on every image, plus govulncheck on the Go code |
+| The image `main` would release next | every day | Grype, Docker Scout, Amazon Inspector and Google Artifact Analysis |
+| The latest published release | every day | Grype and OSV-Scanner |
+| Every release | before signing | Grype and OSV-Scanner on the exact built images; the release stops on any finding our VEX does not cover |
+
+The daily auditor reads the findings from the second row and opens pull requests for our VEX statements. In all, that is five different scanners with different vulnerability databases (Grype, OSV-Scanner, Docker Scout, Amazon Inspector and Google Artifact Analysis), plus govulncheck for the Go code.
 
 ## What to expect
 
@@ -15,6 +24,8 @@ One difference is real. A benchmark written for a full distribution (a CIS Debia
 The release carries two images, production and `-fips`, and neither has a shell, so there is no debug variant to scan or to exclude from a gate. To troubleshoot a running container, use a separate helper container; see [troubleshooting without a shell](docker-deploy.md#troubleshooting-without-a-shell-in-the-image).
 
 ## Using our VEX files in your scanner
+
+[Using our VEX files](using-our-vex.md) has the full steps for each scanner; in short:
 
 Each release carries our statements about which vulnerabilities do not affect the image, generated from one source ([`.vex/`](../.vex/)). Download them from the release page (`gh release download v${VER} --repo fosterstack/cache -p 'fosterstack-cache*'`) and check them against the signed release manifest, as [Verify our images](verify-images.md) describes. Then apply the form your scanner reads:
 
