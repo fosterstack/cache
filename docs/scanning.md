@@ -1,23 +1,14 @@
 # Scanning FosterStack in your compliance pipeline
 
-Before we publish a release, we scan its images by digest with two independent scanners, and we rescan the current release's images every day. This page is about what to expect when you scan our image, because a minimal image scans differently from a typical distro image.
+Before we publish a release, we scan its images by digest with two independent scanners, Grype and OSV-Scanner, and every day we rescan the images with four: Grype, Docker Scout, Amazon Inspector and Google Artifact Analysis. This page says what those scanners read from our image and how to use our VEX files in yours.
 
 ## What to expect
 
-A minimal image with a handful of packages can report a different operating system, or none, depending on the scanner. A scanner also finds nothing for components it holds no package record of. Scan the exact digest you pull. Each image holds three packages: `fscache`, our program as one statically linked Go binary that carries everything it runs on (the Go runtime and standard library, its TLS and cryptography included, and its Go libraries), so the image needs no C library and no OpenSSL (the `-fips` image holds `fscache-fips` in its place); `fscache-baselayout`, a few files (users and groups, `os-release`, `hosts`, `nsswitch.conf`, `protocols`, `services`) with no shell and no root certificates; and `tzdata`. The Go libraries built into the program, with their versions, are in each release's SBOM; the exact package versions and hashes are in its lock file ([verify a release](verify-release.md#4-the-sbom-and-the-inputs)).
+Scanners work with our image. In our own runs, Grype, Docker Scout, Amazon Inspector and Google Artifact Analysis each identify the image as Wolfi, list its three packages, and list the Go libraries built into the program. OSV-Scanner, the second scanner on every release, reads the same packages and checks them against OSV's Wolfi and Go records. Scan the exact digest you pull.
 
-## Package database checks
+Each image holds three packages: `fscache`, our program as one statically linked Go binary that carries everything it runs on (the Go runtime and standard library, its TLS and cryptography included, and its Go libraries), so the image needs no C library and no OpenSSL (the `-fips` image holds `fscache-fips` in its place); `fscache-baselayout`, a few files (users and groups, `os-release`, `hosts`, `nsswitch.conf`, `protocols`, `services`) with no shell and no root certificates; and `tzdata`. The Go libraries built into the program, with their versions, are in each release's SBOM; the exact package versions and hashes are in its lock file ([verify a release](verify-release.md#4-the-sbom-and-the-inputs)).
 
-Our images have no package manager and only a few packages in the package database: the base layout, time zone data and `fscache`. That affects checks in two ways:
-
-- A check for a forbidden package passes, as long as the package is not one of those few.
-- A check for a required package passes only for the packages the image holds, and fails for anything else, such as a shell or a package manager. A check that needs a package manager to list packages may error, because the image has none.
-
-A benchmark or policy pack written for a full operating system (Debian, Ubuntu and so on) gives confusing partial results on our image. That is a mismatch between the benchmark's assumptions and a minimal image, not a finding. Scanner content often does not check which platform a rule is for, so a scanner may score our image against a full distro benchmark. Check what each rule verifies before you read the score.
-
-## Exit codes
-
-A scanner's exit code, Grype's included, does not reliably tell "ran and found something above your threshold" from "could not run". Read the per-rule results from the JSON or SARIF output, and do not gate a pipeline on the exit code alone. A broken scan and a clean scan can look the same, and that gives you a green gate that checks nothing.
+One difference is real. A benchmark written for a full distribution (a CIS Debian or Ubuntu pack, for example) checks for things a minimal image does not have, such as a shell or a package manager, so read what each rule checks, not the score.
 
 ## No debug image
 
