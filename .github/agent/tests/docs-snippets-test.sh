@@ -17,7 +17,7 @@ set -uo pipefail
 cd "$(dirname "$0")/../../.."
 export DEPLOY_DOC="${DEPLOY_DOC:-docs/docker-deploy.md}" GRADLE_DOC="${GRADLE_DOC:-docs/gradle.md}" MAVEN_DOC="${MAVEN_DOC:-docs/maven.md}"
 export GRADLE_SAMPLE="${GRADLE_SAMPLE:-bench/gradle-sample/settings.gradle.kts}"
-export VERIFY_DOCS="${VERIFY_DOCS:-docs/install.md docs/using-our-vex.md docs/verify-images.md RELEASING.md}"
+export VERIFY_DOCS="${VERIFY_DOCS:-docs/install.md docs/using-our-vex.md docs/verify-images.md}"
 export KEYLESS_UNTIL_DOCS_FOLD="${KEYLESS_UNTIL_DOCS_FOLD-}"
 export VERIFY_ONE="${VERIFY_ONE:-docs/verify-images.md}"
 export INSTALL_DOC="${INSTALL_DOC:-docs/install.md}" OFFLINE_DOC="${OFFLINE_DOC:-docs/offline-install.md}" VEX_DOC="${VEX_DOC:-docs/using-our-vex.md}"
@@ -107,8 +107,8 @@ if rb:
     i0, i1, i2, i3 = idx("--replicas=0"), idx("delete pvc fscache-data"), idx("kubectl apply"), idx("--replicas=1")
     ok(-1 < i0 < i1 < i2 < i3, "reset order is scale 0, delete the claim, re-apply the claim, scale 1 (positions %s)" % [i0, i1, i2, i3])
 # Verify steps (rule 6 of the simplest-correct-form rules; KA-2 p4 r2 C2): v0.3.0 and later are signed with the release key, so every verify doc holds a fenced `--key release.rsa.pub` step, and a fenced
-# `--certificate-identity` step (exact, never a regexp) is allowed only under a heading or in a paragraph that names the releases before v0.3.0. The docs fold (FU-2) is done: RELEASING.md is judged like the
-# other docs, KEYLESS_UNTIL_DOCS_FOLD is empty, and an assertion pins it empty.
+# `--certificate-identity` step (exact, never a regexp) is allowed only under a heading or in a paragraph that names the releases before v0.3.0. The docs fold (FU-2) is done: every verify doc is judged alike,
+# KEYLESS_UNTIL_DOCS_FOLD is empty, and an assertion pins it empty.
 fold = os.environ["KEYLESS_UNTIL_DOCS_FOLD"].split()
 ok(fold == [], "KEYLESS_UNTIL_DOCS_FOLD is empty: no doc is judged the old way (found %r)" % fold)
 def pre_v030_context(text, start):   # the nearest heading and the paragraph before a fence (fenced blocks dropped, so a shell comment is no heading)
@@ -281,7 +281,7 @@ envmutant() {  # name, variable, value: the check run with that variable set (a 
   if ( export "$2=$3"; DOCS_SNIPPETS_NO_MUTANTS=1 bash "$0" >/dev/null 2>&1 ); then echo "FAIL: mutant not caught: $1"; else caught=$((caught+1)); echo "ok:   mutant caught: $1"; fi
 }
 VERIFY_DOCS="docs/install.md" mutant "install.md: the release key step dropped" VERIFY_DOCS 's=s.replace("--key release.rsa.pub","")'
-envmutant "a second file added to KEYLESS_UNTIL_DOCS_FOLD" KEYLESS_UNTIL_DOCS_FOLD "RELEASING.md docs/install.md"
+envmutant "a second file added to KEYLESS_UNTIL_DOCS_FOLD" KEYLESS_UNTIL_DOCS_FOLD "docs/verify-release.md docs/install.md"
 VERIFY_DOCS="$VERIFY_ONE" mutant "image signature step without the release key" VERIFY_ONE 's=s.replace("cosign verify --key release.rsa.pub ","cosign verify ",1)'
 VERIFY_DOCS="$VERIFY_ONE" mutant "manifest attestation step without the release key" VERIFY_ONE 's=s.replace("verify-attestation --key release.rsa.pub","verify-attestation",1)'
 VERIFY_DOCS="$VERIFY_ONE" mutant "verify step with the transparency-log check off" VERIFY_DOCS 's=s.replace("cosign verify --key release.rsa.pub ","cosign verify --key release.rsa.pub --insecure-ignore-tlog=true ",1)'

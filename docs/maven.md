@@ -22,8 +22,7 @@ In `.mvn/extensions.xml` (create the file if it doesn't exist):
 ```
 
 Check [Maven Central](https://search.maven.org/artifact/org.apache.maven.extensions/maven-build-cache-extension)
-for the current version. We test against extension versions 1.2.0 and 1.2.3 on every
-change, and we make no claim about other versions.
+for the current version. Tested with extension versions 1.2.0 and 1.2.3.
 
 ## 2. Point it at your FosterStack Cache server
 

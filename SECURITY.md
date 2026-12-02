@@ -14,7 +14,7 @@ targets are the same for every user: critical and high, 14 days; medium,
 30 days; low, the next regular release; however when you read how we keep it patched you will see that we will probably often do better than our targets. A written statement counts as a
 response.
 
-**How we keep it patched.** This automation is in place, and we are still making it more reliable:
+**How we keep it patched.**
 
 - **Dependabot** keeps every dependency on its latest version. When an update breaks something, an automated reviewer fixes it before it merges.
 - **A daily job** updates the operating-system packages in our images to their latest versions.

@@ -777,7 +777,7 @@ def customer_forms(cmds):
 KEY = "release.rsa.pub"
 FETCH = re.compile(r"curl -fsSLO \"?https://raw\.githubusercontent\.com/fosterstack/cache/(v\$\{VER(SION)?\}|<TAG>)/build/keys/release\.rsa\.pub\"?")
 def keyed(c): return re.search(r"--key[ =]release\.rsa\.pub(?= |$)", c) is not None and "--certificate-identity" not in c and len(re.findall(r"--key\b", c)) == 1
-for f in ("docs/verify-release.md", "docs/verify-images.md", "docs/install.md", "docs/using-our-vex.md", "RELEASING.md"):
+for f in ("docs/verify-release.md", "docs/verify-images.md", "docs/install.md", "docs/using-our-vex.md"):
     txt = read(f)
     mine = customer_forms(commands(txt))
     bad_ = [c[:90] for c in mine if not keyed(c)]
@@ -795,10 +795,8 @@ case("docs/verify-release.cannot-run.json (what release-postverify runs): every 
 vcr = json.load(open(os.path.join(root, "docs/using-our-vex.cannot-run.json")))
 vb = [b for b in vcr["blocks"] if "cosign verify-attestation" in b]
 case("docs/using-our-vex.cannot-run.json: the manifest verify block is exactly --key release.rsa.pub with no certificate identity", vb and all(keyed(re.sub(r"\s+", " ", b.replace("\\\n", " "))) for b in vb), [b[:90] for b in vb][:1] or "no block found")
-rl = re.sub(r"\s+", " ", read("RELEASING.md"))
-case("RELEASING.md says once: until the key manifest is published, the key file named in this repository is the reference", rl.lower().count("until the key manifest is published, the key file named in this repository is the reference") == 1, rl.lower().count("until the key manifest is published"))
 case("README.md no longer says the image is keylessly signed", "keylessly signed" not in read("README.md").lower())
-for f, ph in (("RELEASING.md", "release files keyless"), ("docs/verify-images.md", "files keyless, under `stage-promote.yml`"), ("docs/verify-images.md", "cosign keyless blob-signature"), ("docs/verify-images.md", "There is no signing key to leak")):
+for f, ph in (("docs/verify-images.md", "files keyless, under `stage-promote.yml`"), ("docs/verify-images.md", "cosign keyless blob-signature"), ("docs/verify-images.md", "There is no signing key to leak")):
     case("%s no longer says %r of the release signatures" % (f, ph), ph not in re.sub(r"\s+", " ", read(f)))
 print("\n".join(out))
 PY

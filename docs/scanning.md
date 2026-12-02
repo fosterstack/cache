@@ -39,7 +39,7 @@ We generate the three files from the same statements. The OpenVEX file carries e
 
 ## Suppression rules
 
-A suppression rule in your scanner is only as trustworthy as the claim behind it, so every one of ours traces to a published statement. We keep no scanner-side ignore that stands alone, and we generate the Inspector rules from the statements, never by hand.
+A suppression rule in your scanner is only as trustworthy as the claim behind it, so every one of ours traces to a published statement. Every Inspector rule is generated from a published statement.
 
 A `not_affected` or `fixed` statement becomes one rule for each product scope and package it names. `affected` and `under_investigation` statements never do, and neither does a statement that names no package, so those findings stay visible in your scanner. Each rule names the CVE, the digests of the release it was written for, and the package (plus the version when the statement names one), so it does not hide the same CVE in a different image.
 
