@@ -45,24 +45,4 @@ If the old server did not exit cleanly, the new one reconciles the store before 
 
 ## Go back
 
-Roll the Deployment back to its previous revision, or name the earlier tag or digest:
-
-```sh
-kubectl rollout undo deploy/fscache
-# or: kubectl set image deploy/fscache fscache=ghcr.io/fosterstack/cache:X.Y.Z
-kubectl rollout status deploy/fscache
-```
-
-With a container or binary, run the earlier tag, digest or archive the way you ran the new one.
-
-### Can an earlier version read a data directory a later version wrote?
-
-Going from v0.3 back to v0.2.2 works with the same data directory. Both and v0.3 keep the same three things there: the file `.unclean-shutdown`, the `blobs` directory and the index `meta.db`. Neither writes a version number into them or refuses a directory because of which version wrote it, and the index records are the same size in both.
-
-The differences are small, and the first one matters:
-
-- A key whose last path segment starts with two dots (`..`) is stored in a different folder by v0.3 than by v0.2.2. v0.2.2 looks for it in its own folder and does not find it, so a request for such a key can fail with a server error (500) instead of missing. Every other key is stored in the same place by both. <!-- pinned: historical -->
-- v0.3 writes the files of uploads in progress to `blobs/+tmp`. If the stores were not closed cleanly, the earlier version removes the leftover files there on its next start. It leaves the empty `+tmp` directory in place.
-- The earlier version does not remove the folders that eviction leaves empty. v0.3 does.
-
-To be sure for your own data, copy the data volume first and start the earlier version on the copy, or start it on a fresh data directory ([resetting the cache](docker-deploy.md#resetting-the-cache)).
+Roll back the way you rolled out. Before you do, copy the data volume, or start the earlier version on a fresh data directory ([resetting the cache](docker-deploy.md#resetting-the-cache)).
