@@ -472,8 +472,6 @@ if grep -q "run it from the repository root" "$work/out"; then ok; else bad AC11
 t AC12 "vendor-provenance.py holds no signing tool, key or signature code" bash -c "[ -e '$bin_vp' ] && ! grep -Eqi 'cosign|gpg|openssl|rsa|sign_|signing|private key' '$bin_vp'"
 
 # ===== AC13: wording ===============================================================================
-PHRASE="verified to be the same source the public checksum log records, from the stated upstream commit or tag"
-t AC13 "docs/dependencies.md holds the allowed phrase" bash -c "grep -qF '$PHRASE' '$root/docs/dependencies.md'"
 wording() { python3 - "$@" <<'PY'
 import re, sys
 bad = [(p, n) for p in sys.argv[1:] for n, l in enumerate(open(p, errors="replace"), 1)

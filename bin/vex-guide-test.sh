@@ -249,7 +249,7 @@ check("R8 reviewed sentence under a different file fails",
 check("R8 sentence without a CA bundle gives no hits",
       ca_bundle_hits("docs/install.md", "The server listens on port 8080. Nothing else is needed.") == [])
 def scope_files(base):
-    names = ["README.md", "SECURITY.md", "CONTRIBUTING.md", "RELEASING.md"]
+    names = ["README.md", "SECURITY.md", "CONTRIBUTING.md"]
     for sub in ("docs", ".vex"):
         names += [os.path.relpath(m, base) for m in glob.glob(os.path.join(base, sub, "**/*.md"), recursive=True)]
     return sorted(n for n in names if os.path.isfile(os.path.join(base, n)))

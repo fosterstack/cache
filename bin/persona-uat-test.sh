@@ -297,7 +297,7 @@ mkdir -p "$repo/ops/docs" "$repo/docs/dev"
 echo "SECRET-OPS-DOC"      >"$repo/ops/docs/plan.md"
 echo "SECRET-CLAUDE-MD"    >"$repo/CLAUDE.md"
 echo "SECRET-DEV-DOC"      >"$repo/docs/dev/notes.md"
-echo "releasing guide (public: how a customer verifies a release)" >"$repo/RELEASING.md"
+echo "SECRET-ROOT-FILE"     >"$repo/RELEASING.md"
 echo "SECRET-DOTFILE"      >"$repo/docs/.hidden.md"
 echo '{"SECRET-JSON":1}'   >"$repo/docs/grafana-dashboard.json"
 ln -s ../internal/x.go "$repo/docs/leak.md"
@@ -3247,9 +3247,9 @@ check python3 - "$work/clean/log" <<'PY'
 import json, sys
 for ln in open(sys.argv[1]):
     r = json.loads(ln)
-    want = ["README.md"] if r["persona"] == "readme-evaluator" else ["README.md", "RELEASING.md", "docs/gradle.md", "docs/install.md"]
+    want = ["README.md"] if r["persona"] == "readme-evaluator" else ["README.md", "docs/gradle.md", "docs/install.md"]
     if r["persona"] == "on-call-engineer":
-        want = ["README.md", "RELEASING.md", "docs/gradle.md", "docs/install.md", "kubeconfig"]
+        want = ["README.md", "docs/gradle.md", "docs/install.md", "kubeconfig"]
     assert r["docs"] == want, (r["persona"], r["docs"])
 PY
 CASE="what the agent could READ (every file's content) holds no source, internal doc, dotfile, symlink target or unreleased note"
@@ -3263,7 +3263,7 @@ for ln in open(sys.argv[1]):
         assert not any(b in c for b in bad), (r["persona"], f)
     assert r["links"] == [], ("symlink in the sandbox", r["links"])
     assert all(not f.startswith(".") and "/." not in f for f in r["content"]), r["content"].keys()
-    assert all(f in ("README.md", "RELEASING.md") or (f.startswith("docs/") and f.endswith(".md") and f.count("/") == 1) or (r["persona"] == "on-call-engineer" and f == "kubeconfig") for f in r["content"]), list(r["content"])
+    assert all(f == "README.md" or (f.startswith("docs/") and f.endswith(".md") and f.count("/") == 1) or (r["persona"] == "on-call-engineer" and f == "kubeconfig") for f in r["content"]), list(r["content"])
 PY
 CASE="nothing the agent was handed or the driver wrote leaks source, internal docs or unreleased notes"
 check none_match 'SECRET-|INTERNAL TRACE|UNRELEASED NOTES|package internal' "$(out clean)"
