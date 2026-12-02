@@ -31,7 +31,7 @@ is the short policy: what we promise and how to report a vulnerability.
 - **One workflow builds every release.** [`release.yml`](../.github/workflows/release.yml)
   is the only way a release is made; nothing that ships is built on a person's
   machine.
-- **Every build job runs on a fresh GitHub-hosted runner.** No build or release job runs on a machine of ours, none holds a stored secret, and none shares a machine with a job that signs or publishes ([release.yml](../.github/workflows/release.yml)).
+- **Every build job runs on a fresh GitHub-hosted runner.** No build or release job runs on a machine of ours; no build job holds a stored secret or shares a machine with a job that signs or publishes ([release.yml](../.github/workflows/release.yml)).
 - **Built twice, compared.** A second set of jobs rebuilds the packages and images
   from the same commit, and a job that holds no secret compares the two sets of
   packages before anything is published.
