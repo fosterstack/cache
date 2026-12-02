@@ -1078,7 +1078,7 @@ def unpublished(entries, published_text):
     return [e for e in entries if _entry_line(e).rstrip() not in pub]
 
 
-# the first line is the reason the release manifest and the evidence letter quote, so it stays inside the letter's plain
+# the first line is the reason the release manifest quotes, so it stays inside plain
 # characters: "Patch release v0.3.1" matches; the old "## v0.3.1 — patch release" does not
 PATCH_HEAD = re.compile(r"^Patch release (v\d+\.\d+\.\d+)$")
 
