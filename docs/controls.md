@@ -52,4 +52,3 @@ ones defined in [verify-release.md](verify-release.md), which also tells you how
 - The Rebuild stage's records (`rebuild-collection.json` and its `.rekor.json`) are attached to every release. No command
   that checks them is published yet, so no row above relies on them.
 - Hardware separation of builds is not something GitHub-hosted runners let us show.
-- No automated rotation of the release key is claimed.
