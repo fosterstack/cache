@@ -28,12 +28,12 @@ openvex, insp, csaf = ("fosterstack-cache.openvex.json", "fosterstack-cache-v${V
 for f in (openvex, insp, csaf):
     check("names and downloads %s from the release page" % f,
           re.search(r"releases/download/v\$\{VER\}/" + re.escape(f), code) is not None)
-# how to check it is ours: the signed release manifest (pinned like docs/verify-images.md), then its sha256 of each file
+# how to check it is ours: the signed release manifest (pinned like docs/install.md), then its sha256 of each file
 check("verifies the release manifest attestation with the release key (v0.3.0+: --key release.rsa.pub, no certificate identity or issuer)",
       "cosign verify-attestation" in code and "--type https://fosterstack.com/attestations/release-manifest/v1" in code
       and "--key release.rsa.pub" in code and "--certificate-identity" not in code
       and "--certificate-oidc-issuer" not in code)
-check("fetches release.rsa.pub from the release's tag in the one-line form of docs/verify-images.md",
+check("fetches release.rsa.pub from the release's tag in the one-line form of docs/install.md",
       'curl -fsSLO "https://raw.githubusercontent.com/fosterstack/cache/v${VER}/build/keys/release.rsa.pub"' in code)
 check("checks each file against the manifest's sha256", ".vex[]" in code and "sha256sum -c" in code)
 # a failed cosign must stop the reader in any shell (Codex #169 r1, SEC-169-03): its output is saved to a file by the
@@ -197,6 +197,9 @@ REVIEWED_CA = [
     ("docs/install.md",
         '**The container images carry no CA certificate bundle.** The server makes no outbound '
         'connection and verifies no certificate.'),
+    ("docs/everything-we-do-for-security.md",
+        '- **No CA certificate bundle.** Neither image carries one, so the server cannot open a '
+        'verified TLS connection to any outside server.'),
     ("docs/quality/traceability.md",
         'then the configs declare only our base-layout package fscache-baselayout, tzdata and our '
         'apk, no CA bundle, no base image and no shell, take packages only from /work/archive and '
@@ -243,6 +246,8 @@ check("R8 reviewed sentence passes inside a longer paragraph",
 def changed(s):
     if " no " in s:
         return s.replace(" no ", " a ", 1)
+    if "Neither" in s:
+        return s.replace("Neither", "Either", 1)
     return s.replace("== 0", "== 1", 1) if "== 0" in s else s.replace("needs", "has", 1)
 check("R8 each reviewed sentence with one word changed fails",
       all(ca_bundle_hits(f, changed(s)) != [] for f, s in REVIEWED_CA))

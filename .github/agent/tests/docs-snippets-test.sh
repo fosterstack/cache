@@ -17,9 +17,9 @@ set -uo pipefail
 cd "$(dirname "$0")/../../.."
 export DEPLOY_DOC="${DEPLOY_DOC:-docs/docker-deploy.md}" GRADLE_DOC="${GRADLE_DOC:-docs/gradle.md}" MAVEN_DOC="${MAVEN_DOC:-docs/maven.md}"
 export GRADLE_SAMPLE="${GRADLE_SAMPLE:-bench/gradle-sample/settings.gradle.kts}"
-export VERIFY_DOCS="${VERIFY_DOCS:-docs/install.md docs/using-our-vex.md docs/verify-images.md}"
+export VERIFY_DOCS="${VERIFY_DOCS:-docs/install.md docs/using-our-vex.md}"
 export KEYLESS_UNTIL_DOCS_FOLD="${KEYLESS_UNTIL_DOCS_FOLD-}"
-export VERIFY_ONE="${VERIFY_ONE:-docs/verify-images.md}"
+export VERIFY_ONE="${VERIFY_ONE:-docs/verify-release.md}"
 export INSTALL_DOC="${INSTALL_DOC:-docs/install.md}" OFFLINE_DOC="${OFFLINE_DOC:-docs/offline-install.md}" VEX_DOC="${VEX_DOC:-docs/using-our-vex.md}"
 export VERIFY_RELEASE_DOC="${VERIFY_RELEASE_DOC:-docs/verify-release.md}" VERIFY_CANNOT_RUN="${VERIFY_CANNOT_RUN:-docs/verify-release.cannot-run.json}"
 export MAVEN_SAMPLE="${MAVEN_SAMPLE:-bench/maven-sample/.mvn/maven-build-cache-config.xml}"
@@ -139,8 +139,9 @@ for path in os.environ["VERIFY_DOCS"].split():
 fenced_one = "\n".join(re.findall(r"^```.*?^```", open(os.environ["VERIFY_ONE"]).read(), re.S | re.M))
 ok("cosign verify --key release.rsa.pub " in fenced_one,
    "%s: a fenced step verifies the image signature with the release key" % os.environ["VERIFY_ONE"])
-ok(re.search(r"cosign verify-attestation --key release\.rsa\.pub \\\n\s+--type https://fosterstack\.com/attestations/release-manifest/v1", fenced_one) is not None,
-   "%s: a fenced step verifies the release-manifest attestation with the release key" % os.environ["VERIFY_ONE"])
+fenced_vex = "\n".join(re.findall(r"^```.*?^```", open(os.environ["VEX_DOC"]).read(), re.S | re.M))
+ok(re.search(r"cosign verify-attestation \"[^\"]*\" \\\n\s+--type https://fosterstack\.com/attestations/release-manifest/v1 \\\n\s+--key release\.rsa\.pub", fenced_vex) is not None,
+   "%s: a fenced step verifies the release-manifest attestation with the release key" % os.environ["VEX_DOC"])
 # The release guide (v0.3.0 and later: every image and file of it is signed with the release key) and the list of its commands that cannot run before release (KA-2 p4 r2 C4): each cosign step of the guide
 # verifies with the release public key and names no certificate identity, no OIDC issuer and no switch that turns the transparency-log check off; both image steps (production and -fips) are such steps; and every cosign
 # command of the cannot-run list is a command of the guide (the list is what the release post-verify skips, so a command in the list that the guide does not hold is a drift).
@@ -191,9 +192,9 @@ for var, steps, digest in (("INSTALL_DOC", 1, "8e8aa53ae04d171c"), ("OFFLINE_DOC
         ok(len(near) == 1, "%s: one pointer within 6 lines of the release key step at line %d (found %d)" % (path, a + 1, len(near)))
     ok(hashlib.sha256("\n".join(re.findall(r"^```.*?^```", text, re.S | re.M)).encode()).hexdigest()[:16] == digest, "%s: its fenced commands are unchanged" % path)
 # Archive checksum step must fail loudly: no fenced `sha256sum -c` line hides or filters its result, and each page
-# (install, offline-install, verify-images) holds the agreed exact-name awk + sha256sum -c - form.
+# (install, offline-install) holds the agreed exact-name awk + sha256sum -c - form.
 AGREED = re.compile(r'LINE=\$\(awk -v name="\$\{BIN\}_\$\{(?:VERSION|VER)\}_\$\{PLATFORM\}\.tar\.gz" \'\$2 == name \{ print; found = 1 \} END \{ exit !found \}\' checksums\.txt\) && echo "\$LINE" \| sha256sum -c -')
-for path in (os.environ["INSTALL_DOC"], os.environ["OFFLINE_DOC"], os.environ["VERIFY_ONE"]):
+for path in (os.environ["INSTALL_DOC"], os.environ["OFFLINE_DOC"]):
     fenced = "\n".join(re.findall(r"^```.*?^```", open(path).read(), re.S | re.M)).split("\n")
     checks = [l for l in fenced if "sha256sum -c" in l]
     ok(not [l for l in checks if "2>/dev/null" in l or "grep OK" in l], "%s: no fenced sha256sum -c line hides its errors or filters for OK" % path)
@@ -214,7 +215,7 @@ for path in (os.environ["INSTALL_DOC"], os.environ["OFFLINE_DOC"], os.environ["V
         ok(run("%s  %s.sbom.json\n%s  %s\n" % (sbom, arc, sha, arc)) == 0, "%s: the checksum step passes when checksums.txt also lists the archive's .sbom.json" % path)
         ok(run("%s  %s.sbom.json\n" % (sbom, arc)) != 0, "%s: the checksum step fails when checksums.txt has no line for the archive" % path)
 # Verify again inside the gap: offline-install.md has that section, its fenced sh blocks hold exactly the key, archive and image checks with the transparency-log check off and the release key named, and no network fetch;
-# the full list names the files to carry and a cosign save for each image; verify-images.md and verify-release.md link to the section in prose.
+# the full list names the files to carry and a cosign save for each image; verify-release.md links to the section in prose.
 off = open(os.environ["OFFLINE_DOC"]).read()
 sec = re.search(r"(?ms)^## Verify again inside the gap\n(.*?)(?=^## |\Z)", off)
 ok(sec is not None, "%s: has a section headed 'Verify again inside the gap'" % os.environ["OFFLINE_DOC"])
@@ -243,7 +244,7 @@ step3 = re.search(r"(?ms)^### 3\. Check the container image\n(.*?)(?=^#{1,3} |\Z
 step3 = step3.group(1) if step3 else ""
 ok("digests.json" in re.sub(r"^```.*?^```", "", step3, flags=re.S | re.M), "gap step 3 prose says to compare with digests.json")
 GAPLINK = "offline-install.md#verify-again-inside-the-gap"
-for path in (os.environ["VERIFY_ONE"], os.environ["VERIFY_RELEASE_DOC"]):
+for path in (os.environ["VERIFY_RELEASE_DOC"],):
     t = open(path).read()
     prose = re.sub(r"^```.*?^```", "", t, flags=re.S | re.M)
     ok(GAPLINK in prose, "%s: links to %s in prose, outside any fence" % (path, GAPLINK))
@@ -282,8 +283,8 @@ envmutant() {  # name, variable, value: the check run with that variable set (a 
 }
 VERIFY_DOCS="docs/install.md" mutant "install.md: the release key step dropped" VERIFY_DOCS 's=s.replace("--key release.rsa.pub","")'
 envmutant "a second file added to KEYLESS_UNTIL_DOCS_FOLD" KEYLESS_UNTIL_DOCS_FOLD "docs/verify-release.md docs/install.md"
-VERIFY_DOCS="$VERIFY_ONE" mutant "image signature step without the release key" VERIFY_ONE 's=s.replace("cosign verify --key release.rsa.pub ","cosign verify ",1)'
-VERIFY_DOCS="$VERIFY_ONE" mutant "manifest attestation step without the release key" VERIFY_ONE 's=s.replace("verify-attestation --key release.rsa.pub","verify-attestation",1)'
+VERIFY_DOCS="$VERIFY_ONE" mutant "image signature step without the release key" VERIFY_ONE 's=s.replace("cosign verify --key release.rsa.pub ","cosign verify ")'
+VERIFY_DOCS="$VEX_DOC" mutant "manifest attestation step without the release key" VEX_DOC 's=s.replace("--type https://fosterstack.com/attestations/release-manifest/v1 \\\n  --key release.rsa.pub","--type https://fosterstack.com/attestations/release-manifest/v1",1)'
 VERIFY_DOCS="$VERIFY_ONE" mutant "verify step with the transparency-log check off" VERIFY_DOCS 's=s.replace("cosign verify --key release.rsa.pub ","cosign verify --key release.rsa.pub --insecure-ignore-tlog=true ",1)'
 KEYF='--key release.rsa.pub'
 IDENT='--certificate-identity https://github.com/fosterstack/cache/.github/workflows/stage-promote.yml@refs/tags/<TAG> --certificate-oidc-issuer https://token.actions.githubusercontent.com'
@@ -308,6 +309,6 @@ mutant "full list: the digests.json curl line removed" OFFLINE_DOC 's=s.replace(
 mutant "gap section removed" OFFLINE_DOC 's=s.replace("## Verify again inside the gap","## Something else",1)'
 mutant "gap section: verify-blob without the log switch" OFFLINE_DOC 's=s.replace("--bundle checksums.txt.bundle --insecure-ignore-tlog checksums.txt","--bundle checksums.txt.bundle checksums.txt",1)'
 mutant "gap section: image verify without --key" OFFLINE_DOC 's=s.replace("cosign verify --key release.rsa.pub --insecure-ignore-tlog 127","cosign verify --insecure-ignore-tlog 127",1)'
-mutant "verify-images.md: the link to the gap section removed" VERIFY_ONE 's=s.replace("offline-install.md#verify-again-inside-the-gap","offline-install.md",1)'
+mutant "verify-release.md: the link to the gap section removed" VERIFY_RELEASE_DOC 's=s.replace("offline-install.md#verify-again-inside-the-gap","offline-install.md",1)'
 echo "mutants caught: $caught/$mut"
 [ "$rc" -eq 0 ] && [ "$caught" -eq "$mut" ]

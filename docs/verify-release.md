@@ -10,9 +10,11 @@ Set these once:
 - `<IMAGE_REF_FIPS>`: the -fips image by digest. The digest is `image-fips` in the same file.
 - `<TAG>`: the release tag, for example v0.3.0.
 
-Get `release.rsa.pub`, the release key, from [Check the release key](verify-key.md).
+## 1. Get the release key
 
-## 1. Image signatures
+Get `release.rsa.pub` from [Check the release key](verify-key.md).
+
+## 2. Image signatures
 
 Are these exact images signed with the release key?
 
@@ -23,7 +25,9 @@ cosign verify --key release.rsa.pub <IMAGE_REF>
 cosign verify --key release.rsa.pub <IMAGE_REF_FIPS>
 ```
 
-## 2. Provenance
+Pull and run the digest you just verified, not a tag.
+
+## 3. Provenance
 
 Download the files named below from the release page for `<TAG>`.
 
@@ -34,7 +38,7 @@ cosign verify-blob-attestation --key release.rsa.pub --bundle provenance.bundle.
   --type https://slsa.dev/provenance/v1 --check-claims=false
 ```
 
-## 3. Digests
+## 4. Digests
 
 The provenance names each image by digest. The first command succeeds only if it names your production image. The second lists every digest, to compare with yours.
 
@@ -43,7 +47,7 @@ jq -e --arg ref '<IMAGE_REF>' '.dsseEnvelope.payload | @base64d | fromjson | .pr
 jq -r '.dsseEnvelope.payload | @base64d | fromjson | (.subject[], .predicate.runDetails.byproducts[]) | .name + " sha256:" + .digest.sha256' provenance.bundle.json
 ```
 
-## 4. The SBOM and the inputs
+## 5. The SBOM and the inputs
 
 Each SBOM (software bill of materials) lists what is in an image. Each lock lists the packages it was assembled from.
 

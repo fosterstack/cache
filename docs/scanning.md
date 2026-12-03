@@ -27,7 +27,7 @@ The release carries two images, production and `-fips`, and neither has a shell,
 
 [Using our VEX files](using-our-vex.md) has the full steps for each scanner; in short:
 
-Each release carries our statements about which vulnerabilities do not affect the image, generated from one source ([`.vex/`](../.vex/)). Set `VER` to the release version you run, without the leading `v`. Download the files from the release page (`gh release download v${VER} --repo fosterstack/cache -p 'fosterstack-cache*'`) and check them against the signed release manifest, as [Verify our images](verify-images.md) describes. Then apply the form your scanner reads. In the Grype and Trivy rows, replace `IMAGE` with the image you scan, such as `ghcr.io/fosterstack/cache@<digest>`:
+Each release carries our statements about which vulnerabilities do not affect the image, generated from one source ([`.vex/`](../.vex/)). Set `VER` to the release version you run, without the leading `v`. Download the files from the release page (`gh release download v${VER} --repo fosterstack/cache -p 'fosterstack-cache*'`) and check them against the signed release manifest, as [Using our VEX](using-our-vex.md) describes. Then apply the form your scanner reads. In the Grype and Trivy rows, replace `IMAGE` with the image you scan, such as `ghcr.io/fosterstack/cache@<digest>`:
 
 | Your scanner | File | How |
 |---|---|---|
@@ -38,6 +38,8 @@ Each release carries our statements about which vulnerabilities do not affect th
 | Google Artifact Analysis | `fosterstack-cache-<version>.csaf.json` | `gcloud artifacts vulnerabilities load-vex`, see [Google Artifact Analysis](using-our-vex.md#google-artifact-analysis) for naming your image path |
 
 We generate the three files from the same statements. The OpenVEX file carries every statement. The CSAF file (the format Google reads) leaves out any Go standard library statement (package `pkg:golang/stdlib@<version>`) for a version the release is not built with, and carries every other statement about this release's images. The Inspector file leaves out that same version and holds only suppression rules, described below. Google applies only statements about a whole image, so a finding we state for one package inside the image stays reported there. [`.vex/README.md`](../.vex/README.md) has the detail.
+
+[How our VEX statements are made](how-our-vex-is-made.md) explains how the daily auditor decides what each statement says.
 
 ## Suppression rules
 

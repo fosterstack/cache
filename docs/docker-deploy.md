@@ -93,7 +93,7 @@ volumes:
   fscache-data:
 ```
 
-**The compose file has no `HEALTHCHECK`, on purpose.** The image has no shell or `curl`, so a check inside the container would have nothing to run ([the images have no shell](verify-images.md#3-tags-and-images)). Probe `/healthz` from outside instead, with your platform's HTTP health check or `curl -f https://HOST:8080/healthz` from a runner.
+**The compose file has no `HEALTHCHECK`, on purpose.** The image has no shell or `curl`, so a check inside the container would have nothing to run ([the images have no shell](#troubleshooting-without-a-shell-in-the-image)). Probe `/healthz` from outside instead, with your platform's HTTP health check or `curl -f https://HOST:8080/healthz` from a runner.
 
 `/healthz` is liveness only and never reports disk trouble. To hear about a full or read-only data directory, alert on the `fscache_store_writable`, `fscache_store_free_bytes` and `fscache_put_errors_total` metrics (examples in [Kubernetes](kubernetes.md)).
 
@@ -214,13 +214,20 @@ docker manifest inspect ghcr.io/fosterstack/cache:latest \
 # linux/arm64
 ```
 
-The index also holds one VEX attestation entry per platform, which lists as `unknown/unknown` and which the filter leaves out. The image signature and release-manifest attestation are stored against each image digest. SBOMs and provenance are files on the GitHub release: see [Verify our images](verify-images.md).
+The index also holds one VEX attestation entry per platform, which lists as `unknown/unknown` and which the filter leaves out. The image signature and release-manifest attestation are stored against each image digest. SBOMs and provenance are files on the GitHub release: see [Verify a release](verify-release.md).
+
+| Tag | What it is |
+|---|---|
+| `X.Y.Z` | The production image. Deploy this one. |
+| `X.Y.Z-fips` | The same source built with `GOFIPS140=v1.0.0` <!-- pinned: upstream -->, Go's FIPS 140-3 validated module. See [FIPS 140-3](fips.md). It has its exact tag only. |
+| `X.Y` | Floating: moves to every final release of that line. |
+| `X` and `latest` | Floating: move only when the release is the highest released version. |
 
 There are no macOS or Windows images or binaries. Docker on those systems runs a Linux VM and pulls `linux/*`.
 
 ## Troubleshooting without a shell in the image
 
-The images have no shell, so `docker exec ... sh` fails ([why](verify-images.md#3-tags-and-images)). There is no debug image. Instead, run a separate container that shares the server's namespaces.
+The images have no shell, so `docker exec ... sh` fails. There is no debug image. Instead, run a separate container that shares the server's namespaces.
 
 ```sh
 # a throwaway toolbox that sees the server's network and processes
@@ -263,4 +270,4 @@ See [Install FosterStack Cache](install.md) for the download, verification and a
 
 ## Verify what you're running
 
-To check that an image is the one we signed, see [Verify our images](verify-images.md).
+To check that an image is the one we signed, see [Verify a release](verify-release.md).

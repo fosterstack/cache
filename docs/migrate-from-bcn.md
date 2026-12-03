@@ -110,7 +110,7 @@ All of this is in the free MIT-licensed server:
 - Prometheus metrics.
 - Maven support in the same server ([Maven setup](maven.md)).
 - Images and release files you can check yourself, with no account:
-  [Verify our images](verify-images.md) and
+  [Verify a release](verify-release.md) and
   [Scanning FosterStack in your compliance pipeline](scanning.md).
 - A FIPS 140-3 image for regulated environments; [FIPS 140-3](fips.md) says
   what it covers and what it does not.
