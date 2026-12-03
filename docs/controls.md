@@ -1,15 +1,14 @@
 # Controls: how our build and images are made and checked
 
-DRAFT. Not signed. This document stays a draft until it is signed. It says how our build chain
+DRAFT. Not signed. It says how our build chain
 meets each control below, what evidence the chain leaves and the command that checks it. It makes no promise beyond those
 facts, and no claim that FosterStack Cache is compliant with, or certified against, any framework: a control here means the
 practice is designed to serve it.
 
-No release built by this chain has been published yet, so none of the commands below has been run against a real release.
-Each one says so. The published release files are the evidence; this page names the file that carries each one.
+None of the commands below has been run against a published release yet. Each one says so. The published release files are the evidence; this page names the file that carries each one.
 
-Version 1 is the first version of this document. The version changes only when the build chain changes, never for a
-patch release. Each version is signed once, with the signer's typed name and title. Earlier versions and the differences between
+The version changes only when the build chain changes, never for a
+patch release. Earlier versions and the differences between
 them are in this repository's history.
 
 ## Version history
@@ -20,9 +19,8 @@ them are in this repository's history.
 
 ## How a release is built
 
-A release is built only by the workflow [release.yml](../.github/workflows/release.yml), started by a pushed release
-tag or a push to a release branch. Only a tag publishes anything. Each job runs on a fresh GitHub-hosted runner, and
-every job asks only for the permissions it needs.
+A release is built only by the workflow [release.yml](../.github/workflows/release.yml). Only a pushed tag publishes
+anything. Each job runs on a fresh GitHub-hosted runner and asks only for the permissions it needs.
 
 | Stage | Jobs | What it does |
 |---|---|---|

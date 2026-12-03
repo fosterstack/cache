@@ -1,6 +1,6 @@
 # FosterStack Cache
 
-We build tools that help you secure your build pipeline. It made sense to start with the build cache.
+We build tools that help you secure your build pipeline.
 
 [![CI](https://github.com/fosterstack/cache/actions/workflows/ci.yml/badge.svg)](https://github.com/fosterstack/cache/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/fosterstack/cache/actions/workflows/codeql.yml/badge.svg)](https://github.com/fosterstack/cache/actions/workflows/codeql.yml)
@@ -9,7 +9,7 @@ We build tools that help you secure your build pipeline. It made sense to start 
 
 FosterStack Cache is a self-hosted, drop-in remote build cache for **Gradle**. It also works with **Maven**, through the Apache Maven Build Cache Extension.
 
-It ships as a single static binary or a minimal container image, and it is MIT-licensed. We built FosterStack Cache to run inside a secured boundary. If you have one, see [Security and privacy](#security-and-privacy).
+It ships as a single static binary or a minimal container image, and it is MIT-licensed. It is built to run inside a secured boundary; see [Security and privacy](#security-and-privacy).
 
 Moving off Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
 
@@ -156,7 +156,7 @@ To point Gradle or Maven at the server, see [Gradle setup](docs/gradle.md) and [
 
 ## Security and privacy
 
-We built FosterStack Cache by meticulously following the security guidance that helps our customers run our container images inside their secured boundaries. The package and image build steps run with the network cut, every build step is recorded and digitally signed as it runs, the image is custom built from a minimal set of Wolfi packages with no shell, findings from four scanners get LLM analysis within a day, FIPS 140-3 images, and more. [Read the full list](https://fosterstack.com/everything-we-do-for-security/).
+FosterStack Cache is built to run inside your secured boundary. The package and image build steps run with the network cut, and every build step is recorded and signed as it runs. The image is built from a minimal set of Wolfi packages and has no shell. Findings from four scanners get LLM analysis within a day. FIPS 140-3 images are available. [Read the full list](https://fosterstack.com/everything-we-do-for-security/).
 
 To report a vulnerability or read our security policies, see [SECURITY.md](SECURITY.md).
 

@@ -12,7 +12,6 @@ is the short policy: what we promise and how to report a vulnerability.
   `pull_request_target`, so a fork's code never sees our secrets ([CI](../.github/workflows/ci.yml)).
 - **Everything we use is pinned.** Every action in every workflow is named by full
   commit digest, container images by image digest, and outside downloads by checksum.
-  Reviewers check this on every pull request.
 - **Dependencies are checked daily.** Everything we pin is compared once a day with
   published advisories and malicious-package reports
   ([supply-chain workflow](../.github/workflows/supply-chain.yml)).
@@ -28,7 +27,7 @@ is the short policy: what we promise and how to report a vulnerability.
 
 ## Build
 
-- **One workflow builds every release.** [`release.yml`](../.github/workflows/release.yml)
+- **Built in CI only.** [`release.yml`](../.github/workflows/release.yml)
   is the only way a release is made; nothing that ships is built on a person's
   machine.
 - **Every build job runs on a fresh GitHub-hosted runner.** No build or release job runs on a machine of ours; no build job holds a stored secret or shares a machine with a job that signs or publishes ([release.yml](../.github/workflows/release.yml)).
@@ -57,7 +56,7 @@ is the short policy: what we promise and how to report a vulnerability.
 - **`-fips` refuses weak TLS 1.2.** The `-fips` image rejects a TLS 1.2 connection that lacks the Extended Master Secret extension, and every release checks it ([check-fips.sh](../bin/check-fips.sh)).
 - **Lint backs it up.** A lint rule rejects third-party cryptographic packages such
   as `golang.org/x/crypto` ([`.golangci.yml`](../.golangci.yml)).
-- **Neither check is complete alone.** The test run refuses unapproved cryptography
+- **What the two checks do not prove.** The test run refuses unapproved cryptography
   only on the paths our tests execute, and the lint rule sees which packages are
   imported, not how they are used, so together they catch mistakes and do not prove
   that no unapproved cryptography remains.
@@ -73,10 +72,7 @@ is the short policy: what we promise and how to report a vulnerability.
   Docker Scout, Amazon Inspector and Google Artifact Analysis, and the images we
   have already published are rescanned
   ([daily rescan](../.github/workflows/main-candidate-rescan.yml)).
-- **An automated audit.** Each day an automated auditor reads every finding against
-  the code and our VEX statements and writes up what each one needs
-  ([auditor](../.github/workflows/auditor.yml)).
-- **Known-exploited CVEs count as critical.** When the daily auditor reads the findings on main's candidate image, a CVE on CISA's Known Exploited Vulnerabilities list is held to the same bar as a Critical one. If the list cannot be downloaded, every unfixed finding is held to that bar ([auditor](../.github/workflows/auditor.yml)).
+- **Known-exploited CVEs count as critical.** Each day, on main's candidate image, a CVE on CISA's Known Exploited Vulnerabilities list is held to the same bar as a Critical one. If the list cannot be downloaded, every unfixed finding is held to that bar ([auditor](../.github/workflows/auditor.yml)).
 - **Exceptions are public.** The only way to except a finding is an OpenVEX
   statement with a justification, published with each release ([`.vex/`](../.vex/),
   [using our VEX](using-our-vex.md)).
@@ -97,8 +93,6 @@ is the short policy: what we promise and how to report a vulnerability.
 - **Tested as shipped.** The archives and images that will ship run the customer
   scenarios first: Gradle, Maven, Kubernetes and a check that the server makes no
   outbound connections ([check job](../.github/workflows/release.yml)).
-- **A nightly full test run.** Suites that pull-request CI skips run every night
-  ([full suite](../.github/workflows/full-suite.yml)).
 - **Our promises, mapped to tests.** Each requirement, its acceptance criteria and the tests that prove them are listed in one generated page, and CI fails when that page is out of date ([traceability.md](quality/traceability.md)).
 
 ## Runtime

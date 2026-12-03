@@ -11,20 +11,20 @@ an issue asking for a private channel and we'll follow up.
 Security patches are never withheld from the free tier — the same fix ships
 to every user, on the same day, regardless of license. Our security response
 targets are the same for every user: critical and high, 14 days; medium,
-30 days; low, the next regular release; however when you read how we keep it patched you will see that we will probably often do better than our targets. A written statement counts as a
+30 days; low, the next regular release. A written statement counts as a
 response.
 
 **How we keep it patched.**
 
-- **Dependabot** keeps every dependency on its latest version. When an update breaks something, an automated reviewer fixes it before it merges.
-- **A daily job** updates the operating-system packages in our images to their latest versions.
-- **A daily CVE audit** scans the current release with four different scanners. For each finding, an LLM decides whether it is:
+- **Dependencies** are kept on their latest versions.
+- **Operating-system packages** in our images are updated daily to their latest versions.
+- **A daily CVE audit** scans the current release with four different scanners. Each finding is classified as one of:
   1. a real vulnerability fixed by a dependency update, which we ship as a patch release;
   2. a scanner false positive;
   3. not reachable from our product or container image;
   4. real, with a fix that exists but is not pullable by us: it sits in a dependency of one of our dependencies (sometimes compiled into it), and that dependency has to ship the fix first.
 
-  For 2–4 it publishes a VEX statement, which you can load into your own scanner.
+  For 2–4 we publish a VEX statement, which you can load into your own scanner.
 
 ## Known vulnerabilities
 
