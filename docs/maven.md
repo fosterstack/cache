@@ -1,7 +1,7 @@
 # Maven setup
 
 FosterStack Cache works with the [Apache Maven Build Cache Extension][mvn-ext]
-in its remote HTTP mode. We maintain the server. The extension is Apache's, so
+in its remote HTTP mode. The extension is Apache's, so
 a low hit rate on one project is usually a matter of the extension's own
 settings for that project (see "Who supports what" below).
 
