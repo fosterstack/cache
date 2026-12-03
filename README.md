@@ -1,6 +1,6 @@
 # FosterStack Cache
 
-We build tools that help you secure your build pipeline.
+We build tools that help you secure your build pipeline. It made sense to start with the build cache.
 
 [![CI](https://github.com/fosterstack/cache/actions/workflows/ci.yml/badge.svg)](https://github.com/fosterstack/cache/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/fosterstack/cache/actions/workflows/codeql.yml/badge.svg)](https://github.com/fosterstack/cache/actions/workflows/codeql.yml)
