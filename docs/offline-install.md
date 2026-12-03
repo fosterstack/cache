@@ -91,13 +91,13 @@ Move the files across by whatever method your environment allows.
 
 Verify on the connected machine, before you transfer anything: run the two steps in [Copy-paste: the whole set](#copy-paste-the-whole-set-on-the-connected-machine), the release key check and the checksum check.
 
-To verify an image tarball, check the image before you export it, while you still have registry access, with the commands in [Verify our images](verify-images.md).
+To verify an image tarball, check the image before you export it, while you still have registry access, with the commands in [Verify a release](verify-release.md).
 
 Then check again on the disconnected side, after the transfer: [Verify again inside the gap](#verify-again-inside-the-gap).
 
 ## Verify again inside the gap
 
-These checks need no network: they use our public key alone, with the files you carried across, and skip the Rekor log check that [Verify our images](verify-images.md) does when connected.
+These checks need no network: they use our public key alone, with the files you carried across, and skip the Rekor log check that [Verify a release](verify-release.md) does when connected.
 
 ### 1. Check the release key
 

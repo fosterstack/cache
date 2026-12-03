@@ -95,7 +95,7 @@ The signature shows that we signed the checksums file, and the checksums cover e
 
 To check that this key is the one the release names, follow [Check the release key](verify-key.md).
 
-For image signatures and SLSA provenance (the signed record of how an image was built), see [Verify our images](verify-images.md).
+For image signatures and SLSA provenance (the signed record of how an image was built), see [Verify a release](verify-release.md).
 
 ## Run it as a service (systemd)
 
