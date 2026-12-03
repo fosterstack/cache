@@ -106,11 +106,13 @@ for row in ubuntu-24.04:x86_64:amd64 ubuntu-24.04-arm:aarch64:arm64; do
     sel+=("$f")
   done
 done
+i=0
 for f in "${sel[@]}"; do
   arch=$(basename "$(dirname "$f")")
   mkdir -p "$out/apks/$arch"
   # apk-tool refuses an OUT that exists, so each apk gets its own control file
-  python3 -I -B bin/apk-tool.py control "$f" "$scratch/control-$arch-$(basename "$f").gz"
-  read -r dg _ < <(sha256sum "$scratch/control-$arch-$(basename "$f").gz")
+  i=$((i + 1))
+  python3 -I -B bin/apk-tool.py control "$f" "$scratch/control-$i.gz"
+  read -r dg _ < <(sha256sum "$scratch/control-$i.gz")
   bash bin/with-aws-token.sh kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$out/apks/$arch/$(basename "$f").kms.sig" --bundle "$out/apks/$arch/$(basename "$f").bundle"
 done
