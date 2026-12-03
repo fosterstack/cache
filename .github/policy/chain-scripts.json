@@ -907,6 +907,7 @@
     {
       "path": "bin/check-fips.sh",
       "tools": [
+        "awk",
         "bash",
         "curl",
         "docker",
