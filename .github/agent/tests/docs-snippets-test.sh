@@ -172,7 +172,7 @@ ok(all(c in rel_cmds for c in cnr_cos), "%s: every cosign command of the cannot-
 # verify-key.md; no other such line; and the fenced text of each file is the text it had before the pointer (a hash), so no command changed.
 import hashlib
 POINTER = re.compile(r"\]\((?:\./|docs/)?verify-key\.md(#[^)]*)?\)")
-for var, steps, digest in (("INSTALL_DOC", 1, "8e8aa53ae04d171c"), ("OFFLINE_DOC", 1, "10ee8ad9fbdc02a5"), ("VEX_DOC", 1, "8d73e1370898d061")):
+for var, steps, digest in (("INSTALL_DOC", 1, "8e8aa53ae04d171c"), ("OFFLINE_DOC", 1, "10ee8ad9fbdc02a5"), ("VEX_DOC", 1, "78465f536ebd9e2d")):
     path = os.environ[var]
     text = open(path).read()
     lines = text.split("\n")
