@@ -99,7 +99,7 @@ openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -noenc -keyout "$t
 chmod 644 "$tmp/tls/key.pem" "$tmp/tls/cert.pem"
 printf '%s\n' 'openssl_conf = openssl_init' '[openssl_init]' 'ssl_conf = ssl_sect' '[ssl_sect]' 'system_default = system_default_sect' '[system_default_sect]' 'Options = -ExtendedMasterSecret' > "$tmp/no-ems.cnf"
 # hs IMAGE CASE PORT: one TLS 1.2 handshake, with EMS (the client's default) or, under the configuration above, without it; prints accepted, refused or failed.
-# refused is only the server's fatal alert in the trace (a Received Record holding Level=fatal); any other non-zero exit (EOF, reset, a timeout, an alert the
+# refused is only the server's fatal alert in the trace (a Received Record holding Level=fatal); any other non-zero exit (EOF, reset, a time limit, an alert the
 # client sent itself) is failed: no proof the server rejected anything. The trace goes to $tmp/IMAGE-CASE.trace, which trace_ok reads.
 hs() {
   if [ "$2" = with ]; then
@@ -130,7 +130,9 @@ for v in production fips; do
     with=$(hs "$v" with "$port"); [ "$with" = accepted ] && break; sleep 0.5
   done
   without=refused
-  if [ "$with" = accepted ]; then without=$(hs "$v" without "$port"); fi
+  if [ "$with" = accepted ]; then
+    without=$(hs "$v" without "$port")
+  fi
   if [ "$with" != accepted ]; then
     echo "check-fips: $v: tls12-with-ems: a TLS 1.2 handshake with EMS must be accepted; it was not" >&2; docker logs "$name" >&2 || true; failed=1
   elif ! trace_ok "$v" with; then
