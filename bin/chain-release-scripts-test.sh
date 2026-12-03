@@ -131,11 +131,13 @@ if os.environ.get("VEXFORMS_FAIL"): print("vex-forms: image digests missing", fi
 ver = a[a.index("--version") + 1]; out = a[a.index("--out-dir") + 1]
 json.load(open(a[a.index("--images") + 1]))
 open(os.path.join(out, "fosterstack-cache-%s.csaf.json" % ver), "w").write("{}"); open(os.path.join(out, "fosterstack-cache-%s.inspector-filters.json" % ver), "w").write("{}")''',
- "bin/apk-tool.py": r'''import hashlib, sys
+ "bin/apk-tool.py": r'''import hashlib, os, sys
 cmd, f = sys.argv[1], sys.argv[2]
 lines = open(f).read().split("\n")
 if cmd == "digest": print("sha256:" + hashlib.sha256(lines[2].split(": ", 1)[1].encode()).hexdigest())
-elif cmd == "control": open(sys.argv[3], "w").write(lines[2].split(": ", 1)[1])     # the model's control stream is the data line, so its sha256 is the apk's attested digest
+elif cmd == "control":
+    if os.path.exists(sys.argv[3]): print("apk-tool: cannot create %s: [Errno 17] File exists" % sys.argv[3], file=sys.stderr); sys.exit(2)     # the real tool refuses an OUT that exists: a step that reuses one scratch path dies on its second apk
+    open(sys.argv[3], "w").write(lines[2].split(": ", 1)[1])     # the model's control stream is the data line, so its sha256 is the apk's attested digest
 elif cmd == "signer": print(lines[1].split(": ", 1)[1])
 elif cmd == "same": sys.exit(0 if open(f).read().split("\n")[2:] == open(sys.argv[3]).read().split("\n")[2:] else 1)
 else: sys.exit(2)''',
@@ -893,6 +895,13 @@ t = tree(); rc, so, se = sign_step(t, env={"KMSSIGN_FAIL_ON": "images/ghcr.io/pr
 t = tree(); rc, so, se = sign_step(t, env={"KMSSIGN_FAIL_ON": "checksums.txt.bundle"}); kc2 = kms_calls(t)
 check(rc != 0 and kc2 and "checksums.txt.bundle" in kc2[-1] and not any("release-files" in c or "/apks/" in c for c in kc2), "I1 a failing signature of checksums.txt stops the step: the list and the apks are not signed after it", "rc=%s n=%d %s" % (rc, len(kc2), first(se)))
 t = tree(); rc, so, se = sign_step(t, env={"EVIDENCE_FAIL": "1"}); check(rc != 0 and not signs(t), "AC8 failing evidence stops everything before anything is signed")
+# v0.3.0 tag run: every selected apk gets its own control output (the real apk-tool refuses an existing OUT, modelled above): 4 signatures and 4 bundles, each over its own apk's control digest
+t = tree(); rc, so, se = sign_step(t); ac = [c for c in kms_calls(t) if "/apks/" in opts(c).get("--bundle", "")]
+want = {"%s/apks/%s/%s" % (S, a_, n_): hashlib.sha256(apk_data(v_, s_).encode()).hexdigest() for _r, a_, s_ in RUNNERS for v_, n_ in APKS}
+got = {opts(c)["--out"].replace(os.path.join(t, ""), "").rsplit(".kms.sig", 1)[0]: opts(c)["--digest"] for c in ac}
+check(rc == 0 and len(ac) == 4 and len(set(got.values())) == 4 and all(os.path.isfile(os.path.join(t, k + ".kms.sig")) and os.path.isfile(os.path.join(t, k + ".bundle")) for k in want),
+      "v0.3.0 every one of the four apks gets its own .kms.sig and .bundle (the apk tool refuses an existing control output, so no two apks share one)", "rc=%s n=%d %s" % (rc, len(ac), first(se)))
+check(got == want, "v0.3.0 each apk's signature is over that apk's own control digest, four distinct ones", "got=%s want=%s" % (got, want))
 # an apk that is not one of the apk-* digests of digests.json is refused (exit 1), naming it
 for key in ("apk-standard-amd64", "apk-fips-arm64"):
     t = tree(); d = json.load(open(os.path.join(t, "witness-build/digests.json"))); d[key] = "sha256:" + "0" * 64; json.dump(d, open(os.path.join(t, "witness-build/digests.json"), "w"))

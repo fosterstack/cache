@@ -441,6 +441,16 @@ rb r_step "005-AC1 Rebuild's assemble Witness step is named build (Build's recor
 rb r_up   "005-AC4 Rebuild uploads anything but its verdict directory" "upload-artifact" 'name: witness-rebuild' 'name: dist'
 rb r_dl "005-AC4 Rebuild downloads Build's dist (it takes only the record and the lists)" "download-artifact" \
        "name: witness-build\n          path: witness-build" 'name: dist\n          path: witness-build'
+# the v0.3.0 tag run: Witness records material only from the tree at the step's start, so both Rebuild jobs download Build's digests into witness-build right after the build-in one, before any Witness step
+rb r_wbd_apk "v0.3.0 the Rebuild apk job does not download digests into witness-build (its records would hold no material digests.json)" "download-artifact" \
+       "${DOWNLOAD}          name: digests\n          path: witness-build\n" ''
+rb r_wbd_asm "v0.3.0 the Rebuild assemble job does not download digests into witness-build" "download-artifact" \
+       "${DOWNLOAD}          name: digests\n          path: witness-build\n${DOWNLOAD}          name: items" "${DOWNLOAD}          name: items"
+rb r_wbd_path "v0.3.0 the Rebuild apk job downloads digests into another folder than witness-build" "download-artifact" \
+       "name: digests\n          path: witness-build" 'name: digests\n          path: wb'
+rb r_wbd_first "v0.3.0 the Rebuild apk job downloads digests into witness-build before the build-in one (the shape pins the order)" "download-artifact" \
+       "${DOWNLOAD}          name: digests\n          path: build-in\n${DOWNLOAD}          name: digests\n          path: witness-build\n" \
+       "${DOWNLOAD}          name: digests\n          path: witness-build\n${DOWNLOAD}          name: digests\n          path: build-in\n"
 rb r_gh "005-AC1 a GH_TOKEN on Rebuild (no building job holds it)" "env" '      - name: rapk under Witness' \
        '      - name: rapk under Witness\n        env:\n          GH_TOKEN: ${{ github.token }}'
 rb r_recgone "R2 the record-digest step is gone from Rebuild's assemble job" "must be exactly id: records" '      - id: records\n        name: expose the record digests as the job output\n        if: ${{ inputs.mode != '"'"'snapshot'"'"' }}\n        run: r=$(bash bin/rebuild-records-digests.sh witness-rebuild rec-rapk/ubuntu-24.04 rec-rapk/ubuntu-24.04-arm) && echo "records=$r" >> "$GITHUB_OUTPUT"\n' ''

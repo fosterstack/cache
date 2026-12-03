@@ -209,6 +209,8 @@ STAGE_OUTPUT = "${{ jobs.build-assemble.outputs.digests }}"
 JOB_OUTPUT = "${{ steps.digests.outputs.digests }}"
 ALWAYS = "always()"
 VERDICT_ARTIFACT = "witness-rebuild"
+# Both Rebuild jobs also download Build's digests list into witness-build, before their first Witness step: Witness records a file as material only if it is in the tree when the step starts,
+# and Sign's `sign-records --stage rebuild` refuses a Rebuild record whose material lacks witness-build/digests.json (v0.3.0 tag run)
 # Rebuild reads Build's UNSIGNED record, witness-build, in both modes (ruling 8 of cache#921: it needs build-assemble only, so it never waits for Sign)
 WB_DOWN = "witness-build"
 MODE_RELEASE_IF = "${{ inputs.mode != 'snapshot' }}"      # a release run: any mode but snapshot (the guard step refuses a third value first); a tag push carries no mode input
@@ -288,10 +290,10 @@ JOBS = {  # (family, job id of release.yml) -> spec; every step list is EXACT an
         down=[("apk-" + r, "apk/" + r) for r, a in RUNNERS] + [("witness-apk-" + r, "rec-apk/" + r) for r, a in RUNNERS],
         up=[("witness-build", "witness-build"), ("digests", "digests.json"), ("items", "items.json"), ("dist", "dist"), ("images", "out")]),
     ("rebuild", "rebuild-apk"): dict(kind="rebuild-apk", step="rapk", perm=PERM_PLAIN, gh=False, matrix=True, needs="build-assemble", tools=(INSTALL_MELANGE,), hosttools=True, mode=True, setup_go=True, records_file=True,
-        down=[(WB_DOWN, "witness-build"), ("digests", "build-in")],
+        down=[(WB_DOWN, "witness-build"), ("digests", "build-in"), ("digests", WB_DOWN)],
         up=[("rapk-" + MAT, "out"), ("witness-rapk-" + MAT, "witness-rapk"), ("rebuild-records-" + MAT, "rebuild-records.json")]),
     ("rebuild", "rebuild-assemble"): dict(kind="assemble", step="rebuild", args="rapk", snap_args="snapshot-rapk", perm=PERM_PLAIN, gh=False, matrix=False, needs="rebuild-apk", tools=(INSTALL_APKO,), mode=True, expose_records=True, check_rapk=True,
-        down=[(WB_DOWN, "witness-build"), ("digests", "build-in"), ("items", "build-in")]
+        down=[(WB_DOWN, "witness-build"), ("digests", "build-in"), ("digests", WB_DOWN), ("items", "build-in")]
               + [("rapk-" + r, "rapk/" + r) for r, a in RUNNERS] + [("witness-rapk-" + r, "rec-rapk/" + r) for r, a in RUNNERS],
         down_records=[("rebuild-records-" + r, "rec-digests/" + r) for r, a in RUNNERS],
         up=[("witness-rebuild", "witness-rebuild")]),
