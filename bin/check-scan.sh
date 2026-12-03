@@ -349,8 +349,8 @@ for s in "${scanners[@]}"; do
   done
   dbs="[]"
   if [ "$s" = osv-scanner ]; then   # the databases the scans used, read from the downloaded files (REQ-CHAIN-006-AC15)
-    # OSV rewrites an ecosystem's all.zip only when that ecosystem changes, so over a quiet weekend its newest record is old though it was downloaded fresh in this job;
-    # the age of OSV's own export is the Last-Modified of the all-ecosystems all.zip, which every export run rewrites (HEAD only: the 3 GB file is not downloaded); the clock is read again after the HEAD, since an export OSV publishes during the scans is newer than `$now`
+    # OSV rewrites an ecosystem zip only when that ecosystem changes, so over a quiet weekend its newest record is old though it was downloaded fresh in this job;
+    # the age of the OSV-wide data is the Last-Modified of the all-ecosystems all.zip, which every OSV run rewrites; only the HEAD is read, the 3 GB file is not downloaded; the clock is read again after the HEAD, since data OSV publishes during the scans is newer than the first reading
     if curl --fail --silent --show-error --head --max-time 60 https://osv-vulnerabilities.storage.googleapis.com/all.zip > "$tmp/osv-export.headers" \
        && osv_now=$(date +%s) && [[ "$osv_now" =~ ^[0-9]+$ ]] \
        && dbs=$(python3 bin/check-osv-db.py "$osvcache" "$tmp/osv-ecos" "$osv_now" "$MAX_AGE" "$tmp/osv-export.headers"); then :
