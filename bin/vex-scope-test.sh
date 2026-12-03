@@ -144,9 +144,9 @@ json.dump({"@context": "https://openvex.dev/ns/v0.2.0", "@id": "https://example.
 PYV
 }
 CACHE_IMG="pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"
-vex_with "$work/vex-all.json" "$CACHE_IMG" CVE-2025-60876 CVE-2025-46394 CVE-2024-58251
+vex_with "$work/vex-all.json" "$CACHE_IMG" CVE-2025-60876 CVE-2025-46394 CVE-2024-58251 CVE-2026-140044
 vex_with "$work/vex-none.json" "$CACHE_IMG" CVE-2099-0001
-vex_with "$work/vex-qual.json" "$CACHE_IMG&variant=production&arch=amd64" CVE-2025-60876 CVE-2025-46394 CVE-2024-58251
+vex_with "$work/vex-qual.json" "$CACHE_IMG&variant=production&arch=amd64" CVE-2025-60876 CVE-2025-46394 CVE-2024-58251 CVE-2026-140044
 run_check "$work/vex-all.json"
 for v in production fips; do for a in amd64 arm64; do
   if child_is $v $a pass; then echo "PASS check path: the $v image's linux/$a child (gzip layer) is scanned by real grype and the cache VEX applies (1 package, verdict pass)"; pass=$((pass+1))
@@ -162,9 +162,10 @@ done; done
 ids_of() { # ids_of VEXFILE FIELD -> sorted ids of matches|ignoredMatches
   PATH="$(dirname "$grype"):$PATH" grype "docker-archive:$chk/production-amd64.tar" --vex "$1" -o json 2>/dev/null | jq -r --arg f "$2" '[.[$f][]? | .vulnerability.id] | unique | join(",")'
 }
-WANT3="CVE-2024-58251,CVE-2025-46394,CVE-2025-60876"
-if [ "$(ids_of "$work/vex-all.json" ignoredMatches)" = "$WANT3" ] && [ -z "$(ids_of "$work/vex-all.json" matches)" ]; then echo "PASS check path: the covering VEX excepts exactly the three BusyBox CVEs (none left as a finding)"; pass=$((pass+1)); else echo "FAIL check path: the covering VEX did not except exactly $WANT3 (ignored: $(ids_of "$work/vex-all.json" ignoredMatches); left: $(ids_of "$work/vex-all.json" matches))"; fail=$((fail+1)); fi
-if [ "$(ids_of "$work/vex-none.json" matches)" = "$WANT3" ]; then echo "PASS check path control: without a covering statement the same three CVEs are the findings"; pass=$((pass+1)); else echo "FAIL check path control: the findings without a covering statement are '$(ids_of "$work/vex-none.json" matches)', want $WANT3"; fail=$((fail+1)); fi
+# CVE-2026-140044 (busybox-extras-openrc 1.38.0-r8, NVD 2026-12-01) is matched by grype to the fixture's busybox 1.37.0 through its CPE; the real images carry no busybox
+WANT4="CVE-2024-58251,CVE-2025-46394,CVE-2025-60876,CVE-2026-140044"
+if [ "$(ids_of "$work/vex-all.json" ignoredMatches)" = "$WANT4" ] && [ -z "$(ids_of "$work/vex-all.json" matches)" ]; then echo "PASS check path: the covering VEX excepts exactly the four BusyBox CVEs (none left as a finding)"; pass=$((pass+1)); else echo "FAIL check path: the covering VEX did not except exactly $WANT4 (ignored: $(ids_of "$work/vex-all.json" ignoredMatches); left: $(ids_of "$work/vex-all.json" matches))"; fail=$((fail+1)); fi
+if [ "$(ids_of "$work/vex-none.json" matches)" = "$WANT4" ]; then echo "PASS check path control: without a covering statement the same four CVEs are the findings"; pass=$((pass+1)); else echo "FAIL check path control: the findings without a covering statement are '$(ids_of "$work/vex-none.json" matches)', want $WANT4"; fail=$((fail+1)); fi
 # a statement scoped by variant=production&arch=amd64 names exactly one child image (.vex/README.md, "Which images a statement covers"): the production linux/amd64 child is covered and passes, the other three children are not covered and still fail
 run_check "$work/vex-qual.json"
 for v in production fips; do for a in amd64 arm64; do
