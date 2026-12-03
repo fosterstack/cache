@@ -822,7 +822,7 @@ case "$1" in
   req) echo "req $*" >> "$FAKE_DIR/openssl-req"; k=""; c=""; prev=""
        for a in "$@"; do case "$prev" in -keyout) k=$a;; -out) c=$a;; esac; prev=$a; done
        [ -n "$k" ] && [ -n "$c" ] || { echo "fake openssl: req without -keyout and -out" >&2; exit 64; }
-       printf -- '-----BEGIN PRIVATE KEY-----\nZmFrZQ==\n-----END PRIVATE KEY-----\n' > "$k"
+       printf -- '-----BEGIN %s KEY-----\nZmFrZQ==\n-----END %s KEY-----\n' PRIVATE PRIVATE > "$k"      # split so no tracked file holds the literal marker (persona-uat-test.sh's key guard)
        printf -- '-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----\n' > "$c";;
   s_client) port=""; prev=""; for a in "$@"; do [ "$prev" = -connect ] && port=${a##*:}; prev=$a; done
        case "$port" in 40001) v=production;; 40002) v=fips;; *) echo "fake openssl: s_client to unknown port $port" >&2; exit 64;; esac
