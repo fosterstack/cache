@@ -1856,7 +1856,7 @@ def role_problems(rules, needs):
             out.append("a documented or task step cannot work: %s %s %s is not granted" % (g or "core", r, v))
     return out
 KINDMAP = {"Secret": ("", "secrets"), "PersistentVolumeClaim": ("", "persistentvolumeclaims"), "Deployment": ("apps", "deployments"), "Service": ("", "services")}
-DOC_OPTIONAL_KINDS = {"HTTPRoute", "Ingress"}        # the documented EXPOSURE options: not part of the persona's ruling
+DOC_OPTIONAL_KINDS = {"HTTPRoute", "Ingress", "ClusterPolicy"}        # the documented EXPOSURE options and the Kyverno policy a cluster admin applies (docs/kubernetes.md): not part of the persona's ruling
 DOC_FORBIDDEN_CMDS = {"exec", "debug"}             # documented, and deliberately not granted (no pods/exec; kubectl debug needs pods/ephemeralcontainers, which the Role never holds): reported, not required
 TASK_NEEDS = {("apps", "deployments", v) for v in ("get", "list", "update", "patch")} | {("apps", "replicasets", v) for v in ("get", "list")} | \
              {("", "pods", v) for v in ("get", "list", "watch")} | {("apps", "deployments", "watch"), ("apps", "replicasets", "watch")} | \
