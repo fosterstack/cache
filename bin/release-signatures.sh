@@ -109,7 +109,8 @@ done
 for f in "${sel[@]}"; do
   arch=$(basename "$(dirname "$f")")
   mkdir -p "$out/apks/$arch"
-  python3 -I -B bin/apk-tool.py control "$f" "$scratch/control.gz"
-  read -r dg _ < <(sha256sum "$scratch/control.gz")
+  # apk-tool refuses an OUT that exists, so each apk gets its own control file
+  python3 -I -B bin/apk-tool.py control "$f" "$scratch/control-$arch-$(basename "$f").gz"
+  read -r dg _ < <(sha256sum "$scratch/control-$arch-$(basename "$f").gz")
   bash bin/with-aws-token.sh kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$out/apks/$arch/$(basename "$f").kms.sig" --bundle "$out/apks/$arch/$(basename "$f").bundle"
 done
