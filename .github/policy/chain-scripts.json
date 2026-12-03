@@ -830,6 +830,7 @@
       "path": "bin/check-scan.sh",
       "tools": [
         "bash",
+        "curl",
         "find",
         "python3",
         "script",
@@ -907,6 +908,7 @@
     {
       "path": "bin/check-fips.sh",
       "tools": [
+        "awk",
         "bash",
         "curl",
         "docker",

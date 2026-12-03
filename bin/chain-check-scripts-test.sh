@@ -990,7 +990,7 @@ done
 # fakedir files (see the fake openssl): tls-<img>-<with|without> accept|refuse, nohello-<img>-<case>, ems-<img>-<case> N
 fail_on() { # fail_on LABEL IMAGE CASE: exit 1 and ONE line of the output names both the image and the case
   local l=$1 img=$2 cs=$3; run "${FIPS[@]}"
-  if [ "$rc" = 1 ] && grep -i -- "$img" <<< "$out" | grep -Fqi -- "$cs"; then ok "$l (caught: ${out:0:70})"; else bad "$l -> rc=$rc, wanted exit 1 with a line naming '$img' and '$cs': ${out:0:160}"; fi
+  if [ "$rc" = 1 ] && grep -i -- "$img" <<< "$out" | grep -Fi -- "$cs" > /dev/null; then ok "$l (caught: ${out:0:70})"; else bad "$l -> rc=$rc, wanted exit 1 with a line naming '$img' and '$cs': ${out:0:160}"; fi
 }
 tls_removed() { # every TLS container the fake docker started was removed (by its id or its name); at least one was started
   local n=0 cid nm
