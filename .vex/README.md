@@ -29,6 +29,8 @@ for the life of the shipped bytes:
 It ships as a release asset, so anyone auditing an artifact gets our claims alongside
 the SBOM and the provenance rather than having to take the scan result on faith.
 
+[How our VEX statements are made](../docs/how-our-vex-is-made.md) explains how the daily auditor creates them.
+
 ## The same statements, three ways
 
 Every release also carries two files

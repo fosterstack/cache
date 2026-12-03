@@ -37,6 +37,8 @@ Each release carries our statements about which vulnerabilities do not affect th
 
 We generate the three files from the same statements. The OpenVEX file carries every statement. The CSAF file leaves out a Go standard library version the release is not built with and carries every other statement about this release's images. The Inspector file leaves out that same version and holds only suppression rules, described below. Google applies whole-image statements only. [`.vex/README.md`](../.vex/README.md) has the detail.
 
+[How our VEX statements are made](how-our-vex-is-made.md) explains how the daily auditor decides what each statement says.
+
 ## Suppression rules
 
 A suppression rule in your scanner is only as trustworthy as the claim behind it, so every one of ours traces to a published statement. Every Inspector rule is generated from a published statement.
