@@ -72,6 +72,7 @@ is the short policy: what we promise and how to report a vulnerability.
   Docker Scout, Amazon Inspector and Google Artifact Analysis, and the images we
   have already published are rescanned
   ([daily rescan](../.github/workflows/main-candidate-rescan.yml)).
+- **An automated audit.** Each day an automated auditor checks every finding on our candidate image against our code and writes our VEX statements ([auditor](../.github/workflows/auditor.yml)); [how our VEX is made](how-our-vex-is-made.md) explains the steps.
 - **Known-exploited CVEs count as critical.** Each day, on main's candidate image, a CVE on CISA's Known Exploited Vulnerabilities list is held to the same bar as a Critical one. If the list cannot be downloaded, every unfixed finding is held to that bar ([auditor](../.github/workflows/auditor.yml)).
 - **Exceptions are public.** The only way to except a finding is an OpenVEX
   statement with a justification, published with each release ([`.vex/`](../.vex/),
