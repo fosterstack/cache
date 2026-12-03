@@ -946,6 +946,11 @@ d, _ = sr_tree("sr34", "rebuild"); ex = sr_expect(d); coll_record(d + "/witness-
 sr("sign-records rebuild: a rebuild record other than the one the Rebuild job listed (a forged record under the artifact name) is refused", d, "rebuild", 1, ["expect-digests", "rebuild-collection.local.json"], args=sr_args("rebuild", d, expect=ex))
 d, _ = sr_tree("sr35", "rebuild"); ex = sr_expect(d); coll_record(d + "/witness-rapk-ubuntu-24.04/rapk-collection.local.json", "rapk", {"out/x86_64/evil.apk": b"evil"}, [("witness-build/digests.json", BUILD_DATA["digests.json"])])
 sr("sign-records rebuild: a rapk record other than the one the Rebuild job listed is refused", d, "rebuild", 1, ["expect-digests", "rapk-collection.local.json"], args=sr_args("rebuild", d, expect=ex))
+# v0.3.0 tag run: Witness records a file as material only if it was in the tree when the step started; a Rebuild job that did not download Build's digests there made records with no such material
+d, _ = sr_tree("sr37", "rebuild"); coll_record(d + "/witness-rebuild/rebuild-collection.local.json", "rebuild", {"witness-rebuild/verdict.json": b'{"verdict":"pass"}'}, [])
+sr("sign-records rebuild: Rebuild's record whose material lacks witness-build/digests.json is refused", d, "rebuild", 1, ["no sha256", "witness-build/digests.json"])
+d, _ = sr_tree("sr38", "rebuild"); coll_record(d + "/witness-rapk-ubuntu-24.04/rapk-collection.local.json", "rapk", {"out/x86_64/fscache-0.3.0-r0.apk": b"apk-x", "admission.json": b"{}"}, [])
+sr("sign-records rebuild: a rapk record whose material lacks witness-build/digests.json is refused", d, "rebuild", 1, ["no sha256", "witness-build/digests.json"])
 d, _ = sr_tree("sr36", "rebuild"); ex = sr_expect(d); put(d, "witness-rebuild/items.json", b"{}")
 sr("sign-records rebuild: an extra file in a record folder is refused", d, "rebuild", 1, ["expect-digests", "items.json"], args=sr_args("rebuild", d, expect=ex))
 d, _ = sr_tree("sr37", "rebuild"); ex = sr_expect(d); os.remove(d + "/witness-rebuild/verdict.json")
