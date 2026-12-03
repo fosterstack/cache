@@ -98,7 +98,7 @@ There are no macOS or Windows binaries, because this is a server that runs next 
 | `X.Y.Z` | Production |
 | `X.Y.Z-fips` | Production with the FIPS 140-3 validated Go cryptographic module ([details](docs/fips.md)) |
 
-Both images hold only the `fscache` binary and the few packages it needs (base layout, time zone data). There is no base image, no CA certificate bundle, no shell to exec into and no package manager. There is no debug image. The server can't verify any outside certificate; it serves HTTPS from the certificate and key you give it. To troubleshoot, attach a second container ([below](#debugging-a-running-container)). More in [the variant docs](docs/verify-images.md).
+Both images hold only the `fscache` binary and the few packages it needs (base layout, time zone data). There is no base image, no CA certificate bundle, no shell to exec into and no package manager. There is no debug image. The server can't verify any outside certificate; it serves HTTPS from the certificate and key you give it. To troubleshoot, attach a second container ([below](#debugging-a-running-container)). More in [the image tags](docs/docker-deploy.md#platforms-and-multi-arch-images).
 
 The `-fips` build uses the Go Cryptographic Module, validated under CMVP certificate #5247. Our base operating system, Wolfi, is not a platform the certificate names, so how far the validation reaches on our images is a question [docs/fips.md](docs/fips.md) answers in full.
 
@@ -165,7 +165,7 @@ To report a vulnerability or read our security policies, see [SECURITY.md](SECUR
 - [Gradle setup](docs/gradle.md) · [Maven setup](docs/maven.md) · [Behind a company proxy](docs/client-proxy.md)
 - [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md)
 - [Install](docs/install.md) · [Docker](docs/docker-deploy.md) · [Kubernetes](docs/kubernetes.md) · [Disconnected networks](docs/offline-install.md) · [Upgrading](docs/upgrading.md)
-- [Verify a release](docs/verify-release.md) · [Verify our images](docs/verify-images.md) · [Using our VEX](docs/using-our-vex.md) · [FIPS 140-3](docs/fips.md) · [Scanning FosterStack in your compliance pipeline](docs/scanning.md)
+- [Verify a release](docs/verify-release.md) · [Using our VEX](docs/using-our-vex.md) · [FIPS 140-3](docs/fips.md) · [Scanning FosterStack in your compliance pipeline](docs/scanning.md)
 - [What each requirement promises and the evidence for it](docs/quality/traceability.md)
 - [Patch releases](docs/patch-releases.md)
 - [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
