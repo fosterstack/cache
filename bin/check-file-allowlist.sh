@@ -22,7 +22,7 @@ ALLOW_PATTERNS=(
   '^go\.(mod|sum)$'
 
   # Repo-root documentation and policy.
-  '^(README|SECURITY|CONTRIBUTING|RELEASING)\.md$'
+  '^(README|SECURITY|CONTRIBUTING)\.md$'
   '^LICENSE$'
 
   # Published documentation, plus the Grafana dashboard operators import.
@@ -146,6 +146,8 @@ ALLOW_PATTERNS=(
   '^\.github/policy/cosign-signing-config\.json$'
   '^\.github/policy/rekor\.pub$'
   '^\.github/policy/fulcio-chain\.pem$'
+  '^\.github/policy/release-key-root\.pub$'
+  '^\.github/policy/release-key-manifest\.sig$'
   '^test-evidence/witness-real/(build|apk|scanners)-collection\.real\.txt$'
   '^results/\.gitkeep$'
   # The v0.3.0 release chain, Build and Rebuild (PR 2): the Witness wrapper, the per-job stage scripts and their snapshot variants, the version
@@ -350,11 +352,6 @@ ALLOW_PATTERNS=(
   '^bin/layout-archive(-test)?\.sh$'
   # The suite that judges the full suite's wiring, REQ-CI-001.
   '^bin/full-suite-wiring-test\.sh$'
-  # The monthly evidence letter (REQ-REL-015): the letter script, the fetch, publish, verify and presence scripts, the
-  # two tests and the signatory text.
-  '^bin/evidence-letter\.py$'
-  '^bin/evidence-letter(-fetch|-publish|-verify|-present|-test|-job-test)\.sh$'
-  '^docs/evidence-letter-signatory\.txt$'
   # REQ-REL-009: CI cuts a patch tag and the one release KMS key signs it: the tag signer, the tag jobs judge and their tests
   '^bin/tag-sign\.py$'
   '^bin/tag-sign-(prepare|kms|test)\.sh$'

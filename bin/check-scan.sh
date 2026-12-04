@@ -22,7 +22,8 @@
 # `modified` of its OSV records) and every zip must be for an ecosystem the scans reported. The results record db_source_url,
 # db_source_basis, the date and db_digest: grype per scanner, its date db_built_or_published (the database build time) and its URL
 # observed in its status output; osv-scanner per ecosystem in `databases`, its date db_newest_record_modified (the newest record
-# `modified`, not a build date) and its URL the documented one (no osv file or output names it). The script fails, naming the
+# `modified`, not a build date) with db_export_modified (the Last-Modified of OSV's all-ecosystems all.zip, read by one HEAD request: an ecosystem's zip is rewritten only when it
+# changes, so only the export's age, bounded like grype's, says the databases were refreshed) and its URL the documented one (no osv file or output names it). The script fails, naming the
 # scanner, when a listed scanner is missing, could not
 # run, found anything, reports no version or zero packages, or when the number that ran differs from the number listed.
 # Writes OUT/scan-results.json {listed, ran, scanners: [{name, version, verdict, subjects: [{name, digest, packages, verdict}]}]}.
@@ -348,7 +349,15 @@ for s in "${scanners[@]}"; do
   done
   dbs="[]"
   if [ "$s" = osv-scanner ]; then   # the databases the scans used, read from the downloaded files (REQ-CHAIN-006-AC15)
-    if dbs=$(python3 bin/check-osv-db.py "$osvcache" "$tmp/osv-ecos" "$now" "$MAX_AGE"); then :; else dbs="[]"; verdict=fail; fi
+    # OSV rewrites an ecosystem zip only when that ecosystem changes, so over a quiet weekend its newest record is old though it was downloaded fresh in this job;
+    # the age of the OSV-wide data is the Last-Modified of the all-ecosystems all.zip, which every OSV run rewrites; only the HEAD is read, the 3 GB file is not downloaded; the clock is read again after the HEAD, since data OSV publishes during the scans is newer than the first reading
+    osv_now=
+    curl --fail --silent --show-error --head --max-time 60 https://osv-vulnerabilities.storage.googleapis.com/all.zip > "$tmp/osv-all-zip.headers" && osv_now=$(date +%s)
+    if [ -z "$osv_now" ]; then
+      dbs="[]"; verdict=fail; echo "check-scan: the osv databases could not be judged: OSV's export time was not read" >&2
+    elif dbs=$(python3 bin/check-osv-db.py "$osvcache" "$tmp/osv-ecos" "$osv_now" "$MAX_AGE" "$tmp/osv-all-zip.headers"); then :
+    else dbs="[]"; verdict=fail; echo "check-scan: the osv databases could not be judged: a database check failed" >&2
+    fi
   elif [ -z "$db_url" ]; then
     verdict=fail
   fi

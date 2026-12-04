@@ -49,7 +49,7 @@ check("gitsign" not in " ".join(str(r9.get("notes", "")).split()), "REQ-REL-009'
 doc = open(os.path.join(root, "docs/patch-releases.md")).read().split("\n")
 line3 = doc[2]
 check("keyless" not in line3.lower(), "docs/patch-releases.md line 3 no longer says the patch tag is signed keylessly")
-check(re.search(r"release signing key", line3) is not None, "docs/patch-releases.md line 3 says the one release signing key signs the patch tag")
+check(re.search(r"signed with the same release key", line3) is not None, "docs/patch-releases.md line 3 says the one release key signs the patch")
 rts = os.path.join(root, ".github/policy/release_tag_signer")
 if os.path.exists(rts):
     raw = open(rts).read()

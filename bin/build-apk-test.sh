@@ -1468,7 +1468,7 @@ t "rule 40" "build-apk: a failure WITHOUT any network text is exit 1 even though
 # ---- P4 round 3 (Opus + Sonnet): the key must be THE release key, the inputs are copied before any check, signers are checked early ---------------------
 freshrs() { cp "$pr/a.apk" "$work/rsA/x86_64/fscache-0.3.0-r0.apk"; cp "$pr/a.apk" "$work/rsB/x86_64/fscache-0.3.0-r0.apk"; }   # earlier tests signed rsA in place
 freshrs; mkdir -p "$work/rsA.sigs"
-sr "rule 22" "release signing with the committed placeholder public key refuses every key (no release until a human commits the real public half), saying the committed release public key is not a readable key yet" 'not a readable public key|public key' "${RK[@]}" "$RS_REAL" --build-dir "$work/rsA" --signatures "$work/rsA.sigs"
+sf "rule 22" "release signing with the committed release public key refuses signatures made by any other key (the suite's own key is not the release key), saying the Rekor entry names another public key than build/keys/release.rsa.pub" 'another public key than build/keys/release\.rsa\.pub' "${RK[@]}" "$RS_REAL" --build-dir "$work/rsA" --signatures "$work/rsA.sigs"
 sr "rule 22" "release-sign-apks.sh has no --keys-dir: another keys directory cannot be named by any call, test mode or not" 'unknown argument' "${RK[@]}" "$RS_REAL" --build-dir "$work/rsA" --keys-dir "$work/keysfx"
 freshrs
 mkdir -p "$work/rsR1/x86_64" "$work/rsR2/x86_64"; cp "$pr/b.apk" "$work/rsR1/x86_64/fscache-0.3.0-r0.apk"; cp "$pr/a.apk" "$work/rsR2/x86_64/fscache-0.3.0-r0.apk"
@@ -1504,9 +1504,9 @@ sf "rule 20" "the Go toolchain version in buildinfo.txt must equal the one go ve
 mk4 "$work/r7A"; mk4 "$work/r7B"; python3 -c "import os,sys; [os.symlink('x', '%s/link%d' % (sys.argv[1], i)) for i in range(30000)]" "$work/r7A"
 run_s "${RK[@]}" "$RS" --build-dir "$work/r7A"
 t "rule 22" "release signing: many symlinks in Build give exit 2 and a message naming a symlink (not exit 141 with no message)" bash -c "test \"\$(cat '$work/rc')\" = 2 && grep -qi symlink '$work/log'"
-# the committed assembly key pair matches, and the release public key file is deliberately NOT a key until a human commits the real one
+# the committed assembly key pair matches, and the release public key file is a real RSA-4096 public key, not the assembly key
 t "rule 22" "build/keys/assembly.rsa.pub is the public half of build/keys/assembly.rsa (a matching pair; both outputs non-empty)" bash -c "a=\$(openssl rsa -in '$root/build/keys/assembly.rsa' -pubout 2>/dev/null); b=\$(openssl rsa -pubin -in '$root/build/keys/assembly.rsa.pub' -pubout 2>/dev/null); test -n \"\$a\" && test \"\$a\" = \"\$b\""
-t "rule 22" "build/keys/release.rsa.pub is a placeholder that is NOT a key (no PEM block of any kind): nobody holds a private half of it" bash -c "! grep -q -- '-----BEGIN' '$root/build/keys/release.rsa.pub' && grep -q PLACEHOLDER '$root/build/keys/release.rsa.pub'"
+t "rule 22" "build/keys/release.rsa.pub is the real release public key: one PUBLIC KEY block that OpenSSL parses as RSA-4096, no placeholder text, and not the assembly public key" bash -c "openssl rsa -pubin -in '$root/build/keys/release.rsa.pub' -noout -text 2>/dev/null | grep -q 'Public-Key: (4096 bit)' && ! grep -q PLACEHOLDER '$root/build/keys/release.rsa.pub' && test \"\$(openssl rsa -pubin -in '$root/build/keys/release.rsa.pub' -pubout 2>/dev/null)\" != \"\$(openssl rsa -pubin -in '$root/build/keys/assembly.rsa.pub' -pubout 2>/dev/null)\""
 
 # no key-shaped block of ANY label under build/keys, except the committed non-secret assembly pair (assembly.rsa and assembly.rsa.pub) and the real public keys release.rsa.pub and retired/<day>/release.rsa.pub
 cat >"$work/keyscan.py" <<'P'
@@ -1637,8 +1637,8 @@ kmut rotated; mkdir -p "$work/km-rotated/retired/2000-01-01"; cp "$work/rotA.pub
 t "rule 22" "SECURITY.md: a retired key's public half stays published, so the apks it signed stay verifiable: the key scan ACCEPTS a rotated copy (new key in place, the old half under retired/<day>/)" python3 "$work/keyscan.py" "$work/km-rotated"
 t "rule 22" "...the apk signed with the retired key A verifies against the retired half (exit 0)" python3 "$AT" verify "$work/rot-old.apk" "$work/km-rotated/retired/2000-01-01/release.rsa.pub"
 fails "rule 22" "...and the same apk is refused by the new key B in place (exit 1)" '' python3 "$AT" verify "$work/rot-old.apk" "$work/km-rotated/release.rsa.pub"
-# the live release.rsa.pub is the placeholder today: committing the real key makes this copy a real key, so that commit edits this case
-kmut ret-placeholder; mkdir -p "$work/km-ret-placeholder/retired/2000-01-01"; cp "$root/build/keys/release.rsa.pub" "$work/km-ret-placeholder/retired/2000-01-01/release.rsa.pub"
+# the placeholder text (two plain lines, no armour) is the shape the scan refuses under retired/<day>/
+kmut ret-placeholder; mkdir -p "$work/km-ret-placeholder/retired/2000-01-01"; printf 'PLACEHOLDER: not a key\nthe second line\n' >"$work/km-ret-placeholder/retired/2000-01-01/release.rsa.pub"
 fails "rule 22" "...the placeholder under retired/<day>/ is refused (a retired key must be a real public key)" 'placeholder' python3 "$work/keyscan.py" "$work/km-ret-placeholder"
 kmut ret-notkey; mkdir -p "$work/km-ret-notkey/retired/2000-01-01"; printf 'not a key\n' >"$work/km-ret-notkey/retired/2000-01-01/release.rsa.pub"
 fails "rule 22" "...a non-key file as the retired release.rsa.pub is refused" 'every line must be' python3 "$work/keyscan.py" "$work/km-ret-notkey"

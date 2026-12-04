@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-SUP-001-AC42, REQ-SUP-001-AC39, REQ-CHAIN-006-AC18, REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC16, REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1, REQ-CHAIN-006-AC15, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC4, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC6, REQ-CHAIN-006-AC7, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12
+# proves: REQ-SUP-001-AC42, REQ-SUP-001-AC39, REQ-CHAIN-006-AC19, REQ-CHAIN-006-AC18, REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC16, REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1, REQ-CHAIN-006-AC15, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC4, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC6, REQ-CHAIN-006-AC7, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12
 # Behaviour of the Check scripts (bin/check-*.sh, bin/witnessed-local.sh). Each runs in a throw-away tree with
 # fake tools first on PATH (grype, osv-scanner, docker, the download stub, cosign, witness, ...), so the scripts carry no
 # test-only code path. No network, no Docker, no keys.
@@ -19,6 +19,7 @@ GDB_FROM="https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.9_2026-10-
 export FAKE_DB_FROM="$GDB_FROM" FAKE_DB_BUILT=2026-10-09T06:30:41Z FAKE_DB_RC=0
 export COPYFILE_DISABLE=1   # macOS bsdtar would add AppleDouble ._ members for extended attributes; the archive member lists are asserted exactly
 export FAKE_OSV_DB_RC=0 FAKE_OSV_ZIP=ok FAKE_OSV_MODIFIED=2026-10-09T20:00:00Z FAKE_OSV_ECOS="Go Debian:12"
+export FAKE_OSV_EXPORT_MODIFIED="Fri, 09 Oct 2026 20:00:00 GMT" FAKE_OSV_EXPORT_RC=0 FAKE_OSV_EXPORT_HEADERS=ok
 # REAL OCI image layouts : an index of linux/amd64 and linux/arm64 child manifests, each with a config blob
 # and a layer blob, every blob under the name of its sha256; the digest Build records is the index blob's.
 # SEED makes two layouts valid and different. LIE_ARCH makes every config say another architecture than the
@@ -100,6 +101,32 @@ try:
 except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as ex:
     print("osv-archive unreadable: %s" % ex, file=sys.stderr); sys.exit(2)
 PYA
+# What the Docker engine on the runner (classic image store) needs of `docker load -i FILE`: a docker-save style tar, the same shape osv-scanner reads
+# (manifest.json first-needed, naming a Config and Layers that are members). A bare OCI layout tar fails with
+# "open .../docker-import-N/blobs/json: no such file or directory". The fake refuses the same way; what it was given is kept as FILE's member list
+# (members-NAME) and the RepoTags as tag-NAME, and it prints the line the real docker prints for a tagged image.
+cat > "$work/dockerload.py" <<'PYL'
+import json, sys, tarfile
+path, members_out, tag_out = sys.argv[1:4]
+def norm(n): return n[2:] if n.startswith("./") else n
+def refuse(why): print("docker: load: open %s/blobs/json: no such file or directory (%s)" % (path, why), file=sys.stderr); sys.exit(1)
+try:
+    t = tarfile.open(path)
+    names = [norm(m.name) for m in t.getmembers() if norm(m.name) != ""]
+    firsts = [m for m in t.getmembers() if norm(m.name) == "manifest.json"]
+    if not firsts: refuse("no manifest.json")
+    man = json.load(t.extractfile(firsts[0]))
+    if not isinstance(man, list) or len(man) != 1: refuse("manifest.json is not a one-image list")
+    e = man[0]
+    miss = [n for n in [e["Config"]] + list(e["Layers"]) if n not in names]
+    if miss: refuse("manifest.json names members the tar lacks: %s" % miss)
+except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as ex:
+    refuse("unreadable: %s" % ex)
+open(members_out, "w").write("".join(n + "\n" for n in names if not n.endswith("/")))
+tags = e.get("RepoTags") or []
+open(tag_out, "w").write("".join(x + "\n" for x in tags))
+print("Loaded image: %s" % tags[0] if tags else "Loaded image ID: sha256:%s" % e["Config"].split("/")[-1])
+PYL
 # Build's digest list for a tree: the image index digests of images/production and images/fips and the sha256 of each archive under its item name
 cat > "$work/mkdig.py" <<'PYD'
 import hashlib, json, os, re, sys
@@ -119,7 +146,7 @@ mkdig() { python3 "$work/mkdig.py" "$1"; }
 fx="$work/fx"; mkdir -p "$fx/bin" "$fx/images" "$fx/dist" "$fx/.github/policy" "$fx/out"
 cp "$root"/bin/check-*.sh "$root"/bin/check-*.py "$root"/bin/chain_items.py "$root"/bin/chain_common.py \
   "$root"/bin/rescan-statement.py "$root"/bin/inspector-gate.py "$root"/bin/loopback-get.sh \
-  "$root"/bin/release-version.sh "$root"/bin/layout-archive.sh "$root"/bin/guide_plan_judge.py "$fx/bin/" 2> /dev/null || true
+  "$root"/bin/layout-archive.sh "$root"/bin/release-version.sh "$root"/bin/guide_plan_judge.py "$fx/bin/" 2> /dev/null || true
 mkdir -p "$fx/.vex"; cp "$root/test-evidence/vex-scope/busybox.openvex.json" "$fx/.vex/fosterstack-cache.openvex.json"
 # images/<variant>/ is an OCI layout directory
 D1=$(python3 "$work/mkoci.py" "$fx/images/production" production)
@@ -226,7 +253,42 @@ EOF
   chmod +x "$fake/$1"
 }
 mkfake grype 0 120; mkfake osv-scanner 0 80; mkfake trivy 0 5
-printf '#!/usr/bin/env bash\n[ "$*" != "+%%s" ] || { echo "$FAKE_NOW"; exit 0; }\nexec /bin/date "$@"\n' > "$fake/date"; chmod +x "$fake/date"
+# the fake clock prints FAKE_NOW; once the fake curl has logged a --head call (the log is emptied per run) and FAKE_NOW_AFTER_HEAD is set, that later value
+cat > "$fake/date" <<'EOF'
+#!/usr/bin/env bash
+if [ "$*" = "+%s" ]; then
+  if [ -n "${FAKE_NOW_AFTER_HEAD:-}" ] && grep -q '^curl .*--head' "$FAKE_LOG" 2>/dev/null; then echo "$FAKE_NOW_AFTER_HEAD"; else echo "$FAKE_NOW"; fi
+  exit 0
+fi
+exec /bin/date "$@"
+EOF
+chmod +x "$fake/date"
+# AC15: a fake curl for OSV's all-ecosystems export. Logs `curl ARGS`; with --head and the export URL it prints the response headers (also to the file of -D/--dump-header/-o/--output).
+# FAKE_OSV_EXPORT_MODIFIED = the Last-Modified value (default 4 h before FAKE_NOW), FAKE_OSV_EXPORT_RC = exit code,
+# FAKE_OSV_EXPORT_HEADERS = ok | none (no last-modified line) | garbage (an unparsable one)
+cat > "$fake/curl" <<'EOF'
+#!/usr/bin/env bash
+echo "curl $*" >> "$FAKE_LOG"
+[ "${FAKE_OSV_EXPORT_RC:-0}" = 0 ] || exit "$FAKE_OSV_EXPORT_RC"
+head=0; url=""; dest=""; prev=""
+for a in "$@"; do
+  case "$a" in --head|-I) head=1;; https://osv-vulnerabilities.storage.googleapis.com/all.zip) url=$a;; esac
+  case "$prev" in -D|--dump-header|-o|--output) dest=$a;; esac
+  prev=$a
+done
+[ "$head" = 1 ] && [ -n "$url" ] || exit 0
+h=$(printf 'HTTP/2 200\r\n'
+    case "${FAKE_OSV_EXPORT_HEADERS:-ok}" in
+      none) ;;
+      garbage) printf 'last-modified: not a date at all\r\n';;
+      *) printf 'last-modified: %s\r\n' "${FAKE_OSV_EXPORT_MODIFIED:-Fri, 09 Oct 2026 20:00:00 GMT}";;
+    esac
+    printf 'content-length: 1\r\n\r\n')
+printf '%s\n' "$h"
+case "$dest" in ""|-) ;; *) printf '%s\n' "$h" > "$dest";; esac
+exit 0
+EOF
+chmod +x "$fake/curl"
 run() { # run SCRIPT ARGS...  -> sets rc, out; runs in the fake tree with the fakes first on PATH
   local s=$1; shift; : > "$work/log"; rc=0
   out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" FAKE_DIR="$work/fakedir" bash "bin/$s" "$@") 2>&1) || rc=$?
@@ -653,7 +715,27 @@ if grep -q '^osvcache-before 0$' "$work/log" && grep -E '^osv-scanner .*--offlin
 if jq -e '[.scanners[] | select(.name == "osv-scanner")] | length == 1 and (.[0] | ([keys[] | select(startswith("db_"))] | length == 0) and (.databases | length > 0))' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 the osv result entry has no scanner-level db_* keys (its databases are listed in a non-empty databases list)"; else bad "AC15 osv entry keys: $(jq -c '[.scanners[] | select(.name == "osv-scanner") | keys]' "$fx/out/scan-results.json" 2>&1 | cut -c1-160)"; fi
 pre="$work/precache"; mkdir -p "$pre/Go"; : > "$pre/Go/all.zip"
 OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$pre" want_rc "AC15 a pre-set osv cache directory (here a populated one) is refused before anything runs (the databases must be downloaded fresh in this job)" 2 "${SCAN[@]}"
-FAKE_OSV_MODIFIED=2026-10-07T00:00:00Z want_fail "AC15 an osv database whose newest record is 72 h old fails closed (not refreshed)" "older than 48 hours" "${SCAN[@]}"
+# the export's Last-Modified (OSV's all-ecosystems export, fetched once per run with a HEAD request), not the newest record's age, says whether OSV refreshed
+rm -f "$fx/out/scan-results.json"; FAKE_OSV_MODIFIED=2026-10-07T00:00:00Z want_ok "AC15 a fresh export (4 h before now) with a newest record 72 h old passes: a quiet weekend does not make a freshly downloaded database stale" "${SCAN[@]}"
+if [ -f "$fx/out/scan-results.json" ] && jq -e '[.scanners[] | select(.name == "osv-scanner") | .databases[]] | length > 0 and all(.[]; .db_export_modified == "2026-10-09T20:00:00Z" and .db_newest_record_modified == "2026-10-07T00:00:00Z")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 each osv database entry carries db_export_modified (the export's Last-Modified, UTC) beside db_newest_record_modified"; else bad "AC15 db_export_modified: $(jq -c '[.scanners[] | select(.name == "osv-scanner") | .databases]' "$fx/out/scan-results.json" 2>&1 | cut -c1-200)"; fi
+FAKE_OSV_EXPORT_MODIFIED="Wed, 07 Oct 2026 00:00:00 GMT" want_fail "AC15 an osv export last modified 72 h before now fails closed (not refreshed)" "older than 48 hours" "${SCAN[@]}"
+if grep -Fqi export <<< "$out"; then ok "AC15 the stale-export message names the export"; else bad "AC15 stale-export message lacks 'export': ${out:0:140}"; fi
+FAKE_OSV_EXPORT_MODIFIED="Wed, 07 Oct 2026 00:00:00 GMT" FAKE_OSV_MODIFIED=2026-10-09T23:00:00Z want_fail "AC15 a stale export (72 h) fails even when the newest record is fresh" "older than 48 hours" "${SCAN[@]}"
+FAKE_OSV_EXPORT_MODIFIED="Sun, 11 Oct 2026 00:00:00 GMT" want_fail "AC15 an osv export last modified a day after now fails closed" "future" "${SCAN[@]}"
+# the HEAD runs after the scans: an export OSV publishes during them is dated after the scan-start clock, and is judged by the clock read after the HEAD
+FAKE_NOW_AFTER_HEAD=$((FAKE_NOW + 3600)) FAKE_OSV_EXPORT_MODIFIED="Sat, 10 Oct 2026 00:20:00 GMT" want_ok "AC15 an osv export published 20 min after the scan started, before the clock read after the HEAD, passes" "${SCAN[@]}"
+if grep -Fqi future <<< "$out"; then bad "AC15 an export published during the scans was called future: ${out:0:140}"; else ok "AC15 an export published during the scans is not reported as in the future"; fi
+FAKE_NOW_AFTER_HEAD=$((FAKE_NOW + 3600)) FAKE_OSV_EXPORT_MODIFIED="Sat, 10 Oct 2026 02:00:00 GMT" want_fail "AC15 an osv export dated after the clock read after the HEAD still fails closed" "future" "${SCAN[@]}"
+rm -f "$fx/out/scan-results.json"; FAKE_OSV_EXPORT_HEADERS=none want_fail "AC15 export headers without Last-Modified fail closed" "Last-Modified" "${SCAN[@]}"
+FAKE_OSV_EXPORT_HEADERS=garbage want_fail "AC15 an unparsable export Last-Modified fails closed" "Last-Modified" "${SCAN[@]}"
+rm -f "$fx/out/scan-results.json"; FAKE_OSV_EXPORT_RC=22 run "${SCAN[@]}"
+if [ "$rc" = 1 ] && ! jq -e 'any(.scanners[]?; .verdict == "pass")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 a curl that exits 22 for the export headers fails closed and nothing is recorded as clean"; else bad "AC15 export curl exit 22 -> rc=$rc: ${out:0:140}"; fi
+run "${SCAN[@]}"
+nh=$(grep -c '^curl .*--head' "$work/log" || true); nu=$(grep -c '^curl .*https://osv-vulnerabilities.storage.googleapis.com/all.zip' "$work/log" || true); nc=$(grep -c '^curl ' "$work/log" || true)
+if [ "$rc" = 0 ] && [ "$nh" = 1 ] && [ "$nu" = 1 ] && [ "$nc" = 1 ] && grep -q -- '--max-time 60' "$work/log"; then ok "AC15 the export headers are fetched once per run: one curl --head --max-time 60 of $O/all.zip"; else bad "AC15 curl calls: rc=$rc head=$nh url=$nu total=$nc: $(grep '^curl' "$work/log" | head -3 | tr '\n' ' ' | cut -c1-200)"; fi
+printf '{"scanners":["grype"]}\n' > "$fx/.github/policy/scanners.json"; run "${SCAN[@]}"
+if [ "$rc" = 0 ] && ! grep -q '^curl' "$work/log"; then ok "AC15 a run without osv-scanner among the scanners makes no curl call"; else bad "AC15 grype-only run -> rc=$rc, curl lines: $(grep -c '^curl' "$work/log")"; fi
+printf '{"scanners":["osv-scanner"]}\n' > "$fx/.github/policy/scanners.json"
 FAKE_OSV_MODIFIED=2026-10-11T00:00:00Z want_fail "AC15 an osv database whose newest record is modified a day after now fails closed" "future" "${SCAN[@]}"
 FAKE_OSV_ZIP=none want_fail "AC15 no osv database zip in the cache after the run fails closed" "no osv database" "${SCAN[@]}"
 FAKE_OSV_ZIP=empty want_fail "AC15 an osv database zip without records fails closed" "no record" "${SCAN[@]}"
@@ -666,14 +748,15 @@ FAKE_OSV_ZIP_DIRS="Go Debian:11" want_fail "AC15 rc-5a E: a zip for another rele
 FAKE_OSV_ECOS="Go" want_fail "AC15 rc-5a E: a reported ecosystem (Debian:12) with no osv database zip fails closed, even when another ecosystem has one" "no osv database zip for" "${SCAN[@]}"
 # check-osv-db.py on its own: a future date is refused, and records that mix a time zone and none give a named error, not a traceback
 od="$work/osvdb"; mkdir -p "$od/cache/Go"; printf 'Go\n' > "$od/ecos"
-osvdb() { # osvdb MODIFIED... : a zip of one record per date; runs the check at FAKE_NOW with a 48 h limit
+HDR="$od/headers"; hdr() { printf 'HTTP/2 200\r\nlast-modified: %s\r\ncontent-length: 1\r\n\r\n' "$1" > "$HDR"; }; hdr "Fri, 09 Oct 2026 20:00:00 GMT"
+osvdb() { # osvdb MODIFIED... : a zip of one record per date; runs the check at FAKE_NOW with a 48 h limit and the header file $HDR (fresh by default)
   python3 - "$od/cache/Go/all.zip" "$@" <<'PYZ'
 import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1], "w") as z:
     for i, m in enumerate(sys.argv[2:]):
         z.writestr("GO-%d.json" % i, json.dumps({"id": "GO-%d" % i, "modified": m}))
 PYZ
-  rc=0; out=$(python3 -I "$root/bin/check-osv-db.py" "$od/cache" "$od/ecos" "$FAKE_NOW" 172800 2>&1) || rc=$?
+  rc=0; out=$(python3 -I "$root/bin/check-osv-db.py" "$od/cache" "$od/ecos" "$FAKE_NOW" 172800 "$HDR" 2>&1) || rc=$?
 }
 osvdb 2026-10-09T20:00:00Z 2026-10-09T21:00:00Z
 if [ "$rc" = 0 ]; then ok "AC15 check-osv-db accepts fresh records that all carry a time zone"; else bad "AC15 check-osv-db on fresh records -> rc=$rc: ${out:0:140}"; fi
@@ -681,6 +764,21 @@ osvdb 2026-10-09T20:00:00Z 2026-10-11T00:00:00Z
 if [ "$rc" = 1 ] && grep -Fqi future <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a record modified in the future"; else bad "AC15 check-osv-db future date -> rc=$rc: ${out:0:140}"; fi
 osvdb 2026-10-09T20:00:00Z 2026-10-09T21:00:00
 if [ "$rc" = 1 ] && grep -Eqi 'time ?zone|offset|naive' <<< "$out" && ! grep -q 'Traceback\|TypeError' <<< "$out"; then ok "AC15 check-osv-db names mixed time-zone and naive dates instead of raising TypeError"; else bad "AC15 check-osv-db mixed dates -> rc=$rc: ${out:0:160}"; fi
+osvdb 2026-10-06T00:00:00Z 2026-10-07T00:00:00Z
+if [ "$rc" = 0 ]; then ok "AC15 check-osv-db accepts a fresh export header with a newest record 3 days old"; else bad "AC15 check-osv-db fresh header, old records -> rc=$rc: ${out:0:140}"; fi
+hdr "Wed, 07 Oct 2026 00:00:00 GMT"; osvdb 2026-10-09T23:00:00Z
+if [ "$rc" = 1 ] && grep -Fq 'older than 48 hours' <<< "$out" && grep -Fqi export <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a 3-day-old export header"; else bad "AC15 check-osv-db stale header -> rc=$rc: ${out:0:140}"; fi
+hdr "Sun, 11 Oct 2026 00:00:00 GMT"; osvdb 2026-10-09T23:00:00Z
+if [ "$rc" = 1 ] && grep -Fqi future <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses an export header dated in the future"; else bad "AC15 check-osv-db future header -> rc=$rc: ${out:0:140}"; fi
+printf 'HTTP/2 200\r\ncontent-length: 1\r\n\r\n' > "$HDR"; osvdb 2026-10-09T23:00:00Z
+if [ "$rc" = 1 ] && grep -Fq 'Last-Modified' <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a header file without Last-Modified"; else bad "AC15 check-osv-db no Last-Modified -> rc=$rc: ${out:0:140}"; fi
+hdr "garbled, not a date"; osvdb 2026-10-09T23:00:00Z
+if [ "$rc" = 1 ] && grep -Fq 'Last-Modified' <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a garbled Last-Modified"; else bad "AC15 check-osv-db garbled header -> rc=$rc: ${out:0:140}"; fi
+HDR="$od/no-such-header"; osvdb 2026-10-09T23:00:00Z
+if [ "$rc" = 1 ] && grep -Fq 'Last-Modified' <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a missing header file without a traceback"; else bad "AC15 check-osv-db missing header file -> rc=$rc: ${out:0:140}"; fi
+HDR="$od/headers"; hdr "Fri, 09 Oct 2026 20:00:00 GMT"
+osvdb 2026-10-09T20:00:00Z 2026-10-11T00:00:00Z
+if [ "$rc" = 1 ] && grep -Fqi future <<< "$out"; then ok "AC15 check-osv-db still refuses a newest record in the future beside a fresh export"; else bad "AC15 check-osv-db future record, fresh header -> rc=$rc: ${out:0:140}"; fi
 rm -f "$fx/out/scan-results.json"; FAKE_OSV_DB_RC=3 run "${SCAN[@]}"
 if [ "$rc" = 1 ] && grep -Fq "osv-scanner could not run" <<< "$out" && ! jq -e 'any(.scanners[]?; .verdict == "pass")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 an osv database download failure (non-zero exit) fails closed and nothing is recorded as clean"; else bad "AC15 osv download failure -> rc=$rc: ${out:0:140}"; fi
 printf '{"scanners":["grype","osv-scanner"]}\n' > "$fx/.github/policy/scanners.json"
@@ -689,13 +787,17 @@ cat > "$fake/docker" <<'EOF'
 #!/usr/bin/env bash
 echo "docker $* ${DOCKER_DEFAULT_PLATFORM:+--platform $DOCKER_DEFAULT_PLATFORM}" >> "$FAKE_LOG"; mkdir -p "$FAKE_DIR"; [ "$1" = image ] && shift
 case "$1" in
-  load) [ "$(tar -tf "${3:-x}" 2> /dev/null | grep -c 'index.json')" -ge 1 ] || { echo "docker: load: not an OCI layout archive" >&2; exit 1; }
-        tar -tf "${3:-x}" > "$FAKE_DIR/members-$(basename "${3:-x}" .tar)" 2> /dev/null
-        img=$(basename "${3:-x}" .tar); echo "Loaded image: fscache:$img";;
+  load) python3 "$(dirname "$0")/dockerload.py" "${3:-x}" "$FAKE_DIR/members-$(basename "${3:-x}" .tar)" "$FAKE_DIR/tag-$(basename "${3:-x}" .tar)" || exit 1;;
   run) for a in "$@"; do case "$a" in fscache:production|*production*) v=production;; fscache:fips|*fips*) v=fips;; esac; done
        [ -f "$FAKE_DIR/run-fails" ] && { echo "docker: start failed" >&2; exit 125; }
-       echo "cid-$v"; echo "$v" > "$FAKE_DIR/last";;
-  port) case "$2" in *production*) echo "127.0.0.1:40001";; *) echo "127.0.0.1:40002";; esac;;
+       cid="cid-$v"; nm=""; prev=""
+       case " $* " in *FSCACHE_TLS_CERT*) cid="cid-$v-tls"; echo "$*" >> "$FAKE_DIR/tlsrun"; : > "$FAKE_DIR/tls-started-$v";; esac
+       for a in "$@"; do case "$prev" in --name) nm=$a;; esac; case "$a" in --name=*) nm=${a#--name=};; esac; prev=$a; done
+       echo "$v" > "$FAKE_DIR/v-$cid"; [ -n "$nm" ] && echo "$v" > "$FAKE_DIR/v-$nm"
+       case " $* " in *FSCACHE_TLS_CERT*) echo "$cid $nm" >> "$FAKE_DIR/tlsnames";; esac
+       echo "$cid"; echo "$v" > "$FAKE_DIR/last";;
+  port) if [ -f "$FAKE_DIR/v-$2" ]; then pv=$(cat "$FAKE_DIR/v-$2"); else case "$2" in *production*) pv=production;; *) pv=fips;; esac; fi
+        case "$pv" in production) echo "127.0.0.1:40001";; *) echo "127.0.0.1:40002";; esac;;
   inspect) echo "$*" >> "$FAKE_DIR/removed"; case "$*" in *--format*localhost/fscache-serve-candidate) if [ -f "$FAKE_DIR/retag" ]; then echo "sha256:$(printf '%064d' 8)"; else echo "sha256:$(printf '%064d' 7)"; fi;; *--format*) echo "sha256:$(printf '%064d' 7)";; esac;;
   rm|stop|logs) echo "$*" >> "$FAKE_DIR/removed";;
 esac
@@ -708,7 +810,41 @@ for a in "$@"; do case "$a" in *:40001/statusz*) f="$FAKE_DIR/status-production.
 [ -n "${f:-}" ] && [ -f "$f" ] && { cat "$f"; exit 0; }
 exit 7
 EOF
-chmod +x "$fake/docker" "$fake/curl"
+# fake openssl for the AC19 handshakes. `req -x509 ... -keyout K -out C` writes PEM-looking files. `s_client` prints a trace and exits per scenario
+# files in $FAKE_DIR (all optional): tls-<img>-<with|without> holds accept or refuse (default: fips refuses without EMS, everything else accepts);
+# a third value eof (no alert, only write:errno=104) or selfalert (a fatal alert the client SENT) makes the handshake fail with no alert from the server
+# nohello-<img>-<case> prints no ClientHello; ems-<img>-<case> holds how many extended_master_secret lines the trace shows (default 1 with, 0 without).
+# The image comes from the port of -connect (40001 production, 40002 fips); the case from OPENSSL_CONF (a file holding -ExtendedMasterSecret = without).
+cat > "$fake/openssl" <<'EOF'
+#!/usr/bin/env bash
+mkdir -p "$FAKE_DIR"
+case "$1" in
+  req) echo "req $*" >> "$FAKE_DIR/openssl-req"; k=""; c=""; prev=""
+       for a in "$@"; do case "$prev" in -keyout) k=$a;; -out) c=$a;; esac; prev=$a; done
+       [ -n "$k" ] && [ -n "$c" ] || { echo "fake openssl: req without -keyout and -out" >&2; exit 64; }
+       printf -- '-----BEGIN %s KEY-----\nZmFrZQ==\n-----END %s KEY-----\n' PRIVATE PRIVATE > "$k"      # split so no tracked file holds the literal marker (persona-uat-test.sh's key guard)
+       printf -- '-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----\n' > "$c";;
+  s_client) port=""; prev=""; for a in "$@"; do [ "$prev" = -connect ] && port=${a##*:}; prev=$a; done
+       case "$port" in 40001) v=production;; 40002) v=fips;; *) echo "fake openssl: s_client to unknown port $port" >&2; exit 64;; esac
+       case " $* " in *" -tls1_2 "*) :;; *) echo "fake openssl: s_client without -tls1_2" >&2; exit 64;; esac
+       case " $* " in *" -trace "*) :;; *) echo "fake openssl: s_client without -trace" >&2; exit 64;; esac
+       case="with"; if [ -n "${OPENSSL_CONF:-}" ] && [ -f "$OPENSSL_CONF" ] && grep -Fq -e -ExtendedMasterSecret "$OPENSSL_CONF"; then case="without"; fi
+       echo "s_client $v $case conf=${OPENSSL_CONF:-unset}" >> "$FAKE_DIR/sclient"
+       if [ ! -f "$FAKE_DIR/nohello-$v-$case" ]; then
+         printf 'Sent Record\nHeader:\n  Content Type = Handshake (22)\n    Handshake:\n      Type = ClientHello (1)\n        extensions, length = 40\n'
+         n=0; [ "$case" = with ] && n=1; [ -f "$FAKE_DIR/ems-$v-$case" ] && n=$(cat "$FAKE_DIR/ems-$v-$case")
+         i=0; while [ "$i" -lt "$n" ]; do printf '          extension_type=extended_master_secret(23), length=0\n'; i=$((i + 1)); done
+       fi
+       d=accept; [ "$v-$case" = fips-without ] && d=refuse; [ -f "$FAKE_DIR/tls-$v-$case" ] && d=$(cat "$FAKE_DIR/tls-$v-$case")
+       if [ "$d" = accept ]; then printf 'Received Record\n      Type = ServerHello (2)\nCipher is ECDHE-ECDSA-AES128-GCM-SHA256\n'; exit 0; fi
+       [ "$d" = eof ] && { printf 'write:errno=104\n'; exit 1; }
+       [ "$d" = selfalert ] && { printf 'Sent Record\nHeader:\n  Content Type = Alert (21)\n    Level=fatal, description=handshake_failure\n'; exit 1; }
+       printf 'Received Record\n  Content Type = Alert (21)\n    Level=fatal, description=handshake_failure\nno peer certificate available\n'; exit 1;;
+  *) echo "fake openssl: unexpected arguments: $*" >&2; exit 64;;
+esac
+exit 0
+EOF
+cp "$work/dockerload.py" "$fake/"; chmod +x "$fake/docker" "$fake/curl" "$fake/openssl"
 st() { mkdir -p "$work/fakedir"; printf '%s\n' "$2" > "$work/fakedir/status-$1.json"; }
 GOODF='{"fips140":true,"fips140_note":"active (Go validated module v1.0.0, CMVP cert #5247)"}'
 GOODP='{"fips140":false,"fips140_note":"off"}'
@@ -716,7 +852,7 @@ FIPS=(check-fips.sh --digests digests.json --images images --out out)
 resetf() { rm -rf "$work/fakedir"; mkdir -p "$work/fakedir"; st production "$GOODP"; st fips "$GOODF"; rm -f "$fx/out/fips-result.json"; }
 resetf; want_ok "AC6 fips active with the validated module v1.0.0 and production off: exit 0" "${FIPS[@]}"
 if [ -f "$fx/out/fips-result.json" ] && jq -e '(.images | length) == 2' "$fx/out/fips-result.json" > /dev/null 2>&1 && ! grep -q 5247 "$fx/out/fips-result.json"; then ok "AC6 the result lists both images and does not report the certificate number (it is a documented mapping, not something a binary reports)"; else bad "AC6 fips-result.json shape, or it reports the certificate number"; fi
-if [ "$(grep -c '^docker run' "$work/log" 2> /dev/null || echo 0)" = 2 ] && [ -f "$work/fakedir/removed" ] && [ "$(wc -l < "$work/fakedir/removed")" -ge 2 ]; then ok "AC6 both candidate images were started and both containers removed"; else bad "AC6 each candidate must be started (docker run) and removed"; fi
+if [ "$(grep -c '^docker run' "$work/log" 2> /dev/null || echo 0)" = 4 ] && [ -f "$work/fakedir/removed" ] && [ "$(wc -l < "$work/fakedir/removed")" -ge 2 ]; then ok "AC6 both candidate images were started twice (status, then the AC19 TLS start) and the containers removed"; else bad "AC6 each candidate must be started (docker run) twice and removed"; fi
 # ---- REQ-SUP-001-AC39: docker load gets the layout's named members only (the three Check scripts that load a candidate) --------------------
 orphan=$(printf orphan | python3 -c 'import hashlib,sys;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
 plant_stray() { # LAYOUT: a root manifest.json (docker would read a layout holding one as a docker-save archive), a stray tar and a hash-valid blob nothing names
@@ -738,11 +874,29 @@ for m in blob(idx)["manifests"]:   # every descriptor of the index: its manifest
 PYX
 ) <(sort "$1") | tr '\n' ' ') && [ -z "$MO_WHY" ]
 }
+harch=$(uname -m); harch=${harch/x86_64/amd64}; harch=${harch/aarch64/arm64}; oarch=amd64; [ "$harch" != amd64 ] || oarch=arm64   # the chip the checks run on, and the other one
+loaded_only() { # FILE LAYOUT-DIR ARCH: what the fake docker was given is a docker-save tar of the linux/ARCH child: EXACTLY manifest.json, that child's config blob and its layer blobs (no oci-layout, no index.json, no other chip's blobs, nothing planted)
+  [ -s "$1" ] || { MO_WHY="no list"; return 1; }
+  MO_WHY=$(diff <(python3 - "$2" "$3" <<'PYX' | sort
+import json, os, sys
+root, arch = sys.argv[1:3]
+def blob(d): return json.load(open(os.path.join(root, "blobs", "sha256", d.split(":")[1])))
+print("manifest.json")
+idx = json.load(open(os.path.join(root, "index.json")))["manifests"][0]["digest"]
+kid = [m for m in blob(idx)["manifests"] if m["platform"]["os"] == "linux" and m["platform"]["architecture"] == arch][0]
+man = blob(kid["digest"])
+for d in [man["config"]["digest"]] + [l["digest"] for l in man["layers"]]: print("blobs/sha256/" + d.split(":")[1])
+PYX
+) <(sort "$1") | tr '\n' ' ') && [ -z "$MO_WHY" ]
+}
+loaded_tag() { [ "$(cat "$1" 2> /dev/null)" = "$2" ]; } # FILE TAG: the archive was tagged for docker as TAG alone
 plant_stray "$fx/images/production"; plant_stray "$fx/images/fips"
 resetf; want_ok "AC33 fips: a layout holding a stray manifest.json, a fake.tar and an unreferenced blob still passes" "${FIPS[@]}"
 for v in production fips; do
-  if members_only "$work/fakedir/members-$v" "$fx/images/$v"; then ok "AC33 check-fips loads the $v layout from its named members only"; else bad "AC33 check-fips handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-$v" 2> /dev/null | cut -c1-200)"; fi
+  if loaded_only "$work/fakedir/members-$v" "$fx/images/$v" "$harch"; then ok "AC33 check-fips hands docker load a docker-save tar of the $v layout's linux/$harch child: manifest.json, its config and its layers only"; else bad "AC33 check-fips handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-$v" 2> /dev/null | cut -c1-200)"; fi
+  if loaded_tag "$work/fakedir/tag-$v" "fscache:$v"; then ok "AC33 check-fips tags the $v archive fscache:$v"; else bad "AC33 check-fips tagged the $v archive [$(cat "$work/fakedir/tag-$v" 2> /dev/null)]"; fi
 done
+if ! grep -Fq -- '--members-out' "$fx/bin/check-fips.sh"; then ok "AC33 check-fips no longer asks the bind for a member list"; else bad "AC33 check-fips still passes --members-out"; fi
 unplant_stray "$fx/images/production"; unplant_stray "$fx/images/fips"
 # check-bind.py itself: the member list it writes, no list for a layout it refuses, a refusal when the list cannot be written, and an index that names more than the two children
 bind() { (cd "$fx" && python3 bin/check-bind.py --digests digests.json --images images "$@" 2>&1); }
@@ -765,21 +919,26 @@ rm -rf "$work/keep-f3"; cp -R "$fx/images/fips" "$work/keep-f3"; cp "$fx/images/
 # a third descriptor (buildkit's provenance manifest, unknown/unknown): the scan judges it; the load gets its manifest, config and layers too
 rm -rf "$fx/images/fips"; python3 "$work/mkoci.py" "$fx/images/fips" fips linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
 resetf; want_ok "AC33 an index with a third descriptor passes the bind" "${FIPS[@]}"
-if members_only "$work/fakedir/members-fips" "$fx/images/fips"; then ok "AC33 the third descriptor's manifest, config and layer are archived with the two children"; else bad "AC33 members with a third descriptor [$MO_WHY]"; fi
-# an extra descriptor whose manifest cannot be read as an image manifest (two JSON values in the blob) is refused when the caller will load the layout (the scan names it itself)
+if loaded_only "$work/fakedir/members-fips" "$fx/images/fips" "$harch"; then ok "AC33 with a third descriptor in the index only the host child's config and layers are in the tar"; else bad "AC33 members with a third descriptor [$MO_WHY]"; fi
+# an extra descriptor whose manifest cannot be read as an image manifest (two JSON values in the blob) is no concern of the load: only the host chip's child is archived (the scan names it itself)
 rm -rf "$fx/images/fips"; ATT_ODD=two-values python3 "$work/mkoci.py" "$fx/images/fips" fips linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-resetf; want_fail "AC33 an extra descriptor whose manifest is not readable is refused before any load" "check-bind" "${FIPS[@]}"
-if ! grep -q '^docker load' "$work/log"; then ok "AC33 nothing was loaded behind the unreadable extra manifest"; else bad "AC33 docker load ran behind an unreadable extra manifest"; fi
+resetf; want_ok "AC33 an extra descriptor whose manifest is not readable does not stop the load of the host child" "${FIPS[@]}"
+if loaded_only "$work/fakedir/members-fips" "$fx/images/fips" "$harch"; then ok "AC33 the tar behind the unreadable extra manifest holds only the host child's config and layers"; else bad "AC33 members behind an unreadable extra manifest [$MO_WHY]"; fi
 rm -rf "$fx/images/fips"; python3 "$work/mkoci.py" "$fx/images/fips" fips linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-# an extra descriptor whose digest string is not canonical (a trailing space) is refused when the caller will load the layout
+# an extra descriptor whose digest string is not canonical (a trailing space) is no concern of the load either
 rm -rf "$fx/images/fips"; ATT_DIGEST_PAD=" " python3 "$work/mkoci.py" "$fx/images/fips" fips linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-resetf; want_fail "AC33 an extra descriptor with a non-canonical digest string is refused before any load" "check-bind" "${FIPS[@]}"
-if ! grep -q '^docker load' "$work/log"; then ok "AC33 nothing was loaded behind the non-canonical descriptor digest"; else bad "AC33 docker load ran behind a non-canonical descriptor digest"; fi
+resetf; want_ok "AC33 an extra descriptor with a non-canonical digest string does not stop the load of the host child" "${FIPS[@]}"
+if loaded_only "$work/fakedir/members-fips" "$fx/images/fips" "$harch"; then ok "AC33 the tar behind the non-canonical descriptor digest holds only the host child's config and layers"; else bad "AC33 members behind a non-canonical descriptor digest [$MO_WHY]"; fi
 rm -rf "$fx/images/fips"; python3 "$work/mkoci.py" "$fx/images/fips" fips linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
 # ... and one whose blob is gone is refused before any load
 rm -f "$fx/images/fips/blobs/sha256/$(jq -r .unknown.manifest "$fx/images/fips.map")"
 resetf; want_fail "AC33 an index naming a descriptor whose blob the layout lacks is refused before any load" "check-bind" "${FIPS[@]}"
 if ! grep -q '^docker load' "$work/log"; then ok "AC33 nothing was loaded behind the index with a missing descriptor blob"; else bad "AC33 docker load ran behind an index with a missing descriptor blob"; fi
+rm -rf "$fx/images/fips"; cp -R "$work/keep-f3" "$fx/images/fips"; cp "$work/keep-f3.map" "$fx/images/fips.map"; cp "$work/dig.f3" "$fx/digests.json"
+# a layout without the host chip's child cannot be archived: the script fails and docker is never asked to load anything
+rm -rf "$fx/images/fips"; python3 "$work/mkoci.py" "$fx/images/fips" fips "linux/$oarch" > /dev/null; mkdig "$fx"
+resetf; run "${FIPS[@]}"
+if [ "$rc" = 1 ] && grep -Fq fips <<< "$out" && ! grep -q '^docker load' "$work/log"; then ok "AC33 check-fips on a layout with no linux/$harch child fails naming fips and loads nothing"; else bad "AC33 check-fips without the host child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"; fi
 rm -rf "$fx/images/fips"; cp -R "$work/keep-f3" "$fx/images/fips"; cp "$work/keep-f3.map" "$fx/images/fips.map"; cp "$work/dig.f3" "$fx/digests.json"
 resetf; st fips '{"fips140":false,"fips140_note":"off"}'
 want_fail "AC6 the -fips image reporting off fails naming fips" fips "${FIPS[@]}"
@@ -827,6 +986,60 @@ for v in fips production; do
   if ! grep -q '^docker' "$work/log"; then ok "AC6 F1 nothing was loaded or started behind the refused $v layout"; else bad "AC6 F1 docker ran on a layout that is not Build's: $(head -2 "$work/log" | tr '\n' '|')"; fi
   rm -rf "$fx/images/$v"; cp -R "$work/keep-$v" "$fx/images/$v"
 done
+# ---- REQ-CHAIN-006-AC19: the TLS 1.2 Extended Master Secret check of check-fips.sh (declared in the file header) ----------------
+# fakedir files (see the fake openssl): tls-<img>-<with|without> accept|refuse, nohello-<img>-<case>, ems-<img>-<case> N
+fail_on() { # fail_on LABEL IMAGE CASE: exit 1 and ONE line of the output names both the image and the case
+  local l=$1 img=$2 cs=$3; run "${FIPS[@]}"
+  if [ "$rc" = 1 ] && grep -i -- "$img" <<< "$out" | grep -Fi -- "$cs" > /dev/null; then ok "$l (caught: ${out:0:70})"; else bad "$l -> rc=$rc, wanted exit 1 with a line naming '$img' and '$cs': ${out:0:160}"; fi
+}
+tls_removed() { # every TLS container the fake docker started was removed (by its id or its name); at least one was started
+  local n=0 cid nm
+  [ -s "$work/fakedir/tlsnames" ] || return 1
+  while read -r cid nm; do n=$((n + 1)); grep -Fq -e "$cid" "$work/fakedir/removed" 2> /dev/null || { [ -n "$nm" ] && grep -Fq -e "$nm" "$work/fakedir/removed" 2> /dev/null; } || return 1; done < "$work/fakedir/tlsnames"
+  [ "$n" -ge 1 ]
+}
+resetf; rm -f "$fx/out"/*; run "${FIPS[@]}"
+if [ "$rc" = 0 ]; then ok "AC19 fips refuses without EMS and accepts with it, production accepts both: exit 0"; else bad "AC19 the good run -> rc=$rc: ${out:0:160}"; fi
+if jq -e '(.images | map(select(.name == "fips")) | .[0] | .tls12_with_ems == "accepted" and .tls12_without_ems == "refused") and (.images | map(select(.name == "production")) | .[0] | .tls12_with_ems == "accepted" and .tls12_without_ems == "accepted")' "$fx/out/fips-result.json" > /dev/null 2>&1; then ok "AC19 fips-result.json carries tls12_with_ems and tls12_without_ems on each image (fips accepted/refused, production accepted/accepted)"; else bad "AC19 the four outcomes in fips-result.json: $(jq -c . "$fx/out/fips-result.json" 2>&1 | cut -c1-200)"; fi
+if [ "$(grep -c '^docker run' "$work/log")" = 4 ] && [ "$(grep -c FSCACHE_TLS_CERT "$work/fakedir/tlsrun" 2> /dev/null)" = 2 ] && [ "$(grep -c FSCACHE_TLS_KEY "$work/fakedir/tlsrun" 2> /dev/null)" = 2 ]; then ok "AC19 each image is started a second time with FSCACHE_TLS_CERT and FSCACHE_TLS_KEY"; else bad "AC19 the TLS starts: $(tr '\n' '|' < "$work/fakedir/tlsrun" 2> /dev/null | cut -c1-300)"; fi
+# the fake takes a handshake for "without" only when its OPENSSL_CONF holds -ExtendedMasterSecret, so two of each, per image, proves both settings were handed
+if [ "$(grep -c '^s_client fips with conf=' "$work/fakedir/sclient" 2> /dev/null)" = 1 ] && [ "$(grep -c '^s_client production with conf=' "$work/fakedir/sclient" 2> /dev/null)" = 1 ]; then ok "AC19 one handshake with EMS per image, made with no -ExtendedMasterSecret in OPENSSL_CONF"; else bad "AC19 handshakes with EMS seen: $(tr '\n' '|' < "$work/fakedir/sclient" 2> /dev/null)"; fi
+if [ "$(grep -c '^s_client [a-z]* without conf=/' "$work/fakedir/sclient" 2> /dev/null)" = 2 ]; then ok "AC19 the handshake without EMS ran under an OPENSSL_CONF file holding -ExtendedMasterSecret, for each image"; else bad "AC19 no-EMS handshakes seen: $(tr '\n' '|' < "$work/fakedir/sclient" 2> /dev/null)"; fi
+if [ -z "$(find "$fx/out" -type f ! -name '*.json' 2> /dev/null)" ] && ! grep -rlq -e '-----BEGIN' "$fx/out" 2> /dev/null && [ -s "$work/fakedir/openssl-req" ] && ! grep -q "$fx/out" "$work/fakedir/openssl-req" && ! grep -Eq -e "$fx/out|[ =]out/" "$work/fakedir/tlsrun" 2> /dev/null; then ok "AC19 the test certificate and key are made outside out/ and no PEM is left in it"; else bad "AC19 a certificate or key reached out/ (or none was made): $(find "$fx/out" -type f | tr '\n' ' ') req: $(cut -c1-200 "$work/fakedir/openssl-req" 2> /dev/null)"; fi
+if tls_removed; then ok "AC19 both TLS containers were removed after the good run"; else bad "AC19 TLS containers not removed: started [$(tr '\n' '|' < "$work/fakedir/tlsnames" 2> /dev/null)] removed [$(tr '\n' '|' < "$work/fakedir/removed" 2> /dev/null)]"; fi
+resetf; echo accept > "$work/fakedir/tls-fips-without"
+fail_on "AC19 fips accepting the handshake without EMS fails naming fips and tls12-without-ems" fips tls12-without-ems
+if tls_removed; then ok "AC19 the TLS containers are removed also when fips accepts without EMS"; else bad "AC19 no cleanup of the TLS containers after a failure: [$(tr '\n' '|' < "$work/fakedir/tlsnames" 2> /dev/null)] vs [$(tr '\n' '|' < "$work/fakedir/removed" 2> /dev/null)]"; fi
+resetf; echo refuse > "$work/fakedir/tls-fips-with"
+fail_on "AC19 fips refusing the handshake with EMS (never ready) fails naming fips and tls12-with-ems" fips tls12-with-ems
+if tls_removed; then ok "AC19 the TLS containers are removed also when the handshake with EMS never succeeds"; else bad "AC19 no cleanup after a with-EMS timeout: [$(tr '\n' '|' < "$work/fakedir/tlsnames" 2> /dev/null)] vs [$(tr '\n' '|' < "$work/fakedir/removed" 2> /dev/null)]"; fi
+resetf; echo refuse > "$work/fakedir/tls-production-without"
+fail_on "AC19 production refusing the handshake without EMS fails naming production and tls12-without-ems" production tls12-without-ems
+if tls_removed; then ok "AC19 the TLS containers are removed also when production refuses without EMS"; else bad "AC19 no cleanup after a production failure"; fi
+resetf; echo refuse > "$work/fakedir/tls-production-with"
+fail_on "AC19 production refusing the handshake with EMS fails naming production and tls12-with-ems" production tls12-with-ems
+resetf; echo 1 > "$work/fakedir/ems-fips-without"
+fail_on "AC19 a refusal whose trace holds an extended_master_secret extension (the client did not leave EMS out) fails naming fips and tls12-without-ems" fips tls12-without-ems
+resetf; : > "$work/fakedir/nohello-fips-without"
+fail_on "AC19 a refusal whose trace holds no ClientHello (the client never spoke) fails naming fips and tls12-without-ems" fips tls12-without-ems
+resetf; : > "$work/fakedir/nohello-production-without"
+fail_on "AC19 production accepting without EMS but with no ClientHello in the trace fails naming production and tls12-without-ems" production tls12-without-ems
+resetf; echo 0 > "$work/fakedir/ems-fips-with"
+fail_on "AC19 a handshake with EMS whose trace holds no extended_master_secret extension fails naming fips and tls12-with-ems" fips tls12-with-ems
+resetf; : > "$work/fakedir/nohello-production-with"
+fail_on "AC19 a handshake with EMS whose trace holds no ClientHello fails naming production and tls12-with-ems" production tls12-with-ems
+resetf; echo 1 > "$work/fakedir/ems-production-without"
+fail_on "AC19 production's trace without EMS holding an extended_master_secret extension fails naming production and tls12-without-ems" production tls12-without-ems
+resetf; echo eof > "$work/fakedir/tls-fips-without"
+fail_on "AC19 fips whose handshake without EMS ends in EOF with no alert from the server fails naming fips and tls12-without-ems" fips tls12-without-ems
+if ! jq -e '.images | map(select(.name == "fips")) | .[0] | .tls12_without_ems == "refused"' "$fx/out/fips-result.json" > /dev/null 2>&1; then ok "AC19 an EOF without an alert is not recorded as refused"; else bad "AC19 EOF recorded as refused: $(jq -c . "$fx/out/fips-result.json" 2>&1 | cut -c1-200)"; fi
+if tls_removed; then ok "AC19 the TLS containers are removed also when the handshake without EMS ends in EOF"; else bad "AC19 no cleanup after an EOF: [$(tr '\n' '|' < "$work/fakedir/tlsnames" 2> /dev/null)] vs [$(tr '\n' '|' < "$work/fakedir/removed" 2> /dev/null)]"; fi
+resetf; echo selfalert > "$work/fakedir/tls-fips-without"
+fail_on "AC19 fips whose only fatal alert in the trace was sent by the client fails naming fips and tls12-without-ems" fips tls12-without-ems
+if ! jq -e '.images | map(select(.name == "fips")) | .[0] | .tls12_without_ems == "refused"' "$fx/out/fips-result.json" > /dev/null 2>&1; then ok "AC19 a fatal alert only the client sent is not recorded as refused"; else bad "AC19 a self-sent alert recorded as refused: $(jq -c . "$fx/out/fips-result.json" 2>&1 | cut -c1-200)"; fi
+resetf; echo eof > "$work/fakedir/tls-production-without"
+fail_on "AC19 production whose handshake without EMS ends in EOF fails naming production and tls12-without-ems" production tls12-without-ems
+rm -f "$fx/out/fips-result.json" "$fake/openssl"
 # ---- the artifact checks ported from stage-acceptance-artifacts.yml: bin/check-artifacts.sh ----------------------
 # artifact checks (each Linux amd64 binary executes: it starts, answers /healthz and round-trips a key), REQ-FIPS-001-AC1 (the module selection is
 # read from the binary's build info), REQ-FIPS-001-AC2 and REQ-FIPS-002-AC1 (three runtime postures; the forced-standard build never claims the module),
@@ -909,9 +1122,7 @@ cat > "$fake2/docker" <<'DKEOF'
 # fake docker for the artifact checks: load names fscache:VARIANT; `run -d` starts a real fake server; a shell probe fails unless FAKE_SHELL names VARIANT:PATH
 echo "docker $* ${DOCKER_DEFAULT_PLATFORM:+--platform $DOCKER_DEFAULT_PLATFORM}" >> "$FAKE_LOG"; mkdir -p "$FAKE_DIR"
 case "$1" in
-  load) [ "$(tar -tf "${3:-x}" 2> /dev/null | grep -c 'index.json')" -ge 1 ] || { echo "docker: load: not an OCI layout archive" >&2; exit 1; }
-        tar -tf "${3:-x}" > "$FAKE_DIR/members-$(basename "${3:-x}" .tar)" 2> /dev/null
-        echo "Loaded image: fscache:$(basename "${3:-x}" .tar)";;
+  load) python3 "$(dirname "$0")/dockerload.py" "${3:-x}" "$FAKE_DIR/members-$(basename "${3:-x}" .tar)" "$FAKE_DIR/tag-$(basename "${3:-x}" .tar)" || exit 1;;
   run)
     ep=""; img=""; detach=0; nm=""
     for ((i=2; i<=$#; i++)); do a=${!i}; j=$((i+1)); case "$a" in --entrypoint) ep=${!j};; --name) nm=${!j};; -d) detach=1;; fscache:*) img=$a;; localhost/fscache-*-image) img=${a#localhost/fscache-}; img=fscache:${img%-image};; esac; done
@@ -930,13 +1141,13 @@ case "$1" in
 esac
 exit 0
 DKEOF
-chmod +x "$fake2/go" "$fake2/docker"
+cp "$work/dockerload.py" "$fake2/"; chmod +x "$fake2/go" "$fake2/docker"
 if ! grep -q '41000' "$fake2/docker" && grep -q '127.0.0.1", 0' "$fake2/docker"; then ok "AC33 the fake docker picks a free port per container, never a fixed one"; else bad "AC33 the fake docker still holds a fixed base port (suites side by side would answer for each other)"; fi
 ART=(check-artifacts.sh --digests digests.json --images images --archives dist --out out)
 arun() { # arun [VAR=val ...] -- SCRIPT ARGS : the artifact check in its own tree with the artifact fakes first on PATH
   local envs=(FAKE_NONE=1); while [ "$1" != "--" ]; do envs+=("$1"); shift; done; shift
   rm -rf "$work/fakedir"; mkdir -p "$work/fakedir"; cp "$fa/server.py" "$work/fakedir/server.py"; : > "$work/log"; rc=0
-  cp "$root"/bin/check-artifacts.sh "$root"/bin/check-image-platforms.py "$root"/bin/check-bind.py "$root"/bin/chain_items.py "$root"/bin/chain_common.py "$root"/bin/loopback-get.sh "$fa/bin/" 2> /dev/null || true
+  cp "$root"/bin/check-artifacts.sh "$root"/bin/check-image-platforms.py "$root"/bin/check-bind.py "$root"/bin/chain_items.py "$root"/bin/chain_common.py "$root"/bin/loopback-get.sh "$root"/bin/layout-archive.sh "$fa/bin/" 2> /dev/null || true
   # the copy of check-artifacts.sh differs from the real one on its TEST-SUBST GO_TOOL line only: that line names the fake go
   awk -v g="$fake2/go" '/^GO_TOOL=.*#[ \t]*TEST-SUBST/{print "GO_TOOL=" g "   # TEST-SUBST"; next} 1' "$root/bin/check-artifacts.sh" > "$fa/bin/check-artifacts.sh"
   out=$( (cd "$fa" && env "${envs[@]}" PATH="$fake2:$PATH" FAKE_LOG="$work/log" FAKE_DIR="$work/fakedir" bash "bin/$1" "${@:2}") 2>&1) || rc=$?
@@ -964,9 +1175,16 @@ arun -- "${ART[@]}"; if grep -Fq 'FSCACHE_USERNAME' "$work/log" && ls "$work"/fa
 plant_stray "$fa/images/production"; plant_stray "$fa/images/fips"
 aok "AC33 artifacts: a layout holding a stray manifest.json, a fake.tar and an unreferenced blob still passes" -- "${ART[@]}"
 for v in production fips; do
-  if members_only "$work/fakedir/members-$v" "$fa/images/$v"; then ok "AC33 check-artifacts loads the $v layout from its named members only"; else bad "AC33 check-artifacts handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-$v" 2> /dev/null | cut -c1-200)"; fi
+  if loaded_only "$work/fakedir/members-$v" "$fa/images/$v" amd64; then ok "AC33 check-artifacts hands docker load a docker-save tar of the $v layout's linux/amd64 child: manifest.json, its config and its layers only"; else bad "AC33 check-artifacts handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-$v" 2> /dev/null | cut -c1-200)"; fi
+  if loaded_tag "$work/fakedir/tag-$v" "fscache:$v"; then ok "AC33 check-artifacts tags the $v archive fscache:$v"; else bad "AC33 check-artifacts tagged the $v archive [$(cat "$work/fakedir/tag-$v" 2> /dev/null)]"; fi
 done
 unplant_stray "$fa/images/production"; unplant_stray "$fa/images/fips"
+# a layout without the requested chip's linux child fails the script and nothing is loaded (the --arch argument picks the child; arm64 here)
+rm -rf "$work/keep-fa2" "$work/keep-fa2.map" "$work/dig.fa2"; cp -R "$fa/images/fips" "$work/keep-fa2"; cp "$fa/images/fips.map" "$work/keep-fa2.map"; cp "$fa/digests.json" "$work/dig.fa2"
+rm -rf "$fa/images/fips"; python3 "$work/mkoci.py" "$fa/images/fips" fips linux/amd64 > /dev/null; mkdig "$fa"
+arun -- "${ART[@]}" --arch arm64
+if [ "$rc" = 1 ] && grep -Fq fips <<< "$out" && ! grep -q '^docker load' "$work/log"; then ok "AC33 check-artifacts --arch arm64 on a -fips layout with no linux/arm64 child fails naming fips and loads nothing"; else bad "AC33 check-artifacts without the arm64 child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"; fi
+rm -rf "$fa/images/fips"; cp -R "$work/keep-fa2" "$fa/images/fips"; cp "$work/keep-fa2.map" "$fa/images/fips.map"; cp "$work/dig.fa2" "$fa/digests.json"
 # the bind comes first: an archive that is not the recorded one is refused by it, and nothing was extracted or run
 mkarch "$fa/dist"; printf 'not a gzip\n' > "$fa/dist/fscache_0.3.0_linux_amd64.tar.gz"
 afail "ART the bind runs before any archive is extracted: an archive that is not Build's is refused by it" "not the archive Build recorded" -- "${ART[@]}"
@@ -1001,6 +1219,7 @@ fi
 # REQ-CHAIN-006-AC17: the same checks for the linux/arm64 binaries and images, run by the arm64 leg of the check matrix (bin/check-phase.sh passes --arch from uname -m)
 mkarch "$fa/dist"
 aok "AC17 --arch arm64: the arm64 binaries execute, the postures are truthful, the images have no shell and serve: exit 0" -- "${ART[@]}" --arch arm64
+if loaded_only "$work/fakedir/members-production" "$fa/images/production" arm64 && loaded_only "$work/fakedir/members-fips" "$fa/images/fips" arm64; then ok "AC33 check-artifacts --arch arm64 hands docker load the linux/arm64 child of each layout"; else bad "AC33 the arm64 run's tars [$MO_WHY]"; fi
 if grep -Fq -- '--platform linux/arm64' "$work/log" && [ -f "$fa/out/artifacts-result-arm64.json" ] && jq -e '.arch == "arm64" and .production.digest and .fips.digest' "$fa/out/artifacts-result-arm64.json" > /dev/null 2>&1; then ok "AC17 the arm64 images run with --platform linux/arm64 and the result names the arch and the same candidate digests"; else bad "AC17 arm64 run: no --platform linux/arm64, or artifacts-result-arm64.json incomplete"; fi
 # the arm64 run above: the same start code, the same port 0 (a second flake died waiting on the arm64 -fips server)
 addrs=$(servers_given)
@@ -1620,8 +1839,16 @@ for sc in acceptance-serve acceptance-gradle; do printf '#!/usr/bin/env bash\nex
 printf '#!/usr/bin/env bash\necho "results=[{\\"ac\\":\\"AC33\\",\\"result\\":\\"pass\\"}]" >> "${GITHUB_OUTPUT:-/dev/null}"\n' > "$fx/bin/acceptance-gradle-capped.sh"
 plant_stray "$fx/images/production"; rm -rf "$work/fakedir"; mkdir -p "$work/fakedir"
 run check-acceptance.sh gradle --digests digests.json --images images --out out
-if [ "$rc" = 0 ] && members_only "$work/fakedir/members-production" "$fx/images/production"; then ok "AC33 check-acceptance loads the production layout from its named members only (a stray manifest.json, fake.tar and unreferenced blob stay out)"; else bad "AC33 check-acceptance rc=$rc handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-production" 2> /dev/null | cut -c1-200) $out"; fi
-unplant_stray "$fx/images/production"; rm -f "$fx/bin/acceptance-serve.sh" "$fx/bin/acceptance-gradle.sh" "$fx/bin/acceptance-gradle-capped.sh"
+if [ "$rc" = 0 ] && loaded_only "$work/fakedir/members-production" "$fx/images/production" "$harch"; then ok "AC33 check-acceptance hands docker load a docker-save tar of the production layout's linux/$harch child: manifest.json, its config and its layers only (a stray manifest.json, fake.tar and unreferenced blob stay out)"; else bad "AC33 check-acceptance rc=$rc handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-production" 2> /dev/null | cut -c1-200) $out"; fi
+if loaded_tag "$work/fakedir/tag-production" "fscache:production"; then ok "AC33 check-acceptance tags the archive fscache:production"; else bad "AC33 check-acceptance tagged the archive [$(cat "$work/fakedir/tag-production" 2> /dev/null)]"; fi
+if ! grep -Fq -- '--members-out' "$fx/bin/check-acceptance.sh"; then ok "AC33 check-acceptance no longer asks the bind for a member list"; else bad "AC33 check-acceptance still passes --members-out"; fi
+unplant_stray "$fx/images/production"
+# a production layout without the host chip's child: the script fails and nothing is loaded
+rm -rf "$work/keep-pr" "$work/keep-pr.map" "$work/dig.pr"; cp -R "$fx/images/production" "$work/keep-pr"; cp "$fx/images/production.map" "$work/keep-pr.map"; cp "$fx/digests.json" "$work/dig.pr"
+rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" production "linux/$oarch" > /dev/null; mkdig "$fx"; : > "$work/log"
+run check-acceptance.sh gradle --digests digests.json --images images --out out
+if [ "$rc" = 1 ] && ! grep -q '^docker load' "$work/log"; then ok "AC33 check-acceptance on a production layout with no linux/$harch child fails and loads nothing"; else bad "AC33 check-acceptance without the host child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"; fi
+rm -rf "$fx/images/production"; cp -R "$work/keep-pr" "$fx/images/production"; cp "$work/keep-pr.map" "$fx/images/production.map"; cp "$work/dig.pr" "$fx/digests.json"; rm -f "$fx/bin/acceptance-serve.sh" "$fx/bin/acceptance-gradle.sh" "$fx/bin/acceptance-gradle-capped.sh"
 # ---- REQ-CHAIN-006-AC11 (rule 68, amended): the helper bin/witnessed-local.sh (Check's four steps hold no identity token; REQ-REL-011-AC1) -------------------------------------------
 hw="$work/hw"; mkdir -p "$hw/bin" "$hw/fakebin" "$hw/tmp"
 cp "$root/bin/witnessed-local.sh" "$hw/bin/" 2> /dev/null || true

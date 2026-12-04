@@ -7,7 +7,7 @@ stdout: {"findings": [{"kind": "blocking|friction", "text": str}], "tokens": N, 
 exit  : non-zero with NOTHING on stdout when the persona could not run (a provider that fails or leaves the protocol, a
         docker that cannot start): the driver then counts that persona as blocking, never as a pass.
 
-The loop asks the provider (one process per call) for an action: run a shell command, or finish with findings. Every
+The loop asks the provider (one process for the whole persona, one request line per call) for an action: run a shell command, or finish with findings. Every
 shell command runs in the digest-pinned shell image through the driver's docker, with a FIXED argument vector: the model
 supplies only the text after `sh -c`, never a docker option, so nothing it types can add a mount, a privilege or a
 credential. The only mount is the persona's sandbox (the public docs). The token budget is a hard, cumulative stop:
@@ -22,10 +22,13 @@ import datetime
 import json
 import os
 import re
+import select
 import shlex
 import signal
 import subprocess
 import sys
+import tempfile
+import time
 from urllib.parse import urlparse
 
 # environment handed to a child: a shell's own settings plus the docker client's; a job credential is never inherited
@@ -39,6 +42,7 @@ ERR_LIMIT = 4000                     # characters of the provider's own stderr k
 OUT_LIMIT = 8000                     # characters of each stream returned to the model
 ACTION_TOOLS = ("shell", "cosign", "kubectl", "gradle", "maven")
 DIGEST_REF = re.compile(r"^[a-z0-9][^\s@]*@sha256:[0-9a-f]{64}$")
+ATTEMPT = "persona-uat-provider-attempt: "      # the provider's line for each failed 5xx attempt
 DOCKER_OWN_FAILURE = 125             # docker's exit status for ITS failure (daemon, image); 126/127 are indistinguishable from the command's own
 
 
@@ -85,35 +89,98 @@ def replay(act):
     return json.dumps({"action" if k == "type" else k: v for k, v in act.items()})
 
 
+def add_turn(messages, act, turn, text):
+    """the model's action and its result: as the provider's tool call when it was one (the result answers its tool_use_id), else as the protocol's own JSON text"""
+    messages.append({"role": "assistant", "content": turn["assistant"] if turn else replay(act)})
+    messages.append(dict({"role": "user", "content": text}, **({"tool_use_id": turn["tool_use_id"]} if turn else {})))
+
+
 def valid_findings(fs):
     return (isinstance(fs, list) and all(isinstance(f, dict) and sorted(f) == ["kind", "text"] and f["kind"] in ("blocking", "friction")
                                          and isinstance(f["text"], str) for f in fs))
 
 
-def call_provider(cmd, model, system, messages, timeout):
-    rc, out, err, timed_out = run_bounded(cmd, json.dumps({"model": model, "system": system, "messages": messages}), timeout, child_env(True))
-    if timed_out or rc != 0:
-        raise Fail("the provider failed (exit %s): %s" % ("timeout" if timed_out else rc, clip(scrub(err.strip(), model), ERR_LIMIT)))
+class Provider:
+    """the persona's ONE provider process, started at its first call and kept to the end: its SDK client exchanges the job's identity token once (a second exchange of
+    the same token is refused, jti_reused). One request line in, one answer line out; its stderr goes to a file, read only when it fails."""
+    def __init__(self, cmd):
+        self.cmd, self.p, self.err, self.buf = cmd, None, None, b""
+
+    def stop(self):
+        """close its stdin, give it a moment to end, then end whatever of its group is left"""
+        if self.p is None:
+            return
+        try:
+            self.p.stdin.close()
+        except OSError:
+            pass
+        try:
+            self.p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        try:
+            os.killpg(self.p.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        self.p.wait()
+
+    def ask(self, line, timeout):
+        """-> (the answer line, None), or (None, the exit status or "timeout") when the provider did not answer"""
+        if self.p is None:
+            self.err = tempfile.TemporaryFile()
+            self.p = subprocess.Popen(self.cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=self.err, env=child_env(True), start_new_session=True)
+        deadline = time.monotonic() + timeout
+        try:
+            self.p.stdin.write(line.encode() + b"\n")
+            self.p.stdin.flush()
+        except OSError:
+            pass            # it is gone: the read below says so
+        while b"\n" not in self.buf:
+            left = deadline - time.monotonic()
+            if left <= 0 or not select.select([self.p.stdout], [], [], left)[0]:
+                return None, "timeout"
+            more = os.read(self.p.stdout.fileno(), 65536)
+            if not more:
+                self.stop()
+                return None, self.p.returncode
+            self.buf += more
+        out, _, self.buf = self.buf.partition(b"\n")
+        return out.decode("utf-8", "replace"), None
+
+
+def call_provider(provider, model, system, messages, timeout):
+    out, why = provider.ask(json.dumps({"model": model, "system": system, "messages": messages}), timeout)
+    if out is None:
+        provider.stop()
+        provider.err.seek(0)
+        err = provider.err.read().decode("utf-8", "replace")
+        lines = err.strip().split("\n")      # the final failure's marker lines first: the attempt lines of a 5xx (an earlier recovered one too) come after them
+        err = "\n".join([l for l in lines if not l.startswith(ATTEMPT)] + [l for l in lines if l.startswith(ATTEMPT)])
+        raise Fail("the provider failed (exit %s): %s" % (why, clip(scrub(err, model), ERR_LIMIT)))
     try:
         a = json.loads(out)
     except ValueError:
+        provider.stop()
         raise Fail("the provider's answer is not JSON")
     tokens = a.get("usage", {}).get("tokens") if isinstance(a, dict) and isinstance(a.get("usage"), dict) else None
     act = a.get("action") if isinstance(a, dict) else None
     if isinstance(tokens, bool) or not isinstance(tokens, int) or tokens < 0 or not isinstance(act, dict):
         raise Fail("the provider's answer is outside the protocol")
+    turn = {}
+    if isinstance(a.get("assistant"), list) and isinstance(a.get("tool_use_id"), str):      # the provider's tool call: its blocks go back to the API as they came (thinking included)
+        turn = {"assistant": a["assistant"], "tool_use_id": a["tool_use_id"]}
     if act.get("type") == "shell":
         t = act.get("tool", "shell")
         if not isinstance(t, str):
             raise Fail("the provider's action is outside the protocol")
         if t == "shell" or "tool" not in act:
             if isinstance(act.get("command"), str) and act["command"].strip() and "args" not in act:
-                return tokens, act
+                return tokens, act, turn
         else:
             if "command" not in act and isinstance(act.get("args"), list) and act["args"] and all(isinstance(x, str) for x in act["args"]):
-                return tokens, act
+                return tokens, act, turn
     if act.get("type") == "finish" and valid_findings(act.get("findings")):
-        return tokens, act
+        return tokens, act, turn
     raise Fail("the provider's action is outside the protocol")
 
 
@@ -121,8 +188,8 @@ JOURNAL_MAX_BYTES = 16 * 1024 * 1024         # the journal never grows past this
 JOURNAL_LINE_MAX = 200000                    # a command longer than this many characters is journaled cut to it, with command_truncated true and its original length
 TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024      # the streamed transcript file never grows past this; the first actions are kept and one marker says the rest was not written
 RESERVE = 0.15                       # of the token budget: kept for the forced final finish call
-FORCED_FINISH = ("You have reached your token budget and cannot run any more commands. Reply now with a finish action: "
-                 "{\"action\": \"finish\", \"findings\": [...]} reporting your findings so far (what you observed, quoting the failing step), and nothing else.")
+FORCED_FINISH = ("You have reached your token budget and cannot run any more commands. Finish now, "
+                 "by calling the act tool with {\"action\": \"finish\", \"findings\": [...]}, reporting your findings so far (what you observed, quoting the failing step), and nothing else.")
 NETWORK_RE = re.compile(r"^container:persona-uat-[0-9a-f]{8}-holder\Z")      # the ONLY network a tool container may join: the persona's own holder (never the host's)
 LABEL_RE = re.compile(r"^persona-uat=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 SCRUB = [re.compile(x) for x in (r"gh[pousr]_[A-Za-z0-9]{8,}", r"github_pat_[A-Za-z0-9_]{8,}", r"\bsk-[A-Za-z0-9_-]{12,}", r"\b(AKIA|ASIA)[0-9A-Z]{12,}", r"\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,}", r"-----BEGIN", r"(?i)bearer[\s-]+\S+", r"(?i)password\s*[=:]\s*\S+")]
@@ -136,6 +203,18 @@ def scrub(text, model):
     return text
 
 
+def unbounded_follow(act):
+    """a `kubectl logs` command that follows (-f, --follow, a short-flag cluster starting with f) with no `timeout` in it never returns; the action runner cuts it off only after the whole shell timeout.
+    Only that command's own words are judged, between shell separators."""
+    text = act["command"].replace(";", " ; ").replace("|", " | ").replace("&", " & ") if "command" in act else None
+    segments = [[]]
+    for w in text.split() if text is not None else act["args"]:
+        segments.append([]) if w in (";", "|", "&") else segments[-1].append(w)
+    return any("logs" in words and "timeout" not in words and ("kubectl" in words or text is None)
+               and any(w == "--follow" or (w.startswith("--follow=") and w != "--follow=false") or (w.startswith("-") and not w.startswith("--") and "f" in w[1:2]) for w in words)
+               for words in segments)
+
+
 def run_shell(docker, image, sandbox, act, timeout, label=None, network=None):
     # FIXED argument vector (pinned by the tests): the model's text is only ever after the image
     tail = ["sh", "-c", act["command"]] if "command" in act else list(act["args"])
@@ -147,7 +226,7 @@ def run_shell(docker, image, sandbox, act, timeout, label=None, network=None):
             run_bounded(docker + ["rm", "-f"] + ids, None, 60, child_env(False))
         return "timed out after %ss (the command was cut off)" % timeout, None, False
     if rc == DOCKER_OWN_FAILURE:
-        raise Fail("docker could not run the shell action: %s" % err.strip()[:200])
+        raise Fail("docker could not run the shell action: %s" % " ".join(err.split())[:200])      # one line: no part of docker's stderr can start a line of the agent's stderr
     return "exit status: %d\nstdout:\n%s\nstderr:\n%s" % (rc, clip(out), clip(err)), (rc, out, err), True
 
 
@@ -168,7 +247,7 @@ def system_prompt(req):
         "Do not clone the repository, do not read its source, do not look for internal documents: a real customer cannot.",
         "Follow the documentation as written, step by step, with shell commands. Each command runs in a fresh minimal container whose "
         "working directory is /work (your documentation) on your private network, where the endpoint and tool endpoints below are reachable by the names given.",
-        "Reply with exactly one JSON object and nothing else. To run a command: {\"action\": \"shell\", \"tool\": \"shell\", \"command\": \"<sh command>\"}. "
+        "Every turn ends with a call to the `act` tool, and with nothing after it. Its input is one JSON object. To run a command: {\"action\": \"shell\", \"tool\": \"shell\", \"command\": \"<sh command>\"}. "
         "To run another tool (cosign, kubectl, gradle, maven) give its args as a list: {\"action\": \"shell\", \"tool\": \"cosign\", \"args\": [\"version\"]}. "
         "For gradle and maven the FIRST element of args is the program (\"gradle\", \"mvn\"); for cosign and kubectl it is the subcommand. ",
         "When you are done: {\"action\": \"finish\", \"findings\": [{\"kind\": \"blocking\" or \"friction\", \"text\": \"<what happened>\"}]}.",
@@ -189,7 +268,7 @@ def first_message(req):
 
 
 def main():
-    holder = []
+    holder, providers = [], []
     ap = argparse.ArgumentParser()
     ap.add_argument("--docker", required=True)
     ap.add_argument("--tools", required=True)
@@ -224,7 +303,8 @@ def main():
             raise Fail("--label is not persona-uat=<uuid>")
         docker = shlex.split(a.docker)
         # the provider is started with `python3` from PATH (never sys.executable: the SDK lives with the PATH's interpreter)
-        provider = shlex.split(a.provider_cmd) if a.provider_cmd else ["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "persona-uat-provider.py")]
+        provider = Provider(shlex.split(a.provider_cmd) if a.provider_cmd else ["python3", os.path.join(os.path.dirname(os.path.abspath(__file__)), "persona-uat-provider.py")])
+        providers.append(provider)
         system = system_prompt(req)
         messages = [{"role": "user", "content": first_message(req)}]
         transcript, findings, ended = [], None, "finish"
@@ -264,9 +344,9 @@ def main():
             if used >= req["token_budget"] * (1 - RESERVE):
                 # the reserve: ONE forced call asks for the findings so far; whatever else comes back, the persona did not finish within its budget
                 note("[token budget reached: one forced finish call, then no more]")
-                messages[-1] = {"role": "user", "content": messages[-1]["content"] + "\n\n" + FORCED_FINISH}      # the last message is always the user's (the task or a tool result)
+                messages[-1] = dict(messages[-1], content=messages[-1]["content"] + "\n\n" + FORCED_FINISH)      # the last message is always the user's (the task or a tool result)
                 try:
-                    tokens, act = call_provider(provider, req["model"], system, messages, a.provider_timeout)
+                    tokens, act, _ = call_provider(provider, req["model"], system, messages, a.provider_timeout)
                     used += tokens
                 except Fail:
                     act = None
@@ -283,7 +363,7 @@ def main():
                 ended = "steplimit"
                 findings = [{"kind": "blocking", "text": "the persona did not finish: the step limit (%d model calls) was reached" % a.max_steps}]
                 break
-            tokens, act = call_provider(provider, req["model"], system, messages, a.provider_timeout)
+            tokens, act, turn = call_provider(provider, req["model"], system, messages, a.provider_timeout)
             steps += 1
             used += tokens
             if act["type"] == "finish":
@@ -295,8 +375,12 @@ def main():
             if tool not in ACTION_TOOLS or tool not in tools:
                 text = "refused: unknown tool %r; the tools are %s" % (tool, ", ".join(ACTION_TOOLS))
                 note("$ %s\n%s" % (label, text))
-                messages.append({"role": "assistant", "content": replay(act)})
-                messages.append({"role": "user", "content": text})
+                add_turn(messages, act, turn, text)
+                continue
+            if tool in ("shell", "kubectl") and unbounded_follow(act):
+                text = "refused: `kubectl logs -f` never returns; read logs with a bounded command such as `kubectl logs --tail=200 deploy/fscache`"
+                note("$ %s\n%s" % (label, text))
+                add_turn(messages, act, turn, text)
                 continue
             shells += 1
             commands.append(label)
@@ -312,8 +396,7 @@ def main():
             journal({"t": "result", "id": jid, "exit": res[0] if res else 124, "bytes": {"stdout": len(o_.encode("utf-8", "replace")), "stderr": len(e_.encode("utf-8", "replace"))},
                      "truncated": {"stdout": len(o_) > OUT_LIMIT, "stderr": len(e_) > OUT_LIMIT}})
             note("$ %s\n%s" % (label, text))
-            messages.append({"role": "assistant", "content": replay(act)})
-            messages.append({"role": "user", "content": text})
+            add_turn(messages, act, turn, text)
         findings = list(findings or [])
         # a pass must be earned: the persona ran something, and a clean finish needs an answer from the endpoint
         if ended == "finish" and shells == 0:
@@ -324,6 +407,12 @@ def main():
             sys.stderr.write(scrub("\n".join(holder[0]), holder[1]) + "\n")
         sys.stderr.write("persona-uat-agent: %s\n" % e)
         return 1
+    except Exception as e:      # the class alone: its message can quote a request or a path
+        sys.stderr.write("persona-uat-agent: the agent crashed (%s)\n" % type(e).__name__)
+        return 1
+    finally:
+        for pr in providers:
+            pr.stop()
     sys.stdout.write(json.dumps(out))
     return 0
 

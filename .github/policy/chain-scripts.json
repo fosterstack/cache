@@ -830,6 +830,7 @@
       "path": "bin/check-scan.sh",
       "tools": [
         "bash",
+        "curl",
         "find",
         "python3",
         "script",
@@ -907,8 +908,11 @@
     {
       "path": "bin/check-fips.sh",
       "tools": [
+        "awk",
+        "bash",
         "curl",
         "docker",
+        "openssl",
         "python3",
         "realpath",
         "sed",
@@ -918,10 +922,11 @@
       ],
       "runs": [
         "bin/check-bind.py",
+        "bin/layout-archive.sh",
         "bin/loopback-get.sh"
       ],
       "signs": false,
-      "reason": "Check's FIPS check: starts each candidate and reads /statusz (REQ-CHAIN-006-AC6)"
+      "reason": "Check's FIPS check: starts each candidate and reads /statusz (REQ-CHAIN-006-AC6), then takes two TLS 1.2 handshakes with and without the Extended Master Secret (REQ-CHAIN-006-AC19)"
     },
     {
       "path": "bin/check-acceptance.sh",
@@ -943,7 +948,8 @@
         "bin/acceptance-maven-capped.sh",
         "bin/acceptance-egress.sh",
         "bin/acceptance-k8s.sh",
-        "bin/check-bind.py"
+        "bin/check-bind.py",
+        "bin/layout-archive.sh"
       ],
       "signs": false,
       "reason": "Check's acceptance wrapper: runs one shared suite script against the loaded production candidate (REQ-CHAIN-006-AC5)",
@@ -1843,6 +1849,7 @@
       "path": "bin/check-artifacts.sh",
       "tools": [
         "at",
+        "bash",
         "curl",
         "docker",
         "go",
@@ -1856,6 +1863,7 @@
       "runs": [
         "bin/check-bind.py",
         "bin/check-image-platforms.py",
+        "bin/layout-archive.sh",
         "bin/loopback-get.sh"
       ],
       "signs": false,

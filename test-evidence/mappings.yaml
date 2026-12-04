@@ -469,51 +469,7 @@ mappings:
       - { type: workflow-job, ref: ".github/workflows/ci.yml:allowlist — runs bin/job-isolation-test.sh over the real workflows and its mutated copies" }
   - ac: REQ-REL-015-AC1
     evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-test.sh" }
-  - ac: REQ-REL-015-AC2
-    evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-test.sh" }
-  - ac: REQ-REL-015-AC3
-    evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-test.sh" }
-  - ac: REQ-REL-015-AC4
-    evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-test.sh" }
-  - ac: REQ-REL-015-AC5
-    evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-test.sh" }
-      - { type: shell-test, ref: "bin/evidence-letter-job-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-test.sh" }
-  - ac: REQ-REL-015-AC6
-    evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-test.sh" }
-  - ac: REQ-REL-015-AC7
-    evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-test.sh" }
-  - ac: REQ-REL-015-AC8
-    evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-test.sh" }
-  - ac: REQ-REL-015-AC9
-    evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-job-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-job-test.sh over the workflow file and the publish script with stand-ins for cosign and gh" }
-  - ac: REQ-REL-015-AC10
-    evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-job-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-job-test.sh" }
-  - ac: REQ-REL-015-AC11
-    evidence:
-      - { type: shell-test, ref: "bin/evidence-letter-job-test.sh" }
-      - { type: shell-test, ref: "bin/evidence-letter-test.sh" }
-      - { type: shell-test, ref: ".github/agent/tests/supply-chain-wiring-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:suites — runs bin/evidence-letter-job-test.sh over the presence script with stand-ins for cosign and gh" }
+      - { type: inspection, ref: "Removed from v0.3 with the letter (owner, Dec 2 2026): nothing is built or tested." }
   - ac: REQ-REL-012-AC1
     evidence:
       - { type: shell-test, ref: "bin/audit-record-test.sh" }
@@ -1439,6 +1395,9 @@ mappings:
       - { type: shell-test, ref: "bin/chain-check-wiring-test.sh" }
       - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
   - ac: REQ-CHAIN-006-AC6
+    evidence:
+      - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
+  - ac: REQ-CHAIN-006-AC19
     evidence:
       - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
   # The credited suite plans the guide's commands; it does not prove the empty cannot-run list.

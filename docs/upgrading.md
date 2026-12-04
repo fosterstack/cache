@@ -1,6 +1,6 @@
 # Upgrading and pinning a version
 
-This page says how versions are named, how to pin one, and what to do when you move to another.
+This page explains how images are tagged, how to pin a version, and how to move to another one.
 
 ## Which tag points at what
 
@@ -13,11 +13,9 @@ Images are published to `ghcr.io/fosterstack/cache` and mirrored, with the same 
 | `:X.Y` | A floating tag for the X.Y line; it can move. Pin `:X.Y.Z` or a digest. |
 | `:X` and `:latest` | Move only when the release is the highest released version. |
 
-A release is built and checked first on its `release/vX.Y` branch: that run pushes nothing, creates no release and moves no floating tag. Only the tag `vX.Y.Z` publishes, so a branch build never shows up as an image tag.
-
 ## Pin a version
 
-A tag can move (`:latest`, `:X.Y` and `:X` do by design). For anything you run for real, use an exact tag, or the digest.
+`:latest`, `:X.Y` and `:X` move by design. For anything real, use an exact tag or a digest.
 
 ```sh
 docker pull ghcr.io/fosterstack/cache:X.Y.Z
@@ -25,13 +23,13 @@ docker pull ghcr.io/fosterstack/cache:X.Y.Z
 docker pull ghcr.io/fosterstack/cache@sha256:<digest>
 ```
 
-The digest of each image is listed in `digests.json` on the release page, under `image-production` and `image-fips`; pull by that digest.
+Each release lists the digests in `digests.json` on its release page, as `image-production` and `image-fips`.
 
-To see which version a running server is, read the `version` field of `GET /statusz` (it also appears on the status page and in the startup log line). `/statusz` needs credentials when authentication is on.
+To see which version a running server is, read `version` in `GET /statusz` or in the startup log line. `/statusz` needs credentials when authentication is on.
 
 ## Move to another version
 
-The cache keeps its entries in one data directory, and the metadata index in it is held under an exclusive lock by one process. Never run two servers on the same data directory, not even for a moment. So an upgrade replaces the old server; it does not run beside it.
+One process holds the data directory's index under an exclusive lock, so never run two servers on the same data directory, even briefly. An upgrade replaces the old server and does not run beside it.
 
 **Container**
 
@@ -39,12 +37,12 @@ The cache keeps its entries in one data directory, and the metadata index in it 
 2. Stop the old container. On `SIGTERM` or `SIGINT` the server tries to shut down cleanly, waiting up to 10 seconds for requests in flight.
 3. Start the new one with the same data volume and the same `FSCACHE_` settings.
 
-**Kubernetes**: use `replicas: 1` and `strategy: Recreate`, as in the [Kubernetes page](kubernetes.md). The default rolling update starts the new pod before the old one stops, and the two contend for the lock.
+**Kubernetes**: use `replicas: 1` and `strategy: Recreate`, as in the [Kubernetes page](kubernetes.md). The default rolling update starts the new pod before the old one stops, and the two fight over the lock.
 
-**Binary**: download the new archive, [verify it](install.md#verify-what-you-downloaded), replace the binary and restart the service. The archive names are in [Install](install.md).
+**Binary**: download the new archive, [verify it](install.md#verify-what-you-downloaded), replace the binary and restart the service.
 
-If the old server did not exit cleanly, the new one reconciles the store before it serves (see [Kubernetes](kubernetes.md) for how long that can take and how to give it room).
+If the old server did not exit cleanly, the new one reconciles the store before it serves. [Kubernetes](kubernetes.md#startup-and-reconcile) shows how to give it time. If the new server logs `fscache: unclean shutdown detected`, the old one did not stop cleanly; see [logging](logging.md).
 
 ## Go back
 
-Run the earlier tag or digest the same way. This page does not state whether an older version reads a data directory written by a newer one; if you are unsure, start the earlier version on a fresh data directory ([resetting the cache](docker-deploy.md#resetting-the-cache)).
+An earlier version can run on the data directory a later one wrote, but it may not find every entry. Nothing is lost that a build can't make again: if you see errors after going back, [reset the cache](docker-deploy.md#resetting-the-cache) and the next builds refill it.

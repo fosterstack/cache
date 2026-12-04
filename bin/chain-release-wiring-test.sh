@@ -777,7 +777,7 @@ def customer_forms(cmds):
 KEY = "release.rsa.pub"
 FETCH = re.compile(r"curl -fsSLO \"?https://raw\.githubusercontent\.com/fosterstack/cache/(v\$\{VER(SION)?\}|<TAG>)/build/keys/release\.rsa\.pub\"?")
 def keyed(c): return re.search(r"--key[ =]release\.rsa\.pub(?= |$)", c) is not None and "--certificate-identity" not in c and len(re.findall(r"--key\b", c)) == 1
-for f in ("docs/verify-release.md", "docs/verify-images.md", "docs/install.md", "docs/using-our-vex.md", "RELEASING.md"):
+for f in ("docs/verify-release.md", "docs/install.md", "docs/using-our-vex.md"):
     txt = read(f)
     mine = customer_forms(commands(txt))
     bad_ = [c[:90] for c in mine if not keyed(c)]
@@ -786,7 +786,7 @@ for f in ("docs/verify-release.md", "docs/verify-images.md", "docs/install.md", 
         case("%s links to docs/verify-key.md for the release key (REQ-CHAIN-008-AC8)" % f, re.search(r"\]\((?:\./|docs/)?verify-key\.md(#[^)]*)?\)", txt) is not None)
         continue
     case("%s tells the reader to fetch release.rsa.pub from build/keys/ at the release tag (curl -fsSLO https://raw.githubusercontent.com/fosterstack/cache/<tag>/build/keys/release.rsa.pub)" % f, FETCH.search(re.sub(r"\s+", " ", txt)) is not None)
-for f in ("docs/verify-release.md", "docs/verify-images.md", "docs/install.md", "docs/using-our-vex.md"):
+for f in ("docs/verify-release.md", "docs/install.md", "docs/using-our-vex.md"):
     case("%s no longer says the release signatures are keyless" % f, "keyless" not in read(f).lower(), re.findall(r".*keyless.*", read(f), re.I)[:1])
 rows = json.load(open(os.path.join(root, "docs/verify-release.cannot-run.json")))
 img = [r["command"] for r in rows if ("<IMAGE_REF" in r["command"] and r["command"].startswith("cosign ")) or r["command"].startswith("cosign verify-blob ")]
@@ -795,11 +795,7 @@ case("docs/verify-release.cannot-run.json (what release-postverify runs): every 
 vcr = json.load(open(os.path.join(root, "docs/using-our-vex.cannot-run.json")))
 vb = [b for b in vcr["blocks"] if "cosign verify-attestation" in b]
 case("docs/using-our-vex.cannot-run.json: the manifest verify block is exactly --key release.rsa.pub with no certificate identity", vb and all(keyed(re.sub(r"\s+", " ", b.replace("\\\n", " "))) for b in vb), [b[:90] for b in vb][:1] or "no block found")
-rl = re.sub(r"\s+", " ", read("RELEASING.md"))
-case("RELEASING.md says once: until the key manifest is published, the key file named in this repository is the reference", rl.lower().count("until the key manifest is published, the key file named in this repository is the reference") == 1, rl.lower().count("until the key manifest is published"))
 case("README.md no longer says the image is keylessly signed", "keylessly signed" not in read("README.md").lower())
-for f, ph in (("RELEASING.md", "release files keyless"), ("docs/verify-images.md", "files keyless, under `stage-promote.yml`"), ("docs/verify-images.md", "cosign keyless blob-signature"), ("docs/verify-images.md", "There is no signing key to leak")):
-    case("%s no longer says %r of the release signatures" % (f, ph), ph not in re.sub(r"\s+", " ", read(f)))
 print("\n".join(out))
 PY
 while IFS= read -r l; do
@@ -930,9 +926,9 @@ for pth in sys.argv[1:]:
             print("%s:%s" % (os.path.basename(pth), job))
 JOBSPY
 }
-ALLOWED_AWS_JOBS=$'evidence-letter.yml:sign\nrelease.yml:sign\nrelease.yml:sign-check\nrelease.yml:sign-rebuild\nrelease.yml:sign-tag'
+ALLOWED_AWS_JOBS=$'release.yml:sign\nrelease.yml:sign-check\nrelease.yml:sign-rebuild\nrelease.yml:sign-tag'
 mapfile -t aw_files < <(awsfiles "$root"); aj=$(awsjobs "${aw_files[@]}" | sort)
-if [ "$aj" = "$ALLOWED_AWS_JOBS" ]; then ok "KA-2 p4 r2 1b' R1 the aws CLI is installed in exactly the five signing jobs (release.yml sign, sign-rebuild, sign-check and sign-tag; evidence-letter.yml sign) and in no other job of any workflow, the Release job holds none"; else bad "KA-2 p4 r2 1b' the aws CLI install runs in: $(tr '\n' ' ' <<< "$aj")"; fi
+if [ "$aj" = "$ALLOWED_AWS_JOBS" ]; then ok "KA-2 p4 r2 1b' R1 the aws CLI is installed in exactly the four signing jobs (release.yml sign, sign-rebuild, sign-check and sign-tag) and in no other job of any workflow, the Release job holds none"; else bad "KA-2 p4 r2 1b' the aws CLI install runs in: $(tr '\n' ' ' <<< "$aj")"; fi
 mkdir -p "$work/awsjobs"; python3 - "$root/.github/workflows/release.yml" "$work/awsjobs/release.yml" <<'JOBMUT'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))

@@ -320,7 +320,7 @@ fips-module)
   pr_body+=" .github/workflows/ci.yml (the GOFIPS140 value of the fips140-only job; a workflow file, so its pin"
   pr_body+=" rules and review apply) and docs/install.md (the certificate it names), bin/check-govulncheck.py"
   pr_body+=" (the GOFIPS140 value its recipe grammar requires and sets), and the public pages that name the"
-  pr_body+=" module or certificate: SECURITY.md, RELEASING.md, docs/offline-install.md and docs/verify-images.md;"
+  pr_body+=" module or certificate: docs/offline-install.md and docs/docker-deploy.md;"
   pr_body+=" the requirement text that names the certificate (requirements/requirements.yaml, REQ-FIPS-001) is an"
   pr_body+=" owner-ratified rule, so a change to its words goes to the owner. Search the tree for the current"
   pr_body+=" module and certificate number and review every hit."

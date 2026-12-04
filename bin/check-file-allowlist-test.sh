@@ -117,13 +117,10 @@ bin/layout-archive.sh bin/layout-archive-test.sh bin/full-suite-wiring-test.sh
 bin/chain-sandbox-probe.sh bin/build-sandbox-hostile-test.sh
 build/probe/control.yaml.tmpl build/probe/read-record.yaml.tmpl build/probe/write-record.yaml.tmpl
 build/probe/read-keydir.yaml.tmpl build/probe/read-token.yaml.tmpl build/probe/network.yaml.tmpl
-bin/evidence-letter.py bin/evidence-letter-test.sh docs/evidence-letter-signatory.txt
-bin/evidence-letter-fetch.sh bin/evidence-letter-publish.sh bin/evidence-letter-job-test.sh
-bin/evidence-letter-verify.sh bin/evidence-letter-present.sh
 bin/tag-sign.py bin/tag-sign-test.sh bin/chain-tag-jobs-judge.py bin/chain-tag-jobs-test.sh bin/patch-tag-texts-test.sh
 bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py bin/patch-decide-test.sh
 """.split())
-if len(DECLARED) != 106: errs.append("declared list is not 106 paths: %d" % len(DECLARED))
+if len(DECLARED) != 98: errs.append("declared list is not 98 paths: %d" % len(DECLARED))
 # Every non-comment line outside the array blocks that may mention PATTERNS (stripped), one per real line:
 ALLOWED_MENTIONS = {
     'ALLOW_PATTERNS+=("${SUPPRESSION_PATTERNS[@]}")',                    # the suppression append (main/auditor/* only)
@@ -724,6 +721,8 @@ runeach fail "feature/x" "v030: lock one directory up refused" "build/melange.lo
 runeach fail "feature/x" "v030: lock traversal refused"   "build/locks/../melange.lock"
 runeach fail "feature/x" "v030: lock with a suffix refused" "build/locks/melange.lock.bak" "build/locks/apko.base.lock.json.orig"
 
+passfam "feature/x" "v030: the owner's public release-key root and its signed manifest" ".github/policy/release-key-root.pub" ".github/policy/release-key-manifest.sig"
+runeach fail "feature/x" "v030: a near-miss release-key name is refused" ".github/policy/release-key-root.pubx" ".github/policy/release-key-manifest.sigx"
 passfam "feature/x" "v030: the assembly key pair and the release public key" "build/keys/assembly.rsa" "build/keys/assembly.rsa.pub" "build/keys/release.rsa.pub"
 runeach fail "feature/x" "v030: other key names refused" "build/keys/other.rsa" "build/keys/other.rsa.pub" "build/keys/release.rsa" "build/keys/Assembly.rsa" "build/keys/assemblyXrsa" "build/keys/release.rsa.pub.pem" "build/keys/assembly.rsa.pubx" "build/keys/assembly.pem"
 runeach fail "feature/x" "v030: nested key refused"      "build/keys/x/assembly.rsa" "build/keys/sub/release.rsa.pub"

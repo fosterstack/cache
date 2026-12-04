@@ -7,8 +7,7 @@
   release-metadata.py manifest --digests D --images-dir I --items ITEMS --modules-dir DIR --vex-dir DIR
         --baseline-version V --repo-root DIR --version V --commit SHA --ci-url U --workflow W
         --published-at T --reason R --out F
-        release-manifest.json, deterministic (no clock: T, a UTC YYYY-MM-DDTHH:MM:SSZ, and R, whose first line is not blank, are the caller's;
-        the evidence letter reads both from the signed file): the images (`.images[].variant`, `.images[].digest` and both registry references,
+        release-manifest.json, deterministic (no clock: T, a UTC YYYY-MM-DDTHH:MM:SSZ, and R, whose first line is not blank, are the caller's): the images (`.images[].variant`, `.images[].digest` and both registry references,
         the shape the daily rescan reads), the archives and the apks as Build attested them,
         and the two Go module SBOMs by Build's digest
   release-metadata.py list     --version V --dir DIR --out F
@@ -204,7 +203,7 @@ def cmd_manifest(a):
     if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", a.published_at or ""):
         refuse("published-at %r is not a UTC YYYY-MM-DDTHH:MM:SSZ time" % a.published_at)
     if not (a.reason or "").strip() or not a.reason.splitlines()[0].strip():
-        refuse("the reason is empty: its first line is the one the evidence letter quotes")
+        refuse("the reason is empty: its first line is the one the release manifest quotes")
     d = digests_of(a.digests)
     apks = sorted(k for k in d if k.startswith("apk-"))
     want = sorted("apk-%s-%s" % (v, ar) for v in ("standard", "fips") for ar in ARCHES)

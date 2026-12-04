@@ -441,6 +441,16 @@ rb r_step "005-AC1 Rebuild's assemble Witness step is named build (Build's recor
 rb r_up   "005-AC4 Rebuild uploads anything but its verdict directory" "upload-artifact" 'name: witness-rebuild' 'name: dist'
 rb r_dl "005-AC4 Rebuild downloads Build's dist (it takes only the record and the lists)" "download-artifact" \
        "name: witness-build\n          path: witness-build" 'name: dist\n          path: witness-build'
+# the v0.3.0 tag run: Witness records material only from the tree at the step's start, so both Rebuild jobs download Build's digests into witness-build right after the build-in one, before any Witness step
+rb r_wbd_apk "v0.3.0 the Rebuild apk job does not download digests into witness-build (its records would hold no material digests.json)" "download-artifact" \
+       "${DOWNLOAD}          name: digests\n          path: witness-build\n" ''
+rb r_wbd_asm "v0.3.0 the Rebuild assemble job does not download digests into witness-build" "download-artifact" \
+       "${DOWNLOAD}          name: digests\n          path: witness-build\n${DOWNLOAD}          name: items" "${DOWNLOAD}          name: items"
+rb r_wbd_path "v0.3.0 the Rebuild apk job downloads digests into another folder than witness-build" "download-artifact" \
+       "name: digests\n          path: witness-build" 'name: digests\n          path: wb'
+rb r_wbd_first "v0.3.0 the Rebuild apk job downloads digests into witness-build before the build-in one (the shape pins the order)" "download-artifact" \
+       "${DOWNLOAD}          name: digests\n          path: build-in\n${DOWNLOAD}          name: digests\n          path: witness-build\n" \
+       "${DOWNLOAD}          name: digests\n          path: witness-build\n${DOWNLOAD}          name: digests\n          path: build-in\n"
 rb r_gh "005-AC1 a GH_TOKEN on Rebuild (no building job holds it)" "env" '      - name: rapk under Witness' \
        '      - name: rapk under Witness\n        env:\n          GH_TOKEN: ${{ github.token }}'
 rb r_recgone "R2 the record-digest step is gone from Rebuild's assemble job" "must be exactly id: records" '      - id: records\n        name: expose the record digests as the job output\n        if: ${{ inputs.mode != '"'"'snapshot'"'"' }}\n        run: r=$(bash bin/rebuild-records-digests.sh witness-rebuild rec-rapk/ubuntu-24.04 rec-rapk/ubuntu-24.04-arm) && echo "records=$r" >> "$GITHUB_OUTPUT"\n' ''
@@ -548,16 +558,14 @@ wit_mutants st ab_snap snapshot-build snapshot-apk snapshot-rapk apk snapshot-as
 wit_mutants rb ar_rel rebuild rapk apk snapshot-rapk rebuild-assemble
 wit_mutants rb ar_snap snapshot-rebuild snapshot-rapk snapshot-apk rapk snapshot-rebuild-assemble
 expect caught "AC1 an unreadable allowed-actions list fails closed" "unreadable" stage "$work/build.yml" build "$work/does-not-exist.json"
-# no workflow file is added (REQ-CHAIN-004-AC1, REQ-REL-008-AC1): the release is the one file release.yml, so no stage-*.yml file exists; persona-uat.yml and evidence-letter.yml are the other files this set has beyond the v0.2.2 ones
+# no workflow file is added (REQ-CHAIN-004-AC1, REQ-REL-008-AC1): the release is the one file release.yml, so no stage-*.yml file exists; persona-uat.yml and full-suite.yml are the other files this set has beyond the v0.2.2 ones
 mkdir -p "$work/wf-ok" "$work/wf-new" "$work/wf-old" "$work/wf-cw-new"
 for f in ci.yml release.yml scan.yml persona-uat.yml full-suite.yml; do : > "$work/wf-ok/$f"; done
 cp "$work/wf-ok"/* "$work/wf-new/"; : > "$work/wf-new/stage-extra.yml"
-mkdir -p "$work/wf-letter"; cp "$work/wf-ok"/* "$work/wf-letter/"; : > "$work/wf-letter/evidence-letter.yml"
 cp "$work/wf-ok"/* "$work/wf-old/"; : > "$work/wf-old/stage-admission.yml"
 cp "$work/wf-ok"/* "$work/wf-cw-new/"; : > "$work/wf-cw-new/sprawl.yml"
 expect ok     "AC1 fixture: a workflow directory of release.yml (one file for the release), persona-uat.yml, with no stage-*.yml file, passes" "" workflows "$work/wf-ok"
 expect caught "AC1 a new workflow file other than the two named" "was added" workflows "$work/wf-new"
-expect ok     "AC1 evidence-letter.yml is admitted beside release.yml (REQ-REL-015)" "" workflows "$work/wf-letter"
 expect caught "AC1 persona-uat.yml does not admit any other new file" "was added" workflows "$work/wf-cw-new"
 expect caught "AC1 a stage-*.yml file is back (stage-admission.yml)" "stage-admission.yml" workflows "$work/wf-old"
 for st in stage-build.yml stage-sign.yml stage-verify.yml stage-promote.yml stage-reproducibility.yml; do
@@ -3492,7 +3500,7 @@ expect ok "AC14 the real scan.yml calls release.yml in snapshot mode and nothing
 expect ok "AC14 the real main-candidate-rescan.yml calls release.yml in snapshot mode and nothing else" "" callers "$root/.github/workflows/main-candidate-rescan.yml"
 expect ok "AC11/005-AC6 release.yml does not name apko in a run line (Build and Rebuild run the one assemble script)" "" lockflow \
        "$root/.github/workflows/release.yml"
-label="AC1 the real workflow directory: no file added beyond persona-uat.yml, evidence-letter.yml and full-suite.yml, no stage-*.yml file left"
+label="AC1 the real workflow directory: no file added beyond persona-uat.yml and full-suite.yml, no stage-*.yml file left"
 expect ok "$label (REQ-CHAIN-005-AC5, REQ-UAT-001)" "" \
        workflows "$root/.github/workflows"
 # take 15 (Codex PR 421): the chain files pin download-artifact and upload-artifact each to ONE digest, and that digest is on the action allowlist; a bump that reached some of them (the Dependabot bump of main's #402 did all four) leaves two digests in one chain

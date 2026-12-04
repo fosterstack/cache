@@ -85,6 +85,7 @@ for a in "$@"; do if [ "$a" = release.rsa.pub ]; then [ -f release.rsa.pub ] || 
 if [ -n "${FAKE_NEEDFILES:-}" ]; then for a in "$@"; do case "$a" in *.json|*.bundle|*.txt|*"{"*|*"*"*) [ -f "$a" ] || { echo "open $a: no such file or directory" >&2; exit 1; };; esac; done; fi
 [ -z "${COSIGN_FAIL:-}" ] || { echo "cosign failed" >&2; exit 1; }
 [ -z "${COSIGN_FAIL_ON:-}" ] || case "$*" in *"$COSIGN_FAIL_ON"*) echo "cosign failed" >&2; exit 1;; esac
+if [ "$1 $2" = "attach signature" ]; then prev=; for a in "$@"; do [ "$prev" != --signature ] || cp "$a" "$LOG.sig.$(printf %s "${*: -1}" | tr '/:@' '___')"; prev=$a; done; fi
 if [ "$1" = login ]; then cat > /dev/null; d="${DOCKER_CONFIG:-$HOME/.docker}"; mkdir -p "$d"; echo "login $*" >> "$d/config.json"; echo "$d" >> "$LOG.dockercfg"; fi
 [ "$1" != verify-attestation ] || [ -z "${FAKE_VERIFY_ATT_FAIL_ON:-}" ] || case "${*: -1}" in *"$FAKE_VERIFY_ATT_FAIL_ON"*) echo "cosign verify-attestation failed on ${*: -1}" >&2; exit 1;; esac
 exit 0''',
@@ -131,11 +132,13 @@ if os.environ.get("VEXFORMS_FAIL"): print("vex-forms: image digests missing", fi
 ver = a[a.index("--version") + 1]; out = a[a.index("--out-dir") + 1]
 json.load(open(a[a.index("--images") + 1]))
 open(os.path.join(out, "fosterstack-cache-%s.csaf.json" % ver), "w").write("{}"); open(os.path.join(out, "fosterstack-cache-%s.inspector-filters.json" % ver), "w").write("{}")''',
- "bin/apk-tool.py": r'''import hashlib, sys
+ "bin/apk-tool.py": r'''import hashlib, os, sys
 cmd, f = sys.argv[1], sys.argv[2]
 lines = open(f).read().split("\n")
 if cmd == "digest": print("sha256:" + hashlib.sha256(lines[2].split(": ", 1)[1].encode()).hexdigest())
-elif cmd == "control": open(sys.argv[3], "w").write(lines[2].split(": ", 1)[1])     # the model's control stream is the data line, so its sha256 is the apk's attested digest
+elif cmd == "control":
+    if os.path.exists(sys.argv[3]): print("apk-tool: cannot create %s: [Errno 17] File exists" % sys.argv[3], file=sys.stderr); sys.exit(2)     # the real tool refuses an OUT that exists: a step that reuses one scratch path dies on its second apk
+    open(sys.argv[3], "w").write(lines[2].split(": ", 1)[1])     # the model's control stream is the data line, so its sha256 is the apk's attested digest
 elif cmd == "signer": print(lines[1].split(": ", 1)[1])
 elif cmd == "same": sys.exit(0 if open(f).read().split("\n")[2:] == open(sys.argv[3]).read().split("\n")[2:] else 1)
 else: sys.exit(2)''',
@@ -893,6 +896,13 @@ t = tree(); rc, so, se = sign_step(t, env={"KMSSIGN_FAIL_ON": "images/ghcr.io/pr
 t = tree(); rc, so, se = sign_step(t, env={"KMSSIGN_FAIL_ON": "checksums.txt.bundle"}); kc2 = kms_calls(t)
 check(rc != 0 and kc2 and "checksums.txt.bundle" in kc2[-1] and not any("release-files" in c or "/apks/" in c for c in kc2), "I1 a failing signature of checksums.txt stops the step: the list and the apks are not signed after it", "rc=%s n=%d %s" % (rc, len(kc2), first(se)))
 t = tree(); rc, so, se = sign_step(t, env={"EVIDENCE_FAIL": "1"}); check(rc != 0 and not signs(t), "AC8 failing evidence stops everything before anything is signed")
+# v0.3.0 tag run: every selected apk gets its own control output (the real apk-tool refuses an existing OUT, modelled above): 4 signatures and 4 bundles, each over its own apk's control digest
+t = tree(); rc, so, se = sign_step(t); ac = [c for c in kms_calls(t) if "/apks/" in opts(c).get("--bundle", "")]
+want = {"%s/apks/%s/%s" % (S, a_, n_): hashlib.sha256(apk_data(v_, s_).encode()).hexdigest() for _r, a_, s_ in RUNNERS for v_, n_ in APKS}
+got = {opts(c)["--out"].replace(os.path.join(t, ""), "").rsplit(".kms.sig", 1)[0]: opts(c)["--digest"] for c in ac}
+check(rc == 0 and len(ac) == 4 and len(set(got.values())) == 4 and all(os.path.isfile(os.path.join(t, k + ".kms.sig")) and os.path.isfile(os.path.join(t, k + ".bundle")) for k in want),
+      "v0.3.0 every one of the four apks gets its own .kms.sig and .bundle (the apk tool refuses an existing control output, so no two apks share one)", "rc=%s n=%d %s" % (rc, len(ac), first(se)))
+check(got == want, "v0.3.0 each apk's signature is over that apk's own control digest, four distinct ones", "got=%s want=%s" % (got, want))
 # an apk that is not one of the apk-* digests of digests.json is refused (exit 1), naming it
 for key in ("apk-standard-amd64", "apk-fips-arm64"):
     t = tree(); d = json.load(open(os.path.join(t, "witness-build/digests.json"))); d[key] = "sha256:" + "0" * 64; json.dump(d, open(os.path.join(t, "witness-build/digests.json"), "w"))
@@ -1062,6 +1072,14 @@ for h in HOSTS:
         pb = layout_problems(t, h, v, pu_any[0][1][0], pu_any[0][1][1]) if len(pu_any) == 1 else ["no push for this image"]
         lay_ok &= not pb; lay_why += "" if not pb else " %s:%s=%s" % (h, v, pb)
 check(ok_calls and len(cc) == 14 and not [c for c in cc if c.startswith("cosign attach attestation")], "I2 per host and variant: `cosign attach signature --payload P --signature S --rekor-response R REF@DIGEST`, then `cosign verify --key build/keys/release.rsa.pub REF@DIGEST`, then `crane manifest REF@DIGEST`, then `crane push LAYOUT HOST/fosterstack/cache@MANIFEST-DIGEST`, then the guide's `cosign verify-attestation --key build/keys/release.rsa.pub --type ... REF@DIGEST` (14 cosign calls in all, no `cosign attach attestation`)", "%s %d %s" % (why, len(cc), [c for c in lg if c.startswith("crane")][:3]))
+sigok = True; sigwhy = ""
+for h in HOSTS:
+    for v in ("production", "fips"):
+        want = json.load(open(os.path.join(t, S, "images", h, v + ".bundle")))["messageSignature"]["signature"]
+        fp = os.path.join(t, "calls.log.sig." + ("%s/fosterstack/cache@%s" % (h, DIG["image-" + v])).replace("/", "_").replace(":", "_").replace("@", "_"))
+        got = open(fp, "rb").read() if os.path.exists(fp) else None
+        if got != want.encode(): sigok = False; sigwhy += " %s:%s want %r got %r" % (h, v, want, got)
+check(sigok, "I2 the file given to `cosign attach signature --signature` holds the bundle's messageSignature.signature byte for byte, with no trailing newline (cosign stores it verbatim and `cosign verify --key` then matches the Rekor entry)", sigwhy[:400])
 check(lay_ok, "I2 the layout pushed for each host and variant is a referrer: one manifest listed by index.json, blobs named by their sha256, artifactType and layer media type of the bundle, the layer byte-identical to release-signed/images/HOST/VARIANT.attestation.bundle, the empty {} config, subject = that variant's image digest, pushed by the referrer manifest's own digest", lay_why)
 check(all("verificationMaterial" in json.load(open(os.path.join(t, S, "images", h, v + ".attestation.bundle"))) for h in HOSTS for v in ("production", "fips")), "I2 Sign's attestation bundles in release-signed stay bundles (verificationMaterial still in them)")
 check(not [l for l in lg if re.match(r"(cosign (sign|sign-blob|attest|generate-key-pair)\b|with-aws-token|chain-verify kms-sign|aws)", l)], "R1 I2 Release never runs cosign sign, sign-blob or attest, kms-sign, with-aws-token or any aws command")

@@ -131,7 +131,7 @@ if a[:1] == ["sign"]:
         open(log + "/signprov.tok", "a").write("NOTOKEN\n")
     if os.environ.get("FAKE_SIGN_RC"):
         sys.exit(int(os.environ["FAKE_SIGN_RC"]))
-if a[:1] == ["kms-sign"]:      # KA-2 p4 group 4: the evidence letter's one signing call, run under the same token wrapper
+if a[:1] == ["kms-sign"]:      # KA-2 p4 group 4: a signing call, run under the same token wrapper
     tf = os.environ.get("AWS_WEB_IDENTITY_TOKEN_FILE", "UNSET")
     try:
         import stat as _st
@@ -540,7 +540,7 @@ def problems_wrapper(text):
     if os.listdir(runner9):
         bad.append("a token directory is left after the provenance call")
     shutil.rmtree(t9, ignore_errors=True)
-    # KA-2 p4 group 4: the evidence letter's kms-sign call runs under the same wrapper: the same fresh token, in the same private file, for that call only
+    # KA-2 p4 group 4: the kms-sign call runs under the same wrapper: the same fresh token, in the same private file, for that call only
     tk, repok, logk, runnerk, rk = run_wrapper(text, args=("kms-sign", "--aws", "/x/aws-cli/aws"))
     kt = read(os.path.join(logk, "kmssign.tok")).splitlines()
     if rk.returncode != 0 or not read(os.path.join(logk, "cv.log")).startswith("kms-sign --aws /x/aws-cli/aws"):

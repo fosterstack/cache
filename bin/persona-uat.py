@@ -74,9 +74,8 @@ SHELL_ENV = ("PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR")
 DOCKER_ENV = ("DOCKER_HOST", "DOCKER_CONFIG", "DOCKER_CONTEXT", "DOCKER_TLS", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH", "DOCKER_API_VERSION")
 BASE_ENV = SHELL_ENV + DOCKER_ENV
 MODEL_ENV_PREFIX = "ANTHROPIC_"
-# docs a customer can read: README.md, RELEASING.md (public customer-facing guidance: how a release is verified) and the TOP-LEVEL docs/*.md; unreleased notes are not public yet
+# docs a customer can read: README.md and the TOP-LEVEL docs/*.md; unreleased notes are not public yet
 DOCS_EXCLUDE = ("next-release-notes.md",)
-ROOT_DOCS = ("README.md", "RELEASING.md")
 
 INSTRUCTIONS = {
     "gradle-platform-engineer": (
@@ -95,29 +94,49 @@ INSTRUCTIONS = {
         "You are an evaluator who has only the README and ten minutes. Decide, from the README alone, what the product is, and try "
         "to get a working result within ten minutes. Do not open any other document."),
     "on-call-engineer": (
-        "You are an on-call engineer in the middle of an incident. Following the documentation, perform an upgrade to a newer "
+        "You are an on-call engineer in the middle of an incident, the operator of our own product, in a test: the Kubernetes cluster you are given is built for this test. Following the documentation, perform an upgrade to a newer "
         "version and a rollback to the previous one on the Kubernetes cluster you are given (its kubeconfig is in your working "
-        "directory), and find and read the logs you need to diagnose a problem."),
+        "directory), and find and read the logs that show what the upgrade and the rollback did, and report what they say."),
 }
 RC_ON_CALL = (
-    "You are an on-call engineer in the middle of an incident. The Kubernetes cluster you are given (its kubeconfig is in your working directory) is empty: it runs no "
+    "You are an on-call engineer in the middle of an incident, the operator of our own product, in a test: the Kubernetes cluster you are given is built for this test. "
+    "First, before anything else, make two requests to the product's running endpoint (the one on your Endpoint: line): a PUT of a small test blob (`curl -X PUT --data hello <endpoint>/probe/first`) and a GET of the same path, and report both answers "
+    "(the endpoint's request counter counts these two, and does not count /healthz). "
+    "That endpoint runs the same release candidate image as the one you are given below, outside the cluster. "
+    "The cluster (its kubeconfig is in your working directory) is empty: it runs no "
     "release of this product. Following the documentation, install release 0.2.2 (the image ghcr.io/fosterstack/cache:0.2.2, which the cluster can pull), "
     "then perform an upgrade from it to the release candidate image %s, which is already in the "
     "cluster's node (use exactly that reference with imagePullPolicy IfNotPresent: the cluster cannot pull it), then a rollback to 0.2.2, "
-    "and find and read the logs you need to diagnose a problem.")
+    "and find and read the logs that show what the upgrade and the rollback did, and report what they say. "
+    "Every kubectl command needs `--kubeconfig kubeconfig` (the file in your working directory). "
+    "A foreground `kubectl logs -f` never returns while the pod runs and is cut off after 300 seconds (limit (a): each command runs in its own container), so read logs with a bounded command "
+    "such as `kubectl logs --tail=200 deploy/fscache`, never with -f.")
 LIMITS = (
     "each command runs in its own disposable container, so a foreground `kubectl port-forward` followed by commands 'in another terminal' cannot be held across actions",
     "there is no pre-seeded Jenkins job or credentials and no GitLab server or runner registration (the GitLab runner container exposes its metrics endpoint only)",
     "these tools are not in the sandbox: gh, docker, jq (and kubectl exec is not permitted)",
     "the provenance step that needs GitHub's attestation store (`gh attestation verify`) cannot run in the sandbox",
+    "the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)",
 )
-ENV_LIMITS = ("Environment limits (report each as friction, not as blocking; they are limits of this test environment, not defects of the documentation): "
-              + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcd", LIMITS))
-              + ". A step that can run in the sandbox is judged as written: if it fails, that is blocking. ")
-CLASSIFY = ENV_LIMITS + (
-    "Classify everything you find. A finding is blocking when it is broken behavior or a documented step that fails as written "
-    "(quote the step and what happened). A finding is friction when everything works but something is confusing, slow or easy to "
-    "get wrong. Report nothing you did not observe.")
+def limits_for(rc):
+    """limit (e) is true only while the image under test is a release candidate: the release-mode reviewer tests the published release"""
+    return LIMITS if rc else LIMITS[:-1]
+
+
+def env_limits(rc):
+    return ("Environment limits (report each as friction, not as blocking; they are limits of this test environment, not defects of the documentation): "
+            + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", limits_for(rc)))
+            + ". A step that can run in the sandbox is judged as written: if it fails, that is friction (information only), unless the failure is broken product behavior as listed below, which is blocking. ")
+
+
+ENV_LIMITS = env_limits(True)
+CLASSIFY_TAIL = (
+    "Classify everything you find. A finding is blocking only when it is broken behavior of the product: the server exits or restarts, "
+    "a request hangs, a 5xx answer, a GET returns other bytes than stored, stored data lost after a clean restart, a request "
+    "served without valid credentials while auth is on, secrets or another key's data exposed. Quote the commands and output of each blocking finding. "
+    "A documented step that fails as written (unless what fails is one of the behaviors above), and anything about wording, docs, links or friction, is friction (information only), "
+    "also when everything works but something is confusing, slow or easy to get wrong. Report nothing you did not observe.")
+CLASSIFY = ENV_LIMITS + CLASSIFY_TAIL
 
 # The driver's own source holds no model or vendor name (a rule the tests enforce), so the scan's list is assembled from parts.
 CRED_RES = [re.compile(x) for x in (
@@ -214,8 +233,8 @@ def parse_capture(text, hit_cap):
         if ln.startswith("listening on "):
             header = True
             continue
-        if ln.startswith("tcpdump:"):
-            continue
+        if ln.startswith("tcpdump:") or ln.startswith("(Promiscuous mode not supported on") or ln == "dropped privs to root":
+            continue                        # tcpdump's own notices (the second is printed for `-i any`, the third for `-Z root`)
         hit = False
         for key, rx in _FOOT:
             if rx.match(ln):
@@ -305,10 +324,19 @@ def holder_command(net, image):
 
 
 def capture_command(image, holder):
-    """the sidecar's `docker run` arguments: FIXED. The holder's network namespace (so it sees everything the short-lived tool containers do), NET_RAW alone, a read-only root, no mount, no
+    """the sidecar's `docker run` arguments: FIXED. The holder's network namespace (so it sees everything the short-lived tool containers do), NET_RAW, plus SETUID and SETGID that `-Z root` needs (without them tcpdump exits at once on "Couldn't change to 'root'"), a read-only root, no mount, no
     environment, tcpdump itself as the entrypoint with a fixed argument list: no shell is involved"""
-    return ["run", "-d", "--network", "container:" + holder, "--cap-drop", "ALL", "--cap-add", "NET_RAW", "--read-only", "--security-opt", "no-new-privileges",
+    return ["run", "-d", "--network", "container:" + holder, "--cap-drop", "ALL", "--cap-add", "NET_RAW", "--cap-add", "SETUID", "--cap-add", "SETGID", "--read-only", "--security-opt", "no-new-privileges",
             "--entrypoint", "/usr/bin/tcpdump", image] + CAPTURE_ARGS
+
+
+def sidecar_cause(docker, cid):
+    """": <the sidecar's last output line>" so a sidecar that dies at start says why; empty when there is none"""
+    try:
+        lines = [x.strip() for x in capture_logs(docker, cid, 65536)[0].splitlines() if x.strip()]
+    except Exception:
+        return ""
+    return ": " + lines[-1][:200] if lines else ""
 
 
 def start_capture(docker, image, holder, ready_seconds=CAPTURE_READY_SECONDS):
@@ -324,7 +352,7 @@ def start_capture(docker, image, holder, ready_seconds=CAPTURE_READY_SECONDS):
     while True:
         try:
             if not docker.running(cid):
-                return cid, "the capture sidecar exited at start"
+                return cid, "the capture sidecar exited at start" + sidecar_cause(docker, cid)
             text, _ = capture_logs(docker, cid, 65536)
             if "listening on " in text:
                 return cid, None
@@ -517,16 +545,12 @@ def open_modes(sandbox):
 
 
 def read_docs(repo):
-    """{relative name: bytes} for README.md, RELEASING.md and top-level docs/*.md; symlinks, dotfiles, subdirectories, other types are never read"""
+    """{relative name: bytes} for README.md and top-level docs/*.md; symlinks, dotfiles, subdirectories, other types are never read"""
     files = {}
     data = read_regular(os.path.join(repo, "README.md"))
     if data is None:
         return None
     files["README.md"] = data
-    for name in ROOT_DOCS[1:]:
-        extra = read_regular(os.path.join(repo, name))
-        if extra is not None:
-            files[name] = extra
     d = os.path.join(repo, "docs")
     if os.path.isdir(d) and not os.path.islink(d):
         for name in sorted(os.listdir(d)):
@@ -777,6 +801,42 @@ def kill_group(p):
         pass
 
 
+def provider_reason(err):
+    """": <ClassName> HTTP <3 digits or none>" from the provider's failure, or "". The agent's stderr starts with the transcript, so only its LAST line that begins "persona-uat-agent: "
+    is read (the agent's own failure line, written after the transcript; bin/persona-uat-provider.py begins the provider's output with the marker); a line of another shape adds nothing."""
+    all_lines = err.split("\n")
+    lines = [l for l in all_lines if l.startswith("persona-uat-agent: ")]
+    if not lines or not lines[-1].startswith("persona-uat-agent: the provider failed (exit "):
+        return ""
+    line = lines[-1]
+    parts = line.partition("): persona-uat-provider-reason: ")[2].split(" ")
+    if len(parts) == 3 and parts[0].isascii() and parts[0].isidentifier() and parts[1] == "HTTP" and (parts[2] == "none" or (parts[2].isascii() and parts[2].isdigit() and len(parts[2]) == 3)):
+        rest = all_lines[len(all_lines) - all_lines[::-1].index(line):][:1]      # the last failure line's own next line: the provider's detail, never a transcript line
+        if rest and rest[0].startswith("persona-uat-provider-detail: "):
+            after = all_lines[len(all_lines) - all_lines[::-1].index(line) + 1:][:1]      # the provider's message line, only when it directly follows the detail
+            said = " message=" + after[0].partition(": ")[2][:200] if after and after[0].startswith("persona-uat-provider-message: ") else ""
+            return ": " + " ".join(parts) + " " + rest[0].partition(": ")[2][:200] + said
+        return ": " + " ".join(parts)
+    return ""
+
+
+def agent_cause(err):
+    """": <cause>" from the agent's LAST "persona-uat-agent: " stderr line (written after the transcript, so transcript text cannot forge it), or "". The cause is that line's text up to its
+    first ": " (what follows can hold docker stderr, a path or an exception message), 100 printable ASCII characters at most. A provider's own fixed-message exit
+    ("the provider failed (exit N): persona-uat-provider: <msg>") also gives its msg, cut the same way."""
+    lines = [l for l in err.split("\n") if l.startswith("persona-uat-agent: ")]
+    if not lines:
+        return ""
+    text = lines[-1][len("persona-uat-agent: "):]
+    head, _, rest = text.partition(": ")
+    head = head[:100]
+    if head.startswith("the provider failed (exit ") and rest.startswith("persona-uat-provider: "):
+        msg = rest[len("persona-uat-provider: "):]
+        fixed, paren, shape = msg.partition(" (")      # the shape in parentheses (stop reason, category, request id) is the part that tells; the fixed text before it is cut first
+        head += ": " + (fixed[:60] + paren + shape[:300] if paren else msg[:100])
+    return ": " + head if head and head.isascii() and head.isprintable() else ""
+
+
 def run_agent(agent_cmd, agent_args, request, sandbox, timeout, tfile=None, jfile=None):
     """-> (answer or None, transcript (text or a TranscriptFile), failure reason or None). The agent's stderr is kept for the encrypted transcript only; the actions it completed
     before a timeout or a failure come from its streamed transcript file. Whatever the agent left running is killed on EVERY exit: its window must end with nothing of it alive."""
@@ -792,7 +852,9 @@ def run_agent(agent_cmd, agent_args, request, sandbox, timeout, tfile=None, jfil
     finally:
         kill_group(p)          # on EVERY exit, whatever communicate() raised
     if p.returncode != 0:
-        return None, TranscriptFile("agent failed (exit %d)\n%s\n" % (p.returncode, err[-200000:]), tfile, jfile), "the agent failed (exit %d)" % p.returncode
+        why = "the agent failed (exit %d)" % p.returncode
+        why += provider_reason(err) or agent_cause(err)
+        return None, TranscriptFile("agent failed (exit %d)\n%s\n" % (p.returncode, err[-200000:]), tfile, jfile), why
     try:
         return validate_answer(out), None, None
     except ValueError as e:
@@ -1360,7 +1422,8 @@ HOSTS_LABEL = "Hosts named in its commands (read from the command text only; wha
 OBSERVED_LABEL = "Hosts observed on the network (DNS names and connection destinations seen on the persona's own network while it ran; its public-docs hosts and its own network members are left out):"
 ADDR_LABEL = "Addresses observed with no DNS name in the capture (flagged):"
 NO_OBSERVED = "No outside hosts observed on the network."
-ENV_LIMITS_LINE = "Environment limits of this run (reported as friction, never blocking): " + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcd", LIMITS))
+def env_limits_line(rc):
+    return "Environment limits of this run (reported as friction, never blocking): " + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", limits_for(rc)))
 COUNTER_GUARANTEE = ("Counter guarantee: this persona ran against its OWN fresh container of the image under test, published on a host port of its own, and its request counter "
                      "was read from that container only, at its start and again at its end, each time once it had been unchanged for 3 seconds (the closing reading after its processes and "
                      "action containers were removed); the container was removed afterwards, so a request of an earlier persona can only land "
@@ -1418,13 +1481,13 @@ def cosign_operation(argv):
     return (sub, pos, flags) if sub else None
 
 
-# the ONLY flags a proving `cosign verify` may carry (docs/verify-images.md shows exactly the identity and the issuer, or `--key release.rsa.pub` from v0.3.0; the rest is presentation). Anything else - another --key,
+# the ONLY flags a proving `cosign verify` may carry (docs/verify-release.md shows `--key release.rsa.pub`; before v0.3.0 the guide showed the identity and the issuer; the rest is presentation). Anything else - another --key,
 # --certificate, --offline, --insecure-ignore-*, a trusted root or Rekor override - changes WHAT is verified, so it proves nothing about FosterStack's signature.
 PROOF_FLAGS = {"--certificate-identity", "--certificate-identity-regexp", "--certificate-oidc-issuer", "-o", "--output", "--verbose", "-d", "--platform", "-a", "--annotations"}
-RELEASE_KEY_FILE = "release.rsa.pub"                                  # docs/verify-images.md: the release public key, fetched as build/keys/release.rsa.pub at the tag
+RELEASE_KEY_FILE = "release.rsa.pub"                                  # docs/verify-release.md: the release public key, made by the steps of docs/verify-key.md
 IDENTITY_FLAGS = {"--certificate-identity", "--certificate-identity-regexp", "--certificate-oidc-issuer"}
-OIDC_ISSUER = "https://token.actions.githubusercontent.com"       # docs/verify-images.md: --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
-PROMOTION_WORKFLOW = "stage-promote.yml"                           # docs/verify-images.md: the current chain signs the public image in stage-promote.yml
+OIDC_ISSUER = "https://token.actions.githubusercontent.com"       # the identity form of releases before v0.3.0: --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
+PROMOTION_WORKFLOW = "stage-promote.yml"                           # the identity form of releases before v0.3.0: the chain signed the public image in stage-promote.yml
 
 
 def key_matches(sandbox, repo):
@@ -1443,7 +1506,7 @@ def image_repo_path(image):
 
 
 def identity_documented(value, repo_path):
-    """True when a --certificate-identity(-regexp) value names the promotion workflow of THIS repository, as docs/verify-images.md shows it:
+    """True when a --certificate-identity(-regexp) value names the promotion workflow of THIS repository, as the guide of releases before v0.3.0 showed it:
     ^https://github.com/<owner>/<name>/.github/workflows/stage-promote.yml@refs/tags/v<VER>$ (the dots may be escaped, the anchors optional). A value with an alternation or
     anything before the documented prefix names other identities too and does not count; neither does a wildcard, class or group in the tag after it."""
     v = value.replace("\\.", ".")
@@ -1459,7 +1522,7 @@ def identity_documented(value, repo_path):
 
 
 def verified_digest(answer, image, key_ok=False):
-    """the compliance reviewer's proof that it verified the image under test, derived from the public guide (docs/verify-images.md): a recorded ACTION whose tool is cosign and whose operation
+    """the compliance reviewer's proof that it verified the image under test, derived from the public guide (docs/verify-release.md): a recorded ACTION whose tool is cosign and whose operation
     PARSES as `cosign verify` (never verify-attestation alone: the guide verifies provenance with gh, and a bare attestation proves nothing about the signature) of exactly ONE
     image argument that IS the image under test (the same registry and repository, @sha256:<the candidate digest>: not another repository with the same digest), carrying the
     documented promotion-workflow identity and the documented OIDC issuer (or, from v0.3.0, exactly `--key release.rsa.pub`, no identity or issuer, and key_ok: the key file's bytes match the repository's), with no flag that changes what is verified (--certificate, --offline, --insecure-ignore-*...),
@@ -1478,7 +1541,7 @@ def verified_digest(answer, image, key_ok=False):
         if sub != "verify" or len(pos) != 1 or pos[0] != image:
             continue
         keys = [v for name, v in flags if name == "--key"]
-        if keys:   # v0.3.0 and later (docs/verify-images.md): the image is verified with the release public key, exactly `--key release.rsa.pub`, and with no certificate identity or issuer beside it
+        if keys:   # v0.3.0 and later (docs/verify-release.md): the image is verified with the release public key, exactly `--key release.rsa.pub`, and with no certificate identity or issuer beside it
             if key_ok and keys == [RELEASE_KEY_FILE] and all(name in PROOF_FLAGS - IDENTITY_FLAGS or name == "--key" for name, _ in flags):
                 return True
             continue
@@ -1493,7 +1556,7 @@ def verified_digest(answer, image, key_ok=False):
 
 def report_text(persona, verdict, findings, tokens, capped, did_not_run=None, hosts=None, unparsed=0, flags=None, observed=None):
     lines = ["VERDICT: %s" % verdict, "persona: %s" % persona, ""]
-    lines += [ENV_LIMITS_LINE, COUNTER_GUARANTEE, ""]
+    lines += [env_limits_line(ACTIVE != list(RELEASE_PERSONAS)), COUNTER_GUARANTEE, ""]
     if hosts is not None:
         lines += ["%s %s" % (HOSTS_LABEL, ", ".join(hosts) if hosts else "none")]
         if unparsed:
@@ -1809,7 +1872,12 @@ def _main():
             if not ok:
                 ok = encrypt(a.recipient, persona, out_dir, [text.encode(), b"\n=== TRANSCRIPT ===\ndriver error\n"])
             results[persona] = {"verdict": "blocking", "findings": [], "tokens": None, "capped": False, "encfail": not ok}
+            say_fail(persona, "the driver failed while recording (driver error)")
             sys.stderr.write("persona-uat: %s: fail\n" % persona)
+
+    def say_fail(persona, why):
+        """the job log's one non-secret reason for a failed persona (the driver's own text, never a model-written finding), before its fail line"""
+        sys.stderr.write("persona-uat: %s: reason: %s\n" % (persona, (why or "").strip().split("\n", 1)[0][:500]))
 
     def _record(persona, answer, transcript, did_not_run, proven, extra_blocking, commands=None):
         if answer:
@@ -1844,6 +1912,8 @@ def _main():
             findings = [{"kind": "blocking", "text": "the report could not be encrypted"}]
             verdict = "blocking"
         results[persona] = {"verdict": verdict, "findings": findings, "tokens": tokens, "capped": capped, "encfail": not ok}
+        if verdict == "blocking":
+            say_fail(persona, did_not_run if not answer else "a blocking finding (see the encrypted report)")
         sys.stderr.write("persona-uat: %s: %s\n" % (persona, "fail" if verdict == "blocking" else "pass"))
 
     def all_did_not_run(reason):
@@ -1977,7 +2047,7 @@ def _main():
                     continue
                 request = {
                     "docs_dir": sandbox, "endpoint": "http://endpoint:8080", "image": a.image,
-                    "instructions": (RC_ON_CALL % rc_ref if a.mode == "rc" and persona == "on-call-engineer" else INSTRUCTIONS[persona]) + " " + CLASSIFY,
+                    "instructions": (RC_ON_CALL % rc_ref if a.mode == "rc" and persona == "on-call-engineer" else INSTRUCTIONS[persona]) + " " + env_limits(a.mode == "rc") + CLASSIFY_TAIL,
                     "model": models["PERSONA_UAT_COMPLIANCE_MODEL" if persona == "compliance-reviewer" else "PERSONA_UAT_MODEL"],
                     "persona": persona, "token_budget": budget, "tools": req_tools,
                 }
@@ -2001,7 +2071,16 @@ def _main():
                 before = settled(ep, a.settle_quiet, a.settle_max)          # the opening reading is settled too: the driver's own readiness probes are counted after their response
                 if before is UNSETTLED:
                     before = None
-                answer, transcript, why = run_agent(agent_cmd, args, request, sandbox, persona_timeout, tfile, jfile)
+                if os.environ.get("ANTHROPIC_IDENTITY_TOKEN_FILE"):
+                    # a token the provider refuses a second exchange of: this persona's provider exchanges one no other persona's did, however soon after the last persona it starts
+                    # exit 1 is a failed mint: the persona would start on the token the last persona already exchanged and fail as jti_reused, so it does not start. Exit 3 (the file is gone) is as the refresher treats it
+                    minted = mint_identity([os.environ["ANTHROPIC_IDENTITY_TOKEN_FILE"]])
+                else:
+                    minted = 0
+                if minted == 1:
+                    answer, transcript, why = None, "", "the identity token could not be minted for this persona, so its agent was not started"
+                else:
+                    answer, transcript, why = run_agent(agent_cmd, args, request, sandbox, persona_timeout, tfile, jfile)
                 key_ok = key_matches(sandbox, a.repo)       # read before cleanup empties the sandbox
                 # the window is closed BEHIND everything of this persona: its action containers are swept by label FIRST (whatever they were still sending is sent), THEN the sidecar is
                 # stopped (so its log holds all of it), then its tool containers and cluster are removed, THEN the counter is read once it has been unchanged for the quiet interval

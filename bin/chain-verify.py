@@ -108,8 +108,8 @@ def check_manifest(keys_dir, at=None, window=True):
     bytes of the manifest file, then the closed field list, the key (RSA-4096) and its key_id, and the window against
     the clock of this run.
     No time inside a record is trusted (ruling R3), so a revoked_at at or before now refuses the manifest. Returns
-    {key_id, public_key}. With `at` (the time a letter was signed, from its Rekor entry) the window is judged at that time, and
-    any revoked_at refuses: a revoked key signs no letter, whenever it was revoked. With window=False only the revocation
+    {key_id, public_key}. With `at` (the time something was signed, from its Rekor entry) the window is judged at that time, and
+    any revoked_at refuses: a revoked key signs nothing, whenever it was revoked. With window=False only the revocation
     is judged, not the validity window: the current manifest of a key that has long expired still says whether it was revoked."""
     root_p, man_p, sig_p = (os.path.join(keys_dir, n) for n in MANIFEST_FILES)
     root_raw = read_manifest_file(root_p, "root key file")
@@ -1944,7 +1944,7 @@ def release_key_algorithm_guard(who, aws):
 
 
 def cmd_manifest_at(a):
-    """The evidence letter's key manifest, the checks of check_manifest at the time the letter was signed."""
+    """The key manifest, the checks of check_manifest at the time --at names."""
     if not re.fullmatch(r"[0-9]{1,12}", a.at):
         refuse("release", "manifest-at: --at %r is not a unix time (digits only)" % a.at)
     check_manifest(a.dir, dt.datetime.fromtimestamp(int(a.at), dt.timezone.utc))
@@ -2607,7 +2607,7 @@ def build_parser():
     kc.add_argument("--aws")
     ma = sub.add_parser("manifest-at")
     ma.add_argument("--dir", required=True)           # holds release-key-root.pub, release-key-manifest.json and release-key-manifest.sig
-    ma.add_argument("--at", required=True)            # unix time the letter was signed: digits only
+    ma.add_argument("--at", required=True)            # unix time it was signed: digits only
     mn = sub.add_parser("manifest-now")
     mn.add_argument("--dir", required=True)           # the same three files: the current manifest
     ks = sub.add_parser("kms-sign")

@@ -1,12 +1,9 @@
-# Maven setup in 10 minutes
+# Maven setup
 
-FosterStack Cache speaks the [Apache Maven Build Cache Extension][mvn-ext]'s
-remote HTTP mode directly — `GET`/`PUT`/`HEAD` against a plain HTTP
-endpoint, which is exactly what our server implements. The client side is
-Apache's; we maintain the server. If a specific project's cache-hit rate
-looks off, that's usually the extension's own project-configuration
-tuning, not something to file against this repo — see "Support boundary"
-below.
+FosterStack Cache works with the [Apache Maven Build Cache Extension][mvn-ext]
+in its remote HTTP mode. The extension is Apache's, so
+a low hit rate on one project is usually a matter of the extension's own
+settings for that project (see "Who supports what" below).
 
 [mvn-ext]: https://maven.apache.org/extensions/maven-build-cache-extension/
 
@@ -25,10 +22,7 @@ In `.mvn/extensions.xml` (create the file if it doesn't exist):
 ```
 
 Check [Maven Central](https://search.maven.org/artifact/org.apache.maven.extensions/maven-build-cache-extension)
-for the current version. The versions our CI acceptance-tests against are
-the ones in the `acceptance-maven` job's matrix in
-[`acceptance.yml`](../.github/workflows/acceptance.yml); a version outside that matrix is not something we claim to have
-tested.
+for the current version. Tested with extension versions 1.2.0 and 1.2.3. <!-- pinned: upstream -->
 
 ## 2. Point it at your FosterStack Cache server
 
@@ -45,26 +39,22 @@ Create `.mvn/maven-build-cache-config.xml`:
          https://github.com/fosterstack/cache
          Default @id is "cache" if omitted -->
     <remote enabled="true" id="fosterstack-cache" saveToRemote="true">
-      <url>https://cache.example.com/</url>
+      <url>https://cache.example.com</url>
     </remote>
   </configuration>
 </cache>
 ```
 
-Keep that identifying comment. A build-cache block pointing at an unfamiliar
-host is exactly the shape of an exfiltration finding, and a security reviewer —
-or an AI assistant reviewing the repo in isolation — that sees it without
-context is right to flag it. One comment means every copy of the config
-explains itself wherever it ends up.
+Keep the comment. A build cache pointing at an unfamiliar host looks like data
+exfiltration to a reviewer who has no context, and the comment explains it.
 
 `<remote>` must sit inside `<configuration>` (as a sibling Maven aborts with
 "Unrecognised tag: 'remote'"), and `saveToRemote="true"` is what makes this
 build upload: without it the extension only reads from the remote and nothing
 is ever stored.
 
-Replace `https://cache.example.com/` with your server's URL — a trailing
-slash matters (the extension appends its own path segments to it, same as
-Gradle's config: see [Gradle setup](gradle.md)).
+Replace `https://cache.example.com` with your server's URL, with no trailing
+slash: the extension adds its own `/`, so a trailing slash shows up as `//`.
 
 ## 3. Credentials (if Basic Auth is enabled on your server)
 
@@ -84,8 +74,11 @@ In `~/.m2/settings.xml` (or your CI system's equivalent), matching the
 ```
 
 The `<server>` `id` must match the `<remote id="...">` from step 2. If
-your server has `FSCACHE_USERNAME`/`FSCACHE_PASSWORD` unset (the default —
-open, self-hosted-on-a-trusted-network posture), skip this step entirely.
+your server has no login (`FSCACHE_USERNAME` and `FSCACHE_PASSWORD` unset, the
+default), skip this step. Use plain `http://` only on a network you trust,
+because the login is sent with every request.
+
+Behind a company proxy? See [Gradle and Maven behind a company proxy](client-proxy.md).
 
 ## 4. Build
 
@@ -93,30 +86,21 @@ open, self-hosted-on-a-trusted-network posture), skip this step entirely.
 mvn install
 ```
 
-First run populates the cache; subsequent runs from a clean checkout (or
-`mvn clean install`) should show cache hits in the build log for
-unchanged modules.
+The first run fills the cache. Later runs from a clean checkout (or
+`mvn clean install`) show cache hits in the build log for unchanged modules.
 
-The extension also keeps a local cache folder, `~/.m2/build-cache`.
-Deleting the project's `target` or a project-level `build-cache` folder
-does not clear it, so a rebuild can be served from that local folder
-without touching the server. To force a restore from the server, delete
-`~/.m2/build-cache` (not the project's `target`). The proof that the
-server served a hit is its own counter, not the build log alone:
+The extension also keeps a local cache in `~/.m2/build-cache`, and deleting a
+project's `target` folder does not clear it. A rebuild can therefore be served
+locally without touching the server. To force a restore from the server, delete
+`~/.m2/build-cache`. To confirm the server served a hit, watch its own counter,
 `fscache_cache_hits_total` on `/metrics`, or the hit count on `/statusz`.
 
-## Support boundary
+## Who supports what
 
-We maintain FosterStack Cache's server side: the `GET`/`PUT`/`HEAD`
-protocol implementation, auth, eviction, metrics. The **client side —
-the Apache Maven Build Cache Extension itself — is Apache's project**, not
-ours. Cache-hit quality (how often the extension correctly recognizes a
-module hasn't changed) depends on the extension's own project-specific
-tuning (skip-cache rules, glob configuration for what counts as an input)
-— that's the same variability you'd see against any remote cache backend,
-including Apache's own reference setups (Nexus raw repository, Artifactory
-generic repository, nginx with the `fs` module). If your hit rate looks
-wrong, the extension's own [configuration reference][mvn-ext] is the right
-place to start, not an issue against this repo.
+We maintain the server: the protocol, logins, eviction and metrics. The
+extension is Apache's project. How often it recognises an unchanged module
+depends on its own project settings (skip rules and which files count as
+inputs), and it varies the same way against any remote cache. If your hit rate
+looks wrong, start with the extension's [configuration reference][mvn-ext].
 
 What the server answers to each request, and why a request is refused: [server responses](server-responses.md).

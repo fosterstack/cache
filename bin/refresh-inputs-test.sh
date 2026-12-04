@@ -234,7 +234,7 @@ t "rule 73" "fips-module: the PR body names every file a human must change for a
 import re, subprocess, sys
 body, root = sys.argv[1], sys.argv[2]
 need = ['bin/check-artifacts.sh', 'bin/check-fips.sh', 'internal/buildinfo/buildinfo.go', 'internal/buildinfo/buildinfo_test.go', '.github/workflows/ci.yml',
-        'docs/install.md', 'SECURITY.md', 'RELEASING.md', 'docs/offline-install.md', 'docs/verify-images.md']
+        'docs/install.md', 'docs/offline-install.md', 'docs/docker-deploy.md']
 bad = ['the body does not name ' + f for f in need if f not in body]
 lit = re.compile(r'GOFIPS140=v[0-9]|CMVP cert #[0-9]+|cert #[0-9]+|#[0-9]{4} ')
 for f in need:

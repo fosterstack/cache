@@ -17,9 +17,9 @@ set -uo pipefail
 cd "$(dirname "$0")/../../.."
 export DEPLOY_DOC="${DEPLOY_DOC:-docs/docker-deploy.md}" GRADLE_DOC="${GRADLE_DOC:-docs/gradle.md}" MAVEN_DOC="${MAVEN_DOC:-docs/maven.md}"
 export GRADLE_SAMPLE="${GRADLE_SAMPLE:-bench/gradle-sample/settings.gradle.kts}"
-export VERIFY_DOCS="${VERIFY_DOCS:-docs/install.md docs/using-our-vex.md docs/verify-images.md RELEASING.md}"
+export VERIFY_DOCS="${VERIFY_DOCS:-docs/install.md docs/using-our-vex.md}"
 export KEYLESS_UNTIL_DOCS_FOLD="${KEYLESS_UNTIL_DOCS_FOLD-}"
-export VERIFY_ONE="${VERIFY_ONE:-docs/verify-images.md}"
+export VERIFY_ONE="${VERIFY_ONE:-docs/verify-release.md}"
 export INSTALL_DOC="${INSTALL_DOC:-docs/install.md}" OFFLINE_DOC="${OFFLINE_DOC:-docs/offline-install.md}" VEX_DOC="${VEX_DOC:-docs/using-our-vex.md}"
 export VERIFY_RELEASE_DOC="${VERIFY_RELEASE_DOC:-docs/verify-release.md}" VERIFY_CANNOT_RUN="${VERIFY_CANNOT_RUN:-docs/verify-release.cannot-run.json}"
 export MAVEN_SAMPLE="${MAVEN_SAMPLE:-bench/maven-sample/.mvn/maven-build-cache-config.xml}"
@@ -107,8 +107,8 @@ if rb:
     i0, i1, i2, i3 = idx("--replicas=0"), idx("delete pvc fscache-data"), idx("kubectl apply"), idx("--replicas=1")
     ok(-1 < i0 < i1 < i2 < i3, "reset order is scale 0, delete the claim, re-apply the claim, scale 1 (positions %s)" % [i0, i1, i2, i3])
 # Verify steps (rule 6 of the simplest-correct-form rules; KA-2 p4 r2 C2): v0.3.0 and later are signed with the release key, so every verify doc holds a fenced `--key release.rsa.pub` step, and a fenced
-# `--certificate-identity` step (exact, never a regexp) is allowed only under a heading or in a paragraph that names the releases before v0.3.0. The docs fold (FU-2) is done: RELEASING.md is judged like the
-# other docs, KEYLESS_UNTIL_DOCS_FOLD is empty, and an assertion pins it empty.
+# `--certificate-identity` step (exact, never a regexp) is allowed only under a heading or in a paragraph that names the releases before v0.3.0. The docs fold (FU-2) is done: every verify doc is judged alike,
+# KEYLESS_UNTIL_DOCS_FOLD is empty, and an assertion pins it empty.
 fold = os.environ["KEYLESS_UNTIL_DOCS_FOLD"].split()
 ok(fold == [], "KEYLESS_UNTIL_DOCS_FOLD is empty: no doc is judged the old way (found %r)" % fold)
 def pre_v030_context(text, start):   # the nearest heading and the paragraph before a fence (fenced blocks dropped, so a shell comment is no heading)
@@ -139,8 +139,9 @@ for path in os.environ["VERIFY_DOCS"].split():
 fenced_one = "\n".join(re.findall(r"^```.*?^```", open(os.environ["VERIFY_ONE"]).read(), re.S | re.M))
 ok("cosign verify --key release.rsa.pub " in fenced_one,
    "%s: a fenced step verifies the image signature with the release key" % os.environ["VERIFY_ONE"])
-ok(re.search(r"cosign verify-attestation --key release\.rsa\.pub \\\n\s+--type https://fosterstack\.com/attestations/release-manifest/v1", fenced_one) is not None,
-   "%s: a fenced step verifies the release-manifest attestation with the release key" % os.environ["VERIFY_ONE"])
+fenced_vex = "\n".join(re.findall(r"^```.*?^```", open(os.environ["VEX_DOC"]).read(), re.S | re.M))
+ok(re.search(r"cosign verify-attestation \"[^\"]*\" \\\n\s+--type https://fosterstack\.com/attestations/release-manifest/v1 \\\n\s+--key release\.rsa\.pub", fenced_vex) is not None,
+   "%s: a fenced step verifies the release-manifest attestation with the release key" % os.environ["VEX_DOC"])
 # The release guide (v0.3.0 and later: every image and file of it is signed with the release key) and the list of its commands that cannot run before release (KA-2 p4 r2 C4): each cosign step of the guide
 # verifies with the release public key and names no certificate identity, no OIDC issuer and no switch that turns the transparency-log check off; both image steps (production and -fips) are such steps; and every cosign
 # command of the cannot-run list is a command of the guide (the list is what the release post-verify skips, so a command in the list that the guide does not hold is a drift).
@@ -171,7 +172,7 @@ ok(all(c in rel_cmds for c in cnr_cos), "%s: every cosign command of the cannot-
 # verify-key.md; no other such line; and the fenced text of each file is the text it had before the pointer (a hash), so no command changed.
 import hashlib
 POINTER = re.compile(r"\]\((?:\./|docs/)?verify-key\.md(#[^)]*)?\)")
-for var, steps, digest in (("INSTALL_DOC", 1, "6b6b650e5b71a45d"), ("OFFLINE_DOC", 1, "c75993fe0923fc77"), ("VEX_DOC", 1, "78465f536ebd9e2d")):
+for var, steps, digest in (("INSTALL_DOC", 1, "8e8aa53ae04d171c"), ("OFFLINE_DOC", 1, "10ee8ad9fbdc02a5"), ("VEX_DOC", 1, "78465f536ebd9e2d")):
     path = os.environ[var]
     text = open(path).read()
     lines = text.split("\n")
@@ -191,13 +192,62 @@ for var, steps, digest in (("INSTALL_DOC", 1, "6b6b650e5b71a45d"), ("OFFLINE_DOC
         ok(len(near) == 1, "%s: one pointer within 6 lines of the release key step at line %d (found %d)" % (path, a + 1, len(near)))
     ok(hashlib.sha256("\n".join(re.findall(r"^```.*?^```", text, re.S | re.M)).encode()).hexdigest()[:16] == digest, "%s: its fenced commands are unchanged" % path)
 # Archive checksum step must fail loudly: no fenced `sha256sum -c` line hides or filters its result, and each page
-# (install, offline-install, verify-images) holds the agreed grep -F + sha256sum -c - form.
-AGREED = re.compile(r'LINE=\$\(grep -F "[^"]*" checksums\.txt\) && echo "\$LINE" \| sha256sum -c -')
-for path in (os.environ["INSTALL_DOC"], os.environ["OFFLINE_DOC"], os.environ["VERIFY_ONE"]):
+# (install, offline-install) holds the agreed exact-name awk + sha256sum -c - form.
+AGREED = re.compile(r'LINE=\$\(awk -v name="\$\{BIN\}_\$\{(?:VERSION|VER)\}_\$\{PLATFORM\}\.tar\.gz" \'\$2 == name \{ print; found = 1 \} END \{ exit !found \}\' checksums\.txt\) && echo "\$LINE" \| sha256sum -c -')
+for path in (os.environ["INSTALL_DOC"], os.environ["OFFLINE_DOC"]):
     fenced = "\n".join(re.findall(r"^```.*?^```", open(path).read(), re.S | re.M)).split("\n")
     checks = [l for l in fenced if "sha256sum -c" in l]
     ok(not [l for l in checks if "2>/dev/null" in l or "grep OK" in l], "%s: no fenced sha256sum -c line hides its errors or filters for OK" % path)
-    ok(any(AGREED.search(l) for l in fenced), "%s: a fence holds the agreed grep -F checksums.txt && sha256sum -c - step" % path)
+    ok(any(AGREED.search(l) for l in fenced), "%s: a fence holds the agreed exact-name awk checksums.txt && sha256sum -c - step" % path)
+    # Behaviour: run the fenced step against a checksums.txt that also lists the archive's .sbom.json (must pass) and one without the archive (must fail).
+    import subprocess, tempfile
+    step = next(l for l in fenced if AGREED.search(l))
+    vvar = "VER" if "${VER}" in step else "VERSION"
+    with tempfile.TemporaryDirectory() as d:
+        arc = "fscache_0.2.2_linux_amd64.tar.gz"
+        open(os.path.join(d, arc), "w").write("dummy archive\n")
+        sha = hashlib.sha256(b"dummy archive\n").hexdigest()
+        sbom = hashlib.sha256(b"sbom").hexdigest()
+        env = dict(os.environ, BIN="fscache", PLATFORM="linux_amd64"); env[vvar] = "0.2.2"
+        def run(sums):
+            open(os.path.join(d, "checksums.txt"), "w").write(sums)
+            return subprocess.run(["bash", "-c", step], cwd=d, env=env, capture_output=True, text=True).returncode
+        ok(run("%s  %s.sbom.json\n%s  %s\n" % (sbom, arc, sha, arc)) == 0, "%s: the checksum step passes when checksums.txt also lists the archive's .sbom.json" % path)
+        ok(run("%s  %s.sbom.json\n" % (sbom, arc)) != 0, "%s: the checksum step fails when checksums.txt has no line for the archive" % path)
+# Verify again inside the gap: offline-install.md has that section, its fenced sh blocks hold exactly the key, archive and image checks with the transparency-log check off and the release key named, and no network fetch;
+# the full list names the files to carry and a cosign save for each image; verify-release.md links to the section in prose.
+off = open(os.environ["OFFLINE_DOC"]).read()
+sec = re.search(r"(?ms)^## Verify again inside the gap\n(.*?)(?=^## |\Z)", off)
+ok(sec is not None, "%s: has a section headed 'Verify again inside the gap'" % os.environ["OFFLINE_DOC"])
+gap = sec.group(1) if sec else ""
+gcmds = commands("\n".join(re.findall(r"^```sh\n.*?^```", gap, re.S | re.M)))
+WANT = [
+    "cosign verify-blob --key release-key-root.pub --signature release-key-manifest.sig --insecure-ignore-tlog release-key-manifest.json",
+    "jq -r .public_key release-key-manifest.json > release.rsa.pub",
+    "cosign verify-blob --key release.rsa.pub --bundle checksums.txt.bundle --insecure-ignore-tlog checksums.txt",
+    "cosign load --dir fscache-X.Y.Z-signed 127.0.0.1:5000/fscache:X.Y.Z",
+    "cosign verify --key release.rsa.pub --insecure-ignore-tlog 127.0.0.1:5000/fscache:X.Y.Z",
+]
+for w in WANT:
+    ok(w in gcmds, "gap section holds the command: %s" % w)
+ok(any(AGREED.search(c) for c in gcmds), "gap section holds the agreed exact-name awk + sha256sum -c - step")
+ok(not re.search(r"curl|wget|crane|docker pull|skopeo", "\n".join(gcmds)), "gap section's fenced commands fetch nothing from the network")
+ok(all("--insecure-ignore-tlog" in c and "--key " in c for c in gcmds if c.startswith(("cosign verify", "cosign verify-blob"))), "gap section: each cosign verify names a key and turns the log check off")
+full = re.search(r"(?ms)^### The full list\n(.*?)(?=^#{1,3} |\Z)", off)
+fl = full.group(1) if full else ""
+for f in ("release.rsa.pub", "release-key-root.pub", "release-key-manifest.json", "release-key-manifest.sig", "checksums.txt.bundle"):
+    ok(f in fl, "the full list names %s" % f)
+ok(len(re.findall(r"(?m)^\s*cosign save --dir \S+ ghcr\.io/fosterstack/cache:X\.Y\.Z$", fl)) == 1 and len(re.findall(r"(?m)^\s*cosign save --dir \S+ ghcr\.io/fosterstack/cache:X\.Y\.Z-fips$", fl)) == 1,
+   "the full list has a cosign save --dir command for the production and for the -fips image")
+ok("digests.json" in fl and re.search(r'(?m)^\s*curl -fsSLO "\$\{BASE\}/digests\.json"$', fl) is not None, "the full list names digests.json and holds the fenced line curl -fsSLO \"${BASE}/digests.json\"")
+step3 = re.search(r"(?ms)^### 3\. Check the container image\n(.*?)(?=^#{1,3} |\Z)", gap)
+step3 = step3.group(1) if step3 else ""
+ok("digests.json" in re.sub(r"^```.*?^```", "", step3, flags=re.S | re.M), "gap step 3 prose says to compare with digests.json")
+GAPLINK = "offline-install.md#verify-again-inside-the-gap"
+for path in (os.environ["VERIFY_RELEASE_DOC"],):
+    t = open(path).read()
+    prose = re.sub(r"^```.*?^```", "", t, flags=re.S | re.M)
+    ok(GAPLINK in prose, "%s: links to %s in prose, outside any fence" % (path, GAPLINK))
 sys.exit(fails)
 PY
 }
@@ -232,13 +282,9 @@ envmutant() {  # name, variable, value: the check run with that variable set (a 
   if ( export "$2=$3"; DOCS_SNIPPETS_NO_MUTANTS=1 bash "$0" >/dev/null 2>&1 ); then echo "FAIL: mutant not caught: $1"; else caught=$((caught+1)); echo "ok:   mutant caught: $1"; fi
 }
 VERIFY_DOCS="docs/install.md" mutant "install.md: the release key step dropped" VERIFY_DOCS 's=s.replace("--key release.rsa.pub","")'
-VERIFY_DOCS="$VERIFY_ONE" mutant "verify-images.md: the identity step moved outside the pre-v0.3.0 paragraph" VERIFY_DOCS 's=s.replace("A release before v0.3.0 carries","A release carries",1)'
-envmutant "a second file added to KEYLESS_UNTIL_DOCS_FOLD" KEYLESS_UNTIL_DOCS_FOLD "RELEASING.md docs/install.md"
-REVERT='s=s.replace("--certificate-identity=","--certificate-identity-regexp=",1)'
-REVERT="$REVERT"'.replace("--certificate-identity ","--certificate-identity-regexp ",1)'
-VERIFY_DOCS="$VERIFY_ONE" mutant "verify step back to an identity regexp" VERIFY_DOCS "$REVERT"
-VERIFY_DOCS="$VERIFY_ONE" mutant "image signature step without the release key" VERIFY_ONE 's=s.replace("cosign verify --key release.rsa.pub ","cosign verify ",1)'
-VERIFY_DOCS="$VERIFY_ONE" mutant "manifest attestation step without the release key" VERIFY_ONE 's=s.replace("verify-attestation --key release.rsa.pub","verify-attestation",1)'
+envmutant "a second file added to KEYLESS_UNTIL_DOCS_FOLD" KEYLESS_UNTIL_DOCS_FOLD "docs/verify-release.md docs/install.md"
+VERIFY_DOCS="$VERIFY_ONE" mutant "image signature step without the release key" VERIFY_ONE 's=s.replace("cosign verify --key release.rsa.pub ","cosign verify ")'
+VERIFY_DOCS="$VEX_DOC" mutant "manifest attestation step without the release key" VEX_DOC 's=s.replace("--type https://fosterstack.com/attestations/release-manifest/v1 \\\n  --key release.rsa.pub","--type https://fosterstack.com/attestations/release-manifest/v1",1)'
 VERIFY_DOCS="$VERIFY_ONE" mutant "verify step with the transparency-log check off" VERIFY_DOCS 's=s.replace("cosign verify --key release.rsa.pub ","cosign verify --key release.rsa.pub --insecure-ignore-tlog=true ",1)'
 KEYF='--key release.rsa.pub'
 IDENT='--certificate-identity https://github.com/fosterstack/cache/.github/workflows/stage-promote.yml@refs/tags/<TAG> --certificate-oidc-issuer https://token.actions.githubusercontent.com'
@@ -258,6 +304,11 @@ for v in INSTALL_DOC OFFLINE_DOC VEX_DOC; do
   mutant "$v: the release key command changed, its key name kept" "$v" 's=s.replace("-fsSLO","-fsSL",1)'
 done
 # Checksum step back to the old form that hides errors and filters for OK.
-mutant "install.md: the checksum step back to 2>/dev/null | grep OK" INSTALL_DOC 'import re; s=re.sub(r"LINE=\$\(grep -F [^\n]*sha256sum -c -","grep -F checksums.txt | sha256sum -c - 2>/dev/null | grep OK",s,count=1)'
+mutant "install.md: the checksum step back to 2>/dev/null | grep OK" INSTALL_DOC 'import re; s=re.sub(r"LINE=\$\(awk [^\n]*sha256sum -c -","grep -F checksums.txt | sha256sum -c - 2>/dev/null | grep OK",s,count=1)'
+mutant "full list: the digests.json curl line removed" OFFLINE_DOC 's=s.replace("    curl -fsSLO \"${BASE}/digests.json\"\n","",1)'
+mutant "gap section removed" OFFLINE_DOC 's=s.replace("## Verify again inside the gap","## Something else",1)'
+mutant "gap section: verify-blob without the log switch" OFFLINE_DOC 's=s.replace("--bundle checksums.txt.bundle --insecure-ignore-tlog checksums.txt","--bundle checksums.txt.bundle checksums.txt",1)'
+mutant "gap section: image verify without --key" OFFLINE_DOC 's=s.replace("cosign verify --key release.rsa.pub --insecure-ignore-tlog 127","cosign verify --insecure-ignore-tlog 127",1)'
+mutant "verify-release.md: the link to the gap section removed" VERIFY_RELEASE_DOC 's=s.replace("offline-install.md#verify-again-inside-the-gap","offline-install.md",1)'
 echo "mutants caught: $caught/$mut"
 [ "$rc" -eq 0 ] && [ "$caught" -eq "$mut" ]
