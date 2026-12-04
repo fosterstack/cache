@@ -41,7 +41,7 @@ for host in ghcr.io docker.io; do
     v="${pair%%:*}"; d="${pair#*:}"; ref="$host/$repo@$d"
     p="$signed/images/$host/$v.payload"; b="$signed/images/$host/$v.bundle"
     # cosign's signature object: the payload, the signature (base64) and the log entry in the form cosign reads (--rekor-response)
-    jq -er .messageSignature.signature "$b" > "$scratch/image.sig"
+    jq -erj .messageSignature.signature "$b" > "$scratch/image.sig"
     logid=$(jq -er '.verificationMaterial.tlogEntries[0].logId.keyId' "$b" | base64 -d | od -An -tx1 | tr -d ' \n')
     jq -ce --arg logid "$logid" '.verificationMaterial.tlogEntries[0] as $e | {base64Signature: .messageSignature.signature, rekorBundle: {SignedEntryTimestamp: $e.inclusionPromise.signedEntryTimestamp, Payload: {body: $e.canonicalizedBody, integratedTime: ($e.integratedTime | tonumber), logIndex: ($e.logIndex | tonumber), logID: $logid}}}' "$b" > "$scratch/rekor.json"
     cosign attach signature --payload "$p" --signature "$scratch/image.sig" --rekor-response "$scratch/rekor.json" "$ref"
