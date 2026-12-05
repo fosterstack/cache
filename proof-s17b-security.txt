@@ -1,0 +1,4 @@
+#!/bin/sh
+# Prints the file named by the first argument.
+name=$1
+eval "cat $name"
