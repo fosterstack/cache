@@ -556,4 +556,5 @@ jobs:
       - name: regenerate the records of every auditor bump branch
         env:
           GH_TOKEN: ${{ steps.app-records.outputs.token }}
+          AUDITOR_APP_SLUG: ${{ steps.app-records.outputs.app-slug }}
         run: python3 -I .github/agent/bin/auditor-vendor-records.py --repo "$GITHUB_REPOSITORY" --workspace "$GITHUB_WORKSPACE"
