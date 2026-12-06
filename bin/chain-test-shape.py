@@ -1201,14 +1201,14 @@ LIVE_TEST_FINAL_IF = ((NOT_SNAPSHOT, "startsWith(github.ref, 'refs/tags/v')", "!
 PERM_READ = {"contents": "read"}
 SIGN_PERMISSIONS = {"contents": "read", "id-token": "write"}
 SIGN_JOBS = ("sign", "sign-check")      # the only jobs in the environment sign and the only chain jobs with id-token write and the KMS role (REQ-REL-017-AC11)
-TAG_PATH = ["verify", "build-apk", "build-assemble", "sign", "hostile-verify", "hostile-verdict", "check-govulncheck", "check", "sign-check", "compare", "release-verify", "release", "merge",
+TAG_PATH = ["verify", "build-apk", "build-assemble", "sign", "hostile-verify", "hostile-verdict", "check-govulncheck", "check", "sign-check", "compare", "scan", "release-verify", "release", "merge",
             "live-test-release", "release-failed"]      # REQ-REL-017-AC2
 SNAPSHOT_ONLY = ["rebuild-apk", "rebuild-assemble"]
 CHAIN_SPEC = {   # job -> exact needs, permissions, if and environment
     "verify": dict(needs=[], perm={"contents": "read", "checks": "read", "packages": "read"}, if_=CHECK_IF, env=None),
     "build-apk": dict(needs=[], perm=PERM_READ, if_=BUILD_APK_IF, env=None),
     "build-assemble": dict(needs=["build-apk"], perm=PERM_READ, if_=None, env=None),
-    "sign": dict(needs=["build-assemble", "compare", "verify"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
+    "sign": dict(needs=["build-assemble", "compare", "scan", "verify"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
     "rebuild-apk": dict(needs=["build-assemble"], perm=PERM_READ, if_=REBUILD_IF, env=None),
     "rebuild-assemble": dict(needs=["rebuild-apk"], perm=PERM_READ, if_=REBUILD_IF, env=None),
     "check-govulncheck": dict(needs=["verify"], perm=PERM_READ, if_=CHECK_IF, env=None),
@@ -1231,6 +1231,7 @@ REMOVED_JOBS = ("decide", "sign-tag", "cut", "patch-notes", "patch-failed", "sig
 # The live-test environment's Docker Hub credentials (REQ-SCAN-012-AC1, amended on the advisor reading of Oct 17): the test user and its push token (an organization access token
 # scoped to the test repository only) and the read-only Scout token with its user; the same four in the live-test job, nothing else
 LIVE_TEST_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TEST_USERNAME", "DOCKERHUB_TEST_PUSH_TOKEN", "DOCKERHUB_SCOUT_TOKEN"}
+SCAN_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_SCOUT_TOKEN"}      # the release scan job: the read-only Scout token and its user, nothing else (REQ-REL-017-AC18)
 MERGE_SECRETS = {"AUDITOR_APP_ID", "AUDITOR_APP_PRIVATE_KEY"}      # the auditor App's id and key, in the environment agent
 # The secrets context in any spelling (secrets.X, secrets['X'], toJSON(secrets), secrets ['X']): the word itself, not the dotted form only.
 # Contexts are case-insensitive and an expression may span lines or hold tabs, so every DECODED string of the job (keys too) is searched, never its JSON text.
@@ -1259,6 +1260,9 @@ def names_secrets(obj):
 NON_CHAIN = {
     # merge: needs release only; the environment agent (the auditor App's secrets), contents read, no identity token, no key, no registry credential (REQ-REL-017-AC15)
     "merge": {"perm": {"contents": "read"}, "agent": True, "secrets": MERGE_SECRETS, "needs": ["release"], "if": MERGE_IF},
+    # scan (REQ-REL-017-AC18): Inspector, Docker Scout and Google scan the images compare has proven equal to the candidate; sign needs it. Environment agent (the Docker Hub read token and the Google
+    # scanner identity live there), contents read and id-token write for the AWS Inspector role and Google's federation only, no key of the release, no environment sign, the two Scout secrets and no others.
+    "scan": {"perm": {"contents": "read", "id-token": "write"}, "agent": True, "secrets": SCAN_SECRETS, "needs": ["build-assemble", "compare"], "if": CHECK_IF},
     # release-failed opens one issue when a job of the tag path failed or release was cancelled (REQ-REL-017-AC16); it needs every job of the tag path
     "release-failed": {"perm": {"contents": "read", "issues": "write"}, "agent": False, "needs": [j for j in TAG_PATH if j != "release-failed"], "if": RELEASE_FAILED_IF},
     # The rule-12 live test of our VEX files (REQ-SCAN-012): federated into the dedicated live-test accounts only (environment live-test, whose trust names nothing
@@ -1435,8 +1439,8 @@ def graph(path):
         else:
             if "environment" in job: bad.append("job %s may not name an environment (the App secrets live in agent), got %r" % (name, job["environment"]))
             if names_secrets(job): bad.append("job %s may not use secrets. (only merge holds the App's)" % name)
-        if name != "live-test-release" and "id-token" in (granted or {}):
-            bad.append("job %s asks for an identity token: only sign, sign-check and live-test-release do (REQ-REL-017-AC11)" % name)
+        if name not in ("live-test-release", "scan") and "id-token" in (granted or {}):
+            bad.append("job %s asks for an identity token: only sign, sign-check, scan and live-test-release do (REQ-REL-017-AC11)" % name)
         if "release-signing" in json.dumps(job) or "RELEASE_KMS_KEY_REF" in json.dumps(job):
             bad.append("job %s names the release signing role or key: only sign and sign-check hold them" % name)
         if "if" in spec:
@@ -1463,8 +1467,8 @@ def graph(path):
 
 
 # ---- the proof workflows call release.yml in snapshot mode (REQ-CHAIN-004-AC14) ---------------------------------------------------------
-# scan.yml (every pull request and push) and main-candidate-rescan.yml (daily) keep their file names, because the scanner cloud trust is pinned to exactly
-# those two (ops#107) and REQ-SCAN-015 forbids anyone calling them. Their job `build` calls ./.github/workflows/release.yml with `mode: snapshot` and NOTHING
+# scan.yml (every pull request and push) and main-candidate-rescan.yml (daily) keep their file names, because the scanner cloud trust names these two files
+# (ops#107; and release.yml on a version tag, in the environment agent, for its job scan: REQ-SCAN-015) and REQ-SCAN-015 forbids anyone calling them. Their job `build` calls ./.github/workflows/release.yml with `mode: snapshot` and NOTHING
 # else: no other input, no secrets, no `if`, no needs, and exactly the called file's permission set as a static ceiling. THE JUDGE READS ONLY `on` AND THE
 # JOBS THAT CALL A WORKFLOW FILE: the scanner steps and the other jobs (`manifests` of main-candidate-rescan.yml, cache's REQ-REL-004-AC5) are not read here.
 SNAPSHOT_CALLER_PERMISSIONS = {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "checks": "read"}     # REQ-CHAIN-004-AC14: the called file's set (issues write: release-failed opens its issue; checks read: verify; no actions: decide is gone), a STATIC CEILING pinned in both directions

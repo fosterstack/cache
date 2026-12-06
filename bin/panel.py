@@ -16,7 +16,9 @@ and this tallies the day, mechanically:
   rule 3  every scanner reports its package count; zero, an empty or unreadable output = did not run, a pipeline
           failure, never clean; an image counts only if at least three scanners ran on it;
   rule 4  Inspector's and Google's results are filtered against our published OpenVEX here (Grype and Scout
-          were given the file); a covered finding is recorded as covered, never reported;
+          were given the file); under --gate (the release) Scout's are filtered here too, because a local tar has
+          no attestation and Scout 1.26.0 applies nothing from --vex-location; a covered finding is recorded as
+          covered, never reported;
   rule 6  one finding per CVE + package + version per image, "seen by N of M" (M = scanners that ran on it);
   rule 5  seen by two or more -> the tracking issue; seen by one ("unique") -> listed for the auditor.
 Rules 7-9 (profiles, audits, debates, what "false" does) are the auditor's: its daily run reads this run's
@@ -367,7 +369,7 @@ def tally(root, vexidx, dirs, expected=None, gate=False):
                 typ = _gate.package_type(purl or "", name.lower())
                 if purl and not purl_ok(purl):
                     purl = None           # a package URL outside the verdict's grammar is dropped, never written (the finding still counts)
-                if s in FILTER_HERE and _gate.covered(vexidx[img], vid, (name.lower(), ver), typ=typ, fixed=extra.get("fixed_version")):
+                if (s in FILTER_HERE or (gate and s == "scout")) and _gate.covered(vexidx[img], vid, (name.lower(), ver), typ=typ, fixed=extra.get("fixed_version")):
                     covered_log.append({"image": img, "scanner": s, "id": vid, "package": name, "version": ver,
                                         "severity": extra.get("severity"), "fixed_version": extra.get("fixed_version"),
                                         "aliases": list(extra.get("aliases") or [])})

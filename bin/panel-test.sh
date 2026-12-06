@@ -754,6 +754,17 @@ rc_, o_ = gate_cli(skip=())
 check("AC19: Grype's artifact present beside the gated three changes nothing (exit 0)", rc_ == 0, (rc_, o_[-200:]))
 rc_, o_ = cli(["tally", "--in", as_artifacts(tree(skip=("grype", "google"))), "--vex", VEX, "--out", tempfile.mkdtemp()])
 check("AC19: without --gate the tally behaves as before (a missing scanner artifact still exits 2)", rc_ == 2, (rc_, o_[-200:]))
+# --- AC19: Scout applies no VEX to a local tar, so under --gate a Scout-only finding our OpenVEX covers is recorded as covered (exit 0)
+scout_only = {("scout", "production-amd64"): [covered]}
+d_ = as_artifacts(tree(scout_only, skip=("grype",))); out_ = tempfile.mkdtemp()
+rc_, o_ = cli(["tally", "--in", d_, "--vex", VEX] + GATE + ["--out", out_])
+vd_ = json.load(open(os.path.join(out_, "verdict.json"))) if os.path.exists(os.path.join(out_, "verdict.json")) else {}
+check("AC19: a Scout-only finding that the VEX covers -> exit 0 with --gate", rc_ == 0 and "Traceback" not in o_, (rc_, o_[-200:]))
+check("AC19: that Scout-only covered finding is listed in vex_covered with scanner scout",
+      any(c.get("scanner") == "scout" and c.get("id") == covered[0] for c in vd_.get("vex_covered", [])), vd_.get("vex_covered"))
+novex_ = os.path.join(tempfile.mkdtemp(), "novex.json"); json.dump({"@context": "x", "statements": []}, open(novex_, "w"))
+rc_, o_ = cli(["tally", "--in", d_, "--vex", novex_] + GATE + ["--out", tempfile.mkdtemp()])
+check("AC19: the same Scout-only finding with a VEX that does not cover it -> exit 1 with --gate", rc_ == 1 and "Traceback" not in o_, (rc_, o_[-200:]))
 print("panel: %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
 PY
