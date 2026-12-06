@@ -5542,14 +5542,14 @@ requirements:
       A branch hotfix/NAME, made from main by a lane, is released without a human tag once its fix has been proved. The hotfix start of Release (v0.4 piece 9) is a
       workflow_dispatch of release.yml with one input, the branch name, and it runs only from main's own copy of release.yml. Its first job, hotfix-check, holds no key,
       no secret and no write, and checks the branch (named hotfix/ and one more name, never release/, feature/ or any other), that the branch holds main's tip, that its
-      VERSION is main's VERSION with the patch number raised by exactly one, that the tag of that version does not exist yet, that every commit since main is signed by an
+      VERSION is main's VERSION with the patch number raised by exactly one, that the tag of that version is not released (no published release carries it and no run of it is going; a tag an earlier failed run left, with its draft release, is replaced by the new start), that every commit since main is signed by an
       allowed signer, that CI's two check runs passed on the branch's latest commit, and that the candidate CI built for that commit is in the private registry. Then
       sign-tag (environment sign, the release KMS key, the one job that signs a tag) signs the tag object vX.Y.Z+1 of that commit with the notes "Patch release vX.Y.Z+1",
       and cut pushes it with the auditor App's token. That tag push starts the same chain as the owner's tag (verify, build, compare, sign, publish). The first job of the
       chain accepts a tag signed by the release key only on the latest commit of a hotfix branch that passes the same checks, and still accepts the owner's key only on the
       latest commit of release/vX.Y. A release that came from a hotfix branch is merged into main, then main into develop and into the release branch that is still open
       (the one whose tip main does not hold yet), as merge commits; a VERSION that both sides changed is taken from the source for main and kept from the target for the others, any
-      other conflict turns the run red and merges nothing further. A failed stage of the hotfix start opens one issue and nothing retries. This replaces the automatic patch release from main.
+      other conflict turns the run red and merges nothing further. A hotfix whose run failed opens one issue and is started again by the same start, with no hand step. This replaces the automatic patch release from main.
     source: ["docs/ratify/2026-12-03-cicd-gitflow-v04.md (piece 9)", "docs/ratify/2026-12-04-cicd-v04-workflows.md (Release: two ways to start, merge)", "docs/ratify/2026-11-29-gitflow-branching.md (rule 4)", ".github/workflows/release.yml"]
     tier: community
     introduced: v0.4.0
@@ -5595,7 +5595,7 @@ requirements:
         verification: { method: unit, release_blocking: true }
         status: approved
       - id: REQ-REL-018-AC5
-        given: "a branch not named hotfix/NAME (release/v1.2, feature/x, hotfix/ alone, hotfix/a/b, a name with a space or a leading dash), or one that does not hold main's tip, or whose VERSION is main's, two patches above it, a minor above it or below it, or not a plain x.y.z, or whose tag already exists, or that does not exist"
+        given: "a branch not named hotfix/NAME (release/v1.2, feature/x, hotfix/ alone, hotfix/a/b, a name with a space or a leading dash), or one that does not hold main's tip, or whose VERSION is main's, two patches above it, a minor above it or below it, or not a plain x.y.z, or whose tag already has a published release or a run still going, or that does not exist"
         when: "bin/release-tag-verify.sh --hotfix runs on it"
         then: "it exits 1 with one stderr line naming the problem, and writes neither candidate.json nor tag-request"
         verification: { method: unit, release_blocking: true }
@@ -5627,12 +5627,30 @@ requirements:
       - id: REQ-REL-018-AC10
         given: "release.yml"
         when: "the jobs verify and merge are read"
-        then: "verify runs on a tag push only; merge uses bin/release-merge-hotfix.sh when the tagged commit is the tip of an origin/hotfix/* branch, and the release path of REQ-REL-017 otherwise"
+        then: "verify runs on a tag push only, and its output says whether the tag it accepted is a hotfix's (it is set only when verify found the hotfix branch); merge uses bin/release-merge-hotfix.sh when that output says hotfix, and the release path of REQ-REL-017 otherwise; merge never reads branch tips to decide, so a hotfix whose branch has moved or been deleted still goes into main, develop and the open release branch"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-018-AC11
         given: "a hotfix start in which hotfix-check, sign-tag or cut failed"
         when: "the run ends"
-        then: "release-failed opens one issue naming the branch, the failed stage and the run, and nothing retries"
+        then: "release-failed opens one issue naming the branch, the failed stage and the run; its text says only what works: the hotfix is started again by running Release on main with the same branch, and that start replaces the unreleased tag and its draft release"
         verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC12
+        given: "the job cut"
+        when: "it is read"
+        then: "its clone holds the full history and the commit of tag-request/commit (it fetches that commit) before it pushes the tag, so the push of a tag that names that commit can pack it"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC13
+        given: "a hotfix whose earlier run pushed its tag and then failed before any release was published (the tag stands, a draft release may stand, no run of it is going)"
+        when: "the hotfix start runs again on its branch"
+        then: "bin/release-tag-verify.sh --hotfix accepts it and writes the tag request; cut deletes the stale remote tag and any draft release of that tag, then pushes the new tag; a tag with a published release, or one whose run is still going, is refused with one stderr line naming that"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC14
+        given: ".github/policy/release_tag_signer and the signed key manifest .github/policy/release-key-manifest.json"
+        when: "the file is read"
+        then: "it is one line `PRINCIPAL ssh-rsa KEY` whose key is exactly the public key of the manifest that the offline root key's signature covers (a test derives the line from the manifest and compares), and its PRINCIPAL is a CI identity, never a person's name or address"
+        verification: { method: unit, release_blocking: true }
         status: approved

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-009-AC5, REQ-REL-009-AC8, REQ-REL-018-AC8
+# proves: REQ-REL-009-AC5, REQ-REL-009-AC8, REQ-REL-018-AC8, REQ-REL-018-AC14
 # bin/tag-sign.py: the two offline halves of signing a patch tag with the one release KMS key (the sign-tag job of release.yml, the hotfix start of REQ-REL-018; bin/tag-sign-prepare.sh reads the commit from tag-request/commit, not from GITHUB_SHA (REQ-REL-018-AC8). It ran
 # `prepare` (bin/tag-sign-prepare.sh), then the KMS call (bin/tag-sign-kms.sh, which has bin/with-aws-token.sh kms-sign sign the digest), then `assemble`). No AWS, no network: the KMS call is stood in
 # for here by `openssl pkeyutl` with a fixture RSA key made at test time (RSASSA-PKCS1-v1_5 over the 32-byte sha256 digest, as KMS signs a
@@ -188,5 +188,68 @@ assert a[0] == "kms-sign", a
 opt = {a[i]: a[i + 1] for i in range(1, len(a) - 1, 2)}
 assert opt["--key-ref"] == "awskms:///alias/fosterstack-release-signing" and opt["--digest"] == sys.argv[2] and opt["--out"] == "tag-work/tag.sig", opt
 PY
+# ---- REQ-REL-018-AC14: the real release_tag_signer is the signed manifest's key, on one line, under a CI identity ----
+# The files are the repository's own: .github/policy/release-key-manifest.json (the offline root's signature covers it, checked by bin/chain-verify.py's check_manifest), release_tag_signer.
+# The ssh-rsa line is derived from the manifest's public_key and the file must be exactly `release@fosterstack-ci ssh-rsa KEY` and a newline. Two copies prove the comparison can fail.
+cat > "$W/ac14.py" <<'PY'
+import importlib.util, json, os, re, subprocess, sys, tempfile
+root, work = sys.argv[1:3]
+policy = os.path.join(root, ".github/policy")
+PRINCIPAL = "release@fosterstack-ci"
+spec = importlib.util.spec_from_file_location("chain_verify", os.path.join(root, "bin/chain-verify.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.check_manifest(policy, window=False)                  # the manifest is the one the offline root key signed (it raises, or exits, if not)
+manifest = json.load(open(os.path.join(policy, "release-key-manifest.json")))
+pem = os.path.join(work, "manifest-key.pem")
+open(pem, "w").write(manifest["public_key"])
+derived = subprocess.run(["ssh-keygen", "-i", "-m", "PKCS8", "-f", pem], capture_output=True, text=True, check=True).stdout.strip()
+parts = derived.split(" ")
+assert len(parts) == 2 and parts[0] == "ssh-rsa", derived
+key = parts[1]
+def problems(path):
+    """why a signer file is not the line of the manifest's key under the CI identity (empty list: it is)"""
+    raw = open(path, "rb").read()
+    out = []
+    if not raw.endswith(b"\n") or raw.count(b"\n") != 1:
+        out.append("not exactly one line ending in a newline")
+    f = raw.decode("utf-8", "replace").rstrip("\n").split(" ")
+    if len(f) != 3:
+        out.append("not exactly the three fields PRINCIPAL ssh-rsa KEY (a comment or a missing field): %r" % f[:2])
+        return out
+    if not re.fullmatch(r"[a-z0-9][a-z0-9@._-]*", f[0]):
+        out.append("the principal %r is not of the form [a-z0-9][a-z0-9@._-]*" % f[0])
+    if f[0] != PRINCIPAL:
+        out.append("the principal is %r, a CI identity %s is wanted, never a person's name or address" % (f[0], PRINCIPAL))
+    if f[1] != "ssh-rsa":
+        out.append("the key type is %r, not ssh-rsa" % f[1])
+    if f[2] != key:
+        out.append("the key is not the public key of the signed manifest")
+    return out
+real = os.path.join(policy, "release_tag_signer")
+if not os.path.isfile(real):
+    print("FAIL the file .github/policy/release_tag_signer does not exist"); sys.exit(1)
+got = problems(real)
+if got:
+    print("FAIL .github/policy/release_tag_signer: " + "; ".join(got)); sys.exit(1)
+# the comparison can fail: another RSA key, another principal, a comment, two lines
+other = subprocess.run(["ssh-keygen", "-q", "-t", "rsa", "-b", "3072", "-N", "", "-f", os.path.join(work, "ac14-other")], capture_output=True, check=True)
+other_key = open(os.path.join(work, "ac14-other.pub")).read().split(" ")[1]
+for name, text, want in (
+        ("another RSA key", "%s ssh-rsa %s\n" % (PRINCIPAL, other_key), "not the public key of the signed manifest"),
+        ("another principal", "someone@example.com ssh-rsa %s\n" % key, "a CI identity"),
+        ("a person's name as the principal", "jane.doe@example.com ssh-rsa %s\n" % key, "a CI identity"),
+        ("a comment field", "%s ssh-rsa %s release key\n" % (PRINCIPAL, key), "three fields"),
+        ("no trailing newline", "%s ssh-rsa %s" % (PRINCIPAL, key), "one line ending in a newline"),
+        ("two lines", "%s ssh-rsa %s\n%s ssh-rsa %s\n" % (PRINCIPAL, key, PRINCIPAL, key), "one line ending in a newline")):
+    cp = os.path.join(work, "ac14-copy")
+    open(cp, "w").write(text)
+    why = problems(cp)
+    if not any(want in w for w in why):
+        print("FAIL a copy with %s is not refused for %r: %s" % (name, want, why)); sys.exit(1)
+print("ok")
+PY
+rc=0; python3 -I "$W/ac14.py" "$root" "$W" > "$W/ac14.out" 2>&1 || rc=$?
+{ [ "$rc" = 0 ] && [ "$(cat "$W/ac14.out")" = ok ]; } && ok "AC14 .github/policy/release_tag_signer is one line 'release@fosterstack-ci ssh-rsa KEY' with exactly the key of the root-signed manifest (and the same comparison refuses another key, another principal, a comment, two lines)" || bad "AC14 release_tag_signer (exit $rc): $(head -c 400 "$W/ac14.out")"
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

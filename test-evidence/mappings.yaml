@@ -2054,6 +2054,17 @@ mappings:
   - ac: REQ-REL-018-AC10
     evidence:
       - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
   - ac: REQ-REL-018-AC11
     evidence:
       - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC12
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC13
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC14
+    evidence:
+      - { type: shell-test, ref: "bin/tag-sign-test.sh" }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-018-AC1, REQ-REL-018-AC2, REQ-REL-018-AC3, REQ-REL-018-AC10, REQ-REL-018-AC11, REQ-CHAIN-001-AC9, REQ-CHAIN-003-AC5, REQ-CHAIN-004-AC1, REQ-CHAIN-004-AC12, REQ-CHAIN-004-AC14, REQ-CHAIN-004-AC19, REQ-CHAIN-005-AC1, REQ-CHAIN-005-AC7, REQ-CHAIN-006-AC1, REQ-REL-017-AC1, REQ-REL-017-AC2, REQ-REL-017-AC10, REQ-REL-017-AC11, REQ-REL-017-AC12, REQ-REL-017-AC15, REQ-REL-017-AC16, REQ-REL-017-AC17
+# proves: REQ-REL-018-AC1, REQ-REL-018-AC2, REQ-REL-018-AC3, REQ-REL-018-AC10, REQ-REL-018-AC11, REQ-REL-018-AC12, REQ-REL-018-AC13, REQ-CHAIN-001-AC9, REQ-CHAIN-003-AC5, REQ-CHAIN-004-AC1, REQ-CHAIN-004-AC12, REQ-CHAIN-004-AC14, REQ-CHAIN-004-AC19, REQ-CHAIN-005-AC1, REQ-CHAIN-005-AC7, REQ-CHAIN-006-AC1, REQ-REL-017-AC1, REQ-REL-017-AC2, REQ-REL-017-AC10, REQ-REL-017-AC11, REQ-REL-017-AC12, REQ-REL-017-AC15, REQ-REL-017-AC16, REQ-REL-017-AC17
 # The release is ONE workflow file, .github/workflows/release.yml (owner rule workflow-grouped-by-purpose, Nov 13 2026), and since v0.4 it runs only on the owner's signed
 # tag (REQ-REL-017). This suite judges that file from the PARSED workflow (never from substrings of the text), once on the real file, which must pass, and on mutated
 # copies, each of which must be refused FOR THE REASON NAMED (a refusal for another reason, or a crash, counts as a failure). What it pins is what the English rows say and nothing more:
@@ -7,12 +7,15 @@
 #   REQ-REL-018-AC1  the one dispatch input, the guards of hotfix-check, sign-tag and cut (event, main, this file), the concurrency group that does not cancel
 #   REQ-REL-018-AC2  hotfix-check: needs nothing, contents/checks/packages read, no environment/id-token/secret, whole-history checkout, --hotfix with the branch name through env, uploads tag-request
 #   REQ-REL-018-AC3  sign-tag (environment sign, KMS literals, the three tag-sign scripts, the only tag signer) and cut (environment agent, App token, checks the request and release_tag_signer, then pushes)
-#   REQ-REL-018-AC10 verify on a tag push only; merge runs bin/release-merge-hotfix.sh for a hotfix release and bin/release-merge.sh otherwise
+#   REQ-REL-018-AC10 verify on a tag push only, with a job output hotfix set from ./hotfix when it exists; merge needs verify and release, takes env HOTFIX from that output, and runs bin/release-merge-hotfix.sh when [ -n "$HOTFIX" ] and bin/release-merge.sh otherwise, never reading branch tips
+#   REQ-REL-018-AC11 release-failed: the hotfix issue says the hotfix is started again by running Release on main with the same branch, which replaces the unreleased tag and draft release (no "no retry", no "once the cause is fixed"); the tag-run issues carry one sentence of the same kind
+#   REQ-REL-018-AC12 cut: whole-history checkout and a fetch of the commit of tag-request/commit before the tag push
+#   REQ-REL-018-AC13 cut: deletes a stale remote tag (only when git ls-remote shows it) and a draft release of it (only when gh release list --json tagName,isDraft shows a draft), before the push, with the App token only
 #   REQ-REL-017-AC2   the job graph: verify first (needs nothing; contents, checks and packages read; no id-token, environment or secret), every job of the tag path needs it, the exact job list
 #   REQ-REL-017-AC10  compare, release-verify and release: their needs, compare's permissions and the call of bin/release-candidate-compare.sh, no Rebuild record or apk comparison in the release
 #   REQ-REL-017-AC11  the seven removed jobs (sign-tag and cut are the hotfix start's now; sign-tag is the third holder of id-token, in the environment sign), rebuild-apk and rebuild-assemble in snapshot mode only, the jobs of the environment sign and the holders of id-token, .github/policy/id-token-jobs.json
 #   REQ-REL-017-AC12  Check on a tag: one job on amd64 with the one scanners step (bin/check-govulncheck.py only), sign-check signing that one record, release-verify without the second chip
-#   REQ-REL-017-AC15  merge: needs release only, environment agent, the auditor App's token for contents write on this repository, bin/release-merge.sh incoming then keep, no key, no identity token
+#   REQ-REL-017-AC15  merge: needs release and verify (REQ-REL-018-AC10), environment agent, the auditor App's token for contents write on this repository, bin/release-merge.sh incoming then keep, no key, no identity token
 #   REQ-REL-017-AC16  release-failed: needs every job of the tag path, contents read and issues write, one issue, no retry
 #   REQ-REL-017-AC17  verify, compare and merge and the scripts they run install no tool, pin every action to a full hash with its version comment, sign nothing keylessly
 #   REQ-CHAIN-001-AC9  the two sign jobs: environment sign, exactly contents read and id-token write, the three KMS federation literals as job env, the only jobs that run a signing command; no other file names the key role
@@ -52,7 +55,7 @@ NEEDS = {   # exactly: the lists the spec states, and the unchanged ones of the 
     "verify": [], "build-apk": [], "build-assemble": ["build-apk"], "sign": ["build-assemble", "compare", "verify"], "rebuild-apk": ["build-assemble"], "rebuild-assemble": ["rebuild-apk"],
     "sign-check": ["build-assemble", "check", "sign"],
     "compare": ["verify", "build-assemble"], "release-verify": ["compare", "sign", "sign-check"],
-    "release": ["verify", "compare", "release-verify", "hostile-verdict"], "merge": ["release"],
+    "release": ["verify", "compare", "release-verify", "hostile-verdict"], "merge": ["release", "verify"],
     "hotfix-check": [], "sign-tag": ["hotfix-check"], "cut": ["hotfix-check", "sign-tag"],      # REQ-REL-018-AC2, AC3
 }
 NEEDS_AT_LEAST = {"check": ["check-govulncheck", "build-assemble"]}
@@ -224,6 +227,18 @@ if "verify" in jobs:      # REQ-REL-018-AC10: verify runs on a tag push only (a 
     vf = norm(jobs["verify"].get("if", ""))
     if vf != S and not (NOT_SNAPSHOT in vf and norm("github.event_name == 'push'") in vf):
         bad.append("verify does not carry inputs.mode != 'snapshot' and github.event_name == 'push' (or the guard S) as its if: it runs on a tag push only (REQ-REL-018-AC10): %s" % jobs["verify"].get("if"))
+if "verify" in jobs:      # REQ-REL-018-AC10: the job output hotfix, set from ./hotfix when it exists and from nothing otherwise
+    vo = (jobs["verify"].get("outputs") or {}).get("hotfix")
+    vm = re.fullmatch(r"\$\{\{\s*steps\.([A-Za-z_][A-Za-z_0-9-]*)\.outputs\.hotfix\s*\}\}", str(vo or ""))
+    vstep = next((x for x in steps_of(jobs["verify"]) if vm and x.get("id") == vm.group(1)), None)
+    if vo is None:
+        bad.append("verify has no job output hotfix (REQ-REL-018-AC10): merge learns from it that the release is a hotfix's")
+    elif not vm or vstep is None:
+        bad.append("verify's job output hotfix does not come from the output hotfix of one of its own steps (${{ steps.<id>.outputs.hotfix }}): %s" % vo)
+    else:
+        vr = vstep.get("run") or ""
+        if not (re.search(r"(\[\[?|test)\s+(-[fes])\s+\"?(\./)?hotfix\"?", vr) and re.search(r"hotfix=", vr) and "GITHUB_OUTPUT" in vr):
+            bad.append("verify's step %s does not set hotfix through $GITHUB_OUTPUT from the file ./hotfix only when that file exists (a test -f hotfix, nothing set otherwise)" % vm.group(1))
 for s in steps_of(jobs.get("release") or {}):
     if "contains(github.ref_name,'-')" in norm(s.get("if", "")):
         bad.append("candidate rule: a step of release carries a tag-name condition (the job's if decides for the whole job)")
@@ -510,6 +525,23 @@ if rf:
         bad.append("release-failed retries or writes something other than the one issue: nothing retries")
     if holds_id_token(rf) or "environment" in rf:
         bad.append("release-failed holds an identity token or an environment")
+    # REQ-REL-018-AC11: the three issue texts (hotfix start, cancelled tag run, failed tag run), in the order of the if / elif / else
+    parts = re.split(r"\n\s*(?:elif|else)\b", t)
+    if len(parts) != 3:
+        bad.append("release-failed does not open one issue from three texts (the hotfix start, the cancelled tag run, the failed tag run: if / elif / else): %d parts" % len(parts))
+    else:
+        hb, cb, fb = parts
+        for w in ("no retry", "once the cause is fixed"):
+            if w in hb.lower():
+                bad.append("the hotfix issue of release-failed still says '%s': it says how the hotfix is started again" % w)
+        for w, label in (("started again", "the hotfix is started again"), ("Release on main", "by running Release on main"), ("same branch", "with the same branch")):
+            if w not in hb:
+                bad.append("the hotfix issue of release-failed does not say %s ('%s')" % (label, w))
+        if not re.search(r"replace", hb) or "tag" not in hb or "draft release" not in hb:
+            bad.append("the hotfix issue of release-failed does not say that the start replaces the unreleased tag and its draft release")
+        for nm, b in (("cancelled", cb), ("failed", fb)):
+            if not all(w in b for w in ("started again", "Release on main", "hotfix branch")) or "replaced" not in b or "published" not in b or "not replaced" not in b:
+                bad.append("the %s tag-run issue of release-failed lacks the sentence: a hotfix is started again by running Release on main with its hotfix branch, its unreleased tag is replaced, a published release is not replaced" % nm)
 
 # ---- verify, compare and merge install no tool and pin their actions (REQ-REL-017-AC17) ---------------------------------------------------------------
 INSTALL = re.compile(r"install-scanner\.sh|install-build-tools|apt-get|\bapt\b|pip3? install|npm (install|i)\b|go install|\bcurl\b|\bwget\b|\bsudo\b|brew install|dpkg -i")
@@ -816,10 +848,33 @@ if cu:
         bad.append("cut does not push the tag (git push)")
     elif t_.find("release_tag_signer") > push.start():
         bad.append("cut pushes before it verifies the tag object against release_tag_signer")
-    if re.search(r"git push[^\n]*(--force|-f\b|\+refs)|--delete|gh run|gh workflow", t_):
-        bad.append("cut forces, deletes or re-runs something: it pushes the one tag")
+    if re.search(r"git push[^\n]*(--force|-f\b|\+refs)|gh run|gh workflow", t_) or [l for l in t_.split("\n") if re.search(r"git push", l) and re.search(r"--delete|:refs", l) and not re.search(r"(--delete\s+\"?refs/tags/|:refs/tags/)", l)]:
+        bad.append("cut force-pushes, re-runs or deletes something other than its own unreleased tag and draft release")
+    # REQ-REL-018-AC12: the clone holds the full history and the requested commit before the push of a tag that names it
+    co = [x for x in cs if "actions/checkout@" in str(x.get("uses"))]
+    if not co or (co[0].get("with") or {}).get("fetch-depth") != "0":
+        bad.append("cut: the checkout does not fetch the whole history (fetch-depth: 0)")
+    pushes = [(m_.start(), m_.group(0)) for m_ in re.finditer(r"git push[^\n]*", t_)]
+    final = [x for x in pushes if not re.search(r"--delete|:refs", x[1])]
+    deletes = [x for x in pushes if re.search(r"--delete|:refs", x[1])]
+    fpos = final[-1][0] if final else None
+    fetch = [m_.start() for m_ in re.finditer(r"git fetch[^\n]*", t_) if re.search(r"commit", m_.group(0).split(" #")[0])]
+    if fpos is not None and not [x for x in fetch if x < fpos]:
+        bad.append("cut does not fetch the commit of tag-request/commit (git fetch with that commit) before it pushes the tag")
+    # REQ-REL-018-AC13: a stale remote tag and a draft release of it are deleted first, each only when it is there, never a published release
+    lsr = [m_.start() for m_ in re.finditer(r"git ls-remote[^\n]*--tags", t_)]
+    if not deletes or not lsr or not [x for x in lsr if x < min(y[0] for y in deletes)] or (fpos is not None and max(y[0] for y in deletes) > fpos):
+        bad.append("cut does not delete a stale remote tag before the push, only when git ls-remote --tags shows it")
+    gl = re.search(r"gh release list[^\n]*--json[^\n]*tagName[^\n]*isDraft|gh release list[^\n]*--json[^\n]*isDraft[^\n]*tagName", t_)
+    gd = [m_.start() for m_ in re.finditer(r"gh release delete", t_)]
+    if not gl or not gd or not (gl.start() < min(gd)) or (fpos is not None and max(gd) > fpos):
+        bad.append("cut does not delete a draft release of the tag before the push, only when gh release list --json tagName,isDraft shows a draft (never a published release)")
+    for x in cs:
+        r_ = x.get("run") or ""
+        if re.search(r"git push|gh release delete", r_) and norm((x.get("env") or {}).get("GH_TOKEN", "")) != norm("${{ steps.%s.outputs.token }}" % (toks[0].get("id") if len(toks) == 1 else "app-token")):
+            bad.append("cut: a step that pushes or deletes does not hold the App token (GH_TOKEN from steps.<id>.outputs.token) alone")
 mg = jobs.get("merge")
-if mg:      # REQ-REL-018-AC10: one step chooses, by a test of origin/hotfix/* branches at the tagged commit, between the hotfix script and the two release-merge.sh calls
+if mg:      # REQ-REL-018-AC10: one step chooses, by [ -n "$HOTFIX" ] (verify's output), between the hotfix script and the two release-merge.sh calls
     hs = [s for s in steps_of(mg) if re.search(r"bin/release-merge-hotfix\.sh", s.get("run") or "")]
     if len(hs) != 1:
         bad.append("merge does not run bin/release-merge-hotfix.sh in exactly one step")
@@ -830,14 +885,18 @@ if mg:      # REQ-REL-018-AC10: one step chooses, by a test of origin/hotfix/* b
             bad.append("merge: the step does not choose with if <test>; then <hotfix script> else <release path> fi")
         else:
             cond, then_, else_ = m.groups()
-            if "hotfix/" not in cond:
-                bad.append("merge: the condition does not tell a hotfix release (the tagged commit is the tip of an origin/hotfix/* branch): %s" % cond.strip())
+            if not re.fullmatch(r"\[\s+-n\s+\"\$\{?HOTFIX\}?\"\s+\]", cond.strip()):
+                bad.append("merge: the condition is not [ -n \"$HOTFIX\" ] (verify's hotfix output decides): %s" % cond.strip())
             if not re.search(r"bin/release-merge-hotfix\.sh\s+\"?\$\{?COMMIT\}?\"?(\s|$)", then_) or "bin/release-merge.sh" in then_:
                 bad.append("merge: the then-branch does not run exactly bin/release-merge-hotfix.sh \"$COMMIT\" (the tagged commit from env)")
             if "release-merge-hotfix" in else_ or len(re.findall(r"bin/release-merge\.sh", else_)) != 2:
                 bad.append("merge: the else-branch is not the release path (bin/release-merge.sh main, then develop) alone")
         if not re.search(r"github\.sha|needs\.verify\.outputs", str((hs[0].get("env") or {}).get("COMMIT", ""))):
             bad.append("merge: COMMIT in the env of the merge step is not the tagged commit")
+        if norm((hs[0].get("env") or {}).get("HOTFIX", "")) != norm("${{ needs.verify.outputs.hotfix }}"):
+            bad.append("merge: HOTFIX in the env of the merge step is not needs.verify.outputs.hotfix: %s" % (hs[0].get("env") or {}).get("HOTFIX"))
+        if re.search(r"for-each-ref|points-at|origin/hotfix", run):
+            bad.append("merge reads branch tips (for-each-ref, points-at or origin/hotfix) to decide: only verify's hotfix output decides")
 print("; ".join(bad) or "ok")
 sys.exit(1 if bad else 0)
 PY
@@ -857,6 +916,17 @@ real = os.path.join(root, ".github/workflows/release.yml")
 base = yaml.load(open(real), Loader=yaml.BaseLoader)
 def hit(xs):   # a comprehension that matched nothing is a mutation that did not apply, never a silent pass
     xs = list(xs); assert xs, "the mutation matched nothing"; return xs
+def _runs(j): return [s for s in d["jobs"][j]["steps"] if "run" in s]
+def drop_lines(j, needle):    # remove every line holding needle from the run texts of a job
+    for s in hit(s for s in _runs(j) if needle in s["run"]):
+        s["run"] = "\n".join(l for l in s["run"].split("\n") if needle not in l) + "\n"
+def to_end(j, needle):        # the lines holding needle go to the end of their step, and the steps holding it to the end of the job
+    for s in hit(s for s in _runs(j) if needle in s["run"]):
+        ls = s["run"].split("\n"); s["run"] = "\n".join([l for l in ls if needle not in l] + [l for l in ls if needle in l]) + "\n"
+    st = d["jobs"][j]["steps"]; d["jobs"][j]["steps"] = [s for s in st if needle not in s.get("run", "")] + [s for s in st if needle in s.get("run", "")]
+def sub_run(j, old, new):     # replace text in every run of a job (the mutation must match)
+    for s in hit(s for s in _runs(j) if old in s["run"]):
+        s["run"] = s["run"].replace(old, new)
 passed = failed = 0
 for names in sorted(glob.glob(os.path.join(work, "cases", "*.name")), key=lambda p: int(os.path.basename(p).split(".")[0])):
     stem = names[:-5]
@@ -864,7 +934,7 @@ for names in sorted(glob.glob(os.path.join(work, "cases", "*.name")), key=lambda
     d = copy.deepcopy(base)
     if edit:
         try:
-            exec(edit, {"d": d, "hit": hit})
+            exec(edit, {"d": d, "hit": hit, "drop_lines": drop_lines, "to_end": to_end, "sub_run": sub_run, "re": __import__("re")})
         except Exception as e:
             failed += 1; print("FAIL %s (the mutation did not apply: %s)" % (name, e)); continue
     flag = "1" if name == "real" else "0"      # the cross-file, script and comment checks read the real tree: once, on the real file
@@ -1119,7 +1189,8 @@ tree_case check-phase-no-govulncheck "does not run bin/check-govulncheck.py and 
 tree_case check-phase-runs-guide "does not run bin/check-govulncheck.py and nothing else" bin/check-phase.sh "t = t + '\nbash bin/check-guide.sh --guide x\n'"
 
 # ---- REQ-REL-017-AC15: merge ----
-case_ merge-needs-more        bad "job merge needs" "$J['merge']['needs'] = ['release', 'verify']"
+case_ merge-needs-more        bad "job merge needs" "$J['merge']['needs'] = ['release', 'verify', 'compare']"
+case_ merge-needs-no-verify   bad "job merge needs" "$J['merge']['needs'] = ['release']"
 case_ merge-needs-release-verify bad "job merge needs" "$J['merge']['needs'] = ['release-verify']"
 case_ merge-environment-gone  bad "merge is not in the environment agent" "$J['merge'].pop('environment')"
 case_ merge-environment-release bad "merge is not in the environment agent" "$J['merge']['environment'] = 'release'"
@@ -1440,7 +1511,7 @@ case_ cut-ignores-requested-tag    bad "cut does not read tag-request/tag and ta
 case_ cut-no-signer-check          bad "cut does not verify the tag object against .github/policy/release_tag_signer" "hit(s.__setitem__('run', s['run'].replace('release_tag_signer', 'allowed_signers')) for s in $CU['steps'] if 'release_tag_signer' in s.get('run', ''))"
 case_ cut-pushes-first             bad "cut pushes before it verifies" "$CU['steps'].insert(1, {'run': 'git push origin HEAD:refs/tags/x'})"
 case_ cut-no-push                  bad "cut does not push the tag" "hit(s.__setitem__('run', s['run'].replace('git push', 'git show-ref')) for s in $CU['steps'] if 'git push' in s.get('run', ''))"
-case_ cut-force-push               bad "cut forces, deletes or re-runs" "hit(s.__setitem__('run', s['run'].replace('git push', 'git push --force')) for s in $CU['steps'] if 'git push' in s.get('run', ''))"
+case_ cut-force-push               bad "cut force-pushes, re-runs or deletes something other than" "hit(s.__setitem__('run', s['run'].replace('git push', 'git push --force')) for s in $CU['steps'] if 'git push' in s.get('run', ''))"
 case_ cut-checks-out-branch        bad "hotfix job cut checks out" "hit(s.setdefault('with', {}).__setitem__('ref', 'refs/heads/hotfix/x') for s in $CU['steps'] if 'actions/checkout@' in str(s.get('uses')))"
 
 # ---- REQ-REL-017-AC11 (amended by REQ-REL-018-AC3): who holds the identity token and who is in the environment sign ----
@@ -1457,7 +1528,7 @@ case_ merge-no-hotfix-step         bad "merge does not run bin/release-merge-hot
 case_ merge-hotfix-step-twice      bad "merge does not run bin/release-merge-hotfix.sh in exactly one step" "$MG['steps'].append(dict([s for s in $MG['steps'] if 'release-merge-hotfix' in s.get('run', '')][0]))"
 case_ merge-no-if-else             bad "merge: the step does not choose" "hit(s.__setitem__('run', s['run'].replace('else', 'elif true; then')) for s in [s for s in $MG['steps'] if 'release-merge-hotfix' in s.get('run', '')])"
 case_ merge-hotfix-without-commit  bad "the then-branch does not run exactly bin/release-merge-hotfix.sh" "hit(s.__setitem__('run', s['run'].replace('release-merge-hotfix.sh \"\$COMMIT\"', 'release-merge-hotfix.sh')) for s in [s for s in $MG['steps'] if 'release-merge-hotfix' in s.get('run', '')])"
-case_ merge-never-tells-hotfix     bad "does not tell a hotfix release" "hit(s.__setitem__('run', s['run'].replace('hotfix/', 'x/')) for s in [s for s in $MG['steps'] if 'release-merge-hotfix' in s.get('run', '')])"
+case_ merge-condition-not-output   bad "merge: the condition is not [ -n" 'sub_run("merge", "-n " + chr(34) + chr(36) + "HOTFIX", "-n " + chr(34) + chr(36) + "COMMIT")'
 case_ merge-hotfix-in-else-too     bad "the else-branch is not the release path" "hit(s.__setitem__('run', s['run'].replace('else', 'else\\n bash bin/release-merge-hotfix.sh \"\$COMMIT\"')) for s in [s for s in $MG['steps'] if 'release-merge-hotfix' in s.get('run', '')])"
 case_ merge-release-in-then-too    bad "the then-branch does not run exactly" "hit(s.__setitem__('run', s['run'].replace('then', 'then\\n bash bin/release-merge.sh main \"\$COMMIT\" incoming x', 1)) for s in [s for s in $MG['steps'] if 'release-merge-hotfix' in s.get('run', '')])"
 case_ merge-else-one-call-only     bad "the else-branch is not the release path" "hit(s.__setitem__('run', s['run'].replace('bash bin/release-merge.sh develop', 'echo develop')) for s in [s for s in $MG['steps'] if 'release-merge-hotfix' in s.get('run', '')])"
@@ -1468,6 +1539,45 @@ for jn in hotfix-check sign-tag cut; do
 done
 case_ release-failed-not-on-dispatch bad "release-failed does not run after a failed hotfix start" "$J['release-failed']['if'] = $J['release-failed']['if'].replace(\"|| github.event_name == 'workflow_dispatch'\", '')"
 case_ release-failed-writes-more   bad "release-failed does not hold exactly contents read and issues write" "$J['release-failed']['permissions']['contents'] = 'write'"
+
+case_ merge-no-hotfix-env          bad "HOTFIX in the env of the merge step is not needs.verify.outputs.hotfix" 'hit(s["env"].pop("HOTFIX") for s in d["jobs"]["merge"]["steps"] if "release-merge-hotfix" in s.get("run", ""))'
+case_ merge-hotfix-env-literal     bad "HOTFIX in the env of the merge step is not needs.verify.outputs.hotfix" 'hit(s["env"].__setitem__("HOTFIX", "hotfix/x") for s in d["jobs"]["merge"]["steps"] if "release-merge-hotfix" in s.get("run", ""))'
+case_ merge-hotfix-env-other-job   bad "HOTFIX in the env of the merge step is not needs.verify.outputs.hotfix" 'hit(s["env"].__setitem__("HOTFIX", "${{ needs.release.outputs.hotfix }}") for s in d["jobs"]["merge"]["steps"] if "release-merge-hotfix" in s.get("run", ""))'
+case_ merge-reads-for-each-ref     bad "merge reads branch tips" 'sub_run("merge", "bin/release-merge-hotfix.sh", "git for-each-ref refs/remotes/origin/hotfix; bin/release-merge-hotfix.sh")'
+case_ merge-reads-points-at        bad "merge reads branch tips" 'sub_run("merge", "bin/release-merge-hotfix.sh", "git branch -r --points-at x; bin/release-merge-hotfix.sh")'
+case_ merge-reads-origin-hotfix    bad "merge reads branch tips" 'sub_run("merge", "bin/release-merge-hotfix.sh", "git rev-parse origin/hotfix/x; bin/release-merge-hotfix.sh")'
+# ---- REQ-REL-018-AC10: verify's job output hotfix ----
+case_ verify-no-hotfix-output      bad "verify has no job output hotfix" 'd["jobs"]["verify"].pop("outputs")'
+case_ verify-output-literal        bad "verify's job output hotfix does not come from" 'd["jobs"]["verify"]["outputs"]["hotfix"] = "hotfix/x"'
+case_ verify-output-unknown-step   bad "verify's job output hotfix does not come from" 'd["jobs"]["verify"]["outputs"]["hotfix"] = "${{ steps.nope.outputs.hotfix }}"'
+case_ verify-output-always-set     bad 'does not set hotfix through $GITHUB_OUTPUT from the file ./hotfix only when that file exists' 'hit(s.__setitem__("run", "echo \"hotfix=$(cat hotfix)\" >> \"$GITHUB_OUTPUT\"\n") for s in d["jobs"]["verify"]["steps"] if "GITHUB_OUTPUT" in s.get("run", ""))'
+case_ verify-step-sets-nothing     bad 'does not set hotfix through $GITHUB_OUTPUT from the file ./hotfix only when that file exists' 'hit(s.__setitem__("run", "true\n") for s in d["jobs"]["verify"]["steps"] if "GITHUB_OUTPUT" in s.get("run", ""))'
+# ---- REQ-REL-018-AC12: cut holds the whole history and the requested commit before it pushes ----
+case_ cut-shallow-checkout         bad "cut: the checkout does not fetch the whole history" 'hit(s["with"].pop("fetch-depth", None) is None or s["with"].pop("fetch-depth", None) for s in d["jobs"]["cut"]["steps"] if "actions/checkout@" in str(s.get("uses")))'
+case_ cut-shallow-depth-one        bad "cut: the checkout does not fetch the whole history" 'hit(s["with"].__setitem__("fetch-depth", "1") for s in d["jobs"]["cut"]["steps"] if "actions/checkout@" in str(s.get("uses")))'
+case_ cut-no-commit-fetch          bad "cut does not fetch the commit of tag-request/commit" 'drop_lines("cut", "git fetch")'
+case_ cut-fetches-main-only        bad "cut does not fetch the commit of tag-request/commit" 'sub_run("cut", "git fetch", "git fetch -q origin main #")'
+case_ cut-fetch-after-push         bad "cut does not fetch the commit of tag-request/commit" 'to_end("cut", "git fetch")'
+# ---- REQ-REL-018-AC13: cut replaces a stale tag and a draft release of it ----
+case_ cut-no-ls-remote             bad "cut does not delete a stale remote tag before the push, only when git ls-remote --tags shows it" 'drop_lines("cut", "git ls-remote")'
+case_ cut-no-tag-delete            bad "cut does not delete a stale remote tag before the push" 'drop_lines("cut", ":refs/tags")'
+case_ cut-tag-delete-after-push    bad "cut does not delete a stale remote tag before the push" 'to_end("cut", ":refs/tags")'
+case_ cut-no-draft-list            bad "cut does not delete a draft release of the tag before the push" 'drop_lines("cut", "gh release list")'
+case_ cut-no-draft-delete          bad "cut does not delete a draft release of the tag before the push" 'drop_lines("cut", "gh release delete")'
+case_ cut-draft-delete-after-push  bad "cut does not delete a draft release of the tag before the push" 'to_end("cut", "gh release delete")'
+case_ cut-draft-not-asked          bad "cut does not delete a draft release of the tag before the push, only when gh release list --json tagName,isDraft shows a draft" 'sub_run("cut", "isDraft", "isPrerelease")'
+case_ cut-deletes-a-branch         bad "cut force-pushes, re-runs or deletes something other than" 'd["jobs"]["cut"]["steps"][-1]["run"] = d["jobs"]["cut"]["steps"][-1]["run"] + "\ngit push origin :refs/heads/develop\n"'
+case_ cut-delete-other-token       bad "cut: a step that pushes or deletes does not hold the App token" 'hit(s.setdefault("env", {}).__setitem__("GH_TOKEN", "${{ github.token }}") for s in d["jobs"]["cut"]["steps"] if "gh release delete" in s.get("run", ""))'
+case_ cut-push-other-token         bad "cut: a step that pushes or deletes does not hold the App token" 'hit(s.setdefault("env", {}).__setitem__("GH_TOKEN", "${{ github.token }}") for s in d["jobs"]["cut"]["steps"] if "git push" in s.get("run", ""))'
+case_ cut-delete-before-verify     bad "cut pushes before it verifies" 'd["jobs"]["cut"]["steps"].insert(1, {"run": "git push origin :refs/tags/x"})'
+# ---- REQ-REL-018-AC11: what release-failed says about starting the hotfix again ----
+case_ failed-hotfix-says-no-retry  bad "the hotfix issue of release-failed still says 'no retry'" 'sub_run("release-failed", "--body \"", "--body \"This is abandoned (no retry). ")'
+case_ failed-hotfix-says-once-fixed bad "still says 'once the cause is fixed'" 'sub_run("release-failed", "--body \"", "--body \"Start it again once the cause is fixed. ")'
+case_ failed-hotfix-no-main        bad "the hotfix issue of release-failed does not say by running Release on main" 'sub_run("release-failed", "Release on main", "Release")'
+case_ failed-hotfix-no-same-branch bad "the hotfix issue of release-failed does not say with the same branch" 'sub_run("release-failed", "same branch", "branch")'
+case_ failed-hotfix-no-replace     bad "does not say that the start replaces the unreleased tag and its draft release" 'sub_run("release-failed", "replace", "keep")'
+case_ failed-tag-run-no-sentence   bad "tag-run issue of release-failed lacks the sentence" 'sub_run("release-failed", "not replaced", "kept")'
+case_ failed-tag-run-no-hotfix-branch bad "tag-run issue of release-failed lacks the sentence" 'sub_run("release-failed", "hotfix branch", "branch")'
 
 python3 "$work/runner.py" "$root" "$work"
 read -r batch_pass batch_fail < "$work/counts"

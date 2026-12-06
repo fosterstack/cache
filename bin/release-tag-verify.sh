@@ -7,7 +7,7 @@
 # origin/hotfix/NAME branch that holds main's tip and whose VERSION is main's with the patch raised by one. Every commit in origin/main..commit is signed by an allowed
 # signer or by GitHub's web-flow key pinned in origin/main:.github/policy/github-web-flow.gpg. The signer files are read from origin/main, never from the tag's own tree.
 # The commit's two CI check runs passed, and the candidate CI built for it is in the private registry (its name is x.y.z-g<12 hex>).
-# Needs gh and skopeo (the runner's own) and GITHUB_REPOSITORY. Exit 0 and ./candidate.json (with --hotfix also ./tag-request/{tag,commit,time,notes.md}), or exit 1 and
+# Needs gh and skopeo (the runner's own) and GITHUB_REPOSITORY. Exit 0 and ./candidate.json (with --hotfix also ./tag-request/{tag,commit,time,notes.md}; for a release key's tag ./hotfix holds the branch name), or exit 1 and
 # one stderr line "release-tag-verify: <what>".
 set -euo pipefail
 die() { echo "release-tag-verify: $*" >&2; exit 1; }
@@ -72,7 +72,12 @@ check_commit() {
 
 if [ "$1" = --hotfix ]; then
   hotfix_facts "$2"
-  [ -z "$(git rev-parse --verify -q "refs/tags/$tag" || true)" ] || die "the tag $tag exists already"
+  # a tag an earlier failed run left stands in the way of nothing: the start replaces it. A published release or a run still going keeps it.
+  if [ -n "$(git rev-parse --verify -q "refs/tags/$tag" || true)" ]; then
+    if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > /dev/null 2>&1; then die "the tag $tag has a published release"; fi
+    runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=$tag&per_page=100") || die "cannot read the runs of $tag"
+    [ "$(jq '[.workflow_runs[] | select(.status != "completed")] | length' <<< "$runs")" = 0 ] || die "a run of the tag $tag is still going"
+  fi
   check_commit
   mkdir -p tag-request
   printf '%s' "$tag" > tag-request/tag
@@ -106,3 +111,5 @@ else
   [ "$given" = "$tag" ] || die "the tag $given is not $tag, the version of ${ref#refs/remotes/}"
 fi
 check_commit
+# the merge job reads this to tell a hotfix from a release, so it needs no branch tip
+[ -z "${ref:-}" ] || printf '%s' "${ref#refs/remotes/origin/}" > hotfix

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-018-AC4, REQ-REL-018-AC5, REQ-REL-018-AC6, REQ-REL-018-AC7, REQ-REL-018-AC8
+# proves: REQ-REL-018-AC4, REQ-REL-018-AC5, REQ-REL-018-AC6, REQ-REL-018-AC7, REQ-REL-018-AC8, REQ-REL-018-AC10, REQ-REL-018-AC13
 # The hotfix start of Release (REQ-REL-018): bin/release-tag-verify.sh --hotfix hotfix/NAME checks a hotfix branch before anything that holds a key starts and writes the tag request
-# (AC4-AC6); bin/release-tag-verify.sh vX.Y.Z accepts a tag signed by the RELEASE key only on the tip of a hotfix branch that passes the same checks, and still accepts the owner's key only
-# on the tip of release/vX.Y (AC7); bin/tag-sign-prepare.sh takes the commit from tag-request/commit, not from GITHUB_SHA (AC8).
+# (AC4-AC6, and AC13: a tag an earlier failed run left is no obstacle, a published release or a run still going is); bin/release-tag-verify.sh vX.Y.Z accepts a tag signed by the RELEASE key only on the tip of a hotfix branch that passes the same checks, and still accepts the owner's key only
+# on the tip of release/vX.Y (AC7), and on the release-key path alone writes ./hotfix, the branch name, for the merge job (AC10); bin/tag-sign-prepare.sh takes the commit from tag-request/commit, not from GITHUB_SHA (AC8).
 # Every case builds a real throwaway origin (bare) and clone with ssh-signed tags and commits and a gpg-signed commit (a throwaway key stands in for GitHub's web-flow key, pinned on
 # origin/main). `gh` and `skopeo` are fakes first on PATH (as in bin/release-tag-verify-test.sh): they answer from fixture files and log their calls, nothing touches the network.
 # The owner's tag key is `good` (listed in origin/main:.github/policy/allowed_signers, which also signs the commits). The release key is `rel`, listed in
@@ -37,7 +37,9 @@ GNUPGHOME="$work/gpg-webflow" gpg --armor --export > "$work/webflow.pub.asc"
 mkdir "$work/fakebin"
 cat > "$work/fakebin/gh" <<'EOF'
 #!/usr/bin/env bash
-# fake gh: only `gh api repos/$GITHUB_REPOSITORY/commits/<sha>/check-runs [flags]`; answers from $FIX/checkruns-<sha>.json, applies --jq/-q with jq
+# fake gh: `gh api repos/$GITHUB_REPOSITORY/commits/<sha>/check-runs [flags]` answers from $FIX/checkruns-<sha>.json, applies --jq/-q with jq;
+# `gh api repos/$GITHUB_REPOSITORY/releases/tags/<tag>` exits 0 when $FIX/published-<tag> exists, else 1 (no such release);
+# `gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=<tag>&per_page=100"` prints $FIX/runs-<tag>.json, else {"workflow_runs":[]}
 echo "gh $*" >> "$FIX/calls.log"
 [ "${1:-}" = api ] || { echo "fake gh: only api is faked: $*" >&2; exit 99; }
 shift
@@ -50,7 +52,16 @@ while [ $# -gt 0 ]; do
     *) path=$1; shift ;;
   esac
 done
+raw=${path#/}
 path=${path%%\?*}
+case "$raw" in
+  "repos/$GITHUB_REPOSITORY/releases/tags/"*) [ -f "$FIX/published-${raw##*/}" ] && { echo '{"tag_name": "published"}'; exit 0; }; echo '{"message": "Not Found"}'; exit 1 ;;
+  "repos/$GITHUB_REPOSITORY/actions/runs?branch="*"&per_page=100")
+    t=${raw#*branch=}; t=${t%%&*}
+    f="$FIX/runs-$t.json"; [ -f "$f" ] || { f="$FIX/runs-none.json"; echo '{"workflow_runs": []}' > "$f"; }
+    if [ -n "$jq_expr" ]; then jq -r "$jq_expr" "$f"; else cat "$f"; fi
+    exit 0 ;;
+esac
 sha=$(sed -n "s#^repos/$GITHUB_REPOSITORY/commits/\([0-9a-f]\{40\}\)/check-runs\$#\1#p" <<< "${path#/}")
 [ -n "$sha" ] || { echo "fake gh: unexpected api path: $path" >&2; exit 99; }
 f="$FIX/checkruns-$sha.json"
@@ -146,7 +157,7 @@ hot_standard() {
 }
 # run_hotfix ARG...: `release-tag-verify.sh ARG...` in the clone with the fakes first on PATH; rc, $R/err, $R/out. Starts with no candidate.json and no tag-request in the clone.
 run_hotfix() {
-  rc=0; rm -rf "$R/clone/candidate.json" "$R/clone/tag-request"
+  rc=0; rm -rf "$R/clone/candidate.json" "$R/clone/tag-request" "$R/clone/hotfix"
   t0=$(date +%s)
   ( cd "$R/clone" && PATH="$work/fakebin:$PATH" GITHUB_REPOSITORY=fosterstack/cache GH_TOKEN=test-token-not-real GITHUB_SHA=ffffffffffffffffffffffffffffffffffffffff \
       bash "$script" "$@" ) > "$R/out" 2> "$R/err" || rc=$?
@@ -160,6 +171,7 @@ refused() {
   if [ "$rc" != 1 ]; then bad "$name: exit $rc, wanted 1 (stderr: $(head -c 200 "$R/err"))"; return; fi
   if [ -e "$R/clone/candidate.json" ]; then bad "$name: candidate.json was written on a refusal"; return; fi
   if [ -e "$R/clone/tag-request" ]; then bad "$name: tag-request was written on a refusal"; return; fi
+  if [ -e "$R/clone/hotfix" ]; then bad "$name: ./hotfix was written on a refusal"; return; fi
   if [ "$lines" != 1 ] || ! head -1 "$R/err" | grep -q '^release-tag-verify: '; then bad "$name: stderr is not the one line 'release-tag-verify: ...': $(head -c 300 "$R/err")"; return; fi
   if [ -n "$words" ]; then
     local IFS='|'
@@ -268,12 +280,29 @@ version_case "numeric, not text: 1.1.10 when main is 1.1.1 (nine patches above)"
 hot_standard version-main-not-plain 1.1.x 1.1.1; publish; run_hotfix --hotfix hotfix/fix-a
 refused "AC5 main's own VERSION is not plain x.y.z" "version"
 
+# AC13: a tag that exists is refused only when a release of it is published or a run of it is going; a tag an earlier failed run left (and its draft release) is replaced
+runs_json() { # runs_json TAG STATUS...: the fixture of the runs of that tag
+  local t=$1; shift
+  printf '%s\n' "$@" | jq -R -s '{workflow_runs: [split("\n")[] | select(length>0) | {status: ., name: "Release"}]}' > "$FIX/runs-$t.json"
+}
 hot_standard tag-exists; "${S[@]}" tag -a -m "an earlier tag of the same name" v1.1.1 main; publish; run_hotfix --hotfix hotfix/fix-a
-refused "AC5 the tag v1.1.1 already exists (on another commit)" "v1.1.1|exist"
+accepted_candidate "AC13 the tag v1.1.1 stands (on another commit), no release, no run: the start goes on" v1.1.1 1.1.1 "$tip"
 hot_standard tag-exists-same; "${S[@]}" -c gpg.format=ssh -c "user.signingkey=$work/keys/rel" tag -s -m "already cut" v1.1.1 hotfix/fix-a; publish; run_hotfix --hotfix hotfix/fix-a
-refused "AC5 the tag v1.1.1 already exists on this very tip (a second start of the same hotfix)" "v1.1.1|exist"
+accepted_candidate "AC13 the tag v1.1.1 stands on this very tip, an earlier run failed: started again" v1.1.1 1.1.1 "$tip"
+if had_call "releases/tags/v1.1.1"; then ok "AC13 the published releases were asked about the stale tag"; else bad "AC13 gh was not asked for releases/tags/v1.1.1: $(cat "$FIX/calls.log")"; fi
+if had_call "actions/runs?branch=v1.1.1&per_page=100"; then ok "AC13 the runs of the tag were asked for"; else bad "AC13 gh was not asked for actions/runs?branch=v1.1.1&per_page=100: $(cat "$FIX/calls.log")"; fi
 hot_standard tag-exists-light; "${S[@]}" tag v1.1.1 main; publish; run_hotfix --hotfix hotfix/fix-a
-refused "AC5 a lightweight tag v1.1.1 already exists" "v1.1.1|exist"
+accepted_candidate "AC13 a lightweight tag v1.1.1 stands, no release, no run: the start goes on" v1.1.1 1.1.1 "$tip"
+hot_standard tag-exists-completed-runs; "${S[@]}" tag -a -m "earlier" v1.1.1 main; runs_json v1.1.1 completed completed; publish; run_hotfix --hotfix hotfix/fix-a
+accepted_candidate "AC13 the tag stands and every run of it is completed: the start goes on" v1.1.1 1.1.1 "$tip"
+hot_standard tag-published; "${S[@]}" tag -a -m "earlier" v1.1.1 main; : > "$FIX/published-v1.1.1"; publish; run_hotfix --hotfix hotfix/fix-a
+refused "AC5 the tag v1.1.1 stands and a published release carries it" "published"
+hot_standard tag-published-completed; "${S[@]}" tag -a -m "earlier" v1.1.1 main; : > "$FIX/published-v1.1.1"; runs_json v1.1.1 completed; publish; run_hotfix --hotfix hotfix/fix-a
+refused "AC5 a published release, every run completed: still refused for the release" "published"
+for st in in_progress queued; do
+  hot_standard "tag-running-$st"; "${S[@]}" tag -a -m "earlier" v1.1.1 main; runs_json v1.1.1 completed "$st"; publish; run_hotfix --hotfix hotfix/fix-a
+  refused "AC5 the tag v1.1.1 stands and one of its runs is $st" "running|going|progress|run"
+done
 hot_standard tag-other-exists; "${S[@]}" tag -a -m "other" v1.1.2 main; publish; run_hotfix --hotfix hotfix/fix-a
 accepted_candidate "AC5 a tag of another version (v1.1.2) is no obstacle" v1.1.1 1.1.1 "$tip"
 
@@ -352,6 +381,7 @@ tag_hot() { # tag_hot NAME [KEY [REV]]: hot_standard, then the tag v1.1.1 by KEY
 }
 tag_hot tag-accept; run_hotfix v1.1.1
 accepted_candidate "AC7 a tag signed by the release key on the tip of a hotfix branch that passes every check" v1.1.1 1.1.1 "$tip"
+if [ -f "$R/clone/hotfix" ] && [ "$(cat "$R/clone/hotfix"; echo x)" = "hotfix/fix-ax" ]; then ok "AC10 the release-key path writes ./hotfix: hotfix/fix-a with no newline"; else bad "AC10 ./hotfix is not 'hotfix/fix-a' without a newline: $(od -c "$R/clone/hotfix" 2>&1 | head -2)"; fi
 hot_standard tag-accept-ten 1.1.9; tag_signed v1.1.10 rel; publish; run_hotfix v1.1.10
 accepted_candidate "AC7 a patch number is compared as a number (v1.1.10 on a hotfix of main 1.1.9)" v1.1.10 1.1.10 "$tip"
 
@@ -414,6 +444,7 @@ refused "AC7 the release key's tag on a hotfix tip that does not hold main's tip
 hot_standard owner-on-release; "${S[@]}" checkout -q main; "${S[@]}" checkout -q -b release/v1.2; echo 1.2.0 > "$R/seed/VERSION"; cm good "release 1.2.0"; cm webflow "second commit"
 rtip=$("${S[@]}" rev-parse HEAD); green "$rtip"; candidates 1.2.0 "$rtip"; tag_signed v1.2.0 good; publish; run_hotfix v1.2.0
 accepted_candidate "AC7 the owner's tag on the tip of release/v1.2 still passes" v1.2.0 1.2.0 "$rtip"
+if [ ! -e "$R/clone/hotfix" ]; then ok "AC10 the owner's tag path writes no ./hotfix"; else bad "AC10 ./hotfix was written on the owner's tag path: $(cat "$R/clone/hotfix")"; fi
 hot_standard owner-on-release-later; "${S[@]}" checkout -q main; "${S[@]}" checkout -q -b release/v1.2; echo 1.2.0 > "$R/seed/VERSION"; cm good "release 1.2.0"; tag_signed v1.2.0 good
 cm good "a later commit"; rtip=$("${S[@]}" rev-parse HEAD); green "$rtip"; candidates 1.2.0 "$rtip"; publish; run_hotfix v1.2.0
 refused "AC7 the owner's tag, a later commit on release/v1.2: still refused" "release/v1.2|branch|tip|latest"
