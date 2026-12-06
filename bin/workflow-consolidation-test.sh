@@ -311,7 +311,7 @@ case_acc pr-trigger-back       bad "d['on']['pull_request'] = ''"
 case_acc dispatch-added        bad "d['on']['workflow_dispatch'] = ''"
 
 # ---------------------------------------------------------------------------------------------------------------------
-# v0.4 part 2: scan.yml is deleted. Its scanning is the candidate job of ci.yml (judged by .github/agent/tests/ci-workflow-test.sh) and its `reproducibility` check goes with it: the one
+# v0.4 part 2: scan.yml is deleted. Its scanning is the candidate job of ci.yml (judged by ci-workflow-test.sh) and its `reproducibility` check goes with it: the one
 # build code of .github/scripts/build.sh runs once per push, and the release chain's own Rebuild jobs are the ones the release relies on (the old PR 5 cases of scan.yml are removed with it).
 if [ -e "$root/.github/workflows/scan.yml" ]; then echo "FAIL: scan.yml still exists"; failn=$((failn+1)); else pass=$((pass+1)); echo "PASS no scan.yml"; fi
 if grep -rlE '(^|[^a-z-])scan\.yml' "$root/.github/workflows" > /dev/null; then echo "FAIL: a workflow still names scan.yml"; failn=$((failn+1)); else pass=$((pass+1)); echo "PASS no workflow names scan.yml"; fi
