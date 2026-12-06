@@ -72,7 +72,7 @@ def mutate(wfs, how):
     elif how == "verify-in-sign":
         jobs["verify"] = dict(extra, permissions={"contents": "read"}, env={})
     elif how == "workflow-level-token":
-        w["ci.yml"]["jobs"]["ci"].pop("permissions", None)   # the one job of ci.yml has a block of its own (CodeQL's upload); without it the job inherits the workflow's
+        w["ci.yml"]["jobs"]["build"].pop("permissions", None)   # the per-chip job build of ci.yml has a block of its own (CodeQL's upload); without it the job inherits the workflow's
         w["ci.yml"]["permissions"] = {"id-token": "write"}; w["ci.yml"]["env"] = {"AWS_ROLE_ARN": "arn:aws:iam::1:role/fosterstack-cache-release-signing"}
     return w
 

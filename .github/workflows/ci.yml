@@ -267,7 +267,7 @@ jobs:
         if: matrix.chip == 'amd64'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
-  # One image for both chips from the two chips' apks, scanned by Grype and OSV-Scanner (Amazon Inspector scans at release), then pushed to the private package with its git tag. Findings block at any severity,
+  # One image for both chips from the two chips' apks, scanned by the two scanners of the old scan workflow, then pushed to the private package with its git tag. Findings block at any severity,
   # with the published VEX document the only exception; a scanner that cannot run is a failure, never a clean pass. Dependabot's push gets a read-only token, so its candidate is built and
   # scanned and not pushed.
   candidate:
@@ -278,7 +278,10 @@ jobs:
     permissions:
       contents: write    # the candidate's git tag
       packages: write    # the private candidate package
+      id-token: write    # Amazon Inspector's ScanSbom-only role, by OIDC
     env:
+      INSPECTOR_ROLE: arn:aws:iam::821302803867:role/fosterstack-cache-inspector-scan
+      INSPECTOR_REGION: us-east-1
       PACKAGE: ghcr.io/fosterstack/cache-candidates
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -302,8 +305,8 @@ jobs:
         run: bash .github/scripts/build.sh image
       - name: install grype (pinned by checksum)
         run: bash bin/install-scanner.sh grype
-      - name: install osv-scanner (pinned by checksum)
-        run: bash bin/install-scanner.sh osv-scanner
+      - name: install inspector-sbomgen (pinned by checksum)
+        run: bash bin/install-scanner.sh inspector-sbomgen
       # Each single-arch child is made into a docker-save tar of its own blobs, which both scanners read without a Docker daemon.
       - name: make a tar of every variant and platform child
         run: |
@@ -333,30 +336,29 @@ jobs:
           done < /tmp/refs.txt
           for a in dist/*.tar.gz; do g "file:${a}" "${a#dist/}" || rc=1; done
           exit "$rc"
-      - name: OSV-Scanner every image tar and the Go modules
+      - name: Amazon Inspector - assume the ScanSbom-only role (OIDC, no stored secret)
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
+        with:
+          role-to-assume: ${{ env.INSPECTOR_ROLE }}
+          aws-region: ${{ env.INSPECTOR_REGION }}
+          role-session-name: cache-ci-scan-${{ github.run_id }}
+      - name: Amazon Inspector scan every image tar
         run: |
-          set +e -uo pipefail   # every target is scanned before the verdict
-          echo "## OSV-Scanner" >> "$GITHUB_STEP_SUMMARY"
+          set +e -uo pipefail   # every image is scanned before the verdict
+          [ "$(grep -c . /tmp/refs.txt)" -eq 4 ] || { echo "::error::Inspector was not given the four image references" >&2; exit 2; }
+          mkdir -p /tmp/insp
+          echo "## Amazon Inspector" >> "$GITHUB_STEP_SUMMARY"
           rc=0
-          o() { # <label> <image|source> <path>...: exit 1 is a finding, any other failure or an empty inventory is a scan that did not run
-            local label=$1 kind=$2 c n flags=(); shift 2
-            [ "$kind" != image ] || flags=(--archive)
-            osv-scanner scan "$kind" "${flags[@]}" --all-vulns --all-packages --format json "$@" > /tmp/osv.json; c=$?
-            n=$(jq '[.results[]?.packages[]?] | length' /tmp/osv.json 2>/dev/null) || n=0
-            if [ "$c" -ne 0 ] && [ "$c" -ne 1 ]; then echo "::error::osv-scanner could not scan ${label} (exit ${c})" >&2; rc=2; return; fi
-            if [ "${n:-0}" -eq 0 ]; then echo "::error::osv-scanner found no packages in ${label}" >&2; rc=2; return; fi
-            echo "- ${label}: ${n} packages, exit ${c}" >> "$GITHUB_STEP_SUMMARY"
-            if [ "$c" -eq 1 ]; then
-              echo "::error::osv-scanner: ${label} has findings" >&2
-              jq -r '.results[]?.packages[]? | select((.vulnerabilities // []) | length > 0) | "  " + .package.name + "@" + .package.version + ": " + ([.vulnerabilities[].id] | join(" "))' /tmp/osv.json >&2
-              [ "$rc" -eq 0 ] && rc=1
-            fi
-          }
           while read -r ref; do
             tag="${ref##*:}"
-            o "${tag}" image "/tmp/arc/${tag}.tar"
+            inspector-sbomgen container --image "/tmp/arc/${tag}.tar" --outfile "/tmp/insp/${tag}.sbom.json" --disable-progress-bar \
+              || { echo "::error::inspector-sbomgen could not inventory ${ref}" >&2; rc=2; continue; }
+            aws inspector-scan scan-sbom --sbom "file:///tmp/insp/${tag}.sbom.json" --output-format CYCLONE_DX_1_5 > "/tmp/insp/${tag}.findings.json" \
+              || { echo "::error::inspector-scan:ScanSbom failed for ${ref}" >&2; rc=2; continue; }
+            out=$(python3 bin/inspector-gate.py "${tag}" "/tmp/insp/${tag}.sbom.json" "/tmp/insp/${tag}.findings.json" .vex/fosterstack-cache.openvex.json) && c=0 || c=$?
+            echo "${out}"; echo "- ${out%%$'\n'*}" >> "$GITHUB_STEP_SUMMARY"
+            [ "$c" -gt "$rc" ] && rc=$c
           done < /tmp/refs.txt
-          o "the Go modules" source go.mod tools/requirements/go.mod
           exit "$rc"
       # The push comes last, after both scanners passed.
       - name: push the candidate images to the private package

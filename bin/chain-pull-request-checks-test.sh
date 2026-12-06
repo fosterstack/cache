@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-014-AC1, REQ-REL-014-AC2, REQ-REL-014-AC3
-# Pull requests run dependabot-auto-merge.yml alone (v0.4 part 2: scan.yml is gone); ci.yml (the job ci, checks ci (amd64) and ci (arm64), and the job candidate, check candidate) runs on push to every
+# Pull requests run dependabot-auto-merge.yml alone (v0.4 part 2: scan.yml is gone); ci.yml (the job build, checks build (amd64) and build (arm64); the job candidate, check candidate; and the job ci, which needs both, checks ci (amd64) and ci (arm64)) runs on push to every
 # branch only, so a pull request is checked by the push run of its latest commit (v0.4); every other job runs on push to main, on a
 # schedule or in the release chain (REQ-REL-014-AC1); suite-list, suites and allowlist-chain are in full-suite.yml, on a schedule and dispatch only. supply-chain.yml has no pull_request trigger, no pin-age job and runs only its
 # daily audit; required-checks.json has no pin-age entry (AC2) and no acceptance entry, and every check it scopes to push is produced by a
@@ -94,8 +94,8 @@ res(on_pr == ALLOWED, "AC1: the jobs that run on pull_request, merge_group or pu
 res(not (on_pr - ALLOWED), "AC1: no other job runs on a pull request or the merge queue (%s)" % sorted(on_pr - ALLOWED)[:12])
 res("scan.yml" not in wf, "AC1: scan.yml is gone (its jobs are in ci.yml)")
 res(set(triggers(wf["ci.yml"])) == {"push"}, "AC1: ci.yml triggers on push alone (%s)" % sorted(triggers(wf["ci.yml"])))
-res(list(wf["ci.yml"]["jobs"]) == ["ci", "candidate"], "AC1: ci.yml has exactly the jobs ci and candidate (%s)" % sorted(wf["ci.yml"]["jobs"]))
-res("codeql.yml" not in wf, "AC1: codeql.yml is gone (its job is a step of ci)")
+res(list(wf["ci.yml"]["jobs"]) == ["build", "candidate", "ci"], "AC1: ci.yml has exactly the jobs build, candidate and ci (%s)" % sorted(wf["ci.yml"]["jobs"]))
+res("codeql.yml" not in wf, "AC1: codeql.yml is gone (its job is a step of build)")
 
 # the job candidate keeps its check name, runs on push, and is skipped for a push with no new commit
 cand = wf["ci.yml"]["jobs"]["candidate"]
@@ -106,8 +106,14 @@ res(runs_on(cand.get("if"), "push") and "push" in triggers(wf["ci.yml"]) and (no
 res(set(triggers(wf["acceptance.yml"])) == {"workflow_call"}, "AC1: acceptance.yml has only the workflow_call trigger (%s)" % sorted(triggers(wf["acceptance.yml"])))
 
 # ---- jobs that run on push to main only: their job-level if is the one string, so they cannot run on a pull request
+bj = wf["ci.yml"]["jobs"]["build"]
+res(cond("ci.yml", "build") == "join(github.event.commits.*.id, '') != ''", "AC1: ci.yml build has the job-level if that skips a push with no new commit (%r)" % cond("ci.yml", "build"))
+res(bj.get("name") == "build (${{ matrix.chip }})", "AC1: ci.yml build has the check name build (${{ matrix.chip }}) (%r)" % bj.get("name"))
+res(not runs_on(bj.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"]), "AC1: ci.yml build does not run on pull_request or merge_group")
+res(runs_on(bj.get("if"), "push") and "push" in triggers(wf["ci.yml"]), "AC1: ci.yml build runs on push")
+# the job ci carries the verdict of build and candidate: always(), so a red or skipped need makes its check red, not missing, and the same skip of a push with no new commit
 cij = wf["ci.yml"]["jobs"]["ci"]
-res(cond("ci.yml", "ci") == "join(github.event.commits.*.id, '') != ''", "AC1: ci.yml ci has the job-level if that skips a push with no new commit (%r)" % cond("ci.yml", "ci"))
+res(cond("ci.yml", "ci") == "always() && join(github.event.commits.*.id, '') != ''", "AC1: ci.yml ci has the job-level if always() and the skip of a push with no new commit (%r)" % cond("ci.yml", "ci"))
 res(cij.get("name") == "ci (${{ matrix.chip }})", "AC1: ci.yml ci has the check name ci (${{ matrix.chip }}) (%r)" % cij.get("name"))
 res(not runs_on(cij.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"]), "AC1: ci.yml ci does not run on pull_request or merge_group")
 res(runs_on(cij.get("if"), "push") and "push" in triggers(wf["ci.yml"]), "AC1: ci.yml ci runs on push")

@@ -124,8 +124,8 @@ for _jid, _j in (d.get("jobs") or {}).items():
                 bad.append(f"{where} sets env {k}")
 # every action of ci.yml is one of the seven actions the job uses (four, and CodeQL's init, autobuild and analyze); a local action or another owner's action is refused in every job
 _PINNED_ACTIONS = ("actions/checkout", "actions/setup-go", "actions/setup-python", "actions/upload-artifact", "github/codeql-action/init", "github/codeql-action/autobuild", "github/codeql-action/analyze")
-# v0.4 part 2: the job candidate of ci.yml, and it alone, may also use actions/download-artifact (the apks of the two chips); no job assumes a cloud role: the CI scan is Grype and OSV-Scanner, Amazon Inspector scans at release
-_CANDIDATE_ACTIONS = ("actions/checkout", "actions/download-artifact")
+# v0.4 part 2: the job candidate of ci.yml, and it alone, may also use actions/download-artifact and aws-actions/configure-aws-credentials (the apks of the two chips, and the Inspector role by OIDC)
+_CANDIDATE_ACTIONS = ("actions/checkout", "actions/download-artifact", "aws-actions/configure-aws-credentials")
 for _jid, _j in (d.get("jobs") or {}).items():
     _allowed_ = _CANDIDATE_ACTIONS if _jid == "candidate" else _PINNED_ACTIONS
     for _i, _st_ in enumerate((_j.get("steps") or []) if isinstance(_j, dict) else []):
@@ -160,8 +160,6 @@ def _by_shape(st):
     u = st.get("uses")
     if isinstance(u, str) and u.count("@") == 1:
         st = dict(st, uses=(u.partition("@")[0], "@ref"))
-    if "osv-scanner scan" in (st.get("run") or ""):   # the OSV-Scanner step: what it scans and how it fails is judged by running it (ci-workflow-test.sh, D3)
-        return {"name": "<judged elsewhere>", "run": "<judged elsewhere>"}
     if "run" in st:
         st = dict(st, run=norm(st["run"]))
     if st.get("id") == "list" or "SUITE" in (st.get("env") or {}):   # the list step and the leg: run text (and the leg's name) are judged by ci-suites-matrix-test.sh
@@ -457,8 +455,8 @@ JUDGED = json.loads(r'''
     "run": "bash bin/install-scanner.sh grype"
    },
    {
-    "name": "install osv-scanner (pinned by checksum)",
-    "run": "bash bin/install-scanner.sh osv-scanner"
+    "name": "install inspector-sbomgen (pinned by checksum)",
+    "run": "bash bin/install-scanner.sh inspector-sbomgen"
    },
    {
     "name": "make a tar of every variant and platform child",
@@ -469,8 +467,17 @@ JUDGED = json.loads(r'''
     "run": "set -euo pipefail\ngrype db update >/dev/null 2>&1 || true\necho \"## Grype\" >> \"$GITHUB_STEP_SUMMARY\"\ng() { ./bin/grype-scan.sh \"$1\" \"$2\"; }\nrc=0   # a finding in one image must not hide the rest: every target is scanned\nwhile read -r ref; do\n  tag=\"${ref##*:}\"\n  EXPECT_IMAGE_ID=\"$(awk '{print $4}' \"/tmp/arc/${tag}.id\")\" \\\n    g \"docker-archive:/tmp/arc/${tag}.tar\" \"${tag}\" || rc=1\ndone < /tmp/refs.txt\nfor a in dist/*.tar.gz; do g \"file:${a}\" \"${a#dist/}\" || rc=1; done\nexit \"$rc\""
    },
    {
-    "name": "<judged elsewhere>",
-    "run": "<judged elsewhere>"
+    "name": "Amazon Inspector - assume the ScanSbom-only role (OIDC, no stored secret)",
+    "uses": "aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e",
+    "with": {
+     "role-to-assume": "${{ env.INSPECTOR_ROLE }}",
+     "aws-region": "${{ env.INSPECTOR_REGION }}",
+     "role-session-name": "cache-ci-scan-${{ github.run_id }}"
+    }
+   },
+   {
+    "name": "Amazon Inspector scan every image tar",
+    "run": "set +e -uo pipefail   # every image is scanned before the verdict\n[ \"$(grep -c . /tmp/refs.txt)\" -eq 4 ] || { echo \"::error::Inspector was not given the four image references\" >&2; exit 2; }\nmkdir -p /tmp/insp\necho \"## Amazon Inspector\" >> \"$GITHUB_STEP_SUMMARY\"\nrc=0\nwhile read -r ref; do\n  tag=\"${ref##*:}\"\n  inspector-sbomgen container --image \"/tmp/arc/${tag}.tar\" --outfile \"/tmp/insp/${tag}.sbom.json\" --disable-progress-bar \\\n    || { echo \"::error::inspector-sbomgen could not inventory ${ref}\" >&2; rc=2; continue; }\n  aws inspector-scan scan-sbom --sbom \"file:///tmp/insp/${tag}.sbom.json\" --output-format CYCLONE_DX_1_5 > \"/tmp/insp/${tag}.findings.json\" \\\n    || { echo \"::error::inspector-scan:ScanSbom failed for ${ref}\" >&2; rc=2; continue; }\n  out=$(python3 bin/inspector-gate.py \"${tag}\" \"/tmp/insp/${tag}.sbom.json\" \"/tmp/insp/${tag}.findings.json\" .vex/fosterstack-cache.openvex.json) && c=0 || c=$?\n  echo \"${out}\"; echo \"- ${out%%$'\\n'*}\" >> \"$GITHUB_STEP_SUMMARY\"\n  [ \"$c\" -gt \"$rc\" ] && rc=$c\ndone < /tmp/refs.txt\nexit \"$rc\""
    },
    {
     "name": "push the candidate images to the private package",
@@ -519,9 +526,12 @@ JUDGED = json.loads(r'''
    "runs-on": "ubuntu-24.04",
    "permissions": {
     "contents": "write",
-    "packages": "write"
+    "packages": "write",
+    "id-token": "write"
    },
    "env": {
+    "INSPECTOR_ROLE": "arn:aws:iam::821302803867:role/fosterstack-cache-inspector-scan",
+    "INSPECTOR_REGION": "us-east-1",
     "PACKAGE": "ghcr.io/fosterstack/cache-candidates"
    }
   }
@@ -1235,9 +1245,6 @@ case_ ci-job-uses-download-artifact bad "d['jobs']['build']['steps'].append({'us
 case_ candidate-uses-cache-action bad "d['jobs']['candidate']['steps'].insert(1, {'uses': 'actions/cache@cf430e030ddbb5b0abf93d22962f4752f3646cd9'})"
 case_ candidate-step-dropped bad "d['jobs']['candidate']['steps'].pop(3)"
 case_ candidate-extra-env-token bad "d['jobs']['candidate']['env']['BASH_ENV'] = '/tmp/x'"
-case_ candidate-id-token-back bad "d['jobs']['candidate']['permissions']['id-token'] = 'write'"
-case_ candidate-aws-role-action bad "d['jobs']['candidate']['steps'].insert(9, {'uses': 'aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e', 'with': {'role-to-assume': 'x'}})"
-case_ candidate-osv-install-dropped bad "d['jobs']['candidate']['steps'] = [s for s in d['jobs']['candidate']['steps'] if s.get('run') != 'bash bin/install-scanner.sh osv-scanner']"
 case_ candidate-tag-push-local-tag bad "[s.__setitem__('run', 'git push origin \"refs/tags/v\$(bash .github/scripts/version.sh)\"') for s in d['jobs']['candidate']['steps'] if 'git push' in (s.get('run') or '')]"
 case_ candidate-permission-widened bad "d['jobs']['candidate']['permissions']['issues'] = 'write'"
 case_ second-job-named-candidate bad "d['jobs']['other'] = {'name': 'candidate', 'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'true'}]}"
