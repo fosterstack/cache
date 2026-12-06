@@ -16,8 +16,8 @@ crons = [c.get("cron") for c in (d.get("on") or {}).get("schedule") or []]
 daily = "23 6 * * *"
 if crons != [daily]:
     bad.append("the schedule is not exactly the daily freshness cron: %s" % crons)
-if sorted((d.get("jobs") or {}) ) != ["check", "refresh"]:
-    bad.append("go-freshness.yml keeps only its freshness jobs (check, refresh), no persona job: %s" % sorted(d.get("jobs") or {}))
+if sorted((d.get("jobs") or {}) ) != ["check"]:
+    bad.append("go-freshness.yml keeps only its freshness job (check), no persona job: %s" % sorted(d.get("jobs") or {}))
 if "workflow_dispatch" not in (d.get("on") or {}):
     bad.append("no workflow_dispatch")
 c = (d.get("jobs") or {}).get("check")
@@ -470,7 +470,7 @@ case_scan repro-self-hosted      bad "d['jobs']['reproducibility']['runs-on'] = 
 # codeql.yml stays (owner rule ci-trim-keeps-codeql). promote.yml (v0.4 piece 6) is the 17th file while the old files it replaces still exist.
 ratified="acceptance.yml agent-review-gate.yml auditor.yml ci.yml codeql.yml dependabot-auto-merge.yml
 dependabot-reviewer.yml full-suite.yml go-freshness.yml main-candidate-rescan.yml persona-uat.yml release.yml reserved-branch-guard.yml scan.yml
-promote.yml scorecard.yml supply-chain.yml"
+promote.yml scorecard.yml supply-chain.yml wolfi-refresh.yml"
 judge_set() {  # $1: the directory's entries as a JSON list (every entry, not only *.yml)
   python3 - "$1" "$ratified" <<'PY'
 import json, sys
@@ -507,6 +507,7 @@ case_cites a-third-new-file "$(edit_set 's.append("stage-extra.yml")')"
 case_set a-non-yaml    bad "$(edit_set 's.append("README.txt")')"
 case_set one-missing   bad "$(edit_set 's.remove("go-freshness.yml")')"
 case_set newline-name  bad "$(edit_set 's.remove("go-freshness.yml"); s.remove("scorecard.yml"); s.append("go-freshness.yml\nscorecard.yml")')"
+case_set wolfi-refresh-missing bad "$(edit_set 's.remove("wolfi-refresh.yml")')"
 case_set codeql-missing bad "$(edit_set 's.remove("codeql.yml")')"
 case_set persona-uat-missing bad "$(edit_set 's.remove("persona-uat.yml")')"
 case_set full-suite-missing bad "$(edit_set 's.remove("full-suite.yml")')"
