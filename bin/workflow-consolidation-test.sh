@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-008-AC1, REQ-REL-008-AC2, REQ-REL-008-AC3, REQ-REL-014-AC1, REQ-CI-007-AC1
+# proves: REQ-REL-008-AC1, REQ-REL-008-AC2, REQ-REL-008-AC3, REQ-REL-014-AC1, REQ-CI-007-AC1, REQ-REL-017-AC1, REQ-REL-017-AC11
 # The ratified workflow consolidation (owner, Oct 2): go-freshness.yml keeps the freshness check on its daily schedule (and on a
 # dispatch) and nothing else. No workflow file has a persona cron any more (REQ-UAT-001-AC6): the persona tests run only at code promotion, called by
 # release.yml, never on a timer; persona-uat.yml has no schedule trigger at all. The real workflow must pass; each mutated copy must be caught.
@@ -58,7 +58,7 @@ case_ no-dispatch             bad "d['on'].pop('workflow_dispatch')"
 # PR 2 of 4: ci.yml absorbed hygiene.yml and requirements.yml (REQ-REL-008-AC2), and in v0.4 all of its jobs became steps of the one job ci. That job
 # keeps its check name, no environment, no needs and its one condition; ci.yml's
 # top-level permissions stay read-only and its one concurrency block is the reviewed one (judge_conc). This suite does not read
-# .github/policy/required-checks.json: only the release decide job reads it, and the GitHub ruleset is the only required list.
+# .github/policy/required-checks.json: the GitHub ruleset is the only required list.
 judge_ci() { python3 - "$1" "$root" <<'PY'
 import os, sys, yaml
 d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
@@ -170,9 +170,9 @@ for gone in ("daily-rescan.yml", "rescan-v010.yml"):
     if os.path.exists(os.path.join(root, ".github/workflows", gone)):
         bad.append("%s still exists" % gone)
 # REQ-CHAIN-004-AC14 / REQ-CHAIN-003-AC5: the one build path. Its job build calls release.yml with exactly `with: mode: snapshot` (no other input, secrets, if or needs),
-# under the called file's permission set as a static ceiling; no job calls a stage-*.yml file
+# under the called file's permission set as a static ceiling (REQ-REL-017: no job of release.yml holds actions read any more, decide is gone: checks read is verify's); no job calls a stage-*.yml file
 b = jobs.get("build") or {}
-CEILING = {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "actions": "read", "checks": "read"}
+CEILING = {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "checks": "read"}
 if b.get("uses") != "./.github/workflows/release.yml" or b.get("with") != {"mode": "snapshot"}:
     bad.append("the build job is not a snapshot call of release.yml: %s" % {k: b.get(k) for k in ("uses", "with")})
 if b.get("permissions") != CEILING:
@@ -493,6 +493,8 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.y*ml"))):
     sch = on.get("schedule")
     if "43 6 * * 1" in [c.get("cron") for c in (sch or []) if isinstance(c, dict)]:
         bad.append("%s has the Monday persona cron: no file has a persona cron any more" % name)
+    if name == "release.yml" and (set(on) - {"push", "workflow_call"} or set(on.get("push") or {}) != {"tags"}):
+        bad.append("release.yml starts on something other than a tag push and workflow_call (REQ-REL-017-AC1): %s" % sorted(on))
     if name == "persona-uat.yml" and "schedule" in on:
         bad.append("persona-uat.yml has a schedule trigger: the persona tests run only at code promotion, never on a timer")
     if name == "persona-uat.yml" and sorted(on) != ["workflow_call"]:
@@ -521,7 +523,8 @@ case_cron persona-gets-any-cron      bad persona-uat.yml "d['on']['schedule'] = 
 case_cron persona-gets-empty-schedule bad persona-uat.yml "d['on']['schedule'] = []"
 case_cron persona-gets-dispatch      bad persona-uat.yml "d['on']['workflow_dispatch'] = ''"
 case_cron freshness-gets-the-cron    bad go-freshness.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
-case_cron release-gets-the-cron      bad release.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
+case_cron release-gets-the-cron      bad release.yml "d['on'].setdefault('schedule', []).append({'cron': '43 6 * * 1'})"
+case_cron release-gets-any-schedule  bad release.yml "d['on']['schedule'] = [{'cron': '5 4 * * *'}]"
 case_cron ci-gets-the-cron           bad ci.yml "d['on']['schedule'] = [{'cron': '43 6 * * 1'}]"
 
 # The fixer is retired (row 76): no job in ci.yml dispatches it.

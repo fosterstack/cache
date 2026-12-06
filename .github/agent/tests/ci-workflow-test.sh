@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: v0.4 CI parts 1 and 2, pieces C1-C10 and D1-D6 — ci.yml is one job `ci` per chip that runs on every push with new commits, keeps every check of the old test, lint, govulncheck, analyze (go),
+# Covers: v0.4 CI parts 1 and 2, pieces C1-C10 and D1-D6 — ci.yml is one job `ci` per chip that runs on every push with new commits, keeps every check of the old test, lint, govulncheck, analyze (go),
 # fips140-only and allowlist jobs as steps, builds the chip's apks and hands them on, and has one more job `candidate` that assembles, scans and pushes the candidate; scan.yml is gone, and the required-checks
 # list names `ci (amd64)`, `ci (arm64)` and `candidate`; codeql.yml and the pull-request-only jobs are gone; .github/scripts/build.sh is the one build code.
 # Rules (English first): see the acceptance criteria C1-C10 (part 1) and D1-D6 (part 2) of the change. The workflow is read by parsing the YAML (and its text, for pins and the removed jobs); nothing is run.
@@ -359,8 +359,9 @@ def check(name, base):
         rp = wf + "/release.yml"
         if not os.path.exists(rp): fail("no release.yml")
         tags = ((on_of(yaml.safe_load(open(rp))) or {}).get("push") or {}).get("tags") or []
-        if "v*" not in tags or "!v*-g*" not in tags: fail("release.yml on.push.tags is %r, want v* and !v*-g*" % tags)
-        if tags.index("!v*-g*") < tags.index("v*"): fail("the negative tag pattern comes before v*: it would exclude nothing")
+        pos = [t for t in tags if t.startswith("v")]   # Release's own positive pattern (v*.*.* since the Release piece)
+        if not pos or "!v*-g*" not in tags: fail("release.yml on.push.tags is %r, want a v pattern and !v*-g*" % tags)
+        if pos and tags.index("!v*-g*") < tags.index(pos[0]): fail("the negative tag pattern comes before %s: it would exclude nothing" % pos[0])
     elif name == "d6":
         import subprocess, shutil, tempfile
         sd = base + "/.github/scripts"; b = sd + "/build.sh"

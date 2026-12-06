@@ -29,6 +29,8 @@ case $1 in
     cp -R apk/x86_64 melange-repo/x86_64
     cp -R apk/aarch64 melange-repo/aarch64
     cp archive/keys/wolfi-signing.rsa.pub build/keys/assembly.rsa.pub keyring/
+    FSCACHE_REVISION=$(git rev-parse HEAD)   # the revision label of the images
+    export FSCACHE_REVISION
     for variant in production fips; do
       ./bin/assemble-image.sh --variant "$variant" --version "$version" --archive archive --melange-repo melange-repo \
         --keyring-dir keyring --out out

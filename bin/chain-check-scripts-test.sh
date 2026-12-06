@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-SUP-001-AC42, REQ-SUP-001-AC39, REQ-CHAIN-006-AC19, REQ-CHAIN-006-AC18, REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC16, REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1, REQ-CHAIN-006-AC15, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC4, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC6, REQ-CHAIN-006-AC7, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12
+# proves: REQ-REL-017-AC12, REQ-SUP-001-AC42, REQ-SUP-001-AC39, REQ-CHAIN-006-AC19, REQ-CHAIN-006-AC18, REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC16, REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1, REQ-CHAIN-006-AC15, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC4, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC6, REQ-CHAIN-006-AC7, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12
 # Behaviour of the Check scripts (bin/check-*.sh, bin/witnessed-local.sh). Each runs in a throw-away tree with
 # fake tools first on PATH (grype, osv-scanner, docker, the download stub, cosign, witness, ...), so the scripts carry no
 # test-only code path. No network, no Docker, no keys.
@@ -1900,7 +1900,7 @@ if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/h
 reset_h; for s in scanners acceptance runtime; do hrun X=1 -- "$s" bin/step.sh "$s"; done
 got=$(cd "$hw" && find . -path './witness-*' -type f | sed 's|^\./||' | sort | tr '\n' ' ')
 if [ "$got" = "witness-acceptance/acceptance-collection.local.json witness-runtime/runtime-collection.local.json witness-scanners/scanners-collection.local.json " ]; then ok "AC12 the three steps are accepted and leave exactly three records, one per step (the next stage verifies the list)"; else bad "AC12 the records: $got"; fi
-# ---- REQ-CHAIN-006-AC1 / AC3 / AC11 / AC17: bin/check-phase.sh PHASE, Check's one script for both chips (only the phase's checks) ----
+# ---- REQ-CHAIN-006-AC1 / AC3, REQ-REL-017-AC12: bin/check-phase.sh PHASE, Check's one script (the one phase scanners, which runs only govulncheck) ----
 # The chip comes from `uname -m` inside the script (a stub uname is first on PATH here), never from an argument.
 dp="$work/dp"; mkdir -p "$dp/bin"; cp "$root/bin/check-phase.sh" "$dp/bin/" 2> /dev/null || true
 for s in check-scan check-fips check-artifacts check-acceptance check-guide; do printf '#!/usr/bin/env bash\necho "%s $*" >> "$DP_LOG"\n[ "${CHECK_FAIL:-}" != %s ] || exit 1\n' "$s" "$s" > "$dp/bin/$s.sh"; done
@@ -1916,36 +1916,30 @@ chmod +x "$dp/bin/python3" "$dp/bin/uname"
 mkdir -p "$dp/witness-build"; : > "$dp/witness-build/digests.json"
 drun() { rc=0; : > "$work/dplog"; out=$( (cd "$dp" && PATH="$dp/bin:$PATH" DP_LOG="$work/dplog" UNAME_M="${UNAME_M:-x86_64}" GITHUB_REF_NAME=v0.3.0 bash bin/check-phase.sh "$@") 2>&1) || rc=$?; }   # a release run always has its tag (Q5)
 checks_of() { grep -E '^check-' "$work/dplog" | cut -d' ' -f"$1" | tr '\n' ' '; }
-drun scanners; d_ok=0; [ "$rc" = 0 ] && grep -q '^check-scan' "$work/dplog" && d_ok=1
+# REQ-REL-017-AC12: the release's Check runs only bin/check-govulncheck.py: the scanners phase is the one phase and runs no image scan, acceptance, runtime, FIPS, artifact or guide check.
+drun scanners; d_ok=0; [ "$rc" = 0 ] && grep -q '^check-govulncheck' "$work/dplog" && d_ok=1
 drun nosuch
 if [ "$d_ok" = 1 ] && [ "$rc" = 2 ] && grep -Fq 'unknown phase: nosuch' <<< "$out" && ! grep -q '^check-' "$work/dplog"; then ok "AC3 an unknown phase is refused (exit 2) naming it, and no check runs"; else bad "AC3 unknown phase -> rc=$rc: ${out:0:100}"; fi
 drun arm64
 if [ "$d_ok" = 1 ] && [ "$rc" = 2 ] && ! grep -q '^check-' "$work/dplog"; then ok "AC1 there is no arm64 phase: the chip is not a phase (exit 2, no check runs)"; else bad "AC1 phase arm64 -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
 drun scanners
-if [ "$rc" = 0 ] && [ "$(checks_of 1)" = "check-scan check-govulncheck " ]; then ok "AC3 phase scanners on amd64: the scan and the source scan"; else bad "AC3 phase scanners ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-CHECK_FAIL=check-scan drun scanners
-if [ "$rc" != 0 ] && ! grep -q '^check-govulncheck' "$work/dplog"; then ok "AC3 a failing scan fails the scanners phase and the source scan does not run after it"; else bad "AC3 failing check-scan -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
+if [ "$rc" = 0 ] && [ "$(grep -c . "$work/dplog")" = 1 ] && [ "$(checks_of 1)" = "check-govulncheck " ]; then ok "REL-017-AC12 phase scanners on amd64: the source scan alone and nothing else"; else bad "REL-017-AC12 phase scanners ran: $(tr '\n' ' ' < "$work/dplog")"; fi
+if grep -q -- '--scanners .github/policy/scanners.json --out check-results' "$work/dplog"; then ok "REL-017-AC12 the source scan reads the policy list and writes into check-results"; else bad "REL-017-AC12 the source scan got: $(cat "$work/dplog")"; fi
 CHECK_FAIL=check-govulncheck drun scanners
 if [ "$rc" != 0 ]; then ok "AC3 a failing source scan fails the scanners phase"; else bad "AC3 failing check-govulncheck -> rc=$rc"; fi
-CHECK_FAIL=check-fips drun runtime
-if [ "$rc" != 0 ] && ! grep -Eq '^check-(artifacts|guide)' "$work/dplog"; then ok "AC3 a failing check fails the runtime phase and no later check runs"; else bad "AC3 failing check-fips -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
-CHECK_FAIL=check-acceptance drun acceptance
-if [ "$rc" != 0 ]; then ok "AC3 a failing suite fails the acceptance phase"; else bad "AC3 failing check-acceptance -> rc=$rc"; fi
-UNAME_M=aarch64 drun scanners
-if [ "$rc" = 0 ] && [ "$(checks_of 1)" = "check-scan " ] && ! grep -q '^check-govulncheck' "$work/dplog"; then ok "AC1 phase scanners on arm64: the scan, no source scan (govulncheck runs on the amd64 chip only)"; else bad "AC1 phase scanners on arm64 ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-drun acceptance
-if [ "$rc" = 0 ] && [ "$(checks_of 1,2)" = "check-acceptance gradle check-acceptance maven " ]; then ok "AC3 phase acceptance: gradle, then maven, nothing else"; else bad "AC3 phase acceptance ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-UNAME_M=aarch64 drun acceptance
-if [ "$rc" = 0 ] && [ "$(checks_of 1,2)" = "check-acceptance gradle check-acceptance maven " ]; then ok "AC1 phase acceptance on arm64 runs the same two suites"; else bad "AC1 phase acceptance on arm64 ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-drun runtime
-if [ "$rc" = 0 ] && [ "$(checks_of 1,2)" = "check-acceptance egress check-acceptance k8s check-fips --digests check-artifacts --arch check-guide --guide " ]; then ok "AC3 phase runtime: egress, k8s, fips, artifacts, guide, in that order"; else bad "AC3 phase runtime ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-if grep -q '^check-artifacts --arch amd64 --digests witness-build/digests.json ' "$work/dplog"; then ok "AC17 phase runtime on x86_64: the artifact checks are told --arch amd64"; else bad "AC17 x86_64 artifact line: $(grep '^check-artifacts' "$work/dplog")"; fi
-UNAME_M=aarch64 drun runtime
-if [ "$rc" = 0 ] && [ "$(checks_of 1,2)" = "check-acceptance egress check-acceptance k8s check-fips --digests check-artifacts --arch check-guide --guide " ] && grep -q '^check-artifacts --arch arm64 --digests witness-build/digests.json ' "$work/dplog" && ! grep -q -- '--arch amd64' "$work/dplog"; then ok "AC17 phase runtime on aarch64: the same checks, the artifact checks told --arch arm64"; else bad "AC17 aarch64 runtime ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-for u in riscv64 x86 armv7l; do
-  UNAME_M="$u" drun runtime
-  if [ "$rc" != 0 ] && ! grep -q '^check-' "$work/dplog"; then ok "AC1 a chip other than x86_64 and aarch64 ('$u') stops the script and no check runs"; else bad "AC1 chip '$u' -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
+CHECK_FAIL=check-scan drun scanners
+if [ "$rc" = 0 ] && ! grep -q '^check-scan' "$work/dplog"; then ok "REL-017-AC12 the image scan is not run by the scanners phase (a failing check-scan.sh changes nothing)"; else bad "REL-017-AC12 scanners phase with a failing check-scan -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
+for ph in acceptance runtime; do
+  drun "$ph"
+  if [ "$d_ok" = 1 ] && [ "$rc" = 2 ] && grep -Fq "unknown phase: $ph" <<< "$out" && ! grep -q '^check-' "$work/dplog"; then ok "REL-017-AC12 phase $ph is refused (exit 2) and no check runs: no $ph check runs in the release"; else bad "REL-017-AC12 phase $ph -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
 done
+# the chip case, where the script keeps it (the one runner is amd64, so the script may read no chip at all)
+if grep -q 'uname -m' "$root/bin/check-phase.sh"; then
+  for u in riscv64 x86 armv7l; do
+    UNAME_M="$u" drun scanners
+    if [ "$rc" != 0 ] && ! grep -q '^check-' "$work/dplog"; then ok "AC1 a chip other than x86_64 and aarch64 ('$u') stops the script and no check runs"; else bad "AC1 chip '$u' -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
+  done
+fi
 if ! grep -q 'provenance' "$root/bin/check-phase.sh"; then ok "AC17 the script never names Sign's provenance"; else bad "AC17 a mention of Sign's provenance in bin/check-phase.sh"; fi
 for gone in check-stage.sh check-phase-scanners.sh check-phase-acceptance.sh check-phase-runtime.sh check-phase-arm64.sh; do
   if [ ! -e "$root/bin/$gone" ]; then ok "AC1 bin/$gone is gone (bin/check-phase.sh is the one script)"; else bad "AC1 bin/$gone still exists"; fi

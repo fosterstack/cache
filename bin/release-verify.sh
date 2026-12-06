@@ -19,15 +19,6 @@ python3 -I -B bin/chain-verify.py bind-items --policy policy.json \
 python3 -I -B bin/chain-verify.py stage-start --stage release --previous sign \
   --record provenance/provenance.json --digests witness-build/digests.json --policy policy.json \
   --rekor-entries provenance/provenance.rekor.json
-python3 -I -B bin/chain-verify.py stage-start --stage release --previous rebuild \
-  --record witness-rebuild/rebuild-collection.json --digests witness-build/digests.json --policy policy.json
-# Rebuild's apks are compared with Build's in the compare job (no key, no token); this step reads only that
-# job's small result file and accepts a pass for Build's attested apk digests.
-python3 -I -B bin/chain-verify.py apk-compare --policy policy.json \
-  --record witness-rebuild/rebuild-collection.json \
-  --file apk-compare/apk-compare.json --digests witness-build/digests.json \
-  --rapk witness-rapk-ubuntu-24.04/rapk-collection.json --rapk witness-rapk-ubuntu-24.04-arm/rapk-collection.json \
-  --build-apk witness-apk-ubuntu-24.04/apk-collection.json --build-apk witness-apk-ubuntu-24.04-arm/apk-collection.json
 python3 -I -B bin/chain-verify.py check-list --policy policy.json --digests witness-build/digests.json \
   --dir witness-check
 # The govulncheck stream Sign signs as dependency evidence is a product of the scanners record of the amd64 runner,

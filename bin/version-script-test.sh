@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: v0.4 CI part 1, pieces V1-V4 — the VERSION file, .github/scripts/version.sh (the version a build of a commit gets), and the VERSION merge rule of .gitattributes
+# Covers: v0.4 CI part 1, pieces V1-V4 — the VERSION file, .github/scripts/version.sh (the version a build of a commit gets), and the VERSION merge rule of .gitattributes
 # Rules (English first): VERSION is one line x.y.z. version.sh prints <VERSION>-g<hash> on develop, release/* and hotfix/*, 0.0.0-g<hash> on every other branch,
 # refuses main and an unknown branch, refuses a bad VERSION by naming it, and is a valid semver always. `VERSION merge=ours` keeps develop's and a release branch's own VERSION
 # (with `git config merge.ours.driver true`), and a merge into main (no driver, -X theirs) takes the incoming one.

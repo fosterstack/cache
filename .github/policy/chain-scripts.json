@@ -786,22 +786,10 @@
         "script"
       ],
       "runs": [
-        "bin/check-scan.sh",
-        "bin/check-govulncheck.py",
-        "bin/check-acceptance.sh",
-        "bin/check-fips.sh",
-        "bin/check-guide.sh",
-        "bin/check-artifacts.sh"
+        "bin/check-govulncheck.py"
       ],
       "signs": false,
-      "reason": "Check's one script, run by the same three witnessed steps on both chips: runs the phase's check scripts; the chip comes from uname -m (REQ-CHAIN-006-AC1, AC3)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "\"$(uname -m)\" in",
-          "why": "the operand of `case \"$(uname -m)\" in`: a pattern match on this machine's architecture name (x86_64 or aarch64), never run as a command"
-        }
-      ]
+      "reason": "Check's one script, run by the one witnessed step of the Check job: runs govulncheck, the only check the release keeps (REQ-CHAIN-006-AC1, REQ-REL-017-AC12)"
     },
     {
       "path": "bin/check-govulncheck.py",
@@ -2328,6 +2316,12 @@
           "line": "[[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]{1,12}$ ]] \\",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
+        },
+        {
+          "rule": "deny",
+          "line": "[[ ${FSCACHE_REVISION:-} =~ ^[0-9a-f]{40}$ ]] \\",
+          "count": 1,
+          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the revision guard of the image labels, the same form as the SOURCE_DATE_EPOCH guard above)"
         }
       ]
     },

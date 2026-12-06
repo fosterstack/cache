@@ -409,7 +409,7 @@ mode, path = sys.argv[1], sys.argv[2]
 arg = sys.argv[3] if len(sys.argv) > 3 else ""
 root = os.environ.get("ROOT", ".")
 def text(): return open(path).read()
-def load(): return yaml.safe_load(open(path))
+def load(): return yaml.safe_load(re.sub(r"(?m)^(\s+[A-Za-z0-9_.-]+:\s+)(@FSCACHE_[A-Z_]+@)\s*$", r'\1"\2"', text()))   # the committed apko configs hold plain @FSCACHE_..@ label values, which are not YAML
 def pk(c): return [str(p) for p in (c.get("contents") or {}).get("packages", [])]
 def names(c): return {p.split("=")[0] for p in pk(c)}
 def pipe(d): return "\n".join(str(s.get("runs", "")) for s in d.get("pipeline", []))
@@ -664,7 +664,8 @@ exit $?; fi
 echo "ENV SDE=${SOURCE_DATE_EPOCH-unset}" >>"$CALLS"
 if [ -n "${STUB_LOCKED_CACHE:-}" ] && [ -n "${cachedir:-}" ]; then mkdir -p "$cachedir/x/y" && : >"$cachedir/x/y/f" && chmod 500 "$cachedir/x/y" "$cachedir/x"; fi   # a cache written by "root": the invoking user cannot remove it
 [ "$sub" = lock ] || [ "$sub" = build ] && { [ -f "$cfg" ] || { echo "stub apko: config $cfg not found from $PWD" >&2; exit 1; }; }
-if grep -Eq 'https?://' "$cfg" 2>/dev/null; then echo "stub apko: network is unreachable" >&2; exit 1; fi
+# a live address anywhere but in the image labels counts as a network attempt (annotations: url and source are web addresses, not repositories)
+if awk '/^annotations:/ {skip=1; next} skip && /^[^ #]/ {skip=0} !skip' "$cfg" 2>/dev/null | grep -Eq 'https?://'; then echo "stub apko: network is unreachable" >&2; exit 1; fi
 case $sub in
   lock) case "$cfg $out" in *host-tools*) s=${STUB_LOCK_HOST:-${STUB_LOCK_MEL:-}}; cp "$cfg" "$CALLS.hostcfg";; *melange*) s=${STUB_LOCK_MEL:-};; *fips*) s=${STUB_LOCK_FIPS:-};; *) s=${STUB_LOCK:-};; esac
         [ -n "$out" ] && [ -f "$s" ] || { echo "stub apko lock: nothing to write" >&2; exit 1; }; cp "$s" "$out";;

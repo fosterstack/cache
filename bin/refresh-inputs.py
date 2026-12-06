@@ -316,7 +316,10 @@ def prepare(tmp):
 def configs(tmp):
     import yaml
     for src, out in (("apko.yaml", "production/apko.yaml"), ("apko-fips.yaml", "fips/apko-fips.yaml")):
-        d = yaml.safe_load(open("%s/build/%s" % (repo, src)))
+        # the image labels hold placeholders (a plain scalar cannot start with @) and the lock does not need them
+        d = yaml.safe_load(re.sub(r"(?m)^(\s+[A-Za-z0-9_.-]+:\s+)(@FSCACHE_[A-Z_]+@)\s*$", r'\1"\2"',
+                                  open("%s/build/%s" % (repo, src)).read()))
+        d.pop("annotations", None)
         c = d.setdefault("contents", {})
         c["repositories"] = []; c["keyring"] = []
         c["packages"] = [p for p in c.get("packages", []) if not str(p).startswith("fscache")]

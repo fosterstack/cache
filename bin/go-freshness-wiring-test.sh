@@ -28,9 +28,9 @@ ALLOWED = {("agent-review-gate.yml", "record"), ("auditor.yml", "audit"),
            ("auditor.yml", "panel-probe"), ("auditor.yml", "vendor-records"), ("go-freshness.yml", "check"), ("go-freshness.yml", "refresh"),
            ("main-candidate-rescan.yml", "panel-scout"),
            ("main-candidate-rescan.yml", "panel-google"),  # the release.yml promotion job (scans) is gone: Check holds no secret (PR 3), Release is the release job (PR 4)
-           # the automatic patch release (REQ-REL-009): cut pushes the signed tag and patch-notes opens the changelog pull request, each with the auditor App's token in the
-           # main-only agent environment; no other job of release.yml holds the App's secrets
-           ("release.yml", "cut"), ("release.yml", "patch-notes")}
+           # the release's merge job (REQ-REL-017-AC15): merges the tagged commit into main and main into develop with the auditor App's token in the agent environment;
+           # no other job of release.yml holds the App's secrets (the old automatic patch release, cut and patch-notes, is gone)
+           ("release.yml", "merge")}
 found = set()
 for f in sorted(glob.glob(os.path.join(tree, ".github/workflows/*.y*ml"))):
     name = os.path.basename(f)
@@ -331,7 +331,7 @@ if out=$(judge "$work/tagpin.yml" "$root"); then got=ok; else got=bad; fi
 if [ "$got" = bad ]; then pass=$((pass+1)); echo "PASS refresh-action-by-tag → bad ($out)"; else failn=$((failn+1)); echo "FAIL refresh-action-by-tag → ok"; fi
 # REQ-UAT-001-AC6: a persona cron in any file of the tree, or a schedule on persona-uat.yml, is refused (the tree's own files are judged)
 for pc in "persona-uat.yml|d['on']['schedule'] = [{'cron': '43 6 * * 1'}]|persona-cron-back-in-persona-file" "persona-uat.yml|d['on']['schedule'] = [{'cron': '5 4 * * *'}]|persona-file-any-schedule" \
-          "release.yml|d['on']['schedule'].append({'cron': '43 6 * * 1'})|persona-cron-in-release"; do
+          "release.yml|d['on']['schedule'] = [{'cron': '43 6 * * 1'}]|persona-cron-in-release"; do
   IFS='|' read -r pf pe pn <<< "$pc"
   t=$(mk_tree "$pn")
   python3 - "$t/.github/workflows/$pf" "$pe" <<'PY'
