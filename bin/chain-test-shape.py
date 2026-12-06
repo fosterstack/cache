@@ -1426,7 +1426,7 @@ go-freshness.yml main-candidate-rescan.yml release.yml reserved-branch-guard.yml
 def workflows(directory):
     import os
     have = set(os.listdir(directory))
-    added = sorted(have - KNOWN_WORKFLOWS - {"persona-uat.yml", "full-suite.yml"})
+    added = sorted(have - KNOWN_WORKFLOWS - {"persona-uat.yml", "full-suite.yml", "wolfi-refresh.yml"})   # wolfi-refresh.yml: the daily refresh that left go-freshness.yml; no part of the release chain
     only = "(the only new files of v0.3.0 are persona-uat.yml, REQ-UAT-001, and full-suite.yml, REQ-CI-007; release.yml is the one file of the release chain)"
     bad = ["workflow file %s was added %s" % (f, only) for f in added]
     return bad + ["%s still exists (the stage files are folded into release.yml, REQ-CHAIN-005-AC5)" % f for f in sorted(have) if f.startswith("stage-")]
