@@ -308,11 +308,13 @@ for name, d, job in (("release.yml post-publish job", rel, rel["jobs"].get("live
     check("%s: cleanup runs always" % name, len(clean) == 1 and clean[0].get("if") == "always()", [s.get("name") for s in steps])
     check("%s: runs the committed orchestration" % name, "bin/vex-live-run.sh" in text)
 PJ = rel["jobs"]["live-test-release"]
-check("release.yml: the post-publish job runs after Release, on final tags only, in release mode, never in the dry run",
-      PJ.get("needs") in ("release", ["release"]) and PJ.get("if") == "${{ inputs.mode != 'snapshot' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc') && !inputs.dry-run }}"
+# REQ-REL-017-AC1: release.yml has no manual run, so no dry-run input; the live-test job runs only on the push of a final version tag, in release mode
+LIF = PJ.get("if", "")
+check("release.yml: the post-publish job runs after Release, on final tags only, in release mode (no dry-run input is left to name)",
+      PJ.get("needs") in ("release", ["release"]) and all(p in LIF for p in ("inputs.mode != 'snapshot'", "startsWith(github.ref, 'refs/tags/v')", "!contains(github.ref_name, '-rc')")) and "dry-run" not in LIF
       and '"MODE": "release"' in json.dumps(PJ.get("steps")), (PJ.get("needs"), PJ.get("if")))
-# release.yml has a daily schedule for its decide job (REQ-REL-009); the live-test job must still never run on it: it needs a v tag ref, which a scheduled run never has
-check("release.yml: the live-test job never runs on the schedule (it requires a v tag ref)", "startsWith(github.ref, 'refs/tags/v')" in PJ.get("if", ""))
+# release.yml starts only from the owner's tag (no schedule, no manual run); the live-test job also needs a v tag ref, so no other run could start it
+check("release.yml: the live-test job requires a v tag ref", "startsWith(github.ref, 'refs/tags/v')" in LIF)
 # --- Codex #169 r1
 # SEC-169-04: a settings line is a plain value; anything else is a command the plan must run (or refuse)
 for bad_line in ("VER=X.Y.Z; false", "VER=$(false)", "VER=X.Y.Z && false", "IMAGE=x`false`", "VER=X.Y.Z\nfalse"):

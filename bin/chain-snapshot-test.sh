@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-004-AC13, REQ-CHAIN-004-AC15 — a snapshot record, and anything carrying the snapshot version 0.0.0, is refused everywhere, by name
+# proves: REQ-CHAIN-004-AC13, REQ-CHAIN-004-AC15, REQ-REL-017-AC12 — a snapshot record, and anything carrying the snapshot version 0.0.0, is refused everywhere, by name
 #
 # Snapshot mode (REQ-CHAIN-004-AC12) lets the proof workflows build with no tag; the marker
 # is the step name in the signed
@@ -33,7 +33,12 @@ passed = failed = skipped = 0
 # the committed template beside a throwaway key manifest: `policy make` reads the manifest from the template's directory
 TEMPLATE = work + "/pol/release-policy.template.json"
 os.makedirs(work + "/pol")
-shutil.copy(root + "/.github/policy/release-policy.template.json", TEMPLATE)
+# chain-verify.py still has the stage rebuild (a snapshot Rebuild record is refused by name there); the release policy template no longer lists it
+# (REQ-REL-017-AC12: Release no longer rebuilds), so the fixture adds the stage when the committed template lacks it and these cases keep judging the reader
+_tpl = json.load(open(root + "/.github/policy/release-policy.template.json"))
+_tpl["stages"].setdefault("rebuild", {"workflow": ".github/workflows/release.yml"})
+with open(TEMPLATE, "w") as _f:
+    json.dump(_tpl, _f, indent=1)
 # `policy make` pins the Rekor key from the committed files beside the template
 for _f in ("rekor.pub", "sigstore-trust.json"):
     shutil.copy(root + "/.github/policy/" + _f, work + "/pol/" + _f)

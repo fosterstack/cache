@@ -284,23 +284,25 @@ RAPK_CHECK_RUN = ('bash bin/rebuild-records-digests.sh --check rec-digests/ubunt
                   'rec-digests/ubuntu-24.04-arm/rebuild-records.json')
 RECORDS_JOB_OUTPUT = "${{ steps.records.outputs.records }}"
 JOBS = {  # (family, job id of release.yml) -> spec; every step list is EXACT and in this order. An upload names ONE path (the artifact is rooted at it).
-    ("build", "build-apk"): dict(kind="apk", step="apk", perm=PERM_PLAIN, gh=False, matrix=True, gate=True,
+    ("build", "build-apk"): dict(kind="apk", step="apk", perm=PERM_PLAIN, gh=False, matrix=True, ifspec="BUILD_APK_IF",
     down=[], mode=True, setup_go=True, tools=(INSTALL_MELANGE,), hosttools=True, probe=True,
         up=[("apk-" + MAT, "out"), ("witness-apk-" + MAT, "witness-apk")]),
     ("build", "build-assemble"): dict(kind="assemble", step="build", args="apk", snap_args="snapshot-apk", perm=PERM_PLAIN, gh=False, matrix=False, needs="build-apk", tools=(INSTALL_APKO,), expose=True, hostile=True, mode=True,
         down=[("apk-" + r, "apk/" + r) for r, a in RUNNERS] + [("witness-apk-" + r, "rec-apk/" + r) for r, a in RUNNERS],
         up=[("witness-build", "witness-build"), ("digests", "digests.json"), ("items", "items.json"), ("dist", "dist"), ("images", "out")]),
-    ("rebuild", "rebuild-apk"): dict(kind="rebuild-apk", step="rapk", perm=PERM_PLAIN, gh=False, matrix=True, needs="build-assemble", tools=(INSTALL_MELANGE,), hosttools=True, mode=True, setup_go=True, records_file=True,
+    ("rebuild", "rebuild-apk"): dict(kind="rebuild-apk", step="rapk", perm=PERM_PLAIN, gh=False, matrix=True, needs="build-assemble", ifspec="REBUILD_IF", tools=(INSTALL_MELANGE,), hosttools=True, mode=True, setup_go=True, records_file=True,
         down=[(WB_DOWN, "witness-build"), ("digests", "build-in"), ("digests", WB_DOWN)],
         up=[("rapk-" + MAT, "out"), ("witness-rapk-" + MAT, "witness-rapk"), ("rebuild-records-" + MAT, "rebuild-records.json")]),
-    ("rebuild", "rebuild-assemble"): dict(kind="assemble", step="rebuild", args="rapk", snap_args="snapshot-rapk", perm=PERM_PLAIN, gh=False, matrix=False, needs="rebuild-apk", tools=(INSTALL_APKO,), mode=True, expose_records=True, check_rapk=True,
+    ("rebuild", "rebuild-assemble"): dict(kind="assemble", step="rebuild", args="rapk", snap_args="snapshot-rapk", perm=PERM_PLAIN, gh=False, matrix=False, needs="rebuild-apk", ifspec="REBUILD_IF", tools=(INSTALL_APKO,), mode=True, expose_records=True, check_rapk=True,
         down=[(WB_DOWN, "witness-build"), ("digests", "build-in"), ("digests", WB_DOWN), ("items", "build-in")]
               + [("rapk-" + r, "rapk/" + r) for r, a in RUNNERS] + [("witness-rapk-" + r, "rec-rapk/" + r) for r, a in RUNNERS],
         down_records=[("rebuild-records-" + r, "rec-digests/" + r) for r, a in RUNNERS],
         up=[("witness-rebuild", "witness-rebuild")]),
 }
 FAMILY_JOBS = {"build": ("build-apk", "build-assemble"), "rebuild": ("rebuild-apk", "rebuild-assemble")}
-BUILD_GATE = "${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/'))) || inputs.dry-run == true || inputs.mode == 'snapshot' }}"      # gate G (REQ-CHAIN-005-AC5): the chain starts on a tag push, on a push of a release/* branch, in a dry run or in a snapshot call
+# build-apk's if (REQ-REL-017-AC2 as amended: it needs nothing and runs in a snapshot call and on a tag)
+# and the Rebuild jobs' if (REQ-REL-017-AC11: snapshot mode only; their steps are unchanged). BUILD_APK_IF_TEXT is the one text the fixtures of the tests write.
+BUILD_APK_IF_TEXT = "${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}"
 
 
 def stage(path, family, allowed_path=None):
@@ -336,9 +338,11 @@ def pinned(uses, prefix, allowed):
 def job(j, family, name, allowed):
     spec = JOBS[(family, name)]
     bad = []
-    keys = {"runs-on", "permissions", "steps", "timeout-minutes"} | ({"if"} if spec.get("gate") else set())
-    if spec.get("gate") and j.get("if") != BUILD_GATE:
-        bad.append("the %s job must carry exactly the gate G as its if: %s, got %r (the chain starts here)" % (name, BUILD_GATE, j.get("if")))
+    keys = {"runs-on", "permissions", "steps", "timeout-minutes"} | ({"if"} if spec.get("ifspec") else set())
+    if spec.get("ifspec"):
+        problem = if_problem(name, j, globals()[spec["ifspec"]])
+        if problem:
+            bad.append(problem)
     if spec["matrix"]:
         keys |= {"strategy"} | ({"needs"} if spec.get("needs") else set())
     else:
@@ -351,7 +355,7 @@ def job(j, family, name, allowed):
     if {"runs-on", "permissions", "steps"} - set(j):
         bad.append("job lacks %s" % sorted({"runs-on", "permissions", "steps"} - set(j)))
     for k in ("container", "services", "env", "defaults", "environment", "outputs", "if", "continue-on-error", "uses", "secrets"):
-        if k in j and not (k == "outputs" and (spec.get("expose") or spec.get("expose_records"))) and not (k == "if" and spec.get("gate")):
+        if k in j and not (k == "outputs" and (spec.get("expose") or spec.get("expose_records"))) and not (k == "if" and spec.get("ifspec")):
             bad.append("job has %s" % k)
     if spec.get("expose") and j.get("outputs") != {"digests": JOB_OUTPUT}:
         bad.append("the assemble job must expose exactly outputs: digests: %s, got %s" % (JOB_OUTPUT, j.get("outputs")))
@@ -1181,57 +1185,57 @@ SHELL_LINES = {      # per shell helper: its commands (comments and blank lines 
 
 
 # ---- release.yml --------------------------------------------------------------------------------------------------------------------
-# REQ-CHAIN-005-AC5 and the rulings of cache#921: release.yml is ONE file, each stage step its own job on its own runner. The chain jobs, each with its exact needs, permissions, environment and if.
-GATE = "${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/'))) || inputs.dry-run == true || inputs.mode == 'snapshot' }}"      # gate G, on build-apk only: a tag push, a push of a release/* branch, a dry-run dispatch or a snapshot call
+# REQ-REL-017 (v0.4 piece 8): release.yml starts on the push of the owner's signed tag vX.Y.Z and on workflow_call (the snapshot callers); nothing else. Its jobs are
+# verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, release-verify, release, merge, live-test-release and
+# release-failed, plus rebuild-apk and rebuild-assemble that run in snapshot mode only. Each chain job has its exact needs, permissions, environment and if.
+NOT_SNAPSHOT = "inputs.mode != 'snapshot'"
 GUARD_S = ("inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && "
            "startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))")      # guard S: a v* tag push of release.yml itself, never in snapshot mode or under a workflow_call
-SIGN_IF = "${{ %s }}" % GUARD_S                                                    # sign, sign-rebuild, sign-check
+SIGN_IF = "${{ %s }}" % GUARD_S                                                    # sign, sign-check
 AFTER_IF = SIGN_IF                                                                 # release: exactly guard S, as the sign jobs
-# check-govulncheck has no needs: it also names the runs that start the chain, so a push to main or the daily run (the patch tag jobs only) never starts it
-GV_IF = "${{ inputs.mode != 'snapshot' && ((github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/'))) || inputs.dry-run == true) }}"
-CHECK_IF = "${{ inputs.mode != 'snapshot' }}"                                     # check-govulncheck and check
+CHECK_IF = "${{ inputs.mode != 'snapshot' }}"                                     # verify, check-govulncheck and check: no tag, nothing to verify, in a snapshot call
+REBUILD_IF = "${{ inputs.mode == 'snapshot' }}"                                   # rebuild-apk and rebuild-assemble run in snapshot mode only (REQ-REL-017-AC11)
+# an `if` the spec states by what it must say, not by its exact text: (substrings it must hold, substrings it must not hold). No branch and no dry run starts a release.
+NO_BRANCH = ("refs/heads", "dry-run", "schedule", "workflow_dispatch")
+# build-apk needs nothing (REQ-REL-017-AC2 as amended: GitHub skips every job after a skipped job and verify is skipped in snapshot mode, so Build runs beside verify): it runs in snapshot mode and on a tag
+BUILD_APK_IF = (("inputs.mode == 'snapshot'", "startsWith(github.ref, 'refs/tags/v')"), NO_BRANCH + ("needs.", "always()", "cancelled()"))
+MERGE_IF = ((NOT_SNAPSHOT, "github.event_name == 'push'", "startsWith(github.ref, 'refs/tags/v')"), NO_BRANCH)
+RELEASE_FAILED_IF = ((NOT_SNAPSHOT, "always()", "contains(needs.*.result, 'failure')", "needs.release.result == 'cancelled'", "startsWith(github.ref, 'refs/tags/v')"), NO_BRANCH)
+LIVE_TEST_FINAL_IF = ((NOT_SNAPSHOT, "startsWith(github.ref, 'refs/tags/v')", "!contains(github.ref_name, '-rc')"), NO_BRANCH)
 PERM_READ = {"contents": "read"}
 SIGN_PERMISSIONS = {"contents": "read", "id-token": "write"}
+SIGN_JOBS = ("sign", "sign-check")      # the only jobs in the environment sign and the only chain jobs with id-token write and the KMS role (REQ-REL-017-AC11)
+TAG_PATH = ["verify", "build-apk", "build-assemble", "sign", "hostile-verify", "hostile-verdict", "check-govulncheck", "check", "sign-check", "compare", "release-verify", "release", "merge",
+            "live-test-release", "release-failed"]      # REQ-REL-017-AC2
+SNAPSHOT_ONLY = ["rebuild-apk", "rebuild-assemble"]
 CHAIN_SPEC = {   # job -> exact needs, permissions, if and environment
-    "build-apk": dict(needs=[], perm=PERM_READ, if_=GATE, env=None),
+    "verify": dict(needs=[], perm={"contents": "read", "checks": "read", "packages": "read"}, if_=CHECK_IF, env=None),
+    "build-apk": dict(needs=[], perm=PERM_READ, if_=BUILD_APK_IF, env=None),
     "build-assemble": dict(needs=["build-apk"], perm=PERM_READ, if_=None, env=None),
-    "sign": dict(needs=["build-assemble"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
-    "rebuild-apk": dict(needs=["build-assemble"], perm=PERM_READ, if_=None, env=None),
-    "rebuild-assemble": dict(needs=["rebuild-apk"], perm=PERM_READ, if_=None, env=None),
-    "sign-rebuild": dict(needs=["build-assemble", "rebuild-assemble", "sign"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
-    "check-govulncheck": dict(needs=[], perm=PERM_READ, if_=GV_IF, env=None),
+    "sign": dict(needs=["build-assemble", "compare", "verify"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
+    "rebuild-apk": dict(needs=["build-assemble"], perm=PERM_READ, if_=REBUILD_IF, env=None),
+    "rebuild-assemble": dict(needs=["rebuild-apk"], perm=PERM_READ, if_=REBUILD_IF, env=None),
+    "check-govulncheck": dict(needs=["verify"], perm=PERM_READ, if_=CHECK_IF, env=None),
     "check": dict(needs=["build-assemble", "check-govulncheck"], perm=PERM_READ, if_=CHECK_IF, env=None),
     "sign-check": dict(needs=["build-assemble", "check", "sign"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
-    "release-compare": dict(needs=["check", "sign", "sign-check", "sign-rebuild"], perm=PERM_READ, if_=None, env=None),
-    "release-verify": dict(needs=["release-compare"], perm=PERM_READ, if_=None, env=None),
-    "release": dict(needs=["hostile-verdict", "release-compare", "release-verify"], perm={"contents": "write", "packages": "write"}, if_=AFTER_IF, env="release"),      # no id-token and no KMS role: every signature it pushes was made by sign-check, and release-sign checks each one before it is used
+    "compare": dict(needs=["build-assemble", "verify"], perm=PERM_READ, if_=None, env=None),
+    "release-verify": dict(needs=["compare", "sign", "sign-check"], perm=PERM_READ, if_=None, env=None),
+    "release": dict(needs=["compare", "hostile-verdict", "release-verify", "verify"], perm={"contents": "write", "packages": "write"}, if_=AFTER_IF, env="release"),      # no id-token and no KMS role: every signature it pushes was made by sign-check, and release-sign checks each one before it is used
 }
 CHAIN = sorted(CHAIN_SPEC)
 RELEASE_CONCURRENCY_LINE = re.compile(r"(?m)^  release:\n(?:    .*\n|\n)*?    concurrency:\n      group: release-publish\n      cancel-in-progress: false\n")
-# patch-failed also fires when the release job was CANCELLED (audit ruling, Oct 22): the release job's concurrency group keeps one pending run, a third queued tag run replaces it, and
-# the replaced run ends as cancelled, which failure() does not see
-PATCH_FAILED_IF = "${{ inputs.mode != 'snapshot' && always() && (contains(needs.*.result, 'failure') || needs.release.result == 'cancelled') && startsWith(github.ref, 'refs/tags/v') && github.event_name != 'workflow_dispatch' && !inputs.dry-run }}"
 STATUS_FUNCTION = re.compile(r"always\(\)|cancelled\(\)|failure\(\)|success\(\)")     # a status function in a chain job's if lets it run after a failed predecessor
 
 # The jobs of release.yml that are not chain jobs, each a finite spec: its exact permissions, whether it may name `environment: agent` and `secrets.`
-# (the auditor App's secrets live in that environment, main only), and the exact `needs` / `if` where they matter.
-# decide (no environment, no
-# secret: it cuts no tag since handoff 0713 P8), patch-notes and patch-failed exist today (automatic patch releases,
-# REQ-REL-009); the hostile-* jobs are PR 1's dry-run proof (contents: read, no environment,
-# no secrets). Anything else is a way to publish around Rebuild or Check.
-# The automatic patch release is three jobs after decide, in this order: sign-tag (the one signature, in the environment sign) -> cut (the one push of the signed tag, with the auditor App's
-# token) -> patch-notes (the changelog PR). decide's job output `tag` is the tag due, or empty: each of the three runs only when it is non-empty (decide's own if keeps a dry run, a snapshot call and every ref but main out).
-TAG_DUE_IF = "${{ needs.decide.outputs.tag != '' }}"
-PATCH_NOTES_IF = TAG_DUE_IF
-LIVE_TEST_FINAL_IF = "${{ inputs.mode != 'snapshot' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc') && !inputs.dry-run }}"
-PERSONA_RC_IF = "${{ inputs.mode != 'snapshot' && vars.PERSONA_UAT_ENABLED == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') }}"
-# The persona job's only secrets (REQ-UAT-001-AC1, the persona-uat environment): the model names and the federation identifiers. It holds no registry credential or write token.
+# (the auditor App's secrets live in that environment), and the exact `needs` / `if` where they matter. merge is the one job with the auditor App's token
+# (REQ-REL-017-AC15); the hostile-* jobs are PR 1's proof (contents: read, no environment, no secrets). Anything else is a way to publish around Compare or Check.
+# The jobs decide, sign-tag, cut, patch-notes, patch-failed, sign-rebuild, release-compare, persona-uat-rc and persona-uat-compliance are gone (REQ-REL-017-AC11): the
+# hotfix flow replaces the automatic patch release (v0.4 piece 9), Release no longer rebuilds, and the personas run in Promote and CI.
+REMOVED_JOBS = ("decide", "sign-tag", "cut", "patch-notes", "patch-failed", "sign-rebuild", "release-compare", "persona-uat-rc", "persona-uat-compliance")
 # The live-test environment's Docker Hub credentials (REQ-SCAN-012-AC1, amended on the advisor reading of Oct 17): the test user and its push token (an organization access token
 # scoped to the test repository only) and the read-only Scout token with its user; the same four in the live-test job, nothing else
 LIVE_TEST_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TEST_USERNAME", "DOCKERHUB_TEST_PUSH_TOKEN", "DOCKERHUB_SCOUT_TOKEN"}
-PERSONA_SECRETS = {"PERSONA_UAT_MODEL", "PERSONA_UAT_COMPLIANCE_MODEL", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID", "ANTHROPIC_WORKSPACE_ID"}
-PERSONA_COMPLIANCE_IF = "${{ inputs.mode != 'snapshot' && vars.PERSONA_UAT_ENABLED == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !inputs.dry-run }}"
-DECIDE_IF = "${{ inputs.mode != 'snapshot' && github.ref == 'refs/heads/main' && github.event_name != 'workflow_dispatch' && !inputs.dry-run && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}"
+MERGE_SECRETS = {"AUDITOR_APP_ID", "AUDITOR_APP_PRIVATE_KEY"}      # the auditor App's id and key, in the environment agent
 # The secrets context in any spelling (secrets.X, secrets['X'], toJSON(secrets), secrets ['X']): the word itself, not the dotted form only.
 # Contexts are case-insensitive and an expression may span lines or hold tabs, so every DECODED string of the job (keys too) is searched, never its JSON text.
 SECRETS_CONTEXT = re.compile(r"\bsecrets\b", re.IGNORECASE)
@@ -1257,22 +1261,16 @@ def names_secrets(obj):
         return any(names_secrets(v) for v in obj)
     return False
 NON_CHAIN = {
-    "decide": {"perm": {"actions": "read", "contents": "read", "checks": "read", "issues": "write"}, "agent": False, "if": DECIDE_IF},
-    # sign-tag holds the identity token for the one release KMS key, in the environment sign (the role's trust binds release.yml@refs/heads/main to this job alone), and no secret
-    "sign-tag": {"perm": {"contents": "read", "id-token": "write"}, "agent": False, "env": "sign", "needs": ["decide"], "if": TAG_DUE_IF},
-    # cut pushes the signed tag with the auditor App's token (environment agent holds the App's secrets): its own token reads contents only, it holds no id-token
-    "cut": {"perm": {"contents": "read"}, "agent": True, "needs": ["decide", "sign-tag"], "if": TAG_DUE_IF},
-    "patch-notes": {"perm": {"contents": "read"}, "agent": True, "needs": ["cut", "decide"], "if": PATCH_NOTES_IF},
-    "patch-failed": {"perm": {"contents": "read", "issues": "write"}, "agent": False, "needs": CHAIN + ["hostile-verdict", "hostile-verify"]},
+    # merge: needs release only; the environment agent (the auditor App's secrets), contents read, no identity token, no key, no registry credential (REQ-REL-017-AC15)
+    "merge": {"perm": {"contents": "read"}, "agent": True, "secrets": MERGE_SECRETS, "needs": ["release"], "if": MERGE_IF},
+    # release-failed opens one issue when a job of the tag path failed or release was cancelled (REQ-REL-017-AC16); it needs every job of the tag path
+    "release-failed": {"perm": {"contents": "read", "issues": "write"}, "agent": False, "needs": [j for j in TAG_PATH if j != "release-failed"], "if": RELEASE_FAILED_IF},
     # The rule-12 live test of our VEX files (REQ-SCAN-012): federated into the dedicated live-test accounts only (environment live-test, whose trust names nothing
-    # else), after Release on a final tag; it publishes nothing, holds no secrets but the live-test environment's four Docker Hub test credentials (LIVE_TEST_SECRETS), and cannot run in the dry run.
+    # else), after Release on a final tag; it publishes nothing, holds no secrets but the live-test environment's four Docker Hub test credentials (LIVE_TEST_SECRETS).
     # It stays in release.yml, guarded off in snapshot mode and under workflow_call, in its own environment with the identity token for its own federations only (ruling 8), never the KMS role.
+    # REQ-REL-017-AC11 says the only jobs with id-token write are sign and sign-check, but the spec also keeps live-test-release (it is in the job list of AC2); the reading
+    # of the advisor is that its own federation in the environment live-test stays (an ambiguity of the spec, reported).
     "live-test-release": {"perm": {"contents": "read", "id-token": "write"}, "agent": False, "env": "live-test", "needs": ["release"], "if": LIVE_TEST_FINAL_IF, "secrets": LIVE_TEST_SECRETS},
-    # The persona UAT of a release candidate (REQ-UAT-001-AC1): the ONE job-level call of persona-uat.yml (which holds the persona jobs and their environment), in release mode only, after
-    # Build only; contents read and the federated token (id-token write) for the persona federation, no registry credential, no write, never the KMS role.
-    "persona-uat-rc": {"perm": {"contents": "read", "id-token": "write"}, "agent": False, "needs": ["build-assemble"], "if": PERSONA_RC_IF, "uses": "./.github/workflows/persona-uat.yml"},
-    # The promotion leg (REQ-UAT-001-AC2): the second and last call of persona-uat.yml, a release tag push only, after Release has published; same permissions, same six secrets passed by name.
-    "persona-uat-compliance": {"perm": {"contents": "read", "id-token": "write"}, "agent": False, "needs": ["build-assemble", "release"], "if": PERSONA_COMPLIANCE_IF, "uses": "./.github/workflows/persona-uat.yml"},
 }
 HOSTILE = {"perm": {"contents": "read"}, "agent": False}
 
@@ -1295,6 +1293,41 @@ class _NoDuplicateKeys(yaml.BaseLoader):
         return super().construct_mapping(node, deep=deep)
 
 
+def if_problem(name, job, want):
+    """The `if` of a job against its spec: None (no if), an exact text, or (substrings it must hold, substrings it must not hold)."""
+    got = job.get("if")
+    if want is None or isinstance(want, str):
+        if got == want:
+            return None
+        return "%s must carry %s, got %r%s" % (name, "exactly the if %s" % want if want else "no if (it runs after its needs)", got,
+                " (a status function such as always() or !cancelled() lets a job run after a failed predecessor)" if want is None and STATUS_FUNCTION.search(str(got or "")) else "")
+    must, never = want
+    text = got if isinstance(got, str) else ""
+    missing = [m for m in must if m not in text]
+    forbidden = [m for m in never if m in text]
+    if missing or forbidden or not isinstance(got, str):
+        return "%s's if must hold %s and none of %s, got %r" % (name, list(must), list(never), got)
+    return None
+
+
+UNPINNED_USES = re.compile(r"@[0-9a-f]{40}$")
+TOOL_INSTALL = re.compile(r"\b(apt-get|apt|brew|pip3?|npm|yarn|go install|cargo install|gem install|snap|install-scanner\.sh|install-build-tools\.sh)\b|\bcurl\b|\bwget\b")
+
+
+def steps_problems(name, job):
+    """REQ-REL-017-AC17: verify, compare and merge install no tool (git, gh, jq, skopeo and python3 as the runner has them), pin every action to a full commit hash, and sign nothing keylessly."""
+    bad = []
+    for st in job.get("steps") or []:
+        if "uses" in st and not UNPINNED_USES.search(st["uses"]):
+            bad.append("%s: the action %s is not pinned to a full commit hash" % (name, st["uses"]))
+        run = st.get("run") or ""
+        if TOOL_INSTALL.search(run):
+            bad.append("%s: a step installs a tool (%s): it uses git, gh, jq, skopeo and python3 as the runner has them" % (name, TOOL_INSTALL.search(run).group(0)))
+        if re.search(r"cosign|sigstore|\bkeyless\b|COSIGN_EXPERIMENTAL", run + json.dumps(st.get("with") or {})):
+            bad.append("%s: a step signs or names signing (no step of it signs keylessly)" % name)
+    return bad
+
+
 def graph(path):
     raw_text = read_exact(path)
     try:
@@ -1304,11 +1337,41 @@ def graph(path):
     jobs, bad = d.get("jobs") or {}, []
     if d.get("permissions") != {}:
         bad.append("workflow-level permissions must be empty, permissions: {} (every job declares its own), got %s" % d.get("permissions"))
-    dispatch = ((d.get("on") or {}).get("workflow_dispatch") or {}) if isinstance(d.get("on"), dict) else {}
-    dry = (dispatch.get("inputs") or {}).get("dry-run") if isinstance(dispatch, dict) else None
-    if dry is not None and (dry or {}).get("type") != "boolean":
-        bad.append("on.workflow_dispatch.inputs.dry-run must be type: boolean (a string input makes `inputs.dry-run == true` false and silently skips "
-                   "the dry run), got %s" % (dry or {}).get("type"))
+    # REQ-REL-017-AC1: the push of a tag v*.*.* is the only event that starts a release; workflow_call stays for the snapshot callers: no branch push, no schedule, no workflow_dispatch
+    on = d.get("on")
+    if not isinstance(on, dict) or sorted(on) != ["push", "workflow_call"] or on.get("push") != {"tags": ["v*.*.*", "!v*-g*"]}:
+        bad.append("on: must be exactly a push of tags [v*.*.*, !v*-g*] and workflow_call (no branch push, no schedule, no workflow_dispatch), got %s" % (on,))
+    for name in REMOVED_JOBS:
+        if name in jobs:
+            bad.append("job %s is gone from release.yml (REQ-REL-017-AC11)" % name)
+    for name in TAG_PATH + SNAPSHOT_ONLY:
+        if name not in jobs:
+            bad.append("job %s is missing (the jobs of release.yml are %s, plus %s that run in snapshot mode only)" % (name, TAG_PATH, SNAPSHOT_ONLY))
+    # REQ-REL-017-AC2: verify is the first job and needs nothing; every other job of the tag path needs it, directly or through the jobs it needs
+    def reaches_verify(n, seen=()):
+        return n == "verify" or any(m not in seen and m in jobs and reaches_verify(m, seen + (n,)) for m in needs_of(jobs.get(n) or {}))
+    for name in TAG_PATH:
+        if name in ("build-apk", "build-assemble"):      # Build runs beside verify and holds nothing (the amendment of AC2)
+            continue
+        if name in jobs and not reaches_verify(name):
+            bad.append("%s does not need verify, directly or through the jobs it needs (REQ-REL-017-AC2)" % name)
+    # the identity token is held only after compare: sign must need compare, and no path from the start reaches sign or sign-check without passing compare (no cycle either)
+    def needs_closure(n, seen=()):
+        out = set()
+        for m in needs_of(jobs.get(n) or {}):
+            if m in jobs:
+                out.add(m)
+                if m not in seen and m != n:
+                    out |= needs_closure(m, seen + (n,))
+        return out
+    if "sign" in jobs and "compare" not in needs_of(jobs["sign"] or {}):
+        bad.append("sign must need compare directly (compare stops the run when the release images are not the candidate; sign holds the identity token and the KMS key)")
+    for name in SIGN_JOBS:
+        if name in jobs and "compare" not in needs_closure(name):
+            bad.append("%s is reachable from the start without passing compare: sign and sign-check hold the identity token and run only after compare" % name)
+    for name in jobs:
+        if name in needs_closure(name):
+            bad.append("job %s is in a needs cycle (compare needs verify and build-assemble only, so sign may need compare)" % name)
     for name in CHAIN:
         job, spec = jobs.get(name), CHAIN_SPEC[name]
         if job is None:
@@ -1322,9 +1385,9 @@ def graph(path):
             bad.append("release must hold exactly the concurrency {group: release-publish, cancel-in-progress: false} with the unquoted line `cancel-in-progress: false` (two publications must not interleave; actionlint refuses a quoted string), got %r" % (job.get("concurrency"),))
         if extra:
             bad.append("%s: keys outside the allowlist: %s (no continue-on-error, secrets, container, services, defaults, uses)" % (name, sorted(extra)))
-        if job.get("if") != spec["if_"]:
-            bad.append("%s must carry %s, got %r%s" % (name, "exactly the if %s" % spec["if_"] if spec["if_"] else "no if (it runs after its needs)", job.get("if"),
-                       " (a status function such as always() or !cancelled() lets a job run after a failed predecessor)" if STATUS_FUNCTION.search(str(job.get("if", ""))) else ""))
+        problem = if_problem(name, job, spec["if_"])
+        if problem:
+            bad.append(problem)
         if job.get("permissions") != spec["perm"]:
             bad.append("%s must hold exactly the permissions %s, got %s" % (name, spec["perm"], job.get("permissions")))
         if job.get("environment") != spec["env"]:
@@ -1333,47 +1396,73 @@ def graph(path):
             bad.append("%s must need exactly %s, got %s" % (name, spec["needs"], sorted(needs_of(job))))
         if "uses" in job:
             bad.append("%s has a job-level uses (%s): the jobs of the chain are jobs of this file" % (name, job["uses"]))
-        if name in ("sign", "sign-rebuild", "sign-check") and job.get("env", {}).get("AWS_ROLE_ARN") is None:
-            bad.append("%s must carry the KMS role in its job env (AWS_ROLE_ARN): the four sign jobs hold it and no other job does" % name)
-        if name not in ("sign", "sign-rebuild", "sign-check") and "AWS_ROLE_ARN" in json.dumps(job):
-            bad.append("%s names AWS_ROLE_ARN: only the four sign jobs ask for the KMS role" % name)
-        if name not in ("sign", "sign-rebuild", "sign-check") and "id-token" in (job.get("permissions") or {}):
-            bad.append("%s asks for an identity token: only the four sign jobs of the chain do" % name)
+        if name in SIGN_JOBS and job.get("env", {}).get("AWS_ROLE_ARN") is None:
+            bad.append("%s must carry the KMS role in its job env (AWS_ROLE_ARN): the two sign jobs hold it and no other job does" % name)
+        if name not in SIGN_JOBS and "AWS_ROLE_ARN" in json.dumps(job):
+            bad.append("%s names AWS_ROLE_ARN: only sign and sign-check ask for the KMS role" % name)
+        if name not in SIGN_JOBS and "id-token" in (job.get("permissions") or {}):
+            bad.append("%s asks for an identity token: only sign and sign-check of the chain do (REQ-REL-017-AC11)" % name)
         if names_secrets({k: v for k, v in job.items() if k != "steps"}) or ("secrets." in json.dumps(job) and name != "release"):
             bad.append("%s names the secrets context (only the release job reads the registry credentials)" % name)
+        if name in ("verify", "compare"):
+            bad.extend(steps_problems(name, job))
+    # REQ-REL-017-AC10: compare downloads the candidate verify wrote and runs bin/release-candidate-compare.sh against Build's digests
+    cmp_job = jobs.get("compare") or {}
+    cmp_steps = cmp_job.get("steps") or []
+    if "compare" in jobs and not (any("bin/release-candidate-compare.sh" in (st.get("run") or "") for st in cmp_steps)
+                                  and any(st.get("uses", "").startswith("actions/download-artifact@") and (st.get("with") or {}).get("name") == "candidate" for st in cmp_steps)):
+        bad.append("compare must download the artifact candidate (verify's candidate.json) and run bin/release-candidate-compare.sh (REQ-REL-017-AC10)")
+    if "verify" in jobs and not any("bin/release-tag-verify.sh" in (st.get("run") or "") for st in (jobs["verify"].get("steps") or [])):
+        bad.append("verify must run bin/release-tag-verify.sh (REQ-REL-017-AC2)")
     for name, job in jobs.items():
         if name in CHAIN_SPEC:
             continue
         job = job or {}
         granted = job.get("permissions", d.get("permissions"))
         spec = HOSTILE if name.startswith("hostile-") else NON_CHAIN.get(name)
-        if "uses" in job and not (spec and spec.get("uses") == job["uses"]):
-            bad.append("job %s has a job-level uses (%s): only persona-uat-rc and persona-uat-compliance call a workflow, persona-uat.yml" % (name, job["uses"]))
-        if name == "patch-failed" and job.get("if") != PATCH_FAILED_IF:
-            bad.append("patch-failed must carry exactly the if %s (a cancelled, replaced release opens an issue too), got %r" % (PATCH_FAILED_IF, job.get("if")))
+        if "uses" in job:
+            bad.append("job %s has a job-level uses (%s): no job of release.yml calls a workflow file" % (name, job["uses"]))
         if spec is None:
             bad.append("job %s is not one of the chain jobs or the allowed non-chain jobs %s plus hostile-*" % (name, sorted(NON_CHAIN)))
             continue
         if granted != spec["perm"]:
             bad.append("job %s must hold exactly the permissions %s, got %s" % (name, spec["perm"], granted))
         if spec["agent"]:
-            if job.get("environment", "agent") != "agent":
-                bad.append("job %s may name only environment: agent, got %r" % (name, job["environment"]))
+            if job.get("environment") != "agent":
+                bad.append("job %s must name environment: agent, got %r" % (name, job.get("environment")))
+            if names_other_secrets(job, spec.get("secrets", set())):
+                bad.append("job %s may use only the secrets %s" % (name, sorted(spec.get("secrets", set()))))
         elif spec.get("env"):
             if job.get("environment") != spec["env"]: bad.append("job %s must name exactly environment: %s, got %r" % (name, spec["env"], job.get("environment")))
             if names_other_secrets(job, spec.get("secrets", set())):
-                bad.append("job %s may not use secrets. (only patch-notes holds the App's%s)" % (name, "; %s holds only %s" % (name, sorted(spec["secrets"])) if spec.get("secrets") else ""))
-        elif spec.get("uses"):     # a call of persona-uat.yml passes the six repository secrets by name, and nothing else of the secrets context is named
-            if "environment" in job: bad.append("job %s may not name an environment (the called jobs enter it), got %r" % (name, job["environment"]))
-            if job.get("secrets") != {n: "${{ secrets.%s }}" % n for n in PERSONA_SECRETS} or names_secrets({k: v for k, v in job.items() if k != "secrets"}):
-                bad.append("job %s may not use secrets. (it passes exactly the six persona secrets by name: %s)" % (name, sorted(PERSONA_SECRETS)))
+                bad.append("job %s may not use secrets. (%s)" % (name, "it holds only %s" % sorted(spec["secrets"]) if spec.get("secrets") else "none"))
         else:
             if "environment" in job: bad.append("job %s may not name an environment (the App secrets live in agent), got %r" % (name, job["environment"]))
-            if names_secrets(job): bad.append("job %s may not use secrets. (only patch-notes holds the App's)" % name)
-        if "if" in spec and job.get("if") != spec["if"]:
-            bad.append("job %s must carry exactly the if %s, got %r" % (name, spec["if"], job.get("if")))
+            if names_secrets(job): bad.append("job %s may not use secrets. (only merge holds the App's)" % name)
+        if name != "live-test-release" and "id-token" in (granted or {}):
+            bad.append("job %s asks for an identity token: only sign, sign-check and live-test-release do (REQ-REL-017-AC11)" % name)
+        if "release-signing" in json.dumps(job) or "RELEASE_KMS_KEY_REF" in json.dumps(job):
+            bad.append("job %s names the release signing role or key: only sign and sign-check hold them" % name)
+        if "if" in spec:
+            problem = if_problem(name, job, spec["if"])
+            if problem: bad.append(problem)
         if "needs" in spec and sorted(needs_of(job)) != sorted(spec["needs"]):
             bad.append("job %s must need exactly %s, got %s" % (name, spec["needs"], sorted(needs_of(job))))
+        if name == "merge":
+            # REQ-REL-017-AC15: the auditor App's installation token for contents write on this repository alone; the tagged commit (never the branch tip) into main with `incoming`, then main into develop with `keep`
+            msteps = job.get("steps") or []
+            tok = [st for st in msteps if str(st.get("uses", "")).startswith("actions/create-github-app-token@")]
+            if len(tok) != 1 or (tok[0].get("with") or {}).get("repositories") != "cache" or (tok[0].get("with") or {}).get("permission-contents") != "write" \
+                    or set(tok[0].get("with") or {}) - {"app-id", "private-key", "repositories", "permission-contents"}:
+                bad.append("merge must mint the auditor App's token for repository cache alone with permission-contents write (and no other permission), got %s" % [t.get("with") for t in tok])
+            runs = "\n".join(st.get("run") or "" for st in msteps)
+            into_main = [l for l in runs.split("\n") if "bin/release-merge.sh" in l and re.search(r"release-merge\.sh\s+main\b", l)]
+            into_develop = [l for l in runs.split("\n") if "bin/release-merge.sh" in l and re.search(r"release-merge\.sh\s+develop\b", l)]
+            if len(into_main) != 1 or not re.search(r"\bincoming\b", into_main[0]) or "release/" in into_main[0] or "origin/" in into_main[0]:
+                bad.append("merge must run bin/release-merge.sh main <the tagged commit> incoming once (never the tip of the release branch), got %s" % into_main)
+            if len(into_develop) != 1 or not re.search(r"\bkeep\b", into_develop[0]):
+                bad.append("merge must run bin/release-merge.sh develop <main> keep once, got %s" % into_develop)
+            bad.extend(steps_problems(name, job))
     return bad
 
 
@@ -1382,7 +1471,7 @@ def graph(path):
 # those two (ops#107) and REQ-SCAN-015 forbids anyone calling them. Their job `build` calls ./.github/workflows/release.yml with `mode: snapshot` and NOTHING
 # else: no other input, no secrets, no `if`, no needs, and exactly the called file's permission set as a static ceiling. THE JUDGE READS ONLY `on` AND THE
 # JOBS THAT CALL A WORKFLOW FILE: the scanner steps and the other jobs (`manifests` of main-candidate-rescan.yml, cache's REQ-REL-004-AC5) are not read here.
-SNAPSHOT_CALLER_PERMISSIONS = {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "actions": "read", "checks": "read"}     # REQ-CHAIN-004-AC14: the called file's set (issues write: patch-failed opens its issue), a STATIC CEILING pinned in both directions
+SNAPSHOT_CALLER_PERMISSIONS = {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "checks": "read"}     # REQ-CHAIN-004-AC14: the called file's set (issues write: release-failed opens its issue; checks read: verify; no actions: decide is gone), a STATIC CEILING pinned in both directions
 # THE ALLOWLIST: in a proof workflow the only job that carries a job-level `uses` is build, calling EXACTLY ./.github/workflows/release.yml, whatever the form.
 # release.yml runs Build and Rebuild in snapshot mode through that one call, so there is no rebuild or artifact-acceptance caller job.
 CALLER_ALLOWLIST = {"build": "./.github/workflows/release.yml"}
