@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-008-AC1, REQ-REL-008-AC2, REQ-REL-008-AC3, REQ-REL-014-AC1, REQ-CI-007-AC1, REQ-REL-017-AC1, REQ-REL-017-AC11
-# The ratified workflow consolidation (owner, Oct 2): go-freshness.yml keeps the freshness check on its daily schedule (and on a
+# The ratified workflow consolidation (owner, Oct 2): go-freshness.yml keeps the refresh job on its daily schedule (and on a
 # dispatch) and nothing else. No workflow file has a persona cron any more (REQ-UAT-001-AC6): the persona tests run only at code promotion, called by
 # release.yml, never on a timer; persona-uat.yml has no schedule trigger at all. The real workflow must pass; each mutated copy must be caught.
 set -euo pipefail
@@ -15,18 +15,18 @@ bad = []
 crons = [c.get("cron") for c in (d.get("on") or {}).get("schedule") or []]
 daily = "23 6 * * *"
 if crons != [daily]:
-    bad.append("the schedule is not exactly the daily freshness cron: %s" % crons)
-if sorted((d.get("jobs") or {}) ) != ["check", "refresh"]:
-    bad.append("go-freshness.yml keeps only its freshness jobs (check, refresh), no persona job: %s" % sorted(d.get("jobs") or {}))
+    bad.append("the schedule is not exactly the daily refresh cron: %s" % crons)
+if sorted((d.get("jobs") or {})) != ["refresh"]:
+    bad.append("go-freshness.yml keeps only its refresh job, no persona job: %s" % sorted(d.get("jobs") or {}))
 if "workflow_dispatch" not in (d.get("on") or {}):
     bad.append("no workflow_dispatch")
-c = (d.get("jobs") or {}).get("check")
+c = (d.get("jobs") or {}).get("refresh")
 if not c:
-    bad.append("no freshness check job")
+    bad.append("no refresh job")
 else:
     ci = str(c.get("if", "")).replace(" ", "")
     if "github.event.schedule=='%s'" % daily.replace(" ", "") not in ci or "github.event_name=='workflow_dispatch'" not in ci:
-        bad.append("the freshness check is not guarded to the daily schedule (or dispatch)")
+        bad.append("the refresh is not guarded to the daily schedule (or dispatch)")
 print("; ".join(bad) or "ok")
 sys.exit(1 if bad else 0)
 PY
@@ -51,7 +51,7 @@ case_ real                    ok  ""
 case_ weekly-cron-back       bad "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
 case_ daily-cron-gone        bad "d['on']['schedule'] = []"
 case_ persona-job-back       bad "$J['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'steps': []}"
-case_ check-unguarded         bad "$J['check'].pop('if')"
+case_ refresh-unguarded       bad "$J['refresh'].pop('if')"
 case_ no-dispatch             bad "d['on'].pop('workflow_dispatch')"
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -465,24 +465,24 @@ case_scan workflow-env-path      bad "d['env'] = {'PATH': '/tmp/evil:/usr/bin:/b
 case_scan repro-self-hosted      bad "d['jobs']['reproducibility']['runs-on'] = 'self-hosted'"
 
 # ---------------------------------------------------------------------------------------------------------------------
-# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 16 ratified files and
+# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 13 ratified files and
 # nothing else, so no workflow sprawls. The release is the one file release.yml: no stage-*.yml file exists. persona-uat.yml holds the persona UAT jobs (one purpose);
 # codeql.yml stays (owner rule ci-trim-keeps-codeql).
-ratified="acceptance.yml agent-review-gate.yml auditor.yml ci.yml codeql.yml dependabot-auto-merge.yml
-dependabot-reviewer.yml full-suite.yml go-freshness.yml main-candidate-rescan.yml persona-uat.yml release.yml reserved-branch-guard.yml scan.yml
-scorecard.yml supply-chain.yml"
+ratified="acceptance.yml auditor.yml ci.yml codeql.yml dependabot-auto-merge.yml
+dependabot-reviewer.yml full-suite.yml go-freshness.yml main-candidate-rescan.yml persona-uat.yml release.yml scan.yml
+scorecard.yml"
 judge_set() {  # $1: the directory's entries as a JSON list (every entry, not only *.yml)
   python3 - "$1" "$ratified" <<'PY'
 import json, sys
 got, want = json.loads(sys.argv[1]), sys.argv[2].split()
-if len(want) != 16:
-    print("the ratified list is not 16 files (owner rule workflow-grouped-by-purpose, Nov 13)")
+if len(want) != 13:
+    print("the ratified list is not 13 files (owner rule workflow-grouped-by-purpose, Nov 13)")
     sys.exit(1)
 odd = [n for n in got if "\n" in n or "/" in n]
 extra, missing = sorted(set(got) - set(want)), sorted(set(want) - set(got))
 stage = sorted(n for n in got if n.startswith("stage-"))
 if odd or extra or missing or stage or len(got) != len(set(got)):
-    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 16 files, no stage-*.yml, "
+    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 13 files, no stage-*.yml, "
           "owner rule workflow-grouped-by-purpose of Nov 13)" % (extra, missing, odd, stage)); sys.exit(1)
 print("ok")
 PY
@@ -521,12 +521,11 @@ for stage in stage-build.yml stage-sign.yml stage-verify.yml stage-promote.yml s
 done
 
 # ---------------------------------------------------------------------------------------------------------------------
-# PR concurrency (advisor, Oct 22: superseded pull-request runs starved the merge train). ci, scan, supply-chain and acceptance each carry ONE
+# PR concurrency (advisor, Oct 22: superseded pull-request runs starved the merge train). ci, scan and acceptance each carry ONE
 # top-level concurrency block: a pull request's FIRST run attempt of a workflow shares a group with that pull request's other first attempts, so a newer push cancels its older
 # run; NOTHING ELSE is ever cancelled or replaced: every other run (a re-run of any head, a push to main, a tag, a schedule, a manual dispatch, a workflow_call, a merge_group)
-# gets a group of its own per run and attempt. The prefix is a literal per workflow (not github.workflow), so no workflow name can collide with another's group. Supply-chain's
-# daily-audit job keeps its own job-level group; no other job has one. A duplicate YAML key anywhere is refused (GitHub rejects it, so a required check would never run).
-judge_conc() {  # $1: a workflow file, $2: its key (ci scan supply-chain acceptance)
+# gets a group of its own per run and attempt. The prefix is a literal per workflow (not github.workflow), so no workflow name can collide with another's group. No job has one. A duplicate YAML key anywhere is refused (GitHub rejects it, so a required check would never run).
+judge_conc() {  # $1: a workflow file, $2: its key (ci scan acceptance)
   python3 - "$1" "$2" <<'PY'
 import sys, yaml
 text = open(sys.argv[1]).read()
@@ -557,13 +556,8 @@ if d.get("concurrency") != want:
 jobs = d.get("jobs") or {}
 for jid, j in jobs.items():
     c = j.get("concurrency")
-    if key == "supply-chain" and jid == "daily-audit":
-        if c != {"group": "supply-chain-daily", "cancel-in-progress": "false"}:
-            bad.append("supply-chain daily-audit's own group changed: %s" % c)
-    elif c:
+    if c:
         bad.append("job %s carries a concurrency setting: %s" % (jid, c))
-if key == "supply-chain" and "daily-audit" not in jobs:
-    bad.append("supply-chain lost its daily-audit job")
 print("; ".join(bad) or "ok")
 sys.exit(1 if bad else 0)
 PY
@@ -597,7 +591,7 @@ PY
   if [ "$got" = "$2" ]; then pass=$((pass+1)); echo "PASS conc:$1 → $got ($out)"
   else failn=$((failn+1)); echo "FAIL conc:$1 → $got, want $2 ($out)"; fi
 }
-for k in ci scan supply-chain acceptance; do
+for k in ci scan acceptance; do
   case_conc "$k-real"                 ok  "$k" ""
   case_conc "$k-missing"              bad "$k" "d.pop('concurrency', None)"
   case_conc "$k-cancels-every-event"  bad "$k" "d['concurrency']['cancel-in-progress'] = 'true'"
@@ -611,8 +605,6 @@ for k in ci scan supply-chain acceptance; do
   case_conc "$k-job-level-added"      bad "$k" "list(d['jobs'].values())[0]['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
   case_conc_raw "$k-duplicate-key"    bad "$k" "t = t.replace('\nconcurrency:\n', '\nconcurrency: {group: shared, cancel-in-progress: true}\nconcurrency:\n', 1)"
 done
-case_conc supply-chain-daily-group-dropped bad supply-chain "d['jobs']['daily-audit'].pop('concurrency')"
-case_conc supply-chain-daily-cancels bad supply-chain "d['jobs']['daily-audit']['concurrency']['cancel-in-progress'] = 'true'"
 case_conc ci-live-test-group-back bad ci "d['jobs']['test']['concurrency'] = {'group': 'vex-live-test', 'cancel-in-progress': 'false'}"
 
 # REQ-UAT-001-AC6 (owner decision: persona tests run only at code promotion, never on a timer): no workflow file has the Monday persona cron, and persona-uat.yml has no

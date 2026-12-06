@@ -703,8 +703,6 @@ mutate "go-freshness.yml refresh has its environment switched to release" '
 edit("go-freshness.yml", lambda s: in_job(s, "refresh", r"    environment: agent[^\n]*\n", "    environment: release\n", regex=True))'
 mutate "go-freshness.yml refresh has its environment removed" '
 edit("go-freshness.yml", lambda s: in_job(s, "refresh", r"    environment: agent[^\n]*\n", "", regex=True))'
-mutate "go-freshness.yml check (another job of the file) is granted packages: write" '
-edit("go-freshness.yml", lambda s: in_job(s, "check", r"(    permissions:\n      contents: read\n)", r"\1      packages: write\n", regex=True))'
 mutate "go-freshness.yml refresh reads secrets.DOCKERHUB_TOKEN" '
 edit("go-freshness.yml", lambda s: in_job(s, "refresh", r"(    steps:\n)", r"\1      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: echo x\n", regex=True))'
 want_msg="is a read-only probe holder and runs a login for a push"

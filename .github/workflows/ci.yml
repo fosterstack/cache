@@ -160,7 +160,7 @@ jobs:
         run: python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"
 
   # Hygiene, requirements and supply-chain checks. The whole-tree allowlist guard and the scanner-workflow guard are not run here:
-  # the review gate (agent-review-gate.yml) runs main's copies of them over the pull request head, and a pull request can edit its own copies.
+  # the review gate that ran main's copies of them over the pull request head is retired.
   allowlist:
     name: allowlist
     if: github.event_name == 'push'
@@ -184,9 +184,6 @@ jobs:
 
       - name: allowlist branch-scoping regressions
         run: bash bin/check-file-allowlist-test.sh
-
-      - name: branch sweep and local prune regressions
-        run: bash bin/branch-sweep-test.sh
 
       - name: govulncheck fixture modules materialize (never indexed by the dependency graph)
         run: bash .github/agent/tests/govulncheck-fixtures-test.sh

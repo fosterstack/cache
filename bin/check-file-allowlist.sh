@@ -74,21 +74,14 @@ ALLOW_PATTERNS=(
   '^\.githooks/pre-commit$'
   '^bin/check-file-allowlist\.sh$'
   '^bin/check-file-allowlist-test\.sh$'
-  # The audit record (REQ-REL-012): the writer, its request/prepare/judge steps and their test.
-  '^bin/audit-record(\.py|-(judge|prepare|request|test)\.sh)$'
   '^bin/vex-forms\.py$'
   '^bin/vex-forms-test\.sh$'
   '^bin/vex-index\.py$'
   '^bin/vex-index-test\.sh$'
   '^bin/release-layout\.py$'
   '^bin/fips-image-posture\.py$'
-  '^bin/branch-sweep\.py$'
-  '^bin/branch_sweep_test\.py$'
-  '^bin/branch-sweep-test\.sh$'
   '^bin/scan-no-workflow-call-test\.sh$'
   '^bin/job-isolation-test\.sh$'
-  '^bin/local-prune\.sh$'
-  '^\.github/branch-keep\.json$'
   '^bin/check-version-literals\.sh$'
   '^bin/coverage-gate\.sh$'
   '^bin/check-workflow-permissions\.py$'
@@ -134,7 +127,6 @@ ALLOW_PATTERNS=(
   '^bin/grype-scan\.sh$'
   '^bin/vex-both-scanners-test\.sh$'
   '^bin/vex-scope-test\.sh$'
-  '^bin/go-bump-open-pr\.sh$'
   # The v0.3.0 release chain, Sign boundary (PR 1): the verifier, its tests, the hostile dry-run step and the signer table the
   # tests share; the Sigstore PUBLIC trust material the release policy pins (exact names: a private key never matches); results/
   # holds the dry run's per-attempt rows (.gitkeep only, the rows come from the run)
