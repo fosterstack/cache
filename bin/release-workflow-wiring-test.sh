@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-001-AC9, REQ-CHAIN-003-AC5, REQ-CHAIN-004-AC1, REQ-CHAIN-004-AC12, REQ-CHAIN-004-AC14, REQ-CHAIN-004-AC19, REQ-CHAIN-005-AC1, REQ-CHAIN-005-AC7, REQ-CHAIN-006-AC1, REQ-REL-017-AC1, REQ-REL-017-AC2, REQ-REL-017-AC10, REQ-REL-017-AC11, REQ-REL-017-AC12, REQ-REL-017-AC15, REQ-REL-017-AC16, REQ-REL-017-AC17
+# proves: REQ-REL-017-AC18, REQ-CHAIN-001-AC9, REQ-CHAIN-003-AC5, REQ-CHAIN-004-AC1, REQ-CHAIN-004-AC12, REQ-CHAIN-004-AC14, REQ-CHAIN-004-AC19, REQ-CHAIN-005-AC1, REQ-CHAIN-005-AC7, REQ-CHAIN-006-AC1, REQ-REL-017-AC1, REQ-REL-017-AC2, REQ-REL-017-AC10, REQ-REL-017-AC11, REQ-REL-017-AC12, REQ-REL-017-AC15, REQ-REL-017-AC16, REQ-REL-017-AC17
 # The release is ONE workflow file, .github/workflows/release.yml (owner rule workflow-grouped-by-purpose, Nov 13 2026), and since v0.4 it runs only on the owner's signed
 # tag (REQ-REL-017). This suite judges that file from the PARSED workflow (never from substrings of the text), once on the real file, which must pass, and on mutated
 # copies, each of which must be refused FOR THE REASON NAMED (a refusal for another reason, or a crash, counts as a failure). What it pins is what the English rows say and nothing more:
@@ -37,14 +37,14 @@ REBUILD_JOBS = ["rebuild-apk", "rebuild-assemble"]           # snapshot mode onl
 CHECK_JOBS = ["check-govulncheck", "check"]
 RELEASE_STEPS = [(x, "bin/%s.sh" % x) for x in ("release-verify", "release-apks", "release-publish", "release-sign", "release-postverify", "release-assets")]   # postverify before assets
 # the jobs of a tag run, REQ-REL-017-AC2 (the Rebuild jobs are the two more that snapshot mode runs)
-TAG_PATH = ["verify", "build-apk", "build-assemble", "sign", "hostile-verify", "hostile-verdict", "check-govulncheck", "check", "sign-check", "compare", "release-verify", "release",
+TAG_PATH = ["verify", "build-apk", "build-assemble", "sign", "hostile-verify", "hostile-verdict", "check-govulncheck", "check", "sign-check", "compare", "scan", "release-verify", "release",
             "merge", "live-test-release", "release-failed"]
 ALL_JOBS = TAG_PATH + REBUILD_JOBS
 REMOVED = ["decide", "sign-tag", "cut", "patch-notes", "patch-failed", "sign-rebuild", "release-compare", "persona-uat-rc", "persona-uat-compliance"]   # REQ-REL-017-AC11
-CHAIN = ["verify", "build-apk", "build-assemble", "sign", "rebuild-apk", "rebuild-assemble", "check-govulncheck", "check", "sign-check", "compare", "release-verify", "release"]
+CHAIN = ["verify", "build-apk", "build-assemble", "sign", "rebuild-apk", "rebuild-assemble", "check-govulncheck", "check", "sign-check", "compare", "scan", "release-verify", "release"]
 KMS_ENV = ["AWS_ROLE_ARN", "AWS_REGION", "RELEASE_KMS_KEY_REF"]
 NEEDS = {   # exactly: the lists the spec states, and the unchanged ones of the chain
-    "verify": [], "build-apk": [], "build-assemble": ["build-apk"], "sign": ["build-assemble", "compare", "verify"], "rebuild-apk": ["build-assemble"], "rebuild-assemble": ["rebuild-apk"],
+    "verify": [], "build-apk": [], "build-assemble": ["build-apk"], "sign": ["build-assemble", "compare", "scan", "verify"], "scan": ["build-assemble", "compare"], "rebuild-apk": ["build-assemble"], "rebuild-assemble": ["rebuild-apk"],
     "sign-check": ["build-assemble", "check", "sign"],
     "compare": ["verify", "build-assemble"], "release-verify": ["compare", "sign", "sign-check"],
     "release": ["verify", "compare", "release-verify", "hostile-verdict"], "merge": ["release"],
@@ -383,8 +383,8 @@ def holds_id_token(j):
     p = j.get("permissions")
     return p == "write-all" or (isinstance(p, dict) and "id-token" in p)
 holders = sorted(jn for jn, j in jobs.items() if holds_id_token(j))
-if not set(SIGN_JOBS) <= set(holders) or not set(holders) <= set(SIGN_JOBS) | {"live-test-release"}:
-    bad.append("the jobs holding id-token are %s: only sign and sign-check do (and live-test-release, with its own federation)" % holders)
+if not set(SIGN_JOBS) <= set(holders) or not set(holders) <= set(SIGN_JOBS) | {"live-test-release", "scan"}:
+    bad.append("the jobs holding id-token are %s: only sign and sign-check do (and live-test-release, with its own federation, and scan, the release gate in the environment agent)" % holders)
 if "live-test-release" in jobs and jobs["live-test-release"].get("environment") != "live-test":
     bad.append("live-test-release is not in the environment live-test")
 idp = os.path.join(root, ".github/policy/id-token-jobs.json")
@@ -422,6 +422,46 @@ for f in sorted(glob.glob(os.path.join(WF, "*.y*ml"))):
     t = open(f).read()
     if re.search(r"\bRELEASE_KMS_KEY_REF\b|fosterstack-cache-release-signing|environment:\s*sign\s*$", t, re.M):
         bad.append("%s names the key role or the environment sign" % b)
+
+# ---- scan, the release gate (REQ-REL-017-AC18) ------------------------------------------------------------------------------------------------------
+pol_path = os.path.join(root, ".github/policy/scanners.json")
+pol = json.load(open(pol_path)) if os.path.exists(pol_path) else {}
+if pol.get("ci") != ["grype", "osv-scanner"]:
+    bad.append("scanners.json does not list ci as exactly grype and osv-scanner: %s" % pol.get("ci"))
+if pol.get("release") != ["inspector", "scout", "google"]:
+    bad.append("scanners.json does not list release as exactly inspector, scout and google: %s" % pol.get("release"))
+sc_job = jobs.get("scan")
+if sc_job:
+    if sorted(needs_of(sc_job)) != ["build-assemble", "compare"]:
+        bad.append("scan does not need exactly build-assemble and compare: %s" % needs_of(sc_job))
+    if NOT_SNAPSHOT not in norm(sc_job.get("if", "")):
+        bad.append("scan does not carry inputs.mode != 'snapshot' in its if: it holds a federation and never runs in snapshot mode")
+    if sc_job.get("environment") != "agent":
+        bad.append("scan is not in the environment agent: %s" % sc_job.get("environment"))
+    if sc_job.get("permissions") != {"contents": "read", "id-token": "write"}:
+        bad.append("scan does not hold exactly contents read and id-token write: %s" % sc_job.get("permissions"))
+    if "env" in sc_job:
+        bad.append("scan has a job-level env: tokens and secrets reach steps through the step's env or with only")
+    if re.search(r"AWS_ROLE_ARN|RELEASE_KMS_KEY_REF|release-signing|bin/release-signatures", text_of(sc_job)):
+        bad.append("scan names the release signing key or role")
+    other = sorted(set(m.lower() for m in re.findall(r"\b(grype|osv-scanner|trivy|snyk)\b", text_of(sc_job), re.I)))
+    if other:
+        bad.append("scan names a scanner other than inspector, scout and google: %s" % other)
+    tallies = [s for s in steps_of(sc_job) if re.search(r"bin/panel\.py\s+tally\b", s.get("run") or "")]
+    if not tallies:
+        bad.append("scan does not run bin/panel.py tally")
+    if any("--gate" not in t["run"] for t in tallies):
+        bad.append("scan runs bin/panel.py tally without --gate: it is the release gate")
+    for s in steps_of(sc_job):
+        if re.search(r"\$\{\{[^}]*(secrets\.|token)[^}]*\}\}", s.get("run") or "", re.I):
+            bad.append("scan puts a secret or token expression in script text (it belongs under env: or with:): %s" % (s.get("name") or (s.get("run") or "")[:40]))
+        u = s.get("uses")
+        if u and not re.fullmatch(r"[^@\s]+@" + HEX40, u):
+            bad.append("scan: the action %s is not pinned to a 40-hex commit" % u)
+else:
+    bad.append("release.yml has no job scan (REQ-REL-017-AC18)")
+if "sign" in jobs and "scan" not in needs_of(jobs["sign"]):
+    bad.append("sign does not need scan: nothing is signed unless the scanners passed")
 
 # ---- merge (REQ-REL-017-AC15) -----------------------------------------------------------------------------------------------------------------------------
 m = jobs.get("merge")
@@ -513,7 +553,7 @@ if os.environ.get("RELEASE_WF_RAW") == "1":      # the version comment after eac
         mj = re.match(r"^  ([A-Za-z0-9_-]+):\s*$", line)
         if mj:
             cur = mj.group(1)
-        if cur in ("verify", "compare", "merge") and re.match(r"^\s*(-\s+)?uses:", line) and not re.search(r"uses:\s+\S+@" + HEX40 + r"\s+#\s*\S+", line):
+        if cur in ("verify", "compare", "merge", "scan") and re.match(r"^\s*(-\s+)?uses:", line) and not re.search(r"uses:\s+\S+@" + HEX40 + r"\s+#\s*\S+", line):
             bad.append("%s: the action line is not pinned to a full commit hash with its version comment: %s" % (cur, line.strip()))
 
 # ---- the snapshot reach (REQ-CHAIN-004-AC14, REQ-REL-017-AC1): every job that signs, publishes, merges or holds a write, an identity token, an environment or a secret carries the snapshot guard ----
@@ -700,7 +740,7 @@ PY
 # by PYEDIT: python on the text t of the file (for .json also on the parsed object o, which is dumped back)
 tree_case() {
   local t="$work/tree-$1"; rm -rf "$t"; mkdir -p "$t/.github/workflows" "$t/.github/policy" "$t/bin"
-  cp "$root"/.github/workflows/*.y*ml "$t/.github/workflows/"; cp "$root"/.github/policy/id-token-jobs.json "$t/.github/policy/"
+  cp "$root"/.github/workflows/*.y*ml "$t/.github/workflows/"; cp "$root"/.github/policy/id-token-jobs.json "$root"/.github/policy/scanners.json "$t/.github/policy/"
   cp "$root"/bin/check-phase.sh "$root"/bin/release-tag-verify.sh "$root"/bin/release-candidate-compare.sh "$root"/bin/release-merge.sh "$t/bin/" 2> /dev/null || true
   python3 - "$t/$3" "$4" <<'PY' || { failn=$((failn+1)); echo "FAIL $1 (the mutation did not apply)"; return 0; }
 import json, sys
@@ -750,7 +790,7 @@ case_ workflow-env            bad "workflow-level env" "d['env'] = {'X': 'y'}"
 case_ workflow-defaults       bad "workflow-level defaults" "d['defaults'] = {'run': {'shell': 'bash'}}"
 
 # ---- REQ-REL-017-AC2, AC11: the job set and the graph ----
-for jn in verify build-apk build-assemble sign rebuild-apk rebuild-assemble check-govulncheck check sign-check hostile-verify hostile-verdict compare release-verify release merge live-test-release release-failed; do
+for jn in verify build-apk build-assemble sign rebuild-apk rebuild-assemble check-govulncheck check sign-check hostile-verify hostile-verdict compare scan release-verify release merge live-test-release release-failed; do
   case_ "job-$jn-gone"        bad "has no job $jn" "$J.pop('$jn')"
 done
 for gone in decide sign-tag cut patch-notes patch-failed sign-rebuild release-compare persona-uat-rc persona-uat-compliance; do
@@ -1009,7 +1049,7 @@ PY
   if [ "$rc" = 1 ] && grep -Fq -- "$2" <<< "$out"; then pass=$((pass+1)); echo "PASS $1 -> refused ($2)"
   else failn=$((failn+1)); echo "FAIL $1 -> rc=$rc, wanted a refusal containing '$2': ${out:0:400}"; fi
 }
-for jn in verify compare merge; do
+for jn in verify compare merge scan; do
   raw_case "$jn-action-no-version-comment" "$jn: the action line is not pinned to a full commit hash with its version comment" "a, b = job_lines('$jn'); i = next(i for i in range(a, b) if 'uses:' in lines[i]); lines[i] = re.sub(r'\s+#.*\$', '', lines[i])"
   raw_case "$jn-action-tag-not-hash"       "$jn: the action line is not pinned to a full commit hash with its version comment" "a, b = job_lines('$jn'); i = next(i for i in range(a, b) if 'uses:' in lines[i]); lines[i] = re.sub(r'@[0-9a-f]{40}', '@v4', lines[i])"
 done
@@ -1062,6 +1102,39 @@ case_ release-holds-id-token-read bad "the release job holds an identity token" 
 case_ live-test-names-kms     bad "names RELEASE_KMS_KEY_REF" "$J['live-test-release'].setdefault('env', {}); $J['live-test-release']['env']['RELEASE_KMS_KEY_REF'] = 'x'"
 case_ live-test-release-env-sign bad "job live-test-release is in the environment sign" "$J['live-test-release']['environment'] = 'sign'"
 case_ live-test-other-environment bad "live-test-release is not in the environment live-test" "$J['live-test-release']['environment'] = 'agent'"
+
+# ---- REQ-REL-017-AC18: the scanner policy and the release gate job scan ----
+tree_case scanners-ci-list-wrong "scanners.json does not list ci" .github/policy/scanners.json "o['ci'] = ['grype']"
+tree_case scanners-ci-list-gone "scanners.json does not list ci" .github/policy/scanners.json "o.pop('ci', None)"
+tree_case scanners-ci-has-trivy "scanners.json does not list ci" .github/policy/scanners.json "o['ci'] = ['grype', 'osv-scanner', 'trivy']"
+tree_case scanners-release-list-gone "scanners.json does not list release" .github/policy/scanners.json "o.pop('release', None)"
+tree_case scanners-release-has-grype "scanners.json does not list release" .github/policy/scanners.json "o['release'] = ['inspector', 'scout', 'google', 'grype']"
+tree_case scanners-release-lacks-google "scanners.json does not list release" .github/policy/scanners.json "o['release'] = ['inspector', 'scout']"
+case_ scan-needs-compare-gone bad "scan does not need exactly build-assemble and compare" "$J['scan']['needs'] = ['build-assemble']"
+case_ scan-needs-build-gone bad "scan does not need exactly build-assemble and compare" "$J['scan']['needs'] = ['compare']"
+case_ scan-needs-extra bad "scan does not need exactly build-assemble and compare" "$J['scan']['needs'] = ['build-assemble', 'compare', 'verify']"
+case_ scan-runs-in-snapshot bad "scan does not carry inputs.mode != 'snapshot'" "$J['scan'].pop('if', None)"
+case_ scan-snapshot-only bad "scan does not carry inputs.mode != 'snapshot'" "$J['scan']['if'] = \"\${{ inputs.mode == 'snapshot' }}\""
+case_ scan-no-environment bad "scan is not in the environment agent" "$J['scan'].pop('environment')"
+case_ scan-environment-sign bad "scan is not in the environment agent" "$J['scan']['environment'] = 'sign'"
+case_ scan-environment-release bad "scan is not in the environment agent" "$J['scan']['environment'] = 'release'"
+case_ scan-id-token-gone bad "scan does not hold exactly contents read and id-token write" "$J['scan']['permissions'].pop('id-token')"
+case_ scan-contents-write bad "scan does not hold exactly contents read and id-token write" "$J['scan']['permissions']['contents'] = 'write'"
+case_ scan-packages-read bad "scan does not hold exactly contents read and id-token write" "$J['scan']['permissions']['packages'] = 'read'"
+case_ scan-job-env bad "scan has a job-level env" "$J['scan']['env'] = {'X': 'y'}"
+case_ scan-names-role bad "scan names the release signing key or role" "$J['scan']['steps'].append({'env': {'AWS_ROLE_ARN': 'arn:aws:iam::1:role/x'}, 'run': 'true'})"
+case_ sign-needs-scan-gone bad "sign does not need scan" "$J['sign']['needs'] = [n for n in $J['sign']['needs'] if n != 'scan']"
+for other in grype osv-scanner trivy snyk; do
+  case_ "scan-runs-$other" bad "scan names a scanner other than inspector, scout and google" "$J['scan']['steps'].append({'run': 'bash bin/run-$other.sh'})"
+done
+case_ scan-tally-gone bad "scan does not run bin/panel.py tally" "$J['scan']['steps'] = [s for s in $J['scan']['steps'] if 'panel.py' not in (s.get('run') or '')]"
+case_ scan-tally-no-gate bad "scan runs bin/panel.py tally without --gate" "hit(s.__setitem__('run', s['run'].replace('--gate', '--no-gate-here')) for s in $J['scan']['steps'] if 'panel.py' in (s.get('run') or ''))"
+case_ scan-secret-in-script bad "scan puts a secret or token expression in script text" "$J['scan']['steps'].append({'name': 'x', 'run': 'echo \"\${{ secrets.DOCKERHUB_TOKEN }}\"'})"
+case_ scan-github-token-in-script bad "scan puts a secret or token expression in script text" "$J['scan']['steps'].append({'name': 'y', 'run': 'curl -H \"Authorization: \${{ github.token }}\" x'})"
+case_ scan-extra-action-tag bad "scan: the action" "$J['scan']['steps'].append({'uses': 'actions/checkout@v4'})"
+case_ scan-extra-action-short bad "scan: the action" "$J['scan']['steps'].append({'uses': 'actions/checkout@0123abc'})"
+tree_case id-token-list-no-scan ".github/policy/id-token-jobs.json lists" .github/policy/id-token-jobs.json "o['jobs'] = [r for r in o['jobs'] if not (r['workflow'] == 'release.yml' and r['job'] == 'scan')]"
+case_ merge-holds-id-token bad "the jobs holding id-token are" "$J['merge']['permissions']['id-token'] = 'write'"
 
 # ---- the snapshot reach (REQ-CHAIN-004-AC14, REQ-REL-017-AC1): a job that writes, merges, signs or holds a token, an environment or a secret must carry the snapshot guard ----
 case_ extra-writer-in-snapshot bad "reachable in snapshot mode" "$J['hostile-verdict']['permissions'] = {'contents': 'write'}"

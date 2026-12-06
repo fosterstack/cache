@@ -25,7 +25,7 @@ Exit: 0 clean (unique findings alone are not a failure here), 1 something to rep
 image did not count, or an input (the artifacts folder, the VEX file) is unreadable (the run fails visibly; never
 reported clean), 3 a crash of this script.
 
-usage: panel.py tally --in DIR --vex F --out DIR
+usage: panel.py tally --in DIR --vex F --out DIR [--gate SCANNER,...]   (--gate: the release; every named scanner runs on its images, any finding the VEX does not cover exits 1)
        panel.py google-packages HTTP_LOG   (the package list gcloud sent, from its --log-http output)
 """
 import argparse, importlib.util, json, os, re, sys, traceback, urllib.parse
@@ -344,10 +344,12 @@ def scanner_dirs(inp):
     return dirs
 
 
-def tally(root, vexidx, dirs):
-    """`dirs` is scanner_dirs()'s answer: a scanner it lacks did not run. `root` is only the artifacts folder it was made from."""
+def tally(root, vexidx, dirs, expected=None, gate=False):
+    """`dirs` is scanner_dirs()'s answer: a scanner it lacks did not run. `root` is only the artifacts folder it was made from.
+    `gate` (the release): `expected` is the scanners the release runs, every one must run on every image it names, and any finding the VEX does not cover blocks, a unique one too."""
+    expected = expected or EXPECTED
     images, findings, covered_log = {}, {}, []
-    for s, imgs in EXPECTED.items():
+    for s, imgs in expected.items():
         for img in imgs:
             st = images.setdefault(img, {"counts": {}, "did_not_run": [], "ran": []})
             n, found = 0, []
@@ -390,7 +392,7 @@ def tally(root, vexidx, dirs):
                     have["purl"] = purl       # and THIS scanner's own (handoff 0601): absent when it reported none, never another scanner's
     for img, st in images.items():
         st["did_not_run"].sort(); st["ran"].sort()
-        st["counts_for_day"] = len(st["ran"]) >= QUORUM
+        st["counts_for_day"] = len(st["ran"]) >= (sum(img in imgs for imgs in expected.values()) if gate else QUORUM)
     not_counted = sorted(i for i, st in images.items() if not st["counts_for_day"])
     scanner_failures = sorted("%s on %s" % (s, i) for i, st in images.items() for s in st["did_not_run"])
     out = []
@@ -406,7 +408,7 @@ def tally(root, vexidx, dirs):
     reported = [f for f in out if f["status"] == "report"]
     issue = render_issue(reported)
     # rule 3: a scanner that did not run is a pipeline failure even when the image still has its quorum
-    code = 2 if (not_counted or scanner_failures) else (1 if reported else 0)
+    code = 2 if (not_counted or scanner_failures) else (1 if (out if gate else reported) else 0)
     return {"images": images, "not_counted": not_counted, "scanner_failures": scanner_failures, "findings": out,
             "unique": [f for f in out if f["unique"]], "vex_covered": covered_log, "issue": issue, "exit": code}
 
@@ -428,6 +430,7 @@ def main(argv=None):
     t = sub.add_parser("tally")
     t.add_argument("--in", dest="inp", required=True); t.add_argument("--vex", required=True)
     t.add_argument("--out", required=True)
+    t.add_argument("--gate", help="comma-separated scanners of the release: all must run, any uncovered finding blocks")
     g = sub.add_parser("google-packages")
     g.add_argument("log")
     a = ap.parse_args(argv)
@@ -445,7 +448,11 @@ def main(argv=None):
     except (OSError, ValueError) as ex:          # JSON errors are ValueErrors
         print("::error::scanner panel: the VEX file %s cannot be read (%s) — an input error, never a clean result" % (a.vex, ex))
         return 2
-    v = tally(a.inp, vex, dirs)
+    gate = a.gate.split(",") if a.gate else None
+    if gate and not set(gate) <= set(EXPECTED):
+        print("::error::scanner panel: --gate names %s, not scanners of the panel" % a.gate)
+        return 2
+    v = tally(a.inp, vex, dirs, {s: EXPECTED[s] for s in gate} if gate else None, bool(gate))
     os.makedirs(a.out, exist_ok=True)
     json.dump(v, open(os.path.join(a.out, "verdict.json"), "w"), indent=1)
     open(os.path.join(a.out, "summary.md"), "w").write(summary(v))

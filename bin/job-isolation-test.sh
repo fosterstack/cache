@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-011-AC1, REQ-REL-011-AC2, REQ-REL-011-AC3, REQ-REL-017-AC2, REQ-REL-017-AC11, REQ-REL-017-AC15
+# proves: REQ-REL-011-AC1, REQ-REL-011-AC2, REQ-REL-011-AC3, REQ-REL-017-AC2, REQ-REL-017-AC11, REQ-REL-017-AC15, REQ-REL-017-AC18
 # The owner's isolation rule (ratified Oct 21 2026, ops/docs/ratify/2026-10-21-signer-builder-separate-jobs.md): on GitHub-hosted runners
 # the separate job is the isolation unit. AC1: a job that holds a credential (a secrets.* reference, an environment, id-token: write or
 # packages: write) never compiles or builds; govulncheck, which publishes no release binary, is built in a job with no credential and
@@ -98,6 +98,9 @@ RELEASE_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}   # ruling R5: the r
 # live-test-release) also run no login for a push and no push. One further job holds packages: write, wolfi-refresh.yml/refresh (environment agent, same triple key): it stores the package archive by digest with the run's own token.
 PROBE_HOLDERS = {("main-candidate-rescan.yml", "panel-scout", "agent"), ("release.yml", "live-test-release", "live-test")}
 PUSH_WORDS = re.compile(r"\bcrane\s+auth\s+login\b|\bcosign\s+login\b|\bcrane\s+(?:push|copy|cp|append|mutate|tag)\b|\bdocker\s+(?:push|buildx\s+imagetools\s+create)\b|\bcosign\s+(?:sign|sign-blob|attach|attest|copy)\b|\boras\s+(?:login|push)\b|\bskopeo\s+(?:login|copy)\b|\bregctl\s+(?:registry\s+login|image\s+copy)\b")
+# the one credential holder of release.yml that is neither a sign job, the release job, merge nor live-test-release (REQ-REL-017-AC18): the release gate `scan` (the three scanners' federations and the
+# registry read), keyed like PROBE_HOLDERS on the triple (workflow file, job, environment): a job of the same name in another environment is not the holder. It builds nothing, is no build-side job and no sign job.
+GATE_HOLDERS = {("release.yml", "scan", "agent")}
 ARCHIVE_WRITER = ("wolfi-refresh.yml", "refresh", "agent")   # the one further job that holds packages: write
 READ_ONLY_LOGIN = re.compile(r"\bdocker\s+login\b")   # a docker login passes only in a step that carries a read-only token (DOCKERHUB_SCOUT_TOKEN or the job's own GH_TOKEN with packages: read)
 def holds(d, j):
@@ -173,6 +176,14 @@ for f in sorted(glob.glob(os.path.join(wf, "*.y*ml"))):
                 bad.append("%s/%s declares no permissions of its own: every job of the release chain keeps its own minimal block" % (key[0], jn))
             if w:
                 bad.append("%s/%s is a build-side job of release.yml and holds %s: only the sign jobs hold a credential" % (key[0], jn, ", ".join(w)))
+        # REQ-REL-017-AC18: in release.yml a job holding id-token: write is a sign job, live-test-release or the gate holder keyed on its triple
+        if key[0] == "release.yml" and "id-token: write" in w and jn not in SIGN_JOBS and jn != "live-test-release" and (key[0], jn, j.get("environment")) not in GATE_HOLDERS:
+            bad.append("%s/%s holds id-token: write but is not an allowed holder of the release gate (release.yml, scan, environment agent)" % key)
+        if key == ("release.yml", "scan"):
+            if jn in BUILD_SIDE_JOBS or jn in SIGN_JOBS:
+                bad.append("release.yml/scan is listed as a build-side or a sign job: it is the release gate holder")
+            if not {"a secret", "an environment", "id-token: write"} <= set(w):
+                bad.append("release.yml/scan is the release gate holder and must reference a secret, sit in an environment and hold id-token: write: it holds %s" % (", ".join(w) or "nothing"))
         # the sign environment belongs to the two sign jobs of release.yml alone
         if j.get("environment") == "sign" and not (key[0] == "release.yml" and jn in SIGN_ENV_JOBS):
             bad.append("%s/%s is in the environment sign but is not one of the two sign jobs of release.yml" % key)
@@ -224,7 +235,10 @@ for f in sorted(glob.glob(os.path.join(wf, "*.y*ml"))):
             hit_ = re.search(r"\bDOCKERHUB_(?:USERNAME|TOKEN)\b|\bsecrets\s*\[|secrets:\s*inherit", yaml.safe_dump(j) + wf_lv)
             if (key[0], jn, j.get("environment")) == ARCHIVE_WRITER:
                 pw_ = False
-            if (key[0], jn, j.get("environment")) not in PROBE_HOLDERS:
+            holder_ = (key[0], jn, j.get("environment"))
+            if holder_ in GATE_HOLDERS and re.search(r"\bDOCKERHUB_TOKEN\b|\bsecrets\s*\[|secrets:\s*inherit", yaml.safe_dump(j) + wf_lv):
+                bad.append("%s/%s is the release gate holder and names the registry write secret DOCKERHUB_TOKEN (or all secrets): it may name DOCKERHUB_USERNAME and DOCKERHUB_SCOUT_TOKEN only" % key)
+            if holder_ not in PROBE_HOLDERS and holder_ not in GATE_HOLDERS:
                 if hit_ or pw_:
                     bad.append("%s/%s holds the registry secret or packages: write: only the release job of release.yml does, whatever script the step runs" % key)
             else:
@@ -259,7 +273,7 @@ if EXCLUDED_AC1:
     bad.append("EXCLUDED_AC1 is not empty: no job is exempt from AC1 (REQ-REL-011-AC1: there is no exclusion)")
 # the release chain's jobs all exist under the names the English gives them, and release.yml reaches no reusable workflow
 rel_jobs = {k[1] for k in jobs_seen if k[0] == "release.yml"}
-for need in BUILD_SIDE_JOBS + SIGN_JOBS + ("verify", "compare", "release-verify", "release", "merge"):
+for need in BUILD_SIDE_JOBS + SIGN_JOBS + ("verify", "compare", "scan", "release-verify", "release", "merge"):
     if need not in rel_jobs:
         bad.append("release.yml has no job %s" % need)
 for k_, j_ in jobs_seen.items():
@@ -716,6 +730,37 @@ mutate "release.yml live-test-release (a probe holder) runs docker login with no
 edit("release.yml", lambda s: in_job(s, "live-test-release", r"(    steps:\n)", r"\1      - name: mutant\n        run: docker login -u x -p y\n", regex=True))'
 mutate "release.yml live-test-release (a probe holder) signs with cosign sign" '
 edit("release.yml", lambda s: in_job(s, "live-test-release", r"(    steps:\n)", r"\1      - name: mutant\n        run: cosign sign --key k docker.io/x/y@sha256:0\n", regex=True))'
+want_msg=""
+# REQ-REL-017-AC18: the release gate scan is the one new holder, keyed on (release.yml, scan, agent)
+want_msg="holds id-token: write but is not an allowed holder of the release gate"
+mutate "release.yml scan (the gate holder) has its environment switched to release" '
+edit("release.yml", lambda s: in_job(s, "scan", r"    environment: agent[^\n]*\n", "    environment: release\n", regex=True))'
+mutate "release.yml scan (the gate holder) has its environment removed" '
+edit("release.yml", lambda s: in_job(s, "scan", r"    environment: agent[^\n]*\n", "", regex=True))'
+mutate "release.yml merge is granted id-token: write (not a gate holder)" '
+edit("release.yml", lambda s: in_job(s, "merge", r"(    permissions:\n)", r"\1      id-token: write\n", regex=True))'
+mutate "release.yml scan2 (another job name in the environment agent) holds id-token: write" '
+edit("release.yml", lambda s: s.rstrip("\n") + "\n\n  scan2:\n    runs-on: ubuntu-24.04\n    environment: agent\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: echo x\n")'
+want_msg="is the release gate holder and must reference a secret, sit in an environment and hold id-token: write"
+mutate "release.yml scan (the gate holder) holds no secret reference" '
+edit("release.yml", lambda s: (lambda a, b: s[:a] + re.sub(r"\$\{\{\s*secrets\.\w+\s*\}\}", "x", s[a:b]) + s[b:])(*job_span(s, "scan")))'
+mutate "release.yml scan (the gate holder) holds no id-token" '
+edit("release.yml", lambda s: in_job(s, "scan", r"      id-token: write[^\n]*\n", "", regex=True))'
+want_msg="and builds in the step"
+mutate "docker build added to the gate holder (release.yml scan)" '
+edit("release.yml", lambda s: in_job(s, "scan", r"(    steps:\n)", r"\1      - name: mutant\n        run: docker build -t x .\n", regex=True))'
+want_msg="is in the environment sign but is not one of the two sign jobs"
+mutate "release.yml scan is put in the environment sign" '
+edit("release.yml", lambda s: in_job(s, "scan", r"    environment: agent[^\n]*\n", "    environment: sign\n", regex=True))'
+want_msg="is a read-only probe holder and holds packages: write"
+mutate "release.yml scan is granted packages: write" '
+edit("release.yml", lambda s: in_job(s, "scan", r"(    permissions:\n)", r"\1      packages: write\n", regex=True))'
+want_msg="names the registry write secret DOCKERHUB_TOKEN"
+mutate "release.yml scan names secrets.DOCKERHUB_TOKEN" '
+edit("release.yml", lambda s: in_job(s, "scan", r"(    steps:\n)", r"\1      - name: mutant\n        env:\n          K: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: echo x\n", regex=True))'
+want_msg="is a read-only probe holder and runs a login for a push"
+mutate "release.yml scan runs docker login with no read-only token" '
+edit("release.yml", lambda s: in_job(s, "scan", r"(    steps:\n)", r"\1      - name: mutant\n        run: docker login -u x -p y\n", regex=True))'
 want_msg=""
 # the judge's own rows: DOCKERHUB_* is bound at the release job alone and GH_TOKEN is not bound at a sign job
 rows_case() { local out rc=0

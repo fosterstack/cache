@@ -28,6 +28,11 @@
   },
   {
    "workflow": "release.yml",
+   "job": "scan",
+   "reason": "the release gate: OIDC federation to the AWS Inspector role and to Google for the scanner panel (scanners.json, release); signs nothing and holds no key of the release"
+  },
+  {
+   "workflow": "release.yml",
    "job": "sign",
    "reason": "Sign: the one provenance signer; it holds the identity token for the release key and builds nothing (REQ-CHAIN-001)"
   },

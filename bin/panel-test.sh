@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-SCAN-003-AC1, REQ-SCAN-003-AC2, REQ-SCAN-003-AC3, REQ-SCAN-004-AC2, REQ-SCAN-005-AC1, REQ-SCAN-005-AC2, REQ-SCAN-006-AC1, REQ-SCAN-009-AC5, REQ-SCAN-010-AC3, REQ-REL-004-AC3
+# proves: REQ-REL-017-AC19, REQ-SCAN-003-AC1, REQ-SCAN-003-AC2, REQ-SCAN-003-AC3, REQ-SCAN-004-AC2, REQ-SCAN-005-AC1, REQ-SCAN-005-AC2, REQ-SCAN-006-AC1, REQ-SCAN-009-AC5, REQ-SCAN-010-AC3, REQ-REL-004-AC3
 # The scanner panel's tally (bin/panel.py; scanner-panel rules 3-6, ratified Oct 2), offline: each scanner's
 # real output shape per image, written as fixtures. Asserts the package counts (zero = did not run), the quorum
 # per image, VEX filtering for Inspector and Google, the merge into one finding "seen by N of M", reporting
@@ -722,6 +722,38 @@ check("a missing artifacts folder is an input error: exit 2", rc_ == 2 and "Trac
 crash = "import json, runpy, sys; json.dump = lambda *a, **k: 1 / 0; sys.argv = sys.argv[1:]; runpy.run_path(sys.argv[0], run_name='__main__')"
 p_ = subprocess.run([sys.executable, "-c", crash, P.__file__, "tally", "--in", good_, "--vex", VEX, "--out", tempfile.mkdtemp()], capture_output=True, text=True)
 check("a crash that is not an input error exits 3, never 1", p_.returncode == 3, (p_.returncode, p_.stderr[-200:]))
+# --- REQ-REL-017-AC19: the release gate, `tally --gate inspector,scout,google` (Grype is a CI scanner: its artifact is absent in a release)
+GATE = ["--gate", "inspector,scout,google"]
+def gate_cli(spec=None, skip=("grype",), args=GATE):
+    d = as_artifacts(tree(spec, skip=skip))
+    return cli(["tally", "--in", d, "--vex", VEX] + args + ["--out", tempfile.mkdtemp()])
+rc_, o_ = gate_cli()
+check("AC19: all three gated scanners ran on their images (Google on the two amd64 images only), no finding -> exit 0", rc_ == 0 and "Traceback" not in o_ and "unrecognized" not in o_, (rc_, o_[-200:]))
+one = {("inspector", "production-amd64"): [("CVE-2099-0001", "tzdata", "2026c")]}
+rc_, o_ = gate_cli(one)
+check("AC19: a finding seen by one scanner only (unique), not covered by the VEX -> exit 1 with --gate", rc_ == 1 and "Traceback" not in o_ and "unrecognized" not in o_, (rc_, o_[-200:]))
+rc_, o_ = gate_cli(one, skip=(), args=[])
+check("AC19: the same unique finding without --gate keeps the old behaviour (exit 0 for a unique finding)", rc_ == 0, (rc_, o_[-200:]))
+rc_, o_ = gate_cli({("inspector", "production-amd64"): [covered], ("google", "production-amd64"): [covered]})
+check("AC19: the same finding covered by the VEX -> exit 0 with --gate", rc_ == 0, (rc_, o_[-200:]))
+rc_, o_ = gate_cli({("scout", "fips-arm64"): [("CVE-2099-0002", "busybox", "1.37.0")]})
+check("AC19: an uncovered finding on an arm64 image (Google not expected there) -> exit 1", rc_ == 1, (rc_, o_[-200:]))
+d_ = as_artifacts(tree(skip=("grype",)))
+check("AC19: Google scans the two amd64 images only: no google folder for an arm64 image, and that is not a failure",
+      sorted(os.listdir(os.path.join(d_, "panel-google", "google"))) == ["fips-amd64", "production-amd64"] and gate_cli()[0] == 0)
+d_ = as_artifacts(tree(skip=("grype", "google")))
+rc_, o_ = cli(["tally", "--in", d_, "--vex", VEX] + GATE + ["--out", tempfile.mkdtemp()])
+check("AC19: a gated scanner whose artifact is missing (google) -> exit 2", rc_ == 2 and "Traceback" not in o_ and "unrecognized" not in o_, (rc_, o_[-200:]))
+rc_, o_ = gate_cli(skip=("grype", ("scout", "production-arm64")))
+check("AC19: a gated scanner that did not run on one image it is expected on (scout on production-arm64) -> exit 2", rc_ == 2 and "unrecognized" not in o_, (rc_, o_[-200:]))
+rc_, o_ = gate_cli(args=["--gate", "inspector,scout,google,trivy"])
+check("AC19: --gate naming a scanner outside the panel (trivy) -> exit 2", rc_ == 2 and "Traceback" not in o_ and "unrecognized" not in o_, (rc_, o_[-200:]))
+rc_, o_ = gate_cli(args=["--gate", "inspector,scout,trivy"])
+check("AC19: --gate naming trivy in place of google is exit 2 as well", rc_ == 2 and "Traceback" not in o_ and "unrecognized" not in o_, (rc_, o_[-200:]))
+rc_, o_ = gate_cli(skip=())
+check("AC19: Grype's artifact present beside the gated three changes nothing (exit 0)", rc_ == 0, (rc_, o_[-200:]))
+rc_, o_ = cli(["tally", "--in", as_artifacts(tree(skip=("grype", "google"))), "--vex", VEX, "--out", tempfile.mkdtemp()])
+check("AC19: without --gate the tally behaves as before (a missing scanner artifact still exits 2)", rc_ == 2, (rc_, o_[-200:]))
 print("panel: %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
 PY
