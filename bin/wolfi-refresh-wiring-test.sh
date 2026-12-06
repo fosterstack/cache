@@ -34,7 +34,7 @@ summary = None
 ALLOWED = {("auditor.yml", "audit"), ("auditor.yml", "panel-probe"), ("dependabot-reviewer.yml", "review"),
            ("wolfi-refresh.yml", "refresh"), ("main-candidate-rescan.yml", "panel-scout"),
            ("main-candidate-rescan.yml", "panel-google"), ("dependabot-reviewer.yml", "vendor-records"),
-           ("release.yml", "cut"), ("release.yml", "patch-notes")}
+           ("release.yml", "merge"), ("promote.yml", "cut")}
 def text_of(o):     # the raw strings (keys and values): json.dumps would escape tabs and newlines
     if isinstance(o, dict):
         return " ".join(text_of(k) + " " + text_of(v) for k, v in o.items())
