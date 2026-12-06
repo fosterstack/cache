@@ -5179,6 +5179,36 @@ requirements:
         then: "a good run makes the apk signed by the assembly key and inputs-manifest-baselayout.json through the sealed melange call (bubblewrap runner, namespace fosterstack, cut network); every bad one is refused or fails, and the script has no signing option and no loop"
         verification: { method: unit, release_blocking: false }
         status: approved
+      - id: REQ-IMAGE-001-AC17
+        given: "the committed apko configs build/apko.yaml and build/apko-fips.yaml"
+        when: "oci-digest.py check-config reads them"
+        then: "each holds a top-level annotations block of exactly the seven org.opencontainers.image labels (title, description, url, source, version, revision, licenses) as placeholders and no created, the two blocks are equal, and check-config accepts them: a key may now hold dots, and nothing else in its closed grammar is loosened"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-IMAGE-001-AC18
+        given: "oci-digest.py render-config is run with a config, the apk version, the label version and the revision"
+        when: "it writes the rendered config"
+        then: "the annotations hold title cache, url and source https://github.com/fosterstack/cache, the description Self-hosted remote build cache for Gradle and Maven, licenses MIT, the given version and the given revision, each a quoted string, with no placeholder left and no created; the same inputs give the same bytes"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-IMAGE-001-AC19
+        given: "bin/assemble-image.sh is run with FSCACHE_REVISION unset, empty or not exactly 40 lowercase hex digits"
+        when: "it starts"
+        then: "it exits 2 naming FSCACHE_REVISION before any tool runs"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-IMAGE-001-AC20
+        given: "bin/assemble-image.sh is run twice with the same version, FSCACHE_REVISION and SOURCE_DATE_EPOCH"
+        when: "apko is given the config to lock and to build"
+        then: "both calls get the rendered config with the seven labels, the --version and the revision, the two runs hand apko the same bytes and give the same image digest, and a different revision changes only the revision label"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-IMAGE-001-AC21
+        given: ".github/scripts/build.sh image assembles both variants, and bin/vex-index.py reads an image index that carries the seven labels"
+        when: "the images are built and the index is checked"
+        then: "each assemble call carries FSCACHE_REVISION set to the full hash of HEAD with the unchanged 12 arguments, and the index with its labels is accepted"
+        verification: { method: unit, release_blocking: false }
+        status: approved
   - id: REQ-GUIDE-001
     title: The v0.3.0 customer verification guide
     statement: >

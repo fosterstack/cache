@@ -2333,6 +2333,12 @@
           "line": "[[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]{1,12}$ ]] \\",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
+        },
+        {
+          "rule": "deny",
+          "line": "[[ ${FSCACHE_REVISION:-} =~ ^[0-9a-f]{40}$ ]] \\",
+          "count": 1,
+          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the revision guard of the image labels, the same form as the SOURCE_DATE_EPOCH guard above)"
         }
       ]
     },

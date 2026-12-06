@@ -255,7 +255,8 @@ ASSEMBLE_LINES = (
     + ['cp -R "$dir/%s/%s" melange-repo/%s' % (r, a, a) for r, a in RUNNERS]
     + ["mkdir -p keyring",
       "cp %s keyring/wolfi-signing.rsa.pub" % KEYRING_WOLFI, "cp %s keyring/assembly.rsa.pub" % ASSEMBLY_PUB]
-    + SDE + [image_cmd("production", '"$version"'), image_cmd("fips", '"$version"')] + vex_attach()
+    + SDE + ["FSCACHE_REVISION=$GITHUB_SHA", "export FSCACHE_REVISION"]
+    + [image_cmd("production", '"$version"'), image_cmd("fips", '"$version"')] + vex_attach()
     + [archives('"$version"'), "digests=()", CASE, "  apk | snapshot-apk) digests=(--digests digests.json) ;;", "esac",
        'python3 -I bin/chain-verify.py items-merge --fragment "$dir/ubuntu-24.04/items-apk.json" '
        '--fragment "$dir/ubuntu-24.04-arm/items-apk.json" --images out --archives dist --version "$version" '
@@ -789,6 +790,8 @@ SHELL_LINES = {      # per shell helper: its commands (comments and blank lines 
         '$version = 0.0.0-rc.1 ]] || { echo "assemble-image.sh: --version must be X.Y.Z, X.Y.Z-rcN, '
         'X.Y.Z-g<12 lowercase hex>" "or the snapshot version 0.0.0-rc.1 (numbers without leading zeros; '
         'not \'$version\')" >&2; exit 2; }',
+        '[[ ${FSCACHE_REVISION:-} =~ ^[0-9a-f]{40}$ ]] || { echo "assemble-image.sh: FSCACHE_REVISION must be the 40 '
+        'lowercase hex digits of the commit hash" >&2; exit 2; }',
         'pkg=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" pkg)',
         'config=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" config)',
         'baselock=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" baselock)',
@@ -826,7 +829,7 @@ SHELL_LINES = {      # per shell helper: its commands (comments and blank lines 
         'trap \'rm -rf "$tmp" 2>/dev/null || "$SUDO" rm -rf "$tmp" >/dev/null 2>&1 || true\' EXIT',
         'rdir=$("$PY3" -I -B bin/oci-digest.py prepare-render "$render" "$tmp")',
         'rendered=$rdir/$(basename "$config")',
-        '"$PY3" -I -B bin/oci-digest.py render-config "$config" "$rendered" "$apkver" || { echo "assemble-image.sh: '
+        '"$PY3" -I -B bin/oci-digest.py render-config "$config" "$rendered" "$apkver" "$version" "$FSCACHE_REVISION" || { echo "assemble-image.sh: '
         'cannot render the config $config" >&2; exit 1; }',
         '"$PY3" -I -B bin/oci-digest.py check-out "$out" "$variant"',
         'mkdir -p "$out"',
