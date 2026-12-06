@@ -8,8 +8,8 @@ is the short policy: what we promise and how to report a vulnerability.
 
 - **Signed commits.** The `main` branch accepts only signed commits, under a
   repository ruleset ([the repository's rules](https://github.com/fosterstack/cache/rules)).
-- **Forks run without secrets.** CI runs on `pull_request`, never
-  `pull_request_target`, so a fork's code never sees our secrets ([CI](../.github/workflows/ci.yml)).
+- **Forks run without secrets.** CI runs only on `push`, never `pull_request_target`.
+  A fork's push runs in the fork, so its code never sees our secrets ([CI](../.github/workflows/ci.yml)).
 - **Everything we use is pinned.** Every action in every workflow is named by full
   commit digest, container images by image digest, and outside downloads by checksum.
 - **Dependencies are checked daily.** Everything we pin is compared once a day with
@@ -20,9 +20,9 @@ is the short policy: what we promise and how to report a vulnerability.
   usage by an automated reviewer ([auto-merge](../.github/workflows/dependabot-auto-merge.yml),
   [reviewer](../.github/workflows/dependabot-reviewer.yml)). A daily job proposes a
   newer Go patch release when one exists ([go-freshness](../.github/workflows/go-freshness.yml)).
-- **Code scanning.** `govulncheck` runs on every pull request and every push to
-  `main`. CodeQL runs on every pull request, every push to `main` and once a day
-  ([CI](../.github/workflows/ci.yml), [CodeQL](../.github/workflows/codeql.yml)).
+- **Code scanning.** `govulncheck` and CodeQL run on every push to every branch,
+  so every pull request is scanned too. CodeQL scans our Go code and our workflow
+  files ([CI](../.github/workflows/ci.yml)).
 - **Public score.** OpenSSF Scorecard runs weekly ([Scorecard](../.github/workflows/scorecard.yml)).
 
 ## Build
@@ -51,8 +51,8 @@ is the short policy: what we promise and how to report a vulnerability.
 ## FIPS
 
 - **A `-fips` image.** It uses Go's FIPS 140-3 validated cryptographic module, and
-  the whole test suite runs in `fips140=only` mode on every pull request and every
-  push to `main` ([CI](../.github/workflows/ci.yml), [FIPS](fips.md)).
+  the whole test suite runs in `fips140=only` mode on both chips (amd64 and arm64)
+  on every push to every branch ([CI](../.github/workflows/ci.yml), [FIPS](fips.md)).
 - **`-fips` refuses weak TLS 1.2.** The `-fips` image rejects a TLS 1.2 connection that lacks the Extended Master Secret extension, and every release checks it ([check-fips.sh](../bin/check-fips.sh)).
 - **Lint backs it up.** A lint rule rejects third-party cryptographic packages such
   as `golang.org/x/crypto` ([`.golangci.yml`](../.golangci.yml)).
@@ -115,8 +115,8 @@ with, or certified against, any of them.
 | [SLSA v1.2 Build L3, Isolated](https://slsa.dev/spec/v1.2/build-requirements#isolated) | "an ephemeral build environment MUST be provisioned for each build" | Each build job runs on its own fresh GitHub-hosted virtual machine, which is destroyed when the job ends. | [release.yml](../.github/workflows/release.yml) |
 | SLSA v1.2 Build L3, Isolated | "It MUST NOT be possible for a build to access any secrets of the build platform, such as the provenance signing key" | Build jobs hold no stored secret and no identity token. Each package also builds inside a bubblewrap sandbox, and a wall probe in every release build checks that a recipe cannot read Witness's record, a key folder or the runner's token, or reach the network. | [release.yml](../.github/workflows/release.yml), [build-apk-helper.py](../bin/build-apk-helper.py), [chain-sandbox-probe.sh](../bin/chain-sandbox-probe.sh) |
 | [SLSA v1.2 Build L3, Provenance is Unforgeable](https://slsa.dev/spec/v1.2/build-requirements#provenance-unforgeable) | "Such secret material MUST NOT be accessible to the environment running the user-defined build steps." | The release key stays in AWS KMS. Only the signing jobs can ask KMS to sign with it; no build job can. | [release.yml](../.github/workflows/release.yml) |
-| [NIST SP 800-204D](https://doi.org/10.6028/NIST.SP.800-204D) 5.1.1, Secure Build | "the use of a secure isolated platform for performing the build" | Isolated virtual machines, plus the sandbox above. | [release.yml](../.github/workflows/release.yml), [build-apk-helper.py](../bin/build-apk-helper.py) |
-| NIST SP 800-204D 5.1.1, Secure Build | "a process with a higher level of trust or isolation than the build itself" | Witness records each build step; the Sign stage, which builds nothing, checks the records and signs them. | [witnessed-local.sh](../bin/witnessed-local.sh), [chain-verify.py](../bin/chain-verify.py) |
+| [NIST SP 800-204D](https://doi.org/10.6028/NIST.SP.800-204D) 5.1.1, Secure Build | "the use of a secure isolated platform for performing the build" | Isolated virtual machines, plus the sandbox above. | [release.yml](../.github/workflows/release.yml), [build-apk-helper.py](../bin/build-apk-helper.py) | <!-- pinned: upstream -->
+| NIST SP 800-204D 5.1.1, Secure Build | "a process with a higher level of trust or isolation than the build itself" | Witness records each build step; the Sign stage, which builds nothing, checks the records and signs them. | [witnessed-local.sh](../bin/witnessed-local.sh), [chain-verify.py](../bin/chain-verify.py) | <!-- pinned: upstream -->
 | NIST SP 800-204D 4.2, Entities That Need Trust in CI/CD Pipelines | "The inputs and outputs of each build step should be verified to ensure that the correct steps have been executed by the expected component or entity." | Each stage's record is checked against the files it names before the Sign stage signs it, and every record is checked again before anything is published. | [release-verify.sh](../bin/release-verify.sh), [chain-verify.py](../bin/chain-verify.py) |
 | [NIST SP 800-204C](https://doi.org/10.6028/NIST.SP.800-204C) 4.6, Securing the CI/CD Pipeline | "signing the release artifact during each required CI/CD stage" | The records of Build, Rebuild and Check are each signed by their own signing job. | [release.yml](../.github/workflows/release.yml) |
 | [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) SC-39, Process Isolation | "Maintain a separate execution domain for each executing system process." | One virtual machine per job, and one sandbox per package build. | [release.yml](../.github/workflows/release.yml), [build-apk-helper.py](../bin/build-apk-helper.py) |
