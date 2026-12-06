@@ -13,9 +13,9 @@
 #   REQ-CHAIN-004-AC19 the hostile Build step runs in every build: no condition, no token
 #   REQ-CHAIN-005-AC1 / AC7  Rebuild: rebuild-apk (needs build-assemble only) is ONE job over both chips (no second per-chip job), rebuild-assemble, both starting from the unsigned artifact witness-build in every mode, the snapshot step names
 #   REQ-CHAIN-006-AC1  Check: check-govulncheck and check (ONE job over both chips, one script bin/check-phase.sh, no arm64 job or script)
-#   REQ-CHAIN-004-AC14 the snapshot callers scan.yml and main-candidate-rescan.yml (their job build; the permissions ceiling is the called file's set; no job reachable in snapshot
+#   REQ-CHAIN-004-AC14 the snapshot caller main-candidate-rescan.yml (v0.4 part 2: scan.yml, the other caller, is gone; its job build; the permissions ceiling is the called file's set; no job reachable in snapshot
 #                      mode requests a write or an id-token) -- the callers' own shape is also judged by bin/workflow-consolidation-test.sh
-#   REQ-CHAIN-003-AC5  who may call release.yml (only those two, in snapshot mode) and the guard of every sign job and of release, one case each
+#   REQ-CHAIN-003-AC5  who may call release.yml (only main-candidate-rescan.yml, in snapshot mode) and the guard of every sign job and of release, one case each
 # Needs python3 with PyYAML (apt: python3-yaml). No network, no secrets.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -94,7 +94,7 @@ if not isinstance(on, dict):
 # ---- the triggers and the workflow level (REQ-CHAIN-004-AC12, REQ-CHAIN-005-AC5) -------------------------------------------------------------------------
 wc = on.get("workflow_call")
 if wc is None:
-    bad.append("release.yml has no workflow_call trigger (scan.yml and main-candidate-rescan.yml call it in snapshot mode)")
+    bad.append("release.yml has no workflow_call trigger (main-candidate-rescan.yml calls it in snapshot mode)")
 else:
     ins = (wc or {}).get("inputs") or {}
     if sorted(ins) != ["mode"] or ins["mode"].get("type") != "string" or ins["mode"].get("default") != "release":
@@ -446,8 +446,8 @@ if os.path.basename(path) == "release.yml" or os.environ.get("RELEASE_WF_CALLERS
         for jn, j in ((w.get("jobs") or {}) if isinstance(w.get("jobs"), dict) else {}).items():
             refs = [str(j.get("uses", ""))] + [str(s.get("uses", "")) for s in steps_of(j)]
             for r in refs:
-                if re.search(r"\.github/workflows/release\.ya?ml", r) and b not in ("scan.yml", "main-candidate-rescan.yml"):
-                    bad.append("%s job %s calls release.yml: only scan.yml and main-candidate-rescan.yml may, in snapshot mode" % (b, jn))
+                if re.search(r"\.github/workflows/release\.ya?ml", r) and b != "main-candidate-rescan.yml":
+                    bad.append("%s job %s calls release.yml: only main-candidate-rescan.yml may, in snapshot mode" % (b, jn))
                 if re.search(r"\.github/workflows/stage-", r):
                     bad.append("%s job %s calls a stage-*.yml file" % (b, jn))
                 m = re.fullmatch(r"\./\.github/workflows/([^@\s]+)", r)
@@ -725,12 +725,12 @@ PY
 caller_case ci-calls-release      bad "ci.yml job extra calls release.yml" ci.yml "d['jobs']['extra'] = {'uses': './.github/workflows/release.yml', 'with': {'mode': 'snapshot'}}"
 caller_case auditor-calls-release bad "auditor.yml job extra calls release.yml" auditor.yml "d['jobs']['extra'] = {'uses': 'fosterstack/cache/.github/workflows/release.yml@0123456789abcdef0123456789abcdef01234567'}"
 caller_case ci-step-calls-release bad "calls release.yml" ci.yml "d['jobs']['ci']['steps'].append({'uses': './.github/workflows/release.yml'})"
-caller_case scan-calls-stage      bad "calls a stage-*.yml file" scan.yml "d['jobs']['build']['uses'] = './.github/workflows/stage-build.yml'"
-caller_case scan-calls-missing    bad "which does not exist" scan.yml "d['jobs']['extra'] = {'uses': './.github/workflows/nothing.yml'}"
-caller_case other-job-calls-stage bad "calls a stage-*.yml file" scan.yml "d['jobs']['artifact-acceptance'] = {'needs': 'build', 'uses': './.github/workflows/stage-acceptance-artifacts.yml'}"
+caller_case rescan-calls-stage    bad "calls a stage-*.yml file" main-candidate-rescan.yml "d['jobs']['build']['uses'] = './.github/workflows/stage-build.yml'"
+caller_case rescan-calls-missing  bad "which does not exist" main-candidate-rescan.yml "d['jobs']['extra'] = {'uses': './.github/workflows/nothing.yml'}"
+caller_case other-job-calls-stage bad "calls a stage-*.yml file" main-candidate-rescan.yml "d['jobs']['artifact-acceptance'] = {'needs': 'build', 'uses': './.github/workflows/stage-acceptance-artifacts.yml'}"
 
 caller_case ci-job-names-key-ref           bad "ci.yml names the key role or the environment sign" ci.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'env': {'RELEASE_KMS_KEY_REF': 'awskms:///alias/x'}, 'steps': []}"
-caller_case scan-job-in-environment-sign   bad "scan.yml names the key role or the environment sign" scan.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'environment': 'sign', 'steps': []}"
+caller_case rescan-job-in-environment-sign bad "main-candidate-rescan.yml names the key role or the environment sign" main-candidate-rescan.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'environment': 'sign', 'steps': []}"
 caller_case supply-chain-names-role        bad "supply-chain.yml names the key role or the environment sign" supply-chain.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'echo fosterstack-cache-release-signing'}]}"
 
 echo "release-workflow-wiring: $pass passed, $failn failed"

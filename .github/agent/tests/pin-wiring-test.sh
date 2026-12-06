@@ -126,10 +126,13 @@ for _jid, _j in (d.get("jobs") or {}).items():
                 bad.append(f"{where} sets env {k}")
 # every action of ci.yml is one of the seven actions the job uses (four, and CodeQL's init, autobuild and analyze); a local action or another owner's action is refused in every job
 _PINNED_ACTIONS = ("actions/checkout", "actions/setup-go", "actions/setup-python", "actions/upload-artifact", "github/codeql-action/init", "github/codeql-action/autobuild", "github/codeql-action/analyze")
+# v0.4 part 2: the job candidate of ci.yml, and it alone, may also use actions/download-artifact and aws-actions/configure-aws-credentials (the apks of the two chips, and the Inspector role by OIDC)
+_CANDIDATE_ACTIONS = ("actions/checkout", "actions/download-artifact", "aws-actions/configure-aws-credentials")
 for _jid, _j in (d.get("jobs") or {}).items():
+    _allowed_ = _CANDIDATE_ACTIONS if _jid == "candidate" else _PINNED_ACTIONS
     for _i, _st_ in enumerate((_j.get("steps") or []) if isinstance(_j, dict) else []):
         _u = _st_.get("uses") if isinstance(_st_, dict) else None
-        if _u is not None and not (isinstance(_u, str) and re.fullmatch(r"(%s)@[^@]+" % "|".join(map(re.escape, _PINNED_ACTIONS)), _u)):
+        if _u is not None and not (isinstance(_u, str) and re.fullmatch(r"(%s)@[^@]+" % "|".join(map(re.escape, _allowed_)), _u)):
             bad.append(f"the {_jid} step {_i + 1} ({_st_.get('name') or _u}) uses an action that is not one of ci.yml's")
 for st in steps_:
     if str(st.get("uses", "")).startswith("actions/checkout@"):
@@ -164,7 +167,8 @@ def _by_shape(st):
     if st.get("id") == "list" or "SUITE" in (st.get("env") or {}):   # the list step and the leg: run text (and the leg's name) are judged by ci-suites-matrix-test.sh
         st = dict(st, run="<judged elsewhere>", **({"name": "<judged elsewhere>"} if "SUITE" in (st.get("env") or {}) else {}))
     return st
-JUDGED = json.loads(r'''{
+JUDGED = json.loads(r'''
+{
  "steps": {
   "ci": [
    {
@@ -321,6 +325,14 @@ JUDGED = json.loads(r'''{
     "run": "bash bin/version-script-test.sh"
    },
    {
+    "name": "this workflow file (the checks of CI's own shape)",
+    "run": "bash .github/agent/tests/ci-workflow-test.sh"
+   },
+   {
+    "name": "the rescan statement script",
+    "run": "bash bin/rescan-statement-test.sh"
+   },
+   {
     "name": "install golangci-lint (pinned)",
     "if": "matrix.chip == 'amd64'",
     "run": "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0"
@@ -362,6 +374,125 @@ JUDGED = json.loads(r'''{
     "name": "perform CodeQL analysis",
     "if": "matrix.chip == 'amd64'",
     "uses": "github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934"
+   },
+   {
+    "name": "install the pinned Go for the build",
+    "if": "github.ref_name != 'main'",
+    "run": "bash bin/install-scanner.sh go"
+   },
+   {
+    "name": "install melange (pinned by checksum)",
+    "if": "github.ref_name != 'main'",
+    "run": "bash bin/install-build-tools.sh melange"
+   },
+   {
+    "name": "install crane (pinned by checksum)",
+    "if": "github.ref_name != 'main'",
+    "run": "bash bin/install-scanner.sh crane"
+   },
+   {
+    "name": "pull the archive by its committed digest",
+    "if": "github.ref_name != 'main'",
+    "run": "bash bin/archive-pull.sh --pointer build/archive.json --out archive"
+   },
+   {
+    "name": "unpack the host tools from the archive (bubblewrap for melange's runner)",
+    "if": "github.ref_name != 'main'",
+    "run": "python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools"
+   },
+   {
+    "name": "build this chip's apks",
+    "if": "github.ref_name != 'main'",
+    "run": "bash .github/scripts/build.sh apk"
+   },
+   {
+    "name": "hand the apks to the candidate job",
+    "if": "github.ref_name != 'main'",
+    "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "with": {
+     "name": "apk-${{ matrix.chip }}",
+     "path": "out"
+    }
+   }
+  ],
+  "candidate": [
+   {
+    "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+    "with": {
+     "fetch-depth": "0"
+    }
+   },
+   {
+    "name": "install apko (pinned by checksum)",
+    "run": "bash bin/install-build-tools.sh apko"
+   },
+   {
+    "name": "install crane (pinned by checksum)",
+    "run": "bash bin/install-scanner.sh crane"
+   },
+   {
+    "name": "pull the archive by its committed digest",
+    "run": "bash bin/archive-pull.sh --pointer build/archive.json --out archive"
+   },
+   {
+    "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "with": {
+     "name": "apk-amd64",
+     "path": "apk"
+    }
+   },
+   {
+    "uses": "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",
+    "with": {
+     "name": "apk-arm64",
+     "path": "apk"
+    }
+   },
+   {
+    "name": "assemble both images and the archives",
+    "run": "bash .github/scripts/build.sh image"
+   },
+   {
+    "name": "install grype (pinned by checksum)",
+    "run": "bash bin/install-scanner.sh grype"
+   },
+   {
+    "name": "install inspector-sbomgen (pinned by checksum)",
+    "run": "bash bin/install-scanner.sh inspector-sbomgen"
+   },
+   {
+    "name": "make a tar of every variant and platform child",
+    "run": "set -euo pipefail\nmkdir -p /tmp/arc\n: > /tmp/refs.txt\nfor v in production fips; do\n  for arch in amd64 arm64; do\n    ref=\"ghcr.io/fosterstack/cache:cand-${v}-${arch}\"\n    tag=\"${ref##*:}\"\n    ./bin/layout-archive.sh \"out/${v}\" \"${arch}\" \"/tmp/arc/${tag}.tar\" \"${ref}\" > \"/tmp/arc/${tag}.id\"\n    echo \"${ref}\" >> /tmp/refs.txt\n  done\ndone\ncat /tmp/refs.txt /tmp/arc/*.id"
+   },
+   {
+    "name": "Grype scan every image tar and every archive",
+    "run": "set -euo pipefail\ngrype db update >/dev/null 2>&1 || true\necho \"## Grype\" >> \"$GITHUB_STEP_SUMMARY\"\ng() { ./bin/grype-scan.sh \"$1\" \"$2\"; }\nrc=0   # a finding in one image must not hide the rest: every target is scanned\nwhile read -r ref; do\n  tag=\"${ref##*:}\"\n  EXPECT_IMAGE_ID=\"$(awk '{print $4}' \"/tmp/arc/${tag}.id\")\" \\\n    g \"docker-archive:/tmp/arc/${tag}.tar\" \"${tag}\" || rc=1\ndone < /tmp/refs.txt\nfor a in dist/*.tar.gz; do g \"file:${a}\" \"${a#dist/}\" || rc=1; done\nexit \"$rc\""
+   },
+   {
+    "name": "Amazon Inspector - assume the ScanSbom-only role (OIDC, no stored secret)",
+    "uses": "aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e",
+    "with": {
+     "role-to-assume": "${{ env.INSPECTOR_ROLE }}",
+     "aws-region": "${{ env.INSPECTOR_REGION }}",
+     "role-session-name": "cache-ci-scan-${{ github.run_id }}"
+    }
+   },
+   {
+    "name": "Amazon Inspector scan every image tar",
+    "run": "set +e -uo pipefail   # every image is scanned before the verdict\n[ \"$(grep -c . /tmp/refs.txt)\" -eq 4 ] || { echo \"::error::Inspector was not given the four image references\" >&2; exit 2; }\nmkdir -p /tmp/insp\necho \"## Amazon Inspector\" >> \"$GITHUB_STEP_SUMMARY\"\nrc=0\nwhile read -r ref; do\n  tag=\"${ref##*:}\"\n  inspector-sbomgen container --image \"/tmp/arc/${tag}.tar\" --outfile \"/tmp/insp/${tag}.sbom.json\" --disable-progress-bar \\\n    || { echo \"::error::inspector-sbomgen could not inventory ${ref}\" >&2; rc=2; continue; }\n  aws inspector-scan scan-sbom --sbom \"file:///tmp/insp/${tag}.sbom.json\" --output-format CYCLONE_DX_1_5 > \"/tmp/insp/${tag}.findings.json\" \\\n    || { echo \"::error::inspector-scan:ScanSbom failed for ${ref}\" >&2; rc=2; continue; }\n  out=$(python3 bin/inspector-gate.py \"${tag}\" \"/tmp/insp/${tag}.sbom.json\" \"/tmp/insp/${tag}.findings.json\" .vex/fosterstack-cache.openvex.json) && c=0 || c=$?\n  echo \"${out}\"; echo \"- ${out%%$'\\n'*}\" >> \"$GITHUB_STEP_SUMMARY\"\n  [ \"$c\" -gt \"$rc\" ] && rc=$c\ndone < /tmp/refs.txt\nexit \"$rc\""
+   },
+   {
+    "name": "push the candidate images to the private package",
+    "if": "${{ !startsWith(github.ref_name, 'dependabot/') }}",
+    "env": {
+     "REGISTRY_TOKEN": "${{ github.token }}"
+    },
+    "run": "set -euo pipefail\nversion=$(bash .github/scripts/version.sh)\nskopeo login ghcr.io -u \"$GITHUB_ACTOR\" --password-stdin <<< \"$REGISTRY_TOKEN\"\nskopeo copy --all \"oci:out/production\" \"docker://${PACKAGE}:${version}\"\nskopeo copy --all \"oci:out/fips\" \"docker://${PACKAGE}:${version}-fips\""
+   },
+   {
+    "name": "push the candidate's git tag",
+    "if": "${{ !startsWith(github.ref_name, 'dependabot/') }}",
+    "run": "git push origin \"refs/tags/v$(bash .github/scripts/version.sh)\""
    }
   ]
  },
@@ -389,9 +520,26 @@ JUDGED = json.loads(r'''{
     "contents": "read",
     "security-events": "write"
    }
+  },
+  "candidate": {
+   "name": "candidate",
+   "needs": "ci",
+   "if": "join(github.event.commits.*.id, '') != '' && github.ref_name != 'main'",
+   "runs-on": "ubuntu-24.04",
+   "permissions": {
+    "contents": "write",
+    "packages": "write",
+    "id-token": "write"
+   },
+   "env": {
+    "INSPECTOR_ROLE": "arn:aws:iam::821302803867:role/fosterstack-cache-inspector-scan",
+    "INSPECTOR_REGION": "us-east-1",
+    "PACKAGE": "ghcr.io/fosterstack/cache-candidates"
+   }
   }
  }
-}''')
+}
+''')
 # the FIPS module version is guarded by refresh-inputs-test.sh; this suite judges pins and shape, so the snapshot takes the version from the file under test
 _fips = re.search(r"GOFIPS140=(v[0-9][0-9.]*)", _text)
 if not _fips:
@@ -431,7 +579,7 @@ for _i, st in enumerate(steps_):
     if "uses" in st and _by_shape(st) not in JUDGED_ACTIONS:
         bad.append(f"the ci step {_i + 1} ({st.get('name') or st['uses']}) is not a judged action step")
 
-PROTECTED = ("allowlist", "allowlist-chain", "ci (amd64)", "ci (arm64)")
+PROTECTED = ("allowlist", "allowlist-chain", "ci (amd64)", "ci (arm64)", "candidate")   # candidate: the third required check (v0.4 part 2), made by the job candidate alone
 # the protected check names belong to their jobs alone: no other job of this workflow may produce a check run with such a name (a job named
 # `allowlist-chain` that succeeds after the real one failed satisfies the patch release wait, which accepts any success with the matching name), and no job
 # name may be an expression or come from a matrix (its rendered name cannot be judged).
@@ -447,11 +595,11 @@ for jid_, j_ in d.get("jobs", {}).items():
     if not isinstance(j_, dict):
         continue
     nm = j_.get("name", jid_)
-    if jid_ != "ci" and (nm in PROTECTED or jid_ in PROTECTED):
+    if jid_ not in ("ci", "candidate") and (nm in PROTECTED or jid_ in PROTECTED):
         bad.append(f"the job {jid_} produces the protected check name {nm}")
     if jid_ in ("suite-list", "suites"):
         bad.append(f"ci.yml holds the job {jid_}: the full suite's jobs live in full-suite.yml only (REQ-CI-007-AC2)")
-    if jid_ != "ci" and not name_disjoint(nm):
+    if jid_ not in ("ci", "candidate") and not name_disjoint(nm):
         bad.append(f"the job {jid_} has an expression name that could render as a protected check name")
     if writes_checks(j_.get("permissions")):
         bad.append(f"the job {jid_} can write checks with the Actions token (it could publish a check run under a protected name)")
@@ -737,7 +885,8 @@ steps = j.get("steps") or []
 if not steps or not str(steps[0].get("uses", "")).startswith("actions/checkout@"): bad.append("checkout step")
 if len(steps) < 2 or not str(steps[1].get("uses", "")).startswith("actions/setup-go@") or set(steps[1]) - {"uses", "with"}: bad.append("setup-go step")
 want = ["bash bin/install-scanner.sh go", "bash bin/install-scanner.sh govulncheck", 'python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"']
-at = [i for i, s in enumerate(steps) if s.get("run") in want]
+# v0.4 part 2: the build steps at the end of the job install Go once more, for both chips (bash bin/install-scanner.sh go without the amd64 condition); the gate's own three steps are the ones with the amd64 condition
+at = [i for i, s in enumerate(steps) if s.get("run") in want and s.get("if") == "matrix.chip == 'amd64'"]
 if [steps[i].get("run") for i in at] != want or at != list(range(at[0], at[0] + 3)): bad.append("the three steps are not exactly the installer, the install and the script, consecutive")
 else:
     for i in at:
@@ -1094,6 +1243,12 @@ case_ uses-third-party-in-ci bad "d['jobs']['ci']['steps'].insert(2, {'uses': 'a
 case_ uses-third-party-in-last-position bad "d['jobs']['ci']['steps'].append({'uses': 'docker/login-action@abababababababababababababababababababab'})"
 case_ uses-local-action-in-ci bad "d['jobs']['ci']['steps'].insert(2, {'uses': './.github/actions/x'})"
 case_ uses-third-party-in-other-job bad "${EXTRA}d['jobs']['extra']['steps'].append({'uses': 'actions/cache@abababababababababababababababababababab'})"
+case_ ci-job-uses-download-artifact bad "d['jobs']['ci']['steps'].append({'uses': 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333', 'with': {'name': 'x'}})"
+case_ candidate-uses-cache-action bad "d['jobs']['candidate']['steps'].insert(1, {'uses': 'actions/cache@cf430e030ddbb5b0abf93d22962f4752f3646cd9'})"
+case_ candidate-step-dropped bad "d['jobs']['candidate']['steps'].pop(3)"
+case_ candidate-extra-env-token bad "d['jobs']['candidate']['env']['BASH_ENV'] = '/tmp/x'"
+case_ candidate-permission-widened bad "d['jobs']['candidate']['permissions']['issues'] = 'write'"
+case_ second-job-named-candidate bad "d['jobs']['other'] = {'name': 'candidate', 'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'true'}]}"
 case_ uses-reusable-workflow-job bad "d['jobs']['extra'] = {'uses': 'o/r/.github/workflows/w.yml@abababababababababababababababababababab'}"
 # each job's actions are judged on their own, so one job cannot borrow another's
 case_ ci-uses-bumped-digest-ok ok "d['jobs']['ci']['steps'][11]['uses'] = 'actions/setup-python@abababababababababababababababababababab'"

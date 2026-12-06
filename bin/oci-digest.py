@@ -766,6 +766,9 @@ def abs_file(path):
 
 
 def apk_version(version):
+    base, _, hash_ = version.partition("-g")
+    if hash_:
+        return "%s_git%d" % (base, int(hash_, 16))
     return version.replace("-rc.", "_rc", 1).replace("-rc", "_rc", 1)
 
 

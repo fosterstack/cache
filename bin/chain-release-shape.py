@@ -120,7 +120,7 @@ ROWS = {
 # commands a plain release script must not use unless its row lists them
 DENY = ("curl wget nc ncat ssh scp rsync git docker podman buildah buildx kaniko make xargs find eval source trap sudo bash sh dash zsh "
         "python python3 perl ruby node npm yarn pnpm go apko melange cosign crane gh witness jq skopeo oras ko goreleaser tar").split()
-CALLERS = ("scan.yml",)   # the workflow file whose every job calls release.yml (in snapshot mode)
+CALLERS = ("main-candidate-rescan.yml",)   # the workflow file whose every job calls release.yml (in snapshot mode)
 OLD = ["bin/authorize-acceptance-check.py", "bin/authorize-acceptance-check-test.sh"]
 
 

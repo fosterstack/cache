@@ -25,7 +25,7 @@
     "Analysis; Trivy and Snyk are removed from the rescan, scanner-panel rules",
     "of Oct 2, rule 1) and is NOT this list; the daily rescan of the published",
     "release (same workflow) still reads 'scanners' from this file.",
-    "Row 57 (owner, Sep 24; part B, Sep 28): the PR GATE (scan.yml) is its own",
+    "Row 57 (owner, Sep 24; part B, Sep 28): the PR GATE (the candidate job of ci.yml) is its own",
     "list, `pr_gate`: Grype + Amazon Inspector (inspector-sbomgen SBOM sent to",
     "inspector-scan:ScanSbom by OIDC role assumption; no stored secret). Trivy",
     "and OSV-Scanner leave the PR gate; govulncheck stays the Go authority.",

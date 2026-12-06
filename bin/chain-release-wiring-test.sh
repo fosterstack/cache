@@ -426,10 +426,10 @@ open(sys.argv[1], "a").write(sys.argv[2] + "\n")
 PY
   expect caught "$5" "$4" others "$work/$1"; }
 EXTRA=$'  extra:\n    runs-on: ubuntu-24.04\n'
-o o_pkg   scan.yml $'  other:\n    runs-on: ubuntu-24.04\n    permissions:\n      packages: write\n    steps:\n      - run: echo hi' 'packages write'      "AC3 packages write in a job of scan.yml that is not the call of release.yml"
+o o_pkg   main-candidate-rescan.yml $'  other:\n    runs-on: ubuntu-24.04\n    permissions:\n      packages: write\n    steps:\n      - run: echo hi' 'packages write'      "AC3 packages write in a job of main-candidate-rescan.yml that is not the call of release.yml (v0.4 part 2: scan.yml, the caller where this case was made, is gone, so bin/chain-release-shape.py CALLERS names the rescan)"
 o o_dh    persona-uat.yml "${EXTRA}    env:"$'\n      DOCKERHUB_TOKEN: x\n    steps:\n      - run: echo hi' 'a release credential' "AC3 a registry credential in persona-uat.yml"
 o o_apk   ci.yml "${EXTRA}    env:"$'\n      APK_RELEASE_SIGNING_KEY: x\n    steps:\n      - run: echo hi' 'apk signing key' "AC3 the apk signing key in another workflow"
-o o_env   scan.yml  $'  other:\n    runs-on: ubuntu-24.04\n    environment: release\n    steps:\n      - run: echo hi'  'release environment' "AC3 the release environment in scan.yml"
+o o_env   ci.yml  $'  other:\n    runs-on: ubuntu-24.04\n    environment: release\n    steps:\n      - run: echo hi'  'release environment' "AC3 the release environment in ci.yml"
 o o_rdh   release.yml "${EXTRA}    env:"$'\n      DOCKERHUB_TOKEN: x\n    steps:\n      - run: echo hi' 'release credential'  "AC3 a job of release.yml other than the release job names a registry credential"
 o o_rdhu  release.yml "${EXTRA}    env:"$'\n      DOCKERHUB_USERNAME: x\n    steps:\n      - run: echo hi' 'release credential'  "AC3 a job of release.yml other than the release job names the registry user name"
 o o_rapk  release.yml "${EXTRA}    env:"$'\n      APK_RELEASE_SIGNING_KEY: x\n    steps:\n      - run: echo hi' 'release credential'  "AC3 a job of release.yml names the apk signing key"

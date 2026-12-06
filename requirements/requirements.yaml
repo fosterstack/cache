@@ -5134,7 +5134,7 @@ requirements:
       - id: REQ-IMAGE-001-AC9
         given: "assemble-image.sh is run with --version V"
         when: "it starts"
-        then: "it accepts exactly X.Y.Z, X.Y.Z-rcN (N digits without a leading zero, no dot, no other suffix) and the single snapshot version 0.0.0-rc.1, each number without leading zeros, and exits 2 naming the version for anything else (including a leading v, 0.3, 0.3.0-rc, 0.3.0-rc.1, 0.0.0-rc.2, a space, a newline, an empty value) before any tool; the apk it looks for carries the version with the pre-release written _rcN (0.3.0-rc1 is fscache-0.3.0_rc1-r0.apk, 0.0.0-rc.1 is fscache-0.0.0_rc1-r0.apk)"
+        then: "it accepts exactly X.Y.Z, X.Y.Z-rcN (N digits without a leading zero, no dot, no other suffix), X.Y.Z-g<12 lowercase hex digits> and the single snapshot version 0.0.0-rc.1, each number without leading zeros, and exits 2 naming the version for anything else (including a leading v, 0.3, 0.3.0-rc, 0.3.0-rc.1, 0.0.0-rc.2, a space, a newline, an empty value) before any tool; the apk it looks for carries the version with the pre-release written _rcN (0.3.0-rc1 is fscache-0.3.0_rc1-r0.apk, 0.0.0-rc.1 is fscache-0.0.0_rc1-r0.apk; X.Y.Z-g<hex> is written X.Y.Z_git<N>, N the twelve hex digits read as one decimal number: 0.4.0-g00000000000a is fscache-0.4.0_git10-r0.apk)"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC10

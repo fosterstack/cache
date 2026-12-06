@@ -1,16 +1,15 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-016-AC1, REQ-REL-016-AC2, REQ-REL-016-AC3
-# Pull requests run the scan check; ci.yml (the one job ci, per chip) runs on every push, and a pull request is checked by the push run of its latest commit (v0.4;
+# No job runs on the pull_request event but the untouched auto-merge job; ci.yml (the job ci per chip, and the job candidate that scans and pushes) runs on every push, and a pull request is checked by the push run of its latest commit (v0.4;
 # before it, six checks ran on the pull request itself, owner Nov 17 2026). Read from the PARSED workflow files:
 #   AC1  the jobs that run on the pull_request event (a workflow's `on:` keys and each job's `if` and `needs` decide) are
-#        scan, the jobs scan needs, and the job of the
-#        untouched workflow (dependabot-auto-merge.yml); every other job of ci.yml and scan.yml
-#        still runs on push (scan's report-failure runs on a schedule); the suites and acceptance.yml are called or run
+#        the job of the untouched workflow (dependabot-auto-merge.yml) alone (v0.4 part 2: scan.yml is gone); every job of ci.yml
+#        runs on push; the suites and acceptance.yml are called or run
 #        only by full-suite.yml, which has no pull_request or push trigger; supply-chain.yml has no job on a pull request or a push.
 #   AC2  supply-chain.yml (the daily audit) has no push, pull_request, pull_request_target or workflow_run trigger: the
 #        pin-age pull-request scan was deleted. The chain has no dependency-review job.
-#   AC3  required-checks.json lists ci (amd64) and ci (arm64) and scan, each scoped to push, and none of the six old contexts.
-# On the chain: scan needs build, the scanner and the inspector. (marker-gate, the old pull-request job of ci.yml, is deleted.)
+#   AC3  required-checks.json lists ci (amd64), ci (arm64) and candidate, each scoped to push, and none of the six old contexts, nor scan or reproducibility.
+# (marker-gate, the old pull-request job of ci.yml, is deleted.)
 # The real files must pass and each mutated copy must be caught.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -160,20 +159,18 @@ def closure(w, jid):
     return seen
 
 
-SIX = {"scan.yml:scan"}   # the one check left on a pull request itself; the name is kept for the checks below
-SIX_NAMES = {"scan"}
-CI_NAMES = {"ci (amd64)", "ci (arm64)"}   # the checks of the job ci, one per chip
+SIX = set()   # no check is left on a pull request itself: the push run of its latest commit satisfies it
+SIX_NAMES = set()
+CI_NAMES = {"ci (amd64)", "ci (arm64)", "candidate"}   # the checks of ci.yml: the job ci, one per chip, and the job candidate
 UNTOUCHED = {"dependabot-auto-merge.yml:auto-merge"}
 CHAIN_PR = set()
 
 
 def judge_ac1(wfs):
     bad = []
-    scan = wfs["scan.yml"]
-    wanted = SIX | {f"scan.yml:{n}" for n in closure(scan, "scan")} | UNTOUCHED
-    if wanted - SIX - UNTOUCHED != {"scan.yml:build", "scan.yml:scanner", "scan.yml:inspector"}:
-        bad.append("scan no longer needs exactly build, the scanner and the inspector: %s" % sorted(wanted))
-    wanted |= CHAIN_PR
+    if "scan.yml" in wfs:
+        bad.append("scan.yml exists: its jobs are in ci.yml")
+    wanted = SIX | UNTOUCHED | CHAIN_PR
     got = pr_jobs(wfs)
     if got - wanted:
         bad.append("jobs that run on a pull request and should not: %s" % sorted(got - wanted))
@@ -183,12 +180,11 @@ def judge_ac1(wfs):
         bad.append("the job ci does not have the check names ci (amd64) and ci (arm64)")
     if "codeql.yml" in wfs:
         bad.append("codeql.yml exists: its job is a step of ci")
-    names = {(wfs[f]["jobs"][j].get("name") or j) for f, j in (x.split(":") for x in SIX)}
-    if names != SIX_NAMES:
-        bad.append("the six jobs' check names are not %s: %s" % (sorted(SIX_NAMES), sorted(names)))
+    if wfs["ci.yml"]["jobs"].get("candidate", {}).get("name") != "candidate":
+        bad.append("the job candidate does not have the check name candidate")
     # the checks that left the pull request still run on push to main (and so on the exact tagged commit)
-    for f in ("ci.yml", "scan.yml"):   # acceptance.yml is called by another workflow only (REQ-REL-014-AC1), so it has no push run
-        lost = set(wfs[f]["jobs"]) - runs_on(wfs[f], "push") - ({"report-failure"} if f == "scan.yml" else set())
+    for f in ("ci.yml",):   # acceptance.yml is called by another workflow only (REQ-REL-014-AC1), so it has no push run
+        lost = set(wfs[f]["jobs"]) - runs_on(wfs[f], "push")
         if lost:
             bad.append("%s jobs that no longer run on push to main: %s" % (f, sorted(lost)))
     fs = events_of(wfs["full-suite.yml"])
@@ -233,23 +229,26 @@ for cond, ev, want in [(None, "pull_request", True), ("${{ github.event_name != 
 
 # AC1
 bad = judge_ac1(real)
-check("AC1 the real workflows: the pull_request job list is scan, scan's needs and the untouched workflow", not bad, "; ".join(bad))
+check("AC1 the real workflows: the pull_request job list is the untouched workflow alone", not bad, "; ".join(bad))
 for name, f, edit, want_bad in [
     ("ci-on-pull-request", "ci.yml", "d['on']['pull_request'] = ''", True),
     ("ci-job-pull-request-only", "ci.yml", "J['ci']['if'] = \"${{ github.event_name == 'pull_request' }}\"", True),
     ("ci-skipped-on-push", "ci.yml", "J['ci']['if'] = \"github.event_name != 'push'\"", True),
     ("ci-renamed", "ci.yml", "J['ci']['name'] = 'ci'", True),
-    ("reproducibility-on-pull-request", "scan.yml", "J['reproducibility'].pop('if', None)", True),
+    ("candidate-skipped-on-push", "ci.yml", "J['candidate']['if'] = \"github.event_name != 'push'\"", True),
+    ("candidate-on-pull-request-only", "ci.yml", "J['candidate']['if'] = \"${{ github.event_name == 'pull_request' }}\"", True),
     ("full-suite-on-pull-request", "full-suite.yml", "d['on']['pull_request'] = ''", True),
     ("full-suite-on-push", "full-suite.yml", "d['on']['push'] = {'branches': ['main']}", True),
     ("acceptance-on-push", "acceptance.yml", "d['on']['push'] = {'branches': ['main']}", True),
     ("acceptance-on-pull-request", "acceptance.yml", "d['on']['pull_request'] = ''", True),
     ("supply-chain-on-pull-request", "supply-chain.yml", "d['on']['pull_request'] = {}; J['daily-audit'].pop('if')", True),
-    ("scan-off-pull-request", "scan.yml", "d['on'].pop('pull_request')", True),
-    ("scan-dropped-from-push", "scan.yml", "d['on'].pop('push')", True),
 ]:
     got = judge_ac1(mutated(f, edit))
     check("AC1 mutant %s is caught" % name, bool(got) == want_bad, got)
+
+d = os.path.join(work, "wf-scan-back"); shutil.copytree(WF, d)
+open(os.path.join(d, "scan.yml"), "w").write("on:\n  pull_request:\njobs:\n  scan:\n    runs-on: ubuntu-24.04\n    steps: []\n")
+check("AC1 mutant a scan.yml that is back is caught", bool(judge_ac1(workflows(d))), "accepted")
 
 # AC2
 bad = judge_ac2(real)
@@ -266,13 +265,13 @@ for name, f, edit in [
 # AC3: the policy file
 POL = os.path.join(root, ".github/policy")
 req = json.load(open(os.path.join(POL, "required-checks.json")))["required_checks"]
-for ctx in ("ci (amd64)", "ci (arm64)"):
+for ctx in ("ci (amd64)", "ci (arm64)", "candidate"):
     ents = [c for c in req if c["context"] == ctx]
     check("AC3 %s is listed once, scope push, Actions app" % ctx, ents == [{"context": ctx, "integration_id": 15368, "scope": "push"}], ents)
 
 listed = {c["context"] for c in req}
-check("AC3 scan and both ci checks are on required-checks.json", (SIX_NAMES | CI_NAMES) <= listed, sorted((SIX_NAMES | CI_NAMES) - listed))
-OLD = {"test", "lint", "govulncheck", "analyze (go)", "fips140-only", "allowlist", "requirements", "go-exact-pins"}
+check("AC3 both ci checks and candidate are on required-checks.json, and nothing else", listed == CI_NAMES, sorted(listed ^ CI_NAMES))
+OLD = {"test", "lint", "govulncheck", "analyze (go)", "fips140-only", "allowlist", "requirements", "go-exact-pins", "scan", "reproducibility"}
 check("AC3 none of the old contexts is on required-checks.json", not (OLD & listed), sorted(OLD & listed))
 
 print("pull-request-checks: %d passed, %d failed" % (passed, failed))

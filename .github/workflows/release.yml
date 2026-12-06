@@ -13,13 +13,14 @@ name: Release
 #
 # A push to main and the daily schedule run only decide -> sign-tag -> cut -> patch-notes (REQ-REL-009); every job of the chain is off there.
 #
-# In snapshot mode (workflow_call from scan.yml and main-candidate-rescan.yml) only Build and Rebuild run: the gate G starts Build, and every job that signs, publishes, checks or holds a
+# In snapshot mode (workflow_call from main-candidate-rescan.yml) only Build and Rebuild run: the gate G starts Build, and every job that signs, publishes, checks or holds a
 # write or an identity token is guarded off (guard S, and inputs.mode != 'snapshot' on the others).
 
 on:
   push:
     tags:
       - "v*"
+      - "!v*-g*"   # a candidate's git tag (CI pushes one per build) never starts the chain
     # Automatic patch releases (REQ-REL-009): a push to main and a daily schedule run ONLY the
     # decide, sign-tag, cut and patch-notes jobs below; the chain itself starts only on a v* tag or a push of a release/* branch.
     branches:
@@ -34,7 +35,7 @@ on:
         description: 'run the chain graph on a branch (no tag, no publish)'
         type: boolean
         default: false
-  # Called by scan.yml and main-candidate-rescan.yml in snapshot mode only (REQ-CHAIN-004-AC14); a push or a dispatch carries no mode input and runs as release.
+  # Called by main-candidate-rescan.yml in snapshot mode only (REQ-CHAIN-004-AC14); a push or a dispatch carries no mode input and runs as release.
   workflow_call:
     inputs:
       mode:
@@ -50,7 +51,7 @@ permissions: {}
 
 # One run at a time for release.yml's own push and daily runs on main, from the tag list decide reads to the tag cut pushes: they never decide the same
 # version twice (queued, never cancelled). Every other run has a group of its own: a tag push, a push of a release branch, a dispatch (a dry run too) and a snapshot call from
-# scan.yml or main-candidate-rescan.yml, whose ref and event are the caller's and must never queue behind a decision.
+# main-candidate-rescan.yml, whose ref and event are the caller's and must never queue behind a decision.
 concurrency:
   group: ${{ inputs.mode != 'snapshot' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) && 'patch-release' || github.run_id }}
   cancel-in-progress: false

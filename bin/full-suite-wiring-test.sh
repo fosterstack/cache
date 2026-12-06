@@ -4,9 +4,9 @@
 # against the English; every judge is also run over mutated copies, each of which must be caught:
 #   AC5  full-suite.yml: a daily schedule and workflow_dispatch only; suite-list, suites and allowlist-chain run the tracked suites that no
 #        step of ci.yml runs, ci.yml holds none of the three; acceptance.yml is called once, from source, and by nothing else
-#   AC6  full-suite.yml and scan.yml end with a report-failure job for a failed scheduled run; its script is run here with a stand-in
+#   AC6  full-suite.yml ends with a report-failure job for a failed scheduled run; its script is run here with a stand-in
 #        for gh: it opens one issue with a fixed title and label, or comments on the open one, naming the run
-#   AC7  full-suite.yml and scan.yml each can run before the tag, from a schedule or a dispatch; full-suite.yml has no push
+#   AC7  full-suite.yml can run before the tag, from a schedule or a dispatch; full-suite.yml has no push
 #        and no pull_request trigger
 #   REL-013-AC6  no job holds actions: write, and release.yml starts no run of the full suite
 set -euo pipefail
@@ -248,8 +248,9 @@ def failure_problems(w, wfname):
     cm = [o for o in ops3 if o["op"] == "comment"]
     if len(cm) != 1 or "777222" not in cm[0]["body"]: bad.append("with an open issue it must comment once, naming the run: %s" % ops3)
     return bad
-WFS = {n: ALL[n] for n in ("full-suite.yml", "scan.yml")}
-for n in ("full-suite.yml", "scan.yml"):
+# v0.4 (part 2): scan.yml is gone (the scan is the candidate job of ci.yml, which runs on every push and is no scheduled workflow), so full-suite.yml is the one workflow left that reports a failed scheduled run
+WFS = {n: ALL[n] for n in ("full-suite.yml",)}
+for n in ("full-suite.yml",):
     if n not in WFS: check("%s: a failed scheduled run reports to an issue" % n, False, "no such workflow"); continue
     verdict("%s: report-failure needs every job, runs on a failed scheduled run, opens or comments on one fixed issue naming the run" % n, failure_problems(WFS[n], n), True)
     w = WFS[n]
@@ -282,7 +283,7 @@ def early_run_problems(w, name):
         bad.append("%s lacks a schedule or workflow_dispatch: %s: no run on a commit exists before its release-candidate tag" % (name, sorted(on)))
     if name == "full-suite.yml" and ("push" in on or "pull_request" in on): bad.append("full-suite.yml has a push or pull_request trigger")
     return bad
-for n in ("full-suite.yml", "scan.yml"):
+for n in ("full-suite.yml",):   # v0.4 part 2: scan.yml is gone
     verdict("%s: a schedule and workflow_dispatch let a run exist before its release-candidate tag" % n, early_run_problems(ALL[n], n), True)
     mutants(n, lambda d, n=n: early_run_problems(d, n), ALL[n], [
         ("only a tag push", lambda d: d.__setitem__("on", {"push": {"tags": ["v*"]}})),
@@ -308,7 +309,7 @@ def dispatch_problems(wfs):
     return bad
 verdict("no job holds actions: write and release.yml starts no run of the full suite", dispatch_problems(ALL), True)
 for name, fn in (("a job with actions: write", lambda a: a["release.yml"]["jobs"]["build-apk"].__setitem__("permissions", {"actions": "write"})),
-                 ("a workflow with actions: write", lambda a: a["scan.yml"].__setitem__("permissions", {"actions": "write"})),
+                 ("a workflow with actions: write", lambda a: a["ci.yml"].__setitem__("permissions", {"actions": "write"})),
                  ("release.yml dispatching the full suite", lambda a: a["release.yml"]["jobs"]["build-apk"]["steps"].append({"run": "gh workflow run full-suite.yml"}))):
     aa = copy.deepcopy(ALL); fn(aa)
     check("dispatch: a copy with %s is refused" % name, dispatch_problems(aa) != [], "accepted")

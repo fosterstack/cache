@@ -67,8 +67,8 @@ root = sys.argv[2]
 bad = []
 # v0.4: the jobs hygiene and requirements brought in are steps of the one job ci (one per chip); its check names are ci (amd64) and ci (arm64).
 jobs = d.get("jobs") or {}
-if list(jobs) != ["ci"]:
-    bad.append("ci.yml's jobs are not exactly ci: %s" % list(jobs))
+if list(jobs) != ["ci", "candidate"]:
+    bad.append("ci.yml's jobs are not exactly ci and candidate: %s" % list(jobs))
 j = jobs.get("ci")
 if j is not None:
     if j.get("name") != "ci (${{ matrix.chip }})":
@@ -311,178 +311,30 @@ case_acc pr-trigger-back       bad "d['on']['pull_request'] = ''"
 case_acc dispatch-added        bad "d['on']['workflow_dispatch'] = ''"
 
 # ---------------------------------------------------------------------------------------------------------------------
-# PR 5: release-chain-pr.yml -> scan.yml (REQ-REL-008-AC2; advisor read-back 0062). One build feeds both: scan's own
-# assembly (which uploads oci-candidate) is assembly A, a verify-only assembly B uploads nothing (stage-image's artifact
-# name stays unique); the required check `reproducibility` stays a top-level job with its exact name (since PR 2: `if: always()`, see below) and no
-# token beyond contents read; release.yml's own Rebuild jobs are the ones the release relies on (the one build path: scan.yml calls release.yml in snapshot mode).
-judge_scan() { python3 - "$1" "$root" <<'PY'
-import os, re, subprocess, sys, yaml
-d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
-root = sys.argv[2]
-bad = []
-on = d.get("on") or {}
-# exactly: an unfiltered pull_request (no types, branches, paths filter), pushes to main and v* tags (Codex #162 pin, R78-B1), one nightly
-# schedule and workflow_dispatch (REQ-CI-007-AC1: a release-candidate commit's scan is a schedule or dispatch run)
-if sorted(on) != ["pull_request", "push", "schedule", "workflow_dispatch"] or on["pull_request"] != "" or on["push"] != {"branches": ["main"], "tags": ["v*"]} \
-        or on["workflow_dispatch"] != "" or len(on["schedule"]) != 1 or not str(on["schedule"][0].get("cron", "")).strip():
-    bad.append("scan.yml's events changed (pull requests, pushes to main and v* tags, one schedule, workflow_dispatch): %s" % on)
-jobs = d.get("jobs") or {}
-builds = [j for j, v in jobs.items() if v.get("uses") == "./.github/workflows/release.yml"]
-if builds != ["build"]:
-    bad.append("not exactly one call of release.yml feeds both: %s" % builds)
-if any(str(v.get("uses", "")).split("/")[-1].startswith("stage-") for v in jobs.values()):
-    bad.append("a job still calls a stage-*.yml file (REQ-REL-008-AC1: no stage file exists, the release is one file)")
-# PR 2 of the v0.3.0 chain (REQ-CHAIN-004-AC14, REQ-CHAIN-005-AC7): stage-image.yml is gone. The one build runs in SNAPSHOT mode and a snapshot Rebuild rebuilds
-# everything on fresh runners and FAILS on any differing item (rule 31 is kept, in the Rebuild stage); the required check `reproducibility` keeps its exact name and
-# no token beyond contents read, runs under exactly `if: always()` (a job that needs a failed job is SKIPPED, and a skipped required check counts as passing) and
-# its one step fails unless ${{ needs.rebuild.result }} is exactly success. The old inline comparison of two assemblies' digests is replaced by that stage
-# (bin/chain-rebuild-test.sh proves the comparison itself).
-if (jobs.get("build") or {}).get("with") != {"mode": "snapshot"}:
-    bad.append("the one build is not a snapshot call: %s" % (jobs.get("build") or {}).get("with"))
-# REQ-CHAIN-004-AC14 (the one build path, docs/ratify/2026-11-13-one-build-path-kvm-postponed.md:7): release.yml in snapshot mode runs its Build AND Rebuild jobs, so scan.yml has no `rebuild` job of its own
-if "rebuild" in jobs:
-    bad.append("scan.yml still has a rebuild job: release.yml's Rebuild jobs run in the one snapshot call")
-# the call's permissions are the STATIC CEILING of the called file's set, in both directions (REQ-CHAIN-004-AC14)
-CEILING = {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "actions": "read", "checks": "read"}
-if (jobs.get("build") or {}).get("permissions") != CEILING:
-    bad.append("the build call's permissions are not exactly the called file's set (the ceiling): %s" % (jobs.get("build") or {}).get("permissions"))
-r = jobs.get("reproducibility") or {}
-REPRO_IF = "always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
-# `if: REPRO_IF` and nothing else: when `rebuild` FAILS, GitHub SKIPS a job that needs it, and branch protection counts a skipped required check as passing, so
-# the required check must run in every case and fail unless rebuild succeeded (the pattern of the `scan` aggregate below; step-8 B1, Opus)
-if r.get("name") != "reproducibility" or r.get("if") != REPRO_IF or r.get("needs") != "build":
-    bad.append("reproducibility must be named reproducibility, need build (the one call that holds Build and Rebuild) and carry exactly `if: %s` (it runs on push, schedule and workflow_dispatch, never on a pull request, REQ-REL-014-AC1): %s" % (REPRO_IF, {k: r.get(k) for k in ("name", "if", "needs")}))
-# the committed if is evaluated per event name (always() is true on a finished run, so the event test decides): push, schedule and workflow_dispatch run it, a pull request does not
-def runs_on(cond, event):
-    names = re.findall(r"github\.event_name == '([a-z_]+)'", str(cond))
-    return bool(re.fullmatch(r"always\(\) && \((github\.event_name == '[a-z_]+'( \|\| )?)+\)", str(cond))) and event in names
-for ev, want in (("schedule", True), ("workflow_dispatch", True), ("push", True), ("pull_request", False)):
-    if runs_on(r.get("if"), ev) != want:
-        bad.append("reproducibility's if %s on a %s run (schedule, workflow_dispatch and push run it, pull_request does not): %r" % ("does not run" if want else "runs", ev, r.get("if")))
-if r.get("permissions") not in (None, {"contents": "read"}):
-    bad.append("reproducibility's token is wider than contents read: %s" % r.get("permissions"))
-# fail closed (continue-on-error also hides a failure): the jobs the check rests on carry exactly the keys reviewed here
-KEYS = {"build": {"permissions", "uses", "with"},
-        "reproducibility": {"name", "needs", "if", "runs-on", "steps"}}
-for j, keys in KEYS.items():
-    if set(jobs.get(j) or {}) - keys:
-        bad.append("%s carries a key that can skip or soften it: %s" % (j, sorted(set(jobs.get(j) or {}) - keys)))
-# what the job inherits: the workflow's token and shell (Codex #162 pin r2, R78-B4/B5)
-if d.get("permissions") != {"contents": "read"} or set(d) - {"concurrency"} != {"name", "on", "permissions", "jobs"}:
-    # fail closed: env (a PATH that fakes jq), defaults, concurrency … — every top-level key is reviewed (Sonnet #162
-    # pin r3, NEW-B6 / R2)
-    bad.append("the workflow's inherited settings changed: keys %s, permissions %s" % (sorted(d), d.get("permissions")))
-if (jobs.get("reproducibility") or {}).get("runs-on") != "ubuntu-latest":
-    bad.append("reproducibility runs elsewhere than a GitHub-hosted ubuntu runner: %s" % (jobs.get("reproducibility") or {}).get("runs-on"))
-steps = r.get("steps") or []
-RESULT = "${{ needs.build.result }}"
-if len(steps) != 1 or set(steps[0]) != {"name", "run"}:
-    bad.append("the reproducibility job is not one plain step (name + run): %s" % [sorted(st) for st in steps])
-else:
-    run = steps[0]["run"]
-    if run.count(RESULT) != 1 or "${{" in run.replace(RESULT, ""):
-        bad.append("the reproducibility step must test ${{ needs.build.result }} once and carry no other expression")
-    else:
-        # proven by running it: only the result `success` passes; failure, skipped and cancelled (and an empty result) fail
-        def verdict(result):
-            return subprocess.run(["bash", "-c", run.replace(RESULT, result)], capture_output=True, text=True).returncode
-        if verdict("success") != 0:
-            bad.append("the reproducibility step fails when the build call succeeded")
-        for result in ("failure", "skipped", "cancelled", ""):
-            if verdict(result) == 0:
-                bad.append("the reproducibility step passes when the build call's result is %r" % result)
-if "artifact-acceptance" in jobs:
-    bad.append("scan.yml still has artifact-acceptance (REQ-CHAIN-006-AC10: its stage is gone; Check checks the Linux-only archive set)")
-if os.path.exists(os.path.join(root, ".github/workflows/release-chain-pr.yml")):
-    bad.append("release-chain-pr.yml still exists")
-rel = yaml.load(open(os.path.join(root, ".github/workflows/release.yml")), Loader=yaml.BaseLoader)["jobs"]
-if not {"rebuild-apk", "rebuild-assemble"} <= set(rel) or any(v.get("uses", "./.github/workflows/persona-uat.yml") != "./.github/workflows/persona-uat.yml" for v in rel.values()):
-    bad.append("release.yml's Rebuild jobs (rebuild-apk, rebuild-assemble) are missing or release.yml calls a workflow file other than persona-uat.yml")
-print("; ".join(bad) or "ok")
-sys.exit(1 if bad else 0)
-PY
-}
-case_scan() {
-  local f="$work/scan-$1.yml"
-  cp "$root/.github/workflows/scan.yml" "$f"
-  if [ -n "$3" ]; then python3 - "$f" "$3" <<'PY'
-import sys, yaml
-p, edit = sys.argv[1], sys.argv[2]
-d = yaml.load(open(p), Loader=yaml.BaseLoader)
-exec(edit)
-yaml.safe_dump(d, open(p, "w"), sort_keys=False)
-PY
-  fi
-  if out=$(judge_scan "$f" 2>&1); then got=ok; else got=bad; fi
-  if [ "$got" = "$2" ]; then pass=$((pass+1)); echo "PASS scan:$1 → $got ($out)"
-  else failn=$((failn+1)); echo "FAIL scan:$1 → $got, want $2 ($out)"; fi
-}
-case_scan real                   ok  ""
-case_scan tags-dropped           bad "d['on']['push'].pop('tags')"
-case_scan event-added            bad "d['on']['merge_group'] = ''"
-case_scan second-build           bad "d['jobs']['build-b'] = dict(d['jobs']['build'])"
-case_scan build-release-mode     bad "d['jobs']['build']['with'] = {'mode': 'release'}"
-case_scan build-second-input     bad "d['jobs']['build']['with']['hostile'] = 'true'"
-case_scan build-calls-stage      bad "d['jobs']['build']['uses'] = './.github/workflows/stage-build.yml'"
-case_scan stage-image-back       bad "d['jobs']['assemble'] = {'needs': 'build', 'uses': './.github/workflows/stage-image.yml'}"
-case_scan rebuild-job-back       bad "d['jobs']['rebuild'] = {'needs': 'build', 'uses': './.github/workflows/release.yml', 'with': {'mode': 'snapshot'}}"
-case_scan rebuild-stage-back     bad "d['jobs']['rebuild'] = {'needs': 'build', 'uses': './.github/workflows/stage-reproducibility.yml', 'with': {'mode': 'snapshot'}}"
-case_scan build-ceiling-id-token-gone bad "d['jobs']['build']['permissions'].pop('id-token')"
-case_scan build-ceiling-attestations-added bad "d['jobs']['build']['permissions']['attestations'] = 'write'"
-case_scan build-ceiling-issues-gone bad "d['jobs']['build']['permissions'].pop('issues')"
-case_scan build-ceiling-widened  bad "d['jobs']['build']['permissions']['actions'] = 'write'"
-case_scan build-ceiling-checks-write bad "d['jobs']['build']['permissions']['checks'] = 'write'"
-case_scan build-has-if           bad "d['jobs']['build']['if'] = \"github.event_name == 'pull_request'\""
-case_scan build-has-secrets      bad "d['jobs']['build']['secrets'] = 'inherit'"
-case_scan build-has-needs        bad "d['jobs']['build']['needs'] = 'reproducibility'"
-case_scan repro-if-always-only   bad "d['jobs']['reproducibility']['if'] = 'always()'"
-case_scan repro-if-push-only     bad "d['jobs']['reproducibility']['if'] = \"github.event_name == 'push'\""
-case_scan repro-if-always-pr     bad "d['jobs']['reproducibility']['if'] = \"always() && github.event_name == 'pull_request'\""
-case_scan repro-if-pull-request-allowed bad "d['jobs']['reproducibility']['if'] = \"always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request')\""
-case_scan repro-runs-on-schedule bad "d['jobs']['reproducibility']['if'] = \"always() && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')\""
-case_scan repro-if-removed       bad "d['jobs']['reproducibility'].pop('if')"
-case_scan repro-if-success       bad "d['jobs']['reproducibility']['if'] = \"\${{ success() }}\""
-case_scan repro-only-echoes      bad "d['jobs']['reproducibility']['steps'][0]['run'] = 'echo identical'"
-case_scan repro-tests-rebuild    bad "s = d['jobs']['reproducibility']['steps'][0]; s['run'] = s['run'].replace('needs.build.result', 'needs.rebuild.result')"
-case_scan repro-ignores-result   bad "s = d['jobs']['reproducibility']['steps'][0]; s['run'] += ' || true'"
-case_scan repro-accepts-skipped  bad "s = d['jobs']['reproducibility']['steps'][0]; s['run'] = s['run'].replace('= \"success\" ]', '!= \"failure\" ]')"
-case_scan repro-result-twice     bad "s = d['jobs']['reproducibility']['steps'][0]; s['run'] += '; echo \${{ needs.build.result }}'"
-case_scan repro-extra-expression bad "s = d['jobs']['reproducibility']['steps'][0]; s['run'] += '; echo \${{ github.sha }}'"
-case_scan repro-renamed          bad "d['jobs']['reproducibility']['name'] = 'reproducible'"
-case_scan repro-widened          bad "d['jobs']['reproducibility']['permissions'] = {'contents': 'read', 'packages': 'write'}"
-case_scan repro-not-after-build  bad "d['jobs']['reproducibility']['needs'] = 'rebuild'"
-case_scan pr-types-closed        bad "d['on']['pull_request'] = {'types': ['closed']}"
-case_scan pr-branches-ignore     bad "d['on']['pull_request'] = {'branches-ignore': ['main']}"
-case_scan pr-paths               bad "d['on']['pull_request'] = {'paths': ['never/**']}"
-case_scan compare-step-off       bad "d['jobs']['reproducibility']['steps'][0]['if'] = '\${{ false }}'"
-case_scan step-continue-on-error  bad "d['jobs']['reproducibility']['steps'][0]['continue-on-error'] = 'true'"
-case_scan job-continue-on-error   bad "d['jobs']['reproducibility']['continue-on-error'] = 'true'"
-case_scan build-coe               bad "d['jobs']['build']['continue-on-error'] = 'true'"
-case_scan repro-matrix            bad "d['jobs']['reproducibility']['strategy'] = {'matrix': {'x': ['1']}}"
-case_scan defaults-shell-true    bad "d['defaults'] = {'run': {'shell': 'true {0}'}}"
-case_scan workflow-token-write   bad "d['permissions']['contents'] = 'write'"
-case_scan workflow-env-path      bad "d['env'] = {'PATH': '/tmp/evil:/usr/bin:/bin'}"
-case_scan repro-self-hosted      bad "d['jobs']['reproducibility']['runs-on'] = 'self-hosted'"
+# v0.4 part 2: scan.yml is deleted. Its scanning is the candidate job of ci.yml (judged by .github/agent/tests/ci-workflow-test.sh) and its `reproducibility` check goes with it: the one
+# build code of .github/scripts/build.sh runs once per push, and the release chain's own Rebuild jobs are the ones the release relies on (the old PR 5 cases of scan.yml are removed with it).
+if [ -e "$root/.github/workflows/scan.yml" ]; then echo "FAIL: scan.yml still exists"; failn=$((failn+1)); else pass=$((pass+1)); echo "PASS no scan.yml"; fi
+if grep -rlE '(^|[^a-z-])scan\.yml' "$root/.github/workflows" > /dev/null; then echo "FAIL: a workflow still names scan.yml"; failn=$((failn+1)); else pass=$((pass+1)); echo "PASS no workflow names scan.yml"; fi
 
 # ---------------------------------------------------------------------------------------------------------------------
-# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 15 ratified files and
+# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 14 ratified files (15 before v0.4 part 2 deleted scan.yml) and
 # nothing else, so no workflow sprawls. The release is the one file release.yml: no stage-*.yml file exists. persona-uat.yml holds the persona UAT jobs (one purpose);
 # codeql.yml is deleted in v0.4 (its job is a step of ci.yml).
 ratified="acceptance.yml agent-review-gate.yml auditor.yml ci.yml dependabot-auto-merge.yml
-dependabot-reviewer.yml full-suite.yml go-freshness.yml main-candidate-rescan.yml persona-uat.yml release.yml reserved-branch-guard.yml scan.yml
+dependabot-reviewer.yml full-suite.yml go-freshness.yml main-candidate-rescan.yml persona-uat.yml release.yml reserved-branch-guard.yml
 scorecard.yml supply-chain.yml"
 judge_set() {  # $1: the directory's entries as a JSON list (every entry, not only *.yml)
   python3 - "$1" "$ratified" <<'PY'
 import json, sys
 got, want = json.loads(sys.argv[1]), sys.argv[2].split()
-if len(want) != 15:
-    print("the ratified list is not 15 files (owner rule workflow-grouped-by-purpose, Nov 13)")
+if len(want) != 14:
+    print("the ratified list is not 14 files (owner rule workflow-grouped-by-purpose, Nov 13)")
     sys.exit(1)
 odd = [n for n in got if "\n" in n or "/" in n]
 extra, missing = sorted(set(got) - set(want)), sorted(set(want) - set(got))
 stage = sorted(n for n in got if n.startswith("stage-"))
 if odd or extra or missing or stage or len(got) != len(set(got)):
-    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 15 files, no stage-*.yml, "
+    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 14 files, no stage-*.yml, "
           "owner rule workflow-grouped-by-purpose of Nov 13)" % (extra, missing, odd, stage)); sys.exit(1)
 print("ok")
 PY
@@ -603,7 +455,7 @@ PY
   if [ "$got" = "$2" ]; then pass=$((pass+1)); echo "PASS conc:$1 → $got ($out)"
   else failn=$((failn+1)); echo "FAIL conc:$1 → $got, want $2 ($out)"; fi
 }
-for k in scan supply-chain acceptance; do
+for k in supply-chain acceptance; do   # v0.4 part 2: scan.yml is gone; ci.yml's concurrency is the CI test's C9
   case_conc "$k-real"                 ok  "$k" ""
   case_conc "$k-missing"              bad "$k" "d.pop('concurrency', None)"
   case_conc "$k-cancels-every-event"  bad "$k" "d['concurrency']['cancel-in-progress'] = 'true'"

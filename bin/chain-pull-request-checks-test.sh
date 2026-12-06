@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-014-AC1, REQ-REL-014-AC2, REQ-REL-014-AC3
-# Pull requests run the scan check with the jobs scan needs and dependabot-auto-merge.yml; ci.yml (the one job ci, checks ci (amd64) and ci (arm64)) runs on push to every
+# Pull requests run dependabot-auto-merge.yml alone (v0.4 part 2: scan.yml is gone); ci.yml (the job ci, checks ci (amd64) and ci (arm64), and the job candidate, check candidate) runs on push to every
 # branch only, so a pull request is checked by the push run of its latest commit (v0.4); every other job runs on push to main, on a
 # schedule or in the release chain (REQ-REL-014-AC1); suite-list, suites and allowlist-chain are in full-suite.yml, on a schedule and dispatch only. supply-chain.yml has no pull_request trigger, no pin-age job and runs only its
 # daily audit; required-checks.json has no pin-age entry (AC2) and no acceptance entry, and every check it scopes to push is produced by a
@@ -86,31 +86,22 @@ def cond(f, j):   # a job's condition without a ${{ }} wrapper
     return c[3:-2].strip() if c.startswith("${{") and c.endswith("}}") else c
 
 # ---- REQ-REL-014-AC1: what runs on a pull request
-SCAN = {"scan.yml:scan"}
-SCAN_NEEDS = {"scan.yml:build", "scan.yml:scanner", "scan.yml:inspector"}
 OTHER = {"dependabot-auto-merge.yml:auto-merge"}
-ALLOWED = SCAN | SCAN_NEEDS | OTHER
+ALLOWED = OTHER   # no scan job on a pull request any more: the candidate job of ci.yml runs on push
 on_pr = set().union(*(jobs_on(e) for e in PR_EVENTS))
 res(on_pr == ALLOWED, "AC1: the jobs that run on pull_request, merge_group or pull_request_target are exactly the allowed ones "
     "(extra: %s; missing: %s)" % (sorted(on_pr - ALLOWED), sorted(ALLOWED - on_pr)))
 res(not (on_pr - ALLOWED), "AC1: no other job runs on a pull request or the merge queue (%s)" % sorted(on_pr - ALLOWED)[:12])
-pr = jobs_on("pull_request")
-res((SCAN | SCAN_NEEDS) <= pr, "AC1: scan and its jobs run on pull_request (missing: %s)" % sorted((SCAN | SCAN_NEEDS) - pr))
+res("scan.yml" not in wf, "AC1: scan.yml is gone (its jobs are in ci.yml)")
 res(set(triggers(wf["ci.yml"])) == {"push"}, "AC1: ci.yml triggers on push alone (%s)" % sorted(triggers(wf["ci.yml"])))
-res(list(wf["ci.yml"]["jobs"]) == ["ci"], "AC1: ci.yml has exactly the job ci (%s)" % sorted(wf["ci.yml"]["jobs"]))
+res(list(wf["ci.yml"]["jobs"]) == ["ci", "candidate"], "AC1: ci.yml has exactly the jobs ci and candidate (%s)" % sorted(wf["ci.yml"]["jobs"]))
 res("codeql.yml" not in wf, "AC1: codeql.yml is gone (its job is a step of ci)")
 
-# scan keeps its check name and no job-level condition that reads the event
-NAMES = {"scan.yml:scan": "scan"}
-for key, name in sorted(NAMES.items()):
-    f, j = key.split(":")
-    jb = wf[f]["jobs"].get(j) or {}
-    res(jb.get("name", j) == name, "AC1: %s keeps the check name %r" % (key, name))
-    res("github.event" not in str(jb.get("if")) and runs_on(jb.get("if"), "pull_request") and runs_on(jb.get("if"), "merge_group"),
-        "AC1: %s has no job-level condition that could skip it on a pull request (%r)" % (key, jb.get("if")))
-for key in sorted(SCAN_NEEDS):
-    f, j = key.split(":")
-    res("github.event" not in str((wf[f]["jobs"].get(j) or {}).get("if")), "AC1: %s, a job scan needs, has no condition that reads the event" % key)
+# the job candidate keeps its check name, runs on push, and is skipped for a push with no new commit
+cand = wf["ci.yml"]["jobs"]["candidate"]
+res(cand.get("name") == "candidate", "AC1: ci.yml candidate has the check name candidate (%r)" % cand.get("name"))
+res(cond("ci.yml", "candidate") == "join(github.event.commits.*.id, '') != '' && github.ref_name != 'main'", "AC1: ci.yml candidate has the job-level if that skips a push with no new commit and main (%r)" % cond("ci.yml", "candidate"))
+res(runs_on(cand.get("if"), "push") and "push" in triggers(wf["ci.yml"]) and (not runs_on(cand.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"])), "AC1: ci.yml candidate runs on push and not on pull_request")
 
 res(set(triggers(wf["acceptance.yml"])) == {"workflow_call"}, "AC1: acceptance.yml has only the workflow_call trigger (%s)" % sorted(triggers(wf["acceptance.yml"])))
 
@@ -120,15 +111,6 @@ res(cond("ci.yml", "ci") == "join(github.event.commits.*.id, '') != ''", "AC1: c
 res(cij.get("name") == "ci (${{ matrix.chip }})", "AC1: ci.yml ci has the check name ci (${{ matrix.chip }}) (%r)" % cij.get("name"))
 res(not runs_on(cij.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"]), "AC1: ci.yml ci does not run on pull_request or merge_group")
 res(runs_on(cij.get("if"), "push") and "push" in triggers(wf["ci.yml"]), "AC1: ci.yml ci runs on push")
-
-# ---- scan.yml's reproducibility runs on push, schedule and workflow_dispatch, never on a pull request, and is not skipped on a schedule run (a patch release takes only a schedule or dispatch run of it)
-REPRO = (wf["scan.yml"].get("jobs") or {}).get("reproducibility") or {}
-res(cond("scan.yml", "reproducibility") == "always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",
-    "AC1: scan.yml reproducibility has the job-level if always() && (push || schedule || workflow_dispatch) (%r)" % cond("scan.yml", "reproducibility"))
-res(not runs_on(REPRO.get("if"), "pull_request") and not runs_on(REPRO.get("if"), "merge_group"),
-    "AC1: scan.yml reproducibility does not run on pull_request or merge_group")
-for ev in ("push", "schedule", "workflow_dispatch"):
-    res(runs_on(REPRO.get("if"), ev) and ev in triggers(wf["scan.yml"]), "AC1: scan.yml reproducibility runs on %s" % ev)
 
 # ---- the suites moved to full-suite.yml (REQ-CI-007-AC2, AC4): schedule and workflow_dispatch only, never push or a pull request, and ci.yml holds none of them
 FS = wf["full-suite.yml"]
@@ -163,8 +145,8 @@ res("pin-age" not in scopes, "AC2: required-checks.json has no pin-age entry")
 
 # ---- REQ-REL-014-AC3: a push-scoped check is produced by a job that runs on push; acceptance is no entry
 res("acceptance" not in scopes, "AC3: required-checks.json has no acceptance entry")
-WANT = {"ci (amd64)": "push", "ci (arm64)": "push", "reproducibility": "push", "scan": "push"}
-res(scopes == WANT, "AC3: required-checks.json holds exactly the four remaining contexts with their scopes (diff: %s)"
+WANT = {"ci (amd64)": "push", "ci (arm64)": "push", "candidate": "push"}
+res(scopes == WANT, "AC3: required-checks.json holds exactly the three remaining contexts with their scopes (diff: %s)"
     % sorted(k for k in set(scopes) | set(WANT) if scopes.get(k) != WANT.get(k)))
 res("allowlist-chain" not in scopes, "AC3: required-checks.json has no allowlist-chain entry")
 on_push = jobs_on("push")

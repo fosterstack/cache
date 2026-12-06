@@ -141,7 +141,7 @@ mut("wrongcause_mint", 0, reason="digest mismatch")
 mut("nostage", 3, stage="")
 mut("ctl_refused", 5, outcome="refused", stage="sign", reason="identity is stage-build.yml", exit_code=1)
 mut("stage_sign_forge", 4, stage="sign", reason="provenance signature is not the manifest key's (manifest key)")
-mut("cross_mint_buildconfig", 0, reason="build config URI is scan.yml; release.yml required")
+mut("cross_mint_buildconfig", 0, reason="build config URI is main-candidate-rescan.yml; release.yml required")
 mut("forge_provdigest", 4, reason="provenance digest mismatch")
 mut("forge_provrekor", 4, reason="provenance: rekor entry missing")
 mut("forge_sig", 4, reason="signature does not verify")
@@ -730,7 +730,7 @@ else:
         if "decide" in jobs and "decide" not in ran: bad.append("decide does not run on %s" % label)
     for label, args in (("a v* tag push", ("push", "refs/tags/v0.3.1", "release.yml")), ("a dispatch on main", ("workflow_dispatch", "refs/heads/main", "release.yml", None, False)),
                         ("a dry run", ("workflow_dispatch", "refs/heads/main", "release.yml", None, True)),
-                        ("a snapshot call from scan.yml on a main push", ("push", "refs/heads/main", "scan.yml", "snapshot")),
+                        ("a snapshot call from main-candidate-rescan.yml on a main push", ("push", "refs/heads/main", "main-candidate-rescan.yml", "snapshot")),
                         ("a snapshot call whose workflow_ref reads release.yml", ("push", "refs/heads/main", "release.yml", "snapshot"))):
         late = sorted(set(which_run(*args)) & set(TAG_JOBS))
         if late: bad.append("the tag jobs %s run on %s: they run on main only" % (late, label))

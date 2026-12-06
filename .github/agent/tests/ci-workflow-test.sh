@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# proves: v0.4 CI part 1, pieces C1-C10 — ci.yml is one job `ci` per chip that runs on every push with new commits, keeps every check of the old test, lint, govulncheck, analyze (go),
-# fips140-only and allowlist jobs as steps, and the required-checks list names `ci (amd64)` and `ci (arm64)`; codeql.yml and the pull-request-only jobs are gone.
-# Rules (English first): see the acceptance criteria C1-C10 of the change. The workflow is read by parsing the YAML (and its text, for pins and the removed jobs); nothing is run.
+# proves: v0.4 CI parts 1 and 2, pieces C1-C10 and D1-D6 — ci.yml is one job `ci` per chip that runs on every push with new commits, keeps every check of the old test, lint, govulncheck, analyze (go),
+# fips140-only and allowlist jobs as steps, builds the chip's apks and hands them on, and has one more job `candidate` that assembles, scans and pushes the candidate; scan.yml is gone, and the required-checks
+# list names `ci (amd64)`, `ci (arm64)` and `candidate`; codeql.yml and the pull-request-only jobs are gone; .github/scripts/build.sh is the one build code.
+# Rules (English first): see the acceptance criteria C1-C10 (part 1) and D1-D6 (part 2) of the change. The workflow is read by parsing the YAML (and its text, for pins and the removed jobs); nothing is run.
 # Every check is also run against a well-formed stand-in workflow broken in one named way, since a check that cannot fail proves nothing. Needs bash and python3 with PyYAML.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -16,13 +17,15 @@ cat > "$work/ciw.py" <<'PY'
 import json, os, re, sys, yaml
 
 CODEQL = "915412ff23e8b7659517e607487dbeae018f2934"   # the commit codeql.yml used before it was deleted (C5)
-ACTIONS = {  # C7: no new action is added
+ACTIONS = {  # C7: no new action is added (part 2, D3: download-artifact and configure-aws-credentials, both the pins scan.yml used)
     "actions/checkout": "# v7.0.1", "actions/setup-go": "# v7.1.0", "actions/setup-python": "# v7.1.0", "actions/upload-artifact": "# v7.0.2",
+    "actions/download-artifact": "# v8.0.2", "aws-actions/configure-aws-credentials": "# v6.3.2",
     "github/codeql-action/init": "# v4.39.5", "github/codeql-action/autobuild": "# v4.39.5", "github/codeql-action/analyze": "# v4.39.5"}
 AMD = "matrix.chip == 'amd64'"
 NOTMAIN = "github.ref_name != 'main'"
 SHA = {"actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/setup-go": "d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
-       "actions/setup-python": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9"}
+       "actions/setup-python": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+       "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333", "aws-actions/configure-aws-credentials": "dc15517bef6b1d2dbba9c6871a971c61ecfbc08e"}
 for n in ("init", "autobuild", "analyze"): SHA["github/codeql-action/" + n] = CODEQL
 
 # C4: the steps in order. (kind, needles, exact, condition, with). run needles are all substrings of one step's run; exact means the whole run is that text (a suite step "exactly as written today").
@@ -74,9 +77,15 @@ STEPS = [
 ]
 GONE_TEXT = ["marker-gate", "marker-pr-gate", "go-exact-pins", "--go-exact-only", "pin-audit.py", "tools/requirements run", "verify-freeze", "tools/requirements test -race",
              "base_ref", "github.event.pull_request", "pull_request", "GRADLE_SUM_ONLINE", "gradle-wrapper", "report-failure"]
-REMOVED_CONTEXTS = ["test", "lint", "govulncheck", "analyze (go)", "allowlist", "fips140-only", "requirements", "go-exact-pins"]
+REMOVED_CONTEXTS = ["test", "lint", "govulncheck", "analyze (go)", "allowlist", "fips140-only", "requirements", "go-exact-pins", "reproducibility", "scan"]   # D4: the last two went with scan.yml
 CANCEL = "github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/')"
 IF = "join(github.event.commits.*.id, '') != ''"
+CIF = IF + " && github.ref_name != 'main'"   # the candidate's condition: ci's, and main never builds (version.sh refuses main)
+
+NOCHIP = "matrix.chip"
+DEP = "!startsWith(github.ref_name, 'dependabot/')"
+ARCHIVE_PULL = "bash bin/archive-pull.sh --pointer build/archive.json --out archive"
+def runs_tool(run, script, tool): return re.search(r"bin/%s\s+%s(\s|$)" % (re.escape(script), re.escape(tool)), run) is not None
 
 def fail(m): print(m); sys.exit(1)
 def unwrap(s):
@@ -93,6 +102,23 @@ def job_of(d):
     j = d.get("jobs") or {}
     if "ci" not in j: fail("no job with the id ci")
     return j["ci"]
+
+def cand_of(d):
+    j = d.get("jobs") or {}
+    if "candidate" not in j: fail("no job with the id candidate")
+    return j["candidate"]
+def find(steps, pred, what):
+    for i, s in enumerate(steps):
+        if pred(s): return i
+    fail("no step " + what)
+def run_of(s): return str(s.get("run", ""))
+def uses_of(s): return str(s.get("uses", ""))
+def step_run(*needles, tool=None):
+    """a predicate for a run step: every needle is a substring of its run (tool = (script, name): the installer call, whole word)"""
+    return lambda s: bool(run_of(s)) and all(n in run_of(s) for n in needles) and (tool is None or runs_tool(run_of(s), *tool))
+def both(pred): return lambda s: pred(s) and NOCHIP not in str(s.get("if", ""))   # a step both chips run
+def step_uses(action, **w):
+    return lambda s: uses_of(s).startswith(action + "@") and all((s.get("with") or {}).get(k) == v for k, v in w.items())
 
 def ev(expr, payload):
     """The tiny evaluator of C3: join(github.event.LIST.*.KEY, 'SEP') (!=|==) 'LIT' over a push payload."""
@@ -129,8 +155,8 @@ def check(name, base):
         if d.get("name") != "CI": fail("name is %r, want CI" % d.get("name"))
     elif name == "c1":
         if on_of(d) != {"push": {"branches": ["**"]}}: fail("on is %r, want only push of branches ['**']" % on_of(d))
-    elif name == "c2":
-        if list(d["jobs"]) != ["ci"]: fail("jobs are %s, want only ci" % list(d["jobs"]))
+    elif name == "c2":  # D1: exactly two jobs, ci (as in part 1) and candidate
+        if list(d["jobs"]) != ["ci", "candidate"]: fail("jobs are %s, want ci and candidate" % list(d["jobs"]))
         j = job_of(d)
         if j.get("name") != "ci (${{ matrix.chip }})": fail("job name is %r" % j.get("name"))
         st = j.get("strategy") or {}
@@ -145,6 +171,12 @@ def check(name, base):
         if j.get("runs-on") != "${{ matrix.runner }}": fail("runs-on is %r" % j.get("runs-on"))
         for k in ("needs", "uses", "with", "secrets"):
             if k in j: fail("the job has %s" % k)
+        c = cand_of(d)
+        if c.get("name") != "candidate": fail("the candidate job's name is %r, want exactly candidate" % c.get("name"))
+        if c.get("needs") not in ("ci", ["ci"]): fail("candidate needs %r, want ci" % c.get("needs"))
+        if c.get("runs-on") != "ubuntu-24.04": fail("candidate runs-on is %r, want ubuntu-24.04" % c.get("runs-on"))
+        if "strategy" in c: fail("the candidate job has a strategy: it is one job for both chips")
+        if "if" not in c or unwrap(c["if"]) != CIF: fail("candidate if is %r, want %r (ci's condition, and main never builds)" % (c.get("if"), CIF))
     elif name == "c3":
         j = job_of(d)
         if "if" not in j: fail("the job has no if")
@@ -153,6 +185,7 @@ def check(name, base):
             try: got = ev(j["if"], p)
             except ValueError as e: fail(str(e))
             if got != want: fail("%s: the job would %s, want %s" % (label, "run" if got else "be skipped", "run" if want else "be skipped"))
+        if unwrap(cand_of(d).get("if", "")) != CIF: fail("the candidate job's if is %r, want %r" % (cand_of(d).get("if"), CIF))
         for w in ("head_commit", "github.event.created", "github.event.forced", "github.event.before"):
             if w in text: fail("the workflow text uses %s" % w)
     elif name == "c3-eval":  # the evaluator itself must tell the four payloads apart (it is judged on a wrong condition too)
@@ -167,9 +200,8 @@ def check(name, base):
             elif steps[p].get("if") != s[3]: fail("step %d has if %r, want %r" % (k + 1, steps[p].get("if"), s[3]))
         chipped = [i for i, s in enumerate(steps) if "matrix.chip" in str(s.get("if", ""))]
         if chipped != [p for p, s in zip(pos, STEPS) if s[3] == AMD]: fail("a step outside the amd64 group has a chip condition, or one of the group has none")
-        first = min(chipped)
-        if any(i not in chipped for i in range(first, len(steps))): fail("a step after the first amd64-only step is not amd64-only: the amd64 steps come last")
-        if pos[-1] != len(steps) - 1: fail("the CodeQL analyze step is not the last step")
+        first, last = min(chipped), max(chipped)
+        if any(i not in chipped for i in range(first, last + 1)): fail("the amd64-only steps are not one block: a step between the first and the last is not amd64-only")
         for (kind, needle, exact, cond, w), p in zip(STEPS, pos):
             for k, v in (w or {}).items():
                 got = (steps[p].get("with") or {}).get(k)
@@ -196,7 +228,7 @@ def check(name, base):
         for w in GONE_TEXT:
             if w in text: fail("ci.yml still has the text %r" % w)
         if os.path.exists(base + "/.github/workflows/codeql.yml"): fail(".github/workflows/codeql.yml still exists")
-        if list(d["jobs"]) != ["ci"]: fail("jobs are %s" % list(d["jobs"]))
+        if list(d["jobs"]) != ["ci", "candidate"]: fail("jobs are %s" % list(d["jobs"]))
     elif name == "c7":
         n = 0
         for line in text.splitlines():
@@ -219,10 +251,11 @@ def check(name, base):
         for line in joined.splitlines():
             if "pip install" in line and "--require-hashes" not in line: fail("pip install without --require-hashes: " + line.strip())
         if job_of(d).get("runs-on") != "${{ matrix.runner }}": fail("runs-on is not matrix.runner")
-    elif name == "c8":
+    elif name == "c8":  # part 1: the coverage artifact is per chip; part 2 (D2) adds the apk artifact, per chip too
         ups = [s for s in job_of(d)["steps"] if str(s.get("uses", "")).startswith("actions/upload-artifact@")]
-        if len(ups) != 1 or ups[0]["with"].get("name") != "coverage-profiles-${{ matrix.chip }}": fail("the coverage artifact name is not coverage-profiles-${{ matrix.chip }}")
-        if text.count("upload-artifact@") != 1: fail("more than one upload-artifact step")
+        if sorted(str(u["with"].get("name")) for u in ups) != ["apk-${{ matrix.chip }}", "coverage-profiles-${{ matrix.chip }}"]:
+            fail("the ci job's artifacts are %s, want coverage-profiles-${{ matrix.chip }} and apk-${{ matrix.chip }}" % [u["with"].get("name") for u in ups])
+        if text.count("upload-artifact@") != 2: fail("not exactly two upload-artifact steps in the workflow")
     elif name == "c9":
         c = d.get("concurrency") or {}
         if c.get("group") != "ci-${{ github.ref }}": fail("concurrency group is %r" % c.get("group"))
@@ -234,17 +267,142 @@ def check(name, base):
         rc = json.load(open(p))["required_checks"]
         ctx = [r["context"] for r in rc]
         if len(ctx) != len(set(ctx)): fail("a context is listed twice")
-        for c in ("ci (amd64)", "ci (arm64)", "reproducibility", "scan"):
+        for c in ("ci (amd64)", "ci (arm64)", "candidate"):
             if c not in ctx: fail("missing context " + c)
         for c in REMOVED_CONTEXTS:
             if c in ctx: fail("the old context %r is still listed" % c)
-        if sorted(ctx) != sorted(["ci (amd64)", "ci (arm64)", "reproducibility", "scan"]): fail("contexts are %s" % ctx)
+        if sorted(ctx) != sorted(["ci (amd64)", "ci (arm64)", "candidate"]): fail("contexts are %s" % ctx)
         for r in rc:
             if r.get("integration_id") != 15368: fail("%s: integration_id %r" % (r["context"], r.get("integration_id")))
             if r.get("scope") != "push": fail("%s: scope %r" % (r["context"], r.get("scope")))
+    elif name == "d2":  # the ci job builds the chip's apks and hands them on, with the code of .github/scripts/build.sh; no Witness
+        steps = job_of(d)["steps"]
+        if "witness" in text.lower(): fail("ci.yml names witness")
+        vt = find(steps, lambda s: run_of(s).strip() == "bash bin/version-script-test.sh", "of the version suite (the test steps)")
+        pull = find(steps, lambda s: run_of(s).strip() == ARCHIVE_PULL, "running exactly `%s`" % ARCHIVE_PULL)
+        go = find(steps, both(step_run(tool=("install-scanner.sh", "go"))), "installing go with bin/install-scanner.sh on both chips (the lint step's amd64-only install does not count)")
+        crane = find(steps, both(step_run(tool=("install-scanner.sh", "crane"))), "installing crane with bin/install-scanner.sh")
+        mel = find(steps, both(step_run(tool=("install-build-tools.sh", "melange"))), "installing melange with bin/install-build-tools.sh")
+        bw = find(steps, lambda s: run_of(s).strip().startswith("python3 -I bin/install-host-bwrap.py"), "running python3 -I bin/install-host-bwrap.py")
+        build = find(steps, lambda s: run_of(s).strip() == "bash .github/scripts/build.sh apk", "running exactly `bash .github/scripts/build.sh apk`")
+        up = find(steps, step_uses("actions/upload-artifact", name="apk-${{ matrix.chip }}", path="out"), "uploading the artifact apk-${{ matrix.chip }} from path out")
+        for label, i in (("archive pull", pull), ("go", go), ("crane", crane), ("melange", mel), ("host bwrap", bw), ("build.sh apk", build), ("apk upload", up)):
+            if i < vt: fail("the %s step is before the test steps" % label)
+            if NOCHIP in str(steps[i].get("if", "")): fail("the %s step has a chip condition: both chips build" % label)
+        if not (max(go, crane, mel) < build and pull < bw < build and pull < build): fail("the tools and the archive are not ready before build.sh apk")
+        if not build < up: fail("the apk upload is not after build.sh apk")
+    elif name == "d5":  # part 1's two gaps: nobody ran these two
+        steps = job_of(d)["steps"]
+        for cmd in ("bash .github/agent/tests/ci-workflow-test.sh", "bash bin/rescan-statement-test.sh"):
+            hit = [s for s in steps if run_of(s).strip() == cmd]
+            if len(hit) != 1: fail("%d steps run exactly `%s`, want one" % (len(hit), cmd))
+            if "if" in hit[0]: fail("the step of `%s` has a condition: both chips run it" % cmd)
+    elif name == "d3":
+        c = cand_of(d)
+        if c.get("permissions") != {"contents": "write", "packages": "write", "id-token": "write"}: fail("candidate permissions are %r" % c.get("permissions"))
+        steps = c.get("steps") or []
+        if not steps or not uses_of(steps[0]).startswith("actions/checkout@"): fail("the candidate's first step is not checkout")
+        ctext = yaml.safe_dump(c)
+        for w in ("witness",):
+            if w in ctext.lower(): fail("the candidate job names " + w)
+        for w in ("crane push", "crane copy", "crane cp", "crane tag", "docker/", "docker login"):
+            if w in ctext: fail("the candidate job has %r: the push is skopeo's, and no docker login action" % w)
+        apko = find(steps, step_run(tool=("install-build-tools.sh", "apko")), "installing apko with bin/install-build-tools.sh")
+        crane = find(steps, step_run(tool=("install-scanner.sh", "crane")), "installing crane with bin/install-scanner.sh")
+        pull = find(steps, lambda s: run_of(s).strip() == ARCHIVE_PULL, "running exactly `%s`" % ARCHIVE_PULL)
+        dla = find(steps, step_uses("actions/download-artifact", name="apk-amd64", path="apk"), "downloading apk-amd64 into path apk")
+        dlr = find(steps, step_uses("actions/download-artifact", name="apk-arm64", path="apk"), "downloading apk-arm64 into path apk")
+        build = find(steps, lambda s: run_of(s).strip() == "bash .github/scripts/build.sh image", "running exactly `bash .github/scripts/build.sh image`")
+        gi = find(steps, step_run(tool=("install-scanner.sh", "grype")), "installing grype with bin/install-scanner.sh")
+        si = find(steps, step_run(tool=("install-scanner.sh", "inspector-sbomgen")), "installing inspector-sbomgen with bin/install-scanner.sh")
+        lay = find(steps, step_run("bin/layout-archive.sh"), "making the image tars with bin/layout-archive.sh")
+        gs = find(steps, step_run("bin/grype-scan.sh", "dist/"), "running bin/grype-scan.sh on the tars and the dist archives")
+        aws = find(steps, step_uses("aws-actions/configure-aws-credentials"), "assuming the Inspector role (aws-actions/configure-aws-credentials)")
+        ins = find(steps, step_run("inspector-sbomgen container", "aws inspector-scan scan-sbom", "bin/inspector-gate.py"), "running inspector-sbomgen, aws inspector-scan scan-sbom and bin/inspector-gate.py")
+        if not max(apko, crane, pull, dla, dlr) < build: fail("a tool, the archive or an apk download comes after build.sh image")
+        if not (build < lay < gs and build < gi < gs): fail("the scan is not after the image build and the grype install")
+        if not (lay < ins and si < ins and aws < ins and build < si): fail("the Inspector step is not after the tars, the sbomgen install and the role")
+        env = dict(c.get("env") or {})
+        def resolved(s):
+            e = dict(env); e.update(s.get("env") or {})
+            r = run_of(s)
+            for k, v in e.items(): r = r.replace("${%s}" % k, str(v)).replace("$" + k, str(v))
+            return r
+        pushes = [i for i, s in enumerate(steps) if "skopeo" in run_of(s) or re.search(r"git push", run_of(s))]
+        copies = [i for i in pushes if "skopeo copy --all" in run_of(steps[i])]
+        copytext = " ".join(resolved(steps[i]) for i in copies)
+        if copytext.count("skopeo copy --all") < 2: fail("fewer than two `skopeo copy --all` (production and fips)")
+        if "docker://ghcr.io/fosterstack/cache-candidates:" not in copytext: fail("no copy to docker://ghcr.io/fosterstack/cache-candidates:<version>")
+        if not re.search(r"cache-candidates:[^ ]*-fips", copytext): fail("no copy to cache-candidates:<version>-fips")
+        if not [i for i in pushes if "skopeo login" in run_of(steps[i])]: fail("no skopeo login")
+        tagp = [i for i in pushes if re.search(r'git push origin "?refs/tags/v', run_of(steps[i]))]
+        if not tagp: fail("no step `git push origin refs/tags/v<version>`")
+        if "scripts/version.sh" not in "".join(run_of(steps[i]) for i in copies + tagp): fail("the push steps do not read the version from .github/scripts/version.sh")
+        for i in pushes:
+            if DEP not in str(steps[i].get("if", "")): fail("push step %d (%s) has no condition excluding %s" % (i + 1, run_of(steps[i]).strip().splitlines()[0][:40], DEP))
+            if i < max(gs, ins): fail("a push step comes before a scan step")
+        if not any("skopeo login" in run_of(steps[i]) and i < min(copies) or "skopeo login" in run_of(steps[min(copies)]) for i in pushes): fail("the skopeo login is not before the copy")
+    elif name == "d4":
+        wf = base + "/.github/workflows"
+        if os.path.exists(wf + "/scan.yml"): fail(".github/workflows/scan.yml still exists")
+        for f in sorted(os.listdir(wf)):
+            if re.search(r"(?<![\w-])scan\.ya?ml", open(wf + "/" + f).read()): fail("%s names scan.yml" % f)
+        rp = wf + "/release.yml"
+        if not os.path.exists(rp): fail("no release.yml")
+        tags = ((on_of(yaml.safe_load(open(rp))) or {}).get("push") or {}).get("tags") or []
+        if "v*" not in tags or "!v*-g*" not in tags: fail("release.yml on.push.tags is %r, want v* and !v*-g*" % tags)
+        if tags.index("!v*-g*") < tags.index("v*"): fail("the negative tag pattern comes before v*: it would exclude nothing")
+    elif name == "d6":
+        import subprocess, shutil, tempfile
+        sd = base + "/.github/scripts"; b = sd + "/build.sh"
+        if not os.path.exists(b): fail("no .github/scripts/build.sh")
+        if not os.access(b, os.X_OK): fail("build.sh is not executable")
+        src = open(b).read(); lines = src.splitlines()
+        if not lines or lines[0] != "#!/usr/bin/env bash": fail("the first line is %r" % (lines[:1],))
+        if "set -euo pipefail" not in [l.strip() for l in lines]: fail("no line `set -euo pipefail`")
+        if "witness" in src.lower(): fail("build.sh mentions witness")
+        if "scripts/version.sh" not in src: fail("build.sh does not read the version from .github/scripts/version.sh")
+        if re.search(r"(?<![A-Z_.])VERSION(?![A-Z_=])", src) or "git describe" in src: fail("build.sh reads a version from somewhere but version.sh (VERSION or git describe)")
+        if "usage" not in src.lower(): fail("no usage line")
+        scratch = tempfile.mkdtemp(prefix="ciw-build.")
+        try:
+            os.makedirs(scratch + "/.github/scripts")
+            for f in ("build.sh", "version.sh"):
+                if os.path.exists(sd + "/" + f): shutil.copy2(sd + "/" + f, scratch + "/.github/scripts/" + f)
+            subprocess.run(["git", "init", "-q", scratch], check=True)
+            def run(args, actions):
+                env = {k: v for k, v in os.environ.items() if k != "GITHUB_ACTIONS"}
+                if actions: env["GITHUB_ACTIONS"] = "true"
+                r = subprocess.run(["bash", ".github/scripts/build.sh"] + args, cwd=scratch, env=env, capture_output=True, text=True, timeout=60)
+                return r.returncode, r.stdout + r.stderr
+            for args, actions, want in (([], True, "usage"), (["apk", "image"], True, "usage"), (["apk"], False, "outside GitHub Actions"), (["image"], False, "outside GitHub Actions")):
+                rc, out = run(args, actions)
+                if rc != 2: fail("build.sh %s (GITHUB_ACTIONS %s) exits %d, want 2" % (" ".join(args), "set" if actions else "unset", rc))
+                if want not in out: fail("build.sh %s (GITHUB_ACTIONS %s) did not say %r: %s" % (" ".join(args), "set" if actions else "unset", want, out.strip()[:100]))
+            rc, out = run(["nonsense"], False)
+            if rc != 2: fail("build.sh nonsense exits %d, want 2" % rc)
+            # inside Actions an argument that is neither apk nor image is refused before any version or tag work (the scratch repository holds one commit and no tag)
+            subprocess.run(["git", "-c", "user.email=a@b.test", "-c", "user.name=ci", "commit", "-q", "--allow-empty", "-m", "x"], cwd=scratch, check=True)
+            rc, out = run(["nonsense"], True)
+            if rc != 2 or "usage" not in out.lower(): fail("build.sh nonsense inside GitHub Actions exits %d (%s), want 2 with a usage line" % (rc, out.strip()[:80]))
+            tags = subprocess.run(["git", "tag", "--list"], cwd=scratch, capture_output=True, text=True).stdout.strip()
+            if tags: fail("a refused build.sh touched tags: %s" % tags)
+        finally: shutil.rmtree(scratch, ignore_errors=True)
     else:
         fail("unknown check " + name)
 
+GOOD_BUILD = """#!/usr/bin/env bash
+set -euo pipefail
+[ "${GITHUB_ACTIONS:-}" = true ] || { echo "build.sh: refusing to run outside GitHub Actions" >&2; exit 2; }
+[ $# -eq 1 ] || { echo "usage: build.sh apk|image" >&2; exit 2; }
+case $1 in
+  apk|image) ;;
+  *) echo "usage: build.sh apk|image" >&2; exit 2 ;;
+esac
+version=$(bash .github/scripts/version.sh)
+git tag --force "v$version" HEAD
+echo build "$1"
+"""
 def q(s): return json.dumps(s)
 def gen(base):
     os.makedirs(base + "/.github/workflows", exist_ok=True); os.makedirs(base + "/.github/policy", exist_ok=True)
@@ -265,8 +423,40 @@ def gen(base):
             L.append("        with:")
             for k, v in w.items():
                 L.append("          %s: %s" % (k, v if k == "path" else (q(v) if isinstance(v, str) else json.dumps(v))))
+    L += ["      - name: ci-workflow-test", "        run: bash .github/agent/tests/ci-workflow-test.sh", "      - name: rescan-statement-test", "        run: bash bin/rescan-statement-test.sh",
+          "      - name: build - install go", "        run: bash bin/install-scanner.sh go", "      - name: build - install crane", "        run: bash bin/install-scanner.sh crane",
+          "      - name: build - install melange", "        run: bash bin/install-build-tools.sh melange",
+          "      - name: build - pull the archive", "        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive",
+          "      - name: build - host bwrap", "        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools",
+          "      - name: build - the apks", "        run: bash .github/scripts/build.sh apk",
+          "      - name: build - hand on", "        uses: actions/upload-artifact@%s %s" % (SHA["actions/upload-artifact"], ACTIONS["actions/upload-artifact"]),
+          "        with:", "          name: apk-${{ matrix.chip }}", "          path: out", ""]
+    DL = "actions/download-artifact@%s %s" % (SHA["actions/download-artifact"], ACTIONS["actions/download-artifact"])
+    L += ["  candidate:", "    name: candidate", "    needs: ci", "    if: %s" % CIF, "    runs-on: ubuntu-24.04", "    permissions:", "      contents: write", "      packages: write", "      id-token: write",
+          "    env:", "      PACKAGE: ghcr.io/fosterstack/cache-candidates", "    steps:",
+          "      - uses: actions/checkout@%s %s" % (SHA["actions/checkout"], ACTIONS["actions/checkout"]),
+          "      - name: apko", "        run: bash bin/install-build-tools.sh apko", "      - name: crane", "        run: bash bin/install-scanner.sh crane",
+          "      - name: archive", "        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive",
+          "      - uses: " + DL, "        with:", "          name: apk-amd64", "          path: apk", "      - uses: " + DL, "        with:", "          name: apk-arm64", "          path: apk",
+          "      - name: images", "        run: bash .github/scripts/build.sh image",
+          "      - name: grype", "        run: ./bin/install-scanner.sh grype", "      - name: sbomgen", "        run: ./bin/install-scanner.sh inspector-sbomgen",
+          "      - name: tars", "        run: ./bin/layout-archive.sh out/production amd64 /tmp/a.tar ref",
+          "      - name: grype scan", "        run: for a in dist/*.tar.gz; do ./bin/grype-scan.sh file:$a $a; done",
+          "      - uses: aws-actions/configure-aws-credentials@%s %s" % (SHA["aws-actions/configure-aws-credentials"], ACTIONS["aws-actions/configure-aws-credentials"]),
+          "        with:", "          role-to-assume: arn:aws:iam::1:role/x", "          aws-region: us-east-1",
+          "      - name: inspector", "        run: inspector-sbomgen container --image a.tar --outfile s.json && aws inspector-scan scan-sbom --sbom file://s.json && python3 bin/inspector-gate.py a s.json f.json v.json",
+          "      - name: login", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}", "        run: skopeo login ghcr.io -u \"$GITHUB_ACTOR\" --password-stdin <<< \"$GITHUB_TOKEN\"",
+          "      - name: copy", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}",
+          "        run: |", "          v=$(bash .github/scripts/version.sh)", "          skopeo copy --all oci:out/production docker://${PACKAGE}:${v}", "          skopeo copy --all oci:out/fips docker://${PACKAGE}:${v}-fips",
+          "      - name: tag", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}", "        run: git push origin \"refs/tags/v$(bash .github/scripts/version.sh)\""]
     open(base + "/.github/workflows/ci.yml", "w").write("\n".join(L) + "\n")
-    rc = [{"context": c, "integration_id": 15368, "scope": "push"} for c in ("ci (amd64)", "ci (arm64)", "reproducibility", "scan")]
+    open(base + "/.github/workflows/release.yml", "w").write("name: Release\non:\n  push:\n    tags:\n      - 'v*'\n      - '!v*-g*'\n    branches: [main]\njobs:\n  decide:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n")
+    os.makedirs(base + "/.github/scripts", exist_ok=True)
+    open(base + "/.github/scripts/version.sh", "w").write("#!/usr/bin/env bash\necho 0.4.0-gabcdef123456\n")
+    with open(base + "/.github/scripts/build.sh", "w") as f:
+        f.write(GOOD_BUILD)
+    os.chmod(base + "/.github/scripts/build.sh", 0o755)
+    rc = [{"context": c, "integration_id": 15368, "scope": "push"} for c in ("ci (amd64)", "ci (arm64)", "candidate")]
     json.dump({"comment": ["stand-in"], "required_checks": rc}, open(base + "/.github/policy/required-checks.json", "w"), indent=2)
 
 def mut(kind, base):
@@ -308,9 +498,10 @@ def mut(kind, base):
     elif kind == "version-test-skipped": sub('        run: "bash bin/version-script-test.sh"\n', '        run: "bash bin/version-script-test.sh"\n        if: github.ref_name != \'main\'\n')
     elif kind == "no-version-test": sub('      - name: step 35\n        run: "bash bin/version-script-test.sh"\n', "")
     elif kind == "codeql-first":
-        i = t.index("      - name: step 41\n")
-        blk = t[i:]; t = t[:i]; j = t.index("      - name: step 37\n"); t = t[:j] + blk + t[j:]
-    elif kind == "codeql-not-last": t += '      - name: after\n        run: "echo done"\n'
+        i = t.index("      - name: step 41\n"); e = t.index("      - name: ci-workflow-test\n")
+        blk = t[i:e]; t = t[:i] + t[e:]; j = t.index("      - name: step 37\n"); t = t[:j] + blk + t[j:]
+    elif kind == "amd-block-split":
+        k = t.index("uses: github/codeql-action/autobuild"); k = t.rindex("      - name:", 0, k); t = t[:k] + '      - name: between\n        run: "echo done"\n' + t[k:]
     elif kind == "codeql-go-only": sub('languages: "go, actions"', 'languages: "go"')
     elif kind == "codeql-two-lines": sub('languages: "go, actions"', 'languages: "go,actions"')
     elif kind == "codeql-other-sha": sub("github/codeql-action/analyze@" + CODEQL, "github/codeql-action/analyze@" + "0" * 40)
@@ -339,6 +530,91 @@ def mut(kind, base):
     elif kind == "policy-integration": rc = json.load(open(pol)); rc["required_checks"][0]["integration_id"] = 1; json.dump(rc, open(pol, "w"))
     elif kind == "policy-scope": rc = json.load(open(pol)); rc["required_checks"][1]["scope"] = "pull_request"; json.dump(rc, open(pol, "w"))
     elif kind == "workflow-name": sub("name: CI\n", "name: ci\n")
+    elif kind == "no-candidate": t = t[:t.index("  candidate:\n")]
+    elif kind == "cand-name": sub("    name: candidate\n", "    name: candidate (scan)\n")
+    elif kind == "cand-no-needs": sub("    needs: ci\n", "")
+    elif kind == "cand-runner": sub("    needs: ci\n    if: " + CIF + "\n    runs-on: ubuntu-24.04\n", "    needs: ci\n    if: " + CIF + "\n    runs-on: ubuntu-24.04-arm\n")
+    elif kind == "cand-if": sub("    needs: ci\n    if: " + CIF + "\n", "    needs: ci\n    if: " + CIF + " && github.ref_name != 'develop'\n")
+    elif kind == "cand-plain-if": sub("    needs: ci\n    if: " + CIF + "\n", "    needs: ci\n    if: " + IF + "\n")
+    elif kind == "cand-no-if": sub("    needs: ci\n    if: " + CIF + "\n", "    needs: ci\n")
+    elif kind == "cand-wrong-needs": sub("    needs: ci\n", "    needs: other\n")
+    elif kind == "d-drop-pull": sub("      - name: build - pull the archive\n        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive\n", "")
+    elif kind == "d-drop-build": sub("      - name: build - the apks\n        run: bash .github/scripts/build.sh apk\n", "")
+    elif kind == "d-build-args": sub("run: bash .github/scripts/build.sh apk", "run: bash .github/scripts/build.sh apk --extra")
+    elif kind == "d-upload-name": sub("          name: apk-${{ matrix.chip }}\n", "          name: apk\n")
+    elif kind == "d-upload-path": sub("          path: out\n", "          path: out/x86_64\n")
+    elif kind == "d-witness": sub("run: bash .github/scripts/build.sh apk", "run: witness run -- bash .github/scripts/build.sh apk")
+    elif kind == "d-no-bwrap": sub("      - name: build - host bwrap\n        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools\n", "")
+    elif kind == "d-no-melange": sub("      - name: build - install melange\n        run: bash bin/install-build-tools.sh melange\n", "")
+    elif kind == "d-no-crane": sub("      - name: build - install crane\n        run: bash bin/install-scanner.sh crane\n", "")
+    elif kind == "d-go-amd-only": sub("        run: bash bin/install-scanner.sh go\n      - name: build - install crane", "        run: bash bin/install-scanner.sh go\n        if: matrix.chip == 'amd64'\n      - name: build - install crane")
+    elif kind == "d-build-chip": sub("        run: bash .github/scripts/build.sh apk\n", "        run: bash .github/scripts/build.sh apk\n        if: matrix.chip == 'arm64'\n")
+    elif kind == "d-build-before-pull":
+        a = "      - name: build - the apks\n        run: bash .github/scripts/build.sh apk\n"; sub(a, ""); sub("      - name: build - install go\n", a + "      - name: build - install go\n")
+    elif kind == "d5-no-ciw": sub("      - name: ci-workflow-test\n        run: bash .github/agent/tests/ci-workflow-test.sh\n", "")
+    elif kind == "d5-no-rescan": sub("      - name: rescan-statement-test\n        run: bash bin/rescan-statement-test.sh\n", "")
+    elif kind == "d5-soft": sub("run: bash bin/rescan-statement-test.sh", "run: bash bin/rescan-statement-test.sh || true")
+    elif kind == "d5-if": sub("        run: bash .github/agent/tests/ci-workflow-test.sh\n", "        run: bash .github/agent/tests/ci-workflow-test.sh\n        if: matrix.chip == 'amd64'\n")
+    elif kind == "c-perm-extra": sub("      id-token: write\n    env:", "      id-token: write\n      issues: write\n    env:")
+    elif kind == "c-perm-no-id": sub("      id-token: write\n    env:", "    env:")
+    elif kind == "c-perm-no-packages": sub("      packages: write\n", "")
+    elif kind == "c-crane-push": sub("      - name: tag\n", "      - name: crane\n        run: crane push out/production x\n      - name: tag\n")
+    elif kind == "c-crane-copy": sub("skopeo copy --all oci:out/production", "crane copy oci:out/production")
+    elif kind == "c-docker-login": sub("      - name: login\n", "      - uses: docker/login-action@" + "0" * 40 + " # v3.0.0\n      - name: login\n")
+    elif kind == "c-no-all": sub("skopeo copy --all oci:out/production", "skopeo copy oci:out/production")
+    elif kind == "c-copy-no-dep": sub("      - name: copy\n        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}\n", "      - name: copy\n")
+    elif kind == "c-login-no-dep": sub("      - name: login\n        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}\n", "      - name: login\n")
+    elif kind == "c-tag-no-dep": sub("      - name: tag\n        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}\n", "      - name: tag\n")
+    elif kind == "c-push-before-scan":
+        i = t.index("      - name: login\n"); j = t.index("      - name: tag\n"); blk = t[i:j]; t = t[:i] + t[j:]; k = t.index("      - name: tars\n"); t = t[:k] + blk + t[k:]
+    elif kind == "c-no-fips": sub("          skopeo copy --all oci:out/fips docker://${PACKAGE}:${v}-fips\n", "")
+    elif kind == "c-other-package": sub("PACKAGE: ghcr.io/fosterstack/cache-candidates", "PACKAGE: ghcr.io/fosterstack/cache")
+    elif kind == "c-one-download": sub("      - uses: actions/download-artifact@" + SHA["actions/download-artifact"] + " # v8.0.2\n        with:\n          name: apk-arm64\n          path: apk\n", "")
+    elif kind == "c-download-path": sub("          name: apk-arm64\n          path: apk\n", "          name: apk-arm64\n          path: apk/arm\n")
+    elif kind == "c-image-args": sub("run: bash .github/scripts/build.sh image", "run: bash .github/scripts/build.sh image --fast")
+    elif kind == "c-no-gate": sub(" && python3 bin/inspector-gate.py a s.json f.json v.json", "")
+    elif kind == "c-no-grype-scan": sub("./bin/grype-scan.sh", "echo")
+    elif kind == "c-no-tars": sub("./bin/layout-archive.sh", "echo")
+    elif kind == "c-no-apko": sub("      - name: apko\n        run: bash bin/install-build-tools.sh apko\n", "")
+    elif kind == "c-no-aws": sub("      - uses: aws-actions/configure-aws-credentials@" + SHA["aws-actions/configure-aws-credentials"] + " # v6.3.2\n        with:\n          role-to-assume: arn:aws:iam::1:role/x\n          aws-region: us-east-1\n", "")
+    elif kind == "c-no-grype-install": sub("        run: ./bin/install-scanner.sh grype\n", "        run: echo grype\n")
+    elif kind == "c-tag-branch": sub("refs/tags/v$(bash .github/scripts/version.sh)", "refs/heads/x")
+    elif kind == "c-witness": sub("      - name: tars\n", "      - name: tars\n        env:\n          W: witness\n")
+    elif kind == "c-download-tag-pin": sub("actions/download-artifact@" + SHA["actions/download-artifact"] + " # v8.0.2", "actions/download-artifact@v8", 1)
+    elif kind == "c-download-other-sha": sub("actions/download-artifact@" + SHA["actions/download-artifact"], "actions/download-artifact@" + "1" * 40, 1)
+    elif kind == "c-aws-no-comment": sub("aws-actions/configure-aws-credentials@" + SHA["aws-actions/configure-aws-credentials"] + " # v6.3.2", "aws-actions/configure-aws-credentials@" + SHA["aws-actions/configure-aws-credentials"])
+    elif kind == "c-new-action": sub("      - name: tars\n", "      - uses: actions/cache@" + "2" * 40 + " # v4.0.0\n      - name: tars\n")
+    elif kind == "scan-file": open(base + "/.github/workflows/scan.yml", "w").write("name: scan\n")
+    elif kind == "scan-named": open(base + "/.github/workflows/other.yml", "w").write("jobs:\n  s:\n    uses: ./.github/workflows/scan.yml\n")
+    elif kind == "release-no-neg":
+        rp = base + "/.github/workflows/release.yml"; open(rp, "w").write(open(rp).read().replace("      - '!v*-g*'\n", ""))
+    elif kind == "release-neg-first":
+        rp = base + "/.github/workflows/release.yml"; open(rp, "w").write(open(rp).read().replace("      - 'v*'\n      - '!v*-g*'\n", "      - '!v*-g*'\n      - 'v*'\n"))
+    elif kind == "release-other-neg":
+        rp = base + "/.github/workflows/release.yml"; open(rp, "w").write(open(rp).read().replace("'!v*-g*'", "'!v*-rc*'"))
+    elif kind == "policy-no-candidate": rc = json.load(open(pol)); rc["required_checks"] = [r for r in rc["required_checks"] if r["context"] != "candidate"]; json.dump(rc, open(pol, "w"))
+    elif kind == "policy-scan-left": rc = json.load(open(pol)); rc["required_checks"].append({"context": "scan", "integration_id": 15368, "scope": "push"}); json.dump(rc, open(pol, "w"))
+    elif kind == "policy-repro-left": rc = json.load(open(pol)); rc["required_checks"].append({"context": "reproducibility", "integration_id": 15368, "scope": "push"}); json.dump(rc, open(pol, "w"))
+    elif kind.startswith("b-"):  # a stand-in build.sh broken in one way
+        b = base + "/.github/scripts/build.sh"; s = open(b).read()
+        def bs(a, c):
+            nonlocal s
+            if a not in s: fail("mutation %s: anchor %r not found" % (kind, a))
+            s = s.replace(a, c, 1)
+        if kind == "b-not-exec": os.chmod(b, 0o644)
+        elif kind == "b-no-shebang": bs("#!/usr/bin/env bash\n", "")
+        elif kind == "b-sh": bs("#!/usr/bin/env bash", "#!/bin/sh")
+        elif kind == "b-no-strict": bs("set -euo pipefail\n", "set -eu\n")
+        elif kind == "b-witness": s += "# witness run\n"
+        elif kind == "b-version-file": bs("version=$(bash .github/scripts/version.sh)", "version=$(cat VERSION)")
+        elif kind == "b-describe": bs("version=$(bash .github/scripts/version.sh)", "version=$(git describe --tags)")
+        elif kind == "b-refusal-1": bs("outside GitHub Actions\" >&2; exit 2", "outside GitHub Actions\" >&2; exit 1")
+        elif kind == "b-refusal-text": bs("outside GitHub Actions", "here")
+        elif kind == "b-no-gate": bs('[ "${GITHUB_ACTIONS:-}" = true ] || { echo "build.sh: refusing to run outside GitHub Actions" >&2; exit 2; }\n', "")
+        elif kind == "b-no-argcheck": bs('[ $# -eq 1 ] || { echo "usage: build.sh apk|image" >&2; exit 2; }\n', "")
+        elif kind == "b-bad-arg-ok": bs("  *) echo \"usage: build.sh apk|image\" >&2; exit 2 ;;", "  *) ;;")
+        else: fail("unknown mutation " + kind)
+        open(b, "w").write(s); return
     else: fail("unknown mutation " + kind)
     open(p, "w").write(t)
 
@@ -354,7 +630,7 @@ refuse() { local out; if out=$(chk "$1" "$2"); then bad "$3 (the check did not f
 
 python3 -I "$work/ciw.py" gen "$work/good"
 # the evaluator of C3 gives the four payloads the answers they need
-ALL="name c1 c2 c3 c3-eval c4 c5 c6 c7 c8 c9 c10"
+ALL="name c1 c2 c3 c3-eval c4 c5 c6 c7 c8 c9 c10 d2 d3 d4 d5 d6"
 for c in $ALL; do pass_ "$c" "$work/good" "control: check $c holds on the well-formed stand-in"; done
 
 # broken KIND CHECK LABEL: the stand-in broken in one way, judged by one check
@@ -366,7 +642,7 @@ broken main-only c1 "C1 push of main only is refused"
 broken schedule c1 "C1 a schedule is refused"
 broken dispatch c1 "C1 workflow_dispatch is refused"
 broken workflow-call c1 "C1 workflow_call is refused"
-broken second-job c2 "C2 a second job is refused"
+broken second-job c2 "C2 a third job is refused"
 broken needs c2 "C2 a needs is refused"
 broken latest-runner c2 "C2 an ubuntu-latest runner for amd64 is refused"
 broken arm-runner-wrong c2 "C2 the arm leg on the amd64 runner is refused"
@@ -390,7 +666,7 @@ broken version-always c4 "C4 version.sh without the not-main condition is refuse
 broken version-test-skipped c4 "C4 the version suite with a condition is refused"
 broken no-version-test c4 "C4 a missing version-script-test step is refused"
 broken codeql-first c4 "C4 CodeQL before lint is refused"
-broken codeql-not-last c4 "C4 a step after CodeQL is refused"
+broken amd-block-split c4 "C4 an every-chip step between the amd64-only steps is refused"
 broken codeql-go-only c5 "C5 CodeQL languages go only are refused"
 broken codeql-two-lines c5 "C5 languages written 'go,actions' (no space) are refused"
 broken codeql-other-sha c5 "C5 CodeQL analyze at another commit is refused"
@@ -417,7 +693,80 @@ broken cancel-always c9 "C9 cancel-in-progress true everywhere is refused"
 broken cancel-no-hotfix c9 "C9 a cancel expression that forgets hotfix/* is refused"
 broken policy-old c10 "C10 an old required context left in the list is refused"
 broken policy-no-arm c10 "C10 a list without ci (arm64) is refused"
-broken policy-no-scan c10 "C10 a list without scan is refused"
+broken policy-no-candidate c10 "C10 (D4) a list without candidate is refused"
+broken policy-scan-left c10 "D4 the scan context left in the list is refused"
+broken policy-repro-left c10 "D4 the reproducibility context left in the list is refused"
+broken no-candidate c2 "D1 a workflow without the candidate job is refused"
+broken cand-name c2 "D1 a candidate job not named exactly candidate is refused"
+broken cand-no-needs c2 "D1 a candidate that does not need ci is refused"
+broken cand-wrong-needs c2 "D1 a candidate that needs another job is refused"
+broken cand-runner c2 "D1 a candidate on the arm runner is refused"
+broken cand-if c2 "D1 a candidate with another skip condition is refused"
+broken cand-plain-if c2 "D1 a candidate with ci's plain condition (it would build main) is refused"
+broken cand-plain-if c3 "D1 the plain condition is refused by C3 too"
+broken cand-no-if c2 "D1 a candidate with no skip condition is refused"
+broken cand-if c3 "D1 the candidate's changed if is refused by C3 too"
+broken d-drop-pull d2 "D2 no archive pull step in ci is refused"
+broken d-drop-build d2 "D2 no build.sh apk step is refused"
+broken d-build-args d2 "D2 build.sh apk with another argument is refused (the step is exactly that command)"
+broken d-upload-name d2 "D2 an apk artifact without the chip in its name is refused"
+broken d-upload-path d2 "D2 an apk artifact from another path is refused"
+broken d-witness d2 "D2 witness anywhere in ci.yml is refused"
+broken d-no-bwrap d2 "D2 no install-host-bwrap step is refused"
+broken d-no-melange d2 "D2 no melange install is refused"
+broken d-no-crane d2 "D2 no crane install in ci is refused"
+broken d-go-amd-only d2 "D2 go installed on amd64 only is refused (both chips build)"
+broken d-build-chip d2 "D2 build.sh apk on one chip only is refused"
+broken d-build-before-pull d2 "D2 build.sh apk before the archive pull is refused"
+broken d5-no-ciw d5 "D5 no step running ci-workflow-test.sh is refused"
+broken d5-no-rescan d5 "D5 no step running rescan-statement-test.sh is refused"
+broken d5-soft d5 "D5 a rescan-statement step with || true is refused"
+broken d5-if d5 "D5 a step of one chip only is refused"
+broken c-perm-extra d3 "D3 an extra candidate permission is refused"
+broken c-perm-no-id d3 "D3 a candidate without id-token: write is refused"
+broken c-perm-no-packages d3 "D3 a candidate without packages: write is refused"
+broken c-crane-push d3 "D3 crane push in the candidate is refused"
+broken c-crane-copy d3 "D3 crane copy instead of skopeo is refused"
+broken c-docker-login d3 "D3 a docker/ login action is refused"
+broken c-no-all d3 "D3 skopeo copy without --all is refused"
+broken c-copy-no-dep d3 "D3 a copy step that does not exclude dependabot branches is refused"
+broken c-login-no-dep d3 "D3 a login step that does not exclude dependabot branches is refused"
+broken c-tag-no-dep d3 "D3 a tag push that does not exclude dependabot branches is refused"
+broken c-push-before-scan d3 "D3 a push before the scan steps is refused"
+broken c-no-fips d3 "D3 no -fips copy is refused"
+broken c-other-package d3 "D3 a push to another package is refused"
+broken c-one-download d3 "D3 only one apk artifact downloaded is refused"
+broken c-download-path d3 "D3 an apk artifact downloaded to another path is refused"
+broken c-image-args d3 "D3 build.sh image with another argument is refused"
+broken c-no-gate d3 "D3 no inspector-gate step is refused"
+broken c-no-grype-scan d3 "D3 no grype-scan step is refused"
+broken c-no-tars d3 "D3 no layout-archive tars step is refused"
+broken c-no-apko d3 "D3 no apko install is refused"
+broken c-no-aws d3 "D3 no Inspector role step is refused"
+broken c-no-grype-install d3 "D3 no grype install is refused"
+broken c-tag-branch d3 "D3 a push that is not the version's tag is refused"
+broken c-witness d3 "D3 witness in the candidate is refused"
+broken c-download-tag-pin c7 "D3 download-artifact at a tag is refused"
+broken c-download-other-sha c7 "D3 download-artifact at another commit is refused"
+broken c-aws-no-comment c7 "D3 configure-aws-credentials without its version comment is refused"
+broken c-new-action c7 "D3 an action that is not on the list is refused"
+broken scan-file d4 "D4 a scan.yml that still exists is refused"
+broken scan-named d4 "D4 a workflow that calls scan.yml is refused"
+broken release-no-neg d4 "D4 release.yml without the !v*-g* tag pattern is refused"
+broken release-neg-first d4 "D4 the negative pattern before v* is refused"
+broken release-other-neg d4 "D4 another negative pattern is refused"
+broken b-not-exec d6 "D6 a build.sh that is not executable is refused"
+broken b-no-shebang d6 "D6 a build.sh without the env bash shebang is refused"
+broken b-sh d6 "D6 a build.sh with a sh shebang is refused"
+broken b-no-strict d6 "D6 a build.sh without set -euo pipefail is refused"
+broken b-witness d6 "D6 a build.sh that mentions witness is refused"
+broken b-version-file d6 "D6 a build.sh that reads the VERSION file is refused"
+broken b-describe d6 "D6 a build.sh that reads git describe is refused"
+broken b-refusal-1 d6 "D6 a refusal outside GitHub Actions that exits 1 is refused"
+broken b-refusal-text d6 "D6 a refusal that does not say outside GitHub Actions is refused"
+broken b-no-gate d6 "D6 a build.sh that runs outside GitHub Actions is refused"
+broken b-no-argcheck d6 "D6 a build.sh that takes two arguments is refused"
+broken b-bad-arg-ok d6 "D6 a build.sh that accepts another argument is refused"
 broken policy-integration c10 "C10 a wrong integration_id is refused"
 broken policy-scope c10 "C10 a wrong scope is refused"
 # the evaluator is judged on a condition it understands but that is wrong, and on one it does not understand

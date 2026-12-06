@@ -66,8 +66,12 @@ is the short policy: what we promise and how to report a vulnerability.
 - **Scanners block the release.** The scanner list is one file, and a finding is
   judged against the VEX statements we publish ([scanner list](../.github/policy/scanners.json),
   [scanning.md](scanning.md)).
-- **Every pull request, every push to `main`, every day.** [`scan.yml`](../.github/workflows/scan.yml)
-  builds the image the release would ship and scans it.
+- **Every push, to every branch.** Our [CI workflow](../.github/workflows/ci.yml)
+  builds the production and `-fips` images for each processor architecture, with
+  the same build code the release uses. It scans them with Grype and Amazon
+  Inspector. A finding of any severity stops the build, unless we have published a
+  VEX statement for it. Only then are the images saved, unsigned, to a private
+  package. Nothing in this step is signed or released.
 - **A wider daily scan.** Each day main's candidate image is scanned with Grype,
   Docker Scout, Amazon Inspector and Google Artifact Analysis, and the images we
   have already published are rescanned

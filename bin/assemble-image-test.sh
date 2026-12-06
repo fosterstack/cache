@@ -672,6 +672,11 @@ fixed12 version=0.3.0-rc1; sr "rule 24" "assemble --version 0.3.0-rc1 looks for 
 apk-valid version) in the melange repo" 'fscache-0.3.0_rc1-r0\.apk' "${aie[@]}" "$AI" "${w12[@]}"
 fixed12 version=0.0.0-rc.1; sr "rule 24" "assemble --version 0.0.0-rc.1 (the snapshot) looks for the apk \
 fscache-0.0.0_rc1-r0.apk in the melange repo" 'fscache-0.0.0_rc1-r0\.apk' "${aie[@]}" "$AI" "${w12[@]}"
+# REQ-IMAGE-001-AC9 widened: X.Y.Z-g<12 lowercase hex> is a version too; its apk is written _git<N> (N the 12 hex digits as one decimal)
+for gv in 0.4.0-g00000000000a:0.4.0_git10 0.4.0-gffffffffffff:0.4.0_git281474976710655 0.4.0-g000000000000:0.4.0_git0 10.20.30-g0123456789ab:10.20.30_git1250999896491; do
+  fixed12 version="${gv%%:*}"; sr "rule 24" "assemble --version ${gv%%:*} looks for the apk fscache-${gv##*:}-r0.apk in the melange repo" "fscache-${gv##*:}-r0\\.apk" "${aie[@]}" "$AI" "${w12[@]}"; done
+for v in 0.4.0-g00000000000 0.4.0-g0000000000000 0.4.0-g00000000000A 0.4.0-g0x0000000000 0.4.0-gg00000000000 04.4.0-g00000000000a v0.4.0-g00000000000a 0.4.0-g.00000000000a 0.4.0-g.abc 0.4.0-g 0.4.0-G00000000000a 0.4.0-g00000000000a-rc1 0.4.0-rc1-g00000000000a 0.4.0-g00000000000a1 0.0.0-g00000000000a.1 $'0.4.0-g00000000000a\n' ' 0.4.0-g00000000000a'; do
+  fixed12 version="$v"; sr "rule 24" "assemble refuses --version '$v'" 'version' "${aie[@]}" "$AI" "${w12[@]}"; done
 # R10: a SOURCE_DATE_EPOCH too large to be a date is exit 2, not a traceback
 sr "rule 31" "assemble refuses a SOURCE_DATE_EPOCH too large to be a date" SOURCE_DATE_EPOCH env STUB_LOCK="$FL" SOURCE_DATE_EPOCH=99999999999999999999 "$AI" "${ai_args[@]}" --out "$(mo)"
 # M3 (rule 33): the full lock equals the base lock but one package differs between architectures -> arch-check stops the build
@@ -1621,6 +1626,31 @@ open(p, "w").write(s[:k] + '"$PY3" -I -B -c 0   # mutant: a fixed-path tool befo
 PYM
 early "$am/bin/assemble-image.sh" "$am" --variant production --version v0.3.0 --archive /x --melange-repo /x --keyring-dir /x --out /x
 t "AC9" "...and the tripwire sees a fixed-path python call placed before the version guard (a mutant), though PATH is empty and the refusal text is unchanged" bash -c "test \"\$(cat '$work/early.rc')\" = 2 && test -s '$work/trip.log'"
+# the grammar splice: a mutant that widens the shell regex is seen. Each mutant of the guard line must let its widened version past the
+# guard (a tripwire tool is then called); the same mutant still refuses a version that is not widened. A mutant that changes nothing is a fault of the test.
+gm_() { # <name> <python expression on s, the line of the guard> <version the mutant must let through>
+  : >"$work/trip.log"; local mc="$work/air-g-$1"; rm -rf "$mc"; cp -RP "$air" "$mc"; rm -f "$mc/bin/assemble-image.sh"; cp "$air/bin/assemble-image.sh" "$mc/bin/assemble-image.sh"
+  python3 - "$mc/bin/assemble-image.sh" "$2" <<'PYM' || return 1
+import sys
+p, expr = sys.argv[1], sys.argv[2]
+s = open(p).read(); k = s.index("[[ $version =~ "); e = s.index("\n", k); line = s[k:e]
+new = eval(expr)
+assert new != line, "the mutant changed nothing"
+open(p, "w").write(s[:k] + new + s[e:])
+PYM
+  early "$mc/bin/assemble-image.sh" "$mc" --variant production --version "$3" --archive /x --melange-repo /x --keyring-dir /x --out /x; }
+gm_ any '"[[ $version =~ ^.*$ ]] \\"' v0.4.0-g00000000000a
+t "AC9" "a mutant whose regex is ^.*$ (anything) lets v0.4.0-g00000000000a past the guard (a tripwire tool is called)" test -s "$work/trip.log"
+gm_ upper 'line.replace("0-9a-f", "0-9a-fA-F")' 0.4.0-g00000000000A
+t "AC9" "a mutant that widens the hex class to uppercase lets 0.4.0-g00000000000A past the guard" test -s "$work/trip.log"
+gm_ len11 'line.replace("{12}", "{11,12}")' 0.4.0-g00000000000
+t "AC9" "a mutant that widens the hex length to 11 lets 0.4.0-g00000000000 past the guard" test -s "$work/trip.log"
+gm_ len13 'line.replace("{12}", "{12,13}")' 0.4.0-g0000000000000
+t "AC9" "a mutant that widens the hex length to 13 lets 0.4.0-g0000000000000 past the guard" test -s "$work/trip.log"
+gm_ dot 'line.replace("-g", "-g[.]?", 1)' 0.4.0-g.00000000000a
+t "AC9" "a mutant that allows a dot after -g lets 0.4.0-g.00000000000a past the guard" test -s "$work/trip.log"
+gm_ lead 'line.replace("^(0|[1-9][0-9]*)", "^([0-9]+)", 1)' 04.4.0-g00000000000a
+t "AC9" "a mutant that allows a leading zero in X lets 04.4.0-g00000000000a past the guard" test -s "$work/trip.log"
 for sc in assemble-image lock-proof sealed-proof; do
   early "$air/bin/$sc.sh" "$work" --variant production
   t "AC10" "$sc.sh run from another working directory is refused (exit 2, names the repository root) before ANY tool (no external command found, no fixed-path tool called)" bash -c "test \"\$(cat '$work/early.rc')\" = 2 && grep -qi 'repository root' '$work/early.log' && ! grep -qi 'not found' '$work/early.log' && test ! -s '$work/trip.log'"
@@ -2313,6 +2343,9 @@ for variant, values in FIELDS.items():
         case("variant-field %s %s" % (variant, field), ["variant-field", variant, field], out=want)
 for version, want in (("0.3.0", "0.3.0"), ("0.3.0-rc1", "0.3.0_rc1"), ("1.0.0-rc12", "1.0.0_rc12"),
                       ("0.0.0-rc.1", "0.0.0_rc1")):
+    case("apk-version %s" % version, ["apk-version", version], out=want)
+for version, want in (("0.4.0-g00000000000a", "0.4.0_git10"), ("0.4.0-gffffffffffff", "0.4.0_git281474976710655"),
+                      ("0.4.0-g000000000000", "0.4.0_git0"), ("10.20.30-g0123456789ab", "10.20.30_git1250999896491")):
     case("apk-version %s" % version, ["apk-version", version], out=want)
 
 # ---- check-roots: archive, melange repo, keyring dir, out, render dir

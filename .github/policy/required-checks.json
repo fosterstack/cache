@@ -20,12 +20,7 @@
       "scope": "push"
     },
     {
-      "context": "reproducibility",
-      "integration_id": 15368,
-      "scope": "push"
-    },
-    {
-      "context": "scan",
+      "context": "candidate",
       "integration_id": 15368,
       "scope": "push"
     }

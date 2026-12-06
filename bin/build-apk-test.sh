@@ -1330,6 +1330,9 @@ t "rule 24" "0.0.0-rc.1 maps to the apk version 0.0.0_rc1: the apk is OUT/x86_64
 for v in 0.3 v0.3.0 0.3.0-rc 0.3.0-rc.1 0.3.0-rc01 0.3.0-rc0 0.3.0-rc1.2 0.3.0-rc1-x 0.3.0-RC1 0.3.0-beta1 0.3.0_rc1 0.0.0-rc.2 0.0.0-rc.01 0.0.0-rc.1.2 1.0.0-rc.1 01.2.3 0.3.0+x \
          "" "(devel)" " 0.3.0" "0.3.0 " $'0.3.0\n' $'0.3.0-rc1\n' $'\n0.3.0'; do
   sr "rule 24" "refuses version '$v' (only X.Y.Z, X.Y.Z-rcN or 0.0.0-rc.1)" 'version' "${bae[@]}" "$BA" "${ba_args[@]}" --version "$v" --out "$(mo)"; done
+# REQ-IMAGE-001-AC9 widened: X.Y.Z-g<12 lowercase hex> is refused when it is not exactly that (the accepted case is in the check-args cases below)
+for v in 0.4.0-g00000000000 0.4.0-g0000000000000 0.4.0-g00000000000A 0.4.0-g0x0000000000 01.4.0-g00000000000a v0.4.0-g00000000000a 0.4.0-g.abc 0.4.0-g.00000000000a 0.4.0-g00000000000a-rc1; do
+  sr "rule 24" "refuses version '$v' (a -g version is exactly 12 lowercase hex digits)" 'version' "${bae[@]}" "$BA" "${ba_args[@]}" --version "$v" --out "$(mo)"; done
 # R2 (rule 40): a name-resolution failure inside the sealed call is a network attempt (exit 4), like ENETUNREACH
 se "rule 40" "build-apk.sh: 'Temporary failure in name resolution' from melange in the sealed namespace -> exit 4 (the probe confirms)" 4 'network attempt' env SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_NETATTEMPT=1 STUB_NETTEXT="Resolving go.dev... failed: Temporary failure in name resolution." "$BA" "${ba_args[@]}" --out "$(mo)"
 # R8 (rule 38a): only the exact value GOPROXY=off (or unset) passes
@@ -2602,6 +2605,13 @@ for v in ("0.3.0", "10.20.30", "0.3.0-rc1", "1.0.0-rc12", "0.0.0-rc.1"):
     check("check-args: version %s is accepted" % v, 0, "build", version=v)
 for v in ("v0.3.0", "0.3", "01.3.0", "0.3.0-rc01", "0.3.0-rc", "0.3.0-rc.1", "0.0.1-rc.1", "0.3.0\n", "", "(devel)"):
     check("check-args: version %r is refused" % v, 2, VERSION % v, version=v)
+# REQ-IMAGE-001-AC9 widened: X.Y.Z-g<12 lowercase hex> too; nothing else (the refusal's wording is not looked at here)
+for v in ("0.4.0-g00000000000a", "0.4.0-gffffffffffff", "0.4.0-g000000000000", "10.20.30-g0123456789ab"):
+    check("check-args: version %s is accepted" % v, 0, "build", version=v)
+for v in ("0.4.0-g00000000000", "0.4.0-g0000000000000", "0.4.0-g00000000000A", "0.4.0-g0x0000000000", "0.4.0-gg00000000000",
+          "01.4.0-g00000000000a", "v0.4.0-g00000000000a", "0.4.0-g.abc", "0.4.0-g.00000000000a", "0.4.0-g", "0.4.0-G00000000000a",
+          "0.4.0-g00000000000a-rc1", "0.4.0-rc1-g00000000000a", "0.0.0-g00000000000a.1", "0.4.0-g00000000000a\n"):
+    case("check-args: version %r is refused" % v, ["check-args", "Linux", "x86_64"] + argv(version=v), rc=2, env=ENV)
 check("check-args: --variant production", 2, "--variant must be standard or fips", variant="production")
 check("check-args: no --variant", 2, "--variant must be standard or fips", variant=None)
 ARCH = "--arch must be an apk architecture name: x86_64 or aarch64 (not '%s')"
@@ -2724,7 +2734,9 @@ arg("aarch64 is Go arm64", "goarch", "arm64", arch="aarch64")
 arg("the value", "version", "0.3.0")
 arg("a final release keeps its number", "apkver", "0.3.0")
 arg("-rcN becomes _rcN", "apkver", "0.3.0_rc1", version="0.3.0-rc1")
-arg("-rc.1 becomes _rc1", "apkver", "0.0.0_rc1", version="0.0.0-rc.1")
+arg("-g<hex> becomes _git<N>", "apkver", "0.4.0_git10", version="0.4.0-g00000000000a")
+arg("-g000000000000 becomes _git0", "apkver", "0.4.0_git0", version="0.4.0-g000000000000")
+arg("-gffffffffffff becomes _git281474976710655", "apkver", "0.4.0_git281474976710655", version="0.4.0-gffffffffffff")
 arg("the epoch as an ISO time", "build-date", "2026-09-21T00:59:40Z")
 arg("epoch 0", "build-date", "1970-01-01T00:00:00Z", env={"SOURCE_DATE_EPOCH": "0"})
 arg("a relative file becomes absolute", "keyring", kr, cwd=T, keyring="kr.pub")

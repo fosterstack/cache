@@ -42,8 +42,8 @@
    "reason": "Sign's third job: checks and signs the Check records of both chips with the release key (REQ-REL-011-AC1), and on a final tag makes every release signature the release job pushes (bin/release-signatures.sh); the release job holds no identity token"
   },
   {
-   "workflow": "scan.yml",
-   "job": "inspector",
+   "workflow": "ci.yml",
+   "job": "candidate",
    "reason": "aws-actions/configure-aws-credentials: OIDC federation to the AWS Inspector role"
   },
   {
@@ -83,11 +83,6 @@
   },
   {
    "workflow": "main-candidate-rescan.yml",
-   "job": "build",
-   "reason": "the call of release.yml in snapshot mode: id-token is the ceiling the caller grants (REQ-CHAIN-004-AC14); no called job holds it in that mode"
-  },
-  {
-   "workflow": "scan.yml",
    "job": "build",
    "reason": "the call of release.yml in snapshot mode: id-token is the ceiling the caller grants (REQ-CHAIN-004-AC14); no called job holds it in that mode"
   }

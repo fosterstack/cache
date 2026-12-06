@@ -6,7 +6,7 @@
 #
 #   release.yml is the one release workflow: there is no stage-sign.yml and no stage split. A job that needs the release signing key is a job of release.yml (sign, sign-rebuild, sign-check
 #   and sign-tag, in the environment sign). It runs on a push of a v* tag (the chain), on a push to main and the daily schedule '47 9 * * *' (only the four tag jobs below), on
-#   workflow_dispatch, and on workflow_call from scan.yml and main-candidate-rescan.yml in snapshot mode. The four tag jobs, in this order of `needs`:
+#   workflow_dispatch, and on workflow_call from main-candidate-rescan.yml in snapshot mode (v0.4 part 2: scan.yml, the other caller, is gone). The four tag jobs, in this order of `needs`:
 #     decide           decides only: no key, no push right (no contents: write, no id-token, no App token), no tag made, signed or pushed, no keyless signing tool named. Its job output
 #                      `tag` is the tag due (vX.Y.Z, the next patch) or empty. It runs decide, the ACs-baseline pre-check, the
 #                      required-checks wait and the notes, and uploads the tag request (the tag and its notes) as an artifact for sign-tag.
@@ -310,10 +310,10 @@ SCEN = [
     ("a dispatch on main", run("workflow_dispatch", "refs/heads/main", "release.yml", dry=False), R),
     ("a dry run on main", run("workflow_dispatch", "refs/heads/main", "release.yml", dry=True), R),
     ("a dry run on a branch", run("workflow_dispatch", "refs/heads/feature", "release.yml", dry=True), R),
-    ("a snapshot call from scan.yml on a main push (github.ref and event_name are the caller's)", run("push", "refs/heads/main", "scan.yml", mode="snapshot"), R),
+    ("a snapshot call from main-candidate-rescan.yml on a main push (github.ref and event_name are the caller's)", run("push", "refs/heads/main", "main-candidate-rescan.yml", mode="snapshot"), R),
     ("a snapshot call from main-candidate-rescan.yml on the schedule", run("schedule", "refs/heads/main", "main-candidate-rescan.yml", mode="snapshot"), R),
     ("a snapshot call whose workflow_ref reads release.yml (only the mode tells it apart)", run("push", "refs/heads/main", "release.yml", mode="snapshot"), R),
-    ("a main push of another workflow in release mode (only workflow_ref tells it apart)", run("push", "refs/heads/main", "scan.yml", mode="release"), R),
+    ("a main push of another workflow in release mode (only workflow_ref tells it apart)", run("push", "refs/heads/main", "ci.yml", mode="release"), R),
     ("a main push of release.yml of another repository", ({"event_name": "push", "ref": "refs/heads/main", "workflow_ref": "other/repo/.github/workflows/release.yml@refs/heads/main", "repository": REPO, "run_id": R}, {}), R),
 ]
 def errors(text):

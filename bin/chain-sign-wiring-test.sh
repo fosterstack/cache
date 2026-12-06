@@ -490,8 +490,8 @@ def judge_tree(base):
 SIGN_GUARD = "inputs.mode!='snapshot'&&github.event_name=='push'&&startsWith(github.ref,'refs/tags/v')&&startsWith(github.workflow_ref,format('{0}/.github/workflows/release.yml@',github.repository))"
 GUARDED = {"sign": SIGN_GUARD, "sign-rebuild": SIGN_GUARD, "sign-check": SIGN_GUARD, "release": SIGN_GUARD}
 def judge_calls(root):
-    """REQ-CHAIN-003-AC5 (the release is the one file release.yml; owner rule workflow-grouped-by-purpose, Nov 13): no workflow file other than scan.yml and
-    main-candidate-rescan.yml calls release.yml, each only with `with: mode: snapshot`; no workflow calls a stage-*.yml file (by local path or by repository path and digest);
+    """REQ-CHAIN-003-AC5 (the release is the one file release.yml; owner rule workflow-grouped-by-purpose, Nov 13): no workflow file other than
+    main-candidate-rescan.yml (v0.4 part 2: scan.yml, the other caller, is gone) calls release.yml, each only with `with: mode: snapshot`; no workflow calls a stage-*.yml file (by local path or by repository path and digest);
     and each of sign, sign-rebuild and sign-check carries the guard S that skips it in snapshot mode and under workflow_call (a called release.yml's token names the caller's file,
     so the guard, not the file name, keeps every sign job out of a caller's run); release carries the same guard S
     (final tags only). One finding per job."""
@@ -507,8 +507,8 @@ def judge_calls(root):
                 if re.search(r"\.github/workflows/stage-[^@\s]*\.ya?ml", r):
                     bad.append("AC5: %s job %s calls %s; no stage-*.yml file exists" % (fn, jn, r))
                 if re.search(r"\.github/workflows/release\.ya?ml", r):
-                    if fn not in ("scan.yml", "main-candidate-rescan.yml"):
-                        bad.append("AC5: %s job %s calls %s; only scan.yml and main-candidate-rescan.yml may call release.yml" % (fn, jn, r))
+                    if fn != "main-candidate-rescan.yml":
+                        bad.append("AC5: %s job %s calls %s; only main-candidate-rescan.yml may call release.yml" % (fn, jn, r))
                     elif (j.get("with") or {}) != {"mode": "snapshot"}:
                         bad.append("AC5: %s job %s calls release.yml with %s; only with mode snapshot" % (fn, jn, j.get("with")))
         if fn == "release.yml":
@@ -3070,7 +3070,7 @@ f = sys.argv[1] + "/.github/policy/chain-signers.json"; j = json.load(open(f))
 j["signers"].append({"file": "stage-sign.yml", "tool": "gitsign", "reason": "no such file exists any more"}); json.dump(j, open(f, "w"))
 PY
 expect caught "AC1 a signer row naming stage-sign.yml, a file that no longer exists" tree "$d"
-# 003-AC5: only scan.yml and main-candidate-rescan.yml call release.yml, each only with mode snapshot; no stage-*.yml is called; every sign job and release carries the guard that skips it
+# 003-AC5: only main-candidate-rescan.yml (v0.4 part 2: scan.yml, the other caller, is gone) calls release.yml, each only with mode snapshot; no stage-*.yml is called; every sign job and release carries the guard that skips it
 # in snapshot mode and under workflow_call (a called release.yml's token names the caller's file)
 GUARD="\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}"
 rel_fixture() { # rel_fixture DIR [JOB-WITHOUT-GUARD]: release.yml with the four jobs, each guarded by S
@@ -3081,8 +3081,10 @@ rel_fixture() { # rel_fixture DIR [JOB-WITHOUT-GUARD]: release.yml with the four
       printf '    runs-on: ubuntu-24.04\n'; done; } > "$1/.github/workflows/release.yml"
 }
 snap_caller() { printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n' > "$1"; }
-d=$(mk c_good); rel_fixture "$d"; snap_caller "$d/.github/workflows/scan.yml"; snap_caller "$d/.github/workflows/main-candidate-rescan.yml"
-expect ok "003-AC5 fixture: scan.yml and main-candidate-rescan.yml call release.yml in snapshot mode, the four jobs carry the guard" calls "$d"
+d=$(mk c_good); rel_fixture "$d"; snap_caller "$d/.github/workflows/main-candidate-rescan.yml"
+expect ok "003-AC5 fixture: main-candidate-rescan.yml calls release.yml in snapshot mode, the four jobs carry the guard" calls "$d"
+d=$(mk c_scan_back); rel_fixture "$d"; snap_caller "$d/.github/workflows/scan.yml"
+expect caught "003-AC5 scan.yml (deleted in v0.4) calls release.yml in snapshot mode: only main-candidate-rescan.yml may" calls "$d"
 for j in sign sign-rebuild sign-check release; do
   d=$(mk "c_noguard_$j"); rel_fixture "$d" "$j"
   expect caught "003-AC5 $j without the guard that skips it in snapshot mode and under workflow_call" calls "$d"
@@ -3103,12 +3105,12 @@ d=$(mk c_step); rel_fixture "$d"; printf 'jobs:\n  x:\n    steps:\n      - uses:
 expect caught "003-AC5 a step-level reference to release.yml from another workflow" calls "$d"
 d=$(mk c_yaml); rel_fixture "$d"; printf 'jobs:\n  x:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/other.yaml"
 expect caught "003-AC5 a .yaml workflow calling release.yml" calls "$d"
-d=$(mk c_release_mode); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: release\n' > "$d/.github/workflows/scan.yml"
-expect caught "003-AC5 scan.yml calls release.yml in release mode" calls "$d"
+d=$(mk c_release_mode); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: release\n' > "$d/.github/workflows/main-candidate-rescan.yml"
+expect caught "003-AC5 main-candidate-rescan.yml calls release.yml in release mode" calls "$d"
 d=$(mk c_nowith); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n' > "$d/.github/workflows/main-candidate-rescan.yml"
 expect caught "003-AC5 main-candidate-rescan.yml calls release.yml with no mode (the default is release)" calls "$d"
-d=$(mk c_stage); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/stage-build.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/scan.yml"
-expect caught "003-AC5 scan.yml calls a stage-*.yml file" calls "$d"
+d=$(mk c_stage); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/stage-build.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/main-candidate-rescan.yml"
+expect caught "003-AC5 main-candidate-rescan.yml calls a stage-*.yml file" calls "$d"
 d=$(mk c_stage_remote); rel_fixture "$d"; printf 'jobs:\n  x:\n    uses: fosterstack/cache/.github/workflows/stage-sign.yml@%s\n' "$sha" > "$d/.github/workflows/auditor.yml"
 expect caught "003-AC5 a workflow calls stage-sign.yml by repository path and digest" calls "$d"
 d=$(mk c_stage_step); rel_fixture "$d"; printf 'jobs:\n  x:\n    steps:\n      - uses: ./.github/workflows/stage-verify.yml\n' > "$d/.github/workflows/ci.yml"
@@ -3139,7 +3141,7 @@ printf 'jobs:\n  b:\n%b        env:\n          K: ${{ secrets.SOME_KEY }}\n'\
 expect ok "002-AC4 a step that runs bin/witnessed-local.sh with no secret passes the Build judge" \
   build "$work/build-clean.yml"
 expect caught "002-AC4 a secret on the step that runs bin/witnessed-local.sh" build "$work/build-secret.yml"
-expect ok "the real tree: only scan.yml and main-candidate-rescan.yml call release.yml, in snapshot mode; no stage file is called; every sign job and release carries the guard (003-AC5)" calls "$REAL"
+expect ok "the real tree: only main-candidate-rescan.yml calls release.yml, in snapshot mode; no stage file is called; every sign job and release carries the guard (003-AC5)" calls "$REAL"
 label="the real tree: only persona-uat.yml and full-suite.yml are new and only the sign jobs of release.yml sign provenance"
 expect ok "$label" tree "$REAL"
 # a grant covers a whole file: the grants of these two files excused one literal and one prose word (B1)
@@ -3311,9 +3313,9 @@ probe otherrepo "ci.yml job probe-job" "a ci.yml job with id-token: write callin
 GHS='      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1\n        with:\n          script: require(\x27@actions/attest\x27).attestProvenance()\n'
 probe listedjob "scorecard.yml signs provenance" "actions/github-script calling attestProvenance added to scorecard.yml's listed analysis job" \
   "python3 -c 'import sys;p=\".github/workflows/scorecard.yml\";t=open(p).read();i=t.index(\"    steps:\n\")+len(\"    steps:\n\");t=t[:i]+sys.argv[1].encode().decode(\"unicode_escape\")+t[i:];open(p,\"w\").write(t)' '$GHS'"
-# Sonnet r3 G1: the same signer step in another listed job (scan.yml's scanner)
-probe listedjob2 "scan.yml signs provenance" "actions/github-script calling attestProvenance added to scan.yml's listed scanner job" \
-  "python3 -c 'import sys;p=\".github/workflows/scan.yml\";t=open(p).read();i=t.index(\"  scanner:\");i=t.index(\"    steps:\n\",i)+len(\"    steps:\n\");t=t[:i]+sys.argv[1].encode().decode(\"unicode_escape\")+t[i:];open(p,\"w\").write(t)' '$GHS'"
+# Sonnet r3 G1: the same signer step in another listed job (v0.4 part 2: ci.yml's candidate job, which took the id-token of scan.yml's scanning)
+probe listedjob2 "ci.yml signs provenance" "actions/github-script calling attestProvenance added to ci.yml's listed candidate job" \
+  "python3 -c 'import sys;p=\".github/workflows/ci.yml\";t=open(p).read();i=t.index(\"  candidate:\");i=t.index(\"    steps:\n\",i)+len(\"    steps:\n\");t=t[:i]+sys.argv[1].encode().decode(\"unicode_escape\")+t[i:];open(p,\"w\").write(t)' '$GHS'"
 # Sonnet r3 G3: a YAML merge key inside permissions would hide id-token: write from a reader that does not merge
 probe mergejob  "merge key" "a job whose permissions use a << merge key carrying id-token: write" \
   "printf '  probe-job:\n    runs-on: ubuntu-24.04\n    permissions:\n      <<: {id-token: write}\n    steps:\n      - run: true\n' >> .github/workflows/ci.yml"
