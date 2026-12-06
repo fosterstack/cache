@@ -1,45 +1,40 @@
 #!/usr/bin/env python3
-"""The Python half of bin/refresh-inputs.sh (REQ-REFRESH-001): the shell runs the tools and the downloads, this file
-makes
-every check and every file. Run as `python3 -I -B refresh-inputs.py MODE REPO ARGS...`; the modes and their arguments:
+"""The Python half of .github/scripts/refresh.sh (REQ-REFRESH-001): the shell runs the tools and the downloads, this
+file makes every check and every file. Run as `python3 -I -B refresh.py MODE REPO ARGS...`; the modes and their
+arguments:
 
-  key-check REPO LIVE_KEY                          the live Wolfi key is the pinned one (prints it)
-  pinned-key REPO LIVE_KEY                         the same, silent
-  archive-key-check REPO LIVE_KEY ARCHIVE          the live key is also the key the archive holds
+  pinned-key REPO LIVE_KEY                         the live Wolfi key is the pinned one
+  tree-hash REPO ARCHIVE                           print one digest of the archive's files
   bootstrap REPO LIVE_KEY ARCHIVE                  seed an empty archive with the pinned key
   check-paths REPO PATH...                         every path is a regular file of the repository
   commit-input REPO SLUG OUT BRANCH BASE HEADLINE BODY PATH...   write the API request that creates the commit
-  guard REPO PR_AUTHOR BRANCH                      exit 4 when an open pull request stops a new one on BRANCH
-  open-pr-plan REPO PLAN_DIR ARCHIVE DIGEST TMP    validate the staged plans, write TMP/p<N>.* and TMP/ncount
   prepare REPO TMP                                 read the package lists, locks and kernel row before any network call
   configs REPO TMP                                 write the apko configs that resolve against live Wolfi
-  refresh REPO PR_AUTHOR ARCHIVE TMP               the refresh itself (exit 75: the shell must download what TMP/want-*
+  refresh REPO ARCHIVE TMP                         the refresh itself (exit 75: the shell must download what TMP/want-*
   lists)
-  fips-module REPO PR_AUTHOR GOROOT MODFILE TMP STAGED
+  fips-module REPO GOROOT MODFILE TMP              move the FIPS build to the module Go's own file certifies
 
-Exit codes: 0 ok, 1 verification failed, 2 refused (bad input), 3 the Wolfi signing key changed, 4 guard: a pull request
-is open, 75 downloads wanted.
+Exit codes: 0 ok, 1 verification failed, 2 refused (bad input), 3 the Wolfi signing key changed, 75 downloads wanted.
 """
 import base64, hashlib, io, json, os, re, secrets, shutil, subprocess, sys, tarfile, urllib.parse, zlib
 
 mode, repo = sys.argv[1:3]
-BINDIR = os.path.dirname(os.path.abspath(__file__))
+BINDIR = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../../bin")
 ARCHS = ["x86_64", "aarch64"]
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
 KEY_FILE = "kernel-key-6165ee59.rsa.pub"
 KEY_SHA256 = "207e4696d3c05f7cb05966aee557307151f1f00217af4143c1bcaf33b8df733f"
-PR_AUTHOR = ""
 HINT = ""   # appended to a failure while a file that was already in the archive is being checked
 
 
 def fail(msg, code=1):
-    print("refresh-inputs.sh: " + msg + HINT, file=sys.stderr)
+    print("refresh.sh: " + msg + HINT, file=sys.stderr)
     sys.exit(code)
 
 
 def stop(msg):
-    print("refresh-inputs.sh: %s; stopping, a human must look" % msg, file=sys.stderr)
+    print("refresh.sh: %s; stopping, a human must look" % msg, file=sys.stderr)
     sys.exit(3)
 
 
@@ -64,22 +59,6 @@ def pinned_live_key(live):
     return raw
 
 
-def key_check(live):
-    pinned_live_key(live)
-    print("key-check: the live Wolfi signing key is the pinned one")
-
-
-def archive_key_check(live, archive):
-    raw = pinned_live_key(live)
-    try:
-        archived = open(archive + "/keys/wolfi-signing.rsa.pub", "rb").read()
-    except OSError:
-        stop("the archive holds no keys/wolfi-signing.rsa.pub")
-    if archived != raw:
-        stop("the live Wolfi signing key differs from the key in the archive")
-    print("archive-key-check: the live Wolfi signing key is the pinned one and the archive's key")
-
-
 def bootstrap(live, archive):
     raw = pinned_live_key(live)
     os.makedirs(archive + "/keys", exist_ok=True)
@@ -100,7 +79,7 @@ def bad_paths(paths, outcome):
         if (p.startswith("/") or ".." in p.split("/") or n_ == ".git" or n_.startswith((".git/", "../"))
             or os.path.islink(full) or not os.path.isfile(full)
             or os.path.commonpath([root, os.path.realpath(full)]) != root):
-            print("refresh-inputs.sh: %r is not a regular file of the repository (a symlink, a path outside it or its "
+            print("refresh.sh: %r is not a regular file of the repository (a symlink, a path outside it or its "
                   ".git is refused); %s" % (p, outcome), file=sys.stderr)
             bad += 1
     return bad
@@ -128,65 +107,6 @@ def commit_input(slug, out, branch, base, headline, body, *paths):
     json.dump({"query": q, "variables": {"input": inp}}, open(out, "w"))
 
 
-def norm_login(x):
-    """lower case (GitHub logins are not case-sensitive), then strip the decorations until none is left: app/bot,
-    bot[bot], app/bot[bot]"""
-    y = x.lower()
-    while True:
-        z = y[4:] if y.startswith("app/") else (y[:-5] if y.endswith("[bot]") else y)
-        if z == y:
-            return y
-        y = z
-
-
-def find_open_refresh_pr(own_fips):
-    """(number, head) of the first open pull request on a refresh/ branch that is ours (this repository, not a fork, and
-    authored by the
-    job's identity when one is given), else None. If the list cannot be read the job fails (an unknown state is not "no
-    PR").
-    A FIPS-module pull request does not count against an input refresh (REQ-REFRESH-001-AC15); the FIPS-module change
-    itself (own_fips)
-    is held by it, so the daily check opens one such pull request, not one a day."""
-    r = subprocess.run(["/usr/bin/gh", "pr", "list", "--state", "open", "--limit", "1000", "--json",
-                        "number,headRefName,isCrossRepository,author"],
-                       cwd=repo, capture_output=True, text=True)
-    if r.returncode != 0:
-        fail("cannot list the open pull requests (gh pr list failed); changing nothing, pushing nothing, opening "
-             "nothing")
-    try:
-        prs = json.loads(r.stdout)
-    except ValueError:
-        fail("cannot read the open pull request list (not JSON); changing nothing")
-    for pr in prs:
-        who = ((pr.get("author") or {}).get("login") or "")
-        if pr.get("isCrossRepository") or (PR_AUTHOR and norm_login(who) != norm_login(PR_AUTHOR)):
-            continue
-        head = pr.get("headRefName", "")
-        if head.startswith("refresh/") and (own_fips or not head.startswith("refresh/fips-module-")):
-            return pr.get("number"), head
-    return None
-
-
-def open_prs_guard(kind, own_fips=False, code=0):
-    """Looked up before the FIRST archive or repository change: if an earlier pull request is open, nothing more is done
-    (no change, no
-    push, no second PR) and the stall is visible: the log and the job summary name it."""
-    found = find_open_refresh_pr(own_fips)
-    if found:
-        msg = ("an earlier pull request (#%s, %s) of this kind is still open (already open); changing nothing, pushing "
-               "nothing and opening no second one (it is merged or closed first)" % found)
-        print(msg)
-        if os.environ.get("GITHUB_STEP_SUMMARY"):
-            open(os.environ["GITHUB_STEP_SUMMARY"], "a").write("- %s: %s\n" % (kind, msg))
-        sys.exit(code)
-
-
-def guard(pr_author, branch):
-    global PR_AUTHOR
-    PR_AUTHOR = pr_author
-    open_prs_guard("open-pr", branch.startswith("refresh/fips-module-"), 4)
-
-
 def write_atomic(path, text):
     """a repository file: O_EXCL temp name, fsync, rename"""
     t = "%s.tmp-%s" % (path, secrets.token_hex(8))
@@ -197,40 +117,17 @@ def write_atomic(path, text):
     os.replace(t, path)
 
 
-def open_pr_plan(plan_dir, archive, digest, tmp):
-    plans = []
-    for name in sorted(os.listdir(plan_dir),
-                       key=lambda n: (int(n.split("-")[0]) if n.split("-")[0].isdigit() else 10**9, n)):
-        d = plan_dir + "/" + name
-        if not os.path.isdir(d): fail("plan %s is not a directory" % name, 2)
-        try:
-            branch, title, body = (open(d + "/" + f).read().rstrip("\n") for f in ("branch", "title", "body"))
-            paths = [l for l in open(d + "/paths").read().split("\n") if l]
-        except OSError as e:
-            fail("plan %s is incomplete (%s)" % (name, e), 2)
-        if not re.fullmatch(r"refresh/[A-Za-z0-9._-]+", branch):
-            fail("plan %s names the branch %r, not one under refresh/" % (name, branch), 2)
-        if not paths: fail("plan %s names no file" % name, 2)
-        plans.append((branch, title, body, paths, branch.startswith("refresh/fips-module-")))
-    if not plans:
-        print("open-pr: nothing planned, nothing opened"); open(tmp + "/ncount", "w").write("0\n"); return
-    if digest and not any(not p[4] for p in plans):
-        print("open-pr: the plan holds no refresh pull request, so the pointer is not written")
-    for n, (branch, title, body, paths, fips) in enumerate(plans, 1):
-        if digest and not fips:
-            r = subprocess.run(["/usr/bin/python3", "-I", "-B", BINDIR + "/archive-verify.py", "make-pointer", "--dir",
-                                archive, "--digest", digest,
-                                "--out", repo + "/build/archive.json"], capture_output=True, text=True)
-            if r.returncode != 0:
-                fail("the pointer for %s could not be made: %s" % (digest, (r.stderr or r.stdout).strip()), 1)
-            paths = paths + ["build/archive.json"]
-            body += ("\n\nThe archive was stored in our registry at %s; this pull request moves build/archive.json to "
-                     "it." % digest)
-        open("%s/p%d.branch" % (tmp, n), "w").write(branch)
-        open("%s/p%d.title" % (tmp, n), "w").write(title)
-        open("%s/p%d.body" % (tmp, n), "w").write(body)
-        open("%s/p%d.paths" % (tmp, n), "w").write("\n".join(paths) + "\n")
-    open(tmp + "/ncount", "w").write("%d\n" % len(plans))
+def tree_hash(archive):
+    """One digest of every file of the archive (name and bytes), to tell whether a run added to it."""
+    h = hashlib.sha256()
+    for root, dirs, files in os.walk(archive):
+        dirs.sort()
+        for f in sorted(files):
+            path = os.path.join(root, f)
+            # a symlink is hashed by its target text, never followed: the later checks refuse it
+            data = os.readlink(path).encode() if os.path.islink(path) else open(path, "rb").read()
+            h.update(("%s %s\n" % (os.path.relpath(path, archive), hashlib.sha256(data).hexdigest())).encode())
+    print(h.hexdigest())
 
 
 def prepare(tmp):
@@ -238,7 +135,14 @@ def prepare(tmp):
     # REQ-REFRESH-001-AC35 and AC39: the lists of packages that run on the runner itself (bubblewrap) or for the VM
     # build (the emulator, the guest), resolved like melange's build tools
     def refuse(msg):
-        print("refresh-inputs.sh: refused: %s" % msg, file=sys.stderr); sys.exit(2)
+        print("refresh.sh: refused: %s" % msg, file=sys.stderr); sys.exit(2)
+    # the module the FIPS build uses is data: refuse a bad committed value before anything is fetched
+    try:
+        mod_raw = open(repo + "/build/locks/fips-module.txt", "rb").read().decode("ascii")
+    except (OSError, UnicodeDecodeError):
+        mod_raw = None
+    if mod_raw is not None and not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-[0-9a-f]{8}\n", mod_raw):
+        refuse("build/locks/fips-module.txt must hold exactly one line vMAJOR.MINOR.PATCH-<8 hex> and a plain newline")
     def read_list(yaml_rel, lock_rel):
         """The names in a package list file, after the strict reading of the file and of its committed lock."""
         class StrictLoader(yaml.SafeLoader):
@@ -301,7 +205,7 @@ def prepare(tmp):
     open(tmp + "/vm-kernel.rows", "w").write("%s %s %s\n" % m.groups())
     # REQ-REFRESH-001-AC41: the committed kernel package key is the pinned one before anything is checked with it
     if hashlib.sha256(open(repo + "/build/vm-keys/" + KEY_FILE, "rb").read()).hexdigest() != KEY_SHA256:
-        print("refresh-inputs.sh: build/vm-keys/%s is not the key whose sha256 this script states (%s); "
+        print("refresh.sh: build/vm-keys/%s is not the key whose sha256 this script states (%s); "
               "stopping, a human must look" % (KEY_FILE, KEY_SHA256), file=sys.stderr); sys.exit(3)
     # REQ-REFRESH-001-AC42: every VM lock is written inside the repository (the file and its temporary sibling's
     # directory)
@@ -330,11 +234,7 @@ def configs(tmp):
                    open(tmp + "/melange/melange-env.yaml", "w"))
 
 
-def fips_module(pr_author, goroot, modfile, tmp, staged):
-    global PR_AUTHOR
-    PR_AUTHOR = pr_author
-    # a plan is already staged: the checks below run, then the answer is only pending / nothing pending
-    STAGED = staged == "1"
+def fips_module(goroot, modfile, tmp):
     cert = os.path.join(goroot, "lib", "fips140", "certified.txt")
 
     if not os.path.isfile(cert):
@@ -376,18 +276,10 @@ def fips_module(pr_author, goroot, modfile, tmp, staged):
     if cm.groups() == PAT.match(newest).groups() and cur != newest:
         fail("%s names %s, the SAME version as the %s the FIPS build uses with a different hash; refusing, a human "
              "must look" % (cert, newest, cur), 2)
-    if STAGED:
-        if cur != newest:
-            print("fips-module: pending: Go's certified module file names %s, the FIPS build uses %s; its pull request "
-                  "is staged on the next run without a staged refresh" % (newest, cur))
-        else:
-            print("fips-module: nothing pending: the certified module is the one the FIPS build uses (%s)" % cur)
-        sys.exit(0)
     if cur == newest:
         print("up to date: Go's certified module %s is the one the FIPS build already uses; no pull request" % cur)
         open(tmp + "/new", "w").write("")
         sys.exit(0)
-    open_prs_guard("fips-module", True)   # before any file is changed
     # only the DATA file changes; the recipes are what the generator makes of it (the template is never
     # touched by an automated change)
     gen_dir = tmp + "/gen"
@@ -414,22 +306,19 @@ def fips_module(pr_author, goroot, modfile, tmp, staged):
             fail("%s cannot be written: its directory %s is not writable; changing nothing" % (path, pdir), 1)
     for path, content in writes:
         write_atomic(path, content)   # a kill leaves the old file whole
-    open(tmp + "/paths", "w").write("".join(os.path.relpath(p_, repo) + "\n" for p_, _ in writes))
     open(tmp + "/new", "w").write(newest + "\n" + cur + "\n")
     print("a newer certified module: %s (the FIPS build uses %s)" % (newest, cur))
 
 
-MODES = {"key-check": key_check, "pinned-key": pinned_live_key, "archive-key-check": archive_key_check,
-         "bootstrap": bootstrap,
-         "check-paths": check_paths, "commit-input": commit_input, "guard": guard, "open-pr-plan": open_pr_plan,
-         "prepare": prepare, "configs": configs, "fips-module": fips_module}
+MODES = {"pinned-key": pinned_live_key, "tree-hash": tree_hash, "bootstrap": bootstrap, "check-paths": check_paths,
+         "commit-input": commit_input, "prepare": prepare, "configs": configs, "fips-module": fips_module}
 if mode != "refresh":
     MODES[mode](*sys.argv[3:])
     sys.exit(0)
 
 # ---- refresh: the rest of this file ----
 import yaml
-PR_AUTHOR, archive, tmp = sys.argv[3:6]
+archive, tmp = sys.argv[3:5]
 INFLATE_CAP = 128 * 1024 * 1024   # the live index is about 42 MiB decompressed today
 
 
@@ -590,9 +479,8 @@ live_vm = {k: load_live("%s/%s.lock.json" % (tmp, k), ("x86_64",)) for k in ("vm
 # ---- the archive's index is re-checked on EVERY run against build/locks/archive-index.sha256 ----
 # Damage is unconditional: a stored index that does not hash to its own name, a pointer file that is not the recorded
 # index, or a missing pointer stops the job (a human must look). A pointer that is intact but NEWER than the record is
-# the normal state while a refresh PR waits (the archive is outside git, so it is always ahead of main until that PR is
-# merged): then an open refresh PR of ours means "wait" (the guard below, nothing changed), and with no such PR (it was
-# closed unmerged) the run reconciles: it stores the verified live index and rewrites the record in a new PR.
+# the state after an earlier run stored the archive and its change was not merged yet (the archive is outside git): the workflow
+# runs nothing while a refresh pull request is open, so here the run reconciles: it stores the verified live index and rewrites the record.
 stage = tmp + "/dl"
 archived_key = archive + "/keys/wolfi-signing.rsa.pub"
 
@@ -826,7 +714,7 @@ if os.path.exists(_rec_path):
                  "index/ and run again" % (_a, _cur))
 if ahead:
     print("note: the archive's package index is ahead of build/locks/archive-index.sha256 (a refresh PR is waiting, or "
-          "one was closed unmerged); looking for an open refresh PR, otherwise reconciling")
+          "its pull request was not merged); reconciling")
 
 # ---- every package any live lock names: verify the archived copy, or fetch the missing one ----
 # The archive is checked on EVERY run, for production, FIPS and melange alike: a damaged or truncated file under an
@@ -985,11 +873,6 @@ for _row in open(tmp + "/vm-kernel.rows").read().splitlines():
         print("checked the archived kernel package %s-%s.apk (sha256, signature, datahash)" % (k_name, k_ver))
     else:
         kernel_missing.append((k_name, k_ver, k_sha))
-# only now, before any download: a waiting refresh PR means "wait" (a missing package is fetched by that PR's own run),
-# so a flaky download can never turn a wait into a red run
-pkg_missing = any(not os.path.exists("%s/%s/%s-%s.apk" % (archive, a_, n_, v_)) for (n_, v_, a_) in fresh)
-if ahead or go_missing or kernel_missing or pkg_missing:
-    open_prs_guard("refresh")
 
 
 def check_dirs():
@@ -1250,7 +1133,6 @@ record_path = repo + "/build/locks/archive-index.sha256"
 if not changed and os.path.exists(record_path) and not ahead:
     if keep:
         preflight([dest for _, dest, *_ in keep])
-        open_prs_guard("refresh")
         # what was fetched again is kept only after the signed index backs the locks, as on the changing path
         fetch_indexes()
     # archived packages that were missing are put back (the archive is not in git: there is nothing to commit)
@@ -1260,9 +1142,6 @@ if not changed and os.path.exists(record_path) and not ahead:
           + ("; %d missing archived package(s) were fetched again" % len(keep) if keep else ""))
     open(tmp + "/changed", "w").write("")
     sys.exit(0)
-
-# something will change: a waiting refresh PR means "wait", decided BEFORE the live index is downloaded and checked
-open_prs_guard("refresh")
 
 fetch_indexes()
 # the first fill of a version only the committed melange.lock names (it has no checksums): the package's identity
@@ -1347,42 +1226,14 @@ lines = (["- archived go/%s (the Go toolchain a recipe pins, checked against tha
          + ["- archived %s-%s.apk (%s)" % (n, v, a) for _, _, n, v, a in keep]
          + ["- stored the live signed package index (%s) as index/APKINDEX-%s.tar.gz" % (a, index_parts[a][1])
             for a in ARCHS])
-supersedes = []
-if ahead:   # the reconcile PR says why the index record jumps: it supersedes a refresh PR that was closed unmerged
-    prev = None
-    r_ = subprocess.run(["/usr/bin/gh", "pr", "list", "--state", "closed", "--limit", "1000", "--json",
-                         "number,headRefName,mergedAt,isCrossRepository,author"], cwd=repo, capture_output=True,
-                        text=True)
-    if r_.returncode == 0:
-        try:
-            cands = [p_ for p_ in json.loads(r_.stdout) if not p_.get("isCrossRepository") and not p_.get("mergedAt")
-                     and str(p_.get("headRefName", "")).startswith("refresh/")
-                     and not str(p_.get("headRefName", "")).startswith("refresh/fips-module-")
-                     and (not PR_AUTHOR
-                          or norm_login((p_.get("author") or {}).get("login") or "") == norm_login(PR_AUTHOR))]
-            if cands:
-                prev = max(cands, key=lambda p_: int(p_["number"]))
-                prev = {"number": int(prev["number"]), "headRefName": str(prev["headRefName"])}
-        # any reply shape we do not understand: fall back to the generic sentence
-        except (ValueError, TypeError, KeyError, AttributeError):
-            prev = None
+ahead_note = []
+if ahead:   # the archive was stored by an earlier run whose pull request was not merged: the record catches up
     digs = "; ".join("%s: the record named sha256:%s, the archive held sha256:%s" % (a_, rec_, archive_sha)
                      for a_, archive_sha, rec_ in ahead_info)
-    if prev:
-        supersedes = ["No open refresh pull request was found. The previous refresh pull request #%d (%s) was closed "
-                      "unmerged; this one supersedes it, which is why the index record jumps (%s)."
-                      % (prev["number"], prev["headRefName"], digs), ""]
-    else:
-        supersedes = ["No open refresh pull request was found. A previous refresh pull request was closed unmerged "
-                      "(its number could not be determined); this one supersedes it, which is why the index record "
-                      "jumps (%s)." % digs, ""]
-body = "\n".join(["The daily input refresh found changes against live Wolfi.", ""] + supersedes + lines + [""]
+    ahead_note = ["The archive's package index was ahead of build/locks/archive-index.sha256, so the record moves to "
+                  "it (%s)." % digs, ""]
+body = "\n".join(["The daily input refresh found changes against live Wolfi.", ""] + ahead_note + lines + [""]
                  + ["- " + n for n in notes] + [""] +
-                 ["Files: " + ", ".join(os.path.relpath(p, repo) for p in changed), "",
-                  "This pull request was only opened, not merged. It goes through all the normal checks and the "
-                  "rebuild-from-archive test; there is no shortcut."])
-sig = hashlib.sha256("".join(open(p).read() for p in sorted(changed)).encode()).hexdigest()[:8]
-# nothing to commit: no PR
+                 ["Files: " + ", ".join(os.path.relpath(p, repo) for p in changed)])
 open(tmp + "/changed", "w").write(("\n".join(os.path.relpath(p, repo) for p in changed) + "\n") if changed else "")
-open(tmp + "/sig", "w").write(sig)
 open(tmp + "/body", "w").write(body)
