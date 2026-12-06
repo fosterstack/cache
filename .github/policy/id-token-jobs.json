@@ -37,11 +37,6 @@
    "reason": "Sign's third job: checks and signs the Check records of both chips with the release key (REQ-REL-011-AC1), and on a final tag makes every release signature the release job pushes (bin/release-signatures.sh); the release job holds no identity token"
   },
   {
-   "workflow": "ci.yml",
-   "job": "candidate",
-   "reason": "aws-actions/configure-aws-credentials: OIDC federation to the AWS Inspector role"
-  },
-  {
    "workflow": "scorecard.yml",
    "job": "analysis",
    "reason": "OpenSSF Scorecard publishes its results with the job's OIDC token"

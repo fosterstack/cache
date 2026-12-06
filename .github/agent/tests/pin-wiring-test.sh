@@ -76,13 +76,11 @@ for _c_ in sorted({c for c in _counted_ if _counted_.count(c) > 1}):
     bad.append(f"the suite {_c_} is counted by more than one step (REQ-CI-005-AC1: a suite is run once)")
 for k in sorted(set(d) - {"name", "on", "permissions", "jobs", "concurrency"}):
     bad.append(f"the workflow sets `{k}`")
-# the one reviewed concurrency block (v0.4, C9): one group per ref; a newer push cancels the older run of a feature, bugfix or Dependabot branch, never a run of develop, main, release/* or hotfix/*.
-# Anything else is refused: a cancel-in-progress on those refs could cancel a required check.
+# the one concurrency block (v0.4, C9, R3): a group that starts with `ci-` and a cancel-in-progress, nothing else. WHICH refs it cancels and which keep every run is judged by ci-workflow-test.sh, which evaluates
+# both expressions for develop, main, release/*, hotfix/*, feature/*, bugfix/* and dependabot/*; a text pinned here would only have to be changed with it.
 # Concurrency groups are repository-wide: another workflow that picks a colliding group is not checked here (a computed group defeats a prefix check, and a cancel fails closed:
 # a cancelled check is not a success).
-if "concurrency" in d and d["concurrency"] != {
-        "group": "ci-${{ github.ref }}",
-        "cancel-in-progress": "${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}"}:
+if "concurrency" in d and (not isinstance(d["concurrency"], dict) or set(d["concurrency"]) != {"group", "cancel-in-progress"} or not str(d["concurrency"]["group"]).startswith("ci-")):
     bad.append("the workflow's concurrency is not the reviewed block")
 if d.get("permissions") != {"contents": "read"}:
     bad.append("the workflow permissions are not exactly {contents: read}")
@@ -106,7 +104,7 @@ if "defaults" in d:
     bad.append("the workflow sets `defaults` (a shell override could skip every run)")
 if "env" in d:
     bad.append("the workflow sets `env`")
-job = d.get("jobs", {}).get("ci", {})
+job = d.get("jobs", {}).get("build", {})
 steps_ = job.get("steps", [])
 # nothing may redirect how the steps of any job execute (step 8 r3, residual 2): a shell startup file, an environment or PATH written for later steps, interpreter search paths
 hooks = ("BASH_ENV", "GITHUB_ENV", "GITHUB_PATH")
@@ -126,8 +124,8 @@ for _jid, _j in (d.get("jobs") or {}).items():
                 bad.append(f"{where} sets env {k}")
 # every action of ci.yml is one of the seven actions the job uses (four, and CodeQL's init, autobuild and analyze); a local action or another owner's action is refused in every job
 _PINNED_ACTIONS = ("actions/checkout", "actions/setup-go", "actions/setup-python", "actions/upload-artifact", "github/codeql-action/init", "github/codeql-action/autobuild", "github/codeql-action/analyze")
-# v0.4 part 2: the job candidate of ci.yml, and it alone, may also use actions/download-artifact and aws-actions/configure-aws-credentials (the apks of the two chips, and the Inspector role by OIDC)
-_CANDIDATE_ACTIONS = ("actions/checkout", "actions/download-artifact", "aws-actions/configure-aws-credentials")
+# v0.4 part 2: the job candidate of ci.yml, and it alone, may also use actions/download-artifact (the apks of the two chips); no job assumes a cloud role: the CI scan is Grype and OSV-Scanner, Amazon Inspector scans at release
+_CANDIDATE_ACTIONS = ("actions/checkout", "actions/download-artifact")
 for _jid, _j in (d.get("jobs") or {}).items():
     _allowed_ = _CANDIDATE_ACTIONS if _jid == "candidate" else _PINNED_ACTIONS
     for _i, _st_ in enumerate((_j.get("steps") or []) if isinstance(_j, dict) else []):
@@ -162,6 +160,8 @@ def _by_shape(st):
     u = st.get("uses")
     if isinstance(u, str) and u.count("@") == 1:
         st = dict(st, uses=(u.partition("@")[0], "@ref"))
+    if "osv-scanner scan" in (st.get("run") or ""):   # the OSV-Scanner step: what it scans and how it fails is judged by running it (ci-workflow-test.sh, D3)
+        return {"name": "<judged elsewhere>", "run": "<judged elsewhere>"}
     if "run" in st:
         st = dict(st, run=norm(st["run"]))
     if st.get("id") == "list" or "SUITE" in (st.get("env") or {}):   # the list step and the leg: run text (and the leg's name) are judged by ci-suites-matrix-test.sh
@@ -170,7 +170,7 @@ def _by_shape(st):
 JUDGED = json.loads(r'''
 {
  "steps": {
-  "ci": [
+  "build": [
    {
     "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
     "with": {
@@ -457,8 +457,8 @@ JUDGED = json.loads(r'''
     "run": "bash bin/install-scanner.sh grype"
    },
    {
-    "name": "install inspector-sbomgen (pinned by checksum)",
-    "run": "bash bin/install-scanner.sh inspector-sbomgen"
+    "name": "install osv-scanner (pinned by checksum)",
+    "run": "bash bin/install-scanner.sh osv-scanner"
    },
    {
     "name": "make a tar of every variant and platform child",
@@ -469,17 +469,8 @@ JUDGED = json.loads(r'''
     "run": "set -euo pipefail\ngrype db update >/dev/null 2>&1 || true\necho \"## Grype\" >> \"$GITHUB_STEP_SUMMARY\"\ng() { ./bin/grype-scan.sh \"$1\" \"$2\"; }\nrc=0   # a finding in one image must not hide the rest: every target is scanned\nwhile read -r ref; do\n  tag=\"${ref##*:}\"\n  EXPECT_IMAGE_ID=\"$(awk '{print $4}' \"/tmp/arc/${tag}.id\")\" \\\n    g \"docker-archive:/tmp/arc/${tag}.tar\" \"${tag}\" || rc=1\ndone < /tmp/refs.txt\nfor a in dist/*.tar.gz; do g \"file:${a}\" \"${a#dist/}\" || rc=1; done\nexit \"$rc\""
    },
    {
-    "name": "Amazon Inspector - assume the ScanSbom-only role (OIDC, no stored secret)",
-    "uses": "aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e",
-    "with": {
-     "role-to-assume": "${{ env.INSPECTOR_ROLE }}",
-     "aws-region": "${{ env.INSPECTOR_REGION }}",
-     "role-session-name": "cache-ci-scan-${{ github.run_id }}"
-    }
-   },
-   {
-    "name": "Amazon Inspector scan every image tar",
-    "run": "set +e -uo pipefail   # every image is scanned before the verdict\n[ \"$(grep -c . /tmp/refs.txt)\" -eq 4 ] || { echo \"::error::Inspector was not given the four image references\" >&2; exit 2; }\nmkdir -p /tmp/insp\necho \"## Amazon Inspector\" >> \"$GITHUB_STEP_SUMMARY\"\nrc=0\nwhile read -r ref; do\n  tag=\"${ref##*:}\"\n  inspector-sbomgen container --image \"/tmp/arc/${tag}.tar\" --outfile \"/tmp/insp/${tag}.sbom.json\" --disable-progress-bar \\\n    || { echo \"::error::inspector-sbomgen could not inventory ${ref}\" >&2; rc=2; continue; }\n  aws inspector-scan scan-sbom --sbom \"file:///tmp/insp/${tag}.sbom.json\" --output-format CYCLONE_DX_1_5 > \"/tmp/insp/${tag}.findings.json\" \\\n    || { echo \"::error::inspector-scan:ScanSbom failed for ${ref}\" >&2; rc=2; continue; }\n  out=$(python3 bin/inspector-gate.py \"${tag}\" \"/tmp/insp/${tag}.sbom.json\" \"/tmp/insp/${tag}.findings.json\" .vex/fosterstack-cache.openvex.json) && c=0 || c=$?\n  echo \"${out}\"; echo \"- ${out%%$'\\n'*}\" >> \"$GITHUB_STEP_SUMMARY\"\n  [ \"$c\" -gt \"$rc\" ] && rc=$c\ndone < /tmp/refs.txt\nexit \"$rc\""
+    "name": "<judged elsewhere>",
+    "run": "<judged elsewhere>"
    },
    {
     "name": "push the candidate images to the private package",
@@ -492,13 +483,13 @@ JUDGED = json.loads(r'''
    {
     "name": "push the candidate's git tag",
     "if": "${{ !startsWith(github.ref_name, 'dependabot/') }}",
-    "run": "git push origin \"refs/tags/v$(bash .github/scripts/version.sh)\""
+    "run": "git push origin \"HEAD:refs/tags/v$(bash .github/scripts/version.sh)\""
    }
   ]
  },
  "shape": {
-  "ci": {
-   "name": "ci (${{ matrix.chip }})",
+  "build": {
+   "name": "build (${{ matrix.chip }})",
    "if": "join(github.event.commits.*.id, '') != ''",
    "runs-on": "${{ matrix.runner }}",
    "strategy": {
@@ -523,17 +514,14 @@ JUDGED = json.loads(r'''
   },
   "candidate": {
    "name": "candidate",
-   "needs": "ci",
+   "needs": "build",
    "if": "join(github.event.commits.*.id, '') != '' && github.ref_name != 'main'",
    "runs-on": "ubuntu-24.04",
    "permissions": {
     "contents": "write",
-    "packages": "write",
-    "id-token": "write"
+    "packages": "write"
    },
    "env": {
-    "INSPECTOR_ROLE": "arn:aws:iam::821302803867:role/fosterstack-cache-inspector-scan",
-    "INSPECTOR_REGION": "us-east-1",
     "PACKAGE": "ghcr.io/fosterstack/cache-candidates"
    }
   }
@@ -574,7 +562,7 @@ for jid, want_steps in JUDGED_STEPS.items():
         else:
             bad.append(f"the {jid} steps are not exactly the judged list ({'; '.join(why)})")
 # the ci job's actions are judged on their own, so the job cannot borrow another's: every action step is one of the judged list's
-JUDGED_ACTIONS = [_by_shape(st) for st in JUDGED_STEPS["ci"] if "uses" in st]
+JUDGED_ACTIONS = [_by_shape(st) for st in JUDGED_STEPS["build"] if "uses" in st]
 for _i, st in enumerate(steps_):
     if "uses" in st and _by_shape(st) not in JUDGED_ACTIONS:
         bad.append(f"the ci step {_i + 1} ({st.get('name') or st['uses']}) is not a judged action step")
@@ -875,10 +863,10 @@ gvgate_judge() { # gvgate_judge CIYML : exit 0 when the govulncheck steps of the
   python3 - "$1" <<'PY'
 import sys, yaml
 d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
-j = (d.get("jobs") or {}).get("ci")
+j = (d.get("jobs") or {}).get("build")
 if not isinstance(j, dict): sys.exit(1)
 bad = []
-if j.get("name") != "ci (${{ matrix.chip }})": bad.append("name")
+if j.get("name") != "build (${{ matrix.chip }})": bad.append("name")
 if j.get("permissions") != {"contents": "read", "security-events": "write"}: bad.append("permissions")
 if set(j) - {"name", "if", "runs-on", "strategy", "permissions", "steps"}: bad.append("job keys")
 steps = j.get("steps") or []
@@ -948,7 +936,7 @@ PY
 case_msg() { case_msg_on ci.yml judge "$@"; }
 case_msg_fs() { case_msg_on full-suite.yml fsjudge "$@"; }
 
-steps='d["jobs"]["ci"]["steps"]'
+steps='d["jobs"]["build"]["steps"]'
 # a second job added to a copy, to hold a step moved or copied out of the job ci, or an env, name or permission judged on any job but ci
 EXTRA="d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': []}; "
 
@@ -979,10 +967,10 @@ case_ count-step-continue           bad "w = $CW; w['continue-on-error'] = 'true
 case_ count-step-env-injected       bad "w = $CW; w['run'] = 'BASH_ENV=/tmp/x bash bin/check-file-allowlist-test.sh'"
 case_ count-step-copied-to-other-job bad "${EXTRA}d['jobs']['extra']['steps'].append(dict($CW))"
 case_ count-step-two-suites-one-step bad "w = $CW; w['run'] = w['run'] + '\nbash bin/branch-sweep-test.sh'"
-case_ job-if-false          bad "d['jobs']['ci']['if'] = 'false'"
-case_ job-if-gone           bad "d['jobs']['ci'].pop('if', None)"
-case_ job-if-always         bad "d['jobs']['ci']['if'] = 'always()'"
-case_ job-if-head-commit    bad "d['jobs']['ci']['if'] = 'github.event.head_commit != null'"
+case_ job-if-false          bad "d['jobs']['build']['if'] = 'false'"
+case_ job-if-gone           bad "d['jobs']['build'].pop('if', None)"
+case_ job-if-always         bad "d['jobs']['build']['if'] = 'always()'"
+case_ job-if-head-commit    bad "d['jobs']['build']['if'] = 'github.event.head_commit != null'"
 case_ no-push               bad "d['on'].pop('push')"
 case_ pull-request-added    bad "d['on']['pull_request'] = ''"
 case_ merge-group-added     bad "d['on']['merge_group'] = {'types': ['checks_requested']}"
@@ -993,12 +981,12 @@ case_ pr-paths-filter       bad "d['on']['pull_request'] = {'paths': ['README.md
 case_ pr-branches-filter    bad "d['on']['pull_request'] = {'branches': ['release']}"
 case_ push-paths-filter     bad "d['on']['push']['paths'] = ['README.md']"
 case_ push-paths-ignore     bad "d['on']['push']['paths-ignore'] = ['**']"
-case_ job-defaults-shell    bad "d['jobs']['ci']['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
+case_ job-defaults-shell    bad "d['jobs']['build']['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
 case_ other-job-defaults    bad "${EXTRA}d['jobs']['extra']['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
 case_ workflow-defaults     bad "d['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
-case_ other-job-continue    bad "d['jobs']['ci']['continue-on-error'] = 'true'"
+case_ other-job-continue    bad "d['jobs']['build']['continue-on-error'] = 'true'"
 case_ other-step-continue   bad "$steps[-1]['continue-on-error'] = 'true'"
-case_ bash-env-on-job       bad "d['jobs']['ci']['env'] = {'BASH_ENV': '/tmp/x.sh'}"
+case_ bash-env-on-job       bad "d['jobs']['build']['env'] = {'BASH_ENV': '/tmp/x.sh'}"
 case_ bash-env-on-other-job bad "${EXTRA}d['jobs']['extra']['env'] = {'BASH_ENV': '/tmp/x.sh'}"
 case_ shellopts-on-last-step bad "$steps[-1].setdefault('env', {})['SHELLOPTS'] = 'noexec'"
 case_ path-on-workflow      bad "d['env'] = {'PATH': '/tmp/fake:/usr/bin'}"
@@ -1038,9 +1026,9 @@ done
 fe='[s for s in '"$steps"' if (s.get("run") or "").strip() == "bash bin/vendor-check.sh"][0]'
 case_ fetch-depth-reverted      bad "$steps[0].pop('with')"
 case_ fetch-depth-shallow       bad "$steps[0]['with'] = {'fetch-depth': '1'}"
-case_ ci-job-renamed            bad "d['jobs']['ci']['name'] = 'ci'"
-case_ ci-job-unnamed            bad "d['jobs']['ci'].pop('name')"
-case_ ci-job-renamed-protected  bad "d['jobs']['ci']['name'] = 'allowlist'"
+case_ ci-job-renamed            bad "d['jobs']['build']['name'] = 'ci'"
+case_ ci-job-unnamed            bad "d['jobs']['build'].pop('name')"
+case_ ci-job-renamed-protected  bad "d['jobs']['build']['name'] = 'allowlist'"
 
 case_ insert-update-index-step  bad "$steps.insert(2, {'run': 'git update-index --force-remove -- .snyk'})"
 case_ insert-update-ref-step    bad "$steps.insert(2, {'run': 'git update-ref refs/remotes/origin/main HEAD'})"
@@ -1048,25 +1036,25 @@ case_ insert-update-ref-first   bad "$steps.insert(1, {'run': 'git update-ref re
 case_ insert-script-overwrite   bad "$steps.insert(2, {'run': 'echo true > bin/check-file-allowlist.sh'})"
 case_ insert-step-before-checkout bad "$steps.insert(0, {'run': 'true'})"
 case_ insert-step-at-the-end    bad "$steps.append({'run': 'true'})"
-case_ job-env-shellopts         bad "d['jobs']['ci']['env'] = {'SHELLOPTS': 'noexec'}"
+case_ job-env-shellopts         bad "d['jobs']['build']['env'] = {'SHELLOPTS': 'noexec'}"
 case_ wf-env-shellopts          bad "d['env'] = {'SHELLOPTS': 'noexec'}"
 case_ step-env-shellopts        bad "$steps[3]['env'] = {'SHELLOPTS': 'noexec'}"
-case_ job-env-head-ref          bad "d['jobs']['ci']['env'] = {'GITHUB_HEAD_REF': 'auditor/x'}"
+case_ job-env-head-ref          bad "d['jobs']['build']['env'] = {'GITHUB_HEAD_REF': 'auditor/x'}"
 case_ wf-env-head-ref           bad "d['env'] = {'GITHUB_HEAD_REF': 'auditor/x'}"
 case_ step-env-head-ref         bad "$steps[3].setdefault('env', {})['GITHUB_HEAD_REF'] = 'auditor/x'"
-case_ job-env-repository        bad "d['jobs']['ci']['env'] = {'GITHUB_REPOSITORY': 'x/y'}"
+case_ job-env-repository        bad "d['jobs']['build']['env'] = {'GITHUB_REPOSITORY': 'x/y'}"
 case_ wf-env-repository         bad "d['env'] = {'GITHUB_REPOSITORY': 'x/y'}"
 case_ step-env-repository       bad "$steps[3].setdefault('env', {})['GITHUB_REPOSITORY'] = 'x/y'"
-case_ job-env-index-file        bad "d['jobs']['ci']['env'] = {'GIT_INDEX_FILE': '/tmp/i'}"
+case_ job-env-index-file        bad "d['jobs']['build']['env'] = {'GIT_INDEX_FILE': '/tmp/i'}"
 case_ wf-env-index-file         bad "d['env'] = {'GIT_INDEX_FILE': '/tmp/i'}"
 case_ step-env-index-file       bad "$steps[3].setdefault('env', {})['GIT_INDEX_FILE'] = '/tmp/i'"
-case_ job-container             bad "d['jobs']['ci']['container'] = 'debian:12'"
-case_ job-services              bad "d['jobs']['ci']['services'] = {'x': {'image': 'y'}}"
-case_ job-strategy              bad "d['jobs']['ci']['strategy'] = {'matrix': {'a': ['1']}}"
-case_ job-defaults-run          bad "d['jobs']['ci']['defaults'] = {'run': {'working-directory': 'bin'}}"
-case_ ps4-ifs-prompt            bad "d['jobs']['ci']['env'] = {'IFS': 'x'}"
+case_ job-container             bad "d['jobs']['build']['container'] = 'debian:12'"
+case_ job-services              bad "d['jobs']['build']['services'] = {'x': {'image': 'y'}}"
+case_ job-strategy              bad "d['jobs']['build']['strategy'] = {'matrix': {'a': ['1']}}"
+case_ job-defaults-run          bad "d['jobs']['build']['defaults'] = {'run': {'working-directory': 'bin'}}"
+case_ ps4-ifs-prompt            bad "d['jobs']['build']['env'] = {'IFS': 'x'}"
 case_ ld-preload-step           bad "$steps[4]['env'] = {'LD_PRELOAD': '/tmp/x.so'}"
-case_ ld-preload-other-job      bad "d['jobs']['ci']['steps'][-1]['env'] = {'LD_PRELOAD': '/tmp/x.so'}"
+case_ ld-preload-other-job      bad "d['jobs']['build']['steps'][-1]['env'] = {'LD_PRELOAD': '/tmp/x.so'}"
 
 # the suite guard step of the job ci (an `if` or an `env` on purpose, or the guard's own regressions): every key and value is judged
 for g in "suite-guard.sh files"; do
@@ -1198,7 +1186,7 @@ gitcase counting-step-wrapped-at-a-commit bad "w = $CW; w['run'] = 'bash bin/che
 # the policy at the commit is read too: a missing entry is refused (and so is a missing file, above)
 
 # the govulncheck-gate judge runs in judge mode too, over the head's own ci.yml (the trusted gate path)
-GVJ="d['jobs']['ci']['steps']"
+GVJ="d['jobs']['build']['steps']"
 GVI="[k for k, s in enumerate($GVJ) if 'check-govulncheck.py' in (s.get('run') or '')][0]"
 gitcase govulncheck-gate-old-step-at-a-commit  bad "$GVJ[$GVI]['run'] = 'govulncheck ./...'"
 gitcase govulncheck-gate-no-installer-at-a-commit  bad "$GVJ[:] = [s for s in $GVJ if s.get('run') != 'bash bin/install-scanner.sh go']"
@@ -1210,7 +1198,7 @@ gitcase gate-or-true-at-a-commit  bad "$GT['steps'][0]['run'] += ' || true'" ful
 gitcase suites-leg-if-at-a-commit bad "$LEG['if'] = 'false'" full-suite.yml
 gitcase full-suite-push-at-a-commit bad "d['on']['push'] = {'branches': ['main']}" full-suite.yml
 
-case_ job-needs-skipped          bad "d['jobs']['skip_guard'] = {'runs-on': 'ubuntu-latest', 'if': 'false', 'steps': [{'run': 'true'}]}; d['jobs']['ci']['needs'] = 'skip_guard'"
+case_ job-needs-skipped          bad "d['jobs']['skip_guard'] = {'runs-on': 'ubuntu-latest', 'if': 'false', 'steps': [{'run': 'true'}]}; d['jobs']['build']['needs'] = 'skip_guard'"
 # a bump of an action that ci.yml uses moves the ref in every step that uses it; the ref is not judged here. The action name stays exact, in every job.
 BUMP="for j in d['jobs'].values(): "
 BUMP+="[s.__setitem__('uses', '%s') for s in (j.get('steps') or []) "
@@ -1235,30 +1223,34 @@ PYU
 done
 # CodeQL's three actions live in the job ci only (their owner is github, not actions)
 for act in init autobuild analyze; do
-  b="[s.__setitem__('uses', '%s') for s in d['jobs']['ci']['steps'] if s.get('uses', '').startswith('github/codeql-action/$act@')]"
+  b="[s.__setitem__('uses', '%s') for s in d['jobs']['build']['steps'] if s.get('uses', '').startswith('github/codeql-action/$act@')]"
   case_ "uses-codeql-$act-digest-bumped" ok  "${b//%s/github/codeql-action/$act@abababababababababababababababababababab}"
   case_ "uses-codeql-$act-other-owner"   bad "${b//%s/evil/codeql-action/$act@abababababababababababababababababababab}"
 done
-case_ uses-third-party-in-ci bad "d['jobs']['ci']['steps'].insert(2, {'uses': 'actions/cache@abababababababababababababababababababab'})"
-case_ uses-third-party-in-last-position bad "d['jobs']['ci']['steps'].append({'uses': 'docker/login-action@abababababababababababababababababababab'})"
-case_ uses-local-action-in-ci bad "d['jobs']['ci']['steps'].insert(2, {'uses': './.github/actions/x'})"
+case_ uses-third-party-in-ci bad "d['jobs']['build']['steps'].insert(2, {'uses': 'actions/cache@abababababababababababababababababababab'})"
+case_ uses-third-party-in-last-position bad "d['jobs']['build']['steps'].append({'uses': 'docker/login-action@abababababababababababababababababababab'})"
+case_ uses-local-action-in-ci bad "d['jobs']['build']['steps'].insert(2, {'uses': './.github/actions/x'})"
 case_ uses-third-party-in-other-job bad "${EXTRA}d['jobs']['extra']['steps'].append({'uses': 'actions/cache@abababababababababababababababababababab'})"
-case_ ci-job-uses-download-artifact bad "d['jobs']['ci']['steps'].append({'uses': 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333', 'with': {'name': 'x'}})"
+case_ ci-job-uses-download-artifact bad "d['jobs']['build']['steps'].append({'uses': 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333', 'with': {'name': 'x'}})"
 case_ candidate-uses-cache-action bad "d['jobs']['candidate']['steps'].insert(1, {'uses': 'actions/cache@cf430e030ddbb5b0abf93d22962f4752f3646cd9'})"
 case_ candidate-step-dropped bad "d['jobs']['candidate']['steps'].pop(3)"
 case_ candidate-extra-env-token bad "d['jobs']['candidate']['env']['BASH_ENV'] = '/tmp/x'"
+case_ candidate-id-token-back bad "d['jobs']['candidate']['permissions']['id-token'] = 'write'"
+case_ candidate-aws-role-action bad "d['jobs']['candidate']['steps'].insert(9, {'uses': 'aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e', 'with': {'role-to-assume': 'x'}})"
+case_ candidate-osv-install-dropped bad "d['jobs']['candidate']['steps'] = [s for s in d['jobs']['candidate']['steps'] if s.get('run') != 'bash bin/install-scanner.sh osv-scanner']"
+case_ candidate-tag-push-local-tag bad "[s.__setitem__('run', 'git push origin \"refs/tags/v\$(bash .github/scripts/version.sh)\"') for s in d['jobs']['candidate']['steps'] if 'git push' in (s.get('run') or '')]"
 case_ candidate-permission-widened bad "d['jobs']['candidate']['permissions']['issues'] = 'write'"
 case_ second-job-named-candidate bad "d['jobs']['other'] = {'name': 'candidate', 'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'true'}]}"
 case_ uses-reusable-workflow-job bad "d['jobs']['extra'] = {'uses': 'o/r/.github/workflows/w.yml@abababababababababababababababababababab'}"
 # each job's actions are judged on their own, so one job cannot borrow another's
-case_ ci-uses-bumped-digest-ok ok "d['jobs']['ci']['steps'][11]['uses'] = 'actions/setup-python@abababababababababababababababababababab'"
-case_msg ci-uses-setup-python-other-owner "d['jobs']['ci']['steps'][11]['uses'] = 'evil/setup-python@0123456789abcdef0123456789abcdef01234567'" "the ci step 12 (evil/setup-python@0123456789abcdef0123456789abcdef01234567) is not a judged action step"
-case_msg ci-uses-extra-action-step "d['jobs']['ci']['steps'].insert(3, {'name': 'x', 'uses': 'actions/cache@0123456789abcdef0123456789abcdef01234567'})" "the ci step 4 (x) is not a judged action step"
+case_ ci-uses-bumped-digest-ok ok "d['jobs']['build']['steps'][11]['uses'] = 'actions/setup-python@abababababababababababababababababababab'"
+case_msg ci-uses-setup-python-other-owner "d['jobs']['build']['steps'][11]['uses'] = 'evil/setup-python@0123456789abcdef0123456789abcdef01234567'" "the ci step 12 (evil/setup-python@0123456789abcdef0123456789abcdef01234567) is not a judged action step"
+case_msg ci-uses-extra-action-step "d['jobs']['build']['steps'].insert(3, {'name': 'x', 'uses': 'actions/cache@0123456789abcdef0123456789abcdef01234567'})" "the ci step 4 (x) is not a judged action step"
 RUNX="d['jobs']['suites']['steps'][3]['run'] += ' || true'"
 case_msg_fs run-changed-names-step "$RUNX" "the suites step 4 ("
 case_msg_fs run-changed-names-key  "$RUNX" "differs in: run"
 case_msg counting-step-key-names-the-step "w = $CW; w['if'] = 'false'" "has \`if\` (a counting step has no key but name and run)"
-case_msg counted-twice-names-the-suite "d['jobs']['ci']['steps'].append(dict($CW))" "the suite bin/check-file-allowlist-test.sh is counted by more than one step"
+case_msg counted-twice-names-the-suite "d['jobs']['build']['steps'].append(dict($CW))" "the suite bin/check-file-allowlist-test.sh is counted by more than one step"
 case_ impersonate-by-name     bad "d['jobs']['replacement'] = {'name': 'allowlist-chain', 'runs-on': 'ubuntu-latest', 'needs': 'allowlist-chain', 'if': '\${{ always() }}', 'steps': [{'run': 'true'}]}"
 case_ job-name-expression     bad "${EXTRA}d['jobs']['extra']['name'] = '\${{ matrix.x }}'"
 case_ job-name-expr-spaced    ok  "${EXTRA}d['jobs']['extra']['name'] = 'lint (\${{ matrix.x }})'"
@@ -1269,38 +1261,35 @@ case_ checks-write-top        bad "d['permissions'] = {'contents': 'read', 'chec
 case_ name-expr-quoted        bad "${EXTRA}d['jobs']['extra']['name'] = \"\${{ 'allowlist-chain' || '}} ' }}\""
 case_ name-expr-multiline     bad "${EXTRA}d['jobs']['extra']['name'] = \"\${{\\n  'allowlist-chain'\\n}}\""
 case_ name-expr-function      bad "${EXTRA}d['jobs']['extra']['name'] = \"x \${{ format('{0}', 'a') }}\""
-case_ job-needs-list             bad "d['jobs']['ci']['needs'] = ['lint']"
-case_ job-timeout                bad "d['jobs']['ci']['timeout-minutes'] = '1'"
-case_ job-concurrency            bad "d['jobs']['ci']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
+case_ job-needs-list             bad "d['jobs']['build']['needs'] = ['lint']"
+case_ job-timeout                bad "d['jobs']['build']['timeout-minutes'] = '1'"
+case_ job-concurrency            bad "d['jobs']['build']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
 case_ job-concurrency-other-job  bad "${EXTRA}d['jobs']['extra']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
 case_fs job-concurrency-suites     bad "d['jobs']['suites']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
-case_ job-concurrency-same       bad "d['jobs']['ci']['concurrency'] = d['concurrency'] if 'concurrency' in d else {'group': \"\${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}\", 'cancel-in-progress': 'true'}"
+case_ job-concurrency-same       bad "d['jobs']['build']['concurrency'] = d['concurrency'] if 'concurrency' in d else {'group': \"\${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}\", 'cancel-in-progress': 'true'}"
 case_ on-workflow-call           bad "d['on']['workflow_call'] = {}"
 case_ on-workflow-dispatch       bad "d['on']['workflow_dispatch'] = {}"
 case_ on-merge-group             bad "d['on']['merge_group'] = {'types': ['checks_requested']}"
 case_ on-schedule                bad "d['on']['schedule'] = [{'cron': '0 0 * * *'}]"
 case_ wf-concurrency             bad "d['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
 case_ wf-concurrency-reviewed ok "d['concurrency'] = {'group': \"ci-\${{ github.ref }}\", 'cancel-in-progress': \"\${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}\"}"
-case_ wf-concurrency-cancel-all bad "d['concurrency'] = {'group': \"ci-\${{ github.ref }}\", 'cancel-in-progress': \"true\"}"
 case_ wf-concurrency-shared-ref bad "d['concurrency'] = {'group': \"\${{ github.workflow }}-\${{ github.ref }}\", 'cancel-in-progress': \"\${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}\"}"
-case_ wf-concurrency-cancel-forgets-hotfix bad "d['concurrency'] = {'group': \"ci-\${{ github.ref }}\", 'cancel-in-progress': \"\${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') }}\"}"
-case_ wf-concurrency-group-per-run bad "d['concurrency'] = {'group': \"ci-\${{ github.run_id }}\", 'cancel-in-progress': \"\${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}\"}"
-case_ job-permissions            bad "d['jobs']['ci']['permissions'] = {'contents': 'write'}"
-case_ job-regains-a-block        bad "d['jobs']['ci']['permissions'] = {'contents': 'read'}"
+case_ job-permissions            bad "d['jobs']['build']['permissions'] = {'contents': 'write'}"
+case_ job-regains-a-block        bad "d['jobs']['build']['permissions'] = {'contents': 'read'}"
 case_ wf-permissions-gains-pr-read bad "d['permissions'] = {'contents': 'read', 'pull-requests': 'read'}"
 case_ wf-permissions-gains-write bad "d['permissions'] = {'contents': 'read', 'pull-requests': 'write'}"
 case_ wf-permissions-widened     bad "d['permissions'] = {'contents': 'write'}"
 case_ wf-permissions-id-token    bad "d['permissions'] = {'contents': 'read', 'id-token': 'write'}"
 case_ wf-permissions-removed     bad "d.pop('permissions')"
 case_ wf-permissions-empty       bad "d['permissions'] = {}"
-case_ runs-on-self-hosted        bad "d['jobs']['ci']['runs-on'] = 'self-hosted'"
-case_ runs-on-list               bad "d['jobs']['ci']['runs-on'] = ['ubuntu-latest', 'x']"
-case_ job-strategy-matrix        bad "d['jobs']['ci']['strategy'] = {'fail-fast': 'true'}"
+case_ runs-on-self-hosted        bad "d['jobs']['build']['runs-on'] = 'self-hosted'"
+case_ runs-on-list               bad "d['jobs']['build']['runs-on'] = ['ubuntu-latest', 'x']"
+case_ job-strategy-matrix        bad "d['jobs']['build']['strategy'] = {'fail-fast': 'true'}"
 case_ expression-in-comment      bad "$fe['run'] = '# \${{ fromJSON(\\'\"\\\\nexit 0\\\\n#\"\\') }}\\n' + $fe['run']"
 case_ expression-in-fetch        bad "$fe['run'] = '# \${{ github.sha }}\\n' + $fe['run']"
 case_fs expression-in-leg-comment  bad "$LEG['run'] = '# \${{ github.sha }}\\n' + $LEG['run']"
-case_ anchor-alias-in-ci         bad "sh = {'k': 'v'}; d['jobs']['ci']['x-shared'] = sh; d['jobs']['ci']['strategy']['x-shared'] = sh"
-case_ anchor-bomb                bad "a = ['x']; b = [a, a, a, a, a, a, a, a, a]; c = [b, b, b, b, b, b, b, b, b]; e = [c, c, c, c, c, c, c, c, c]; d['jobs']['ci']['bomb'] = [e, e, e, e, e, e, e, e, e]"
+case_ anchor-alias-in-ci         bad "sh = {'k': 'v'}; d['jobs']['build']['x-shared'] = sh; d['jobs']['build']['strategy']['x-shared'] = sh"
+case_ anchor-bomb                bad "a = ['x']; b = [a, a, a, a, a, a, a, a, a]; c = [b, b, b, b, b, b, b, b, b]; e = [c, c, c, c, c, c, c, c, c]; d['jobs']['build']['bomb'] = [e, e, e, e, e, e, e, e, e]"
 
 for u in 00a0 3000 2028 2029; do
   case_ "unicode-space-comment-$u" bad "$fe['run'] = '\\u$u# x\\n' + $fe['run']"
@@ -1404,7 +1393,7 @@ gvgate_mut "scanner-list" '.github/policy/scanners.json' '/tmp/scanners.json'
 gvgate_mut "no-isolation-flags" 'python3 -I -B bin' 'python3 bin'
 gvgate_mut "id-token" 'security-events: write' 'security-events: write
       id-token: write'
-gvgate_mut "job-renamed" 'name: ci (${{ matrix.chip }})' 'name: ci'
+gvgate_mut "job-renamed" 'name: build (${{ matrix.chip }})' 'name: build'
 gvgate_mut "installer-chip-condition-dropped" $'      - name: install govulncheck\n        if: matrix.chip == \'amd64\'\n' $'      - name: install govulncheck\n'
 gvgate_mut "install-and-copy" 'bash bin/install-scanner.sh govulncheck' 'bash bin/install-scanner.sh govulncheck && cp /bin/true ~/go/bin/govulncheck'
 gvgate_mut "planted-binary-step" '      - name: govulncheck (the same judgment as Check)' '      - name: plant

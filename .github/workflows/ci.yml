@@ -2,15 +2,17 @@ name: CI
 
 # Runs on every push to every branch, and on nothing else: a check belongs to a commit, so the run of a pull request's latest commit satisfies the pull request.
 # Creating a branch sends a push event whose commits list is empty, and a push of an existing tip does too: such a push is skipped (`commits` holds every commit
-# between `before` and `after`, GitHub's push payload). One job per chip; the six checks of main's ruleset (test, lint, govulncheck, analyze (go), fips140-only, scan)
-# are steps of it. lint, govulncheck and CodeQL run on amd64 only.
+# between `before` and `after`, GitHub's push payload). One job `build` per chip holds the checks of main's old ruleset (test, lint, govulncheck, analyze (go), fips140-only) as steps and builds
+# the chip's apks; `candidate` assembles, scans and pushes the image; the job `ci` per chip, the required check, waits for both and is red unless both are green, so a scan that fails
+# keeps the merge out. lint, govulncheck and CodeQL run on amd64 only.
 on:
   push:
     branches: ['**']
 
-# A newer push to a feature, bugfix or Dependabot branch cancels the older run; develop, main, release and hotfix runs are never cancelled.
+# A newer push to a feature, bugfix or Dependabot branch cancels the older run; develop, main, release and hotfix runs are never cancelled, and each has a group of its own (a shared group
+# keeps one pending run and drops the middle one).
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ (github.ref_name == 'develop' || github.ref_name == 'main' || startsWith(github.ref_name, 'release/') || startsWith(github.ref_name, 'hotfix/')) && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}
 
 permissions:
@@ -22,8 +24,8 @@ jobs:
   # The race run writes the coverage profile, so the tests run once. The FIPS run is a second test run (GOFIPS140 selects Go's CMVP-validated cryptographic module at
   # build time; GODEBUG=fips140=only makes it REFUSE any non-approved algorithm at runtime). =only proves the paths the tests execute; the depguard crypto allowlist
   # covers the static side.
-  ci:
-    name: ci (${{ matrix.chip }})
+  build:
+    name: build (${{ matrix.chip }})
     if: join(github.event.commits.*.id, '') != ''
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -265,21 +267,18 @@ jobs:
         if: matrix.chip == 'amd64'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
-  # One image for both chips from the two chips' apks, scanned by the two scanners of the old scan workflow, then pushed to the private package with its git tag. Findings block at any severity,
+  # One image for both chips from the two chips' apks, scanned by Grype and OSV-Scanner (Amazon Inspector scans at release), then pushed to the private package with its git tag. Findings block at any severity,
   # with the published VEX document the only exception; a scanner that cannot run is a failure, never a clean pass. Dependabot's push gets a read-only token, so its candidate is built and
   # scanned and not pushed.
   candidate:
     name: candidate
-    needs: ci
+    needs: build
     if: join(github.event.commits.*.id, '') != '' && github.ref_name != 'main'   # main never builds
     runs-on: ubuntu-24.04
     permissions:
       contents: write    # the candidate's git tag
       packages: write    # the private candidate package
-      id-token: write    # Amazon Inspector's ScanSbom-only role, by OIDC
     env:
-      INSPECTOR_ROLE: arn:aws:iam::821302803867:role/fosterstack-cache-inspector-scan
-      INSPECTOR_REGION: us-east-1
       PACKAGE: ghcr.io/fosterstack/cache-candidates
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -303,8 +302,8 @@ jobs:
         run: bash .github/scripts/build.sh image
       - name: install grype (pinned by checksum)
         run: bash bin/install-scanner.sh grype
-      - name: install inspector-sbomgen (pinned by checksum)
-        run: bash bin/install-scanner.sh inspector-sbomgen
+      - name: install osv-scanner (pinned by checksum)
+        run: bash bin/install-scanner.sh osv-scanner
       # Each single-arch child is made into a docker-save tar of its own blobs, which both scanners read without a Docker daemon.
       - name: make a tar of every variant and platform child
         run: |
@@ -334,29 +333,30 @@ jobs:
           done < /tmp/refs.txt
           for a in dist/*.tar.gz; do g "file:${a}" "${a#dist/}" || rc=1; done
           exit "$rc"
-      - name: Amazon Inspector - assume the ScanSbom-only role (OIDC, no stored secret)
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ env.INSPECTOR_ROLE }}
-          aws-region: ${{ env.INSPECTOR_REGION }}
-          role-session-name: cache-ci-scan-${{ github.run_id }}
-      - name: Amazon Inspector scan every image tar
+      - name: OSV-Scanner every image tar and the Go modules
         run: |
-          set +e -uo pipefail   # every image is scanned before the verdict
-          [ "$(grep -c . /tmp/refs.txt)" -eq 4 ] || { echo "::error::Inspector was not given the four image references" >&2; exit 2; }
-          mkdir -p /tmp/insp
-          echo "## Amazon Inspector" >> "$GITHUB_STEP_SUMMARY"
+          set +e -uo pipefail   # every target is scanned before the verdict
+          echo "## OSV-Scanner" >> "$GITHUB_STEP_SUMMARY"
           rc=0
+          o() { # <label> <image|source> <path>...: exit 1 is a finding, any other failure or an empty inventory is a scan that did not run
+            local label=$1 kind=$2 c n flags=(); shift 2
+            [ "$kind" != image ] || flags=(--archive)
+            osv-scanner scan "$kind" "${flags[@]}" --all-vulns --all-packages --format json "$@" > /tmp/osv.json; c=$?
+            n=$(jq '[.results[]?.packages[]?] | length' /tmp/osv.json 2>/dev/null) || n=0
+            if [ "$c" -ne 0 ] && [ "$c" -ne 1 ]; then echo "::error::osv-scanner could not scan ${label} (exit ${c})" >&2; rc=2; return; fi
+            if [ "${n:-0}" -eq 0 ]; then echo "::error::osv-scanner found no packages in ${label}" >&2; rc=2; return; fi
+            echo "- ${label}: ${n} packages, exit ${c}" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$c" -eq 1 ]; then
+              echo "::error::osv-scanner: ${label} has findings" >&2
+              jq -r '.results[]?.packages[]? | select((.vulnerabilities // []) | length > 0) | "  " + .package.name + "@" + .package.version + ": " + ([.vulnerabilities[].id] | join(" "))' /tmp/osv.json >&2
+              [ "$rc" -eq 0 ] && rc=1
+            fi
+          }
           while read -r ref; do
             tag="${ref##*:}"
-            inspector-sbomgen container --image "/tmp/arc/${tag}.tar" --outfile "/tmp/insp/${tag}.sbom.json" --disable-progress-bar \
-              || { echo "::error::inspector-sbomgen could not inventory ${ref}" >&2; rc=2; continue; }
-            aws inspector-scan scan-sbom --sbom "file:///tmp/insp/${tag}.sbom.json" --output-format CYCLONE_DX_1_5 > "/tmp/insp/${tag}.findings.json" \
-              || { echo "::error::inspector-scan:ScanSbom failed for ${ref}" >&2; rc=2; continue; }
-            out=$(python3 bin/inspector-gate.py "${tag}" "/tmp/insp/${tag}.sbom.json" "/tmp/insp/${tag}.findings.json" .vex/fosterstack-cache.openvex.json) && c=0 || c=$?
-            echo "${out}"; echo "- ${out%%$'\n'*}" >> "$GITHUB_STEP_SUMMARY"
-            [ "$c" -gt "$rc" ] && rc=$c
+            o "${tag}" image "/tmp/arc/${tag}.tar"
           done < /tmp/refs.txt
+          o "the Go modules" source go.mod tools/requirements/go.mod
           exit "$rc"
       # The push comes last, after both scanners passed.
       - name: push the candidate images to the private package
@@ -371,4 +371,24 @@ jobs:
           skopeo copy --all "oci:out/fips" "docker://${PACKAGE}:${version}-fips"
       - name: push the candidate's git tag
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
-        run: git push origin "refs/tags/v$(bash .github/scripts/version.sh)"
+        run: git push origin "HEAD:refs/tags/v$(bash .github/scripts/version.sh)"
+
+  # The required check of the merge: one per chip, green only when the chip's build and the candidate's scans are. Nothing runs here but the verdict. main never builds a candidate.
+  ci:
+    name: ci (${{ matrix.chip }})
+    needs: [build, candidate]
+    if: ${{ always() && join(github.event.commits.*.id, '') != '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        chip: [amd64, arm64]
+    steps:
+      - name: the build and the candidate's scans are green
+        env:
+          BUILD: ${{ needs.build.result }}
+          CANDIDATE: ${{ needs.candidate.result }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          want=success; [ "$BRANCH" != main ] || want=skipped
+          [ "$BUILD" = success ] || { echo "::error::the build is ${BUILD}" >&2; exit 1; }
+          [ "$CANDIDATE" = "$want" ] || { echo "::error::the candidate is ${CANDIDATE}, not ${want}" >&2; exit 1; }

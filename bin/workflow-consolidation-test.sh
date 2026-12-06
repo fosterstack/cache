@@ -55,8 +55,8 @@ case_ check-unguarded         bad "$J['check'].pop('if')"
 case_ no-dispatch             bad "d['on'].pop('workflow_dispatch')"
 
 # ---------------------------------------------------------------------------------------------------------------------
-# PR 2 of 4: ci.yml absorbed hygiene.yml and requirements.yml (REQ-REL-008-AC2), and in v0.4 all of its jobs became steps of the one job ci. That job
-# keeps its check name, no environment, no needs and its one condition; ci.yml's
+# PR 2 of 4: ci.yml absorbed hygiene.yml and requirements.yml (REQ-REL-008-AC2), and in v0.4 all of its jobs became steps of one job per chip, now named build
+# (the scan verdict is carried by the new job ci, which needs build and candidate). The build job keeps no environment, no needs and its one condition; ci.yml's
 # top-level permissions stay read-only and its one concurrency block is the reviewed one (judge_conc). This suite does not read
 # .github/policy/required-checks.json: the GitHub ruleset is the only required list.
 # dependabot-auto-merge.yml does NOT move: its events (pull_request only) differ from ci.yml's (advisor, 0051 check 3).
@@ -65,20 +65,29 @@ import os, sys, yaml
 d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
 root = sys.argv[2]
 bad = []
-# v0.4: the jobs hygiene and requirements brought in are steps of the one job ci (one per chip); its check names are ci (amd64) and ci (arm64).
+# v0.4: the jobs hygiene and requirements brought in are steps of the per-chip job build; its check names are build (amd64) and build (arm64). The required checks ci (amd64) and ci (arm64) are made by the
+# job ci, which needs build and candidate and so carries the scan's verdict (its shape is judged by ci-workflow-test.sh, R4).
 jobs = d.get("jobs") or {}
-if list(jobs) != ["ci", "candidate"]:
-    bad.append("ci.yml's jobs are not exactly ci and candidate: %s" % list(jobs))
-j = jobs.get("ci")
+if sorted(jobs) != ["build", "candidate", "ci"]:
+    bad.append("ci.yml's jobs are not exactly build, candidate and ci: %s" % list(jobs))
+j = jobs.get("build")
 if j is not None:
-    if j.get("name") != "ci (${{ matrix.chip }})":
-        bad.append("job ci changed its check name: %s" % j.get("name"))
+    if j.get("name") != "build (${{ matrix.chip }})":
+        bad.append("job build changed its check name: %s" % j.get("name"))
     if (j.get("environment"), j.get("needs")) != (None, None):
-        bad.append("job ci gained an environment or needs")
+        bad.append("job build gained an environment or needs")
     if j.get("if") != "join(github.event.commits.*.id, '') != ''":
-        bad.append("job ci's condition changed: %s" % j.get("if"))
+        bad.append("job build's condition changed: %s" % j.get("if"))
     if "uses" in j:
-        bad.append("job ci is reached through uses: (its check would be renamed)")
+        bad.append("job build is reached through uses: (its check would be renamed)")
+v = jobs.get("ci")
+if v is not None:
+    if v.get("name") != "ci (${{ matrix.chip }})":
+        bad.append("job ci changed its check name: %s" % v.get("name"))
+    if v.get("environment") is not None or "uses" in v:
+        bad.append("job ci gained an environment or is reached through uses:")
+    if "always()" not in str(v.get("if")):
+        bad.append("job ci's condition has no always(): a red or skipped build or candidate would leave the required check unreported instead of red")
 if d.get("permissions") != {"contents": "read"}:
     bad.append("ci.yml's top-level permissions changed: %s" % d.get("permissions"))
 if any(j.get("concurrency") for j in jobs.values()):
@@ -116,15 +125,18 @@ PY
 }
 case_ci real                     ok  ""
 case_ci ci-renamed               bad "d['jobs']['ci']['name'] = 'file allowlist'"
+case_ci build-renamed            bad "d['jobs']['build']['name'] = 'ci (\${{ matrix.chip }})'"
 case_ci allowlist-job-back       bad "d['jobs']['allowlist'] = {'name': 'allowlist', 'runs-on': 'x', 'steps': []}"
 case_ci requirements-job-back    bad "d['jobs']['requirements'] = {'name': 'requirements', 'runs-on': 'x', 'steps': []}"
 case_ci ci-dropped               bad "d['jobs'].pop('ci')"
-case_ci ci-condition-gone        bad "d['jobs']['ci'].pop('if', None)"
-case_ci ci-if-always             bad "d['jobs']['ci']['if'] = 'always()'"
+case_ci build-dropped            bad "d['jobs'].pop('build')"
+case_ci ci-if-without-always     bad "d['jobs']['ci']['if'] = \"join(github.event.commits.*.id, '') != ''\""
+case_ci build-condition-gone     bad "d['jobs']['build'].pop('if', None)"
+case_ci build-if-always          bad "d['jobs']['build']['if'] = 'always()'"
 case_ci top-level-widened        bad "d['permissions']['contents'] = 'write'"
 case_ci top-level-pr-write       bad "d['permissions']['pull-requests'] = 'write'"
-case_ci concurrency-job-level    bad "d['jobs']['ci']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
-case_ci ci-needs                 bad "d['jobs']['ci']['needs'] = 'other'"
+case_ci concurrency-job-level    bad "d['jobs']['build']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
+case_ci build-needs              bad "d['jobs']['build']['needs'] = 'other'"
 case_ci merge-group-back         bad "d['on']['merge_group'] = ''"
 case_ci pull-request-back        bad "d['on']['pull_request'] = ''"
 case_ci events-changed           bad "d['on']['push']['branches'] = ['main']"
@@ -403,14 +415,13 @@ if dups:
     bad.append("duplicate YAML key(s): " + ", ".join(dups[:5]))
 d = yaml.load(text, Loader=yaml.BaseLoader)
 pfx = key
-if key == "ci":   # v0.4 (C9): one group per ref; only develop, main, release/* and hotfix/* runs are never cancelled
-    grp = "ci-${{ github.ref }}"
-    cancel = "${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}"
-else:
-    cancel = "${{ github.event_name == 'pull_request' }}"
-grp = grp if key == "ci" else "${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('%s-pr-{0}', github.event.pull_request.number) || format('%s-{0}-{1}', github.run_id, github.run_attempt) }}" % (pfx, pfx)
+cancel = "${{ github.event_name == 'pull_request' }}"
+grp = "${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('%s-pr-{0}', github.event.pull_request.number) || format('%s-{0}-{1}', github.run_id, github.run_attempt) }}" % (pfx, pfx)
 want = {"group": grp, "cancel-in-progress": cancel}
-if d.get("concurrency") != want:
+if key == "ci":   # v0.4 (R3): the group and the cancel expression of ci.yml are judged by ci-workflow-test.sh, which evaluates them for each kind of branch; here only that there is a block
+    if not (d.get("concurrency") or {}).get("group") or not (d.get("concurrency") or {}).get("cancel-in-progress"):
+        bad.append("ci's top-level concurrency block is missing or has no group or cancel-in-progress")
+elif d.get("concurrency") != want:
     bad.append("%s's top-level concurrency is not the reviewed block: %s" % (key, d.get("concurrency")))
 jobs = d.get("jobs") or {}
 for jid, j in jobs.items():
@@ -471,13 +482,6 @@ for k in supply-chain acceptance; do   # v0.4 part 2: scan.yml is gone; ci.yml's
 done
 case_conc ci-real                 ok  ci ""
 case_conc ci-missing              bad ci "d.pop('concurrency', None)"
-case_conc ci-cancels-every-ref    bad ci "d['concurrency']['cancel-in-progress'] = 'true'"
-case_conc ci-never-cancels        bad ci "d['concurrency']['cancel-in-progress'] = 'false'"
-case_conc ci-cancels-develop      bad ci "d['concurrency']['cancel-in-progress'] = d['concurrency']['cancel-in-progress'].replace(\"github.ref_name != 'develop' && \", '')"
-case_conc ci-cancels-hotfix       bad ci "d['concurrency']['cancel-in-progress'] = d['concurrency']['cancel-in-progress'].replace(\" && !startsWith(github.ref_name, 'hotfix/')\", '')"
-case_conc ci-run-group            bad ci "d['concurrency']['group'] = 'ci-\${{ github.run_id }}'"
-case_conc ci-fixed-group          bad ci "d['concurrency']['group'] = 'ci'"
-case_conc ci-other-prefix         bad ci "d['concurrency']['group'] = 'other-\${{ github.ref }}'"
 case_conc ci-job-level-added      bad ci "list(d['jobs'].values())[0]['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
 case_conc_raw ci-duplicate-key    bad ci "t = t.replace('\nconcurrency:\n', '\nconcurrency: {group: shared, cancel-in-progress: true}\nconcurrency:\n', 1)"
 case_conc supply-chain-daily-group-dropped bad supply-chain "d['jobs']['daily-audit'].pop('concurrency')"

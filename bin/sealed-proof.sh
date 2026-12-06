@@ -143,7 +143,7 @@ inside_tmp "$(dirname "$tmp/arch-nopkg/$victim")"
 # ---- rule 39: the real drivers ----
 apkdir=$out/apk; imgdir=$out/image
 "$BASHBIN" bin/build-apk.sh "${bwords[@]}" --source-dir "$src" --out "$apkdir" >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log" >&2; die "the sealed build failed"; }
-"$BASHBIN" bin/assemble-image.sh --variant "$variant" --version "$version" --archive "$archive" \
+FSCACHE_REVISION=0000000000000000000000000000000000000000 "$BASHBIN" bin/assemble-image.sh --variant "$variant" --version "$version" --archive "$archive" \
   --melange-repo "$melrepo" --keyring-dir "$keydir" --out "$imgdir" >"$tmp/assemble.log" 2>&1 \
   || { cat "$tmp/assemble.log" >&2; die "the sealed image assembly failed"; }
 
