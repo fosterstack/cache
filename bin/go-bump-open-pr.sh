@@ -127,7 +127,7 @@ PY
   done
   # No `git commit` here: main requires signed commits and a commit made in the runner is unsigned (cache#464 sat BLOCKED on one). The branch
   # is pushed at the commit this job started from (nothing new to sign) and the one commit is made through the API, which GitHub signs for the
-  # App's token (the same mechanism as bin/refresh-inputs.sh; REQ-REL-004-AC9). Any failure removes the branch and opens no pull request.
+  # App's token (the same mechanism as .github/scripts/refresh.sh; REQ-REL-004-AC9). Any failure removes the branch and opens no pull request.
   bump_installer
   bump_template
   base="$(git rev-parse HEAD)"

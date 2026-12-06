@@ -888,6 +888,7 @@ mappings:
   - ac: REQ-UAT-001-AC6
     evidence:
       - { type: shell-test, ref: "bin/persona-uat-file-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
       - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
   - ac: REQ-SUP-001-AC41
     evidence:
@@ -1641,130 +1642,137 @@ mappings:
       - { type: shell-test, ref: "bin/build-apk-test.sh" }
   - ac: REQ-REFRESH-001-AC1
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC2
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC3
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC4
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC5
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC6
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC7
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC8
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC10
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC11
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC12
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC13
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC14
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC15
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC16
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC17
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC18
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC19
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC20
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC21
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC22
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC23
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC24
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC25
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC26
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC27
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC28
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC29
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC30
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC31
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC32
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC33
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC34
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC35
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC36
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC37
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC38
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC39
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC40
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC41
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC42
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
+  - ac: REQ-REFRESH-001-AC43
+    evidence:
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
+  - ac: REQ-REFRESH-001-AC44
+    evidence:
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
+  - ac: REQ-REFRESH-001-AC45
+    evidence:
+      - { type: shell-test, ref: "bin/create-hotfix-test.sh" }
   - ac: REQ-ARCHIVE-001-AC1
     evidence:
       - { type: shell-test, ref: "bin/archive-test.sh" }
