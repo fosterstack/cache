@@ -50,26 +50,36 @@ if grep -q '^refused unset$' <<<"$calls" || grep -q 'positive control failed' "$
 else bad "R6 a lock-proof.sh without the revision passed the check: $calls"; fi
 
 # ---- sealed-proof.sh: its one call of the real assembler ----
-cutcall() {   # cutcall <sealed-proof.sh>: the lines of the assemble-image.sh call that builds the sealed image
-  awk 'f==0 && /bin\/assemble-image.sh --variant "\$variant" --version "\$version" --archive "\$archive"/ {f=1} f==1 {print} f==1 && !/\\$/ {exit}' "$1"
+cutcall() {   # cutcall <sealed-proof.sh> <archive word>: the lines of the assemble-image.sh call whose --archive is that word, to the end of its continuation lines
+  awk -v w="$2" 'f==0 && index($0, "bin/assemble-image.sh --variant \"$variant\" --version \"$version\" --archive " w) {f=1} f==1 {print} f==1 && !/\\$/ {exit}' "$1"
 }
-sealedrun() {   # sealedrun <sealed-proof.sh> <dir>: runs that call alone, with the proof's variables, from a directory holding bin/assemble-image.sh
+sealedrun() {   # sealedrun <sealed-proof.sh> <dir> <archive word> [tail]: runs that call alone ([tail] closes the negative's "if ...; then"), with the proof's variables, from a directory holding bin/assemble-image.sh
   local d=$2 call
   mkdir -p "$d/bin" "$d/tmp" "$d/imgdir"; cp "$work/assemble-image.sh" "$d/bin/assemble-image.sh"; : >"$d/calls"
-  call=$(cutcall "$1")
+  call=$(cutcall "$1" "$3")
   [ -n "$call" ] || { echo "no assemble-image.sh call found in $1"; return 1; }
+  call="$call${4:-}"
   ( cd "$d" && env -u FSCACHE_REVISION CALLS="$d/calls" bash -c 'BASHBIN=bash; variant=production; version=1.0.0; archive=a; melrepo=m; keydir=k; imgdir=imgdir; tmp=tmp
       die() { echo "die: $*" >&2; exit 1; }
       '"$call" ) >"$d/log" 2>&1 || true
   cat "$d/calls"
 }
-calls=$(sealedrun "$root/bin/sealed-proof.sh" "$work/sealed")
+calls=$(sealedrun "$root/bin/sealed-proof.sh" "$work/sealed" '"$archive"')
 if [ "$calls" != "" ] && ! grep -qv '^ok [0-9a-f]\{40\}$' <<<"$calls"; then ok "R6 sealed-proof.sh gives its assemble-image.sh call a 40-hex FSCACHE_REVISION when the caller exported none"
 else bad "R6 sealed-proof.sh: assemble-image.sh was called without a valid FSCACHE_REVISION: ${calls:-no call recorded; $(tail -3 "$work/sealed/log")}"; fi
 sed 's/FSCACHE_REVISION=[0-9a-f]\{40\} //' "$root/bin/sealed-proof.sh" >"$work/sealed-proof.broken"
 cmp -s "$work/sealed-proof.broken" "$root/bin/sealed-proof.sh" && bad "R6 the broken copy of sealed-proof.sh is the same file: the check cannot fail"
-calls=$(sealedrun "$work/sealed-proof.broken" "$work/sealedb")
+calls=$(sealedrun "$work/sealed-proof.broken" "$work/sealedb" '"$archive"')
 if grep -q '^refused unset$' <<<"$calls"; then ok "R6 a sealed-proof.sh that does not set the revision is caught (the assembler refuses it)"
 else bad "R6 a sealed-proof.sh without the revision passed the check: $calls"; fi
+# the negative call (the archive with one package deleted): the same two checks, on its own call, closed with ":; fi" because the cut ends at "; then"
+neg='"$tmp/arch-nopkg"'; negtail=$'\n:\nfi'
+calls=$(sealedrun "$root/bin/sealed-proof.sh" "$work/sealedn" "$neg" "$negtail")
+if [ "$calls" != "" ] && ! grep -qv '^ok [0-9a-f]\{40\}$' <<<"$calls"; then ok "R6 sealed-proof.sh gives its negative assemble-image.sh call (arch-nopkg) a 40-hex FSCACHE_REVISION when the caller exported none"
+else bad "R6 sealed-proof.sh: the negative assemble-image.sh call had no valid FSCACHE_REVISION: ${calls:-no call recorded; $(tail -3 "$work/sealedn/log")}"; fi
+sed 's/FSCACHE_REVISION=[0-9a-f]\{40\} //' "$root/bin/sealed-proof.sh" >"$work/sealed-proof.broken2"
+calls=$(sealedrun "$work/sealed-proof.broken2" "$work/sealednb" "$neg" "$negtail")
+if grep -q '^refused unset$' <<<"$calls"; then ok "R6 a sealed-proof.sh whose negative call does not set the revision is caught (the assembler refuses it)"
+else bad "R6 a sealed-proof.sh whose negative call has no revision passed the check: $calls"; fi
 echo "proof-revision-test: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

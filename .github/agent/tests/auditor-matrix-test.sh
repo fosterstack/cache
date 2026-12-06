@@ -23,7 +23,7 @@
 #   suppression/disp-01 disposition ; set-01/ deliberately inconsistent set
 #   policy/env-01 good-env env-02 non-main ; rule-01 no-bypass rule-02 bypass
 #   adjudicator/scenario-01 refusal scenario ; stub/fail-on-call/fake-github doubles
-# Run:  bash .github/agent/tests/auditor-matrix-test.sh   (CI: ci.yml, the required 'ci' job)
+# Run:  bash .github/agent/tests/auditor-matrix-test.sh   (CI: ci.yml, the required 'build' job)
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../../.." && pwd)"; cd "$repo"
 PY=python3
@@ -3346,13 +3346,13 @@ printf 'docs/exceptions.json\n' | "$PY" "$LC" --root "$lp" >/dev/null 2>&1; pins
 { eq "$pins" "0" && eq "$pins_copy" "1" && eq "$pins_docs" "1"; } \
   && ok || no "only the exact pin rulings path is exempt" "pins=$pins copy=$pins_copy docs=$pins_docs"
 
-begin "req18-ac1-suites-wired-into-required-allowlist-job" "ci.yml's required 'ci' job (one per chip) runs the layout check, the parser tests and the matrix suite from .github/agent/tests/"
+begin "req18-ac1-suites-wired-into-required-allowlist-job" "ci.yml's required 'build' job (one per chip) runs the layout check, the parser tests and the matrix suite from .github/agent/tests/"
 hy="$(python3 - <<'HH'
 import sys; sys.path.insert(0,".github/agent/fixtures/testlib")
 import pyyaml as yaml  # the vendored reader — never whatever PyYAML the host happens to have
-d=yaml.safe_load(open(".github/workflows/ci.yml")); j=d["jobs"]["ci"]
+d=yaml.safe_load(open(".github/workflows/ci.yml")); j=d["jobs"]["build"]
 st=j["steps"]; runs=[x.get("run","") for x in st]
-ok=(j.get("name")=="ci (${{ matrix.chip }})" and any("auditor-layout-check.py" in r for r in runs)
+ok=(j.get("name")=="build (${{ matrix.chip }})" and any("auditor-layout-check.py" in r for r in runs)
     and any(".github/agent/tests/auditor-matrix-test.sh" in r for r in runs)
     and any(".github/agent/tests/auditor-parser-tests.sh" in r for r in runs)
     and not any(("continue-on-error" in x) or ("if" in x) for x in st if "auditor-" in x.get("run","")))
@@ -3361,13 +3361,13 @@ HH
 )"
 eq "$hy" "OK" && ok || no "layout check + suites, unconditional, in the required ci job" "$hy"
 
-begin "req18-ac2-python-100pct-coverage-gate" "the required 'ci' job runs the auditor Python gate unconditionally with the hash-pinned tool; the checker fails any uncovered statement, and any exclusion that is reasonless, stale, or hides executed code"
+begin "req18-ac2-python-100pct-coverage-gate" "the required 'build' job runs the auditor Python gate unconditionally with the hash-pinned tool; the checker fails any uncovered statement, and any exclusion that is reasonless, stale, or hides executed code"
 cg="$(python3 - <<'CC'
 import sys; sys.path.insert(0,".github/agent/fixtures/testlib")
 import pyyaml as yaml
-j=yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["ci"]
+j=yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["build"]
 g=[x for x in j["steps"] if ".github/agent/tests/coverage-gate.sh" in x.get("run","")]
-ok=(j.get("name")=="ci (${{ matrix.chip }})" and len(g)==1 and "--require-hashes" in g[0]["run"]
+ok=(j.get("name")=="build (${{ matrix.chip }})" and len(g)==1 and "--require-hashes" in g[0]["run"]
     and ".github/agent/coverage-requirements.txt" in g[0]["run"]
     and "if" not in g[0] and "continue-on-error" not in g[0])
 print("OK" if ok else "BAD")
@@ -3458,11 +3458,11 @@ IV
 { eq "$rcg" "0" && eq "$rcb" "0" && eq "$idv" "OK"; } \
   && ok || no "claims logged exactly, token never; malformed token warns" "rc_good=$rcg rc_bad=$rcb verdict=$idv"
 
-begin "req18-requirements-resolve-in-required-job" "the required ci job resolves both hash-pinned auditor requirement files (a lone pydantic-core bump broke the SDK install twice), and Dependabot moves pydantic + pydantic-core together"
+begin "req18-requirements-resolve-in-required-job" "the required build job resolves both hash-pinned auditor requirement files (a lone pydantic-core bump broke the SDK install twice), and Dependabot moves pydantic + pydantic-core together"
 rq="$(python3 - <<'RQ'
 import sys; sys.path.insert(0,".github/agent/fixtures/testlib")
 import pyyaml as yaml
-j=yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["ci"]
+j=yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["build"]
 st=[x for x in j["steps"] if "--dry-run" in x.get("run","") and "--require-hashes" in x.get("run","")]
 d=yaml.safe_load(open(".github/dependabot.yml"))
 pip=[u for u in d["updates"] if u.get("package-ecosystem")=="pip" and u.get("directory")=="/.github/agent"]
