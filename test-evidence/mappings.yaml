@@ -839,6 +839,24 @@ mappings:
       - { type: shell-test, ref: "bin/persona-uat-file-test.sh" }
       - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
       - { type: shell-test, ref: "bin/agent-credential-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC1
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC2
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC3
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC4
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC6
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC7
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
   - ac: REQ-SUP-001-AC41
     evidence:
       - { type: shell-test, ref: ".github/agent/tests/release-age-gone-test.sh" }

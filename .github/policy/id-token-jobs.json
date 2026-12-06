@@ -47,6 +47,11 @@
    "reason": "OpenSSF Scorecard publishes its results with the job's OIDC token"
   },
   {
+   "workflow": "promote.yml",
+   "job": "personas",
+   "reason": "Persona UAT on the promoted candidate (REQ-PROMOTE-001-AC6): a federated identity token for the model provider in the persona-uat environment; it signs nothing and publishes nothing; contents read and packages read (the private candidate)"
+  },
+  {
    "workflow": "persona-uat.yml",
    "job": "persona-uat-rc",
    "reason": "Persona UAT, release-candidate run, called by release.yml (REQ-UAT-001-AC1): a federated identity token for the model provider in the persona-uat environment; it signs no provenance and publishes nothing; contents read, no registry credential"
