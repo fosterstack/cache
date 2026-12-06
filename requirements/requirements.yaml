@@ -1884,6 +1884,9 @@ requirements:
     introduced: v0.3.0
     origin: automatic patch releases (approved by the maintainers Oct 2, with the floating-tags amendment)
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: >-
+      The automatic patch release from main (decide, sign-tag, cut, patch-notes) is gone from release.yml with v0.4 piece 8 (REQ-REL-017); the hotfix flow (piece 9) replaces it. Its scripts and tests stay until piece 9 reuses or removes them.
     notes: >
       AC14: the refusals protect AC8's release manager sentence and leave AC8's text untouched. No line is exempt: the
       refusals apply to every line of the changelog inputs and a generated tag's notes, a '### VEX' section's lines
@@ -5373,4 +5376,144 @@ requirements:
         when: "the letter was drafted for that month"
         then: "it listed exactly those releases and no other; removed from v0.3 with the letter"
         verification: { method: inspection, release_blocking: false }
+        status: approved
+
+  - id: REQ-REL-017
+    title: Release runs only on the owner's signed tag
+    statement: >
+      A release (minor or major) shall start only from the owner's signed tag vX.Y.Z, pushed on the latest commit of release/vX.Y.
+      Nothing else starts it: no branch push, no schedule, no manual run. Its first job, verify, checks the tag, the commits and the candidate before
+      any job that holds a key, a secret, an environment or a write token starts. The release image is built once per chip under Witness
+      and shall match the candidate that CI built and the personas tested, bit for bit (same image digests), or the run stops. The release key signs (every
+      signature with its Rekor entry, no keyless signing anywhere), the images are published to the public registries and the GitHub release is
+      made as before; then the job merge merges the tagged commit of release/vX.Y into main and main into develop, as merge commits. Release
+      no longer rebuilds a second time to compare, no longer re-runs scanners, acceptance or runtime checks (CI and Promote ran them on the same
+      candidate), and no longer decides, tags or notes an automatic patch from main (the hotfix flow replaces that: v0.4 piece 9).
+      Assumptions about the candidate step (v0.4 piece 5, another lane) are in the notes; they are the one place to change when that step differs.
+    source: ["docs/ratify/2026-12-03-cicd-gitflow-v04.md (piece 8, Decided 1, 2)", "docs/ratify/2026-12-04-cicd-v04-workflows.md (Release)", ".github/workflows/release.yml"]
+    tier: community
+    introduced: v0.4.0
+    origin: the owner's v0.4 order, Dec 3 and Dec 4 2026 ("Release on your tag")
+    confidence: documented
+    notes: >
+      Candidate (assumed of piece 5): the private package ghcr.io/fosterstack/cache-candidates; for a commit C of release/vX.Y whose VERSION file holds
+      x.y.z, the production image is tagged x.y.z-g<first 7 hex of C> and the fips image x.y.z-g<first 7 hex of C>-fips; each tag's manifest digest (the index
+      for two chips) is the digest Build's digests.json calls image-production and image-fips. Check runs of CI are named "ci (amd64)" and "ci (arm64)"
+      (docs/ratify/2026-12-04-v04-status-checks.md). Check (REQ-CHAIN-006) stays only as far as the dependency evidence needs it: govulncheck on the amd64 chip,
+      its record bound and signed as before. Snapshot mode (scan.yml and main-candidate-rescan.yml call it until the CI piece deletes them) and its
+      Rebuild jobs stay unchanged for those callers and are removed with them. Publishing still pushes Build's own image layouts (bit-identical to the
+      candidate once compare passes) with the tools it uses today.
+      Interfaces the tests call. (1) bin/release-tag-verify.sh TAG, run in a clone with tags and the remote branches fetched (remote origin), env GITHUB_REPOSITORY, GH_TOKEN,
+      GITHUB_SHA unused; it reads the tag signers from origin/main:.github/policy/allowed_signers and the GitHub web-flow key from origin/main:.github/policy/github-web-flow.gpg,
+      never from the tag's own tree; it asks `gh api repos/$GITHUB_REPOSITORY/commits/<sha>/check-runs` for the check runs and `skopeo inspect --format '{{.Digest}}'
+      docker://ghcr.io/fosterstack/cache-candidates:<candidate tag>` for the candidates (skopeo and gh found on PATH); on success it writes ./candidate.json
+      {"tag","commit","version","production","fips"} and exits 0; on refusal exits 1 with one stderr line "release-tag-verify: <what>" and writes no candidate.json.
+      (2) bin/release-candidate-compare.sh CANDIDATE.json DIGESTS.json: exit 0 only when image-production and image-fips of DIGESTS.json equal
+      production and fips of CANDIDATE.json; else exit 1 and one stderr line "release-candidate-compare: <variant> differs: build <digest>, candidate <digest>".
+      (3) bin/release-merge.sh TARGET SOURCE_COMMIT incoming|keep MESSAGE, run in a clone with remote origin, env none required: fetches origin TARGET, if SOURCE_COMMIT is
+      already an ancestor of it prints "release-merge: TARGET already holds SOURCE_COMMIT" and exits 0; else makes a merge commit (parents: TARGET's tip first, SOURCE_COMMIT second;
+      author and committer from the environment) with the file VERSION taken from the source when `incoming`, from the target when `keep`, whenever both sides changed it;
+      any other conflict: exit 1, nothing pushed; pushes the commit to origin TARGET without force and exits 0.
+    acceptance_criteria:
+      - id: REQ-REL-017-AC1
+        given: "the file .github/workflows/release.yml"
+        when: "its triggers are read"
+        then: "the push of a tag matching v*.*.* is the only event that starts a release: there is no branch push, no schedule and no workflow_dispatch; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC2
+        given: "release.yml on a tag push"
+        when: "its job graph is read"
+        then: "verify is the first job (it needs nothing); it holds exactly contents read, checks read and packages read, no id-token, no environment and no secret; every other job of the tag path needs it, directly or through the jobs it needs; the jobs are verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, release-verify, release, merge, live-test-release and release-failed, plus rebuild-apk and rebuild-assemble that run in snapshot mode only"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC3
+        given: "a clone where the tag, its commits and the candidate are all as release needs them"
+        when: "bin/release-tag-verify.sh runs on the tag vX.Y.Z"
+        then: "it exits 0 and writes candidate.json holding the tag, the tagged commit, the version x.y.z, and the production and fips digests the registry shows for that commit's candidate tags"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC4
+        given: "a tag that is lightweight, or annotated but unsigned, or signed by a key not listed in origin/main's allowed_signers (even when the tag's own tree lists it), or whose name is not vX.Y.Z"
+        when: "bin/release-tag-verify.sh runs on it"
+        then: "it exits 1 naming the tag problem and writes no candidate.json"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC5
+        given: "a signed tag whose commit is not the latest commit of origin/release/vX.Y (a later commit exists, or the branch is missing), or whose version differs from the VERSION file at that commit"
+        when: "bin/release-tag-verify.sh runs on it"
+        then: "it exits 1 naming the branch or the version and writes no candidate.json"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC6
+        given: "a commit reachable from the tag but not from origin/main that is unsigned, signed by a key not allowed, or whose signature does not verify"
+        when: "bin/release-tag-verify.sh runs on the tag"
+        then: "it exits 1 naming that commit; a commit signed by an allowed ssh signer, or by the GitHub web-flow key pinned in origin/main, is accepted"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC7
+        given: "a tagged commit whose check run ci (amd64) or ci (arm64) is missing, not completed or not successful"
+        when: "bin/release-tag-verify.sh runs on the tag"
+        then: "it exits 1 naming the check and writes no candidate.json"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC8
+        given: "a tagged commit whose production or fips candidate tag the private registry does not show, or answers with an error other than not found"
+        when: "bin/release-tag-verify.sh runs on the tag"
+        then: "it exits 1 naming the candidate tag and writes no candidate.json"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC9
+        given: "a candidate.json and a digests.json from Build"
+        when: "bin/release-candidate-compare.sh runs"
+        then: "it exits 0 only when image-production and image-fips equal the candidate's production and fips; a differing, missing or malformed digest exits 1 naming the variant and both digests"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC10
+        given: "release.yml"
+        when: "the jobs compare, release-verify and release are read"
+        then: "compare needs verify and build-assemble, holds contents read only and no secret, downloads the verify job's candidate.json and runs bin/release-candidate-compare.sh against Build's digests; release-verify needs compare, sign and sign-check and no longer verifies a Rebuild record or an apk comparison; release needs verify, compare, release-verify and hostile-verdict, so nothing is published unless the image digests are the candidate's"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC11
+        given: "release.yml and the policy files it is judged with"
+        when: "the jobs are listed"
+        then: "there is no job decide, sign-tag, cut, patch-notes, patch-failed, sign-rebuild, release-compare, persona-uat-rc or persona-uat-compliance; rebuild-apk and rebuild-assemble run only when mode is snapshot; the only jobs in the environment sign and the only jobs with id-token write are sign and sign-check; .github/policy/id-token-jobs.json lists exactly those for release.yml"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC12
+        given: "the Check stage on a tag"
+        when: "check-govulncheck, check, sign-check and release-verify are read"
+        then: "check is one job on the amd64 runner whose only witnessed step is the scanners step, which runs only bin/check-govulncheck.py (no scanner, acceptance, runtime, FIPS, artifact or guide check runs in the release); sign-check signs that one record and the release files; release-verify checks that one record and binds the govulncheck stream as before; the record lists of bin/chain-verify.py (check-list, sign-records, release policy stages) take one runner and one record, and the stage rebuild is no stage of the release policy template"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC13
+        given: "a clone where origin/main and origin/develop each hold a VERSION that differs from the release's"
+        when: "bin/release-merge.sh merges the tagged commit into main with `incoming`, then main into develop with `keep`"
+        then: "each call adds one merge commit (the target's tip first parent, the source second) and pushes it without force; main ends with the release's VERSION and develop keeps its own VERSION; a call whose source the target already holds changes nothing and exits 0"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC14
+        given: "a merge where a file other than VERSION conflicts, or where the push is refused"
+        when: "bin/release-merge.sh runs"
+        then: "it exits 1, pushes nothing, and leaves the target branch unchanged"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC15
+        given: "release.yml"
+        when: "the job merge is read"
+        then: "it needs release only; it runs in the environment agent with contents read, takes the auditor App's installation token for contents write on this repository alone, merges the tagged commit (not the branch tip) of release/vX.Y into main with bin/release-merge.sh incoming, then main into develop with keep; it holds no key, no identity token and no registry credential"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC16
+        given: "a tag run of release.yml in which any job failed or the release job was cancelled"
+        when: "the run ends"
+        then: "the job release-failed (needs every job of the tag path) opens one issue naming the tag, the result and the run, and nothing retries; it holds contents read and issues write only"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-017-AC17
+        given: "the jobs verify, compare and merge and the scripts they run"
+        when: "they are read"
+        then: "they install no tool: they use git, gh, jq, skopeo and python3 as the runner has them; every action they use is pinned to a full commit hash with its version comment; no step signs keylessly"
+        verification: { method: ci-workflow, release_blocking: true }
         status: approved

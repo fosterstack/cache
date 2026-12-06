@@ -836,6 +836,8 @@ STARTS_FROM = {"rebuild": ("build",), "check": ("build",), "sign": ("build",), "
 
 
 def cmd_stage_start(a):
+    if a.stage not in load_json(a.policy, "policy").get("stages", {}):
+        refuse(a.previous, "stage %s is not a stage of the policy (policy)" % a.stage)
     if a.previous not in STARTS_FROM.get(a.stage, ()):
         refuse(a.previous, "stage %s does not start from the %s stage's record (stage)" % (a.stage, a.previous))
     try:
@@ -859,8 +861,8 @@ def cmd_stage_start(a):
 
 # ---- Release's two refuse-only bindings (PR 4; advisor read-back verifier-bindings) -------------------------------------------------------
 # Both are new commands run by Release's first witnessed step only. They add refusals and change no existing subcommand, pin or message.
-CHECK_RECORDS = ("scanners", "acceptance", "runtime")        # a Check job's three records, by step name (REQ-CHAIN-007-AC16)
-CHECK_RUNNERS = ("ubuntu-24.04", "ubuntu-24.04-arm")        # the two chips; each makes all three records, so a record is named by its runner and its step
+CHECK_RECORDS = ("scanners",)        # the Check job's one record, by step name: govulncheck (REQ-REL-017-AC12)
+CHECK_RUNNERS = ("ubuntu-24.04",)        # the one chip that runs Check (govulncheck reads the Go code, not the chip); a record is named by its runner and its step
 MATERIAL_TYPE = "https://witness.dev/attestations/material/v0.1"
 MATERIAL_FILE = "witness-build/digests.json"
 
@@ -1090,7 +1092,7 @@ def cmd_check_list(a):
     try:
         runners = sorted(os.listdir(a.dir))
     except OSError:
-        refuse("check", "missing: the Check records directory %s is unreadable" % a.dir)
+        refuse("check", "missing: the Check records directory %s is unreadable (expected: %s)" % (a.dir, ", ".join("%s/witness-%s" % (r, n) for r in CHECK_RUNNERS for n in CHECK_RECORDS)))
     for r in runners:
         if r not in CHECK_RUNNERS:
             refuse("check", "extra: %s is not one of the Check runners (%s)" % (r, ", ".join(CHECK_RUNNERS)))
@@ -1147,7 +1149,6 @@ RC_RECORDS = (
     ("build", "witness-build/build-collection.json"),
     ("sign", "provenance/provenance.json"),
     ("rekor", "provenance/provenance.rekor.json"),
-    ("rebuild", "witness-rebuild/rebuild-collection.json"),
     *(("%s-%s" % (n, r), "witness-check/%s/witness-%s/%s-collection.json" % (r, n, n)) for r in CHECK_RUNNERS for n in CHECK_RECORDS),
     ("hostile_verdict", "hostile-results/hostile-results.json"),
 )
@@ -1164,9 +1165,6 @@ def _rc_stages(rec, pol_path):
     cmd_stage_start(argparse.Namespace(stage="release", previous="sign", rekor_entries=None,
                                        record=rec("provenance/provenance.json"), digests=digests,
                                        policy=pol_path))
-    cmd_stage_start(argparse.Namespace(stage="release", previous="rebuild", rekor_entries=None,
-                                       record=rec("witness-rebuild/rebuild-collection.json"),
-                                       digests=digests, policy=pol_path))
     cmd_check_list(argparse.Namespace(policy=pol_path, digests=digests, dir=rec("witness-check")))
 
 

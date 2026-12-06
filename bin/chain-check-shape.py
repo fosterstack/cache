@@ -4,13 +4,13 @@ acceptance stages. Each judge prints `ok` or the list of faults and exits 1 on a
 known-good fixture and on mutated copies (a judge that cannot fail proves nothing), then applies it to the real repository, which is
 RED until PR 3 is implemented. Finite grammars and allowlists only; no shell analysis (final PR 1 design, advisor decision b).
 
-  stage FILE            REQ-CHAIN-006-AC1: the Check jobs of release.yml (FILE) are an ALLOWLIST: check-govulncheck (credential-free, builds govulncheck) and ONE job `check`: needs exactly check-govulncheck
-                        and build-assemble; runs-on ${{ matrix.runner }} with a matrix over exactly ubuntu-24.04 and ubuntu-24.04-arm; permissions exactly contents read (no identity token, no environment, no
-                        job output); no per-chip job; steps EXACTLY, in order: checkout, the checksum-pinned installs, the govulncheck hand-over, the digest-pinned downloads (images exactly once), THREE
-                        `bash bin/witnessed-local.sh STEP bin/check-phase.sh STEP` steps (STEP scanners, acceptance, runtime), the records-list step, and the uploads witness-check-R, check-results-R and
-                        check-records-R (R the matrix runner)
-  signcheck FILE        REQ-CHAIN-006-AC1, REQ-REL-011-AC1: the sign-check job of release.yml: environment sign, id-token for the KMS role, the downloads and the one sign-records call for both chips,
-                        one signing step per chip, the uploads signed-witness-check-R
+  stage FILE            REQ-CHAIN-006-AC1, REQ-REL-017-AC12: the Check jobs of release.yml (FILE) are an ALLOWLIST: check-govulncheck (credential-free, builds govulncheck) and ONE job `check`: needs exactly check-govulncheck
+                        and build-assemble; runs-on the literal ubuntu-24.04 (no matrix, no strategy, no arm64 chip); permissions exactly contents read (no identity token, no environment, no
+                        job output); no per-chip job; steps EXACTLY, in order: checkout, the checksum-pinned witness and Go installs (no grype, no osv-scanner), the govulncheck hand-over, the digest-pinned downloads
+                        (no images), ONE `bash bin/witnessed-local.sh scanners bin/check-phase.sh scanners` step (no acceptance, runtime or other witnessed step), the records-list step for the one record witness-scanners,
+                        and the uploads witness-check-ubuntu-24.04, check-results-ubuntu-24.04 and check-records-ubuntu-24.04 (the literal runner, never a matrix expression)
+  signcheck FILE        REQ-CHAIN-006-AC1, REQ-REL-011-AC1, REQ-REL-017-AC12: the sign-check job of release.yml: environment sign, id-token for the KMS role, the downloads and the one sign-records call for the one runner
+                        (one record, scanners), one signing step, the uploads signed-witness-check-ubuntu-24.04
   oldcheck ROOT         the per-chip and per-phase Check files and names (check-stage.sh, check-phase-STEP.sh, stage-verify.yml, check-arm64, records-arm64) are gone
   installs FILE JSON    REQ-CHAIN-006-AC4 (round 1 F2): the check job runs `bash bin/install-scanner.sh S` for every scanner S in the scanners list JSON
                         (.github/policy/scanners.json) and for none it does not list.
@@ -21,11 +21,13 @@ RED until PR 3 is implemented. Finite grammars and allowlists only; no shell ana
                         STEPS takes the same three names and this copy is deleted in favour of it.
   cluster FILE          REQ-CHAIN-006-AC14: bin/acceptance-k8s.sh creates its cluster with exactly CLUSTER (the node image by digest) and no action.
   suites FILE           REQ-CHAIN-006-AC5: acceptance.yml's job runs the shared suite scripts (one copy of each suite).
-  script FILE           REQ-CHAIN-006-AC1, AC3: bin/check-phase.sh is `set -euo pipefail`, the chip case (uname -m), then ONE fixed `case "$1"` with
-                        exactly the phases of PHASES (each with exactly its commands, in order; govulncheck only when the chip is amd64, check-artifacts told --arch "$arch") and nothing else.
+  script FILE           REQ-CHAIN-006-AC1, AC3, REQ-REL-017-AC12: bin/check-phase.sh is `set -euo pipefail`, then ONE fixed `case "$1"` with exactly the one phase `scanners`, whose only command is
+                        `python3 -I -B bin/check-govulncheck.py ...` (no check-scan, check-acceptance, check-fips, check-artifacts or check-guide anywhere in the script), and nothing else. The chip case (uname -m) is
+                        optional, and with it govulncheck may sit in an amd64 guard (the one runner is amd64).
   records JSON          REQ-CHAIN-006-AC13 (rule 66): .github/policy/chain-records.json has no row for the old acceptance record and has a row
                         for the Witness collection naming Check as a producer and `release` as consumer. [P: the table's shape is PR 1's]
-  graph FILE            REQ-CHAIN-006-AC2: release.yml job graph (check beside rebuild; sign-check after check; the release job waits for all four signing jobs).
+  graph FILE            REQ-CHAIN-006-AC2, REQ-REL-017-AC4, AC12: release.yml job graph (check needs check-govulncheck and build-assemble; sign-check after check and sign; every Check job needs verify; the release job
+                        waits for check, sign and sign-check; no sign-rebuild or release-compare job).
   plain FILE...         REQ-CHAIN-006-AC8: the check scripts know nothing about signing (text scan, comments and quotes included). Applied to
                         check-scan/fips/acceptance/guide; bin/check-phase.sh is judged by `script` alone (its pinned lines name Build's
                         witness-build/ directory, advisor ruling Q3).
@@ -41,20 +43,24 @@ import guide_plan_judge   # noqa: E402
 CHECKOUT_WITH = ({"persist-credentials": "false"}, {"persist-credentials": "false", "fetch-depth": "0"})   # fetch-depth 0: the version script reads the tags
 PIN = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 DOWN = {"digests", "dist", "locks", "images"}   # Build's artifacts (Check's previous stage is Build; Sign's provenance is Release's to verify); images travel as files (OCI tarballs)
-RECORD_DIRS = "witness-scanners\nwitness-acceptance\nwitness-runtime"           # PR 2's helper writes witness-STEP/STEP-collection.json
-RUNNER = "${{ matrix.runner }}"
-RUNNERS = ["ubuntu-24.04", "ubuntu-24.04-arm"]   # the two chips of the one check job (REQ-CHAIN-006-AC1)
+RECORD_DIRS = "witness-scanners"           # PR 2's helper writes witness-STEP/STEP-collection.json; the one record of the release's Check (REQ-REL-017-AC12)
+RUNNER = "ubuntu-24.04"                    # the literal runner: no matrix expression (REQ-REL-017-AC12)
+RUNNERS = [RUNNER]                         # the one runner of the Check stage
 UP = {"witness-check-" + RUNNER: RECORD_DIRS, "check-results-" + RUNNER: "check-results", "check-records-" + RUNNER: "check-records.json"}   # artifact name -> the path(s) it may carry
-STEPS = ["scanners", "acceptance", "runtime"]
-SCANNERS = ["grype", "osv-scanner"]   # the release scanners bin/check-scan.sh runs, in .github/policy/scanners.json order; the `installs` judge holds this list to that file
+STEPS = ["scanners"]                       # the one witnessed step of the Check job
+HELPER_STEPS = ["scanners", "acceptance", "runtime"]   # the closed step list of the witnessed helpers (bin/witnessed-local.sh arg_map, bin/witness-sign-staged.sh): REQ-REL-017 does not shrink it
+SCANNERS = []                         # the image scanners (grype, osv-scanner) are no longer installed in the Check job (REQ-REL-017-AC12); the `installs` judge holds the job to that
+IMAGE_SCANNERS_GONE = ["grype", "osv-scanner"]
 GO_INSTALL = "bash bin/install-scanner.sh go"          # the pinned toolchain govulncheck is built with (an installer of its own; not a scanner)
-REC_LINE = 'bash bin/check-records-digests.sh "$LEG" check-records.json witness-scanners witness-acceptance witness-runtime'   # the script writes the runner's list of its three record folders itself, a file Sign compares (REQ-REL-011-AC1); no job output
-REC_ENV = {"LEG": "${{ matrix.runner }}"}
+REC_LINE = 'bash bin/check-records-digests.sh ubuntu-24.04 check-records.json witness-scanners'   # the script writes the runner's list of its one record folder itself, a file Sign compares (REQ-REL-011-AC1, REQ-REL-017-AC12: the literal runner); no job output
+REC_LINE_ENV = 'bash bin/check-records-digests.sh "$LEG" check-records.json witness-scanners'    # the same step with the runner in an env LEG that is the literal runner
+REC_LINES = (REC_LINE, REC_LINE_ENV)
+REC_ENV = {"LEG": "ubuntu-24.04"}
 SNAPSHOT_IF = "${{ inputs.mode != 'snapshot' }}"
 # check-govulncheck has no needs, so a push to main or the daily run (which run only the patch tag jobs) would start it: it also names the runs that start the chain
-GV_IF = "${{ inputs.mode != 'snapshot' && ((github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/'))) || inputs.dry-run == true) }}"
+# REQ-REL-017: release.yml runs on a pushed tag (or a snapshot call), never on a branch push or a dry run, and check-govulncheck needs verify (so it skips with it): its `if` is the snapshot guard or none
+GV_IF = SNAPSHOT_IF
 CHECK_NEEDS = ["check-govulncheck", "build-assemble"]
-CHECK_STRATEGY = {"matrix": {"runner": RUNNERS}}
 GV_BUILD = "check-govulncheck"   # REQ-REL-011-AC1 (advisor, Oct 23; Witness review F9): the job with no credential that builds govulncheck; the check job (no identity token) only installs what it hands over
 GV_BUILD_LINE = "bash bin/install-scanner.sh govulncheck"
 GV_PACK_LINE = "bash bin/pack-govulncheck.sh"   # the one build step; the artifact it uploads is the hand-over (download-artifact fails the step on a digest mismatch; no override is allowed)
@@ -62,7 +68,7 @@ GV_HAND_LINE = "bash bin/unpack-govulncheck.sh"
 GV_OUTPUT = {"artifact-id": "${{ steps.upload.outputs.artifact-id }}"}   # the Check job downloads by this id, so an artifact another job uploads under the same name is not the one it gets
 GV_IDS = "${{ needs.check-govulncheck.outputs.artifact-id }}"
 SOURCE_SCANNERS = ["govulncheck"]   # ruling G (advisor Oct 12): the source scanners of .github/policy/scanners.json `source_scanners`, installed after Go, run by bin/check-govulncheck.py
-PHASE_LINE = {s: "bash bin/witnessed-local.sh %s bin/check-phase.sh %s" % (s, s) for s in STEPS}   # the one script runs all three phases; the step name is its argument
+PHASE_LINE = {s: "bash bin/witnessed-local.sh %s bin/check-phase.sh %s" % (s, s) for s in STEPS}   # the one script runs the one phase; the step name is its argument
 _here = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("chain_test_shape", os.path.join(_here, "chain-test-shape.py"))
 _test_shape = importlib.util.module_from_spec(_spec)
@@ -110,19 +116,10 @@ def control_chars(raw):
 CHIP = [  # bin/check-phase.sh after `set -euo pipefail`: the chip comes from uname -m, never from an argument; any other chip stops the script
     ("lit", 'case "$(uname -m)" in'), ("lit", "x86_64) arch=amd64 ;;"), ("lit", "aarch64) arch=arm64 ;;"),
     ("lit", '*) echo "unknown chip: $(uname -m)" >&2; exit 2 ;;'), ("lit", "esac")]
-PHASES = {  # rules 55, 72, 79; the phases are split so that no witnessed command nears the 9-minute cap (rule 68, amended)
-    "scanners": [r"bash bin/check-scan\.sh --scanners \.github/policy/scanners\.json --digests witness-build/digests\.json --images images --archives dist --out check-results",
-                 r'if \[ "\$arch" = amd64 \]; then',   # govulncheck reads the source, not the chip: it runs once, on the amd64 chip
-                 r"python3 -I -B bin/check-govulncheck\.py --scanners \.github/policy/scanners\.json --out check-results",
-                 r"fi"],
-    "acceptance": [r"bash bin/check-acceptance\.sh gradle --digests witness-build/digests\.json --images images --out check-results",
-                   r"bash bin/check-acceptance\.sh maven --digests witness-build/digests\.json --images images --out check-results"],
-    "runtime": [r"bash bin/check-acceptance\.sh egress --digests witness-build/digests\.json --images images --out check-results",
-                r"bash bin/check-acceptance\.sh k8s --digests witness-build/digests\.json --images images --out check-results",
-                r"bash bin/check-fips\.sh --digests witness-build/digests\.json --images images --out check-results",
-                r'bash bin/check-artifacts\.sh --arch "\$arch" --digests witness-build/digests\.json --images images --archives dist --out check-results',
-                r"bash bin/check-guide\.sh --guide docs/verify-release\.md --digests witness-build/digests\.json --images images --out check-results"],
+PHASES = {  # REQ-REL-017-AC12: the release's Check runs the one phase scanners, and in it only bin/check-govulncheck.py (the other phases and scripts are not run by the release; rules 55, 72, 79 as they stood)
+    "scanners": [r"python3 -I -B bin/check-govulncheck\.py --scanners \.github/policy/scanners\.json --out check-results"],
 }
+REMOVED_CHECKS = ["check-scan.sh", "check-acceptance.sh", "check-fips.sh", "check-artifacts.sh", "check-guide.sh"]   # scripts the release's Check no longer runs (REQ-REL-017-AC12)
 SCRIPTS = ["bin/check-phase.sh", "bin/check-scan.sh", "bin/check-govulncheck.py", "bin/check-fips.sh", "bin/check-artifacts.sh", "bin/check-acceptance.sh", "bin/check-guide.sh",
            "bin/acceptance-gradle.sh", "bin/acceptance-gradle-capped.sh", "bin/acceptance-maven.sh", "bin/acceptance-maven-capped.sh",
            "bin/acceptance-egress.sh", "bin/acceptance-k8s.sh", "bin/acceptance-serve.sh"]
@@ -143,7 +140,7 @@ def load(path):
     return yaml.load(open(path), Loader=yaml.BaseLoader)
 
 
-CHECK_DOWNLOADS = [("digests", "witness-build"), ("dist", "dist"), ("images", "images")]   # the inputs bin/check-phase.sh reads
+CHECK_DOWNLOADS = [("digests", "witness-build"), ("dist", "dist")]   # the inputs the Check job may download; no images (REQ-REL-017-AC12); dist is optional (only the removed archive scan read it)
 
 
 def exact_steps(label, steps, want, what):
@@ -155,10 +152,16 @@ def exact_steps(label, steps, want, what):
         bad.append("%s must have exactly its %d listed steps (%s), found %d" % (label, len(want), what, len(steps)))
     for i, (s, (kind, arg)) in enumerate(zip(steps, want), 1):
         extra = {"upid": {"id"}}.get(kind, set())
-        if kind == "run" and arg == REC_LINE:
-            extra = {"env"}
-            if isinstance(s, dict) and s.get("env") != REC_ENV:
-                bad.append("%s step %d: the records step must carry exactly env LEG: ${{ matrix.runner }}: %s" % (label, i, s.get("env")))
+        if kind == "rec":
+            kind, extra = "run", {"env"}
+            if isinstance(s, dict) and (s.get("run") or "").strip() == REC_LINE_ENV:
+                arg = REC_LINE_ENV
+                if s.get("env") != REC_ENV:
+                    bad.append("%s step %d: the records step must carry exactly env LEG: ubuntu-24.04 (the literal runner): %s" % (label, i, s.get("env")))
+            else:
+                arg = REC_LINE
+                if isinstance(s, dict) and "env" in s:
+                    bad.append("%s step %d: the records step that names the literal runner in its command carries no env: %s" % (label, i, s.get("env")))
         if not isinstance(s, dict) or set(s) - ({"name", "uses", "with", "run"} | extra):
             bad.append("%s step %d: keys not allowed (an if, env or shell would change what runs): %s" % (label, i, sorted(s) if isinstance(s, dict) else s)); continue
         u, w, r = (s.get("uses") or ""), s.get("with") or {}, (s.get("run") or "").strip()
@@ -188,8 +191,11 @@ def gv_job(j):
     if not isinstance(j, dict):
         return ["%s is not a job" % GV_BUILD]
     bad = []
-    if set(j) - {"if"} != {"runs-on", "permissions", "outputs", "steps"}:
-        bad.append("%s may hold exactly runs-on, permissions, outputs and steps (and the snapshot `if`; no needs, env, environment, container): %s" % (GV_BUILD, sorted(j)))
+    if set(j) - {"if", "needs"} != {"runs-on", "permissions", "outputs", "steps"}:
+        bad.append("%s may hold exactly runs-on, permissions, outputs and steps (and needs verify, and the snapshot `if`; no env, environment, container): %s" % (GV_BUILD, sorted(j)))
+    nd = j.get("needs")
+    if nd not in ("verify", ["verify"]):
+        bad.append("%s must need exactly verify (REQ-REL-017-AC4: every job of the tag path needs verify), got %r" % (GV_BUILD, nd))
     bad += snapshot_guard(GV_BUILD, j)
     if j.get("runs-on") != "ubuntu-24.04":
         bad.append("%s must run on the GitHub-hosted ubuntu-24.04 runner, got %r" % (GV_BUILD, j.get("runs-on")))
@@ -203,15 +209,14 @@ def gv_job(j):
 
 
 def snapshot_guard(label, j):
-    """The two check jobs may carry an `if`, only the snapshot guard (the snapshot mode builds and checks nothing of a release)."""
-    want = GV_IF if label == GV_BUILD else SNAPSHOT_IF
-    if (label == GV_BUILD and "if" not in j) or ("if" in j and j["if"] != want):
-        return ["%s may carry only the `if` %s, found %r" % (label, want, j["if"])]
+    """The two check jobs may carry an `if`, only the snapshot guard (the snapshot mode builds and checks nothing of a release); release.yml has no branch push and no dry run, so no ref guard remains."""
+    if "if" in j and j["if"] != SNAPSHOT_IF:
+        return ["%s may carry only the `if` %s, found %r" % (label, SNAPSHOT_IF, j["if"])]
     return []
 
 
 def stage(path):
-    """REQ-CHAIN-006-AC1: the Check jobs of release.yml, check-govulncheck and the one `check` job with a matrix over the two chips; any other job of the file is not judged here."""
+    """REQ-CHAIN-006-AC1, REQ-REL-017-AC12: the Check jobs of release.yml, check-govulncheck and the one `check` job on the literal ubuntu-24.04 with ONE witnessed step (scanners); any other job of the file is not judged here."""
     d, bad = load(path), []
     jobs = d.get("jobs") or {}
     for n in (GV_BUILD, "check"):
@@ -220,34 +225,31 @@ def stage(path):
     if bad:
         return bad
     if [n for n in jobs if n.startswith("check-") and n != GV_BUILD]:
-        bad.append("there is no per-chip check job: the one job `check` has a matrix over both chips (found %s)" % sorted(n for n in jobs if n.startswith("check")))
+        bad.append("there is no per-chip check job: the one job `check` runs on ubuntu-24.04 (found %s)" % sorted(n for n in jobs if n.startswith("check")))
     bad += gv_job(jobs[GV_BUILD])
     j = jobs["check"]
-    if set(j) - {"needs", "if", "runs-on", "strategy", "permissions", "steps"}:
-        bad.append("job keys not allowed: %s" % sorted(set(j) - {"needs", "if", "runs-on", "strategy", "permissions", "steps"}))
+    if set(j) - {"needs", "if", "runs-on", "permissions", "steps"}:
+        bad.append("job keys not allowed (no matrix, no strategy): %s" % sorted(set(j) - {"needs", "if", "runs-on", "permissions", "steps"}))
     bad += snapshot_guard("check", j)
     if "outputs" in j:
-        bad.append("check exposes no job output: its records travel as the artifact check-records-<runner>")
+        bad.append("check exposes no job output: its records travel as the artifact check-records-%s" % RUNNER)
     if j.get("needs") != CHECK_NEEDS:
         bad.append("check must need exactly %s (the job that builds govulncheck with no credential, and Build), got %r" % (CHECK_NEEDS, j.get("needs")))
     if j.get("runs-on") != RUNNER:
-        bad.append("check must run on its matrix runner %s, got %r" % (RUNNER, j.get("runs-on")))
-    if j.get("strategy") != CHECK_STRATEGY:
-        bad.append("check's strategy must be exactly a matrix over the runners %s and nothing else (no fail-fast, include, exclude or max-parallel): %s" % (RUNNERS, j.get("strategy")))
+        bad.append("check must run on the literal %s (one runner, no matrix expression), got %r" % (RUNNER, j.get("runs-on")))
     if j.get("permissions") != {"contents": "read"}:
         bad.append("permissions must be exactly contents read (no identity token: the records are made with the local helper and signed by Sign; REQ-REL-011-AC1): %s" % j.get("permissions"))
     steps = j.get("steps") or []
     text = yaml.dump({n: jobs[n] for n in (GV_BUILD, "check")})
-    if re.search(r"docker\s+login|\bsecrets\s*\.|secrets:|packages\s*:|attestations\s*:|ghcr\.io|id-token|environment", text):
-        bad.append("a registry login, a secret, a packages or attestations permission, an identity token, an environment or a registry name appears in a Check job")
+    if re.search(r"docker\s+login|\bsecrets\s*\.|secrets:|packages\s*:|attestations\s*:|ghcr\.io|id-token|environment|matrix|ubuntu-24\.04-arm", text):
+        bad.append("a registry login, a secret, a packages or attestations permission, an identity token, an environment, a matrix or an arm chip appears in a Check job")
     kinds, names = [], []
     for s in steps:
-        is_rec = (s.get("run") or "").strip() == REC_LINE
+        is_rec = (s.get("run") or "").strip() in REC_LINES
         if set(s) - {"name", "uses", "with", "run"} - ({"env"} if is_rec else set()):
             bad.append("step keys not allowed: %s" % sorted(set(s) - {"name", "uses", "with", "run"}))
-        if is_rec and s.get("env") != REC_ENV:
-            bad.append("the records step must carry exactly env LEG: ${{ matrix.runner }}: %s" % s.get("env"))
         u = s.get("uses", "")
+        r = (s.get("run") or "").strip()
         if u.startswith("actions/checkout@"):
             kinds.append("checkout")
             if not PIN.match(u.split(" ")[0]) or s.get("with") not in CHECKOUT_WITH:
@@ -264,58 +266,59 @@ def stage(path):
             kinds.append("up")
             w = s.get("with") or {}
             if not PIN.match(u.split(" ")[0]) or UP.get(w.get("name")) != (w.get("path") or "").strip() or set(w) != {"name", "path"}:
-                bad.append("upload-artifact must be digest-pinned, name and path from %s (witness-check-<runner> carries the three record folders): %s" % (UP, w))
+                bad.append("upload-artifact must be digest-pinned, name and path from %s (witness-check-%s carries the one record folder): %s" % (UP, RUNNER, w))
         elif u:
             bad.append("uses not allowed in the Check job: %s" % u)
-        elif (s.get("run") or "").strip() in ["bash bin/install-scanner.sh " + n for n in ["witness"] + SCANNERS + ["go"]]:
+        elif r in ["bash bin/install-scanner.sh " + n for n in ["witness", "go"]]:
             kinds.append("install")
-        elif (s.get("run") or "").strip() == GV_HAND_LINE:
+        elif r in ["bash bin/install-scanner.sh " + n for n in IMAGE_SCANNERS_GONE]:
+            kinds.append("install")
+            bad.append("the Check job installs the image scanner %s: the release's Check runs only govulncheck (REQ-REL-017-AC12)" % r.split(" ")[-1])
+        elif r == GV_HAND_LINE:
             kinds.append("hand")
-        elif (s.get("run") or "").strip() == REC_LINE:
+        elif r in REC_LINES:
             kinds.append("rec")
         elif "run" in s:
             kinds.append("witnessed")
-            m = re.fullmatch(r"bash bin/witnessed-local\.sh ([a-z]+) bin/check-phase\.sh ([a-z]+)", (s["run"] or "").strip())
+            m = re.fullmatch(r"bash bin/witnessed-local\.sh ([a-z]+) bin/check-phase\.sh ([a-z]+)", r)
             if not m or m.group(1) != m.group(2) or m.group(1) not in STEPS:
-                bad.append("a run step must be exactly `bash bin/witnessed-local.sh STEP bin/check-phase.sh STEP` with STEP one of %s (no witness, timeout or other command in the job): %r" % (STEPS, (s["run"] or "")[:80]))
+                bad.append("a run step must be exactly `bash bin/witnessed-local.sh STEP bin/check-phase.sh STEP` with STEP one of %s (no witness, timeout or other command in the job; no acceptance or runtime step): %r" % (STEPS, (s["run"] or "")[:80]))
             else:
                 names.append(m.group(1))
         else:
             bad.append("a step with neither uses nor run")
-    want = ["checkout", "install"] + ["install"] * len(SCANNERS) + ["install"] + ["gvdown", "hand"]
-    k = len(want)
+    k = len(["checkout", "install", "install", "gvdown", "hand"])
     got_down = [x for x in kinds if x == "down"]
     body = [x for x in kinds if x != "down"]
-    if body[:k] != want or body[k:k + 3] != ["witnessed"] * 3 or body[k + 3:k + 4] != ["rec"] or any(x != "up" for x in body[k + 4:]) or len(body) < k + 5:
-        bad.append("steps must be checkout, install Witness, install each listed scanner, downloads, "
-                   "THREE witnessed steps, the records step, uploads (in that order); "
+    n = len(STEPS)
+    if body[:k] != ["checkout", "install", "install", "gvdown", "hand"] or body[k:k + n] != ["witnessed"] * n or body[k + n:k + n + 1] != ["rec"] or any(x != "up" for x in body[k + n + 1:]) or len(body) < k + n + 2:
+        bad.append("steps must be checkout, install Witness and Go, the govulncheck hand-over, downloads, "
+                   "the ONE witnessed step, the records step, uploads (in that order); "
                    "got %s" % kinds)
-    want_c = ([("checkout", None), ("run", "bash bin/install-scanner.sh witness")]
-              + [("run", "bash bin/install-scanner.sh " + s) for s in SCANNERS]
-              + [("run", GO_INSTALL)]
-              + [("downid", "govulncheck-dl"), ("run", GV_HAND_LINE)]
-              + [("down", x) for x in CHECK_DOWNLOADS]
-              + [("run", PHASE_LINE[n]) for n in STEPS]
-              + [("run", REC_LINE)]
-              + [("up", (n, p)) for n, p in UP.items()])
-    bad += exact_steps("check", steps, want_c, "checkout, Witness install, one install per listed scanner, "
-                                               "three downloads, the three witnessed steps, the records step, the three uploads")
-    imgs = [s for s in steps if (s.get("uses") or "").startswith("actions/download-artifact@") and (s.get("with") or {}).get("name") == "images"]
-    if len(imgs) != 1 or (imgs[0].get("with") or {}).get("path") != "images":
-        bad.append("exactly one download of the images artifact, into images/, is required; found %d" % len(imgs))
+    # the downloads are digests (the digest list the record's material carries) and, optionally, dist; never the images
+    head = [("checkout", None), ("run", "bash bin/install-scanner.sh witness"), ("run", GO_INSTALL), ("downid", "govulncheck-dl"), ("run", GV_HAND_LINE)]
+    tail = [("run", PHASE_LINE[s]) for s in STEPS] + [("rec", None)] + [("up", (nm, pa)) for nm, pa in UP.items()]
+    tries = [exact_steps("check", steps, head + [("down", x) for x in dl] + tail, "checkout, Witness and Go installs, the govulncheck hand-over, the downloads, the one witnessed step, the records step, the three uploads")
+             for dl in (CHECK_DOWNLOADS, CHECK_DOWNLOADS[:1])]
+    best = min(tries, key=len)
+    if best:
+        bad.append("check must have exactly its listed steps, in order, each once")
+    bad += best
+    if any((s.get("uses") or "").startswith("actions/download-artifact@") and (s.get("with") or {}).get("name") == "images" for s in steps):
+        bad.append("the Check job downloads the images artifact: no image is scanned in the release's Check (REQ-REL-017-AC12)")
     if not got_down:
         bad.append("no download of Build's artifacts")
     # downloads come after the install and before the first witnessed step
     if "witnessed" in kinds and "down" in kinds and max(i for i, k in enumerate(kinds) if k == "down") > kinds.index("witnessed"):
         bad.append("a download comes after Witness started (rule 68: third-party actions run before Witness or not at all)")
     if names != STEPS:
-        bad.append("the witnessed steps must be exactly %s in that order, found %s" % (STEPS, names))
+        bad.append("the witnessed steps must be exactly %s, found %s" % (STEPS, names))
     return bad
 
 
 def installs(path, scanners_path):
-    """REQ-CHAIN-006-AC4 (PR 3 round 1 F2): the Check job installs, by the checksum-pinned installer, every scanner .github/policy/scanners.json lists (and
-    only those): bin/check-scan.sh needs each of them on PATH and the clean runner has none."""
+    """REQ-CHAIN-006-AC4 (PR 3 round 1 F2), REQ-REL-017-AC12: the Check job installs only Witness and Go, by the checksum-pinned installer, and receives every source scanner .github/policy/scanners.json lists (govulncheck)
+    from the credential-free build job; it installs no image scanner the file lists (grype, osv-scanner: bin/check-scan.sh does not run in the release's Check) and no scanner the file does not list."""
     doc = json.load(open(scanners_path)) or {}
     listed = (doc.get("scanners") or []) + (doc.get("source_scanners") or [])   # the image scanners and the source scanners (ruling G)
     jobs = (load(path).get("jobs") or {})
@@ -330,8 +333,8 @@ def installs(path, scanners_path):
                 bad.append("scanners.json lists the source scanner %s but the %s job has no build step `bash bin/install-scanner.sh %s`" % (s, GV_BUILD, s))
             if GV_HAND_LINE not in runs:
                 bad.append("scanners.json lists the source scanner %s but the check job has no digest-gated install of it" % s)
-        elif "bash bin/install-scanner.sh " + s not in runs:
-            bad.append("scanners.json lists %s but the check job has no step `bash bin/install-scanner.sh %s`" % (s, s))
+        elif "bash bin/install-scanner.sh " + s in runs:   # REQ-REL-017-AC12: the release's Check runs only govulncheck; an image scanner is not installed
+            bad.append("scanners.json lists the image scanner %s but the check job must not install it (`bash bin/install-scanner.sh %s`): only govulncheck runs in the release's Check" % (s, s))
     for r in gv_runs:
         if r.startswith("bash bin/install-scanner.sh ") and r.split("\n")[0].split(" ")[-1] not in ["go"] + source:
             bad.append("the %s job builds %s (`%s`), which scanners.json does not list as a source scanner" % (GV_BUILD, r.split("\n")[0].split(" ")[-1], r.split("\n")[0]))
@@ -377,30 +380,41 @@ def suites(path):
 
 
 def script(path):
-    """bin/check-phase.sh: set -euo pipefail, the chip case (uname -m), then ONE fixed case "$1" with exactly the PHASES. Nothing else."""
+    """bin/check-phase.sh: set -euo pipefail, the chip case (uname -m, optional), then ONE fixed case "$1" with exactly the phase scanners, whose only command is bin/check-govulncheck.py
+    (in the amd64 guard when the chip case is there). No other check script is named by any line (REQ-REL-017-AC12): the release's Check runs only govulncheck. Nothing else."""
     bad = []
     lines = [l.strip() for l in open(path).read().split("\n") if l.strip() and not l.strip().startswith("#")]
     if lines and lines[0].startswith("#!"):
         lines = lines[1:]
-    want = [("lit", "set -euo pipefail")] + CHIP + [("lit", 'case "$1" in')]
-    for ph, cmds in PHASES.items():
-        want += [("lit", ph + ")")] + [("rx", c) for c in cmds] + [("lit", ";;")]
-    want += [("lit", '*) echo "unknown phase: $1" >&2; exit 2 ;;'), ("lit", "esac")]
-    for i, (kind, w) in enumerate(want):
-        got = lines[i] if i < len(lines) else "<missing>"
-        if (kind == "lit" and got != w) or (kind == "rx" and not re.fullmatch(w, got)):
-            bad.append("line %d is not the pinned form: %s" % (i + 1, got[:100]))
-            break
-    if len(lines) != len(want):
-        bad.append("the script has %d lines, the fixed dispatcher has %d: nothing else is allowed (no swallowed failure, no extra command)" % (len(lines), len(want)))
-    return bad
+    gone = sorted({n for n in REMOVED_CHECKS for l in lines if n in l})
+    if gone:
+        bad.append("the script names %s: only bin/check-govulncheck.py runs in the release's Check (REQ-REL-017-AC12)" % ", ".join(gone))
+    gv = ("rx", PHASES["scanners"][0])
+    tail = [("lit", ";;"), ("lit", '*) echo "unknown phase: $1" >&2; exit 2 ;;'), ("lit", "esac")]
+    head = [("lit", "set -euo pipefail")]
+    variants = [head + CHIP + [("lit", 'case "$1" in'), ("lit", "scanners)"), ("lit", 'if [ "$arch" = amd64 ]; then'), gv, ("lit", "fi")] + tail,
+                head + CHIP + [("lit", 'case "$1" in'), ("lit", "scanners)"), gv] + tail,
+                head + [("lit", 'case "$1" in'), ("lit", "scanners)"), gv] + tail]
+    best = None
+    for want in variants:
+        faults = []
+        for i, (kind, w) in enumerate(want):
+            got = lines[i] if i < len(lines) else "<missing>"
+            if (kind == "lit" and got != w) or (kind == "rx" and not re.fullmatch(w, got)):
+                faults.append("line %d is not the pinned form: %s" % (i + 1, got[:100]))
+                break
+        if len(lines) != len(want):
+            faults.append("the script has %d lines, the fixed dispatcher has %d: nothing else is allowed (no swallowed failure, no extra command)" % (len(lines), len(want)))
+        if best is None or len(faults) < len(best):
+            best = faults
+    return bad + best
 
 
 def signcheck(path):
-    """REQ-CHAIN-006-AC1, REQ-REL-011-AC1: sign-check is the Check stage's signing job: environment sign, the identity token (for the KMS role) and nothing else, it needs build-assemble, check and sign,
-    downloads for each runner the record folders (witness-check-R into rec-check/R), the results (check-results-R into artifacts/check-results-R) and the list of the records
-    (check-records-R into rec-digests/R), runs ONE `chain-verify.py sign-records --stage check` with both lists and the six record folders (the two runners times scanners, acceptance, runtime),
-    then signs each runner's staged tree once (`bash bin/witness-sign-staged.sh staged/R signed/R`), and uploads signed-witness-check-R carrying signed/R."""
+    """REQ-CHAIN-006-AC1, REQ-REL-011-AC1, REQ-REL-017-AC12: sign-check is the Check stage's signing job: environment sign, the identity token (for the KMS role) and nothing else, it needs build-assemble, check and sign,
+    downloads for the one runner the record folder (witness-check-R into rec-check/R), the results (check-results-R into artifacts/check-results-R) and the list of the records
+    (check-records-R into rec-digests/R), runs ONE `chain-verify.py sign-records --stage check` with that one list and that one record folder (scanners), then signs the runner's staged
+    tree once (`bash bin/witness-sign-staged.sh staged/R signed/R`), and uploads signed-witness-check-R carrying signed/R. No download, record, signing step or upload of the arm64 chip's Check records."""
     jobs = load(path).get("jobs") or {}
     j = jobs.get("sign-check")
     if not isinstance(j, dict):
@@ -415,11 +429,12 @@ def signcheck(path):
         bad.append("sign-check must need exactly build-assemble, check and sign, got %s" % n)
     steps = j.get("steps") or []
     downs = sorted((s["with"].get("name"), s["with"].get("path")) for s in steps if (s.get("uses") or "").startswith("actions/download-artifact@"))
-    want_d = sorted([("witness-check-" + r, "rec-check/" + r) for r in RUNNERS] + [("check-results-" + r, "artifacts/check-results-" + r) for r in RUNNERS] + [("check-records-" + r, "rec-digests/" + r) for r in RUNNERS]
-                    + [(n, "witness-build") for n in ("digests", "items")] + [("images", "images"), ("dist", "dist")]
-                    + [("apk-" + r, "apks/" + r) for r in RUNNERS] + [("check-results-ubuntu-24.04", "check-results/ubuntu-24.04")])   # S2 (cache#912): Build's outputs and the govulncheck stream bin/release-signatures.sh reads
-    if downs != want_d:
-        bad.append("sign-check must download exactly %s (name, path), found %s" % (want_d, downs))
+    check_d = [("witness-check-" + r, "rec-check/" + r) for r in RUNNERS] + [("check-results-" + r, "artifacts/check-results-" + r) for r in RUNNERS] + [("check-records-" + r, "rec-digests/" + r) for r in RUNNERS]
+    build_d = [(n, "witness-build") for n in ("digests", "items")] + [("images", "images"), ("dist", "dist")] + [("check-results-ubuntu-24.04", "check-results/ubuntu-24.04")]   # S2 (cache#912): Build's outputs and the govulncheck stream bin/release-signatures.sh reads
+    # Build's apks of both chips are what bin/release-signatures.sh signs: the arm64 apk download is Build's, not a Check record, so it may stay (REQ-REL-017-AC12 is about Check's records)
+    want_ds = [sorted(check_d + build_d + [("apk-" + r, "apks/" + r) for r in rs]) for rs in (["ubuntu-24.04"], ["ubuntu-24.04", "ubuntu-24.04-arm"])]
+    if downs not in want_ds:
+        bad.append("sign-check must download exactly %s (name, path), found %s" % (want_ds[0], downs))
     ups = [(s["with"].get("name"), s["with"].get("path")) for s in steps if (s.get("uses") or "").startswith("actions/upload-artifact@")]
     want_u = [("signed-witness-check-" + r, "signed/" + r) for r in RUNNERS] + [("release-signed", "release-signed")]   # S2: the release signatures, on a final tag
     if ups != want_u:
@@ -468,7 +483,8 @@ def oldcheck(root):
 
 
 def graph(path):
-    """REQ-CHAIN-006-AC2: the Check jobs sit beside Rebuild's in release.yml: check needs exactly check-govulncheck and build-assemble; sign-check needs build-assemble, check and sign; the release job waits (directly or through another job) for check, sign, sign-rebuild and sign-check."""
+    """REQ-CHAIN-006-AC2, REQ-REL-017-AC4, AC12: the Check jobs sit beside the snapshot-only Rebuild jobs in release.yml: check needs exactly check-govulncheck and build-assemble; sign-check needs build-assemble, check and sign;
+    verify is reached from check-govulncheck, check and sign-check (every job of the tag path needs it); the release job waits (directly or through another job) for check, sign and sign-check; there is no sign-rebuild job."""
     d, bad = load(path), []
     jobs = d.get("jobs") or {}
     def needs(n):
@@ -476,12 +492,14 @@ def graph(path):
         return {v} if isinstance(v, str) else set(v)
     def reach(n, seen=()):
         return set().union(*[{m} | reach(m, seen + (n,)) for m in needs(n) if m in jobs and m not in seen]) if needs(n) else set()
-    rebuilds = ("rebuild-apk", "rebuild-assemble", "sign-rebuild")
-    for n in ("build-assemble", "sign", "check-govulncheck", "check", "sign-check") + rebuilds + ("release",):   # the last stage is Release (the ratified rules' name; Q9)
+    rebuilds = ("rebuild-apk", "rebuild-assemble")
+    for n in ("verify", "build-assemble", "sign", "check-govulncheck", "check", "sign-check") + rebuilds + ("release",):   # the last stage is Release (the ratified rules' name; Q9)
         if n not in jobs:
             bad.append("release.yml has no job %s" % n)
     if bad:
         return bad
+    if "sign-rebuild" in jobs:
+        bad.append("release.yml has a job sign-rebuild: Rebuild's record is no stage of the release (REQ-REL-017-AC11)")
     if "uses" in jobs["check"] or "uses" in jobs["check-govulncheck"]:
         bad.append("the check jobs are jobs of release.yml itself, not a call of another workflow")
     if needs("check") != set(CHECK_NEEDS):
@@ -490,9 +508,12 @@ def graph(path):
         bad.append("check and rebuild must run side by side (rule 70)")
     if needs("sign-check") != {"build-assemble", "check", "sign"}:
         bad.append("sign-check must need exactly build-assemble, check and sign, found %s" % sorted(needs("sign-check")))
-    missing = {"check", "sign", "sign-rebuild", "sign-check"} - reach("release")
-    if missing:   # the Witness move: Sign signs Build's records, sign-rebuild Rebuild's, sign-check Check's
-        bad.append("the release job must wait for check, sign, sign-rebuild and sign-check; it does not wait for %s" % sorted(missing))
+    for n in ("check-govulncheck", "check", "sign-check"):
+        if "verify" not in reach(n):
+            bad.append("%s does not need verify, directly or through the jobs it needs (REQ-REL-017-AC4)" % n)
+    missing = {"check", "sign", "sign-check"} - reach("release")
+    if missing:   # the Witness move: Sign signs Build's records, sign-check Check's
+        bad.append("the release job must wait for check, sign and sign-check; it does not wait for %s" % sorted(missing))
     return bad
 
 
@@ -540,7 +561,7 @@ def listed(jsonpath, root):
         if g in rows:
             bad.append("%s is gone but chain-scripts.json still has a row for it" % g)
     arg_map = (rows.get("bin/witnessed-local.sh") or {}).get("arg_map") or {}
-    want = {s: "bin/check-phase.sh" for s in STEPS}
+    want = {s: "bin/check-phase.sh" for s in HELPER_STEPS}
     want.update({"release-verify": "bin/release-verify.sh", "release-publish": "bin/release-publish.sh", "release-assets": "bin/release-assets.sh", "release-postverify": "bin/release-postverify.sh"})      # the Release steps that run under the local helper (ruling Q-e)
     for step, target in want.items():
         if arg_map.get(step) != target:

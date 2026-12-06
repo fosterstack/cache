@@ -1,13 +1,12 @@
 #!/usr/bin/env bash
 # proves: REQ-UAT-001-AC1, REQ-UAT-001-AC2, REQ-UAT-001-AC3, REQ-UAT-001-AC4, REQ-UAT-001-AC5
 # AC3's workflow-graph guard (no downstream job can open an issue) is NOT proven by these tests: three review rounds could not close it (advisor 0244, rule 4); the driver-level
-# proof (the driver opens no issue and never calls gh) remains. Only the simple structural check stays: release.yml's patch-failed does not list persona-uat in needs.
+# proof (the driver opens no issue and never calls gh) remains. Only the simple structural check stays: release.yml's release-failed does not list a persona job in needs (and release.yml has no persona job at all, REQ-REL-017-AC11).
 # Where the persona UAT runs (owner ratified Oct 3 and Oct 4; point 9). The wiring is read from the PARSED workflows, never
-# from substrings: a persona-uat job in the release chain that runs only for a push of a release/* branch, after the image and promotion,
+# from substrings: a persona-uat job (persona-uat.yml) that runs only when called with Build's digests, behind the gate,
 # in the persona-uat environment, taking the image by the chain's digests, running the driver as a step that nothing can
 # skip or make non-fatal, with the owner's model/budget variables and the model identity on THAT step, uploading the
-# driver's output directory (transcripts and reports) even when personas fail; and a persona-uat-compliance job (persona-uat.yml, called by release.yml as the last step of the run a
-# release tag push starts) that runs the compliance reviewer against the PUBLISHED image the caller passes, gated by PERSONA_UAT_ENABLED. The persona tests run only at code promotion,
+# driver's output directory (transcripts and reports) even when personas fail; and a persona-uat-compliance job (persona-uat.yml; release.yml no longer calls it: REQ-REL-017-AC11, a later piece's callers do) that runs the compliance reviewer against the PUBLISHED image the caller passes, gated by PERSONA_UAT_ENABLED. The persona tests run only at code promotion,
 # never on a timer: persona-uat.yml has no schedule trigger (its only trigger is workflow_call) and no file has a persona cron. The pinned CI tools file (advisor 0207, delta 2) holds exactly nine entries, each by digest, distinct, and each naming its own OFFICIAL repository:
 # cosign, gitlab-runner, gradle, jenkins, kind, kubectl, maven and the persona shell (the curl image); no driver, agent or provider code may run a
 # privileged container (the kind cluster is created by the job's kind binary).
@@ -690,8 +689,6 @@ def _atom(a, ctx):
         return ctx.get("event") == "push"
     if a == "inputs.image!=''":
         return ctx.get("image", "") != ""
-    if a == "!inputs.dry-run":
-        return not ctx.get("dry_run", False)
     m = re.fullmatch(r"startsWith\(github\.ref,'([^']*)'\)", a)
     if m: return str(ctx.get("ref", "")).startswith(m.group(1))
     m = re.fullmatch(r"contains\(github\.ref_name,'([^']*)'\)", a)
@@ -711,37 +708,26 @@ def judge_gate_others(name, wf, allowed, bad):
         if jn in allowed:
             continue
         if jn.startswith("persona-uat"):
-            bad.append(f"{name}: persona job {jn!r} outside persona-uat.yml (the persona jobs live there; release.yml only calls it, once)")
+            bad.append(f"{name}: persona job {jn!r} outside persona-uat.yml (the persona jobs live there; release.yml has none and calls none)")
         dumped = json.dumps(oj)
         if "persona-uat" in str(oj.get("environment", "")) or "api.anthropic.com" in dumped or "ANTHROPIC_IDENTITY_TOKEN" in dumped:
             bad.append(f"{name} persona-uat gate: job {jn} enters the persona-uat environment or mints/uses the model identity token outside the gated job")
 
 def judge_gate(name, j, bad):
     """the PERSONA_UAT_ENABLED gate (owner): the job runs only for the exact string 'true' (unset = off), on every trigger, and nothing mints a token or enters the persona-uat
-    environment when it is off: the condition is the JOB's own `if:`. `name` is the call in release.yml (call), or the persona-uat.yml job of the release-candidate leg (rc) or of the compliance leg (compliance)"""
-    branch = {"ref": "refs/heads/release/v1.2", "ref_name": "release/v1.2", "event": "push"}
-    main = {"ref": "refs/heads/main", "ref_name": "main"}
-    if name == "call":
-        trig = {"branch push": branch, "workflow_dispatch": dict(main, event="workflow_dispatch")}
-    elif name == "rc":
+    environment when it is off: the condition is the JOB's own `if:`. `name` is the persona-uat.yml job of the release-candidate leg (rc) or of the compliance leg (compliance)"""
+    if name == "rc":
         trig = {"a call with digests": {"digests": "{}"}, "a call without digests": {}, "a call with an image": {"image": "ghcr.io/o/cache@sha256:" + "a" * 64}}
     else:
         trig = {"a call with an image": {"image": "ghcr.io/o/cache@sha256:" + "a" * 64}, "a call without an image": {}, "a call with digests": {"digests": "{}"}}
     try:
         for tn, base in trig.items():
-            trigger_ok = tn == {"call": "branch push", "rc": "a call with digests"}.get(name, "a call with an image")           # a dispatch never satisfies a trigger conjunct; the gate is a separate conjunct that no trigger overrides
+            trigger_ok = tn == {"rc": "a call with digests"}.get(name, "a call with an image")           # a dispatch never satisfies a trigger conjunct; the gate is a separate conjunct that no trigger overrides
             for label, v in (("unset", None), ("empty", ""), ("false", "false"), ("TRUE", "TRUE"), ("True", "True"), ("1", "1"), ("true", "true"), (" true", " true"), ("yes", "yes")):
                 ctx = dict(base, vars={} if v is None else {"PERSONA_UAT_ENABLED": v})
                 got, want = job_runs(j, ctx), (str(v).lower() == "true" and trigger_ok)
                 if got != want:
                     bad.append(f"{name} persona-uat gate: on {tn} with PERSONA_UAT_ENABLED {label} the job {'runs' if got else 'is off'}, expected {'on' if want else 'off'}")
-        if name == "call":
-            on = {"PERSONA_UAT_ENABLED": "true"}
-            if job_runs(j, dict(branch, mode="snapshot", vars=on)):
-                bad.append("call persona-uat gate: in snapshot mode on a release branch with the gate on the call runs (the persona run is for release mode only)")
-            tag = {"ref": "refs/tags/v1.2.3", "ref_name": "v1.2.3", "event": "push", "vars": on}
-            if job_runs(j, tag):
-                bad.append("call persona-uat gate: a tag push with the gate on runs the job (only a push of a release branch does)")
     except ValueError as e:
         bad.append(f"{name} persona-uat gate: the job's if has an expression this judge cannot evaluate ({e})")
     if GATE not in norm(j.get("if", "")).split("&&"):
@@ -751,86 +737,20 @@ def judge_gate(name, j, bad):
             bad.append(f"{name} persona-uat gate: step {sid} tests the gate: a step-level gate would let the job (and its environment) start first")
 
 def judge_release(r, bad):
+    """release.yml (REQ-REL-017-AC11): it has no persona job and calls persona-uat.yml from no job: the persona jobs are not part of the release, and a failed run never opens an issue for them"""
     workflow_defaults(r, "release.yml", bad)
     judge_workflow_env(r, "release.yml", bad)
-    push = (r.get("on", {}).get("push", {}) or {}) if isinstance(r.get("on"), dict) else {}
-    tags = push.get("tags", [])
-    if (tags if isinstance(tags, list) else [tags]) != ["v*"] or "tags-ignore" in push:
-        bad.append("release.yml's push tags are not exactly ['v*'] (a negation or tags-ignore could disable the release-candidate trigger)")
-    pf = r.get("jobs", {}).get("patch-failed", {}) or {}
-    pfn = pf.get("needs", [])
-    if any(str(n).startswith("persona-uat") for n in ([pfn] if isinstance(pfn, str) else pfn)):
-        bad.append("release.yml's patch-failed lists a persona job in needs: a failed persona run would then open a public issue (results stay private: it only fails the job)")
-    judge_call(r, bad)
-
-PERSONA_SECRETS = ["PERSONA_UAT_MODEL", "PERSONA_UAT_COMPLIANCE_MODEL", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID", "ANTHROPIC_WORKSPACE_ID"]
-
-def judge_call(r, bad):
-    """release.yml calls persona-uat.yml from exactly two jobs (REQ-UAT-001-AC1, AC6); the release-candidate call: a job-level `uses`, in release mode only, on a push of a release branch, behind the gate, after build-assemble,
-    with the identity token for the persona federation and no write of any kind; the called file's job takes the digests as its input and its secrets from its own environment"""
     jobs = r.get("jobs", {})
     calls = sorted(n for n, j in jobs.items() if "persona-uat.yml" in str(j.get("uses", "")))
-    judge_gate_others("release.yml", r, calls, bad)
-    if calls != ["persona-uat-compliance", "persona-uat-rc"]:
-        bad.append(f"release.yml must call persona-uat.yml from exactly two jobs, persona-uat-rc and persona-uat-compliance (found {calls})")
-        return
-    judge_call_rc(jobs["persona-uat-rc"], bad)
-    judge_call_compliance(jobs["persona-uat-compliance"], bad)
+    if calls:
+        bad.append(f"release.yml must not call persona-uat.yml (REQ-REL-017-AC11: no persona job in the release; found calls from {calls})")
+    judge_gate_others("release.yml", r, (), bad)
+    rf = jobs.get("release-failed", {}) or {}
+    rfn = rf.get("needs", [])
+    if any(str(n).startswith("persona-uat") for n in ([rfn] if isinstance(rfn, str) else rfn)):
+        bad.append("release.yml's release-failed lists a persona job in needs: a failed persona run would then open a public issue (results stay private: it only fails the job)")
 
-def judge_call_rc(j, bad):
-    if j.get("uses") != PERSONA_FILE:
-        bad.append(f"release.yml's persona-uat-rc does not call {PERSONA_FILE} (uses: {j.get('uses')!r})")
-    needs = j.get("needs", [])
-    needs = [needs] if isinstance(needs, str) else needs
-    if sorted(needs) != ["build-assemble"]:
-        bad.append(f"release.yml's persona-uat-rc needs are not exactly build-assemble (it tests the candidate Build made; it never waits for, or runs after, a stage that publishes): {sorted(needs)}")
-    if norm(j.get("if", "")) != "inputs.mode!='snapshot'&&" + GATE + "&&github.event_name=='push'&&startsWith(github.ref,'refs/heads/release/')":
-        bad.append(f"release.yml's persona-uat-rc does not run only in release mode, for a push of a release branch, behind the PERSONA_UAT_ENABLED gate (if: {j.get('if')!r})")
-    judge_gate("call", j, bad)
-    want = {"contents": "read", "id-token": "write"}
-    if j.get("permissions") != want:
-        bad.append(f"release.yml's persona-uat-rc permissions are not exactly {want}: no packages, no write of any kind (found {j.get('permissions')})")
-    if j.get("secrets") != {s: "${{ secrets.%s }}" % s for s in PERSONA_SECRETS}:
-        bad.append(f"release.yml's persona-uat-rc does not pass exactly the six persona secrets, each by name, and never inherit (secrets: {j.get('secrets')!r})")
-    if j.get("with") != {"digests": "${{ needs.build-assemble.outputs.digests }}"}:
-        bad.append(f"release.yml's persona-uat-rc does not pass exactly Build's digests (with: {j.get('with')!r})")
-    if set(j) - {"uses", "needs", "if", "permissions", "with", "secrets"}:
-        bad.append(f"release.yml's persona-uat-rc has keys beyond uses, needs, if, permissions, with and secrets: {sorted(set(j) - {'uses', 'needs', 'if', 'permissions', 'with', 'secrets'})}")
-
-CALL_IMAGE = "ghcr.io/${{ github.repository_owner }}/cache@${{ fromJSON(needs.build-assemble.outputs.digests)['image-production'] }}"
-
-def judge_call_compliance(j, bad):
-    """release.yml's persona-uat-compliance (REQ-UAT-001-AC1, AC6): the compliance reviewer runs as the last step of the run a release tag push starts, against the published image:
-    a job-level `uses`, after build-assemble and release, in release mode only, for a push of a v* tag that is not a dry run, behind the gate, with the identity token and no write"""
-    if j.get("uses") != PERSONA_FILE:
-        bad.append(f"release.yml's persona-uat-compliance does not call {PERSONA_FILE} (uses: {j.get('uses')!r})")
-    needs = j.get("needs", [])
-    needs = [needs] if isinstance(needs, str) else needs
-    if sorted(needs) != ["build-assemble", "release"]:
-        bad.append(f"release.yml's persona-uat-compliance needs are not exactly build-assemble and release (it runs as the last step of the run a tag push starts, after the image is published): {sorted(needs)}")
-    want_if = "inputs.mode!='snapshot'&&" + GATE + "&&github.event_name=='push'&&startsWith(github.ref,'refs/tags/v')&&!inputs.dry-run"
-    if norm(j.get("if", "")) != want_if or not re.fullmatch(r"\$\{\{.*\}\}", str(j.get("if", "")).strip(), re.S):
-        bad.append(f"release.yml's persona-uat-compliance does not run only in release mode, for a push of a v* tag that is not a dry run, behind the PERSONA_UAT_ENABLED gate (if: {j.get('if')!r})")
-    tag = {"event": "push", "ref": "refs/tags/v1.2.3", "ref_name": "v1.2.3", "vars": {"PERSONA_UAT_ENABLED": "true"}}
-    try:
-        if not job_runs(j, tag):
-            bad.append("release.yml's persona-uat-compliance does not run for a push of a v* tag in release mode with the gate on")
-        for label, ctx in (("snapshot mode", dict(tag, mode="snapshot")), ("the gate unset", dict(tag, vars={})), ("the gate false", dict(tag, vars={"PERSONA_UAT_ENABLED": "false"})),
-                           ("a dispatch", dict(tag, event="workflow_dispatch")), ("a push of a release branch", dict(tag, ref="refs/heads/release/v1.2", ref_name="release/v1.2")),
-                           ("a push of main", dict(tag, ref="refs/heads/main", ref_name="main")), ("a dry run", dict(tag, dry_run=True))):
-            if job_runs(j, ctx):
-                bad.append(f"release.yml's persona-uat-compliance runs on {label} (only a push of a v* tag in release mode, not a dry run, with the gate on)")
-    except ValueError as e:
-        bad.append(f"release.yml's persona-uat-compliance has an if this judge cannot evaluate ({e})")
-    want = {"contents": "read", "id-token": "write"}
-    if j.get("permissions") != want:
-        bad.append(f"release.yml's persona-uat-compliance permissions are not exactly {want}: no packages, no write of any kind (found {j.get('permissions')})")
-    if j.get("secrets") != {s: "${{ secrets.%s }}" % s for s in PERSONA_SECRETS}:
-        bad.append(f"release.yml's persona-uat-compliance does not pass exactly the six persona secrets, each by name, and never inherit (secrets: {j.get('secrets')!r})")
-    if j.get("with") != {"image": CALL_IMAGE}:
-        bad.append(f"release.yml's persona-uat-compliance does not pass exactly the published image, and no digests (digests would also start persona-uat-rc) (with: {j.get('with')!r})")
-    if set(j) - {"uses", "needs", "if", "permissions", "with", "secrets"}:
-        bad.append(f"release.yml's persona-uat-compliance has keys beyond uses, needs, if, permissions, with and secrets: {sorted(set(j) - {'uses', 'needs', 'if', 'permissions', 'with', 'secrets'})}")
+PERSONA_SECRETS = ["PERSONA_UAT_MODEL", "PERSONA_UAT_COMPLIANCE_MODEL", "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID", "ANTHROPIC_WORKSPACE_ID"]
 
 def judge_persona_file(p, bad):
     if not p:
@@ -1045,13 +965,13 @@ def judge_source(bad):
                 bad.append(f"{os.path.relpath(p, root)} names an image not pinned by digest: {m.group(1)}")
 
 POLICY = os.path.join(root, ".github/policy/id-token-jobs.json")
-PERSONA_ID_TOKEN = {("persona-uat.yml", "persona-uat-rc"), ("persona-uat.yml", "persona-uat-compliance"), ("release.yml", "persona-uat-rc"), ("release.yml", "persona-uat-compliance")}
+PERSONA_ID_TOKEN = {("persona-uat.yml", "persona-uat-rc"), ("persona-uat.yml", "persona-uat-compliance")}
 
 def judge_policy(pol, bad):
     """the closed list of the jobs that hold id-token: write names the persona jobs where they now are, and no persona job where they no longer are"""
     listed = {(e["workflow"], e["job"]) for e in pol["jobs"] if e["job"].startswith("persona-uat") or e["workflow"] == "persona-uat.yml"}
     if listed != PERSONA_ID_TOKEN:
-        bad.append(f"id-token-jobs.json lists the persona jobs {sorted(listed)}, expected {sorted(PERSONA_ID_TOKEN)} (persona-uat.yml's two jobs and release.yml's two calls)")
+        bad.append(f"id-token-jobs.json lists the persona jobs {sorted(listed)}, expected {sorted(PERSONA_ID_TOKEN)} (persona-uat.yml's two jobs, and none in release.yml: REQ-REL-017-AC11)")
     for e in pol["jobs"]:
         if (e["workflow"], e["job"]) in PERSONA_ID_TOKEN and not str(e.get("reason", "")).strip():
             bad.append(f"id-token-jobs.json: the persona job {e['workflow']} {e['job']} has no reason")
@@ -1174,16 +1094,9 @@ def synth_persona_job(comp):
     else:
         j["if"] = "${{ vars.PERSONA_UAT_ENABLED == 'true' && inputs.digests != '' }}"
     return j
-RS = {"on": {"push": {"tags": ["v*"]}}, "jobs": {
-    "build-assemble": {"steps": [{"run": "true"}]}, "release": {"needs": ["build-assemble"], "steps": [{"run": "true"}]},
-    "patch-failed": {"needs": ["build-assemble", "release"], "if": "${{ failure() }}", "steps": [{"run": 'gh issue create --title "auditor: release failed" --body "$RUN_URL"'}]},
-    "persona-uat-rc": {"needs": "build-assemble", "if": "${{ inputs.mode != 'snapshot' && vars.PERSONA_UAT_ENABLED == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') }}",
-                       "permissions": {"contents": "read", "id-token": "write"}, "uses": PERSONA_FILE, "with": {"digests": "${{ needs.build-assemble.outputs.digests }}"},
-                       "secrets": {s: "${{ secrets.%s }}" % s for s in PERSONA_SECRETS}},
-    "persona-uat-compliance": {"needs": ["build-assemble", "release"], "if": "${{ inputs.mode != 'snapshot' && vars.PERSONA_UAT_ENABLED == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && !inputs.dry-run }}",
-                               "permissions": {"contents": "read", "id-token": "write"}, "uses": PERSONA_FILE,
-                               "with": {"image": CALL_IMAGE},
-                               "secrets": {s: "${{ secrets.%s }}" % s for s in PERSONA_SECRETS}}}}
+RS = {"on": {"push": {"tags": ["v*.*.*"]}}, "jobs": {
+    "verify": {"steps": [{"run": "true"}]}, "build-assemble": {"needs": ["verify"], "steps": [{"run": "true"}]}, "release": {"needs": ["verify", "build-assemble"], "steps": [{"run": "true"}]},
+    "release-failed": {"needs": ["verify", "build-assemble", "release"], "if": "${{ failure() }}", "steps": [{"run": 'gh issue create --title "auditor: release failed" --body "$RUN_URL"'}]}}}
 FS = {"on": {"schedule": [{"cron": "23 6 * * *"}]}, "jobs": {
     "check": {"if": "${{ github.event.schedule == '23 6 * * *' }}", "steps": [{"run": 'gh issue create --title "go freshness" --body x'}]}}}
 PS = {"on": {"workflow_call": {"inputs": {"digests": {"type": "string", "default": ""}, "image": {"type": "string", "default": ""}},
@@ -1246,7 +1159,7 @@ result(REAL_JOBS, "the real persona-uat.yml holds the persona jobs, persona-uat-
 HEAD_COMMENT = "\n".join(l for l in (open(PERSONA).read() if os.path.exists(PERSONA) else "").splitlines() if l.startswith("#")).lower()
 result("four personas" in HEAD_COMMENT and "three personas" not in HEAD_COMMENT and "weekly" not in HEAD_COMMENT and "monday" not in HEAD_COMMENT and "cron" not in HEAD_COMMENT,
        "the real persona-uat.yml's header comment says four personas for the release candidate and names no weekly run, Monday or cron (the persona tests run only at code promotion, REQ-UAT-001-AC1)")
-result(sorted(n for n, j in R.get("jobs", {}).items() if "persona-uat.yml" in str(j.get("uses", ""))) == ["persona-uat-compliance", "persona-uat-rc"], "the real release.yml calls persona-uat.yml from its two jobs persona-uat-rc and persona-uat-compliance (REQ-UAT-001-AC1)")
+result(not any("persona-uat" in str(n) or "persona-uat.yml" in str(j.get("uses", "")) or "persona-uat" in str(j.get("environment", "")) for n, j in R.get("jobs", {}).items()), "the real release.yml has no persona job and calls persona-uat.yml from no job (REQ-REL-017-AC11; REQ-UAT-001-AC1: the persona run is not part of the release)")
 result(not any(str(n).startswith("persona-uat") for n in F.get("jobs", {})), "the real go-freshness.yml has no persona job (REQ-UAT-001-AC6)")
 good = []
 judge_policy(json.load(open(POLICY)), good)
@@ -1254,7 +1167,7 @@ result(not good, "the real id-token policy lists the persona jobs where they are
 good = []
 judge_policy(POLICY_GOOD, good)
 result(not good, "the in-test known-good id-token policy is accepted by the policy judge" + ("" if not good else ": " + "; ".join(good)))
-# which: rc = the persona-uat-rc job and comp = the persona-uat-compliance job, both in persona-uat.yml; call = release.yml's persona-uat-rc call; ccall = release.yml's persona-uat-compliance call; rel_wf, persona_wf and fresh_wf = the whole
+# which: rc = the persona-uat-rc job and comp = the persona-uat-compliance job, both in persona-uat.yml; rel_wf, persona_wf and fresh_wf = the whole
 # of release.yml, persona-uat.yml and go-freshness.yml; split = release.yml and persona-uat.yml together
 def mutate(name, expect, fn, which="rel"):
     for label, BR, BF, BP in BASES:
@@ -1266,18 +1179,12 @@ def _mutate(name, expect, fn, which, BR, BF, BP):
     r, f, p, t = copy.deepcopy(BR), copy.deepcopy(BF), copy.deepcopy(BP), copy.deepcopy(TGOOD if (which == "tools" or BR is RS) else T)
     srcs = copy.deepcopy(CLEAN_SRC)
     try:
-        if which == "rel_top":
-            r["on"]["push"]["tags"] = ["x*"]
-        elif which == "rel_tags":
-            r["on"]["push"]["tags"] = ["v*", "!v*-rc.*"]
-        elif which == "rel_defaults":
+        if which == "rel_defaults":
             r["defaults"] = {"run": {"working-directory": "release-docs"}}
         elif which == "fresh_defaults":
             f["defaults"] = {"run": {"working-directory": "release-docs"}}
         elif which == "rel_defaults_shell":
             r["defaults"] = {"run": {"shell": "pwsh"}}
-        elif which == "rel_patchfailed":
-            r["jobs"]["patch-failed"]["needs"] = [n for n in r["jobs"]["patch-failed"]["needs"] if not n.startswith("persona-uat")]
         elif which == "rel_wf":
             fn(r)
         elif which == "fresh_wf":
@@ -1289,7 +1196,7 @@ def _mutate(name, expect, fn, which, BR, BF, BP):
         elif which == "absent":
             p = None
         else:
-            {"rel": lambda: fn(p["jobs"]["persona-uat-rc"]), "comp": lambda: fn(p["jobs"]["persona-uat-compliance"]), "call": lambda: fn(r["jobs"]["persona-uat-rc"]), "ccall": lambda: fn(r["jobs"]["persona-uat-compliance"]),
+            {"rel": lambda: fn(p["jobs"]["persona-uat-rc"]), "comp": lambda: fn(p["jobs"]["persona-uat-compliance"]),
              "tools": lambda: fn(t), "src": lambda: fn(srcs)}[which]()
     except Exception as e:     # the base lacks the thing being mutated
         result(False, f"mutation could not be applied ({name}): {type(e).__name__}: {e}"); return
@@ -1535,15 +1442,11 @@ mutate("compliance driver allows a listener", "outside the contract", lambda j: 
 mutate("rc job grants packages read", "permissions are not exactly", lambda j: j["permissions"].update(packages="read"))
 mutate("rc job reads the job token", "names github.token", lambda j: next(x for x in j["steps"] if "crane push" in str(x.get("run", ""))).setdefault("env", {}).update(DIGESTS="${{ inputs.digests }}", T="${{ github.token }}"))
 mutate("rc job reads a registry secret", "reads secrets.GHCR_TOKEN", lambda j: next(x for x in j["steps"] if "crane push" in str(x.get("run", ""))).setdefault("env", {}).update(P="${{ secrets.GHCR_TOKEN }}"))
-mutate("call needs release as well", "needs are not exactly build-assemble", lambda j: j.update(needs=["build-assemble", "release"]), "call")
-mutate("call runs in snapshot mode (no mode guard)", "in snapshot mode on a release branch", lambda j: j.update({"if": "${{ vars.PERSONA_UAT_ENABLED == 'true' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') }}"}), "call")
-mutate("call also runs on a tag push", "a tag push with the gate on runs the job", lambda j: j.update({"if": "${{ inputs.mode != 'snapshot' && vars.PERSONA_UAT_ENABLED == 'true' && github.event_name == 'push' }}"}), "call")
 mutate("rc checkout keeps credentials", "persist-credentials must be false", lambda j: j["steps"].insert(0, {"uses": "actions/checkout@" + "a" * 40, "with": {}}))
 mutate("rc image is a literal, not an expression", "takes the image from something other than Build's own image-production digest",
        lambda j: set_image(j, "localhost:5000/cache@fromJSON(inputs.digests)['image-production']"))
 mutate("rc image is a fixed digest", "takes the image from something other than Build's own image-production digest",
        lambda j: set_image(j, "ghcr.io/x/cache@sha256:" + "c" * 64))
-mutate("call gains a skipped dependency (decide)", "needs are not exactly build-assemble", lambda j: j.update(needs=["build-assemble", "decide"]), "call")
 mutate("rc upload may fail without failing the job", "without retaining its transcripts", lambda j: up(j).update({"continue-on-error": "true"}))
 mutate("rc driver step carries an extra credential", "outside the contract", lambda j: drv(j).setdefault("env", {}).update(AWS_SECRET_ACCESS_KEY="x"))
 mutate("rc identity step writes one file and the driver reads another", "which is the file the driver step reads",
@@ -1551,7 +1454,6 @@ mutate("rc identity step writes one file and the driver reads another", "which i
 mutate("rc job has no checkout", "actions/checkout step(s) before the driver", lambda j: j.update(steps=[s for s in j["steps"] if "actions/checkout" not in str(s.get("uses", ""))]))
 mutate("rc job checks out after the driver", "actions/checkout step(s) before the driver",
        lambda j: (lambda c: (j["steps"].remove(c), j["steps"].insert(j["steps"].index(drv(j)) + 1, c)))(next(s for s in j["steps"] if "actions/checkout" in str(s.get("uses", "")))))
-mutate("release tags gain a negation", "push tags are not exactly", lambda j: None, "rel_tags")
 mutate("rc job loses its SDK install", "expected exactly one hash-pinned SDK install", lambda j: j.update(steps=[s for s in j["steps"] if "persona-uat-requirements" not in str(s.get("run", ""))]))
 mutate("rc job loses its pinned-pip step", "expected exactly one pinned-pip step", lambda j: j.update(steps=[s for s in j["steps"] if not is_pin_pip(s)]))
 mutate("rc pinned-pip step runs after the SDK install", "expected exactly one pinned-pip step",
@@ -1561,7 +1463,7 @@ mutate("rc pinned-pip step loses --require-hashes", "expected exactly one pinned
        lambda j: next(s for s in j["steps"] if is_pin_pip(s)).update(run=PIN_PIP_RUN.replace(" --require-hashes", "")))
 mutate("rc SDK install runs before the checkout", "expected exactly one hash-pinned SDK install",
        lambda j: (lambda b: (j["steps"].remove(b), j["steps"].insert(0, b)))(next(s for s in j["steps"] if "persona-uat-requirements" in str(s.get("run", "")))))
-mutate("persona-uat is added to patch-failed.needs (a persona failure would open a public issue)", "lists a persona job in needs", lambda d: d["jobs"]["patch-failed"].update(needs=["image", "promotion", "persona-uat-rc"]), "rel_wf")
+mutate("a persona job is added to release-failed.needs (a persona failure would open a public issue)", "lists a persona job in needs", lambda d: d["jobs"]["release-failed"].update(needs=["verify", "release", "persona-uat-rc"]), "rel_wf")
 def _tokvar(script):
     m = re.search(r"(?:const|let|var)\s+(\w+)\s*=\s*await\s+core\.getIDToken", script)
     return m.group(1) if m else "token"
@@ -1606,21 +1508,10 @@ mutate("persona-uat.yml: another job mints the model identity token", "outside t
 mutate("go-freshness.yml: another job enters the persona-uat environment", "outside the gated job", lambda d: d["jobs"].update(other={"environment": "persona-uat", "steps": [{"run": "true"}]}), "fresh_wf")
 mutate("go-freshness.yml: another job mints the model identity token", "outside the gated job", lambda d: d["jobs"].update(other={"steps": [{"uses": "actions/github-script@" + "a" * 40, "with": {"script": "await core.getIDToken('https://api.anthropic.com')"}}]}), "fresh_wf")
 # the wiring of the persona jobs after the reorganisation: the call in release.yml, the persona jobs in persona-uat.yml, none in go-freshness.yml (REQ-UAT-001-AC1, AC6)
-mutate("release.yml calls persona-uat.yml a second time", "exactly two jobs", lambda r: r["jobs"].update({"persona-uat-again": copy.deepcopy(r["jobs"]["persona-uat-rc"])}), "rel_wf")
-mutate("the call is renamed", "exactly two jobs, persona-uat-rc and persona-uat-compliance", lambda r: r["jobs"].update({"persona-uat": r["jobs"].pop("persona-uat-rc")}), "rel_wf")
-mutate("the call is not job-level `uses` of persona-uat.yml", "does not call", lambda j: j.update(uses="./.github/workflows/persona-uat.yml@main"), "call")
-mutate("call holds contents: write", "permissions are not exactly", lambda j: j["permissions"].update(contents="write"), "call")
-mutate("call holds packages: write", "permissions are not exactly", lambda j: j["permissions"].update(packages="write"), "call")
-mutate("call holds no id-token", "permissions are not exactly", lambda j: j["permissions"].pop("id-token"), "call")
-mutate("call passes the secrets on (secrets: inherit)", "does not pass exactly the six persona secrets", lambda j: j.update(secrets="inherit"), "call")
-mutate("call passes no secrets", "does not pass exactly the six persona secrets", lambda j: j.pop("secrets"), "call")
-mutate("call passes a seventh secret", "does not pass exactly the six persona secrets", lambda j: j["secrets"].update(GITHUB_TOKEN="${{ secrets.GITHUB_TOKEN }}"), "call")
-mutate("call passes one of the six under another value", "does not pass exactly the six persona secrets", lambda j: j["secrets"].update(PERSONA_UAT_MODEL="x"), "call")
-mutate("call passes something else than Build's digests", "does not pass exactly Build's digests", lambda j: j.update({"with": {"digests": "${{ needs.release.outputs.digests }}"}}), "call")
-mutate("compliance call also passes Build's digests, which starts the rc personas", "does not pass exactly the published image", lambda j: j["with"].update(digests="${{ needs.build-assemble.outputs.digests }}"), "ccall")
-mutate("call loses the release-branch condition", "does not run only in release mode", lambda j: j.update({"if": "${{ inputs.mode != 'snapshot' && vars.PERSONA_UAT_ENABLED == 'true' }}"}), "call")
-mutate("call loses the gate", "does not run only in release mode", lambda j: j.update({"if": "${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/') }}"}), "call")
-mutate("call in release mode only is spelled as a snapshot test the wrong way round", "does not run only in release mode", lambda j: j.update({"if": str(j["if"]).replace("!=", "==")}), "call")
+mutate("release.yml calls persona-uat.yml again (the rc call)", "must not call persona-uat.yml", lambda r: r["jobs"].update({"uat-call": {"needs": "build-assemble", "uses": PERSONA_FILE, "with": {"digests": "${{ needs.build-assemble.outputs.digests }}"}}}), "rel_wf")
+mutate("release.yml calls persona-uat.yml again (the compliance call)", "must not call persona-uat.yml", lambda r: r["jobs"].update({"uat-late": {"needs": ["build-assemble", "release"], "uses": PERSONA_FILE, "with": {"image": "ghcr.io/o/cache@sha256:" + "a" * 64}}}), "rel_wf")
+mutate("release.yml gets a job named persona-uat-rc again", "persona job 'persona-uat-rc' outside persona-uat.yml", lambda r: r["jobs"].update({"persona-uat-rc": {"needs": "build-assemble", "steps": [{"run": "true"}]}}), "rel_wf")
+mutate("release.yml gets a job named persona-uat-compliance again", "persona job 'persona-uat-compliance' outside persona-uat.yml", lambda r: r["jobs"].update({"persona-uat-compliance": {"needs": "release", "steps": [{"run": "true"}]}}), "rel_wf")
 mutate("go-freshness.yml gets a persona job back", "outside persona-uat.yml", lambda f: f["jobs"].update({"persona-uat": {"if": "${{ vars.PERSONA_UAT_ENABLED == 'true' }}", "runs-on": "ubuntu-24.04", "steps": [{"run": "true"}]}}), "fresh_wf")
 mutate("go-freshness.yml gets the Monday persona cron back", "Monday persona cron", lambda f: f["on"]["schedule"].append({"cron": "43 6 * * 1"}), "fresh_wf")
 mutate("persona-uat.yml is missing", "persona-uat.yml is missing", lambda: None, "absent")
@@ -1640,7 +1531,7 @@ def policy_case(name, expect, fn):
     result(any(expect in b for b in bd), f"caught: {name} (reason: {expect!r})" + ("" if any(expect in b for b in bd) else f"; saw {bd}"))
 policy_case("id-token policy still lists go-freshness.yml's persona job", "id-token-jobs.json lists the persona jobs", lambda pol: pol["jobs"].append({"workflow": "go-freshness.yml", "job": "persona-uat"}))
 policy_case("id-token policy lacks the compliance job of persona-uat.yml", "id-token-jobs.json lists the persona jobs", lambda pol: [pol["jobs"].remove(e) for e in list(pol["jobs"]) if (e["workflow"], e["job"]) == ("persona-uat.yml", "persona-uat-compliance")])
-policy_case("id-token policy lacks the rc call in release.yml", "id-token-jobs.json lists the persona jobs", lambda pol: [pol["jobs"].remove(e) for e in list(pol["jobs"]) if (e["workflow"], e["job"]) == ("release.yml", "persona-uat-rc")])
+policy_case("id-token policy lists the rc call in release.yml again", "id-token-jobs.json lists the persona jobs", lambda pol: pol["jobs"].append({"workflow": "release.yml", "job": "persona-uat-rc", "reason": "x"}))
 mutate("compliance job-level env exports a shell function (BASH_FUNC_crane%%)", "env must be empty", lambda j: j.update(env={"BASH_FUNC_crane%%": "() { echo sha256:evil; }"}), "comp")
 mutate("compliance job-level env sets OPENSSL_CONF", "env must be empty", lambda j: j.update(env={"OPENSSL_CONF": "/tmp/x"}), "comp")
 mutate("compliance job-level env holds a harmless-looking key", "env must be empty", lambda j: j.update(env={"FOO": "1"}), "comp")
@@ -1682,7 +1573,6 @@ mutate("rc identity step provisions cloud inside github-script", "runs a command
 mutate("rc identity step is conditional", "identity step has an if", lambda j: next(s for s in j["steps"] if "github-script" in str(s.get("uses", ""))).update({"if": "false"}))
 mutate("rc identity step exports a path it never writes", "does not write the token to a file",
        lambda j: next(s for s in j["steps"] if "github-script" in str(s.get("uses", ""))).setdefault("with", {}).update(script="core.exportVariable('ANTHROPIC_IDENTITY_TOKEN_FILE', '/nonexistent')"))
-mutate("release.yml loses its v* tag trigger", "push tags are not exactly", lambda j: None, "rel_top")
 mutate("rc driver mode is a prefix, --mode rcoops", "--mode rc exactly", lambda j: drv(j).update(run=drv(j)["run"].replace("--mode rc", "--mode rcoops")))
 mutate("rc driver mode in the = form with a suffix", "--mode rc exactly", lambda j: drv(j).update(run=drv(j)["run"].replace("--mode rc", "--mode=rc2")))
 mutate("compliance driver mode is a prefix, --mode release2", "--mode release exactly", lambda j: drv(j).update(run=drv(j)["run"].replace("--mode release", "--mode release2")), "comp")
@@ -1751,47 +1641,11 @@ mutate("persona-uat.yml declares a seventh secret", "workflow_call secrets are n
 mutate("persona-uat.yml gets a weekly job back", "jobs are not exactly", lambda p: p["jobs"].update({"persona-uat-weekly": copy.deepcopy(p["jobs"]["persona-uat-compliance"])}), "persona_wf")
 mutate("persona-uat.yml's compliance job is renamed weekly", "jobs are not exactly", lambda p: p["jobs"].update({"persona-uat-weekly": p["jobs"].pop("persona-uat-compliance")}), "persona_wf")
 # release.yml's call of the compliance job
-mutate("compliance call lacks needs release (it would run before the image is published)", "needs are not exactly build-assemble and release", lambda j: j.update(needs=["build-assemble"]), "ccall")
-mutate("compliance call lacks needs build-assemble", "needs are not exactly build-assemble and release", lambda j: j.update(needs=["release"]), "ccall")
-mutate("compliance call has no needs", "needs are not exactly build-assemble and release", lambda j: j.pop("needs"), "ccall")
-mutate("compliance call waits for another job as well", "needs are not exactly build-assemble and release", lambda j: j.update(needs=["build-assemble", "release", "check"]), "ccall")
-mutate("compliance call is not the persona-uat.yml file", "does not call", lambda j: j.update(uses="./.github/workflows/persona-uat.yml@main"), "ccall")
-mutate("compliance call lacks the gate", "does not run only in release mode, for a push of a v* tag", lambda j: j.update({"if": str(j["if"]).replace("vars.PERSONA_UAT_ENABLED == 'true' && ", "")}), "ccall")
-mutate("compliance call runs on every push of a v* tag or branch (no tag condition)", "does not run only in release mode, for a push of a v* tag", lambda j: j.update({"if": str(j["if"]).replace(" && startsWith(github.ref, 'refs/tags/v')", "")}), "ccall")
-mutate("compliance call runs on a push of a release branch", "does not run only in release mode, for a push of a v* tag", lambda j: j.update({"if": str(j["if"]).replace("refs/tags/v", "refs/heads/release/")}), "ccall")
-mutate("compliance call runs on a dry run", "does not run only in release mode, for a push of a v* tag", lambda j: j.update({"if": str(j["if"]).replace(" && !inputs.dry-run", "")}), "ccall")
-mutate("compliance call runs in snapshot mode", "does not run only in release mode, for a push of a v* tag", lambda j: j.update({"if": str(j["if"]).replace("inputs.mode != 'snapshot' && ", "")}), "ccall")
-mutate("compliance call runs on any event", "does not run only in release mode, for a push of a v* tag", lambda j: j.update({"if": str(j["if"]).replace(" && github.event_name == 'push'", "")}), "ccall")
-mutate("compliance call's gate compares another value", "does not run only in release mode, for a push of a v* tag", lambda j: j.update({"if": str(j["if"]).replace("== 'true'", "!= 'false'")}), "ccall")
-mutate("compliance call's if is OR-ed with the dry-run test", "does not run only in release mode, for a push of a v* tag", lambda j: j.update({"if": str(j["if"]).replace(" && !inputs.dry-run", " || !inputs.dry-run")}), "ccall")
-mutate("compliance call's if is not an expression", "does not run only in release mode, for a push of a v* tag", lambda j: j.update({"if": str(j["if"]).replace("${{ ", "").replace(" }}", "")}), "ccall")
-mutate("compliance call holds contents: write", "permissions are not exactly", lambda j: j["permissions"].update(contents="write"), "ccall")
-mutate("compliance call holds packages: write", "permissions are not exactly", lambda j: j["permissions"].update(packages="write"), "ccall")
-mutate("compliance call holds no id-token", "permissions are not exactly", lambda j: j["permissions"].pop("id-token"), "ccall")
-mutate("compliance call has no permissions of its own", "permissions are not exactly", lambda j: j.pop("permissions"), "ccall")
-mutate("compliance call passes the secrets on (secrets: inherit)", "does not pass exactly the six persona secrets", lambda j: j.update(secrets="inherit"), "ccall")
-mutate("compliance call passes no secrets", "does not pass exactly the six persona secrets", lambda j: j.pop("secrets"), "ccall")
-mutate("compliance call drops one secret", "does not pass exactly the six persona secrets", lambda j: j["secrets"].pop("ANTHROPIC_WORKSPACE_ID"), "ccall")
-mutate("compliance call passes a seventh secret", "does not pass exactly the six persona secrets", lambda j: j["secrets"].update(GITHUB_TOKEN="${{ secrets.GITHUB_TOKEN }}"), "ccall")
-mutate("compliance call passes one of the six under another value", "does not pass exactly the six persona secrets", lambda j: j["secrets"].update(PERSONA_UAT_MODEL="x"), "ccall")
-mutate("compliance call passes the digests only (no image)", "does not pass exactly the published image", lambda j: j["with"].pop("image"), "ccall")
-mutate("compliance call passes the digests of another job", "does not pass exactly the published image", lambda j: j["with"].update(digests="${{ needs.release.outputs.digests }}"), "ccall")
-mutate("compliance call's image is a tag, not the digest", "does not pass exactly the published image", lambda j: j["with"].update(image="ghcr.io/${{ github.repository_owner }}/cache:${{ github.ref_name }}"), "ccall")
-mutate("compliance call's image is of another owner", "does not pass exactly the published image", lambda j: j["with"].update(image=j["with"]["image"].replace("github.repository_owner", "github.actor")), "ccall")
-mutate("compliance call's image is the fips image", "does not pass exactly the published image", lambda j: j["with"].update(image=j["with"]["image"].replace("image-production", "image-fips")), "ccall")
-mutate("compliance call's image is another registry", "does not pass exactly the published image", lambda j: j["with"].update(image=j["with"]["image"].replace("ghcr.io", "localhost:5000")), "ccall")
-mutate("compliance call passes a third input", "does not pass exactly the published image", lambda j: j["with"].update(tag="${{ github.ref_name }}"), "ccall")
-mutate("compliance call gains a key beyond the allowed ones", "has keys beyond", lambda j: j.update(concurrency="x"), "ccall")
-mutate("compliance call gains continue-on-error", "has keys beyond", lambda j: j.update({"continue-on-error": "true"}), "ccall")
-mutate("release.yml loses the compliance call", "exactly two jobs", lambda r: r["jobs"].pop("persona-uat-compliance"), "rel_wf")
-mutate("release.yml loses the rc call", "exactly two jobs", lambda r: r["jobs"].pop("persona-uat-rc"), "rel_wf")
-mutate("release.yml calls persona-uat.yml from a third job", "exactly two jobs", lambda r: r["jobs"].update({"persona-uat-weekly": copy.deepcopy(r["jobs"]["persona-uat-compliance"])}), "rel_wf")
-mutate("the compliance call is renamed", "exactly two jobs", lambda r: r["jobs"].update({"persona-uat-late": r["jobs"].pop("persona-uat-compliance")}), "rel_wf")
-mutate("patch-failed lists the compliance call in needs (a persona failure would open a public issue)", "lists a persona job in needs", lambda d: d["jobs"]["patch-failed"].update(needs=["build-assemble", "release", "persona-uat-compliance"]), "rel_wf")
-policy_case("id-token policy lacks the compliance call in release.yml", "id-token-jobs.json lists the persona jobs", lambda pol: [pol["jobs"].remove(e) for e in list(pol["jobs"]) if (e["workflow"], e["job"]) == ("release.yml", "persona-uat-compliance")])
+mutate("release-failed lists a persona job in needs (compliance) (a persona failure would open a public issue)", "lists a persona job in needs", lambda d: d["jobs"]["release-failed"].update(needs=["verify", "release", "persona-uat-compliance"]), "rel_wf")
+policy_case("id-token policy lists the compliance call in release.yml again", "id-token-jobs.json lists the persona jobs", lambda pol: pol["jobs"].append({"workflow": "release.yml", "job": "persona-uat-compliance", "reason": "x"}))
 policy_case("id-token policy still lists the weekly job", "id-token-jobs.json lists the persona jobs", lambda pol: pol["jobs"].append({"workflow": "persona-uat.yml", "job": "persona-uat-weekly", "reason": "x"}))
 policy_case("id-token policy lists a persona job without a reason", "has no reason", lambda pol: [e.pop("reason") for e in pol["jobs"] if (e["workflow"], e["job"]) == ("persona-uat.yml", "persona-uat-compliance")])
-policy_case("id-token policy lists a persona job with an empty reason", "has no reason", lambda pol: [e.update(reason=" ") for e in pol["jobs"] if (e["workflow"], e["job"]) == ("release.yml", "persona-uat-compliance")])
+policy_case("id-token policy lists a persona job with an empty reason", "has no reason", lambda pol: [e.update(reason=" ") for e in pol["jobs"] if (e["workflow"], e["job"]) == ("persona-uat.yml", "persona-uat-rc")])
 # tools file
 mutate("tools: jenkins by tag", "tool jenkins is not pinned by digest", lambda t: t.update(jenkins="docker.io/jenkins/jenkins:lts"), "tools")
 mutate("tools: the persona shell by tag", "tool shell is not pinned by digest", lambda t: t.update(shell="docker.io/library/debian:12"), "tools")
