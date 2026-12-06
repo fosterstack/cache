@@ -493,11 +493,19 @@ def graph(path):
     def reach(n, seen=()):
         return set().union(*[{m} | reach(m, seen + (n,)) for m in needs(n) if m in jobs and m not in seen]) if needs(n) else set()
     rebuilds = ("rebuild-apk", "rebuild-assemble")
-    for n in ("verify", "build-assemble", "sign", "check-govulncheck", "check", "sign-check") + rebuilds + ("release",):   # the last stage is Release (the ratified rules' name; Q9)
+    for n in ("verify", "build-apk", "build-assemble", "sign", "check-govulncheck", "check", "sign-check") + rebuilds + ("release",):   # the last stage is Release (the ratified rules' name; Q9)
         if n not in jobs:
             bad.append("release.yml has no job %s" % n)
     if bad:
         return bad
+    # REQ-REL-017-AC2 (amended): Build runs beside verify (GitHub skips every job after a skipped job, and verify is skipped in snapshot mode)
+    if "needs" in jobs["build-apk"]:
+        bad.append("build-apk must need nothing (Build runs beside verify), found %s" % sorted(needs("build-apk")))
+    gate = jobs["build-apk"].get("if", "")
+    if "verify" in gate or "dry" in gate or "workflow_dispatch" in gate or "refs/heads" in gate or "inputs.mode == 'snapshot'" not in gate or "startsWith(github.ref, 'refs/tags/v')" not in gate:
+        bad.append("build-apk's if must hold inputs.mode == 'snapshot' or a v tag ref and name no needs.verify, branch, dispatch or dry run: %r" % gate)
+    if needs("sign") != {"build-assemble", "verify"}:
+        bad.append("sign must need exactly build-assemble and verify, found %s" % sorted(needs("sign")))
     if "sign-rebuild" in jobs:
         bad.append("release.yml has a job sign-rebuild: Rebuild's record is no stage of the release (REQ-REL-017-AC11)")
     if "uses" in jobs["check"] or "uses" in jobs["check-govulncheck"]:
@@ -508,7 +516,7 @@ def graph(path):
         bad.append("check and rebuild must run side by side (rule 70)")
     if needs("sign-check") != {"build-assemble", "check", "sign"}:
         bad.append("sign-check must need exactly build-assemble, check and sign, found %s" % sorted(needs("sign-check")))
-    for n in ("check-govulncheck", "check", "sign-check"):
+    for n in ("check-govulncheck", "check", "sign-check", "sign"):   # build-apk and build-assemble are exempt: they run beside verify
         if "verify" not in reach(n):
             bad.append("%s does not need verify, directly or through the jobs it needs (REQ-REL-017-AC4)" % n)
     missing = {"check", "sign", "sign-check"} - reach("release")

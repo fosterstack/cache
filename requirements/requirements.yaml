@@ -5424,7 +5424,7 @@ requirements:
       - id: REQ-REL-017-AC2
         given: "release.yml on a tag push"
         when: "its job graph is read"
-        then: "verify is the first job (it needs nothing); it holds exactly contents read, checks read and packages read, no id-token, no environment and no secret; every other job of the tag path needs it, directly or through the jobs it needs; the jobs are verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, release-verify, release, merge, live-test-release and release-failed, plus rebuild-apk and rebuild-assemble that run in snapshot mode only"
+        then: "verify is the first job (it needs nothing); it holds exactly contents read, checks read and packages read, no id-token, no environment and no secret; Build (build-apk, build-assemble) holds nothing and runs beside it, on a tag push or a snapshot call, because a snapshot call skips verify and GitHub skips every job that follows a skipped job; every other job of the tag path needs verify, directly or through the jobs it needs (sign needs it directly); the jobs are verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, release-verify, release, merge, live-test-release and release-failed, plus rebuild-apk and rebuild-assemble that run in snapshot mode only"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC3

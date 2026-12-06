@@ -3439,7 +3439,7 @@ if [ -f "$(tracked_copy ordinary "$g")/docs/ordinary.yaml" ]; then
   pass=$((pass + 1)); echo "ok   001-AC1 an ordinary tracked YAML file is in the tracked copy"
 else failn=$((failn + 1)); echo "FAIL 001-AC1 an ordinary tracked YAML file is missing from the tracked copy"; fi
 # REQ-REL-017-AC2 (the tag gate, formerly Codex #249 r6 R8): release.yml starts only on the owner's signed tag, and its first job verify holds nothing but read rights (contents, checks, packages: no
-# id-token, no environment, no secret) and needs nothing; every other job of the tag path reaches verify through needs, directly or through the jobs it needs, so no job that holds a key, a secret,
+# id-token, no environment, no secret) and needs nothing; every other job of the tag path except Build (build-apk and build-assemble, which run beside verify and hold nothing) reaches verify through needs, directly or through the jobs it needs (sign needs exactly build-assemble and verify), so no job that holds a key, a secret,
 # an environment or a write token starts before verify has passed. Not on the tag path, and so not reaching verify: rebuild-apk and rebuild-assemble, which run in snapshot mode only
 # (`if: ${{ inputs.mode == 'snapshot' }}`). check-govulncheck builds govulncheck from the committed module for the Check job: it holds no credential (contents read only, no environment, no secret, no
 # identity token), which the case asserts, so a job that does hold one cannot hide behind it.
@@ -3447,6 +3447,7 @@ cat > "$work/tagguard.py" <<'PY'
 import sys, yaml
 NO_CREDENTIAL = {"check-govulncheck"}
 SNAPSHOT_ONLY = {"rebuild-apk", "rebuild-assemble"}
+BUILD = {"build-apk", "build-assemble"}      # run beside verify and hold nothing: GitHub skips every job after a skipped job, and verify is skipped in snapshot mode
 d = yaml.load(open(sys.argv[1]).read(), Loader=yaml.BaseLoader); jobs = d.get("jobs") or {}
 def needs(j):
     n = (jobs.get(j) or {}).get("needs") or []
@@ -3464,7 +3465,13 @@ else:
     if v.get("permissions") != {"contents": "read", "checks": "read", "packages": "read"}: bad.append("verify must hold exactly contents, checks and packages read, found %s" % v.get("permissions"))
     if v.get("environment") or v.get("secrets") or "secrets." in str(v) or "id-token" in str(v): bad.append("verify holds an environment, a secret or an identity token")
     for j in jobs:
-        if j != "verify" and j not in SNAPSHOT_ONLY and not reaches(j): bad.append("%s does not need verify, directly or through the jobs it needs" % j)
+        if j != "verify" and j not in SNAPSHOT_ONLY and j not in BUILD and not reaches(j): bad.append("%s does not need verify, directly or through the jobs it needs" % j)
+    if needs("build-apk"): bad.append("build-apk needs %s; Build needs nothing (it must run in snapshot mode, where verify is skipped)" % needs("build-apk"))
+    if "verify" in needs("build-assemble") or "verify" in needs("build-apk"): bad.append("Build needs verify (a skipped verify would skip Build in snapshot mode)")
+    gate = str((jobs.get("build-apk") or {}).get("if", ""))
+    if "needs.verify" in gate or "dry-run" in gate or "workflow_dispatch" in gate or "refs/heads" in gate: bad.append("the build-apk gate names needs.verify, a dry run, a dispatch or a branch")
+    if "inputs.mode == 'snapshot'" not in gate or "startsWith(github.ref, 'refs/tags/v')" not in gate: bad.append("the build-apk gate must hold inputs.mode == 'snapshot' or a v tag ref")
+    if sorted(needs("sign")) != ["build-assemble", "verify"]: bad.append("sign must need exactly build-assemble and verify, found %s" % needs("sign"))
 for j in SNAPSHOT_ONLY:
     if j in jobs and str(jobs[j].get("if", "")).strip() != "${{ inputs.mode == 'snapshot' }}": bad.append("%s does not run in snapshot mode only" % j)
 for j in NO_CREDENTIAL:
@@ -3489,7 +3496,10 @@ open(p, "w").write(n)
 PY
   tg caught "$work/rel-$1.yml" "AC2 mutation: $2 is caught" "$3"
 }
-tgmut noverify "build-apk without verify in its needs (it no longer reaches verify)" "does not need verify" 'L = t.split("\n"); i = L.index("  build-apk:"); k = next(x for x in range(i + 1, len(L)) if L[x].startswith("    needs:")); del L[k]; n = "\n".join(L)'
+tgmut buildneedsverify "build-apk with needs verify" "Build needs" 'L = t.split("\n"); i = L.index("  build-apk:"); L.insert(i + 1, "    needs: verify"); n = "\n".join(L)'
+tgmut signnoverify "sign without verify in its needs" "sign must need exactly" 'n = t.replace("    needs: [build-assemble, verify]\n", "    needs: [build-assemble]\n", 1)'
+tgmut gateverify "a build-apk gate that names needs.verify" "build-apk gate names" 'n = t.replace("    if: ${{ inputs.mode == \x27snapshot\x27 || startsWith(github.ref, \x27refs/tags/v\x27) }}\n    runs-on: ${{ matrix.runner }}", "    if: ${{ !cancelled() && (inputs.mode == \x27snapshot\x27 || needs.verify.result == \x27success\x27 || startsWith(github.ref, \x27refs/tags/v\x27)) }}\n    runs-on: ${{ matrix.runner }}", 1)'
+tgmut checkgone "check no longer reaching verify (check-govulncheck needs dropped)" "does not need verify" 'L = t.split("\n"); i = L.index("  check-govulncheck:"); k = next(x for x in range(i + 1, len(L)) if L[x].startswith("    needs:")); del L[k]; n = "\n".join(L)'
 tgmut nopush "a branch push as a second trigger" "tag push and workflow_call only" 'n = t.replace("tags:", "branches: [main]\n    tags:", 1)'
 tgmut veridtoken "verify holding an identity token" "verify must hold exactly" 'import re; n = re.sub(r"(\n  verify:\n(?:.*\n)*?    permissions:\n)", r"\1      id-token: write\n", t, count=1)'
 tgmut verienv "verify running in an environment" "verify holds an environment" 'import re; n = re.sub(r"(\n  verify:\n)", r"\1    environment: release\n", t, count=1)'

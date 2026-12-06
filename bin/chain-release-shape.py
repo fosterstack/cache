@@ -82,8 +82,9 @@ def fed_env():
         m = None
     return {"AWS_ROLE_ARN": FED_ROLE, "AWS_REGION": FED_REGION, "RELEASE_KMS_KEY_REF": m.group(1) if m else "<RELEASE_KEY_REF not found in bin/chain-verify.py>"}
 # the jobs of the chain by their needs (REQ-CHAIN-007-AC11, REQ-REL-017-AC2, AC10, AC12; rulings 1, 2 and 8 of cache#921): job -> exactly the jobs it needs. verify needs nothing (judged apart);
-# build-apk and check-govulncheck need verify, and rebuild-apk (snapshot mode only) and sign need only build-assemble
-NEEDS_OF = {"build-apk": {"verify"}, "check-govulncheck": {"verify"}, "build-assemble": {"build-apk"}, "sign": {"build-assemble"}, "rebuild-apk": {"build-assemble"}, "rebuild-assemble": {"rebuild-apk"},
+# build-apk needs nothing (GitHub skips every job after a skipped one and verify is skipped in snapshot mode, so Build runs beside verify; REQ-REL-017-AC2 amended), check-govulncheck needs verify,
+# sign needs build-assemble and verify, rebuild-apk (snapshot mode only) needs only build-assemble
+NEEDS_OF = {"build-apk": set(), "check-govulncheck": {"verify"}, "build-assemble": {"build-apk"}, "sign": {"build-assemble", "verify"}, "rebuild-apk": {"build-assemble"}, "rebuild-assemble": {"rebuild-apk"},
             "check": {"check-govulncheck", "build-assemble"}, "sign-check": {"build-assemble", "check", "sign"}, "compare": {"verify", "build-assemble"}, "release-verify": {"compare", "sign", "sign-check"},
             "release": {"verify", "compare", "release-verify", "hostile-verdict"}, "merge": {"release"}}
 CHAIN_JOBS = ["verify"] + list(NEEDS_OF)
@@ -596,15 +597,17 @@ def graph(path):
         elif n in ("compare", "release-verify"):
             if cond:
                 bad.append("job %s must carry no if, found %r" % (n, j.get("if")))
-        elif NEEDS_SKIPPED.search(cond) and not (n == "build-apk" and "needs.verify.result == 'success'" in cond):   # in snapshot mode verify is skipped, so the first job after it runs through the skip, and on a tag only when verify succeeded
+        elif NEEDS_SKIPPED.search(cond):
             bad.append("job %s has a status function in its if (it would run after a failed predecessor): %r" % (n, j.get("if")))
+        if n == "build-apk" and not ("inputs.mode == 'snapshot'" in cond and "startsWith(github.ref, 'refs/tags/v')" in cond and not re.search(r"needs\.|github\.event_name|refs/heads|dispatch|dry-run", cond)):
+            bad.append("job build-apk must run in snapshot mode or on a version tag and name no needs.verify, no branch push, no dispatch and no dry run in its if, found %r" % j.get("if"))
         if "continue-on-error" in j or "secrets" in j:
             bad.append("job %s has continue-on-error or secrets" % n)
     # REQ-REL-017-AC2: every job of the tag path needs verify, directly or through the jobs it needs (release-failed too, which needs them all)
-    def reaches(n, seen=()):
+    def reaches(n, seen=()):   # Build (build-apk, build-assemble) runs beside verify and holds nothing: exempt
         return "verify" in needs_of(jobs[n]) or any(m in jobs and m not in seen and reaches(m, seen + (n,)) for m in needs_of(jobs[n]))
     for n in jobs:
-        if n != "verify" and not reaches(n):
+        if n not in ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble") and not reaches(n):   # rebuild runs in snapshot mode only
             bad.append("job %s does not need verify, directly or through the jobs it needs (no job may start before verify has passed)" % n)
     # matches `gh api repos/o/r/git/refs -f ref=refs/tags/v9.9.9` (the refs API makes a tag); refuses nothing in
     # `gh api repos/o/r/git/commits/abc` (reading a commit makes no tag). No job of release.yml tags: the owner's tag starts the run, and the release itself is made by the scripts

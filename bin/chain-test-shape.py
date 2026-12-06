@@ -283,7 +283,7 @@ RAPK_CHECK_RUN = ('bash bin/rebuild-records-digests.sh --check rec-digests/ubunt
                   'rec-digests/ubuntu-24.04-arm/rebuild-records.json')
 RECORDS_JOB_OUTPUT = "${{ steps.records.outputs.records }}"
 JOBS = {  # (family, job id of release.yml) -> spec; every step list is EXACT and in this order. An upload names ONE path (the artifact is rooted at it).
-    ("build", "build-apk"): dict(kind="apk", step="apk", perm=PERM_PLAIN, gh=False, matrix=True, needs="verify", ifspec="BUILD_APK_IF",
+    ("build", "build-apk"): dict(kind="apk", step="apk", perm=PERM_PLAIN, gh=False, matrix=True, ifspec="BUILD_APK_IF",
     down=[], mode=True, setup_go=True, tools=(INSTALL_MELANGE,), hosttools=True, probe=True,
         up=[("apk-" + MAT, "out"), ("witness-apk-" + MAT, "witness-apk")]),
     ("build", "build-assemble"): dict(kind="assemble", step="build", args="apk", snap_args="snapshot-apk", perm=PERM_PLAIN, gh=False, matrix=False, needs="build-apk", tools=(INSTALL_APKO,), expose=True, hostile=True, mode=True,
@@ -299,9 +299,9 @@ JOBS = {  # (family, job id of release.yml) -> spec; every step list is EXACT an
         up=[("witness-rebuild", "witness-rebuild")]),
 }
 FAMILY_JOBS = {"build": ("build-apk", "build-assemble"), "rebuild": ("rebuild-apk", "rebuild-assemble")}
-# build-apk's if (REQ-REL-017-AC2: it needs verify; verify is skipped in a snapshot call, so the if must let it run there, and on a tag only after verify succeeded)
+# build-apk's if (REQ-REL-017-AC2 as amended: it needs nothing and runs in a snapshot call and on a tag)
 # and the Rebuild jobs' if (REQ-REL-017-AC11: snapshot mode only; their steps are unchanged). BUILD_APK_IF_TEXT is the one text the fixtures of the tests write.
-BUILD_APK_IF_TEXT = "${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}"
+BUILD_APK_IF_TEXT = "${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}"
 
 
 def stage(path, family, allowed_path=None):
@@ -1193,8 +1193,8 @@ CHECK_IF = "${{ inputs.mode != 'snapshot' }}"                                   
 REBUILD_IF = "${{ inputs.mode == 'snapshot' }}"                                   # rebuild-apk and rebuild-assemble run in snapshot mode only (REQ-REL-017-AC11)
 # an `if` the spec states by what it must say, not by its exact text: (substrings it must hold, substrings it must not hold). No branch and no dry run starts a release.
 NO_BRANCH = ("refs/heads", "dry-run", "schedule", "workflow_dispatch")
-# build-apk runs in snapshot mode (verify is skipped there) and on a tag after verify succeeded; the status function !cancelled() is what lets it run past a skipped verify
-BUILD_APK_IF = (("inputs.mode == 'snapshot'", "needs.verify.result == 'success'"), NO_BRANCH)
+# build-apk needs nothing (REQ-REL-017-AC2 as amended: GitHub skips every job after a skipped job and verify is skipped in snapshot mode, so Build runs beside verify): it runs in snapshot mode and on a tag
+BUILD_APK_IF = (("inputs.mode == 'snapshot'", "startsWith(github.ref, 'refs/tags/v')"), NO_BRANCH + ("needs.", "always()", "cancelled()"))
 MERGE_IF = ((NOT_SNAPSHOT, "github.event_name == 'push'", "startsWith(github.ref, 'refs/tags/v')"), NO_BRANCH)
 RELEASE_FAILED_IF = ((NOT_SNAPSHOT, "always()", "contains(needs.*.result, 'failure')", "needs.release.result == 'cancelled'", "startsWith(github.ref, 'refs/tags/v')"), NO_BRANCH)
 LIVE_TEST_FINAL_IF = ((NOT_SNAPSHOT, "startsWith(github.ref, 'refs/tags/v')", "!contains(github.ref_name, '-rc')"), NO_BRANCH)
@@ -1206,9 +1206,9 @@ TAG_PATH = ["verify", "build-apk", "build-assemble", "sign", "hostile-verify", "
 SNAPSHOT_ONLY = ["rebuild-apk", "rebuild-assemble"]
 CHAIN_SPEC = {   # job -> exact needs, permissions, if and environment
     "verify": dict(needs=[], perm={"contents": "read", "checks": "read", "packages": "read"}, if_=CHECK_IF, env=None),
-    "build-apk": dict(needs=["verify"], perm=PERM_READ, if_=BUILD_APK_IF, env=None),
+    "build-apk": dict(needs=[], perm=PERM_READ, if_=BUILD_APK_IF, env=None),
     "build-assemble": dict(needs=["build-apk"], perm=PERM_READ, if_=None, env=None),
-    "sign": dict(needs=["build-assemble"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
+    "sign": dict(needs=["build-assemble", "verify"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
     "rebuild-apk": dict(needs=["build-assemble"], perm=PERM_READ, if_=REBUILD_IF, env=None),
     "rebuild-assemble": dict(needs=["rebuild-apk"], perm=PERM_READ, if_=REBUILD_IF, env=None),
     "check-govulncheck": dict(needs=["verify"], perm=PERM_READ, if_=CHECK_IF, env=None),
@@ -1347,6 +1347,8 @@ def graph(path):
     def reaches_verify(n, seen=()):
         return n == "verify" or any(m not in seen and m in jobs and reaches_verify(m, seen + (n,)) for m in needs_of(jobs.get(n) or {}))
     for name in TAG_PATH:
+        if name in ("build-apk", "build-assemble"):      # Build runs beside verify and holds nothing (the amendment of AC2)
+            continue
         if name in jobs and not reaches_verify(name):
             bad.append("%s does not need verify, directly or through the jobs it needs (REQ-REL-017-AC2)" % name)
     for name in CHAIN:

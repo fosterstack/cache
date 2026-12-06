@@ -44,12 +44,12 @@ REMOVED = ["decide", "sign-tag", "cut", "patch-notes", "patch-failed", "sign-reb
 CHAIN = ["verify", "build-apk", "build-assemble", "sign", "rebuild-apk", "rebuild-assemble", "check-govulncheck", "check", "sign-check", "compare", "release-verify", "release"]
 KMS_ENV = ["AWS_ROLE_ARN", "AWS_REGION", "RELEASE_KMS_KEY_REF"]
 NEEDS = {   # exactly: the lists the spec states, and the unchanged ones of the chain
-    "verify": [], "build-assemble": ["build-apk"], "sign": ["build-assemble"], "rebuild-apk": ["build-assemble"], "rebuild-assemble": ["rebuild-apk"],
+    "verify": [], "build-apk": [], "build-assemble": ["build-apk"], "sign": ["build-assemble", "verify"], "rebuild-apk": ["build-assemble"], "rebuild-assemble": ["rebuild-apk"],
     "sign-check": ["build-assemble", "check", "sign"],
     "compare": ["verify", "build-assemble"], "release-verify": ["compare", "sign", "sign-check"],
     "release": ["verify", "compare", "release-verify", "hostile-verdict"], "merge": ["release"],
 }
-NEEDS_AT_LEAST = {"check": ["check-govulncheck", "build-assemble"], "build-apk": ["verify"]}
+NEEDS_AT_LEAST = {"check": ["check-govulncheck", "build-assemble"]}
 HEX40 = r"[0-9a-f]{40}"
 
 def norm(expr):
@@ -154,8 +154,8 @@ def reach(jn, seen=None):
             seen.add(n); reach(n, seen)
     return seen
 for jn in TAG_PATH:
-    if jn != "verify" and jn in jobs and "verify" not in reach(jn):
-        bad.append("job %s does not need verify, directly or through the jobs it needs (every job of the tag path starts after verify)" % jn)
+    if jn not in ("verify", "build-apk", "build-assemble") and jn in jobs and "verify" not in reach(jn):     # Build runs beside verify: a snapshot call skips verify and GitHub skips every job after a skipped one
+        bad.append("job %s does not need verify, directly or through the jobs it needs (every job of the tag path but Build starts after verify)" % jn)
 if "check-govulncheck" in jobs and "check-govulncheck" in needs_of(jobs["check-govulncheck"]):
     bad.append("check-govulncheck needs itself")
 for jn in CHAIN:
@@ -182,8 +182,8 @@ for jn in ("merge", "release-failed", "live-test-release", "hostile-verify", "ho
 # the guards: the gate G of build-apk (a tag run after verify, or a snapshot call), the guard S, the Check jobs' condition, the Rebuild jobs' snapshot-only condition
 if "build-apk" in jobs:
     g = norm(jobs["build-apk"].get("if", ""))
-    if "inputs.mode=='snapshot'" not in g or "needs.verify.result=='success'" not in g:
-        bad.append("build-apk does not carry the gate G: it runs in snapshot mode, or on a tag run only when needs.verify.result == 'success': %s" % jobs["build-apk"].get("if"))
+    if "inputs.mode=='snapshot'" not in g or "startsWith(github.ref,'refs/tags/v')" not in g or "needs.verify" in g:
+        bad.append("build-apk does not carry the gate G: it runs when inputs.mode == 'snapshot' or startsWith(github.ref, 'refs/tags/v') and names no needs.verify (Build runs beside verify): %s" % jobs["build-apk"].get("if"))
 for jn in SIGN_JOBS + ["release"]:
     if jn in jobs and norm(jobs[jn].get("if", "")) != S:
         bad.append("guard S: %s does not carry the guard S exactly (it must run only on a v* tag push of release.yml itself, never in snapshot mode or under workflow_call): %s" % (jn, jobs[jn].get("if")))
@@ -754,7 +754,10 @@ for jn in build-assemble sign rebuild-assemble rebuild-apk; do
   case_ "needs-$jn-dropped"   bad "job $jn needs" "$J['$jn'].pop('needs')"
 done
 case_ sign-needs-rebuild      bad "job sign needs" "$J['sign']['needs'] = ['build-assemble', 'rebuild-assemble']"
-case_ build-apk-no-verify     bad "job build-apk must need at least" "$J['build-apk'].pop('needs')"
+case_ build-apk-needs-verify  bad "job build-apk needs" "$J['build-apk']['needs'] = 'verify'"
+case_ build-apk-needs-sign    bad "job build-apk needs" "$J['build-apk']['needs'] = 'check'"
+case_ sign-without-verify     bad "job sign needs" "$J['sign']['needs'] = ['build-assemble']"
+case_ sign-only-verify        bad "job sign needs" "$J['sign']['needs'] = ['verify']"
 case_ sign-check-no-check     bad "job sign-check needs" "$J['sign-check']['needs'] = ['build-assemble', 'sign']"
 case_ sign-check-needs-rebuild bad "job sign-check needs" "$J['sign-check']['needs'] = ['build-assemble', 'check', 'sign', 'rebuild-assemble']"
 case_ check-not-after-govulncheck bad "job check must need at least" "$J['check']['needs'] = ['build-assemble']"
@@ -772,8 +775,9 @@ case_ release-no-permissions  bad "release declares no permissions of its own" "
 case_ unpinned-action         bad "not pinned by a full digest" "$J['compare']['steps'][0]['uses'] = 'actions/checkout@v4'"
 # the gate G, the guard S, the Check and Rebuild conditions
 case_ gate-gone               bad "gate G" "$J['build-apk'].pop('if')"
-case_ gate-without-snapshot   bad "gate G" "$J['build-apk']['if'] = \"\${{ needs.verify.result == 'success' }}\""
-case_ gate-without-verify-result bad "gate G" "$J['build-apk']['if'] = \"\${{ inputs.mode == 'snapshot' || github.event_name == 'push' }}\""
+case_ gate-without-snapshot   bad "gate G" "$J['build-apk']['if'] = \"\${{ startsWith(github.ref, 'refs/tags/v') }}\""
+case_ gate-without-tag        bad "gate G" "$J['build-apk']['if'] = \"\${{ inputs.mode == 'snapshot' || github.event_name == 'push' }}\""
+case_ gate-waits-for-verify   bad "gate G" "$J['build-apk']['if'] = \"\${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') && startsWith(github.ref, 'refs/tags/v') }}\""
 case_ gate-keeps-dry-run      bad "dry run" "$J['build-apk']['if'] = $J['build-apk']['if'] + ' || inputs.dry-run == true'"
 case_ gate-keeps-branch-push  bad "condition on a branch push" "$J['build-apk']['if'] = $J['build-apk']['if'] + \" || startsWith(github.ref, 'refs/heads/release/')\""
 for jn in sign sign-check release; do

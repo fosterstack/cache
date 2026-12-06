@@ -20,7 +20,7 @@
 #       The hostile-verify job makes its policy with `policy make --template .github/policy/release-policy.template.json --ref
 #       "$GITHUB_REF" --out policy.json` (pinned) for the run's own ref and judges every attempt, and ONE positive control,
 #       against that same policy.json.
-#   REACHABILITY: build-apk needs verify and carries a gate that keeps it running in a snapshot call (which skips verify) and keeps it off after a failed verify; the judge EVALUATES
+#   REACHABILITY: build-apk needs nothing (GitHub skips every job after a skipped job and verify is skipped in a snapshot call) and its if is exactly `inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v')`; Build runs beside verify; the judge EVALUATES
 #       every job's `if:` and `needs` for a v* tag push, a failed verify, the snapshot calls and the other events (see "What runs" below).
 #   release.yml: the build caller passes `hostile: ${{ github.event_name == 'push' &&
 #       startsWith(github.ref, 'refs/tags/v') }}` (a v* tag PUSH only: never a branch or a
@@ -638,11 +638,25 @@ else:
                 if str(j.get("if", "")).strip() != RC_IF: bad.append("the job %s is a hostile-* job and must have `if: the tag push condition` exactly (a v* tag push, where Sign runs and its provenance is the positive control): %r" % (jn, j.get("if")))
                 if j.get("uses"): bad.append("the job %s is a hostile-* job and may not call a workflow" % jn)
                 if j.get("permissions") != {"contents": "read"}: bad.append("the job %s must have permissions exactly {contents: read}" % jn)
-        # build-apk is the head of the chain: it needs verify (REQ-REL-017-AC2: every job of the tag path needs verify) and nothing else
+        # build-apk is the head of the chain and needs nothing (REQ-REL-017-AC2 as amended: Build runs beside verify; a snapshot call skips verify and GitHub would skip every job after it)
         bj = jobs.get("build-apk") or {}
-        if need(bj) != ["verify"]: bad.append("the build-apk job must need exactly verify: %r" % need(bj))
+        if need(bj): bad.append("the build-apk job must need nothing (it runs beside verify): %r" % need(bj))
+        _m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", str(bj.get("if", "")).strip(), re.S)
+        if not _m or {re.sub(r"\s+", " ", t).strip() for t in _m.group(1).split("||")} != {"inputs.mode == 'snapshot'", TAGCONJ}:
+            bad.append("the build-apk job's if must be exactly inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') (no needs.verify, no branch push, no dispatch, no dry run): %r" % bj.get("if"))
+        # sign needs exactly build-assemble and verify; every other job of the tag path reaches verify through the jobs it needs (Build and Rebuild are exempt)
+        if "sign" in jobs and sorted(need(jobs["sign"])) != ["build-assemble", "verify"]: bad.append("the sign job must need exactly build-assemble and verify: %r" % need(jobs["sign"]))
+        def _reach(n, seen=()):
+            return {m for x in need(jobs.get(n) or {}) if x not in seen for m in (x, *_reach(x, seen + (n,)))}
+        for jn in jobs:
+            if jn in ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble"): continue
+            if "verify" not in _reach(jn): bad.append("the job %s does not reach verify through the jobs it needs (REQ-REL-017-AC2)" % jn)
     sj = jobs.get("sign")
-    if sj is not None and WFREF not in (conj(str(sj.get("if", ""))) or []): bad.append("the sign job does not carry guard S's workflow_ref text %s" % WFREF)
+    if sj is not None:
+        # the sign job's own guard (defence in depth: its needs on verify and Build already keep a branch run and a snapshot call out)
+        sc = conj(str(sj.get("if", ""))) or []
+        for want in ("inputs.mode != 'snapshot'", PUSHCONJ, TAGCONJ, WFREF):
+            if want not in sc: bad.append("the sign job's if lacks the conjunct %s (no || and no grouping allowed)" % want)
     # What runs for each kind of run is EVALUATED from the jobs' own `if:` and `needs` (a missing input is null; a status function lets a job run after skipped needs; the
     # results of the other jobs are taken as the worst case; a job runs only when every job it needs ran, unless its if has a status function).
     class _W:
@@ -694,9 +708,9 @@ else:
     if unreached: bad.append("a v* tag push does not reach these jobs (a job that never runs, or that waits for one that does not): %s" % unreached)
     rebuilt = sorted(tag_ran & {"rebuild-apk", "rebuild-assemble"})
     if rebuilt: bad.append("the Rebuild jobs %s run on a tag push: they run in snapshot mode only (REQ-REL-017-AC11)" % rebuilt)
-    # (b) verify is the gate: when it fails, nothing but release-failed runs (every job of the tag path needs verify, directly or through the jobs it needs: REQ-REL-017-AC2)
+    # (b) verify is the gate: when it fails, nothing but release-failed and Build (beside it) runs (every job of the tag path needs verify, directly or through the jobs it needs: REQ-REL-017-AC2)
     after_fail = which_run("push", "refs/tags/v0.4.0", "release.yml", fail=("verify",)) - {"verify"}
-    if "verify" in jobs and after_fail - {"release-failed"}: bad.append("after a failed verify these jobs still run, and only release-failed may: %s (every job needs verify, directly or transitively)" % sorted(after_fail - {"release-failed"}))
+    if "verify" in jobs and after_fail - {"release-failed", "build-apk", "build-assemble"}: bad.append("after a failed verify these jobs still run, and only release-failed and Build (which runs beside verify) may: %s (every other job needs verify, directly or transitively)" % sorted(after_fail - {"release-failed", "build-apk", "build-assemble"}))
     # (c) a snapshot call (the callers of scan.yml and main-candidate-rescan.yml, even on a tag) runs Build and Rebuild only: no job that signs, publishes, merges or holds a write or identity token (REQ-REL-017-AC1)
     for label, args in (("a snapshot call from scan.yml on a main push", ("push", "refs/heads/main", "scan.yml", "snapshot")), ("a snapshot call from main-candidate-rescan.yml on its schedule", ("schedule", "refs/heads/main", "main-candidate-rescan.yml", "snapshot")),
                         ("a snapshot call whose workflow_ref reads release.yml, on a tag", ("push", "refs/tags/v0.4.0", "release.yml", "snapshot"))):
@@ -757,8 +771,7 @@ jobs:
     steps:
       - run: echo verify
   build-apk:
-    needs: verify
-    if: \${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}
+    if: \${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     steps:
       - run: echo build
@@ -773,7 +786,7 @@ jobs:
           name: hostile-attempts
           path: attempts
   sign:
-    needs: build-assemble
+    needs: [build-assemble, verify]
     if: \${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
     runs-on: ubuntu-24.04
     environment: sign
@@ -1247,12 +1260,12 @@ d=$(mk w_hostilejob); pymut "$(rel "$d")" "      - name: hostile step
           path: attempts
 " "" ; wexpect caught "wiring: the hostile step is gone from build-assemble" "$d"
 d=$(mk w_hostilemoved); pymut "$(rel "$d")" "  sign:
-    needs: build-assemble" "  other:
+    needs: [build-assemble, verify]" "  other:
     runs-on: ubuntu-24.04
     steps:
       - run: bash bin/chain-hostile-step.sh
   sign:
-    needs: build-assemble"; wexpect caught "wiring: the hostile step is also a step of another job" "$d"
+    needs: [build-assemble, verify]"; wexpect caught "wiring: the hostile step is also a step of another job" "$d"
 d=$(mk w_noup); pymut "$(rel "$d")" "          name: hostile-attempts
           path: attempts" "          name: other
           path: attempts"; wexpect caught "wiring: attempts are not uploaded for the verifier" "$d"
@@ -1306,13 +1319,25 @@ PY
 wexpect caught "wiring: hostile-verify has no checkout (the repo's verifier is not there to run)" "$d"
 d=$(mk w_persist); sed -i.bak 's/{persist-credentials: false}/{persist-credentials: true}/' "$(rel "$d")"; wexpect caught "wiring: hostile-verify checks out with persisted credentials" "$d"
 d=$(mk w_hostileinput); pymut "$(rel "$d")" "inputs: {mode: {type: string, default: release}}" "inputs: {mode: {type: string, default: release}, hostile: {type: boolean, default: false}}"; wexpect caught "wiring: release.yml takes an input hostile (a switch that turns the hostile step off)" "$d"
-d=$(mk w_buildnoif); jobmut "$(rel "$d")" build-apk "    if: \${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}
-" ""; wexpect caught "wiring: the build-apk job has no gate: a snapshot call never starts it (it waits for verify, which a snapshot call skips)" "$d"
-d=$(mk w_buildneeds); jobmut "$(rel "$d")" build-apk "    needs: verify" "    needs: [verify, check-govulncheck]"; wexpect caught "wiring: the build-apk job needs another job besides verify" "$d"
-d=$(mk w_buildnoneeds); jobmut "$(rel "$d")" build-apk "    needs: verify
-" ""; wexpect caught "wiring: the build-apk job does not need verify (the chain would start before the tag is verified)" "$d"
-d=$(mk w_buildalways); jobmut "$(rel "$d")" build-apk "\${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}" "\${{ !cancelled() }}"; wexpect caught "wiring: the build-apk gate leaves out verify's result: the chain runs after a failed verify" "$d"
-d=$(mk w_buildnosnap); jobmut "$(rel "$d")" build-apk "(inputs.mode == 'snapshot' || needs.verify.result == 'success')" "(needs.verify.result == 'success')"; wexpect caught "wiring: the build gate leaves out the snapshot call (the callers' snapshot build would never start)" "$d"
+d=$(mk w_buildnoif); jobmut "$(rel "$d")" build-apk "    if: \${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}
+" ""; wexpect caught "wiring: the build-apk job has no gate" "$d"
+d=$(mk w_buildneeds); jobmut "$(rel "$d")" build-apk "  build-apk:
+" "  build-apk:
+    needs: verify
+"; wexpect caught "wiring: build-apk needs verify (a snapshot call skips verify, and GitHub then skips build-apk and everything after it)" "$d"
+d=$(mk w_buildneeds2); jobmut "$(rel "$d")" build-apk "  build-apk:
+" "  build-apk:
+    needs: check-govulncheck
+"; wexpect caught "wiring: the build-apk job needs another job" "$d"
+d=$(mk w_buildgateverify); jobmut "$(rel "$d")" build-apk "\${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}" "\${ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }"; wexpect caught "wiring: the build-apk gate names needs.verify (the old gate)" "$d"
+d=$(mk w_buildalways); jobmut "$(rel "$d")" build-apk "\${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}" "\${ !cancelled() }"; wexpect caught "wiring: the build-apk gate is a status function alone" "$d"
+d=$(mk w_buildnosnap); jobmut "$(rel "$d")" build-apk "inputs.mode == 'snapshot' || " ""; wexpect caught "wiring: the build gate leaves out the snapshot call (the callers' snapshot build would never start)" "$d"
+d=$(mk w_buildnotag); jobmut "$(rel "$d")" build-apk " || startsWith(github.ref, 'refs/tags/v')" ""; wexpect caught "wiring: the build gate leaves out the tag" "$d"
+d=$(mk w_buildbranch); jobmut "$(rel "$d")" build-apk "\${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}" "\${ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'push' }"; wexpect caught "wiring: the build gate also lets a branch push build" "$d"
+d=$(mk w_signnoverify); jobmut "$(rel "$d")" sign "    needs: [build-assemble, verify]" "    needs: build-assemble"; wexpect caught "wiring: sign does not need verify" "$d"
+d=$(mk w_signneedsmore); jobmut "$(rel "$d")" sign "    needs: [build-assemble, verify]" "    needs: [build-assemble, verify, check-govulncheck]"; wexpect caught "wiring: sign needs more than build-assemble and verify" "$d"
+d=$(mk w_viabuild); printf '  scan-via-build:\n    needs: build-assemble\n    if: ${{ inputs.mode != '"'"'snapshot'"'"' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo scan\n' >> "$(rel "$d")"
+wexpect caught "wiring: a job that reaches verify only through Build no longer reaches it (Build runs beside verify)" "$d"
 d=$(mk w_nosignrec); pymut "$(rel "$d")" " --policy policy.json" ""; wexpect caught "wiring: the key attempt is graded without Sign's record (a key found on the runner would be judged by its text)" "$d"
 d=$(mk w_handsign); pymut "$(rel "$d")" "check-build-record --digests" "sign --check --signer cosign --digests"; wexpect caught "wiring: the hand-code attempt runs sign --check again (a signer in a job that must hold no signing right)" "$d"
 d=$(mk w_pinstage); pymut "$(rel "$d")" "--stage sign --record attempts/forge_provenance" "--stage build --record attempts/forge_provenance"; wexpect caught "wiring: the forge attempt is verified as stage build, not as the Sign stage (pinned invocation)" "$d"
@@ -1453,7 +1478,7 @@ d=$(mk w_tj_newjob2); printf '  scan-main:\n    runs-on: ubuntu-24.04\n    steps
 wexpect caught "wiring: a new job with no needs and no if (it would run in a snapshot call and after a failed verify)" "$d"
 d=$(mk w_tj_newjob4); printf '  sign-notes:\n    needs: verify\n    if: ${{ inputs.mode != '"'"'snapshot'"'"' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo sign\n' >> "$(rel "$d")"
 wexpect caught "wiring: a new sign* job (only sign and sign-check may be named sign*)" "$d"
-d=$(mk w_tj_privileged); printf '  publish-more:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    environment: release\n    steps:\n      - run: echo publish\n' >> "$(rel "$d")"
+d=$(mk w_tj_privileged); printf '  publish-more:\n    needs: build-assemble\n    runs-on: ubuntu-24.04\n    environment: release\n    steps:\n      - run: echo publish\n' >> "$(rel "$d")"
 wexpect caught "wiring: a new job in an environment that needs only Build runs in a snapshot call" "$d"
 # ---- key allowlists, tag gates, Release's policy step ---------------------------------------------------
 d=$(mk w_jobenv); pymut "$(rel "$d")" "    needs: sign

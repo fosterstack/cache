@@ -125,10 +125,12 @@ on:
 jobs:
   verify:
     runs-on: ubuntu-24.04
+  build-apk:
+    if: ${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}
   build-assemble:
-    needs: verify
+    needs: build-apk
   sign:
-    needs: build-assemble
+    needs: [build-assemble, verify]
   rebuild-apk:
     needs: build-assemble
   rebuild-assemble:
@@ -406,6 +408,10 @@ gm g_prom    'needs: \[compare, sign, sign-check\]' 'needs: [compare, sign]'    
 gm g_prom3   'release:\n    needs: \[verify, compare, release-verify\]' 'release:\n    needs: [verify, compare]'               "['check', 'sign', 'sign-check']" "AC2 the release job does not wait for check (release-verify is not among its needs)"
 gm g_gvnov   'check-govulncheck:\n    needs: verify' 'check-govulncheck:\n    needs: []'                          'check-govulncheck does not need verify' "REQ-REL-017-AC4 check-govulncheck needs nothing, so it does not reach verify"
 gm g_signrb  '  release-verify:' '  sign-rebuild:\n    needs: [build-assemble, rebuild-assemble, sign]\n  release-verify:' 'sign-rebuild' "AC12 a job sign-rebuild is back in release.yml"
+gm g_apkneeds 'build-apk:\n    if' 'build-apk:\n    needs: verify\n    if'                           'build-apk must need nothing' "REQ-REL-017-AC2 build-apk needs verify (GitHub would skip Build in snapshot mode)"
+gm g_apkgate  "build-apk:\n    if: [^\n]*" "build-apk:\n    if: \${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}" "if must hold" "REQ-REL-017-AC2 a build-apk gate that names needs.verify"
+gm g_apkdry   "build-apk:\n    if: [^\n]*" "build-apk:\n    if: \${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}" "if must hold" "REQ-REL-017-AC2 a build-apk gate that names a dispatch"
+gm g_signnov  'sign:\n    needs: \[build-assemble, verify\]' 'sign:\n    needs: build-assemble'         'sign must need exactly build-assemble and verify' "REQ-REL-017-AC2 sign without verify"
 gm g_promo   '  release:\n'                             '  promotion:\n'                                       'no job release'    "AC2 the last stage's job named promotion (the ratified name is release, Q9)"
 gm g_uses    '  check:\n    needs'                      '  check:\n    uses: ./.github/workflows/stage-verify.yml\n    needs' 'not a call of another workflow' "AC2 check calls another workflow"
 gm g_nocheck '  check:\n    needs: \[check-govulncheck, build-assemble\]\n  sign-check:\n    needs: \[build-assemble, check, sign\]\n' '' 'no job check' "AC2 no check job"

@@ -7,7 +7,7 @@ name: Release
 # The jobs that sign (sign and sign-check) are the only ones in the environment sign and the only ones that hold the identity token for the release key's KMS federation: the building and checking jobs hold
 # no key, no token and no secret; their records are made under a throwaway key and trusted by nobody until a sign job checks and signs them.
 #
-# verify -> build-apk -> build-assemble -> sign -> hostile-verify -> hostile-verdict ; verify -> check-govulncheck -> check (after build-assemble) ; { build-assemble, check, sign } -> sign-check
+# build-apk -> build-assemble ; { build-assemble, verify } -> sign -> hostile-verify -> hostile-verdict ; verify -> check-govulncheck -> check (after build-assemble) ; { build-assemble, check, sign } -> sign-check
 # { verify, build-assemble } -> compare ; { compare, sign, sign-check } -> release-verify ; { verify, compare, release-verify, hostile-verdict } -> release -> merge ; release -> live-test-release
 # release-failed needs every job above.
 #
@@ -65,8 +65,7 @@ jobs:
 
   # the apk legs: one job, a matrix over the two native runners
   build-apk:
-    needs: verify
-    if: ${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}
+    if: ${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -195,7 +194,7 @@ jobs:
   # Sign (REQ-CHAIN-001-AC9): receives Build's records and the artifacts they name, checks them (chain-verify.py sign-records), signs the records with the release key in KMS and then the provenance.
   # The four sign jobs are the only jobs in the environment sign; each runs only on a v* tag push of release.yml itself (guard S).
   sign:
-    needs: build-assemble
+    needs: [build-assemble, verify]
     if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
     runs-on: ubuntu-24.04
     environment: sign
