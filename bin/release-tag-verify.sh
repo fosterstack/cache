@@ -74,7 +74,9 @@ if [ "$1" = --hotfix ]; then
   hotfix_facts "$2"
   # a tag an earlier failed run left stands in the way of nothing: the start replaces it. A published release or a run still going keeps it.
   if [ -n "$(git rev-parse --verify -q "refs/tags/$tag" || true)" ]; then
-    if gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" > /dev/null 2>&1; then die "the tag $tag has a published release"; fi
+    # only a 404 means "no published release": any other failure must not let cut delete the tag of a release
+    if answer=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>&1 > /dev/null); then die "the tag $tag has a published release"; fi
+    [[ "$answer" == *"HTTP 404"* ]] || die "the release of the tag $tag cannot be read: $answer"
     runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=$tag&per_page=100") || die "cannot read the runs of $tag"
     [ "$(jq '[.workflow_runs[] | select(.status != "completed")] | length' <<< "$runs")" = 0 ] || die "a run of the tag $tag is still going"
   fi

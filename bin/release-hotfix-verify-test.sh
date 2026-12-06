@@ -38,7 +38,7 @@ mkdir "$work/fakebin"
 cat > "$work/fakebin/gh" <<'EOF'
 #!/usr/bin/env bash
 # fake gh: `gh api repos/$GITHUB_REPOSITORY/commits/<sha>/check-runs [flags]` answers from $FIX/checkruns-<sha>.json, applies --jq/-q with jq;
-# `gh api repos/$GITHUB_REPOSITORY/releases/tags/<tag>` exits 0 when $FIX/published-<tag> exists, else 1 (no such release);
+# `gh api repos/$GITHUB_REPOSITORY/releases/tags/<tag>` exits 0 when $FIX/published-<tag> exists, else 1 with real gh's `gh: Not Found (HTTP 404)` on stderr; $FIX/lookup-502 (HTTP 502) or $FIX/lookup-net (no HTTP status) make every lookup fail that way;
 # `gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=<tag>&per_page=100"` prints $FIX/runs-<tag>.json, else {"workflow_runs":[]}
 echo "gh $*" >> "$FIX/calls.log"
 [ "${1:-}" = api ] || { echo "fake gh: only api is faked: $*" >&2; exit 99; }
@@ -55,7 +55,11 @@ done
 raw=${path#/}
 path=${path%%\?*}
 case "$raw" in
-  "repos/$GITHUB_REPOSITORY/releases/tags/"*) [ -f "$FIX/published-${raw##*/}" ] && { echo '{"tag_name": "published"}'; exit 0; }; echo '{"message": "Not Found"}'; exit 1 ;;
+  "repos/$GITHUB_REPOSITORY/releases/tags/"*)
+    [ -f "$FIX/lookup-502" ] && { echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; }
+    [ -f "$FIX/lookup-net" ] && { echo 'error connecting to api.github.com' >&2; exit 1; }
+    [ -f "$FIX/published-${raw##*/}" ] && { echo '{"tag_name": "published"}'; exit 0; }
+    echo '{"message": "Not Found"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
   "repos/$GITHUB_REPOSITORY/actions/runs?branch="*"&per_page=100")
     t=${raw#*branch=}; t=${t%%&*}
     f="$FIX/runs-$t.json"; [ -f "$f" ] || { f="$FIX/runs-none.json"; echo '{"workflow_runs": []}' > "$f"; }
@@ -295,6 +299,11 @@ hot_standard tag-exists-light; "${S[@]}" tag v1.1.1 main; publish; run_hotfix --
 accepted_candidate "AC13 a lightweight tag v1.1.1 stands, no release, no run: the start goes on" v1.1.1 1.1.1 "$tip"
 hot_standard tag-exists-completed-runs; "${S[@]}" tag -a -m "earlier" v1.1.1 main; runs_json v1.1.1 completed completed; publish; run_hotfix --hotfix hotfix/fix-a
 accepted_candidate "AC13 the tag stands and every run of it is completed: the start goes on" v1.1.1 1.1.1 "$tip"
+for mode in 502 net; do
+  hot_standard "tag-lookup-$mode"; "${S[@]}" tag -a -m "earlier" v1.1.1 main; : > "$FIX/lookup-$mode"; publish; run_hotfix --hotfix hotfix/fix-a
+  refused "AC13 the tag v1.1.1 stands and the release lookup fails ($mode): the start stops" "release|read|lookup"
+  if grep -qi 'cannot be read\|can.t be read\|could not be read\|not be read\|unreadable' "$R/err"; then ok "AC13 the lookup failure ($mode) says the release cannot be read"; else bad "AC13 the lookup failure ($mode) message does not say the release cannot be read: $(head -c 300 "$R/err")"; fi
+done
 hot_standard tag-published; "${S[@]}" tag -a -m "earlier" v1.1.1 main; : > "$FIX/published-v1.1.1"; publish; run_hotfix --hotfix hotfix/fix-a
 refused "AC5 the tag v1.1.1 stands and a published release carries it" "published"
 hot_standard tag-published-completed; "${S[@]}" tag -a -m "earlier" v1.1.1 main; : > "$FIX/published-v1.1.1"; runs_json v1.1.1 completed; publish; run_hotfix --hotfix hotfix/fix-a
