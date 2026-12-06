@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-004-AC12, REQ-CHAIN-004-AC13, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC9, REQ-CHAIN-005-AC7 — the assemble job binds every file it uses to the verified record (rule 58); digests.json and items.json are what an honest merge writes; Rebuild binds the same way
+# proves: REQ-CHAIN-004-AC12, REQ-CHAIN-004-AC13, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC9, REQ-CHAIN-005-AC7, REQ-REL-017-AC12 — the assemble job binds every file it uses to the verified record (rule 58); digests.json and items.json are what an honest merge writes; Rebuild binds the same way
 #
 # The REAL chain-verify.py subcommands that bin/chain-test-harness.py only fakes. Needs: python3, ubuntu-24.04 or macOS. No network, no keys.
 # Records are DSSE envelopes built here (the shape of bin/chain-rebuild-test.sh): `bind` and `items-*` never check a signature, because the
@@ -665,17 +665,15 @@ BUILD_DATA = {"digests.json": b'{"apk":"sha256:' + b"c" * 64 + b'"}', "items.jso
 BUILD_ART = {"dist/fscache_0.3.0_linux_amd64.tar.gz": b"archive-bytes", "out/production/index.json": b"{}"}   # Sign downloads Build's images to artifacts/witness-build/out and dist to artifacts/witness-build/dist (stage-sign.yml)
 
 
-CHECK_RUNNERS = ("ubuntu-24.04", "ubuntu-24.04-arm")
-CHECK_STEPS = ("scanners", "acceptance", "runtime")
-CHECK_PRODS = {"scanners": {"grype/production.json": b"grype-out"}, "acceptance": {"acceptance.json": b'{"ok":true}'}, "runtime": {"runtime/summary.txt": b"strace summary"}}
+# Check is ONE job on the amd64 runner with ONE record, scanners, whose only product is govulncheck's result (REQ-REL-017-AC12): no arm64 runner, no acceptance, no runtime record
+CHECK_RUNNERS = ("ubuntu-24.04",)
+CHECK_STEPS = ("scanners",)
+CHECK_PRODS = {"scanners": {"govulncheck.json": b'{"vulns":[]}'}}
 
 
 def check_prods(runner, step):
-    """What one runner's record of a step names: govulncheck runs on the amd64 runner only."""
-    prods = dict(CHECK_PRODS[step])
-    if step == "scanners" and runner == "ubuntu-24.04":
-        prods["govulncheck.json"] = b'{"vulns":[]}'
-    return prods
+    """What the runner's record of a step names."""
+    return dict(CHECK_PRODS[step])
 
 
 def check_dir(runner, step):
@@ -1043,7 +1041,7 @@ rrd_case("rebuild-records-digests --rapk with a fifth argument is exit 2 usage",
 rrd_case("rebuild-records-digests --rapk: a folder that is not a plain folder is refused", 1, ("not a plain folder",), rrd(["--rapk", "ubuntu-24.04", "rec-rapk/none", "o.json"], t, {}))
 rrd_case("rebuild-records-digests --rapk takes a plain runner name (exit 2)", 2, ("usage",), rrd(["--rapk", "../x", "rec-rapk/ubuntu-24.04", "o.json"], t, {}))
 
-# Check's records: three per runner (ubuntu-24.04, ubuntu-24.04-arm), named <runner>/<folder>, each runner's results in check-results-<runner>, one expect-digests list per runner
+# Check's one record: scanners, named <runner>/<folder> (REQ-REL-017-AC12: one runner, one record), the runner's results in check-results-<runner>, one expect-digests list
 def ck_rec(d, runner, step, prods=None, material=None, **kw):
     """Rewrite one Check record of the tree; its products default to the ones the runner makes, its material to Build's attested digests.json."""
     prods = check_prods(runner, step) if prods is None else prods
@@ -1051,84 +1049,71 @@ def ck_rec(d, runner, step, prods=None, material=None, **kw):
     return coll_record("%s/%s/%s-collection.local.json" % (d, check_dir(runner, step), step), step, {"check-results/" + n: v for n, v in prods.items()}, mat, **kw)
 
 
-def ck_lists(d, drop=(), merge=False):
-    """Check's two lists (the real script), then changed: the folders in drop removed, and with merge the arm runner's folders added to the amd64 runner's list."""
+def ck_lists(d, drop=()):
+    """Check's list (the real script), then changed: the folders in drop removed."""
     names = sr_expect_check(d)
-    lists = [json.load(open(d + "/" + n)) for n in names]
-    if merge:
-        lists[0].update(lists[1])
-    for n, lst in zip(names, lists):
+    for n in names:
+        lst = json.load(open(d + "/" + n))
         open(d + "/" + n, "w").write(json.dumps({k: v for k, v in lst.items() if k not in drop}))
     return names
 
 
-AMD, ARM = CHECK_RUNNERS
+AMD, = CHECK_RUNNERS
 d, pays = sr_tree("ck1", "check")
-rc, out, err = sr("sign-records check: a valid set (two runners, three records each, their results, two lists) is accepted", d, "check", 0)
+rc, out, err = sr("sign-records check: a valid set (one runner, one record, its results, one list) is accepted", d, "check", 0)
 lines = [l.split("\t") for l in out.strip().split("\n") if l]
-check("sign-records check: one `payload<TAB>final` line per record, final names signed/<runner>/witness-<step>/<step>-collection.json",
-      sorted(l[1] for l in lines) == sorted("signed/%s/witness-%s/%s-collection.json" % (r, st, st) for r in CHECK_RUNNERS for st in CHECK_STEPS), repr(lines))
-check("sign-records check: the staged payloads are the records' payloads byte for byte, one tree per runner",
+check("sign-records check: one `payload<TAB>final` line, the record, final names signed/<runner>/witness-scanners/scanners-collection.json",
+      sorted(l[1] for l in lines) == ["signed/%s/witness-scanners/scanners-collection.json" % AMD], repr(lines))
+check("sign-records check: the staged payload is the record's payload byte for byte, in the runner's tree",
       rc == 0 and all(open(d + "/staged/%s/%s-collection.payload" % (n, n.split("/witness-")[1]), "rb").read() == pays[n] for n in pays))
-check("sign-records check: staged/<runner>/plan.txt is that runner's lines of the printed list, and there is no plan.txt at the root of the out folder",
+check("sign-records check: staged/<runner>/plan.txt is the printed list, and there is no plan.txt at the root of the out folder",
       rc == 0 and not os.path.exists(d + "/staged/plan.txt")
-      and all(open(d + "/staged/%s/plan.txt" % r).read() == "".join(l + "\n" for l in out.strip().split("\n") if l.split("\t")[1].startswith("signed/%s/" % r)) for r in CHECK_RUNNERS))
-check("sign-records check: govulncheck's result is received from the amd64 runner only", rc == 0 and os.path.exists(d + "/artifacts/check-results-" + AMD + "/govulncheck.json") and not os.path.exists(d + "/artifacts/check-results-" + ARM + "/govulncheck.json"))
+      and open(d + "/staged/%s/plan.txt" % AMD).read() == "".join(l + "\n" for l in out.strip().split("\n") if l.split("\t")[1].startswith("signed/%s/" % AMD)))
+check("sign-records check: govulncheck's result is received from the amd64 runner's folder", rc == 0 and os.path.exists(d + "/artifacts/check-results-" + AMD + "/govulncheck.json"))
 d, _ = sr_tree("ck2", "check"); ex = sr_expect_check(d); put(d, "artifacts/check-results-%s/govulncheck.json" % AMD, b'{"vulns":["changed after the record"]}')
 sr("sign-records check: a result whose bytes differ from the record's product is refused", d, "check", 1, ["check-results/govulncheck.json"], args=sr_args("check", d, expect=ex))
-d, _ = sr_tree("ck3", "check"); put(d, "artifacts/check-results-%s/extra.txt" % ARM, b"x")
+d, _ = sr_tree("ck3", "check"); put(d, "artifacts/check-results-%s/extra.txt" % AMD, b"x")
 sr("sign-records check: a received file no record of that runner names is refused", d, "check", 1, ["check-results/extra.txt"])
-d, _ = sr_tree("ck4", "check"); os.remove(d + "/artifacts/check-results-%s/acceptance.json" % ARM)
-sr("sign-records check: a check-results product a record names but Sign did not receive is refused", d, "check", 1, ["check-results/acceptance.json"])
-d, _ = sr_tree("ck5", "check"); ck_rec(d, ARM, "acceptance", dict(check_prods(ARM, "acceptance"), **{"grype/production.json": CHECK_PRODS["scanners"]["grype/production.json"]}))
-sr("sign-records check: a product named by two records of the same runner is refused", d, "check", 1, ["named twice"])
-d, _ = sr_tree("ck6", "check"); put(d, "artifacts/check-results-%s/govulncheck.json" % ARM, b'{"vulns":[]}')
-sr("sign-records check: a govulncheck result in the arm runner's results (only the amd64 runner runs it) is refused", d, "check", 1, ["check-results/govulncheck.json"])
-d, _ = sr_tree("ck6b", "check"); put(d, "artifacts/check-results-%s/acceptance.json" % AMD, b'{"ok":false}')
-sr("sign-records check: a result of one runner's own folder is checked against that runner's records (the other runner's bytes do not pass)", d, "check", 1, ["check-results/acceptance.json"])
-d, _ = sr_tree("ck7", "check"); shutil.rmtree(d + "/artifacts/check-results-" + ARM)
-sr("sign-records check: a missing check-results-<runner> artifact is refused", d, "check", 1, ["check-results-" + ARM])
+d, _ = sr_tree("ck4", "check"); os.remove(d + "/artifacts/check-results-%s/govulncheck.json" % AMD)
+sr("sign-records check: a check-results product a record names but Sign did not receive is refused", d, "check", 1, ["check-results/govulncheck.json"])
+d, _ = sr_tree("ck7", "check"); shutil.rmtree(d + "/artifacts/check-results-" + AMD)
+sr("sign-records check: a missing check-results-<runner> artifact is refused", d, "check", 1, ["check-results-" + AMD])
 d, _ = sr_tree("ck8", "check"); os.symlink("/etc/passwd", d + "/artifacts/check-results-%s/link" % AMD)
 sr("sign-records check: a symlink among the received results is refused", d, "check", 1, ["symlink"])
-d, _ = sr_tree("ck9", "check"); os.makedirs(d + "/artifacts/check-results-%s/locked" % ARM); put(d, "artifacts/check-results-%s/locked/f" % ARM, b"x"); os.chmod(d + "/artifacts/check-results-%s/locked" % ARM, 0)
-sr("sign-records check: an unreadable results folder is refused, not counted as empty", d, "check", 1, ["unreadable"]); os.chmod(d + "/artifacts/check-results-%s/locked" % ARM, 0o755)
+d, _ = sr_tree("ck9", "check"); os.makedirs(d + "/artifacts/check-results-%s/locked" % AMD); put(d, "artifacts/check-results-%s/locked/f" % AMD, b"x"); os.chmod(d + "/artifacts/check-results-%s/locked" % AMD, 0)
+sr("sign-records check: an unreadable results folder is refused, not counted as empty", d, "check", 1, ["unreadable"]); os.chmod(d + "/artifacts/check-results-%s/locked" % AMD, 0o755)
 d, _ = sr_tree("ck10", "check")
 sr("sign-records check: without --expect-digests the check stage is refused", d, "check", 1, ["expect-digests", "required"], args=sr_args("check", d, expect=False))
-d, _ = sr_tree("ck11", "check"); ex = sr_expect_check(d); put(d, check_dir(ARM, "runtime") + "/runtime-collection.local.json.bak", b"x")
-sr("sign-records check: an extra file in a record folder (not on the producing job's list) is refused", d, "check", 1, ["expect-digests"], args=sr_args("check", d, expect=ex))
-d, _ = sr_tree("ck12", "check"); ex = sr_expect_check(d); ck_rec(d, ARM, "runtime", {"runtime/summary.txt": b"forged summary"})
-sr("sign-records check: a runtime record swapped after the job listed it is refused", d, "check", 1, ["expect-digests", "runtime-collection.local.json"], args=sr_args("check", d, expect=ex))
-d, _ = sr_tree("ck12b", "check"); ex = sr_expect_check(d); ck_rec(d, AMD, "runtime", {"runtime/summary.txt": b"forged summary"})
-sr("sign-records check: the amd64 runner's record swapped after its job listed it is refused too (each runner's list covers its own folders)", d, "check", 1, ["expect-digests", "runtime-collection.local.json"], args=sr_args("check", d, expect=ex))
-d, _ = sr_tree("ck13", "check"); ex = ck_lists(d, merge=True)
-sr("sign-records check: the same folder on both runners' lists is refused (the lists must be disjoint)", d, "check", 1, ["expect-digests", ARM + "/witness-"], args=sr_args("check", d, expect=ex))
-d, _ = sr_tree("ck14", "check"); ex = ck_lists(d, drop=(ARM + "/witness-runtime",))
-sr("sign-records check: a record folder on no list (the arm runner's runtime) is refused", d, "check", 1, ["expect-digests", "folders"], args=sr_args("check", d, expect=ex))
-d, _ = sr_tree("ck15", "check")
-sr("sign-records check: only five of Check's six record folders given is refused", d, "check", 1, ["record", "witness-"], args=sr_args("check", d, dirs=[check_dir(r, st) for r in CHECK_RUNNERS for st in CHECK_STEPS][:-1]))
-d, _ = sr_tree("ck15b", "check"); ex = sr_expect_check(d, (AMD,))
-sr("sign-records check: one runner's three records alone (the arm runner's missing, listed or not) is refused", d, "check", 1, ["record", "exactly"], args=sr_args("check", d, dirs=[check_dir(AMD, st) for st in CHECK_STEPS], expect=ex))
-d, _ = sr_tree("ck15c", "check"); shutil.copytree(d + "/" + check_dir(AMD, "runtime"), d + "/rec-check/%s/witness-arm64" % AMD); os.rename(d + "/rec-check/%s/witness-arm64/runtime-collection.local.json" % AMD, d + "/rec-check/%s/witness-arm64/arm64-collection.local.json" % AMD)
-sr("sign-records check: a seventh record, an arm64 record, is refused", d, "check", 1, ["arm64"], args=sr_args("check", d, dirs=[check_dir(r, st) for r in CHECK_RUNNERS for st in CHECK_STEPS] + ["rec-check/%s/witness-arm64" % AMD]))
-d, _ = sr_tree("ck15d", "check"); os.rename(d + "/" + check_dir(ARM, "runtime"), d + "/rec-check/%s/witness-arm64" % ARM); os.rename(d + "/rec-check/%s/witness-arm64/runtime-collection.local.json" % ARM, d + "/rec-check/%s/witness-arm64/arm64-collection.local.json" % ARM)
-sr("sign-records check: an arm64 record in place of the arm runner's runtime record is refused", d, "check", 1, ["arm64"], args=sr_args("check", d, dirs=[check_dir(r, st) for r in CHECK_RUNNERS for st in CHECK_STEPS[:2]] + [check_dir(AMD, "runtime"), "rec-check/%s/witness-arm64" % ARM]))
-d, _ = sr_tree("ck16", "check"); os.rename(d + "/" + check_dir(ARM, "runtime") + "/runtime-collection.local.json", d + "/" + check_dir(ARM, "runtime") + "/scanners-collection.local.json")
-sr("sign-records check: a scanners record in the runtime folder is refused (the folder names its step)", d, "check", 1, ["step"])
-d, _ = sr_tree("ck17", "check"); os.rename(d + "/" + check_dir(AMD, "runtime") + "/runtime-collection.local.json", d + "/" + check_dir(AMD, "runtime") + "/rebuild-collection.local.json")
+d, _ = sr_tree("ck11", "check"); ex = sr_expect_check(d); put(d, check_dir(AMD, "scanners") + "/scanners-collection.local.json.bak", b"x")
+sr("sign-records check: an extra file in the record folder (not on the producing job's list) is refused", d, "check", 1, ["expect-digests"], args=sr_args("check", d, expect=ex))
+d, _ = sr_tree("ck12", "check"); ex = sr_expect_check(d); ck_rec(d, AMD, "scanners", {"govulncheck.json": b"forged result"})
+sr("sign-records check: the scanners record swapped after the job listed it is refused", d, "check", 1, ["expect-digests", "scanners-collection.local.json"], args=sr_args("check", d, expect=ex))
+d, _ = sr_tree("ck14", "check"); ex = ck_lists(d, drop=(AMD + "/witness-scanners",))
+sr("sign-records check: the record folder on no list (an empty list) is refused", d, "check", 1, ["expect-digests", "non-empty"], args=sr_args("check", d, expect=ex))
+d, _ = sr_tree("ck15c", "check"); shutil.copytree(d + "/" + check_dir(AMD, "scanners"), d + "/rec-check/%s/witness-arm64" % AMD); os.rename(d + "/rec-check/%s/witness-arm64/scanners-collection.local.json" % AMD, d + "/rec-check/%s/witness-arm64/arm64-collection.local.json" % AMD)
+sr("sign-records check: a second record, an arm64 record, beside scanners is refused", d, "check", 1, ["arm64"], args=sr_args("check", d, dirs=[check_dir(AMD, "scanners"), "rec-check/%s/witness-arm64" % AMD]))
+d, _ = sr_tree("ck15d", "check"); os.rename(d + "/" + check_dir(AMD, "scanners"), d + "/rec-check/%s/witness-arm64" % AMD); os.rename(d + "/rec-check/%s/witness-arm64/scanners-collection.local.json" % AMD, d + "/rec-check/%s/witness-arm64/arm64-collection.local.json" % AMD)
+sr("sign-records check: an arm64 record in place of the scanners record is refused", d, "check", 1, ["arm64"], args=sr_args("check", d, dirs=["rec-check/%s/witness-arm64" % AMD]))
+for _old in ("acceptance", "runtime"):
+    d, _ = sr_tree("ck15e", "check"); shutil.copytree(d + "/" + check_dir(AMD, "scanners"), d + "/rec-check/%s/witness-%s" % (AMD, _old)); os.rename(d + "/rec-check/%s/witness-%s/scanners-collection.local.json" % (AMD, _old), d + "/rec-check/%s/witness-%s/%s-collection.local.json" % (AMD, _old, _old))
+    sr("sign-records check: a %s record (a step the release no longer runs) beside scanners is refused" % _old, d, "check", 1, [_old], args=sr_args("check", d, dirs=[check_dir(AMD, "scanners"), "rec-check/%s/witness-%s" % (AMD, _old)]))
+d, _ = sr_tree("ck16", "check"); os.rename(d + "/" + check_dir(AMD, "scanners") + "/scanners-collection.local.json", d + "/" + check_dir(AMD, "scanners") + "/acceptance-collection.local.json")
+sr("sign-records check: an acceptance record in the scanners folder is refused (the folder names its step)", d, "check", 1, ["step"])
+d, _ = sr_tree("ck17", "check"); os.rename(d + "/" + check_dir(AMD, "scanners") + "/scanners-collection.local.json", d + "/" + check_dir(AMD, "scanners") + "/rebuild-collection.local.json")
 sr("sign-records check: a Rebuild record (rebuild-collection.local.json) passed off as Check's is refused", d, "check", 1, ["step"])
-d, _ = sr_tree("ck18", "check"); os.rename(d + "/" + check_dir(ARM, "runtime") + "/runtime-collection.local.json", d + "/" + check_dir(ARM, "runtime") + "/build-collection.local.json")
+d, _ = sr_tree("ck18", "check"); os.rename(d + "/" + check_dir(AMD, "scanners") + "/scanners-collection.local.json", d + "/" + check_dir(AMD, "scanners") + "/build-collection.local.json")
 sr("sign-records check: a Build record passed off as Check's is refused", d, "check", 1, ["step"])
-d, _ = sr_tree("ck20", "check"); ck_rec(d, ARM, "acceptance", env_vars={"GH_TOKEN": "x"})
+d, _ = sr_tree("ck20", "check"); ck_rec(d, AMD, "scanners", env_vars={"GH_TOKEN": "x"})
 sr("sign-records check: a Check record that names a token variable is refused (record-env)", d, "check", 1, ["env", "GH_TOKEN"])
-d, _ = sr_tree("ck21", "check"); ck_rec(d, AMD, "runtime", env_vars={"X": "github_pat_" + "A" * 30})
+d, _ = sr_tree("ck21", "check"); ck_rec(d, AMD, "scanners", env_vars={"X": "github_pat_" + "A" * 30})
 sr("sign-records check: a Check record that holds a github_pat_ token value is refused (record-env)", d, "check", 1, ["env", "token"])
-d, _ = sr_tree("ck22", "check"); put(d, check_dir(ARM, "runtime") + "/digests.json", b"{}")
-sr("sign-records check: a data file in a Check record folder (digests.json) is refused: the folder holds only its record", d, "check", 1, ["witness-runtime", "digests.json"])
+d, _ = sr_tree("ck22", "check"); put(d, check_dir(AMD, "scanners") + "/digests.json", b"{}")
+sr("sign-records check: a data file in the Check record folder (digests.json) is refused: the folder holds only its record", d, "check", 1, ["witness-scanners", "digests.json"])
 for runner_ in CHECK_RUNNERS:
     for step_ in CHECK_STEPS:
         d, _ = sr_tree("ck23%s%s" % (runner_, step_), "check"); ck_rec(d, runner_, step_, material=[("witness-build/digests.json", b"another list")])
         sr("sign-records check: the %s record of %s must have Build's attested digests.json as material" % (step_, runner_), d, "check", 1, ["material", step_])
-d, _ = sr_tree("ck24", "check"); ck_rec(d, ARM, "acceptance", material=())
+d, _ = sr_tree("ck24", "check"); ck_rec(d, AMD, "scanners", material=())
 sr("sign-records check: a Check record with no material at all is refused", d, "check", 1, ["material"])
 # B-F2, the REAL record: Check's scanners record as the pinned Witness 0.12.0 wrote it (no material subject; the digest is in the material body, key witness-build/digests.json)
 SCANNERS_SHA = "6879d71cfc3552de83bb67b1d4b0919daa063ee0"      # the commit of the committed real scanners record
@@ -1267,7 +1252,7 @@ for _lab, _kw in (("only a forged material SUBJECT with Build's digest and no bo
     d, _ = sr_tree("ck25", "check")
     for _r, _s in ((r, s) for r in CHECK_RUNNERS for s in CHECK_STEPS):
         ck_rec(d, _r, _s, forged=_fg)
-    ck_rec(d, AMD, "runtime", **{k: v for k, v in _kw.items() if k != "material"}, **({"material": ()} if "material" in _kw else {}))
+    ck_rec(d, AMD, "scanners", **{k: v for k, v in _kw.items() if k != "material"}, **({"material": ()} if "material" in _kw else {}))
     sr("sign-records check: a record with %s is refused naming material" % _lab, d, "check", 1, ["material"])
     d, _ = sr_tree("sr26", "rebuild"); coll_record(d + "/witness-rapk-ubuntu-24.04/rapk-collection.local.json", "rapk", {"out/x86_64/fscache-0.3.0-r0.apk": b"apk-x", "admission.json": b"{}"}, [("witness-build/digests.json", BUILD_DATA["digests.json"])], forged=_fg)
     coll_record(d + "/witness-rebuild/rebuild-collection.local.json", "rebuild", {"witness-rebuild/verdict.json": b'{"verdict":"pass"}'}, **_kw)

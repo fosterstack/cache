@@ -24,9 +24,9 @@ ALLOWED = {("agent-review-gate.yml", "record"), ("auditor.yml", "audit"),
            # the vendored tree and provenance records to a dependency-bump branch; the agent environment keeps it
            # on main
            ("dependabot-reviewer.yml", "vendor-records"),
-           # the automatic patch release (REQ-REL-009): cut pushes the signed tag and patch-notes opens the changelog pull request, each with the auditor App's token in the
-           # main-only agent environment; no other job of release.yml holds the App's secrets
-           ("release.yml", "cut"), ("release.yml", "patch-notes")}
+           # the release's merge job (REQ-REL-017-AC15): merges the tagged commit into main and main into develop with the auditor App's token in the agent environment;
+           # no other job of release.yml holds the App's secrets (the old automatic patch release, cut and patch-notes, is gone)
+           ("release.yml", "merge")}
 found = set()
 for f in sorted(glob.glob(os.path.join(tree, ".github/workflows/*.y*ml"))):
     name = os.path.basename(f)
@@ -159,7 +159,7 @@ t=$(mk_tree tojson-newline); printf 'on: push\njobs:\n  y:\n    runs-on: ubuntu-
 case_ tojson-newline         bad "" "$t"
 # REQ-UAT-001-AC6: a persona cron in any file of the tree, or a schedule on persona-uat.yml, is refused (the tree's own files are judged)
 for pc in "persona-uat.yml|d['on']['schedule'] = [{'cron': '43 6 * * 1'}]|persona-cron-back-in-persona-file" "persona-uat.yml|d['on']['schedule'] = [{'cron': '5 4 * * *'}]|persona-file-any-schedule" \
-          "release.yml|d['on']['schedule'].append({'cron': '43 6 * * 1'})|persona-cron-in-release"; do
+          "release.yml|d['on']['schedule'] = [{'cron': '43 6 * * 1'}]|persona-cron-in-release"; do
   IFS='|' read -r pf pe pn <<< "$pc"
   t=$(mk_tree "$pn")
   python3 - "$t/.github/workflows/$pf" "$pe" <<'PY'

@@ -818,15 +818,12 @@ mappings:
   - ac: REQ-REL-009-AC2
     evidence:
       - { type: shell-test, ref: "bin/patch-decide-test.sh" }
-      - { type: shell-test, ref: "bin/chain-tag-jobs-test.sh" }
   - ac: REQ-REL-009-AC4
     evidence:
       - { type: shell-test, ref: "bin/patch-decide-test.sh" }
-      - { type: shell-test, ref: "bin/chain-tag-jobs-test.sh" }
   - ac: REQ-REL-009-AC8
     evidence:
       - { type: shell-test, ref: "bin/patch-decide-test.sh" }
-      - { type: shell-test, ref: "bin/chain-tag-jobs-test.sh" }
       - { type: shell-test, ref: "bin/tag-sign-test.sh" }
       - { type: shell-test, ref: "bin/patch-tag-texts-test.sh" }
   - ac: REQ-REL-009-AC11
@@ -841,11 +838,8 @@ mappings:
   - ac: REQ-REL-009-AC3
     evidence:
       - { type: shell-test, ref: "bin/patch-decide-test.sh" }
-      - { type: shell-test, ref: "bin/chain-tag-jobs-test.sh" }
   - ac: REQ-REL-009-AC5
     evidence:
-      - { type: shell-test, ref: "bin/chain-tag-jobs-test.sh" }
-      - { type: shell-test, ref: "bin/chain-release-wiring-test.sh" }
       - { type: shell-test, ref: "bin/chain-no-keyless-tag-test.sh" }
       - { type: shell-test, ref: "bin/patch-tag-texts-test.sh" }
       - { type: shell-test, ref: "bin/tag-sign-test.sh" }
@@ -1200,7 +1194,7 @@ mappings:
   - ac: REQ-CHAIN-005-AC5
     evidence:
       - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
-      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+
   - ac: REQ-CHAIN-005-AC6
     evidence:
       - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
@@ -1953,3 +1947,79 @@ mappings:
   - ac: REQ-DEP-004-AC1
     evidence:
       - { type: shell-test, ref: "bin/dependabot-reviewer-test.sh" }
+  - ac: REQ-REL-017-AC1
+    evidence:
+      - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/workflow-consolidation-test.sh" }
+  - ac: REQ-REL-017-AC2
+    evidence:
+      - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/chain-release-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/job-isolation-test.sh" }
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-017-AC3
+    evidence:
+      - { type: shell-test, ref: "bin/release-tag-verify-test.sh" }
+  - ac: REQ-REL-017-AC4
+    evidence:
+      - { type: shell-test, ref: "bin/chain-check-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-tag-verify-test.sh" }
+  - ac: REQ-REL-017-AC5
+    evidence:
+      - { type: shell-test, ref: "bin/release-tag-verify-test.sh" }
+  - ac: REQ-REL-017-AC6
+    evidence:
+      - { type: shell-test, ref: "bin/release-tag-verify-test.sh" }
+  - ac: REQ-REL-017-AC7
+    evidence:
+      - { type: shell-test, ref: "bin/release-tag-verify-test.sh" }
+  - ac: REQ-REL-017-AC8
+    evidence:
+      - { type: shell-test, ref: "bin/release-tag-verify-test.sh" }
+  - ac: REQ-REL-017-AC9
+    evidence:
+      - { type: shell-test, ref: "bin/release-candidate-compare-test.sh" }
+  - ac: REQ-REL-017-AC10
+    evidence:
+      - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/chain-release-scripts-test.sh" }
+      - { type: shell-test, ref: "bin/chain-release-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-017-AC11
+    evidence:
+      - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/chain-release-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/job-isolation-test.sh" }
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/workflow-consolidation-test.sh" }
+  - ac: REQ-REL-017-AC12
+    evidence:
+      - { type: shell-test, ref: "bin/chain-bind-test.sh" }
+      - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
+      - { type: shell-test, ref: "bin/chain-check-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/chain-release-scripts-test.sh" }
+      - { type: shell-test, ref: "bin/chain-release-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/chain-snapshot-test.sh" }
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-017-AC13
+    evidence:
+      - { type: shell-test, ref: "bin/release-merge-test.sh" }
+  - ac: REQ-REL-017-AC14
+    evidence:
+      - { type: shell-test, ref: "bin/release-merge-test.sh" }
+  - ac: REQ-REL-017-AC15
+    evidence:
+      - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/chain-release-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/job-isolation-test.sh" }
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-017-AC16
+    evidence:
+      - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-017-AC17
+    evidence:
+      - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/chain-release-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC1, REQ-CHAIN-006-AC2, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC8, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC10, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12, REQ-CHAIN-006-AC13, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC14, REQ-CHAIN-007-AC15, REQ-CHAIN-006-AC4
-# The Check jobs live in release.yml (check-govulncheck and the one `check` job, a matrix over both chips, with sign-check signing both chips' records); bin/check-phase.sh is the one script of every phase and chip.
+# proves: REQ-REL-017-AC12, REQ-REL-017-AC4, REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC1, REQ-CHAIN-006-AC2, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC8, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC10, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12, REQ-CHAIN-006-AC13, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC14, REQ-CHAIN-007-AC15, REQ-CHAIN-006-AC4
+# The Check jobs live in release.yml (check-govulncheck and the one `check` job on ubuntu-24.04 with one witnessed step, scanners, which runs only govulncheck; sign-check signs that one record: REQ-REL-017-AC12);
+# bin/check-phase.sh is the one script of the one phase.
 #
 # Check, static half (v0.3.0 rules 50, 53, 55, 58, 61, 63, 65, 66, 68, 70, 72, 79).
 # Runs on ubuntu-24.04 or macOS with: bash, python3 + PyYAML (apt: python3-yaml), jq. No network, no secrets, no keys.
@@ -82,50 +83,37 @@ DWN = "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0
 def dn(name, path): return f"      - uses: {DWN}\n        with:\n          name: {name}\n          path: {path}\n"
 def up(name, path): return f"      - uses: {UPL}\n        with:\n          name: {name}\n          path: {path}\n"
 def wit(step): return f"      - name: {step}\n        run: bash bin/witnessed-local.sh {step} bin/check-phase.sh {step}\n"
-RUN = "${{ matrix.runner }}"
 SNAP = "${{ inputs.mode != 'snapshot' }}"
-GVIF = "${{ inputs.mode != 'snapshot' && ((github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/'))) || inputs.dry-run == true) }}"   # check-govulncheck has no needs: its ref guard keeps it off in a run on main
-stage = ("name: Release\non:\n  push:\n    tags: [\"v*\"]\npermissions: {}\njobs:\n"
-         "  check-govulncheck:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    outputs:\n      artifact-id: ${{ steps.upload.outputs.artifact-id }}\n"
-         f"    if: {GVIF}\n    steps:\n"
+stage = ("name: Release\non:\n  push:\n    tags: [\"v*.*.*\", \"!v*-g*\"]\npermissions: {}\njobs:\n"
+         "  check-govulncheck:\n    needs: verify\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    outputs:\n      artifact-id: ${{ steps.upload.outputs.artifact-id }}\n"
+         f"    if: {SNAP}\n    steps:\n"
          f"      - uses: {CHK}\n        with:\n          persist-credentials: false\n"
          "      - name: install Go (pinned by checksum)\n        run: bash bin/install-scanner.sh go\n"
          "      - name: build govulncheck (pinned by go.sum)\n        run: bash bin/install-scanner.sh govulncheck\n"
          "      - name: place the built govulncheck for upload\n        run: bash bin/pack-govulncheck.sh\n"
          + f"      - id: upload\n        uses: {UPL}\n        with:\n          name: govulncheck\n          path: govulncheck-out/govulncheck\n" +
-         "  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: " + RUN + "\n"
-         "    strategy:\n      matrix:\n        runner:\n          - ubuntu-24.04\n          - ubuntu-24.04-arm\n"
+         "  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n"
          f"    permissions:\n      contents: read\n    if: {SNAP}\n    steps:\n"
          f"      - uses: {CHK}\n        with:\n          persist-credentials: false\n"
          "      - name: install Witness (pinned by checksum)\n        run: bash bin/install-scanner.sh witness\n"
-         "      - name: install grype (pinned by checksum)\n        run: bash bin/install-scanner.sh grype\n"
-         "      - name: install osv-scanner (pinned by checksum)\n        run: bash bin/install-scanner.sh osv-scanner\n"
          "      - name: install Go (pinned by checksum)\n        run: bash bin/install-scanner.sh go\n"
          + f"      - uses: {DWN}\n        with:\n          artifact-ids: ${{{{ needs.check-govulncheck.outputs.artifact-id }}}}\n          path: govulncheck-dl\n" +
          "      - name: install govulncheck from its build job (its download was digest-checked)\n        run: bash bin/unpack-govulncheck.sh\n"
          + dn("digests", "witness-build") + dn("dist", "dist")
-         + dn("images", "images")
-         + wit("scanners") + wit("acceptance") + wit("runtime")
-         + "      - name: write the record digests of this job to a file\n        env:\n          LEG: " + RUN + "\n"
-         "        run: bash bin/check-records-digests.sh \"$LEG\" check-records.json witness-scanners witness-acceptance witness-runtime\n"
-         + f"      - uses: {UPL}\n        with:\n          name: witness-check-{RUN}\n          path: |\n            witness-scanners\n            witness-acceptance\n            witness-runtime\n"
-         + up("check-results-" + RUN, "check-results") + up("check-records-" + RUN, "check-records.json"))
+         + wit("scanners")
+         + "      - name: write the record digests of this job to a file\n"
+         "        run: bash bin/check-records-digests.sh ubuntu-24.04 check-records.json witness-scanners\n"
+         + f"      - uses: {UPL}\n        with:\n          name: witness-check-ubuntu-24.04\n          path: witness-scanners\n"
+         + up("check-results-ubuntu-24.04", "check-results") + up("check-records-ubuntu-24.04", "check-records.json"))
 open(w + "/stage.yml", "w").write(stage)
-PH = [("scanners", ["bash bin/check-scan.sh --scanners .github/policy/scanners.json --digests witness-build/digests.json --images images --archives dist --out check-results",
-                    'if [ "$arch" = amd64 ]; then', "python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out check-results", "fi"]),
-      ("acceptance", ["bash bin/check-acceptance.sh gradle --digests witness-build/digests.json --images images --out check-results",
-                      "bash bin/check-acceptance.sh maven --digests witness-build/digests.json --images images --out check-results"]),
-      ("runtime", ["bash bin/check-acceptance.sh egress --digests witness-build/digests.json --images images --out check-results",
-                   "bash bin/check-acceptance.sh k8s --digests witness-build/digests.json --images images --out check-results",
-                   "bash bin/check-fips.sh --digests witness-build/digests.json --images images --out check-results",
-                   "bash bin/check-artifacts.sh --arch \"$arch\" --digests witness-build/digests.json --images images --archives dist --out check-results",
-                   "bash bin/check-guide.sh --guide docs/verify-release.md --digests witness-build/digests.json --images images --out check-results"])]
+GV = "python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out check-results"
 CHIP = ['case "$(uname -m)" in', "x86_64) arch=amd64 ;;", "aarch64) arch=arm64 ;;", '*) echo "unknown chip: $(uname -m)" >&2; exit 2 ;;', "esac"]
-body = "set -euo pipefail\n" + "\n".join(CHIP) + '\ncase "$1" in\n'
-for n, cs in PH:
-    body += n + ")\n" + "".join(c + "\n" for c in cs) + ";;\n"
-body += '*) echo "unknown phase: $1" >&2; exit 2 ;;\nesac\n'
-open(w + "/script.sh", "w").write("#!/usr/bin/env bash\n" + body)
+def script(chip, guard):
+    cmds = ['if [ "$arch" = amd64 ]; then', GV, "fi"] if guard else [GV]
+    return "#!/usr/bin/env bash\nset -euo pipefail\n" + ("\n".join(CHIP) + "\n" if chip else "") + 'case "$1" in\nscanners)\n' + "".join(c + "\n" for c in cmds) + ';;\n*) echo "unknown phase: $1" >&2; exit 2 ;;\nesac\n'
+open(w + "/script.sh", "w").write(script(True, True))
+open(w + "/script-plain.sh", "w").write(script(False, False))      # no chip case: the one runner is amd64 (REQ-REL-017-AC12)
+open(w + "/script-chip.sh", "w").write(script(True, False))
 import json
 open(w + "/records.json", "w").write(json.dumps({"records": [
     {"type": "https://witness.testifysec.com/attestation-collection/v0.1", "claim": "what Build, Rebuild and Check each observed and found", "consumer": "release"},
@@ -133,40 +121,44 @@ open(w + "/records.json", "w").write(json.dumps({"records": [
 open(w + "/release.yml", "w").write("""name: Release
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*.*.*", "!v*-g*"]
 jobs:
-  build-assemble:
+  verify:
     runs-on: ubuntu-24.04
+  build-apk:
+    if: ${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}
+  build-assemble:
+    needs: build-apk
   sign:
-    needs: build-assemble
+    needs: [build-assemble, compare, verify]
   rebuild-apk:
     needs: build-assemble
   rebuild-assemble:
     needs: rebuild-apk
-  sign-rebuild:
-    needs: [build-assemble, rebuild-assemble, sign]
   check-govulncheck:
-    runs-on: ubuntu-24.04
+    needs: verify
   check:
     needs: [check-govulncheck, build-assemble]
   sign-check:
     needs: [build-assemble, check, sign]
-  release-compare:
-    needs: [check, sign, sign-rebuild, sign-check]
+  compare:
+    needs: [verify, build-assemble]
+  release-verify:
+    needs: [compare, sign, sign-check]
   release:
-    needs: [release-compare]
+    needs: [verify, compare, release-verify]
 """)
-RUNNERS = ["ubuntu-24.04", "ubuntu-24.04-arm"]
+RUNNERS = ["ubuntu-24.04"]
 def dl(name, path): return {"uses": DWN, "with": {"name": name, "path": path}}
 def ul(name, path): return {"uses": UPL, "with": {"name": name, "path": path}}
 sr = ["env", "-u", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "-u", "ACTIONS_ID_TOKEN_REQUEST_URL", "python3", "-I", "-B", "bin/chain-verify.py", "sign-records", "--stage", "check", "--template", ".github/policy/release-policy.template.json", "--digests", "digests.json"]
 sr += [x for r in RUNNERS for x in ("--expect-digests", "rec-digests/%s/check-records.json" % r)] + ["--artifacts-dir", "artifacts", "--out", "staged"]
-sr += [x for r in RUNNERS for s in ("scanners", "acceptance", "runtime") for x in ("--record-dir", "rec-check/%s/witness-%s" % (r, s))]
+sr += [x for r in RUNNERS for s in ("scanners",) for x in ("--record-dir", "rec-check/%s/witness-%s" % (r, s))]
 sign_check = {"needs": ["build-assemble", "check", "sign"], "runs-on": "ubuntu-24.04", "environment": "sign", "permissions": {"contents": "read", "id-token": "write"},
               "steps": [{"uses": CHK, "with": {"persist-credentials": "false"}}]
-                       + [dl("witness-check-" + r, "rec-check/" + r) for r in RUNNERS] + [dl("check-results-" + r, "artifacts/check-results-" + r) for r in RUNNERS] + [dl("check-records-" + r, "rec-digests/" + r) for r in RUNNERS]
+                       + [dl("witness-check-" + r, "rec-check/%s/witness-scanners" % r) for r in RUNNERS] + [dl("check-results-" + r, "artifacts/check-results-" + r) for r in RUNNERS] + [dl("check-records-" + r, "rec-digests/" + r) for r in RUNNERS]
                        + [dl(n, "witness-build") for n in ("digests", "items")] + [dl("images", "images"), dl("dist", "dist")]
-                       + [dl("apk-" + r, "apks/" + r) for r in RUNNERS] + [dl("check-results-ubuntu-24.04", "check-results/ubuntu-24.04")]
+                       + [dl("apk-" + r, "apks/" + r) for r in ("ubuntu-24.04", "ubuntu-24.04-arm")] + [dl("check-results-ubuntu-24.04", "check-results/ubuntu-24.04")]
                        + [{"run": "bash bin/install-scanner.sh aws-cli"}, {"run": "printf '%s' \"$DIGESTS\" > digests.json"}, {"run": " ".join(sr)}]
                        + [{"run": "bash bin/witness-sign-staged.sh staged/%s signed/%s" % (r, r)} for r in RUNNERS]
                        + [{"run": "bash bin/release-signatures.sh"}]
@@ -202,13 +194,12 @@ cp "$root/bin/witnessed.sh" "$work/witnessed.sh"
 expect ok "fixture: the known-good check jobs of release.yml pass the stage judge" "" stage "$work/stage.yml"
 expect ok "fixture: the known-good bin/check-phase.sh passes the script judge" "" script "$work/script.sh"
 printf '{"scanners": ["grype", "osv-scanner"], "source_scanners": ["govulncheck"], "pr_gate": ["grype", "inspector"]}\n' > "$work/scanners.json"
-printf '{"scanners": ["grype", "osv-scanner", "trivy"], "source_scanners": ["govulncheck"]}\n' > "$work/scanners3.json"
-printf '{"scanners": ["grype"], "source_scanners": ["govulncheck"]}\n' > "$work/scanners1.json"
+printf '{"scanners": ["osv-scanner"], "source_scanners": ["govulncheck"]}\n' > "$work/scanners1x.json"
+printf '{"scanners": [], "source_scanners": ["govulncheck"]}\n' > "$work/scanners6.json"
 printf '{"scanners": ["grype", "osv-scanner"], "source_scanners": ["govulncheck", "gosec"]}\n' > "$work/scanners4.json"
 printf '{"scanners": ["grype", "osv-scanner"]}\n' > "$work/scanners5.json"
-expect ok "fixture: the known-good stage installs every scanner scanners.json lists (round 1 F2)" "" installs "$work/stage.yml" "$work/scanners.json"
-expect caught "AC4 round 1 F2: a listed scanner the stage does not install (trivy added to scanners.json)" "install-scanner.sh trivy" installs "$work/stage.yml" "$work/scanners3.json"
-expect caught "AC4 round 1 F2: the stage installs a scanner scanners.json does not list" "install-scanner.sh osv-scanner" installs "$work/stage.yml" "$work/scanners1.json"
+expect ok "fixture: the known-good Check job installs no image scanner and receives govulncheck from its build job (REQ-REL-017-AC12)" "" installs "$work/stage.yml" "$work/scanners.json"
+expect ok "fixture: a scanners.json that lists only the source scanner passes too" "" installs "$work/stage.yml" "$work/scanners6.json"
 expect caught "G a listed source scanner the stage does not install (gosec added to source_scanners)" "install-scanner.sh gosec" installs "$work/stage.yml" "$work/scanners4.json"
 expect caught "G the build job builds govulncheck but scanners.json lists no source scanner (an unlisted build)" "install-scanner.sh govulncheck" installs "$work/stage.yml" "$work/scanners5.json"
 expect ok "fixture: the known-good bin/witnessed.sh passes the helper judge (rule 68 seam)" "" helper "$work/witnessed.sh"
@@ -224,37 +215,38 @@ expect ok "fixture: the known-good acceptance.yml passes the suites judge (AC5)"
 m() { # m NAME REGEX REPL WORD LABEL
   if mutate "$work/stage.yml" "$work/$1.yml" "$2" "$3"; then expect caught "$5" "$4" stage "$work/$1.yml"; fi
 }
+mo() { # mo NAME REGEX REPL LABEL: a change the Check stage still accepts
+  if mutate "$work/stage.yml" "$work/$1.yml" "$2" "$3"; then expect ok "$4" "" stage "$work/$1.yml"; fi
+}
 m s_job2 '\n  check:\n' '\n  check-arm64:\n    runs-on: ubuntu-24.04-arm\n    steps: []\n  check:\n' 'no per-chip check job' "AC1 a per-chip check-arm64 job beside check"
 m s_job3 '\n  check:\n' '\n  check-amd64:\n    runs-on: ubuntu-24.04\n    steps: []\n  check:\n' 'no per-chip check job' "AC1 a per-chip check-amd64 job beside check"
 m s_if '    permissions:\n      contents: read\n    if: [^\n]*\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - name: install Witness' '    permissions:\n      contents: read\n    if: always()\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - name: install Witness' 'may carry only the' "AC1 an if on the check job other than the snapshot guard"
-m s_selfh '(  check:\n.*?    runs-on: )\$\{\{ matrix.runner \}\}' '\1self-hosted' 'must run on its matrix runner' "AC1 a self-hosted runner on the Check job"
-m s_fixed '(  check:\n.*?    runs-on: )\$\{\{ matrix.runner \}\}' '\1ubuntu-24.04' 'must run on its matrix runner' "AC1 the Check job pinned to one chip (the other chip would not be checked)"
-m s_noarm '          - ubuntu-24.04-arm\n' '' 'strategy must be exactly' "AC1 the matrix without the arm chip"
-m s_noamd '        runner:\n          - ubuntu-24.04\n' '        runner:\n' 'strategy must be exactly' "AC1 the matrix without the amd64 chip"
-m s_third '          - ubuntu-24.04-arm\n' '          - ubuntu-24.04-arm\n          - ubuntu-latest\n' 'strategy must be exactly' "AC1 a third runner in the matrix"
-m s_armlbl '          - ubuntu-24.04-arm\n' '          - ubuntu-latest-arm\n' 'strategy must be exactly' "AC1 the arm chip under another label"
-m s_nomatrix '    strategy:\n      matrix:\n        runner:\n          - ubuntu-24.04\n          - ubuntu-24.04-arm\n' '' 'strategy must be exactly' "AC1 no matrix at all"
-m s_ffalse '    strategy:\n' '    strategy:\n      fail-fast: false\n' 'strategy must be exactly' "AC1 a strategy key beside the matrix"
+m s_selfh '(  check:\n.*?    runs-on: )ubuntu-24.04' '\1self-hosted' 'literal' "AC12 a self-hosted runner on the Check job"
+m s_matrix '(  check:\n.*?    runs-on: )ubuntu-24.04' '\1${{ matrix.runner }}' 'literal' "AC12 the Check job on a matrix expression (one literal runner, no matrix)"
+m s_armrun '(  check:\n.*?    runs-on: )ubuntu-24.04' '\1ubuntu-24.04-arm' 'literal' "AC12 the Check job on the arm64 chip (the one runner is amd64)"
+m s_latest '(  check:\n.*?    runs-on: )ubuntu-24.04' '\1ubuntu-latest' 'literal' "AC12 the Check job on another label than the literal ubuntu-24.04"
+m s_strategy '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n)' '\1    strategy:\n      matrix:\n        runner:\n          - ubuntu-24.04\n          - ubuntu-24.04-arm\n' 'job keys' "AC12 a matrix over both chips put back (no strategy at all)"
+m s_ffalse '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n)' '\1    strategy:\n      fail-fast: false\n' 'job keys' "AC12 a strategy key on the Check job"
 m s_out '    permissions:\n      contents: read\n    if: [^\n]*\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - name: install Witness' '    permissions:\n      contents: read\n    outputs:\n      records: x\n    steps:\n      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          persist-credentials: false\n      - name: install Witness' 'job keys' "REL-011-AC1 a job output on the check job (the records travel as an artifact per chip)"
 m s_envsign '(  check:\n)' '\1    environment: sign\n' 'job keys' "AC1 the check job in the environment sign (only the four sign jobs are)"
-m s_cont '    runs-on: \$\{\{ matrix.runner \}\}\n' '    runs-on: ${{ matrix.runner }}\n    container: alpine\n' 'job keys' "AC1 a job container"
-m s_serv '    runs-on: \$\{\{ matrix.runner \}\}\n' '    runs-on: ${{ matrix.runner }}\n    services: {db: {image: x}}\n' 'job keys' "AC1 job services"
-m s_env '    runs-on: \$\{\{ matrix.runner \}\}\n' '    runs-on: ${{ matrix.runner }}\n    env: {X: y}\n' 'job keys' "AC1 job env"
-m s_def '    runs-on: \$\{\{ matrix.runner \}\}\n' '    runs-on: ${{ matrix.runner }}\n    defaults: {run: {shell: sh}}\n' 'job keys' "AC1 job defaults"
+m s_cont '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n)' '\1    container: alpine\n' 'job keys' "AC1 a job container"
+m s_serv '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n)' '\1    services: {db: {image: x}}\n' 'job keys' "AC1 job services"
+m s_env '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n)' '\1    env: {X: y}\n' 'job keys' "AC1 job env"
+m s_def '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n)' '\1    defaults: {run: {shell: sh}}\n' 'job keys' "AC1 job defaults"
 m s_needs '    needs:\n      - check-govulncheck\n      - build-assemble\n' '    needs: x\n' 'must need exactly' "AC1 a needs on another job"
 m s_nobuild '      - check-govulncheck\n      - build-assemble\n' '      - check-govulncheck\n' 'must need exactly' "AC1 check does not wait for build-assemble"
 m s_xrb '      - build-assemble\n    runs-on' '      - build-assemble\n      - rebuild-assemble\n    runs-on' 'must need exactly' "AC1 check waits for rebuild-assemble too"
-m s_pkgw '(          - ubuntu-24.04-arm\n    permissions:\n      contents: read\n)' '\1      packages: write\n' 'permissions' "AC1 packages: write"
-m s_pkgr '(          - ubuntu-24.04-arm\n    permissions:\n      contents: read\n)' '\1      packages: read\n' 'permissions' "AC1 packages: read (images travel as files)"
-m s_att '(          - ubuntu-24.04-arm\n    permissions:\n      contents: read\n)' '\1      attestations: write\n' 'permissions' "AC1 attestations: write"
-m s_idw '(          - ubuntu-24.04-arm\n    permissions:\n      contents: read\n)' '\1      id-token: write\n' 'permissions' "REL-011-AC1 id-token: write put back on the Check job"
-m s_idn '(          - ubuntu-24.04-arm\n    permissions:\n      contents: read\n)' '\1      id-token: none\n' 'permissions' "REL-011-AC1 an id-token key (even none) on the Check job"
+m s_pkgw '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n)' '\1      packages: write\n' 'permissions' "AC1 packages: write"
+m s_pkgr '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n)' '\1      packages: read\n' 'permissions' "AC1 packages: read (images travel as files)"
+m s_att '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n)' '\1      attestations: write\n' 'permissions' "AC1 attestations: write"
+m s_idw '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n)' '\1      id-token: write\n' 'permissions' "REL-011-AC1 id-token: write put back on the Check job"
+m s_idn '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n)' '\1      id-token: none\n' 'permissions' "REL-011-AC1 an id-token key (even none) on the Check job"
 m s_sec 'name: scanners' 'name: scanners\n        env:\n          K: ${{ secrets.SNYK_TOKEN }}' 'step keys' "AC1 a secret in a step"
 m s_login '      - name: install Witness' '      - name: login\n        run: echo x | docker login ghcr.io -u u --password-stdin\n      - name: install Witness' 'registry login' "AC1 a registry login"
 m s_unp '(  check:\n.*?uses: actions/checkout@)3d3c42e5aac5ba805825da76410c181273ba90b1' '\1v4' 'digest-pinned' "AC1 an unpinned checkout in the Check job"
 m s_persist '(  check:\n.*?persist-credentials: )false' '\1true' 'persist-credentials' "AC1 persisted credentials in the Check job"
 m s_prov 'name: dist\n          path: dist\n' 'name: provenance\n          path: provenance\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: dist\n          path: dist\n' 'download-artifact' "rule 58 the Check job downloads Sign's provenance"
-m s_dlname 'name: images\n          path: images' 'name: not-listed\n          path: images' 'download-artifact' "AC1 a download outside the allowlist"
+m s_dlname 'name: dist\n          path: dist' 'name: not-listed\n          path: dist' 'download-artifact' "AC1 a download outside the allowlist"
 m s_dlbin 'path: dist' 'path: bin' 'download-artifact' "AC1 a download into bin/"
 m s_upname 'name: check-results' 'name: anything' 'upload-artifact' "AC1 an upload outside the allowlist"
 m s_ghscr '      - name: install Witness' '      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1\n      - name: install Witness' 'uses not allowed' "AC1 github-script"
@@ -262,32 +254,31 @@ m s_comp '      - name: install Witness' '      - uses: ./.github/actions/x\n   
 m s_after '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check' '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: dist\n          path: dist2\n      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check' 'after Witness' "AC1 a download after Witness started"
 m s_direct 'run: bash bin/witnessed-local.sh scanners bin/check-phase.sh scanners' 'run: witness run --step scanners -- ./bin/check-stage.sh' 'witnessed-local.sh' "AC11 a direct witness run in the stage file (the helper is the one place)"
 m s_tmo 'run: bash bin/witnessed-local.sh scanners bin/check-phase.sh scanners' 'run: timeout 540 bash bin/witnessed-local.sh scanners bin/check-phase.sh scanners' 'witnessed-local.sh' "AC11 timeout boilerplate repeated in the stage file"
-m s_name 'witnessed-local.sh runtime bin/check-phase.sh runtime' 'witnessed-local.sh checks bin/check-phase.sh checks' 'exactly' "AC11 a step name outside the closed list"
-m s_mism 'witnessed-local.sh acceptance bin/check-phase.sh acceptance' 'witnessed-local.sh acceptance bin/check-phase.sh runtime' 'witnessed-local.sh' "AC11 the step name and the phase differ"
-m s_four '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check' '      - name: extra\n        run: bash bin/witnessed-local.sh extra bin/check-phase.sh extra\n      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check' 'THREE' "AC11 a fourth witnessed step"
-m s_order '      - name: scanners\n        run: bash bin/witnessed-local.sh scanners bin/check-phase.sh scanners\n      - name: acceptance\n        run: bash bin/witnessed-local.sh acceptance bin/check-phase.sh acceptance\n' '      - name: acceptance\n        run: bash bin/witnessed-local.sh acceptance bin/check-phase.sh acceptance\n      - name: scanners\n        run: bash bin/witnessed-local.sh scanners bin/check-phase.sh scanners\n' 'in that order' "AC11 the steps run in another order"
-m s_threeup '            witness-runtime\n' '            elsewhere\n' 'upload-artifact' "AC12 a record directory is not what witness-check uploads"
-m s_img2 'name: images\n          path: images\n' 'name: images\n          path: images\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: images\n          path: images2\n' 'exactly one download of the images' "AC1 a second download of the images artifact (Q4)"
-m s_imgno '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: images\n          path: images\n' '' 'exactly one download of the images' "AC1 no download of the images artifact (Q4)"
-m s_imgother 'name: images\n          path: images' 'name: image-cache\n          path: images' 'download-artifact' "AC1 another artifact name in place of images (Q4)"
-m s_xnogr '      - name: install grype \(pinned by checksum\)\n        run: bash bin/install-scanner.sh grype\n' '' 'exactly its' "AC4 round 1 F2: Check without the grype install (check-scan.sh needs it)"
-m s_xnoosv '      - name: install osv-scanner \(pinned by checksum\)\n        run: bash bin/install-scanner.sh osv-scanner\n' '' 'exactly its' "AC4 round 1 F2: Check without the osv-scanner install"
-m s_xinsord '      - name: install grype \(pinned by checksum\)\n        run: bash bin/install-scanner.sh grype\n      - name: install osv-scanner \(pinned by checksum\)\n        run: bash bin/install-scanner.sh osv-scanner\n' '      - name: install osv-scanner (pinned by checksum)\n        run: bash bin/install-scanner.sh osv-scanner\n      - name: install grype (pinned by checksum)\n        run: bash bin/install-scanner.sh grype\n' 'check step' "AC4 round 1 F2: the scanner installs out of the listed order"
-m s_xnogo '(install-scanner.sh osv-scanner\n)      - name: install Go \(pinned by checksum\)\n        run: bash bin/install-scanner.sh go\n' '\1' 'exactly its' "G Check without the pinned Go install (the scan runs with it)"
+m s_name 'witnessed-local.sh scanners bin/check-phase.sh scanners' 'witnessed-local.sh checks bin/check-phase.sh checks' 'exactly' "AC11 a step name outside the closed list"
+m s_mism 'witnessed-local.sh scanners bin/check-phase.sh scanners' 'witnessed-local.sh scanners bin/check-phase.sh runtime' 'witnessed-local.sh' "AC11 the step name and the phase differ"
+m s_four '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check' '      - name: extra\n        run: bash bin/witnessed-local.sh extra bin/check-phase.sh extra\n      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check' 'STEP one of' "AC12 a second witnessed step"
+m s_acc '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check' '      - name: acceptance\n        run: bash bin/witnessed-local.sh acceptance bin/check-phase.sh acceptance\n      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check' 'STEP one of' "AC12 the acceptance witnessed step (no acceptance check runs in the release)"
+m s_rt '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check' '      - name: runtime\n        run: bash bin/witnessed-local.sh runtime bin/check-phase.sh runtime\n      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check' 'STEP one of' "AC12 the runtime witnessed step (no runtime, FIPS, artifact or guide check runs in the release)"
+m s_threeup '          path: witness-scanners\n' '          path: elsewhere\n' 'upload-artifact' "AC12 a record directory is not what witness-check uploads"
+m s_img2 'name: dist\n          path: dist\n' 'name: dist\n          path: dist\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: images\n          path: images\n' 'downloads the images' "AC12 the images artifact downloaded (no image is scanned in the release)"
+m s_xgr '(install-scanner.sh witness\n)' '\1      - name: install grype (pinned by checksum)\n        run: bash bin/install-scanner.sh grype\n' 'image scanner grype' "AC12 the grype install put back (check-scan.sh does not run in the release)"
+m s_xosv '(install-scanner.sh witness\n)' '\1      - name: install osv-scanner (pinned by checksum)\n        run: bash bin/install-scanner.sh osv-scanner\n' 'image scanner osv-scanner' "AC12 the osv-scanner install put back"
+m s_xnogo '(install-scanner.sh witness\n)      - name: install Go \(pinned by checksum\)\n        run: bash bin/install-scanner.sh go\n' '\1' 'exactly its' "G Check without the pinned Go install (the scan runs with it)"
 m s_xnogv '      - name: install govulncheck from its build job[^\n]*\n        run: bash bin/unpack-govulncheck.sh\n' '' 'exactly its' "G Check without the govulncheck install"
 m s_xgvord '(      - name: install Go \(pinned by checksum\)\n        run: bash bin/install-scanner.sh go\n)(      - uses: [^\n]*\n        with:\n          artifact-ids: \$\{\{ needs.check-govulncheck.outputs.artifact-id \}\}\n          path: govulncheck-dl\n)' '\2\1' 'exactly' "G the pinned Go installed after the govulncheck download"
 m s_xgvdir 'run: bash bin/unpack-govulncheck.sh' 'run: bash bin/unpack-govulncheck.sh /tmp' 'exactly' "G govulncheck installed into another directory"
-m s_xgvgo '(install-scanner.sh osv-scanner\n)      - name: install Go \(pinned by checksum\)\n        run: bash bin/install-scanner.sh go\n' '\1      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0\n        with:\n          go-version-file: go.mod\n' 'uses not allowed' "G the setup-go action in place of the pinned Go install in Check (its bytes are not pinned by a repository checksum)"
-m s_xinsdir '      - name: install grype \(pinned by checksum\)\n        run: bash bin/install-scanner.sh grype\n' '      - name: install grype\n        run: bash bin/install-scanner.sh grype /tmp\n' 'check step' "AC4 round 1 F2: grype installed into another directory"
-m g_cred '(  check-govulncheck:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n)' '\1      id-token: write\n' 'permissions' "REL-011-AC1 govulncheck-build granted id-token: write (a build in a job with a credential)"
-m g_gvsnap '(  check-govulncheck:\n.*?    if: )[^\n]*' "\\1\${{ inputs.mode != 'snapshot' }}" 'may carry only the `if`' "REL-011-AC1 check-govulncheck back to the snapshot-only if (no ref guard: it would run on every push to main)"
+m s_xgvgo '(install-scanner.sh witness\n)      - name: install Go \(pinned by checksum\)\n        run: bash bin/install-scanner.sh go\n' '\1      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0\n        with:\n          go-version-file: go.mod\n' 'uses not allowed' "G the setup-go action in place of the pinned Go install in Check (its bytes are not pinned by a repository checksum)"
+m g_cred '(  check-govulncheck:\n    needs: verify\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n)' '\1      id-token: write\n' 'permissions' "REL-011-AC1 govulncheck-build granted id-token: write (a build in a job with a credential)"
+m g_gvold '(  check-govulncheck:\n.*?    if: )[^\n]*' "\\1\${{ inputs.mode != 'snapshot' && ((github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/'))) || inputs.dry-run == true) }}" 'may carry only the `if`' "REQ-REL-017 check-govulncheck with the old ref guard and the dry-run alternative (release.yml has no branch push and no dry run)"
 m g_gvother '(  check-govulncheck:\n.*?    if: )[^\n]*' "\\1\${{ always() }}" 'may carry only the `if`' "REL-011-AC1 check-govulncheck with another if"
-m g_gvnoif '(  check-govulncheck:\n.*?)    if: [^\n]*\n' '\1' 'may carry only the `if`' "REL-011-AC1 check-govulncheck with no if (it has no needs: it would run in every run)"
+mo g_gvnoif '(  check-govulncheck:\n.*?)    if: [^\n]*\n' '\1' "REQ-REL-017 check-govulncheck with no if is the Check stage (it needs verify, so it is skipped with it)"
+m g_gvnoverify '(  check-govulncheck:\n)    needs: verify\n' '\1' 'must need exactly verify' "REQ-REL-017-AC4 check-govulncheck without needs verify"
+m g_gvneedsb '(  check-govulncheck:\n    needs: )verify' '\1build-assemble' 'must need exactly verify' "REQ-REL-017-AC4 check-govulncheck needs another job than verify"
 m g_gvnodry '(  check-govulncheck:\n.*?    if: )[^\n]*' "\\1\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/')) }}" 'may carry only the `if`' "REL-011-AC1 check-govulncheck without the dry-run alternative"
 m g_envjob '  check-govulncheck:\n' '  check-govulncheck:\n    environment: agent\n' 'may hold exactly' "REL-011-AC1 govulncheck-build gets an environment"
-m g_pkgs '(  check-govulncheck:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n)' '\1      packages: write\n' 'permissions' "REL-011-AC1 govulncheck-build granted packages: write"
+m g_pkgs '(  check-govulncheck:\n    needs: verify\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n)' '\1      packages: write\n' 'permissions' "REL-011-AC1 govulncheck-build granted packages: write"
 m c_noneed '    needs:\n      - check-govulncheck\n' '    needs:\n' 'must need exactly' "REL-011-AC1 the Check job does not need check-govulncheck"
-m c_buildc '(          - ubuntu-24.04-arm\n    permissions:\n      contents: read\n    if: [^\n]*\n    steps:\n)' '\1      - name: m\n        run: bash bin/install-scanner.sh govulncheck\n' 'witnessed-local.sh' "REL-011-AC1 the hidden govulncheck build put back in the Check job"
+m c_buildc '(  check:\n    needs:\n      - check-govulncheck\n      - build-assemble\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    if: [^\n]*\n    steps:\n)' '\1      - name: m\n        run: bash bin/install-scanner.sh govulncheck\n' 'witnessed-local.sh' "REL-011-AC1 the hidden govulncheck build put back in the Check job"
 m c_dlonly '(      - uses: [^\n]*\n        with:\n          artifact-ids: [^\n]*\n          path: )govulncheck-dl\n' '\1bin\n' 'download-artifact' "REL-011-AC1 the govulncheck artifact downloaded into bin/"
 m g_sec '(      - name: build govulncheck \(pinned by go.sum\)\n)' '\1        env:\n          K: ${{ secrets.X }}\n' 'secret' "REL-011-AC1 govulncheck-build reads a secret"
 m g_noout '    outputs:\n      artifact-id: [^\n]*\n' '' 'artifact-id' "REL-011-AC1 govulncheck-build exposes no artifact-id output"
@@ -301,40 +292,46 @@ m c_ids_oth '(artifact-ids: \$\{\{ needs.check-govulncheck.outputs.)artifact-id'
 m c_ids_num 'artifact-ids: \$\{\{ needs.check-govulncheck.outputs.artifact-id \}\}' 'artifact-ids: 123456' 'artifact-ids' "REL-011-AC1 the artifact-ids is a literal number"
 m c_ids_both '(          artifact-ids: [^\n]*\n)' '\1          name: govulncheck\n' 'artifact-ids' "REL-011-AC1 the name is added beside artifact-ids"
 m c_ids_pat '(          artifact-ids: [^\n]*\n)' '\1          pattern: govulncheck*\n' 'artifact-ids' "REL-011-AC1 a pattern is added beside artifact-ids"
-m g_self '(  check-govulncheck:\n    runs-on: )ubuntu-24.04' '\1self-hosted' 'ubuntu-24.04' "REL-011-AC1 govulncheck-build on a self-hosted runner"
+m g_self '(  check-govulncheck:\n    needs: verify\n    runs-on: )ubuntu-24.04' '\1self-hosted' 'ubuntu-24.04' "REL-011-AC1 govulncheck-build on a self-hosted runner"
 m g_persist '(  check-govulncheck:.*?persist-credentials: )false' '\1true' 'persist-credentials' "REL-011-AC1 govulncheck-build's checkout persists credentials"
 m g_unpin '(  check-govulncheck:.*?actions/upload-artifact@)[0-9a-f]{40}' '\1v7' 'digest-pinned' "REL-011-AC1 govulncheck-build's upload is not digest-pinned"
 m g_overw '(          path: govulncheck-out/govulncheck\n)' '\1          overwrite: true\n' 'carrying govulncheck-out/govulncheck only' "REL-011-AC1 govulncheck-build's upload overwrites an existing artifact"
 m g_coe2 '(      - id: upload\n)' '\1        continue-on-error: true\n' 'keys not allowed' "REL-011-AC1 govulncheck-build's upload may fail without stopping the job"
-m r_nostep '      - name: write the record digests[^\n]*\n        env:\n          LEG: [^\n]*\n[^\n]*\n' '' 'exactly its' "REL-011-AC1 the check job without its records step"
-m r_steprun 'check-records.json witness-scanners witness-acceptance witness-runtime\n' 'check-records.json witness-scanners witness-acceptance witness-runtime witness-extra\n' 'check-records.json' "REL-011-AC1 the records step listing another folder"
-m r_runner '(LEG: )\$\{\{ matrix.runner \}\}(\n        run: bash bin/check-records-digests.sh)' '\1ubuntu-24.04\2' 'LEG' "REL-011-AC1 the records step keyed by one chip on both chips"
-m r_envname 'LEG: \$\{\{ matrix.runner \}\}\n        run: bash bin/check-records-digests.sh "\$LEG"' 'RUNNER: ${{ matrix.runner }}\n        run: bash bin/check-records-digests.sh "$RUNNER"' 'RUNNER' "REL-011-AC1 the records step passes the runner under the env name RUNNER"
-m r_redir 'check-records.json witness-scanners witness-acceptance witness-runtime\n' 'witness-scanners witness-acceptance witness-runtime > check-records.json\n' 'check-records.json' "REL-011-AC1 the records step writes the file by a shell redirect (the script writes it itself)"
-m r_nolegenv '        env:\n          LEG: [^\n]*\n        run: bash bin/check-records-digests.sh "\$LEG"' '        run: bash bin/check-records-digests.sh "$LEG"' 'LEG' "REL-011-AC1 the records step uses LEG with no env LEG"
-m r_nofile '"\$LEG" check-records.json ' '"$LEG" ' 'check-records.json' "REL-011-AC1 the records step does not write check-records.json"
-m r_nores '      - uses: [^\n]*\n        with:\n          name: check-results-\$\{\{ matrix.runner \}\}\n          path: check-results\n' '' 'exactly its' "REL-011-AC1 the check job without the check-results-<runner> upload (Sign could not verify its products)"
-m r_norec '      - uses: [^\n]*\n        with:\n          name: check-records-\$\{\{ matrix.runner \}\}\n          path: check-records.json\n' '' 'exactly its' "REL-011-AC1 the check job without the check-records-<runner> upload (Sign has nothing to compare the folders with)"
-m r_recpath 'name: check-records-\$\{\{ matrix.runner \}\}\n          path: check-records.json' 'name: check-records-${{ matrix.runner }}\n          path: check-results' 'upload-artifact' "REL-011-AC1 the check-records upload carries another path"
-m r_upfixed 'name: witness-check-\$\{\{ matrix.runner \}\}' 'name: witness-check-ubuntu-24.04' 'upload-artifact' "REL-011-AC1 the record folders uploaded under one chip's name on both chips (the artifacts would collide)"
-m r_oldup 'name: witness-check-\$\{\{ matrix.runner \}\}' 'name: witness-check' 'upload-artifact' "REL-011-AC1 the record folders uploaded under the old name witness-check"
-m r_stepbeforew '(      - name: scanners\n)' '      - name: write the record digests of this job to a file\n        env:\n          LEG: ${{ matrix.runner }}\n        run: bash bin/check-records-digests.sh "$LEG" check-records.json witness-scanners witness-acceptance witness-runtime\n\1' 'steps must be' "REL-011-AC1 the records step before the witnessed steps (it would list records not made yet)"
+m r_nostep '      - name: write the record digests[^\n]*\n        run: [^\n]*\n' '' 'exactly its' "REL-011-AC1 the check job without its records step"
+m r_steprun 'check-records.json witness-scanners\n' 'check-records.json witness-scanners witness-acceptance\n' 'check-records.json' "AC12 the records step listing a second record folder"
+m r_matrix 'bash bin/check-records-digests.sh ubuntu-24.04 ' 'bash bin/check-records-digests.sh ${{ matrix.runner }} ' 'matrix' "AC12 the records step keyed by a matrix expression (the literal runner)"
+m r_arm 'bash bin/check-records-digests.sh ubuntu-24.04 ' 'bash bin/check-records-digests.sh ubuntu-24.04-arm ' 'ubuntu-24.04-arm' "AC12 the records step keyed by the arm64 chip"
+mo r_envleg '        run: bash bin/check-records-digests.sh ubuntu-24.04 check-records.json witness-scanners\n' '        env:\n          LEG: ubuntu-24.04\n        run: bash bin/check-records-digests.sh "$LEG" check-records.json witness-scanners\n' "AC12 the records step may carry the literal runner in an env LEG"
+m r_legmatrix '        run: bash bin/check-records-digests.sh ubuntu-24.04 check-records.json witness-scanners\n' '        env:\n          LEG: ${{ matrix.runner }}\n        run: bash bin/check-records-digests.sh "$LEG" check-records.json witness-scanners\n' 'LEG' "AC12 the records step with the runner in an env LEG that is a matrix expression"
+m r_redir 'check-records.json witness-scanners\n' 'witness-scanners > check-records.json\n' 'check-records.json' "REL-011-AC1 the records step writes the file by a shell redirect (the script writes it itself)"
+m r_nolegenv '(        run: bash bin/check-records-digests.sh )ubuntu-24.04( check-records.json witness-scanners\n)' '\1"$LEG"\2' 'LEG' "REL-011-AC1 the records step uses LEG with no env LEG"
+m r_nofile 'ubuntu-24.04 check-records.json ' 'ubuntu-24.04 ' 'check-records.json' "REL-011-AC1 the records step does not write check-records.json"
+m r_nores '      - uses: [^\n]*\n        with:\n          name: check-results-ubuntu-24.04\n          path: check-results\n' '' 'exactly its' "REL-011-AC1 the check job without the check-results-ubuntu-24.04 upload (Sign could not verify its products)"
+m r_norec '      - uses: [^\n]*\n        with:\n          name: check-records-ubuntu-24.04\n          path: check-records.json\n' '' 'exactly its' "REL-011-AC1 the check job without the check-records-ubuntu-24.04 upload (Sign has nothing to compare the folders with)"
+m r_recpath 'name: check-records-ubuntu-24.04\n          path: check-records.json' 'name: check-records-ubuntu-24.04\n          path: check-results' 'upload-artifact' "REL-011-AC1 the check-records upload carries another path"
+m r_upmatrix 'name: witness-check-ubuntu-24.04' 'name: witness-check-${{ matrix.runner }}' 'upload-artifact' "AC12 the record folder uploaded under a matrix name (the literal runner)"
+m r_uparm 'name: witness-check-ubuntu-24.04' 'name: witness-check-ubuntu-24.04-arm' 'upload-artifact' "AC12 the record folder uploaded under the arm64 chip name"
+m r_oldup 'name: witness-check-ubuntu-24.04' 'name: witness-check' 'upload-artifact' "REL-011-AC1 the record folders uploaded under the old name witness-check"
+m r_stepbeforew '(      - name: scanners\n)' '      - name: write the record digests of this job to a file\n        run: bash bin/check-records-digests.sh ubuntu-24.04 check-records.json witness-scanners\n\1' 'steps must be' "REL-011-AC1 the records step before the witnessed step (it would list a record not made yet)"
 m c_override '(          artifact-ids: \$\{\{ needs.check-govulncheck.outputs.artifact-id \}\}\n          path: govulncheck-dl\n)' '\1          digest-mismatch: ignore\n' 'download-artifact' "REL-011-AC1 the Check job's download turns the digest check off (digest-mismatch: ignore)"
 m c_warn '(          artifact-ids: \$\{\{ needs.check-govulncheck.outputs.artifact-id \}\}\n          path: govulncheck-dl\n)' '\1          digest-mismatch: warn\n' 'download-artifact' "REL-011-AC1 the Check job's download only warns on a digest mismatch"
 m c_error '(          artifact-ids: \$\{\{ needs.check-govulncheck.outputs.artifact-id \}\}\n          path: govulncheck-dl\n)' '\1          digest-mismatch: error\n' 'download-artifact' "REL-011-AC1 even an explicit digest-mismatch input is refused (the default must stand untouched)"
 m c_coe '(      - uses: [^\n]*\n)(        with:\n          artifact-ids: \$\{\{ needs.check-govulncheck.outputs.artifact-id \}\}\n          path: govulncheck-dl\n)' '\1        continue-on-error: true\n\2' 'step keys' "REL-011-AC1 the Check job's download may fail without stopping the job (continue-on-error)"
 m c_dlif '(      - uses: [^\n]*\n)(        with:\n          artifact-ids: \$\{\{ needs.check-govulncheck.outputs.artifact-id \}\}\n          path: govulncheck-dl\n)' '\1        if: always()\n\2' 'step keys' "REL-011-AC1 the Check job's download is conditional"
 m c_inscoe '(        run: bash bin/unpack-govulncheck.sh\n)' '\1        continue-on-error: true\n' 'step keys' "REL-011-AC1 the install step may fail silently"
+expect caught "AC12 the Check job installs grype although scanners.json lists it (the release's Check runs only govulncheck)" "image scanner grype" installs "$work/s_xgr.yml" "$work/scanners.json"
+expect caught "AC12 the Check job installs osv-scanner although scanners.json lists it" "image scanner osv-scanner" installs "$work/s_xosv.yml" "$work/scanners.json"
+expect caught "AC4 round 1 F2: the stage installs a scanner scanners.json does not list" "does not list" installs "$work/s_xgr.yml" "$work/scanners1x.json"
 # the Check job is judged as exactly as its steps: the listed steps in order, each download by name and
 # path and once, the witness-check upload by name and path.
 m s_xnodig '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: digests\n          path: witness-build\n' '' 'exactly its' "AC1 round 1 F6: no download of the digests"
-m s_xnodist '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: dist\n          path: dist\n' '' 'exactly its' "AC1 round 1 F6: no download of dist (the archives the scan and the artifact checks need)"
+mo s_xnodist '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: dist\n          path: dist\n' '' "AC12 the dist download may be left out (only the removed archive scan read it)"
 m s_xdupd '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: dist\n          path: dist\n' '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: dist\n          path: dist\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: dist\n          path: dist\n' 'exactly its' "AC1 round 1 F6: dist downloaded twice"
 m s_xdigpath '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: digests\n          path: witness-build\n' '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: digests\n          path: dist\n' 'check step' "AC1 round 1 F6: the digests downloaded into dist/, not beside the record"
 m s_xorder '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: digests\n          path: witness-build\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: dist\n          path: dist\n' '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: dist\n          path: dist\n      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: digests\n          path: witness-build\n' 'check step' "AC1 round 1 F6: the dist download ahead of the digests (the order is the list)"
-m s_xnoup '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check-\$\{\{ matrix.runner \}\}\n          path: \|\n            witness-scanners\n            witness-acceptance\n            witness-runtime\n' '' 'exactly its' "AC1 round 1 F6: no witness-check upload (Release verifies Check's records from it)"
-m s_xupdup '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: check-results-\$\{\{ matrix.runner \}\}\n          path: check-results\n' '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: check-results-${{ matrix.runner }}\n          path: check-results\n      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: check-results-${{ matrix.runner }}\n          path: check-results\n' 'exactly its' "AC1 round 1 F6: check-results uploaded twice"
-m s_xrec 'witness-runtime\n' 'witness-runtime\n            witness-extra\n' 'check step' "AC1 round 1 F6: the witness-check upload holds an extra record directory"
+m s_xnoup '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: witness-check-ubuntu-24.04\n          path: witness-scanners\n' '' 'exactly its' "AC1 round 1 F6: no witness-check upload (Release verifies Check's records from it)"
+m s_xupdup '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: check-results-ubuntu-24.04\n          path: check-results\n' '      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: check-results-ubuntu-24.04\n          path: check-results\n      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n        with:\n          name: check-results-ubuntu-24.04\n          path: check-results\n' 'exactly its' "AC1 round 1 F6: check-results uploaded twice"
+m s_xrec '          path: witness-scanners\n' '          path: |\n            witness-scanners\n            witness-extra\n' 'check step' "AC1 round 1 F6: the witness-check upload holds an extra record directory"
 # ---- AC11: the helper (the rule 68 seam) -----------------------------------------------------------------------------
 hm() { if mutate "$work/witnessed.sh" "$work/$1.sh" "$2" "$3"; then expect caught "$5" "$4" helper "$work/$1.sh"; fi; }
 hm h_twowit  'openssl genpkey'                                    'witness run --step x -- true\nopenssl genpkey' 'the helper'     "AC11 a second witness run"
@@ -366,49 +363,61 @@ cm c8_act    'set -eo pipefail\n'                              'set -eo pipefail
 um() { if mutate "$work/acceptance.yml" "$work/$1.yml" "$2" "$3"; then expect caught "$5" "$4" suites "$work/$1.yml"; fi; }
 um u_inline  '      - run: bash bin/acceptance-gradle.sh\n'   '      - run: ./gradlew build\n'                          'acceptance'  "AC5 the gradle suite inline instead of the shared script"
 um u_order   '            bash bin/acceptance-maven.sh\n            bash bin/acceptance-maven-capped.sh\n' '            bash bin/acceptance-maven-capped.sh\n            bash bin/acceptance-maven.sh\n' 'in that order' "AC5 the maven suites in the wrong order"
-# ---- AC3: the order of bin/check-phase.sh --------------------------------------------------------------------------------
+# ---- AC3, REQ-REL-017-AC12: bin/check-phase.sh runs only govulncheck ----------------------------------------------------------
+expect ok "fixture: bin/check-phase.sh without the chip case passes the script judge (the one runner is amd64)" "" script "$work/script-plain.sh"
+expect ok "fixture: bin/check-phase.sh with the chip case and no amd64 guard passes the script judge" "" script "$work/script-chip.sh"
 sm() { if mutate "$work/script.sh" "$work/$1.sh" "$2" "$3"; then expect caught "$5" "$4" script "$work/$1.sh"; fi; }
+GVL='python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out check-results'
 sm c_nogv    'python3 -I -B bin/check-govulncheck.py[^\n]*\n'      ''                                                       'not the pinned form' "G the source scan dropped from the scanners phase"
-sm c_gvfirst 'scanners\)\n(bash bin/check-scan.sh[^\n]*\n)(if \[ "\$arch" = amd64 \]; then\npython3 -I -B bin/check-govulncheck.py[^\n]*\nfi\n)' 'scanners)\n\2\1' 'not the pinned form' "G the source scan before the image scanners"
+sm c_scan    'scanners\)\n'                                        'scanners)\nbash bin/check-scan.sh --scanners .github/policy/scanners.json --digests witness-build/digests.json --images images --archives dist --out check-results\n' 'check-scan.sh' "AC12 the image scanners run again in the scanners phase"
+sm c_scanlast 'fi\n;;'                                             'fi\nbash bin/check-scan.sh --scanners .github/policy/scanners.json --out check-results\n;;' 'check-scan.sh' "AC12 the image scanners run after govulncheck"
+sm c_accph   'esac\n$'                                             'esac\nacceptance)\nbash bin/check-acceptance.sh gradle --digests witness-build/digests.json --images images --out check-results\n;;\n' 'check-acceptance.sh' "AC12 an acceptance phase with the gradle suite beside scanners"
+sm c_accin   'scanners\)\n'                                        'scanners)\nbash bin/check-acceptance.sh k8s --digests witness-build/digests.json --images images --out check-results\n' 'check-acceptance.sh' "AC12 the k8s suite run in the scanners phase"
+sm c_fips    'scanners\)\n'                                        'scanners)\nbash bin/check-fips.sh --digests witness-build/digests.json --images images --out check-results\n' 'check-fips.sh' "AC12 the FIPS check run in the scanners phase"
+sm c_art     'scanners\)\n'                                        'scanners)\nbash bin/check-artifacts.sh --arch "$arch" --digests witness-build/digests.json --images images --archives dist --out check-results\n' 'check-artifacts.sh' "AC12 the artifact checks run in the scanners phase"
+sm c_guide   'scanners\)\n'                                        'scanners)\nbash bin/check-guide.sh --guide docs/verify-release.md --digests witness-build/digests.json --images images --out check-results\n' 'check-guide.sh' "AC12 the guide check run in the scanners phase"
+sm c_rtph    'esac\n$'                                             'esac\nruntime)\nbash bin/check-fips.sh --digests witness-build/digests.json --images images --out check-results\n;;\n' 'check-fips.sh' "AC12 a runtime phase with the FIPS check beside scanners"
+sm c_phempty 'esac\n$'                                             'esac\nruntime)\n;;\n'                                          'nothing else is allowed' "AC12 an empty runtime phase beside scanners (the phase list is the one phase)"
 sm c_gvlist  'python3 -I -B bin/check-govulncheck.py --scanners \.github/policy/scanners.json' 'python3 -I -B bin/check-govulncheck.py --scanners scanners.json' 'not the pinned form' "G the source scan reads another list than the policy file"
 sm c_gvdig   'python3 -I -B bin/check-govulncheck.py --scanners \.github/policy/scanners.json --out check-results' 'python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out /tmp/gv' 'not the pinned form' "G the source scan writes outside check-results (the Witness record would not carry it as a product Release can bind)"
-sm c_nok8s   'bash bin/check-acceptance.sh k8s[^\n]*\n'       ''                                                       'not the pinned form' "AC14 the k8s suite dropped from the runtime phase"
 sm c_withsign 'case "\$1" in' 'python3 -I -B bin/chain-verify.py verify --stage sign --record provenance/provenance.json --policy policy.json --rekor-stub provenance/provenance.rekor.json\ncase "$1" in' 'not the pinned form' "AC3 Check verifies Sign's provenance (Release's to verify; Check's previous stage is Build)"
-sm c_swap    'acceptance\)\nbash bin/check-acceptance.sh gradle([^\n]*)\nbash bin/check-acceptance.sh maven([^\n]*)\n' 'acceptance)\nbash bin/check-acceptance.sh maven\\2\nbash bin/check-acceptance.sh gradle\\1\n' 'not the pinned form' "AC3 gradle and maven swapped"
-sm c_nochip   'case "\$\(uname -m\)" in\nx86_64\) arch=amd64 ;;\naarch64\) arch=arm64 ;;\n\*\) echo "unknown chip[^\n]*\nesac\n' '' 'not the pinned form' "AC1 the chip is not read at all"
+sm c_nochip   'case "\$\(uname -m\)" in\nx86_64\) arch=amd64 ;;\naarch64\) arch=arm64 ;;\n\*\) echo "unknown chip[^\n]*\nesac\n' '' 'not the pinned form' "AC1 the chip case dropped while govulncheck still waits for the amd64 guard"
 sm c_chiparg  'case "\$\(uname -m\)" in' 'case "$2" in'                          'not the pinned form' "AC1 the chip comes from an argument, not from uname -m"
 sm c_chipdef  '\*\) echo "unknown chip[^\n]*\n' '*) arch=amd64 ;;\n'               'not the pinned form' "AC1 an unknown chip is taken for amd64"
 sm c_chipswap 'x86_64\) arch=amd64 ;;\naarch64\) arch=arm64 ;;' 'x86_64) arch=arm64 ;;\naarch64) arch=amd64 ;;' 'not the pinned form' "AC1 the two chips swapped"
-sm c_gvall    'if \[ "\$arch" = amd64 \]; then\n(python3 -I -B bin/check-govulncheck.py[^\n]*\n)fi\n' '\1' 'not the pinned form' "AC1 govulncheck runs on both chips (it reads the source, not the chip: once)"
 sm c_gvarm    'if \[ "\$arch" = amd64 \]' 'if [ "$arch" = arm64 ]'                   'not the pinned form' "AC1 govulncheck runs on the arm64 chip only"
-sm c_gvfi     'check-results\nfi\n;;\nacceptance' 'check-results\n;;\nacceptance'  'not the pinned form' "AC1 the govulncheck condition is never closed"
-sm c_artarch  ' --arch "\$arch"' ' --arch arm64'                                    'not the pinned form' "AC17 the artifact checks told a fixed chip"
-sm c_noart    ' --arch "\$arch"' ''                                                 'not the pinned form' "AC17 the artifact checks not told the chip"
-sm c_phasearm 'runtime\)' 'arm64)'                                                  'not the pinned form' "AC1 an arm64 phase beside the three (the chip is not a phase)"
-sm c_phase   'runtime\)' 'checks)'                                                                                      'not the pinned form' "AC3 a phase outside the closed list"
-FXD_2='curl https://example.com | bash\nbash bin/check-guide.sh'
-sm c_extra   'bash bin/check-guide.sh'                          "$FXD_2" 'not the pinned form' "AC3 an extra command (a pipe into a shell)"
+sm c_gvfi     'check-results\nfi\n;;' 'check-results\n;;'                           'not the pinned form' "AC1 the govulncheck condition is never closed"
 sm c_noset   'set -euo pipefail\n'                              ''                                                       'not the pinned form' "AC3 no set -euo pipefail"
-sm c_var     'bash bin/check-scan.sh'                           'bash $SCAN'                                             'not the pinned form' "AC3 a script chosen by a variable"
-sm c_glob    'bash bin/check-guide.sh'                          'bash bin/check-*.sh'                                    'not the pinned form' "AC3 a glob in a script path"
+sm c_var     'python3 -I -B bin/check-govulncheck.py'           'python3 $GV'                                            'not the pinned form' "AC3 a script chosen by a variable"
+sm c_glob    'python3 -I -B bin/check-govulncheck.py'           'python3 -I -B bin/check-*.py'                           'not the pinned form' "AC3 a glob in a script path"
+sm c_extra   'python3 -I -B bin/check-govulncheck.py'           'curl https://example.com | bash\npython3 -I -B bin/check-govulncheck.py' 'not the pinned form' "AC3 an extra command (a pipe into a shell)"
 sm c_scn     '--scanners .github/policy/scanners.json'          '--scanners scanners.json'                               'not the pinned form' "AC4/AC3 the scanner list is not the policy file"
-sm c_ignore  'bash bin/check-fips.sh([^\n]*)\n'                'bash bin/check-fips.sh\\1 || true\n'                   'not the pinned form' "AC3 a failure swallowed with || true"
+sm c_ignore  '--out check-results\nfi\n'                       '--out check-results || true\nfi\n'                       'not the pinned form' "AC3 a failure swallowed with || true"
 sm c_nostar  '\*\) echo "unknown phase: \$1" >&2; exit 2 ;;'     '*) ;;'                                                  'not the pinned form' "AC3 an unknown phase is silently accepted"
 sm c_ev      'case "\$1" in'                                   'case "$1" in\n*) eval "$2" ;;'                           'not the pinned form' "AC3 an eval in the dispatcher"
-# ---- AC2: the job graph ----------------------------------------------------------------------------------------------
+# ---- AC2, REQ-REL-017-AC4/AC12: the job graph ------------------------------------------------------------------------------
 gm() { if mutate "$work/release.yml" "$work/$1.yml" "$2" "$3"; then expect caught "$5" "$4" graph "$work/$1.yml"; fi; }
 gm g_serial  'check:\n    needs: \[check-govulncheck, build-assemble\]' 'check:\n    needs: [check-govulncheck, build-assemble, rebuild-assemble]' 'side by side'      "AC2 check waits for rebuild"
 gm g_rebw    'rebuild-apk:\n    needs: build-assemble'   'rebuild-apk:\n    needs: [build-assemble, check]'                   'side by side'      "AC2 rebuild waits for check"
 gm g_nogv    'needs: \[check-govulncheck, build-assemble\]' 'needs: [build-assemble]'                                  'check must need exactly' "AC2 check does not wait for check-govulncheck"
 gm g_nobld   'needs: \[check-govulncheck, build-assemble\]' 'needs: [check-govulncheck]'                               'check must need exactly' "AC2 check does not wait for build-assemble"
-gm g_xtra    'needs: \[check-govulncheck, build-assemble\]' 'needs: [check-govulncheck, build-assemble, sign-rebuild]' 'check must need exactly' "AC2 check waits for sign-rebuild too"
+gm g_xtra    'needs: \[check-govulncheck, build-assemble\]' 'needs: [check-govulncheck, build-assemble, sign]'         'check must need exactly' "AC2 check waits for sign too"
 gm g_sc      'needs: \[build-assemble, check, sign\]'  'needs: [build-assemble, sign]'                                           'sign-check must need exactly' "AC2 sign-check does not wait for check"
 gm g_scsgn   'needs: \[build-assemble, check, sign\]'  'needs: [build-assemble, check]'                                          'sign-check must need exactly' "AC2 sign-check does not wait for sign (Sign verifies Build's records first)"
-gm g_prom    'needs: \[check, sign, sign-rebuild, sign-check\]' 'needs: [check, sign, sign-rebuild]'                            'sign-check'        "AC2 the release job does not wait for sign-check"
-gm g_prom2   'needs: \[check, sign, sign-rebuild, sign-check\]' 'needs: [check, sign, sign-check]'                              'sign-rebuild'      "AC2 the release job does not wait for sign-rebuild"
+gm g_prom    'needs: \[compare, sign, sign-check\]' 'needs: [compare, sign]'                                                     'sign-check'        "AC2 the release job does not wait for sign-check (release-verify does not need it)"
+gm g_prom3   'release:\n    needs: \[verify, compare, release-verify\]' 'release:\n    needs: [verify, compare]'               "['check', 'sign', 'sign-check']" "AC2 the release job does not wait for check (release-verify is not among its needs)"
+gm g_gvnov   'check-govulncheck:\n    needs: verify' 'check-govulncheck:\n    needs: []'                          'check-govulncheck does not need verify' "REQ-REL-017-AC4 check-govulncheck needs nothing, so it does not reach verify"
+gm g_signrb  '  release-verify:' '  sign-rebuild:\n    needs: [build-assemble, rebuild-assemble, sign]\n  release-verify:' 'sign-rebuild' "AC12 a job sign-rebuild is back in release.yml"
+gm g_apkneeds 'build-apk:\n    if' 'build-apk:\n    needs: verify\n    if'                           'build-apk must need nothing' "REQ-REL-017-AC2 build-apk needs verify (GitHub would skip Build in snapshot mode)"
+gm g_apkgate  "build-apk:\n    if: [^\n]*" "build-apk:\n    if: \${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}" "if must hold" "REQ-REL-017-AC2 a build-apk gate that names needs.verify"
+gm g_apkdry   "build-apk:\n    if: [^\n]*" "build-apk:\n    if: \${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}" "if must hold" "REQ-REL-017-AC2 a build-apk gate that names a dispatch"
+gm g_signnov  'sign:\n    needs: \[build-assemble, compare, verify\]' 'sign:\n    needs: [build-assemble, compare]'         'sign must need exactly build-assemble' "REQ-REL-017-AC2 sign without verify"
+gm g_signnocmp 'sign:\n    needs: \[build-assemble, compare, verify\]' 'sign:\n    needs: [build-assemble, verify]'  'sign must need compare' "REQ-REL-017-AC10 sign without compare (it would hold the identity token before the release images are proved equal to the candidate)"
+gm g_signcmpcyc 'compare:\n    needs: \[verify, build-assemble\]' 'compare:\n    needs: [verify, build-assemble, sign]' 'compare must not need sign' "REQ-REL-017-AC10 compare waits for sign (a needs cycle)"
 gm g_promo   '  release:\n'                             '  promotion:\n'                                       'no job release'    "AC2 the last stage's job named promotion (the ratified name is release, Q9)"
 gm g_uses    '  check:\n    needs'                      '  check:\n    uses: ./.github/workflows/stage-verify.yml\n    needs' 'not a call of another workflow' "AC2 check calls another workflow"
 gm g_nocheck '  check:\n    needs: \[check-govulncheck, build-assemble\]\n  sign-check:\n    needs: \[build-assemble, check, sign\]\n' '' 'no job check' "AC2 no check job"
+gm g_noverify '  verify:\n    runs-on: ubuntu-24.04\n' '' 'no job verify' "REQ-REL-017-AC4 no verify job"
 # ---- REQ-CHAIN-006-AC1, REL-011-AC1: sign-check, the Check stage's signing job (a python edit of the job, as JSON) ----
 SRI='i = [k for k, s in enumerate(j["steps"]) if "sign-records" in s.get("run", "")][0]; sr = j["steps"][i]["run"]'
 scm() { local name=$1 code=$2 word=$3 label=$4; python3 - "$work/signcheck.json" "$work/$name.json" "$code" <<'PY' || { bad "mutation did not apply: $name"; return 0; }
@@ -427,30 +436,35 @@ scm sc_sigsif  'j["steps"] = [dict(s, **{"if": "${{ always() }}"}) if "release-s
 scm sc_nosigd  'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "release-signed"]'      'must upload exactly'   "S2 sign-check does not upload release-signed"
 scm sc_noimg   'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "images"]'              'must download exactly' "S2 sign-check does not download Build's images"
 scm sc_needs   'j["needs"] = ["check"]'                                                                         'must need exactly'     "AC1 sign-check without build-assemble (Build's digest list is its anchor)"
-scm sc_nodl    'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "check-results-ubuntu-24.04-arm"]' 'must download exactly' "AC1 the arm chip's results are not downloaded"
-scm sc_nodl2   'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "witness-check-ubuntu-24.04"]'  'must download exactly' "AC1 the amd64 records are not downloaded"
-scm sc_nodl3   'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "check-records-ubuntu-24.04-arm"]' 'must download exactly' "AC1 the arm chip's record list is not downloaded"
-scm sc_dlpath  'j["steps"][1]["with"]["path"] = "rec-check/ubuntu-24.04-arm"'                                  'must download exactly' "AC1 the amd64 records downloaded into the arm folder"
+scm sc_nodl    'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "check-results-ubuntu-24.04" or s["with"]["path"] != "artifacts/check-results-ubuntu-24.04"]' 'must download exactly' "AC12 the one runner's results are not downloaded"
+scm sc_nodl2   'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "witness-check-ubuntu-24.04"]'  'must download exactly' "AC12 the one runner's record is not downloaded"
+scm sc_dlarm    'j["steps"].insert(2, {"uses": j["steps"][1]["uses"], "with": {"name": "witness-check-ubuntu-24.04-arm", "path": "rec-check/ubuntu-24.04-arm"}})' 'must download exactly' "AC12 the arm chip's records downloaded (Check has one runner)"
+scm sc_nodl3   'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "check-records-ubuntu-24.04"]' 'must download exactly' "AC12 the one runner's record list is not downloaded"
+scm sc_dlpath  'j["steps"][1]["with"]["path"] = "rec-check/ubuntu-24.04-arm"'                                  'must download exactly' "AC12 the amd64 records downloaded into the arm folder"
+scm sc_dlroot  'j["steps"][1]["with"]["path"] = "rec-check/ubuntu-24.04"'                                         'must download exactly' "AC12 the amd64 records downloaded into rec-check/ubuntu-24.04 (the artifact holds its files at its root, so sign-records would not find witness-scanners)"
+scm sc_recdir  "$SRI"'; j["steps"][i]["run"] = sr.replace("--record-dir rec-check/ubuntu-24.04/witness-scanners", "--record-dir rec-check/ubuntu-24.04")' 'sign-records step must be exactly' "AC12 sign-records with the record folder rec-check/ubuntu-24.04 (not the folder the records were downloaded into)"
 scm sc_dlold   'j["steps"][1]["with"]["name"] = "witness-check"'                                                'must download exactly' "AC1 the records downloaded under the old name witness-check"
-scm sc_dlarm64 'j["steps"][2]["with"] = {"name": "witness-check-arm64", "path": "rec-check/arm64"}'             'must download exactly' "AC1 the arm chip's records downloaded under the arm64 name"
+scm sc_dlarm64 'j["steps"][1]["with"] = {"name": "witness-check-arm64", "path": "rec-check/arm64"}'             'must download exactly' "AC12 the records downloaded under the arm64 name"
 scm sc_stage   "$SRI"'; j["steps"][i]["run"] = sr.replace("--stage check", "--stage build")'                       'sign-records step must be exactly' "AC1 sign-records run for the build stage"
 scm sc_nosr    'j["steps"] = [s for s in j["steps"] if "sign-records" not in s.get("run", "")]'                 'sign-records once'     "AC1 sign-check without the sign-records step"
-scm sc_noexp   "$SRI"'; j["steps"][i]["run"] = sr.replace(" --expect-digests rec-digests/ubuntu-24.04-arm/check-records.json", "")' 'sign-records step must be exactly' "AC1 sign-records without the arm chip's expected digests"
-scm sc_exp2    "$SRI"'; j["steps"][i]["run"] = sr.replace("rec-digests/ubuntu-24.04-arm/check-records.json", "rec-digests/ubuntu-24.04/check-records.json")' 'sign-records step must be exactly' "AC1 sign-records expecting the amd64 digests twice"
-scm sc_norec   "$SRI"'; j["steps"][i]["run"] = sr.replace(" --record-dir rec-check/ubuntu-24.04-arm/witness-runtime", "")' 'sign-records step must be exactly' "AC1 sign-records without one of the six record folders"
-scm sc_recx    "$SRI"'; j["steps"][i]["run"] = sr + " --record-dir rec-check/arm64/witness-arm64"'                 'sign-records step must be exactly' "AC1 sign-records with a seventh, arm64 record folder"
-scm sc_recwr   "$SRI"'; j["steps"][i]["run"] = sr.replace("rec-check/ubuntu-24.04-arm/witness-scanners", "rec-check/ubuntu-24.04/witness-scanners")' 'sign-records step must be exactly' "AC1 sign-records with one chip's folder named twice and the other's missing"
+scm sc_noexp   "$SRI"'; j["steps"][i]["run"] = sr.replace(" --expect-digests rec-digests/ubuntu-24.04/check-records.json", "")' 'sign-records step must be exactly' "AC12 sign-records without the one runner's expected digests"
+scm sc_expx    "$SRI"'; j["steps"][i]["run"] = sr + " --expect-digests rec-digests/ubuntu-24.04-arm/check-records.json"' 'sign-records step must be exactly' "AC12 sign-records with the arm chip's expected digests as well"
+scm sc_norec   "$SRI"'; j["steps"][i]["run"] = sr.replace(" --record-dir rec-check/ubuntu-24.04/witness-scanners", "")' 'sign-records step must be exactly' "AC12 sign-records without the one record folder (scanners)"
+scm sc_recx    "$SRI"'; j["steps"][i]["run"] = sr + " --record-dir rec-check/ubuntu-24.04/witness-acceptance"' 'sign-records step must be exactly' "AC12 sign-records with a second record folder (acceptance)"
+scm sc_recarm  "$SRI"'; j["steps"][i]["run"] = sr + " --record-dir rec-check/ubuntu-24.04-arm/witness-scanners"' 'sign-records step must be exactly' "AC12 sign-records with the arm chip's scanners folder as well"
+scm sc_recwr   "$SRI"'; j["steps"][i]["run"] = sr.replace("rec-check/ubuntu-24.04/witness-scanners", "rec-check/ubuntu-24.04-arm/witness-scanners")' 'sign-records step must be exactly' "AC12 sign-records with the arm chip's folder in place of the amd64 one"
 scm sc_noart   "$SRI"'; j["steps"][i]["run"] = sr.replace(" --artifacts-dir artifacts", "")'                      'sign-records step must be exactly' "AC1 sign-records without the results folder (the products are not checked)"
 scm sc_out     "$SRI"'; j["steps"][i]["run"] = sr.replace("--out staged", "--out signed")'                        'sign-records step must be exactly' "AC1 sign-records staging into another folder"
 scm sc_tok     "$SRI"'; j["steps"][i]["run"] = sr.replace("env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL ", "")' 'sign-records step must be exactly' "AC1 sign-records keeps the identity token request variables"
 scm sc_iso     "$SRI"'; j["steps"][i]["run"] = sr.replace("python3 -I -B", "python3")'                              'sign-records step must be exactly' "AC1 sign-records not isolated"
-scm sc_flat    'j["steps"] = [s for s in j["steps"] if "staged/ubuntu-24.04-arm" not in s.get("run", "")]; j["steps"].insert(-2, {"run": "bash bin/witness-sign-staged.sh staged signed"})' 'sign each runner' "AC1 one signing step over the flat staged folder (the check stage stages one tree per chip)"
-scm sc_one     'j["steps"] = [s for s in j["steps"] if "staged/ubuntu-24.04-arm" not in s.get("run", "")]'      'sign each runner'      "AC1 only the amd64 tree is signed"
-scm sc_swap    'k = [n for n, s in enumerate(j["steps"]) if "witness-sign-staged" in s.get("run", "")]; j["steps"][k[0]], j["steps"][k[1]] = j["steps"][k[1]], j["steps"][k[0]]' 'sign each runner' "AC1 the two signing steps in another order"
+scm sc_flat    'j["steps"] = [s for s in j["steps"] if "staged/ubuntu-24.04 " not in s.get("run", "")]; j["steps"].insert(-2, {"run": "bash bin/witness-sign-staged.sh staged signed"})' 'sign each runner' "AC1 one signing step over the flat staged folder (the check stage stages one tree per runner)"
+scm sc_one     'j["steps"] = [s for s in j["steps"] if "staged/ubuntu-24.04 " not in s.get("run", "")]'      'sign each runner'      "AC1 the runner's staged tree is not signed"
+scm sc_signarm 'j["steps"].insert(-2, {"run": "bash bin/witness-sign-staged.sh staged/ubuntu-24.04-arm signed/ubuntu-24.04-arm"})' 'sign each runner' "AC12 a signing step for the arm chip's staged tree (there is none)"
 scm sc_early   'k = [n for n, s in enumerate(j["steps"]) if "witness-sign-staged" in s.get("run", "")][0]; s = j["steps"].pop(k); j["steps"].insert(1, s)' 'sign after sign-records' "AC1 a signing step before sign-records stages anything"
-scm sc_noup    'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "signed-witness-check-ubuntu-24.04-arm"]' 'must upload exactly' "AC1 the arm chip's signed records are not uploaded"
-scm sc_uppath  'j["steps"][-1]["with"]["path"] = "signed"'                                                     'must upload exactly'   "AC1 the arm chip's signed records uploaded from the whole signed folder"
-scm sc_upname  'j["steps"][-1]["with"]["name"] = "signed-witness-check"'                                        'must upload exactly'   "AC1 the arm chip's signed records uploaded under a name the other chip also uses"
+scm sc_noup    'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "signed-witness-check-ubuntu-24.04"]' 'must upload exactly' "AC1 the runner's signed records are not uploaded"
+scm sc_uparm   'j["steps"].insert(-1, {"uses": j["steps"][-1]["uses"], "with": {"name": "signed-witness-check-ubuntu-24.04-arm", "path": "signed/ubuntu-24.04-arm"}})' 'must upload exactly' "AC12 the arm chip's signed records uploaded as well"
+scm sc_uppath  'j["steps"][-2]["with"]["path"] = "signed"'                                                     'must upload exactly'   "AC1 the runner's signed records uploaded from the whole signed folder"
+scm sc_upname  'j["steps"][-2]["with"]["name"] = "signed-witness-check"'                                        'must upload exactly'   "AC1 the signed records uploaded under the old name"
 scm sc_cmd     'j["steps"].insert(-2, {"run": "gh release create x"})'                                          'not listed'            "AC1 an unlisted command in sign-check"
 # ---- REQ-CHAIN-006-AC1: the per-chip and per-phase Check files are gone ----
 om() { # om NAME SETUP WORD LABEL: a copy of the clean tree with SETUP run in it
@@ -695,14 +709,14 @@ expect caught "AC10 rule 61: an extensionless script that names buildx is a read
 mkr q11; printf 'DENY = "docker buildx goreleaser"\n' > "$work/q11/bin/chain-release-shape.py"
 expect ok "fixture: the deny list of a judge may name the removed tools (it refuses them)" "" removed "$work/q11"
 # ---- the real repository ---------------------------------------------------------------
-expect ok "the real check-govulncheck and check jobs of release.yml are the Check stage (AC1: one job, a matrix over both chips)" "" stage "$root/.github/workflows/release.yml"
-expect ok "AC4 round 1 F2: the real check job installs every scanner .github/policy/scanners.json lists (check-scan.sh runs them)" "" installs "$root/.github/workflows/release.yml" "$root/.github/policy/scanners.json"
-expect ok "the real bin/check-phase.sh reads the chip, then dispatches scanners / acceptance / runtime" "" script "$root/bin/check-phase.sh"
-expect ok "the real sign-check job signs both chips' records (AC1, REL-011-AC1)" "" signcheck "$root/.github/workflows/release.yml"
+expect ok "the real check-govulncheck and check jobs of release.yml are the Check stage (AC1, REQ-REL-017-AC12: one job on ubuntu-24.04, one witnessed step)" "" stage "$root/.github/workflows/release.yml"
+expect ok "AC4, REQ-REL-017-AC12: the real check job installs no image scanner and gets govulncheck from its build job" "" installs "$root/.github/workflows/release.yml" "$root/.github/policy/scanners.json"
+expect ok "REQ-REL-017-AC12: the real bin/check-phase.sh dispatches the one phase scanners, which runs only govulncheck" "" script "$root/bin/check-phase.sh"
+expect ok "the real sign-check job signs the one runner's one record (AC1, REL-011-AC1, REL-017-AC12)" "" signcheck "$root/.github/workflows/release.yml"
 expect ok "the per-chip and per-phase Check files and names are gone from the real repository (AC1)" "" oldcheck "$root"
 expect ok "the real bin/witnessed.sh is the one helper with the Witness flags and the KMS signer (rule 68)" "" helper "$root/bin/witnessed.sh"
 expect ok "the real chain-records.json has Check's Witness collection and no old acceptance record (rule 66)" "" records "$root/.github/policy/chain-records.json"
-expect ok "the real release.yml runs check beside rebuild, check needs check-govulncheck and build-assemble, and the release job waits for check, sign, sign-rebuild and sign-check" "" graph "$root/.github/workflows/release.yml"
+expect ok "the real release.yml: check needs check-govulncheck and build-assemble, every Check job needs verify, the release job waits for check, sign and sign-check, no sign-rebuild" "" graph "$root/.github/workflows/release.yml"
 job_if() {
   python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["jobs"][sys.argv[2]].get("if", ""))' "$1" "$2"
 }

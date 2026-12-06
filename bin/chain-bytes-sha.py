@@ -48,7 +48,7 @@ AGENT = ".github/" + "ag" + "ent"      # assembled: the layout check (REQ-AUD-18
 CODE_DIRS = ("bin", AGENT + "/bin")
 MENTION = re.compile(r"(?<![A-Za-z0-9._-])((?:%s/)?bin/[A-Za-z0-9._-]+)" % re.escape(AGENT))
 KEYS = ("rc_tag", "run_id", "chain_sha256", "records")
-RECORD_KEYS = ("build", "sign", "rekor", "rebuild") + tuple("%s-%s" % (n, r) for r in ("ubuntu-24.04", "ubuntu-24.04-arm") for n in ("scanners", "acceptance", "runtime")) + ("hostile_verdict",)
+RECORD_KEYS = ("build", "sign", "rekor", "scanners-ubuntu-24.04", "hostile_verdict")   # REQ-REL-017-AC12: no Rebuild record, one Check record
 
 
 class Refusal(Exception):

@@ -10,7 +10,7 @@ rel="$GITHUB_REF_NAME"
 # have the same file names, so each is staged under its architecture's or variant's name.
 # Round 1 B3: what is attached is what Build recorded and the list is complete, checked before anything is staged. The four
 # Linux archives are exactly Build's (digests.json item archive-linux-ARCH / archive-fips-linux-ARCH names the sha256 of fscache_VER_linux_ARCH.tar.gz /
-# fscache-fips_VER_linux_ARCH.tar.gz); both architectures have an apk; the Check records are there to attach.
+# fscache-fips_VER_linux_ARCH.tar.gz); both architectures have an apk; the Check record is there to attach.
 for arch in x86_64 aarch64; do
   std=(release-apks/$arch/fscache-[0-9]*.apk); fips=(release-apks/$arch/fscache-fips-*.apk); all=(release-apks/$arch/*.apk)
   [ "${#std[@]}" = 1 ] || { echo "release-stage: release-apks/$arch must hold exactly one standard apk (fscache-VERSION.apk), it holds ${#std[@]}: the list is incomplete" >&2; exit 1; }
@@ -20,14 +20,8 @@ done
 for f in release-apks/*/*.apk; do
   [ -f "$f.bundle" ] && [ ! -L "$f.bundle" ] || { echo "release-stage: $f has no Rekor bundle beside it: the list is incomplete" >&2; exit 1; }
 done
-runners=(ubuntu-24.04 ubuntu-24.04-arm)
-for c in "${runners[@]}"; do
-  for n in scanners acceptance runtime; do
-    [ -f "witness-check/$c/witness-$n/$n-collection.json" ] || { echo "release-stage: the Check record witness-check/$c/witness-$n/$n-collection.json is missing: the list is incomplete" >&2; exit 1; }
-  done
-done
-records=(witness-build/build witness-rebuild/rebuild)
-for c in "${runners[@]}"; do for n in scanners acceptance runtime; do records+=("witness-check/$c/witness-$n/$n"); done; done
+[ -f witness-check/ubuntu-24.04/witness-scanners/scanners-collection.json ] || { echo "release-stage: the Check record witness-check/ubuntu-24.04/witness-scanners/scanners-collection.json is missing: the list is incomplete" >&2; exit 1; }
+records=(witness-build/build witness-check/ubuntu-24.04/witness-scanners/scanners)
 for r in "${records[@]}"; do
   [ -f "$r-collection.rekor.json" ] || { echo "release-stage: $r-collection.rekor.json is missing: the entries file beside the record is part of the list, which is incomplete" >&2; exit 1; }
 done
@@ -74,21 +68,16 @@ for v in production fips; do
 done
 for f in fscache-modules.spdx.json fscache-modules-fips.spdx.json; do stage "apks/ubuntu-24.04/$f" "$f"; done
 only witness-build build-collection.json build-collection.rekor.json digests.json items.json
-only witness-rebuild rebuild-collection.json rebuild-collection.rekor.json verdict.json
 only provenance provenance.json provenance.rekor.json provenance.bundle.json
-for c in "${runners[@]}"; do for n in scanners acceptance runtime; do only "witness-check/$c/witness-$n" "$n-collection.json" "$n-collection.rekor.json"; done; done
+only witness-check/ubuntu-24.04/witness-scanners scanners-collection.json scanners-collection.rekor.json
 for f in dist/*.txt; do [ "${f##*/}" = checksums.txt ] || { echo "release-stage: $f is not in the inventory of dist (the four archives and checksums.txt)" >&2; exit 1; }; done
 for f in release-key-manifest.json release-key-manifest.sig; do stage ".github/policy/$f" "$f"; done
 for f in dist/*.tar.gz dist/checksums.txt release-evidence/*.bundle release-evidence/*.json release-metadata/release-manifest.json release-metadata/fosterstack-cache*.json release-metadata/release-files.sha256 policy.json \
-         witness-build/build-collection.json witness-build/build-collection.rekor.json witness-build/digests.json witness-build/items.json witness-rebuild/rebuild-collection.json witness-rebuild/rebuild-collection.rekor.json provenance/provenance.json provenance/provenance.rekor.json provenance/provenance.bundle.json; do
+         witness-build/build-collection.json witness-build/build-collection.rekor.json witness-build/digests.json witness-build/items.json provenance/provenance.json provenance/provenance.rekor.json provenance/provenance.bundle.json; do
   stage "$f" "${f##*/}"
 done
-# the two chips each have the same three records: each is attached under its runner's name
-for c in "${runners[@]}"; do
-  for n in scanners acceptance runtime; do
-    for f in "$n-collection.json" "$n-collection.rekor.json"; do stage "witness-check/$c/witness-$n/$f" "$c-$f"; done
-  done
-done
+# the one Check record is attached under its runner's name
+for f in scanners-collection.json scanners-collection.rekor.json; do stage "witness-check/ubuntu-24.04/witness-scanners/$f" "ubuntu-24.04-$f"; done
 python3 -I -B bin/release-gate.py --dir release-upload
 rm -rf release-published
 cp -r release-upload release-published
