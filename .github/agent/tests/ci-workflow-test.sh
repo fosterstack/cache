@@ -193,6 +193,11 @@ if [ "$hit" = 1 ]; then
   if [ "${OSV_REPORT:-}" = zero ]; then echo '{"results": []}'; exit "$rc"; fi
   [ -z "${OSV_REPORT:-}" ] || pkgs="$OSV_REPORT"
 fi
+if [ -n "${OSV_EMPTYMOD:-}" ] && [[ "$a" == *go.mod* ]]; then   # one result per go.mod named: the chosen module's inventory is empty, the others' are not
+  out=""
+  for p in "$@"; do case "$p" in *go.mod) k=$pkgs; [ "$p" != "$OSV_EMPTYMOD" ] || k='[]'; out="$out${out:+, }"'{"source": {"path": "'$p'"}, "packages": '$k'}';; esac; done
+  echo "{\\"results\\": [$out]}"; exit 0
+fi
 echo "{\\"results\\": [{\\"source\\": {\\"path\\": \\"x\\"}, \\"packages\\": $pkgs}]}"
 exit "$rc"
 """)
@@ -235,7 +240,9 @@ exit "$rc"
                 ("exit 127 on an image", {"OSV_MATCH": "cand-production-arm64.tar", "OSV_RC": "127"}, False),
                 ("exit 128 (no packages found) on a go module", {"OSV_MATCH": "tools/requirements/go.mod", "OSV_RC": "128", "OSV_REPORT": "zero"}, False),
                 ("a scan of zero packages in an image (exit 0)", {"OSV_MATCH": "cand-fips-amd64.tar", "OSV_REPORT": "zero"}, False),
-                ("a scan of zero packages in a go module (exit 0)", {"OSV_MATCH": "tools/requirements/go.mod", "OSV_REPORT": "zero"}, False)]:
+                ("a scan of zero packages in a go module (exit 0)", {"OSV_MATCH": "tools/requirements/go.mod", "OSV_REPORT": "zero"}, False),
+                ("an empty inventory for the root go.mod while tools/requirements/go.mod has packages (each module is counted on its own)", {"OSV_EMPTYMOD": "go.mod"}, False),
+                ("an empty inventory for tools/requirements/go.mod while the root go.mod has packages (each module is counted on its own)", {"OSV_EMPTYMOD": "tools/requirements/go.mod"}, False)]:
             rc, log, out = go(extra)
             if ok_ and rc != 0: fail("the OSV-Scanner step fails with %s: a finding the published VEX excepts passes (exit %d): %s" % (what, rc, out.strip()[:160]))
             if not ok_ and rc == 0: fail("the OSV-Scanner step passes with %s: an uncovered finding, a scanner error or an empty scan is never a clean pass" % what)

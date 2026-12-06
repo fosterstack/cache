@@ -361,7 +361,8 @@ jobs:
             v="${tag#cand-}"
             o "${tag}" "${v%-*}" "linux/${tag##*-}" image "/tmp/arc/${tag}.tar"
           done < /tmp/refs.txt
-          o "the Go modules" "" "" source go.mod tools/requirements/go.mod
+          o "go.mod" "" "" source go.mod   # one call per module: a module with an empty inventory fails on its own
+          o "tools/requirements/go.mod" "" "" source tools/requirements/go.mod
           exit "$rc"
       # The push comes last, after both scanners passed.
       - name: push the candidate images to the private package
