@@ -1452,12 +1452,14 @@ _VENDOR_NAMING_FILES = frozenset("""
 .github/agent/bin/auditor-run.py
 .github/agent/bin/auditorlib/policy.py
 .github/agent/bin/auditorlib/signed_commit.py
+.github/agent/bin/auditorlib/vendor_records.py
 .github/agent/bin/auditorlib/vex.py
 .github/agent/bin/check-action-pins.py
 .github/agent/bin/tests/test_cov_run.py
 .github/agent/bin/tests/test_panel.py
 .github/agent/bin/tests/test_panel_io.py
 .github/agent/bin/tests/test_signed_commit.py
+.github/agent/bin/tests/test_vendor_records.py
 .github/agent/supply-chain/pin-inventory.py
 .github/agent/tests/auditor-matrix-test.sh
 .github/agent/tests/pin-age-check-test.sh

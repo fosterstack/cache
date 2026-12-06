@@ -519,3 +519,41 @@ jobs:
           python3 .github/agent/bin/auditor-panel.py probe --seats real --out "${RUNNER_TEMP}/probe" --token-budget 20000 || rc=$?
           cat "${RUNNER_TEMP}/probe/summary.md" >> "${GITHUB_STEP_SUMMARY}" 2>/dev/null || true
           exit "$rc"
+
+  # Finishes the auditor's own bump pull requests: for every open auditor/bump-* branch it adds ONE App-signed commit
+  # with the vendored tree and provenance records the go.mod and go.sum change calls for, so CI's vendor and provenance
+  # checks can pass. It runs after the audit has delivered, only on a live schedule (a dry run opens no branch). The
+  # `agent` environment admits only the default-branch schedule, so a run from any other ref fails before the App key
+  # exists. Branches are fetched as data and never run. Removed with the auditor's bump delivery (v0.4 piece 9).
+  vendor-records:
+    name: records for the bump branches
+    needs: [audit]
+    if: ${{ !cancelled() && github.event_name == 'schedule' && vars.AUDITOR_SCHEDULE_MODE == 'live' }}
+    runs-on: ubuntu-latest
+    environment: agent
+    permissions:
+      contents: read
+    steps:
+      # the full history: the sweep fetches each bump branch into this clone as data and finds its merge base
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: mint the App token for the records commits (contents:write, this repository only)
+        id: app-records
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.AUDITOR_APP_ID }}
+          private-key: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}
+          repositories: cache
+          permission-contents: write
+
+      # the build's pinned Go toolchain at its fixed install path: go mod vendor and the records step both run it
+      - name: install the pinned Go toolchain
+        run: bash bin/install-scanner.sh go
+
+      - name: regenerate the records of every auditor bump branch
+        env:
+          GH_TOKEN: ${{ steps.app-records.outputs.token }}
+        run: python3 -I .github/agent/bin/auditor-vendor-records.py --repo "$GITHUB_REPOSITORY" --workspace "$GITHUB_WORKSPACE"
