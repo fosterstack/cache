@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-009-AC5, REQ-REL-009-AC8
-# bin/tag-sign.py: the two offline halves of signing a patch tag with the one release KMS key (the sign-tag job of release.yml ran, until REQ-REL-017 removed it; the script and this test stay as the hotfix flow's candidate, v0.4 piece 9. It ran
+# proves: REQ-REL-009-AC5, REQ-REL-009-AC8, REQ-REL-018-AC8
+# bin/tag-sign.py: the two offline halves of signing a patch tag with the one release KMS key (the sign-tag job of release.yml, the hotfix start of REQ-REL-018; bin/tag-sign-prepare.sh reads the commit from tag-request/commit, not from GITHUB_SHA (REQ-REL-018-AC8). It ran
 # `prepare` (bin/tag-sign-prepare.sh), then the KMS call (bin/tag-sign-kms.sh, which has bin/with-aws-token.sh kms-sign sign the digest), then `assemble`). No AWS, no network: the KMS call is stood in
 # for here by `openssl pkeyutl` with a fixture RSA key made at test time (RSASSA-PKCS1-v1_5 over the 32-byte sha256 digest, as KMS signs a
 # DIGEST with RSASSA_PKCS1_V1_5_SHA_256). The oracle is git itself: the assembled tag is verified with `git verify-tag` against a one-line
@@ -171,10 +171,10 @@ else bad "prepare wrote no object for the notes holding a BEGIN line (the notes 
 # ---- the two scripts the sign-tag job runs around it (bin/tag-sign-prepare.sh, bin/tag-sign-kms.sh), in a scratch tree laid out as the job lays it out ----
 S="$W/job"; mkdir -p "$S/bin" "$S/tag-request"
 cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$root/bin/tag-sign-kms.sh" "$S/bin/"
-printf 'v0.3.1' > "$S/tag-request/tag"; printf '1700000000\n' > "$S/tag-request/time"; cp "$W/notes.md" "$S/tag-request/notes.md"
-rc=0; (cd "$S" && GITHUB_SHA="$SHA" bash bin/tag-sign-prepare.sh) > "$W/job-prep.out" 2>&1 || rc=$?
+printf 'v0.3.1' > "$S/tag-request/tag"; printf '%s' "$SHA" > "$S/tag-request/commit"; printf '1700000000\n' > "$S/tag-request/time"; cp "$W/notes.md" "$S/tag-request/notes.md"
+rc=0; (cd "$S" && env -u GITHUB_SHA bash bin/tag-sign-prepare.sh) > "$W/job-prep.out" 2>&1 || rc=$?
 prep v0.3.1 "$SHA" "$W/notes.md" "$TAGGER" 1700000000 "$W/ref.obj" "$W/ref.digest" > /dev/null 2>&1 || true
-{ [ "$rc" = 0 ] && cmp -s "$S/tag-work/tag.object" "$W/ref.obj" && cmp -s "$S/tag-work/tag.digest" "$W/ref.digest"; } && ok "bin/tag-sign-prepare.sh makes tag-work/tag.object and tag-work/tag.digest from the tag request, the commit of the run and the fixed release tagger" || bad "tag-sign-prepare.sh -> exit $rc: $(head -c 200 "$W/job-prep.out")"
+{ [ "$rc" = 0 ] && cmp -s "$S/tag-work/tag.object" "$W/ref.obj" && cmp -s "$S/tag-work/tag.digest" "$W/ref.digest"; } && ok "bin/tag-sign-prepare.sh makes tag-work/tag.object and tag-work/tag.digest from the tag request (its tag, commit, time and notes) and the fixed release tagger" || bad "tag-sign-prepare.sh -> exit $rc: $(head -c 200 "$W/job-prep.out")"
 mkdir -p "$S/stub"; cat > "$S/bin/with-aws-token.sh" <<'STUB'
 #!/usr/bin/env bash
 printf '%s\n' "$@" > stub-args.txt

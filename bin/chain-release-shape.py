@@ -124,7 +124,7 @@ ROWS = {
 # commands a plain release script must not use unless its row lists them
 DENY = ("curl wget nc ncat ssh scp rsync git docker podman buildah buildx kaniko make xargs find eval source trap sudo bash sh dash zsh "
         "python python3 perl ruby node npm yarn pnpm go apko melange cosign crane gh witness jq skopeo oras ko goreleaser tar").split()
-ID_TOKEN_JOBS = ("sign", "sign-check", "live-test-release")   # REQ-REL-017-AC11 (live-test-release keeps its own federation in the environment live-test)
+ID_TOKEN_JOBS = ("sign", "sign-check", "sign-tag", "live-test-release")   # REQ-REL-017-AC11 (live-test-release keeps its own federation in the environment live-test)
 CALLERS = ("scan.yml",)   # the workflow file whose every job calls release.yml (in snapshot mode)
 OLD = ["bin/authorize-acceptance-check.py", "bin/authorize-acceptance-check-test.sh"]
 
@@ -560,9 +560,9 @@ def others(root):
             if p.get("id-token") and n in ("release", "compare", "release-verify", "merge"):
                 bad.append("job %s holds an identity token: the release job holds no KMS role and no id-token, and neither do the jobs around it" % n)
             if p.get("id-token") == "write" and n not in ID_TOKEN_JOBS:     # REQ-REL-017-AC11
-                bad.append("job %s holds id-token write: only sign and sign-check do (and live-test-release, with its own federation)" % n)
-            if j.get("environment") == "sign" and n not in ("sign", "sign-check"):
-                bad.append("job %s is in the environment sign: only sign and sign-check are" % n)
+                bad.append("job %s holds id-token write: only sign, sign-check and sign-tag do (and live-test-release, with its own federation)" % n)
+            if j.get("environment") == "sign" and n not in ("sign", "sign-check", "sign-tag"):
+                bad.append("job %s is in the environment sign: only sign, sign-check and sign-tag are" % n)
             if (re.search(r"DOCKERHUB_TOKEN\b|APK_RELEASE_SIGNING_KEY\b", blob) or (n != "live-test-release" and re.search(r"DOCKERHUB_USERNAME\b", blob))) and n != "release":      # live-test-release is a read-only probe holder (REQ-REL-011-AC3 (b)) with their own test credentials
                 bad.append("job %s names a release credential: only the release job holds it" % n)
             if j.get("environment") == "release" and n != "release":
@@ -607,12 +607,12 @@ def graph(path):
     def reaches(n, seen=()):   # Build (build-apk, build-assemble) runs beside verify and holds nothing: exempt
         return "verify" in needs_of(jobs[n]) or any(m in jobs and m not in seen and reaches(m, seen + (n,)) for m in needs_of(jobs[n]))
     for n in jobs:
-        if n not in ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble") and not reaches(n):   # rebuild runs in snapshot mode only
+        if n not in ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble", "hotfix-check", "sign-tag", "cut") and not reaches(n):   # rebuild runs in snapshot mode only; the hotfix start runs on the dispatch only (REQ-REL-018-AC1)
             bad.append("job %s does not need verify, directly or through the jobs it needs (no job may start before verify has passed)" % n)
     # matches `gh api repos/o/r/git/refs -f ref=refs/tags/v9.9.9` (the refs API makes a tag); refuses nothing in
     # `gh api repos/o/r/git/commits/abc` (reading a commit makes no tag). No job of release.yml tags: the owner's tag starts the run, and the release itself is made by the scripts
     for n, j in jobs.items():
-        if re.search(r"git tag|git push|git/(refs|tags)|create-release|gh release create", json.dumps(j)):
+        if n != "cut" and re.search(r"git tag|git push|git/(refs|tags)|create-release|gh release create", json.dumps(j)):     # cut pushes the hotfix tag (REQ-REL-018-AC3), the one job that does
             bad.append("job %s of release.yml creates a tag or a release (git tag, git push, the refs API or gh release create): no job's own steps do (the owner's tag starts the run)" % n)
     return bad
 

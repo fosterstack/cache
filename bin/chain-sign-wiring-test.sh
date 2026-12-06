@@ -3456,7 +3456,7 @@ def reaches(j, seen=()):
     return any(x == "verify" or (x not in seen and reaches(x, seen + (j,))) for x in needs(j))
 bad = []
 on = d.get("on") or d.get(True) or {}
-if set(on) != {"push", "workflow_call"} or set(on.get("push") or {}) != {"tags"}: bad.append("release.yml must start on a tag push and workflow_call only")
+if set(on) - {"workflow_dispatch"} != {"push", "workflow_call"} or set(on.get("push") or {}) != {"tags"} or list(((on.get("workflow_dispatch") or {}).get("inputs") or {})) not in ([], ["branch"]): bad.append("release.yml must start on a tag push and workflow_call only (and the hotfix start's one workflow_dispatch input, branch)")
 if "verify" not in jobs: bad.append("there is no job verify")
 else:
     v = jobs["verify"]
@@ -3465,7 +3465,7 @@ else:
     if v.get("permissions") != {"contents": "read", "checks": "read", "packages": "read"}: bad.append("verify must hold exactly contents, checks and packages read, found %s" % v.get("permissions"))
     if v.get("environment") or v.get("secrets") or "secrets." in str(v) or "id-token" in str(v): bad.append("verify holds an environment, a secret or an identity token")
     for j in jobs:
-        if j != "verify" and j not in SNAPSHOT_ONLY and j not in BUILD and not reaches(j): bad.append("%s does not need verify, directly or through the jobs it needs" % j)
+        if j != "verify" and j not in SNAPSHOT_ONLY and j not in BUILD and j not in ("hotfix-check", "sign-tag", "cut") and not reaches(j): bad.append("%s does not need verify, directly or through the jobs it needs" % j)
     if needs("build-apk"): bad.append("build-apk needs %s; Build needs nothing (it must run in snapshot mode, where verify is skipped)" % needs("build-apk"))
     if "verify" in needs("build-assemble") or "verify" in needs("build-apk"): bad.append("Build needs verify (a skipped verify would skip Build in snapshot mode)")
     gate = str((jobs.get("build-apk") or {}).get("if", ""))

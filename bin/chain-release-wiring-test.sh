@@ -481,8 +481,8 @@ om o_relid '=      packages: write\n    steps'                     '      packag
 om o_vcw   '(  release-verify:\n.*?)contents: read'               '\1contents: write'                                                                    'only the release job may' "AC3 release-verify holds contents write"
 om o_vdh   '(  release-verify:\n)'                                '\1    env:\n      DOCKERHUB_TOKEN: x\n'                                         'release credential'                   "AC3 release-verify holds a registry credential"
 # REQ-REL-017-AC11: only sign and sign-check are in the environment sign and hold id-token write (live-test-release keeps its own federation)
-o o_xsign release.yml "${EXTRA}    environment: sign"$'\n    steps:\n      - run: echo hi' 'only sign and sign-check are' "AC11 a third job in the environment sign"
-o o_xid   release.yml "${EXTRA}    permissions:"$'\n      id-token: write\n    steps:\n      - run: echo hi' 'id-token write: only sign and sign-check' "AC11 a third job of release.yml holds id-token write"
+o o_xsign release.yml "${EXTRA}    environment: sign"$'\n    steps:\n      - run: echo hi' 'only sign, sign-check and sign-tag are' "AC11 a fourth job in the environment sign"
+o o_xid   release.yml "${EXTRA}    permissions:"$'\n      id-token: write\n    steps:\n      - run: echo hi' 'id-token write: only sign, sign-check and sign-tag' "AC11 a fourth job of release.yml holds id-token write"
 om o_mgid  '=    environment: agent\n    permissions:\n      contents: read\n' '    environment: agent\n    permissions:\n      contents: read\n      id-token: write\n' 'identity token' "AC11 the merge job holds an identity token"
 om o_mgwr  '=    environment: agent\n    permissions:\n      contents: read\n' '    environment: agent\n    permissions:\n      contents: write\n' 'only the release job may' "AC15 the merge job holds contents write itself"
 rm -rf "$work/o_live"; cp -r "$work/o" "$work/o_live"; printf '  live-test-release:\n    runs-on: ubuntu-24.04\n    environment: live-test\n    permissions:\n      id-token: write\n    steps:\n      - run: echo hi\n' >> "$work/o_live/.github/workflows/release.yml"
@@ -951,9 +951,9 @@ for pth in sys.argv[1:]:
             print("%s:%s" % (os.path.basename(pth), job))
 JOBSPY
 }
-ALLOWED_AWS_JOBS=$'release.yml:sign\nrelease.yml:sign-check'
+ALLOWED_AWS_JOBS=$'release.yml:sign\nrelease.yml:sign-check\nrelease.yml:sign-tag'
 mapfile -t aw_files < <(awsfiles "$root"); aj=$(awsjobs "${aw_files[@]}" | sort)
-if [ "$aj" = "$ALLOWED_AWS_JOBS" ]; then ok "KA-2 p4 r2 1b' R1 the aws CLI is installed in exactly the two signing jobs (release.yml sign and sign-check) and in no other job of any workflow, the Release job holds none"; else bad "KA-2 p4 r2 1b' the aws CLI install runs in: $(tr '\n' ' ' <<< "$aj")"; fi
+if [ "$aj" = "$ALLOWED_AWS_JOBS" ]; then ok "KA-2 p4 r2 1b' R1 the aws CLI is installed in exactly the three signing jobs (release.yml sign, sign-check and sign-tag) and in no other job of any workflow, the Release job holds none"; else bad "KA-2 p4 r2 1b' the aws CLI install runs in: $(tr '\n' ' ' <<< "$aj")"; fi
 mkdir -p "$work/awsjobs"; python3 - "$root/.github/workflows/release.yml" "$work/awsjobs/release.yml" <<'JOBMUT'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))

@@ -33,8 +33,8 @@ ALLOWED = {("agent-review-gate.yml", "record"), ("auditor.yml", "audit"),
            # on main
            ("dependabot-reviewer.yml", "vendor-records"),
            # the release's merge job (REQ-REL-017-AC15): merges the tagged commit into main and main into develop with the auditor App's token in the agent environment;
-           # no other job of release.yml holds the App's secrets (the old automatic patch release, cut and patch-notes, is gone)
-           ("release.yml", "merge")}
+           # no other job of release.yml holds the App's secrets: merge, and cut (the hotfix start pushes its signed tag, REQ-REL-018-AC3)
+           ("release.yml", "merge"), ("release.yml", "cut")}
 found = set()
 for f in sorted(glob.glob(os.path.join(tree, ".github/workflows/*.y*ml"))):
     name = os.path.basename(f)
