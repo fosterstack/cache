@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-016-AC1, REQ-REL-016-AC2, REQ-REL-016-AC3
-# No job runs on the pull_request event but the untouched auto-merge job; ci.yml (the job ci per chip, and the job candidate that scans and pushes) runs on every push, and a pull request is checked by the push run of its latest commit (v0.4;
+# No job runs on the pull_request event at all (no workflow handles Dependabot any more); ci.yml (the job ci per chip, and the job candidate that scans and pushes) runs on every push, and a pull request is checked by the push run of its latest commit (v0.4;
 # before it, six checks ran on the pull request itself, owner Nov 17 2026). Read from the PARSED workflow files:
 #   AC1  the jobs that run on the pull_request event (a workflow's `on:` keys and each job's `if` and `needs` decide) are
-#        the job of the untouched workflow (dependabot-auto-merge.yml) alone (v0.4 part 2: scan.yml is gone); every job of ci.yml
+#        none (no workflow other than ci.yml runs on pull requests, and ci.yml runs on push alone; scan.yml is gone); every job of ci.yml
 #        runs on push; the suites and acceptance.yml are called or run
 #        only by full-suite.yml, which has no pull_request or push trigger; supply-chain.yml has no job on a pull request or a push.
 #   AC2  supply-chain.yml (the daily audit) has no push, pull_request, pull_request_target or workflow_run trigger: the
@@ -162,7 +162,7 @@ def closure(w, jid):
 SIX = set()   # no check is left on a pull request itself: the push run of its latest commit satisfies it
 SIX_NAMES = set()
 CI_NAMES = {"ci (amd64)", "ci (arm64)", "candidate"}   # the checks of ci.yml: the job ci, one per chip, and the job candidate
-UNTOUCHED = {"dependabot-auto-merge.yml:auto-merge"}
+UNTOUCHED = set()   # dependabot-auto-merge.yml is deleted: Dependabot pull requests are lane work, no workflow runs on pull_request
 CHAIN_PR = set()
 
 
@@ -229,7 +229,7 @@ for cond, ev, want in [(None, "pull_request", True), ("${{ github.event_name != 
 
 # AC1
 bad = judge_ac1(real)
-check("AC1 the real workflows: the pull_request job list is the untouched workflow alone", not bad, "; ".join(bad))
+check("AC1 the real workflows: the pull_request job list is empty (no workflow runs on a pull request)", not bad, "; ".join(bad))
 for name, f, edit, want_bad in [
     ("ci-on-pull-request", "ci.yml", "d['on']['pull_request'] = ''", True),
     ("ci-job-pull-request-only", "ci.yml", "J['ci']['if'] = \"${{ github.event_name == 'pull_request' }}\"", True),

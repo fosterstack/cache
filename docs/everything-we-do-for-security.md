@@ -15,11 +15,9 @@ is the short policy: what we promise and how to report a vulnerability.
 - **Dependencies are checked daily.** Everything we pin is compared once a day with
   published advisories and malicious-package reports
   ([supply-chain workflow](../.github/workflows/supply-chain.yml)).
-- **Updates are automated and read first.** A patch or minor update merges after the
-  full checks pass; a major update is first read against its release notes and our
-  usage by an automated reviewer ([auto-merge](../.github/workflows/dependabot-auto-merge.yml),
-  [reviewer](../.github/workflows/dependabot-reviewer.yml)). A daily job proposes a
-  newer Go patch release when one exists ([go-freshness](../.github/workflows/go-freshness.yml)).
+- **Updates are read first.** Every dependency update is read against its release notes and
+  our usage and fixed up by a person or an agent before it merges, after the full checks
+  pass. A daily job proposes a newer Go patch release when one exists ([go-freshness](../.github/workflows/go-freshness.yml)).
 - **Code scanning.** `govulncheck` and CodeQL run on every push to every branch,
   so every pull request is scanned too. CodeQL scans our Go code and our workflow
   files ([CI](../.github/workflows/ci.yml)).

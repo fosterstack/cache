@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# proves: REQ-DEP-001-AC2
 # (and, owner Oct 1: a failed read of release notes or usage is labeled "unavailable" and is an error,
 # never "none found"; a genuine absence is still said plainly)
 # The Dependabot reviewer's gather step (register row 75 (b)), run offline: `cmd_gather` with its one external

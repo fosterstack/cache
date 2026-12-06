@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-014-AC1, REQ-REL-014-AC2, REQ-REL-014-AC3
-# Pull requests run dependabot-auto-merge.yml alone (v0.4 part 2: scan.yml is gone); ci.yml (the job ci, checks ci (amd64) and ci (arm64), and the job candidate, check candidate) runs on push to every
+# No workflow runs on pull requests (dependabot-auto-merge.yml is deleted; scan.yml is gone); ci.yml (the job ci, checks ci (amd64) and ci (arm64), and the job candidate, check candidate) runs on push to every
 # branch only, so a pull request is checked by the push run of its latest commit (v0.4); every other job runs on push to main, on a
 # schedule or in the release chain (REQ-REL-014-AC1); suite-list, suites and allowlist-chain are in full-suite.yml, on a schedule and dispatch only. supply-chain.yml has no pull_request trigger, no pin-age job and runs only its
 # daily audit; required-checks.json has no pin-age entry (AC2) and no acceptance entry, and every check it scopes to push is produced by a
@@ -86,7 +86,7 @@ def cond(f, j):   # a job's condition without a ${{ }} wrapper
     return c[3:-2].strip() if c.startswith("${{") and c.endswith("}}") else c
 
 # ---- REQ-REL-014-AC1: what runs on a pull request
-OTHER = {"dependabot-auto-merge.yml:auto-merge"}
+OTHER = set()   # dependabot-auto-merge.yml is deleted: no workflow other than ci.yml (push alone) is on a pull request
 ALLOWED = OTHER   # no scan job on a pull request any more: the candidate job of ci.yml runs on push
 on_pr = set().union(*(jobs_on(e) for e in PR_EVENTS))
 res(on_pr == ALLOWED, "AC1: the jobs that run on pull_request, merge_group or pull_request_target are exactly the allowed ones "

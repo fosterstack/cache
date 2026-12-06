@@ -25,13 +25,9 @@ bad = []
 # (SEC-157-02 B): repository-wide, the jobs that may reach the agent environment, the App's secrets, the token action,
 # every secret (toJSON) or inherited secrets are exactly these; a new consumer must come through review and be listed.
 ALLOWED = {("agent-review-gate.yml", "record"), ("auditor.yml", "audit"),
-           ("auditor.yml", "panel-probe"), ("dependabot-reviewer.yml", "review"), ("go-freshness.yml", "check"), ("go-freshness.yml", "refresh"),
+           ("auditor.yml", "panel-probe"), ("go-freshness.yml", "check"), ("go-freshness.yml", "refresh"),
            ("main-candidate-rescan.yml", "panel-scout"),
            ("main-candidate-rescan.yml", "panel-google"),  # the release.yml promotion job (scans) is gone: Check holds no secret (PR 3), Release is the release job (PR 4)
-           # the records sweep (handoff 0681): mints the auditor App's token (contents write, this repository) to add
-           # the vendored tree and provenance records to a dependency-bump branch; the agent environment keeps it
-           # on main
-           ("dependabot-reviewer.yml", "vendor-records"),
            # the automatic patch release (REQ-REL-009): cut pushes the signed tag and patch-notes opens the changelog pull request, each with the auditor App's token in the
            # main-only agent environment; no other job of release.yml holds the App's secrets
            ("release.yml", "cut"), ("release.yml", "patch-notes")}

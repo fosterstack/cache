@@ -59,7 +59,6 @@ case_ no-dispatch             bad "d['on'].pop('workflow_dispatch')"
 # keeps its check name, no environment, no needs and its one condition; ci.yml's
 # top-level permissions stay read-only and its one concurrency block is the reviewed one (judge_conc). This suite does not read
 # .github/policy/required-checks.json: only the release decide job reads it, and the GitHub ruleset is the only required list.
-# dependabot-auto-merge.yml does NOT move: its events (pull_request only) differ from ci.yml's (advisor, 0051 check 3).
 judge_ci() { python3 - "$1" "$root" <<'PY'
 import os, sys, yaml
 d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
@@ -85,11 +84,9 @@ if any(j.get("concurrency") for j in jobs.values()):
     bad.append("ci.yml gained a job-level concurrency setting")   # the one top-level block is judged by judge_conc
 if d.get("on") != {"push": {"branches": ["**"]}}:
     bad.append("ci.yml's events changed: %s" % d.get("on"))
-for gone in ("hygiene.yml", "requirements.yml", "dependency-review.yml"):
+for gone in ("hygiene.yml", "requirements.yml", "dependency-review.yml", "dependabot-auto-merge.yml", "dependabot-reviewer.yml"):
     if os.path.exists(os.path.join(root, ".github/workflows", gone)):
         bad.append("%s still exists" % gone)
-if not os.path.exists(os.path.join(root, ".github/workflows/dependabot-auto-merge.yml")):
-    bad.append("dependabot-auto-merge.yml was moved, but its events differ from ci.yml's")
 fs = yaml.load(open(os.environ.get("FULL_SUITE", os.path.join(root, ".github/workflows/full-suite.yml"))), Loader=yaml.BaseLoader)
 on = fs.get("on") or {}
 events = set(on) if isinstance(on, dict) else {on}
@@ -317,24 +314,23 @@ if [ -e "$root/.github/workflows/scan.yml" ]; then echo "FAIL: scan.yml still ex
 if grep -rlE '(^|[^a-z-])scan\.yml' "$root/.github/workflows" > /dev/null; then echo "FAIL: a workflow still names scan.yml"; failn=$((failn+1)); else pass=$((pass+1)); echo "PASS no workflow names scan.yml"; fi
 
 # ---------------------------------------------------------------------------------------------------------------------
-# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 14 ratified files (15 before v0.4 part 2 deleted scan.yml) and
+# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 12 ratified files (14 before the two Dependabot workflows were deleted; 15 before v0.4 part 2 deleted scan.yml) and
 # nothing else, so no workflow sprawls. The release is the one file release.yml: no stage-*.yml file exists. persona-uat.yml holds the persona UAT jobs (one purpose);
 # codeql.yml is deleted in v0.4 (its job is a step of ci.yml).
-ratified="acceptance.yml agent-review-gate.yml auditor.yml ci.yml dependabot-auto-merge.yml
-dependabot-reviewer.yml full-suite.yml go-freshness.yml main-candidate-rescan.yml persona-uat.yml release.yml reserved-branch-guard.yml
+ratified="acceptance.yml agent-review-gate.yml auditor.yml ci.yml full-suite.yml go-freshness.yml main-candidate-rescan.yml persona-uat.yml release.yml reserved-branch-guard.yml
 scorecard.yml supply-chain.yml"
 judge_set() {  # $1: the directory's entries as a JSON list (every entry, not only *.yml)
   python3 - "$1" "$ratified" <<'PY'
 import json, sys
 got, want = json.loads(sys.argv[1]), sys.argv[2].split()
-if len(want) != 14:
-    print("the ratified list is not 14 files (owner rule workflow-grouped-by-purpose, Nov 13)")
+if len(want) != 12:
+    print("the ratified list is not 12 files (owner rule workflow-grouped-by-purpose, Nov 13)")
     sys.exit(1)
 odd = [n for n in got if "\n" in n or "/" in n]
 extra, missing = sorted(set(got) - set(want)), sorted(set(want) - set(got))
 stage = sorted(n for n in got if n.startswith("stage-"))
 if odd or extra or missing or stage or len(got) != len(set(got)):
-    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 14 files, no stage-*.yml, "
+    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 12 files, no stage-*.yml, "
           "owner rule workflow-grouped-by-purpose of Nov 13)" % (extra, missing, odd, stage)); sys.exit(1)
 print("ok")
 PY

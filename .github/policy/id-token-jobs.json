@@ -12,11 +12,6 @@
    "reason": "the scanner panel's probe: keyless federation to the panel's vendors, publishes nothing"
   },
   {
-   "workflow": "dependabot-reviewer.yml",
-   "job": "review",
-   "reason": "the Dependabot reviewer's OIDC federation to its model vendor; signs nothing"
-  },
-  {
    "workflow": "main-candidate-rescan.yml",
    "job": "panel-inspector",
    "reason": "aws-actions/configure-aws-credentials: OIDC federation to the AWS Inspector role"
