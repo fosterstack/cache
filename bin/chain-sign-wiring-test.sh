@@ -193,7 +193,7 @@ def judge_sign(path):
         if want is not None and seq != want: bad.append("AC2: job %s's steps must be exactly %s in that order (check-then-sign: the records step and, in sign, the provenance step are the only signers), found %s" % (name, want, seq))
     return bad
 
-SIGN_JOBS = ("sign", "sign-rebuild", "sign-check")
+SIGN_JOBS = ("sign", "sign-check")      # REQ-REL-017-AC11: sign-rebuild and sign-tag are gone; a provenance signer in any other job of release.yml is refused
 # release runs no signing tool: its secrets and GH_TOKEN are governed by REQ-REL-011-AC3 and REQ-CHAIN-001, not judged here (the environment sign is still refused to them)
 NOT_SIGNING_JOBS = ("release",)
 
@@ -489,11 +489,11 @@ def judge_tree(base):
     return bad
 
 SIGN_GUARD = "inputs.mode!='snapshot'&&github.event_name=='push'&&startsWith(github.ref,'refs/tags/v')&&startsWith(github.workflow_ref,format('{0}/.github/workflows/release.yml@',github.repository))"
-GUARDED = {"sign": SIGN_GUARD, "sign-rebuild": SIGN_GUARD, "sign-check": SIGN_GUARD, "release": SIGN_GUARD}
+GUARDED = {"sign": SIGN_GUARD, "sign-check": SIGN_GUARD, "release": SIGN_GUARD}
 def judge_calls(root):
     """REQ-CHAIN-003-AC5 (the release is the one file release.yml; owner rule workflow-grouped-by-purpose, Nov 13): no workflow file other than scan.yml and
     main-candidate-rescan.yml calls release.yml, each only with `with: mode: snapshot`; no workflow calls a stage-*.yml file (by local path or by repository path and digest);
-    and each of sign, sign-rebuild and sign-check carries the guard S that skips it in snapshot mode and under workflow_call (a called release.yml's token names the caller's file,
+    and each of sign and sign-check carries the guard S that skips it in snapshot mode and under workflow_call (a called release.yml's token names the caller's file,
     so the guard, not the file name, keeps every sign job out of a caller's run); release carries the same guard S
     (final tags only). One finding per job."""
     bad = []
@@ -1101,9 +1101,9 @@ printf '%s\n' "jobs:" "  build:" "    runs-on: ubuntu-24.04" "    steps:" "     
 expect caught "002-AC4 a secret in a signing step whose command line is long enough for yaml.dump to wrap" build "$work/build-wrap.yml"
 printf '%s\n' "jobs:" "  build:" "    runs-on: ubuntu-24.04" "    steps:" "      - run: echo \"K=\${{ secrets.KEY }}\" >> \"\$GITHUB_ENV\"" "      - run: witness run --step build -- ./bin/build.sh" > "$work/build-ghenv.yml"
 expect caught "002-AC4 a secret written to GITHUB_ENV by an earlier step of a job that signs" build "$work/build-ghenv.yml"
-# Sign's four jobs sign with the KMS release key and run in the environment sign (REQ-CHAIN-001-AC9); nothing else that signs has an environment
+# Sign's two jobs (REQ-REL-017-AC11) sign with the KMS release key and run in the environment sign (REQ-CHAIN-001-AC9); nothing else that signs has an environment
 SIGNSTEP="      - run: bash bin/with-aws-token.sh sign --check --signer cosign --digests digests.json"
-for j in sign sign-rebuild sign-check; do
+for j in sign sign-check; do
   printf '%s\n' "jobs:" "  $j:" "    runs-on: ubuntu-24.04" "    environment: sign" "    env:" "      AWS_REGION: us-east-1" "    steps:" "$SIGNSTEP" > "$work/build-sign-$j.yml"
   expect ok "002-AC4 the $j job signs in the environment sign with its non-secret federation env" build "$work/build-sign-$j.yml"
   printf '%s\n' "jobs:" "  $j:" "    runs-on: ubuntu-24.04" "    environment: release" "    steps:" "$SIGNSTEP" > "$work/build-sign-other-env-$j.yml"
@@ -1111,9 +1111,9 @@ for j in sign sign-rebuild sign-check; do
   printf '%s\n' "jobs:" "  $j:" "    runs-on: ubuntu-24.04" "    environment: sign" "    env:" '      K: ${{ secrets.KEY }}' "    steps:" "$SIGNSTEP" > "$work/build-sign-secret-$j.yml"
   expect caught "002-AC4 the $j job takes a secret into its env (the environment sign is no exemption for a secret)" build "$work/build-sign-secret-$j.yml"
 done
-for j in release build-apk persona-uat-rc; do
+for j in release build-apk sign-rebuild sign-tag merge; do
   printf '%s\n' "jobs:" "  $j:" "    runs-on: ubuntu-24.04" "    environment: sign" "    steps:" "$SIGNSTEP" > "$work/build-notsign-$j.yml"
-  expect caught "002-AC4 the $j job signs in the environment sign (only Sign's three jobs may)" build "$work/build-notsign-$j.yml"
+  expect caught "002-AC4 the $j job signs in the environment sign (only Sign's two jobs may)" build "$work/build-notsign-$j.yml"
 done
 # 002-AC4: no signing step may take GH_TOKEN
 bfix() {  # bfix FILE JOB STEP-NAME ENV-LINE... : one job whose one step runs bin/witnessed-local.sh with that env
@@ -1200,7 +1200,7 @@ mk() {
   printf 'jobs: {}\n' > "$d/.github/workflows/full-suite.yml"      # the full suite at promotion (docs/ratify/2026-11-10-full-suite-at-promotion.md:11-12)
   printf 'jobs:\n  b:\n    steps:\n      - run: |\n          set -euo pipefail\n          bash bin/build-stage.sh apk\n' > "$d/.github/workflows/stage-build.yml"
   { printf 'jobs:\n  hostile-verify:\n    steps:\n      - run: git -c gpg.x509.program=gitsign tag -s v1\n'
-    for j in sign sign-rebuild sign-check; do      # Sign's three jobs: the only jobs of release.yml that sign provenance
+    for j in sign sign-check; do      # Sign's two jobs: the only jobs of release.yml that sign provenance
       printf '  %s:\n    runs-on: ubuntu-24.04\n    environment: sign\n' "$j"
       printf '    env:\n      AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing\n      AWS_REGION: us-east-1\n      RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing\n'      # the chain jobs are judged by the stage grammar: each sign job holds the KMS role's three literals as its job env
       printf '    permissions:\n      id-token: write\n'
@@ -1213,7 +1213,7 @@ mk() {
   printf '#!/usr/bin/env bash\nset -euo pipefail\necho fetched\n' > "$d/bin/with-aws-token.sh"
   printf '#!/usr/bin/env bash\nset -euo pipefail\necho release-signed\n' > "$d/bin/release-signatures.sh"
   printf '{"signers":[{"file":"release.yml","tool":"gitsign","reason":"CI patch tag (REQ-REL-009-AC5)"}]}\n' > "$d/.github/policy/chain-signers.json"
-  printf '{"jobs":[{"workflow":"release.yml","job":"sign","reason":"Sign, the one provenance signer"},{"workflow":"release.yml","job":"sign-rebuild","reason":"Sign, the signer of the Rebuild records"},{"workflow":"release.yml","job":"sign-check","reason":"Sign, the signer of the Check records"}]}\n' > "$d/.github/policy/id-token-jobs.json"
+  printf '{"jobs":[{"workflow":"release.yml","job":"sign","reason":"Sign, the one provenance signer"},{"workflow":"release.yml","job":"sign-check","reason":"Sign, the signer of the Check records"}]}\n' > "$d/.github/policy/id-token-jobs.json"
   printf '%s\n' "$SPEC_GOOD" > "$d/.spec.json"
   gen "$d"; echo "$d"
 }
@@ -2990,7 +2990,7 @@ d=$(mk t_fsgone); rm "$d/.github/workflows/full-suite.yml"
 expect caught "AC1 the added set is exact: without full-suite.yml it is wrong too" tree "$d"
 d=$(mk t_stagesign); printf 'jobs: {}\n' > "$d/.github/workflows/stage-sign.yml"
 expect caught "AC1 a stage-sign.yml file is a new workflow file: no stage-*.yml file is added" tree "$d"
-for j in sign sign-rebuild sign-check; do
+for j in sign sign-check; do
   d=$(mk "t_nosign_$j"); python3 - "$d/.github/workflows/release.yml" "$j" <<'PY'
 import re, sys
 p, j = sys.argv[1:3]
@@ -2999,9 +2999,15 @@ assert n != t; open(p, "w").write(n)
 PY
   expect caught "AC1 the $j job of release.yml removed: the id-token list names a job that is gone" tree "$d"
 done
+for j in sign-rebuild sign-tag; do      # REQ-REL-017-AC11: neither job exists any more, so neither may come back as a provenance signer
+  d=$(mk "t_back_$j"); printf '  %s:\n    steps:\n      - run: bash bin/with-aws-token.sh sign --check --signer cosign --digests digests.json\n' "$j" >> "$d/.github/workflows/release.yml"
+  out=$(judge tree "$d" 2>&1) || true
+  if grep -F -q "release.yml signs provenance (with-aws-token sign" <<< "$out" && grep -F -q "only the jobs sign, sign-check of release.yml may" <<< "$out"; then pass=$((pass + 1)); echo "ok   AC11 a $j job signing provenance in release.yml is caught (caught: ${out:0:100})"
+  else failn=$((failn + 1)); echo "FAIL AC11 a $j job signing provenance in release.yml -> ${out:0:300}"; fi
+done
 d=$(mk t_prov_release_job); printf '  release:\n    steps:\n      - run: bash bin/with-aws-token.sh sign --check --signer cosign --digests digests.json\n' >> "$d/.github/workflows/release.yml"
 out=$(judge tree "$d" 2>&1) || true
-if grep -F -q "release.yml signs provenance (with-aws-token sign" <<< "$out" && grep -F -q "only the jobs sign, sign-rebuild, sign-check of release.yml may" <<< "$out"; then pass=$((pass + 1)); echo "ok   AC1 the provenance signing call in the release job of release.yml is caught: only Sign's four jobs may (caught: ${out:0:140})"
+if grep -F -q "release.yml signs provenance (with-aws-token sign" <<< "$out" && grep -F -q "only the jobs sign, sign-check of release.yml may" <<< "$out"; then pass=$((pass + 1)); echo "ok   AC1 the provenance signing call in the release job of release.yml is caught: only Sign's two jobs may (caught: ${out:0:140})"
 else failn=$((failn + 1)); echo "FAIL AC1 the provenance signing call in the release job of release.yml -> ${out:0:300}"; fi
 # a third new workflow file is refused by the workflow-name rule alone: stage-extra.yml signs nothing, so that is the only finding (F3 of the cache#777 round-one ruling)
 d=$(mk t_third)
@@ -3074,17 +3080,17 @@ expect caught "AC1 a signer row naming stage-sign.yml, a file that no longer exi
 # 003-AC5: only scan.yml and main-candidate-rescan.yml call release.yml, each only with mode snapshot; no stage-*.yml is called; every sign job and release carries the guard that skips it
 # in snapshot mode and under workflow_call (a called release.yml's token names the caller's file)
 GUARD="\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}"
-rel_fixture() { # rel_fixture DIR [JOB-WITHOUT-GUARD]: release.yml with the four jobs, each guarded by S
+rel_fixture() { # rel_fixture DIR [JOB-WITHOUT-GUARD]: release.yml with the three jobs, each guarded by S
   local j
-  { printf 'jobs:\n'; for j in sign sign-rebuild sign-check release; do
+  { printf 'jobs:\n'; for j in sign sign-check release; do
       printf '  %s:\n' "$j"
       if [ "$j" != "${2:-}" ]; then printf '    if: %s\n' "$GUARD"; fi
       printf '    runs-on: ubuntu-24.04\n'; done; } > "$1/.github/workflows/release.yml"
 }
 snap_caller() { printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n' > "$1"; }
 d=$(mk c_good); rel_fixture "$d"; snap_caller "$d/.github/workflows/scan.yml"; snap_caller "$d/.github/workflows/main-candidate-rescan.yml"
-expect ok "003-AC5 fixture: scan.yml and main-candidate-rescan.yml call release.yml in snapshot mode, the four jobs carry the guard" calls "$d"
-for j in sign sign-rebuild sign-check release; do
+expect ok "003-AC5 fixture: scan.yml and main-candidate-rescan.yml call release.yml in snapshot mode, the three jobs carry the guard" calls "$d"
+for j in sign sign-check release; do
   d=$(mk "c_noguard_$j"); rel_fixture "$d" "$j"
   expect caught "003-AC5 $j without the guard that skips it in snapshot mode and under workflow_call" calls "$d"
   d=$(mk "c_partguard_$j"); rel_fixture "$d"; sed -i.bak "/^  $j:\$/,/^  [a-z]/ s/inputs.mode != 'snapshot' && //" "$d/.github/workflows/release.yml"
@@ -3092,9 +3098,9 @@ for j in sign sign-rebuild sign-check release; do
   d=$(mk "c_nopush_$j"); rel_fixture "$d"; sed -i.bak "/^  $j:\$/,/^  [a-z]/ s/github.event_name == 'push' && //" "$d/.github/workflows/release.yml"
   expect caught "003-AC5 $j with a guard that does not require a push" calls "$d"
 done
-for j in sign sign-rebuild sign-check release; do
+for j in sign sign-check release; do
   d=$(mk "c_final_$j"); rel_fixture "$d"; sed -i.bak "/^  $j:\$/,/^  [a-z]/ s/ }}\$/ \&\& !contains(github.ref_name, '-') }}/" "$d/.github/workflows/release.yml"
-  expect caught "003-AC5 $j with a tag-name rule after guard S (each of the four carries S alone)" calls "$d"
+  expect caught "003-AC5 $j with a tag-name rule after guard S (each of the three carries S alone)" calls "$d"
 done
 d=$(mk c_second); rel_fixture "$d"; printf 'on: push\njobs:\n  x:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/ci.yml"
 expect caught "003-AC5 a second workflow (ci.yml) calls release.yml" calls "$d"
@@ -3433,71 +3439,80 @@ mkdir -p "$g/docs"; printf 'key: value\n' > "$g/docs/ordinary.yaml"; ( cd "$g" &
 if [ -f "$(tracked_copy ordinary "$g")/docs/ordinary.yaml" ]; then
   pass=$((pass + 1)); echo "ok   001-AC1 an ordinary tracked YAML file is in the tracked copy"
 else failn=$((failn + 1)); echo "FAIL 001-AC1 an ordinary tracked YAML file is missing from the tracked copy"; fi
-# (Codex #249 r6 R8) every release.yml job after build-apk up to release that
-# is not dry-run-only (if: exactly ${{ inputs.dry-run }}) depends on build-apk, which carries the gate G (a v* tag PUSH, a dry run, or the snapshot mode), directly or through
-# its needs. check-govulncheck builds govulncheck from the committed module for the Check job: it needs nothing of Build, and it holds no credential (contents read only, no environment,
-# no secret, no identity token), which the case asserts, so a job that does hold one cannot hide behind it.
+# REQ-REL-017-AC2 (the tag gate, formerly Codex #249 r6 R8): release.yml starts only on the owner's signed tag, and its first job verify holds nothing but read rights (contents, checks, packages: no
+# id-token, no environment, no secret) and needs nothing; every other job of the tag path except Build (build-apk and build-assemble, which run beside verify and hold nothing) reaches verify through needs, directly or through the jobs it needs (sign needs exactly build-assemble and verify), so no job that holds a key, a secret,
+# an environment or a write token starts before verify has passed. Not on the tag path, and so not reaching verify: rebuild-apk and rebuild-assemble, which run in snapshot mode only
+# (`if: ${{ inputs.mode == 'snapshot' }}`). check-govulncheck builds govulncheck from the committed module for the Check job: it holds no credential (contents read only, no environment, no secret, no
+# identity token), which the case asserts, so a job that does hold one cannot hide behind it.
 cat > "$work/tagguard.py" <<'PY'
 import sys, yaml
-GATE = "${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/'))) || inputs.dry-run == true || inputs.mode == 'snapshot' }}"
 NO_CREDENTIAL = {"check-govulncheck"}
+SNAPSHOT_ONLY = {"rebuild-apk", "rebuild-assemble"}
+BUILD = {"build-apk", "build-assemble"}      # run beside verify and hold nothing: GitHub skips every job after a skipped job, and verify is skipped in snapshot mode
 d = yaml.load(open(sys.argv[1]).read(), Loader=yaml.BaseLoader); jobs = d.get("jobs") or {}
 def needs(j):
     n = (jobs.get(j) or {}).get("needs") or []
     return [n] if isinstance(n, str) else list(n)
 def reaches(j, seen=()):
-    return any(x == "build-apk" or (x not in seen and reaches(x, seen + (j,))) for x in needs(j))
-order = list(jobs); chain = order[order.index("build-apk") + 1:order.index("release") + 1]
-bad = [j for j in chain if str(jobs[j].get("if", "")).strip() != "${{ inputs.dry-run }}" and j not in NO_CREDENTIAL and not reaches(j)]
+    return any(x == "verify" or (x not in seen and reaches(x, seen + (j,))) for x in needs(j))
+bad = []
+on = d.get("on") or d.get(True) or {}
+if set(on) != {"push", "workflow_call"} or set(on.get("push") or {}) != {"tags"}: bad.append("release.yml must start on a tag push and workflow_call only")
+if "verify" not in jobs: bad.append("there is no job verify")
+else:
+    v = jobs["verify"]
+    if list(jobs)[0] != "verify": bad.append("verify is not the first job")
+    if needs("verify"): bad.append("verify needs another job")
+    if v.get("permissions") != {"contents": "read", "checks": "read", "packages": "read"}: bad.append("verify must hold exactly contents, checks and packages read, found %s" % v.get("permissions"))
+    if v.get("environment") or v.get("secrets") or "secrets." in str(v) or "id-token" in str(v): bad.append("verify holds an environment, a secret or an identity token")
+    for j in jobs:
+        if j != "verify" and j not in SNAPSHOT_ONLY and j not in BUILD and not reaches(j): bad.append("%s does not need verify, directly or through the jobs it needs" % j)
+    if needs("build-apk"): bad.append("build-apk needs %s; Build needs nothing (it must run in snapshot mode, where verify is skipped)" % needs("build-apk"))
+    if "verify" in needs("build-assemble") or "verify" in needs("build-apk"): bad.append("Build needs verify (a skipped verify would skip Build in snapshot mode)")
+    gate = str((jobs.get("build-apk") or {}).get("if", ""))
+    if "needs.verify" in gate or "dry-run" in gate or "workflow_dispatch" in gate or "refs/heads" in gate: bad.append("the build-apk gate names needs.verify, a dry run, a dispatch or a branch")
+    if "inputs.mode == 'snapshot'" not in gate or "startsWith(github.ref, 'refs/tags/v')" not in gate: bad.append("the build-apk gate must hold inputs.mode == 'snapshot' or a v tag ref")
+    if sorted(needs("sign")) != ["build-assemble", "compare", "verify"]: bad.append("sign must need exactly build-assemble, verify and compare (sign must need compare), found %s" % needs("sign"))
+    def reaches_compare(j, seen=()):
+        return any(x == "compare" or (x not in seen and reaches_compare(x, seen + (j,))) for x in needs(j))
+    for j in ("sign", "sign-check"):
+        if j in jobs and "compare" in jobs and not reaches_compare(j): bad.append("%s is reachable without passing compare: the identity token is held only after compare" % j)
+for j in SNAPSHOT_ONLY:
+    if j in jobs and str(jobs[j].get("if", "")).strip() != "${{ inputs.mode == 'snapshot' }}": bad.append("%s does not run in snapshot mode only" % j)
 for j in NO_CREDENTIAL:
     jb = jobs.get(j) or {}
     if jb.get("permissions") != {"contents": "read"} or jb.get("environment") or jb.get("secrets") or "secrets." in str(jb) or "id-token" in str(jb):
         bad.append("%s is exempt from the gate and holds a credential, an environment or a permission beyond contents: read" % j)
 if "build" in jobs: bad.append("a job named build is back (Build is build-apk and build-assemble)")
-if str(jobs["build-apk"].get("if", "")).strip() != GATE: bad.append("build-apk is not tag-guarded by the gate G")
 print("; ".join(bad) or "ok"); sys.exit(1 if bad else 0)
 PY
 tg() { local rc=0 out; out=$(python3 "$work/tagguard.py" "$2") || rc=$?
-  if { [ "$1" = ok ] && [ "$rc" = 0 ]; } || { [ "$1" = caught ] && [ "$rc" != 0 ]; }; then pass=$((pass + 1)); echo "ok   $3${out:+ ($out)}"; else failn=$((failn + 1)); echo "FAIL $3 -> $out"; fi; }
-tg ok "$root/.github/workflows/release.yml" "R8 release.yml: build-apk carries the tag gate and every job from build-assemble to release that is not dry-run-only depends on build-apk through needs"
-cp "$root/.github/workflows/release.yml" "$work/rel-noadm.yml"
-python3 - "$work/rel-noadm.yml" <<'PY'
+  if { [ "$1" = ok ] && [ "$rc" = 0 ]; } || { [ "$1" = caught ] && [ "$rc" != 0 ] && grep -Fq -- "$4" <<< "$out"; }; then pass=$((pass + 1)); echo "ok   $3${out:+ ($out)}"; else failn=$((failn + 1)); echo "FAIL $3 -> $out"; fi; }
+tg ok "$root/.github/workflows/release.yml" "AC2 release.yml: verify is the first job, holds read rights only, and every job of the tag path needs it, directly or through its needs"
+# rewrite NAME PYTHON-EDIT : a copy of the real release.yml, edited as parsed text ($t) by the snippet, which must change it
+tgmut() { # tgmut NAME LABEL WORD EDIT
+  cp "$root/.github/workflows/release.yml" "$work/rel-$1.yml"
+  python3 - "$work/rel-$1.yml" "$4" <<'PY' || { failn=$((failn + 1)); echo "FAIL $2: the mutation did not apply"; return 0; }
 import sys
-t = open(sys.argv[1]).read()
-assert "  build-assemble:\n    needs: build-apk\n" in t
-open(sys.argv[1], "w").write(t.replace("  build-assemble:\n    needs: build-apk\n", "  build-assemble:\n    needs: []\n", 1))
+p = sys.argv[1]; t = open(p).read(); n = t
+exec(sys.argv[2])
+assert n != t, "no change"
+open(p, "w").write(n)
 PY
-tg caught "$work/rel-noadm.yml" "R8 mutation: with build-apk removed from build-assemble's needs, the jobs after it no longer reach the tag gate and are caught"
-cp "$root/.github/workflows/release.yml" "$work/rel-nogate.yml"
-python3 - "$work/rel-nogate.yml" <<'PY'
-import sys
-t = open(sys.argv[1]).read()
-g = "if: ${{ (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/'))) || inputs.dry-run == true || inputs.mode == 'snapshot' }}"
-assert g in t
-open(sys.argv[1], "w").write(t.replace(g, "if: ${{ inputs.dry-run == true }}", 1))
-PY
-tg caught "$work/rel-nogate.yml" "R8 mutation: a build-apk without the tag gate is caught"
-for how in "permissions:\n      contents: read\n      id-token: write" "environment: release\n    permissions:\n      contents: read"; do
-  cp "$root/.github/workflows/release.yml" "$work/rel-govuln.yml"
-  python3 - "$work/rel-govuln.yml" "$how" <<'PY'
-import sys
-t = open(sys.argv[1]).read()
-GV = "${{ inputs.mode != 'snapshot' && ((github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/'))) || inputs.dry-run == true) }}"      # check-govulncheck's own if: it has no needs, so the ref guard keeps it off on main
-a = "  check-govulncheck:\n    if: " + GV + "\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n"
-assert a in t
-open(sys.argv[1], "w").write(t.replace(a, "  check-govulncheck:\n    if: " + GV + "\n    runs-on: ubuntu-24.04\n    " + sys.argv[2].replace("\\n", "\n") + "\n", 1))
-PY
-  tg caught "$work/rel-govuln.yml" "R8 mutation: check-govulncheck, the one job that needs nothing of Build, holding an identity token or an environment is caught"
-done
-cp "$root/.github/workflows/release.yml" "$work/rel-unneeded.yml"
-python3 - "$work/rel-unneeded.yml" <<'PY'
-import sys
-t = open(sys.argv[1]).read()
-a = "  release-compare:\n    needs: [check, sign, sign-rebuild, sign-check]\n"
-assert a in t
-open(sys.argv[1], "w").write(t.replace(a, "  release-compare:\n    needs: []\n", 1))
-PY
-tg caught "$work/rel-unneeded.yml" "R8 mutation: release-compare with no needs (it no longer reaches the tag gate) is caught"
+  tg caught "$work/rel-$1.yml" "AC2 mutation: $2 is caught" "$3"
+}
+tgmut buildneedsverify "build-apk with needs verify" "Build needs" 'L = t.split("\n"); i = L.index("  build-apk:"); L.insert(i + 1, "    needs: verify"); n = "\n".join(L)'
+tgmut signnoverify "sign without verify in its needs" "sign must need exactly" 'n = t.replace("    needs: [build-assemble, compare, verify]\n", "    needs: [build-assemble, compare]\n", 1)'
+tgmut signnocompare "sign without compare in its needs" "sign must need compare" 'n = t.replace("    needs: [build-assemble, compare, verify]\n", "    needs: [build-assemble, verify]\n", 1)'
+tgmut gateverify "a build-apk gate that names needs.verify" "build-apk gate names" 'n = t.replace("    if: ${{ inputs.mode == \x27snapshot\x27 || startsWith(github.ref, \x27refs/tags/v\x27) }}\n    runs-on: ${{ matrix.runner }}", "    if: ${{ !cancelled() && (inputs.mode == \x27snapshot\x27 || needs.verify.result == \x27success\x27 || startsWith(github.ref, \x27refs/tags/v\x27)) }}\n    runs-on: ${{ matrix.runner }}", 1)'
+tgmut checkgone "check no longer reaching verify (check-govulncheck needs dropped)" "does not need verify" 'L = t.split("\n"); i = L.index("  check-govulncheck:"); k = next(x for x in range(i + 1, len(L)) if L[x].startswith("    needs:")); del L[k]; n = "\n".join(L)'
+tgmut nopush "a branch push as a second trigger" "tag push and workflow_call only" 'n = t.replace("tags:", "branches: [main]\n    tags:", 1)'
+tgmut veridtoken "verify holding an identity token" "verify must hold exactly" 'import re; n = re.sub(r"(\n  verify:\n(?:.*\n)*?    permissions:\n)", r"\1      id-token: write\n", t, count=1)'
+tgmut verienv "verify running in an environment" "verify holds an environment" 'import re; n = re.sub(r"(\n  verify:\n)", r"\1    environment: release\n", t, count=1)'
+tgmut verineeds "verify needing another job" "verify needs another job" 'import re; n = re.sub(r"(\n  verify:\n)", r"\1    needs: build-apk\n", t, count=1)'
+tgmut snaprebuild "rebuild-apk without its snapshot-only condition" "does not run in snapshot mode only" 'import re; n = re.sub(r"(\n  rebuild-apk:\n(?:.*\n)*?)    if:[^\n]*\n", r"\1", t, count=1)'
+tgmut govuln-token "check-govulncheck, a job with no credential, holding an identity token" "exempt from the gate" 'i = t.index("\n  check-govulncheck:\n"); j = t.index("      contents: read\n", i); n = t[:j] + "      contents: read\n      id-token: write\n" + t[j + len("      contents: read\n"):]'
+tgmut govuln-env "check-govulncheck, a job with no credential, running in an environment" "exempt from the gate" 'i = t.index("\n  check-govulncheck:\n"); n = t[:i] + "\n  check-govulncheck:\n    environment: release\n" + t[i + len("\n  check-govulncheck:\n"):]'
 
 # ---- PR 1b (judge exceptions): (A) reviewed exact-text exceptions, (B) ambient env names, (C) the path-named deny test at command position only.
 # REQ-CHAIN-001-AC1 (listed-script clause), REQ-CHAIN-004-AC2 (the wrapped command runs as plain bash SCRIPT ARGS), REQ-CHAIN-004-AC8 (GH_TOKEN through the step's env), REQ-CHAIN-004-AC3 (--go-archive archive/go).
@@ -5236,7 +5251,7 @@ probe sec_release_extra "stored secret outside the named env entries" "a stored 
 probe gh_build_other "GH_TOKEN is allowed only" "the run's token on a Build step" \
   "repl .github/workflows/release.yml '      - name: install Witness (pinned by checksum)\n        run: bash bin/install-scanner.sh witness' '      - name: install Witness (pinned by checksum)\n        env:\n          GH_TOKEN: \${{ github.token }}\n        run: bash bin/install-scanner.sh witness'"
 probe gh_check "GH_TOKEN is allowed only" "the run's token in Check" \
-  "repl .github/workflows/release.yml '      - name: install grype (pinned by checksum)\n        run: bash bin/install-scanner.sh grype' '      - name: install grype (pinned by checksum)\n        env:\n          GH_TOKEN: \${{ github.token }}\n        run: bash bin/install-scanner.sh grype'"
+  "repl .github/workflows/release.yml '      - name: install govulncheck from its build job (its download was digest-checked)\n        run: bash bin/unpack-govulncheck.sh' '      - name: install govulncheck from its build job (its download was digest-checked)\n        env:\n          GH_TOKEN: \${{ github.token }}\n        run: bash bin/unpack-govulncheck.sh'"
 probe perm_gh_release "must hold exactly the permissions" "the run's token with another permission (attestations: write) in Release" \
   "repl .github/workflows/release.yml '      contents: write\n      packages: write\n    steps:' '      contents: write\n      packages: write\n      attestations: write\n    steps:'"
 probe sixth_name "not in the closed secret list" "a sixth secret name (FIFTH_KEY) in a Release step" \
@@ -5276,7 +5291,7 @@ rowruns() { python3 -c 'import json,sys; p=".github/policy/chain-scripts.json"; 
 for r in d["scripts"]:
     if r["path"] == sys.argv[1]: r["runs"] = r["runs"] + [x for x in sys.argv[2:] if x not in r["runs"]]
 json.dump(d, open(p,"w"), indent=1)' "$@"; }
-# ---- the sign jobs' federation env (REQ-CHAIN-001-AC1 job keys, REQ-CHAIN-001-AC9): in release.yml the three jobs sign, sign-rebuild and sign-check, and no other job of any
+# ---- the sign jobs' federation env (REQ-CHAIN-001-AC1 job keys, REQ-CHAIN-001-AC9): in release.yml the two jobs sign and sign-check, and no other job of any
 # workflow file, carry a job-level env of exactly three non-secret literals (AWS_ROLE_ARN, AWS_REGION, RELEASE_KMS_KEY_REF); no step of them repeats the literals; the release job and every
 # other job hold none; workflow-level env stays refused.
 okprobe() {  # okprobe NAME LABEL EDIT(shell, run in the copy): a copy of the real tree with ONE change the tree judge must pass
@@ -5290,7 +5305,7 @@ ROLE_LINE='      AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-
 REGION_LINE='      AWS_REGION: us-east-1\n'
 KEY_LINE='      RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing\n'
 # 1. each sign job carries that env: the real tree passes (the real-tree case above), and so does the same three keys in another order
-for sj in sign sign-rebuild sign-check; do
+for sj in sign sign-check; do
   okprobe "pje_order_$sj" "the $sj job's three federation entries in another order" "jrepl $REL $sj '$ROLE_LINE$REGION_LINE$KEY_LINE' '$KEY_LINE$REGION_LINE$ROLE_LINE'"
   probe "pje_noenv_$sj" "env" "the $sj job without the env (all three entries gone)" "jrepl $REL $sj '    env:\n$FED3' ''"
   probe "pje_fourth_$sj" "env" "a fourth key in the $sj job env" "jrepl $REL $sj '$KEY_LINE' '$KEY_LINE      GH_TOKEN: x\n'"
@@ -5316,7 +5331,7 @@ for sj in sign sign-check; do
   probe "pje_empty_val_$sj" "env" "the $sj job env whose region is empty" "jrepl $REL $sj 'AWS_REGION: us-east-1' 'AWS_REGION: \"\"'"
 done
 # 2. any job env on any other job of release.yml, the release job included, is refused (job key env not allowed there), even the three federation entries
-for oj in build-apk build-assemble rebuild-apk rebuild-assemble check-govulncheck check release-compare release-verify release; do
+for oj in build-apk build-assemble rebuild-apk rebuild-assemble check-govulncheck check release-verify release; do
   probe "pje_other_$oj" "job key" "a job env on the $oj job of release.yml" "jobenv $REL $oj '    env:\n      X1: y\n'"
   probe "pje_other_fed_$oj" "job key" "the three federation entries as the job env of the $oj job of release.yml" "jobenv $REL $oj '    env:\n$FED3'"
 done

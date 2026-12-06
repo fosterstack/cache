@@ -33,11 +33,6 @@
   },
   {
    "workflow": "release.yml",
-   "job": "sign-rebuild",
-   "reason": "Sign's second job: checks and signs the Rebuild records with the release key and receives no Rebuild apk or image (REQ-CHAIN-005-AC4)"
-  },
-  {
-   "workflow": "release.yml",
    "job": "sign-check",
    "reason": "Sign's third job: checks and signs the Check records of both chips with the release key (REQ-REL-011-AC1), and on a final tag makes every release signature the release job pushes (bin/release-signatures.sh); the release job holds no identity token"
   },
@@ -50,11 +45,6 @@
    "workflow": "scorecard.yml",
    "job": "analysis",
    "reason": "OpenSSF Scorecard publishes its results with the job's OIDC token"
-  },
-  {
-   "workflow": "release.yml",
-   "job": "persona-uat-rc",
-   "reason": "the job-level call of persona-uat.yml on a release candidate: the called file's job mints a federated identity token for the model provider in the persona-uat environment (REQ-UAT-001-AC1); it signs no provenance and publishes nothing"
   },
   {
    "workflow": "promote.yml",
@@ -70,16 +60,6 @@
    "workflow": "persona-uat.yml",
    "job": "persona-uat-compliance",
    "reason": "Persona UAT, compliance run on the published image after the release job (REQ-UAT-001-AC2): the same federation in the persona-uat environment; it signs no provenance and publishes nothing; contents read, no registry credential"
-  },
-  {
-   "workflow": "release.yml",
-   "job": "persona-uat-compliance",
-   "reason": "the job-level call of persona-uat.yml after the release job on a release tag push: the called file's job mints a federated identity token for the model provider in the persona-uat environment (REQ-UAT-001-AC2); it signs no provenance and publishes nothing"
-  },
-  {
-   "workflow": "release.yml",
-   "job": "sign-tag",
-   "reason": "makes the automatic patch release's tag object and signs it with the release KMS key through the job's federation role (environment sign); no push right (REQ-REL-009-AC5)"
   },
   {
    "workflow": "release.yml",

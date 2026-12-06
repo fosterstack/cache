@@ -1,12 +1,11 @@
 #!/usr/bin/env bash
 # proves: REQ-UAT-001-AC6
 # persona-uat.yml is the only file with a persona job, but for the personas job of promote.yml (REQ-UAT-001-AC6; orchestrator ruling 3 of Nov 13 2026, owner rule workflow-grouped-by-purpose: one purpose per file).
-#   - its only trigger is workflow_call (owner decision: persona tests run only at code promotion, never on a timer; no schedule). release.yml calls it twice: the release-candidate leg (persona-uat-rc)
-#     and, as the last step of the run a release tag push starts, the compliance reviewer against the published image (persona-uat-compliance); its jobs are exactly those two;
+#   - its only trigger is workflow_call (owner decision: persona tests run only at code promotion, never on a timer; no schedule). its jobs are exactly persona-uat-rc (the release-candidate leg) and persona-uat-compliance (the
+#     compliance reviewer against a published image); release.yml no longer calls it (REQ-REL-017-AC11: no persona-uat-rc or persona-uat-compliance job in the release), later callers do;
 #   - every job is in the environment persona-uat, behind the gate PERSONA_UAT_ENABLED, and holds only contents read and the identity token for the persona federation: never the release
 #     signing key's role, never another environment, never a write grant; the secrets it names are the persona federation's and the two model ids, nothing else;
-#   - go-freshness.yml keeps only its freshness jobs and its daily cron (judged here too, from the other side), and no other file holds a persona job: release.yml's one call of this file
-#     is a job with `uses`, judged by bin/release-workflow-wiring-test.sh (the gate and the release-branch push condition live on that call).
+#   - go-freshness.yml keeps only its freshness jobs and its daily cron (judged here too, from the other side), and no other file holds a persona job, and release.yml neither holds one nor calls this file.
 # The jobs' steps, gate and private reports (AC1 to AC3) stay as bin/persona-uat-wiring-test.sh judges them. Judged from the PARSED workflows; the real file must pass, each mutated copy must be
 # refused FOR THE REASON NAMED. Needs python3 with PyYAML. No network, no secrets.
 set -euo pipefail
@@ -78,9 +77,9 @@ for jn, j in jobs.items():
         bad.append("job %s calls another workflow: persona-uat.yml holds the persona jobs themselves" % jn)
 rel = load(os.path.join(WF, "release.yml")) or {}
 calls = sorted(n for n, j in (rel.get("jobs") or {}).items() if "persona-uat.yml" in str(j.get("uses", "")))
-if calls != ["persona-uat-compliance", "persona-uat-rc"]:
-    bad.append("release.yml's calls of persona-uat.yml are not exactly persona-uat-rc and persona-uat-compliance: %s" % calls)
-# the other files: no persona job, no persona environment (release.yml's call is a job with uses, judged by the release suite)
+if calls:
+    bad.append("release.yml must not call persona-uat.yml (REQ-REL-017-AC11): %s" % calls)
+# the other files: no persona job, no persona environment
 for f in sorted(glob.glob(os.path.join(WF, "*.y*ml"))):
     b = os.path.basename(f)
     if b == "persona-uat.yml":
@@ -104,7 +103,7 @@ for f in sorted(glob.glob(os.path.join(WF, "*.y*ml"))):
             continue
         if j.get("environment") == "persona-uat":
             bad.append("%s job %s is in the environment persona-uat: persona-uat.yml is the only file with a persona job" % (b, jn))
-        if "persona-uat" in jn and not (b == "release.yml" and j.get("uses") == "./.github/workflows/persona-uat.yml"):
+        if "persona-uat" in jn:
             bad.append("%s has a job named %s: persona-uat.yml is the only file with a persona job" % (b, jn))
         if re.search(r"bin/persona-uat(-agent)?\.py", json.dumps(j)):
             bad.append("%s job %s runs the persona driver: persona-uat.yml is the only file with a persona job" % (b, jn))
@@ -191,9 +190,10 @@ case_ job-calls-workflow  bad "calls another workflow" "$P" "d['jobs'][$FIRST]['
 case_ go-freshness-persona-job bad "persona-uat.yml is the only file with a persona job" go-freshness.yml "d['jobs']['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
 case_ go-freshness-weekly-cron bad "go-freshness.yml keeps only its daily freshness cron" go-freshness.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
 case_ go-freshness-weekly-cron-named bad "has the Monday persona cron" go-freshness.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
-case_ release-monday-cron bad "has the Monday persona cron" release.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
-case_ release-drops-compliance-call bad "release.yml's calls of persona-uat.yml are not exactly" release.yml "d['jobs'].pop('persona-uat-compliance')"
-case_ release-third-call  bad "release.yml's calls of persona-uat.yml are not exactly" release.yml "d['jobs']['persona-uat-more'] = dict(d['jobs']['persona-uat-rc'])"
+case_ release-monday-cron bad "has the Monday persona cron" release.yml "d['on']['schedule'] = [{'cron': '43 6 * * 1'}]"
+case_ release-calls-rc    bad "release.yml must not call persona-uat.yml" release.yml "d['jobs']['uat-call'] = {'needs': 'build-assemble', 'uses': './.github/workflows/persona-uat.yml', 'with': {'digests': 'x'}}"
+case_ release-calls-compliance bad "release.yml must not call persona-uat.yml" release.yml "d['jobs']['uat-late'] = {'needs': 'release', 'uses': './.github/workflows/persona-uat.yml', 'with': {'image': 'x'}}"
+case_ release-persona-call-named bad "persona-uat.yml is the only file with a persona job" release.yml "d['jobs']['persona-uat-rc'] = {'uses': './.github/workflows/persona-uat.yml'}"
 case_ release-persona-job bad "persona-uat.yml is the only file with a persona job" release.yml "d['jobs']['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
 case_ release-persona-env bad "is in the environment persona-uat" release.yml "d['jobs']['uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
 case_ ci-runs-the-driver  bad "runs the persona driver" ci.yml "d['jobs']['uat'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat.py --publish'}]}"

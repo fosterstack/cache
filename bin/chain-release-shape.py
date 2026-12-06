@@ -4,15 +4,17 @@ list of scripts and the Witness record. Each judge prints `ok` or the list of fa
 judge on a known-good fixture and on mutated copies (a judge that cannot fail proves nothing), then applies it to the real repository,
 which is RED until PR 4 is implemented. Finite grammars and allowlists only, no shell analysis (final PR 1 design, advisor decision b).
 
-  stage FILE          REQ-CHAIN-007-AC1  the Release jobs of release.yml are an ALLOWLIST: release-compare, release-verify and release (environment release, contents and
-                      packages write, a timeout of 1 to 120 minutes, no id-token, no KMS role and no AWS name: Sign makes every signature in sign-check, Release checks and pushes them),
-                      each with its own steps in its own order; the release job runs the six witnessed steps, postverify before assets.
+  stage FILE          REQ-CHAIN-007-AC1, REQ-REL-017-AC10, AC15  the Release jobs of release.yml are an ALLOWLIST: compare, release-verify, release and merge. compare: contents read only, no
+                      secret, checkout, downloads, one plain step (bin/release-candidate-compare.sh). release-verify: no Rebuild record, no apk comparison. release (environment release,
+                      contents and packages write, a timeout of 1 to 120 minutes, no id-token, no KMS role and no AWS name: Sign makes every signature in sign-check, Release checks and
+                      pushes them), the six witnessed steps, postverify before assets. merge: environment agent, contents read, the auditor App's token the only credential.
   credentials FILE    REQ-CHAIN-007-AC2  no env up to and including the release job's release-verify; each credential only in the steps listed in WHO; no federation env in the
-                      release job or on any of its steps.
-  others ROOT         REQ-CHAIN-007-AC3  nothing outside the release job holds packages write, a registry credential or the release environment; the release job holds no id-token.
-  graph FILE          REQ-CHAIN-007-AC11 release.yml: release-compare needs exactly check, sign, sign-rebuild and sign-check, release-verify needs release-compare, release needs
-                      release-verify, release-compare and hostile-verdict; rebuild-apk needs build-assemble only; the guard S is the if of release; no skip on a failed
-                      predecessor, no secrets, no tag.
+                      release job or on any of its steps; the merge job holds no secret but the auditor App's two and no token but the App's.
+  others ROOT         REQ-CHAIN-007-AC3, REQ-REL-017-AC11  nothing outside the release job holds packages write, a registry credential or the release environment; the release job holds
+                      no id-token; only sign and sign-check are in the environment sign and hold id-token write (and live-test-release, which keeps its own federation).
+  graph FILE          REQ-CHAIN-007-AC11, REQ-REL-017-AC2, AC10, AC11  release.yml: verify needs nothing and every other job needs it, directly or through the jobs it needs; compare needs
+                      verify and build-assemble, release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release;
+                      rebuild-apk needs build-assemble only; the guard S is the if of release; no skip on a failed predecessor, no secrets, no tag.
   verify FILE         REQ-CHAIN-007-AC4  bin/release-verify.sh is `set -euo pipefail` and then EXACTLY the commands of VERIFY, in order.
   scan FILE JSON      REQ-CHAIN-007-AC6..AC10  a release script is plain: only its listed tools, no other script, no build command, no tag
                       creation, no PATH-like setting, no credential printed (text scan, comments and quotes included; it over-reports).
@@ -35,27 +37,30 @@ STEPS = ["release-verify", "release-apks", "release-publish", "release-sign", "r
 INSTALLS = ["witness", "cosign", "crane"]   # Release checks and pushes only: no aws CLI, because it holds no key
 AWS_NAME = re.compile(r"AWS_ROLE_ARN|AWS_REGION|RELEASE_KMS_KEY_REF|arn:aws|aws-cli")   # none may appear in the release job
 RECORD_ENV_VERIFY_LOCAL = "python3 -I bin/chain-verify.py record-env --record witness-release-verify/release-verify-collection.local.json"      # the verify job runs the local script: its record is unsigned and local
-CHECK_RUNNERS = ["ubuntu-24.04", "ubuntu-24.04-arm"]
+CHECK_RUNNERS = ["ubuntu-24.04"]   # REQ-REL-017-AC12: Check is one job on the amd64 runner, one record
 S_GUARD = ("inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && "
            "startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))")   # guard S: a push of a version tag, in release mode, in release.yml itself
 RELEASE_IF = "${{ %s }}" % S_GUARD   # the job if of release: exactly guard S
-BUILD_PAIRS = {"signed-witness-build": "witness-build", "digests": "witness-build", "items": "witness-build", "signed-witness-rebuild": "witness-rebuild", "provenance": "provenance"}
+BUILD_PAIRS = {"signed-witness-build": "witness-build", "digests": "witness-build", "items": "witness-build", "provenance": "provenance"}   # no Rebuild record: release-verify no longer verifies one (REQ-REL-017-AC10)
 CHECK_PAIRS = dict([("signed-witness-check-" + r, "witness-check/" + r) for r in CHECK_RUNNERS] + [("check-results-" + r, "check-results/" + r) for r in CHECK_RUNNERS])   # Check's two chips, each under its runner's name
-COMPARE_PAIRS = {"apk-ubuntu-24.04": "apks/ubuntu-24.04", "apk-ubuntu-24.04-arm": "apks/ubuntu-24.04-arm", "rapk-ubuntu-24.04": "rapks/ubuntu-24.04", "rapk-ubuntu-24.04-arm": "rapks/ubuntu-24.04-arm", "signed-witness-rapk-ubuntu-24.04": "witness-rapk-ubuntu-24.04", "signed-witness-rapk-ubuntu-24.04-arm": "witness-rapk-ubuntu-24.04-arm"}   # the compare job: Build's apks and Rebuild's, nothing else
-VERIFY_PAIRS = dict(BUILD_PAIRS, **dict(CHECK_PAIRS, **{"apk-compare": "apk-compare", "signed-witness-rapk-ubuntu-24.04": "witness-rapk-ubuntu-24.04", "signed-witness-rapk-ubuntu-24.04-arm": "witness-rapk-ubuntu-24.04-arm", "signed-witness-apk-ubuntu-24.04": "witness-apk-ubuntu-24.04", "signed-witness-apk-ubuntu-24.04-arm": "witness-apk-ubuntu-24.04-arm"}))   # what release-verify reads, and where (the last: the compare job's result file, the only trace of Rebuild's apks that reaches these jobs)
+# Build's signed apk records fed only the apk comparison, which is gone (REQ-REL-017-AC10): the spec does not say whether the jobs keep downloading them, so they are allowed, not required
+APK_RECORD_PAIRS = {"signed-witness-apk-ubuntu-24.04": "witness-apk-ubuntu-24.04", "signed-witness-apk-ubuntu-24.04-arm": "witness-apk-ubuntu-24.04-arm"}
+VERIFY_PAIRS = dict(BUILD_PAIRS, **CHECK_PAIRS)   # what release-verify reads, and where: Build's records, the one Check record and its results, Sign's provenance
 RELEASE_PAIRS = dict(VERIFY_PAIRS, **{"dist": "dist", "images": "images", "apk-ubuntu-24.04": "apks/ubuntu-24.04", "apk-ubuntu-24.04-arm": "apks/ubuntu-24.04-arm",
                                       "release-signed": "release-signed"})   # the release job: the verified records, what the later steps use (Build's artifacts only, never a rapk), and Sign's release-signed
 # the one job after release-verify: what it may hold, run and upload (REQ-CHAIN-007-AC1, AC2, AC3)
 JOBS = {
-    "release": dict(needs={"release-verify", "release-compare", "hostile-verdict"}, environment="release", perm={"contents": "write", "packages": "write"}, installs=INSTALLS, steps=STEPS,
-                    helper="witnessed.sh", local=".local", pairs=RELEASE_PAIRS, concurrency={"group": "release-publish", "cancel-in-progress": "false"}, env=None,
+    "release": dict(needs={"verify", "compare", "release-verify", "hostile-verdict"}, environment="release", perm={"contents": "write", "packages": "write"}, installs=INSTALLS, steps=STEPS,
+                    helper="witnessed.sh", local=".local", pairs=RELEASE_PAIRS, optional=APK_RECORD_PAIRS, concurrency={"group": "release-publish", "cancel-in-progress": "false"}, env=None,
                     ups=[("release-evidence", "release-evidence"), ("witness-release", "\n".join("witness-" + x for x in STEPS))]),
 }
 DIGESTS_RUN = "printf '%s' \"$DIGESTS\" > digests.json"
 DIGESTS_ENV = {"DIGESTS": "${{ needs.build-assemble.outputs.digests }}"}
 PRE_RUNS = {"digests": DIGESTS_RUN}
-COMPARE_UPLOAD = {"name": "apk-compare", "path": "apk-compare", "if-no-files-found": "error"}   # the compare job's one upload: a small result file, and a missing file fails the job
-COMPARE_RUN = "bash bin/release-compare.sh"
+COMPARE_RUN = re.compile(r"bash bin/release-candidate-compare\.sh (\S*candidate\.json) (\S*digests\.json)")   # the compare job's one plain step: the candidate file the verify job wrote, and Build's digest list
+# the merge job (REQ-REL-017-AC15): the auditor App's installation token is the only credential it holds, minted for this repository alone, contents write only
+APP_TOKEN_USES = "actions/create-github-app-token"
+APP_SECRETS = {"app-id": "${{ secrets.AUDITOR_APP_ID }}", "private-key": "${{ secrets.AUDITOR_APP_PRIVATE_KEY }}"}
 REGISTRY = ("DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "GH_TOKEN")
 # release-postverify holds no token and no registry credential: the listed commands read the published image and the
 # downloaded assets only (rule 66)
@@ -76,11 +81,13 @@ def fed_env():
     except OSError:
         m = None
     return {"AWS_ROLE_ARN": FED_ROLE, "AWS_REGION": FED_REGION, "RELEASE_KMS_KEY_REF": m.group(1) if m else "<RELEASE_KEY_REF not found in bin/chain-verify.py>"}
-# the jobs of the chain by their needs (REQ-CHAIN-007-AC11; rulings 1, 2 and 8 of cache#921): job -> exactly the jobs it needs
-NEEDS_OF = {"build-assemble": {"build-apk"}, "sign": {"build-assemble"}, "rebuild-apk": {"build-assemble"}, "rebuild-assemble": {"rebuild-apk"}, "sign-rebuild": {"build-assemble", "rebuild-assemble", "sign"},
-            "check": {"check-govulncheck", "build-assemble"}, "sign-check": {"build-assemble", "check", "sign"}, "release-compare": {"check", "sign", "sign-rebuild", "sign-check"}, "release-verify": {"release-compare"},
-            "release": {"release-verify", "release-compare", "hostile-verdict"}}
-CHAIN_JOBS = ["build-apk", "check-govulncheck"] + list(NEEDS_OF)
+# the jobs of the chain by their needs (REQ-CHAIN-007-AC11, REQ-REL-017-AC2, AC10, AC12; rulings 1, 2 and 8 of cache#921): job -> exactly the jobs it needs. verify needs nothing (judged apart);
+# build-apk needs nothing (GitHub skips every job after a skipped one and verify is skipped in snapshot mode, so Build runs beside verify; REQ-REL-017-AC2 amended), check-govulncheck needs verify,
+# sign needs build-assemble, verify and compare (the identity token is held only after compare), rebuild-apk (snapshot mode only) needs only build-assemble
+NEEDS_OF = {"build-apk": set(), "check-govulncheck": {"verify"}, "build-assemble": {"build-apk"}, "sign": {"build-assemble", "compare", "verify"}, "rebuild-apk": {"build-assemble"}, "rebuild-assemble": {"rebuild-apk"},
+            "check": {"check-govulncheck", "build-assemble"}, "sign-check": {"build-assemble", "check", "sign"}, "compare": {"verify", "build-assemble"}, "release-verify": {"compare", "sign", "sign-check"},
+            "release": {"verify", "compare", "release-verify", "hostile-verdict"}, "merge": {"release"}}
+CHAIN_JOBS = ["verify"] + list(NEEDS_OF)
 NEEDS_SKIPPED = re.compile(r"always\(\)|cancelled\(\)|failure\(\)|success\(\)")   # a status function in an if lets a job run after a failed predecessor
 # G1: the one line with which bin/release-signatures.sh makes policy.json (the same command as release-verify.sh's), so that the file it signs exists
 POLICY_MAKE = ('python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json '
@@ -92,9 +99,6 @@ VERIFY = [   # bin/release-verify.sh after `set -euo pipefail`: rule 69's order,
     r"python3 -I -B bin/chain-verify\.py stage-start --stage release --previous build --record witness-build/build-collection\.json --digests witness-build/digests\.json --policy policy\.json",
     r"python3 -I -B bin/chain-verify\.py bind-items --policy policy\.json --record witness-build/build-collection\.json --items witness-build/items\.json",
     r"python3 -I -B bin/chain-verify\.py stage-start --stage release --previous sign --record provenance/provenance\.json --digests witness-build/digests\.json --policy policy\.json --rekor-entries provenance/provenance\.rekor\.json",
-    r"python3 -I -B bin/chain-verify\.py stage-start --stage release --previous rebuild --record witness-rebuild/rebuild-collection\.json --digests witness-build/digests\.json --policy policy\.json",
-    # the owner's rule of Oct 21 2026: Rebuild's apks are compared in the compare job (no key, no token); this job reads only its result file, for Build's attested apk digests
-    r"python3 -I -B bin/chain-verify\.py apk-compare --policy policy\.json --record witness-rebuild/rebuild-collection\.json --file apk-compare/apk-compare\.json --digests witness-build/digests\.json --rapk witness-rapk-ubuntu-24\.04/rapk-collection\.json --rapk witness-rapk-ubuntu-24\.04-arm/rapk-collection\.json --build-apk witness-apk-ubuntu-24\.04/apk-collection\.json --build-apk witness-apk-ubuntu-24\.04-arm/apk-collection\.json",
     r"python3 -I -B bin/chain-verify\.py check-list --policy policy\.json --digests witness-build/digests\.json --dir witness-check",
     # ruling G (advisor Oct 12) and ruling 7 of cache#921: check-results/ubuntu-24.04/govulncheck.json, the file release-sign hands the evidence step, is a product (named check-results/govulncheck.json) of the scanners record of the
     # ubuntu-24.04 runner, the only one that runs govulncheck
@@ -104,7 +108,7 @@ VERIFY = [   # bin/release-verify.sh after `set -euo pipefail`: rule 69's order,
 ROWS = {
     "bin/release-verify.sh":  {"tools": ["python3"], "signs": False, "runs": ["bin/chain-verify.py"]},
     "bin/release-apks.sh":    {"tools": ["bash", "jq", "python3"], "signs": False, "runs": ["bin/apk-tool.py", "bin/release-postverify.py", "bin/release-sign-apks.sh"]},   # S2: Release holds no key; the script it calls only checks Sign's signatures and attaches them
-    "bin/release-compare.sh": {"tools": ["python3"], "signs": False, "runs": ["bin/apk-tool.py", "bin/release-compare.py"]},   # the compare job's one plain step: a wrapper around the Python file
+    "bin/release-compare.sh": {"tools": ["python3"], "signs": False, "runs": ["bin/apk-tool.py", "bin/release-compare.py"]},   # no longer a job's step (REQ-REL-017-AC10: the Rebuild comparison is gone from release.yml); the script stays until the snapshot callers go
     "bin/release-compare.py": {"tools": ["make"], "signs": False, "runs": ["bin/apk-tool.py", "bin/chain-verify.py"]},   # no key, no signing, no network: it reads the two apk trees, binds Rebuild's apks to the signed rapk records (chain-verify.py verify and bind) and writes the result file; `make` is the word of `policy make`
     "bin/release-publish.sh": {"tools": ["bash", "crane", "jq", "python3", "trap"], "signs": False, "runs": ["bin/release-layout.py", "bin/release-sign-verify.sh"]},   # round 1 B4: the layout is checked first
     "bin/release-layout.py":  {"tools": [], "signs": False, "runs": []},
@@ -120,6 +124,7 @@ ROWS = {
 # commands a plain release script must not use unless its row lists them
 DENY = ("curl wget nc ncat ssh scp rsync git docker podman buildah buildx kaniko make xargs find eval source trap sudo bash sh dash zsh "
         "python python3 perl ruby node npm yarn pnpm go apko melange cosign crane gh witness jq skopeo oras ko goreleaser tar").split()
+ID_TOKEN_JOBS = ("sign", "sign-check", "live-test-release")   # REQ-REL-017-AC11 (live-test-release keeps its own federation in the environment live-test)
 CALLERS = ("scan.yml",)   # the workflow file whose every job calls release.yml (in snapshot mode)
 OLD = ["bin/authorize-acceptance-check.py", "bin/authorize-acceptance-check-test.sh"]
 
@@ -161,6 +166,11 @@ def run_of(step):
     return (step.get("run") or "").strip()
 
 
+def pairs_ok(got, required, optional):
+    """got: the (name, path) pairs a job downloads. Every required pair once, no pair twice, nothing else but the optional pairs."""
+    return len(got) == len(set(got)) and set(required.items()) <= set(got) <= set(required.items()) | set(optional.items())
+
+
 def verify_job(j):
     """REQ-CHAIN-007-AC1 (Astra R6; handoff 0713 P2): the verify job holds contents read ONLY (it runs release-verify under the local Witness script with a throwaway key,
     so it has no identity token and cannot assume the signing role), no environment, no secret, no env, no condition: checkout, the Witness install, the downloads
@@ -168,8 +178,9 @@ def verify_job(j):
     bad = []
     if set(j) - {"runs-on", "permissions", "steps", "name", "timeout-minutes", "needs"}:
         bad.append("verify job: job keys not allowed: %s" % sorted(set(j) - {"runs-on", "permissions", "steps", "name", "timeout-minutes", "needs"}))
-    if j.get("needs") not in ("release-compare", ["release-compare"]):
-        bad.append("verify job: must need exactly the compare job (needs: release-compare), got %r" % j.get("needs"))
+    nd = j.get("needs")
+    if (set([nd]) if isinstance(nd, str) else set(nd or [])) != NEEDS_OF["release-verify"]:
+        bad.append("verify job: must need exactly compare, sign and sign-check (the image is the candidate, and every signed record it reads exists), got %r" % nd)
     if j.get("runs-on") != "ubuntu-24.04":
         bad.append("verify job: must run on the GitHub-hosted ubuntu-24.04 runner, got %r" % j.get("runs-on"))
     if j.get("permissions") != {"contents": "read"}:
@@ -185,7 +196,7 @@ def verify_job(j):
                 bad.append("verify job: checkout must be digest-pinned with persist-credentials: false only")
         elif u.startswith("actions/download-artifact@"):
             kinds.append("down"); w = s.get("with") or {}
-            if not PIN.match(u.split(" ")[0]) or w.get("name") not in VERIFY_PAIRS or set(w) != {"name", "path"} or re.match(r"^(bin|\.github|\.|/|\.\.)(/|$)", w.get("path", ".")):
+            if not PIN.match(u.split(" ")[0]) or w.get("name") not in dict(VERIFY_PAIRS, **APK_RECORD_PAIRS) or set(w) != {"name", "path"} or re.match(r"^(bin|\.github|\.|/|\.\.)(/|$)", w.get("path", ".")):
                 bad.append("verify job: download-artifact must be digest-pinned, name in the allowlist, an explicit path outside bin/ and .github/ (a signed apk record or rapk record comes from this run only: no run-id, token or repository): %s" % w)
         elif u.startswith("actions/upload-artifact@"):
             kinds.append("up"); w = s.get("with") or {}
@@ -221,25 +232,25 @@ def verify_job(j):
     if upl != [{"name": "witness-release-verify", "path": "witness-release-verify", "if-no-files-found": "error"}, {"name": "release-policy", "path": "policy.json", "if-no-files-found": "error"}]:
         bad.append("verify job: its uploads must be exactly name witness-release-verify, path witness-release-verify and if-no-files-found error (the Witness record of release-verify; a missing record fails the job; the release job's own upload is witness-release), then release-policy holding policy.json, which release-evidence reads: %s" % upl)
     got = sorted((((x.get("with") or {}).get("name")), ((x.get("with") or {}).get("path"))) for x in j.get("steps") or [] if str(x.get("uses", "")).startswith("actions/download-artifact@"))
-    if got != sorted(VERIFY_PAIRS.items()):
-        bad.append("verify job: its downloads must be exactly these fifteen artifact/path pairs (with the two signed rapk record downloads and the two signed apk record downloads), each once and spelled exactly (the action trims whitespace from a path, so nothing else may reach the uploaded directory): %s" % got)
+    if not pairs_ok(got, VERIFY_PAIRS, APK_RECORD_PAIRS):
+        bad.append("verify job: its downloads must be exactly these artifact/path pairs (Build's records, the one Check record and its results, the provenance; no Rebuild record, no apk comparison, no rapk record; Build's signed apk records may stay), each once and spelled exactly (the action trims whitespace from a path, so nothing else may reach the uploaded directory): %s" % got)
     if has_expression(j.get("steps")):
         bad.append("verify job: no step may hold an expression (${{ }}): a protected step carries no expression and no explicit credential binding; the checkout action's default token use and Witness's identity token are token uses that no expression or binding in these steps accounts for")
     return bad
 
 
 def compare_job(j):
-    """The owner's rule of Oct 21 2026 (ops/docs/ratify/2026-10-21-signer-builder-separate-jobs.md): the comparison of Build's and Rebuild's apks runs in a job with no secrets, no
-    publish permission and no identity token: contents read ONLY (an id-token can assume the signing role), no environment, no env, no needs, no condition. Its steps are
-    exactly: the checkout, the six downloads (Build's two apk artifacts, Rebuild's two rapk artifacts and the two signed rapk records, each to its fixed path), ONE plain step `bash bin/release-compare.sh` (not
-    under Witness: a Witness record is signed with the release KMS key, which needs the identity token this job must not hold) and one upload of the small result apk-compare, which fails the job when the file is missing. No build script runs here."""
+    """REQ-REL-017-AC10: the compare job holds contents read ONLY (no id-token, no environment, no secret), needs exactly verify and build-assemble and has no condition. Its steps are exactly
+    a digest-pinned checkout (persist-credentials false and nothing else), digest-pinned downloads of the verify job's candidate file and of Build's digest list (two, a name and a path each; the spec
+    leaves the artifact names to the workflow) and ONE plain step `bash bin/release-candidate-compare.sh <candidate.json> <digests.json>` (not under Witness: a Witness record is signed with the release
+    KMS key, which needs the identity token this job must not hold). It installs no tool (REQ-REL-017-AC17), builds nothing and signs nothing."""
     bad = []
     allowed = {"runs-on", "permissions", "steps", "name", "timeout-minutes", "needs"}
     if set(j) - allowed:
         bad.append("compare job: job keys not allowed (no environment, no env, no if, no container): %s" % sorted(set(j) - allowed))
     nd = j.get("needs")
-    if (set([nd]) if isinstance(nd, str) else set(nd or [])) != NEEDS_OF["release-compare"]:
-        bad.append("compare job: must need exactly check, sign, sign-rebuild and sign-check (every signed record it reads exists), got %r" % nd)
+    if (set([nd]) if isinstance(nd, str) else set(nd or [])) != NEEDS_OF["compare"]:
+        bad.append("compare job: must need exactly verify and build-assemble (the candidate and Build's digests exist), got %r" % nd)
     if j.get("runs-on") != "ubuntu-24.04":
         bad.append("compare job: must run on the GitHub-hosted ubuntu-24.04 runner, got %r" % j.get("runs-on"))
     if j.get("permissions") != {"contents": "read"}:
@@ -257,22 +268,77 @@ def compare_job(j):
             kinds.append("down"); downs.append((w.get("name"), w.get("path")))
             if not PIN.match(u.split(" ")[0]) or set(w) != {"name", "path"}:
                 bad.append("compare job: download-artifact must be digest-pinned with a name and a path only: %s" % w)
-        elif u.startswith("actions/upload-artifact@"):
-            kinds.append("up")
-            if not PIN.match(u.split(" ")[0]) or w != COMPARE_UPLOAD:
-                bad.append("compare job: its one upload must be digest-pinned and exactly %s: %s" % (COMPARE_UPLOAD, w))
         elif u:
             bad.append("compare job: uses not allowed: %s" % u)
-        elif r == COMPARE_RUN:
+        elif COMPARE_RUN.fullmatch(r):
             kinds.append("compare")
         else:
-            bad.append("compare job: a step that is none of checkout, download, `%s` or the upload (no build script, no Witness, no secret): %r" % (COMPARE_RUN, r or st.get("name")))
-    if kinds != ["checkout"] + ["down"] * 6 + ["compare", "up"]:
-        bad.append("compare job: the steps must be exactly the checkout, six downloads (Build's two apk artifacts, Rebuild's two rapk artifacts and the two signed rapk records Sign signed), the comparison and the upload, got %s" % kinds)
-    if sorted(x for x in downs if x[0] is not None) != sorted(COMPARE_PAIRS.items()):
-        bad.append("compare job: its downloads must be exactly these six artifact/path pairs (Build's apks, Rebuild's apks and the signed rapk records), each once: %s" % sorted(downs, key=str))
+            bad.append("compare job: a step that is none of checkout, download or `bash bin/release-candidate-compare.sh CANDIDATE.json DIGESTS.json` (no install, no build script, no Witness, no secret): %r" % (r or st.get("name")))
+    if kinds != ["checkout", "down", "down", "compare"]:
+        bad.append("compare job: the steps must be exactly the checkout, two downloads (the candidate and Build's digest list) and the comparison, got %s" % kinds)
+    if len(downs) == 2 and (len(set(downs)) != 2 or "digests" not in [d[0] for d in downs]):
+        bad.append("compare job: its two downloads must be two different artifacts, one of them Build's digest list (digests): %s" % sorted(downs, key=str))
     if has_expression(j.get("steps")):
         bad.append("compare job: no step may hold an expression (${{ }}): it holds no secret, no token and no condition")
+    return bad
+
+
+def merge_job(j):
+    """REQ-REL-017-AC15: the merge job needs release only and runs in the environment agent with contents read. Its steps are a digest-pinned checkout, the mint of the auditor App's token
+    (a pinned create-github-app-token with the App's two secrets, this repository alone and contents write alone) and the steps that merge with bin/release-merge.sh. The App's installation
+    token is its only credential: no key, no identity token, no registry credential, no AWS name, no job env."""
+    bad = []
+    allowed = {"runs-on", "permissions", "steps", "name", "timeout-minutes", "needs", "if", "environment"}
+    if set(j) - allowed:
+        bad.append("merge job: job keys not allowed: %s" % sorted(set(j) - allowed))
+    nd = j.get("needs")
+    if (set([nd]) if isinstance(nd, str) else set(nd or [])) != NEEDS_OF["merge"]:
+        bad.append("merge job: must need release only, got %r" % nd)
+    if j.get("environment") != "agent":
+        bad.append("merge job: must be in the environment agent (the auditor App's secrets live there), got %r" % j.get("environment"))
+    if j.get("runs-on") != "ubuntu-24.04":
+        bad.append("merge job: must run on the GitHub-hosted ubuntu-24.04 runner, got %r" % j.get("runs-on"))
+    if j.get("permissions") != {"contents": "read"}:
+        bad.append("merge job: permissions must be exactly contents read (the write comes from the App's token, not the job's): %s" % j.get("permissions"))
+    blob = yaml.dump(j)
+    if AWS_NAME.search(blob) or re.search(r"DOCKERHUB|APK_RELEASE_SIGNING_KEY|id-token", blob):
+        bad.append("merge job: it holds no key, no identity token and no registry credential, but one is named: %s" % (AWS_NAME.search(blob) or re.search(r"DOCKERHUB|APK_RELEASE_SIGNING_KEY|id-token", blob)).group(0))
+    tok, ran, ids = 0, 0, []
+    for s in j.get("steps") or []:
+        u, r, w, env = s.get("uses", ""), run_of(s), s.get("with") or {}, s.get("env") or {}
+        if u.startswith("actions/checkout@"):
+            if not PIN.match(u.split(" ")[0]) or w.get("persist-credentials") != "false" or set(w) - {"persist-credentials", "fetch-depth"}:
+                bad.append("merge job: checkout must be digest-pinned with persist-credentials: false (and at most a fetch-depth)")
+        elif u.startswith(APP_TOKEN_USES + "@"):
+            tok += 1; ids.append(s.get("id"))
+            repos = str(w.get("repositories", ""))
+            if not PIN.match(u.split(" ")[0]) or not s.get("id"):
+                bad.append("merge job: the App token step must be digest-pinned and carry an id")
+            if {k: w.get(k) for k in APP_SECRETS} != APP_SECRETS:
+                bad.append("merge job: the App token step must read the auditor App's id and private key as whole secrets %s" % APP_SECRETS)
+            if repos not in ("cache", "${{ github.event.repository.name }}") or w.get("permission-contents") != "write" or {k for k in w if k.startswith("permission-")} != {"permission-contents"}:
+                bad.append("merge job: the App token must be for this repository alone (repositories: cache) with contents write alone: %s" % w)
+            if set(w) - set(APP_SECRETS) - {"repositories", "permission-contents"}:
+                bad.append("merge job: the App token step takes no other input: %s" % sorted(w))
+        elif u:
+            bad.append("merge job: uses not allowed: %s" % u)
+        else:
+            if "release-merge.sh" in r:
+                ran += 1
+            if re.search(r"install-scanner|install-build-tools|apt-get|pip install|npm install|curl |wget ", r):
+                bad.append("merge job: it installs no tool (REQ-REL-017-AC17): %r" % r[:80])
+            for k, v in env.items():
+                if k == "GH_TOKEN":
+                    if v not in ["${{ steps.%s.outputs.token }}" % i for i in ids]:
+                        bad.append("merge job: GH_TOKEN must be the App token step's output and nothing else, got %r" % v)
+                elif "${{" in str(v) and not re.fullmatch(r"\$\{\{ github\.(ref_name|sha) \}\}", str(v)):
+                    bad.append("merge job: env %s reads %r (only the tag name and the commit)" % (k, v))
+    if tok != 1:
+        bad.append("merge job: it must mint the auditor App's token once, found %d" % tok)
+    if ran < 1:
+        bad.append("merge job: it must run bin/release-merge.sh")
+    if re.search(r"secrets\.(?!AUDITOR_APP_ID\b|AUDITOR_APP_PRIVATE_KEY\b)|github\.token", blob):
+        bad.append("merge job: no secret but the auditor App's two and no job token (the App's installation token is its only credential)")
     return bad
 
 
@@ -313,7 +379,7 @@ def release_job(name, j):
                 bad.append("%s: checkout must be digest-pinned with persist-credentials: false only" % lab)
         elif u.startswith("actions/download-artifact@"):
             kinds.append("down")
-            if not PIN.match(u.split(" ")[0]) or w.get("name") not in spec["pairs"] or set(w) != {"name", "path"} or (w.get("path") != w.get("path", ".").strip()) or (
+            if not PIN.match(u.split(" ")[0]) or w.get("name") not in dict(spec["pairs"], **spec["optional"]) or set(w) != {"name", "path"} or (w.get("path") != w.get("path", ".").strip()) or (
                     re.match(r"^(bin|\.github|\.|/|\.\.)(/|$)", w.get("path", ".").strip())):
                 bad.append("%s: download-artifact must be digest-pinned (a signed apk record or rapk record comes from this run only: no run-id, token or repository), name in %s, an explicit path with no surrounding whitespace (the action trims it) outside bin/ and .github/: %s" % (lab, sorted(spec["pairs"]), w))
         elif u.startswith("actions/upload-artifact@"):
@@ -353,8 +419,8 @@ def release_job(name, j):
     if not ds or ds != list(range(len(head), len(head) + len(ds))):
         bad.append("%s: the downloads must follow the installs directly and all come before Witness starts (rule 68)" % lab)
     pairs = sorted((s["with"].get("name"), s["with"].get("path")) for s in j.get("steps") or [] if str(s.get("uses", "")).startswith("actions/download-artifact@"))
-    if pairs != sorted(spec["pairs"].items()):
-        bad.append("%s: its downloads must be exactly these %d artifact/path pairs (with the two signed rapk record downloads, the two signed apk record downloads and Sign's release-signed), each once and spelled exactly (the action trims whitespace from a path, and the uploads hold the Witness record directories): %s" % (lab, len(spec["pairs"]), pairs))
+    if not pairs_ok(pairs, spec["pairs"], spec["optional"]):
+        bad.append("%s: its downloads must be exactly these %d artifact/path pairs (Build's artifacts, both chips' apks, the one Check record and Sign's release-signed; no rapk, no apk comparison; Build's signed apk records may stay), each once and spelled exactly (the action trims whitespace from a path, and the uploads hold the Witness record directories): %s" % (lab, len(spec["pairs"]), pairs))
     if ws != ["W:" + s for s in spec["steps"]]:
         bad.append("%s: the witnessed steps must be exactly %s, in this order, found %s" % (lab, spec["steps"], [w[2:] for w in ws]))
     last_w = max((i for i, k in enumerate(kinds) if k.startswith("W:")), default=-1)
@@ -378,13 +444,14 @@ def release_job(name, j):
 
 def stage(path):
     jobs, bad = load(path).get("jobs") or {}, []
-    for n in ("release-compare", "release-verify") + tuple(JOBS):
+    for n in ("compare", "release-verify", "merge") + tuple(JOBS):
         if n not in jobs:
             bad.append("release.yml has no job %s" % n)
     if bad:
         return bad
-    bad += compare_job(jobs["release-compare"])
+    bad += compare_job(jobs["compare"])
     bad += verify_job(jobs["release-verify"])
+    bad += merge_job(jobs["merge"])
     for n in JOBS:
         bad += release_job(n, jobs[n])
     for n, j in jobs.items():
@@ -406,11 +473,23 @@ def credentials(path):
         bad.append("no verify job found")
     elif j_names_credential(vj) or has_expression(vj.get("steps")):
         bad.append("a step up to release-verify has an env or names a secret or token: the verify job must hold no credential (it holds contents read only)")
-    cj = jobs.get("release-compare")
+    cj = jobs.get("compare")
     if cj is None:
         bad.append("no compare job found")
     elif j_names_credential(cj) or has_expression(cj.get("steps")) or (cj.get("permissions") or {}).get("id-token"):
-        bad.append("compare job: it must hold no credential, no environment and no identity token (the comparison of Rebuild's apks runs without a key)")
+        bad.append("compare job: it must hold no credential, no environment and no identity token (the comparison of the images with the candidate runs without a key)")
+    mj = jobs.get("merge")
+    if mj is None:
+        bad.append("no merge job found")
+    elif mj.get("env") is not None or (mj.get("permissions") or {}).get("id-token") or AWS_NAME.search(yaml.dump(mj)) or re.search(r"DOCKERHUB|APK_RELEASE_SIGNING_KEY", yaml.dump(mj)):
+        bad.append("merge job: the auditor App's token is its only credential: no job env, no identity token, no key, no registry credential")
+    else:
+        for s in mj.get("steps") or []:
+            blob = yaml.dump(s)
+            if re.search(r"secrets\s*(\.|\[)", blob) and not str(s.get("uses", "")).startswith(APP_TOKEN_USES + "@"):
+                bad.append("merge job: a secret is read outside the App token step: %s" % (run_of(s) or s.get("uses", ""))[:80])
+            if "github.token" in blob.replace(" ", "") or re.search(r"github\s*\[", blob):
+                bad.append("merge job: the job token is read (the App's token is the only one): %s" % (run_of(s) or s.get("uses", ""))[:80])
     for n, spec in JOBS.items():
         j = jobs.get(n)
         if j is None:
@@ -472,19 +551,28 @@ def others(root):
             p = j.get("permissions") or {}
             p = p if isinstance(p, dict) else {}
             blob = yaml.dump(j)
-            if "secrets" in j and n not in ("persona-uat-rc", "persona-uat-compliance"):     # the two calls of persona-uat.yml pass their six secrets by name; chain-test-shape.py judges them
+            if "secrets" in j:
                 bad.append("job %s passes secrets to a call" % n)
             if p.get("packages") == "write" and n != "release":
                 bad.append("job %s grants packages write: only the release job may" % n)
             if p.get("contents") == "write" and n != "release":
                 bad.append("job %s grants contents write: only the release job may" % n)
-            if p.get("id-token") and n in ("release", "release-compare", "release-verify"):
+            if p.get("id-token") and n in ("release", "compare", "release-verify", "merge"):
                 bad.append("job %s holds an identity token: the release job holds no KMS role and no id-token, and neither do the jobs around it" % n)
+            if p.get("id-token") == "write" and n not in ID_TOKEN_JOBS:     # REQ-REL-017-AC11
+                bad.append("job %s holds id-token write: only sign and sign-check do (and live-test-release, with its own federation)" % n)
+            if j.get("environment") == "sign" and n not in ("sign", "sign-check"):
+                bad.append("job %s is in the environment sign: only sign and sign-check are" % n)
             if (re.search(r"DOCKERHUB_TOKEN\b|APK_RELEASE_SIGNING_KEY\b", blob) or (n != "live-test-release" and re.search(r"DOCKERHUB_USERNAME\b", blob))) and n != "release":      # live-test-release is a read-only probe holder (REQ-REL-011-AC3 (b)) with their own test credentials
                 bad.append("job %s names a release credential: only the release job holds it" % n)
             if j.get("environment") == "release" and n != "release":
                 bad.append("job %s is in the release environment: only the release job is" % n)
     return bad
+
+
+def needs_of(j):
+    nd = j.get("needs", [])
+    return {nd} if isinstance(nd, str) else set(nd or [])
 
 
 def graph(path):
@@ -495,41 +583,44 @@ def graph(path):
             bad.append("release.yml has no job %s" % n)
     if bad:
         return bad
+    if needs_of(jobs["verify"]):
+        bad.append("verify must need nothing (it is the first job), found %s" % sorted(needs_of(jobs["verify"])))
     for who, want in NEEDS_OF.items():
-        got = jobs[who].get("needs", [])
-        got = {got} if isinstance(got, str) else set(got)
+        got = needs_of(jobs[who])
         if got != want:
             bad.append("%s must need exactly %s, found %s (a failed predecessor stops the release)" % (who, ", ".join(sorted(want)), sorted(got)))
+    if "compare" not in needs_of(jobs["sign"]):
+        bad.append("sign must need compare: compare stops the run when the release images are not the candidate, and sign holds the identity token and the KMS key")
+    def _reach(n, seen=()):
+        return {m for x in needs_of(jobs.get(n) or {}) if x in jobs and x not in seen for m in (x, *_reach(x, seen + (n,)))}
+    for n in ("sign", "sign-check"):
+        if "compare" not in _reach(n):
+            bad.append("%s is reachable from the start without passing compare: sign and sign-check run only after compare" % n)
     for n in CHAIN_JOBS:
         j, cond = jobs[n], str(jobs[n].get("if", "")).strip()
         if n in JOBS:
             if cond != RELEASE_IF:
                 bad.append("job %s must carry exactly the if %s, found %r" % (n, RELEASE_IF, j.get("if")))
-        elif n in ("release-compare", "release-verify"):
+        elif n in ("compare", "release-verify"):
             if cond:
                 bad.append("job %s must carry no if, found %r" % (n, j.get("if")))
         elif NEEDS_SKIPPED.search(cond):
             bad.append("job %s has a status function in its if (it would run after a failed predecessor): %r" % (n, j.get("if")))
+        if n == "build-apk" and not ("inputs.mode == 'snapshot'" in cond and "startsWith(github.ref, 'refs/tags/v')" in cond and not re.search(r"needs\.|github\.event_name|refs/heads|dispatch|dry-run", cond)):
+            bad.append("job build-apk must run in snapshot mode or on a version tag and name no needs.verify, no branch push, no dispatch and no dry run in its if, found %r" % j.get("if"))
         if "continue-on-error" in j or "secrets" in j:
             bad.append("job %s has continue-on-error or secrets" % n)
-    # the tag jobs of the automatic patch release (REQ-REL-009-AC5): decide -> sign-tag -> cut, and patch-notes after cut. The shape of each
-    # job is judged by bin/chain-tag-jobs-test.sh; here only the graph and the one rule that bounds every other job: no job but `cut` creates or
-    # pushes a tag or makes a release (decide, sign-tag, patch-notes and the chain jobs included)
-    for n in ("decide", "sign-tag", "cut", "patch-notes"):
-        if n not in jobs:
-            bad.append("release.yml has no job %s (the automatic patch release: decide, sign-tag, cut, patch-notes)" % n)
-    if bad:
-        return bad
-    for who, want in (("sign-tag", {"decide"}), ("cut", {"decide", "sign-tag"}), ("patch-notes", {"decide", "cut"})):
-        got = jobs[who].get("needs", [])
-        got = {got} if isinstance(got, str) else set(got)
-        if not want <= got:
-            bad.append("%s must need at least %s, found %s" % (who, " and ".join(sorted(want)), sorted(got)))
+    # REQ-REL-017-AC2: every job of the tag path needs verify, directly or through the jobs it needs (release-failed too, which needs them all)
+    def reaches(n, seen=()):   # Build (build-apk, build-assemble) runs beside verify and holds nothing: exempt
+        return "verify" in needs_of(jobs[n]) or any(m in jobs and m not in seen and reaches(m, seen + (n,)) for m in needs_of(jobs[n]))
+    for n in jobs:
+        if n not in ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble") and not reaches(n):   # rebuild runs in snapshot mode only
+            bad.append("job %s does not need verify, directly or through the jobs it needs (no job may start before verify has passed)" % n)
     # matches `gh api repos/o/r/git/refs -f ref=refs/tags/v9.9.9` (the refs API makes a tag); refuses nothing in
-    # `gh api repos/o/r/git/commits/abc` (reading a commit makes no tag)
+    # `gh api repos/o/r/git/commits/abc` (reading a commit makes no tag). No job of release.yml tags: the owner's tag starts the run, and the release itself is made by the scripts
     for n, j in jobs.items():
-        if n != "cut" and re.search(r"git tag|git push|git/(refs|tags)|create-release|gh release create", json.dumps(j)):
-            bad.append("job %s of release.yml creates a tag or a release (git tag, git push, the refs API or gh release create): only the cut job may push a tag" % n)
+        if re.search(r"git tag|git push|git/(refs|tags)|create-release|gh release create", json.dumps(j)):
+            bad.append("job %s of release.yml creates a tag or a release (git tag, git push, the refs API or gh release create): no job's own steps do (the owner's tag starts the run)" % n)
     return bad
 
 
@@ -543,7 +634,7 @@ def verify(path):
         bad.append("the script must start with set -euo pipefail")
     lines = lines[1:] if lines else []
     if len(lines) != len(VERIFY):
-        bad.append("the script has %d commands, %d are required: tag, policy, build, sign, rebuild, check (rule 69's order)" % (len(lines), len(VERIFY)))
+        bad.append("the script has %d commands, %d are required: tag, policy, build, sign, check (rule 69's order; no Rebuild record and no apk comparison since REQ-REL-017-AC10)" % (len(lines), len(VERIFY)))
     for i, rx in enumerate(VERIFY):
         if i < len(lines) and not re.fullmatch(rx, lines[i].strip()):
             bad.append("command %d is not the pinned form: %s" % (i + 1, lines[i].strip()[:110]))

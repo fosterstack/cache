@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-011-AC1, REQ-REL-011-AC2, REQ-REL-011-AC3
+# proves: REQ-REL-011-AC1, REQ-REL-011-AC2, REQ-REL-011-AC3, REQ-REL-017-AC2, REQ-REL-017-AC11, REQ-REL-017-AC15
 # The owner's isolation rule (ratified Oct 21 2026, ops/docs/ratify/2026-10-21-signer-builder-separate-jobs.md): on GitHub-hosted runners
 # the separate job is the isolation unit. AC1: a job that holds a credential (a secrets.* reference, an environment, id-token: write or
 # packages: write) never compiles or builds; govulncheck, which publishes no release binary, is built in a job with no credential and
@@ -22,13 +22,13 @@ COMPILE = re.compile(r"\bgo\s+(?:install|build)\b|goreleaser/goreleaser-action|\
 # Exclusions: none (REQ-REL-011-AC1). The jobs of the release chain are the Build, Rebuild, Check, Sign and Release jobs of release.yml; stage-build.yml, stage-reproducibility.yml, stage-verify.yml,
 # stage-sign.yml and stage-promote.yml no longer exist, so no row names any of them. The stale-row check below stays: a row added later must name a job that exists, and none may name a job of release.yml.
 # The only reusable workflows a credential-holding job may call: release.yml in snapshot mode (the callers' static ceiling, REQ-CHAIN-004-AC14: the sign environment, not the caller's grant, decides what can sign)
-# and persona-uat.yml (release.yml's one call of the release-candidate persona leg, REQ-UAT-001-AC6: identity token for the persona federation only).
+# and persona-uat.yml (the persona leg's federation, REQ-UAT-001-AC6: identity token for the persona federation only; release.yml no longer calls it, REQ-REL-017-AC11).
 CREDENTIAL_CALLEES = ("release.yml", "persona-uat.yml")
 # the build side of release.yml (REQ-CHAIN-004-AC1, REQ-CHAIN-005-AC1, REQ-CHAIN-006-AC1): each its own job, each declaring its OWN permissions block (the workflow-level block is empty) and holding no credential
-BUILD_SIDE_JOBS = ("build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble", "check-govulncheck", "check")
-# the sign jobs of release.yml (REQ-CHAIN-001-AC9): the only jobs that may hold the sign environment; they build nothing (AC1 above applies to them like to every credential holder)
-SIGN_JOBS = ("sign", "sign-rebuild", "sign-check")
-SIGN_ENV_JOBS = SIGN_JOBS + ("sign-tag",)      # the four jobs of release.yml in the environment sign; sign-tag (REQ-REL-009) holds contents read and id-token write, no secret
+BUILD_SIDE_JOBS = ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble", "check-govulncheck", "check", "compare")      # verify and compare (REQ-REL-017-AC2, AC10) hold no key, no secret and no environment either
+# the sign jobs of release.yml (REQ-CHAIN-001-AC9, REQ-REL-017-AC11): the only jobs that may hold the sign environment; they build nothing (AC1 above applies to them like to every credential holder)
+SIGN_JOBS = ("sign", "sign-check")
+SIGN_ENV_JOBS = SIGN_JOBS      # the two jobs of release.yml in the environment sign (sign-rebuild and sign-tag are gone)
 EXCLUDED_AC1 = {}
 # ci.yml test: the one required Go test job builds twice, without a credential, to /dev/null and to /tmp (neither is shipped): the static build and the -fips variant build, which had
 # their own jobs until the test, coverage, vendor and fips140-only jobs became one (audit row C-F7). Neither build is a release artifact.
@@ -173,9 +173,9 @@ for f in sorted(glob.glob(os.path.join(wf, "*.y*ml"))):
                 bad.append("%s/%s declares no permissions of its own: every job of the release chain keeps its own minimal block" % (key[0], jn))
             if w:
                 bad.append("%s/%s is a build-side job of release.yml and holds %s: only the sign jobs hold a credential" % (key[0], jn, ", ".join(w)))
-        # the sign environment belongs to the four sign jobs of release.yml alone
+        # the sign environment belongs to the two sign jobs of release.yml alone
         if j.get("environment") == "sign" and not (key[0] == "release.yml" and jn in SIGN_ENV_JOBS):
-            bad.append("%s/%s is in the environment sign but is not one of the four sign jobs of release.yml" % key)
+            bad.append("%s/%s is in the environment sign but is not one of the two sign jobs of release.yml" % key)
         callee = os.path.basename(str(j.get("uses") or ""))
         if j.get("uses") and w and not (str(j.get("uses")).startswith("./.github/workflows/") and callee in CREDENTIAL_CALLEES):
             bad.append("%s/%s holds %s and calls a reusable workflow that is not release.yml's local file (%s): the callee could build with the caller's credentials" % (key[0], jn, ", ".join(w), j.get("uses")))
@@ -259,12 +259,12 @@ if EXCLUDED_AC1:
     bad.append("EXCLUDED_AC1 is not empty: no job is exempt from AC1 (REQ-REL-011-AC1: there is no exclusion)")
 # the release chain's jobs all exist under the names the English gives them, and release.yml reaches no reusable workflow
 rel_jobs = {k[1] for k in jobs_seen if k[0] == "release.yml"}
-for need in BUILD_SIDE_JOBS + SIGN_JOBS + ("release-compare", "release-verify", "release"):
+for need in BUILD_SIDE_JOBS + SIGN_JOBS + ("verify", "compare", "release-verify", "release", "merge"):
     if need not in rel_jobs:
         bad.append("release.yml has no job %s" % need)
 for k_, j_ in jobs_seen.items():
-    if k_[0] == "release.yml" and j_.get("uses") and j_.get("uses") != "./.github/workflows/persona-uat.yml":
-        bad.append("release.yml/%s calls a reusable workflow (%s): the release is one file (its one call is persona-uat.yml)" % (k_[1], j_.get("uses")))
+    if k_[0] == "release.yml" and j_.get("uses"):
+        bad.append("release.yml/%s calls a reusable workflow (%s): the release is one file (it calls no workflow: the persona calls are gone, REQ-REL-017-AC11)" % (k_[1], j_.get("uses")))
 for gone in ("stage-build.yml", "stage-sign.yml", "stage-verify.yml", "stage-promote.yml", "stage-reproducibility.yml"):
     if os.path.exists(os.path.join(wf, gone)):
         bad.append("%s still exists" % gone)
@@ -413,7 +413,7 @@ edit("release.yml", lambda s: in_job(s, "'$job'", r"(    permissions:\n)", r"\1 
   mutate "release.yml job $job runs bin/witnessed.sh (keyless) instead of witnessed-local.sh" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      - name: mutant\n        run: bash bin/witnessed.sh x bin/x.sh\n", regex=True))'
 done
-for job in build-apk build-assemble rebuild-apk rebuild-assemble check-govulncheck check; do
+for job in verify build-apk build-assemble rebuild-apk rebuild-assemble check-govulncheck check compare; do
   want_msg="is a build-side job of release.yml and holds"
   mutate "release.yml build-side job $job holds the environment sign" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    runs-on:)", "    environment: sign\n\\1", regex=True))'
@@ -423,14 +423,14 @@ edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      -
   mutate "release.yml build-side job $job declares no permissions of its own (the workflow-level block is empty)" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"    permissions:\n(?:      [a-z-]+: [a-z]+\n)+", "", regex=True))'
 done
-for job in sign sign-rebuild sign-check; do
+for job in sign sign-check; do
   want_msg="and builds in the step"
   mutate "release.yml sign job $job builds (go build): a credential holder never compiles" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      - name: mutant\n        run: go build ./...\n", regex=True))'
   mutate "release.yml sign job $job installs govulncheck (a hidden build)" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      - name: mutant\n        run: bash bin/install-scanner.sh govulncheck\n", regex=True))'
 done
-want_msg="is in the environment sign but is not one of the four sign jobs"
+want_msg="is in the environment sign but is not one of the two sign jobs"
 mutate "release.yml release job is placed in the environment sign" '
 edit("release.yml", lambda s: in_job(s, "release", r"    environment: release\n", "    environment: sign\n", regex=True))'
 want_msg="and builds in the step"
@@ -438,16 +438,16 @@ for job in release; do
   mutate "release.yml the $job job builds (go build): it holds the release environment and packages write" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      - name: mutant\n        run: go build ./...\n", regex=True))'
 done
-want_msg="is in the environment sign but is not one of the four sign jobs"
+want_msg="is in the environment sign but is not one of the two sign jobs"
 mutate "ci.yml lint is placed in the environment sign" '
 edit("ci.yml", lambda s: re.sub(r"(  lint:.*?)(    runs-on:)", lambda m: m.group(1) + "    environment: sign\n" + m.group(2), s, count=1, flags=re.S))'
-for job in decide cut patch-notes; do
-  want_msg="is in the environment sign but is not one of the four sign jobs"
-  mutate "release.yml tag job $job is a fifth job in the environment sign" '
+for job in verify compare merge; do
+  want_msg="is in the environment sign but is not one of the two sign jobs"
+  mutate "release.yml job $job is a third job in the environment sign" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    runs-on:[^\n]*\n)(?:    environment: agent\n)?", r"\1    environment: sign\n", regex=True))'
 done
-want_msg="is in the environment sign but is not one of the four sign jobs"
-mutate "release.yml gains a fifth job in the environment sign" '
+want_msg="is in the environment sign but is not one of the two sign jobs"
+mutate "release.yml gains a third job in the environment sign" '
 edit("release.yml", lambda s: s.rstrip("\n") + "\n\n  fifth:\n    runs-on: ubuntu-24.04\n    environment: sign\n    permissions:\n      contents: read\n    steps:\n      - run: echo hi\n")'
 want_msg=""
 # fail closed (round 2, reviewer A): a job that holds a credential never runs a script whose path is built from a variable under bin/ (bash "bin/${helper}-local.sh" would hide the wrapper and the build from the rules above)
@@ -728,7 +728,7 @@ bad = []
 for n in ("DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"):
     if set(R.get(n, {})) != {(rel, "release")}:
         bad.append("%s rows are %s, not the release job alone" % (n, sorted(j for _f, j in R.get(n, {}))))
-if any((rel, j) in R.get("GH_TOKEN", {}) for j in ("sign", "sign-rebuild", "sign-check")):
+if any((rel, j) in R.get("GH_TOKEN", {}) for j in ("sign", "sign-check")):
     bad.append("GH_TOKEN is bound at a sign job")
 print("; ".join(bad)); sys.exit(1 if bad else 0)
 PY

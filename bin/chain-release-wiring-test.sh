@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-007-AC1, REQ-CHAIN-007-AC2, REQ-CHAIN-007-AC3, REQ-CHAIN-007-AC4, REQ-CHAIN-007-AC6, REQ-CHAIN-007-AC7, REQ-CHAIN-007-AC8, REQ-CHAIN-007-AC9, REQ-CHAIN-007-AC10, REQ-CHAIN-007-AC11, REQ-CHAIN-007-AC12, REQ-CHAIN-007-AC13, REQ-CHAIN-007-AC14, REQ-CHAIN-007-AC16, REQ-CHAIN-005-AC4, REQ-REL-009-AC5
+# proves: REQ-CHAIN-007-AC1, REQ-CHAIN-007-AC2, REQ-CHAIN-007-AC3, REQ-CHAIN-007-AC4, REQ-CHAIN-007-AC6, REQ-CHAIN-007-AC7, REQ-CHAIN-007-AC8, REQ-CHAIN-007-AC9, REQ-CHAIN-007-AC10, REQ-CHAIN-007-AC11, REQ-CHAIN-007-AC12, REQ-CHAIN-007-AC13, REQ-CHAIN-007-AC14, REQ-CHAIN-007-AC16, REQ-CHAIN-005-AC4, REQ-REL-017-AC2, REQ-REL-017-AC10, REQ-REL-017-AC11, REQ-REL-017-AC12, REQ-REL-017-AC15, REQ-REL-017-AC17
 #
 # Release, static half. Runs on ubuntu-24.04 or macOS with: bash, python3 + PyYAML (apt: python3-yaml). No
 # network, no secrets, no keys.
@@ -54,61 +54,65 @@ REG = {"DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME }}", "DOCKERHUB_TOK
 GUARD = "inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))"
 REL_COND = "    if: ${{ " + GUARD + " }}\n"
 KMS_REF = "awskms:///alias/fosterstack-release-signing"
-COMPARE_D = (("apk-ubuntu-24.04", "apks/ubuntu-24.04"), ("apk-ubuntu-24.04-arm", "apks/ubuntu-24.04-arm"), ("rapk-ubuntu-24.04", "rapks/ubuntu-24.04"), ("rapk-ubuntu-24.04-arm", "rapks/ubuntu-24.04-arm"),
-             ("signed-witness-rapk-ubuntu-24.04", "witness-rapk-ubuntu-24.04"), ("signed-witness-rapk-ubuntu-24.04-arm", "witness-rapk-ubuntu-24.04-arm"))
 def down_list(*pairs): return "".join(dn(n, p) for n, p in pairs)
-BUILD_D = (("signed-witness-build", "witness-build"), ("digests", "witness-build"), ("items", "witness-build"), ("signed-witness-rebuild", "witness-rebuild"))
-CHECK_D = (("signed-witness-check-ubuntu-24.04", "witness-check/ubuntu-24.04"), ("signed-witness-check-ubuntu-24.04-arm", "witness-check/ubuntu-24.04-arm"),
-           ("check-results-ubuntu-24.04", "check-results/ubuntu-24.04"), ("check-results-ubuntu-24.04-arm", "check-results/ubuntu-24.04-arm"))
+BUILD_D = (("signed-witness-build", "witness-build"), ("digests", "witness-build"), ("items", "witness-build"))   # no Rebuild record (REQ-REL-017-AC10)
+CHECK_D = (("signed-witness-check-ubuntu-24.04", "witness-check/ubuntu-24.04"), ("check-results-ubuntu-24.04", "check-results/ubuntu-24.04"))   # one chip, one record (REQ-REL-017-AC12)
 APK_D = (("apk-ubuntu-24.04", "apks/ubuntu-24.04"), ("apk-ubuntu-24.04-arm", "apks/ubuntu-24.04-arm"))
-VER_D = BUILD_D + CHECK_D + (("provenance", "provenance"), ("apk-compare", "apk-compare"), ("signed-witness-rapk-ubuntu-24.04", "witness-rapk-ubuntu-24.04"), ("signed-witness-rapk-ubuntu-24.04-arm", "witness-rapk-ubuntu-24.04-arm"), ("signed-witness-apk-ubuntu-24.04", "witness-apk-ubuntu-24.04"), ("signed-witness-apk-ubuntu-24.04-arm", "witness-apk-ubuntu-24.04-arm"))      # what release-verify reads: the records of Build, Rebuild and both Check chips, Check's results, the provenance and the comparison
+APKREC_D = (("signed-witness-apk-ubuntu-24.04", "witness-apk-ubuntu-24.04"), ("signed-witness-apk-ubuntu-24.04-arm", "witness-apk-ubuntu-24.04-arm"))   # allowed, not required: they fed only the apk comparison
+VER_D = BUILD_D + CHECK_D + (("provenance", "provenance"),)      # what release-verify reads: the records of Build and the one Check chip, Check's results and the provenance
 REL_D = VER_D + (("dist", "dist"), ("images", "images")) + APK_D + (("release-signed", "release-signed"),)   # the release job: the verified records, what the later steps use (Build's artifacts only, never a rapk), and Sign's release-signed
 STEPS6 = ("release-verify", "release-apks", "release-publish", "release-sign", "release-postverify", "release-assets")   # postverify before assets: the GitHub release is created only after postverify passed
 def up_paths(name, *paths): return f"      - uses: {UPL}\n        with:\n          name: {name}\n          path: |-\n" + "".join(f"            {p}\n" for p in paths)
 def up_checked(name, path=None): return f"      - uses: {UPL}\n        with:\n          name: {name}\n          path: {path or name}\n          if-no-files-found: error\n"
 def head(): return f"      - uses: {CHK}\n        with:\n          persist-credentials: false\n"
-# REQ-CHAIN-007-AC1 (signer and builder never share a machine), as the jobs of release.yml now are: `release-compare` holds contents read ONLY (no id-token, no environment, no
-# secret): it receives Build's and Rebuild's apks, runs bin/release-compare.sh as a plain step and uploads the small result apk-compare. `release-verify` needs it and holds contents read only (it runs release-verify under the
-# local Witness script with a throwaway key: no identity token), no environment, no secret. `release` needs both, holds the environment release, contents write and packages write and NO id-token, no KMS role and no AWS name,
+APPTOK = "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v2.0.6"
+MERGE_IF = "    if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}\n"
+# REQ-CHAIN-007-AC1 (signer and builder never share a machine) and REQ-REL-017-AC10, AC15, as the jobs of release.yml now are: `compare` holds contents read ONLY (no id-token, no environment, no
+# secret): it receives the verify job's candidate and Build's digest list and runs bin/release-candidate-compare.sh as a plain step. `release-verify` needs compare, sign and sign-check and holds contents read only (it runs release-verify under the
+# local Witness script with a throwaway key: no identity token), no environment, no secret. `release` needs verify, compare, release-verify and hostile-verdict, holds the environment release, contents write and packages write and NO id-token, no KMS role and no AWS name,
 # receives Build's artifacts only (never a rapk) and Sign's release-signed, re-runs release-verify first on its own downloads before any credential step, and runs its six steps under bin/witnessed.sh (a throwaway key).
+# `merge` needs release, runs in the environment agent with contents read and holds the auditor App's token as its only credential.
 stage = ("name: 'Release'\non:\n  workflow_call:\npermissions: {}\njobs:\n"
-         "  release-compare:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    needs: [check, sign, sign-rebuild, sign-check]\n    steps:\n" + head()
-         + down_list(*COMPARE_D) + "      - name: compare Build's and Rebuild's apks\n        run: bash bin/release-compare.sh\n" + up_checked("apk-compare")
-         + "  release-verify:\n    needs: release-compare\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n" + head()
+         "  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n" + head()
+         + dn("candidate", ".") + dn("digests", "witness-build") + "      - name: the release image must be the candidate, bit for bit\n        run: bash bin/release-candidate-compare.sh candidate.json witness-build/digests.json\n"
+         + "  release-verify:\n    needs: [compare, sign, sign-check]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n" + head()
          + inst("witness") + down_list(*VER_D) + wit("release-verify", {}, "witnessed-local.sh") + renv("release-verify", True) + up_checked("witness-release-verify") + up_checked("release-policy", "policy.json")
-         + "  release:\n    needs: [release-verify, release-compare, hostile-verdict]\n" + REL_COND + "    runs-on: ubuntu-24.04\n    timeout-minutes: 60\n    concurrency:\n      group: release-publish\n      cancel-in-progress: false\n    environment: release\n"
+         + "  release:\n    needs: [verify, compare, release-verify, hostile-verdict]\n" + REL_COND + "    runs-on: ubuntu-24.04\n    timeout-minutes: 60\n    concurrency:\n      group: release-publish\n      cancel-in-progress: false\n    environment: release\n"
          + "    permissions:\n      contents: write\n      packages: write\n    steps:\n" + head()
          + inst("witness") + inst("cosign") + inst("crane") + down_list(*REL_D)
          + wit("release-verify", {}) + wit("release-apks", {}) + wit("release-publish", REG) + wit("release-sign", REG) + wit("release-postverify", {}) + wit("release-assets", {"GH_TOKEN": "${{ github.token }}"})
-         + "".join(renv(x, True) for x in STEPS6) + up("release-evidence") + up_paths("witness-release", *["witness-" + x for x in STEPS6]))
+         + "".join(renv(x, True) for x in STEPS6) + up("release-evidence") + up_paths("witness-release", *["witness-" + x for x in STEPS6])
+         + "  merge:\n    needs: release\n" + MERGE_IF + "    runs-on: ubuntu-24.04\n    environment: agent\n    permissions:\n      contents: read\n    steps:\n"
+         + f"      - uses: {CHK}\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n"
+         + f"      - name: mint the auditor App's token\n        id: app-token\n        uses: {APPTOK}\n        with:\n          app-id: ${{{{ secrets.AUDITOR_APP_ID }}}}\n          private-key: ${{{{ secrets.AUDITOR_APP_PRIVATE_KEY }}}}\n          repositories: cache\n          permission-contents: write\n"
+         + "      - name: merge the tagged commit into main, then main into develop\n        env:\n          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n          TAG: ${{ github.ref_name }}\n          COMMIT: ${{ github.sha }}\n"
+         + "        run: |\n          set -euo pipefail\n          bash bin/release-merge.sh main \"$COMMIT\" incoming \"Merge $TAG into main\"\n          bash bin/release-merge.sh develop \"$(git rev-parse origin/main)\" keep \"Merge main into develop\"\n")
 open(w + "/stage.yml", "w").write(stage)
 def gjob(n, needs=None, cond=None):
     return f"  {n}:\n" + (f"    needs: {needs}\n" if needs else "") + (f"    if: {cond}\n" if cond else "") + "    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n"
 NOSNAP = "${{ inputs.mode != 'snapshot' }}"
 GATE_S = "${{ " + GUARD + " }}"
-open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v*\"]\npermissions: {}\njobs:\n" +
-    gjob("decide") + "  sign-tag:\n    needs: decide\n    runs-on: ubuntu-24.04\n    environment: sign\n    steps:\n      - run: echo hi\n" + gjob("cut", "[decide, sign-tag]") + gjob("patch-notes", "[decide, cut]") + gjob("build-apk") + gjob("build-assemble", "build-apk") + gjob("sign", "build-assemble", GATE_S)
-    + gjob("rebuild-apk", "build-assemble") + gjob("rebuild-assemble", "rebuild-apk") + gjob("sign-rebuild", "[build-assemble, rebuild-assemble, sign]", GATE_S)
-    + gjob("check-govulncheck", None, NOSNAP) + gjob("check", "[check-govulncheck, build-assemble]", NOSNAP) + gjob("sign-check", "[build-assemble, check, sign]", GATE_S)
-    + gjob("release-compare", "[check, sign, sign-rebuild, sign-check]") + gjob("release-verify", "release-compare")
-    + gjob("release", "[release-verify, release-compare, hostile-verdict]", GATE_S))
+# the graph fixture: the jobs of the v0.4 release.yml (REQ-REL-017-AC2) with the needs and the ifs the graph judge reads
+BAPKIF = "${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}"   # build-apk needs nothing: it runs beside verify, in snapshot mode or on a version tag
+open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v*.*.*\", \"!v*-g*\"]\n  workflow_call:\npermissions: {}\njobs:\n" +
+    gjob("verify", None, NOSNAP) + gjob("build-apk", None, BAPKIF) + gjob("build-assemble", "build-apk") + gjob("sign", "[build-assemble, compare, verify]", GATE_S)
+    + gjob("rebuild-apk", "build-assemble", "${{ inputs.mode == 'snapshot' }}") + gjob("rebuild-assemble", "rebuild-apk", "${{ inputs.mode == 'snapshot' }}")
+    + gjob("check-govulncheck", "verify", NOSNAP) + gjob("check", "[check-govulncheck, build-assemble]", NOSNAP) + gjob("sign-check", "[build-assemble, check, sign]", GATE_S)
+    + gjob("hostile-verify", "sign") + gjob("hostile-verdict", "hostile-verify")
+    + gjob("compare", "[verify, build-assemble]") + gjob("release-verify", "[compare, sign, sign-check]")
+    + gjob("release", "[verify, compare, release-verify, hostile-verdict]", GATE_S) + gjob("merge", "release", GATE_S) + gjob("live-test-release", "release")
+    + gjob("release-failed", "[verify, build-apk, build-assemble, sign, check-govulncheck, check, sign-check, hostile-verify, hostile-verdict, compare, release-verify, release, merge, live-test-release]", NOSNAP))
 # the other workflow files: no packages write, no secrets, no release environment; release.yml is the fixture of the stage judge
 os.makedirs(w + "/o/.github/workflows", exist_ok=True)
 for n in ("scan", "ci", "persona-uat"):
     open(f"{w}/o/.github/workflows/{n}.yml", "w").write("name: x\non:\n  workflow_call:\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: bash bin/witnessed.sh j bin/j.sh\n")
 open(w + "/o/.github/workflows/release.yml", "w").write(stage)
-# bin/release-verify.sh: tag, policy, four stage-starts
+# bin/release-verify.sh: tag, policy, three stage-starts, check-list, bind-check (no Rebuild record, no apk comparison: REQ-REL-017-AC10)
 V = ['for f in release-key-manifest.json release-key-manifest.sig release-key-root.pub; do [ -f ".github/policy/$f" ] && [ ! -L ".github/policy/$f" ] || { echo "release-verify: .github/policy/$f is missing: the release is refused before any credential step" >&2; exit 1; }; done',
      'python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json --tag "$GITHUB_REF_NAME" --out policy.json',
      "python3 -I -B bin/chain-verify.py stage-start --stage release --previous build --record witness-build/build-collection.json --digests witness-build/digests.json --policy policy.json",
      "python3 -I -B bin/chain-verify.py bind-items --policy policy.json --record witness-build/build-collection.json --items witness-build/items.json",
      "python3 -I -B bin/chain-verify.py stage-start --stage release --previous sign --record provenance/provenance.json --digests witness-build/digests.json --policy policy.json --rekor-entries provenance/provenance.rekor.json",
-     "python3 -I -B bin/chain-verify.py stage-start --stage release --previous rebuild --record witness-rebuild/rebuild-collection.json --digests witness-build/digests.json --policy policy.json",
-     "python3 -I -B bin/chain-verify.py apk-compare --policy policy.json --record witness-rebuild/rebuild-collection.json --file apk-compare/apk-compare.json --digests witness-build/digests.json"
-     " --rapk witness-rapk-ubuntu-24.04/rapk-collection.json"
-     " --rapk witness-rapk-ubuntu-24.04-arm/rapk-collection.json"
-     " --build-apk witness-apk-ubuntu-24.04/apk-collection.json"
-     " --build-apk witness-apk-ubuntu-24.04-arm/apk-collection.json",
      "python3 -I -B bin/chain-verify.py check-list --policy policy.json --digests witness-build/digests.json --dir witness-check",
      # the govulncheck stream Release hands the evidence step is the ubuntu-24.04 runner's, bound as a product of that runner's scanners record under Check's identity
      "python3 -I -B bin/chain-verify.py bind-check --policy policy.json --record witness-check/ubuntu-24.04/witness-scanners/scanners-collection.json --digests witness-build/digests.json --file check-results/ubuntu-24.04/govulncheck.json --product check-results/govulncheck.json"]
@@ -204,7 +208,7 @@ PYX
 m() { # m NAME REGEX REPL WORD LABEL
   if mutate "$work/stage.yml" "$work/$1.yml" "$2" "$3"; then expect caught "$5" "$4" stage "$work/$1.yml"; fi
 }
-m s_job2    '=jobs:\n  release-compare:'                    'jobs:\n  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: bash bin/witnessed.sh release-publish bin/release-publish.sh\n  release-compare:' 'only release-verify'  "AC1 a fifth job that runs a release step"
+m s_job2    '=jobs:\n  compare:'                    'jobs:\n  extra:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: bash bin/witnessed.sh release-publish bin/release-publish.sh\n  compare:' 'only release-verify'  "AC1 a fifth job that runs a release step"
 m s_selfh   'runs-on: ubuntu-24.04'                         'runs-on: self-hosted'                                   'ubuntu-24.04'       "AC1 a self-hosted runner"
 m s_envnone '    environment: release\n'                     ''                                                       'environment'        "AC1 no environment (the credentials would not be protected)"
 m s_envoth  'environment: release'                          'environment: agent'                                     'environment'        "AC1 another environment"
@@ -220,10 +224,8 @@ m s_needs   '    environment: release\n'                     '    environment: r
 m s_unp     'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' 'actions/checkout@v4'                          'digest-pinned'      "AC1 an unpinned checkout"
 m s_persist 'persist-credentials: false'                    'persist-credentials: true'                              'persist-credentials' "AC1 persisted credentials"
 m s_dlname  'name: provenance\n          path: provenance' 'name: not-listed\n          path: provenance'             'download-artifact'  "AC1 a download outside the allowlist"
-m s_noarm   '(  release:\n.*?)      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: signed-witness-check-ubuntu-24.04-arm\n          path: witness-check/ubuntu-24.04-arm\n' '\1' 'release job' "AC16 the second chip's Check record is not downloaded by the release job (check-list would refuse the release, so the stage must fetch both)"
 m s_nocr    '(  release:\n.*?)      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: check-results-ubuntu-24.04\n          path: check-results/ubuntu-24.04\n' '\1' 'release job' "G the ubuntu-24.04 runner's Check results (check-results/ubuntu-24.04/govulncheck.json) are not downloaded: release-sign would have no file to pass"
 m s_crpath  '=name: check-results-ubuntu-24.04\n          path: check-results/ubuntu-24.04' 'name: check-results-ubuntu-24.04\n          path: witness-check/ubuntu-24.04' 'check-results-ubuntu-24.04' "G the results land inside witness-check/ (check-list refuses a stray file there)"
-m s_armpath '=path: witness-check/ubuntu-24.04-arm'          'path: witness-ubuntu-24.04-arm'                          'signed-witness-check-ubuntu-24.04-arm' "AC16 the second chip's record lands outside witness-check/ (check-list reads witness-check/<runner>/)"
 m s_dlbin   'name: images\n          path: images'        'name: images\n          path: bin'                           'download-artifact'  "AC1 a download into bin/"
 m s_dlgh    'name: dist\n          path: dist'            'name: dist\n          path: .github'                       'download-artifact'  "AC1 a download into .github/"
 m s_upname  '=name: witness-release\n          path: |-'    'name: anything\n          path: |-'                  'upload-artifact'  "AC1 an upload outside the allowlist"
@@ -257,76 +259,104 @@ m s_apkoinst 'install crane\n        run: bash bin/install-scanner.sh crane\n' '
 m s_melscan2 'install crane\n        run: bash bin/install-scanner.sh crane\n' 'install crane\n        run: bash bin/install-scanner.sh crane\n      - name: install melange\n        run: bash bin/install-scanner.sh melange\n' 'none of checkout' "AC1 melange fetched by the scanner installer after crane is refused"
 m s_btcos   'install cosign\n        run: bash bin/install-scanner.sh cosign' 'install cosign\n        run: bash bin/install-build-tools.sh cosign' 'none of checkout' "AC1 cosign fetched by the build-tools installer is refused (the three tools come from the scanner installer)"
 # the verify and release jobs
-m s_vwrite   '=  release-verify:\n    needs: release-compare\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-verify:\n    needs: release-compare\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n'  'verify'  "AC1 (Astra R6) the verify job holds contents write"
-m s_vpkg     '=  release-verify:\n    needs: release-compare\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-verify:\n    needs: release-compare\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      packages: write\n'  'verify'  "AC1 (Astra R6) the verify job holds packages write"
-m s_vnoid    '=  release-verify:\n    needs: release-compare\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-verify:\n    needs: release-compare\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write\n'  'verify'  "AC1 (handoff 0713 P2) the verify job holds id-token write (it runs the local Witness script and must not be able to assume the signing role)"
-m s_venv     '=  release-verify:\n    needs: release-compare\n    runs-on: ubuntu-24.04\n' '  release-verify:\n    needs: release-compare\n    environment: release\n    runs-on: ubuntu-24.04\n'  'verify'  "AC1 (Astra R6) the verify job is in the release environment (it would see its secrets)"
+m s_vwrite   '=  release-verify:\n    needs: [compare, sign, sign-check]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-verify:\n    needs: [compare, sign, sign-check]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n'  'verify'  "AC1 (Astra R6) the verify job holds contents write"
+m s_vpkg     '=  release-verify:\n    needs: [compare, sign, sign-check]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-verify:\n    needs: [compare, sign, sign-check]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      packages: write\n'  'verify'  "AC1 (Astra R6) the verify job holds packages write"
+m s_vnoid    '=  release-verify:\n    needs: [compare, sign, sign-check]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-verify:\n    needs: [compare, sign, sign-check]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write\n'  'verify'  "AC1 (handoff 0713 P2) the verify job holds id-token write (it runs the local Witness script and must not be able to assume the signing role)"
+m s_venv     '=  release-verify:\n    needs: [compare, sign, sign-check]\n    runs-on: ubuntu-24.04\n' '  release-verify:\n    needs: [compare, sign, sign-check]\n    environment: release\n    runs-on: ubuntu-24.04\n'  'verify'  "AC1 (Astra R6) the verify job is in the release environment (it would see its secrets)"
 m s_vcos     '=install witness\n        run: bash bin/install-scanner.sh witness\n      - uses' 'install witness\n        run: bash bin/install-scanner.sh witness\n      - name: install cosign\n        run: bash bin/install-scanner.sh cosign\n      - uses' 'verify' "AC1 (Astra R6) the verify job installs a tool it does not need"
 m s_vnorv    'release-verify bin/release-verify.sh'            'release-apks bin/release-apks.sh'                                      'verify'  "AC1 (Astra R6) the verify job's Witness step is not release-verify"
 m s_vgone    '(?s)  release-verify:\n.*?(?=  release:\n)'              ''                                                                      'verify'  "AC1 (Astra R6) there is no verify job (the credentials job would verify only in itself)"
-m s_rnoneeds '=  release:\n    needs: [release-verify, release-compare, hostile-verdict]\n' '  release:\n'                                          'needs'   "AC1 (Astra R6) the release job does not need verify"
-m s_rneedsot '=needs: [release-verify, release-compare, hostile-verdict]'                       'needs: build'                                                          'needs'   "AC1 (Astra R6) the release job needs another job than verify"
-m s_rnoif    '(  release:\n    needs: \[release-verify, release-compare, hostile-verdict\]\n)    if: [^\n]*\n' '\1'                                                   'job'     "AC1 (Astra R6) the release job has no if (it would run outside a v* tag push of release.yml)"
+m s_rnoneeds '=  release:\n    needs: [verify, compare, release-verify, hostile-verdict]\n' '  release:\n'                                          'needs'   "AC1 (Astra R6) the release job does not need verify"
+m s_rneedsot '=needs: [verify, compare, release-verify, hostile-verdict]'                       'needs: build'                                                          'needs'   "AC1 (Astra R6) the release job needs another job than verify"
+m s_rnoif    '(  release:\n    needs: \[verify, compare, release-verify, hostile-verdict\]\n)    if: [^\n]*\n' '\1'                                                   'job'     "AC1 (Astra R6) the release job has no if (it would run outside a v* tag push of release.yml)"
 for jn in release; do
-  m "s_${jn}_xrc" "(  ${jn}:\n    needs: \[release-verify, release-compare, hostile-verdict\]\n    if: [^\n]*?) \}\}\n" '\1 && !contains(github.ref_name, "-") }}\n' 'carry exactly the job-level if' "AC14 the job $jn carries a tag-name rule after guard S (its if is guard S exactly)"
+  m "s_${jn}_xrc" "(  ${jn}:\n    needs: \[verify, compare, release-verify, hostile-verdict\]\n    if: [^\n]*?) \}\}\n" '\1 && !contains(github.ref_name, "-") }}\n' 'carry exactly the job-level if' "AC14 the job $jn carries a tag-name rule after guard S (its if is guard S exactly)"
   m "s_${jn}_npush" "(  ${jn}:\n.*?)github\.event_name == .push. && " '\1' 'carry exactly the job-level if' "AC14 the job $jn is not guarded by a push in its if (guard S is cut)"
 done
 
-# ---- signer and builder never share a machine (ratify 2026-10-21-signer-builder-separate-jobs): the
-# comparison of Build's and Rebuild's apks is the `compare` job, which holds no key, no token and
-# no environment; the jobs that hold the id-token or the signing key and the publish credentials never receive a rapk, and each build is its own job (the compare job runs no build script) ------------
-m c_novneed '=  release-verify:\n    needs: release-compare\n'                  '  release-verify:\n'                                           'needs'   "SIGNER the verify job does not need the compare job"
-m c_order   '=  release-compare:\n'                                    '  zzz:\n'                                              'no job release-compare'  "SIGNER the compare job is missing (a job of another name stands in)"
-m c_nocneed '=    needs: [check, sign, sign-rebuild, sign-check]\n'  ''                                                       'compare job'  "SIGNER the compare job does not wait for the signed records it reads"
-m c_env     '=  release-compare:\n    runs-on: ubuntu-24.04\n'           '  release-compare:\n    environment: release\n    runs-on: ubuntu-24.04\n' 'compare job' "SIGNER the compare job is in the release environment"
-m c_nosigned '=      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: signed-witness-rapk-ubuntu-24.04-arm\n          path: witness-rapk-ubuntu-24.04-arm\n' '' 'exactly' "SIGNER the compare job lacks the signed rapk record of the arm runner (it could not bind Rebuild's apks to a record Sign signed)"
-m c_badpath '=          name: signed-witness-rapk-ubuntu-24.04\n          path: witness-rapk-ubuntu-24.04\n' '          name: signed-witness-rapk-ubuntu-24.04\n          path: rapks/ubuntu-24.04\n' 'exactly' "SIGNER the signed rapk record is downloaded over the rapk files"
-m c_idt     '=  release-compare:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-compare:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write\n' 'compare job' "SIGNER the compare job holds the id-token (an OIDC token can get a signing certificate)"
-m c_wr      '=  release-compare:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-compare:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n' 'compare job' "SIGNER the compare job holds contents write"
-m c_pk      '=  release-compare:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-compare:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      packages: write\n' 'compare job' "SIGNER the compare job holds packages write"
-m c_self    '=  release-compare:\n    runs-on: ubuntu-24.04\n'           '  release-compare:\n    runs-on: self-hosted\n'               'compare job' "SIGNER the compare job runs on a self-hosted runner"
-m c_jenv    '=  release-compare:\n    runs-on: ubuntu-24.04\n'           '  release-compare:\n    env: {X: y}\n    runs-on: ubuntu-24.04\n' 'compare job' "SIGNER a job env on the compare job"
-m c_senv    '=        run: bash bin/release-compare.sh\n'         '        env:\n          X: y\n        run: bash bin/release-compare.sh\n' 'compare job' "SIGNER an env on the compare step"
-m c_sec     '=        run: bash bin/release-compare.sh\n'         '        env:\n          GH_TOKEN: ${{ secrets.X }}\n        run: bash bin/release-compare.sh\n' 'compare job' "SIGNER a secret on the compare step"
-m c_wit     '=        run: bash bin/release-compare.sh\n'         '        run: bash bin/witnessed.sh release-compare bin/release-compare.sh\n' 'compare job' "SIGNER the compare step through Witness (Witness signs through the id-token the job must not hold)"
-m c_build   '=        run: bash bin/release-compare.sh\n'         '        run: bash bin/build-apk.sh --out x\n'   'compare job' "SIGNER a build script in the compare job (each build is its own job)"
-m c_if      '=        run: bash bin/release-compare.sh\n'         "        if: \${{ always() }}\n        run: bash bin/release-compare.sh\n" 'compare job' "SIGNER an if on the compare step (it could be skipped)"
-m c_2steps  '=        run: bash bin/release-compare.sh\n'         '        run: bash bin/release-compare.sh\n      - run: echo hi\n' 'compare job' "SIGNER a second step in the compare job"
-m c_norapk  '=      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: rapk-ubuntu-24.04-arm\n          path: rapks/ubuntu-24.04-arm\n' '' 'compare job' "SIGNER the compare job does not receive Rebuild's arm64 apks"
-m c_dlimg   '=      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: rapk-ubuntu-24.04-arm\n          path: rapks/ubuntu-24.04-arm\n' '      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: images\n          path: images\n' 'compare job' "SIGNER the compare job downloads an artifact it does not compare (images)"
-m c_upname  '=          name: apk-compare\n          path: apk-compare\n          if-no-files-found: error\n' '          name: release-evidence\n          path: apk-compare\n          if-no-files-found: error\n' 'compare job' "SIGNER the compare job uploads under another name"
-m c_upopt   '=          name: apk-compare\n          path: apk-compare\n          if-no-files-found: error\n' '          name: apk-compare\n          path: apk-compare\n' 'compare job' "SIGNER the compare upload may succeed with no file (if-no-files-found is not error)"
-m r_rapk    'name: dist\n          path: dist'                'name: rapk-ubuntu-24.04\n          path: rapks/ubuntu-24.04' 'download'  "SIGNER the release job downloads a rapk (Rebuild's apks reach the signer)"
-m v_nocmp   '=      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n        with:\n          name: apk-compare\n          path: apk-compare\n' '' 'download'  "SIGNER the verify job does not download the comparison result (the first occurrence: release-verify would have nothing to read)"
-m r_nocmp   '(name: apk-compare\n          path: apk-compare\n.*?)      - uses: [^\n]*\n        with:\n          name: apk-compare\n          path: apk-compare\n' '\1' 'download'  "SIGNER the release job does not download the comparison result"
-# ROW 1: verify and release download the signed rapk records (records, never apks)
+# ---- signer and builder never share a machine (ratify 2026-10-21-signer-builder-separate-jobs) and REQ-REL-017-AC10: the check that the release image is the candidate is the `compare`
+# job, which holds no key, no token and no environment; the jobs that hold the id-token or the signing key and the publish credentials never receive a rapk, and nothing of Rebuild reaches them any more ---
 DW='actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2'
 D1="      - uses: $DW\n        with:\n          name: "
-N1='signed-witness-rapk-ubuntu-24.04\n          path: witness-rapk-ubuntu-24.04\n'
-N2='signed-witness-rapk-ubuntu-24.04-arm\n          path: witness-rapk-ubuntu-24.04-arm\n'
-m v_norapk "(  release-verify:.*?)$D1$N1" '\1' 'signed rapk record' \
-  "ROW1 the release-verify job lacks the amd64 signed rapk record"
-m v_norapk_arm "(  release-verify:.*?)$D1$N2" '\1' 'signed rapk record' \
-  "ROW1 the release-verify job lacks the arm64 signed rapk record"
-m r_norapk "(  release:.*?)$D1$N1" '\1' 'signed rapk record' \
-  "ROW1 the release job lacks the amd64 signed rapk record"
-m r_norapk_arm "(  release:.*?)$D1$N2" '\1' 'signed rapk record' \
-  "ROW1 the release job lacks the arm64 signed rapk record"
-# ROW 2: verify and release download Build's signed apk records, each its own artifact into its own folder (same run: no run-id, token or repository)
-M1='signed-witness-apk-ubuntu-24.04\n          path: witness-apk-ubuntu-24.04\n'
-M2='signed-witness-apk-ubuntu-24.04-arm\n          path: witness-apk-ubuntu-24.04-arm\n'
-m v_nobapk "(  release-verify:.*?)$D1$M1" '\1' 'apk record' \
-  "ROW2 the release-verify job lacks the amd64 signed Build apk record"
-m v_nobapk_arm "(  release-verify:.*?)$D1$M2" '\1' 'apk record' \
-  "ROW2 the release-verify job lacks the arm64 signed Build apk record"
-m r_nobapk "(  release:.*?)$D1$M1" '\1' 'apk record' \
-  "ROW2 the release job lacks the amd64 signed Build apk record"
-m r_nobapk_arm "(  release:.*?)$D1$M2" '\1' 'apk record' \
-  "ROW2 the release job lacks the arm64 signed Build apk record"
-m v_bapk_runid "(  release-verify:.*?$D1$M1)" '\1          run-id: 1\n' 'apk record' \
-  "ROW2 the release-verify job downloads Build's apk record from another run"
-m r_bapk_token "(  release:.*?$D1$M2)" '\1          github-token: x\n' 'apk record' \
-  "ROW2 the release job downloads Build's apk record with a token"
+CMPN='=    needs: [verify, build-assemble]\n'
+CR='        run: bash bin/release-candidate-compare.sh candidate.json witness-build/digests.json\n'
+m c_novneed '=  release-verify:\n    needs: [compare, sign, sign-check]\n'  '  release-verify:\n    needs: [sign, sign-check]\n'       'must need exactly compare'   "AC10 the verify job does not need the compare job (it would go on with an image that is not the candidate)"
+m c_order   '=  compare:\n'                                    '  zzz:\n'                                              'no job compare'  "AC10 the compare job is missing (a job of another name stands in)"
+m c_nocneed "$CMPN"                                            ''                                                       'compare job'  "AC10 the compare job does not wait for verify and build-assemble (the candidate and Build's digests)"
+m c_novfy   "$CMPN"                                            '    needs: [build-assemble]\n'                          'compare job'  "AC10 the compare job does not wait for verify (the candidate file would not exist)"
+m c_env     '=    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n'  '    needs: [verify, build-assemble]\n    environment: release\n    runs-on: ubuntu-24.04\n' 'compare job' "AC10 the compare job is in the release environment"
+m c_idt     '=    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout' '    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - uses: actions/checkout' 'compare job' "AC10 the compare job holds the id-token (an OIDC token can get a signing certificate)"
+m c_wr      '=  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n' 'compare job' "AC10 the compare job holds contents write"
+m c_pk      '=  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      packages: write\n' 'compare job' "AC10 the compare job holds packages write"
+m c_self    '=  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n'  '  compare:\n    needs: [verify, build-assemble]\n    runs-on: self-hosted\n' 'compare job' "AC10 the compare job runs on a self-hosted runner"
+m c_jenv    "$CMPN"                                            '    needs: [verify, build-assemble]\n    env: {X: y}\n' 'compare job' "AC10 a job env on the compare job"
+m c_if      "$CMPN"                                            '    needs: [verify, build-assemble]\n    if: ${{ always() }}\n' 'compare job' "AC10 an if on the compare job (a failed verify would not stop it)"
+m c_senv    "=$CR"   "        env:\n          X: y\n$CR"                                                         'compare job' "AC10 an env on the compare step"
+m c_sec     "=$CR"   "        env:\n          GH_TOKEN: \${{ secrets.X }}\n$CR"                                'compare job' "AC10 a secret on the compare step"
+m c_wit     "=$CR"   '        run: bash bin/witnessed.sh release-compare bin/release-compare.sh\n'              'compare job' "AC10 the compare step through Witness (Witness signs through the id-token the job must not hold)"
+m c_build   "=$CR"   '        run: bash bin/build-apk.sh --out x\n'                                            'compare job' "AC10 a build script in the compare job (each build is its own job)"
+m c_stepif  "=$CR"   "        if: \${{ always() }}\n$CR"                                                        'compare job' "AC10 an if on the compare step (it could be skipped)"
+m c_2steps  "=$CR"   "$CR      - run: echo hi\n"                                                               'compare job' "AC10 a second step in the compare job"
+m c_noargs  "=$CR"   '        run: bash bin/release-candidate-compare.sh\n'                                     'compare job' "AC10 the compare script runs with no candidate file and no digest list"
+m c_oldcmp  "=$CR"   '        run: bash bin/release-compare.sh\n'                                               'compare job' "AC10 the compare job still runs the old comparison of Build's and Rebuild's apks"
+m c_orcmp   "=$CR"   '        run: bash bin/release-candidate-compare.sh candidate.json witness-build/digests.json || true\n' 'compare job' "AC10 a failed comparison is swallowed (|| true)"
+m c_install '=      - name: the release image must be the candidate, bit for bit\n' '      - run: bash bin/install-scanner.sh cosign\n      - name: the release image must be the candidate, bit for bit\n' 'compare job' "AC17 the compare job installs a tool (it uses what the runner has)"
+m c_nodl    "=${D1}digests\n          path: witness-build\n"  ''                                              'compare job' "AC10 the compare job does not download Build's digest list"
+m c_dlimg   "=${D1}digests\n          path: witness-build\n"  "${D1}images\n          path: images\n"              'compare job' "AC10 the compare job downloads an artifact it does not compare (images) instead of Build's digests"
+m c_dlrapk  "=${D1}digests\n          path: witness-build\n"  "${D1}digests\n          path: witness-build\n${D1}rapk-ubuntu-24.04\n          path: rapks/ubuntu-24.04\n" 'compare job' "AC10 the compare job still receives Rebuild's apks"
+m r_rapk    'name: dist\n          path: dist'                'name: rapk-ubuntu-24.04\n          path: rapks/ubuntu-24.04' 'download'  "SIGNER the release job downloads a rapk (Rebuild's apks reach the signer)"
+# nothing of Rebuild reaches release-verify or release (REQ-REL-017-AC10), and Check has one chip and one record (AC12)
+PV='name: provenance\n          path: provenance\n'
+RB="${D1}signed-witness-rebuild\n          path: witness-rebuild\n"
+RR="${D1}signed-witness-rapk-ubuntu-24.04\n          path: witness-rapk-ubuntu-24.04\n"
+RC="${D1}apk-compare\n          path: apk-compare\n"
+RA="${D1}signed-witness-check-ubuntu-24.04-arm\n          path: witness-check/ubuntu-24.04-arm\n"
+m v_rebuild "=$PV"                 "$PV$RB"                                                                         'verify job' "AC10 release-verify downloads a Rebuild record"
+m v_rapk    "=$PV"                 "$PV$RR"                                                                         'verify job' "AC10 release-verify downloads a signed rapk record"
+m v_apkcmp  "=$PV"                 "$PV$RC"                                                                         'verify job' "AC10 release-verify downloads the apk comparison"
+m v_armchk  "=$PV"                 "$PV$RA"                                                                         'verify job' "AC12 release-verify downloads the arm64 Check record (Check has one chip and one record)"
+m r_rebuild "(  release:\n.*?$PV)" "\1$RB"                                                                          'release job' "AC10 the release job downloads a Rebuild record"
+m r_rapkrec "(  release:\n.*?$PV)" "\1$RR"                                                                          'release job' "AC10 the release job downloads a signed rapk record"
+m r_apkcmp  "(  release:\n.*?$PV)" "\1$RC"                                                                          'release job' "AC10 the release job downloads the apk comparison"
+m r_armchk  "(  release:\n.*?$PV)" "\1$RA"                                                                          'release job' "AC12 the release job downloads the arm64 Check record"
+m r_noarmapk "(  release:\n.*?)${D1}apk-ubuntu-24.04-arm\n          path: apks/ubuntu-24.04-arm\n" '\1'            'release job' "REL the release job lacks Build's arm64 apk (release-apks signs both chips' apks)"
+# Build's signed apk records fed only the apk comparison: the spec leaves them to the workflow, so a job may keep them (same run, no run-id, no token) or drop them
+APKR="${D1}signed-witness-apk-ubuntu-24.04\n          path: witness-apk-ubuntu-24.04\n${D1}signed-witness-apk-ubuntu-24.04-arm\n          path: witness-apk-ubuntu-24.04-arm\n"
+if mutate "$work/stage.yml" "$work/apk_v.yml" "=$PV" "$PV$APKR" && mutate "$work/apk_v.yml" "$work/apk_vr.yml" "(  release:\n.*?$PV)" "\1$APKR"; then
+  expect ok "Build's signed apk records may stay in release-verify and release (they are allowed, not required)" "" stage "$work/apk_vr.yml"
+fi
+m v_bapk_runid "=$PV"  "$PV${D1}signed-witness-apk-ubuntu-24.04\n          path: witness-apk-ubuntu-24.04\n          run-id: 1\n" 'verify job' "a signed apk record of release-verify downloaded from another run"
+m r_bapk_token "(  release:\n.*?$PV)" "\1${D1}signed-witness-apk-ubuntu-24.04\n          path: witness-apk-ubuntu-24.04\n          github-token: x\n" 'release job' "a signed apk record of the release job downloaded with a token"
+# the merge job (REQ-REL-017-AC15): needs release only, the environment agent, contents read, the auditor App's token its only credential, for this repository alone
+APPTOKEN='actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v2.0.6'
+MJ='=  merge:\n    needs: release\n'
+m mg_gone   '(?s)  merge:\n.*\Z'                                      ''                                                'no job merge'    "AC15 there is no merge job"
+m mg_needs  "$MJ"                                                     '  merge:\n    needs: [release, release-verify]\n'  'merge job: must need release only' "AC15 the merge job waits for something besides release"
+m mg_noneed "$MJ"                                                     '  merge:\n'                                       'merge job: must need release only' "AC15 the merge job does not need release (it would merge an unpublished release)"
+m mg_env    '=    environment: agent\n'                               '    environment: release\n'                      'environment agent' "AC15 the merge job is in the release environment, not agent"
+m mg_noenv  '=    environment: agent\n'                               ''                                                'environment agent' "AC15 the merge job is in no environment (the App's secrets would be out of reach, or taken from elsewhere)"
+MP='=    environment: agent\n    permissions:\n      contents: read\n'
+m mg_perm   "$MP"   '    environment: agent\n    permissions:\n      contents: write\n'                                   'merge job: permissions' "AC15 the merge job holds contents write itself (the write comes from the App's token alone)"
+m mg_pkgw   "$MP"   '    environment: agent\n    permissions:\n      contents: read\n      packages: write\n'               'merge job: permissions' "AC15 the merge job holds packages write"
+m mg_idt    "$MP"   '    environment: agent\n    permissions:\n      contents: read\n      id-token: write\n'               'merge job' "AC15 the merge job holds the id-token"
+m mg_runner '=    runs-on: ubuntu-24.04\n    environment: agent\n' '    runs-on: self-hosted\n    environment: agent\n'                                                       'merge job' "AC15 the merge job runs on a self-hosted runner"
+m mg_nopin  'create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v2.0.6' 'create-github-app-token@v2'                     'merge job: the App token step must be digest-pinned' "AC17 the App token action is not pinned to a full commit hash"
+m mg_noid   '=        id: app-token\n'  ''                                                                                           'merge job: the App token step must be digest-pinned' "AC15 the App token step has no id (its token could not be read)"
+m mg_repos  '=          repositories: cache\n' '          repositories: cache,ops\n'                                                       'this repository alone' "AC15 the App token reaches a second repository"
+m mg_norepo '=          repositories: cache\n' ''                                                                                       'this repository alone' "AC15 the App token has no repository list (it would reach every repository of the App)"
+m mg_pr     '=          permission-contents: write\n' '          permission-contents: write\n          permission-pull-requests: write\n'  'this repository alone' "AC15 the App token also asks for pull-requests write"
+m mg_ro     '=          permission-contents: write\n' '          permission-contents: read\n'                                               'this repository alone' "AC15 the App token cannot write contents (the merge would be refused)"
+m mg_appid  '=          app-id: ${{ secrets.AUDITOR_APP_ID }}\n' '          app-id: ${{ secrets.OTHER_APP_ID }}\n'                                      'auditor App' "AC15 the token is minted for another App"
+m mg_ghtok  '=          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n' '          GH_TOKEN: ${{ github.token }}\n'                                'GH_TOKEN must be the App token' "AC15 the merge step uses the job token, not the App's"
+m mg_xsec   '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          OTHER: ${{ secrets.X }}\n'                  'env OTHER reads' "AC15 the merge step reads another secret"
+m mg_dh     '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          DOCKERHUB_TOKEN: x\n'                       'registry credential' "AC15 the merge job holds a registry credential"
+m mg_aws    '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          AWS_REGION: us-east-1\n'                    'no key' "AC15 the merge job names an AWS entry (no key, no identity token)"
+m mg_nomerge '(?s)(  merge:\n.*?        run: \|\n          set -euo pipefail\n).*\Z' '\1          git push origin HEAD:main\n'             'must run bin/release-merge.sh' "AC15 the merge job pushes by hand, not through bin/release-merge.sh"
+m mg_inst   '=      - name: mint the auditor App' "      - run: bash bin/install-scanner.sh cosign\n      - name: mint the auditor App"                     'installs no tool' "AC17 the merge job installs a tool"
+m mg_chk    '(  merge:\n.*?)actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' '\1actions/checkout@v4'                              'merge job: checkout' "AC17 the merge job's checkout is not pinned"
+m mg_persist '(  merge:\n.*?)persist-credentials: false' '\1persist-credentials: true'                                                  'merge job: checkout' "AC15 the merge job's checkout keeps the job token in the clone"
+m mg_twotok '=      - name: merge the tagged commit' "      - name: mint the auditor App's token again\n        id: app-token2\n        uses: $APPTOKEN\n        with:\n          app-id: \${{ secrets.AUDITOR_APP_ID }}\n          private-key: \${{ secrets.AUDITOR_APP_PRIVATE_KEY }}\n          repositories: cache\n          permission-contents: write\n      - name: merge the tagged commit" 'once' "AC15 the merge job mints two tokens"
+
 m s_rnorv    '(  release:\n.*?)      - name: release-verify\n        run: bash bin/witnessed.sh release-verify bin/release-verify.sh\n' '\1' 'exactly' "AC1 (Astra R6) the release job's first witnessed step is not release-verify (no re-run before the credentials)"
 # the steps between the first and last Witness step are Witness steps and nothing else, and an install never
 # comes after the first four
@@ -415,10 +445,16 @@ c c_sassr '=        run: bash bin/witnessed.sh release-assets' '          AWS_RO
 c c_sassg '=        run: bash bin/witnessed.sh release-assets' '          AWS_REGION: us-east-1\n        run: bash bin/witnessed.sh release-assets' 'release-assets' "W1 release-assets repeats AWS_REGION as step env"
 c c_sassk '=        run: bash bin/witnessed.sh release-assets' '          RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing\n        run: bash bin/witnessed.sh release-assets' 'release-assets' "W1 release-assets repeats RELEASE_KMS_KEY_REF as step env"
 c c_fedinst '=      - name: install cosign\n        run: bash bin/install-scanner.sh cosign\n' '      - name: install cosign\n        env:\n          AWS_REGION: us-east-1\n        run: bash bin/install-scanner.sh cosign\n' 'up to release-verify' "W1 a federation entry on a step before release-verify that is not a witnessed one"
-c c_fedlate 'run: bash bin/release-compare.sh' 'env:\n          AWS_REGION: us-east-1\n        run: bash bin/release-compare.sh' 'compare job' "W1 a federation entry on the compare job's step (the compare job holds no credential and no federation)"
+c c_fedlate 'run: bash bin/release-candidate-compare.sh candidate.json witness-build/digests.json' 'env:\n          AWS_REGION: us-east-1\n        run: bash bin/release-candidate-compare.sh candidate.json witness-build/digests.json' 'compare job' "W1 a federation entry on the compare job's step (the compare job holds no credential and no federation)"
 c c_upenv   '(      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1\n)(        with:\n          name: witness-release\n          path: \|-)' '\1        env:\n          GH_TOKEN: ${{ github.token }}\n\2' 'only the witnessed' "AC2 an env on an upload step"
 c c_pvreg   '=        run: bash bin/witnessed.sh release-postverify' '        env:\n          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: bash bin/witnessed.sh release-postverify' 'release-postverify' "AC2 (rule 79, rule 66) a registry credential in the post-publish step, which holds no credential at all"
 c c_relenv  '=    environment: release\n'                       '    environment: release\n    env:\n      AWS_REGION: us-east-1\n'                                       'must carry no job env' "ruling 1 the release job carries any job env (it holds no KMS role, so not the three entries either)"
+# the merge job's one credential is the auditor App's token (REQ-REL-017-AC15)
+c c_mgtok   '=          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n' '          GH_TOKEN: ${{ github.token }}\n'                                          'merge job' "AC15 the merge step reads the job token"
+c c_mgsec   '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          OTHER: ${{ secrets.OTHER }}\n'                       'secret is read outside the App token step' "AC15 the merge step reads another secret"
+c c_mgjenv  '=    environment: agent\n' '    environment: agent\n    env:\n      X: y\n'                                                                'merge job' "AC15 the merge job carries a job env"
+c c_mgdh    '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n'  'merge job' "AC15 the merge job holds a registry credential"
+c c_mgaws   '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          AWS_ROLE_ARN: x\n'                                'merge job' "AC15 the merge job names an AWS role (no key, no identity token)"
 # ---- AC3: nothing outside the release job and sign-release holds them ---------------------------------------------------------
 o() { rm -rf "${work:?}/$1"; cp -r "$work/o" "$work/$1"; python3 - "$work/$1/.github/workflows/$2" "$3" <<'PY'
 import sys
@@ -439,71 +475,82 @@ o o_xcw   release.yml "${EXTRA}    permissions:"$'\n      contents: write\n    s
 om() { # om NAME REGEX REPL WORD LABEL   (mutate the release.yml of the other-files fixture)
   if mutate "$work/stage.yml" "$work/$1.yml" "$2" "$3"; then rm -rf "${work:?}/$1"; cp -r "$work/o" "$work/$1"; cp "$work/$1.yml" "$work/$1/.github/workflows/release.yml"; expect caught "$5" "$4" others "$work/$1"; fi; }
 om o_wf    '=permissions: {}\njobs'                               'permissions:\n  contents: read\n  packages: write\njobs'                              'workflow level'                       "AC3 release.yml grants packages write at the workflow level"
-om o_inh   '=  release-compare:\n    runs-on: ubuntu-24.04\n'    '  release-compare:\n    secrets: inherit\n    runs-on: ubuntu-24.04\n'           'passes secrets'                       "AC3 a job that inherits the secrets"
-om o_cp    '=  release-compare:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-compare:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      packages: write\n' 'only the release job may' "AC3 the compare job grants packages write (only the release job may)"
+om o_inh   '=  compare:\n    needs: [verify, build-assemble]\n'    '  compare:\n    secrets: inherit\n    needs: [verify, build-assemble]\n'           'passes secrets'                       "AC3 a job that inherits the secrets"
+om o_cp    '=  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      packages: write\n' 'only the release job may' "AC3 the compare job grants packages write (only the release job may)"
 om o_relid '=      packages: write\n    steps'                     '      packages: write\n      id-token: write\n    steps'                         'identity token'                       "AC3 (ruling 1) the release job holds an id-token"
 om o_vcw   '(  release-verify:\n.*?)contents: read'               '\1contents: write'                                                                    'only the release job may' "AC3 release-verify holds contents write"
 om o_vdh   '(  release-verify:\n)'                                '\1    env:\n      DOCKERHUB_TOKEN: x\n'                                         'release credential'                   "AC3 release-verify holds a registry credential"
+# REQ-REL-017-AC11: only sign and sign-check are in the environment sign and hold id-token write (live-test-release keeps its own federation)
+o o_xsign release.yml "${EXTRA}    environment: sign"$'\n    steps:\n      - run: echo hi' 'only sign and sign-check are' "AC11 a third job in the environment sign"
+o o_xid   release.yml "${EXTRA}    permissions:"$'\n      id-token: write\n    steps:\n      - run: echo hi' 'id-token write: only sign and sign-check' "AC11 a third job of release.yml holds id-token write"
+om o_mgid  '=    environment: agent\n    permissions:\n      contents: read\n' '    environment: agent\n    permissions:\n      contents: read\n      id-token: write\n' 'identity token' "AC11 the merge job holds an identity token"
+om o_mgwr  '=    environment: agent\n    permissions:\n      contents: read\n' '    environment: agent\n    permissions:\n      contents: write\n' 'only the release job may' "AC15 the merge job holds contents write itself"
+rm -rf "$work/o_live"; cp -r "$work/o" "$work/o_live"; printf '  live-test-release:\n    runs-on: ubuntu-24.04\n    environment: live-test\n    permissions:\n      id-token: write\n    steps:\n      - run: echo hi\n' >> "$work/o_live/.github/workflows/release.yml"
+expect ok "fixture: live-test-release keeps its own id-token (AC11 names it apart: its federation is in the environment live-test)" "" others "$work/o_live"
 # ---- AC11: the job graph -----------------------------------------------------------------------------------------------------
 gm() { if mutate "$work/release.yml" "$work/$1.yml" "$2" "$3"; then expect caught "$5" "$4" graph "$work/$1.yml"; fi; }
-# Sign signs Build's records; Rebuild and Check run side by side after Build (unsigned, so they also run on a release branch); sign-rebuild signs
-# Rebuild's records and sign-check Check's, both after sign (on a tag Sign verifies Build's records first); release-compare needs EXACTLY check, sign, sign-rebuild and sign-check, release-verify needs it, release needs both verify and compare, sign-release needs release and release-evidence needs sign-release.
-RC_NEEDS='=  release-compare:\n    needs: [check, sign, sign-rebuild, sign-check]'
-gm g_nosc    "$RC_NEEDS"  '  release-compare:\n    needs: [check, sign, sign-rebuild]'                                       'release-compare must need exactly' "AC11 release-compare does not need sign-check (Check's signed records)"
-gm g_nosign  "$RC_NEEDS"  '  release-compare:\n    needs: [check, sign-rebuild, sign-check]'                                 'release-compare must need exactly' "AC11 release-compare does not need sign"
-gm g_nochk   "$RC_NEEDS"  '  release-compare:\n    needs: [sign, sign-rebuild, sign-check]'                                  'release-compare must need exactly' "AC11 release-compare does not need check"
-gm g_norb    "$RC_NEEDS"  '  release-compare:\n    needs: [check, sign, sign-check]'                                         'release-compare must need exactly' "AC11 release-compare does not need sign-rebuild (Rebuild's signed records)"
-gm g_extra   "$RC_NEEDS"  '  release-compare:\n    needs: [check, sign, sign-rebuild, sign-check, decide]'                   'release-compare must need exactly' "AC11 release-compare waits for something else"
-gm g_relbld  "$RC_NEEDS"  '  release-compare:\n    needs: [build-assemble, check, sign, sign-rebuild, sign-check]'           'release-compare must need exactly' "AC11 release-compare also lists build-assemble (not exactly the set: build is reached through check)"
-gm g_relrb   "$RC_NEEDS"  '  release-compare:\n    needs: [check, rebuild-assemble, sign, sign-rebuild, sign-check]'         'release-compare must need exactly' "AC11 release-compare also lists rebuild-assemble (its signed record is what Release needs)"
-gm g_rvneed  '=  release-verify:\n    needs: release-compare\n'            '  release-verify:\n    needs: [release-compare, check]\n'                               'release-verify must need exactly'  "AC11 release-verify waits for another job than release-compare"
-gm g_rnone   '=    needs: [release-verify, release-compare, hostile-verdict]'     '    needs: [release-verify, hostile-verdict]'                                         'release must need exactly'         "AC11 release does not need release-compare"
-gm g_rnoneed '=    needs: [release-verify, release-compare, hostile-verdict]'     '    needs: [release-compare, hostile-verdict]'                                        'release must need exactly'         "AC11 release does not need release-verify"
-gm g_rnohv   '=    needs: [release-verify, release-compare, hostile-verdict]'     '    needs: [release-verify, release-compare]'                        'release must need exactly'         "REQ-CHAIN-001-AC5 the release job does not need hostile-verdict (it would publish with a red hostile verdict)"
-gm g_scnochk '=  sign-check:\n    needs: [build-assemble, check, sign]'      '  sign-check:\n    needs: [build-assemble, sign]'                                          'sign-check must need exactly'      "REL-011 sign-check does not wait for check"
-gm g_scnobld '=  sign-check:\n    needs: [build-assemble, check, sign]'      '  sign-check:\n    needs: [check, sign]'                                                   'sign-check must need exactly'      "REL-011 sign-check does not wait for build-assemble"
-gm g_scextra '=  sign-check:\n    needs: [build-assemble, check, sign]'      '  sign-check:\n    needs: [build-assemble, check, sign, rebuild-assemble]'                 'sign-check must need exactly'      "REL-011 sign-check also waits for rebuild-assemble"
-gm g_scnosgn '=  sign-check:\n    needs: [build-assemble, check, sign]'      '  sign-check:\n    needs: [build-assemble, check]'                                         'sign-check must need exactly'      "REL-011 sign-check does not wait for sign (Sign verifies Build's records first)"
-gm g_rbextra '=  rebuild-apk:\n    needs: build-assemble\n'                  '  rebuild-apk:\n    needs: [build-assemble, sign]\n'                                         'rebuild-apk must need exactly'     "AC11 (ruling 8) rebuild-apk waits for sign (it needs build-assemble only)"
-gm g_rbnone  '=  rebuild-apk:\n    needs: build-assemble\n'                  '  rebuild-apk:\n'                                                                         'rebuild-apk must need exactly'     "AC11 (ruling 8) rebuild-apk waits for nothing"
-gm g_srnoreb '=  sign-rebuild:\n    needs: [build-assemble, rebuild-assemble, sign]' '  sign-rebuild:\n    needs: [build-assemble, sign]'                                    'sign-rebuild must need exactly'    "AC11 sign-rebuild does not wait for rebuild-assemble"
-gm g_srnosgn '=  sign-rebuild:\n    needs: [build-assemble, rebuild-assemble, sign]' '  sign-rebuild:\n    needs: [build-assemble, rebuild-assemble]'                        'sign-rebuild must need exactly'    "AC11 sign-rebuild does not wait for sign (Sign verifies Build's records first)"
-gm g_cknogv  '=  check:\n    needs: [check-govulncheck, build-assemble]' '  check:\n    needs: [build-assemble]'                                           'check must need exactly'           "AC11 (ruling 8) check does not wait for check-govulncheck"
-gm g_always  '=  rebuild-apk:\n    needs: build-assemble\n'                  "  rebuild-apk:\n    needs: build-assemble\n    if: \${{ always() }}\n"                   'status function'                   "AC11 rebuild-apk runs even when build failed"
-gm g_prom    '(  release:\n    needs: \[release-verify, release-compare, hostile-verdict\]\n    if: )[^\n]*\n' '\1${{ !cancelled() }}\n'                                                         'must carry exactly the if'         "AC11 release runs when a predecessor was skipped"
-gm g_noif    '(  release:\n    needs: \[release-verify, release-compare, hostile-verdict\]\n)    if: [^\n]*\n' '\1'                                                                       'must carry exactly the if'         "AC11 release carries no guard (a branch run would not be refused by its own if)"
-gm g_rvif    '=  release-verify:\n    needs: release-compare\n'            "  release-verify:\n    needs: release-compare\n    if: \${{ always() }}\n"                'must carry no if'                  "AC11 release-verify has an if (a failed compare job would not stop it)"
-gm g_coe     '=  sign:\n    needs: build-assemble'                        '  sign:\n    continue-on-error: true\n    needs: build-assemble'                    'continue-on-error'                 "AC11 sign may fail without stopping release"
+# Sign signs Build's records; Check runs after Build and Sign (sign-check signs Check's record); verify needs nothing and every other job needs it; compare needs EXACTLY verify and build-assemble,
+# release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release; rebuild-apk (snapshot mode only) needs build-assemble.
+gneeds() { # gneeds NAME JOB 'FROM' 'TO' WORD LABEL   (replace the needs line of JOB)
+  gm "$1" "=  $2:\n    needs: $3" "  $2:\n    needs: $4" "$5" "$6"; }
+gneeds g_cnover   compare '[verify, build-assemble]' '[build-assemble]'                          'compare must need exactly' "AC10 compare does not need verify (no candidate file)"
+gneeds g_cnobld   compare '[verify, build-assemble]' '[verify]'                                  'compare must need exactly' "AC10 compare does not need build-assemble (Build's digests)"
+gneeds g_cextra   compare '[verify, build-assemble]' '[verify, build-assemble, check]'           'compare must need exactly' "AC10 compare waits for something else"
+gneeds g_rvnocmp  release-verify '[compare, sign, sign-check]' '[sign, sign-check]'               'release-verify must need exactly' "AC10 release-verify does not need compare"
+gneeds g_rvnosign release-verify '[compare, sign, sign-check]' '[compare, sign-check]'            'release-verify must need exactly' "AC10 release-verify does not need sign (Sign's provenance)"
+gneeds g_rvnosc   release-verify '[compare, sign, sign-check]' '[compare, sign]'                  'release-verify must need exactly' "AC10 release-verify does not need sign-check (Check's signed record)"
+gneeds g_rvextra  release-verify '[compare, sign, sign-check]' '[compare, sign, sign-check, check]' 'release-verify must need exactly' "AC10 release-verify waits for another job"
+gm g_rnone   '=    needs: [verify, compare, release-verify, hostile-verdict]'     '    needs: [verify, release-verify, hostile-verdict]'             'release must need exactly'         "AC10 release does not need compare (it would publish an image that is not the candidate)"
+gm g_rnoneed '=    needs: [verify, compare, release-verify, hostile-verdict]'     '    needs: [verify, compare, hostile-verdict]'                    'release must need exactly'         "AC10 release does not need release-verify"
+gm g_rnover  '=    needs: [verify, compare, release-verify, hostile-verdict]'     '    needs: [compare, release-verify, hostile-verdict]'            'release must need exactly'         "AC10 release does not need verify"
+gm g_rnohv   '=    needs: [verify, compare, release-verify, hostile-verdict]'     '    needs: [verify, compare, release-verify]'                     'release must need exactly'         "REQ-CHAIN-001-AC5 the release job does not need hostile-verdict (it would publish with a red hostile verdict)"
+gneeds g_mgnone   merge 'release' '[release, compare]'                                            'merge must need exactly' "AC15 merge waits for something besides release"
+gneeds g_mgrel    merge 'release' 'release-verify'                                                'merge must need exactly' "AC15 merge does not need release (it would merge an unpublished release)"
+gneeds g_scnochk  sign-check '[build-assemble, check, sign]' '[build-assemble, sign]'             'sign-check must need exactly'      "REL-011 sign-check does not wait for check"
+gneeds g_scnobld  sign-check '[build-assemble, check, sign]' '[check, sign]'                      'sign-check must need exactly'      "REL-011 sign-check does not wait for build-assemble"
+gneeds g_scextra  sign-check '[build-assemble, check, sign]' '[build-assemble, check, sign, rebuild-assemble]' 'sign-check must need exactly' "REL-011 sign-check also waits for rebuild-assemble (snapshot mode only)"
+gneeds g_scnosgn  sign-check '[build-assemble, check, sign]' '[build-assemble, check]'            'sign-check must need exactly'      "REL-011 sign-check does not wait for sign (Sign verifies Build's records first)"
+gm g_rbextra '=  rebuild-apk:\n    needs: build-assemble\n'                  '  rebuild-apk:\n    needs: [build-assemble, sign]\n'                          'rebuild-apk must need exactly'     "AC11 (ruling 8) rebuild-apk waits for sign (it needs build-assemble only)"
+gm g_rbnone  '=  rebuild-apk:\n    needs: build-assemble\n'                  '  rebuild-apk:\n'                                                          'rebuild-apk must need exactly'     "AC11 (ruling 8) rebuild-apk waits for nothing"
+gm g_cknogv  '=  check:\n    needs: [check-govulncheck, build-assemble]' '  check:\n    needs: [build-assemble]'                                  'check must need exactly'           "AC11 (ruling 8) check does not wait for check-govulncheck"
+# REQ-REL-017-AC2: verify is the first job and every other job needs it, directly or through the jobs it needs
+gm g_vneeds  '=  verify:\n'                                                   '  verify:\n    needs: build-apk\n'                                        'verify must need nothing'          "AC2 verify waits for another job (it is the first)"
+gm g_bapk    '=  build-apk:\n    if:'                                  '  build-apk:\n    needs: verify\n    if:'                              'build-apk must need exactly'       "AC2 (amended) build-apk needs verify (verify is skipped in snapshot mode, so GitHub would skip Build too)"
+gm g_signnov '=  sign:\n    needs: [build-assemble, compare, verify]'            '  sign:\n    needs: [build-assemble, compare]'                              'sign must need exactly'            "AC2 (amended) sign does not need verify (nothing signs before verify has passed)"
+gm g_signnocmp '=  sign:\n    needs: [build-assemble, compare, verify]'  '  sign:\n    needs: [build-assemble, verify]'                          'sign must need compare'            "AC10 sign does not need compare (it would hold the identity token before the release images are proved equal to the candidate)"
+gm g_signcmponly '=  sign:\n    needs: [build-assemble, compare, verify]' '  sign:\n    needs: [compare]'                                         'sign must need exactly'            "AC10 sign needs compare only"
+gm g_cmpsign '=  compare:\n    needs: [verify, build-assemble]'          '  compare:\n    needs: [verify, build-assemble, sign]'                  'compare must need exactly'         "AC10 compare waits for sign (a needs cycle with sign needing compare)"
+gm g_signcmpif '=  compare:\n    needs: [verify, build-assemble]\n'     "  compare:\n    needs: [verify, build-assemble]\n    if: \${{ false }}\n" 'must carry no if'                  "AC10 compare is given an if that skips it (sign would be skipped, or run past it)"
+gm g_gvuln   '=  check-govulncheck:\n    needs: verify\n'                      '  check-govulncheck:\n'                                                    'check-govulncheck must need exactly' "AC2 check-govulncheck does not need verify"
+gm g_hostile '=  hostile-verify:\n    needs: sign\n'                 '  hostile-verify:\n'                                                       'hostile-verify does not need verify' "AC2 hostile-verify needs nothing, so it starts before verify has passed"
+gm g_noverify '=  verify:\n'                                                   '  zzz:\n'                                                                  'no job verify'                     "AC2 there is no job verify"
+gm g_bapkif  '=  build-apk:\n    if: ${{ inputs.mode == '"'snapshot'"' || startsWith(github.ref, '"'refs/tags/v'"') }}\n' '  build-apk:\n    if: ${{ !cancelled() && (inputs.mode == '"'snapshot'"' || needs.verify.result == '"'success'"') }}\n' 'status function' "AC2 (amended) the old build-apk gate naming needs.verify"
+gm g_bapkif2 '=  build-apk:\n    if: ${{ inputs.mode == '"'snapshot'"' || startsWith(github.ref, '"'refs/tags/v'"') }}\n' '  build-apk:\n    if: ${{ inputs.mode == '"'snapshot'"' || needs.verify.result == '"'success'"' }}\n' 'build-apk must run in snapshot mode or on a version tag' "AC2 (amended) a build-apk gate naming needs.verify"
+gm g_bapkif3 '=  build-apk:\n    if: ${{ inputs.mode == '"'snapshot'"' || startsWith(github.ref, '"'refs/tags/v'"') }}\n' '  build-apk:\n    if: ${{ inputs.mode == '"'snapshot'"' || github.event_name == '"'push'"' }}\n' 'build-apk must run in snapshot mode or on a version tag' "AC2 (amended) a build-apk gate that runs on a branch push"
+gm g_bapkif4 '=  build-apk:\n    if: ${{ inputs.mode == '"'snapshot'"' || startsWith(github.ref, '"'refs/tags/v'"') }}\n' '  build-apk:\n' 'build-apk must run in snapshot mode or on a version tag' "AC2 (amended) build-apk has no gate (a branch run would build)"
+gm g_always  '=  rebuild-apk:\n    needs: build-assemble\n    if: ${{ inputs.mode == '"'snapshot'"' }}\n' "  rebuild-apk:\n    needs: build-assemble\n    if: \${{ always() }}\n" 'status function'  "AC11 rebuild-apk runs even when build failed"
+gm g_prom    '(  release:\n    needs: \[verify, compare, release-verify, hostile-verdict\]\n    if: )[^\n]*\n' '\1${{ !cancelled() }}\n'                    'must carry exactly the if'         "AC11 release runs when a predecessor was skipped"
+gm g_noif    '(  release:\n    needs: \[verify, compare, release-verify, hostile-verdict\]\n)    if: [^\n]*\n' '\1'                                              'must carry exactly the if'         "AC11 release carries no guard (a branch run would not be refused by its own if)"
+gm g_cmpif   '=  compare:\n    needs: [verify, build-assemble]\n'            "  compare:\n    needs: [verify, build-assemble]\n    if: \${{ always() }}\n"  'must carry no if'                  "AC10 compare has an if (a failed verify would not stop it)"
+gm g_rvif    '=  release-verify:\n    needs: [compare, sign, sign-check]\n'    "  release-verify:\n    needs: [compare, sign, sign-check]\n    if: \${{ always() }}\n" 'must carry no if'                  "AC11 release-verify has an if (a failed compare job would not stop it)"
+gm g_coe     '=  sign:\n    needs: [build-assemble, compare, verify]'                        '  sign:\n    continue-on-error: true\n    needs: [build-assemble, compare, verify]'       'continue-on-error'                 "AC11 sign may fail without stopping release"
 gm g_sec     '=  check:\n    needs: [check-govulncheck, build-assemble]\n' '  check:\n    secrets: inherit\n    needs: [check-govulncheck, build-assemble]\n' 'secrets'                          "AC11 check inherits secrets"
-gm g_norel   '=  release:\n    needs'                                       '  promotion:\n    needs'                                                                    'no job release'                    "AC11 the last job before the signatures named promotion (the ratified name is release, Q9)"
-gm g_tag     '=  rebuild-apk:\n    needs: build-assemble'                   '  other:\n    runs-on: ubuntu-latest\n    steps:\n      - run: git tag v9.9.9 && git push origin v9.9.9\n  rebuild-apk:\n    needs: build-assemble' 'creates a tag' "AC11 a job of release.yml creates a tag"
-# nothing in release.yml cuts a tag or a release, the decide job included (no signer, so no tag)
-dm() { if mutate "$work/release.yml" "$work/$1.yml" '=  decide:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi' "  decide:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: $2"; then expect caught "$4" "$3" graph "$work/$1.yml"; fi; }
-dm g_dpush  'git push origin refs/tags/v9.9.9'                                           'creates a tag' "AC11 the decide job pushing a tag is refused (no job of release.yml creates one)"
-dm g_dtag   'git tag v9.9.9'                                                             'creates a tag' "AC11 the decide job making a tag is refused"
-dm g_drefs  'gh api repos/fosterstack/cache/git/refs -f ref=refs/tags/v9.9.9 -f sha=abc' 'creates a tag' "AC11 the decide job creating a tag through the refs API is refused"
-dm g_drel   'gh release create v9.9.9'                                                   'creates a tag' "AC11 the decide job creating a release is refused"
-# the four inline tag jobs of the automatic patch release (REQ-REL-009-AC5): decide -> sign-tag -> cut -> patch-notes, each with its needs; only cut pushes a tag; no stage-sign.yml is called
-gm g_tj_cut1   '=  cut:\n    needs: [decide, sign-tag]'     '  cut:\n    needs: [decide]'              'cut must need at least decide and sign-tag' "AC11 cut does not wait for sign-tag"
-gm g_tj_cut2   '=  cut:\n    needs: [decide, sign-tag]'     '  cut:\n    needs: [sign-tag]'            'cut must need at least decide and sign-tag' "AC11 cut does not need decide"
-gm g_tj_pn1    '=  patch-notes:\n    needs: [decide, cut]'    '  patch-notes:\n    needs: [decide]'        'patch-notes must need at least cut and decide' "AC11 patch-notes does not wait for cut"
-gm g_tj_pn2    '=  patch-notes:\n    needs: [decide, cut]'    '  patch-notes:\n    needs: [cut]'           'patch-notes must need at least cut and decide' "AC11 patch-notes does not need decide"
-gm g_tj_sign1  '=  sign-tag:\n    needs: decide\n'          '  sign-tag:\n'                                 'sign-tag must need at least decide' "AC11 sign-tag does not wait for decide"
-gm g_tj_gone1  '=  sign-tag:\n    needs: decide\n    runs-on: ubuntu-24.04\n    environment: sign\n    steps:\n      - run: echo hi\n' '' 'has no job sign-tag' "AC11 release.yml without the job sign-tag (no stage-sign.yml call stands in for it)"
-gm g_tj_gone2  '=  cut:\n    needs: [decide, sign-tag]\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n' '' 'has no job cut' "AC11 release.yml without the job cut"
-gm g_tj_gone3  '=  patch-notes:\n    needs: [decide, cut]\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n' '' 'has no job patch-notes' "AC11 release.yml without the job patch-notes"
-gm g_tj_gone4  '=  decide:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n' '' 'has no job decide' "AC11 release.yml without the job decide"
-gm g_tj_chain  '=  build-apk:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi' '  build-apk:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: git push origin refs/tags/v9.9.9' 'creates a tag' "AC11 a chain job (build-apk) pushes a tag: only cut may"
-gm g_tj_chain2 '=  sign:\n    needs: build-assemble'          '  sign:\n    needs: build-assemble\n    env:\n      X: gh release create v9.9.9' 'creates a tag' "AC11 the Sign job makes a release"
-gm g_tj_stag   '=  sign-tag:\n    needs: decide\n    runs-on: ubuntu-24.04\n    environment: sign\n    steps:\n      - run: echo hi' '  sign-tag:\n    needs: decide\n    runs-on: ubuntu-24.04\n    environment: sign\n    steps:\n      - run: git tag v9.9.9' 'creates a tag' "AC11 sign-tag makes a tag itself: only cut pushes one"
-gm g_tj_pntag  '=  patch-notes:\n    needs: [decide, cut]\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi' '  patch-notes:\n    needs: [decide, cut]\n    runs-on: ubuntu-24.04\n    steps:\n      - run: gh release create v9.9.9' 'creates a tag' "AC11 patch-notes creates a release"
+gm g_norel   '=  release:\n    needs'                                       '  promotion:\n    needs'                                                   'no job release'                    "AC11 the last job before the signatures named promotion (the ratified name is release, Q9)"
+gm g_tag     '=  rebuild-apk:\n    needs: build-assemble'                   '  other:\n    needs: verify\n    runs-on: ubuntu-latest\n    steps:\n      - run: git tag v9.9.9 && git push origin v9.9.9\n  rebuild-apk:\n    needs: build-assemble' 'creates a tag' "AC11 a job of release.yml creates a tag"
+# nothing in release.yml cuts a tag or a release: the owner's tag starts the run (the old decide, sign-tag, cut and patch-notes jobs are gone, REQ-REL-017-AC11)
+dm() { if mutate "$work/release.yml" "$work/$1.yml" '=  merge:\n    needs: release\n    if: ${{ inputs.mode != '"'snapshot'"' && github.event_name == '"'push'"' && startsWith(github.ref, '"'refs/tags/v'"') && startsWith(github.workflow_ref, format('"'{0}/.github/workflows/release.yml@'"', github.repository)) }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi' "  merge:\n    needs: release\n    runs-on: ubuntu-24.04\n    steps:\n      - run: $2"; then expect caught "$4" "$3" graph "$work/$1.yml"; fi; }
+dm g_dpush  'git push origin refs/tags/v9.9.9'                                           'creates a tag' "AC11 a job pushing a tag is refused (no job of release.yml creates one)"
+dm g_dtag   'git tag v9.9.9'                                                             'creates a tag' "AC11 a job making a tag is refused"
+dm g_drefs  'gh api repos/fosterstack/cache/git/refs -f ref=refs/tags/v9.9.9 -f sha=abc' 'creates a tag' "AC11 a job creating a tag through the refs API is refused"
+dm g_drel   'gh release create v9.9.9'                                                   'creates a tag' "AC11 a job creating a release is refused"
+gm g_tj_chain  '=  build-apk:\n    if:'  '  build-apk:\n    env:\n      X: git push origin refs/tags/v9.9.9\n    if:' 'creates a tag' "AC11 a chain job (build-apk) pushes a tag"
+gm g_tj_chain2 '=  sign:\n    needs: [build-assemble, compare, verify]'          '  sign:\n    needs: [build-assemble, compare, verify]\n    env:\n      X: gh release create v9.9.9' 'creates a tag' "AC11 the Sign job makes a release"
 # ---- AC4: the order of bin/release-verify.sh ------------------------------------------------------------------------------------
 vm() { if mutate "$work/verify.sh" "$work/$1.sh" "$2" "$3"; then expect caught "$5" "$4" verify "$work/$1.sh"; fi; }
 vm v_nopol   'python3 -I -B bin/chain-verify.py policy make[^\n]*\n' ''                                                     'commands'           "AC4 the release policy is not made for the tag"
 vm v_ref     '--tag "\$GITHUB_REF_NAME"'                     '--ref "$GITHUB_REF"'                                    'not the pinned form' "AC4 the policy made for a ref, not the tag"
 vm v_nobuild 'python3 -I -B bin/chain-verify.py stage-start --stage release --previous build[^\n]*\n' ''                     'commands'           "AC4 Build's record is not verified"
 vm v_nosign  'python3 -I -B bin/chain-verify.py stage-start --stage release --previous sign[^\n]*\n' ''                      'commands'           "AC4 Sign's provenance is not verified"
-vm v_norbd   'python3 -I -B bin/chain-verify.py stage-start --stage release --previous rebuild[^\n]*\n' ''                   'commands'           "AC4 Rebuild's record is not verified"
 vm v_nochk   'python3 -I -B bin/chain-verify.py check-list[^\n]*\n' ''                     'commands'           "AC4 Check's record is not verified"
 vm v_nogv    'python3 -I -B bin/chain-verify.py bind-check[^\n]*\n' ''                                                     'commands'           "G the govulncheck stream is not bound to Check's scanners record"
 vm v_gvrec   'witness-check/ubuntu-24.04/witness-scanners/scanners-collection.json' 'witness-check/ubuntu-24.04/witness-runtime/runtime-collection.json' 'not the pinned form' "G the stream bound to another Check record than the scanners record"
@@ -513,28 +560,15 @@ vm v_gvflat  '--file check-results/ubuntu-24.04/govulncheck.json' '--file check-
 vm v_gvfile  '--file check-results/ubuntu-24.04/govulncheck.json' '--file check-results/ubuntu-24.04/scan-results.json'                            'not the pinned form' "G bind-check names another file than govulncheck.json"
 vm v_gvdig   '--digests witness-build/digests.json --file' '--file'                                                    'not the pinned form' "G the stream bound without Build's digest list"
 vm v_gvfirst 'python3 -I -B bin/chain-verify.py check-list[^\n]*\n(python3 -I -B bin/chain-verify.py bind-check[^\n]*\n)' '\1python3 -I -B bin/chain-verify.py check-list --policy policy.json --digests witness-build/digests.json --dir witness-check\n' 'not the pinned form' "G the stream bound before Check's records are listed (rule 69's order)"
-# ROW 1: apk-compare takes the two signed rapk records (--rapk), never Rebuild's unsigned digests.json alone
-R0=' --rapk witness-rapk-ubuntu-24.04'; RA="$R0/rapk-collection.json"; RB="$R0-arm/rapk-collection.json"
-vm v_rapk_none "$RA$RB" '' 'not the pinned form' \
-  "ROW1 apk-compare without the signed rapk records (unsigned digests.json alone)"
-vm v_rapk_one "$RB" '' 'not the pinned form' \
-  "ROW1 apk-compare with one signed rapk record"
-vm v_rapk_apks 'witness-rapk-ubuntu-24.04/rapk-collection.json' 'rapks/ubuntu-24.04' 'not the pinned form' \
-  "ROW1 --rapk names an apk tree"
-# ROW 2: apk-compare takes Build's two signed apk records (--build-apk), one per runner
-B0=' --build-apk witness-apk-ubuntu-24.04'; BA="$B0/apk-collection.json"; BB="$B0-arm/apk-collection.json"
-vm v_bapk_none "$BA$BB" '' 'not the pinned form' \
-  "ROW2 apk-compare without Build's signed apk records"
-vm v_bapk_one "$BB" '' 'not the pinned form' \
-  "ROW2 apk-compare with one signed Build apk record"
-vm v_bapk_apks 'witness-apk-ubuntu-24.04/apk-collection.json' 'apks/ubuntu-24.04' 'not the pinned form' \
-  "ROW2 --build-apk names an apk tree"
-vm v_bapk_twice "$BB" "$BA" 'not the pinned form' \
-  "ROW2 --build-apk names the amd64 record twice"
+# REQ-REL-017-AC10: release-verify checks no Rebuild record and no apk comparison any more; the one Check record is listed as before
+RBLINE='python3 -I -B bin/chain-verify.py stage-start --stage release --previous rebuild --record witness-rebuild/rebuild-collection.json --digests witness-build/digests.json --policy policy.json'
+APKLINE='python3 -I -B bin/chain-verify.py apk-compare --policy policy.json --record witness-rebuild/rebuild-collection.json --file apk-compare/apk-compare.json --digests witness-build/digests.json --rapk witness-rapk-ubuntu-24.04/rapk-collection.json --build-apk witness-apk-ubuntu-24.04/apk-collection.json'
+vm v_rbd     'python3 -I -B bin/chain-verify.py stage-start --stage release --previous sign[^\n]*\n' "\\g<0>$RBLINE\n"          'commands'           "AC10 a Rebuild record is verified (release-verify checks none any more)"
+vm v_apkcmp  'python3 -I -B bin/chain-verify.py check-list' "$APKLINE\npython3 -I -B bin/chain-verify.py check-list"      'commands'           "AC10 an apk comparison is verified (release-verify checks none any more)"
 vm v_nobind  'python3 -I -B bin/chain-verify.py bind-items[^\n]*\n' ''                                                      'commands'           "AC16 items.json is not bound to Build's record"
 vm v_noitems '--items witness-build/items.json'              ''                                                       'not the pinned form' "AC16 bind-items without the items file"
 vm v_norek   ' --rekor-entries provenance/provenance.rekor.json' ''                                                      'not the pinned form' "AC4 Sign's provenance without its Rekor entry"
-vm v_order   'python3 -I -B bin/chain-verify.py stage-start --stage release --previous sign[^\n]*\n(python3 -I -B bin/chain-verify.py stage-start --stage release --previous rebuild[^\n]*\n)' '\1python3 -I -B bin/chain-verify.py stage-start --stage release --previous sign --record provenance/provenance.json --digests witness-build/digests.json --policy policy.json --rekor-entries provenance/provenance.rekor.json\n' 'not the pinned form' "AC4 the records verified in another order"
+vm v_order   '(python3 -I -B bin/chain-verify\.py bind-items[^\n]*\n)(python3 -I -B bin/chain-verify\.py stage-start --stage release --previous sign[^\n]*\n)' '\2\1' 'not the pinned form' "AC4 the records verified in another order"
 vm v_dig     '--digests witness-build/digests.json --policy policy.json\npython3 -I -B bin/chain-verify.py bind-items' '--policy policy.json\npython3 -I -B bin/chain-verify.py bind-items' 'not the pinned form' "AC4 a record verified without the digest list"
 vm v_true    '--digests witness-build/digests.json --dir witness-check' '--digests witness-build/digests.json --dir witness-check || true' 'not the pinned form' "AC4 a failed check swallowed"
 vm v_waive   '\n\Z'                                          '\n[ -n "${SKIP_VERIFY:-}" ] && exit 0\n'                  'commands'           "AC4 a switch that skips the verification"
@@ -683,25 +717,20 @@ pg p_out   '=--out policy.json'                               '--out release-sig
 expect caught "G1 the policy make line before the key-reference check" "must come after" metadata "$work/p_before_key.sh"
 expect caught "G1 the policy make line after the first signature" "must come after" metadata "$work/p_after_sign.sh"
 # ---- the real repository ---------------------------------------------------------------------
-expect ok "the real release.yml: release-compare, release-verify and release are the Release stage (the release job holds no key, no AWS name and no identity token: sign-check makes every signature)" "" stage "$root/.github/workflows/release.yml"
+expect ok "the real release.yml: compare, release-verify, release and merge are the Release stage (the release job holds no key, no AWS name and no identity token: sign-check makes every signature; merge holds the auditor App token alone)" "" stage "$root/.github/workflows/release.yml"
 expect ok "the real credentials reach only the steps that need them" "" credentials "$root/.github/workflows/release.yml"
 expect ok "nothing outside the release job holds packages write or a registry credential, and the release job holds no id-token" "" others "$root"
-expect ok "the real release.yml: release-compare needs check, sign, sign-rebuild and sign-check, release-verify needs release-compare, release needs release-verify, release-compare and hostile-verdict; no skip, no tag" "" graph "$root/.github/workflows/release.yml"
-expect ok "the real bin/release-verify.sh verifies in rule 69's order" "" verify "$root/bin/release-verify.sh"
-# ROW 2, the real files: both jobs download both signed apk records; release-verify.sh passes them to apk-compare
-python3 - "$root/.github/workflows/release.yml" "$root/bin/release-verify.sh" <<'PY' && ok "ROW2 the real release-verify and release jobs download Build's two signed apk records, and release-verify.sh passes them as --build-apk" || bad "ROW2 the real files miss a signed apk record download or the --build-apk arguments"
+expect ok "the real release.yml: verify needs nothing and every job needs it, compare needs verify and build-assemble, release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release; no skip, no tag" "" graph "$root/.github/workflows/release.yml"
+expect ok "the real bin/release-verify.sh verifies in rule 69's order (no Rebuild record, no apk comparison)" "" verify "$root/bin/release-verify.sh"
+# REQ-REL-017-AC10, AC12, the real files: nothing of Rebuild or the apk comparison reaches release-verify or release; Check has one chip and one record
+python3 - "$root/.github/workflows/release.yml" "$root/bin/release-verify.sh" <<'PY' && ok "AC10 the real release-verify and release jobs download no Rebuild record, no rapk and no apk comparison, and release-verify.sh checks neither" || bad "AC10 the real files still carry a Rebuild record, a rapk or the apk comparison"
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1]))
 for job in ("release-verify", "release"):
-    got = {(s["with"]["name"], s["with"]["path"]): s["with"] for s in wf["jobs"][job]["steps"] if "download-artifact" in s.get("uses", "")}
-    for r in ("ubuntu-24.04", "ubuntu-24.04-arm"):
-        k = ("signed-witness-apk-" + r, "witness-apk-" + r)
-        assert k in got, (job, k)
-        assert set(got[k]) == {"name", "path"}, (job, got[k])
+    names = [s["with"]["name"] for s in wf["jobs"][job]["steps"] if "download-artifact" in s.get("uses", "")]
+    assert not [n for n in names if "rebuild" in n or "rapk" in n or n == "apk-compare" or n.endswith("-arm") and "check" in n], (job, names)
 t = open(sys.argv[2]).read()
-for r in ("ubuntu-24.04", "ubuntu-24.04-arm"):
-    assert " --build-apk witness-apk-%s/apk-collection.json" % r in t, r
-assert t.count("--build-apk") == 2
+assert "--previous rebuild" not in t and "apk-compare" not in t, "release-verify.sh"
 PY
 for n in release-verify release-apks release-publish release-sign release-sign-verify release-signatures release-stage release-assets release-postverify; do
   expect ok "the real bin/$n.sh is plain" "" scan "$root/bin/$n.sh" "$root/.github/policy/chain-scripts.json"
@@ -726,7 +755,7 @@ expect ok "the old authorization machinery is gone from the real repository" "" 
 python3 - "$root/requirements/requirements.yaml" <<'PY' && ok "text: REQ-CHAIN-007-AC1 does not claim that no credential exists before the tool installs, and states the explicit bindings and the verify gate" || bad "text: REQ-CHAIN-007-AC1 overstates credential absence"
 import sys, yaml
 t = next(a for q in yaml.safe_load(open(sys.argv[1]))["requirements"] if q["id"] == "REQ-CHAIN-007" for a in q["acceptance_criteria"] if a["id"] == "REQ-CHAIN-007-AC1")["then"]
-assert "before any credential exists" not in t and "before any credential step" in t and "needs: release-compare" in t and "no env" in t, t[:200]
+assert "before any credential exists" not in t and "before any credential step" in t and "no env" in t, t[:200]
 PY
 python3 - "$root/.github/workflows/release.yml" "$root/bin/release-verify.sh" <<'PY' && ok "text: the release.yml header and release-verify.sh do not say that no credential exists before release-verify" || bad "text: a header comment overstates credential absence"
 import sys
@@ -829,7 +858,7 @@ bare_aws() { grep -rIn --include='*.sh' --include='*.py' --include='*.yml' -e '/
 if [ -z "$(bare_aws "$root/bin" "$root/.github/workflows")" ]; then ok "KA-2 p4 group 4 no script or workflow of the repository names /usr/local/bin/aws"; else bad "KA-2 p4 group 4 a bare aws path is left: $(bare_aws "$root/bin" "$root/.github/workflows" | head -3 | tr '\n' ' ')"; fi
 mkdir -p "$work/bareaws"; printf '#!/usr/bin/env bash\npython3 bin/chain-verify.py kms-sign --aws /usr/local/bin/aws --key-ref x\n' > "$work/bareaws/m.sh"
 if [ -n "$(bare_aws "$work/bareaws")" ]; then ok "KA-2 p4 group 4 mutant: a script that names /usr/local/bin/aws is found by the scan"; else bad "KA-2 p4 group 4 mutant: the bare-path scan missed a script that names /usr/local/bin/aws"; fi
-# every job of release.yml that reaches KMS (the three sign jobs) (its steps run bin/witness-sign-staged.sh or
+# every job of release.yml that reaches KMS (the two sign jobs) (its steps run bin/witness-sign-staged.sh or
 # bin/with-aws-token.sh) installs the pinned aws CLI
 # (bin/install-scanner.sh aws-cli, which checks aws-cli/<pinned version>) in a step BEFORE the first of those steps; the judge is proven on a mutant that loses the install step.
 ssjudge() { python3 - "$1" <<'SSPY'
@@ -844,7 +873,7 @@ for job, j in d["jobs"].items():
     print("%s %s" % (job, "ok" if inst is not None and inst < first else "MISSING"))
 SSPY
 }
-for jb in sign sign-rebuild sign-check; do
+for jb in sign sign-check; do
   ssout=$(ssjudge "$root/.github/workflows/release.yml")
   if [[ $'\n'"$ssout"$'\n' == *$'\n'"$jb ok"$'\n'* ]]; then ok "KA-2 p4 group 4 release.yml job $jb installs the pinned aws CLI before its first KMS-reaching step"; else bad "KA-2 p4 group 4 release.yml job $jb has no pinned aws CLI install before its first KMS-reaching step"; fi
 done
@@ -906,7 +935,7 @@ if [ -z "$(awscalls "$work/awscalls/c_ok.sh")" ]; then ok "KA-2 p4 r2 C1 control
 printf '#!/usr/bin/env bash\npython3 -I -B bin/chain-verify.py key-ref-check\n' > "$work/awscalls/c_keyref.sh"
 if [ -z "$(awscalls "$work/awscalls/c_keyref.sh")" ]; then ok "KA-2 p4 r2 C1 control (S2): the plain key-ref-check (no algorithm guard, no aws) is not flagged"; else bad "KA-2 p4 r2 C1 control (S2): the aws scan flags a plain key-ref-check"; fi
 # the pinned aws CLI is installed only where KMS is reached: `bash bin/install-scanner.sh aws-cli` runs in no
-# job of .github/workflows/*.yml except the sign jobs of release.yml (sign, sign-rebuild and sign-check) (S2, R1: the Release job reaches no KMS key and
+# job of .github/workflows/*.yml except the sign jobs of release.yml (sign and sign-check, REQ-REL-017-AC11) (S2, R1: the Release job reaches no KMS key and
 # installs no aws CLI)
 # .yml and .yaml, workflows and composite actions
 awsfiles() {
@@ -926,9 +955,9 @@ for pth in sys.argv[1:]:
             print("%s:%s" % (os.path.basename(pth), job))
 JOBSPY
 }
-ALLOWED_AWS_JOBS=$'release.yml:sign\nrelease.yml:sign-check\nrelease.yml:sign-rebuild\nrelease.yml:sign-tag'
+ALLOWED_AWS_JOBS=$'release.yml:sign\nrelease.yml:sign-check'
 mapfile -t aw_files < <(awsfiles "$root"); aj=$(awsjobs "${aw_files[@]}" | sort)
-if [ "$aj" = "$ALLOWED_AWS_JOBS" ]; then ok "KA-2 p4 r2 1b' R1 the aws CLI is installed in exactly the four signing jobs (release.yml sign, sign-rebuild, sign-check and sign-tag) and in no other job of any workflow, the Release job holds none"; else bad "KA-2 p4 r2 1b' the aws CLI install runs in: $(tr '\n' ' ' <<< "$aj")"; fi
+if [ "$aj" = "$ALLOWED_AWS_JOBS" ]; then ok "KA-2 p4 r2 1b' R1 the aws CLI is installed in exactly the two signing jobs (release.yml sign and sign-check) and in no other job of any workflow, the Release job holds none"; else bad "KA-2 p4 r2 1b' the aws CLI install runs in: $(tr '\n' ' ' <<< "$aj")"; fi
 mkdir -p "$work/awsjobs"; python3 - "$root/.github/workflows/release.yml" "$work/awsjobs/release.yml" <<'JOBMUT'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))

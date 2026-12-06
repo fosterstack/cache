@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-CHAIN-001-AC8
-# REQ-CHAIN-001-AC8: exactly the four jobs sign, sign-rebuild, sign-check and sign-tag of release.yml run in the environment sign and request the identity token for the release signing
+# REQ-CHAIN-001-AC8: exactly the two jobs sign and sign-check of release.yml (REQ-REL-017-AC11: sign-rebuild and sign-tag are gone) run in the environment sign and request the identity token for the release signing
 # role (the job holds id-token: write and names the role: AWS_ROLE_ARN or RELEASE_KMS_KEY_REF); no other job of any workflow file does. The role's trust itself lives in the ops repository,
 # so this suite reads the workflow files only. The real files are judged, then mutated copies of them (each refused for its reason).
 set -euo pipefail
@@ -11,7 +11,7 @@ cat > "$work/jobs.py" <<'PY'
 import copy, glob, json, os, re, sys
 import yaml
 
-FOUR = ["sign", "sign-check", "sign-rebuild", "sign-tag"]
+TWO = ["sign", "sign-check"]
 KMS = re.compile(r"\bAWS_ROLE_ARN|RELEASE_KMS_KEY_REF|release-signing")
 
 def load(root):
@@ -22,7 +22,7 @@ def holds_token(wf, job):
     return isinstance(perms, dict) and perms.get("id-token") == "write"
 
 def findings(wfs):
-    """what is wrong with the set of workflow files: the jobs in the environment sign and the jobs that ask for the KMS role's token, each against the four"""
+    """what is wrong with the set of workflow files: the jobs in the environment sign and the jobs that ask for the KMS role's token, each against the two"""
     in_sign, asking, bad = [], [], []
     for name, wf in wfs.items():
         for jn, job in (wf.get("jobs") or {}).items():
@@ -32,7 +32,7 @@ def findings(wfs):
                 in_sign.append((name, jn))
             if holds_token(wf, job) and KMS.search(json.dumps(job) + json.dumps(wf.get("env"))):
                 asking.append((name, jn))
-    want = [("release.yml", j) for j in FOUR]
+    want = [("release.yml", j) for j in TWO]
     if sorted(in_sign) != want:
         bad.append("the jobs in the environment sign are %s, not %s" % (sorted(in_sign), want))
     if sorted(asking) != want:
@@ -59,20 +59,18 @@ def mutate(wfs, how):
         jobs["sign-check"]["environment"] = "release"
     elif how == "sign-check-drops-token":
         jobs["sign-check"]["permissions"] = {"contents": "read"}
-    elif how == "fifth-job-cut-in-sign":
-        jobs["cut"]["environment"] = "sign"
-    elif how == "fifth-job-patch-notes-asks":
-        jobs["patch-notes"]["environment"] = "sign"; jobs["patch-notes"]["permissions"] = {"id-token": "write"}; jobs["patch-notes"]["env"] = {"RELEASE_KMS_KEY_REF": "awskms:///alias/x"}
-    elif how == "sign-tag-gone":
-        del jobs["sign-tag"]
-    elif how == "sign-tag-leaves-sign":
-        jobs["sign-tag"]["environment"] = "agent"
-    elif how == "sign-tag-drops-token":
-        jobs["sign-tag"]["permissions"] = {"contents": "read"}
-    elif how == "decide-in-sign":
-        jobs["decide"]["environment"] = "sign"
-    elif how == "sign-rebuild-gone":
-        del jobs["sign-rebuild"]
+    elif how == "merge-in-sign":
+        jobs["merge"] = dict(extra, permissions={"contents": "read"}, env={})
+    elif how == "release-failed-asks":
+        jobs["release-failed"] = dict(extra, environment="agent", permissions={"id-token": "write", "issues": "write"})
+    elif how == "sign-rebuild-returns":
+        jobs["sign-rebuild"] = extra
+    elif how == "sign-tag-returns":
+        jobs["sign-tag"] = extra
+    elif how == "sign-gone":
+        del jobs["sign"]
+    elif how == "verify-in-sign":
+        jobs["verify"] = dict(extra, permissions={"contents": "read"}, env={})
     elif how == "workflow-level-token":
         w["ci.yml"]["permissions"] = {"id-token": "write"}; w["ci.yml"]["env"] = {"AWS_ROLE_ARN": "arn:aws:iam::1:role/fosterstack-cache-release-signing"}
     return w
@@ -87,13 +85,13 @@ report() { # report NAME RC TEXT
   if [ "$2" = 0 ]; then pass=$((pass+1)); echo "PASS $1 -> $3"; else failn=$((failn+1)); echo "FAIL $1 -> $3"; fi
 }
 rc=0; out=$(python3 "$work/jobs.py" real "$root" 2>&1) || rc=$?
-report "only sign, sign-rebuild, sign-check and sign-tag of release.yml run in the environment sign and request the KMS role's identity token" "$rc" "$out"
+report "only sign and sign-check of release.yml run in the environment sign and request the KMS role's identity token" "$rc" "$out"
 mutated() { # mutated NAME
   local rc=0 out; out=$(python3 "$work/jobs.py" "$1" "$root" 2>&1) || rc=$?
   if [ "$rc" = 1 ]; then pass=$((pass+1)); echo "PASS mutation $1 -> refused ($out)"
   else failn=$((failn+1)); echo "FAIL mutation $1 -> rc=$rc, wanted a refusal: $out"; fi
 }
-for m in release-job-signs release-job-in-sign fifth-job-in-release-yml job-of-another-file persona-uat-asks live-test-asks sign-check-leaves-sign sign-check-drops-token sign-rebuild-gone workflow-level-token fifth-job-cut-in-sign fifth-job-patch-notes-asks sign-tag-gone sign-tag-leaves-sign sign-tag-drops-token decide-in-sign; do
+for m in release-job-signs release-job-in-sign fifth-job-in-release-yml job-of-another-file persona-uat-asks live-test-asks sign-check-leaves-sign sign-check-drops-token workflow-level-token merge-in-sign release-failed-asks sign-rebuild-returns sign-tag-returns sign-gone verify-in-sign; do
   mutated "$m"
 done
 echo "chain-signing-trust: $pass passed, $failn failed"
