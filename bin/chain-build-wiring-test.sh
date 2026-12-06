@@ -1418,7 +1418,7 @@ MERGE_STEPS = ("    steps:\n      - uses: %s\n        with:\n          persist-c
                "          bash bin/release-merge.sh main \"$COMMIT\" incoming \"Merge $GITHUB_REF_NAME into main\"\n"
                "          bash bin/release-merge.sh develop \"$(git rev-parse origin/main)\" keep \"Merge main into develop\"\n" % (CK, TOKEN))
 FAILED_NEEDS = "[verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, release-verify, release, merge, live-test-release]"
-text = ("name: Release\non:\n  push:\n    tags: [\"v*.*.*\"]\n  workflow_call:\n    inputs:\n      mode:\n        type: string\n        default: release\npermissions: {}\njobs:\n"
+text = ("name: Release\non:\n  push:\n    tags: [\"v*.*.*\", \"!v*-g*\"]\n  workflow_call:\n    inputs:\n      mode:\n        type: string\n        default: release\npermissions: {}\njobs:\n"
         + job("verify", None, CHECK_IF, {"contents": "read", "checks": "read", "packages": "read"}, steps=VERIFY_STEPS)
         + job("build-apk", None, BUILD_IF) + job("build-assemble", "build-apk")
         + job("sign", "[build-assemble, verify]", SIGN_IF, SIGNP, "sign", KMS)
@@ -1447,13 +1447,16 @@ MERGEIF="\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && starts
 RFIF="\${{ inputs.mode != 'snapshot' && always() && (contains(needs.*.result, 'failure') || needs.release.result == 'cancelled') && startsWith(github.ref, 'refs/tags/v') }}"
 LTIF="\${{ inputs.mode != 'snapshot' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc') }}"
 # REQ-REL-017-AC1: the push of a tag v*.*.* is the only event that starts a release; workflow_call stays for the snapshot callers
-gr t1 "REQ-REL-017-AC1 a branch push starts a release" '    tags: ["v*.*.*"]\n' '    tags: ["v*.*.*"]\n    branches: [main]\n' "on: must be exactly"
-gr t2 "REQ-REL-017-AC1 a push of release/* branches starts a release (the old gate G)" '    tags: ["v*.*.*"]\n' '    tags: ["v*.*.*"]\n    branches: ["release/*"]\n' "on: must be exactly"
+gr t1 "REQ-REL-017-AC1 a branch push starts a release" '    tags: ["v*.*.*", "!v*-g*"]\n' '    tags: ["v*.*.*", "!v*-g*"]\n    branches: [main]\n' "on: must be exactly"
+gr t2 "REQ-REL-017-AC1 a push of release/* branches starts a release (the old gate G)" '    tags: ["v*.*.*", "!v*-g*"]\n' '    tags: ["v*.*.*", "!v*-g*"]\n    branches: ["release/*"]\n' "on: must be exactly"
 gr t3 "REQ-REL-017-AC1 a daily schedule starts a release (the old automatic patch)" '  workflow_call:\n' '  schedule:\n    - cron: "47 9 * * *"\n  workflow_call:\n' "on: must be exactly"
 gr t4 "REQ-REL-017-AC1 a manual run (workflow_dispatch) starts a release" '  workflow_call:\n' '  workflow_dispatch:\n  workflow_call:\n' "on: must be exactly"
 gr t5 "REQ-REL-017-AC1 a dry-run dispatch input (the old dry run)" '  workflow_call:\n' '  workflow_dispatch:\n    inputs:\n      dry-run:\n        type: boolean\n        default: false\n  workflow_call:\n' "on: must be exactly"
-gr t6 "REQ-REL-017-AC1 a tag pattern wider than v*.*.* (v*)" '    tags: ["v*.*.*"]' '    tags: ["v*"]' "on: must be exactly"
+gr t6 "REQ-REL-017-AC1 a tag pattern wider than v*.*.* (v*)" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["v*", "!v*-g*"]' "on: must be exactly"
 gr t7 "REQ-REL-017-AC1 workflow_call is gone (the snapshot callers could not call it)" '  workflow_call:\n    inputs:\n      mode:\n        type: string\n        default: release\n' '' "on: must be exactly"
+gr t8 "REQ-REL-017-AC1 the exclusion of candidate tags is missing" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["v*.*.*"]' "on: must be exactly"
+gr t9 "REQ-REL-017-AC1 the exclusion comes before the positive pattern" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["!v*-g*", "v*.*.*"]' "on: must be exactly"
+gr t10 "REQ-REL-017-AC1 the exclusion pattern is altered (!v*-gx*)" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["v*.*.*", "!v*-gx*"]' "on: must be exactly"
 # REQ-REL-017-AC11: the removed jobs stay removed, whatever they are called to do (each is added back as an otherwise allowed job)
 for gone in decide sign-tag cut patch-notes patch-failed sign-rebuild release-compare persona-uat-rc persona-uat-compliance; do
   gr "rm-$gone" "REQ-REL-017-AC11 the job $gone is back" '  release-failed:\n' "  $gone:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps: []\n  release-failed:\n" "job $gone is gone from release.yml"

@@ -5396,8 +5396,8 @@ requirements:
     origin: the owner's v0.4 order, Dec 3 and Dec 4 2026 ("Release on your tag")
     confidence: documented
     notes: >
-      Candidate (assumed of piece 5): the private package ghcr.io/fosterstack/cache-candidates; for a commit C of release/vX.Y whose VERSION file holds
-      x.y.z, the production image is tagged x.y.z-g<first 7 hex of C> and the fips image x.y.z-g<first 7 hex of C>-fips; each tag's manifest digest (the index
+      Candidate (the owner's ruling of Dec 6, built by the CI piece): the private package ghcr.io/fosterstack/cache-candidates; for a commit C of release/vX.Y whose VERSION file holds
+      x.y.z, the production image is tagged x.y.z-g<first 12 lowercase hex of C> and the fips image x.y.z-g<first 12 lowercase hex of C>-fips; each tag's manifest digest (the index
       for two chips) is the digest Build's digests.json calls image-production and image-fips. Check runs of CI are named "ci (amd64)" and "ci (arm64)"
       (docs/ratify/2026-12-04-v04-status-checks.md). Check (REQ-CHAIN-006) stays only as far as the dependency evidence needs it: govulncheck on the amd64 chip,
       its record bound and signed as before. Snapshot mode (scan.yml and main-candidate-rescan.yml call it until the CI piece deletes them) and its
@@ -5418,7 +5418,7 @@ requirements:
       - id: REQ-REL-017-AC1
         given: "the file .github/workflows/release.yml"
         when: "its triggers are read"
-        then: "the push of a tag matching v*.*.* is the only event that starts a release: there is no branch push, no schedule and no workflow_dispatch; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
+        then: "the push of a tag matching v*.*.* is the only event that starts a release, except a tag that also matches v*-g* (a candidate's git tag vX.Y.Z-g<12 hex>, which the filter !v*-g* keeps from starting it): there is no branch push, no schedule and no workflow_dispatch; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC2

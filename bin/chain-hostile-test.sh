@@ -762,7 +762,7 @@ sha=$(printf 'a%.0s' $(seq 40))
 mk() { # a known-good fixture tree
   local d="$work/$1"; rm -rf "$d"; mkdir -p "$d/.github/workflows" "$d/bin"
   { cat <<EOF
-on: {push: {tags: ['v*.*.*']}, workflow_call: {inputs: {mode: {type: string, default: release}}}}
+on: {push: {tags: ['v*.*.*', '!v*-g*']}, workflow_call: {inputs: {mode: {type: string, default: release}}}}
 jobs:
   verify:
     if: \${{ inputs.mode != 'snapshot' }}
@@ -1463,10 +1463,10 @@ gonemut() { # gonemut NAME JOB : a job of that name is added; the wiring judge m
   wexpect caught "wiring: the removed job $2 is back in release.yml (REQ-REL-017-AC11)" "$d"
 }
 for g in decide sign-tag cut patch-notes patch-failed release-compare persona-uat-rc persona-uat-compliance; do gonemut "w_gone_$g" "$g"; done
-d=$(mk w_trig_dispatch); pymut "$(rel "$d")" "on: {push: {tags: ['v*.*.*']}," "on: {workflow_dispatch: {inputs: {dry-run: {type: boolean}}}, push: {tags: ['v*.*.*']},"; wexpect caught "wiring: release.yml has a workflow_dispatch (a manual run or a dry run: REQ-REL-017-AC1)" "$d"
-d=$(mk w_trig_schedule); pymut "$(rel "$d")" "on: {push: {tags: ['v*.*.*']}," "on: {schedule: [{cron: '17 4 * * *'}], push: {tags: ['v*.*.*']},"; wexpect caught "wiring: release.yml has a schedule (REQ-REL-017-AC1)" "$d"
-d=$(mk w_trig_branch); pymut "$(rel "$d")" "push: {tags: ['v*.*.*']}" "push: {branches: ['release/**'], tags: ['v*.*.*']}"; wexpect caught "wiring: release.yml starts on a push of a release branch (REQ-REL-017-AC1)" "$d"
-d=$(mk w_trig_main); pymut "$(rel "$d")" "push: {tags: ['v*.*.*']}" "push: {branches: [main]}"; wexpect caught "wiring: release.yml starts on a push to main, not on a tag (REQ-REL-017-AC1)" "$d"
+d=$(mk w_trig_dispatch); pymut "$(rel "$d")" "on: {push: {tags: ['v*.*.*', '!v*-g*']}," "on: {workflow_dispatch: {inputs: {dry-run: {type: boolean}}}, push: {tags: ['v*.*.*', '!v*-g*']},"; wexpect caught "wiring: release.yml has a workflow_dispatch (a manual run or a dry run: REQ-REL-017-AC1)" "$d"
+d=$(mk w_trig_schedule); pymut "$(rel "$d")" "on: {push: {tags: ['v*.*.*', '!v*-g*']}," "on: {schedule: [{cron: '17 4 * * *'}], push: {tags: ['v*.*.*', '!v*-g*']},"; wexpect caught "wiring: release.yml has a schedule (REQ-REL-017-AC1)" "$d"
+d=$(mk w_trig_branch); pymut "$(rel "$d")" "push: {tags: ['v*.*.*', '!v*-g*']}" "push: {branches: ['release/**'], tags: ['v*.*.*', '!v*-g*']}"; wexpect caught "wiring: release.yml starts on a push of a release branch (REQ-REL-017-AC1)" "$d"
+d=$(mk w_trig_main); pymut "$(rel "$d")" "push: {tags: ['v*.*.*', '!v*-g*']}" "push: {branches: [main]}"; wexpect caught "wiring: release.yml starts on a push to main, not on a tag (REQ-REL-017-AC1)" "$d"
 d=$(mk w_trig_other); pymut "$(rel "$d")" "on: {push:" "on: {pull_request: {}, push:"; wexpect caught "wiring: release.yml starts on a pull request (REQ-REL-017-AC1)" "$d"
 d=$(mk w_cgv_noneeds); jobmut "$(rel "$d")" check-govulncheck "    needs: verify
 " ""; wexpect caught "wiring: check-govulncheck does not need verify: it runs after a failed verify (every job needs verify)" "$d"

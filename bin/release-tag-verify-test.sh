@@ -119,7 +119,7 @@ checkruns() { # checkruns SHA "name status conclusion"...
   printf '%s\n' "$@" | jq -R -s '{check_runs: [split("\n")[] | select(length>0) | split(" ") | {name: (.[0:-2] | join(" ")), status: .[-2], conclusion: (if .[-1]=="null" then null else .[-1] end)}]} | .total_count=(.check_runs|length)' > "$FIX/checkruns-$sha.json"
 }
 green() { checkruns "$1" "ci (amd64) completed success" "ci (arm64) completed success" "lint completed success"; }
-candidate_tag() { echo "$1-g${2:0:7}"; }
+candidate_tag() { echo "$1-g${2:0:12}"; }
 candidates() { # candidates VERSION SHA: both candidate tags in the private registry
   local t; t=$(candidate_tag "$1" "$2")
   digest_of "$t" > "$FIX/registry/$t"; digest_of "$t-fips" > "$FIX/registry/$t-fips"
@@ -171,7 +171,7 @@ want=$(jq -S -n --arg c "$tip" --arg p "$(digest_of "$(candidate_tag 1.2.0 "$tip
   '{tag: "v1.2.0", commit: $c, version: "1.2.0", production: $p, fips: $f}')
 if [ "$(jq -S . "$R/clone/candidate.json" 2> /dev/null)" = "$want" ]; then ok "AC3 candidate.json holds exactly the tag, the commit, the version and the two digests"; else bad "AC3 candidate.json is not what the notes define: $(cat "$R/clone/candidate.json" 2> /dev/null)"; fi
 if had_call "repos/fosterstack/cache/commits/$tip/check-runs"; then ok "AC3 the check runs asked for are the tagged commit's"; else bad "AC3 gh was not asked for the check runs of $tip: $(cat "$FIX/calls.log")"; fi
-if grep -q "docker://ghcr.io/fosterstack/cache-candidates:$(candidate_tag 1.2.0 "$tip")\$" "$FIX/calls.log" && had_call "docker://ghcr.io/fosterstack/cache-candidates:$(candidate_tag 1.2.0 "$tip")-fips"; then ok "AC3 the registry was asked for x.y.z-g<7 hex> and x.y.z-g<7 hex>-fips"; else bad "AC3 skopeo was not asked for the two candidate tags: $(cat "$FIX/calls.log")"; fi
+if grep -q "docker://ghcr.io/fosterstack/cache-candidates:$(candidate_tag 1.2.0 "$tip")\$" "$FIX/calls.log" && had_call "docker://ghcr.io/fosterstack/cache-candidates:$(candidate_tag 1.2.0 "$tip")-fips"; then ok "AC3 the registry was asked for x.y.z-g<12 hex> and x.y.z-g<12 hex>-fips"; else bad "AC3 skopeo was not asked for the two candidate tags: $(cat "$FIX/calls.log")"; fi
 
 # the signers and the web-flow key come from origin/main, never from the tag's tree: a release branch that empties or replaces both files is still accepted
 new_repo own-tree
@@ -282,6 +282,20 @@ cand_case "the registry refuses the production tag with unauthorized" "" "ERR un
 cand_case "the registry answers the fips tag with a server error" "-fips" "ERR received unexpected HTTP status: 500 Internal Server Error"
 cand_case "the registry times out on the production tag" "" "ERR dial tcp: i/o timeout"
 cand_case "the registry rate-limits the fips tag" "-fips" "ERR toomanyrequests: too many requests"
+# the names are 12 lowercase hex: a registry that holds only the 7-hex names is refused; names in uppercase hex are never looked up
+short_case() { # short_case NAME TRANSFORM: the registry holds the two candidates under another spelling only
+  local name=$1 tr=$2
+  standard "cand-$name"
+  local t; t=$(candidate_tag 1.2.0 "$tip")
+  rm -f "$FIX/registry/$t" "$FIX/registry/$t-fips"
+  local alt; alt=$(candidate_tag 1.2.0 "$tip" | eval "$tr")
+  digest_of "$alt" > "$FIX/registry/$alt"; digest_of "$alt-fips" > "$FIX/registry/$alt-fips"
+  tag_signed v1.2.0; publish v1.2.0; run_verify v1.2.0
+  refused "AC8 $name" "$t" "is not in"
+  if grep -q ":$alt\$" "$FIX/calls.log" || grep -q ":$alt-fips\$" "$FIX/calls.log"; then bad "AC8 $name: the registry was asked for $alt"; else ok "AC8 $name: only the 12 lowercase hex names were looked up"; fi
+}
+short_case "a registry that holds only the 7-hex names is refused as not in the registry" 'sed -E "s/-g(.{7}).*/-g\\1/"'
+short_case "a registry that holds only uppercase-hex names is refused as not in the registry" 'sed -E "s/-g(.*)/-g\\U\\1/"'
 
 echo "release-tag-verify: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

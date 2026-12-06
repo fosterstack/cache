@@ -84,7 +84,7 @@ def dn(name, path): return f"      - uses: {DWN}\n        with:\n          name:
 def up(name, path): return f"      - uses: {UPL}\n        with:\n          name: {name}\n          path: {path}\n"
 def wit(step): return f"      - name: {step}\n        run: bash bin/witnessed-local.sh {step} bin/check-phase.sh {step}\n"
 SNAP = "${{ inputs.mode != 'snapshot' }}"
-stage = ("name: Release\non:\n  push:\n    tags: [\"v*.*.*\"]\npermissions: {}\njobs:\n"
+stage = ("name: Release\non:\n  push:\n    tags: [\"v*.*.*\", \"!v*-g*\"]\npermissions: {}\njobs:\n"
          "  check-govulncheck:\n    needs: verify\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    outputs:\n      artifact-id: ${{ steps.upload.outputs.artifact-id }}\n"
          f"    if: {SNAP}\n    steps:\n"
          f"      - uses: {CHK}\n        with:\n          persist-credentials: false\n"
@@ -121,7 +121,7 @@ open(w + "/records.json", "w").write(json.dumps({"records": [
 open(w + "/release.yml", "w").write("""name: Release
 on:
   push:
-    tags: ["v*.*.*"]
+    tags: ["v*.*.*", "!v*-g*"]
 jobs:
   verify:
     runs-on: ubuntu-24.04

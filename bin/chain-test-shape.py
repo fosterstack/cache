@@ -1335,8 +1335,8 @@ def graph(path):
         bad.append("workflow-level permissions must be empty, permissions: {} (every job declares its own), got %s" % d.get("permissions"))
     # REQ-REL-017-AC1: the push of a tag v*.*.* is the only event that starts a release; workflow_call stays for the snapshot callers: no branch push, no schedule, no workflow_dispatch
     on = d.get("on")
-    if not isinstance(on, dict) or sorted(on) != ["push", "workflow_call"] or on.get("push") != {"tags": ["v*.*.*"]}:
-        bad.append("on: must be exactly a push of tags [v*.*.*] and workflow_call (no branch push, no schedule, no workflow_dispatch), got %s" % (on,))
+    if not isinstance(on, dict) or sorted(on) != ["push", "workflow_call"] or on.get("push") != {"tags": ["v*.*.*", "!v*-g*"]}:
+        bad.append("on: must be exactly a push of tags [v*.*.*, !v*-g*] and workflow_call (no branch push, no schedule, no workflow_dispatch), got %s" % (on,))
     for name in REMOVED_JOBS:
         if name in jobs:
             bad.append("job %s is gone from release.yml (REQ-REL-017-AC11)" % name)

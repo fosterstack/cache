@@ -4,7 +4,7 @@
 # The tag is the owner's: annotated, signed by a key listed in origin/main's .github/policy/allowed_signers, on the latest commit of origin/release/vX.Y, and its
 # version is the VERSION file at that commit. Every commit in origin/main..tag is signed by such a key or by GitHub's web-flow key pinned in
 # origin/main:.github/policy/github-web-flow.gpg. Both files are read from origin/main, never from the tag's own tree. The commit's two CI check runs passed, and
-# the candidate CI built for it is in the private registry (the name of the candidate is piece 5's: REQ-REL-017 notes).
+# the candidate CI built for it is in the private registry (its name is x.y.z-g<12 hex>).
 # Needs gh and skopeo (the runner's own) and GITHUB_REPOSITORY. Exit 0 and ./candidate.json, or exit 1 and one stderr line "release-tag-verify: <what>".
 set -euo pipefail
 die() { echo "release-tag-verify: $*" >&2; exit 1; }
@@ -43,7 +43,7 @@ for name in "ci (amd64)" "ci (arm64)"; do
     || die "the check run $name did not complete successfully on $commit"
 done
 
-# the candidate names are REQ-REL-017's assumption of piece 5: x.y.z-g<7 hex of the commit>, and -fips
+# the candidate names, as CI builds them: x.y.z-g<first 12 lowercase hex of the commit>, and -fips
 candidate_digest() {
   local out
   if out=$(skopeo inspect --format '{{.Digest}}' "docker://$registry:$1" 2>&1); then
@@ -52,7 +52,7 @@ candidate_digest() {
   elif [[ "$out" == *"manifest unknown"* || "$out" == *"not found"* ]]; then die "candidate $1 is not in $registry"
   else die "cannot read candidate $1: $(tr '\n' ' ' <<< "$out")"; fi
 }
-base="$version-g${commit:0:7}"
+base="$version-g${commit:0:12}"
 production=$(candidate_digest "$base")
 fips=$(candidate_digest "$base-fips")
 
