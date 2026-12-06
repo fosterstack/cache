@@ -359,10 +359,12 @@ check_job() { local name=$1 want=$2 dir=$3 out rc=0 mine
      { [ "$want" = bad ] && [ -n "$mine" ] && grep -Fq "$want_msg" <<< "$mine"; }
   then echo "ok   $name"
   else echo "FAIL $name (want $want): ${mine:-no line names the job}"; fi; }
-# The cases do not depend on each other (each mutates its own copy), so they run four at a time. A case writes its one
+# The cases do not depend on each other (each mutates its own copy), so they run in parallel. A case writes its one
 # result file; the end prints the files in call order and counts each once, so a case that died without a line failed.
+# At most half the cores run at once (never fewer than 2); JI_JOBS sets another number.
+ji_jobs=${JI_JOBS:-$(( $(nproc) / 2 > 2 ? $(nproc) / 2 : 2 ))}
 slot() { seq=$((seq+1)); "$@" > "$work/r/$(printf %04d "$seq")" 2>&1 &
-  while [ "$(jobs -r | wc -l)" -ge "${JI_JOBS:-4}" ]; do sleep 0.2; done; }
+  while [ "$(jobs -r | wc -l)" -ge "$ji_jobs" ]; do sleep 0.2; done; }
 mutate() { slot mutate_one "$@"; }
 mutate_one() { local name=$1 py=$2 dir="$work/$1"
   rm -rf "$dir"; mkdir -p "$dir"; cp "$root"/.github/workflows/*.y*ml "$dir/"
