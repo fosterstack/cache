@@ -1380,9 +1380,9 @@ class Wiring(unittest.TestCase):  # AC18-AC20
         self.assertIn("github.token", blob)
         self.assertNotIn("--force", blob)
 
-    def test_ac20_ci_job_runs_the_suite(self):
+    def test_ac20_build_job_runs_the_suite(self):
         d, _ = wf(CI)
-        steps = d["jobs"]["ci"]["steps"]
+        steps = d["jobs"]["build"]["steps"]
         hit = [s for s in steps if re.search(r"\bbash bin/branch-sweep-test\.sh\b", s.get("run") or "")]
         self.assertEqual(len(hit), 1)
         self.assertNotIn("if", hit[0])
