@@ -16,14 +16,14 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 
 | Metric | Value |
 |---|---|
-| Active requirements | 106 |
-| Acceptance criteria | 545 |
+| Active requirements | 107 |
+| Acceptance criteria | 551 |
 | Release-blocking ACs | 157 |
-| ACs with mapped evidence | 532 |
+| ACs with mapped evidence | 538 |
 | Release-blocking ACs with mapped evidence | 157 |
 | Confidence: claimed-unverified | 1 |
 | Confidence: documented | 50 |
-| Confidence: implementation-only | 55 |
+| Confidence: implementation-only | 56 |
 
 ## Cache protocol
 
@@ -1145,7 +1145,24 @@ Five agents, each playing a different customer and reading only our public docum
 | REQ-UAT-001-AC3 | Given a persona finding that is friction (not broken behavior or a failing doc step); when the run ends; then it is recorded in the persona's encrypted report as information and blocks nothing; no public issue is opened for a persona result | ci-workflow |  | approved | 2 item(s) |
 | REQ-UAT-001-AC4 | Given a persona run; when it needs Jenkins, a GitLab runner or Kubernetes; then each runs as a digest-pinned container inside the job and nothing is provisioned in a cloud | ci-workflow |  | approved | 3 item(s) |
 | REQ-UAT-001-AC5 | Given a persona agent; when it runs; then it is told to use only the public docs and the endpoint and its sandbox holds only the public docs; any other host its commands contact is flagged in its encrypted report and nothing blocks the network beyond the existing fences; its model and token budget come from environment variables the operator sets; its report and transcript are kept only as one encrypted artifact that only FosterStack can read (openssl CMS to a recipient certificate committed in the repository), never as plaintext | ci-workflow |  | approved | 3 item(s) |
-| REQ-UAT-001-AC6 | Given the workflow files; when the persona jobs are read; then persona-uat.yml is the only file with a persona job: its only trigger is workflow_call (no schedule), with which release.yml runs the release-branch leg of AC1 from a job that carries the gate PERSONA_UAT_ENABLED and the release-branch push condition, and the published-image leg of AC2 from a job that carries the gate and runs after the release job on a release tag push; it holds the environment persona-uat and the identity token for the persona federation only, never the release signing key's role, and its jobs keep the steps, the gate and the private reports of AC1 to AC3 unchanged | ci-workflow |  | approved | 3 item(s) |
+| REQ-UAT-001-AC6 | Given the workflow files; when the persona jobs are read; then persona-uat.yml is the only file with a persona job, but for the personas job of promote.yml (REQ-PROMOTE-001-AC6), which tests the promoted candidate: its only trigger is workflow_call (no schedule), with which release.yml runs the release-branch leg of AC1 from a job that carries the gate PERSONA_UAT_ENABLED and the release-branch push condition, and the published-image leg of AC2 from a job that carries the gate and runs after the release job on a release tag push; it holds the environment persona-uat and the identity token for the persona federation only, never the release signing key's role, and its jobs keep the steps, the gate and the private reports of AC1 to AC3 unchanged | ci-workflow |  | approved | 3 item(s) |
+
+## PROMOTE
+
+### REQ-PROMOTE-001 — Promotion of the develop candidate to a release branch
+
+A promotion shall take the candidate container built on develop, test it without rebuilding it, cut the release branch from the commit that candidate was built from, and have the personas test that same candidate; no step of the promotion builds anything or runs a performance test.
+
+*Introduced v0.4.0 · tier community · confidence implementation-only · source: .github/workflows/promote.yml*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-PROMOTE-001-AC1 | Given the file .github/workflows/promote.yml; when its triggers are read; then the only triggers are workflow_dispatch, with one required choice input named bump whose options are exactly minor and major, and workflow_run of the workflow CI completed on release/** branches; there is no schedule, push or pull_request trigger; the run's first job (plan) fails a dispatch whose ref is not develop, and a workflow_run whose conclusion is not success or whose head branch is not a release/ branch does not start the personas | ci-workflow |  | approved | 1 item(s) |
+| REQ-PROMOTE-001-AC2 | Given a dispatch on develop; when the plan job runs; then it takes the develop head commit as the promoted commit, reads VERSION at that commit, finds the git tag vX.Y.Z-g<hash> CI put on that commit (it fails when none is on it), names the candidate ghcr.io/fosterstack/cache-candidates:X.Y.Z-g<hash> from that tag and the FIPS candidate with the same name and the suffix -fips, fails when skopeo cannot inspect either, and passes the commit, the version, the release branch name release/vX.Y and the two digests to the later jobs as outputs; each digest is the sha256 of the manifest's bytes exactly as the registry returns them (written to a file and hashed there, never passed through a shell variable or a here-string, which would change the bytes) | ci-workflow |  | approved | 1 item(s) |
+| REQ-PROMOTE-001-AC3 | Given a dispatch's plan; when the acceptance job runs; then it is a matrix of the four suites of bin/check-acceptance.sh (gradle, maven, egress, k8s) on both chips (the runners ubuntu-24.04 and ubuntu-24.04-arm), each leg checking out the promoted commit, copying each of the two candidates by skopeo, with all its architectures, into its own OCI layout directory (production and fips), writing the digests file that names their digests as image-production and image-fips, which is what bin/check-bind.py requires, and running bin/check-acceptance.sh on them; the job reads the registry with the read-only packages permission and nothing else, and no leg builds the image, installs a download, or runs any other test | ci-workflow |  | approved | 1 item(s) |
+| REQ-PROMOTE-001-AC4 | Given every acceptance leg passed; when the cut job runs; then it needs the whole acceptance job and runs only on a dispatch; it creates the branch release/vX.Y at the promoted commit (the commit the candidate was built from, not develop's head now), and fails when that branch exists at any other commit (a rerun after a partial failure finds it at the promoted commit and goes on); it then opens one pull request into develop, from a feature/ branch, whose one commit changes VERSION to the next minor (bump minor: x.y+1.0) or the next major (bump major: x+1.0.0), made through the GitHub API so GitHub signs it, with a title and a body of at most 10 lines (a rerun that finds the feature/ branch or the pull request already there does not fail and creates no second one); it merges nothing and turns on no auto-merge; the branch, the commit and the pull request are made with the token of the GitHub App this repository already uses for its own automated pull requests (minted by actions/create-github-app-token pinned to a commit, with contents write and pull requests write only), never the workflow's own token, so that the pull request's head starts the required checks; the job's own permissions stay contents read | ci-workflow |  | approved | 1 item(s) |
+| REQ-PROMOTE-001-AC6 | Given a dispatch whose cut passed, or a workflow_run of CI that succeeded on a release/ branch; when the personas job runs; then it runs only when the repository variable PERSONA_UAT_ENABLED is exactly true, in the environment persona-uat, on ubuntu-24.04; it takes the candidate from the private registry with skopeo, by the digest the plan found, into a registry:2 service pinned by digest on the runner's loopback, checks the digest it holds is that digest, and runs bin/persona-uat.py in rc mode against it with the model secrets, the token budget variable and the federated identity token exactly as the persona-uat.yml release-branch leg does; it uses no crane, rebuilds nothing, and uploads only the encrypted reports; a workflow_run uses the head commit of that run and its CI candidate | ci-workflow |  | approved | 1 item(s) |
+| REQ-PROMOTE-001-AC7 | Given the file .github/workflows/promote.yml; when every job and step is read; then every action is pinned to a 40-hex commit with its version in a comment, every service image to a digest, the workflow's own permissions are contents read only and each job states its own, only the personas job holds id-token write, no step downloads or installs a tool, no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and one concurrency group keeps two promotions from running at once without cancelling a running one | ci-workflow |  | approved | 1 item(s) |
 
 ## REPO
 
