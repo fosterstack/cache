@@ -55,8 +55,8 @@ case_ check-unguarded         bad "$J['check'].pop('if')"
 case_ no-dispatch             bad "d['on'].pop('workflow_dispatch')"
 
 # ---------------------------------------------------------------------------------------------------------------------
-# PR 2 of 4: ci.yml absorbs hygiene.yml and requirements.yml (REQ-REL-008-AC2). Every moved job
-# keeps its exact check name, top-level placement, job permissions, environment, needs and condition; ci.yml's
+# PR 2 of 4: ci.yml absorbed hygiene.yml and requirements.yml (REQ-REL-008-AC2), and in v0.4 all of its jobs became steps of the one job ci. That job
+# keeps its check name, no environment, no needs and its one condition; ci.yml's
 # top-level permissions stay read-only and its one concurrency block is the reviewed one (judge_conc). This suite does not read
 # .github/policy/required-checks.json: only the release decide job reads it, and the GitHub ruleset is the only required list.
 # dependabot-auto-merge.yml does NOT move: its events (pull_request only) differ from ci.yml's (advisor, 0051 check 3).
@@ -65,25 +65,25 @@ import os, sys, yaml
 d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
 root = sys.argv[2]
 bad = []
-MOVED = {   # job id -> (name, permissions, environment, needs, if) exactly as in the original file
-    "allowlist": ("allowlist", None, None, None, "github.event_name == 'push'"),
-    "requirements": ("requirements", None, None, None, "github.event_name == 'push'"),
-}
+# v0.4: the jobs hygiene and requirements brought in are steps of the one job ci (one per chip); its check names are ci (amd64) and ci (arm64).
 jobs = d.get("jobs") or {}
-for jid, (name, perms, env, needs, cond) in MOVED.items():
-    j = jobs.get(jid)
-    if j is None:
-        bad.append("job %s is not in ci.yml" % jid); continue
-    got = (j.get("name"), j.get("permissions"), j.get("environment"), j.get("needs"), j.get("if"))
-    if got != (name, perms, env, needs, cond):
-        bad.append("job %s changed: %s" % (jid, got))
+if list(jobs) != ["ci"]:
+    bad.append("ci.yml's jobs are not exactly ci: %s" % list(jobs))
+j = jobs.get("ci")
+if j is not None:
+    if j.get("name") != "ci (${{ matrix.chip }})":
+        bad.append("job ci changed its check name: %s" % j.get("name"))
+    if (j.get("environment"), j.get("needs")) != (None, None):
+        bad.append("job ci gained an environment or needs")
+    if j.get("if") != "join(github.event.commits.*.id, '') != ''":
+        bad.append("job ci's condition changed: %s" % j.get("if"))
     if "uses" in j:
-        bad.append("job %s is reached through uses: (its check would be renamed)" % jid)
+        bad.append("job ci is reached through uses: (its check would be renamed)")
 if d.get("permissions") != {"contents": "read"}:
     bad.append("ci.yml's top-level permissions changed: %s" % d.get("permissions"))
 if any(j.get("concurrency") for j in jobs.values()):
     bad.append("ci.yml gained a job-level concurrency setting")   # the one top-level block is judged by judge_conc
-if d.get("on") != {"push": {"branches": ["main"]}, "pull_request": ""}:
+if d.get("on") != {"push": {"branches": ["**"]}}:
     bad.append("ci.yml's events changed: %s" % d.get("on"))
 for gone in ("hygiene.yml", "requirements.yml", "dependency-review.yml"):
     if os.path.exists(os.path.join(root, ".github/workflows", gone)):
@@ -115,20 +115,20 @@ PY
   else failn=$((failn+1)); echo "FAIL ci:$1 → $got, want $2 ($out)"; fi
 }
 case_ci real                     ok  ""
-case_ci allowlist-renamed        bad "d['jobs']['allowlist']['name'] = 'file allowlist'"
-case_ci requirements-dropped     bad "d['jobs'].pop('requirements')"
-case_ci allowlist-on-pull-request bad "d['jobs']['allowlist'].pop('if', None)"
-case_ci requirements-on-pull-request bad "d['jobs']['requirements'].pop('if', None)"
+case_ci ci-renamed               bad "d['jobs']['ci']['name'] = 'file allowlist'"
+case_ci allowlist-job-back       bad "d['jobs']['allowlist'] = {'name': 'allowlist', 'runs-on': 'x', 'steps': []}"
+case_ci requirements-job-back    bad "d['jobs']['requirements'] = {'name': 'requirements', 'runs-on': 'x', 'steps': []}"
+case_ci ci-dropped               bad "d['jobs'].pop('ci')"
+case_ci ci-condition-gone        bad "d['jobs']['ci'].pop('if', None)"
+case_ci ci-if-always             bad "d['jobs']['ci']['if'] = 'always()'"
 case_ci top-level-widened        bad "d['permissions']['contents'] = 'write'"
 case_ci top-level-pr-write       bad "d['permissions']['pull-requests'] = 'write'"
-case_ci allowlist-regains-block  bad "d['jobs']['allowlist']['permissions'] = {'contents': 'read'}"
-case_ci concurrency-other-job    bad "d['jobs']['allowlist']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
-case_ci allowlist-runs-on-prs    bad "d['jobs']['allowlist'].pop('if', None)"
-case_ci requirements-runs-on-prs bad "d['jobs']['requirements'].pop('if', None)"
-case_ci allowlist-if-always      bad "d['jobs']['allowlist']['if'] = 'always()'"
+case_ci concurrency-job-level    bad "d['jobs']['ci']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
+case_ci ci-needs                 bad "d['jobs']['ci']['needs'] = 'other'"
 case_ci merge-group-back         bad "d['on']['merge_group'] = ''"
-case_ci events-changed           bad "d['on'].pop('pull_request')"
-case_ci ruleset-check-renamed    ok  "d['jobs']['lint']['name'] = 'lint-go'"   # the ruleset is the only required list: this suite no longer reads required-checks.json
+case_ci pull-request-back        bad "d['on']['pull_request'] = ''"
+case_ci events-changed           bad "d['on']['push']['branches'] = ['main']"
+case_ci ruleset-check-renamed    bad "d['jobs']['ci']['name'] = 'lint-go'"   # the check names ci (amd64) and ci (arm64) are the required list
 # full-suite.yml's events: the same judge over a copy edited by python (FULL_SUITE)
 case_full() {
   local f="$work/full-$1.yml"
@@ -465,24 +465,24 @@ case_scan workflow-env-path      bad "d['env'] = {'PATH': '/tmp/evil:/usr/bin:/b
 case_scan repro-self-hosted      bad "d['jobs']['reproducibility']['runs-on'] = 'self-hosted'"
 
 # ---------------------------------------------------------------------------------------------------------------------
-# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 16 ratified files and
+# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 15 ratified files and
 # nothing else, so no workflow sprawls. The release is the one file release.yml: no stage-*.yml file exists. persona-uat.yml holds the persona UAT jobs (one purpose);
-# codeql.yml stays (owner rule ci-trim-keeps-codeql).
-ratified="acceptance.yml agent-review-gate.yml auditor.yml ci.yml codeql.yml dependabot-auto-merge.yml
+# codeql.yml is deleted in v0.4 (its job is a step of ci.yml).
+ratified="acceptance.yml agent-review-gate.yml auditor.yml ci.yml dependabot-auto-merge.yml
 dependabot-reviewer.yml full-suite.yml go-freshness.yml main-candidate-rescan.yml persona-uat.yml release.yml reserved-branch-guard.yml scan.yml
 scorecard.yml supply-chain.yml"
 judge_set() {  # $1: the directory's entries as a JSON list (every entry, not only *.yml)
   python3 - "$1" "$ratified" <<'PY'
 import json, sys
 got, want = json.loads(sys.argv[1]), sys.argv[2].split()
-if len(want) != 16:
-    print("the ratified list is not 16 files (owner rule workflow-grouped-by-purpose, Nov 13)")
+if len(want) != 15:
+    print("the ratified list is not 15 files (owner rule workflow-grouped-by-purpose, Nov 13)")
     sys.exit(1)
 odd = [n for n in got if "\n" in n or "/" in n]
 extra, missing = sorted(set(got) - set(want)), sorted(set(want) - set(got))
 stage = sorted(n for n in got if n.startswith("stage-"))
 if odd or extra or missing or stage or len(got) != len(set(got)):
-    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 16 files, no stage-*.yml, "
+    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 15 files, no stage-*.yml, "
           "owner rule workflow-grouped-by-purpose of Nov 13)" % (extra, missing, odd, stage)); sys.exit(1)
 print("ok")
 PY
@@ -507,7 +507,8 @@ case_cites a-third-new-file "$(edit_set 's.append("stage-extra.yml")')"
 case_set a-non-yaml    bad "$(edit_set 's.append("README.txt")')"
 case_set one-missing   bad "$(edit_set 's.remove("go-freshness.yml")')"
 case_set newline-name  bad "$(edit_set 's.remove("go-freshness.yml"); s.remove("scorecard.yml"); s.append("go-freshness.yml\nscorecard.yml")')"
-case_set codeql-missing bad "$(edit_set 's.remove("codeql.yml")')"
+case_set codeql-back bad "$(edit_set 's.append("codeql.yml")')"
+case_set ci-missing bad "$(edit_set 's.remove("ci.yml")')"
 case_set persona-uat-missing bad "$(edit_set 's.remove("persona-uat.yml")')"
 case_set full-suite-missing bad "$(edit_set 's.remove("full-suite.yml")')"
 case_set back-to-old   bad "$(edit_set 's.remove("acceptance.yml"); s.append("acceptance-gradle.yml")')"
@@ -550,8 +551,13 @@ if dups:
     bad.append("duplicate YAML key(s): " + ", ".join(dups[:5]))
 d = yaml.load(text, Loader=yaml.BaseLoader)
 pfx = key
-grp = "${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('%s-pr-{0}', github.event.pull_request.number) || format('%s-{0}-{1}', github.run_id, github.run_attempt) }}" % (pfx, pfx)
-want = {"group": grp, "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}
+if key == "ci":   # v0.4 (C9): one group per ref; only develop, main, release/* and hotfix/* runs are never cancelled
+    grp = "ci-${{ github.ref }}"
+    cancel = "${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}"
+else:
+    cancel = "${{ github.event_name == 'pull_request' }}"
+grp = grp if key == "ci" else "${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('%s-pr-{0}', github.event.pull_request.number) || format('%s-{0}-{1}', github.run_id, github.run_attempt) }}" % (pfx, pfx)
+want = {"group": grp, "cancel-in-progress": cancel}
 if d.get("concurrency") != want:
     bad.append("%s's top-level concurrency is not the reviewed block: %s" % (key, d.get("concurrency")))
 jobs = d.get("jobs") or {}
@@ -597,7 +603,7 @@ PY
   if [ "$got" = "$2" ]; then pass=$((pass+1)); echo "PASS conc:$1 → $got ($out)"
   else failn=$((failn+1)); echo "FAIL conc:$1 → $got, want $2 ($out)"; fi
 }
-for k in ci scan supply-chain acceptance; do
+for k in scan supply-chain acceptance; do
   case_conc "$k-real"                 ok  "$k" ""
   case_conc "$k-missing"              bad "$k" "d.pop('concurrency', None)"
   case_conc "$k-cancels-every-event"  bad "$k" "d['concurrency']['cancel-in-progress'] = 'true'"
@@ -611,9 +617,20 @@ for k in ci scan supply-chain acceptance; do
   case_conc "$k-job-level-added"      bad "$k" "list(d['jobs'].values())[0]['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
   case_conc_raw "$k-duplicate-key"    bad "$k" "t = t.replace('\nconcurrency:\n', '\nconcurrency: {group: shared, cancel-in-progress: true}\nconcurrency:\n', 1)"
 done
+case_conc ci-real                 ok  ci ""
+case_conc ci-missing              bad ci "d.pop('concurrency', None)"
+case_conc ci-cancels-every-ref    bad ci "d['concurrency']['cancel-in-progress'] = 'true'"
+case_conc ci-never-cancels        bad ci "d['concurrency']['cancel-in-progress'] = 'false'"
+case_conc ci-cancels-develop      bad ci "d['concurrency']['cancel-in-progress'] = d['concurrency']['cancel-in-progress'].replace(\"github.ref_name != 'develop' && \", '')"
+case_conc ci-cancels-hotfix       bad ci "d['concurrency']['cancel-in-progress'] = d['concurrency']['cancel-in-progress'].replace(\" && !startsWith(github.ref_name, 'hotfix/')\", '')"
+case_conc ci-run-group            bad ci "d['concurrency']['group'] = 'ci-\${{ github.run_id }}'"
+case_conc ci-fixed-group          bad ci "d['concurrency']['group'] = 'ci'"
+case_conc ci-other-prefix         bad ci "d['concurrency']['group'] = 'other-\${{ github.ref }}'"
+case_conc ci-job-level-added      bad ci "list(d['jobs'].values())[0]['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
+case_conc_raw ci-duplicate-key    bad ci "t = t.replace('\nconcurrency:\n', '\nconcurrency: {group: shared, cancel-in-progress: true}\nconcurrency:\n', 1)"
 case_conc supply-chain-daily-group-dropped bad supply-chain "d['jobs']['daily-audit'].pop('concurrency')"
 case_conc supply-chain-daily-cancels bad supply-chain "d['jobs']['daily-audit']['concurrency']['cancel-in-progress'] = 'true'"
-case_conc ci-live-test-group-back bad ci "d['jobs']['test']['concurrency'] = {'group': 'vex-live-test', 'cancel-in-progress': 'false'}"
+case_conc ci-live-test-group-back bad ci "d['jobs']['ci']['concurrency'] = {'group': 'vex-live-test', 'cancel-in-progress': 'false'}"
 
 # REQ-UAT-001-AC6 (owner decision: persona tests run only at code promotion, never on a timer): no workflow file has the Monday persona cron, and persona-uat.yml has no
 # `schedule` trigger of any kind (its only trigger is workflow_call).

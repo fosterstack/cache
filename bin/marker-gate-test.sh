@@ -3,9 +3,8 @@
 # marker: it must change exactly the marker file and test-evidence/known-red.json, and the second must differ from the base only by the removal of the one KR-CUTOVER
 # entry; the run the marker names must be this repository's release.yml, a push of the marker's rc tag, at that tag's commit, completed with success; its artifacts are
 # downloaded into the layout `chain-verify.py rc-proof` reads, and that command (the BASE branch's copy, never the head's) gives the gate's exit status. A pull request that
-# touches no marker is not this job's business and passes without a read. The job in ci.yml takes the gate and the verifier from a base checkout and holds three read permissions.
-# LIMIT, in plain words: this gate stops a marker PR that carries anything else or names a run that does not verify; a PR that also rewrites the gate's own job in ci.yml is
-# stopped by the existing workflow-change rule (both reviews plus the owner's merge), not by this job.
+# touches no marker is not this job's business and passes without a read. The job that ran it in ci.yml (marker-gate) is deleted with the pull-request jobs (v0.4, C6): this suite now judges the script alone.
+# LIMIT, in plain words: this gate stops a marker PR that carries anything else or names a run that does not verify.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -180,68 +179,5 @@ rungood "$work/run.json" "$HEADSHA"
 files; : > "$work/files.txt"
 gate "an empty file list (the API gave nothing) is refused, never read as 'no marker'" 1 "file list"
 
-# ---- the job in ci.yml: a judge of its text, with mutations ----
-python3 - "$root/.github/workflows/ci.yml" "$work" <<'PY'
-import copy, json, sys, yaml
-src, work = sys.argv[1:3]
-d = yaml.safe_load(open(src))
-def judge(wf):
-    bad = []
-    on = wf.get(True, wf.get("on"))
-    if "pull_request_target" in (on if isinstance(on, dict) else {}):
-        bad.append("pull_request_target is used")
-    job = (wf.get("jobs") or {}).get("marker-gate")
-    if not isinstance(job, dict):
-        return ["no marker-gate job"]
-    if set(job) - {"name", "runs-on", "if", "permissions", "steps"}:
-        bad.append("job keys beyond name, runs-on, if, permissions, steps: %s" % sorted(set(job) - {"name", "runs-on", "if", "permissions", "steps"}))
-    if job.get("name") != "marker-gate" or job.get("runs-on") != "ubuntu-latest":
-        bad.append("the job's name or runner is not marker-gate on ubuntu-latest: %r %r" % (job.get("name"), job.get("runs-on")))
-    if job.get("if") != "github.event_name == 'pull_request'":
-        bad.append("the job is not exactly the pull_request job: %r" % job.get("if"))
-    if job.get("permissions") != {"contents": "read", "actions": "read", "pull-requests": "read"}:
-        bad.append("permissions are not exactly three reads: %r" % job.get("permissions"))
-    st = job.get("steps") or []
-    if len(st) != 3:
-        return bad + ["the job has %d steps, not three (head checkout, base checkout, the gate)" % len(st)]
-    pin = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
-    h, b, g = st
-    if not str(h.get("uses", "")).startswith(pin) or h.get("with") != {"path": "head", "fetch-depth": 0, "persist-credentials": False} or set(h) - {"uses", "with"}:
-        bad.append("the first step is not the pinned head checkout at path head with full history and no credential: %r" % h)
-    if not str(b.get("uses", "")).startswith(pin) or b.get("with") != {"ref": "${{ github.event.pull_request.base.sha }}", "path": "base", "persist-credentials": False} or set(b) - {"uses", "with"}:
-        bad.append("the second step is not the pinned checkout of the BASE sha at path base with no credential: %r" % b)
-    if set(g) - {"name", "env", "run"}:
-        bad.append("the gate step has keys beyond name, env, run: %s" % sorted(set(g) - {"name", "env", "run"}))
-    if g.get("env") != {"GH_TOKEN": "${{ github.token }}", "PR_NUMBER": "${{ github.event.pull_request.number }}"}:
-        bad.append("the gate step's env is not exactly the job token and the PR number: %r" % g.get("env"))
-    lines = [l.strip() for l in str(g.get("run") or "").splitlines() if l.strip() and not l.strip().startswith("#")]
-    want = ['set -euo pipefail',
-            'gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq \'.[] | .filename | @json\' > changed.txt',
-            'python3 -I -B base/bin/marker-pr-gate.py --base-dir base --head-dir head --files changed.txt --repository "$GITHUB_REPOSITORY"']
-    if lines != want:
-        bad.append("the gate step's commands are not exactly the three reviewed lines: %r" % lines)
-    return bad
-errs = judge(d)
-print("REAL", errs)
-open(work + "/judge-real", "w").write("ok" if not errs else "; ".join(errs))
-def mut(name, fn, word):
-    c = copy.deepcopy(d); fn(c); r = judge(c)
-    open(work + "/judge-" + name, "w").write(("caught " if any(word in x for x in r) else "MISSED ") + "; ".join(r)[:200])
-mut("noperm", lambda c: c["jobs"]["marker-gate"]["permissions"].update({"id-token": "write"}), "permissions")
-mut("headref", lambda c: c["jobs"]["marker-gate"]["steps"][1]["with"].update({"ref": "${{ github.event.pull_request.head.sha }}"}), "BASE sha")
-mut("swallow", lambda c: c["jobs"]["marker-gate"]["steps"][2].update({"run": c["jobs"]["marker-gate"]["steps"][2]["run"] + "\n|| true"}), "three reviewed lines")
-mut("coe", lambda c: c["jobs"]["marker-gate"]["steps"][2].update({"continue-on-error": True}), "keys beyond")
-mut("cond", lambda c: c["jobs"]["marker-gate"].update({"if": "always()"}), "pull_request job")
-mut("headscript", lambda c: c["jobs"]["marker-gate"]["steps"][2].update({"run": c["jobs"]["marker-gate"]["steps"][2]["run"].replace("base/bin/marker-pr-gate.py", "head/bin/marker-pr-gate.py")}), "three reviewed lines")
-mut("nojob", lambda c: c["jobs"].pop("marker-gate"), "no marker-gate job")
-mut("prt", lambda c: c.__setitem__(True, {"pull_request_target": None}), "pull_request_target")
-mut("runner", lambda c: c["jobs"]["marker-gate"].update({"runs-on": "self-hosted"}), "runner")
-mut("rename", lambda c: c["jobs"]["marker-gate"].update({"name": "marker-check"}), "runner")
-mut("secret", lambda c: c["jobs"]["marker-gate"]["steps"][2]["env"].update({"X": "${{ secrets.Y }}"}), "env")
-PY
-if [ "$(cat "$work/judge-real" 2> /dev/null)" = ok ]; then ok "the marker-gate job in ci.yml is exactly the reviewed one (two pinned checkouts, base sha, three reads, three lines)"; else bad "the marker-gate job in ci.yml: $(cat "$work/judge-real" 2> /dev/null | head -c 300)"; fi
-for m in noperm headref swallow coe cond headscript nojob prt runner rename secret; do
-  case "$(cat "$work/judge-$m" 2> /dev/null)" in caught*) ok "the job judge catches: $m" ;; *) bad "the job judge missed: $m ($(cat "$work/judge-$m" 2> /dev/null | head -c 120))" ;; esac
-done
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

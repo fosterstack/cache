@@ -30,9 +30,9 @@ BUILD_SIDE_JOBS = ("build-apk", "build-assemble", "rebuild-apk", "rebuild-assemb
 SIGN_JOBS = ("sign", "sign-rebuild", "sign-check")
 SIGN_ENV_JOBS = SIGN_JOBS + ("sign-tag",)      # the four jobs of release.yml in the environment sign; sign-tag (REQ-REL-009) holds contents read and id-token write, no secret
 EXCLUDED_AC1 = {}
-# ci.yml test: the one required Go test job builds twice, without a credential, to /dev/null and to /tmp (neither is shipped): the static build and the -fips variant build, which had
+# ci.yml ci: the one required job (one per chip) builds twice, without a credential, to /dev/null and to /tmp (neither is shipped): the static build and the -fips variant build, which had
 # their own jobs until the test, coverage, vendor and fips140-only jobs became one (audit row C-F7). Neither build is a release artifact.
-EXCLUDED_AC2 = {("ci.yml", "test"): "two throwaway builds in the one job without a credential"}
+EXCLUDED_AC2 = {("ci.yml", "ci"): "the static build, the -fips variant build and the pinned golangci-lint install, throwaway builds in the one job without a credential"}
 # govulncheck is a Go module built from source by the installer arm `install-scanner.sh govulncheck`: a build the workflow text does not show. The tool argument is read after the
 # line continuations are joined and the quote and backslash characters are dropped from the word. A word that begins with a variable is resolved only through a literal
 # `for VAR in WORDS; do` in the same step (a govulncheck among the words is the build); any other leading-variable word is unresolved and refused in a credential job unless it is a
@@ -399,8 +399,8 @@ mutate "make added to the Check job given id-token: write back" '
 edit("release.yml", lambda s: re.sub(r"(\n  check:.*?    permissions:\n      contents: read\n)(.*?    steps:\n)", lambda m: m.group(1) + "      id-token: write\n" + m.group(2) + "      - name: mutant\n        run: make all\n", s, count=1, flags=re.S))'
 mutate "docker build added to a job that holds a credential (release.yml sign)" '
 edit("release.yml", lambda s: re.sub(r"(\n  sign:\n.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant\n        run: docker build -t x .\n", s, count=1, flags=re.S))'
-mutate "id-token: write granted to a job that builds (ci.yml lint)" '
-edit("ci.yml", lambda s: re.sub(r"(  lint:.*?    permissions:\n)", lambda m: m.group(1) + "      id-token: write\n", s, count=1, flags=re.S))'
+mutate "id-token: write granted to a job that builds (ci.yml ci)" '
+edit("ci.yml", lambda s: re.sub(r"(  ci:.*?    permissions:\n)", lambda m: m.group(1) + "      id-token: write\n", s, count=1, flags=re.S))'
 # the build-side jobs of the release chain hold no identity token and sign with the throwaway key only (owner Oct 21 separate jobs; Oct 22 Witness: only the Sign jobs sign keyless; cache-2a, handoff 0671).
 # The judge finds a Witness job by the word witnessed-local.sh in its step text; a job that stops naming it (the script through a variable) escapes THIS rule, and is caught by the next one: every build-side job of
 # release.yml (BUILD_SIDE_JOBS) holds no credential whatever its steps say. The fail-closed backstop for the identity token is bin/chain-sign-wiring-test.sh (.github/policy/id-token-jobs.json).
@@ -439,8 +439,8 @@ for job in release; do
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      - name: mutant\n        run: go build ./...\n", regex=True))'
 done
 want_msg="is in the environment sign but is not one of the four sign jobs"
-mutate "ci.yml lint is placed in the environment sign" '
-edit("ci.yml", lambda s: re.sub(r"(  lint:.*?)(    runs-on:)", lambda m: m.group(1) + "    environment: sign\n" + m.group(2), s, count=1, flags=re.S))'
+mutate "ci.yml ci is placed in the environment sign" '
+edit("ci.yml", lambda s: re.sub(r"(  ci:.*?)(    runs-on:)", lambda m: m.group(1) + "    environment: sign\n" + m.group(2), s, count=1, flags=re.S))'
 for job in decide cut patch-notes; do
   want_msg="is in the environment sign but is not one of the four sign jobs"
   mutate "release.yml tag job $job is a fifth job in the environment sign" '
@@ -522,8 +522,8 @@ mutate "release.yml sign job calls a reusable workflow (the release is one file)
 edit("release.yml", lambda s: in_job(s, "sign", r"(    runs-on:[^\n]*\n)", r"    uses: ./.github/workflows/ci.yml\n", regex=True))'
 want_msg=""
 # AC2: a second build in one job
-mutate "a second build step in one job (ci.yml lint)" '
-edit("ci.yml", lambda s: re.sub(r"(  lint:.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant one\n        run: go build ./a\n      - name: mutant two\n        run: go build ./b\n", s, count=1, flags=re.S))'
+mutate "a second build step in one job (go-freshness.yml check, which is not excluded as the ci job is)" '
+edit("go-freshness.yml", lambda s: re.sub(r"(  check:.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant one\n        run: go build ./a\n      - name: mutant two\n        run: go build ./b\n", s, count=1, flags=re.S))'
 # the govulncheck hand-over
 mutate "audit job builds govulncheck itself again" '
 edit("auditor.yml", lambda s: s.replace("      - name: Install syft and govulncheck and build the validated run manifest\n", "      - name: mutant\n        run: GOBIN=x go install golang.org/x/vuln/cmd/govulncheck@v1.1.4 \n      - name: Install syft and govulncheck and build the validated run manifest\n", 1))'
@@ -537,14 +537,14 @@ mutate "govulncheck-build gets a secret" '
 edit("auditor.yml", lambda s: re.sub(r"(  govulncheck-build:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}\n        run: echo x\n", s, count=1, flags=re.S))'
 mutate "govulncheck-build gets an environment" '
 edit("auditor.yml", lambda s: re.sub(r"(  govulncheck-build:\n)", lambda m: m.group(1) + "    environment: agent\n", s, count=1))'
-mutate "write-all on a job that builds (ci.yml lint)" '
-edit("ci.yml", lambda s: re.sub(r"(  lint:.*?)    permissions:\n", lambda m: m.group(1) + "    permissions: write-all\n    xperm:\n", s, count=1, flags=re.S))'
+mutate "write-all on a job that builds (ci.yml ci)" '
+edit("ci.yml", lambda s: re.sub(r"(  ci:.*?)    permissions:\n", lambda m: m.group(1) + "    permissions: write-all\n    xperm:\n", s, count=1, flags=re.S))'
 mutate "a workflow-level secret next to the govulncheck build" '
 edit("auditor.yml", lambda s: re.sub(r"(\njobs:\n)", lambda m: "\nenv:\n  K: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}" + m.group(1), s, count=1))'
 mutate "an ungated copy of the install after the gate" '
 edit("auditor.yml", lambda s: s.replace("          # syft: a pinned, checksum-verified", "          install -m 0755 \"${RUNNER_TEMP}/govulncheck-dl/govulncheck\" \"${RUNNER_TEMP}/gobin/govulncheck\"\n          # syft: a pinned, checksum-verified", 1))'
-mutate "a go build loop in one job (ci.yml lint)" '
-edit("ci.yml", lambda s: re.sub(r"(  lint:.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant loop\n        run: |\n          for t in ./a ./b; do go build \"$t\"; done\n", s, count=1, flags=re.S))'
+mutate "a go build loop in one job (go-freshness.yml check, which is not excluded as the ci job is)" '
+edit("go-freshness.yml", lambda s: re.sub(r"(  check:.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant loop\n        run: |\n          for t in ./a ./b; do go build \"$t\"; done\n", s, count=1, flags=re.S))'
 mutate "a bracket-form secret in the govulncheck build" '
 edit("auditor.yml", lambda s: re.sub(r"(  govulncheck-build:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets[\x27AUDITOR_APP_PRIVATE_KEY\x27] }}\n        run: echo x\n", s, count=1, flags=re.S))'
 mutate "an ungated install appended to the download line" '
@@ -672,10 +672,10 @@ edit("release.yml", lambda s: in_job(s, "sign-check", r"(    steps:\n)", r"\1   
 mutate "release.yml sign-check is granted packages: write" '
 edit("release.yml", lambda s: in_job(s, "sign-check", r"(    permissions:\n)", r"\1      packages: write\n", regex=True))'
 want_msg="holds the registry secret"
-mutate "ci.yml lint reads secrets.DOCKERHUB_TOKEN under a plain script" '
-edit("ci.yml", lambda s: re.sub(r"(  lint:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: bash bin/release-publish.sh\n", s, count=1, flags=re.S))'
-mutate "ci.yml lint reads secrets.DOCKERHUB_USERNAME under bin/witnessed-local.sh" '
-edit("ci.yml", lambda s: re.sub(r"(  lint:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_USERNAME }}\n        run: bash bin/witnessed-local.sh release-publish bin/release-publish.sh\n", s, count=1, flags=re.S))'
+mutate "ci.yml ci reads secrets.DOCKERHUB_TOKEN under a plain script" '
+edit("ci.yml", lambda s: re.sub(r"(  ci:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: bash bin/release-publish.sh\n", s, count=1, flags=re.S))'
+mutate "ci.yml ci reads secrets.DOCKERHUB_USERNAME under bin/witnessed-local.sh" '
+edit("ci.yml", lambda s: re.sub(r"(  ci:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_USERNAME }}\n        run: bash bin/witnessed-local.sh release-publish bin/release-publish.sh\n", s, count=1, flags=re.S))'
 # AC3 (a): the sign jobs name no secrets.* at all and its permissions are exactly contents: read and id-token: write
 want_msg="the sign jobs hand signatures over as artifacts"
 mutate "release.yml sign-check references secrets.GITHUB_TOKEN" '

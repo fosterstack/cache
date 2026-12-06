@@ -2,15 +2,15 @@
 # proves: REQ-CI-001-AC1, REQ-CI-001-AC2, REQ-CI-001-AC3, REQ-CI-001-AC4 — the gate allowlist-chain is accepted only exactly (the gate cases)
 # proves: REQ-CI-005-AC2 — a suite counted by its own step is accepted only as exactly `bash PATH`, and the suites matrix only in its judged structure (the count-step and suites cases)
 # proves: REQ-REL-004-AC1 — the pull-request gate's govulncheck job judges the way Check does: it is accepted only in exactly its form (the govulncheck-gate cases)
-# proves: REQ-REL-014-AC1 — the job allowlist runs on push to main only, accepted only exactly (the push-condition cases)
+# proves: REQ-REL-014-AC1 — the job ci runs on every push that brings a commit, on nothing else, accepted only exactly (the trigger and condition cases)
 # proves: REQ-CI-007-AC4 — the jobs suite-list, suites and allowlist-chain of full-suite.yml run on a schedule and on workflow_dispatch only, the gate only as `always()` (plain or in an expression), accepted only exactly (the full-suite event cases)
-# The workflow ci.yml runs a suite by a counting step (`bash PATH`); full-suite.yml runs every other suite by its own leg of the suites matrix, which the job suite-list computes
+# The workflow ci.yml (one job `ci`, matrix over the two chips; the steps of the old test, lint, govulncheck, analyze, fips140-only and allowlist jobs) runs a suite by a counting step (`bash PATH`); full-suite.yml runs every other suite by its own leg of the suites matrix, which the job suite-list computes
 # from the tracked files, and its job allowlist-chain is the one gate over the suites job. The judge below takes the
-# pinned actions, permissions and env of every job of ci.yml, the step lists' shape of the job allowlist
+# pinned actions, permissions and env of every job of ci.yml, the exact step list of the job ci
 # and the check names of every other workflow. The judge of full-suite.yml takes the same hazards of every job of that file and the step lists' shape of the jobs
 # suite-list, suites and allowlist-chain (not the text of the list and leg steps: ci-suites-matrix-test.sh judges those by running them). The real ci.yml and the real
 # full-suite.yml must pass; each mutated copy must be caught.
-# Known limit (by design): later steps of the CI allowlist job can edit this test on disk;
+# Known limit (by design): later steps of the CI job can edit this test on disk;
 # the trusted gate (.github/workflows/agent-review-gate.yml) re-runs main's copy of it over the PR head.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -76,32 +76,21 @@ for _c_ in sorted({c for c in _counted_ if _counted_.count(c) > 1}):
     bad.append(f"the suite {_c_} is counted by more than one step (REQ-CI-005-AC1: a suite is run once)")
 for k in sorted(set(d) - {"name", "on", "permissions", "jobs", "concurrency"}):
     bad.append(f"the workflow sets `{k}`")
-# the one reviewed concurrency block (advisor, Oct 22; cache#583): a pull request's FIRST run attempt of a head shares a group with the pull request's other first attempts, so a newer
-# push cancels its older run; every other run (a re-run of any head, a push to main) gets a group of its own per run and attempt, so ci.yml itself never cancels it nor
-# replaces it as a pending run, and a re-run of an old head cancels nothing. Anything else is refused: a shared group or cancel-in-progress on other events could cancel a required check.
+# the one reviewed concurrency block (v0.4, C9): one group per ref; a newer push cancels the older run of a feature, bugfix or Dependabot branch, never a run of develop, main, release/* or hotfix/*.
+# Anything else is refused: a cancel-in-progress on those refs could cancel a required check.
 # Concurrency groups are repository-wide: another workflow that picks a colliding group is not checked here (a computed group defeats a prefix check, and a cancel fails closed:
 # a cancelled check is not a success).
 if "concurrency" in d and d["concurrency"] != {
-        "group": "${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}",
-        "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}:
+        "group": "ci-${{ github.ref }}",
+        "cancel-in-progress": "${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}"}:
     bad.append("the workflow's concurrency is not the reviewed block")
 if d.get("permissions") != {"contents": "read"}:
     bad.append("the workflow permissions are not exactly {contents: read}")
 on = d.get("on", {})
-if "pull_request" not in on:
-    bad.append("not triggered on pull_request")
-pr = on.get("pull_request") if isinstance(on, dict) else None
-if isinstance(pr, dict) and pr:
-    bad.append("pull_request is filtered: " + ", ".join(sorted(pr)))
-push = on.get("push") if isinstance(on, dict) else None
-if not isinstance(push, dict) or push.get("branches") != ["main"]:
-    bad.append("not triggered on push to main")
-elif set(push) != {"branches"}:
-    bad.append("push is filtered: " + ", ".join(sorted(set(push) - {"branches"})))
-# the only triggers ci.yml may have: push (main), pull_request and merge_group. workflow_call and workflow_dispatch are refused: a called or dispatched run
-# would carry another context into the reviewed concurrency group.
-if isinstance(on, dict) and sorted(set(on) - {"push", "pull_request", "merge_group"}):
-    bad.append("ci.yml has triggers beyond push, pull_request and merge_group: " + ", ".join(sorted(set(on) - {"push", "pull_request", "merge_group"})))
+# the only trigger of ci.yml is a push of any branch (C1): a check belongs to a commit, so a push run on a pull request's latest commit satisfies the pull request. A pull_request,
+# merge_group, workflow_call, workflow_dispatch, schedule or tag trigger would carry another context into the reviewed concurrency group.
+if on != {"push": {"branches": ["**"]}}:
+    bad.append("ci.yml is not triggered by exactly `push` of `branches: ['**']` and nothing else")
 # no job of ci.yml may carry a concurrency setting: a job group competes with its parent workflow's group and can cancel the whole run
 for _jid, _j in (d.get("jobs") or {}).items():
     if isinstance(_j, dict) and "concurrency" in _j:
@@ -117,7 +106,7 @@ if "defaults" in d:
     bad.append("the workflow sets `defaults` (a shell override could skip every run)")
 if "env" in d:
     bad.append("the workflow sets `env`")
-job = d.get("jobs", {}).get("allowlist", {})
+job = d.get("jobs", {}).get("ci", {})
 steps_ = job.get("steps", [])
 # nothing may redirect how the steps of any job execute (step 8 r3, residual 2): a shell startup file, an environment or PATH written for later steps, interpreter search paths
 hooks = ("BASH_ENV", "GITHUB_ENV", "GITHUB_PATH")
@@ -135,67 +124,32 @@ for _jid, _j in (d.get("jobs") or {}).items():
         if isinstance(env, dict):
             for k in sorted(k for k in env if is_risky(k)):
                 bad.append(f"{where} sets env {k}")
-# every action of ci.yml is one of the four actions the jobs use; a local action or another owner's action is refused in every job
-_PINNED_ACTIONS = ("actions/checkout", "actions/setup-go", "actions/setup-python", "actions/upload-artifact")
+# every action of ci.yml is one of the seven actions the job uses (four, and CodeQL's init, autobuild and analyze); a local action or another owner's action is refused in every job
+_PINNED_ACTIONS = ("actions/checkout", "actions/setup-go", "actions/setup-python", "actions/upload-artifact", "github/codeql-action/init", "github/codeql-action/autobuild", "github/codeql-action/analyze")
 for _jid, _j in (d.get("jobs") or {}).items():
     for _i, _st_ in enumerate((_j.get("steps") or []) if isinstance(_j, dict) else []):
         _u = _st_.get("uses") if isinstance(_st_, dict) else None
         if _u is not None and not (isinstance(_u, str) and re.fullmatch(r"(%s)@[^@]+" % "|".join(map(re.escape, _PINNED_ACTIONS)), _u)):
             bad.append(f"the {_jid} step {_i + 1} ({_st_.get('name') or _u}) uses an action that is not one of ci.yml's")
-# the allowlist job: exactly name / runs-on / steps and the one `if` of a push-only check (REQ-REL-014-AC1): no `needs` (a skipped prerequisite skips the whole job),
-# `timeout-minutes`, `permissions`, `strategy`, `concurrency`, `container`, `services`, `env`, `defaults`, ...
-PUSH_IF = "github.event_name == 'push'"
-for k in sorted(set(job) - {"name", "runs-on", "steps", "if"}):
-    bad.append(f"the allowlist job has `{k}`")
-if job.get("if") != PUSH_IF:
-    bad.append(f"the allowlist job's `if` is not exactly `{PUSH_IF}` (it runs on push to main only)")
-if job.get("runs-on") != "ubuntu-latest":
-    bad.append("the allowlist job does not run on exactly `ubuntu-latest` (GitHub-hosted)")
-if job.get("name") != "allowlist":
-    bad.append("the allowlist job is not named `allowlist` (the required-check context)")
 for st in steps_:
     if str(st.get("uses", "")).startswith("actions/checkout@"):
         w = st.get("with") or {}
         for k in ("ref", "repository", "path"):
             if k in w:
                 bad.append(f"the checkout selects another tree ({k})")
-FETCH_RUN = """if [ -n "${BASE}" ]; then
-  [[ "${BASE}" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || exit 1
-  [[ "${BASE}" != *..* ]] || exit 1
-  git fetch --no-tags origin "+refs/heads/${BASE}:refs/remotes/origin/${BASE}"
-fi"""
 def norm(r):  # drop comment lines; the command text itself must match exactly. A comment line is one whose first
     # character after ONLY spaces and tabs is `#` (bash's rule; Python's str.strip/lstrip/splitlines also
     # treat U+00A0, U+3000, U+2028 ... as whitespace or line ends, which bash does not)
     return "\n".join(l for l in (r or "").strip(" \t\n").split("\n") if not l.lstrip(" \t").startswith("#"))
-def odd_chars(r):  # anything but printable ASCII, tab and newline in a protected run string
-    return sorted({hex(ord(c)) for c in (r or "") if not (c in "\t\n" or " " <= c <= "~")})
-JUDGED_JOBS = ("allowlist",)
-for _jid in JUDGED_JOBS:
-    for st in (d.get("jobs", {}).get(_jid) or {}).get("steps") or []:
-        if not isinstance(st, dict):
-            continue
-        # the raw text, comment lines included, of the protected steps: the base-ref fetch and every step of the other judged jobs (the other steps of the allowlist job are
-        # compared character by character with the exact list)
-        if (_jid != "allowlist" or norm(st.get("run")) == FETCH_RUN) and odd_chars(st.get("run")):
-            bad.append(f"a run text of the {_jid} job has non-ASCII or control characters {odd_chars(st.get('run'))}")
-        if "${{" in (st.get("run") or ""):   # raw text, comment lines included: an expression is rendered before bash sees it
-            bad.append(f"a run text of the {_jid} job contains a `${{{{` expression")
-# the whole-job judgements: the base-ref fetch step is exactly this text with exactly this env, right after the full-depth checkout, and nothing redirects it
-fetch_idx = [i for i, st in enumerate(steps_) if norm(st.get("run")) == FETCH_RUN]
-git_idx = [i for i, st in enumerate(steps_) if "git fetch" in (st.get("run") or "")]
+for st in steps_:
+    if isinstance(st, dict) and "${{" in (st.get("run") or ""):   # raw text, comment lines included: an expression is rendered before bash sees it
+        bad.append("a run text of the ci job contains a `${{` expression")
+# the whole-job judgement of the first step: the full-depth checkout, nothing before it
 co = [i for i, st in enumerate(steps_) if str(st.get("uses", "")).startswith("actions/checkout@")]
 if not co or co[0] != 0:
-    bad.append("the allowlist job does not start with the checkout")
+    bad.append("the ci job does not start with the checkout")
 elif steps_[0].get("with") != {"fetch-depth": "0"} or set(steps_[0]) - {"uses", "with"}:
-    bad.append("the allowlist checkout is not exactly `fetch-depth: 0` and nothing else")
-if len(fetch_idx) != 1 or git_idx != fetch_idx:
-    bad.append("the allowlist job does not have exactly one fetch step with the exact command")
-elif fetch_idx != [1]:
-    bad.append("the allowlist job's first two steps are not exactly: checkout, base-ref fetch (nothing before or between)")
-else:
-    if set(steps_[1]) != {"name", "env", "run"} or steps_[1].get("env") != {"BASE": "${{ github.base_ref }}"}:
-        bad.append("the allowlist fetch step is not exactly name, env {BASE: ${{ github.base_ref }}} and run")
+    bad.append("the ci checkout is not exactly `fetch-depth: 0` and nothing else")
 # the exact step lists (name, uses, with, env, if and run text with its comment lines dropped, in order) of the jobs that gate the required check: a suite cannot be deleted,
 # edited, wrapped (|| true), reordered or given an environment (BASH_ENV, SHELLOPTS ...) without this judge, which a PR cannot change for itself (the gate runs
 # main's copy), being changed first. Adding a step to one of these jobs means adding it here. The run text of the suite-list `list` step and of the suites leg is not judged here (ci-suites-matrix-test.sh runs it).
@@ -212,7 +166,7 @@ def _by_shape(st):
     return st
 JUDGED = json.loads(r'''{
  "steps": {
-  "allowlist": [
+  "ci": [
    {
     "uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
     "with": {
@@ -220,11 +174,78 @@ JUDGED = json.loads(r'''{
     }
    },
    {
-    "name": "make sure the base branch ref exists",
-    "env": {
-     "BASE": "${{ github.base_ref }}"
-    },
-    "run": "if [ -n \"${BASE}\" ]; then\n  [[ \"${BASE}\" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || exit 1\n  [[ \"${BASE}\" != *..* ]] || exit 1\n  git fetch --no-tags origin \"+refs/heads/${BASE}:refs/remotes/origin/${BASE}\"\nfi"
+    "uses": "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+    "with": {
+     "go-version": "1.27",
+     "check-latest": "true"
+    }
+   },
+   {
+    "name": "go mod verify",
+    "run": "go mod verify"
+   },
+   {
+    "name": "vendor/ is what go mod vendor regenerates",
+    "run": "bash bin/vendor-check.sh"
+   },
+   {
+    "name": "dependency-provenance.json lists the modules of vendor/ with the hashes of go.sum (REQ-VEND-001-AC4)",
+    "run": "python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json"
+   },
+   {
+    "name": "go vet",
+    "run": "go vet ./..."
+   },
+   {
+    "name": "static build (CGO_ENABLED=0)",
+    "run": "CGO_ENABLED=0 go build -o /dev/null ./cmd/fscache"
+   },
+   {
+    "name": "the cache's own code and the built binary have no HTTP client and no outbound dial (REQ-IMAGE-001-AC13)",
+    "run": "bash bin/check-no-outbound-test.sh"
+   },
+   {
+    "name": "go test (race), with the root module's coverage profile",
+    "run": "go test -race -shuffle=on -covermode=atomic -coverpkg=./... -coverprofile=/tmp/root.out ./..."
+   },
+   {
+    "name": "measure tools/requirements module",
+    "run": "go -C tools/requirements test -covermode=atomic -coverprofile=/tmp/req.out ./..."
+   },
+   {
+    "name": "enforce the coverage floor",
+    "run": "fail=0\nbash bin/coverage-gate.sh /tmp/root.out \"root module\" > /tmp/coverage-gate.txt 2>&1 || fail=1\nbash bin/coverage-gate.sh /tmp/req.out \"tools/requirements module\" >> /tmp/coverage-gate.txt 2>&1 || fail=1\ncat /tmp/coverage-gate.txt\n{ echo \"## Statement coverage (zero-uncovered gate, max_uncovered=$(jq -r '.max_uncovered' .github/policy/coverage.json))\"; echo; echo '```'; cat /tmp/coverage-gate.txt; echo '```'; } >> \"$GITHUB_STEP_SUMMARY\"\n[ \"$fail\" -eq 0 ]"
+   },
+   {
+    "uses": "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",
+    "with": {
+     "python-version": "3.12"
+    }
+   },
+   {
+    "name": "pin pip (hash-checked)",
+    "run": "python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/pip-requirements.txt\npython3 -m pip --version"
+   },
+   {
+    "name": "auditor Python coverage \u2014 zero uncovered (REQ-AUD-18 AC2)",
+    "run": "set -euo pipefail\npython3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/coverage-requirements.txt\npython3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/test-requirements.txt\nCOVERAGE_REPORT_OUT=/tmp/auditor-python-coverage.txt bash .github/agent/tests/coverage-gate.sh\n{ echo \"## Auditor Python coverage (REQ-AUD-18 AC2)\"; echo; echo '```'; cat /tmp/auditor-python-coverage.txt; echo '```'; } >> \"$GITHUB_STEP_SUMMARY\""
+   },
+   {
+    "name": "publish both profiles as evidence",
+    "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "with": {
+     "name": "coverage-profiles-${{ matrix.chip }}",
+     "path": "/tmp/root.out\n/tmp/req.out\n/tmp/auditor-python-coverage.txt\n",
+     "retention-days": "90"
+    }
+   },
+   {
+    "name": "build the -fips variant (same env as the released binary)",
+    "run": "CGO_ENABLED=0 GOFIPS140=@FIPS@ go build -o /tmp/fscache-fips ./cmd/fscache"
+   },
+   {
+    "name": "full test suite, validated module, approved algorithms only",
+    "run": "GOFIPS140=@FIPS@ GODEBUG=fips140=only go test -race -shuffle=on ./..."
    },
    {
     "name": "allowlist branch-scoping regressions",
@@ -241,21 +262,6 @@ JUDGED = json.loads(r'''{
    {
     "name": "suite guard (no tracked test file is empty)",
     "run": "bash bin/suite-guard.sh files"
-   },
-   {
-    "name": "set up Python",
-    "uses": "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97",
-    "with": {
-     "python-version": "3.12"
-    }
-   },
-   {
-    "name": "pin pip (hash-checked)",
-    "run": "python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/pip-requirements.txt\npython3 -m pip --version"
-   },
-   {
-    "name": "the hash-pinned test requirements (PyYAML, which the workflow checks read the workflows with, and the report lint's cmark-gfm)",
-    "run": "python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/test-requirements.txt"
    },
    {
     "name": "every reusable-workflow caller covers its callees' permissions (R01)",
@@ -275,10 +281,7 @@ JUDGED = json.loads(r'''{
    },
    {
     "name": "auditor suites \u2014 parser unit tests and the requirements-matrix suite",
-    "env": {
-     "BASE": "${{ github.base_ref }}"
-    },
-    "run": "if [ -n \"${BASE}\" ] && ! git diff --quiet \"origin/${BASE}...HEAD\" -- bench/gradle-sample/gradle/wrapper/gradle-wrapper.properties bench/gradle-sample/gradle/wrapper/gradle-wrapper.jar .github/policy/gradle-wrapper-jar-sha256.txt; then\n  export GRADLE_SUM_ONLINE=1\nfi\nbash .github/agent/tests/auditor-parser-tests.sh"
+    "run": "bash .github/agent/tests/auditor-parser-tests.sh"
    },
    {
     "name": "auditor requirements-matrix suite (REQ-CI-005, a counting step)",
@@ -307,17 +310,96 @@ JUDGED = json.loads(r'''{
    {
     "name": "no wait for new versions \u2014 no text of it, Dependabot proposes at once, the pin-age context stays, no job holds actions write (REQ-SUP-001 AC30, AC32, AC33)",
     "run": "bash .github/agent/tests/release-age-gone-test.sh"
+   },
+   {
+    "name": "the version a build of this commit gets",
+    "if": "github.ref_name != 'main'",
+    "run": "bash .github/scripts/version.sh"
+   },
+   {
+    "name": "the version script and the VERSION merge rule",
+    "run": "bash bin/version-script-test.sh"
+   },
+   {
+    "name": "install golangci-lint (pinned)",
+    "if": "matrix.chip == 'amd64'",
+    "run": "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0"
+   },
+   {
+    "name": "golangci-lint (staticcheck, gofmt, goimports, md5/sha1 import ban)",
+    "if": "matrix.chip == 'amd64'",
+    "run": "gobin=\"$(go env GOPATH)/bin\"; export PATH=\"$gobin:$PATH\"   # the program named literally\ngolangci-lint config verify\ngolangci-lint run ./..."
+   },
+   {
+    "name": "install the pinned Go (pinned by checksum)",
+    "if": "matrix.chip == 'amd64'",
+    "run": "bash bin/install-scanner.sh go"
+   },
+   {
+    "name": "install govulncheck",
+    "if": "matrix.chip == 'amd64'",
+    "run": "bash bin/install-scanner.sh govulncheck"
+   },
+   {
+    "name": "govulncheck (the same judgment as Check)",
+    "if": "matrix.chip == 'amd64'",
+    "run": "python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out \"$RUNNER_TEMP/gv\""
+   },
+   {
+    "name": "initialize CodeQL (the Go code and the workflow files)",
+    "if": "matrix.chip == 'amd64'",
+    "uses": "github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934",
+    "with": {
+     "languages": "go, actions"
+    }
+   },
+   {
+    "name": "autobuild",
+    "if": "matrix.chip == 'amd64'",
+    "uses": "github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934"
+   },
+   {
+    "name": "perform CodeQL analysis",
+    "if": "matrix.chip == 'amd64'",
+    "uses": "github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934"
    }
   ]
  },
  "shape": {
-  "allowlist": {
-   "name": "allowlist",
-   "runs-on": "ubuntu-latest",
-   "if": "github.event_name == 'push'"
+  "ci": {
+   "name": "ci (${{ matrix.chip }})",
+   "if": "join(github.event.commits.*.id, '') != ''",
+   "runs-on": "${{ matrix.runner }}",
+   "strategy": {
+    "fail-fast": "false",
+    "matrix": {
+     "include": [
+      {
+       "chip": "amd64",
+       "runner": "ubuntu-24.04"
+      },
+      {
+       "chip": "arm64",
+       "runner": "ubuntu-24.04-arm"
+      }
+     ]
+    }
+   },
+   "permissions": {
+    "contents": "read",
+    "security-events": "write"
+   }
   }
  }
 }''')
+# the FIPS module version is guarded by refresh-inputs-test.sh; this suite judges pins and shape, so the snapshot takes the version from the file under test
+_fips = re.search(r"GOFIPS140=(v[0-9][0-9.]*)", _text)
+if not _fips:
+    bad.append("ci.yml has no GOFIPS140=v<version> to take the FIPS module version from")
+for _j_ in JUDGED["steps"].values():
+    for _s_ in _j_:
+        if "run" in _s_:
+            _s_["run"] = _s_["run"].replace("@FIPS@", _fips.group(1) if _fips else "@FIPS@")
 JUDGED_STEPS, JUDGED_SHAPE = JUDGED["steps"], JUDGED["shape"]
 for jid, want_steps in JUDGED_STEPS.items():
     sj = d.get("jobs", {}).get(jid)
@@ -343,16 +425,13 @@ for jid, want_steps in JUDGED_STEPS.items():
                 bad.append(f"the {jid} steps are not exactly the judged list (same steps, other number or order)")
         else:
             bad.append(f"the {jid} steps are not exactly the judged list ({'; '.join(why)})")
-# the allowlist job's actions are judged on their own, so the job cannot borrow another's: the checkout (full depth) and the one setup-python
-ALLOWLIST_ACTIONS = [_by_shape(st) for st in (
-    {"uses": "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", "with": {"fetch-depth": "0"}},
-    {"name": "set up Python", "uses": "actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97",
-     "with": {"python-version": "3.12"}})]
+# the ci job's actions are judged on their own, so the job cannot borrow another's: every action step is one of the judged list's
+JUDGED_ACTIONS = [_by_shape(st) for st in JUDGED_STEPS["ci"] if "uses" in st]
 for _i, st in enumerate(steps_):
-    if "uses" in st and _by_shape(st) not in ALLOWLIST_ACTIONS:
-        bad.append(f"the allowlist step {_i + 1} ({st.get('name') or st['uses']}) is not a judged action step")
+    if "uses" in st and _by_shape(st) not in JUDGED_ACTIONS:
+        bad.append(f"the ci step {_i + 1} ({st.get('name') or st['uses']}) is not a judged action step")
 
-PROTECTED = ("allowlist", "allowlist-chain")
+PROTECTED = ("allowlist", "allowlist-chain", "ci (amd64)", "ci (arm64)")
 # the protected check names belong to their jobs alone: no other job of this workflow may produce a check run with such a name (a job named
 # `allowlist-chain` that succeeds after the real one failed satisfies the patch release wait, which accepts any success with the matching name), and no job
 # name may be an expression or come from a matrix (its rendered name cannot be judged).
@@ -368,11 +447,11 @@ for jid_, j_ in d.get("jobs", {}).items():
     if not isinstance(j_, dict):
         continue
     nm = j_.get("name", jid_)
-    if jid_ != "allowlist" and (nm in PROTECTED or jid_ in PROTECTED):
+    if jid_ != "ci" and (nm in PROTECTED or jid_ in PROTECTED):
         bad.append(f"the job {jid_} produces the protected check name {nm}")
     if jid_ in ("suite-list", "suites"):
         bad.append(f"ci.yml holds the job {jid_}: the full suite's jobs live in full-suite.yml only (REQ-CI-007-AC2)")
-    if jid_ != "allowlist" and not name_disjoint(nm):
+    if jid_ != "ci" and not name_disjoint(nm):
         bad.append(f"the job {jid_} has an expression name that could render as a protected check name")
     if writes_checks(j_.get("permissions")):
         bad.append(f"the job {jid_} can write checks with the Actions token (it could publish a check run under a protected name)")
@@ -640,29 +719,29 @@ sys.exit(1 if bad else 0)
 PY
 }
 
-# PR B (read-back approved by the advisor, Oct 23; Fable ruling of record cache#703): the pull-request gate's govulncheck job (the required context) installs the pinned Go, installs
-# govulncheck, and runs bin/check-govulncheck.py by its fixed path on the repository's scanner list, as its LAST step and with nothing between:
-# the step list is exactly checkout, setup-go, the installer, the install and the script; the job keeps its name, contents: read, and holds no secret, id-token or environment.
+# PR B (read-back approved by the advisor, Oct 23; Fable ruling of record cache#703): the pull-request gate's govulncheck check installs the pinned Go, installs
+# govulncheck, and runs bin/check-govulncheck.py by its fixed path on the repository's scanner list. Since v0.4 these are three consecutive steps of the job ci, each only on amd64 (`if: matrix.chip == 'amd64'`, keys name, if, run
+# and nothing else), after the checkout and setup-go; the job keeps contents: read (and security-events: write for CodeQL) and holds no secret, id-token or environment.
 # It is defined BEFORE judge mode because the trusted gate (which re-runs main's copy of this script over the PR head) runs it there too (REQ-REL-004-AC1; the scan is REQ-CHAIN-006-AC18).
-gvgate_judge() { # gvgate_judge CIYML : exit 0 when the job named govulncheck is exactly the Check-equivalent form
+gvgate_judge() { # gvgate_judge CIYML : exit 0 when the govulncheck steps of the job ci are exactly the Check-equivalent form
   python3 - "$1" <<'PY'
 import sys, yaml
 d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
-j = (d.get("jobs") or {}).get("govulncheck")
+j = (d.get("jobs") or {}).get("ci")
 if not isinstance(j, dict): sys.exit(1)
 bad = []
-if j.get("name") != "govulncheck": bad.append("name")
-if j.get("permissions") != {"contents": "read"}: bad.append("permissions")
-if set(j) - {"name", "runs-on", "permissions", "steps"}: bad.append("job keys")
+if j.get("name") != "ci (${{ matrix.chip }})": bad.append("name")
+if j.get("permissions") != {"contents": "read", "security-events": "write"}: bad.append("permissions")
+if set(j) - {"name", "if", "runs-on", "strategy", "permissions", "steps"}: bad.append("job keys")
 steps = j.get("steps") or []
-if len(steps) != 5: bad.append("step count")
+if not steps or not str(steps[0].get("uses", "")).startswith("actions/checkout@"): bad.append("checkout step")
+if len(steps) < 2 or not str(steps[1].get("uses", "")).startswith("actions/setup-go@") or set(steps[1]) - {"uses", "with"}: bad.append("setup-go step")
+want = ["bash bin/install-scanner.sh go", "bash bin/install-scanner.sh govulncheck", 'python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"']
+at = [i for i, s in enumerate(steps) if s.get("run") in want]
+if [steps[i].get("run") for i in at] != want or at != list(range(at[0], at[0] + 3)): bad.append("the three steps are not exactly the installer, the install and the script, consecutive")
 else:
-    s0, s1, s2, s3, s4 = steps
-    if not str(s0.get("uses", "")).startswith("actions/checkout@") or set(s0) - {"uses"}: bad.append("checkout step")
-    if not str(s1.get("uses", "")).startswith("actions/setup-go@") or set(s1) - {"uses", "with"}: bad.append("setup-go step")
-    if s2.get("run") != "bash bin/install-scanner.sh go" or set(s2) - {"name", "run"}: bad.append("installer step")
-    if s3.get("run") != "bash bin/install-scanner.sh govulncheck" or set(s3) - {"name", "run"}: bad.append("install step")
-    if s4.get("run") != 'python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"' or set(s4) - {"name", "run"}: bad.append("script step")
+    for i in at:
+        if set(steps[i]) - {"name", "if", "run"} or steps[i].get("if") != "matrix.chip == 'amd64'": bad.append("step keys or chip condition")
 sys.exit(1 if bad else 0)
 PY
 }
@@ -720,7 +799,10 @@ PY
 case_msg() { case_msg_on ci.yml judge "$@"; }
 case_msg_fs() { case_msg_on full-suite.yml fsjudge "$@"; }
 
-steps='d["jobs"]["allowlist"]["steps"]'
+steps='d["jobs"]["ci"]["steps"]'
+# a second job added to a copy, to hold a step moved or copied out of the job ci, or an env, name or permission judged on any job but ci
+EXTRA="d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': []}; "
+
 # a counting step of ci.yml, by the file name of the suite it runs (its run is `bash PATH`)
 cnt() { echo "[s for j in d['jobs'].values() for s in (j.get('steps') or []) if (s.get('run') or '').strip().startswith('bash ') and (s.get('run') or '').strip().endswith('/$1')][0]"; }
 CW=$(cnt check-file-allowlist-test.sh)
@@ -746,33 +828,38 @@ case_ count-step-twice              bad "w = $CW; w['run'] = 'bash bin/check-fil
 case_ count-step-if-false           bad "w = $CW; w['if'] = 'false'"
 case_ count-step-continue           bad "w = $CW; w['continue-on-error'] = 'true'"
 case_ count-step-env-injected       bad "w = $CW; w['run'] = 'BASH_ENV=/tmp/x bash bin/check-file-allowlist-test.sh'"
-case_ count-step-copied-to-test-job bad "d['jobs']['test']['steps'].append(dict($CW))"
+case_ count-step-copied-to-other-job bad "${EXTRA}d['jobs']['extra']['steps'].append(dict($CW))"
 case_ count-step-two-suites-one-step bad "w = $CW; w['run'] = w['run'] + '\nbash bin/branch-sweep-test.sh'"
-case_ job-if-false          bad "d['jobs']['allowlist']['if'] = 'false'"
-case_ job-if-gone           bad "d['jobs']['allowlist'].pop('if', None)"
-case_ job-if-always         bad "d['jobs']['allowlist']['if'] = 'always()'"
-case_ no-pull-request       bad "d['on'].pop('pull_request')"
+case_ job-if-false          bad "d['jobs']['ci']['if'] = 'false'"
+case_ job-if-gone           bad "d['jobs']['ci'].pop('if', None)"
+case_ job-if-always         bad "d['jobs']['ci']['if'] = 'always()'"
+case_ job-if-head-commit    bad "d['jobs']['ci']['if'] = 'github.event.head_commit != null'"
+case_ no-push               bad "d['on'].pop('push')"
+case_ pull-request-added    bad "d['on']['pull_request'] = ''"
+case_ merge-group-added     bad "d['on']['merge_group'] = {'types': ['checks_requested']}"
+case_ push-main-only        bad "d['on']['push']['branches'] = ['main']"
 case_ push-not-main         bad "d['on']['push']['branches'] = ['release']"
+case_ push-tags             bad "d['on']['push']['tags'] = ['v*']"
 case_ pr-paths-filter       bad "d['on']['pull_request'] = {'paths': ['README.md']}"
 case_ pr-branches-filter    bad "d['on']['pull_request'] = {'branches': ['release']}"
 case_ push-paths-filter     bad "d['on']['push']['paths'] = ['README.md']"
 case_ push-paths-ignore     bad "d['on']['push']['paths-ignore'] = ['**']"
-case_ job-defaults-shell    bad "d['jobs']['allowlist']['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
-case_ other-job-defaults    bad "d['jobs']['test']['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
+case_ job-defaults-shell    bad "d['jobs']['ci']['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
+case_ other-job-defaults    bad "${EXTRA}d['jobs']['extra']['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
 case_ workflow-defaults     bad "d['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
-case_ other-job-continue    bad "d['jobs']['lint']['continue-on-error'] = 'true'"
-case_ other-step-continue   bad "d['jobs']['requirements']['steps'][-1]['continue-on-error'] = 'true'"
-case_ bash-env-on-job       bad "d['jobs']['allowlist']['env'] = {'BASH_ENV': '/tmp/x.sh'}"
-case_ bash-env-on-other-job bad "d['jobs']['test']['env'] = {'BASH_ENV': '/tmp/x.sh'}"
-case_ shellopts-on-other-step bad "d['jobs']['lint']['steps'][-1].setdefault('env', {})['SHELLOPTS'] = 'noexec'"
+case_ other-job-continue    bad "d['jobs']['ci']['continue-on-error'] = 'true'"
+case_ other-step-continue   bad "$steps[-1]['continue-on-error'] = 'true'"
+case_ bash-env-on-job       bad "d['jobs']['ci']['env'] = {'BASH_ENV': '/tmp/x.sh'}"
+case_ bash-env-on-other-job bad "${EXTRA}d['jobs']['extra']['env'] = {'BASH_ENV': '/tmp/x.sh'}"
+case_ shellopts-on-last-step bad "$steps[-1].setdefault('env', {})['SHELLOPTS'] = 'noexec'"
 case_ path-on-workflow      bad "d['env'] = {'PATH': '/tmp/fake:/usr/bin'}"
 case_ github-env-write      bad "$steps.insert(1, {'run': 'echo BASH_ENV=/tmp/x.sh >> \"\$GITHUB_ENV\"'})"
 case_ github-path-write     bad "$steps.insert(1, {'run': 'echo /tmp/fake >> \"\$GITHUB_PATH\"'})"
-case_ github-env-write-test-job bad "d['jobs']['test']['steps'].insert(1, {'run': 'echo BASH_ENV=/tmp/x.sh >> \"\$GITHUB_ENV\"'})"
+case_ github-env-write-other-job bad "${EXTRA}d['jobs']['extra']['steps'].insert(0, {'run': 'echo BASH_ENV=/tmp/x.sh >> \"\$GITHUB_ENV\"'})"
 case_ checkout-other-ref    bad "$steps[0]['with'] = {'ref': 'main'}"
 
-# the counting steps of the allowlist job (REQ-CI-005): each is one step with exactly its name and its counting line and nothing else, so a pull request cannot remove, skip, rename, weaken, wrap or move it
-for sfx in check-file-allowlist branch-sweep govulncheck-fixtures docs-snippets auditor-matrix auditor-labels; do
+# the counting steps of the job ci (REQ-CI-005): each is one step with exactly its name and its counting line and nothing else, so a pull request cannot remove, skip, rename, weaken, wrap or move it
+for sfx in check-file-allowlist branch-sweep govulncheck-fixtures docs-snippets auditor-matrix auditor-labels version-script; do
   sel=$(cnt "$sfx-test.sh")
   case_ "$sfx-removed"  bad "$steps[:] = [s for s in $steps if s is not $sel]"
   case_ "$sfx-if"       bad "$sel['if'] = 'false'"
@@ -784,10 +871,10 @@ for sfx in check-file-allowlist branch-sweep govulncheck-fixtures docs-snippets 
   case_ "$sfx-workdir"  bad "$sel['working-directory'] = 'bin'"
   case_ "$sfx-timeout"  bad "$sel['timeout-minutes'] = '5'"
   case_ "$sfx-twice"    bad "$steps.append(dict($sel))"
-  case_ "$sfx-other-job" bad "x = $sel; $steps.remove(x); d['jobs']['test']['steps'].append(x)"
+  case_ "$sfx-other-job" bad "${EXTRA}x = $sel; $steps.remove(x); d['jobs']['extra']['steps'].append(x)"
 done
-# the counting steps of the other jobs: not a listed job, but a counting step has no key but name and run, and no line may run the runner in another form
-for sfx in check-no-outbound rescan-statement; do
+# the other counting step of the job: a counting step has no key but name and run, and no line may run the runner in another form (the rescan-statement suite's step went with the job requirements, C6: its suite is now a matrix leg)
+for sfx in check-no-outbound; do
   sel=$(cnt "$sfx-test.sh")
   case_ "$sfx-if"       bad "$sel['if'] = 'false'"
   case_ "$sfx-continue" bad "$sel['continue-on-error'] = 'true'"
@@ -799,21 +886,12 @@ for sfx in check-no-outbound rescan-statement; do
   case_ "$sfx-twice"    bad "j = [j for j in d['jobs'].values() if any(s is $sel for s in (j.get('steps') or []))][0]; j['steps'].append(dict($sel))"
 done
 
-fe='[s for s in '"$steps"' if "git fetch" in (s.get("run") or "")][0]'
-case_ fetch-removed             bad "$steps[:] = [s for s in $steps if 'git fetch' not in (s.get('run') or '')]"
-case_ fetch-or-true             bad "$fe['run'] = $fe['run'].rstrip() + ' || true'"
-case_ fetch-if-false            bad "$fe['if'] = 'false'"
-case_ fetch-continue            bad "$fe['continue-on-error'] = 'true'"
-case_ fetch-shell               bad "$fe['shell'] = \"bash -c 'true' {0}\""
-case_ fetch-workdir             bad "$fe['working-directory'] = 'bin'"
-case_ fetch-env-removed         bad "$fe.pop('env')"
-case_ fetch-env-changed         bad "$fe['env'] = {'BASE': 'main'}"
-case_ fetch-inline-expression   bad "$fe.pop('env'); $fe['run'] = 'git fetch --no-tags origin +refs/heads/\${{ github.base_ref }}:refs/remotes/origin/\${{ github.base_ref }}'"
-case_ fetch-moved-last          bad "$steps.append($steps.pop(1))"
+fe='[s for s in '"$steps"' if (s.get("run") or "").strip() == "bash bin/vendor-check.sh"][0]'
 case_ fetch-depth-reverted      bad "$steps[0].pop('with')"
 case_ fetch-depth-shallow       bad "$steps[0]['with'] = {'fetch-depth': '1'}"
-case_ allowlist-job-renamed     bad "d['jobs']['allowlist']['name'] = 'file allowlist'"
-case_ allowlist-job-unnamed     bad "d['jobs']['allowlist'].pop('name')"
+case_ ci-job-renamed            bad "d['jobs']['ci']['name'] = 'ci'"
+case_ ci-job-unnamed            bad "d['jobs']['ci'].pop('name')"
+case_ ci-job-renamed-protected  bad "d['jobs']['ci']['name'] = 'allowlist'"
 
 case_ insert-update-index-step  bad "$steps.insert(2, {'run': 'git update-index --force-remove -- .snyk'})"
 case_ insert-update-ref-step    bad "$steps.insert(2, {'run': 'git update-ref refs/remotes/origin/main HEAD'})"
@@ -821,28 +899,27 @@ case_ insert-update-ref-first   bad "$steps.insert(1, {'run': 'git update-ref re
 case_ insert-script-overwrite   bad "$steps.insert(2, {'run': 'echo true > bin/check-file-allowlist.sh'})"
 case_ insert-step-before-checkout bad "$steps.insert(0, {'run': 'true'})"
 case_ insert-step-at-the-end    bad "$steps.append({'run': 'true'})"
-case_ job-env-shellopts         bad "d['jobs']['allowlist']['env'] = {'SHELLOPTS': 'noexec'}"
+case_ job-env-shellopts         bad "d['jobs']['ci']['env'] = {'SHELLOPTS': 'noexec'}"
 case_ wf-env-shellopts          bad "d['env'] = {'SHELLOPTS': 'noexec'}"
 case_ step-env-shellopts        bad "$steps[3]['env'] = {'SHELLOPTS': 'noexec'}"
-case_ job-env-head-ref          bad "d['jobs']['allowlist']['env'] = {'GITHUB_HEAD_REF': 'auditor/x'}"
+case_ job-env-head-ref          bad "d['jobs']['ci']['env'] = {'GITHUB_HEAD_REF': 'auditor/x'}"
 case_ wf-env-head-ref           bad "d['env'] = {'GITHUB_HEAD_REF': 'auditor/x'}"
-case_ step-env-head-ref         bad "$steps[1]['env']['GITHUB_HEAD_REF'] = 'auditor/x'"
-case_ job-env-repository        bad "d['jobs']['allowlist']['env'] = {'GITHUB_REPOSITORY': 'x/y'}"
+case_ step-env-head-ref         bad "$steps[3].setdefault('env', {})['GITHUB_HEAD_REF'] = 'auditor/x'"
+case_ job-env-repository        bad "d['jobs']['ci']['env'] = {'GITHUB_REPOSITORY': 'x/y'}"
 case_ wf-env-repository         bad "d['env'] = {'GITHUB_REPOSITORY': 'x/y'}"
-case_ step-env-repository       bad "$steps[1]['env']['GITHUB_REPOSITORY'] = 'x/y'"
-case_ job-env-index-file        bad "d['jobs']['allowlist']['env'] = {'GIT_INDEX_FILE': '/tmp/i'}"
+case_ step-env-repository       bad "$steps[3].setdefault('env', {})['GITHUB_REPOSITORY'] = 'x/y'"
+case_ job-env-index-file        bad "d['jobs']['ci']['env'] = {'GIT_INDEX_FILE': '/tmp/i'}"
 case_ wf-env-index-file         bad "d['env'] = {'GIT_INDEX_FILE': '/tmp/i'}"
-case_ step-env-index-file       bad "$steps[1]['env']['GIT_INDEX_FILE'] = '/tmp/i'"
-case_ fetch-env-git-dir         bad "$steps[1]['env']['GIT_DIR'] = '/tmp/g'"
-case_ job-container             bad "d['jobs']['allowlist']['container'] = 'debian:12'"
-case_ job-services              bad "d['jobs']['allowlist']['services'] = {'x': {'image': 'y'}}"
-case_ job-strategy              bad "d['jobs']['allowlist']['strategy'] = {'matrix': {'a': ['1']}}"
-case_ job-defaults-run          bad "d['jobs']['allowlist']['defaults'] = {'run': {'working-directory': 'bin'}}"
-case_ ps4-ifs-prompt            bad "d['jobs']['allowlist']['env'] = {'IFS': 'x'}"
+case_ step-env-index-file       bad "$steps[3].setdefault('env', {})['GIT_INDEX_FILE'] = '/tmp/i'"
+case_ job-container             bad "d['jobs']['ci']['container'] = 'debian:12'"
+case_ job-services              bad "d['jobs']['ci']['services'] = {'x': {'image': 'y'}}"
+case_ job-strategy              bad "d['jobs']['ci']['strategy'] = {'matrix': {'a': ['1']}}"
+case_ job-defaults-run          bad "d['jobs']['ci']['defaults'] = {'run': {'working-directory': 'bin'}}"
+case_ ps4-ifs-prompt            bad "d['jobs']['ci']['env'] = {'IFS': 'x'}"
 case_ ld-preload-step           bad "$steps[4]['env'] = {'LD_PRELOAD': '/tmp/x.so'}"
-case_ ld-preload-other-job      bad "d['jobs']['govulncheck']['steps'][-1]['env'] = {'LD_PRELOAD': '/tmp/x.so'}"
+case_ ld-preload-other-job      bad "d['jobs']['ci']['steps'][-1]['env'] = {'LD_PRELOAD': '/tmp/x.so'}"
 
-# the suite guard step of the allowlist job (an `if` or an `env` on purpose, or the guard's own regressions): every key and value is judged
+# the suite guard step of the job ci (an `if` or an `env` on purpose, or the guard's own regressions): every key and value is judged
 for g in "suite-guard.sh files"; do
   gs="[s for s in $steps if '$g' in (s.get('run') or '')][0]"; gn=${g// /-}
   case_ "guard-$gn-removed"  bad "$steps[:] = [s for s in $steps if '$g' not in (s.get('run') or '')]"
@@ -852,7 +929,7 @@ for g in "suite-guard.sh files"; do
   case_ "guard-$gn-renamed"  bad "$gs['name'] = 'guard'"
   case_ "guard-$gn-shell"    bad "$gs['shell'] = \"bash -c 'true' {0}\""
   case_ "guard-$gn-continue" bad "$gs['continue-on-error'] = 'true'"
-  case_ "guard-$gn-moved"    bad "x = $gs; $steps.remove(x); d['jobs']['test']['steps'].append(x)"
+  case_ "guard-$gn-moved"    bad "${EXTRA}x = $gs; $steps.remove(x); d['jobs']['extra']['steps'].append(x)"
 done
 
 # the suites matrix of full-suite.yml (REQ-CI-005-AC2, REQ-CI-007-AC2): the structure of the list job and of the legs (the run text of the list step and of the leg is judged by ci-suites-matrix-test.sh)
@@ -972,10 +1049,11 @@ gitcase counting-step-wrapped-at-a-commit bad "w = $CW; w['run'] = 'bash bin/che
 # the policy at the commit is read too: a missing entry is refused (and so is a missing file, above)
 
 # the govulncheck-gate judge runs in judge mode too, over the head's own ci.yml (the trusted gate path)
-GVJ="[j for j in [d['jobs']['govulncheck']]][0]['steps']"
-gitcase govulncheck-gate-old-step-at-a-commit  bad "$GVJ[-1]['run'] = 'govulncheck ./...'"
+GVJ="d['jobs']['ci']['steps']"
+GVI="[k for k, s in enumerate($GVJ) if 'check-govulncheck.py' in (s.get('run') or '')][0]"
+gitcase govulncheck-gate-old-step-at-a-commit  bad "$GVJ[$GVI]['run'] = 'govulncheck ./...'"
 gitcase govulncheck-gate-no-installer-at-a-commit  bad "$GVJ[:] = [s for s in $GVJ if s.get('run') != 'bash bin/install-scanner.sh go']"
-gitcase govulncheck-gate-extra-step-at-a-commit  bad "$GVJ.insert(3, {'run': 'cp /bin/true /usr/local/bin/fscache-go/bin/govulncheck'})"
+gitcase govulncheck-gate-extra-step-at-a-commit  bad "$GVJ.insert($GVI, {'run': 'cp /bin/true /usr/local/bin/fscache-go/bin/govulncheck'})"
 gitcase fetch-true-at-a-commit    bad "$fe['run'] = 'true'"
 gitcase inserted-step-at-a-commit bad "$steps.insert(2, {'run': 'git update-ref refs/remotes/origin/main HEAD'})"
 gitcase fetch-depth-at-a-commit   bad "$steps[0].pop('with')"
@@ -983,7 +1061,7 @@ gitcase gate-or-true-at-a-commit  bad "$GT['steps'][0]['run'] += ' || true'" ful
 gitcase suites-leg-if-at-a-commit bad "$LEG['if'] = 'false'" full-suite.yml
 gitcase full-suite-push-at-a-commit bad "d['on']['push'] = {'branches': ['main']}" full-suite.yml
 
-case_ job-needs-skipped          bad "d['jobs']['skip_guard'] = {'runs-on': 'ubuntu-latest', 'if': 'false', 'steps': [{'run': 'true'}]}; d['jobs']['allowlist']['needs'] = 'skip_guard'"
+case_ job-needs-skipped          bad "d['jobs']['skip_guard'] = {'runs-on': 'ubuntu-latest', 'if': 'false', 'steps': [{'run': 'true'}]}; d['jobs']['ci']['needs'] = 'skip_guard'"
 # a bump of an action that ci.yml uses moves the ref in every step that uses it; the ref is not judged here. The action name stays exact, in every job.
 BUMP="for j in d['jobs'].values(): "
 BUMP+="[s.__setitem__('uses', '%s') for s in (j.get('steps') or []) "
@@ -991,7 +1069,7 @@ BUMP+="if s.get('uses', '').startswith('actions/setup-python@')]"
 case_ uses-digest-bumped       ok  "${BUMP//%s/actions/setup-python@abababababababababababababababababababab}"
 case_ uses-other-action-name   bad "${BUMP//%s/evil/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97}"
 BUMPJ="[s.__setitem__('uses', '%s') for s in d['jobs']['JOB']['steps'] if s.get('uses', '').startswith('actions/%a@')]"
-for jb in test lint govulncheck allowlist suite-list suites requirements marker-gate; do
+for jb in ci suite-list suites; do
   wf=ci.yml; cs=case_; case $jb in suite-list|suites) wf=full-suite.yml; cs=case_fs;; esac
   for act in checkout setup-go setup-python upload-artifact; do
     if python3 - "$here/.github/workflows/$wf" "$jb" "$act" <<'PYU'
@@ -1006,62 +1084,68 @@ PYU
     fi
   done
 done
-case_ uses-third-party-in-test bad "d['jobs']['test']['steps'].insert(2, {'uses': 'actions/cache@abababababababababababababababababababab'})"
-case_ uses-third-party-in-lint  bad "d['jobs']['lint']['steps'].insert(2, {'uses': 'actions/cache@abababababababababababababababababababab'})"
-case_ uses-third-party-in-requirements bad "d['jobs']['requirements']['steps'].insert(2, {'uses': 'docker/login-action@abababababababababababababababababababab'})"
-case_ uses-local-action-in-marker-gate bad "d['jobs']['marker-gate']['steps'].insert(2, {'uses': './.github/actions/x'})"
+# CodeQL's three actions live in the job ci only (their owner is github, not actions)
+for act in init autobuild analyze; do
+  b="[s.__setitem__('uses', '%s') for s in d['jobs']['ci']['steps'] if s.get('uses', '').startswith('github/codeql-action/$act@')]"
+  case_ "uses-codeql-$act-digest-bumped" ok  "${b//%s/github/codeql-action/$act@abababababababababababababababababababab}"
+  case_ "uses-codeql-$act-other-owner"   bad "${b//%s/evil/codeql-action/$act@abababababababababababababababababababab}"
+done
+case_ uses-third-party-in-ci bad "d['jobs']['ci']['steps'].insert(2, {'uses': 'actions/cache@abababababababababababababababababababab'})"
+case_ uses-third-party-in-last-position bad "d['jobs']['ci']['steps'].append({'uses': 'docker/login-action@abababababababababababababababababababab'})"
+case_ uses-local-action-in-ci bad "d['jobs']['ci']['steps'].insert(2, {'uses': './.github/actions/x'})"
+case_ uses-third-party-in-other-job bad "${EXTRA}d['jobs']['extra']['steps'].append({'uses': 'actions/cache@abababababababababababababababababababab'})"
 case_ uses-reusable-workflow-job bad "d['jobs']['extra'] = {'uses': 'o/r/.github/workflows/w.yml@abababababababababababababababababababab'}"
 # each job's actions are judged on their own, so one job cannot borrow another's
-case_ allowlist-uses-bumped-digest-ok ok "d['jobs']['allowlist']['steps'][6]['uses'] = 'actions/setup-python@abababababababababababababababababababab'"
-case_msg allowlist-uses-setup-python-other-owner "d['jobs']['allowlist']['steps'][6]['uses'] = 'evil/setup-python@0123456789abcdef0123456789abcdef01234567'" "the allowlist step 7 (set up Python) is not a judged action step"
-case_msg allowlist-uses-extra-action-step "d['jobs']['allowlist']['steps'].insert(3, {'name': 'x', 'uses': 'actions/cache@0123456789abcdef0123456789abcdef01234567'})" "the allowlist step 4 (x) is not a judged action step"
+case_ ci-uses-bumped-digest-ok ok "d['jobs']['ci']['steps'][11]['uses'] = 'actions/setup-python@abababababababababababababababababababab'"
+case_msg ci-uses-setup-python-other-owner "d['jobs']['ci']['steps'][11]['uses'] = 'evil/setup-python@0123456789abcdef0123456789abcdef01234567'" "the ci step 12 (evil/setup-python@0123456789abcdef0123456789abcdef01234567) is not a judged action step"
+case_msg ci-uses-extra-action-step "d['jobs']['ci']['steps'].insert(3, {'name': 'x', 'uses': 'actions/cache@0123456789abcdef0123456789abcdef01234567'})" "the ci step 4 (x) is not a judged action step"
 RUNX="d['jobs']['suites']['steps'][3]['run'] += ' || true'"
 case_msg_fs run-changed-names-step "$RUNX" "the suites step 4 ("
 case_msg_fs run-changed-names-key  "$RUNX" "differs in: run"
 case_msg counting-step-key-names-the-step "w = $CW; w['if'] = 'false'" "has \`if\` (a counting step has no key but name and run)"
-case_msg counted-twice-names-the-suite "d['jobs']['test']['steps'].append(dict($CW))" "the suite bin/check-file-allowlist-test.sh is counted by more than one step"
+case_msg counted-twice-names-the-suite "d['jobs']['ci']['steps'].append(dict($CW))" "the suite bin/check-file-allowlist-test.sh is counted by more than one step"
 case_ impersonate-by-name     bad "d['jobs']['replacement'] = {'name': 'allowlist-chain', 'runs-on': 'ubuntu-latest', 'needs': 'allowlist-chain', 'if': '\${{ always() }}', 'steps': [{'run': 'true'}]}"
-case_ job-name-expression     bad "d['jobs']['lint']['name'] = '\${{ matrix.x }}'"
-case_ job-name-expr-spaced    ok  "d['jobs']['lint']['name'] = 'lint (\${{ matrix.x }})'"
-case_ job-matrix-other        ok  "d['jobs']['lint']['strategy'] = {'matrix': {'x': ['1']}}"
-case_ checks-write-job        bad "d['jobs']['lint']['permissions'] = {'checks': 'write'}"
+case_ job-name-expression     bad "${EXTRA}d['jobs']['extra']['name'] = '\${{ matrix.x }}'"
+case_ job-name-expr-spaced    ok  "${EXTRA}d['jobs']['extra']['name'] = 'lint (\${{ matrix.x }})'"
+case_ job-matrix-other        ok  "${EXTRA}d['jobs']['extra']['strategy'] = {'matrix': {'x': ['1']}}"
+case_ checks-write-job        bad "${EXTRA}d['jobs']['extra']['permissions'] = {'checks': 'write'}"
 case_ checks-write-all        bad "d['permissions'] = 'write-all'"
 case_ checks-write-top        bad "d['permissions'] = {'contents': 'read', 'checks': 'write'}"
-case_ name-expr-quoted        bad "d['jobs']['lint']['name'] = \"\${{ 'allowlist-chain' || '}} ' }}\""
-case_ name-expr-multiline     bad "d['jobs']['lint']['name'] = \"\${{\\n  'allowlist-chain'\\n}}\""
-case_ name-expr-function      bad "d['jobs']['lint']['name'] = \"x \${{ format('{0}', 'a') }}\""
-case_ job-needs-list             bad "d['jobs']['allowlist']['needs'] = ['lint']"
-case_ job-timeout                bad "d['jobs']['allowlist']['timeout-minutes'] = '1'"
-case_ job-concurrency            bad "d['jobs']['allowlist']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
-case_ job-concurrency-test       bad "d['jobs']['test']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
+case_ name-expr-quoted        bad "${EXTRA}d['jobs']['extra']['name'] = \"\${{ 'allowlist-chain' || '}} ' }}\""
+case_ name-expr-multiline     bad "${EXTRA}d['jobs']['extra']['name'] = \"\${{\\n  'allowlist-chain'\\n}}\""
+case_ name-expr-function      bad "${EXTRA}d['jobs']['extra']['name'] = \"x \${{ format('{0}', 'a') }}\""
+case_ job-needs-list             bad "d['jobs']['ci']['needs'] = ['lint']"
+case_ job-timeout                bad "d['jobs']['ci']['timeout-minutes'] = '1'"
+case_ job-concurrency            bad "d['jobs']['ci']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
+case_ job-concurrency-other-job  bad "${EXTRA}d['jobs']['extra']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
 case_fs job-concurrency-suites     bad "d['jobs']['suites']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
-case_ job-concurrency-lint-same  bad "d['jobs']['lint']['concurrency'] = d['concurrency'] if 'concurrency' in d else {'group': \"\${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}\", 'cancel-in-progress': 'true'}"
+case_ job-concurrency-same       bad "d['jobs']['ci']['concurrency'] = d['concurrency'] if 'concurrency' in d else {'group': \"\${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}\", 'cancel-in-progress': 'true'}"
 case_ on-workflow-call           bad "d['on']['workflow_call'] = {}"
 case_ on-workflow-dispatch       bad "d['on']['workflow_dispatch'] = {}"
-case_ on-merge-group             ok  "d['on']['merge_group'] = {'types': ['checks_requested']}"
+case_ on-merge-group             bad "d['on']['merge_group'] = {'types': ['checks_requested']}"
 case_ on-schedule                bad "d['on']['schedule'] = [{'cron': '0 0 * * *'}]"
 case_ wf-concurrency             bad "d['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
-case_ wf-concurrency-reviewed    ok  "d['concurrency'] = {'group': \"\${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}\", 'cancel-in-progress': \"\${{ github.event_name == 'pull_request' }}\"}"
-case_ wf-concurrency-cancel-all  bad "d['concurrency'] = {'group': \"\${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}\", 'cancel-in-progress': 'true'}"
-case_ wf-concurrency-shared-ref  bad "d['concurrency'] = {'group': \"\${{ github.workflow }}-\${{ github.ref }}\", 'cancel-in-progress': \"\${{ github.event_name == 'pull_request' }}\"}"
-case_ wf-concurrency-rerun-shares bad "d['concurrency'] = {'group': \"\${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}\", 'cancel-in-progress': \"\${{ github.event_name == 'pull_request' }}\"}"
-case_ wf-concurrency-workflow-name bad "d['concurrency'] = {'group': \"\${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('{0}-pr-{1}', github.workflow, github.event.pull_request.number) || format('{0}-{1}-{2}', github.workflow, github.run_id, github.run_attempt) }}\", 'cancel-in-progress': \"\${{ github.event_name == 'pull_request' }}\"}"
-case_ job-permissions            bad "d['jobs']['allowlist']['permissions'] = {'contents': 'write'}"
-case_ job-regains-a-block        bad "d['jobs']['allowlist']['permissions'] = {'contents': 'read'}"
+case_ wf-concurrency-reviewed ok "d['concurrency'] = {'group': \"ci-\${{ github.ref }}\", 'cancel-in-progress': \"\${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}\"}"
+case_ wf-concurrency-cancel-all bad "d['concurrency'] = {'group': \"ci-\${{ github.ref }}\", 'cancel-in-progress': \"true\"}"
+case_ wf-concurrency-shared-ref bad "d['concurrency'] = {'group': \"\${{ github.workflow }}-\${{ github.ref }}\", 'cancel-in-progress': \"\${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}\"}"
+case_ wf-concurrency-cancel-forgets-hotfix bad "d['concurrency'] = {'group': \"ci-\${{ github.ref }}\", 'cancel-in-progress': \"\${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') }}\"}"
+case_ wf-concurrency-group-per-run bad "d['concurrency'] = {'group': \"ci-\${{ github.run_id }}\", 'cancel-in-progress': \"\${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}\"}"
+case_ job-permissions            bad "d['jobs']['ci']['permissions'] = {'contents': 'write'}"
+case_ job-regains-a-block        bad "d['jobs']['ci']['permissions'] = {'contents': 'read'}"
 case_ wf-permissions-gains-pr-read bad "d['permissions'] = {'contents': 'read', 'pull-requests': 'read'}"
 case_ wf-permissions-gains-write bad "d['permissions'] = {'contents': 'read', 'pull-requests': 'write'}"
 case_ wf-permissions-widened     bad "d['permissions'] = {'contents': 'write'}"
 case_ wf-permissions-id-token    bad "d['permissions'] = {'contents': 'read', 'id-token': 'write'}"
 case_ wf-permissions-removed     bad "d.pop('permissions')"
 case_ wf-permissions-empty       bad "d['permissions'] = {}"
-case_ runs-on-self-hosted        bad "d['jobs']['allowlist']['runs-on'] = 'self-hosted'"
-case_ runs-on-list               bad "d['jobs']['allowlist']['runs-on'] = ['ubuntu-latest', 'x']"
-case_ job-strategy-matrix        bad "d['jobs']['allowlist']['strategy'] = {'fail-fast': 'true'}"
+case_ runs-on-self-hosted        bad "d['jobs']['ci']['runs-on'] = 'self-hosted'"
+case_ runs-on-list               bad "d['jobs']['ci']['runs-on'] = ['ubuntu-latest', 'x']"
+case_ job-strategy-matrix        bad "d['jobs']['ci']['strategy'] = {'fail-fast': 'true'}"
 case_ expression-in-comment      bad "$fe['run'] = '# \${{ fromJSON(\\'\"\\\\nexit 0\\\\n#\"\\') }}\\n' + $fe['run']"
 case_ expression-in-fetch        bad "$fe['run'] = '# \${{ github.sha }}\\n' + $fe['run']"
 case_fs expression-in-leg-comment  bad "$LEG['run'] = '# \${{ github.sha }}\\n' + $LEG['run']"
-case_ anchor-alias-in-ci         bad "sh = {'k': 'v'}; d['jobs']['test']['x-shared'] = sh; d['jobs']['lint']['x-shared'] = sh"
-case_ anchor-bomb                bad "a = ['x']; b = [a, a, a, a, a, a, a, a, a]; c = [b, b, b, b, b, b, b, b, b]; e = [c, c, c, c, c, c, c, c, c]; d['jobs']['test']['bomb'] = [e, e, e, e, e, e, e, e, e]"
+case_ anchor-alias-in-ci         bad "sh = {'k': 'v'}; d['jobs']['ci']['x-shared'] = sh; d['jobs']['ci']['strategy']['x-shared'] = sh"
+case_ anchor-bomb                bad "a = ['x']; b = [a, a, a, a, a, a, a, a, a]; c = [b, b, b, b, b, b, b, b, b]; e = [c, c, c, c, c, c, c, c, c]; d['jobs']['ci']['bomb'] = [e, e, e, e, e, e, e, e, e]"
 
 for u in 00a0 3000 2028 2029; do
   case_ "unicode-space-comment-$u" bad "$fe['run'] = '\\u$u# x\\n' + $fe['run']"
@@ -1071,7 +1155,7 @@ case_ cr-in-fetch            bad "$fe['run'] = $fe['run'] + '\\r'"
 case_ vt-in-fetch            bad "$fe['run'] = '\\x0b# x\\n' + $fe['run']"
 case_ ff-in-fetch            bad "$fe['run'] = '\\x0c# x\\n' + $fe['run']"
 case_ ctrl-in-fetch          bad "$fe['run'] = $fe['run'] + '\\x01'"
-case_ nbsp-inside-command    bad "$fe['run'] = $fe['run'].replace(' -n ', '\\u00a0-n\\u00a0')"
+case_ nbsp-inside-command    bad "$fe['run'] = $fe['run'].replace('bash bin', 'bash\\u00a0bin')"
 case_ tab-comment-still-ok-shape bad "$fe['run'] = '\\t# note\\n' + $fe['run'] + ' || true'"
 
 # duplicate keys can only be written as text, so these edit the YAML text of a copy
@@ -1089,7 +1173,7 @@ PY
   else failn=$((failn+1)); echo "FAIL $1 → $got, want $2 ($out)"; fi
 }
 textcase duplicate-run-in-counting-step bad "a = 'run: bash bin/check-file-allowlist-test.sh'; assert a in t; t = t.replace(a, a + '\\n        run: true', 1)"
-textcase duplicate-name-allowlist-job  bad "t = t.replace('  allowlist:\\n    name: allowlist', '  allowlist:\\n    name: allowlist\\n    name: allowlist', 1)"
+textcase duplicate-name-ci-job         bad "t = t.replace('  ci:\\n    name: ci (\${{ matrix.chip }})', '  ci:\\n    name: ci (\${{ matrix.chip }})\\n    name: ci (\${{ matrix.chip }})', 1)"
 textcase duplicate-name-gate-job       bad "t = t.replace('  allowlist-chain:\\n    name: allowlist-chain', '  allowlist-chain:\\n    name: allowlist-chain\\n    name: allowlist-chain', 1)" full-suite.yml
 textcase duplicate-top-level-key       bad "t = t.replace('\\njobs:\\n', '\\npermissions:\\n  contents: read\\njobs:\\n', 1)"
 textcase the-text-edit-itself-is-neutral ok "t = t"
@@ -1109,10 +1193,11 @@ cp "$here/.github/workflows/agent-review-gate.yml" "$work/gate-mut.yml"; sed -i.
 if gate_timeouts "$work/gate-mut.yml" >/dev/null; then failn=$((failn+1)); echo "FAIL gate without timeouts accepted"; else pass=$((pass+1)); echo "PASS gate without timeouts → bad"; fi
 
 # a job in ANOTHER workflow file that takes a protected check name, or can render as one, or a workflow that cannot be read
-for mut in "name" "id" "expr" "garbage" "okexpr" "checks" "checks-top" "quoted" "noperms"; do
+for mut in "name" "ci-name" "id" "expr" "garbage" "okexpr" "checks" "checks-top" "quoted" "noperms"; do
   rm -rf "$work/wf-$mut"; mkdir -p "$work/wf-$mut"; cp "$here"/.github/workflows/*.y*ml "$work/wf-$mut/"
   case "$mut" in
     name) printf 'name: x\non: push\npermissions:\n  contents: read\njobs:\n  zz:\n    name: allowlist-chain\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n' > "$work/wf-$mut/zz.yml" ;;
+    ci-name) printf 'name: x\non: push\npermissions:\n  contents: read\njobs:\n  zz:\n    name: ci (amd64)\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n' > "$work/wf-$mut/zz.yml" ;;
     id) printf 'name: x\non: push\npermissions:\n  contents: read\njobs:\n  allowlist-chain:\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n' > "$work/wf-$mut/zz.yml" ;;
     expr) printf 'name: x\non: push\npermissions:\n  contents: read\njobs:\n  zz:\n    name: ${{ matrix.n }}\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n' > "$work/wf-$mut/zz.yml" ;;
     garbage) printf 'jobs: [\n' > "$work/wf-$mut/zz.yml" ;;
@@ -1145,16 +1230,12 @@ if out=$(PIN_WIRING_POLICY_FILE="$work/pol-required-garbage.json" judge "$here/.
 
 gvgate_ci="${PIN_WIRING_WORKFLOWS_DIR:-$here/.github/workflows}/ci.yml"
 if gvgate_judge "$gvgate_ci"; then pass=$((pass+1)); echo "PASS govulncheck-gate real job"; else failn=$((failn+1)); echo "FAIL govulncheck-gate real job is not the Check-equivalent form"; fi
-gvgate_mut() { # gvgate_mut LABEL OLD NEW : the ci.yml with one change inside the govulncheck job must be refused
+gvgate_mut() { # gvgate_mut LABEL OLD NEW : the ci.yml with one change inside the job ci must be refused (OLD occurs in the file)
   python3 - "$gvgate_ci" "$work/gvgate-ci.yml" "$2" "$3" <<'PY'
 import sys
 t = open(sys.argv[1]).read(); a, b = sys.argv[3], sys.argv[4]
-i = t.index("  govulncheck:\n    name: govulncheck")
-head, job = t[:i], t[i:]
-j = job.index("\n\n")
-body, rest = job[:j], job[j:]
-assert a in body, a
-open(sys.argv[2], "w").write(head + body.replace(a, b, 1) + rest)
+assert a in t, a
+open(sys.argv[2], "w").write(t.replace(a, b, 1))
 PY
   if gvgate_judge "$work/gvgate-ci.yml"; then failn=$((failn+1)); echo "FAIL govulncheck-gate $1 accepted"; else pass=$((pass+1)); echo "PASS govulncheck-gate $1 → refused"; fi
 }
@@ -1163,9 +1244,10 @@ gvgate_mut "no-installer" 'bash bin/install-scanner.sh go' 'true'
 gvgate_mut "script-path" 'bin/check-govulncheck.py' 'bin/check-other.py'
 gvgate_mut "scanner-list" '.github/policy/scanners.json' '/tmp/scanners.json'
 gvgate_mut "no-isolation-flags" 'python3 -I -B bin' 'python3 bin'
-gvgate_mut "id-token" 'contents: read' 'contents: read
+gvgate_mut "id-token" 'security-events: write' 'security-events: write
       id-token: write'
-gvgate_mut "job-renamed" 'name: govulncheck' 'name: govulncheck-gate'
+gvgate_mut "job-renamed" 'name: ci (${{ matrix.chip }})' 'name: ci'
+gvgate_mut "installer-chip-condition-dropped" $'      - name: install govulncheck\n        if: matrix.chip == \'amd64\'\n' $'      - name: install govulncheck\n'
 gvgate_mut "install-and-copy" 'bash bin/install-scanner.sh govulncheck' 'bash bin/install-scanner.sh govulncheck && cp /bin/true ~/go/bin/govulncheck'
 gvgate_mut "planted-binary-step" '      - name: govulncheck (the same judgment as Check)' '      - name: plant
         run: cp /bin/true /usr/local/bin/fscache-go/bin/govulncheck

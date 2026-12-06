@@ -724,7 +724,7 @@ PY
 }
 caller_case ci-calls-release      bad "ci.yml job extra calls release.yml" ci.yml "d['jobs']['extra'] = {'uses': './.github/workflows/release.yml', 'with': {'mode': 'snapshot'}}"
 caller_case auditor-calls-release bad "auditor.yml job extra calls release.yml" auditor.yml "d['jobs']['extra'] = {'uses': 'fosterstack/cache/.github/workflows/release.yml@0123456789abcdef0123456789abcdef01234567'}"
-caller_case ci-step-calls-release bad "calls release.yml" ci.yml "d['jobs']['test']['steps'].append({'uses': './.github/workflows/release.yml'})"
+caller_case ci-step-calls-release bad "calls release.yml" ci.yml "d['jobs']['ci']['steps'].append({'uses': './.github/workflows/release.yml'})"
 caller_case scan-calls-stage      bad "calls a stage-*.yml file" scan.yml "d['jobs']['build']['uses'] = './.github/workflows/stage-build.yml'"
 caller_case scan-calls-missing    bad "which does not exist" scan.yml "d['jobs']['extra'] = {'uses': './.github/workflows/nothing.yml'}"
 caller_case other-job-calls-stage bad "calls a stage-*.yml file" scan.yml "d['jobs']['artifact-acceptance'] = {'needs': 'build', 'uses': './.github/workflows/stage-acceptance-artifacts.yml'}"
