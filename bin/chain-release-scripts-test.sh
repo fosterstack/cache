@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-007-AC22, REQ-CHAIN-008-AC1, REQ-CHAIN-008-AC2, REQ-CHAIN-008-AC3, REQ-CHAIN-008-AC4, REQ-CHAIN-008-AC5, REQ-CHAIN-007-AC4, REQ-CHAIN-007-AC5, REQ-CHAIN-007-AC6, REQ-CHAIN-007-AC7, REQ-CHAIN-007-AC8, REQ-CHAIN-007-AC9, REQ-CHAIN-007-AC10, REQ-CHAIN-007-AC14, REQ-CHAIN-007-AC17, REQ-CHAIN-007-AC20, REQ-CHAIN-007-AC21, REQ-CHAIN-005-AC4
+# proves: REQ-CHAIN-007-AC22, REQ-CHAIN-008-AC1, REQ-CHAIN-008-AC2, REQ-CHAIN-008-AC3, REQ-CHAIN-008-AC4, REQ-CHAIN-008-AC5, REQ-CHAIN-007-AC4, REQ-CHAIN-007-AC5, REQ-CHAIN-007-AC6, REQ-CHAIN-007-AC7, REQ-CHAIN-007-AC8, REQ-CHAIN-007-AC9, REQ-CHAIN-007-AC10, REQ-CHAIN-007-AC14, REQ-CHAIN-007-AC17, REQ-CHAIN-007-AC20, REQ-CHAIN-007-AC21, REQ-CHAIN-005-AC4, REQ-REL-017-AC10, REQ-REL-017-AC12
 #
 # Behaviour of the release scripts. Every script is run in a throw-away tree with FAKE tools first on PATH
 # (crane over a directory "registry", cosign, gh, melange, and fakes of bin/chain-verify.py, bin/apk-tool.py and
@@ -12,9 +12,9 @@
 # because the stage runs them as `bash bin/witnessed.sh STEP bin/STEP.sh`):
 #   in : Build's REAL interface (REQ-CHAIN-007-AC17, the fixed table; Build is the reviewed source of truth): witness-build/digests.json with the keys
 #        image-production, image-fips, apk-standard-amd64, apk-standard-arm64, apk-fips-amd64, apk-fips-arm64 (bin/chain_items.py digests_of),
-#        witness-build/build-collection.json, witness-rebuild/..., witness-check/..., provenance/provenance.json, images/<variant>/ (an OCI layout directory) + images/<variant>.digest,
+#        witness-build/build-collection.json, witness-check/ubuntu-24.04/... (Check's one record), provenance/provenance.json, images/<variant>/ (an OCI layout directory) + images/<variant>.digest,
 #        images/<variant>.full.lock.json and images/<variant>-sbom/sbom.json, apks/<runner>/<apk arch>/fscache[-fips]-0.3.0-r0.apk (the artifacts
-#        apk-ubuntu-24.04 -> x86_64 and apk-ubuntu-24.04-arm -> aarch64), rapks/<runner>/... (Rebuild's, same layout), dist/*, policy.json
+#        apk-ubuntu-24.04 -> x86_64 and apk-ubuntu-24.04-arm -> aarch64), dist/*, policy.json
 #   out: release-apks/<apk arch>/*.apk, release-evidence/ (bundles, vendor-evidence.json, release-policy.bundle)
 # Registries: ghcr.io/fosterstack/cache and docker.io/fosterstack/cache; tags 0.3.0 and 0.3.0-fips (a final
 # release also floating tags).
@@ -231,17 +231,10 @@ if a[0] == "bind-check":     # ruling G and ruling 7 of cache#921: the ubuntu-24
         if not os.path.exists(f): print("refused at check: missing %s" % f, file=sys.stderr); sys.exit(1)
     if a[a.index("--product") + 1] != "check-results/govulncheck.json": print("refused at check: product: only check-results/govulncheck.json", file=sys.stderr); sys.exit(1)
     sys.exit(0)
-if a[0] == "check-list":     # exactly six records, one per runner and step
+if a[0] == "check-list":     # REQ-REL-017-AC12: exactly one record, the scanners step of the amd64 runner
     d = a[a.index("--dir") + 1]
     if os.environ.get("FAIL_STAGE") == "check": print("refused at check: a record is invalid", file=sys.stderr); sys.exit(1)
-    for r in ("ubuntu-24.04", "ubuntu-24.04-arm"):
-        for n in ("scanners", "acceptance", "runtime"):
-            if not os.path.exists(os.path.join(d, r, "witness-" + n, n + "-collection.json")): print("refused at check: missing the %s record of %s" % (n, r), file=sys.stderr); sys.exit(1)
-    sys.exit(0)
-if a[0] == "apk-compare":    # the comparison job's result file: modelled as the file and the digest list existing
-    if os.environ.get("FAIL_STAGE") == "apkcompare": print("refused at rebuild: apk-compare: the result is not a pass", file=sys.stderr); sys.exit(1)
-    for f in (a[a.index("--file") + 1], a[a.index("--digests") + 1]):
-        if not os.path.exists(f): print("refused at rebuild: apk-compare: missing %s" % f, file=sys.stderr); sys.exit(1)
+    if not os.path.exists(os.path.join(d, "ubuntu-24.04", "witness-scanners", "scanners-collection.json")): print("refused at check: missing the scanners record of ubuntu-24.04", file=sys.stderr); sys.exit(1)
     sys.exit(0)
 prev = a[a.index("--previous") + 1]; rec = a[a.index("--record") + 1]
 if not os.path.exists(rec): print("refused at %s: missing record %s" % (prev, rec), file=sys.stderr); sys.exit(1)
@@ -273,7 +266,7 @@ def apk_data(variant, arch): return "data-%s-%s" % (variant, arch)
 # REQ-CHAIN-007-AC17, the fixed Build interface table: artifact (runner) -> apk architecture directory -> short name; variant -> file name
 RUNNERS = (("ubuntu-24.04", "x86_64", "amd64"), ("ubuntu-24.04-arm", "aarch64", "arm64"))
 GV = "check-results/ubuntu-24.04/govulncheck.json"      # the govulncheck stream: the only runner that runs govulncheck is ubuntu-24.04
-CHECK_RECS = ["witness-check/%s/witness-%s/%s-collection.json" % (r, n, n) for r, _, _ in RUNNERS for n in ("scanners", "acceptance", "runtime")]      # Check's six records: three steps on each of the two chips
+CHECK_RECS = ["witness-check/ubuntu-24.04/witness-scanners/scanners-collection.json"]      # Check's one record: the scanners step on the amd64 chip (REQ-REL-017-AC12)
 APKS = (("standard", "fscache-0.3.0-r0.apk"), ("fips", "fscache-fips-0.3.0-r0.apk"))
 # Build's Go module lists, in out/ beside each runner's apks
 MODULE_SBOMS = (("standard", "fscache-modules.spdx.json"), ("fips", "fscache-modules-fips.spdx.json"))
@@ -360,9 +353,8 @@ def tree():
         open(os.path.join(t, "images", v + ".digest"), "w").write(DIG["image-" + v] + "\n")
         open(os.path.join(t, "images", v + ".manifests"), "w").write("amd64 sha256:" + "1" * 64 + "\narm64 sha256:" + "2" * 64 + "\n")
         open(os.path.join(t, "images", v + ".full.lock.json"), "w").write("lock " + v); open(os.path.join(t, "images", v + "-sbom", "sbom.json"), "w").write("sbom " + v)
-    for d in ("witness-build", "witness-rebuild", "witness-check", "provenance", "dist", "check-results", "apk-compare"):
+    for d in ("witness-build", "witness-check", "provenance", "dist", "check-results"):
         os.makedirs(os.path.join(t, d), exist_ok=True)
-    open(os.path.join(t, "apk-compare/apk-compare.json"), "w").write("{}")   # the comparison job's result file (modelled as existing; chain-verify apk-compare judges it)
     os.makedirs(os.path.join(t, "check-results/ubuntu-24.04"), exist_ok=True)
     open(os.path.join(t, GV), "w").write('{"config":{"scanner_name":"govulncheck"}}\n')   # Check's product (ruling G), the ubuntu-24.04 runner's, bound by release-verify
     for k in ("archive-linux-amd64", "archive-linux-arm64", "archive-fips-linux-amd64", "archive-fips-linux-arm64"): digs[k] = "sha256:" + hashlib.sha256(k.encode()).hexdigest()
@@ -376,7 +368,7 @@ def tree():
     json.dump(items, open(os.path.join(t, "witness-build/items.json"), "w"))
     for f in ["provenance/provenance.rekor.json", "provenance/provenance.bundle.json"]:      # Sign's three files (REQ-CHAIN-007-AC9: attached to the release; provenance.json is below)
         open(os.path.join(t, f), "w").write("{}")
-    for f in ["witness-build/build-collection.json", "witness-rebuild/rebuild-collection.json", "provenance/provenance.json"] + CHECK_RECS:
+    for f in ["witness-build/build-collection.json", "provenance/provenance.json"] + CHECK_RECS:
         os.makedirs(os.path.dirname(os.path.join(t, f)), exist_ok=True); open(os.path.join(t, f), "w").write("{}")
         # the entries file Sign keeps beside each record
         if f.endswith("-collection.json"): open(os.path.join(t, f[:-len(".json")] + ".rekor.json"), "w").write("{}")
@@ -474,25 +466,25 @@ def tree_text(t):
     return out
 def first(s): return s.strip().split("\n")[0] if s.strip() else ""
 # ---- AC4/AC5: release-verify.sh ------------------------------------------------------------------------------------------------------
-STAGES = ["build", "items", "sign", "rebuild", "apkcompare", "check", "govulncheck"]     # items: bind-items (REQ-CHAIN-007-AC16); check: the list verifier of the four Check records
-def stage_of(c): return c.split("--previous ")[1].split()[0] if "--previous" in c else ("items" if c.startswith("chain-verify bind-items") else "govulncheck" if c.startswith("chain-verify bind-check") else "check" if c.startswith("chain-verify check-list") else "apkcompare" if c.startswith("chain-verify apk-compare") else None)
+STAGES = ["build", "items", "sign", "check", "govulncheck"]     # items: bind-items (REQ-CHAIN-007-AC16); check: the list verifier of the one Check record; no Rebuild record, no apk comparison (REQ-REL-017-AC10)
+def stage_of(c): return c.split("--previous ")[1].split()[0] if "--previous" in c else ("items" if c.startswith("chain-verify bind-items") else "govulncheck" if c.startswith("chain-verify bind-check") else "check" if c.startswith("chain-verify check-list") else None)
 t = vtree(); rc, so, se = run(t, "release-verify")
 calls = [l for l in log(t) if l.startswith("chain-verify")]
 check(rc == 0, "AC5 a good v0.3.0 passes", se)
-check([stage_of(c) for c in calls if stage_of(c)] == STAGES and calls and calls[0].startswith("chain-verify policy make"), "AC4 the policy is made first, then build, sign, rebuild, check are verified in that order", str(calls))
+check([stage_of(c) for c in calls if stage_of(c)] == STAGES and calls and calls[0].startswith("chain-verify policy make"), "AC4 the policy is made first, then build, sign, check are verified in that order", str(calls))
 check(all("--digests witness-build/digests.json" in c for c in calls if stage_of(c) and stage_of(c) != "items") and any("--tag v0.3.0" in c for c in calls if "policy" in c), "AC4 every record is checked against the same digest list and the policy is made for the tag")
 for s in STAGES:
     t = vtree(); rc, so, se = run(t, "release-verify", env={"FAIL_STAGE": s})
     after = STAGES[STAGES.index(s) + 1:]
     seen = " ".join(l for l in log(t) if l.startswith("chain-verify"))
-    check(rc != 0 and first(se).startswith("refused at " + ("build" if s == "items" else "check" if s == "govulncheck" else "rebuild" if s == "apkcompare" else s) + ":") and not any(("--previous " + a in seen) or (a == "check" and "check-list" in seen) or (a == "items" and "bind-items" in seen) or (a == "govulncheck" and "bind-check" in seen) or (a == "apkcompare" and "apk-compare" in seen) for a in after), "AC5 an invalid %s record stops release at %s and no later record is checked" % (s, s), "rc=%s %s" % (rc, first(se)))
-    t = vtree(); rec = {"build": "witness-build/build-collection.json", "sign": "provenance/provenance.json", "rebuild": "witness-rebuild/rebuild-collection.json", "check": "witness-check/ubuntu-24.04-arm/witness-runtime/runtime-collection.json", "items": "witness-build/items.json", "govulncheck": GV, "apkcompare": "apk-compare/apk-compare.json"}[s]
+    check(rc != 0 and first(se).startswith("refused at " + ("build" if s == "items" else "check" if s == "govulncheck" else s) + ":") and not any(("--previous " + a in seen) or (a == "check" and "check-list" in seen) or (a == "items" and "bind-items" in seen) or (a == "govulncheck" and "bind-check" in seen) for a in after), "AC5 an invalid %s record stops release at %s and no later record is checked" % (s, s), "rc=%s %s" % (rc, first(se)))
+    t = vtree(); rec = {"build": "witness-build/build-collection.json", "sign": "provenance/provenance.json", "check": "witness-check/ubuntu-24.04/witness-scanners/scanners-collection.json", "items": "witness-build/items.json", "govulncheck": GV}[s]
     os.remove(os.path.join(t, rec)); rc, so, se = run(t, "release-verify")
-    check(rc != 0 and "refused at " + ("build" if s == "items" else "check" if s == "govulncheck" else "rebuild" if s == "apkcompare" else s) in first(se) and "missing" in first(se), "AC5 a missing %s record stops release, naming it" % s, "rc=%s %s" % (rc, first(se)))
+    check(rc != 0 and "refused at " + ("build" if s == "items" else "check" if s == "govulncheck" else s) in first(se) and "missing" in first(se), "AC5 a missing %s record stops release, naming it" % s, "rc=%s %s" % (rc, first(se)))
 # Release does not rely on Check having verified Sign; it verifies Sign's provenance itself, whatever Check's
-# four records say
+# record says
 t = vtree(); rc, so, se = run(t, "release-verify", env={"FAIL_STAGE": "sign"}); seen = [l for l in log(t) if "--previous sign" in l]
-check(rc != 0 and first(se).startswith("refused at sign:") and len(seen) == 1 and "provenance/provenance.json" in seen[0] and "--rekor-entries provenance/provenance.rekor.json" in seen[0], "AC4 (rule 58) Release verifies Sign's provenance and its Rekor entry itself; four valid Check records do not stand in for it", "rc=%s %s" % (rc, first(se)))
+check(rc != 0 and first(se).startswith("refused at sign:") and len(seen) == 1 and "provenance/provenance.json" in seen[0] and "--rekor-entries provenance/provenance.rekor.json" in seen[0], "AC4 (rule 58) Release verifies Sign's provenance and its Rekor entry itself; a valid Check record does not stand in for it", "rc=%s %s" % (rc, first(se)))
 t = vtree(); os.remove(os.path.join(t, "provenance/provenance.json")); rc, so, se = run(t, "release-verify")
 check(rc != 0 and "refused at sign" in first(se) and [l for l in log(t) if "check-list" in l] == [] , "AC4 (rule 58) without Sign's provenance the release stops at sign, before the Check records are looked at", "rc=%s %s" % (rc, first(se)))
 t = vtree(); rc, so, se = run(t, "release-verify", env={"POLICY_FAIL": "1"}); check(rc != 0 and not [l for l in log(t) if stage_of(l)], "AC5 a policy that cannot be made stops release before any record is checked")
@@ -583,7 +575,7 @@ for s in ("release-sign", "release-publish", "release-assets"):
 import yaml
 _rel = yaml.safe_load(open(os.path.join(os.environ["RELEASE_ROOT"], ".github/workflows/release.yml")))["jobs"]["release"]
 _GUARD_S = "${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}"
-check(_rel.get("if") == _GUARD_S and {"release-verify", "release-compare"} <= set(_rel.get("needs", [])), "AC14 the release job, which holds the credentials, needs the release-verify and release-compare jobs and its if: is exactly the guard S")
+check(_rel.get("if") == _GUARD_S and {"verify", "compare", "release-verify"} <= set(_rel.get("needs", [])), "AC14 the release job, which holds the credentials, needs the verify, compare and release-verify jobs and its if: is exactly the guard S")
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "docker.io"})
 check(rc != 0 and "differ" in se and DIG["image-production"] in se and "docker.io" in se, "AC7 a registry that shows another digest blocks release, naming the image and both digests", "rc=%s %s" % (rc, first(se)))
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "ghcr.io"}); h = [p[3].split("/")[0] for p in pushes(t)]
@@ -1309,7 +1301,7 @@ check(all(("release-upload/%s-%s.bundle" % (sh, nm)) in L for sh in ("amd64", "a
 tnb = full_assets(); os.remove(os.path.join(tnb, "release-apks/aarch64/fscache-fips-0.3.0-r0.apk.bundle")); rcnb, sonb, senb = staged_assets(tnb)
 check(rcnb != 0 and "bundle" in senb and not [l for l in log(tnb) if l.startswith("gh release")], "AC9 an apk with no Rekor bundle beside it stops the step before a release is created or anything is uploaded", "rc=%s %s" % (rcnb, first(senb)))
 for what in ("release upload v0.3.0", "release-upload/amd64-fscache-0.3.0-r0.apk", "release-upload/arm64-fscache-fips-0.3.0-r0.apk", "release-upload/production.sbom.json ", "release-upload/fips.sbom.json ", "release-upload/production.full.lock.json ", "release-upload/fips.full.lock.json ",
-             "release-upload/fscache_0.3.0_linux_amd64.tar.gz", "release-upload/checksums.txt ", "release-upload/checksums.txt.bundle", "release-upload/release-policy.bundle", "release-upload/policy.json", "release-upload/vendor-evidence.json", "release-upload/build-collection.json", "release-upload/rebuild-collection.json", "release-upload/ubuntu-24.04-scanners-collection.json", "release-upload/ubuntu-24.04-arm-scanners-collection.json", "release-upload/ubuntu-24.04-acceptance-collection.json", "release-upload/ubuntu-24.04-arm-acceptance-collection.json", "release-upload/ubuntu-24.04-runtime-collection.json", "release-upload/ubuntu-24.04-arm-runtime-collection.json", "release-upload/provenance.json", "release-upload/provenance.rekor.json", "release-upload/provenance.bundle.json"):
+             "release-upload/fscache_0.3.0_linux_amd64.tar.gz", "release-upload/checksums.txt ", "release-upload/checksums.txt.bundle", "release-upload/release-policy.bundle", "release-upload/policy.json", "release-upload/vendor-evidence.json", "release-upload/build-collection.json", "release-upload/ubuntu-24.04-scanners-collection.json", "release-upload/provenance.json", "release-upload/provenance.rekor.json", "release-upload/provenance.bundle.json"):
     check(what in L + " ", "AC9 %s is attached to the release (the apks under their architecture, the sboms and locks under their variant: names that differ)" % what.strip())
 for variant, name in MODULE_SBOMS:
     staged = os.path.join(t, "release-upload", name)
@@ -1472,11 +1464,9 @@ t = full_assets(); open(os.path.join(t, "dist/fscache_0.3.0_linux_ppc64.tar.gz")
 t = full_assets(); shutil.rmtree(os.path.join(t, "release-apks/aarch64")); refused_before_upload(t, "no apk of the arm64 architecture", "aarch64")
 t = full_assets(); os.remove(os.path.join(t, "release-apks/aarch64/fscache-fips-0.3.0-r0.apk")); refused_before_upload(t, "no -fips apk of the arm64 architecture (one apk of four is missing)", "fips")
 t = full_assets(); os.remove(os.path.join(t, "release-apks/x86_64/fscache-0.3.0-r0.apk")); refused_before_upload(t, "no standard apk of the amd64 architecture (one apk of four is missing)", "x86_64")
-for r_, _, _ in RUNNERS:
-    for n in ("scanners", "acceptance", "runtime"):
-        t = full_assets(); os.remove(os.path.join(t, "witness-check/%s/witness-%s/%s-collection.json" % (r_, n, n))); refused_before_upload(t, "the Check record %s of %s missing (the six named records are attached)" % (n, r_), n)
+t = full_assets(); os.remove(os.path.join(t, "witness-check/ubuntu-24.04/witness-scanners/scanners-collection.json")); refused_before_upload(t, "the Check record scanners of ubuntu-24.04 missing (the one named record is attached)", "scanners")
 # exactly one <stem>.rekor.json beside each record, in the staging list, the upload list and the coverage gate
-RECS = ["witness-build/build", "witness-rebuild/rebuild"] + ["witness-check/%s/witness-%s/%s" % (r_, n, n) for r_, _, _ in RUNNERS for n in ("scanners", "acceptance", "runtime")]
+RECS = ["witness-build/build", "witness-check/ubuntu-24.04/witness-scanners/scanners"]
 t = full_assets(); rc, so, se = staged_assets(t); L = " ".join(log(t)) + " "
 for r in RECS:
     nm = (r.split("/")[1] + "-" if r.startswith("witness-check/") else "") + r.rsplit("/", 1)[1] + "-collection.rekor.json"      # Check's records are attached under their runner's name
@@ -1518,15 +1508,7 @@ t = full_assets(); shutil.rmtree(os.path.join(t, "witness-check")); refused_befo
 # an explicit evidence inventory; a second file under a release name, or a name outside the inventory, stops
 # before anything is staged
 t5 = full_assets(); open(os.path.join(t5, "witness-build/policy.json"), "w").write("REPLACED POLICY"); refused_before_upload(t5, "an extra witness-build/policy.json (it would replace the signed policy)", "policy.json")
-t5 = full_assets(); open(os.path.join(t5, "witness-rebuild/verdict.json"), "w").write("{}")
-rc5, so5, se5 = staged_assets(t5)
-check(
-    rc5 == 0 and not os.path.exists(os.path.join(t5, "release-upload/verdict.json")),
-    "AC9 Rebuild's own verdict.json beside its record is allowed and is not attached (the inventory names what is "
-    "attached)",
-    "rc=%s %s" % (rc5, first(se5))
-)
-t5 = full_assets(); open(os.path.join(t5, "witness-rebuild/extra.json"), "w").write("{}"); refused_before_upload(t5, "a file of Rebuild's record directory outside the inventory", "extra.json")
+t5 = full_assets(); open(os.path.join(t5, "witness-build/extra.json"), "w").write("{}"); refused_before_upload(t5, "a file of Build's record directory outside the inventory", "extra.json")
 t5 = full_assets(); open(os.path.join(t5, "release-evidence/build-collection.json"), "w").write("{}"); refused_before_upload(t5, "a second source for the release name build-collection.json", "build-collection.json")
 t5 = full_assets(); open(os.path.join(t5, "witness-check/ubuntu-24.04/witness-scanners/stray.json"), "w").write("{}"); refused_before_upload(t5, "a stray file beside a Check record", "stray.json")
 t = tree(); rc, so, se = run(t, "release-assets"); check(rc == 2 and "GH_TOKEN" in se and not log(t), "AC9 a missing GH_TOKEN is refused with exit 2, naming it")
@@ -2122,9 +2104,8 @@ rc, so, se = staged_assets(t)
 check(not os.path.exists(os.path.join(t, "release-upload/extra-collection.json")) and not any("extra-collection" in l for l in log(t)),
       "V030-AC9 an extra file pair under witness-check/ubuntu-24.04/witness-extra is not published", "rc=%s %s" % (rc, first(se)))
 t = full_assets(); rc, so, se = staged_assets(t)
-check(rc == 0 and all(os.path.exists(os.path.join(t, "release-upload", "%s-%s-collection%s" % (r_, n, x)))
-                      for r_, _, _ in RUNNERS for n in ("scanners", "acceptance", "runtime") for x in (".json", ".rekor.json")),
-      "V030-AC9 the six named evidence folders' records are all published, each under its runner's name", "rc=%s %s" % (rc, first(se)))
+check(rc == 0 and all(os.path.exists(os.path.join(t, "release-upload", "ubuntu-24.04-scanners-collection%s" % x)) for x in (".json", ".rekor.json")),
+      "V030-AC9 the one named evidence folder's record is published under its runner's name", "rc=%s %s" % (rc, first(se)))
 # ---- 0710 (the proof that the base-layout apk is not released): the released SET only, read from release-apks.sh's
 # fixed table (its variants and
 # pattern()); nothing here names a key, a signer or a signing call, so a rewrite of how the apks are signed does not

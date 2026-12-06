@@ -35,7 +35,6 @@ jobs:
       packages: write
       id-token: write
       issues: write
-      actions: read
       checks: read
     with:
       mode: snapshot
