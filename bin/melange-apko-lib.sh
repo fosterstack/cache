@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The harness the build and image tests share: build-apk-test.sh, build-baselayout-apk-test.sh, build-helpers-test.sh,
-# assemble-image-test.sh and refresh-inputs-test.sh source it and then run their own cases.
+# assemble-image-test.sh and refresh-test.sh source it and then run their own cases.
 #
 # The suites run offline. The tools the scripts call are stubs first on PATH that record their arguments in $CALLS, so a
 # case can assert the flags and the order of the calls without network, docker, sudo or a real melange.
@@ -18,8 +18,8 @@ t() { local ac=$1 d=$2; shift 2; if "$@" >"$work/out" 2>&1; then ok; else bad "$
 BA="$root/bin/build-apk.sh" AI="$root/bin/assemble-image.sh" LK="$root/bin/apko-lock.sh" AT="$root/bin/apk-tool.py"
 GR="$root/bin/gen-recipes.py" GS="$root/bin/go-module-sbom.py" IT="$root/bin/install-build-tools.sh"
 OD="$root/bin/oci-digest.py" NP="$root/bin/net-probe.py"
-RS="$root/bin/release-sign-apks.sh" SP="$root/bin/sealed-proof.sh" LP="$root/bin/lock-proof.sh" RF="$root/bin/refresh-inputs.sh"
-WF="$root/.github/workflows/go-freshness.yml"
+RS="$root/bin/release-sign-apks.sh" SP="$root/bin/sealed-proof.sh" LP="$root/bin/lock-proof.sh" RF="$root/.github/scripts/refresh.sh"
+WF="$root/.github/workflows/wolfi-refresh.yml"
 SDE=1789952380 ISO=2026-09-21T00:59:40Z
 CALLS="$work/calls"; : >"$CALLS"
 fx="$work/fx"; stubs="$work/stubs"; stubs2="$work/stubs2"; mkdir -p "$stubs" "$stubs2"
@@ -539,13 +539,9 @@ elif mode == "dependabot":
 elif mode == "wf":
     d = load(); on = d.get(True) or d.get("on"); jobs = d["jobs"]; j = jobs[arg]; blob = json.dumps(j)
     if arg == "refresh":
-        assert "bin/refresh-inputs.sh refresh" in blob and "23 6 * * *" in str(j.get("if", "")), "daily job"
+        assert ".github/scripts/refresh.sh" in blob and "23 6 * * *" in [s["cron"] for s in on["schedule"]], "daily job"
         assert not re.search(r"pr merge|--admin|auto-merge|--auto|--no-verify|skip ci", blob, re.I)
         assert not re.search(r"git push[^\"]*\bmain\b", blob)
-    else:
-        assert "bin/refresh-inputs.sh fips-module" in blob
-        crons = [s["cron"] for s in on["schedule"] if s["cron"].split()[4] != "*"]
-        assert crons and any(c in str(j.get("if", "")) for c in crons), "weekly schedule"
     for st in j.get("steps", []):
         if "uses" in st: assert re.search(r"@[0-9a-f]{40}$", st["uses"]), "action not pinned by digest: " + st["uses"]
 elif mode == "doc-key":

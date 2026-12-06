@@ -113,7 +113,7 @@ ALLOW_PATTERNS=(
   '^\.github/agent/supply-chain/pin-(inventory|age-check|audit)\.py$'
   '^\.github/supply-chain-exceptions\.json$'
   '^bin/workflow-consolidation-test\.sh$'
-  '^bin/go-freshness-wiring-test\.sh$'
+  '^bin/agent-credential-wiring-test\.sh$'
   '^bin/pull-request-checks-test\.sh$'
   '^bin/dependabot-reviewer-gather-test\.sh$'
   '^bin/inspector-gate\.py$'
@@ -303,14 +303,18 @@ ALLOW_PATTERNS=(
   '^build/keys/assembly\.rsa(\.pub)?$'
   '^build/keys/release\.rsa\.pub$'
   # Build-chain scripts: build-apk, assemble-image, apko-lock, install-build-tools, release-sign-apks,
-  # sealed-proof, lock-proof, refresh-inputs (.sh); apk-tool, gen-recipes, go-module-sbom, refresh-inputs (.py).
-  '^bin/(build-apk|assemble-image|apko-lock|install-build-tools|release-sign-apks|sealed-proof|lock-proof|refresh-inputs)\.sh$'
+  # sealed-proof, lock-proof (.sh); apk-tool, gen-recipes, go-module-sbom (.py).
+  '^bin/(build-apk|assemble-image|apko-lock|install-build-tools|release-sign-apks|sealed-proof|lock-proof)\.sh$'
+  # The daily Wolfi refresh scripts and the hotfix helper its workflow calls (.github/scripts/).
+  '^\.github/scripts/(refresh|create-hotfix)\.sh$'
+  '^\.github/scripts/refresh\.py$'
   # The wrapper that hands the release role and its token file to a release step as AWS variables.
   '^bin/with-aws-token\.sh$'
-  '^bin/(apk-tool|gen-recipes|go-module-sbom|install-host-bwrap|refresh-inputs)\.py$'
+  '^bin/(apk-tool|gen-recipes|go-module-sbom|install-host-bwrap)\.py$'
   # The shared test library and the split build-chain tests.
   '^bin/melange-apko-lib\.sh$'
-  '^bin/(build-helpers|refresh-inputs|build-apk|assemble-image|archive)-test\.sh$'
+  '^bin/(build-helpers|refresh|create-hotfix|build-apk|assemble-image|archive)-test\.sh$'
+  '^bin/wolfi-refresh-wiring-test\.sh$'
   # OCI digest and network-probe tools.
   '^bin/(oci-digest|net-probe)\.py$'
   # The sandbox wall probe of the dry run (sandboxed-build rules 3, 5, 6): the probe, its offline test and its six test-only recipe templates.

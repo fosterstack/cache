@@ -1,59 +1,11 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-008-AC1, REQ-REL-008-AC2, REQ-REL-008-AC3, REQ-REL-014-AC1, REQ-CI-007-AC1, REQ-REL-017-AC1, REQ-REL-017-AC11
-# The ratified workflow consolidation (owner, Oct 2): go-freshness.yml keeps the refresh job on its daily schedule (and on a
-# dispatch) and nothing else. No workflow file has a persona cron any more (REQ-UAT-001-AC6): the persona tests run only at code promotion, called by
-# release.yml, never on a timer; persona-uat.yml has no schedule trigger at all. The real workflow must pass; each mutated copy must be caught.
+# proves: REQ-REL-008-AC1, REQ-REL-008-AC2, REQ-REL-014-AC1, REQ-CI-007-AC1, REQ-REL-017-AC1, REQ-REL-017-AC11
+# The ratified workflow consolidation (owner, Oct 2). No workflow file has a persona cron any more (REQ-UAT-001-AC6): the persona tests run only at code promotion, called by
+# release.yml, never on a timer; persona-uat.yml has no schedule trigger at all. The real workflows must pass; each mutated copy must be caught.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 pass=0 failn=0
-judge() { python3 - "$1" "$root" <<'PY'
-import os, subprocess, sys, yaml
-d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
-root = sys.argv[2]
-bad = []
-crons = [c.get("cron") for c in (d.get("on") or {}).get("schedule") or []]
-daily = "23 6 * * *"
-if crons != [daily]:
-    bad.append("the schedule is not exactly the daily refresh cron: %s" % crons)
-if sorted((d.get("jobs") or {})) != ["refresh"]:
-    bad.append("go-freshness.yml keeps only its refresh job, no persona job: %s" % sorted(d.get("jobs") or {}))
-if "workflow_dispatch" not in (d.get("on") or {}):
-    bad.append("no workflow_dispatch")
-c = (d.get("jobs") or {}).get("refresh")
-if not c:
-    bad.append("no refresh job")
-else:
-    ci = str(c.get("if", "")).replace(" ", "")
-    if "github.event.schedule=='%s'" % daily.replace(" ", "") not in ci or "github.event_name=='workflow_dispatch'" not in ci:
-        bad.append("the refresh is not guarded to the daily schedule (or dispatch)")
-print("; ".join(bad) or "ok")
-sys.exit(1 if bad else 0)
-PY
-}
-case_() {
-  local f="$work/$1.yml"
-  cp "$root/.github/workflows/go-freshness.yml" "$f"
-  if [ -n "$3" ]; then python3 - "$f" "$3" <<'PY'
-import sys, yaml
-p, edit = sys.argv[1], sys.argv[2]
-d = yaml.load(open(p), Loader=yaml.BaseLoader)
-exec(edit)
-yaml.safe_dump(d, open(p, "w"), sort_keys=False)
-PY
-  fi
-  if out=$(judge "$f"); then got=ok; else got=bad; fi
-  if [ "$got" = "$2" ]; then pass=$((pass+1)); echo "PASS $1 → $got ($out)"
-  else failn=$((failn+1)); echo "FAIL $1 → $got, want $2 ($out)"; fi
-}
-J='d["jobs"]'
-case_ real                    ok  ""
-case_ weekly-cron-back       bad "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
-case_ daily-cron-gone        bad "d['on']['schedule'] = []"
-case_ persona-job-back       bad "$J['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'steps': []}"
-case_ refresh-unguarded       bad "$J['refresh'].pop('if')"
-case_ no-dispatch             bad "d['on'].pop('workflow_dispatch')"
-
 # ---------------------------------------------------------------------------------------------------------------------
 # PR 2 of 4: ci.yml absorbs hygiene.yml and requirements.yml (REQ-REL-008-AC2). Every moved job
 # keeps its exact check name, top-level placement, job permissions, environment, needs and condition; ci.yml's
@@ -469,8 +421,8 @@ case_scan repro-self-hosted      bad "d['jobs']['reproducibility']['runs-on'] = 
 # nothing else, so no workflow sprawls. The release is the one file release.yml: no stage-*.yml file exists. persona-uat.yml holds the persona UAT jobs (one purpose);
 # codeql.yml stays (owner rule ci-trim-keeps-codeql).
 ratified="acceptance.yml auditor.yml ci.yml codeql.yml dependabot-auto-merge.yml
-dependabot-reviewer.yml full-suite.yml go-freshness.yml main-candidate-rescan.yml persona-uat.yml release.yml scan.yml
-scorecard.yml"
+dependabot-reviewer.yml full-suite.yml main-candidate-rescan.yml persona-uat.yml release.yml scan.yml
+scorecard.yml wolfi-refresh.yml"
 judge_set() {  # $1: the directory's entries as a JSON list (every entry, not only *.yml)
   python3 - "$1" "$ratified" <<'PY'
 import json, sys
@@ -505,8 +457,9 @@ case_set a-new-file    bad "$(edit_set 's.append("sprawl.yml")')"
 case_set a-third-new-file bad "$(edit_set 's.append("stage-extra.yml")')"
 case_cites a-third-new-file "$(edit_set 's.append("stage-extra.yml")')"
 case_set a-non-yaml    bad "$(edit_set 's.append("README.txt")')"
-case_set one-missing   bad "$(edit_set 's.remove("go-freshness.yml")')"
-case_set newline-name  bad "$(edit_set 's.remove("go-freshness.yml"); s.remove("scorecard.yml"); s.append("go-freshness.yml\nscorecard.yml")')"
+case_set one-missing   bad "$(edit_set 's.remove("scan.yml")')"
+case_set newline-name  bad "$(edit_set 's.remove("scan.yml"); s.remove("scorecard.yml"); s.append("scan.yml\nscorecard.yml")')"
+case_set wolfi-refresh-missing bad "$(edit_set 's.remove("wolfi-refresh.yml")')"
 case_set codeql-missing bad "$(edit_set 's.remove("codeql.yml")')"
 case_set persona-uat-missing bad "$(edit_set 's.remove("persona-uat.yml")')"
 case_set full-suite-missing bad "$(edit_set 's.remove("full-suite.yml")')"
@@ -649,7 +602,7 @@ case_cron persona-gets-the-cron-back bad persona-uat.yml "d['on']['schedule'] = 
 case_cron persona-gets-any-cron      bad persona-uat.yml "d['on']['schedule'] = [{'cron': '5 4 * * *'}]"
 case_cron persona-gets-empty-schedule bad persona-uat.yml "d['on']['schedule'] = []"
 case_cron persona-gets-dispatch      bad persona-uat.yml "d['on']['workflow_dispatch'] = ''"
-case_cron freshness-gets-the-cron    bad go-freshness.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
+case_cron refresh-gets-the-cron    bad wolfi-refresh.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
 case_cron release-gets-the-cron      bad release.yml "d['on'].setdefault('schedule', []).append({'cron': '43 6 * * 1'})"
 case_cron release-gets-any-schedule  bad release.yml "d['on']['schedule'] = [{'cron': '5 4 * * *'}]"
 case_cron ci-gets-the-cron           bad ci.yml "d['on']['schedule'] = [{'cron': '43 6 * * 1'}]"

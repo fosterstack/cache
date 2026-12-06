@@ -105,7 +105,7 @@ def _alone(m, mark="<redacted>"):
 # NEW-01): a workflow is neutral only when it is reviewed as outside the release chain (release.yml calls stage-*.yml and
 # the acceptance workflows); any other — including one added later — is not patch-clean until it is reviewed here.
 NEUTRAL_WORKFLOWS = {"auditor.yml", "ci.yml", "codeql.yml", "dependabot-auto-merge.yml",
-                     "dependabot-reviewer.yml", "go-freshness.yml", "main-candidate-rescan.yml",
+                     "dependabot-reviewer.yml", "wolfi-refresh.yml", "main-candidate-rescan.yml",
                      "scan.yml", "scorecard.yml"}
 # Outside workflows, .github/ is release-chain input by default: the stage workflows run .github/agent/bin and read
 # .github/policy (Codex #158 phase-2 r2, B04). Neutral only what is reviewed as never read by the release chain.
