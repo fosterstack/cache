@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-PROMOTE-001-AC1, REQ-PROMOTE-001-AC2, REQ-PROMOTE-001-AC3, REQ-PROMOTE-001-AC4, REQ-PROMOTE-001-AC5, REQ-PROMOTE-001-AC6, REQ-PROMOTE-001-AC7
+# proves: REQ-PROMOTE-001-AC1, REQ-PROMOTE-001-AC2, REQ-PROMOTE-001-AC3, REQ-PROMOTE-001-AC4, REQ-PROMOTE-001-AC6, REQ-PROMOTE-001-AC7
 # promote.yml (promotion of the develop candidate to a release branch): the real workflow must pass the judge; each mutated copy
 # (made through the parsed document, or on the text where the AC is about a comment) must be rejected for the reason named
 # by its tag ("AC4 merge" and so on), so a crash or an unrelated failure is not a catch. Plain string checks read `run:` text
@@ -40,8 +40,9 @@ def needs(j):
     return [n] if isinstance(n, str) else list(n)
 jobs = d.get("jobs") or {}
 J = lambda n: jobs.get(n) or {}
-for n in ("plan", "acceptance", "cut", "cleanup", "personas"):
+for n in ("plan", "acceptance", "cut", "personas"):
     if n not in jobs: B("jobs", "no job " + n)
+if sorted(jobs) != ["acceptance", "cut", "personas", "plan"]: B("jobs", "unexpected jobs (there is no cleanup job): %s" % sorted(jobs))
 
 # AC1: triggers, the plan guard, the personas gate
 on = d.get("on") or {}
@@ -74,7 +75,21 @@ if not ("git tag" in pr or "ls-remote --tags" in pr) or "-g" not in pr or "exit 
 if "ghcr.io/fosterstack/cache-candidates:" not in pt: B("AC2 candidate name", "not ghcr.io/fosterstack/cache-candidates:")
 if "skopeo inspect" not in pr: B("AC2 skopeo", "plan does not skopeo inspect the candidate")
 if "github.sha" not in pt and "origin/develop" not in pt: B("AC2 commit", "plan does not take the develop head")
-if len(P.get("outputs") or {}) < 4 or "release/v" not in pt: B("AC2 outputs", "need commit, version, release/vX.Y and digest outputs")
+po = list(P.get("outputs") or {})
+if len(po) < 6 or "release/v" not in pt or sum("digest" in k for k in po) < 2 or not any("fips" in k for k in po):
+    B("AC2 outputs", "need commit, version, release/vX.Y and two digest outputs (production and fips): %s" % po)
+if "-fips" not in pt: B("AC2 fips candidate", "no FIPS candidate named with the suffix -fips")
+if pr.count("skopeo inspect") < 2 and "for " not in pr: B("AC2 skopeo", "plan does not inspect both candidates")
+# the digest is the sha256 of the bytes as returned: written to a file and hashed there, never through a variable or a here-string
+for ln in pr.splitlines():
+    if "sha256sum" in ln and ("<<<" in ln or re.search(r"\b(echo|printf)\b[^|]*\|\s*sha256sum", ln)):
+        B("AC2 digest bytes", "the manifest is hashed through a here-string or a pipe from echo/printf: " + ln.strip())
+    if re.search(r"=\$\(\s*skopeo (inspect|copy)", ln) and "--raw" in ln:
+        B("AC2 digest bytes", "the manifest is captured in a shell variable: " + ln.strip())
+    if "skopeo inspect" in ln and "--raw" in ln and ">" not in ln and "$(" not in ln:
+        B("AC2 digest bytes", "the raw manifest is not written to a file: " + ln.strip())
+if "sha256sum" not in pr or not any("skopeo inspect" in l and "--raw" in l and re.search(r"(^|[^>])>[^>&]", l) for l in pr.splitlines()):
+    B("AC2 digest bytes", "no raw manifest written to a file and hashed with sha256sum")
 
 # AC3: the acceptance matrix
 A = J("acceptance")
@@ -85,9 +100,13 @@ if set(vals((A.get("strategy") or {}).get("matrix") or {})) != SUITES | CHIPS or
 if "plan" not in needs(A): B("AC3 needs", "acceptance does not need plan")
 if not any("actions/checkout@" in str(s.get("uses")) and "needs.plan.outputs" in str((s.get("with") or {}).get("ref")) for s in steps(A)):
     B("AC3 checkout ref", "no checkout of the promoted commit")
-if not all(x in ar for x in ("skopeo copy", "--all", "oci:")) or "needs.plan.outputs" not in at:
-    B("AC3 skopeo copy", "need skopeo copy --all of the plan's candidate into an oci: layout")
-if "image-production" not in at: B("AC3 digests file", "no digests file naming image-production")
+if not all(x in ar for x in ("skopeo copy", "--all", "oci:")) or "needs.plan.outputs" not in at \
+        or any("--all" not in l for l in ar.splitlines() if "skopeo copy" in l):
+    B("AC3 skopeo copy", "need skopeo copy --all of the plan's candidates into oci: layouts")
+for lay in ("images/production", "images/fips"):
+    if lay not in ar: B("AC3 layouts", "no OCI layout " + lay)
+for k in ("image-production", "image-fips"):
+    if k not in at: B("AC3 digests file", "no digests file naming " + k)
 if "bin/check-acceptance.sh" not in ar: B("AC3 check-acceptance", "bin/check-acceptance.sh is not run")
 if A.get("permissions") != {"packages": "read"}: B("AC3 permissions", "not packages read only: %s" % A.get("permissions"))
 for t in ("go test", "pytest", "npm test", "persona-uat.py", "make test", "bats "):
@@ -100,28 +119,37 @@ if "acceptance" not in needs(C): B("AC4 needs acceptance", "cut does not need ac
 if "plan" not in needs(C): B("AC4 needs plan", "cut does not need plan")
 if "workflow_dispatch" not in str(C.get("if", "")): B("AC4 dispatch only", "cut has no workflow_dispatch condition")
 if "release/" not in cr or "needs.plan.outputs" not in ct: B("AC4 promoted commit", "no release/ branch at the plan's commit")
-if "git/refs" not in cr and "exit 1" not in cr: B("AC4 branch exists", "nothing fails when the branch exists")
+if "exit 1" not in cr: B("AC4 branch exists", "nothing fails when the branch exists at another commit")
+if "!=" not in cr and "-ne" not in cr: B("AC4 other commit", "the existing branch's commit is not compared with the promoted commit")
+if not any("RELEASE" in l and re.search(r"git/ref/heads|git/refs/heads|matching-refs|ls-remote|branches/|rev-parse", l) for l in cr.splitlines()):
+    B("AC4 rerun branch", "no lookup of an existing release branch (a rerun at the promoted commit must go on)")
+if not any(x in cr for x in ("gh pr list", "gh pr view", "pulls?", "pr list")): B("AC4 rerun pr", "no lookup of an existing pull request (a rerun must not open a second one)")
+if not any(re.search(r"git/ref/heads/\$\{?branch|git/refs/heads/\$\{?branch|matching-refs/heads/\$\{?branch|ls-remote.*\$\{?branch", l) for l in cr.splitlines()):
+    B("AC4 rerun bump branch", "no lookup of an existing feature/ bump branch (a rerun must go on)")
 if "feature/" not in cr: B("AC4 pr branch", "the pull request is not from a feature/ branch")
 if "develop" not in cr or not any(x in cr for x in ("gh pr create", "pulls", "createPullRequest")): B("AC4 pr base", "no pull request into develop")
 if not any(x in cr for x in ("createCommitOnBranch", "contents/VERSION", "git/commits")) or "git commit" in cr:
     B("AC4 signed commit", "the VERSION commit is not made through the GitHub API (or a local git commit is made)")
 if "inputs.bump" not in ct or "minor" not in ct or "major" not in ct: B("AC4 bump", "the VERSION bump does not follow inputs.bump minor or major")
+# the cut job's own token is read-only; the branch, commit and pull request come from the App token (as go-freshness.yml mints it)
+if C.get("permissions") != {"contents": "read"}: B("AC4 cut permissions", "not contents read only: %s" % C.get("permissions"))
+cenv = C.get("environment"); cenv = cenv.get("name") if isinstance(cenv, dict) else cenv
+if cenv != "agent": B("AC4 environment", "cut is not in the environment agent: %s" % cenv)
+app = [s for s in steps(C) if "actions/create-github-app-token@" in str(s.get("uses"))]
+if len(app) != 1: B("AC4 app token", "need exactly one actions/create-github-app-token step")
+else:
+    a = app[0]; aw = a.get("with") or {}
+    if not re.fullmatch(r"actions/create-github-app-token@[0-9a-f]{40}", str(a.get("uses"))): B("AC4 app token pin", "not pinned to a 40-hex commit: %s" % a.get("uses"))
+    if "secrets.AUDITOR_APP_ID" not in str(aw.get("app-id")) or "secrets.AUDITOR_APP_PRIVATE_KEY" not in str(aw.get("private-key")):
+        B("AC4 app token secrets", "app-id and private-key are not AUDITOR_APP_ID and AUDITOR_APP_PRIVATE_KEY")
+    grants = {k: v for k, v in aw.items() if k.startswith("permission-")}
+    if grants != {"permission-contents": "write", "permission-pull-requests": "write"}: B("AC4 app token scope", "not contents write and pull requests write only: %s" % grants)
+    if not a.get("id") or ("steps.%s.outputs.token" % a.get("id")) not in ct: B("AC4 app token use", "the minted token is not used")
+gh = [s for s in steps(C) if "GH_TOKEN" in (s.get("env") or {})]
+if not gh or any("steps." not in str(s["env"]["GH_TOKEN"]) for s in gh) or "github.token" in ct or "GITHUB_TOKEN" in ct:
+    B("AC4 token", "a cut step uses the workflow's own token, not the App token")
 for t in ("pr merge", "--auto", "enablePullRequestAutoMerge", "auto_merge", "git merge", "/merge"):
     if t in cr: B("AC4 merge", "cut merges or arms auto-merge: " + t)
-
-# AC5: the tag cleanup job
-K = J("cleanup")
-kt, kr = text(K), run(K)
-if "cut" not in needs(K): B("AC5 needs cut", "cleanup does not need cut")
-if K.get("permissions") != {"contents": "write", "packages": "write"}: B("AC5 permissions", "not contents write and packages write only: %s" % K.get("permissions"))
-if "-g" not in kr: B("AC5 tag shape", "no tag of the vX.Y.Z-g<hex> shape is named")
-if "is-ancestor" not in kr and "--merged" not in kr: B("AC5 ancestor", "no ancestor test of the promoted commit")
-if "needs." not in kt: B("AC5 promoted commit", "the promoted commit is not read from the plan")
-if not any(x in kr for x in ("--delete", "tag -d", ":refs/tags", "refs/tags")): B("AC5 tag deletion", "no tag is deleted")
-if "cache-candidates" not in kt or "versions" not in kr or "DELETE" not in kr.upper(): B("AC5 package version", "the cache-candidates package version is not deleted")
-for ln in kr.splitlines():
-    if any(x in ln for x in ("--delete", "tag -d", ":refs/tags", "-X DELETE")) and re.search(r"\bv\d+\.\d+", ln) and "-g" not in ln:
-        B("AC5 release tag", "a release-shaped tag is deleted: " + ln.strip())
 
 # AC6: the personas job
 perm = E.get("permissions") or {}
@@ -129,7 +157,8 @@ env = E.get("environment"); env = env.get("name") if isinstance(env, dict) else 
 if "vars.PERSONA_UAT_ENABLED == 'true'" not in pif: B("AC6 gate", "no PERSONA_UAT_ENABLED == 'true' gate")
 if env != "persona-uat": B("AC6 environment", "environment is %s" % env)
 if E.get("runs-on") != "ubuntu-24.04": B("AC6 runner", "runs-on is %s" % E.get("runs-on"))
-if "cleanup" not in needs(E) or "needs.cleanup.result" not in pif: B("AC6 needs cleanup", "personas does not wait for a passed cleanup")
+if "plan" not in needs(E) or "cut" not in needs(E) or "needs.cut.result" not in pif: B("AC6 needs cut", "personas does not need plan and wait for a passed cut")
+if "cleanup" in text(E): B("AC6 cleanup", "personas still names the removed cleanup job")
 if perm.get("id-token") != "write": B("AC6 id-token", "personas lacks id-token write")
 reg = (E.get("services") or {}).get("registry") or {}
 if not str(reg.get("image", "")).startswith("registry:2@sha256:"): B("AC6 registry service", "no registry:2 service pinned by digest")
@@ -172,7 +201,7 @@ for jn, j in jobs.items():
         if "pip install" in ln or "pip3 install" in ln:
             w = ln.split()
             if not (ln.strip().startswith("python3 -m pip install ") and "--require-hashes" in w and "--only-binary=:all:" in w
-                    and w[-2:] in (["-r", ".github/agent/pip-requirements.txt"], ["-r", "bin/persona-uat-requirements.txt"])):
+                    and w[-2:] in (["-r", "/".join((".github", "agent", "pip-requirements.txt"))], ["-r", "bin/persona-uat-requirements.txt"])):
                 B("AC7 install", "%s: a pip install that is not the hash-pinned persona requirements: %s" % (jn, ln.strip()))
     for t in ("docker build", "docker buildx", "go build", "apko", "melange", "bin/build.sh"):
         if t in r: B("AC7 build", "%s builds: %s" % (jn, t))
@@ -202,7 +231,7 @@ case_() {
   elif [ ! -f "$real" ]; then failn=$((failn+1)); echo "FAIL $name: no promote.yml to mutate"; return
   else
     cp "$real" "$f"
-    python3 - "$f" "$kind" "$edit" <<'PY'
+    python3 - "$f" "$kind" "$edit" 2>"$work/err" <<'PY' || { failn=$((failn+1)); echo "FAIL $name: the mutation did not apply, the real workflow lacks what it edits ($(tail -n1 "$work/err"))"; return; }
 import re, sys, yaml
 p, kind, edit = sys.argv[1:4]
 def suball(o, old, new):
@@ -224,7 +253,7 @@ if kind == "text":
 else:
     raw = False
     d = yaml.load(open(p), Loader=yaml.BaseLoader)
-    PL, A, CU, CL, PE = (d["jobs"][n] for n in ("plan", "acceptance", "cut", "cleanup", "personas"))
+    PL, A, CU, PE = (d["jobs"][n] for n in ("plan", "acceptance", "cut", "personas"))
     exec(edit)
     yaml.safe_dump(d, open(p, "w"), sort_keys=False, width=100000)
 PY
@@ -259,6 +288,14 @@ m plan-other-repo         "AC2 candidate name"    'suball(PL, "cache-candidates"
 m plan-no-tag-lookup      "AC2 tag lookup"        'suball(PL, "git tag", "git log"); suball(PL, "ls-remote --tags", "ls-remote")'
 m plan-no-version         "AC2 version"           'suball(PL, "VERSION", "VER")'
 m plan-outputs-short      "AC2 outputs"           'o = PL["outputs"]; [o.pop(k) for k in list(o)[3:]]'
+m plan-outputs-no-fips    "AC2 outputs"           'o = PL["outputs"]; [o.pop(k) for k in [k for k in o if "fips" in k]]'
+m plan-outputs-one-digest "AC2 outputs"           'o = PL["outputs"]; [o.pop(k) for k in [k for k in o if "digest" in k][1:]]'
+m plan-no-fips-candidate  "AC2 fips candidate"    'suball(PL, "-fips", "")'
+m plan-digest-here-string "AC2 digest bytes"      'PL["steps"].append({"name": "h", "run": "raw=$(skopeo inspect --raw docker://x)\nsha256sum <<<\"$raw\" | cut -d\" \" -f1"})'
+m plan-digest-echo-pipe   "AC2 digest bytes"      'PL["steps"].append({"name": "h", "run": "echo \"$raw\" | sha256sum"})'
+m plan-raw-in-variable    "AC2 digest bytes"      'PL["steps"].append({"name": "h", "run": "raw=$(skopeo inspect --raw docker://x)"})'
+m plan-raw-not-in-file    "AC2 digest bytes"      'PL["steps"].append({"name": "h", "run": "skopeo inspect --raw docker://x | wc -c"})'
+m plan-no-sha256sum       "AC2 digest bytes"      'suball(PL, "sha256sum", "md5sum")'
 # AC3
 m acc-no-k8s              "AC3 matrix"            'dropval(A["strategy"]["matrix"], "k8s")'
 m acc-no-arm              "AC3 matrix"            'dropval(A["strategy"]["matrix"], "ubuntu-24.04-arm")'
@@ -266,6 +303,10 @@ m acc-extra-suite         "AC3 matrix"            'A["strategy"]["matrix"]["extr
 m acc-copy-one-arch       "AC3 skopeo copy"       'suball(A, "--all", "")'
 m acc-checkout-develop    "AC3 checkout ref"      'stp(A, "actions/checkout@")["with"]["ref"] = "develop"'
 m acc-no-digests-name     "AC3 digests file"      'suball(A, "image-production", "image")'
+m acc-no-fips-digest      "AC3 digests file"      'suball(A, "image-fips", "image-x")'
+m acc-no-fips-layout      "AC3 layouts"           'suball(A, "images/fips", "images/other")'
+m acc-no-production-layout "AC3 layouts"          'suball(A, "images/production", "images/other")'
+m acc-fips-copy-one-arch  "AC3 skopeo copy"       'A["steps"].append({"name": "c", "run": "skopeo copy docker://x oci:images/fips"})'
 m acc-no-check-script     "AC3 check-acceptance"  'suball(A, "bin/check-acceptance.sh", "true")'
 m acc-contents-write      "AC3 permissions"       'A["permissions"]["contents"] = "write"'
 m acc-other-test          "AC3 other test"        'A["steps"].append({"name": "unit", "run": "go test ./..."})'
@@ -283,21 +324,34 @@ m cut-pr-into-main        "AC4 pr base"           'suball(CU, "develop", "main")
 m cut-local-commit        "AC4 signed commit"     '[suball(CU, x, "x") for x in ("createCommitOnBranch", "contents/VERSION", "git/commits")]; CU["steps"].append({"name": "c", "run": "git commit -m bump && git push"})'
 m cut-ignores-bump        "AC4 bump"              'suball(CU, "inputs.bump", "inputs.x")'
 m cut-auto-merge          "AC4 merge"             'CU["steps"].append({"name": "m", "run": "gh pr merge --auto --merge"})'
-# AC5
-m cleanup-not-after-cut   "AC5 needs cut"         'CL["needs"] = ["plan"]'
-m cleanup-extra-perm      "AC5 permissions"       'CL["permissions"]["pull-requests"] = "write"'
-m cleanup-no-packages     "AC5 permissions"       'CL["permissions"].pop("packages")'
-m cleanup-all-v-tags      "AC5 tag shape"         'suball(CL, "-g", "")'
-m cleanup-release-tag     "AC5 release tag"       'CL["steps"].append({"name": "r", "run": "git push origin --delete v0.3.0"})'
-m cleanup-no-ancestor     "AC5 ancestor"          'suball(CL, "is-ancestor", "cat-file -e"); suball(CL, "--merged", "--list")'
-m cleanup-no-promoted     "AC5 promoted commit"   'suball(CL, "needs.", "x.")'
-m cleanup-keeps-package   "AC5 package version"   'suball(CL, "versions", "x")'
+m cut-contents-write      "AC4 cut permissions"   'CU["permissions"]["contents"] = "write"'
+m cut-pr-write-perm       "AC4 cut permissions"   'CU["permissions"]["pull-requests"] = "write"'
+m cut-no-environment      "AC4 environment"       'CU.pop("environment", None)'
+m cut-other-environment   "AC4 environment"       'CU["environment"] = "release"'
+m cut-no-app-token        "AC4 app token"         'CU["steps"] = [s for s in CU["steps"] if "create-github-app-token" not in str(s)]'
+m cut-app-token-by-tag    "AC4 app token pin"     'stp(CU, "create-github-app-token")["uses"] = "actions/create-github-app-token@v3"'
+m cut-app-wrong-id        "AC4 app token secrets" 'stp(CU, "create-github-app-token")["with"]["app-id"] = "${{ vars.APP_ID }}"'
+m cut-app-wrong-key       "AC4 app token secrets" 'stp(CU, "create-github-app-token")["with"]["private-key"] = "${{ secrets.OTHER_KEY }}"'
+m cut-app-extra-scope     "AC4 app token scope"   'stp(CU, "create-github-app-token")["with"]["permission-workflows"] = "write"'
+m cut-app-no-pr-scope     "AC4 app token scope"   'stp(CU, "create-github-app-token")["with"].pop("permission-pull-requests")'
+m cut-app-contents-read   "AC4 app token scope"   'stp(CU, "create-github-app-token")["with"]["permission-contents"] = "read"'
+m cut-github-token        "AC4 token"             '[s["env"].__setitem__("GH_TOKEN", "${{ github.token }}") for s in CU["steps"] if "GH_TOKEN" in (s.get("env") or {})]'
+m cut-token-unused        "AC4 app token use"     'stp(CU, "create-github-app-token")["id"] = "unused"; suball(CU, "steps.app-token.outputs.token", "github.token")'
+m cut-other-commit-ok     "AC4 branch exists"     'suball(CU, "exit 1", "true")'
+m cut-no-commit-compare   "AC4 other commit"      'suball(CU, "!=", "="); suball(CU, "-ne", "-eq")'
+m cut-no-branch-lookup    "AC4 rerun branch"      '[suball(CU, x, "x") for x in ("git/ref/heads", "git/refs/heads", "matching-refs", "ls-remote", "branches/", "rev-parse")]'
+m cut-no-pr-lookup        "AC4 rerun pr"          '[suball(CU, x, "x") for x in ("gh pr list", "gh pr view", "pulls?", "pr list")]'
+m cut-no-bump-lookup      "AC4 rerun bump branch" '[suball(CU, x, "x") for x in ("git/ref/heads/${branch", "git/ref/heads/$branch", "git/refs/heads/${branch", "git/refs/heads/$branch", "matching-refs/heads/${branch", "matching-refs/heads/$branch", "ls-remote")]'
+# AC5 is gone: there is no cleanup job
+m cleanup-job-back        "unexpected jobs"                  'd["jobs"]["cleanup"] = {"needs": ["plan", "cut"], "runs-on": "ubuntu-24.04", "permissions": {"contents": "write"}, "steps": []}'
 # AC6
 m personas-gate-removed   "AC6 gate"              'PE["if"] = PE["if"].replace("vars.PERSONA_UAT_ENABLED == '"'"'true'"'"'", "true")'
 m personas-gate-loosened  "AC6 gate"              'PE["if"] = PE["if"].replace("== '"'"'true'"'"'", "!= '"''"'")'
 m personas-other-env      "AC6 environment"       'PE["environment"] = "release"'
 m personas-latest-runner  "AC6 runner"            'PE["runs-on"] = "ubuntu-latest"'
-m personas-no-cleanup     "AC6 needs cleanup"     'PE["needs"] = [x for x in PE["needs"] if x != "cleanup"]'
+m personas-no-cut         "AC6 needs cut"         'PE["needs"] = [x for x in PE["needs"] if x != "cut"]'
+m personas-no-cut-result  "AC6 needs cut"         'PE["if"] = PE["if"].replace("needs.cut.result", "needs.plan.result")'
+m personas-needs-cleanup  "AC6 cleanup"           'PE["if"] += " && needs.cleanup.result == 1"'
 m personas-no-id-token    "AC6 id-token"          'PE["permissions"].pop("id-token")'
 m personas-registry-tag   "AC6 registry service"  'PE["services"]["registry"]["image"] = "registry:2"'
 m personas-public-port    "AC6 loopback"          'PE["services"]["registry"]["ports"] = ["5000:5000"]'
@@ -319,8 +373,8 @@ m workflow-writes         "AC7 workflow permissions" 'd["permissions"]["contents
 m workflow-id-token       "AC7 workflow permissions" 'd["permissions"]["id-token"] = "write"'
 m job-no-permissions      "AC7 job permissions"   'CU.pop("permissions")'
 m second-id-token-job     "AC7 id-token"          'A["permissions"]["id-token"] = "write"'
-m download-tool           "AC7 install"           'CL["steps"].append({"name": "d", "run": "curl -fsSL https://x.example/t | sh"})'
-m download-wget           "AC7 install"           'CL["steps"].append({"name": "d", "run": "wget -O x https://x.example/t"})'
+m download-tool           "AC7 install"           'CU["steps"].append({"name": "d", "run": "curl -fsSL https://x.example/t | sh"})'
+m download-wget           "AC7 install"           'CU["steps"].append({"name": "d", "run": "wget -O x https://x.example/t"})'
 m setup-action            "AC7 install"           'A["steps"].insert(0, {"uses": "actions/setup-go@" + "0" * 40})'
 m go-build                "AC7 build"             'CU["steps"].append({"name": "b", "run": "go build ./..."})'
 m apko-build              "AC7 build"             'CU["steps"].append({"name": "b", "run": "apko build a b c"})'

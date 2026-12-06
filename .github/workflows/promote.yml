@@ -1,10 +1,10 @@
 name: Promote
 
 # Promotion of the develop candidate to a release branch (REQ-PROMOTE-001; v0.4 pieces 6 and 7, docs/ratify/2026-12-03-cicd-gitflow-v04.md, 2026-12-04-cicd-v04-workflows.md).
-# Nothing here builds: CI built the candidate container once, on develop, and pushed it to the private package ghcr.io/fosterstack/cache-candidates as X.Y.Z-g<hash>
-# (with the git tag vX.Y.Z-g<hash> on the commit). This file tests that same candidate, by digest, and cuts the branch from the commit it was built from.
+# Nothing here builds: CI built the candidate containers once, on develop, and pushed them to the private package ghcr.io/fosterstack/cache-candidates as X.Y.Z-g<hash>
+# and X.Y.Z-g<hash>-fips (with the git tag vX.Y.Z-g<hash> on the commit). This file tests that same candidate, by digest, and cuts the branch from the commit it was built from.
 #   workflow_dispatch (the owner's word, "promote develop, minor"; the box starts it): plan, acceptance on both chips, cut release/vX.Y and open the VERSION bump pull request
-#     on develop, clean up the CI tags and candidates of the branch just promoted, then the personas on the candidate.
+#     on develop, then the personas on the candidate. The CI tags and candidates are cleaned up by the release-to-main promotion, not here: a pending release or hotfix still needs them.
 #   workflow_run (CI completed on a release/** branch, which only a bugfix push makes: creating the branch runs no CI): the personas again, on the new candidate.
 # The personas job is the one with the model identity token and the persona-uat environment; it is gated by PERSONA_UAT_ENABLED as persona-uat.yml's release-branch leg is.
 on:
@@ -44,6 +44,8 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       candidate: ${{ steps.plan.outputs.candidate }}
       digest: ${{ steps.plan.outputs.digest }}
+      candidate_fips: ${{ steps.plan.outputs.candidate_fips }}
+      digest_fips: ${{ steps.plan.outputs.digest_fips }}
     steps:
       - name: a promotion starts from develop only
         env:
@@ -76,10 +78,15 @@ jobs:
           fi
           tag=$tags
           candidate="ghcr.io/fosterstack/cache-candidates:${tag#v}"
-          if ! raw=$(skopeo inspect --raw --creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://${candidate}"); then
-            echo "::error::the candidate ${candidate} is not in the registry (is the CI run on this commit finished?)"
-            exit 1
-          fi
+          candidate_fips="${candidate}-fips"
+          # the digest is the sha256 of the manifest's bytes as the registry returns them: hashed from the file, never through a variable or a here-string
+          for v in "" _fips; do
+            ref=candidate$v
+            if ! skopeo inspect --raw --creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://${!ref}" > "manifest$v.json"; then
+              echo "::error::the candidate ${!ref} is not in the registry (is the CI run on this commit finished?)"
+              exit 1
+            fi
+          done
           IFS=. read -r major minor _ <<<"$version"
           {
             echo "commit=${COMMIT}"
@@ -87,7 +94,9 @@ jobs:
             echo "release_branch=release/v${major}.${minor}"
             echo "tag=${tag}"
             echo "candidate=${candidate}"
-            echo "digest=sha256:$(sha256sum <<<"$raw" | cut -d' ' -f1)"
+            echo "candidate_fips=${candidate_fips}"
+            echo "digest=sha256:$(sha256sum manifest.json | cut -d' ' -f1)"
+            echo "digest_fips=sha256:$(sha256sum manifest_fips.json | cut -d' ' -f1)"
           } >> "$GITHUB_OUTPUT"
 
   acceptance:
@@ -109,15 +118,18 @@ jobs:
           ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
 
-      - name: take the candidate, bit for bit, as the layout bin/check-acceptance.sh reads
+      - name: take both candidates, bit for bit, as the layouts bin/check-acceptance.sh reads
         env:
           CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          CANDIDATE_FIPS: ${{ needs.plan.outputs.candidate_fips }}
           DIGEST: ${{ needs.plan.outputs.digest }}
+          DIGEST_FIPS: ${{ needs.plan.outputs.digest_fips }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://${CANDIDATE}" oci:images/production
-          printf '{"image-production": "%s"}\n' "$DIGEST" > digests.json
+          skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://${CANDIDATE_FIPS}" oci:images/fips
+          printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DIGEST" "$DIGEST_FIPS" > digests.json
 
       - name: the ${{ matrix.suite }} acceptance suite against the candidate
         env:
@@ -131,24 +143,43 @@ jobs:
     needs: [plan, acceptance]
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
+    # The branch, the commit and the pull request are made with the auditor App's token (the repository setting that would let Actions' own
+    # token open pull requests stays off, and a push by that token starts no CI); the App's secrets live in the agent environment.
+    environment: agent
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     steps:
+      - name: mint the auditor App's token (exactly the auditor's scope)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.AUDITOR_APP_ID }}
+          private-key: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}
+          repositories: cache
+          permission-contents: write
+          permission-pull-requests: write
+
       - name: cut the release branch at the commit the candidate was built from
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           RELEASE: ${{ needs.plan.outputs.release_branch }}
           COMMIT: ${{ needs.plan.outputs.commit }}
         run: |
           set -euo pipefail
-          # release/vX.Y at the promoted commit, not at develop's head now; the API refuses a branch that exists, which fails the run
-          gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/heads/${RELEASE}" -f sha="$COMMIT"
+          # release/vX.Y at the promoted commit, not at develop's head now; a rerun finds it there and goes on, at any other commit it fails
+          if cur=$(gh api "repos/${REPO}/git/ref/heads/${RELEASE}" --jq .object.sha 2>/dev/null); then
+            if [ "$cur" != "$COMMIT" ]; then
+              echo "::error::${RELEASE} exists at ${cur}, not at the promoted commit ${COMMIT}"
+              exit 1
+            fi
+          else
+            gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/heads/${RELEASE}" -f sha="$COMMIT"
+          fi
 
       - name: open the pull request that bumps develop's VERSION
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           BUMP: ${{ inputs.bump }}
           VERSION: ${{ needs.plan.outputs.version }}
@@ -158,58 +189,27 @@ jobs:
           IFS=. read -r major minor _ <<<"$VERSION"
           if [ "$BUMP" = major ]; then next="$((major + 1)).0.0"; else next="${major}.$((minor + 1)).0"; fi
           branch="feature/version-${next}"
-          base=$(gh api "repos/${REPO}/git/ref/heads/develop" --jq .object.sha)
-          blob=$(gh api "repos/${REPO}/contents/VERSION?ref=develop" --jq .sha)
-          gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/heads/${branch}" -f sha="$base"
-          gh api -X PUT "repos/${REPO}/contents/VERSION" -f message="Bump VERSION to ${next}" -f branch="$branch" -f sha="$blob" -f content="$(printf '%s\n' "$next" | base64)"
-          {
-            echo "${RELEASE} is cut from the develop candidate, which passed the acceptance tests."
-            echo "This moves develop's VERSION from ${VERSION} to ${next} (${BUMP})."
-          } > body.md
-          gh pr create --repo "$REPO" --base develop --head "$branch" --title "Bump VERSION to ${next}" --body-file body.md
-
-  cleanup:
-    needs: [plan, cut]
-    if: ${{ github.event_name == 'workflow_dispatch' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.commit }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: delete the CI tags and candidates of the promoted branch, keeping the promoted commit's
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          OWNER: ${{ github.repository_owner }}
-          COMMIT: ${{ needs.plan.outputs.commit }}
-          KEEP: ${{ needs.plan.outputs.tag }}
-        run: |
-          set -euo pipefail
-          while read -r t; do
-            # only the shape vX.Y.Z-g<hex>: a release tag vX.Y.Z has no -g
-            hex=${t##*-g}
-            [ -n "$hex" ] && [ -z "${hex//[0-9a-f]/}" ] || continue
-            case "${t%-g*}" in v[0-9]*.[0-9]*.[0-9]*) ;; *) continue ;; esac
-            c=$(git rev-list -n 1 "$t")
-            [ "$c" != "$COMMIT" ] || continue
-            git merge-base --is-ancestor "$c" "$COMMIT" || continue
-            echo "delete ${t}"
-            gh api -X DELETE "repos/${REPO}/git/refs/tags/${t}"
-            for id in $(gh api --paginate "orgs/${OWNER}/packages/container/cache-candidates/versions" \
-                --jq ".[] | select((.metadata.container.tags | index(\"${t#v}\")) and ((.metadata.container.tags | index(\"${KEEP#v}\")) | not)) | .id"); do
-              gh api -X DELETE "orgs/${OWNER}/packages/container/cache-candidates/versions/${id}"
-            done
-          done < <(git tag --list 'v*-g*')
+          # a rerun finds what an earlier attempt made: the branch, its commit, the pull request
+          if ! gh api "repos/${REPO}/git/ref/heads/${branch}" > /dev/null 2>&1; then
+            base=$(gh api "repos/${REPO}/git/ref/heads/develop" --jq .object.sha)
+            gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/heads/${branch}" -f sha="$base"
+          fi
+          have=$(gh api "repos/${REPO}/contents/VERSION?ref=${branch}" --jq .content | base64 -d)
+          if [ "$have" != "$next" ]; then
+            blob=$(gh api "repos/${REPO}/contents/VERSION?ref=${branch}" --jq .sha)
+            gh api -X PUT "repos/${REPO}/contents/VERSION" -f message="Bump VERSION to ${next}" -f branch="$branch" -f sha="$blob" -f content="$(printf '%s\n' "$next" | base64)"
+          fi
+          if [ "$(gh pr list --repo "$REPO" --base develop --head "$branch" --state open --json number --jq length)" = 0 ]; then
+            {
+              echo "${RELEASE} is cut from the develop candidate, which passed the acceptance tests."
+              echo "This moves develop's VERSION from ${VERSION} to ${next} (${BUMP})."
+            } > body.md
+            gh pr create --repo "$REPO" --base develop --head "$branch" --title "Bump VERSION to ${next}" --body-file body.md
+          fi
 
   personas:
-    needs: [plan, cleanup]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && vars.PERSONA_UAT_ENABLED == 'true' && ((github.event_name == 'workflow_dispatch' && needs.cleanup.result == 'success') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'release/'))) }}
+    needs: [plan, cut]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && vars.PERSONA_UAT_ENABLED == 'true' && ((github.event_name == 'workflow_dispatch' && needs.cut.result == 'success') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'release/'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: persona-uat

@@ -907,9 +907,6 @@ mappings:
   - ac: REQ-PROMOTE-001-AC4
     evidence:
       - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
-  - ac: REQ-PROMOTE-001-AC5
-    evidence:
-      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
   - ac: REQ-PROMOTE-001-AC6
     evidence:
       - { type: shell-test, ref: "bin/promote-wiring-test.sh" }

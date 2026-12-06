@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-UAT-001-AC6
-# persona-uat.yml is the only file with a persona job (REQ-UAT-001-AC6; orchestrator ruling 3 of Nov 13 2026, owner rule workflow-grouped-by-purpose: one purpose per file).
+# persona-uat.yml is the only file with a persona job, but for the personas job of promote.yml (REQ-UAT-001-AC6; orchestrator ruling 3 of Nov 13 2026, owner rule workflow-grouped-by-purpose: one purpose per file).
 #   - its only trigger is workflow_call (owner decision: persona tests run only at code promotion, never on a timer; no schedule). release.yml calls it twice: the release-candidate leg (persona-uat-rc)
 #     and, as the last step of the run a release tag push starts, the compliance reviewer against the published image (persona-uat-compliance); its jobs are exactly those two;
 #   - every job is in the environment persona-uat, behind the gate PERSONA_UAT_ENABLED, and holds only contents read and the identity token for the persona federation: never the release
@@ -87,6 +87,21 @@ for f in sorted(glob.glob(os.path.join(WF, "*.y*ml"))):
         continue
     w = load(f) or {}
     for jn, j in ((w.get("jobs") or {}) if isinstance(w.get("jobs"), dict) else {}).items():
+        # the one exception (REQ-UAT-001-AC6): the personas job of promote.yml, in the persona-uat environment, behind the gate, running the driver, with no signing key and no secret beyond the persona federation
+        if b == "promote.yml" and jn == "personas":
+            t = json.dumps(j, sort_keys=True)
+            if j.get("environment") != "persona-uat":
+                bad.append("promote.yml job personas is not in the environment persona-uat: %s" % j.get("environment"))
+            if "PERSONA_UAT_ENABLED" not in str(j.get("if", "")) or "'true'" not in str(j.get("if", "")):
+                bad.append("promote.yml job personas lacks the gate vars.PERSONA_UAT_ENABLED == 'true'")
+            if "uses" in j:
+                bad.append("promote.yml job personas calls another workflow")
+            if re.search(r"RELEASE_KMS_KEY_REF|AWS_ROLE_ARN|AWS_REGION|fosterstack-cache-release-signing|environment.{0,6}\bsign\b|release-sign|release-apks", t):
+                bad.append("promote.yml job personas names the release signing key's role or a signing command")
+            extra = set(re.findall(r"secrets\.([A-Za-z0-9_]+)", t)) - ALLOWED_SECRETS
+            if extra:
+                bad.append("promote.yml job personas names secrets beyond the persona federation and the model ids: %s" % sorted(extra))
+            continue
         if j.get("environment") == "persona-uat":
             bad.append("%s job %s is in the environment persona-uat: persona-uat.yml is the only file with a persona job" % (b, jn))
         if "persona-uat" in jn and not (b == "release.yml" and j.get("uses") == "./.github/workflows/persona-uat.yml"):
@@ -182,6 +197,16 @@ case_ release-third-call  bad "release.yml's calls of persona-uat.yml are not ex
 case_ release-persona-job bad "persona-uat.yml is the only file with a persona job" release.yml "d['jobs']['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
 case_ release-persona-env bad "is in the environment persona-uat" release.yml "d['jobs']['uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
 case_ ci-runs-the-driver  bad "runs the persona driver" ci.yml "d['jobs']['uat'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat.py --publish'}]}"
+# the exception is that one job and no wider
+case_ promote-second-personas-job bad "persona-uat.yml is the only file with a persona job" promote.yml "d['jobs']['personas2'] = d['jobs']['personas']; d['jobs']['personas2']['environment'] = 'persona-uat'"
+case_ promote-other-job-env bad "is in the environment persona-uat" promote.yml "d['jobs']['plan']['environment'] = 'persona-uat'"
+case_ promote-other-job-driver bad "runs the persona driver" promote.yml "d['jobs']['cut']['steps'].append({'run': 'python3 bin/persona-uat.py --mode rc'})"
+case_ promote-personas-renamed bad "is in the environment persona-uat" promote.yml "d['jobs']['persona-run'] = d['jobs'].pop('personas')"
+case_ promote-personas-other-env bad "promote.yml job personas is not in the environment persona-uat" promote.yml "d['jobs']['personas']['environment'] = 'release'"
+case_ promote-personas-no-gate bad "promote.yml job personas lacks the gate" promote.yml "d['jobs']['personas']['if'] = '\${{ !cancelled() }}'"
+case_ promote-personas-calls bad "promote.yml job personas calls another workflow" promote.yml "d['jobs']['personas']['uses'] = './.github/workflows/release.yml'"
+case_ promote-personas-signing-key bad "promote.yml job personas names the release signing key's role" promote.yml "d['jobs']['personas'].setdefault('env', {})['RELEASE_KMS_KEY_REF'] = 'x'"
+case_ promote-personas-foreign-secret bad "promote.yml job personas names secrets beyond" promote.yml "d['jobs']['personas']['steps'].append({'run': 'echo x', 'env': {'T': '\${{ secrets.DOCKERHUB_TOKEN }}'}})"
 
 echo "persona-uat-file: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]
