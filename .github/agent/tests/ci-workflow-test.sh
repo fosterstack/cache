@@ -83,6 +83,7 @@ IF = "join(github.event.commits.*.id, '') != ''"
 CIF = IF + " && github.ref_name != 'main'"   # the candidate's condition: ci's, and main never builds (version.sh refuses main)
 
 NOCHIP = "matrix.chip"
+NEXT_AFTER_VERSION_TEST = 36   # the stand-in numbers its steps; the build block follows step 35, the version suite
 DEP = "!startsWith(github.ref_name, 'dependabot/')"
 ARCHIVE_PULL = "bash bin/archive-pull.sh --pointer build/archive.json --out archive"
 def runs_tool(run, script, tool): return re.search(r"bin/%s\s+%s(\s|$)" % (re.escape(script), re.escape(tool)), run) is not None
@@ -291,6 +292,14 @@ def check(name, base):
             if NOCHIP in str(steps[i].get("if", "")): fail("the %s step has a chip condition: both chips build" % label)
         if not (max(go, crane, mel) < build and pull < bw < build and pull < build): fail("the tools and the archive are not ready before build.sh apk")
         if not build < up: fail("the apk upload is not after build.sh apk")
+        # the build block sits after the test steps (the version suite and the two suites of D5) and before the amd64-only block: lint, govulncheck and CodeQL leave files behind, and the build refuses a modified tree
+        chipped = [i for i, s in enumerate(steps) if NOCHIP in str(s.get("if", ""))]
+        if not chipped: fail("no amd64-only steps to place the build block before")
+        if max(up, go, crane, mel, pull, bw, build) > min(chipped): fail("the build block is not before the amd64-only steps (lint, govulncheck, CodeQL leave files behind; the build refuses a modified tree)")
+        blk = min(go, crane, mel, pull, bw, build)
+        for cmd in ("bash .github/agent/tests/ci-workflow-test.sh", "bash bin/rescan-statement-test.sh"):
+            k = find(steps, lambda s, cmd=cmd: run_of(s).strip() == cmd, "running exactly `%s`" % cmd)
+            if not k < blk: fail("the step of `%s` is not before the build block" % cmd)
     elif name == "d5":  # part 1's two gaps: nobody ran these two
         steps = job_of(d)["steps"]
         for cmd in ("bash .github/agent/tests/ci-workflow-test.sh", "bash bin/rescan-statement-test.sh"):
@@ -410,6 +419,14 @@ def gen(base):
          "permissions:", "  contents: read", "", "jobs:", "  ci:", "    name: ci (${{ matrix.chip }})", "    if: %s" % IF, "    runs-on: ${{ matrix.runner }}",
          "    strategy:", "      fail-fast: false", "      matrix:", "        chip: [amd64, arm64]", "        include:", "          - chip: amd64", "            runner: ubuntu-24.04",
          "          - chip: arm64", "            runner: ubuntu-24.04-arm", "    permissions:", "      contents: read", "      security-events: write", "    steps:"]
+    BLOCK = ["      - name: ci-workflow-test", "        run: bash .github/agent/tests/ci-workflow-test.sh", "      - name: rescan-statement-test", "        run: bash bin/rescan-statement-test.sh",
+          "      - name: build - install go", "        run: bash bin/install-scanner.sh go", "      - name: build - install crane", "        run: bash bin/install-scanner.sh crane",
+          "      - name: build - install melange", "        run: bash bin/install-build-tools.sh melange",
+          "      - name: build - pull the archive", "        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive",
+          "      - name: build - host bwrap", "        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools",
+          "      - name: build - the apks", "        run: bash .github/scripts/build.sh apk",
+          "      - name: build - hand on", "        uses: actions/upload-artifact@%s %s" % (SHA["actions/upload-artifact"], ACTIONS["actions/upload-artifact"]),
+          "        with:", "          name: apk-${{ matrix.chip }}", "          path: out"]
     for i, (kind, needle, exact, cond, w) in enumerate(STEPS):
         if kind == U:
             L.append("      - name: step %d" % (i + 1)); L.append("        uses: %s@%s %s" % (needle, SHA[needle], ACTIONS[needle]))
@@ -423,14 +440,7 @@ def gen(base):
             L.append("        with:")
             for k, v in w.items():
                 L.append("          %s: %s" % (k, v if k == "path" else (q(v) if isinstance(v, str) else json.dumps(v))))
-    L += ["      - name: ci-workflow-test", "        run: bash .github/agent/tests/ci-workflow-test.sh", "      - name: rescan-statement-test", "        run: bash bin/rescan-statement-test.sh",
-          "      - name: build - install go", "        run: bash bin/install-scanner.sh go", "      - name: build - install crane", "        run: bash bin/install-scanner.sh crane",
-          "      - name: build - install melange", "        run: bash bin/install-build-tools.sh melange",
-          "      - name: build - pull the archive", "        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive",
-          "      - name: build - host bwrap", "        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools",
-          "      - name: build - the apks", "        run: bash .github/scripts/build.sh apk",
-          "      - name: build - hand on", "        uses: actions/upload-artifact@%s %s" % (SHA["actions/upload-artifact"], ACTIONS["actions/upload-artifact"]),
-          "        with:", "          name: apk-${{ matrix.chip }}", "          path: out", ""]
+        if kind == R and needle == ["bash bin/version-script-test.sh"]: L += BLOCK   # the test steps of D5 and the build block come right after the version suite, before the amd64-only steps
     DL = "actions/download-artifact@%s %s" % (SHA["actions/download-artifact"], ACTIONS["actions/download-artifact"])
     L += ["  candidate:", "    name: candidate", "    needs: ci", "    if: %s" % CIF, "    runs-on: ubuntu-24.04", "    permissions:", "      contents: write", "      packages: write", "      id-token: write",
           "    env:", "      PACKAGE: ghcr.io/fosterstack/cache-candidates", "    steps:",
@@ -498,7 +508,7 @@ def mut(kind, base):
     elif kind == "version-test-skipped": sub('        run: "bash bin/version-script-test.sh"\n', '        run: "bash bin/version-script-test.sh"\n        if: github.ref_name != \'main\'\n')
     elif kind == "no-version-test": sub('      - name: step 35\n        run: "bash bin/version-script-test.sh"\n', "")
     elif kind == "codeql-first":
-        i = t.index("      - name: step 41\n"); e = t.index("      - name: ci-workflow-test\n")
+        i = t.index("      - name: step 41\n"); e = t.index("  candidate:\n")
         blk = t[i:e]; t = t[:i] + t[e:]; j = t.index("      - name: step 37\n"); t = t[:j] + blk + t[j:]
     elif kind == "amd-block-split":
         k = t.index("uses: github/codeql-action/autobuild"); k = t.rindex("      - name:", 0, k); t = t[:k] + '      - name: between\n        run: "echo done"\n' + t[k:]
@@ -538,6 +548,10 @@ def mut(kind, base):
     elif kind == "cand-plain-if": sub("    needs: ci\n    if: " + CIF + "\n", "    needs: ci\n    if: " + IF + "\n")
     elif kind == "cand-no-if": sub("    needs: ci\n    if: " + CIF + "\n", "    needs: ci\n")
     elif kind == "cand-wrong-needs": sub("    needs: ci\n", "    needs: other\n")
+    elif kind == "d-block-after-amd":
+        i = t.index("      - name: build - install go\n"); j = t.index("      - name: step %s\n" % NEXT_AFTER_VERSION_TEST); blk = t[i:j]; t = t[:i] + t[j:]; k = t.index("  candidate:\n"); t = t[:k] + blk + t[k:]
+    elif kind == "d-d5-after-build":
+        i = t.index("      - name: ci-workflow-test\n"); j = t.index("      - name: build - install go\n"); blk = t[i:j]; t = t[:i] + t[j:]; k = t.index("      - name: build - the apks\n"); k = t.index("      - name: step %s\n" % NEXT_AFTER_VERSION_TEST); t = t[:k] + blk + t[k:]
     elif kind == "d-drop-pull": sub("      - name: build - pull the archive\n        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive\n", "")
     elif kind == "d-drop-build": sub("      - name: build - the apks\n        run: bash .github/scripts/build.sh apk\n", "")
     elif kind == "d-build-args": sub("run: bash .github/scripts/build.sh apk", "run: bash .github/scripts/build.sh apk --extra")
@@ -706,6 +720,8 @@ broken cand-plain-if c2 "D1 a candidate with ci's plain condition (it would buil
 broken cand-plain-if c3 "D1 the plain condition is refused by C3 too"
 broken cand-no-if c2 "D1 a candidate with no skip condition is refused"
 broken cand-if c3 "D1 the candidate's changed if is refused by C3 too"
+broken d-block-after-amd d2 "D2 the build block after the amd64-only steps is refused"
+broken d-d5-after-build d2 "D2 the two D5 suites after the build block are refused"
 broken d-drop-pull d2 "D2 no archive pull step in ci is refused"
 broken d-drop-build d2 "D2 no build.sh apk step is refused"
 broken d-build-args d2 "D2 build.sh apk with another argument is refused (the step is exactly that command)"

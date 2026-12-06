@@ -785,9 +785,10 @@ SHELL_LINES = {      # per shell helper: its commands (comments and blank lines 
         'render=   # empty: a private temporary directory (the test copy sets its own)',
         '[ "$variant" = production ] || [ "$variant" = fips ] || { echo "assemble-image.sh: --variant must be '
         'production or fips" >&2; exit 2; }',
-        '[[ $version =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-rc[1-9][0-9]*)?$ || $version = '
-        '0.0.0-rc.1 ]] || { echo "assemble-image.sh: --version must be X.Y.Z, X.Y.Z-rcN or the snapshot version '
-        '0.0.0-rc.1" "(numbers without leading zeros; not \'$version\')" >&2; exit 2; }',
+        '[[ $version =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-rc[1-9][0-9]*|-g[0-9a-f]{12})?$ || '
+        '$version = 0.0.0-rc.1 ]] || { echo "assemble-image.sh: --version must be X.Y.Z, X.Y.Z-rcN, '
+        'X.Y.Z-g<12 lowercase hex>" "or the snapshot version 0.0.0-rc.1 (numbers without leading zeros; '
+        'not \'$version\')" >&2; exit 2; }',
         'pkg=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" pkg)',
         'config=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" config)',
         'baselock=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" baselock)',

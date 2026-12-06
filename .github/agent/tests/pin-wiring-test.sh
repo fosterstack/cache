@@ -333,6 +333,45 @@ JUDGED = json.loads(r'''
     "run": "bash bin/rescan-statement-test.sh"
    },
    {
+    "name": "install the pinned Go for the build",
+    "if": "github.ref_name != 'main'",
+    "run": "bash bin/install-scanner.sh go"
+   },
+   {
+    "name": "install melange (pinned by checksum)",
+    "if": "github.ref_name != 'main'",
+    "run": "bash bin/install-build-tools.sh melange"
+   },
+   {
+    "name": "install crane (pinned by checksum)",
+    "if": "github.ref_name != 'main'",
+    "run": "bash bin/install-scanner.sh crane"
+   },
+   {
+    "name": "pull the archive by its committed digest",
+    "if": "github.ref_name != 'main'",
+    "run": "bash bin/archive-pull.sh --pointer build/archive.json --out archive"
+   },
+   {
+    "name": "unpack the host tools from the archive (bubblewrap for melange's runner)",
+    "if": "github.ref_name != 'main'",
+    "run": "python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools"
+   },
+   {
+    "name": "build this chip's apks",
+    "if": "github.ref_name != 'main'",
+    "run": "bash .github/scripts/build.sh apk"
+   },
+   {
+    "name": "hand the apks to the candidate job",
+    "if": "github.ref_name != 'main'",
+    "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
+    "with": {
+     "name": "apk-${{ matrix.chip }}",
+     "path": "out"
+    }
+   },
+   {
     "name": "install golangci-lint (pinned)",
     "if": "matrix.chip == 'amd64'",
     "run": "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0"
@@ -374,45 +413,6 @@ JUDGED = json.loads(r'''
     "name": "perform CodeQL analysis",
     "if": "matrix.chip == 'amd64'",
     "uses": "github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934"
-   },
-   {
-    "name": "install the pinned Go for the build",
-    "if": "github.ref_name != 'main'",
-    "run": "bash bin/install-scanner.sh go"
-   },
-   {
-    "name": "install melange (pinned by checksum)",
-    "if": "github.ref_name != 'main'",
-    "run": "bash bin/install-build-tools.sh melange"
-   },
-   {
-    "name": "install crane (pinned by checksum)",
-    "if": "github.ref_name != 'main'",
-    "run": "bash bin/install-scanner.sh crane"
-   },
-   {
-    "name": "pull the archive by its committed digest",
-    "if": "github.ref_name != 'main'",
-    "run": "bash bin/archive-pull.sh --pointer build/archive.json --out archive"
-   },
-   {
-    "name": "unpack the host tools from the archive (bubblewrap for melange's runner)",
-    "if": "github.ref_name != 'main'",
-    "run": "python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools"
-   },
-   {
-    "name": "build this chip's apks",
-    "if": "github.ref_name != 'main'",
-    "run": "bash .github/scripts/build.sh apk"
-   },
-   {
-    "name": "hand the apks to the candidate job",
-    "if": "github.ref_name != 'main'",
-    "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-    "with": {
-     "name": "apk-${{ matrix.chip }}",
-     "path": "out"
-    }
    }
   ],
   "candidate": [
@@ -1395,7 +1395,10 @@ PY
   if gvgate_judge "$work/gvgate-ci.yml"; then failn=$((failn+1)); echo "FAIL govulncheck-gate $1 accepted"; else pass=$((pass+1)); echo "PASS govulncheck-gate $1 → refused"; fi
 }
 gvgate_mut "old-bare-step" 'python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"' 'govulncheck ./...'
-gvgate_mut "no-installer" 'bash bin/install-scanner.sh go' 'true'
+# the anchor includes the amd64 condition: the build block (v0.4 part 2) has its own, earlier `bash bin/install-scanner.sh go`, and the gate's is the one after it
+gvgate_mut "no-installer" "if: matrix.chip == 'amd64'
+        run: bash bin/install-scanner.sh go" "if: matrix.chip == 'amd64'
+        run: true"
 gvgate_mut "script-path" 'bin/check-govulncheck.py' 'bin/check-other.py'
 gvgate_mut "scanner-list" '.github/policy/scanners.json' '/tmp/scanners.json'
 gvgate_mut "no-isolation-flags" 'python3 -I -B bin' 'python3 bin'

@@ -207,6 +207,32 @@ jobs:
       - name: the rescan statement script
         run: bash bin/rescan-statement-test.sh
 
+      # The candidate's apks (before the amd64-only steps: lint and CodeQL leave files behind, and the build refuses a modified tree): this chip's, built with the code the release chain runs today, handed to the `candidate` job. Nothing is signed.
+      - name: install the pinned Go for the build
+        if: github.ref_name != 'main'
+        run: bash bin/install-scanner.sh go
+      - name: install melange (pinned by checksum)
+        if: github.ref_name != 'main'
+        run: bash bin/install-build-tools.sh melange
+      - name: install crane (pinned by checksum)
+        if: github.ref_name != 'main'
+        run: bash bin/install-scanner.sh crane
+      - name: pull the archive by its committed digest
+        if: github.ref_name != 'main'
+        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
+      - name: unpack the host tools from the archive (bubblewrap for melange's runner)
+        if: github.ref_name != 'main'
+        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools
+      - name: build this chip's apks
+        if: github.ref_name != 'main'
+        run: bash .github/scripts/build.sh apk
+      - name: hand the apks to the candidate job
+        if: github.ref_name != 'main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk-${{ matrix.chip }}
+          path: out
+
       # amd64 only from here
       - name: install golangci-lint (pinned)
         if: matrix.chip == 'amd64'
@@ -238,32 +264,6 @@ jobs:
       - name: perform CodeQL analysis
         if: matrix.chip == 'amd64'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
-
-      # The candidate's apks: this chip's, built with the code the release chain runs today, handed to the `candidate` job. Nothing is signed.
-      - name: install the pinned Go for the build
-        if: github.ref_name != 'main'
-        run: bash bin/install-scanner.sh go
-      - name: install melange (pinned by checksum)
-        if: github.ref_name != 'main'
-        run: bash bin/install-build-tools.sh melange
-      - name: install crane (pinned by checksum)
-        if: github.ref_name != 'main'
-        run: bash bin/install-scanner.sh crane
-      - name: pull the archive by its committed digest
-        if: github.ref_name != 'main'
-        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
-      - name: unpack the host tools from the archive (bubblewrap for melange's runner)
-        if: github.ref_name != 'main'
-        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools
-      - name: build this chip's apks
-        if: github.ref_name != 'main'
-        run: bash .github/scripts/build.sh apk
-      - name: hand the apks to the candidate job
-        if: github.ref_name != 'main'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: apk-${{ matrix.chip }}
-          path: out
 
   # One image for both chips from the two chips' apks, scanned by the two scanners of the old scan workflow, then pushed to the private package with its git tag. Findings block at any severity,
   # with the published VEX document the only exception; a scanner that cannot run is a failure, never a clean pass. Dependabot's push gets a read-only token, so its candidate is built and

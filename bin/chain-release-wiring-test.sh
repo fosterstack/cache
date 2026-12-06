@@ -92,9 +92,9 @@ open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v
     + gjob("check-govulncheck", None, NOSNAP) + gjob("check", "[check-govulncheck, build-assemble]", NOSNAP) + gjob("sign-check", "[build-assemble, check, sign]", GATE_S)
     + gjob("release-compare", "[check, sign, sign-rebuild, sign-check]") + gjob("release-verify", "release-compare")
     + gjob("release", "[release-verify, release-compare, hostile-verdict]", GATE_S))
-# the other workflow files: no packages write, no secrets, no release environment; release.yml is the fixture of the stage judge
+# the other workflow files: no packages write, no secrets, no release environment; release.yml is the fixture of the stage judge (v0.4 part 2: the stub of the deleted scan.yml is now the rescan, the one caller of release.yml)
 os.makedirs(w + "/o/.github/workflows", exist_ok=True)
-for n in ("scan", "ci", "persona-uat"):
+for n in ("main-candidate-rescan", "ci", "persona-uat"):
     open(f"{w}/o/.github/workflows/{n}.yml", "w").write("name: x\non:\n  workflow_call:\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: bash bin/witnessed.sh j bin/j.sh\n")
 open(w + "/o/.github/workflows/release.yml", "w").write(stage)
 # bin/release-verify.sh: tag, policy, four stage-starts
