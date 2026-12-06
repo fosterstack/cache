@@ -96,8 +96,8 @@ if d.get("env") or d.get("defaults"):
 if d.get("permissions") != {"contents": "read"}:
     bad.append("AC28: the top-level permissions are not contents: read: %s" % d.get("permissions"))
 # AC28: the job's own token, the environment
-if R.get("permissions") != {"contents": "read", "packages": "write"}:
-    bad.append("AC28: the job's own token is not contents: read plus packages: write: %s" % R.get("permissions"))
+if R.get("permissions") != {"contents": "read", "packages": "write", "pull-requests": "read"}:
+    bad.append("AC28: the job's own token is not exactly contents: read, packages: write, pull-requests: read: %s" % R.get("permissions"))
 env = R.get("environment")
 if (env.get("name") if isinstance(env, dict) else env) != "agent":
     bad.append("AC28: the refresh job is not in the main-only agent environment")
@@ -181,6 +181,8 @@ else:
     j = look[0]; lt = runs[j]
     if "feature/wolfi-refresh-" not in lt or "--state open" not in lt or "--limit" not in lt or "GITHUB_STEP_SUMMARY" not in lt or "number" not in lt:
         bad.append("AC15: the lookup does not ask for open pull requests on feature/wolfi-refresh- branches, with a limit, and write the number to the job summary")
+    if "isCrossRepository" not in lt or lt.count("isCrossRepository") < 2 or not any(m in lt for m in ("isCrossRepository|not", "isCrossRepository | not", "isCrossRepository==false", "isCrossRepository == false", "isCrossRepository|not", "!.isCrossRepository", "isCrossRepository) | not", "isCrossRepository)|not")):
+        bad.append("AC15/AC44: the lookup does not request isCrossRepository and filter out pull requests from other repositories")
     if "pipefail" not in lt or any("||" in l for l in lt.split("\n") if "gh pr list" in l) or str(steps[j].get("continue-on-error", "false")).lower() != "false":
         bad.append("AC15: an unreadable list does not fail the job (no pipefail, || on the lookup, or continue-on-error)")
     if ri != -1:
@@ -210,6 +212,9 @@ if mk != -1:
         bad.append("AC29: the job does not end, before any branch or commit, when git status --porcelain shows no change")
     if "feature/wolfi-refresh-" not in ct or "date -u" not in ct:
         bad.append("AC29: the branch is not named feature/wolfi-refresh-<date from date -u>")
+    dl = [l for l in ct.split("\n") if "date -u" in l]
+    if not dl or not all(("%S" in l or "%T" in l or "%s" in l) and ("%H" in l or "%T" in l or "%s" in l) for l in dl):
+        bad.append("AC5/AC29/AC44: the branch name does not carry the UTC date and time to the second (a rerun on the same day meets an earlier branch)")
     if "python3 -I -B .github/scripts/refresh.py commit-input" not in ct or ct.count("gh api graphql") != 1 or "--input" not in ct:
         bad.append("AC34: the one commit is not made by gh api graphql from refresh.py commit-input (python3 -I -B)")
     if "verified" not in ct:
@@ -365,6 +370,9 @@ case_ concurrency-other-group   bad y "R.pop('concurrency', None); d['concurrenc
 # AC28: permissions, environment, the App token
 case_ job-token-writes-contents bad y "R['permissions']['contents'] = 'write'"
 case_ job-token-more            bad y "R['permissions']['pull-requests'] = 'write'"
+case_ job-token-pr-write        bad y "R['permissions']['pull-requests'] = 'write'; R['permissions']['contents'] = 'read'"
+case_ job-token-no-pr-read      bad y "R['permissions'].pop('pull-requests')"
+case_ job-token-extra-issues    bad y "R['permissions']['issues'] = 'read'"
 case_ job-token-no-packages     bad y "R['permissions'].pop('packages')"
 case_ top-permissions-write     bad y "d['permissions']['contents'] = 'write'"
 case_ no-environment            bad y "R.pop('environment')"
@@ -382,6 +390,8 @@ case_ app-token-never-minted    bad y "ST[:] = [s for s in ST if not str(s.get('
 # AC15 / W3: the open pull request stops the run with success; an unreadable list fails it
 case_ lookup-removed            bad y "rep('gh pr list', 'gh pr list', 'echo list')"
 case_ lookup-wrong-prefix       bad y "rep('gh pr list', 'feature/wolfi-refresh-', 'refresh/')"
+case_ lookup-ignores-origin     bad y "rep('gh pr list', 'isCrossRepository', 'isDraft')"
+case_ lookup-no-origin-filter     bad y "import re; s = S('gh pr list'); s['run'] = re.sub(r'\\|\\s*not\\b|==\\s*false', '|true', s['run'])"
 case_ lookup-no-state           bad y "rep('gh pr list', '--state open', '')"
 case_ lookup-no-summary         bad y "rep('gh pr list', 'GITHUB_STEP_SUMMARY', 'GITHUB_OUTPUT')"
 case_ lookup-or-true            bad y "addline('gh pr list', 'gh pr list', ' || true')"
@@ -418,6 +428,8 @@ case_ pr-step-continues         bad y "S('gh pr create')['continue-on-error'] = 
 case_ porcelain-removed         bad y "rep('git status --porcelain', 'git status --porcelain', 'git status')"
 case_ branch-wrong-prefix       bad y "rep('gh pr create', 'feature/wolfi-refresh-', 'refresh/')"
 case_ branch-local-date         bad y "rep('gh pr create', 'date -u', 'date')"
+case_ branch-date-only          bad y "import re; s = S('gh pr create'); s['run'] = re.sub(r'date -u[^)\\n\"]*', 'date -u +%Y-%m-%d', s['run'])"
+case_ branch-minutes-only       bad y "import re; s = S('gh pr create'); s['run'] = re.sub(r'date -u[^)\\n\"]*', 'date -u +%Y%m%d-%H%M', s['run'])"
 case_ no-api-commit             bad y "rep('gh pr create', 'gh api graphql', 'git commit -m x; git push origin HEAD; true')"
 case_ commit-input-not-isolated bad y "rep('gh pr create', 'python3 -I -B .github/scripts/refresh.py commit-input', 'python3 .github/scripts/refresh.py commit-input')"
 case_ commit-input-removed      bad y "rep('gh pr create', 'refresh.py commit-input', 'refresh.py other')"

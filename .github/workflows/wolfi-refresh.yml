@@ -1,9 +1,9 @@
 name: Wolfi refresh
 
 # The daily refresh of the build inputs (REQ-REFRESH-001). It looks for a newer version of every base package and build tool, saves what it finds
-# to the package archive (verified by signature and checksum) and opens a pull request into develop on a feature/wolfi-refresh-<date> branch that
+# to the package archive (verified by signature and checksum) and opens a pull request into develop on a feature/wolfi-refresh-<date and time> branch that
 # moves the locks to the new versions. It never merges, never arms auto-merge and never pushes to develop or main: a lane reviews the pull request
-# like any other. The job's own token is read-only plus packages: write (the archive store); the branch, the commit and the pull request are made
+# like any other. The job's own token is read-only plus packages: write (the archive store) and pull-requests: read (the lookup); the branch, the commit and the pull request are made
 # with the auditor App's token, handed to those two steps only.
 on:
   schedule:
@@ -26,6 +26,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      pull-requests: read
     steps:
       # scheduled runs use the default branch, which is not always develop: the branch is named
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,15 +34,16 @@ jobs:
           ref: develop
           persist-credentials: false   # the App token, via gh, is the only push credential
 
-      # An earlier refresh pull request still open means the archive is ahead of develop until it merges: no second one.
+      # An earlier refresh pull request still open means the archive is ahead of develop until it merges: no second one. Only a branch of this
+      # repository counts.
       - name: look for an open refresh pull request
         id: open
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 --json number,headRefName \
-            --jq '[.[] | select(.headRefName | startswith("feature/wolfi-refresh-")) | "#\(.number)"] | join(" ")')
+          open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 --json number,headRefName,isCrossRepository \
+            --jq '[.[] | select((.isCrossRepository | not) and (.headRefName | startswith("feature/wolfi-refresh-"))) | "#\(.number)"] | join(" ")')
           echo "number=${open}" >> "$GITHUB_OUTPUT"
           if [ -n "$open" ]; then
             echo "a refresh pull request is still open (${open}): nothing done" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -96,7 +98,7 @@ jobs:
             exit 0
           fi
           paths=$(git ls-files --modified --others --exclude-standard)
-          branch="feature/wolfi-refresh-$(date -u +%Y-%m-%d)"
+          branch="feature/wolfi-refresh-$(date -u +%Y-%m-%d-%H%M%S)"   # a rerun the same day must not meet the branch of a closed pull request
           base=$(git rev-parse HEAD)
           title="Refresh the build inputs against live Wolfi"
           gh auth setup-git

@@ -89,6 +89,18 @@ t "AC45" "H5: the token in the environment appears nowhere the script wrote (out
 hotfix cve-fix "$D"
 t "AC45" "H1: DIR that exists (the worktree of the run above) is refused: exit 2, nothing changed in it" bash -c "test \"\$(cat '$work/rc')\" = 2 && test \"\$(cat '$D/VERSION')\" = 1.2.4"
 
+# ---- H3: a single-branch clone of develop has no origin/main at all: the branch and VERSION come from the main commit the script just fetched
+world '1.2.3\n'; rm -rf "$C"
+git clone -q --single-branch --branch develop "$O" "$C" 2>/dev/null && ( cd "$C" && echo c >caller-only && git add -A && git commit -q -m local )
+t "AC45" "H3: the single-branch clone really has no origin/main" test -z "$(git -C "$C" for-each-ref refs/remotes/origin/main)"
+before_o=$(origin_refs); hotfix cve-fix "$D"
+main_sha=$(git --git-dir="$O" rev-parse main)
+t "AC45" "H3: a single-branch clone of develop: exit 0, DIR and the new version printed" bash -c "test \"\$(cat '$work/rc')\" = 0 && test \"\$(cat '$work/o')\" = '$D
+1.2.4'"
+t "AC45" "H3: ...hotfix/cve-fix and DIR are at the main commit just fetched, and DIR/VERSION is that commit's next patch" \
+  bash -c "test \"\$(git -C '$C' rev-parse hotfix/cve-fix)\" = '$main_sha' && test \"\$(git -C '$D' rev-parse HEAD)\" = '$main_sha' && test \"\$(cat '$D/VERSION')\" = 1.2.4 && test ! -e '$D/develop-only' && test ! -e '$D/caller-only'"
+t "AC45" "H3: ...refresh.sh saw VERSION 1.2.4 and nothing was pushed" bash -c "grep -qx 'version: 1.2.4' '$work/stub.log' && test \"\$(git --git-dir='$O' for-each-ref | sha256sum)\" = '$before_o' && test ! -e '$work/push.marker'"
+
 # ---- H3: the version arithmetic has no carry between the parts
 for v in "0.4.9|0.4.10" "1.9.99|1.9.100" "10.0.0|10.0.1" "0.0.0|0.0.1"; do
   world "${v%%|*}\\n"; hotfix patch-1 "$D"
