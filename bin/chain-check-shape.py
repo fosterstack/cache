@@ -412,7 +412,7 @@ def script(path):
 
 def signcheck(path):
     """REQ-CHAIN-006-AC1, REQ-REL-011-AC1, REQ-REL-017-AC12: sign-check is the Check stage's signing job: environment sign, the identity token (for the KMS role) and nothing else, it needs build-assemble, check and sign,
-    downloads for the one runner the record folder (witness-check-R into rec-check/R), the results (check-results-R into artifacts/check-results-R) and the list of the records
+    downloads for the one runner the record folder (witness-check-R into rec-check/R/witness-scanners: Check uploads the one directory witness-scanners and upload-artifact strips its name, so the artifact holds the files at its root), the results (check-results-R into artifacts/check-results-R) and the list of the records
     (check-records-R into rec-digests/R), runs ONE `chain-verify.py sign-records --stage check` with that one list and that one record folder (scanners), then signs the runner's staged
     tree once (`bash bin/witness-sign-staged.sh staged/R signed/R`), and uploads signed-witness-check-R carrying signed/R. No download, record, signing step or upload of the arm64 chip's Check records."""
     jobs = load(path).get("jobs") or {}
@@ -429,7 +429,7 @@ def signcheck(path):
         bad.append("sign-check must need exactly build-assemble, check and sign, got %s" % n)
     steps = j.get("steps") or []
     downs = sorted((s["with"].get("name"), s["with"].get("path")) for s in steps if (s.get("uses") or "").startswith("actions/download-artifact@"))
-    check_d = [("witness-check-" + r, "rec-check/" + r) for r in RUNNERS] + [("check-results-" + r, "artifacts/check-results-" + r) for r in RUNNERS] + [("check-records-" + r, "rec-digests/" + r) for r in RUNNERS]
+    check_d = [("witness-check-" + r, "rec-check/%s/witness-%s" % (r, st)) for r in RUNNERS for st in STEPS] + [("check-results-" + r, "artifacts/check-results-" + r) for r in RUNNERS] + [("check-records-" + r, "rec-digests/" + r) for r in RUNNERS]
     build_d = [(n, "witness-build") for n in ("digests", "items")] + [("images", "images"), ("dist", "dist")] + [("check-results-ubuntu-24.04", "check-results/ubuntu-24.04")]   # S2 (cache#912): Build's outputs and the govulncheck stream bin/release-signatures.sh reads
     # Build's apks of both chips are what bin/release-signatures.sh signs: the arm64 apk download is Build's, not a Check record, so it may stay (REQ-REL-017-AC12 is about Check's records)
     want_ds = [sorted(check_d + build_d + [("apk-" + r, "apks/" + r) for r in rs]) for rs in (["ubuntu-24.04"], ["ubuntu-24.04", "ubuntu-24.04-arm"])]
@@ -504,8 +504,13 @@ def graph(path):
     gate = jobs["build-apk"].get("if", "")
     if "verify" in gate or "dry" in gate or "workflow_dispatch" in gate or "refs/heads" in gate or "inputs.mode == 'snapshot'" not in gate or "startsWith(github.ref, 'refs/tags/v')" not in gate:
         bad.append("build-apk's if must hold inputs.mode == 'snapshot' or a v tag ref and name no needs.verify, branch, dispatch or dry run: %r" % gate)
-    if needs("sign") != {"build-assemble", "verify"}:
-        bad.append("sign must need exactly build-assemble and verify, found %s" % sorted(needs("sign")))
+    if needs("sign") != {"build-assemble", "compare", "verify"}:
+        bad.append("sign must need exactly build-assemble, verify and compare (sign must need compare: compare stops the run when the release images are not the candidate), found %s" % sorted(needs("sign")))
+    if "compare" in jobs and "sign" in reach("compare"):
+        bad.append("compare must not need sign, directly or through other jobs (a needs cycle)")
+    for n in ("sign", "sign-check"):
+        if "compare" in jobs and "compare" not in reach(n):
+            bad.append("%s must come after compare (no path from the start reaches a job holding the identity token without passing compare)" % n)
     if "sign-rebuild" in jobs:
         bad.append("release.yml has a job sign-rebuild: Rebuild's record is no stage of the release (REQ-REL-017-AC11)")
     if "uses" in jobs["check"] or "uses" in jobs["check-govulncheck"]:

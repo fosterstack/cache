@@ -130,7 +130,7 @@ jobs:
   build-assemble:
     needs: build-apk
   sign:
-    needs: [build-assemble, verify]
+    needs: [build-assemble, compare, verify]
   rebuild-apk:
     needs: build-assemble
   rebuild-assemble:
@@ -156,7 +156,7 @@ sr += [x for r in RUNNERS for x in ("--expect-digests", "rec-digests/%s/check-re
 sr += [x for r in RUNNERS for s in ("scanners",) for x in ("--record-dir", "rec-check/%s/witness-%s" % (r, s))]
 sign_check = {"needs": ["build-assemble", "check", "sign"], "runs-on": "ubuntu-24.04", "environment": "sign", "permissions": {"contents": "read", "id-token": "write"},
               "steps": [{"uses": CHK, "with": {"persist-credentials": "false"}}]
-                       + [dl("witness-check-" + r, "rec-check/" + r) for r in RUNNERS] + [dl("check-results-" + r, "artifacts/check-results-" + r) for r in RUNNERS] + [dl("check-records-" + r, "rec-digests/" + r) for r in RUNNERS]
+                       + [dl("witness-check-" + r, "rec-check/%s/witness-scanners" % r) for r in RUNNERS] + [dl("check-results-" + r, "artifacts/check-results-" + r) for r in RUNNERS] + [dl("check-records-" + r, "rec-digests/" + r) for r in RUNNERS]
                        + [dl(n, "witness-build") for n in ("digests", "items")] + [dl("images", "images"), dl("dist", "dist")]
                        + [dl("apk-" + r, "apks/" + r) for r in ("ubuntu-24.04", "ubuntu-24.04-arm")] + [dl("check-results-ubuntu-24.04", "check-results/ubuntu-24.04")]
                        + [{"run": "bash bin/install-scanner.sh aws-cli"}, {"run": "printf '%s' \"$DIGESTS\" > digests.json"}, {"run": " ".join(sr)}]
@@ -411,7 +411,9 @@ gm g_signrb  '  release-verify:' '  sign-rebuild:\n    needs: [build-assemble, r
 gm g_apkneeds 'build-apk:\n    if' 'build-apk:\n    needs: verify\n    if'                           'build-apk must need nothing' "REQ-REL-017-AC2 build-apk needs verify (GitHub would skip Build in snapshot mode)"
 gm g_apkgate  "build-apk:\n    if: [^\n]*" "build-apk:\n    if: \${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}" "if must hold" "REQ-REL-017-AC2 a build-apk gate that names needs.verify"
 gm g_apkdry   "build-apk:\n    if: [^\n]*" "build-apk:\n    if: \${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}" "if must hold" "REQ-REL-017-AC2 a build-apk gate that names a dispatch"
-gm g_signnov  'sign:\n    needs: \[build-assemble, verify\]' 'sign:\n    needs: build-assemble'         'sign must need exactly build-assemble and verify' "REQ-REL-017-AC2 sign without verify"
+gm g_signnov  'sign:\n    needs: \[build-assemble, compare, verify\]' 'sign:\n    needs: [build-assemble, compare]'         'sign must need exactly build-assemble' "REQ-REL-017-AC2 sign without verify"
+gm g_signnocmp 'sign:\n    needs: \[build-assemble, compare, verify\]' 'sign:\n    needs: [build-assemble, verify]'  'sign must need compare' "REQ-REL-017-AC10 sign without compare (it would hold the identity token before the release images are proved equal to the candidate)"
+gm g_signcmpcyc 'compare:\n    needs: \[verify, build-assemble\]' 'compare:\n    needs: [verify, build-assemble, sign]' 'compare must not need sign' "REQ-REL-017-AC10 compare waits for sign (a needs cycle)"
 gm g_promo   '  release:\n'                             '  promotion:\n'                                       'no job release'    "AC2 the last stage's job named promotion (the ratified name is release, Q9)"
 gm g_uses    '  check:\n    needs'                      '  check:\n    uses: ./.github/workflows/stage-verify.yml\n    needs' 'not a call of another workflow' "AC2 check calls another workflow"
 gm g_nocheck '  check:\n    needs: \[check-govulncheck, build-assemble\]\n  sign-check:\n    needs: \[build-assemble, check, sign\]\n' '' 'no job check' "AC2 no check job"
@@ -439,6 +441,8 @@ scm sc_nodl2   'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("na
 scm sc_dlarm    'j["steps"].insert(2, {"uses": j["steps"][1]["uses"], "with": {"name": "witness-check-ubuntu-24.04-arm", "path": "rec-check/ubuntu-24.04-arm"}})' 'must download exactly' "AC12 the arm chip's records downloaded (Check has one runner)"
 scm sc_nodl3   'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "check-records-ubuntu-24.04"]' 'must download exactly' "AC12 the one runner's record list is not downloaded"
 scm sc_dlpath  'j["steps"][1]["with"]["path"] = "rec-check/ubuntu-24.04-arm"'                                  'must download exactly' "AC12 the amd64 records downloaded into the arm folder"
+scm sc_dlroot  'j["steps"][1]["with"]["path"] = "rec-check/ubuntu-24.04"'                                         'must download exactly' "AC12 the amd64 records downloaded into rec-check/ubuntu-24.04 (the artifact holds its files at its root, so sign-records would not find witness-scanners)"
+scm sc_recdir  "$SRI"'; j["steps"][i]["run"] = sr.replace("--record-dir rec-check/ubuntu-24.04/witness-scanners", "--record-dir rec-check/ubuntu-24.04")' 'sign-records step must be exactly' "AC12 sign-records with the record folder rec-check/ubuntu-24.04 (not the folder the records were downloaded into)"
 scm sc_dlold   'j["steps"][1]["with"]["name"] = "witness-check"'                                                'must download exactly' "AC1 the records downloaded under the old name witness-check"
 scm sc_dlarm64 'j["steps"][1]["with"] = {"name": "witness-check-arm64", "path": "rec-check/arm64"}'             'must download exactly' "AC12 the records downloaded under the arm64 name"
 scm sc_stage   "$SRI"'; j["steps"][i]["run"] = sr.replace("--stage check", "--stage build")'                       'sign-records step must be exactly' "AC1 sign-records run for the build stage"
