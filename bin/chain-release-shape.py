@@ -83,8 +83,8 @@ def fed_env():
     return {"AWS_ROLE_ARN": FED_ROLE, "AWS_REGION": FED_REGION, "RELEASE_KMS_KEY_REF": m.group(1) if m else "<RELEASE_KEY_REF not found in bin/chain-verify.py>"}
 # the jobs of the chain by their needs (REQ-CHAIN-007-AC11, REQ-REL-017-AC2, AC10, AC12; rulings 1, 2 and 8 of cache#921): job -> exactly the jobs it needs. verify needs nothing (judged apart);
 # build-apk needs nothing (GitHub skips every job after a skipped one and verify is skipped in snapshot mode, so Build runs beside verify; REQ-REL-017-AC2 amended), check-govulncheck needs verify,
-# sign needs build-assemble and verify, rebuild-apk (snapshot mode only) needs only build-assemble
-NEEDS_OF = {"build-apk": set(), "check-govulncheck": {"verify"}, "build-assemble": {"build-apk"}, "sign": {"build-assemble", "verify"}, "rebuild-apk": {"build-assemble"}, "rebuild-assemble": {"rebuild-apk"},
+# sign needs build-assemble, verify and compare (the identity token is held only after compare), rebuild-apk (snapshot mode only) needs only build-assemble
+NEEDS_OF = {"build-apk": set(), "check-govulncheck": {"verify"}, "build-assemble": {"build-apk"}, "sign": {"build-assemble", "compare", "verify"}, "rebuild-apk": {"build-assemble"}, "rebuild-assemble": {"rebuild-apk"},
             "check": {"check-govulncheck", "build-assemble"}, "sign-check": {"build-assemble", "check", "sign"}, "compare": {"verify", "build-assemble"}, "release-verify": {"compare", "sign", "sign-check"},
             "release": {"verify", "compare", "release-verify", "hostile-verdict"}, "merge": {"release"}}
 CHAIN_JOBS = ["verify"] + list(NEEDS_OF)
@@ -589,6 +589,13 @@ def graph(path):
         got = needs_of(jobs[who])
         if got != want:
             bad.append("%s must need exactly %s, found %s (a failed predecessor stops the release)" % (who, ", ".join(sorted(want)), sorted(got)))
+    if "compare" not in needs_of(jobs["sign"]):
+        bad.append("sign must need compare: compare stops the run when the release images are not the candidate, and sign holds the identity token and the KMS key")
+    def _reach(n, seen=()):
+        return {m for x in needs_of(jobs.get(n) or {}) if x in jobs and x not in seen for m in (x, *_reach(x, seen + (n,)))}
+    for n in ("sign", "sign-check"):
+        if "compare" not in _reach(n):
+            bad.append("%s is reachable from the start without passing compare: sign and sign-check run only after compare" % n)
     for n in CHAIN_JOBS:
         j, cond = jobs[n], str(jobs[n].get("if", "")).strip()
         if n in JOBS:

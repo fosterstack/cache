@@ -1211,7 +1211,7 @@ CHAIN_SPEC = {   # job -> exact needs, permissions, if and environment
     "verify": dict(needs=[], perm={"contents": "read", "checks": "read", "packages": "read"}, if_=VERIFY_IF, env=None),
     "build-apk": dict(needs=[], perm=PERM_READ, if_=BUILD_APK_IF, env=None),
     "build-assemble": dict(needs=["build-apk"], perm=PERM_READ, if_=None, env=None),
-    "sign": dict(needs=["build-assemble", "verify"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
+    "sign": dict(needs=["build-assemble", "compare", "verify"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
     "rebuild-apk": dict(needs=["build-assemble"], perm=PERM_READ, if_=REBUILD_IF, env=None),
     "rebuild-assemble": dict(needs=["rebuild-apk"], perm=PERM_READ, if_=REBUILD_IF, env=None),
     "check-govulncheck": dict(needs=["verify"], perm=PERM_READ, if_=CHECK_IF, env=None),
@@ -1359,6 +1359,23 @@ def graph(path):
             continue
         if name in jobs and not reaches_verify(name):
             bad.append("%s does not need verify, directly or through the jobs it needs (REQ-REL-017-AC2)" % name)
+    # the identity token is held only after compare: sign must need compare, and no path from the start reaches sign or sign-check without passing compare (no cycle either)
+    def needs_closure(n, seen=()):
+        out = set()
+        for m in needs_of(jobs.get(n) or {}):
+            if m in jobs:
+                out.add(m)
+                if m not in seen and m != n:
+                    out |= needs_closure(m, seen + (n,))
+        return out
+    if "sign" in jobs and "compare" not in needs_of(jobs["sign"] or {}):
+        bad.append("sign must need compare directly (compare stops the run when the release images are not the candidate; sign holds the identity token and the KMS key)")
+    for name in SIGN_JOBS:
+        if name in jobs and "compare" not in needs_closure(name):
+            bad.append("%s is reachable from the start without passing compare: sign and sign-check hold the identity token and run only after compare" % name)
+    for name in jobs:
+        if name in needs_closure(name):
+            bad.append("job %s is in a needs cycle (compare needs verify and build-assemble only, so sign may need compare)" % name)
     for name in CHAIN:
         job, spec = jobs.get(name), CHAIN_SPEC[name]
         if job is None:

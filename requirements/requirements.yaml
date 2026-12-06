@@ -5472,7 +5472,7 @@ requirements:
       - id: REQ-REL-017-AC10
         given: "release.yml"
         when: "the jobs compare, release-verify and release are read"
-        then: "compare needs verify and build-assemble, holds contents read only and no secret, downloads the verify job's candidate.json and runs bin/release-candidate-compare.sh against Build's digests; release-verify needs compare, sign and sign-check and no longer verifies a Rebuild record or an apk comparison; release needs verify, compare, release-verify and hostile-verdict, so nothing is published unless the image digests are the candidate's"
+        then: "sign needs build-assemble, verify and compare, so no job that holds the release key starts before the images are shown to be the candidate (no path from the start reaches sign or sign-check without passing compare); sign-check downloads the artifact witness-check-ubuntu-24.04 into rec-check/ubuntu-24.04/witness-scanners, because Check uploads the single directory witness-scanners and GitHub strips its name, and runs sign-records with that same --record-dir; compare needs verify and build-assemble, holds contents read only and no secret, downloads the verify job's candidate.json and runs bin/release-candidate-compare.sh against Build's digests; release-verify needs compare, sign and sign-check and no longer verifies a Rebuild record or an apk comparison; release needs verify, compare, release-verify and hostile-verdict, so nothing is published unless the image digests are the candidate's"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC11

@@ -7,8 +7,8 @@ name: Release
 # The jobs that sign (sign and sign-check) are the only ones in the environment sign and the only ones that hold the identity token for the release key's KMS federation: the building and checking jobs hold
 # no key, no token and no secret; their records are made under a throwaway key and trusted by nobody until a sign job checks and signs them.
 #
-# build-apk -> build-assemble ; { build-assemble, verify } -> sign -> hostile-verify -> hostile-verdict ; verify -> check-govulncheck -> check (after build-assemble) ; { build-assemble, check, sign } -> sign-check
-# { verify, build-assemble } -> compare ; { compare, sign, sign-check } -> release-verify ; { verify, compare, release-verify, hostile-verdict } -> release -> merge ; release -> live-test-release
+# build-apk -> build-assemble ; { verify, build-assemble } -> compare ; { build-assemble, compare, verify } -> sign -> hostile-verify -> hostile-verdict ; verify -> check-govulncheck -> check (after build-assemble) ; { build-assemble, check, sign } -> sign-check
+# { compare, sign, sign-check } -> release-verify ; { verify, compare, release-verify, hostile-verdict } -> release -> merge ; release -> live-test-release
 # release-failed needs every job above.
 #
 # The automatic patch release from main is gone: the hotfix flow (v0.4 piece 9, REQ-REL-018) replaces it. Its start is a workflow_dispatch from main with the hotfix branch name: hotfix-check (no key) -> sign-tag (the one job that
@@ -330,7 +330,7 @@ jobs:
   # Sign (REQ-CHAIN-001-AC9): receives Build's records and the artifacts they name, checks them (chain-verify.py sign-records), signs the records with the release key in KMS and then the provenance.
   # The four sign jobs are the only jobs in the environment sign; each runs only on a v* tag push of release.yml itself (guard S).
   sign:
-    needs: [build-assemble, verify]
+    needs: [build-assemble, compare, verify]
     if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
     runs-on: ubuntu-24.04
     environment: sign
@@ -661,7 +661,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: witness-check-ubuntu-24.04
-          path: rec-check/ubuntu-24.04
+          path: rec-check/ubuntu-24.04/witness-scanners
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: check-results-ubuntu-24.04

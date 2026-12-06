@@ -49,7 +49,7 @@ REMOVED = ["decide", "patch-notes", "patch-failed", "sign-rebuild", "release-com
 CHAIN = ["verify", "build-apk", "build-assemble", "sign", "rebuild-apk", "rebuild-assemble", "check-govulncheck", "check", "sign-check", "compare", "release-verify", "release"]
 KMS_ENV = ["AWS_ROLE_ARN", "AWS_REGION", "RELEASE_KMS_KEY_REF"]
 NEEDS = {   # exactly: the lists the spec states, and the unchanged ones of the chain
-    "verify": [], "build-apk": [], "build-assemble": ["build-apk"], "sign": ["build-assemble", "verify"], "rebuild-apk": ["build-assemble"], "rebuild-assemble": ["rebuild-apk"],
+    "verify": [], "build-apk": [], "build-assemble": ["build-apk"], "sign": ["build-assemble", "compare", "verify"], "rebuild-apk": ["build-assemble"], "rebuild-assemble": ["rebuild-apk"],
     "sign-check": ["build-assemble", "check", "sign"],
     "compare": ["verify", "build-assemble"], "release-verify": ["compare", "sign", "sign-check"],
     "release": ["verify", "compare", "release-verify", "hostile-verdict"], "merge": ["release"],
@@ -181,6 +181,14 @@ def reach(jn, seen=None):
 for jn in TAG_PATH:
     if jn not in ("verify", "build-apk", "build-assemble") and jn in jobs and "verify" not in reach(jn):     # Build runs beside verify: a snapshot call skips verify and GitHub skips every job after a skipped one
         bad.append("job %s does not need verify, directly or through the jobs it needs (every job of the tag path but Build starts after verify)" % jn)
+if "sign" in jobs and "compare" not in needs_of(jobs["sign"]):
+    bad.append("sign must need compare: compare stops the run when the release images are not the candidate, and sign holds the identity token and the KMS key")
+for jn in SIGN_JOBS:      # no path from the start reaches a job holding the identity token without passing compare
+    if jn in jobs and "compare" in jobs and "compare" not in reach(jn):
+        bad.append("job %s is reachable without passing compare: sign and sign-check run only after compare" % jn)
+for jn in jobs:
+    if jn in reach(jn):
+        bad.append("job %s is in a needs cycle (compare needs verify and build-assemble only)" % jn)
 if "check-govulncheck" in jobs and "check-govulncheck" in needs_of(jobs["check-govulncheck"]):
     bad.append("check-govulncheck needs itself")
 for jn in CHAIN:
@@ -322,6 +330,9 @@ if sc:
     recs = re.findall(r"--record-dir (\S+)", t)
     if recs != ["rec-check/ubuntu-24.04/witness-scanners"]:
         bad.append("sign-check does not sign exactly the one record rec-check/ubuntu-24.04/witness-scanners: %s" % recs)
+    wc_ = [(n, p) for n, p in downloads(sc) if n == "witness-check-ubuntu-24.04"]
+    if wc_ != [("witness-check-ubuntu-24.04", "rec-check/ubuntu-24.04/witness-scanners")]:
+        bad.append("sign-check must download witness-check-ubuntu-24.04 into exactly rec-check/ubuntu-24.04/witness-scanners (Check uploads the one directory witness-scanners and upload-artifact strips its name, so the artifact holds the files at its root): %s" % wc_)
     if len(re.findall(r"--expect-digests", t)) != 1:
         bad.append("sign-check does not pass exactly one --expect-digests list (one record)")
     if len(re.findall(r"bin/witness-sign-staged\.sh", t)) != 1:
@@ -956,6 +967,12 @@ case_ build-apk-needs-verify  bad "job build-apk needs" "$J['build-apk']['needs'
 case_ build-apk-needs-sign    bad "job build-apk needs" "$J['build-apk']['needs'] = 'check'"
 case_ sign-without-verify     bad "job sign needs" "$J['sign']['needs'] = ['build-assemble']"
 case_ sign-only-verify        bad "job sign needs" "$J['sign']['needs'] = ['verify']"
+case_ sign-without-compare    bad "sign must need compare" "$J['sign']['needs'] = ['build-assemble', 'verify']"
+case_ sign-compare-only       bad "job sign needs" "$J['sign']['needs'] = ['compare']"
+case_ sign-compare-extra      bad "job sign needs" "$J['sign']['needs'] = ['build-assemble', 'verify', 'compare', 'check']"
+case_ compare-needs-sign-cycle bad "needs cycle" "$J['compare']['needs'] = ['verify', 'build-assemble', 'sign']"
+case_ sign-check-download-root bad "sign-check must download witness-check-ubuntu-24.04 into exactly rec-check/ubuntu-24.04/witness-scanners" "hit(s['with'].__setitem__('path', 'rec-check/ubuntu-24.04') for s in $J['sign-check']['steps'] if (s.get('with') or {}).get('name') == 'witness-check-ubuntu-24.04')"
+case_ sign-check-record-dir-root bad "sign-check does not sign exactly the one record" "hit(s.__setitem__('run', s['run'].replace('--record-dir rec-check/ubuntu-24.04/witness-scanners', '--record-dir rec-check/ubuntu-24.04')) for s in $J['sign-check']['steps'] if 'sign-records' in (s.get('run') or ''))"
 case_ sign-check-no-check     bad "job sign-check needs" "$J['sign-check']['needs'] = ['build-assemble', 'sign']"
 case_ sign-check-needs-rebuild bad "job sign-check needs" "$J['sign-check']['needs'] = ['build-assemble', 'check', 'sign', 'rebuild-assemble']"
 case_ check-not-after-govulncheck bad "job check must need at least" "$J['check']['needs'] = ['build-assemble']"

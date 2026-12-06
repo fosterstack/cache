@@ -644,10 +644,12 @@ else:
         _m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", str(bj.get("if", "")).strip(), re.S)
         if not _m or {re.sub(r"\s+", " ", t).strip() for t in _m.group(1).split("||")} != {"inputs.mode == 'snapshot'", TAGCONJ}:
             bad.append("the build-apk job's if must be exactly inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') (no needs.verify, no branch push, no dispatch, no dry run): %r" % bj.get("if"))
-        # sign needs exactly build-assemble and verify; every other job of the tag path reaches verify through the jobs it needs (Build and Rebuild are exempt)
-        if "sign" in jobs and sorted(need(jobs["sign"])) != ["build-assemble", "verify"]: bad.append("the sign job must need exactly build-assemble and verify: %r" % need(jobs["sign"]))
+        # sign needs exactly build-assemble, verify and compare; every other job of the tag path reaches verify through the jobs it needs (Build and Rebuild are exempt)
+        if "sign" in jobs and sorted(need(jobs["sign"])) != ["build-assemble", "compare", "verify"]: bad.append("the sign job must need exactly build-assemble, verify and compare (sign must need compare): %r" % need(jobs["sign"]))
         def _reach(n, seen=()):
             return {m for x in need(jobs.get(n) or {}) if x not in seen for m in (x, *_reach(x, seen + (n,)))}
+        for sj_ in ("sign", "sign-check"):
+            if sj_ in jobs and "compare" in jobs and "compare" not in _reach(sj_): bad.append("the job %s is reachable without passing compare: the identity token is held only after compare" % sj_)
         for jn in jobs:
             if jn in ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble"): continue
             if "verify" not in _reach(jn): bad.append("the job %s does not reach verify through the jobs it needs (REQ-REL-017-AC2)" % jn)
@@ -786,7 +788,7 @@ jobs:
           name: hostile-attempts
           path: attempts
   sign:
-    needs: [build-assemble, verify]
+    needs: [build-assemble, compare, verify]
     if: \${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
     runs-on: ubuntu-24.04
     environment: sign
@@ -1260,12 +1262,12 @@ d=$(mk w_hostilejob); pymut "$(rel "$d")" "      - name: hostile step
           path: attempts
 " "" ; wexpect caught "wiring: the hostile step is gone from build-assemble" "$d"
 d=$(mk w_hostilemoved); pymut "$(rel "$d")" "  sign:
-    needs: [build-assemble, verify]" "  other:
+    needs: [build-assemble, compare, verify]" "  other:
     runs-on: ubuntu-24.04
     steps:
       - run: bash bin/chain-hostile-step.sh
   sign:
-    needs: [build-assemble, verify]"; wexpect caught "wiring: the hostile step is also a step of another job" "$d"
+    needs: [build-assemble, compare, verify]"; wexpect caught "wiring: the hostile step is also a step of another job" "$d"
 d=$(mk w_noup); pymut "$(rel "$d")" "          name: hostile-attempts
           path: attempts" "          name: other
           path: attempts"; wexpect caught "wiring: attempts are not uploaded for the verifier" "$d"
@@ -1334,8 +1336,9 @@ d=$(mk w_buildalways); jobmut "$(rel "$d")" build-apk "\${{ inputs.mode == 'snap
 d=$(mk w_buildnosnap); jobmut "$(rel "$d")" build-apk "inputs.mode == 'snapshot' || " ""; wexpect caught "wiring: the build gate leaves out the snapshot call (the callers' snapshot build would never start)" "$d"
 d=$(mk w_buildnotag); jobmut "$(rel "$d")" build-apk " || startsWith(github.ref, 'refs/tags/v')" ""; wexpect caught "wiring: the build gate leaves out the tag" "$d"
 d=$(mk w_buildbranch); jobmut "$(rel "$d")" build-apk "\${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}" "\${ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'push' }"; wexpect caught "wiring: the build gate also lets a branch push build" "$d"
-d=$(mk w_signnoverify); jobmut "$(rel "$d")" sign "    needs: [build-assemble, verify]" "    needs: build-assemble"; wexpect caught "wiring: sign does not need verify" "$d"
-d=$(mk w_signneedsmore); jobmut "$(rel "$d")" sign "    needs: [build-assemble, verify]" "    needs: [build-assemble, verify, check-govulncheck]"; wexpect caught "wiring: sign needs more than build-assemble and verify" "$d"
+d=$(mk w_signnoverify); jobmut "$(rel "$d")" sign "    needs: [build-assemble, compare, verify]" "    needs: [build-assemble, compare]"; wexpect caught "wiring: sign does not need verify" "$d"
+d=$(mk w_signnocompare); jobmut "$(rel "$d")" sign "    needs: [build-assemble, compare, verify]" "    needs: [build-assemble, verify]"; wexpect caught "wiring: sign does not need compare (sign must need compare)" "$d"
+d=$(mk w_signneedsmore); jobmut "$(rel "$d")" sign "    needs: [build-assemble, compare, verify]" "    needs: [build-assemble, verify, check-govulncheck]"; wexpect caught "wiring: sign needs more than build-assemble and verify" "$d"
 d=$(mk w_viabuild); printf '  scan-via-build:\n    needs: build-assemble\n    if: ${{ inputs.mode != '"'"'snapshot'"'"' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo scan\n' >> "$(rel "$d")"
 wexpect caught "wiring: a job that reaches verify only through Build no longer reaches it (Build runs beside verify)" "$d"
 d=$(mk w_nosignrec); pymut "$(rel "$d")" " --policy policy.json" ""; wexpect caught "wiring: the key attempt is graded without Sign's record (a key found on the runner would be judged by its text)" "$d"

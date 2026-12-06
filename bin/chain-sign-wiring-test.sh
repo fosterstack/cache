@@ -3471,7 +3471,11 @@ else:
     gate = str((jobs.get("build-apk") or {}).get("if", ""))
     if "needs.verify" in gate or "dry-run" in gate or "workflow_dispatch" in gate or "refs/heads" in gate: bad.append("the build-apk gate names needs.verify, a dry run, a dispatch or a branch")
     if "inputs.mode == 'snapshot'" not in gate or "startsWith(github.ref, 'refs/tags/v')" not in gate: bad.append("the build-apk gate must hold inputs.mode == 'snapshot' or a v tag ref")
-    if sorted(needs("sign")) != ["build-assemble", "verify"]: bad.append("sign must need exactly build-assemble and verify, found %s" % needs("sign"))
+    if sorted(needs("sign")) != ["build-assemble", "compare", "verify"]: bad.append("sign must need exactly build-assemble, verify and compare (sign must need compare), found %s" % needs("sign"))
+    def reaches_compare(j, seen=()):
+        return any(x == "compare" or (x not in seen and reaches_compare(x, seen + (j,))) for x in needs(j))
+    for j in ("sign", "sign-check"):
+        if j in jobs and "compare" in jobs and not reaches_compare(j): bad.append("%s is reachable without passing compare: the identity token is held only after compare" % j)
 for j in SNAPSHOT_ONLY:
     if j in jobs and str(jobs[j].get("if", "")).strip() != "${{ inputs.mode == 'snapshot' }}": bad.append("%s does not run in snapshot mode only" % j)
 for j in NO_CREDENTIAL:
@@ -3497,7 +3501,8 @@ PY
   tg caught "$work/rel-$1.yml" "AC2 mutation: $2 is caught" "$3"
 }
 tgmut buildneedsverify "build-apk with needs verify" "Build needs" 'L = t.split("\n"); i = L.index("  build-apk:"); L.insert(i + 1, "    needs: verify"); n = "\n".join(L)'
-tgmut signnoverify "sign without verify in its needs" "sign must need exactly" 'n = t.replace("    needs: [build-assemble, verify]\n", "    needs: [build-assemble]\n", 1)'
+tgmut signnoverify "sign without verify in its needs" "sign must need exactly" 'n = t.replace("    needs: [build-assemble, compare, verify]\n", "    needs: [build-assemble, compare]\n", 1)'
+tgmut signnocompare "sign without compare in its needs" "sign must need compare" 'n = t.replace("    needs: [build-assemble, compare, verify]\n", "    needs: [build-assemble, verify]\n", 1)'
 tgmut gateverify "a build-apk gate that names needs.verify" "build-apk gate names" 'n = t.replace("    if: ${{ inputs.mode == \x27snapshot\x27 || startsWith(github.ref, \x27refs/tags/v\x27) }}\n    runs-on: ${{ matrix.runner }}", "    if: ${{ !cancelled() && (inputs.mode == \x27snapshot\x27 || needs.verify.result == \x27success\x27 || startsWith(github.ref, \x27refs/tags/v\x27)) }}\n    runs-on: ${{ matrix.runner }}", 1)'
 tgmut checkgone "check no longer reaching verify (check-govulncheck needs dropped)" "does not need verify" 'L = t.split("\n"); i = L.index("  check-govulncheck:"); k = next(x for x in range(i + 1, len(L)) if L[x].startswith("    needs:")); del L[k]; n = "\n".join(L)'
 tgmut nopush "a branch push as a second trigger" "tag push and workflow_call only" 'n = t.replace("tags:", "branches: [main]\n    tags:", 1)'
