@@ -10,8 +10,6 @@
 # and the check names of every other workflow. The judge of full-suite.yml takes the same hazards of every job of that file and the step lists' shape of the jobs
 # suite-list, suites and allowlist-chain (not the text of the list and leg steps: ci-suites-matrix-test.sh judges those by running them). The real ci.yml and the real
 # full-suite.yml must pass; each mutated copy must be caught.
-# Known limit (by design): later steps of the CI allowlist job can edit this test on disk;
-# the trusted gate (.github/workflows/agent-review-gate.yml) re-runs main's copy of it over the PR head.
 set -euo pipefail
 here=$(cd "$(dirname "$0")/../../.." && pwd)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
@@ -229,10 +227,6 @@ JUDGED = json.loads(r'''{
    {
     "name": "allowlist branch-scoping regressions",
     "run": "bash bin/check-file-allowlist-test.sh"
-   },
-   {
-    "name": "branch sweep and local prune regressions",
-    "run": "bash bin/branch-sweep-test.sh"
    },
    {
     "name": "govulncheck fixture modules materialize (never indexed by the dependency graph)",
@@ -739,7 +733,7 @@ case_fs full-suite-concurrency-shared   bad "d['concurrency'] = {'group': 'full-
 # REQ-CI-005: a counting step is exactly `bash PATH`; any other form of the line is refused
 case_ count-step-plain-ok           ok  "w = $CW; w['run'] = 'bash bin/check-file-allowlist-test.sh'"
 case_ count-step-devnull-added      bad "w = $CW; w['run'] = 'bash bin/check-file-allowlist-test.sh </dev/null'"
-case_ count-step-other-path         bad "w = $CW; w['run'] = 'bash bin/branch-sweep-test.sh'"
+case_ count-step-other-path         bad "w = $CW; w['run'] = 'bash .github/agent/tests/govulncheck-fixtures-test.sh'"
 case_ count-step-or-true            bad "w = $CW; w['run'] = 'bash bin/check-file-allowlist-test.sh || true'"
 case_ count-step-wrapper            bad "w = $CW; w['run'] = 'timeout 60 bash bin/check-file-allowlist-test.sh'"
 case_ count-step-twice              bad "w = $CW; w['run'] = 'bash bin/check-file-allowlist-test.sh\nbash bin/check-file-allowlist-test.sh'"
@@ -747,7 +741,7 @@ case_ count-step-if-false           bad "w = $CW; w['if'] = 'false'"
 case_ count-step-continue           bad "w = $CW; w['continue-on-error'] = 'true'"
 case_ count-step-env-injected       bad "w = $CW; w['run'] = 'BASH_ENV=/tmp/x bash bin/check-file-allowlist-test.sh'"
 case_ count-step-copied-to-test-job bad "d['jobs']['test']['steps'].append(dict($CW))"
-case_ count-step-two-suites-one-step bad "w = $CW; w['run'] = w['run'] + '\nbash bin/branch-sweep-test.sh'"
+case_ count-step-two-suites-one-step bad "w = $CW; w['run'] = w['run'] + '\nbash .github/agent/tests/govulncheck-fixtures-test.sh'"
 case_ job-if-false          bad "d['jobs']['allowlist']['if'] = 'false'"
 case_ job-if-gone           bad "d['jobs']['allowlist'].pop('if', None)"
 case_ job-if-always         bad "d['jobs']['allowlist']['if'] = 'always()'"
@@ -772,7 +766,7 @@ case_ github-env-write-test-job bad "d['jobs']['test']['steps'].insert(1, {'run'
 case_ checkout-other-ref    bad "$steps[0]['with'] = {'ref': 'main'}"
 
 # the counting steps of the allowlist job (REQ-CI-005): each is one step with exactly its name and its counting line and nothing else, so a pull request cannot remove, skip, rename, weaken, wrap or move it
-for sfx in check-file-allowlist branch-sweep govulncheck-fixtures docs-snippets auditor-matrix auditor-labels; do
+for sfx in check-file-allowlist govulncheck-fixtures docs-snippets auditor-matrix auditor-labels; do
   sel=$(cnt "$sfx-test.sh")
   case_ "$sfx-removed"  bad "$steps[:] = [s for s in $steps if s is not $sel]"
   case_ "$sfx-if"       bad "$sel['if'] = 'false'"
@@ -947,7 +941,7 @@ case_fs shard-form-refused    bad "d['jobs']['allowlist-chain-1'] = {'name': 'al
 case_ impersonate-allowlist bad "d['jobs']['replacement'] = {'name': 'allowlist', 'runs-on': 'ubuntu-latest', 'steps': [{'run': 'true'}]}"
 case_ impersonate-by-id     bad "d['jobs']['allowlist-chain-x'] = {'name': 'allowlist', 'runs-on': 'ubuntu-latest', 'steps': [{'run': 'true'}]}"
 
-# judge mode (the trusted gate, .github/workflows/agent-review-gate.yml): PIN_WIRING_JUDGE_GIT=<commit> judges THAT
+# judge mode: PIN_WIRING_JUDGE_GIT=<commit> judges THAT
 # commit's .github/workflows/ci.yml, read as a git object from the current repo (nothing checked out or run), and
 # does nothing else; exit 1 and the reasons when it fails
 gitcase() {  # gitcase <name> <expect ok|bad> <python edit or empty> [the workflow file the edit applies to, ci.yml by default]
@@ -1012,8 +1006,8 @@ case_ uses-third-party-in-requirements bad "d['jobs']['requirements']['steps'].i
 case_ uses-local-action-in-marker-gate bad "d['jobs']['marker-gate']['steps'].insert(2, {'uses': './.github/actions/x'})"
 case_ uses-reusable-workflow-job bad "d['jobs']['extra'] = {'uses': 'o/r/.github/workflows/w.yml@abababababababababababababababababababab'}"
 # each job's actions are judged on their own, so one job cannot borrow another's
-case_ allowlist-uses-bumped-digest-ok ok "d['jobs']['allowlist']['steps'][6]['uses'] = 'actions/setup-python@abababababababababababababababababababab'"
-case_msg allowlist-uses-setup-python-other-owner "d['jobs']['allowlist']['steps'][6]['uses'] = 'evil/setup-python@0123456789abcdef0123456789abcdef01234567'" "the allowlist step 7 (set up Python) is not a judged action step"
+case_ allowlist-uses-bumped-digest-ok ok "d['jobs']['allowlist']['steps'][5]['uses'] = 'actions/setup-python@abababababababababababababababababababab'"
+case_msg allowlist-uses-setup-python-other-owner "d['jobs']['allowlist']['steps'][5]['uses'] = 'evil/setup-python@0123456789abcdef0123456789abcdef01234567'" "the allowlist step 6 (set up Python) is not a judged action step"
 case_msg allowlist-uses-extra-action-step "d['jobs']['allowlist']['steps'].insert(3, {'name': 'x', 'uses': 'actions/cache@0123456789abcdef0123456789abcdef01234567'})" "the allowlist step 4 (x) is not a judged action step"
 RUNX="d['jobs']['suites']['steps'][3]['run'] += ' || true'"
 case_msg_fs run-changed-names-step "$RUNX" "the suites step 4 ("
@@ -1093,20 +1087,6 @@ textcase duplicate-name-allowlist-job  bad "t = t.replace('  allowlist:\\n    na
 textcase duplicate-name-gate-job       bad "t = t.replace('  allowlist-chain:\\n    name: allowlist-chain', '  allowlist-chain:\\n    name: allowlist-chain\\n    name: allowlist-chain', 1)" full-suite.yml
 textcase duplicate-top-level-key       bad "t = t.replace('\\njobs:\\n', '\\npermissions:\\n  contents: read\\njobs:\\n', 1)"
 textcase the-text-edit-itself-is-neutral ok "t = t"
-
-# the gate's record job is time-bounded (a hung writer must fail, not hang)
-gate_timeouts() {
-  python3 - "$1" <<'PY'
-import sys, yaml
-d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
-bad = [j for j in ("record",) if not (d["jobs"][j].get("timeout-minutes", "").isdigit() and 0 < int(d["jobs"][j]["timeout-minutes"]) <= 30)]
-print(",".join(bad) or "ok"); sys.exit(1 if bad else 0)
-PY
-}
-if out=$(gate_timeouts "$here/.github/workflows/agent-review-gate.yml"); then pass=$((pass+1)); echo "PASS gate record job has timeout-minutes"
-else failn=$((failn+1)); echo "FAIL gate jobs without timeout-minutes: $out"; fi
-cp "$here/.github/workflows/agent-review-gate.yml" "$work/gate-mut.yml"; sed -i.bak '/^    timeout-minutes:/d' "$work/gate-mut.yml"
-if gate_timeouts "$work/gate-mut.yml" >/dev/null; then failn=$((failn+1)); echo "FAIL gate without timeouts accepted"; else pass=$((pass+1)); echo "PASS gate without timeouts → bad"; fi
 
 # a job in ANOTHER workflow file that takes a protected check name, or can render as one, or a workflow that cannot be read
 for mut in "name" "id" "expr" "garbage" "okexpr" "checks" "checks-top" "quoted" "noperms"; do

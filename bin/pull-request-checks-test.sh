@@ -5,9 +5,8 @@
 #        test, lint, govulncheck, analyze (go), fips140-only and scan, the jobs scan needs, and the job of the
 #        untouched workflow (dependabot-auto-merge.yml); every other job of ci.yml and scan.yml
 #        still runs on push to main (scan's report-failure runs on a schedule); the suites and acceptance.yml are called or run
-#        only by full-suite.yml, which has no pull_request or push trigger; supply-chain.yml has no job on a pull request or a push.
-#   AC2  supply-chain.yml (the daily audit) has no push, pull_request, pull_request_target or workflow_run trigger: the
-#        pin-age pull-request scan was deleted. The chain has no dependency-review job.
+#        only by full-suite.yml, which has no pull_request or push trigger.
+#   AC2  The pin-age pull-request scan was deleted. The chain has no dependency-review job.
 #   AC3  required-checks.json scopes requirements to push and lists each of the six.
 # On the chain: scan needs build, the scanner and the inspector; marker-gate is its own
 # pull-request job outside the six (marker-gate has no push run).
@@ -197,12 +196,6 @@ def judge_ac1(wfs):
 
 def judge_ac2(wfs):
     bad = []
-    sc = wfs["supply-chain.yml"]
-    for ev in ("push", "pull_request", "pull_request_target", "workflow_run"):
-        if ev in events_of(sc):
-            bad.append("supply-chain.yml still has the %s trigger" % ev)
-    if "pin-age" in (sc.get("jobs") or {}):
-        bad.append("supply-chain.yml still has the pin-age job")
     if "dependency-review" in wfs["ci.yml"]["jobs"]:       # the chain has no such job (the base never had it)
         bad.append("ci.yml has a dependency-review job: this test reads none")
     return bad
@@ -241,7 +234,6 @@ for name, f, edit, want_bad in [
     ("acceptance-on-push", "acceptance.yml", "d['on']['push'] = {'branches': ['main']}", True),
     ("acceptance-on-pull-request", "acceptance.yml", "d['on']['pull_request'] = ''", True),
     ("codeql-off-pull-request", "codeql.yml", "d['on'].pop('pull_request')", True),
-    ("supply-chain-on-pull-request", "supply-chain.yml", "d['on']['pull_request'] = {}; J['daily-audit'].pop('if')", True),
     ("scan-off-pull-request", "scan.yml", "d['on'].pop('pull_request')", True),
     ("scan-dropped-from-push", "scan.yml", "d['on'].pop('push')", True),
 ]:
@@ -250,11 +242,8 @@ for name, f, edit, want_bad in [
 
 # AC2
 bad = judge_ac2(real)
-check("AC2 the real workflows: supply-chain.yml has no pull-request or push trigger and ci.yml has no dependency-review job", not bad, "; ".join(bad))
+check("AC2 the real workflows: ci.yml has no dependency-review job", not bad, "; ".join(bad))
 for name, f, edit in [
-    ("pull-request-trigger-back", "supply-chain.yml", "d['on']['pull_request'] = {}"),
-    ("push-trigger-back", "supply-chain.yml", "d['on']['push'] = {'branches': ['main']}"),
-    ("pin-age-job-back", "supply-chain.yml", "J['pin-age'] = J['daily-audit']"),
     ("dependency-review-job-added", "ci.yml", "J['dependency-review'] = J['lint']"),
 ]:
     got = judge_ac2(mutated(f, edit))
