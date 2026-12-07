@@ -5,7 +5,7 @@ We scan our images at three points, with five vulnerability scanners in all. We 
 | Where | When | Scanners |
 |---|---|---|
 | Every change we push, on any branch | before it can merge into our code | Grype and OSV-Scanner scan every image, and OSV-Scanner also scans the Go libraries our code uses. A finding of any severity stops the merge, unless one of our VEX statements covers it. govulncheck checks our Go code and does not read our VEX statements: a finding in code our program calls stops the merge. |
-| Every release | before it is signed | Amazon Inspector, Docker Scout and Google Artifact Analysis scan the exact images the release built. Google scans only the amd64 images. A finding of any severity stops the release, unless one of our VEX statements covers it. A scanner that could not scan its images also stops the release. |
+| Every release | before it is signed | Amazon Inspector, Docker Scout and Google Artifact Analysis scan the exact images the release built. Google Artifact Analysis scans only the amd64 images, in this scan and in the daily scan below. A finding of any severity stops the release, unless one of our VEX statements covers it. A scanner that could not scan its images also stops the release. |
 | The images of our latest release | every day | All five scanners: Grype, OSV-Scanner, Amazon Inspector, Docker Scout and Google Artifact Analysis |
 
 The five scanners use different vulnerability databases.
