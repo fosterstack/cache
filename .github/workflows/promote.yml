@@ -9,8 +9,8 @@ name: Promote
 #     cut release/vX.Y and open the VERSION bump pull request on develop, the personas on the candidate, then cleanup.
 #   workflow_run (CI completed on a release/** branch, which only a bugfix push makes): the personas on the new
 #     candidate, then acceptance on it, then cleanup.
-# Cleanup (REQ-PROMOTE-001-AC9) deletes the CI tags and candidate packages behind the promoted commit
-# once every gate has passed.
+# Cleanup (REQ-PROMOTE-001-AC9) keeps the CI tag and candidates of the latest commit of develop and of each release and hotfix
+# branch (the owner's rule), because a release branch waits for his tag and a hotfix release compares its rebuild with them.
 # The personas job holds the model identity token and the persona-uat environment, gated by PERSONA_UAT_ENABLED.
 on:
   workflow_dispatch:
@@ -118,6 +118,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
+      contents: read
       packages: read
     strategy:
       fail-fast: false
@@ -127,7 +128,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
 
       - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
@@ -399,6 +399,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
+      contents: read
       packages: read
     strategy:
       fail-fast: false
@@ -406,9 +407,9 @@ jobs:
         suite: [gradle, maven, egress, k8s]
         os: [ubuntu-24.04, ubuntu-24.04-arm]
     steps:
+      # no ref: the script is the workflow's own commit, never a commit a CI run chose; the candidate comes by digest
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
 
       - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
@@ -435,11 +436,8 @@ jobs:
           export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
           bash bin/check-acceptance.sh "$SUITE" --digests digests.json --images images --out acceptance-out
 
-
-  # Release to main and the end of every promotion: once every gate has passed, the CI tags behind the promoted commit
-  # and their candidate packages go; the tag on the promoted commit and its candidates stay.
   cleanup:
-    needs: [plan, personas, acceptance-release]
+    needs: [personas, acceptance-release]
     if: >-
       ${{ !cancelled() && (needs.acceptance-release.result == 'success' ||
       (github.event_name == 'workflow_dispatch' && needs.personas.result == 'success')) }}
@@ -448,33 +446,36 @@ jobs:
       contents: write
       packages: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.commit }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: delete the CI tags and their candidate packages, except the promoted commit's
+      - name: delete the CI tags and candidate packages of every commit but the kept ones
         env:
-          COMMIT: ${{ needs.plan.outputs.commit }}
-          TAG: ${{ needs.plan.outputs.tag }}
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # CI's tags are X.Y.Z-g<hash>; the owner's tags start with v
-          old=$(git tag --merged "$COMMIT" --list '[0-9]*-g*' | grep -vxF "$TAG" || true)
-          for t in $old; do
-            gh api -X DELETE "repos/${REPO}/git/refs/tags/${t}"
-          done
-          # a package version goes when every tag it carries is a deleted tag, with or without -fips
-          doomed=$(for t in $old; do printf '%s\n%s-fips\n' "$t" "$t"; done)
           package=orgs/fosterstack/packages/container/cache-candidates/versions
+          tags=$(gh api --paginate "repos/${REPO}/git/matching-refs/tags" --jq '.[].ref | ltrimstr("refs/tags/")')
           versions=$(gh api --paginate "$package" \
             --jq '.[] | select(.metadata.container.tags | length > 0)
               | [.id, (.metadata.container.tags | join(" "))] | @tsv')
-          while IFS=$'\t' read -r id tags; do
+          # the branch heads are read last: a push that lands during the cleanup is a head by now, and its candidate stays
+          develop=$(gh api "repos/${REPO}/git/ref/heads/develop" --jq .object.sha)
+          release=$(gh api --paginate "repos/${REPO}/git/matching-refs/heads/release/" --jq '.[].object.sha')
+          hotfix=$(gh api --paginate "repos/${REPO}/git/matching-refs/heads/hotfix/" --jq '.[].object.sha')
+          kept() {
+            local sha
+            for sha in $develop $release $hotfix; do [[ $sha == "$1"* ]] && return 0; done
+            return 1
+          }
+          # a CI tag is X.Y.Z-g<start of its commit>, with -fips on the second image; the owner's tags start with v
+          goes() {
+            local t=${1%-fips}
+            case $t in [0-9]*.[0-9]*.[0-9]*-g[0-9a-f]*) ! kept "${t##*-g}" ;; *) return 1 ;; esac
+          }
+          while IFS=$'\t' read -r id vtags; do
             [ -n "$id" ] || continue
-            for t in $tags; do grep -qxF "$t" <<<"$doomed" || continue 2; done
+            for t in $vtags; do goes "$t" || continue 2; done
             gh api -X DELETE "${package}/${id}"
           done <<<"$versions"
+          for t in $tags; do
+            if goes "$t"; then gh api -X DELETE "repos/${REPO}/git/refs/tags/${t}"; fi
+          done
