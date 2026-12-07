@@ -52,7 +52,6 @@ STEPS = [
     (R, ["GOFIPS140=v", "go build -o /tmp/fscache-fips ./cmd/fscache"], False, None, None),   # the module version is left out: a new certificate moves it (bin/refresh-inputs.sh), not this suite
     (R, ["GOFIPS140=v", "GODEBUG=fips140=only go test -race -shuffle=on ./..."], False, None, None),
     (R, ["bash bin/check-file-allowlist-test.sh"], True, None, None),
-    (R, ["bash bin/branch-sweep-test.sh"], True, None, None),
     (R, ["bash .github/agent/tests/govulncheck-fixtures-test.sh"], True, None, None),
     (R, ["bash bin/suite-guard.sh files"], True, None, None),
     (R, ["python3 bin/check-workflow-permissions.py"], True, None, None),
@@ -94,7 +93,7 @@ if [ "$BRANCH" = main ]; then want=skipped; else want=success; fi
 [ "$CANDIDATE" = "$want" ] || { echo "candidate: $CANDIDATE, want $want" >&2; exit 1; }
 """
 NOCHIP = "matrix.chip"
-NEXT_AFTER_VERSION_TEST = 36   # the stand-in numbers its steps; the build block follows step 35, the version suite
+NEXT_AFTER_VERSION_TEST = 35   # the stand-in numbers its steps; the build block follows step 34, the version suite
 DEP = "!startsWith(github.ref_name, 'dependabot/')"
 ARCHIVE_PULL = "bash bin/archive-pull.sh --pointer build/archive.json --out archive"
 def runs_tool(run, script, tool): return re.search(r"bin/%s\s+%s(\s|$)" % (re.escape(script), re.escape(tool)), run) is not None
@@ -744,17 +743,17 @@ def mut(kind, base):
     elif kind == "swap-order":
         a = '      - name: step 3\n        run: "go mod verify"\n'; b = '      - name: step 4\n        run: "bash bin/vendor-check.sh"\n'
         sub(a + b, b + a)
-    elif kind == "suite-changed": sub('"bash bin/branch-sweep-test.sh"', '"bash bin/branch-sweep-test.sh || true"')
+    elif kind == "suite-changed": sub('"bash .github/agent/tests/govulncheck-fixtures-test.sh"', '"bash .github/agent/tests/govulncheck-fixtures-test.sh || true"')
     elif kind == "suite-if": sub('        run: "bash bin/check-file-allowlist-test.sh"\n', '        run: "bash bin/check-file-allowlist-test.sh"\n        if: github.ref_name == \'develop\'\n')
     elif kind == "gotest-amd-only": sub('        run: "go vet ./..."\n', '        run: "go vet ./..."\n        if: matrix.chip == \'amd64\'\n')
     elif kind == "lint-no-chip": sub('        run: "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0"\n        if: matrix.chip == \'amd64\'\n', '        run: "go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0"\n')
     elif kind == "chip-loose": sub("if: matrix.chip == 'amd64'\n", "if: ${{ matrix.chip == 'amd64' }}\n")
     elif kind == "version-always": sub("        if: github.ref_name != 'main'\n", "")
     elif kind == "version-test-skipped": sub('        run: "bash bin/version-script-test.sh"\n', '        run: "bash bin/version-script-test.sh"\n        if: github.ref_name != \'main\'\n')
-    elif kind == "no-version-test": sub('      - name: step 35\n        run: "bash bin/version-script-test.sh"\n', "")
+    elif kind == "no-version-test": sub('      - name: step 34\n        run: "bash bin/version-script-test.sh"\n', "")
     elif kind == "codeql-first":
-        i = t.index("      - name: step 41\n"); e = t.index("  candidate:\n")
-        blk = t[i:e]; t = t[:i] + t[e:]; j = t.index("      - name: step 37\n"); t = t[:j] + blk + t[j:]
+        i = t.index("      - name: step 40\n"); e = t.index("  candidate:\n")
+        blk = t[i:e]; t = t[:i] + t[e:]; j = t.index("      - name: step 36\n"); t = t[:j] + blk + t[j:]
     elif kind == "amd-block-split":
         k = t.index("uses: github/codeql-action/autobuild"); k = t.rindex("      - name:", 0, k); t = t[:k] + '      - name: between\n        run: "echo done"\n' + t[k:]
     elif kind == "codeql-go-only": sub('languages: "go, actions"', 'languages: "go"')

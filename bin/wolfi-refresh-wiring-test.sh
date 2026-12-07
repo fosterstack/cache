@@ -12,7 +12,7 @@
 # proves: REQ-REFRESH-001-AC34
 # proves: REQ-REFRESH-001-AC44
 # proves: REQ-UAT-001-AC6
-# wolfi-refresh.yml is the daily refresh of the build inputs (it took the refresh job over from go-freshness.yml, which keeps its Go check job).
+# wolfi-refresh.yml is the daily refresh of the build inputs (it took the refresh job over from go-freshness.yml, which v0.4 retired with its Go check).
 # It runs one job, `refresh`, in the main-only agent environment, on a daily schedule or by hand and on nothing else. It looks for an open
 # refresh pull request first and stops with success when there is one; otherwise it installs the pinned tools, logs in to our registry with its
 # own token, runs .github/scripts/refresh.sh once, and when files changed pushes a branch feature/wolfi-refresh-<date>, makes ONE commit through
@@ -31,10 +31,10 @@ bad = []
 summary = None
 # Repository-wide: the jobs that may reach the agent environment, the App's secrets, the token action, every secret (toJSON) or inherited
 # secrets are exactly these (or fewer: other work may delete one); a new consumer must come through review and be listed here.
-ALLOWED = {("agent-review-gate.yml", "record"), ("auditor.yml", "audit"), ("auditor.yml", "panel-probe"), ("dependabot-reviewer.yml", "review"),
-           ("go-freshness.yml", "check"), ("wolfi-refresh.yml", "refresh"), ("main-candidate-rescan.yml", "panel-scout"),
+ALLOWED = {("auditor.yml", "audit"), ("auditor.yml", "panel-probe"), ("dependabot-reviewer.yml", "review"),
+           ("wolfi-refresh.yml", "refresh"), ("main-candidate-rescan.yml", "panel-scout"),
            ("main-candidate-rescan.yml", "panel-google"), ("dependabot-reviewer.yml", "vendor-records"),
-           ("release.yml", "cut"), ("release.yml", "patch-notes")}
+           ("release.yml", "merge"), ("promote.yml", "cut")}
 def text_of(o):     # the raw strings (keys and values): json.dumps would escape tabs and newlines
     if isinstance(o, dict):
         return " ".join(text_of(k) + " " + text_of(v) for k, v in o.items())
@@ -63,7 +63,7 @@ if not found <= ALLOWED:
     bad.append("the App's credential consumers changed: added %s" % sorted(found - ALLOWED))
 if ("wolfi-refresh.yml", "refresh") not in found:
     bad.append("AC31: the refresh job is not listed as a consumer of the auditor App's credential")
-# AC24: one workflow, one job; go-freshness.yml keeps only its Go check
+# AC24: one workflow, one job
 names = [os.path.basename(f) for f in files]
 if "wolfi-refresh.yml" not in names:
     bad.append("AC24: .github/workflows/wolfi-refresh.yml is missing")
@@ -238,8 +238,6 @@ for w in ("gh pr merge", "--auto", "--admin", "--squash", "--rebase", "--merge",
           "gh pr review", "--approve", "approvePullRequest"):
     if w in alltext:
         bad.append("AC29: the job merges, arms auto-merge, names a merge type or approves (%s)" % w)
-if "go-bump-open-pr" in alltext:
-    bad.append("AC24: the Go bump belongs to go-freshness.yml")
 # REQ-UAT-001-AC6: no file has the weekly persona cron, persona-uat.yml has no schedule
 for f in files:
     w_ = loaded[f] or {}
@@ -338,19 +336,10 @@ PY
 mk_tree() { local t="$work/tree-$1"; mkdir -p "$t/.github/workflows"; cp "$root"/.github/workflows/*.yml "$t/.github/workflows/"; echo "$t"; }
 TOK='${{ steps.app-token.outputs.token }}'
 case_ real                      ok  t ""
-# AC24: one workflow, one job, nothing else of the refresh left in go-freshness.yml
+# AC24: one workflow, one job
 case_ job-added                 bad y "d['jobs']['check'] = {'runs-on': 'ubuntu-latest', 'steps': []}"
 case_ job-renamed               bad y "d['jobs']['refresh-inputs'] = d['jobs'].pop('refresh')"
 case_ workflow-renamed          bad y "d['name'] = 'Go toolchain freshness'"
-t=$(mk_tree gofresh-refresh)
-python3 - "$t/.github/workflows/go-freshness.yml" <<'PY'
-import sys, yaml
-p = sys.argv[1]
-d = yaml.load(open(p), Loader=yaml.BaseLoader)
-d["jobs"]["refresh"] = {"runs-on": "ubuntu-latest", "steps": [{"run": "true"}]}
-yaml.safe_dump(d, open(p, "w"), sort_keys=False)
-PY
-case_ go-freshness-keeps-refresh bad t "" "$t"
 t=$(mk_tree no-wolfi-file); rm -f "$t/.github/workflows/wolfi-refresh.yml"
 case_ wolfi-file-missing        bad t "" "$t"
 # AC25: triggers, schedule, develop, one at a time

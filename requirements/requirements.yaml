@@ -1505,7 +1505,7 @@ requirements:
       pipeline rather than passing silently; main's latest candidate shall be
       rescanned daily; and the Go toolchain shall be kept on its latest patch
       by an automated bump.
-    source: [.github/workflows/scan.yml, bin/inspector-gate.py, bin/inspector-reuse.py, .github/policy/required-checks.json, .github/workflows/main-candidate-rescan.yml, .github/workflows/go-freshness.yml, bin/rescan-statement.py]
+    source: [.github/workflows/scan.yml, bin/inspector-gate.py, bin/inspector-reuse.py, .github/policy/required-checks.json, .github/workflows/main-candidate-rescan.yml, .github/workflows/wolfi-refresh.yml, bin/rescan-statement.py]
     tier: community
     introduced: v0.2.1
     origin: audit-2026-09-15; v0.2.0 release-pipeline scan failure
@@ -1527,12 +1527,6 @@ requirements:
         given: code already on main with no pull request open
         when: the daily main-candidate rescan runs
         then: "main's latest candidate is built and scanned by the full scanner set; findings seen by two or more scanners open the tracking issue within 24 hours; single-scanner findings follow REQ-SCAN-008 and REQ-SCAN-009"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-004-AC4
-        given: a newer patch of a supported Go minor is released (a patch within the current line, or a newer supported minor)
-        when: the scheduled toolchain-freshness job runs
-        then: it opens a pull request bumping the go directive in both modules to that release
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-004-AC5
@@ -1560,13 +1554,6 @@ requirements:
         then: "it reuses that day's Inspector findings instead of calling Inspector again; our VEX is still applied to the reused findings by our pipeline; a different hash, a different day, or a missing or unreadable stored result calls Inspector; a test proves reuse on a match and a fresh call on each of the three ways it can differ"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
-      - id: REQ-REL-004-AC9
-        given: "the toolchain-freshness job's bump branch, and a main whose ruleset requires signed commits"
-        when: "bin/go-bump-open-pr.sh creates a bump branch (no branch and no pull request exist for it)"
-        then: "the branch is pushed at the commit the job started from (nothing new to sign), the one commit with the two bumped go.mod files is created through the API (createCommitOnBranch, which GitHub signs for the job's App token), and the API is asked whether that commit is verified; only then is the draft pull request created; a commit the API does not report as verified, or an API call that fails, deletes the pushed branch, opens no pull request and ends the job with exit 1 saying so; and no workflow file or script outside the tests runs git commit, git commit-tree or git merge, so no PR-opening bot has a commit path that produces an unsigned commit (rule: main requires signed commits)"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      # LLM-enforced, no judge
       - id: REQ-REL-004-AC10
         given: "any workflow job that uses skopeo, and any workflow step that needs the job token"
         when: "the job starts, and the step runs"
@@ -1820,7 +1807,7 @@ requirements:
       the slow checks moved out of main's required list on Nov 12 2026 run with the full suite at promotion, not per pull request. The earlier
       rule (every required check also runs in the merge queue) was kept by checks this change deleted: nothing checks the merge queue's behaviour per
       pull request, and the part that is a property of the workflow files is checked by the full suite at promotion once that change lands.
-    source: [.github/workflows/ci.yml, .github/workflows/acceptance.yml, .github/workflows/scan.yml, .github/workflows/supply-chain.yml, .github/policy/required-checks.json]
+    source: [.github/workflows/ci.yml, .github/workflows/acceptance.yml, .github/workflows/scan.yml, .github/policy/required-checks.json]
     tier: community
     introduced: v0.3.0
     origin: 'owner RATIFIED Oct 22 2026, ops/docs/ratify/2026-10-22-merge-queue-checks.md (the rule this text replaces; its landing-marker exception went with it); the full suite moves to promotion by owner RATIFIED Nov 10 2026, ops/docs/ratify/2026-11-10-full-suite-at-promotion.md rules 1-2; the owner trimmed main''s required checks by hand on Nov 12 2026 (ops handoff brief ratify-2026-11-12-cache-required-checks-trimmed-by-hand.md)'
@@ -1847,7 +1834,7 @@ requirements:
       their own), the release being one file, release.yml, whose build, rebuild, check, sign and release jobs each run on their
       own runner. Each merge keeps every required check's name, top-level placement and events, and a new workflow file is
       added only when its jobs have a purpose no existing file has.
-    source: [.github/workflows/go-freshness.yml, .github/workflows/ci.yml]
+    source: [.github/workflows/wolfi-refresh.yml, .github/workflows/ci.yml]
     tier: community
     introduced: v0.3.0
     origin: workflow consolidation (decided Oct 2)
@@ -1856,7 +1843,7 @@ requirements:
       - id: REQ-REL-008-AC1
         given: "the four consolidation pull requests have landed"
         when: "the workflow directory is listed"
-        then: "it holds exactly the 16 listed files, the list fixed by bin/workflow-consolidation-test.sh: acceptance.yml, agent-review-gate.yml, auditor.yml, ci.yml, codeql.yml, dependabot-auto-merge.yml, dependabot-reviewer.yml, full-suite.yml, go-freshness.yml, main-candidate-rescan.yml, persona-uat.yml, release.yml, reserved-branch-guard.yml, scan.yml, scorecard.yml and supply-chain.yml; no stage-*.yml file exists, because the release is the one file release.yml (one workflow file per purpose, the rule of Nov 13 2026); persona-uat.yml holds the persona UAT jobs (the weekly run and the release-branch leg), one purpose; full-suite.yml holds the suites that run nightly and before a release tag, one purpose"
+        then: "it holds exactly the 14 listed files, the list fixed by bin/workflow-consolidation-test.sh: acceptance.yml, auditor.yml, ci.yml, codeql.yml, dependabot-auto-merge.yml, dependabot-reviewer.yml, full-suite.yml, main-candidate-rescan.yml, persona-uat.yml, promote.yml, release.yml, scan.yml, scorecard.yml and wolfi-refresh.yml; no stage-*.yml file exists, because the release is the one file release.yml (one workflow file per purpose, the rule of Nov 13 2026); persona-uat.yml holds the persona UAT jobs (the weekly run and the release-branch leg), one purpose; full-suite.yml holds the suites that run nightly and before a release tag, one purpose"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-008-AC2
@@ -1865,13 +1852,6 @@ requirements:
         then: "its check name, top-level placement and triggering events are unchanged, and none of the six pull-request checks (REQ-REL-014) gains a condition that could skip it on a pull request"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
-      - id: REQ-REL-008-AC3
-        given: "the mutation job, merged into go-freshness.yml"
-        when: "the schedules fire or the workflow is dispatched"
-        then: "the mutation job runs weekly on its own schedule and the freshness check daily on its own, each guarded by the schedule that fired; a dispatch runs both; mutation.yml is gone and the docs link points to go-freshness.yml"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-
   - id: REQ-REL-009
     title: Automatic patch releases
     statement: >
@@ -2076,7 +2056,7 @@ requirements:
       receives a build output other than the exact artifacts it signs or publishes; the Rebuild comparison runs in a
       job with no secrets and no publish permission; builds are isolated from each other the same way, each build its
       own job.
-    source: [.github/workflows/auditor.yml, .github/workflows/go-freshness.yml, .github/workflows/release.yml, bin/job-isolation-test.sh]
+    source: [.github/workflows/auditor.yml, .github/workflows/wolfi-refresh.yml, .github/workflows/release.yml, bin/job-isolation-test.sh]
     tier: community
     introduced: v0.3.0
     origin: decided Oct 21 2026 (signer and builder never share a machine)
@@ -2101,89 +2081,6 @@ requirements:
         given: "any workflow job of the repository, and release.yml's sign jobs"
         when: "bin/job-isolation-test.sh judges every workflow file"
         then: "(a) the sign jobs of release.yml (sign, sign-rebuild and sign-check) reference no secrets.* (GITHUB_TOKEN and GH_TOKEN included) and their permissions are exactly contents: read and id-token: write; (b) in every workflow file, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN and packages: write are refused in every job except the release job of release.yml, whatever script the step runs and whether or not it runs under bin/witnessed-local.sh; the only exceptions are three probe holders, main-candidate-rescan.yml/panel-scout, release.yml/live-test and release.yml/live-test-release, each keyed on (workflow, job, environment), and none holds packages: write or runs a signature or an attach; main-candidate-rescan.yml/panel-scout and release.yml/live-test-release also run no login for a push and no push; the job release.yml/live-test pushes release-candidate images only to the dedicated test repositories named by its environment live-test (the variables LIVE_TEST_ECR_REPOSITORY, LIVE_TEST_GAR_REPOSITORY and LIVE_TEST_DOCKERHUB_REPOSITORY), with the test-only token DOCKERHUB_TEST_PUSH_TOKEN and identity-token federations of that environment, never a repository customers pull and never the release job's token; and one further job holds packages: write, go-freshness.yml/refresh (environment agent, keyed on (workflow, job, environment)), which stores the package archive at ghcr.io/fosterstack/cache-archive by digest with the run's own token (bin/archive-push.sh, crane push) and never an image customers pull; (c) the judge's secret rows (a name, the job that may bind it and the scripts that may receive it) follow the same list"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-
-  - id: REQ-REL-012
-    title: A pull request into the release carries a passed-audit record for its exact head
-    statement: >
-      A pull request into the release carries a passed-audit record for its exact head, or it cannot merge. The
-      release is main. The record is the branch audit/<head sha>: one commit whose only parent is that head, verified
-      by GitHub, authored by a writer named in .github/policy/audit-writers.json of the base checkout, adding only the
-      file audit-record, which is the record itself. Nothing is stored in the pull request's own files, and a new push
-      changes the head sha, so an earlier record no longer applies. The record is written by the record job of
-      agent-review-gate.yml, which runs only when dispatched; no pull request event runs it, and no check or status is posted
-      on a pull request for it.
-      For a pull request Dependabot opened the Dependabot reviewer is the review: no record is written for it, and
-      the same judge passes its head on the reviewer's success (AC9 to AC12).
-    source: [.github/workflows/agent-review-gate.yml, bin/audit-record-judge.sh, bin/audit-record.py, .github/policy/audit-writers.json]
-    tier: community
-    introduced: v0.3.0
-    origin: release process decision of Oct 23 2026; the Dependabot exception of Nov 11 2026
-    confidence: implementation-only
-    notes: >
-      There is no pull-request check for the record (the gate's pull-request jobs were deleted on Nov 24 2026), so a missing record
-      blocks the merge clearance, not GitHub's merge button. It therefore lands only after the writer (a later pull request) and the dispatch that
-      calls it exist, on the landing day, together with the ruleset rule that only the writer creates branches under
-      audit/**. The record commit adds one file, audit-record, because the API can only make a commit that changes
-      something.
-      The Dependabot rule (AC9 to AC12) changes only the judge and the record writer. The gate workflow, its check
-      name and the required checks are unchanged. Without a passing record, a Dependabot head passes only on the
-      reviewer's success on that head, or, with no verdict of its own, as a clean merge of main into a head that passes
-      this way.
-    acceptance_criteria:
-      - id: REQ-REL-012-AC1
-        given: "a pull request whose base is main and that Dependabot did not open (AC9 to AC12 have those), and the head sha it has now"
-        when: "the record job of agent-review-gate.yml (after it writes a record) or the box merger judges it with bin/audit-record-judge.sh and bin/audit-record.py of the default branch"
-        then: "it passes only if the branch audit/<head sha> exists and holds one commit whose only parent is that head, that GitHub verified, that a writer named in .github/policy/audit-writers.json of the default branch authored (login and numeric id, a bot) and that the writer or GitHub itself committed, with the fixed message audit record, adding exactly the one file audit-record; otherwise the judge fails; the record does not block GitHub's merge button, and the box merger merges only after the review seats and the cleared row"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-012-AC2
-        given: "a record that is missing, for another head, stale (a parent that is not the head, two parents, none), adding another file or none or two, with another message, not verified, authored by anyone but a named writer (another login, another id, not a bot, unknown), committed by anyone but a named writer or GitHub itself, or any answer that is malformed, or a GitHub API error, or a writers policy that is missing or malformed, or a head sha that is not 40 lower-case hex, or an empty base"
-        when: "the judge decides"
-        then: "it fails closed and says why (an API error says it is one); no doubt passes"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-012-AC3
-        given: "a pull request whose base is not main"
-        when: "the judge runs"
-        then: "it passes without reading any record (the release is main; a section merging into a feature branch is audited by the process, not by this gate)"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-012-AC5
-        given: "a workflow dispatch of agent-review-gate.yml with a pull request number and a head sha, sent by bin/audit-record-request.sh (the ops runner's --cleared step may call it)"
-        when: "the record job runs"
-        then: "it takes nothing else from the pull request, writes nothing unless the actor who dispatched it is a dispatcher named in the policy file (anyone with write access can start a workflow; only a named login can vouch for a review), and re-reads the pull request and writes nothing unless it is open, into main, with exactly that head; it leaves a record that already passes alone; otherwise it makes ONE signed commit on audit/<head sha> parented on that head, with the fixed message, adding the file audit-record, through the committed signed-commit CLI with an App token that holds contents write and pull requests read and nothing else, and judges what it wrote with the review gate's own judge; the signed-commit guard allows the branch audit/<sha> only on top of that same sha and no other audit/ name"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-012-AC8
-        given: "a dispatch of the record job with the word release as the pull request and a commit sha"
-        when: "the writer's prepare script runs"
-        then: "a whole-release record is written only for a commit that main contains (main is identical to it or ahead of it) and only for a named dispatcher, with the same signed commit on audit/<sha> as for a pull request; bin/audit-record-request.sh makes the request after the same check"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-012-AC9
-        given: "a head with no passing record that GitHub names as the head of exactly one open pull request, which Dependabot opened into main (the pull request's user is dependabot[bot], id 49699333, a bot) from a dependabot/ branch of the repository itself, and a well-formed writers policy on the default branch"
-        when: "the judge runs (main's copy, which holds the head's commits as git objects and checks none of the head out)"
-        then: "it passes without a record on the Dependabot reviewer's success and nothing else: the newest dependabot-reviewer check run that an audit writer's App (an App whose bot account is listed under writers in .github/policy/audit-writers.json) put on the head (all runs read, not only GitHub's latest) is completed with the conclusion success and an external_id equal to the version of the reviewer's files in the checked-out main (REQ-DEP-001-AC14; a success with another external_id, or none, refuses); or the head has no such check run and is a clean merge of main into the head before it and nothing more (two parents, the first the head before it, the second a commit of the checked-out main, its tree the one git makes of merging the two), and that parent passes in the same way, at most 50 such merges back; a read of GitHub that fails, or a full page of 100 (which GitHub may have cut), is no verdict and the judge exits 3; the verdict job and the sweep hold the read scope of each endpoint the judge reads there: contents: read for the record branch and its commit, checks: read and pull-requests: read; the record job keeps contents: read, uses the App token and fails closed."
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-012-AC10
-        given: "a dispatch of the record job for an open pull request into main that Dependabot opened (its user is dependabot[bot], id 49699333, a bot) from a dependabot/ branch of the repository itself"
-        when: "the writer's prepare script runs"
-        then: "it refuses and writes nothing, whatever the reviewer says of the head. Any other pull request is recorded as before, including one Dependabot opened from another branch or from a fork. A passed-audit record on the exact head also passes the gate, even on a head the reviewer failed."
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-012-AC11
-        given: "a head with no passing record that GitHub names as the head of exactly one open pull request, which Dependabot opened into main (the pull request's user is dependabot[bot], id 49699333, a bot) from a dependabot/ branch of the repository itself, and a well-formed writers policy on the default branch"
-        when: "the judge runs (main's copy, which holds the head's commits as git objects and checks none of the head out)"
-        then: "a head that does not pass as AC9 says is refused, saying why: no verdict on the head (or, for a clean merge of main, on the head before it, and so on back), on a patch as on a major; a newest verdict that is a failure, neutral, any other conclusion, or unfinished; a verdict that cannot be read (for example a check entry with a missing or empty check name or App slug, which is the App's short name); a head that carries a commit or a change of its own after the passed head. A GitHub API error is reported as an API error, not as a refusal, and the judge exits 3."
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-012-AC12
-        given: "a head with no passing record"
-        when: "the judge runs (main's copy, which holds the head's commits as git objects and checks none of the head out)"
-        then: "the record rule stands, as for every other pull request, when another open pull request has the same head, when GitHub's page of pull requests holds an entry whose state cannot be read or an open entry whose head sha cannot be read, when Dependabot did not open it (another author, id or account type, a branch not under dependabot/, a fork, another base, closed, another head), or when the writers policy is missing or malformed; in that last case GitHub is not asked whose head it is. The judge's release mode never asks whose head it is."
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 
@@ -2266,7 +2163,7 @@ requirements:
       fips140-only and scan (with the jobs scan needs). Every other check shall run on push to main, on a schedule or in the
       release chain, so the patch release's ready step reads each of them on the exact tagged commit. The gosec and dependency-review
       jobs are deleted. The pin-age scan of pull requests is deleted; the daily pin audit is the supply-chain check.
-    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml, .github/workflows/acceptance.yml, .github/workflows/supply-chain.yml, .github/policy/required-checks.json]
+    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml, .github/workflows/acceptance.yml, .github/policy/required-checks.json]
     tier: community
     introduced: v0.3.0
     origin: the owner's ruling on pull-request checks (Nov 17 2026, "only keep the ones that actually have meaning for CI")
@@ -2302,7 +2199,7 @@ requirements:
       that no release step runs, marker-gate (it verifies the release candidate run a marker pull request names), so it
       stays on pull requests until a ruling moves it; dependabot-auto-merge.yml
       is no check of this list and is left as it is.
-    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml, .github/workflows/acceptance.yml, .github/workflows/supply-chain.yml, .github/policy/required-checks.json]
+    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml, .github/workflows/acceptance.yml, .github/policy/required-checks.json]
     tier: community
     introduced: v0.3.0
     origin: the owner's ruling on pull-request checks (Nov 17 2026, "only keep the ones that actually have meaning for CI")
@@ -2316,9 +2213,9 @@ requirements:
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-014-AC2
-        given: the workflow supply-chain.yml and the list .github/policy/required-checks.json on chain-v030
-        when: they are read
-        then: no job of the workflow runs on pull_request, no job is named pin-age, and the list has no pin-age entry
+        given: the list .github/policy/required-checks.json on chain-v030
+        when: it is read
+        then: the list has no pin-age entry
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-014-AC3
@@ -2866,7 +2763,7 @@ requirements:
     statement: >
       Our workflows shall check every version of an action, tool, image or package we use, every day, against the public advisory and malware lists;
       and shall say publicly only what they know.
-    source: [.github/workflows/supply-chain.yml, .github/dependabot.yml, .github/supply-chain-exceptions.json]
+    source: [.github/dependabot.yml, .github/supply-chain-exceptions.json]
     tier: community
     introduced: v0.3.0
     origin: actions supply-chain checks (decided Oct 5 2026); AC14 comes from the Oct 9 reading (pin-audit Go major path), which lets cosign be pinned as a tool; AC16 comes from the Oct 10 ruling (ruled text lines instead of a lexer); the 7-day wait for new versions and its three exceptions were removed by the owner's ruling of Nov 11 2026 (ops/docs/ratify/2026-11-11-no-release-age-hold.md rule 1), and AC1, AC3, AC6, AC13, AC27 and AC34 say what holds without them
@@ -3064,12 +2961,6 @@ requirements:
         then: "it has one entry per ecosystem root we use, and no entry carries a cooldown key; every version bump it proposes is a reviewed pull request"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
-      - id: REQ-SUP-001-AC33
-        given: "the workflow supply-chain.yml"
-        when: "it is read"
-        then: "no job of it measures how long a version has been public, and no job holds actions: write"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
       - id: REQ-SUP-001-AC42
         given: "bin/acceptance-serve.sh started with an IMAGE_REF, and bin/check-acceptance.sh, which loads Build's production candidate and starts it through that script"
         when: "the IMAGE_REF is not content-addressed: not exactly name@sha256:<64 lowercase hex> (name = [host[:port]/]path[/path]...[:tag]) and not exactly an image ID sha256:<64 lowercase hex> as one whole string (a tag only, an upper-case or short digest, trailing text, a second line, a leading option character)"
@@ -3110,7 +3001,7 @@ requirements:
     title: Persona UAT
     statement: >
       Five agents, each playing a different customer and reading only our public documents, shall exercise the release/* branch run and, in the run a release tag starts, the published release, the way a real acceptance test would. Persona tests run only at code promotion, never on a timer.
-    source: [bin/persona-uat.py, bin/persona-uat-agent.py, .github/workflows/persona-uat.yml, .github/workflows/release.yml, .github/workflows/go-freshness.yml]
+    source: [bin/persona-uat.py, bin/persona-uat-agent.py, .github/workflows/persona-uat.yml, .github/workflows/release.yml, .github/workflows/wolfi-refresh.yml]
     tier: community
     introduced: v0.3.0
     origin: persona UAT (decided Oct 3 2026; criteria accepted Oct 4 2026)
@@ -3173,7 +3064,7 @@ requirements:
       - id: REQ-PROMOTE-001-AC2
         given: "a dispatch on develop"
         when: "the plan job runs"
-        then: "it takes the develop head commit as the promoted commit, reads VERSION at that commit, finds the git tag vX.Y.Z-g<hash> CI put on that commit (it fails when none is on it), names the candidate ghcr.io/fosterstack/cache-candidates:X.Y.Z-g<hash> from that tag and the FIPS candidate with the same name and the suffix -fips, fails when skopeo cannot inspect either, and passes the commit, the version, the release branch name release/vX.Y and the two digests to the later jobs as outputs; each digest is the sha256 of the manifest's bytes exactly as the registry returns them (written to a file and hashed there, never passed through a shell variable or a here-string, which would change the bytes)"
+        then: "it takes the develop head commit as the promoted commit, reads VERSION at that commit, finds the git tag X.Y.Z-g<hash> (no v) CI put on that commit (it fails when none is on it), names the candidate ghcr.io/fosterstack/cache-candidates:X.Y.Z-g<hash> from that tag and the FIPS candidate with the same name and the suffix -fips, fails when skopeo cannot inspect either, and passes the commit, the version, the release branch name release/vX.Y and the two digests to the later jobs as outputs; each digest is the sha256 of the manifest's bytes exactly as the registry returns them (written to a file and hashed there, never passed through a shell variable or a here-string, which would change the bytes)"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC3
@@ -3200,176 +3091,6 @@ requirements:
         then: "every action is pinned to a 40-hex commit with its version in a comment, every service image to a digest, the workflow's own permissions are contents read only and each job states its own, only the personas job holds id-token write, no step downloads or installs a tool, no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and one concurrency group keeps two promotions from running at once without cancelling a running one"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
-  - id: REQ-REPO-001
-    title: Branch hygiene without a human
-    statement: >
-      The repository shall remove its own stale branches with no human step and never remove a good one: a daily sweep
-      deletes a remote branch whose pull request is merged or closed, or that has no pull request and no commit for 14
-      days, and never touches the default branch, release branches, Dependabot branches, a branch with an open pull
-      request, a branch that is the base of an open pull request, or a branch kept by an unexpired entry in a
-      keep-file on the default branch; every deletion is logged with its commit so it can be restored; and a local
-      script prunes the user's own stale local branches and worktrees without losing work.
-    source: [.github/workflows/reserved-branch-guard.yml, bin/branch-sweep.py, bin/local-prune.sh, .github/branch-keep.json]
-    tier: community
-    introduced: v0.3.0
-    origin: branch hygiene without human effort (decided Oct 8 2026). AC5 (a branch that is the base of an open pull request is kept) is the reading of the decision to protect good branches from being deleted.
-    confidence: implementation-only
-    notes: >
-      The sweep is a scheduled job inside the existing reserved-branch-guard workflow (no new workflow file). Its planner is bin/branch-sweep.py; the keep-file is .github/branch-keep.json, an object {"keep": [{"branch", "expires" (YYYY-MM-DD), "reason"}]} read through the API at the default branch. The sweeper reads the runner's response headers by lower-case key (link). Local prune finds gone branches in a dry run with git ls-remote --heads origin (read-only); only --apply may run git fetch --prune. Branches on forks are out of scope.
-    acceptance_criteria:
-      - id: REQ-REPO-001-AC1
-        given: "the repository's current default branch (whatever its name; a branch that was the default before a rename is an ordinary branch), with any pull request history and any age"
-        when: "the sweep decides"
-        then: "it keeps that branch and never deletes it; the default branch, release/ and dependabot/ names are compared without regard to letter case (MAIN, Release/1 and Dependabot/x are kept)"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC2
-        given: "a branch whose name starts with release/ (for example release/1.2), merged or closed pull request or none, any age"
-        when: "the sweep decides"
-        then: "it keeps that branch; a branch merely named like one (release without the slash, or ending in /release/x) is not protected by this rule"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC3
-        given: "a branch whose name starts with dependabot/ (Dependabot owns these), merged or closed pull request or none, any age"
-        when: "the sweep decides"
-        then: "it keeps that branch; a name that only begins with the letters dependabot (for example dependabot-fix) is not protected by this rule"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC4
-        given: "a branch that is the head of an open pull request in this repository, including one that also has an older closed or merged pull request from the same head"
-        when: "the sweep decides"
-        then: "it keeps that branch whatever its age; repository names are compared without regard to letter case, so a head repository written O/R is this repository o/r; an open pull request from a fork whose branch has the same name, or whose head repository is gone, does not protect a branch here"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC5
-        given: "a branch that is the base branch of an open pull request (a stacked pull request), including one whose own pull request is merged or closed, or that is idle for more than 14 days"
-        when: "the sweep decides"
-        then: "it keeps that branch, because deleting it would close that pull request; once no open pull request has it as base, the ordinary rules apply again"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC6
-        given: "a branch named, by exact name, in an entry of the keep-file that is valid and not expired"
-        when: "the sweep decides"
-        then: "it keeps that branch whatever its pull requests and age; a pattern such as feat/* protects nothing by wildcard"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC7
-        given: "a branch not in any kept class, no pull request from it open, whose tip commit is the head commit of at least one pull request from this repository and whose newest such pull request (by creation time) is merged"
-        when: "the sweep applies"
-        then: "it deletes that branch with the reason merged-pr; a pull request whose head commit is not the branch tip (new commits since, or a different head) takes no part, and the branch falls to the idle rule"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC8
-        given: "a branch not in any kept class, no pull request from it open, whose tip commit is the head commit of at least one pull request from this repository and whose newest such pull request (by creation time) is closed without merging"
-        when: "the sweep applies"
-        then: "it deletes that branch with the reason closed-pr (a closed pull request newer than a merged one gives closed-pr, a merged one newer than a closed one gives merged-pr); a pull request whose head commit is not the branch tip takes no part, and the branch falls to the idle rule"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC9
-        given: "a branch not in any kept class with no pull request at all, and the time of its newest commit"
-        when: "the sweep applies"
-        then: "it deletes the branch with the reason idle-14d when that commit is 14 days old or older (14 days exactly is deleted), keeps it when it is younger (13 days 23 hours is kept), and keeps it when the commit date cannot be read (a missing, malformed, timezone-less or non-text date counts as unreadable: the branch is kept, an ERROR line names it, the rest of the sweep carries on and the run exits non-zero); the age is the tip commit's committer date, not the time of the push, which is accepted; a branch that has pull requests none of which is at its tip is treated the same way"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC10
-        given: "the keep-file entries"
-        when: "they are read"
-        then: "an entry needs a branch, an expires date written YYYY-MM-DD, and a reason; it keeps its branch from today through the expiry day inclusive (an expiry equal to today is kept); an expiry in the past is expired and keeps nothing; an expiry more than 60 days from today is invalid, reported as an error, and keeps nothing; an entry with a missing or wrongly typed field, or a branch already named by an earlier entry, is reported as an error and keeps nothing, while the other entries still count; a missing keep-file keeps nothing and is not an error"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC11
-        given: "a run that starts from any ref, and a keep-file that differs between the default branch and another branch"
-        when: "the sweep reads the keep-file"
-        then: "it reads it through the contents API at the default branch only, never from the checkout or from a pull request's branch, so a branch cannot protect itself by editing the file"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC12
-        given: "a keep-file that is not valid JSON or not the expected shape"
-        when: "the sweep runs"
-        then: "the file keeps nothing, the summary carries a line starting ERROR keep-file, every never-touched rule is still honoured and the rest of the sweep completes, and the run exits non-zero at the end; a keep-file that cannot be fetched for a reason other than not found (a server error, or a request that raises) deletes nothing and fails the job; a request that raises before any deletion, whichever call it is, deletes nothing and exits non-zero"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC13
-        given: "a sweep that deletes or would delete a branch"
-        when: "it writes its job summary (and standard output)"
-        then: "each deletion is one line, DELETE <full commit sha> <reason> <branch> when applied and WOULD-DELETE <full commit sha> <reason> <branch> in a dry run, so the branch can be recreated with git push origin <sha>:refs/heads/<name> while GitHub still stores the commit (a branch that had a pull request also stays reachable through refs/pull/N/head); a failed deletion is a FAILED line in the same form; the same lines are also written to a log file that the job uploads as the artifact branch-sweep-log, retained 90 days, because job summaries age out; each DELETE, SKIPPED and FAILED line is appended to that log file and flushed before the next API call, so a cancelled, timed-out or crashed run keeps the lines for the branches already handled; a branch restored from its logged sha is swept again by the same rules on the next run, with no special protection"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC14
-        given: "a manual run or a scheduled run"
-        when: "the sweep starts"
-        then: "it deletes nothing unless told to apply (--apply); a manual run has an input dry-run whose default is true and a dry run lists WOULD-DELETE lines and says dry-run: nothing deleted; the scheduled run applies, and a manual run applies only when the input is exactly false (the lowercase string false or the boolean false, which reaches the step as that string), compared case-sensitively in the step, not in an expression: the step receives the raw event name and the raw input through env and applies only for the schedule event or for that exact value, so False, FALSE, ' false' and 'false ' are dry runs: an absent, empty, true or any other value is a dry run, and an unset or odd mode variable in the job never applies"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC15
-        given: "a branch chosen for deletion, including names with slashes, spaces, #, ? or % and non-ASCII characters"
-        when: "the sweep deletes it"
-        then: "it sends exactly DELETE repos/<org>/<repo>/git/refs/heads/<name> with the name percent-encoded except for slashes, and the only requests it ever makes are reads (GET) and those deletions: no tag, no other ref, no push"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC16
-        given: "more than 100 branches and more than 100 pull requests"
-        when: "the sweep lists them"
-        then: "it reads every page (100 per page, following the next-page link) before deciding anything; if any listing request fails (including a 404) or returns something that is not a list, or the listing is cut short, it deletes nothing, writes an ERROR line, and exits non-zero (fail closed); cut short means a next-page link whose following page fails, a page limit of 200 pages reached while a next-page link remains, or a full page that repeats the one before it, with or without a next-page link; a full page with no next-page link is followed by one more request, a short or empty page without a next-page link ends the listing, a short page that has a next-page link is followed by the next numbered page request (pages are requested by number, page=N, not by following the link URL), a second full page in a row without a next-page link is an error, and a full 200th page without a next-page link ends the listing and is not an error; exactly 100 or 200 items, and 1,050 items over 11 pages, are read in full (with the next-page links the API sends); an empty branch list is not an error and deletes nothing"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC17
-        given: "a deletion the API refuses"
-        when: "the sweep runs"
-        then: "it logs a FAILED line (a request that raises is a FAILED line too), goes on to the remaining branches, and exits non-zero at the end; after three consecutive 403 or 429 answers to deletions it stops, writes an ERROR line, makes no further deletion in that run and exits non-zero; just before each deletion it re-reads the branch and the open pull requests that have it as head or base, and if the branch's commit changed, the branch is gone, or an open pull request appeared it makes no delete call and logs a SKIPPED changed line with the planned sha, reason and branch (a re-read that answers anything but 200 with a list or a commit, a 404 on the open pull request check included, or that raises, logs SKIPPED unverified, makes no delete call and exits non-zero; three consecutive 403 or 429 answers to re-reads stop the run in the same way; answers to re-reads and answers to deletions are counted as two separate streaks, and any other answer of the same kind, a clean 200 re-read included, breaks that kind's streak); a second run over the repository left by the first deletes nothing"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC18
-        given: "the reserved-branch-guard workflow"
-        when: "it is read"
-        then: "it keeps its push trigger on the reserved branches and adds schedule (daily) and workflow_dispatch with the input dry-run defaulting to true; the guard job runs only on push; the sweep job runs only on schedule or workflow_dispatch and only from the repository's default branch, read from the event (never a literal branch name); no job condition mentions the dry-run input"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC19
-        given: "the same workflow"
-        when: "it is read"
-        then: "the sweep job's permissions are exactly contents: write and pull-requests: read, the guard job and the workflow keep only contents: read, no secret is referenced (the job token only), no run step of any job, the guard job included, interpolates a ${{ }} expression (values reach scripts only through env), and every action reference is a full commit digest; the sweep job's last step, which always runs, uploads the log as the artifact branch-sweep-log with a retention of 90 days, using the same digest-pinned upload-artifact reference as the other workflows"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC20
-        given: "the required allowlist job in ci.yml"
-        when: "it is read"
-        then: "it runs bin/branch-sweep-test.sh"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC21
-        given: "the sweeper's files (bin/branch-sweep.py, bin/local-prune.sh, their tests and the keep-file)"
-        when: "the layout check runs"
-        then: "they are repository hygiene, not the daily scanner's files: they live outside the auditor's tree, their paths do not name it, they do not refer to it, and the layout check stays green"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC22
-        given: "a local branch whose upstream is gone (git branch -vv shows [gone])"
-        when: "bin/local-prune.sh --apply runs"
-        then: "it deletes the branch when all its commits are already in origin/main (reason merged-into-main) or a pull request from this repository (never a fork's pull request of the same name) whose head commit is the branch tip is merged or closed with none of this repository's pull requests from the branch open (reason pr-merged or pr-closed); a branch with commits after its pull request's head is kept; it prints the deleted sha and runs git worktree prune"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC23
-        given: "a local branch with no upstream, or one whose upstream still exists, or the current branch, or one checked out in a live worktree (clean or with uncommitted changes) or being rebased in one (rebase in progress), or a gone branch with unmerged commits and an open, unknown or not-at-its-tip pull request, or only a fork's pull request"
-        when: "bin/local-prune.sh --apply runs"
-        then: "it keeps that branch, and it removes nothing that has uncommitted changes"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC24
-        given: "bin/local-prune.sh run without arguments"
-        when: "it runs"
-        then: "it changes nothing (no branch deleted, no worktree record pruned, no ref or remote-tracking ref changed, no fetch run, no FETCH_HEAD written), prints would-delete lines with the sha and a line saying dry-run, and acts only with --apply; in a dry run gone-detection reads the remote with git ls-remote --heads origin (read-only) and a remote that cannot be read keeps every branch; --apply may run git fetch --prune first; a branch whose upstream is on a remote other than origin is kept; the merged-into-main check in a dry run uses the sha of main read from git ls-remote --heads origin, and only when that commit exists locally, otherwise (or when the remote's main does not contain the branch) the branch falls to the pull request lookup and is kept if that finds nothing, and a stale origin/main tracking ref is never used to decide"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REPO-001-AC25
-        given: "a branch that the branches API marks protected (protected: true), with any pull request history and any age"
-        when: "the sweep decides"
-        then: "it keeps that branch with the reason protected and makes no delete call for it, so a protected branch never produces a FAILED line"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-
-  # ── The v0.3.0 release chain: the Sign boundary ─────
-
   - id: REQ-CHAIN-001
     title: The Sign stage is four jobs of the release workflow, in the environment sign, out of Build's reach
     statement: >
@@ -5477,13 +5198,13 @@ requirements:
     title: Release runs only on the owner's signed tag
     statement: >
       A release (minor or major) shall start only from the owner's signed tag vX.Y.Z, pushed on the latest commit of release/vX.Y.
-      Nothing else starts it: no branch push, no schedule, no manual run. Its first job, verify, checks the tag, the commits and the candidate before
+      Nothing else starts it: no branch push, no schedule, and no manual run except the hotfix start of REQ-REL-018, which makes a signed patch tag and ends there. Its first job, verify, checks the tag, the commits and the candidate before
       any job that holds a key, a secret, an environment or a write token starts. The release image is built once per chip under Witness
       and shall match the candidate that CI built and the personas tested, bit for bit (same image digests), or the run stops. The release key signs (every
       signature with its Rekor entry, no keyless signing anywhere), the images are published to the public registries and the GitHub release is
       made as before; then the job merge merges the tagged commit of release/vX.Y into main and main into develop, as merge commits. Release
       no longer rebuilds a second time to compare, no longer re-runs scanners, acceptance or runtime checks (CI and Promote ran them on the same
-      candidate), and no longer decides, tags or notes an automatic patch from main (the hotfix flow replaces that: v0.4 piece 9).
+      candidate), and no longer decides an automatic patch from main (the hotfix flow replaces that: v0.4 piece 9, REQ-REL-018).
       Assumptions about the candidate step (v0.4 piece 5, another lane) are in the notes; they are the one place to change when that step differs.
     source: ["docs/ratify/2026-12-03-cicd-gitflow-v04.md (piece 8, Decided 1, 2)", "docs/ratify/2026-12-04-cicd-v04-workflows.md (Release)", ".github/workflows/release.yml"]
     tier: community
@@ -5513,13 +5234,13 @@ requirements:
       - id: REQ-REL-017-AC1
         given: "the file .github/workflows/release.yml"
         when: "its triggers are read"
-        then: "the push of a tag matching v*.*.* is the only event that starts a release, except a tag that also matches v*-g* (a candidate's git tag vX.Y.Z-g<12 hex>, which the filter !v*-g* keeps from starting it): there is no branch push, no schedule and no workflow_dispatch; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
+        then: "the push of a tag matching v*.*.* is the only event that starts a release (a candidate's git tag is X.Y.Z-g<12 hex>, with no v, so it never matches and needs no filter): there is no branch push and no schedule, and the one workflow_dispatch (the hotfix start, REQ-REL-018) runs only the jobs hotfix-check, sign-tag and cut and no other job; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC2
         given: "release.yml on a tag push"
         when: "its job graph is read"
-        then: "verify is the first job (it needs nothing); it holds exactly contents read, checks read and packages read, no id-token, no environment and no secret; Build (build-apk, build-assemble) holds nothing and runs beside it, on a tag push or a snapshot call, because a snapshot call skips verify and GitHub skips every job that follows a skipped job; every other job of the tag path needs verify, directly or through the jobs it needs (sign needs it directly); the jobs are verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, release-verify, release, merge, live-test-release and release-failed, plus rebuild-apk and rebuild-assemble that run in snapshot mode only"
+        then: "verify is the first job of the tag path (it needs nothing); it holds exactly contents read, checks read and packages read, no id-token, no environment and no secret; Build (build-apk, build-assemble) holds nothing and runs beside it, on a tag push or a snapshot call, because a snapshot call skips verify and GitHub skips every job that follows a skipped job; every other job of the tag path needs verify, directly or through the jobs it needs (sign needs it directly); the jobs are hotfix-check, sign-tag and cut (the hotfix start, REQ-REL-018; none of them runs on a tag push), verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, release-verify, release, merge, live-test-release and release-failed, plus rebuild-apk and rebuild-assemble that run in snapshot mode only"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC3
@@ -5573,7 +5294,7 @@ requirements:
       - id: REQ-REL-017-AC11
         given: "release.yml and the policy files it is judged with"
         when: "the jobs are listed"
-        then: "there is no job decide, sign-tag, cut, patch-notes, patch-failed, sign-rebuild, release-compare, persona-uat-rc or persona-uat-compliance; rebuild-apk and rebuild-assemble run only when mode is snapshot; the only jobs in the environment sign and the only jobs with id-token write are sign and sign-check; .github/policy/id-token-jobs.json lists exactly those for release.yml"
+        then: "there is no job decide, patch-notes, patch-failed, sign-rebuild, release-compare, persona-uat-rc or persona-uat-compliance; rebuild-apk and rebuild-assemble run only when mode is snapshot; the only jobs in the environment sign and the only jobs with id-token write are sign, sign-check and sign-tag (the hotfix start's tag signer, REQ-REL-018-AC3); .github/policy/id-token-jobs.json lists exactly those for release.yml"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC12
@@ -5611,4 +5332,123 @@ requirements:
         when: "they are read"
         then: "they install no tool: they use git, gh, jq, skopeo and python3 as the runner has them; every action they use is pinned to a full commit hash with its version comment; no step signs keylessly"
         verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+
+  - id: REQ-REL-018
+    title: A passed hotfix is released with no human tag
+    statement: >
+      A branch hotfix/NAME, made from main by a lane, is released without a human tag once its fix has been proved. The hotfix start of Release (v0.4 piece 9) is a
+      workflow_dispatch of release.yml with one input, the branch name, and it runs only from main's own copy of release.yml. Its first job, hotfix-check, holds no key,
+      no secret and no write, and checks the branch (named hotfix/ and one more name, never release/, feature/ or any other), that the branch holds main's tip, that its
+      VERSION is main's VERSION with the patch number raised by exactly one, that the tag of that version is not released (no published release carries it and no run of it is going; a tag an earlier failed run left, with its draft release, is replaced by the new start), that every commit since main is signed by an
+      allowed signer, that CI's two check runs passed on the branch's latest commit, and that the candidate CI built for that commit is in the private registry. Then
+      sign-tag (environment sign, the release KMS key, the one job that signs a tag) signs the tag object vX.Y.Z+1 of that commit with the notes "Patch release vX.Y.Z+1",
+      and cut pushes it with the auditor App's token. That tag push starts the same chain as the owner's tag (verify, build, compare, sign, publish). The first job of the
+      chain accepts a tag signed by the release key only on the latest commit of a hotfix branch that passes the same checks, and still accepts the owner's key only on the
+      latest commit of release/vX.Y. A release that came from a hotfix branch is merged into main, then main into develop and into the release branch that is still open
+      (the one whose tip main does not hold yet), as merge commits; a VERSION that both sides changed is taken from the source for main and kept from the target for the others, any
+      other conflict turns the run red and merges nothing further. A hotfix whose run failed opens one issue and is started again by the same start, with no hand step. This replaces the automatic patch release from main.
+    source: ["docs/ratify/2026-12-03-cicd-gitflow-v04.md (piece 9)", "docs/ratify/2026-12-04-cicd-v04-workflows.md (Release: two ways to start, merge)", "docs/ratify/2026-11-29-gitflow-branching.md (rule 4)", ".github/workflows/release.yml"]
+    tier: community
+    introduced: v0.4.0
+    origin: the owner's v0.4 order, Dec 3 and Dec 4 2026 ("Hotfix flow", "no human")
+    confidence: documented
+    notes: >
+      Who starts it: the lane that proved the fix, or a box program for it, dispatches release.yml on main with the branch name. How it gets the power to dispatch (actions write on cache)
+      is an owner step and is not built here. The tag signer file .github/policy/release_tag_signer (one line `PRINCIPAL ssh-rsa KEY`, the release key's public key in allowed-signers
+      form) is read from origin/main, never from the branch. The AWS role trusts the job sign-tag by environment sign and job_workflow_ref release.yml@refs/heads/main (ops terraform, local.release_callers.patch_tag),
+      which is why the hotfix start runs from main. The candidate, the check runs and the commit signers are read as REQ-REL-017 reads them.
+      Interfaces the tests call. (1) bin/release-tag-verify.sh --hotfix hotfix/NAME, run in a clone with tags and the remote branches fetched (remote origin), the same env and tools as REQ-REL-017
+      (gh and skopeo on PATH, GITHUB_REPOSITORY, GH_TOKEN): on success writes ./candidate.json (same keys as REQ-REL-017: tag, commit, version, production, fips) and the directory ./tag-request holding the files
+      tag (vX.Y.Z+1 with no newline), commit (the 40 hex of the branch tip, no newline), time (epoch seconds, no newline) and notes.md ("Patch release vX.Y.Z+1" and a newline), and exits 0; on refusal exits 1
+      with one stderr line "release-tag-verify: <what>" and writes neither. (2) bin/release-tag-verify.sh vX.Y.Z, for a tag annotated and signed by the key in origin/main:.github/policy/release_tag_signer: it
+      passes only when the tag's commit is the tip of an origin/hotfix/NAME branch and that commit passes every check of (1); it writes ./candidate.json. A tag signed by the owner's key behaves exactly as in
+      REQ-REL-017. A tag signed by the release key on release/vX.Y's tip, or on a commit that is no hotfix tip, is refused. (3) bin/tag-sign-prepare.sh reads the commit from tag-request/commit, not from GITHUB_SHA.
+      (4) bin/release-merge-hotfix.sh COMMIT, run in a clone with remote origin and the git identity in the environment: merges COMMIT into main with bin/release-merge.sh in mode incoming, then the tip of
+      origin/main into develop in mode keep, then into each origin/release/* branch whose tip is not an ancestor of origin/main, in mode keep, each as bin/release-merge.sh does; exit 0 when all are done or
+      already hold it, exit 1 at the first that fails, leaving the earlier ones done.
+    acceptance_criteria:
+      - id: REQ-REL-018-AC1
+        given: "release.yml"
+        when: "its triggers and the hotfix jobs are read"
+        then: "workflow_dispatch has exactly one input, the branch name; the jobs hotfix-check, sign-tag and cut run only for that event, only on refs/heads/main and only when the workflow file is this repository's release.yml; no other job runs on that event; two hotfix starts never run at once (a concurrency group that does not cancel the one running)"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC2
+        given: "the job hotfix-check"
+        when: "it is read"
+        then: "it needs nothing; it holds exactly contents read, checks read and packages read; it has no environment, no id-token and no secret; it checks out the whole history with the tags and remote branches, runs bin/release-tag-verify.sh --hotfix with the branch name passed as an environment value, never spliced into the script text, and uploads tag-request"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC3
+        given: "the jobs sign-tag and cut"
+        when: "they are read"
+        then: "sign-tag needs hotfix-check, runs in the environment sign with contents read and id-token write, takes the tag request, and makes and signs the tag object only (bin/tag-sign-prepare.sh, bin/tag-sign-kms.sh, bin/tag-sign.py assemble); it is the only job that signs a tag; cut needs hotfix-check and sign-tag, runs in the environment agent with contents read, holds no key and no identity token, takes the auditor App's token for contents write on this repository alone, checks that the tag object names the tag of the request and the commit of the request and verifies against .github/policy/release_tag_signer, and only then pushes the tag; neither job runs a step of the branch's own code"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC4
+        given: "a hotfix branch that is as release needs it: hotfix/NAME, main's tip inside it, VERSION one patch above main's, signed commits, both CI check runs passed on its tip, both candidate images present"
+        when: "bin/release-tag-verify.sh --hotfix hotfix/NAME runs"
+        then: "it exits 0, writes candidate.json for that tip and writes tag-request with the files tag, commit, time and notes.md as the interface describes"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC5
+        given: "a branch not named hotfix/NAME (release/v1.2, feature/x, hotfix/ alone, hotfix/a/b, a name with a space or a leading dash), or one that does not hold main's tip, or whose VERSION is main's, two patches above it, a minor above it or below it, or not a plain x.y.z, or whose tag already has a published release or a run still going, or that does not exist"
+        when: "bin/release-tag-verify.sh --hotfix runs on it"
+        then: "it exits 1 with one stderr line naming the problem, and writes neither candidate.json nor tag-request"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC6
+        given: "a hotfix branch with a commit that no allowed signer signed, or with a CI check run that is missing, failed, or passed on an earlier commit only, or with a candidate image missing"
+        when: "bin/release-tag-verify.sh --hotfix runs on it"
+        then: "it exits 1 naming the problem, and writes neither candidate.json nor tag-request"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC7
+        given: "a tag vX.Y.Z+1 signed by the release key on the tip of a hotfix branch that passes every check"
+        when: "bin/release-tag-verify.sh vX.Y.Z+1 runs"
+        then: "it exits 0 and writes candidate.json; the same tag signed by the release key on release/vX.Y's tip, or on a commit that is no hotfix tip, or by a key in neither signer file, or lightweight, or unsigned, is refused with exit 1 and no candidate.json; a tag signed by the owner's key on a hotfix tip is refused; the owner's tag on release/vX.Y's tip passes as REQ-REL-017 says"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC8
+        given: "tag-request/commit holding a commit that is not GITHUB_SHA"
+        when: "bin/tag-sign-prepare.sh runs"
+        then: "the tag object it prepares names the commit of tag-request/commit"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC9
+        given: "origin with main, develop, a hotfix commit, and zero, one or two release branches (one already held by main)"
+        when: "bin/release-merge-hotfix.sh runs on the hotfix commit"
+        then: "main gets one merge commit of the hotfix with the hotfix's VERSION, develop gets main's tip with develop's VERSION kept, and each open release branch (tip not held by main) gets main's tip with its own VERSION kept; a release branch main already holds is left alone; a run started again changes nothing; a conflict in a file other than VERSION exits 1 and nothing after it is merged"
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC10
+        given: "release.yml"
+        when: "the jobs verify and merge are read"
+        then: "verify runs on a tag push only, and its output says whether the tag it accepted is a hotfix's (it is set only when verify found the hotfix branch); merge uses bin/release-merge-hotfix.sh when that output says hotfix, and the release path of REQ-REL-017 otherwise; merge never reads branch tips to decide, so a hotfix whose branch has moved or been deleted still goes into main, develop and the open release branch"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC11
+        given: "a hotfix start in which hotfix-check, sign-tag or cut failed"
+        when: "the run ends"
+        then: "release-failed opens one issue naming the branch, the failed stage and the run; its text says only what works: the hotfix is started again by running Release on main with the same branch, and that start replaces the unreleased tag and its draft release"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC12
+        given: "the job cut"
+        when: "it is read"
+        then: "its clone holds the full history and the commit of tag-request/commit (it fetches that commit) before it pushes the tag, so the push of a tag that names that commit can pack it"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC13
+        given: "a hotfix whose earlier run pushed its tag and then failed before any release was published (the tag stands, a draft release may stand, no run of it is going)"
+        when: "the hotfix start runs again on its branch"
+        then: "bin/release-tag-verify.sh --hotfix accepts it and writes the tag request; cut deletes the stale remote tag and any draft release of that tag, then pushes the new tag; a tag with a published release, or one whose run is still going, is refused with one stderr line naming that"
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-018-AC14
+        given: ".github/policy/release_tag_signer and the signed key manifest .github/policy/release-key-manifest.json"
+        when: "the file is read"
+        then: "it is one line `PRINCIPAL ssh-rsa KEY` whose key is exactly the public key of the manifest that the offline root key's signature covers (a test derives the line from the manifest and compares), and its PRINCIPAL is a CI identity, never a person's name or address"
+        verification: { method: unit, release_blocking: true }
         status: approved
