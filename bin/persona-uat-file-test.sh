@@ -5,7 +5,7 @@
 #     compliance reviewer against a published image); release.yml no longer calls it (REQ-REL-017-AC11: no persona-uat-rc or persona-uat-compliance job in the release), later callers do;
 #   - every job is in the environment persona-uat, behind the gate PERSONA_UAT_ENABLED, and holds only contents read and the identity token for the persona federation: never the release
 #     signing key's role, never another environment, never a write grant; the secrets it names are the persona federation's and the two model ids, nothing else;
-#   - go-freshness.yml keeps only its freshness jobs and its daily cron (judged here too, from the other side), and no other file holds a persona job, and release.yml neither holds one nor calls this file.
+#   - wolfi-refresh.yml keeps only its freshness jobs and its daily cron (judged here too, from the other side), and no other file holds a persona job, and release.yml neither holds one nor calls this file.
 # The jobs' steps, gate and private reports (AC1 to AC3) stay as bin/persona-uat-wiring-test.sh judges them. Judged from the PARSED workflows; the real file must pass, each mutated copy must be
 # refused FOR THE REASON NAMED. Needs python3 with PyYAML. No network, no secrets.
 set -euo pipefail
@@ -107,10 +107,10 @@ for f in sorted(glob.glob(os.path.join(WF, "*.y*ml"))):
             bad.append("%s has a job named %s: persona-uat.yml is the only file with a persona job" % (b, jn))
         if re.search(r"bin/persona-uat(-agent)?\.py", json.dumps(j)):
             bad.append("%s job %s runs the persona driver: persona-uat.yml is the only file with a persona job" % (b, jn))
-gf = load(os.path.join(WF, "go-freshness.yml")) or {}
+gf = load(os.path.join(WF, "wolfi-refresh.yml")) or {}
 crons = [c.get("cron") for c in ((gf.get("on") or {}).get("schedule") or [])]
 if crons != ["23 6 * * *"]:
-    bad.append("go-freshness.yml keeps only its daily freshness cron: %s" % crons)
+    bad.append("wolfi-refresh.yml keeps only its daily freshness cron: %s" % crons)
 for f in sorted(glob.glob(os.path.join(WF, "*.y*ml"))):
     w_ = load(f) or {}
     on_ = w_.get("on") if isinstance(w_.get("on"), dict) else {}
@@ -187,9 +187,9 @@ case_ foreign-secret      bad "names secrets beyond the persona federation" "$P"
 case_ app-key-secret      bad "names secrets beyond the persona federation" "$P" "d['jobs'][$FIRST]['steps'].append({'run': 'echo x', 'env': {'T': '\${{ secrets.AUDITOR_APP_PRIVATE_KEY }}'}})"
 case_ job-calls-workflow  bad "calls another workflow" "$P" "d['jobs'][$FIRST]['uses'] = './.github/workflows/release.yml'"
 # the other files
-case_ go-freshness-persona-job bad "persona-uat.yml is the only file with a persona job" go-freshness.yml "d['jobs']['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
-case_ go-freshness-weekly-cron bad "go-freshness.yml keeps only its daily freshness cron" go-freshness.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
-case_ go-freshness-weekly-cron-named bad "has the Monday persona cron" go-freshness.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
+case_ wolfi-refresh-persona-job bad "persona-uat.yml is the only file with a persona job" wolfi-refresh.yml "d['jobs']['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
+case_ wolfi-refresh-weekly-cron bad "wolfi-refresh.yml keeps only its daily freshness cron" wolfi-refresh.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
+case_ wolfi-refresh-weekly-cron-named bad "has the Monday persona cron" wolfi-refresh.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
 case_ release-monday-cron bad "has the Monday persona cron" release.yml "d['on']['schedule'] = [{'cron': '43 6 * * 1'}]"
 case_ release-calls-rc    bad "release.yml must not call persona-uat.yml" release.yml "d['jobs']['uat-call'] = {'needs': 'build-assemble', 'uses': './.github/workflows/persona-uat.yml', 'with': {'digests': 'x'}}"
 case_ release-calls-compliance bad "release.yml must not call persona-uat.yml" release.yml "d['jobs']['uat-late'] = {'needs': 'release', 'uses': './.github/workflows/persona-uat.yml', 'with': {'image': 'x'}}"

@@ -548,21 +548,6 @@ mkrepo "$R"
 ( cd "$R" && echo '{"a":4}' > $PS && g add $PS && printf '%s\n' "$PS" | env -u GITHUB_HEAD_REF -u GITHUB_REF_NAME -u GITHUB_BASE_REF -u GITHUB_REPOSITORY -u GITHUB_HEAD_REPO "$ABS_SCRIPT" >/dev/null 2>&1 ) \
   && gf "pre-commit staged edit" "should have been blocked" || gp "pre-commit usage: staged edit of a suppression file is blocked"
 
-# The reserved-branch guard: only the delivery App may push the auditor/* lane (the allowlist
-# relaxes suppression paths there), so a dev branch can never use it to slip a suppression past.
-GUARD=.github/workflows/reserved-branch-guard.yml
-if [ -f "$GUARD" ]; then
-  gp "reserved-branch guard workflow present"
-  if grep -qE "auditor/\*\*" "$GUARD" && grep -qE "^\s*push:" "$GUARD"; then
-    gp "guard triggers on push to auditor/*"
-  else gf "guard triggers on push to auditor/*" "missing push:auditor/** trigger"; fi
-  if grep -q "fosterstack-automation" "$GUARD" && grep -qE "exit 1" "$GUARD"; then
-    gp "guard rejects any pusher that is not the delivery App"
-  else gf "guard gates on the App actor and fails closed" "missing App-actor check / exit 1"; fi
-else
-  gf "reserved-branch guard workflow present" "$GUARD missing"
-fi
-
 # --- The local pre-commit hook judges only what THIS commit introduces ------------------------------
 # Normal commit: the staged diff against HEAD. Merge commit (MERGE_HEAD present): only files that differ
 # from HEAD AND from every MERGE_HEAD parent, so content that merely came from the other parent (already

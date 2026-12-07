@@ -557,44 +557,6 @@
       ]
     },
     {
-      "path": "bin/audit-record-judge.sh",
-      "tools": [
-        "bash",
-        "cd",
-        "gh",
-        "grep",
-        "jq",
-        "mktemp",
-        "printf",
-        "python3",
-        "rm",
-        "tail",
-        "tr",
-        "trap"
-      ],
-      "runs": [
-        "bin/audit-record.py"
-      ],
-      "signs": false,
-      "reason": "the passed-audit record judge (REQ-REL-012); reads the record branch with gh GET only and writes nothing"
-    },
-    {
-      "path": "bin/audit-record.py",
-      "tools": [
-        "python3",
-        "at",
-        "bash",
-        "gh",
-        "git",
-        "make"
-      ],
-      "runs": [
-        "bin/dependabot-reviewer-version.sh"
-      ],
-      "signs": false,
-      "reason": "the judge's decision over data the wrapper fetched (the record, the writers policy, the tag object); reads and decides, signs and writes nothing"
-    },
-    {
       "path": "bin/dependabot-reviewer-version.sh",
       "tools": [
         "bash",
@@ -605,7 +567,7 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "run by bin/audit-record.py to compute the Dependabot reviewer's version: prints the sha256 of the sha256sum lines of five fixed files and runs nothing else; it signs and writes nothing",
+      "reason": "run by the Dependabot workflows to compute the reviewer's version: prints the sha256 of the sha256sum lines of five fixed files and runs nothing else; it signs and writes nothing",
       "exceptions": [
         {
           "rule": "deny",

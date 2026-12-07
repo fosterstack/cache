@@ -3,9 +3,6 @@
 Row: (file, substring of the line - empty means the whole file, reason). A row that matches nothing fails the test.
 Real file access on a system path is never allow-listed: build the same shape under a temp dir instead."""
 ROWS = [
-    ('bin/branch_sweep_test.py',
-     'or "/").split("/")',
-     "the default of a dict lookup whose result is split on '/' to compare an owner name; a string separator, not a path"),
     ('.github/agent/bin/tests/test_panel.py',
      '',
      'container-image-internal paths inside evidence text (package-database and go-build-info lines) that the panel voter parses; no filesystem access'),

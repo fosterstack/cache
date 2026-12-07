@@ -1148,7 +1148,6 @@ caller_case other-job-calls-stage bad "calls a stage-*.yml file" main-candidate-
 
 caller_case ci-job-names-key-ref           bad "ci.yml names the key role or the environment sign" ci.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'env': {'RELEASE_KMS_KEY_REF': 'awskms:///alias/x'}, 'steps': []}"
 caller_case rescan-job-in-environment-sign bad "main-candidate-rescan.yml names the key role or the environment sign" main-candidate-rescan.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'environment': 'sign', 'steps': []}"
-caller_case supply-chain-names-role        bad "supply-chain.yml names the key role or the environment sign" supply-chain.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'echo fosterstack-cache-release-signing'}]}"
 
 python3 "$work/runner.py" "$root" "$work"
 read -r batch_pass batch_fail < "$work/counts"
