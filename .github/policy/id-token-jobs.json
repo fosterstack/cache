@@ -2,26 +2,6 @@
  "_note": "The CLOSED list of the jobs that may hold id-token: write (their own permissions, or the workflow's when they set none). Signing with the release key needs the job's OIDC token (it is exchanged for the signing role's short-lived credentials), so bin/chain-sign-wiring-test.sh fails for any job holding it that is not listed, and for a listed job that no longer holds it (REQ-CHAIN-001-AC1). The list is data: review of a change to it is the control.",
  "jobs": [
   {
-   "workflow": "auditor.yml",
-   "job": "audit",
-   "reason": "mints a federated OIDC identity token for the auditor's model vendor (github-script getIDToken); signs nothing"
-  },
-  {
-   "workflow": "auditor.yml",
-   "job": "panel-probe",
-   "reason": "the scanner panel's probe: keyless federation to the panel's vendors, publishes nothing"
-  },
-  {
-   "workflow": "main-candidate-rescan.yml",
-   "job": "panel-inspector",
-   "reason": "aws-actions/configure-aws-credentials: OIDC federation to the AWS Inspector role"
-  },
-  {
-   "workflow": "main-candidate-rescan.yml",
-   "job": "panel-google",
-   "reason": "google-github-actions/auth: OIDC federation to Google for the scanner panel"
-  },
-  {
    "workflow": "release.yml",
    "job": "scan",
    "reason": "the release gate: OIDC federation to the AWS Inspector role and to Google for the scanner panel (scanners.json, release); signs nothing and holds no key of the release"
@@ -65,11 +45,6 @@
    "workflow": "release.yml",
    "job": "live-test-release",
    "reason": "the rule-12 live test right after a final release is published (REQ-SCAN-012): the same federation (environment live-test); signs and publishes nothing"
-  },
-  {
-   "workflow": "main-candidate-rescan.yml",
-   "job": "build",
-   "reason": "the call of release.yml in snapshot mode: id-token is the ceiling the caller grants (REQ-CHAIN-004-AC14); no called job holds it in that mode"
   }
  ]
 }

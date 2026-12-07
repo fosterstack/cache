@@ -1447,21 +1447,7 @@ def _line_id(tainted, line):
 # bin/chain-test-shape.py holds, as exact text, the build-apk.sh line that names $src/vendor/modules.txt.
 # The listed .github/agent files use the word "vendor" for the company behind an audit seat or a record.
 _VENDOR_NAMING_FILES = frozenset("""
-.github/agent/bin/auditor-classify.py
-.github/agent/bin/auditor-panel.py
-.github/agent/bin/auditor-run.py
-.github/agent/bin/auditorlib/policy.py
-.github/agent/bin/auditorlib/signed_commit.py
-.github/agent/bin/auditorlib/vendor_records.py
-.github/agent/bin/auditorlib/vex.py
-.github/agent/bin/check-action-pins.py
-.github/agent/bin/tests/test_cov_run.py
-.github/agent/bin/tests/test_panel.py
-.github/agent/bin/tests/test_panel_io.py
-.github/agent/bin/tests/test_signed_commit.py
-.github/agent/bin/tests/test_vendor_records.py
 .github/agent/supply-chain/pin-inventory.py
-.github/agent/tests/auditor-matrix-test.sh
 .github/agent/tests/pin-age-check-test.sh
 .github/agent/tests/pin-audit-test.sh
 .github/agent/tests/release-age-gone-test.sh

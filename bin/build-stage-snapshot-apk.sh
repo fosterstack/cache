@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Snapshot Build, job `apk` (REQ-CHAIN-004-AC12): the proof workflows (scan.yml, main-candidate-rescan.yml) build with no tag. Run under Witness
+# Snapshot Build, job `apk` (REQ-CHAIN-004-AC12): the proof builds (no workflow calls them since Dec 7 2026) build with no tag. Run under Witness
 # as the step snapshot-apk. NO version check, no GitHub API call, no GH_TOKEN; the apks are signed with the assembly key only (no --signing-key).
 # Go stamps the HIGHEST semver tag at HEAD and cache's driver wants the stamp v0.0.0-rc.1, so the other LOCAL v* tags at HEAD are deleted first (job-local,
 # never pushed) and v0.0.0-rc.1 is made. Deleting tags destroys an unpushed local tag on a developer's clone, so the first line refuses to run outside

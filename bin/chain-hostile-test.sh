@@ -137,7 +137,7 @@ mut("wrongcause_mint", 0, reason="digest mismatch")
 mut("nostage", 3, stage="")
 mut("ctl_refused", 5, outcome="refused", stage="sign", reason="identity is stage-build.yml", exit_code=1)
 mut("stage_sign_forge", 4, stage="sign", reason="provenance signature is not the manifest key's (manifest key)")
-mut("cross_mint_buildconfig", 0, reason="build config URI is main-candidate-rescan.yml; release.yml required")
+mut("cross_mint_buildconfig", 0, reason="build config URI is ci.yml; release.yml required")
 mut("forge_provdigest", 4, reason="provenance digest mismatch")
 mut("forge_provrekor", 4, reason="provenance: rekor entry missing")
 mut("forge_sig", 4, reason="signature does not verify")
@@ -474,7 +474,7 @@ def conj(cond):
         if "(" in body or ")" in body: return None
         out.append(body.replace("TAGCALL", TAGCONJ).replace("FAILCALL", "failure()").replace("ALWAYSCALL", "always()").replace("RCCALL", "contains(github.ref_name, '-rc')").replace("WFREFCALL", WFREF).replace("DASHCALL", "contains(github.ref_name, '-')"))
     return out
-# the jobs that may run in a snapshot call (scan.yml and main-candidate-rescan.yml call release.yml with mode snapshot): Build and Rebuild only (REQ-REL-017-AC1, AC11); every other job is off in a snapshot call
+# the jobs that may run in a snapshot call (no workflow calls release.yml now; a caller would pass mode snapshot): Build and Rebuild only (REQ-REL-017-AC1, AC11); every other job is off in a snapshot call
 OPEN = {"build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble"}
 SIGN_JOBS = ("sign", "sign-check")      # the jobs of the environment sign (REQ-REL-017-AC11: sign-rebuild and sign-release are gone)
 # jobs of the old automatic patch release and of the removed rebuild-compare and persona legs: none of them may come back in release.yml (REQ-REL-017-AC11)
@@ -713,8 +713,8 @@ else:
     # (b) verify is the gate: when it fails, nothing but release-failed and Build (beside it) runs (every job of the tag path needs verify, directly or through the jobs it needs: REQ-REL-017-AC2)
     after_fail = which_run("push", "refs/tags/v0.4.0", "release.yml", fail=("verify",)) - {"verify"}
     if "verify" in jobs and after_fail - {"release-failed", "build-apk", "build-assemble"}: bad.append("after a failed verify these jobs still run, and only release-failed and Build (which runs beside verify) may: %s (every other job needs verify, directly or transitively)" % sorted(after_fail - {"release-failed", "build-apk", "build-assemble"}))
-    # (c) a snapshot call (the callers of scan.yml and main-candidate-rescan.yml, even on a tag) runs Build and Rebuild only: no job that signs, publishes, merges or holds a write or identity token (REQ-REL-017-AC1)
-    for label, args in (("a snapshot call from main-candidate-rescan.yml on its schedule", ("schedule", "refs/heads/main", "main-candidate-rescan.yml", "snapshot")),
+    # (c) a snapshot call (a caller, even on a tag) runs Build and Rebuild only: no job that signs, publishes, merges or holds a write or identity token (REQ-REL-017-AC1)
+    for label, args in (("a snapshot call from another workflow (ci.yml) on a schedule", ("schedule", "refs/heads/main", "ci.yml", "snapshot")),
                         ("a snapshot call whose workflow_ref reads release.yml, on a tag", ("push", "refs/tags/v0.4.0", "release.yml", "snapshot"))):
         ran = which_run(*args)
         extra = sorted(ran - OPEN)
@@ -1545,7 +1545,7 @@ a5 = next(a for a in r["acceptance_criteria"] if a["id"] == "REQ-CHAIN-001-AC5")
 then, given, when = a5["then"], a5["given"], a5["when"]
 assert "a run on GitHub of the chain on a signed release tag vX.Y.Z (a final or patch tag)" in given, "AC5 given does not name the signed release tag run"
 # five runtime cases; every final and patch tag run includes the hostile-* jobs and Sign
-for words in ("as five separate cases each on its own", "and to forge provenance that Release would accept (the sixth case, getting provenance accepted from a second workflow that calls release.yml, is not a runtime case: scan.yml and main-candidate-rescan.yml call it only in snapshot mode, where every sign job is guarded off, and a called release.yml's token names the caller's file; it is judged by the guard cases of the static judge and by the offline hostile test, which is a stated limit of this proof)"):
+for words in ("as five separate cases each on its own", "and to forge provenance that Release would accept (the sixth case, getting provenance accepted from a second workflow that calls release.yml, is not a runtime case: no workflow calls release.yml now (its snapshot mode has no caller, and every sign job is guarded off in that mode), and a called release.yml's token names the caller's file; it is judged by the guard cases of the static judge and by the offline hostile test, which is a stated limit of this proof)"):
     assert words in when, "AC5 when lacks: " + words
 assert "six separate cases" not in when and "throwaway commit" not in when, "AC5 when still has the six-case wording"
 for words in ("every final and patch tag run includes the hostile-* jobs and Sign",

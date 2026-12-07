@@ -13,10 +13,7 @@ tree = sys.argv[2]
 bad = []
 # (SEC-157-02 B): repository-wide, the jobs that may reach the agent environment, the App's secrets, the token action,
 # every secret (toJSON) or inherited secrets are exactly these; a new consumer must come through review and be listed.
-ALLOWED = {("auditor.yml", "audit"),
-           ("auditor.yml", "panel-probe"), ("dependabot-reviewer.yml", "review"), ("wolfi-refresh.yml", "refresh"),
-           ("main-candidate-rescan.yml", "panel-scout"),
-           ("main-candidate-rescan.yml", "panel-google"),  # the release.yml promotion job (scans) is gone: Check holds no secret (PR 3), Release is the release job (PR 4)
+ALLOWED = {("dependabot-reviewer.yml", "review"), ("wolfi-refresh.yml", "refresh"),
            # the records sweep (handoff 0681): mints the auditor App's token (contents write, this repository) to add
            # the vendored tree and provenance records to a dependency-bump branch; the agent environment keeps it
            # on main

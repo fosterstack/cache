@@ -454,15 +454,15 @@ check("…each busybox Inspector rule carries busybox 1.37.0 and only those dige
                                                                   "version": {"comparison": "EQUALS", "value": "1.37.0"}}]
               and {c["value"] for c in x["filterCriteria"]["ecrImageHash"]} == six_of(DEBUG) for x in bb))
 # --- AC3: our own pipeline keeps filtering against the OpenVEX file itself, never a derived form
-rescan = open(os.path.join(root, ".github/workflows/main-candidate-rescan.yml")).read()
-check("the rescan filters grype, docker scout and the tally against the OpenVEX file",
-      rescan.count(".vex/fosterstack-cache.openvex.json") >= 3 and "inspector-filters" not in rescan and "csaf" not in rescan.lower())
+wfs = open(os.path.join(root, ".github/workflows/ci.yml")).read() + open(os.path.join(root, ".github/workflows/release.yml")).read()
+check("ci.yml and the release scan job filter grype, docker scout and the tally against the OpenVEX file",
+      wfs.count(".vex/fosterstack-cache.openvex.json") >= 3 and "inspector-filters" not in wfs and "csaf" not in wfs.lower())
 # --- AC8: this test proves the generator, not the workflow. It reads no workflow file's step names or step order;
 # where the forms are generated, that the signed release record covers them and that the digests are Build's verified
-# ones are proven by the release workflow's own test. AC3's contents check of the rescan workflow stays.
+# ones are proven by the release workflow's own test. AC3's contents check of ci.yml and release.yml stays.
 me = open(sys.argv[3]).read()
 wf = set(_re.findall(r"\.github/workflows/([A-Za-z0-9._-]+)", me))
-check("AC8 this test names no workflow file but the rescan's (AC3's contents check)", wf == {"main-candidate-rescan.yml"}, wf)
+check("AC8 this test names no workflow file but ci.yml and release.yml (AC3's contents check)", wf == {"ci.yml", "release.yml"}, wf)
 check("AC8 this test reads no workflow's steps", ('["' + 'steps"]') not in me and ("import " + "yaml") not in me and ("yaml" + ".") not in me)
 # --- Codex #165 r2: SEC-165-01 (version wildcards, qualifiers), SEC-165-07 (component identity), SEC-165-02 (titles),
 #     SEC-165-06 (the Google step binds the chosen digest; exactly one branch matches)

@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
 # proves: REQ-BUILDAPK-001-AC10
 # Regression tests for bin/check-file-allowlist.sh — in particular the branch
-# scoping of the daily CVE auditor's suppression outputs (.auditor/accepted-items.json,
-# knowledge.md, proposals): allowed only on the auditor/
-# lane and on main, blocked on any other branch, and never a hole through which
+# allowed paths, and never a hole through which
 # private-side content can reach this PUBLIC repo.
-# Known limit (by design): a PR that changes ALLOW_PATTERNS / SUPPRESSION_PATTERNS in the script cannot pass
+# Known limit (by design): a PR that changes ALLOW_PATTERNS in the script cannot pass
 # this check before merge on its own account, because the trusted gate judges it with main's copy of the script.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -18,7 +16,7 @@ gf() { echo "FAIL: $1 — $2"; fail=$((fail+1)); }
 run() {
   local expect="$1"; local ref="$2"; local desc="$3"; shift 3
   local out rc
-  out="$(printf '%s\n' "$@" | GITHUB_HEAD_REF="$ref" GITHUB_REF_NAME="" GITHUB_REPOSITORY=o/r GITHUB_HEAD_REPO="${HEADREPO-o/r}" "$SCRIPT" 2>&1)"; rc=$?
+  out="$(printf '%s\n' "$@" | GITHUB_HEAD_REF="$ref" GITHUB_REF_NAME="" GITHUB_REPOSITORY=o/r "$SCRIPT" 2>&1)"; rc=$?
   if { [ "$expect" = pass ] && [ "$rc" -eq 0 ]; } || { [ "$expect" = fail ] && [ "$rc" -ne 0 ]; }; then
     echo "ok:   $desc"; pass=$((pass+1))
   else
@@ -51,22 +49,22 @@ passfam() {
     done
   done
 }
-# every ALLOW_PATTERNS / SUPPRESSION_PATTERNS entry is anchored at both ends (parsed from the script itself)
-anch="$(awk '/^(ALLOW|SUPPRESSION)_PATTERNS=\(/{f=1;next} f&&/^\)/{f=0} f&&/^ *\x27/{n++; if ($0 !~ /^ *\x27\^/ || $0 !~ /\$\x27( +#.*)?$/) print "UNANCHORED: " $0} END{print "count=" n}' bin/check-file-allowlist.sh)"
+# every ALLOW_PATTERNS entry is anchored at both ends (parsed from the script itself)
+anch="$(awk '/^ALLOW_PATTERNS=\(/{f=1;next} f&&/^\)/{f=0} f&&/^ *\x27/{n++; if ($0 !~ /^ *\x27\^/ || $0 !~ /\$\x27( +#.*)?$/) print "UNANCHORED: " $0} END{print "count=" n}' bin/check-file-allowlist.sh)"
 case "$anch" in *UNANCHORED*) gf "every pattern is anchored with ^ and \$" "$anch";; *) gp "every allowlist pattern starts with ^ and ends with \$ ($anch)";; esac
 # Structural checks on the pattern arrays, parsed from the script itself (python3; no regex engine involved).
 # ALLOWLIST_STRUCT_FILE=<file> runs ONLY these checks against that file (used to prove them red on mutants).
 # (A) every pattern line is exactly  two-space-indent, single-quoted, one pattern, optional trailing comment; the
-#     number of such lines equals ${#ALLOW_PATTERNS[@]}+${#SUPPRESSION_PATTERNS[@]} as bash loads them; no
-#     pattern has a top-level '|'; the only ALLOW_PATTERNS+= is the known suppression append.
+#     number of such lines equals ${#ALLOW_PATTERNS[@]} as bash loads it; no
+#     pattern has a top-level '|'; there is no ALLOW_PATTERNS+= at all.
 # (B) the v0.3.0 region admits an EXACT, declared set of 90 paths: only literals, \. , (a|b) groups and (x)?
 #     groups; no * + [ ] { } or bare '.'; the union of every pattern's finite expansion equals the declared list.
 struct_check() {
   local f="$1" loaded
   loaded="$(bash -c '
-    eval "$(awk "/^(ALLOW|SUPPRESSION)_PATTERNS=\(/{f=1} f{print} f&&/^\)/{f=0}" "$1")"
-    echo $((${#ALLOW_PATTERNS[@]}+${#SUPPRESSION_PATTERNS[@]}))
-    printf "%s\n" "${ALLOW_PATTERNS[@]}" "${SUPPRESSION_PATTERNS[@]}"
+    eval "$(awk "/^ALLOW_PATTERNS=\(/{f=1} f{print} f&&/^\)/{f=0}" "$1")"
+    echo ${#ALLOW_PATTERNS[@]}
+    printf "%s\n" "${ALLOW_PATTERNS[@]}"
   ' _ "$f" </dev/null 2>&1)"
   python3 - "$f" "$loaded" <<'PYEOF'
 import re, sys, itertools
@@ -124,17 +122,15 @@ bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py bin/patch-decide
 if len(DECLARED) != 101: errs.append("declared list is not 101 paths: %d" % len(DECLARED))
 # Every non-comment line outside the array blocks that may mention PATTERNS (stripped), one per real line:
 ALLOWED_MENTIONS = {
-    'ALLOW_PATTERNS+=("${SUPPRESSION_PATTERNS[@]}")',                    # the suppression append (main/auditor/* only)
     'for pattern in "${ALLOW_PATTERNS[@]}"; do',                         # the allow loop
-    'for pattern in "${SUPPRESSION_PATTERNS[@]}"; do',                   # the unchanged-suppression loop
     'echo "add a pattern to ALLOW_PATTERNS in bin/check-file-allowlist.sh." >&2',  # the hint text on a blocked path
 }
 pats = []   # (lineno, pattern) for both arrays
 region = [] # patterns of the v0.3.0 region
 rstart = rend = 0
-inarr = False; inregion = False; n = 0; cur = None; byblock = {'ALLOW': [], 'SUPPRESSION': []}
+inarr = False; inregion = False; n = 0; cur = None; byblock = {'ALLOW': []}
 for i, l in enumerate(lines, 1):
-    mm = re.match(r'^(ALLOW|SUPPRESSION)_PATTERNS=\($', l)
+    mm = re.match(r'^(ALLOW)_PATTERNS=\($', l)
     if mm: inarr = True; inregion = False; cur = mm.group(1); continue
     if inarr and l == ')': inarr = False; inregion = False; continue
     if not inarr:
@@ -162,7 +158,7 @@ for i, l in enumerate(lines, 1):
     pats.append((i, m.group(1))); byblock[cur].append(m.group(1))
     if inregion: region.append((i, m.group(1))); rend = i
 # element by element: what bash actually loads must equal what was parsed here, in value and order
-_py = byblock['ALLOW'] + byblock['SUPPRESSION']
+_py = byblock['ALLOW']
 if str(loaded).isdigit() and bash_list != _py:
     _d = next((k for k in range(min(len(_py), len(bash_list))) if _py[k] != bash_list[k]), min(len(_py), len(bash_list)))
     errs.append("parsed patterns differ from what bash loads at element %d: parsed=%r bash=%r" % (_d, _py[_d:_d+1], bash_list[_d:_d+1]))
@@ -232,27 +228,26 @@ mutcheck "dollar-quote form"              "s/^  '(\^bin\/vendor-check\\\\\.sh\\$
 mutcheck "tab-indented"                   "s/^  ('\^bin\/vendor-check)/\t\1/"
 mutcheck "two patterns on one line"       "s/^  ('\^bin\/vendor-check\\\\\.sh\\$')/  \1 '^x\$'/"
 mutcheck "top-level bar pattern"          "s/^  '\^bin\/vendor-check\\\\\.sh\\$'/  '^.*|x\$'/"
-mutcheck "extra ALLOW_PATTERNS+= outside" "s/^SUPPRESSION_PATTERNS=\(/ALLOW_PATTERNS+=('^.*\$')\nSUPPRESSION_PATTERNS=(/"
 # Fail-closed mutants for the "any other mention of the arrays" class (built with awk
-# from the real file: insert <text> after the first line matching <regex>, after the SUPPRESSION array's close when
-# <regex> is ^\)$ and the 2nd occurrence is wanted).
+# from the real file: insert <text> after the first line matching <regex>, after the array's close when
+# <regex> is ^\)$ and the 1st occurrence is wanted).
 mutins() { # <desc> <nth-occurrence-of-line-")"> <text>
   awk -v n="$2" -v t="$3" '{print} /^\)$/{c++; if(c==n) print t}' bin/check-file-allowlist.sh > "$_mut_dir/m.sh"
   if struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" "$3"; else gp "struct check kills mutant: $1"; fi
 }
-mutins "index assignment after the arrays"  2 "ALLOW_PATTERNS[\${#ALLOW_PATTERNS[@]}]='^evil/.*\$'"
-mutins "mapfile -t ALLOW_PATTERNS"          2 "mapfile -t ALLOW_PATTERNS < <(echo '^evil/.*\$')"
-mutins "read -a ALLOW_PATTERNS"             2 "read -a ALLOW_PATTERNS <<< '^evil/.*\$'"
-mutins "eval of an append"                  2 "eval 'ALLOW_PATTERNS+=(\"^evil/.*\$\")'"
-mutins "unset an element"                   2 "unset 'ALLOW_PATTERNS[3]'"
-mutins "declare -n alias then append"       2 "declare -n alias=ALLOW_PATTERNS; alias+=('^evil/.*\$')"
-mutins "printf -v element"                  2 "printf -v 'ALLOW_PATTERNS[200]' '%s' '^evil/.*\$'"
-mutins "re-assignment with a new element"   2 "ALLOW_PATTERNS=(\"\${ALLOW_PATTERNS[@]}\" '^evil/.*\$')"
+mutins "index assignment after the arrays"  1 "ALLOW_PATTERNS[\${#ALLOW_PATTERNS[@]}]='^evil/.*\$'"
+mutins "mapfile -t ALLOW_PATTERNS"          1 "mapfile -t ALLOW_PATTERNS < <(echo '^evil/.*\$')"
+mutins "read -a ALLOW_PATTERNS"             1 "read -a ALLOW_PATTERNS <<< '^evil/.*\$'"
+mutins "eval of an append"                  1 "eval 'ALLOW_PATTERNS+=(\"^evil/.*\$\")'"
+mutins "unset an element"                   1 "unset 'ALLOW_PATTERNS[3]'"
+mutins "declare -n alias then append"       1 "declare -n alias=ALLOW_PATTERNS; alias+=('^evil/.*\$')"
+mutins "printf -v element"                  1 "printf -v 'ALLOW_PATTERNS[200]' '%s' '^evil/.*\$'"
+mutins "re-assignment with a new element"   1 "ALLOW_PATTERNS=(\"\${ALLOW_PATTERNS[@]}\" '^evil/.*\$')"
 # The Oct 24 hang: the mutant above opens an ALLOW_PATTERNS=( that never closes, so the extraction in struct_check also
 # prints the rest of the real script, whose read loop then read the CALLER's stdin. With an open pipe on stdin the whole
 # suite stopped here for hours. struct_check must not read its caller's stdin.
 _open_array='ALLOW_PATTERNS=("${ALLOW_PATTERNS[@]}" '"'"'^evil/.*$'"'"')'
-awk -v t="$_open_array" '{print} /^\)$/{c++; if(c==2) print t}' bin/check-file-allowlist.sh > "$_mut_dir/m.sh"
+awk -v t="$_open_array" '{print} /^\)$/{c++; if(c==1) print t}' bin/check-file-allowlist.sh > "$_mut_dir/m.sh"
 ( struct_check "$_mut_dir/m.sh" >/dev/null 2>&1 ) < <(sleep 25) & _sp=$!
 for _i in $(seq 1 40); do kill -0 "$_sp" 2>/dev/null || break; sleep 0.25; done
 if kill -0 "$_sp" 2>/dev/null; then
@@ -270,14 +265,15 @@ mutsub "quote concat via # in the v0.3.0 region" "  '^bin/vendor-check\\.sh\$'" 
 mutsub "quote concat via # in an older block"    "  '^go\\.(mod|sum)\$'" "#'|^evil/.*\$'"
 mutsub "pattern then bare #"                     "  '^bin/vendor-check\\.sh\$'" "#"
 mutsub "pattern then tab then #"                 "  '^bin/vendor-check\\.sh\$'" "$(printf '\t')# c"
-mutins "readarray -t -O 200"                2 "readarray -t -O 200 ALLOW_PATTERNS <<< '^evil/.*\$'"
-mutins "SUPPRESSION_PATTERNS index assign"  2 "SUPPRESSION_PATTERNS[9]='^evil/.*\$'"
+mutins "readarray -t -O 200"                1 "readarray -t -O 200 ALLOW_PATTERNS <<< '^evil/.*\$'"
+mutins "extra ALLOW_PATTERNS+= after the array"   1 "ALLOW_PATTERNS+=('^.*\$')"
+mutins "SUPPRESSION_PATTERNS index assign"  1 "SUPPRESSION_PATTERNS[9]='^evil/.*\$'"
 # B1 (round 5): the readable denylist must kill each of these.
 pinkill() { # <desc> ; the mutant is already in $_mut_dir/m.sh
   if cmp -s bin/check-file-allowlist.sh "$_mut_dir/m.sh"; then gf "mutant did not apply: $1" ""; elif struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" ""; else gp "struct check kills mutant: $1"; fi
 }
-killmutins() { # <desc> <text inserted after the SUPPRESSION array close>
-  awk -v n=2 -v t="$2" '{print} /^\)$/{c++; if(c==n) print t}' bin/check-file-allowlist.sh > "$_mut_dir/m.sh"; killed "$1"
+killmutins() { # <desc> <text inserted after the array close>
+  awk -v n=1 -v t="$2" '{print} /^\)$/{c++; if(c==n) print t}' bin/check-file-allowlist.sh > "$_mut_dir/m.sh"; killed "$1"
 }
 pinmutins "process-substitution dot-source of a split-name append" ". <(echo \"ALLOW_PAT\"\"TERNS+=('^evil/.*\\\$')\")"
 pinmutins "read into a computed array element name"                'n="ALLOW_PAT""TERNS[200]"; read -r "$n" <<< '"'"'^evil/.*$'"'"
@@ -305,203 +301,15 @@ bytemut "a lone CR in the NOTE comments"         'b.replace(b"# NOTE: only the P
 bytemut "the region marker line with a trailing CR" 'b.replace(b"vendor/ has its own subtree pattern above (REQ-VEND-001).\n", b"vendor/ has its own subtree pattern above (REQ-VEND-001).\r\n", 1)'
 bytemut "invalid UTF-8 byte in a comment"        'b.replace(b"# OCI digest and network-probe tools.", b"# OCI digest\xff and network-probe tools.")'
 rm -rf "$_mut_dir"
-# same, but drive GITHUB_REF_NAME (the push path) instead of a PR head ref
-run_ref() {
-  local expect="$1"; local ref="$2"; local desc="$3"; shift 3
-  local out rc
-  out="$(printf '%s\n' "$@" | GITHUB_HEAD_REF="" GITHUB_REF_NAME="$ref" "$SCRIPT" 2>&1)"; rc=$?
-  if { [ "$expect" = pass ] && [ "$rc" -eq 0 ]; } || { [ "$expect" = fail ] && [ "$rc" -ne 0 ]; }; then
-    echo "ok:   $desc"; pass=$((pass+1))
-  else
-    echo "FAIL: $desc (expected $expect, rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi
-}
 
-SUPP=(".auditor/accepted-items.json"
-      # REQ-AUD-16: the generated knowledge doc (AC3) and merge-gated proposals (AC4) the auditor
-      # carries in its own suppression PR.
-      ".auditor/knowledge.md" ".auditor/proposals/adjudicator-proposals.json")
-
-# GITHUB_HEAD_REF is only a branch NAME: auditor/* on a pull_request is the auditor lane only when the
-# head repository IS this repository (GITHUB_HEAD_REPO == GITHUB_REPOSITORY). `main` is special only on
-# a push event, never as a PR head. A fork can name its branch anything.
-HEADREPO=fork/r
-run fail "auditor/zzz" "FORK PR from auditor/zzz: suppression outputs blocked" "${SUPP[@]}"
-run fail "main"        "FORK PR from main: suppression outputs blocked"        "${SUPP[@]}"
-HEADREPO=
-run fail "auditor/zzz" "PR with the head repo empty: fails closed"             "${SUPP[@]}"
-HEADREPO=o/r
-run fail "main"        "same-repo PR from a branch named main: not special (only a push to main is)" "${SUPP[@]}"
-unset HEADREPO
-run pass "auditor/zzz" "same-repo PR from auditor/zzz: allowed as today" "${SUPP[@]}"
-( printf '%s\n' .auditor/knowledge.md | GITHUB_HEAD_REF=auditor/zzz GITHUB_REF_NAME="" GITHUB_REPOSITORY=o/r "$SCRIPT" >/dev/null 2>&1 ) \
-  && { echo "FAIL: head-repo variable unset on a PR event must fail closed"; fail=$((fail+1)); } \
-  || { echo "ok:   head-repo variable unset on a PR event fails closed"; pass=$((pass+1)); }
-
-# The auditor lane may introduce/change its suppression outputs.
-run pass "auditor/2026-09-24-abc123"      "auditor/ PR head: suppression outputs allowed"      "${SUPP[@]}"
-run pass "auditor/proof-2026-09-24-abc12" "auditor/ proof PR head: suppression outputs allowed" "${SUPP[@]}"
-# The merged state on main keeps them (scanners read them; release-authz reads the inventory).
-run_ref pass "main" "push to main: suppression outputs allowed" "${SUPP[@]}"
-# No other branch may add or edit a suppression (can't slip one past a scanner via a feature PR).
-run fail "feature/x"        "feature PR head: suppression outputs blocked"      "${SUPP[@]}"
-run fail "renovate/deps"    "bot PR head: suppression outputs blocked"          "${SUPP[@]}"
-run fail "auditorX/nope"    "look-alike prefix (not auditor/): blocked"         ".auditor/knowledge.md"
-# The scanners' own ignore files are not suppression outputs any more (the published OpenVEX is the only exception): blocked on every branch.
-run fail "auditor/2026-09-24-abc123" "auditor/ lane: .snyk is blocked"            ".snyk"
-run fail "auditor/2026-09-24-abc123" "auditor/ lane: osv-scanner.toml is blocked" "osv-scanner.toml"
-# The private-content guard is intact even on the auditor lane.
-run fail "auditor/2026-09-24-abc123" "auditor/ lane does NOT open a hole for ops/brief content" "ops/runbook.md"
-run fail "auditor/2026-09-24-abc123" "auditor/ lane does NOT allow arbitrary root files"        "secrets.txt"
-# Ordinary product files still pass regardless of branch.
-run pass "feature/x" "product Go source still allowed off the auditor lane" "internal/cache/store.go"
-
-# --- Unchanged-suppression rule (non-auditor, non-main branches) -------------------------------
-# CI checks the WHOLE tree, so a suppression file already on main is in the tree of every PR. The rule
-# is "a feature PR cannot ADD or CHANGE a suppression", not "cannot contain one": on any other branch
-# a suppression path passes only if it exists at the merge base with the base branch and is identical
-# there (content and mode). Base = $GITHUB_BASE_REF, else origin/main. Unresolvable => fail closed.
-ABS_SCRIPT="$(pwd)/bin/check-file-allowlist.sh"
-TMPROOT="$(mktemp -d)"; trap 'rm -rf "$TMPROOT"' EXIT
-g() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
-# mkrepo <dir>: a repo whose origin/main holds .auditor/panel-state.json and .auditor/knowledge.md, on branch feature/x
-mkrepo() {
-  local d="$1"
-  rm -rf "$d"; mkdir -p "$d/.auditor"; ( cd "$d" && g init -q -b main . \
-    && echo '{"a":1}' > .auditor/panel-state.json && echo 'ignore: {}' > .auditor/knowledge.md && echo 'package x' > internal.go \
-    && g add -A && g commit -q -m base \
-    && g update-ref refs/remotes/origin/main HEAD && g checkout -q -b feature/x )
-}
-# trun <expect> <desc> <dir> <head-ref> <base-ref-or-empty> <paths...> : run the script inside <dir>
-trun() {
-  local expect="$1" desc="$2" dir="$3" head="$4" base="$5"; shift 5
-  local out rc
-  out="$(cd "$dir" && printf '%s\n' "$@" | GITHUB_HEAD_REF="$head" GITHUB_REF_NAME="" GITHUB_BASE_REF="$base" GITHUB_REPOSITORY=o/r GITHUB_HEAD_REPO="${HEADREPO-o/r}" "$ABS_SCRIPT" 2>&1)"; rc=$?
-  if { [ "$expect" = pass ] && [ "$rc" -eq 0 ]; } || { [ "$expect" = fail ] && [ "$rc" -ne 0 ]; }; then
-    echo "ok:   $desc"; pass=$((pass+1))
-  else
-    echo "FAIL: $desc (expected $expect, rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi
-}
-PS=.auditor/panel-state.json
-R="$TMPROOT/r"
-
-mkrepo "$R"
-trun pass "feature: suppression files untouched since the merge base are allowed" "$R" feature/x "" "$PS" .auditor/knowledge.md
-# an unrelated commit on the feature branch does not disturb them
-( cd "$R" && mkdir -p internal && echo 'package y' > internal/other.go && g add -A && g commit -q -m other )
-trun pass "feature: unrelated commit, suppression files still untouched" "$R" feature/x "" "$PS" .auditor/knowledge.md internal/other.go
-
-( cd "$R" && echo '{"a":2}' > $PS && g commit -qam edit )
-trun fail "feature: edited suppression file is blocked" "$R" feature/x "" "$PS"
-trun pass "feature: the other, untouched suppression file is still allowed" "$R" feature/x "" .auditor/knowledge.md
-
-mkrepo "$R"; ( cd "$R" && echo 'x' > .auditor/accepted-items.json && g add -A && g commit -q -m add )
-trun fail "feature: newly added suppression file (not on main) is blocked" "$R" feature/x "" .auditor/accepted-items.json
-
-mkrepo "$R"; ( cd "$R" && g rm -q .auditor/knowledge.md && g commit -qm del && echo 'ignore: {}' > .auditor/knowledge.md && g add .auditor/knowledge.md && g commit -qm readd )
-trun pass "feature: deleted then re-added with identical content is allowed" "$R" feature/x "" .auditor/knowledge.md
-mkrepo "$R"; ( cd "$R" && g rm -q .auditor/knowledge.md && g commit -qm del && echo 'ignore: {evil: 1}' > .auditor/knowledge.md && g add .auditor/knowledge.md && g commit -qm readd )
-trun fail "feature: deleted then re-added with different content is blocked" "$R" feature/x "" .auditor/knowledge.md
-
-mkrepo "$R"; ( cd "$R" && chmod +x .auditor/knowledge.md && g add .auditor/knowledge.md && g commit -qm mode )
-trun fail "feature: mode change only is blocked" "$R" feature/x "" .auditor/knowledge.md
-
-mkrepo "$R"; ( cd "$R" && g update-ref -d refs/remotes/origin/main )
-trun fail "feature: base ref missing fails closed" "$R" feature/x "" "$PS"
-trun pass "feature: base ref missing, non-suppression files unaffected" "$R" feature/x "" internal/x.go
-mkrepo "$R"
-trun fail "feature: GITHUB_BASE_REF naming a ref that does not exist fails closed" "$R" feature/x "nope" "$PS"
-trun fail "feature: GITHUB_BASE_REF with option-like value fails closed" "$R" feature/x "--help" "$PS"
-# GITHUB_BASE_REF honoured: origin/rel differs from origin/main
-( cd "$R" && g checkout -q -b rel && echo '{"a":9}' > $PS && g commit -qam rel && g update-ref refs/remotes/origin/rel HEAD && g checkout -q feature/x )
-trun pass "feature: base ref defaults to origin/main (unchanged vs main)" "$R" feature/x "" "$PS"
-( cd "$R" && g checkout -q -b feat2 refs/remotes/origin/rel )
-trun pass "feature: GITHUB_BASE_REF=rel honoured (unchanged vs rel)" "$R" feat2 rel "$PS"
-trun fail "feature: with default base, the same file differs from origin/main" "$R" feat2 "" "$PS"
-( cd "$R" && g checkout -q feature/x )
-
-# unrelated history: no merge base => fail closed
-mkrepo "$R"; ( cd "$R" && g checkout -q --orphan lone && g rm -rqf . && mkdir -p .auditor && echo '{"a":1}' > $PS && g add -A && g commit -qm lone )
-trun fail "feature: no merge base with the base ref fails closed" "$R" lone "" "$PS"
-
-# a shallow clone cannot resolve the merge base => fail closed
-mkrepo "$R"; ( cd "$R" && mkdir -p internal && echo 'package z' > internal/z.go && g add -A && g commit -qm z )
-SH="$TMPROOT/sh"; rm -rf "$SH"; g clone -q --depth 1 "file://$R" "$SH" 2>/dev/null
-BASESHA="$(cd "$R" && git rev-parse HEAD~1)"
-( cd "$SH" && g fetch -q --depth 1 origin "$BASESHA":refs/remotes/origin/main )
-trun fail "feature: shallow clone without a resolvable merge base fails closed" "$SH" feature/x "" "$PS"
-
-# move / copy of a suppression file to another suppression-pattern path: the new path is not at the
-# merge base, so it is a change (judged on the PR's own changes, not on the tree). The old path of a
-# move is deleted and is simply not listed, so it is not an error.
-mkrepo "$R"; ( cd "$R" && mkdir -p .auditor/proposals && echo '{"p":1}' > .auditor/proposals/a.json && g add -A && g commit -qm a && g update-ref refs/remotes/origin/main HEAD )
-( cd "$R" && g mv .auditor/proposals/a.json .auditor/proposals/b.json && g commit -qm mv )
-trun fail "feature: move of a suppression file to another suppression path is blocked" "$R" feature/x "" .auditor/proposals/b.json
-trun pass "feature: the deleted old path of a move is not listed and not an error" "$R" feature/x "" "$PS" .auditor/knowledge.md
-mkrepo "$R"; ( cd "$R" && mkdir -p .auditor/proposals && echo '{"p":1}' > .auditor/proposals/a.json && g add -A && g commit -qm a && g update-ref refs/remotes/origin/main HEAD \
-  && cp .auditor/proposals/a.json .auditor/proposals/b.json && g add -A && g commit -qm cp )
-trun fail "feature: copy of a suppression file to another suppression path is blocked" "$R" feature/x "" .auditor/proposals/a.json .auditor/proposals/b.json
-mkrepo "$R"; ( cd "$R" && cp .auditor/knowledge.md .auditor/accepted-items.json && g add -A && g commit -qm cp )
-trun fail "feature: .auditor/knowledge.md content copied to .auditor/accepted-items.json is blocked" "$R" feature/x "" .auditor/knowledge.md .auditor/accepted-items.json
-
-mkrepo "$R"; ( cd "$R" && echo '{"a":5}' > $PS && g commit -qam edit )
-HEADREPO=fork/r
-trun fail "fork PR from auditor/x with an edited suppression file is blocked" "$R" auditor/x "" "$PS"
-trun fail "fork PR from main with an edited suppression file is blocked" "$R" main "" "$PS"
-unset HEADREPO
-
-# judging a COMMIT instead of the checkout (the trusted review gate runs main's copy of this script over a
-# PR head it only has as git objects): ALLOWLIST_HEAD_REV=<full sha> replaces HEAD and the index. The
-# checkout (HEAD) is main here, and must not leak into the verdict.
-revrun() {  # revrun <expect> <desc> <rev> <paths...>   (cwd $R, checked out on main)
-  local expect="$1" desc="$2" rev="$3"; shift 3
-  local out rc
-  out="$(cd "$R" && printf '%s\n' "$@" | GITHUB_HEAD_REF=feature/x GITHUB_REF_NAME="" GITHUB_BASE_REF=main GITHUB_REPOSITORY=o/r GITHUB_HEAD_REPO=o/r ALLOWLIST_HEAD_REV="$rev" "$ABS_SCRIPT" 2>&1)"; rc=$?
-  if { [ "$expect" = pass ] && [ "$rc" -eq 0 ]; } || { [ "$expect" = fail ] && [ "$rc" -ne 0 ]; }; then
-    echo "ok:   $desc"; pass=$((pass+1))
-  else
-    echo "FAIL: $desc (expected $expect, rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
-  fi
-}
-mkrepo "$R"; ( cd "$R" && echo 'package q' > q.go && g add -A && g commit -qm same )
-SAME="$(cd "$R" && git rev-parse HEAD)"
-( cd "$R" && echo '{"a":6}' > $PS && echo x > .auditor/accepted-items.json && g add -A && g commit -qm chg )
-CHG="$(cd "$R" && git rev-parse HEAD)"
-( cd "$R" && g checkout -q main )
-revrun pass "rev: untouched suppression files at the PR head pass (checkout is main)" "$SAME" "$PS" .auditor/knowledge.md
-revrun fail "rev: edited suppression file at the PR head is blocked" "$CHG" "$PS"
-revrun fail "rev: new suppression file at the PR head is blocked" "$CHG" .auditor/accepted-items.json
-revrun pass "rev: the other untouched file at that head still passes" "$CHG" .auditor/knowledge.md
-revrun fail "rev: a rev that is not a full hex sha fails closed" "main" "$PS"
-revrun fail "rev: a hex sha that is not a commit fails closed" "0000000000000000000000000000000000000000" "$PS"
-revrun fail "rev: an option-like rev fails closed" "--help" "$PS"
-revrun fail "rev: private content is still blocked" "$SAME" ops/runbook.md
-
-# criss-cross history: two merge bases; the file must be unchanged against EVERY one of them
-mkrepo "$R"
-# Deterministic commit dates: `git merge-base` (no --all) returns the NEWEST of the merge bases, and with equal
-# timestamps (commits made within one second) the pick is arbitrary. Every fixture commit gets an explicit,
-# strictly increasing date after the base commit, A1 newer than B1, so the pick is always A1 (the base whose
-# content equals the head's).
-T0="$(cd "$R" && git log -1 --format=%ct main)"
-gd() { local t=$((T0+$1)); shift; GIT_AUTHOR_DATE="@$t +0000" GIT_COMMITTER_DATE="@$t +0000" g "$@"; }
-( cd "$R" && g checkout -q -b B1 main && echo b > other-b.go && g add -A && gd 10 commit -qm b1 \
-  && g checkout -q -b A1 main && echo '{"a":7}' > $PS && gd 20 commit -qam a1 \
-  && g checkout -q -b A2 A1 && gd 30 merge -q --no-edit B1 \
-  && g checkout -q -b B2 B1 && gd 40 merge -q --no-edit A1 \
-  && g update-ref refs/remotes/origin/main B2 && g checkout -q A2 )
-[ "$(cd "$R" && git merge-base --all HEAD origin/main | wc -l | tr -d ' ')" = 2 ] && gp "criss-cross fixture really has two merge bases" || gf "criss-cross fixture" "expected two merge bases"
-# whichever base git would pick alone, one of the two bases has the other content: ensure the single-base pick
-# is the base whose content EQUALS the head's, so only checking every base can block
-PICK="$(cd "$R" && git merge-base HEAD origin/main)"
-# Not dependent on which base git picks: make the head's file equal the PICKED base's content (the two bases
-# differ, so the head still differs from the other one), then check the pick really equals the head.
-( cd "$R" && git cat-file -p "$PICK:$PS" > "$PS" && g add "$PS" && { g diff --cached --quiet || gd 50 commit -qm sync-head-to-pick; } )
-[ "$(cd "$R" && git merge-base --all HEAD origin/main | wc -l | tr -d ' ')" = 2 ] || gf "criss-cross fixture" "the sync commit changed the merge bases"
-( cd "$R" && git cat-file -p "$PICK:$PS" | cmp -s - "$PS" ) && gp "criss-cross: the single-base pick equals the head (only --all can block)" || gf "criss-cross pick" "pick differs from head after syncing"
-trun fail "criss-cross: file equal to one merge base but not the other is blocked" "$R" feature/x "" "$PS"
-trun pass "criss-cross: a file identical in every merge base is allowed" "$R" feature/x "" .auditor/knowledge.md
+# Scanner ignore files are blocked on every branch (the published OpenVEX is the only exception).
+run fail "feature/x" ".snyk is blocked"            ".snyk"
+run fail "feature/x" "osv-scanner.toml is blocked" "osv-scanner.toml"
+# The private-content guard.
+run fail "feature/x" "ops/brief content is blocked" "ops/runbook.md"
+run fail "feature/x" "arbitrary root files are blocked" "secrets.txt"
+# Ordinary product files pass.
+run pass "feature/x" "product Go source is allowed" "internal/cache/store.go"
 
 # NUL-delimited input (ALLOWLIST_NUL=1, for `git ls-tree -z`): a path containing a newline is ONE path, not two
 # allowed ones; without the variable the line-oriented behaviour is unchanged
@@ -521,32 +329,7 @@ nul fail "nul: one path with an embedded newline is one (blocked) path" 1 'inter
 nul pass "no ALLOWLIST_NUL: the same bytes split on newlines as before" "" 'internal/a.go\nREADME.md\n'
 nul fail "nul: a disallowed path in the list is blocked" 1 'internal/a.go\0ops/runbook.md\0'
 
-# git pathspecs are literal (GIT_LITERAL_PATHSPECS=1): the script's own git calls never glob a path
-mkdir -p "$TMPROOT/shim"
-cat > "$TMPROOT/shim/git" <<EOS
-#!/bin/sh
-echo "\${GIT_LITERAL_PATHSPECS:-unset}" >> "$TMPROOT/literal.log"
-exec $(command -v git) "\$@"
-EOS
-chmod +x "$TMPROOT/shim/git"
-mkrepo "$R"; : > "$TMPROOT/literal.log"
-( cd "$R" && printf '%s\n' "$PS" | PATH="$TMPROOT/shim:$PATH" GITHUB_HEAD_REF=feature/x GITHUB_REPOSITORY=o/r "$ABS_SCRIPT" >/dev/null 2>&1 )
-if [ -s "$TMPROOT/literal.log" ] && ! grep -qv '^1$' "$TMPROOT/literal.log"; then gp "every git call runs with GIT_LITERAL_PATHSPECS=1"; else gf "literal pathspecs" "log: $(sort -u "$TMPROOT/literal.log" | tr '\n' ' ')"; fi
-
-# other branches keep today's behaviour
-mkrepo "$R"; ( cd "$R" && echo '{"a":3}' > $PS && g commit -qam edit )
-trun pass "auditor/x branch: edited suppression file allowed (unchanged behaviour)" "$R" auditor/x "" "$PS"
-trun fail "main as PR head is not the feature rule: private content still blocked" "$R" auditor/x "" ops/runbook.md
-( cd "$R" && out="$(printf '%s\n' "$PS" | GITHUB_HEAD_REF="" GITHUB_REF_NAME=main "$ABS_SCRIPT" 2>&1)"; rc=$?
-  [ "$rc" -eq 0 ] ) && gp "push to main: edited suppression file allowed (unchanged behaviour)" || gf "push to main allowed" "rc!=0"
-trun fail "feature: non-suppression unlisted file still blocked" "$R" feature/x "" ops/runbook.md
-trun fail "feature: edited suppression plus unlisted file reports failure" "$R" feature/x "" "$PS" secrets.txt
-# pre-commit usage: no env at all, local branch name, staged change compared with the merge base
-mkrepo "$R"
-( cd "$R" && printf '%s\n' "$PS" .auditor/knowledge.md | env -u GITHUB_HEAD_REF -u GITHUB_REF_NAME -u GITHUB_BASE_REF -u GITHUB_REPOSITORY -u GITHUB_HEAD_REPO "$ABS_SCRIPT" >/dev/null 2>&1 ) \
-  && gp "pre-commit usage (no env, local feature branch): untouched suppression files pass" || gf "pre-commit untouched" "rc!=0"
-( cd "$R" && echo '{"a":4}' > $PS && g add $PS && printf '%s\n' "$PS" | env -u GITHUB_HEAD_REF -u GITHUB_REF_NAME -u GITHUB_BASE_REF -u GITHUB_REPOSITORY -u GITHUB_HEAD_REPO "$ABS_SCRIPT" >/dev/null 2>&1 ) \
-  && gf "pre-commit staged edit" "should have been blocked" || gp "pre-commit usage: staged edit of a suppression file is blocked"
+TMPROOT="$(mktemp -d)"; trap 'rm -rf "$TMPROOT"' EXIT
 
 # --- The local pre-commit hook judges only what THIS commit introduces ------------------------------
 # Normal commit: the staged diff against HEAD. Merge commit (MERGE_HEAD present): only files that differ
@@ -731,9 +514,8 @@ passfam "feature/x" "v030: the FIPS module data file" "build/locks/fips-module.t
 runeach fail "feature/x" "v030: near-miss FIPS module file names refused" "build/locks/fips-module.txt.bak" "build/locks/fips-module.json" "build/locks/x/fips-module.txt" "build/fips-module.txt" "build/locks/Fips-module.txt" "build/locks/../fips-module.txt" "build/locks/fips-modules.txt"
 runeach fail "feature/x" "v030: the two archive record names are literal, not a group (no mixed or merged name)" "build/locks/archive-keysindex.sha256" "build/locks/archive-(keys|index).sha256" "build/locks/archive-.sha256" "build/locks/archive-keys.sha256x" "build/locks/archive-index.sha2561"
 runeach fail "feature/x" "v030: other archive record names refused" "build/locks/archive-other.sha256" "build/locks/archive-keys.sha256.bak" "build/locks/x/archive-keys.sha256" "build/locks/archive-keys.sha512" "build/locks/../archive-keys.sha256"
-passfam "feature/x" "queue gate: the merge queue judge script (cache#542)" ".github/agent/bin/queue-gate-judge.sh"
-runeach fail "feature/x" "queue gate: near-miss judge script names refused" \
-  ".github/agent/bin/queue-gate-judge.sh.bak" ".github/agent/bin/queue-gate-judgeX.sh" \
+runeach fail "feature/x" "queue gate: the merge queue judge script is no longer admitted, nor are near-miss names" \
+  ".github/agent/bin/queue-gate-judge.sh" ".github/agent/bin/queue-gate-judge.sh.bak" ".github/agent/bin/queue-gate-judgeX.sh" \
   ".github/agent/bin/queue-gate-judge.shx" ".github/agent/bin/Queue-gate-judge.sh" \
   ".github/agent/bin/x/queue-gate-judge.sh" "bin/queue-gate-judge.sh" ".github/agent/queue-gate-judge.sh" \
   ".github/agent/bin/queue-gate-judge-test.sh"
@@ -781,9 +563,9 @@ for ac in "" -AC1 -AC2 -AC3 -AC4 -AC5; do
   if grep -q "^ *- id: REQ-UAT-001$ac\$" requirements/requirements.yaml; then gp "REQ-UAT-001$ac is defined in requirements/requirements.yaml"
   else gf "REQ-UAT-001$ac is defined in requirements/requirements.yaml" "missing"; fi
 done
-passfam "feature/x" "REQ-REL-004-AC5: the daily-rescan current-release test" "bin/rescan-current-only-test.sh"
-runeach fail "feature/x" "REQ-REL-004-AC5: rescan-current-only-test near-miss refused" "bin/rescan-current-only-test.sh.bak" "bin/rescan-current-only-test.shx" "bin/Rescan-Current-Only-Test.sh" "bin/sub/rescan-current-only-test.sh" "bin/rescan-current-only-test.py" "rescan-current-only-test.sh" "bin/rescan-current-only-test.sh "
 
+passfam "feature/x" "REQ-SUP-001: the Gradle wrapper pins test" ".github/agent/bin/tests/test_pin_plain_forms.py"
+runeach fail "feature/x" "REQ-SUP-001: pin-plain-forms test near-miss refused" ".github/agent/bin/tests/test_pin_plain_forms.pyx" ".github/agent/bin/tests/other/test_pin_plain_forms.py"
 passfam "feature/x" "v030: the supply-chain harness manifest" ".github/agent/supply-chain/harness-manifest.json"
 runeach fail "feature/x" "v030: sibling name in supply-chain/ refused"        ".github/agent/supply-chain/harness-manifest2.json" ".github/agent/supply-chain/other.json"
 runeach fail "feature/x" "v030: nested harness-manifest.json refused"         ".github/agent/supply-chain/x/harness-manifest.json"

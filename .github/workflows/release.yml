@@ -15,7 +15,7 @@ name: Release
 # signs a tag, environment sign, as the old patch release did: the AWS role trusts release.yml@refs/heads/main) -> cut (pushes the signed tag with the auditor App's token). The tag push starts the chain above, and
 # verify accepts the release key's tag only on the latest commit of a hotfix branch. No job of the chain runs on the dispatch, and none of the three hotfix jobs runs on a tag push.
 #
-# In snapshot mode (workflow_call from main-candidate-rescan.yml) only Build and Rebuild run: the gate G starts Build, and every job that signs, publishes, checks, merges
+# In snapshot mode (workflow_call; no workflow calls it since Dec 7 2026) only Build and Rebuild run: the gate G starts Build, and every job that signs, publishes, checks, merges
 # or holds a write or an identity token is guarded off (guard S, and inputs.mode != 'snapshot' on the others).
 
 on:
@@ -29,7 +29,7 @@ on:
         description: the hotfix branch, hotfix/NAME
         type: string
         required: true
-  # Called by main-candidate-rescan.yml in snapshot mode only (REQ-CHAIN-004-AC14); a tag push carries no mode input and runs as release.
+  # No workflow calls it in snapshot mode now (REQ-CHAIN-004-AC14); a tag push carries no mode input and runs as release.
   workflow_call:
     inputs:
       mode:
@@ -421,7 +421,7 @@ jobs:
           path: signed/witness-apk-ubuntu-24.04-arm
 
   # Rebuild (REQ-CHAIN-005): fresh runners rebuild everything Build built and compare every item; its only output is the verdict. The apk legs are one job, a matrix over the two native runners.
-  # It runs in snapshot mode only (main-candidate-rescan.yml calls it); a release does not rebuild: it compares with the candidate (job compare).
+  # It runs in snapshot mode only (no workflow calls it now); a release does not rebuild: it compares with the candidate (job compare).
   rebuild-apk:
     needs: build-assemble
     if: ${{ inputs.mode == 'snapshot' }}
@@ -752,8 +752,8 @@ jobs:
 
   # The release's scanners (spec-v04-cicd, owner Dec 6): Amazon Inspector, Docker Scout and Google Artifact Analysis scan the images this release built, which compare has just shown equal to the candidate.
   # One job, no key of the release: its identity token reaches only the ScanSbom-only AWS role and Google's scanner identity, and `sign` needs it, so nothing is signed or published unless every scanner ran on its images
-  # and found nothing our OpenVEX file does not cover (bin/panel.py tally --gate, the tally of the daily rescan: scanner-panel rules 1, 3, 4). Scout 1.26.0 applies nothing from --vex-location on a local tar, so the gate filters Scout's, Inspector's and Google's results against our OpenVEX itself.
-  # Google scans linux/amd64 only (rule 1). The job runs in the environment agent, which the Docker Hub read token is in and which the scanner identity of Google admits. Its steps are those of the daily rescan's panel jobs.
+  # and found nothing our OpenVEX file does not cover (bin/panel.py tally --gate, the tally of the old daily rescan: scanner-panel rules 1, 3, 4). Scout 1.26.0 applies nothing from --vex-location on a local tar, so the gate filters Scout's, Inspector's and Google's results against our OpenVEX itself.
+  # Google scans linux/amd64 only (rule 1). The job runs in the environment agent, which the Docker Hub read token is in and which the scanner identity of Google admits. Its steps are those of the old daily rescan's panel jobs, which left cache on Dec 7 2026.
   scan:
     needs: [build-assemble, compare]
     if: ${{ inputs.mode != 'snapshot' }}

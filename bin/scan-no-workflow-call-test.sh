@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-SCAN-015-AC1
-# The two workflow files that carry the scanner cloud identities (ci.yml, main-candidate-rescan.yml) can never be
-# called as reusable workflows: neither declares `on: workflow_call`, and no workflow or composite action names either
-# one in a `uses:`. The cloud trust is pinned to the FILE (job_workflow_ref), not to its caller, so a callable file
+# The workflow file that carries the scanner cloud identity (ci.yml) can never be called as a reusable workflow: it
+# does not declare `on: workflow_call`, and no workflow or composite action names it in a `uses:`. The cloud trust is pinned to the FILE (job_workflow_ref), not to its caller, so a callable file
 # would let any other workflow run under that identity (ops#107; advisor-accepted Oct 9, serves the 0345 hardening).
 # The judge is first proven on a known-good fixture tree and on each mutated copy (a judge that cannot fail proves
 # nothing), then applied to the real repository, which must pass. Needs python3 with PyYAML (preinstalled on
@@ -20,9 +19,8 @@ tree = sys.argv[1]
 # a missing `on`) fails: the allowlist is the rule, workflow_call is just the case we care about most.
 ALLOWED = {
     "ci.yml": {"push"},
-    "main-candidate-rescan.yml": {"schedule", "workflow_dispatch"},
 }
-GUARDED_STEMS = ("ci", "main-candidate-rescan")
+GUARDED_STEMS = ("ci",)
 bad = []
 
 def read(path):
@@ -177,12 +175,11 @@ expect() { # expect ok|caught LABEL TREE ['text the refusal must contain']
   else failn=$((failn + 1)); echo "FAIL $2 -> $out"; fi
 }
 
-# a known-good tree: the two guarded files with ordinary triggers, a neighbour workflow and a composite action
+# a known-good tree: the guarded file with ordinary triggers, a neighbour workflow and a composite action
 fixture() { # fixture NAME  -> prints the tree path
   local t="$work/$1"
   mkdir -p "$t/.github/workflows" "$t/.github/actions/x"
   printf 'name: CI\non:\n  push:\n    branches: [main]\njobs:\n  scan:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo scan\n' > "$t/.github/workflows/ci.yml"
-  printf 'name: rescan\non:\n  schedule:\n    - cron: "41 7 * * *"\n  workflow_dispatch: {}\njobs:\n  scan:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo rescan\n' > "$t/.github/workflows/main-candidate-rescan.yml"
   printf 'name: other\non: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n' > "$t/.github/workflows/other.yml"
   printf 'name: x\nruns:\n  using: composite\n  steps:\n    - run: echo x\n      shell: bash\n' > "$t/.github/actions/x/action.yml"
   echo "$t"
@@ -200,19 +197,16 @@ expect caught "ci.yml: workflow_call as a key beside others" "$(mutate m1 .githu
 expect caught "ci.yml: on: [push, workflow_call]" "$(mutate m2 .github/workflows/ci.yml $'on: [push, workflow_call]\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
 expect caught "ci.yml: on: workflow_call (scalar)" "$(mutate m3 .github/workflows/ci.yml $'on: workflow_call\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
 expect caught "ci.yml: on: {workflow_call: {}} (flow map)" "$(mutate m4 .github/workflows/ci.yml $'on: {workflow_call: {}}\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
-expect caught "main-candidate-rescan.yml: workflow_call with inputs" "$(mutate m5 .github/workflows/main-candidate-rescan.yml $'on:\n  schedule:\n    - cron: "41 7 * * *"\n  workflow_call:\n    inputs:\n      x:\n        type: string\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
-expect caught "main-candidate-rescan.yml: on: [schedule, workflow_call]" "$(mutate m6 .github/workflows/main-candidate-rescan.yml $'on: [schedule, workflow_call]\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
 
 # 2. another workflow calls a guarded file (local path, other repository, job level, step level, odd spacing, composite action)
 expect caught "job-level uses: ./.github/workflows/ci.yml" "$(mutate c1 .github/workflows/other.yml $'name: other\non: push\njobs:\n  b:\n    uses: ./.github/workflows/ci.yml')"
-expect caught "job-level uses: ./.github/workflows/main-candidate-rescan.yml" "$(mutate c2 .github/workflows/other.yml $'name: other\non: push\njobs:\n  b:\n    uses: ./.github/workflows/main-candidate-rescan.yml')"
 expect caught "uses: fosterstack/cache/.github/workflows/ci.yml@<sha>" "$(mutate c3 .github/workflows/other.yml $'name: other\non: push\njobs:\n  b:\n    uses: fosterstack/cache/.github/workflows/ci.yml@3d3c42e5aac5ba805825da76410c181273ba90b1')"
-expect caught "uses: another repository's main-candidate-rescan.yml@main" "$(mutate c4 .github/workflows/other.yml $'name: other\non: push\njobs:\n  b:\n    uses: someone/else/.github/workflows/main-candidate-rescan.yml@main')"
+expect caught "uses: another repository's ci.yml@main" "$(mutate c4 .github/workflows/other.yml $'name: other\non: push\njobs:\n  b:\n    uses: someone/else/.github/workflows/ci.yml@main')"
 expect caught "step-level uses of ci.yml" "$(mutate c5 .github/workflows/other.yml $'name: other\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: ./.github/workflows/ci.yml')"
 expect caught "quoted uses with spaces around the path" "$(mutate c6 .github/workflows/other.yml $'name: other\non: push\njobs:\n  b:\n    uses: "  ./.github/workflows/ci.yml  "')"
 expect caught "a .yaml neighbour workflow calls ci.yml" "$(mutate c7 .github/workflows/other.yaml $'name: o2\non: push\njobs:\n  b:\n    uses: ./.github/workflows/ci.yml')"
 expect caught "a composite action step names ci.yml" "$(mutate c8 .github/actions/x/action.yml $'name: x\nruns:\n  using: composite\n  steps:\n    - uses: ./.github/workflows/ci.yml')"
-expect caught "a nested composite action under .github/actions/a/b" "$(t=$(fixture c9); mkdir -p "$t/.github/actions/a/b"; printf 'name: y\nruns:\n  using: composite\n  steps:\n    - uses: ./.github/workflows/main-candidate-rescan.yml\n' > "$t/.github/actions/a/b/action.yaml"; echo "$t")"
+expect caught "a nested composite action under .github/actions/a/b" "$(t=$(fixture c9); mkdir -p "$t/.github/actions/a/b"; printf 'name: y\nruns:\n  using: composite\n  steps:\n    - uses: ./.github/workflows/ci.yml\n' > "$t/.github/actions/a/b/action.yaml"; echo "$t")"
 
 # 2b. odd spellings of the path: no normalisation is applied, so each form is rejected on its ending alone
 caller() { mutate "$1" .github/workflows/other.yml "name: other
@@ -228,8 +222,8 @@ expect caught "path form: sub/../ci.yml" "$(caller p5 'sub/../ci.yml')"
 expect caught "path form: ./.github//workflows/ci.yml" "$(caller p6 './.github//workflows/ci.yml')"
 expect caught "path form: bare ci.yml" "$(caller p7 'ci.yml')"
 expect caught "path form: .yaml spelling of ci" "$(caller p8 './.github/workflows/ci.yaml')"
-expect caught "path form: MAIN-CANDIDATE-RESCAN.YAML@main" "$(caller p9 'o/r/.github/workflows/MAIN-CANDIDATE-RESCAN.YAML@main')"
-expect caught "path form: ./main-candidate-rescan.yml" "$(caller p10 './main-candidate-rescan.yml')"
+expect caught "path form: CI.YAML@main" "$(caller p9 'o/r/.github/workflows/CI.YAML@main')"
+expect caught "path form: ./ci.yml" "$(caller p10 './ci.yml')"
 expect caught "a dotfile workflow calls ci.yml" "$(mutate d1 .github/workflows/.hidden.yml $'name: h\non: push\njobs:\n  b:\n    uses: ./.github/workflows/ci.yml')"
 expect ok "a name that only ends the same way is not a guarded file: other-ci.yml, rescan.yml" "$(t=$(caller n1 './.github/workflows/other-ci.yml'); printf 'name: o\non: push\njobs:\n  c:\n    uses: ./.github/workflows/rescan.yml\n' > "$t/.github/workflows/o2.yml"; echo "$t")"
 
@@ -239,15 +233,13 @@ expect caught "ci.yml: capitalised On: key" "$(mutate a2 .github/workflows/ci.ym
 expect caught "ci.yml: Workflow_Call (case)" "$(mutate a3 .github/workflows/ci.yml $'on:\n  pull_request:\n  Workflow_Call:\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
 expect caught "ci.yml: on: WORKFLOW_CALL (scalar, case)" "$(mutate a4 .github/workflows/ci.yml $'on: WORKFLOW_CALL\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
 expect caught "ci.yml: an unlisted extra event (release)" "$(mutate a5 .github/workflows/ci.yml $'on:\n  pull_request:\n  release:\n    types: [published]\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
-expect caught "main-candidate-rescan.yml: push is not one of its triggers" "$(mutate a6 .github/workflows/main-candidate-rescan.yml $'on:\n  schedule:\n    - cron: "41 7 * * *"\n  push:\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
 expect caught "ci.yml: no on key at all" "$(mutate a7 .github/workflows/ci.yml $'name: scan\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
 expect caught "ci.yml: empty on:" "$(mutate a8 .github/workflows/ci.yml $'on:\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
 expect caught "ci.yml: an anchor elsewhere in the file" "$(mutate a9 .github/workflows/ci.yml $'on:\n  pull_request:\nenv: &e\n  A: b\njobs:\n  s:\n    runs-on: ubuntu-latest\n    env: *e\n    steps:\n      - run: echo')"
 expect ok "ci.yml: push with a branch filter and tags stays allowed" "$(mutate a10 .github/workflows/ci.yml $'on:\n  push:\n    branches: [main]\n    tags: [\'v*\']\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')"
 
-# ci.yml runs on push only; the rescan allows only schedule and workflow_dispatch
+# ci.yml runs on push only
 expect caught "ci.yml: pull_request and merge_group are not its triggers (it runs on push only)" "$(mutate q1 .github/workflows/ci.yml $'on:\n  pull_request:\n  merge_group:\n  push:\n    branches: [main]\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')" "merge_group"
-expect caught "main-candidate-rescan.yml: merge_group is not one of its triggers" "$(mutate q2 .github/workflows/main-candidate-rescan.yml $'on:\n  schedule:\n    - cron: "41 7 * * *"\n  merge_group:\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')" "merge_group"
 expect caught "ci.yml: workflow_call is still refused beside merge_group" "$(mutate q3 .github/workflows/ci.yml $'on:\n  pull_request:\n  merge_group:\n  workflow_call:\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo')" "workflow_call"
 
 # 2d. YAML forms that could hide a declaration from a reader (fail closed, each refusal names its reason)
@@ -265,7 +257,6 @@ expect caught "other.yml: a neighbour workflow that cannot be parsed" "$(mutate 
 
 # 3. the guarded files themselves must exist (a renamed file would silently escape the check)
 expect caught "ci.yml is missing" "$(t=$(fixture r1); rm "$t/.github/workflows/ci.yml"; echo "$t")"
-expect caught "main-candidate-rescan.yml is missing" "$(t=$(fixture r2); rm "$t/.github/workflows/main-candidate-rescan.yml"; echo "$t")"
 
 # 4. things that must stay allowed: neighbours calling other stage files, a guarded name inside a run: string
 expect ok "a neighbour that calls release.yml and mentions ci.yml in a run: line" "$(mutate k1 .github/workflows/other.yml $'name: other\non: push\njobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n      - run: gh run list --workflow ci.yml')"
@@ -295,22 +286,20 @@ gitjudge() { # gitjudge ok|caught LABEL NAME 'edit in the repo before the commit
 }
 gitjudge ok     "a clean head passes" clean ':'
 gitjudge caught "the head's ci.yml declares workflow_call" wfcall "printf '%s\n' \"\$CALL_SCAN\" > .github/workflows/ci.yml"
-gitjudge caught "the head's main-candidate-rescan.yml declares workflow_call" mcr \
-  "printf 'on: [schedule, workflow_call]\njobs:\n  s:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo\n' > .github/workflows/main-candidate-rescan.yml"
 gitjudge caught "the head also replaces the script with exit 0 (this copy still judges)" gutted \
   "printf '%s\n' \"\$CALL_SCAN\" > .github/workflows/ci.yml && mkdir -p bin && printf '#!/usr/bin/env bash\nexit 0\n' > bin/scan-no-workflow-call-test.sh"
 gitjudge caught "the head's workflow calls ./.github/workflows/ci.yml" local \
   "printf 'name: o\non: push\njobs:\n  b:\n    uses: ./.github/workflows/ci.yml\n' > .github/workflows/other.yml"
-gitjudge caught "the head's workflow calls o/r/.github/workflows/main-candidate-rescan.yml@main" remote \
-  "printf 'name: o\non: push\njobs:\n  b:\n    uses: o/r/.github/workflows/main-candidate-rescan.yml@main\n' > .github/workflows/other.yml"
+gitjudge caught "the head's workflow calls o/r/.github/workflows/ci.yml@main" remote \
+  "printf 'name: o\non: push\njobs:\n  b:\n    uses: o/r/.github/workflows/ci.yml@main\n' > .github/workflows/other.yml"
 gitjudge caught "a .yaml workflow in the head calls ci.yml" dotyaml \
   "printf 'name: o\non: push\njobs:\n  b:\n    uses: ./.github/workflows/ci.yml\n' > .github/workflows/o2.yaml"
 gitjudge caught "path form ./.github/workflows/../workflows/ci.yml in the head" pathform \
   "printf 'name: o\non: push\njobs:\n  b:\n    uses: ./.github/workflows/../workflows/ci.yml\n' > .github/workflows/other.yml"
 gitjudge caught "a dotfile workflow in the head calls ci.yml" dotfile \
   "printf 'name: h\non: push\njobs:\n  b:\n    uses: ./.github/workflows/ci.yml\n' > .github/workflows/.hidden.yml"
-gitjudge caught "a nested composite action in the head names main-candidate-rescan.yml" composite \
-  "mkdir -p .github/actions/a/b && printf 'name: y\nruns:\n  using: composite\n  steps:\n    - uses: ./.github/workflows/main-candidate-rescan.yml\n' > .github/actions/a/b/action.yaml"
+gitjudge caught "a nested composite action in the head names ci.yml" composite \
+  "mkdir -p .github/actions/a/b && printf 'name: y\nruns:\n  using: composite\n  steps:\n    - uses: ./.github/workflows/ci.yml\n' > .github/actions/a/b/action.yaml"
 gitjudge caught "the head has no ci.yml" missing "rm .github/workflows/ci.yml"
 gitjudge caught "the head's ci.yml is a symlink, even to a clean file (fail closed)" symlink \
   "printf '%s\n' \"\$CLEAN_SCAN\" > elsewhere.yml && rm .github/workflows/ci.yml && ln -s ../../elsewhere.yml .github/workflows/ci.yml"

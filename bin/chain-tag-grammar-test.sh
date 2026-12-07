@@ -3,13 +3,12 @@
 #
 # The release tag grammar of the scripts that read a release tag: vX.Y.Z, no leading zero in any number, full match only (no trailing
 # newline, no prefix). release-metadata.py, release-postverify.py and marker-pr-gate.py each hold it; chain-verify.py policy make
-# takes a --tag as given (only a snapshot version v0.0.0 is refused) and a --ref as refs/tags/<non-empty> or refs/heads/<non-empty>;
-# main-candidate-rescan.yml picks the current release with jq tests that are run here on sample data.
+# takes a --tag as given (only a snapshot version v0.0.0 is refused) and a --ref as refs/tags/<non-empty> or refs/heads/<non-empty>.
 #
 # Every case runs in a scratch folder made with mktemp -d (files are copied in, never linked); nothing is written into the tree under
 # test.
-# Needs: bash, python3 with PyYAML, openssl 3, jq.
-# Needs: bash, python3 with PyYAML, openssl 3, jq.
+# Needs: bash, python3 with PyYAML, openssl 3.
+# Needs: bash, python3 with PyYAML, openssl 3.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 S=$(mktemp -d -t chain-tag-grammar.XXXXXX)
@@ -154,71 +153,6 @@ PY
 for t in v1.2.3-rc0 v01.2.3-rc1 v1.2.3-rc.1 v1.2.3 v1.2.3-rc01 "v1.2.3-rc1$NL"; do
   mgcase "$t"; [ "$RC" = 1 ] && ok "marker-pr-gate refuses the marker tag $(printf %q "$t")" || bad "marker-pr-gate refuses the marker tag $(printf %q "$t")" "exit $RC: $ERR"
 done
-
-# ------------------------------------------------------------------ G. the helper that reads a command out of a workflow's own text (used by K)
-fragment() { # fragment FILE START_REGEX END_REGEX: the lines from the first match of START to the first later line matching END
-  "$REALPY" - "$@" <<'PY'
-import re, sys
-f, a, b = sys.argv[1:4]
-out, on = [], False
-for ln in open(f).read().split("\n"):
-    if not on and re.search(a, ln):
-        on = True
-    if on:
-        out.append(ln)
-        if re.search(b, ln):
-            break
-print("\n".join(out) if on and out and re.search(b, out[-1]) else "")
-PY
-}
-
-# ------------------------------------------------------------------ K. main-candidate-rescan.yml: the jq tag tests, run on sample data
-WF="$root/.github/workflows/main-candidate-rescan.yml"
-mkdir -p "$S/wf"
-# (1) the current-release pick over `gh release list` output
-fr=$(fragment "$WF" '^ *current=\$\(jq' 'releases\.json"\)')
-if [ -z "$fr" ]; then
-  bad "main-candidate-rescan: the current-release jq test is found" "no 'current=\$(jq ... releases.json\")' command in the workflow"
-else
-  printf '%s\n' '[' \
-    '{"tagName":"v1.2.3-rc1","isDraft":false,"isPrerelease":false},' \
-    '{"tagName":"v1.2.3-rc0","isDraft":false,"isPrerelease":false},' \
-    '{"tagName":"v1.2.3-rc.1","isDraft":false,"isPrerelease":false},' \
-    '{"tagName":"v1.2.3","isDraft":false,"isPrerelease":false},' \
-    '{"tagName":"v1.2.10","isDraft":false,"isPrerelease":false},' \
-    '{"tagName":"v1.3.0","isDraft":true,"isPrerelease":false}' ']' > "$S/wf/releases.json"
-  { printf 'set -euo pipefail\nw=%q\n' "$S/wf"; printf '%s\n' "$fr" 'echo "$current"'; } > "$S/wf/cur.sh"
-  got=$(cd "$S/wf" && PATH="/usr/bin:/bin" bash cur.sh 2> err)
-  [ "$got" = "v1.2.10" ] && ok "main-candidate-rescan picks the current release among the v tags that are no rc" || bad "main-candidate-rescan picks the current release among the v tags that are no rc" "got '$got': $(head -c 150 "$S/wf/err")"
-fi
-# (2) the shape every rescan target must have
-fr=$(fragment "$WF" 'TARGET_SHAPE=' 'jq -e "\$TARGET_SHAPE"')
-if [ -z "$fr" ]; then
-  bad "main-candidate-rescan: the TARGET_SHAPE jq test is found" "no TARGET_SHAPE assignment followed by jq -e \"\$TARGET_SHAPE\" in the workflow"
-else
-  # the lines of the fragment after the jq call (its error branch) are cut: only the verdict of the jq call is read
-  head_fr=$(printf '%s\n' "$fr" | "$REALPY" -c '
-import sys
-t = sys.stdin.read()
-i = t.index("jq -e \"$TARGET_SHAPE\"")
-j = t.index("\n", i)
-print(t[:j])')
-  shape() { # shape RELEASE: 0 when the target shape accepts a target of that release
-    local d="$S/wf/shape"; mkdir -p "$d"
-    "$REALPY" - "$1" > "$d/targets.json" <<'PY'
-import json, sys
-print(json.dumps([{"release": sys.argv[1], "variant": "standard", "digest": "sha256:" + "a" * 64, "scanner": "trivy"}]))
-PY
-    { printf 'set -u\ntargets=$(cat targets.json)\n'; printf '%s\n' "$head_fr"; } > "$d/run.sh"
-    (cd "$S/wf/shape" && PATH="/usr/bin:/bin" bash run.sh > out 2> err < /dev/null)
-  }
-  for t in 1.2.3 x1.2.3; do
-    shape "$t" && bad "main-candidate-rescan refuses the target release $t" "accepted" || ok "main-candidate-rescan refuses the target release $t"
-  done
-  for t in v1.2.3; do
-    shape "$t" && ok "main-candidate-rescan accepts the target release $t" || bad "main-candidate-rescan accepts the target release $t" "refused: $(head -c 150 "$S/wf/shape/err")"
-  done
-fi
 
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

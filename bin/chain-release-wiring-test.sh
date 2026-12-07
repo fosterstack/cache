@@ -104,7 +104,7 @@ open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v
     + gjob("release-failed", "[verify, build-apk, build-assemble, sign, check-govulncheck, check, sign-check, hostile-verify, hostile-verdict, compare, scan, release-verify, release, merge, live-test-release]", NOSNAP))
 # the other workflow files: no packages write, no secrets, no release environment; release.yml is the fixture of the stage judge
 os.makedirs(w + "/o/.github/workflows", exist_ok=True)
-for n in ("main-candidate-rescan", "ci", "persona-uat"):
+for n in ("ci", "persona-uat"):
     open(f"{w}/o/.github/workflows/{n}.yml", "w").write("name: x\non:\n  workflow_call:\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: bash bin/witnessed.sh j bin/j.sh\n")
 open(w + "/o/.github/workflows/release.yml", "w").write(stage)
 # bin/release-verify.sh: tag, policy, three stage-starts, check-list, bind-check (no Rebuild record, no apk comparison: REQ-REL-017-AC10)
@@ -173,7 +173,7 @@ expect ok "fixture: the known-good Release jobs of release.yml pass the stage ju
 expect ok "fixture: the credentials reach only the steps that need them" "" credentials "$work/stage.yml"
 expect ok "fixture: no other chain file holds packages write or a credential" "" others "$work/o"
 rm -rf "$work/o_scout"; cp -r "$work/o" "$work/o_scout"; printf '      DOCKERHUB_USERNAME: x\n      DOCKERHUB_SCOUT_TOKEN: y\n' >> "$work/o_scout/.github/workflows/persona-uat.yml"
-expect ok "fixture: the rescan's own read-only Scout token and username are a different credential" "" others "$work/o_scout"
+expect ok "fixture: a read-only Scout token and username are a different credential" "" others "$work/o_scout"
 expect ok "fixture: the known-good release.yml graph" "" graph "$work/release.yml"
 expect ok "fixture: the known-good bin/release-verify.sh" "" verify "$work/verify.sh"
 for n in release-verify release-apks release-publish release-sign release-sign-verify release-assets release-postverify; do
@@ -468,7 +468,6 @@ open(sys.argv[1], "a").write(sys.argv[2] + "\n")
 PY
   expect caught "$5" "$4" others "$work/$1"; }
 EXTRA=$'  extra:\n    runs-on: ubuntu-24.04\n'
-o o_pkg   main-candidate-rescan.yml $'  other:\n    runs-on: ubuntu-24.04\n    permissions:\n      packages: write\n    steps:\n      - run: echo hi' 'packages write'      "AC3 packages write in a job of main-candidate-rescan.yml that is not the call of release.yml (v0.4 part 2: scan.yml, the caller where this case was made, is gone, so bin/chain-release-shape.py CALLERS names the rescan)"
 o o_dh    persona-uat.yml "${EXTRA}    env:"$'\n      DOCKERHUB_TOKEN: x\n    steps:\n      - run: echo hi' 'a release credential' "AC3 a registry credential in persona-uat.yml"
 o o_apk   ci.yml "${EXTRA}    env:"$'\n      APK_RELEASE_SIGNING_KEY: x\n    steps:\n      - run: echo hi' 'apk signing key' "AC3 the apk signing key in another workflow"
 o o_env   ci.yml  $'  other:\n    runs-on: ubuntu-24.04\n    environment: release\n    steps:\n      - run: echo hi'  'release environment' "AC3 the release environment in ci.yml"

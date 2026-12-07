@@ -15,7 +15,7 @@ the job graph is exactly the keys and targets in CHAIN. Anything else is a fault
   script FILE KIND                          REQ-CHAIN-004-AC3, AC6, AC11 / REQ-CHAIN-005-AC2: FILE is exactly expected_lines(KIND)
   lockflow WORKFLOW...                      REQ-CHAIN-004-AC11 / REQ-CHAIN-005-AC6: no workflow names apko beyond the pinned install
   listed CHAIN_SCRIPTS.json ROOT            the stage scripts are rows of .github/policy/chain-scripts.json and exist
-  callers FILE                              REQ-CHAIN-004-AC14: a proof workflow calls release.yml with mode: snapshot and nothing else
+  callers FILE...                           REQ-CHAIN-004-AC14: no workflow file calls release.yml, in any mode
   graph FILE                                REQ-CHAIN-005-AC5: the fifteen chain jobs of release.yml, each with its exact needs, if, permissions and environment, and the jobs around them
   workflows DIR                             REQ-CHAIN-004-AC1: no workflow file is added beyond persona-uat.yml and full-suite.yml,
                                              and no stage-*.yml file exists
@@ -48,7 +48,7 @@ H = "set -euo pipefail"
 SDE = ['SOURCE_DATE_EPOCH="$(./bin/build-apk.sh --print-source-date-epoch --source-dir .)"', "export SOURCE_DATE_EPOCH"]
 
 
-# SNAPSHOT MODE (REQ-CHAIN-004-AC12): the proof workflows (scan.yml, main-candidate-rescan.yml) build with no tag, so there is no version to take from
+# SNAPSHOT MODE (REQ-CHAIN-004-AC12): a snapshot build runs with no tag (release.yml's snapshot mode, which no workflow calls now), so there is no version to take from
 # one; the snapshot scripts pass this fixed release-candidate-shaped version to cache's scripts (PROPOSED/UNVERIFIED: cache confirms that
 # build-apk.sh and assemble-image.sh accept it). Nothing built in snapshot mode is ever published, signed by Sign or accepted by a verifier.
 SNAPSHOT_VERSION = "0.0.0-rc.1"
@@ -1478,48 +1478,26 @@ def graph(path):
     return bad
 
 
-# ---- the proof workflows call release.yml in snapshot mode (REQ-CHAIN-004-AC14) ---------------------------------------------------------
-# scan.yml (every pull request and push) and main-candidate-rescan.yml (daily) keep their file names, because the scanner cloud trust names these two files
-# (ops#107; and release.yml on a version tag, in the environment agent, for its job scan: REQ-SCAN-015) and REQ-SCAN-015 forbids anyone calling them. Their job `build` calls ./.github/workflows/release.yml with `mode: snapshot` and NOTHING
-# else: no other input, no secrets, no `if`, no needs, and exactly the called file's permission set as a static ceiling. THE JUDGE READS ONLY `on` AND THE
-# JOBS THAT CALL A WORKFLOW FILE: the scanner steps and the other jobs (`manifests` of main-candidate-rescan.yml, cache's REQ-REL-004-AC5) are not read here.
-SNAPSHOT_CALLER_PERMISSIONS = {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "checks": "read"}     # REQ-CHAIN-004-AC14: the called file's set (issues write: release-failed opens its issue; checks read: verify; no actions: decide is gone), a STATIC CEILING pinned in both directions
-# THE ALLOWLIST: in a proof workflow the only job that carries a job-level `uses` is build, calling EXACTLY ./.github/workflows/release.yml, whatever the form.
-# release.yml runs Build and Rebuild in snapshot mode through that one call, so there is no rebuild or artifact-acceptance caller job.
-CALLER_ALLOWLIST = {"build": "./.github/workflows/release.yml"}
+# ---- no workflow calls release.yml (REQ-CHAIN-004-AC14) ------------------------------------------------------------------------------
+# release.yml's snapshot mode (inputs.mode) stays, with no caller: scan.yml and main-candidate-rescan.yml, the two that called it, are gone.
 
 
-def callers(path):
-    d = yaml.load(read_exact(path), Loader=yaml.BaseLoader)
-    if not isinstance(d, dict):
-        return ["%s is not a YAML mapping (an empty or malformed workflow file is refused, never read as having no calls)" % path]
-    bad, on = [], d.get("on")
-    if not isinstance(on, dict) or "workflow_call" in on:
-        bad.append("%s: on: must be a mapping without workflow_call (REQ-SCAN-015: nothing may call a scanner workflow), got %s" % (path, on))
-    jobs = d.get("jobs")
-    if not isinstance(jobs, dict) or not jobs:
-        return bad + ["%s: jobs must be a non-empty mapping, got %s" % (path, type(jobs).__name__)]
-    for n, j in jobs.items():
-        if not isinstance(j, dict):
-            bad.append("job %s is not a mapping" % n)
-        elif "uses" in j and n not in CALLER_ALLOWLIST:
-            bad.append("job %s has a job-level uses (%s), which is not in the allowlist of this proof workflow (build only): a proof workflow reaches no other "
-                       "workflow, in any form" % (n, j["uses"]))
-        elif "uses" in j and j["uses"] != CALLER_ALLOWLIST[n]:
-            bad.append("job %s must call exactly %s, got %r" % (n, CALLER_ALLOWLIST[n], j["uses"]))
-    build = jobs.get("build")
-    if not isinstance(build, dict):
-        return bad + ["job build is missing (the proof workflow's one call of release.yml)"]
-    if "uses" not in build:
-        bad.append("job build must call exactly %s, got nothing" % CALLER_ALLOWLIST["build"])
-    if build.get("with") != {"mode": "snapshot"}:
-        bad.append("job build must pass exactly with: mode: snapshot (no other input), got %s" % build.get("with"))
-    if build.get("permissions") != SNAPSHOT_CALLER_PERMISSIONS:
-        bad.append("job build must hold exactly the static ceiling of the permissions release.yml's jobs request %s, got %s"
-                   % (SNAPSHOT_CALLER_PERMISSIONS, build.get("permissions")))
-    extra = set(build) - {"uses", "with", "permissions"}
-    if extra:
-        bad.append("job build: keys outside {uses, with, permissions}: %s (no secrets, if, needs, strategy)" % sorted(extra))
+def callers(paths):
+    bad = []
+    for path in paths:
+        d = yaml.load(read_exact(path), Loader=yaml.BaseLoader)
+        if not isinstance(d, dict):
+            bad.append("%s is not a YAML mapping (an empty or malformed workflow file is refused, never read as having no calls)" % path)
+            continue
+        jobs = d.get("jobs")
+        if not isinstance(jobs, dict) or not jobs:
+            bad.append("%s: jobs must be a non-empty mapping, got %s" % (path, type(jobs).__name__))
+            continue
+        for n, j in jobs.items():
+            if not isinstance(j, dict):
+                bad.append("job %s is not a mapping" % n)
+            elif re.search(r"\.github/workflows/release\.ya?ml", str(j.get("uses", ""))):
+                bad.append("%s job %s calls %s: no workflow calls release.yml (its snapshot mode has no caller)" % (path, n, j["uses"]))
     return bad
 
 
@@ -1570,7 +1548,7 @@ if __name__ == "__main__":
     bad = {"stage": lambda: stage(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None), "script": lambda: script(sys.argv[2], sys.argv[3]),
            "lockflow": lambda: lockflow(sys.argv[2:]), "graph": lambda: graph(sys.argv[2]), "recordenv": lambda: recordenv(sys.argv[2]),
            "listed": lambda: listed(sys.argv[2], sys.argv[3]), "archive-listed": lambda: archive_listed(sys.argv[2], sys.argv[3]), "helper": lambda: helper(sys.argv[2]), "localhelper": lambda: localhelper(sys.argv[2]), "workflows": lambda: workflows(sys.argv[2]),
-            "callers": lambda: callers(sys.argv[2]),
+            "callers": lambda: callers(sys.argv[2:]),
             "directwitness": lambda: directwitness(sys.argv[2:]), "nosource": lambda: nosource(sys.argv[2])}[cmd]()
     if bad and os.environ.get("CHAIN_FINDINGS") == "1":      # output only: the structured ids the known-red judge compares (bin/chain-known-red.py)
         print("FINDINGS-JSON " + json.dumps(bad), file=sys.stderr)
