@@ -1174,7 +1174,6 @@ SHELL_LINES = {      # per shell helper: its commands (comments and blank lines 
         'files=(',
         '  bin/dependabot-reviewer.py',
         '  .github/policy/dependabot-reviewer-prompt.txt',
-        '  .github/workflows/dependabot-reviewer.yml',
         '  .github/policy/required-checks.json',
         ')',
         'if [ "${1:-}" = --files ]; then printf \'%s\\n\' "${files[@]}"; exit 0; fi',
@@ -1521,7 +1520,7 @@ def callers(path):
 
 
 # ---- no other workflow file is added (REQ-CHAIN-004-AC1) -------------------------------------------------------------------------------
-KNOWN_WORKFLOWS = set("""acceptance.yml agent-review-gate.yml auditor.yml ci.yml codeql.yml dependabot-auto-merge.yml dependabot-reviewer.yml
+KNOWN_WORKFLOWS = set("""acceptance.yml agent-review-gate.yml auditor.yml ci.yml codeql.yml
 go-freshness.yml main-candidate-rescan.yml release.yml reserved-branch-guard.yml scan.yml scorecard.yml supply-chain.yml""".split())    # the v0.2.2 set that stays; every stage-*.yml is gone
 
 
