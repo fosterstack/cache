@@ -491,8 +491,8 @@ def judge_tree(base):
 SIGN_GUARD = "inputs.mode!='snapshot'&&github.event_name=='push'&&startsWith(github.ref,'refs/tags/v')&&startsWith(github.workflow_ref,format('{0}/.github/workflows/release.yml@',github.repository))"
 GUARDED = {"sign": SIGN_GUARD, "sign-check": SIGN_GUARD, "release": SIGN_GUARD}
 def judge_calls(root):
-    """REQ-CHAIN-003-AC5 (the release is the one file release.yml; owner rule workflow-grouped-by-purpose, Nov 13): no workflow file other than scan.yml and
-    main-candidate-rescan.yml calls release.yml, each only with `with: mode: snapshot`; no workflow calls a stage-*.yml file (by local path or by repository path and digest);
+    """REQ-CHAIN-003-AC5 (the release is the one file release.yml; owner rule workflow-grouped-by-purpose, Nov 13): no workflow file other than
+    main-candidate-rescan.yml (v0.4 part 2: scan.yml, the other caller, is gone) calls release.yml, each only with `with: mode: snapshot`; no workflow calls a stage-*.yml file (by local path or by repository path and digest);
     and each of sign and sign-check carries the guard S that skips it in snapshot mode and under workflow_call (a called release.yml's token names the caller's file,
     so the guard, not the file name, keeps every sign job out of a caller's run); release carries the same guard S
     (final tags only). One finding per job."""
@@ -508,8 +508,8 @@ def judge_calls(root):
                 if re.search(r"\.github/workflows/stage-[^@\s]*\.ya?ml", r):
                     bad.append("AC5: %s job %s calls %s; no stage-*.yml file exists" % (fn, jn, r))
                 if re.search(r"\.github/workflows/release\.ya?ml", r):
-                    if fn not in ("scan.yml", "main-candidate-rescan.yml"):
-                        bad.append("AC5: %s job %s calls %s; only scan.yml and main-candidate-rescan.yml may call release.yml" % (fn, jn, r))
+                    if fn != "main-candidate-rescan.yml":
+                        bad.append("AC5: %s job %s calls %s; only main-candidate-rescan.yml may call release.yml" % (fn, jn, r))
                     elif (j.get("with") or {}) != {"mode": "snapshot"}:
                         bad.append("AC5: %s job %s calls release.yml with %s; only with mode snapshot" % (fn, jn, j.get("with")))
         if fn == "release.yml":
@@ -3077,7 +3077,7 @@ f = sys.argv[1] + "/.github/policy/chain-signers.json"; j = json.load(open(f))
 j["signers"].append({"file": "stage-sign.yml", "tool": "gitsign", "reason": "no such file exists any more"}); json.dump(j, open(f, "w"))
 PY
 expect caught "AC1 a signer row naming stage-sign.yml, a file that no longer exists" tree "$d"
-# 003-AC5: only scan.yml and main-candidate-rescan.yml call release.yml, each only with mode snapshot; no stage-*.yml is called; every sign job and release carries the guard that skips it
+# 003-AC5: only main-candidate-rescan.yml (v0.4 part 2: scan.yml, the other caller, is gone) calls release.yml, each only with mode snapshot; no stage-*.yml is called; every sign job and release carries the guard that skips it
 # in snapshot mode and under workflow_call (a called release.yml's token names the caller's file)
 GUARD="\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}"
 rel_fixture() { # rel_fixture DIR [JOB-WITHOUT-GUARD]: release.yml with the three jobs, each guarded by S
@@ -3088,8 +3088,10 @@ rel_fixture() { # rel_fixture DIR [JOB-WITHOUT-GUARD]: release.yml with the thre
       printf '    runs-on: ubuntu-24.04\n'; done; } > "$1/.github/workflows/release.yml"
 }
 snap_caller() { printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n' > "$1"; }
-d=$(mk c_good); rel_fixture "$d"; snap_caller "$d/.github/workflows/scan.yml"; snap_caller "$d/.github/workflows/main-candidate-rescan.yml"
-expect ok "003-AC5 fixture: scan.yml and main-candidate-rescan.yml call release.yml in snapshot mode, the three jobs carry the guard" calls "$d"
+d=$(mk c_good); rel_fixture "$d"; snap_caller "$d/.github/workflows/main-candidate-rescan.yml"
+expect ok "003-AC5 fixture: main-candidate-rescan.yml calls release.yml in snapshot mode, the three jobs carry the guard" calls "$d"
+d=$(mk c_scan_back); rel_fixture "$d"; snap_caller "$d/.github/workflows/scan.yml"
+expect caught "003-AC5 scan.yml (deleted in v0.4) calls release.yml in snapshot mode: only main-candidate-rescan.yml may" calls "$d"
 for j in sign sign-check release; do
   d=$(mk "c_noguard_$j"); rel_fixture "$d" "$j"
   expect caught "003-AC5 $j without the guard that skips it in snapshot mode and under workflow_call" calls "$d"
@@ -3110,12 +3112,12 @@ d=$(mk c_step); rel_fixture "$d"; printf 'jobs:\n  x:\n    steps:\n      - uses:
 expect caught "003-AC5 a step-level reference to release.yml from another workflow" calls "$d"
 d=$(mk c_yaml); rel_fixture "$d"; printf 'jobs:\n  x:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/other.yaml"
 expect caught "003-AC5 a .yaml workflow calling release.yml" calls "$d"
-d=$(mk c_release_mode); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: release\n' > "$d/.github/workflows/scan.yml"
-expect caught "003-AC5 scan.yml calls release.yml in release mode" calls "$d"
+d=$(mk c_release_mode); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: release\n' > "$d/.github/workflows/main-candidate-rescan.yml"
+expect caught "003-AC5 main-candidate-rescan.yml calls release.yml in release mode" calls "$d"
 d=$(mk c_nowith); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n' > "$d/.github/workflows/main-candidate-rescan.yml"
 expect caught "003-AC5 main-candidate-rescan.yml calls release.yml with no mode (the default is release)" calls "$d"
-d=$(mk c_stage); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/stage-build.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/scan.yml"
-expect caught "003-AC5 scan.yml calls a stage-*.yml file" calls "$d"
+d=$(mk c_stage); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/stage-build.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/main-candidate-rescan.yml"
+expect caught "003-AC5 main-candidate-rescan.yml calls a stage-*.yml file" calls "$d"
 d=$(mk c_stage_remote); rel_fixture "$d"; printf 'jobs:\n  x:\n    uses: fosterstack/cache/.github/workflows/stage-sign.yml@%s\n' "$sha" > "$d/.github/workflows/auditor.yml"
 expect caught "003-AC5 a workflow calls stage-sign.yml by repository path and digest" calls "$d"
 d=$(mk c_stage_step); rel_fixture "$d"; printf 'jobs:\n  x:\n    steps:\n      - uses: ./.github/workflows/stage-verify.yml\n' > "$d/.github/workflows/ci.yml"
@@ -3146,7 +3148,7 @@ printf 'jobs:\n  b:\n%b        env:\n          K: ${{ secrets.SOME_KEY }}\n'\
 expect ok "002-AC4 a step that runs bin/witnessed-local.sh with no secret passes the Build judge" \
   build "$work/build-clean.yml"
 expect caught "002-AC4 a secret on the step that runs bin/witnessed-local.sh" build "$work/build-secret.yml"
-expect ok "the real tree: only scan.yml and main-candidate-rescan.yml call release.yml, in snapshot mode; no stage file is called; every sign job and release carries the guard (003-AC5)" calls "$REAL"
+expect ok "the real tree: only main-candidate-rescan.yml calls release.yml, in snapshot mode; no stage file is called; every sign job and release carries the guard (003-AC5)" calls "$REAL"
 label="the real tree: only persona-uat.yml and full-suite.yml are new and only the sign jobs of release.yml sign provenance"
 expect ok "$label" tree "$REAL"
 # a grant covers a whole file: the grants of these two files excused one literal and one prose word (B1)
@@ -3307,7 +3309,7 @@ probe newjob    "ci.yml job probe-job" "a new ci.yml job holding id-token: write
 probe compcall  "ci.yml job probe-job" "a ci.yml job with id-token: write that runs a local composite action" \
   "mkdir -p .github/actions/plain; printf 'name: plain\nruns:\n  using: composite\n  steps:\n    - run: true\n      shell: bash\n' > .github/actions/plain/action.yml; printf '$IDJ    steps:\n      - uses: ./.github/actions/plain\n' >> .github/workflows/ci.yml"
 probe wfperm    "ci.yml job" "workflow-level permissions id-token: write added to ci.yml (every job without its own permissions inherits it)" \
-  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"permissions:\n  contents: read\n\",\"permissions:\n  contents: read\n  id-token: write\n\",1);open(p,\"w\").write(t)'"
+  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();import re;t=re.sub(\"    permissions:\n(      .*\n)+\",\"\",t,count=1);t=t.replace(\"permissions:\n  contents: read\n\",\"permissions:\n  contents: read\n  id-token: write\n\",1);open(p,\"w\").write(t)'"
 # Sonnet verify of b89b783: a signer OUTSIDE the scanned directories, and one in another repository: keyless signing needs the job's OIDC
 # token, so both are closed by the id-token list (the job that would run them is not on it)
 probe scriptsq  "ci.yml job probe-job" "a ci.yml job with id-token: write running scripts/q.sh (outside bin/ and .github/) that signs provenance" \
@@ -3318,30 +3320,30 @@ probe otherrepo "ci.yml job probe-job" "a ci.yml job with id-token: write callin
 GHS='      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea # v7.0.1\n        with:\n          script: require(\x27@actions/attest\x27).attestProvenance()\n'
 probe listedjob "scorecard.yml signs provenance" "actions/github-script calling attestProvenance added to scorecard.yml's listed analysis job" \
   "python3 -c 'import sys;p=\".github/workflows/scorecard.yml\";t=open(p).read();i=t.index(\"    steps:\n\")+len(\"    steps:\n\");t=t[:i]+sys.argv[1].encode().decode(\"unicode_escape\")+t[i:];open(p,\"w\").write(t)' '$GHS'"
-# Sonnet r3 G1: the same signer step in another listed job (scan.yml's scanner)
-probe listedjob2 "scan.yml signs provenance" "actions/github-script calling attestProvenance added to scan.yml's listed scanner job" \
-  "python3 -c 'import sys;p=\".github/workflows/scan.yml\";t=open(p).read();i=t.index(\"  scanner:\");i=t.index(\"    steps:\n\",i)+len(\"    steps:\n\");t=t[:i]+sys.argv[1].encode().decode(\"unicode_escape\")+t[i:];open(p,\"w\").write(t)' '$GHS'"
+# Sonnet r3 G1: the same signer step in another listed job (v0.4 part 2: ci.yml's candidate job, which took the id-token of scan.yml's scanning)
+probe listedjob2 "ci.yml signs provenance" "actions/github-script calling attestProvenance added to ci.yml's listed candidate job" \
+  "python3 -c 'import sys;p=\".github/workflows/ci.yml\";t=open(p).read();i=t.index(\"  candidate:\");i=t.index(\"    steps:\n\",i)+len(\"    steps:\n\");t=t[:i]+sys.argv[1].encode().decode(\"unicode_escape\")+t[i:];open(p,\"w\").write(t)' '$GHS'"
 # Sonnet r3 G3: a YAML merge key inside permissions would hide id-token: write from a reader that does not merge
 probe mergejob  "merge key" "a job whose permissions use a << merge key carrying id-token: write" \
   "printf '  probe-job:\n    runs-on: ubuntu-24.04\n    permissions:\n      <<: {id-token: write}\n    steps:\n      - run: true\n' >> .github/workflows/ci.yml"
 probe mergewf   "merge key" "workflow-level permissions with a << merge key carrying id-token: write" \
-  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"permissions:\n  contents: read\n\",\"permissions:\n  contents: read\n  <<: {id-token: write}\n\",1);open(p,\"w\").write(t)'"
+  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();import re;t=re.sub(\"    permissions:\n(      .*\n)+\",\"\",t,count=1);t=t.replace(\"permissions:\n  contents: read\n\",\"permissions:\n  contents: read\n  <<: {id-token: write}\n\",1);open(p,\"w\").write(t)'"
 # Sonnet r3: build flags/env that run a tool, and the dockers / nfpms / includes sections, are outside the closed key set (hash re-edited)
 # Sonnet r4 S1: a merge key at job or workflow level can supply permissions a reader that does not merge never sees
-probe mergeanchorjob "merge key" "an anchor x-d: &d {permissions: {id-token: write}} merged into ci.yml job test with <<: *d" \
-  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"\njobs:\n\",\"\nx-d: &d {permissions: {id-token: write}}\njobs:\n\",1);t=t.replace(\"\n  test:\n\",\"\n  test:\n    <<: *d\n\",1);open(p,\"w\").write(t)'"
+probe mergeanchorjob "merge key" "an anchor x-d: &d {permissions: {id-token: write}} merged into ci.yml job ci with <<: *d" \
+  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"\njobs:\n\",\"\nx-d: &d {permissions: {id-token: write}}\njobs:\n\",1);t=t.replace(\"\n  ci:\n\",\"\n  ci:\n    <<: *d\n\",1);open(p,\"w\").write(t)'"
 probe mergewfkey "merge key" "a workflow-level << merge key that supplies permissions to ci.yml" \
-  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"\njobs:\n\",\"\nx-p: &p {permissions: {id-token: write}}\n<<: *p\njobs:\n\",1);open(p,\"w\").write(t)'"
+  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();import re;t=re.sub(\"    permissions:\n(      .*\n)+\",\"\",t,count=1);t=t.replace(\"\njobs:\n\",\"\nx-p: &p {permissions: {id-token: write}}\n<<: *p\njobs:\n\",1);open(p,\"w\").write(t)'"
 # Opus r5 M: one structural rule, any merge key or !!merge tag at any depth of any workflow or composite action
 probe mergejobs  "merge key" "a << in the jobs: mapping that adds a whole job" \
   "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"\njobs:\n\",\"\njobs:\n  <<: {evil: {runs-on: ubuntu-24.04, permissions: {id-token: write}, steps: [{run: \\\"true\\\"}]}}\n\",1);open(p,\"w\").write(t)'"
 probe mergetag   "merge key" "a !!merge x: key at job level" \
-  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"\n  test:\n\",\"\n  test:\n    !!merge x: {permissions: {id-token: write}}\n\",1);open(p,\"w\").write(t)'"
+  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"\n  ci:\n\",\"\n  ci:\n    !!merge x: {permissions: {id-token: write}}\n\",1);open(p,\"w\").write(t)'"
 probe mergematrix "merge key" "a << inside a strategy matrix" "printf '  probe-m:\n    runs-on: ubuntu-24.04\n    strategy:\n      matrix:\n        <<: {os: [a]}\n    steps:\n      - run: true\n' >> .github/workflows/ci.yml"
 probe mergecomplex "merge key" "a complex key ? << at job level" \
-  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"\n  test:\n\",\"\n  test:\n    ? <<\n    : {permissions: {id-token: write}}\n\",1);open(p,\"w\").write(t)'"
+  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"\n  ci:\n\",\"\n  ci:\n    ? <<\n    : {permissions: {id-token: write}}\n\",1);open(p,\"w\").write(t)'"
 probe mergelist  "merge key" "a << with a list of anchors" \
-  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"\njobs:\n\",\"\nx-a: &a {permissions: {id-token: write}}\nx-b: &b {timeout-minutes: 5}\njobs:\n\",1);t=t.replace(\"\n  test:\n\",\"\n  test:\n    <<: [*a, *b]\n\",1);open(p,\"w\").write(t)'"
+  "python3 -c 'p=\".github/workflows/ci.yml\";t=open(p).read();t=t.replace(\"\njobs:\n\",\"\nx-a: &a {permissions: {id-token: write}}\nx-b: &b {timeout-minutes: 5}\njobs:\n\",1);t=t.replace(\"\n  ci:\n\",\"\n  ci:\n    <<: [*a, *b]\n\",1);open(p,\"w\").write(t)'"
 probe mergeaction "merge key" "a << in a composite action" "mkdir -p .github/actions/mrg; printf 'name: m\nruns:\n  using: composite\n  steps:\n    - <<: {run: echo x}\n      shell: bash\n' > .github/actions/mrg/action.yml"
 # Sonnet r5: the exact anchored hidden job merged with `<<: *d` as the first line under jobs:
 probe mergehidden "merge key" "an anchored hidden job (x-d: &d {hidden: {...id-token: write...}}) merged by <<: *d under jobs:" \
@@ -3457,7 +3459,7 @@ def reaches(j, seen=()):
     return any(x == "verify" or (x not in seen and reaches(x, seen + (j,))) for x in needs(j))
 bad = []
 on = d.get("on") or d.get(True) or {}
-if set(on) != {"push", "workflow_call"} or set(on.get("push") or {}) != {"tags"}: bad.append("release.yml must start on a tag push and workflow_call only")
+if set(on) - {"workflow_dispatch"} != {"push", "workflow_call"} or set(on.get("push") or {}) != {"tags"} or list(((on.get("workflow_dispatch") or {}).get("inputs") or {})) not in ([], ["branch"]): bad.append("release.yml must start on a tag push and workflow_call only (and the hotfix start's one workflow_dispatch input, branch)")
 if "verify" not in jobs: bad.append("there is no job verify")
 else:
     v = jobs["verify"]
@@ -3466,7 +3468,7 @@ else:
     if v.get("permissions") != {"contents": "read", "checks": "read", "packages": "read"}: bad.append("verify must hold exactly contents, checks and packages read, found %s" % v.get("permissions"))
     if v.get("environment") or v.get("secrets") or "secrets." in str(v) or "id-token" in str(v): bad.append("verify holds an environment, a secret or an identity token")
     for j in jobs:
-        if j != "verify" and j not in SNAPSHOT_ONLY and j not in BUILD and not reaches(j): bad.append("%s does not need verify, directly or through the jobs it needs" % j)
+        if j != "verify" and j not in SNAPSHOT_ONLY and j not in BUILD and j not in ("hotfix-check", "sign-tag", "cut") and not reaches(j): bad.append("%s does not need verify, directly or through the jobs it needs" % j)
     if needs("build-apk"): bad.append("build-apk needs %s; Build needs nothing (it must run in snapshot mode, where verify is skipped)" % needs("build-apk"))
     if "verify" in needs("build-assemble") or "verify" in needs("build-apk"): bad.append("Build needs verify (a skipped verify would skip Build in snapshot mode)")
     gate = str((jobs.get("build-apk") or {}).get("if", ""))

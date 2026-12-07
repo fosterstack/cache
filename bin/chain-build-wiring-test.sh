@@ -1392,6 +1392,7 @@ BUILD_IF = "${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v
 REBUILD_IF = "${{ inputs.mode == 'snapshot' }}"
 S = "inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))"
 SIGN_IF, AFTER_IF, CHECK_IF = "${{ %s }}" % S, "${{ %s }}" % S, "${{ inputs.mode != 'snapshot' }}"
+VERIFY_IF = "${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}"
 MERGE_IF = "${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}"
 FAILED_IF = "${{ inputs.mode != 'snapshot' && always() && (contains(needs.*.result, 'failure') || needs.release.result == 'cancelled') && startsWith(github.ref, 'refs/tags/v') }}"
 LIVE_IF = "${{ inputs.mode != 'snapshot' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc') }}"
@@ -1418,8 +1419,8 @@ MERGE_STEPS = ("    steps:\n      - uses: %s\n        with:\n          persist-c
                "          bash bin/release-merge.sh main \"$COMMIT\" incoming \"Merge $GITHUB_REF_NAME into main\"\n"
                "          bash bin/release-merge.sh develop \"$(git rev-parse origin/main)\" keep \"Merge main into develop\"\n" % (CK, TOKEN))
 FAILED_NEEDS = "[verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, scan, release-verify, release, merge, live-test-release]"
-text = ("name: Release\non:\n  push:\n    tags: [\"v*.*.*\", \"!v*-g*\"]\n  workflow_call:\n    inputs:\n      mode:\n        type: string\n        default: release\npermissions: {}\njobs:\n"
-        + job("verify", None, CHECK_IF, {"contents": "read", "checks": "read", "packages": "read"}, steps=VERIFY_STEPS)
+text = ("name: Release\non:\n  push:\n    tags: [\"v*.*.*\"]\n  workflow_call:\n    inputs:\n      mode:\n        type: string\n        default: release\npermissions: {}\njobs:\n"
+        + job("verify", None, VERIFY_IF, {"contents": "read", "checks": "read", "packages": "read"}, steps=VERIFY_STEPS)
         + job("build-apk", None, BUILD_IF) + job("build-assemble", "build-apk")
         + job("sign", "[build-assemble, compare, scan, verify]", SIGN_IF, SIGNP, "sign", KMS)
         + job("rebuild-apk", "build-assemble", REBUILD_IF) + job("rebuild-assemble", "rebuild-apk", REBUILD_IF)
@@ -1430,7 +1431,7 @@ text = ("name: Release\non:\n  push:\n    tags: [\"v*.*.*\", \"!v*-g*\"]\n  work
         + job("release-verify", "[compare, sign, sign-check]")
         + job("release", "[verify, compare, release-verify, hostile-verdict]", AFTER_IF, {"contents": "write", "packages": "write"}, "release",
               "    concurrency:\n      group: release-publish\n      cancel-in-progress: false\n")
-        + job("merge", "release", MERGE_IF, env="agent", steps=MERGE_STEPS)
+        + job("merge", "[release, verify]", MERGE_IF, env="agent", steps=MERGE_STEPS)
         + job("scan", "[build-assemble, compare]", CHECK_IF, SIGNP, "agent")
         + job("live-test-release", "[release]", LIVE_IF, SIGNP, "live-test", runs="ubuntu-latest", steps="    steps:\n      - run: echo final\n")
         + job("release-failed", FAILED_NEEDS, FAILED_IF, {"contents": "read", "issues": "write"}, runs="ubuntu-latest", steps="    steps:\n      - run: gh issue create\n"))
@@ -1444,26 +1445,27 @@ SIGNIF="\${{ $GUARD_S }}"
 TAGONLY="\${{ startsWith(github.ref, 'refs/tags/v') }}"
 RCS=" && !contains(github.ref_name, '-')"   # a tag-name rule no job of the chain carries: each case that adds it must be refused
 VF="\${{ inputs.mode != 'snapshot' }}"
+VVF="\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}"      # verify: a tag push only (REQ-REL-018-AC10)
 MERGEIF="\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}"
 RFIF="\${{ inputs.mode != 'snapshot' && always() && (contains(needs.*.result, 'failure') || needs.release.result == 'cancelled') && startsWith(github.ref, 'refs/tags/v') }}"
 LTIF="\${{ inputs.mode != 'snapshot' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc') }}"
 # REQ-REL-017-AC1: the push of a tag v*.*.* is the only event that starts a release; workflow_call stays for the snapshot callers
-gr t1 "REQ-REL-017-AC1 a branch push starts a release" '    tags: ["v*.*.*", "!v*-g*"]\n' '    tags: ["v*.*.*", "!v*-g*"]\n    branches: [main]\n' "on: must be exactly"
-gr t2 "REQ-REL-017-AC1 a push of release/* branches starts a release (the old gate G)" '    tags: ["v*.*.*", "!v*-g*"]\n' '    tags: ["v*.*.*", "!v*-g*"]\n    branches: ["release/*"]\n' "on: must be exactly"
+gr t1 "REQ-REL-017-AC1 a branch push starts a release" '    tags: ["v*.*.*"]\n' '    tags: ["v*.*.*"]\n    branches: [main]\n' "on: must be exactly"
+gr t2 "REQ-REL-017-AC1 a push of release/* branches starts a release (the old gate G)" '    tags: ["v*.*.*"]\n' '    tags: ["v*.*.*"]\n    branches: ["release/*"]\n' "on: must be exactly"
 gr t3 "REQ-REL-017-AC1 a daily schedule starts a release (the old automatic patch)" '  workflow_call:\n' '  schedule:\n    - cron: "47 9 * * *"\n  workflow_call:\n' "on: must be exactly"
 gr t4 "REQ-REL-017-AC1 a manual run (workflow_dispatch) starts a release" '  workflow_call:\n' '  workflow_dispatch:\n  workflow_call:\n' "on: must be exactly"
 gr t5 "REQ-REL-017-AC1 a dry-run dispatch input (the old dry run)" '  workflow_call:\n' '  workflow_dispatch:\n    inputs:\n      dry-run:\n        type: boolean\n        default: false\n  workflow_call:\n' "on: must be exactly"
-gr t6 "REQ-REL-017-AC1 a tag pattern wider than v*.*.* (v*)" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["v*", "!v*-g*"]' "on: must be exactly"
+gr t6 "REQ-REL-017-AC1 a tag pattern wider than v*.*.* (v*)" '    tags: ["v*.*.*"]' '    tags: ["v*"]' "on: must be exactly"
 gr t7 "REQ-REL-017-AC1 workflow_call is gone (the snapshot callers could not call it)" '  workflow_call:\n    inputs:\n      mode:\n        type: string\n        default: release\n' '' "on: must be exactly"
-gr t8 "REQ-REL-017-AC1 the exclusion of candidate tags is missing" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["v*.*.*"]' "on: must be exactly"
-gr t9 "REQ-REL-017-AC1 the exclusion comes before the positive pattern" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["!v*-g*", "v*.*.*"]' "on: must be exactly"
-gr t10 "REQ-REL-017-AC1 the exclusion pattern is altered (!v*-gx*)" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["v*.*.*", "!v*-gx*"]' "on: must be exactly"
+gr t8 "REQ-REL-017-AC1 the exclusion of candidate tags is back (a candidate tag has no v)" '    tags: ["v*.*.*"]' '    tags: ["v*.*.*", "!v*-g*"]' "on: must be exactly"
+gr t9 "REQ-REL-017-AC1 an exclusion comes before the positive pattern" '    tags: ["v*.*.*"]' '    tags: ["!v*-g*", "v*.*.*"]' "on: must be exactly"
+gr t10 "REQ-REL-017-AC1 another exclusion pattern is added (!v*-gx*)" '    tags: ["v*.*.*"]' '    tags: ["v*.*.*", "!v*-gx*"]' "on: must be exactly"
 # REQ-REL-017-AC11: the removed jobs stay removed, whatever they are called to do (each is added back as an otherwise allowed job)
-for gone in decide sign-tag cut patch-notes patch-failed sign-rebuild release-compare persona-uat-rc persona-uat-compliance; do
+for gone in decide patch-notes patch-failed sign-rebuild release-compare persona-uat-rc persona-uat-compliance; do
   gr "rm-$gone" "REQ-REL-017-AC11 the job $gone is back" '  release-failed:\n' "  $gone:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps: []\n  release-failed:\n" "job $gone is gone from release.yml"
 done
 gr j1 "REQ-REL-017-AC2 verify is missing" '  verify:\n' '  verifx:\n' "job verify is missing"
-gr j2 "REQ-REL-017-AC15 merge is missing" "  merge:\n    needs: release" "  merger:\n    needs: release" "job merge is missing"
+gr j2 "REQ-REL-017-AC15 merge is missing" "  merge:\n    needs: [release, verify]" "  merger:\n    needs: release" "job merge is missing"
 gr j3 "REQ-REL-017-AC10 compare is missing" "  compare:\n    needs: [verify, build-assemble]" "  compar:\n    needs: [verify, build-assemble]" "compare is missing"
 gr j4 "REQ-REL-017-AC16 release-failed is missing" "  release-failed:\n" "  release-fail:\n" "job release-failed is missing"
 gr j5 "REQ-REL-017-AC2 the Rebuild job is not named rebuild-apk (it would not be the snapshot-only job)" '  rebuild-apk:' '  rebuild-one:' "rebuild-apk is missing"
@@ -1495,8 +1497,8 @@ gr n20 "REQ-REL-017-AC10 release does not need verify" 'needs: [verify, compare,
 gr n21 "REQ-REL-017-AC10 release does not need compare (it would publish an image that is not the candidate)" 'needs: [verify, compare, release-verify, hostile-verdict]' 'needs: [verify, release-verify, hostile-verdict]' "release must need exactly"
 gr n22 "REQ-REL-017-AC10 release does not need release-verify" 'needs: [verify, compare, release-verify, hostile-verdict]' 'needs: [verify, compare, hostile-verdict]' "release must need exactly"
 gr n23 "005-AC5 release does not need hostile-verdict (it would publish with a red hostile verdict)" 'needs: [verify, compare, release-verify, hostile-verdict]' 'needs: [verify, compare, release-verify]' "release must need exactly"
-gr n24 "REQ-REL-017-AC15 merge needs more than release (release only)" '  merge:\n    needs: release' '  merge:\n    needs: [release, check]' "merge must need exactly"
-gr n25 "REQ-REL-017-AC15 merge does not wait for release (it would merge an unpublished release)" '  merge:\n    needs: release' '  merge:\n    needs: release-verify' "merge must need exactly"
+gr n24 "REQ-REL-017-AC15 merge needs more than release (release only)" '  merge:\n    needs: [release, verify]' '  merge:\n    needs: [release, verify, check]' "merge must need exactly"
+gr n25 "REQ-REL-017-AC15 merge does not wait for release (it would merge an unpublished release)" '  merge:\n    needs: [release, verify]' '  merge:\n    needs: [release-verify, verify]' "merge must need exactly"
 gr n26 "REQ-REL-017-AC16 release-failed does not need merge (it needs every job of the tag path)" 'compare, scan, release-verify, release, merge, live-test-release]' 'compare, scan, release-verify, release, live-test-release]' "must need exactly"
 gr n27 "REQ-REL-017-AC16 release-failed does not need live-test-release" 'merge, live-test-release]\n    if: ' 'merge]\n    if: ' "must need exactly"
 gr n28 "REQ-REL-017-AC2 hostile-verify does not need sign (it would not reach verify: a job of the tag path that is not behind verify)" '  hostile-verify:\n    needs: sign' '  hostile-verify:\n    needs: []' "hostile-verify does not need verify"
@@ -1509,8 +1511,8 @@ gr i3  "REQ-REL-017-AC2 build-apk gated by the tag test alone (a snapshot call w
 gr i4  "REQ-REL-017-AC2 build-apk gate that names needs.verify (a skipped verify would skip it)" "  build-apk:\n    if: $BAIF\n" "  build-apk:\n    if: \${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}\n" "build-apk's if must hold"
 gr i5  "REQ-REL-017-AC1 build-apk that also builds on a dry run (the old gate G)" "  build-apk:\n    if: $BAIF\n" "  build-apk:\n    if: \${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || inputs.dry-run == true }}\n" "build-apk's if must hold"
 gr i6  "REQ-REL-017-AC1 build-apk that also builds on a release/* branch push (the old gate G)" "  build-apk:\n    if: $BAIF\n" "  build-apk:\n    if: \${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/') }}\n" "build-apk's if must hold"
-gr i7  "REQ-REL-017-AC2 verify without its mode condition (it would run in a snapshot call, where there is no tag)" "  verify:\n    if: $VF\n" "  verify:\n" "verify must carry exactly the if"
-gr i7b "REQ-REL-017-AC2 verify gated by always()" "  verify:\n    if: $VF\n" "  verify:\n    if: always()\n" "verify must carry exactly the if"
+gr i7  "REQ-REL-017-AC2 verify without its mode condition (it would run in a snapshot call, where there is no tag)" "  verify:\n    if: $VVF\n" "  verify:\n" "verify must carry exactly the if"
+gr i7b "REQ-REL-017-AC2 verify gated by always()" "  verify:\n    if: $VVF\n" "  verify:\n    if: always()\n" "verify must carry exactly the if"
 gr i9  "REQ-REL-017-AC11 rebuild-apk without the snapshot-only if (it would rebuild on every tag)" '  rebuild-apk:\n    needs: build-assemble\n    if: ${{ inputs.mode == '"'snapshot'"' }}\n' '  rebuild-apk:\n    needs: build-assemble\n' "rebuild-apk must carry exactly the if"
 gr i9b "REQ-REL-017-AC11 rebuild-assemble without the snapshot-only if" '  rebuild-assemble:\n    needs: rebuild-apk\n    if: ${{ inputs.mode == '"'snapshot'"' }}\n' '  rebuild-assemble:\n    needs: rebuild-apk\n' "rebuild-assemble must carry exactly the if"
 gr i9c "REQ-REL-017-AC11 rebuild-apk that runs in release mode instead (inputs.mode != 'snapshot')" '  rebuild-apk:\n    needs: build-assemble\n    if: ${{ inputs.mode == '"'snapshot'"' }}\n' '  rebuild-apk:\n    needs: build-assemble\n    if: ${{ inputs.mode != '"'snapshot'"' }}\n' "rebuild-apk must carry exactly the if"
@@ -1533,14 +1535,14 @@ gr i27 "005-AC5 check with the guard S (the Check jobs carry exactly inputs.mode
 gr i28 "005-AC5 check-govulncheck without its mode condition" "  check-govulncheck:\n    needs: verify\n    if: $VF\n" "  check-govulncheck:\n    needs: verify\n" "check-govulncheck must carry exactly the if"
 gr i28c "REQ-REL-017-AC1 check-govulncheck that also runs on a dry run or a release branch (the old guard)" "  check-govulncheck:\n    needs: verify\n    if: $VF\n" "  check-govulncheck:\n    needs: verify\n    if: \${{ inputs.mode != 'snapshot' && ((github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release/')) || inputs.dry-run == true) }}\n" "check-govulncheck must carry exactly the if"
 gr i29 "005-AC5 check that survives a failed build (if: always())" "  check:\n    needs: [check-govulncheck, build-assemble]\n    if: $VF\n" "  check:\n    needs: [check-govulncheck, build-assemble]\n    if: \${{ always() }}\n" "check must carry exactly the if"
-gr i30 "REQ-REL-017-AC15 merge without the snapshot exclusion (a snapshot call could merge)" "  merge:\n    needs: release\n    if: $MERGEIF\n" "  merge:\n    needs: release\n    if: \${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}\n" "merge's if must hold"
-gr i31 "REQ-REL-017-AC15 merge without the tag test (a branch push could merge)" "  merge:\n    needs: release\n    if: $MERGEIF\n" "  merge:\n    needs: release\n    if: \${{ inputs.mode != 'snapshot' && github.event_name == 'push' }}\n" "merge's if must hold"
-gr i32 "REQ-REL-017-AC15 merge without any if" "  merge:\n    needs: release\n    if: $MERGEIF\n" "  merge:\n    needs: release\n" "merge's if must hold"
-gr i33 "REQ-REL-017-AC1 merge that also runs on a branch push" "  merge:\n    needs: release\n    if: $MERGEIF\n" "  merge:\n    needs: release\n    if: \${{ inputs.mode != 'snapshot' && github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/')) }}\n" "merge's if must hold"
+gr i30 "REQ-REL-017-AC15 merge without the snapshot exclusion (a snapshot call could merge)" "  merge:\n    needs: [release, verify]\n    if: $MERGEIF\n" "  merge:\n    needs: [release, verify]\n    if: \${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}\n" "merge's if must hold"
+gr i31 "REQ-REL-017-AC15 merge without the tag test (a branch push could merge)" "  merge:\n    needs: [release, verify]\n    if: $MERGEIF\n" "  merge:\n    needs: [release, verify]\n    if: \${{ inputs.mode != 'snapshot' && github.event_name == 'push' }}\n" "merge's if must hold"
+gr i32 "REQ-REL-017-AC15 merge without any if" "  merge:\n    needs: [release, verify]\n    if: $MERGEIF\n" "  merge:\n    needs: [release, verify]\n" "merge's if must hold"
+gr i33 "REQ-REL-017-AC1 merge that also runs on a branch push" "  merge:\n    needs: [release, verify]\n    if: $MERGEIF\n" "  merge:\n    needs: [release, verify]\n    if: \${{ inputs.mode != 'snapshot' && github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/')) }}\n" "merge's if must hold"
 # environment and permissions (the two sign jobs are the only ones in the environment sign; the release job holds no KMS role and no id-token)
 gr e-sign   "ruling 1 sign is in another environment than sign (the KMS role's trust names the environment sign)" "  sign:\n    needs: [build-assemble, compare, scan, verify]\n    if: $SIGNIF\n    runs-on: ubuntu-24.04\n    environment: sign\n" "  sign:\n    needs: [build-assemble, compare, scan, verify]\n    if: $SIGNIF\n    runs-on: ubuntu-24.04\n    environment: other\n" "sign must be in the environment sign"
 gr e-signc  "ruling 1 sign-check is in another environment than sign" "  sign-check:\n    needs: [build-assemble, check, sign]\n    if: $SIGNIF\n    runs-on: ubuntu-24.04\n    environment: sign\n" "  sign-check:\n    needs: [build-assemble, check, sign]\n    if: $SIGNIF\n    runs-on: ubuntu-24.04\n    environment: other\n" "sign-check must be in the environment sign"
-gr e0  "REQ-REL-017-AC2 verify in an environment (no environment before any job that holds a key, a secret or an environment)" '  verify:\n    if: ${{ inputs.mode != '"'snapshot'"' }}\n    runs-on: ubuntu-24.04\n' '  verify:\n    if: ${{ inputs.mode != '"'snapshot'"' }}\n    runs-on: ubuntu-24.04\n    environment: agent\n' "verify must be in no environment"
+gr e0  "REQ-REL-017-AC2 verify in an environment (no environment before any job that holds a key, a secret or an environment)" '  verify:\n    if: ${{ inputs.mode != '"'snapshot'"' && github.event_name == '"'push'"' && startsWith(github.ref, '"'refs/tags/v'"') }}\n    runs-on: ubuntu-24.04\n' '  verify:\n    if: ${{ inputs.mode != '"'snapshot'"' && github.event_name == '"'push'"' && startsWith(github.ref, '"'refs/tags/v'"') }}\n    runs-on: ubuntu-24.04\n    environment: agent\n' "verify must be in no environment"
 gr e1  "REQ-REL-017-AC10 compare in the environment sign" '  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n' '  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    environment: sign\n' "compare must be in no environment"
 gr e2  "ruling 1 release in the environment sign (it is in the environment release)" '    environment: release\n' '    environment: sign\n' "release must be in the environment release"
 gr e5  "ruling 1 check in the environment sign (a build or check job never reaches the KMS key)" '  check:\n' '  check:\n    environment: sign\n' "check must be in no environment"
@@ -2395,7 +2397,8 @@ f1() { # f1 ok|caught LABEL FILE [sed-expr]
   if [ -n "${4:-}" ]; then sed -e "$4" "$3" > "$f"; else cp "$3" "$f"; fi
   out=$(python3 "$work/f1.py" "$f") || rc=$?
   if { [ "$1" = ok ] && [ "$rc" = 0 ]; } || { [ "$1" = caught ] && [ "$rc" != 0 ]; }; then ok "AC14/F1 $2${out:+ ($out)}"; else bad "AC14/F1 $2 -> $out"; fi; }
-for w in scan main-candidate-rescan; do f1 ok "the real $w.yml consumes only Build's artifacts, no debug, no .oci, no checksums output" "$root/.github/workflows/$w.yml"; done
+# v0.4 (part 2): scan.yml is gone (its jobs are the candidate job of ci.yml, which the CI test judges), so only the daily rescan is read here and the cases that changed scan.yml are removed.
+for w in main-candidate-rescan; do f1 ok "the real $w.yml consumes only Build's artifacts, no debug, no .oci, no checksums output" "$root/.github/workflows/$w.yml"; done
 f1 caught "an archive path that only looks like a media type (/tmp/oci/vnd.oci) is caught (take 30, Codex sol B4 and terra B1)" "$root/.github/workflows/main-candidate-rescan.yml" 's/name: images/name: images # tar -xf \/tmp\/oci\/vnd.oci/'
 f1 caught "an archive path glued onto a media type (application/vnd.oci.x.tar) is caught (take 30 round 2, Codex terra)" "$root/.github/workflows/main-candidate-rescan.yml" 's/name: images/name: images # tar -xf \/tmp\/application\/vnd.oci.x.tar/'
 f1 caught "an archive path glued onto a real media type (application/vnd.oci.image.manifest.v1.oci) is caught" "$root/.github/workflows/main-candidate-rescan.yml" 's/name: images/name: images # tar -xf application\/vnd.oci.image.manifest.v1.oci/'
@@ -2431,12 +2434,7 @@ f1 caught "an own tar name with a colon suffix (/tmp/arc/\${v}-amd64.tar:evil) i
   "$root/.github/workflows/main-candidate-rescan.yml" \
   's/name: images/name: images # tar -xf \/tmp\/arc\/${v}-amd64.tar:evil/'
 f1 caught "an archive file production.oci is caught" "$root/.github/workflows/main-candidate-rescan.yml" 's/name: images/name: images # tar -xf production.oci/'
-f1 caught "an old artifact name oci-candidate is caught" "$root/.github/workflows/scan.yml" 's/name: images/name: oci-candidate/'
 f1 caught "the vex-attach artifact downloaded by a job other than panel-scout (here vex-attach itself) is caught" "$root/.github/workflows/main-candidate-rescan.yml" '1,/name: images/s/name: images/name: vex-attach/'
-f1 caught "a download of vex-attach in a workflow whose own vex-attach job does not upload it (scan.yml) is caught" "$root/.github/workflows/scan.yml" 's/name: images/name: vex-attach/'
-f1 caught "an old artifact name dist-snapshot is caught" "$root/.github/workflows/scan.yml" 's/name: dist$/name: dist-snapshot/'
-f1 caught "needs.build.outputs.checksums is caught" "$root/.github/workflows/scan.yml" 's/needs.build.outputs.digests }}$/needs.build.outputs.checksums }}/'
-f1 caught "the debug variant in a scan loop is caught" "$root/.github/workflows/scan.yml" 's/for v in production fips/for v in production debug fips/'
 f1 caught "a <variant>.tar archive path is caught" \
   "$root/.github/workflows/main-candidate-rescan.yml" \
   's#layout-archive.sh "/tmp/oci/${v}"#layout-archive.sh "/tmp/oci/${v}.tar"#'
@@ -3328,6 +3326,7 @@ expect ok "AC3 the five real scripts are rows of .github/policy/chain-scripts.js
 cat > "$work/vi-named.py" <<'PY'
 import glob, hashlib, os, re, yaml
 BASE = {"bin/build-stage-assemble.sh",
+        ".github/scripts/build.sh",      # v0.4 part 2: the one build code; its `image` mode runs the assemble script and then bin/vex-index.py on each layout (CI's candidate job now, the release chain's Build later)
         "bin/vex-index.py", "bin/vex-index-test.sh", "bin/chain-build-wiring-test.sh", "bin/chain-test-harness.py", "bin/chain-test-shape.py", ".github/policy/chain-scripts.json",
         "bin/check-file-allowlist.sh"}      # the allowlist only names the file (it admits it as a repository file; it runs nothing)
 RUN, TEST = "bin/vex-live-run.sh", "bin/vex-live-test-test.sh"
@@ -3508,7 +3507,6 @@ then ok "REQ-REL-010-AC4/AC5 a script row without a runs list is no runner of bi
 else bad "REQ-REL-010-AC4/AC5 the runs-row check on rows without runs or with a foreign runner"
 fi
 expect ok "005-AC5 the real release.yml chain jobs" "" graph "$root/.github/workflows/release.yml"
-expect ok "AC14 the real scan.yml calls release.yml in snapshot mode and nothing else" "" callers "$root/.github/workflows/scan.yml"
 expect ok "AC14 the real main-candidate-rescan.yml calls release.yml in snapshot mode and nothing else" "" callers "$root/.github/workflows/main-candidate-rescan.yml"
 expect ok "AC11/005-AC6 release.yml does not name apko in a run line (Build and Rebuild run the one assemble script)" "" lockflow \
        "$root/.github/workflows/release.yml"

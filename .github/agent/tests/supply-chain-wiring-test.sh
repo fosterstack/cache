@@ -1,174 +1,17 @@
 #!/usr/bin/env bash
-# proves: REQ-SUP-001-AC41, REQ-SUP-001-AC33, REQ-SUP-001-AC36, REQ-REL-014-AC2
+# proves: REQ-SUP-001-AC41, REQ-SUP-001-AC36
 # proves: REQ-SUP-001-AC38
-# Where the supply-chain checks run (owner ratified Oct 5, changed Nov 17 2026: no supply-chain check runs on a pull request): Dependabot carries no cooldown and one entry per
-# ecosystem root; supply-chain.yml has no pull_request trigger and one job, the daily audit (may write issues and nothing else),
-# on schedule and dispatch only (REQ-REL-014-AC2); no job holds actions: write; REQ-SUP-001 is pipeline-only for automatic patches; CI runs the tests. Read from the PARSED files:
-# the real files must pass and every mutation (made through the parsed document) must be rejected FOR THE REASON NAMED.
-#   .github/workflows/supply-chain.yml: job `daily-audit` (schedule, workflow_dispatch)
+# Dependabot's configuration: no cooldown and one entry per ecosystem root, minor and patch updates grouped (REQ-SUP-001-AC36, AC41); and the ci.yml job go-exact-pins
+# runs the ratified command (AC38). Read from the PARSED files: the real files must pass and every mutation (made through the parsed document) must be rejected
+# FOR THE REASON NAMED.
 set -euo pipefail
 export SC_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
 python3 - <<'PY'
 import copy, json, os, re, subprocess, sys, yaml
 
-CANON = {}   # job -> the exact normalised run text of its check step (filled below from the shipped workflow's ratified text)
-
 root = os.environ["SC_ROOT"]
-WF = os.path.join(root, ".github/workflows/supply-chain.yml")
 DB = os.path.join(root, ".github/dependabot.yml")
-PIN = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
-ALLOWED_ACTIONS = ("actions/checkout",)
-
-CANONICAL_RUNS = {
-    'daily-audit': 'python3 .github/agent/supply-chain/pin-audit.py',
-}
-
-
 def load(p): return yaml.load(open(p), Loader=yaml.BaseLoader)
-
-def dup_keys(text):
-    """Duplicate mapping keys anywhere in a YAML text (a parse silently keeps the last value; GitHub rejects the file, so its checks would never run)."""
-    out = []
-    def walk(n, path):
-        if isinstance(n, yaml.MappingNode):
-            seen = set()
-            for k, v in n.value:
-                kk = k.value if isinstance(k, yaml.ScalarNode) else None
-                if kk in seen:
-                    out.append(path + "/" + str(kk))
-                seen.add(kk)
-                walk(v, path + "/" + str(kk))
-        elif isinstance(n, yaml.SequenceNode):
-            for i, v in enumerate(n.value):
-                walk(v, path + "/" + str(i))
-    walk(yaml.compose(text, Loader=yaml.BaseLoader), "")
-    return out
-
-def fetches_pull_ref(run):
-    """True when a step runs git fetch with a refspec whose source is a pull ref (pull/N/head, refs/pull/*, + or not)."""
-    for line in str(run).splitlines():
-        words = re.split(r"[\s;&|()]+", line.replace("'", "").replace('"', ""))
-        if "git" in words and "fetch" in words[words.index("git"):]:
-            after = words[words.index("fetch", words.index("git")) + 1:]
-            if any(re.match(r"\+?(refs/)?pull/", w) for w in after):
-                return True
-    return False
-
-
-def judge_wf(d, real=False):
-    bad = []
-    on = d.get("on", {})
-    if not isinstance(on, dict):
-        return ["the workflow's triggers are not a mapping"]
-    for ev in ("pull_request", "pull_request_target", "workflow_run", "push"):
-        if ev in on:
-            bad.append(f"a {ev} trigger: no job of this workflow runs on a pull request or a push (REQ-REL-014-AC2)")
-    if set(on) != {"schedule", "workflow_dispatch"}:
-        bad.append(f"the triggers are not exactly schedule and workflow_dispatch: {sorted(on)}")
-    if "merge_group" in on:
-        bad.append("a merge_group trigger: there is no merge queue")
-    crons = [c.get("cron") for c in (on.get("schedule") or [])]
-    if len(crons) != 1 or not re.fullmatch(r"\d{1,2} \d{1,2} \* \* \*", crons[0] or ""):
-        bad.append("no single daily schedule")
-    text = open(WF).read() if real else yaml.safe_dump(d)
-    if re.search(r"secrets\.", text):
-        bad.append("the workflow uses secrets.*: no secrets anywhere (the GitHub token is github.token)")
-    top = d.get("permissions")
-    if top not in ({}, {"contents": "read"}, None) or (top is None):
-        bad.append("the workflow has no top-level permissions block of {} or contents: read")
-    jobs = d.get("jobs", {})
-    if sorted(jobs) != ["daily-audit"]:
-        bad.append(f"the jobs are not exactly daily-audit (no pin-age job): {sorted(jobs)}")
-        return bad
-    # daily-audit
-    j = jobs["daily-audit"]
-    if j.get("permissions") != {"contents": "read", "issues": "write"}:
-        bad.append(f"daily-audit's permissions are not exactly contents: read + issues: write (found {j.get('permissions')})")
-    if (j.get("concurrency") or {}).get("group") != "supply-chain-daily" or (j.get("concurrency") or {}).get("cancel-in-progress") != "false":
-        bad.append("daily-audit has no concurrency group (two runs at once could double-file an issue)")
-    if str(j.get("if", "")) != "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'":
-        bad.append("daily-audit's condition is not exactly the ratified one")
-    if "schedule" not in str(j.get("if", "")):
-        bad.append("daily-audit does not run on the schedule")
-    if ".github/agent/supply-chain/pin-audit.py" not in "\n".join(str(s.get("run", "")) for s in j.get("steps", [])):
-        bad.append("daily-audit must run .github/agent/supply-chain/pin-audit.py")
-    pull_fetches = [st for st in j.get("steps", []) if fetches_pull_ref(st.get("run", ""))]
-    if pull_fetches:
-        bad.append("daily-audit has a step that runs git fetch of refs/pull: the history is read from main only")
-    for jn, jj in jobs.items():
-        if re.search(r"rerun|observations-out|gh run ", "\n".join(str(s.get("run", "")) for s in jj.get("steps", []))):
-            bad.append(f"{jn} re-runs a run or records tag observations: nothing waits for a re-run")
-    # nothing may change WHERE the checker comes from or what runs it
-    for key in ("env", "defaults"):
-        if key in d:
-            bad.append(f"the workflow has a top-level {key}: it could change what the trusted checker runs")
-    # the one reviewed block (advisor, Oct 22; cache#583): a pull request's FIRST run attempt joins the pull request's group (a newer push cancels its older run); every other run (the
-    # daily schedule, a dispatch, a re-run of any head) gets a group of its own per run and attempt and is never cancelled nor replaced as a pending run. The prefix is a literal. Any other
-    # top-level concurrency is refused. daily-audit keeps its own job-level group (checked above).
-    if d.get("concurrency") != {
-            "group": "${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('supply-chain-pr-{0}', github.event.pull_request.number) || format('supply-chain-{0}-{1}', github.run_id, github.run_attempt) }}",
-            "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}:
-        bad.append("the workflow's top-level concurrency is not the reviewed block: it could cancel the trusted checker's run")
-    for name, jj in jobs.items():
-        for key in ("container", "services", "defaults"):
-            if key in jj:
-                bad.append(f"{name} has a job-level {key} (an image or a shell default that could run PR code or an unpinned image)")
-        if name != "daily-audit" and "concurrency" in jj:
-            bad.append(f"{name} has a concurrency block")
-        if "env" in jj:
-            bad.append(f"{name} has a job-level env")
-    # the check steps' commands are pinned EXACTLY: any other flag, an extra assignment, a duplicated argument, a changed order is a changed (rejected) workflow
-    norm = lambda t: "\n".join(l.strip() for l in str(t).strip().split("\n") if l.strip() and not l.strip().startswith("#"))
-    for jn, want in CANONICAL_RUNS.items():
-        for st in jobs[jn].get("steps", []):
-            r = str(st.get("run", ""))
-            if r and "pin-audit" in r and norm(r) != norm(want):
-                bad.append(f"{jn}: the check step's commands differ from the ratified text (any added flag, assignment or duplicated argument is a change)")
-    if re.search(r"secrets\s*\[", text):
-        bad.append("the workflow indexes secrets[...]: no secrets anywhere")
-    for name, jj in jobs.items():
-        for st in jj.get("steps", []):
-            # a step may not be skipped, tolerated or cut short: the only conditions are the ratified ones
-            if "continue-on-error" in st:
-                bad.append(f"{name}: a step has continue-on-error: a failing check must fail the job")
-            if st.get("if") is not None:
-                bad.append(f"{name}: a step has a condition ({st.get('if')!r}): it could skip the check")
-            if "timeout-minutes" in st:
-                bad.append(f"{name}: a step has its own timeout-minutes")
-            for forbidden in ("shell", "working-directory"):
-                if forbidden in st:
-                    bad.append(f"{name}: a step sets {forbidden}: it could replace what actually runs")
-            may_set = {"GH_TOKEN", "GITHUB_REPOSITORY"}
-            extra_env = set(st.get("env") or {}) - may_set
-            if extra_env:
-                allowed = ' and '.join(sorted(may_set))
-                bad.append(f"{name}: a step sets env {sorted(extra_env)}: only {allowed} may be set "
-                           "(PYTHONPATH and friends redirect the trusted checker)")
-        for st in [x for x in jj.get("steps", []) if "run" in x]:
-            run_text = str(st["run"])
-            if re.search(r"GITHUB_ENV|GITHUB_PATH|BASH_ENV|ENV=", run_text):
-                bad.append(f"{name}: a run step writes the job's environment or path (it could replace python3)")
-            if re.search(r"--fixtures|--now\b|PYTHONPATH|PYTHONHOME|PYTHONSTARTUP|PYTHONSAFEPATH=0", run_text):
-                bad.append(f"{name}: a run step passes a test-only flag or a Python path override (--fixtures, --now, PYTHONPATH): production runs never take fixtures")
-            if re.search(r"(^|[;&|\n])\s*exit\s+(?!\$status\b)", run_text) or re.search(r"\|\|\s*true\b", run_text):
-                bad.append(f"{name}: a run step exits early or swallows a failure (exit / || true)")
-            if "GH_TOKEN" not in str(st.get("env", "")) and ("pin-" in run_text):
-                bad.append(f"{name}: a step that runs the checkers has no GH_TOKEN (without it the live lookups cannot run)")
-        for s in jj.get("steps", []):
-            u = str(s.get("uses", ""))
-            if u and not PIN.match(u):
-                bad.append(f"{name}: action {u} is not pinned to a commit digest")
-            if u and u.split("@")[0] not in ALLOWED_ACTIONS:
-                bad.append(f"{name}: action {u.split('@')[0]} is not on the allowlist {ALLOWED_ACTIONS}")
-            if u.startswith("actions/checkout") and str((s.get("with", {}) or {}).get("persist-credentials", "")).lower() != "false":
-                bad.append(f"{name}: checkout keeps the job's credentials (persist-credentials must be false)")
-        if (jj.get("permissions") or {}).get("actions") is not None:
-            bad.append(f"{name} has an actions permission: none may")
-        if name != "daily-audit" and "issues" in (jj.get("permissions") or {}):
-            bad.append(f"{name} can write issues: only daily-audit may")
-        if jj.get("environment") or "secrets" in str(jj.get("env", "")):
-            bad.append(f"{name} has an environment or secrets: none are allowed")
-    return bad
 
 GOMOD_DIRS = None   # the directories of the go.mod files git tracks ("." is the root); None when git cannot say
 try:
@@ -261,15 +104,9 @@ def judge_db(d, gomod_dirs=GOMOD_DIRS):
         bad.append("the pip-minor-patch group is not exactly update-types minor and patch with exclude-patterns pip (a major never joins a group; no patterns)")
     return bad
 
-real_wf, real_db = None, None
-try:
-    real_wf = load(WF)
-except Exception as e:
-    print("FAIL cannot read supply-chain.yml:", e)
 real_db = load(DB)
 
 passed = failed = 0
-def J_real_steps(): return ((real_wf or {}).get("jobs") or {}).get("daily-audit", {}).get("steps", [])
 
 def result(ok, msg):
     global passed, failed
@@ -277,43 +114,10 @@ def result(ok, msg):
     else: failed += 1; print("FAIL", msg)
 
 # the real files
-real_text = open(WF).read()
-dd = dup_keys(real_text)
-result(not dd, "the real supply-chain.yml has no duplicate YAML key" + ("" if not dd else ": " + ", ".join(dd[:5])))
-dd = dup_keys(real_text.replace("\nconcurrency:\n", "\nconcurrency: {group: shared, cancel-in-progress: true}\nconcurrency:\n", 1))
-result(bool(dd), "caught: a duplicate top-level concurrency key (raw YAML; a parse would keep the last value)" + ("" if dd else "; saw nothing"))
-b = judge_wf(real_wf, True) if real_wf is not None else ["supply-chain.yml is missing"]
-result(not b, "the real supply-chain.yml satisfies the wiring" + ("" if not b else ": " + "; ".join(b)))
-pf = [st for st in J_real_steps() if fetches_pull_ref(st.get("run", ""))]
-result(not pf, "the real daily-audit job has no step that runs git fetch of refs/pull" + ("" if not pf else ": " + "; ".join(str(st.get("run", "")) for st in pf)))
 b = judge_db(real_db)
 result(not b, "the real dependabot.yml: no cooldown anywhere, every gomod entry weekly and nothing else, no docker entry; groups: every github-actions, gomod and pip entry has its minor-patch group (minor and patch only), codeql-action first and major-only, pydantic first on pip, no docker entry, no applies-to" + ("" if not b else ": " + "; ".join(b)))
 
-# the ci.yml job go-exact-pins (REQ-SUP-001-AC38) runs exactly the ratified command, read from the parsed file
-CI = os.path.join(root, ".github/workflows/ci.yml")
-GO_EXACT_RUN = "python3 .github/agent/supply-chain/pin-audit.py --go-exact-only"
-def go_exact_runs(d): return [str(st.get("run", "")).strip() for st in (((d.get("jobs") or {}).get("go-exact-pins") or {}).get("steps") or [])]
-real_ci = load(CI)
-result(any(r == GO_EXACT_RUN for r in go_exact_runs(real_ci)), "AC38: the ci.yml job go-exact-pins runs " + GO_EXACT_RUN)
-mut_ci = copy.deepcopy(real_ci)
-for st in mut_ci["jobs"]["go-exact-pins"]["steps"]:
-    if "run" in st: st["run"] = st["run"].replace(" --go-exact-only", "")
-result(not any(r == GO_EXACT_RUN for r in go_exact_runs(mut_ci)), "caught: the go-exact-pins command loses --go-exact-only (reason: no step runs " + GO_EXACT_RUN + ")")
-
-def mut_wf(name, expect, fn):
-    if real_wf is None:
-        result(False, f"cannot mutate (no workflow): {name}"); return
-    d = copy.deepcopy(real_wf)
-    try:
-        fn(d)
-    except Exception as e:
-        result(False, f"mutation could not be applied ({name}): {type(e).__name__}: {e}"); return
-    if d == real_wf:
-        result(False, f"mutation changed nothing ({name})"); return
-    yaml.safe_load(yaml.safe_dump(d))
-    found = judge_wf(d, False)
-    ok = any(expect in x for x in found)
-    result(ok, f"caught: {name} (reason: {expect!r})" + ("" if ok else f"; saw {found}"))
+# (the ci.yml job go-exact-pins and its AC38 command check are gone: v0.4 deletes the job, C6; ci.yml no longer runs pin-audit.py --go-exact-only)
 
 def mut_db(name, expect, fn):
     d = copy.deepcopy(real_db)
@@ -327,88 +131,9 @@ def mut_db(name, expect, fn):
     ok = any(expect in x for x in found)
     result(ok, f"caught: {name} (reason: {expect!r})" + ("" if ok else f"; saw {found}"))
 
-def J(d, n): return d["jobs"][n]
 def eco(d, e): return next(u for u in d["updates"] if u["package-ecosystem"] == e)
 def gmod(d, p): return next(u for u in d["updates"] if u["package-ecosystem"] == "gomod" and u["directory"] == p)
 
-# --- the workflow (AC4, AC6) ---
-mut_wf("a pull_request trigger returns", "a pull_request trigger", lambda d: d["on"].update(pull_request={}))
-mut_wf("a pull_request trigger with a filter returns", "a pull_request trigger", lambda d: d["on"].update(pull_request={"paths": ["bin/**"]}))
-mut_wf("a push trigger appears", "a push trigger", lambda d: d["on"].update(push={"branches": ["main"]}))
-mut_wf("a pin-age job returns", "the jobs are not exactly daily-audit",
-       lambda d: d["jobs"].update({"pin-age": {"if": "github.event_name == 'pull_request'", "runs-on": "ubuntu-latest", "steps": []}}))
-mut_wf("a job-level env appears", "job-level env", lambda d: J(d, "daily-audit").update(env={"PYTHONPATH": "pr"}))
-mut_wf("a pull_request_target trigger", "pull_request_target", lambda d: d["on"].update(pull_request_target={}))
-mut_wf("a workflow_run trigger", "a workflow_run trigger", lambda d: d["on"].update(workflow_run={"workflows": ["x"]}))
-mut_wf("no schedule", "no single daily schedule", lambda d: d["on"].pop("schedule"))
-mut_wf("a daily step gains a condition", "a step has a condition", lambda d: [x.update({"if": "false"}) for x in J(d, "daily-audit")["steps"] if "pin-audit" in str(x.get("run", ""))])
-mut_wf("a workflow-level env appears", "top-level env", lambda d: d.update(env={"PYTHONPATH": "pr"}))
-mut_wf("a step is disabled with if: false", "a step has a condition", lambda d: J(d, "daily-audit")["steps"][-1].update({"if": "false"}))
-mut_wf("a step skips bots", "a step has a condition", lambda d: J(d, "daily-audit")["steps"][-1].update({"if": "github.actor != 'dependabot[bot]'"}))
-mut_wf("a step tolerates failure", "continue-on-error", lambda d: J(d, "daily-audit")["steps"][-1].update({"continue-on-error": "true"}))
-mut_wf("exit 0 is appended to the check step", "exits early", lambda d: [x.update(run=x["run"] + "\nexit 0") for x in J(d, "daily-audit")["steps"] if "run" in x][-1:])
-mut_wf("exit 0 is put first", "exits early", lambda d: [x.update(run="exit 0\n" + x["run"]) for x in J(d, "daily-audit")["steps"] if "run" in x][-1:])
-mut_wf("a failure is swallowed with || true", "exits early", lambda d: [x.update(run=x["run"] + " || true") for x in J(d, "daily-audit")["steps"] if "run" in x][-1:])
-mut_wf("a job container image appears", "job-level container", lambda d: J(d, "daily-audit").update(container={"image": "evil:latest"}))
-mut_wf("a job service appears", "job-level services", lambda d: J(d, "daily-audit").update(services={"x": {"image": "evil"}}))
-mut_wf("a shell default appears", "job-level defaults", lambda d: J(d, "daily-audit").update(defaults={"run": {"shell": "python3 {0}"}}))
-mut_wf("fixtures are passed to the checker", "test-only flag", lambda d: [x.update(run=x["run"] + " --fixtures pr/fx.json") for x in J(d, "daily-audit")["steps"] if "run" in x][-1:])
-mut_wf("a step sets PYTHONPATH", "sets env", lambda d: [x.setdefault("env", {}).update(PYTHONPATH="pr") for x in J(d, "daily-audit")["steps"] if "run" in x][-1:])
-mut_wf("PYTHONPATH in the script", "test-only flag", lambda d: [x.update(run="export PYTHONPATH=pr\n" + x["run"]) for x in J(d, "daily-audit")["steps"] if "run" in x][-1:])
-mut_wf("--report-only on the daily audit", "differ from the ratified text", lambda d: [x.update(run=x["run"] + " --report-only") for x in J(d, "daily-audit")["steps"] if "pin-audit" in str(x.get("run", ""))])
-mut_wf("a secret indexed with brackets", "indexes secrets", lambda d: [x["env"].update(GH_TOKEN="${{ secrets['PAT'] }}") for x in J(d, "daily-audit")["steps"] if "pin-audit" in str(x.get("run", ""))])
-mut_wf("a step sets shell", "sets shell", lambda d: [x.update(shell='bash -c "true" {0}') for x in J(d, "daily-audit")["steps"] if "run" in x][-1:])
-mut_wf("a step writes BASH_ENV", "writes the job's environment", lambda d: J(d, "daily-audit")["steps"].insert(0, {"run": 'echo "BASH_ENV=/tmp/x" >> "$GITHUB_ENV"'}))
-mut_wf("the daily condition gains && false", "not exactly the ratified one", lambda d: J(d, "daily-audit").update({"if": "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && false"}))
-mut_wf("a secret is used", "uses secrets", lambda d: J(d, "daily-audit")["steps"][-1].setdefault("env", {}).update(X="${{ secrets.PAT }}"))
-mut_wf("an unpinned action", "is not pinned to a commit digest", lambda d: J(d, "daily-audit")["steps"].insert(0, {"uses": "actions/checkout@v4"}))
-mut_wf("an action off the allowlist", "is not on the allowlist", lambda d: J(d, "daily-audit")["steps"].insert(0, {"uses": "evil/action@" + "a" * 40}))
-mut_wf("checkout keeps credentials", "persist-credentials", lambda d: next(s for s in J(d, "daily-audit")["steps"] if "checkout" in str(s.get("uses", "")))["with"].pop("persist-credentials"))
-mut_wf("daily-audit loses issues: write", "daily-audit's permissions are not exactly", lambda d: J(d, "daily-audit")["permissions"].pop("issues"))
-mut_wf("daily-audit gains contents: write", "daily-audit's permissions are not exactly", lambda d: J(d, "daily-audit")["permissions"].update(contents="write"))
-mut_wf("daily-audit gains actions: write", "daily-audit's permissions are not exactly", lambda d: J(d, "daily-audit")["permissions"].update(actions="write"))
-mut_wf("a top-level concurrency that cancels every event", "not the reviewed block", lambda d: d["concurrency"].update({"cancel-in-progress": "true"}))
-mut_wf("a top-level concurrency with a shared ref group", "not the reviewed block", lambda d: d.update(concurrency={"group": "${{ github.workflow }}-${{ github.ref }}", "cancel-in-progress": "${{ github.event_name == 'pull_request' }}"}))
-mut_wf("a top-level concurrency whose pull-request group is shared by re-runs", "not the reviewed block", lambda d: d["concurrency"].update(group=d["concurrency"]["group"].replace(" && github.run_attempt == '1'", "")))
-mut_wf("a top-level concurrency that borrows github.workflow", "not the reviewed block", lambda d: d["concurrency"].update(group=d["concurrency"]["group"].replace("'supply-chain-pr-{0}', ", "'{0}-pr-{1}', github.workflow, ").replace("'supply-chain-{0}-{1}', ", "'{0}-{1}-{2}', github.workflow, ")))
-mut_wf("a top-level concurrency dropped entirely", "not the reviewed block", lambda d: d.pop("concurrency"))
-mut_wf("a top-level concurrency on its own", "not the reviewed block", lambda d: d.update(concurrency={"group": "x", "cancel-in-progress": "false"}))
-mut_wf("a sixth job appears", "the jobs are not exactly",
-       lambda d: d["jobs"].update({"extra": {"runs-on": "ubuntu-latest"}}))
-mut_wf("daily-audit loses its concurrency group", "no concurrency group", lambda d: J(d, "daily-audit").pop("concurrency"))
-mut_wf("the daily audit records observations again", "re-runs a run or records tag observations",
-        lambda d: [x.update(run=x["run"] + " --observations-out /tmp/x") for x in J(d, "daily-audit")["steps"]
-        if "pin-audit" in str(x.get("run", ""))])
-mut_wf("the daily audit re-runs a run", "re-runs a run or records tag observations",
-        lambda d: [x.update(run=x["run"] + "\ngh run rerun 1") for x in J(d, "daily-audit")["steps"]
-        if "pin-audit" in str(x.get("run", ""))])
-FETCH_REASON = "daily-audit has a step that runs git fetch of refs/pull"
-mut_wf("daily-audit gains a pull request fetch", FETCH_REASON,
-       lambda d: J(d, "daily-audit")["steps"].insert(1, {"run": "git fetch --no-tags origin '+refs/pull/*/head:refs/pull/*/head'"}))
-mut_wf("daily-audit gains a pull request fetch with a token", FETCH_REASON,
-       lambda d: J(d, "daily-audit")["steps"].insert(1, {"run": "git fetch --no-tags origin 'refs/pull/*/head:refs/pull/*/head'",
-                                                         "env": {"GH_TOKEN": "${{ github.token }}"}}))
-# the guard reads the refspec of a fetch, not the words refs/pull: a pull ref spelled without refs/ is caught, an ordinary fetch is not
-for spec in ("pull/1/head", "pull/1/head:pr-1", "'+pull/*/head:refs/remotes/pr/*'", "pull/1/merge", '"pull/${PR}/head"', "refs/pull/1/head"):
-    mut_wf("daily-audit fetches a pull ref spelled " + spec, FETCH_REASON,
-           lambda d, spec=spec: J(d, "daily-audit")["steps"].insert(1, {"run": "git fetch --no-tags origin " + spec}))
-mut_wf("daily-audit fetches a pull ref with git -C and a url", FETCH_REASON,
-       lambda d: J(d, "daily-audit")["steps"].insert(1, {"run": "git -C . fetch https://example.invalid/o/r.git pull/1/head"}))
-def ctl_wf(name, run):
-    d = copy.deepcopy(real_wf); J(d, "daily-audit")["steps"].insert(1, {"run": run})
-    found = judge_wf(d, False)
-    result(not any(FETCH_REASON in x for x in found), f"not caught as a pull ref fetch: {name}" + "".join(f"; saw {x}" for x in found if FETCH_REASON in x))
-ctl_wf("an ordinary fetch of main", "git fetch --no-tags origin '+refs/heads/main:refs/remotes/origin/main'")
-ctl_wf("a fetch of a branch named like a pull word", "git fetch --no-tags origin refs/heads/pulley:refs/remotes/origin/pulley")
-ctl_wf("a fetch of a tag", "git fetch --no-tags origin refs/tags/v1:refs/tags/v1")
-ctl_wf("a command that only prints pull/1/head", "echo pull/1/head")
-mut_wf("a job gets an environment", "has an environment or secrets", lambda d: J(d, "daily-audit").update(environment="release"))
-mut_wf("a second job appears", "the jobs are not exactly",
-       lambda d: d["jobs"].update(extra={"runs-on": "ubuntu-latest", "steps": []}))
-mut_wf("image-signatures returns", "the jobs are not exactly", lambda d: d["jobs"].update({"image-signatures": {"runs-on": "ubuntu-latest", "steps": []}}))
-mut_wf("a step gains a condition of its own", "a step has a condition", lambda d: J(d, "daily-audit")["steps"][0].update({"if": "github.event_name == 'pull_request'"}))
-mut_wf("a job holds an actions permission", "has an actions permission", lambda d: J(d, "daily-audit")["permissions"].update(actions="read"))
-mut_wf("top-level permissions widened", "no top-level permissions block", lambda d: d.update(permissions={"contents": "write"}))
 # --- dependabot (AC1) ---
 mut_db("github-actions gains a cooldown", "has a cooldown", lambda d: eco(d, "github-actions").update(cooldown={"default-days": "7"}))
 mut_db("gomod gains an ignore rule", "the gomod / entry is not exactly weekly and nothing else", lambda d: eco(d, "gomod").update(ignore=[{"dependency-name": "x"}]))

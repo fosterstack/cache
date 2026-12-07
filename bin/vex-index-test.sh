@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-010-AC1, REQ-REL-010-AC3
+# proves: REQ-REL-010-AC1, REQ-REL-010-AC3, REQ-IMAGE-001-AC21
 # Tests for bin/vex-index.py, the tool that derives the FINAL image index from the built index and the release's
 # VEX file (REQ-REL-010: the ACs are the advisor's reading of the owner's rules, not his words). The
 # tool is driven through its command line only (compute, verify, layout, verify-layout, sidecar). Everything runs offline,
@@ -3767,6 +3767,67 @@ def _j_wrongshard():
     outs[0] = (0, outs[0][1].replace(moved + "\n", "", 1))
     outs[1] = (0, moved + "\n" + outs[1][1])
     ok(judge_shards(_EXP, outs, 4), "a case run by the wrong shard must be reported")
+
+
+LABELS = {"org.opencontainers.image." + k: v for k, v in (
+    ("title", "cache"), ("description", "Self-hosted remote build cache for Gradle and Maven"), ("url", "https://github.com/fosterstack/cache"),
+    ("source", "https://github.com/fosterstack/cache"), ("version", "0.4.0-g0123456789ab"),
+    ("revision", "0123456789abcdef0123456789abcdef01234567"), ("licenses", "MIT"))}
+
+
+def mk_labeled_child(arch):
+    """a platform manifest as apko writes it with an annotations block: the seven labels on the manifest and in the image config"""
+    seed = "linux/%s/None" % arch
+    cfg = cj({"architecture": arch, "os": "linux", "config": {"Entrypoint": ["/fscache"], "Labels": dict(LABELS)},
+              "rootfs": {"type": "layers", "diff_ids": [dg(mini_tar(seed))]}})
+    layer = gzip.compress(mini_tar(seed), mtime=0)
+    man = {"schemaVersion": 2, "mediaType": OCI_MAN, "config": {"mediaType": OCI_CFG, "digest": dg(cfg), "size": len(cfg)},
+           "layers": [{"mediaType": "application/vnd.oci.image.layer.v1.tar+gzip", "digest": dg(layer), "size": len(layer)}],
+           "annotations": dict(LABELS)}
+    b = json.dumps(man, indent=2).encode()
+    return {"bytes": b, "digest": dg(b), "size": len(b), "mt": OCI_MAN, "arch": arch, "variant": None, "os": "linux",
+            "blobs": {dg(cfg): cfg, dg(layer): layer}}
+
+
+def mk_labeled_fx():
+    f = FX()
+    f.children = [mk_labeled_child(a) for a in ("amd64", "arm64")]
+    f.junk = None
+    f.obj = {"schemaVersion": 2, "mediaType": OCI_IDX, "manifests": [desc_of(c) for c in f.children], "annotations": dict(LABELS)}
+    f.bytes = json.dumps(f.obj, indent=2).encode() + b"\n"
+    return f
+
+
+@case("LABELS", "an image whose index and manifests carry the seven image labels as annotations: layout makes the final index, keeps the annotations, and verify-layout and sidecar accept it (REQ-IMAGE-001-AC21)")
+def _():
+    fx = mk_labeled_fx()
+    d, _b = mk_layout(fx)
+    vb = vex_real()
+    p = side(d, (dg(fx.bytes) + "\n").encode())
+    r = lay(d, vb)
+    ok(r.rc == 0, "layout refused an index with annotations: rc=%d %s" % (r.rc, r.err.strip()[:300]))
+    fb, _blobs, result = ref_compute(fx.bytes, vb)
+    eq(norm_result(json.loads(r.out)), result, "the printed result")
+    t1 = tree(d, full=True)
+    final = json.loads(t1["blobs/sha256/" + hx(dg(fb))])
+    eq(final["annotations"], LABELS, "the final index keeps the seven labels")
+    for ch in fx.children:
+        eq(json.loads(t1["blobs/sha256/" + hx(ch["digest"])])["annotations"], LABELS, "a platform manifest keeps its labels")
+    r = lay(d, vb, cmd="verify-layout", extra=("--base-digest", dg(fx.bytes)))
+    ok(r.rc == 0 and r.out == "ok\n", "verify-layout: rc=%d %s %s" % (r.rc, r.out, r.err.strip()[:200]))
+    r = sidecar(d, vb, p)
+    ok(r.rc == 0 and r.out == json.loads(rd(os.path.join(d, "index.json")))["manifests"][0]["digest"] + "\n", "sidecar: rc=%d %r %s" % (r.rc, r.out, r.err.strip()[:200]))
+
+
+@case("LABELS", "compute and verify accept the same labelled index (the final digest is the layout's)")
+def _():
+    fx = mk_labeled_fx()
+    vb = vex_real()
+    d, _b = mk_layout(fx)
+    rl = lay(d, vb)
+    rc_ = do_compute(fx.bytes, vb)
+    ok(rl.rc == 0 and rc_.rc == 0, "failed: layout rc=%d compute rc=%d %s" % (rl.rc, rc_.rc, (rl.err + rc_.err).strip()[:300]))
+    eq(json.loads(rl.out)["final_digest"], rc_.out.strip(), "layout and compute agree")
 
 
 def main():

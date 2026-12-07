@@ -381,14 +381,14 @@
       "tools": ["git"],
       "runs": [],
       "signs": false,
-      "reason": "the offline halves of signing an automatic patch release's tag (REQ-REL-009-AC5): prepare writes the unsigned tag object and the digest the release KMS key signs, assemble checks the returned RSA signature against the release key's public line and puts it into the object as one SSH SIGNATURE block; it holds no key, calls no tool and signs nothing itself (release.yml's sign-tag runs the KMS call between the two); `git` is only the namespace string of the SSH signature"
+      "reason": "the offline halves of signing a hotfix release's tag (REQ-REL-018-AC3): prepare writes the unsigned tag object and the digest the release KMS key signs, assemble checks the returned RSA signature against the release key's public line and puts it into the object as one SSH SIGNATURE block; it holds no key, calls no tool and signs nothing itself (release.yml's sign-tag runs the KMS call between the two); `git` is only the namespace string of the SSH signature"
     },
     {
       "path": "bin/tag-sign-prepare.sh",
       "tools": ["bash", "python3"],
       "runs": ["bin/tag-sign.py"],
       "signs": false,
-      "reason": "sign-tag's first step (REQ-REL-009-AC5): tag-sign.py prepare writes the tag object decide asked for and the digest the release key signs",
+      "reason": "sign-tag's first step (REQ-REL-018-AC8): tag-sign.py prepare writes the tag object the tag request asks for (its commit comes from the request) and the digest the release key signs",
       "reads_env": []
     },
     {
@@ -396,7 +396,7 @@
       "tools": ["bash"],
       "runs": ["bin/with-aws-token.sh"],
       "signs": "other",
-      "reason": "sign-tag's one signing call (REQ-REL-009-AC5): bin/with-aws-token.sh kms-sign has the release key sign the digest tag-sign.py prepare wrote, as the detached signature tag-sign.py assemble puts into the tag object",
+      "reason": "sign-tag's one signing call (REQ-REL-018-AC3): bin/with-aws-token.sh kms-sign has the release key sign the digest tag-sign.py prepare wrote, as the detached signature tag-sign.py assemble puts into the tag object",
       "reads_env": []
     },
     {
@@ -557,44 +557,6 @@
       ]
     },
     {
-      "path": "bin/audit-record-judge.sh",
-      "tools": [
-        "bash",
-        "cd",
-        "gh",
-        "grep",
-        "jq",
-        "mktemp",
-        "printf",
-        "python3",
-        "rm",
-        "tail",
-        "tr",
-        "trap"
-      ],
-      "runs": [
-        "bin/audit-record.py"
-      ],
-      "signs": false,
-      "reason": "the passed-audit record judge (REQ-REL-012); reads the record branch with gh GET only and writes nothing"
-    },
-    {
-      "path": "bin/audit-record.py",
-      "tools": [
-        "python3",
-        "at",
-        "bash",
-        "gh",
-        "git",
-        "make"
-      ],
-      "runs": [
-        "bin/dependabot-reviewer-version.sh"
-      ],
-      "signs": false,
-      "reason": "the judge's decision over data the wrapper fetched (the record, the writers policy, the tag object); reads and decides, signs and writes nothing"
-    },
-    {
       "path": "bin/dependabot-reviewer-version.sh",
       "tools": [
         "bash",
@@ -605,7 +567,7 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "run by bin/audit-record.py to compute the Dependabot reviewer's version: prints the sha256 of the sha256sum lines of five fixed files and runs nothing else; it signs and writes nothing",
+      "reason": "run by the Dependabot workflows to compute the reviewer's version: prints the sha256 of the sha256sum lines of five fixed files and runs nothing else; it signs and writes nothing",
       "exceptions": [
         {
           "rule": "deny",
@@ -2321,6 +2283,12 @@
           "line": "[[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]{1,12}$ ]] \\",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
+        },
+        {
+          "rule": "deny",
+          "line": "[[ ${FSCACHE_REVISION:-} =~ ^[0-9a-f]{40}$ ]] \\",
+          "count": 1,
+          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the revision guard of the image labels, the same form as the SOURCE_DATE_EPOCH guard above)"
         }
       ]
     },

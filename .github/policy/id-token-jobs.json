@@ -42,11 +42,6 @@
    "reason": "Sign's third job: checks and signs the Check records of both chips with the release key (REQ-REL-011-AC1), and on a final tag makes every release signature the release job pushes (bin/release-signatures.sh); the release job holds no identity token"
   },
   {
-   "workflow": "scan.yml",
-   "job": "inspector",
-   "reason": "aws-actions/configure-aws-credentials: OIDC federation to the AWS Inspector role"
-  },
-  {
    "workflow": "scorecard.yml",
    "job": "analysis",
    "reason": "OpenSSF Scorecard publishes its results with the job's OIDC token"
@@ -68,16 +63,16 @@
   },
   {
    "workflow": "release.yml",
+   "job": "sign-tag",
+   "reason": "makes the hotfix release's tag object and signs it with the release KMS key through the job's federation role (environment sign); no push right (REQ-REL-018-AC3)"
+  },
+  {
+   "workflow": "release.yml",
    "job": "live-test-release",
    "reason": "the rule-12 live test right after a final release is published (REQ-SCAN-012): the same federation (environment live-test); signs and publishes nothing"
   },
   {
    "workflow": "main-candidate-rescan.yml",
-   "job": "build",
-   "reason": "the call of release.yml in snapshot mode: id-token is the ceiling the caller grants (REQ-CHAIN-004-AC14); no called job holds it in that mode"
-  },
-  {
-   "workflow": "scan.yml",
    "job": "build",
    "reason": "the call of release.yml in snapshot mode: id-token is the ceiling the caller grants (REQ-CHAIN-004-AC14); no called job holds it in that mode"
   }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-CHAIN-001-AC8
-# REQ-CHAIN-001-AC8: exactly the two jobs sign and sign-check of release.yml (REQ-REL-017-AC11: sign-rebuild and sign-tag are gone) run in the environment sign and request the identity token for the release signing
+# REQ-CHAIN-001-AC8: exactly the three jobs sign, sign-check and sign-tag (the hotfix start, REQ-REL-018-AC3) of release.yml (sign-rebuild is gone) run in the environment sign and request the identity token for the release signing
 # role (the job holds id-token: write and names the role: AWS_ROLE_ARN or RELEASE_KMS_KEY_REF); no other job of any workflow file does. The role's trust itself lives in the ops repository,
 # so this suite reads the workflow files only. The real files are judged, then mutated copies of them (each refused for its reason).
 set -euo pipefail
@@ -11,7 +11,7 @@ cat > "$work/jobs.py" <<'PY'
 import copy, glob, json, os, re, sys
 import yaml
 
-TWO = ["sign", "sign-check"]
+TWO = ["sign", "sign-check", "sign-tag"]      # the name is kept: the jobs of release.yml that sign
 KMS = re.compile(r"\bAWS_ROLE_ARN|RELEASE_KMS_KEY_REF|release-signing")
 
 def load(root):
@@ -65,13 +65,20 @@ def mutate(wfs, how):
         jobs["release-failed"] = dict(extra, environment="agent", permissions={"id-token": "write", "issues": "write"})
     elif how == "sign-rebuild-returns":
         jobs["sign-rebuild"] = extra
-    elif how == "sign-tag-returns":
-        jobs["sign-tag"] = extra
+    elif how == "sign-tag-leaves-sign":
+        jobs["sign-tag"]["environment"] = "release"
+    elif how == "sign-tag-drops-token":
+        jobs["sign-tag"]["permissions"] = {"contents": "read"}
+    elif how == "cut-in-sign":
+        jobs["cut"]["environment"] = "sign"
+    elif how == "hotfix-check-asks":
+        jobs["hotfix-check"]["permissions"] = {"id-token": "write", "contents": "read"}; jobs["hotfix-check"]["env"] = {"AWS_ROLE_ARN": "x"}
     elif how == "sign-gone":
         del jobs["sign"]
     elif how == "verify-in-sign":
         jobs["verify"] = dict(extra, permissions={"contents": "read"}, env={})
     elif how == "workflow-level-token":
+        w["ci.yml"]["jobs"]["build"].pop("permissions", None)   # the per-chip job build of ci.yml has a block of its own (CodeQL's upload); without it the job inherits the workflow's
         w["ci.yml"]["permissions"] = {"id-token": "write"}; w["ci.yml"]["env"] = {"AWS_ROLE_ARN": "arn:aws:iam::1:role/fosterstack-cache-release-signing"}
     return w
 
@@ -85,13 +92,13 @@ report() { # report NAME RC TEXT
   if [ "$2" = 0 ]; then pass=$((pass+1)); echo "PASS $1 -> $3"; else failn=$((failn+1)); echo "FAIL $1 -> $3"; fi
 }
 rc=0; out=$(python3 "$work/jobs.py" real "$root" 2>&1) || rc=$?
-report "only sign and sign-check of release.yml run in the environment sign and request the KMS role's identity token" "$rc" "$out"
+report "only sign, sign-check and sign-tag of release.yml run in the environment sign and request the KMS role's identity token" "$rc" "$out"
 mutated() { # mutated NAME
   local rc=0 out; out=$(python3 "$work/jobs.py" "$1" "$root" 2>&1) || rc=$?
   if [ "$rc" = 1 ]; then pass=$((pass+1)); echo "PASS mutation $1 -> refused ($out)"
   else failn=$((failn+1)); echo "FAIL mutation $1 -> rc=$rc, wanted a refusal: $out"; fi
 }
-for m in release-job-signs release-job-in-sign fifth-job-in-release-yml job-of-another-file persona-uat-asks live-test-asks sign-check-leaves-sign sign-check-drops-token workflow-level-token merge-in-sign release-failed-asks sign-rebuild-returns sign-tag-returns sign-gone verify-in-sign; do
+for m in release-job-signs release-job-in-sign fifth-job-in-release-yml job-of-another-file persona-uat-asks live-test-asks sign-check-leaves-sign sign-check-drops-token workflow-level-token merge-in-sign release-failed-asks sign-rebuild-returns sign-tag-leaves-sign sign-tag-drops-token cut-in-sign hotfix-check-asks sign-gone verify-in-sign; do
   mutated "$m"
 done
 echo "chain-signing-trust: $pass passed, $failn failed"

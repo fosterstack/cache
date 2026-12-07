@@ -8,21 +8,21 @@ is the short policy: what we promise and how to report a vulnerability.
 
 - **Signed commits.** The `main` branch accepts only signed commits, under a
   repository ruleset ([the repository's rules](https://github.com/fosterstack/cache/rules)).
-- **Forks run without secrets.** CI runs on `pull_request`, never
-  `pull_request_target`, so a fork's code never sees our secrets ([CI](../.github/workflows/ci.yml)).
+- **Forks run without secrets.** CI runs only on `push`, never `pull_request_target`.
+  A fork's push runs in the fork, so its code never sees our secrets ([CI](../.github/workflows/ci.yml)).
 - **Everything we use is pinned.** Every action in every workflow is named by full
   commit digest, container images by image digest, and outside downloads by checksum.
-- **Dependencies are checked daily.** Everything we pin is compared once a day with
-  published advisories and malicious-package reports
-  ([supply-chain workflow](../.github/workflows/supply-chain.yml)).
-- **Updates are automated and read first.** A patch or minor update merges after the
-  full checks pass; a major update is first read against its release notes and our
-  usage by an automated reviewer ([auto-merge](../.github/workflows/dependabot-auto-merge.yml),
-  [reviewer](../.github/workflows/dependabot-reviewer.yml)). A daily job proposes a
-  newer Go patch release when one exists ([go-freshness](../.github/workflows/go-freshness.yml)).
-- **Code scanning.** `govulncheck` runs on every pull request and every push to
-  `main`. CodeQL runs on every pull request, every push to `main` and once a day
-  ([CI](../.github/workflows/ci.yml), [CodeQL](../.github/workflows/codeql.yml)).
+- **Updates are proposed every week.** Once a week, Dependabot looks for newer versions
+  of the libraries and tools we use and opens pull requests for the ones it finds
+  ([Dependabot settings](../.github/dependabot.yml)). A patch or minor update merges once
+  every check on its pull request passes. A major update can break things, so an
+  automated reviewer first reads its release notes and checks how our code uses it.
+  It merges only if that reviewer passes it
+  ([auto-merge](../.github/workflows/dependabot-auto-merge.yml),
+  [reviewer](../.github/workflows/dependabot-reviewer.yml)).
+- **Code scanning.** `govulncheck` and CodeQL run on every push to every branch,
+  so every pull request is scanned too. CodeQL scans our Go code and our workflow
+  files ([CI](../.github/workflows/ci.yml)).
 - **Public score.** OpenSSF Scorecard runs weekly ([Scorecard](../.github/workflows/scorecard.yml)).
 
 ## Build
@@ -51,8 +51,8 @@ is the short policy: what we promise and how to report a vulnerability.
 ## FIPS
 
 - **A `-fips` image.** It uses Go's FIPS 140-3 validated cryptographic module, and
-  the whole test suite runs in `fips140=only` mode on every pull request and every
-  push to `main` ([CI](../.github/workflows/ci.yml), [FIPS](fips.md)).
+  the whole test suite runs in `fips140=only` mode on both chips (amd64 and arm64)
+  on every push to every branch ([CI](../.github/workflows/ci.yml), [FIPS](fips.md)).
 - **`-fips` refuses weak TLS 1.2.** The `-fips` image rejects a TLS 1.2 connection that lacks the Extended Master Secret extension, and every release checks it ([check-fips.sh](../bin/check-fips.sh)).
 - **Lint backs it up.** A lint rule rejects third-party cryptographic packages such
   as `golang.org/x/crypto` ([`.golangci.yml`](../.golangci.yml)).
@@ -66,8 +66,14 @@ is the short policy: what we promise and how to report a vulnerability.
 - **Scanners block the release.** The scanner list is one file, and a finding is
   judged against the VEX statements we publish ([scanner list](../.github/policy/scanners.json),
   [scanning.md](scanning.md)).
-- **Every pull request, every push to `main`, every day.** [`scan.yml`](../.github/workflows/scan.yml)
-  builds the image the release would ship and scans it.
+- **Every push, to every branch.** Our [CI workflow](../.github/workflows/ci.yml)
+  builds both images we ship, production and `-fips` (the FIPS section above
+  explains it), for both chips (amd64 and arm64). It uses the same build code as a
+  release. We scan the images with Grype and OSV-Scanner, and OSV-Scanner also
+  checks the Go libraries our code uses. A finding of any severity stops the build,
+  unless we have published a VEX statement for it. If the scans pass, we store the
+  images, unsigned, in a private registry that customers cannot pull from. Nothing
+  from this step is released to customers.
 - **A wider daily scan.** Each day main's candidate image is scanned with Grype,
   Docker Scout, Amazon Inspector and Google Artifact Analysis, and the images we
   have already published are rescanned
@@ -115,8 +121,8 @@ with, or certified against, any of them.
 | [SLSA v1.2 Build L3, Isolated](https://slsa.dev/spec/v1.2/build-requirements#isolated) | "an ephemeral build environment MUST be provisioned for each build" | Each build job runs on its own fresh GitHub-hosted virtual machine, which is destroyed when the job ends. | [release.yml](../.github/workflows/release.yml) |
 | SLSA v1.2 Build L3, Isolated | "It MUST NOT be possible for a build to access any secrets of the build platform, such as the provenance signing key" | Build jobs hold no stored secret and no identity token. Each package also builds inside a bubblewrap sandbox, and a wall probe in every release build checks that a recipe cannot read Witness's record, a key folder or the runner's token, or reach the network. | [release.yml](../.github/workflows/release.yml), [build-apk-helper.py](../bin/build-apk-helper.py), [chain-sandbox-probe.sh](../bin/chain-sandbox-probe.sh) |
 | [SLSA v1.2 Build L3, Provenance is Unforgeable](https://slsa.dev/spec/v1.2/build-requirements#provenance-unforgeable) | "Such secret material MUST NOT be accessible to the environment running the user-defined build steps." | The release key stays in AWS KMS. Only the signing jobs can ask KMS to sign with it; no build job can. | [release.yml](../.github/workflows/release.yml) |
-| [NIST SP 800-204D](https://doi.org/10.6028/NIST.SP.800-204D) 5.1.1, Secure Build | "the use of a secure isolated platform for performing the build" | Isolated virtual machines, plus the sandbox above. | [release.yml](../.github/workflows/release.yml), [build-apk-helper.py](../bin/build-apk-helper.py) |
-| NIST SP 800-204D 5.1.1, Secure Build | "a process with a higher level of trust or isolation than the build itself" | Witness records each build step; the Sign stage, which builds nothing, checks the records and signs them. | [witnessed-local.sh](../bin/witnessed-local.sh), [chain-verify.py](../bin/chain-verify.py) |
+| [NIST SP 800-204D](https://doi.org/10.6028/NIST.SP.800-204D) 5.1.1, Secure Build | "the use of a secure isolated platform for performing the build" | Isolated virtual machines, plus the sandbox above. | [release.yml](../.github/workflows/release.yml), [build-apk-helper.py](../bin/build-apk-helper.py) | <!-- pinned: upstream -->
+| NIST SP 800-204D 5.1.1, Secure Build | "a process with a higher level of trust or isolation than the build itself" | Witness records each build step; the Sign stage, which builds nothing, checks the records and signs them. | [witnessed-local.sh](../bin/witnessed-local.sh), [chain-verify.py](../bin/chain-verify.py) | <!-- pinned: upstream -->
 | NIST SP 800-204D 4.2, Entities That Need Trust in CI/CD Pipelines | "The inputs and outputs of each build step should be verified to ensure that the correct steps have been executed by the expected component or entity." | Each stage's record is checked against the files it names before the Sign stage signs it, and every record is checked again before anything is published. | [release-verify.sh](../bin/release-verify.sh), [chain-verify.py](../bin/chain-verify.py) |
 | [NIST SP 800-204C](https://doi.org/10.6028/NIST.SP.800-204C) 4.6, Securing the CI/CD Pipeline | "signing the release artifact during each required CI/CD stage" | The records of Build, Rebuild and Check are each signed by their own signing job. | [release.yml](../.github/workflows/release.yml) |
 | [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) SC-39, Process Isolation | "Maintain a separate execution domain for each executing system process." | One virtual machine per job, and one sandbox per package build. | [release.yml](../.github/workflows/release.yml), [build-apk-helper.py](../bin/build-apk-helper.py) |
@@ -129,8 +135,8 @@ with, or certified against, any of them.
 | NIST SP 800-218 PO.5.2 | "Secure and harden development endpoints (i.e., endpoints for software designers, developers, testers, builders, etc.) to perform development-related tasks using a risk-based approach." | The machines that build get the least access their work needs: no workflow permissions unless a job asks for them, no saved checkout credential, and each package builds with the network cut. | [release.yml](../.github/workflows/release.yml#L49), [release.yml](../.github/workflows/release.yml#L81), [build-apk-helper.py](../bin/build-apk-helper.py#L136) |
 | NIST SP 800-218 PS.2.1 | "Make software integrity verification information available to software acquirers." | Each release carries signed checksums and signatures, each with its Rekor entry, and the verify guide shows how to check them with the public key. | [release-signatures.sh](../bin/release-signatures.sh#L41), [release-assets.sh](../bin/release-assets.sh#L21), [verify-release.md](verify-release.md) |
 | NIST SP 800-218 PS.3.2 | "Collect, safeguard, maintain, and share provenance data for all components of each software release" | Each release carries build provenance signed with the release key, and a software bill of materials for each image. | [release.yml](../.github/workflows/release.yml#L612), [assemble-image.sh](../bin/assemble-image.sh#L195) |
-| NIST SP 800-218 PW.4.4 | "Verify that acquired commercial, open-source, and all other third-party software components comply with the requirements, as defined by the organization, throughout their life cycles." | The packages an image takes in are checked against the checksums in the lock file when the image is built, and everything we pin is compared with published advisories and malicious-package reports once a day. | [assemble-image.sh](../bin/assemble-image.sh#L110), [supply-chain.yml](../.github/workflows/supply-chain.yml#L9) |
-| NIST SP 800-218 PW.7.2 | "Perform the code review and/or code analysis based on the organization’s secure coding standards, and record and triage all discovered issues and recommended remediations in the development team’s workflow or issue tracking system." | CodeQL analyses the code on every pull request, every push to `main` and once a day, and its findings are recorded as code-scanning alerts. | [codeql.yml](../.github/workflows/codeql.yml#L10) |
+| NIST SP 800-218 PW.4.4 | "Verify that acquired commercial, open-source, and all other third-party software components comply with the requirements, as defined by the organization, throughout their life cycles." | When an image is built, each package that goes into it is checked against a checksum we recorded for it in advance. Every day we scan the images of our current release, and an image built from our latest code, for known vulnerabilities. Two scanners check the images of our current release, and a finding from either one opens a public issue in this repository's GitHub issue list. Four scanners check the image built from our latest, not yet released code. When two or more of them report the same finding, that day's scan is marked as failed in this repository's public GitHub Actions runs. | [assemble-image.sh](../bin/assemble-image.sh#L110), [daily rescan](../.github/workflows/main-candidate-rescan.yml#L13) |
+| NIST SP 800-218 PW.7.2 | "Perform the code review and/or code analysis based on the organization’s secure coding standards, and record and triage all discovered issues and recommended remediations in the development team’s workflow or issue tracking system." | CodeQL is GitHub's tool that reads source code to find security bugs. It analyses our Go code and our GitHub Actions workflow files. Every change is analysed this way before it is merged. Each problem CodeQL finds is saved as an alert on this repository's Security and quality tab on GitHub. That list is not public. GitHub shows it only to the people who look after this repository. | [ci.yml](../.github/workflows/ci.yml#L255) |
 | NIST SP 800-218 RV.1.1 | "Gather information from software acquirers, users, and public sources on potential vulnerabilities in the software and third-party components that the software uses, and investigate all credible reports." | Every day main's candidate image and our published images are rescanned against public vulnerability data, and anyone can report a problem privately through GitHub. | [daily rescan](../.github/workflows/main-candidate-rescan.yml#L13), [SECURITY.md](../SECURITY.md#L5) |
 | [FedRAMP 20x KSI-SVC-05](https://github.com/FedRAMP/docs-alpha/blob/main/FRMR.KSI.key-security-indicators.json), Resource Integrity (release 25.12A) | "Use cryptographic methods to validate the integrity of machine-based information resources." | Signed images, packages, records and provenance, and the digest checks above. | [release-verify.sh](../bin/release-verify.sh), [release-publish.sh](../bin/release-publish.sh) |
 | [CISA's notice of Binding Operational Directive 26-04](https://content.govdelivery.com/accounts/USDHSCISA/bulletins/41b445a) | "Known exploited vulnerabilities are a frequent attack vector for cyber threat actors" | A CVE on CISA's Known Exploited Vulnerabilities list is held to the same bar as a Critical one, and if the list cannot be downloaded every unfixed finding is held to that bar. | [auditor.yml](../.github/workflows/auditor.yml) |

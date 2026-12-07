@@ -13,7 +13,7 @@ which is RED until PR 4 is implemented. Finite grammars and allowlists only, no 
   others ROOT         REQ-CHAIN-007-AC3, REQ-REL-017-AC11  nothing outside the release job holds packages write, a registry credential or the release environment; the release job holds
                       no id-token; only sign and sign-check are in the environment sign and hold id-token write (and live-test-release, which keeps its own federation).
   graph FILE          REQ-CHAIN-007-AC11, REQ-REL-017-AC2, AC10, AC11  release.yml: verify needs nothing and every other job needs it, directly or through the jobs it needs; compare needs
-                      verify and build-assemble, release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release;
+                      verify and build-assemble, release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release and verify;
                       rebuild-apk needs build-assemble only; the guard S is the if of release; no skip on a failed predecessor, no secrets, no tag.
   verify FILE         REQ-CHAIN-007-AC4  bin/release-verify.sh is `set -euo pipefail` and then EXACTLY the commands of VERIFY, in order.
   scan FILE JSON      REQ-CHAIN-007-AC6..AC10  a release script is plain: only its listed tools, no other script, no build command, no tag
@@ -86,7 +86,7 @@ def fed_env():
 # sign needs build-assemble, verify, compare and scan (the identity token is held only after compare), rebuild-apk (snapshot mode only) needs only build-assemble
 NEEDS_OF = {"build-apk": set(), "check-govulncheck": {"verify"}, "build-assemble": {"build-apk"}, "sign": {"build-assemble", "compare", "scan", "verify"}, "rebuild-apk": {"build-assemble"}, "rebuild-assemble": {"rebuild-apk"},
             "check": {"check-govulncheck", "build-assemble"}, "sign-check": {"build-assemble", "check", "sign"}, "compare": {"verify", "build-assemble"}, "release-verify": {"compare", "sign", "sign-check"},
-            "release": {"verify", "compare", "release-verify", "hostile-verdict"}, "merge": {"release"}, "scan": {"build-assemble", "compare"}}
+            "release": {"verify", "compare", "release-verify", "hostile-verdict"}, "merge": {"release", "verify"}, "scan": {"build-assemble", "compare"}}
 CHAIN_JOBS = ["verify"] + list(NEEDS_OF)
 NEEDS_SKIPPED = re.compile(r"always\(\)|cancelled\(\)|failure\(\)|success\(\)")   # a status function in an if lets a job run after a failed predecessor
 # G1: the one line with which bin/release-signatures.sh makes policy.json (the same command as release-verify.sh's), so that the file it signs exists
@@ -124,8 +124,8 @@ ROWS = {
 # commands a plain release script must not use unless its row lists them
 DENY = ("curl wget nc ncat ssh scp rsync git docker podman buildah buildx kaniko make xargs find eval source trap sudo bash sh dash zsh "
         "python python3 perl ruby node npm yarn pnpm go apko melange cosign crane gh witness jq skopeo oras ko goreleaser tar").split()
-ID_TOKEN_JOBS = ("sign", "sign-check", "scan", "live-test-release")   # REQ-REL-017-AC11 (live-test-release keeps its own federation in the environment live-test)
-CALLERS = ("scan.yml",)   # the workflow file whose every job calls release.yml (in snapshot mode)
+ID_TOKEN_JOBS = ("sign", "sign-check", "sign-tag", "scan", "live-test-release")   # REQ-REL-017-AC11 (live-test-release keeps its own federation in the environment live-test)
+CALLERS = ("main-candidate-rescan.yml",)   # the workflow file whose every job calls release.yml (in snapshot mode)
 OLD = ["bin/authorize-acceptance-check.py", "bin/authorize-acceptance-check-test.sh"]
 
 
@@ -284,7 +284,7 @@ def compare_job(j):
 
 
 def merge_job(j):
-    """REQ-REL-017-AC15: the merge job needs release only and runs in the environment agent with contents read. Its steps are a digest-pinned checkout, the mint of the auditor App's token
+    """REQ-REL-017-AC15: the merge job needs release and verify only (verify says whether the tag is a hotfix) and runs in the environment agent with contents read. Its steps are a digest-pinned checkout, the mint of the auditor App's token
     (a pinned create-github-app-token with the App's two secrets, this repository alone and contents write alone) and the steps that merge with bin/release-merge.sh. The App's installation
     token is its only credential: no key, no identity token, no registry credential, no AWS name, no job env."""
     bad = []
@@ -293,7 +293,7 @@ def merge_job(j):
         bad.append("merge job: job keys not allowed: %s" % sorted(set(j) - allowed))
     nd = j.get("needs")
     if (set([nd]) if isinstance(nd, str) else set(nd or [])) != NEEDS_OF["merge"]:
-        bad.append("merge job: must need release only, got %r" % nd)
+        bad.append("merge job: must need release and verify only, got %r" % nd)
     if j.get("environment") != "agent":
         bad.append("merge job: must be in the environment agent (the auditor App's secrets live there), got %r" % j.get("environment"))
     if j.get("runs-on") != "ubuntu-24.04":
@@ -331,6 +331,9 @@ def merge_job(j):
                 if k == "GH_TOKEN":
                     if v not in ["${{ steps.%s.outputs.token }}" % i for i in ids]:
                         bad.append("merge job: GH_TOKEN must be the App token step's output and nothing else, got %r" % v)
+                elif k == "HOTFIX":
+                    if v != "${{ needs.verify.outputs.hotfix }}":
+                        bad.append("merge job: env HOTFIX must be verify's hotfix output and nothing else, got %r" % v)
                 elif "${{" in str(v) and not re.fullmatch(r"\$\{\{ github\.(ref_name|sha) \}\}", str(v)):
                     bad.append("merge job: env %s reads %r (only the tag name and the commit)" % (k, v))
     if tok != 1:
@@ -560,9 +563,9 @@ def others(root):
             if p.get("id-token") and n in ("release", "compare", "release-verify", "merge"):
                 bad.append("job %s holds an identity token: the release job holds no KMS role and no id-token, and neither do the jobs around it" % n)
             if p.get("id-token") == "write" and n not in ID_TOKEN_JOBS:     # REQ-REL-017-AC11
-                bad.append("job %s holds id-token write: only sign and sign-check do (and scan, for the AWS Inspector role and Google, and live-test-release, with its own federation)" % n)
-            if j.get("environment") == "sign" and n not in ("sign", "sign-check"):
-                bad.append("job %s is in the environment sign: only sign and sign-check are" % n)
+                bad.append("job %s holds id-token write: only sign, sign-check and sign-tag do (and scan, for the AWS Inspector role and Google, and live-test-release, with its own federation)" % n)
+            if j.get("environment") == "sign" and n not in ("sign", "sign-check", "sign-tag"):
+                bad.append("job %s is in the environment sign: only sign, sign-check and sign-tag are" % n)
             if (re.search(r"DOCKERHUB_TOKEN\b|APK_RELEASE_SIGNING_KEY\b", blob) or (n not in ("live-test-release", "scan") and re.search(r"DOCKERHUB_USERNAME\b", blob))) and n != "release":      # scan holds the read-only Scout token and its user (REQ-REL-017-AC18); live-test-release is a read-only probe holder (REQ-REL-011-AC3 (b)) with their own test credentials
                 bad.append("job %s names a release credential: only the release job holds it" % n)
             if j.get("environment") == "release" and n != "release":
@@ -614,12 +617,12 @@ def graph(path):
     def reaches(n, seen=()):   # Build (build-apk, build-assemble) runs beside verify and holds nothing: exempt
         return "verify" in needs_of(jobs[n]) or any(m in jobs and m not in seen and reaches(m, seen + (n,)) for m in needs_of(jobs[n]))
     for n in jobs:
-        if n not in ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble") and not reaches(n):   # rebuild runs in snapshot mode only
+        if n not in ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble", "hotfix-check", "sign-tag", "cut") and not reaches(n):   # rebuild runs in snapshot mode only; the hotfix start runs on the dispatch only (REQ-REL-018-AC1)
             bad.append("job %s does not need verify, directly or through the jobs it needs (no job may start before verify has passed)" % n)
     # matches `gh api repos/o/r/git/refs -f ref=refs/tags/v9.9.9` (the refs API makes a tag); refuses nothing in
     # `gh api repos/o/r/git/commits/abc` (reading a commit makes no tag). No job of release.yml tags: the owner's tag starts the run, and the release itself is made by the scripts
     for n, j in jobs.items():
-        if re.search(r"git tag|git push|git/(refs|tags)|create-release|gh release create", json.dumps(j)):
+        if n != "cut" and re.search(r"git tag|git push|git/(refs|tags)|create-release|gh release create", json.dumps(j)):     # cut pushes the hotfix tag (REQ-REL-018-AC3), the one job that does
             bad.append("job %s of release.yml creates a tag or a release (git tag, git push, the refs API or gh release create): no job's own steps do (the owner's tag starts the run)" % n)
     return bad
 

@@ -4,7 +4,7 @@
 #   A. bin/inspector-reuse.py: key (the SBOM's package names and versions, never a timestamp, serial number, purl
 #      qualifier or our own module's version; the full sha256), decide / store (the stored file must be Inspector's
 #      ScanSbom ENVELOPE and its own inventory must equal the requested SBOM's; same UTC day; no links; atomic, fsync).
-#   B. SIMULATED RUNS: the real call-site step of scan.yml and of main-candidate-rescan.yml is extracted, its
+#   B. SIMULATED RUNS: the real call-site step of main-candidate-rescan.yml (scan.yml, the other one, is gone in v0.4 part 2) is extracted, its
 #      /tmp paths moved into a sandbox, and run against a fake inspector-sbomgen, a fake aws that answers with a
 #      realistic envelope (echoing the components, plus findings when told to) and a fake date: reuse on a match,
 #      a fresh call on each of the three ways it can differ, findings carried by a REUSED result into the real gate
@@ -915,158 +915,18 @@ if t == t0:
 sys.stdout.write(t)' "$1"; }
 CLEAN='{"sbom":{"bomFormat":"CycloneDX","components":[],"vulnerabilities":[]}}'
 
-# --- scan.yml: the PR gate
-extract scan.yml inspector "Amazon Inspector scan every image tar" > "$sim/scan-raw.sh" || { bad "extract scan.yml's Inspector step"; }
-sandbox < "$sim/scan-raw.sh" > "$sim/scan-step.sh"
-reset_scan() { rm -rf "$sim/tmp"; mkdir -p "$sim/tmp"; printf 'ghcr.io/fosterstack/cache:cand-production-amd64\nghcr.io/fosterstack/cache:cand-production-arm64\nghcr.io/fosterstack/cache:cand-debug-amd64\n' > "$sim/tmp/refs.txt"; }
-gate_lines() { grep -c '^- ' "$sim/summary.md" | tr -d ' '; }  # one verdict line per image, plus the "SBOMs assessed" line
-reset_scan
-run_step "$sim/scan-step.sh" 2026-10-06; rc=$?
-expect "scan.yml run 1: step succeeds (the gate returned clean for every image)" 0 "$rc"
-expect "scan.yml run 1: two distinct inventories call ScanSbom twice (the second platform child reuses the first)" 2 "$(calls)"
-expect "scan.yml run 1: the gate got a findings file for all three images (3 verdicts + the assessed line)" 4 "$(gate_lines)"
-expect "scan.yml run 1: fresh=2 reported" 2 "$(fresh)"
-expect "scan.yml run 1: the in-run duplicate was assessed once (summary says 2)" 1 "$(grep -c 'SBOMs assessed: 2' "$sim/summary.md")"
-run_step "$sim/scan-step.sh" 2026-10-06; rc=$?
-expect "scan.yml run 2 (same day, restored cache): step succeeds" 0 "$rc"
-expect "scan.yml run 2: a match reuses, NO ScanSbom call" 0 "$(calls)"
-expect "scan.yml run 2: the gate still got a findings file for all three images" 4 "$(gate_lines)"
-expect "scan.yml run 2: fresh=0 (nothing to save)" 0 "$(fresh)"
-run_step "$sim/scan-step.sh" 2026-10-07; rc=$?
-expect "scan.yml different UTC day: calls Inspector for each distinct inventory" 2 "$(calls)"
-expect "scan.yml different UTC day: gate still fed" 4 "$(gate_lines)"
-# a different hash: change one image's inventory
-cp "$sim/sboms/cand-debug-amd64.json" "$sim/debug-amd64.keep"
-mksbom "$sim/sboms/cand-debug-amd64.json" urn:uuid:d9 2026-10-06T01:00:00Z v1 busybox@1.37.0 libc6@2.36 go:github.com/beorn7/perks@v1.0.1 gdb@14
-run_step "$sim/scan-step.sh" 2026-10-06; rc=$?
-expect "scan.yml a different hash: exactly that image calls Inspector" 1 "$(calls)"
-expect "scan.yml a different hash: gate still fed" 4 "$(gate_lines)"
-cp "$sim/debug-amd64.keep" "$sim/sboms/cand-debug-amd64.json"
-# a corrupted stored result
-for f in "$sim"/tmp/inspector-cache/2026-10-06/*.findings.json; do printf 'garbage' > "$f"; done
-run_step "$sim/scan-step.sh" 2026-10-06; rc=$?
-expect "scan.yml corrupted stored results: each distinct inventory in use calls again" 2 "$(calls)"
-expect "scan.yml corrupted stored results: step succeeds and the gate is fed" "0 4" "$rc $(gate_lines)"
-run_step "$sim/scan-step.sh" 2026-10-06
-expect "scan.yml corrupted stored results: the fresh results replaced them (next run reuses, no call)" 0 "$(calls)"
-# a stored result that is valid JSON of the right kind but answers ANOTHER inventory is not reused
-cdirs="$sim/tmp/inspector-cache/2026-10-06"
-kp=$(python3 "$prog" key "$sim/sboms/cand-production-amd64.json"); kdb=$(python3 "$prog" key "$sim/sboms/cand-debug-amd64.json")
-cp "$cdirs/$kp.findings.json" "$cdirs/$kdb.findings.json"   # production's answer lacks gdb: not a cover of debug
-run_step "$sim/scan-step.sh" 2026-10-06; rc=$?
-expect "scan.yml an answer that does not cover this inventory, under this key: not reused (one call), and replaced" "0 1" "$rc $(calls)"
-python3 "$prog" decide "$sim/tmp/inspector-cache" 2026-10-06 "$sim/sboms/cand-debug-amd64.json" | head -1 | { read -r v; expect "scan.yml ...the replaced entry is reused next time" reuse "$v"; }
-# a ScanSbom failure is a pipeline failure and stores nothing
-reset_scan
-run_step "$sim/scan-step.sh" 2026-10-06 1; rc=$?
-expect "scan.yml ScanSbom fails: the step fails (rc 2, not a clean pass)" 2 "$rc"
-expect "scan.yml ScanSbom fails: nothing stored" "" "$(ls -A "$sim/tmp/inspector-cache" 2>/dev/null)"
-expect "scan.yml ScanSbom fails: fresh=0" 0 "$(fresh)"
-
-# --- scan.yml: a UTC midnight in the middle of the loop. production-amd64 is scanned and stored at day D; the clock
-# then reads D+1: production-arm64 (the SAME inventory) must NOT reuse day D's entry, and its answer is stored under D+1
-reset_scan
-run_step "$sim/scan-step.sh" 2026-10-06 "" 2026-10-07; rc=$?
-expect "scan.yml midnight: the step succeeds" 0 "$rc"
-expect "scan.yml midnight: the second image does not reuse the earlier day's entry (production-amd64 at D; production-arm64 and debug-amd64 at D+1 = 3 calls)" 3 "$(calls)"
-expect "scan.yml midnight: the first image's answer is stored under day D, the later ones under D+1" "1 2" "$(ls "$sim/tmp/inspector-cache/2026-10-06" | wc -l | tr -d ' ') $(ls "$sim/tmp/inspector-cache/2026-10-07" | wc -l | tr -d ' ')"
-
-# --- scan.yml: the clock moves on between the ScanSbom response and the store (the day read before the call no longer holds)
-daycross_scan() { # script -> "rc calls stored-D stored-D+1 gate-finding-lines"
-  reset_scan; rm -f "$sim/flip"
-  FAKE_VULN="CVE-2099-0001:busybox" FAKE_FLIP_FLAG="$sim/flip" run_step "${SCRIPT:-$1}" 2026-10-06 "" 2026-10-07; r=$?
-  echo "$r $(calls) $(ls "$sim/tmp/inspector-cache/2026-10-06" 2>/dev/null | wc -l | tr -d ' ') $(ls "$sim/tmp/inspector-cache/2026-10-07" 2>/dev/null | wc -l | tr -d ' ') $(grep -c '::error::inspector .*CVE-2099-0001 busybox@1.37.0' "$sim/log.txt" | tr -d ' ')"
-}
-DAYCROSS_SCAN="1 3 0 2 3"
-expect "scan.yml day crossing: the first image's response is NOT stored (the day changed), the next same-inventory image calls AWS again, the fresh findings still reach the gate (rc 1, 3 findings), only D+1 holds entries" "$DAYCROSS_SCAN" "$(daycross_scan "$sim/scan-step.sh")"
-
-# --- scan.yml: a ScanSbom answer that is not the envelope for this inventory is a pipeline failure, never a clean pass
-bad_answer_scan() { # mode -> "rc gate-lines findings-files stored"
-  reset_scan; FAKE_AWS_MODE="$1" run_step "${SCRIPT:-$sim/scan-step.sh}" 2026-10-06; r=$?
-  echo "$r $(gate_lines) $(ls "$sim"/tmp/insp/*.findings.json 2>/dev/null | wc -l | tr -d ' ') $(ls -A "$sim/tmp/inspector-cache" 2>/dev/null | wc -l | tr -d ' ')"
-}
-for m in bare sbom other; do
-  expect "scan.yml a rejected ScanSbom answer ($m): the step exits 2, no verdict reaches the gate (only the assessed line), no findings file is left, nothing stored" "2 1 0 0" "$(bad_answer_scan $m)"
-done
-
-# --- scan.yml: findings carried by a REUSED result reach the REAL gate, with and without our VEX
-scan_case() { # script-file -> "rc1 rc2 calls2 identical findinglines2"
-  reset_scan
-  FAKE_VULN="CVE-2099-0001:busybox" run_step "$1" 2026-10-06; r1=$?
-  run_step "$1" 2026-10-06; r2=$?
-  c2=$(calls); same=yes
-  for img in production-amd64 debug-amd64; do
-    k=$(python3 "$prog" key "$sim/sboms/cand-$img.json")
-    cmp -s "$sim/tmp/insp/$k.findings.json" "$sim/tmp/inspector-cache/2026-10-06/$k.findings.json" || same=no
-    grep -q CVE-2099-0001 "$sim/tmp/insp/$k.findings.json" 2>/dev/null || same=no
-  done
-  echo "$r1 $r2 $c2 $same $(grep -c '::error::inspector .*CVE-2099-0001 busybox@1.37.0' "$sim/log.txt" | tr -d ' ')"
-}
-expect "scan.yml findings: run 1 (fresh, a vulnerability) exits 1; run 2 (REUSED, no call) exits 1 with the finding reported on every image, the gate's file byte-identical to the stored one" "1 1 0 yes 3" "$(scan_case "$sim/scan-step.sh")"
-python3 - "$sim" <<'PY'
-import json, sys
-p = sys.argv[1] + "/repo/.vex/fosterstack-cache.openvex.json"
-d = json.load(open(p))
-d["statements"] = [{"vulnerability": {"@id": "https://nvd.nist.gov/vuln/detail/CVE-2099-0001", "name": "CVE-2099-0001", "aliases": []},
-                    "timestamp": "2026-10-06T00:00:00-04:00", "products": [{"@id": "pkg:golang/github.com/fosterstack/cache"}, {"@id": "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"}],
-                    "status": "not_affected", "justification": "component_not_present"}]
-json.dump(d, open(p, "w"))
-PY
-run_step "$sim/scan-step.sh" 2026-10-06; rc=$?
-expect "scan.yml findings + VEX: the REUSED findings are covered by the published VEX: exit 0, no call, the gate says so" "0 0 3" "$rc $(calls) $(grep -c 'covered by the published VEX' "$sim/log.txt" | tr -d ' ')"
-expect "scan.yml findings + VEX: ...and the covered count is 1 per image" 3 "$(grep -c '1 covered by the published VEX' "$sim/log.txt" | tr -d ' ')"
-python3 - "$sim" <<'PY'
-import json, sys
-p = sys.argv[1] + "/repo/.vex/fosterstack-cache.openvex.json"
-d = json.load(open(p)); d["statements"] = []; json.dump(d, open(p, "w"))
-PY
-# mutations of the reuse branch and of the gate's input must be caught by that case
-mscan() { # name python-mutation
-  mutate "$2" < "$sim/scan-raw.sh" | sandbox > "$sim/scan-mut.sh" || { bad "scan.yml mutation $1 did not apply"; return; }
-  got=$(scan_case "$sim/scan-mut.sh")
-  if [ "$got" != "1 1 0 yes 3" ]; then ok "scan.yml mutation caught by the findings case: $1 ($got)"; else bad "scan.yml mutation NOT caught: $1"; fi
-}
+# v0.4 part 2: scan.yml is gone. The scanning of its Inspector gate is the candidate job of ci.yml, whose step has no same-day reuse (it calls ScanSbom once per image, then bin/inspector-gate.py),
+# so the simulated runs of scan.yml's reuse step, their mutations, the scan.yml collision, save-time day and reference-count cases and the aggregate scan job are removed; the daily rescan's are kept below.
 mut_def() { read -r -d '' "$1"; }
 export CLEAN
 mut_def M_FIXED_CLEAN <<'EOF'
 import os, re
 t = re.sub(r'&& cp "\$\{verdict[^}]*\}"', lambda m: "&& printf '%s' '" + os.environ["CLEAN"] + "' >", t)
 EOF
-mut_def M_SBOM_SCAN <<'EOF'
-import re
-t = re.sub(r'&& cp "\$\{verdict[^}]*\}"', lambda m: '&& cp "/tmp/insp/${tag}.sbom.json"', t)
-EOF
 mut_def M_SBOM_RESCAN <<'EOF'
 import re
 t = re.sub(r'&& cp "\$\{verdict[^}]*\}"', lambda m: '&& cp "${d}/sbom.cdx.json"', t)
 EOF
-mut_def M_GATE_SBOM <<'EOF'
-t = t.replace('"/tmp/insp/${key}.findings.json" .vex', '"/tmp/insp/${tag}.sbom.json" .vex')
-EOF
-mut_def M_GATE_CLEAN <<'EOF'
-import os
-t = t.replace('"/tmp/insp/${key}.findings.json" .vex', '"$(printf %s \'' + os.environ["CLEAN"] + '\' > /tmp/insp/clean.json; echo /tmp/insp/clean.json)" .vex')
-EOF
-mut_def M_NO_VALIDATE <<'EOF'
-import re
-t = re.sub(r'if ! python3 bin/inspector-reuse\.py validate', 'if ! true', t, count=1)
-EOF
-mut_def M_NO_RECHECK <<'EOF'
-t = t.replace('[ "$(date -u +%F)" != "${day}" ]', 'false', 1)
-EOF
-mscan "the reuse branch writes a fixed clean document" "$M_FIXED_CLEAN"
-mscan "the reuse branch hands the gate the SBOM instead of the findings" "$M_SBOM_SCAN"
-mscan "the gate is fed the unscanned SBOM as the findings" "$M_GATE_SBOM"
-mscan "the gate is fed a fixed clean document" "$M_GATE_CLEAN"
-mscan2() { # name mutation function-and-args... (the unmutated script's answer is the reference; the mutant must differ)
-  local name=$1 mut=$2; shift 2
-  mutate "$mut" < "$sim/scan-raw.sh" | sandbox > "$sim/scan-mut.sh" || { bad "scan.yml mutation $name did not apply"; return; }
-  want=$(SCRIPT="$sim/scan-step.sh" "$@"); got=$(SCRIPT="$sim/scan-mut.sh" "$@")
-  if [ "$got" != "$want" ]; then ok "scan.yml mutation caught: $name ($got)"; else bad "scan.yml mutation NOT caught: $name"; fi
-}
-mscan2 "no validation before the gate (a rejected answer reaches it)" "$M_NO_VALIDATE" bad_answer_scan bare
-mscan2 "no validation before the gate (the unscanned SBOM reaches it)" "$M_NO_VALIDATE" bad_answer_scan sbom
-mscan2 "the store happens without the day re-check" "$M_NO_RECHECK" daycross_scan
 
 # --- main-candidate-rescan.yml: the daily panel
 extract main-candidate-rescan.yml panel-inspector "Amazon Inspector every image" > "$sim/rescan-raw.sh" || { bad "extract the rescan's Inspector step"; }
@@ -1175,16 +1035,6 @@ for fn, comp in (("col1", {"name": "alpha@beta", "version": "1", "bom-ref": "b2"
     json.dump({"bomFormat": "CycloneDX", "components": base + [comp]}, open("%s/%s.json" % (sim, fn), "w"))
 PY
 kcol1=$(python3 "$prog" key "$sim/col1.json"); kcol2=$(python3 "$prog" key "$sim/col2.json")
-collide_scan() { # script -> "rc calls"
-  reset_scan; printf 'ghcr.io/fosterstack/cache:cand-production-amd64\n' > "$sim/tmp/refs.txt"
-  cp "$sim/col1.json" "$sim/sboms/cand-production-amd64.json"
-  EXPECTED_REFS=1 run_step "${SCRIPT:-$sim/scan-step.sh}" 2026-10-06
-  mkdir -p "$sim/tmp/inspector-cache/2026-10-06"; cp "$sim/tmp/inspector-cache/2026-10-06/$kcol1.findings.json" "$sim/tmp/inspector-cache/2026-10-06/$kcol2.findings.json"
-  cp "$sim/col2.json" "$sim/sboms/cand-production-amd64.json"
-  EXPECTED_REFS=1 run_step "${SCRIPT:-$sim/scan-step.sh}" 2026-10-06; r=$?
-  echo "$r $(calls)"
-}
-expect "scan.yml collision: col1's stored answer planted under col2's key is NOT reused for col2 (one ScanSbom call)" "0 1" "$(collide_scan)"
 collide_rescan() {
   reset_rescan
   for img in production-amd64 production-arm64 debug-amd64 debug-arm64 fips-amd64 fips-arm64; do cp "$sim/col1.json" "$sim/sboms/cand-$img.json"; done
@@ -1203,53 +1053,12 @@ mksbom "$sim/sboms/cand-fips-amd64.json"       urn:uuid:f1 2026-10-06T01:00:00Z 
 mksbom "$sim/sboms/cand-fips-arm64.json"       urn:uuid:f2 2026-10-06T01:00:09Z v1 busybox@1.37.0 libc6@2.36 go:github.com/beorn7/perks@v1.0.1 openssl@4
 
 # --- the save step's day is read at save time: the extracted day step prints the clock's day at that moment
-extract scan.yml inspector "Amazon Inspector - the UTC day at save time" > "$sim/saveday-raw.sh" 2>/dev/null || { bad "scan.yml has no save-time day step"; : > "$sim/saveday-raw.sh"; }
-sandbox < "$sim/saveday-raw.sh" > "$sim/saveday.sh"
-: > "$sim/out.txt"; ( cd "$sim/repo" && PATH="$sim/bin:$PATH" FAKE_DAY=2026-10-07 FAKE_CACHE="$sim/none" GITHUB_OUTPUT="$sim/out.txt" bash "$sim/saveday.sh" ) >/dev/null 2>&1
-expect "scan.yml save-time day step: outputs the clock's day at that moment" "date=2026-10-07" "$(cat "$sim/out.txt")"
 extract main-candidate-rescan.yml panel-inspector "Amazon Inspector - the UTC day at save time" > "$sim/saveday-raw.sh" 2>/dev/null || { bad "the rescan has no save-time day step"; : > "$sim/saveday-raw.sh"; }
 sandbox < "$sim/saveday-raw.sh" > "$sim/saveday.sh"
 : > "$sim/out.txt"; ( cd "$sim/repo" && PATH="$sim/bin:$PATH" FAKE_DAY=2026-10-07 FAKE_CACHE="$sim/none" GITHUB_OUTPUT="$sim/out.txt" bash "$sim/saveday.sh" ) >/dev/null 2>&1
 expect "rescan save-time day step: outputs the clock's day at that moment" "date=2026-10-07" "$(cat "$sim/out.txt")"
 
 # ---------------------------------------------------------------------------------------------------------------
-# --- the Inspector step refuses to run on fewer than the four expected image references (ruling, cache#603): an emptied load loop must not become a clean pass
-reset_scan; : > "$sim/tmp/refs.txt"
-EXPECTED_REFS=4 run_step "$sim/scan-step.sh" 2026-10-06; rc=$?
-expect "scan.yml an empty refs file: the step exits 2 (did not run), no ScanSbom call, no verdict" "2 0 0" "$rc $(calls) $(gate_lines)"
-reset_scan
-EXPECTED_REFS=4 run_step "$sim/scan-step.sh" 2026-10-06; rc=$?
-expect "scan.yml three refs where four are expected: exits 2, nothing scanned" "2 0" "$rc $(calls)"
-# each of the two reference-count checks holds on its own (a mutant without the pre-loop guard still exits 2 on an empty file; one without the post-loop check too; without both it exits 0)
-mut_def M_NO_PRE <<'EOF'
-t = t.replace('if [ "${nrefs:-0}" -ne "${EXPECTED_REFS}" ]; then', 'if false; then', 1)
-EOF
-mut_def M_NO_POST <<'EOF'
-t = t.replace('[ "$(grep -c . /tmp/refs.txt)" -eq "${EXPECTED_REFS}" ] || rc=2', 'true', 1)
-EOF
-mut_def M_NO_PRE_POST <<'EOF'
-t = t.replace('if [ "${nrefs:-0}" -ne "${EXPECTED_REFS}" ]; then', 'if false; then', 1)
-t = t.replace('[ "$(grep -c . /tmp/refs.txt)" -eq "${EXPECTED_REFS}" ] || rc=2', 'true', 1)
-EOF
-for m in M_NO_PRE M_NO_POST M_NO_PRE_POST; do
-  mutate "${!m}" < "$sim/scan-raw.sh" | sandbox > "$sim/scan-$m.sh" || bad "scan.yml mutation $m did not apply"
-  reset_scan; : > "$sim/tmp/refs.txt"
-  EXPECTED_REFS=4 run_step "$sim/scan-$m.sh" 2026-10-06; rc=$?
-  want=2; [ "$m" = M_NO_PRE_POST ] && want=0
-  expect "scan.yml reference-count checks: $m on an empty refs file exits $want" "$want" "$rc"
-done
-# --- the aggregate scan job: success only when both legs succeeded (truth table over success/failure/skipped/cancelled)
-python3 - "$root/.github/workflows/scan.yml" > "$sim/agg-raw.sh" <<'PY'
-import sys, yaml
-d = yaml.safe_load(open(sys.argv[1]))
-print("\n".join(st["run"] for st in d["jobs"]["scan"]["steps"] if st.get("run")))
-PY
-for r in success failure skipped cancelled; do for i in success failure skipped cancelled; do
-  sed "s/\${{ needs.scanner.result }}/$r/; s/\${{ needs.inspector.result }}/$i/" "$sim/agg-raw.sh" > "$sim/agg.sh"
-  want=1; [ "$r:$i" = success:success ] && want=0
-  bash "$sim/agg.sh" > /dev/null 2>&1; got=$?
-  expect "aggregate scan: scanner=$r inspector=$i -> exit $want" "$want" "$got"
-done; done
 
 # ---------------------------------------------------------------------------------------------------------------
 # C. wiring
@@ -1502,7 +1311,7 @@ if 'EXPECTED_REFS: "4"' in t:
 else:
     t = t.replace("      - name: Amazon Inspector scan every image tar\n", "      - name: Amazon Inspector scan every image tar\n        env:\n          INSPECTOR_DAY: x\n", 1) if "scan every image tar" in t else t.replace("        id: insp-scan\n", "        id: insp-scan\n        env:\n          INSPECTOR_DAY: x\n", 1)
 EOF
-for pair in "scan.yml scan" "main-candidate-rescan.yml rescan"; do
+for pair in "main-candidate-rescan.yml rescan"; do   # v0.4 part 2: scan.yml is gone
   set -- $pair; f=$1; k=$2
   wf "$f" "$k" real ok ""
   wf "$f" "$k" restore-fork-condition-dropped bad "t = t.replace(\"$FORKX\", 'true', 1)"
@@ -1540,19 +1349,6 @@ for pair in "scan.yml scan" "main-candidate-rescan.yml rescan"; do
   wf "$f" "$k" save-day-step-gone bad "$W_SAVE_DAY_STEP_GONE"
   wf "$f" "$k" a-fixed-day-env-back bad "$W_INSPECTOR_DAY_BACK"
   wf "$f" "$k" trigger-added-or-changed bad "$([ "$k" = scan ] && echo "$W_PR_TARGET_TRIGGER" || echo "$W_PUSH_TRIGGER_ADDED")"
-  if [ "$k" = scan ]; then
-    wf "$f" "$k" scanner-matrix-gets-id-token bad "i = t.index('  scanner:\n'); j = t.index('contents: read', i); t = t[:j] + 'contents: read\n      id-token: write' + t[j+14:]"
-    wf "$f" "$k" inspector-job-loses-id-token bad "i = t.index('  inspector:\n'); j = t.index('      id-token: write\n', i); t = t[:j] + t[j+len('      id-token: write\n'):]"
-    wf "$f" "$k" gate-fed-the-unscanned-sbom bad "$W_GATE_UNSCANNED"
-    wf "$f" "$k" load-loop-emptied bad "i = t.index('  inspector:\n'); j = t.index('for v in production fips; do', i); t = t[:j] + 'for v in; do' + t[j+len('for v in production fips; do'):]"
-    wf "$f" "$k" post-loop-ref-check-removed bad "t = t.replace('[ \"\$(grep -c . /tmp/refs.txt)\" -eq \"\${EXPECTED_REFS}\" ] || rc=2', 'true', 1)"
-    wf "$f" "$k" expected-refs-zero bad "t = t.replace('EXPECTED_REFS: \"4\"', 'EXPECTED_REFS: \"0\"', 1)"
-    wf "$f" "$k" aggregate-needs-scanner-only bad "t = t.replace('    needs: [scanner, inspector]\n    if: always()', '    needs: scanner\n    if: always()', 1)"
-    wf "$f" "$k" aggregate-loses-always bad "t = t.replace('    needs: [scanner, inspector]\n    if: always()\n', '    needs: [scanner, inspector]\n', 1)"
-    wf "$f" "$k" inspector-job-renamed bad "t = t.replace('    name: scan (inspector)\n', '    name: inspector scan\n', 1)"
-    wf "$f" "$k" evidence-upload-removed bad "t = t.replace('name: inspector-evidence', 'name: inspector-evidence-gone', 1)"
-    wf "$f" "$k" role-assumed-after-the-scan bad "t = t.replace('      - name: Amazon Inspector - the UTC day at save time', '      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0\n        with:\n          role-to-assume: x\n      - name: Amazon Inspector - the UTC day at save time', 1)"
-  fi
 done
 # release audit row C1: the rescan stays mechanical, no rescan job holds a registry write (only the build caller's ceiling, and the published-release rescan's read)
 wf main-candidate-rescan.yml rescan vex-attach-job-readded bad "t = t.replace('\n  panel-grype:\n', '\n  vex-attach:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n      packages: write\n    steps:\n      - run: true\n\n  panel-grype:\n', 1)"
@@ -1563,7 +1359,6 @@ wf main-candidate-rescan.yml rescan packages-write-on-rescan bad "i = t.index(' 
 # the gate is still fed after the call site, and the tally still reads the result
 wf main-candidate-rescan.yml rescan panel-artifacts-separate ok ""
 wf main-candidate-rescan.yml rescan panel-artifacts-by-name bad "t = t.replace('artifact-ids: \${{ needs.panel-scout.outputs.artifact-id }}', 'name: panel-scout', 1)"
-wf scan.yml scan gate-before-call bad "t = t.replace('python3 bin/inspector-gate.py', 'true bin/inspector-gate.py', 1) + '\n# python3 bin/inspector-gate.py'"
 
 echo "inspector-reuse: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

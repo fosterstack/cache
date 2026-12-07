@@ -82,10 +82,10 @@ stage = ("name: 'Release'\non:\n  workflow_call:\npermissions: {}\njobs:\n"
          + inst("witness") + inst("cosign") + inst("crane") + down_list(*REL_D)
          + wit("release-verify", {}) + wit("release-apks", {}) + wit("release-publish", REG) + wit("release-sign", REG) + wit("release-postverify", {}) + wit("release-assets", {"GH_TOKEN": "${{ github.token }}"})
          + "".join(renv(x, True) for x in STEPS6) + up("release-evidence") + up_paths("witness-release", *["witness-" + x for x in STEPS6])
-         + "  merge:\n    needs: release\n" + MERGE_IF + "    runs-on: ubuntu-24.04\n    environment: agent\n    permissions:\n      contents: read\n    steps:\n"
+         + "  merge:\n    needs: [release, verify]\n" + MERGE_IF + "    runs-on: ubuntu-24.04\n    environment: agent\n    permissions:\n      contents: read\n    steps:\n"
          + f"      - uses: {CHK}\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n"
          + f"      - name: mint the auditor App's token\n        id: app-token\n        uses: {APPTOK}\n        with:\n          app-id: ${{{{ secrets.AUDITOR_APP_ID }}}}\n          private-key: ${{{{ secrets.AUDITOR_APP_PRIVATE_KEY }}}}\n          repositories: cache\n          permission-contents: write\n"
-         + "      - name: merge the tagged commit into main, then main into develop\n        env:\n          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n          TAG: ${{ github.ref_name }}\n          COMMIT: ${{ github.sha }}\n"
+         + "      - name: merge the tagged commit into main, then main into develop\n        env:\n          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n          TAG: ${{ github.ref_name }}\n          COMMIT: ${{ github.sha }}\n          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n"
          + "        run: |\n          set -euo pipefail\n          bash bin/release-merge.sh main \"$COMMIT\" incoming \"Merge $TAG into main\"\n          bash bin/release-merge.sh develop \"$(git rev-parse origin/main)\" keep \"Merge main into develop\"\n")
 open(w + "/stage.yml", "w").write(stage)
 def gjob(n, needs=None, cond=None):
@@ -94,17 +94,17 @@ NOSNAP = "${{ inputs.mode != 'snapshot' }}"
 GATE_S = "${{ " + GUARD + " }}"
 # the graph fixture: the jobs of the v0.4 release.yml (REQ-REL-017-AC2) with the needs and the ifs the graph judge reads
 BAPKIF = "${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}"   # build-apk needs nothing: it runs beside verify, in snapshot mode or on a version tag
-open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v*.*.*\", \"!v*-g*\"]\n  workflow_call:\npermissions: {}\njobs:\n" +
+open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v*.*.*\"]\n  workflow_call:\npermissions: {}\njobs:\n" +
     gjob("verify", None, NOSNAP) + gjob("build-apk", None, BAPKIF) + gjob("build-assemble", "build-apk") + gjob("sign", "[build-assemble, compare, scan, verify]", GATE_S)
     + gjob("rebuild-apk", "build-assemble", "${{ inputs.mode == 'snapshot' }}") + gjob("rebuild-assemble", "rebuild-apk", "${{ inputs.mode == 'snapshot' }}")
     + gjob("check-govulncheck", "verify", NOSNAP) + gjob("check", "[check-govulncheck, build-assemble]", NOSNAP) + gjob("sign-check", "[build-assemble, check, sign]", GATE_S)
     + gjob("hostile-verify", "sign") + gjob("hostile-verdict", "hostile-verify")
     + gjob("compare", "[verify, build-assemble]") + gjob("scan", "[build-assemble, compare]", NOSNAP) + gjob("release-verify", "[compare, sign, sign-check]")
-    + gjob("release", "[verify, compare, release-verify, hostile-verdict]", GATE_S) + gjob("merge", "release", GATE_S) + gjob("live-test-release", "release")
+    + gjob("release", "[verify, compare, release-verify, hostile-verdict]", GATE_S) + gjob("merge", "[release, verify]", GATE_S) + gjob("live-test-release", "release")
     + gjob("release-failed", "[verify, build-apk, build-assemble, sign, check-govulncheck, check, sign-check, hostile-verify, hostile-verdict, compare, scan, release-verify, release, merge, live-test-release]", NOSNAP))
 # the other workflow files: no packages write, no secrets, no release environment; release.yml is the fixture of the stage judge
 os.makedirs(w + "/o/.github/workflows", exist_ok=True)
-for n in ("scan", "ci", "persona-uat"):
+for n in ("main-candidate-rescan", "ci", "persona-uat"):
     open(f"{w}/o/.github/workflows/{n}.yml", "w").write("name: x\non:\n  workflow_call:\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: bash bin/witnessed.sh j bin/j.sh\n")
 open(w + "/o/.github/workflows/release.yml", "w").write(stage)
 # bin/release-verify.sh: tag, policy, three stage-starts, check-list, bind-check (no Rebuild record, no apk comparison: REQ-REL-017-AC10)
@@ -329,10 +329,14 @@ m v_bapk_runid "=$PV"  "$PV${D1}signed-witness-apk-ubuntu-24.04\n          path:
 m r_bapk_token "(  release:\n.*?$PV)" "\1${D1}signed-witness-apk-ubuntu-24.04\n          path: witness-apk-ubuntu-24.04\n          github-token: x\n" 'release job' "a signed apk record of the release job downloaded with a token"
 # the merge job (REQ-REL-017-AC15): needs release only, the environment agent, contents read, the auditor App's token its only credential, for this repository alone
 APPTOKEN='actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v2.0.6'
-MJ='=  merge:\n    needs: release\n'
+MJ='=  merge:\n    needs: [release, verify]\n'
 m mg_gone   '(?s)  merge:\n.*\Z'                                      ''                                                'no job merge'    "AC15 there is no merge job"
-m mg_needs  "$MJ"                                                     '  merge:\n    needs: [release, release-verify]\n'  'merge job: must need release only' "AC15 the merge job waits for something besides release"
-m mg_noneed "$MJ"                                                     '  merge:\n'                                       'merge job: must need release only' "AC15 the merge job does not need release (it would merge an unpublished release)"
+m mg_needs  "$MJ"                                                     '  merge:\n    needs: [release, verify, release-verify]\n'  'merge job: must need release and verify only' "AC15 the merge job waits for something besides release and verify (release-verify extra)"
+m mg_nover  "$MJ"                                                     '  merge:\n    needs: release\n'                       'merge job: must need release and verify only' "AC15 the merge job does not need verify (it could not tell a hotfix tag from a release one)"
+m mg_noneed "$MJ"                                                     '  merge:\n    needs: verify\n'                        'merge job: must need release and verify only' "AC15 the merge job does not need release (it would merge an unpublished release)"
+m mg_nonee2 "$MJ"                                                     '  merge:\n'                                       'merge job: must need release and verify only' "AC15 the merge job needs nothing"
+m mg_hfsec  '=          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n'  '          HOTFIX: ${{ secrets.HOTFIX }}\n'            'merge job: env' "AC15 the merge job's HOTFIX env reads a secret, not needs.verify.outputs.hotfix"
+m mg_hfoth  '=          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n'  '          HOTFIX: ${{ needs.release.outputs.hotfix }}\n' 'merge job: env' "AC15 the merge job's HOTFIX env reads another job's output"
 m mg_env    '=    environment: agent\n'                               '    environment: release\n'                      'environment agent' "AC15 the merge job is in the release environment, not agent"
 m mg_noenv  '=    environment: agent\n'                               ''                                                'environment agent' "AC15 the merge job is in no environment (the App's secrets would be out of reach, or taken from elsewhere)"
 MP='=    environment: agent\n    permissions:\n      contents: read\n'
@@ -351,6 +355,8 @@ m mg_ghtok  '=          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n' '     
 m mg_xsec   '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          OTHER: ${{ secrets.X }}\n'                  'env OTHER reads' "AC15 the merge step reads another secret"
 m mg_dh     '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          DOCKERHUB_TOKEN: x\n'                       'registry credential' "AC15 the merge job holds a registry credential"
 m mg_aws    '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          AWS_REGION: us-east-1\n'                    'no key' "AC15 the merge job names an AWS entry (no key, no identity token)"
+if mutate "$work/stage.yml" "$work/mg_ok_hf.yml" '=          COMMIT: ${{ github.sha }}\n          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n' '          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n          COMMIT: ${{ github.sha }}\n'; then expect ok "AC15 the merge job's HOTFIX env reading needs.verify.outputs.hotfix is accepted (in any env order)" "" stage "$work/mg_ok_hf.yml"; fi
+if mutate "$work/stage.yml" "$work/mg_ok_nd.yml" "$MJ" '  merge:\n    needs: [verify, release]\n'; then expect ok "AC15 the merge job needing verify and release (either order) is accepted" "" stage "$work/mg_ok_nd.yml"; fi
 m mg_nomerge '(?s)(  merge:\n.*?        run: \|\n          set -euo pipefail\n).*\Z' '\1          git push origin HEAD:main\n'             'must run bin/release-merge.sh' "AC15 the merge job pushes by hand, not through bin/release-merge.sh"
 m mg_inst   '=      - name: mint the auditor App' "      - run: bash bin/install-scanner.sh cosign\n      - name: mint the auditor App"                     'installs no tool' "AC17 the merge job installs a tool"
 m mg_chk    '(  merge:\n.*?)actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' '\1actions/checkout@v4'                              'merge job: checkout' "AC17 the merge job's checkout is not pinned"
@@ -462,10 +468,10 @@ open(sys.argv[1], "a").write(sys.argv[2] + "\n")
 PY
   expect caught "$5" "$4" others "$work/$1"; }
 EXTRA=$'  extra:\n    runs-on: ubuntu-24.04\n'
-o o_pkg   scan.yml $'  other:\n    runs-on: ubuntu-24.04\n    permissions:\n      packages: write\n    steps:\n      - run: echo hi' 'packages write'      "AC3 packages write in a job of scan.yml that is not the call of release.yml"
+o o_pkg   main-candidate-rescan.yml $'  other:\n    runs-on: ubuntu-24.04\n    permissions:\n      packages: write\n    steps:\n      - run: echo hi' 'packages write'      "AC3 packages write in a job of main-candidate-rescan.yml that is not the call of release.yml (v0.4 part 2: scan.yml, the caller where this case was made, is gone, so bin/chain-release-shape.py CALLERS names the rescan)"
 o o_dh    persona-uat.yml "${EXTRA}    env:"$'\n      DOCKERHUB_TOKEN: x\n    steps:\n      - run: echo hi' 'a release credential' "AC3 a registry credential in persona-uat.yml"
 o o_apk   ci.yml "${EXTRA}    env:"$'\n      APK_RELEASE_SIGNING_KEY: x\n    steps:\n      - run: echo hi' 'apk signing key' "AC3 the apk signing key in another workflow"
-o o_env   scan.yml  $'  other:\n    runs-on: ubuntu-24.04\n    environment: release\n    steps:\n      - run: echo hi'  'release environment' "AC3 the release environment in scan.yml"
+o o_env   ci.yml  $'  other:\n    runs-on: ubuntu-24.04\n    environment: release\n    steps:\n      - run: echo hi'  'release environment' "AC3 the release environment in ci.yml"
 o o_rdh   release.yml "${EXTRA}    env:"$'\n      DOCKERHUB_TOKEN: x\n    steps:\n      - run: echo hi' 'release credential'  "AC3 a job of release.yml other than the release job names a registry credential"
 o o_rdhu  release.yml "${EXTRA}    env:"$'\n      DOCKERHUB_USERNAME: x\n    steps:\n      - run: echo hi' 'release credential'  "AC3 a job of release.yml other than the release job names the registry user name"
 o o_rapk  release.yml "${EXTRA}    env:"$'\n      APK_RELEASE_SIGNING_KEY: x\n    steps:\n      - run: echo hi' 'release credential'  "AC3 a job of release.yml names the apk signing key"
@@ -481,8 +487,8 @@ om o_relid '=      packages: write\n    steps'                     '      packag
 om o_vcw   '(  release-verify:\n.*?)contents: read'               '\1contents: write'                                                                    'only the release job may' "AC3 release-verify holds contents write"
 om o_vdh   '(  release-verify:\n)'                                '\1    env:\n      DOCKERHUB_TOKEN: x\n'                                         'release credential'                   "AC3 release-verify holds a registry credential"
 # REQ-REL-017-AC11: only sign and sign-check are in the environment sign and hold id-token write (live-test-release keeps its own federation)
-o o_xsign release.yml "${EXTRA}    environment: sign"$'\n    steps:\n      - run: echo hi' 'only sign and sign-check are' "AC11 a third job in the environment sign"
-o o_xid   release.yml "${EXTRA}    permissions:"$'\n      id-token: write\n    steps:\n      - run: echo hi' 'id-token write: only sign and sign-check' "AC11 a third job of release.yml holds id-token write"
+o o_xsign release.yml "${EXTRA}    environment: sign"$'\n    steps:\n      - run: echo hi' 'only sign, sign-check and sign-tag are' "AC11 a fourth job in the environment sign"
+o o_xid   release.yml "${EXTRA}    permissions:"$'\n      id-token: write\n    steps:\n      - run: echo hi' 'id-token write: only sign, sign-check and sign-tag' "AC11 a fourth job of release.yml holds id-token write"
 om o_mgid  '=    environment: agent\n    permissions:\n      contents: read\n' '    environment: agent\n    permissions:\n      contents: read\n      id-token: write\n' 'identity token' "AC11 the merge job holds an identity token"
 om o_mgwr  '=    environment: agent\n    permissions:\n      contents: read\n' '    environment: agent\n    permissions:\n      contents: write\n' 'only the release job may' "AC15 the merge job holds contents write itself"
 rm -rf "$work/o_live"; cp -r "$work/o" "$work/o_live"; printf '  live-test-release:\n    runs-on: ubuntu-24.04\n    environment: live-test\n    permissions:\n      id-token: write\n    steps:\n      - run: echo hi\n' >> "$work/o_live/.github/workflows/release.yml"
@@ -490,7 +496,7 @@ expect ok "fixture: live-test-release keeps its own id-token (AC11 names it apar
 # ---- AC11: the job graph -----------------------------------------------------------------------------------------------------
 gm() { if mutate "$work/release.yml" "$work/$1.yml" "$2" "$3"; then expect caught "$5" "$4" graph "$work/$1.yml"; fi; }
 # Sign signs Build's records; Check runs after Build and Sign (sign-check signs Check's record); verify needs nothing and every other job needs it; compare needs EXACTLY verify and build-assemble,
-# release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release; rebuild-apk (snapshot mode only) needs build-assemble.
+# release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release and verify; rebuild-apk (snapshot mode only) needs build-assemble.
 gneeds() { # gneeds NAME JOB 'FROM' 'TO' WORD LABEL   (replace the needs line of JOB)
   gm "$1" "=  $2:\n    needs: $3" "  $2:\n    needs: $4" "$5" "$6"; }
 gneeds g_cnover   compare '[verify, build-assemble]' '[build-assemble]'                          'compare must need exactly' "AC10 compare does not need verify (no candidate file)"
@@ -504,8 +510,9 @@ gm g_rnone   '=    needs: [verify, compare, release-verify, hostile-verdict]'   
 gm g_rnoneed '=    needs: [verify, compare, release-verify, hostile-verdict]'     '    needs: [verify, compare, hostile-verdict]'                    'release must need exactly'         "AC10 release does not need release-verify"
 gm g_rnover  '=    needs: [verify, compare, release-verify, hostile-verdict]'     '    needs: [compare, release-verify, hostile-verdict]'            'release must need exactly'         "AC10 release does not need verify"
 gm g_rnohv   '=    needs: [verify, compare, release-verify, hostile-verdict]'     '    needs: [verify, compare, release-verify]'                     'release must need exactly'         "REQ-CHAIN-001-AC5 the release job does not need hostile-verdict (it would publish with a red hostile verdict)"
-gneeds g_mgnone   merge 'release' '[release, compare]'                                            'merge must need exactly' "AC15 merge waits for something besides release"
-gneeds g_mgrel    merge 'release' 'release-verify'                                                'merge must need exactly' "AC15 merge does not need release (it would merge an unpublished release)"
+gneeds g_mgnone   merge '[release, verify]' '[release, verify, compare]'                         'merge must need exactly' "AC15 merge waits for something besides release and verify"
+gneeds g_mgrel    merge '[release, verify]' '[verify, release-verify]'                            'merge must need exactly' "AC15 merge does not need release (it would merge an unpublished release)"
+gneeds g_mgnover  merge '[release, verify]' 'release'                                             'merge must need exactly' "AC15 merge does not need verify (it could not tell a hotfix tag)"
 gneeds g_scnochk  sign-check '[build-assemble, check, sign]' '[build-assemble, sign]'             'sign-check must need exactly'      "REL-011 sign-check does not wait for check"
 gneeds g_scnobld  sign-check '[build-assemble, check, sign]' '[check, sign]'                      'sign-check must need exactly'      "REL-011 sign-check does not wait for build-assemble"
 gneeds g_scextra  sign-check '[build-assemble, check, sign]' '[build-assemble, check, sign, rebuild-assemble]' 'sign-check must need exactly' "REL-011 sign-check also waits for rebuild-assemble (snapshot mode only)"
@@ -538,7 +545,7 @@ gm g_sec     '=  check:\n    needs: [check-govulncheck, build-assemble]\n' '  ch
 gm g_norel   '=  release:\n    needs'                                       '  promotion:\n    needs'                                                   'no job release'                    "AC11 the last job before the signatures named promotion (the ratified name is release, Q9)"
 gm g_tag     '=  rebuild-apk:\n    needs: build-assemble'                   '  other:\n    needs: verify\n    runs-on: ubuntu-latest\n    steps:\n      - run: git tag v9.9.9 && git push origin v9.9.9\n  rebuild-apk:\n    needs: build-assemble' 'creates a tag' "AC11 a job of release.yml creates a tag"
 # nothing in release.yml cuts a tag or a release: the owner's tag starts the run (the old decide, sign-tag, cut and patch-notes jobs are gone, REQ-REL-017-AC11)
-dm() { if mutate "$work/release.yml" "$work/$1.yml" '=  merge:\n    needs: release\n    if: ${{ inputs.mode != '"'snapshot'"' && github.event_name == '"'push'"' && startsWith(github.ref, '"'refs/tags/v'"') && startsWith(github.workflow_ref, format('"'{0}/.github/workflows/release.yml@'"', github.repository)) }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi' "  merge:\n    needs: release\n    runs-on: ubuntu-24.04\n    steps:\n      - run: $2"; then expect caught "$4" "$3" graph "$work/$1.yml"; fi; }
+dm() { if mutate "$work/release.yml" "$work/$1.yml" '=  merge:\n    needs: [release, verify]\n    if: ${{ inputs.mode != '"'snapshot'"' && github.event_name == '"'push'"' && startsWith(github.ref, '"'refs/tags/v'"') && startsWith(github.workflow_ref, format('"'{0}/.github/workflows/release.yml@'"', github.repository)) }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi' "  merge:\n    needs: [release, verify]\n    runs-on: ubuntu-24.04\n    steps:\n      - run: $2"; then expect caught "$4" "$3" graph "$work/$1.yml"; fi; }
 dm g_dpush  'git push origin refs/tags/v9.9.9'                                           'creates a tag' "AC11 a job pushing a tag is refused (no job of release.yml creates one)"
 dm g_dtag   'git tag v9.9.9'                                                             'creates a tag' "AC11 a job making a tag is refused"
 dm g_drefs  'gh api repos/fosterstack/cache/git/refs -f ref=refs/tags/v9.9.9 -f sha=abc' 'creates a tag' "AC11 a job creating a tag through the refs API is refused"
@@ -717,10 +724,10 @@ pg p_out   '=--out policy.json'                               '--out release-sig
 expect caught "G1 the policy make line before the key-reference check" "must come after" metadata "$work/p_before_key.sh"
 expect caught "G1 the policy make line after the first signature" "must come after" metadata "$work/p_after_sign.sh"
 # ---- the real repository ---------------------------------------------------------------------
-expect ok "the real release.yml: compare, release-verify, release and merge are the Release stage (the release job holds no key, no AWS name and no identity token: sign-check makes every signature; merge holds the auditor App token alone)" "" stage "$root/.github/workflows/release.yml"
+expect ok "the real release.yml: compare, release-verify, release and merge are the Release stage (the release job holds no key, no AWS name and no identity token: sign-check makes every signature; merge needs release and verify and holds the auditor App token, and the hotfix flag of verify, alone)" "" stage "$root/.github/workflows/release.yml"
 expect ok "the real credentials reach only the steps that need them" "" credentials "$root/.github/workflows/release.yml"
 expect ok "nothing outside the release job holds packages write or a registry credential, and the release job holds no id-token" "" others "$root"
-expect ok "the real release.yml: verify needs nothing and every job needs it, compare needs verify and build-assemble, release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release; no skip, no tag" "" graph "$root/.github/workflows/release.yml"
+expect ok "the real release.yml: verify needs nothing and every job needs it, compare needs verify and build-assemble, release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release and verify; no skip, no tag" "" graph "$root/.github/workflows/release.yml"
 expect ok "the real bin/release-verify.sh verifies in rule 69's order (no Rebuild record, no apk comparison)" "" verify "$root/bin/release-verify.sh"
 # REQ-REL-017-AC10, AC12, the real files: nothing of Rebuild or the apk comparison reaches release-verify or release; Check has one chip and one record
 python3 - "$root/.github/workflows/release.yml" "$root/bin/release-verify.sh" <<'PY' && ok "AC10 the real release-verify and release jobs download no Rebuild record, no rapk and no apk comparison, and release-verify.sh checks neither" || bad "AC10 the real files still carry a Rebuild record, a rapk or the apk comparison"
@@ -955,9 +962,9 @@ for pth in sys.argv[1:]:
             print("%s:%s" % (os.path.basename(pth), job))
 JOBSPY
 }
-ALLOWED_AWS_JOBS=$'release.yml:sign\nrelease.yml:sign-check'
+ALLOWED_AWS_JOBS=$'release.yml:sign\nrelease.yml:sign-check\nrelease.yml:sign-tag'
 mapfile -t aw_files < <(awsfiles "$root"); aj=$(awsjobs "${aw_files[@]}" | sort)
-if [ "$aj" = "$ALLOWED_AWS_JOBS" ]; then ok "KA-2 p4 r2 1b' R1 the aws CLI is installed in exactly the two signing jobs (release.yml sign and sign-check) and in no other job of any workflow, the Release job holds none"; else bad "KA-2 p4 r2 1b' the aws CLI install runs in: $(tr '\n' ' ' <<< "$aj")"; fi
+if [ "$aj" = "$ALLOWED_AWS_JOBS" ]; then ok "KA-2 p4 r2 1b' R1 the aws CLI is installed in exactly the three signing jobs (release.yml sign, sign-check and sign-tag) and in no other job of any workflow, the Release job holds none"; else bad "KA-2 p4 r2 1b' the aws CLI install runs in: $(tr '\n' ' ' <<< "$aj")"; fi
 mkdir -p "$work/awsjobs"; python3 - "$root/.github/workflows/release.yml" "$work/awsjobs/release.yml" <<'JOBMUT'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
