@@ -13,7 +13,7 @@ which is RED until PR 4 is implemented. Finite grammars and allowlists only, no 
   others ROOT         REQ-CHAIN-007-AC3, REQ-REL-017-AC11  nothing outside the release job holds packages write, a registry credential or the release environment; the release job holds
                       no id-token; only sign and sign-check are in the environment sign and hold id-token write (and live-test-release, which keeps its own federation).
   graph FILE          REQ-CHAIN-007-AC11, REQ-REL-017-AC2, AC10, AC11  release.yml: verify needs nothing and every other job needs it, directly or through the jobs it needs; compare needs
-                      verify and build-assemble, release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release;
+                      verify and build-assemble, release-verify needs compare, sign and sign-check, release needs verify, compare, release-verify and hostile-verdict, merge needs release and verify;
                       rebuild-apk needs build-assemble only; the guard S is the if of release; no skip on a failed predecessor, no secrets, no tag.
   verify FILE         REQ-CHAIN-007-AC4  bin/release-verify.sh is `set -euo pipefail` and then EXACTLY the commands of VERIFY, in order.
   scan FILE JSON      REQ-CHAIN-007-AC6..AC10  a release script is plain: only its listed tools, no other script, no build command, no tag
@@ -86,7 +86,7 @@ def fed_env():
 # sign needs build-assemble, verify and compare (the identity token is held only after compare), rebuild-apk (snapshot mode only) needs only build-assemble
 NEEDS_OF = {"build-apk": set(), "check-govulncheck": {"verify"}, "build-assemble": {"build-apk"}, "sign": {"build-assemble", "compare", "verify"}, "rebuild-apk": {"build-assemble"}, "rebuild-assemble": {"rebuild-apk"},
             "check": {"check-govulncheck", "build-assemble"}, "sign-check": {"build-assemble", "check", "sign"}, "compare": {"verify", "build-assemble"}, "release-verify": {"compare", "sign", "sign-check"},
-            "release": {"verify", "compare", "release-verify", "hostile-verdict"}, "merge": {"release"}}
+            "release": {"verify", "compare", "release-verify", "hostile-verdict"}, "merge": {"release", "verify"}}
 CHAIN_JOBS = ["verify"] + list(NEEDS_OF)
 NEEDS_SKIPPED = re.compile(r"always\(\)|cancelled\(\)|failure\(\)|success\(\)")   # a status function in an if lets a job run after a failed predecessor
 # G1: the one line with which bin/release-signatures.sh makes policy.json (the same command as release-verify.sh's), so that the file it signs exists
@@ -284,7 +284,7 @@ def compare_job(j):
 
 
 def merge_job(j):
-    """REQ-REL-017-AC15: the merge job needs release only and runs in the environment agent with contents read. Its steps are a digest-pinned checkout, the mint of the auditor App's token
+    """REQ-REL-017-AC15: the merge job needs release and verify only (verify says whether the tag is a hotfix) and runs in the environment agent with contents read. Its steps are a digest-pinned checkout, the mint of the auditor App's token
     (a pinned create-github-app-token with the App's two secrets, this repository alone and contents write alone) and the steps that merge with bin/release-merge.sh. The App's installation
     token is its only credential: no key, no identity token, no registry credential, no AWS name, no job env."""
     bad = []
@@ -293,7 +293,7 @@ def merge_job(j):
         bad.append("merge job: job keys not allowed: %s" % sorted(set(j) - allowed))
     nd = j.get("needs")
     if (set([nd]) if isinstance(nd, str) else set(nd or [])) != NEEDS_OF["merge"]:
-        bad.append("merge job: must need release only, got %r" % nd)
+        bad.append("merge job: must need release and verify only, got %r" % nd)
     if j.get("environment") != "agent":
         bad.append("merge job: must be in the environment agent (the auditor App's secrets live there), got %r" % j.get("environment"))
     if j.get("runs-on") != "ubuntu-24.04":
@@ -331,6 +331,9 @@ def merge_job(j):
                 if k == "GH_TOKEN":
                     if v not in ["${{ steps.%s.outputs.token }}" % i for i in ids]:
                         bad.append("merge job: GH_TOKEN must be the App token step's output and nothing else, got %r" % v)
+                elif k == "HOTFIX":
+                    if v != "${{ needs.verify.outputs.hotfix }}":
+                        bad.append("merge job: env HOTFIX must be verify's hotfix output and nothing else, got %r" % v)
                 elif "${{" in str(v) and not re.fullmatch(r"\$\{\{ github\.(ref_name|sha) \}\}", str(v)):
                     bad.append("merge job: env %s reads %r (only the tag name and the commit)" % (k, v))
     if tok != 1:
