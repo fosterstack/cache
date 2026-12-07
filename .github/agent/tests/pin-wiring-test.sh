@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-CI-001-AC1, REQ-CI-001-AC2, REQ-CI-001-AC3, REQ-CI-001-AC4 — the gate allowlist-chain is accepted only exactly (the gate cases)
 # proves: REQ-CI-005-AC2 — a suite counted by its own step is accepted only as exactly `bash PATH`, and the suites matrix only in its judged structure (the count-step and suites cases)
+# proves: REQ-REL-004-AC13 — ci.yml's candidate job steps are exactly the judged list, in order, ending in the candidate images' push and the candidate's git tag created through the API; a missing, added or reordered step, or a tag made by a push, is refused (the candidate cases)
 # proves: REQ-REL-004-AC1 — the pull-request gate's govulncheck job judges the way Check does: it is accepted only in exactly its form (the govulncheck-gate cases)
 # proves: REQ-REL-014-AC1 — the job ci runs on every push that brings a commit, on nothing else, accepted only exactly (the trigger and condition cases)
 # proves: REQ-CI-007-AC4 — the jobs suite-list, suites and allowlist-chain of full-suite.yml run on a schedule and on workflow_dispatch only, the gate only as `always()` (plain or in an expression), accepted only exactly (the full-suite event cases)
@@ -439,8 +440,12 @@ JUDGED = json.loads(r'''
     "run": "set -euo pipefail\ngrype db update >/dev/null 2>&1 || true\necho \"## Grype\" >> \"$GITHUB_STEP_SUMMARY\"\ng() { ./bin/grype-scan.sh \"$1\" \"$2\"; }\nrc=0   # a finding in one image must not hide the rest: every target is scanned\nwhile read -r ref; do\n  tag=\"${ref##*:}\"\n  EXPECT_IMAGE_ID=\"$(awk '{print $4}' \"/tmp/arc/${tag}.id\")\" \\\n    g \"docker-archive:/tmp/arc/${tag}.tar\" \"${tag}\" || rc=1\ndone < /tmp/refs.txt\nfor a in dist/*.tar.gz; do g \"file:${a}\" \"${a#dist/}\" || rc=1; done\nexit \"$rc\""
    },
    {
-    "name": "<judged elsewhere>",
-    "run": "<judged elsewhere>"
+    "name": "OSV-Scanner every image tar and the Go modules",
+    "run": "set +e -uo pipefail   # every target is scanned before the verdict\necho \"## OSV-Scanner\" >> \"$GITHUB_STEP_SUMMARY\"\nrc=0\no() { # <label> <variant> <platform> <image|source> <path>...: a finding the published VEX does not except fails; a scanner error or an empty inventory is a scan that did not run\n  local label=$1 variant=$2 platform=$3 kind=$4 c n f flags=(); shift 4\n  [ \"$kind\" != image ] || flags=(--archive)\n  osv-scanner scan \"$kind\" \"${flags[@]}\" --all-vulns --all-packages --format json \"$@\" > /tmp/osv.json; c=$?\n  n=$(jq '[.results[]?.packages[]?] | length' /tmp/osv.json 2>/dev/null) || n=0\n  f=$(jq '[.results[]?.packages[]?.vulnerabilities[]?] | length' /tmp/osv.json 2>/dev/null) || f=0\n  if [ \"$c\" -ne 0 ] && [ \"$c\" -ne 1 ]; then echo \"::error::osv-scanner could not scan ${label} (exit ${c})\" >&2; rc=2; return; fi\n  if [ \"${n:-0}\" -eq 0 ]; then echo \"::error::osv-scanner found no packages in ${label}\" >&2; rc=2; return; fi\n  echo \"- ${label}: ${n} packages, ${f} findings, exit ${c}\" >> \"$GITHUB_STEP_SUMMARY\"\n  # osv-scanner can list a finding and still exit 0, and it cannot read VEX: any finding, or an exit 1, is judged against the published VEX, as at release (bin/check-scan.sh)\n  if [ \"$c\" -eq 1 ] || [ \"${f:-0}\" -gt 0 ]; then\n    if ! python3 bin/check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json --report /tmp/osv.json ${variant:+--variant \"$variant\"} ${platform:+--platform \"$platform\"}; then\n      echo \"::error::osv-scanner: ${label} has findings the published VEX does not except\" >&2\n      jq -r '.results[]?.packages[]? | select((.vulnerabilities // []) | length > 0) | \"  \" + .package.name + \"@\" + .package.version + \": \" + ([.vulnerabilities[].id] | join(\" \"))' /tmp/osv.json >&2\n      [ \"$rc\" -eq 0 ] && rc=1\n    fi\n  fi\n}\nwhile read -r ref; do\n  tag=\"${ref##*:}\"   # cand-<variant>-<arch>\n  v=\"${tag#cand-}\"\n  o \"${tag}\" \"${v%-*}\" \"linux/${tag##*-}\" image \"/tmp/arc/${tag}.tar\"\ndone < /tmp/refs.txt\no \"go.mod\" \"\" \"\" source go.mod   # one call per module: a module with an empty inventory fails on its own\no \"tools/requirements/go.mod\" \"\" \"\" source tools/requirements/go.mod\nexit \"$rc\"\n"
+   },
+   {
+    "name": "the -fips image refuses a TLS 1.2 handshake without EMS",
+    "run": "set -euo pipefail\njq -n --arg p \"$(cat out/production.digest)\" --arg f \"$(cat out/fips.digest)\" '{\"image-production\": $p, \"image-fips\": $f}' > \"$RUNNER_TEMP/digests.json\"\nbash bin/check-fips.sh --images out --digests \"$RUNNER_TEMP/digests.json\" --out \"$RUNNER_TEMP/fips-check\"\n"
    },
    {
     "name": "push the candidate images to the private package",
@@ -448,12 +453,15 @@ JUDGED = json.loads(r'''
     "env": {
      "REGISTRY_TOKEN": "${{ github.token }}"
     },
-    "run": "set -euo pipefail\nversion=$(bash .github/scripts/version.sh)\nskopeo login ghcr.io -u \"$GITHUB_ACTOR\" --password-stdin <<< \"$REGISTRY_TOKEN\"\nskopeo copy --all \"oci:out/production\" \"docker://${PACKAGE}:${version}\"\nskopeo copy --all \"oci:out/fips\" \"docker://${PACKAGE}:${version}-fips\""
+    "run": "set -euo pipefail\nversion=$(bash .github/scripts/version.sh)\nskopeo login ghcr.io -u \"$GITHUB_ACTOR\" --password-stdin <<< \"$REGISTRY_TOKEN\"\nskopeo copy --all \"oci:out/production\" \"docker://${PACKAGE}:${version}\"\nskopeo copy --all \"oci:out/fips\" \"docker://${PACKAGE}:${version}-fips\"\n"
    },
    {
-    "name": "push the candidate's git tag",
+    "name": "create the candidate's git tag",
     "if": "${{ !startsWith(github.ref_name, 'dependabot/') }}",
-    "run": "git push origin \"HEAD:refs/tags/$(bash .github/scripts/version.sh)\""
+    "env": {
+     "GH_TOKEN": "${{ github.token }}"
+    },
+    "run": "v=$(bash .github/scripts/version.sh)\nif ! out=$(gh api -X POST \"repos/$GITHUB_REPOSITORY/git/refs\" -f ref=\"refs/tags/$v\" -f sha=\"$GITHUB_SHA\" 2>&1); then\n  case $out in *\"Reference already exists\"*) ;; *)\n    tip=$(gh api \"repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME\" --jq .object.sha) || { echo \"$out\" >&2; exit 1; }\n    [ \"$tip\" != \"$GITHUB_SHA\" ] || { echo \"$out\" >&2; exit 1; }\n    echo \"::notice::tag $v not created: the create was refused ($out) and $GITHUB_REF_NAME has moved past $GITHUB_SHA\"; exit 0 ;; esac\n  have=$(gh api \"repos/$GITHUB_REPOSITORY/git/ref/tags/$v\" --jq .object.sha)\n  [ \"$have\" = \"$GITHUB_SHA\" ] || { echo \"tag $v exists at $have, not $GITHUB_SHA\" >&2; exit 1; }\nfi\n"
    }
   ]
  },
@@ -1208,8 +1216,9 @@ case_ candidate-extra-env-token bad "d['jobs']['candidate']['env']['BASH_ENV'] =
 case_ candidate-id-token-back bad "d['jobs']['candidate']['permissions']['id-token'] = 'write'"
 case_ candidate-aws-role-action bad "d['jobs']['candidate']['steps'].insert(9, {'uses': 'aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e', 'with': {'role-to-assume': 'x'}})"
 case_ candidate-osv-install-dropped bad "d['jobs']['candidate']['steps'] = [s for s in d['jobs']['candidate']['steps'] if s.get('run') != 'bash bin/install-scanner.sh osv-scanner']"
-case_ candidate-tag-push-local-tag bad "[s.__setitem__('run', 'git push origin \"refs/tags/\$(bash .github/scripts/version.sh)\"') for s in d['jobs']['candidate']['steps'] if 'git push' in (s.get('run') or '')]"
-case_ candidate-tag-push-with-v bad "[s.__setitem__('run', 'git push origin \"HEAD:refs/tags/v\$(bash .github/scripts/version.sh)\"') for s in d['jobs']['candidate']['steps'] if 'git push' in (s.get('run') or '')]"
+case_ candidate-tag-push-local-tag bad "[s.__setitem__('run', 'git push origin \"refs/tags/\$(bash .github/scripts/version.sh)\"') for s in d['jobs']['candidate']['steps'] if s.get('name') == \"create the candidate\\'s git tag\"]"
+case_ candidate-tag-push-with-v bad "[s.__setitem__('run', 'git push origin \"HEAD:refs/tags/v\$(bash .github/scripts/version.sh)\"') for s in d['jobs']['candidate']['steps'] if s.get('name') == \"create the candidate\\'s git tag\"]"
+case_ candidate-tag-made-by-git-push bad "[s.__setitem__('run', 'git push origin \"HEAD:refs/tags/\$(bash .github/scripts/version.sh)\"') for s in d['jobs']['candidate']['steps'] if s.get('name') == \"create the candidate\\'s git tag\"]"
 case_ candidate-permission-widened bad "d['jobs']['candidate']['permissions']['issues'] = 'write'"
 case_ second-job-named-candidate bad "d['jobs']['other'] = {'name': 'candidate', 'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'true'}]}"
 case_ uses-reusable-workflow-job bad "d['jobs']['extra'] = {'uses': 'o/r/.github/workflows/w.yml@abababababababababababababababababababab'}"

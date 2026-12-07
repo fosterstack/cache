@@ -3471,7 +3471,7 @@ else:
     gate = str((jobs.get("build-apk") or {}).get("if", ""))
     if "needs.verify" in gate or "dry-run" in gate or "workflow_dispatch" in gate or "refs/heads" in gate: bad.append("the build-apk gate names needs.verify, a dry run, a dispatch or a branch")
     if "inputs.mode == 'snapshot'" not in gate or "startsWith(github.ref, 'refs/tags/v')" not in gate: bad.append("the build-apk gate must hold inputs.mode == 'snapshot' or a v tag ref")
-    if sorted(needs("sign")) != ["build-assemble", "compare", "verify"]: bad.append("sign must need exactly build-assemble, verify and compare (sign must need compare), found %s" % needs("sign"))
+    if sorted(needs("sign")) != ["build-assemble", "compare", "scan", "verify"]: bad.append("sign must need exactly build-assemble, verify, compare and scan (sign must need compare, sign must need scan), found %s" % needs("sign"))
     def reaches_compare(j, seen=()):
         return any(x == "compare" or (x not in seen and reaches_compare(x, seen + (j,))) for x in needs(j))
     for j in ("sign", "sign-check"):
@@ -3501,8 +3501,9 @@ PY
   tg caught "$work/rel-$1.yml" "AC2 mutation: $2 is caught" "$3"
 }
 tgmut buildneedsverify "build-apk with needs verify" "Build needs" 'L = t.split("\n"); i = L.index("  build-apk:"); L.insert(i + 1, "    needs: verify"); n = "\n".join(L)'
-tgmut signnoverify "sign without verify in its needs" "sign must need exactly" 'n = t.replace("    needs: [build-assemble, compare, verify]\n", "    needs: [build-assemble, compare]\n", 1)'
-tgmut signnocompare "sign without compare in its needs" "sign must need compare" 'n = t.replace("    needs: [build-assemble, compare, verify]\n", "    needs: [build-assemble, verify]\n", 1)'
+tgmut signnoverify "sign without verify in its needs" "sign must need exactly" 'n = t.replace("    needs: [build-assemble, compare, scan, verify]\n", "    needs: [build-assemble, compare, scan]\n", 1)'
+tgmut signnocompare "sign without compare in its needs" "sign must need compare" 'n = t.replace("    needs: [build-assemble, compare, scan, verify]\n", "    needs: [build-assemble, scan, verify]\n", 1)'
+tgmut signnoscan "sign without scan in its needs" "sign must need scan" 'n = t.replace("    needs: [build-assemble, compare, scan, verify]\n", "    needs: [build-assemble, compare, verify]\n", 1)'
 tgmut gateverify "a build-apk gate that names needs.verify" "build-apk gate names" 'n = t.replace("    if: ${{ inputs.mode == \x27snapshot\x27 || startsWith(github.ref, \x27refs/tags/v\x27) }}\n    runs-on: ${{ matrix.runner }}", "    if: ${{ !cancelled() && (inputs.mode == \x27snapshot\x27 || needs.verify.result == \x27success\x27 || startsWith(github.ref, \x27refs/tags/v\x27)) }}\n    runs-on: ${{ matrix.runner }}", 1)'
 tgmut checkgone "check no longer reaching verify (check-govulncheck needs dropped)" "does not need verify" 'L = t.split("\n"); i = L.index("  check-govulncheck:"); k = next(x for x in range(i + 1, len(L)) if L[x].startswith("    needs:")); del L[k]; n = "\n".join(L)'
 tgmut nopush "a branch push as a second trigger" "tag push and workflow_call only" 'n = t.replace("tags:", "branches: [main]\n    tags:", 1)'
@@ -5284,6 +5285,25 @@ probe sg_hub_token "in the named step of the release job" "DOCKERHUB_TOKEN in a 
   "jstep $REL sign-check '      - name: x\n        env:\n          DOCKERHUB_TOKEN: \${{ secrets.DOCKERHUB_TOKEN }}\n        run: bash bin/install-scanner.sh cosign\n'"
 probe sg_any_secret "stored secret outside the named env entries" "a stored secret of another name in a step of sign-check" \
   "jstep $REL sign-check '      - name: x\n        env:\n          X_KEY: \${{ secrets.X_KEY }}\n        run: bash bin/install-scanner.sh cosign\n'"
+# the one more place (REQ-REL-017-AC18, REQ-CHAIN-007-AC18): job scan holds DOCKERHUB_USERNAME and DOCKERHUB_SCOUT_TOKEN in its one Docker Hub login step and nothing else; no other job gains them
+probe scout_token_sign_check "in the named step of the release job" "DOCKERHUB_SCOUT_TOKEN in a step of sign-check: the Scout token is the job scan's alone" \
+  "jstep $REL sign-check '      - name: x\n        env:\n          DOCKERHUB_SCOUT_TOKEN: \${{ secrets.DOCKERHUB_SCOUT_TOKEN }}\n        run: bash bin/install-scanner.sh cosign\n'"
+probe scout_token_release "in the named step of the release job" "DOCKERHUB_SCOUT_TOKEN in a step of the release job" \
+  "jstep $REL release '      - name: x\n        env:\n          DOCKERHUB_SCOUT_TOKEN: \${{ secrets.DOCKERHUB_SCOUT_TOKEN }}\n        run: bash bin/install-scanner.sh cosign\n'"
+probe scout_user_build_assemble "in the named step of the release job" "DOCKERHUB_USERNAME in a step of build-assemble: another job than release and scan" \
+  "jstep $REL build-assemble '      - name: x\n        env:\n          DOCKERHUB_USERNAME: \${{ secrets.DOCKERHUB_USERNAME }}\n        run: bash bin/install-scanner.sh cosign\n'"
+probe scan_hub_token "in the named step of the release job" "DOCKERHUB_TOKEN (the publish credential) in a step of scan" \
+  "jstep $REL scan '      - name: x\n        env:\n          DOCKERHUB_TOKEN: \${{ secrets.DOCKERHUB_TOKEN }}\n        run: bash bin/install-scanner.sh cosign\n'"
+probe scan_other_secret "is not in the closed env_names list" "a stored secret of another name (X_KEY) in a step of scan" \
+  "jstep $REL scan '      - name: x\n        env:\n          X_KEY: \${{ secrets.X_KEY }}\n        run: bash bin/install-scanner.sh cosign\n'"
+probe scan_second_login "is allowed in job scan only" "DOCKERHUB_SCOUT_TOKEN and DOCKERHUB_USERNAME in a second step of scan" \
+  "jstep $REL scan '      - name: x\n        env:\n          DOCKERHUB_USERNAME: \${{ secrets.DOCKERHUB_USERNAME }}\n          DOCKERHUB_SCOUT_TOKEN: \${{ secrets.DOCKERHUB_SCOUT_TOKEN }}\n        run: docker login docker.io --password-stdin\n'"
+probe scan_hub_step_other_run "is allowed in job scan only" "the two scan names in a step of scan that runs no docker login" \
+  "jstep $REL scan '      - name: x\n        env:\n          DOCKERHUB_USERNAME: \${{ secrets.DOCKERHUB_USERNAME }}\n          DOCKERHUB_SCOUT_TOKEN: \${{ secrets.DOCKERHUB_SCOUT_TOKEN }}\n        run: bash bin/install-scanner.sh cosign\n'"
+probe scan_hub_step_extra_env "is allowed in job scan only" "the two scan names beside a third env entry in a step of scan" \
+  "jstep $REL scan '      - name: x\n        env:\n          DOCKERHUB_USERNAME: \${{ secrets.DOCKERHUB_USERNAME }}\n          DOCKERHUB_SCOUT_TOKEN: \${{ secrets.DOCKERHUB_SCOUT_TOKEN }}\n          X_KEY: \${{ secrets.X_KEY }}\n        run: docker login docker.io --password-stdin\n'"
+probe scan_direct_signer "signs" "a direct provenance signer call (cosign attest) added to a step of scan: the stage grammar no longer visits scan, the direct signer-call scan still does" \
+  "jstep $REL scan '      - name: x\n        run: cosign attest --yes --type slsaprovenance1 --predicate p.json \"\$IMG\"\n'"
 probe secret_in_if "stored secret outside" "a stored secret read in a step condition of Release" \
   "repl .github/workflows/release.yml '      - name: release-publish under Witness\n' '      - name: release-publish under Witness\n        if: \${{ secrets.DOCKERHUB_TOKEN != \"\" }}\n'"
 rowruns() { python3 -c 'import json,sys; p=".github/policy/chain-scripts.json"; d=json.load(open(p))
@@ -5368,7 +5388,7 @@ for jn in NEED_GO + ("sign", "release", "live-test-release"):
     case("the exact step the earlier round allowed (pinned digest, go-version-file go.mod, cache false) added to job %s is refused" % jn, True, mut(lambda d: d["jobs"][jn]["steps"].insert(1, step())))
 case("a floating tag is refused", True, mut(lambda d: d["jobs"]["build-apk"]["steps"].insert(1, {"uses": "actions/setup-go@v7"})))
 case("setup-go with another digest is refused", True, mut(lambda d: d["jobs"]["check"]["steps"].insert(1, {"uses": "actions/setup-go@" + "1" * 40 + " # v7.0.0"})))
-case("setup-go called as a job-level reusable workflow is refused", True, mut(lambda d: d["jobs"]["release-compare"].update({"uses": "actions/setup-go@v7"})))
+case("setup-go called as a job-level reusable workflow is refused", True, mut(lambda d: d["jobs"]["compare"].update({"uses": "actions/setup-go@v7"})))
 case("a Go job whose pinned installer line is gone is refused", True, mut(lambda d: d["jobs"]["build-apk"].update({"steps": [x for x in d["jobs"]["build-apk"]["steps"] if str(x.get("run", "")).strip() != "bash bin/install-scanner.sh go"]})))
 case("a Go job with the installer line twice is refused", True, mut(lambda d: d["jobs"]["check"]["steps"].insert(1, {"run": "bash bin/install-scanner.sh go"})))
 for label, ok_, got in out:

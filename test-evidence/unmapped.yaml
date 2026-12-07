@@ -123,3 +123,5 @@ unmapped:
     reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
   - ac: REQ-VEND-001-AC21
     reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-REL-004-AC12
+    reason: "left cache on Dec 7 2026: its subject, the daily rescan workflow, is deleted; the rule lives on in cache-internal's README, not in this repository"
