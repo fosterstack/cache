@@ -31,21 +31,20 @@ done
 # Every signature Sign made must verify before any login or push (bin/release-sign-verify.sh exits 1 and names the file when one does not).
 bash bin/release-sign-verify.sh
 
+# The logins live in a private auth file of this step, removed when it ends (round 1 F2): skopeo would otherwise save credentials in the runner's
+# shared auth file, where a later step without the secret could still use them.
+private=$(mktemp -d)
+[ -n "$private" ] && [ -d "$private" ] || { echo "release-publish: no private credential directory: refusing to log in" >&2; exit 1; }
+export REGISTRY_AUTH_FILE="$private/auth.json"
+trap 'rm -rf "$private"' EXIT
 digest_of() {
-  local out
-  if out=$(crane digest "$1" 2>&1); then printf '%s\n' "$out"
-  elif [[ "$out" == *NAME_UNKNOWN* || "$out" == *MANIFEST_UNKNOWN* ]]; then echo none
-  else echo "release-publish: cannot read $1: $out" >&2; return 1; fi
+  local err
+  if err=$(skopeo inspect --raw "docker://$1" 2>&1 > "$private/manifest"); then echo "sha256:$(sha256sum < "$private/manifest" | cut -d" " -f1)"
+  elif [[ "$err" == *"manifest unknown"* || "$err" == *"name unknown"* ]]; then echo none
+  else echo "release-publish: cannot read $1: $err" >&2; return 1; fi
 }
-
-# The logins live in a private DOCKER_CONFIG of this step, removed when it ends (round 1 F2): crane saves credentials in the runner's shared
-# ~/.docker/config.json, where a later step without the secret could still use them.
-DOCKER_CONFIG=$(mktemp -d)
-[ -n "$DOCKER_CONFIG" ] && [ -d "$DOCKER_CONFIG" ] || { echo "release-publish: no private credential directory: refusing to log in" >&2; exit 1; }
-export DOCKER_CONFIG
-trap 'rm -rf "$DOCKER_CONFIG"' EXIT
-crane auth login ghcr.io -u "${GITHUB_ACTOR:-fosterstack}" --password-stdin <<< "$GH_TOKEN"
-crane auth login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin <<< "$DOCKERHUB_TOKEN"
+skopeo login ghcr.io -u "${GITHUB_ACTOR:-fosterstack}" --password-stdin <<< "$GH_TOKEN"
+skopeo login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin <<< "$DOCKERHUB_TOKEN"
 
 plan=("production:$ver" "fips:$ver-fips")
 # The highest released version: ghcr.io's plain X.Y.Z tags with this version counted as released (highest_now), or only those of one X.Y line (highest_now X.Y.).
@@ -54,8 +53,8 @@ plan=("production:$ver" "fips:$ver-fips")
 # race, a retry or a diverged mirror is caught by verify_end_state below, which every final run ends with.
 highest_now() {
   local existing
-  if existing=$(crane ls "ghcr.io/$repo" 2>&1); then :
-  elif [[ "$existing" == *NAME_UNKNOWN* ]]; then existing=""
+  if existing=$(skopeo list-tags "docker://ghcr.io/$repo" 2>&1); then existing=$(jq -r '.Tags[]' <<< "$existing")
+  elif [[ "$existing" == *"name unknown"* ]]; then existing=""
   else echo "release-publish: cannot list the tags of ghcr.io/$repo: $existing" >&2; return 1; fi
   printf '%s\n' "$existing" | jq -R -s -r --arg cur "$ver" --arg pre "${1:-}" 'split("\n") | map(select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))) + [$cur] | map(select(startswith($pre))) | map({s: ., k: (split(".") | map(tonumber))}) | max_by(.k) | .s'
 }
@@ -96,7 +95,7 @@ for host in ghcr.io docker.io; do
   for entry in "${plan[@]}"; do
     ref="$host/$repo:${entry#*:}"
     want="$prod"; [ "${entry%%:*}" = fips ] && want="$fips"
-    crane push "images/${entry%%:*}" "$ref"
+    skopeo copy --all --preserve-digests "oci:images/${entry%%:*}" "docker://$ref"
     got=$(digest_of "$ref")
     if [ "$got" != "$want" ]; then echo "release-publish: $ref differs: the registry shows $got, Build attested $want" >&2; exit 1; fi
   done
@@ -105,7 +104,7 @@ for host in ghcr.io docker.io; do
   if [ "$highest" = "$ver" ]; then
     for fl in "${ver%%.*}" latest; do
       ref="$host/$repo:$fl"
-      crane push "images/production" "$ref"
+      skopeo copy --all --preserve-digests "oci:images/production" "docker://$ref"
       got=$(digest_of "$ref")
       if [ "$got" != "$prod" ]; then echo "release-publish: $ref differs: the registry shows $got, Build attested $prod" >&2; exit 1; fi
     done

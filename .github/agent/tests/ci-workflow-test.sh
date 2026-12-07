@@ -617,21 +617,21 @@ def check(name, base):
         vt = find(steps, lambda s: run_of(s).strip() == "bash bin/version-script-test.sh", "of the version suite (the test steps)")
         pull = find(steps, lambda s: run_of(s).strip() == ARCHIVE_PULL, "running exactly `%s`" % ARCHIVE_PULL)
         go = find(steps, both(step_run(tool=("install-scanner.sh", "go"))), "installing go with bin/install-scanner.sh on both chips (the lint step's amd64-only install does not count)")
-        crane = find(steps, both(step_run(tool=("install-scanner.sh", "crane"))), "installing crane with bin/install-scanner.sh")
+        if any(step_run(tool=("install-scanner.sh", "crane"))(s) or step_run(tool=("install-scanner.sh", "aws-cli"))(s) for s in steps): fail("the build job installs crane or the aws CLI: it uses the runner's own tools (skopeo, aws)")
         mel = find(steps, both(step_run(tool=("install-build-tools.sh", "melange"))), "installing melange with bin/install-build-tools.sh")
         bw = find(steps, lambda s: run_of(s).strip().startswith("python3 -I bin/install-host-bwrap.py"), "running python3 -I bin/install-host-bwrap.py")
         build = find(steps, lambda s: run_of(s).strip() == "bash .github/scripts/build.sh apk", "running exactly `bash .github/scripts/build.sh apk`")
         up = find(steps, step_uses("actions/upload-artifact", name="apk-${{ matrix.chip }}", path="out"), "uploading the artifact apk-${{ matrix.chip }} from path out")
-        for label, i in (("archive pull", pull), ("go", go), ("crane", crane), ("melange", mel), ("host bwrap", bw), ("build.sh apk", build), ("apk upload", up)):
+        for label, i in (("archive pull", pull), ("go", go), ("melange", mel), ("host bwrap", bw), ("build.sh apk", build), ("apk upload", up)):
             if i < vt: fail("the %s step is before the test steps" % label)
             if NOCHIP in str(steps[i].get("if", "")): fail("the %s step has a chip condition: both chips build" % label)
-        if not (max(go, crane, mel) < build and pull < bw < build and pull < build): fail("the tools and the archive are not ready before build.sh apk")
+        if not (max(go, mel) < build and pull < bw < build and pull < build): fail("the tools and the archive are not ready before build.sh apk")
         if not build < up: fail("the apk upload is not after build.sh apk")
         # the build block sits after the test steps (the version suite and the two suites of D5) and before the amd64-only block: lint, govulncheck and CodeQL leave files behind, and the build refuses a modified tree
         chipped = [i for i, s in enumerate(steps) if NOCHIP in str(s.get("if", ""))]
         if not chipped: fail("no amd64-only steps to place the build block before")
-        if max(up, go, crane, mel, pull, bw, build) > min(chipped): fail("the build block is not before the amd64-only steps (lint, govulncheck, CodeQL leave files behind; the build refuses a modified tree)")
-        blk = min(go, crane, mel, pull, bw, build)
+        if max(up, go, mel, pull, bw, build) > min(chipped): fail("the build block is not before the amd64-only steps (lint, govulncheck, CodeQL leave files behind; the build refuses a modified tree)")
+        blk = min(go, mel, pull, bw, build)
         for cmd in ("bash .github/agent/tests/ci-workflow-test.sh", "bash bin/rescan-statement-test.sh"):
             k = find(steps, lambda s, cmd=cmd: run_of(s).strip() == cmd, "running exactly `%s`" % cmd)
             if not k < blk: fail("the step of `%s` is not before the build block" % cmd)
@@ -654,7 +654,7 @@ def check(name, base):
         for w in ("crane push", "crane copy", "crane cp", "crane tag", "docker/", "docker login"):
             if w in ctext: fail("the candidate job has %r: the push is skopeo's, and no docker login action" % w)
         apko = find(steps, step_run(tool=("install-build-tools.sh", "apko")), "installing apko with bin/install-build-tools.sh")
-        crane = find(steps, step_run(tool=("install-scanner.sh", "crane")), "installing crane with bin/install-scanner.sh")
+        if any(step_run(tool=("install-scanner.sh", "crane"))(s) or step_run(tool=("install-scanner.sh", "aws-cli"))(s) for s in steps): fail("the candidate job installs crane or the aws CLI: the push is the runner's skopeo")
         pull = find(steps, lambda s: run_of(s).strip() == ARCHIVE_PULL, "running exactly `%s`" % ARCHIVE_PULL)
         dla = find(steps, step_uses("actions/download-artifact", name="apk-amd64", path="apk"), "downloading apk-amd64 into path apk")
         dlr = find(steps, step_uses("actions/download-artifact", name="apk-arm64", path="apk"), "downloading apk-arm64 into path apk")
@@ -664,7 +664,7 @@ def check(name, base):
         lay = find(steps, step_run("bin/layout-archive.sh"), "making the image tars with bin/layout-archive.sh")
         gs = find(steps, step_run("bin/grype-scan.sh", "dist/"), "running bin/grype-scan.sh on the tars and the dist archives")
         osv = find(steps, step_run("osv-scanner scan", "--archive", "tools/requirements/go.mod"), "running osv-scanner scan (image, with --archive) over the image tars and (source) over go.mod and tools/requirements/go.mod")
-        if not max(apko, crane, pull, dla, dlr) < build: fail("a tool, the archive or an apk download comes after build.sh image")
+        if not max(apko, pull, dla, dlr) < build: fail("a tool, the archive or an apk download comes after build.sh image")
         if not (build < lay < gs and build < gi < gs): fail("the scan is not after the image build and the grype install")
         if not (lay < osv and oi < osv and build < oi): fail("the OSV-Scanner step is not after the tars and the osv-scanner install")
         osv_behaviour(steps[osv], c)
@@ -820,7 +820,7 @@ def gen(base):
          "    strategy:", "      fail-fast: false", "      matrix:", "        chip: [amd64, arm64]", "        include:", "          - chip: amd64", "            runner: ubuntu-24.04",
          "          - chip: arm64", "            runner: ubuntu-24.04-arm", "    permissions:", "      contents: read", "      security-events: write", "    steps:"]
     BLOCK = ["      - name: ci-workflow-test", "        run: bash .github/agent/tests/ci-workflow-test.sh", "      - name: rescan-statement-test", "        run: bash bin/rescan-statement-test.sh",
-          "      - name: build - install go", "        run: bash bin/install-scanner.sh go", "      - name: build - install crane", "        run: bash bin/install-scanner.sh crane",
+          "      - name: build - install go", "        run: bash bin/install-scanner.sh go",
           "      - name: build - install melange", "        run: bash bin/install-build-tools.sh melange",
           "      - name: build - pull the archive", "        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive",
           "      - name: build - host bwrap", "        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools",
@@ -845,7 +845,7 @@ def gen(base):
     L += ["  candidate:", "    name: candidate", "    needs: build", "    if: %s" % CIF, "    runs-on: ubuntu-24.04", "    permissions:", "      contents: write", "      packages: write",
           "    env:", "      PACKAGE: ghcr.io/fosterstack/cache-candidates", "    steps:",
           "      - uses: actions/checkout@%s %s" % (SHA["actions/checkout"], ACTIONS["actions/checkout"]),
-          "      - name: apko", "        run: bash bin/install-build-tools.sh apko", "      - name: crane", "        run: bash bin/install-scanner.sh crane",
+          "      - name: apko", "        run: bash bin/install-build-tools.sh apko",
           "      - name: archive", "        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive",
           "      - uses: " + DL, "        with:", "          name: apk-amd64", "          path: apk", "      - uses: " + DL, "        with:", "          name: apk-arm64", "          path: apk",
           "      - name: images", "        run: bash .github/scripts/build.sh image",
@@ -970,8 +970,10 @@ def mut(kind, base):
     elif kind == "d-witness": sub("run: bash .github/scripts/build.sh apk", "run: witness run -- bash .github/scripts/build.sh apk")
     elif kind == "d-no-bwrap": sub("      - name: build - host bwrap\n        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools\n", "")
     elif kind == "d-no-melange": sub("      - name: build - install melange\n        run: bash bin/install-build-tools.sh melange\n", "")
-    elif kind == "d-no-crane": sub("      - name: build - install crane\n        run: bash bin/install-scanner.sh crane\n", "")
-    elif kind == "d-go-amd-only": sub("        run: bash bin/install-scanner.sh go\n      - name: build - install crane", "        run: bash bin/install-scanner.sh go\n        if: matrix.chip == 'amd64'\n      - name: build - install crane")
+    elif kind == "d-crane": sub("      - name: build - install melange\n", "      - name: build - install crane\n        run: bash bin/install-scanner.sh crane\n      - name: build - install melange\n")
+    elif kind == "d-aws-cli": sub("      - name: build - install melange\n", "      - name: build - install aws\n        run: bash bin/install-scanner.sh aws-cli\n      - name: build - install melange\n")
+    elif kind == "c-crane-install": sub("      - name: archive\n", "      - name: crane\n        run: bash bin/install-scanner.sh crane\n      - name: archive\n")
+    elif kind == "d-go-amd-only": sub("        run: bash bin/install-scanner.sh go\n      - name: build - install melange", "        run: bash bin/install-scanner.sh go\n        if: matrix.chip == 'amd64'\n      - name: build - install melange")
     elif kind == "d-build-chip": sub("        run: bash .github/scripts/build.sh apk\n", "        run: bash .github/scripts/build.sh apk\n        if: matrix.chip == 'arm64'\n")
     elif kind == "d-build-before-pull":
         a = "      - name: build - the apks\n        run: bash .github/scripts/build.sh apk\n"; sub(a, ""); sub("      - name: build - install go\n", a + "      - name: build - install go\n")
@@ -1220,7 +1222,9 @@ broken d-upload-path d2 "D2 an apk artifact from another path is refused"
 broken d-witness d2 "D2 witness anywhere in ci.yml is refused"
 broken d-no-bwrap d2 "D2 no install-host-bwrap step is refused"
 broken d-no-melange d2 "D2 no melange install is refused"
-broken d-no-crane d2 "D2 no crane install in ci is refused"
+broken d-crane d2 "R1 a crane install in the ci build job is refused (the runner has skopeo)"
+broken d-aws-cli d2 "R2 an aws-cli install in the ci build job is refused (the runner has aws)"
+broken c-crane-install d3 "R1 a crane install in the candidate job is refused"
 broken d-go-amd-only d2 "D2 go installed on amd64 only is refused (both chips build)"
 broken d-build-chip d2 "D2 build.sh apk on one chip only is refused"
 broken d-build-before-pull d2 "D2 build.sh apk before the archive pull is refused"

@@ -31,9 +31,17 @@ journal_push() {   # <dst ref>
   printf '%s\n' "$1" >> "${PUSHED_LOG:?}"
 }
 
+digest_of() {   # <ref>: the digest of the manifest the registry holds there
+  local m rc
+  m=$(mktemp) && skopeo inspect --raw "docker://$1" > "$m" && echo "sha256:$(sha256sum < "$m" | cut -d" " -f1)"
+  rc=$?
+  rm -f "$m"
+  return $rc
+}
+
 push_copy() {   # <src> <dst>
   journal_push "$2" || return 1
-  crane copy "$1" "$2"
+  skopeo copy --all --preserve-digests "docker://$1" "docker://$2"
 }
 
 # The Scout fixture is pushed from an OCI layout directory; the digest that
@@ -42,8 +50,8 @@ copy_candidate() {   # <layout dir> <dst ref> <attested digest>
   local layout=$1 dst=$2 want=$3 got
   [[ "$want" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "::error::the attested digest of ${dst} is malformed" >&2; return 1; }
   journal_push "$dst" || return 1
-  crane push "$layout" "$dst" || return 1
-  got=$(crane digest "$dst") || return 1
+  skopeo copy --all --preserve-digests "oci:$layout" "docker://$dst" || return 1
+  got=$(digest_of "$dst") || return 1
   [ "$got" = "$want" ] || { echo "::error::${dst} came out as ${got}, Build attested ${want}" >&2; return 1; }
 }
 
@@ -240,7 +248,7 @@ scout_judge() {   # <before> <after> <cve> <what>: bin/scout-selfcheck.py's verd
 # Whatever way scout_leg_run ends, no Docker Hub credential outlives it: a login still open is logged out and both tokens leave the environment (Codex-free review
 # rounds 1-2). The per-phase flags keep the successful path to exactly one login and one logout of each.
 scout_creds_out() {
-  if [ "${HUB_PUSH_IN:-0}" = 1 ]; then crane auth logout index.docker.io >/dev/null 2>&1 || echo "::warning::the Docker Hub push login could not be logged out" >&2; fi
+  if [ "${HUB_PUSH_IN:-0}" = 1 ]; then skopeo logout index.docker.io >/dev/null 2>&1 || echo "::warning::the Docker Hub push login could not be logged out" >&2; fi
   if [ "${HUB_SCOUT_IN:-0}" = 1 ]; then docker logout docker.io >/dev/null 2>&1 || echo "::warning::the Docker Hub Scout login could not be logged out" >&2; fi
   HUB_PUSH_IN=0; HUB_SCOUT_IN=0
   unset DOCKERHUB_TEST_PUSH_TOKEN DOCKERHUB_SCOUT_TOKEN
@@ -271,10 +279,10 @@ scout_leg_run() {
   # only while Scout scans. The user name is the Docker Hub namespace, public (it is in the repository name); neither token is ever on a command line, and the page's
   # commands run in an environment without any of them (bin/vex-live-test.py guide).
   HUB_PUSH_IN=1
-  printf '%s' "$DOCKERHUB_TEST_PUSH_TOKEN" | crane auth login index.docker.io -u "$DOCKERHUB_TEST_USERNAME" --password-stdin || return 1
+  printf '%s' "$DOCKERHUB_TEST_PUSH_TOKEN" | skopeo login index.docker.io -u "$DOCKERHUB_TEST_USERNAME" --password-stdin || return 1
   # (1) the pinned fixture is a single image: wrapped in an index, it gets our attestation like a release does (one child per platform), and goes to the test repository
   rm -rf scout-fixture || return 1
-  crane pull --format oci "$FIXTURE_SRC" scout-fixture || return 1
+  skopeo copy --all "docker://$FIXTURE_SRC" oci:scout-fixture || return 1
   python3 "$GITHUB_WORKSPACE/bin/vex-live-test.py" wrap-index --layout scout-fixture >/dev/null || return 1
   python3 "$GITHUB_WORKSPACE/bin/vex-live-test.py" scout-vex --openvex "$vexfile" --images images.json --fixture-digest "$FIX" --cve "$CVE" \
     --repository "docker.io/${DH_REPO}" --out scout-fixture.vex.json || return 1
@@ -283,8 +291,8 @@ scout_leg_run() {
   copy_candidate scout-fixture "${dh}:${RUN}-fixture-vex" "$fx_f" || return 1
   # (2) our production image: the published image copied by digest
   push_copy "ghcr.io/fosterstack/cache@${prod}" "${dh}:${RUN}-production" || return 1
-  [ "$(crane digest "${dh}:${RUN}-production")" = "$prod" ] || { echo "::error::the production copy does not keep its digest" >&2; return 1; }
-  crane auth logout index.docker.io || return 1
+  [ "$(digest_of "${dh}:${RUN}-production")" = "$prod" ] || { echo "::error::the production copy does not keep its digest" >&2; return 1; }
+  skopeo logout index.docker.io || return 1
   HUB_PUSH_IN=0
   unset DOCKERHUB_TEST_PUSH_TOKEN      # gone from the environment too: nothing that runs from here on (a scan, the page's Scout block) can see it
   HUB_SCOUT_IN=1
@@ -358,7 +366,7 @@ prod=$(python3 "$GITHUB_WORKSPACE/bin/vex-live-test.py" state --state state.env 
 # the release's images, as the verified manifest names them, and their linux children
 for v in production fips; do
   d=$(jq -er --arg v "$v" '.images[] | select(.variant == $v) | .digest' release-manifest.verified.json)
-  kids=$(crane manifest "ghcr.io/fosterstack/cache@${d}" \
+  kids=$(skopeo inspect --raw "docker://ghcr.io/fosterstack/cache@${d}" \
     | jq -c '[.manifests[] | select(.platform.os == "linux") | {key: ("linux/" + .platform.architecture), value: .digest}] | from_entries')
   jq --arg v "$v" --arg d "$d" --argjson k "$kids" '. + {($v): {index: $d, children: $k}}' images.json > images.tmp
   mv images.tmp images.json
@@ -371,8 +379,8 @@ if [ "$MODE" = release ]; then   # a just-published release: the downloaded file
 fi
 
 # --- push by digest to the two test repositories: our two images and the fixture (REQ-SCAN-012-AC2)
-aws ecr get-login-password --region "$REGION" | crane auth login "${ECR%%/*}" -u AWS --password-stdin
-gcloud auth print-access-token | crane auth login "${GAR%%/*}" -u oauth2accesstoken --password-stdin
+aws ecr get-login-password --region "$REGION" | skopeo login "${ECR%%/*}" -u AWS --password-stdin
+gcloud auth print-access-token | skopeo login "${GAR%%/*}" -u oauth2accesstoken --password-stdin
 gcloud auth print-access-token | docker login "${GAR%%/*}" -u oauth2accesstoken --password-stdin
 for v in production fips; do
   d=$(jq -r --arg v "$v" '.[$v].index' images.json)
@@ -388,7 +396,7 @@ push_copy "$FIXTURE_SRC" "${ECR}:${RUN}-fixture"
 push_copy "$FIXTURE_SRC" "${GAR}/cache:${RUN}-fixture"
 while read -r ref; do
   case "$ref" in *-fixture) want=$FIX ;; *) want=$(jq -r --arg v "${ref##*-}" '.[$v].index' images.json) ;; esac
-  [ "$(crane digest "$ref")" = "$want" ] || { echo "::error::${ref} does not keep its digest" >&2; exit 1; }
+  [ "$(digest_of "$ref")" = "$want" ] || { echo "::error::${ref} does not keep its digest" >&2; exit 1; }
 done < "$PUSHED_LOG"
 
 # --- what every service reports for the fixture, before any statement is loaded

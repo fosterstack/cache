@@ -144,15 +144,19 @@ mk = users[0] if len(users) == 1 else -1
 if "archive-push.sh" in alltext or "archive-pull.sh" in alltext:
     bad.append("AC27: the workflow calls archive-push.sh or archive-pull.sh (refresh.sh does)")
 # W4: the tools, the login, the one refresh.sh call
-inst = {n: idx(n) for n in ("bin/install-build-tools.sh apko", "bin/install-scanner.sh crane", "bin/install-scanner.sh go")}
+inst = {n: idx(n) for n in ("bin/install-build-tools.sh apko", "bin/install-scanner.sh go")}
+if "crane" in alltext or "aws-cli" in alltext:
+    bad.append("R5: the workflow names crane or the aws CLI: it uses the runner's skopeo")
 for n, k in inst.items():
     if not k:
         bad.append("AC44: %s is not run" % n)
 if "curl " in alltext or "wget " in alltext or any(str(s.get("uses", "")).startswith("actions/setup-go@") for s in steps):
     bad.append("AC44: a tool is installed by hand with curl or wget, or by a floating action")
-login = [k for k, r in enumerate(runs) if "crane auth login ghcr.io" in r]
-if len(login) != 1 or "github.token" not in str(steps[login[0]]) or "steps.app-token" in str(steps[login[0]]):
-    bad.append("AC44: the registry login is not done once with the job's own token")
+login = [k for k, r in enumerate(runs) if "skopeo login ghcr.io" in r]
+if len(login) != 1 or "github.token" not in str(steps[login[0]].get("env")) or "steps.app-token" in str(steps[login[0]]):
+    bad.append("AC44: the registry login is not done once with the job's own token, handed in through env:")
+elif "${{" in runs[login[0]] or '--username "$GITHUB_ACTOR"' not in runs[login[0]] or "--password-stdin" not in runs[login[0]]:
+    bad.append("R5: the login is not `skopeo login ghcr.io --username \"$GITHUB_ACTOR\" --password-stdin` with the token only in env (never in the script text)")
 calls = idx(".github/scripts/refresh.sh")
 if len(calls) != 1 or alltext.count(".github/scripts/refresh.sh") != 1:
     bad.append("AC44: refresh.sh is not run exactly once")
@@ -174,8 +178,6 @@ else:
     for n, k in inst.items():
         if k and not (k[0] < ri):
             bad.append("AC44: %s does not come before refresh.sh" % n)
-    if inst["bin/install-scanner.sh crane"] and login and not inst["bin/install-scanner.sh crane"][0] <= login[0]:
-        bad.append("AC44: crane is not installed before the login")
     if mk != -1 and not mk > ri:
         bad.append("AC29: the pull request step does not come after refresh.sh")
     if mint and mk != -1 and steps.index(mint[0]) > mk:
@@ -380,8 +382,10 @@ case_ app-packages-write        bad y "[s['with'].__setitem__('permission-packag
 case_ token-to-lookup           bad y "S('gh pr list').setdefault('env', {})['GH_TOKEN'] = '$TOK'"
 case_ token-to-refresh-step     bad y "S('.github/scripts/refresh.sh').setdefault('env', {})['GH_TOKEN'] = '$TOK'"
 case_ token-to-extra-step       bad y "ST.append({'name': 'x', 'env': {'GH_TOKEN': '$TOK'}, 'run': 'true'})"
-case_ token-to-login            bad y "S('crane auth login').setdefault('env', {})['T'] = '$TOK'"
-case_ login-with-app-token      bad y "rep('crane auth login', 'github.token', 'steps.app-token.outputs.token'); S('crane auth login').setdefault('env', {})['X'] = '$TOK'"
+case_ token-to-login            bad y "S('skopeo login').setdefault('env', {})['T'] = '$TOK'"
+case_ login-with-app-token      bad y "s = S('skopeo login'); s['env'] = {k: '\${{ steps.app-token.outputs.token }}' for k in s['env']}"
+case_ login-token-in-script     bad y "s = S('skopeo login'); s['run'] = s['run'].replace('\"\$REGISTRY_TOKEN\"', '\"\${{ github.token }}\"'); s['env'] = {}"
+case_ login-password-on-argv    bad y "rep('skopeo login', '--password-stdin', '--password x')"
 case_ app-token-never-minted    bad y "ST[:] = [s for s in ST if not str(s.get('uses','')).startswith('actions/create-github-app-token@')]"
 # AC15 / W3: the open pull request stops the run with success; an unreadable list fails it
 case_ lookup-removed            bad y "rep('gh pr list', 'gh pr list', 'echo list')"
@@ -400,11 +404,12 @@ case_ later-steps-not-guarded   bad y "a = S('gh pr list'); b = S('.github/scrip
 if a is b: raise Skip('one step')
 [s.pop('if', None) for s in ST[ST.index(a) + 1:]]"
 # W4: the tools, the login, one refresh.sh call
-case_ crane-by-curl             bad y "rep('install-scanner.sh crane', 'bin/install-scanner.sh crane', 'curl -L https://example.invalid/crane -o /usr/local/bin/crane')"
+case_ crane-installed           bad y "ST.insert(2, {'name': 'crane', 'run': 'bash bin/install-scanner.sh crane'})"
+case_ login-by-crane            bad y "rep('skopeo login', 'skopeo login', 'crane auth login')"
 case_ apko-by-wget              bad y "rep('install-build-tools.sh apko', 'bin/install-build-tools.sh apko', 'wget -O /usr/local/bin/apko https://example.invalid/apko; true')"
 case_ go-not-pinned             bad y "rep('install-scanner.sh go', 'bin/install-scanner.sh go', 'true')"
 case_ setup-go-action           bad y "ST.insert(2, {'uses': 'actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e', 'with': {'go-version': '1.27'}})"
-case_ login-removed             bad y "rep('crane auth login', 'crane auth login ghcr.io', 'true')"
+case_ login-removed             bad y "rep('skopeo login', 'skopeo login ghcr.io', 'true')"
 case_ refresh-run-twice         bad y "s = S('.github/scripts/refresh.sh'); s['run'] = s['run'] + '\n./.github/scripts/refresh.sh --repo-dir . --go-root /x --summary /y\n'"
 case_ refresh-no-go-root        bad y "rep('.github/scripts/refresh.sh', '--go-root', '--no-go-root')"
 case_ refresh-no-summary        bad y "rep('.github/scripts/refresh.sh', '--summary', '--no-summary')"

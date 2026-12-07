@@ -46,5 +46,5 @@ tmp=$(/usr/bin/mktemp -d "$out.partial.XXXXXX")
 cleanup() { /bin/rm -rf "$tmp"; }
 trap cleanup EXIT
 
-/usr/local/bin/crane pull --format oci "$art" "$tmp/layout" || die "crane pull of $art failed" 1
+/usr/bin/skopeo copy "docker://$art" "oci:$tmp/layout" || die "skopeo copy of $art failed" 1
 /usr/bin/python3 -I -B bin/archive-verify.py unpack --pointer "$pointer" --layout "$tmp/layout" --out "$out" || exit $?

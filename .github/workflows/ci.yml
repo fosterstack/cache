@@ -213,9 +213,6 @@ jobs:
       - name: install melange (pinned by checksum)
         if: github.ref_name != 'main'
         run: bash bin/install-build-tools.sh melange
-      - name: install crane (pinned by checksum)
-        if: github.ref_name != 'main'
-        run: bash bin/install-scanner.sh crane
       - name: pull the archive by its committed digest
         if: github.ref_name != 'main'
         run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
@@ -283,8 +280,6 @@ jobs:
           fetch-depth: 0
       - name: install apko (pinned by checksum)
         run: bash bin/install-build-tools.sh apko
-      - name: install crane (pinned by checksum)
-        run: bash bin/install-scanner.sh crane
       - name: pull the archive by its committed digest
         run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

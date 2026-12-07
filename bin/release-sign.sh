@@ -49,7 +49,7 @@ for host in ghcr.io docker.io; do
   done
 done
 # cosign attach cannot write a Sigstore bundle (pinned cosign 3.1.3: "invalid payloadType"), so the bundle, with its Rekor entry, is the
-# one layer of an OCI referrer manifest in a layout, and crane push keeps the manifest's subject.
+# one layer of an OCI referrer manifest in a layout, and skopeo copy keeps the manifest's subject.
 # write_referrer_layout BUNDLE SUBJECT-MANIFEST-FILE DIGEST DIR
 write_referrer_layout() {
   local bundle=$1 subject=$2 digest=$3 dir=$4 type blobs layer manifest
@@ -72,7 +72,7 @@ write_referrer_layout() {
 # the guide's own check, so a bundle without its Rekor entry is never left on a public digest unnoticed
 # attach_manifest LAYOUT REF@DIGEST
 attach_manifest() {
-  crane push "$1" "${2%@*}@$(jq -r '.manifests[0].digest' "$1/index.json")" &&
+  skopeo copy --all --preserve-digests "oci:$1" "docker://${2%@*}@$(jq -r '.manifests[0].digest' "$1/index.json")" &&
     cosign verify-attestation --key "$pub" --type https://fosterstack.com/attestations/release-manifest/v1 "$2" > /dev/null
 }
 # the release manifest, attached to each public digest: the attestation Sign made (a bundle with its Rekor entry)
@@ -81,7 +81,7 @@ for host in ghcr.io docker.io; do
     v="${pair%%:*}"; d="${pair#*:}"; ref="$host/$repo@$d"
     att="$signed/images/$host/$v.attestation.bundle"
     jq -e --arg d "${d#sha256:}" --slurpfile m release-metadata/release-manifest.json '(.dsseEnvelope.payload | @base64d | fromjson) as $s | $s.subject[0].digest.sha256 == $d and $s.predicate == $m[0]' "$att" > /dev/null || { echo "release-sign: $att is not the attestation of release-manifest.json for $ref" >&2; exit 1; }
-    crane manifest "$ref" > "$scratch/$host-$v.subject"
+    skopeo inspect --raw "docker://$ref" > "$scratch/$host-$v.subject"
     write_referrer_layout "$att" "$scratch/$host-$v.subject" "$d" "$scratch/$host-$v.layout"
     if [ "$host" = ghcr.io ]; then
       attach_manifest "$scratch/$host-$v.layout" "$ref" ||

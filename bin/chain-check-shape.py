@@ -462,7 +462,7 @@ def signcheck(path):
         bad.append("sign-check must run `bash bin/release-signatures.sh` once, after the staged signing, with no step if (the job-level guard S decides)")
     if recs and signs and (min(i for i, _ in signs) < recs[0][0] or any(not (s.get("uses") or "").startswith("actions/upload-artifact@") for s in steps[max(sig + [i for i, _ in signs]) + 1:])):
         bad.append("sign-check must sign after sign-records and upload last")
-    other = [r for i, r in runs if "sign-records" not in r and "witness-sign-staged" not in r and r not in ("bash bin/install-scanner.sh aws-cli", "printf '%s' \"$DIGESTS\" > digests.json", "bash bin/release-signatures.sh")]
+    other = [r for i, r in runs if "sign-records" not in r and "witness-sign-staged" not in r and r not in ("printf '%s' \"$DIGESTS\" > digests.json", "bash bin/release-signatures.sh")]
     if other:
         bad.append("sign-check runs a command that is not listed: %s" % other)
     return bad
