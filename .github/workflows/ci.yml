@@ -361,7 +361,13 @@ jobs:
           o "go.mod" "" "" source go.mod   # one call per module: a module with an empty inventory fails on its own
           o "tools/requirements/go.mod" "" "" source tools/requirements/go.mod
           exit "$rc"
-      # The push comes last, after both scanners passed.
+      # bin/check-fips.sh as it is, on this run's own images (REQ-REL-004-AC11): the -fips image must refuse a TLS 1.2 handshake without the Extended Master Secret (REQ-CHAIN-006-AC19). It needs docker, openssl and jq, which the runner has; the runner's own chip is the image it starts.
+      - name: the -fips image refuses a TLS 1.2 handshake without EMS
+        run: |
+          set -euo pipefail
+          jq -n --arg p "$(cat out/production.digest)" --arg f "$(cat out/fips.digest)" '{"image-production": $p, "image-fips": $f}' > "$RUNNER_TEMP/digests.json"
+          bash bin/check-fips.sh --images out --digests "$RUNNER_TEMP/digests.json" --out "$RUNNER_TEMP/fips-check"
+      # The push comes last, after both scanners and the EMS check passed.
       - name: push the candidate images to the private package
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
         env:

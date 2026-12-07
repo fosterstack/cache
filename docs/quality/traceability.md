@@ -17,7 +17,7 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 | Metric | Value |
 |---|---|
 | Active requirements | 104 |
-| Acceptance criteria | 516 |
+| Acceptance criteria | 517 |
 | Release-blocking ACs | 173 |
 | ACs with mapped evidence | 503 |
 | Release-blocking ACs with mapped evidence | 173 |
@@ -642,6 +642,7 @@ A newly disclosed vulnerability shall be caught before release, not on tag day: 
 | REQ-REL-004-AC7 | Given more open issues carry the daily-rescan label than one page holds; when the daily rescan looks for its tracking issue; then it reads every page of the open issues (pull requests excluded) before deciding that none exists, so a tracking issue on a later page is found and commented on instead of a second one being opened; a failure to read the list is an error, never 'no issue' | unit |  | approved | 1 item(s) |
 | REQ-REL-004-AC8 | Given an image whose SBOM component list (package names and versions only, sorted, no timestamps, serial numbers or our own module's version) hashes the same as one Amazon Inspector already scanned the same UTC day; when the scan check or the rescan would call Amazon Inspector for it; then it reuses that day's Inspector findings instead of calling Inspector again; our VEX is still applied to the reused findings by our pipeline; a different hash, a different day, or a missing or unreadable stored result calls Inspector; a test proves reuse on a match and a fresh call on each of the three ways it can differ | ci-workflow |  | approved | 2 item(s) |
 | REQ-REL-004-AC10 | Given any workflow job that uses skopeo, and any workflow step that needs the job token; when the job starts, and the step runs; then the job uses the skopeo on the runner image, checked by `command -v`, and a job without it fails as a labeled pipeline failure; no job installs it at run time; the job token reaches a step only through `env:`, never interpolated into `run:` script text, in every workflow | inspection |  | approved | 7 item(s) |
+| REQ-REL-004-AC11 | Given any push that builds a candidate (every branch but main), with the two images the candidate job has just assembled in out/; when the candidate job reaches the step before the push; then that step runs bin/check-fips.sh, unchanged, on the run's own images (--images out, and a digest list made from out/production.digest and out/fips.digest), with the tools already on the runner and no new action or download, so the -fips image's refusal of a TLS 1.2 handshake without the Extended Master Secret (REQ-CHAIN-006-AC19) is proven on every push; the step has no `if` and no `continue-on-error`, it comes after both scanners and before the push to the private package, and when it fails the candidate job fails, so `candidate`, `ci (amd64)` and `ci (arm64)` are red and nothing is pushed | ci-workflow |  | approved | none mapped |
 
 ### REQ-REL-005 — Every outside action and download pinned to an exact version
 

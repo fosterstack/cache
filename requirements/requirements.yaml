@@ -1560,6 +1560,12 @@ requirements:
         then: "the job uses the skopeo on the runner image, checked by `command -v`, and a job without it fails as a labeled pipeline failure; no job installs it at run time; the job token reaches a step only through `env:`, never interpolated into `run:` script text, in every workflow"
         verification: { method: inspection, release_blocking: false }
         status: approved
+      - id: REQ-REL-004-AC11
+        given: "any push that builds a candidate (every branch but main), with the two images the candidate job has just assembled in out/"
+        when: "the candidate job reaches the step before the push"
+        then: "that step runs bin/check-fips.sh, unchanged, on the run's own images (--images out, and a digest list made from out/production.digest and out/fips.digest), with the tools already on the runner and no new action or download, so the -fips image's refusal of a TLS 1.2 handshake without the Extended Master Secret (REQ-CHAIN-006-AC19) is proven on every push; the step has no `if` and no `continue-on-error`, it comes after both scanners and before the push to the private package, and when it fails the candidate job fails, so `candidate`, `ci (amd64)` and `ci (arm64)` are red and nothing is pushed"
+        verification: { method: ci-workflow, release_blocking: false }
+        status: approved
 
   - id: REQ-REL-005
     title: Every outside action and download pinned to an exact version
