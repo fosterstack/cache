@@ -3,9 +3,10 @@
 #
 #   create-hotfix.sh NAME DIR
 #
-# Makes the worktree DIR on a new branch hotfix/NAME from the main commit it fetches, sets its VERSION to main's x.y.z+1, and runs refresh.sh there so the
-# locks are current. It makes no commit and pushes nothing: creating the branch runs no workflow, and the caller commits and signs. Run it
-# inside a clone, with the repository root as the working directory, and with a registry login that may write the archive.
+# Makes the worktree DIR on a new branch hotfix/NAME from the main commit it fetches, sets its VERSION to
+# main's x.y.z+1, and runs refresh.sh there so the locks are current. It makes no commit and pushes nothing: creating
+# the branch runs no workflow, and the caller commits and signs. Run it inside a clone, with the repository root as
+# the working directory, and with a registry login that may write the archive.
 #
 # Exit codes: 0 ok, 2 refused (bad input), otherwise refresh.sh's own (1 verification failed, 3 the Wolfi signing key changed).
 set -euo pipefail

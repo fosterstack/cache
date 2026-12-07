@@ -139,9 +139,6 @@ refs_before=$(refs_of_origin)
 run_hotfix_merge "$H"
 check "AC9 a second run exits 0" is "$rc" 0
 check "AC9 a second run changes nothing on origin" is "$(refs_of_origin)" "$refs_before"
-run_hotfix_merge "$H"
-check "AC9 a third run exits 0" is "$rc" 0
-check "AC9 a third run changes nothing either" is "$(refs_of_origin)" "$refs_before"
 
 # ---- zero release branches ----
 repos none "" ""

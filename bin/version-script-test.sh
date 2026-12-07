@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# Covers: v0.4 CI part 1, pieces V1-V2 — the VERSION file and .github/scripts/version.sh (the version a build of a commit gets)
+# Covers: v0.4 CI part 1, pieces V1-V2 — the VERSION file and .github/scripts/version.sh
+# (the version a build of a commit gets)
 # Rules (English first): VERSION is one line x.y.z. version.sh prints <VERSION>-g<hash> on develop, release/* and hotfix/*, 0.0.0-g<hash> on every other branch,
 # refuses main and an unknown branch, refuses a bad VERSION by naming it, and is a valid semver always.
-# The real VERSION is checked for its format only, never its value, so a bump on develop or a hotfix keeps this check green.
+# The real VERSION is checked for its format only, never its value,
+# so a bump on develop or a hotfix keeps this check green.
 # Everything runs in scratch git repositories; the real repository is only read. Every check is also run against a broken copy, since a check that cannot fail proves nothing.
 # Needs bash, git and python3.
 set -euo pipefail
@@ -19,7 +21,8 @@ script="$root/.github/scripts/version.sh"
 semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+([0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*))?$'
 
 # ---- V1: the VERSION file (CHECKED is the repository root to read, so a broken copy can be judged) --------------------------------
-# v1check DIR: exit 0 when DIR/VERSION is exactly one line x.y.z (no v, no spaces, no CR, no leading zeros) with a final newline
+# v1check DIR: exit 0 when DIR/VERSION is exactly one line x.y.z
+# (no v, no spaces, no CR, no leading zeros) with a final newline
 v1check() {
   [ -f "$1/VERSION" ] || return 1
   [ "$(tail -c 1 "$1/VERSION" | od -An -c | tr -d ' ')" = '\n' ] || return 1
@@ -31,9 +34,14 @@ v1() { # label content
   if v1check "$work/v1-$1"; then bad "V1 broken copy accepted: $1"; else ok "V1 a VERSION that is $1 is refused by the check"; fi
 }
 mkdir -p "$work/v1-good"; printf '0.4.0\n' > "$work/v1-good/VERSION"
-if v1check "$work/v1-good"; then ok "V1 control: the check accepts a well-formed x.y.z plus a newline"; else bad "V1 control: the check refuses a good file"; fi
-v1 nonewline '0.4.0'; v1 v-prefix 'v0.4.0\n'; v1 two-lines '0.4.0\n0.4.0\n'; v1 spaces '0.4.0 \n'; v1 leading-zero '0.04.0\n'; v1 empty ''; v1 crlf '0.4.0\r\n'
-if v1check "$root"; then ok "V1 the real VERSION is one line x.y.z with a final newline"; else bad "V1 the real VERSION is not one line x.y.z plus a newline: $(od -c "$root/VERSION" 2>&1 | head -2 | tr '\n' ' ')"; fi
+if v1check "$work/v1-good"; then ok "V1 control: the check accepts a well-formed x.y.z plus a newline"
+else bad "V1 control: the check refuses a good file"; fi
+v1 nonewline '0.4.0'; v1 v-prefix 'v0.4.0\n'; v1 two-lines '0.4.0\n0.4.0\n'; v1 spaces '0.4.0 \n'
+v1 leading-zero '0.04.0\n'; v1 empty ''; v1 crlf '0.4.0\r\n'
+if v1check "$root"; then ok "V1 the real VERSION is one line x.y.z with a final newline"
+else
+  bad "V1 the real VERSION is not one line x.y.z plus a newline: $(od -c "$root/VERSION" 2>&1 | head -2 | tr '\n' ' ')"
+fi
 
 # ---- V2: version.sh -----------------------------------------------------------------------------------------------------------------
 # mkrepo DIR BRANCH VERSION-CONTENT-or-NONE: DIR is a repo with one commit, HEAD on BRANCH, and a VERSION file (untracked, as the script only reads the file) with that content;

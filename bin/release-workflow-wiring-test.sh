@@ -526,8 +526,8 @@ if m:
     else:
         w = toks[0].get("with") or {}
         perms = {k: v for k, v in w.items() if k.startswith("permission-")}
-        if perms != {"permission-contents": "write"}:
-            bad.append("the App token of merge is not for contents write alone: %s" % perms)
+        if perms != {"permission-contents": "write", "permission-workflows": "write"}:
+            bad.append("the App token of merge is not for contents write and workflows write alone: %s" % perms)
         if w.get("repositories") not in ("cache", "${{ github.event.repository.name }}"):
             bad.append("the App token of merge is not for this repository alone (repositories: cache): %s" % w.get("repositories"))
         if norm(w.get("app-id", "")) != norm("${{ secrets.RELEASE_MERGE_APP_ID }}") or norm(w.get("private-key", "")) != norm("${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}"):
@@ -1247,10 +1247,12 @@ case_ merge-job-env           bad "merge has a job-level env" "$J['merge']['env'
 case_ merge-no-guard          bad "merge does not carry inputs.mode != 'snapshot'" "$J['merge'].pop('if')"
 case_ merge-no-token-step     bad "does not mint the auditor App's token" "$J['merge']['steps'] = [s for s in $J['merge']['steps'] if 'create-github-app-token' not in str(s.get('uses'))]"
 case_ merge-token-twice       bad "does not mint the auditor App's token" "$J['merge']['steps'].append(dict([s for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses'))][0]))"
-case_ merge-token-pull-requests bad "is not for contents write alone" "hit(s['with'].__setitem__('permission-pull-requests', 'write') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-workflows   bad "is not for contents write alone" "hit(s['with'].__setitem__('permission-workflows', 'write') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-read-only   bad "is not for contents write alone" "hit(s['with'].__setitem__('permission-contents', 'read') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-no-permission bad "is not for contents write alone" "hit(s['with'].pop('permission-contents') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
+case_ merge-token-pull-requests bad "is not for contents write and workflows write alone" "hit(s['with'].__setitem__('permission-pull-requests', 'write') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
+case_ merge-token-workflows   ok "" "hit(s['with'].__setitem__('permission-workflows', 'write') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
+case_ merge-token-workflows-read bad "is not for contents write and workflows write alone" "hit(s['with'].__setitem__('permission-workflows', 'read') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
+case_ merge-token-workflows-missing bad "is not for contents write and workflows write alone" "hit(s['with'].pop('permission-workflows', None) for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
+case_ merge-token-read-only   bad "is not for contents write and workflows write alone" "hit(s['with'].__setitem__('permission-contents', 'read') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
+case_ merge-token-no-permission bad "is not for contents write and workflows write alone" "hit(s['with'].pop('permission-contents') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
 case_ merge-token-all-repositories bad "is not for this repository alone" "hit(s['with'].pop('repositories') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
 case_ merge-token-two-repositories bad "is not for this repository alone" "hit(s['with'].__setitem__('repositories', 'cache,ops') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
 case_ merge-token-other-app   bad "is not made from the release-merge App's secrets" "hit(s['with'].__setitem__('app-id', \"\${{ secrets.OTHER_APP_ID }}\") for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"

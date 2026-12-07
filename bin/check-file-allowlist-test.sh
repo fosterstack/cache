@@ -858,7 +858,8 @@ src="$PWD"
   if git commit -q -m "stray file" > "$hk/no.out" 2>&1; then echo "stray file commit accepted"; exit 1; fi
 ) > "$hk.log" 2>&1
 hrc=$?
-if [ "$hrc" -eq 0 ]; then gp "hook: a commit that changes only VERSION is accepted, and a commit that adds an unlisted file is refused"
+if [ "$hrc" -eq 0 ]
+then gp "hook: a commit that changes only VERSION is accepted, and a commit that adds an unlisted file is refused"
 else gf "hook: scratch-repo commits" "$(cat "$hk.log")"; fi
 [ -d "$hk" ] && rm -rf -- "$hk"; [ -f "$hk.log" ] && rm -f -- "$hk.log"
 # Deferred (not admitted until the PR that adds them): the vendored tree.
