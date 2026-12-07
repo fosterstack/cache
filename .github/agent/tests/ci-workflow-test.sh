@@ -13,6 +13,8 @@
 # be read, the step fails. So the create is not claimed to succeed when the branch has moved on: GitHub may refuse it, and the step is correct whichever way GitHub rules. No step of the candidate job runs `git push`.
 # The candidate's permissions stay exactly contents: write and packages: write (no `workflows`, no other). The step is RUN against a stand-in `gh`. R7: the `ci` verdict job's strategy has fail-fast: false, so one
 # chip's failure shows both chips.
+# REQ-REL-004-AC11 (check d7): the candidate's one step that runs bin/check-fips.sh unchanged on the run's own images (--images out, --digests from out/production.digest and out/fips.digest, --out) sits right after both scanners
+# and right before the push, with no `if`, no `continue-on-error`, no new action, download or install and no token, so its failure fails candidate, ci (amd64) and ci (arm64) and nothing is pushed.
 # Rules (English first): see the acceptance criteria C1-C10 (part 1) and D1-D6 (part 2) of the change. The workflow is read by parsing the YAML (and its text, for pins and the removed jobs); nothing is run.
 # Every check is also run against a well-formed stand-in workflow broken in one named way, since a check that cannot fail proves nothing. Needs bash and python3 with PyYAML.
 set -euo pipefail
@@ -26,7 +28,7 @@ bad() { failn=$((failn + 1)); echo "FAIL $1"; }
 python3 -c 'import yaml' 2> /dev/null || { echo "FAIL python3 needs PyYAML (install the python3-yaml package)"; echo "ci-workflow: 0 passed, 1 failed"; exit 1; }
 
 cat > "$work/ciw.py" <<'PY'
-import json, os, re, shutil, subprocess, sys, tempfile, yaml
+import json, os, re, shlex, shutil, subprocess, sys, tempfile, yaml
 
 CODEQL = "915412ff23e8b7659517e607487dbeae018f2934"   # the commit codeql.yml used before it was deleted (C5)
 ACTIONS = {  # C7: no new action is added (part 2, D3: download-artifact, the pin scan.yml used; R5: configure-aws-credentials is gone, Inspector is for release)
@@ -701,6 +703,40 @@ def check(name, base):
         if tagp[0] < max(copies): fail("the tag step comes before an image copy: it is the candidate's last step")
         tag_behaviour(ts, c)
         if not any("skopeo login" in run_of(steps[i]) and i < min(copies) or "skopeo login" in run_of(steps[min(copies)]) for i in pushes): fail("the skopeo login is not before the copy")
+    elif name == "d7":  # REQ-REL-004-AC11: the candidate's step that runs bin/check-fips.sh on the run's own images
+        c = cand_of(d); steps = c.get("steps") or []
+        hit = [i for i, s_ in enumerate(steps) if "check-fips.sh" in run_of(s_) or "check-fips" in uses_of(s_)]
+        if len(hit) != 1: fail("%d candidate steps run bin/check-fips.sh, want exactly one" % len(hit))
+        e = hit[0]; es = steps[e]; er = run_of(es)
+        if any("check-fips.sh" in run_of(s_) for s_ in job_of(d).get("steps") or []): fail("the build job runs bin/check-fips.sh: it belongs to the candidate")
+        if er.count("check-fips.sh") != 1: fail("the step names check-fips.sh %d times, want one command" % er.count("check-fips.sh"))
+        cmds = [l for l in er.replace("\\\n", " ").splitlines() if re.match(r"\s*(bash\s+|\./)bin/check-fips\.sh(\s|$)", l)]
+        if len(cmds) != 1: fail("no line that runs `bash bin/check-fips.sh` (or ./bin/check-fips.sh) as its own command")
+        tail = cmds[0].split("check-fips.sh", 1)[1]
+        if re.search(r"[|;&<>]", tail): fail("the check-fips.sh command is piped, chained or redirected: %s" % cmds[0].strip())
+        if re.search(r"set \+e|\|\|\s*(true|:)|exit 0", er): fail("the step swallows the failure of bin/check-fips.sh")
+        try: tok = shlex.split(cmds[0])
+        except ValueError: tok = []
+        def arg(flag):
+            return tok[tok.index(flag) + 1] if flag in tok and tok.index(flag) + 1 < len(tok) else None
+        if arg("--images") != "out": fail("the step passes --images %r, want out" % arg("--images"))
+        if not arg("--digests") or arg("--digests").startswith("--"): fail("the step passes no --digests <file>")
+        if not arg("--out") or arg("--out").startswith("--"): fail("the step passes no --out <dir>")
+        for w in ("production.digest", "fips.digest", "image-production", "image-fips"):
+            if w not in er: fail("the step does not make the digest list from out/production.digest and out/fips.digest (no %s)" % w)
+        for k in ("if", "continue-on-error", "uses"):
+            if k in es: fail("the check-fips step has %s" % k)
+        if "${{" in er: fail("the check-fips script has an interpolated expression: it needs no token and no expression")
+        if "github.token" in yaml.safe_dump(es) or "secrets." in yaml.safe_dump(es): fail("the check-fips step reads a token: it needs none")
+        if re.search(r"\b(curl|wget|apt|apt-get|pip3?|npm|brew)\b|go install|gh release|install-scanner|install-build-tools|crane pull|docker pull", er): fail("the check-fips step downloads or installs something: it uses the tools on the runner")
+        gs = find(steps, step_run("bin/grype-scan.sh", "dist/"), "running bin/grype-scan.sh")
+        osv = find(steps, step_run("osv-scanner scan", "--archive", "tools/requirements/go.mod"), "running osv-scanner scan")
+        pushes = [i for i, s_ in enumerate(steps) if "skopeo" in run_of(s_) or re.search(r"repos/\$\{?GITHUB_REPOSITORY\}?/git/refs", run_of(s_))]
+        if not pushes: fail("no push step in the candidate")
+        if e < max(gs, osv): fail("the check-fips step is before a scanner (Grype step %d, OSV step %d, it is step %d)" % (gs + 1, osv + 1, e + 1))
+        if e > min(pushes): fail("the check-fips step is after a push step (step %d)" % (min(pushes) + 1))
+        if e != max(gs, osv) + 1: fail("a step sits between the last scanner and the check-fips step: nothing is added for it, no action, download or install")
+        if e + 1 != min(pushes): fail("the check-fips step is not right before the push (step %d)" % (min(pushes) + 1))
     elif name == "d4":
         wf = base + "/.github/workflows"
         if os.path.exists(wf + "/scan.yml"): fail(".github/workflows/scan.yml still exists")
@@ -771,6 +807,11 @@ if ! out=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/
   [ "$have" = "$GITHUB_SHA" ] || { echo "tag $v exists at $have, not $GITHUB_SHA" >&2; exit 1; }
 fi
 """
+EMS_TXT = r"""      - name: ems
+        run: |
+          jq -n --arg p "$(cat out/production.digest)" --arg f "$(cat out/fips.digest)" '{"image-production": $p, "image-fips": $f}' > "$RUNNER_TEMP/digests.json"
+          bash bin/check-fips.sh --images out --digests "$RUNNER_TEMP/digests.json" --out "$RUNNER_TEMP/fips"
+"""
 def q(s): return json.dumps(s)
 def gen(base):
     os.makedirs(base + "/.github/workflows", exist_ok=True); os.makedirs(base + "/.github/policy", exist_ok=True)
@@ -812,6 +853,7 @@ def gen(base):
           "      - name: tars", "        run: ./bin/layout-archive.sh out/production amd64 /tmp/a.tar ref",
           "      - name: grype scan", "        run: for a in dist/*.tar.gz; do ./bin/grype-scan.sh file:$a $a; done",
           "      - name: osv scan", "        run: |"] + [("          " + l) if l else "" for l in OSV_GOOD.splitlines()] + [
+          EMS_TXT.rstrip("\n"),
           "      - name: login", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}", "        run: skopeo login ghcr.io -u \"$GITHUB_ACTOR\" --password-stdin <<< \"$GITHUB_TOKEN\"",
           "      - name: copy", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}",
           "        run: |", "          v=$(bash .github/scripts/version.sh)", "          skopeo copy --all oci:out/production docker://${PACKAGE}:${v}", "          skopeo copy --all oci:out/fips docker://${PACKAGE}:${v}-fips",
@@ -1012,6 +1054,24 @@ def mut(kind, base):
         elif kind == "v-skips-main": sub("    if: " + CIJ + "\n", "    if: " + CIJ + " && github.ref_name != 'main'\n")
         elif kind == "v-env-token": sub("          BRANCH: ${{ github.ref_name }}\n", "          BRANCH: ${{ github.ref_name }}\n          T: ${{ secrets.X }}\n")
         else: fail("unknown mutation " + kind)
+    elif kind.startswith("ems-"):   # the check-fips step (REQ-REL-004-AC11) broken in one way
+        if kind == "ems-missing": sub(EMS_TXT, "")
+        elif kind == "ems-before-scan": sub(EMS_TXT, ""); sub("      - name: grype scan\n", EMS_TXT + "      - name: grype scan\n")
+        elif kind == "ems-after-copy": sub(EMS_TXT, ""); sub("      - name: tag\n", EMS_TXT + "      - name: tag\n")
+        elif kind == "ems-in-build": sub(EMS_TXT, ""); sub("  candidate:\n", EMS_TXT + "  candidate:\n")
+        elif kind == "ems-if": sub("      - name: ems\n", "      - name: ems\n        if: github.ref_name != 'develop'\n")
+        elif kind == "ems-continue": sub("      - name: ems\n", "      - name: ems\n        continue-on-error: true\n")
+        elif kind == "ems-other-images": sub("--images out", "--images other")
+        elif kind == "ems-no-digests": sub(' --digests "$RUNNER_TEMP/digests.json"', "")
+        elif kind == "ems-no-out": sub(' --out "$RUNNER_TEMP/fips"', "")
+        elif kind == "ems-echo": sub("bash bin/check-fips.sh", "echo bin/check-fips.sh")
+        elif kind == "ems-soft": sub('--out "$RUNNER_TEMP/fips"\n', '--out "$RUNNER_TEMP/fips" || true\n')
+        elif kind == "ems-twice": sub(EMS_TXT, EMS_TXT + EMS_TXT)
+        elif kind == "ems-curl": sub("          bash bin/check-fips.sh", "          curl -fsSL https://example.test/x -o x\n          bash bin/check-fips.sh")
+        elif kind == "ems-token": sub("          bash bin/check-fips.sh", '          echo "${{ github.token }}" > /dev/null\n          bash bin/check-fips.sh')
+        elif kind == "ems-uses-before": sub(EMS_TXT, "      - uses: actions/cache@" + "2" * 40 + " # v4.0.0\n" + EMS_TXT)
+        elif kind == "ems-install-before": sub(EMS_TXT, "      - name: ems tool\n        run: bash bin/install-scanner.sh jq\n" + EMS_TXT)
+        else: fail("unknown mutation " + kind)
     elif kind == "c-no-grype-install": sub("        run: ./bin/install-scanner.sh grype\n", "        run: echo grype\n")
     elif kind == "c-tag-branch": sub('-f ref="refs/tags/$v"', '-f ref="refs/heads/x"')
     elif kind == "c-witness": sub("      - name: tars\n", "      - name: tars\n        env:\n          W: witness\n")
@@ -1066,7 +1126,7 @@ refuse() { local out; if out=$(chk "$1" "$2"); then bad "$3 (the check did not f
 
 python3 -I "$work/ciw.py" gen "$work/good"
 # the evaluator of C3 gives the four payloads the answers they need
-ALL="name c1 c2 c3 c3-eval c4 c5 c6 c7 c8 c9 c10 r4 d2 d3 d4 d5 d6"
+ALL="name c1 c2 c3 c3-eval c4 c5 c6 c7 c8 c9 c10 r4 d2 d3 d4 d5 d6 d7"
 for c in $ALL; do pass_ "$c" "$work/good" "control: check $c holds on the well-formed stand-in"; done
 
 # broken KIND CHECK LABEL: the stand-in broken in one way, judged by one check
@@ -1259,6 +1319,12 @@ broken b-refusal-text d6 "D6 a refusal that does not say outside GitHub Actions 
 broken b-no-gate d6 "D6 a build.sh that runs outside GitHub Actions is refused"
 broken b-no-argcheck d6 "D6 a build.sh that takes two arguments is refused"
 broken b-bad-arg-ok d6 "D6 a build.sh that accepts another argument is refused"
+for k in "missing:the step missing" "before-scan:the step before the scan steps" "after-copy:the step after the push (copy) step" "in-build:the step in the build job instead of the candidate" \
+         "if:an if condition on the step" "continue:continue-on-error on the step" "other-images:--images another directory" "no-digests:no --digests" "no-out:no --out" \
+         "echo:the script replaced by echo" "soft:the script followed by || true" "twice:the step twice" "curl:a curl download in the step" "token:the job token written into the script" \
+         "uses-before:an action added right before the step" "install-before:an install step added right before the step"; do
+  broken "ems-${k%%:*}" d7 "REQ-REL-004-AC11 ${k#*:} is refused"
+done
 broken policy-integration c10 "C10 a wrong integration_id is refused"
 broken policy-scope c10 "C10 a wrong scope is refused"
 # the evaluator is judged on a condition it understands but that is wrong, and on one it does not understand
