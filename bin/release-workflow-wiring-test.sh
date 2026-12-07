@@ -15,7 +15,7 @@
 #   REQ-REL-017-AC10  compare, release-verify and release: their needs, compare's permissions and the call of bin/release-candidate-compare.sh, no Rebuild record or apk comparison in the release
 #   REQ-REL-017-AC11  the seven removed jobs (sign-tag and cut are the hotfix start's now; sign-tag is the third holder of id-token, in the environment sign), rebuild-apk and rebuild-assemble in snapshot mode only, the jobs of the environment sign and the holders of id-token, .github/policy/id-token-jobs.json
 #   REQ-REL-017-AC12  Check on a tag: one job on amd64 with the one scanners step (bin/check-govulncheck.py only), sign-check signing that one record, release-verify without the second chip
-#   REQ-REL-017-AC15  merge: needs release and verify (REQ-REL-018-AC10), environment agent, the auditor App's token for contents write on this repository, bin/release-merge.sh incoming then keep, no key, no identity token
+#   REQ-REL-017-AC15  merge: needs release and verify (REQ-REL-018-AC10), environment release-merge, the release-merge App's token for contents write on this repository, bin/release-merge.sh incoming then keep, no key, no identity token
 #   REQ-REL-017-AC16  release-failed: needs every job of the tag path, contents read and issues write, one issue, no retry
 #   REQ-REL-017-AC17  verify, compare and merge and the scripts they run install no tool, pin every action to a full hash with its version comment, sign nothing keylessly
 #   REQ-CHAIN-001-AC9  the two sign jobs: environment sign, exactly contents read and id-token write, the three KMS federation literals as job env, the only jobs that run a signing command; no other file names the key role
@@ -511,8 +511,8 @@ if "sign" in jobs and "scan" not in needs_of(jobs["sign"]):
 # ---- merge (REQ-REL-017-AC15) -----------------------------------------------------------------------------------------------------------------------------
 m = jobs.get("merge")
 if m:
-    if m.get("environment") != "agent":
-        bad.append("merge is not in the environment agent: %s" % m.get("environment"))
+    if m.get("environment") != "release-merge":
+        bad.append("merge is not in the environment release-merge: %s" % m.get("environment"))
     if m.get("permissions") != READ:
         bad.append("merge does not hold exactly contents read: %s" % m.get("permissions"))
     if holds_id_token(m) or re.search(r"AWS_|KMS|DOCKERHUB|packages|id-token|ACTIONS_ID_TOKEN", text_of(m)):
@@ -530,8 +530,8 @@ if m:
             bad.append("the App token of merge is not for contents write alone: %s" % perms)
         if w.get("repositories") not in ("cache", "${{ github.event.repository.name }}"):
             bad.append("the App token of merge is not for this repository alone (repositories: cache): %s" % w.get("repositories"))
-        if norm(w.get("app-id", "")) != norm("${{ secrets.AUDITOR_APP_ID }}") or norm(w.get("private-key", "")) != norm("${{ secrets.AUDITOR_APP_PRIVATE_KEY }}"):
-            bad.append("the App token of merge is not made from the auditor App's secrets AUDITOR_APP_ID and AUDITOR_APP_PRIVATE_KEY")
+        if norm(w.get("app-id", "")) != norm("${{ secrets.RELEASE_MERGE_APP_ID }}") or norm(w.get("private-key", "")) != norm("${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}"):
+            bad.append("the App token of merge is not made from the release-merge App's secrets RELEASE_MERGE_APP_ID and RELEASE_MERGE_APP_PRIVATE_KEY")
         tid = toks[0].get("id")
         if not tid or not any("steps.%s.outputs.token" % tid in text_of(s) for s in ms if s is not toks[0]):
             bad.append("no step of merge uses the App token (steps.<id>.outputs.token)")
@@ -1232,8 +1232,12 @@ tree_case check-phase-runs-guide "does not run bin/check-govulncheck.py and noth
 case_ merge-needs-more        bad "job merge needs" "$J['merge']['needs'] = ['release', 'verify', 'compare']"
 case_ merge-needs-no-verify   bad "job merge needs" "$J['merge']['needs'] = ['release']"
 case_ merge-needs-release-verify bad "job merge needs" "$J['merge']['needs'] = ['release-verify']"
-case_ merge-environment-gone  bad "merge is not in the environment agent" "$J['merge'].pop('environment')"
-case_ merge-environment-release bad "merge is not in the environment agent" "$J['merge']['environment'] = 'release'"
+case_ merge-environment-gone  bad "merge is not in the environment release-merge" "$J['merge'].pop('environment')"
+case_ merge-environment-release bad "merge is not in the environment release-merge" "$J['merge']['environment'] = 'release'"
+case_ merge-environment-agent   bad "merge is not in the environment release-merge" "$J['merge']['environment'] = 'agent'"
+case_ merge-environment-upper   bad "merge is not in the environment release-merge" "$J['merge']['environment'] = 'RELEASE-MERGE'"
+case_ merge-app-id-auditor      bad "the App token of merge is not made from the release-merge App's secrets" "[s['with'].__setitem__('app-id', '\${{ secrets.AUDITOR_APP_ID }}') for s in $J['merge']['steps'] if str(s.get('uses', '')).startswith('actions/create-github-app-token@')]"
+case_ merge-key-auditor         bad "the App token of merge is not made from the release-merge App's secrets" "[s['with'].__setitem__('private-key', '\${{ secrets.AUDITOR_APP_PRIVATE_KEY }}') for s in $J['merge']['steps'] if str(s.get('uses', '')).startswith('actions/create-github-app-token@')]"
 case_ merge-contents-write    bad "merge does not hold exactly contents read" "$J['merge']['permissions']['contents'] = 'write'"
 case_ merge-id-token          bad "merge holds a key, an identity token or a registry credential" "$J['merge']['permissions']['id-token'] = 'write'"
 case_ merge-packages          bad "merge holds a key, an identity token or a registry credential" "$J['merge']['permissions']['packages'] = 'write'"
@@ -1249,7 +1253,7 @@ case_ merge-token-read-only   bad "is not for contents write alone" "hit(s['with
 case_ merge-token-no-permission bad "is not for contents write alone" "hit(s['with'].pop('permission-contents') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
 case_ merge-token-all-repositories bad "is not for this repository alone" "hit(s['with'].pop('repositories') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
 case_ merge-token-two-repositories bad "is not for this repository alone" "hit(s['with'].__setitem__('repositories', 'cache,ops') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-other-app   bad "is not made from the auditor App's secrets" "hit(s['with'].__setitem__('app-id', \"\${{ secrets.OTHER_APP_ID }}\") for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
+case_ merge-token-other-app   bad "is not made from the release-merge App's secrets" "hit(s['with'].__setitem__('app-id', \"\${{ secrets.OTHER_APP_ID }}\") for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
 case_ merge-token-unused      bad "no step of merge uses the App token" "hit(s.__setitem__('env', {'GH_TOKEN': \"\${{ github.token }}\", 'TAG': \"\${{ github.ref_name }}\", 'COMMIT': \"\${{ github.sha }}\"}) for s in $J['merge']['steps'] if 'release-merge' in (s.get('run') or ''))"
 case_ merge-other-secret      bad "a step of merge other than the token step names a secret" "$J['merge']['steps'][-1].setdefault('env', {})['K'] = \"\${{ secrets.OTHER }}\""
 case_ merge-main-keep         bad "merge does not run bin/release-merge.sh main <tagged commit> incoming" "hit(s.__setitem__('run', s['run'].replace(' incoming ', ' keep ')) for s in $J['merge']['steps'] if 'release-merge' in (s.get('run') or ''))"

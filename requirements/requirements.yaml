@@ -5165,7 +5165,7 @@ requirements:
       - id: REQ-REL-017-AC15
         given: "release.yml"
         when: "the job merge is read"
-        then: "it needs release only; it runs in the environment agent with contents read, takes the auditor App's installation token for contents write on this repository alone, merges the tagged commit (not the branch tip) of release/vX.Y into main with bin/release-merge.sh incoming, then main into develop with keep; it holds no key, no identity token and no registry credential"
+        then: "it needs release only; it runs in the environment release-merge with contents read, takes the installation token of that environment's own App (secrets RELEASE_MERGE_APP_ID and RELEASE_MERGE_APP_PRIVATE_KEY) for contents write on this repository alone, merges the tagged commit (not the branch tip) of release/vX.Y into main with bin/release-merge.sh incoming, then main into develop with keep; it holds no key, no identity token and no registry credential; no other job of any workflow names the environment release-merge or those two secrets, and the auditor App is on no bypass list (the hotfix's merge, REQ-REL-018-AC9, is this same job)"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC16
