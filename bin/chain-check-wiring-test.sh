@@ -130,7 +130,7 @@ jobs:
   build-assemble:
     needs: build-apk
   sign:
-    needs: [build-assemble, compare, verify]
+    needs: [build-assemble, compare, scan, verify]
   rebuild-apk:
     needs: build-assemble
   rebuild-assemble:
@@ -143,6 +143,14 @@ jobs:
     needs: [build-assemble, check, sign]
   compare:
     needs: [verify, build-assemble]
+  scan:
+    needs: [build-assemble, compare]
+    if: ${{ inputs.mode != 'snapshot' }}
+    runs-on: ubuntu-24.04
+    environment: agent
+    permissions:
+      contents: read
+      id-token: write
   release-verify:
     needs: [compare, sign, sign-check]
   release:
@@ -411,8 +419,8 @@ gm g_signrb  '  release-verify:' '  sign-rebuild:\n    needs: [build-assemble, r
 gm g_apkneeds 'build-apk:\n    if' 'build-apk:\n    needs: verify\n    if'                           'build-apk must need nothing' "REQ-REL-017-AC2 build-apk needs verify (GitHub would skip Build in snapshot mode)"
 gm g_apkgate  "build-apk:\n    if: [^\n]*" "build-apk:\n    if: \${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}" "if must hold" "REQ-REL-017-AC2 a build-apk gate that names needs.verify"
 gm g_apkdry   "build-apk:\n    if: [^\n]*" "build-apk:\n    if: \${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch' }}" "if must hold" "REQ-REL-017-AC2 a build-apk gate that names a dispatch"
-gm g_signnov  'sign:\n    needs: \[build-assemble, compare, verify\]' 'sign:\n    needs: [build-assemble, compare]'         'sign must need exactly build-assemble' "REQ-REL-017-AC2 sign without verify"
-gm g_signnocmp 'sign:\n    needs: \[build-assemble, compare, verify\]' 'sign:\n    needs: [build-assemble, verify]'  'sign must need compare' "REQ-REL-017-AC10 sign without compare (it would hold the identity token before the release images are proved equal to the candidate)"
+gm g_signnov  'sign:\n    needs: \[build-assemble, compare, scan, verify\]' 'sign:\n    needs: [build-assemble, compare, scan]'         'sign must need exactly build-assemble' "REQ-REL-017-AC2 sign without verify"
+gm g_signnocmp 'sign:\n    needs: \[build-assemble, compare, scan, verify\]' 'sign:\n    needs: [build-assemble, scan, verify]'  'sign must need compare' "REQ-REL-017-AC10 sign without compare (it would hold the identity token before the release images are proved equal to the candidate)"
 gm g_signcmpcyc 'compare:\n    needs: \[verify, build-assemble\]' 'compare:\n    needs: [verify, build-assemble, sign]' 'compare must not need sign' "REQ-REL-017-AC10 compare waits for sign (a needs cycle)"
 gm g_promo   '  release:\n'                             '  promotion:\n'                                       'no job release'    "AC2 the last stage's job named promotion (the ratified name is release, Q9)"
 gm g_uses    '  check:\n    needs'                      '  check:\n    uses: ./.github/workflows/stage-verify.yml\n    needs' 'not a call of another workflow' "AC2 check calls another workflow"

@@ -95,13 +95,13 @@ GATE_S = "${{ " + GUARD + " }}"
 # the graph fixture: the jobs of the v0.4 release.yml (REQ-REL-017-AC2) with the needs and the ifs the graph judge reads
 BAPKIF = "${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}"   # build-apk needs nothing: it runs beside verify, in snapshot mode or on a version tag
 open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v*.*.*\"]\n  workflow_call:\npermissions: {}\njobs:\n" +
-    gjob("verify", None, NOSNAP) + gjob("build-apk", None, BAPKIF) + gjob("build-assemble", "build-apk") + gjob("sign", "[build-assemble, compare, verify]", GATE_S)
+    gjob("verify", None, NOSNAP) + gjob("build-apk", None, BAPKIF) + gjob("build-assemble", "build-apk") + gjob("sign", "[build-assemble, compare, scan, verify]", GATE_S)
     + gjob("rebuild-apk", "build-assemble", "${{ inputs.mode == 'snapshot' }}") + gjob("rebuild-assemble", "rebuild-apk", "${{ inputs.mode == 'snapshot' }}")
     + gjob("check-govulncheck", "verify", NOSNAP) + gjob("check", "[check-govulncheck, build-assemble]", NOSNAP) + gjob("sign-check", "[build-assemble, check, sign]", GATE_S)
     + gjob("hostile-verify", "sign") + gjob("hostile-verdict", "hostile-verify")
-    + gjob("compare", "[verify, build-assemble]") + gjob("release-verify", "[compare, sign, sign-check]")
+    + gjob("compare", "[verify, build-assemble]") + gjob("scan", "[build-assemble, compare]", NOSNAP) + gjob("release-verify", "[compare, sign, sign-check]")
     + gjob("release", "[verify, compare, release-verify, hostile-verdict]", GATE_S) + gjob("merge", "[release, verify]", GATE_S) + gjob("live-test-release", "release")
-    + gjob("release-failed", "[verify, build-apk, build-assemble, sign, check-govulncheck, check, sign-check, hostile-verify, hostile-verdict, compare, release-verify, release, merge, live-test-release]", NOSNAP))
+    + gjob("release-failed", "[verify, build-apk, build-assemble, sign, check-govulncheck, check, sign-check, hostile-verify, hostile-verdict, compare, scan, release-verify, release, merge, live-test-release]", NOSNAP))
 # the other workflow files: no packages write, no secrets, no release environment; release.yml is the fixture of the stage judge
 os.makedirs(w + "/o/.github/workflows", exist_ok=True)
 for n in ("main-candidate-rescan", "ci", "persona-uat"):
@@ -523,9 +523,9 @@ gm g_cknogv  '=  check:\n    needs: [check-govulncheck, build-assemble]' '  chec
 # REQ-REL-017-AC2: verify is the first job and every other job needs it, directly or through the jobs it needs
 gm g_vneeds  '=  verify:\n'                                                   '  verify:\n    needs: build-apk\n'                                        'verify must need nothing'          "AC2 verify waits for another job (it is the first)"
 gm g_bapk    '=  build-apk:\n    if:'                                  '  build-apk:\n    needs: verify\n    if:'                              'build-apk must need exactly'       "AC2 (amended) build-apk needs verify (verify is skipped in snapshot mode, so GitHub would skip Build too)"
-gm g_signnov '=  sign:\n    needs: [build-assemble, compare, verify]'            '  sign:\n    needs: [build-assemble, compare]'                              'sign must need exactly'            "AC2 (amended) sign does not need verify (nothing signs before verify has passed)"
-gm g_signnocmp '=  sign:\n    needs: [build-assemble, compare, verify]'  '  sign:\n    needs: [build-assemble, verify]'                          'sign must need compare'            "AC10 sign does not need compare (it would hold the identity token before the release images are proved equal to the candidate)"
-gm g_signcmponly '=  sign:\n    needs: [build-assemble, compare, verify]' '  sign:\n    needs: [compare]'                                         'sign must need exactly'            "AC10 sign needs compare only"
+gm g_signnov '=  sign:\n    needs: [build-assemble, compare, scan, verify]'            '  sign:\n    needs: [build-assemble, compare, scan]'                              'sign must need exactly'            "AC2 (amended) sign does not need verify (nothing signs before verify has passed)"
+gm g_signnocmp '=  sign:\n    needs: [build-assemble, compare, scan, verify]'  '  sign:\n    needs: [build-assemble, scan, verify]'                          'sign must need compare'            "AC10 sign does not need compare (it would hold the identity token before the release images are proved equal to the candidate)"
+gm g_signcmponly '=  sign:\n    needs: [build-assemble, compare, scan, verify]' '  sign:\n    needs: [compare]'                                         'sign must need exactly'            "AC10 sign needs compare only"
 gm g_cmpsign '=  compare:\n    needs: [verify, build-assemble]'          '  compare:\n    needs: [verify, build-assemble, sign]'                  'compare must need exactly'         "AC10 compare waits for sign (a needs cycle with sign needing compare)"
 gm g_signcmpif '=  compare:\n    needs: [verify, build-assemble]\n'     "  compare:\n    needs: [verify, build-assemble]\n    if: \${{ false }}\n" 'must carry no if'                  "AC10 compare is given an if that skips it (sign would be skipped, or run past it)"
 gm g_gvuln   '=  check-govulncheck:\n    needs: verify\n'                      '  check-govulncheck:\n'                                                    'check-govulncheck must need exactly' "AC2 check-govulncheck does not need verify"
@@ -540,7 +540,7 @@ gm g_prom    '(  release:\n    needs: \[verify, compare, release-verify, hostile
 gm g_noif    '(  release:\n    needs: \[verify, compare, release-verify, hostile-verdict\]\n)    if: [^\n]*\n' '\1'                                              'must carry exactly the if'         "AC11 release carries no guard (a branch run would not be refused by its own if)"
 gm g_cmpif   '=  compare:\n    needs: [verify, build-assemble]\n'            "  compare:\n    needs: [verify, build-assemble]\n    if: \${{ always() }}\n"  'must carry no if'                  "AC10 compare has an if (a failed verify would not stop it)"
 gm g_rvif    '=  release-verify:\n    needs: [compare, sign, sign-check]\n'    "  release-verify:\n    needs: [compare, sign, sign-check]\n    if: \${{ always() }}\n" 'must carry no if'                  "AC11 release-verify has an if (a failed compare job would not stop it)"
-gm g_coe     '=  sign:\n    needs: [build-assemble, compare, verify]'                        '  sign:\n    continue-on-error: true\n    needs: [build-assemble, compare, verify]'       'continue-on-error'                 "AC11 sign may fail without stopping release"
+gm g_coe     '=  sign:\n    needs: [build-assemble, compare, scan, verify]'                        '  sign:\n    continue-on-error: true\n    needs: [build-assemble, compare, scan, verify]'       'continue-on-error'                 "AC11 sign may fail without stopping release"
 gm g_sec     '=  check:\n    needs: [check-govulncheck, build-assemble]\n' '  check:\n    secrets: inherit\n    needs: [check-govulncheck, build-assemble]\n' 'secrets'                          "AC11 check inherits secrets"
 gm g_norel   '=  release:\n    needs'                                       '  promotion:\n    needs'                                                   'no job release'                    "AC11 the last job before the signatures named promotion (the ratified name is release, Q9)"
 gm g_tag     '=  rebuild-apk:\n    needs: build-assemble'                   '  other:\n    needs: verify\n    runs-on: ubuntu-latest\n    steps:\n      - run: git tag v9.9.9 && git push origin v9.9.9\n  rebuild-apk:\n    needs: build-assemble' 'creates a tag' "AC11 a job of release.yml creates a tag"
@@ -551,7 +551,7 @@ dm g_dtag   'git tag v9.9.9'                                                    
 dm g_drefs  'gh api repos/fosterstack/cache/git/refs -f ref=refs/tags/v9.9.9 -f sha=abc' 'creates a tag' "AC11 a job creating a tag through the refs API is refused"
 dm g_drel   'gh release create v9.9.9'                                                   'creates a tag' "AC11 a job creating a release is refused"
 gm g_tj_chain  '=  build-apk:\n    if:'  '  build-apk:\n    env:\n      X: git push origin refs/tags/v9.9.9\n    if:' 'creates a tag' "AC11 a chain job (build-apk) pushes a tag"
-gm g_tj_chain2 '=  sign:\n    needs: [build-assemble, compare, verify]'          '  sign:\n    needs: [build-assemble, compare, verify]\n    env:\n      X: gh release create v9.9.9' 'creates a tag' "AC11 the Sign job makes a release"
+gm g_tj_chain2 '=  sign:\n    needs: [build-assemble, compare, scan, verify]'          '  sign:\n    needs: [build-assemble, compare, scan, verify]\n    env:\n      X: gh release create v9.9.9' 'creates a tag' "AC11 the Sign job makes a release"
 # ---- AC4: the order of bin/release-verify.sh ------------------------------------------------------------------------------------
 vm() { if mutate "$work/verify.sh" "$work/$1.sh" "$2" "$3"; then expect caught "$5" "$4" verify "$work/$1.sh"; fi; }
 vm v_nopol   'python3 -I -B bin/chain-verify.py policy make[^\n]*\n' ''                                                     'commands'           "AC4 the release policy is not made for the tag"

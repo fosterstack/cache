@@ -1855,6 +1855,13 @@ mappings:
       - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
       - { type: shell-test, ref: "bin/chain-release-wiring-test.sh" }
       - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-017-AC18
+    evidence:
+      - { type: shell-test, ref: "bin/job-isolation-test.sh" }
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-017-AC19
+    evidence:
+      - { type: shell-test, ref: "bin/panel-test.sh" }
   - ac: REQ-REL-018-AC1
     evidence:
       - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }

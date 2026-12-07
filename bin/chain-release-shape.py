@@ -83,10 +83,10 @@ def fed_env():
     return {"AWS_ROLE_ARN": FED_ROLE, "AWS_REGION": FED_REGION, "RELEASE_KMS_KEY_REF": m.group(1) if m else "<RELEASE_KEY_REF not found in bin/chain-verify.py>"}
 # the jobs of the chain by their needs (REQ-CHAIN-007-AC11, REQ-REL-017-AC2, AC10, AC12; rulings 1, 2 and 8 of cache#921): job -> exactly the jobs it needs. verify needs nothing (judged apart);
 # build-apk needs nothing (GitHub skips every job after a skipped one and verify is skipped in snapshot mode, so Build runs beside verify; REQ-REL-017-AC2 amended), check-govulncheck needs verify,
-# sign needs build-assemble, verify and compare (the identity token is held only after compare), rebuild-apk (snapshot mode only) needs only build-assemble
-NEEDS_OF = {"build-apk": set(), "check-govulncheck": {"verify"}, "build-assemble": {"build-apk"}, "sign": {"build-assemble", "compare", "verify"}, "rebuild-apk": {"build-assemble"}, "rebuild-assemble": {"rebuild-apk"},
+# sign needs build-assemble, verify, compare and scan (the identity token is held only after compare), rebuild-apk (snapshot mode only) needs only build-assemble
+NEEDS_OF = {"build-apk": set(), "check-govulncheck": {"verify"}, "build-assemble": {"build-apk"}, "sign": {"build-assemble", "compare", "scan", "verify"}, "rebuild-apk": {"build-assemble"}, "rebuild-assemble": {"rebuild-apk"},
             "check": {"check-govulncheck", "build-assemble"}, "sign-check": {"build-assemble", "check", "sign"}, "compare": {"verify", "build-assemble"}, "release-verify": {"compare", "sign", "sign-check"},
-            "release": {"verify", "compare", "release-verify", "hostile-verdict"}, "merge": {"release", "verify"}}
+            "release": {"verify", "compare", "release-verify", "hostile-verdict"}, "merge": {"release", "verify"}, "scan": {"build-assemble", "compare"}}
 CHAIN_JOBS = ["verify"] + list(NEEDS_OF)
 NEEDS_SKIPPED = re.compile(r"always\(\)|cancelled\(\)|failure\(\)|success\(\)")   # a status function in an if lets a job run after a failed predecessor
 # G1: the one line with which bin/release-signatures.sh makes policy.json (the same command as release-verify.sh's), so that the file it signs exists
@@ -124,7 +124,7 @@ ROWS = {
 # commands a plain release script must not use unless its row lists them
 DENY = ("curl wget nc ncat ssh scp rsync git docker podman buildah buildx kaniko make xargs find eval source trap sudo bash sh dash zsh "
         "python python3 perl ruby node npm yarn pnpm go apko melange cosign crane gh witness jq skopeo oras ko goreleaser tar").split()
-ID_TOKEN_JOBS = ("sign", "sign-check", "sign-tag", "live-test-release")   # REQ-REL-017-AC11 (live-test-release keeps its own federation in the environment live-test)
+ID_TOKEN_JOBS = ("sign", "sign-check", "sign-tag", "scan", "live-test-release")   # REQ-REL-017-AC11 (live-test-release keeps its own federation in the environment live-test)
 CALLERS = ("main-candidate-rescan.yml",)   # the workflow file whose every job calls release.yml (in snapshot mode)
 OLD = ["bin/authorize-acceptance-check.py", "bin/authorize-acceptance-check-test.sh"]
 
@@ -563,10 +563,10 @@ def others(root):
             if p.get("id-token") and n in ("release", "compare", "release-verify", "merge"):
                 bad.append("job %s holds an identity token: the release job holds no KMS role and no id-token, and neither do the jobs around it" % n)
             if p.get("id-token") == "write" and n not in ID_TOKEN_JOBS:     # REQ-REL-017-AC11
-                bad.append("job %s holds id-token write: only sign, sign-check and sign-tag do (and live-test-release, with its own federation)" % n)
+                bad.append("job %s holds id-token write: only sign, sign-check and sign-tag do (and scan, for the AWS Inspector role and Google, and live-test-release, with its own federation)" % n)
             if j.get("environment") == "sign" and n not in ("sign", "sign-check", "sign-tag"):
                 bad.append("job %s is in the environment sign: only sign, sign-check and sign-tag are" % n)
-            if (re.search(r"DOCKERHUB_TOKEN\b|APK_RELEASE_SIGNING_KEY\b", blob) or (n != "live-test-release" and re.search(r"DOCKERHUB_USERNAME\b", blob))) and n != "release":      # live-test-release is a read-only probe holder (REQ-REL-011-AC3 (b)) with their own test credentials
+            if (re.search(r"DOCKERHUB_TOKEN\b|APK_RELEASE_SIGNING_KEY\b", blob) or (n not in ("live-test-release", "scan") and re.search(r"DOCKERHUB_USERNAME\b", blob))) and n != "release":      # scan holds the read-only Scout token and its user (REQ-REL-017-AC18); live-test-release is a read-only probe holder (REQ-REL-011-AC3 (b)) with their own test credentials
                 bad.append("job %s names a release credential: only the release job holds it" % n)
             if j.get("environment") == "release" and n != "release":
                 bad.append("job %s is in the release environment: only the release job is" % n)

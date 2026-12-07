@@ -33,10 +33,14 @@
     "Check stage, run once on the tagged checkout by bin/check-govulncheck.py; its",
     "stream is a product of the scanners record that Release binds and hands to the",
     "dependency evidence step. It is not a per-image scanner, so it is not in `scanners`.",
+    "v0.4 (owner, Dec 2 and Dec 6): `ci` is what the CI candidate job runs and `release` the three that gate a release (Release job scan:",
+    "Amazon Inspector, Docker Scout, Google Artifact Analysis; bin/panel.py tally --gate). Google scans linux/amd64 only (scanner-panel rules, rule 1).",
     "`scanners` above is unchanged: it still drives the release chain",
     "(the Check stage, stage-verify.yml), the rescans and the daily auditor's",
     "candidate, until the candidate-panel handoff moves them."
   ],
+  "ci": [ "grype", "osv-scanner" ],
+  "release": [ "inspector", "scout", "google" ],
   "scanners": [ "grype", "osv-scanner" ],
   "source_scanners": [ "govulncheck" ],
   "pr_gate": [ "grype", "osv-scanner" ]

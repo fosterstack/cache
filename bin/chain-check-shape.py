@@ -504,8 +504,8 @@ def graph(path):
     gate = jobs["build-apk"].get("if", "")
     if "verify" in gate or "dry" in gate or "workflow_dispatch" in gate or "refs/heads" in gate or "inputs.mode == 'snapshot'" not in gate or "startsWith(github.ref, 'refs/tags/v')" not in gate:
         bad.append("build-apk's if must hold inputs.mode == 'snapshot' or a v tag ref and name no needs.verify, branch, dispatch or dry run: %r" % gate)
-    if needs("sign") != {"build-assemble", "compare", "verify"}:
-        bad.append("sign must need exactly build-assemble, verify and compare (sign must need compare: compare stops the run when the release images are not the candidate), found %s" % sorted(needs("sign")))
+    if needs("sign") != {"build-assemble", "compare", "scan", "verify"}:
+        bad.append("sign must need exactly build-assemble, verify, compare and scan (nothing is signed unless the release scanners passed, REQ-REL-017-AC18; sign must need compare: compare stops the run when the release images are not the candidate), found %s" % sorted(needs("sign")))
     if "compare" in jobs and "sign" in reach("compare"):
         bad.append("compare must not need sign, directly or through other jobs (a needs cycle)")
     for n in ("sign", "sign-check"):
