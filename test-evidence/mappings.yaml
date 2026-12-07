@@ -794,6 +794,12 @@ mappings:
   - ac: REQ-PROMOTE-001-AC7
     evidence:
       - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC8
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC9
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
   - ac: REQ-SUP-001-AC41
     evidence:
       - { type: shell-test, ref: ".github/agent/tests/release-age-gone-test.sh" }
