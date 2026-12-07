@@ -29,19 +29,19 @@ raw=$(git show "$main:VERSION" 2>/dev/null; echo x) && [ "$raw" != x ] || die "m
 version=${raw%x}   # the command substitution would eat trailing blank lines: the x keeps them
 version=${version%$'\n'}
 case $version in *$'\n'*) die "main's VERSION must be one line";; esac
-IFS=. read -r major minor patch extra <<< "$version"
+IFS=. read -r major minor patch _ <<< "$version"
 for n in "$major" "$minor" "$patch"; do
   case $n in 0|[1-9]*) ;; *) die "main's VERSION is not x.y.z";; esac
   case $n in *[!0-9]*) die "main's VERSION is not x.y.z";; esac
 done
-[ -z "${extra:-}" ] || die "main's VERSION is not x.y.z"
+[ "$major.$minor.$patch" = "$version" ] || die "main's VERSION is not x.y.z"
 next=$major.$minor.$((patch + 1))
 
 git worktree add --quiet "$dir" -b "hotfix/$name" "$main"
 undo() { git worktree remove --force "$dir"; git branch -D "hotfix/$name" > /dev/null; }
 echo "$next" > "$dir/VERSION"
 rc=0
-(cd "$dir" && "$here/refresh.sh" --repo-dir "$dir") || rc=$?
+(cd "$dir" && "$here/refresh.sh" --repo-dir "$dir" >&2) || rc=$?
 if [ "$rc" != 0 ]; then
   undo
   exit "$rc"

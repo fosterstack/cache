@@ -19,7 +19,8 @@ W="$work/w"; O="$W/origin.git"; C="$W/caller"
 SCRIPT=.github/scripts/create-hotfix.sh
 SENTINEL=SENTINELTOKEN123
 
-# the stub refresh.sh: records its arguments, its working directory and the VERSION it finds in the --repo-dir, leaves a change there, exits STUB_RC
+# the stub refresh.sh: records its arguments, its working directory and the VERSION it finds in the --repo-dir,
+# leaves a change there, writes to stdout and stderr, exits STUB_RC
 cat >"$work/refresh-stub.sh" <<'S'
 #!/bin/bash
 dir=
@@ -27,6 +28,7 @@ for a in "$@"; do [ "$prev" = --repo-dir ] 2>/dev/null && dir=$a; prev=$a; done
 { echo "args: $*"; echo "cwd: $(pwd)"; echo "version: $(cat "$dir/VERSION" 2>/dev/null)"; } >>"$STUB_LOG"
 mkdir -p "$dir/build/locks" && echo refreshed >"$dir/build/locks/x.lock"
 echo "stub refresh.sh: exit ${STUB_RC:-0}" >&2
+echo "stub refresh.sh stdout noise"   # a leak of refresh.sh's stdout into the script's stdout would show
 exit "${STUB_RC:-0}"
 S
 # a gh that must never be called
@@ -110,10 +112,17 @@ world '1.2.3\n'; hotfix 2026-cve-1 "$D"
 t "AC45" "H1: a name that starts with a digit and holds digits and hyphens is accepted" test "$(rc)" = 0
 
 # ---- H1: the name
+# one world for all names: every case must be refused on the same untouched clone
+world '1.2.3\n'; lb=$(local_refs); ob=$(origin_refs)
 for n in "Bad" "UPPER" "-x" "a_b" "a/b" "a b" "a.b" "x*" "../x" ""; do
-  world '1.2.3\n'; hotfix "$n" "$D"
-  t "AC45" "H1: the name '$n' is refused: exit 2, nothing is made" bash -c "test \"\$(cat '$work/rc')\" = 2 && $(declare -f nothing_made); C='$C'; work='$work'; nothing_made '$D'"
+  hotfix "$n" "$D"
+  t "AC45" "H1: the name '$n' is refused: exit 2, nothing is made" \
+    bash -c "test \"\$(cat '$work/rc')\" = 2 && $(declare -f nothing_made); C='$C'; work='$work'; nothing_made '$D'"
 done
+t "AC45" "H1: after all the refused names the clone and the origin are untouched (same refs, on develop, clean)" \
+  bash -c "test \"\$(git -C '$C' for-each-ref refs/heads refs/tags | sha256sum)\" = '$lb' \
+    && test \"\$(git --git-dir='$O' for-each-ref | sha256sum)\" = '$ob' \
+    && test \"\$(git -C '$C' symbolic-ref --short HEAD)\" = develop && test -z \"\$(git -C '$C' status --porcelain)\""
 
 # ---- H1: DIR must not exist
 world '1.2.3\n'; mkdir "$D"; printf keep >"$D/file"; hotfix cve-fix "$D"
@@ -146,6 +155,7 @@ with letters|a.b.c\n
 with a minus sign|-1.2.3\n
 with a carriage return|1.2.3\r\n
 with a sign on the patch|1.2.+3\n
+with a trailing dot|1.2.3.\n
 DATA
 world -; hotfix cve-fix "$D"
 t "AC45" "H2: a main without a VERSION file is refused: exit 2, the message names VERSION, nothing is made" \
