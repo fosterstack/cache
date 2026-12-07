@@ -5121,7 +5121,7 @@ requirements:
       - id: REQ-REL-017-AC6
         given: "a commit reachable from the tag but not from origin/main that is unsigned, signed by a key not allowed, or whose signature does not verify"
         when: "bin/release-tag-verify.sh runs on the tag"
-        then: "it exits 1 naming that commit; a commit signed by an allowed ssh signer, or by the GitHub web-flow key pinned in origin/main, is accepted"
+        then: "it exits 1 naming that commit; a commit signed by a key in allowed_signers or in commit_signers.txt, or by the GitHub web-flow key pinned in origin/main, is accepted; a tag is checked against allowed_signers alone, so a key listed only in commit_signers.txt cannot sign a tag; both lists are read from origin/main, never from the tag's own tree, and origin/main without .github/policy/commit_signers.txt is an error"
         verification: { method: unit, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC7
@@ -5175,7 +5175,7 @@ requirements:
       - id: REQ-REL-017-AC15
         given: "release.yml"
         when: "the job merge is read"
-        then: "it needs release only; it runs in the environment agent with contents read, takes the auditor App's installation token for contents write on this repository alone, merges the tagged commit (not the branch tip) of release/vX.Y into main with bin/release-merge.sh incoming, then main into develop with keep; it holds no key, no identity token and no registry credential"
+        then: "it needs release only; it runs in the environment release-merge with contents read, takes the installation token of that environment's own App (secrets RELEASE_MERGE_APP_ID and RELEASE_MERGE_APP_PRIVATE_KEY) for contents write on this repository alone, merges the tagged commit (not the branch tip) of release/vX.Y into main with bin/release-merge.sh incoming, then main into develop with keep; it holds no key, no identity token and no registry credential; no other job of any workflow names the environment release-merge or those two secrets, and the auditor App is on no bypass list (the hotfix's merge, REQ-REL-018-AC9, is this same job)"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC16

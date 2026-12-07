@@ -18,12 +18,13 @@ ALLOWED = {("dependabot-reviewer.yml", "review"), ("wolfi-refresh.yml", "refresh
            # the vendored tree and provenance records to a dependency-bump branch; the agent environment keeps it
            # on main
            ("dependabot-reviewer.yml", "vendor-records"),
-           # the release's merge job (REQ-REL-017-AC15): merges the tagged commit into main and main into develop with the auditor App's token in the agent environment;
-           # no other job of release.yml holds the App's secrets: merge, and cut (the hotfix start pushes its signed tag, REQ-REL-018-AC3)
-           ("release.yml", "merge"), ("release.yml", "cut"),
+           # release.yml's cut job (the hotfix start pushes its signed tag, REQ-REL-018-AC3); the merge job is no longer here: it has its own App in the environment release-merge (REQ-REL-017-AC15)
+           ("release.yml", "cut"),
            # Promote's cut job: opens the release branch and the VERSION bump pull request with the auditor App's token (v0.4 piece 6)
            ("promote.yml", "cut")}
 found = set()
+found_rm = set()
+RM_ALLOWED = {("release.yml", "merge")}   # REQ-REL-017-AC15: the only job that names the environment release-merge or its two secrets
 for f in sorted(glob.glob(os.path.join(tree, ".github/workflows/*.y*ml"))):
     name = os.path.basename(f)
     w = d if name == "wolfi-refresh.yml" else yaml.load(open(f), Loader=yaml.BaseLoader)   # the judged copy
@@ -41,13 +42,22 @@ for f in sorted(glob.glob(os.path.join(tree, ".github/workflows/*.y*ml"))):
         t = text_of(v) + wf_text + " " + json.dumps(v)
         env = v.get("environment")
         env_name = env.get("name") if isinstance(env, dict) else env
+        if (isinstance(env_name, str) and "release-merge" in env_name.lower()) \
+                or re.search(r"(?i)release_merge_app", t) \
+                or re.search(r"(?i)tojson\s*\(\s*secrets\s*\)", t) or re.search(r"(?i)secrets\s*\[", t) \
+                or v.get("secrets") == "inherit":
+            found_rm.add((name, j))
+        # the merge job's token action is judged by the release-merge check above: it holds the agent credential only by naming agent or the AUDITOR secrets
+        token = "create-github-app-token" in t and (name, j) != ("release.yml", "merge")
         if (isinstance(env_name, str) and env_name.strip().lower() == "agent") or (isinstance(env_name, str) and "${{" in env_name) \
-                or re.search(r"(?i)auditor_app", t) or "create-github-app-token" in t \
+                or re.search(r"(?i)auditor_app", t) or token \
                 or re.search(r"(?i)tojson\s*\(\s*secrets\s*\)", t) or re.search(r"(?i)secrets\s*\[", t) \
                 or v.get("secrets") == "inherit":
             found.add((name, j))
 if found != ALLOWED:
     bad.append("the App's credential consumers changed: added %s, removed %s" % (sorted(found - ALLOWED), sorted(ALLOWED - found)))
+if found_rm != RM_ALLOWED:
+    bad.append("the release-merge credential consumers changed: added %s, removed %s" % (sorted(found_rm - RM_ALLOWED), sorted(RM_ALLOWED - found_rm)))
 if d.get("env") or d.get("defaults"):
     bad.append("a workflow-level env/defaults reaches the privileged job")
 for f in sorted(glob.glob(os.path.join(tree, ".github/workflows/*.y*ml"))):      # REQ-UAT-001-AC6: no workflow file has a persona cron; persona-uat.yml has no schedule at all
@@ -106,6 +116,41 @@ t=$(mk_tree tojson-tab); printf 'on: push\njobs:\n  y:\n    runs-on: ubuntu-late
 case_ tojson-tab             bad "" "$t"
 t=$(mk_tree tojson-newline); printf 'on: push\njobs:\n  y:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n        env:\n          S: |-\n            ${{ toJson\n            (secrets) }}\n' > "$t/.github/workflows/dump4.yml"
 case_ tojson-newline         bad "" "$t"
+# REQ-REL-017-AC15: only release.yml/merge names the environment release-merge or its two secrets, in any spelling; merge no longer reaches agent or the AUDITOR secrets
+t=$(mk_tree rm-second-env); printf 'on: workflow_dispatch\njobs:\n  x:\n    runs-on: ubuntu-latest\n    environment: release-merge\n    steps:\n      - run: echo hi\n' > "$t/.github/workflows/probe-rm.yml"
+case_ rm-second-job-env      bad "" "$t"
+t=$(mk_tree rm-env-upper); printf 'on: workflow_dispatch\njobs:\n  x:\n    runs-on: ubuntu-latest\n    environment: Release-Merge\n    steps:\n      - run: echo hi\n' > "$t/.github/workflows/probe-rm.yml"
+case_ rm-env-upper           bad "" "$t"
+t=$(mk_tree rm-env-mapped); printf 'on: workflow_dispatch\njobs:\n  x:\n    runs-on: ubuntu-latest\n    environment:\n      name: RELEASE-MERGE\n    steps:\n      - run: echo hi\n' > "$t/.github/workflows/probe-rm.yml"
+case_ rm-env-mapped-upper    bad "" "$t"
+t=$(mk_tree rm-env-expr); printf 'on: workflow_dispatch\njobs:\n  x:\n    runs-on: ubuntu-latest\n    environment: ${{ '"'"'release-merge'"'"' }}\n    steps:\n      - run: echo hi\n' > "$t/.github/workflows/probe-rm.yml"
+case_ rm-env-expression      bad "" "$t"
+t=$(mk_tree rm-second-id); printf 'on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "$ID"\n        env:\n          ID: ${{ secrets.RELEASE_MERGE_APP_ID }}\n' > "$t/.github/workflows/probe-rm.yml"
+case_ rm-second-job-app-id   bad "" "$t"
+t=$(mk_tree rm-second-key); printf 'on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "$K"\n        env:\n          K: ${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}\n' > "$t/.github/workflows/probe-rm.yml"
+case_ rm-second-job-key      bad "" "$t"
+t=$(mk_tree rm-secret-lower); printf 'on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo "$K"\n        env:\n          K: ${{ secrets.release_merge_app_private_key }}\n' > "$t/.github/workflows/probe-rm.yml"
+case_ rm-secret-lowercase    bad "" "$t"
+t=$(mk_tree rm-secrets-index); printf 'on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n        env:\n          K: ${{ secrets['"'"'RELEASE_MERGE_APP_ID'"'"'] }}\n' > "$t/.github/workflows/probe-rm.yml"
+case_ rm-secrets-index       bad "" "$t"
+t=$(mk_tree rm-wf-env); printf 'on: push\nenv:\n  K: ${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n' > "$t/.github/workflows/probe-rm.yml"
+case_ rm-workflow-env-secret bad "" "$t"
+t=$(mk_tree rm-other-release-job); printf '\n  third-rm-job:\n    runs-on: ubuntu-24.04\n    environment: release-merge\n    steps:\n      - run: echo hi\n' >> "$t/.github/workflows/release.yml"
+case_ rm-second-job-in-release bad "" "$t"
+for mc in "merge-still-agent|d['jobs']['merge']['environment'] = 'agent'" \
+          "merge-still-auditor-id|d['jobs']['merge']['steps'].append({'run': 'echo x', 'env': {'K': '\${{ secrets.AUDITOR_APP_ID }}'}})" \
+          "merge-still-auditor-key|d['jobs']['merge']['steps'].append({'run': 'echo x', 'env': {'K': '\${{ secrets.AUDITOR_APP_PRIVATE_KEY }}'}})"; do
+  IFS='|' read -r mn me <<< "$mc"
+  t=$(mk_tree "$mn")
+  python3 - "$t/.github/workflows/release.yml" "$me" <<'PY'
+import sys, yaml
+p, edit = sys.argv[1], sys.argv[2]
+d = yaml.load(open(p), Loader=yaml.BaseLoader)
+exec(edit)
+yaml.safe_dump(d, open(p, "w"), sort_keys=False, width=100000)
+PY
+  case_ "$mn" bad "" "$t"
+done
 # REQ-UAT-001-AC6: a persona cron in any file of the tree, or a schedule on persona-uat.yml, is refused (the tree's own files are judged)
 for pc in "persona-uat.yml|d['on']['schedule'] = [{'cron': '43 6 * * 1'}]|persona-cron-back-in-persona-file" "persona-uat.yml|d['on']['schedule'] = [{'cron': '5 4 * * *'}]|persona-file-any-schedule" \
           "release.yml|d['on']['schedule'] = [{'cron': '43 6 * * 1'}]|persona-cron-in-release"; do

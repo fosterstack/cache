@@ -71,7 +71,7 @@ MERGE_IF = "    if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push'
 # secret): it receives the verify job's candidate and Build's digest list and runs bin/release-candidate-compare.sh as a plain step. `release-verify` needs compare, sign and sign-check and holds contents read only (it runs release-verify under the
 # local Witness script with a throwaway key: no identity token), no environment, no secret. `release` needs verify, compare, release-verify and hostile-verdict, holds the environment release, contents write and packages write and NO id-token, no KMS role and no AWS name,
 # receives Build's artifacts only (never a rapk) and Sign's release-signed, re-runs release-verify first on its own downloads before any credential step, and runs its six steps under bin/witnessed.sh (a throwaway key).
-# `merge` needs release, runs in the environment agent with contents read and holds the auditor App's token as its only credential.
+# `merge` needs release, runs in the environment release-merge with contents read and holds the release-merge App's token as its only credential.
 stage = ("name: 'Release'\non:\n  workflow_call:\npermissions: {}\njobs:\n"
          "  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n" + head()
          + dn("candidate", ".") + dn("digests", "witness-build") + "      - name: the release image must be the candidate, bit for bit\n        run: bash bin/release-candidate-compare.sh candidate.json witness-build/digests.json\n"
@@ -82,9 +82,9 @@ stage = ("name: 'Release'\non:\n  workflow_call:\npermissions: {}\njobs:\n"
          + inst("witness") + inst("cosign") + inst("crane") + down_list(*REL_D)
          + wit("release-verify", {}) + wit("release-apks", {}) + wit("release-publish", REG) + wit("release-sign", REG) + wit("release-postverify", {}) + wit("release-assets", {"GH_TOKEN": "${{ github.token }}"})
          + "".join(renv(x, True) for x in STEPS6) + up("release-evidence") + up_paths("witness-release", *["witness-" + x for x in STEPS6])
-         + "  merge:\n    needs: [release, verify]\n" + MERGE_IF + "    runs-on: ubuntu-24.04\n    environment: agent\n    permissions:\n      contents: read\n    steps:\n"
+         + "  merge:\n    needs: [release, verify]\n" + MERGE_IF + "    runs-on: ubuntu-24.04\n    environment: release-merge\n    permissions:\n      contents: read\n    steps:\n"
          + f"      - uses: {CHK}\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n"
-         + f"      - name: mint the auditor App's token\n        id: app-token\n        uses: {APPTOK}\n        with:\n          app-id: ${{{{ secrets.AUDITOR_APP_ID }}}}\n          private-key: ${{{{ secrets.AUDITOR_APP_PRIVATE_KEY }}}}\n          repositories: cache\n          permission-contents: write\n"
+         + f"      - name: mint the auditor App's token\n        id: app-token\n        uses: {APPTOK}\n        with:\n          app-id: ${{{{ secrets.RELEASE_MERGE_APP_ID }}}}\n          private-key: ${{{{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}}}\n          repositories: cache\n          permission-contents: write\n"
          + "      - name: merge the tagged commit into main, then main into develop\n        env:\n          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n          TAG: ${{ github.ref_name }}\n          COMMIT: ${{ github.sha }}\n          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n"
          + "        run: |\n          set -euo pipefail\n          bash bin/release-merge.sh main \"$COMMIT\" incoming \"Merge $TAG into main\"\n          bash bin/release-merge.sh develop \"$(git rev-parse origin/main)\" keep \"Merge main into develop\"\n")
 open(w + "/stage.yml", "w").write(stage)
@@ -327,7 +327,7 @@ if mutate "$work/stage.yml" "$work/apk_v.yml" "=$PV" "$PV$APKR" && mutate "$work
 fi
 m v_bapk_runid "=$PV"  "$PV${D1}signed-witness-apk-ubuntu-24.04\n          path: witness-apk-ubuntu-24.04\n          run-id: 1\n" 'verify job' "a signed apk record of release-verify downloaded from another run"
 m r_bapk_token "(  release:\n.*?$PV)" "\1${D1}signed-witness-apk-ubuntu-24.04\n          path: witness-apk-ubuntu-24.04\n          github-token: x\n" 'release job' "a signed apk record of the release job downloaded with a token"
-# the merge job (REQ-REL-017-AC15): needs release only, the environment agent, contents read, the auditor App's token its only credential, for this repository alone
+# the merge job (REQ-REL-017-AC15): needs release only, the environment release-merge, contents read, the release-merge App's token its only credential, for this repository alone
 APPTOKEN='actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v2.0.6'
 MJ='=  merge:\n    needs: [release, verify]\n'
 m mg_gone   '(?s)  merge:\n.*\Z'                                      ''                                                'no job merge'    "AC15 there is no merge job"
@@ -337,20 +337,20 @@ m mg_noneed "$MJ"                                                     '  merge:\
 m mg_nonee2 "$MJ"                                                     '  merge:\n'                                       'merge job: must need release and verify only' "AC15 the merge job needs nothing"
 m mg_hfsec  '=          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n'  '          HOTFIX: ${{ secrets.HOTFIX }}\n'            'merge job: env' "AC15 the merge job's HOTFIX env reads a secret, not needs.verify.outputs.hotfix"
 m mg_hfoth  '=          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n'  '          HOTFIX: ${{ needs.release.outputs.hotfix }}\n' 'merge job: env' "AC15 the merge job's HOTFIX env reads another job's output"
-m mg_env    '=    environment: agent\n'                               '    environment: release\n'                      'environment agent' "AC15 the merge job is in the release environment, not agent"
-m mg_noenv  '=    environment: agent\n'                               ''                                                'environment agent' "AC15 the merge job is in no environment (the App's secrets would be out of reach, or taken from elsewhere)"
-MP='=    environment: agent\n    permissions:\n      contents: read\n'
-m mg_perm   "$MP"   '    environment: agent\n    permissions:\n      contents: write\n'                                   'merge job: permissions' "AC15 the merge job holds contents write itself (the write comes from the App's token alone)"
-m mg_pkgw   "$MP"   '    environment: agent\n    permissions:\n      contents: read\n      packages: write\n'               'merge job: permissions' "AC15 the merge job holds packages write"
-m mg_idt    "$MP"   '    environment: agent\n    permissions:\n      contents: read\n      id-token: write\n'               'merge job' "AC15 the merge job holds the id-token"
-m mg_runner '=    runs-on: ubuntu-24.04\n    environment: agent\n' '    runs-on: self-hosted\n    environment: agent\n'                                                       'merge job' "AC15 the merge job runs on a self-hosted runner"
+m mg_env    '=    environment: release-merge\n'                               '    environment: release\n'                      'environment release-merge' "AC15 the merge job is in the release environment, not release-merge"
+m mg_noenv  '=    environment: release-merge\n'                               ''                                                'environment release-merge' "AC15 the merge job is in no environment (the App's secrets would be out of reach, or taken from elsewhere)"
+MP='=    environment: release-merge\n    permissions:\n      contents: read\n'
+m mg_perm   "$MP"   '    environment: release-merge\n    permissions:\n      contents: write\n'                                   'merge job: permissions' "AC15 the merge job holds contents write itself (the write comes from the App's token alone)"
+m mg_pkgw   "$MP"   '    environment: release-merge\n    permissions:\n      contents: read\n      packages: write\n'               'merge job: permissions' "AC15 the merge job holds packages write"
+m mg_idt    "$MP"   '    environment: release-merge\n    permissions:\n      contents: read\n      id-token: write\n'               'merge job' "AC15 the merge job holds the id-token"
+m mg_runner '=    runs-on: ubuntu-24.04\n    environment: release-merge\n' '    runs-on: self-hosted\n    environment: release-merge\n'                                                       'merge job' "AC15 the merge job runs on a self-hosted runner"
 m mg_nopin  'create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v2.0.6' 'create-github-app-token@v2'                     'merge job: the App token step must be digest-pinned' "AC17 the App token action is not pinned to a full commit hash"
 m mg_noid   '=        id: app-token\n'  ''                                                                                           'merge job: the App token step must be digest-pinned' "AC15 the App token step has no id (its token could not be read)"
 m mg_repos  '=          repositories: cache\n' '          repositories: cache,ops\n'                                                       'this repository alone' "AC15 the App token reaches a second repository"
 m mg_norepo '=          repositories: cache\n' ''                                                                                       'this repository alone' "AC15 the App token has no repository list (it would reach every repository of the App)"
 m mg_pr     '=          permission-contents: write\n' '          permission-contents: write\n          permission-pull-requests: write\n'  'this repository alone' "AC15 the App token also asks for pull-requests write"
 m mg_ro     '=          permission-contents: write\n' '          permission-contents: read\n'                                               'this repository alone' "AC15 the App token cannot write contents (the merge would be refused)"
-m mg_appid  '=          app-id: ${{ secrets.AUDITOR_APP_ID }}\n' '          app-id: ${{ secrets.OTHER_APP_ID }}\n'                                      'auditor App' "AC15 the token is minted for another App"
+m mg_appid  '=          app-id: ${{ secrets.RELEASE_MERGE_APP_ID }}\n' '          app-id: ${{ secrets.OTHER_APP_ID }}\n'                                      'release-merge App' "AC15 the token is minted for another App"
 m mg_ghtok  '=          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n' '          GH_TOKEN: ${{ github.token }}\n'                                'GH_TOKEN must be the App token' "AC15 the merge step uses the job token, not the App's"
 m mg_xsec   '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          OTHER: ${{ secrets.X }}\n'                  'env OTHER reads' "AC15 the merge step reads another secret"
 m mg_dh     '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          DOCKERHUB_TOKEN: x\n'                       'registry credential' "AC15 the merge job holds a registry credential"
@@ -361,7 +361,7 @@ m mg_nomerge '(?s)(  merge:\n.*?        run: \|\n          set -euo pipefail\n).
 m mg_inst   '=      - name: mint the auditor App' "      - run: bash bin/install-scanner.sh cosign\n      - name: mint the auditor App"                     'installs no tool' "AC17 the merge job installs a tool"
 m mg_chk    '(  merge:\n.*?)actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1' '\1actions/checkout@v4'                              'merge job: checkout' "AC17 the merge job's checkout is not pinned"
 m mg_persist '(  merge:\n.*?)persist-credentials: false' '\1persist-credentials: true'                                                  'merge job: checkout' "AC15 the merge job's checkout keeps the job token in the clone"
-m mg_twotok '=      - name: merge the tagged commit' "      - name: mint the auditor App's token again\n        id: app-token2\n        uses: $APPTOKEN\n        with:\n          app-id: \${{ secrets.AUDITOR_APP_ID }}\n          private-key: \${{ secrets.AUDITOR_APP_PRIVATE_KEY }}\n          repositories: cache\n          permission-contents: write\n      - name: merge the tagged commit" 'once' "AC15 the merge job mints two tokens"
+m mg_twotok '=      - name: merge the tagged commit' "      - name: mint the auditor App's token again\n        id: app-token2\n        uses: $APPTOKEN\n        with:\n          app-id: \${{ secrets.RELEASE_MERGE_APP_ID }}\n          private-key: \${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}\n          repositories: cache\n          permission-contents: write\n      - name: merge the tagged commit" 'once' "AC15 the merge job mints two tokens"
 
 m s_rnorv    '(  release:\n.*?)      - name: release-verify\n        run: bash bin/witnessed.sh release-verify bin/release-verify.sh\n' '\1' 'exactly' "AC1 (Astra R6) the release job's first witnessed step is not release-verify (no re-run before the credentials)"
 # the steps between the first and last Witness step are Witness steps and nothing else, and an install never
@@ -458,7 +458,7 @@ c c_relenv  '=    environment: release\n'                       '    environment
 # the merge job's one credential is the auditor App's token (REQ-REL-017-AC15)
 c c_mgtok   '=          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n' '          GH_TOKEN: ${{ github.token }}\n'                                          'merge job' "AC15 the merge step reads the job token"
 c c_mgsec   '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          OTHER: ${{ secrets.OTHER }}\n'                       'secret is read outside the App token step' "AC15 the merge step reads another secret"
-c c_mgjenv  '=    environment: agent\n' '    environment: agent\n    env:\n      X: y\n'                                                                'merge job' "AC15 the merge job carries a job env"
+c c_mgjenv  '=    environment: release-merge\n' '    environment: release-merge\n    env:\n      X: y\n'                                                                'merge job' "AC15 the merge job carries a job env"
 c c_mgdh    '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}\n'  'merge job' "AC15 the merge job holds a registry credential"
 c c_mgaws   '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          AWS_ROLE_ARN: x\n'                                'merge job' "AC15 the merge job names an AWS role (no key, no identity token)"
 # ---- AC3: nothing outside the release job and sign-release holds them ---------------------------------------------------------
@@ -488,8 +488,8 @@ om o_vdh   '(  release-verify:\n)'                                '\1    env:\n 
 # REQ-REL-017-AC11: only sign and sign-check are in the environment sign and hold id-token write (live-test-release keeps its own federation)
 o o_xsign release.yml "${EXTRA}    environment: sign"$'\n    steps:\n      - run: echo hi' 'only sign, sign-check and sign-tag are' "AC11 a fourth job in the environment sign"
 o o_xid   release.yml "${EXTRA}    permissions:"$'\n      id-token: write\n    steps:\n      - run: echo hi' 'id-token write: only sign, sign-check and sign-tag' "AC11 a fourth job of release.yml holds id-token write"
-om o_mgid  '=    environment: agent\n    permissions:\n      contents: read\n' '    environment: agent\n    permissions:\n      contents: read\n      id-token: write\n' 'identity token' "AC11 the merge job holds an identity token"
-om o_mgwr  '=    environment: agent\n    permissions:\n      contents: read\n' '    environment: agent\n    permissions:\n      contents: write\n' 'only the release job may' "AC15 the merge job holds contents write itself"
+om o_mgid  '=    environment: release-merge\n    permissions:\n      contents: read\n' '    environment: release-merge\n    permissions:\n      contents: read\n      id-token: write\n' 'identity token' "AC11 the merge job holds an identity token"
+om o_mgwr  '=    environment: release-merge\n    permissions:\n      contents: read\n' '    environment: release-merge\n    permissions:\n      contents: write\n' 'only the release job may' "AC15 the merge job holds contents write itself"
 rm -rf "$work/o_live"; cp -r "$work/o" "$work/o_live"; printf '  live-test-release:\n    runs-on: ubuntu-24.04\n    environment: live-test\n    permissions:\n      id-token: write\n    steps:\n      - run: echo hi\n' >> "$work/o_live/.github/workflows/release.yml"
 expect ok "fixture: live-test-release keeps its own id-token (AC11 names it apart: its federation is in the environment live-test)" "" others "$work/o_live"
 # ---- AC11: the job graph -----------------------------------------------------------------------------------------------------
