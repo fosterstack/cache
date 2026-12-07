@@ -87,7 +87,7 @@ a vulnerability.
 - **A daily scan.** Every day, all five scanners scan the images of our latest
   release again. We check each finding against our code. The fix, or a VEX statement
   that says why our image is not affected, ships in a patch release
-  ([how our VEX is made](how-our-vex-is-made.md)).
+  ([how we scan our images](scanning.md)).
 - **Exceptions are public.** The only way we set a finding aside is a VEX
   statement that gives the reason, published with each release ([`.vex/`](../.vex/),
   [using our VEX](using-our-vex.md)).
