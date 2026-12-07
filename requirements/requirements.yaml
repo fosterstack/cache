@@ -3064,7 +3064,7 @@ requirements:
       - id: REQ-PROMOTE-001-AC2
         given: "a dispatch on develop"
         when: "the plan job runs"
-        then: "it takes the develop head commit as the promoted commit, reads VERSION at that commit, finds the git tag vX.Y.Z-g<hash> CI put on that commit (it fails when none is on it), names the candidate ghcr.io/fosterstack/cache-candidates:X.Y.Z-g<hash> from that tag and the FIPS candidate with the same name and the suffix -fips, fails when skopeo cannot inspect either, and passes the commit, the version, the release branch name release/vX.Y and the two digests to the later jobs as outputs; each digest is the sha256 of the manifest's bytes exactly as the registry returns them (written to a file and hashed there, never passed through a shell variable or a here-string, which would change the bytes)"
+        then: "it takes the develop head commit as the promoted commit, reads VERSION at that commit, finds the git tag X.Y.Z-g<hash> (no v) CI put on that commit (it fails when none is on it), names the candidate ghcr.io/fosterstack/cache-candidates:X.Y.Z-g<hash> from that tag and the FIPS candidate with the same name and the suffix -fips, fails when skopeo cannot inspect either, and passes the commit, the version, the release branch name release/vX.Y and the two digests to the later jobs as outputs; each digest is the sha256 of the manifest's bytes exactly as the registry returns them (written to a file and hashed there, never passed through a shell variable or a here-string, which would change the bytes)"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC3
@@ -5234,7 +5234,7 @@ requirements:
       - id: REQ-REL-017-AC1
         given: "the file .github/workflows/release.yml"
         when: "its triggers are read"
-        then: "the push of a tag matching v*.*.* is the only event that starts a release, except a tag that also matches v*-g* (a candidate's git tag vX.Y.Z-g<12 hex>, which the filter !v*-g* keeps from starting it): there is no branch push and no schedule, and the one workflow_dispatch (the hotfix start, REQ-REL-018) runs only the jobs hotfix-check, sign-tag and cut and no other job; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
+        then: "the push of a tag matching v*.*.* is the only event that starts a release (a candidate's git tag is X.Y.Z-g<12 hex>, with no v, so it never matches and needs no filter): there is no branch push and no schedule, and the one workflow_dispatch (the hotfix start, REQ-REL-018) runs only the jobs hotfix-check, sign-tag and cut and no other job; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC2

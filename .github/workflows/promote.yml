@@ -2,7 +2,7 @@ name: Promote
 
 # Promotion of the develop candidate to a release branch (REQ-PROMOTE-001; v0.4 pieces 6 and 7, docs/ratify/2026-12-03-cicd-gitflow-v04.md, 2026-12-04-cicd-v04-workflows.md).
 # Nothing here builds: CI built the candidate containers once, on develop, and pushed them to the private package ghcr.io/fosterstack/cache-candidates as X.Y.Z-g<hash>
-# and X.Y.Z-g<hash>-fips (with the git tag vX.Y.Z-g<hash> on the commit). This file tests that same candidate, by digest, and cuts the branch from the commit it was built from.
+# and X.Y.Z-g<hash>-fips (with the git tag X.Y.Z-g<hash> on the commit). This file tests that same candidate, by digest, and cuts the branch from the commit it was built from.
 #   workflow_dispatch (the owner's word, "promote develop, minor"; the box starts it): plan, acceptance on both chips, cut release/vX.Y and open the VERSION bump pull request
 #     on develop, then the personas on the candidate. The CI tags and candidates are cleaned up by the release-to-main promotion, not here: a pending release or hotfix still needs them.
 #   workflow_run (CI completed on a release/** branch, which only a bugfix push makes: creating the branch runs no CI): the personas again, on the new candidate.
@@ -71,13 +71,13 @@ jobs:
         run: |
           set -euo pipefail
           version=$(cat VERSION)
-          tags=$(git tag --points-at "$COMMIT" --list "v${version}-g*")
+          tags=$(git tag --points-at "$COMMIT" --list "${version}-g*")
           if [ "$(grep -c . <<<"$tags")" != 1 ]; then
-            echo "::error::CI has not put exactly one candidate tag v${version}-g<hash> on ${COMMIT}: [${tags}]"
+            echo "::error::CI has not put exactly one candidate tag ${version}-g<hash> on ${COMMIT}: [${tags}]"
             exit 1
           fi
           tag=$tags
-          candidate="ghcr.io/fosterstack/cache-candidates:${tag#v}"
+          candidate="ghcr.io/fosterstack/cache-candidates:${tag}"
           candidate_fips="${candidate}-fips"
           # the digest is the sha256 of the manifest's bytes as the registry returns them: hashed from the file, never through a variable or a here-string
           for v in "" _fips; do

@@ -22,7 +22,6 @@ on:
   push:
     tags:
       - "v*.*.*"
-      - "!v*-g*"   # a candidate's git tag vX.Y.Z-g<12 hex> matches the line above; CI pushes one per build and it never starts the chain
   # The hotfix start (REQ-REL-018): a lane or the box dispatches it on main with the branch name; it only makes the signed patch tag.
   workflow_dispatch:
     inputs:

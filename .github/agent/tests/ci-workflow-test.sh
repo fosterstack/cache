@@ -585,8 +585,8 @@ def check(name, base):
         if not re.search(r"cache-candidates:[^ ]*-fips", copytext): fail("no copy to cache-candidates:<version>-fips")
         if not [i for i in pushes if "skopeo login" in run_of(steps[i])]: fail("no skopeo login")
         # R2: build.sh no longer leaves a local tag of the full name, so the tag is pushed from the commit, by name; the registry tags and the git tag keep version.sh's full x.y.z-g<hash>
-        tagp = [i for i in pushes if re.search(r'git push origin "?HEAD:refs/tags/v', run_of(steps[i]))]
-        if not tagp: fail("no step `git push origin HEAD:refs/tags/v<version>`: the commit is pushed to the tag by name, a local tag of that name no longer exists")
+        tagp = [i for i in pushes if re.search(r'git push origin "?HEAD:refs/tags/\$\(bash \.github/scripts/version\.sh\)', run_of(steps[i]))]
+        if not tagp: fail("no step `git push origin HEAD:refs/tags/<version>` (no leading v: only the owner's release tags start with v): the commit is pushed to the tag by name, a local tag of that name no longer exists")
         if "scripts/version.sh" not in "".join(run_of(steps[i]) for i in copies + tagp): fail("the push steps do not read the version from .github/scripts/version.sh")
         for i in copies + tagp:
             if re.search(r"%%|-g[*.\[]", run_of(steps[i])): fail("push step %d strips the -g<hash> from the version: the registry tags and the git tag keep the full form" % (i + 1))
@@ -602,9 +602,7 @@ def check(name, base):
         rp = wf + "/release.yml"
         if not os.path.exists(rp): fail("no release.yml")
         tags = ((on_of(yaml.safe_load(open(rp))) or {}).get("push") or {}).get("tags") or []
-        pos = [t for t in tags if t.startswith("v")]   # Release's own positive pattern (v*.*.* since the Release piece)
-        if not pos or "!v*-g*" not in tags: fail("release.yml on.push.tags is %r, want a v pattern and !v*-g*" % tags)
-        if pos and tags.index("!v*-g*") < tags.index(pos[0]): fail("the negative tag pattern comes before %s: it would exclude nothing" % pos[0])
+        if tags != ["v*.*.*"]: fail("release.yml on.push.tags is %r, want exactly ['v*.*.*'] (a candidate tag has no v, so nothing excludes it)" % tags)
     elif name == "d6":
         sd = base + "/.github/scripts"; b = sd + "/build.sh"
         if not os.path.exists(b): fail("no .github/scripts/build.sh")
@@ -700,12 +698,12 @@ def gen(base):
           "      - name: login", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}", "        run: skopeo login ghcr.io -u \"$GITHUB_ACTOR\" --password-stdin <<< \"$GITHUB_TOKEN\"",
           "      - name: copy", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}",
           "        run: |", "          v=$(bash .github/scripts/version.sh)", "          skopeo copy --all oci:out/production docker://${PACKAGE}:${v}", "          skopeo copy --all oci:out/fips docker://${PACKAGE}:${v}-fips",
-          "      - name: tag", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}", "        run: git push origin \"HEAD:refs/tags/v$(bash .github/scripts/version.sh)\"",
+          "      - name: tag", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}", "        run: git push origin \"HEAD:refs/tags/$(bash .github/scripts/version.sh)\"",
           "  ci:", "    name: ci (${{ matrix.chip }})", "    needs: [build, candidate]", "    if: %s" % CIJ, "    runs-on: ubuntu-24.04", "    strategy:", "      matrix:", "        chip: [amd64, arm64]",
           "    permissions:", "      contents: read", "    steps:", "      - name: the scan verdict", "        env:", "          BUILD: ${{ needs.build.result }}", "          CANDIDATE: ${{ needs.candidate.result }}",
           "          BRANCH: ${{ github.ref_name }}", "        run: |"] + [("          " + l) if l else "" for l in VERDICT_GOOD.splitlines()]
     open(base + "/.github/workflows/ci.yml", "w").write("\n".join(L) + "\n")
-    open(base + "/.github/workflows/release.yml", "w").write("name: Release\non:\n  push:\n    tags:\n      - 'v*'\n      - '!v*-g*'\n    branches: [main]\njobs:\n  decide:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n")
+    open(base + "/.github/workflows/release.yml", "w").write("name: Release\non:\n  push:\n    tags:\n      - 'v*.*.*'\n    branches: [main]\njobs:\n  decide:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n")
     os.makedirs(base + "/.github/scripts", exist_ok=True)
     open(base + "/.github/scripts/version.sh", "w").write("#!/usr/bin/env bash\necho 0.4.0-gabcdef123456\n")
     with open(base + "/.github/scripts/build.sh", "w") as f:
@@ -849,8 +847,9 @@ def mut(kind, base):
     elif kind == "c-osv-install-unpinned": sub("run: bash bin/install-scanner.sh osv-scanner", "run: go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.0.0")
     elif kind == "c-push-before-osv":
         i = t.index("      - name: login\n"); j = t.index("      - name: tag\n"); blk = t[i:j]; t = t[:i] + t[j:]; k = t.index("      - name: osv scan\n"); t = t[:k] + blk + t[k:]
-    elif kind == "c-tag-local": sub('"HEAD:refs/tags/v$(', '"refs/tags/v$(')
-    elif kind == "c-tag-stripped": sub('"HEAD:refs/tags/v$(bash .github/scripts/version.sh)"', '"HEAD:refs/tags/v$(bash .github/scripts/version.sh | sed s/-g.*//)"')
+    elif kind == "c-tag-local": sub('"HEAD:refs/tags/$(', '"refs/tags/$(')
+    elif kind == "c-tag-with-v": sub('"HEAD:refs/tags/$(', '"HEAD:refs/tags/v$(')
+    elif kind == "c-tag-stripped": sub('"HEAD:refs/tags/$(bash .github/scripts/version.sh)"', '"HEAD:refs/tags/$(bash .github/scripts/version.sh | sed s/-g.*//)"')
     elif kind == "c-copy-stripped": sub("          v=$(bash .github/scripts/version.sh)\n", "          v=$(bash .github/scripts/version.sh); v=${v%%-g*}\n")
     elif kind.startswith("osvb-"):   # the OSV-Scanner step broken in one way (the stand-in script is judged by running it)
         a, b = OSV_BROKEN[kind[len("osvb-"):]]
@@ -879,19 +878,21 @@ def mut(kind, base):
         elif kind == "v-env-token": sub("          BRANCH: ${{ github.ref_name }}\n", "          BRANCH: ${{ github.ref_name }}\n          T: ${{ secrets.X }}\n")
         else: fail("unknown mutation " + kind)
     elif kind == "c-no-grype-install": sub("        run: ./bin/install-scanner.sh grype\n", "        run: echo grype\n")
-    elif kind == "c-tag-branch": sub("refs/tags/v$(bash .github/scripts/version.sh)", "refs/heads/x")
+    elif kind == "c-tag-branch": sub("refs/tags/$(bash .github/scripts/version.sh)", "refs/heads/x")
     elif kind == "c-witness": sub("      - name: tars\n", "      - name: tars\n        env:\n          W: witness\n")
     elif kind == "c-download-tag-pin": sub("actions/download-artifact@" + SHA["actions/download-artifact"] + " # v8.0.2", "actions/download-artifact@v8", 1)
     elif kind == "c-download-other-sha": sub("actions/download-artifact@" + SHA["actions/download-artifact"], "actions/download-artifact@" + "1" * 40, 1)
     elif kind == "c-new-action": sub("      - name: tars\n", "      - uses: actions/cache@" + "2" * 40 + " # v4.0.0\n      - name: tars\n")
     elif kind == "scan-file": open(base + "/.github/workflows/scan.yml", "w").write("name: scan\n")
     elif kind == "scan-named": open(base + "/.github/workflows/other.yml", "w").write("jobs:\n  s:\n    uses: ./.github/workflows/scan.yml\n")
-    elif kind == "release-no-neg":
-        rp = base + "/.github/workflows/release.yml"; open(rp, "w").write(open(rp).read().replace("      - '!v*-g*'\n", ""))
+    elif kind == "release-neg-back":   # the exclusion of candidate tags re-added: candidate tags have no v now
+        rp = base + "/.github/workflows/release.yml"; s = open(rp).read(); open(rp, "w").write(s.replace("      - 'v*.*.*'\n", "      - 'v*.*.*'\n      - '!v*-g*'\n"))
     elif kind == "release-neg-first":
-        rp = base + "/.github/workflows/release.yml"; open(rp, "w").write(open(rp).read().replace("      - 'v*'\n      - '!v*-g*'\n", "      - '!v*-g*'\n      - 'v*'\n"))
+        rp = base + "/.github/workflows/release.yml"; s = open(rp).read(); open(rp, "w").write(s.replace("      - 'v*.*.*'\n", "      - '!v*-g*'\n      - 'v*.*.*'\n"))
     elif kind == "release-other-neg":
-        rp = base + "/.github/workflows/release.yml"; open(rp, "w").write(open(rp).read().replace("'!v*-g*'", "'!v*-rc*'"))
+        rp = base + "/.github/workflows/release.yml"; s = open(rp).read(); open(rp, "w").write(s.replace("      - 'v*.*.*'\n", "      - 'v*.*.*'\n      - '!v*-rc*'\n"))
+    elif kind == "release-wide":
+        rp = base + "/.github/workflows/release.yml"; s = open(rp).read(); open(rp, "w").write(s.replace("'v*.*.*'", "'v*'"))
     elif kind == "policy-no-candidate": rc = json.load(open(pol)); rc["required_checks"] = [r for r in rc["required_checks"] if r["context"] != "candidate"]; json.dump(rc, open(pol, "w"))
     elif kind == "policy-scan-left": rc = json.load(open(pol)); rc["required_checks"].append({"context": "scan", "integration_id": 15368, "scope": "push"}); json.dump(rc, open(pol, "w"))
     elif kind == "policy-repro-left": rc = json.load(open(pol)); rc["required_checks"].append({"context": "reproducibility", "integration_id": 15368, "scope": "push"}); json.dump(rc, open(pol, "w"))
@@ -1059,6 +1060,7 @@ broken c-no-osv-install d3 "R5 no osv-scanner install step is refused"
 broken c-osv-install-unpinned d3 "R5 osv-scanner installed another way than bin/install-scanner.sh is refused"
 broken c-push-before-osv d3 "R5 a push before the OSV-Scanner step is refused"
 broken c-tag-local d3 "R2 pushing a local tag by name (build.sh no longer leaves one) is refused"
+broken c-tag-with-v d3 "R2 a git tag with a leading v (only the owner's release tags start with v) is refused"
 broken c-tag-stripped d3 "R2 a git tag without the -g<hash> is refused"
 broken c-copy-stripped d3 "R2 registry tags without the -g<hash> are refused"
 for k in osv-exit-ignored osv-stops-at-first-finding osv-exit-0-findings-unjudged osv-exit-1-unjudged osv-vex-not-applied osv-vex-verdict-ignored osv-no-variant osv-no-platform osv-zero-packages-pass osv-no-go-modules osv-no-root-module osv-final-verdict-dropped; do
@@ -1091,9 +1093,10 @@ broken c-download-other-sha c7 "D3 download-artifact at another commit is refuse
 broken c-new-action c7 "D3 an action that is not on the list is refused"
 broken scan-file d4 "D4 a scan.yml that still exists is refused"
 broken scan-named d4 "D4 a workflow that calls scan.yml is refused"
-broken release-no-neg d4 "D4 release.yml without the !v*-g* tag pattern is refused"
-broken release-neg-first d4 "D4 the negative pattern before v* is refused"
+broken release-neg-back d4 "D4 release.yml with the !v*-g* tag pattern back is refused"
+broken release-neg-first d4 "D4 a negative pattern before v*.*.* is refused"
 broken release-other-neg d4 "D4 another negative pattern is refused"
+broken release-wide d4 "D4 a tag pattern wider than v*.*.* is refused"
 broken b-not-exec d6 "D6 a build.sh that is not executable is refused"
 broken b-no-shebang d6 "D6 a build.sh without the env bash shebang is refused"
 broken b-sh d6 "D6 a build.sh with a sh shebang is refused"

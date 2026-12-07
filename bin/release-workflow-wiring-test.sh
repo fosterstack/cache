@@ -115,8 +115,8 @@ for k in on:
     if k not in ("push", "workflow_call", "workflow_dispatch"):
         bad.append("release.yml has the trigger %s: the push of a v*.*.* tag starts a release, the one workflow_dispatch starts a hotfix (REQ-REL-018), workflow_call stays for the snapshot callers" % k)
 push = on.get("push")
-if not isinstance(push, dict) or sorted(push) != ["tags"] or push["tags"] != ["v*.*.*", "!v*-g*"]:
-    bad.append("the push trigger is not exactly tags: [v*.*.*, !v*-g*] (the positive pattern first, then the exclusion of candidate tags; no branches, no paths, no other pattern): %s" % push)
+if not isinstance(push, dict) or sorted(push) != ["tags"] or push["tags"] != ["v*.*.*"]:
+    bad.append("the push trigger is not exactly tags: [v*.*.*] (the owner's release tags alone, and no exclusion: a candidate tag has no v; no branches, no paths, no other pattern): %s" % push)
 wd = on.get("workflow_dispatch")
 if wd is None:
     bad.append("release.yml has no workflow_dispatch trigger: the hotfix start (REQ-REL-018-AC1) is one")
@@ -987,17 +987,17 @@ case_ second-input            bad "exactly one input, mode" "d['on']['workflow_c
 case_ mode-not-string         bad "exactly one input, mode" "d['on']['workflow_call']['inputs']['mode']['type'] = 'boolean'"
 case_ mode-default-snapshot   bad "exactly one input, mode" "d['on']['workflow_call']['inputs']['mode']['default'] = 'snapshot'"
 case_ workflow-call-secrets   bad "declares secrets" "d['on']['workflow_call']['secrets'] = {'K': {'required': 'true'}}"
-case_ branch-push             bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on']['push']['branches'] = ['main']"
-case_ release-branch-push     bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on']['push']['branches'] = ['release/*']"
-case_ branches-ignore         bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on']['push']['branches-ignore'] = ['x']"
-case_ paths-filter            bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on']['push']['paths'] = ['VERSION']"
-case_ tag-pattern-wider       bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on']['push']['tags'] = ['v*']"
-case_ tag-pattern-extra       bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on']['push']['tags'] = ['v*.*.*', '!v*-g*', 'x*']"
-case_ exclusion-missing       bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on']['push']['tags'] = ['v*.*.*']"
-case_ exclusion-before-positive bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on']['push']['tags'] = ['!v*-g*', 'v*.*.*']"
-case_ exclusion-altered       bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on']['push']['tags'] = ['v*.*.*', '!v*-gx*']"
-case_ exclusion-only          bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on']['push']['tags'] = ['!v*-g*']"
-case_ no-push-trigger         bad "not exactly tags: [v*.*.*, !v*-g*]" "d['on'].pop('push')"
+case_ branch-push             bad "not exactly tags: [v*.*.*]" "d['on']['push']['branches'] = ['main']"
+case_ release-branch-push     bad "not exactly tags: [v*.*.*]" "d['on']['push']['branches'] = ['release/*']"
+case_ branches-ignore         bad "not exactly tags: [v*.*.*]" "d['on']['push']['branches-ignore'] = ['x']"
+case_ paths-filter            bad "not exactly tags: [v*.*.*]" "d['on']['push']['paths'] = ['VERSION']"
+case_ tag-pattern-wider       bad "not exactly tags: [v*.*.*]" "d['on']['push']['tags'] = ['v*']"
+case_ tag-pattern-extra       bad "not exactly tags: [v*.*.*]" "d['on']['push']['tags'] = ['v*.*.*', '!v*-g*', 'x*']"
+case_ exclusion-back          bad "not exactly tags: [v*.*.*]" "d['on']['push']['tags'] = ['v*.*.*', '!v*-g*']"
+case_ exclusion-before-positive bad "not exactly tags: [v*.*.*]" "d['on']['push']['tags'] = ['!v*-g*', 'v*.*.*']"
+case_ exclusion-altered       bad "not exactly tags: [v*.*.*]" "d['on']['push']['tags'] = ['v*.*.*', '!v*-gx*']"
+case_ exclusion-only          bad "not exactly tags: [v*.*.*]" "d['on']['push']['tags'] = ['!v*-g*']"
+case_ no-push-trigger         bad "not exactly tags: [v*.*.*]" "d['on'].pop('push')"
 case_ schedule-trigger        bad "has the trigger schedule" "d['on']['schedule'] = [{'cron': '47 9 * * *'}]"
 case_ no-dispatch-trigger     bad "no workflow_dispatch trigger" "d['on'].pop('workflow_dispatch')"
 case_ dispatch-no-input       bad "exactly one input, the branch name" "d['on']['workflow_dispatch'] = {}"

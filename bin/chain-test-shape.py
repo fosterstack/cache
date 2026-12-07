@@ -1347,8 +1347,8 @@ def graph(path):
     on = d.get("on")
     # and, since REQ-REL-018-AC1, the one workflow_dispatch of the hotfix start with exactly one input, branch (the jobs it runs are judged by bin/release-workflow-wiring-test.sh)
     wd_ok = not isinstance(on, dict) or "workflow_dispatch" not in on or list((on["workflow_dispatch"] or {}).get("inputs") or {}) == ["branch"]
-    if not isinstance(on, dict) or sorted(on) not in (["push", "workflow_call"], ["push", "workflow_call", "workflow_dispatch"]) or on.get("push") != {"tags": ["v*.*.*", "!v*-g*"]} or not wd_ok:
-        bad.append("on: must be exactly a push of tags [v*.*.*, !v*-g*], workflow_call and at most the hotfix start's workflow_dispatch with the one input branch (no branch push, no schedule, no dry-run input), got %s" % (on,))
+    if not isinstance(on, dict) or sorted(on) not in (["push", "workflow_call"], ["push", "workflow_call", "workflow_dispatch"]) or on.get("push") != {"tags": ["v*.*.*"]} or not wd_ok:
+        bad.append("on: must be exactly a push of tags [v*.*.*], workflow_call and at most the hotfix start's workflow_dispatch with the one input branch (no branch push, no schedule, no dry-run input), got %s" % (on,))
     for name in REMOVED_JOBS:
         if name in jobs:
             bad.append("job %s is gone from release.yml (REQ-REL-017-AC11)" % name)
