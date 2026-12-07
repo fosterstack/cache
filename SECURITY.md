@@ -18,7 +18,7 @@ response.
 
 - **Dependencies** are kept on their latest versions.
 - **Operating-system packages** in our images are updated daily to their latest versions.
-- **A daily CVE audit** scans the current release with four different scanners. For each finding, an LLM decides whether it is:
+- **A daily CVE audit** scans the current release with five different scanners. For each finding, an LLM decides whether it is:
   1. a real vulnerability fixed by a dependency update, which we ship as a patch release;
   2. a scanner false positive;
   3. not reachable from our product or container image;

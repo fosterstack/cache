@@ -20,16 +20,16 @@ from someone quietly turning a scanner down.
 
 One document, many statements: adding an exception appends to `statements[]` and
 increments the document's `version`. The findings of both release scanners are held to this file in the
-release gate and in the daily rescan, so an exception applies identically at release time and
+release gate and in the daily scan, so an exception applies identically at release time and
 for the life of the shipped bytes:
 
-- One scanner reads the document itself: we pass it with `--vex`, in the release gate and in the daily rescan.
-- The other cannot read it, so its findings are held to the document by a statement match, in the release gate and in the daily rescan. A finding is excepted only when a `not_affected` or `fixed` statement names its vulnerability (or an alias), the release image or the Go product, and, when the statement names subcomponents, the finding's package and version.
+- One scanner reads the document itself: we pass it with `--vex`, in the release gate and in the daily scan.
+- The other cannot read it, so its findings are held to the document by a statement match, in the release gate and in the daily scan. A finding is excepted only when a `not_affected` or `fixed` statement names its vulnerability (or an alias), the release image or the Go product, and, when the statement names subcomponents, the finding's package and version.
 
 It ships as a release asset, so anyone auditing an artifact gets our claims alongside
 the SBOM and the provenance rather than having to take the scan result on faith.
 
-[How our VEX statements are made](../docs/how-our-vex-is-made.md) explains how the daily auditor creates them.
+[How our VEX statements are made](../docs/how-our-vex-is-made.md) explains how the daily scan leads to them.
 
 ## The same statements, three ways
 
@@ -102,6 +102,6 @@ readers that refuse a document stop, so a malformed statement never widens a sup
   package-scoped statement is applied by every scanner.
 - **Known limit:** Grype's own `--vex` option never reads the `variant=` / `arch=` qualifiers. Our pull-request
   scan and release check therefore also run each Grype finding through the same reader as Inspector, so there a
-  statement scoped by them is applied to the images it names and to no other. The daily rescan gives Grype and
+  statement scoped by them is applied to the images it names and to no other. The daily scan gives Grype and
   Docker Scout the file as it is and reads the qualifiers for neither, so do not count on either applying such a
   statement: a finding it leaves in is reported. That is the safe direction. No statement is scoped this way today.
