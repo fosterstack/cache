@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-004-AC8
+# proves: REQ-REL-004-AC12
 # Same-day reuse of Amazon Inspector results (REQ-REL-004-AC8). Offline; bash on macOS and Linux.
 #   A. bin/inspector-reuse.py: key (the SBOM's package names and versions, never a timestamp, serial number, purl
 #      qualifier or our own module's version; the full sha256), decide / store (the stored file must be Inspector's
@@ -1079,7 +1080,7 @@ if which == "scan":
     IF_SDAY = "always()"
     IF_SAVE = "always() && steps.insp-scan.outputs.fresh != '' && steps.insp-scan.outputs.fresh != '0' && " + FORKP
     job, scan_name, marker = "inspector", "Amazon Inspector scan every image tar", "python3 bin/inspector-gate.py"
-    perms = {"top": {"contents": "read"}, "build": {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "actions": "read", "checks": "read"},
+    perms = {"top": {"contents": "read"}, "build": {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "checks": "read"},
              "reproducibility": None,
              "scanner": {"contents": "read"}, "inspector": {"contents": "read", "id-token": "write"}, "scan": None, "report-failure": {"issues": "write"}}
 else:
@@ -1089,7 +1090,7 @@ else:
     IF_SDAY = "always()"
     IF_SAVE = "always() && steps.insp-scan.outputs.fresh != '' && steps.insp-scan.outputs.fresh != '0' && " + FORKP
     job, scan_name, marker = "panel-inspector", "Amazon Inspector every image", None
-    perms = {"top": {"contents": "read"}, "build": {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "actions": "read", "checks": "read"},
+    perms = {"top": {"contents": "read"}, "build": {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "checks": "read"},
              "panel-grype": {"contents": "read"}, "panel-scout": {"contents": "read"},
              "panel-inspector": {"contents": "read", "id-token": "write"},
              "panel-google": {"contents": "read", "id-token": "write"}, "panel": {"contents": "read", "issues": "write"},
@@ -1097,7 +1098,7 @@ else:
 # the triggers, exactly: a PR's saved entry is never restored by a main or tag run (the cache scope is the ref)
 if d.get("on") != triggers:
     bad.append("the workflow triggers changed: %s" % json.dumps(d.get("on")))
-# permissions: unchanged; only the build caller grants actions: read (release.yml's build-apk job asks for it, and a caller's grant is the ceiling), nothing else grants actions
+# permissions (REQ-REL-004-AC12): no job and no top level grants any actions permission, and no job it calls asks for one
 got = {"top": d.get("permissions")}
 got.update({j: v.get("permissions") for j, v in d["jobs"].items()})
 if got != perms:
@@ -1125,8 +1126,8 @@ if which == "scan":
         bad.append("the aggregate scan job must need scanner and inspector, run under always(), assert the Inspector result, and the Inspector job must be named scan (inspector)")
     if "inspector" in json.dumps(d["jobs"]["scanner"]["steps"]).replace("inspector-evidence", ""):
         bad.append("the grype job still carries an Inspector step")
-if re.search(r"^\s*actions\s*:\s*write", raw, re.M) or len(re.findall(r"^\s*actions\s*:\s*read", raw, re.M)) != 1:
-    bad.append("an actions: permission is granted beyond the build caller's read")
+if re.search(r"^\s*actions\s*:", raw, re.M):
+    bad.append("an actions: permission is granted, read or write (REQ-REL-004-AC12)")
 # the stock actions/cache restore and save only: exactly one of each, in the call-site job, nothing else cache-like
 uses_all = re.findall(r"uses:\s*(\S+)", raw)
 cache_uses = [u for u in uses_all if "actions/cache" in u]
@@ -1323,6 +1324,7 @@ for pair in "main-candidate-rescan.yml rescan"; do   # v0.4 part 2: scan.yml is 
   wf "$f" "$k" restore-key-can-match-exactly bad "t = t.replace('github.run_id }}-miss', 'github.run_id }}', 1)"
   wf "$f" "$k" save-key-without-date bad "t = t.replace('key: inspector-\${{ steps.insp-save-day.outputs.date }}-\${{ github.run_id }}\n', 'key: inspector-\${{ github.run_id }}\n', 1)"
   wf "$f" "$k" actions-write-added bad "t = re.sub(r'(?m)^( +)id-token: write', lambda m: m.group(0) + '\n' + m.group(1) + 'actions: write', t, count=1)"
+  wf "$f" "$k" actions-read-added-on-the-build-caller bad "i = t.index('  build:\n'); j = t.index('checks: read', i); t = t[:j] + 'actions: read\n      checks: read' + t[j+12:]"
   wf "$f" "$k" actions-read-added-on-the-call-site bad "i = t.index('  ' + ('inspector' if '$k' == 'scan' else 'panel-inspector') + ':\n'); j = t.index('contents: read', i); t = t[:j] + 'contents: read\n      actions: read' + t[j+14:]"
   wf "$f" "$k" call-site-contents-write bad "i = t.index('  ' + ('inspector' if '$k' == 'scan' else 'panel-inspector') + ':\n'); j = t.index('contents: read', i); t = t[:j] + 'contents: write' + t[j+14:]"
   wf "$f" "$k" restore-pinned-by-tag bad "t = t.replace('actions/cache/restore@$PINX # v6.1.0', 'actions/cache/restore@v6', 1)"

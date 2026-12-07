@@ -88,13 +88,16 @@ PY
 chk "no file under /etc/ssl/certs and nothing named ca-certificates in the package" bash -c '! find "$0" -path "*etc/ssl*" -o -iname "*ca-cert*" | grep -q .' "$dest"
 
 for v in apko apko-fips; do
-  chk "build/$v.yaml names our base layout, tzdata and the program, and no CA bundle" python3 -I - "$v" <<'PY'
+  # the committed config carries unquoted @FSCACHE_*@ placeholders (not YAML), so it is rendered with sample values first
+  rendered="$tmp/$v.rendered.yaml"
+  python3 -I bin/oci-digest.py render-config "build/$v.yaml" "$rendered" 0.3.0 0.3.0 0123456789abcdef0123456789abcdef01234567 >/dev/null 2>&1
+  chk "build/$v.yaml names our base layout, tzdata and the program, and no CA bundle" python3 -I - "$v" "$rendered" <<'PY'
 import sys, yaml
 v = sys.argv[1]
-c = yaml.safe_load(open("build/%s.yaml" % v))
+c = yaml.safe_load(open(sys.argv[2]))
 pk = c["contents"]["packages"]
 prog = "fscache-fips" if v == "apko-fips" else "fscache"
-assert pk == ["fscache-baselayout=@FSCACHE_VERSION@-r0", "tzdata", prog + "=@FSCACHE_VERSION@-r0"], pk
+assert pk == ["fscache-baselayout=0.3.0-r0", "tzdata", prog + "=0.3.0-r0"], pk
 assert "ca-cert" not in open("build/%s.yaml" % v).read().split("contents:")[1]
 PY
   chk "build/locks/$v.base.lock.json holds tzdata only: no Wolfi baselayout, no CA bundle" python3 -I - "$v" <<'PY'
