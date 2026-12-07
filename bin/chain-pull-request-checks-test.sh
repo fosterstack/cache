@@ -2,8 +2,7 @@
 # proves: REQ-REL-014-AC1, REQ-REL-014-AC2, REQ-REL-014-AC3
 # Pull requests run six checks (test, lint, govulncheck, analyze (go), fips140-only, scan with the jobs scan needs), the held check
 # marker-gate and dependabot-auto-merge.yml; every other job runs on push to main, on a
-# schedule or in the release chain (REQ-REL-014-AC1); suite-list, suites and allowlist-chain are in full-suite.yml, on a schedule and dispatch only. supply-chain.yml has no pull_request trigger, no pin-age job and runs only its
-# daily audit; required-checks.json has no pin-age entry (AC2) and no acceptance entry, and every check it scopes to push is produced by a
+# schedule or in the release chain (REQ-REL-014-AC1); suite-list, suites and allowlist-chain are in full-suite.yml, on a schedule and dispatch only. required-checks.json has no pin-age entry (AC2) and no acceptance entry, and every check it scopes to push is produced by a
 # job that runs on push (AC3). Reads the committed workflows and required-checks.json.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -153,18 +152,7 @@ for j in ("suite-list", "suites", "allowlist-chain"):
     res(runs_on((jb or {}).get("if"), "schedule") and runs_on((jb or {}).get("if"), "workflow_dispatch"),
         "AC1: full-suite.yml %s runs on schedule and workflow_dispatch" % j)
 
-# ---- REQ-REL-014-AC2: supply-chain.yml and the list of required checks
-sc = wf["supply-chain.yml"]
-res("pull_request" not in triggers(sc), "AC2: supply-chain.yml has no pull_request trigger (%s)" % sorted(triggers(sc)))
-res(set(triggers(sc)) == {"schedule", "workflow_dispatch"}, "AC2: supply-chain.yml runs on schedule and workflow_dispatch only (%s)" % sorted(triggers(sc)))
-res("pin-age" not in (sc.get("jobs") or {}), "AC2: supply-chain.yml has no pin-age job")
-res(not any(j.get("name") == "pin-age" for j in (sc.get("jobs") or {}).values()), "AC2: no job of supply-chain.yml is named pin-age")
-res(set(sc.get("jobs") or {}) == {"daily-audit"}, "AC2: daily-audit is the job left in supply-chain.yml (%s)" % sorted(sc.get("jobs") or {}))
-res(not any(k.startswith("supply-chain.yml:") for k in on_pr), "AC2: no job of supply-chain.yml runs on pull_request, merge_group or pull_request_target")
-for jn in ("daily-audit",):
-    jb = (sc.get("jobs") or {}).get(jn) or {}
-    res(runs_on(jb.get("if"), "schedule") and runs_on(jb.get("if"), "workflow_dispatch") and not runs_on(jb.get("if"), "pull_request"),
-        "AC2: %s runs on schedule and workflow_dispatch and not on pull_request (%r)" % (jn, jb.get("if")))
+# ---- REQ-REL-014-AC2: the list of required checks
 checks = json.load(open(root + "/.github/policy/required-checks.json"))["required_checks"]
 scopes = {c["context"]: c["scope"] for c in checks}
 res(len(scopes) == len(checks), "AC2: required-checks.json names no context twice")

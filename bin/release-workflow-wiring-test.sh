@@ -1413,7 +1413,6 @@ caller_case other-job-calls-stage bad "calls a stage-*.yml file" scan.yml "d['jo
 
 caller_case ci-job-names-key-ref           bad "ci.yml names the key role or the environment sign" ci.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'env': {'RELEASE_KMS_KEY_REF': 'awskms:///alias/x'}, 'steps': []}"
 caller_case scan-job-in-environment-sign   bad "scan.yml names the key role or the environment sign" scan.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'environment': 'sign', 'steps': []}"
-caller_case supply-chain-names-role        bad "supply-chain.yml names the key role or the environment sign" supply-chain.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'echo fosterstack-cache-release-signing'}]}"
 
 # ---- REQ-REL-018-AC1: the hotfix start's triggers and guards ----
 GE="github.event_name == 'workflow_dispatch'"; GR="github.ref == 'refs/heads/main'"; GW="startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))"
