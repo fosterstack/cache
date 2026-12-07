@@ -1,19 +1,21 @@
 # Scanning FosterStack in your compliance pipeline
 
-We run scanners at four points. Our VEX is the set of statements we publish that a vulnerability does not affect our image, each with the reason ([Using our VEX files](using-our-vex.md) explains it).
+We scan our images at four points, with five vulnerability scanners in all, plus govulncheck for our Go code. Our VEX is the set of statements we publish that a vulnerability does not affect our image, each with the reason ([Using our VEX files](using-our-vex.md) explains it).
 
 | Where | When | Scanners |
 |---|---|---|
-| Every change we push, on any branch | before it can merge | Grype and OSV-Scanner on every image; OSV-Scanner and govulncheck on the Go code |
-| The image `main` would release next | every day | Grype, Docker Scout, Amazon Inspector and Google Artifact Analysis |
-| The latest published release | every day | Grype and OSV-Scanner |
-| Every release | before signing | Grype and OSV-Scanner on the exact built images; the release stops on any finding our VEX does not cover |
+| Every change we push, on any branch | before it can merge into our code | Grype and OSV-Scanner on every image, OSV-Scanner and govulncheck on the Go code; a finding of any severity that our VEX does not cover stops the merge |
+| Every release | before it is signed | Amazon Inspector, Docker Scout and Google Artifact Analysis on the exact images the release built (Google scans the amd64 images only); a finding of any severity that our VEX does not cover stops the release, and so does a scanner that could not scan its images |
+| An image built from our latest code, not yet released | every day | Grype |
+| The images of our latest release | every day | Grype and OSV-Scanner |
 
-The daily auditor reads the findings from the second row and opens pull requests that change our VEX statements. In all, that is five different scanners with different vulnerability databases (Grype, OSV-Scanner, Docker Scout, Amazon Inspector and Google Artifact Analysis), plus govulncheck for the Go code.
+The five scanners use different vulnerability databases. govulncheck is the Go project's own vulnerability checker.
+
+The daily scans stop nothing that is already released. A finding on our latest release opens a public issue in this repository. Findings on the image built from our latest code go to our daily auditor, an automated program that opens pull requests to change our VEX statements.
 
 ## What to expect
 
-Scanners work with our image. In our own runs, Grype, Docker Scout, Amazon Inspector and Google Artifact Analysis each identify the image as Wolfi, list its three packages, and list the Go libraries built into the program. OSV-Scanner, the second scanner on every release, reads the same packages and checks them against OSV's Wolfi and Go records. Scan the exact digest you pull: the `sha256:` value that names one build of the image. [Using our VEX files](using-our-vex.md#get-the-files-for-your-release) shows the command that prints it.
+Scanners work with our image. In our own runs, Grype, Docker Scout, Amazon Inspector and Google Artifact Analysis each identify the image as Wolfi, list its three packages, and list the Go libraries built into the program. OSV-Scanner, the second scanner on every change, reads the same packages and checks them against OSV's Wolfi and Go records. Scan the exact digest you pull: the `sha256:` value that names one build of the image. [Using our VEX files](using-our-vex.md#get-the-files-for-your-release) shows the command that prints it.
 
 Each image holds three packages: `fscache`, our program as one statically linked Go binary that carries everything it runs on (the Go runtime and standard library, its TLS and cryptography included, and its Go libraries), so the image needs no C library and no OpenSSL (the `-fips` image holds `fscache-fips` in its place); `fscache-baselayout`, a few files (users and groups, `os-release`, `hosts`, `nsswitch.conf`, `protocols`, `services`) with no shell and no root certificates; and `tzdata`, the time zone data. The Go libraries built into the program, with their versions, are in each release's SBOM (software bill of materials, the list of what is in an image); the exact versions and hashes of the packages the image was assembled from are in its lock file ([verify a release](verify-release.md#4-the-sbom-and-the-inputs)).
 
@@ -58,12 +60,12 @@ releases attach the statements to each image instead, and
 
 ## Reproducing our scan
 
-Our scan script, [`bin/check-scan.sh`](../bin/check-scan.sh), is public. It runs the two independent scanners in [our scanner list](../.github/policy/scanners.json) against the exact built images by digest. Grype also scans the four Linux archives (`fscache` and `fscache-fips`, each for amd64 and arm64), and OSV-Scanner also scans the Go modules. Our policy is that a finding of any severity fails the release unless the published VEX covers it. A separate `govulncheck` run covers the tagged Go source with its own policy, which this page does not describe.
+Our Grype scan script, [`bin/grype-scan.sh`](../bin/grype-scan.sh), is public. Our CI (the automated checks on every change we push) runs it on every change, with OSV-Scanner beside it, against the exact images it built, one image for each chip and variant. Grype also scans the four Linux archives (`fscache` and `fscache-fips`, each for amd64 and arm64), and OSV-Scanner also scans the Go modules. A finding of any severity stops the change from merging unless our VEX statements in this repository cover it. A separate `govulncheck` run checks the Go source. A govulncheck finding in code our program calls also stops the merge.
 
 This Grype scan of a published image uses the same policy and VEX:
 
 ```sh
-# Same severity policy and VEX as the release scan (Grype shown):
+# Same severity policy and VEX as our CI scan:
 grype ghcr.io/fosterstack/cache:X.Y.Z \
   --fail-on negligible --vex fosterstack-cache.openvex.json -o json > result.json
 # --fail-on does not fire on a finding of UNKNOWN severity; the scan script judges the result instead:
@@ -72,10 +74,10 @@ jq -e '(.matches | type) == "array" and (.matches | length) == 0' result.json
 
 Replace `X.Y.Z` with the version you run. To scan the exact digest, write `ghcr.io/fosterstack/cache@<digest>` in place of the tag.
 
-It is a simplified reproduction. Our script also runs Grype with an empty configuration file, refuses scanner configuration variables so a local setting cannot hide a finding, scans each platform of the index (the multi-platform entry a tag points to) separately, and checks that the VEX file ignored every finding Grype reports as ignored. Grype's `--fail-on` does not fail on a finding of unknown severity, so read the findings it prints and do not rely on its exit code alone. The reproduction runs one of the two scanners, not both. Our script refuses a vulnerability database more than 48 hours old, and yours may be older or newer, so a result can differ from ours on a different day. Scanners outside our list, such as Trivy, are useful cross-checks.
+It is a simplified reproduction. Our script also runs Grype with an empty configuration file, refuses scanner configuration variables so a local setting cannot hide a finding, and checks that the VEX file ignored every finding Grype reports as ignored. It scans each image of the index (the multi-platform entry a tag points to) separately. Grype's `--fail-on` does not fail on a finding of unknown severity, so read the findings it prints and do not rely on its exit code alone. Your vulnerability database may be older or newer than ours, so a result can differ from ours on a different day. Other scanners, such as Trivy, are useful cross-checks.
 
-To audit our VEX statements, run the scan twice against the same image and the same database snapshot, once with `--vex` and once without. Do not update the database between the runs. For Grype, run `grype db update` once, then set `GRYPE_DB_AUTO_UPDATE=false` for both runs, as our script does. The difference is the set of findings that the published statements suppress.
+To audit our VEX statements, run the scan twice against the same image and the same database snapshot, once with `--vex` and once without. Do not update the database between the runs. For Grype, run `grype db update` once, then set `GRYPE_DB_AUTO_UPDATE=false` for both runs. The difference is the set of findings that the published statements suppress.
 
 ## Proof that we ran every scanner
 
-The release's signed scan records bind the scan results file (`scan-results.json`, one file for all scanners), by hash, to the image digests. The results file names each scanner that ran, its version, each image digest it scanned and its verdict. The results file itself is not attached to the release. The records are Witness records signed with the release key; [how we sign build records](everything-we-do-for-security.md#build) says how.
+A release is signed only after its scan has passed. The signing step waits for the scan. It does not run if Amazon Inspector, Docker Scout or Google Artifact Analysis could not scan the images it covers, or found something our VEX does not cover. Each release's run is public in [our release workflow's history](https://github.com/fosterstack/cache/actions/workflows/release.yml). Its summary lists each image, the scanners that ran on it, and the number of findings.

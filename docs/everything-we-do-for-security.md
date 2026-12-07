@@ -58,20 +58,26 @@ is the short policy: what we promise and how to report a vulnerability.
 
 ## Scanning
 
-- **Scanners block the release.** The scanner list is one file, and a finding is
-  judged against the VEX statements we publish ([scanner list](../.github/policy/scanners.json),
-  [scanning.md](scanning.md)).
+- **Scanners block changes and releases.** A finding is judged against the VEX
+  statements we publish. [scanning.md](scanning.md) lists which scanners run at each
+  point ([scanner list](../.github/policy/scanners.json)).
 - **Every push, to every branch.** Our [CI workflow](../.github/workflows/ci.yml)
   builds both images we ship, production and `-fips` (the FIPS section above
   explains it), for both chips (amd64 and arm64). It uses the same build code as a
   release. We scan the images with Grype and OSV-Scanner, and OSV-Scanner also
-  checks the Go libraries our code uses. A finding of any severity stops the build,
-  unless we have published a VEX statement for it. If the scans pass, we store the
+  checks the Go libraries our code uses. A finding of any severity stops the build, so the
+  change cannot merge, unless we have published a VEX statement for it. If the scans pass, we store the
   images, unsigned, in a private registry that customers cannot pull from. Nothing
   from this step is released to customers.
-- **A wider daily scan.** Each day main's candidate image is scanned with Grype,
-  Docker Scout, Amazon Inspector and Google Artifact Analysis, and the images we
-  have already published are rescanned
+- **Every release, before it is signed.** Our [release workflow](../.github/workflows/release.yml)
+  scans the exact images it built with Amazon Inspector, Docker Scout and Google
+  Artifact Analysis. Google scans the amd64 images only. The release is not signed
+  if a scanner could not run, or if it found something our VEX statements do not
+  cover ([scanning.md](scanning.md#proof-that-we-ran-every-scanner)).
+- **A daily scan.** Each day Grype scans an image built from our latest code, not
+  yet released, and its findings go to the automated audit below. Grype and
+  OSV-Scanner scan the images of our latest release again. A finding on our latest
+  release opens a public issue in this repository
   ([daily rescan](../.github/workflows/main-candidate-rescan.yml)).
 - **An automated audit.** Each day an automated auditor checks every finding on our candidate image against our code and writes our VEX statements ([auditor](../.github/workflows/auditor.yml)); [how our VEX is made](how-our-vex-is-made.md) explains the steps.
 - **Known-exploited CVEs count as critical.** Each day, on main's candidate image, a CVE on CISA's Known Exploited Vulnerabilities list is held to the same bar as a Critical one. If the list cannot be downloaded, every unfixed finding is held to that bar ([auditor](../.github/workflows/auditor.yml)).
@@ -130,9 +136,9 @@ with, or certified against, any of them.
 | NIST SP 800-218 PO.5.2 | "Secure and harden development endpoints (i.e., endpoints for software designers, developers, testers, builders, etc.) to perform development-related tasks using a risk-based approach." | The machines that build get the least access their work needs: no workflow permissions unless a job asks for them, no saved checkout credential, and each package builds with the network cut. | [release.yml](../.github/workflows/release.yml#L49), [release.yml](../.github/workflows/release.yml#L81), [build-apk-helper.py](../bin/build-apk-helper.py#L136) |
 | NIST SP 800-218 PS.2.1 | "Make software integrity verification information available to software acquirers." | Each release carries signed checksums and signatures, each with its Rekor entry, and the verify guide shows how to check them with the public key. | [release-signatures.sh](../bin/release-signatures.sh#L41), [release-assets.sh](../bin/release-assets.sh#L21), [verify-release.md](verify-release.md) |
 | NIST SP 800-218 PS.3.2 | "Collect, safeguard, maintain, and share provenance data for all components of each software release" | Each release carries build provenance signed with the release key, and a software bill of materials for each image. | [release.yml](../.github/workflows/release.yml#L612), [assemble-image.sh](../bin/assemble-image.sh#L195) |
-| NIST SP 800-218 PW.4.4 | "Verify that acquired commercial, open-source, and all other third-party software components comply with the requirements, as defined by the organization, throughout their life cycles." | When an image is built, each package that goes into it is checked against a checksum we recorded for it in advance. Every day we scan the images of our current release, and an image built from our latest code, for known vulnerabilities. Two scanners check the images of our current release, and a finding from either one opens a public issue in this repository's GitHub issue list. Four scanners check the image built from our latest, not yet released code. When two or more of them report the same finding, that day's scan is marked as failed in this repository's public GitHub Actions runs. | [assemble-image.sh](../bin/assemble-image.sh#L110), [daily rescan](../.github/workflows/main-candidate-rescan.yml#L13) |
+| NIST SP 800-218 PW.4.4 | "Verify that acquired commercial, open-source, and all other third-party software components comply with the requirements, as defined by the organization, throughout their life cycles." | When an image is built, each package that goes into it is checked against a checksum we recorded for it in advance. Every day we scan the images of our current release, and an image built from our latest code, for known vulnerabilities. Grype and OSV-Scanner check the images of our current release, and a finding from either one opens a public issue in this repository's GitHub issue list. Grype checks the image built from our latest, not yet released code. | [assemble-image.sh](../bin/assemble-image.sh#L110), [daily rescan](../.github/workflows/main-candidate-rescan.yml#L13) |
 | NIST SP 800-218 PW.7.2 | "Perform the code review and/or code analysis based on the organization’s secure coding standards, and record and triage all discovered issues and recommended remediations in the development team’s workflow or issue tracking system." | CodeQL is GitHub's tool that reads source code to find security bugs. It analyses our Go code and our GitHub Actions workflow files. Every change is analysed this way before it is merged. Each problem CodeQL finds is saved as an alert on this repository's Security and quality tab on GitHub. That list is not public. GitHub shows it only to the people who look after this repository. | [ci.yml](../.github/workflows/ci.yml#L255) |
-| NIST SP 800-218 RV.1.1 | "Gather information from software acquirers, users, and public sources on potential vulnerabilities in the software and third-party components that the software uses, and investigate all credible reports." | Every day main's candidate image and our published images are rescanned against public vulnerability data, and anyone can report a problem privately through GitHub. | [daily rescan](../.github/workflows/main-candidate-rescan.yml#L13), [SECURITY.md](../SECURITY.md#L5) |
+| NIST SP 800-218 RV.1.1 | "Gather information from software acquirers, users, and public sources on potential vulnerabilities in the software and third-party components that the software uses, and investigate all credible reports." | Every day an image built from our latest code and the images of our current release are scanned against public vulnerability data, and anyone can report a problem privately through GitHub. | [daily rescan](../.github/workflows/main-candidate-rescan.yml#L13), [SECURITY.md](../SECURITY.md#L5) |
 | [FedRAMP 20x KSI-SVC-05](https://github.com/FedRAMP/docs-alpha/blob/main/FRMR.KSI.key-security-indicators.json), Resource Integrity (release 25.12A) | "Use cryptographic methods to validate the integrity of machine-based information resources." | Signed images, packages, records and provenance, and the digest checks above. | [release-verify.sh](../bin/release-verify.sh), [release-publish.sh](../bin/release-publish.sh) |
 | [CISA's notice of Binding Operational Directive 26-04](https://content.govdelivery.com/accounts/USDHSCISA/bulletins/41b445a) | "Known exploited vulnerabilities are a frequent attack vector for cyber threat actors" | A CVE on CISA's Known Exploited Vulnerabilities list is held to the same bar as a Critical one, and if the list cannot be downloaded every unfixed finding is held to that bar. | [auditor.yml](../.github/workflows/auditor.yml) |
 
