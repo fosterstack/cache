@@ -443,6 +443,12 @@ mappings:
       - { type: inspection, ref: "The scan and panel jobs that scan the candidate read a tar made by bin/layout-archive.sh and use no skopeo." }
       - { type: inspection, ref: "No job installs skopeo. The job token reaches docker login only through env: GH_TOKEN," }
       - { type: inspection, ref: "in main-candidate-rescan.yml (rescan); acceptance.yml's two login lines follow in their own change." }
+  - ac: REQ-REL-004-AC12
+    evidence:
+      - { type: shell-test, ref: "bin/inspector-reuse-test.sh" }
+  - ac: REQ-REL-004-AC13
+    evidence:
+      - { type: shell-test, ref: ".github/agent/tests/pin-wiring-test.sh" }
   - ac: REQ-REL-005-AC1
     evidence:
       - { type: red-run, ref: "https://github.com/fosterstack/cache/actions/runs/36721513759" }

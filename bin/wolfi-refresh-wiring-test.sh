@@ -31,10 +31,17 @@ bad = []
 summary = None
 # Repository-wide: the jobs that may reach the agent environment, the App's secrets, the token action, every secret (toJSON) or inherited
 # secrets are exactly these (or fewer: other work may delete one); a new consumer must come through review and be listed here.
-ALLOWED = {("auditor.yml", "audit"), ("auditor.yml", "panel-probe"), ("dependabot-reviewer.yml", "review"),
+ALLOWED = {("auditor.yml", "audit"), ("auditor.yml", "panel-probe"),
            ("wolfi-refresh.yml", "refresh"), ("main-candidate-rescan.yml", "panel-scout"),
-           ("main-candidate-rescan.yml", "panel-google"), ("dependabot-reviewer.yml", "vendor-records"),
-           ("release.yml", "merge"), ("promote.yml", "cut")}
+           ("main-candidate-rescan.yml", "panel-google"),
+           # the records sweep, moved from the removed dependabot-reviewer.yml with the same power: records sweep, schedule only,
+           # default branch, contents write on this repository
+           ("auditor.yml", "vendor-records"),
+           ("release.yml", "merge"), ("release.yml", "cut"),
+           # scans in the environment agent because Google is reached only through the workload identity from main and the
+           # environment agent (docs/ratify/2026-10-02-scanner-panel-rules.md rule 2; docs/ratify/2026-12-06-scanners-by-stage.md;
+           # REQ-REL-017-AC18)
+           ("release.yml", "scan"), ("promote.yml", "cut")}
 def text_of(o):     # the raw strings (keys and values): json.dumps would escape tabs and newlines
     if isinstance(o, dict):
         return " ".join(text_of(k) + " " + text_of(v) for k, v in o.items())
@@ -462,7 +469,7 @@ t=$(mk_tree tojson-tab); printf 'on: push\njobs:\n  y:\n    runs-on: ubuntu-late
 case_ tojson-tab                bad t "" "$t"
 # REQ-UAT-001-AC6: a persona cron in any file of the tree, or a schedule on persona-uat.yml, is refused (the tree's own files are judged)
 for pc in "persona-uat.yml|d['on']['schedule'] = [{'cron': '43 6 * * 1'}]|persona-cron-back-in-persona-file" "persona-uat.yml|d['on']['schedule'] = [{'cron': '5 4 * * *'}]|persona-file-any-schedule" \
-          "release.yml|d['on']['schedule'].append({'cron': '43 6 * * 1'})|persona-cron-in-release"; do
+          "release.yml|d['on'].setdefault('schedule', []).append({'cron': '43 6 * * 1'})|persona-cron-in-release"; do
   IFS='|' read -r pf pe pn <<< "$pc"
   t=$(mk_tree "$pn")
   python3 - "$t/.github/workflows/$pf" "$pe" <<'PY'

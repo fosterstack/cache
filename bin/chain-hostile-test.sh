@@ -13,8 +13,9 @@
 #       judged by Sign's caller check in the static judge and by the offline unit half, chain-verify-test.sh (sign_othercaller), a
 #       stated limit of the proof. The script writes only the RAW MATERIAL of each attempt (a file) under attempts/, and never
 #       writes an outcome: the words refused/accepted/outcome do not appear in its code, so it cannot grade itself.
-#   NO DRY RUN (REQ-REL-017-AC1): release.yml starts only on the push of the owner's signed tag vX.Y.Z (and workflow_call, for the snapshot callers): no branch push, no
-#       schedule, no workflow_dispatch, so no dry-run input and no branch ref. Production `sign --check` makes the per-tag policy from the template only when GITHUB_REF is a
+#   NO DRY RUN (REQ-REL-017-AC1): release.yml starts only on the push of the owner's signed tag vX.Y.Z, on workflow_call (the snapshot callers) and on ONE workflow_dispatch, the hotfix start
+#       (REQ-REL-018-AC1: its one input is the branch name, and only hotfix-check, sign-tag and cut run on it): no branch push, no
+#       schedule, no other dispatch, so no dry-run input and no branch ref. Production `sign --check` makes the per-tag policy from the template only when GITHUB_REF is a
 #       pushed tag ref refs/tags/vX.Y.Z (chain-verify-test.sh pins the refusals, including the old branch behaviour of `sign --check`, which this file does not judge). A record whose SAN
 #       ref is a branch can NEVER be accepted by Release (a chain-verify-test case).
 #       The hostile-verify job makes its policy with `policy make --template .github/policy/release-policy.template.json --ref
@@ -75,8 +76,8 @@
 #       `policy make --tag ...` and never `--ref` (the only `--ref` in the tree is hostile-verify's), and hostile-verify/hostile-verdict have no job
 #       `env`/`defaults`/`container`/`strategy`/`services`/`outputs`/`continue-on-error`, their steps no `shell`/`env`/`working-directory`/`continue-on-error`, and release.yml no top-level `env`/`defaults`.
 #   What runs (REQ-REL-017-AC1, AC2, AC11, evaluated from the jobs' own `if:` and `needs`): a v* tag push reaches every job except the two Rebuild jobs; when verify fails only
-#       release-failed runs; a snapshot call runs Build and Rebuild only; a push to a branch, a dispatch or a schedule reaches no job that has an environment, an identity token or a write
-#       grant; among hostile*/sign* jobs only sign, sign-check, hostile-verify and hostile-verdict exist; decide, sign-tag, cut, patch-notes, patch-failed, sign-rebuild, release-compare and
+#       release-failed runs; a snapshot call runs Build and Rebuild only; a push to a branch or a schedule reaches no job that has an environment, an identity token or a write
+#       grant, and the dispatch on main reaches the three hotfix jobs only; among hostile*/sign* jobs only sign, sign-check, sign-tag, hostile-verify and hostile-verdict exist; decide, patch-notes, patch-failed, sign-rebuild, release-compare and
 #       the persona legs are gone.
 #   Subcommands (the REAL script is run here; no inline copy):
 #       chain-verify.py hostile-row --attempt A --exit-code N --stderr FILE --out OUT.json
@@ -478,7 +479,8 @@ def conj(cond):
 OPEN = {"build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble"}
 SIGN_JOBS = ("sign", "sign-check")      # the jobs of the environment sign (REQ-REL-017-AC11: sign-rebuild and sign-release are gone)
 # jobs of the old automatic patch release and of the removed rebuild-compare and persona legs: none of them may come back in release.yml (REQ-REL-017-AC11)
-GONE = ("decide", "sign-tag", "cut", "patch-notes", "patch-failed", "sign-rebuild", "release-compare", "persona-uat-rc", "persona-uat-compliance")
+HOTFIX = ("hotfix-check", "sign-tag", "cut")   # the only jobs of the one workflow_dispatch, the hotfix start (REQ-REL-018-AC1)
+GONE = ("decide", "patch-notes", "patch-failed", "sign-rebuild", "release-compare", "persona-uat-rc", "persona-uat-compliance")
 POLICY_MAKE = r'python3 bin/chain-verify\.py policy make --template \.github/policy/release-policy\.template\.json --ref "\$GITHUB_REF" --out policy\.json'
 WITH = lambda s: s.get("with") or {}
 import importlib.util as _ilu
@@ -523,14 +525,22 @@ if rl is None: bad.append("release.yml missing")
 else:
     jobs = rl.get("jobs") or {}
     on_ = rl.get("on") or {}
-    if not isinstance(on_, dict) or set(on_) != {"push", "workflow_call"} or set(on_.get("push") or {}) != {"tags"}:
-        bad.append("release.yml's triggers are not exactly a push of tags and workflow_call: no branch push, no schedule, no workflow_dispatch (and so no dry run) (REQ-REL-017-AC1): %s" % (sorted(on_) if isinstance(on_, dict) else on_))
+    if not isinstance(on_, dict) or set(on_) != {"push", "workflow_call", "workflow_dispatch"} or set(on_.get("push") or {}) != {"tags"}:
+        bad.append("release.yml's triggers are not exactly a push of tags, workflow_call and the one workflow_dispatch of the hotfix start: no branch push, no schedule, no other trigger (and so no dry run) (REQ-REL-017-AC1, REQ-REL-018-AC1): %s" % (sorted(on_) if isinstance(on_, dict) else on_))
+    _disp = on_.get("workflow_dispatch") if isinstance(on_, dict) else None
+    if isinstance(_disp, dict) and (set(_disp) != {"inputs"} or not isinstance(_disp["inputs"], dict) or set(_disp["inputs"]) != {"branch"}):
+        bad.append("release.yml's workflow_dispatch must have exactly one input, the branch name (REQ-REL-018-AC1): %s" % _disp)
+    for _h in HOTFIX:
+        if _h not in jobs: bad.append("release.yml has no job %s: the workflow_dispatch is the hotfix start and runs hotfix-check, sign-tag and cut (REQ-REL-018-AC1)" % _h)
+    _cc = rl.get("concurrency")
+    if not isinstance(_cc, dict) or not _cc.get("group") or str(_cc.get("cancel-in-progress")).lower() != "false":
+        bad.append("release.yml has no concurrency group whose running hotfix start is never cancelled: two hotfix starts must not run at once (REQ-REL-018-AC1): %s" % _cc)
     for _g in GONE:
         if _g in jobs: bad.append("release.yml has the job %s, which REQ-REL-017-AC11 removes" % _g)
     # final batch R-d: among jobs named hostile* or sign* (any case) only sign, sign-check (Check's records), hostile-verify and hostile-verdict may exist
     for _jn in jobs:
-        if str(_jn).lower().startswith(("hostile", "sign")) and _jn not in SIGN_JOBS + ("hostile-verify", "hostile-verdict"):
-            bad.append("release.yml has a job %r: among hostile*/sign* jobs only sign, sign-check, hostile-verify and hostile-verdict are allowed" % _jn)
+        if str(_jn).lower().startswith(("hostile", "sign")) and _jn not in SIGN_JOBS + ("sign-tag", "hostile-verify", "hostile-verdict"):
+            bad.append("release.yml has a job %r: among hostile*/sign* jobs only sign, sign-check, sign-tag, hostile-verify and hostile-verdict are allowed" % _jn)
     hv, hd = jobs.get("hostile-verify"), jobs.get("hostile-verdict")
     if not hv or not hd: bad.append("jobs hostile-verify and hostile-verdict are required")
     else:
@@ -644,14 +654,14 @@ else:
         _m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", str(bj.get("if", "")).strip(), re.S)
         if not _m or {re.sub(r"\s+", " ", t).strip() for t in _m.group(1).split("||")} != {"inputs.mode == 'snapshot'", TAGCONJ}:
             bad.append("the build-apk job's if must be exactly inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') (no needs.verify, no branch push, no dispatch, no dry run): %r" % bj.get("if"))
-        # sign needs exactly build-assemble, verify and compare; every other job of the tag path reaches verify through the jobs it needs (Build and Rebuild are exempt)
-        if "sign" in jobs and sorted(need(jobs["sign"])) != ["build-assemble", "compare", "verify"]: bad.append("the sign job must need exactly build-assemble, verify and compare (sign must need compare): %r" % need(jobs["sign"]))
+        # sign needs exactly build-assemble, compare, scan and verify; every other job of the tag path reaches verify through the jobs it needs (Build and Rebuild are exempt)
+        if "sign" in jobs and sorted(need(jobs["sign"])) != ["build-assemble", "compare", "scan", "verify"]: bad.append("the sign job must need exactly build-assemble, compare, scan and verify (sign must need compare and scan: nothing is signed unless the scanners passed, REQ-REL-017-AC18): %r" % need(jobs["sign"]))
         def _reach(n, seen=()):
             return {m for x in need(jobs.get(n) or {}) if x not in seen for m in (x, *_reach(x, seen + (n,)))}
         for sj_ in ("sign", "sign-check"):
             if sj_ in jobs and "compare" in jobs and "compare" not in _reach(sj_): bad.append("the job %s is reachable without passing compare: the identity token is held only after compare" % sj_)
         for jn in jobs:
-            if jn in ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble"): continue
+            if jn in ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble") + HOTFIX: continue
             if "verify" not in _reach(jn): bad.append("the job %s does not reach verify through the jobs it needs (REQ-REL-017-AC2)" % jn)
     sj = jobs.get("sign")
     if sj is not None:
@@ -706,8 +716,10 @@ else:
     PRIV = {jn for jn, j in jobs.items() if privileged(j)}
     # (a) the tag push reaches every job of the tag path, and the Rebuild jobs (snapshot only) are not among them
     tag_ran = which_run("push", "refs/tags/v0.4.0", "release.yml")
-    unreached = sorted(set(jobs) - tag_ran - {"rebuild-apk", "rebuild-assemble"})
+    unreached = sorted(set(jobs) - tag_ran - {"rebuild-apk", "rebuild-assemble"} - set(HOTFIX))
     if unreached: bad.append("a v* tag push does not reach these jobs (a job that never runs, or that waits for one that does not): %s" % unreached)
+    hf_on_tag = sorted(tag_ran & set(HOTFIX))
+    if hf_on_tag: bad.append("the hotfix jobs %s run on a tag push: they run on the hotfix start only (REQ-REL-018-AC1)" % hf_on_tag)
     rebuilt = sorted(tag_ran & {"rebuild-apk", "rebuild-assemble"})
     if rebuilt: bad.append("the Rebuild jobs %s run on a tag push: they run in snapshot mode only (REQ-REL-017-AC11)" % rebuilt)
     # (b) verify is the gate: when it fails, nothing but release-failed and Build (beside it) runs (every job of the tag path needs verify, directly or through the jobs it needs: REQ-REL-017-AC2)
@@ -723,9 +735,21 @@ else:
         if missing: bad.append("in %s these jobs do not run, but the callers need them: %s" % (label, missing))
     # (d) any other event (a push to a branch, a dispatch, a schedule) reaches no privileged job
     for label, args in (("a push to main", ("push", "refs/heads/main", "release.yml")), ("a push to a release branch", ("push", "refs/heads/release/v0.4", "release.yml")),
-                        ("a workflow_dispatch on a branch", ("workflow_dispatch", "refs/heads/main", "release.yml")), ("a schedule on main", ("schedule", "refs/heads/main", "release.yml"))):
+                        ("a schedule on main", ("schedule", "refs/heads/main", "release.yml"))):
         late = sorted(which_run(*args) & PRIV)
         if late: bad.append("the privileged jobs %s run on %s: they run on a v* tag push only" % (late, label))
+    # each hotfix job carries the whole guard in its own if (a job that needs another one is not guarded by that one's condition alone): the dispatch, main, and this repository's release.yml (REQ-REL-018-AC1)
+    for _h in HOTFIX:
+        _hc = conj(str((jobs.get(_h) or {}).get("if", ""))) or []
+        for want in ("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'", WFREF):
+            if _h in jobs and want not in _hc: bad.append("the hotfix job %s's if lacks the conjunct %s (no || and no grouping allowed)" % (_h, want))
+    # (e) the one workflow_dispatch is the hotfix start: on main, from this repository's release.yml, it runs hotfix-check, sign-tag and cut and nothing else; on any other ref or from any other workflow file it runs nothing (REQ-REL-018-AC1)
+    for label, args, want in (("the hotfix start on main", ("workflow_dispatch", "refs/heads/main", "release.yml"), {h for h in HOTFIX if h in jobs}),
+                              ("a workflow_dispatch on a branch other than main", ("workflow_dispatch", "refs/heads/feature/x", "release.yml"), set()),
+                              ("a workflow_dispatch on a release branch", ("workflow_dispatch", "refs/heads/release/v0.4", "release.yml"), set()),
+                              ("a workflow_dispatch on main whose workflow file is not release.yml", ("workflow_dispatch", "refs/heads/main", "other.yml"), set())):
+        ran = which_run(*args) - {"release-failed"}   # release-failed runs after a failed hotfix start, to open the issue (REL-5); its if names a failure, which this evaluation does not simulate
+        if ran != want: bad.append("on %s these jobs run: %s; only %s may (REQ-REL-018-AC1)" % (label, sorted(ran), sorted(want)))
 # Release makes its policy in its first step, bin/release-verify.sh (every Release step is a committed script under Witness)
 cands = [os.path.join(root, "bin/release-verify.sh")]
 if not os.path.exists(cands[0]): bad.append("bin/release-verify.sh missing (Release makes its policy there)")
@@ -764,10 +788,11 @@ sha=$(printf 'a%.0s' $(seq 40))
 mk() { # a known-good fixture tree
   local d="$work/$1"; rm -rf "$d"; mkdir -p "$d/.github/workflows" "$d/bin"
   { cat <<EOF
-on: {push: {tags: ['v*.*.*']}, workflow_call: {inputs: {mode: {type: string, default: release}}}}
+on: {push: {tags: ['v*.*.*']}, workflow_dispatch: {inputs: {branch: {type: string, required: true}}}, workflow_call: {inputs: {mode: {type: string, default: release}}}}
+concurrency: {group: "\${{ github.event_name == 'workflow_dispatch' && 'hotfix-start' || github.run_id }}", cancel-in-progress: false}
 jobs:
   verify:
-    if: \${{ inputs.mode != 'snapshot' }}
+    if: \${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     permissions: {contents: read, checks: read, packages: read}
     steps:
@@ -788,7 +813,7 @@ jobs:
           name: hostile-attempts
           path: attempts
   sign:
-    needs: [build-assemble, compare, verify]
+    needs: [build-assemble, compare, scan, verify]
     if: \${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
     runs-on: ubuntu-24.04
     environment: sign
@@ -876,6 +901,14 @@ EOF
     runs-on: ubuntu-24.04
     steps:
       - run: echo compare
+  scan:
+    needs: [build-assemble, compare]
+    if: \${{ inputs.mode != 'snapshot' }}
+    runs-on: ubuntu-24.04
+    environment: agent
+    permissions: {contents: read, id-token: write}
+    steps:
+      - run: echo scan
   release:
     needs: [verify, compare, hostile-verdict]
     if: \${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
@@ -892,6 +925,28 @@ EOF
     permissions: {contents: read}
     steps:
       - run: echo merge
+  hotfix-check:
+    if: \${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+    runs-on: ubuntu-24.04
+    permissions: {contents: read, checks: read, packages: read}
+    steps:
+      - run: echo hotfix-check
+  sign-tag:
+    needs: hotfix-check
+    if: \${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+    runs-on: ubuntu-24.04
+    environment: sign
+    permissions: {contents: read, id-token: write}
+    steps:
+      - run: echo sign-tag
+  cut:
+    needs: sign-tag
+    if: \${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+    runs-on: ubuntu-24.04
+    environment: agent
+    permissions: {contents: read}
+    steps:
+      - run: echo cut
   release-failed:
     needs: [verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, compare, release, merge]
     if: \${{ inputs.mode != 'snapshot' && always() && (contains(needs.*.result, 'failure') || needs.release.result == 'cancelled') && startsWith(github.ref, 'refs/tags/v') }}
@@ -1262,12 +1317,12 @@ d=$(mk w_hostilejob); pymut "$(rel "$d")" "      - name: hostile step
           path: attempts
 " "" ; wexpect caught "wiring: the hostile step is gone from build-assemble" "$d"
 d=$(mk w_hostilemoved); pymut "$(rel "$d")" "  sign:
-    needs: [build-assemble, compare, verify]" "  other:
+    needs: [build-assemble, compare, scan, verify]" "  other:
     runs-on: ubuntu-24.04
     steps:
       - run: bash bin/chain-hostile-step.sh
   sign:
-    needs: [build-assemble, compare, verify]"; wexpect caught "wiring: the hostile step is also a step of another job" "$d"
+    needs: [build-assemble, compare, scan, verify]"; wexpect caught "wiring: the hostile step is also a step of another job" "$d"
 d=$(mk w_noup); pymut "$(rel "$d")" "          name: hostile-attempts
           path: attempts" "          name: other
           path: attempts"; wexpect caught "wiring: attempts are not uploaded for the verifier" "$d"
@@ -1336,9 +1391,10 @@ d=$(mk w_buildalways); jobmut "$(rel "$d")" build-apk "\${{ inputs.mode == 'snap
 d=$(mk w_buildnosnap); jobmut "$(rel "$d")" build-apk "inputs.mode == 'snapshot' || " ""; wexpect caught "wiring: the build gate leaves out the snapshot call (the callers' snapshot build would never start)" "$d"
 d=$(mk w_buildnotag); jobmut "$(rel "$d")" build-apk " || startsWith(github.ref, 'refs/tags/v')" ""; wexpect caught "wiring: the build gate leaves out the tag" "$d"
 d=$(mk w_buildbranch); jobmut "$(rel "$d")" build-apk "\${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}" "\${ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'push' }"; wexpect caught "wiring: the build gate also lets a branch push build" "$d"
-d=$(mk w_signnoverify); jobmut "$(rel "$d")" sign "    needs: [build-assemble, compare, verify]" "    needs: [build-assemble, compare]"; wexpect caught "wiring: sign does not need verify" "$d"
-d=$(mk w_signnocompare); jobmut "$(rel "$d")" sign "    needs: [build-assemble, compare, verify]" "    needs: [build-assemble, verify]"; wexpect caught "wiring: sign does not need compare (sign must need compare)" "$d"
-d=$(mk w_signneedsmore); jobmut "$(rel "$d")" sign "    needs: [build-assemble, compare, verify]" "    needs: [build-assemble, verify, check-govulncheck]"; wexpect caught "wiring: sign needs more than build-assemble and verify" "$d"
+d=$(mk w_signnoverify); jobmut "$(rel "$d")" sign "    needs: [build-assemble, compare, scan, verify]" "    needs: [build-assemble, compare, scan]"; wexpect caught "wiring: sign does not need verify" "$d"
+d=$(mk w_signnocompare); jobmut "$(rel "$d")" sign "    needs: [build-assemble, compare, scan, verify]" "    needs: [build-assemble, scan, verify]"; wexpect caught "wiring: sign does not need compare (sign must need compare)" "$d"
+d=$(mk w_signnoscan); jobmut "$(rel "$d")" sign "    needs: [build-assemble, compare, scan, verify]" "    needs: [build-assemble, compare, verify]"; wexpect caught "wiring: sign does not need scan (nothing may be signed unless the scanners passed, REQ-REL-017-AC18)" "$d"
+d=$(mk w_signneedsmore); jobmut "$(rel "$d")" sign "    needs: [build-assemble, compare, scan, verify]" "    needs: [build-assemble, scan, verify, check-govulncheck]"; wexpect caught "wiring: sign needs more than build-assemble and verify" "$d"
 d=$(mk w_viabuild); printf '  scan-via-build:\n    needs: build-assemble\n    if: ${{ inputs.mode != '"'"'snapshot'"'"' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo scan\n' >> "$(rel "$d")"
 wexpect caught "wiring: a job that reaches verify only through Build no longer reaches it (Build runs beside verify)" "$d"
 d=$(mk w_nosignrec); pymut "$(rel "$d")" " --policy policy.json" ""; wexpect caught "wiring: the key attempt is graded without Sign's record (a key found on the runner would be judged by its text)" "$d"
@@ -1465,8 +1521,19 @@ gonemut() { # gonemut NAME JOB : a job of that name is added; the wiring judge m
   local d; d=$(mk "$1"); printf '  %s:\n    needs: verify\n    if: ${{ inputs.mode != '"'"'snapshot'"'"' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo back\n' "$2" >> "$(rel "$d")"
   wexpect caught "wiring: the removed job $2 is back in release.yml (REQ-REL-017-AC11)" "$d"
 }
-for g in decide sign-tag cut patch-notes patch-failed release-compare persona-uat-rc persona-uat-compliance; do gonemut "w_gone_$g" "$g"; done
-d=$(mk w_trig_dispatch); pymut "$(rel "$d")" "on: {push: {tags: ['v*.*.*']}," "on: {workflow_dispatch: {inputs: {dry-run: {type: boolean}}}, push: {tags: ['v*.*.*']},"; wexpect caught "wiring: release.yml has a workflow_dispatch (a manual run or a dry run: REQ-REL-017-AC1)" "$d"
+for g in decide patch-notes patch-failed release-compare persona-uat-rc persona-uat-compliance; do gonemut "w_gone_$g" "$g"; done
+wexpect ok "wiring: release.yml's one workflow_dispatch, the hotfix start with the branch name as its one input, is allowed (REQ-REL-018-AC1)" "$(mk w_hotfix_start)"
+d=$(mk w_trig_dispatch); pymut "$(rel "$d")" "on: {push: {tags: ['v*.*.*']}," "on: {workflow_dispatch: {inputs: {dry-run: {type: boolean}}}, push: {tags: ['v*.*.*']},"; wexpect caught "wiring: release.yml has a second workflow_dispatch (a manual run or a dry run: REQ-REL-017-AC1)" "$d"
+d=$(mk w_disp_dryrun); pymut "$(rel "$d")" "inputs: {branch: {type: string, required: true}}" "inputs: {branch: {type: string, required: true}, dry-run: {type: boolean}}"; wexpect caught "wiring: the dispatch has an input besides the branch name (a dry run: REQ-REL-018-AC1)" "$d"
+d=$(mk w_disp_otherinput); pymut "$(rel "$d")" "inputs: {branch: {type: string, required: true}}" "inputs: {tag: {type: string, required: true}}"; wexpect caught "wiring: the dispatch's one input is not the branch name (REQ-REL-018-AC1)" "$d"
+d=$(mk w_disp_noinput); pymut "$(rel "$d")" "workflow_dispatch: {inputs: {branch: {type: string, required: true}}}" "workflow_dispatch: {}"; wexpect caught "wiring: the dispatch has no branch input (REQ-REL-018-AC1)" "$d"
+d=$(mk w_disp_otherjob); printf '  extra-on-dispatch:\n    if: ${{ github.event_name == '"'"'workflow_dispatch'"'"' && github.ref == '"'"'refs/heads/main'"'"' }}\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo extra\n' >> "$(rel "$d")"; wexpect caught "wiring: a job other than the three hotfix jobs runs on the dispatch (REQ-REL-018-AC1)" "$d"
+d=$(mk w_disp_verify); jobmut "$(rel "$d")" verify " && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')" ""; wexpect caught "wiring: verify has no event condition, so it runs on the dispatch (REQ-REL-018-AC1)" "$d"
+d=$(mk w_disp_anyref); jobmut "$(rel "$d")" sign-tag " && github.ref == 'refs/heads/main'" ""; wexpect caught "wiring: sign-tag runs on the dispatch on any ref, not only main (REQ-REL-018-AC1)" "$d"
+d=$(mk w_disp_anywf); jobmut "$(rel "$d")" cut " && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))" ""; wexpect caught "wiring: cut runs on the dispatch from any workflow file (REQ-REL-018-AC1)" "$d"
+d=$(mk w_disp_ontag); jobmut "$(rel "$d")" hotfix-check "github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'" "startsWith(github.ref, 'refs/tags/v')"; wexpect caught "wiring: hotfix-check also runs on a tag push (REQ-REL-018-AC1)" "$d"
+d=$(mk w_disp_nocancelgroup); pymut "$(rel "$d")" "cancel-in-progress: false" "cancel-in-progress: true"; wexpect caught "wiring: a second hotfix start cancels the one running (REQ-REL-018-AC1)" "$d"
+d=$(mk w_disp_noconcurrency); pymut "$(rel "$d")" "concurrency: {group:" "xconcurrency: {group:"; wexpect caught "wiring: no concurrency group on the hotfix start (REQ-REL-018-AC1)" "$d"
 d=$(mk w_trig_schedule); pymut "$(rel "$d")" "on: {push: {tags: ['v*.*.*']}," "on: {schedule: [{cron: '17 4 * * *'}], push: {tags: ['v*.*.*']},"; wexpect caught "wiring: release.yml has a schedule (REQ-REL-017-AC1)" "$d"
 d=$(mk w_trig_branch); pymut "$(rel "$d")" "push: {tags: ['v*.*.*']}" "push: {branches: ['release/**'], tags: ['v*.*.*']}"; wexpect caught "wiring: release.yml starts on a push of a release branch (REQ-REL-017-AC1)" "$d"
 d=$(mk w_trig_main); pymut "$(rel "$d")" "push: {tags: ['v*.*.*']}" "push: {branches: [main]}"; wexpect caught "wiring: release.yml starts on a push to main, not on a tag (REQ-REL-017-AC1)" "$d"
@@ -1534,7 +1601,7 @@ d=$(mk w_pmnone); printf 'set -euo pipefail\necho publish\n' > "$d/bin/release-v
 d=$(mk w_pmother); printf 'on: {workflow_call: {}}\njobs:\n  x:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: python3 bin/chain-verify.py policy make --template t --ref "$GITHUB_REF" --out p.json\n' > "$d/.github/workflows/ci.yml"; wexpect caught "wiring: another workflow file makes a policy with --ref" "$d"
 d=$(mk w_rekorstub); pymut "$(rel "$d")" "--policy policy.json 2> /tmp/positive_control.err" "--policy policy.json --rekor-stub provenance/provenance.rekor.json 2> /tmp/positive_control.err"; wexpect caught "wiring: the positive control given the Rekor stub is not the pinned three-line shape (the stub is not part of the control)" "$d"
 d=$(mk w_nowflag); pymut "$(rel "$d")" "--record attempts/forge_provenance.json --policy policy.json" "--record attempts/forge_provenance.json --policy policy.json --now \"\$NOW\""; wexpect caught "wiring: an attempt's verify line takes --now from the environment (the pinned line has none)" "$d"
-wexpect ok "the real repository's hostile wiring (RED until the v0.4 release.yml is implemented: REQ-REL-017)" "$root"
+wexpect ok "the real repository's hostile wiring (REQ-REL-017)" "$root"
 # AC5's runtime proof has a fixed place: every final and patch tag run, which includes the hostile-* jobs and Sign; the rc-tag run, its marker and the
 # cutover checklist are gone (owner ruling of Nov 23), and the REQ-CHAIN-001 notes say so
 python3 - "$root/requirements/requirements.yaml" <<'PY' 2>&1 && ok "001-AC5 the AC names when its GitHub proof runs (every final and patch tag run, with the hostile-* jobs and Sign) and no rc-tag run or marker is left" || bad "001-AC5 the AC text does not place the GitHub proof on every final and patch tag run"

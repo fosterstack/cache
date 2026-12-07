@@ -579,13 +579,18 @@ AMBIENT_VALUE = re.compile(r"\$\{\{ ?(?:github\.token|inputs\.[A-Za-z_][\w-]*|ma
 # the registry credentials are bound only in release-publish and release-sign of the release job.  The wrapper receives every name at the place it is bound, GH_TOKEN being bound at the places below.
 _WIT = "bin/witnessed.sh"
 _HUB = {(_R, "release"): {_WIT, "bin/release-publish.sh", "bin/release-sign.sh"}}
+# the one more place (REQ-REL-017-AC18, REQ-CHAIN-007-AC18): the job scan of release.yml binds DOCKERHUB_USERNAME and DOCKERHUB_SCOUT_TOKEN in its one Docker Hub login step, which runs no listed script (an empty set)
+SCAN_HUB = {"DOCKERHUB_USERNAME", "DOCKERHUB_SCOUT_TOKEN"}
+_SCAN = {(_R, "scan"): set()}
 SECRET_ROWS = {
     "GH_TOKEN": {(_R, "release"): {_WIT, "bin/release-publish.sh", "bin/release-sign.sh", "bin/release-assets.sh"}},
-    "DOCKERHUB_USERNAME": _HUB,
+    "DOCKERHUB_USERNAME": {**_HUB, **_SCAN},
     "DOCKERHUB_TOKEN": _HUB,
+    "DOCKERHUB_SCOUT_TOKEN": _SCAN,
 }
 SECRET_VALUE = {"GH_TOKEN": "${{ github.token }}",
-                "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME }}", "DOCKERHUB_TOKEN": "${{ secrets.DOCKERHUB_TOKEN }}"}
+                "DOCKERHUB_USERNAME": "${{ secrets.DOCKERHUB_USERNAME }}", "DOCKERHUB_TOKEN": "${{ secrets.DOCKERHUB_TOKEN }}",
+                "DOCKERHUB_SCOUT_TOKEN": "${{ secrets.DOCKERHUB_SCOUT_TOKEN }}"}
 # W1 (#822 round 1): the three NON-SECRET federation entries of the signing steps: the AWS role of the release Sign identity, its region and the release key's reference. They are step env
 # literals, allowed only where a step signs through bin/chain-verify.py sign-record or sign (the sign jobs of release.yml), reaching only the scripts below,
 # and each must be exactly the value below; the key reference is the verifier's own RELEASE_KEY_REF, read from bin/chain-verify.py beside this file.
@@ -618,7 +623,7 @@ RELEASE_CONCURRENCY_OK = (RELEASE_CONCURRENCY, {"group": "${{ github.run_id }}",
 CHAIN_STAGE_FILES = {_R}
 # the jobs of release.yml the stage grammar does not judge (they test or report the release, call another workflow, or run no chain script): only the direct signer-call scan reads them
 # (the tag path's verify, compare, merge and release-failed run no chain script: bin/release-tag-verify.sh, bin/release-candidate-compare.sh, bin/release-merge.sh, gh)
-NON_CHAIN_JOBS = {"live-test-release", "hostile-verify", "hostile-verdict", "verify", "compare", "merge", "release-failed", "hotfix-check", "sign-tag", "cut"}   # the last three are the hotfix start (REQ-REL-018): bin/release-workflow-wiring-test.sh judges them
+NON_CHAIN_JOBS = {"live-test-release", "hostile-verify", "hostile-verdict", "verify", "compare", "merge", "release-failed", "hotfix-check", "sign-tag", "cut", "scan"}   # scan (REQ-REL-017-AC18) runs third-party scanner actions and docker/panel.py commands, holds no key and no environment sign and runs no chain script: the grammar of chain scripts does not fit it, and scan_secret_errors judges its secrets; the three before it are the hotfix start (REQ-REL-018): bin/release-workflow-wiring-test.sh judges them
 CLOSED = "not in the closed secret list"
 
 # STATED LIMITS of the PR 1b mechanisms (round 1 (8)); none of them is closed by a judge of this kind:
@@ -1178,6 +1183,29 @@ def _reach(paths, rows):
         if isinstance(r, list): todo += [q for q in r if isinstance(q, str)]
     return seen
 
+def scan_secret_errors(rel, j):
+    """Rule 56 for job scan of release.yml, which the stage grammar does not visit (NON_CHAIN_JOBS): it binds DOCKERHUB_USERNAME and DOCKERHUB_SCOUT_TOKEN as the exact values of the env of
+    its ONE step that runs docker login, and holds no other stored secret (REQ-REL-017-AC18, REQ-CHAIN-007-AC18)."""
+    if not isinstance(j, dict): return []
+    errs, steps = [], [s for s in (j.get("steps") or []) if isinstance(s, dict)]
+    hub = [s for s in steps if SCAN_HUB & set(s.get("env") or {})]
+    for s in steps:
+        env = s.get("env") if isinstance(s.get("env"), dict) else {}
+        sp = "%s job scan step %r" % (rel, s.get("name"))
+        for k, v in env.items():
+            if k in SCAN_HUB:
+                if v != SECRET_VALUE[k]: errs.append("%s: %s must be exactly %s, found %r" % (sp, k, SECRET_VALUE[k], v))
+                elif len(hub) != 1 or set(env) != SCAN_HUB or "docker login" not in str(s.get("run")):
+                    errs.append("%s: %s is allowed in job scan only as the two env entries %s of its one step that runs docker login (%s): found %d such step(s), env %s" % (sp, k, sorted(SCAN_HUB), CLOSED, len(hub), sorted(env)))
+            elif k in SECRET_ROWS:
+                errs.append("%s: %s is allowed only %s (%s): found in %s job scan" % (sp, k, "for the named steps of the build-apk and release jobs of release.yml" if k == "GH_TOKEN" else "in the named step of the release job of release.yml", CLOSED, _R))
+            elif re.search(r"(?i)\bsecrets\b", json.dumps(v)):
+                errs.append("%s: env %s is not in the closed env_names list of chain-scripts.json and %s" % (sp, k, CLOSED))
+    bare = {**j, "steps": [{k: v for k, v in s.items() if k != "env"} for s in steps]}
+    if re.search(r"(?i)\bsecrets\b", json.dumps(bare)):
+        errs.append("%s: a stored secret outside the named env entries of the jobs that hold one (rule 56: only Release holds a stored secret): job scan" % rel)
+    return errs
+
 def stage_grammar(rel, d, rows, env_names=frozenset(), path=None):
     """(errors, listed paths run) for a parsed stage workflow file (YAML via the caller). The grammar is FINITE over keys:
     workflow, job and step keys come from closed sets; step `uses` from a closed list; env names from a closed set; the run
@@ -1305,6 +1333,7 @@ def stage_grammar(rel, d, rows, env_names=frozenset(), path=None):
                 else:
                     errs.append("%s: env %s is not read whole (\"$%s\") by the step's run line" % (sp, k, k))
             errs += ["%s: %s" % (sp, x) for x in e]; ran += r
+    if closed and full == _R: errs += scan_secret_errors(rel, (d.get("jobs") or {}).get("scan"))
     for key in pins:
         if key[0] == full and key not in found:
             errs.append("%s: pinned_steps entry %s job %s id %s matches no step in the file (stale)" % (rel, key[0], key[1], key[2]))

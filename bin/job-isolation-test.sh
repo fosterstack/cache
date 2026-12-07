@@ -464,7 +464,7 @@ edit("ci.yml", lambda s: re.sub(r"(  build:.*?)(    runs-on:)", lambda m: m.grou
 for job in verify compare merge; do
   want_msg="is in the environment sign but is not one of the three sign jobs"
   mutate "release.yml job $job is a third job in the environment sign" '
-edit("release.yml", lambda s: in_job(s, "'$job'", r"(    runs-on:[^\n]*\n)(?:    environment: agent\n)?", r"\1    environment: sign\n", regex=True))'
+edit("release.yml", lambda s: in_job(s, "'$job'", r"(    runs-on:[^\n]*\n)(?:    environment: [^\n]*\n)?", r"\1    environment: sign\n", regex=True))'
 done
 want_msg="is in the environment sign but is not one of the three sign jobs"
 mutate "release.yml gains a third job in the environment sign" '
@@ -781,7 +781,7 @@ want_msg="is a read-only probe holder and runs a login for a push"
 mutate "release.yml scan runs docker login with no read-only token" '
 edit("release.yml", lambda s: in_job(s, "scan", r"(    steps:\n)", r"\1      - name: mutant\n        run: docker login -u x -p y\n", regex=True))'
 want_msg=""
-# the judge's own rows: DOCKERHUB_* is bound at the release job alone and GH_TOKEN is not bound at a sign job
+# the judge's own rows: DOCKERHUB_TOKEN at the release job, DOCKERHUB_USERNAME at release and scan, DOCKERHUB_SCOUT_TOKEN at scan, and GH_TOKEN is not bound at a sign job
 rows_case() { local out rc=0
   out=$(CHAIN_ROOT="$root" python3 - <<'PY' 2>&1
 import importlib.util, os, sys
@@ -789,15 +789,16 @@ sp = importlib.util.spec_from_file_location("chain_test_signers", os.path.join(o
 m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
 R = m.SECRET_ROWS; rel = m._R
 bad = []
-for n in ("DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"):
-    if set(R.get(n, {})) != {(rel, "release")}:
-        bad.append("%s rows are %s, not the release job alone" % (n, sorted(j for _f, j in R.get(n, {}))))
+want = {"DOCKERHUB_TOKEN": {(rel, "release")}, "DOCKERHUB_USERNAME": {(rel, "release"), (rel, "scan")}, "DOCKERHUB_SCOUT_TOKEN": {(rel, "scan")}}
+for n, w in want.items():
+    if set(R.get(n, {})) != w:
+        bad.append("%s rows are %s, not %s" % (n, sorted(j for _f, j in R.get(n, {})), sorted(j for _f, j in w)))
 if any((rel, j) in R.get("GH_TOKEN", {}) for j in ("sign", "sign-check")):
     bad.append("GH_TOKEN is bound at a sign job")
 print("; ".join(bad)); sys.exit(1 if bad else 0)
 PY
   ) || rc=$?
-  if [ "$rc" = 0 ]; then echo "ok   the judge's secret rows list the release job alone for DOCKERHUB_* and no sign job for GH_TOKEN"
+  if [ "$rc" = 0 ]; then echo "ok   the judge's secret rows are DOCKERHUB_TOKEN at release, DOCKERHUB_USERNAME at release and scan, DOCKERHUB_SCOUT_TOKEN at scan, and no sign job for GH_TOKEN"
   else echo "FAIL the judge's secret rows: $out"; fi; }
 slot rows_case
 
