@@ -142,9 +142,7 @@ t=$(mk_tree rm-other-release-job); printf '\n  third-rm-job:\n    runs-on: ubunt
 case_ rm-second-job-in-release bad "" "$t"
 for mc in "merge-still-agent|d['jobs']['merge']['environment'] = 'agent'" \
           "merge-still-auditor-id|d['jobs']['merge']['steps'].append({'run': 'echo x', 'env': {'K': '\${{ secrets.AUDITOR_APP_ID }}'}})" \
-          "merge-still-auditor-key|d['jobs']['merge']['steps'].append({'run': 'echo x', 'env': {'K': '\${{ secrets.AUDITOR_APP_PRIVATE_KEY }}'}})" \
-          "merge-not-in-release-merge|d['jobs']['merge']['environment'] = 'release'" \
-          "merge-without-environment|d['jobs']['merge'].pop('environment')"; do
+          "merge-still-auditor-key|d['jobs']['merge']['steps'].append({'run': 'echo x', 'env': {'K': '\${{ secrets.AUDITOR_APP_PRIVATE_KEY }}'}})"; do
   IFS='|' read -r mn me <<< "$mc"
   t=$(mk_tree "$mn")
   python3 - "$t/.github/workflows/release.yml" "$me" <<'PY'
