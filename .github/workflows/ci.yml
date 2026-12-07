@@ -372,9 +372,21 @@ jobs:
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
           skopeo copy --all "oci:out/production" "docker://${PACKAGE}:${version}"
           skopeo copy --all "oci:out/fips" "docker://${PACKAGE}:${version}-fips"
-      - name: push the candidate's git tag
+      # The tag is made by the API for this run's commit, so no object is sent: a git push is refused when develop has moved on and the newer tip changed a workflow file (the job token has no `workflows` permission). The API create may be refused for the same reason: then the step passes with a notice if the branch has moved past this commit (Promote looks the tag up only on develop's head), and fails if the branch is still at this commit.
+      - name: create the candidate's git tag
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
-        run: git push origin "HEAD:refs/tags/$(bash .github/scripts/version.sh)"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v=$(bash .github/scripts/version.sh)
+          if ! out=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$v" -f sha="$GITHUB_SHA" 2>&1); then
+            case $out in *"Reference already exists"*) ;; *)
+              tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) || { echo "$out" >&2; exit 1; }
+              [ "$tip" != "$GITHUB_SHA" ] || { echo "$out" >&2; exit 1; }
+              echo "::notice::tag $v not created: the create was refused ($out) and $GITHUB_REF_NAME has moved past $GITHUB_SHA"; exit 0 ;; esac
+            have=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$v" --jq .object.sha)
+            [ "$have" = "$GITHUB_SHA" ] || { echo "tag $v exists at $have, not $GITHUB_SHA" >&2; exit 1; }
+          fi
 
   # The required check of the merge: one per chip, green only when the chip's build and the candidate's scans are. Nothing runs here but the verdict. main never builds a candidate.
   ci:
@@ -383,6 +395,7 @@ jobs:
     if: ${{ always() && join(github.event.commits.*.id, '') != '' }}
     runs-on: ubuntu-24.04
     strategy:
+      fail-fast: false
       matrix:
         chip: [amd64, arm64]
     steps:

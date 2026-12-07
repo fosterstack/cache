@@ -1,9 +1,18 @@
 #!/usr/bin/env bash
-# Covers: v0.4 CI parts 1 and 2, pieces C1-C10 and D1-D6, and the fix round R3-R5 — ci.yml is one job `build` per chip that runs on every push with new commits, keeps every check of the old test, lint, govulncheck,
+# Covers: v0.4 CI parts 1 and 2, pieces C1-C10 and D1-D6, and the fix round R3-R7 — ci.yml is one job `build` per chip that runs on every push with new commits, keeps every check of the old test, lint, govulncheck,
 # analyze (go), fips140-only and allowlist jobs as steps, builds the chip's apks and hands them on; one job `candidate` (needs build) that assembles, scans with Grype and OSV-Scanner and pushes the candidate; and one job `ci`
 # per chip (needs build and candidate, runs even when they fail) whose check names `ci (amd64)` and `ci (arm64)` carry the scan's verdict (R4); scan.yml is gone, and the required-checks list names `ci (amd64)`,
 # `ci (arm64)` and `candidate`; codeql.yml and the pull-request-only jobs are gone; .github/scripts/build.sh is the one build code. R3: a push to develop, main, release/* or hotfix/* never loses its run (group per run,
 # never cancelled), any other push shares one group per ref and cancels the older run. R5: no Amazon Inspector and no id-token in CI; the candidate's OSV-Scanner step is RUN against a stand-in scanner.
+# R6: the candidate's git tag is created for the run's own commit without sending any object (a `git push` of the tag is refused by GitHub when develop's tip changed a file under .github/workflows, because the job
+# token has no `workflows` permission). The candidate's last step (still after both scanners and both image copies, still excluded on dependabot branches, still named refs/tags/<output of .github/scripts/version.sh>,
+# no leading v, the full -g<hash> kept) creates the ref through the REST API: `gh api` with POST to repos/$GITHUB_REPOSITORY/git/refs, ref refs/tags/<version>, sha $GITHUB_SHA (the run's commit, never HEAD of a moved
+# branch), with GH_TOKEN set to the job's `${{ github.token }}`. If the create works the step passes. If the ref already exists ("Reference already exists") the step reads it back: at $GITHUB_SHA it passes, at another
+# commit it fails. If the create is refused for any other reason, the step reads the branch's tip (`gh api repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME`, .object.sha): when the tip is no longer $GITHUB_SHA
+# the run's commit has been superseded (Promote looks the tag up only on develop's head), so the step prints a notice naming the tag, the commit and the refusal, and passes; when the tip is still $GITHUB_SHA, or cannot
+# be read, the step fails. So the create is not claimed to succeed when the branch has moved on: GitHub may refuse it, and the step is correct whichever way GitHub rules. No step of the candidate job runs `git push`.
+# The candidate's permissions stay exactly contents: write and packages: write (no `workflows`, no other). The step is RUN against a stand-in `gh`. R7: the `ci` verdict job's strategy has fail-fast: false, so one
+# chip's failure shows both chips.
 # Rules (English first): see the acceptance criteria C1-C10 (part 1) and D1-D6 (part 2) of the change. The workflow is read by parsing the YAML (and its text, for pins and the removed jobs); nothing is run.
 # Every check is also run against a well-formed stand-in workflow broken in one named way, since a check that cannot fail proves nothing. Needs bash and python3 with PyYAML.
 set -euo pipefail
@@ -250,6 +259,91 @@ exit "$rc"
             rc, log, out = go({}, path="/usr/bin:/bin")
             if rc == 0: fail("the OSV-Scanner step passes when osv-scanner is not installed")
     finally: shutil.rmtree(base, ignore_errors=True)
+TAG_SHA = "1234567890abcdef1234567890abcdef12345678"   # the run's commit (GITHUB_SHA); the scratch repository's HEAD is another commit, as on a branch that moved on
+TAG_VER = "0.4.0-gabcdef012345"
+def tag_behaviour(step, cand):
+    """R6: RUN the tag step against a stand-in `gh` (it logs its arguments and answers by method and path; a field flag means POST, as in gh) in a scratch git repository whose HEAD is not $GITHUB_SHA: a POST
+    that works passes (one POST to repos/<repo>/git/refs naming refs/tags/<version> and the run's sha); "Reference already exists" (422) passes when the ref reads back at $GITHUB_SHA and fails when it reads
+    back at another commit; any other refusal reads the branch tip (GET repos/<repo>/git/ref/heads/<branch>): a tip that is no longer $GITHUB_SHA passes with a notice naming the tag, the commit and the
+    refusal; a tip still at $GITHUB_SHA, or one that cannot be read, fails. Without GH_TOKEN the stand-in refuses, as gh does in Actions."""
+    run = run_of(step)
+    base = tempfile.mkdtemp(prefix="ciw-tag.")
+    try:
+        repo = base + "/repo"; bindir = base + "/bin"
+        os.makedirs(repo + "/.github/scripts"); os.makedirs(bindir)
+        open(repo + "/.github/scripts/version.sh", "w").write("#!/usr/bin/env bash\necho %s\n" % TAG_VER)
+        subprocess.run(["git", "init", "-q", repo], check=True)
+        subprocess.run(["git", "-c", "user.email=a@b.test", "-c", "user.name=ci", "commit", "-q", "--allow-empty", "-m", "x"], cwd=repo, check=True)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True, check=True).stdout.strip()
+        stub = bindir + "/gh"
+        open(stub, "w").write("""#!/bin/bash
+[ -n "${GH_TOKEN:-}" ] || { echo "gh: To use GitHub CLI in a GitHub Actions workflow, set the GH_TOKEN environment variable." >&2; exit 4; }
+method=""; path=""; post=0; jq=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    api) ;;
+    -X|--method) method=$2; shift ;;
+    --method=*) method=${1#--method=} ;;
+    -f|-F|--field|--raw-field) post=1; shift ;;
+    -f*|-F*) post=1 ;;
+    --jq|-q) jq=$2; shift ;;
+    --jq=*) jq=${1#--jq=} ;;
+    -H|--header|--input|--hostname) shift ;;
+    repos/*) path=$1 ;;
+  esac
+  shift
+done
+[ -n "$method" ] || { [ "$post" = 1 ] && method=POST || method=GET; }
+echo "$method $path | $ARGS_ALL" >> "$GH_LOG"
+if [ "$method" = POST ]; then
+  case "$GH_MODE" in
+    ok) echo '{"ref": "refs/tags/x"}'; exit 0 ;;
+    same|other) echo '{"message": "Reference already exists", "status": "422"}'; echo "gh: Reference already exists (HTTP 422)" >&2; exit 1 ;;
+    *) echo '{"message": "Resource not accessible by integration", "status": "403"}'; echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1 ;;
+  esac
+fi
+case "$path" in
+  */git/ref/heads/*) case "$GH_MODE" in moved) sha=0000000000000000000000000000000000000002 ;; same|other|refused) sha=$GITHUB_SHA ;; *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; esac ;;
+  *) case "$GH_MODE" in same) sha=$GITHUB_SHA ;; other) sha=0000000000000000000000000000000000000001 ;; *) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;; esac ;;
+esac
+obj='{"ref": "refs/tags/'$GH_VER'", "object": {"sha": "'$sha'", "type": "commit"}}'
+case "$path" in *matching-refs*) obj="[$obj]" ;; esac
+if [ -n "$jq" ]; then echo "$obj" | jq -r "$jq"; else echo "$obj"; fi
+""")
+        os.chmod(stub, 0o755)
+        # the stand-in logs the whole command line; a wrapper keeps the arguments (bash cannot see its own "$@" after the loop)
+        os.rename(stub, bindir + "/gh-real")
+        open(stub, "w").write('#!/bin/bash\nARGS_ALL="$*" exec %s/gh-real "$@"\n' % bindir); os.chmod(stub, 0o755)
+        def go(mode, token=True):
+            log = base + "/log"; open(log, "w").close()
+            env = {"PATH": bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "HOME": base, "GH_LOG": log, "GH_MODE": mode, "GH_VER": TAG_VER, "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "fosterstack/cache",
+                   "GITHUB_SHA": TAG_SHA, "GITHUB_REF_NAME": "feature/x", "GITHUB_WORKSPACE": repo}
+            for k, v in list((cand.get("env") or {}).items()) + list((step.get("env") or {}).items()):
+                env[k] = "test-token" if str(v).strip() == "${{ github.token }}" else str(v)
+            r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=repo, env=env, capture_output=True, text=True, timeout=60)
+            return r.returncode, [l for l in open(log).read().splitlines() if l.strip()], (r.stdout + r.stderr)[-600:]
+        rc, log, out = go("ok")
+        if rc != 0: fail("the tag step fails when the POST works (exit %d): %s" % (rc, out.strip()[:160]))
+        posts = [l for l in log if l.startswith("POST ")]
+        if len(posts) != 1: fail("the tag step sent %d POST requests, want one: %s" % (len(posts), log))
+        if posts[0].split(" ")[1] != "repos/fosterstack/cache/git/refs": fail("the tag POST went to %r, want repos/fosterstack/cache/git/refs" % posts[0].split(" ")[1])
+        if not re.search(r"refs/tags/%s(?![\w.-])" % re.escape(TAG_VER), posts[0]) or "refs/tags/v" in posts[0]: fail("the tag POST does not name refs/tags/%s (no leading v): %s" % (TAG_VER, posts[0]))
+        if TAG_SHA not in posts[0]: fail("the tag POST does not send the run's sha $GITHUB_SHA: %s" % posts[0])
+        if head in posts[0]: fail("the tag POST sends HEAD of the checkout, not the run's commit: %s" % posts[0])
+        rc, log, out = go("same")
+        if rc != 0: fail("the tag step fails when the ref already exists at the run's commit (exit %d): %s" % (rc, out.strip()[:160]))
+        rc, log, out = go("other")
+        if rc == 0: fail("the tag step passes when the ref already exists at another commit")
+        rc, log, out = go("refused")   # refused (403) and the branch tip is still the run's commit
+        if rc == 0: fail("the tag step passes when the POST is refused for another reason (403) and the branch tip is still $GITHUB_SHA")
+        rc, log, out = go("unreadable")   # refused (403) and the tip cannot be read
+        if rc == 0: fail("the tag step passes when the POST is refused (403) and the branch tip cannot be read")
+        rc, log, out = go("moved")   # refused (403) and the branch moved past the run's commit: superseded, the step passes with a notice
+        if rc != 0: fail("the tag step fails when the POST is refused (403) and the branch tip is no longer $GITHUB_SHA (exit %d): %s" % (rc, out.strip()[:160]))
+        if not any(l.startswith("GET repos/fosterstack/cache/git/ref/heads/feature/x ") for l in log): fail("the tag step did not read the tip of the branch (repos/<repo>/git/ref/heads/$GITHUB_REF_NAME): %s" % log)
+        if "::notice::" not in out or TAG_VER not in out or TAG_SHA not in out or "not accessible" not in out: fail("the tag step's notice does not name the tag, the commit and the refusal: %s" % out.strip())
+    finally: shutil.rmtree(base, ignore_errors=True)
+
 def unwrap(s):
     s = str(s).strip()
     m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", s, re.S)
@@ -493,6 +587,7 @@ def check(name, base):
         m = (j.get("strategy") or {}).get("matrix") or {}
         chips = set(m.get("chip") or []) | {i.get("chip") for i in m.get("include") or []}
         if chips != {"amd64", "arm64"}: fail("job ci's matrix chips are %r, want amd64 and arm64" % sorted(chips, key=str))
+        if (j.get("strategy") or {}).get("fail-fast") is not False: fail("job ci's strategy.fail-fast is %r, want false: one chip's failure must show on both chips" % (j.get("strategy") or {}).get("fail-fast"))
         if j.get("permissions") not in (None, {"contents": "read"}): fail("job ci's permissions are %r: no token beyond contents read" % j.get("permissions"))
         for k in ("uses", "environment", "concurrency", "services", "container"):
             if k in j: fail("job ci has %s" % k)
@@ -577,22 +672,34 @@ def check(name, base):
             r = run_of(s)
             for k, v in e.items(): r = r.replace("${%s}" % k, str(v)).replace("$" + k, str(v))
             return r
-        pushes = [i for i, s in enumerate(steps) if "skopeo" in run_of(s) or re.search(r"git push", run_of(s))]
+        pushes = [i for i, s in enumerate(steps) if "skopeo" in run_of(s)]
         copies = [i for i in pushes if "skopeo copy --all" in run_of(steps[i])]
         copytext = " ".join(resolved(steps[i]) for i in copies)
         if copytext.count("skopeo copy --all") < 2: fail("fewer than two `skopeo copy --all` (production and fips)")
         if "docker://ghcr.io/fosterstack/cache-candidates:" not in copytext: fail("no copy to docker://ghcr.io/fosterstack/cache-candidates:<version>")
         if not re.search(r"cache-candidates:[^ ]*-fips", copytext): fail("no copy to cache-candidates:<version>-fips")
         if not [i for i in pushes if "skopeo login" in run_of(steps[i])]: fail("no skopeo login")
-        # R2: build.sh no longer leaves a local tag of the full name, so the tag is pushed from the commit, by name; the registry tags and the git tag keep version.sh's full x.y.z-g<hash>
-        tagp = [i for i in pushes if re.search(r'git push origin "?HEAD:refs/tags/\$\(bash \.github/scripts/version\.sh\)', run_of(steps[i]))]
-        if not tagp: fail("no step `git push origin HEAD:refs/tags/<version>` (no leading v: only the owner's release tags start with v): the commit is pushed to the tag by name, a local tag of that name no longer exists")
+        # R2 and R6: the git tag is made through the REST API for the run's own commit (no object is sent, so a branch that moved on cannot refuse it); registry tags and git tag keep version.sh's full x.y.z-g<hash>
+        for i, s_ in enumerate(steps):
+            if "git push" in run_of(s_): fail("candidate step %d runs `git push`: the job token has no `workflows` permission, so GitHub refuses a push when the branch moved on; the tag is made with `gh api`" % (i + 1))
+        tagp = [i for i in range(len(steps)) if "gh api" in run_of(steps[i]) and re.search(r"repos/\$\{?GITHUB_REPOSITORY\}?/git/refs", run_of(steps[i]))]
+        if len(tagp) != 1: fail("%d steps run `gh api` against repos/$GITHUB_REPOSITORY/git/refs, want one (the tag, no leading v: only the owner's release tags start with v)" % len(tagp))
+        ts = steps[tagp[0]]; tr = run_of(ts)
+        if not (re.search(r"-X\s+POST|--method[ =]POST", tr) or re.search(r"\s(-f|-F|--field|--raw-field)[ =]", tr)): fail("the tag step does not POST (no -X POST and no -f field)")
+        vv = re.findall(r"(\w+)=\$\(bash \.github/scripts/version\.sh\)", tr)
+        if not (re.search(r"refs/tags/\$\(bash \.github/scripts/version\.sh\)", tr) or any(re.search(r"refs/tags/\$\{?%s\}?(?![\w.-])" % v_, tr) for v_ in vv)): fail("the tag step does not name refs/tags/<output of .github/scripts/version.sh> (no leading v, nothing else)")
+        if not re.search(r"sha[=:]\"?\$\{?GITHUB_SHA\b", tr): fail("the tag step does not send sha=$GITHUB_SHA (the run's own commit)")
+        if re.search(r"rev-parse|\bHEAD\b|git (log|show|describe)", tr): fail("the tag step reads HEAD or git: the sha is $GITHUB_SHA alone, a moved branch must not change it")
+        if str(ts.get("env", {}).get("GH_TOKEN", env.get("GH_TOKEN", ""))).strip() != "${{ github.token }}": fail("the tag step's GH_TOKEN is not `${{ github.token }}` (step env, or the job's)")
         if "scripts/version.sh" not in "".join(run_of(steps[i]) for i in copies + tagp): fail("the push steps do not read the version from .github/scripts/version.sh")
         for i in copies + tagp:
             if re.search(r"%%|-g[*.\[]", run_of(steps[i])): fail("push step %d strips the -g<hash> from the version: the registry tags and the git tag keep the full form" % (i + 1))
+        pushes += tagp
         for i in pushes:
             if DEP not in str(steps[i].get("if", "")): fail("push step %d (%s) has no condition excluding %s" % (i + 1, run_of(steps[i]).strip().splitlines()[0][:40], DEP))
             if i < max(gs, osv): fail("a push step comes before a scan step")
+        if tagp[0] < max(copies): fail("the tag step comes before an image copy: it is the candidate's last step")
+        tag_behaviour(ts, c)
         if not any("skopeo login" in run_of(steps[i]) and i < min(copies) or "skopeo login" in run_of(steps[min(copies)]) for i in pushes): fail("the skopeo login is not before the copy")
     elif name == "d4":
         wf = base + "/.github/workflows"
@@ -654,6 +761,16 @@ version=${version%%-g*}
 git tag --force "v$version" HEAD
 echo build "$1"
 """
+TAG_GOOD = r"""v=$(bash .github/scripts/version.sh)
+if ! out=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$v" -f sha="$GITHUB_SHA" 2>&1); then
+  case $out in *"Reference already exists"*) ;; *)
+    tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) || { echo "$out" >&2; exit 1; }
+    [ "$tip" != "$GITHUB_SHA" ] || { echo "$out" >&2; exit 1; }
+    echo "::notice::tag $v not created: the create was refused ($out) and $GITHUB_REF_NAME has moved past $GITHUB_SHA"; exit 0 ;; esac
+  have=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$v" --jq .object.sha)
+  [ "$have" = "$GITHUB_SHA" ] || { echo "tag $v exists at $have, not $GITHUB_SHA" >&2; exit 1; }
+fi
+"""
 def q(s): return json.dumps(s)
 def gen(base):
     os.makedirs(base + "/.github/workflows", exist_ok=True); os.makedirs(base + "/.github/policy", exist_ok=True)
@@ -698,8 +815,8 @@ def gen(base):
           "      - name: login", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}", "        run: skopeo login ghcr.io -u \"$GITHUB_ACTOR\" --password-stdin <<< \"$GITHUB_TOKEN\"",
           "      - name: copy", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}",
           "        run: |", "          v=$(bash .github/scripts/version.sh)", "          skopeo copy --all oci:out/production docker://${PACKAGE}:${v}", "          skopeo copy --all oci:out/fips docker://${PACKAGE}:${v}-fips",
-          "      - name: tag", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}", "        run: git push origin \"HEAD:refs/tags/$(bash .github/scripts/version.sh)\"",
-          "  ci:", "    name: ci (${{ matrix.chip }})", "    needs: [build, candidate]", "    if: %s" % CIJ, "    runs-on: ubuntu-24.04", "    strategy:", "      matrix:", "        chip: [amd64, arm64]",
+          "      - name: tag", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}", "        env:", "          GH_TOKEN: ${{ github.token }}", "        run: |"] + [("          " + l) if l else "" for l in TAG_GOOD.splitlines()] + [
+          "  ci:", "    name: ci (${{ matrix.chip }})", "    needs: [build, candidate]", "    if: %s" % CIJ, "    runs-on: ubuntu-24.04", "    strategy:", "      fail-fast: false", "      matrix:", "        chip: [amd64, arm64]",
           "    permissions:", "      contents: read", "    steps:", "      - name: the scan verdict", "        env:", "          BUILD: ${{ needs.build.result }}", "          CANDIDATE: ${{ needs.candidate.result }}",
           "          BRANCH: ${{ github.ref_name }}", "        run: |"] + [("          " + l) if l else "" for l in VERDICT_GOOD.splitlines()]
     open(base + "/.github/workflows/ci.yml", "w").write("\n".join(L) + "\n")
@@ -847,9 +964,27 @@ def mut(kind, base):
     elif kind == "c-osv-install-unpinned": sub("run: bash bin/install-scanner.sh osv-scanner", "run: go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.0.0")
     elif kind == "c-push-before-osv":
         i = t.index("      - name: login\n"); j = t.index("      - name: tag\n"); blk = t[i:j]; t = t[:i] + t[j:]; k = t.index("      - name: osv scan\n"); t = t[:k] + blk + t[k:]
-    elif kind == "c-tag-local": sub('"HEAD:refs/tags/$(', '"refs/tags/$(')
-    elif kind == "c-tag-with-v": sub('"HEAD:refs/tags/$(', '"HEAD:refs/tags/v$(')
-    elif kind == "c-tag-stripped": sub('"HEAD:refs/tags/$(bash .github/scripts/version.sh)"', '"HEAD:refs/tags/$(bash .github/scripts/version.sh | sed s/-g.*//)"')
+    elif kind == "c-tag-local": sub('-f ref="refs/tags/$v"', '-f ref="$v"')
+    elif kind == "c-tag-with-v": sub('-f ref="refs/tags/$v"', '-f ref="refs/tags/v$v"')
+    elif kind == "c-tag-stripped": sub('v=$(bash .github/scripts/version.sh)\n          if ! out=$(gh api', 'v=$(bash .github/scripts/version.sh | sed s/-g.*//)\n          if ! out=$(gh api')
+    elif kind == "c-tag-git-push": sub(ind(TAG_GOOD), ind('git push origin "HEAD:refs/tags/$(bash .github/scripts/version.sh)"\n'))
+    elif kind == "c-tag-push-extra": sub("      - name: tag\n", "      - name: push\n        run: git push origin HEAD\n      - name: tag\n")
+    elif kind == "c-tag-head": sub('-f sha="$GITHUB_SHA"', '-f sha="$(git rev-parse HEAD)"')
+    elif kind == "c-tag-head-word": sub('-f sha="$GITHUB_SHA"', '-f sha=HEAD')
+    elif kind == "c-tag-exists-ignored": sub('[ "$have" = "$GITHUB_SHA" ] || { echo "tag $v exists at $have, not $GITHUB_SHA" >&2; exit 1; }', 'true')
+    elif kind == "c-tag-exists-fails": sub('case $out in *"Reference already exists"*) ;; *)', 'case $out in *)')
+    elif kind == "c-tag-error-passes": sub('.object.sha) || { echo "$out" >&2; exit 1; }\n              [ "$tip"', '.object.sha) || exit 0\n              [ "$tip"')   # an unreadable tip passes
+    elif kind == "c-tag-no-tip-read": sub(ind('''    tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) || { echo "$out" >&2; exit 1; }
+    [ "$tip" != "$GITHUB_SHA" ] || { echo "$out" >&2; exit 1; }
+'''), "")   # any refusal passes with a notice, the tip never read
+    elif kind == "c-tag-tip-inverted": sub('[ "$tip" != "$GITHUB_SHA" ]', '[ "$tip" = "$GITHUB_SHA" ]')   # tolerated while the tip is still the run's commit
+    elif kind == "c-tag-no-token": sub("        env:\n          GH_TOKEN: ${{ github.token }}\n        run: |\n          v=$(bash", "        run: |\n          v=$(bash")
+    elif kind == "c-tag-other-token": sub("GH_TOKEN: ${{ github.token }}", "GH_TOKEN: ${{ secrets.TAG_TOKEN }}")
+    elif kind == "c-tag-before-scan":
+        i = t.index("      - name: tag\n"); j = t.index("  ci:\n"); blk = t[i:j]; t = t[:i] + t[j:]; k = t.index("      - name: tars\n"); t = t[:k] + blk + t[k:]
+    elif kind == "c-perm-workflows": sub("      packages: write\n    env:", "      packages: write\n      workflows: write\n    env:")
+    elif kind == "c-failfast-true": sub("    strategy:\n      fail-fast: false\n      matrix:\n        chip: [amd64, arm64]\n    permissions:\n      contents: read\n    steps:\n      - name: the scan verdict", "    strategy:\n      fail-fast: true\n      matrix:\n        chip: [amd64, arm64]\n    permissions:\n      contents: read\n    steps:\n      - name: the scan verdict")
+    elif kind == "c-failfast-missing": sub("    strategy:\n      fail-fast: false\n      matrix:\n        chip: [amd64, arm64]\n    permissions:\n      contents: read\n    steps:\n      - name: the scan verdict", "    strategy:\n      matrix:\n        chip: [amd64, arm64]\n    permissions:\n      contents: read\n    steps:\n      - name: the scan verdict")
     elif kind == "c-copy-stripped": sub("          v=$(bash .github/scripts/version.sh)\n", "          v=$(bash .github/scripts/version.sh); v=${v%%-g*}\n")
     elif kind.startswith("osvb-"):   # the OSV-Scanner step broken in one way (the stand-in script is judged by running it)
         a, b = OSV_BROKEN[kind[len("osvb-"):]]
@@ -872,13 +1007,13 @@ def mut(kind, base):
         elif kind == "v-name": sub("  ci:\n    name: ci (${{ matrix.chip }})", "  ci:\n    name: ci")
         elif kind == "v-needs-build-only": sub("    needs: [build, candidate]\n", "    needs: build\n")
         elif kind == "v-needs-candidate-only": sub("    needs: [build, candidate]\n", "    needs: candidate\n")
-        elif kind == "v-arm-runner": sub("    runs-on: ubuntu-24.04\n    strategy:\n      matrix:\n        chip: [amd64, arm64]\n", "    runs-on: ubuntu-24.04-arm\n    strategy:\n      matrix:\n        chip: [amd64, arm64]\n")
-        elif kind == "v-one-chip": sub("    strategy:\n      matrix:\n        chip: [amd64, arm64]\n    permissions:\n      contents: read\n    steps:\n      - name: the scan verdict", "    strategy:\n      matrix:\n        chip: [amd64]\n    permissions:\n      contents: read\n    steps:\n      - name: the scan verdict")
+        elif kind == "v-arm-runner": sub("    runs-on: ubuntu-24.04\n    strategy:\n      fail-fast: false\n      matrix:\n        chip: [amd64, arm64]\n", "    runs-on: ubuntu-24.04-arm\n    strategy:\n      fail-fast: false\n      matrix:\n        chip: [amd64, arm64]\n")
+        elif kind == "v-one-chip": sub("    strategy:\n      fail-fast: false\n      matrix:\n        chip: [amd64, arm64]\n    permissions:\n      contents: read\n    steps:\n      - name: the scan verdict", "    strategy:\n      fail-fast: false\n      matrix:\n        chip: [amd64]\n    permissions:\n      contents: read\n    steps:\n      - name: the scan verdict")
         elif kind == "v-skips-main": sub("    if: " + CIJ + "\n", "    if: " + CIJ + " && github.ref_name != 'main'\n")
         elif kind == "v-env-token": sub("          BRANCH: ${{ github.ref_name }}\n", "          BRANCH: ${{ github.ref_name }}\n          T: ${{ secrets.X }}\n")
         else: fail("unknown mutation " + kind)
     elif kind == "c-no-grype-install": sub("        run: ./bin/install-scanner.sh grype\n", "        run: echo grype\n")
-    elif kind == "c-tag-branch": sub("refs/tags/$(bash .github/scripts/version.sh)", "refs/heads/x")
+    elif kind == "c-tag-branch": sub('-f ref="refs/tags/$v"', '-f ref="refs/heads/x"')
     elif kind == "c-witness": sub("      - name: tars\n", "      - name: tars\n        env:\n          W: witness\n")
     elif kind == "c-download-tag-pin": sub("actions/download-artifact@" + SHA["actions/download-artifact"] + " # v8.0.2", "actions/download-artifact@v8", 1)
     elif kind == "c-download-other-sha": sub("actions/download-artifact@" + SHA["actions/download-artifact"], "actions/download-artifact@" + "1" * 40, 1)
@@ -1062,6 +1197,21 @@ broken c-push-before-osv d3 "R5 a push before the OSV-Scanner step is refused"
 broken c-tag-local d3 "R2 pushing a local tag by name (build.sh no longer leaves one) is refused"
 broken c-tag-with-v d3 "R2 a git tag with a leading v (only the owner's release tags start with v) is refused"
 broken c-tag-stripped d3 "R2 a git tag without the -g<hash> is refused"
+broken c-tag-git-push d3 "R6 the old git push of the tag is refused"
+broken c-tag-push-extra d3 "R6 any candidate step that runs git push is refused"
+broken c-tag-head d3 "R6 a tag at HEAD (git rev-parse HEAD) instead of the run sha is refused"
+broken c-tag-head-word d3 "R6 a tag at sha=HEAD instead of the run sha is refused"
+broken c-tag-exists-ignored d3 "R6 a ref that already exists at another commit passing is refused when the step is run"
+broken c-tag-exists-fails d3 "R6 a ref that already exists at the same commit failing is refused when the step is run"
+broken c-tag-error-passes d3 "R6 a POST refused for another reason passing is refused when the step is run"
+broken c-tag-no-tip-read d3 "R6 a refusal tolerated without reading the branch tip is refused when the step is run"
+broken c-tag-tip-inverted d3 "R6 a refusal tolerated while the branch tip is still the run's commit is refused when the step is run"
+broken c-tag-no-token d3 "R6 a tag step without GH_TOKEN is refused"
+broken c-tag-other-token d3 "R6 a tag step with another token than github.token is refused"
+broken c-tag-before-scan d3 "R6 a tag step before the scan steps and the copies is refused"
+broken c-perm-workflows d3 "R6 a candidate holding workflows: write is refused"
+broken c-failfast-true r4 "R7 a ci verdict job with fail-fast true is refused"
+broken c-failfast-missing r4 "R7 a ci verdict job with no fail-fast is refused"
 broken c-copy-stripped d3 "R2 registry tags without the -g<hash> are refused"
 for k in osv-exit-ignored osv-stops-at-first-finding osv-exit-0-findings-unjudged osv-exit-1-unjudged osv-vex-not-applied osv-vex-verdict-ignored osv-no-variant osv-no-platform osv-zero-packages-pass osv-no-go-modules osv-no-root-module osv-final-verdict-dropped; do
   broken "osvb-$k" d3 "R5 an OSV-Scanner step broken as $k is refused when it is run"
