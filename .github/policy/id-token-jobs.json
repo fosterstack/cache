@@ -63,6 +63,11 @@
   },
   {
    "workflow": "release.yml",
+   "job": "sign-tag",
+   "reason": "makes the hotfix release's tag object and signs it with the release KMS key through the job's federation role (environment sign); no push right (REQ-REL-018-AC3)"
+  },
+  {
+   "workflow": "release.yml",
    "job": "live-test-release",
    "reason": "the rule-12 live test right after a final release is published (REQ-SCAN-012): the same federation (environment live-test); signs and publishes nothing"
   },

@@ -613,11 +613,12 @@ PLACE_PERMS = {(_R, "release"): {"contents": "write", "packages": "write"}}
 # the workflow-level group of release.yml, when it has one (REQ-REL-017-AC1: no branch push and no schedule start it any more, so no run queues behind another by the old 'patch-release'
 # group): either the group each run has of its own (github.run_id), never cancelled, or the older group that still gives every run its own outside main
 RELEASE_CONCURRENCY = {"group": "${{ inputs.mode != 'snapshot' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) && 'patch-release' || github.run_id }}", "cancel-in-progress": "false"}
-RELEASE_CONCURRENCY_OK = (RELEASE_CONCURRENCY, {"group": "${{ github.run_id }}", "cancel-in-progress": "false"})
+RELEASE_CONCURRENCY_OK = (RELEASE_CONCURRENCY, {"group": "${{ github.run_id }}", "cancel-in-progress": "false"},
+                          {"group": "${{ github.event_name == 'workflow_dispatch' && 'hotfix-start' || github.run_id }}", "cancel-in-progress": "false"})   # the last: one hotfix start at a time, a tag run has its own group (REQ-REL-018-AC1)
 CHAIN_STAGE_FILES = {_R}
 # the jobs of release.yml the stage grammar does not judge (they test or report the release, call another workflow, or run no chain script): only the direct signer-call scan reads them
 # (the tag path's verify, compare, merge and release-failed run no chain script: bin/release-tag-verify.sh, bin/release-candidate-compare.sh, bin/release-merge.sh, gh)
-NON_CHAIN_JOBS = {"live-test-release", "hostile-verify", "hostile-verdict", "verify", "compare", "merge", "release-failed"}
+NON_CHAIN_JOBS = {"live-test-release", "hostile-verify", "hostile-verdict", "verify", "compare", "merge", "release-failed", "hotfix-check", "sign-tag", "cut"}   # the last three are the hotfix start (REQ-REL-018): bin/release-workflow-wiring-test.sh judges them
 CLOSED = "not in the closed secret list"
 
 # STATED LIMITS of the PR 1b mechanisms (round 1 (8)); none of them is closed by a judge of this kind:

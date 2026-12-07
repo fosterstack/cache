@@ -28,7 +28,7 @@ CREDENTIAL_CALLEES = ("release.yml", "persona-uat.yml")
 BUILD_SIDE_JOBS = ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble", "check-govulncheck", "check", "compare")      # verify and compare (REQ-REL-017-AC2, AC10) hold no key, no secret and no environment either
 # the sign jobs of release.yml (REQ-CHAIN-001-AC9, REQ-REL-017-AC11): the only jobs that may hold the sign environment; they build nothing (AC1 above applies to them like to every credential holder)
 SIGN_JOBS = ("sign", "sign-check")
-SIGN_ENV_JOBS = SIGN_JOBS      # the two jobs of release.yml in the environment sign (sign-rebuild and sign-tag are gone)
+SIGN_ENV_JOBS = SIGN_JOBS + ("sign-tag",)      # the jobs of release.yml in the environment sign: the two sign jobs and the hotfix start's sign-tag (REQ-REL-018-AC3)
 EXCLUDED_AC1 = {}
 # ci.yml test: the one required Go test job builds twice, without a credential, to /dev/null and to /tmp (neither is shipped): the static build and the -fips variant build, which had
 # their own jobs until the test, coverage, vendor and fips140-only jobs became one (audit row C-F7). Neither build is a release artifact.
@@ -173,9 +173,9 @@ for f in sorted(glob.glob(os.path.join(wf, "*.y*ml"))):
                 bad.append("%s/%s declares no permissions of its own: every job of the release chain keeps its own minimal block" % (key[0], jn))
             if w:
                 bad.append("%s/%s is a build-side job of release.yml and holds %s: only the sign jobs hold a credential" % (key[0], jn, ", ".join(w)))
-        # the sign environment belongs to the two sign jobs of release.yml alone
+        # the sign environment belongs to sign, sign-check and sign-tag of release.yml alone
         if j.get("environment") == "sign" and not (key[0] == "release.yml" and jn in SIGN_ENV_JOBS):
-            bad.append("%s/%s is in the environment sign but is not one of the two sign jobs of release.yml" % key)
+            bad.append("%s/%s is in the environment sign but is not one of the three sign jobs of release.yml" % key)
         callee = os.path.basename(str(j.get("uses") or ""))
         if j.get("uses") and w and not (str(j.get("uses")).startswith("./.github/workflows/") and callee in CREDENTIAL_CALLEES):
             bad.append("%s/%s holds %s and calls a reusable workflow that is not release.yml's local file (%s): the callee could build with the caller's credentials" % (key[0], jn, ", ".join(w), j.get("uses")))
@@ -430,7 +430,7 @@ edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      -
   mutate "release.yml sign job $job installs govulncheck (a hidden build)" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      - name: mutant\n        run: bash bin/install-scanner.sh govulncheck\n", regex=True))'
 done
-want_msg="is in the environment sign but is not one of the two sign jobs"
+want_msg="is in the environment sign but is not one of the three sign jobs"
 mutate "release.yml release job is placed in the environment sign" '
 edit("release.yml", lambda s: in_job(s, "release", r"    environment: release\n", "    environment: sign\n", regex=True))'
 want_msg="and builds in the step"
@@ -438,15 +438,15 @@ for job in release; do
   mutate "release.yml the $job job builds (go build): it holds the release environment and packages write" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      - name: mutant\n        run: go build ./...\n", regex=True))'
 done
-want_msg="is in the environment sign but is not one of the two sign jobs"
+want_msg="is in the environment sign but is not one of the three sign jobs"
 mutate "ci.yml lint is placed in the environment sign" '
 edit("ci.yml", lambda s: re.sub(r"(  lint:.*?)(    runs-on:)", lambda m: m.group(1) + "    environment: sign\n" + m.group(2), s, count=1, flags=re.S))'
 for job in verify compare merge; do
-  want_msg="is in the environment sign but is not one of the two sign jobs"
+  want_msg="is in the environment sign but is not one of the three sign jobs"
   mutate "release.yml job $job is a third job in the environment sign" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    runs-on:[^\n]*\n)(?:    environment: agent\n)?", r"\1    environment: sign\n", regex=True))'
 done
-want_msg="is in the environment sign but is not one of the two sign jobs"
+want_msg="is in the environment sign but is not one of the three sign jobs"
 mutate "release.yml gains a third job in the environment sign" '
 edit("release.yml", lambda s: s.rstrip("\n") + "\n\n  fifth:\n    runs-on: ubuntu-24.04\n    environment: sign\n    permissions:\n      contents: read\n    steps:\n      - run: echo hi\n")'
 want_msg=""

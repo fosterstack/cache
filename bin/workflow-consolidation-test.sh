@@ -573,8 +573,8 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.y*ml"))):
     sch = on.get("schedule")
     if "43 6 * * 1" in [c.get("cron") for c in (sch or []) if isinstance(c, dict)]:
         bad.append("%s has the Monday persona cron: no file has a persona cron any more" % name)
-    if name == "release.yml" and (set(on) - {"push", "workflow_call"} or set(on.get("push") or {}) != {"tags"}):
-        bad.append("release.yml starts on something other than a tag push and workflow_call (REQ-REL-017-AC1): %s" % sorted(on))
+    if name == "release.yml" and (set(on) - {"push", "workflow_call", "workflow_dispatch"} or set(on.get("push") or {}) != {"tags"} or list(((on.get("workflow_dispatch") or {}).get("inputs") or {})) != ["branch"]):
+        bad.append("release.yml starts on something other than a tag push, workflow_call and the one workflow_dispatch input branch (REQ-REL-017-AC1, REQ-REL-018-AC1): %s" % sorted(on))
     if name == "persona-uat.yml" and "schedule" in on:
         bad.append("persona-uat.yml has a schedule trigger: the persona tests run only at code promotion, never on a timer")
     if name == "persona-uat.yml" and sorted(on) != ["workflow_call"]:

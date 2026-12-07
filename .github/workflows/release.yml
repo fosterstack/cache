@@ -11,7 +11,9 @@ name: Release
 # { compare, sign, sign-check } -> release-verify ; { verify, compare, release-verify, hostile-verdict } -> release -> merge ; release -> live-test-release
 # release-failed needs every job above.
 #
-# The automatic patch release from main is gone with this file's old jobs decide, sign-tag, cut and patch-notes: the hotfix flow (v0.4 piece 9) replaces it.
+# The automatic patch release from main is gone: the hotfix flow (v0.4 piece 9, REQ-REL-018) replaces it. Its start is a workflow_dispatch from main with the hotfix branch name: hotfix-check (no key) -> sign-tag (the one job that
+# signs a tag, environment sign, as the old patch release did: the AWS role trusts release.yml@refs/heads/main) -> cut (pushes the signed tag with the auditor App's token). The tag push starts the chain above, and
+# verify accepts the release key's tag only on the latest commit of a hotfix branch. No job of the chain runs on the dispatch, and none of the three hotfix jobs runs on a tag push.
 #
 # In snapshot mode (workflow_call from scan.yml and main-candidate-rescan.yml, until the CI piece deletes them) only Build and Rebuild run: the gate G starts Build, and every job that signs, publishes, checks, merges
 # or holds a write or an identity token is guarded off (guard S, and inputs.mode != 'snapshot' on the others).
@@ -21,6 +23,13 @@ on:
     tags:
       - "v*.*.*"
       - "!v*-g*"   # a candidate's git tag vX.Y.Z-g<12 hex> matches the line above; CI pushes one per build and it never starts the chain
+  # The hotfix start (REQ-REL-018): a lane or the box dispatches it on main with the branch name; it only makes the signed patch tag.
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: the hotfix branch, hotfix/NAME
+        type: string
+        required: true
   # Called by scan.yml and main-candidate-rescan.yml in snapshot mode only (REQ-CHAIN-004-AC14); a tag push carries no mode input and runs as release.
   workflow_call:
     inputs:
@@ -35,12 +44,19 @@ on:
 
 permissions: {}
 
+# One hotfix start at a time (two would both want main's next patch number); a tag run has its own group.
+concurrency:
+  group: ${{ github.event_name == 'workflow_dispatch' && 'hotfix-start' || github.run_id }}
+  cancel-in-progress: false
+
 jobs:
   # The first job (REQ-REL-017): it holds no key, no secret and no write, and checks the owner's tag, the commits behind it, the two CI runs and the candidate in the private registry
   # (bin/release-tag-verify.sh) before any other job of the tag path starts. The candidate's digests leave as the artifact candidate. A snapshot call has no tag, so it skips this job.
   verify:
-    if: ${{ inputs.mode != 'snapshot' }}
+    if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
+    outputs:
+      hotfix: ${{ steps.facts.outputs.hotfix }}
     permissions:
       contents: read
       checks: read
@@ -51,6 +67,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: check the tag, its commits, the CI runs and the candidate
+        id: facts
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -58,11 +75,140 @@ jobs:
           export REGISTRY_AUTH_FILE="$RUNNER_TEMP/candidate-auth.json"
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
           bash bin/release-tag-verify.sh "$GITHUB_REF_NAME"
+          if [ -f hotfix ]; then echo "hotfix=$(cat hotfix)" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: candidate
           path: candidate.json
           if-no-files-found: error
+
+  # The hotfix start (REQ-REL-018-AC1 to AC3). Only main's own copy of this file runs it: the checks below are never the branch's code, and the AWS role trusts sign-tag by environment sign
+  # and release.yml@refs/heads/main. hotfix-check holds no key, no secret and no write: it checks the branch, its commits, the two CI runs and the candidate (bin/release-tag-verify.sh --hotfix)
+  # and writes the tag request.
+  hotfix-check:
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      checks: read
+      packages: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: check the hotfix branch, its commits, the CI runs and the candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          set -euo pipefail
+          export REGISTRY_AUTH_FILE="$RUNNER_TEMP/candidate-auth.json"
+          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          git fetch -q origin "+refs/heads/*:refs/remotes/origin/*"
+          bash bin/release-tag-verify.sh --hotfix "$BRANCH"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tag-request
+          path: tag-request
+          if-no-files-found: error
+
+  # Makes the annotated tag object of the tag request and signs it with the one release KMS key (no other job signs a tag). Its token's job_workflow_ref is release.yml@refs/heads/main, and the
+  # role's trust binds that to this job alone (environment sign).
+  sign-tag:
+    needs: hotfix-check
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+    runs-on: ubuntu-24.04
+    environment: sign
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tag-request
+          path: tag-request
+
+      - name: install the pinned aws CLI
+        run: bash bin/install-scanner.sh aws-cli
+
+      - name: make the tag object and the digest to sign
+        run: bash bin/tag-sign-prepare.sh
+
+      - name: sign the digest with the release key
+        env:
+          AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing
+          AWS_REGION: us-east-1
+          RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing
+        run: bash bin/tag-sign-kms.sh
+
+      - name: put the signature into the tag object
+        run: python3 -I bin/tag-sign.py assemble --object tag-work/tag.object --signature tag-work/tag.sig --signer-file .github/policy/release_tag_signer --out tag-work/tag.signed
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: signed-tag
+          path: tag-work/tag.signed
+
+  # The only job that pushes a tag: the signed tag object sign-tag made, pushed with the auditor App's installation token (a tag pushed with GITHUB_TOKEN starts no workflow run, so the chain would never
+  # start). It holds no key; it pushes no tag object that does not name the requested tag and commit and verify against the release key's signer file on main.
+  cut:
+    needs: [hotfix-check, sign-tag]
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+    runs-on: ubuntu-24.04
+    environment: agent
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tag-request
+          path: tag-request
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: signed-tag
+          path: signed-tag
+
+      - name: mint the auditor App's token (contents on cache only)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.AUDITOR_APP_ID }}
+          private-key: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}
+          repositories: cache
+          permission-contents: write
+
+      - name: verify the signed tag against the release key, then push it
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag=$(cat tag-request/tag)
+          commit=$(cat tag-request/commit)
+          id=$(git hash-object -t tag -w signed-tag/tag.signed)
+          git update-ref "refs/tags/$tag" "$id"
+          # the object is the requested tag of the requested commit, and its SSH signature verifies against the release key's file on main
+          [ "$(git cat-file tag "$tag" | sed -n 1p)" = "object $commit" ]
+          [ "$(git cat-file tag "$tag" | sed -n 3p)" = "tag $tag" ]
+          git -c gpg.ssh.allowedSignersFile=.github/policy/release_tag_signer verify-tag "$tag"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # the push packs the commit the tag names, so the clone must hold it
+          git fetch -q origin "$commit"
+          # a tag and a draft release an earlier failed run left (hotfix-check refused a released or running one) are replaced, so a hotfix starts again with no hand step
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then git push origin ":refs/tags/$tag"; fi
+          if [ "$(gh release list --json tagName,isDraft | jq --arg t "$tag" '[.[] | select(.tagName == $t and .isDraft)] | length')" != 0 ]; then gh release delete "$tag" --yes; fi
+          git push origin "refs/tags/$tag"
 
   # the apk legs: one job, a matrix over the two native runners
   build-apk:
@@ -798,7 +944,7 @@ jobs:
   # After the release is published: the tagged commit goes into main, then main into develop, as merge commits (REQ-REL-017-AC13). It holds the auditor App's token for contents write on this
   # repository alone and nothing else: no key, no identity token, no registry credential. The App must bypass the pull request rule of main and develop (the owner's ruleset setting).
   merge:
-    needs: release
+    needs: [release, verify]
     if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
     environment: agent
@@ -821,6 +967,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           COMMIT: ${{ github.sha }}
+          HOTFIX: ${{ needs.verify.outputs.hotfix }}
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
@@ -830,9 +977,14 @@ jobs:
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
           echo "::add-mask::$auth"
           git config http.https://github.com/.extraheader "AUTHORIZATION: basic $auth"
-          bash bin/release-merge.sh main "$COMMIT" incoming "Merge $GITHUB_REF_NAME into main"
-          git fetch -q origin main
-          bash bin/release-merge.sh develop "$(git rev-parse origin/main)" keep "Merge main into develop after $GITHUB_REF_NAME"
+          if [ -n "$HOTFIX" ]; then
+            # verify found the hotfix branch of this tag; a hotfix: into main, then main into develop and into the release branch that is still open (REQ-REL-018-AC9)
+            bash bin/release-merge-hotfix.sh "$COMMIT"
+          else
+            bash bin/release-merge.sh main "$COMMIT" incoming "Merge $GITHUB_REF_NAME into main"
+            git fetch -q origin main
+            bash bin/release-merge.sh develop "$(git rev-parse origin/main)" keep "Merge main into develop after $GITHUB_REF_NAME"
+          fi
 
   # The live tests and the hostile judges stay here (they test the release); the personas are Promote's.
   # (REQ-SCAN-012): right after the final release is published the live test runs: our images are copied by digest from the registry to the dedicated test repositories and every command block of the page runs as written (including the download, digest and verify blocks); each block that reads a release or a registry runs here (docs/using-our-vex.cannot-run.json). It is in its own environment and holds the identity token for its own federations only, never the KMS role.
@@ -983,8 +1135,8 @@ jobs:
 
   # A tag run in which any job failed, or the release job was cancelled (replaced while pending in its queue): one issue says so, and nothing retries (REQ-REL-017-AC16).
   release-failed:
-    if: ${{ inputs.mode != 'snapshot' && always() && startsWith(github.ref, 'refs/tags/v') && (contains(needs.*.result, 'failure') || needs.release.result == 'cancelled') }}
-    needs: [verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, release-verify, release, merge, live-test-release]
+    if: ${{ inputs.mode != 'snapshot' && always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && (contains(needs.*.result, 'failure') || needs.release.result == 'cancelled') }}
+    needs: [hotfix-check, sign-tag, cut, verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, release-verify, release, merge, live-test-release]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -996,11 +1148,16 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RELEASE_RESULT: ${{ needs.release.result }}
+          BRANCH: ${{ inputs.branch }}
+          HOTFIX_RESULTS: hotfix-check ${{ needs.hotfix-check.result }}, sign-tag ${{ needs.sign-tag.result }}, cut ${{ needs.cut.result }}
         run: |
-          if [ "$RELEASE_RESULT" = cancelled ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            gh issue create --title "hotfix release of ${BRANCH} failed" \
+              --body "The hotfix start for ${BRANCH} failed: ${HOTFIX_RESULTS}. It is started again by running Release on main with the same branch: the start replaces its unreleased tag and draft release. Run: ${RUN_URL}"
+          elif [ "$RELEASE_RESULT" = cancelled ]; then
             gh issue create --title "release ${GITHUB_REF_NAME} cancelled" \
-              --body "The release run for ${GITHUB_REF_NAME} was cancelled (replaced while pending in the release queue): it did not publish. Publish ${GITHUB_REF_NAME} again. Run: ${RUN_URL}"
+              --body "The release run for ${GITHUB_REF_NAME} was cancelled (replaced while pending in the release queue): it did not publish. Publish ${GITHUB_REF_NAME} again. A hotfix is started again by running Release on main with its hotfix branch: its unreleased tag and draft release are replaced. A published release is not replaced. Run: ${RUN_URL}"
           else
             gh issue create --title "release ${GITHUB_REF_NAME} failed" \
-              --body "The release run for ${GITHUB_REF_NAME} failed and is abandoned (no retry). Publish it again once the cause is fixed. Run: ${RUN_URL}"
+              --body "The release run for ${GITHUB_REF_NAME} failed and is abandoned (no retry). Publish it again once the cause is fixed. A hotfix is started again by running Release on main with its hotfix branch: its unreleased tag and draft release are replaced. A published release is not replaced. Run: ${RUN_URL}"
           fi

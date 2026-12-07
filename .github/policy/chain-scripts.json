@@ -381,14 +381,14 @@
       "tools": ["git"],
       "runs": [],
       "signs": false,
-      "reason": "the offline halves of signing an automatic patch release's tag (REQ-REL-009-AC5): prepare writes the unsigned tag object and the digest the release KMS key signs, assemble checks the returned RSA signature against the release key's public line and puts it into the object as one SSH SIGNATURE block; it holds no key, calls no tool and signs nothing itself (release.yml's sign-tag runs the KMS call between the two); `git` is only the namespace string of the SSH signature"
+      "reason": "the offline halves of signing a hotfix release's tag (REQ-REL-018-AC3): prepare writes the unsigned tag object and the digest the release KMS key signs, assemble checks the returned RSA signature against the release key's public line and puts it into the object as one SSH SIGNATURE block; it holds no key, calls no tool and signs nothing itself (release.yml's sign-tag runs the KMS call between the two); `git` is only the namespace string of the SSH signature"
     },
     {
       "path": "bin/tag-sign-prepare.sh",
       "tools": ["bash", "python3"],
       "runs": ["bin/tag-sign.py"],
       "signs": false,
-      "reason": "sign-tag's first step (REQ-REL-009-AC5): tag-sign.py prepare writes the tag object decide asked for and the digest the release key signs",
+      "reason": "sign-tag's first step (REQ-REL-018-AC8): tag-sign.py prepare writes the tag object the tag request asks for (its commit comes from the request) and the digest the release key signs",
       "reads_env": []
     },
     {
@@ -396,7 +396,7 @@
       "tools": ["bash"],
       "runs": ["bin/with-aws-token.sh"],
       "signs": "other",
-      "reason": "sign-tag's one signing call (REQ-REL-009-AC5): bin/with-aws-token.sh kms-sign has the release key sign the digest tag-sign.py prepare wrote, as the detached signature tag-sign.py assemble puts into the tag object",
+      "reason": "sign-tag's one signing call (REQ-REL-018-AC3): bin/with-aws-token.sh kms-sign has the release key sign the digest tag-sign.py prepare wrote, as the detached signature tag-sign.py assemble puts into the tag object",
       "reads_env": []
     },
     {
