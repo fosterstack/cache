@@ -7,9 +7,9 @@ which is RED until PR 4 is implemented. Finite grammars and allowlists only, no 
   stage FILE          REQ-CHAIN-007-AC1, REQ-REL-017-AC10, AC15  the Release jobs of release.yml are an ALLOWLIST: compare, release-verify, release and merge. compare: contents read only, no
                       secret, checkout, downloads, one plain step (bin/release-candidate-compare.sh). release-verify: no Rebuild record, no apk comparison. release (environment release,
                       contents and packages write, a timeout of 1 to 120 minutes, no id-token, no KMS role and no AWS name: Sign makes every signature in sign-check, Release checks and
-                      pushes them), the six witnessed steps, postverify before assets. merge: environment agent, contents read, the auditor App's token the only credential.
+                      pushes them), the six witnessed steps, postverify before assets. merge: environment release-merge, contents read, the release-merge App's token the only credential.
   credentials FILE    REQ-CHAIN-007-AC2  no env up to and including the release job's release-verify; each credential only in the steps listed in WHO; no federation env in the
-                      release job or on any of its steps; the merge job holds no secret but the auditor App's two and no token but the App's.
+                      release job or on any of its steps; the merge job holds no secret but the release-merge App's two and no token but the App's.
   others ROOT         REQ-CHAIN-007-AC3, REQ-REL-017-AC11  nothing outside the release job holds packages write, a registry credential or the release environment; the release job holds
                       no id-token; only sign and sign-check are in the environment sign and hold id-token write (and live-test-release, which keeps its own federation).
   graph FILE          REQ-CHAIN-007-AC11, REQ-REL-017-AC2, AC10, AC11  release.yml: verify needs nothing and every other job needs it, directly or through the jobs it needs; compare needs
@@ -60,7 +60,7 @@ PRE_RUNS = {"digests": DIGESTS_RUN}
 COMPARE_RUN = re.compile(r"bash bin/release-candidate-compare\.sh (\S*candidate\.json) (\S*digests\.json)")   # the compare job's one plain step: the candidate file the verify job wrote, and Build's digest list
 # the merge job (REQ-REL-017-AC15): the auditor App's installation token is the only credential it holds, minted for this repository alone, contents write only
 APP_TOKEN_USES = "actions/create-github-app-token"
-APP_SECRETS = {"app-id": "${{ secrets.AUDITOR_APP_ID }}", "private-key": "${{ secrets.AUDITOR_APP_PRIVATE_KEY }}"}
+APP_SECRETS = {"app-id": "${{ secrets.RELEASE_MERGE_APP_ID }}", "private-key": "${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}"}
 REGISTRY = ("DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "GH_TOKEN")
 # release-postverify holds no token and no registry credential: the listed commands read the published image and the
 # downloaded assets only (rule 66)
@@ -284,7 +284,7 @@ def compare_job(j):
 
 
 def merge_job(j):
-    """REQ-REL-017-AC15: the merge job needs release and verify only (verify says whether the tag is a hotfix) and runs in the environment agent with contents read. Its steps are a digest-pinned checkout, the mint of the auditor App's token
+    """REQ-REL-017-AC15: the merge job needs release and verify only (verify says whether the tag is a hotfix) and runs in the environment release-merge with contents read. Its steps are a digest-pinned checkout, the mint of the release-merge App's token
     (a pinned create-github-app-token with the App's two secrets, this repository alone and contents write alone) and the steps that merge with bin/release-merge.sh. The App's installation
     token is its only credential: no key, no identity token, no registry credential, no AWS name, no job env."""
     bad = []
@@ -294,8 +294,8 @@ def merge_job(j):
     nd = j.get("needs")
     if (set([nd]) if isinstance(nd, str) else set(nd or [])) != NEEDS_OF["merge"]:
         bad.append("merge job: must need release and verify only, got %r" % nd)
-    if j.get("environment") != "agent":
-        bad.append("merge job: must be in the environment agent (the auditor App's secrets live there), got %r" % j.get("environment"))
+    if j.get("environment") != "release-merge":
+        bad.append("merge job: must be in the environment release-merge (the release-merge App's secrets live there), got %r" % j.get("environment"))
     if j.get("runs-on") != "ubuntu-24.04":
         bad.append("merge job: must run on the GitHub-hosted ubuntu-24.04 runner, got %r" % j.get("runs-on"))
     if j.get("permissions") != {"contents": "read"}:
@@ -315,7 +315,7 @@ def merge_job(j):
             if not PIN.match(u.split(" ")[0]) or not s.get("id"):
                 bad.append("merge job: the App token step must be digest-pinned and carry an id")
             if {k: w.get(k) for k in APP_SECRETS} != APP_SECRETS:
-                bad.append("merge job: the App token step must read the auditor App's id and private key as whole secrets %s" % APP_SECRETS)
+                bad.append("merge job: the App token step must read the release-merge App's id and private key as whole secrets %s" % APP_SECRETS)
             if repos not in ("cache", "${{ github.event.repository.name }}") or w.get("permission-contents") != "write" or {k for k in w if k.startswith("permission-")} != {"permission-contents"}:
                 bad.append("merge job: the App token must be for this repository alone (repositories: cache) with contents write alone: %s" % w)
             if set(w) - set(APP_SECRETS) - {"repositories", "permission-contents"}:
@@ -337,11 +337,11 @@ def merge_job(j):
                 elif "${{" in str(v) and not re.fullmatch(r"\$\{\{ github\.(ref_name|sha) \}\}", str(v)):
                     bad.append("merge job: env %s reads %r (only the tag name and the commit)" % (k, v))
     if tok != 1:
-        bad.append("merge job: it must mint the auditor App's token once, found %d" % tok)
+        bad.append("merge job: it must mint the release-merge App's token once, found %d" % tok)
     if ran < 1:
         bad.append("merge job: it must run bin/release-merge.sh")
-    if re.search(r"secrets\.(?!AUDITOR_APP_ID\b|AUDITOR_APP_PRIVATE_KEY\b)|github\.token", blob):
-        bad.append("merge job: no secret but the auditor App's two and no job token (the App's installation token is its only credential)")
+    if re.search(r"secrets\.(?!RELEASE_MERGE_APP_ID\b|RELEASE_MERGE_APP_PRIVATE_KEY\b)|github\.token", blob):
+        bad.append("merge job: no secret but the release-merge App's two and no job token (the App's installation token is its only credential)")
     return bad
 
 
@@ -485,7 +485,7 @@ def credentials(path):
     if mj is None:
         bad.append("no merge job found")
     elif mj.get("env") is not None or (mj.get("permissions") or {}).get("id-token") or AWS_NAME.search(yaml.dump(mj)) or re.search(r"DOCKERHUB|APK_RELEASE_SIGNING_KEY", yaml.dump(mj)):
-        bad.append("merge job: the auditor App's token is its only credential: no job env, no identity token, no key, no registry credential")
+        bad.append("merge job: the release-merge App's token is its only credential: no job env, no identity token, no key, no registry credential")
     else:
         for s in mj.get("steps") or []:
             blob = yaml.dump(s)

@@ -1052,13 +1052,13 @@ jobs:
             witness-release-postverify
             witness-release-assets
 
-  # After the release is published: the tagged commit goes into main, then main into develop, as merge commits (REQ-REL-017-AC13). It holds the auditor App's token for contents write on this
-  # repository alone and nothing else: no key, no identity token, no registry credential. The App must bypass the pull request rule of main and develop (the owner's ruleset setting).
+  # After the release is published: the tagged commit goes into main, then main into develop, as merge commits (REQ-REL-017-AC13). It holds the release-merge App's token for contents write on this
+  # repository alone and nothing else: no key, no identity token, no registry credential. The release-merge App (the one App that may bypass) must bypass the pull request rule of main and develop (the owner's ruleset setting).
   merge:
     needs: [release, verify]
     if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
     runs-on: ubuntu-24.04
-    environment: agent
+    environment: release-merge
     permissions:
       contents: read
     steps:
@@ -1066,12 +1066,12 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: mint the auditor App's token (contents on cache only)
+      - name: mint the release-merge App's token (contents on cache only)
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
-          app-id: ${{ secrets.AUDITOR_APP_ID }}
-          private-key: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}
+          app-id: ${{ secrets.RELEASE_MERGE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}
           repositories: cache
           permission-contents: write
       - name: merge the tagged commit into main, then main into develop

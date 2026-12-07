@@ -18,7 +18,7 @@ bad() { failn=$((failn + 1)); echo "FAIL $1"; }
 
 # ---- keys: ssh signers (good: listed on main; other: listed nowhere on main), gpg keys (webflow: pinned on main; rogue: not) ----
 mkdir "$work/keys"
-for k in good other; do ssh-keygen -q -t ed25519 -N '' -C "$k" -f "$work/keys/$k"; done
+for k in good other lane; do ssh-keygen -q -t ed25519 -N '' -C "$k" -f "$work/keys/$k"; done
 pub() { cut -d' ' -f1,2 "$work/keys/$1.pub"; }
 for g in webflow rogue; do
   mkdir -m 700 "$work/gpg-$g"
@@ -84,18 +84,19 @@ new_repo() {
   S=(git -C "$R/seed")
   mkdir -p "$R/seed/.github/policy"
   printf '%s\n' "owner namespaces=\"git\" $(pub good)" > "$R/seed/.github/policy/allowed_signers"
+  printf '%s\n' "lane namespaces=\"git\" $(pub lane)" > "$R/seed/.github/policy/commit_signers.txt"
   cp "$work/webflow.pub.asc" "$R/seed/.github/policy/github-web-flow.gpg"
   echo 1.1.0 > "$R/seed/VERSION"
   "${S[@]}" add -A; "${S[@]}" -c commit.gpgsign=false commit -q -m "main base (unsigned: reachable from main, never checked)"
   "${S[@]}" remote add origin "$R/origin.git"
   "${S[@]}" push -q origin main
 }
-# cm SIGNER MESSAGE: one commit on the seed's current branch. SIGNER: good | other (ssh) | webflow | rogue (gpg) | none
+# cm SIGNER MESSAGE: one commit on the seed's current branch. SIGNER: good | other | lane (ssh; lane is listed only in commit_signers.txt) | webflow | rogue (gpg) | none
 cm() {
   local who=$1 msg=$2 cfg=(-c commit.gpgsign=false)
   echo "$msg" >> "$R/seed/work.txt"; "${S[@]}" add -A
   case "$who" in
-    good|other) cfg=(-c gpg.format=ssh -c "user.signingkey=$work/keys/$who" -c commit.gpgsign=true) ;;
+    good|other|lane) cfg=(-c gpg.format=ssh -c "user.signingkey=$work/keys/$who" -c commit.gpgsign=true) ;;
     webflow|rogue) cfg=(-c gpg.format=openpgp -c "user.signingkey=$(fpr "$who")" -c commit.gpgsign=true) ;;
   esac
   case "$who" in
@@ -244,6 +245,32 @@ for who in good webflow; do
   tip=$("${S[@]}" rev-parse HEAD); green "$tip"; candidates 1.2.0 "$tip"; tag_signed v1.2.0; publish v1.2.0; run_verify v1.2.0
   refused "AC6 a commit by an allowed signer ($who) whose signature does not verify" "${t:0:7}"
 done
+
+# ---- AC6: commit_signers.txt (commits only; both lists are read from origin/main) ----
+new_repo lane-commit; release_branch; cm lane "a commit signed by the lane key, listed only in commit_signers.txt"
+cm webflow "web-flow commit on top"; tip=$("${S[@]}" rev-parse HEAD); green "$tip"; candidates 1.2.0 "$tip"; tag_signed v1.2.0; publish v1.2.0; run_verify v1.2.0
+accepted "AC6 a commit signed by a key listed only in commit_signers.txt is accepted"
+
+standard lane-tag; tag_signed v1.2.0 lane; publish v1.2.0; run_verify v1.2.0
+refused "AC6 a tag signed by a key listed only in commit_signers.txt is refused (allowed_signers alone checks a tag)" v1.2.0
+
+new_repo cs-other; release_branch; cm other "signed by a key listed nowhere, with commit_signers.txt present"; bad_sha=$("${S[@]}" rev-parse HEAD)
+cm lane "a lane commit on top"; tip=$("${S[@]}" rev-parse HEAD); green "$tip"; candidates 1.2.0 "$tip"; tag_signed v1.2.0; publish v1.2.0; run_verify v1.2.0
+refused "AC6 a commit signed by a key listed in neither file is refused though commit_signers.txt exists" "${bad_sha:0:7}"
+
+new_repo cs-unsigned; release_branch; cm none "unsigned, with commit_signers.txt present"; bad_sha=$("${S[@]}" rev-parse HEAD)
+cm lane "a lane commit on top"; tip=$("${S[@]}" rev-parse HEAD); green "$tip"; candidates 1.2.0 "$tip"; tag_signed v1.2.0; publish v1.2.0; run_verify v1.2.0
+refused "AC6 an unsigned commit is refused though commit_signers.txt exists" "${bad_sha:0:7}"
+
+new_repo cs-missing; "${S[@]}" rm -q .github/policy/commit_signers.txt; "${S[@]}" -c commit.gpgsign=false commit -q -m "main without commit_signers.txt"; "${S[@]}" push -q origin main
+release_branch; cm good "a good commit"; tip=$("${S[@]}" rev-parse HEAD); green "$tip"; candidates 1.2.0 "$tip"; tag_signed v1.2.0; publish v1.2.0; run_verify v1.2.0
+refused "AC6 origin/main without commit_signers.txt is an error" commit_signers.txt
+
+new_repo cs-own-tree; release_branch
+printf '%s\n' "rogue namespaces=\"git\" $(pub other)" > "$R/seed/.github/policy/commit_signers.txt"
+cm good "the branch's own commit_signers.txt lists the other key"; cm other "signed by the key only the branch's own commit_signers.txt lists"; bad_sha=$("${S[@]}" rev-parse HEAD)
+tip=$bad_sha; green "$tip"; candidates 1.2.0 "$tip"; tag_signed v1.2.0; publish v1.2.0; run_verify v1.2.0
+refused "AC6 a commit signed by a key only the tag's own tree's commit_signers.txt lists is refused (read from origin/main)" "${bad_sha:0:7}"
 
 # main moving on does not matter, and commits already on main are never checked (the unsigned base is one)
 standard main-moved; "${S[@]}" checkout -q main; cm none "an unsigned commit that only main has"; "${S[@]}" checkout -q release/v1.2

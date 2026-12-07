@@ -1238,7 +1238,8 @@ REMOVED_JOBS = ("decide", "patch-notes", "patch-failed", "sign-rebuild", "releas
 # scoped to the test repository only) and the read-only Scout token with its user; the same four in the live-test job, nothing else
 LIVE_TEST_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TEST_USERNAME", "DOCKERHUB_TEST_PUSH_TOKEN", "DOCKERHUB_SCOUT_TOKEN"}
 SCAN_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_SCOUT_TOKEN"}      # the release scan job: the read-only Scout token and its user, nothing else (REQ-REL-017-AC18)
-MERGE_SECRETS = {"AUDITOR_APP_ID", "AUDITOR_APP_PRIVATE_KEY"}      # the auditor App's id and key, in the environment agent
+MERGE_SECRETS = {"AUDITOR_APP_ID", "AUDITOR_APP_PRIVATE_KEY"}      # the auditor App's id and key, in the environment agent (cut)
+RELEASE_MERGE_SECRETS = {"RELEASE_MERGE_APP_ID", "RELEASE_MERGE_APP_PRIVATE_KEY"}      # the release-merge App's id and key, in the environment release-merge (merge alone)
 # The secrets context in any spelling (secrets.X, secrets['X'], toJSON(secrets), secrets ['X']): the word itself, not the dotted form only.
 # Contexts are case-insensitive and an expression may span lines or hold tabs, so every DECODED string of the job (keys too) is searched, never its JSON text.
 SECRETS_CONTEXT = re.compile(r"\bsecrets\b", re.IGNORECASE)
@@ -1265,7 +1266,7 @@ def names_secrets(obj):
     return False
 NON_CHAIN = {
     # merge: needs release and verify; the environment agent (the auditor App's secrets), contents read, no identity token, no key, no registry credential (REQ-REL-017-AC15)
-    "merge": {"perm": {"contents": "read"}, "agent": True, "secrets": MERGE_SECRETS, "needs": ["release", "verify"], "if": MERGE_IF},
+    "merge": {"perm": {"contents": "read"}, "agent": True, "environment": "release-merge", "secrets": RELEASE_MERGE_SECRETS, "needs": ["release", "verify"], "if": MERGE_IF},
     # scan (REQ-REL-017-AC18): Inspector, Docker Scout and Google scan the images compare has proven equal to the candidate; sign needs it. Environment agent (the Docker Hub read token and the Google
     # scanner identity live there), contents read and id-token write for the AWS Inspector role and Google's federation only, no key of the release, no environment sign, the two Scout secrets and no others.
     "scan": {"perm": {"contents": "read", "id-token": "write"}, "agent": True, "secrets": SCAN_SECRETS, "needs": ["build-assemble", "compare"], "if": CHECK_IF},
@@ -1439,8 +1440,8 @@ def graph(path):
         if granted != spec["perm"]:
             bad.append("job %s must hold exactly the permissions %s, got %s" % (name, spec["perm"], granted))
         if spec["agent"]:
-            if job.get("environment") != "agent":
-                bad.append("job %s must name environment: agent, got %r" % (name, job.get("environment")))
+            if job.get("environment") != spec.get("environment", "agent"):
+                bad.append("job %s must name environment: %s, got %r" % (name, spec.get("environment", "agent"), job.get("environment")))
             if names_other_secrets(job, spec.get("secrets", set())):
                 bad.append("job %s may use only the secrets %s" % (name, sorted(spec.get("secrets", set()))))
         elif spec.get("env"):
@@ -1466,7 +1467,7 @@ def graph(path):
             tok = [st for st in msteps if str(st.get("uses", "")).startswith("actions/create-github-app-token@")]
             if len(tok) != 1 or (tok[0].get("with") or {}).get("repositories") != "cache" or (tok[0].get("with") or {}).get("permission-contents") != "write" \
                     or set(tok[0].get("with") or {}) - {"app-id", "private-key", "repositories", "permission-contents"}:
-                bad.append("merge must mint the auditor App's token for repository cache alone with permission-contents write (and no other permission), got %s" % [t.get("with") for t in tok])
+                bad.append("merge must mint the release-merge App's token for repository cache alone with permission-contents write (and no other permission), got %s" % [t.get("with") for t in tok])
             runs = "\n".join(st.get("run") or "" for st in msteps)
             into_main = [l for l in runs.split("\n") if "bin/release-merge.sh" in l and re.search(r"release-merge\.sh\s+main\b", l)]
             into_develop = [l for l in runs.split("\n") if "bin/release-merge.sh" in l and re.search(r"release-merge\.sh\s+develop\b", l)]

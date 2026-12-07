@@ -464,7 +464,7 @@ edit("ci.yml", lambda s: re.sub(r"(  build:.*?)(    runs-on:)", lambda m: m.grou
 for job in verify compare merge; do
   want_msg="is in the environment sign but is not one of the three sign jobs"
   mutate "release.yml job $job is a third job in the environment sign" '
-edit("release.yml", lambda s: in_job(s, "'$job'", r"(    runs-on:[^\n]*\n)(?:    environment: agent\n)?", r"\1    environment: sign\n", regex=True))'
+edit("release.yml", lambda s: in_job(s, "'$job'", r"(    runs-on:[^\n]*\n)(?:    environment: [^\n]*\n)?", r"\1    environment: sign\n", regex=True))'
 done
 want_msg="is in the environment sign but is not one of the three sign jobs"
 mutate "release.yml gains a third job in the environment sign" '
