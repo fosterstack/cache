@@ -22,8 +22,8 @@ ALLOWED = {("auditor.yml", "audit"),
            # on main
            ("dependabot-reviewer.yml", "vendor-records"),
            # the release's merge job (REQ-REL-017-AC15): merges the tagged commit into main and main into develop with the auditor App's token in the agent environment;
-           # no other job of release.yml holds the App's secrets (the old automatic patch release, cut and patch-notes, is gone)
-           ("release.yml", "merge"),
+           # no other job of release.yml holds the App's secrets: merge, and cut (the hotfix start pushes its signed tag, REQ-REL-018-AC3)
+           ("release.yml", "merge"), ("release.yml", "cut"),
            # Promote's cut job: opens the release branch and the VERSION bump pull request with the auditor App's token (v0.4 piece 6)
            ("promote.yml", "cut")}
 found = set()

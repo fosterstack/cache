@@ -1927,3 +1927,48 @@ mappings:
       - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
       - { type: shell-test, ref: "bin/chain-release-wiring-test.sh" }
       - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC1
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC2
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC3
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC4
+    evidence:
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC5
+    evidence:
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC6
+    evidence:
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC7
+    evidence:
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC8
+    evidence:
+      - { type: shell-test, ref: "bin/tag-sign-test.sh" }
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC9
+    evidence:
+      - { type: shell-test, ref: "bin/release-merge-hotfix-test.sh" }
+  - ac: REQ-REL-018-AC10
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC11
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC12
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC13
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC14
+    evidence:
+      - { type: shell-test, ref: "bin/tag-sign-test.sh" }
