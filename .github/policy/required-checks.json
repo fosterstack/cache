@@ -10,17 +10,52 @@
   ],
   "required_checks": [
     {
-      "context": "ci (amd64)",
+      "context": "test",
       "integration_id": 15368,
       "scope": "push"
     },
     {
-      "context": "ci (arm64)",
+      "context": "lint",
       "integration_id": 15368,
       "scope": "push"
     },
     {
-      "context": "candidate",
+      "context": "govulncheck",
+      "integration_id": 15368,
+      "scope": "push"
+    },
+    {
+      "context": "analyze (go)",
+      "integration_id": 15368,
+      "scope": "push"
+    },
+    {
+      "context": "allowlist",
+      "integration_id": 15368,
+      "scope": "push"
+    },
+    {
+      "context": "fips140-only",
+      "integration_id": 15368,
+      "scope": "push"
+    },
+    {
+      "context": "requirements",
+      "integration_id": 15368,
+      "scope": "push"
+    },
+    {
+      "context": "go-exact-pins",
+      "integration_id": 15368,
+      "scope": "push"
+    },
+    {
+      "context": "reproducibility",
+      "integration_id": 15368,
+      "scope": "push"
+    },
+    {
+      "context": "scan",
       "integration_id": 15368,
       "scope": "push"
     }

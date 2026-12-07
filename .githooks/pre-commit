@@ -14,7 +14,8 @@
 # Enable once per clone:
 #   git config core.hooksPath .githooks
 #
-# Enabling the hook is the only guard for commits made without it.
+# The review gate (.github/workflows/agent-review-gate.yml) runs the same check as a backstop
+# for commits made without this hook enabled.
 
 set -euo pipefail
 

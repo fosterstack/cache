@@ -12,6 +12,11 @@
    "reason": "the scanner panel's probe: keyless federation to the panel's vendors, publishes nothing"
   },
   {
+   "workflow": "dependabot-reviewer.yml",
+   "job": "review",
+   "reason": "the Dependabot reviewer's OIDC federation to its model vendor; signs nothing"
+  },
+  {
    "workflow": "main-candidate-rescan.yml",
    "job": "panel-inspector",
    "reason": "aws-actions/configure-aws-credentials: OIDC federation to the AWS Inspector role"
@@ -23,13 +28,13 @@
   },
   {
    "workflow": "release.yml",
-   "job": "scan",
-   "reason": "the release gate: OIDC federation to the AWS Inspector role and to Google for the scanner panel (scanners.json, release); signs nothing and holds no key of the release"
+   "job": "sign",
+   "reason": "Sign: the one provenance signer; it holds the identity token for the release key and builds nothing (REQ-CHAIN-001)"
   },
   {
    "workflow": "release.yml",
-   "job": "sign",
-   "reason": "Sign: the one provenance signer; it holds the identity token for the release key and builds nothing (REQ-CHAIN-001)"
+   "job": "sign-rebuild",
+   "reason": "Sign's second job: checks and signs the Rebuild records with the release key and receives no Rebuild apk or image (REQ-CHAIN-005-AC4)"
   },
   {
    "workflow": "release.yml",
@@ -37,14 +42,19 @@
    "reason": "Sign's third job: checks and signs the Check records of both chips with the release key (REQ-REL-011-AC1), and on a final tag makes every release signature the release job pushes (bin/release-signatures.sh); the release job holds no identity token"
   },
   {
+   "workflow": "scan.yml",
+   "job": "inspector",
+   "reason": "aws-actions/configure-aws-credentials: OIDC federation to the AWS Inspector role"
+  },
+  {
    "workflow": "scorecard.yml",
    "job": "analysis",
    "reason": "OpenSSF Scorecard publishes its results with the job's OIDC token"
   },
   {
-   "workflow": "promote.yml",
-   "job": "personas",
-   "reason": "Persona UAT on the promoted candidate (REQ-PROMOTE-001-AC6): a federated identity token for the model provider in the persona-uat environment; it signs nothing and publishes nothing; contents read and packages read (the private candidate)"
+   "workflow": "release.yml",
+   "job": "persona-uat-rc",
+   "reason": "the job-level call of persona-uat.yml on a release candidate: the called file's job mints a federated identity token for the model provider in the persona-uat environment (REQ-UAT-001-AC1); it signs no provenance and publishes nothing"
   },
   {
    "workflow": "persona-uat.yml",
@@ -58,8 +68,13 @@
   },
   {
    "workflow": "release.yml",
+   "job": "persona-uat-compliance",
+   "reason": "the job-level call of persona-uat.yml after the release job on a release tag push: the called file's job mints a federated identity token for the model provider in the persona-uat environment (REQ-UAT-001-AC2); it signs no provenance and publishes nothing"
+  },
+  {
+   "workflow": "release.yml",
    "job": "sign-tag",
-   "reason": "makes the hotfix release's tag object and signs it with the release KMS key through the job's federation role (environment sign); no push right (REQ-REL-018-AC3)"
+   "reason": "makes the automatic patch release's tag object and signs it with the release KMS key through the job's federation role (environment sign); no push right (REQ-REL-009-AC5)"
   },
   {
    "workflow": "release.yml",
@@ -68,6 +83,11 @@
   },
   {
    "workflow": "main-candidate-rescan.yml",
+   "job": "build",
+   "reason": "the call of release.yml in snapshot mode: id-token is the ceiling the caller grants (REQ-CHAIN-004-AC14); no called job holds it in that mode"
+  },
+  {
+   "workflow": "scan.yml",
    "job": "build",
    "reason": "the call of release.yml in snapshot mode: id-token is the ceiling the caller grants (REQ-CHAIN-004-AC14); no called job holds it in that mode"
   }

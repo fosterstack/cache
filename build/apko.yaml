@@ -9,7 +9,7 @@
 # ours); 33 one run builds linux/amd64 and linux/arm64; 34 no shell, no shell-fragment, no sh path (the nonroot login shell is /sbin/nologin: apko's default would put a sh path into /etc/passwd); 38 a nonroot
 # user (65532) owns /home/nonroot.
 # The package versions are pinned by the lock files (build/locks/*.base.lock.json), not here; @FSCACHE_VERSION@ is
-# replaced by bin/assemble-image.sh (the label values by bin/oci-digest.py render-config).
+# replaced by bin/assemble-image.sh.
 contents:
   repositories:
     - /work/archive
@@ -44,13 +44,3 @@ entrypoint:
 archs:
   - x86_64
   - aarch64
-# The image labels, the set docker/metadata-action gives by default without created (docs/ratify/2026-12-03-cicd-gitflow-v04.md);
-# bin/oci-digest.py render-config fills the values, apko writes them as labels and manifest annotations.
-annotations:
-  org.opencontainers.image.title: @FSCACHE_TITLE@
-  org.opencontainers.image.description: @FSCACHE_DESCRIPTION@
-  org.opencontainers.image.url: @FSCACHE_URL@
-  org.opencontainers.image.source: @FSCACHE_URL@
-  org.opencontainers.image.version: @FSCACHE_LABEL_VERSION@
-  org.opencontainers.image.revision: @FSCACHE_REVISION@
-  org.opencontainers.image.licenses: @FSCACHE_LICENSES@
