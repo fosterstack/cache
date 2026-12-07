@@ -3474,17 +3474,38 @@ RQ
 )"
 eq "$rq" "OK" && ok || no "requirements resolve step in the required job + pydantic group" "$rq"
 
-begin "req18-ac3-auditor-app-token-cannot-write-checks" "the auditor's own App token cannot write checks"
+begin "req18-ac3-auditor-app-token-cannot-write-checks" "no App token the auditor mints can write checks: every mint's permission-* keys are within contents and pull-requests, none is checks; exactly one mint in the audit job (contents + pull-requests) and one in vendor-records (contents only)"
 wg="$(python3 - <<'WG'
 import sys; sys.path.insert(0,".github/agent/fixtures/testlib")
 import pyyaml as yaml
 a=yaml.safe_load(open(".github/workflows/auditor.yml"))
-mints=[x for jb in a["jobs"].values() for x in jb.get("steps",[]) if str(x.get("uses","")).startswith("actions/create-github-app-token@")]
-ok = len(mints)==1 and {k for k in mints[0]["with"] if k.startswith("permission-")}=={"permission-contents","permission-pull-requests"}
+def mints(jb): return [x for x in jb.get("steps",[]) if str(x.get("uses","")).startswith("actions/create-github-app-token@")]
+def perms(m): return {k for k in m["with"] if k.startswith("permission-")}
+allm=[m for jb in a["jobs"].values() for m in mints(jb)]
+allowed={"permission-contents","permission-pull-requests"}
+au=mints(a["jobs"].get("audit",{})); vr=mints(a["jobs"].get("vendor-records",{}))
+ok = (len(allm)>=1 and all(perms(m)<=allowed and "permission-checks" not in perms(m) for m in allm)
+      and len(au)==1 and perms(au[0])==allowed
+      and len(vr)==1 and perms(vr[0])=={"permission-contents"})
 print("OK" if ok else "BAD")
 WG
 )"
-eq "$wg" "OK" && ok || no "auditor token without checks" "workflow=$wg"
+eq "$wg" "OK" && ok || no "auditor tokens without checks, one mint per job" "workflow=$wg"
+
+begin "req-aud-vendor-records-passes-app-slug" "the vendor-records sweep step gets AUDITOR_APP_SLUG from its own app-records mint (else the sweep trusts no App-authored bump branch and skips them all)"
+vs="$(python3 - <<'VS'
+import sys; sys.path.insert(0,".github/agent/fixtures/testlib")
+import pyyaml as yaml
+a=yaml.safe_load(open(".github/workflows/auditor.yml"))
+st=a["jobs"]["vendor-records"]["steps"]
+mint=[x for x in st if x.get("id")=="app-records"]
+sw=[x for x in st if "auditor-vendor-records.py" in str(x.get("run",""))]
+ok = len(mint)==1 and len(sw)==1 and (sw[0].get("env") or {}).get("AUDITOR_APP_SLUG")=="${{ steps.app-records.outputs.app-slug }}" \
+     and "GH_TOKEN" in sw[0]["env"]
+print("OK" if ok else "BAD")
+VS
+)"
+eq "$vs" "OK" && ok || no "sweep step env has AUDITOR_APP_SLUG = steps.app-records.outputs.app-slug" "state=$vs"
 
 echo "=== report: one line per thing, render-safe (owner's test Sep 27, handoff 0004) ==="
 rpt="$WORK/rpt"; rm -rf "$rpt"; mkdir -p "$rpt"

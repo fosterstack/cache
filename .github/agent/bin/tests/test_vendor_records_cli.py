@@ -98,9 +98,9 @@ class Cli(unittest.TestCase):
 
 
 class Workflow(unittest.TestCase):
-    """The vendor-records job in dependabot-reviewer.yml (AC21): main's copy only, a read-only job token, one App token
+    """The vendor-records job in auditor.yml (AC21): main's copy only, a read-only job token, one App token
     with contents:write for this repository."""
-    TEXT = open(os.path.join(BIN, "..", "..", "workflows", "dependabot-reviewer.yml")).read()
+    TEXT = open(os.path.join(BIN, "..", "..", "workflows", "auditor.yml")).read()
     # the job's own text: from its key to the next job key (or the end of the file), so a later job's lines never satisfy these checks
     _start = TEXT.index("\n  vendor-records:\n")
     _next = re.search(r"\n  [A-Za-z0-9_-]+:\n", TEXT[_start + 1:])
@@ -116,9 +116,18 @@ class Workflow(unittest.TestCase):
         self.assertEqual(self.JOB.count("permission-"), 1)
         self.assertIn("          repositories: cache\n          permission-contents: write\n", self.JOB)
 
-    def test_no_pull_request_target_and_no_second_trigger_for_the_job(self):
-        self.assertNotIn("pull_request_target", self.TEXT)
-        self.assertNotIn("\n  push:", self.TEXT)
+    def test_the_job_follows_the_audit_job_on_live_scheduled_runs_and_is_not_run_when_cancelled(self):
+        self.assertRegex(self.JOB, r"\n    needs: (audit|\[audit\])\n")
+        for want in ("schedule", "AUDITOR_SCHEDULE_MODE", "live", "!cancelled()"):
+            self.assertIn(want, self.JOB.split("    environment:")[0])
+
+    def test_checkout_keeps_no_credential_and_the_sweep_runs_isolated_with_the_app_token(self):
+        self.assertIn("persist-credentials: false", self.JOB)
+        self.assertIn("fetch-depth: 0", self.JOB)
+        self.assertRegex(self.JOB, r"actions/create-github-app-token@[0-9a-f]{40}")
+        self.assertIn("python3 -I .github/agent/bin/auditor-vendor-records.py", self.JOB)
+        self.assertIn("GH_TOKEN", self.JOB)
+        self.assertNotIn("id-token", self.JOB)
 
 
 if __name__ == "__main__":

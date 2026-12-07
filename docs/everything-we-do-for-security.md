@@ -12,14 +12,9 @@ is the short policy: what we promise and how to report a vulnerability.
   A fork's push runs in the fork, so its code never sees our secrets ([CI](../.github/workflows/ci.yml)).
 - **Everything we use is pinned.** Every action in every workflow is named by full
   commit digest, container images by image digest, and outside downloads by checksum.
-- **Updates are proposed every week.** Once a week, Dependabot looks for newer versions
-  of the libraries and tools we use and opens pull requests for the ones it finds
-  ([Dependabot settings](../.github/dependabot.yml)). A patch or minor update merges once
-  every check on its pull request passes. A major update can break things, so an
-  automated reviewer first reads its release notes and checks how our code uses it.
-  It merges only if that reviewer passes it
-  ([auto-merge](../.github/workflows/dependabot-auto-merge.yml),
-  [reviewer](../.github/workflows/dependabot-reviewer.yml)).
+- **Updates are read first.** Every dependency update is read against its release notes and
+  our usage and fixed up by a person or an agent before it merges, after the full checks
+  pass.
 - **Code scanning.** `govulncheck` and CodeQL run on every push to every branch,
   so every pull request is scanned too. CodeQL scans our Go code and our workflow
   files ([CI](../.github/workflows/ci.yml)).
