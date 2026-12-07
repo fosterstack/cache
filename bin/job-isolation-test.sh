@@ -242,14 +242,17 @@ for key in EXCLUDED_INSTALLER:
     if key not in jobs_seen:
         bad.append("the installer exception %s/%s names a job that does not exist (remove the row)" % key)
 sc = json.load(open(os.environ.get("ISO_SCANNERS") or os.path.join(os.path.dirname(os.path.abspath(wf)), "policy", "scanners.json")))
-if sc.get("pr_gate") != ["grype", "inspector"]:
-    bad.append("scanners.json pr_gate is %s, not [grype, inspector]: the candidate job of ci.yml scans with those two and builds nothing else" % sc.get("pr_gate"))
+if sc.get("pr_gate") != ["grype", "osv-scanner"]:
+    bad.append("scanners.json pr_gate is %s, not [grype, osv-scanner]: the candidate job of ci.yml scans with those two and builds nothing else (Amazon Inspector scans at release, not in CI)" % sc.get("pr_gate"))
 scan_d = yaml.safe_load(open(os.path.join(wf, "ci.yml"))) or {}
 sj_ = ((scan_d.get("jobs") or {}).get("candidate") or {})
 if "strategy" in sj_ or "scanners" in (scan_d.get("jobs") or {}):
     bad.append("ci.yml candidate: the scanning job is one plain job (no matrix, no scanner list job)")
 if sj_.get("name") != "candidate":
     bad.append("ci.yml candidate: the job is not named candidate")
+# the candidate scans with Grype and OSV-Scanner, which need no cloud identity: it holds no id-token (its permissions are contents and packages write), and names no cloud role
+if (sj_.get("permissions") or {}).get("id-token") is not None or "configure-aws-credentials" in yaml.safe_dump(sj_):
+    bad.append("ci.yml candidate holds id-token or assumes a cloud role: the CI scan is Grype and OSV-Scanner, Amazon Inspector is for release")
 if os.path.exists(os.path.join(wf, "scan.yml")):
     bad.append("scan.yml exists: v0.4 part 2 moved its jobs into the candidate job of ci.yml")
 # an exclusion must still name a job that exists (a stale row hides nothing but must not rot)
@@ -594,14 +597,14 @@ gf "install-scanner.sh name held in a variable" 'S=install-scanner; bash bin/$S.
 mutate "an extra installer line in the auditor syft exception step" '
 edit("auditor.yml", lambda s: s.replace("          ./bin/install-scanner.sh syft \"${RUNNER_TEMP}/gobin\" \\\n", "          bash bin/install-\"scanner\".sh govulncheck\n          ./bin/install-scanner.sh syft \"${RUNNER_TEMP}/gobin\" \\\n", 1))'
 mutate "ci.yml candidate job (the credential holder) gets a second installer line with a variable" '
-edit("ci.yml", lambda s: re.sub(r"(        run: (?:\./|bash )bin/install-scanner\.sh inspector-sbomgen\n)", lambda m: m.group(1) + "      - name: extra\n        run: |\n          tool=govulncheck\n          bash bin/install-scanner.sh \"$tool\"\n", s, count=1))'
+edit("ci.yml", lambda s: re.sub(r"(        run: (?:\./|bash )bin/install-scanner\.sh osv-scanner\n)", lambda m: m.group(1) + "      - name: extra\n        run: |\n          tool=govulncheck\n          bash bin/install-scanner.sh \"$tool\"\n", s, count=1))'
 mutate "ci.yml candidate job (the credential holder) gets a pinned Go install and a variable installer line" '
-edit("ci.yml", lambda s: re.sub(r"(        run: (?:\./|bash )bin/install-scanner\.sh inspector-sbomgen\n)", lambda m: m.group(1) + "      - name: go\n        run: bash bin/install-scanner.sh go\n      - name: extra\n        run: |\n          TOOL=govulncheck; bash bin/install-scanner.sh \"$TOOL\"\n", s, count=1))'
+edit("ci.yml", lambda s: re.sub(r"(        run: (?:\./|bash )bin/install-scanner\.sh osv-scanner\n)", lambda m: m.group(1) + "      - name: go\n        run: bash bin/install-scanner.sh go\n      - name: extra\n        run: |\n          TOOL=govulncheck; bash bin/install-scanner.sh \"$TOOL\"\n", s, count=1))'
 echo '{"scanners": ["grype"], "source_scanners": ["govulncheck"], "pr_gate": ["grype", "govulncheck"]}' > "$work/sc-bad.json"
 prgate_case() { local out rc
   out=$(ISO_SCANNERS="$work/sc-bad.json" judge "$root/.github/workflows" 2>&1) && rc=0 || rc=$?
   if [ "$rc" != 0 ] && grep -Fq "pr_gate is" <<< "$out"; then
-    echo "ok   a pr_gate list other than grype and inspector is refused"
+    echo "ok   a pr_gate list other than grype and osv-scanner is refused"
   else echo "FAIL a pr_gate list holding govulncheck passed or was mis-reported: rc=$rc $out"; fi
 }
 slot prgate_case
@@ -702,6 +705,12 @@ mutate "main-candidate-rescan.yml panel-scout (a probe holder) is granted packag
 edit("main-candidate-rescan.yml", lambda s: in_job(s, "panel-scout", r"(    permissions:\n      contents: read\n)", r"\1      packages: write\n", regex=True))'
 want_msg="holds the registry secret or packages: write"
 # v0.4 part 2: ci.yml/candidate (no environment) is the one job of ci.yml that holds packages: write; it holds no registry secret and no environment
+want_msg="ci.yml candidate holds id-token or assumes a cloud role"
+mutate "ci.yml candidate is given id-token: write again (the Inspector role)" '
+edit("ci.yml", lambda s: re.sub(r"(  candidate:.*?    permissions:\n)", lambda m: m.group(1) + "      id-token: write\n", s, count=1, flags=re.S))'
+mutate "ci.yml candidate assumes a cloud role again (configure-aws-credentials)" '
+edit("ci.yml", lambda s: re.sub(r"(  candidate:.*?    steps:\n)", lambda m: m.group(1) + "      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2\n        with:\n          role-to-assume: x\n", s, count=1, flags=re.S))'
+want_msg="holds the registry secret or packages: write"
 mutate "ci.yml candidate has an environment (release) added" '
 edit("ci.yml", lambda s: s.replace("    needs: build\n", "    needs: build\n    environment: release\n", 1))'
 mutate "ci.yml candidate reads secrets.DOCKERHUB_TOKEN" '

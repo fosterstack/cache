@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
-# Covers: v0.4 CI parts 1 and 2, pieces C1-C10 and D1-D6, and the fix round R2-R4 — ci.yml is one job `build` per chip that runs on every push with new commits, keeps every check of the old test, lint, govulncheck,
-# analyze (go), fips140-only and allowlist jobs as steps, builds the chip's apks and hands them on; one job `candidate` (needs build) that assembles, scans with Grype and Amazon Inspector and pushes the candidate; and one job `ci`
+# Covers: v0.4 CI parts 1 and 2, pieces C1-C10 and D1-D6, and the fix round R3-R5 — ci.yml is one job `build` per chip that runs on every push with new commits, keeps every check of the old test, lint, govulncheck,
+# analyze (go), fips140-only and allowlist jobs as steps, builds the chip's apks and hands them on; one job `candidate` (needs build) that assembles, scans with Grype and OSV-Scanner and pushes the candidate; and one job `ci`
 # per chip (needs build and candidate, runs even when they fail) whose check names `ci (amd64)` and `ci (arm64)` carry the scan's verdict (R4); scan.yml is gone, and the required-checks list names `ci (amd64)`,
 # `ci (arm64)` and `candidate`; codeql.yml and the pull-request-only jobs are gone; .github/scripts/build.sh is the one build code. R3: a push to develop, main, release/* or hotfix/* never loses its run (group per run,
-# never cancelled), any other push shares one group per ref and cancels the older run.
+# never cancelled), any other push shares one group per ref and cancels the older run. R5: no Amazon Inspector and no id-token in CI; the candidate's OSV-Scanner step is RUN against a stand-in scanner.
 # Rules (English first): see the acceptance criteria C1-C10 (part 1) and D1-D6 (part 2) of the change. The workflow is read by parsing the YAML (and its text, for pins and the removed jobs); nothing is run.
 # Every check is also run against a well-formed stand-in workflow broken in one named way, since a check that cannot fail proves nothing. Needs bash and python3 with PyYAML.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
+export CIW_ROOT="$root"   # the OSV-Scanner step is run against the real bin/check-osv-vex.py
 work=$(mktemp -d -t ci-workflow.XXXXXX)
 trap '[ -d "$work" ] && rm -rf -- "$work"' EXIT
 pass=0; failn=0
@@ -19,15 +20,15 @@ cat > "$work/ciw.py" <<'PY'
 import json, os, re, shutil, subprocess, sys, tempfile, yaml
 
 CODEQL = "915412ff23e8b7659517e607487dbeae018f2934"   # the commit codeql.yml used before it was deleted (C5)
-ACTIONS = {  # C7: no new action is added (part 2, D3: download-artifact and configure-aws-credentials, both the pins scan.yml used)
+ACTIONS = {  # C7: no new action is added (part 2, D3: download-artifact, the pin scan.yml used; R5: configure-aws-credentials is gone, Inspector is for release)
     "actions/checkout": "# v7.0.1", "actions/setup-go": "# v7.1.0", "actions/setup-python": "# v7.1.0", "actions/upload-artifact": "# v7.0.2",
-    "actions/download-artifact": "# v8.0.2", "aws-actions/configure-aws-credentials": "# v6.3.2",
+    "actions/download-artifact": "# v8.0.2",
     "github/codeql-action/init": "# v4.39.5", "github/codeql-action/autobuild": "# v4.39.5", "github/codeql-action/analyze": "# v4.39.5"}
 AMD = "matrix.chip == 'amd64'"
 NOTMAIN = "github.ref_name != 'main'"
 SHA = {"actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1", "actions/setup-go": "d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
        "actions/setup-python": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0", "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
-       "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333", "aws-actions/configure-aws-credentials": "dc15517bef6b1d2dbba9c6871a971c61ecfbc08e"}
+       "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333"}
 for n in ("init", "autobuild", "analyze"): SHA["github/codeql-action/" + n] = CODEQL
 
 # C4: the steps in order. (kind, needles, exact, condition, with). run needles are all substrings of one step's run; exact means the whole run is that text (a suite step "exactly as written today").
@@ -105,6 +106,151 @@ VERDICTS = [("success", "success", "feature/x", True), ("success", "success", "d
             ("success", "skipped", "feature/x", False), ("success", "skipped", "develop", False), ("success", "failure", "feature/x", False), ("success", "cancelled", "feature/x", False),
             ("failure", "success", "feature/x", False), ("cancelled", "success", "feature/x", False), ("skipped", "success", "feature/x", False), ("failure", "skipped", "feature/x", False),
             ("failure", "skipped", "main", False), ("cancelled", "skipped", "main", False), ("skipped", "skipped", "main", False), ("success", "failure", "main", False), ("success", "cancelled", "main", False)]
+# R5: the OSV-Scanner step of the candidate. The stand-in script is the smallest honest one; each broken form of it (OSV_BROKEN) must be refused by osv_behaviour.
+# Rule: each image tar and the Go modules are scanned before the verdict; an exit other than 0 or 1, or zero packages, is a scan that did not run; any finding (at exit 0 too) or an exit 1 is judged by
+# bin/check-osv-vex.py against the published VEX (with the tar's variant and platform), and the step fails unless it exits 0.
+OSV_GOOD = r"""set +e -uo pipefail
+rc=0
+o() {
+  local variant=$1 platform=$2 kind=$3 c n f flags=(); shift 3
+  [ "$kind" != image ] || flags=(--archive)
+  osv-scanner scan "$kind" "${flags[@]}" --format json "$@" > /tmp/osv.json; c=$?
+  n=$(jq '[.results[]?.packages[]?] | length' /tmp/osv.json 2>/dev/null) || n=0
+  f=$(jq '[.results[]?.packages[]?.vulnerabilities[]?] | length' /tmp/osv.json 2>/dev/null) || f=0
+  if [ "$c" -ne 0 ] && [ "$c" -ne 1 ]; then rc=1; return; fi
+  if [ "${n:-0}" -eq 0 ]; then rc=1; return; fi
+  if [ "$c" -eq 1 ] || [ "${f:-0}" -gt 0 ]; then
+    python3 bin/check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json --report /tmp/osv.json ${variant:+--variant "$variant"} ${platform:+--platform "$platform"} || rc=1
+  fi
+}
+while read -r ref; do
+  tag="${ref##*:}"; v="${tag#cand-}"
+  o "${v%-*}" "linux/${tag##*-}" image "/tmp/arc/${tag}.tar"
+done < /tmp/refs.txt
+o "" "" source go.mod
+o "" "" source tools/requirements/go.mod
+exit "$rc"
+"""
+OSV_BROKEN = {   # name -> (the text in OSV_GOOD, what replaces it)
+    "osv-exit-ignored": ('  if [ "$c" -ne 0 ] && [ "$c" -ne 1 ]; then rc=1; return; fi\n', ""),
+    "osv-stops-at-first-finding": ('|| rc=1\n  fi\n', '|| exit 1\n  fi\n'),
+    "osv-exit-0-findings-unjudged": ('if [ "$c" -eq 1 ] || [ "${f:-0}" -gt 0 ]; then', 'if [ "$c" -eq 1 ]; then'),
+    "osv-exit-1-unjudged": ('if [ "$c" -eq 1 ] || [ "${f:-0}" -gt 0 ]; then', 'if [ "${f:-0}" -gt 0 ]; then'),
+    "osv-vex-not-applied": ('python3 bin/check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json --report /tmp/osv.json ${variant:+--variant "$variant"} ${platform:+--platform "$platform"} || rc=1', 'rc=1'),
+    "osv-vex-verdict-ignored": ('|| rc=1\n  fi\n', '|| true\n  fi\n'),
+    "osv-no-variant": ('${variant:+--variant "$variant"} ', ""),
+    "osv-no-platform": (' ${platform:+--platform "$platform"}', ""),
+    "osv-zero-packages-pass": ('  if [ "${n:-0}" -eq 0 ]; then rc=1; return; fi\n', ""),
+    "osv-no-go-modules": ('o "" "" source tools/requirements/go.mod\n', ""),
+    "osv-no-root-module": ('o "" "" source go.mod\n', ""),
+    "osv-final-verdict-dropped": ('exit "$rc"\n', "exit 0\n"),
+}
+# the VEX the step is run against: busybox@1.37.0 CVE-2025-60876 excepted on every image; libfips@1.0 CVE-2025-11111 excepted on the fips arm64 child alone
+_VEX_OCI = "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"
+def _vex_st(cve, product, sub):
+    return {"vulnerability": {"@id": "https://nvd.nist.gov/vuln/detail/" + cve, "name": cve}, "timestamp": "2026-09-20T09:00:00-04:00",
+            "products": [{"@id": product, "subcomponents": [{"@id": sub}]}], "status": "not_affected", "justification": "vulnerable_code_not_in_execute_path",
+            "impact_statement": "test"}
+OSV_VEX = {"@context": "https://openvex.dev/ns/v0.2.0", "@id": "https://fosterstack.com/vex/cache/openvex", "author": "FosterStack LLC", "role": "vendor",
+           "timestamp": "2026-09-20T09:00:00-04:00", "version": 1,
+           "statements": [_vex_st("CVE-2025-60876", _VEX_OCI, "pkg:generic/busybox@1.37.0"),
+                          _vex_st("CVE-2025-11111", _VEX_OCI + "&variant=fips&arch=arm64", "pkg:generic/libfips@1.0")]}
+def _osv_pkgs(*vulns):
+    return json.dumps([{"package": {"name": n, "version": v, "ecosystem": "Debian:12"}, "vulnerabilities": [{"id": i}]} for n, v, i in vulns])
+OSV_COVERED = ("busybox", "1.37.0", "CVE-2025-60876")
+OSV_UNCOVERED = ("libssl3", "3.0.0", "CVE-2025-99999")
+OSV_SCOPED = ("libfips", "1.0", "CVE-2025-11111")
+def osv_behaviour(step, cand):
+    """R5: RUN the step against a stand-in osv-scanner and the real bin/check-osv-vex.py with a VEX of two statements: every image tar and both go.mod files are scanned before the verdict; a finding the
+    VEX excepts passes (at exit 1 and at exit 0); an uncovered finding fails at exit 1 and at exit 0; a finding scoped to one variant and chip passes on that tar alone; an exit 1 with no finding in the
+    report, any exit other than 0 and 1, a scanner that is not there and a scan of zero packages each fail the step. The stand-in prints an osv-scanner JSON report (results[].packages[])."""
+    run = run_of(step)
+    base = tempfile.mkdtemp(prefix="ciw-osv.")
+    try:
+        tmp = base + "/t"; repo = base + "/repo"; bindir = base + "/bin"
+        os.makedirs(tmp + "/arc"); os.makedirs(repo + "/tools/requirements"); os.makedirs(repo + "/.vex"); os.makedirs(bindir); os.makedirs(base + "/rt")
+        os.symlink(os.path.join(os.environ["CIW_ROOT"], "bin"), repo + "/bin")   # the real bin/check-osv-vex.py and the matcher it loads
+        json.dump(OSV_VEX, open(repo + "/.vex/fosterstack-cache.openvex.json", "w"))
+        refs = []
+        for v in ("production", "fips"):
+            for a in ("amd64", "arm64"):
+                tag = "cand-%s-%s" % (v, a); refs.append("ghcr.io/fosterstack/cache:" + tag)
+                open("%s/arc/%s.tar" % (tmp, tag), "w").close(); open("%s/arc/%s.id" % (tmp, tag), "w").write("sha256:x\n")
+        open(tmp + "/refs.txt", "w").write("\n".join(refs) + "\n")
+        open(repo + "/go.mod", "w").write("module x\n"); open(repo + "/tools/requirements/go.mod", "w").write("module y\n")
+        open(base + "/summary", "w").close()
+        stub = bindir + "/osv-scanner"
+        open(stub, "w").write("""#!/bin/bash
+echo "$*" >> "$OSV_LOG"
+a="$*"
+pkgs='[{"package": {"name": "zlib", "version": "1.3", "ecosystem": "Debian:12"}}]'
+rc=0
+hit=0
+if [ "${OSV_MATCH:-}" = "@rootmod" ]; then [[ "$a" == *source* && "$a" == *go.mod* && "$a" != *requirements* ]] && hit=1
+elif [ -n "${OSV_MATCH:-}" ] && [[ "$a" == *"$OSV_MATCH"* ]]; then hit=1; fi
+if [ "$hit" = 1 ]; then
+  rc=${OSV_RC:-0}
+  if [ "${OSV_REPORT:-}" = zero ]; then echo '{"results": []}'; exit "$rc"; fi
+  [ -z "${OSV_REPORT:-}" ] || pkgs="$OSV_REPORT"
+fi
+if [ -n "${OSV_EMPTYMOD:-}" ] && [[ "$a" == *go.mod* ]]; then   # one result per go.mod named: the chosen module's inventory is empty, the others' are not
+  out=""
+  for p in "$@"; do case "$p" in *go.mod) k=$pkgs; [ "$p" != "$OSV_EMPTYMOD" ] || k='[]'; out="$out${out:+, }"'{"source": {"path": "'$p'"}, "packages": '$k'}';; esac; done
+  echo "{\\"results\\": [$out]}"; exit 0
+fi
+echo "{\\"results\\": [{\\"source\\": {\\"path\\": \\"x\\"}, \\"packages\\": $pkgs}]}"
+exit "$rc"
+""")
+        os.chmod(stub, 0o755)
+        text = run.replace("/tmp/", tmp + "/")
+        def go(extra, path=None):
+            log = base + "/log"; open(log, "w").close()
+            env = {"PATH": path or (bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin")), "HOME": base, "OSV_LOG": log, "GITHUB_STEP_SUMMARY": base + "/summary", "RUNNER_TEMP": base + "/rt",
+                   "GITHUB_ACTIONS": "true", "GITHUB_REF_NAME": "feature/x", "GITHUB_WORKSPACE": repo, "PYTHONDONTWRITEBYTECODE": "1"}
+            env.update({k: str(v) for k, v in (cand.get("env") or {}).items() if "${{" not in str(v)})
+            env.update({k: str(v) for k, v in (step.get("env") or {}).items() if "${{" not in str(v)})
+            env.update(extra)
+            r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", text], cwd=repo, env=env, capture_output=True, text=True, timeout=120)
+            return r.returncode, [l for l in open(log).read().splitlines() if l.strip()], r.stdout[-200:] + r.stderr[-200:]
+        rc, log, out = go({})
+        if rc != 0: fail("the OSV-Scanner step fails on a clean scan (exit %d): %s" % (rc, out.strip()[:160]))
+        for ref in refs:
+            tag = ref.rsplit(":", 1)[1]
+            if not any("image" in l and "--archive" in l and tag + ".tar" in l for l in log): fail("the OSV-Scanner step did not run `scan image --archive` on the tar of %s" % tag)
+        if not any("source" in l and "tools/requirements/go.mod" in l for l in log): fail("the OSV-Scanner step did not scan tools/requirements/go.mod")
+        if not any("source" in l and re.search(r"(?<!requirements/)go\.mod", l) for l in log): fail("the OSV-Scanner step did not scan the root go.mod")
+        clean = sorted(set(log))
+        U, C, S = _osv_pkgs(OSV_UNCOVERED), _osv_pkgs(OSV_COVERED), _osv_pkgs(OSV_SCOPED)
+        scans = [("an uncovered finding (exit 1) in the root go.mod (alone in its command)", {"OSV_MATCH": "@rootmod", "OSV_RC": "1", "OSV_REPORT": U}, False)] \
+            if any("source" in l and "go.mod" in l and "requirements" not in l for l in log) else []
+        for what, extra, ok_ in scans + [
+                ("an uncovered finding (exit 1) in the first image tar", {"OSV_MATCH": "cand-production-amd64.tar", "OSV_RC": "1", "OSV_REPORT": U}, False),
+                ("an uncovered finding listed at exit 0 in the last image tar", {"OSV_MATCH": "cand-fips-arm64.tar", "OSV_RC": "0", "OSV_REPORT": U}, False),
+                ("an uncovered finding (exit 1) in tools/requirements/go.mod", {"OSV_MATCH": "tools/requirements/go.mod", "OSV_RC": "1", "OSV_REPORT": U}, False),
+                ("an uncovered finding listed at exit 0 in tools/requirements/go.mod", {"OSV_MATCH": "tools/requirements/go.mod", "OSV_RC": "0", "OSV_REPORT": U}, False),
+                ("a covered and an uncovered finding (exit 1) in one image tar", {"OSV_MATCH": "cand-fips-amd64.tar", "OSV_RC": "1", "OSV_REPORT": _osv_pkgs(OSV_COVERED, OSV_UNCOVERED)}, False),
+                ("a finding the VEX excepts (exit 1) in an image tar", {"OSV_MATCH": "cand-production-arm64.tar", "OSV_RC": "1", "OSV_REPORT": C}, True),
+                ("a finding the VEX excepts listed at exit 0 in an image tar", {"OSV_MATCH": "cand-fips-amd64.tar", "OSV_RC": "0", "OSV_REPORT": C}, True),
+                ("a finding the VEX excepts (exit 1) in tools/requirements/go.mod", {"OSV_MATCH": "tools/requirements/go.mod", "OSV_RC": "1", "OSV_REPORT": C}, True),
+                ("a finding the VEX excepts for fips on arm64 alone, in the fips arm64 tar", {"OSV_MATCH": "cand-fips-arm64.tar", "OSV_RC": "1", "OSV_REPORT": S}, True),
+                ("the fips-arm64-only finding in the fips amd64 tar (the platform must be passed)", {"OSV_MATCH": "cand-fips-amd64.tar", "OSV_RC": "1", "OSV_REPORT": S}, False),
+                ("the fips-arm64-only finding in the production arm64 tar (the variant must be passed)", {"OSV_MATCH": "cand-production-arm64.tar", "OSV_RC": "1", "OSV_REPORT": S}, False),
+                ("exit 1 with no finding in the report", {"OSV_MATCH": "cand-production-amd64.tar", "OSV_RC": "1"}, False),
+                ("exit 2 (a scanner error) on an image, its report listing packages", {"OSV_MATCH": "cand-fips-amd64.tar", "OSV_RC": "2"}, False),
+                ("exit 127 on an image", {"OSV_MATCH": "cand-production-arm64.tar", "OSV_RC": "127"}, False),
+                ("exit 128 (no packages found) on a go module", {"OSV_MATCH": "tools/requirements/go.mod", "OSV_RC": "128", "OSV_REPORT": "zero"}, False),
+                ("a scan of zero packages in an image (exit 0)", {"OSV_MATCH": "cand-fips-amd64.tar", "OSV_REPORT": "zero"}, False),
+                ("a scan of zero packages in a go module (exit 0)", {"OSV_MATCH": "tools/requirements/go.mod", "OSV_REPORT": "zero"}, False),
+                ("an empty inventory for the root go.mod while tools/requirements/go.mod has packages (each module is counted on its own)", {"OSV_EMPTYMOD": "go.mod"}, False),
+                ("an empty inventory for tools/requirements/go.mod while the root go.mod has packages (each module is counted on its own)", {"OSV_EMPTYMOD": "tools/requirements/go.mod"}, False)]:
+            rc, log, out = go(extra)
+            if ok_ and rc != 0: fail("the OSV-Scanner step fails with %s: a finding the published VEX excepts passes (exit %d): %s" % (what, rc, out.strip()[:160]))
+            if not ok_ and rc == 0: fail("the OSV-Scanner step passes with %s: an uncovered finding, a scanner error or an empty scan is never a clean pass" % what)
+            if sorted(set(log)) != clean: fail("with %s the OSV-Scanner step stopped early: it must scan every target before the verdict (scanned %d of %d)" % (what, len(set(log)), len(clean)))
+        if not shutil.which("osv-scanner", path="/usr/bin:/bin"):
+            rc, log, out = go({}, path="/usr/bin:/bin")
+            if rc == 0: fail("the OSV-Scanner step passes when osv-scanner is not installed")
+    finally: shutil.rmtree(base, ignore_errors=True)
 def unwrap(s):
     s = str(s).strip()
     m = re.fullmatch(r"\$\{\{\s*(.*?)\s*\}\}", s, re.S)
@@ -401,12 +547,14 @@ def check(name, base):
             if "if" in hit[0]: fail("the step of `%s` has a condition: both chips run it" % cmd)
     elif name == "d3":
         c = cand_of(d)
-        if c.get("permissions") != {"contents": "write", "packages": "write", "id-token": "write"}: fail("candidate permissions are %r" % c.get("permissions"))
+        if c.get("permissions") != {"contents": "write", "packages": "write"}: fail("candidate permissions are %r, want contents: write and packages: write alone (R5: no id-token)" % c.get("permissions"))
         steps = c.get("steps") or []
         if not steps or not uses_of(steps[0]).startswith("actions/checkout@"): fail("the candidate's first step is not checkout")
         ctext = yaml.safe_dump(c)
         for w in ("witness",):
             if w in ctext.lower(): fail("the candidate job names " + w)
+        for w in ("id-token", "inspector", "configure-aws-credentials", "aws-region", "aws inspector"):   # R5: the CI scan is Grype and OSV-Scanner; Amazon Inspector is for release
+            if w in ctext.lower(): fail("the candidate job still has %r: Amazon Inspector and its cloud role are not in CI" % w)
         for w in ("crane push", "crane copy", "crane cp", "crane tag", "docker/", "docker login"):
             if w in ctext: fail("the candidate job has %r: the push is skopeo's, and no docker login action" % w)
         apko = find(steps, step_run(tool=("install-build-tools.sh", "apko")), "installing apko with bin/install-build-tools.sh")
@@ -416,14 +564,14 @@ def check(name, base):
         dlr = find(steps, step_uses("actions/download-artifact", name="apk-arm64", path="apk"), "downloading apk-arm64 into path apk")
         build = find(steps, lambda s: run_of(s).strip() == "bash .github/scripts/build.sh image", "running exactly `bash .github/scripts/build.sh image`")
         gi = find(steps, step_run(tool=("install-scanner.sh", "grype")), "installing grype with bin/install-scanner.sh")
-        si = find(steps, step_run(tool=("install-scanner.sh", "inspector-sbomgen")), "installing inspector-sbomgen with bin/install-scanner.sh")
+        oi = find(steps, step_run(tool=("install-scanner.sh", "osv-scanner")), "installing osv-scanner with bin/install-scanner.sh (checksum-pinned)")
         lay = find(steps, step_run("bin/layout-archive.sh"), "making the image tars with bin/layout-archive.sh")
         gs = find(steps, step_run("bin/grype-scan.sh", "dist/"), "running bin/grype-scan.sh on the tars and the dist archives")
-        aws = find(steps, step_uses("aws-actions/configure-aws-credentials"), "assuming the Inspector role (aws-actions/configure-aws-credentials)")
-        ins = find(steps, step_run("inspector-sbomgen container", "aws inspector-scan scan-sbom", "bin/inspector-gate.py"), "running inspector-sbomgen, aws inspector-scan scan-sbom and bin/inspector-gate.py")
+        osv = find(steps, step_run("osv-scanner scan", "--archive", "tools/requirements/go.mod"), "running osv-scanner scan (image, with --archive) over the image tars and (source) over go.mod and tools/requirements/go.mod")
         if not max(apko, crane, pull, dla, dlr) < build: fail("a tool, the archive or an apk download comes after build.sh image")
         if not (build < lay < gs and build < gi < gs): fail("the scan is not after the image build and the grype install")
-        if not (lay < ins and si < ins and aws < ins and build < si): fail("the Inspector step is not after the tars, the sbomgen install and the role")
+        if not (lay < osv and oi < osv and build < oi): fail("the OSV-Scanner step is not after the tars and the osv-scanner install")
+        osv_behaviour(steps[osv], c)
         env = dict(c.get("env") or {})
         def resolved(s):
             e = dict(env); e.update(s.get("env") or {})
@@ -445,7 +593,7 @@ def check(name, base):
             if re.search(r"%%|-g[*.\[]", run_of(steps[i])): fail("push step %d strips the -g<hash> from the version: the registry tags and the git tag keep the full form" % (i + 1))
         for i in pushes:
             if DEP not in str(steps[i].get("if", "")): fail("push step %d (%s) has no condition excluding %s" % (i + 1, run_of(steps[i]).strip().splitlines()[0][:40], DEP))
-            if i < max(gs, ins): fail("a push step comes before a scan step")
+            if i < max(gs, osv): fail("a push step comes before a scan step")
         if not any("skopeo login" in run_of(steps[i]) and i < min(copies) or "skopeo login" in run_of(steps[min(copies)]) for i in pushes): fail("the skopeo login is not before the copy")
     elif name == "d4":
         wf = base + "/.github/workflows"
@@ -539,19 +687,17 @@ def gen(base):
                 L.append("          %s: %s" % (k, v if k == "path" else (q(v) if isinstance(v, str) else json.dumps(v))))
         if kind == R and needle == ["bash bin/version-script-test.sh"]: L += BLOCK   # the test steps of D5 and the build block come right after the version suite, before the amd64-only steps
     DL = "actions/download-artifact@%s %s" % (SHA["actions/download-artifact"], ACTIONS["actions/download-artifact"])
-    L += ["  candidate:", "    name: candidate", "    needs: build", "    if: %s" % CIF, "    runs-on: ubuntu-24.04", "    permissions:", "      contents: write", "      packages: write", "      id-token: write",
+    L += ["  candidate:", "    name: candidate", "    needs: build", "    if: %s" % CIF, "    runs-on: ubuntu-24.04", "    permissions:", "      contents: write", "      packages: write",
           "    env:", "      PACKAGE: ghcr.io/fosterstack/cache-candidates", "    steps:",
           "      - uses: actions/checkout@%s %s" % (SHA["actions/checkout"], ACTIONS["actions/checkout"]),
           "      - name: apko", "        run: bash bin/install-build-tools.sh apko", "      - name: crane", "        run: bash bin/install-scanner.sh crane",
           "      - name: archive", "        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive",
           "      - uses: " + DL, "        with:", "          name: apk-amd64", "          path: apk", "      - uses: " + DL, "        with:", "          name: apk-arm64", "          path: apk",
           "      - name: images", "        run: bash .github/scripts/build.sh image",
-          "      - name: grype", "        run: ./bin/install-scanner.sh grype", "      - name: sbomgen", "        run: ./bin/install-scanner.sh inspector-sbomgen",
+          "      - name: grype", "        run: ./bin/install-scanner.sh grype", "      - name: osv install", "        run: bash bin/install-scanner.sh osv-scanner",
           "      - name: tars", "        run: ./bin/layout-archive.sh out/production amd64 /tmp/a.tar ref",
           "      - name: grype scan", "        run: for a in dist/*.tar.gz; do ./bin/grype-scan.sh file:$a $a; done",
-          "      - uses: aws-actions/configure-aws-credentials@%s %s" % (SHA["aws-actions/configure-aws-credentials"], ACTIONS["aws-actions/configure-aws-credentials"]),
-          "        with:", "          role-to-assume: arn:aws:iam::1:role/x", "          aws-region: us-east-1",
-          "      - name: inspector", "        run: inspector-sbomgen container --image a.tar --outfile s.json && aws inspector-scan scan-sbom --sbom file://s.json && python3 bin/inspector-gate.py a s.json f.json v.json",
+          "      - name: osv scan", "        run: |"] + [("          " + l) if l else "" for l in OSV_GOOD.splitlines()] + [
           "      - name: login", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}", "        run: skopeo login ghcr.io -u \"$GITHUB_ACTOR\" --password-stdin <<< \"$GITHUB_TOKEN\"",
           "      - name: copy", "        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}",
           "        run: |", "          v=$(bash .github/scripts/version.sh)", "          skopeo copy --all oci:out/production docker://${PACKAGE}:${v}", "          skopeo copy --all oci:out/fips docker://${PACKAGE}:${v}-fips",
@@ -677,8 +823,8 @@ def mut(kind, base):
     elif kind == "d5-no-rescan": sub("      - name: rescan-statement-test\n        run: bash bin/rescan-statement-test.sh\n", "")
     elif kind == "d5-soft": sub("run: bash bin/rescan-statement-test.sh", "run: bash bin/rescan-statement-test.sh || true")
     elif kind == "d5-if": sub("        run: bash .github/agent/tests/ci-workflow-test.sh\n", "        run: bash .github/agent/tests/ci-workflow-test.sh\n        if: matrix.chip == 'amd64'\n")
-    elif kind == "c-perm-extra": sub("      id-token: write\n    env:", "      id-token: write\n      issues: write\n    env:")
-    elif kind == "c-perm-no-id": sub("      id-token: write\n    env:", "    env:")
+    elif kind == "c-perm-extra": sub("      packages: write\n    env:", "      packages: write\n      issues: write\n    env:")
+    elif kind == "c-perm-id": sub("      packages: write\n    env:", "      packages: write\n      id-token: write\n    env:")
     elif kind == "c-perm-no-packages": sub("      packages: write\n", "")
     elif kind == "c-crane-push": sub("      - name: tag\n", "      - name: crane\n        run: crane push out/production x\n      - name: tag\n")
     elif kind == "c-crane-copy": sub("skopeo copy --all oci:out/production", "crane copy oci:out/production")
@@ -694,13 +840,23 @@ def mut(kind, base):
     elif kind == "c-one-download": sub("      - uses: actions/download-artifact@" + SHA["actions/download-artifact"] + " # v8.0.2\n        with:\n          name: apk-arm64\n          path: apk\n", "")
     elif kind == "c-download-path": sub("          name: apk-arm64\n          path: apk\n", "          name: apk-arm64\n          path: apk/arm\n")
     elif kind == "c-image-args": sub("run: bash .github/scripts/build.sh image", "run: bash .github/scripts/build.sh image --fast")
-    elif kind == "c-no-gate": sub(" && python3 bin/inspector-gate.py a s.json f.json v.json", "")
     elif kind == "c-no-grype-scan": sub("./bin/grype-scan.sh", "echo")
     elif kind == "c-no-tars": sub("./bin/layout-archive.sh", "echo")
     elif kind == "c-no-apko": sub("      - name: apko\n        run: bash bin/install-build-tools.sh apko\n", "")
+    elif kind == "c-aws-present": sub("      - name: tars\n", "      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2\n        with:\n          role-to-assume: arn:aws:iam::1:role/x\n          aws-region: us-east-1\n      - name: tars\n")
+    elif kind == "c-inspector-left": sub("      - name: tars\n", "      - name: inspector\n        run: inspector-sbomgen container --image a.tar --outfile s.json\n      - name: tars\n")
+    elif kind == "c-inspector-env": sub("      PACKAGE: ghcr.io/fosterstack/cache-candidates\n", "      INSPECTOR_REGION: us-east-1\n      PACKAGE: ghcr.io/fosterstack/cache-candidates\n")
+    elif kind == "c-no-osv-install": sub("      - name: osv install\n        run: bash bin/install-scanner.sh osv-scanner\n", "")
+    elif kind == "c-osv-install-unpinned": sub("run: bash bin/install-scanner.sh osv-scanner", "run: go install github.com/google/osv-scanner/v2/cmd/osv-scanner@v2.0.0")
+    elif kind == "c-push-before-osv":
+        i = t.index("      - name: login\n"); j = t.index("      - name: tag\n"); blk = t[i:j]; t = t[:i] + t[j:]; k = t.index("      - name: osv scan\n"); t = t[:k] + blk + t[k:]
     elif kind == "c-tag-local": sub('"HEAD:refs/tags/v$(', '"refs/tags/v$(')
     elif kind == "c-tag-stripped": sub('"HEAD:refs/tags/v$(bash .github/scripts/version.sh)"', '"HEAD:refs/tags/v$(bash .github/scripts/version.sh | sed s/-g.*//)"')
     elif kind == "c-copy-stripped": sub("          v=$(bash .github/scripts/version.sh)\n", "          v=$(bash .github/scripts/version.sh); v=${v%%-g*}\n")
+    elif kind.startswith("osvb-"):   # the OSV-Scanner step broken in one way (the stand-in script is judged by running it)
+        a, b = OSV_BROKEN[kind[len("osvb-"):]]
+        if a not in OSV_GOOD: fail("mutation %s: anchor not in the stand-in script" % kind)
+        sub(ind(OSV_GOOD), ind(OSV_GOOD.replace(a, b, 1)))
     elif kind.startswith("v-"):   # the verdict job broken in one way (its script is judged by running it)
         V = VERDICT_GOOD
         if kind == "v-no-candidate": sub(ind(V), ind(V.replace('[ "$CANDIDATE" = "$want" ] || { echo "candidate: $CANDIDATE, want $want" >&2; exit 1; }\n', "")))
@@ -723,13 +879,11 @@ def mut(kind, base):
         elif kind == "v-skips-main": sub("    if: " + CIJ + "\n", "    if: " + CIJ + " && github.ref_name != 'main'\n")
         elif kind == "v-env-token": sub("          BRANCH: ${{ github.ref_name }}\n", "          BRANCH: ${{ github.ref_name }}\n          T: ${{ secrets.X }}\n")
         else: fail("unknown mutation " + kind)
-    elif kind == "c-no-aws": sub("      - uses: aws-actions/configure-aws-credentials@" + SHA["aws-actions/configure-aws-credentials"] + " # v6.3.2\n        with:\n          role-to-assume: arn:aws:iam::1:role/x\n          aws-region: us-east-1\n", "")
     elif kind == "c-no-grype-install": sub("        run: ./bin/install-scanner.sh grype\n", "        run: echo grype\n")
     elif kind == "c-tag-branch": sub("refs/tags/v$(bash .github/scripts/version.sh)", "refs/heads/x")
     elif kind == "c-witness": sub("      - name: tars\n", "      - name: tars\n        env:\n          W: witness\n")
     elif kind == "c-download-tag-pin": sub("actions/download-artifact@" + SHA["actions/download-artifact"] + " # v8.0.2", "actions/download-artifact@v8", 1)
     elif kind == "c-download-other-sha": sub("actions/download-artifact@" + SHA["actions/download-artifact"], "actions/download-artifact@" + "1" * 40, 1)
-    elif kind == "c-aws-no-comment": sub("aws-actions/configure-aws-credentials@" + SHA["aws-actions/configure-aws-credentials"] + " # v6.3.2", "aws-actions/configure-aws-credentials@" + SHA["aws-actions/configure-aws-credentials"])
     elif kind == "c-new-action": sub("      - name: tars\n", "      - uses: actions/cache@" + "2" * 40 + " # v4.0.0\n      - name: tars\n")
     elif kind == "scan-file": open(base + "/.github/workflows/scan.yml", "w").write("name: scan\n")
     elif kind == "scan-named": open(base + "/.github/workflows/other.yml", "w").write("jobs:\n  s:\n    uses: ./.github/workflows/scan.yml\n")
@@ -880,7 +1034,7 @@ broken d5-no-rescan d5 "D5 no step running rescan-statement-test.sh is refused"
 broken d5-soft d5 "D5 a rescan-statement step with || true is refused"
 broken d5-if d5 "D5 a step of one chip only is refused"
 broken c-perm-extra d3 "D3 an extra candidate permission is refused"
-broken c-perm-no-id d3 "D3 a candidate without id-token: write is refused"
+broken c-perm-id d3 "R5 a candidate holding id-token is refused"
 broken c-perm-no-packages d3 "D3 a candidate without packages: write is refused"
 broken c-crane-push d3 "D3 crane push in the candidate is refused"
 broken c-crane-copy d3 "D3 crane copy instead of skopeo is refused"
@@ -895,14 +1049,22 @@ broken c-other-package d3 "D3 a push to another package is refused"
 broken c-one-download d3 "D3 only one apk artifact downloaded is refused"
 broken c-download-path d3 "D3 an apk artifact downloaded to another path is refused"
 broken c-image-args d3 "D3 build.sh image with another argument is refused"
-broken c-no-gate d3 "D3 no inspector-gate step is refused"
 broken c-no-grype-scan d3 "D3 no grype-scan step is refused"
 broken c-no-tars d3 "D3 no layout-archive tars step is refused"
 broken c-no-apko d3 "D3 no apko install is refused"
-broken c-no-aws d3 "D3 no Inspector role step is refused"
+broken c-aws-present d3 "R5 a cloud role step (configure-aws-credentials) in the candidate is refused"
+broken c-aws-present c7 "R5 the configure-aws-credentials action is no longer on the action allowlist"
+broken c-inspector-left d3 "R5 an Inspector step left in the candidate is refused"
+broken c-inspector-env d3 "R5 an INSPECTOR_ variable left in the candidate is refused"
+broken c-no-osv-install d3 "R5 no osv-scanner install step is refused"
+broken c-osv-install-unpinned d3 "R5 osv-scanner installed another way than bin/install-scanner.sh is refused"
+broken c-push-before-osv d3 "R5 a push before the OSV-Scanner step is refused"
 broken c-tag-local d3 "R2 pushing a local tag by name (build.sh no longer leaves one) is refused"
 broken c-tag-stripped d3 "R2 a git tag without the -g<hash> is refused"
 broken c-copy-stripped d3 "R2 registry tags without the -g<hash> are refused"
+for k in osv-exit-ignored osv-stops-at-first-finding osv-exit-0-findings-unjudged osv-exit-1-unjudged osv-vex-not-applied osv-vex-verdict-ignored osv-no-variant osv-no-platform osv-zero-packages-pass osv-no-go-modules osv-no-root-module osv-final-verdict-dropped; do
+  broken "osvb-$k" d3 "R5 an OSV-Scanner step broken as $k is refused when it is run"
+done
 broken v-no-candidate r4 "R4 a ci verdict that ignores the candidate's result is refused"
 broken v-no-build r4 "R4 a ci verdict that ignores the build's result is refused"
 broken v-main-no-skipped r4 "R4 a ci verdict that does not accept a skipped candidate on main is refused"
@@ -927,7 +1089,6 @@ broken c-tag-branch d3 "D3 a push that is not the version's tag is refused"
 broken c-witness d3 "D3 witness in the candidate is refused"
 broken c-download-tag-pin c7 "D3 download-artifact at a tag is refused"
 broken c-download-other-sha c7 "D3 download-artifact at another commit is refused"
-broken c-aws-no-comment c7 "D3 configure-aws-credentials without its version comment is refused"
 broken c-new-action c7 "D3 an action that is not on the list is refused"
 broken scan-file d4 "D4 a scan.yml that still exists is refused"
 broken scan-named d4 "D4 a workflow that calls scan.yml is refused"

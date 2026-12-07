@@ -67,11 +67,13 @@ is the short policy: what we promise and how to report a vulnerability.
   judged against the VEX statements we publish ([scanner list](../.github/policy/scanners.json),
   [scanning.md](scanning.md)).
 - **Every push, to every branch.** Our [CI workflow](../.github/workflows/ci.yml)
-  builds the production and `-fips` images for each processor architecture, with
-  the same build code the release uses. It scans them with Grype and Amazon
-  Inspector. A finding of any severity stops the build, unless we have published a
-  VEX statement for it. Only then are the images saved, unsigned, to a private
-  package. Nothing in this step is signed or released.
+  builds both images we ship, production and `-fips` (the FIPS section above
+  explains it), for both chips (amd64 and arm64). It uses the same build code as a
+  release. We scan the images with Grype and OSV-Scanner, and OSV-Scanner also
+  checks the Go libraries our code uses. A finding of any severity stops the build,
+  unless we have published a VEX statement for it. If the scans pass, we store the
+  images, unsigned, in a private registry that customers cannot pull from. Nothing
+  from this step is released to customers.
 - **A wider daily scan.** Each day main's candidate image is scanned with Grype,
   Docker Scout, Amazon Inspector and Google Artifact Analysis, and the images we
   have already published are rescanned

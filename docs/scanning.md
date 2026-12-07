@@ -4,7 +4,7 @@ We run scanners at four points. Our VEX is the set of statements we publish that
 
 | Where | When | Scanners |
 |---|---|---|
-| Every pull request | before it merges | Grype and Amazon Inspector on every image, plus govulncheck on the Go code |
+| Every change we push, on any branch | before it can merge | Grype and OSV-Scanner on every image; OSV-Scanner and govulncheck on the Go code |
 | The image `main` would release next | every day | Grype, Docker Scout, Amazon Inspector and Google Artifact Analysis |
 | The latest published release | every day | Grype and OSV-Scanner |
 | Every release | before signing | Grype and OSV-Scanner on the exact built images; the release stops on any finding our VEX does not cover |
