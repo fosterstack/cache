@@ -1245,18 +1245,32 @@ case_ merge-aws-role          bad "merge holds a key, an identity token or a reg
 case_ merge-registry-credential bad "merge holds a key, an identity token or a registry credential" "$J['merge']['steps'][-1].setdefault('env', {})['DOCKERHUB_TOKEN'] = 'x'"
 case_ merge-job-env           bad "merge has a job-level env" "$J['merge']['env'] = {'X': 'y'}"
 case_ merge-no-guard          bad "merge does not carry inputs.mode != 'snapshot'" "$J['merge'].pop('if')"
-case_ merge-no-token-step     bad "does not mint the auditor App's token" "$J['merge']['steps'] = [s for s in $J['merge']['steps'] if 'create-github-app-token' not in str(s.get('uses'))]"
-case_ merge-token-twice       bad "does not mint the auditor App's token" "$J['merge']['steps'].append(dict([s for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses'))][0]))"
-case_ merge-token-pull-requests bad "is not for contents write and workflows write alone" "hit(s['with'].__setitem__('permission-pull-requests', 'write') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-workflows   ok "" "hit(s['with'].__setitem__('permission-workflows', 'write') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-workflows-read bad "is not for contents write and workflows write alone" "hit(s['with'].__setitem__('permission-workflows', 'read') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-workflows-missing bad "is not for contents write and workflows write alone" "hit(s['with'].pop('permission-workflows', None) for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-read-only   bad "is not for contents write and workflows write alone" "hit(s['with'].__setitem__('permission-contents', 'read') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-no-permission bad "is not for contents write and workflows write alone" "hit(s['with'].pop('permission-contents') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-all-repositories bad "is not for this repository alone" "hit(s['with'].pop('repositories') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-two-repositories bad "is not for this repository alone" "hit(s['with'].__setitem__('repositories', 'cache,ops') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-other-app   bad "is not made from the release-merge App's secrets" "hit(s['with'].__setitem__('app-id', \"\${{ secrets.OTHER_APP_ID }}\") for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-unused      bad "no step of merge uses the App token" "hit(s.__setitem__('env', {'GH_TOKEN': \"\${{ github.token }}\", 'TAG': \"\${{ github.ref_name }}\", 'COMMIT': \"\${{ github.sha }}\"}) for s in $J['merge']['steps'] if 'release-merge' in (s.get('run') or ''))"
+TOKS_FOR="for s in $J['merge']['steps']"
+TOKS="for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses'))"
+case_ merge-no-token-step     bad "does not mint the auditor App's token" \
+    "$J['merge']['steps'] = [s $TOKS_FOR if 'create-github-app-token' not in str(s.get('uses'))]"
+case_ merge-token-twice       bad "does not mint the auditor App's token" \
+    "$J['merge']['steps'].append(dict([s $TOKS][0]))"
+case_ merge-token-pull-requests bad "is not for contents write and workflows write alone" \
+    "hit(s['with'].__setitem__('permission-pull-requests', 'write') $TOKS)"
+case_ merge-token-workflows-read bad "is not for contents write and workflows write alone" \
+    "hit(s['with'].__setitem__('permission-workflows', 'read') $TOKS)"
+case_ merge-token-workflows-missing bad "is not for contents write and workflows write alone" \
+    "hit(s['with'].pop('permission-workflows', None) $TOKS)"
+case_ merge-token-read-only   bad "is not for contents write and workflows write alone" \
+    "hit(s['with'].__setitem__('permission-contents', 'read') $TOKS)"
+case_ merge-token-no-permission bad "is not for contents write and workflows write alone" \
+    "hit(s['with'].pop('permission-contents') $TOKS)"
+case_ merge-token-all-repositories bad "is not for this repository alone" \
+    "hit(s['with'].pop('repositories') $TOKS)"
+case_ merge-token-two-repositories bad "is not for this repository alone" \
+    "hit(s['with'].__setitem__('repositories', 'cache,ops') $TOKS)"
+case_ merge-token-other-app   bad "is not made from the release-merge App's secrets" \
+    "hit(s['with'].__setitem__('app-id', \"\${{ secrets.OTHER_APP_ID }}\") $TOKS)"
+UNUSED_ENV="{'GH_TOKEN': \"\${{ github.token }}\", 'TAG': \"\${{ github.ref_name }}\", "
+UNUSED_ENV="${UNUSED_ENV}'COMMIT': \"\${{ github.sha }}\"}"
+case_ merge-token-unused      bad "no step of merge uses the App token" \
+    "hit(s.__setitem__('env', $UNUSED_ENV) $TOKS_FOR if 'release-merge' in (s.get('run') or ''))"
 case_ merge-other-secret      bad "a step of merge other than the token step names a secret" "$J['merge']['steps'][-1].setdefault('env', {})['K'] = \"\${{ secrets.OTHER }}\""
 case_ merge-main-keep         bad "merge does not run bin/release-merge.sh main <tagged commit> incoming" "hit(s.__setitem__('run', s['run'].replace(' incoming ', ' keep ')) for s in $J['merge']['steps'] if 'release-merge' in (s.get('run') or ''))"
 case_ merge-develop-incoming  bad "merge does not run bin/release-merge.sh main <tagged commit> incoming" "hit(s.__setitem__('run', s['run'].replace(' keep ', ' incoming ')) for s in $J['merge']['steps'] if 'release-merge' in (s.get('run') or ''))"

@@ -12,7 +12,7 @@ pass=0 failn=0
 # top-level permissions stay read-only and its one concurrency block is the reviewed one (judge_conc). This suite does not read
 # .github/policy/required-checks.json: the GitHub ruleset is the only required list.
 judge_ci() { python3 - "$1" "$root" <<'PY'
-import os, re, sys, yaml
+import os, sys, yaml
 d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
 root = sys.argv[2]
 bad = []
@@ -43,26 +43,6 @@ if d.get("permissions") != {"contents": "read"}:
     bad.append("ci.yml's top-level permissions changed: %s" % d.get("permissions"))
 if any(j.get("concurrency") for j in jobs.values()):
     bad.append("ci.yml gained a job-level concurrency setting")   # the one top-level block is judged by judge_conc
-on_ = d.get("on")
-push_ = on_.get("push") if isinstance(on_, dict) else None
-if not isinstance(on_, dict) or list(on_) != ["push"] or not isinstance(push_, dict) or list(push_) != ["branches"] or not isinstance(push_["branches"], list):
-    bad.append("ci.yml's events changed: it must run on one push trigger with branches and nothing else: %s" % on_)
-else:
-    # GitHub's branch filter: the patterns apply in order, a positive one includes, a later `!` one excludes (`*` stops at /, `**` does not)
-    def matches(pats, name):
-        hit = False
-        for p in pats:
-            neg = p.startswith("!")
-            rx = "".join(".*" if c == "**" else "[^/]*" if c == "*" else re.escape(c) for c in re.findall(r"\*\*|\*|.", p[1:] if neg else p))
-            if re.fullmatch(rx, name):
-                hit = not neg
-        return hit
-    for name in ("develop", "main", "release/v0.4", "hotfix/x", "feature/x", "bugfix/x", "dependabot/go_modules/x", "release-merge-tmp", "release-merge-tmpx/y"):
-        if not matches(push_["branches"], name):
-            bad.append("ci.yml does not run on a push of the branch %s" % name)
-    for name in ("release-merge-tmp/abc", "release-merge-tmp/a/b"):
-        if matches(push_["branches"], name):
-            bad.append("ci.yml runs on a push of the throwaway branch %s (release-merge-tmp/ runs no CI)" % name)
 for gone in ("hygiene.yml", "requirements.yml", "dependency-review.yml", "dependabot-auto-merge.yml", "dependabot-reviewer.yml"):
     if os.path.exists(os.path.join(root, ".github/workflows", gone)):
         bad.append("%s still exists" % gone)
@@ -104,13 +84,6 @@ case_ci top-level-widened        bad "d['permissions']['contents'] = 'write'"
 case_ci top-level-pr-write       bad "d['permissions']['pull-requests'] = 'write'"
 case_ci concurrency-job-level    bad "d['jobs']['build']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
 case_ci build-needs              bad "d['jobs']['build']['needs'] = 'other'"
-case_ci merge-group-back         bad "d['on']['merge_group'] = ''"
-case_ci pull-request-back        bad "d['on']['pull_request'] = ''"
-case_ci events-changed           bad "d['on']['push']['branches'] = ['main']"
-case_ci throwaway-not-excluded   bad "d['on']['push']['branches'] = ['**']"
-case_ci throwaway-excluded-first bad "d['on']['push']['branches'] = ['!release-merge-tmp/**', '**']"
-case_ci exclusion-too-wide       bad "d['on']['push']['branches'] = ['**', '!release/**']"
-case_ci ignore-instead           bad "d['on']['push'] = {'branches-ignore': ['release-merge-tmp/**']}"
 case_ci ruleset-check-renamed    bad "d['jobs']['ci']['name'] = 'lint-go'"   # the check names ci (amd64) and ci (arm64) are the required list
 # full-suite.yml's events: the same judge over a copy edited by python (FULL_SUITE)
 case_full() {

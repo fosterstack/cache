@@ -1,6 +1,7 @@
 name: CI
 
-# Runs on every push to every branch but the release merge's throwaway release-merge-tmp/**, and on nothing else: a check belongs to a commit, so the run of a pull request's latest commit satisfies the pull request.
+# Runs on every push to every branch but the release merge's throwaway release-merge-tmp/**, and on nothing else:
+# a check belongs to a commit, so the run of a pull request's latest commit satisfies the pull request.
 # Creating a branch sends a push event whose commits list is empty, and a push of an existing tip does too: such a push is skipped (`commits` holds every commit
 # between `before` and `after`, GitHub's push payload). One job `build` per chip holds the checks of main's old ruleset (test, lint, govulncheck, analyze (go), fips140-only) as steps and builds
 # the chip's apks; `candidate` assembles, scans and pushes the image; the job `ci` per chip, the required check, waits for both and is red unless both are green, so a scan that fails
