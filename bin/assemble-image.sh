@@ -11,8 +11,7 @@
 # option for them in any mode (REQ-IMAGE-001-AC10), and there is no test hook in this file (REQ-IMAGE-001-AC12):
 # bin/assemble-image-test.sh runs a COPY in which exactly the lines ending in TEST-SUBST are replaced.
 #
-# Environment: FSCACHE_REVISION (the commit's 40 lowercase hex digits, the revision label) and
-# SOURCE_DATE_EPOCH (digits) are required. The packages come only from DIR (the archive, rule 26) and the
+# Environment: SOURCE_DATE_EPOCH (digits) is required. The packages come only from DIR (the archive, rule 26) and the
 # melange repository holding our fresh apk; there is no live address anywhere. The keyring dir holds
 # wolfi-signing.rsa.pub and assembly.rsa.pub; /work/archive, /work/melange-repo and /work/keyring (the fixed paths the
 # config and the locks name, rule 31) are made to point at the three directories with sudo, for the run only.
@@ -21,7 +20,7 @@
 #   1. refusals, before any apko call: bad arguments, a live repository in the config, a package or an APKINDEX missing
 #      from the archive or a package whose bytes do not match the base lock (bin/apko-lock.sh verify-archive), our apks
 #      missing from the melange repository, a keyring dir without the two keys;
-#   2. render the config (@FSCACHE_VERSION@ replaced, the image labels filled from --version and FSCACHE_REVISION);
+#   2. render the config (@FSCACHE_VERSION@ replaced);
 #   3. make the FULL lock: sudo unshare -n apko lock (apko lock has no offline flag, so the namespace has no network);
 #   4. compare it with the committed base lock: the full lock must be the base lock plus our two apks and nothing
 #      else, and every package must resolve to the same version on both architectures (bin/apko-lock.sh compare,
@@ -71,16 +70,11 @@ render=   # empty: a private temporary directory (the test copy sets its own)
 [ "$variant" = production ] || [ "$variant" = fips ] \
   || { echo "assemble-image.sh: --variant must be production or fips" >&2; exit 2; }
 # the version grammar first, with the shell alone: a bad --version is refused before any tool, python included
-# accepts: X.Y.Z, X.Y.Z-rcN or X.Y.Z-g<12 lowercase hex> (numbers without leading zeros), or the snapshot 0.0.0-rc.1
+# accepts: X.Y.Z or X.Y.Z-rcN (numbers without leading zeros), or the one snapshot version 0.0.0-rc.1
 # refuses: 0.3 (two numbers), 01.2.3 (a leading zero), 0.3.0-rc.1 (a dot in the suffix), v0.3.0 (a leading v)
-[[ $version =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-rc[1-9][0-9]*|-g[0-9a-f]{12})?$ \
-  || $version = 0.0.0-rc.1 ]] \
-  || { echo "assemble-image.sh: --version must be X.Y.Z, X.Y.Z-rcN, X.Y.Z-g<12 lowercase hex>" \
-    "or the snapshot version 0.0.0-rc.1 (numbers without leading zeros; not '$version')" >&2; exit 2; }
-# accepts: the 40 lowercase hex digits of the commit the image is built from
-# refuses: unset, empty, 39 or 41 characters, uppercase, a trailing space or newline
-[[ ${FSCACHE_REVISION:-} =~ ^[0-9a-f]{40}$ ]] \
-  || { echo "assemble-image.sh: FSCACHE_REVISION must be the 40 lowercase hex digits of the commit hash" >&2; exit 2; }
+[[ $version =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-rc[1-9][0-9]*)?$ || $version = 0.0.0-rc.1 ]] \
+  || { echo "assemble-image.sh: --version must be X.Y.Z, X.Y.Z-rcN or the snapshot version 0.0.0-rc.1" \
+    "(numbers without leading zeros; not '$version')" >&2; exit 2; }
 pkg=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" pkg)
 config=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" config)
 baselock=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" baselock)
@@ -126,7 +120,7 @@ made=()
 trap 'rm -rf "$tmp" 2>/dev/null || "$SUDO" rm -rf "$tmp" >/dev/null 2>&1 || true' EXIT
 rdir=$("$PY3" -I -B bin/oci-digest.py prepare-render "$render" "$tmp")
 rendered=$rdir/$(basename "$config")
-"$PY3" -I -B bin/oci-digest.py render-config "$config" "$rendered" "$apkver" "$version" "$FSCACHE_REVISION" \
+"$PY3" -I -B bin/oci-digest.py render-config "$config" "$rendered" "$apkver" \
   || { echo "assemble-image.sh: cannot render the config $config" >&2; exit 1; }
 # --out may already hold the OTHER variant's result (the chain assembles production and fips into one OUT)
 "$PY3" -I -B bin/oci-digest.py check-out "$out" "$variant"

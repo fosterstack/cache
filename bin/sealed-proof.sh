@@ -143,7 +143,7 @@ inside_tmp "$(dirname "$tmp/arch-nopkg/$victim")"
 # ---- rule 39: the real drivers ----
 apkdir=$out/apk; imgdir=$out/image
 "$BASHBIN" bin/build-apk.sh "${bwords[@]}" --source-dir "$src" --out "$apkdir" >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log" >&2; die "the sealed build failed"; }
-FSCACHE_REVISION=0000000000000000000000000000000000000000 "$BASHBIN" bin/assemble-image.sh --variant "$variant" --version "$version" --archive "$archive" \
+"$BASHBIN" bin/assemble-image.sh --variant "$variant" --version "$version" --archive "$archive" \
   --melange-repo "$melrepo" --keyring-dir "$keydir" --out "$imgdir" >"$tmp/assemble.log" 2>&1 \
   || { cat "$tmp/assemble.log" >&2; die "the sealed image assembly failed"; }
 
@@ -245,7 +245,7 @@ if ! "$BASHBIN" bin/build-apk.sh "${bwords_restored[@]}" --source-dir "$src" --o
 fi
 build_package_reason="the build succeeds with $bvictim in its repository and fails without it; last output: $(tail -n 1 "$tmp/neg3.log" | cut -c1-200)"
 rm -f "$tmp/arch-nopkg/$victim"
-if FSCACHE_REVISION=0000000000000000000000000000000000000000 "$BASHBIN" bin/assemble-image.sh --variant "$variant" --version "$version" --archive "$tmp/arch-nopkg" \
+if "$BASHBIN" bin/assemble-image.sh --variant "$variant" --version "$version" --archive "$tmp/arch-nopkg" \
   --melange-repo "$melrepo" --keyring-dir "$keydir" --out "$tmp/neg-image" >"$tmp/neg2.log" 2>&1; then
   die "the image assembly still succeeded with an archived package deleted: not sealed to the archive (package)"
 fi

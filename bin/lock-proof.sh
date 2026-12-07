@@ -118,9 +118,9 @@ mkrepo() {
   cp -R "$root/build" "$r/build"
   [ -z "${2:-}" ] || cp "$2" "$r/build/$(basename "$dcfg")"
 }
-run() { # <name> <archive> [temp config]: the assembler (its revision label is any 40 hex: no proof reads it) runs from its own repository root copy with the committed inputs
+run() { # <name> <archive> [temp config]: the assembler runs from its own repository root copy with the committed inputs
   mkrepo "$1" "${3:-}"
-  ( cd "$tmp/repo-$1" && FSCACHE_REVISION=0000000000000000000000000000000000000000 "$BASHBIN" bin/assemble-image.sh --variant "$variant" --version "$version" --archive "$2" \
+  ( cd "$tmp/repo-$1" && "$BASHBIN" bin/assemble-image.sh --variant "$variant" --version "$version" --archive "$2" \
     --melange-repo "$melrepo" --keyring-dir "$keydir" --out "$tmp/out-$1" ) >"$tmp/$1.log" 2>&1 && rc=0 || rc=$?
 }
 

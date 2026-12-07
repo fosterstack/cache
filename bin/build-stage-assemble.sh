@@ -21,8 +21,6 @@ cp archive/keys/wolfi-signing.rsa.pub keyring/wolfi-signing.rsa.pub
 cp build/keys/assembly.rsa.pub keyring/assembly.rsa.pub
 SOURCE_DATE_EPOCH="$(./bin/build-apk.sh --print-source-date-epoch --source-dir .)"
 export SOURCE_DATE_EPOCH
-FSCACHE_REVISION=$GITHUB_SHA
-export FSCACHE_REVISION
 ./bin/assemble-image.sh --variant production --version "$version" --archive archive --melange-repo melange-repo \
   --keyring-dir keyring --out out
 ./bin/assemble-image.sh --variant fips --version "$version" --archive archive --melange-repo melange-repo \
