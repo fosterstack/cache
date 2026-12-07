@@ -125,7 +125,7 @@ ROWS = {
 DENY = ("curl wget nc ncat ssh scp rsync git docker podman buildah buildx kaniko make xargs find eval source trap sudo bash sh dash zsh "
         "python python3 perl ruby node npm yarn pnpm go apko melange cosign crane gh witness jq skopeo oras ko goreleaser tar").split()
 ID_TOKEN_JOBS = ("sign", "sign-check", "sign-tag", "live-test-release")   # REQ-REL-017-AC11 (live-test-release keeps its own federation in the environment live-test)
-CALLERS = ("scan.yml",)   # the workflow file whose every job calls release.yml (in snapshot mode)
+CALLERS = ("main-candidate-rescan.yml",)   # the workflow file whose every job calls release.yml (in snapshot mode)
 OLD = ["bin/authorize-acceptance-check.py", "bin/authorize-acceptance-check-test.sh"]
 
 

@@ -1,31 +1,44 @@
 name: CI
 
-# Runs on every push and pull request (baseline PULL-PUSH-REQ-1). Fork PRs
-# get GitHub's default no-secrets treatment; this workflow never uses
-# pull_request_target, so a fork PR's code never runs with repo secrets.
+# Runs on every push to every branch, and on nothing else: a check belongs to a commit, so the run of a pull request's latest commit satisfies the pull request.
+# Creating a branch sends a push event whose commits list is empty, and a push of an existing tip does too: such a push is skipped (`commits` holds every commit
+# between `before` and `after`, GitHub's push payload). One job `build` per chip holds the checks of main's old ruleset (test, lint, govulncheck, analyze (go), fips140-only) as steps and builds
+# the chip's apks; `candidate` assembles, scans and pushes the image; the job `ci` per chip, the required check, waits for both and is red unless both are green, so a scan that fails
+# keeps the merge out. lint, govulncheck and CodeQL run on amd64 only.
 on:
   push:
-    branches: [main]
-  pull_request:
+    branches: ['**']
 
-# A pull request's FIRST run attempt of this workflow shares a group with the pull request's other first attempts, so a newer push cancels its older run. Every other run (whatever
-# its event, and any re-run of any head) gets a group of its own per run and attempt: it is never cancelled, never replaced as a pending run, and a re-run of an old head cancels
-# nothing. The prefix is a literal, not github.workflow, so no workflow name can collide with another's group.
+# A newer push to a feature, bugfix or Dependabot branch cancels the older run; develop, main, release and hotfix runs are never cancelled, and each has a group of its own (a shared group
+# keeps one pending run and drops the middle one).
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ (github.ref_name == 'develop' || github.ref_name == 'main' || startsWith(github.ref_name, 'release/') || startsWith(github.ref_name, 'hotfix/')) && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}
 
 permissions:
   contents: read
 
 jobs:
-  # One required context for the Go tests. The race run writes the coverage profile, so the tests run once; each coverage gate runs once; the
-  # FIPS run is a second test run in its own job, fips140-only (it needs its own environment). The vendored tree is what `go mod vendor` regenerates (REQ-VEND-001-AC3) on every pull request,
-  # Dependabot's included: it only compares, with no token and no commit. The whole history is fetched so origin/main is readable:
-  # bin/vendor-check.sh passes a tree without vendor/ only when origin/main has none either.
-  test:
-    name: test
-    runs-on: ubuntu-latest
+  # The vendored tree is what `go mod vendor` regenerates (REQ-VEND-001-AC3) on every push, Dependabot's included: it only compares, with no token and no commit.
+  # The whole history is fetched so origin/main is readable: bin/vendor-check.sh passes a tree without vendor/ only when origin/main has none either.
+  # The race run writes the coverage profile, so the tests run once. The FIPS run is a second test run (GOFIPS140 selects Go's CMVP-validated cryptographic module at
+  # build time; GODEBUG=fips140=only makes it REFUSE any non-approved algorithm at runtime). =only proves the paths the tests execute; the depguard crypto allowlist
+  # covers the static side.
+  build:
+    name: build (${{ matrix.chip }})
+    if: join(github.event.commits.*.id, '') != ''
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - chip: amd64
+            runner: ubuntu-24.04
+          - chip: arm64
+            runner: ubuntu-24.04-arm
+    permissions:
+      contents: read
+      security-events: write   # CodeQL's upload; a Dependabot push gets a read-only token that this key raises
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,103 +97,17 @@ jobs:
       - name: publish both profiles as evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: coverage-profiles
+          name: coverage-profiles-${{ matrix.chip }}
           path: |
             /tmp/root.out
             /tmp/req.out
             /tmp/auditor-python-coverage.txt
           retention-days: 90
 
-  # The FIPS run is a job of its own, so it is its own required status check.
-  # The mechanical oracle for the FIPS check. GOFIPS140 selects Go's CMVP-validated cryptographic module (cert #5247) at build
-  # time; GODEBUG=fips140=only makes that module REFUSE any non-approved algorithm at runtime rather than quietly computing it.
-  # Running the full suite under both means every crypto path the tests exercise — ours or a dependency's — is proven
-  # approved-only on every commit. This bites: a probe that calls crypto/md5 panics under fips140=only with "not allowed in
-  # FIPS 140-only mode". Scope, stated honestly because SECURITY.md says the same: =only proves the paths the tests actually
-  # execute; the depguard crypto allowlist covers the static side. Neither alone is the whole claim.
-  fips140-only:
-    name: fips140-only
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          check-latest: true
       - name: build the -fips variant (same env as the released binary)
         run: CGO_ENABLED=0 GOFIPS140=v1.0.0 go build -o /tmp/fscache-fips ./cmd/fscache
       - name: full test suite, validated module, approved algorithms only
         run: GOFIPS140=v1.0.0 GODEBUG=fips140=only go test -race -shuffle=on ./...
-
-  lint:
-    name: lint
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 2   # on a pull request the checkout is the merge commit, so HEAD^1 is the base tip
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          check-latest: true
-      # Go 1.27.2's compiler writes export data version 5; the prebuilt
-      # golangci-lint v2.13.2 binary the action downloads reads up to version
-      # 4 and fails every package at the import phase. v2.14.0 is installed
-      # with `go install` under the CI Go toolchain (pinned, exact version);
-      # .golangci.yml (the checks) is unchanged, and `config verify`
-      # still runs before the lint, as the action did.
-      - name: install golangci-lint (pinned)
-        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
-      - name: golangci-lint (staticcheck, gofmt, goimports, md5/sha1 import ban)
-        run: |
-          gobin="$(go env GOPATH)/bin"; export PATH="$gobin:$PATH"   # the program named literally
-          golangci-lint config verify   # the action ran this before every run (its verify input defaults to true)
-          golangci-lint run ./...
-
-  govulncheck:
-    name: govulncheck
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          check-latest: true
-      - name: install the pinned Go (pinned by checksum)
-        run: bash bin/install-scanner.sh go
-      - name: install govulncheck
-        run: bash bin/install-scanner.sh govulncheck
-      - name: govulncheck (the same judgment as Check)
-        run: python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"
-
-  # Hygiene, requirements and supply-chain checks. The whole-tree allowlist guard and the scanner-workflow guard are not run here:
-  # the review gate that ran main's copies of them over the pull request head is retired.
-  allowlist:
-    name: allowlist
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # full history: the checks compare suppression files with the merge base against the base branch
-          fetch-depth: 0
-
-      - name: make sure the base branch ref exists
-        env:
-          BASE: ${{ github.base_ref }}
-        run: |
-          # empty on a push (nothing to compare against); on a pull request refuse an odd base name before the fetch
-          if [ -n "${BASE}" ]; then
-            [[ "${BASE}" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || exit 1
-            [[ "${BASE}" != *..* ]] || exit 1
-            git fetch --no-tags origin "+refs/heads/${BASE}:refs/remotes/origin/${BASE}"
-          fi
 
       - name: allowlist branch-scoping regressions
         run: bash bin/check-file-allowlist-test.sh
@@ -191,17 +118,6 @@ jobs:
       - name: suite guard (no tracked test file is empty)
         run: bash bin/suite-guard.sh files
 
-      - name: set up Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: pin pip (hash-checked)
-        run: |
-          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/pip-requirements.txt
-          python3 -m pip --version
-      - name: the hash-pinned test requirements (PyYAML, which the workflow checks read the workflows with, and the report lint's cmark-gfm)
-        run: |
-          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/test-requirements.txt
       - name: every reusable-workflow caller covers its callees' permissions (R01)
         run: python3 bin/check-workflow-permissions.py
 
@@ -222,14 +138,7 @@ jobs:
         run: git ls-files | python3 .github/agent/bin/auditor-layout-check.py
 
       - name: auditor suites — parser unit tests and the requirements-matrix suite
-        env:
-          BASE: ${{ github.base_ref }}
-        run: |
-          # REQ-SUP-001-AC28, AC31: when a pull request changes the Gradle wrapper pin or jar, the online tests compare them with Gradle's published sum
-          if [ -n "${BASE}" ] && ! git diff --quiet "origin/${BASE}...HEAD" -- bench/gradle-sample/gradle/wrapper/gradle-wrapper.properties bench/gradle-sample/gradle/wrapper/gradle-wrapper.jar .github/policy/gradle-wrapper-jar-sha256.txt; then
-            export GRADLE_SUM_ONLINE=1
-          fi
-          bash .github/agent/tests/auditor-parser-tests.sh
+        run: bash .github/agent/tests/auditor-parser-tests.sh
 
       - name: auditor requirements-matrix suite (REQ-CI-005, a counting step)
         run: bash .github/agent/tests/auditor-matrix-test.sh
@@ -287,92 +196,202 @@ jobs:
           no job holds actions write (REQ-SUP-001 AC30, AC32, AC33)
         run: bash .github/agent/tests/release-age-gone-test.sh
 
-  # REQ-CHAIN-001-AC6, "whose CI verifies" (slice 4b-6). On a pull request that commits .github/policy/rc-proof.json this job requires the change to
-  # be exactly the marker and the removal of the one KR-CUTOVER entry of test-evidence/known-red.json, and verifies the run the marker names with the verifier of the BASE
-  # checkout (bin/marker-pr-gate.py runs `chain-verify.py rc-proof` on the run's artifacts). Any other pull request passes it without a read. Three read permissions, no
-  # secret; a fork's token is read-only and enough. LIMIT: a pull request that also rewrites THIS job is stopped by the workflow-change rule (both reviews and the maintainers'
-  # merge), not by the job; bin/marker-gate-test.sh pins the job's text so an edit fails the suite on the same pull request.
-  marker-gate:
-    name: marker-gate
-    runs-on: ubuntu-latest
-    if: github.event_name == 'pull_request'
+      - name: the version a build of this commit gets
+        if: github.ref_name != 'main'
+        run: bash .github/scripts/version.sh
+      - name: the version script and the VERSION merge rule
+        run: bash bin/version-script-test.sh
+      - name: this workflow file (the checks of CI's own shape)
+        run: bash .github/agent/tests/ci-workflow-test.sh
+      - name: the rescan statement script
+        run: bash bin/rescan-statement-test.sh
+
+      # The candidate's apks (before the amd64-only steps: lint and CodeQL leave files behind, and the build refuses a modified tree): this chip's, built with the code the release chain runs today, handed to the `candidate` job. Nothing is signed.
+      - name: install the pinned Go for the build
+        if: github.ref_name != 'main'
+        run: bash bin/install-scanner.sh go
+      - name: install melange (pinned by checksum)
+        if: github.ref_name != 'main'
+        run: bash bin/install-build-tools.sh melange
+      - name: install crane (pinned by checksum)
+        if: github.ref_name != 'main'
+        run: bash bin/install-scanner.sh crane
+      - name: pull the archive by its committed digest
+        if: github.ref_name != 'main'
+        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
+      - name: unpack the host tools from the archive (bubblewrap for melange's runner)
+        if: github.ref_name != 'main'
+        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools
+      - name: build this chip's apks
+        if: github.ref_name != 'main'
+        run: bash .github/scripts/build.sh apk
+      - name: hand the apks to the candidate job
+        if: github.ref_name != 'main'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: apk-${{ matrix.chip }}
+          path: out
+
+      # amd64 only from here
+      - name: install golangci-lint (pinned)
+        if: matrix.chip == 'amd64'
+        # golangci-lint v2.13.2's prebuilt binary reads export data up to version 4, and Go 1.27.2's compiler writes 5, so it is installed with `go install` under the CI Go
+        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+      - name: golangci-lint (staticcheck, gofmt, goimports, md5/sha1 import ban)
+        if: matrix.chip == 'amd64'
+        run: |
+          gobin="$(go env GOPATH)/bin"; export PATH="$gobin:$PATH"   # the program named literally
+          golangci-lint config verify
+          golangci-lint run ./...
+      - name: install the pinned Go (pinned by checksum)
+        if: matrix.chip == 'amd64'
+        run: bash bin/install-scanner.sh go
+      - name: install govulncheck
+        if: matrix.chip == 'amd64'
+        run: bash bin/install-scanner.sh govulncheck
+      - name: govulncheck (the same judgment as Check)
+        if: matrix.chip == 'amd64'
+        run: python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"
+      - name: initialize CodeQL (the Go code and the workflow files)
+        if: matrix.chip == 'amd64'
+        uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          languages: go, actions
+      - name: autobuild
+        if: matrix.chip == 'amd64'
+        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+      - name: perform CodeQL analysis
+        if: matrix.chip == 'amd64'
+        uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+
+  # One image for both chips from the two chips' apks, scanned by Grype and OSV-Scanner (Amazon Inspector scans at release), then pushed to the private package with its git tag. Findings block at any severity,
+  # with the published VEX document the only exception; a scanner that cannot run is a failure, never a clean pass. Dependabot's push gets a read-only token, so its candidate is built and
+  # scanned and not pushed.
+  candidate:
+    name: candidate
+    needs: build
+    if: join(github.event.commits.*.id, '') != '' && github.ref_name != 'main'   # main never builds
+    runs-on: ubuntu-24.04
     permissions:
-      contents: read
-      actions: read
-      pull-requests: read
+      contents: write    # the candidate's git tag
+      packages: write    # the private candidate package
+    env:
+      PACKAGE: ghcr.io/fosterstack/cache-candidates
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          path: head
           fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: install apko (pinned by checksum)
+        run: bash bin/install-build-tools.sh apko
+      - name: install crane (pinned by checksum)
+        run: bash bin/install-scanner.sh crane
+      - name: pull the archive by its committed digest
+        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          path: base
-          persist-credentials: false
-      - name: the marker pull request's files, and the run its marker names
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          name: apk-amd64
+          path: apk
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk-arm64
+          path: apk
+      - name: assemble both images and the archives
+        run: bash .github/scripts/build.sh image
+      - name: install grype (pinned by checksum)
+        run: bash bin/install-scanner.sh grype
+      - name: install osv-scanner (pinned by checksum)
+        run: bash bin/install-scanner.sh osv-scanner
+      # Each single-arch child is made into a docker-save tar of its own blobs, which both scanners read without a Docker daemon.
+      - name: make a tar of every variant and platform child
         run: |
           set -euo pipefail
-          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files" --jq '.[] | .filename | @json' > changed.txt
-          python3 -I -B base/bin/marker-pr-gate.py --base-dir base --head-dir head --files changed.txt --repository "$GITHUB_REPOSITORY"
+          mkdir -p /tmp/arc
+          : > /tmp/refs.txt
+          for v in production fips; do
+            for arch in amd64 arm64; do
+              ref="ghcr.io/fosterstack/cache:cand-${v}-${arch}"
+              tag="${ref##*:}"
+              ./bin/layout-archive.sh "out/${v}" "${arch}" "/tmp/arc/${tag}.tar" "${ref}" > "/tmp/arc/${tag}.id"
+              echo "${ref}" >> /tmp/refs.txt
+            done
+          done
+          cat /tmp/refs.txt /tmp/arc/*.id
+      - name: Grype scan every image tar and every archive
+        run: |
+          set -euo pipefail
+          grype db update >/dev/null 2>&1 || true
+          echo "## Grype" >> "$GITHUB_STEP_SUMMARY"
+          g() { ./bin/grype-scan.sh "$1" "$2"; }
+          rc=0   # a finding in one image must not hide the rest: every target is scanned
+          while read -r ref; do
+            tag="${ref##*:}"
+            EXPECT_IMAGE_ID="$(awk '{print $4}' "/tmp/arc/${tag}.id")" \
+              g "docker-archive:/tmp/arc/${tag}.tar" "${tag}" || rc=1
+          done < /tmp/refs.txt
+          for a in dist/*.tar.gz; do g "file:${a}" "${a#dist/}" || rc=1; done
+          exit "$rc"
+      - name: OSV-Scanner every image tar and the Go modules
+        run: |
+          set +e -uo pipefail   # every target is scanned before the verdict
+          echo "## OSV-Scanner" >> "$GITHUB_STEP_SUMMARY"
+          rc=0
+          o() { # <label> <variant> <platform> <image|source> <path>...: a finding the published VEX does not except fails; a scanner error or an empty inventory is a scan that did not run
+            local label=$1 variant=$2 platform=$3 kind=$4 c n f flags=(); shift 4
+            [ "$kind" != image ] || flags=(--archive)
+            osv-scanner scan "$kind" "${flags[@]}" --all-vulns --all-packages --format json "$@" > /tmp/osv.json; c=$?
+            n=$(jq '[.results[]?.packages[]?] | length' /tmp/osv.json 2>/dev/null) || n=0
+            f=$(jq '[.results[]?.packages[]?.vulnerabilities[]?] | length' /tmp/osv.json 2>/dev/null) || f=0
+            if [ "$c" -ne 0 ] && [ "$c" -ne 1 ]; then echo "::error::osv-scanner could not scan ${label} (exit ${c})" >&2; rc=2; return; fi
+            if [ "${n:-0}" -eq 0 ]; then echo "::error::osv-scanner found no packages in ${label}" >&2; rc=2; return; fi
+            echo "- ${label}: ${n} packages, ${f} findings, exit ${c}" >> "$GITHUB_STEP_SUMMARY"
+            # osv-scanner can list a finding and still exit 0, and it cannot read VEX: any finding, or an exit 1, is judged against the published VEX, as at release (bin/check-scan.sh)
+            if [ "$c" -eq 1 ] || [ "${f:-0}" -gt 0 ]; then
+              if ! python3 bin/check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json --report /tmp/osv.json ${variant:+--variant "$variant"} ${platform:+--platform "$platform"}; then
+                echo "::error::osv-scanner: ${label} has findings the published VEX does not except" >&2
+                jq -r '.results[]?.packages[]? | select((.vulnerabilities // []) | length > 0) | "  " + .package.name + "@" + .package.version + ": " + ([.vulnerabilities[].id] | join(" "))' /tmp/osv.json >&2
+                [ "$rc" -eq 0 ] && rc=1
+              fi
+            fi
+          }
+          while read -r ref; do
+            tag="${ref##*:}"   # cand-<variant>-<arch>
+            v="${tag#cand-}"
+            o "${tag}" "${v%-*}" "linux/${tag##*-}" image "/tmp/arc/${tag}.tar"
+          done < /tmp/refs.txt
+          o "go.mod" "" "" source go.mod   # one call per module: a module with an empty inventory fails on its own
+          o "tools/requirements/go.mod" "" "" source tools/requirements/go.mod
+          exit "$rc"
+      # The push comes last, after both scanners passed.
+      - name: push the candidate images to the private package
+        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(bash .github/scripts/version.sh)
+          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
+          skopeo copy --all "oci:out/production" "docker://${PACKAGE}:${version}"
+          skopeo copy --all "oci:out/fips" "docker://${PACKAGE}:${version}-fips"
+      - name: push the candidate's git tag
+        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
+        run: git push origin "HEAD:refs/tags/$(bash .github/scripts/version.sh)"
 
-  # REQ-SUP-001-AC38: the pull-request pin scan is gone, so the exact-version rule for `go install` is judged here, on push to main, and a patch release
-  # (required-checks.json) waits for a success of it on its commit. No network, no token.
-  go-exact-pins:
-    name: go-exact-pins
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+  # The required check of the merge: one per chip, green only when the chip's build and the candidate's scans are. Nothing runs here but the verdict. main never builds a candidate.
+  ci:
+    name: ci (${{ matrix.chip }})
+    needs: [build, candidate]
+    if: ${{ always() && join(github.event.commits.*.id, '') != '' }}
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        chip: [amd64, arm64]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: every go install is at an exact version
-        run: python3 .github/agent/supply-chain/pin-audit.py --go-exact-only
-
-  requirements:
-    name: requirements
-    if: github.event_name == 'push'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # full history: verify-freeze reads the requirements file AS OF each baseline's fixed
-          # commit (row 80), e.g. 326c459 for v0.2.1
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          check-latest: true
-      # The validator's own regression suite runs FIRST. `run . check`
-      # exercises the validator against the real baseline only; the tests
-      # cover the inputs the baseline doesn't contain (omitted status,
-      # malformed dates, second documents, deprecations), and the nested
-      # module is excluded from the product CI's `go test ./...`, so
-      # without this step they execute nowhere in CI (round-2 review,
-      # finding 2 — proven by a deliberate failure in a disposable copy).
-      - name: validator regression tests
-        run: go -C tools/requirements test -race -shuffle=on ./...
-      - name: validate requirements and matrix freshness
-        run: go -C tools/requirements run . check
-      # R07 + row 80: the frozen release baseline must stay consistent with
-      # the requirements file AS OF ITS FIXED COMMIT (exact hash + complete
-      # blocking set) - never main's current file, so editing requirements on
-      # main never turns it red, while a hand-edited freeze is still caught
-      # here, in PR CI.
-      - name: frozen baseline consistency (approval-agnostic)
-        run: go -C tools/requirements run . verify-freeze v0.2.1
-      # Repeatable regressions for the daily image rescan's merge,
-      # classification and platform-enumeration logic (audit B04d/B04e/B04f):
-      # the extracted bin/rescan-statement.py is exercised against real
-      # CLI-shaped fixtures (Snyk OS/application/mixed, Trivy/Grype
-      # clean/finding/error/malformed, finding+operational-exit, and the
-      # multi-arch/null-platform/empty-arch/unknown/single-image enumeration
-      # cases), so a scanner-evidence regression is caught in PR CI. Pure
-      # python3 + jq — no network, gh or scanners.
-      - name: daily-rescan merge/classification/enumeration regressions
-        run: bash bin/rescan-statement-test.sh
+      - name: the build and the candidate's scans are green
+        env:
+          BUILD: ${{ needs.build.result }}
+          CANDIDATE: ${{ needs.candidate.result }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          want=success; [ "$BRANCH" != main ] || want=skipped
+          [ "$BUILD" = success ] || { echo "::error::the build is ${BUILD}" >&2; exit 1; }
+          [ "$CANDIDATE" = "$want" ] || { echo "::error::the candidate is ${CANDIDATE}, not ${want}" >&2; exit 1; }

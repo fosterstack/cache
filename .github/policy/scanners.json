@@ -25,10 +25,10 @@
     "Analysis; Trivy and Snyk are removed from the rescan, scanner-panel rules",
     "of Oct 2, rule 1) and is NOT this list; the daily rescan of the published",
     "release (same workflow) still reads 'scanners' from this file.",
-    "Row 57 (owner, Sep 24; part B, Sep 28): the PR GATE (scan.yml) is its own",
-    "list, `pr_gate`: Grype + Amazon Inspector (inspector-sbomgen SBOM sent to",
-    "inspector-scan:ScanSbom by OIDC role assumption; no stored secret). Trivy",
-    "and OSV-Scanner leave the PR gate; govulncheck stays the Go authority.",
+    "Row 57 (owner, Sep 24; part B, Sep 28), changed by the owner (2026-12-06-scanners-by-stage): the CI GATE (the candidate job of ci.yml) is its own",
+    "list, `pr_gate`: Grype + OSV-Scanner. Amazon Inspector (inspector-sbomgen SBOM sent to",
+    "inspector-scan:ScanSbom by OIDC role assumption) is not in CI: it scans at release. Trivy",
+    "leaves the CI gate; govulncheck stays the Go authority.",
     "`source_scanners` (advisor Oct 12, ruling G): the Go source scan of the release chain's",
     "Check stage, run once on the tagged checkout by bin/check-govulncheck.py; its",
     "stream is a product of the scanners record that Release binds and hands to the",
@@ -39,5 +39,5 @@
   ],
   "scanners": [ "grype", "osv-scanner" ],
   "source_scanners": [ "govulncheck" ],
-  "pr_gate": [ "grype", "inspector" ]
+  "pr_gate": [ "grype", "osv-scanner" ]
 }

@@ -5,7 +5,7 @@
   oci-digest.py unpack TAR DIR DIGEST MANIFESTS   write the image as an OCI layout DIRECTORY at DIR (deterministic), the index
                                           digest (one line) to DIGEST and "<arch> sha256:<hex>" lines to MANIFESTS
   oci-digest.py make-view REC ARCHIVE VIEW        link the archive's apks and its recorded index into VIEW/<arch>/
-  oci-digest.py render-config CONFIG OUT VERSION  CONFIG with @FSCACHE_VERSION@ replaced
+  oci-digest.py render-config CONFIG OUT VERSION LABELVERSION REVISION   CONFIG with @FSCACHE_VERSION@ and the image labels filled
   oci-digest.py lock compare|arch-check|verify-archive|evidence ...   the lock-file checks of the image build
   oci-digest.py check-keys REC DIR        the keyring directory holds exactly the recorded keys
   oci-digest.py check-index REC ARCHIVE   print "<arch><TAB><path>" of the recorded package index per architecture
@@ -339,10 +339,18 @@ def make_view(rec, archive, view):
         os.symlink(idx[a], os.path.join(view, a, "APKINDEX.tar.gz"))
 
 
-def render_config(config, out, version):
-    """the apko config with @FSCACHE_VERSION@ replaced by the apk version"""
+IMAGE_LABELS = {"@FSCACHE_TITLE@": "cache", "@FSCACHE_URL@": "https://github.com/fosterstack/cache",
+                "@FSCACHE_DESCRIPTION@": "Self-hosted remote build cache for Gradle and Maven", "@FSCACHE_LICENSES@": "MIT"}
+
+
+def render_config(config, out, version, label_version, revision):
+    """the apko config with @FSCACHE_VERSION@ replaced by the apk version and the image labels filled: fixed values from the
+    repository, the version the image carries and the commit hash; each label is a quoted string, and none is a time"""
     with open(config, newline="") as fh:
         text = fh.read()
+    labels = dict(IMAGE_LABELS, **{"@FSCACHE_LABEL_VERSION@": label_version, "@FSCACHE_REVISION@": revision})
+    for name, value in labels.items():
+        text = text.replace(name, json.dumps(value))
     with open(out, "w", newline="") as fh:
         fh.write(text.replace("@FSCACHE_VERSION@", version))
 
@@ -685,7 +693,7 @@ def check_config(path):
     if re.search(r"[^\x20-\x7e\n]", text):   # pure printable ASCII and LF: YAML also breaks lines at U+0085, U+2028 and U+2029, tabs and CR are not plain
         refuse("holds a character outside printable ASCII and newline (a tab, a carriage return or a Unicode line break is not part of the plain grammar)")
     PLAIN = r"[A-Za-z0-9_./@=+-]+"
-    KEY = r"[A-Za-z0-9_-]+"
+    KEY = r"[A-Za-z0-9_.-]+"   # a dot too: the label names
     forms = (r"\s*", r"\s*#.*", r"\s*%s:\s*" % KEY, r"\s*%s:\s+%s\s*" % (KEY, PLAIN), r"\s*- %s\s*" % PLAIN, r"\s*- %s:\s+%s\s*" % (KEY, PLAIN))
     repos, in_block, indent, blocks = [], False, None, 0
     for n, ln in enumerate(text.split("\n"), 1):
@@ -766,6 +774,9 @@ def abs_file(path):
 
 
 def apk_version(version):
+    base, _, hash_ = version.partition("-g")
+    if hash_:
+        return "%s_git%d" % (base, int(hash_, 16))
     return version.replace("-rc.", "_rc", 1).replace("-rc", "_rc", 1)
 
 
@@ -949,8 +960,8 @@ def main():
             fh.write("".join(l + "\n" for l in lines if not l.startswith("index ")))
     elif len(a) == 4 and a[0] == "make-view":
         make_view(a[1], a[2], a[3])
-    elif len(a) == 4 and a[0] == "render-config":
-        render_config(a[1], a[2], a[3])
+    elif len(a) == 6 and a[0] == "render-config":
+        render_config(*a[1:])
     elif len(a) == 2 and a[0] == "check-config":
         check_config(a[1])
     elif len(a) >= 1 and a[0] == "lock":
@@ -971,7 +982,7 @@ def main():
         print("\n".join(read_digests(a[0])[0]))
     else:
         print("usage: oci-digest.py TAR | unpack TAR DIR DIGEST MANIFESTS | make-view REC ARCHIVE VIEW | "
-            "render-config CONFIG OUT VERSION | check-keys REC DIR | check-index REC ARCHIVE | render-date EPOCH "
+            "render-config CONFIG OUT VERSION LABELVERSION REVISION | check-keys REC DIR | check-index REC ARCHIVE | render-date EPOCH "
             "| base-lock-victim LOCK SCRIPT "
             "| " + " | ".join(sorted(DECISIONS)) + " ...", file=sys.stderr)
         sys.exit(2)

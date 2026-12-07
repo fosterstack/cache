@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# proves: REQ-IMAGE-001-AC1, REQ-IMAGE-001-AC2, REQ-IMAGE-001-AC3, REQ-IMAGE-001-AC4, REQ-IMAGE-001-AC5, REQ-IMAGE-001-AC6, REQ-IMAGE-001-AC7, REQ-IMAGE-001-AC8, REQ-IMAGE-001-AC9, REQ-IMAGE-001-AC10, REQ-IMAGE-001-AC11, REQ-IMAGE-001-AC12, REQ-IMAGE-001-AC15, REQ-BUILDTOOLS-002-AC1, REQ-BUILDTOOLS-002-AC2, REQ-BUILDTOOLS-002-AC3
+# proves: REQ-IMAGE-001-AC17, REQ-IMAGE-001-AC18, REQ-IMAGE-001-AC19, REQ-IMAGE-001-AC20, REQ-IMAGE-001-AC1, REQ-IMAGE-001-AC2, REQ-IMAGE-001-AC3, REQ-IMAGE-001-AC4, REQ-IMAGE-001-AC5, REQ-IMAGE-001-AC6, REQ-IMAGE-001-AC7, REQ-IMAGE-001-AC8, REQ-IMAGE-001-AC9, REQ-IMAGE-001-AC10, REQ-IMAGE-001-AC11, REQ-IMAGE-001-AC12, REQ-IMAGE-001-AC15, REQ-BUILDTOOLS-002-AC1, REQ-BUILDTOOLS-002-AC2, REQ-BUILDTOOLS-002-AC3
 # Tests of the PR: apko configs, image assembly, lock and sealed-build proofs, OCI index digest.
 # Split mechanically from the original suite: the sections between the markers are copied byte for byte, the harness is
 # bin/melange-apko-lib.sh. Every assertion runs offline against PATH stubs; nothing here calls a real sudo, sysctl,
 # unshare, melange or apko (the harness refuses to run on a non-Linux host unless the stubs are in front).
 . "$(cd "$(dirname "$0")" && pwd)/melange-apko-lib.sh"
 cd "$root"
+export FSCACHE_REVISION=0123456789abcdef0123456789abcdef01234567   # a valid commit hash: assemble-image.sh refuses a run without one (REQ-IMAGE-001-AC19)
 unset GITHUB_ACTIONS   # the suite is the same on a runner (where it is set) and on a workstation
 # The production scripts have NO test hook (REQ-IMAGE-001-AC12): the tests below run a COPY of bin/assemble-image.sh in which exactly the lines ending
 # in TEST-SUBST are replaced (tool locations, the /work directory, the render directory), inside a FIXTURE REPOSITORY ROOT ($work/air) whose build/
@@ -283,7 +284,7 @@ real_apko=$(command -v apko 2> /dev/null || true)   # the PATH of this shell is 
 case $(${real_apko:+"$real_apko"} version 2> /dev/null) in *"GitVersion:    v1.4.6"*) ;; *) real_apko= ;; esac
 nologin_src() { python3 -I - "$1" <<'PY'
 import re, sys, yaml
-d = yaml.safe_load(open(sys.argv[1]))
+d = yaml.safe_load(re.sub(r"(?m)^(\s+[A-Za-z0-9_.-]+:\s+)(@FSCACHE_[A-Z_]+@)\s*$", r'\1"\2"', open(sys.argv[1]).read()))
 us = [u for u in d["accounts"]["users"] if u["username"] == "nonroot"]
 assert len(us) == 1 and re.fullmatch(r"/(usr/)?sbin/nologin", str(us[0].get("shell", ""))), us
 PY
@@ -293,8 +294,8 @@ nologin_layer() { # nologin_layer RECIPE: apko 1.4.6 builds a minimal rootfs fro
   mkdir -p "$d/repo/x86_64" || return 1
   : > "$d/APKINDEX" && tar -C "$d" -czf "$d/repo/x86_64/APKINDEX.tar.gz" APKINDEX || return 1
   python3 -I - "$f" "$d" <<'PY' || return 1
-import sys, yaml
-d = yaml.safe_load(open(sys.argv[1]))
+import re, sys, yaml
+d = yaml.safe_load(re.sub(r"(?m)^(\s+[A-Za-z0-9_.-]+:\s+)(@FSCACHE_[A-Z_]+@)\s*$", r'\1"\2"', open(sys.argv[1]).read()))
 cfg = {"contents": {"repositories": [sys.argv[2] + "/repo"], "keyring": [], "packages": []}, "accounts": d["accounts"], "archs": ["x86_64"]}
 yaml.safe_dump(cfg, open(sys.argv[2] + "/cfg.yaml", "w"))
 PY
@@ -346,7 +347,7 @@ t "AC12" "the restricted directory holds the coreutils and uname and none of pyt
 # rp_ai <air> <out> [args...]: the wrapper of that fixture root, started with the restricted search path
 rp_wrapper() { sed "s#^air=\"[^\"]*\"#air=\"$1\"#" "$work/ai.sh" >"$2"; chmod +x "$2"; }
 rp_ai() { local w=$1 out=$2; shift 2; : >"$CALLS"
-  env -i PATH="$rpd" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
+  env -i PATH="$rpd" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE FSCACHE_REVISION="$FSCACHE_REVISION" STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
     TEST_SUDO="$rpw/sudo" TEST_UNSHARE="$rpw/unshare" TEST_APKO="$rpw/apko" "$w" "${ai_args[@]}" --out "$out" "$@" >"$work/rp.log" 2>&1 </dev/null; echo $? >"$work/rp.rc"; }
 rp_out=$(mo); rp_ai "$work/ai.sh" "$rp_out"
 t "AC12" "assemble-image.sh: the control run with PATH holding only the coreutils completes (exit 0, a digest is written)" bash -c "[ \"\$(cat '$work/rp.rc')\" = 0 ] && [ -s '$rp_out/production.digest' ]"
@@ -369,7 +370,7 @@ PYM
   rm -rf "$work/rp-open-$v"; restricted_path_dir "$work/rp-open-$v" $IMG_RP_CORE && ln -s "$stubs/uname" "$work/rp-open-$v/uname" \
     && if [ "$tool" = python3 ]; then ln -s "$(command -v python3)" "$work/rp-open-$v/python3"; else ln -s "$rpw/$tool" "$work/rp-open-$v/$tool"; fi
   mo_=$(mo); : >"$CALLS"
-  env -i PATH="$work/rp-open-$v" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
+  env -i PATH="$work/rp-open-$v" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE FSCACHE_REVISION="$FSCACHE_REVISION" STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
     TEST_SUDO="$rpw/sudo" TEST_UNSHARE="$rpw/unshare" TEST_APKO="$rpw/apko" "$work/ai-mut-$v.sh" "${ai_args[@]}" --out "$mo_" >"$work/rp.log" 2>&1 </dev/null; echo $? >"$work/rp.rc"
   t "AC12" "assemble-image.sh: with the tool on the search path the same $tool mutant completes (so the restricted path is what makes it fail)" bash -c "[ \"\$(cat '$work/rp.rc')\" = 0 ] && [ -s '$mo_/production.digest' ]"
 done
@@ -383,7 +384,7 @@ rp_proof() { # <lp|sp> <fixture root> <search path> <out dir>: the proof's wrapp
   local k=$1 a=$2 p=$3 o=$4; local -a args; if [ "$k" = lp ]; then args=("${rp_lp_args[@]}"); else args=("${rp_sp_args[@]}"); fi
   : >"$CALLS"
   # the fixture records and config the assembler reads are the real build/ copy's: put the fixture's in (as the old --apko-config/--*-record options did)
-  env -i PATH="$p" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
+  env -i PATH="$p" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE FSCACHE_REVISION="$FSCACHE_REVISION" STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
     FAKE_UNAME=x86_64 STUB_REQUIRE_REPO=1 ImageOS=ubuntu24 ImageVersion=20261004.327.1 FSCACHE_ROOT="$root" \
     STUB_BUILDINFO="$STUB_BUILDINFO" STUB_GOVM_FILE="$STUB_GOVM_FILE" \
     TEST_SUDO="$rpw/sudo" TEST_UNSHARE="$rpw/unshare" TEST_APKO="$rpw/apko" TEST_MELANGE="$rpw/melange" TEST_GO="$rpw/go" TEST_SHA256SUM="$rpw/sha256sum" \
@@ -672,6 +673,11 @@ fixed12 version=0.3.0-rc1; sr "rule 24" "assemble --version 0.3.0-rc1 looks for 
 apk-valid version) in the melange repo" 'fscache-0.3.0_rc1-r0\.apk' "${aie[@]}" "$AI" "${w12[@]}"
 fixed12 version=0.0.0-rc.1; sr "rule 24" "assemble --version 0.0.0-rc.1 (the snapshot) looks for the apk \
 fscache-0.0.0_rc1-r0.apk in the melange repo" 'fscache-0.0.0_rc1-r0\.apk' "${aie[@]}" "$AI" "${w12[@]}"
+# REQ-IMAGE-001-AC9 widened: X.Y.Z-g<12 lowercase hex> is a version too; its apk is written _git<N> (N the 12 hex digits as one decimal)
+for gv in 0.4.0-g00000000000a:0.4.0_git10 0.4.0-gffffffffffff:0.4.0_git281474976710655 0.4.0-g000000000000:0.4.0_git0 10.20.30-g0123456789ab:10.20.30_git1250999896491; do
+  fixed12 version="${gv%%:*}"; sr "rule 24" "assemble --version ${gv%%:*} looks for the apk fscache-${gv##*:}-r0.apk in the melange repo" "fscache-${gv##*:}-r0\\.apk" "${aie[@]}" "$AI" "${w12[@]}"; done
+for v in 0.4.0-g00000000000 0.4.0-g0000000000000 0.4.0-g00000000000A 0.4.0-g0x0000000000 0.4.0-gg00000000000 04.4.0-g00000000000a v0.4.0-g00000000000a 0.4.0-g.00000000000a 0.4.0-g.abc 0.4.0-g 0.4.0-G00000000000a 0.4.0-g00000000000a-rc1 0.4.0-rc1-g00000000000a 0.4.0-g00000000000a1 0.0.0-g00000000000a.1 $'0.4.0-g00000000000a\n' ' 0.4.0-g00000000000a'; do
+  fixed12 version="$v"; sr "rule 24" "assemble refuses --version '$v'" 'version' "${aie[@]}" "$AI" "${w12[@]}"; done
 # R10: a SOURCE_DATE_EPOCH too large to be a date is exit 2, not a traceback
 sr "rule 31" "assemble refuses a SOURCE_DATE_EPOCH too large to be a date" SOURCE_DATE_EPOCH env STUB_LOCK="$FL" SOURCE_DATE_EPOCH=99999999999999999999 "$AI" "${ai_args[@]}" --out "$(mo)"
 # M3 (rule 33): the full lock equals the base lock but one package differs between architectures -> arch-check stops the build
@@ -1608,7 +1614,7 @@ printf '#!/bin/sh\necho "$0 $*" >>"$TRIP_LOG"\nexit 0\n' >"$work/trip.sh"; chmod
 trip_env=(TEST_PY3="$work/trip.sh" TEST_SUDO="$work/trip.sh" TEST_UNSHARE="$work/trip.sh" TEST_APKO="$work/trip.sh" TEST_GIT="$work/trip.sh" TEST_MELANGE="$work/trip.sh" TEST_GO="$work/trip.sh" TEST_SHA256SUM="$work/trip.sh" TRIP_LOG="$work/trip.log")
 early() { # <script> <cwd> <args...>: the copy, started by absolute path, PATH an empty directory, every tool a tripwire; $work/early.rc, .log and trip.log
   local sc=$1 cwd=$2; shift 2; : >"$work/trip.log"
-  ( cd "$cwd" && env -i PATH="$nopath" HOME="$work" SOURCE_DATE_EPOCH=$SDE ImageOS=ubuntu24 ImageVersion=1 "${trip_env[@]}" "$bash_abs" "$sc" "$@" ) >"$work/early.log" 2>&1 </dev/null; echo $? >"$work/early.rc"; }
+  ( cd "$cwd" && env -i PATH="$nopath" HOME="$work" SOURCE_DATE_EPOCH=$SDE FSCACHE_REVISION="$FSCACHE_REVISION" ImageOS=ubuntu24 ImageVersion=1 "${trip_env[@]}" "$bash_abs" "$sc" "$@" ) >"$work/early.log" 2>&1 </dev/null; echo $? >"$work/early.rc"; }
 early "$air/bin/assemble-image.sh" "$air" --variant production --version v0.3.0 --archive /x --melange-repo /x --keyring-dir /x --out /x
 t "AC9" "assemble-image.sh: a bad --version is refused (exit 2, names the version) before ANY tool: no external command is found and no fixed-path tool is called (tripwires)" bash -c "test \"\$(cat '$work/early.rc')\" = 2 && grep -q 'v0.3.0' '$work/early.log' && ! grep -qi 'not found' '$work/early.log' && test ! -s '$work/trip.log'"
 # the tripwire is not vacuous: a mutant that runs the fixed-path python before the version guard is seen
@@ -1621,6 +1627,31 @@ open(p, "w").write(s[:k] + '"$PY3" -I -B -c 0   # mutant: a fixed-path tool befo
 PYM
 early "$am/bin/assemble-image.sh" "$am" --variant production --version v0.3.0 --archive /x --melange-repo /x --keyring-dir /x --out /x
 t "AC9" "...and the tripwire sees a fixed-path python call placed before the version guard (a mutant), though PATH is empty and the refusal text is unchanged" bash -c "test \"\$(cat '$work/early.rc')\" = 2 && test -s '$work/trip.log'"
+# the grammar splice: a mutant that widens the shell regex is seen. Each mutant of the guard line must let its widened version past the
+# guard (a tripwire tool is then called); the same mutant still refuses a version that is not widened. A mutant that changes nothing is a fault of the test.
+gm_() { # <name> <python expression on s, the line of the guard> <version the mutant must let through>
+  : >"$work/trip.log"; local mc="$work/air-g-$1"; rm -rf "$mc"; cp -RP "$air" "$mc"; rm -f "$mc/bin/assemble-image.sh"; cp "$air/bin/assemble-image.sh" "$mc/bin/assemble-image.sh"
+  python3 - "$mc/bin/assemble-image.sh" "$2" <<'PYM' || return 1
+import sys
+p, expr = sys.argv[1], sys.argv[2]
+s = open(p).read(); k = s.index("[[ $version =~ "); e = s.index("\n", k); line = s[k:e]
+new = eval(expr)
+assert new != line, "the mutant changed nothing"
+open(p, "w").write(s[:k] + new + s[e:])
+PYM
+  early "$mc/bin/assemble-image.sh" "$mc" --variant production --version "$3" --archive /x --melange-repo /x --keyring-dir /x --out /x; }
+gm_ any '"[[ $version =~ ^.*$ ]] \\"' v0.4.0-g00000000000a
+t "AC9" "a mutant whose regex is ^.*$ (anything) lets v0.4.0-g00000000000a past the guard (a tripwire tool is called)" test -s "$work/trip.log"
+gm_ upper 'line.replace("0-9a-f", "0-9a-fA-F")' 0.4.0-g00000000000A
+t "AC9" "a mutant that widens the hex class to uppercase lets 0.4.0-g00000000000A past the guard" test -s "$work/trip.log"
+gm_ len11 'line.replace("{12}", "{11,12}")' 0.4.0-g00000000000
+t "AC9" "a mutant that widens the hex length to 11 lets 0.4.0-g00000000000 past the guard" test -s "$work/trip.log"
+gm_ len13 'line.replace("{12}", "{12,13}")' 0.4.0-g0000000000000
+t "AC9" "a mutant that widens the hex length to 13 lets 0.4.0-g0000000000000 past the guard" test -s "$work/trip.log"
+gm_ dot 'line.replace("-g", "-g[.]?", 1)' 0.4.0-g.00000000000a
+t "AC9" "a mutant that allows a dot after -g lets 0.4.0-g.00000000000a past the guard" test -s "$work/trip.log"
+gm_ lead 'line.replace("^(0|[1-9][0-9]*)", "^([0-9]+)", 1)' 04.4.0-g00000000000a
+t "AC9" "a mutant that allows a leading zero in X lets 04.4.0-g00000000000a past the guard" test -s "$work/trip.log"
 for sc in assemble-image lock-proof sealed-proof; do
   early "$air/bin/$sc.sh" "$work" --variant production
   t "AC10" "$sc.sh run from another working directory is refused (exit 2, names the repository root) before ANY tool (no external command found, no fixed-path tool called)" bash -c "test \"\$(cat '$work/early.rc')\" = 2 && grep -qi 'repository root' '$work/early.log' && ! grep -qi 'not found' '$work/early.log' && test ! -s '$work/trip.log'"
@@ -1807,11 +1838,11 @@ fi
 nogrep "chain" "assemble-image.sh never assigns PATH, IFS, BASH_ENV, ENV, LD_* or PYTHON* (production file)" '(^|[^A-Za-z_$])(export +)?(PATH|IFS|BASH_ENV|ENV|LD_[A-Z_]+|PYTHON[A-Z_]*)=' "$AI_PROD"
 nogrep "chain" "assemble-image.sh runs no python -c and no python heredoc, however the interpreter is written (python3, \$PY3)" '(python3?|"?\$PY3"?)( +-[IBEsS])* +-c[ =]|(python3?|"?\$PY3"?)( +-[IBEsS])* +-( |$)|<<.?PY' "$AI_PROD"
 # B6 (seat B): every python call keeps -I -B, and the scripts read no caller variable beyond the closed list
-t "AC12" "in the four image scripts every python invocation through \$PY3 is '\"\$PY3\" -I -B', and no variable is read that the script does not assign, outside SOURCE_DATE_EPOCH, ImageOS and ImageVersion" python3 - "$root" <<'P'
+t "AC12" "in the four image scripts every python invocation through \$PY3 is '\"\$PY3\" -I -B', and no variable is read that the script does not assign, outside SOURCE_DATE_EPOCH, FSCACHE_REVISION (the commit hash of the image labels, REQ-IMAGE-001-AC19), ImageOS and ImageVersion" python3 - "$root" <<'P'
 import re, sys
 root = sys.argv[1]
 bad = []
-SPECIAL = {"SOURCE_DATE_EPOCH", "ImageOS", "ImageVersion", "BASH_SOURCE", "BASH_VERSINFO", "PWD", "OLDPWD", "HOME", "LINENO", "OPTARG"}
+SPECIAL = {"SOURCE_DATE_EPOCH", "FSCACHE_REVISION", "ImageOS", "ImageVersion", "BASH_SOURCE", "BASH_VERSINFO", "PWD", "OLDPWD", "HOME", "LINENO", "OPTARG"}
 for name in ("assemble-image.sh", "lock-proof.sh", "sealed-proof.sh", "apko-lock.sh"):
     s = open("%s/bin/%s" % (root, name)).read()
     code = "\n".join(l for l in s.split("\n") if not l.lstrip().startswith("#"))
@@ -1928,7 +1959,7 @@ t "AC5" "apko-lock.sh verify-archive with a NON-EMPTY lock against an absent arc
 # needing an earlier assignment), and the check is shown to see three mutations
 cat >"$work/closed.py" <<'P'
 import re, sys
-SPECIAL = {"SOURCE_DATE_EPOCH", "ImageOS", "ImageVersion", "BASH_SOURCE", "BASH_VERSINFO", "PWD", "LINENO", "RANDOM", "PIPESTATUS", "BASH_REMATCH", "FUNCNAME"}   # the shell sets these itself; OPTARG, OLDPWD and the like are importable and not exempt
+SPECIAL = {"SOURCE_DATE_EPOCH", "FSCACHE_REVISION", "ImageOS", "ImageVersion", "BASH_SOURCE", "BASH_VERSINFO", "PWD", "LINENO", "RANDOM", "PIPESTATUS", "BASH_REMATCH", "FUNCNAME"}   # the shell sets these itself; OPTARG, OLDPWD and the like are importable and not exempt
 ASSIGN = re.compile(r"(?<![A-Za-z0-9_$])([A-Za-z_][A-Za-z0-9_]*)\+?=")
 def strip(code):
     out = []
@@ -2006,7 +2037,7 @@ def leaks(code):
                     bad.append("%s is read in an arithmetic expression before any assignment: %s" % (v, ln.strip()[:80]))
     for m in re.finditer(r"os\.environ(?:\.get\(|\[)\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]|os\.getenv\(\s*['\"]([A-Za-z_][A-Za-z0-9_]*)['\"]", code):
         v = m.group(1) or m.group(2)
-        if v not in ("ImageOS", "ImageVersion", "SOURCE_DATE_EPOCH"):
+        if v not in ("ImageOS", "ImageVersion", "SOURCE_DATE_EPOCH", "FSCACHE_REVISION"):
             bad.append("embedded python reads the environment variable %s" % v)
     return bad
 if __name__ == "__main__":
@@ -2029,6 +2060,9 @@ if __name__ == "__main__":
                        ("a function-local self-default", base + "f() { local zzf=${zzf:-x} rc; }\n"),
                        ("an arithmetic read of a caller variable", base.replace("set -euo pipefail\n", "set -euo pipefail\nzzn=$((CALLER_COUNT + 1))\n", 1)),
                        ("a test -v introspection", base.replace("set -euo pipefail\n", "set -euo pipefail\nif test -v AUDIT_SKIP_BUILD; then exit 0; fi\n", 1)),
+                       ("a read of another FSCACHE_ variable", base.replace("set -euo pipefail\n", "set -euo pipefail\nfoo=$FSCACHE_REVISION_EXTRA\n", 1)),
+                       ("a default read of another FSCACHE_ variable", base.replace("set -euo pipefail\n", "set -euo pipefail\nfoo=${FSCACHE_LABELS:-x}\n", 1)),
+                       ("an embedded python read of another FSCACHE_ variable", base.replace("set -euo pipefail\n", "set -euo pipefail\n: \"$(os.environ.get('FSCACHE_OTHER'))\"\n", 1)),
                        ("a read of OPTARG", base.replace("set -euo pipefail\n", "set -euo pipefail\n: \"${OPTARG:-}\"\n", 1)),
                        ("a read of an array that no assignment, read -a or mapfile fills",
                         base.replace("set -euo pipefail\n", "set -euo pipefail\necho \"${zzarr[@]}\"\n", 1)),
@@ -2037,7 +2071,7 @@ if __name__ == "__main__":
             print("the check does not see %s" % label); rc = 1
     sys.exit(rc)
 P
-t "AC12" "the four image scripts read no caller variable beyond SOURCE_DATE_EPOCH, ImageOS and ImageVersion (read-order check over every identifier, function bodies and embedded python included), and the check sees six mutations: lowercase and uppercase reads, self-referential defaults, a function-local default, an initialisation from the inherited value, an embedded environment read" python3 "$work/closed.py" "$root"
+t "AC12" "the four image scripts read no caller variable beyond SOURCE_DATE_EPOCH, FSCACHE_REVISION, ImageOS and ImageVersion (read-order check over every identifier, function bodies and embedded python included), and the check sees its mutations, among them a read of any other FSCACHE_ variable and of an environment name next to FSCACHE_REVISION: lowercase and uppercase reads, self-referential defaults, a function-local default, an initialisation from the inherited value, an embedded environment read" python3 "$work/closed.py" "$root"
 # B1 (seat B): a live address spelled with an escape sequence or quoting in the YAML is refused before any apko call
 printf 'contents:\n  repositories:\n    - /work/archive\n    - "\\u0068ttps://packages.wolfi.dev/os"\n  keyring:\n    - /work/keyring/wolfi-signing.rsa.pub\n  packages:\n    - tzdata\n' >"$work/esc.yaml"
 sr "rule 26" "assemble refuses a config whose repository scalar spells a live address with an escape sequence (\\u0068ttps://...), before any apko call" 'live repository|escape' "${aie[@]}" "$AI" "${ai_args[@]}" --apko-config "$work/esc.yaml" --out "$(mo)"
@@ -2089,13 +2123,13 @@ open(p, "w").write("\n".join(lines))
 PYM
   rp_wrapper "$am" "$am/ai.sh"
   : >"$CALLS"
-  env -i PATH="$rpd" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
+  env -i PATH="$rpd" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE FSCACHE_REVISION="$FSCACHE_REVISION" STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
     TEST_SUDO="$rpw/sudo" TEST_UNSHARE="$rpw/unshare" TEST_APKO="$rpw/apko" "$@" "$am/ai.sh" "${ai_args[@]}" --out "$(mo)" >"$work/site.log" 2>&1 </dev/null; echo $? >"$work/site.rc"; }
 rp_site "$air" 'net-probe.py' PY3 python3 STUB_NETATTEMPT=1
 t "AC5" "the namespace probe's own python call: with python3 bare the network failure is NOT classified as exit 4 under the restricted path (the probe never ran)" bash -c "test \"\$(cat '$work/site.rc')\" != 4"
 rp_site "$air" 'net-probe.py' SUDO true STUB_NETATTEMPT=1
 : >"$CALLS"
-env -i PATH="$rpd" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
+env -i PATH="$rpd" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE FSCACHE_REVISION="$FSCACHE_REVISION" STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
   TEST_SUDO="$rpw/sudo" TEST_UNSHARE="$rpw/unshare" TEST_APKO="$rpw/apko" STUB_NETATTEMPT=1 "$work/ai.sh" "${ai_args[@]}" --out "$(mo)" >"$work/site.log" 2>&1 </dev/null; echo $? >"$work/site.rc"
 t "AC5" "the unmutated assembler under the restricted path classifies the same network failure as exit 4 (the probe ran through its fixed paths)" bash -c "test \"\$(cat '$work/site.rc')\" = 4"
 rp_site "$air" 'rm -rf "$tmp"' SUDO sudo STUB_LOCKED_CACHE=1
@@ -2103,7 +2137,7 @@ site_cache=$(grep -Eo -- '--cache-dir [^ ]+' "$CALLS" | tail -1 | cut -d' ' -f2)
 t "AC12" "the cleanup fallback (a tree the user cannot remove): with sudo called bare there the privileged removal is not made (no 'sudo ... rm -rf' call) although the assembly's own status is unchanged (0): the site is reached and is what the mutant breaks" bash -c "test -n '$site_cache' && test -d '$site_cache' && test \"\$(cat '$work/site.rc')\" = 0 && ! grep -q '^sudo .*rm -rf' '$CALLS'"
 chmod -R u+w "$(dirname "$site_cache")" 2>/dev/null; rm -rf "$(dirname "$site_cache")"
 : >"$CALLS"
-env -i PATH="$rpd" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
+env -i PATH="$rpd" HOME="$work" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE FSCACHE_REVISION="$FSCACHE_REVISION" STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" \
   TEST_SUDO="$rpw/sudo" TEST_UNSHARE="$rpw/unshare" TEST_APKO="$rpw/apko" STUB_LOCKED_CACHE=1 "$work/ai.sh" "${ai_args[@]}" --out "$(mo)" >"$work/site.log" 2>&1 </dev/null; echo $? >"$work/site.rc"
 site_cache2=$(grep -Eo -- '--cache-dir [^ ]+' "$CALLS" | tail -1 | cut -d' ' -f2)
 t "AC12" "...and with the fixed path the same cleanup fallback runs: a 'sudo ... rm -rf' call is logged and the assembly's own status is unchanged (0)" bash -c "test \"\$(cat '$work/site.rc')\" = 0 && grep -q '^sudo .*rm -rf' '$CALLS'"
@@ -2313,6 +2347,9 @@ for variant, values in FIELDS.items():
         case("variant-field %s %s" % (variant, field), ["variant-field", variant, field], out=want)
 for version, want in (("0.3.0", "0.3.0"), ("0.3.0-rc1", "0.3.0_rc1"), ("1.0.0-rc12", "1.0.0_rc12"),
                       ("0.0.0-rc.1", "0.0.0_rc1")):
+    case("apk-version %s" % version, ["apk-version", version], out=want)
+for version, want in (("0.4.0-g00000000000a", "0.4.0_git10"), ("0.4.0-gffffffffffff", "0.4.0_git281474976710655"),
+                      ("0.4.0-g000000000000", "0.4.0_git0"), ("10.20.30-g0123456789ab", "10.20.30_git1250999896491")):
     case("apk-version %s" % version, ["apk-version", version], out=want)
 
 # ---- check-roots: archive, melange repo, keyring dir, out, render dir
@@ -2651,5 +2688,158 @@ t "770" "oci-digest.py lock verify-archive: sha1 and sha256 sums are read, any o
 run_s env BREAK_SEALED=1 SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" "${ai_args[@]}" --out "$(mo)"
 if [ "$(rc)" != 0 ] && [ -s "$work/log" ] && ! grep -q 'apko' "$CALLS"; then ok
 else bad "rule 23" "assemble-image.sh: a malformed sealed-env.json stops the build with a message before any apko call (exit $(rc))"; fi
+# ===== image labels (REQ-IMAGE-001-AC17 .. AC20): the seven OCI labels, the closed config grammar with dotted keys, the revision from FSCACHE_REVISION ====
+# The committed configs carry an `annotations:` block of seven placeholders; render-config fills them; assemble-image.sh takes the label version from
+# --version and the revision from FSCACHE_REVISION (40 lowercase hex), and hands apko the rendered config; no wall-clock time is in a label.
+REV=0123456789abcdef0123456789abcdef01234567
+REV2=fedcba9876543210fedcba9876543210fedcba98
+REVNUM=1234567890123456789012345678901234567890   # forty digits: a plain YAML scalar would be an integer, not the string
+cat >"$work/labchk.py" <<'PY'
+import re, sys, yaml
+P = "org.opencontainers.image."
+PLACE = {P + "title": "@FSCACHE_TITLE@", P + "description": "@FSCACHE_DESCRIPTION@", P + "url": "@FSCACHE_URL@", P + "source": "@FSCACHE_URL@",
+         P + "version": "@FSCACHE_LABEL_VERSION@", P + "revision": "@FSCACHE_REVISION@", P + "licenses": "@FSCACHE_LICENSES@"}
+def want(labelver, rev):
+    return {P + "title": "cache", P + "description": "Self-hosted remote build cache for Gradle and Maven", P + "url": "https://github.com/fosterstack/cache",
+            P + "source": "https://github.com/fosterstack/cache", P + "version": labelver, P + "revision": rev, P + "licenses": "MIT"}
+def block(path):
+    """the committed file is read as TEXT (a plain value starting with @ is not YAML): one top-level `annotations:` line and its two-space entries"""
+    lines = open(path).read().split("\n")
+    at = [i for i, l in enumerate(lines) if l.startswith("annotations:")]
+    assert len(at) == 1 and lines[at[0]] == "annotations:", "need exactly one top-level 'annotations:' line, got %r" % at
+    out = {}
+    for l in lines[at[0] + 1:]:
+        if not l.strip() or l.lstrip().startswith("#"): continue
+        if not l.startswith(" "): break
+        m = re.fullmatch(r"  (\S+): (\S+)", l)
+        assert m, "an annotations entry is not '  key: value': %r" % l
+        assert m.group(1) not in out, "duplicate key " + m.group(1)
+        out[m.group(1)] = m.group(2)
+    return out
+def static(path):
+    b = block(path)
+    assert b == PLACE, "the annotations are not the seven placeholders: %r" % b
+    text = open(path).read()
+    assert not re.search(r"(?m)^\s*(org\.opencontainers\.image\.)?created\s*:", text), "a created key"
+def same(a, b):
+    assert block(a) == block(b), "the two annotation blocks differ"
+def rendered(path, labelver, rev):
+    text = open(path).read()
+    assert "@FSCACHE_" not in text, "a placeholder is left"
+    d = yaml.safe_load(text)
+    assert isinstance(d, dict) and set(d["annotations"]) == set(want(labelver, rev)), "annotation keys: %r" % (d.get("annotations"),)
+    assert d["annotations"] == want(labelver, rev), "annotation values: %r" % d["annotations"]
+    assert all(isinstance(v, str) for v in d["annotations"].values()), "a label value is not a string"
+    assert not re.search(r"(?m)^\s*(org\.opencontainers\.image\.)?created\s*:", text), "a created key"
+def mutate(src, dst, kind):
+    t = open(src).read()
+    if kind == "quote": t = t.replace(": @FSCACHE_TITLE@", ': "@FSCACHE_TITLE@"', 1)
+    elif kind == "url": t = t.replace(": @FSCACHE_URL@", ": http://example.test/x", 1)
+    elif kind == "second": t += "extra:\n  repositories:\n    - /work/archive\n    - /work/melange-repo\n"
+    elif kind == "tab": t = t.replace("@FSCACHE_TITLE@", "@FSCACHE_TITLE@\t", 1)
+    elif kind == "nonascii": t = t.replace("@FSCACHE_TITLE@", "café", 1)
+    elif kind == "bracket": t = t.replace("@FSCACHE_TITLE@", "[a]", 1)
+    elif kind == "repokey": t = t.replace("annotations:\n", "annotations:\n  org.example.repository-url: x\n", 1)
+    elif kind == "slashkey": t = t.replace("annotations:\n", "annotations:\n  org/example: x\n", 1)
+    elif kind == "dotkey": t = t.replace("annotations:\n", "annotations:\n  org.example.note: x\n", 1)
+    elif kind == "sixrepos": t = t.replace("    - /work/melange-repo\n", "    - /work/melange-repo\n    - /work/other\n", 1)
+    else: raise SystemExit("kind " + kind)
+    assert t != open(src).read(), "the alteration changed nothing: the file has no such text"
+    open(dst, "w", newline="").write(t)
+{"static": lambda: static(sys.argv[2]), "same": lambda: same(sys.argv[2], sys.argv[3]), "rendered": lambda: rendered(*sys.argv[2:5]),
+ "mutate": lambda: mutate(*sys.argv[2:5])}[sys.argv[1]]()
+PY
+LC="$work/labchk.py"
+# ---- AC17 (R1, R2): the committed configs and the closed grammar ----
+for v in production fips; do
+  f="$root/build/apko.yaml"; [ $v = fips ] && f="$root/build/apko-fips.yaml"
+  t "AC17" "[$v] the committed config is accepted by check-config with its annotations block" python3 "$OD" check-config "$f"
+  t "AC17" "[$v] the committed config has exactly the seven annotation keys with the placeholders of R1, and no created key" python3 -I "$LC" static "$f"
+done
+t "AC17" "the two committed configs hold the same annotations block" python3 -I "$LC" same "$root/build/apko.yaml" "$root/build/apko-fips.yaml"
+t "AC17" "the two committed configs are still identical apart from the apk name (annotations included)" \
+  bash -c "diff <(sed 's/fscache-fips/fscache/' '$root/build/apko-fips.yaml') '$root/build/apko.yaml'"
+t "AC17" "the committed configs still list exactly one repositories block of /work/archive and /work/melange-repo" y apko-repos "$root/build/apko.yaml"
+cc_refused() { python3 -I "$LC" mutate "$root/build/apko.yaml" "$work/cc-$1.yaml" "$1" && ! python3 "$OD" check-config "$work/cc-$1.yaml" 2>"$work/cc-$1.err" && [ "$(python3 "$OD" check-config "$work/cc-$1.yaml" >/dev/null 2>&1; echo $?)" = 2 ]; }
+cc_accepted() { python3 -I "$LC" mutate "$root/build/apko.yaml" "$work/cc-$1.yaml" "$1" && python3 "$OD" check-config "$work/cc-$1.yaml"; }
+for k in quote url second tab nonascii bracket repokey slashkey sixrepos; do
+  t "AC17" "check-config refuses the committed config altered by '$k' (exit 2)" cc_refused "$k"
+done
+t "AC17" "check-config accepts a further key that contains dots (the only new thing the grammar takes)" cc_accepted dotkey
+# ---- AC18 (R3): render-config fills the seven labels ----
+LV=0.4.0-g0123456789ab
+rend() { python3 "$OD" render-config "$1" "$2" 0.3.0 "$3" "$4"; }
+for v in production fips; do
+  f="$root/build/apko.yaml"; [ $v = fips ] && f="$root/build/apko-fips.yaml"
+  t "AC18" "[$v] render-config CONFIG OUT VERSION LABELVERSION REVISION writes the seven labels as a YAML mapping, with no placeholder and no created" \
+    bash -c "$(declare -f rend); OD='$OD'; rend '$f' '$work/r-$v.yaml' '$LV' '$REV' && python3 -I '$LC' rendered '$work/r-$v.yaml' '$LV' '$REV'"
+  t "AC18" "[$v] the apk version is still filled in (packages carry 0.3.0-r0)" bash -c "grep -Eq 'fscache(-fips)?=0\\.3\\.0-r0' '$work/r-$v.yaml' && grep -Fq 'fscache-baselayout=0.3.0-r0' '$work/r-$v.yaml'"
+done
+t "AC18" "the same inputs render the same bytes twice" bash -c "$(declare -f rend); OD='$OD'; rend '$root/build/apko.yaml' '$work/r-a.yaml' '$LV' '$REV' && rend '$root/build/apko.yaml' '$work/r-b.yaml' '$LV' '$REV' && cmp '$work/r-a.yaml' '$work/r-b.yaml'"
+t "AC18" "a forty-digit revision is still a string in the rendered YAML (quoted)" bash -c "$(declare -f rend); OD='$OD'; rend '$root/build/apko.yaml' '$work/r-n.yaml' '$LV' '$REVNUM' && python3 -I '$LC' rendered '$work/r-n.yaml' '$LV' '$REVNUM'"
+t "AC18" "a plain release version renders as the version label" bash -c "$(declare -f rend); OD='$OD'; rend '$root/build/apko.yaml' '$work/r-v.yaml' 0.4.0 '$REV' && python3 -I '$LC' rendered '$work/r-v.yaml' 0.4.0 '$REV'"
+t "AC18" "the old three-argument call is refused (non-zero)" bash -c "! python3 '$OD' render-config '$root/build/apko.yaml' '$work/r-old.yaml' 0.3.0"
+# ---- AC19 (R4): the revision is required, 40 lowercase hex, judged before any tool runs ----
+printf '#!/bin/bash\necho "python3 $*" >>"$CALLS"\nexec %s "$@"\n' "$(command -v python3)" >"$work/pylog"; chmod +x "$work/pylog"
+labcfg() { python3 - "$1" "$2" <<'PY'
+import sys
+P = "org.opencontainers.image."
+b = "annotations:\n" + "".join("  %s%s: %s\n" % (P, k, v) for k, v in (("title", "@FSCACHE_TITLE@"), ("description", "@FSCACHE_DESCRIPTION@"), ("url", "@FSCACHE_URL@"),
+    ("source", "@FSCACHE_URL@"), ("version", "@FSCACHE_LABEL_VERSION@"), ("revision", "@FSCACHE_REVISION@"), ("licenses", "@FSCACHE_LICENSES@")))
+open(sys.argv[2], "w").write(open(sys.argv[1]).read() + b)
+PY
+}
+labcfg "$fx/apko.yaml" "$work/lab-apko.yaml"; labcfg "$fx/apko-fips.yaml" "$work/lab-apko-fips.yaml"
+badrev() { local ac=$1 d=$2; shift 2; fixed12; $RUNNER env -u FSCACHE_REVISION SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" TEST_PY3="$work/pylog" "$@" "$AI" "${w12[@]}"
+  if [ "$(rc)" = 2 ] && grep -q 'FSCACHE_REVISION' "$work/log" && [ ! -s "$CALLS" ]; then ok; else bad "$ac" "$d (exit $(rc), wanted 2 naming FSCACHE_REVISION and no tool call; calls: $(head -c 100 "$CALLS"))"; fi; }
+badrev AC19 "assemble-image.sh refuses a missing FSCACHE_REVISION"
+badrev AC19 "refuses an empty FSCACHE_REVISION" FSCACHE_REVISION=
+badrev AC19 "refuses a 39-character revision" FSCACHE_REVISION=${REV%?}
+badrev AC19 "refuses a 41-character revision" FSCACHE_REVISION=${REV}0
+badrev AC19 "refuses an uppercase revision" FSCACHE_REVISION=${REV^^}
+badrev AC19 "refuses a 40-character revision with a non-hex letter" FSCACHE_REVISION=${REV%?}g
+badrev AC19 "refuses a revision with a trailing space" "FSCACHE_REVISION=${REV%?} "
+badrev AC19 "refuses a revision with a trailing newline" "FSCACHE_REVISION=$REV"$'\n'
+badrev AC19 "refuses a revision given as a tag name" FSCACHE_REVISION=refs/heads/mainmainmainmainmainmainmainmain
+fixed12; run_s env SOURCE_DATE_EPOCH=$SDE FSCACHE_REVISION=$REV STUB_LOCK="$FL" TEST_PY3="$work/pylog" "$AI" "${w12[@]}"
+if [ "$(rc)" = 0 ] && [ -s "$CALLS" ]; then ok; else bad "AC19" "control: a valid revision is accepted and the tools run (exit $(rc))"; fi
+# ---- AC20 (R5, R6): apko gets the rendered config with the labels; the same commit gives the same digest ----
+cat >"$work/apko-cap" <<CAP
+#!/bin/bash
+# the apko stub, recording the config it is given by lock and by build (the first *.yaml word), then the ordinary stub
+sub=\${1:-}
+for a in "\$@"; do case \$a in *.yaml) cp "\$a" "\$STUB_CAPTURE_CFG.\$sub"; break;; esac; done
+exec "$stubs/apko" "\$@"
+CAP
+chmod +x "$work/apko-cap"
+lab_run() { # lab_run <tag> <revision> <variant> <version> [melange-repo]: one assembly with the label configs; its out dir is $work/lo-<tag>, the configs $work/cap-<tag>.{lock,build}
+  local tag=$1 rev=$2 variant=$3 version=$4 mel=${5:-$fx/melrepo} cfg=$work/lab-apko.yaml; [ "$variant" != fips ] || { cfg=$work/lab-apko-fips.yaml; [ -n "${5:-}" ] || mel=$fx/melrepo-fips; }
+  rm -rf "$work/lo-$tag"; mkdir -p "$work/lo-$tag"
+  fixed12 variant="$variant" version="$version" melange="$mel" out="$work/lo-$tag"
+  run_s env SOURCE_DATE_EPOCH=$SDE FSCACHE_REVISION="$rev" STUB_CAPTURE_CFG="$work/cap-$tag" STUB_LOCK="$FL" STUB_LOCK_FIPS="$fx/full-fips.lock.json" TEST_APKO="$work/apko-cap" \
+    "$AI" "${w12[@]}" --apko-config "$cfg"
+}
+labs_ok() { # labs_ok <tag> <labelversion> <revision>
+  [ "$(rc)" = 0 ] && python3 -I "$LC" rendered "$work/cap-$1.lock" "$2" "$3" && python3 -I "$LC" rendered "$work/cap-$1.build" "$2" "$3"; }
+lab_run one "$REV" production 0.3.0
+t "AC20" "[production] apko lock and apko build are both given a config holding the seven labels, with the revision and the --version" labs_ok one 0.3.0 "$REV"
+t "AC20" "[production] the config apko lock got and the config apko build got are the same bytes" cmp "$work/cap-one.lock" "$work/cap-one.build"
+lab_run onef "$REV" fips 0.3.0
+t "AC20" "[fips] the same: seven labels with the revision and the --version in both apko calls" labs_ok onef 0.3.0 "$REV"
+lab_run two "$REV" production 0.3.0
+t "AC20" "two assemblies of the same commit (same version, revision and SOURCE_DATE_EPOCH) give the same image index digest" \
+  bash -c "[ -s '$work/lo-one/production.digest' ] && cmp '$work/lo-one/production.digest' '$work/lo-two/production.digest'"
+t "AC20" "two assemblies of the same commit hand apko the same config bytes (no wall-clock time in a label)" cmp "$work/cap-one.build" "$work/cap-two.build"
+lab_run three "$REV2" production 0.3.0
+t "AC20" "a different revision gives a different rendered config, differing in the revision label alone" \
+  bash -c "! cmp -s '$work/cap-one.build' '$work/cap-three.build' && [ \"\$(diff '$work/cap-one.build' '$work/cap-three.build' | grep -c '^[<>]')\" = 2 ] && grep -q '$REV2' '$work/cap-three.build' && ! grep -q '$REV' '$work/cap-three.build'"
+# the apko stand-in treats a live address as a network attempt everywhere except in the annotations block (the url and source labels are web addresses)
+stub_cfg_rc() { : >"$CALLS"; ( cd "$work" && PATH="$stubs:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" STUB_LOCK="$FL" "$stubs/apko" lock "$1" --output "$work/stub-lock.json" >/dev/null 2>&1; echo $? ); }
+cp "$work/lab-apko.yaml" "$work/stub-labels.yaml"
+sed 's#^    - /work/melange-repo#    - https://packages.example.test/os#' "$work/lab-apko.yaml" >"$work/stub-live-repo.yaml"
+sed 's#^    - /work/assembly.rsa.pub#&#; s#^    - /work/keyring/assembly.rsa.pub#    - https://example.test/assembly.rsa.pub#' "$work/lab-apko.yaml" >"$work/stub-live-key.yaml"
+t "AC20" "the apko stand-in accepts a config whose only web addresses are the url and source labels" bash -c "[ \"\$($(declare -f stub_cfg_rc); work='$work' stubs='$stubs' CALLS='$CALLS' FL='$FL'; stub_cfg_rc stub-labels.yaml)\" = 0 ]"
+t "AC20" "the apko stand-in still fails (network unreachable) on a live repository address in the config" bash -c "[ \"\$($(declare -f stub_cfg_rc); work='$work' stubs='$stubs' CALLS='$CALLS' FL='$FL'; stub_cfg_rc stub-live-repo.yaml)\" = 1 ]"
+t "AC20" "the apko stand-in still fails on a live address in the keyring list" bash -c "[ \"\$($(declare -f stub_cfg_rc); work='$work' stubs='$stubs' CALLS='$CALLS' FL='$FL'; stub_cfg_rc stub-live-key.yaml)\" = 1 ]"
 echo "assemble-image-test: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

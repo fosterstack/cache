@@ -94,7 +94,7 @@ NOSNAP = "${{ inputs.mode != 'snapshot' }}"
 GATE_S = "${{ " + GUARD + " }}"
 # the graph fixture: the jobs of the v0.4 release.yml (REQ-REL-017-AC2) with the needs and the ifs the graph judge reads
 BAPKIF = "${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}"   # build-apk needs nothing: it runs beside verify, in snapshot mode or on a version tag
-open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v*.*.*\", \"!v*-g*\"]\n  workflow_call:\npermissions: {}\njobs:\n" +
+open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v*.*.*\"]\n  workflow_call:\npermissions: {}\njobs:\n" +
     gjob("verify", None, NOSNAP) + gjob("build-apk", None, BAPKIF) + gjob("build-assemble", "build-apk") + gjob("sign", "[build-assemble, compare, verify]", GATE_S)
     + gjob("rebuild-apk", "build-assemble", "${{ inputs.mode == 'snapshot' }}") + gjob("rebuild-assemble", "rebuild-apk", "${{ inputs.mode == 'snapshot' }}")
     + gjob("check-govulncheck", "verify", NOSNAP) + gjob("check", "[check-govulncheck, build-assemble]", NOSNAP) + gjob("sign-check", "[build-assemble, check, sign]", GATE_S)
@@ -104,7 +104,7 @@ open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v
     + gjob("release-failed", "[verify, build-apk, build-assemble, sign, check-govulncheck, check, sign-check, hostile-verify, hostile-verdict, compare, release-verify, release, merge, live-test-release]", NOSNAP))
 # the other workflow files: no packages write, no secrets, no release environment; release.yml is the fixture of the stage judge
 os.makedirs(w + "/o/.github/workflows", exist_ok=True)
-for n in ("scan", "ci", "persona-uat"):
+for n in ("main-candidate-rescan", "ci", "persona-uat"):
     open(f"{w}/o/.github/workflows/{n}.yml", "w").write("name: x\non:\n  workflow_call:\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: bash bin/witnessed.sh j bin/j.sh\n")
 open(w + "/o/.github/workflows/release.yml", "w").write(stage)
 # bin/release-verify.sh: tag, policy, three stage-starts, check-list, bind-check (no Rebuild record, no apk comparison: REQ-REL-017-AC10)
@@ -468,10 +468,10 @@ open(sys.argv[1], "a").write(sys.argv[2] + "\n")
 PY
   expect caught "$5" "$4" others "$work/$1"; }
 EXTRA=$'  extra:\n    runs-on: ubuntu-24.04\n'
-o o_pkg   scan.yml $'  other:\n    runs-on: ubuntu-24.04\n    permissions:\n      packages: write\n    steps:\n      - run: echo hi' 'packages write'      "AC3 packages write in a job of scan.yml that is not the call of release.yml"
+o o_pkg   main-candidate-rescan.yml $'  other:\n    runs-on: ubuntu-24.04\n    permissions:\n      packages: write\n    steps:\n      - run: echo hi' 'packages write'      "AC3 packages write in a job of main-candidate-rescan.yml that is not the call of release.yml (v0.4 part 2: scan.yml, the caller where this case was made, is gone, so bin/chain-release-shape.py CALLERS names the rescan)"
 o o_dh    persona-uat.yml "${EXTRA}    env:"$'\n      DOCKERHUB_TOKEN: x\n    steps:\n      - run: echo hi' 'a release credential' "AC3 a registry credential in persona-uat.yml"
 o o_apk   ci.yml "${EXTRA}    env:"$'\n      APK_RELEASE_SIGNING_KEY: x\n    steps:\n      - run: echo hi' 'apk signing key' "AC3 the apk signing key in another workflow"
-o o_env   scan.yml  $'  other:\n    runs-on: ubuntu-24.04\n    environment: release\n    steps:\n      - run: echo hi'  'release environment' "AC3 the release environment in scan.yml"
+o o_env   ci.yml  $'  other:\n    runs-on: ubuntu-24.04\n    environment: release\n    steps:\n      - run: echo hi'  'release environment' "AC3 the release environment in ci.yml"
 o o_rdh   release.yml "${EXTRA}    env:"$'\n      DOCKERHUB_TOKEN: x\n    steps:\n      - run: echo hi' 'release credential'  "AC3 a job of release.yml other than the release job names a registry credential"
 o o_rdhu  release.yml "${EXTRA}    env:"$'\n      DOCKERHUB_USERNAME: x\n    steps:\n      - run: echo hi' 'release credential'  "AC3 a job of release.yml other than the release job names the registry user name"
 o o_rapk  release.yml "${EXTRA}    env:"$'\n      APK_RELEASE_SIGNING_KEY: x\n    steps:\n      - run: echo hi' 'release credential'  "AC3 a job of release.yml names the apk signing key"

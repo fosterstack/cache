@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Parser unit tests (real fixtures + malformed variants). CI: ci.yml, required 'allowlist' job.
+# Parser unit tests (real fixtures + malformed variants). CI: ci.yml, the required 'ci' job.
 # Run as the coverage gate's parallel shards (unit-shards.sh, no coverage):
 # unit-shard-sum.py proves every test finished exactly once.
 set -euo pipefail

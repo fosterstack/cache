@@ -21,7 +21,7 @@ wf = yaml.safe_load(open(base + "/.github/workflows/ci.yml"))
 fs = yaml.safe_load(open(base + "/.github/workflows/full-suite.yml"))
 files = subprocess.run(["git", "ls-files"], cwd=base, capture_output=True, text=True, check=True).stdout.split("\n")
 tracked = [f for f in files if re.fullmatch(r"(bin|[^/]*/agent/tests)/[^/]*-test\.sh", f)]
-RUN = re.compile(r"^bash (\S+)$")
+RUN = re.compile(r"^bash (\S+-test\.sh)$")   # a suite step; other `bash` steps (.github/scripts/version.sh, which runs only off main) are not suites and may carry an if
 def fail(msg): print(msg); sys.exit(1)
 steps = lambda job, w=wf: w["jobs"][job].get("steps", [])
 by_path = [(m.group(1), s) for j in wf["jobs"] for s in steps(j) if (m := RUN.match(str(s.get("run", "")).strip()))]

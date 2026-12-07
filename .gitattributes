@@ -1,0 +1,5 @@
+# VERSION holds the x.y.z a branch builds as (.github/scripts/version.sh).
+# A merge into develop keeps develop's VERSION, and a merge into a release branch keeps the release branch's:
+# the merge automation runs `git config merge.ours.driver true` first, because git does not know the driver otherwise.
+# A merge into main takes the incoming VERSION (the release's x.y.z, or the hotfix's x.y.z+1): it sets no driver and merges with `-X theirs`.
+VERSION merge=ours

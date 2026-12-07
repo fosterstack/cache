@@ -1512,9 +1512,9 @@ requirements:
     confidence: implementation-only
     acceptance_criteria:
       - id: REQ-REL-004-AC1
-        given: any pull request, push to main, tag, or the nightly run
-        when: the required scan check runs
-        then: "The scan check runs Grype and Amazon Inspector on pull requests, pushes to main and tags, and in a nightly run on main, which is the schedule or dispatch run that a release tag needs (REQ-CI-001-AC7). Grype scans all four image children and every archive; Inspector scans the four image children from an SBOM generated on the runner. Each scanner reports its package count; zero packages fails. Both block at any severity. The published VEX document is the only exception for both: Grype applies it natively, and the gate applies it to Inspector's findings itself, since Inspector does not read VEX; no suppression is configured in AWS. A test proves that a VEX-covered finding is suppressed for both scanners and an uncovered one blocks. Go modules are scanned by govulncheck."
+        given: any push that builds a candidate (every branch but main)
+        when: the candidate job of CI scans the candidate's images
+        then: "The candidate job runs Grype and OSV-Scanner, and no cloud sign-in. Both scan all four image children; Grype also scans every archive, and OSV-Scanner the Go modules. Each scanner reports its package count; zero packages fails. Both block at any severity, and a scanner that cannot run fails the scan. The published VEX document is the only exception for both: Grype applies it natively, and the job applies it to OSV-Scanner's findings with bin/check-osv-vex.py, since OSV-Scanner does not read VEX. A test proves that a VEX-covered finding is suppressed for both scanners and an uncovered one blocks. Go modules are also scanned by govulncheck."
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-004-AC2
@@ -3064,7 +3064,7 @@ requirements:
       - id: REQ-PROMOTE-001-AC2
         given: "a dispatch on develop"
         when: "the plan job runs"
-        then: "it takes the develop head commit as the promoted commit, reads VERSION at that commit, finds the git tag vX.Y.Z-g<hash> CI put on that commit (it fails when none is on it), names the candidate ghcr.io/fosterstack/cache-candidates:X.Y.Z-g<hash> from that tag and the FIPS candidate with the same name and the suffix -fips, fails when skopeo cannot inspect either, and passes the commit, the version, the release branch name release/vX.Y and the two digests to the later jobs as outputs; each digest is the sha256 of the manifest's bytes exactly as the registry returns them (written to a file and hashed there, never passed through a shell variable or a here-string, which would change the bytes)"
+        then: "it takes the develop head commit as the promoted commit, reads VERSION at that commit, finds the git tag X.Y.Z-g<hash> (no v) CI put on that commit (it fails when none is on it), names the candidate ghcr.io/fosterstack/cache-candidates:X.Y.Z-g<hash> from that tag and the FIPS candidate with the same name and the suffix -fips, fails when skopeo cannot inspect either, and passes the commit, the version, the release branch name release/vX.Y and the two digests to the later jobs as outputs; each digest is the sha256 of the manifest's bytes exactly as the registry returns them (written to a file and hashed there, never passed through a shell variable or a here-string, which would change the bytes)"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC3
@@ -4923,7 +4923,7 @@ requirements:
       - id: REQ-IMAGE-001-AC9
         given: "assemble-image.sh is run with --version V"
         when: "it starts"
-        then: "it accepts exactly X.Y.Z, X.Y.Z-rcN (N digits without a leading zero, no dot, no other suffix) and the single snapshot version 0.0.0-rc.1, each number without leading zeros, and exits 2 naming the version for anything else (including a leading v, 0.3, 0.3.0-rc, 0.3.0-rc.1, 0.0.0-rc.2, a space, a newline, an empty value) before any tool; the apk it looks for carries the version with the pre-release written _rcN (0.3.0-rc1 is fscache-0.3.0_rc1-r0.apk, 0.0.0-rc.1 is fscache-0.0.0_rc1-r0.apk)"
+        then: "it accepts exactly X.Y.Z, X.Y.Z-rcN (N digits without a leading zero, no dot, no other suffix), X.Y.Z-g<12 lowercase hex digits> and the single snapshot version 0.0.0-rc.1, each number without leading zeros, and exits 2 naming the version for anything else (including a leading v, 0.3, 0.3.0-rc, 0.3.0-rc.1, 0.0.0-rc.2, a space, a newline, an empty value) before any tool; the apk it looks for carries the version with the pre-release written _rcN (0.3.0-rc1 is fscache-0.3.0_rc1-r0.apk, 0.0.0-rc.1 is fscache-0.0.0_rc1-r0.apk; X.Y.Z-g<hex> is written X.Y.Z_git<N>, N the twelve hex digits read as one decimal number: 0.4.0-g00000000000a is fscache-0.4.0_git10-r0.apk)"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC10
@@ -4966,6 +4966,36 @@ requirements:
         given: "bin/build-baselayout-apk.sh is run with the recipe build/melange-baselayout.yaml, the committed assembly key and a local repository"
         when: "it builds fscache-baselayout, or is given another option, another recipe, no assembly key, a melange call outside the fosterstack namespace, an apk signed by another key, an apk whose files differ from build/baselayout/etc or an apk that ships a CA bundle file"
         then: "a good run makes the apk signed by the assembly key and inputs-manifest-baselayout.json through the sealed melange call (bubblewrap runner, namespace fosterstack, cut network); every bad one is refused or fails, and the script has no signing option and no loop"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-IMAGE-001-AC17
+        given: "the committed apko configs build/apko.yaml and build/apko-fips.yaml"
+        when: "oci-digest.py check-config reads them"
+        then: "each holds a top-level annotations block of exactly the seven org.opencontainers.image labels (title, description, url, source, version, revision, licenses) as placeholders and no created, the two blocks are equal, and check-config accepts them: a key may now hold dots, and nothing else in its closed grammar is loosened"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-IMAGE-001-AC18
+        given: "oci-digest.py render-config is run with a config, the apk version, the label version and the revision"
+        when: "it writes the rendered config"
+        then: "the annotations hold title cache, url and source https://github.com/fosterstack/cache, the description Self-hosted remote build cache for Gradle and Maven, licenses MIT, the given version and the given revision, each a quoted string, with no placeholder left and no created; the same inputs give the same bytes"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-IMAGE-001-AC19
+        given: "bin/assemble-image.sh is run with FSCACHE_REVISION unset, empty or not exactly 40 lowercase hex digits"
+        when: "it starts"
+        then: "it exits 2 naming FSCACHE_REVISION before any tool runs"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-IMAGE-001-AC20
+        given: "bin/assemble-image.sh is run twice with the same version, FSCACHE_REVISION and SOURCE_DATE_EPOCH"
+        when: "apko is given the config to lock and to build"
+        then: "both calls get the rendered config with the seven labels, the --version and the revision, the two runs hand apko the same bytes and give the same image digest, and a different revision changes only the revision label"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-IMAGE-001-AC21
+        given: ".github/scripts/build.sh image assembles both variants, and bin/vex-index.py reads an image index that carries the seven labels"
+        when: "the images are built and the index is checked"
+        then: "each assemble call carries FSCACHE_REVISION set to the full hash of HEAD with the unchanged 12 arguments, and the index with its labels is accepted"
         verification: { method: unit, release_blocking: false }
         status: approved
   - id: REQ-GUIDE-001
@@ -5204,7 +5234,7 @@ requirements:
       - id: REQ-REL-017-AC1
         given: "the file .github/workflows/release.yml"
         when: "its triggers are read"
-        then: "the push of a tag matching v*.*.* is the only event that starts a release, except a tag that also matches v*-g* (a candidate's git tag vX.Y.Z-g<12 hex>, which the filter !v*-g* keeps from starting it): there is no branch push and no schedule, and the one workflow_dispatch (the hotfix start, REQ-REL-018) runs only the jobs hotfix-check, sign-tag and cut and no other job; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
+        then: "the push of a tag matching v*.*.* is the only event that starts a release (a candidate's git tag is X.Y.Z-g<12 hex>, with no v, so it never matches and needs no filter): there is no branch push and no schedule, and the one workflow_dispatch (the hotfix start, REQ-REL-018) runs only the jobs hotfix-check, sign-tag and cut and no other job; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC2

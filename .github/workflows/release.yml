@@ -15,14 +15,13 @@ name: Release
 # signs a tag, environment sign, as the old patch release did: the AWS role trusts release.yml@refs/heads/main) -> cut (pushes the signed tag with the auditor App's token). The tag push starts the chain above, and
 # verify accepts the release key's tag only on the latest commit of a hotfix branch. No job of the chain runs on the dispatch, and none of the three hotfix jobs runs on a tag push.
 #
-# In snapshot mode (workflow_call from scan.yml and main-candidate-rescan.yml, until the CI piece deletes them) only Build and Rebuild run: the gate G starts Build, and every job that signs, publishes, checks, merges
+# In snapshot mode (workflow_call from main-candidate-rescan.yml) only Build and Rebuild run: the gate G starts Build, and every job that signs, publishes, checks, merges
 # or holds a write or an identity token is guarded off (guard S, and inputs.mode != 'snapshot' on the others).
 
 on:
   push:
     tags:
       - "v*.*.*"
-      - "!v*-g*"   # a candidate's git tag vX.Y.Z-g<12 hex> matches the line above; CI pushes one per build and it never starts the chain
   # The hotfix start (REQ-REL-018): a lane or the box dispatches it on main with the branch name; it only makes the signed patch tag.
   workflow_dispatch:
     inputs:
@@ -30,7 +29,7 @@ on:
         description: the hotfix branch, hotfix/NAME
         type: string
         required: true
-  # Called by scan.yml and main-candidate-rescan.yml in snapshot mode only (REQ-CHAIN-004-AC14); a tag push carries no mode input and runs as release.
+  # Called by main-candidate-rescan.yml in snapshot mode only (REQ-CHAIN-004-AC14); a tag push carries no mode input and runs as release.
   workflow_call:
     inputs:
       mode:
@@ -422,7 +421,7 @@ jobs:
           path: signed/witness-apk-ubuntu-24.04-arm
 
   # Rebuild (REQ-CHAIN-005): fresh runners rebuild everything Build built and compare every item; its only output is the verdict. The apk legs are one job, a matrix over the two native runners.
-  # It runs in snapshot mode only (scan.yml and main-candidate-rescan.yml call it until the CI piece deletes them); a release does not rebuild: it compares with the candidate (job compare).
+  # It runs in snapshot mode only (main-candidate-rescan.yml calls it); a release does not rebuild: it compares with the candidate (job compare).
   rebuild-apk:
     needs: build-assemble
     if: ${{ inputs.mode == 'snapshot' }}

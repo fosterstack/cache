@@ -117,16 +117,7 @@ def result(ok, msg):
 b = judge_db(real_db)
 result(not b, "the real dependabot.yml: no cooldown anywhere, every gomod entry weekly and nothing else, no docker entry; groups: every github-actions, gomod and pip entry has its minor-patch group (minor and patch only), codeql-action first and major-only, pydantic first on pip, no docker entry, no applies-to" + ("" if not b else ": " + "; ".join(b)))
 
-# the ci.yml job go-exact-pins (REQ-SUP-001-AC38) runs exactly the ratified command, read from the parsed file
-CI = os.path.join(root, ".github/workflows/ci.yml")
-GO_EXACT_RUN = "python3 .github/agent/supply-chain/pin-audit.py --go-exact-only"
-def go_exact_runs(d): return [str(st.get("run", "")).strip() for st in (((d.get("jobs") or {}).get("go-exact-pins") or {}).get("steps") or [])]
-real_ci = load(CI)
-result(any(r == GO_EXACT_RUN for r in go_exact_runs(real_ci)), "AC38: the ci.yml job go-exact-pins runs " + GO_EXACT_RUN)
-mut_ci = copy.deepcopy(real_ci)
-for st in mut_ci["jobs"]["go-exact-pins"]["steps"]:
-    if "run" in st: st["run"] = st["run"].replace(" --go-exact-only", "")
-result(not any(r == GO_EXACT_RUN for r in go_exact_runs(mut_ci)), "caught: the go-exact-pins command loses --go-exact-only (reason: no step runs " + GO_EXACT_RUN + ")")
+# (the ci.yml job go-exact-pins and its AC38 command check are gone: v0.4 deletes the job, C6; ci.yml no longer runs pin-audit.py --go-exact-only)
 
 def mut_db(name, expect, fn):
     d = copy.deepcopy(real_db)

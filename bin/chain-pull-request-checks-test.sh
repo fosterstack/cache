@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-014-AC1, REQ-REL-014-AC2, REQ-REL-014-AC3
-# Pull requests run six checks (test, lint, govulncheck, analyze (go), fips140-only, scan with the jobs scan needs), the held check
-# marker-gate and dependabot-auto-merge.yml; every other job runs on push to main, on a
-# schedule or in the release chain (REQ-REL-014-AC1); suite-list, suites and allowlist-chain are in full-suite.yml, on a schedule and dispatch only. required-checks.json has no pin-age entry (AC2) and no acceptance entry, and every check it scopes to push is produced by a
+# Pull requests run dependabot-auto-merge.yml alone (v0.4 part 2: scan.yml is gone); ci.yml (the job build, checks build (amd64) and build (arm64); the job candidate, check candidate; and the job ci, which needs both, checks ci (amd64) and ci (arm64)) runs on push to every
+# branch only, so a pull request is checked by the push run of its latest commit (v0.4); every other job runs on push to main, on a
+# schedule or in the release chain (REQ-REL-014-AC1); suite-list, suites and allowlist-chain are in full-suite.yml, on a schedule and dispatch only.
+# required-checks.json has no pin-age entry (AC2) and no acceptance entry, and every check it scopes to push is produced by a
 # job that runs on push (AC3). Reads the committed workflows and required-checks.json.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -85,58 +86,37 @@ def cond(f, j):   # a job's condition without a ${{ }} wrapper
     return c[3:-2].strip() if c.startswith("${{") and c.endswith("}}") else c
 
 # ---- REQ-REL-014-AC1: what runs on a pull request
-SIX = {"ci.yml:test", "ci.yml:lint", "ci.yml:govulncheck", "ci.yml:fips140-only", "codeql.yml:analyze", "scan.yml:scan"}
-SCAN_NEEDS = {"scan.yml:build", "scan.yml:scanner", "scan.yml:inspector"}
-HELD = {"ci.yml:marker-gate"}
 OTHER = {"dependabot-auto-merge.yml:auto-merge"}
-ALLOWED = SIX | SCAN_NEEDS | HELD | OTHER
+ALLOWED = OTHER   # no scan job on a pull request any more: the candidate job of ci.yml runs on push
 on_pr = set().union(*(jobs_on(e) for e in PR_EVENTS))
 res(on_pr == ALLOWED, "AC1: the jobs that run on pull_request, merge_group or pull_request_target are exactly the allowed ones "
     "(extra: %s; missing: %s)" % (sorted(on_pr - ALLOWED), sorted(ALLOWED - on_pr)))
 res(not (on_pr - ALLOWED), "AC1: no other job runs on a pull request or the merge queue (%s)" % sorted(on_pr - ALLOWED)[:12])
-pr = jobs_on("pull_request")
-res((SIX - {"codeql.yml:analyze"} | SCAN_NEEDS | HELD) <= pr,
-    "AC1: the six, scan's jobs, and marker-gate run on pull_request (missing: %s)"
-    % sorted((SIX | SCAN_NEEDS | HELD) - pr))
-res("codeql.yml:analyze" in pr, "AC1: analyze (go) runs on pull_request")
-res(cond("ci.yml", "marker-gate") == "github.event_name == 'pull_request'", "AC1: the held check marker-gate keeps its if: github.event_name == 'pull_request' (%r)" % cond("ci.yml", "marker-gate"))
+res("scan.yml" not in wf, "AC1: scan.yml is gone (its jobs are in ci.yml)")
+res(set(triggers(wf["ci.yml"])) == {"push"}, "AC1: ci.yml triggers on push alone (%s)" % sorted(triggers(wf["ci.yml"])))
+res(list(wf["ci.yml"]["jobs"]) == ["build", "candidate", "ci"], "AC1: ci.yml has exactly the jobs build, candidate and ci (%s)" % sorted(wf["ci.yml"]["jobs"]))
+res("codeql.yml" not in wf, "AC1: codeql.yml is gone (its job is a step of build)")
 
-# the six keep their check names and no job-level condition that reads the event
-NAMES = {"ci.yml:test": "test", "ci.yml:lint": "lint", "ci.yml:govulncheck": "govulncheck", "ci.yml:fips140-only": "fips140-only",
-         "codeql.yml:analyze": "analyze (go)", "scan.yml:scan": "scan"}
-for key, name in sorted(NAMES.items()):
-    f, j = key.split(":")
-    jb = wf[f]["jobs"].get(j) or {}
-    res(jb.get("name", j) == name, "AC1: %s keeps the check name %r" % (key, name))
-    res("github.event" not in str(jb.get("if")) and runs_on(jb.get("if"), "pull_request") and runs_on(jb.get("if"), "merge_group"),
-        "AC1: %s has no job-level condition that could skip it on a pull request (%r)" % (key, jb.get("if")))
-for key in sorted(SCAN_NEEDS):
-    f, j = key.split(":")
-    res("github.event" not in str((wf[f]["jobs"].get(j) or {}).get("if")), "AC1: %s, a job scan needs, has no condition that reads the event" % key)
+# the job candidate keeps its check name, runs on push, and is skipped for a push with no new commit
+cand = wf["ci.yml"]["jobs"]["candidate"]
+res(cand.get("name") == "candidate", "AC1: ci.yml candidate has the check name candidate (%r)" % cand.get("name"))
+res(cond("ci.yml", "candidate") == "join(github.event.commits.*.id, '') != '' && github.ref_name != 'main'", "AC1: ci.yml candidate has the job-level if that skips a push with no new commit and main (%r)" % cond("ci.yml", "candidate"))
+res(runs_on(cand.get("if"), "push") and "push" in triggers(wf["ci.yml"]) and (not runs_on(cand.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"])), "AC1: ci.yml candidate runs on push and not on pull_request")
 
 res(set(triggers(wf["acceptance.yml"])) == {"workflow_call"}, "AC1: acceptance.yml has only the workflow_call trigger (%s)" % sorted(triggers(wf["acceptance.yml"])))
 
 # ---- jobs that run on push to main only: their job-level if is the one string, so they cannot run on a pull request
-PUSH_IF = {("ci.yml", "allowlist"): "github.event_name == 'push'",
-           ("ci.yml", "requirements"): "github.event_name == 'push'",
-           ("ci.yml", "go-exact-pins"): "github.event_name == 'push'"}
-for (f, j), want in sorted(PUSH_IF.items()):
-    jb = (wf[f].get("jobs") or {}).get(j)
-    res(jb is not None, "AC1: %s has the job %s" % (f, j))
-    if jb is None: continue
-    res(cond(f, j) == want, "AC1: %s %s has the job-level if %r (%r)" % (f, j, want, cond(f, j)))
-    res(not runs_on(jb.get("if"), "pull_request") and not runs_on(jb.get("if"), "merge_group"),
-        "AC1: %s %s does not run on pull_request or merge_group" % (f, j))
-    res(runs_on(jb.get("if"), "push") and "push" in triggers(wf[f]), "AC1: %s %s runs on push" % (f, j))
-
-# ---- scan.yml's reproducibility runs on push, schedule and workflow_dispatch, never on a pull request, and is not skipped on a schedule run (a patch release takes only a schedule or dispatch run of it)
-REPRO = (wf["scan.yml"].get("jobs") or {}).get("reproducibility") or {}
-res(cond("scan.yml", "reproducibility") == "always() && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')",
-    "AC1: scan.yml reproducibility has the job-level if always() && (push || schedule || workflow_dispatch) (%r)" % cond("scan.yml", "reproducibility"))
-res(not runs_on(REPRO.get("if"), "pull_request") and not runs_on(REPRO.get("if"), "merge_group"),
-    "AC1: scan.yml reproducibility does not run on pull_request or merge_group")
-for ev in ("push", "schedule", "workflow_dispatch"):
-    res(runs_on(REPRO.get("if"), ev) and ev in triggers(wf["scan.yml"]), "AC1: scan.yml reproducibility runs on %s" % ev)
+bj = wf["ci.yml"]["jobs"]["build"]
+res(cond("ci.yml", "build") == "join(github.event.commits.*.id, '') != ''", "AC1: ci.yml build has the job-level if that skips a push with no new commit (%r)" % cond("ci.yml", "build"))
+res(bj.get("name") == "build (${{ matrix.chip }})", "AC1: ci.yml build has the check name build (${{ matrix.chip }}) (%r)" % bj.get("name"))
+res(not runs_on(bj.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"]), "AC1: ci.yml build does not run on pull_request or merge_group")
+res(runs_on(bj.get("if"), "push") and "push" in triggers(wf["ci.yml"]), "AC1: ci.yml build runs on push")
+# the job ci carries the verdict of build and candidate: always(), so a red or skipped need makes its check red, not missing, and the same skip of a push with no new commit
+cij = wf["ci.yml"]["jobs"]["ci"]
+res(cond("ci.yml", "ci") == "always() && join(github.event.commits.*.id, '') != ''", "AC1: ci.yml ci has the job-level if always() and the skip of a push with no new commit (%r)" % cond("ci.yml", "ci"))
+res(cij.get("name") == "ci (${{ matrix.chip }})", "AC1: ci.yml ci has the check name ci (${{ matrix.chip }}) (%r)" % cij.get("name"))
+res(not runs_on(cij.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"]), "AC1: ci.yml ci does not run on pull_request or merge_group")
+res(runs_on(cij.get("if"), "push") and "push" in triggers(wf["ci.yml"]), "AC1: ci.yml ci runs on push")
 
 # ---- the suites moved to full-suite.yml (REQ-CI-007-AC2, AC4): schedule and workflow_dispatch only, never push or a pull request, and ci.yml holds none of them
 FS = wf["full-suite.yml"]
@@ -160,24 +140,17 @@ res("pin-age" not in scopes, "AC2: required-checks.json has no pin-age entry")
 
 # ---- REQ-REL-014-AC3: a push-scoped check is produced by a job that runs on push; acceptance is no entry
 res("acceptance" not in scopes, "AC3: required-checks.json has no acceptance entry")
-WANT = {"test": "push", "lint": "push", "govulncheck": "push", "analyze (go)": "push", "allowlist": "push",
-        "fips140-only": "push", "requirements": "push", "reproducibility": "push",
-        "scan": "push", "go-exact-pins": "push"}
-res(scopes == WANT, "AC3: required-checks.json holds exactly the ten remaining contexts with their scopes (diff: %s)"
+WANT = {"ci (amd64)": "push", "ci (arm64)": "push", "candidate": "push"}
+res(scopes == WANT, "AC3: required-checks.json holds exactly the three remaining contexts with their scopes (diff: %s)"
     % sorted(k for k in set(scopes) | set(WANT) if scopes.get(k) != WANT.get(k)))
 res("allowlist-chain" not in scopes, "AC3: required-checks.json has no allowlist-chain entry")
-res([c for c in checks if c["context"] == "go-exact-pins"] == [{"context": "go-exact-pins", "integration_id": 15368, "scope": "push"}],
-    "AC3: required-checks.json has exactly one go-exact-pins entry, integration_id 15368, scope push")
-gj = (wf["ci.yml"].get("jobs") or {}).get("go-exact-pins") or {}
-gsteps = gj.get("steps") or []
-res(gj.get("name", "go-exact-pins") == "go-exact-pins", "AC3: the ci.yml job go-exact-pins has the check name go-exact-pins")
-res(any("actions/checkout" in str(st.get("uses")) and (st.get("with") or {}).get("persist-credentials") is False for st in gsteps),
-    "AC3: go-exact-pins checks out the repo with persist-credentials: false")
 on_push = jobs_on("push")
 produced = {}
 for key in on_push:
     f, j = key.split(":")
-    produced.setdefault(wf[f]["jobs"][j].get("name", j), []).append(key)
+    nm = wf[f]["jobs"][j].get("name", j)
+    for chip in (["amd64", "arm64"] if "${{ matrix.chip }}" in nm else [None]):   # a matrix name is one check per leg
+        produced.setdefault(nm.replace("${{ matrix.chip }}", chip) if chip else nm, []).append(key)
 for ctx, scope in sorted(scopes.items()):
     if scope == "push":
         res(ctx in produced, "AC3: the push-scoped check %s is produced by a job that runs on push (%s)" % (ctx, produced.get(ctx)))
