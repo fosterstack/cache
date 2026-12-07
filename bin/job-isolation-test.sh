@@ -28,11 +28,11 @@ CREDENTIAL_CALLEES = ("release.yml", "persona-uat.yml")
 BUILD_SIDE_JOBS = ("verify", "build-apk", "build-assemble", "rebuild-apk", "rebuild-assemble", "check-govulncheck", "check", "compare")      # verify and compare (REQ-REL-017-AC2, AC10) hold no key, no secret and no environment either
 # the sign jobs of release.yml (REQ-CHAIN-001-AC9, REQ-REL-017-AC11): the only jobs that may hold the sign environment; they build nothing (AC1 above applies to them like to every credential holder)
 SIGN_JOBS = ("sign", "sign-check")
-SIGN_ENV_JOBS = SIGN_JOBS      # the two jobs of release.yml in the environment sign (sign-rebuild and sign-tag are gone)
+SIGN_ENV_JOBS = SIGN_JOBS + ("sign-tag",)      # the jobs of release.yml in the environment sign: the two sign jobs and the hotfix start's sign-tag (REQ-REL-018-AC3)
 EXCLUDED_AC1 = {}
-# ci.yml ci: the one required job (one per chip) builds twice, without a credential, to /dev/null and to /tmp (neither is shipped): the static build and the -fips variant build, which had
+# ci.yml build: the per-chip job (the old ci) builds twice, without a credential, to /dev/null and to /tmp (neither is shipped): the static build and the -fips variant build, which had
 # their own jobs until the test, coverage, vendor and fips140-only jobs became one (audit row C-F7). Neither build is a release artifact.
-EXCLUDED_AC2 = {("ci.yml", "ci"): "the static build, the -fips variant build and the pinned golangci-lint install, throwaway builds in the one job without a credential"}
+EXCLUDED_AC2 = {("ci.yml", "build"): "the static build, the -fips variant build and the pinned golangci-lint install, throwaway builds in the one job without a credential"}
 # govulncheck is a Go module built from source by the installer arm `install-scanner.sh govulncheck`: a build the workflow text does not show. The tool argument is read after the
 # line continuations are joined and the quote and backslash characters are dropped from the word. A word that begins with a variable is resolved only through a literal
 # `for VAR in WORDS; do` in the same step (a govulncheck among the words is the build); any other leading-variable word is unresolved and refused in a credential job unless it is a
@@ -95,10 +95,10 @@ def steps_text(s):
 RELEASE_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}   # ruling R5: the release job that pushes images holds exactly these, nothing else
 # AC3 (b): DOCKERHUB_USERNAME, DOCKERHUB_TOKEN and packages: write live in the release job of release.yml alone. The only exceptions are three probe holders, each keyed on the triple
 # (workflow file, job, environment): a same-named job whose environment changed or went away is not the holder. None holds packages: write or runs a signature or an attach; two of them (panel-scout,
-# live-test-release) also run no login for a push and no push. One further job holds packages: write, go-freshness.yml/refresh (environment agent, same triple key): it stores the package archive by digest with the run's own token.
+# live-test-release) also run no login for a push and no push. One further job holds packages: write, wolfi-refresh.yml/refresh (environment agent, same triple key): it stores the package archive by digest with the run's own token.
 PROBE_HOLDERS = {("main-candidate-rescan.yml", "panel-scout", "agent"), ("release.yml", "live-test-release", "live-test")}
 PUSH_WORDS = re.compile(r"\bcrane\s+auth\s+login\b|\bcosign\s+login\b|\bcrane\s+(?:push|copy|cp|append|mutate|tag)\b|\bdocker\s+(?:push|buildx\s+imagetools\s+create)\b|\bcosign\s+(?:sign|sign-blob|attach|attest|copy)\b|\boras\s+(?:login|push)\b|\bskopeo\s+(?:login|copy)\b|\bregctl\s+(?:registry\s+login|image\s+copy)\b")
-ARCHIVE_WRITER = ("go-freshness.yml", "refresh", "agent")   # a further job that holds packages: write
+ARCHIVE_WRITER = ("wolfi-refresh.yml", "refresh", "agent")   # the one further job that holds packages: write
 CANDIDATE_PUSHER = ("ci.yml", "candidate", None)   # v0.4 part 2: the candidate job pushes the candidate images to the private package with the run's own token (no environment, no stored secret)
 READ_ONLY_LOGIN = re.compile(r"\bdocker\s+login\b")   # a docker login passes only in a step that carries a read-only token (DOCKERHUB_SCOUT_TOKEN or the job's own GH_TOKEN with packages: read)
 def holds(d, j):
@@ -174,9 +174,9 @@ for f in sorted(glob.glob(os.path.join(wf, "*.y*ml"))):
                 bad.append("%s/%s declares no permissions of its own: every job of the release chain keeps its own minimal block" % (key[0], jn))
             if w:
                 bad.append("%s/%s is a build-side job of release.yml and holds %s: only the sign jobs hold a credential" % (key[0], jn, ", ".join(w)))
-        # the sign environment belongs to the two sign jobs of release.yml alone
+        # the sign environment belongs to sign, sign-check and sign-tag of release.yml alone
         if j.get("environment") == "sign" and not (key[0] == "release.yml" and jn in SIGN_ENV_JOBS):
-            bad.append("%s/%s is in the environment sign but is not one of the two sign jobs of release.yml" % key)
+            bad.append("%s/%s is in the environment sign but is not one of the three sign jobs of release.yml" % key)
         callee = os.path.basename(str(j.get("uses") or ""))
         if j.get("uses") and w and not (str(j.get("uses")).startswith("./.github/workflows/") and callee in CREDENTIAL_CALLEES):
             bad.append("%s/%s holds %s and calls a reusable workflow that is not release.yml's local file (%s): the callee could build with the caller's credentials" % (key[0], jn, ", ".join(w), j.get("uses")))
@@ -242,14 +242,17 @@ for key in EXCLUDED_INSTALLER:
     if key not in jobs_seen:
         bad.append("the installer exception %s/%s names a job that does not exist (remove the row)" % key)
 sc = json.load(open(os.environ.get("ISO_SCANNERS") or os.path.join(os.path.dirname(os.path.abspath(wf)), "policy", "scanners.json")))
-if sc.get("pr_gate") != ["grype", "inspector"]:
-    bad.append("scanners.json pr_gate is %s, not [grype, inspector]: the candidate job of ci.yml scans with those two and builds nothing else" % sc.get("pr_gate"))
+if sc.get("pr_gate") != ["grype", "osv-scanner"]:
+    bad.append("scanners.json pr_gate is %s, not [grype, osv-scanner]: the candidate job of ci.yml scans with those two and builds nothing else (Amazon Inspector scans at release, not in CI)" % sc.get("pr_gate"))
 scan_d = yaml.safe_load(open(os.path.join(wf, "ci.yml"))) or {}
 sj_ = ((scan_d.get("jobs") or {}).get("candidate") or {})
 if "strategy" in sj_ or "scanners" in (scan_d.get("jobs") or {}):
     bad.append("ci.yml candidate: the scanning job is one plain job (no matrix, no scanner list job)")
 if sj_.get("name") != "candidate":
     bad.append("ci.yml candidate: the job is not named candidate")
+# the candidate scans with Grype and OSV-Scanner, which need no cloud identity: it holds no id-token (its permissions are contents and packages write), and names no cloud role
+if (sj_.get("permissions") or {}).get("id-token") is not None or "configure-aws-credentials" in yaml.safe_dump(sj_):
+    bad.append("ci.yml candidate holds id-token or assumes a cloud role: the CI scan is Grype and OSV-Scanner, Amazon Inspector is for release")
 if os.path.exists(os.path.join(wf, "scan.yml")):
     bad.append("scan.yml exists: v0.4 part 2 moved its jobs into the candidate job of ci.yml")
 # an exclusion must still name a job that exists (a stale row hides nothing but must not rot)
@@ -382,7 +385,7 @@ def in_job(s, job, old, new, regex=False):   # the first match inside one job on
     a, b = job_span(s, job); seg = s[a:b]
     seg2 = re.sub(old, new, seg, count=1, flags=re.S) if regex else seg.replace(old, new, 1)
     return s[:a] + seg2 + s[b:]
-def in_refresh(s, old, new):   # the first match inside the refresh job (go-freshness.yml has the same installer lines in other jobs)
+def in_refresh(s, old, new):   # the first match inside the refresh job (wolfi-refresh.yml holds the one job, so this is the first match in the file)
     i = s.index("\n  refresh:"); return s[:i] + s[i:].replace(old, new, 1)
 $py
 PY
@@ -392,9 +395,9 @@ export ISO_SCANNERS="$root/.github/policy/scanners.json"   # the policy file the
 slot check "the real workflows" ok "$root/.github/workflows"
 # AC1: a build added to a job that holds a credential
 mutate "ci.yml candidate job: a matrix back in the scanning job" '
-edit("ci.yml", lambda s: s.replace("    needs: ci\n", "    needs: ci\n    strategy:\n      matrix:\n        scanner: [grype]\n", 1))'
-mutate "go install added to go-freshness refresh (App key, packages: write)" '
-edit("go-freshness.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh crane\n", "GOBIN=/usr/local/bin go install github.com/google/go-containerregistry/cmd/crane@v0.22.1 \n"))'
+edit("ci.yml", lambda s: s.replace("    needs: build\n", "    needs: build\n    strategy:\n      matrix:\n        scanner: [grype]\n", 1))'
+mutate "go install added to wolfi-refresh refresh (App key, packages: write)" '
+edit("wolfi-refresh.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh crane\n", "GOBIN=/usr/local/bin go install github.com/google/go-containerregistry/cmd/crane@v0.22.1 \n"))'
 mutate "go build added to a job with an environment (auditor panel-probe)" '
 edit("auditor.yml", lambda s: s.replace("  panel-probe:\n", "  panel-probe:\n", 1).replace("    environment: agent\n", "    environment: agent\n    # mutated\n", 1))
 edit("auditor.yml", lambda s: re.sub(r"(  panel-probe:.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant\n        run: go build ./...\n", s, count=1, flags=re.S))'
@@ -402,8 +405,8 @@ mutate "make added to the Check job given id-token: write back" '
 edit("release.yml", lambda s: re.sub(r"(\n  check:.*?    permissions:\n      contents: read\n)(.*?    steps:\n)", lambda m: m.group(1) + "      id-token: write\n" + m.group(2) + "      - name: mutant\n        run: make all\n", s, count=1, flags=re.S))'
 mutate "docker build added to a job that holds a credential (release.yml sign)" '
 edit("release.yml", lambda s: re.sub(r"(\n  sign:\n.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant\n        run: docker build -t x .\n", s, count=1, flags=re.S))'
-mutate "id-token: write granted to a job that builds (ci.yml ci)" '
-edit("ci.yml", lambda s: re.sub(r"(  ci:.*?    permissions:\n)", lambda m: m.group(1) + "      id-token: write\n", s, count=1, flags=re.S))'
+mutate "id-token: write granted to a job that builds (ci.yml build)" '
+edit("ci.yml", lambda s: re.sub(r"(  build:.*?    permissions:\n)", lambda m: m.group(1) + "      id-token: write\n", s, count=1, flags=re.S))'
 # the build-side jobs of the release chain hold no identity token and sign with the throwaway key only (owner Oct 21 separate jobs; Oct 22 Witness: only the Sign jobs sign keyless; cache-2a, handoff 0671).
 # The judge finds a Witness job by the word witnessed-local.sh in its step text; a job that stops naming it (the script through a variable) escapes THIS rule, and is caught by the next one: every build-side job of
 # release.yml (BUILD_SIDE_JOBS) holds no credential whatever its steps say. The fail-closed backstop for the identity token is bin/chain-sign-wiring-test.sh (.github/policy/id-token-jobs.json).
@@ -433,7 +436,7 @@ edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      -
   mutate "release.yml sign job $job installs govulncheck (a hidden build)" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      - name: mutant\n        run: bash bin/install-scanner.sh govulncheck\n", regex=True))'
 done
-want_msg="is in the environment sign but is not one of the two sign jobs"
+want_msg="is in the environment sign but is not one of the three sign jobs"
 mutate "release.yml release job is placed in the environment sign" '
 edit("release.yml", lambda s: in_job(s, "release", r"    environment: release\n", "    environment: sign\n", regex=True))'
 want_msg="and builds in the step"
@@ -441,15 +444,15 @@ for job in release; do
   mutate "release.yml the $job job builds (go build): it holds the release environment and packages write" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    steps:\n)", r"\1      - name: mutant\n        run: go build ./...\n", regex=True))'
 done
-want_msg="is in the environment sign but is not one of the two sign jobs"
-mutate "ci.yml ci is placed in the environment sign" '
-edit("ci.yml", lambda s: re.sub(r"(  ci:.*?)(    runs-on:)", lambda m: m.group(1) + "    environment: sign\n" + m.group(2), s, count=1, flags=re.S))'
+want_msg="is in the environment sign but is not one of the three sign jobs"
+mutate "ci.yml build is placed in the environment sign" '
+edit("ci.yml", lambda s: re.sub(r"(  build:.*?)(    runs-on:)", lambda m: m.group(1) + "    environment: sign\n" + m.group(2), s, count=1, flags=re.S))'
 for job in verify compare merge; do
-  want_msg="is in the environment sign but is not one of the two sign jobs"
+  want_msg="is in the environment sign but is not one of the three sign jobs"
   mutate "release.yml job $job is a third job in the environment sign" '
 edit("release.yml", lambda s: in_job(s, "'$job'", r"(    runs-on:[^\n]*\n)(?:    environment: agent\n)?", r"\1    environment: sign\n", regex=True))'
 done
-want_msg="is in the environment sign but is not one of the two sign jobs"
+want_msg="is in the environment sign but is not one of the three sign jobs"
 mutate "release.yml gains a third job in the environment sign" '
 edit("release.yml", lambda s: s.rstrip("\n") + "\n\n  fifth:\n    runs-on: ubuntu-24.04\n    environment: sign\n    permissions:\n      contents: read\n    steps:\n      - run: echo hi\n")'
 want_msg=""
@@ -525,8 +528,8 @@ mutate "release.yml sign job calls a reusable workflow (the release is one file)
 edit("release.yml", lambda s: in_job(s, "sign", r"(    runs-on:[^\n]*\n)", r"    uses: ./.github/workflows/ci.yml\n", regex=True))'
 want_msg=""
 # AC2: a second build in one job
-mutate "a second build step in one job (go-freshness.yml check, which is not excluded as the ci job is)" '
-edit("go-freshness.yml", lambda s: re.sub(r"(  check:.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant one\n        run: go build ./a\n      - name: mutant two\n        run: go build ./b\n", s, count=1, flags=re.S))'
+mutate "a second build step in one job (ci.yml candidate, which is not excluded as the build job is)" '
+edit("ci.yml", lambda s: re.sub(r"(  candidate:.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant one\n        run: go build ./a\n      - name: mutant two\n        run: go build ./b\n", s, count=1, flags=re.S))'
 # the govulncheck hand-over
 mutate "audit job builds govulncheck itself again" '
 edit("auditor.yml", lambda s: s.replace("      - name: Install syft and govulncheck and build the validated run manifest\n", "      - name: mutant\n        run: GOBIN=x go install golang.org/x/vuln/cmd/govulncheck@v1.1.4 \n      - name: Install syft and govulncheck and build the validated run manifest\n", 1))'
@@ -540,14 +543,14 @@ mutate "govulncheck-build gets a secret" '
 edit("auditor.yml", lambda s: re.sub(r"(  govulncheck-build:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}\n        run: echo x\n", s, count=1, flags=re.S))'
 mutate "govulncheck-build gets an environment" '
 edit("auditor.yml", lambda s: re.sub(r"(  govulncheck-build:\n)", lambda m: m.group(1) + "    environment: agent\n", s, count=1))'
-mutate "write-all on a job that builds (ci.yml ci)" '
-edit("ci.yml", lambda s: re.sub(r"(  ci:.*?)    permissions:\n", lambda m: m.group(1) + "    permissions: write-all\n    xperm:\n", s, count=1, flags=re.S))'
+mutate "write-all on a job that builds (ci.yml build)" '
+edit("ci.yml", lambda s: re.sub(r"(  build:.*?)    permissions:\n", lambda m: m.group(1) + "    permissions: write-all\n    xperm:\n", s, count=1, flags=re.S))'
 mutate "a workflow-level secret next to the govulncheck build" '
 edit("auditor.yml", lambda s: re.sub(r"(\njobs:\n)", lambda m: "\nenv:\n  K: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}" + m.group(1), s, count=1))'
 mutate "an ungated copy of the install after the gate" '
 edit("auditor.yml", lambda s: s.replace("          # syft: a pinned, checksum-verified", "          install -m 0755 \"${RUNNER_TEMP}/govulncheck-dl/govulncheck\" \"${RUNNER_TEMP}/gobin/govulncheck\"\n          # syft: a pinned, checksum-verified", 1))'
-mutate "a go build loop in one job (go-freshness.yml check, which is not excluded as the ci job is)" '
-edit("go-freshness.yml", lambda s: re.sub(r"(  check:.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant loop\n        run: |\n          for t in ./a ./b; do go build \"$t\"; done\n", s, count=1, flags=re.S))'
+mutate "a go build loop in one job (ci.yml candidate, which is not excluded as the build job is)" '
+edit("ci.yml", lambda s: re.sub(r"(  candidate:.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant loop\n        run: |\n          for t in ./a ./b; do go build \"$t\"; done\n", s, count=1, flags=re.S))'
 mutate "a bracket-form secret in the govulncheck build" '
 edit("auditor.yml", lambda s: re.sub(r"(  govulncheck-build:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets[\x27AUDITOR_APP_PRIVATE_KEY\x27] }}\n        run: echo x\n", s, count=1, flags=re.S))'
 mutate "an ungated install appended to the download line" '
@@ -555,9 +558,9 @@ edit("auditor.yml", lambda s: s.replace("-D \"${RUNNER_TEMP}/govulncheck-dl\" \\
 mutate "the audit job stops needing the build job" '
 edit("auditor.yml", lambda s: s.replace("needs: [govulncheck-build]", "needs: []"))'
 
-# the same hidden build written in the other ordinary shell forms, in a credential-holding job that is not the Check job (go-freshness refresh: App key, packages: write)
+# the same hidden build written in the other ordinary shell forms, in a credential-holding job that is not the Check job (wolfi-refresh refresh: App key, packages: write)
 gf() { local name=$1; GFLINE=$2 mutate "$name" '
-edit("go-freshness.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh crane\n", "./bin/install-scanner.sh crane\n          " + os.environ["GFLINE"] + "\n"))'; }
+edit("wolfi-refresh.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh crane\n", "./bin/install-scanner.sh crane\n          " + os.environ["GFLINE"] + "\n"))'; }
 gf "install-scanner.sh \"govulncheck\" (double-quoted tool word)" 'bash bin/install-scanner.sh "govulncheck"'
 gf "install-scanner.sh 'govulncheck' (single-quoted tool word)" "bash bin/install-scanner.sh 'govulncheck'"
 gf "install-scanner.sh govu\"\"lncheck (quotes inside the word)" 'bash bin/install-scanner.sh govu""lncheck'
@@ -594,14 +597,14 @@ gf "install-scanner.sh name held in a variable" 'S=install-scanner; bash bin/$S.
 mutate "an extra installer line in the auditor syft exception step" '
 edit("auditor.yml", lambda s: s.replace("          ./bin/install-scanner.sh syft \"${RUNNER_TEMP}/gobin\" \\\n", "          bash bin/install-\"scanner\".sh govulncheck\n          ./bin/install-scanner.sh syft \"${RUNNER_TEMP}/gobin\" \\\n", 1))'
 mutate "ci.yml candidate job (the credential holder) gets a second installer line with a variable" '
-edit("ci.yml", lambda s: re.sub(r"(        run: (?:\./|bash )bin/install-scanner\.sh inspector-sbomgen\n)", lambda m: m.group(1) + "      - name: extra\n        run: |\n          tool=govulncheck\n          bash bin/install-scanner.sh \"$tool\"\n", s, count=1))'
+edit("ci.yml", lambda s: re.sub(r"(        run: (?:\./|bash )bin/install-scanner\.sh osv-scanner\n)", lambda m: m.group(1) + "      - name: extra\n        run: |\n          tool=govulncheck\n          bash bin/install-scanner.sh \"$tool\"\n", s, count=1))'
 mutate "ci.yml candidate job (the credential holder) gets a pinned Go install and a variable installer line" '
-edit("ci.yml", lambda s: re.sub(r"(        run: (?:\./|bash )bin/install-scanner\.sh inspector-sbomgen\n)", lambda m: m.group(1) + "      - name: go\n        run: bash bin/install-scanner.sh go\n      - name: extra\n        run: |\n          TOOL=govulncheck; bash bin/install-scanner.sh \"$TOOL\"\n", s, count=1))'
+edit("ci.yml", lambda s: re.sub(r"(        run: (?:\./|bash )bin/install-scanner\.sh osv-scanner\n)", lambda m: m.group(1) + "      - name: go\n        run: bash bin/install-scanner.sh go\n      - name: extra\n        run: |\n          TOOL=govulncheck; bash bin/install-scanner.sh \"$TOOL\"\n", s, count=1))'
 echo '{"scanners": ["grype"], "source_scanners": ["govulncheck"], "pr_gate": ["grype", "govulncheck"]}' > "$work/sc-bad.json"
 prgate_case() { local out rc
   out=$(ISO_SCANNERS="$work/sc-bad.json" judge "$root/.github/workflows" 2>&1) && rc=0 || rc=$?
   if [ "$rc" != 0 ] && grep -Fq "pr_gate is" <<< "$out"; then
-    echo "ok   a pr_gate list other than grype and inspector is refused"
+    echo "ok   a pr_gate list other than grype and osv-scanner is refused"
   else echo "FAIL a pr_gate list holding govulncheck passed or was mis-reported: rc=$rc $out"; fi
 }
 slot prgate_case
@@ -663,8 +666,8 @@ mutate "install-scanner.sh govulncheck added to a job that holds a credential (r
 edit("release.yml", lambda s: re.sub(r"(\n  sign:\n.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant\n        run: bash bin/install-scanner.sh govulncheck\n", s, count=1, flags=re.S))'
 mutate "install-scanner.sh govulncheck added to a job with an environment (auditor panel-probe)" '
 edit("auditor.yml", lambda s: re.sub(r"(  panel-probe:.*?    steps:\n)", lambda m: m.group(1) + "      - name: mutant\n        run: bash bin/install-scanner.sh govulncheck\n", s, count=1, flags=re.S))'
-mutate "install-scanner.sh govulncheck added to go-freshness refresh (App key, packages: write)" '
-edit("go-freshness.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh crane\n", "./bin/install-scanner.sh crane\n          bash bin/install-scanner.sh govulncheck\n"))'
+mutate "install-scanner.sh govulncheck added to wolfi-refresh refresh (App key, packages: write)" '
+edit("wolfi-refresh.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh crane\n", "./bin/install-scanner.sh crane\n          bash bin/install-scanner.sh govulncheck\n"))'
 
 # AC3: the sign jobs hold no registry credential, no GH_TOKEN and no packages write; a stored secret in any other job is refused whatever the script, under witnessed-local.sh or not
 want_msg="the sign jobs hand signatures over as artifacts"
@@ -675,10 +678,10 @@ edit("release.yml", lambda s: in_job(s, "sign-check", r"(    steps:\n)", r"\1   
 mutate "release.yml sign-check is granted packages: write" '
 edit("release.yml", lambda s: in_job(s, "sign-check", r"(    permissions:\n)", r"\1      packages: write\n", regex=True))'
 want_msg="holds the registry secret"
-mutate "ci.yml ci reads secrets.DOCKERHUB_TOKEN under a plain script" '
-edit("ci.yml", lambda s: re.sub(r"(  ci:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: bash bin/release-publish.sh\n", s, count=1, flags=re.S))'
-mutate "ci.yml ci reads secrets.DOCKERHUB_USERNAME under bin/witnessed-local.sh" '
-edit("ci.yml", lambda s: re.sub(r"(  ci:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_USERNAME }}\n        run: bash bin/witnessed-local.sh release-publish bin/release-publish.sh\n", s, count=1, flags=re.S))'
+mutate "ci.yml build reads secrets.DOCKERHUB_TOKEN under a plain script" '
+edit("ci.yml", lambda s: re.sub(r"(  build:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: bash bin/release-publish.sh\n", s, count=1, flags=re.S))'
+mutate "ci.yml build reads secrets.DOCKERHUB_USERNAME under bin/witnessed-local.sh" '
+edit("ci.yml", lambda s: re.sub(r"(  build:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_USERNAME }}\n        run: bash bin/witnessed-local.sh release-publish bin/release-publish.sh\n", s, count=1, flags=re.S))'
 # AC3 (a): the sign jobs name no secrets.* at all and its permissions are exactly contents: read and id-token: write
 want_msg="the sign jobs hand signatures over as artifacts"
 mutate "release.yml sign-check references secrets.GITHUB_TOKEN" '
@@ -702,23 +705,27 @@ mutate "main-candidate-rescan.yml panel-scout (a probe holder) is granted packag
 edit("main-candidate-rescan.yml", lambda s: in_job(s, "panel-scout", r"(    permissions:\n      contents: read\n)", r"\1      packages: write\n", regex=True))'
 want_msg="holds the registry secret or packages: write"
 # v0.4 part 2: ci.yml/candidate (no environment) is the one job of ci.yml that holds packages: write; it holds no registry secret and no environment
+want_msg="ci.yml candidate holds id-token or assumes a cloud role"
+mutate "ci.yml candidate is given id-token: write again (the Inspector role)" '
+edit("ci.yml", lambda s: re.sub(r"(  candidate:.*?    permissions:\n)", lambda m: m.group(1) + "      id-token: write\n", s, count=1, flags=re.S))'
+mutate "ci.yml candidate assumes a cloud role again (configure-aws-credentials)" '
+edit("ci.yml", lambda s: re.sub(r"(  candidate:.*?    steps:\n)", lambda m: m.group(1) + "      - uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2\n        with:\n          role-to-assume: x\n", s, count=1, flags=re.S))'
+want_msg="holds the registry secret or packages: write"
 mutate "ci.yml candidate has an environment (release) added" '
-edit("ci.yml", lambda s: s.replace("    needs: ci\n", "    needs: ci\n    environment: release\n", 1))'
+edit("ci.yml", lambda s: s.replace("    needs: build\n", "    needs: build\n    environment: release\n", 1))'
 mutate "ci.yml candidate reads secrets.DOCKERHUB_TOKEN" '
-edit("ci.yml", lambda s: s.rstrip("\n") + "\n      - name: leak\n        run: echo ${{ secrets.DOCKERHUB_TOKEN }}\n")'
-mutate "ci.yml ci (the test job) is granted packages: write" '
+edit("ci.yml", lambda s: re.sub(r"(  candidate:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        run: echo ${{ secrets.DOCKERHUB_TOKEN }}\n", s, count=1, flags=re.S))'
+mutate "ci.yml build (the per-chip job) is granted packages: write" '
 edit("ci.yml", lambda s: s.replace("    permissions:\n      contents: read\n", "    permissions:\n      contents: read\n      packages: write\n", 1))'
 mutate "a second job of ci.yml is granted packages: write" '
 edit("ci.yml", lambda s: s.rstrip("\n") + "\n\n  second:\n    runs-on: ubuntu-24.04\n    permissions:\n      packages: write\n    steps:\n      - run: echo x\n")'
-# go-freshness.yml/refresh (environment agent) is the one further job that holds packages: write; keyed on (workflow, job, environment)
-mutate "go-freshness.yml refresh has its environment switched to release" '
-edit("go-freshness.yml", lambda s: in_job(s, "refresh", r"    environment: agent[^\n]*\n", "    environment: release\n", regex=True))'
-mutate "go-freshness.yml refresh has its environment removed" '
-edit("go-freshness.yml", lambda s: in_job(s, "refresh", r"    environment: agent[^\n]*\n", "", regex=True))'
-mutate "go-freshness.yml check (another job of the file) is granted packages: write" '
-edit("go-freshness.yml", lambda s: in_job(s, "check", r"(    permissions:\n      contents: read\n)", r"\1      packages: write\n", regex=True))'
-mutate "go-freshness.yml refresh reads secrets.DOCKERHUB_TOKEN" '
-edit("go-freshness.yml", lambda s: in_job(s, "refresh", r"(    steps:\n)", r"\1      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: echo x\n", regex=True))'
+# wolfi-refresh.yml/refresh (environment agent) is the one further job that holds packages: write; keyed on (workflow, job, environment)
+mutate "wolfi-refresh.yml refresh has its environment switched to release" '
+edit("wolfi-refresh.yml", lambda s: in_job(s, "refresh", r"    environment: agent[^\n]*\n", "    environment: release\n", regex=True))'
+mutate "wolfi-refresh.yml refresh has its environment removed" '
+edit("wolfi-refresh.yml", lambda s: in_job(s, "refresh", r"    environment: agent[^\n]*\n", "", regex=True))'
+mutate "wolfi-refresh.yml refresh reads secrets.DOCKERHUB_TOKEN" '
+edit("wolfi-refresh.yml", lambda s: in_job(s, "refresh", r"(    steps:\n)", r"\1      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: echo x\n", regex=True))'
 want_msg="is a read-only probe holder and runs a login for a push"
 mutate "release.yml live-test-release (a probe holder) attaches with cosign attach" '
 edit("release.yml", lambda s: in_job(s, "live-test-release", r"(    steps:\n)", r"\1      - name: mutant\n        run: cosign attach sbom --sbom s docker.io/x/y@sha256:0\n", regex=True))'

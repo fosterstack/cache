@@ -421,11 +421,6 @@ mappings:
       - { type: shell-test, ref: "bin/panel-test.sh" }
       - { type: shell-test, ref: "bin/panel-wiring-test.sh" }
       - { type: shell-test, ref: ".github/agent/bin/tests/test_images_tar.py" }
-  - ac: REQ-REL-004-AC4
-    evidence:
-      - { type: shell-test, ref: ".github/agent/tests/go-bump-open-pr-test.sh" }
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/go-freshness.yml: scheduled daily; compares the go directive against the newest patch of a supported minor (go.dev mode=json) and opens the go.mod bump PR (both modules) when a newer patch exists" }
   - ac: REQ-REL-004-AC5
     evidence:
       - { type: shell-test, ref: "bin/rescan-current-only-test.sh" }
@@ -439,9 +434,6 @@ mappings:
     evidence:
       - { type: shell-test, ref: "bin/inspector-reuse-test.sh" }
       - { type: workflow-job, ref: ".github/workflows/ci.yml: bin/inspector-reuse-test.sh, whose wiring cases over scan.yml and main-candidate-rescan.yml (reuse program before any ScanSbom call, the pinned stock actions/cache restore and save, same-repo condition, save only on fresh results, permissions unchanged; each mutation caught)" }
-  - ac: REQ-REL-004-AC9
-    evidence:
-      - { type: shell-test, ref: ".github/agent/tests/go-bump-open-pr-test.sh" }
   - ac: REQ-REL-004-AC10
     evidence:
       - { type: inspection, ref: "Verified by reviewer inspection; there is no coded check." }
@@ -470,48 +462,9 @@ mappings:
   - ac: REQ-REL-015-AC1
     evidence:
       - { type: inspection, ref: "Removed from v0.3 with the letter (owner, Dec 2 2026): nothing is built or tested." }
-  - ac: REQ-REL-012-AC1
-    evidence:
-      - { type: shell-test, ref: "bin/audit-record-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/full-suite.yml:suites — runs bin/audit-record-test.sh (the judge, its refusals, and the wrapper with a fake gh)" }
-  - ac: REQ-REL-012-AC2
-    evidence:
-      - { type: shell-test, ref: "bin/audit-record-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/full-suite.yml:suites — runs bin/audit-record-test.sh (the judge, its refusals, and the wrapper with a fake gh)" }
-  - ac: REQ-REL-012-AC3
-    evidence:
-      - { type: shell-test, ref: "bin/audit-record-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/full-suite.yml:suites — runs bin/audit-record-test.sh (the judge, its refusals, and the wrapper with a fake gh)" }
-  - ac: REQ-REL-012-AC5
-    evidence:
-      - { type: shell-test, ref: "bin/audit-record-test.sh" }
-      - { type: shell-test, ref: ".github/agent/tests/auditor-matrix-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:test — runs the auditor matrix (the record job's pinned shape and mutants) and the signed-commit unit tests (the audit/ lane guard)" }
-  - ac: REQ-REL-012-AC8
-    evidence:
-      - { type: shell-test, ref: "bin/audit-record-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/full-suite.yml:suites — runs bin/audit-record-test.sh (the release judge, the wrapper's release mode, the writer's release mode)" }
   - ac: REQ-REL-013-AC6
     evidence:
       - { type: shell-test, ref: "bin/full-suite-wiring-test.sh" }
-  - ac: REQ-REL-012-AC9
-    evidence:
-      - { type: shell-test, ref: "bin/audit-record-test.sh" }
-      - { type: shell-test, ref: ".github/agent/tests/auditor-matrix-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/full-suite.yml:suites — runs bin/audit-record-test.sh (the Dependabot cases: whose head it is, the reviewer's verdict on the head and on the heads it only updates, no verdict as no pass, and the judge with a fake gh over a real git repository whose heads merge main in, carry a writer's commit, or carry more than the merge)" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:allowlist — runs the auditor matrix, whose rel012-ac9 case holds the verdict job and the sweep to checks: read and pull-requests: read" }
-  - ac: REQ-REL-012-AC10
-    evidence:
-      - { type: shell-test, ref: "bin/audit-record-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/full-suite.yml:suites — runs bin/audit-record-test.sh (the writer's plan and its prepare script refuse a Dependabot pull request)" }
-  - ac: REQ-REL-012-AC11
-    evidence:
-      - { type: shell-test, ref: "bin/audit-record-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/full-suite.yml:suites — runs bin/audit-record-test.sh (the Dependabot cases: whose head it is, the reviewer's verdict on the head and on the heads it only updates, no verdict as no pass, and the judge with a fake gh over a real git repository whose heads merge main in, carry a writer's commit, or carry more than the merge)" }
-  - ac: REQ-REL-012-AC12
-    evidence:
-      - { type: shell-test, ref: "bin/audit-record-test.sh" }
-      - { type: workflow-job, ref: ".github/workflows/full-suite.yml:suites — runs bin/audit-record-test.sh (the Dependabot cases: whose head it is, the reviewer's verdict on the head and on the heads it only updates, no verdict as no pass, and the judge with a fake gh over a real git repository whose heads merge main in, carry a writer's commit, or carry more than the merge)" }
   - ac: REQ-CI-007-AC1
     evidence:
       - { type: shell-test, ref: "bin/workflow-consolidation-test.sh" }
@@ -699,9 +652,6 @@ mappings:
   - ac: REQ-SCAN-013-AC2
     evidence:
       - { type: shell-test, ref: ".github/agent/bin/tests/test_panel.py" }
-  - ac: REQ-REL-008-AC3
-    evidence:
-      - { type: shell-test, ref: "bin/workflow-consolidation-test.sh" }
   - ac: REQ-REL-008-AC2
     evidence:
       - { type: shell-test, ref: "bin/workflow-consolidation-test.sh" }
@@ -818,7 +768,26 @@ mappings:
   - ac: REQ-UAT-001-AC6
     evidence:
       - { type: shell-test, ref: "bin/persona-uat-file-test.sh" }
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/agent-credential-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC1
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC2
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC3
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC4
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC6
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
+  - ac: REQ-PROMOTE-001-AC7
+    evidence:
+      - { type: shell-test, ref: "bin/promote-wiring-test.sh" }
   - ac: REQ-SUP-001-AC41
     evidence:
       - { type: shell-test, ref: ".github/agent/tests/release-age-gone-test.sh" }
@@ -874,10 +843,6 @@ mappings:
   - ac: REQ-SUP-001-AC32
     evidence:
       - { type: shell-test, ref: ".github/agent/tests/release-age-gone-test.sh" }
-  - ac: REQ-SUP-001-AC33
-    evidence:
-      - { type: shell-test, ref: ".github/agent/tests/release-age-gone-test.sh" }
-      - { type: shell-test, ref: ".github/agent/tests/supply-chain-wiring-test.sh" }
   - ac: REQ-SUP-001-AC42
     evidence:
       - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
@@ -905,85 +870,9 @@ mappings:
   - ac: REQ-REL-014-AC2
     evidence:
       - { type: shell-test, ref: "bin/chain-pull-request-checks-test.sh" }
-      - { type: shell-test, ref: ".github/agent/tests/supply-chain-wiring-test.sh" }
   - ac: REQ-REL-014-AC3
     evidence:
       - { type: shell-test, ref: "bin/chain-pull-request-checks-test.sh" }
-  - ac: REQ-REPO-001-AC1
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC2
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC3
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC4
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC5
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC6
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC7
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC8
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC9
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC10
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC11
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC12
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC13
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC14
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC15
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC16
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC17
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC18
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC19
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC20
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC21
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC22
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC23
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC24
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
-  - ac: REQ-REPO-001-AC25
-    evidence:
-      - { type: shell-test, ref: "bin/branch-sweep-test.sh" }
   - ac: REQ-CHAIN-001-AC1
     evidence:
       - { type: shell-test, ref: "bin/chain-sign-wiring-test.sh" }
@@ -1571,130 +1460,137 @@ mappings:
       - { type: shell-test, ref: "bin/build-apk-test.sh" }
   - ac: REQ-REFRESH-001-AC1
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC2
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC3
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC4
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC5
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC6
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC7
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC8
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC10
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC11
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC12
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC13
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC14
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC15
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC16
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC17
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC18
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC19
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC20
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC21
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC22
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC23
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC24
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC25
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC26
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC27
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC28
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC29
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC30
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC31
     evidence:
-      - { type: shell-test, ref: "bin/go-freshness-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC32
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC33
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC34
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
   - ac: REQ-REFRESH-001-AC35
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC36
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC37
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC38
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC39
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC40
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC41
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC42
     evidence:
-      - { type: shell-test, ref: "bin/refresh-inputs-test.sh" }
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
+  - ac: REQ-REFRESH-001-AC43
+    evidence:
+      - { type: shell-test, ref: "bin/refresh-test.sh" }
+  - ac: REQ-REFRESH-001-AC44
+    evidence:
+      - { type: shell-test, ref: "bin/wolfi-refresh-wiring-test.sh" }
+  - ac: REQ-REFRESH-001-AC45
+    evidence:
+      - { type: shell-test, ref: "bin/create-hotfix-test.sh" }
   - ac: REQ-ARCHIVE-001-AC1
     evidence:
       - { type: shell-test, ref: "bin/archive-test.sh" }
@@ -1794,6 +1690,7 @@ mappings:
   - ac: REQ-IMAGE-001-AC21
     evidence:
       - { type: shell-test, ref: "bin/image-labels-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/proof-revision-test.sh" }
       - { type: shell-test, ref: "bin/vex-index-test.sh" }
   - ac: REQ-GUIDE-001-AC1
     evidence:
@@ -1958,3 +1855,48 @@ mappings:
       - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
       - { type: shell-test, ref: "bin/chain-release-wiring-test.sh" }
       - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC1
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC2
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC3
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC4
+    evidence:
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC5
+    evidence:
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC6
+    evidence:
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC7
+    evidence:
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC8
+    evidence:
+      - { type: shell-test, ref: "bin/tag-sign-test.sh" }
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC9
+    evidence:
+      - { type: shell-test, ref: "bin/release-merge-hotfix-test.sh" }
+  - ac: REQ-REL-018-AC10
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC11
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC12
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+  - ac: REQ-REL-018-AC13
+    evidence:
+      - { type: shell-test, ref: "bin/release-workflow-wiring-test.sh" }
+      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+  - ac: REQ-REL-018-AC14
+    evidence:
+      - { type: shell-test, ref: "bin/tag-sign-test.sh" }

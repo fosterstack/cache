@@ -2,12 +2,14 @@
 # The one build code of CI, and of Release later: the build the release chain runs today, with nothing signed and no provenance record.
 #   build.sh apk    one chip: the apks of both variants and the baselayout apk of this chip, into out/
 #   build.sh image  both chips: the two images and the download archives, from apk/<arch>/ (x86_64 and aarch64), into out/ and dist/
-# Both read the version from .github/scripts/version.sh, run from the repository root of a GitHub Actions job, and need the archive
+# Both read the version from .github/scripts/version.sh (its x.y.z), run from the repository root of a GitHub Actions job, and need the archive
 # in archive/ (bin/archive-pull.sh); apk needs Go, melange and host-tools/ on the runner, image needs apko.
 set -euo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "build.sh: refusing to run outside GitHub Actions: it deletes and makes local tags" >&2; exit 2; }
 [ $# -eq 1 ] && { [ "$1" = apk ] || [ "$1" = image ]; } || { echo "usage: build.sh apk|image" >&2; exit 2; }
+# The bytes carry x.y.z alone, so Release's rebuild of the same commit matches them; the -g<hash> of version.sh is only the candidate's registry tag and git tag (ci.yml)
 version=$(bash .github/scripts/version.sh)
+version=${version%%-g*}
 tag=v$version
 # Go stamps the binary from the highest semver tag at HEAD: only the version's own tag may be there
 for t in $(git tag --list 'v*' --points-at HEAD); do [ "$t" = "$tag" ] || git tag -d "$t" > /dev/null; done

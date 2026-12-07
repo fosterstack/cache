@@ -5,9 +5,8 @@
 #   AC1  the jobs that run on the pull_request event (a workflow's `on:` keys and each job's `if` and `needs` decide) are
 #        none (no workflow other than ci.yml runs on pull requests, and ci.yml runs on push alone; scan.yml is gone); every job of ci.yml
 #        runs on push; the suites and acceptance.yml are called or run
-#        only by full-suite.yml, which has no pull_request or push trigger; supply-chain.yml has no job on a pull request or a push.
-#   AC2  supply-chain.yml (the daily audit) has no push, pull_request, pull_request_target or workflow_run trigger: the
-#        pin-age pull-request scan was deleted. The chain has no dependency-review job.
+#        only by full-suite.yml, which has no pull_request or push trigger.
+#   AC2  The pin-age pull-request scan was deleted. The chain has no dependency-review job.
 #   AC3  required-checks.json lists ci (amd64), ci (arm64) and candidate, each scoped to push, and none of the six old contexts, nor scan or reproducibility.
 # (marker-gate, the old pull-request job of ci.yml, is deleted.)
 # The real files must pass and each mutated copy must be caught.
@@ -197,12 +196,6 @@ def judge_ac1(wfs):
 
 def judge_ac2(wfs):
     bad = []
-    sc = wfs["supply-chain.yml"]
-    for ev in ("push", "pull_request", "pull_request_target", "workflow_run"):
-        if ev in events_of(sc):
-            bad.append("supply-chain.yml still has the %s trigger" % ev)
-    if "pin-age" in (sc.get("jobs") or {}):
-        bad.append("supply-chain.yml still has the pin-age job")
     if "dependency-review" in wfs["ci.yml"]["jobs"]:       # the chain has no such job (the base never had it)
         bad.append("ci.yml has a dependency-review job: this test reads none")
     return bad
@@ -241,7 +234,6 @@ for name, f, edit, want_bad in [
     ("full-suite-on-push", "full-suite.yml", "d['on']['push'] = {'branches': ['main']}", True),
     ("acceptance-on-push", "acceptance.yml", "d['on']['push'] = {'branches': ['main']}", True),
     ("acceptance-on-pull-request", "acceptance.yml", "d['on']['pull_request'] = ''", True),
-    ("supply-chain-on-pull-request", "supply-chain.yml", "d['on']['pull_request'] = {}; J['daily-audit'].pop('if')", True),
 ]:
     got = judge_ac1(mutated(f, edit))
     check("AC1 mutant %s is caught" % name, bool(got) == want_bad, got)
@@ -252,11 +244,8 @@ check("AC1 mutant a scan.yml that is back is caught", bool(judge_ac1(workflows(d
 
 # AC2
 bad = judge_ac2(real)
-check("AC2 the real workflows: supply-chain.yml has no pull-request or push trigger and ci.yml has no dependency-review job", not bad, "; ".join(bad))
+check("AC2 the real workflows: ci.yml has no dependency-review job", not bad, "; ".join(bad))
 for name, f, edit in [
-    ("pull-request-trigger-back", "supply-chain.yml", "d['on']['pull_request'] = {}"),
-    ("push-trigger-back", "supply-chain.yml", "d['on']['push'] = {'branches': ['main']}"),
-    ("pin-age-job-back", "supply-chain.yml", "J['pin-age'] = J['daily-audit']"),
     ("dependency-review-job-added", "ci.yml", "J['dependency-review'] = J['ci']"),
 ]:
     got = judge_ac2(mutated(f, edit))

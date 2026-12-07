@@ -32,14 +32,14 @@
    "reason": "Sign's third job: checks and signs the Check records of both chips with the release key (REQ-REL-011-AC1), and on a final tag makes every release signature the release job pushes (bin/release-signatures.sh); the release job holds no identity token"
   },
   {
-   "workflow": "ci.yml",
-   "job": "candidate",
-   "reason": "aws-actions/configure-aws-credentials: OIDC federation to the AWS Inspector role"
-  },
-  {
    "workflow": "scorecard.yml",
    "job": "analysis",
    "reason": "OpenSSF Scorecard publishes its results with the job's OIDC token"
+  },
+  {
+   "workflow": "promote.yml",
+   "job": "personas",
+   "reason": "Persona UAT on the promoted candidate (REQ-PROMOTE-001-AC6): a federated identity token for the model provider in the persona-uat environment; it signs nothing and publishes nothing; contents read and packages read (the private candidate)"
   },
   {
    "workflow": "persona-uat.yml",
@@ -50,6 +50,11 @@
    "workflow": "persona-uat.yml",
    "job": "persona-uat-compliance",
    "reason": "Persona UAT, compliance run on the published image after the release job (REQ-UAT-001-AC2): the same federation in the persona-uat environment; it signs no provenance and publishes nothing; contents read, no registry credential"
+  },
+  {
+   "workflow": "release.yml",
+   "job": "sign-tag",
+   "reason": "makes the hotfix release's tag object and signs it with the release KMS key through the job's federation role (environment sign); no push right (REQ-REL-018-AC3)"
   },
   {
    "workflow": "release.yml",

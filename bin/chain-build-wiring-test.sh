@@ -1392,6 +1392,7 @@ BUILD_IF = "${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v
 REBUILD_IF = "${{ inputs.mode == 'snapshot' }}"
 S = "inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))"
 SIGN_IF, AFTER_IF, CHECK_IF = "${{ %s }}" % S, "${{ %s }}" % S, "${{ inputs.mode != 'snapshot' }}"
+VERIFY_IF = "${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}"
 MERGE_IF = "${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}"
 FAILED_IF = "${{ inputs.mode != 'snapshot' && always() && (contains(needs.*.result, 'failure') || needs.release.result == 'cancelled') && startsWith(github.ref, 'refs/tags/v') }}"
 LIVE_IF = "${{ inputs.mode != 'snapshot' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc') }}"
@@ -1418,8 +1419,8 @@ MERGE_STEPS = ("    steps:\n      - uses: %s\n        with:\n          persist-c
                "          bash bin/release-merge.sh main \"$COMMIT\" incoming \"Merge $GITHUB_REF_NAME into main\"\n"
                "          bash bin/release-merge.sh develop \"$(git rev-parse origin/main)\" keep \"Merge main into develop\"\n" % (CK, TOKEN))
 FAILED_NEEDS = "[verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, release-verify, release, merge, live-test-release]"
-text = ("name: Release\non:\n  push:\n    tags: [\"v*.*.*\", \"!v*-g*\"]\n  workflow_call:\n    inputs:\n      mode:\n        type: string\n        default: release\npermissions: {}\njobs:\n"
-        + job("verify", None, CHECK_IF, {"contents": "read", "checks": "read", "packages": "read"}, steps=VERIFY_STEPS)
+text = ("name: Release\non:\n  push:\n    tags: [\"v*.*.*\"]\n  workflow_call:\n    inputs:\n      mode:\n        type: string\n        default: release\npermissions: {}\njobs:\n"
+        + job("verify", None, VERIFY_IF, {"contents": "read", "checks": "read", "packages": "read"}, steps=VERIFY_STEPS)
         + job("build-apk", None, BUILD_IF) + job("build-assemble", "build-apk")
         + job("sign", "[build-assemble, compare, verify]", SIGN_IF, SIGNP, "sign", KMS)
         + job("rebuild-apk", "build-assemble", REBUILD_IF) + job("rebuild-assemble", "rebuild-apk", REBUILD_IF)
@@ -1443,22 +1444,23 @@ SIGNIF="\${{ $GUARD_S }}"
 TAGONLY="\${{ startsWith(github.ref, 'refs/tags/v') }}"
 RCS=" && !contains(github.ref_name, '-')"   # a tag-name rule no job of the chain carries: each case that adds it must be refused
 VF="\${{ inputs.mode != 'snapshot' }}"
+VVF="\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}"      # verify: a tag push only (REQ-REL-018-AC10)
 MERGEIF="\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}"
 RFIF="\${{ inputs.mode != 'snapshot' && always() && (contains(needs.*.result, 'failure') || needs.release.result == 'cancelled') && startsWith(github.ref, 'refs/tags/v') }}"
 LTIF="\${{ inputs.mode != 'snapshot' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc') }}"
 # REQ-REL-017-AC1: the push of a tag v*.*.* is the only event that starts a release; workflow_call stays for the snapshot callers
-gr t1 "REQ-REL-017-AC1 a branch push starts a release" '    tags: ["v*.*.*", "!v*-g*"]\n' '    tags: ["v*.*.*", "!v*-g*"]\n    branches: [main]\n' "on: must be exactly"
-gr t2 "REQ-REL-017-AC1 a push of release/* branches starts a release (the old gate G)" '    tags: ["v*.*.*", "!v*-g*"]\n' '    tags: ["v*.*.*", "!v*-g*"]\n    branches: ["release/*"]\n' "on: must be exactly"
+gr t1 "REQ-REL-017-AC1 a branch push starts a release" '    tags: ["v*.*.*"]\n' '    tags: ["v*.*.*"]\n    branches: [main]\n' "on: must be exactly"
+gr t2 "REQ-REL-017-AC1 a push of release/* branches starts a release (the old gate G)" '    tags: ["v*.*.*"]\n' '    tags: ["v*.*.*"]\n    branches: ["release/*"]\n' "on: must be exactly"
 gr t3 "REQ-REL-017-AC1 a daily schedule starts a release (the old automatic patch)" '  workflow_call:\n' '  schedule:\n    - cron: "47 9 * * *"\n  workflow_call:\n' "on: must be exactly"
 gr t4 "REQ-REL-017-AC1 a manual run (workflow_dispatch) starts a release" '  workflow_call:\n' '  workflow_dispatch:\n  workflow_call:\n' "on: must be exactly"
 gr t5 "REQ-REL-017-AC1 a dry-run dispatch input (the old dry run)" '  workflow_call:\n' '  workflow_dispatch:\n    inputs:\n      dry-run:\n        type: boolean\n        default: false\n  workflow_call:\n' "on: must be exactly"
-gr t6 "REQ-REL-017-AC1 a tag pattern wider than v*.*.* (v*)" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["v*", "!v*-g*"]' "on: must be exactly"
+gr t6 "REQ-REL-017-AC1 a tag pattern wider than v*.*.* (v*)" '    tags: ["v*.*.*"]' '    tags: ["v*"]' "on: must be exactly"
 gr t7 "REQ-REL-017-AC1 workflow_call is gone (the snapshot callers could not call it)" '  workflow_call:\n    inputs:\n      mode:\n        type: string\n        default: release\n' '' "on: must be exactly"
-gr t8 "REQ-REL-017-AC1 the exclusion of candidate tags is missing" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["v*.*.*"]' "on: must be exactly"
-gr t9 "REQ-REL-017-AC1 the exclusion comes before the positive pattern" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["!v*-g*", "v*.*.*"]' "on: must be exactly"
-gr t10 "REQ-REL-017-AC1 the exclusion pattern is altered (!v*-gx*)" '    tags: ["v*.*.*", "!v*-g*"]' '    tags: ["v*.*.*", "!v*-gx*"]' "on: must be exactly"
+gr t8 "REQ-REL-017-AC1 the exclusion of candidate tags is back (a candidate tag has no v)" '    tags: ["v*.*.*"]' '    tags: ["v*.*.*", "!v*-g*"]' "on: must be exactly"
+gr t9 "REQ-REL-017-AC1 an exclusion comes before the positive pattern" '    tags: ["v*.*.*"]' '    tags: ["!v*-g*", "v*.*.*"]' "on: must be exactly"
+gr t10 "REQ-REL-017-AC1 another exclusion pattern is added (!v*-gx*)" '    tags: ["v*.*.*"]' '    tags: ["v*.*.*", "!v*-gx*"]' "on: must be exactly"
 # REQ-REL-017-AC11: the removed jobs stay removed, whatever they are called to do (each is added back as an otherwise allowed job)
-for gone in decide sign-tag cut patch-notes patch-failed sign-rebuild release-compare persona-uat-rc persona-uat-compliance; do
+for gone in decide patch-notes patch-failed sign-rebuild release-compare persona-uat-rc persona-uat-compliance; do
   gr "rm-$gone" "REQ-REL-017-AC11 the job $gone is back" '  release-failed:\n' "  $gone:\n    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n    steps: []\n  release-failed:\n" "job $gone is gone from release.yml"
 done
 gr j1 "REQ-REL-017-AC2 verify is missing" '  verify:\n' '  verifx:\n' "job verify is missing"
@@ -1508,8 +1510,8 @@ gr i3  "REQ-REL-017-AC2 build-apk gated by the tag test alone (a snapshot call w
 gr i4  "REQ-REL-017-AC2 build-apk gate that names needs.verify (a skipped verify would skip it)" "  build-apk:\n    if: $BAIF\n" "  build-apk:\n    if: \${{ !cancelled() && (inputs.mode == 'snapshot' || needs.verify.result == 'success') }}\n" "build-apk's if must hold"
 gr i5  "REQ-REL-017-AC1 build-apk that also builds on a dry run (the old gate G)" "  build-apk:\n    if: $BAIF\n" "  build-apk:\n    if: \${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || inputs.dry-run == true }}\n" "build-apk's if must hold"
 gr i6  "REQ-REL-017-AC1 build-apk that also builds on a release/* branch push (the old gate G)" "  build-apk:\n    if: $BAIF\n" "  build-apk:\n    if: \${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/heads/release/') }}\n" "build-apk's if must hold"
-gr i7  "REQ-REL-017-AC2 verify without its mode condition (it would run in a snapshot call, where there is no tag)" "  verify:\n    if: $VF\n" "  verify:\n" "verify must carry exactly the if"
-gr i7b "REQ-REL-017-AC2 verify gated by always()" "  verify:\n    if: $VF\n" "  verify:\n    if: always()\n" "verify must carry exactly the if"
+gr i7  "REQ-REL-017-AC2 verify without its mode condition (it would run in a snapshot call, where there is no tag)" "  verify:\n    if: $VVF\n" "  verify:\n" "verify must carry exactly the if"
+gr i7b "REQ-REL-017-AC2 verify gated by always()" "  verify:\n    if: $VVF\n" "  verify:\n    if: always()\n" "verify must carry exactly the if"
 gr i9  "REQ-REL-017-AC11 rebuild-apk without the snapshot-only if (it would rebuild on every tag)" '  rebuild-apk:\n    needs: build-assemble\n    if: ${{ inputs.mode == '"'snapshot'"' }}\n' '  rebuild-apk:\n    needs: build-assemble\n' "rebuild-apk must carry exactly the if"
 gr i9b "REQ-REL-017-AC11 rebuild-assemble without the snapshot-only if" '  rebuild-assemble:\n    needs: rebuild-apk\n    if: ${{ inputs.mode == '"'snapshot'"' }}\n' '  rebuild-assemble:\n    needs: rebuild-apk\n' "rebuild-assemble must carry exactly the if"
 gr i9c "REQ-REL-017-AC11 rebuild-apk that runs in release mode instead (inputs.mode != 'snapshot')" '  rebuild-apk:\n    needs: build-assemble\n    if: ${{ inputs.mode == '"'snapshot'"' }}\n' '  rebuild-apk:\n    needs: build-assemble\n    if: ${{ inputs.mode != '"'snapshot'"' }}\n' "rebuild-apk must carry exactly the if"
@@ -1539,7 +1541,7 @@ gr i33 "REQ-REL-017-AC1 merge that also runs on a branch push" "  merge:\n    ne
 # environment and permissions (the two sign jobs are the only ones in the environment sign; the release job holds no KMS role and no id-token)
 gr e-sign   "ruling 1 sign is in another environment than sign (the KMS role's trust names the environment sign)" "  sign:\n    needs: [build-assemble, compare, verify]\n    if: $SIGNIF\n    runs-on: ubuntu-24.04\n    environment: sign\n" "  sign:\n    needs: [build-assemble, compare, verify]\n    if: $SIGNIF\n    runs-on: ubuntu-24.04\n    environment: other\n" "sign must be in the environment sign"
 gr e-signc  "ruling 1 sign-check is in another environment than sign" "  sign-check:\n    needs: [build-assemble, check, sign]\n    if: $SIGNIF\n    runs-on: ubuntu-24.04\n    environment: sign\n" "  sign-check:\n    needs: [build-assemble, check, sign]\n    if: $SIGNIF\n    runs-on: ubuntu-24.04\n    environment: other\n" "sign-check must be in the environment sign"
-gr e0  "REQ-REL-017-AC2 verify in an environment (no environment before any job that holds a key, a secret or an environment)" '  verify:\n    if: ${{ inputs.mode != '"'snapshot'"' }}\n    runs-on: ubuntu-24.04\n' '  verify:\n    if: ${{ inputs.mode != '"'snapshot'"' }}\n    runs-on: ubuntu-24.04\n    environment: agent\n' "verify must be in no environment"
+gr e0  "REQ-REL-017-AC2 verify in an environment (no environment before any job that holds a key, a secret or an environment)" '  verify:\n    if: ${{ inputs.mode != '"'snapshot'"' && github.event_name == '"'push'"' && startsWith(github.ref, '"'refs/tags/v'"') }}\n    runs-on: ubuntu-24.04\n' '  verify:\n    if: ${{ inputs.mode != '"'snapshot'"' && github.event_name == '"'push'"' && startsWith(github.ref, '"'refs/tags/v'"') }}\n    runs-on: ubuntu-24.04\n    environment: agent\n' "verify must be in no environment"
 gr e1  "REQ-REL-017-AC10 compare in the environment sign" '  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n' '  compare:\n    needs: [verify, build-assemble]\n    runs-on: ubuntu-24.04\n    environment: sign\n' "compare must be in no environment"
 gr e2  "ruling 1 release in the environment sign (it is in the environment release)" '    environment: release\n' '    environment: sign\n' "release must be in the environment release"
 gr e5  "ruling 1 check in the environment sign (a build or check job never reaches the KMS key)" '  check:\n' '  check:\n    environment: sign\n' "check must be in no environment"

@@ -1192,6 +1192,7 @@ GUARD_S = ("inputs.mode != 'snapshot' && github.event_name == 'push' && startsWi
            "startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))")      # guard S: a v* tag push of release.yml itself, never in snapshot mode or under a workflow_call
 SIGN_IF = "${{ %s }}" % GUARD_S                                                    # sign, sign-check
 AFTER_IF = SIGN_IF                                                                 # release: exactly guard S, as the sign jobs
+VERIFY_IF = "${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}"     # verify runs on a tag push only, never on the hotfix dispatch (REQ-REL-018-AC10)
 CHECK_IF = "${{ inputs.mode != 'snapshot' }}"                                     # verify, check-govulncheck and check: no tag, nothing to verify, in a snapshot call
 REBUILD_IF = "${{ inputs.mode == 'snapshot' }}"                                   # rebuild-apk and rebuild-assemble run in snapshot mode only (REQ-REL-017-AC11)
 # an `if` the spec states by what it must say, not by its exact text: (substrings it must hold, substrings it must not hold). No branch and no dry run starts a release.
@@ -1199,7 +1200,9 @@ NO_BRANCH = ("refs/heads", "dry-run", "schedule", "workflow_dispatch")
 # build-apk needs nothing (REQ-REL-017-AC2 as amended: GitHub skips every job after a skipped job and verify is skipped in snapshot mode, so Build runs beside verify): it runs in snapshot mode and on a tag
 BUILD_APK_IF = (("inputs.mode == 'snapshot'", "startsWith(github.ref, 'refs/tags/v')"), NO_BRANCH + ("needs.", "always()", "cancelled()"))
 MERGE_IF = ((NOT_SNAPSHOT, "github.event_name == 'push'", "startsWith(github.ref, 'refs/tags/v')"), NO_BRANCH)
-RELEASE_FAILED_IF = ((NOT_SNAPSHOT, "always()", "contains(needs.*.result, 'failure')", "needs.release.result == 'cancelled'", "startsWith(github.ref, 'refs/tags/v')"), NO_BRANCH)
+RELEASE_FAILED_IF = ((NOT_SNAPSHOT, "always()", "contains(needs.*.result, 'failure')", "needs.release.result == 'cancelled'", "startsWith(github.ref, 'refs/tags/v')"), tuple(x for x in NO_BRANCH if x != "workflow_dispatch"))   # it also opens the issue for a failed hotfix start (REQ-REL-018-AC11)
+# the hotfix start (REQ-REL-018-AC1..AC3): its three jobs run on the dispatch from main only; their wiring is judged in detail by bin/release-workflow-wiring-test.sh
+HOTFIX_IF = (("github.event_name == 'workflow_dispatch'", "github.ref == 'refs/heads/main'", "startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)"), ())
 LIVE_TEST_FINAL_IF = ((NOT_SNAPSHOT, "startsWith(github.ref, 'refs/tags/v')", "!contains(github.ref_name, '-rc')"), NO_BRANCH)
 PERM_READ = {"contents": "read"}
 SIGN_PERMISSIONS = {"contents": "read", "id-token": "write"}
@@ -1208,7 +1211,7 @@ TAG_PATH = ["verify", "build-apk", "build-assemble", "sign", "hostile-verify", "
             "live-test-release", "release-failed"]      # REQ-REL-017-AC2
 SNAPSHOT_ONLY = ["rebuild-apk", "rebuild-assemble"]
 CHAIN_SPEC = {   # job -> exact needs, permissions, if and environment
-    "verify": dict(needs=[], perm={"contents": "read", "checks": "read", "packages": "read"}, if_=CHECK_IF, env=None),
+    "verify": dict(needs=[], perm={"contents": "read", "checks": "read", "packages": "read"}, if_=VERIFY_IF, env=None),
     "build-apk": dict(needs=[], perm=PERM_READ, if_=BUILD_APK_IF, env=None),
     "build-assemble": dict(needs=["build-apk"], perm=PERM_READ, if_=None, env=None),
     "sign": dict(needs=["build-assemble", "compare", "verify"], perm=SIGN_PERMISSIONS, if_=SIGN_IF, env="sign"),
@@ -1230,7 +1233,7 @@ STATUS_FUNCTION = re.compile(r"always\(\)|cancelled\(\)|failure\(\)|success\(\)"
 # (REQ-REL-017-AC15); the hostile-* jobs are PR 1's proof (contents: read, no environment, no secrets). Anything else is a way to publish around Compare or Check.
 # The jobs decide, sign-tag, cut, patch-notes, patch-failed, sign-rebuild, release-compare, persona-uat-rc and persona-uat-compliance are gone (REQ-REL-017-AC11): the
 # hotfix flow replaces the automatic patch release (v0.4 piece 9), Release no longer rebuilds, and the personas run in Promote and CI.
-REMOVED_JOBS = ("decide", "sign-tag", "cut", "patch-notes", "patch-failed", "sign-rebuild", "release-compare", "persona-uat-rc", "persona-uat-compliance")
+REMOVED_JOBS = ("decide", "patch-notes", "patch-failed", "sign-rebuild", "release-compare", "persona-uat-rc", "persona-uat-compliance")
 # The live-test environment's Docker Hub credentials (REQ-SCAN-012-AC1, amended on the advisor reading of Oct 17): the test user and its push token (an organization access token
 # scoped to the test repository only) and the read-only Scout token with its user; the same four in the live-test job, nothing else
 LIVE_TEST_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TEST_USERNAME", "DOCKERHUB_TEST_PUSH_TOKEN", "DOCKERHUB_SCOUT_TOKEN"}
@@ -1263,7 +1266,10 @@ NON_CHAIN = {
     # merge: needs release only; the environment agent (the auditor App's secrets), contents read, no identity token, no key, no registry credential (REQ-REL-017-AC15)
     "merge": {"perm": {"contents": "read"}, "agent": True, "secrets": MERGE_SECRETS, "needs": ["release"], "if": MERGE_IF},
     # release-failed opens one issue when a job of the tag path failed or release was cancelled (REQ-REL-017-AC16); it needs every job of the tag path
-    "release-failed": {"perm": {"contents": "read", "issues": "write"}, "agent": False, "needs": [j for j in TAG_PATH if j != "release-failed"], "if": RELEASE_FAILED_IF},
+    "release-failed": {"perm": {"contents": "read", "issues": "write"}, "agent": False, "needs": [j for j in TAG_PATH if j != "release-failed"], "if": RELEASE_FAILED_IF, "plus_hotfix": True},
+    "hotfix-check": {"perm": {"contents": "read", "checks": "read", "packages": "read"}, "agent": False, "needs": [], "if": HOTFIX_IF},
+    "sign-tag": {"perm": {"contents": "read", "id-token": "write"}, "agent": False, "env": "sign", "needs": ["hotfix-check"], "if": HOTFIX_IF, "kms": True},
+    "cut": {"perm": {"contents": "read"}, "agent": True, "secrets": MERGE_SECRETS, "needs": ["hotfix-check", "sign-tag"], "if": HOTFIX_IF},
     # The rule-12 live test of our VEX files (REQ-SCAN-012): federated into the dedicated live-test accounts only (environment live-test, whose trust names nothing
     # else), after Release on a final tag; it publishes nothing, holds no secrets but the live-test environment's four Docker Hub test credentials (LIVE_TEST_SECRETS).
     # It stays in release.yml, guarded off in snapshot mode and under workflow_call, in its own environment with the identity token for its own federations only (ruling 8), never the KMS role.
@@ -1338,8 +1344,10 @@ def graph(path):
         bad.append("workflow-level permissions must be empty, permissions: {} (every job declares its own), got %s" % d.get("permissions"))
     # REQ-REL-017-AC1: the push of a tag v*.*.* is the only event that starts a release; workflow_call stays for the snapshot callers: no branch push, no schedule, no workflow_dispatch
     on = d.get("on")
-    if not isinstance(on, dict) or sorted(on) != ["push", "workflow_call"] or on.get("push") != {"tags": ["v*.*.*", "!v*-g*"]}:
-        bad.append("on: must be exactly a push of tags [v*.*.*, !v*-g*] and workflow_call (no branch push, no schedule, no workflow_dispatch), got %s" % (on,))
+    # and, since REQ-REL-018-AC1, the one workflow_dispatch of the hotfix start with exactly one input, branch (the jobs it runs are judged by bin/release-workflow-wiring-test.sh)
+    wd_ok = not isinstance(on, dict) or "workflow_dispatch" not in on or list((on["workflow_dispatch"] or {}).get("inputs") or {}) == ["branch"]
+    if not isinstance(on, dict) or sorted(on) not in (["push", "workflow_call"], ["push", "workflow_call", "workflow_dispatch"]) or on.get("push") != {"tags": ["v*.*.*"]} or not wd_ok:
+        bad.append("on: must be exactly a push of tags [v*.*.*], workflow_call and at most the hotfix start's workflow_dispatch with the one input branch (no branch push, no schedule, no dry-run input), got %s" % (on,))
     for name in REMOVED_JOBS:
         if name in jobs:
             bad.append("job %s is gone from release.yml (REQ-REL-017-AC11)" % name)
@@ -1438,15 +1446,16 @@ def graph(path):
         else:
             if "environment" in job: bad.append("job %s may not name an environment (the App secrets live in agent), got %r" % (name, job["environment"]))
             if names_secrets(job): bad.append("job %s may not use secrets. (only merge holds the App's)" % name)
-        if name != "live-test-release" and "id-token" in (granted or {}):
-            bad.append("job %s asks for an identity token: only sign, sign-check and live-test-release do (REQ-REL-017-AC11)" % name)
-        if "release-signing" in json.dumps(job) or "RELEASE_KMS_KEY_REF" in json.dumps(job):
-            bad.append("job %s names the release signing role or key: only sign and sign-check hold them" % name)
+        if name not in ("live-test-release", "sign-tag") and "id-token" in (granted or {}):
+            bad.append("job %s asks for an identity token: only sign, sign-check, sign-tag and live-test-release do (REQ-REL-017-AC11, REQ-REL-018-AC3)" % name)
+        if not spec.get("kms") and ("release-signing" in json.dumps(job) or "RELEASE_KMS_KEY_REF" in json.dumps(job)):
+            bad.append("job %s names the release signing role or key: only sign, sign-check and sign-tag hold them" % name)
         if "if" in spec:
             problem = if_problem(name, job, spec["if"])
             if problem: bad.append(problem)
-        if "needs" in spec and sorted(needs_of(job)) != sorted(spec["needs"]):
-            bad.append("job %s must need exactly %s, got %s" % (name, spec["needs"], sorted(needs_of(job))))
+        want_needs = list(spec["needs"]) + ([h for h in ("hotfix-check", "sign-tag", "cut") if h in jobs] if spec.get("plus_hotfix") else []) if "needs" in spec else None
+        if want_needs is not None and sorted(needs_of(job)) != sorted(want_needs):
+            bad.append("job %s must need exactly %s, got %s" % (name, want_needs, sorted(needs_of(job))))
         if name == "merge":
             # REQ-REL-017-AC15: the auditor App's installation token for contents write on this repository alone; the tagged commit (never the branch tip) into main with `incoming`, then main into develop with `keep`
             msteps = job.get("steps") or []
@@ -1518,7 +1527,7 @@ go-freshness.yml main-candidate-rescan.yml release.yml reserved-branch-guard.yml
 def workflows(directory):
     import os
     have = set(os.listdir(directory))
-    added = sorted(have - KNOWN_WORKFLOWS - {"persona-uat.yml", "full-suite.yml"})
+    added = sorted(have - KNOWN_WORKFLOWS - {"persona-uat.yml", "full-suite.yml", "promote.yml", "wolfi-refresh.yml"})   # promote.yml (v0.4 piece 6); wolfi-refresh.yml: the daily refresh that left go-freshness.yml; no part of the release chain
     only = "(the only new files of v0.3.0 are persona-uat.yml, REQ-UAT-001, and full-suite.yml, REQ-CI-007; release.yml is the one file of the release chain)"
     bad = ["workflow file %s was added %s" % (f, only) for f in added]
     return bad + ["%s still exists (the stage files are folded into release.yml, REQ-CHAIN-005-AC5)" % f for f in sorted(have) if f.startswith("stage-")]

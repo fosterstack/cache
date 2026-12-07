@@ -225,33 +225,33 @@
       "ruling": "local reusable workflow call; inputs reviewed in the PR that added them"
     },
     {
-      "file": "bin/refresh-inputs-test.sh",
+      "file": "bin/refresh-test.sh",
       "form": "a download",
       "key": "99057ac9634caaa646bb8cc9a98c2964199e00a63063ae02e08b96bdb544d596",
       "line": "99057ac9634caaa646bb8cc9a98c2964199e00a63063ae02e08b96bdb544d596",
       "ruling": "text, not a command: the one line of the refresh test that names the fetch tool, a printf -v of a constant word; every other line of the suite uses the variable"
     },
     {
-      "file": "bin/refresh-inputs.sh",
+      "file": ".github/scripts/refresh.sh",
       "form": "a download",
       "key": "26a5a54c945cc5c970b1cef963189599c19aecbbdcde47efa806d1a93b7a073c",
       "line": "94a55f0539c5ddd3f26ba667b6f7750d592fc7af407bd3578b85616caa2f34c6",
-      "ruling": "live fetch from the Wolfi package host: the live package index download (one per run) in bin/refresh-inputs.sh; one curl with fixed flags and one https://packages.wolfi.dev operand; the fetched bytes are verified against the lock checksums or the pinned and archived Wolfi key before use"
+      "ruling": "live fetch from the Wolfi package host: the live package index download (one per run) in .github/scripts/refresh.sh; one curl with fixed flags and one https://packages.wolfi.dev operand; the fetched bytes are verified against the lock checksums or the pinned and archived Wolfi key before use"
     },
     {
-      "file": "bin/refresh-inputs.sh",
+      "file": ".github/scripts/refresh.sh",
       "form": "a download",
       "key": "37b5b58e137deed9a347cabe279ad987c5c4cb3cd044515862b8f606adec8a8d",
       "line": "a0bb5343d7024d3efc65996ba905f9ceb1e29e4327006543726b192feb6cfff6",
-      "ruling": "live fetch from the Wolfi package host: the per-package download in bin/refresh-inputs.sh; one curl with fixed flags and one https://packages.wolfi.dev operand; the fetched bytes are verified against the lock checksums or the pinned and archived Wolfi key before use"
+      "ruling": "live fetch from the Wolfi package host: the per-package download in .github/scripts/refresh.sh; one curl with fixed flags and one https://packages.wolfi.dev operand; the fetched bytes are verified against the lock checksums or the pinned and archived Wolfi key before use"
     },
     {
-      "file": "bin/refresh-inputs.sh",
+      "file": ".github/scripts/refresh.sh",
       "form": "a download",
       "key": "90d3436c2e7e40c9fa82f5f090b7268ec8275db601fb196821051f5aee448301",
       "line": "d793285ee57677f99a8a6d0dba7d38a8c6de084b71c27dc2c33134f72688cf86",
       "count": 4,
-      "ruling": "live fetch from the Wolfi package host: the signing-key fetch (four copies of the same line: key-check, archive-key-check, bootstrap, refresh) in bin/refresh-inputs.sh; one curl with fixed flags and one https://packages.wolfi.dev operand; the fetched bytes are verified against the lock checksums or the pinned and archived Wolfi key before use"
+      "ruling": "live fetch from the Wolfi package host: the signing-key fetch (four copies of the same line: key-check, archive-key-check, bootstrap, refresh) in .github/scripts/refresh.sh; one curl with fixed flags and one https://packages.wolfi.dev operand; the fetched bytes are verified against the lock checksums or the pinned and archived Wolfi key before use"
     },
     {
       "file": "bin/persona-uat-agent-test.sh",
@@ -1229,11 +1229,11 @@
       "ruling": "text, not a command: a string constant or comment in a Python program the test runs from a quoted heredoc; that program also runs subprocesses or writes files, so the claim that it only reads this text rests on review"
     },
     {
-      "file": "bin/refresh-inputs.sh",
+      "file": ".github/scripts/refresh.sh",
       "form": "a download",
       "key": "3457c08cad71ac4ef91abeb781f20baf8bf2dd95dffe15d0da13a9070b987b7f",
       "line": "b8f0a9f985f8e6f15bcf0c94e2c10ec47f1d918a0c4317c93b7a4f012702780f",
-      "ruling": "pinned toolchain fetch (the recipe pin is verified before storing): the Go toolchain tarball download (one per missing tarball) in bin/refresh-inputs.sh; one curl with fixed flags and the single operand https://go.dev/dl/ plus one variable; the file name passed a closed Go-tarball grammar and the fetched bytes are stored only after their sha256 equals the expected-sha256 pinned by the committed recipes"
+      "ruling": "pinned toolchain fetch (the recipe pin is verified before storing): the Go toolchain tarball download (one per missing tarball) in .github/scripts/refresh.sh; one curl with fixed flags and the single operand https://go.dev/dl/ plus one variable; the file name passed a closed Go-tarball grammar and the fetched bytes are stored only after their sha256 equals the expected-sha256 pinned by the committed recipes"
     },
     {
       "file": "bin/chain-build-wiring-test.sh",
@@ -1502,20 +1502,6 @@
       "form": "a download",
       "key": "08066773282b57a7da2ea11e4c5b6e3e448a0542158f53b16bcaad428c82ced1",
       "line": "1714fe6f02ca5bb0e5e7caeb04be023d96f15dfbd67448f45b86683a82e3e08f",
-      "ruling": "pinned fetch (REQ-SUP-001-AC26): the Go toolchain fetch in the Go shape, pinned byte for byte"
-    },
-    {
-      "file": "bin/go-bump-open-pr.sh",
-      "form": "a download",
-      "key": "953689ae64856c73b377ed46e8fa9caf842119547c28b44d505cc7ab9331a2a4",
-      "line": "122789dd18ce1f7e0c9d9e34f02d10435f6ba715ccc666bd8a8409e44da163f4",
-      "ruling": "pinned fetch (REQ-SUP-001-AC26): the Go toolchain fetch in the Go shape, pinned byte for byte"
-    },
-    {
-      "file": "bin/go-bump-open-pr.sh",
-      "form": "a download",
-      "key": "9216ecefa744f0521f512c89a19f3fa14fc754f16b31bd010d0fcc4d523121ce",
-      "line": "33cb527c703c825a14170872548ce54e176df30ca86f7e86eac54a823e885320",
       "ruling": "pinned fetch (REQ-SUP-001-AC26): the Go toolchain fetch in the Go shape, pinned byte for byte"
     },
     {

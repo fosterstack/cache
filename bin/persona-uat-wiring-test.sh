@@ -27,7 +27,7 @@ import copy, json, os, re, sys, tempfile, yaml
 
 root = os.environ["PERSONA_ROOT"]
 REL = os.path.join(root, ".github/workflows/release.yml")
-FRESH = os.path.join(root, ".github/workflows/go-freshness.yml")
+FRESH = os.path.join(root, ".github/workflows/wolfi-refresh.yml")
 PERSONA = os.path.join(root, ".github/workflows/persona-uat.yml")
 TOOLS = os.path.join(root, "bin/persona-uat-tools.json")
 SRC = [os.path.join(root, "bin", f) for f in ("persona-uat.py", "persona-uat-agent.py", "persona-uat-provider.py")]
@@ -775,12 +775,12 @@ def judge_persona_file(p, bad):
     judge_compliance(p, bad)
 
 def judge_fresh(f, bad):
-    workflow_defaults(f, "go-freshness.yml", bad)
-    judge_workflow_env(f, "go-freshness.yml", bad)
-    judge_gate_others("go-freshness.yml", f, (), bad)
+    workflow_defaults(f, "wolfi-refresh.yml", bad)
+    judge_workflow_env(f, "wolfi-refresh.yml", bad)
+    judge_gate_others("wolfi-refresh.yml", f, (), bad)
     crons = [c.get("cron") for c in (f.get("on", {}).get("schedule") or [])] if isinstance(f.get("on"), dict) else []
     if "43 6 * * 1" in crons:
-        bad.append("go-freshness.yml has the Monday persona cron again: it keeps only its daily freshness cron")
+        bad.append("wolfi-refresh.yml has the Monday persona cron again: it keeps only its daily freshness cron")
 
 def judge_rc(p, bad):
     j = (p.get("jobs") or {}).get("persona-uat-rc")
@@ -1048,7 +1048,7 @@ imutate("kind installed twice", "exactly one step", lambda st: st.insert(st.inde
 imutate("kind install with a custom shell", "custom shell", lambda st: ins(st).update(shell="pwsh"))
 imutate("kind install with env", "custom shell, working-directory or env", lambda st: ins(st).update(env={"KIND_BASE_URL": "https://evil.example"}))
 
-# --- a COMPLETE known-good synthetic release.yml and go-freshness.yml, run through the REAL entry point judge() -> judge_release/judge_compliance -> common() ----------
+# --- a COMPLETE known-good synthetic release.yml and wolfi-refresh.yml, run through the REAL entry point judge() -> judge_release/judge_compliance -> common() ----------
 H40 = "a" * 40
 CLAIMS_JS = "// Print ONLY the identity claims the Anthropic federation rule matches on (never the token, which stays masked): a token-exchange 401 is then diagnosable.\ntry {\n  const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));\n  const claims = {};\n  for (const k of ['sub', 'aud', 'ref', 'job_workflow_ref', 'environment', 'repository', 'repository_owner_id', 'event_name', 'iss']) {\n    claims[k] = payload[k];\n  }\n  core.info('OIDC identity claims (federation-rule inputs): ' + JSON.stringify(claims));\n} catch (e) {\n  core.warning('could not decode OIDC claims for logging');\n}\n"
 IDENT = ("const fs = require('fs');\nconst token = await core.getIDToken('https://api.anthropic.com');\ncore.setSecret(token);\n"
@@ -1094,7 +1094,7 @@ def synth_persona_job(comp):
     else:
         j["if"] = "${{ vars.PERSONA_UAT_ENABLED == 'true' && inputs.digests != '' }}"
     return j
-RS = {"on": {"push": {"tags": ["v*.*.*", "!v*-g*"]}}, "jobs": {
+RS = {"on": {"push": {"tags": ["v*.*.*"]}}, "jobs": {
     "verify": {"steps": [{"run": "true"}]}, "build-assemble": {"needs": ["verify"], "steps": [{"run": "true"}]}, "release": {"needs": ["verify", "build-assemble"], "steps": [{"run": "true"}]},
     "release-failed": {"needs": ["verify", "build-assemble", "release"], "if": "${{ failure() }}", "steps": [{"run": 'gh issue create --title "auditor: release failed" --body "$RUN_URL"'}]}}}
 FS = {"on": {"schedule": [{"cron": "23 6 * * *"}]}, "jobs": {
@@ -1106,7 +1106,7 @@ POLICY_GOOD = {"jobs": [{"workflow": w, "job": n, "reason": "the persona federat
 SRC_OVER.update(CLEAN_SRC)
 bd = judge(RS, FS, PS, TGOOD)
 SRC_OVER.clear()
-result(not bd, "a COMPLETE known-good synthetic release.yml, persona-uat.yml and go-freshness.yml pass the real entry point judge() (judge_release, judge_compliance, common, judge_prereqs, judge_install, the tools and source judges): a NameError or an ordering defect fails here" + ("" if not bd else ": " + "; ".join(bd)))
+result(not bd, "a COMPLETE known-good synthetic release.yml, persona-uat.yml and wolfi-refresh.yml pass the real entry point judge() (judge_release, judge_compliance, common, judge_prereqs, judge_install, the tools and source judges): a NameError or an ordering defect fails here" + ("" if not bd else ": " + "; ".join(bd)))
 
 # the prerequisite judge on small jobs (named as the compliance or the rc job)
 def synth_job(comp):
@@ -1160,7 +1160,7 @@ HEAD_COMMENT = "\n".join(l for l in (open(PERSONA).read() if os.path.exists(PERS
 result("four personas" in HEAD_COMMENT and "three personas" not in HEAD_COMMENT and "weekly" not in HEAD_COMMENT and "monday" not in HEAD_COMMENT and "cron" not in HEAD_COMMENT,
        "the real persona-uat.yml's header comment says four personas for the release candidate and names no weekly run, Monday or cron (the persona tests run only at code promotion, REQ-UAT-001-AC1)")
 result(not any("persona-uat" in str(n) or "persona-uat.yml" in str(j.get("uses", "")) or "persona-uat" in str(j.get("environment", "")) for n, j in R.get("jobs", {}).items()), "the real release.yml has no persona job and calls persona-uat.yml from no job (REQ-REL-017-AC11; REQ-UAT-001-AC1: the persona run is not part of the release)")
-result(not any(str(n).startswith("persona-uat") for n in F.get("jobs", {})), "the real go-freshness.yml has no persona job (REQ-UAT-001-AC6)")
+result(not any(str(n).startswith("persona-uat") for n in F.get("jobs", {})), "the real wolfi-refresh.yml has no persona job (REQ-UAT-001-AC6)")
 good = []
 judge_policy(json.load(open(POLICY)), good)
 result(not good, "the real id-token policy lists the persona jobs where they are" + ("" if not good else ": " + "; ".join(good)))
@@ -1168,7 +1168,7 @@ good = []
 judge_policy(POLICY_GOOD, good)
 result(not good, "the in-test known-good id-token policy is accepted by the policy judge" + ("" if not good else ": " + "; ".join(good)))
 # which: rc = the persona-uat-rc job and comp = the persona-uat-compliance job, both in persona-uat.yml; rel_wf, persona_wf and fresh_wf = the whole
-# of release.yml, persona-uat.yml and go-freshness.yml; split = release.yml and persona-uat.yml together
+# of release.yml, persona-uat.yml and wolfi-refresh.yml; split = release.yml and persona-uat.yml together
 def mutate(name, expect, fn, which="rel"):
     for label, BR, BF, BP in BASES:
         if which in ("tools", "src") and label != "synthetic":
@@ -1476,7 +1476,7 @@ mutate("rc driver's --recipient is commented out", "is not run with --recipient 
 mutate("rc driver step gets a working-directory", "a working-directory on the driver step", lambda j: drv(j).update({"working-directory": "release-docs"}))
 mutate("rc job default working-directory", "a working-directory on the driver step", lambda j: j.update(defaults={"run": {"working-directory": "x"}}))
 mutate("release.yml gets a workflow-level working-directory", "workflow-level working-directory", lambda j: None, which="rel_defaults")
-mutate("go-freshness.yml gets a workflow-level working-directory", "workflow-level working-directory", lambda j: None, which="fresh_defaults")
+mutate("wolfi-refresh.yml gets a workflow-level working-directory", "workflow-level working-directory", lambda j: None, which="fresh_defaults")
 mutate("release.yml gets a workflow-level default shell", "workflow-level default shell", lambda j: None, which="rel_defaults_shell")
 mutate("compliance driver script is a .py.bak copy and gets a stray argument", "is not exactly `python3 bin/persona-uat.py", lambda j: drv(j).update(run=drv(j)["run"].replace("persona-uat.py", "persona-uat.py.bak", 1).rstrip() + " extra"), which="comp")
 mutate("rc driver script is a .py.bak copy", "is not exactly `python3 bin/persona-uat.py", lambda j: drv(j).update(run=drv(j)["run"].replace("persona-uat.py", "persona-uat.py.bak", 1)))
@@ -1505,15 +1505,15 @@ mutate("rc workflow: another job enters the persona-uat environment", "outside t
 mutate("persona-uat.yml: another job enters the persona-uat environment", "outside the gated job", lambda d: d["jobs"].update(other={"environment": "persona-uat", "steps": [{"run": "true"}]}), "persona_wf")
 mutate("rc workflow: another job mints the model identity token", "outside the gated job", lambda d: d["jobs"].update(other={"steps": [{"uses": "actions/github-script@" + "a" * 40, "with": {"script": "await core.getIDToken('https://api.anthropic.com')"}}]}), "rel_wf")
 mutate("persona-uat.yml: another job mints the model identity token", "outside the gated job", lambda d: d["jobs"].update(other={"steps": [{"uses": "actions/github-script@" + "a" * 40, "with": {"script": "await core.getIDToken('https://api.anthropic.com')"}}]}), "persona_wf")
-mutate("go-freshness.yml: another job enters the persona-uat environment", "outside the gated job", lambda d: d["jobs"].update(other={"environment": "persona-uat", "steps": [{"run": "true"}]}), "fresh_wf")
-mutate("go-freshness.yml: another job mints the model identity token", "outside the gated job", lambda d: d["jobs"].update(other={"steps": [{"uses": "actions/github-script@" + "a" * 40, "with": {"script": "await core.getIDToken('https://api.anthropic.com')"}}]}), "fresh_wf")
-# the wiring of the persona jobs after the reorganisation: the call in release.yml, the persona jobs in persona-uat.yml, none in go-freshness.yml (REQ-UAT-001-AC1, AC6)
+mutate("wolfi-refresh.yml: another job enters the persona-uat environment", "outside the gated job", lambda d: d["jobs"].update(other={"environment": "persona-uat", "steps": [{"run": "true"}]}), "fresh_wf")
+mutate("wolfi-refresh.yml: another job mints the model identity token", "outside the gated job", lambda d: d["jobs"].update(other={"steps": [{"uses": "actions/github-script@" + "a" * 40, "with": {"script": "await core.getIDToken('https://api.anthropic.com')"}}]}), "fresh_wf")
+# the wiring of the persona jobs after the reorganisation: the call in release.yml, the persona jobs in persona-uat.yml, none in wolfi-refresh.yml (REQ-UAT-001-AC1, AC6)
 mutate("release.yml calls persona-uat.yml again (the rc call)", "must not call persona-uat.yml", lambda r: r["jobs"].update({"uat-call": {"needs": "build-assemble", "uses": PERSONA_FILE, "with": {"digests": "${{ needs.build-assemble.outputs.digests }}"}}}), "rel_wf")
 mutate("release.yml calls persona-uat.yml again (the compliance call)", "must not call persona-uat.yml", lambda r: r["jobs"].update({"uat-late": {"needs": ["build-assemble", "release"], "uses": PERSONA_FILE, "with": {"image": "ghcr.io/o/cache@sha256:" + "a" * 64}}}), "rel_wf")
 mutate("release.yml gets a job named persona-uat-rc again", "persona job 'persona-uat-rc' outside persona-uat.yml", lambda r: r["jobs"].update({"persona-uat-rc": {"needs": "build-assemble", "steps": [{"run": "true"}]}}), "rel_wf")
 mutate("release.yml gets a job named persona-uat-compliance again", "persona job 'persona-uat-compliance' outside persona-uat.yml", lambda r: r["jobs"].update({"persona-uat-compliance": {"needs": "release", "steps": [{"run": "true"}]}}), "rel_wf")
-mutate("go-freshness.yml gets a persona job back", "outside persona-uat.yml", lambda f: f["jobs"].update({"persona-uat": {"if": "${{ vars.PERSONA_UAT_ENABLED == 'true' }}", "runs-on": "ubuntu-24.04", "steps": [{"run": "true"}]}}), "fresh_wf")
-mutate("go-freshness.yml gets the Monday persona cron back", "Monday persona cron", lambda f: f["on"]["schedule"].append({"cron": "43 6 * * 1"}), "fresh_wf")
+mutate("wolfi-refresh.yml gets a persona job back", "outside persona-uat.yml", lambda f: f["jobs"].update({"persona-uat": {"if": "${{ vars.PERSONA_UAT_ENABLED == 'true' }}", "runs-on": "ubuntu-24.04", "steps": [{"run": "true"}]}}), "fresh_wf")
+mutate("wolfi-refresh.yml gets the Monday persona cron back", "Monday persona cron", lambda f: f["on"]["schedule"].append({"cron": "43 6 * * 1"}), "fresh_wf")
 mutate("persona-uat.yml is missing", "persona-uat.yml is missing", lambda: None, "absent")
 mutate("the persona jobs are split out of persona-uat.yml into release.yml", "outside persona-uat.yml", lambda r, p: r["jobs"].update({"persona-uat": p["jobs"].pop("persona-uat-rc")}), "split")
 mutate("the compliance job is split out of persona-uat.yml into release.yml", "outside persona-uat.yml", lambda r, p: r["jobs"].update({"persona-uat-compliance-copy": p["jobs"].pop("persona-uat-compliance")}), "split")
@@ -1529,7 +1529,7 @@ def policy_case(name, expect, fn):
     pol = copy.deepcopy(POLICY_GOOD); fn(pol); bd = []
     judge_policy(pol, bd)
     result(any(expect in b for b in bd), f"caught: {name} (reason: {expect!r})" + ("" if any(expect in b for b in bd) else f"; saw {bd}"))
-policy_case("id-token policy still lists go-freshness.yml's persona job", "id-token-jobs.json lists the persona jobs", lambda pol: pol["jobs"].append({"workflow": "go-freshness.yml", "job": "persona-uat"}))
+policy_case("id-token policy still lists wolfi-refresh.yml's persona job", "id-token-jobs.json lists the persona jobs", lambda pol: pol["jobs"].append({"workflow": "wolfi-refresh.yml", "job": "persona-uat"}))
 policy_case("id-token policy lacks the compliance job of persona-uat.yml", "id-token-jobs.json lists the persona jobs", lambda pol: [pol["jobs"].remove(e) for e in list(pol["jobs"]) if (e["workflow"], e["job"]) == ("persona-uat.yml", "persona-uat-compliance")])
 policy_case("id-token policy lists the rc call in release.yml again", "id-token-jobs.json lists the persona jobs", lambda pol: pol["jobs"].append({"workflow": "release.yml", "job": "persona-uat-rc", "reason": "x"}))
 mutate("compliance job-level env exports a shell function (BASH_FUNC_crane%%)", "env must be empty", lambda j: j.update(env={"BASH_FUNC_crane%%": "() { echo sha256:evil; }"}), "comp")
@@ -1686,7 +1686,7 @@ mutate("source: privileged=True", "starts a privileged container", lambda srcs: 
 
 # --- round 3: environment at EVERY scope (workflow, job, step) and the checkout/SDK prerequisites -----------------------------------------------------
 VEND = "cla" + "ude-fixture"        # a model name, assembled so no file names one
-for lab, w in (("release.yml", "rel_wf"), ("persona-uat.yml", "persona_wf"), ("go-freshness.yml", "fresh_wf")):
+for lab, w in (("release.yml", "rel_wf"), ("persona-uat.yml", "persona_wf"), ("wolfi-refresh.yml", "fresh_wf")):
     mutate(f"{lab}: workflow-level env sets BASH_ENV", "env must be empty", lambda d: d.update(env={"BASH_ENV": "$(true)"}), w)
     mutate(f"{lab}: workflow-level env sets PATH", "env must be empty", lambda d: d.update(env={"PATH": "/tmp/x:/usr/bin"}), w)
     mutate(f"{lab}: workflow-level env sets a proxy", "env must be empty", lambda d: d.update(env={"HTTPS_PROXY": "http://x:1"}), w)
@@ -1701,7 +1701,7 @@ for lab, w in (("release.yml", "rel_wf"), ("persona-uat.yml", "persona_wf"), ("g
     mutate(f"{lab}: workflow-level env writes a model name", "workflow-level env", lambda d: d.update(env={"MODEL": VEND}), w)
     mutate(f"{lab}: workflow-level env holds a cloud credential", "workflow-level env", lambda d: d.update(env={"AWS_SECRET_ACCESS_KEY": "${{ secrets.AWS_SECRET_ACCESS_KEY }}"}), w)
     mutate(f"{lab}: workflow-level env carries the job token under another name", "workflow-level env", lambda d: d.update(env={"X": "${{ github.token }}"}), w)
-mutate("go-freshness.yml gets a workflow-level default shell", "workflow-level default shell", lambda d: d.update(defaults={"run": {"shell": "pwsh"}}), "fresh_wf")
+mutate("wolfi-refresh.yml gets a workflow-level default shell", "workflow-level default shell", lambda d: d.update(defaults={"run": {"shell": "pwsh"}}), "fresh_wf")
 mutate("persona-uat.yml gets a workflow-level default shell", "workflow-level default shell", lambda d: d.update(defaults={"run": {"shell": "pwsh"}}), "persona_wf")
 mutate("rc upload with NO artifact name (the action defaults to 'artifact')", "no artifact name", lambda j: up(j)["with"].pop("name"))
 mutate("compliance upload with NO artifact name", "no artifact name", lambda j: up(j)["with"].pop("name"), "comp")
@@ -1841,7 +1841,7 @@ for lab, w in (("rc", "rel"), ("compliance", "comp")):
     mutate(f"{lab} the compliance model id in the identity step's script", "names a model id", lambda j: next(x for x in j["steps"] if "github-script" in str(x.get("uses", ""))).setdefault("with", {}).update(script=IDENT + "// ${{ secrets.PERSONA_UAT_COMPLIANCE_MODEL }}"), w)
     mutate(f"{lab} the model id in the driver's command text", "names a model id or a secret", lambda j: drv(j).update(run=drv(j)["run"] + ' --model "${{ secrets.PERSONA_UAT_MODEL }}"'), w)
     mutate(f"{lab} a model id reaches the artifact name", "artifact name", lambda j: up(j)["with"].update(name="persona-uat-${{ secrets.PERSONA_UAT_MODEL }}"), w)
-for lab, w in (("release.yml", "rel_wf"), ("persona-uat.yml", "persona_wf"), ("go-freshness.yml", "fresh_wf")):
+for lab, w in (("release.yml", "rel_wf"), ("persona-uat.yml", "persona_wf"), ("wolfi-refresh.yml", "fresh_wf")):
     mutate(f"{lab}: workflow-level env holds the model id as a secret", "workflow-level env", lambda d: d.update(env={"PERSONA_UAT_MODEL": "${{ secrets.PERSONA_UAT_MODEL }}"}), w)
     mutate(f"{lab}: workflow-level env holds the compliance model id", "workflow-level env", lambda d: d.update(env={"PERSONA_UAT_COMPLIANCE_MODEL": "${{ secrets.PERSONA_UAT_COMPLIANCE_MODEL }}"}), w)
     mutate(f"{lab}: workflow-level env aliases a model secret", "workflow-level env", lambda d: d.update(env={"X": "${{ secrets.PERSONA_UAT_MODEL }}"}), w)

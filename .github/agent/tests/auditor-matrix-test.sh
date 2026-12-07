@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-AUD-018-AC1, REQ-AUD-018-AC2, REQ-AUD-018-AC3, REQ-REL-012-AC5, REQ-REL-012-AC9
+# proves: REQ-AUD-018-AC1, REQ-AUD-018-AC2, REQ-AUD-018-AC3
 # Matrix-first EFFECT-OBSERVING failing suite for the daily CVE auditor
 # (.github/agent/docs/cve-auditor-matrix.md). Round-7 hardening after the second review
 # pass. Fixtures are inputs only, in neutral files with no prose; the mapping from
@@ -23,7 +23,7 @@
 #   suppression/disp-01 disposition ; set-01/ deliberately inconsistent set
 #   policy/env-01 good-env env-02 non-main ; rule-01 no-bypass rule-02 bypass
 #   adjudicator/scenario-01 refusal scenario ; stub/fail-on-call/fake-github doubles
-# Run:  bash .github/agent/tests/auditor-matrix-test.sh   (CI: ci.yml, the required 'ci' job)
+# Run:  bash .github/agent/tests/auditor-matrix-test.sh   (CI: ci.yml, the required 'build' job)
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; repo="$(cd "$here/../../.." && pwd)"; cd "$repo"
 PY=python3
@@ -3346,13 +3346,13 @@ printf 'docs/exceptions.json\n' | "$PY" "$LC" --root "$lp" >/dev/null 2>&1; pins
 { eq "$pins" "0" && eq "$pins_copy" "1" && eq "$pins_docs" "1"; } \
   && ok || no "only the exact pin rulings path is exempt" "pins=$pins copy=$pins_copy docs=$pins_docs"
 
-begin "req18-ac1-suites-wired-into-required-allowlist-job" "ci.yml's required 'ci' job (one per chip) runs the layout check, the parser tests and the matrix suite from .github/agent/tests/"
+begin "req18-ac1-suites-wired-into-required-allowlist-job" "ci.yml's required 'build' job (one per chip) runs the layout check, the parser tests and the matrix suite from .github/agent/tests/"
 hy="$(python3 - <<'HH'
 import sys; sys.path.insert(0,".github/agent/fixtures/testlib")
 import pyyaml as yaml  # the vendored reader — never whatever PyYAML the host happens to have
-d=yaml.safe_load(open(".github/workflows/ci.yml")); j=d["jobs"]["ci"]
+d=yaml.safe_load(open(".github/workflows/ci.yml")); j=d["jobs"]["build"]
 st=j["steps"]; runs=[x.get("run","") for x in st]
-ok=(j.get("name")=="ci (${{ matrix.chip }})" and any("auditor-layout-check.py" in r for r in runs)
+ok=(j.get("name")=="build (${{ matrix.chip }})" and any("auditor-layout-check.py" in r for r in runs)
     and any(".github/agent/tests/auditor-matrix-test.sh" in r for r in runs)
     and any(".github/agent/tests/auditor-parser-tests.sh" in r for r in runs)
     and not any(("continue-on-error" in x) or ("if" in x) for x in st if "auditor-" in x.get("run","")))
@@ -3361,13 +3361,13 @@ HH
 )"
 eq "$hy" "OK" && ok || no "layout check + suites, unconditional, in the required ci job" "$hy"
 
-begin "req18-ac2-python-100pct-coverage-gate" "the required 'ci' job runs the auditor Python gate unconditionally with the hash-pinned tool; the checker fails any uncovered statement, and any exclusion that is reasonless, stale, or hides executed code"
+begin "req18-ac2-python-100pct-coverage-gate" "the required 'build' job runs the auditor Python gate unconditionally with the hash-pinned tool; the checker fails any uncovered statement, and any exclusion that is reasonless, stale, or hides executed code"
 cg="$(python3 - <<'CC'
 import sys; sys.path.insert(0,".github/agent/fixtures/testlib")
 import pyyaml as yaml
-j=yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["ci"]
+j=yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["build"]
 g=[x for x in j["steps"] if ".github/agent/tests/coverage-gate.sh" in x.get("run","")]
-ok=(j.get("name")=="ci (${{ matrix.chip }})" and len(g)==1 and "--require-hashes" in g[0]["run"]
+ok=(j.get("name")=="build (${{ matrix.chip }})" and len(g)==1 and "--require-hashes" in g[0]["run"]
     and ".github/agent/coverage-requirements.txt" in g[0]["run"]
     and "if" not in g[0] and "continue-on-error" not in g[0])
 print("OK" if ok else "BAD")
@@ -3458,11 +3458,11 @@ IV
 { eq "$rcg" "0" && eq "$rcb" "0" && eq "$idv" "OK"; } \
   && ok || no "claims logged exactly, token never; malformed token warns" "rc_good=$rcg rc_bad=$rcb verdict=$idv"
 
-begin "req18-requirements-resolve-in-required-job" "the required ci job resolves both hash-pinned auditor requirement files (a lone pydantic-core bump broke the SDK install twice), and Dependabot moves pydantic + pydantic-core together"
+begin "req18-requirements-resolve-in-required-job" "the required build job resolves both hash-pinned auditor requirement files (a lone pydantic-core bump broke the SDK install twice), and Dependabot moves pydantic + pydantic-core together"
 rq="$(python3 - <<'RQ'
 import sys; sys.path.insert(0,".github/agent/fixtures/testlib")
 import pyyaml as yaml
-j=yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["ci"]
+j=yaml.safe_load(open(".github/workflows/ci.yml"))["jobs"]["build"]
 st=[x for x in j["steps"] if "--dry-run" in x.get("run","") and "--require-hashes" in x.get("run","")]
 d=yaml.safe_load(open(".github/dependabot.yml"))
 pip=[u for u in d["updates"] if u.get("package-ecosystem")=="pip" and u.get("directory")=="/.github/agent"]
@@ -3473,25 +3473,6 @@ print("OK" if ok else "BAD")
 RQ
 )"
 eq "$rq" "OK" && ok || no "requirements resolve step in the required job + pydantic group" "$rq"
-
-begin "req18-ac3-no-record-requirement" "no change needs a review record in this repository: the record-judging \
-script is gone, the passed-audit judge occurs once in the workflow (the record writer's last step), and no job of the \
-workflow runs on a pull request event"
-nr="$(python3 - <<'NR'
-import os,re,sys
-sys.path.insert(0,".github/agent/fixtures/testlib")
-import pyyaml as yaml
-gate=".github/agent/bin/auditor-review-gate.py"
-src=open(".github/workflows/agent-review-gate.yml").read()
-d=yaml.safe_load(src); on=d.get("on") or d.get(True) or {}
-code="\n".join(l for l in src.splitlines() if not l.lstrip().startswith("#"))
-ok=(not os.path.exists(gate) and "auditor-review-gate.py" not in src and "--subs-rev" not in src
-    and code.count("bin/audit-record-judge.sh")==1 and "reviews/" not in src
-    and set(on)=={"workflow_dispatch"} and set(d["jobs"])=={"record"} and "check-runs" not in src)
-print("OK" if ok else "BAD")
-NR
-)"
-eq "$nr" "OK" && ok || no "no review-record script; the gate file is the dispatch-only record writer" "state=$nr"
 
 begin "req18-ac3-auditor-app-token-cannot-write-checks" "no App token the auditor mints can write checks: every mint's permission-* keys are within contents and pull-requests, none is checks; exactly one mint in the audit job (contents + pull-requests) and one in vendor-records (contents only)"
 wg="$(python3 - <<'WG'
@@ -3525,51 +3506,6 @@ print("OK" if ok else "BAD")
 VS
 )"
 eq "$vs" "OK" && ok || no "sweep step env has AUDITOR_APP_SLUG = steps.app-records.outputs.app-slug" "state=$vs"
-
-begin "req-rel-012-record-writer-job-shape" "the passed-audit record writer (REQ-REL-012) is a dispatch-only job of the review gate: agent environment, a contents-only App token, the two inputs only through env, the prepare script then the committed signed-commit CLI on audit/<head> then the judge"
-rw="$(python3 - <<'RW'
-import copy, itertools, os, shutil, subprocess, sys, tempfile
-sys.path.insert(0, ".github/agent/fixtures/testlib")
-import pyyaml as yaml
-src = open(".github/workflows/agent-review-gate.yml").read(); d = yaml.safe_load(src)
-def problems(d):
-    bad = []
-    on = d.get("on") or d.get(True) or {}
-    inp = (on.get("workflow_dispatch") or {}).get("inputs") or {}
-    if set(inp) != {"audit_pr", "audit_head"} or any(v.get("default") != "" or v.get("type") != "string" for v in inp.values()):
-        bad.append("dispatch inputs")
-    r = (d.get("jobs") or {}).get("record")
-    if not isinstance(r, dict):
-        return bad + ["no record job"]
-    if r.get("if") != "github.event_name == 'workflow_dispatch' && inputs.audit_head != ''": bad.append("record if")
-    if r.get("environment") != "agent" or r.get("permissions") != {"contents": "read"}: bad.append("record environment or permissions")
-    if set(r) - {"name", "if", "runs-on", "timeout-minutes", "environment", "permissions", "steps"}: bad.append("record keys")
-    st = r.get("steps") or []
-    if len(st) != 5: return bad + ["record steps"]
-    co, mint, prep, sign, judge = st
-    if not str(co.get("uses", "")).startswith("actions/checkout@") or co.get("with") != {"persist-credentials": False}: bad.append("checkout")
-    if not str(mint.get("uses", "")).startswith("actions/create-github-app-token@") or mint.get("id") != "app" or mint.get("with") != {
-            "app-id": "${{ secrets.AUDITOR_APP_ID }}", "private-key": "${{ secrets.AUDITOR_APP_PRIVATE_KEY }}", "repositories": "cache", "permission-contents": "write", "permission-pull-requests": "read"}: bad.append("the token must be contents write and pull-requests read, nothing else")
-    envs = {"GH_TOKEN": "${{ steps.app.outputs.token }}", "AUDIT_PR": "${{ inputs.audit_pr }}", "AUDIT_HEAD": "${{ inputs.audit_head }}"}
-    if prep.get("env") != dict(envs, AUDIT_ACTOR="${{ github.triggering_actor }}") or prep.get("id") != "prep" or "bash bin/audit-record-prepare.sh \"$AUDIT_PR\" \"$AUDIT_HEAD\"" not in prep.get("run", "") or "set -euo pipefail" not in prep.get("run", ""): bad.append("prepare step")
-    if sign.get("if") != "steps.prep.outputs.state == 'proceed'" or sign.get("env") != {"GH_TOKEN": envs["GH_TOKEN"], "AUDIT_HEAD": envs["AUDIT_HEAD"]} or sign.get("run") != 'python3 .github/agent/bin/auditor-signed-commit.py --repo "$GITHUB_REPOSITORY" --branch "audit/${AUDIT_HEAD}" --base "$AUDIT_HEAD" --prefix audit/ --message "audit record" --path audit-record': bad.append("sign step")
-    if judge.get("if") != "steps.prep.outputs.state == 'proceed'" or judge.get("env") != {"GH_TOKEN": envs["GH_TOKEN"], "AUDIT_HEAD": envs["AUDIT_HEAD"]} or judge.get("run") != 'bash bin/audit-record-judge.sh "$AUDIT_HEAD" main': bad.append("judge step")
-    if any("${{" in x.get("run", "") for x in st) or any(k in x for x in st for k in ("continue-on-error",)): bad.append("an expression inside a run, or continue-on-error")
-    if "format('record-{0}', inputs.audit_pr)" not in str((d.get("concurrency") or {}).get("group")): bad.append("a record dispatch needs its own concurrency group")
-    return bad
-ok = problems(d) == []
-for name, fn in (("token widened", lambda x: x["jobs"]["record"]["steps"][1]["with"].update({"permission-pull-requests": "write"})),
-                 ("input inline in a run", lambda x: x["jobs"]["record"]["steps"][2].update({"run": x["jobs"]["record"]["steps"][2]["run"].replace('"$AUDIT_PR"', "${{ inputs.audit_pr }}")})),
-                 ("another prefix", lambda x: x["jobs"]["record"]["steps"][3].update({"run": x["jobs"]["record"]["steps"][3]["run"].replace("--prefix audit/", "--prefix auditor/")})),
-                 ("another base", lambda x: x["jobs"]["record"]["steps"][3].update({"run": x["jobs"]["record"]["steps"][3]["run"].replace('--base "$AUDIT_HEAD"', "--base main")})),
-                 ("no environment", lambda x: x["jobs"]["record"].pop("environment")),
-                 ("sign always", lambda x: x["jobs"]["record"]["steps"][3].pop("if"))):
-    m = copy.deepcopy(d); fn(m)
-    ok = ok and problems(m) != []
-print("OK" if ok else "BAD")
-RW
-)"
-eq "$rw" "OK" && ok || no "record writer job shape, mutants refused" "$rw"
 
 echo "=== report: one line per thing, render-safe (owner's test Sep 27, handoff 0004) ==="
 rpt="$WORK/rpt"; rm -rf "$rpt"; mkdir -p "$rpt"

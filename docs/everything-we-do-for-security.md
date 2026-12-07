@@ -12,12 +12,9 @@ is the short policy: what we promise and how to report a vulnerability.
   A fork's push runs in the fork, so its code never sees our secrets ([CI](../.github/workflows/ci.yml)).
 - **Everything we use is pinned.** Every action in every workflow is named by full
   commit digest, container images by image digest, and outside downloads by checksum.
-- **Dependencies are checked daily.** Everything we pin is compared once a day with
-  published advisories and malicious-package reports
-  ([supply-chain workflow](../.github/workflows/supply-chain.yml)).
 - **Updates are read first.** Every dependency update is read against its release notes and
   our usage and fixed up by a person or an agent before it merges, after the full checks
-  pass. A daily job proposes a newer Go patch release when one exists ([go-freshness](../.github/workflows/go-freshness.yml)).
+  pass.
 - **Code scanning.** `govulncheck` and CodeQL run on every push to every branch,
   so every pull request is scanned too. CodeQL scans our Go code and our workflow
   files ([CI](../.github/workflows/ci.yml)).
@@ -65,11 +62,13 @@ is the short policy: what we promise and how to report a vulnerability.
   judged against the VEX statements we publish ([scanner list](../.github/policy/scanners.json),
   [scanning.md](scanning.md)).
 - **Every push, to every branch.** Our [CI workflow](../.github/workflows/ci.yml)
-  builds the production and `-fips` images for each processor architecture, with
-  the same build code the release uses. It scans them with Grype and Amazon
-  Inspector. A finding of any severity stops the build, unless we have published a
-  VEX statement for it. Only then are the images saved, unsigned, to a private
-  package. Nothing in this step is signed or released.
+  builds both images we ship, production and `-fips` (the FIPS section above
+  explains it), for both chips (amd64 and arm64). It uses the same build code as a
+  release. We scan the images with Grype and OSV-Scanner, and OSV-Scanner also
+  checks the Go libraries our code uses. A finding of any severity stops the build,
+  unless we have published a VEX statement for it. If the scans pass, we store the
+  images, unsigned, in a private registry that customers cannot pull from. Nothing
+  from this step is released to customers.
 - **A wider daily scan.** Each day main's candidate image is scanned with Grype,
   Docker Scout, Amazon Inspector and Google Artifact Analysis, and the images we
   have already published are rescanned
@@ -131,7 +130,7 @@ with, or certified against, any of them.
 | NIST SP 800-218 PO.5.2 | "Secure and harden development endpoints (i.e., endpoints for software designers, developers, testers, builders, etc.) to perform development-related tasks using a risk-based approach." | The machines that build get the least access their work needs: no workflow permissions unless a job asks for them, no saved checkout credential, and each package builds with the network cut. | [release.yml](../.github/workflows/release.yml#L49), [release.yml](../.github/workflows/release.yml#L81), [build-apk-helper.py](../bin/build-apk-helper.py#L136) |
 | NIST SP 800-218 PS.2.1 | "Make software integrity verification information available to software acquirers." | Each release carries signed checksums and signatures, each with its Rekor entry, and the verify guide shows how to check them with the public key. | [release-signatures.sh](../bin/release-signatures.sh#L41), [release-assets.sh](../bin/release-assets.sh#L21), [verify-release.md](verify-release.md) |
 | NIST SP 800-218 PS.3.2 | "Collect, safeguard, maintain, and share provenance data for all components of each software release" | Each release carries build provenance signed with the release key, and a software bill of materials for each image. | [release.yml](../.github/workflows/release.yml#L612), [assemble-image.sh](../bin/assemble-image.sh#L195) |
-| NIST SP 800-218 PW.4.4 | "Verify that acquired commercial, open-source, and all other third-party software components comply with the requirements, as defined by the organization, throughout their life cycles." | The packages an image takes in are checked against the checksums in the lock file when the image is built, and everything we pin is compared with published advisories and malicious-package reports once a day. | [assemble-image.sh](../bin/assemble-image.sh#L110), [supply-chain.yml](../.github/workflows/supply-chain.yml#L9) |
+| NIST SP 800-218 PW.4.4 | "Verify that acquired commercial, open-source, and all other third-party software components comply with the requirements, as defined by the organization, throughout their life cycles." | When an image is built, each package that goes into it is checked against a checksum we recorded for it in advance. Every day we scan the images of our current release, and an image built from our latest code, for known vulnerabilities. Two scanners check the images of our current release, and a finding from either one opens a public issue in this repository's GitHub issue list. Four scanners check the image built from our latest, not yet released code. When two or more of them report the same finding, that day's scan is marked as failed in this repository's public GitHub Actions runs. | [assemble-image.sh](../bin/assemble-image.sh#L110), [daily rescan](../.github/workflows/main-candidate-rescan.yml#L13) |
 | NIST SP 800-218 PW.7.2 | "Perform the code review and/or code analysis based on the organization’s secure coding standards, and record and triage all discovered issues and recommended remediations in the development team’s workflow or issue tracking system." | CodeQL analyses the code on every pull request, every push to `main` and once a day, and its findings are recorded as code-scanning alerts. | [codeql.yml](../.github/workflows/codeql.yml#L10) |
 | NIST SP 800-218 RV.1.1 | "Gather information from software acquirers, users, and public sources on potential vulnerabilities in the software and third-party components that the software uses, and investigate all credible reports." | Every day main's candidate image and our published images are rescanned against public vulnerability data, and anyone can report a problem privately through GitHub. | [daily rescan](../.github/workflows/main-candidate-rescan.yml#L13), [SECURITY.md](../SECURITY.md#L5) |
 | [FedRAMP 20x KSI-SVC-05](https://github.com/FedRAMP/docs-alpha/blob/main/FRMR.KSI.key-security-indicators.json), Resource Integrity (release 25.12A) | "Use cryptographic methods to validate the integrity of machine-based information resources." | Signed images, packages, records and provenance, and the digest checks above. | [release-verify.sh](../bin/release-verify.sh), [release-publish.sh](../bin/release-publish.sh) |

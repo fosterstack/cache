@@ -334,7 +334,8 @@ stage-verify.yml supply-chain.yml""".split())
 
 def only_new_workflow(files, bad):
     """001-AC1: release.yml (it existed at v0.2.2) is the only signing workflow file v0.3.0 has: the files added beyond v0.2.2 are persona-uat.yml, the persona proof's own file, and full-suite.yml, the full suite at promotion (docs/ratify/2026-11-10-full-suite-at-promotion.md:11-12). No stage-*.yml file is added."""
-    new = sorted(os.path.basename(f) for f in files if os.path.basename(f) not in V022_WORKFLOWS)
+    # promote.yml (v0.4 piece 6) is allowed beside them: it signs nothing, and the sign-job checks below still bind every file
+    new = sorted(os.path.basename(f) for f in files if os.path.basename(f) not in V022_WORKFLOWS | {"promote.yml", "wolfi-refresh.yml"})   # wolfi-refresh.yml: the daily refresh that left go-freshness.yml; it is no part of the release chain
     if set(new) != {"persona-uat.yml", "full-suite.yml"}:
         bad.append("AC1: workflow files added since v0.2.2 must be persona-uat.yml and full-suite.yml (docs/ratify/2026-11-10-full-suite-at-promotion.md:11-12), found %s" % new)
 
@@ -3458,7 +3459,7 @@ def reaches(j, seen=()):
     return any(x == "verify" or (x not in seen and reaches(x, seen + (j,))) for x in needs(j))
 bad = []
 on = d.get("on") or d.get(True) or {}
-if set(on) != {"push", "workflow_call"} or set(on.get("push") or {}) != {"tags"}: bad.append("release.yml must start on a tag push and workflow_call only")
+if set(on) - {"workflow_dispatch"} != {"push", "workflow_call"} or set(on.get("push") or {}) != {"tags"} or list(((on.get("workflow_dispatch") or {}).get("inputs") or {})) not in ([], ["branch"]): bad.append("release.yml must start on a tag push and workflow_call only (and the hotfix start's one workflow_dispatch input, branch)")
 if "verify" not in jobs: bad.append("there is no job verify")
 else:
     v = jobs["verify"]
@@ -3467,7 +3468,7 @@ else:
     if v.get("permissions") != {"contents": "read", "checks": "read", "packages": "read"}: bad.append("verify must hold exactly contents, checks and packages read, found %s" % v.get("permissions"))
     if v.get("environment") or v.get("secrets") or "secrets." in str(v) or "id-token" in str(v): bad.append("verify holds an environment, a secret or an identity token")
     for j in jobs:
-        if j != "verify" and j not in SNAPSHOT_ONLY and j not in BUILD and not reaches(j): bad.append("%s does not need verify, directly or through the jobs it needs" % j)
+        if j != "verify" and j not in SNAPSHOT_ONLY and j not in BUILD and j not in ("hotfix-check", "sign-tag", "cut") and not reaches(j): bad.append("%s does not need verify, directly or through the jobs it needs" % j)
     if needs("build-apk"): bad.append("build-apk needs %s; Build needs nothing (it must run in snapshot mode, where verify is skipped)" % needs("build-apk"))
     if "verify" in needs("build-assemble") or "verify" in needs("build-apk"): bad.append("Build needs verify (a skipped verify would skip Build in snapshot mode)")
     gate = str((jobs.get("build-apk") or {}).get("if", ""))

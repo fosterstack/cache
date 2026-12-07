@@ -102,10 +102,11 @@ build/vm-host.yaml build/vm-guest.yaml build/locks/vm-host.lock build/locks/vm-g
 build/vm-keys/kernel-key-6165ee59.rsa.pub
 build/keys/assembly.rsa build/keys/assembly.rsa.pub build/keys/release.rsa.pub build/archive.json
 bin/build-apk.sh bin/assemble-image.sh bin/apko-lock.sh bin/install-build-tools.sh bin/release-sign-apks.sh
-bin/sealed-proof.sh bin/lock-proof.sh bin/refresh-inputs.sh bin/with-aws-token.sh
-bin/apk-tool.py bin/gen-recipes.py bin/go-module-sbom.py bin/install-host-bwrap.py bin/refresh-inputs.py
+bin/sealed-proof.sh bin/lock-proof.sh bin/with-aws-token.sh
+.github/scripts/refresh.sh .github/scripts/create-hotfix.sh .github/scripts/refresh.py
+bin/apk-tool.py bin/gen-recipes.py bin/go-module-sbom.py bin/install-host-bwrap.py
 bin/melange-apko-lib.sh
-bin/build-helpers-test.sh bin/refresh-inputs-test.sh bin/build-apk-test.sh bin/assemble-image-test.sh bin/archive-test.sh
+bin/build-helpers-test.sh bin/refresh-test.sh bin/create-hotfix-test.sh bin/wolfi-refresh-wiring-test.sh bin/build-apk-test.sh bin/assemble-image-test.sh bin/archive-test.sh
 bin/oci-digest.py bin/net-probe.py
 bin/archive-push.sh bin/archive-pull.sh bin/archive-verify.py
 .github/secret_scanning.yml
@@ -120,7 +121,7 @@ build/probe/read-keydir.yaml.tmpl build/probe/read-token.yaml.tmpl build/probe/n
 bin/tag-sign.py bin/tag-sign-test.sh bin/chain-tag-jobs-judge.py bin/chain-tag-jobs-test.sh bin/patch-tag-texts-test.sh
 bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py bin/patch-decide-test.sh
 """.split())
-if len(DECLARED) != 98: errs.append("declared list is not 98 paths: %d" % len(DECLARED))
+if len(DECLARED) != 101: errs.append("declared list is not 101 paths: %d" % len(DECLARED))
 # Every non-comment line outside the array blocks that may mention PATTERNS (stripped), one per real line:
 ALLOWED_MENTIONS = {
     'ALLOW_PATTERNS+=("${SUPPRESSION_PATTERNS[@]}")',                    # the suppression append (main/auditor/* only)
@@ -218,8 +219,8 @@ mutcheck() { # <desc> <sed-expr>
 }
 mutcheck "suffix on one alternative"      "s/\(build-apk\|assemble-image\|/(build-apk|assemble-image[a-z]+|/"
 mutcheck "extension widened"              "s/\(apk-tool\|gen-recipes\|go-module-sbom\|\
-install-host-bwrap\|refresh-inputs\)\\\\\.py\\$/\
-(apk-tool|gen-recipes|go-module-sbom|install-host-bwrap|refresh-inputs)\\\\.(json|py|sh)\$/"
+install-host-bwrap\)\\\\\.py\\$/\
+(apk-tool|gen-recipes|go-module-sbom|install-host-bwrap)\\\\.(json|py|sh)\$/"
 mutcheck "group made optional"            "s/\^build\/melange\(-fips\)\?/^build\/melange(-fips)?(-x)?/"
 mutcheck "group repeated with +"          "s/\^build\/apko\(-fips\)\?/^build\/apko(-fips)+/"
 mutcheck "? turned into *"                "s/\^build\/melange\(-fips\)\?/^build\/melange(-fips)*/"
@@ -547,21 +548,6 @@ mkrepo "$R"
 ( cd "$R" && echo '{"a":4}' > $PS && g add $PS && printf '%s\n' "$PS" | env -u GITHUB_HEAD_REF -u GITHUB_REF_NAME -u GITHUB_BASE_REF -u GITHUB_REPOSITORY -u GITHUB_HEAD_REPO "$ABS_SCRIPT" >/dev/null 2>&1 ) \
   && gf "pre-commit staged edit" "should have been blocked" || gp "pre-commit usage: staged edit of a suppression file is blocked"
 
-# The reserved-branch guard: only the delivery App may push the auditor/* lane (the allowlist
-# relaxes suppression paths there), so a dev branch can never use it to slip a suppression past.
-GUARD=.github/workflows/reserved-branch-guard.yml
-if [ -f "$GUARD" ]; then
-  gp "reserved-branch guard workflow present"
-  if grep -qE "auditor/\*\*" "$GUARD" && grep -qE "^\s*push:" "$GUARD"; then
-    gp "guard triggers on push to auditor/*"
-  else gf "guard triggers on push to auditor/*" "missing push:auditor/** trigger"; fi
-  if grep -q "fosterstack-automation" "$GUARD" && grep -qE "exit 1" "$GUARD"; then
-    gp "guard rejects any pusher that is not the delivery App"
-  else gf "guard gates on the App actor and fails closed" "missing App-actor check / exit 1"; fi
-else
-  gf "reserved-branch guard workflow present" "$GUARD missing"
-fi
-
 # --- The local pre-commit hook judges only what THIS commit introduces ------------------------------
 # Normal commit: the staged diff against HEAD. Merge commit (MERGE_HEAD present): only files that differ
 # from HEAD AND from every MERGE_HEAD parent, so content that merely came from the other parent (already
@@ -753,10 +739,10 @@ runeach fail "feature/x" "queue gate: near-miss judge script names refused" \
   ".github/agent/bin/queue-gate-judge-test.sh"
 runeach fail "feature/x" "v030: the removed recipe comparer is no longer admitted" "bin/compare-recipes.py"
 passfam "feature/x" "v030: the token wrapper of the release steps" "bin/with-aws-token.sh"
-passfam "feature/x" "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.sh" "bin/apko-lock.sh" "bin/install-build-tools.sh" "bin/release-sign-apks.sh" "bin/sealed-proof.sh" "bin/lock-proof.sh" "bin/refresh-inputs.sh"
+passfam "feature/x" "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.sh" "bin/apko-lock.sh" "bin/install-build-tools.sh" "bin/release-sign-apks.sh" "bin/sealed-proof.sh" "bin/lock-proof.sh" ".github/scripts/refresh.sh" ".github/scripts/create-hotfix.sh"
 passfam "feature/x" "v030: the build-chain Python tools" "bin/apk-tool.py" "bin/gen-recipes.py" \
   "bin/go-module-sbom.py" \
-  "bin/install-host-bwrap.py" "bin/refresh-inputs.py"
+  "bin/install-host-bwrap.py" ".github/scripts/refresh.py"
 runeach fail "feature/x" "v030: bin/build-apk.py (other extension) refused"   "bin/build-apk.py"
 runeach fail "feature/x" "v030: bin/apk-tool.sh (swapped extension) refused"  "bin/apk-tool.sh"
 runeach fail "feature/x" "v030: bin/Build-apk.sh uppercase refused"           "bin/Build-apk.sh"
@@ -764,14 +750,14 @@ runeach fail "feature/x" "v030: bin/x/assemble-image.sh (extra segment) refused"
 runeach fail "feature/x" "v030: assemble-image.sh one directory up refused"   "assemble-image.sh" "gen-recipes.py"
 runeach fail "feature/x" "v030: suffixed script names refused"                "bin/assemble-image.sh.orig" "bin/apk-tool.py.bak"
 runeach fail "feature/x" "v030: sibling names refused" "bin/sealed-proof-test.sh" "bin/build-apk-lib.sh" \
-  "bin/melange-apko-test.sh" "bin/refresh-inputs.pl" "bin/lock-proof.py"
+  "bin/melange-apko-test.sh" ".github/scripts/refresh.pl" "bin/lock-proof.py"
 runeach fail "feature/x" "v030: bin/../build-apk.sh traversal refused"        "bin/../build-apk.sh"
 
 # .github/release-identity.json is for REQ-REL-009 AC13-17 (the auto-baseline PR, advisor step-5 acceptance Oct 9);
 # it is NOT part of the v0.3.0 build plan.
 passfam "feature/x" "v030: the split build-chain test files and library" \
   "bin/melange-apko-lib.sh" "bin/build-helpers-test.sh" \
-  "bin/refresh-inputs-test.sh" "bin/build-apk-test.sh" "bin/assemble-image-test.sh"
+  "bin/refresh-test.sh" "bin/create-hotfix-test.sh" "bin/wolfi-refresh-wiring-test.sh" "bin/build-apk-test.sh" "bin/assemble-image-test.sh"
 passfam "feature/x" "REQ-CHAIN-001-AC5: the sandbox wall probe, its offline test and its six recipe templates" "bin/chain-sandbox-probe.sh" "bin/build-sandbox-hostile-test.sh" "build/probe/control.yaml.tmpl" "build/probe/read-record.yaml.tmpl" "build/probe/write-record.yaml.tmpl" "build/probe/read-keydir.yaml.tmpl" "build/probe/read-token.yaml.tmpl" "build/probe/network.yaml.tmpl"
 runeach fail "feature/x" "REQ-CHAIN-001-AC5: sandbox probe near-miss siblings refused" "bin/chain-sandbox-probe.py" "bin/chain-sandbox-probes.sh" "bin/build-sandbox-hostile-test.py" "bin/build-sandbox-hostile-tests.sh" "build/probe/other.yaml.tmpl" "build/probe/control.yaml" "build/probe/control.yaml.tmpl.bak" "build/probe/sub/control.yaml.tmpl"
 runeach fail "feature/x" "acceptance-gradle: the removed lib path is refused" "bin/acceptance-gradle-lib.sh"

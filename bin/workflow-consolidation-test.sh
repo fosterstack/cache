@@ -1,62 +1,14 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-008-AC1, REQ-REL-008-AC2, REQ-REL-008-AC3, REQ-REL-014-AC1, REQ-CI-007-AC1, REQ-REL-017-AC1, REQ-REL-017-AC11
-# The ratified workflow consolidation (owner, Oct 2): go-freshness.yml keeps the freshness check on its daily schedule (and on a
-# dispatch) and nothing else. No workflow file has a persona cron any more (REQ-UAT-001-AC6): the persona tests run only at code promotion, called by
-# release.yml, never on a timer; persona-uat.yml has no schedule trigger at all. The real workflow must pass; each mutated copy must be caught.
+# proves: REQ-REL-008-AC1, REQ-REL-008-AC2, REQ-REL-014-AC1, REQ-CI-007-AC1, REQ-REL-017-AC1, REQ-REL-017-AC11
+# The ratified workflow consolidation (owner, Oct 2). No workflow file has a persona cron any more (REQ-UAT-001-AC6): the persona tests run only at code promotion, called by
+# release.yml, never on a timer; persona-uat.yml has no schedule trigger at all. The real workflows must pass; each mutated copy must be caught.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 pass=0 failn=0
-judge() { python3 - "$1" "$root" <<'PY'
-import os, subprocess, sys, yaml
-d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
-root = sys.argv[2]
-bad = []
-crons = [c.get("cron") for c in (d.get("on") or {}).get("schedule") or []]
-daily = "23 6 * * *"
-if crons != [daily]:
-    bad.append("the schedule is not exactly the daily freshness cron: %s" % crons)
-if sorted((d.get("jobs") or {}) ) != ["check", "refresh"]:
-    bad.append("go-freshness.yml keeps only its freshness jobs (check, refresh), no persona job: %s" % sorted(d.get("jobs") or {}))
-if "workflow_dispatch" not in (d.get("on") or {}):
-    bad.append("no workflow_dispatch")
-c = (d.get("jobs") or {}).get("check")
-if not c:
-    bad.append("no freshness check job")
-else:
-    ci = str(c.get("if", "")).replace(" ", "")
-    if "github.event.schedule=='%s'" % daily.replace(" ", "") not in ci or "github.event_name=='workflow_dispatch'" not in ci:
-        bad.append("the freshness check is not guarded to the daily schedule (or dispatch)")
-print("; ".join(bad) or "ok")
-sys.exit(1 if bad else 0)
-PY
-}
-case_() {
-  local f="$work/$1.yml"
-  cp "$root/.github/workflows/go-freshness.yml" "$f"
-  if [ -n "$3" ]; then python3 - "$f" "$3" <<'PY'
-import sys, yaml
-p, edit = sys.argv[1], sys.argv[2]
-d = yaml.load(open(p), Loader=yaml.BaseLoader)
-exec(edit)
-yaml.safe_dump(d, open(p, "w"), sort_keys=False)
-PY
-  fi
-  if out=$(judge "$f"); then got=ok; else got=bad; fi
-  if [ "$got" = "$2" ]; then pass=$((pass+1)); echo "PASS $1 → $got ($out)"
-  else failn=$((failn+1)); echo "FAIL $1 → $got, want $2 ($out)"; fi
-}
-J='d["jobs"]'
-case_ real                    ok  ""
-case_ weekly-cron-back       bad "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
-case_ daily-cron-gone        bad "d['on']['schedule'] = []"
-case_ persona-job-back       bad "$J['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'steps': []}"
-case_ check-unguarded         bad "$J['check'].pop('if')"
-case_ no-dispatch             bad "d['on'].pop('workflow_dispatch')"
-
 # ---------------------------------------------------------------------------------------------------------------------
-# PR 2 of 4: ci.yml absorbed hygiene.yml and requirements.yml (REQ-REL-008-AC2), and in v0.4 all of its jobs became steps of the one job ci. That job
-# keeps its check name, no environment, no needs and its one condition; ci.yml's
+# PR 2 of 4: ci.yml absorbed hygiene.yml and requirements.yml (REQ-REL-008-AC2), and in v0.4 all of its jobs became steps of one job per chip, now named build
+# (the scan verdict is carried by the new job ci, which needs build and candidate). The build job keeps no environment, no needs and its one condition; ci.yml's
 # top-level permissions stay read-only and its one concurrency block is the reviewed one (judge_conc). This suite does not read
 # .github/policy/required-checks.json: the GitHub ruleset is the only required list.
 judge_ci() { python3 - "$1" "$root" <<'PY'
@@ -64,20 +16,29 @@ import os, sys, yaml
 d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
 root = sys.argv[2]
 bad = []
-# v0.4: the jobs hygiene and requirements brought in are steps of the one job ci (one per chip); its check names are ci (amd64) and ci (arm64).
+# v0.4: the jobs hygiene and requirements brought in are steps of the per-chip job build; its check names are build (amd64) and build (arm64). The required checks ci (amd64) and ci (arm64) are made by the
+# job ci, which needs build and candidate and so carries the scan's verdict (its shape is judged by ci-workflow-test.sh, R4).
 jobs = d.get("jobs") or {}
-if list(jobs) != ["ci", "candidate"]:
-    bad.append("ci.yml's jobs are not exactly ci and candidate: %s" % list(jobs))
-j = jobs.get("ci")
+if sorted(jobs) != ["build", "candidate", "ci"]:
+    bad.append("ci.yml's jobs are not exactly build, candidate and ci: %s" % list(jobs))
+j = jobs.get("build")
 if j is not None:
-    if j.get("name") != "ci (${{ matrix.chip }})":
-        bad.append("job ci changed its check name: %s" % j.get("name"))
+    if j.get("name") != "build (${{ matrix.chip }})":
+        bad.append("job build changed its check name: %s" % j.get("name"))
     if (j.get("environment"), j.get("needs")) != (None, None):
-        bad.append("job ci gained an environment or needs")
+        bad.append("job build gained an environment or needs")
     if j.get("if") != "join(github.event.commits.*.id, '') != ''":
-        bad.append("job ci's condition changed: %s" % j.get("if"))
+        bad.append("job build's condition changed: %s" % j.get("if"))
     if "uses" in j:
-        bad.append("job ci is reached through uses: (its check would be renamed)")
+        bad.append("job build is reached through uses: (its check would be renamed)")
+v = jobs.get("ci")
+if v is not None:
+    if v.get("name") != "ci (${{ matrix.chip }})":
+        bad.append("job ci changed its check name: %s" % v.get("name"))
+    if v.get("environment") is not None or "uses" in v:
+        bad.append("job ci gained an environment or is reached through uses:")
+    if "always()" not in str(v.get("if")):
+        bad.append("job ci's condition has no always(): a red or skipped build or candidate would leave the required check unreported instead of red")
 if d.get("permissions") != {"contents": "read"}:
     bad.append("ci.yml's top-level permissions changed: %s" % d.get("permissions"))
 if any(j.get("concurrency") for j in jobs.values()):
@@ -113,15 +74,18 @@ PY
 }
 case_ci real                     ok  ""
 case_ci ci-renamed               bad "d['jobs']['ci']['name'] = 'file allowlist'"
+case_ci build-renamed            bad "d['jobs']['build']['name'] = 'ci (\${{ matrix.chip }})'"
 case_ci allowlist-job-back       bad "d['jobs']['allowlist'] = {'name': 'allowlist', 'runs-on': 'x', 'steps': []}"
 case_ci requirements-job-back    bad "d['jobs']['requirements'] = {'name': 'requirements', 'runs-on': 'x', 'steps': []}"
 case_ci ci-dropped               bad "d['jobs'].pop('ci')"
-case_ci ci-condition-gone        bad "d['jobs']['ci'].pop('if', None)"
-case_ci ci-if-always             bad "d['jobs']['ci']['if'] = 'always()'"
+case_ci build-dropped            bad "d['jobs'].pop('build')"
+case_ci ci-if-without-always     bad "d['jobs']['ci']['if'] = \"join(github.event.commits.*.id, '') != ''\""
+case_ci build-condition-gone     bad "d['jobs']['build'].pop('if', None)"
+case_ci build-if-always          bad "d['jobs']['build']['if'] = 'always()'"
 case_ci top-level-widened        bad "d['permissions']['contents'] = 'write'"
 case_ci top-level-pr-write       bad "d['permissions']['pull-requests'] = 'write'"
-case_ci concurrency-job-level    bad "d['jobs']['ci']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
-case_ci ci-needs                 bad "d['jobs']['ci']['needs'] = 'other'"
+case_ci concurrency-job-level    bad "d['jobs']['build']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
+case_ci build-needs              bad "d['jobs']['build']['needs'] = 'other'"
 case_ci merge-group-back         bad "d['on']['merge_group'] = ''"
 case_ci pull-request-back        bad "d['on']['pull_request'] = ''"
 case_ci events-changed           bad "d['on']['push']['branches'] = ['main']"
@@ -314,23 +278,24 @@ if [ -e "$root/.github/workflows/scan.yml" ]; then echo "FAIL: scan.yml still ex
 if grep -rlE '(^|[^a-z-])scan\.yml' "$root/.github/workflows" > /dev/null; then echo "FAIL: a workflow still names scan.yml"; failn=$((failn+1)); else pass=$((pass+1)); echo "PASS no workflow names scan.yml"; fi
 
 # ---------------------------------------------------------------------------------------------------------------------
-# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 12 ratified files (14 before the two Dependabot workflows were deleted; 15 before v0.4 part 2 deleted scan.yml) and
+# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 10 ratified files (12 before the two Dependabot workflows were deleted; scan.yml and codeql.yml are deleted in v0.4, and agent-review-gate.yml, go-freshness.yml, reserved-branch-guard.yml and supply-chain.yml with the retired gates) and
 # nothing else, so no workflow sprawls. The release is the one file release.yml: no stage-*.yml file exists. persona-uat.yml holds the persona UAT jobs (one purpose);
-# codeql.yml is deleted in v0.4 (its job is a step of ci.yml).
-ratified="acceptance.yml agent-review-gate.yml auditor.yml ci.yml full-suite.yml go-freshness.yml main-candidate-rescan.yml persona-uat.yml release.yml reserved-branch-guard.yml
-scorecard.yml supply-chain.yml"
+# promote.yml (v0.4 piece 6) and wolfi-refresh.yml are in the list.
+ratified="acceptance.yml auditor.yml ci.yml
+full-suite.yml main-candidate-rescan.yml persona-uat.yml promote.yml release.yml
+scorecard.yml wolfi-refresh.yml"
 judge_set() {  # $1: the directory's entries as a JSON list (every entry, not only *.yml)
   python3 - "$1" "$ratified" <<'PY'
 import json, sys
 got, want = json.loads(sys.argv[1]), sys.argv[2].split()
-if len(want) != 12:
-    print("the ratified list is not 12 files (owner rule workflow-grouped-by-purpose, Nov 13)")
+if len(want) != 10:
+    print("the ratified list is not 10 files (owner rule workflow-grouped-by-purpose, Nov 13)")
     sys.exit(1)
 odd = [n for n in got if "\n" in n or "/" in n]
 extra, missing = sorted(set(got) - set(want)), sorted(set(want) - set(got))
 stage = sorted(n for n in got if n.startswith("stage-"))
 if odd or extra or missing or stage or len(got) != len(set(got)):
-    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 12 files, no stage-*.yml, "
+    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 10 files, no stage-*.yml, "
           "owner rule workflow-grouped-by-purpose of Nov 13)" % (extra, missing, odd, stage)); sys.exit(1)
 print("ok")
 PY
@@ -353,10 +318,11 @@ case_set a-new-file    bad "$(edit_set 's.append("sprawl.yml")')"
 case_set a-third-new-file bad "$(edit_set 's.append("stage-extra.yml")')"
 case_cites a-third-new-file "$(edit_set 's.append("stage-extra.yml")')"
 case_set a-non-yaml    bad "$(edit_set 's.append("README.txt")')"
-case_set one-missing   bad "$(edit_set 's.remove("go-freshness.yml")')"
-case_set newline-name  bad "$(edit_set 's.remove("go-freshness.yml"); s.remove("scorecard.yml"); s.append("go-freshness.yml\nscorecard.yml")')"
+case_set one-missing   bad "$(edit_set 's.remove("promote.yml")')"
+case_set newline-name  bad "$(edit_set 's.remove("promote.yml"); s.remove("scorecard.yml"); s.append("promote.yml\nscorecard.yml")')"
 case_set codeql-back bad "$(edit_set 's.append("codeql.yml")')"
 case_set ci-missing bad "$(edit_set 's.remove("ci.yml")')"
+case_set wolfi-refresh-missing bad "$(edit_set 's.remove("wolfi-refresh.yml")')"
 case_set persona-uat-missing bad "$(edit_set 's.remove("persona-uat.yml")')"
 case_set full-suite-missing bad "$(edit_set 's.remove("full-suite.yml")')"
 case_set back-to-old   bad "$(edit_set 's.remove("acceptance.yml"); s.append("acceptance-gradle.yml")')"
@@ -370,12 +336,11 @@ for stage in stage-build.yml stage-sign.yml stage-verify.yml stage-promote.yml s
 done
 
 # ---------------------------------------------------------------------------------------------------------------------
-# PR concurrency (advisor, Oct 22: superseded pull-request runs starved the merge train). ci, scan, supply-chain and acceptance each carry ONE
+# PR concurrency (advisor, Oct 22: superseded pull-request runs starved the merge train). ci, scan and acceptance each carry ONE
 # top-level concurrency block: a pull request's FIRST run attempt of a workflow shares a group with that pull request's other first attempts, so a newer push cancels its older
 # run; NOTHING ELSE is ever cancelled or replaced: every other run (a re-run of any head, a push to main, a tag, a schedule, a manual dispatch, a workflow_call, a merge_group)
-# gets a group of its own per run and attempt. The prefix is a literal per workflow (not github.workflow), so no workflow name can collide with another's group. Supply-chain's
-# daily-audit job keeps its own job-level group; no other job has one. A duplicate YAML key anywhere is refused (GitHub rejects it, so a required check would never run).
-judge_conc() {  # $1: a workflow file, $2: its key (ci scan supply-chain acceptance)
+# gets a group of its own per run and attempt. The prefix is a literal per workflow (not github.workflow), so no workflow name can collide with another's group. No job has one. A duplicate YAML key anywhere is refused (GitHub rejects it, so a required check would never run).
+judge_conc() {  # $1: a workflow file, $2: its key (ci scan acceptance)
   python3 - "$1" "$2" <<'PY'
 import sys, yaml
 text = open(sys.argv[1]).read()
@@ -399,25 +364,19 @@ if dups:
     bad.append("duplicate YAML key(s): " + ", ".join(dups[:5]))
 d = yaml.load(text, Loader=yaml.BaseLoader)
 pfx = key
-if key == "ci":   # v0.4 (C9): one group per ref; only develop, main, release/* and hotfix/* runs are never cancelled
-    grp = "ci-${{ github.ref }}"
-    cancel = "${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}"
-else:
-    cancel = "${{ github.event_name == 'pull_request' }}"
-grp = grp if key == "ci" else "${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('%s-pr-{0}', github.event.pull_request.number) || format('%s-{0}-{1}', github.run_id, github.run_attempt) }}" % (pfx, pfx)
+cancel = "${{ github.event_name == 'pull_request' }}"
+grp = "${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('%s-pr-{0}', github.event.pull_request.number) || format('%s-{0}-{1}', github.run_id, github.run_attempt) }}" % (pfx, pfx)
 want = {"group": grp, "cancel-in-progress": cancel}
-if d.get("concurrency") != want:
+if key == "ci":   # v0.4 (R3): the group and the cancel expression of ci.yml are judged by ci-workflow-test.sh, which evaluates them for each kind of branch; here only that there is a block
+    if not (d.get("concurrency") or {}).get("group") or not (d.get("concurrency") or {}).get("cancel-in-progress"):
+        bad.append("ci's top-level concurrency block is missing or has no group or cancel-in-progress")
+elif d.get("concurrency") != want:
     bad.append("%s's top-level concurrency is not the reviewed block: %s" % (key, d.get("concurrency")))
 jobs = d.get("jobs") or {}
 for jid, j in jobs.items():
     c = j.get("concurrency")
-    if key == "supply-chain" and jid == "daily-audit":
-        if c != {"group": "supply-chain-daily", "cancel-in-progress": "false"}:
-            bad.append("supply-chain daily-audit's own group changed: %s" % c)
-    elif c:
+    if c:
         bad.append("job %s carries a concurrency setting: %s" % (jid, c))
-if key == "supply-chain" and "daily-audit" not in jobs:
-    bad.append("supply-chain lost its daily-audit job")
 print("; ".join(bad) or "ok")
 sys.exit(1 if bad else 0)
 PY
@@ -451,7 +410,7 @@ PY
   if [ "$got" = "$2" ]; then pass=$((pass+1)); echo "PASS conc:$1 → $got ($out)"
   else failn=$((failn+1)); echo "FAIL conc:$1 → $got, want $2 ($out)"; fi
 }
-for k in supply-chain acceptance; do   # v0.4 part 2: scan.yml is gone; ci.yml's concurrency is the CI test's C9
+for k in acceptance; do   # v0.4 part 2: scan.yml is gone; ci.yml's concurrency is the CI test's C9
   case_conc "$k-real"                 ok  "$k" ""
   case_conc "$k-missing"              bad "$k" "d.pop('concurrency', None)"
   case_conc "$k-cancels-every-event"  bad "$k" "d['concurrency']['cancel-in-progress'] = 'true'"
@@ -467,17 +426,8 @@ for k in supply-chain acceptance; do   # v0.4 part 2: scan.yml is gone; ci.yml's
 done
 case_conc ci-real                 ok  ci ""
 case_conc ci-missing              bad ci "d.pop('concurrency', None)"
-case_conc ci-cancels-every-ref    bad ci "d['concurrency']['cancel-in-progress'] = 'true'"
-case_conc ci-never-cancels        bad ci "d['concurrency']['cancel-in-progress'] = 'false'"
-case_conc ci-cancels-develop      bad ci "d['concurrency']['cancel-in-progress'] = d['concurrency']['cancel-in-progress'].replace(\"github.ref_name != 'develop' && \", '')"
-case_conc ci-cancels-hotfix       bad ci "d['concurrency']['cancel-in-progress'] = d['concurrency']['cancel-in-progress'].replace(\" && !startsWith(github.ref_name, 'hotfix/')\", '')"
-case_conc ci-run-group            bad ci "d['concurrency']['group'] = 'ci-\${{ github.run_id }}'"
-case_conc ci-fixed-group          bad ci "d['concurrency']['group'] = 'ci'"
-case_conc ci-other-prefix         bad ci "d['concurrency']['group'] = 'other-\${{ github.ref }}'"
 case_conc ci-job-level-added      bad ci "list(d['jobs'].values())[0]['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
 case_conc_raw ci-duplicate-key    bad ci "t = t.replace('\nconcurrency:\n', '\nconcurrency: {group: shared, cancel-in-progress: true}\nconcurrency:\n', 1)"
-case_conc supply-chain-daily-group-dropped bad supply-chain "d['jobs']['daily-audit'].pop('concurrency')"
-case_conc supply-chain-daily-cancels bad supply-chain "d['jobs']['daily-audit']['concurrency']['cancel-in-progress'] = 'true'"
 case_conc ci-live-test-group-back bad ci "d['jobs']['ci']['concurrency'] = {'group': 'vex-live-test', 'cancel-in-progress': 'false'}"
 
 # REQ-UAT-001-AC6 (owner decision: persona tests run only at code promotion, never on a timer): no workflow file has the Monday persona cron, and persona-uat.yml has no
@@ -493,8 +443,8 @@ for f in sorted(glob.glob(os.path.join(sys.argv[1], "*.y*ml"))):
     sch = on.get("schedule")
     if "43 6 * * 1" in [c.get("cron") for c in (sch or []) if isinstance(c, dict)]:
         bad.append("%s has the Monday persona cron: no file has a persona cron any more" % name)
-    if name == "release.yml" and (set(on) - {"push", "workflow_call"} or set(on.get("push") or {}) != {"tags"}):
-        bad.append("release.yml starts on something other than a tag push and workflow_call (REQ-REL-017-AC1): %s" % sorted(on))
+    if name == "release.yml" and (set(on) - {"push", "workflow_call", "workflow_dispatch"} or set(on.get("push") or {}) != {"tags"} or list(((on.get("workflow_dispatch") or {}).get("inputs") or {})) != ["branch"]):
+        bad.append("release.yml starts on something other than a tag push, workflow_call and the one workflow_dispatch input branch (REQ-REL-017-AC1, REQ-REL-018-AC1): %s" % sorted(on))
     if name == "persona-uat.yml" and "schedule" in on:
         bad.append("persona-uat.yml has a schedule trigger: the persona tests run only at code promotion, never on a timer")
     if name == "persona-uat.yml" and sorted(on) != ["workflow_call"]:
@@ -522,7 +472,7 @@ case_cron persona-gets-the-cron-back bad persona-uat.yml "d['on']['schedule'] = 
 case_cron persona-gets-any-cron      bad persona-uat.yml "d['on']['schedule'] = [{'cron': '5 4 * * *'}]"
 case_cron persona-gets-empty-schedule bad persona-uat.yml "d['on']['schedule'] = []"
 case_cron persona-gets-dispatch      bad persona-uat.yml "d['on']['workflow_dispatch'] = ''"
-case_cron freshness-gets-the-cron    bad go-freshness.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
+case_cron refresh-gets-the-cron    bad wolfi-refresh.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
 case_cron release-gets-the-cron      bad release.yml "d['on'].setdefault('schedule', []).append({'cron': '43 6 * * 1'})"
 case_cron release-gets-any-schedule  bad release.yml "d['on']['schedule'] = [{'cron': '5 4 * * *'}]"
 case_cron ci-gets-the-cron           bad ci.yml "d['on']['schedule'] = [{'cron': '43 6 * * 1'}]"
