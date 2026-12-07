@@ -79,7 +79,7 @@ stage = ("name: 'Release'\non:\n  workflow_call:\npermissions: {}\njobs:\n"
          + inst("witness") + down_list(*VER_D) + wit("release-verify", {}, "witnessed-local.sh") + renv("release-verify", True) + up_checked("witness-release-verify") + up_checked("release-policy", "policy.json")
          + "  release:\n    needs: [verify, compare, release-verify, hostile-verdict]\n" + REL_COND + "    runs-on: ubuntu-24.04\n    timeout-minutes: 60\n    concurrency:\n      group: release-publish\n      cancel-in-progress: false\n    environment: release\n"
          + "    permissions:\n      contents: write\n      packages: write\n    steps:\n" + head()
-         + inst("witness") + inst("cosign") + down_list(*REL_D)
+         + inst("witness") + inst("cosign") + inst("crane") + down_list(*REL_D)
          + wit("release-verify", {}) + wit("release-apks", {}) + wit("release-publish", REG) + wit("release-sign", REG) + wit("release-postverify", {}) + wit("release-assets", {"GH_TOKEN": "${{ github.token }}"})
          + "".join(renv(x, True) for x in STEPS6) + up("release-evidence") + up_paths("witness-release", *["witness-" + x for x in STEPS6])
          + "  merge:\n    needs: [release, verify]\n" + MERGE_IF + "    runs-on: ubuntu-24.04\n    environment: release-merge\n    permissions:\n      contents: read\n    steps:\n"
@@ -123,8 +123,8 @@ BODY = {
  "release-verify": "set -euo pipefail\npython3 bin/chain-verify.py verify --stage build\n",
  "release-compare": "set -euo pipefail\npython3 -I -B bin/release-compare.py\n",
  "release-apks": 'set -euo pipefail\npython3 -I -B bin/apk-tool.py digest apks/a.apk\npython3 -I -B bin/release-postverify.py --before-publish\nbash bin/release-sign-apks.sh --build-dir b --signatures release-signed/apks\n',
- "release-publish": 'set -euo pipefail\nbash bin/release-sign-verify.sh\npython3 bin/release-layout.py images/x "$digest"\nskopeo copy --all --preserve-digests oci:images/x "docker://dst:$tag"\nskopeo inspect --raw "docker://dst:$tag" | sha256sum\n',
- "release-sign": 'set -euo pipefail\nbash bin/release-sign-verify.sh\npython3 -I -B bin/chain-verify.py bundle-check --bundle b --digest d --public-key build/keys/release.rsa.pub --signing-config c\ncosign login ghcr.io -u x --password-stdin <<< "$GH_TOKEN"\ncosign attach signature --payload p --signature s --rekor-response r "ghcr.io/x@$digest"\ncosign verify --key build/keys/release.rsa.pub "ghcr.io/x@$digest"\nskopeo inspect --raw "docker://ghcr.io/x@$digest" > m\nskopeo copy --all --preserve-digests oci:layout "docker://ghcr.io/x@$digest"\ncosign verify-attestation --key build/keys/release.rsa.pub --type t "ghcr.io/x@$digest"\njq . policy.bundle\n',
+ "release-publish": 'set -euo pipefail\nbash bin/release-sign-verify.sh\npython3 bin/release-layout.py images/x "$digest"\nskopeo copy --all --preserve-digests oci:images/x "docker://dst:$tag"\nskopeo manifest-digest m\n',
+ "release-sign": 'set -euo pipefail\nbash bin/release-sign-verify.sh\npython3 -I -B bin/chain-verify.py bundle-check --bundle b --digest d --public-key build/keys/release.rsa.pub --signing-config c\ncosign login ghcr.io -u x --password-stdin <<< "$GH_TOKEN"\ncosign attach signature --payload p --signature s --rekor-response r "ghcr.io/x@$digest"\ncosign verify --key build/keys/release.rsa.pub "ghcr.io/x@$digest"\nskopeo inspect --raw "docker://ghcr.io/x@$digest" > m\ncrane push layout "ghcr.io/x@$digest"\ncosign verify-attestation --key build/keys/release.rsa.pub --type t "ghcr.io/x@$digest"\njq . policy.bundle\n',
  "release-sign-verify": 'set -euo pipefail\npython3 -I -B bin/chain-verify.py bundle-check --bundle b --digest d --public-key build/keys/release.rsa.pub --signing-config c\njq -er .messageSignature.signature b\nsha256sum f\ntrap \'rm -rf "$scratch"\' EXIT\n',
  "release-signatures": 'set -euo pipefail\ndate=$(git log -1 --format=%ct "$GITHUB_SHA")\npython3 -I -B bin/vendor-provenance.py evidence --out evidence\nbash bin/with-aws-token.sh kms-sign --digest d --out s --bundle b\njq . policy.bundle\n',
  "release-stage": 'set -euo pipefail\npython3 -I -B bin/release-gate.py --dir release-upload\n',
@@ -132,7 +132,7 @@ BODY = {
  "release-assets": 'set -euo pipefail\ngh release create "$GITHUB_REF_NAME" --verify-tag\ngh release upload "$GITHUB_REF_NAME" release-upload/*.json\ngh release download "$GITHUB_REF_NAME" -D release-published\npython3 -I -B bin/release-gate.py --dir release-published --same-as release-upload\n',
 }
 ROWS = {"release-verify": (["python3"], False, ["bin/chain-verify.py"]), "release-compare": (["python3"], False, ["bin/apk-tool.py", "bin/release-compare.py"]), "release-apks": (["bash", "jq", "python3"], False, ["bin/apk-tool.py", "bin/release-postverify.py", "bin/release-sign-apks.sh"]),
-        "release-publish": (["bash", "jq", "python3", "sha256sum", "skopeo", "trap"], False, ["bin/release-layout.py", "bin/release-sign-verify.sh"]), "release-sign": (["bash", "cosign", "git", "jq", "python3", "sha256sum", "skopeo", "trap"], False, ["bin/chain-verify.py", "bin/release-sign-verify.sh"]),
+        "release-publish": (["bash", "jq", "python3", "skopeo", "trap"], False, ["bin/release-layout.py", "bin/release-sign-verify.sh"]), "release-sign": (["bash", "cosign", "crane", "git", "jq", "python3", "sha256sum", "skopeo", "trap"], False, ["bin/chain-verify.py", "bin/release-sign-verify.sh"]),
         "release-sign-verify": (["jq", "python3", "sha256sum", "trap"], False, ["bin/chain-verify.py"]),
         "release-signatures": (["bash", "git", "jq", "python3", "sha256sum", "trap"], "other", ["bin/apk-tool.py", "bin/chain-verify.py", "bin/release-metadata.py", "bin/vendor-provenance.py", "bin/vex-forms.py", "bin/with-aws-token.sh"]),
         "release-assets": (["gh", "jq", "python3"], False, ["bin/release-gate.py"]), "release-stage": (["git", "python3"], False, ["bin/patch-decide.py", "bin/release-gate.py", "bin/release-metadata.py"]),
@@ -252,7 +252,8 @@ m s_vre_if '(      - name: release-verify record holds no token[^\n]*\n)' '\1   
 m s_swap    'install witness\n        run: bash bin/install-scanner.sh witness\n      - name: install cosign\n        run: bash bin/install-scanner.sh cosign' 'install cosign\n        run: bash bin/install-scanner.sh cosign\n      - name: install witness\n        run: bash bin/install-scanner.sh witness' 'start with checkout' "AC1 the installs in another order"
 m s_nocos   '      - name: install cosign\n        run: bash bin/install-scanner.sh cosign\n' ''                                                                    'start with checkout' "AC1 cosign is not installed"
 m s_relaws  '(  release:\n.*?install cosign\n        run: bash bin/install-scanner.sh cosign\n)' '\1      - name: install aws-cli\n        run: bash bin/install-scanner.sh aws-cli\n' 'none of checkout' "R2 the release job installs the aws CLI (the runner has /usr/local/bin/aws; the job holds no KMS role)"
-m s_relcrane '(  release:\n.*?install cosign\n        run: bash bin/install-scanner.sh cosign\n)' '\1      - name: install crane\n        run: bash bin/install-scanner.sh crane\n' 'none of checkout' "R1 the release job installs crane (it pushes and reads with the runner's skopeo)"
+m s_relcrane '      - name: install crane[^\n]*\n        run: bash bin/install-scanner.sh crane\n' '' 'start with checkout' "R1 the release job installs no crane (release-sign.sh pushes the referrers with it)"
+m s_crbefore '(      - name: install cosign[^\n]*\n        run: bash bin/install-scanner.sh cosign\n)(      - name: install crane[^\n]*\n        run: bash bin/install-scanner.sh crane\n)' '\2\1' 'start with checkout' "R1 crane is installed before cosign, not right after it"
 m s_snyk    '(  release:\n.*?install-scanner\.sh )cosign'      '\1snyk'                                'none of checkout'   "AC1 an install of a tool outside the three"
 m s_melnew  'install cosign\n        run: bash bin/install-scanner.sh cosign\n' 'install cosign\n        run: bash bin/install-scanner.sh cosign\n      - name: install melange\n        run: bash bin/install-build-tools.sh melange\n' 'none of checkout' "AC1 the release job installs no build tool: a melange install after cosign is refused (the apks are signed through cosign)"
 m s_melwit  'install witness\n        run: bash bin/install-scanner.sh witness\n      - name: install cosign' 'install witness\n        run: bash bin/install-scanner.sh witness\n      - name: install melange\n        run: bash bin/install-build-tools.sh melange\n      - name: install cosign' 'none of checkout' "AC1 a melange install between witness and cosign is refused"
@@ -755,8 +756,8 @@ assert v["signs"] is False and v.get("reason", "").strip(), "signs/reason"
 assert not v.get("reads_env"), v.get("reads_env")
 p, s = rows["bin/release-publish.sh"], rows["bin/release-sign.sh"]
 assert "bin/release-sign-verify.sh" in p["runs"] and "bin/release-sign-verify.sh" in s["runs"], "runs"
-assert "skopeo" in p["tools"] and "crane" not in p["tools"] and {"bash", "jq", "python3", "trap"} <= set(p["tools"]), p["tools"]
-assert "skopeo" in s["tools"] and "crane" not in s["tools"] and {"bash", "cosign", "git", "jq", "python3", "sha256sum", "trap"} <= set(s["tools"]), s["tools"]
+assert "skopeo" in p["tools"] and "crane" not in p["tools"] and "sha256sum" not in p["tools"] and {"bash", "jq", "python3", "trap"} <= set(p["tools"]), p["tools"]
+assert {"skopeo", "crane", "bash", "cosign", "git", "jq", "python3", "sha256sum", "trap"} <= set(s["tools"]), s["tools"]
 PY
 expect ok "the real release scripts are listed in chain-scripts.json" "" listed "$root/.github/policy/chain-scripts.json" "$root"
 expect ok "the old authorization machinery is gone from the real repository" "" removed "$root"

@@ -617,7 +617,9 @@ def check(name, base):
         vt = find(steps, lambda s: run_of(s).strip() == "bash bin/version-script-test.sh", "of the version suite (the test steps)")
         pull = find(steps, lambda s: run_of(s).strip() == ARCHIVE_PULL, "running exactly `%s`" % ARCHIVE_PULL)
         go = find(steps, both(step_run(tool=("install-scanner.sh", "go"))), "installing go with bin/install-scanner.sh on both chips (the lint step's amd64-only install does not count)")
-        if any(step_run(tool=("install-scanner.sh", "crane"))(s) or step_run(tool=("install-scanner.sh", "aws-cli"))(s) for s in steps): fail("the build job installs crane or the aws CLI: it uses the runner's own tools (skopeo, aws)")
+        installs = ("crane", "aws-cli")
+        if any(step_run(tool=("install-scanner.sh", t))(s) for t in installs for s in steps):
+            fail("the build job installs crane or the aws CLI: it uses the runner's own tools (skopeo, aws)")
         mel = find(steps, both(step_run(tool=("install-build-tools.sh", "melange"))), "installing melange with bin/install-build-tools.sh")
         bw = find(steps, lambda s: run_of(s).strip().startswith("python3 -I bin/install-host-bwrap.py"), "running python3 -I bin/install-host-bwrap.py")
         build = find(steps, lambda s: run_of(s).strip() == "bash .github/scripts/build.sh apk", "running exactly `bash .github/scripts/build.sh apk`")
@@ -654,7 +656,9 @@ def check(name, base):
         for w in ("crane push", "crane copy", "crane cp", "crane tag", "docker/", "docker login"):
             if w in ctext: fail("the candidate job has %r: the push is skopeo's, and no docker login action" % w)
         apko = find(steps, step_run(tool=("install-build-tools.sh", "apko")), "installing apko with bin/install-build-tools.sh")
-        if any(step_run(tool=("install-scanner.sh", "crane"))(s) or step_run(tool=("install-scanner.sh", "aws-cli"))(s) for s in steps): fail("the candidate job installs crane or the aws CLI: the push is the runner's skopeo")
+        installs = ("crane", "aws-cli")
+        if any(step_run(tool=("install-scanner.sh", t))(s) for t in installs for s in steps):
+            fail("the candidate job installs crane or the aws CLI: the push is the runner's skopeo")
         pull = find(steps, lambda s: run_of(s).strip() == ARCHIVE_PULL, "running exactly `%s`" % ARCHIVE_PULL)
         dla = find(steps, step_uses("actions/download-artifact", name="apk-amd64", path="apk"), "downloading apk-amd64 into path apk")
         dlr = find(steps, step_uses("actions/download-artifact", name="apk-arm64", path="apk"), "downloading apk-arm64 into path apk")

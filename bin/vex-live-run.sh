@@ -33,7 +33,7 @@ journal_push() {   # <dst ref>
 
 digest_of() {   # <ref>: the digest of the manifest the registry holds there
   local m rc
-  m=$(mktemp) && skopeo inspect --raw "docker://$1" > "$m" && echo "sha256:$(sha256sum < "$m" | cut -d" " -f1)"
+  m=$(mktemp) && skopeo inspect --raw "docker://$1" > "$m" && skopeo manifest-digest "$m"
   rc=$?
   rm -f "$m"
   return $rc

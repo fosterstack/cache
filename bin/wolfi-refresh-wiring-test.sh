@@ -156,7 +156,8 @@ login = [k for k, r in enumerate(runs) if "skopeo login ghcr.io" in r]
 if len(login) != 1 or "github.token" not in str(steps[login[0]].get("env")) or "steps.app-token" in str(steps[login[0]]):
     bad.append("AC44: the registry login is not done once with the job's own token, handed in through env:")
 elif "${{" in runs[login[0]] or '--username "$GITHUB_ACTOR"' not in runs[login[0]] or "--password-stdin" not in runs[login[0]]:
-    bad.append("R5: the login is not `skopeo login ghcr.io --username \"$GITHUB_ACTOR\" --password-stdin` with the token only in env (never in the script text)")
+    bad.append("R5: the login is not `skopeo login ghcr.io --username \"$GITHUB_ACTOR\" --password-stdin` "
+               "with the token only in env (never in the script text)")
 calls = idx(".github/scripts/refresh.sh")
 if len(calls) != 1 or alltext.count(".github/scripts/refresh.sh") != 1:
     bad.append("AC44: refresh.sh is not run exactly once")

@@ -63,13 +63,6 @@ case "$cmd" in
         logged "$host" || { echo "UNAUTHORIZED $host" >&2; exit 1; }
         [ -d "$dir" ] && [ -f "$dir/oci-layout" ] && [ -f "$dir/index.json" ] || { echo "skopeo: $dir is not an OCI image layout directory" >&2; exit 1; }
         md=$(jq -r '.manifests[0].digest' "$dir/index.json")
-        if [[ "$ref" == *@sha256:* ]]; then
-          # release-sign's referrer: a layout DIRECTORY pushed by its own manifest digest (REF@sha256:...); FAKE_PUSH_FAIL_ON names a substring of the ref that fails;
-          # a copy of the directory is kept as calls.log.push.N.tar (the step removes its own scratch) and the ref in calls.log.pushmap
-          [ "${ref#*@}" = "$md" ] || { echo "skopeo: the layout's manifest is $md, not ${ref#*@}" >&2; exit 1; }
-          [ -z "${FAKE_PUSH_FAIL_ON:-}" ] || case "$ref" in *"$FAKE_PUSH_FAIL_ON"*) echo "skopeo: copy to $ref failed" >&2; exit 1;; esac
-          n=$(( $(cat "$LOG.pushmap" 2>/dev/null | wc -l) + 1 )); tar -C "$dir" -cf "$LOG.push.$n.tar" .; printf '%s\t%s\n' "$ref" "$LOG.push.$n.tar" >> "$LOG.pushmap"; exit 0
-        fi
         # images/<variant>/ is an OCI image layout DIRECTORY: the registry keeps the manifest bytes the layout names (so the digest read back is the layout's own)
         p="$REG/${ref/://}"; mkdir -p "$(dirname "$p")"
         if [ "${REG_CORRUPT:-}" = "$host" ]; then printf corrupt > "$p"; else cp "$dir/blobs/sha256/${md#sha256:}" "$p"; fi ;;
@@ -86,6 +79,7 @@ case "$cmd" in
            if [ -d "$(dirname "$p")" ]; then echo "manifest unknown" >> "$LOG.errkinds"; echo "FATA[0000] reading manifest ${ref##*:} in ${ref%:*}: manifest unknown" >&2
            else echo "name unknown" >> "$LOG.errkinds"; echo "FATA[0000] reading manifest ${ref##*:} in ${ref%:*}: name unknown: repository name not known to registry" >&2; fi
            exit 1 ;;
+  manifest-digest) [ -f "${1:-}" ] || { echo "skopeo: manifest-digest needs a file" >&2; exit 1; }; echo "sha256:$(sha256sum < "$1" | cut -d" " -f1)" ;;
   list-tags) ref=${1#docker://}
       [ -z "${LS_FAIL:-}" ] || { echo "FATA[0000] connection refused" >&2; exit 1; }
       [ -d "$REG/$ref" ] || { echo "FATA[0000] listing tags of $ref: name unknown: repository name not known to registry" >&2; exit 1; }
@@ -98,6 +92,19 @@ case "$cmd" in
       printf '%s\n' "$out" | jq -R . | jq -s --arg r "$ref" '{Repository: $r, Tags: .}' ;;
   *) echo "skopeo: unexpected $cmd" >&2; exit 2 ;;
 esac''',
+ "crane": r'''#!/usr/bin/env bash
+echo "crane $*" >> "$LOG"
+[ "${1:-}" = push ] && [ $# -eq 3 ] || { echo "crane: only push LAYOUT-DIR REF@DIGEST is modelled here" >&2; exit 2; }
+dir=$2; ref=$3; host=${ref%%/*}
+{ { [ -n "${REGISTRY_AUTH_FILE:-}" ] && grep -qs "login $host" "$REGISTRY_AUTH_FILE"; } || grep -qs "login $host" "${DOCKER_CONFIG:-$HOME/.docker}/config.json" || grep -qs "login $host" "$HOME/.config/containers/auth.json"; } || { echo "UNAUTHORIZED $host" >&2; exit 1; }
+[ -d "$dir" ] && [ -f "$dir/oci-layout" ] && [ -f "$dir/index.json" ] || { echo "crane: $dir is not an OCI image layout directory" >&2; exit 1; }
+[[ "$ref" == *@sha256:* ]] || { echo "crane: the push must be to REF@DIGEST" >&2; exit 2; }
+md=$(jq -r '.manifests[0].digest' "$dir/index.json")
+# release-sign's referrer: a layout DIRECTORY pushed by its own manifest digest; FAKE_PUSH_FAIL_ON names a substring of the ref that fails;
+# a copy of the directory is kept as calls.log.push.N.tar (the step removes its own scratch) and the ref in calls.log.pushmap
+[ "${ref#*@}" = "$md" ] || { echo "crane: the layout's manifest is $md, not ${ref#*@}" >&2; exit 1; }
+[ -z "${FAKE_PUSH_FAIL_ON:-}" ] || case "$ref" in *"$FAKE_PUSH_FAIL_ON"*) echo "crane: push to $ref failed" >&2; exit 1;; esac
+n=$(( $(cat "$LOG.pushmap" 2>/dev/null | wc -l) + 1 )); tar -C "$dir" -cf "$LOG.push.$n.tar" .; printf '%s\t%s\n' "$ref" "$LOG.push.$n.tar" >> "$LOG.pushmap"''',
  "cosign": r'''#!/usr/bin/env bash
 echo "cosign $*" >> "$LOG"
 echo "$PWD" >> "$LOG.cwd"
@@ -1086,7 +1093,7 @@ check(len(bc) == 15 and len(lo) == 2 and bc[-1] < lo[0], "I2 all 15 signatures (
 check(len(bc) == 15 and all(" --bundle release-signed/" in lg[i] and re.search(r" --digest [0-9a-f]{64}( |$)", lg[i]) and "--public-key build/keys/release.rsa.pub" in lg[i] and "--signing-config .github/policy/cosign-signing-config.json" in lg[i] for i in bc), "I2 each bundle-check names the blob's bundle, its sha256, the public key build/keys/release.rsa.pub and the signing config", str([lg[i] for i in bc][:1]))
 want_logins = [("ghcr.io"), ("docker.io")]
 check([re.match(r"cosign login (\S+)", cosign_calls(t)[i]).group(1) for i in (0, 1)] == want_logins and not [c for c in cc if c.startswith("cosign login")][2:], "I2 cosign login to ghcr.io, then docker.io, first of all the cosign calls", str(cc[:2]))
-PM = pushed(t); pidx = [i for i, l in enumerate(lg) if l.startswith("skopeo copy")]
+PM = pushed(t); pidx = [i for i, l in enumerate(lg) if l.startswith("crane push ")]
 ok_calls = True; why = ""; lay_ok = len(PM) == 4 and len(pidx) == len(PM); lay_why = "%d pushes" % len(PM)
 for h in HOSTS:
     for v in ("production", "fips"):
@@ -1101,7 +1108,7 @@ for h in HOSTS:
         ok_calls &= good; why += "" if good else " %s:%s" % (h, v)
         pb = layout_problems(t, h, v, pu_any[0][1][0], pu_any[0][1][1]) if len(pu_any) == 1 else ["no push for this image"]
         lay_ok &= not pb; lay_why += "" if not pb else " %s:%s=%s" % (h, v, pb)
-check(ok_calls and len(cc) == 14 and not [c for c in cc if c.startswith("cosign attach attestation")], "I2 per host and variant: `cosign attach signature --payload P --signature S --rekor-response R REF@DIGEST`, then `cosign verify --key build/keys/release.rsa.pub REF@DIGEST`, then `skopeo inspect --raw docker://REF@DIGEST`, then `skopeo copy --all --preserve-digests oci:LAYOUT docker://HOST/fosterstack/cache@MANIFEST-DIGEST`, then the guide's `cosign verify-attestation --key build/keys/release.rsa.pub --type ... REF@DIGEST` (14 cosign calls in all, no `cosign attach attestation`)", "%s %d %s" % (why, len(cc), [c for c in lg if c.startswith("crane")][:3]))
+check(ok_calls and len(cc) == 14 and not [c for c in cc if c.startswith("cosign attach attestation")], "I2 per host and variant: `cosign attach signature --payload P --signature S --rekor-response R REF@DIGEST`, then `cosign verify --key build/keys/release.rsa.pub REF@DIGEST`, then `skopeo inspect --raw docker://REF@DIGEST`, then `crane push LAYOUT HOST/fosterstack/cache@MANIFEST-DIGEST`, then the guide's `cosign verify-attestation --key build/keys/release.rsa.pub --type ... REF@DIGEST` (14 cosign calls in all, no `cosign attach attestation`)", "%s %d %s" % (why, len(cc), [c for c in lg if c.startswith("crane")][:3]))
 sigok = True; sigwhy = ""
 for h in HOSTS:
     for v in ("production", "fips"):
@@ -1113,7 +1120,7 @@ check(sigok, "I2 the file given to `cosign attach signature --signature` holds t
 check(lay_ok, "I2 the layout pushed for each host and variant is a referrer: one manifest listed by index.json, blobs named by their sha256, artifactType and layer media type of the bundle, the layer byte-identical to release-signed/images/HOST/VARIANT.attestation.bundle, the empty {} config, subject = that variant's image digest, pushed by the referrer manifest's own digest", lay_why)
 check(all("verificationMaterial" in json.load(open(os.path.join(t, S, "images", h, v + ".attestation.bundle"))) for h in HOSTS for v in ("production", "fips")), "I2 Sign's attestation bundles in release-signed stay bundles (verificationMaterial still in them)")
 check(not [l for l in lg if re.match(r"(cosign (sign|sign-blob|attest|generate-key-pair)\b|with-aws-token|chain-verify kms-sign|aws)", l)], "R1 I2 Release never runs cosign sign, sign-blob or attest, kms-sign, with-aws-token or any aws command")
-check(len(pidx) == 4 and all(re.fullmatch(r"skopeo copy --all --preserve-digests oci:\S+ docker://(ghcr\.io|docker\.io)/fosterstack/cache@sha256:[0-9a-f]{64}", lg[i]) for i in pidx) and len(PM) == 4 and all("oci-layout" in f and "index.json" in f and r_.split("@")[1] == json.loads(f["index.json"])["manifests"][0]["digest"] for r_, f in PM), "R7 I2 every copy of Release is `skopeo copy --all --preserve-digests` of a layout DIRECTORY to a @sha256: ref of the public repository whose digest is the layout's own manifest digest (4 in all: 2 variants on each of 2 hosts)", str([lg[i] for i in pidx][:2]))
+check(len(pidx) == 4 and all(re.fullmatch(r"crane push \S+ (ghcr\.io|docker\.io)/fosterstack/cache@sha256:[0-9a-f]{64}", lg[i]) for i in pidx) and len(PM) == 4 and all("oci-layout" in f and "index.json" in f and r_.split("@")[1] == json.loads(f["index.json"])["manifests"][0]["digest"] for r_, f in PM), "R7 I2 every push of Release is `crane push` of a layout DIRECTORY to a @sha256: ref of the public repository whose digest is the layout's own manifest digest (4 in all: 2 variants on each of 2 hosts)", str([lg[i] for i in pidx][:2]))
 check(not [l for l in lg if "--insecure-ignore-" + "tlog" in l], "I2 no logged call passes the transparency-log bypass flag")
 rsrc = open(os.path.join(BIN, "release-sign.sh")).read()
 check(not re.search(r"attach\s+attestation", "\n".join(l for l in rsrc.split("\n") if not l.lstrip().startswith("#"))), "AC8 I2 release-sign.sh no longer calls cosign attach attestation")
@@ -1136,16 +1143,16 @@ t = released_tree(); shutil.rmtree(os.path.join(t, S)); rc, so, se = run(t, "rel
 for miss in ("DOCKERHUB_TOKEN", "DOCKERHUB_USERNAME", "GH_TOKEN"):
     t = released_tree(); rc, so, se = run(t, "release-sign", creds=[c for c in REG if c != miss]); check(rc == 2 and miss in se and not log(t), "I2 a missing %s is refused with exit 2, naming it, before any call" % miss, "rc=%s %s" % (rc, first(se)))
 def refs_of(h): return ["%s/fosterstack/cache@%s" % (h, DIG["image-" + v]) for v in ("production", "fips")]
-t = released_tree(); rc, so, se = run(t, "release-sign", creds=REG, env={"FAKE_PUSH_FAIL_ON": "ghcr.io/"}); lg = log(t); gp = [i for i, l in enumerate(lg) if l.startswith("skopeo copy") and " docker://ghcr.io/" in l]
-check(rc != 0 and gp and any(r_ in se for r_ in refs_of("ghcr.io")) and not [i for i, l in enumerate(lg) if l.startswith("skopeo copy") and " docker://docker.io/" in l and i > gp[0]], "AC8 I2 a GHCR referrer push that fails stops the run non-zero, names the ref on stderr, and no docker.io push follows", "rc=%s %s" % (rc, first(se)))
+t = released_tree(); rc, so, se = run(t, "release-sign", creds=REG, env={"FAKE_PUSH_FAIL_ON": "ghcr.io/"}); lg = log(t); gp = [i for i, l in enumerate(lg) if l.startswith("crane push ") and " ghcr.io/" in l]
+check(rc != 0 and gp and any(r_ in se for r_ in refs_of("ghcr.io")) and not [i for i, l in enumerate(lg) if l.startswith("crane push ") and " docker.io/" in l and i > gp[0]], "AC8 I2 a GHCR referrer push that fails stops the run non-zero, names the ref on stderr, and no docker.io push follows", "rc=%s %s" % (rc, first(se)))
 t = released_tree(); rc, so, se = run(t, "release-sign", creds=REG, env={"FAKE_VERIFY_ATT_FAIL_ON": "ghcr.io/"}); lg = log(t)
 check(rc != 0 and [l for l in lg if l.startswith(VATT + "ghcr.io/")] and any(r_ in se for r_ in refs_of("ghcr.io")), "AC8 I2 a GHCR referrer that does not verify (the guide's cosign verify-attestation fails) stops the run non-zero, naming the ref on stderr", "rc=%s %s" % (rc, first(se)))
 for what, env, nva in (("push", {"FAKE_PUSH_FAIL_ON": "docker.io/"}, 2), ("verify-attestation", {"FAKE_VERIFY_ATT_FAIL_ON": "docker.io/"}, 4)):      # a failed push ends that ref's && chain: no check of it follows
     t = released_tree(); rc, so, se = run(t, "release-sign", creds=REG, env=env); lg = log(t)
-    check(rc == 0 and all(any(l.startswith("::warning::") and r_ in l for l in so.split("\n")) for r_ in refs_of("docker.io")) and len([l for l in lg if l.startswith("skopeo copy") and " docker://ghcr.io/" in l]) == 2 and len([l for l in lg if l.startswith(VATT)]) == nva and len([l for l in lg if l.startswith("skopeo copy") and " docker://docker.io/" in l]) == 2, "AC8 I2 a Docker Hub referrer %s that fails is a loud ::warning:: naming each ref, never a silent skip, and the run continues with exit 0 (GHCR is authoritative)" % what, "rc=%s %s" % (rc, first(se)))
+    check(rc == 0 and all(any(l.startswith("::warning::") and r_ in l for l in so.split("\n")) for r_ in refs_of("docker.io")) and len([l for l in lg if l.startswith("crane push ") and " ghcr.io/" in l]) == 2 and len([l for l in lg if l.startswith(VATT)]) == nva and len([l for l in lg if l.startswith("crane push ") and " docker.io/" in l]) == 2, "AC8 I2 a Docker Hub referrer %s that fails is a loud ::warning:: naming each ref, never a silent skip, and the run continues with exit 0 (GHCR is authoritative)" % what, "rc=%s %s" % (rc, first(se)))
 for h in HOSTS:
     t = released_tree(); rc, so, se = run(t, "release-sign", creds=REG, env={"FAKE_MANIFEST_FAIL_ON": h + "/"}); lg = log(t)
-    check(rc != 0 and [l for l in lg if l.startswith("skopeo inspect --raw docker://" + h + "/")] and not [l for l in lg if l.startswith("skopeo copy") and " docker://" + h + "/" in l] and any(r_ in se for r_ in refs_of(h)), "AC8 I2 a skopeo inspect that fails on %s is fatal: non-zero exit, the ref named, and nothing is pushed there" % h, "rc=%s %s" % (rc, first(se)))
+    check(rc != 0 and [l for l in lg if l.startswith("skopeo inspect --raw docker://" + h + "/")] and not [l for l in lg if l.startswith("crane push ") and " " + h + "/" in l] and any(r_ in se for r_ in refs_of(h)), "AC8 I2 a skopeo inspect that fails on %s is fatal: non-zero exit, the ref named, and nothing is pushed there" % h, "rc=%s %s" % (rc, first(se)))
 t = released_tree(); rc, so, se = run(t, "release-sign", creds=REG, env={"COSIGN_FAIL_ON": "verify"}); cv = cosign_calls(t)
 check(rc != 0 and len([c for c in cv if c.startswith("cosign verify")]) == 1 and not [c for c in cv if c.startswith("cosign attach attestation")], "I2 a cosign verify that fails stops the step: nothing is attached to an image whose signature does not verify", "rc=%s %s" % (rc, first(se)))
 t = released_tree(); rc, so, se = run(t, "release-sign", creds=REG, env={"COSIGN_FAIL_ON": "attach signature"}); cv = cosign_calls(t)

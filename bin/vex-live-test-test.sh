@@ -447,6 +447,8 @@ def sh(body, stubs, env=None):
         os.makedirs(os.path.join(t, "stub"))
         for name, code in stubs.items():
             with open(os.path.join(t, "stub", name), "w") as fh:
+                # the stub skopeo answers `manifest-digest FILE` like the real one (sha256:<hex> of the file), before it logs or fails anything
+                if name == "skopeo": code = 'if [ "${1:-}" = manifest-digest ]; then echo "sha256:$(sha256sum < "$2" | cut -d" " -f1)"; exit 0; fi\n' + code
                 fh.write("#!/usr/bin/env bash\n" + code + "\n")
             os.chmod(os.path.join(t, "stub", name), 0o755)
         e = dict(os.environ, PATH=os.path.join(t, "stub") + ":" + os.environ["PATH"], VEX_LIVE_TEST_LIB="1", GITHUB_WORKSPACE=root,
@@ -682,7 +684,7 @@ rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; push_copy docker.io/a/b@sha256
 check("R8 push_copy is `skopeo copy --all --preserve-digests docker://<src> docker://<dst>`", rc == 0 and out.strip() == "copy --all --preserve-digests docker://docker.io/a/b@sha256:x docker://ghcr.io/c/d:t", (rc, out[-200:]))
 _body = "a manifest body"
 rc, out = sh('digest_of ghcr.io/c/d:t; cat "$RUNNER_TEMP/skopeo.log"', {"skopeo": 'echo "$*" >> "$RUNNER_TEMP/skopeo.log"; printf "%s" "' + _body + '"'})
-check("R8 the digest of a reference is the sha256 of `skopeo inspect --raw docker://<ref>`", rc == 0 and out.split("\n")[0] == "sha256:" + hashlib.sha256(_body.encode()).hexdigest() and "inspect --raw docker://ghcr.io/c/d:t" in out, (rc, out[-200:]))
+check("R8 the digest of a reference is `skopeo manifest-digest` of the `skopeo inspect --raw docker://<ref>` bytes", rc == 0 and out.split("\n")[0] == "sha256:" + hashlib.sha256(_body.encode()).hexdigest() and "inspect --raw docker://ghcr.io/c/d:t" in out, (rc, out[-200:]))
 rc, out = sh('digest_of ghcr.io/c/d:t && echo rc=0 || echo rc=1', {"skopeo": "exit 1"})
 check("R8 a failing skopeo inspect fails the digest read (no empty digest is ever taken)", "rc=1" in out and "rc=0" not in out, (rc, out[-200:]))
 rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; copy_candidate "$RUNNER_TEMP/layout" dst/cache:x sha256:%s; cat "$RUNNER_TEMP/skopeo.log"' % hashlib.sha256(_body.encode()).hexdigest(),

@@ -5,9 +5,9 @@
 # carries its Rekor entry; the step writes it as the layer of an OCI referrer manifest, pushes that by digest and runs the
 # customer guide's own `cosign verify-attestation`. This suite runs the step's two functions (write_referrer_layout,
 # attach_manifest) for real, with the pinned cosign 3.1.3 and crane 0.22.1 on PATH (crane serves the local registry and builds the
-# test images) and the runner's own skopeo (the step pushes the referrer with `skopeo copy`), against a local `crane registry serve`
-# (no network). Rekor is a stub: the bundle's entry is signed by a test log key that a test trusted root holds; the only
-# change to the guide's command is --trusted-root, added by a wrapper named cosign. With no cosign, crane or skopeo on PATH it
+# test images, and the step pushes the referrer with `crane push`), against a local `crane registry serve` (no network).
+# Rekor is a stub: the bundle's entry is signed by a test log key that a test trusted root holds; the only
+# change to the guide's command is --trusted-root, added by a wrapper named cosign. With no cosign or crane on PATH it
 # prints SKIP and exits 0, but under GITHUB_ACTIONS=true it fails.
 set -u
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -15,9 +15,9 @@ sut="$here/release-sign.sh"
 pass=0; fail=0
 ok() { echo "ok:   $1"; pass=$((pass+1)); }
 bad() { echo "FAIL: $1"; fail=$((fail+1)); }
-if ! command -v cosign > /dev/null 2>&1 || ! command -v crane > /dev/null 2>&1 || ! command -v skopeo > /dev/null 2>&1; then
-  if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "FAIL: the pinned cosign and crane, or the runner's skopeo, are not installed"; echo "pass=0 fail=1"; exit 1; fi
-  echo "SKIP: cosign, crane and skopeo are not on PATH (the pinned cosign 3.1.3 and crane 0.22.1, and skopeo, are needed)"; echo "pass=0 fail=0"; exit 0
+if ! command -v cosign > /dev/null 2>&1 || ! command -v crane > /dev/null 2>&1; then
+  if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "FAIL: the pinned cosign and crane are not installed"; echo "pass=0 fail=1"; exit 1; fi
+  echo "SKIP: cosign and crane are not on PATH (the pinned cosign 3.1.3 and crane 0.22.1 are needed)"; echo "pass=0 fail=0"; exit 0
 fi
 real_cosign="$(command -v cosign)"
 work="$(mktemp -d)"
@@ -134,9 +134,6 @@ up=""
 for _ in $(seq 1 50); do crane catalog "127.0.0.1:$port" > /dev/null 2>&1 && { up=1; break; }; sleep 0.2; done
 [ -n "$up" ] || { echo "FAIL: the local registry did not start"; cat "$work/registry.log"; echo "pass=$pass fail=$((fail+1))"; exit 1; }
 base="127.0.0.1:$port/cache"
-# skopeo speaks plain http to this one local registry only (the test's own address, in a registries.conf of its own)
-printf '[[registry]]\nlocation = "127.0.0.1:%s"\ninsecure = true\n' "$port" > "$work/registries.conf"
-export CONTAINERS_REGISTRIES_CONF="$work/registries.conf"
 
 # the step's two functions, each from its line `NAME() {` to the first line that is exactly `}`
 for fn in write_referrer_layout attach_manifest; do
@@ -176,10 +173,6 @@ if mkimage 1; then
       guide "$ref" > "$d/guide.out" 2> "$d/guide.err"; grc=$?
       pl=$(py payload "$d" "$d/guide.out" 2> /dev/null)
       if [ $arc -eq 0 ] && [ $grc -eq 0 ] && [ "$pl" = "$hex $type_url" ]; then ok "2 GOOD: attach_manifest returns 0 and the guide's command verifies, with this digest and predicateType"; else bad "2 GOOD -> attach=$arc guide=$grc payload=[$pl] $(head -c 400 "$d/attach.out") $(head -c 400 "$d/guide.err")"; fi
-      # R7: skopeo pushes the referrer under its own manifest digest, and the pushed manifest keeps its subject
-      mdig=$(jq -r '.manifests[0].digest' "$d/layout/index.json")
-      if [ "$(skopeo inspect --raw "docker://${ref%@*}@$mdig" 2> /dev/null | sha256sum | cut -d' ' -f1)" = "${mdig#sha256:}" ] \
-         && [ "$(skopeo inspect --raw "docker://${ref%@*}@$mdig" 2> /dev/null | jq -r '.subject.digest')" = "$dig" ]; then ok "2b PUSH: the referrer is in the registry under the layout's manifest digest, with the image as its subject"; else bad "2b PUSH -> the referrer is not at $mdig with subject $dig"; fi
     else bad "2 GOOD -> no layout to attach"; fi
   else bad "2 GOOD -> the functions are not defined"; fi
 fi

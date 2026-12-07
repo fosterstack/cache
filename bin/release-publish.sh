@@ -39,7 +39,7 @@ export REGISTRY_AUTH_FILE="$private/auth.json"
 trap 'rm -rf "$private"' EXIT
 digest_of() {
   local err
-  if err=$(skopeo inspect --raw "docker://$1" 2>&1 > "$private/manifest"); then echo "sha256:$(sha256sum < "$private/manifest" | cut -d" " -f1)"
+  if err=$(skopeo inspect --raw "docker://$1" 2>&1 > "$private/manifest"); then skopeo manifest-digest "$private/manifest"
   elif [[ "$err" == *"manifest unknown"* || "$err" == *"name unknown"* ]]; then echo none
   else echo "release-publish: cannot read $1: $err" >&2; return 1; fi
 }

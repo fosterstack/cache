@@ -34,7 +34,7 @@ CRED_RE = re.compile(r"secrets\s*(\.|\[)|github\s*(\.\s*token|\[\s*['\"]?\s*toke
 PIN = re.compile(r"^[\w.-]+/[\w./-]+@[0-9a-f]{40}$")
 # the release job's witnessed steps: postverify before assets, because the GitHub release is made only after release-postverify passed
 STEPS = ["release-verify", "release-apks", "release-publish", "release-sign", "release-postverify", "release-assets"]
-INSTALLS = ["witness", "cosign"]   # Release checks and pushes only: no aws CLI, because it holds no key
+INSTALLS = ["witness", "cosign", "crane"]   # Release checks and pushes only: no aws CLI, because it holds no key
 AWS_NAME = re.compile(r"AWS_ROLE_ARN|AWS_REGION|RELEASE_KMS_KEY_REF|arn:aws|aws-cli")   # none may appear in the release job
 RECORD_ENV_VERIFY_LOCAL = "python3 -I bin/chain-verify.py record-env --record witness-release-verify/release-verify-collection.local.json"      # the verify job runs the local script: its record is unsigned and local
 CHECK_RUNNERS = ["ubuntu-24.04"]   # REQ-REL-017-AC12: Check is one job on the amd64 runner, one record
@@ -110,9 +110,9 @@ ROWS = {
     "bin/release-apks.sh":    {"tools": ["bash", "jq", "python3"], "signs": False, "runs": ["bin/apk-tool.py", "bin/release-postverify.py", "bin/release-sign-apks.sh"]},   # S2: Release holds no key; the script it calls only checks Sign's signatures and attaches them
     "bin/release-compare.sh": {"tools": ["python3"], "signs": False, "runs": ["bin/apk-tool.py", "bin/release-compare.py"]},   # no longer a job's step (REQ-REL-017-AC10: the Rebuild comparison is gone from release.yml); the script stays until the snapshot callers go
     "bin/release-compare.py": {"tools": ["make"], "signs": False, "runs": ["bin/apk-tool.py", "bin/chain-verify.py"]},   # no key, no signing, no network: it reads the two apk trees, binds Rebuild's apks to the signed rapk records (chain-verify.py verify and bind) and writes the result file; `make` is the word of `policy make`
-    "bin/release-publish.sh": {"tools": ["bash", "skopeo", "jq", "python3", "sha256sum", "trap"], "signs": False, "runs": ["bin/release-layout.py", "bin/release-sign-verify.sh"]},   # round 1 B4: the layout is checked first
+    "bin/release-publish.sh": {"tools": ["bash", "skopeo", "jq", "python3", "trap"], "signs": False, "runs": ["bin/release-layout.py", "bin/release-sign-verify.sh"]},   # round 1 B4: the layout is checked first
     "bin/release-layout.py":  {"tools": [], "signs": False, "runs": []},
-    "bin/release-sign.sh":    {"tools": ["bash", "cosign", "skopeo", "git", "jq", "python3", "sha256sum", "trap"], "signs": False, "runs": ["bin/chain-verify.py", "bin/release-sign-verify.sh"]},
+    "bin/release-sign.sh":    {"tools": ["bash", "cosign", "crane", "skopeo", "git", "jq", "python3", "sha256sum", "trap"], "signs": False, "runs": ["bin/chain-verify.py", "bin/release-sign-verify.sh"]},
     "bin/release-sign-verify.sh": {"tools": ["jq", "python3", "sha256sum", "trap"], "signs": False, "runs": ["bin/chain-verify.py"]},   # row 2: every signature is checked before release-publish logs in   # S2: Release checks Sign's signatures (bundle-check) and pushes them (cosign login, attach, verify); it signs nothing
     "bin/release-signatures.sh": {"tools": ["bash", "git", "jq", "python3", "sha256sum", "trap"], "signs": "other", "runs": ["bin/chain-verify.py", "bin/release-metadata.py", "bin/vendor-provenance.py", "bin/vex-forms.py", "bin/apk-tool.py", "bin/with-aws-token.sh"]},   # S2: the Sign job's release step: the one place the release KMS key is reached
     "bin/release-gate.py":    {"tools": [], "signs": False, "runs": []},   # AC20: the coverage gate alone, so release-assets.sh (a secret holder) runs nothing else
