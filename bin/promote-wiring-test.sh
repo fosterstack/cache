@@ -72,6 +72,10 @@ pr, pt = run(P), text(P)
 if "VERSION" not in pr: B("AC2 version", "plan does not read VERSION")
 if not ("git tag" in pr or "ls-remote --tags" in pr) or "-g" not in pr or "exit 1" not in pr:
     B("AC2 tag lookup", "plan does not look for the -g tag on the commit and fail without one")
+if "${version}-g*" not in pr or "v${version}-g" in pr or "v$version-g" in pr:
+    B("AC2 tag lookup", "the candidate git tag has no v: the lookup is ${version}-g*, never v${version}-g*")
+if "#v" in pr:
+    B("AC2 tag lookup", "the registry candidate is named from the tag as it is: no ${tag#v} strip")
 if "ghcr.io/fosterstack/cache-candidates:" not in pt: B("AC2 candidate name", "not ghcr.io/fosterstack/cache-candidates:")
 if "skopeo inspect" not in pr: B("AC2 skopeo", "plan does not skopeo inspect the candidate")
 if "github.sha" not in pt and "origin/develop" not in pt: B("AC2 commit", "plan does not take the develop head")
@@ -286,6 +290,8 @@ m personas-no-head-branch "AC1 personas gate"     'PE["if"] = PE["if"].replace("
 m plan-no-skopeo-inspect  "AC2 skopeo"            'suball(PL, "skopeo inspect", "true")'
 m plan-other-repo         "AC2 candidate name"    'suball(PL, "cache-candidates", "cache")'
 m plan-no-tag-lookup      "AC2 tag lookup"        'suball(PL, "git tag", "git log"); suball(PL, "ls-remote --tags", "ls-remote")'
+m plan-tag-lookup-with-v  "AC2 tag lookup"        'suball(PL, "${version}-g*", "v${version}-g*")'
+m plan-tag-v-stripped     "AC2 tag lookup"        'PL["steps"].append({"name": "h", "run": "c=${tag#v}"})'
 m plan-no-version         "AC2 version"           'suball(PL, "VERSION", "VER")'
 m plan-outputs-short      "AC2 outputs"           'o = PL["outputs"]; [o.pop(k) for k in list(o)[3:]]'
 m plan-outputs-no-fips    "AC2 outputs"           'o = PL["outputs"]; [o.pop(k) for k in [k for k in o if "fips" in k]]'

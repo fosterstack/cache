@@ -1094,7 +1094,7 @@ def synth_persona_job(comp):
     else:
         j["if"] = "${{ vars.PERSONA_UAT_ENABLED == 'true' && inputs.digests != '' }}"
     return j
-RS = {"on": {"push": {"tags": ["v*.*.*", "!v*-g*"]}}, "jobs": {
+RS = {"on": {"push": {"tags": ["v*.*.*"]}}, "jobs": {
     "verify": {"steps": [{"run": "true"}]}, "build-assemble": {"needs": ["verify"], "steps": [{"run": "true"}]}, "release": {"needs": ["verify", "build-assemble"], "steps": [{"run": "true"}]},
     "release-failed": {"needs": ["verify", "build-assemble", "release"], "if": "${{ failure() }}", "steps": [{"run": 'gh issue create --title "auditor: release failed" --body "$RUN_URL"'}]}}}
 FS = {"on": {"schedule": [{"cron": "23 6 * * *"}]}, "jobs": {

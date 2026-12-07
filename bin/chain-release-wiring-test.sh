@@ -94,7 +94,7 @@ NOSNAP = "${{ inputs.mode != 'snapshot' }}"
 GATE_S = "${{ " + GUARD + " }}"
 # the graph fixture: the jobs of the v0.4 release.yml (REQ-REL-017-AC2) with the needs and the ifs the graph judge reads
 BAPKIF = "${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}"   # build-apk needs nothing: it runs beside verify, in snapshot mode or on a version tag
-open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v*.*.*\", \"!v*-g*\"]\n  workflow_call:\npermissions: {}\njobs:\n" +
+open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v*.*.*\"]\n  workflow_call:\npermissions: {}\njobs:\n" +
     gjob("verify", None, NOSNAP) + gjob("build-apk", None, BAPKIF) + gjob("build-assemble", "build-apk") + gjob("sign", "[build-assemble, compare, verify]", GATE_S)
     + gjob("rebuild-apk", "build-assemble", "${{ inputs.mode == 'snapshot' }}") + gjob("rebuild-assemble", "rebuild-apk", "${{ inputs.mode == 'snapshot' }}")
     + gjob("check-govulncheck", "verify", NOSNAP) + gjob("check", "[check-govulncheck, build-assemble]", NOSNAP) + gjob("sign-check", "[build-assemble, check, sign]", GATE_S)

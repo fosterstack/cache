@@ -377,7 +377,7 @@ jobs:
           skopeo copy --all "oci:out/fips" "docker://${PACKAGE}:${version}-fips"
       - name: push the candidate's git tag
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
-        run: git push origin "HEAD:refs/tags/v$(bash .github/scripts/version.sh)"
+        run: git push origin "HEAD:refs/tags/$(bash .github/scripts/version.sh)"
 
   # The required check of the merge: one per chip, green only when the chip's build and the candidate's scans are. Nothing runs here but the verdict. main never builds a candidate.
   ci:
