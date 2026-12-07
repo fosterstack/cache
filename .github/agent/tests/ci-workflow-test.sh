@@ -886,13 +886,13 @@ def mut(kind, base):
     elif kind == "scan-file": open(base + "/.github/workflows/scan.yml", "w").write("name: scan\n")
     elif kind == "scan-named": open(base + "/.github/workflows/other.yml", "w").write("jobs:\n  s:\n    uses: ./.github/workflows/scan.yml\n")
     elif kind == "release-neg-back":   # the exclusion of candidate tags re-added: candidate tags have no v now
-        rp = base + "/.github/workflows/release.yml"; open(rp, "w").write(open(rp).read().replace("      - 'v*.*.*'\n", "      - 'v*.*.*'\n      - '!v*-g*'\n"))
+        rp = base + "/.github/workflows/release.yml"; s = open(rp).read(); open(rp, "w").write(s.replace("      - 'v*.*.*'\n", "      - 'v*.*.*'\n      - '!v*-g*'\n"))
     elif kind == "release-neg-first":
-        rp = base + "/.github/workflows/release.yml"; open(rp, "w").write(open(rp).read().replace("      - 'v*.*.*'\n", "      - '!v*-g*'\n      - 'v*.*.*'\n"))
+        rp = base + "/.github/workflows/release.yml"; s = open(rp).read(); open(rp, "w").write(s.replace("      - 'v*.*.*'\n", "      - '!v*-g*'\n      - 'v*.*.*'\n"))
     elif kind == "release-other-neg":
-        rp = base + "/.github/workflows/release.yml"; open(rp, "w").write(open(rp).read().replace("      - 'v*.*.*'\n", "      - 'v*.*.*'\n      - '!v*-rc*'\n"))
+        rp = base + "/.github/workflows/release.yml"; s = open(rp).read(); open(rp, "w").write(s.replace("      - 'v*.*.*'\n", "      - 'v*.*.*'\n      - '!v*-rc*'\n"))
     elif kind == "release-wide":
-        rp = base + "/.github/workflows/release.yml"; open(rp, "w").write(open(rp).read().replace("'v*.*.*'", "'v*'"))
+        rp = base + "/.github/workflows/release.yml"; s = open(rp).read(); open(rp, "w").write(s.replace("'v*.*.*'", "'v*'"))
     elif kind == "policy-no-candidate": rc = json.load(open(pol)); rc["required_checks"] = [r for r in rc["required_checks"] if r["context"] != "candidate"]; json.dump(rc, open(pol, "w"))
     elif kind == "policy-scan-left": rc = json.load(open(pol)); rc["required_checks"].append({"context": "scan", "integration_id": 15368, "scope": "push"}); json.dump(rc, open(pol, "w"))
     elif kind == "policy-repro-left": rc = json.load(open(pol)); rc["required_checks"].append({"context": "reproducibility", "integration_id": 15368, "scope": "push"}); json.dump(rc, open(pol, "w"))
