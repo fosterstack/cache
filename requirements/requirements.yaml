@@ -5111,7 +5111,7 @@ requirements:
       - id: REQ-REL-017-AC6
         given: "a commit reachable from the tag but not from origin/main that is unsigned, signed by a key not allowed, or whose signature does not verify"
         when: "bin/release-tag-verify.sh runs on the tag"
-        then: "it exits 1 naming that commit; a commit signed by an allowed ssh signer, or by the GitHub web-flow key pinned in origin/main, is accepted"
+        then: "it exits 1 naming that commit; a commit signed by a key in allowed_signers or in commit_signers.txt, or by the GitHub web-flow key pinned in origin/main, is accepted; a tag is checked against allowed_signers alone, so a key listed only in commit_signers.txt cannot sign a tag; both lists are read from origin/main, never from the tag's own tree, and origin/main without .github/policy/commit_signers.txt is an error"
         verification: { method: unit, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC7

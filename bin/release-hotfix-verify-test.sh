@@ -23,7 +23,7 @@ bad() { failn=$((failn + 1)); echo "FAIL $1"; }
 # ---- keys: ssh tag/commit signers (good: the owner, listed in allowed_signers; other: listed nowhere on main; rel: the release key, listed in release_tag_signer; rel2: another RSA key),
 #      gpg keys (webflow: pinned on main; rogue: not) ----
 mkdir "$work/keys"
-for k in good other; do ssh-keygen -q -t ed25519 -N '' -C "$k" -f "$work/keys/$k"; done
+for k in good other lane; do ssh-keygen -q -t ed25519 -N '' -C "$k" -f "$work/keys/$k"; done
 for k in rel rel2; do ssh-keygen -q -t rsa -b 3072 -N '' -C "$k" -f "$work/keys/$k"; done
 pub() { cut -d' ' -f1,2 "$work/keys/$1.pub"; }
 for g in webflow rogue; do
@@ -107,18 +107,19 @@ new_repo() {
   mkdir -p "$R/seed/.github/policy"
   printf '%s\n' "owner namespaces=\"git\" $(pub good)" > "$R/seed/.github/policy/allowed_signers"
   printf '%s\n' "release@fosterstack $(pub rel)" > "$R/seed/.github/policy/release_tag_signer"
+  printf '%s\n' "lane namespaces=\"git\" $(pub lane)" > "$R/seed/.github/policy/commit_signers.txt"
   cp "$work/webflow.pub.asc" "$R/seed/.github/policy/github-web-flow.gpg"
   echo "${2:-1.1.0}" > "$R/seed/VERSION"
   "${S[@]}" add -A; "${S[@]}" -c commit.gpgsign=false commit -q -m "main base (unsigned: reachable from main, never checked)"
   "${S[@]}" remote add origin "$R/origin.git"
   "${S[@]}" push -q origin main
 }
-# cm SIGNER MESSAGE: one commit on the seed's current branch. SIGNER: good | other (ssh) | webflow | rogue (gpg) | none
+# cm SIGNER MESSAGE: one commit on the seed's current branch. SIGNER: good | other | lane (ssh; lane is listed only in commit_signers.txt) | webflow | rogue (gpg) | none
 cm() {
   local who=$1 msg=$2 cfg=(-c commit.gpgsign=false)
   echo "$msg" >> "$R/seed/work.txt"; "${S[@]}" add -A
   case "$who" in
-    good|other) cfg=(-c gpg.format=ssh -c "user.signingkey=$work/keys/$who" -c commit.gpgsign=true) ;;
+    good|other|lane) cfg=(-c gpg.format=ssh -c "user.signingkey=$work/keys/$who" -c commit.gpgsign=true) ;;
     webflow|rogue) cfg=(-c gpg.format=openpgp -c "user.signingkey=$(fpr "$who")" -c commit.gpgsign=true) ;;
   esac
   case "$who" in
@@ -339,6 +340,15 @@ printf '%s\n' "owner namespaces=\"git\" $(pub good)" "rogue namespaces=\"git\" $
 cm good "adds the rogue key to the branch's own signer list"; cm other "signed by the key the branch's own tree lists"; bad_sha=$("${S[@]}" rev-parse HEAD)
 tip=$bad_sha; green "$tip"; candidates 1.1.1 "$tip"; publish; run_hotfix --hotfix hotfix/fix-a
 refused "AC6 a commit signed by a key only the branch's own allowed_signers lists" "${bad_sha:0:7}|commit|sign"
+
+# commit_signers.txt: a commit signed by a key listed only there is accepted; origin/main without the file is an error
+hot_standard lane-commit; "${S[@]}" reset -q --hard main; echo 1.1.1 > "$R/seed/VERSION"; cm lane "signed by the lane key, listed only in commit_signers.txt"
+tip=$("${S[@]}" rev-parse HEAD); green "$tip"; candidates 1.1.1 "$tip"; publish; run_hotfix --hotfix hotfix/fix-a
+accepted_candidate "AC6 a commit signed by a key listed only in commit_signers.txt is accepted" v1.1.1 1.1.1 "$tip"
+hot_standard cs-missing; "${S[@]}" checkout -q main; "${S[@]}" rm -q .github/policy/commit_signers.txt; "${S[@]}" -c commit.gpgsign=false commit -q -m "main without commit_signers.txt"
+"${S[@]}" checkout -q hotfix/fix-a; "${S[@]}" reset -q --hard main; echo 1.1.1 > "$R/seed/VERSION"; cm good "the fix"; tip=$("${S[@]}" rev-parse HEAD); green "$tip"; candidates 1.1.1 "$tip"
+publish; run_hotfix --hotfix hotfix/fix-a
+refused "AC6 origin/main without commit_signers.txt is an error" "commit_signers.txt"
 
 checks_case() { # checks_case NAME WORDS "check run lines"...
   local name=$1 words=$2; shift 2

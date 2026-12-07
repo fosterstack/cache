@@ -5,7 +5,7 @@
 # An owner's tag is annotated, signed by a key listed in origin/main's .github/policy/allowed_signers, on the latest commit of origin/release/vX.Y, and its
 # version is the VERSION file at that commit. A hotfix tag is signed by the release key in origin/main's .github/policy/release_tag_signer, on the latest commit of an
 # origin/hotfix/NAME branch that holds main's tip and whose VERSION is main's with the patch raised by one. Every commit in origin/main..commit is signed by an allowed
-# signer or by GitHub's web-flow key pinned in origin/main:.github/policy/github-web-flow.gpg. The signer files are read from origin/main, never from the tag's own tree.
+# signer, a commit signer (origin/main:.github/policy/commit_signers.txt, the lanes' key: it never signs a tag) or GitHub's web-flow key pinned in origin/main:.github/policy/github-web-flow.gpg. The signer files are read from origin/main, never from the tag's own tree.
 # The commit's two CI check runs passed, and the candidate CI built for it is in the private registry (its name is x.y.z-g<12 hex>).
 # Needs gh and skopeo (the runner's own) and GITHUB_REPOSITORY. Exit 0 and ./candidate.json (with --hotfix also ./tag-request/{tag,commit,time,notes.md}; for a release key's tag ./hotfix holds the branch name), or exit 1 and
 # one stderr line "release-tag-verify: <what>".
@@ -20,6 +20,8 @@ trap 'rm -rf "$scratch"' EXIT
 
 git show origin/main:.github/policy/allowed_signers > "$scratch/signers" 2> /dev/null || die "origin/main has no .github/policy/allowed_signers"
 git show origin/main:.github/policy/github-web-flow.gpg > "$scratch/web-flow.gpg" 2> /dev/null || die "origin/main has no .github/policy/github-web-flow.gpg"
+git show origin/main:.github/policy/commit_signers.txt > "$scratch/commit_signers" 2> /dev/null || die "origin/main has no .github/policy/commit_signers.txt"
+cat "$scratch/signers" "$scratch/commit_signers" > "$scratch/commit-signers"
 
 # the facts of a hotfix branch, before any tag: sets branch, commit, version, tag
 hotfix_facts() {
@@ -43,8 +45,8 @@ check_commit() {
   GNUPGHOME="$scratch/gnupg" gpg --batch --quiet --import "$scratch/web-flow.gpg" 2> /dev/null || die "the pinned web-flow key does not import"
   local sha runs name out
   for sha in $(git rev-list "origin/main..$commit"); do
-    GNUPGHOME="$scratch/gnupg" git -c "gpg.ssh.allowedSignersFile=$scratch/signers" verify-commit "$sha" > /dev/null 2>&1 \
-      || die "commit $sha is not signed by an allowed signer or by GitHub's web-flow key"
+    GNUPGHOME="$scratch/gnupg" git -c "gpg.ssh.allowedSignersFile=$scratch/commit-signers" verify-commit "$sha" > /dev/null 2>&1 \
+      || die "commit $sha is not signed by an allowed or commit signer or by GitHub's web-flow key"
   done
 
   runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?per_page=100") || die "cannot read the check runs of $commit"
