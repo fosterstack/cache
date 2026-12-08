@@ -103,6 +103,7 @@ else echo "FAIL: the installer still names INSTALL_SCANNER_ARCH or a _BASE_URL";
 usage=$(sed -n '/^# Usage: install-scanner\.sh </,/\[dest-dir\]$/p' "$sut" | sed 's/^# *//' | tr -d '\n' |
   sed -n 's/^Usage: install-scanner\.sh <\(.*\)> \[dest-dir\]$/\1/p')
 unlisted=
+# Reads 'case "$TOOL" in grype|go) ;;' as "grype go"; skips the bare 'case "$TOOL" in' of the arms.
 accepted="$(grep -m1 '^case "\$TOOL" in [a-z]' "$sut" | sed 's/^case "\$TOOL" in //; s/) ;;.*//' | tr '|' ' ')"
 for n in $accepted; do
   case "$n" in docker-scout-[0-9]*) n='docker-scout-<version>' ;; esac
