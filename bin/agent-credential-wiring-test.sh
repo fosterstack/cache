@@ -199,7 +199,7 @@ case_ r1-token-action       bad new_job ci.yml "    steps:\n      - uses: $TOK"
 case_ r1-sidecar-file       bad sidecar
 case_ r1-tojson-spaced      bad new_job promote.yml "$STEP        env:\n          S: \${{ toJSON  (  secrets  ) }}"
 case_ r1-secrets-index      bad new_job promote.yml "$STEP        env:\n          K: \${{ SECRETS['X'] }}"
-case_ r1-inherit            bad new_job promote.yml '    uses: ./.github/workflows/acceptance.yml\n    secrets: inherit'
+case_ r1-inherit            bad new_job promote.yml '    uses: ./.github/workflows/scorecard.yml\n    secrets: inherit'
 case_ r1-merge-agent        bad yaml_edit release.yml "d['jobs']['merge']['environment'] = 'agent'"
 # R2: the release-merge environment and secrets in a second job
 case_ r2-second-env         bad new_job promote.yml "    environment: release-merge\n$STEP"

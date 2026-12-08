@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # bin/check-acceptance.sh SUITE --digests FILE --images DIR --out DIR   (SUITE: gradle | maven | egress | k8s)
 # Runs one existing acceptance suite against the production candidate from Build's artifacts (v0.3.0 rule 55; REQ-CHAIN-006-AC5).
-# It loads DIR/production (an OCI layout directory, as a tar made of it) and runs the suite's shared scripts (the bodies acceptance.yml and the old stages ran, unchanged: the
+# It loads DIR/production (an OCI layout directory, as a tar made of it) and runs the suite's shared scripts (the
+# bodies the old acceptance workflow and stages ran, unchanged: the
 # bin/acceptance-SUITE scripts) against that image: gradle and maven start it through bin/acceptance-serve.sh,
-# maven once per extension version of acceptance.yml's matrix (1.2.0, 1.2.3) from a clean state; egress runs it as REF; k8s loads it into
+# maven once per extension version (1.2.0, 1.2.3) from a clean state; egress runs it as REF; k8s loads it into
 # its kind cluster as CANDIDATE_LOCAL. The suite's last step writes the ACs it asserted as results=JSON to $GITHUB_OUTPUT; the script
 # fails when a suite fails or reports no passing assertion, and writes OUT/acceptance-SUITE.json naming the candidate digest.
 # Refusals (exit 2): no suite, an unknown suite, a missing argument, a missing image directory.
@@ -46,7 +47,7 @@ ref=$(docker image inspect --format '{{.Id}}' "$ref") || fail "docker could not 
 [[ "$ref" =~ ^sha256:[0-9a-f]{64}$ ]] || fail "docker named no image ID for the production candidate"
 cleanup() { [ ! -f "$tmp/extensions.xml" ] || cp "$tmp/extensions.xml" bench/maven-sample/.mvn/extensions.xml; bash bin/acceptance-serve.sh gradle stop; rm -rf "$tmp"; }
 trap cleanup EXIT
-# The suites ran under setup-java 21 in acceptance.yml; the ubuntu-24.04 runner carries a Java 21 beside its default.
+# The suites need Java 21; the ubuntu-24.04 runner carries one beside its default.
 [ -z "${JAVA_HOME_21_X64:-}" ] || export JAVA_HOME="$JAVA_HOME_21_X64"
 
 fresh_output() { : > "$tmp/output"; }   # each suite script writes its results=JSON line to its own GITHUB_OUTPUT file
@@ -60,8 +61,8 @@ case "$suite" in
     fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-gradle-capped.sh || fail "the gradle-capped suite script failed against $d"; collect ;;
   maven)
     cp bench/maven-sample/.mvn/extensions.xml "$tmp/extensions.xml"
-    export COLD_LOOKUPS=2 COLD_UPLOADS=5 MODULES=2   # acceptance.yml's acceptance-maven job env, unchanged
-    for v in 1.2.0 1.2.3; do                         # acceptance.yml's matrix; each leg there starts on a fresh runner
+    export COLD_LOOKUPS=2 COLD_UPLOADS=5 MODULES=2   # the Maven suite's environment
+    for v in 1.2.0 1.2.3; do                         # each version starts from a clean state
       bash bin/acceptance-serve.sh maven stop
       rm -rf /tmp/mvn-* /tmp/m2-* /tmp/m-cold* /tmp/m-warm*
       rm -rf bench/maven-sample/target bench/maven-sample/lib/target bench/maven-sample/app/target

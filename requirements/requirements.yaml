@@ -1410,7 +1410,7 @@ requirements:
     confidence: claimed-unverified
     notes: >
       Acceptance coverage built 2026-09-11 (remediation item 1.6):
-      acceptance.yml's acceptance-maven job runs the eight audit-§21 scenarios against a
+      Promote's acceptance job runs the eight audit-§21 scenarios against a
       real multi-module project, over an extension-version matrix that IS
       the compatibility policy (a version not in the matrix is not a
       claim). Empirical facts the assertions rest on: cold = 2 lookup
@@ -1667,7 +1667,7 @@ requirements:
       the slow checks moved out of main's required list on Nov 12 2026 run with the full suite at promotion, not per pull request. The earlier
       rule (every required check also runs in the merge queue) was kept by checks this change deleted: nothing checks the merge queue's behaviour per
       pull request, and the part that is a property of the workflow files is checked by the full suite at promotion once that change lands.
-    source: [.github/workflows/ci.yml, .github/workflows/acceptance.yml, .github/workflows/scan.yml, .github/policy/required-checks.json]
+    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/policy/required-checks.json]
     tier: community
     introduced: v0.3.0
     origin: 'owner RATIFIED Oct 22 2026, ops/docs/ratify/2026-10-22-merge-queue-checks.md (the rule this text replaces; its landing-marker exception went with it); the full suite moves to promotion by owner RATIFIED Nov 10 2026, ops/docs/ratify/2026-11-10-full-suite-at-promotion.md rules 1-2; the owner trimmed main''s required checks by hand on Nov 12 2026 (ops handoff brief ratify-2026-11-12-cache-required-checks-trimmed-by-hand.md)'
@@ -1687,9 +1687,10 @@ requirements:
         status: approved
 
   - id: REQ-REL-008
-    title: The workflow set is limited to a fixed list (12 files today), each file grouping jobs by purpose
+    title: The workflow set is limited to a fixed list (5 files), each file grouping jobs by purpose
     statement: >
-      The repository's workflows shall be limited to a fixed list of files, 16 today (AC1 fixes the list), each file holding the jobs that a person would group by what they are
+      The repository's workflows shall be limited to a fixed list of files, 5 (AC1 fixes the list), each file holding
+      the jobs that a person would group by what they are
       for (jobs with nothing to do with each other never share a file to cut the count, and related jobs never get files of
       their own), the release being one file, release.yml, whose build, rebuild, check, sign and release jobs each run on their
       own runner. Each merge keeps every required check's name, top-level placement and events, and a new workflow file is
@@ -1703,7 +1704,7 @@ requirements:
       - id: REQ-REL-008-AC1
         given: "the four consolidation pull requests have landed"
         when: "the workflow directory is listed"
-        then: "it holds exactly the 7 listed files, the list fixed by bin/workflow-consolidation-test.sh: acceptance.yml, ci.yml, full-suite.yml, promote.yml, release.yml, scorecard.yml and wolfi-refresh.yml; no stage-*.yml file exists, because the release is the one file release.yml (one workflow file per purpose, the rule of Nov 13 2026); full-suite.yml holds the suites that run nightly and before a release tag, one purpose"
+        then: "it holds exactly the 5 listed files: ci.yml, promote.yml, release.yml, scorecard.yml and wolfi-refresh.yml; no stage-*.yml file exists, because the release is the one file release.yml (one workflow file per purpose, the rule of Nov 13 2026); no workflow runs the suites on a timer, because the full suite runs at promotion"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-008-AC2
@@ -1726,81 +1727,13 @@ requirements:
     confidence: implementation-only
     deprecated: true
     deprecated_reason: >-
-      The automatic patch release from main (decide, sign-tag, cut, patch-notes) is gone from release.yml with v0.4 piece 8 (REQ-REL-017); the hotfix flow (piece 9) replaces it. Its scripts and tests stay until piece 9 reuses or removes them.
+      The automatic patch release from main (decide, sign-tag, cut, patch-notes) is gone from release.yml with v0.4
+      piece 8 (REQ-REL-017); the hotfix flow (piece 9) replaces it. The patch decider's criteria AC1, AC2, AC3, AC4,
+      AC11, AC14 and AC15 and its suite were deleted Dec 8 2026; bin/patch-decide.py stays only for its tag-notes use
+      in bin/release-stage.sh until piece 9 removes it.
     notes: >
-      AC14: the refusals protect AC8's release manager sentence and leave AC8's text untouched. No line is exempt: the
-      refusals apply to every line of the changelog inputs and a generated tag's notes, a '### VEX' section's lines
-      included. To keep the generator's own notes readable back (notes, then the tag, the changelog's notes and later
-      the history), _lit's quoted form writes '<' and '&' as \u003c and \u0026 (the same JSON string, as a hyphen
-      before four more is written \u002d), so no printed VEX value holds a refused form; a reader sees the JSON string
-      (a statement named <b>x shows "\u003cb>x" in its code span); the value is redacted as text before it is encoded
-      (an escape ends in a letter or digit and would erase the word boundary the redactor reads: '<google', '&o1'),
-      and a statement whose CVE name or @id redaction changes is named by its position. A VEX value (a CVE name, an
-      @id, a product or subcomponent @id or identifier, a field name) that holds a redaction-marker form ('<redacted>'
-      or '(redacted)' in any case, as written, Markdown backslash-escaped, JSON-escaped or as HTML character
-      references, each read once) is refused before any redaction, naming the document, the statement and the field
-      (exit 2, no notes, no patch); a value is never converted into the marker. Exotic nested spellings of the marker
-      in a VEX field (percent-encoded, fullwidth, nested or mixed escapes) are not decoded; the refusal covers the
-      forms our printer and readers recognise. notes() checks its whole text, and every line, a VEX line too, is
-      printed and read back by the one function _clean_free (a VEX line holding the redaction marker is written in the
-      escape-whole-line form). Each line of a multi-line source value is checked before the value is made one line,
-      and the whole go.mod line a Go fix's version is read from. go.mod is read by a strict parser of its grammar
-      (Go's modfile lexer: '//' comments, 'verb (' ... ')' blocks): the versions and the line judged come from one
-      parse of the require directives only (never a comment, replace or exclude line), and anything the parser does
-      not read (a '/* */' comment, a quoted string, a control or other space character, a module required twice, a
-      require that is not a path and a semantic version, an unclosed block) is refused, naming go.mod:line; Go is not
-      on the patch decision's PATH, so the parser is in the script. Versions are read as golang.org/x/mod/semver reads
-      them (vMAJOR.MINOR.PATCH[-PRERELEASE][+BUILD], ASCII digits, no leading zero, no empty identifier), the go
-      directive as a Go release version (1.21, 1.21.0, 1.21rc1), and every supported directive in its own shape
-      (module, toolchain, require, exclude, replace, retract, godebug, tool, ignore); the name 'stdlib' is reserved
-      for the toolchain and refused in any directive, and a stdlib fix is compared with 'go' + the go directive's
-      version. Documented limit: a quoted path, which Go accepts, is refused (fail closed): the parser reads the
-      go.mod forms the repository's go.mod files use. A fix record is judged on the scan match that produced it (the
-      first match HEAD fixes, variants sorted, document order: the one fixed_findings prints from). The collision
-      check (5) is one set across every published line (fix, VEX and behavior); a fix record is named by its scan file
-      and key path; in the readers (a tag's notes, the changelog's notes, the history) two '- ' lines of one release
-      block that publish the same line once cleaned as published ('- gpt' and '- claude'; a marker line and its
-      escaped spelling) are refused, both named by their source lines; the same line in two release blocks is not a
-      collision. In a generated patch tag (release tagger, SSH signature last, heading naming the tag) a '-----BEGIN ' anywhere before
-      the tag's last signature is refused (exit 2, the line named); any other tag exits 1 as before. Beyond the four forms, a free-text line holding the
-      redaction marker that continues the line above it (neither blank nor a heading) is refused in tag notes and
-      changelog inputs (a construct spanning lines could hide the marker); --published (every v* tag message and
-      CHANGELOG.md) is not a source and is not checked for
-      '-----BEGIN ' (each tag message carries its signature block). 'Letter' after '<' is any Unicode letter. For a
-      value inside a JSON scan file the message names the file and the JSON key path instead of a line. 'Already
-      published' is decided by whole line, never substring: an entry counts as published only when a whole line of the
-      published text equals its published line, both compared without trailing whitespace (git's tag-message cleanup
-      strips trailing whitespace; leading and interior whitespace stay significant). tag-notes exits 2 on a refused
-      form like notes and changelog. The code reads the reference-definition shape also after any list or quote
-      markers and any indentation, and refuses a '[' label left open at the line end (a definition can open inside a
-      list item; wider than CommonMark, fail closed). No published text ever held a redaction marker form other than
-      the current one (no CHANGELOG.md on main, no v* tag message holds 'redacted'), so the marker handling is the
-      escape-whole-line rule only.
+      The ids of the deleted criteria are not reused. AC8 is held for the tag-notes reader by bin/tag-sign-test.sh.
     acceptance_criteria:
-      - id: REQ-REL-009-AC1
-        given: "the commits on main since the latest release tag"
-        when: "the patch decision classifies them"
-        then: "each commit is fix-class (only dependency version pins in go.mod/go.sum with no new module, a change of a base input listed in .github/policy/base-inputs.json (the apko base locks, the melange lock and the archive records of the image build; an executable, symlinked or deleted one never counts), or the VEX and suppression files), neutral (non-executable data only: docs/, requirements/ and test-evidence/ data and the reviewed .github files; an executable test never counts) or not patch-clean (anything else, unless its merged PR carries the label patch-fix); a patch is cut only when no commit is not patch-clean; otherwise nothing is cut and the standing issue \"auditor: main is not patch-clean\" is opened or updated with the commits and why; no base image is scanned (none exists), so no distribution-package finding counts as removed"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REL-009-AC2
-        given: "a patch is cut"
-        when: "its tag is chosen"
-        then: "it is vX.Y.(Z+1) after the latest vX.Y.Z: a real semantic version with no build number or suffix; CI never creates a minor or major tag"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REL-009-AC3
-        given: "a push to main that removes a critical or high finding present in the latest release, on a patch-clean main (the latest release being scanned in every image that exists for its version: X.Y.Z and X.Y.Z-fips, and X.Y.Z-debug only for releases before v0.3.0)"
-        when: "the patch decision runs on that push"
-        then: "it cuts the patch in that run, unless a patch tag above the latest published release already exists whose newest release run has not failed (failure, cancelled or timed out): that patch is still due, so a push cuts no second patch for the same fix, and the workflow reads the newest release run of each such tag for the decision and cuts nothing when it cannot read one"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-009-AC4
-        given: "the daily schedule, main ahead of the latest tag in shipped bytes and patch-clean"
-        when: "the patch decision runs"
-        then: "it cuts one patch that day; it never cuts a second patch the same day except for a critical or high fix"
-        verification: { method: unit, release_blocking: false }
-        status: approved
       - id: REQ-REL-009-AC5
         given: "a patch that release.yml has decided"
         when: "CI decides it"
@@ -1831,29 +1764,11 @@ requirements:
         then: "one issue is opened, that attempt is abandoned with no retry, the next daily run tries again once the cause is fixed, and the maintainers are told as information"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
-      - id: REQ-REL-009-AC11
-        given: "a patch release"
-        when: "it is published"
-        then: "it moves :X.Y to itself every time and moves :X and :latest only when it is the highest released version, on GHCR and the Docker Hub mirror alike, by digest"
-        verification: { method: unit, release_blocking: false }
-        status: approved
       - id: REQ-REL-009-AC12
         given: "a PR the automation labels patch-fix"
         when: "the label is applied"
         then: "both reviewers' records for that PR say no behavior change; otherwise only the release manager applies it, or the change waits for a minor release"
         verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-009-AC14
-        given: "the notes sources of a patch release: the fix records the release scans and go.mod give, the entries of docs/next-release-notes.md, and the changelog inputs (the notes file the changelog step is handed and the existing docs/quality/releases/CHANGELOG.md)"
-        when: "the notes are generated or the changelog is written"
-        then: "a source is refused outright, never decoded, escaped or rewritten, when any line of it holds (1) a '<' followed by a letter, '/', '!' or '?'; (2) the shape of a Markdown link reference definition: up to three spaces, '[', a label, ']' and ':'; (3) a character reference: '&#' digits ';', '&#x' or '&#X' hex digits ';', or '&' a letter, letters or digits and ';'; or (4) the text '-----BEGIN '; and (5) two entries whose published lines are the same line are refused before any entry is dropped as already published or cleared from docs/next-release-notes.md; the refusal message names the file and line of each offending source line (both, for a collision); on a refusal the command exits 2 and writes nothing, so no patch tag is cut (notes) or no changelog PR is opened (changelog)"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REL-009-AC15
-        given: "the commits on main since the latest release tag change only the auditor's own work (.auditor/panel-state.json, .auditor/knowledge.md and the JSON files directly under .auditor/proposals/) or the .vex/README.md file"
-        when: "the patch decision classifies them"
-        then: "those files are neutral, as data only: they ship no bytes, cut no release by themselves and never block a patch cut for another change; a script, an executable or linked file, a test, or a file with a shebang line (a line starting with #!, anywhere in its content, or in the content a commit deletes or replaces) at those paths is not data and is not patch-clean (text that looks like a script but has no shebang line is data); every other file under .auditor/ and .vex/ keeps its classification (the accepted-items suppression file and the VEX JSON stay fix-class)"
-        verification: { method: unit, release_blocking: false }
         status: approved
 
   - id: REQ-REL-010
@@ -1945,41 +1860,29 @@ requirements:
         status: approved
 
   - id: REQ-CI-007
-    title: The long suites and the acceptance tests run nightly
+    title: The long suites run at promotion, not on a timer
     statement: >
-      Every tracked test suite that no step of ci.yml runs, and both acceptance suites, never run on a pull request. They run
-      in full-suite.yml nightly on main. A failed nightly run opens a fix item and never
-      blocks a merge.
-    source: [.github/workflows/full-suite.yml, .github/workflows/ci.yml, .github/workflows/acceptance.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml]
+      Every tracked test suite that no step of ci.yml runs shall run at promotion, in Promote's acceptance job. None
+      runs on a
+      pull request and none runs on a timer.
+    source: [.github/workflows/promote.yml, .github/workflows/ci.yml]
     tier: community
     introduced: v0.3.0
-    origin: owner ratified Nov 10 2026; the cache half built Nov 12 2026
+    origin: owner ratified Nov 10 2026; the nightly built from it on Nov 12 2026 was deleted Dec 8 2026 by the v0.4 plan, which has five workflows
     confidence: implementation-only
     notes: >
       The six checks of a pull request are REQ-REL-014's.
     acceptance_criteria:
       - id: REQ-CI-007-AC1
-        given: "every workflow file"
-        when: "bin/workflow-consolidation-test.sh judges them"
-        then: "full-suite.yml triggers only on a schedule and workflow_dispatch (acceptance.yml's own trigger is REQ-REL-014-AC1's); scan.yml triggers on pull_request, push (main and tags v*), one schedule and workflow_dispatch and still cannot be called (REQ-SCAN-015); its job reproducibility runs on push, schedule and workflow_dispatch and never on pull_request, so a schedule or dispatch run of it exists for a release tag, and it is not skipped on a schedule run; codeql.yml keeps its triggers and adds workflow_dispatch"
+        given: "ci.yml, promote.yml and release.yml"
+        when: "their triggers are read"
+        then: "none has a schedule trigger, so no suite runs on a timer and none runs on a pull request but those ci.yml runs"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-CI-007-AC2
-        given: ".github/workflows/full-suite.yml"
-        when: "its jobs are read"
-        then: "it holds suite-list, suites and allowlist-chain, which run every tracked suite that no step of ci.yml runs, one runner each, and fail unless every suite succeeded, and it calls acceptance.yml once, from source; ci.yml holds none of them; no job name of full-suite.yml is also made by another workflow file; the scan and the CodeQL analysis keep their own workflows, whose schedule is the nightly run"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-CI-007-AC3
-        given: "a scheduled run of full-suite.yml, scan.yml or codeql.yml on main that fails"
-        when: "the run ends"
-        then: "an issue with a fixed title and a fixed label is opened, or commented on when one is already open, naming the run; a green run opens nothing; nothing required on a pull request reads the issue"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-CI-007-AC4
-        given: "the workflows full-suite.yml, scan.yml and codeql.yml"
-        when: "their triggers are read"
-        then: "each can run on a schedule or on workflow_dispatch before a release tag is pushed, so a successful run on a commit can exist before its tag; full-suite.yml has no push and no pull_request trigger"
+        given: "a tracked suite that no step of ci.yml runs by its path"
+        when: "a candidate is promoted"
+        then: "Promote's acceptance job runs it, on the candidate that is promoted"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 
@@ -2009,12 +1912,6 @@ requirements:
           on the landing path too it requires the top-level keys to be byte for byte those of the landing commit's own ci.yml, with only the checkout's digest and version comment free
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
-      - id: REQ-REL-013-AC6
-        given: "full-suite.yml, which runs only on a schedule and workflow_dispatch"
-        when: "its triggers and the jobs of release.yml are read"
-        then: "no job of release.yml dispatches it or holds actions: write, and full-suite.yml never gains a push or pull_request trigger"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
 
   - id: REQ-REL-016
     title: Pull requests run six checks; the rest run on push to main
@@ -2023,7 +1920,7 @@ requirements:
       fips140-only and scan (with the jobs scan needs). Every other check shall run on push to main, on a schedule or in the
       release chain, so the patch release's ready step reads each of them on the exact tagged commit. The gosec and dependency-review
       jobs are deleted. The pin-age scan of pull requests is deleted; the daily pin audit is the supply-chain check.
-    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml, .github/workflows/acceptance.yml, .github/policy/required-checks.json]
+    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml, .github/policy/required-checks.json]
     tier: community
     introduced: v0.3.0
     origin: the owner's ruling on pull-request checks (Nov 17 2026, "only keep the ones that actually have meaning for CI")
@@ -2058,7 +1955,7 @@ requirements:
       scan of pull requests is deleted; the daily pin audit is the supply-chain check. One check holds a security test
       that no release step runs, marker-gate (it verifies the release candidate run a marker pull request names), so it
       stays on pull requests until a ruling moves it.
-    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml, .github/workflows/acceptance.yml, .github/policy/required-checks.json]
+    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml, .github/policy/required-checks.json]
     tier: community
     introduced: v0.3.0
     origin: the owner's ruling on pull-request checks (Nov 17 2026, "only keep the ones that actually have meaning for CI")
@@ -2068,7 +1965,7 @@ requirements:
         given: the workflows under .github/workflows on chain-v030
         when: the jobs that run on the pull_request or merge_group event are listed
         then: >-
-          they are test, lint, govulncheck, analyze (go), fips140-only and scan, the jobs scan needs (build and the two scanners), and the held check marker-gate; no other job runs on pull_request or merge_group, and acceptance.yml keeps only workflow_call
+          they are test, lint, govulncheck, analyze (go), fips140-only and scan, the jobs scan needs (build and the two scanners), and the held check marker-gate; no other job runs on pull_request or merge_group
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-014-AC2
@@ -2080,7 +1977,7 @@ requirements:
       - id: REQ-REL-014-AC3
         given: a tag whose commit has a red or missing run of a check that required-checks.json scopes to push
         when: the patch release's ready step runs
-        then: it refuses the tag; acceptance is no required-check entry, because the release's Check stage runs the acceptance suites itself
+        then: it refuses the tag; acceptance is no required-check entry, because Promote's acceptance job runs the acceptance suites
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 
@@ -2573,160 +2470,30 @@ requirements:
   - id: REQ-SUP-001
     title: Actions supply-chain checks
     statement: >
-      Our workflows shall check every version of an action, tool, image or package we use, every day, against the public advisory and malware lists;
-      and shall say publicly only what they know.
-    source: [.github/dependabot.yml, .github/supply-chain-exceptions.json]
+      Every action, tool and package version we use shall be pinned exactly and, for a download, verified by its
+      checksum; a bump shall
+      arrive only as a reviewed pull request; and our scripts shall reach a local address only through one checked
+      helper.
+    source: [.github/dependabot.yml]
     tier: community
     introduced: v0.3.0
-    origin: actions supply-chain checks (decided Oct 5 2026); AC14 comes from the Oct 9 reading (pin-audit Go major path), which lets cosign be pinned as a tool; AC16 comes from the Oct 10 ruling (ruled text lines instead of a lexer); the 7-day wait for new versions and its three exceptions were removed by the owner's ruling of Nov 11 2026 (ops/docs/ratify/2026-11-11-no-release-age-hold.md rule 1), and AC1, AC3, AC6, AC27 and AC34 say what holds without them
+    origin: actions supply-chain checks (decided Oct 5 2026); the 7-day wait for new versions was removed by the owner's ruling of Nov 11 2026 (ops/docs/ratify/2026-11-11-no-release-age-hold.md rule 1); the daily pin audit and its exceptions file were deleted Dec 8 2026 with the supply-chain workflow of the v0.4 plan
     notes: >
-      Removed Nov 17 2026 with the pin-age pull-request scan (only six checks run on a pull request): AC2, AC3, AC4, AC16, AC19, AC20, AC21, AC22, AC23, AC25, AC26, AC27, AC34 and AC35; their ids are not reused. AC37 holds the one judgment of that scan the daily audit keeps.
-      AC14 design decision: a non-plain version of a table tool is a HIT only on the records the databases return for
-      it. A version with no OSV record and no GitHub advisory (cosign@latest, or the (default) pins of cosign and kind
-      in the real tree) reads clean, deliberately: with no record nothing is known to be affected at any version, and
-      making every non-plain pin a hit would open a daily issue forever with nothing to report. The rule is about the
-      verdict on records, not about the pin. AC14 evaluation: range events are evaluated as OSV evaluates them: sorted
-      by version (introduced 0 is the minimum, at one version the fixed wins), last_affected inclusive; Go versions
-      compare as strict semver (pseudo-versions, numeric pre-releases and +incompatible are valid; r1, p1, post1 and
-      rev1 are pre-release identifiers). A limit event is refused in SEMVER and ECOSYSTEM ranges (the record is a hit,
-      a fail-closed refusal): the Go vulnerability database never writes limit, the OSV schema text could not be
-      consulted offline, so any use of it in a Go range is treated as unreadable, which also removes the any-or-all
-      question for several limits (the evaluator, used for other ecosystems, reads below ANY limit as affected). The
-      schema asks for id and modified on a record, ecosystem and name on a package, an introduced event in every range
-      (their order is free), and not both fixed and last_affected in one range; aliases may be absent or null. An
-      independent interval oracle in the test compares the evaluator on a generated grid. The 240 recorded verdicts
-      did not change. AC14 residual: the rule judges the OSV record's affected entries only; GitHub's ranges are read
-      as before. An OSV answer that is not a record (not an object, no string id or modified) is a hit under the id
-      UNREADABLE-OSV-RECORD; a GIT range together with a SEMVER or ECOSYSTEM range in one entry is a hit in every
-      branch. The gh and git calls of pin-audit.py and of the shared helpers in pin-age-check.py have a 120 s timeout
-      that stops the run (exit 2). AC14 residual (semver): bounds that SemVer 2.0.0 forbids (a numeric pre-release
-      identifier with a leading zero such as 3.0.0-01, an empty identifier in the pre-release or the build metadata)
-      are unparsable and read as affected, so the record is a hit. Go pseudo-versions with a zero-time stamp
-      (0.0.0-00010101000000-000000000000) are one valid alphanumeric identifier, because it contains a hyphen, and
-      parse normally. AC18 (literal downloads in install-build-tools.sh) is a separate criterion. There is no AC17: the AC16 and
-      AC17 first accepted for this requirement (a lexer telling text from commands, an open-ended class) were
-      withdrawn, the AC16 below replaces both, and the gap is deliberate. AC16 design: the
-      scan stays strict. A row is {file, form, key, line, ruling} plus an optional count (default 1): key is the
-      scan's own 64-hex sha256 prefix (for a download, of the one command segment that names curl or wget), and line
-      is the 64-hex sha256 prefix of the WHOLE whitespace-flattened line that segment sits in (a segment hash alone
-      ruled the same segment inside another line that pipes it to sh); an item is ruled only when every occurrence in
-      the head sits in a line a row names, and a row covers at most count occurrences of that line, so a second copy
-      of a ruled line fails unless the row counts it. Editing the line other than in spaces and tabs (which the scan
-      normalises) voids the row; changing only a row's ruling prose does not void it (the prose is the reason, not the
-      identity). An occurrence is ADDED when the head has more of its (file, form, key, whole line) than the base
-      (counting by key alone let an edit that kept the download segment, such as a ruled echo rewritten to pipe into
-      sh, pass as no addition); a replay of the 150 first-parent commits of main from 7c6077b (Sep 11) to 09b30af (Oct
-      10) found no commit that this newly fails. A row never matches a line holding whitespace other than a space or a
-      tab, or a line joined from a backslash-newline continuation: bash reads those differently from the flattening;
-      count is at most 100. Intended: editing only a row's ruling prose does not void it, and a space- or tab-only
-      edit of the line stays ruled. The exceptions file must be strict JSON: NaN, Infinity and -Infinity (which
-      Python's reader accepts) and a repeated key stop the check (exit 2). AC16 delta: the given names the command
-      hash (key) and the whole-line hash (line); the then states the count limit and the edited-line, whitespace and
-      continuation failures. Limit of line identity: shell CONTEXT is not part of a line's identity, so moving a line
-      out of a heredoc (above its opener) or commenting the opener out keeps (file, form, key, line) and is no
-      addition. Therefore a row is only ever written for a line that is HARMLESS IN ANY CONTEXT: read as a shell
-      command it runs no download (a comment, an echo or printf, a cat into a file, Python source or a package list
-      that bash cannot parse), and each row is reviewed for exactly that; a row for a line that would download when
-      run is refused. The test holds the text of each committed row's line and checks it is harmless that way. Allowed
-      row forms (any other row is refused): (1) TEXT lines: a comment, a quoted or echoed string, a data heredoc (a
-      stub body or its opener), Python or package-name text that bash cannot parse; (2) HARNESS ASSERTION lines, whose
-      whole grammar is the single data structure HARNESS_WHITELIST in harness_form.py (written by the pin-age check's
-      own test suite); anything it does not name is refused. In short: t "RULE" "TITLE" bash -c 'BODY' _ followed by
-      at most nine path arguments "$NAME" or "$NAME/path" with NAME in work, CALLS; no expansion of any kind in RULE
-      or TITLE (no $, backtick, backslash or quote); the body SINGLE-QUOTED (a double-quoted body let the outer shell
-      splice a variable's value into the code) and naming the paths only as whole "$1".."$9"; the commands grep, test,
-      [, cat and exit with one digit; grep in the shape grep OPTION... -- PATTERN ["$N"...]: the options -E, -q, -v
-      and -Eq as bare words, -- REQUIRED before the pattern, the pattern a double-quoted word that does not start with
-      - (or the bare '.'), file operands only "$N" (a double-quoted word in an option position is an option to grep);
-      cat only as cat -- "$N"; test and [ only the file tests -f -s -e -d -r on a positional "$N" (never a literal
-      path or a substitution), = and !=, and count comparisons between digits and "$(grep -c ...)" (never -v, -R or an
-      arithmetic operand that is a name or expression: bash 5 evaluates $(...) there); the substitutions "$(grep -c
-      OPTION... -- PATTERN "$N")" and "$(cat -- "$N")" only; no unquoted glob, brace, subscript or expansion word; and
-      no character outside printable ASCII and tab. The test proves the whitelist closed: a complement enumeration of
-      every token class outside it in every position (none accepted, none refused for another reason), and a mutation
-      run that widens it by one token at a time and requires an unexpected acceptance or a refusal for another reason
-      (reported apart). The role rules that live in the parser's code (a file test on a positional, cat with exactly
-      one operand, a positional within the arguments) are pinned by code mutants that loosen each one and must be
-      caught. A harness line that reads a test stub's call log matches whole ROLE-TAGGED fields of a log the stub
-      writes from its own parse (opt, val, out, url, unk; brackets inside a word become _), never substrings of
-      flattened text; each such line is run against logs with the right words in the wrong roles, forged fields inside
-      URLs and -o values imitating flags. Scope: this change carries the FORM (the parser, HARNESS_WHITELIST pinned by
-      its golden canonical sha256, the complement enumeration, the mutation run, the runtime corpus with synthetic
-      lines in the shapes of the input refresh assertions) and the three comment rows; the rows for the input refresh
-      harness lines, with the test of what each line asserts, come with those lines in a later change.
-      The grammar is held by review and by the mutation run of the test. The test decides form (2) with a quote-aware parser (harness_form.py in the
-      test) and proves each refused variant as its own case. The rows are read from the exceptions file beside the
-      checkout the script runs from (in CI trusted/, the base branch), never from the pull request's tree; a missing
-      default file is no rows; a malformed list (not a list, a row that is not an object, a missing, empty or extra
-      field, a key or line that is not 16 lowercase hex, a JSON object that repeats a key, a count that is not a whole
-      number from 1 to 100, a repeated row) stops the check with exit 2. AC15 limit: the pins nested inside an action
-      are not counted as held, so a ruling for a pin that is only nested can be dormant, never dead. AC15 expectation:
-      the three cosign rulings (GO-2024-2718, GO-2024-2719, GO-2023-2181) are ALIVE now because main pinned cosign
-      3.1.3 inside the 90-day history window (until commit 8a7512d); they become dormant (or dead, if a cosign 3.1.3
-      pin has appeared and they decide nothing) about 2026-12-14, 90 days after that pin left main, unless a cosign
-      3.1.3 pin is held again. Finding: with the corrected table paths, the existing package-name filter of the audit
-      already clears cosign 3.1.3 against GO-2026-4309. The real work of AC14 is (1) the corrected table (goreleaser,
-      osv and golangci-lint need their /v2 path), (2) GitHub names matched under both the bare and the /vMAJOR path so
-      the five existing rulings keep working, (3) the log of ignored entries, (4) the OSV query by the /vMAJOR path.
+      Removed Nov 17 2026 with the pin-age pull-request scan (only six checks run on a pull request): AC2, AC3, AC4, AC16, AC19, AC20, AC21, AC22, AC23, AC25, AC26, AC27, AC34 and AC35.
+      Removed Dec 8 2026 with the daily pin audit (the supply-chain workflow is not in the v0.4 plan): AC5, AC6, AC7,
+      AC8, AC9, AC10, AC14, AC15, AC29, AC37 and AC38.
+      Their ids are not reused. There is no AC17.
     confidence: implementation-only
     acceptance_criteria:
       - id: REQ-SUP-001-AC41
         given: "Dependabot's configuration"
         when: "it is read"
-        then: "the github-actions and pip entries and the gomod entry of the tool module tools/govulncheck (weekly) carry no cooldown key, the product's gomod entry for the root is unchanged, and no docker entry exists (the repository has no container build file for it to watch)"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-SUP-001-AC5
-        given: "any day"
-        when: "the daily check runs"
-        then: "it lists every version the pin check covers, plus the actions and images called inside the actions we pin (each pinned action read at its commit; ones on moving tags are reported as information), checks each against the GitHub advisory database and OSV with its malicious-package reports, and checks that each pinned commit is reachable from a branch or tag of the action's own repository, not only a fork; the history it reads (the revisions of the last 90 days on every branch and tag, the agent scripts of every revision included; the open pull request heads, forks included, are read by the open pull request step, which continues as incomplete when one cannot be fetched) is read whole, and a revision it cannot take whole (a file too large, a tree git cannot read) makes the audit incomplete: an incomplete audit exits 2 with the reason and never says no known-compromised versions; a command line over 4000 characters is never read by pattern: it is a finding of its own (an unmeasured command line, named by its hash and its first characters) in the pin check and in the items reader; a local action's action.yml or action.yaml is read, and an action with neither, or a reusable workflow called from another repository, is a finding on that item, never an incomplete run; a bin/persona-uat-tools.json that is a symbolic link is refused, as the kernel lock is, in every read"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-SUP-001-AC6
-        given: "a pull request the pin check failed (for example a Dependabot security update)"
-        when: "the daily check runs"
-        then: "it re-runs nothing: no pull request waits for a version to age, so none needs a re-run, and a failed pull request is fixed by a new commit"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-SUP-001-AC7
-        given: "a hit"
-        when: "the daily check finds it"
-        then: "it opens one issue, updated on later days and never a new one each day, that names the pinned version, the advisory id and the rollback: the newest clean version, or dropping the action"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-SUP-001-AC8
-        given: "a hit with no clean version, or a hit whose bad version we ran in the last 90 days"
-        when: "the issue is opened"
-        then: "it is labelled for a decision (every hit also carries supply-chain-hit), and the workflow never produces the runs, their environments or the secret names they could reach: not in the issue, a log or an artifact; a hit found only in that history (a version no longer in today's tree) is reported and issued as above and does not fail the daily run, because no rollback can clear it, while a hit on a version in today's tree fails the run"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-SUP-001-AC9
-        given: "any public report or issue the checks write"
-        when: "it states the result"
-        then: "it says at most 'no known-compromised versions as of <date>', never 'no supply chain issues'"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-SUP-001-AC10
-        given: "two advisory lists that disagree about whether a version we use is affected (one says affected; the other, for the same incident, says not)"
-        when: "the daily check or the pull request check runs"
-        then: "it neither reports clean nor rolls back: with no matching exception it reports a disputed hit, as a public-facts-only issue labelled supply-chain-hit, to the reviewer; with a matching exception it passes; an exception is a checked-in entry (the advisory ids, the package, the version, evidence links, its date and each advisory's last-modified time) and applies only while both advisories are unchanged since it was written"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-SUP-001-AC14
-        given: "a pinned tool that the audit's committed table lists as a Go module, with a version (plain MAJOR.MINOR.PATCH, a leading v allowed, or not), and an advisory record that lists module paths other than the one Go gives that major (the bare path for major 0 and 1, the path ending in /vMAJOR for major 2 and up; e.g. cosign 3.1.3 against GO-2026-4309, whose bare-path entry is open-ended from 0)"
-        when: "the daily check or the pull request check judges that pin"
-        then: "for the advisory record's OSV entries only, the entry for the exact path of the pinned major decides whether the version is affected, and OSV is queried by that /vMAJOR path as well as by the bare path; every other OSV entry of the record is ignored and each one is logged once by advisory id, module path and reason (naming the pinned major), never silently; GitHub's own ranges are not filtered by this rule and GitHub's package names are matched under both the bare path and the /vMAJOR path, because GitHub files cosign v3 ranges under the bare path; anything the rule cannot settle fails closed, so it is a hit: a non-empty version that is not plain MAJOR.MINOR.PATCH (for a tool in the table), a table path that is bare while the pinned major is 2 or more or that ends in a different /vN (the audit then queries bare and /vMAJOR and hits if any entry covers the version), a record with no entry for the exact path, an entry that has no module path, also next to an exact entry, an entry for the exact path whose ecosystem is not exactly Go or that has a GIT range or no range; every OSV entry the Go rule reads must match a strict positive schema of a well-formed OSV Go record (allowed keys, types, event shapes and range types); anything that does not match makes the record a hit, never clean and never a traceback, and, when two query paths return different copies of one record, any copy that is unsettled; the old verdict stays, with nothing ignored, for a tool not in the table, other kinds of item, and a /v0 or /v1 path in a record for a major 0 or 1 pin; an empty version is not checked, as before (listed as unchecked); a path that merely resembles the exact one (/v30, /v3x, a sub-path, a different case, a trailing slash, another module ending in /v3) is another module and never counts as it; the log lines are printed sanitised and are not counted as exceptions; the existing exceptions keep working unchanged"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-SUP-001-AC15
-        given: "the checked-in exceptions file and a daily audit run over every pin"
-        when: "the run has judged the pins on main and in the open pull requests"
-        then: "a ruling is DEAD when its pin (the ruling names ANY version the pin stands for; applying a ruling still needs it to name ALL of them) exists on main (the pins the daily run inventories, which include the 90-day workflow history) or in the open-pull-request sweep and it decided no dispute: the audit exits 1 and prints a DEAD EXCEPTION line naming the ruling, package and version, so the ruling is removed in the change that made it dead; a ruling that matches a real dispute (same package and ids) but fails the time or live-range check is LAPSED: the audit exits 1 and prints a LAPSED EXCEPTION line saying a fresh ruling must be written, and the dispute is still reported; a ruling is DORMANT when nobody holds the pin: it is information only (exit 0) and every run's summary lists every dormant ruling with its pin; a ruling matched by a real dispute is alive; whether a ruling is dead, dormant or alive is judged in the run, never from a list, and a ruling still verifies its copied ranges against the live ones before it applies"
+        then: "the github-actions entry and the gomod entry of the tool module tools/govulncheck (weekly) carry no cooldown key, the product's gomod entry for the root is unchanged, and no docker entry exists (the repository has no container build file for it to watch)"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-SUP-001-AC18
         given: "bin/install-build-tools.sh"
-        when: "pin-age inventories it"
+        when: "it is read"
         then: "every tool download is a literal command carrying the exact release version and the sha256 it is verified against, so the version is checked like any pin"
         verification: { method: unit, release_blocking: false }
         status: approved
@@ -2741,13 +2508,6 @@ requirements:
         when: "the wrapper downloads its Gradle distribution"
         then: "the properties file carries distributionSha256Sum, the lowercase sha256 of the distribution its distributionUrl names (the sum Gradle publishes for that zip, re-checked against the zip), so the wrapper refuses any other bytes; this is the release manager's plain form for a tool download: exact version and checksum"
         verification: { method: unit, release_blocking: false }
-        status: approved
-      # LLM-enforced; text rewritten Oct 24 2026 (a tightening): the release-chain mode it described was dead and is deleted
-      - id: REQ-SUP-001-AC29
-        given: "acceptance.yml, the pull-request and main gate for the client suites"
-        when: "its workflow_call inputs and its jobs' steps are read"
-        then: "it declares no image input and no step starts a container image: both jobs run the server from source; the release chain runs the same suites through bin/check-acceptance.sh and bin/acceptance-serve.sh, where the candidate is refused unless content-addressed and run by its inspected ID (AC30); this keeps the plain form for an image, pinned by digest, on the one path that is live"
-        verification: { method: inspection, release_blocking: false }
         status: approved
       - id: REQ-SUP-001-AC40
         given: "the sample project's committed Gradle wrapper jar (bench/gradle-sample/gradle/wrapper/gradle-wrapper.jar)"
@@ -2788,20 +2548,8 @@ requirements:
       - id: REQ-SUP-001-AC36
         given: "Dependabot's configuration"
         when: "it is read"
-        then: "minor and patch updates arrive as one pull request per ecosystem entry and week: each github-actions, gomod (the root and the nested module tools/requirements) and pip entry carries one group that takes the minor and patch updates only (the group is called actions-minor-patch, gomod-minor-patch and pip-minor-patch), a major never joins a group and opens its own pull request, codeql-action is a major-only group placed first so that its minor and patch fall to the actions group, pip itself is excluded from the pip group, no group sets applies-to so a security update opens at once on its own, and the govulncheck tool entry keeps exactly the shape of AC1; the tools/requirements entry carries no cooldown either; the groups are the only change to the root gomod entry that AC1 describes as unchanged; a group whose checks fail stays open, because a pull request merges only when every check is green, and nothing splits a failing group"
+        then: "minor and patch updates arrive as one pull request per ecosystem entry and week: each github-actions and gomod (the root and the nested module tools/requirements) entry carries one group that takes the minor and patch updates only (the group is called actions-minor-patch and gomod-minor-patch), a major never joins a group and opens its own pull request, codeql-action is a major-only group placed first so that its minor and patch fall to the actions group, no group sets applies-to so a security update opens at once on its own, and the govulncheck tool entry keeps exactly the shape of AC1; the tools/requirements entry carries no cooldown either; the groups are the only change to the root gomod entry that AC1 describes as unchanged; a group whose checks fail stays open, because a pull request merges only when every check is green, and nothing splits a failing group"
         verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-SUP-001-AC37
-        given: "the tree the daily audit inventories holds a go install of a tool whose version is not an exact version (@latest, @main, a branch name, a range, no @version, or a variable)"
-        when: "the daily audit runs"
-        then: "it prints a line that names the item, exits 1 and files no issue; a go install at an exact version (strict SemVer 2.0 vMAJOR.MINOR.PATCH, with or without a pre-release part, and with no build part but +incompatible, or a full 40-hex commit) is no finding; v1, v1.2, a short commit, a branch, and a version SemVer forbids (a number with a leading zero, a numeric pre-release identifier with a leading zero, an empty identifier: v01.2.3, v1.2.3-01, v1.2.3-main.01, and any other build part: v1.2.3+moving, v1.2.3+a.b) are not exact, because Go reads them as a branch query"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-SUP-001-AC38
-        given: "a push to main, and a patch release tag whose commit the ready step of the patch release judged"
-        when: "ci.yml runs its job go-exact-pins (pin-audit.py --go-exact-only, which reads the tree with no network and no token and files no issue)"
-        then: "the job prints the line of AC37 for every go install that is not at an exact version and exits 1, or exits 0 when every one is exact; required-checks.json names go-exact-pins with scope push, so the patch release's ready step cuts no tag for a commit that has no success of it; the job never runs on a pull request"
-        verification: { method: unit, release_blocking: false }
         status: approved
   - id: REQ-UAT-001
     title: Persona UAT
@@ -2813,7 +2561,8 @@ requirements:
     origin: persona UAT (decided Oct 3 2026; criteria accepted Oct 4 2026)
     confidence: implementation-only
     notes: >
-      Removed Dec 8 2026 with the persona-uat.yml workflow file and the run a release tag starts: AC2 (the compliance reviewer against the published image); its id is not reused.
+      Removed Dec 8 2026 with the persona-uat.yml workflow file and the run a release tag starts: AC2 (the compliance
+      reviewer against the published image); its id is not reused.
     acceptance_criteria:
       - id: REQ-UAT-001-AC1
         given: a dispatch of Promote whose cut passed, or a workflow_run of CI that succeeded on a release/ branch (a bugfix gave the branch a new candidate), and the repository variable PERSONA_UAT_ENABLED set to true
@@ -3648,7 +3397,7 @@ requirements:
       acceptance, runtime) on each chip, each started as plain `bash SCRIPT ARGS` by the one shared helper, and sign its results as one Witness record
       per step with a throwaway key and no identity token; it shall hold no registry or key access, and any failure shall stop the release and name
       Check.
-    source: [.github/workflows/release.yml, .github/workflows/acceptance.yml, bin/witnessed-local.sh, bin/check-phase.sh, bin/check-fips.sh, bin/check-acceptance.sh, bin/check-guide.sh, bin/acceptance-gradle.sh, bin/acceptance-gradle-capped.sh, bin/acceptance-maven.sh, bin/acceptance-maven-capped.sh, bin/acceptance-egress.sh, bin/acceptance-k8s.sh, bin/acceptance-serve.sh, .github/policy/scanners.json]
+    source: [.github/workflows/release.yml, bin/witnessed-local.sh, bin/check-phase.sh, bin/check-fips.sh, bin/check-acceptance.sh, bin/check-guide.sh, bin/acceptance-gradle.sh, bin/acceptance-gradle-capped.sh, bin/acceptance-maven.sh, bin/acceptance-maven-capped.sh, bin/acceptance-egress.sh, bin/acceptance-k8s.sh, bin/acceptance-serve.sh, .github/policy/scanners.json]
     tier: community
     introduced: v0.3.0
     origin: v0.3.0 decisions of Oct 9 2026 (Check), accepted Oct 9
@@ -3673,7 +3422,8 @@ requirements:
       db_built_or_published is its database build time). db_source_basis is "observed" for grype (its status output names the URL) and "documented"
       for osv-scanner: neither its files nor its output name the URL it downloaded from, so a wrong osv host can only be caught on GitHub (a network
       allow-list on the runner, or osv-scanner's log) and is listed under proof on GitHub. Acceptance suites: the gradle, maven, egress and Kubernetes
-      suites are plain scripts (bin/acceptance-*.sh) shared with acceptance.yml. kind and kubectl are the runner image's own (image 20261012: Kind
+      suites are plain scripts (bin/acceptance-*.sh) run by Promote's acceptance job. kind and kubectl are the runner
+      image's own (image 20261012: Kind
       0.33.0, Kubectl 1.37.1) and no step installs them. The kind node image is given by digest: kindest/node:v1.37.0@sha256:a1ed56cf...580ae5, from
       the kind v0.33.0 release notes (published 2026-08-26). Guide: every command in the customer verification guide (cosign, jq; verify forms only)
       runs against the signed candidate with the candidate's image references and tag substituted. A command that cannot run on a candidate is excused
@@ -3739,7 +3489,7 @@ requirements:
       - id: REQ-CHAIN-006-AC10
         given: "the repository on the integration branch"
         when: "the old acceptance stages are looked for"
-        then: "stage-acceptance-artifacts.yml, stage-acceptance-egress.yml, stage-acceptance-k8s.yml, stage-acceptance-predicate.yml and stage-authorize.yml no longer exist and no job of release.yml calls them or acceptance.yml; their useful commands live on as listed plain scripts; the custom authorization verifier (bin/authorize-acceptance-check.py and its test) no longer exists and ci.yml no longer runs it, each removed file being named in the pull request; and no .goreleaser.yaml, no build/docker directory or file named Dockerfile and no Dependabot docker entry exists, and no workflow, policy file or script (a judge's list of tools to refuse excepted) names Dockerfile, buildx, goreleaser or imagetools: a candidate image is read by crane, by digest (main-candidate-rescan.yml: the pinned install and `crane manifest` of the digest reference; the Scout probe appends the attestation manifest with `crane index append`, both sources by digest)"
+        then: "stage-acceptance-artifacts.yml, stage-acceptance-egress.yml, stage-acceptance-k8s.yml, stage-acceptance-predicate.yml and stage-authorize.yml no longer exist and no job of release.yml calls them; their useful commands live on as listed plain scripts; the custom authorization verifier (bin/authorize-acceptance-check.py and its test) no longer exists and ci.yml no longer runs it, each removed file being named in the pull request; and no .goreleaser.yaml, no build/docker directory or file named Dockerfile and no Dependabot docker entry exists, and no workflow, policy file or script (a judge's list of tools to refuse excepted) names Dockerfile, buildx, goreleaser or imagetools: a candidate image is read by crane, by digest (main-candidate-rescan.yml: the pinned install and `crane manifest` of the digest reference; the Scout probe appends the attestation manifest with `crane index append`, both sources by digest)"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-CHAIN-006-AC11
@@ -4883,82 +4633,36 @@ requirements:
         verification: { method: manual, release_blocking: false }
         status: approved
 
-  - id: REQ-CI-001
-    title: The check allowlist-chain fails unless every suite of the suites job succeeded
-    statement: >
-      The patch release's ready step requires the check `allowlist-chain` of .github/workflows/full-suite.yml. It is a gate job that needs the `suites` job (one matrix leg per suite
-      that no counting step of ci.yml runs, REQ-CI-005) and fails unless the result of that job is exactly `success`, so a failed, skipped, cancelled or missing
-      suite cannot pass the required check.
-    source: [ci-speed read-back of Oct 23]
-    tier: community
-    introduced: v0.3.0
-    origin: CI speed, Oct 23 2026, under the rules that no check is dropped and every test runs exactly once; the gate keeps the name the branch protection requires
-    confidence: documented
-    notes: >
-      The gate fails on a missing or empty result as on a failed, skipped or cancelled one. The legs of the matrix come from the tracked files, so a suite added or
-      removed needs no edit of the gate.
-    acceptance_criteria:
-      - id: REQ-CI-001-AC1
-        given: "the full suite workflow (full-suite.yml)"
-        when: "the jobs are read"
-        then: "a job named allowlist-chain exists and needs the `suites` job and no other"
-        verification: { method: inspection, release_blocking: false }
-        status: approved
-      - id: REQ-CI-001-AC2
-        given: "the same workflow"
-        when: "the gate job is read"
-        then: "it has `if: ${{ always() }}`, takes no checkout and no action, and exits non-zero unless the result of the suites job is exactly `success` (failed, skipped, cancelled, missing and empty each count as failure)"
-        verification: { method: inspection, release_blocking: false }
-        status: approved
-      - id: REQ-CI-001-AC3
-        given: "the gate job"
-        when: "its keys are read"
-        then: "it has no `continue-on-error`, `timeout-minutes`, `container`, `services`, `permissions`, id-token or secret, and its one step reads only the result of the suites job"
-        verification: { method: inspection, release_blocking: false }
-        status: approved
-      - id: REQ-CI-001-AC4
-        given: "a suite added to or removed from the tracked suites"
-        when: "the workflow runs"
-        then: "the check name allowlist-chain and the gate's text are unchanged, and the gate covers the suite's leg through the suites job"
-        verification: { method: inspection, release_blocking: false }
-        status: approved
-
   - id: REQ-CI-005
     title: A tracked suite is run once
     statement: >
-      Every suite, a tracked *-test.sh file under bin/ or the agent tests folder, is run once per workflow run: by the step of ci.yml that runs it by its path or,
-      when no step does, by its own leg of the suites matrix of full-suite.yml. No file lists the suites: the job that lists the legs reads the tracked files.
-    source: [ci-speed read-back of Oct 23, the suites matrix of full-suite.yml]
+      Every suite, a tracked *-test.sh file under bin/ or the agent tests folder, is run once per release path: by the
+      step of ci.yml that runs it by its path or,
+      when no step does, in Promote's acceptance job. No file lists the suites: the job reads the tracked files.
+    source: [ci-speed read-back of Oct 23, .github/workflows/promote.yml]
     tier: community
     introduced: v0.3.0
     origin: CI speed decision of Oct 23 2026 (no check is dropped and every test runs exactly once)
     confidence: documented
     notes: >
-      A step that runs a suite by its path is `bash PATH`. A suite no step runs by its path runs in its own leg of the suites matrix of full-suite.yml through
-      bin/run-ci-suite.py. A suite that another suite runs inside itself (the matrix suite's variant harness) is not a tracked suite of its own here.
+      A step that runs a suite by its path is `bash PATH`. A suite that another suite runs inside itself is not a tracked suite of its own here.
     acceptance_criteria:
       - id: REQ-CI-005-AC1
         given: "a tracked suite and a step of ci.yml that runs it by its path (`bash PATH`)"
         when: "the workflow runs"
-        then: "the suite is run once, by that step, which carries no `if` and no `continue-on-error` (a skipped step would drop the suite from the run), and the suites matrix of full-suite.yml has no leg for it"
+        then: "the suite is run once, by that step, which carries no `if` and no `continue-on-error` (a skipped step would drop the suite from the run), and Promote's acceptance job does not run it again"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-CI-005-AC2
         given: "a tracked suite that no step of ci.yml runs by its path"
         when: "the workflow runs"
-        then: "the suites matrix of full-suite.yml runs it in its own leg, and a leg that fails fails the job"
+        then: "Promote's acceptance job runs it, and a suite that fails fails the job"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-CI-005-AC5
-        given: "the committed ci.yml, full-suite.yml and the tracked tree"
-        when: "the suites job lists its legs"
-        then: "they are exactly the tracked suites that no step of ci.yml runs by its path, so every tracked suite runs once in a workflow run: a tracked suite that no step and no leg runs, and a suite that runs twice, fail"
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-CI-005-AC6
-        given: "a leg of the suites matrix"
-        when: "its steps are read"
-        then: "the pinned grype is installed in the legs of vex-scope-test.sh and vex-both-scanners-test.sh and in no other leg"
+        given: "the committed ci.yml, promote.yml and the tracked tree"
+        when: "Promote's acceptance job lists its suites"
+        then: "they are exactly the tracked suites that no step of ci.yml runs by its path, so every tracked suite runs once: a tracked suite that nothing runs, and a suite that runs twice, fail"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-CI-005-AC7

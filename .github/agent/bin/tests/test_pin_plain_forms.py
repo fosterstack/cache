@@ -4,12 +4,9 @@ AC28: the sample project's Gradle wrapper carries distributionSha256Sum, a lower
 """
 import os, re, shutil, subprocess, tempfile, unittest
 
-import yaml
-
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", ".."))
 PROPS = os.path.join(ROOT, "bench/gradle-sample/gradle/wrapper/gradle-wrapper.properties")
 JAR = os.path.join(ROOT, "bench/gradle-sample/gradle/wrapper/gradle-wrapper.jar")
-WORKFLOW = os.path.join(ROOT, ".github/workflows/acceptance.yml")
 # The pin as reviewed: changing the wrapper's sum means changing this line too, and then CI's online test (below) compares the
 # new value with the sum Gradle publishes and with the zip itself.
 EXPECTED_SUM = "acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a"
@@ -27,11 +24,6 @@ def wrapper_props():
                 k, v = line.split("=", 1)
                 out[k] = v
     return out
-
-
-def jobs():
-    with open(WORKFLOW) as f:
-        return yaml.safe_load(f)["jobs"]
 
 
 class GradleWrapperSum(unittest.TestCase):

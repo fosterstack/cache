@@ -102,8 +102,6 @@ res(cand.get("name") == "candidate", "AC1: ci.yml candidate has the check name c
 res(cond("ci.yml", "candidate") == "join(github.event.commits.*.id, '') != '' && github.ref_name != 'main'", "AC1: ci.yml candidate has the job-level if that skips a push with no new commit and main (%r)" % cond("ci.yml", "candidate"))
 res(runs_on(cand.get("if"), "push") and "push" in triggers(wf["ci.yml"]) and (not runs_on(cand.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"])), "AC1: ci.yml candidate runs on push and not on pull_request")
 
-res(set(triggers(wf["acceptance.yml"])) == {"workflow_call"}, "AC1: acceptance.yml has only the workflow_call trigger (%s)" % sorted(triggers(wf["acceptance.yml"])))
-
 # ---- jobs that run on push to main only: their job-level if is the one string, so they cannot run on a pull request
 bj = wf["ci.yml"]["jobs"]["build"]
 res(cond("ci.yml", "build") == "join(github.event.commits.*.id, '') != ''", "AC1: ci.yml build has the job-level if that skips a push with no new commit (%r)" % cond("ci.yml", "build"))

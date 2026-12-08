@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-SUP-001-AC41, REQ-SUP-001-AC36
-# proves: REQ-SUP-001-AC38
-# Dependabot's configuration: no cooldown and one entry per ecosystem root, minor and patch updates grouped (REQ-SUP-001-AC36, AC41); and the ci.yml job go-exact-pins
-# runs the ratified command (AC38). Read from the PARSED files: the real files must pass and every mutation (made through the parsed document) must be rejected
+# Dependabot's configuration: no cooldown and one entry per ecosystem root, minor and patch updates grouped (REQ-SUP-001-AC36, AC41). Read from the PARSED files: the real files must pass and every mutation (made through the parsed document) must be rejected
 # FOR THE REASON NAMED.
 set -euo pipefail
 export SC_ROOT=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -39,7 +37,7 @@ def judge_db(d, gomod_dirs=GOMOD_DIRS):
     for u in d.get("updates", []):
         if "cooldown" in u:
             bad.append(f"the {u.get('package-ecosystem')} {u.get('directory')} entry has a cooldown key, which this repo does not use")
-    for eco in ("github-actions", "pip"):
+    for eco in ("github-actions",):
         # exactly weekly and no extra key (no day, time or timezone)
         if (ups.get(eco) or {}).get("schedule") != {"interval": "weekly"}:
             bad.append(f"the {eco} entry's schedule is not exactly interval: weekly")
@@ -71,7 +69,7 @@ def judge_db(d, gomod_dirs=GOMOD_DIRS):
             bad.append(f"go.mod at {want_dirs[w]} has no gomod entry")
         for g in sorted(have - set(want_dirs), key=repr):
             bad.append(f"gomod entry {g} has no go.mod")
-    # groups (audit ruling Oct 31, widened to the rule 12 shape, cache#817): every github-actions, gomod and pip entry
+    # groups (audit ruling Oct 31, widened to the rule 12 shape, cache#817): every github-actions and gomod entry
     # has its minor-patch group with update-types exactly minor and patch (a major never joins a group, except
     # codeql-action, which is major-only and stays FIRST because Dependabot gives a dependency to the first group that
     # matches). The govulncheck tool entry stays exactly as ruling G wrote it (no group).
@@ -93,15 +91,6 @@ def judge_db(d, gomod_dirs=GOMOD_DIRS):
         for gname, g in ((u.get("groups") or {}).items()):
             if isinstance(g, dict) and "applies-to" in g:
                 bad.append(f"the {u.get('package-ecosystem')} group {gname} sets applies-to (none may: it would change which updates the group takes)")
-    pg = (ups.get("pip") or {}).get("groups") or {}
-    if list(pg) != ["pydantic", "pip-minor-patch"]:
-        bad.append("the pip groups are not exactly pydantic then pip-minor-patch, in that order")
-    if pg.get("pydantic") != {"patterns": ["pydantic", "pydantic-core"]}:
-        bad.append("the pip pydantic group is not exactly pydantic and pydantic-core")
-    # exclude-patterns ["pip"]: pip itself is pinned exactly in pip-requirements.txt (the pip-pin test fails on any
-    # other pin), so a bump of pip must not join a group
-    if pg.get("pip-minor-patch") != {"exclude-patterns": ["pip"], "update-types": ["minor", "patch"]}:
-        bad.append("the pip-minor-patch group is not exactly update-types minor and patch with exclude-patterns pip (a major never joins a group; no patterns)")
     return bad
 
 real_db = load(DB)
@@ -115,9 +104,7 @@ def result(ok, msg):
 
 # the real files
 b = judge_db(real_db)
-result(not b, "the real dependabot.yml: no cooldown anywhere, every gomod entry weekly and nothing else, no docker entry; groups: every github-actions, gomod and pip entry has its minor-patch group (minor and patch only), codeql-action first and major-only, pydantic first on pip, no docker entry, no applies-to" + ("" if not b else ": " + "; ".join(b)))
-
-# (the ci.yml job go-exact-pins and its AC38 command check are gone: v0.4 deletes the job, C6; ci.yml no longer runs pin-audit.py --go-exact-only)
+result(not b, "the real dependabot.yml: no cooldown anywhere, every gomod entry weekly and nothing else, no docker entry; groups: every github-actions and gomod entry has its minor-patch group (minor and patch only), codeql-action first and major-only, no docker entry, no applies-to" + ("" if not b else ": " + "; ".join(b)))
 
 def mut_db(name, expect, fn):
     d = copy.deepcopy(real_db)
@@ -209,28 +196,7 @@ found = judge_db(real_db, (GOMOD_DIRS or set()) | {"tools/other"})
 result(any("go.mod at tools/other has no gomod entry" in x for x in found), "caught: a tracked go.mod with no gomod entry (reason: 'go.mod at tools/other has no gomod entry')" + ("" if found else "; saw nothing"))
 result(GOMOD_DIRS == {".", "tools/govulncheck", "tools/requirements"}, f"git tracks exactly three go.mod files: the root, tools/govulncheck and tools/requirements (saw {sorted(GOMOD_DIRS or [])})")
 mut_db("github-actions schedule goes monthly", "github-actions entry's schedule is not exactly interval: weekly", lambda d: eco(d, "github-actions")["schedule"].update(interval="monthly"))
-mut_db("pip schedule goes monthly", "pip entry's schedule is not exactly interval: weekly", lambda d: eco(d, "pip")["schedule"].update(interval="monthly"))
 mut_db("github-actions schedule gains day monday", "github-actions entry's schedule is not exactly interval: weekly", lambda d: eco(d, "github-actions")["schedule"].update(day="monday"))
-mut_db("pip-minor-patch drops update-types", "pip-minor-patch group is not exactly update-types minor and patch", lambda d: eco(d, "pip")["groups"]["pip-minor-patch"].pop("update-types"))
-mut_db("pip-minor-patch gets applies-to", "sets applies-to", lambda d: eco(d, "pip")["groups"]["pip-minor-patch"].update({"applies-to": "version-updates"}))
-mut_db("pydantic gets update-types", "pip pydantic group is not exactly", lambda d: eco(d, "pip")["groups"]["pydantic"].update({"update-types": ["minor", "patch"]}))
-mut_db("pip loses the pip-minor-patch group", "pip groups are not exactly pydantic then pip-minor-patch", lambda d: eco(d, "pip")["groups"].pop("pip-minor-patch"))
-# dict equality ignores key order, so this one is judged directly instead of through mut_db
-d = copy.deepcopy(real_db)
-eco(d, "pip")["groups"] = dict(reversed(list(eco(d, "pip")["groups"].items())))
-found = judge_db(d)
-ok = list(eco(d, "pip")["groups"]) == ["pip-minor-patch", "pydantic"] and any("pip groups are not exactly pydantic then pip-minor-patch" in x for x in found)
-result(ok, "caught: pip-minor-patch comes before pydantic (reason: 'pip groups are not exactly pydantic then pip-minor-patch')" + ("" if ok else f"; saw {found}"))
-mut_db("pip-minor-patch takes a major", "pip-minor-patch group is not exactly update-types minor and patch",
-       lambda d: eco(d, "pip")["groups"]["pip-minor-patch"].update({"update-types": ["major", "minor", "patch"]}))
-mut_db("pip-minor-patch gets patterns", "pip-minor-patch group is not exactly update-types minor and patch",
-       lambda d: eco(d, "pip")["groups"]["pip-minor-patch"].update(patterns=["*"]))
-mut_db("pip-minor-patch exclude-patterns changes", "pip-minor-patch group is not exactly update-types minor and patch",
-       lambda d: eco(d, "pip")["groups"]["pip-minor-patch"].update({"exclude-patterns": ["anthropic"]}))
-mut_db("pip-minor-patch loses its exclude-patterns", "pip-minor-patch group is not exactly update-types minor and patch",
-       lambda d: eco(d, "pip")["groups"]["pip-minor-patch"].pop("exclude-patterns"))
-mut_db("the pydantic group changes", "pip pydantic group is not exactly pydantic and pydantic-core",
-       lambda d: eco(d, "pip")["groups"]["pydantic"].update(patterns=["pydantic"]))
 
 print(f"supply-chain wiring: {passed} passed, {failed} failed")
 sys.exit(0 if failed == 0 else 1)
