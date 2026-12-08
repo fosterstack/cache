@@ -352,9 +352,16 @@ for w in want:
 if at != sorted(at): fail("the vendor steps are not in the order go mod verify, bin/vendor-check.sh, then the provenance check")
 for i in at:
     if set(steps[i]) - {"name", "run"}: fail("a vendor step key beyond name and run: " + str(sorted(set(steps[i]) - {"name", "run"})))
-if [s["uses"].split("@")[0] for s in steps[:at[1]] if "uses" in s] != ["actions/checkout", "actions/setup-go"]:
-    fail("the actions before the vendor check are not exactly actions/checkout then actions/setup-go (an added action can change what the check runs): " + str([s.get("uses") for s in steps]))
-if [i for i, s in enumerate(steps) if "uses" in s][:2] != [0, 1]: fail("the two actions are not the first two steps")
+if [s["uses"].split("@")[0] for s in steps[:at[1]] if "uses" in s] != ["actions/checkout"]:
+    fail("the only action before the vendor check is not actions/checkout "
+         "(an added action can change what the check runs): " + str([s.get("uses") for s in steps]))
+if at[0] != 2 or at[1] != 3:
+    fail("the steps before the vendor check are not exactly checkout, the pinned-Go installer, go mod verify")
+inst = steps[1]
+if set(inst) - {"name", "run"} or inst.get("run", "").strip() != (
+        'bash bin/install-scanner.sh go\necho /usr/local/bin/fscache-go/bin >> "$GITHUB_PATH"'):
+    fail("the second step is not the pinned-Go installer: bash bin/install-scanner.sh go and the GITHUB_PATH line, "
+         "no action, only name and run: " + str(inst))
 uses = [s["uses"] for s in steps if "uses" in s]
 if not all(re.fullmatch(r"[A-Za-z0-9._/-]+@[0-9a-f]{40}", u.split(" ")[0]) for u in uses): fail("an action is not a commit digest: " + str(uses))
 co = steps[0]
@@ -390,7 +397,9 @@ mutate job-if 's = s.replace("    if: join(github.event.commits.*.id, \x27\x27) 
 mutate step-if-always 's = s.replace("      - name: vendor/ is what go mod vendor regenerates\n", "      - name: vendor/ is what go mod vendor regenerates\n        if: ${{ !cancelled() && false }}\n", 1)'
 mutate job-env-goflags 's = s.replace("  build:\n    name: build (${{ matrix.chip }})\n", "  build:\n    name: build (${{ matrix.chip }})\n    env:\n      GOFLAGS: -mod=mod\n", 1)'
 mutate shell-override 's = s.replace("        run: bash bin/vendor-check.sh\n", "        shell: bash {0}\n        run: bash bin/vendor-check.sh\n", 1)'
-mutate unpinned-action 's = s.replace("      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n        with:\n          go-version: \x271.27\x27\n          check-latest: true\n      - name: go mod verify", "      - uses: actions/setup-go@v7\n        with:\n          go-version: \x271.27\x27\n          check-latest: true\n      - name: go mod verify", 1)'
+mutate unpinned-action 's = s.replace(
+  "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+  "      - uses: actions/checkout@v7\n", 1)'
 mutate defaults-shell 's = s.replace("jobs:\n", "defaults:\n  run:\n    shell: \x27bash -c \"exit 0\" {0}\x27\njobs:\n", 1)'
 mutate job-renamed 's = s.replace("  build:\n    name: build (${{ matrix.chip }})\n", "  build:\n    name: build-skipped\n", 1)'
 mutate checkout-ref 's = s.replace("          fetch-depth: 0\n", "          fetch-depth: 0\n          ref: main\n", 1)'
@@ -398,7 +407,13 @@ mutate checkout-repository 's = s.replace("          fetch-depth: 0\n", "       
 mutate env-shellopts 's = s.replace("jobs:\n", "env:\n  SHELLOPTS: noexec\njobs:\n", 1)'
 mutate env-bash-env 's = s.replace("jobs:\n", "env:\n  BASH_ENV: /dev/null\njobs:\n", 1)'
 mutate runner-private 's = s.replace("    runs-on: ${{ matrix.runner }}\n", "    runs-on: ubuntu-private\n", 1)'
-mutate extra-action 's = s.replace("      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n        with:\n          go-version: \x271.27\x27\n", "      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0\n        with:\n          script: |\n            require(\x27fs\x27).writeFileSync(\x27bin/vendor-check.sh\x27, \x27exit 0\x27)\n      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n        with:\n          go-version: \x271.27\x27\n", 1)'
+mutate extra-action 's = s.replace(
+  "      - name: install the pinned Go (pinned by checksum)\n",
+  "      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0\n"
+  "        with:\n          script: |\n"
+  "            require(\x27fs\x27).writeFileSync(\x27bin/vendor-check.sh\x27, \x27exit 0\x27)\n"
+  "      - name: install the pinned Go (pinned by checksum)\n",
+  1)'
 mutate shallow-checkout 's = s.replace("        with:\n          fetch-depth: 0\n", "", 1)'
 
 # ===== AC11: listable shape =======================================================================
