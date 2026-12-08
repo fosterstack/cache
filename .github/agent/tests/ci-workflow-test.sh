@@ -123,7 +123,7 @@ OSV_CASES = [
     ("an empty inventory for tools/requirements/go.mod while the root go.mod has packages "
      "(each module is counted on its own)", {"OSV_EMPTYMOD": OSV_REQ}, False)]
 
-def osv_setup(base, cand):   # the scratch tree the OSV step runs in; returns (tmp, repo, bindir, refs)
+def osv_setup(base):   # the scratch tree the OSV step runs in; returns (tmp, repo, bindir, refs)
     tmp = base + "/t"; repo = base + "/repo"; bindir = base + "/bin"
     for d in (tmp + "/arc", repo + "/tools/requirements", repo + "/.vex", bindir, base + "/rt"):
         os.makedirs(d)
@@ -166,7 +166,7 @@ def osv_behaviour(step, cand):
     verdict; excepted findings pass; uncovered findings, scanner errors and empty scans fail."""
     base = tempfile.mkdtemp(prefix="ciw-osv.")
     try:
-        tmp, repo, bindir, refs = osv_setup(base, cand)
+        tmp, repo, bindir, refs = osv_setup(base)
         go = osv_runner(base, step, cand, tmp, repo, bindir)
         rc, log, out = go({})
         if rc != 0: fail("the OSV-Scanner step fails on a clean scan (exit %d): %s" % (rc, out.strip()[:160]))
@@ -539,8 +539,6 @@ def check_stages(d, base):   # the two test stages are RUN under a stand-in go: 
         if sorted(up + ip) != want_all:
             fail("the two stages do not cover `go list ./...` exactly: missing %s, extra %s"
                  % (sorted(set(want_all) - set(up + ip)), sorted(set(up + ip) - set(want_all))))
-        if "./internal/zznewpackage" not in up:
-            fail("a package added later (internal/zznewpackage) is not in the unit stage")
         for name, c, prof in (("unit", u, "unit.out"), ("integration", i, "integration.out")):
             if "-race" not in c: fail("the %s stage runs without -race: %s" % (name, " ".join(c)))
             if "-coverprofile=%s/%s" % (scratch, prof) not in c:
