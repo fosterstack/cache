@@ -253,8 +253,9 @@ if [ "$(rc)" = 0 ] && ! grep -Eq '^(gh |git |archive-push)' "$CALLS" && [ ! -e "
 if [ "$(rc)" = 0 ] && grep -Eq "^$FETCH .*https://packages\.wolfi\.dev/os/.*wolfi-signing\.rsa\.pub" "$CALLS"; then ok; else bad "rule 32" "refresh compares the live Wolfi key to the archived one on every run (even when nothing changed)"; fi
 lock_archs() {   # the config's apko lock was made once, for both chips
   # every lock line that names the config counts, with or without --arch: a second call with another --arch must fail it
-  [ "$(grep '^apko lock ' "$CALLS" | grep -c -- "$1")" = 1 ] \
-    && grep '^apko lock ' "$CALLS" | grep -- "$1" | grep -Eq -- '--arch x86_64,aarch64( |$)'
+  # the real call always has a word after the arch list (--repository-append), so a space follows it
+  [ "$(grep '^apko lock ' "$CALLS" | grep -cF -- "$1")" = 1 ] \
+    && grep '^apko lock ' "$CALLS" | grep -F -- "$1" | grep -qF -- ' --arch x86_64,aarch64 '
 }
 t "rule 44" "refresh: the production, fips, melange and host-tool locks are made for both chips, each once" \
   bash -c "$(declare -f lock_archs); CALLS='$CALLS'
@@ -279,15 +280,17 @@ t "rule 44" "refresh: an annotations header with a comment or trailing spaces is
 nothing stored, every lock made)" \
   bash -c "test \"\$(cat '$work/rc')\" = 0 && ! grep -q '^archive-push.sh ' '$CALLS' \
     && test \"\$(grep -c '^apko lock ' '$CALLS')\" -ge 3"
-# a file of the pulled archive that cannot be read: verify (run by refresh.sh) exits 2, the run stops, nothing is stored
+# a file of the pulled archive that cannot be read, and that the pointer does not name, so only verify's final scan
+# reads it (run by refresh.sh): verify exits 2, the run stops with exit 2, nothing is stored
 if [ "$(id -u)" = 0 ]; then echo "refresh-test: skipped the unreadable-archive case: root can read a mode 000 file"
 else
-  mkrepo; cp "$work/rp/build/archive.json" "$work/ptr.before"
-  run_r "${rfe[@]}" STUB_PULL_UNREADABLE=x86_64/tzdata-2026b-r0.apk "$RF" --repo-dir "$work/rp" \
+  mkrepo; printf 'extra' >"$work/ar/x86_64/extra-1.0-r0.apk"
+  cp "$work/rp/build/archive.json" "$work/ptr.before"
+  run_r "${rfe[@]}" STUB_PULL_UNREADABLE=x86_64/extra-1.0-r0.apk "$RF" --repo-dir "$work/rp" \
     --summary "$work/summary.md"
-  t "AC43" "R3: an archive file that cannot be read stops the run (non-zero), nothing is stored, the pointer is \
-byte for byte unchanged" \
-    bash -c "test \"\$(cat '$work/rc')\" != 0 && ! grep -q '^archive-push.sh ' '$CALLS' \
+  t "AC43" "R3: an archive file the pointer does not name that cannot be read stops the run (exit 2, from verify), \
+nothing is stored, the pointer is byte for byte unchanged" \
+    bash -c "test \"\$(cat '$work/rc')\" = 2 && ! grep -q '^archive-push.sh ' '$CALLS' \
       && grep -q '^archive-pull.sh ' '$CALLS' && cmp -s '$work/rp/build/archive.json' '$work/ptr.before'"
   rm -f "$work/ptr.before"
 fi
@@ -818,7 +821,9 @@ for n, l in enumerate(code, 1):
     # 'CURLY=1' does not
     if re.match(r"^(?:printf -v )?(PY3|CURL|APKO|OPENSSL|CMP|MKTEMP|RM|MKDIR)(?:=| %s )", l): bad.append("assignment: " + l[:60])
     # git or gh run as a command: '/usr/bin/git log' and 'then gh pr list' match, 'echo git is not used' does not
-    if re.search(r"/usr/bin/(git|gh)\b", l) or re.search(r"(?:^|[;&|(]|\$\(|\bthen |\bdo |\belse |\|\| |&& |! )\s*(git|gh)\s", l): bad.append("git or gh: " + l.strip()[:90])
+    if (re.search(r"/usr/bin/(git|gh)\b", l)
+            or re.search(r"(?:^|[;&|(]|\$\(|\bthen |\bdo |\belse |\|\| |&& |! )\s*(git|gh)\s", l)):
+        bad.append("git or gh: " + l.strip()[:90])
 assert not bad, bad
 # the shell calls of python3 (the calls inside the heredocs are judged by the subprocess test):
 # '/usr/bin/python3 -I -B x.py' matches, 'echo "/usr/bin/python3"' (the path ends at a quote) does not
