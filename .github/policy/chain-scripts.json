@@ -368,23 +368,34 @@
     },
     {
       "path": "bin/tag-sign.py",
-      "tools": ["git"],
+      "tools": [
+        "git"
+      ],
       "runs": [],
       "signs": false,
       "reason": "the offline halves of signing a hotfix release's tag (REQ-REL-018-AC3): prepare writes the unsigned tag object and the digest the release KMS key signs, assemble checks the returned RSA signature against the release key's public line and puts it into the object as one SSH SIGNATURE block; it holds no key, calls no tool and signs nothing itself (release.yml's sign-tag runs the KMS call between the two); `git` is only the namespace string of the SSH signature"
     },
     {
       "path": "bin/tag-sign-prepare.sh",
-      "tools": ["bash", "python3"],
-      "runs": ["bin/tag-sign.py"],
+      "tools": [
+        "bash",
+        "python3"
+      ],
+      "runs": [
+        "bin/tag-sign.py"
+      ],
       "signs": false,
       "reason": "sign-tag's first step (REQ-REL-018-AC8): tag-sign.py prepare writes the tag object the tag request asks for (its commit comes from the request) and the digest the release key signs",
       "reads_env": []
     },
     {
       "path": "bin/tag-sign-kms.sh",
-      "tools": ["bash"],
-      "runs": ["bin/with-aws-token.sh"],
+      "tools": [
+        "bash"
+      ],
+      "runs": [
+        "bin/with-aws-token.sh"
+      ],
       "signs": "other",
       "reason": "sign-tag's one signing call (REQ-REL-018-AC3): bin/with-aws-token.sh kms-sign has the release key sign the digest tag-sign.py prepare wrote, as the detached signature tag-sign.py assemble puts into the tag object",
       "reads_env": []
@@ -466,87 +477,6 @@
       ]
     },
     {
-      "path": "bin/rebuild-records-digests.sh",
-      "tools": [
-        "basename",
-        "bash",
-        "cut",
-        "grep",
-        "jq",
-        "openssl",
-        "sed"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "the lists of the records Rebuild's jobs made (REQ-CHAIN-005-AC4): each apk job writes its own leg to a file it uploads after its Witness step (--rapk), the assemble job checks both uploaded files against the folders BEFORE its Witness step (--check: any difference, extra or missing file, empty or invalid file is refused) and prints the whole list after it; Sign refuses any folder that differs; builds nothing"
-    },
-    {
-      "path": "bin/build-stage-apk.sh",
-      "tools": [
-        "at",
-        "git",
-        "python3"
-      ],
-      "runs": [
-        "bin/release-version.sh",
-        "bin/build-version-check.py",
-        "bin/chain-verify.py",
-        "bin/build-apk.sh",
-        "bin/build-baselayout-apk.sh"
-      ],
-      "signs": false,
-      "reason": "Build, job apk: on a release branch the job-local tag at HEAD (refuses outside GitHub Actions, deletes the other local v* tags at HEAD), the two apk builds with cache's script, the version checks, this architecture's items fragment",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "  [ \"${GITHUB_ACTIONS:-}\" = true ] || { echo \"refusing to delete tags outside GitHub Actions (run in a throwaway clone)\" >&2; exit 2; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; the same guard line as the snapshot apk scripts, indented inside the release-branch block)"
-        }
-      ]
-    },
-    {
-      "path": "bin/build-stage-assemble.sh",
-      "tools": [
-        "at",
-        "python3"
-      ],
-      "runs": [
-        "bin/release-version.sh",
-        "bin/chain-verify.py",
-        "bin/build-archives.py",
-        "bin/build-apk.sh",
-        "bin/assemble-image.sh",
-        "bin/vex-index.py"
-      ],
-      "signs": false,
-      "reason": "Build and Rebuild, job assemble, release and snapshot: bind the apk records, assemble both images and the archives, write digests.json and items.json, each image's built index carries the release's OpenVEX (bin/vex-index.py, REQ-REL-010-AC1); Rebuild compares every item with Build's"
-    },
-    {
-      "path": "bin/build-stage-rebuild-apk.sh",
-      "tools": [
-        "at",
-        "git",
-        "python3"
-      ],
-      "runs": [
-        "bin/release-version.sh",
-        "bin/chain-verify.py",
-        "bin/build-apk.sh",
-        "bin/build-baselayout-apk.sh"
-      ],
-      "signs": false,
-      "reason": "Rebuild, job rapk: on a release branch the same job-local tag at HEAD as Build's apk job, rebuild the apks, write the fragment",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "  [ \"${GITHUB_ACTIONS:-}\" = true ] || { echo \"refusing to delete tags outside GitHub Actions (run in a throwaway clone)\" >&2; exit 2; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; the same guard line as the snapshot apk scripts, indented inside the release-branch block)"
-        }
-      ]
-    },
-    {
       "path": "bin/build-version-check.py",
       "tools": [
         "python3",
@@ -606,106 +536,6 @@
       ],
       "signs": false,
       "reason": "bind, items-apk, items-merge, rebuild-compare and record-env: the items of Build and Rebuild (imported by bin/chain-verify.py)"
-    },
-    {
-      "path": "bin/release-version.sh",
-      "tools": [
-        "git",
-        "sort",
-        "tail"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "prints the version being built: the tag of a v* tag push, the next patch of the line on a release/* branch"
-    },
-    {
-      "path": "bin/build-stage-snapshot-apk.sh",
-      "tools": [
-        "at",
-        "git",
-        "grep",
-        "python3"
-      ],
-      "runs": [
-        "bin/chain-verify.py",
-        "bin/build-apk.sh",
-        "bin/build-baselayout-apk.sh"
-      ],
-      "signs": false,
-      "reason": "Snapshot Build, job apk: refuses outside GitHub Actions, deletes the other local v* tags at HEAD, makes v0.0.0-rc.1, builds the apks ",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "[ \"${GITHUB_ACTIONS:-}\" = true ] || { echo \"refusing to delete tags outside GitHub Actions (run in a throwaway clone)\" >&2; exit 2; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "if git tag --points-at HEAD | grep -qvx 'v0.0.0-rc.1'; then \\",
-          "count": 1,
-          "why": "a line the data-opener default deny cannot read as code: a comment, a message, a nested substitution (live code in double quotes around single-quoted text), a generated-source printf or a shell continuation holding quoted text with $( or backticks; it is not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454 round 9, every waived line is comment, message or ordinary nested-substitution code)"
-        }
-      ]
-    },
-    {
-      "path": "bin/build-stage-snapshot-rebuild-apk.sh",
-      "tools": [
-        "at",
-        "git",
-        "grep",
-        "make",
-        "python3"
-      ],
-      "runs": [
-        "bin/chain-verify.py",
-        "bin/build-apk.sh",
-        "bin/build-baselayout-apk.sh"
-      ],
-      "signs": false,
-      "reason": "Snapshot Rebuild, job rapk: the same tag discipline, rebuild the apks",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "[ \"${GITHUB_ACTIONS:-}\" = true ] || { echo \"refusing to delete tags outside GitHub Actions (run in a throwaway clone)\" >&2; exit 2; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "if git tag --points-at HEAD | grep -qvx 'v0.0.0-rc.1'; then \\",
-          "count": 1,
-          "why": "a line the data-opener default deny cannot read as code: a comment, a message, a nested substitution (live code in double quotes around single-quoted text), a generated-source printf or a shell continuation holding quoted text with $( or backticks; it is not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454 round 9, every waived line is comment, message or ordinary nested-substitution code)"
-        }
-      ]
-    },
-    {
-      "path": "bin/build-stage-refuse-mode.sh",
-      "tools": [],
-      "runs": [],
-      "signs": false,
-      "reason": "Build and Rebuild guard (REQ-CHAIN-004-AC12, REQ-CHAIN-005-AC7): runs only when mode is neither release nor snapshot and refuses",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "# The guard of the build and rebuild jobs of release.yml (REQ-CHAIN-004-AC12, REQ-CHAIN-005-AC7). The step passes the stage's `mode` input as the one",
-          "count": 1,
-          "why": "a line the data-opener default deny cannot read as code: a comment, a message, a nested substitution (live code in double quotes around single-quoted text), a generated-source printf or a shell continuation holding quoted text with $( or backticks; it is not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454 round 9, every waived line is comment, message or ordinary nested-substitution code)"
-        }
-      ]
-    },
-    {
-      "path": "bin/check-phase.sh",
-      "tools": [
-        "bash",
-        "python3",
-        "script"
-      ],
-      "runs": [
-        "bin/check-govulncheck.py"
-      ],
-      "signs": false,
-      "reason": "Check's one script, run by the one witnessed step of the Check job: runs govulncheck, the only check the release keeps (REQ-CHAIN-006-AC1, REQ-REL-017-AC12)"
     },
     {
       "path": "bin/check-govulncheck.py",
@@ -2324,61 +2154,6 @@
       "signs": false,
       "reason": "the only way a script reaches a loopback or in-cluster address: a closed URL and option list over curl (REQ-SUP-001-AC24)",
       "runs": []
-    },
-    {
-      "path": "bin/release-compare.sh",
-      "tools": [
-        "python3"
-      ],
-      "runs": [
-        "bin/apk-tool.py",
-        "bin/release-compare.py"
-      ],
-      "signs": false,
-      "reason": "Release's comparison of Build's and Rebuild's apks, the compare job's one plain step (contents read only: no key, no secret, no id-token, nothing signed; the owner's rule of Oct 21 2026): a wrapper that runs bin/release-compare.py from the repository root"
-    },
-    {
-      "path": "bin/release-compare.py",
-      "tools": [
-        "make"
-      ],
-      "runs": [
-        "bin/apk-tool.py",
-        "bin/chain-verify.py"
-      ],
-      "signs": false,
-      "reason": "the work of Release's comparison (the compare job, no key, no secret, no id-token, nothing signed): it checks the layout, the signer and the signature of every apk on both sides with bin/apk-tool.py, compares them, and writes the small result file apk-compare/apk-compare.json"
-    },
-    {
-      "path": "bin/pack-govulncheck.sh",
-      "tools": [
-        "install",
-        "mkdir"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "govulncheck-build's last step: places the built govulncheck where the job uploads it from (REQ-REL-011-AC1)"
-    },
-    {
-      "path": "bin/unpack-govulncheck.sh",
-      "tools": [
-        "install",
-        "mkdir"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "Check installs the govulncheck the credential-free govulncheck-build job built, after download-artifact's digest check (REQ-REL-011-AC1)"
-    },
-    {
-      "path": "bin/check-records-digests.sh",
-      "tools": [
-        "basename",
-        "jq",
-        "openssl"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "a Check job's list of the records it made, written to a file the job uploads, which Sign compares with what it receives (REQ-REL-011-AC1)"
     },
     {
       "path": "bin/layout-archive.sh",

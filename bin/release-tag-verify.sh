@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
-# Release, first job (REQ-REL-017-AC3 to AC8, REQ-REL-018-AC4 to AC7): checks the tag, the commits behind it and the candidate before any job that holds a key starts.
-#   bin/release-tag-verify.sh vX.Y.Z              run in a clone that has the tags and the remote branches (remote origin)
-#   bin/release-tag-verify.sh --hotfix hotfix/NAME   the same checks on a hotfix branch, before its tag exists (the hotfix start of Release)
-# An owner's tag is annotated, signed by a key listed in origin/main's .github/policy/allowed_signers, on the latest commit of origin/release/vX.Y, and its
-# version is the VERSION file at that commit. A hotfix tag is signed by the release key in origin/main's .github/policy/release_tag_signer, on the latest commit of an
-# origin/hotfix/NAME branch that holds main's tip and whose VERSION is main's with the patch raised by one. Every commit in origin/main..commit is signed by an allowed
-# signer, a commit signer (origin/main:.github/policy/commit_signers.txt, the lanes' key: it never signs a tag) or GitHub's web-flow key pinned in origin/main:.github/policy/github-web-flow.gpg. The signer files are read from origin/main, never from the tag's own tree.
-# The commit's two CI check runs passed, and the candidate CI built for it is in the private registry (its name is x.y.z-g<12 hex>).
-# Needs gh and skopeo (the runner's own) and GITHUB_REPOSITORY. Exit 0 and ./candidate.json (with --hotfix also ./tag-request/{tag,commit,time,notes.md}; for a release key's tag ./hotfix holds the branch name), or exit 1 and
-# one stderr line "release-tag-verify: <what>".
+# Release, first job (REQ-REL-017-AC3 to AC8, REQ-REL-018-AC4 to AC7): checks the tag, the commits behind it and the
+# candidate before any job that holds a key starts.
+#   bin/release-tag-verify.sh vX.Y.Z                the owner's signed tag; run in a clone that has the tags and the
+#                                                   remote branches (remote origin)
+#   bin/release-tag-verify.sh --hotfix hotfix/NAME  the same checks on a hotfix branch, before its tag exists (the
+#                                                   hotfix start of Release)
+# The owner's tag is annotated, signed by a key listed in origin/main's .github/policy/allowed_signers, on the latest
+# commit of origin/release/vX.Y, and its version is the VERSION file at that commit. A hotfix is the latest commit of
+# an origin/hotfix/NAME branch that holds main's tip and whose VERSION is main's with the patch raised by one; the
+# signing job makes its tag later. Every commit in origin/main..commit is signed by an allowed signer, a commit signer
+# (origin/main:.github/policy/commit_signers.txt, the lanes' key: it never signs a tag) or GitHub's web-flow key
+# pinned in origin/main:.github/policy/github-web-flow.gpg. The signer files are read from origin/main, never from
+# the tag's own tree.
+# The commit's two CI check runs passed, and the candidate CI built for it is in the private registry (its name is
+# x.y.z-g<12 hex>).
+# Needs gh and skopeo (the runner's own) and GITHUB_REPOSITORY. Exit 0 and ./candidate.json, which holds the tag and
+# the commit the run releases, or exit 1 and one stderr line "release-tag-verify: <what>".
 set -euo pipefail
 die() { echo "release-tag-verify: $*" >&2; exit 1; }
 { [ $# = 1 ] && [ "$1" != --hotfix ]; } || { [ $# = 2 ] && [ "$1" = --hotfix ]; } || die "usage: release-tag-verify.sh vX.Y.Z | --hotfix hotfix/NAME"
@@ -26,10 +33,12 @@ cat "$scratch/signers" "$scratch/commit_signers" > "$scratch/commit-signers"
 # the facts of a hotfix branch, before any tag: sets branch, commit, version, tag
 hotfix_facts() {
   branch=$1
+  # accepts: hotfix/cve-1.2, hotfix/a_b; refuses: hotfix/, hotfix/-x, release/v0.4, hotfix/a/b
   [[ "$branch" =~ ^hotfix/[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || die "$branch is not a hotfix branch hotfix/NAME"
   commit=$(git rev-parse --verify -q "refs/remotes/origin/$branch" || true)
   [ -n "$commit" ] || die "origin/$branch does not exist"
   git merge-base --is-ancestor origin/main "$commit" || die "origin/$branch does not hold main's latest commit"
+  # accepts: 0.4.1, 12.0.30; refuses: 0.4, 01.2.3, v0.4.1
   local rx='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' main_version
   main_version=$(git show origin/main:VERSION 2> /dev/null || true)
   [[ "$main_version" =~ $rx ]] || die "main's VERSION is not x.y.z"
@@ -58,6 +67,7 @@ check_commit() {
   # the candidate names, as CI builds them: x.y.z-g<first 12 lowercase hex of the commit>, and -fips
   candidate_digest() {
     if out=$(skopeo inspect --format '{{.Digest}}' "docker://$registry:$1" 2>&1); then
+      # accepts: sha256:<64 lowercase hex>; refuses: sha256:ABC..., an error message
       [[ "$out" =~ ^sha256:[0-9a-f]{64}$ ]] || die "candidate $1 shows no digest: $out"
       echo "$out"
     elif [[ "$out" == *"manifest unknown"* || "$out" == *"not found"* ]]; then die "candidate $1 is not in $registry"
@@ -74,46 +84,35 @@ check_commit() {
 
 if [ "$1" = --hotfix ]; then
   hotfix_facts "$2"
-  # a tag an earlier failed run left stands in the way of nothing: the start replaces it. A published release or a run still going keeps it.
+  # a tag an earlier failed run left is the retry's: the signing job reuses it. One that names another commit, or has
+  # a published release, is refused.
   if [ -n "$(git rev-parse --verify -q "refs/tags/$tag" || true)" ]; then
-    # only a 404 means "no published release": any other failure must not let cut delete the tag of a release
+    [ "$(git rev-parse "refs/tags/$tag^{commit}")" = "$commit" ] ||
+      die "the tag $tag names another commit than origin/$branch"
+    # only a 404 means "no published release" (a draft is not found either): any other failure must not let a release
+    # be made twice
     if answer=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>&1 > /dev/null); then die "the tag $tag has a published release"; fi
     [[ "$answer" == *"HTTP 404"* ]] || die "the release of the tag $tag cannot be read: $answer"
-    runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?branch=$tag&per_page=100") || die "cannot read the runs of $tag"
-    [ "$(jq '[.workflow_runs[] | select(.status != "completed")] | length' <<< "$runs")" = 0 ] || die "a run of the tag $tag is still going"
   fi
   check_commit
-  mkdir -p tag-request
-  printf '%s' "$tag" > tag-request/tag
-  printf '%s' "$commit" > tag-request/commit
-  date -u +%s | tr -d '\n' > tag-request/time
-  printf 'Patch release %s\n' "$tag" > tag-request/notes.md
   exit 0
 fi
 
 given=$1
 tag=$given
+# accepts: v0.4.0, v12.3.30; refuses: 0.4.0, v0.4, v0.4.0-rc1
 [[ "$tag" =~ ^v([0-9]+\.[0-9]+)\.[0-9]+$ ]] || die "$tag is not a release tag vX.Y.Z"
 line=${BASH_REMATCH[1]}
 version=${tag#v}
 
 [ "$(git cat-file -t "refs/tags/$tag" 2> /dev/null)" = tag ] || die "$tag is not an annotated tag"
 commit=$(git rev-parse "refs/tags/$tag^{commit}")
-if git -c "gpg.ssh.allowedSignersFile=$scratch/signers" verify-tag "$tag" > /dev/null 2>&1; then
-  # the owner's tag: the latest commit of the release branch, the version of its VERSION file
-  branch=release/v$line
-  [ "$(git rev-parse --verify -q "refs/remotes/origin/$branch" || true)" = "$commit" ] || die "$tag is not on the latest commit of origin/$branch"
-  [ "$(git show "$commit:VERSION" 2> /dev/null || true)" = "$version" ] || die "the version of $tag is not the VERSION file at $commit"
-else
-  # the release key's tag (REQ-REL-018): the latest commit of a hotfix branch, and only that
-  git show origin/main:.github/policy/release_tag_signer > "$scratch/release-signer" 2> /dev/null \
-    && git -c "gpg.ssh.allowedSignersFile=$scratch/release-signer" verify-tag "$tag" > /dev/null 2>&1 \
-    || die "$tag is not signed by a key origin/main's allowed_signers lists"
-  ref=$(git for-each-ref --count=1 --points-at "$commit" --format='%(refname)' 'refs/remotes/origin/hotfix/*')
-  [ -n "$ref" ] || die "$tag is signed by the release key but is not on the latest commit of a hotfix branch"
-  hotfix_facts "${ref#refs/remotes/origin/}"
-  [ "$given" = "$tag" ] || die "the tag $given is not $tag, the version of ${ref#refs/remotes/}"
-fi
+git -c "gpg.ssh.allowedSignersFile=$scratch/signers" verify-tag "$tag" > /dev/null 2>&1 \
+  || die "$tag is not signed by a key origin/main's allowed_signers lists"
+# the latest commit of the release branch, the version of its VERSION file
+branch=release/v$line
+[ "$(git rev-parse --verify -q "refs/remotes/origin/$branch" || true)" = "$commit" ] ||
+  die "$tag is not on the latest commit of origin/$branch"
+[ "$(git show "$commit:VERSION" 2> /dev/null || true)" = "$version" ] ||
+  die "the version of $tag is not the VERSION file at $commit"
 check_commit
-# the merge job reads this to tell a hotfix from a release, so it needs no branch tip
-[ -z "${ref:-}" ] || printf '%s' "${ref#refs/remotes/origin/}" > hotfix

@@ -5,7 +5,7 @@
 set -euo pipefail
 shopt -s nullglob
 if [ -z "${GH_TOKEN:-}" ]; then echo "release-assets: GH_TOKEN is unset" >&2; exit 2; fi
-rel="$GITHUB_REF_NAME"
+rel="$RELEASE_TAG"
 files=()
 for f in release-upload/*.apk release-upload/*.json release-upload/*.txt release-upload/*.sha256 release-upload/*.sig release-upload/*.bundle release-upload/*.gz; do
   files+=("$f")

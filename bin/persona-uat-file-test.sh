@@ -123,11 +123,25 @@ PY
 # case NAME want WORD FILE EDIT   (FILE: the workflow file edited in a scratch copy of the workflows; EDIT: python on the parsed document d; empty = the real tree)
 case_() {
   local t="$work/tree-$1"; rm -rf "$t"; mkdir -p "$t/.github/workflows"; cp "$root"/.github/workflows/*.y*ml "$t/.github/workflows/"
-  if [ -n "${5:-}" ]; then python3 - "$t/.github/workflows/$4" "$5" <<'PY' || { failn=$((failn+1)); echo "FAIL $1 (the mutation did not apply)"; return 0; }
-import sys, yaml
-p, edit = sys.argv[1], sys.argv[2]
+  if [ -n "${5:-}" ]; then python3 - "$t/.github/workflows/$4" "$5" "$root/.github/workflows/release.yml" <<'PY' \
+    || { failn=$((failn+1)); echo "FAIL $1 (the mutation did not apply, or its guard refused it)"; return 0; }
+import copy, sys, yaml
+p, edit, real = sys.argv[1], sys.argv[2], sys.argv[3]
 d = yaml.load(open(p), Loader=yaml.BaseLoader)
+before = copy.deepcopy(d.get("jobs") or {})
 exec(edit)
+# the guard: a job the edit adds or changes may only need a job of release.yml or of the edited file, so no case
+# can name a retired job
+known = set((yaml.load(open(real), Loader=yaml.BaseLoader).get("jobs") or {})) | set(before)
+for jn, j in (d.get("jobs") or {}).items():
+    if jn in before and before[jn].get("needs") == j.get("needs"):
+        continue
+    n = j.get("needs") or []
+    for name in ([n] if isinstance(n, str) else n):
+        if name not in known:
+            print("GUARD: mutation job %s needs %s, which is no job of release.yml or of the edited file (%s)"
+                  % (jn, name, sorted(known)))
+            sys.exit(3)
 yaml.safe_dump(d, open(p, "w"), sort_keys=False, width=100000)
 PY
   fi
@@ -191,8 +205,12 @@ case_ wolfi-refresh-persona-job bad "persona-uat.yml is the only file with a per
 case_ wolfi-refresh-weekly-cron bad "wolfi-refresh.yml keeps only its daily freshness cron" wolfi-refresh.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
 case_ wolfi-refresh-weekly-cron-named bad "has the Monday persona cron" wolfi-refresh.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
 case_ release-monday-cron bad "has the Monday persona cron" release.yml "d['on']['schedule'] = [{'cron': '43 6 * * 1'}]"
-case_ release-calls-rc    bad "release.yml must not call persona-uat.yml" release.yml "d['jobs']['uat-call'] = {'needs': 'build-assemble', 'uses': './.github/workflows/persona-uat.yml', 'with': {'digests': 'x'}}"
-case_ release-calls-compliance bad "release.yml must not call persona-uat.yml" release.yml "d['jobs']['uat-late'] = {'needs': 'release', 'uses': './.github/workflows/persona-uat.yml', 'with': {'image': 'x'}}"
+case_ release-calls-rc    bad "release.yml must not call persona-uat.yml" release.yml \
+  "d['jobs']['uat-call'] = {'needs': 'assemble', 'uses': './.github/workflows/persona-uat.yml', \
+'with': {'digests': 'x'}}"
+case_ release-calls-compliance bad "release.yml must not call persona-uat.yml" release.yml \
+  "d['jobs']['uat-late'] = {'needs': 'sign-and-publish', 'uses': './.github/workflows/persona-uat.yml', \
+'with': {'image': 'x'}}"
 case_ release-persona-call-named bad "persona-uat.yml is the only file with a persona job" release.yml "d['jobs']['persona-uat-rc'] = {'uses': './.github/workflows/persona-uat.yml'}"
 case_ release-persona-job bad "persona-uat.yml is the only file with a persona job" release.yml "d['jobs']['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
 case_ release-persona-env bad "is in the environment persona-uat" release.yml "d['jobs']['uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"

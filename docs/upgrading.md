@@ -8,17 +8,17 @@ Images are published to `ghcr.io/fosterstack/cache` and mirrored, with the same 
 
 | Tag | What it is |
 |---|---|
-| `:X.Y.Z` | The production image of exactly that release. |
-| `:X.Y.Z-fips` | The `-fips` image of exactly that release. The `-fips` image has this exact tag only; there are no floating tags for it. |
-| `:X.Y` | A floating tag for the X.Y line; it can move. Pin `:X.Y.Z` or a digest. |
-| `:X` and `:latest` | Move only when the release is the highest released version. |
+| `:vX.Y.Z` | The production image of exactly that release. |
+| `:vX.Y.Z-fips` | The `-fips` image of exactly that release. The `-fips` image has this exact tag only; there are no floating tags for it. |
+| `:vX.Y` | A floating tag for the X.Y line; it can move. Pin `:vX.Y.Z` or a digest. |
+| `:vX` and `:latest` | Move only when the release is the highest released version. |
 
 ## Pin a version
 
-`:latest`, `:X.Y` and `:X` move by design. For anything real, use an exact tag or a digest.
+`:latest`, `:vX.Y` and `:vX` move by design. For anything real, use an exact tag or a digest.
 
 ```sh
-docker pull ghcr.io/fosterstack/cache:X.Y.Z
+docker pull ghcr.io/fosterstack/cache:vX.Y.Z
 # or, by digest
 docker pull ghcr.io/fosterstack/cache@sha256:<digest>
 ```

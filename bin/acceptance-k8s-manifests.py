@@ -16,9 +16,9 @@ manifest = "\n---\n".join(blocks)
 # imagePullPolicy Never so kind uses the loaded image.
 image = os.environ["CANDIDATE_LOCAL"]
 # each placeholder must occur exactly once, or the suite would test the published image instead of the candidate
-if manifest.count("ghcr.io/fosterstack/cache:X.Y.Z") != 1:
+if manifest.count("ghcr.io/fosterstack/cache:vX.Y.Z") != 1:
     raise SystemExit("the image placeholder must occur exactly once in the manifests")
-manifest = manifest.replace("ghcr.io/fosterstack/cache:X.Y.Z", image)
+manifest = manifest.replace("ghcr.io/fosterstack/cache:vX.Y.Z", image)
 if manifest.count("image: " + image) != 1:
     raise SystemExit("the image line must occur exactly once in the manifests")
 manifest = manifest.replace("image: " + image, "image: " + image + "\n          imagePullPolicy: Never")

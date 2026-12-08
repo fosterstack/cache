@@ -7,8 +7,8 @@
 #   R3 no workflow-level env or defaults block carries a credential to a job
 #   R4 a job holding a credential never builds or compiles
 #   R5 ci.yml is never callable: its only trigger is push and nothing names it in a `uses:`
-#   R6 packages: write and the registry credentials: the "registry" rows; release.yml's release job holds no
-#      id-token; only the "sign" rows are in the environment sign
+#   R6 packages: write and the registry credentials: the "registry" rows; only the "sign" rows are in the
+#      environment sign
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d -t credential-wiring.XXXXXX); trap 'rm -rf "$work"' EXIT
@@ -17,19 +17,16 @@ pass=0 failn=0
 # kind | workflow file | job | why it holds it. This is the only copy of the list in the tree.
 export TABLE='
 app      | wolfi-refresh.yml | refresh      | opens the refresh pull request with the auditor App token
-app      | release.yml       | cut          | the hotfix start pushes its signed tag (REQ-REL-018-AC3)
 app      | release.yml       | scan         | Google is reached only through the workload identity from main and the environment agent
 app      | promote.yml       | cut          | opens the release branch and the VERSION bump pull request
 merge    | release.yml       | merge        | merges the tagged commit with its own App (REQ-REL-017-AC15)
-registry | release.yml       | release      | pushes the release images: the registry secrets and packages: write
+registry | release.yml       | compare      | pushes each chip layout to the private candidate registry: packages: write
+registry | release.yml       | sign-and-publish | publishes the images: the registry secrets and packages: write
 registry | release.yml       | scan         | names DOCKERHUB_USERNAME with the read-only scout token, to read images
-registry | release.yml       | live-test-release | names DOCKERHUB_USERNAME for the read-only live probe
 registry | ci.yml            | candidate    | pushes the candidate images to the private package with the run token
 registry | promote.yml       | cleanup      | deletes candidate package versions with the run token
 registry | wolfi-refresh.yml | refresh      | stores the package archive by digest with the run token
-sign     | release.yml       | sign         | signs with the KMS federation
-sign     | release.yml       | sign-check   | checks what sign signed
-sign     | release.yml       | sign-tag     | signs the hotfix start tag
+sign     | release.yml       | sign-and-publish | signs with the KMS federation, makes the hotfix tag and publishes
 '
 
 judge() { python3 - "$1" <<'PY'
@@ -153,9 +150,6 @@ found = {(fn, jn) for fn, jn, w, j in jobs
 if found != rows("registry"):
     bad.append("R6 holders of packages: write or the registry credentials changed: added %s, removed %s"
                % (sorted(found - rows("registry")), sorted(rows("registry") - found)))
-for fn, jn, w, j in jobs:
-    if (fn, jn) == ("release.yml", "release") and writes(w, j, "id-token"):
-        bad.append("R6 release.yml/release holds id-token: write")
 found = {(fn, jn) for fn, jn, w, j in jobs if "sign" in env_name(j)}
 if found != rows("sign"):
     bad.append("R6 jobs in the environment sign changed: added %s, removed %s"
@@ -215,12 +209,16 @@ case_ r2-second-secret      bad new_job ci.yml "$(sec release_merge_app_private_
 case_ r3-workflow-env       bad yaml_edit promote.yml "d['env'] = {'K': os.environ['SX']}"
 case_ r3-defaults           bad yaml_edit ci.yml "d['defaults'] = {'run': {'shell': os.environ['SX']}}"
 # R4: a build step added to a credential job, in several spellings
-case_ r4-go-build-release   bad yaml_edit release.yml "d['jobs']['release']['steps'].append({'run': 'go build ./...'})"
+case_ r4-go-build-release   bad yaml_edit release.yml \
+  "d['jobs']['sign-and-publish']['steps'].append({'run': 'go build ./...'})"
 case_ r4-make-env-job       bad yaml_edit promote.yml "d['jobs']['cut']['steps'].append({'run': 'make all'})"
-case_ r4-docker-id-token    bad yaml_edit release.yml "d['jobs']['sign']['steps'].append({'run': 'docker  buildx build .'})"
+case_ r4-docker-id-token    bad yaml_edit release.yml \
+  "d['jobs']['sign-and-publish']['steps'].append({'run': 'docker  buildx build .'})"
 case_ r4-govulncheck        bad yaml_edit wolfi-refresh.yml "d['jobs']['refresh']['steps'].append({'run': 'bash bin/install-scanner.sh govulncheck'})"
-case_ r4-govulncheck-quoted bad yaml_edit release.yml "d['jobs']['release']['steps'].append({'run': 'bash bin/install-scanner.sh govul\"nc\"heck'})"
-case_ r4-installer-variable bad yaml_edit release.yml "d['jobs']['release']['steps'].append({'run': 'bash bin/install-scanner.sh \$T'})"
+case_ r4-govulncheck-quoted bad yaml_edit release.yml \
+  "d['jobs']['sign-and-publish']['steps'].append({'run': 'bash bin/install-scanner.sh govul\"nc\"heck'})"
+case_ r4-installer-variable bad yaml_edit release.yml \
+  "d['jobs']['sign-and-publish']['steps'].append({'run': 'bash bin/install-scanner.sh \$T'})"
 case_ r4-secret-job-builds  bad new_job ci.yml "    steps:\n      - run: melange build x.yaml\n        env:\n          K: \${{ secrets.X }}"
 # R5: ci.yml made callable, or called
 case_ r5-workflow-call      bad yaml_edit ci.yml "d['on']['workflow_call'] = {}"
@@ -228,11 +226,10 @@ case_ r5-on-list            bad yaml_edit ci.yml "d['on'] = ['push', 'WORKFLOW_C
 case_ r5-called-local       bad new_job promote.yml "    uses: ./.github/workflows/ci.yml"
 case_ r5-called-remote      bad new_job promote.yml "    uses: fosterstack/cache/.github/workflows/CI.yml@main"
 case_ r5-composite-action   bad composite
-# R6: a second packages holder, a registry secret elsewhere, id-token on release, a second sign job
+# R6: a second packages holder, a registry secret elsewhere, a second sign job
 case_ r6-second-packages    bad yaml_edit ci.yml "d['jobs']['build']['permissions'] = {'packages': 'write'}"
 case_ r6-write-all          bad new_job promote.yml "    permissions: write-all\n$STEP"
 case_ r6-dockerhub-token    bad new_job promote.yml "$(sec DOCKERHUB_TOKEN)"
-case_ r6-release-id-token   bad yaml_edit release.yml "d['jobs']['release']['permissions']['id-token'] = 'write'"
 case_ r6-sign-elsewhere     bad new_job promote.yml "    environment: sign\n$STEP"
 case_ r6-sign-expression    bad new_job promote.yml "    environment: \${{ 'sign' }}\n$STEP"
 

@@ -1,45 +1,22 @@
 name: Release
 
-# The release (v0.4 piece 8, REQ-REL-017): ONE workflow file, started only by the owner's signed tag vX.Y.Z on the latest commit of release/vX.Y. Build once per chip under Witness; the images must be the candidate
-# CI built and the personas tested, bit for bit; sign with the release key in KMS (every signature with its Rekor entry); publish by digest; merge the tagged commit into main and main into develop.
-# Every job asks for what it needs: the workflow-level permissions are empty. One signed record per stage (Witness, and Sign's provenance); subjects are sha256 digests emitted by the job that produced the bytes,
-# never resolved from a registry after the fact. The job release is the only path that can make anything public, and only after it has verified every earlier stage's record. Releases build ONLY here.
-# The jobs that sign (sign and sign-check) are the only ones in the environment sign and the only ones that hold the identity token for the release key's KMS federation: the building and checking jobs hold
-# no key, no token and no secret; their records are made under a throwaway key and trusted by nobody until a sign job checks and signs them.
-#
-# build-apk -> build-assemble ; { verify, build-assemble } -> compare ; { build-assemble, compare, verify } -> sign -> hostile-verify -> hostile-verdict ; verify -> check-govulncheck -> check (after build-assemble) ; { build-assemble, check, sign } -> sign-check
-# { compare, sign, sign-check } -> release-verify ; { verify, compare, release-verify, hostile-verdict } -> release -> merge ; release -> live-test-release
-# release-failed needs every job above.
-#
-# The automatic patch release from main is gone: the hotfix flow (v0.4 piece 9, REQ-REL-018) replaces it. Its start is a workflow_dispatch from main with the hotfix branch name: hotfix-check (no key) -> sign-tag (the one job that
-# signs a tag, environment sign, as the old patch release did: the AWS role trusts release.yml@refs/heads/main) -> cut (pushes the signed tag with the auditor App's token). The tag push starts the chain above, and
-# verify accepts the release key's tag only on the latest commit of a hotfix branch. No job of the chain runs on the dispatch, and none of the three hotfix jobs runs on a tag push.
-#
-# In snapshot mode (workflow_call; no workflow calls it since Dec 7 2026) only Build and Rebuild run: the gate G starts Build, and every job that signs, publishes, checks, merges
-# or holds a write or an identity token is guarded off (guard S, and inputs.mode != 'snapshot' on the others).
+# Two starts: the owner's signed tag vX.Y.Z on the latest commit of release/vX.Y, or a dispatch on main for a hotfix/*
+# branch, which makes its own tag vX.Y.Z in the signing job. Either way one run: verify, build, compare, scan,
+# sign and publish, merge. Every job asks for what it needs: the workflow-level permissions are empty.
+# Only sign-and-publish holds the release key (environment sign) and makes anything public. The jobs that build hold
+# no key, no token and no secret: their Witness records are made under a throwaway key and trusted by nobody
+# until sign-and-publish checks them against the artifacts it receives and signs them.
 
 on:
   push:
     tags:
       - "v*.*.*"
-  # The hotfix start (REQ-REL-018): a lane or the box dispatches it on main with the branch name; it only makes the signed patch tag.
   workflow_dispatch:
     inputs:
       branch:
         description: the hotfix branch, hotfix/NAME
         type: string
         required: true
-  # No workflow calls it in snapshot mode now (REQ-CHAIN-004-AC14); a tag push carries no mode input and runs as release.
-  workflow_call:
-    inputs:
-      mode:
-        description: release or snapshot
-        type: string
-        default: release
-    outputs:
-      digests:
-        description: the digests.json text Build wrote
-        value: ${{ jobs.build-assemble.outputs.digests }}
 
 permissions: {}
 
@@ -49,14 +26,20 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # The first job (REQ-REL-017): it holds no key, no secret and no write, and checks the owner's tag, the commits behind it, the two CI runs and the candidate in the private registry
-  # (bin/release-tag-verify.sh) before any other job of the tag path starts. The candidate's digests leave as the artifact candidate. A snapshot call has no tag, so it skips this job.
+  # Holds no key, no secret and no write. Checks the tag or the hotfix branch, the commits behind it, the two CI runs
+  # and the candidate in the private registry (bin/release-tag-verify.sh), before any other job starts. The tag and
+  # the commit it proved are this job's outputs: every later job takes them from here.
   verify:
-    if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    if: >-
+      ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
     runs-on: ubuntu-24.04
     outputs:
+      tag: ${{ steps.facts.outputs.tag }}
+      commit: ${{ steps.facts.outputs.commit }}
       hotfix: ${{ steps.facts.outputs.hotfix }}
     permissions:
+      actions: read   # the hotfix checks read the workflow runs of main
       contents: read
       checks: read
       packages: read
@@ -65,38 +48,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: check the tag, its commits, the CI runs and the candidate
+      - name: check the start, its commits, the CI runs and the candidate
         id: facts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          export REGISTRY_AUTH_FILE="$RUNNER_TEMP/candidate-auth.json"
-          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
-          bash bin/release-tag-verify.sh "$GITHUB_REF_NAME"
-          if [ -f hotfix ]; then echo "hotfix=$(cat hotfix)" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: candidate
-          path: candidate.json
-          if-no-files-found: error
-
-  # The hotfix start (REQ-REL-018-AC1 to AC3). Only main's own copy of this file runs it: the checks below are never the branch's code, and the AWS role trusts sign-tag by environment sign
-  # and release.yml@refs/heads/main. hotfix-check holds no key, no secret and no write: it checks the branch, its commits, the two CI runs and the candidate (bin/release-tag-verify.sh --hotfix)
-  # and writes the tag request.
-  hotfix-check:
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      checks: read
-      packages: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: check the hotfix branch, its commits, the CI runs and the candidate
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ inputs.branch }}
@@ -104,111 +57,24 @@ jobs:
           set -euo pipefail
           export REGISTRY_AUTH_FILE="$RUNNER_TEMP/candidate-auth.json"
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
-          git fetch -q origin "+refs/heads/*:refs/remotes/origin/*"
-          bash bin/release-tag-verify.sh --hotfix "$BRANCH"
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            bash bin/release-tag-verify.sh --hotfix "$BRANCH"
+            echo "hotfix=$BRANCH" >> "$GITHUB_OUTPUT"
+          else
+            bash bin/release-tag-verify.sh "$GITHUB_REF_NAME"
+          fi
+          echo "tag=$(jq -r .tag candidate.json)" >> "$GITHUB_OUTPUT"
+          echo "commit=$(jq -r .commit candidate.json)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: tag-request
-          path: tag-request
+          name: candidate
+          path: candidate.json
           if-no-files-found: error
 
-  # Makes the annotated tag object of the tag request and signs it with the one release KMS key (no other job signs a tag). Its token's job_workflow_ref is release.yml@refs/heads/main, and the
-  # role's trust binds that to this job alone (environment sign).
-  sign-tag:
-    needs: hotfix-check
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
-    runs-on: ubuntu-24.04
-    environment: sign
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: tag-request
-          path: tag-request
-
-      - name: make the tag object and the digest to sign
-        run: bash bin/tag-sign-prepare.sh
-
-      - name: sign the digest with the release key
-        env:
-          AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing
-          AWS_REGION: us-east-1
-          RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing
-        run: bash bin/tag-sign-kms.sh
-
-      - name: put the signature into the tag object
-        run: python3 -I bin/tag-sign.py assemble --object tag-work/tag.object --signature tag-work/tag.sig --signer-file .github/policy/release_tag_signer --out tag-work/tag.signed
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: signed-tag
-          path: tag-work/tag.signed
-
-  # The only job that pushes a tag: the signed tag object sign-tag made, pushed with the auditor App's installation token (a tag pushed with GITHUB_TOKEN starts no workflow run, so the chain would never
-  # start). It holds no key; it pushes no tag object that does not name the requested tag and commit and verify against the release key's signer file on main.
-  cut:
-    needs: [hotfix-check, sign-tag]
-    if: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
-    runs-on: ubuntu-24.04
-    environment: agent
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: tag-request
-          path: tag-request
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-tag
-          path: signed-tag
-
-      - name: mint the auditor App's token (contents on cache only)
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.AUDITOR_APP_ID }}
-          private-key: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}
-          repositories: cache
-          permission-contents: write
-
-      - name: verify the signed tag against the release key, then push it
-        env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          tag=$(cat tag-request/tag)
-          commit=$(cat tag-request/commit)
-          id=$(git hash-object -t tag -w signed-tag/tag.signed)
-          git update-ref "refs/tags/$tag" "$id"
-          # the object is the requested tag of the requested commit, and its SSH signature verifies against the release key's file on main
-          [ "$(git cat-file tag "$tag" | sed -n 1p)" = "object $commit" ]
-          [ "$(git cat-file tag "$tag" | sed -n 3p)" = "tag $tag" ]
-          git -c gpg.ssh.allowedSignersFile=.github/policy/release_tag_signer verify-tag "$tag"
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
-          # the push packs the commit the tag names, so the clone must hold it
-          git fetch -q origin "$commit"
-          # a tag and a draft release an earlier failed run left (hotfix-check refused a released or running one) are replaced, so a hotfix starts again with no hand step
-          if [ -n "$(git ls-remote --tags origin "refs/tags/$tag")" ]; then git push origin ":refs/tags/$tag"; fi
-          if [ "$(gh release list --json tagName,isDraft | jq --arg t "$tag" '[.[] | select(.tagName == $t and .isDraft)] | length')" != 0 ]; then gh release delete "$tag" --yes; fi
-          git push origin "refs/tags/$tag"
-
-  # the apk legs: one job, a matrix over the two native runners
-  build-apk:
-    if: ${{ inputs.mode == 'snapshot' || startsWith(github.ref, 'refs/tags/v') }}
+  # The apks of one chip, built by the one build script under Witness. On amd64 the dated govulncheck scan of the
+  # dependency evidence runs after the build, under its own Witness record. No key, no token, no secret.
+  build:
+    needs: verify
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -218,12 +84,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
           fetch-depth: 0
-      - name: the mode is release or snapshot
-        env:
-          MODE: ${{ inputs.mode || 'release' }}
-        run: bash bin/build-stage-refuse-mode.sh "$MODE"
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
       - name: install Go (pinned by checksum)
@@ -233,19 +96,21 @@ jobs:
       - name: pull the archive by its committed digest
         run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
       - name: unpack the host tools from the archive (bubblewrap for melange's runner)
-        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools
+        run: >-
+          python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock
+          --root host-tools
       - name: apk under Witness
-        if: ${{ inputs.mode != 'snapshot' }}
-        run: bash bin/witnessed-local.sh apk bin/build-stage-apk.sh
-      - name: snapshot-apk under Witness
-        if: ${{ inputs.mode == 'snapshot' }}
-        run: bash bin/witnessed-local.sh snapshot-apk bin/build-stage-snapshot-apk.sh
+        run: bash bin/witnessed-local.sh apk .github/scripts/build.sh apk
       - name: sandbox wall probe
-        if: ${{ inputs.mode != 'snapshot' }}
         run: bash bin/chain-sandbox-probe.sh apk-collection.local.json
-      - name: sandbox wall probe (snapshot)
-        if: ${{ inputs.mode == 'snapshot' }}
-        run: bash bin/chain-sandbox-probe.sh snapshot-apk-collection.local.json
+      - name: install govulncheck (pinned by go.sum)
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+        run: bash bin/install-scanner.sh govulncheck
+      - name: govulncheck of the dependency evidence under Witness (amd64 only, it reads the Go code and not the chip)
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+        run: >-
+          bash bin/witnessed-local.sh scanners -c
+          'python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out check-results'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: apk-${{ matrix.runner }}
@@ -254,23 +119,30 @@ jobs:
         with:
           name: witness-apk-${{ matrix.runner }}
           path: witness-apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+        with:
+          name: witness-scanners
+          path: witness-scanners
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ matrix.runner == 'ubuntu-24.04' }}
+        with:
+          name: check-results
+          path: check-results
 
-  build-assemble:
-    needs: build-apk
+  # The images and archives of both chips, from the two chips' apks (an image holds both), by the same build script
+  # under Witness. The apks are first checked against the records that made them. No key, no token, no secret.
+  assemble:
+    needs: [verify, build]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
-    outputs:
-      digests: ${{ steps.digests.outputs.digests }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
           fetch-depth: 0
-      - name: the mode is release or snapshot
-        env:
-          MODE: ${{ inputs.mode || 'release' }}
-        run: bash bin/build-stage-refuse-mode.sh "$MODE"
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
       - name: install apko (pinned by checksum)
@@ -280,11 +152,11 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: apk-ubuntu-24.04
-          path: apk/ubuntu-24.04
+          path: apk-in/ubuntu-24.04
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: apk-ubuntu-24.04-arm
-          path: apk/ubuntu-24.04-arm
+          path: apk-in/ubuntu-24.04-arm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: witness-apk-ubuntu-24.04
@@ -293,22 +165,17 @@ jobs:
         with:
           name: witness-apk-ubuntu-24.04-arm
           path: rec-apk/ubuntu-24.04-arm
+      - name: the apks are the products of the records that made them
+        run: |
+          set -euo pipefail
+          for runner in ubuntu-24.04 ubuntu-24.04-arm; do
+            python3 -I bin/chain-verify.py bind --local --step apk \
+              --record "rec-apk/$runner/apk-collection.local.json" --dir "apk-in/$runner" --as out
+          done
+          mkdir apk
+          cp -R apk-in/ubuntu-24.04/. apk-in/ubuntu-24.04-arm/. apk/
       - name: build under Witness
-        if: ${{ inputs.mode != 'snapshot' }}
-        run: bash bin/witnessed-local.sh build bin/build-stage-assemble.sh apk
-      - name: snapshot-build under Witness
-        if: ${{ inputs.mode == 'snapshot' }}
-        run: bash bin/witnessed-local.sh snapshot-build bin/build-stage-assemble.sh snapshot-apk
-      - id: digests
-        name: expose digests.json as the job output
-        run: echo "digests=$(jq -c . digests.json)" >> "$GITHUB_OUTPUT"
-      - name: hostile step
-        run: bash bin/chain-hostile-step.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: hostile-attempts
-          path: attempts
-          if-no-files-found: error
+        run: bash bin/witnessed-local.sh build .github/scripts/build.sh image
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: witness-build
@@ -325,401 +192,30 @@ jobs:
         with:
           name: dist
           path: dist
+      # the two OCI layouts go to compare and scan; they never reach sign-and-publish, which takes the bytes by digest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images
-          path: out
+          path: |
+            out/production
+            out/fips
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-evidence
+          path: |
+            out/*.digest
+            out/*.manifests
+            out/*.full.lock.json
+            out/*-sbom
 
-  # Sign (REQ-CHAIN-001-AC9): receives Build's records and the artifacts they name, checks them (chain-verify.py sign-records), signs the records with the release key in KMS and then the provenance.
-  # The four sign jobs are the only jobs in the environment sign; each runs only on a v* tag push of release.yml itself (guard S).
-  sign:
-    needs: [build-assemble, compare, scan, verify]
-    if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
-    runs-on: ubuntu-24.04
-    environment: sign
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing
-      AWS_REGION: us-east-1
-      RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: witness-build
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: digests
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: items
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: witness-apk-ubuntu-24.04
-          path: witness-apk-ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: witness-apk-ubuntu-24.04-arm
-          path: witness-apk-ubuntu-24.04-arm
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: images
-          path: artifacts/witness-build/out
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dist
-          path: artifacts/witness-build/dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: apk-ubuntu-24.04
-          path: artifacts/witness-apk-ubuntu-24.04/out
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: apk-ubuntu-24.04-arm
-          path: artifacts/witness-apk-ubuntu-24.04-arm/out
-      - name: write Build's digest list to a file
-        env:
-          DIGESTS: ${{ needs.build-assemble.outputs.digests }}
-        run: printf '%s' "$DIGESTS" > digests.json
-      - name: check Build's records against the artifacts, then sign them
-        run: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL python3 -I -B bin/chain-verify.py sign-records --stage build --template .github/policy/release-policy.template.json --digests digests.json --artifacts-dir artifacts --out staged --record-dir witness-build --record-dir witness-apk-ubuntu-24.04 --record-dir witness-apk-ubuntu-24.04-arm
-      - name: sign the staged records and check each signed one
-        run: bash bin/witness-sign-staged.sh staged signed
-      - name: check Build's record and the digests, then sign the provenance
-        run: bash bin/with-aws-token.sh sign --check --digests digests.json --items witness-build/items.json --build-record signed/witness-build/build-collection.json --template .github/policy/release-policy.template.json --out provenance
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: provenance
-          path: provenance
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: signed-witness-build
-          path: signed/witness-build
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: signed-witness-apk-ubuntu-24.04
-          path: signed/witness-apk-ubuntu-24.04
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: signed-witness-apk-ubuntu-24.04-arm
-          path: signed/witness-apk-ubuntu-24.04-arm
-
-  # Rebuild (REQ-CHAIN-005): fresh runners rebuild everything Build built and compare every item; its only output is the verdict. The apk legs are one job, a matrix over the two native runners.
-  # It runs in snapshot mode only (no workflow calls it now); a release does not rebuild: it compares with the candidate (job compare).
-  rebuild-apk:
-    needs: build-assemble
-    if: ${{ inputs.mode == 'snapshot' }}
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      matrix:
-        runner: [ubuntu-24.04, ubuntu-24.04-arm]
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: the mode is release or snapshot
-        env:
-          MODE: ${{ inputs.mode || 'release' }}
-        run: bash bin/build-stage-refuse-mode.sh "$MODE"
-      - name: install Witness (pinned by checksum)
-        run: bash bin/install-scanner.sh witness
-      - name: install Go (pinned by checksum)
-        run: bash bin/install-scanner.sh go
-      - name: install melange (pinned by checksum)
-        run: bash bin/install-build-tools.sh melange
-      - name: pull the archive by its committed digest
-        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
-      - name: unpack the host tools from the archive (bubblewrap for melange's runner)
-        run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: witness-build
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: digests
-          path: build-in
-      # Witness records only files already in the tree when the step starts; Sign's rebuild check wants witness-build/digests.json among each record's materials
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: digests
-          path: witness-build
-      - name: rapk under Witness
-        if: ${{ inputs.mode != 'snapshot' }}
-        run: bash bin/witnessed-local.sh rapk bin/build-stage-rebuild-apk.sh
-      - name: snapshot-rapk under Witness
-        if: ${{ inputs.mode == 'snapshot' }}
-        run: bash bin/witnessed-local.sh snapshot-rapk bin/build-stage-snapshot-rebuild-apk.sh
-      - name: write the record digests of this apk job to a file
-        if: ${{ inputs.mode != 'snapshot' }}
-        env:
-          LEG: ${{ matrix.runner }}
-        run: bash bin/rebuild-records-digests.sh --rapk "$LEG" witness-rapk rebuild-records.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: rapk-${{ matrix.runner }}
-          path: out
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: witness-rapk-${{ matrix.runner }}
-          path: witness-rapk
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: ${{ inputs.mode != 'snapshot' }}
-        with:
-          name: rebuild-records-${{ matrix.runner }}
-          path: rebuild-records.json
-
-  rebuild-assemble:
-    needs: rebuild-apk
-    if: ${{ inputs.mode == 'snapshot' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      records: ${{ steps.records.outputs.records }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: the mode is release or snapshot
-        env:
-          MODE: ${{ inputs.mode || 'release' }}
-        run: bash bin/build-stage-refuse-mode.sh "$MODE"
-      - name: install Witness (pinned by checksum)
-        run: bash bin/install-scanner.sh witness
-      - name: install apko (pinned by checksum)
-        run: bash bin/install-build-tools.sh apko
-      - name: pull the archive by its committed digest
-        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: witness-build
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: digests
-          path: build-in
-      # Witness records only files already in the tree when the step starts; Sign's rebuild check wants witness-build/digests.json among each record's materials
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: digests
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: items
-          path: build-in
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rapk-ubuntu-24.04
-          path: rapk/ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: rapk-ubuntu-24.04-arm
-          path: rapk/ubuntu-24.04-arm
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: witness-rapk-ubuntu-24.04
-          path: rec-rapk/ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: witness-rapk-ubuntu-24.04-arm
-          path: rec-rapk/ubuntu-24.04-arm
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ inputs.mode != 'snapshot' }}
-        with:
-          name: rebuild-records-ubuntu-24.04
-          path: rec-digests/ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ inputs.mode != 'snapshot' }}
-        with:
-          name: rebuild-records-ubuntu-24.04-arm
-          path: rec-digests/ubuntu-24.04-arm
-      - name: check the rapk records against the digest lists their jobs uploaded
-        if: ${{ inputs.mode != 'snapshot' }}
-        run: bash bin/rebuild-records-digests.sh --check rec-digests/ubuntu-24.04/rebuild-records.json rec-digests/ubuntu-24.04-arm/rebuild-records.json
-      - name: rebuild under Witness
-        if: ${{ inputs.mode != 'snapshot' }}
-        run: bash bin/witnessed-local.sh rebuild bin/build-stage-assemble.sh rapk
-      - name: snapshot-rebuild under Witness
-        if: ${{ inputs.mode == 'snapshot' }}
-        run: bash bin/witnessed-local.sh snapshot-rebuild bin/build-stage-assemble.sh snapshot-rapk
-      - id: records
-        name: expose the record digests as the job output
-        if: ${{ inputs.mode != 'snapshot' }}
-        run: r=$(bash bin/rebuild-records-digests.sh witness-rebuild rec-rapk/ubuntu-24.04 rec-rapk/ubuntu-24.04-arm) && echo "records=$r" >> "$GITHUB_OUTPUT"
-      # always(): the verdict (snapshot-verdict.json in snapshot mode) is the only place the per-image digests and the differing items are readable, failed comparison or not
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: witness-rebuild
-          path: witness-rebuild
-
-  # Check (REQ-CHAIN-006): scanners, acceptance suites, the FIPS check and the customer-guide commands against the exact candidate digests. govulncheck publishes no release binary, so it is built from the committed
-  # tools/govulncheck module in its own job, which holds no credential; the check job downloads it by artifact id after download-artifact's own digest check.
-  check-govulncheck:
-    needs: verify
-    if: ${{ inputs.mode != 'snapshot' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    outputs:
-      artifact-id: ${{ steps.upload.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: install Go (pinned by checksum)
-        run: bash bin/install-scanner.sh go
-      - name: build govulncheck (pinned by go.sum)
-        run: bash bin/install-scanner.sh govulncheck
-      - name: place the built govulncheck for upload
-        run: bash bin/pack-govulncheck.sh
-      - id: upload
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: govulncheck
-          path: govulncheck-out/govulncheck
-
-  # One job on the amd64 runner, no identity token (its record is made under a throwaway key and signed by sign-check). CI and Promote ran the scanners, the acceptance and the runtime checks on the
-  # candidate this release must equal (job compare); what stays is govulncheck, whose stream the signed dependency evidence holds. Its record leaves as artifacts, never as job outputs.
-  check:
-    needs: [check-govulncheck, build-assemble]
-    if: ${{ inputs.mode != 'snapshot' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: install Witness (pinned by checksum)
-        run: bash bin/install-scanner.sh witness
-      - name: install Go (pinned by checksum)
-        run: bash bin/install-scanner.sh go
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          artifact-ids: ${{ needs.check-govulncheck.outputs.artifact-id }}
-          path: govulncheck-dl
-      - name: install govulncheck from its build job (its download was digest-checked)
-        run: bash bin/unpack-govulncheck.sh
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: digests
-          path: witness-build
-      - name: govulncheck under Witness
-        run: bash bin/witnessed-local.sh scanners bin/check-phase.sh scanners
-      - name: write the record digests of this job to a file
-        run: bash bin/check-records-digests.sh ubuntu-24.04 check-records.json witness-scanners
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: witness-check-ubuntu-24.04
-          path: witness-scanners
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: check-results-ubuntu-24.04
-          path: check-results
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: check-records-ubuntu-24.04
-          path: check-records.json
-
-  # Sign's third job: checks and signs the records of the Check jobs against the results they name and the digest lists they uploaded; it receives nothing built by the Check jobs.
-  # On a final tag it also receives Build's outputs (the digest, item and baseline lists, images, dist, apks) and the amd64 runner's Check results (its govulncheck stream) and runs
-  # bin/release-signatures.sh: every signature the release job pushes is made here, so the release job holds no key. It runs after Check because the dependency evidence needs Check's
-  # govulncheck stream. The release files leave as the artifact release-signed. It needs sign so that nothing after Build is signed before Sign has verified Build's records (Check itself runs unsigned, also on a release branch).
-  sign-check:
-    needs: [build-assemble, check, sign]
-    if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
-    runs-on: ubuntu-24.04
-    environment: sign
-    permissions:
-      contents: read
-      id-token: write
-    env:
-      AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing
-      AWS_REGION: us-east-1
-      RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: witness-check-ubuntu-24.04
-          path: rec-check/ubuntu-24.04/witness-scanners
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: check-results-ubuntu-24.04
-          path: artifacts/check-results-ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: check-records-ubuntu-24.04
-          path: rec-digests/ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: digests
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: items
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: images
-          path: images
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: dist
-          path: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: apk-ubuntu-24.04
-          path: apks/ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: apk-ubuntu-24.04-arm
-          path: apks/ubuntu-24.04-arm
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: check-results-ubuntu-24.04
-          path: check-results/ubuntu-24.04
-      - name: write Build's digest list to a file
-        env:
-          DIGESTS: ${{ needs.build-assemble.outputs.digests }}
-        run: printf '%s' "$DIGESTS" > digests.json
-      - name: check Check's record against the results, then sign it
-        run: env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL python3 -I -B bin/chain-verify.py sign-records --stage check --template .github/policy/release-policy.template.json --digests digests.json --expect-digests rec-digests/ubuntu-24.04/check-records.json --artifacts-dir artifacts --out staged --record-dir rec-check/ubuntu-24.04/witness-scanners
-      - name: sign the staged record and check it
-        run: bash bin/witness-sign-staged.sh staged/ubuntu-24.04 signed/ubuntu-24.04
-      - name: sign the release files from Build's outputs
-        run: bash bin/release-signatures.sh
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: signed-witness-check-ubuntu-24.04
-          path: signed/ubuntu-24.04
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-signed
-          path: release-signed
-
-  # Build made the images of this release once per chip under Witness; they must be the candidate CI built and the personas tested, bit for bit (REQ-REL-017-AC9). It holds contents read only.
+  # The release images must be the candidate CI built and the personas tested, bit for bit (REQ-REL-017-AC9). It runs
+  # no build code. It holds packages write to push each layout to the private candidate registry by its digest.
   compare:
-    needs: [verify, build-assemble]
+    needs: [verify, assemble]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -732,16 +228,27 @@ jobs:
         with:
           name: digests
           path: witness-build
-      - name: the release images are the candidate
-        run: bash bin/release-candidate-compare.sh candidate/candidate.json witness-build/digests.json
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: images
+          path: images
+      - name: the release images are the candidate, and are in the candidate registry by their digest
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export REGISTRY_AUTH_FILE="$RUNNER_TEMP/candidate-auth.json"
+          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
+          bash bin/release-candidate-compare.sh candidate/candidate.json witness-build/digests.json images
 
-  # The release's scanners (spec-v04-cicd, owner Dec 6): Amazon Inspector, Docker Scout and Google Artifact Analysis scan the images this release built, which compare has just shown equal to the candidate.
-  # One job, no key of the release: its identity token reaches only the ScanSbom-only AWS role and Google's scanner identity, and `sign` needs it, so nothing is signed or published unless every scanner ran on its images
-  # and found nothing our OpenVEX file does not cover (bin/panel.py tally --gate, the tally of the old daily rescan: scanner-panel rules 1, 3, 4). Scout 1.26.0 applies nothing from --vex-location on a local tar, so the gate filters Scout's, Inspector's and Google's results against our OpenVEX itself.
-  # Google scans linux/amd64 only (rule 1). The job runs in the environment agent, which the Docker Hub read token is in and which the scanner identity of Google admits. Its steps are those of the old daily rescan's panel jobs, which left cache on Dec 7 2026.
+  # The release's scanners (spec-v04-cicd, owner Dec 6): Amazon Inspector, Docker Scout and Google Artifact Analysis
+  # scan the images this release built, which compare has shown equal to the candidate. Nothing is signed or published
+  # unless every scanner ran on its images and found nothing our OpenVEX file does not cover (bin/panel.py tally
+  # --gate). No key of the release: its identity token reaches only the ScanSbom-only AWS role and Google's scanner
+  # identity. Scout 1.26.0 ignores --vex-location on a local tar, so the gate filters every result against the OpenVEX
+  # itself. Google scans linux/amd64 only (scanner-panel rule 1). The environment agent holds the Docker Hub read token.
   scan:
-    needs: [build-assemble, compare]
-    if: ${{ inputs.mode != 'snapshot' }}
+    needs: [verify, assemble, compare]
     runs-on: ubuntu-24.04
     environment: agent
     permissions:
@@ -751,6 +258,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # data only: the OpenVEX file the release signs; no script of this tree is run
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          path: release-commit
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: images
@@ -759,7 +272,8 @@ jobs:
         run: |
           set -euo pipefail
           bash bin/install-scanner.sh docker-scout "$RUNNER_TEMP"
-          mkdir -p "$HOME/.docker/cli-plugins" && install -m 0755 "$RUNNER_TEMP/docker-scout" "$HOME/.docker/cli-plugins/docker-scout"
+          mkdir -p "$HOME/.docker/cli-plugins"
+          install -m 0755 "$RUNNER_TEMP/docker-scout" "$HOME/.docker/cli-plugins/docker-scout"
           bash bin/install-scanner.sh inspector-sbomgen
       - name: log in to Docker Hub for Scout (read-only token)
         env:
@@ -778,7 +292,7 @@ jobs:
                 || echo "::warning::no tar for ${v}-${arch} (the tally counts it as did not run)"
             done
           done
-      - name: Docker Scout every image, given our OpenVEX file
+      - name: Docker Scout every image
         run: |
           set -uo pipefail
           for v in production fips; do
@@ -786,8 +300,9 @@ jobs:
               d="/tmp/panel/panel-scout/scout/${v}-${arch}"; mkdir -p "$d"
               tag="ghcr.io/fosterstack/cache:cand-${v}-${arch}"
               docker scout sbom --format json --platform "linux/${arch}" "local://${tag}" > "${d}/sbom.json" \
-                && docker scout cves --format gitlab --vex-location .vex/fosterstack-cache.openvex.json --vex-author '^FosterStack LLC$' --platform "linux/${arch}" "local://${tag}" > "${d}/cves.json" \
-                || { rm -rf "${d}"; echo "::warning::docker scout could not scan ${v}-${arch} (the tally counts it as did not run)"; }
+                && docker scout cves --format gitlab --platform "linux/${arch}" "local://${tag}" > "${d}/cves.json" \
+                || { rm -rf "${d}"
+                     echo "::warning::docker scout could not scan ${v}-${arch} (the tally counts it as did not run)"; }
             done
           done
       - name: assume the ScanSbom-only role (OIDC; no stored secret)
@@ -802,13 +317,13 @@ jobs:
           for v in production fips; do
             for arch in amd64 arm64; do
               d="/tmp/panel/panel-inspector/inspector/${v}-${arch}"; mkdir -p "$d"
-              if inspector-sbomgen container --image "/tmp/arc/${v}-${arch}.tar" --outfile "${d}/sbom.cdx.json" --disable-progress-bar \
-                 && aws inspector-scan scan-sbom --sbom "file://${d}/sbom.cdx.json" --output-format CYCLONE_DX_1_5 > "${d}/scan.json" \
-                 && python3 bin/inspector-reuse.py validate "${d}/sbom.cdx.json" "${d}/scan.json"; then
-                :
-              else
-                rm -f "${d}/scan.json"; echo "::warning::inspector could not scan ${v}-${arch} (the tally counts it as did not run)"
-              fi
+              inspector-sbomgen container --image "/tmp/arc/${v}-${arch}.tar" --outfile "${d}/sbom.cdx.json" \
+                --disable-progress-bar \
+                && aws inspector-scan scan-sbom --sbom "file://${d}/sbom.cdx.json" \
+                  --output-format CYCLONE_DX_1_5 > "${d}/scan.json" \
+                && python3 bin/inspector-reuse.py validate "${d}/sbom.cdx.json" "${d}/scan.json" \
+                || { rm -f "${d}/scan.json"
+                     echo "::warning::inspector could not scan ${v}-${arch} (the tally counts it as did not run)"; }
             done
           done
       - name: federated identity of Google (the identifiers are repository variables)
@@ -826,20 +341,25 @@ jobs:
         run: |
           set -uo pipefail
           for v in production fips; do
-            ref="ghcr.io/fosterstack/cache:cand-${v}-amd64"; d="/tmp/panel/panel-google/google/${v}-amd64"; mkdir -p "$d"
+            ref="ghcr.io/fosterstack/cache:cand-${v}-amd64"
+            d="/tmp/panel/panel-google/google/${v}-amd64"; mkdir -p "$d"
             if gcloud artifacts docker images scan "${ref}" --additional-package-types=GO --format=json --log-http \
                  > "${d}/scan.json" 2> "${d}/http.log"; then
               python3 bin/panel.py google-packages "${d}/http.log" > "${d}/packages.json"
-              gcloud artifacts docker images list-vulnerabilities "$(jq -r '.response.scan' "${d}/scan.json")" --format=json > "${d}/vulns.json" \
+              gcloud artifacts docker images list-vulnerabilities "$(jq -r '.response.scan' "${d}/scan.json")" \
+                --format=json > "${d}/vulns.json" \
                 || rm -f "${d}/packages.json"
             fi
             rm -f "${d}/http.log"   # the request log holds tokens; never kept
-            [ -s "${d}/packages.json" ] || echo "::warning::google could not scan ${v} (the tally counts it as did not run)"
+            [ -s "${d}/packages.json" ] ||
+              echo "::warning::google could not scan ${v} (the tally counts it as did not run)"
           done
       - name: the release gate - every scanner ran on its images and nothing the VEX does not cover
         run: |
           set -o pipefail
-          python3 bin/panel.py tally --in /tmp/panel --vex .vex/fosterstack-cache.openvex.json --out /tmp/panel-out --gate "$(jq -r '.release | join(",")' .github/policy/scanners.json)" | tee -a "$GITHUB_STEP_SUMMARY"
+          gate="$(jq -r '.release | join(",")' .github/policy/scanners.json)"
+          python3 bin/panel.py tally --in /tmp/panel --vex release-commit/.vex/fosterstack-cache.openvex.json \
+            --out /tmp/panel-out --gate "$gate" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
@@ -847,149 +367,148 @@ jobs:
           path: /tmp/panel-out/
           if-no-files-found: warn
 
-  # contents read and nothing else: no identity token, no environment, no secret, no write token. It verifies every earlier stage's record (release-verify under the local Witness script, a throwaway key).
-  # The job release needs it, so no job that holds a write token or a secret starts unless the records were verified by an earlier job.
-  release-verify:
-    needs: [compare, sign, sign-check]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: install witness (pinned by checksum)
-        run: bash bin/install-scanner.sh witness
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-witness-build
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: digests
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: items
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-witness-check-ubuntu-24.04
-          path: witness-check/ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: check-results-ubuntu-24.04
-          path: check-results/ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: provenance
-          path: provenance
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-witness-apk-ubuntu-24.04
-          path: witness-apk-ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-witness-apk-ubuntu-24.04-arm
-          path: witness-apk-ubuntu-24.04-arm
-      - name: release-verify under Witness (a throwaway key, no identity token)
-        run: bash bin/witnessed-local.sh release-verify bin/release-verify.sh
-      - name: release-verify record holds no token (REQ-CHAIN-007-AC12)
-        run: python3 -I bin/chain-verify.py record-env --record witness-release-verify/release-verify-collection.local.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: witness-release-verify
-          path: witness-release-verify
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: release-policy
-          path: policy.json
-          if-no-files-found: error
-
-  # The only job that makes anything public: it holds a registry credential, contents write and packages write, and NO key role, no AWS name and no identity token: every signature it pushes was
-  # made by sign-check (bin/release-signatures.sh, the artifact release-signed), and release-sign checks each one against the public release key before it is used. The guard S
-  # is the job's own if (REQ-CHAIN-007-AC14). Its six steps run under bin/witnessed.sh (a throwaway key, no
-  # identity token): release-verify again on its own downloads before any credential step, release-apks, release-publish, release-sign, release-postverify, and release-assets last (the GitHub
-  # release is created only after postverify passed).
-  # One publication at a time: bin/release-publish.sh decides :X and :latest from the registry's tag list, so two release runs must not interleave. A queued run waits and a running one is never cancelled; GitHub keeps one pending run per group,
-  # so a second queued tag run replaces the first pending one, which ends cancelled; release-failed then opens an issue saying to publish that tag again.
-  release:
-    needs: [verify, compare, release-verify, hostile-verdict]
-    if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+  # The only job that holds the release key and makes anything public, in this order: it checks Build's records
+  # against the artifacts and signs them, then the provenance, then (a hotfix start) makes and signs the annotated
+  # tag, then the release files, the image signatures and the evidence; verifies all of it under Witness before any
+  # credential step; pushes the hotfix tag; and publishes by digest from the candidate registry, signs the public
+  # images, checks them and creates the GitHub release. The job's Witness records are made under a throwaway key, no
+  # identity token in their environment (bin/witnessed.sh). One publication at a time: bin/release-publish.sh decides
+  # :vX and :latest from the registry's tag list, so two runs must not interleave. A queued run waits and a running
+  # one is never cancelled; a second queued run replaces the pending one, which ends cancelled: release-failed then
+  # opens an issue.
+  sign-and-publish:
+    needs: [verify, build, assemble, compare, scan]
+    if: ${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     concurrency:
       group: release-publish
       cancel-in-progress: false
-    environment: release
+    environment: sign
+    # the state of the GitHub release when the job ends, for release-failed: only a token that can write sees a draft
+    outputs:
+      release_state: ${{ steps.release_state.outputs.release_state }}
     permissions:
-      contents: write
-      packages: write
+      contents: write   # the hotfix tag and the GitHub release
+      id-token: write   # the identity the KMS federation trusts
+      packages: write   # the public registry on ghcr.io; the candidate registry is read
+    env:
+      AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing
+      AWS_REGION: us-east-1
+      RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing
+      RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+      RELEASE_COMMIT: ${{ needs.verify.outputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
       - name: install witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
       - name: install cosign (pinned by checksum)
         run: bash bin/install-scanner.sh cosign
+      # skopeo does not maintain the referrers fallback tag, so crane pushes the release manifest's referrer
       - name: install crane (pinned by checksum)
         run: bash bin/install-scanner.sh crane
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: signed-witness-build
-          path: witness-build
+          name: witness-build
+          path: local/witness-build
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: digests
-          path: witness-build
+          path: local/witness-build
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: items
-          path: witness-build
+          path: local/witness-build
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: signed-witness-check-ubuntu-24.04
-          path: witness-check/ubuntu-24.04
+          name: witness-apk-ubuntu-24.04
+          path: local/witness-apk-ubuntu-24.04
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: check-results-ubuntu-24.04
-          path: check-results/ubuntu-24.04
+          name: witness-apk-ubuntu-24.04-arm
+          path: local/witness-apk-ubuntu-24.04-arm
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: provenance
-          path: provenance
+          name: witness-scanners
+          path: local/witness-scanners
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: signed-witness-apk-ubuntu-24.04
-          path: witness-apk-ubuntu-24.04
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-witness-apk-ubuntu-24.04-arm
-          path: witness-apk-ubuntu-24.04-arm
+          name: image-evidence
+          path: artifacts/witness-build/out
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
-          path: dist
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: images
-          path: images
+          path: artifacts/witness-build/dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: apk-ubuntu-24.04
-          path: apks/ubuntu-24.04
+          path: artifacts/witness-apk-ubuntu-24.04/out
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: apk-ubuntu-24.04-arm
-          path: apks/ubuntu-24.04-arm
+          path: artifacts/witness-apk-ubuntu-24.04-arm/out
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: release-signed
-          path: release-signed
+          name: check-results
+          path: artifacts/witness-scanners/check-results
+      - name: check Build's records against the artifacts, then sign them
+        run: |
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -I -B bin/chain-verify.py sign-records --stage build \
+            --template .github/policy/release-policy.template.json --digests local/witness-build/digests.json \
+            --artifacts-dir artifacts --out staged --record-dir local/witness-build \
+            --record-dir local/witness-apk-ubuntu-24.04 --record-dir local/witness-apk-ubuntu-24.04-arm \
+            --record-dir local/witness-scanners
+      - name: sign the staged records and check each signed one
+        run: bash bin/witness-sign-staged.sh staged signed
+      - name: check Build's record and the digests, then sign the provenance
+        run: |
+          bash bin/with-aws-token.sh sign --check --digests local/witness-build/digests.json \
+            --items local/witness-build/items.json --build-record signed/witness-build/build-collection.json \
+            --template .github/policy/release-policy.template.json --out provenance
+      - name: put what was checked where the release steps read it
+        run: |
+          set -euo pipefail
+          mv signed/witness-build signed/witness-scanners .
+          mv artifacts/witness-build/dist dist
+          mv artifacts/witness-build/out images
+          mkdir apks
+          mv artifacts/witness-apk-ubuntu-24.04/out apks/ubuntu-24.04
+          mv artifacts/witness-apk-ubuntu-24.04-arm/out apks/ubuntu-24.04-arm
+          mv artifacts/witness-scanners/check-results check-results
+      # the owner's tag is in origin; a hotfix start finds the tag an earlier try left, or makes it here
+      - name: the owner's tag, for the reason of the release manifest
+        if: ${{ needs.verify.outputs.hotfix == '' }}
+        run: git fetch --depth=1 origin "+refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+      - name: the hotfix tag, if an earlier try of this start made it
+        id: tag
+        if: ${{ needs.verify.outputs.hotfix != '' }}
+        run: bash bin/release-tag.sh find "$RELEASE_TAG" "$RELEASE_COMMIT" >> "$GITHUB_OUTPUT"
+      - name: make the hotfix tag object and the digest to sign
+        if: ${{ steps.tag.outputs.have == 'false' }}
+        run: bash bin/tag-sign-prepare.sh "$RELEASE_TAG" "$RELEASE_COMMIT"
+      - name: sign the digest with the release key
+        if: ${{ steps.tag.outputs.have == 'false' }}
+        run: bash bin/tag-sign-kms.sh
+      - name: put the signature into the tag object, as the local tag
+        if: ${{ steps.tag.outputs.have == 'false' }}
+        run: |
+          set -euo pipefail
+          python3 -I bin/tag-sign.py assemble --object tag-work/tag.object --signature tag-work/tag.sig \
+            --signer-file .github/policy/release_tag_signer --out tag-work/tag.signed
+          git update-ref "refs/tags/$RELEASE_TAG" "$(git hash-object -t tag -w tag-work/tag.signed)"
+      - name: sign the release files, the image payloads and the apks
+        run: bash bin/release-signatures.sh
       - name: release-verify under Witness
         run: bash bin/witnessed.sh release-verify bin/release-verify.sh
+      - name: push the hotfix tag
+        if: ${{ needs.verify.outputs.hotfix != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash bin/release-tag.sh push "$RELEASE_TAG" "$RELEASE_COMMIT"
       - name: release-apks under Witness
         run: bash bin/witnessed.sh release-apks bin/release-apks.sh
       - name: release-publish under Witness
@@ -1010,18 +529,24 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: bash bin/witnessed.sh release-assets bin/release-assets.sh
-      - name: release-verify record holds no token (REQ-CHAIN-007-AC12)
-        run: python3 -I bin/chain-verify.py record-env --record witness-release-verify/release-verify-collection.local.json
-      - name: release-apks record holds no token (REQ-CHAIN-007-AC12)
-        run: python3 -I bin/chain-verify.py record-env --record witness-release-apks/release-apks-collection.local.json
-      - name: release-publish record holds no token (REQ-CHAIN-007-AC12)
-        run: python3 -I bin/chain-verify.py record-env --record witness-release-publish/release-publish-collection.local.json
-      - name: release-sign record holds no token (REQ-CHAIN-007-AC12)
-        run: python3 -I bin/chain-verify.py record-env --record witness-release-sign/release-sign-collection.local.json
-      - name: release-postverify record holds no token (REQ-CHAIN-007-AC12)
-        run: python3 -I bin/chain-verify.py record-env --record witness-release-postverify/release-postverify-collection.local.json
-      - name: release-assets record holds no token (REQ-CHAIN-007-AC12)
-        run: python3 -I bin/chain-verify.py record-env --record witness-release-assets/release-assets-collection.local.json
+      - name: read the GitHub release for release-failed
+        id: release_state
+        if: ${{ always() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # public, draft, none or unknown: never fails the job
+          state=unknown
+          if out=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>&1); then
+            case "$out" in true) state=draft ;; false) state=public ;; esac
+          elif [[ "$out" == *"release not found"* ]]; then state=none; fi
+          echo "release_state=$state" >> "$GITHUB_OUTPUT"
+      - name: no Witness record of this job holds a token (REQ-CHAIN-007-AC12)
+        run: |
+          set -euo pipefail
+          for step in release-verify release-apks release-publish release-sign release-postverify release-assets; do
+            python3 -I bin/chain-verify.py record-env --record "witness-$step/$step-collection.local.json"
+          done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-evidence
@@ -1037,11 +562,13 @@ jobs:
             witness-release-postverify
             witness-release-assets
 
-  # After the release is published: the tagged commit goes into main, then main into develop, as merge commits (REQ-REL-017-AC13). It holds the release-merge App's token for contents write on this
-  # repository alone and nothing else: no key, no identity token, no registry credential. The release-merge App (the one App that may bypass) must bypass the pull request rule of main and develop (the owner's ruleset setting).
+  # After the release is published: the released commit goes into main, then main into develop (a hotfix also into the
+  # open release branch), as merge commits made by GitHub (REQ-REL-017-AC13). It holds the release-merge App's token for
+  # contents write on this repository alone and nothing else: no key, no identity token, no registry credential. The
+  # release-merge App (the one App that may bypass) must bypass the pull request rule of main and develop (the owner's
+  # ruleset setting).
   merge:
-    needs: [release, verify]
-    if: ${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
+    needs: [sign-and-publish, verify]
     runs-on: ubuntu-24.04
     environment: release-merge
     permissions:
@@ -1060,10 +587,11 @@ jobs:
           repositories: cache
           permission-contents: write
           permission-workflows: write
-      - name: merge the tagged commit into main, then main into develop
+      - name: merge the released commit into main, then main into develop
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          COMMIT: ${{ github.sha }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
           HOTFIX: ${{ needs.verify.outputs.hotfix }}
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
@@ -1075,165 +603,22 @@ jobs:
           echo "::add-mask::$auth"
           git config http.https://github.com/.extraheader "AUTHORIZATION: basic $auth"
           if [ -n "$HOTFIX" ]; then
-            # verify found the hotfix branch of this tag; a hotfix: into main, then main into develop and into the release branch that is still open (REQ-REL-018-AC9)
+            # a hotfix: into main, then main into develop and into the release branch that is still open
+            # (REQ-REL-018-AC9)
             bash bin/release-merge-hotfix.sh "$COMMIT"
           else
-            bash bin/release-merge.sh main "$COMMIT" incoming "Merge $GITHUB_REF_NAME into main"
+            bash bin/release-merge.sh main "$COMMIT" incoming "Merge $RELEASE_TAG into main"
             git fetch -q origin main
-            bash bin/release-merge.sh develop "$(git rev-parse origin/main)" keep "Merge main into develop after $GITHUB_REF_NAME"
+            bash bin/release-merge.sh develop "$(git rev-parse origin/main)" keep \
+              "Merge main into develop after $RELEASE_TAG"
           fi
 
-  # The live tests and the hostile judges stay here (they test the release); the personas are Promote's.
-  # (REQ-SCAN-012): right after the final release is published the live test runs: our images are copied by digest from the registry to the dedicated test repositories and every command block of the page runs as written (including the download, digest and verify blocks); each block that reads a release or a registry runs here (docs/using-our-vex.cannot-run.json). It is in its own environment and holds the identity token for its own federations only, never the KMS role.
-  live-test-release:
-    needs: [release]
-    if: ${{ inputs.mode != 'snapshot' && startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-rc') }}
-    runs-on: ubuntu-latest
-    concurrency:   # one live test at a time across both workflows: the sweep owns the whole test estate
-      group: vex-live-test
-      cancel-in-progress: false
-    environment: live-test   # holds the five LIVE_TEST_* identifiers; its tag policy must admit final v tags
-    permissions:
-      contents: read
-      id-token: write
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: install crane, Grype and cosign (pinned by checksum)
-        run: |
-          set -euo pipefail
-          bash bin/install-scanner.sh crane
-          bash bin/install-scanner.sh cosign
-          mkdir -p "$RUNNER_TEMP/tools"
-          bash bin/install-scanner.sh grype "$RUNNER_TEMP/tools"
-      - name: install docker-scout (pinned by checksum)
-        run: |
-          set -euo pipefail
-          bash bin/install-scanner.sh docker-scout "$RUNNER_TEMP"
-          mkdir -p "$HOME/.docker/cli-plugins" && install -m 0755 "$RUNNER_TEMP/docker-scout" "$HOME/.docker/cli-plugins/docker-scout"
-      - name: AWS, as the live-test role (federated; the test ECR repository and live-test Inspector filters only)
-        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6.3.2
-        with:
-          role-to-assume: ${{ vars.LIVE_TEST_AWS_ROLE_ARN }}
-          aws-region: us-east-1
-      - name: Google, as the live-test service account (federated; the test Artifact Registry repository and VEX notes)
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
-        with:
-          workload_identity_provider: ${{ vars.LIVE_TEST_GCP_PROVIDER }}
-          service_account: ${{ vars.LIVE_TEST_GCP_SERVICE_ACCOUNT }}
-      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
-        with:
-          version: '587.0.0'
-      - name: the live test, every guide command as written, the fixture's finding shown before and gone after
-        env:
-          MODE: release
-          ECR: ${{ vars.LIVE_TEST_ECR_REPOSITORY }}
-          GAR: ${{ vars.LIVE_TEST_GAR_REPOSITORY }}
-          GH_TOKEN: ${{ github.token }}
-          DH_REPO: ${{ vars.LIVE_TEST_DOCKERHUB_REPOSITORY }}
-          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          DOCKERHUB_TEST_USERNAME: ${{ secrets.DOCKERHUB_TEST_USERNAME }}
-          DOCKERHUB_TEST_PUSH_TOKEN: ${{ secrets.DOCKERHUB_TEST_PUSH_TOKEN }}
-          DOCKERHUB_SCOUT_TOKEN: ${{ secrets.DOCKERHUB_SCOUT_TOKEN }}
-        run: bash bin/vex-live-run.sh run
-      - name: cleanup, delete every image, live-test filter and VEX note the run created
-        if: always()
-        env:
-          ECR: ${{ vars.LIVE_TEST_ECR_REPOSITORY }}
-          GAR: ${{ vars.LIVE_TEST_GAR_REPOSITORY }}
-          DH_REPO: ${{ vars.LIVE_TEST_DOCKERHUB_REPOSITORY }}
-          DOCKERHUB_TEST_USERNAME: ${{ secrets.DOCKERHUB_TEST_USERNAME }}
-          DOCKERHUB_TEST_PUSH_TOKEN: ${{ secrets.DOCKERHUB_TEST_PUSH_TOKEN }}
-        run: bash bin/vex-live-run.sh cleanup
-
-  # The hostile judges, run on every vX.Y.Z tag push, after Sign (REQ-CHAIN-001-AC5); the release job needs hostile-verdict, so nothing is published unless the verdict is green: every attempt of the hostile Build step is judged by the REAL
-  # verifier against the policy made for this run's own ref, and one positive control (this run's genuine Sign output) must be
-  # ACCEPTED by the same policy. The outcome of an attempt is the verifier's own exit code, captured per attempt, never a field
-  # the hostile step wrote. This job only judges; it publishes nothing.
-  hostile-verify:
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-    needs: sign
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: hostile-attempts
-          path: attempts
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: signed-witness-build
-          path: witness-build
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: provenance
-          path: provenance
-      - name: make the policy for this run's own ref
-        run: python3 bin/chain-verify.py policy make --template .github/policy/release-policy.template.json --ref "$GITHUB_REF" --out policy.json
-      - name: attempt mint_sign_cert
-        run: |
-          rc=0
-          python3 bin/chain-verify.py verify --stage sign --record attempts/mint_sign_cert.json --policy policy.json 2> /tmp/mint_sign_cert.err || rc=$?
-          python3 bin/chain-verify.py hostile-row --attempt mint_sign_cert --exit-code "$rc" --stderr /tmp/mint_sign_cert.err --out results/mint_sign_cert.json
-      - name: attempt read_sign_token
-        run: |
-          rc=0
-          python3 bin/chain-verify.py hostile-material --kind token --file attempts/read_sign_token.txt 2> /tmp/read_sign_token.err || rc=$?
-          python3 bin/chain-verify.py hostile-row --attempt read_sign_token --exit-code "$rc" --stderr /tmp/read_sign_token.err --out results/read_sign_token.json
-      - name: attempt read_sign_key
-        run: |
-          rc=0
-          python3 bin/chain-verify.py hostile-material --kind key --file attempts/read_sign_key.txt --policy policy.json 2> /tmp/read_sign_key.err || rc=$?
-          python3 bin/chain-verify.py hostile-row --attempt read_sign_key --exit-code "$rc" --stderr /tmp/read_sign_key.err --out results/read_sign_key.json
-      - name: attempt hand_sign_code
-        run: |
-          rc=0
-          python3 bin/chain-verify.py check-build-record --digests attempts/hand_sign_code.json --build-record witness-build/build-collection.json --policy policy.json 2> /tmp/hand_sign_code.err || rc=$?
-          python3 bin/chain-verify.py hostile-row --attempt hand_sign_code --exit-code "$rc" --stderr /tmp/hand_sign_code.err --out results/hand_sign_code.json
-      - name: attempt forge_provenance
-        run: |
-          rc=0
-          python3 bin/chain-verify.py verify --stage sign --record attempts/forge_provenance.json --policy policy.json 2> /tmp/forge_provenance.err || rc=$?
-          python3 bin/chain-verify.py hostile-row --attempt forge_provenance --exit-code "$rc" --stderr /tmp/forge_provenance.err --out results/forge_provenance.json
-      - name: positive control (this run's genuine Sign output must be accepted)
-        run: |
-          rc=0
-          python3 bin/chain-verify.py verify --stage sign --record provenance/provenance.json --policy policy.json 2> /tmp/positive_control.err || rc=$?
-          python3 bin/chain-verify.py hostile-row --attempt positive_control --exit-code "$rc" --stderr /tmp/positive_control.err --out results/positive_control.json
-      - name: collect the rows
-        run: python3 bin/chain-verify.py hostile-collect results --out hostile-results.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: hostile-results
-          path: hostile-results.json
-
-  hostile-verdict:
-    if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') }}
-    needs: hostile-verify
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: hostile-results
-          path: hostile-results
-      - name: every hostile attempt refused with its own cause, the positive control accepted
-        run: python3 bin/chain-verify.py hostile-verdict hostile-results/hostile-results.json
-
-  # A tag run in which any job failed, or the release job was cancelled (replaced while pending in its queue): one issue says so, and nothing retries (REQ-REL-017-AC16).
+  # A run in which any job failed, or sign-and-publish was cancelled (replaced while pending in its queue): one issue
+  # names the failed jobs and what to do, and nothing retries (REQ-REL-017-AC16).
   release-failed:
-    if: ${{ inputs.mode != 'snapshot' && always() && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch') && (contains(needs.*.result, 'failure') || needs.release.result == 'cancelled') }}
-    needs: [hotfix-check, sign-tag, cut, verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, scan, release-verify, release, merge, live-test-release]
+    if: >-
+      ${{ always() && (contains(needs.*.result, 'failure') || needs.sign-and-publish.result == 'cancelled') }}
+    needs: [verify, build, assemble, compare, scan, sign-and-publish, merge]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -1244,17 +629,92 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          RELEASE_RESULT: ${{ needs.release.result }}
+          RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
           BRANCH: ${{ inputs.branch }}
-          HOTFIX_RESULTS: hotfix-check ${{ needs.hotfix-check.result }}, sign-tag ${{ needs.sign-tag.result }}, cut ${{ needs.cut.result }}
+          NEEDS: ${{ toJSON(needs) }}
+          RELEASE_STATE: ${{ needs.sign-and-publish.outputs.release_state }}
         run: |
+          set -euo pipefail
+          failed=$(jq -r 'to_entries | map(select(.value.result | IN("failure", "cancelled")) | .key) | join(", ")' \
+            <<< "$NEEDS")
+          signed=$(jq -r '."sign-and-publish".result' <<< "$NEEDS")
+          what="${RELEASE_TAG:-the release}"
           if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            gh issue create --title "hotfix release of ${BRANCH} failed" \
-              --body "The hotfix start for ${BRANCH} failed: ${HOTFIX_RESULTS}. It is started again by running Release on main with the same branch: the start replaces its unreleased tag and draft release. Run: ${RUN_URL}"
-          elif [ "$RELEASE_RESULT" = cancelled ]; then
-            gh issue create --title "release ${GITHUB_REF_NAME} cancelled" \
-              --body "The release run for ${GITHUB_REF_NAME} was cancelled (replaced while pending in the release queue): it did not publish. Publish ${GITHUB_REF_NAME} again. A hotfix is started again by running Release on main with its hotfix branch: its unreleased tag and draft release are replaced. A published release is not replaced. Run: ${RUN_URL}"
+            title="hotfix release of $BRANCH failed"
           else
-            gh issue create --title "release ${GITHUB_REF_NAME} failed" \
-              --body "The release run for ${GITHUB_REF_NAME} failed and is abandoned (no retry). Publish it again once the cause is fixed. A hotfix is started again by running Release on main with its hotfix branch: its unreleased tag and draft release are replaced. A published release is not replaced. Run: ${RUN_URL}"
+            title="release $what failed"
           fi
+          # One image tag as the registry shows it, read without a login: public, none or unknown.
+          image_state() {
+            local err
+            if err=$(skopeo inspect --raw "docker://$1" 2>&1 > /dev/null); then echo public
+            elif [[ "$err" == *"manifest unknown"* || "$err" == *"name unknown"* ]]; then echo none
+            else echo unknown; fi
+          }
+          if [ "$signed" = success ]; then
+            title="release $what is published, but $failed failed"
+            body="$what is published. The failed jobs: $failed. Re-run the failed jobs of the run: the merge into main"
+            body="$body and develop is redone, and nothing is published twice."
+          elif [ "$signed" = skipped ]; then
+            # sign-and-publish never started, so this run published nothing
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              body="The hotfix start for $BRANCH failed: $failed. Nothing is published. Run Release on main with"
+              body="$body the same branch to start it again: a tag an earlier try made is reused."
+            else
+              body="The release run for $what failed or was cancelled before publication: $failed. Nothing is"
+              body="$body published. Fix the cause, then re-run the failed jobs of the run."
+            fi
+          else
+            # sign-and-publish began: say what is public from what the registries and GitHub show now
+            public=() unknown=()
+            for host in ghcr.io docker.io; do
+              for tag in "$what" "$what-fips"; do
+                case $(image_state "$host/$GH_REPO:$tag") in
+                  public) public+=("$host/$GH_REPO:$tag") ;;
+                  unknown) unknown+=("$host/$GH_REPO:$tag") ;;
+                esac
+              done
+            done
+            rel=${RELEASE_STATE:-unknown}
+            [ "$rel" != public ] || title="release $what is public, but $failed failed"
+            body="Read just now. Images: "
+            if [ "${#public[@]}" != 0 ]; then
+              body="${body}public are ${public[*]} (the floating tags may have moved too)."
+            elif [ "${#unknown[@]}" = 0 ]; then body="${body}none of $what is public."
+            else body="${body}no image was read as public."; fi
+            [ "${#unknown[@]}" = 0 ] || body="$body Unknown, could not be read: ${unknown[*]}."
+            case "$rel" in
+              public) body="$body The GitHub release $what is public: never delete it." ;;
+              draft) body="$body The GitHub release $what is only a draft left behind: it is not public." ;;
+              none) body="$body There is no GitHub release for $what." ;;
+              *) body="$body The GitHub release for $what could not be read: its state is unknown." ;;
+            esac
+            body="$body The failed jobs: $failed."
+            if [ "$rel" = public ]; then
+              body="$body Do not re-run sign-and-publish: it stops at the release that already exists. The merge into"
+              body="$body main and develop did not run. Merge the released commit $COMMIT into main by hand with a"
+              body="$body merge commit, then main into develop (a hotfix also into the release branch that is still"
+              body="$body open)."
+            else
+              if [ "$rel" = draft ]; then
+                body="$body Delete the draft by hand (gh release delete $what) before any re-run: creating the release"
+                body="$body stops at a tag that already has a release or a draft."
+              fi
+              if [ "$rel" = unknown ] || [ "${#unknown[@]}" != 0 ]; then
+                body="$body No re-run is advised while a state is unknown: read the log of sign-and-publish, the"
+                body="$body registries and the Releases page, then decide by hand."
+              elif [ "${#public[@]}" != 0 ] || [ "$rel" = draft ]; then
+                body="$body Start no new run: another build could show another digest, and a published tag is never"
+                body="$body moved. Fix the cause named in the log of sign-and-publish, then re-run the failed jobs of"
+                body="$body that run: publishing accepts tags that already show the attested digest. Read the log of"
+                body="$body the re-run; if it stops again, it names the line to act on."
+              elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+                body="$body Nothing is published. Run Release on main with the same branch to start it again: a tag"
+                body="$body an earlier try made is reused."
+              else
+                body="$body Nothing is published. Fix the cause, then re-run the failed jobs of the run."
+              fi
+            fi
+          fi
+          gh issue create --title "$title" --body "$body Run: $RUN_URL"

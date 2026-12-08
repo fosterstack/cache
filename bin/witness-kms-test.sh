@@ -14,7 +14,9 @@
 # What it proves for bin/witnessed.sh, by running the real helper against the doubles (the doubles record what they were given):
 #   - for every one of the six steps, with none of AWS_ROLE_ARN, AWS_REGION, RELEASE_KMS_KEY_REF or ACTIONS_ID_TOKEN_REQUEST_* in the environment: Witness runs with a throwaway ed25519 key file of mode 0600 in a directory
 #     of mode 0700 under RUNNER_TEMP (never the KMS key, no Fulcio, timestamp or certificate flag), attestors environment,git,material,product, the wrapped command the plain `bash SCRIPT`, from the repository root; the
-#     key directory is gone when the helper ends; no identity token is fetched and no signing call is made; neither Witness nor the wrapped script sees an AWS_, RELEASE_, request or SIGSTORE name
+#     key directory is gone when the helper ends; no identity token is fetched and no signing call is made; neither
+#     Witness nor the wrapped script sees an AWS_, RELEASE_ (but the run's RELEASE_TAG and RELEASE_COMMIT), request or
+#     SIGSTORE name
 #   - with those names set anyway Witness still sees no request variable, no role and no token file, no token is fetched; a failing Witness keeps its exit status and leaves nothing; an unknown step exits 2; a job with no RUNNER_TEMP stops before Witness runs
 #   - the helper's text names no signers list, sign-record, kms-sign, with-aws-token, loopback helper, RELEASE_* name, audience or old record name
 #   bin/with-aws-token.sh (Sign's one token fetch, of its provenance signature and of each staged record): a fresh token, mode 0600 in a 0700 directory under RUNNER_TEMP, for one call only,
@@ -59,7 +61,8 @@ set -u
   echo "ROLE ${AWS_ROLE_ARN-UNSET}"
   echo "TOKFILE ${AWS_WEB_IDENTITY_TOKEN_FILE-UNSET}"
   echo "REQ ${ACTIONS_ID_TOKEN_REQUEST_TOKEN-UNSET}|${ACTIONS_ID_TOKEN_REQUEST_URL-UNSET}|${ACTIONS_RUNTIME_TOKEN-UNSET}"
-  echo "NAMES $(env | grep -E '^(AWS_|RELEASE_)' | cut -d= -f1 | sort | tr '\n' ' ')"
+  echo "NAMES $(env | grep -E '^(AWS_|RELEASE_)' | grep -vE '^RELEASE_(TAG|COMMIT)=' \
+    | cut -d= -f1 | sort | tr '\n' ' ')"
   if [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ]; then
     echo "TOKEXISTS $([ -f "$AWS_WEB_IDENTITY_TOKEN_FILE" ] && echo yes || echo no)"
     echo "TOKMODE $(stat -c %a "$AWS_WEB_IDENTITY_TOKEN_FILE" 2> /dev/null || echo none)"
@@ -169,7 +172,8 @@ if a[:1] == ["sign-record"]:
 '''
 
 FAKE_INNER = r'''#!/usr/bin/env bash
-env | grep -E '^(AWS_|ACTIONS_ID_TOKEN|ACTIONS_RUNTIME|SIGSTORE|RELEASE_)' | sort >> "$LOG/inner.log"
+env | grep -E '^(AWS_|ACTIONS_ID_TOKEN|ACTIONS_RUNTIME|SIGSTORE|RELEASE_)' \
+  | grep -vE '^RELEASE_(TAG|COMMIT)=' | sort >> "$LOG/inner.log"
 t="${AWS_WEB_IDENTITY_TOKEN_FILE-${RELEASE_TOKEN_FILE-}}"
 if [ -n "$t" ]; then
   echo "TOKEXISTS $([ -f "$t" ] && echo yes || echo no)" >> "$LOG/inner.log"
@@ -210,7 +214,7 @@ def env_of(t, log, runner, fakebin, extra=None, drop=()):
     e = {"PATH": fakebin + ":" + os.environ["PATH"], "HOME": t, "LOG": log, "RUNNER_TEMP": runner, "GITHUB_ENV": os.path.join(log, "github_env"),
          "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "REQTOK", "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.example/idtoken?api-version=2.0",
          "ACTIONS_RUNTIME_TOKEN": "RT", "ACTIONS_RUNTIME_URL": "https://rt.example/", "AWS_ROLE_ARN": ROLE, "AWS_REGION": "us-east-1", "RELEASE_KMS_KEY_REF": KEY,
-         "GH_TOKEN": "x", "GITHUB_ACTIONS": "true"}
+         "GH_TOKEN": "x", "GITHUB_ACTIONS": "true", "RELEASE_TAG": "v0.3.0"}
     e.update(extra or {})
     for k in drop:
         e.pop(k, None)
@@ -416,10 +420,12 @@ def problems_staged(text, wrapper=None):
     shutil.rmtree(t, ignore_errors=True)
     # T1: two records, two fresh tokens, each fetched just before its own sign-record call
     t8, repo8, log8, runner8, fakebin8 = staged_tree(text, wrapper)
-    os.makedirs(os.path.join(repo8, "staged", "witness-rebuild")); open(os.path.join(repo8, "staged", "witness-rebuild", "rebuild-collection.payload"), "w").write("payload2")
+    os.makedirs(os.path.join(repo8, "staged", "witness-scanners")); open(os.path.join(repo8, "staged",
+        "witness-scanners", "scanners-collection.payload"), "w").write("payload2")
     open(os.path.join(repo8, "staged", "plan.txt"), "w").write("%s\t%s\n%s\t%s\n" % (
         os.path.join(repo8, "staged/witness-build/build-collection.payload"), os.path.join(repo8, "signed/witness-build/build-collection.json"),
-        os.path.join(repo8, "staged/witness-rebuild/rebuild-collection.payload"), os.path.join(repo8, "signed/witness-rebuild/rebuild-collection.json")))
+        os.path.join(repo8, "staged/witness-scanners/scanners-collection.payload"), os.path.join(repo8,
+            "signed/witness-scanners/scanners-collection.json")))
     e8 = env_of(t8, log8, runner8, fakebin8, {"GITHUB_REF": "refs/tags/v0.3.0"})
     r8 = subprocess.run(["bash", "bin/witness-sign-staged.sh", os.path.join(repo8, "staged"), os.path.join(repo8, "signed")], cwd=repo8, env=e8, capture_output=True, text=True, timeout=60)
     if read(os.path.join(log8, "seq")).split() != ["loop", "sign-record", "loop", "sign-record"]:

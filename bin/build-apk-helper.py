@@ -182,7 +182,7 @@ VALUE_OPTIONS = ("--variant", "--arch", "--version", "--source-dir", "--repo", "
 EXCLUDE_PATHS = ("/archive/", "/host-tools/", "/out/", "/witness-apk/", "/build-in/",
                  "/witness-build/", "/witness-rapk/", "/policy.json")
 PROXY_NAMES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
-VERSION_GRAMMAR = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc[1-9][0-9]*|-g[0-9a-f]{12})?"   # X.Y.Z, X.Y.Z-rcN or X.Y.Z-g<12 hex>
+VERSION_GRAMMAR = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc[1-9][0-9]*)?"   # X.Y.Z or X.Y.Z-rcN
 
 
 class Refused(Exception):
@@ -323,10 +323,7 @@ def arg(name, *args):
         return opts.get(name, "")
     if name == "goarch":
         return "arm64" if opts.get("arch") == "aarch64" else "amd64"
-    if name == "apkver":   # the apk version syntax of a pre-release: 0.3.0-rc1 -> 0.3.0_rc1, 0.0.0-rc.1 -> 0.0.0_rc1, 0.4.0-g00000000000a -> 0.4.0_git10 (apk has no hex: the 12 digits are read as a number)
-        base, _, hash_ = version.partition("-g")
-        if hash_:
-            return "%s_git%d" % (base, int(hash_, 16))
+    if name == "apkver":   # the apk version syntax of a pre-release: 0.3.0-rc1 -> 0.3.0_rc1, 0.0.0-rc.1 -> 0.0.0_rc1
         return version.replace("-rc.", "_rc", 1).replace("-rc", "_rc", 1)
     if name == "build-date":
         return iso_time(os.environ.get("SOURCE_DATE_EPOCH", "")) or ""

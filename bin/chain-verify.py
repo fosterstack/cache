@@ -2,7 +2,9 @@
 """The plain verifier of the v0.3.0 release chain (rules 52, 53, 53b, 57 verify side, 58, 63, 67).
 
 Subcommands: policy make, verify, sign --check, check-build-record, stage-start, actions, hostile-row, hostile-collect,
-hostile-material, hostile-verdict, rc-proof, kms-sign and bundle-check (the apk signature through the aws CLI and one Rekor entry). The CLI contract is the header of the verify test; the hostile
+hostile-material, hostile-verdict, kms-sign and bundle-check (the apk signature through the aws CLI and one Rekor
+entry).
+The CLI contract is the header of the verify test; the hostile
 subcommands are specified in the header of the hostile test.
 
 Every refusal exits 1 and prints, as its FIRST stderr line, `refused at <stage>: <reason>`. Anything else
@@ -65,8 +67,8 @@ POLT = "https://witness.testifysec.com/policy/v0.1"
 DSSE_STMT = "application/vnd.in-toto+json"
 STMT_TYPES = ("https://in-toto.io/Statement/v0.1", "https://in-toto.io/Statement/v1")
 PRODUCT = "https://witness.dev/attestations/product/v0.1/file:digests.json"
-STAGES = ("build", "sign", "rebuild", "check", "release")
-WITNESS_STAGES = ("build", "rebuild", "check", "release")
+STAGES = ("build", "sign", "release")
+WITNESS_STAGES = ("build", "release")
 ENV_ATTESTOR = "https://witness.dev/attestations/environment/v0.1"
 
 
@@ -235,20 +237,19 @@ def policy_make(a):
     rekor_text = rekor_pin(os.path.join(pol_dir, "sigstore-trust.json"), os.path.join(pol_dir, "rekor.pub"))
     if re.match(r"(refs/tags/)?v0\.0\.0($|-)", a.tag or a.ref or ""):
         refuse("policy", "snapshot version")      # no policy, hence no Sign or Release, can exist for a snapshot version (REQ-CHAIN-004-AC15)
-    if a.tag:
-        ref, tag, dry = "refs/tags/" + a.tag, a.tag, False
+    if a.tag and a.ref:
+        # a hotfix start is a dispatch on main: the run's ref is main's, the tag is the one Release makes
+        if a.ref not in ("refs/tags/" + a.tag, "refs/heads/main"):
+            refuse("policy", "ref %r is neither refs/tags/%s nor refs/heads/main" % (a.ref, a.tag))
+        ref, tag = a.ref, a.tag
+    elif a.tag:
+        ref, tag = "refs/tags/" + a.tag, a.tag
+    elif (a.ref or "").startswith("refs/tags/") and len(a.ref) > len("refs/tags/"):
+        ref, tag = a.ref, a.ref[len("refs/tags/"):]
     else:
-        ref = a.ref or ""
-        if ref.startswith("refs/tags/") and len(ref) > len("refs/tags/"):
-            tag, dry = ref[len("refs/tags/"):], False
-        elif ref.startswith("refs/heads/") and len(ref) > len("refs/heads/"):
-            tag, dry = "", True
-        else:
-            refuse("policy", "ref %r is neither a tag ref nor a branch (tag)" % ref)
+        refuse("policy", "ref %r is not a tag ref" % a.ref)
     pol = {"tag": tag, "ref": ref, "repository": tpl["repository"], "release_key": key,
            "rekor_public_key": rekor_text, "stages": tpl["stages"]}
-    if dry:
-        pol["dry_run"] = True
     with open(a.out, "w") as f:
         json.dump(pol, f, sort_keys=True, indent=1)
         f.write("\n")
@@ -472,8 +473,6 @@ def check_record_type(stage, pol, ptype, payload):
         if workflow != want:
             refuse(stage, "ref: the calling workflow inside the provenance (%s) is not %s"
                    % (json.dumps(workflow), want))
-        if predicate.get("dryRun") and not pol.get("dry_run"):
-            refuse(stage, "the provenance says dryRun true (dry): only a dry-run policy accepts it")
         return stmt
     if pt == COLL:
         if stage not in WITNESS_STAGES:
@@ -513,8 +512,6 @@ def verify_record(pol, stage, rec_path, tmp, rekor_path=None):
     Returns (statement-or-policy-dict, payload, envelope)."""
     if stage not in STAGES or stage not in pol.get("stages", {}):
         refuse(stage, "stage %r is not in the policy" % stage)
-    if pol.get("dry_run") and stage != "sign":
-        refuse(stage, "the policy is a dry-run policy (dry): it is accepted only for stage sign")
     local_records(stage, rec_path)
     dsse, payload, ptype = read_record(stage, rec_path)
     try:
@@ -832,11 +829,12 @@ def cmd_verify(a):
 
 
 # the stage that may start from each earlier stage's record (rule 58: each stage verifies the one before it)
-STARTS_FROM = {"rebuild": ("build",), "check": ("build",), "sign": ("build",), "release": ("build", "sign", "rebuild", "check")}
+STARTS_FROM = {"sign": ("build",), "release": ("build", "sign")}
 
 
 def cmd_stage_start(a):
-    if a.stage not in load_json(a.policy, "policy").get("stages", {}):
+    pol = load_json(a.policy, "policy")
+    if a.stage not in pol.get("stages", {}):
         refuse(a.previous, "stage %s is not a stage of the policy (policy)" % a.stage)
     if a.previous not in STARTS_FROM.get(a.stage, ()):
         refuse(a.previous, "stage %s does not start from the %s stage's record (stage)" % (a.stage, a.previous))
@@ -846,9 +844,6 @@ def cmd_stage_start(a):
     except OSError:
         refuse(a.previous, "digest file is missing or unreadable")
     chain_items.check_digest_bytes(a.previous, d_bytes)
-    pol = load_json(a.policy, "policy")
-    if pol.get("dry_run"):
-        refuse(a.previous, "the policy is a dry-run policy (dry): no stage may start from it")
     with tempfile.TemporaryDirectory() as tmp:
         stmt, _payload, dsse = verify_record(pol, a.previous, a.record, tmp,
                                              rekor_path=rekor_entries_path(a.record, a.rekor_entries))
@@ -861,8 +856,6 @@ def cmd_stage_start(a):
 
 # ---- Release's two refuse-only bindings (PR 4; advisor read-back verifier-bindings) -------------------------------------------------------
 # Both are new commands run by Release's first witnessed step only. They add refusals and change no existing subcommand, pin or message.
-CHECK_RECORDS = ("scanners",)        # the Check job's one record, by step name: govulncheck (REQ-REL-017-AC12)
-CHECK_RUNNERS = ("ubuntu-24.04",)        # the one chip that runs Check (govulncheck reads the Go code, not the chip); a record is named by its runner and its step
 MATERIAL_TYPE = "https://witness.dev/attestations/material/v0.1"
 MATERIAL_FILE = "witness-build/digests.json"
 
@@ -890,16 +883,9 @@ def _sha256_bytes_of(path, stage, what):
         refuse(stage, "%s is missing or unreadable" % what)
 
 
-def _release_policy(a, stage):
-    pol = load_json(a.policy, "policy")
-    if pol.get("dry_run"):
-        refuse(stage, "the policy is a dry-run policy (dry): Release verifies nothing against it")
-    return pol
-
-
 def cmd_bind_items(a):
     """items.json is a product of Build's VERIFIED record with the same sha256: its children, locks and SBOMs are then not a side channel."""
-    pol = _release_policy(a, "build")
+    pol = load_json(a.policy, "policy")
     have = _sha256_bytes_of(a.items, "build", "items.json")
     with tempfile.TemporaryDirectory() as tmp:
         stmt, _payload, dsse = verify_record(pol, "build", a.record, tmp)
@@ -918,326 +904,50 @@ PRODUCT_PREFIX = "https://witness.dev/attestations/product/v0.1/file:"
 
 
 def cmd_bind_check(a):
-    """A file of Check's artifact check-results (govulncheck.json, advisor ruling G) is a PRODUCT of Check's scanners record with the same sha256: the record is
-    verified under Check's identity at the tag, is the record of the step scanners, and names Build's verified digest list as its material (rule 55: results tied to
-    the exact digests). A missing, duplicated, material-named or different product, or a record of another step, is refused."""
-    pol = _release_policy(a, "check")
+    """govulncheck.json (the dated scan of the dependency evidence) is a PRODUCT of the signed scanners record with the
+    same sha256: the record is verified as a record of the build stage, is the record of the step scanners, and holds
+    exactly one product of that name. A missing, duplicated or different product, or a record of another step, is
+    refused."""
+    pol = load_json(a.policy, "policy")
+    # accepts: check-results/govulncheck.json; refuses: check-results/a/b.json, govulncheck.json
     if not BIND_CHECK_PRODUCT.fullmatch(a.product):
-        refuse("check", "product: %r is not a plain file of check-results/" % a.product)
-    try:
-        with open(a.digests, "rb") as f:
-            d_bytes = f.read()
-    except OSError:
-        refuse("check", "the digest list is missing or unreadable")
-    chain_items.check_digest_bytes("check", d_bytes)
-    parse_digest_bytes(d_bytes, "check")
-    want = hashlib.sha256(d_bytes).hexdigest()
-    have = _sha256_bytes_of(a.file, "check", a.product)
+        refuse("build", "product: %r is not a plain file of check-results/" % a.product)
+    have = _sha256_bytes_of(a.file, "build", a.product)
     with tempfile.TemporaryDirectory() as tmp:
-        stmt, _payload, dsse = verify_record(pol, "check", a.record, tmp)
+        stmt, _payload, dsse = verify_record(pol, "build", a.record, tmp)
     if dsse["payloadType"] == POLT:
-        refuse("check", "predicate: a signed release policy is not Check's record")
+        refuse("build", "predicate: a signed release policy is not a build record")
     step = (stmt.get("predicate") or {}).get("name") if isinstance(stmt.get("predicate"), dict) else None
     if step != "scanners":
-        refuse("check", "the record is the record of step %r, not scanners (a product is bound only to the record of the step that made it)" % step)
-    if material_sha256("check", stmt, "the scanners record") != want:
-        refuse("check", "digest: the scanners record is about another digests list than the one Build attested")
-    hits = [x for x in typed_subjects("check", stmt) if x["name"] == PRODUCT_PREFIX + a.product]
+        refuse("build", "the record is the record of step %r, not scanners (a product is bound only to the record of "
+                        "the step that made it)" % step)
+    hits = [x for x in typed_subjects("build", stmt) if x["name"] == PRODUCT_PREFIX + a.product]
     if len(hits) != 1:
-        refuse("check", "%s: Check's scanners record holds %d product subjects named file:%s, exactly one is required" % (a.product, len(hits), a.product))
+        refuse("build", "%s: the scanners record holds %d product subjects named file:%s, exactly one is required"
+                        % (a.product, len(hits), a.product))
     if hits[0]["digest"].get("sha256") != have:
-        refuse("check", "digest: %s is not the file Check's scanners record holds" % a.product)
+        refuse("build", "digest: %s is not the file the scanners record holds" % a.product)
     print("ok")
 
 
-APK_FILE_SHA256 = re.compile(r"[0-9a-f]{64}")
-APK_PRODUCT = re.compile(re.escape(PRODUCT_PREFIX) + r"out/[^/]+/[^/]+\.apk")
-
-
-def _signed_apk_files(pol, stage, paths, step, label):
-    """The whole-file sha256 of every apk product (out/<arch>/*.apk) in the signed records of one step (apk is Build's, rapk is Rebuild's), each verified under the stage's
-    identity; an unverified record, a record of another step, or an apk held by two records is refused. The subjects every record shares (git, APKINDEX) are not apks."""
-    files = {}
-    for path in paths:
-        try:
-            with tempfile.TemporaryDirectory() as tmp:
-                rs, _rp, rd = verify_record(pol, stage, path, tmp)
-        except Refuse as ex:
-            refuse(ex.stage, "%s: the signed apk record %s is refused: %s" % (label, path, ex.reason))
-        if rd["payloadType"] == POLT or (rs.get("predicate") or {}).get("name") != step:
-            refuse("rebuild", "%s: %s is not a signed %s record" % (label, path, step))
-        for x in typed_subjects(stage, rs):
-            if not APK_PRODUCT.fullmatch(x["name"]):
-                continue
-            if x["name"] in files:
-                refuse("rebuild", "%s: the product %s is in two signed %s records" % (label, x["name"], step))
-            files[x["name"]] = x["digest"].get("sha256")
-    return files
-
-
-def cmd_apk_compare(a):
-    """The comparison job's result (run in a job with no key and no token: the signer and the builder never share a
-    machine, Rebuild's apks never reach a job that holds a credential) is a small unsigned file: verdict pass and
-    exactly the four expected pairs (amd64 and arm64, standard and fips) with the apk-tool digest of Build's apk and of
-    Rebuild's. Nothing in it is trusted alone. Rebuild's record (--record) is verified as the rebuild
-    stage's record and must attest the digest list Build attested (--digests), so every Rebuild digest is Build's. The
-    file is then accepted only as a pass for those digests: each pair's Build digest is the apk-<variant>-<arch> digest
-    Build attested and its Rebuild digest is the same. A verdict other than the word pass, another number of pairs, a
-    repeated or unknown pair, a key that is not in the schema, or a digest that is not sha256:<64 lower-case hex> is refused."""
-    stage = "rebuild"
-    pol = _release_policy(a, stage)
-    if len(a.build_apk or []) != 2:
-        refuse(stage, "apk-compare: exactly two signed apk records of Build (--build-apk, one per runner) are required, got %d"
-               % len(a.build_apk or []))
-    if len(a.rapk or []) != 2:
-        refuse(stage, "apk-compare: exactly two signed rapk records (--rapk, one per witness) are required, got %d"
-               % len(a.rapk or []))
-    try:
-        with open(a.digests, "rb") as f:
-            d_bytes = f.read()
-    except OSError:
-        refuse(stage, "apk-compare: the digest list is missing or unreadable")
-    d = parse_digest_bytes(d_bytes, stage)
-    try:
-        with open(a.file, "rb") as f:
-            raw = f.read(200001)
-    except OSError:
-        refuse(stage, "apk-compare: %s is missing or unreadable" % a.file)
-    if len(raw) > 200000:
-        refuse(stage, "apk-compare: the result file is implausibly large")
-    try:
-        obj = strict_json(raw)
-    except ValueError as ex:
-        refuse(stage, "apk-compare: not UTF-8 JSON, or has a duplicate key (%s)" % ex)
-    if not isinstance(obj, dict):
-        refuse(stage, "apk-compare: the result is not a JSON object")
-    if set(obj) != {"verdict", "pairs"}:
-        refuse(stage, "apk-compare: the result's keys must be exactly verdict and pairs, got %s (an unknown key is "
-                      "refused)" % sorted(obj))
-    if obj["verdict"] != "pass":
-        refuse(stage, "apk-compare: the verdict is %r, only the word pass is accepted" % (obj["verdict"],))
-    pairs = obj["pairs"]
-    if not isinstance(pairs, list):
-        refuse(stage, "apk-compare: pairs is not a list")
-    if len(pairs) != 4:
-        refuse(stage, "apk-compare: %d pairs, exactly four are required (amd64 and arm64, standard and fips)"
-               % len(pairs))
-    want_keys = {"arch", "variant", "name", "build_digest", "rebuild_digest"}
-    seen = set()
-    for p in pairs:
-        if not isinstance(p, dict) or set(p) != want_keys:
-            refuse(stage, "apk-compare: a pair's keys must be exactly %s (an unknown key is refused)"
-                   % sorted(want_keys))
-        if p["arch"] not in ("amd64", "arm64"):
-            refuse(stage, "apk-compare: arch %r is neither amd64 nor arm64" % (p["arch"],))
-        if p["variant"] not in ("standard", "fips"):
-            refuse(stage, "apk-compare: variant %r is neither standard nor fips" % (p["variant"],))
-        prefix = "fscache-" if p["variant"] == "standard" else "fscache-fips-"
-        if not isinstance(p["name"], str) or not re.fullmatch(prefix + r"[0-9][0-9A-Za-z.+_~-]*-r0\.apk", p["name"]):
-            refuse(stage, "apk-compare: the name %r is not an apk Build makes for the %s variant"
-                   % (p["name"], p["variant"]))
-        key = (p["arch"], p["variant"])
-        if key in seen:
-            refuse(stage, "apk-compare: the pair %s/%s is listed twice (and another of the four is missing)" % key)
-        seen.add(key)
-        for k in ("build_digest", "rebuild_digest"):
-            if not isinstance(p[k], str) or not SHA256_DIGEST.fullmatch(p[k]):
-                refuse(stage, "apk-compare: %s of %s/%s is not sha256:<64 lower-case hex>" % (k, p["arch"], p["variant"]))
-        attested = d.get("apk-%s-%s" % (p["variant"], p["arch"]))
-        if attested is None:
-            refuse(stage, "apk-compare: Build attested no digest apk-%s-%s" % (p["variant"], p["arch"]))
-        if p["build_digest"] != attested:
-            refuse(stage, "apk-compare: the Build apk of %s/%s has digest %s, Build attested %s"
-                   % (p["arch"], p["variant"], p["build_digest"], attested))
-        if p["rebuild_digest"] != p["build_digest"]:
-            refuse(stage, "apk-compare: the rebuild digest of %s/%s differs from Build's (%s, %s)"
-                   % (p["arch"], p["variant"], p["rebuild_digest"], p["build_digest"]))
-    with tempfile.TemporaryDirectory() as tmp:
-        stmt, _payload, dsse = verify_record(pol, stage, a.record, tmp)
-    if dsse["payloadType"] == POLT:
-        refuse(stage, "predicate: a signed release policy is not Rebuild's record")
-    if product_digest(typed_subjects(stage, stmt)) != hashlib.sha256(d_bytes).hexdigest():
-        refuse(stage, "apk-compare: Rebuild's verified record attests another digest list than Build attested "
-                      "(the rebuild digests are not Build's)")
-    rapk = _signed_apk_files(pol, stage, a.rapk, "rapk", "rapk")
-    bapk = _signed_apk_files(pol, "build", a.build_apk, "apk", "build-apk")
-    for p in pairs:
-        runner = "x86_64" if p["arch"] == "amd64" else "aarch64"
-        product = PRODUCT_PREFIX + "out/%s/%s" % (runner, p["name"])
-        for label, files in (("rapk", rapk), ("build-apk", bapk)):
-            if not APK_FILE_SHA256.fullmatch(files.get(product) or ""):
-                refuse(stage, "%s: the signed records do not hold %s/%s with a whole-file sha256 of 64 lower-case hex"
-                       % (label, p["arch"], p["variant"]))
-        if p["build_digest"] == "sha256:" + bapk[product]:
-            refuse(stage, "apk-compare: the control+data digest of the %s/%s apk is Build's whole-file sha256 (a whole-file digest is never "
-                          "the control+data digest Build attested)" % (p["arch"], p["variant"]))
-        if rapk[product] != bapk[product]:
-            refuse(stage, "rapk: the whole-file digest of the %s/%s apk in Rebuild's signed rapk records differs from "
-                          "Build's signed apk record (build-apk)" % (p["arch"], p["variant"]))
-    print("ok")
-
-
-def cmd_check_list(a):
-    """Exactly the six Check records, scanners, acceptance and runtime of each of the two runners (DIR/<runner>/witness-<step>/), each verified under Check's identity at the tag and each
-    tied by its material digest list to the digest list Build attested; a missing, extra, duplicated, substituted, unverifiable or wrong-job record is refused."""
-    pol = _release_policy(a, "check")
-    try:
-        with open(a.digests, "rb") as f:
-            d_bytes = f.read()
-    except OSError:
-        refuse("check", "the digest list is missing or unreadable")
-    chain_items.check_digest_bytes("check", d_bytes)
-    parse_digest_bytes(d_bytes, "check")
-    want = hashlib.sha256(d_bytes).hexdigest()
-    try:
-        runners = sorted(os.listdir(a.dir))
-    except OSError:
-        refuse("check", "missing: the Check records directory %s is unreadable (expected: %s)" % (a.dir, ", ".join("%s/witness-%s" % (r, n) for r in CHECK_RUNNERS for n in CHECK_RECORDS)))
-    for r in runners:
-        if r not in CHECK_RUNNERS:
-            refuse("check", "extra: %s is not one of the Check runners (%s)" % (r, ", ".join(CHECK_RUNNERS)))
-    expected = ["witness-" + n for n in CHECK_RECORDS]
-    for r in CHECK_RUNNERS:
-        rd = os.path.join(a.dir, r)
-        if os.path.islink(rd) or not os.path.isdir(rd):
-            refuse("check", "missing: the records of the runner %s (%s)" % (r, rd))
-        for n in sorted(os.listdir(rd)):
-            if n not in expected:
-                refuse("check", "extra: %s/%s is not one of the three Check records (%s)" % (r, n, ", ".join(CHECK_RECORDS)))
-        for n in CHECK_RECORDS:
-            d = os.path.join(rd, "witness-" + n)
-            if os.path.islink(d) or not os.path.isdir(d):
-                refuse("check", "missing: the %s record of %s (%s/witness-%s/%s-collection.json)" % (n, r, r, n, n))
-            inside = sorted(os.listdir(d))
-            record, entries = "%s-collection.json" % n, "%s-collection.rekor.json" % n      # a record and, beside it, its Rekor entries file (nothing else)
-            if record not in inside:
-                refuse("check", "missing: the %s record of %s (%s/witness-%s/%s)" % (n, r, r, n, record))
-            stray = [x for x in inside if x not in (record, entries)]
-            if stray:
-                refuse("check", "extra: %s/witness-%s holds %s besides its record and its Rekor entries file" % (r, n, ", ".join(stray)))
-            for x in (record, entries):
-                if x in inside and os.path.islink(os.path.join(d, x)):
-                    refuse("check", "the %s %s of %s is a symlink" % (n, "record" if x == record else "Rekor entries file", r))
-    seen = set()
-    for r in CHECK_RUNNERS:
-        for n in CHECK_RECORDS:
-            path = os.path.join(a.dir, r, "witness-" + n, "%s-collection.json" % n)
-            try:
-                with tempfile.TemporaryDirectory() as tmp:
-                    stmt, _payload, dsse = verify_record(pol, "check", path, tmp)
-            except Refuse as ex:
-                refuse("check", "the %s record of %s: %s" % (n, r, ex.reason))
-            if dsse["payloadType"] == POLT:
-                refuse("check", "predicate: the %s record of %s is a signed release policy" % (n, r))
-            step = (stmt.get("predicate") or {}).get("name") if isinstance(stmt.get("predicate"), dict) else None
-            if step != n:
-                refuse("check", "the %s record of %s is the record of step %r (a record is accepted only in the slot of its own step)" % (n, r, step))
-            if material_sha256("check", stmt, "the %s record of %s" % (n, r)) != want:
-                refuse("check", "digest: the %s record of %s is about another digest list than the one Build attested" % (n, r))
-            h = _sha256_bytes_of(path, "check", n)
-            if h in seen:
-                refuse("check", "the %s record of %s is a duplicate of another record" % (n, r))
-            seen.add(h)
-    print("ok")
-
-
-# ---- rc-proof (REQ-CHAIN-001-AC6, advisor Oct 12): the rc run's records, verified under the rc tag's identities, against the committed marker -------------------
-# Run by the pull request that writes .github/policy/rc-proof.json, on the records the rc run uploaded (laid out as Release's own step finds them). It adds no new
-# trust: every record goes through the verifiers Release itself runs (stage-start, bind-items, check-list) under the policy made for the marker's rc tag, the
-# hostile verdict through hostile-verdict, and the marker's digests are compared with the sha256 of each record file.
-RC_RECORDS = (
-    ("build", "witness-build/build-collection.json"),
-    ("sign", "provenance/provenance.json"),
-    ("rekor", "provenance/provenance.rekor.json"),
-    *(("%s-%s" % (n, r), "witness-check/%s/witness-%s/%s-collection.json" % (r, n, n)) for r in CHECK_RUNNERS for n in CHECK_RECORDS),
-    ("hostile_verdict", "hostile-results/hostile-results.json"),
-)
-
-
-def _rc_stages(rec, pol_path):
-    """Release's stage checks over the rc run's records, as the verify step of Release makes them."""
-    digests = rec("witness-build/digests.json")
-    cmd_stage_start(argparse.Namespace(stage="release", previous="build", rekor_entries=None,
-                                       record=rec("witness-build/build-collection.json"),
-                                       digests=digests, policy=pol_path))
-    cmd_bind_items(argparse.Namespace(policy=pol_path, record=rec("witness-build/build-collection.json"),
-                                      items=rec("witness-build/items.json")))
-    cmd_stage_start(argparse.Namespace(stage="release", previous="sign", rekor_entries=None,
-                                       record=rec("provenance/provenance.json"), digests=digests,
-                                       policy=pol_path))
-    cmd_check_list(argparse.Namespace(policy=pol_path, digests=digests, dir=rec("witness-check")))
-
-
-def _rc_provenance(rec, marker, pol_path, repository):
-    """The marker's run id is the run Sign's provenance came from: the statement (verified under the rc tag's Sign
-    identity) names its run as invocationId, and that must be exactly this repository's URL for exactly this run (not
-    a prefix, not another repository). The built commit is the rc tag's commit as the repository holds it now: a moved
-    or recreated tag cannot borrow the run of its earlier commit."""
-    pol = load_json(pol_path, "policy")
-    with tempfile.TemporaryDirectory() as tmp:
-        pstmt, _pp, _pd = verify_record(pol, "sign", rec("provenance/provenance.json"), tmp,
-                                        rekor_path=rec("provenance/provenance.rekor.json"))
-    inv = (((pstmt.get("predicate") or {}).get("runDetails") or {}).get("metadata") or {}).get("invocationId")
-    want_run = "https://github.com/%s/actions/runs/%s" % (repository, marker["run_id"])
-    if inv != want_run:
-        refuse("marker", "run: the marker names run %s of the repository %s but Sign's provenance names the run %r"
-               % (marker["run_id"], repository, inv))
-    deps = (((pstmt.get("predicate") or {}).get("buildDefinition") or {}).get("resolvedDependencies"))
-    srcs = [(d.get("digest") or {}).get("gitCommit") for d in deps if isinstance(d, dict)] if isinstance(deps, list) else []
-    if srcs != [marker["rc_commit"]]:
-        refuse("marker", "built: Sign's provenance names the built commit(s) %r but the rc tag %s is at %s"
-               % (srcs, marker["rc_tag"], marker["rc_commit"]))
-
-
-def _rc_hostile(rec):
-    import contextlib
-    import io
-    err = io.StringIO()
-    try:
-        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
-            chain_hostile.cmd_hostile_verdict(argparse.Namespace(results=rec("hostile-results/hostile-results.json")))
-    except SystemExit as ex:
-        if ex.code not in (0, None):
-            refuse("hostile", "the hostile verdict of the rc run is not green: %s" % " ".join(err.getvalue().split())[:400])
-
-
-def cmd_rc_proof(a):
-    import contextlib
-    import io
-    bs = load_sibling("chain-bytes-sha")      # loaded here only: Sign's own run of this file never needs the marker helper
-    try:
-        marker = bs.check_marker(a.marker, a.commit, a.repo)
-    except bs.Refusal as r:
-        refuse("marker", str(r))
-    rec = lambda rel: os.path.join(a.records, rel)
-    with tempfile.TemporaryDirectory() as tmp:
-        pol_path = os.path.join(tmp, "policy.json")
-        policy_make(argparse.Namespace(template=a.template, tag=marker["rc_tag"], ref=None, out=pol_path))
-        with contextlib.redirect_stdout(io.StringIO()):
-            _rc_stages(rec, pol_path)
-        _rc_provenance(rec, marker, pol_path, a.repository)
-    _rc_hostile(rec)
-    for name, rel in RC_RECORDS:
-        have = _sha256_bytes_of(rec(rel), "marker", "the %s record %s" % (name, rel))
-        if have != marker["records"][name]:
-            refuse("marker", "digest: the %s record %s is not the file the marker names (sha256 %s, marker %s)"
-                   % (name, rel, have, marker["records"][name]))
-    print("ok")
+# accepts: v0.4.1, v12.0.30; refuses: 0.4.1, v0.4, v01.2.3, v0.4.1-rc1
+RELEASE_TAG_FORM = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 
 def make_policy_from_template(a, tpl_path):
+    """Release's policy: the run's own ref and the tag it releases (RELEASE_TAG). The run is the owner's tag pushed, or
+    the dispatch of a hotfix start on main, whose tag is made later in the same run."""
     ref = os.environ.get("GITHUB_REF", "")
     ev = os.environ.get("GITHUB_EVENT_NAME", "")
-    is_tag = ref.startswith("refs/tags/") and len(ref) > len("refs/tags/")
-    is_branch = ref.startswith("refs/heads/") and len(ref) > len("refs/heads/")
-    if is_tag and ev == "workflow_dispatch":
-        refuse("sign", "a workflow_dispatch on the tag %s is not a production run: production tags come from a push (tag)" % ref)
-    if not (is_tag and ev == "push") and not (is_branch and ev == "workflow_dispatch"):
-        refuse("sign", "GITHUB_REF %r (event %r) is neither a pushed tag ref nor a workflow_dispatch on a branch (tag)" % (ref, ev))
+    tag = os.environ.get("RELEASE_TAG", "")
+    if not RELEASE_TAG_FORM.fullmatch(tag):
+        refuse("sign", "RELEASE_TAG %r is not a release tag vX.Y.Z" % tag)
+    if not ((ev == "push" and ref == "refs/tags/" + tag) or (ev == "workflow_dispatch" and ref == "refs/heads/main")):
+        refuse("sign", "GITHUB_REF %r (event %r) is neither the pushed tag %s nor a dispatch on main" % (ref, ev, tag))
     out = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
     out.close()
     try:
-        return policy_make(argparse.Namespace(template=tpl_path, tag=None, ref=ref, out=out.name))
+        return policy_make(argparse.Namespace(template=tpl_path, tag=tag, ref=ref, out=out.name))
     finally:
         os.unlink(out.name)
 
@@ -1246,8 +956,8 @@ def check_build_record(a):
     """What Sign must establish before it signs anything: Build's record is genuine, the digest list is the one Build attested,
     and the list has the right format. Returns (policy, digest-object, the verified statement of Build's record).
     Signs nothing and calls no tool."""
-    # two clearly named inputs: --template makes the per-tag policy here (the production Sign job), --policy is a finished one
-    # (the dry run's own policy.json); exactly one is given
+    # two clearly named inputs: --template makes the per-tag policy here (the production Sign job), --policy is a
+    # finished one; exactly one is given
     pol = make_policy_from_template(a, a.template) if a.template else load_json(a.policy, "policy")
     if "release_key" not in pol:
         refuse("sign", "--policy must be a finished policy; a template goes to --template")
@@ -1258,11 +968,9 @@ def check_build_record(a):
         refuse("sign", "digest file is missing or unreadable (format)")
     # a snapshot version in the list: refused before any signature check, from the bytes read once (REQ-CHAIN-004-AC15)
     chain_items.check_digest_bytes("build", d_bytes)
-    # Build's record first, as stage build, under the policy's build identity (a dry-run policy is allowed for this)
-    pol_b = dict(pol)
-    pol_b.pop("dry_run", None)
+    # Build's record first, as stage build, under the policy's build identity
     with tempfile.TemporaryDirectory() as tmp:
-        stmt, payload, dsse = verify_record(pol_b, "build", a.build_record, tmp)
+        stmt, payload, dsse = verify_record(pol, "build", a.build_record, tmp)
     digests = parse_digest_bytes(d_bytes)     # the format before the attestation: a hand-made list is refused as one
     if product_digest(typed_subjects("sign", stmt)) != hashlib.sha256(d_bytes).hexdigest():
         refuse("sign", "digest list differs from the digests Build attested (its digest does not match the record's product subject)")
@@ -1313,12 +1021,12 @@ RELEASE_KEY_REF = "awskms:///alias/fosterstack-release-signing"
 KMS_KEY_REF = re.compile(r"awskms:///([A-Za-z0-9:/_.-]+)")
 
 
-def provenance_statement(pol, obj, dry, byproducts):
+def provenance_statement(pol, obj, byproducts):
     """The SLSA v1 provenance Sign signs: what was built (the digests), from which commit and run (GitHub's own variables)."""
     repo, ref = pol["repository"], pol.get("ref", "")
     site = "https://github.com/" + repo
     run_url = "%s/%s/actions/runs/%s" % (os.environ.get("GITHUB_SERVER_URL", "https://github.com"), repo, os.environ.get("GITHUB_RUN_ID", "0"))
-    commit = os.environ.get("GITHUB_SHA", "")
+    commit = os.environ.get("RELEASE_COMMIT", "")
     # the calling workflow is the one GitHub names for this run, and it must be release.yml at the policy's ref: Sign
     # writes what it was
     # told, never a constant, so a run of another workflow (or of release.yml at another ref) cannot produce a
@@ -1341,8 +1049,6 @@ def provenance_statement(pol, obj, dry, byproducts):
                            "metadata": {"invocationId": run_url}, "byproducts": byproducts},
         },
     }
-    if dry:
-        statement["predicate"]["dryRun"] = True
     return statement
 
 
@@ -1970,7 +1676,7 @@ def cmd_sign_record(a):
 
 
 # the files Sign writes into its output folder: on a refusal exactly these, and the folder Sign made, are removed
-OWN_FILES = ("provenance.bundle.json", "provenance.json", "provenance.rekor.json", "DRY-RUN")
+OWN_FILES = ("provenance.bundle.json", "provenance.json", "provenance.rekor.json")
 
 
 def require_fresh_out(out):
@@ -2006,19 +1712,18 @@ def cmd_sign(a):
         refuse("sign", "sign requires --check: the check comes before the signature")
     require_fresh_out(a.out)
     pol, obj, build_stmt = check_build_record(a)
-    dry = bool(pol.get("dry_run"))
-    # GITHUB_SHA and GITHUB_RUN_ID are written into the signed provenance, so Sign refuses (before KMS is asked and
+    # RELEASE_COMMIT and GITHUB_RUN_ID are written into the signed provenance, so Sign refuses (before KMS is asked and
     # before an output folder is made) a commit that is not 40 lowercase hex and a run id that is not a number,
     # rather than signing the defaults "" and "0"
-    if not re.fullmatch(r"[0-9a-f]{40}", os.environ.get("GITHUB_SHA", "")):
-        refuse("sign", "provenance: GITHUB_SHA is not a 40-hex commit")
+    if not re.fullmatch(r"[0-9a-f]{40}", os.environ.get("RELEASE_COMMIT", "")):
+        refuse("sign", "provenance: RELEASE_COMMIT is not a 40-hex commit")
     if not re.fullmatch(r"[0-9]+", os.environ.get("GITHUB_RUN_ID", "")):
         refuse("sign", "provenance: GITHUB_RUN_ID is not a run number (digits)")
     byproducts = sbom_byproducts(build_stmt, a.items)       # before KMS is asked and before an output folder is made
     signing_config = os.path.join(os.path.dirname(os.path.abspath(a.template or a.policy)), "cosign-signing-config.json")
     with tempfile.TemporaryDirectory() as tmpd:
         sp = os.path.join(tmpd, "statement.json")
-        statement = provenance_statement(pol, obj, dry, byproducts)
+        statement = provenance_statement(pol, obj, byproducts)
         with open(sp, "w") as f:
             json.dump(statement, f, sort_keys=True)
         # KA-0: after every other refusal, before the output folder is made and before KMS is asked to sign
@@ -2036,26 +1741,20 @@ def cmd_sign(a):
             # anything else in the self-check (openssl failing, a file that cannot be written) is a refusal too, never a traceback
             remove_own_out(a.out)
             refuse("sign", "the check of the provenance Sign wrote could not run: %s" % str(ex)[:200])
-        if dry:
-            with open(os.path.join(a.out, "DRY-RUN"), "w") as f:
-                f.write("dry run: Release can never accept this record\n")
     print("ok")
 
 
-# ---- sign-records (the Witness move; owner Oct 22): Sign's check-and-stage step for the building jobs' local records ---------------------------------------
-# Build and Rebuild record under Witness with a throwaway key inside their jobs; those records are UNTRUSTED. This step is the check that comes before Sign re-signs the
-# payloads with the release key: it signs nothing, calls no tool and reads no token. A shell step of the Sign job
-# signs each staged payload and `verify` checks the result.
-SR_STEPS = {"build": ("apk", "build"), "rebuild": ("rapk", "rebuild"), "check": CHECK_RECORDS, "release": ("release-verify", "release-publish")}
-SR_CHECK_FOLDER = {"witness-" + n: n for n in CHECK_RECORDS}     # Check's three record folders, each named for its one step
-SR_CHECK_NAMES = ["%s/%s" % (r, f) for r in CHECK_RUNNERS for f in SR_CHECK_FOLDER]     # a Check record is named <runner>/<folder>: both runners make the same three folders
-SR_CHECK_GROUPS = tuple(("check-results-" + r, ["%s/%s" % (r, f) for f in SR_CHECK_FOLDER]) for r in CHECK_RUNNERS)     # (artifact folder under --artifacts-dir, the records whose products it carries)
-SR_CHECK_PREFIX = "check-results/"
-SR_DATA = ("digests.json", "items.json", "verdict.json")
-SR_REQUIRED = {"build": ("digests.json", "items.json"), "rebuild": ("verdict.json",)}
-# a data file's product name is its path from the repository root: Build's three sit at the root, Rebuild's verdict in
-# witness-rebuild/; matched in full, never by basename
-SR_PATH = {"verdict.json": "witness-rebuild/verdict.json"}
+# ---- sign-records (the Witness move; owner Oct 22): Sign's check-and-stage step for the building jobs' local records
+# --------------------------------------- Build's jobs record under Witness with a throwaway key inside their jobs;
+# those records are UNTRUSTED. This step is the check that comes before Sign re-signs the payloads with the release
+# key: it signs nothing, calls no tool and reads no token. A shell step of the Sign job signs each staged payload and
+# `verify` checks the result.
+SR_STEPS = {"build": ("apk", "build", "scanners"), "release": ("release-verify", "release-publish")}
+SR_DATA = ("digests.json", "items.json")
+SR_REQUIRED = {"build": ("digests.json", "items.json"), "scanners": ("check-results/govulncheck.json",)}
+# the two OCI layouts never reach Sign: they are bound by digest, when compare pushes them to the registry and reads
+# the digest back
+SR_NOT_RECEIVED = ("out/production/", "out/fips/")
 # Witness 0.12.0 writes these five attestors and no other; command-run holds what ran, its stdout and stderr and its
 # exit code
 SR_ATTESTORS = ("environment", "git", "material", "command-run", "product")
@@ -2063,10 +1762,9 @@ GIT_COMMIT_PREFIX = "https://witness.dev/attestations/git/v0.1/commithash:"
 ATTESTOR_URI = re.compile(r"https://witness\.dev/attestations/([a-z-]+)/v0\.1")
 
 
-def sr_record_name(stage, rec_dir):
-    """The name of a record directory: its own name, and for Check <runner>/<folder>, so the two runners' folders of one name never meet."""
-    parts = rec_dir.rstrip("/").split("/")
-    return "/".join(parts[-2:]) if stage == "check" else parts[-1]
+def sr_record_name(rec_dir):
+    """The name of a record directory: its own name."""
+    return rec_dir.rstrip("/").split("/")[-1]
 
 
 def sr_received(stage, rec_dir, art_dir, name):
@@ -2080,7 +1778,7 @@ def sr_received(stage, rec_dir, art_dir, name):
             continue
         if n not in SR_DATA:
             refuse(stage, "record: %s holds %s, which is neither the record (<step>-collection.local.json) nor a data file (%s)" % (name, n, " ".join(SR_DATA)))
-        got[SR_PATH.get(n, n)] = _sha256_bytes_of(path, stage, n)
+        got[n] = _sha256_bytes_of(path, stage, n)
     if art_dir:
         base = os.path.join(art_dir, name)
         if os.path.lexists(base):
@@ -2117,8 +1815,9 @@ def _sr_layout(stage, rec_dir, name):
         refuse(stage, "step: %s/%s is not a record of the %s stage (%s-collection.local.json)" % (name, fname, stage, " or ".join(steps)))
     step = m.group(1)
     for n in names:
-        if stage in ("check", "release") and n != fname:
-            refuse(stage, "record: %s holds %s: a %s record folder holds only its record (%s), nothing else is staged or signed" % (name, n, stage.capitalize(), fname))
+        if stage == "release" and n != fname:
+            refuse(stage, "record: %s holds %s: a release record folder holds only its record (%s), nothing else is "
+                          "staged or signed" % (name, n, fname))
         if n != fname and n not in SR_DATA:
             refuse(stage, "record: %s holds %s, which is neither the record (%s) nor a data file (%s)" % (name, n, fname, " ".join(SR_DATA)))
     return names, fname, step
@@ -2175,175 +1874,69 @@ def sr_check_record(stage, rec_dir, name, art_dir, commit, digests_sha, ref):
     for x in subs:
         if x["name"].startswith(PRODUCT_PREFIX):
             products.setdefault(x["name"][len(PRODUCT_PREFIX):], []).append(x["digest"].get("sha256"))
-    if step == "rapk" and art_dir and os.path.lexists(os.path.join(art_dir, name)):
-        refuse(stage, "rapk: %s has artifacts under %s, but Rebuild's apks never reach Sign" % (name, art_dir))
     if stage == "release":
         if name != "witness-" + step:
             refuse(stage, "record: the folder %s holds the %s record; Release's folders are %s, each named for its step" % (name, step, " ".join(sorted("witness-" + n for n in SR_STEPS["release"]))))
         if material_sha256(stage, stmt) != digests_sha:
             refuse(stage, "material: the %s record's file:witness-build/digests.json is not Build's attested digests.json (--digests)" % step)
-        return step, payload, [], {}
-    if stage == "check":
-        if SR_CHECK_FOLDER.get(name.rsplit("/", 1)[-1]) != step:
-            refuse(stage, "record: the folder %s holds the %s record; Check's folders are %s, each named for its step" % (name, step, " ".join(sorted(SR_CHECK_FOLDER))))
-        if material_sha256(stage, stmt) != digests_sha:
-            refuse(stage, "material: the %s record's file:witness-build/digests.json is not Build's attested digests.json (--digests)" % step)
-        return step, payload, [n for n in names if n != fname], {k: v for k, v in products.items() if k.startswith(SR_CHECK_PREFIX)}
+        return step, payload, []
     received = sr_received(stage, rec_dir, art_dir, name)
     wrong = sorted(n for n, h in received.items() if products.get(n) != [h])
     if wrong:
         refuse(stage, "digest: a received file is not a product of the record with the same sha256, or the record names it twice: %s" % " ".join(wrong))
     if step in SR_REQUIRED:
-        lacking = sorted(SR_PATH.get(n, n) for n in SR_REQUIRED[step] if SR_PATH.get(n, n) not in received or SR_PATH.get(n, n) not in products)
+        lacking = sorted(n for n in SR_REQUIRED[step] if n not in received or n not in products)
         if lacking:
             refuse(stage, "missing: %s must be a product of the %s record and be received: %s" % (step, step, " ".join(lacking)))
-    unreceived = [] if stage != "build" else sorted(n for n in products if n.startswith(("out/", "dist/")) and n not in received)
+    unreceived = sorted(n for n in products if n.startswith(("out/", "dist/")) and not n.startswith(SR_NOT_RECEIVED)
+                        and n not in received)
     if unreceived:
         refuse(stage, "missing: the record names build products under out/ or dist/ that Sign did not receive: %s" % " ".join(unreceived))
-    if stage == "rebuild":
-        if material_sha256(stage, stmt) != digests_sha:
-            refuse(stage, "material: the record's file:witness-build/digests.json is not Build's attested digests.json (--digests)")
-    return step, payload, [n for n in names if n != fname], {}
+    return step, payload, [n for n in names if n != fname]
 
 
-
-
-def sr_expected_many(stage, paths):
-    """One or more lists of the records the producing jobs made (Check has two: one per runner). The folder sets must be disjoint."""
-    merged = {}
-    for path in paths:
-        for folder, files in sr_expected(stage, path).items():
-            if folder in merged:
-                refuse(stage, "expect-digests: the folder %s is listed twice (%s)" % (folder, path))
-            merged[folder] = files
-    return merged
-
-
-def sr_expected(stage, path):
-    """The list of the records the Rebuild assemble job made, as a job output: {record folder: {file: "sha256:<hex>"}}. Returns {folder: {file: hex}}."""
-    try:
-        with open(path, "rb") as f:
-            exp = strict_json(f.read())
-    except (OSError, ValueError) as ex:
-        refuse(stage, "expect-digests: %s is missing or not JSON (%s)" % (path, type(ex).__name__))
-    ok = isinstance(exp, dict) and bool(exp)
-    for folder, files in (exp.items() if isinstance(exp, dict) else []):
-        ok = ok and isinstance(files, dict) and bool(files) and all(
-            isinstance(h, str) and SHA256_DIGEST.fullmatch(h) for h in files.values())
-    if not ok:
-        refuse(stage, "expect-digests: %s is not {record folder: {file: sha256:<64 hex>}} (non-empty)" % path)
-    return {folder: {n: h[len("sha256:"):] for n, h in files.items()} for folder, files in exp.items()}
-
-
-def sr_check_expected(stage, expected, rec_dirs):
-    """Every record folder Sign received must be exactly what the producing job listed: same folders, same files, same sha256 (no extra, no missing)."""
-    names = {sr_record_name(stage, d) for d in rec_dirs}
-    if names != set(expected):
-        refuse(stage, "expect-digests: the record folders received (%s) are not the ones the Rebuild job listed (%s)" % (" ".join(sorted(names)) or "none", " ".join(sorted(expected))))
-    for d in rec_dirs:
-        name = sr_record_name(stage, d)
-        if not os.path.isdir(d) or os.path.islink(d):
-            refuse(stage, "record: %r is not a distinct plain record directory" % d)
-        have = sorted(os.listdir(d))
-        if have != sorted(expected[name]):
-            refuse(stage, "expect-digests: %s holds %s, the Rebuild job listed %s" % (name, " ".join(have) or "no file", " ".join(sorted(expected[name]))))
-        for n in have:
-            path = os.path.join(d, n)
-            if os.path.islink(path) or not os.path.isfile(path):
-                refuse(stage, "record: %s/%s is not a regular file (a link or a folder in a record directory)" % (name, n))
-            if _sha256_bytes_of(path, stage, n) != expected[name][n]:
-                refuse(stage, "expect-digests: %s/%s is not the file the Rebuild job made (sha256 differs)" % (name, n))
-
-
-def sr_check_results(stage, art_dir, products):
-    """Check's results: each record folder group has its artifact folder under --artifacts-dir (check-results-<runner> for the three records of that runner). Every
-    file received must be a product `check-results/<path>` of exactly one record of its group with the same sha256, and every such product the records name must be received; products
-    elsewhere in the repository (a log in a scratch folder) are not Sign's concern, as for Build."""
-    if not art_dir:
-        refuse(stage, "artifacts: --artifacts-dir is required for the check stage (the check-results artifacts)")
-    for art, folders in SR_CHECK_GROUPS:
-        base = os.path.join(art_dir, art)
-        if not os.path.isdir(base) or os.path.islink(base):
-            refuse(stage, "artifacts: %s is missing or not a plain folder under %s" % (art, art_dir))
-        def walk_failed(ex):
-            refuse(stage, "unreadable: %s (%s)" % (ex.filename, type(ex).__name__))
-        links, got = [], {}
-        for here, dirs, files in os.walk(base, onerror=walk_failed):
-            for n in dirs + files:
-                if os.path.islink(os.path.join(here, n)):
-                    links.append(os.path.relpath(os.path.join(here, n), base))
-        if links:
-            refuse(stage, "symlink: %s" % " ".join(sorted(links)))
-        for here, _dirs, files in os.walk(base, onerror=walk_failed):
-            for n in files:
-                full = os.path.join(here, n)
-                got[SR_CHECK_PREFIX + os.path.relpath(full, base)] = _sha256_bytes_of(full, stage, n)
-        named = {}
-        for f in folders:
-            for pn, hs in products[f].items():
-                if pn in named or len(hs) != 1:
-                    refuse(stage, "digest: the product %s is named twice in the records of %s" % (pn, art))
-                named[pn] = hs[0]
-        wrong = sorted(n for n, h in got.items() if named.get(n) != h)
-        if wrong:
-            refuse(stage, "digest: a received file of %s is not a product of its records with the same sha256: %s" % (art, " ".join(wrong)))
-        lacking = sorted(n for n in named if n not in got)
-        if lacking:
-            refuse(stage, "missing: the records of %s name products that were not received: %s" % (art, " ".join(lacking)))
 
 
 def cmd_sign_records(a):
     stage = a.stage
     require_fresh_out(a.out)
-    make_policy_from_template(a, a.template)                    # the same policy gate as `sign --check`: a pushed tag, or a workflow_dispatch on a branch (the dry run)
-    commit = os.environ.get("GITHUB_SHA", "")
+    make_policy_from_template(a, a.template)                    # the same policy gate as `sign --check`
+    commit = os.environ.get("RELEASE_COMMIT", "")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
-        refuse(stage, "commit: GITHUB_SHA is not a 40-hex commit")
+        refuse(stage, "commit: RELEASE_COMMIT is not a 40-hex commit")
     digests_sha = _sha256_bytes_of(a.digests, stage, "--digests")
-    if stage in ("rebuild", "check") and not a.expect_digests:
-        refuse(stage, "expect-digests: --expect-digests FILE is required for the %s stage (the producing job's list of the records it made)" % stage)
-    if stage == "release":
-        for flag, given in (("--expect-digests", a.expect_digests), ("--artifacts-dir", a.artifacts_dir)):
-            if given:
-                refuse(stage, "flag: %s is not taken by the release stage" % flag)
-    if stage == "rebuild" and len(a.expect_digests) != 1:
-        refuse(stage, "expect-digests: the rebuild stage takes exactly one list")
-    if stage in ("rebuild", "check"):
-        sr_check_expected(stage, sr_expected_many(stage, a.expect_digests), a.record_dir)   # before any record is read: a folder that is not what the Rebuild job made is never parsed
-    seen, plan, check_products = set(), [], {}
+    if stage == "release" and a.artifacts_dir:
+        refuse(stage, "flag: --artifacts-dir is not taken by the release stage")
+    seen, plan = set(), []
     for rec_dir in a.record_dir:
-        name = sr_record_name(stage, rec_dir)
-        if name in seen or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*(/[A-Za-z0-9][A-Za-z0-9._-]*)?", name) or ("/" in name) != (stage == "check") or not os.path.isdir(rec_dir) or os.path.islink(rec_dir):
+        name = sr_record_name(rec_dir)
+        # accepts: witness-build, witness-apk-ubuntu-24.04-arm; refuses: .hidden, a/b, an empty name
+        if (name in seen or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name) or not os.path.isdir(rec_dir)
+                or os.path.islink(rec_dir)):
             refuse(stage, "record: %r is not a distinct plain record directory" % rec_dir)
         seen.add(name)
-        step, payload, data, prods = sr_check_record(stage, rec_dir, name, a.artifacts_dir, commit, digests_sha,
-                                                     os.environ.get("GITHUB_REF", ""))
+        step, payload, data = sr_check_record(stage, rec_dir, name, a.artifacts_dir, commit, digests_sha,
+                                              os.environ.get("GITHUB_REF", ""))
         plan.append((rec_dir, name, step, payload, data))
-        check_products[name] = prods
     if stage == "release":
         want = ["witness-" + n for n in SR_STEPS["release"]]
         if sorted(seen) != sorted(want):
             refuse(stage, "record: the release stage's records are exactly %s, got %s" % (" ".join(sorted(want)), " ".join(sorted(seen))))
-    if stage == "check":
-        if sorted(seen) != sorted(SR_CHECK_NAMES):
-            refuse(stage, "record: Check's records are exactly %s, got %s" % (" ".join(sorted(SR_CHECK_NAMES)), " ".join(sorted(seen))))
-        sr_check_results(stage, a.artifacts_dir, check_products)
     make_out(a.out)
     try:
-        plans = {}     # the staged tree each plan.txt belongs to: the root of Build's and Rebuild's, one tree per runner for Check
+        lines = []
         for rec_dir, name, step, payload, data in plan:
-            group, _, folder = name.rpartition("/")
             os.makedirs(os.path.join(a.out, name))
-            with open(os.path.join(a.out, name, step + "-collection.payload"), "wb") as f:
+            payload_path = os.path.join(a.out, name, step + "-collection.payload")
+            with open(payload_path, "wb") as f:
                 f.write(payload)
             for n in data:
                 with open(os.path.join(rec_dir, n), "rb") as src, open(os.path.join(a.out, name, n), "wb") as dst:
                     dst.write(src.read())
-            plans.setdefault(group, []).append("%s\t%s" % (os.path.join(a.out, name, step + "-collection.payload"), os.path.join("signed", group, folder, step + "-collection.json")))
-        for group, group_lines in plans.items():
-            with open(os.path.join(a.out, group, "plan.txt"), "w") as f:      # the list the signing step reads: it signs exactly these payloads and refuses any other
-                f.write("\n".join(group_lines) + "\n")
-        lines = [line for group_lines in plans.values() for line in group_lines]
+            lines.append("%s\t%s" % (payload_path, os.path.join("signed", name, step + "-collection.json")))
+        # the list the signing step reads: it signs exactly these payloads and refuses any other
+        with open(os.path.join(a.out, "plan.txt"), "w") as f:
+            f.write("\n".join(lines) + "\n")
     except OSError as ex:
         shutil.rmtree(a.out, ignore_errors=True)
         refuse(stage, "staging: cannot write %s (%s)" % (a.out, type(ex).__name__))
@@ -2569,9 +2162,8 @@ def build_parser():
     ps = pm.add_subparsers(dest="sub", required=True)
     m = ps.add_parser("make")
     m.add_argument("--template", required=True)
-    g = m.add_mutually_exclusive_group(required=True)
-    g.add_argument("--tag")
-    g.add_argument("--ref")
+    m.add_argument("--tag")
+    m.add_argument("--ref")
     m.add_argument("--out", required=True)
     v = sub.add_parser("verify")
     v.add_argument("--policy", required=True)
@@ -2590,8 +2182,9 @@ def build_parser():
         s.add_argument("--digests", required=True)
         s.add_argument("--build-record", required=True)
         which = s.add_mutually_exclusive_group(required=True)
-        which.add_argument("--template")   # the committed release-policy template: the per-tag policy is made here from GITHUB_REF
-        which.add_argument("--policy")     # a finished policy (the dry run's policy.json)
+        # the committed release-policy template: the policy is made here from the run's ref and RELEASE_TAG
+        which.add_argument("--template")
+        which.add_argument("--policy")     # a finished policy
     sg = sub.add_parser("sign-record")
     sg.add_argument("--payload", required=True)      # the staged statement, signed byte for byte
     sg.add_argument("--out", required=True)          # the record to write; its Rekor entries file is written beside it
@@ -2629,7 +2222,6 @@ def build_parser():
     sr.add_argument("--out", required=True)
     sr.add_argument("--record-dir", action="append", required=True)
     sr.add_argument("--artifacts-dir")
-    sr.add_argument("--expect-digests", action="append")
     st = sub.add_parser("stage-start")
     st.add_argument("--stage", required=True)
     st.add_argument("--previous", required=True)
@@ -2645,20 +2237,8 @@ def build_parser():
     bc = sub.add_parser("bind-check")
     bc.add_argument("--policy", required=True)
     bc.add_argument("--record", required=True)
-    bc.add_argument("--digests", required=True)
     bc.add_argument("--file", required=True)
     bc.add_argument("--product", required=True)
-    ap = sub.add_parser("apk-compare")
-    ap.add_argument("--policy", required=True)
-    ap.add_argument("--record", required=True)       # Rebuild's signed collection: its digest list must be Build's
-    ap.add_argument("--file", required=True)
-    ap.add_argument("--digests", required=True)
-    ap.add_argument("--rapk", action="append")       # the signed rapk records, one per witness: the apk digests
-    ap.add_argument("--build-apk", action="append")  # Build's signed apk records, one per runner: the whole-file digests Rebuild's must equal
-    cl = sub.add_parser("check-list")
-    cl.add_argument("--policy", required=True)
-    cl.add_argument("--digests", required=True)
-    cl.add_argument("--dir", required=True)
     ac = sub.add_parser("actions")
     ac.add_argument("workflow")
     ac.add_argument("--allowed", required=True)
@@ -2677,13 +2257,6 @@ def build_parser():
     hm.add_argument("--policy")
     hv = sub.add_parser("hostile-verdict")
     hv.add_argument("results")
-    rp = sub.add_parser("rc-proof")
-    rp.add_argument("--marker", required=True)
-    rp.add_argument("--commit", required=True)
-    rp.add_argument("--repo", default=".")
-    rp.add_argument("--records", required=True)
-    rp.add_argument("--template", required=True)
-    rp.add_argument("--repository", required=True)      # owner/name of the repository the rc run ran in (GITHUB_REPOSITORY of the caller)
     chain_items.add_parsers(sub)
     return p
 
@@ -2703,10 +2276,6 @@ def main(argv):
             cmd_stage_start(a)
         elif a.cmd == "bind-items":
             cmd_bind_items(a)
-        elif a.cmd == "apk-compare":
-            cmd_apk_compare(a)
-        elif a.cmd == "check-list":
-            cmd_check_list(a)
         elif a.cmd == "bind-check":
             cmd_bind_check(a)
         elif a.cmd == "kms-sign":
@@ -2735,8 +2304,6 @@ def main(argv):
             chain_hostile.cmd_hostile_material(a)
         elif a.cmd == "hostile-verdict":
             chain_hostile.cmd_hostile_verdict(a)
-        elif a.cmd == "rc-proof":
-            cmd_rc_proof(a)
     except Refuse as r:
         print("refused at %s: %s" % (r.stage, r.reason), file=sys.stderr)
         sys.exit(1)

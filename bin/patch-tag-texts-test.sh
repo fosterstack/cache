@@ -97,7 +97,7 @@ exit 0
         git(r, "update-ref", "refs/tags/v0.3.1", git(r, "hash-object", "-t", "tag", "-w", "--stdin", inp=body))
     else:
         git(r, "tag", "v0.3.1")
-    e = dict(ENV, PATH=r + "/stub:" + ENV["PATH"], GH_TOKEN="x", GITHUB_REF_NAME="v0.3.1", LOGF=r + "/log")
+    e = dict(ENV, PATH=r + "/stub:" + ENV["PATH"], GH_TOKEN="x", RELEASE_TAG="v0.3.1", LOGF=r + "/log")
     p = subprocess.run(["bash", "-c", "set -euo pipefail\nrel=v0.3.1\n" + (stage if stage_block is None else stage_block)], cwd=r, env=e, capture_output=True, text=True)
     if p.returncode == 0: p = subprocess.run(["bash", "bin/release-assets.sh"], cwd=r, env=e, capture_output=True, text=True)
     log = open(r + "/log").read() if os.path.exists(r + "/log") else ""
