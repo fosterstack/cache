@@ -178,7 +178,8 @@ ALLOW_PATTERNS=(
   # ecosystem in dependabot.yml.
   '^\.github/agent/pip-requirements\.txt$'
 
-  # Test inputs under .github/agent/fixtures: recorded advisory JSON, and the tiny Go modules that produced the real govulncheck fixtures.
+  # Test inputs under .github/agent/fixtures: recorded advisory JSON, and the tiny Go modules that produced the real
+  # govulncheck fixtures.
   '^\.github/agent/fixtures/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.json$'
   # The fixture modules are stored ENTIRELY as .fixture files — go.mod.fixture / go.sum.fixture
   # AND the sources as *.go.fixture — and materialized into a throwaway temp module at test time
