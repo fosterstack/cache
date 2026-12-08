@@ -5,7 +5,7 @@
 sutc() {
   local f="$work/copy-$(printf '%s' "$*" | cksum | cut -d' ' -f1).sh"
   local o="file://$work/offline"
-  python3 - "$sut" "$f" arch="$1" TRIVY_BASE="$o" GRYPE_BASE="$o" SYFT_BASE="$o" SNYK_BASE="$o" OSV_BASE="$o" \
+  python3 - "$sut" "$f" arch="$1" GRYPE_BASE="$o" OSV_BASE="$o" \
     SBOMGEN_BASE="$o" SCOUT_BASE="$o" "${@:2}" <<'PY'
 import re, sys
 src, out = sys.argv[1:3]

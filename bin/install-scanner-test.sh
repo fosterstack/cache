@@ -30,14 +30,13 @@ check "unknown scanner rejected" 1 "unknown scanner.*PIPELINE failure" \
 
 # 2. Unsupported architecture is a labeled pipeline failure.
 check "unsupported arch rejected" 1 "unsupported architecture.*PIPELINE failure" \
-  bash "$(sutc mips)" trivy "$work/bin"
+  bash "$(sutc mips)" grype "$work/bin"
 
-# 3. Checksum mismatch is a labeled pipeline failure (bytes that do NOT
-#    match the pinned sha256). Serve a bogus asset over file://.
-mkdir -p "$work/rel/v0.74.0"
-echo "not the real trivy tarball" > "$work/rel/v0.74.0/trivy_0.74.0_Linux-64bit.tar.gz"
-check "trivy checksum mismatch rejected" 1 "checksum mismatch.*PIPELINE failure" \
-  bash "$(sutc x86_64 TRIVY_BASE=file://$work/rel)" trivy "$work/bin"
+# 3. trivy, syft and snyk are gone: each is refused like any unknown tool.
+for t in trivy syft snyk; do
+  check "$t is refused as an unknown scanner" 1 "unknown scanner '$t'.*PIPELINE failure" \
+    bash "$(sutc x86_64)" "$t" "$work/bin"
+done
 
 # 4. Download failure (asset absent) is a labeled pipeline failure.
 check "grype download failure rejected" 1 "download failed.*PIPELINE failure" \
@@ -67,14 +66,6 @@ check "inspector-sbomgen checksum mismatch rejected" 1 "checksum mismatch.*PIPEL
 check "inspector-sbomgen download failure rejected" 1 "download failed.*PIPELINE failure" \
   bash "$(sutc arm64 SBOMGEN_BASE=file://$work/nope)" inspector-sbomgen "$work/bin"
 
-# 4f. syft (the auditor's cataloguer; a pinned release binary since Sep 30's run-time build failed on sum.golang.org)
-#     checksum mismatch and download failure are labeled pipeline failures.
-mkdir -p "$work/syft/v1.52.0"
-echo "not the real syft tarball" > "$work/syft/v1.52.0/syft_1.52.0_linux_amd64.tar.gz"
-check "syft checksum mismatch rejected" 1 "checksum mismatch.*PIPELINE failure" \
-  bash "$(sutc x86_64 SYFT_BASE=file://$work/syft)" syft "$work/bin"
-check "syft download failure rejected" 1 "download failed.*PIPELINE failure" \
-  bash "$(sutc arm64 SYFT_BASE=file://$work/nope)" syft "$work/bin"
 # 4g. crane (the chain's pinned tool for digest reads; the weekly persona job installs it, handoff 0490). It has a literal asset address and no base-URL hook (advisor 2b
 #     ruling), so there is nothing to point at a local file: the contract is judged on the installer's text, and the shared verify() path is the one the cases above run.
 crane_block=$(awk '/^  crane\)$/{f=1} f{print} f&&/^    ;;$/{exit}' "$sut")
@@ -97,11 +88,13 @@ check "crane on an unsupported architecture is a labeled pipeline failure" 1 "un
   bash "$(sutc mips)" crane "$work/bin"
 # 4h. The old hooks are gone: the environment cannot change the architecture or a download address.
 check "INSTALL_SCANNER_ARCH in the environment has no effect" 1 "download failed.*PIPELINE failure" \
-  env INSTALL_SCANNER_ARCH=mips bash "$(sutc x86_64)" trivy "$work/bin"
-for v in TRIVY_BASE_URL TRIVY_BASE; do
+  env INSTALL_SCANNER_ARCH=mips bash "$(sutc x86_64)" grype "$work/bin"
+mkdir -p "$work/rel/v0.118.0"
+echo "not the real grype tarball" > "$work/rel/v0.118.0/grype_0.118.0_linux_amd64.tar.gz"
+for v in GRYPE_BASE_URL GRYPE_BASE; do
   check "$v in the environment has no effect (the bogus tarball it names is never fetched)" \
     1 "download failed.*PIPELINE failure" \
-    env "$v=file://$work/rel" bash "$(sutc x86_64)" trivy "$work/bin"
+    env "$v=file://$work/rel" bash "$(sutc x86_64)" grype "$work/bin"
 done
 if ! grep -qE 'INSTALL_SCANNER_ARCH|_BASE_URL' "$sut"; then
   echo "ok: the installer names no environment hook"; pass=$((pass+1))
@@ -110,11 +103,14 @@ else echo "FAIL: the installer still names INSTALL_SCANNER_ARCH or a _BASE_URL";
 usage=$(sed -n '/^# Usage: install-scanner\.sh </,/\[dest-dir\]$/p' "$sut" | sed 's/^# *//' | tr -d '\n' |
   sed -n 's/^Usage: install-scanner\.sh <\(.*\)> \[dest-dir\]$/\1/p')
 unlisted=
-for n in $(sed -n 's/^case "\$TOOL" in \(.*\)) ;; \*).*/\1/p' "$sut" | head -1 | tr '|' ' '); do
+# Reads 'case "$TOOL" in grype|go) ;;' as "grype go"; skips the bare 'case "$TOOL" in' of the arms.
+accepted="$(grep -m1 '^case "\$TOOL" in [a-z]' "$sut" | sed 's/^case "\$TOOL" in //; s/) ;;.*//' | tr '|' ' ')"
+for n in $accepted; do
   case "$n" in docker-scout-[0-9]*) n='docker-scout-<version>' ;; esac
   case "|$usage|" in *"|$n|"*) ;; *) unlisted="$unlisted $n" ;; esac
 done
-if [ -n "$usage" ] && [ -z "$unlisted" ]; then echo "ok: the usage line lists every subcommand"; pass=$((pass+1))
+if [ -z "$accepted" ]; then echo "FAIL: the usage check read no subcommand names from the installer"; fail=$((fail+1))
+elif [ -n "$usage" ] && [ -z "$unlisted" ]; then echo "ok: the usage line lists every subcommand"; pass=$((pass+1))
 else echo "FAIL: the usage line lacks:${unlisted:- (no usage line found)}"; fail=$((fail+1)); fi
 # 5. No arg is a labeled pipeline failure (empty tool).
 check "missing scanner arg rejected" 1 "unknown scanner.*PIPELINE failure" \
@@ -140,7 +136,7 @@ sed -n '/^case "\$TOOL" in$/,/^esac$/p' "$sut" > "$work/dispatch2.sh"
 { echo 'pipeline_fail() { echo "::error::PIPELINE failure: $*" >&2; exit 1; }'; echo 'TOOL=bogus'
   cat "$work/dispatch2.sh"; echo 'echo fell-through'; } > "$work/dispatch2-run.sh"
 check "second dispatch rejects an unknown scanner" 1 "unknown scanner" bash "$work/dispatch2-run.sh"
-names="$(grep -m1 '^case "\$TOOL" in trivy' "$sut" | sed 's/^case "\$TOOL" in //; s/) ;;.*//' | tr '|' '\n')"
+names="$(grep -m1 '^case "\$TOOL" in [a-z]' "$sut" | sed 's/^case "\$TOOL" in //; s/) ;;.*//' | tr '|' '\n')"
 arms="$(grep -E '^  [a-z][a-z0-9|.-]*\)$' "$work/dispatch2.sh" | tr -d ' )' | tr '|' '\n')"
 missing="$(grep -vxFf <(echo "$arms") <<<"$names" | tr '\n' ' ')"
 if [ -n "$names" ] && [ -z "$missing" ]; then

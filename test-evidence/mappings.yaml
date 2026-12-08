@@ -98,7 +98,7 @@ mappings:
       - { type: manual, ref: "v0.1.0 anonymous-pull verification (cache PR #28 body): all six published tags returned HTTP 200 to a fresh anonymous registry token, 2026-09-07; the release.yml gate now enforces it before undrafting" }
   - ac: REQ-REL-003-AC1
     evidence:
-      - { type: inspection, ref: ".vex/fosterstack-cache.openvex.json is the one VEX document: Check's scan applies it to Grype and to OSV-Scanner (bin/check-scan.sh, REQ-CHAIN-006-AC4; the AC4 cases of bin/chain-check-scripts-test.sh refuse an ignore that is not a VEX rule) and the published-release rescan in main-candidate-rescan.yml consumes it (merged from daily-rescan.yml; the v0.1.0 one-shot ran as run 34551059239); .grype.yaml ignore list empty since 2026-09-10 (PR #44)" }
+      - { type: inspection, ref: ".vex/fosterstack-cache.openvex.json is the one VEX document: the release workflow's scan job (.github/workflows/release.yml) hands the tagged commit's copy to bin/panel.py tally --gate, which filters every scanner result against it; CI's scans apply it to Grype (bin/grype-scan.sh) and to OSV-Scanner (bin/check-osv-vex.py); .grype.yaml ignore list empty since 2026-09-10 (PR #44)" }
   - ac: REQ-LIC-001-AC1
     evidence:
       - { type: manual, ref: "LICENSE is MIT; v0.1.0 artifact inventory shows one public channel, no gated artifact, no license-key gate (verified 2026-09-11)" }
@@ -975,9 +975,6 @@ mappings:
     evidence:
       - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
   - ac: REQ-CHAIN-006-AC16
-    evidence:
-      - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
-  - ac: REQ-CHAIN-006-AC15
     evidence:
       - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
   - ac: REQ-CHAIN-007-AC2
