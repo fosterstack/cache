@@ -1466,8 +1466,11 @@ def graph(path):
             msteps = job.get("steps") or []
             tok = [st for st in msteps if str(st.get("uses", "")).startswith("actions/create-github-app-token@")]
             if len(tok) != 1 or (tok[0].get("with") or {}).get("repositories") != "cache" or (tok[0].get("with") or {}).get("permission-contents") != "write" \
-                    or set(tok[0].get("with") or {}) - {"app-id", "private-key", "repositories", "permission-contents"}:
-                bad.append("merge must mint the release-merge App's token for repository cache alone with permission-contents write (and no other permission), got %s" % [t.get("with") for t in tok])
+                    or set(tok[0].get("with") or {}) - {"app-id", "private-key", "repositories", "permission-contents",
+                                                                        "permission-workflows"}:
+                bad.append("merge must mint the release-merge App's token for repository cache alone with "
+                           "permission-contents write and permission-workflows write "
+                           "(and no other permission), got %s" % [t.get("with") for t in tok])
             runs = "\n".join(st.get("run") or "" for st in msteps)
             into_main = [l for l in runs.split("\n") if "bin/release-merge.sh" in l and re.search(r"release-merge\.sh\s+main\b", l)]
             into_develop = [l for l in runs.split("\n") if "bin/release-merge.sh" in l and re.search(r"release-merge\.sh\s+develop\b", l)]

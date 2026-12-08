@@ -828,6 +828,40 @@ passfam "feature/x" "REQ-REL-009: the patch tag signer, the tag jobs judge and t
 runeach fail "feature/x" "REQ-REL-009: tag signer near-miss siblings refused" "bin/tag-sign.sh" "bin/tag-sign-test.py" "bin/tag-sign.py.bak" "bin/chain-tag-jobs-judge.sh" "bin/chain-tag-jobs-test.py" "bin/patch-tag-texts-test.py"
 passfam "feature/x" "REQ-REL-009: the sign-tag step scripts and the patch decision script with its test" "bin/tag-sign-prepare.sh" "bin/tag-sign-kms.sh" "bin/patch-decide.py" "bin/patch-decide-test.sh"
 runeach fail "feature/x" "REQ-REL-009: near-miss siblings of the sign-tag step scripts and the patch decision script refused" "bin/tag-sign-prepare.py" "bin/tag-sign-kms.py" "bin/tag-sign-other.sh" "bin/tag-sign-prepare.sh.bak" "bin/Tag-Sign-Kms.sh" "bin/patch-decide.sh" "bin/patch-decide-test.py" "bin/patch-decide.py.bak" "bin/patch-decides.py" "bin/sub/patch-decide.py" "bin/patch-decide-other-test.sh"
+
+# the hotfix merge flow (v0.4): the release-merge scripts with their tests, the VERSION file and the tag signer's key
+passfam "feature/x" "v0.4: the release tag, candidate and merge scripts and their tests" \
+  "bin/release-tag-verify.sh" "bin/release-candidate-compare.sh" "bin/release-merge.sh" "bin/release-merge-hotfix.sh" \
+  "bin/release-tag-verify-test.sh" "bin/release-candidate-compare-test.sh" "bin/release-merge-test.sh" \
+  "bin/release-merge-hotfix-test.sh"
+passfam "feature/x" "v0.4: the VERSION file at the repo root" "VERSION"
+passfam "feature/x" "v0.4: the release tag signer's public key" ".github/policy/release_tag_signer"
+# .gitattributes is deleted from the repository (VERSION merges in the merge script) and must not come back
+runeach fail "feature/x" "v0.4: .gitattributes is not admitted" ".gitattributes"
+runeach fail "feature/x" "v0.4: VERSION in a subfolder is refused" "x/VERSION" "bin/VERSION" "build/VERSION"
+
+# the pre-commit hook itself, in a scratch repo that holds copies of the hook and the checker
+hk="$(mktemp -d -t allowlist-hook.XXXXXX)"
+src="$PWD"
+(
+  set -e
+  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
+  unset GITHUB_HEAD_REF GITHUB_REF_NAME GITHUB_REPOSITORY GITHUB_HEAD_REPO
+  git init -q -b feature/x "$hk"; cd "$hk"
+  mkdir -p .githooks bin; cp "$src/.githooks/pre-commit" .githooks/; cp "$src/bin/check-file-allowlist.sh" bin/
+  git config core.hooksPath .githooks
+  printf '0.4.0\n' > VERSION; git add VERSION; git commit -q -m one --no-verify
+  printf '0.4.1\n' > VERSION; git add VERSION
+  git commit -q -m "only VERSION" > "$hk/ok.out" 2>&1 || { echo "VERSION-only commit refused"; exit 1; }
+  echo secret > not-on-the-list.txt; git add not-on-the-list.txt
+  if git commit -q -m "stray file" > "$hk/no.out" 2>&1; then echo "stray file commit accepted"; exit 1; fi
+) > "$hk.log" 2>&1
+hrc=$?
+if [ "$hrc" -eq 0 ]
+then gp "hook: a commit that changes only VERSION is accepted, and a commit that adds an unlisted file is refused"
+else gf "hook: scratch-repo commits" "$(cat "$hk.log")"; fi
+[ -d "$hk" ] && rm -rf -- "$hk"; [ -f "$hk.log" ] && rm -f -- "$hk.log"
 # Deferred (not admitted until the PR that adds them): the vendored tree.
 
 echo "----"

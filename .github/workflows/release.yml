@@ -1066,7 +1066,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: mint the release-merge App's token (contents on cache only)
+      - name: mint the release-merge App's token (contents and workflows on cache only)
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -1074,6 +1074,7 @@ jobs:
           private-key: ${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}
           repositories: cache
           permission-contents: write
+          permission-workflows: write
       - name: merge the tagged commit into main, then main into develop
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
