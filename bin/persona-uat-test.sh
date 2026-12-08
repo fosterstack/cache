@@ -117,8 +117,9 @@
 #       The gradle/maven entrypoint models are the FAKE's (program first; the exact exit status and text of a real digest's failure cannot be checked offline).
 set -euo pipefail
 SEG_SHARDS=3
-# The cases each shard must pass: counted from the unsharded suite (690 in all) and checked by the gate, so a case that is skipped, run twice, moved out of its section or
-# made by another shard fails the step. A case added or removed changes a shard's number: the gate names it, and this line is updated with the case.
+# Each shard's pass count from a run of it (shard 1 passes 224 cases, shard 2 151, shard 3 315). The gate checks
+# them: a case skipped, run twice, moved out of its section or made by another shard fails the step. Adding or removing
+# a case changes a shard's number, the gate names it, and this line is updated with the case.
 SEG_CASES="224 151 315"
 SEG_DEADLINE=${PERSONA_UAT_SHARD_DEADLINE:-3000}   # seconds one shard may run; a hung shard is killed (its whole process group) and counts as failed (exit 124)
 # SHARDS. Run plain, this script runs the driver suite as SEG_SHARDS shards at once (PERSONA_UAT_SHARD=I/N each, below), prints their outputs one after the other and
