@@ -5046,13 +5046,13 @@ requirements:
       - id: REQ-REL-017-AC1
         given: "the file .github/workflows/release.yml"
         when: "its triggers are read"
-        then: "the push of a tag matching v*.*.* is the only event that starts a release (a candidate's git tag is X.Y.Z-g<12 hex>, with no v, so it never matches and needs no filter): there is no branch push and no schedule, and the one workflow_dispatch (the hotfix start, REQ-REL-018) runs only the jobs hotfix-check, sign-tag and cut and no other job but release-failed, which holds contents read and issues write and only opens the issue when the start failed; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
+        then: "the push of a tag matching v*.*.* is the only event that starts a release (a candidate's git tag is X.Y.Z-g<12 hex>, with no v, so it never matches and needs no filter): there is no branch push and no schedule, and the one workflow_dispatch (the hotfix start, REQ-REL-018) runs only the jobs hotfix-check, sign-tag and cut; workflow_call is still there for the snapshot callers only, and no job that signs, publishes, merges or holds a write token or an identity token runs in snapshot mode"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC2
         given: "release.yml on a tag push"
         when: "its job graph is read"
-        then: "verify is the first job of the tag path (it needs nothing); it holds exactly contents read, checks read and packages read, no id-token, no environment and no secret; Build (build-apk, build-assemble) holds nothing and runs beside it, on a tag push or a snapshot call, because a snapshot call skips verify and GitHub skips every job that follows a skipped job; every other job of the tag path needs verify, directly or through the jobs it needs (sign needs it directly); the jobs are hotfix-check, sign-tag and cut (the hotfix start, REQ-REL-018; none of them runs on a tag push), verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, scan, release-verify, release, merge, live-test-release and release-failed, plus rebuild-apk and rebuild-assemble that run in snapshot mode only"
+        then: "verify is the first job of the tag path (it needs nothing); it holds exactly contents read, checks read and packages read, no id-token, no environment and no secret; Build (build-apk, build-assemble) holds nothing and runs beside it, on a tag push or a snapshot call, because a snapshot call skips verify and GitHub skips every job that follows a skipped job; every other job of the tag path needs verify, directly or through the jobs it needs (sign needs it directly); the jobs are hotfix-check, sign-tag and cut (the hotfix start, REQ-REL-018; none of them runs on a tag push), verify, build-apk, build-assemble, sign, hostile-verify, hostile-verdict, check-govulncheck, check, sign-check, compare, scan, release-verify, release, merge, live-test-release, plus rebuild-apk and rebuild-assemble that run in snapshot mode only"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC3
@@ -5131,12 +5131,6 @@ requirements:
         given: "release.yml"
         when: "the job merge is read"
         then: "it needs release only; it runs in the environment release-merge with contents read, takes the installation token of that environment's own App (secrets RELEASE_MERGE_APP_ID and RELEASE_MERGE_APP_PRIVATE_KEY) for contents write on this repository alone, merges the tagged commit (not the branch tip) of release/vX.Y into main with bin/release-merge.sh incoming, then main into develop with keep; it holds no key, no identity token and no registry credential; no other job of any workflow names the environment release-merge or those two secrets, and the auditor App is on no bypass list (the hotfix's merge, REQ-REL-018-AC9, is this same job)"
-        verification: { method: ci-workflow, release_blocking: true }
-        status: approved
-      - id: REQ-REL-017-AC16
-        given: "a tag run of release.yml in which any job failed or the release job was cancelled"
-        when: "the run ends"
-        then: "the job release-failed (needs every job of the tag path) opens one issue naming the tag, the result and the run, and nothing retries; it holds contents read and issues write only"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-017-AC17
@@ -5250,12 +5244,6 @@ requirements:
         given: "release.yml"
         when: "the jobs verify and merge are read"
         then: "verify runs on a tag push only, and its output says whether the tag it accepted is a hotfix's (it is set only when verify found the hotfix branch); merge uses bin/release-merge-hotfix.sh when that output says hotfix, and the release path of REQ-REL-017 otherwise; merge never reads branch tips to decide, so a hotfix whose branch has moved or been deleted still goes into main, develop and the open release branch"
-        verification: { method: ci-workflow, release_blocking: true }
-        status: approved
-      - id: REQ-REL-018-AC11
-        given: "a hotfix start in which hotfix-check, sign-tag or cut failed"
-        when: "the run ends"
-        then: "release-failed opens one issue naming the branch, the failed stage and the run; its text says only what works: the hotfix is started again by running Release on main with the same branch, and that start replaces the unreleased tag and its draft release"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-018-AC12
