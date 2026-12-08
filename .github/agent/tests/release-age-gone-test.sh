@@ -18,7 +18,8 @@ py() { python3 -I - "$@"; }
 # docs/quality/traceability.md (it repeats requirements.yaml); requirements/requirements.yaml, whose origin line records
 # the removal; vendor/ is third-party Go source.
 self=.github/agent/tests/release-age-gone-test.sh
-git ls-files -z | grep -zvE "^(vendor/|$self\$|docs/quality/traceability\.md\$|requirements/requirements\.yaml\$)" >"$work/files"
+git ls-files -z |
+  grep -zvE "^(vendor/|$self\$|docs/quality/traceability\.md\$|requirements/requirements\.yaml\$)" >"$work/files"
 phrases='release[ -]age(?!-gone-test)|\bage hold\b|held pull request|rerun-held'
 : >"$work/hits"
 while IFS= read -r -d '' f; do
@@ -59,7 +60,7 @@ if dup: sys.exit("more than one entry for %r" % (dup,))
 PY
 
 # d (REQ-SUP-001-AC41): the github-actions and tools/govulncheck gomod entries are there (the last weekly), the root gomod entry keeps its weekly schedule and its one minor-patch group, no docker entry
-py .github/dependabot.yml >"$work/ac1" 2>&1 <<'PY' && ok "dependabot.yml: github-actions and govulncheck entries present, root gomod unchanged, no docker entry" || { bad "dependabot.yml: github-actions and govulncheck entries present, root gomod unchanged, no docker entry"; sed 's/^/     /' "$work/ac1"; }
+py .github/dependabot.yml >"$work/ac1" 2>&1 <<'PY' &&
 import sys, yaml
 u = {(e["package-ecosystem"], e["directory"]): e for e in yaml.safe_load(open(sys.argv[1]))["updates"]}
 for k in [("github-actions", "/"), ("gomod", "/tools/govulncheck")]:
@@ -69,6 +70,9 @@ r = u.get(("gomod", "/"))
 if not r or r["schedule"] != {"interval": "weekly"} or r.get("groups") != {"gomod-minor-patch": {"patterns": ["*"], "update-types": ["minor", "patch"]}}: sys.exit("root gomod entry changed")
 if any(k[0] == "docker" for k in u): sys.exit("a docker entry exists")
 PY
+  ok "dependabot.yml: github-actions and govulncheck entries present, root gomod unchanged, no docker entry" ||
+  { bad "dependabot.yml: github-actions and govulncheck entries present, root gomod unchanged, no docker entry";
+    sed 's/^/     /' "$work/ac1"; }
 
 # d (REQ-REL-014-AC2): the pin-age scan is deleted: no context pin-age in required-checks.json
 py .github/policy/required-checks.json >"$work/rc" 2>&1 <<'PY' && ok "required-checks.json names no context pin-age" || { bad "required-checks.json names no context pin-age"; sed 's/^/     /' "$work/rc"; }
