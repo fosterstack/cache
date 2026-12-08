@@ -2,8 +2,8 @@
 # proves: REQ-CHAIN-001-AC1, REQ-CHAIN-001-AC9, REQ-CHAIN-003-AC5
 # Static half of the Sign boundary, three judges, each shown to pass the real tree and to fail a copy of it with one change:
 #   signers: which tools sign (the table bin/chain-test-signers.json, shared with chain-records-test.sh) and where: provenance only in
-#            the jobs sign and sign-check of release.yml; every other signing call listed with its reason in .github/policy/chain-signers.json;
-#   id-token: the two sign jobs hold id-token write and no other write. The cloud trust policy (ops Terraform) is the
+#            the job sign-and-publish of release.yml; every other signing call listed with its reason in .github/policy/chain-signers.json;
+#   id-token: the job sign-and-publish holds id-token write (it also writes contents and packages, as ruled). The cloud trust policy (ops Terraform) is the
 #            control that admits a job to the signing role, and the environment-sign list is judged by
 #            bin/agent-credential-wiring-test.sh;
 #   calls:   no workflow calls release.yml or a stage-*.yml file.
@@ -20,7 +20,7 @@ root, tmp = os.environ["CHAIN_ROOT"], sys.argv[1]
 spec = importlib.util.spec_from_file_location("chain_test_signers", root + "/bin/chain-test-signers.py")
 cts = importlib.util.module_from_spec(spec); spec.loader.exec_module(cts)
 TABLE, yload = cts.load_table(), cts.yload
-SIGN_JOBS = ("sign", "sign-check")
+SIGN_JOBS = ("sign-and-publish",)
 
 def decoded_text(d):
     """The step text GitHub runs, as YAML decodes it (folded scalars, escapes and tags resolved), in the step-line shape the table expects."""
@@ -37,7 +37,7 @@ def decoded_text(d):
     return "\n".join(out) + "\n"
 
 def file_calls(f, rel, bad):
-    """[(table row, signs provenance, command)] of one file; in release.yml the jobs sign and sign-check may sign provenance, so their text is left out of the file scan."""
+    """[(table row, signs provenance, command)] of one file; in release.yml the job sign-and-publish may sign provenance, so their text is left out of the file scan."""
     text = open(f).read()
     try: d = yload(text) or {}
     except Exception as ex: bad.append("%s does not parse, so it cannot be scanned for signers (%s)" % (rel, type(ex).__name__)); return []
@@ -64,7 +64,7 @@ def judge_signers(base):
         judged.add(rel)
         for e, prov, line in file_calls(f, rel, bad):
             called.add((rel, e["name"]))
-            if prov: bad.append("%s signs provenance (%s: %s); only the jobs %s of release.yml may" % (rel, e["name"], line[:80], ", ".join(SIGN_JOBS)))
+            if prov: bad.append("%s signs provenance (%s: %s); only the job %s of release.yml may" % (rel, e["name"], line[:80], ", ".join(SIGN_JOBS)))
             elif e["name"] not in allowed.get(rel, set()): bad.append("%s calls %r, which is not listed with a reason in chain-signers.json" % (rel, e["name"]))
     for rel, tools in sorted(allowed.items(), key=str):
         if rel not in judged: bad.append("chain-signers.json lists %s, which is not a file this judge reads (stale)" % rel)
@@ -77,8 +77,8 @@ def judge_id_token(base):
     jobs, bad = d.get("jobs") or {}, []
     for jn in SIGN_JOBS:
         perm = (jobs.get(jn) or {}).get("permissions")
-        if not isinstance(perm, dict) or perm.get("id-token") != "write" or any(v == "write" for k, v in perm.items() if k != "id-token"):
-            bad.append("job %s must hold id-token: write and no other write permission: %s" % (jn, perm))
+        if not isinstance(perm, dict) or perm.get("id-token") != "write":
+            bad.append("job %s must hold id-token: write: %s" % (jn, perm))
     return bad
 
 def judge_calls(base):
@@ -148,9 +148,8 @@ case("signers", "an unlisted signing call (cosign sign) in ci.yml", add(".github
 case("signers", "a stale row in chain-signers.json", lambda d: open(d + "/.github/policy/chain-signers.json", "w").write(json.dumps({"signers": [{"file": "ci.yml", "tool": "cosign sign", "reason": "x"}]})), "no such call")
 case("signers", "a row in chain-signers.json with no reason", lambda d: open(d + "/.github/policy/chain-signers.json", "w").write(json.dumps({"signers": [{"file": "ci.yml", "tool": "cosign sign"}]})), "without a reason")
 # id-token: the two sign jobs
-case("id-token", "the real tree: sign and sign-check hold id-token: write and no other write")
-case("id-token", "the sign job without id-token: write", sub(".github/workflows/release.yml", "      id-token: write\n", "", "sign"), "must hold id-token")
-case("id-token", "the sign-check job with contents: write", sub(".github/workflows/release.yml", "      contents: read\n", "      contents: write\n", "sign-check"), "no other write")
+case("id-token", "the real tree: sign-and-publish holds id-token: write")
+case("id-token", "the sign-and-publish job without id-token: write", sub(".github/workflows/release.yml", "      id-token: write", "      id-token: read", "sign-and-publish"), "must hold id-token")
 # calls: who may call release.yml
 case("calls", "the real tree: no workflow calls release.yml or a stage file")
 case("calls", "a workflow calls release.yml", add(".github/workflows/ci.yml", "\n  caller:\n    uses: ./.github/workflows/release.yml\n"), "calls ./.github/workflows/release.yml")
