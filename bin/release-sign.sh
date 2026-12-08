@@ -49,7 +49,8 @@ for host in ghcr.io docker.io; do
   done
 done
 # cosign attach cannot write a Sigstore bundle (pinned cosign 3.1.3: "invalid payloadType"), so the bundle, with its Rekor entry, is the
-# one layer of an OCI referrer manifest in a layout, and crane push keeps the manifest's subject (skopeo does not maintain the referrers fallback tag).
+# one layer of an OCI referrer manifest in a layout, and crane push keeps the manifest's subject (skopeo does not
+# maintain the referrers fallback tag).
 # write_referrer_layout BUNDLE SUBJECT-MANIFEST-FILE DIGEST DIR
 write_referrer_layout() {
   local bundle=$1 subject=$2 digest=$3 dir=$4 type blobs layer manifest
