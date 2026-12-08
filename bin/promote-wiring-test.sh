@@ -492,10 +492,12 @@ def cleanup_case(st, branches, tags, versions, fail_tags=(), fail_versions=(), r
     s = scene({"branches": {b: {"sha": c * 40, "version": ""} for b, c in branches.items()},
                "tags": {t: c * 40 for t, c in tags.items()}, "fail_delete": list(fail_tags),
                "fail_versions": list(fail_versions),
-               "runs": [{"status": x[0], "head_sha": x[1] * 40, "display_title": "Promote " + x[-1] * 40} for x in runs],
+               "runs": [{"status": x[0], "head_sha": x[1] * 40, "display_title": "Promote " + x[-1] * 40}
+                        for x in runs],
                "versions": [{"id": i, "name": dg(i), "metadata": {"container": {"tags": t}}} for i, t, _ in vs]})
     for i, t, kids in vs:
-        if t and i not in no_manifest: manifest(s, CAND + "@" + dg(i), json.dumps({"manifests": [{"digest": dg(k)} for k in kids]}).encode())
+        if t and i not in no_manifest:
+            manifest(s, CAND + "@" + dg(i), json.dumps({"manifests": [{"digest": dg(k)} for k in kids]}).encode())
     return go(st, s, {"REPO": "fosterstack/cache", "GH_TOKEN": "tok"}), s
 def idseq(s):
     return [int(c["path"].rsplit("/", 1)[1]) for c in writes(s)
