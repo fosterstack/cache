@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-SUP-001-AC41, REQ-SUP-001-AC30, REQ-SUP-001-AC32
 # The owner's ruling of Nov 11 2026 removed the release-age hold: a pull request never waits for a version to age, and the pin scan measures no time. Proved on the
-# tracked files, with nothing run: (a) pin-age-check.py and (b) pin-audit.py hold none of the words of the removed hold, (c) the tag observer is gone and no tracked
+# tracked files, with nothing run: (c) the tag observer is gone and no tracked
 # file refers to it, (d) Dependabot carries no cooldown and one entry per ecosystem and directory, the pin-age scan is deleted (REQ-REL-014-AC2: no context pin-age), and no workflow holds actions: write.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -13,23 +13,13 @@ bad() { failn=$((failn+1)); echo "FAIL $1"; }
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 py() { python3 -I - "$@"; }
 
-# a, b: the two programs hold none of the words of the removed hold (this test names them, so it is not read)
-for f in .github/agent/supply-chain/pin-age-check.py .github/agent/supply-chain/pin-audit.py; do
-  for w in MIN_DAYS min-days rerun_held observations-out cosign-verify tag_observer; do
-    rc=0; grep -qF -- "$w" "$f" || rc=$?
-    if [ "$rc" -eq 1 ]; then ok "$f does not contain $w"
-    elif [ "$rc" -eq 0 ]; then bad "$f does not contain $w ($(grep -nF -- "$w" "$f" | head -2 | cut -c1-100 | tr '\n' '|'))"
-    else bad "$f can be read"; fi
-  done
-done
-
 # e: no tracked file names the removed hold, except the files that say it was removed (AC30)
 # Files that may name it, each with its reason: this test (it names the phrases it forbids); the generated
 # docs/quality/traceability.md (it repeats requirements.yaml); requirements/requirements.yaml, whose origin line records
-# the removal; the three suites whose headers say what the removal took out (pin-age-check, pin-audit and
-# s2-p2-time-exceptions); vendor/ is third-party Go source.
+# the removal; vendor/ is third-party Go source.
 self=.github/agent/tests/release-age-gone-test.sh
-git ls-files -z | grep -zvE "^(vendor/|$self\$|docs/quality/traceability\.md\$|requirements/requirements\.yaml\$|\.github/agent/tests/(pin-age-check|pin-audit|s2-p2-time-exceptions)-test\.sh\$)" >"$work/files"
+git ls-files -z |
+  grep -zvE "^(vendor/|$self\$|docs/quality/traceability\.md\$|requirements/requirements\.yaml\$)" >"$work/files"
 phrases='release[ -]age(?!-gone-test)|\bage hold\b|held pull request|rerun-held'
 : >"$work/hits"
 while IFS= read -r -d '' f; do
@@ -69,17 +59,21 @@ dup = sorted(k for k, n in c.items() if n > 1)
 if dup: sys.exit("more than one entry for %r" % (dup,))
 PY
 
-# d (REQ-SUP-001-AC41): the github-actions, pip and tools/govulncheck gomod entries are there (the last weekly), the root gomod entry keeps its weekly schedule and its one minor-patch group, no docker entry
-py .github/dependabot.yml >"$work/ac1" 2>&1 <<'PY' && ok "dependabot.yml: github-actions, pip and govulncheck entries present, root gomod unchanged, no docker entry" || { bad "dependabot.yml: github-actions, pip and govulncheck entries present, root gomod unchanged, no docker entry"; sed 's/^/     /' "$work/ac1"; }
+# d (REQ-SUP-001-AC41): the github-actions and tools/govulncheck gomod entries are there (the last weekly),
+# the root gomod entry keeps its weekly schedule and its one minor-patch group, no docker entry
+py .github/dependabot.yml >"$work/ac1" 2>&1 <<'PY' &&
 import sys, yaml
 u = {(e["package-ecosystem"], e["directory"]): e for e in yaml.safe_load(open(sys.argv[1]))["updates"]}
-for k in [("github-actions", "/"), ("pip", "/.github/agent"), ("gomod", "/tools/govulncheck")]:
+for k in [("github-actions", "/"), ("gomod", "/tools/govulncheck")]:
     if k not in u: sys.exit("no entry for %r" % (k,))
 if u[("gomod", "/tools/govulncheck")]["schedule"] != {"interval": "weekly"}: sys.exit("govulncheck entry is not weekly")
 r = u.get(("gomod", "/"))
 if not r or r["schedule"] != {"interval": "weekly"} or r.get("groups") != {"gomod-minor-patch": {"patterns": ["*"], "update-types": ["minor", "patch"]}}: sys.exit("root gomod entry changed")
 if any(k[0] == "docker" for k in u): sys.exit("a docker entry exists")
 PY
+  ok "dependabot.yml: github-actions and govulncheck entries present, root gomod unchanged, no docker entry" ||
+  { bad "dependabot.yml: github-actions and govulncheck entries present, root gomod unchanged, no docker entry";
+    sed 's/^/     /' "$work/ac1"; }
 
 # d (REQ-REL-014-AC2): the pin-age scan is deleted: no context pin-age in required-checks.json
 py .github/policy/required-checks.json >"$work/rc" 2>&1 <<'PY' && ok "required-checks.json names no context pin-age" || { bad "required-checks.json names no context pin-age"; sed 's/^/     /' "$work/rc"; }

@@ -30,7 +30,7 @@ d = yaml.safe_load(text)
 bad = []
 got = sorted((u.get("package-ecosystem"), u.get("directory")) for u in d.get("updates", []))
 want = sorted([("github-actions", "/"), ("gomod", "/"), ("gomod", "/tools/requirements"),
-               ("gomod", "/tools/govulncheck"), ("pip", "/" + sys.argv[1])])
+               ("gomod", "/tools/govulncheck")])
 if got != want:
     bad.append("update entries are %s, want %s" % (got, want))
 for u in d.get("updates", []):
@@ -56,11 +56,11 @@ for f in requirements/requirements.yaml docs/quality/traceability.md; do
     no "$f names a deleted workflow as a requirement's source: retire the requirement as retired ones are"
   else ok "$f names no deleted workflow as a source"; fi
 done
-lists="test-evidence/mappings.yaml $ag/supply-chain/pin-inventory.py bin/check-file-allowlist.sh"
+lists="test-evidence/mappings.yaml bin/check-file-allowlist.sh"
 gone='dependabot-screen|dependabot-auto-merge\.yml|dependabot-reviewer\.yml'
 if grep -qE "$gone" $lists; then
   no "a list still names a deleted file: $(grep -lE "$gone" $lists | tr '\n' ' ')"
-else ok "no list (mappings, pin-inventory, allowlist) names a deleted file"
+else ok "no list (mappings, allowlist) names a deleted file"
 fi
 
 echo "----"

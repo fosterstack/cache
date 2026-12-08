@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
-# bin/acceptance-gradle.sh: the Gradle remote-cache suite (REQ-GRADLE-001-AC1..AC4), extracted unchanged from acceptance.yml
-# (advisor ruling Q7; REQ-CHAIN-006-AC5). The server is already listening on localhost:18095: acceptance.yml starts it (from source,
-# or the candidate image), and in Check the Check acceptance wrapper starts the candidate from Build's tarball.
-# Before the steps, the wrapper jar is checked (preamble, not from acceptance.yml). Each step_NN below is the
+# bin/acceptance-gradle.sh: the Gradle remote-cache suite (REQ-GRADLE-001-AC1..AC4), extracted unchanged from the
+# old acceptance workflow
+# (advisor ruling Q7; REQ-CHAIN-006-AC5). The server is already listening on localhost:18095: the Check acceptance
+# wrapper starts the
+# candidate from Build's tarball.
+# Before the steps, the wrapper jar is checked (preamble, not from that workflow). Each step_NN below is the
 # `run:` body of that step, byte for byte, run in its own subshell with the step's working directory, as
 # GitHub runs a step (bash -eo pipefail, its own process): its exit, cd, variables and traps stay inside it, and the first failing
 # step stops the suite. Only errexit and pipefail are applied here, GitHub's default for a run step (no -u: the bodies never ran with it).
@@ -17,7 +19,7 @@ if [ "$(grep -c '' "$policy")" != 1 ] || [ "$(sed 's/^[0-9a-f]*//' "$policy")" !
   exit 1
 fi
 
-# acceptance.yml, job acceptance-gradle, step 6: gradlew build (cold — populates the remote cache) (working-directory bench/gradle-sample)
+# step 6: gradlew build (cold — populates the remote cache) (working-directory bench/gradle-sample)
 # --info so Gradle logs each task's cache key: the assertions below
 # verify the EXACT key of every expected task on the server, which
 # is environment-independent — a fresh runner also uploads Gradle's
@@ -30,7 +32,7 @@ cd bench/gradle-sample
   | tee /tmp/cold.log | { grep -E '> Task|BUILD' || true; }
 )
 
-# acceptance.yml, job acceptance-gradle, step 7: assert the cold build stored every expected task's entry
+# step 7: assert the cold build stored every expected task's entry
 # REQ-GRADLE-001-AC2 (cold half): every expected task's OWN cache
 # entry is on the server — verified key by key with HEAD (which does
 # not perturb the hit/miss counters) — and nothing was served from
@@ -53,7 +55,7 @@ hits=$(awk '/^fscache_cache_hits_total/ {print $2}' /tmp/metrics-cold.txt)
 [ "${hits:-0}" -eq 0 ] || { echo "::error::cold build had ${hits} hits against an empty cache" >&2; exit 1; }
 )
 
-# acceptance.yml, job acceptance-gradle, step 8: checksum the cold build's outputs (working-directory bench/gradle-sample)
+# step 8: checksum the cold build's outputs (working-directory bench/gradle-sample)
 # REQ-GRADLE-001-AC3: snapshot the compiled outputs so the warm
 # build's restored bytes can be proven identical, not assumed.
 step_08() (
@@ -62,20 +64,20 @@ find . -path '*/build/classes/*' -type f -print0 | sort -z | xargs -0 sha256sum 
 wc -l < /tmp/cold-outputs.sha256
 )
 
-# acceptance.yml, job acceptance-gradle, step 9: remove build outputs (simulate a fresh checkout) (working-directory bench/gradle-sample)
+# step 9: remove build outputs (simulate a fresh checkout) (working-directory bench/gradle-sample)
 step_09() (
 cd bench/gradle-sample
 find . -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +
 )
 
-# acceptance.yml, job acceptance-gradle, step 10: gradlew build (fresh checkout — must hit the remote cache) (working-directory bench/gradle-sample)
+# step 10: gradlew build (fresh checkout — must hit the remote cache) (working-directory bench/gradle-sample)
 step_10() (
 cd bench/gradle-sample
 ./gradlew build --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon --console=plain \
   | tee /tmp/gradle-second-build.log
 )
 
-# acceptance.yml, job acceptance-gradle, step 11: assert the exact expected tasks were restored from cache
+# step 11: assert the exact expected tasks were restored from cache
 # REQ-GRADLE-001-AC1: the EXACT expected task list restored FROM-CACHE
 # — not "at least one". An unexpected miss in this list fails; a task
 # appearing that is not in the list fails too, because it means the
@@ -93,7 +95,7 @@ if ! diff -u /tmp/expected-from-cache.txt /tmp/actual-from-cache.txt; then
 fi
 )
 
-# acceptance.yml, job acceptance-gradle, step 12: assert the warm build hit the server (server-side evidence)
+# step 12: assert the warm build hit the server (server-side evidence)
 # REQ-GRADLE-001-AC2 (warm half): the restores happened ON THE
 # SERVER — at least one hit per expected task (script-compilation
 # entries also hit, so >= not ==), and the warm build uploaded
@@ -110,7 +112,7 @@ echo "warm: hits=${hits:-0} (>= ${expected} required); PUTs cold=${cold_puts:-0}
 [ "${warm_puts:-0}" -eq "${cold_puts:-0}" ] || { echo "::error::the warm build uploaded new entries - restored outputs must not re-upload" >&2; exit 1; }
 )
 
-# acceptance.yml, job acceptance-gradle, step 13: assert restored outputs are byte-identical (working-directory bench/gradle-sample)
+# step 13: assert restored outputs are byte-identical (working-directory bench/gradle-sample)
 # REQ-GRADLE-001-AC3: restored outputs are byte-identical to what the
 # cold build produced.
 step_13() (
@@ -124,7 +126,7 @@ fi
 echo "outputs byte-identical across cold and restored builds"
 )
 
-# acceptance.yml, job acceptance-gradle, step 14: assert no remote-cache errors were silently ignored
+# step 14: assert no remote-cache errors were silently ignored
 # REQ-GRADLE-001-AC4: a remote-cache error Gradle shrugged off is a
 # failure here. Silent degradation is the failure mode this whole
 # workflow exists to catch.

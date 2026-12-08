@@ -116,10 +116,10 @@ bin/layout-archive.sh bin/layout-archive-test.sh
 bin/chain-sandbox-probe.sh bin/build-sandbox-hostile-test.sh
 build/probe/control.yaml.tmpl build/probe/read-record.yaml.tmpl build/probe/write-record.yaml.tmpl
 build/probe/read-keydir.yaml.tmpl build/probe/read-token.yaml.tmpl build/probe/network.yaml.tmpl
-bin/tag-sign.py bin/tag-sign-test.sh bin/chain-tag-jobs-judge.py bin/chain-tag-jobs-test.sh bin/patch-tag-texts-test.sh
-bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py bin/patch-decide-test.sh
+bin/tag-sign.py bin/tag-sign-test.sh bin/chain-tag-jobs-judge.py bin/chain-tag-jobs-test.sh
+bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py
 """.split())
-if len(DECLARED) != 99: errs.append("declared list is not 99 paths: %d" % len(DECLARED))
+if len(DECLARED) != 97: errs.append("declared list is not 97 paths: %d" % len(DECLARED))
 # Every non-comment line outside the array blocks that may mention PATTERNS (stripped), one per real line:
 ALLOWED_MENTIONS = {
     'for pattern in "${ALLOW_PATTERNS[@]}"; do',                         # the allow loop
@@ -548,9 +548,9 @@ passfam "feature/x" "REQ-BUILDAPK-001: the build-apk helper and the sealed envir
 runeach fail "feature/x" "REQ-BUILDAPK-001: near-miss siblings refused" "bin/build-apk-helper.sh" "bin/build-apk-helpers.py" "bin/Build-Apk-Helper.py" "build/sealed-env.yaml" "build/sealed-env.json.bak" "build/locks/sealed-env.json" "build/sealed_env.json" "bin/sealed-env.json"
 passfam "feature/x" "REQ-TEST-001: the suite guard and its test" "bin/suite-guard.sh" "bin/suite-guard-test.sh"
 runeach fail "feature/x" "REQ-TEST-001: near-miss siblings refused" "bin/suite-guard.py" "bin/suite-guard-run.sh" "bin/suite-guard-run.pyc" "bin/suite-guard-run-other.py" "bin/suite-guard-other.sh" "bin/suite-guard-run-test.sh" "bin/Suite-Guard.sh" "bin/suite-guards.sh"
-passfam "feature/x" "the one-suite runner of the ci suites job" "bin/run-ci-suite.py"
-runeach fail "feature/x" "near-miss siblings of the one-suite runner refused" \
-  "bin/run-ci-suite.sh" "bin/run-ci-suite-test.py" "bin/run-ci-suite.pyc" "bin/run-ci-suite-other.py" \
+runeach fail "feature/x" "the deleted one-suite runner and its near-miss siblings are refused" \
+  "bin/run-ci-suite.py" "bin/run-ci-suite.sh" "bin/run-ci-suite-test.py" \
+  "bin/run-ci-suite.pyc" "bin/run-ci-suite-other.py" \
   "bin/Run-Ci-Suite.py" "bin/run-ci-suite-test.sh"
 passfam "feature/x" "v030: the archive scripts and their test" "bin/archive-push.sh" "bin/archive-pull.sh" "bin/archive-verify.py" "bin/archive-test.sh"
 passfam "feature/x" "v030: the secret-scanning config" ".github/secret_scanning.yml"
@@ -600,10 +600,21 @@ runeach fail "feature/x" "REQ-CHAIN-007: sign-verify and referrer-verify-test ne
 
 
 
-passfam "feature/x" "REQ-REL-009: the patch tag signer, the tag jobs judge and their tests" "bin/tag-sign.py" "bin/tag-sign-test.sh" "bin/chain-tag-jobs-judge.py" "bin/chain-tag-jobs-test.sh" "bin/patch-tag-texts-test.sh"
-runeach fail "feature/x" "REQ-REL-009: tag signer near-miss siblings refused" "bin/tag-sign.sh" "bin/tag-sign-test.py" "bin/tag-sign.py.bak" "bin/chain-tag-jobs-judge.sh" "bin/chain-tag-jobs-test.py" "bin/patch-tag-texts-test.py"
-passfam "feature/x" "REQ-REL-009: the sign-tag step scripts and the patch decision script with its test" "bin/tag-sign-prepare.sh" "bin/tag-sign-kms.sh" "bin/patch-decide.py" "bin/patch-decide-test.sh"
-runeach fail "feature/x" "REQ-REL-009: near-miss siblings of the sign-tag step scripts and the patch decision script refused" "bin/tag-sign-prepare.py" "bin/tag-sign-kms.py" "bin/tag-sign-other.sh" "bin/tag-sign-prepare.sh.bak" "bin/Tag-Sign-Kms.sh" "bin/patch-decide.sh" "bin/patch-decide-test.py" "bin/patch-decide.py.bak" "bin/patch-decides.py" "bin/sub/patch-decide.py" "bin/patch-decide-other-test.sh"
+passfam "feature/x" "REQ-REL-009: the patch tag signer, the tag jobs judge and their tests" \
+  "bin/tag-sign.py" "bin/tag-sign-test.sh" "bin/chain-tag-jobs-judge.py" \
+  "bin/chain-tag-jobs-test.sh"
+runeach fail "feature/x" "REQ-REL-009: tag signer near-miss siblings refused" \
+  "bin/tag-sign.sh" "bin/tag-sign-test.py" "bin/tag-sign.py.bak" \
+  "bin/chain-tag-jobs-judge.sh" "bin/chain-tag-jobs-test.py" "bin/patch-tag-texts-test.py" \
+  "bin/patch-tag-texts-test.sh"
+passfam "feature/x" "REQ-REL-009: the sign-tag step scripts and the patch decision script" \
+  "bin/tag-sign-prepare.sh" "bin/tag-sign-kms.sh" "bin/patch-decide.py"
+runeach fail "feature/x" \
+  "REQ-REL-009: near-miss siblings of the sign-tag step scripts and the patch decision script refused" \
+  "bin/tag-sign-prepare.py" "bin/tag-sign-kms.py" "bin/tag-sign-other.sh" \
+  "bin/tag-sign-prepare.sh.bak" "bin/Tag-Sign-Kms.sh" "bin/patch-decide.sh" \
+  "bin/patch-decide-test.py" "bin/patch-decide-test.sh" "bin/patch-decide.py.bak" \
+  "bin/patch-decides.py" "bin/sub/patch-decide.py" "bin/patch-decide-other-test.sh"
 
 # the hotfix merge flow (v0.4): the release-merge scripts with their tests, the VERSION file and the tag signer's key
 passfam "feature/x" "v0.4: the release tag, candidate and merge scripts and their tests" \
