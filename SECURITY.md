@@ -18,10 +18,11 @@ response.
 
 - **Dependencies** are kept on their latest versions.
 - **Operating-system packages** in our images are updated daily to their latest versions.
-- **A daily scan** checks the images of our latest release with five different scanners: Grype, OSV-Scanner, Amazon Inspector, Docker Scout and Google Artifact Analysis. It is separate from the scan of each release before it ships, described under Known vulnerabilities below. AI models review each finding and rule whether it is a real vulnerability in our image or a false alarm. We then make the change that ruling calls for, in a pull request that merges only after reviewers approve it and our automated checks pass. A finding ends in one of three ways:
+- **A daily scan** checks the images of our latest release with five different scanners: Grype, OSV-Scanner, Amazon Inspector, Docker Scout and Google Artifact Analysis. It is separate from the scan of each release before it ships, described under Known vulnerabilities below. AI models review each finding and rule whether it is a real vulnerability in our image or a false alarm. We then make the change that ruling calls for, in a pull request that merges only after reviewers approve it and our automated checks pass. A finding ends in one of four ways:
   1. It is real, and updating a dependency fixes it. We ship the fix in a patch release.
   2. It does not affect our image: the vulnerable component is not in the image, or our product never runs the vulnerable code. We publish a VEX statement that says so and gives the evidence. A VEX statement is a machine-readable note about one known vulnerability, and it ships with our next release.
   3. It is real, and we cannot take the fix yet, because one of our dependencies has to ship it first. We publish a VEX statement that says the image is affected, that no fix is available to us yet, and what we are doing about it.
+  4. The models judge it a false alarm, but cannot show evidence for that from the image. We record the ruling and publish no VEX statement, because we never say an image is not affected without evidence.
 
   You can load our VEX statements into your own scanner.
 
