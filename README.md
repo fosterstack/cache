@@ -10,7 +10,7 @@ FosterStack Cache is a self-hosted, drop-in remote build cache for **Gradle**. I
 
 It ships as a single static binary or a minimal container image, and it is MIT-licensed. It is built to run inside a secured boundary; see [Security and privacy](#security-and-privacy).
 
-Moving off Gradle's Develocity Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
+Moving off Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
 
 ## Quickstart (Docker)
 
@@ -32,7 +32,7 @@ The port is open to this machine only. To serve other machines, turn on Basic Au
 
 Replace `vX.Y.Z` with a version number. The badge above shows the current version. To pin by digest, see [Upgrading and pinning](docs/upgrading.md).
 
-The same images, with the same digests, are also at `docker.io/fosterstack/cache`. GHCR (GitHub Container Registry) is the main home. If Docker Hub's pull limits block you, sign in or pull from GHCR.
+The same images, with the same digests, are also at `docker.io/fosterstack/cache`. GHCR is the main home. If Docker Hub's pull limits block you, sign in or pull from GHCR.
 
 That's the whole install. There is no registration, no waitlist and no license key. Pull, run, and point your build tool at it.
 
@@ -88,7 +88,7 @@ We track the roadmap in this repository's issues, where you can also argue with 
 | FIPS binaries (`fscache-fips`) | `linux/amd64`, `linux/arm64` |
 | Container images (production, `-fips`) | multi-arch: `linux/amd64` + `linux/arm64` |
 
-There are no macOS or Windows binaries, because this is a server that runs next to your CI runners. On a Mac, run the container image. `docker pull` picks the right architecture by itself, on an Apple Silicon Mac as on an AWS Graviton server. To develop on Windows, use WSL2. For which archive to download and a systemd unit, see [docs/install.md](docs/install.md).
+There are no macOS or Windows binaries, because this is a server that runs next to your CI runners. On a Mac, run the container image: `docker pull` picks the right architecture by itself on Apple Silicon and Graviton. To develop on Windows, use WSL2. For which archive to download and a systemd unit, see [docs/install.md](docs/install.md).
 
 ### Image variants
 

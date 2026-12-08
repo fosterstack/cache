@@ -67,29 +67,3 @@ updates:
     directory: "/tools/govulncheck"
     schedule:
       interval: "weekly"
-
-  # The hash-pinned Python test requirements under .github/agent (pip itself, PyYAML).
-  # Dependabot bumps the pin + regenerates hashes; ci.yml installs them with --require-hashes.
-  - package-ecosystem: "pip"
-    directory: "/.github/agent"
-    schedule:
-      interval: "weekly"
-    # pydantic pins pydantic-core EXACTLY. The group bundles them when both update; it does NOT
-    # stop a lone pydantic-core bump (the #106/#111 case that broke the auditor's SDK install).
-    # The guard is ci.yml's resolve step: a PR whose pins do not resolve fails the
-    # required `allowlist` check and cannot merge.
-    groups:
-      pydantic:
-        patterns:
-          - "pydantic"
-          - "pydantic-core"
-      # Minor and patch updates of the other agent packages arrive as ONE pull request instead of one each (audit
-      # ruling Oct 31): one head, one review, one audit record. A major never joins (it stays a lane task, bump rule 3).
-      # It comes after pydantic: Dependabot gives a dependency to the first group that matches it.
-      # pip itself is pinned exactly in pip-requirements.txt (the pip-pin test fails on any other pin): a pip bump never joins.
-      pip-minor-patch:
-        update-types:
-          - "minor"
-          - "patch"
-        exclude-patterns:
-          - "pip"

@@ -6,7 +6,7 @@
 # wording, alternating with passes as images rolled). The pattern is read from the committed suite script, never copied here.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
-wf="$here/acceptance-maven-capped.sh"   # the suite moved from acceptance.yml into this script, unchanged (REQ-CHAIN-006-AC5, advisor ruling Q7)
+wf="$here/acceptance-maven-capped.sh"   # the suite moved from the old acceptance workflow into this script, unchanged (REQ-CHAIN-006-AC5, advisor ruling Q7)
 pat=$(python3 - "$wf" <<'PYX'
 import re, sys
 t = open(sys.argv[1]).read()

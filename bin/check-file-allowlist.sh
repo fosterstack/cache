@@ -61,8 +61,6 @@ ALLOW_PATTERNS=(
   # The suite guard (REQ-TEST-001): the guard and its test.
   '^bin/suite-guard(-test)?\.sh$'
 
-  # The runner of one suite of the suites matrix (full-suite.yml, job suites).
-  '^bin/run-ci-suite\.py$'
   '^bin/(chain-signing-trust|persona-uat-file)-test\.sh$'
   '^docs/quality/[A-Za-z0-9._-]+\.md$'
   '^docs/quality/releases/[A-Za-z0-9._-]+\.md$'
@@ -100,8 +98,6 @@ ALLOW_PATTERNS=(
   '^bin/persona-uat-recipient\.pem$'
   '^bin/persona-uat-tools\.json$'
   '^bin/persona-uat-requirements\.txt$'
-  '^\.github/agent/supply-chain/pin-(inventory|age-check|audit)\.py$'
-  '^\.github/supply-chain-exceptions\.json$'
   '^bin/agent-credential-wiring-test\.sh$'
   '^bin/pull-request-checks-test\.sh$'
   '^bin/inspector-gate\.py$'
@@ -169,13 +165,6 @@ ALLOW_PATTERNS=(
   # The one Python test left under .github/agent/bin (the Gradle wrapper pins, REQ-SUP-001), and the suites under .github/agent/tests.
   '^\.github/agent/bin/tests/test_pin_plain_forms\.py$'
   '^\.github/agent/tests/[A-Za-z0-9._-]+\.(sh|py)$'
-  # REQ-SUP-001: recorded publisher signatures (public Sigstore data: certificates, signatures, log entries) for the pin-age tests; JSON files in this one folder.
-  '^\.github/agent/tests/fixtures/image-publishers/[A-Za-z0-9._-]+\.json$'
-  # the hash-pinned, test-only requirements (PyYAML for the pin tests)
-  '^\.github/agent/test-requirements\.txt$'
-  # pip itself, pinned and hash-checked; one requirement, bumped by the pip
-  # ecosystem in dependabot.yml.
-  '^\.github/agent/pip-requirements\.txt$'
 
   # Test inputs under .github/agent/fixtures: recorded advisory JSON, and the tiny Go modules that produced the real
   # govulncheck fixtures.
@@ -283,9 +272,7 @@ ALLOW_PATTERNS=(
   '^bin/tag-sign\.py$'
   '^bin/tag-sign-(prepare|kms|test)\.sh$'
   '^bin/patch-decide\.py$'
-  '^bin/patch-decide-test\.sh$'
   '^bin/chain-tag-jobs-(judge\.py|test\.sh)$'
-  '^bin/patch-tag-texts-test\.sh$'
 
   # The real Gradle project the benchmark builds against.
   '^bench/gradle-sample/gradlew(\.bat)?$'

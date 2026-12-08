@@ -618,7 +618,7 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "the Gradle acceptance suite, shared with acceptance.yml (REQ-CHAIN-006-AC5)",
+      "reason": "the Gradle acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)",
       "exceptions": [
         {
           "rule": "deny",
@@ -629,40 +629,40 @@
         {
           "rule": "script-name",
           "text": "./gradlew build --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon --console=plain --info 2>&1",
-          "why": "the sample project's own Gradle wrapper, run as acceptance.yml ran it (REQ-CHAIN-006-AC5)"
+          "why": "the sample project's own Gradle wrapper (REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "launcher",
           "text": "xargs -0 sha256sum > /tmp/cold-outputs.sha256",
-          "why": "hashes the compiled outputs for the cold-versus-warm byte comparison (REQ-GRADLE-001-AC3); the suite body as acceptance.yml ran it (REQ-CHAIN-006-AC5)"
+          "why": "hashes the compiled outputs for the cold-versus-warm byte comparison (REQ-GRADLE-001-AC3, REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "script-name",
           "text": "./gradlew build --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon --console=plain",
-          "why": "the sample project's own Gradle wrapper, run as acceptance.yml ran it (REQ-CHAIN-006-AC5)"
+          "why": "the sample project's own Gradle wrapper (REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "launcher",
           "text": "xargs -0 sha256sum > /tmp/warm-outputs.sha256",
-          "why": "hashes the compiled outputs for the cold-versus-warm byte comparison (REQ-GRADLE-001-AC3); the suite body as acceptance.yml ran it (REQ-CHAIN-006-AC5)"
+          "why": "hashes the compiled outputs for the cold-versus-warm byte comparison (REQ-GRADLE-001-AC3, REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "deny",
           "line": "find . -path '*/build/classes/*' -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/cold-outputs.sha256",
           "count": 1,
-          "why": "removes build outputs or hashes compiled outputs, as the suite body acceptance.yml ran (REQ-CHAIN-006-AC5)"
+          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "deny",
           "line": "find . -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
           "count": 1,
-          "why": "removes build outputs or hashes compiled outputs, as the suite body acceptance.yml ran (REQ-CHAIN-006-AC5)"
+          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "deny",
           "line": "find . -path '*/build/classes/*' -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/warm-outputs.sha256",
           "count": 1,
-          "why": "removes build outputs or hashes compiled outputs, as the suite body acceptance.yml ran (REQ-CHAIN-006-AC5)"
+          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "deny",
@@ -714,12 +714,12 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "the Gradle capped-size acceptance suite, shared with acceptance.yml (REQ-CHAIN-006-AC5)",
+      "reason": "the Gradle capped-size acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)",
       "exceptions": [
         {
           "rule": "script-name",
           "text": "./gradlew build --build-cache -PcacheUrl=http://localhost:18096/ --no-daemon --console=plain --info 2>&1",
-          "why": "the sample project's own Gradle wrapper, run as acceptance.yml ran it (REQ-CHAIN-006-AC5)"
+          "why": "the sample project's own Gradle wrapper (REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "deny",
@@ -731,13 +731,13 @@
           "rule": "deny",
           "line": "  find \"/tmp/gradle-capped-${copy}\" -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
           "count": 1,
-          "why": "removes build outputs or hashes compiled outputs, as the suite body acceptance.yml ran (REQ-CHAIN-006-AC5)"
+          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "deny",
           "line": "find /tmp/gradle-recovery -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
           "count": 1,
-          "why": "removes build outputs or hashes compiled outputs, as the suite body acceptance.yml ran (REQ-CHAIN-006-AC5)"
+          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "deny",
@@ -830,7 +830,7 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "the Maven acceptance suite, shared with acceptance.yml (REQ-CHAIN-006-AC5)"
+      "reason": "the Maven acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/acceptance-maven-capped.sh",
@@ -842,7 +842,7 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "the Maven capped-size acceptance suite, shared with acceptance.yml (REQ-CHAIN-006-AC5)"
+      "reason": "the Maven capped-size acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/acceptance-egress.sh",
@@ -870,7 +870,7 @@
         "bin/loopback-get.sh"
       ],
       "signs": false,
-      "reason": "the no-phone-home (egress) acceptance suite, shared with acceptance.yml (REQ-CHAIN-006-AC5)",
+      "reason": "the no-phone-home (egress) acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)",
       "exceptions": [
         {
           "rule": "script-name",
@@ -981,7 +981,7 @@
         "bin/loopback-get.sh"
       ],
       "signs": false,
-      "reason": "the Kubernetes acceptance suite, shared with acceptance.yml (REQ-CHAIN-006-AC5, AC14)",
+      "reason": "the Kubernetes acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5, AC14)",
       "exceptions": [
         {
           "rule": "script-name",
@@ -1008,7 +1008,7 @@
         "bin/loopback-get.sh"
       ],
       "signs": false,
-      "reason": "starts the candidate as acceptance.yml's release-chain mode does (REQ-CHAIN-006-AC5)",
+      "reason": "starts the candidate image under test (REQ-CHAIN-006-AC5)",
       "exceptions": [
         {
           "rule": "deny",

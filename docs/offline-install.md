@@ -49,7 +49,7 @@ From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z
 - The files that let you check all of this again on the disconnected side, with our public key alone. [Verify again inside the gap](#verify-again-inside-the-gap) uses them:
   - `release.rsa.pub`, the release key (downloaded by step 1 above).
   - `release-key-root.pub`, the root key. It vouches for the release key.
-  - `release-key-manifest.json` and `release-key-manifest.sig`. They carry the release key, signed by the root key. Inside the gap, step 1 checks them and takes the release key from them.
+  - `release-key-manifest.json` and `release-key-manifest.sig`. They carry the release key, signed by the root key.
   - `digests.json`. It lists each image's digest, for step 3 inside the gap.
 
   Fetch these four files on the connected machine:
@@ -101,7 +101,7 @@ Then check again on the disconnected side, after the transfer: [Verify again ins
 
 ## Verify again inside the gap
 
-These checks need no network. They use our public key alone, with the files you carried across. They skip one check that [Verify a release](verify-release.md) does when connected: the look-up of each signature in Rekor, the public log where we also record it.
+These checks need no network: they use our public key alone, with the files you carried across, and skip the Rekor log check that [Verify a release](verify-release.md) does when connected.
 
 ### 1. Check the release key
 

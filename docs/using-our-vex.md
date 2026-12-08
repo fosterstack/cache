@@ -57,7 +57,7 @@ Inspector takes our statements as suppression rules in your account, so run this
 
 ## Google Artifact Analysis
 
-Google applies our statements only to the image the file names. So first set the path of your own copy of our image in Artifact Registry:
+Google applies our statements only to the image the file names, so first set the path of your own copy of our image in Artifact Registry:
 
 ```sh
 IMAGE=us-docker.pkg.dev/my-project/my-repo/cache
@@ -65,7 +65,7 @@ IMAGE=us-docker.pkg.dev/my-project/my-repo/cache
 
 Your copy must have the same digest as ours. A copy made by digest keeps it, for example `crane copy "ghcr.io/fosterstack/cache@${DIGEST}" "$IMAGE:v${VER}"`.
 
-Then load the statements. Google's loader reads only statements about the whole image. So a finding we state for one package inside the image stays reported. Google's VEX upload is also a preview feature, and Google may change it.
+Then load the statements. Google's loader reads only statements about the whole image, so a finding we state for one package inside it stays reported. Google's VEX upload is a preview feature and may change.
 
 ```sh
 jq --arg u "$IMAGE" --arg d "$DIGEST" '.product_tree.branches |= map(if (.product.product_identification_helper.purl | startswith("pkg:oci/cache@" + $d + "?")) then .name = $u else . end)' "fosterstack-cache-v${VER}.csaf.json" > vex-for-my-image.json && gcloud artifacts vulnerabilities load-vex --source=vex-for-my-image.json --uri="$IMAGE@$DIGEST"
