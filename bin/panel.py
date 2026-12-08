@@ -23,8 +23,8 @@ and this tallies the day, mechanically:
   rule 5  seen by two or more -> the tracking issue; seen by one ("unique") -> listed for the auditor.
 Rules 7-9 (profiles, audits, debates, what "false" does) are the auditor's: its daily run reads this run's
 verdict.json right after the rescan (rule 9, owner Oct 3). This judges no unique finding.
-Exit: 0 clean (unique findings alone are not a failure here; under --gate every finding blocks), 1 something to report, 2 a scanner did not run, an
-image did not count, or an input (the artifacts folder, the VEX file) is unreadable (the run fails visibly; never
+Exit: 0 clean (unique findings alone are not a failure here; under --gate every finding blocks), 1 something to
+report, 2 a scanner did not run, an image did not count, or an input (the artifacts folder, the VEX file) is unreadable (the run fails visibly; never
 reported clean), 3 a crash of this script.
 
 usage: panel.py tally --in DIR --vex F --out DIR [--gate SCANNER,...]

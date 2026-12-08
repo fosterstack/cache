@@ -39,6 +39,7 @@ jobs:
       commit: ${{ steps.facts.outputs.commit }}
       hotfix: ${{ steps.facts.outputs.hotfix }}
     permissions:
+      actions: read   # the hotfix checks read the workflow runs of main
       contents: read
       checks: read
       packages: read
@@ -294,7 +295,8 @@ jobs:
               tag="ghcr.io/fosterstack/cache:cand-${v}-${arch}"
               docker scout sbom --format json --platform "linux/${arch}" "local://${tag}" > "${d}/sbom.json" \
                 && docker scout cves --format gitlab --platform "linux/${arch}" "local://${tag}" > "${d}/cves.json" \
-                || { rm -rf "${d}"; echo "::warning::docker scout could not scan ${v}-${arch} (the tally counts it as did not run)"; }
+                || { rm -rf "${d}"
+                     echo "::warning::docker scout could not scan ${v}-${arch} (the tally counts it as did not run)"; }
             done
           done
       - name: assume the ScanSbom-only role (OIDC; no stored secret)
@@ -343,7 +345,8 @@ jobs:
                 || rm -f "${d}/packages.json"
             fi
             rm -f "${d}/http.log"   # the request log holds tokens; never kept
-            [ -s "${d}/packages.json" ] || echo "::warning::google could not scan ${v} (the tally counts it as did not run)"
+            [ -s "${d}/packages.json" ] ||
+              echo "::warning::google could not scan ${v} (the tally counts it as did not run)"
           done
       - name: the release gate - every scanner ran on its images and nothing the VEX does not cover
         run: |
@@ -625,6 +628,6 @@ jobs:
           else
             title="release $what failed"
             body="The release run for $what failed or was cancelled before publication: $failed. Nothing is"
-            body="$body published. Publish it again once the cause is fixed."
+            body="$body published. Fix the cause, then re-run the failed jobs of the run."
           fi
           gh issue create --title "$title" --body "$body Run: $RUN_URL"
