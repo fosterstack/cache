@@ -59,7 +59,8 @@ dup = sorted(k for k, n in c.items() if n > 1)
 if dup: sys.exit("more than one entry for %r" % (dup,))
 PY
 
-# d (REQ-SUP-001-AC41): the github-actions and tools/govulncheck gomod entries are there (the last weekly), the root gomod entry keeps its weekly schedule and its one minor-patch group, no docker entry
+# d (REQ-SUP-001-AC41): the github-actions and tools/govulncheck gomod entries are there (the last weekly),
+# the root gomod entry keeps its weekly schedule and its one minor-patch group, no docker entry
 py .github/dependabot.yml >"$work/ac1" 2>&1 <<'PY' &&
 import sys, yaml
 u = {(e["package-ecosystem"], e["directory"]): e for e in yaml.safe_load(open(sys.argv[1]))["updates"]}
