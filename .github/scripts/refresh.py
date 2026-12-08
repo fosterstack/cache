@@ -397,16 +397,15 @@ def check_entry(e, where):
              "anything is fetched)" % (e.get("name"), where), 2)
 
 
-def load_live(path, archs=ARCHS):
+def load_live(path):
     pk = json.load(open(path))["contents"]["packages"]
     for e in pk:
         check_entry(e, os.path.basename(path))
-    pk = [e for e in pk if e["architecture"] in archs]
     per = {a: {e["name"]: e["version"] for e in pk if e["architecture"] == a} for a in ARCHS}
-    for a in archs:
+    for a in ARCHS:
         if not per[a]:
             fail("the live lock %s has no package for %s" % (os.path.basename(path), a))
-    if len(archs) == len(ARCHS) and per["x86_64"] != per["aarch64"]:
+    if per["x86_64"] != per["aarch64"]:
         diff = sorted(n for n in set(per["x86_64"]) | set(per["aarch64"])
                       if per["x86_64"].get(n) != per["aarch64"].get(n))
         fail("the live lock %s resolves different versions on the two architectures (%s)"
@@ -960,11 +959,8 @@ for rf in ("melange.yaml", "melange-fips.yaml", "melange-baselayout.yaml"):
 
 for n in notes:
     print("note: " + n)
-gains = []
 if go_missing:
     notes.append("the archive gains the Go toolchain tarball(s) the recipes pin: %s" % ", ".join(go_missing))
-    gains.append("Go tarballs")
-if gains:
     _ptr = repo + "/build/archive.json"
     if os.path.exists(_ptr):
         if _ptr not in changed:

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-REFRESH-001-AC1, REQ-REFRESH-001-AC2, REQ-REFRESH-001-AC3, REQ-REFRESH-001-AC4, REQ-REFRESH-001-AC6, REQ-REFRESH-001-AC7, REQ-REFRESH-001-AC8, REQ-REFRESH-001-AC10, REQ-REFRESH-001-AC11, REQ-REFRESH-001-AC12, REQ-REFRESH-001-AC13, REQ-REFRESH-001-AC14, REQ-REFRESH-001-AC16, REQ-REFRESH-001-AC17, REQ-REFRESH-001-AC18, REQ-REFRESH-001-AC19, REQ-REFRESH-001-AC20, REQ-REFRESH-001-AC21, REQ-REFRESH-001-AC22, REQ-REFRESH-001-AC23, REQ-REFRESH-001-AC30
-# proves: REQ-REFRESH-001-AC32, REQ-REFRESH-001-AC33, REQ-REFRESH-001-AC35, REQ-REFRESH-001-AC36, REQ-REFRESH-001-AC37, REQ-REFRESH-001-AC38, REQ-REFRESH-001-AC43
+# proves: REQ-REFRESH-001-AC32, REQ-REFRESH-001-AC33, REQ-REFRESH-001-AC35, REQ-REFRESH-001-AC36,
+# proves: REQ-REFRESH-001-AC37, REQ-REFRESH-001-AC38, REQ-REFRESH-001-AC43
 # Tests of the daily input refresh script .github/scripts/refresh.sh (v0.4; it replaced .github/scripts/refresh.sh). The script rewrites
 # the locks in git and stores the packages in the archive; it never runs git or gh, never branches, commits, pushes or opens a pull
 # request (the Wolfi refresh workflow does that).
@@ -724,14 +725,10 @@ assert len(fa) == len(fb) and [paths[n] for n in fb] == fa, ("occurrences differ
 assert pb.sub(lambda m: paths[m.group(1)], b) == a, "the copy differs from the production file in more than the eight fixed paths"
 assert set(fa) == set(paths.values()), sorted(set(paths.values()) - set(fa))
 P
-t "AC23" "the test copy of refresh.py differs from the production file only in the fixed paths of openssl and python3 (and the key constant)" \
+t "AC23" "the test copy of refresh.py differs from the production file only in the fixed paths of openssl and python3" \
   python3 - "$RFPY_PROD" "$RFPY" "$rfd/tools" <<'P'
 import re, sys
 a = open(sys.argv[1]).read(); b = open(sys.argv[2]).read(); tools = sys.argv[3]
-# the one other line the copy may state differently: the key pin; '  KEY_SHA256 = "sha256:<64 hex>"' matches,
-# '  KEY_SHA256 = "sha256:abc"' (too short) and 'KEY = "<64 hex>"' (another name) do not
-kl = re.compile(r'^( *KEY_SHA256 = ")(?:sha256:)?[0-9a-f]{64}"', re.M)
-a = kl.sub(r'\1X"', a); b = kl.sub(r'\1X"', b)
 paths = {"python3": "/usr/bin/python3", "openssl": "/usr/bin/openssl"}
 pb = re.compile(r"(?<![\w./-])%s/(%s)(?![\w.-])" % (re.escape(tools), "|".join(paths)))
 assert pb.sub(lambda m: paths[m.group(1)], b) == a, "the copy differs from the program in more than the two fixed paths"
@@ -1609,15 +1606,8 @@ mkrepo; run_r "${hostenv[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summa
 mkrepo; cp "$work/ht.lock" "$work/rp/build/locks/host-tools.lock"; printf 'X' >>"$work/ar/x86_64/zlib-1.3.2-r0.apk" 2>/dev/null || { cp "$fx/live/x86_64/zlib-1.3.2-r0.apk" "$work/ar/x86_64/"; printf 'X' >>"$work/ar/x86_64/zlib-1.3.2-r0.apk"; }; cp -n "$fx/live/aarch64/zlib-1.3.2-r0.apk" "$work/ar/aarch64/"
 run_r "${hostenv[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "AC36" "refresh: a damaged archived package that only the host tools name (zlib) is found: exit 1, names the file, no pull request" bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'zlib-1.3.2-r0.apk' '$work/log' && ! grep -q '^archive-push.sh ' '$CALLS'"
-# the archive-keys record and the shared run helpers
-RR() { run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"; }
-rcnz() { [ "$(cat "$work/rc")" != 0 ] && [ "$(cat "$work/rc")" != 127 ]; }
-rcis() { [ "$(cat "$work/rc")" = "$1" ]; }
-no_pr() { ! grep -q '^archive-push.sh ' "$CALLS"; }
-nopr() { no_pr; }
-inlog() { grep -q -- "$1" "$work/log"; }
 # F1: the image assembler's key check keeps passing: archive-keys.sha256 is unchanged, no new pin file exists
-t "rule 32" "the committed archive-keys.sha256 holds only the Wolfi and assembly lines and passes the assembler's check" \
+t "rule 32" "the committed archive-keys.sha256 holds only Wolfi and assembly lines and passes the assembler's check" \
   python3 -I - "$root" "$work" <<'P'
 import hashlib, os, re, shutil, subprocess, sys
 root, work = sys.argv[1:3]
