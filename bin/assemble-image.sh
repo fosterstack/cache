@@ -71,11 +71,11 @@ render=   # empty: a private temporary directory (the test copy sets its own)
 [ "$variant" = production ] || [ "$variant" = fips ] \
   || { echo "assemble-image.sh: --variant must be production or fips" >&2; exit 2; }
 # the version grammar first, with the shell alone: a bad --version is refused before any tool, python included
-# accepts: X.Y.Z, X.Y.Z-rcN or X.Y.Z-g<12 lowercase hex> (numbers without leading zeros), or the snapshot 0.0.0-rc.1
+# accepts: X.Y.Z or X.Y.Z-rcN (numbers without leading zeros), or the snapshot 0.0.0-rc.1
 # refuses: 0.3 (two numbers), 01.2.3 (a leading zero), 0.3.0-rc.1 (a dot in the suffix), v0.3.0 (a leading v)
-[[ $version =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-rc[1-9][0-9]*|-g[0-9a-f]{12})?$ \
+[[ $version =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-rc[1-9][0-9]*)?$ \
   || $version = 0.0.0-rc.1 ]] \
-  || { echo "assemble-image.sh: --version must be X.Y.Z, X.Y.Z-rcN, X.Y.Z-g<12 lowercase hex>" \
+  || { echo "assemble-image.sh: --version must be X.Y.Z or X.Y.Z-rcN" \
     "or the snapshot version 0.0.0-rc.1 (numbers without leading zeros; not '$version')" >&2; exit 2; }
 # accepts: the 40 lowercase hex digits of the commit the image is built from
 # refuses: unset, empty, 39 or 41 characters, uppercase, a trailing space or newline

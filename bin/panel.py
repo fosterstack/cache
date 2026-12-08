@@ -23,11 +23,12 @@ and this tallies the day, mechanically:
   rule 5  seen by two or more -> the tracking issue; seen by one ("unique") -> listed for the auditor.
 Rules 7-9 (profiles, audits, debates, what "false" does) are the auditor's: its daily run reads this run's
 verdict.json right after the rescan (rule 9, owner Oct 3). This judges no unique finding.
-Exit: 0 clean (unique findings alone are not a failure here), 1 something to report, 2 a scanner did not run, an
+Exit: 0 clean (unique findings alone are not a failure here; under --gate every finding blocks), 1 something to report, 2 a scanner did not run, an
 image did not count, or an input (the artifacts folder, the VEX file) is unreadable (the run fails visibly; never
 reported clean), 3 a crash of this script.
 
-usage: panel.py tally --in DIR --vex F --out DIR [--gate SCANNER,...]   (--gate: the release; every named scanner runs on its images, any finding the VEX does not cover exits 1)
+usage: panel.py tally --in DIR --vex F --out DIR [--gate SCANNER,...]
+         (--gate: the release; every named scanner runs on its images, any finding the VEX does not cover exits 1)
        panel.py google-packages HTTP_LOG   (the package list gcloud sent, from its --log-http output)
 """
 import argparse, importlib.util, json, os, re, sys, traceback, urllib.parse
@@ -346,9 +347,11 @@ def scanner_dirs(inp):
     return dirs
 
 
-def tally(root, vexidx, dirs, expected=None, gate=False):
+def tally(root, vexidx, dirs, expected=None):
     """`dirs` is scanner_dirs()'s answer: a scanner it lacks did not run. `root` is only the artifacts folder it was made from.
-    `gate` (the release): `expected` is the scanners the release runs, every one must run on every image it names, and any finding the VEX does not cover blocks, a unique one too."""
+    `expected` given is the gate (the release): it is the scanners the release runs, every one must run on every image it
+    names, and any finding the VEX does not cover blocks, a unique one too."""
+    gate = expected is not None
     expected = expected or EXPECTED
     images, findings, covered_log = {}, {}, []
     for s, imgs in expected.items():
@@ -369,7 +372,9 @@ def tally(root, vexidx, dirs, expected=None, gate=False):
                 typ = _gate.package_type(purl or "", name.lower())
                 if purl and not purl_ok(purl):
                     purl = None           # a package URL outside the verdict's grammar is dropped, never written (the finding still counts)
-                if (s in FILTER_HERE or (gate and s == "scout")) and _gate.covered(vexidx[img], vid, (name.lower(), ver), typ=typ, fixed=extra.get("fixed_version")):
+                filtered_here = s in FILTER_HERE or (gate and s == "scout")
+                if filtered_here and _gate.covered(vexidx[img], vid, (name.lower(), ver), typ=typ,
+                                                   fixed=extra.get("fixed_version")):
                     covered_log.append({"image": img, "scanner": s, "id": vid, "package": name, "version": ver,
                                         "severity": extra.get("severity"), "fixed_version": extra.get("fixed_version"),
                                         "aliases": list(extra.get("aliases") or [])})
@@ -394,7 +399,7 @@ def tally(root, vexidx, dirs, expected=None, gate=False):
                     have["purl"] = purl       # and THIS scanner's own (handoff 0601): absent when it reported none, never another scanner's
     for img, st in images.items():
         st["did_not_run"].sort(); st["ran"].sort()
-        st["counts_for_day"] = len(st["ran"]) >= (sum(img in imgs for imgs in expected.values()) if gate else QUORUM)
+        st["counts_for_day"] = not st["did_not_run"] if gate else len(st["ran"]) >= QUORUM
     not_counted = sorted(i for i, st in images.items() if not st["counts_for_day"])
     scanner_failures = sorted("%s on %s" % (s, i) for i, st in images.items() for s in st["did_not_run"])
     out = []
@@ -410,19 +415,22 @@ def tally(root, vexidx, dirs, expected=None, gate=False):
     reported = [f for f in out if f["status"] == "report"]
     issue = render_issue(reported)
     # rule 3: a scanner that did not run is a pipeline failure even when the image still has its quorum
-    code = 2 if (not_counted or scanner_failures) else (1 if (out if gate else reported) else 0)
+    blocking = out if gate else reported
+    code = 2 if (not_counted or scanner_failures) else (1 if blocking else 0)
     return {"images": images, "not_counted": not_counted, "scanner_failures": scanner_failures, "findings": out,
             "unique": [f for f in out if f["unique"]], "vex_covered": covered_log, "issue": issue, "exit": code}
 
 
-def summary(v):
+def summary(v, gate=False):
     rows = ["## Scanner panel", "", "| image | ran | did not run | counts for the day |", "|---|---|---|---|"]
     for img in sorted(v["images"]):
         st = v["images"][img]
         rows.append("| %s | %s | %s | %s |" % (img, ", ".join("%s (%d)" % (s, st["counts"][s]) for s in st["ran"]) or "—",
                                                ", ".join(st["did_not_run"]) or "—", "yes" if st["counts_for_day"] else "**no**"))
-    rows += ["", "%d finding(s); %d seen by two or more (reported); %d unique (for the auditor's audits); %d covered by the VEX." % (
-        len(v["findings"]), sum(f["status"] == "report" for f in v["findings"]), len(v["unique"]), len(v["vex_covered"]))]
+    unique_label = "unique (these block the release too)" if gate else "unique (for the auditor's audits)"
+    rows += ["", "%d finding(s); %d seen by two or more (reported); %d %s; %d covered by the VEX." % (
+        len(v["findings"]), sum(f["status"] == "report" for f in v["findings"]), len(v["unique"]), unique_label,
+        len(v["vex_covered"]))]
     return "\n".join(rows) + "\n"
 
 
@@ -454,17 +462,24 @@ def main(argv=None):
     if gate and not set(gate) <= set(EXPECTED):
         print("::error::scanner panel: --gate names %s, not scanners of the panel" % a.gate)
         return 2
-    v = tally(a.inp, vex, dirs, {s: EXPECTED[s] for s in gate} if gate else None, bool(gate))
+    v = tally(a.inp, vex, dirs, {s: EXPECTED[s] for s in gate} if gate else None)
     os.makedirs(a.out, exist_ok=True)
     json.dump(v, open(os.path.join(a.out, "verdict.json"), "w"), indent=1)
-    open(os.path.join(a.out, "summary.md"), "w").write(summary(v))
+    open(os.path.join(a.out, "summary.md"), "w").write(summary(v, bool(gate)))
     if v["issue"]:
         open(os.path.join(a.out, "issue.md"), "w").write(v["issue"])
-    print(summary(v))
+    print(summary(v, bool(gate)))
     for x in v["scanner_failures"]:
         print("::error::scanner panel: %s did not run — a pipeline failure, never a clean result" % x)
     for img in v["not_counted"]:
-        print("::error::scanner panel: %s does not count today — fewer than %d scanners ran on it" % (img, QUORUM))
+        if gate:
+            print("::error::scanner panel: %s does not count today — did not run: %s"
+                  % (img, ", ".join(v["images"][img]["did_not_run"])))
+        else:
+            print("::error::scanner panel: %s does not count today — fewer than %d scanners ran on it" % (img, QUORUM))
+    if gate:
+        for f in v["findings"]:
+            print("::error::%s %s@%s %s" % (f["id"], f["package"], f["version"], f["image"]))
     return v["exit"]
 
 

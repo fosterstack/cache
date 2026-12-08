@@ -5,7 +5,7 @@ list of image-reference commands Check also reads). It runs every file-subject c
 copy of the release assets, then the list's image commands, against what was published, in BOTH registries
 (ghcr.io/fosterstack/cache, then docker.io/fosterstack/cache; the same digests). A command naming <IMAGE_REF> or <IMAGE_REF_FIPS> runs once per
 registry, with the image-production / image-fips digest of witness-build/digests.json filled in; any other command
-runs once. <TAG> = $GITHUB_REF_NAME, which must be vX.Y.Z (a release candidate publishes nothing to verify).
+runs once. <TAG> = $RELEASE_TAG, which must be vX.Y.Z (a release candidate publishes nothing to verify).
 
 Every command is judged before any runs (a refusal runs nothing) by bin/guide_plan_judge.py, the judge Check
 uses: a pipe of the verify forms and jq in a closed grammar, no other shell syntax, no literal image reference,
@@ -366,7 +366,7 @@ def before_publish(tag):
 
 
 def main():
-    tag = os.environ.get("GITHUB_REF_NAME", "")
+    tag = os.environ.get("RELEASE_TAG", "")
     if not is_final(tag):
         refuse("refused at tag: %r is not vX.Y.Z" % tag)
     if sys.argv[1:] == ["--before-publish"]:

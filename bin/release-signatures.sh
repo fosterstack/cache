@@ -13,13 +13,15 @@
 #   apks/<arch>/<apk>.kms.sig, <apk>.bundle                        the signature of each apk's control stream
 # Exit codes: 0 all signed | 1 a signing step or an input check failed | 2 refused: an unset name.
 set -euo pipefail
-for name in RELEASE_KMS_KEY_REF RUNNER_TEMP GITHUB_SHA GITHUB_SERVER_URL GITHUB_REPOSITORY GITHUB_RUN_ID GITHUB_RUN_ATTEMPT GITHUB_WORKFLOW_REF; do
+for name in RELEASE_KMS_KEY_REF RUNNER_TEMP RELEASE_TAG RELEASE_COMMIT GITHUB_REF GITHUB_SERVER_URL GITHUB_REPOSITORY \
+  GITHUB_RUN_ID GITHUB_RUN_ATTEMPT GITHUB_WORKFLOW_REF; do
   printenv "$name" > /dev/null || { echo "release-signatures: $name is unset" >&2; exit 2; }
 done
 # the one key-reference check (bin/chain-verify.py key-ref-check): the job's reference is the release key's, byte for byte; exit 2 before anything is made or signed. kms-sign asks the key for its algorithm on every call.
 python3 -I -B bin/chain-verify.py key-ref-check || exit $?
 # the release policy of this tag, made as release-verify makes it for Release: it is signed below, and Release checks the bundle against its own copy
-python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json --tag "$GITHUB_REF_NAME" --out policy.json
+python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json \
+  --tag "$RELEASE_TAG" --ref "$GITHUB_REF" --out policy.json
 repo="fosterstack/cache"
 cfg=.github/policy/cosign-signing-config.json
 pub=build/keys/release.rsa.pub
@@ -38,32 +40,44 @@ sign_file() {
   bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$scratch/$n.sig" --bundle "$2"
 }
 # REQ-CHAIN-007-AC21 (Astra R3): checksums.txt has no other producer. Before any evidence is made or anything is signed, the four archives in dist are bound to Build's digests.json
-python3 -I -B bin/release-metadata.py checksums --version "${GITHUB_REF_NAME#v}" --digests witness-build/digests.json --dist dist --out "$out/checksums.txt"
+python3 -I -B bin/release-metadata.py checksums --version "${RELEASE_TAG#v}" --digests witness-build/digests.json \
+  --dist dist --out "$out/checksums.txt"
 prod=$(jq -r '."image-production" // empty' witness-build/digests.json)
 fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
 rx='^sha256:[0-9a-f]{64}$'
 [[ "$prod" =~ $rx ]] && [[ "$fips" =~ $rx ]] || { echo "release-signatures: an attested image digest is missing or malformed" >&2; exit 1; }
-# ruling G (cache-ce's interface): the dependency list is the tag checkout's own file, the govulncheck stream is Check's product, and the date is the admitted tag commit's committer date, never a clock
-gv=check-results/ubuntu-24.04/govulncheck.json
-[ -f "$gv" ] && [ ! -L "$gv" ] && [ -s "$gv" ] || { echo "release-signatures: $gv (Check's govulncheck stream) is missing, empty or not a regular file" >&2; exit 1; }
+# ruling G (cache-ce's interface): the dependency list is the checkout's own file, the govulncheck stream is the
+# scanners record's product, and the date is the released commit's committer date, never a clock
+gv=check-results/govulncheck.json
+[ -f "$gv" ] && [ ! -L "$gv" ] && [ -s "$gv" ] ||
+  { echo "release-signatures: $gv (the govulncheck stream) is missing, empty or not a regular file" >&2; exit 1; }
 [ -f dependency-provenance.json ] && [ ! -L dependency-provenance.json ] && [ -s dependency-provenance.json ] || { echo "release-signatures: dependency-provenance.json of the tag's checkout is missing, empty or not a regular file" >&2; exit 1; }
-date=$(git log -1 --format=%ct "$GITHUB_SHA")
-[[ "$date" =~ ^[0-9]+$ ]] || { echo "release-signatures: the commit date of $GITHUB_SHA is not epoch seconds: $date" >&2; exit 1; }
+date=$(git log -1 --format=%ct "$RELEASE_COMMIT")
+[[ "$date" =~ ^[0-9]+$ ]] ||
+  { echo "release-signatures: the commit date of $RELEASE_COMMIT is not epoch seconds: $date" >&2; exit 1; }
 python3 -I -B bin/vendor-provenance.py evidence --out "$out/release-evidence" --provenance dependency-provenance.json --govulncheck "$gv" --date "$date"
 # the dependency list is signed and shipped as dependency-list.json: a signing call that names provenance is read as a provenance signer, which only Sign may be
 cp dependency-provenance.json release-signed/release-evidence/dependency-list.json
 python3 -I -B bin/release-metadata.py images --digests witness-build/digests.json --images-dir images --items witness-build/items.json --out "$out/release-metadata/vex-images.json"
 cp .vex/fosterstack-cache.openvex.json release-signed/release-metadata/
-python3 -I -B bin/vex-forms.py --openvex .vex/fosterstack-cache.openvex.json --images "$out/release-metadata/vex-images.json" --version "$GITHUB_REF_NAME" --out-dir "$out/release-metadata"
-baseline=$(python3 -I -B bin/release-metadata.py baseline --tag "$GITHUB_REF_NAME")
+python3 -I -B bin/vex-forms.py --openvex .vex/fosterstack-cache.openvex.json \
+  --images "$out/release-metadata/vex-images.json" --version "$RELEASE_TAG" --out-dir "$out/release-metadata"
+baseline=$(python3 -I -B bin/release-metadata.py baseline --tag "$RELEASE_TAG")
 # the manifest's reason is the first line of the annotated release tag's message (the owner's own words); a tag with no message, or no annotation, fails: no default text
-tagobj=$(git cat-file tag "$GITHUB_REF_NAME" 2> /dev/null) || tagobj=""
+tagobj=$(git cat-file tag "$RELEASE_TAG" 2> /dev/null) || tagobj=""
 reason=${tagobj#*$'\n\n'}; reason=${reason%%$'\n'*}      # the message starts after the header's blank line; its first line
 [[ "$tagobj" == *$'\n\n'* ]] || reason=""
-[[ "$reason" =~ [^[:space:]] ]] || { echo "release-signatures: the release tag $GITHUB_REF_NAME has no annotated message to take the manifest's reason from" >&2; exit 1; }
+[[ "$reason" =~ [^[:space:]] ]] || { echo "release-signatures: the release tag $RELEASE_TAG has no annotated message" \
+  "to take the manifest's reason from" >&2; exit 1; }
 published_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-python3 -I -B bin/release-metadata.py manifest --digests witness-build/digests.json --images-dir images --items witness-build/items.json --modules-dir apks/ubuntu-24.04 --vex-dir "$out/release-metadata" --baseline-version "$baseline" --repo-root . --version "$GITHUB_REF_NAME" --commit "$GITHUB_SHA" --ci-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" --workflow "$GITHUB_WORKFLOW_REF" --published-at "$published_at" --reason "$reason" --out "$out/release-metadata/release-manifest.json"
-python3 -I -B bin/release-metadata.py list --version "$GITHUB_REF_NAME" --dir "$out/release-metadata" --out "$out/release-metadata/release-files.sha256"
+ci_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
+python3 -I -B bin/release-metadata.py manifest --digests witness-build/digests.json --images-dir images \
+  --items witness-build/items.json --modules-dir apks/ubuntu-24.04 --vex-dir "$out/release-metadata" \
+  --baseline-version "$baseline" --repo-root . --version "$RELEASE_TAG" --commit "$RELEASE_COMMIT" \
+  --ci-url "$ci_url" --workflow "$GITHUB_WORKFLOW_REF" --published-at "$published_at" --reason "$reason" \
+  --out "$out/release-metadata/release-manifest.json"
+python3 -I -B bin/release-metadata.py list --version "$RELEASE_TAG" --dir "$out/release-metadata" \
+  --out "$out/release-metadata/release-files.sha256"
 # the images: for each registry and variant, the payload of the digest and its signature; the release manifest stays attached to each digest as an in-toto attestation (REQ-CHAIN-007-AC8)
 for host in ghcr.io docker.io; do
   mkdir -p "$out/images/$host"

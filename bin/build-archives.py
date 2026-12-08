@@ -22,8 +22,8 @@ import tarfile
 
 ARCHES = (("x86_64", "amd64"), ("aarch64", "arm64"))
 VARIANTS = (("standard", "fscache"), ("fips", "fscache-fips"))
-# X.Y.Z, X.Y.Z-rcN, X.Y.Z-g<12 hex>, or the snapshot 0.0.0-rc.1
-VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc[1-9][0-9]*|-g[0-9a-f]{12})?|0\.0\.0-rc\.1")
+# X.Y.Z, X.Y.Z-rcN, or the snapshot 0.0.0-rc.1
+VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc[1-9][0-9]*)?|0\.0\.0-rc\.1")
 
 
 def refuse(why):
@@ -70,10 +70,9 @@ def main(argv):
     except SystemExit as e:
         return 2 if e.code else 0
     if not VERSION.fullmatch(args.version):
-        refuse("version %r is not X.Y.Z, X.Y.Z-rcN, X.Y.Z-g<12 hex> or 0.0.0-rc.1" % args.version)
-    # the apk spelling: 0.3.0-rc1 and 0.0.0-rc.1 are 0.3.0_rc1 and 0.0.0_rc1; 0.4.0-g00000000000a is 0.4.0_git10 (the 12 hex digits as a number)
-    base, _, hash_ = args.version.partition("-g")
-    apk_version = "%s_git%d" % (base, int(hash_, 16)) if hash_ else args.version.replace("-rc.", "-rc").replace("-rc", "_rc")
+        refuse("version %r is not X.Y.Z, X.Y.Z-rcN or 0.0.0-rc.1" % args.version)
+    # the apk spelling: 0.3.0-rc1 and 0.0.0-rc.1 are 0.3.0_rc1 and 0.0.0_rc1
+    apk_version = args.version.replace("-rc.", "-rc").replace("-rc", "_rc")
     sde = os.environ.get("SOURCE_DATE_EPOCH", "0")
     if not sde.isdigit():
         refuse("SOURCE_DATE_EPOCH %r is not digits" % sde)

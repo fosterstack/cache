@@ -2,7 +2,7 @@
 # Build the fscache-baselayout apk with melange, sealed from the network
 # (0710; v0.3.0 rules 11-17, 19, 22, 23, 38a, 40).
 #
-#   build-baselayout-apk.sh --arch x86_64|aarch64 --version X.Y.Z|X.Y.Z-rcN|X.Y.Z-g<12 hex>|0.0.0-rc.1 --source-dir DIR --repo DIR
+#   build-baselayout-apk.sh --arch x86_64|aarch64 --version X.Y.Z|X.Y.Z-rcN|0.0.0-rc.1 --source-dir DIR --repo DIR
 #                           --keyring FILE --melange-lock FILE --out DIR [--render-dir DIR] [--apk-cache-dir DIR]
 #
 # The sibling of the apk driver for the one package that holds only files. The recipe is

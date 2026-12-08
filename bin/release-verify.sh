@@ -11,7 +11,7 @@ for f in release-key-manifest.json release-key-manifest.sig release-key-root.pub
   exit 1; }; \
 done
 python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json \
-  --tag "$GITHUB_REF_NAME" --out policy.json
+  --tag "$RELEASE_TAG" --ref "$GITHUB_REF" --out policy.json
 python3 -I -B bin/chain-verify.py stage-start --stage release --previous build \
   --record witness-build/build-collection.json --digests witness-build/digests.json --policy policy.json
 python3 -I -B bin/chain-verify.py bind-items --policy policy.json \
@@ -19,10 +19,7 @@ python3 -I -B bin/chain-verify.py bind-items --policy policy.json \
 python3 -I -B bin/chain-verify.py stage-start --stage release --previous sign \
   --record provenance/provenance.json --digests witness-build/digests.json --policy policy.json \
   --rekor-entries provenance/provenance.rekor.json
-python3 -I -B bin/chain-verify.py check-list --policy policy.json --digests witness-build/digests.json \
-  --dir witness-check
-# The govulncheck stream Sign signs as dependency evidence is a product of the scanners record of the amd64 runner,
-# the only one that runs govulncheck, bound under Check's identity for Build's digests.
+# The govulncheck stream Sign signs as dependency evidence is a product of the scanners record of the amd64 build.
 python3 -I -B bin/chain-verify.py bind-check --policy policy.json \
-  --record witness-check/ubuntu-24.04/witness-scanners/scanners-collection.json --digests witness-build/digests.json \
-  --file check-results/ubuntu-24.04/govulncheck.json --product check-results/govulncheck.json
+  --record witness-scanners/scanners-collection.json \
+  --file check-results/govulncheck.json --product check-results/govulncheck.json
