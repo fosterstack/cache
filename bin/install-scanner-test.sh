@@ -103,11 +103,13 @@ else echo "FAIL: the installer still names INSTALL_SCANNER_ARCH or a _BASE_URL";
 usage=$(sed -n '/^# Usage: install-scanner\.sh </,/\[dest-dir\]$/p' "$sut" | sed 's/^# *//' | tr -d '\n' |
   sed -n 's/^Usage: install-scanner\.sh <\(.*\)> \[dest-dir\]$/\1/p')
 unlisted=
-for n in $(sed -n 's/^case "\$TOOL" in \(.*\)) ;; \*).*/\1/p' "$sut" | head -1 | tr '|' ' '); do
+accepted="$(grep -m1 '^case "\$TOOL" in [a-z]' "$sut" | sed 's/^case "\$TOOL" in //; s/) ;;.*//' | tr '|' ' ')"
+for n in $accepted; do
   case "$n" in docker-scout-[0-9]*) n='docker-scout-<version>' ;; esac
   case "|$usage|" in *"|$n|"*) ;; *) unlisted="$unlisted $n" ;; esac
 done
-if [ -n "$usage" ] && [ -z "$unlisted" ]; then echo "ok: the usage line lists every subcommand"; pass=$((pass+1))
+if [ -z "$accepted" ]; then echo "FAIL: the usage check read no subcommand names from the installer"; fail=$((fail+1))
+elif [ -n "$usage" ] && [ -z "$unlisted" ]; then echo "ok: the usage line lists every subcommand"; pass=$((pass+1))
 else echo "FAIL: the usage line lacks:${unlisted:- (no usage line found)}"; fail=$((fail+1)); fi
 # 5. No arg is a labeled pipeline failure (empty tool).
 check "missing scanner arg rejected" 1 "unknown scanner.*PIPELINE failure" \
