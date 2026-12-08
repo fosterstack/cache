@@ -31,12 +31,7 @@ bad = []
 summary = None
 # Repository-wide: the jobs that may reach the agent environment, the App's secrets, the token action, every secret (toJSON) or inherited
 # secrets are exactly these (or fewer: other work may delete one); a new consumer must come through review and be listed here.
-ALLOWED = {("auditor.yml", "audit"), ("auditor.yml", "panel-probe"),
-           ("wolfi-refresh.yml", "refresh"), ("main-candidate-rescan.yml", "panel-scout"),
-           ("main-candidate-rescan.yml", "panel-google"),
-           # the records sweep, moved from the removed dependabot-reviewer.yml with the same power: records sweep, schedule only,
-           # default branch, contents write on this repository
-           ("auditor.yml", "vendor-records"),
+ALLOWED = {("wolfi-refresh.yml", "refresh"),
            ("release.yml", "merge"), ("release.yml", "cut"),
            # scans in the environment agent because Google is reached only through the workload identity from main and the
            # environment agent (docs/ratify/2026-10-02-scanner-panel-rules.md rule 2; docs/ratify/2026-12-06-scanners-by-stage.md;

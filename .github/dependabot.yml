@@ -61,16 +61,15 @@ updates:
           - "patch"
 
   # The pinned Go source scanner of the release chain's Check stage (advisor Oct 12, ruling G): tools/govulncheck is its own module (go.mod and go.sum are the pin), so a
-  # new version reaches it through this reviewed path. Dependabot moves go.mod and go.sum; ci.yml, auditor.yml and release.yml all build it
+  # new version reaches it through this reviewed path. Dependabot moves go.mod and go.sum; ci.yml and release.yml both build it
   # with `bash bin/install-scanner.sh govulncheck`, which reads that pin, so no workflow names a version by hand.
   - package-ecosystem: "gomod"
     directory: "/tools/govulncheck"
     schedule:
       interval: "weekly"
 
-  # The hash-pinned adjudicator SDK (anthropic) the auditor's real model client imports.
-  # Dependabot bumps the pin + regenerates hashes; the workflow installs it with
-  # --require-hashes only on real/schedule runs.
+  # The hash-pinned Python test requirements under .github/agent (pip itself, PyYAML).
+  # Dependabot bumps the pin + regenerates hashes; ci.yml installs them with --require-hashes.
   - package-ecosystem: "pip"
     directory: "/.github/agent"
     schedule:

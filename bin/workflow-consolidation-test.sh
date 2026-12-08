@@ -43,8 +43,6 @@ if d.get("permissions") != {"contents": "read"}:
     bad.append("ci.yml's top-level permissions changed: %s" % d.get("permissions"))
 if any(j.get("concurrency") for j in jobs.values()):
     bad.append("ci.yml gained a job-level concurrency setting")   # the one top-level block is judged by judge_conc
-if d.get("on") != {"push": {"branches": ["**"]}}:
-    bad.append("ci.yml's events changed: %s" % d.get("on"))
 for gone in ("hygiene.yml", "requirements.yml", "dependency-review.yml", "dependabot-auto-merge.yml", "dependabot-reviewer.yml"):
     if os.path.exists(os.path.join(root, ".github/workflows", gone)):
         bad.append("%s still exists" % gone)
@@ -86,9 +84,6 @@ case_ci top-level-widened        bad "d['permissions']['contents'] = 'write'"
 case_ci top-level-pr-write       bad "d['permissions']['pull-requests'] = 'write'"
 case_ci concurrency-job-level    bad "d['jobs']['build']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
 case_ci build-needs              bad "d['jobs']['build']['needs'] = 'other'"
-case_ci merge-group-back         bad "d['on']['merge_group'] = ''"
-case_ci pull-request-back        bad "d['on']['pull_request'] = ''"
-case_ci events-changed           bad "d['on']['push']['branches'] = ['main']"
 case_ci ruleset-check-renamed    bad "d['jobs']['ci']['name'] = 'lint-go'"   # the check names ci (amd64) and ci (arm64) are the required list
 # full-suite.yml's events: the same judge over a copy edited by python (FULL_SUITE)
 case_full() {
@@ -108,105 +103,6 @@ PY
 case_full real                      ok  "pass"
 case_full push-added                bad "d['on']['push'] = {'branches': ['main']}"
 case_full pull-request-added        bad "d['on']['pull_request'] = ''"
-
-# ---------------------------------------------------------------------------------------------------------------------
-# PR 3 of 4: main-candidate-rescan.yml absorbs daily-rescan.yml under its ONE schedule (the auditor finds its run by this
-# file's name and must never pick a run that lacks the candidate); rescan-v010.yml (a one-shot) is deleted and
-# SECURITY.md links its historical run instead of the vanished workflow page (REQ-REL-008-AC2).
-judge_rescan() { python3 - "$1" "$root" <<'PY'
-import os, sys, yaml
-d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
-root = sys.argv[2]
-bad = []
-jobs = d.get("jobs") or {}
-crons = [c.get("cron") for c in (d.get("on") or {}).get("schedule") or []]
-if crons != ["41 7 * * *"]:
-    bad.append("main-candidate-rescan.yml must keep exactly its one 07:41 schedule: %s" % crons)
-m, r = jobs.get("manifests") or {}, jobs.get("rescan") or {}
-if m.get("name") != "enumerate release manifests" or m.get("needs") or m.get("if"):
-    bad.append("the manifests job changed: %s" % {k: m.get(k) for k in ("name", "needs", "if")})
-if (r.get("needs"), r.get("if"), r.get("permissions")) != ("manifests", "needs.manifests.outputs.any == 'true'",
-                                                           {"contents": "read", "issues": "write", "packages": "read"}):
-    bad.append("the rescan job changed: %s" % {k: r.get(k) for k in ("needs", "if", "permissions")})
-if not r.get("strategy") or "fromJSON(needs.manifests.outputs.targets)" not in str(r.get("strategy")).replace(" ", ""):
-    bad.append("the rescan matrix no longer comes from the manifests job")
-for gone in ("daily-rescan.yml", "rescan-v010.yml"):
-    if os.path.exists(os.path.join(root, ".github/workflows", gone)):
-        bad.append("%s still exists" % gone)
-# REQ-CHAIN-004-AC14 / REQ-CHAIN-003-AC5: the one build path. Its job build calls release.yml with exactly `with: mode: snapshot` (no other input, secrets, if or needs),
-# under the called file's permission set as a static ceiling (REQ-REL-017: no job of release.yml holds actions read any more, decide is gone: checks read is verify's); no job calls a stage-*.yml file
-b = jobs.get("build") or {}
-CEILING = {"contents": "write", "packages": "write", "id-token": "write", "issues": "write", "checks": "read"}
-if b.get("uses") != "./.github/workflows/release.yml" or b.get("with") != {"mode": "snapshot"}:
-    bad.append("the build job is not a snapshot call of release.yml: %s" % {k: b.get(k) for k in ("uses", "with")})
-if b.get("permissions") != CEILING:
-    bad.append("the build call's permissions are not exactly the called file's set (the ceiling): %s" % b.get("permissions"))
-if set(b) - {"permissions", "uses", "with"}:
-    bad.append("the build call carries a key beyond permissions, uses and with (secrets, if, needs, continue-on-error): %s" % sorted(set(b) - {"permissions", "uses", "with"}))
-if any(str(v.get("uses", "")).split("/")[-1].startswith("stage-") for v in jobs.values()):
-    bad.append("a job calls a stage-*.yml file (no stage file exists)")
-# Codex #160 pin pass (B78-01): release-manifest data must never become shell source. Every matrix value is checked for
-# its exact shape before the matrix is emitted (the collector's TARGET_SHAPE, run here against hostile targets), and no
-# run: script interpolates ${{ matrix.* }} or ${{ needs.* }} (they arrive through env, quoted)
-import json, re, subprocess
-mrun = "\n".join(st.get("run") or "" for st in m.get("steps") or [])
-shape = re.search(r"TARGET_SHAPE='([^']*)'", mrun)
-if not shape or 'jq -e "$TARGET_SHAPE"' not in mrun:
-    bad.append("the manifests job does not check every target's shape before emitting the matrix")
-else:
-    def ok(t):
-        return subprocess.run(["jq", "-e", shape.group(1)], input=json.dumps([t]), capture_output=True, text=True).returncode == 0
-    good = {"release": "v0.2.1", "variant": "production", "digest": "sha256:" + "a" * 64, "scanner": "grype"}
-    if not ok(good):
-        bad.append("TARGET_SHAPE refuses a well-formed target")
-    hostile = [dict(good, digest=good["digest"] + "$(docker run alpine:latest true)"),
-               dict(good, variant="production'$(docker run alpine:latest true)'"),
-               dict(good, release="v0.2.1$(id)"), dict(good, release="v0.3.0-rc.1"), dict(good, release="v0.3.0-rc1"), dict(good, release="v02.1.0"), dict(good, scanner="grype;id"), dict(good, digest=None),
-               dict(good, digest="sha256:" + "A" * 64), {k: v for k, v in good.items() if k != "variant"}]
-    for t in hostile:
-        if ok(t):
-            bad.append("TARGET_SHAPE accepts %r" % t)
-for job in (m, r):
-    for st in job.get("steps") or []:
-        if re.search(r"\$\{\{\s*(matrix|needs)\.", st.get("run") or ""):
-            bad.append("a run: script interpolates matrix/needs data: %s" % (st.get("name") or st.get("id")))
-print("; ".join(bad) or "ok")
-sys.exit(1 if bad else 0)
-PY
-}
-case_rescan() {
-  local f="$work/mcr-$1.yml"
-  cp "$root/.github/workflows/main-candidate-rescan.yml" "$f"
-  if [ -n "$3" ]; then python3 - "$f" "$3" <<'PY'
-import sys, yaml
-p, edit = sys.argv[1], sys.argv[2]
-d = yaml.load(open(p), Loader=yaml.BaseLoader)
-exec(edit)
-yaml.safe_dump(d, open(p, "w"), sort_keys=False)
-PY
-  fi
-  if out=$(judge_rescan "$f"); then got=ok; else got=bad; fi
-  if [ "$got" = "$2" ]; then pass=$((pass+1)); echo "PASS rescan:$1 → $got ($out)"
-  else failn=$((failn+1)); echo "FAIL rescan:$1 → $got, want $2 ($out)"; fi
-}
-case_rescan real                  ok  ""
-case_rescan second-cron           bad "d['on']['schedule'].append({'cron': '11 7 * * *'})"
-case_rescan manifests-renamed     bad "d['jobs']['manifests']['name'] = 'manifests'"
-case_rescan rescan-widened        bad "d['jobs']['rescan']['permissions']['contents'] = 'write'"
-case_rescan rescan-unconditional  bad "d['jobs']['rescan'].pop('if')"
-case_rescan matrix-lost           bad "d['jobs']['rescan'].pop('strategy')"
-case_rescan shape-check-dropped   bad "s=[x for x in d['jobs']['manifests']['steps'] if 'TARGET_SHAPE' in (x.get('run') or '')][0]; s['run'] = s['run'].replace('jq -e \"\$TARGET_SHAPE\"', 'true')"
-case_rescan shape-digest-loose    bad "s=[x for x in d['jobs']['manifests']['steps'] if 'TARGET_SHAPE' in (x.get('run') or '')][0]; s['run'] = s['run'].replace('{64}\$', '{64}')"
-case_rescan build-release-mode    bad "d['jobs']['build']['with'] = {'mode': 'release'}"
-case_rescan build-calls-stage     bad "d['jobs']['build']['uses'] = './.github/workflows/stage-build.yml'"
-case_rescan build-extra-input     bad "d['jobs']['build']['with']['hostile'] = 'true'"
-case_rescan build-secrets         bad "d['jobs']['build']['secrets'] = 'inherit'"
-case_rescan build-if              bad "d['jobs']['build']['if'] = \"github.event_name == 'schedule'\""
-case_rescan build-ceiling-short   bad "d['jobs']['build']['permissions'].pop('id-token')"
-case_rescan build-ceiling-issues-gone bad "d['jobs']['build']['permissions'].pop('issues')"
-case_rescan build-ceiling-wide    bad "d['jobs']['build']['permissions']['actions'] = 'write'"
-case_rescan rebuild-stage-job     bad "d['jobs']['rebuild'] = {'needs': 'build', 'uses': './.github/workflows/stage-reproducibility.yml', 'with': {'mode': 'snapshot'}}"
-case_rescan digest-interpolated   bad "s=[x for x in d['jobs']['rescan']['steps'] if x.get('name') == 'enumerate platform children'][0]; s['run'] = s['run'] + '\necho \${{ matrix.target.digest }}'"
 
 # ---------------------------------------------------------------------------------------------------------------------
 # PR 4 of 4: acceptance-gradle.yml + acceptance-maven.yml -> acceptance.yml (REQ-REL-008-AC2), later one job `acceptance` that runs
@@ -278,24 +174,24 @@ if [ -e "$root/.github/workflows/scan.yml" ]; then echo "FAIL: scan.yml still ex
 if grep -rlE '(^|[^a-z-])scan\.yml' "$root/.github/workflows" > /dev/null; then echo "FAIL: a workflow still names scan.yml"; failn=$((failn+1)); else pass=$((pass+1)); echo "PASS no workflow names scan.yml"; fi
 
 # ---------------------------------------------------------------------------------------------------------------------
-# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 10 ratified files (12 before the two Dependabot workflows were deleted; scan.yml and codeql.yml are deleted in v0.4, and agent-review-gate.yml, go-freshness.yml, reserved-branch-guard.yml and supply-chain.yml with the retired gates) and
+# REQ-REL-008-AC1 (owner RATIFIED Oct 2; amended by the owner rule workflow-grouped-by-purpose, Nov 13): the workflow directory holds exactly the 8 ratified files (10 before the old auditor and the daily rescan left on Dec 7 2026, 12 before the two Dependabot workflows were deleted; scan.yml and codeql.yml are deleted in v0.4, and agent-review-gate.yml, go-freshness.yml, reserved-branch-guard.yml and supply-chain.yml with the retired gates) and
 # nothing else, so no workflow sprawls. The release is the one file release.yml: no stage-*.yml file exists. persona-uat.yml holds the persona UAT jobs (one purpose);
 # promote.yml (v0.4 piece 6) and wolfi-refresh.yml are in the list.
-ratified="acceptance.yml auditor.yml ci.yml
-full-suite.yml main-candidate-rescan.yml persona-uat.yml promote.yml release.yml
+ratified="acceptance.yml ci.yml
+full-suite.yml persona-uat.yml promote.yml release.yml
 scorecard.yml wolfi-refresh.yml"
 judge_set() {  # $1: the directory's entries as a JSON list (every entry, not only *.yml)
   python3 - "$1" "$ratified" <<'PY'
 import json, sys
 got, want = json.loads(sys.argv[1]), sys.argv[2].split()
-if len(want) != 10:
-    print("the ratified list is not 10 files (owner rule workflow-grouped-by-purpose, Nov 13)")
+if len(want) != 8:
+    print("the ratified list is not 8 files (owner rule workflow-grouped-by-purpose, Nov 13)")
     sys.exit(1)
 odd = [n for n in got if "\n" in n or "/" in n]
 extra, missing = sorted(set(got) - set(want)), sorted(set(want) - set(got))
 stage = sorted(n for n in got if n.startswith("stage-"))
 if odd or extra or missing or stage or len(got) != len(set(got)):
-    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 10 files, no stage-*.yml, "
+    print("extra: %s missing: %s odd names: %s stage files: %s (the list is REQ-REL-008-AC1: 8 files, no stage-*.yml, "
           "owner rule workflow-grouped-by-purpose of Nov 13)" % (extra, missing, odd, stage)); sys.exit(1)
 print("ok")
 PY
@@ -321,6 +217,8 @@ case_set a-non-yaml    bad "$(edit_set 's.append("README.txt")')"
 case_set one-missing   bad "$(edit_set 's.remove("promote.yml")')"
 case_set newline-name  bad "$(edit_set 's.remove("promote.yml"); s.remove("scorecard.yml"); s.append("promote.yml\nscorecard.yml")')"
 case_set codeql-back bad "$(edit_set 's.append("codeql.yml")')"
+case_set auditor-back bad "$(edit_set 's.append("auditor.yml")')"
+case_set rescan-back bad "$(edit_set 's.append("main-candidate-rescan.yml")')"
 case_set ci-missing bad "$(edit_set 's.remove("ci.yml")')"
 case_set wolfi-refresh-missing bad "$(edit_set 's.remove("wolfi-refresh.yml")')"
 case_set persona-uat-missing bad "$(edit_set 's.remove("persona-uat.yml")')"

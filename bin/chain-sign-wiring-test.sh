@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-CHAIN-001-AC1, REQ-CHAIN-001-AC2, REQ-CHAIN-001-AC3, REQ-CHAIN-001-AC7, REQ-CHAIN-002-AC4, REQ-CHAIN-003-AC5, REQ-CHAIN-007-AC18
 # proves: REQ-CHAIN-004-AC10, REQ-CHAIN-005-AC4 — the Sign job and its signing of the Build and Rebuild records; wording pending the owner's approval where the one-key change makes the approved sentence false
-# proves: REQ-CHAIN-001-AC9
+# proves: REQ-CHAIN-001-AC9, REQ-CHAIN-004-AC14
 # Static half of the Sign boundary: four judges (judge_sign: the steps of the sign jobs; judge_build: the signing
 # steps of the build jobs; judge_tree: the tracked files of the repository; judge_calls: who may call release.yml
 # and which of its jobs carry the guard), each first shown to pass a known-good fixture and to fail every mutated
@@ -487,8 +487,8 @@ def judge_tree(base):
 SIGN_GUARD = "inputs.mode!='snapshot'&&github.event_name=='push'&&startsWith(github.ref,'refs/tags/v')&&startsWith(github.workflow_ref,format('{0}/.github/workflows/release.yml@',github.repository))"
 GUARDED = {"sign": SIGN_GUARD, "sign-check": SIGN_GUARD, "release": SIGN_GUARD}
 def judge_calls(root):
-    """REQ-CHAIN-003-AC5 (the release is the one file release.yml; owner rule workflow-grouped-by-purpose, Nov 13): no workflow file other than
-    main-candidate-rescan.yml (v0.4 part 2: scan.yml, the other caller, is gone) calls release.yml, each only with `with: mode: snapshot`; no workflow calls a stage-*.yml file (by local path or by repository path and digest);
+    """REQ-CHAIN-003-AC5 (the release is the one file release.yml; owner rule workflow-grouped-by-purpose, Nov 13): no workflow file calls
+    release.yml (its snapshot mode has no caller); no workflow calls a stage-*.yml file (by local path or by repository path and digest);
     and each of sign and sign-check carries the guard S that skips it in snapshot mode and under workflow_call (a called release.yml's token names the caller's file,
     so the guard, not the file name, keeps every sign job out of a caller's run); release carries the same guard S
     (final tags only). One finding per job."""
@@ -504,10 +504,7 @@ def judge_calls(root):
                 if re.search(r"\.github/workflows/stage-[^@\s]*\.ya?ml", r):
                     bad.append("AC5: %s job %s calls %s; no stage-*.yml file exists" % (fn, jn, r))
                 if re.search(r"\.github/workflows/release\.ya?ml", r):
-                    if fn != "main-candidate-rescan.yml":
-                        bad.append("AC5: %s job %s calls %s; only main-candidate-rescan.yml may call release.yml" % (fn, jn, r))
-                    elif (j.get("with") or {}) != {"mode": "snapshot"}:
-                        bad.append("AC5: %s job %s calls release.yml with %s; only with mode snapshot" % (fn, jn, j.get("with")))
+                    bad.append("AC5: %s job %s calls %s; no workflow calls release.yml" % (fn, jn, r))
         if fn == "release.yml":
             for jn, want in GUARDED.items():
                 cond = re.sub(r"\s+", "", str((d.get("jobs") or {}).get(jn, {}).get("if", "")).replace("${{", "").replace("}}", ""))
@@ -3065,7 +3062,7 @@ f = sys.argv[1] + "/.github/policy/chain-signers.json"; j = json.load(open(f))
 j["signers"].append({"file": "stage-sign.yml", "tool": "gitsign", "reason": "no such file exists any more"}); json.dump(j, open(f, "w"))
 PY
 expect caught "AC1 a signer row naming stage-sign.yml, a file that no longer exists" tree "$d"
-# 003-AC5: only main-candidate-rescan.yml (v0.4 part 2: scan.yml, the other caller, is gone) calls release.yml, each only with mode snapshot; no stage-*.yml is called; every sign job and release carries the guard that skips it
+# 003-AC5, 004-AC14: no workflow calls release.yml (its snapshot mode has no caller); no stage-*.yml is called; every sign job and release carries the guard that skips it
 # in snapshot mode and under workflow_call (a called release.yml's token names the caller's file)
 GUARD="\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}"
 rel_fixture() { # rel_fixture DIR [JOB-WITHOUT-GUARD]: release.yml with the three jobs, each guarded by S
@@ -3076,10 +3073,10 @@ rel_fixture() { # rel_fixture DIR [JOB-WITHOUT-GUARD]: release.yml with the thre
       printf '    runs-on: ubuntu-24.04\n'; done; } > "$1/.github/workflows/release.yml"
 }
 snap_caller() { printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n' > "$1"; }
-d=$(mk c_good); rel_fixture "$d"; snap_caller "$d/.github/workflows/main-candidate-rescan.yml"
-expect ok "003-AC5 fixture: main-candidate-rescan.yml calls release.yml in snapshot mode, the three jobs carry the guard" calls "$d"
+d=$(mk c_good); rel_fixture "$d"
+expect ok "003-AC5 fixture: no workflow calls release.yml, the three jobs carry the guard" calls "$d"
 d=$(mk c_scan_back); rel_fixture "$d"; snap_caller "$d/.github/workflows/scan.yml"
-expect caught "003-AC5 scan.yml (deleted in v0.4) calls release.yml in snapshot mode: only main-candidate-rescan.yml may" calls "$d"
+expect caught "003-AC5 scan.yml (deleted in v0.4) calls release.yml in snapshot mode: no workflow may" calls "$d"
 for j in sign sign-check release; do
   d=$(mk "c_noguard_$j"); rel_fixture "$d" "$j"
   expect caught "003-AC5 $j without the guard that skips it in snapshot mode and under workflow_call" calls "$d"
@@ -3093,20 +3090,20 @@ for j in sign sign-check release; do
   expect caught "003-AC5 $j with a tag-name rule after guard S (each of the three carries S alone)" calls "$d"
 done
 d=$(mk c_second); rel_fixture "$d"; printf 'on: push\njobs:\n  x:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/ci.yml"
-expect caught "003-AC5 a second workflow (ci.yml) calls release.yml" calls "$d"
-d=$(mk c_remote); rel_fixture "$d"; printf 'jobs:\n  x:\n    uses: fosterstack/cache/.github/workflows/release.yml@%s\n    with:\n      mode: snapshot\n' "$sha" > "$d/.github/workflows/auditor.yml"
-expect caught "003-AC5 a second workflow calls release.yml by repository path and digest" calls "$d"
+expect caught "003-AC5 a workflow (ci.yml) calls release.yml" calls "$d"
+d=$(mk c_remote); rel_fixture "$d"; printf 'jobs:\n  x:\n    uses: fosterstack/cache/.github/workflows/release.yml@%s\n    with:\n      mode: snapshot\n' "$sha" > "$d/.github/workflows/ci.yml"
+expect caught "003-AC5 a workflow calls release.yml by repository path and digest" calls "$d"
 d=$(mk c_step); rel_fixture "$d"; printf 'jobs:\n  x:\n    steps:\n      - uses: ./.github/workflows/release.yml\n' > "$d/.github/workflows/ci.yml"
 expect caught "003-AC5 a step-level reference to release.yml from another workflow" calls "$d"
 d=$(mk c_yaml); rel_fixture "$d"; printf 'jobs:\n  x:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/other.yaml"
 expect caught "003-AC5 a .yaml workflow calling release.yml" calls "$d"
-d=$(mk c_release_mode); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: release\n' > "$d/.github/workflows/main-candidate-rescan.yml"
-expect caught "003-AC5 main-candidate-rescan.yml calls release.yml in release mode" calls "$d"
-d=$(mk c_nowith); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n' > "$d/.github/workflows/main-candidate-rescan.yml"
-expect caught "003-AC5 main-candidate-rescan.yml calls release.yml with no mode (the default is release)" calls "$d"
-d=$(mk c_stage); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/stage-build.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/main-candidate-rescan.yml"
-expect caught "003-AC5 main-candidate-rescan.yml calls a stage-*.yml file" calls "$d"
-d=$(mk c_stage_remote); rel_fixture "$d"; printf 'jobs:\n  x:\n    uses: fosterstack/cache/.github/workflows/stage-sign.yml@%s\n' "$sha" > "$d/.github/workflows/auditor.yml"
+d=$(mk c_release_mode); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: release\n' > "$d/.github/workflows/ci.yml"
+expect caught "003-AC5 a workflow calls release.yml in release mode" calls "$d"
+d=$(mk c_nowith); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/release.yml\n' > "$d/.github/workflows/ci.yml"
+expect caught "003-AC5 a workflow calls release.yml with no mode (the default is release)" calls "$d"
+d=$(mk c_stage); rel_fixture "$d"; printf 'on: push\njobs:\n  build:\n    uses: ./.github/workflows/stage-build.yml\n    with:\n      mode: snapshot\n' > "$d/.github/workflows/ci.yml"
+expect caught "003-AC5 a workflow calls a stage-*.yml file" calls "$d"
+d=$(mk c_stage_remote); rel_fixture "$d"; printf 'jobs:\n  x:\n    uses: fosterstack/cache/.github/workflows/stage-sign.yml@%s\n' "$sha" > "$d/.github/workflows/ci.yml"
 expect caught "003-AC5 a workflow calls stage-sign.yml by repository path and digest" calls "$d"
 d=$(mk c_stage_step); rel_fixture "$d"; printf 'jobs:\n  x:\n    steps:\n      - uses: ./.github/workflows/stage-verify.yml\n' > "$d/.github/workflows/ci.yml"
 expect caught "003-AC5 a step-level reference to a stage file" calls "$d"
@@ -3136,7 +3133,7 @@ printf 'jobs:\n  b:\n%b        env:\n          K: ${{ secrets.SOME_KEY }}\n'\
 expect ok "002-AC4 a step that runs bin/witnessed-local.sh with no secret passes the Build judge" \
   build "$work/build-clean.yml"
 expect caught "002-AC4 a secret on the step that runs bin/witnessed-local.sh" build "$work/build-secret.yml"
-expect ok "the real tree: only main-candidate-rescan.yml calls release.yml, in snapshot mode; no stage file is called; every sign job and release carries the guard (003-AC5)" calls "$REAL"
+expect ok "the real tree: no workflow calls release.yml; no stage file is called; every sign job and release carries the guard (003-AC5)" calls "$REAL"
 label="the real tree: only persona-uat.yml and full-suite.yml are new and only the sign jobs of release.yml sign provenance"
 expect ok "$label" tree "$REAL"
 # a grant covers a whole file: the grants of these two files excused one literal and one prose word (B1)

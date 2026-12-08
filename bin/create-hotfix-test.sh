@@ -19,7 +19,8 @@ W="$work/w"; O="$W/origin.git"; C="$W/caller"
 SCRIPT=.github/scripts/create-hotfix.sh
 SENTINEL=SENTINELTOKEN123
 
-# the stub refresh.sh: records its arguments, its working directory and the VERSION it finds in the --repo-dir, leaves a change there, exits STUB_RC
+# the stub refresh.sh: records its arguments, its working directory and the VERSION it finds in the --repo-dir,
+# leaves a change there, writes to stdout and stderr, exits STUB_RC
 cat >"$work/refresh-stub.sh" <<'S'
 #!/bin/bash
 dir=
@@ -27,6 +28,7 @@ for a in "$@"; do [ "$prev" = --repo-dir ] 2>/dev/null && dir=$a; prev=$a; done
 { echo "args: $*"; echo "cwd: $(pwd)"; echo "version: $(cat "$dir/VERSION" 2>/dev/null)"; } >>"$STUB_LOG"
 mkdir -p "$dir/build/locks" && echo refreshed >"$dir/build/locks/x.lock"
 echo "stub refresh.sh: exit ${STUB_RC:-0}" >&2
+echo "stub refresh.sh stdout noise"   # a leak of refresh.sh's stdout into the script's stdout would show
 exit "${STUB_RC:-0}"
 S
 # a gh that must never be called
@@ -38,18 +40,24 @@ printf '#!/bin/bash\necho "gh $*" >>"%s/gh.log"\nexit 1\n' "$work" >"$work/fakeb
 world() {
   rm -rf "$W" "$work/gh.log" "$work/stub.log" "$work/push.marker"; mkdir -p "$W"
   git init -q --bare "$O" && git --git-dir="$O" symbolic-ref HEAD refs/heads/main
-  git init -q "$W/seed" && git -C "$W/seed" symbolic-ref HEAD refs/heads/main && git -C "$W/seed" remote add origin "$O" || return 1
-  ( cd "$W/seed" && mkdir -p .github/scripts && cp "$work/refresh-stub.sh" .github/scripts/refresh.sh && cp "$root/$SCRIPT" "$SCRIPT" \
-    && chmod +x .github/scripts/refresh.sh "$SCRIPT" && printf '9.9.9\n' >VERSION && git add -A && git commit -q -m seed && git push -q origin main \
-    && git checkout -q -b develop && echo d >develop-only && git add -A && git commit -q -m develop && git push -q origin develop ) || return 1
-  git clone -q "$O" "$C" 2>/dev/null && ( cd "$C" && git checkout -q develop && echo c >caller-only && git add -A && git commit -q -m local ) || return 1
-  ( cd "$W/seed" && git checkout -q main && { [ "$1" = - ] && git rm -q VERSION || printf -- "$1" >VERSION; } && git add -A && git commit -q -m version && git push -q origin main ) || return 1
+  git init -q "$W/seed" && git -C "$W/seed" symbolic-ref HEAD refs/heads/main \
+    && git -C "$W/seed" remote add origin "$O" || return 1
+  ( cd "$W/seed" && mkdir -p .github/scripts && cp "$work/refresh-stub.sh" .github/scripts/refresh.sh \
+    && cp "$root/$SCRIPT" "$SCRIPT" && chmod +x .github/scripts/refresh.sh "$SCRIPT" && printf '9.9.9\n' >VERSION \
+    && git add -A && git commit -q -m seed && git push -q origin main \
+    && git checkout -q -b develop && echo d >develop-only \
+    && git add -A && git commit -q -m develop && git push -q origin develop ) || return 1
+  git clone -q "$O" "$C" 2>/dev/null && ( cd "$C" && git checkout -q develop && echo c >caller-only \
+    && git add -A && git commit -q -m local ) || return 1
+  ( cd "$W/seed" && git checkout -q main && { [ "$1" = - ] && git rm -q VERSION || printf -- "$1" >VERSION; } \
+    && git add -A && git commit -q -m version && git push -q origin main ) || return 1
   printf '#!/bin/bash\necho push >>"%s/push.marker"\nexit 1\n' "$work" >"$O/hooks/pre-receive"; chmod +x "$O/hooks/pre-receive"
 }
 # hotfix NAME DIR [VAR=value...]: runs the script in the caller's clone; the output is in $work/o and $work/e, the exit code in $work/rc
 hotfix() {
   local name=$1 dir=$2; shift 2
-  ( cd "$C" && env STUB_LOG="$work/stub.log" GH_TOKEN=$SENTINEL GITHUB_TOKEN=$SENTINEL PATH="$work/fakebin:$PATH" "$@" bash "$SCRIPT" "$name" "$dir" ) >"$work/o" 2>"$work/e"
+  ( cd "$C" && env STUB_LOG="$work/stub.log" GH_TOKEN=$SENTINEL GITHUB_TOKEN=$SENTINEL PATH="$work/fakebin:$PATH" \
+    "$@" bash "$SCRIPT" "$name" "$dir" ) >"$work/o" 2>"$work/e"
   echo $? >"$work/rc"
 }
 rc() { cat "$work/rc"; }
@@ -76,7 +84,8 @@ t "AC45" "H3: it is not made from the caller's HEAD or from develop (neither fil
 t "AC45" "H3: DIR/VERSION holds the next patch version and a newline" test "$(cat "$D/VERSION"; echo x)" = "1.2.4
 x"
 t "AC45" "H3: refresh.sh ran once on DIR (--repo-dir DIR), after VERSION was written, without --go-root" \
-  bash -c "test \"\$(grep -c '^args:' '$work/stub.log')\" = 1 && grep -q '^args:.*--repo-dir $D' '$work/stub.log' && ! grep -q -- '--go-root' '$work/stub.log' && grep -qx 'version: 1.2.4' '$work/stub.log'"
+  bash -c "test \"\$(grep -c '^args:' '$work/stub.log')\" = 1 && grep -q '^args:.*--repo-dir $D' '$work/stub.log' \
+    && ! grep -q -- '--go-root' '$work/stub.log' && grep -qx 'version: 1.2.4' '$work/stub.log'"
 t "AC45" "H3: refresh.sh ran in a repository root (the clone or DIR)" bash -c "grep -qxE 'cwd: ($C|$D)' '$work/stub.log'"
 t "AC45" "H3: the changes are left uncommitted in DIR (VERSION modified, the refresh's file untracked)" \
   bash -c "git -C '$D' status --porcelain | grep -q '^ M VERSION\$' && git -C '$D' status --porcelain | grep -q 'build'"
@@ -104,16 +113,25 @@ t "AC45" "H3: ...refresh.sh saw VERSION 1.2.4 and nothing was pushed" bash -c "g
 # ---- H3: the version arithmetic has no carry between the parts
 for v in "0.4.9|0.4.10" "1.9.99|1.9.100" "10.0.0|10.0.1" "0.0.0|0.0.1"; do
   world "${v%%|*}\\n"; hotfix patch-1 "$D"
-  t "AC45" "H3: VERSION ${v%%|*} on main gives ${v##*|}" bash -c "test \"\$(cat '$work/rc')\" = 0 && test \"\$(cat '$D/VERSION')\" = '${v##*|}' && test \"\$(tail -n 1 '$work/o')\" = '${v##*|}'"
+  t "AC45" "H3: VERSION ${v%%|*} on main gives ${v##*|}" \
+    bash -c "test \"\$(cat '$work/rc')\" = 0 && test \"\$(cat '$D/VERSION')\" = '${v##*|}' \
+      && test \"\$(tail -n 1 '$work/o')\" = '${v##*|}'"
 done
 world '1.2.3\n'; hotfix 2026-cve-1 "$D"
 t "AC45" "H1: a name that starts with a digit and holds digits and hyphens is accepted" test "$(rc)" = 0
 
 # ---- H1: the name
+# one world for all names: every case must be refused on the same untouched clone
+world '1.2.3\n'; lb=$(local_refs); ob=$(origin_refs)
 for n in "Bad" "UPPER" "-x" "a_b" "a/b" "a b" "a.b" "x*" "../x" ""; do
-  world '1.2.3\n'; hotfix "$n" "$D"
-  t "AC45" "H1: the name '$n' is refused: exit 2, nothing is made" bash -c "test \"\$(cat '$work/rc')\" = 2 && $(declare -f nothing_made); C='$C'; work='$work'; nothing_made '$D'"
+  hotfix "$n" "$D"
+  t "AC45" "H1: the name '$n' is refused: exit 2, nothing is made" \
+    bash -c "test \"\$(cat '$work/rc')\" = 2 && $(declare -f nothing_made); C='$C'; work='$work'; nothing_made '$D'"
 done
+t "AC45" "H1: after all the refused names the clone and the origin are untouched (same refs, on develop, clean)" \
+  bash -c "test \"\$(git -C '$C' for-each-ref refs/heads refs/tags | sha256sum)\" = '$lb' \
+    && test \"\$(git --git-dir='$O' for-each-ref | sha256sum)\" = '$ob' \
+    && test \"\$(git -C '$C' symbolic-ref --short HEAD)\" = develop && test -z \"\$(git -C '$C' status --porcelain)\""
 
 # ---- H1: DIR must not exist
 world '1.2.3\n'; mkdir "$D"; printf keep >"$D/file"; hotfix cve-fix "$D"
@@ -146,6 +164,7 @@ with letters|a.b.c\n
 with a minus sign|-1.2.3\n
 with a carriage return|1.2.3\r\n
 with a sign on the patch|1.2.+3\n
+with a trailing dot|1.2.3.\n
 DATA
 world -; hotfix cve-fix "$D"
 t "AC45" "H2: a main without a VERSION file is refused: exit 2, the message names VERSION, nothing is made" \
@@ -169,7 +188,9 @@ code = [l for l in open(sys.argv[1]).read().split("\n") if not l.lstrip().starts
 bad = []
 for n, l in enumerate(code, 1):
     if "git push" in l or "push " in l and "git" in l: bad.append("%d push: %s" % (n, l.strip()[:80]))
-    if re.search(r"(?:^|[;&|(]|\$\(|\bthen |\bdo |\belse |\|\| |&& |! )\s*(?:gh|curl|wget)\s", l) or "/usr/bin/gh" in l: bad.append("%d tool: %s" % (n, l.strip()[:80]))
+    # a gh, curl or wget as a command: matches "x && gh pr list" and "$(curl -s u)", refuses "echo ghost"
+    gh_cmd = r"(?:^|[;&|(]|\$\(|\bthen |\bdo |\belse |\|\| |&& |! )\s*(?:gh|curl|wget)\s"
+    if re.search(gh_cmd, l) or "/usr/bin/gh" in l: bad.append("%d tool: %s" % (n, l.strip()[:80]))
     for w in ("GH_TOKEN", "GITHUB_TOKEN", "x-access-token", "ASKPASS", "credential", "AUDITOR_APP"):
         if w in l: bad.append("%d token: %s" % (n, l.strip()[:80]))
 assert not bad, bad

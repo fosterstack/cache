@@ -23,9 +23,8 @@
 #   REQ-CHAIN-004-AC12 the one input `mode` on workflow_call, the guard step after the checkout, one Witness step per mode with its closed step name
 #   REQ-CHAIN-004-AC19 the hostile Build step runs in every build: no condition, no token
 #   REQ-CHAIN-005-AC1 / AC7  Rebuild (snapshot callers only): rebuild-apk is ONE job over both chips, rebuild-assemble, both starting from the unsigned artifact witness-build, the snapshot step names
-#   REQ-CHAIN-004-AC14 the snapshot caller main-candidate-rescan.yml (v0.4 part 2: scan.yml, the other caller, is gone; its job build; the permissions ceiling is the called file's set; no job reachable in snapshot
-#                      mode requests a write or an id-token) -- the callers' own shape is also judged by bin/workflow-consolidation-test.sh
-#   REQ-CHAIN-003-AC5  who may call release.yml (only main-candidate-rescan.yml, in snapshot mode) and the guard of every sign job and of release
+#   REQ-CHAIN-004-AC14 no workflow calls release.yml (snapshot mode stays, with no caller); no job reachable in snapshot mode requests a write or an id-token
+#   REQ-CHAIN-003-AC5  who may call release.yml (no workflow) and the guard of every sign job and of release
 # Needs python3 with PyYAML (apt: python3-yaml). No network, no secrets.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -132,7 +131,7 @@ else:
             bad.append("the one workflow_dispatch input %s is not a required free-text string (the branch name): %s" % (wdn, wdv))
 wc = on.get("workflow_call")
 if wc is None:
-    bad.append("release.yml has no workflow_call trigger (main-candidate-rescan.yml calls it in snapshot mode)")
+    bad.append("release.yml has no workflow_call trigger (snapshot mode, which no workflow calls, stays)")
 else:
     ins = (wc or {}).get("inputs") or {}
     if sorted(ins) != ["mode"] or ins["mode"].get("type") != "string" or ins["mode"].get("default") != "release":
@@ -526,8 +525,8 @@ if m:
     else:
         w = toks[0].get("with") or {}
         perms = {k: v for k, v in w.items() if k.startswith("permission-")}
-        if perms != {"permission-contents": "write"}:
-            bad.append("the App token of merge is not for contents write alone: %s" % perms)
+        if perms != {"permission-contents": "write", "permission-workflows": "write"}:
+            bad.append("the App token of merge is not for contents write and workflows write alone: %s" % perms)
         if w.get("repositories") not in ("cache", "${{ github.event.repository.name }}"):
             bad.append("the App token of merge is not for this repository alone (repositories: cache): %s" % w.get("repositories"))
         if norm(w.get("app-id", "")) != norm("${{ secrets.RELEASE_MERGE_APP_ID }}") or norm(w.get("private-key", "")) != norm("${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}"):
@@ -745,8 +744,8 @@ if os.path.basename(path) == "release.yml" or os.environ.get("RELEASE_WF_CALLERS
         for jn, j in ((w.get("jobs") or {}) if isinstance(w.get("jobs"), dict) else {}).items():
             refs = [str(j.get("uses", ""))] + [str(s.get("uses", "")) for s in steps_of(j)]
             for r in refs:
-                if re.search(r"\.github/workflows/release\.ya?ml", r) and b != "main-candidate-rescan.yml":
-                    bad.append("%s job %s calls release.yml: only main-candidate-rescan.yml may, in snapshot mode" % (b, jn))
+                if re.search(r"\.github/workflows/release\.ya?ml", r):
+                    bad.append("%s job %s calls release.yml: no workflow calls release.yml (its snapshot mode has no caller)" % (b, jn))
                 if re.search(r"\.github/workflows/stage-", r):
                     bad.append("%s job %s calls a stage-*.yml file" % (b, jn))
                 m = re.fullmatch(r"\./\.github/workflows/([^@\s]+)", r)
@@ -1245,16 +1244,32 @@ case_ merge-aws-role          bad "merge holds a key, an identity token or a reg
 case_ merge-registry-credential bad "merge holds a key, an identity token or a registry credential" "$J['merge']['steps'][-1].setdefault('env', {})['DOCKERHUB_TOKEN'] = 'x'"
 case_ merge-job-env           bad "merge has a job-level env" "$J['merge']['env'] = {'X': 'y'}"
 case_ merge-no-guard          bad "merge does not carry inputs.mode != 'snapshot'" "$J['merge'].pop('if')"
-case_ merge-no-token-step     bad "does not mint the auditor App's token" "$J['merge']['steps'] = [s for s in $J['merge']['steps'] if 'create-github-app-token' not in str(s.get('uses'))]"
-case_ merge-token-twice       bad "does not mint the auditor App's token" "$J['merge']['steps'].append(dict([s for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses'))][0]))"
-case_ merge-token-pull-requests bad "is not for contents write alone" "hit(s['with'].__setitem__('permission-pull-requests', 'write') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-workflows   bad "is not for contents write alone" "hit(s['with'].__setitem__('permission-workflows', 'write') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-read-only   bad "is not for contents write alone" "hit(s['with'].__setitem__('permission-contents', 'read') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-no-permission bad "is not for contents write alone" "hit(s['with'].pop('permission-contents') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-all-repositories bad "is not for this repository alone" "hit(s['with'].pop('repositories') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-two-repositories bad "is not for this repository alone" "hit(s['with'].__setitem__('repositories', 'cache,ops') for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-other-app   bad "is not made from the release-merge App's secrets" "hit(s['with'].__setitem__('app-id', \"\${{ secrets.OTHER_APP_ID }}\") for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses')))"
-case_ merge-token-unused      bad "no step of merge uses the App token" "hit(s.__setitem__('env', {'GH_TOKEN': \"\${{ github.token }}\", 'TAG': \"\${{ github.ref_name }}\", 'COMMIT': \"\${{ github.sha }}\"}) for s in $J['merge']['steps'] if 'release-merge' in (s.get('run') or ''))"
+TOKS_FOR="for s in $J['merge']['steps']"
+TOKS="for s in $J['merge']['steps'] if 'create-github-app-token' in str(s.get('uses'))"
+case_ merge-no-token-step     bad "does not mint the auditor App's token" \
+    "$J['merge']['steps'] = [s $TOKS_FOR if 'create-github-app-token' not in str(s.get('uses'))]"
+case_ merge-token-twice       bad "does not mint the auditor App's token" \
+    "$J['merge']['steps'].append(dict([s $TOKS][0]))"
+case_ merge-token-pull-requests bad "is not for contents write and workflows write alone" \
+    "hit(s['with'].__setitem__('permission-pull-requests', 'write') $TOKS)"
+case_ merge-token-workflows-read bad "is not for contents write and workflows write alone" \
+    "hit(s['with'].__setitem__('permission-workflows', 'read') $TOKS)"
+case_ merge-token-workflows-missing bad "is not for contents write and workflows write alone" \
+    "hit(s['with'].pop('permission-workflows', None) $TOKS)"
+case_ merge-token-read-only   bad "is not for contents write and workflows write alone" \
+    "hit(s['with'].__setitem__('permission-contents', 'read') $TOKS)"
+case_ merge-token-no-permission bad "is not for contents write and workflows write alone" \
+    "hit(s['with'].pop('permission-contents') $TOKS)"
+case_ merge-token-all-repositories bad "is not for this repository alone" \
+    "hit(s['with'].pop('repositories') $TOKS)"
+case_ merge-token-two-repositories bad "is not for this repository alone" \
+    "hit(s['with'].__setitem__('repositories', 'cache,ops') $TOKS)"
+case_ merge-token-other-app   bad "is not made from the release-merge App's secrets" \
+    "hit(s['with'].__setitem__('app-id', \"\${{ secrets.OTHER_APP_ID }}\") $TOKS)"
+UNUSED_ENV="{'GH_TOKEN': \"\${{ github.token }}\", 'TAG': \"\${{ github.ref_name }}\", "
+UNUSED_ENV="${UNUSED_ENV}'COMMIT': \"\${{ github.sha }}\"}"
+case_ merge-token-unused      bad "no step of merge uses the App token" \
+    "hit(s.__setitem__('env', $UNUSED_ENV) $TOKS_FOR if 'release-merge' in (s.get('run') or ''))"
 case_ merge-other-secret      bad "a step of merge other than the token step names a secret" "$J['merge']['steps'][-1].setdefault('env', {})['K'] = \"\${{ secrets.OTHER }}\""
 case_ merge-main-keep         bad "merge does not run bin/release-merge.sh main <tagged commit> incoming" "hit(s.__setitem__('run', s['run'].replace(' incoming ', ' keep ')) for s in $J['merge']['steps'] if 'release-merge' in (s.get('run') or ''))"
 case_ merge-develop-incoming  bad "merge does not run bin/release-merge.sh main <tagged commit> incoming" "hit(s.__setitem__('run', s['run'].replace(' keep ', ' incoming ')) for s in $J['merge']['steps'] if 'release-merge' in (s.get('run') or ''))"
@@ -1482,14 +1497,14 @@ PY
   else failn=$((failn+1)); echo "FAIL $1 -> rc=$rc, wanted a refusal containing '$3': ${out:0:400}"; fi
 }
 caller_case ci-calls-release      bad "ci.yml job extra calls release.yml" ci.yml "d['jobs']['extra'] = {'uses': './.github/workflows/release.yml', 'with': {'mode': 'snapshot'}}"
-caller_case auditor-calls-release bad "auditor.yml job extra calls release.yml" auditor.yml "d['jobs']['extra'] = {'uses': 'fosterstack/cache/.github/workflows/release.yml@0123456789abcdef0123456789abcdef01234567'}"
+caller_case scorecard-calls-release bad "scorecard.yml job extra calls release.yml" scorecard.yml "d['jobs']['extra'] = {'uses': 'fosterstack/cache/.github/workflows/release.yml@0123456789abcdef0123456789abcdef01234567'}"
 caller_case ci-step-calls-release bad "calls release.yml" ci.yml "d['jobs']['ci']['steps'].append({'uses': './.github/workflows/release.yml'})"
-caller_case rescan-calls-stage    bad "calls a stage-*.yml file" main-candidate-rescan.yml "d['jobs']['build']['uses'] = './.github/workflows/stage-build.yml'"
-caller_case rescan-calls-missing  bad "which does not exist" main-candidate-rescan.yml "d['jobs']['extra'] = {'uses': './.github/workflows/nothing.yml'}"
-caller_case other-job-calls-stage bad "calls a stage-*.yml file" main-candidate-rescan.yml "d['jobs']['artifact-acceptance'] = {'needs': 'build', 'uses': './.github/workflows/stage-acceptance-artifacts.yml'}"
+caller_case ci-calls-stage         bad "calls a stage-*.yml file" ci.yml "d['jobs']['extra'] = {'uses': './.github/workflows/stage-build.yml'}"
+caller_case ci-calls-missing       bad "which does not exist" ci.yml "d['jobs']['extra'] = {'uses': './.github/workflows/nothing.yml'}"
+caller_case other-job-calls-stage bad "calls a stage-*.yml file" scorecard.yml "d['jobs']['artifact-acceptance'] = {'needs': 'build', 'uses': './.github/workflows/stage-acceptance-artifacts.yml'}"
 
 caller_case ci-job-names-key-ref           bad "ci.yml names the key role or the environment sign" ci.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'env': {'RELEASE_KMS_KEY_REF': 'awskms:///alias/x'}, 'steps': []}"
-caller_case rescan-job-in-environment-sign bad "main-candidate-rescan.yml names the key role or the environment sign" main-candidate-rescan.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'environment': 'sign', 'steps': []}"
+caller_case scorecard-job-in-environment-sign bad "scorecard.yml names the key role or the environment sign" scorecard.yml "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'environment': 'sign', 'steps': []}"
 
 # ---- REQ-REL-018-AC1: the hotfix start's triggers and guards ----
 GE="github.event_name == 'workflow_dispatch'"; GR="github.ref == 'refs/heads/main'"; GW="startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))"

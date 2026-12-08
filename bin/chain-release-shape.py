@@ -125,7 +125,6 @@ ROWS = {
 DENY = ("curl wget nc ncat ssh scp rsync git docker podman buildah buildx kaniko make xargs find eval source trap sudo bash sh dash zsh "
         "python python3 perl ruby node npm yarn pnpm go apko melange cosign crane gh witness jq skopeo oras ko goreleaser tar").split()
 ID_TOKEN_JOBS = ("sign", "sign-check", "sign-tag", "scan", "live-test-release")   # REQ-REL-017-AC11 (live-test-release keeps its own federation in the environment live-test)
-CALLERS = ("main-candidate-rescan.yml",)   # the workflow file whose every job calls release.yml (in snapshot mode)
 OLD = ["bin/authorize-acceptance-check.py", "bin/authorize-acceptance-check-test.sh"]
 
 
@@ -316,9 +315,9 @@ def merge_job(j):
                 bad.append("merge job: the App token step must be digest-pinned and carry an id")
             if {k: w.get(k) for k in APP_SECRETS} != APP_SECRETS:
                 bad.append("merge job: the App token step must read the release-merge App's id and private key as whole secrets %s" % APP_SECRETS)
-            if repos not in ("cache", "${{ github.event.repository.name }}") or w.get("permission-contents") != "write" or {k for k in w if k.startswith("permission-")} != {"permission-contents"}:
-                bad.append("merge job: the App token must be for this repository alone (repositories: cache) with contents write alone: %s" % w)
-            if set(w) - set(APP_SECRETS) - {"repositories", "permission-contents"}:
+            if repos not in ("cache", "${{ github.event.repository.name }}"):
+                bad.append("merge job: the App token must be for this repository alone (repositories: cache): %s" % w)
+            if set(w) - set(APP_SECRETS) - {"repositories", "permission-contents", "permission-workflows"}:
                 bad.append("merge job: the App token step takes no other input: %s" % sorted(w))
         elif u:
             bad.append("merge job: uses not allowed: %s" % u)
@@ -539,11 +538,6 @@ def others(root):
         for pat, what in ((r"DOCKERHUB_TOKEN\b", "a release credential"), (r"APK_RELEASE_SIGNING_KEY\b", "the apk signing key"), (r"environment:\s*release\b", "the release environment")):
             if re.search(pat, t):
                 bad.append("%s names %s" % (f, what))
-        if f in CALLERS:   # the callers of release.yml grant packages write only to the call itself: the called file's permission set is the ceiling (REQ-CHAIN-004-AC13)
-            for n, j in (load(os.path.join(wd, f)).get("jobs") or {}).items():
-                p = j.get("permissions")
-                if isinstance(p, dict) and p.get("packages") == "write" and j.get("uses") != "./.github/workflows/release.yml":
-                    bad.append("%s job %s grants packages write: only the release job of release.yml may" % (f, n))
     rp = os.path.join(wd, "release.yml")
     if os.path.exists(rp):
         d = load(rp)

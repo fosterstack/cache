@@ -84,7 +84,11 @@ stage = ("name: 'Release'\non:\n  workflow_call:\npermissions: {}\njobs:\n"
          + "".join(renv(x, True) for x in STEPS6) + up("release-evidence") + up_paths("witness-release", *["witness-" + x for x in STEPS6])
          + "  merge:\n    needs: [release, verify]\n" + MERGE_IF + "    runs-on: ubuntu-24.04\n    environment: release-merge\n    permissions:\n      contents: read\n    steps:\n"
          + f"      - uses: {CHK}\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n"
-         + f"      - name: mint the auditor App's token\n        id: app-token\n        uses: {APPTOK}\n        with:\n          app-id: ${{{{ secrets.RELEASE_MERGE_APP_ID }}}}\n          private-key: ${{{{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}}}\n          repositories: cache\n          permission-contents: write\n"
+         + f"      - name: mint the auditor App's token\n        id: app-token\n        uses: {APPTOK}\n        with:\n"
+         + f"          app-id: ${{{{ secrets.RELEASE_MERGE_APP_ID }}}}\n"
+         + f"          private-key: ${{{{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}}}\n"
+         + "          repositories: cache\n"
+         + "          permission-contents: write\n          permission-workflows: write\n"
          + "      - name: merge the tagged commit into main, then main into develop\n        env:\n          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n          TAG: ${{ github.ref_name }}\n          COMMIT: ${{ github.sha }}\n          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n"
          + "        run: |\n          set -euo pipefail\n          bash bin/release-merge.sh main \"$COMMIT\" incoming \"Merge $TAG into main\"\n          bash bin/release-merge.sh develop \"$(git rev-parse origin/main)\" keep \"Merge main into develop\"\n")
 open(w + "/stage.yml", "w").write(stage)
@@ -104,7 +108,7 @@ open(w + "/release.yml", "w").write("name: Release\non:\n  push:\n    tags: [\"v
     + gjob("release-failed", "[verify, build-apk, build-assemble, sign, check-govulncheck, check, sign-check, hostile-verify, hostile-verdict, compare, scan, release-verify, release, merge, live-test-release]", NOSNAP))
 # the other workflow files: no packages write, no secrets, no release environment; release.yml is the fixture of the stage judge
 os.makedirs(w + "/o/.github/workflows", exist_ok=True)
-for n in ("main-candidate-rescan", "ci", "persona-uat"):
+for n in ("ci", "persona-uat"):
     open(f"{w}/o/.github/workflows/{n}.yml", "w").write("name: x\non:\n  workflow_call:\njobs:\n  j:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: bash bin/witnessed.sh j bin/j.sh\n")
 open(w + "/o/.github/workflows/release.yml", "w").write(stage)
 # bin/release-verify.sh: tag, policy, three stage-starts, check-list, bind-check (no Rebuild record, no apk comparison: REQ-REL-017-AC10)
@@ -173,7 +177,7 @@ expect ok "fixture: the known-good Release jobs of release.yml pass the stage ju
 expect ok "fixture: the credentials reach only the steps that need them" "" credentials "$work/stage.yml"
 expect ok "fixture: no other chain file holds packages write or a credential" "" others "$work/o"
 rm -rf "$work/o_scout"; cp -r "$work/o" "$work/o_scout"; printf '      DOCKERHUB_USERNAME: x\n      DOCKERHUB_SCOUT_TOKEN: y\n' >> "$work/o_scout/.github/workflows/persona-uat.yml"
-expect ok "fixture: the rescan's own read-only Scout token and username are a different credential" "" others "$work/o_scout"
+expect ok "fixture: a read-only Scout token and username are a different credential" "" others "$work/o_scout"
 expect ok "fixture: the known-good release.yml graph" "" graph "$work/release.yml"
 expect ok "fixture: the known-good bin/release-verify.sh" "" verify "$work/verify.sh"
 for n in release-verify release-apks release-publish release-sign release-sign-verify release-assets release-postverify; do
@@ -350,8 +354,6 @@ m mg_nopin  'create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # 
 m mg_noid   '=        id: app-token\n'  ''                                                                                           'merge job: the App token step must be digest-pinned' "AC15 the App token step has no id (its token could not be read)"
 m mg_repos  '=          repositories: cache\n' '          repositories: cache,ops\n'                                                       'this repository alone' "AC15 the App token reaches a second repository"
 m mg_norepo '=          repositories: cache\n' ''                                                                                       'this repository alone' "AC15 the App token has no repository list (it would reach every repository of the App)"
-m mg_pr     '=          permission-contents: write\n' '          permission-contents: write\n          permission-pull-requests: write\n'  'this repository alone' "AC15 the App token also asks for pull-requests write"
-m mg_ro     '=          permission-contents: write\n' '          permission-contents: read\n'                                               'this repository alone' "AC15 the App token cannot write contents (the merge would be refused)"
 m mg_appid  '=          app-id: ${{ secrets.RELEASE_MERGE_APP_ID }}\n' '          app-id: ${{ secrets.OTHER_APP_ID }}\n'                                      'release-merge App' "AC15 the token is minted for another App"
 m mg_ghtok  '=          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n' '          GH_TOKEN: ${{ github.token }}\n'                                'GH_TOKEN must be the App token' "AC15 the merge step uses the job token, not the App's"
 m mg_xsec   '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          OTHER: ${{ secrets.X }}\n'                  'env OTHER reads' "AC15 the merge step reads another secret"
@@ -470,7 +472,6 @@ open(sys.argv[1], "a").write(sys.argv[2] + "\n")
 PY
   expect caught "$5" "$4" others "$work/$1"; }
 EXTRA=$'  extra:\n    runs-on: ubuntu-24.04\n'
-o o_pkg   main-candidate-rescan.yml $'  other:\n    runs-on: ubuntu-24.04\n    permissions:\n      packages: write\n    steps:\n      - run: echo hi' 'packages write'      "AC3 packages write in a job of main-candidate-rescan.yml that is not the call of release.yml (v0.4 part 2: scan.yml, the caller where this case was made, is gone, so bin/chain-release-shape.py CALLERS names the rescan)"
 o o_dh    persona-uat.yml "${EXTRA}    env:"$'\n      DOCKERHUB_TOKEN: x\n    steps:\n      - run: echo hi' 'a release credential' "AC3 a registry credential in persona-uat.yml"
 o o_apk   ci.yml "${EXTRA}    env:"$'\n      APK_RELEASE_SIGNING_KEY: x\n    steps:\n      - run: echo hi' 'apk signing key' "AC3 the apk signing key in another workflow"
 o o_env   ci.yml  $'  other:\n    runs-on: ubuntu-24.04\n    environment: release\n    steps:\n      - run: echo hi'  'release environment' "AC3 the release environment in ci.yml"

@@ -109,8 +109,7 @@ yaml.safe_dump(fs, open(dst + "/full-suite.yml", "w"), width=10000)
 PY
 
 # A small repo shaped as the real one: a-test.sh has a bash PATH step; b-, c-, d- and the two VEX suites do not.
-# The auditor directory is spelled out in two parts, so this file holds no literal path of it (REQ-AUD-018-AC1).
-aud=".github/$(echo agent)/tests"
+aud=".github/agent/tests"
 mk() { local d=$1; mkdir -p "$d/.github/workflows" "$d/bin" "$d/$aud"
   for f in a b c vex-scope vex-both-scanners; do : > "$d/bin/$f-test.sh"; done
   : > "$d/$aud/d-test.sh"; : > "$d/bin/helper.sh"
@@ -182,7 +181,7 @@ broken bash-continue plain "REQ-CI-005-AC1 a bash PATH step with continue-on-err
 broken suite-missing ac2 "REQ-CI-005-AC2 a tracked suite with no bash PATH step and no leg is refused"
 broken list-drops-tracked ac2 "REQ-CI-005-AC2 a tracked suite the list step omits has no leg and is refused" bin/e-test.sh
 broken list-drops-tracked ac5 "REQ-CI-005-AC5 a tracked suite that no step runs and the list step omits is refused" bin/e-test.sh
-broken list-drops-tracked ac5 "REQ-CI-005-AC5 a tracked suite of the auditor directory that the list step omits is refused" "$aud/e-test.sh"
+broken list-drops-tracked ac5 "REQ-CI-005-AC5 a tracked suite of the agent tests directory that the list step omits is refused" "$aud/e-test.sh"
 broken suite-missing ac5 "REQ-CI-005-AC5 a list that differs from tracked suites less bash PATH steps is refused"
 broken not-a-string-list form "REQ-CI-005-AC5 a list that is not a JSON list of strings is refused"
 broken leg-not-run-ci-suite wiring "REQ-CI-005-AC2 a leg that does not run bin/run-ci-suite.py with SUITE is refused"
