@@ -5522,7 +5522,7 @@ if ! grep -q 'witness-evil' "$t/log" 2> /dev/null; then pass=$((pass + 1)); echo
 # a plan entry is matched whole: a staged file whose name only contains a planned name is not on the plan
 t=$(ws_tree longer); echo '{}' > "$t/staged/witness-build/build-collection.payload.payload"; wsno "F4 a staged payload whose name only contains a planned payload's name is refused" "$t"
 
-# ---- KA-2 p4 group 3 (ruling of 2026-11-03T14:05Z, Q3): bin/with-aws-token.sh adds `--aws /usr/local/bin/aws --public-key build/keys/release.rsa.pub` to sign and sign-record only (literal), and
+# ---- KA-2 p4 group 3 (ruling of 2026-11-03T14:05Z, Q3): bin/with-aws-token.sh adds `--aws aws --public-key build/keys/release.rsa.pub` to sign and sign-record only (literal), and
 # REFUSES (exit 2, before the token is fetched and before any call) a caller that already passes --aws or --public-key to either. A stub verifier records its argv; the stage judge is not loosened.
 # WRAPPER-FILE ARGS... : runs the wrapper in a throw-away tree with a stub verifier; sets WR_RC, WR_FETCHES (token
 # fetches), WR_ARGV (what the verifier was called with), WR_OUT, WR_RT (its RUNNER_TEMP)
@@ -5542,12 +5542,12 @@ WRSTUB
 }
 wr_battery() { # WRAPPER-FILE : prints one "name rc-ok" line per case: the six behaviours of the wrapper (the caller counts the failures)
   local w=$1 opts bad=0
-  wr_run "$w" sign-record --payload p --out o --template t; opts="--aws /usr/local/bin/aws --public-key build/keys/release.rsa.pub"
+  wr_run "$w" sign-record --payload p --out o --template t; opts="--aws aws --public-key build/keys/release.rsa.pub"
   [ "$WR_RC" = 0 ] && [ "$WR_FETCHES" = 1 ] \
     && [ "$WR_ARGV" = "sign-record --payload p --out o --template t $opts" ] \
     || { echo "sign-record is not called with the two options appended exactly once: rc=$WR_RC [$WR_ARGV]"
          bad=1; }
-  wr_run "$w" sign --check --signer cosign; opts="--aws /usr/local/bin/aws --public-key build/keys/release.rsa.pub"
+  wr_run "$w" sign --check --signer cosign; opts="--aws aws --public-key build/keys/release.rsa.pub"
   [ "$WR_RC" = 0 ] && [ "$WR_ARGV" = "sign --check --signer cosign $opts" ] || { echo "sign is not called with the two options appended exactly once: rc=$WR_RC [$WR_ARGV]"; bad=1; }
   wr_run "$w" kms-sign --digest abc
   [ "$WR_RC" = 0 ] && [ "$WR_ARGV" = "kms-sign --digest abc" ] || { echo "kms-sign gets something appended: rc=$WR_RC [$WR_ARGV]"; bad=1; }
@@ -5574,7 +5574,7 @@ wr_mutant() { # LABEL SED-EXPRESSION : the wrapper with one change must fail the
   if wr_battery "$m" > /dev/null; then failn=$((failn + 1)); echo "FAIL KA-2 p4 g3 wrapper mutant not caught: $1"
   else pass=$((pass + 1)); echo "ok   KA-2 p4 g3 wrapper mutant caught: $1"; fi
 }
-wr_mutant "the wrapper drops --aws" 's#--aws "\?/usr/local/bin/aws"\? ##'
+wr_mutant "the wrapper drops --aws" 's#--aws aws ##'
 wr_mutant "the wrapper appends for a third subcommand (kms-sign)" 's/sign-record|sign) extra=/sign-record|sign|kms-sign) extra=/'
 wr_mutant "the token is fetched before a caller's option is refused" \
   's#^case "\${1:-}" in sign-record|sign|kms-sign) ;;#sh bin/loopback-get.sh\n&#'

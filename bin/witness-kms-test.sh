@@ -392,8 +392,8 @@ def problems_staged(text, wrapper=None):
         bad.append("exit %d: %s" % (r.returncode, r.stderr.strip()[:160]))
     if os.path.exists(os.path.join(log, "witness.log")):
         bad.append("Witness is run: Sign signs through the one signing function only")
-    want_sr = "sign-record --payload %s --out %s --template .github/policy/release-policy.template.json --aws /usr/local/bin/aws --public-key build/keys/release.rsa.pub" % (
-        os.path.join(repo, "staged/witness-build/build-collection.payload"), os.path.join(repo, "signed/witness-build/build-collection.json"))     # R9: the runner's own aws at its fixed path; KA-2 p4 g3: with-aws-token.sh adds the last two options
+    want_sr = "sign-record --payload %s --out %s --template .github/policy/release-policy.template.json --aws aws --public-key build/keys/release.rsa.pub" % (
+        os.path.join(repo, "staged/witness-build/build-collection.payload"), os.path.join(repo, "signed/witness-build/build-collection.json"))     # R9: the runner's own aws on PATH; KA-2 p4 g3: with-aws-token.sh adds the last two options
     if want_sr not in read(os.path.join(log, "cv.log")).splitlines():
         bad.append("the staged payload is not signed by sign-record as pinned: %r" % read(os.path.join(log, "cv.log"))[:300])
     argv = want_sr

@@ -3742,6 +3742,7 @@ printf '%s\n' "$DA" > "$rp/images/production.digest"; printf '%s\n' "$DB" > "$rp
 printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$FAKE_LOG"' \
   'case "$1" in login) cat > /dev/null ;; copy) : > "$FAKE_STATE" ;;' \
   '  inspect) if [ -e "$FAKE_STATE" ]; then printf "wrong manifest"; else echo "manifest unknown" >&2; exit 1; fi ;;' \
+  '  manifest-digest) echo "sha256:$(sha256sum < "$2" | cut -d" " -f1)" ;;' \
   '  list-tags) echo "name unknown" >&2; exit 1 ;; esac' \
   > "$rp/fake/skopeo"
 chmod +x "$rp/fake/skopeo"

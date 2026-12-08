@@ -29,9 +29,9 @@ tok=$(cat "$td/token")
 [ -n "$tok" ] && [ "$tok" != null ] || { echo "with-aws-token: no identity token" >&2; exit 1; }
 echo "::add-mask::$tok"
 rc=0
-# KA-2: sign-record and sign sign through kms-sign, which runs the runner's own AWS CLI (/usr/local/bin/aws) and compares the release public key with the KMS key
+# KA-2: sign-record and sign sign through kms-sign, which runs the runner's own AWS CLI and compares the release public key with the KMS key
 extra=()
-case "$1" in sign-record|sign) extra=(--aws /usr/local/bin/aws --public-key build/keys/release.rsa.pub) ;; esac
+case "$1" in sign-record|sign) extra=(--aws aws --public-key build/keys/release.rsa.pub) ;; esac
 AWS_WEB_IDENTITY_TOKEN_FILE="$td/token" python3 -I -B bin/chain-verify.py "$@" ${extra[@]+"${extra[@]}"} || rc=$?
 rm -rf "$td"
 [ ! -e "$td" ] || { echo "with-aws-token: the token directory still exists" >&2; exit 1; }
