@@ -84,7 +84,11 @@ stage = ("name: 'Release'\non:\n  workflow_call:\npermissions: {}\njobs:\n"
          + "".join(renv(x, True) for x in STEPS6) + up("release-evidence") + up_paths("witness-release", *["witness-" + x for x in STEPS6])
          + "  merge:\n    needs: [release, verify]\n" + MERGE_IF + "    runs-on: ubuntu-24.04\n    environment: release-merge\n    permissions:\n      contents: read\n    steps:\n"
          + f"      - uses: {CHK}\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n"
-         + f"      - name: mint the auditor App's token\n        id: app-token\n        uses: {APPTOK}\n        with:\n          app-id: ${{{{ secrets.RELEASE_MERGE_APP_ID }}}}\n          private-key: ${{{{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}}}\n          repositories: cache\n          permission-contents: write\n          permission-workflows: write\n"
+         + f"      - name: mint the auditor App's token\n        id: app-token\n        uses: {APPTOK}\n        with:\n"
+         + f"          app-id: ${{{{ secrets.RELEASE_MERGE_APP_ID }}}}\n"
+         + f"          private-key: ${{{{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}}}\n"
+         + "          repositories: cache\n"
+         + "          permission-contents: write\n          permission-workflows: write\n"
          + "      - name: merge the tagged commit into main, then main into develop\n        env:\n          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n          TAG: ${{ github.ref_name }}\n          COMMIT: ${{ github.sha }}\n          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n"
          + "        run: |\n          set -euo pipefail\n          bash bin/release-merge.sh main \"$COMMIT\" incoming \"Merge $TAG into main\"\n          bash bin/release-merge.sh develop \"$(git rev-parse origin/main)\" keep \"Merge main into develop\"\n")
 open(w + "/stage.yml", "w").write(stage)

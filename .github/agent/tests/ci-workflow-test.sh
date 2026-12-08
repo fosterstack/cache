@@ -443,7 +443,8 @@ def check(name, base):
     if name == "name":
         if d.get("name") != "CI": fail("name is %r, want CI" % d.get("name"))
     elif name == "c1":
-        if on_of(d) != {"push": {"branches": ["**", "!release-merge-tmp/**"]}}: fail("on is %r, want only push of branches ['**', '!release-merge-tmp/**']" % on_of(d))
+        if on_of(d) != {"push": {"branches": ["**", "!release-merge-tmp/**"]}}:
+            fail("on is %r, want only push of branches ['**', '!release-merge-tmp/**']" % on_of(d))
     elif name == "c2":  # D1 and R4: exactly three jobs: build (the old per-chip ci), candidate, and ci (the verdict, judged by r4)
         if sorted(d["jobs"]) != ["build", "candidate", "ci"]: fail("jobs are %s, want build, candidate and ci" % list(d["jobs"]))
         j = job_of(d)
@@ -815,7 +816,8 @@ EMS_TXT = r"""      - name: ems
 def q(s): return json.dumps(s)
 def gen(base):
     os.makedirs(base + "/.github/workflows", exist_ok=True); os.makedirs(base + "/.github/policy", exist_ok=True)
-    L = ["name: CI", "", "on:", "  push:", "    branches: ['**', '!release-merge-tmp/**']", "", "concurrency:", "  group: " + GROUP, "  cancel-in-progress: ${{ %s }}" % CANCEL, "",
+    L = ["name: CI", "", "on:", "  push:", "    branches: ['**', '!release-merge-tmp/**']", "",
+         "concurrency:", "  group: " + GROUP, "  cancel-in-progress: ${{ %s }}" % CANCEL, "",
          "permissions:", "  contents: read", "", "jobs:", "  build:", "    name: build (${{ matrix.chip }})", "    if: %s" % IF, "    runs-on: ${{ matrix.runner }}",
          "    strategy:", "      fail-fast: false", "      matrix:", "        chip: [amd64, arm64]", "        include:", "          - chip: amd64", "            runner: ubuntu-24.04",
          "          - chip: arm64", "            runner: ubuntu-24.04-arm", "    permissions:", "      contents: read", "      security-events: write", "    steps:"]
@@ -879,13 +881,23 @@ def mut(kind, base):
         nonlocal t
         if a not in t: fail("mutation %s: anchor %r not found" % (kind, a))
         t = t.replace(a, b, count)
-    if kind == "pr-trigger": sub("branches: ['**', '!release-merge-tmp/**']", "branches: ['**', '!release-merge-tmp/**']\n  pull_request:")
-    elif kind == "tags-trigger": sub("branches: ['**', '!release-merge-tmp/**']", "branches: ['**', '!release-merge-tmp/**']\n    tags: ['v*']")
+    if kind == "pr-trigger": sub(
+        "branches: ['**', '!release-merge-tmp/**']",
+        "branches: ['**', '!release-merge-tmp/**']\n  pull_request:")
+    elif kind == "tags-trigger": sub(
+        "branches: ['**', '!release-merge-tmp/**']",
+        "branches: ['**', '!release-merge-tmp/**']\n    tags: ['v*']")
     elif kind == "exclusion-dropped": sub("['**', '!release-merge-tmp/**']", "['**']")
     elif kind == "main-only": sub("['**', '!release-merge-tmp/**']", "[main]")
-    elif kind == "schedule": sub("    branches: ['**', '!release-merge-tmp/**']\n", "    branches: ['**', '!release-merge-tmp/**']\n  schedule:\n    - cron: '1 1 * * *'\n")
-    elif kind == "dispatch": sub("    branches: ['**', '!release-merge-tmp/**']\n", "    branches: ['**', '!release-merge-tmp/**']\n  workflow_dispatch:\n")
-    elif kind == "workflow-call": sub("    branches: ['**', '!release-merge-tmp/**']\n", "    branches: ['**', '!release-merge-tmp/**']\n  workflow_call:\n")
+    elif kind == "schedule": sub(
+        "    branches: ['**', '!release-merge-tmp/**']\n",
+        "    branches: ['**', '!release-merge-tmp/**']\n  schedule:\n    - cron: '1 1 * * *'\n")
+    elif kind == "dispatch": sub(
+        "    branches: ['**', '!release-merge-tmp/**']\n",
+        "    branches: ['**', '!release-merge-tmp/**']\n  workflow_dispatch:\n")
+    elif kind == "workflow-call": sub(
+        "    branches: ['**', '!release-merge-tmp/**']\n",
+        "    branches: ['**', '!release-merge-tmp/**']\n  workflow_call:\n")
     elif kind == "second-job": t += "  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n"
     elif kind == "needs": sub("    runs-on: ${{ matrix.runner }}", "    needs: other\n    runs-on: ${{ matrix.runner }}")
     elif kind == "latest-runner": sub("runner: ubuntu-24.04\n", "runner: ubuntu-latest\n")

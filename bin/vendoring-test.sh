@@ -364,7 +364,9 @@ blob = json.dumps(job) + json.dumps(d.get("env")) + json.dumps(d.get("defaults")
 if re.search(r"GOSUMDB|GONOSUMDB|GONOSUMCHECK|GOPRIVATE|GOINSECURE|GOFLAGS|GOPROXY|-insecure|-mod=mod", blob): fail("a Go environment setting or opt-out in the test job or the workflow env")
 if "continue-on-error" in blob or "continue-on-error" in str(d.get("defaults")): fail("continue-on-error in the test job")
 PY
-t AC3 "ci.yml build job: hosted runner, go mod verify, bin/vendor-check.sh, then the provenance check, each once and in order, no condition, no opt-out, digest pins, history fetched" python3 "$J" "$root/.github/workflows/ci.yml"
+t AC3 "ci.yml build job: hosted runner, go mod verify, bin/vendor-check.sh, then the provenance check, "\
+"each once and in order, no condition, no opt-out, digest pins, history fetched" \
+  python3 "$J" "$root/.github/workflows/ci.yml"
 mutate() { # NAME PYTHON-EXPRESSION on s (the ci.yml text): the mutated file must be refused
   python3 - "$root/.github/workflows/ci.yml" "$work/mut-$1.yml" "$2" <<'PY'
 import sys
