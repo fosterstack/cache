@@ -469,7 +469,8 @@ check("AC3 ci.yml scans with bin/grype-scan.sh and judges OSV against the OpenVE
       "./bin/grype-scan.sh" in ci and "check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json" in ci
       and "ref: ${{ needs.verify.outputs.commit }}\n          path: release-commit" in rel
       and "panel.py tally --in /tmp/panel --vex release-commit/.vex/fosterstack-cache.openvex.json" in rel
-      and "--gate" in rel.split("panel.py tally --in /tmp/panel --vex release-commit/")[1].split("\n")[1]
+      and "--gate" in rel.replace("\\\n", " ").split("panel.py tally --in /tmp/panel --vex release-commit/")[1]
+          .split("\n")[0].split("#")[0]
       and "inspector-filters" not in ci + rel and "csaf" not in (ci + rel).lower())
 # --- AC8: this test proves the generator, not the workflow. It reads no workflow file's step names or step order;
 # where the forms are generated, that the signed release record covers them and that the digests are Build's verified
