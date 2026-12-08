@@ -454,7 +454,8 @@ check("…each busybox Inspector rule carries busybox 1.37.0 and only those dige
                                                                   "version": {"comparison": "EQUALS", "value": "1.37.0"}}]
               and {c["value"] for c in x["filterCriteria"]["ecrImageHash"]} == six_of(DEBUG) for x in bb))
 # --- AC3: our own pipeline keeps filtering against the OpenVEX file itself, never a derived form
-# ci.yml runs Grype through bin/grype-scan.sh, which holds the --vex flag; the workflows name only the OpenVEX file for the rest.
+# ci.yml runs Grype through bin/grype-scan.sh, which holds the --vex flag;
+# the workflows name only the OpenVEX file for the rest.
 gs = open(os.path.join(root, "bin/grype-scan.sh")).read()
 grype = [l for l in gs.splitlines() if l.startswith("grype ")]
 check("AC3 bin/grype-scan.sh runs grype once, with --vex on the OpenVEX file and no derived form",
@@ -462,10 +463,12 @@ check("AC3 bin/grype-scan.sh runs grype once, with --vex on the OpenVEX file and
       and "inspector-filters" not in gs and "csaf" not in gs.lower(), grype)
 ci = open(os.path.join(root, ".github/workflows/ci.yml")).read()
 rel = open(os.path.join(root, ".github/workflows/release.yml")).read()
-check("AC3 ci.yml scans with bin/grype-scan.sh and judges OSV against the OpenVEX file; release.yml's scan job hands it to Docker Scout"
+check("AC3 ci.yml scans with bin/grype-scan.sh and judges OSV against the OpenVEX file;"
+      " release.yml's scan job hands it to Docker Scout"
       " and filters the tally of Scout, Inspector and Google against it; neither names a derived form",
       "./bin/grype-scan.sh" in ci and "check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json" in ci
-      and "--vex-location .vex/fosterstack-cache.openvex.json" in rel and "panel.py tally --in /tmp/panel --vex .vex/fosterstack-cache.openvex.json" in rel
+      and "--vex-location .vex/fosterstack-cache.openvex.json" in rel
+      and "panel.py tally --in /tmp/panel --vex .vex/fosterstack-cache.openvex.json" in rel
       and "inspector-filters" not in ci + rel and "csaf" not in (ci + rel).lower())
 # --- AC8: this test proves the generator, not the workflow. It reads no workflow file's step names or step order;
 # where the forms are generated, that the signed release record covers them and that the digests are Build's verified

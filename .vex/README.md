@@ -31,6 +31,10 @@ finding when all of these hold:
 - if it lists packages (its `subcomponents`), one of those entries has the finding's package name and
   version.
 
+A statement whose status is `affected` also covers a finding when the last three conditions above hold
+and the scanner reports no fix for it: that one finding then no longer stops the release, and the image
+ships with that vulnerability still in it, while this file, which holds the statement, ships with the release.
+
 A covered finding is set aside. Every other finding stays.
 
 We scan our images at three points: on every change we push, on every release, and every day on the
