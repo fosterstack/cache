@@ -464,11 +464,12 @@ check("AC3 bin/grype-scan.sh runs grype once, with --vex on the OpenVEX file and
 ci = open(os.path.join(root, ".github/workflows/ci.yml")).read()
 rel = open(os.path.join(root, ".github/workflows/release.yml")).read()
 check("AC3 ci.yml scans with bin/grype-scan.sh and judges OSV against the OpenVEX file;"
-      " release.yml's scan job hands it to Docker Scout"
-      " and filters the tally of Scout, Inspector and Google against it; neither names a derived form",
+      " release.yml's scan job checks out the verified commit and filters the tally of Scout, Inspector and Google"
+      " against that commit's OpenVEX file; neither names a derived form",
       "./bin/grype-scan.sh" in ci and "check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json" in ci
-      and "--vex-location .vex/fosterstack-cache.openvex.json" in rel
-      and "panel.py tally --in /tmp/panel --vex .vex/fosterstack-cache.openvex.json" in rel
+      and "ref: ${{ needs.verify.outputs.commit }}\n          path: release-commit" in rel
+      and "panel.py tally --in /tmp/panel --vex release-commit/.vex/fosterstack-cache.openvex.json" in rel
+      and "--gate" in rel.split("panel.py tally --in /tmp/panel --vex release-commit/")[1].split("\n")[1]
       and "inspector-filters" not in ci + rel and "csaf" not in (ci + rel).lower())
 # --- AC8: this test proves the generator, not the workflow. It reads no workflow file's step names or step order;
 # where the forms are generated, that the signed release record covers them and that the digests are Build's verified
