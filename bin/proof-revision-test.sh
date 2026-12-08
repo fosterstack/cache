@@ -116,8 +116,7 @@ calls=$(sealedrun "$root/bin/sealed-proof.sh" "$work/sealedn" "$neg" "$negtail")
 if allok "$calls" 1; then
   ok "R6 sealed-proof.sh gives its negative assemble-image.sh call (arch-nopkg) a 40-hex FSCACHE_REVISION"
 else bad "R6 sealed-proof.sh: the negative call had no valid FSCACHE_REVISION: ${calls:-no call recorded}"; fi
-sed 's/FSCACHE_REVISION=[0-9a-f]\{40\} //' "$root/bin/sealed-proof.sh" >"$work/sealed-proof.broken2"
-calls=$(sealedrun "$work/sealed-proof.broken2" "$work/sealednb" "$neg" "$negtail")
+calls=$(sealedrun "$work/sealed-proof.broken" "$work/sealednb" "$neg" "$negtail")
 if grep -qxF 'refused unset' <<<"$calls"; then
   ok "R6 a sealed-proof.sh whose negative call does not set the revision is caught (the assembler refuses it)"
 else bad "R6 a sealed-proof.sh whose negative call has no revision passed the check: $calls"; fi

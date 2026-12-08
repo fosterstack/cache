@@ -91,44 +91,83 @@ def _m(match, rc=None, report=None):
     if report is not None: d["OSV_REPORT"] = report
     return d
 
+# the OSV step's tarballs and modules, named in the cases below
+OSV_PA, OSV_FA, OSV_FR, OSV_PR = ("cand-production-amd64.tar", "cand-fips-amd64.tar", "cand-fips-arm64.tar",
+                                  "cand-production-arm64.tar")
+OSV_REQ = "tools/requirements/go.mod"
+_U, _C, _S = _osv_pkgs(OSV_UNCOVERED), _osv_pkgs(OSV_COVERED), _osv_pkgs(OSV_SCOPED)
+# (what the scanner reports, its environment, the step is green)
+OSV_CASES = [
+    ("an uncovered finding (exit 1) in the first image tar", _m(OSV_PA, "1", _U), False),
+    ("an uncovered finding listed at exit 0 in the last image tar", _m(OSV_FR, "0", _U), False),
+    ("an uncovered finding (exit 1) in tools/requirements/go.mod", _m(OSV_REQ, "1", _U), False),
+    ("an uncovered finding listed at exit 0 in tools/requirements/go.mod", _m(OSV_REQ, "0", _U), False),
+    ("a covered and an uncovered finding (exit 1) in one image tar",
+     _m(OSV_FA, "1", _osv_pkgs(OSV_COVERED, OSV_UNCOVERED)), False),
+    ("a finding the VEX excepts (exit 1) in an image tar", _m(OSV_PR, "1", _C), True),
+    ("a finding the VEX excepts listed at exit 0 in an image tar", _m(OSV_FA, "0", _C), True),
+    ("a finding the VEX excepts (exit 1) in tools/requirements/go.mod", _m(OSV_REQ, "1", _C), True),
+    ("a finding the VEX excepts for fips on arm64 alone, in the fips arm64 tar", _m(OSV_FR, "1", _S), True),
+    ("the fips-arm64-only finding in the fips amd64 tar (the platform must be passed)",
+     _m(OSV_FA, "1", _S), False),
+    ("the fips-arm64-only finding in the production arm64 tar (the variant must be passed)",
+     _m(OSV_PR, "1", _S), False),
+    ("exit 1 with no finding in the report", _m(OSV_PA, "1"), False),
+    ("exit 2 (a scanner error) on an image, its report listing packages", _m(OSV_FA, "2"), False),
+    ("exit 127 on an image", _m(OSV_PR, "127"), False),
+    ("exit 128 (no packages found) on a go module", _m(OSV_REQ, "128", "zero"), False),
+    ("a scan of zero packages in an image (exit 0)", _m(OSV_FA, None, "zero"), False),
+    ("a scan of zero packages in a go module (exit 0)", _m(OSV_REQ, None, "zero"), False),
+    ("an empty inventory for the root go.mod while tools/requirements/go.mod has packages "
+     "(each module is counted on its own)", {"OSV_EMPTYMOD": "go.mod"}, False),
+    ("an empty inventory for tools/requirements/go.mod while the root go.mod has packages "
+     "(each module is counted on its own)", {"OSV_EMPTYMOD": OSV_REQ}, False)]
+
+def osv_setup(base, cand):   # the scratch tree the OSV step runs in; returns (tmp, repo, bindir, refs)
+    tmp = base + "/t"; repo = base + "/repo"; bindir = base + "/bin"
+    for d in (tmp + "/arc", repo + "/tools/requirements", repo + "/.vex", bindir, base + "/rt"):
+        os.makedirs(d)
+    os.symlink(os.path.join(os.environ["CIW_ROOT"], "bin"), repo + "/bin")   # the real check-osv-vex.py
+    json.dump(OSV_VEX, open(repo + "/.vex/fosterstack-cache.openvex.json", "w"))
+    refs = []
+    for v in ("production", "fips"):
+        for a in ("amd64", "arm64"):
+            tag = "cand-%s-%s" % (v, a); refs.append("ghcr.io/fosterstack/cache:" + tag)
+            open("%s/arc/%s.tar" % (tmp, tag), "w").close()
+            open("%s/arc/%s.id" % (tmp, tag), "w").write("sha256:x\n")
+    open(tmp + "/refs.txt", "w").write("\n".join(refs) + "\n")
+    open(repo + "/go.mod", "w").write("module x\n")
+    open(repo + "/tools/requirements/go.mod", "w").write("module y\n")
+    open(base + "/summary", "w").close()
+    stub = bindir + "/osv-scanner"
+    open(stub, "w").write(OSV_STUB)
+    os.chmod(stub, 0o755)
+    return tmp, repo, bindir, refs
+
+def osv_runner(base, step, cand, tmp, repo, bindir):   # go(extra, path) runs the step: (exit, scanner calls, output)
+    text = run_of(step).replace("/tmp/", tmp + "/")
+    def go(extra, path=None):
+        log = base + "/log"; open(log, "w").close()
+        env = {"PATH": path or (bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin")), "HOME": base,
+               "OSV_LOG": log, "GITHUB_STEP_SUMMARY": base + "/summary", "RUNNER_TEMP": base + "/rt",
+               "GITHUB_ACTIONS": "true", "GITHUB_REF_NAME": "feature/x", "GITHUB_WORKSPACE": repo,
+               "PYTHONDONTWRITEBYTECODE": "1"}
+        for src in (cand, step):
+            env.update({k: str(v) for k, v in (src.get("env") or {}).items() if "${{" not in str(v)})
+        env.update(extra)
+        r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", text], cwd=repo,
+                           env=env, capture_output=True, text=True, timeout=120)
+        lines = [l for l in open(log).read().splitlines() if l.strip()]
+        return r.returncode, lines, r.stdout[-200:] + r.stderr[-200:]
+    return go
+
 def osv_behaviour(step, cand):
     """Run the OSV step with a VEX of two statements: every image tar and both go.mod files are scanned before the
     verdict; excepted findings pass; uncovered findings, scanner errors and empty scans fail."""
-    run = run_of(step)
     base = tempfile.mkdtemp(prefix="ciw-osv.")
     try:
-        tmp = base + "/t"; repo = base + "/repo"; bindir = base + "/bin"
-        for d in (tmp + "/arc", repo + "/tools/requirements", repo + "/.vex", bindir, base + "/rt"):
-            os.makedirs(d)
-        os.symlink(os.path.join(os.environ["CIW_ROOT"], "bin"), repo + "/bin")   # the real check-osv-vex.py
-        json.dump(OSV_VEX, open(repo + "/.vex/fosterstack-cache.openvex.json", "w"))
-        refs = []
-        for v in ("production", "fips"):
-            for a in ("amd64", "arm64"):
-                tag = "cand-%s-%s" % (v, a); refs.append("ghcr.io/fosterstack/cache:" + tag)
-                open("%s/arc/%s.tar" % (tmp, tag), "w").close()
-                open("%s/arc/%s.id" % (tmp, tag), "w").write("sha256:x\n")
-        open(tmp + "/refs.txt", "w").write("\n".join(refs) + "\n")
-        open(repo + "/go.mod", "w").write("module x\n")
-        open(repo + "/tools/requirements/go.mod", "w").write("module y\n")
-        open(base + "/summary", "w").close()
-        stub = bindir + "/osv-scanner"
-        open(stub, "w").write(OSV_STUB)
-        os.chmod(stub, 0o755)
-        text = run.replace("/tmp/", tmp + "/")
-        def go(extra, path=None):
-            log = base + "/log"; open(log, "w").close()
-            env = {"PATH": path or (bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin")), "HOME": base,
-                   "OSV_LOG": log, "GITHUB_STEP_SUMMARY": base + "/summary", "RUNNER_TEMP": base + "/rt",
-                   "GITHUB_ACTIONS": "true", "GITHUB_REF_NAME": "feature/x", "GITHUB_WORKSPACE": repo,
-                   "PYTHONDONTWRITEBYTECODE": "1"}
-            for src in (cand, step):
-                env.update({k: str(v) for k, v in (src.get("env") or {}).items() if "${{" not in str(v)})
-            env.update(extra)
-            r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", text], cwd=repo,
-                               env=env, capture_output=True, text=True, timeout=120)
-            lines = [l for l in open(log).read().splitlines() if l.strip()]
-            return r.returncode, lines, r.stdout[-200:] + r.stderr[-200:]
+        tmp, repo, bindir, refs = osv_setup(base, cand)
+        go = osv_runner(base, step, cand, tmp, repo, bindir)
         rc, log, out = go({})
         if rc != 0: fail("the OSV-Scanner step fails on a clean scan (exit %d): %s" % (rc, out.strip()[:160]))
         for ref in refs:
@@ -140,39 +179,10 @@ def osv_behaviour(step, cand):
         if not any("source" in l and re.search(r"(?<!requirements/)go\.mod", l) for l in log):
             fail("the OSV-Scanner step did not scan the root go.mod")
         clean = sorted(set(log))
-        U, C, S = _osv_pkgs(OSV_UNCOVERED), _osv_pkgs(OSV_COVERED), _osv_pkgs(OSV_SCOPED)
-        pa, fa, fr, pr, req = ("cand-production-amd64.tar", "cand-fips-amd64.tar", "cand-fips-arm64.tar",
-                               "cand-production-arm64.tar", "tools/requirements/go.mod")
-        cases = []
+        cases = list(OSV_CASES)
         if any("source" in l and "go.mod" in l and "requirements" not in l for l in log):
-            cases.append(("an uncovered finding (exit 1) in the root go.mod (alone in its command)",
-                          _m("@rootmod", "1", U), False))
-        cases += [
-            ("an uncovered finding (exit 1) in the first image tar", _m(pa, "1", U), False),
-            ("an uncovered finding listed at exit 0 in the last image tar", _m(fr, "0", U), False),
-            ("an uncovered finding (exit 1) in tools/requirements/go.mod", _m(req, "1", U), False),
-            ("an uncovered finding listed at exit 0 in tools/requirements/go.mod", _m(req, "0", U), False),
-            ("a covered and an uncovered finding (exit 1) in one image tar",
-             _m(fa, "1", _osv_pkgs(OSV_COVERED, OSV_UNCOVERED)), False),
-            ("a finding the VEX excepts (exit 1) in an image tar", _m(pr, "1", C), True),
-            ("a finding the VEX excepts listed at exit 0 in an image tar", _m(fa, "0", C), True),
-            ("a finding the VEX excepts (exit 1) in tools/requirements/go.mod", _m(req, "1", C), True),
-            ("a finding the VEX excepts for fips on arm64 alone, in the fips arm64 tar",
-             _m(fr, "1", S), True),
-            ("the fips-arm64-only finding in the fips amd64 tar (the platform must be passed)",
-             _m(fa, "1", S), False),
-            ("the fips-arm64-only finding in the production arm64 tar (the variant must be passed)",
-             _m(pr, "1", S), False),
-            ("exit 1 with no finding in the report", _m(pa, "1"), False),
-            ("exit 2 (a scanner error) on an image, its report listing packages", _m(fa, "2"), False),
-            ("exit 127 on an image", _m(pr, "127"), False),
-            ("exit 128 (no packages found) on a go module", _m(req, "128", "zero"), False),
-            ("a scan of zero packages in an image (exit 0)", _m(fa, None, "zero"), False),
-            ("a scan of zero packages in a go module (exit 0)", _m(req, None, "zero"), False),
-            ("an empty inventory for the root go.mod while tools/requirements/go.mod has packages "
-             "(each module is counted on its own)", {"OSV_EMPTYMOD": "go.mod"}, False),
-            ("an empty inventory for tools/requirements/go.mod while the root go.mod has packages "
-             "(each module is counted on its own)", {"OSV_EMPTYMOD": req}, False)]
+            cases.insert(0, ("an uncovered finding (exit 1) in the root go.mod (alone in its command)",
+                             _m("@rootmod", "1", _U), False))
         for what, extra, ok_ in cases:
             rc, log, out = go(extra)
             if ok_ and rc != 0:
@@ -242,35 +252,39 @@ case "$path" in *matching-refs*) obj="[$obj]" ;; esac
 if [ -n "$jq" ]; then echo "$obj" | jq -r "$jq"; else echo "$obj"; fi
 """
 
+def tag_runner(base, step, cand):   # go(mode) runs the tag step against the stand-in gh: (exit, gh calls, output)
+    run = run_of(step)
+    repo = base + "/repo"; bindir = base + "/bin"
+    os.makedirs(repo + "/.github/scripts"); os.makedirs(bindir)
+    open(repo + "/.github/scripts/version.sh", "w").write("#!/usr/bin/env bash\necho %s\n" % TAG_VER)
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    subprocess.run(["git", "-c", "user.email=a@b.test", "-c", "user.name=ci", "commit", "-q", "--allow-empty",
+                    "-m", "x"], cwd=repo, check=True)
+    stub = bindir + "/gh"
+    # the stand-in logs the whole command line; a wrapper keeps the arguments
+    open(bindir + "/gh-real", "w").write(GH_STUB); os.chmod(bindir + "/gh-real", 0o755)
+    open(stub, "w").write('#!/bin/bash\nARGS_ALL="$*" exec %s/gh-real "$@"\n' % bindir); os.chmod(stub, 0o755)
+    def go(mode):
+        log = base + "/log"; open(log, "w").close()
+        env = {"PATH": bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "HOME": base, "GH_LOG": log,
+               "GH_MODE": mode, "GH_VER": TAG_VER, "GITHUB_ACTIONS": "true",
+               "GITHUB_REPOSITORY": "fosterstack/cache", "GITHUB_SHA": TAG_SHA,
+               "GITHUB_REF_NAME": "feature/x", "GITHUB_WORKSPACE": repo}
+        for k, v in list((cand.get("env") or {}).items()) + list((step.get("env") or {}).items()):
+            env[k] = "test-token" if str(v).strip() == "${{ github.token }}" else str(v)
+        r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=repo, env=env,
+                           capture_output=True, text=True, timeout=60)
+        return r.returncode, [l for l in open(log).read().splitlines() if l.strip()], (r.stdout + r.stderr)[-600:]
+    return go
+
 def tag_behaviour(step, cand):
     """Run the tag step against a stand-in `gh` in a scratch repository whose HEAD is not $GITHUB_SHA: a working POST
     passes; "already exists" passes only at the run's commit; another refusal passes only when the branch moved on."""
-    run = run_of(step)
     base = tempfile.mkdtemp(prefix="ciw-tag.")
     try:
-        repo = base + "/repo"; bindir = base + "/bin"
-        os.makedirs(repo + "/.github/scripts"); os.makedirs(bindir)
-        open(repo + "/.github/scripts/version.sh", "w").write("#!/usr/bin/env bash\necho %s\n" % TAG_VER)
-        subprocess.run(["git", "init", "-q", repo], check=True)
-        subprocess.run(["git", "-c", "user.email=a@b.test", "-c", "user.name=ci", "commit", "-q", "--allow-empty",
-                        "-m", "x"], cwd=repo, check=True)
-        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=repo, capture_output=True, text=True,
+        go = tag_runner(base, step, cand)
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=base + "/repo", capture_output=True, text=True,
                               check=True).stdout.strip()
-        stub = bindir + "/gh"
-        # the stand-in logs the whole command line; a wrapper keeps the arguments
-        open(bindir + "/gh-real", "w").write(GH_STUB); os.chmod(bindir + "/gh-real", 0o755)
-        open(stub, "w").write('#!/bin/bash\nARGS_ALL="$*" exec %s/gh-real "$@"\n' % bindir); os.chmod(stub, 0o755)
-        def go(mode):
-            log = base + "/log"; open(log, "w").close()
-            env = {"PATH": bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "HOME": base, "GH_LOG": log,
-                   "GH_MODE": mode, "GH_VER": TAG_VER, "GITHUB_ACTIONS": "true",
-                   "GITHUB_REPOSITORY": "fosterstack/cache", "GITHUB_SHA": TAG_SHA,
-                   "GITHUB_REF_NAME": "feature/x", "GITHUB_WORKSPACE": repo}
-            for k, v in list((cand.get("env") or {}).items()) + list((step.get("env") or {}).items()):
-                env[k] = "test-token" if str(v).strip() == "${{ github.token }}" else str(v)
-            r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run], cwd=repo, env=env,
-                               capture_output=True, text=True, timeout=60)
-            return r.returncode, [l for l in open(log).read().splitlines() if l.strip()], (r.stdout + r.stderr)[-600:]
         rc, log, out = go("ok")
         if rc != 0: fail("the tag step fails when the POST works (exit %d): %s" % (rc, out.strip()[:160]))
         posts = [l for l in log if l.startswith("POST ")]
@@ -455,7 +469,7 @@ args=("$@")
 case "${args[0]:-}" in
   list)
     "$REAL_GO" "$@"
-    if [ "$*" = "list ./..." ]; then echo "$NEW_PKG"; : > "$GO_LOG.newpkg"; fi ;;
+    if [ "$*" = "list ./..." ]; then echo "$NEW_PKG"; fi ;;
   test) echo "$*" >> "$GO_LOG" ;;
   *) "$REAL_GO" "$@" ;;
 esac
@@ -477,8 +491,22 @@ def prod_pkgs(modpath, args):   # the package arguments of a recorded `go test` 
         out.append("." if a == modpath else "./" + a[len(modpath) + 1:] if a.startswith(modpath + "/") else a)
     return out
 
+def run_stages(d, base, scratch, real_go, newpkg):   # every coverprofile step runs under the stand-in go: its calls
+    j = job(d, "build"); log = scratch + "/calls"; open(log, "w").close()
+    # every step that writes a coverprofile runs (the tools/requirements run may be a step of its own)
+    for s in j.get("steps") or []:
+        if "-coverprofile=/tmp/" not in run_of(s): continue
+        env = step_env(base, d, j, s, scratch, {"PATH": scratch + "/bin:" + os.environ.get("PATH", ""),
+                       "REAL_GO": real_go, "GO_LOG": log, "NEW_PKG": newpkg})
+        r = subprocess.run(bash_of(s) + [run_of(s).replace("/tmp/", scratch + "/")], cwd=base, env=env,
+                           capture_output=True, text=True, timeout=120)
+        if r.returncode != 0:
+            fail("the step %r fails under a stand-in go that accepts every test: %s"
+                 % (s.get("name"), (r.stdout + r.stderr).strip()[-160:]))
+    return [l.split() for l in open(log).read().splitlines() if l.strip()]
+
 def check_stages(d, base):   # the two test stages are RUN under a stand-in go: which packages, which profile
-    j = job(d, "build"); steps = j.get("steps") or []
+    steps = job(d, "build").get("steps") or []
     find(steps, step_run("-coverprofile=/tmp/unit.out"), "holding -coverprofile=/tmp/unit.out (the unit test step)")
     find(steps, step_run("-coverprofile=/tmp/integration.out"),
          "holding -coverprofile=/tmp/integration.out (the integration test step)")
@@ -491,21 +519,9 @@ def check_stages(d, base):   # the two test stages are RUN under a stand-in go: 
     try:
         os.makedirs(scratch + "/bin")
         open(scratch + "/bin/go", "w").write(GO_STUB); os.chmod(scratch + "/bin/go", 0o755)
-        log = scratch + "/calls"; open(log, "w").close()
         newpkg = mod + "/internal/zznewpackage"
-        # every step that writes a coverprofile runs (the tools/requirements run may be a step of its own)
-        for s in steps:
-            if "-coverprofile=/tmp/" not in run_of(s): continue
-            env = step_env(base, d, j, s, scratch, {"PATH": scratch + "/bin:" + os.environ.get("PATH", ""),
-                           "REAL_GO": real_go, "GO_LOG": log, "NEW_PKG": newpkg})
-            r = subprocess.run(bash_of(s) + [run_of(s).replace("/tmp/", scratch + "/")], cwd=base, env=env,
-                               capture_output=True, text=True, timeout=120)
-            if r.returncode != 0:
-                fail("the step %r fails under a stand-in go that accepts every test: %s"
-                     % (s.get("name"), (r.stdout + r.stderr).strip()[-160:]))
-        calls = [l.split() for l in open(log).read().splitlines() if l.strip()]
-        added = os.path.exists(log + ".newpkg")
-        want_all = sorted(prod_pkgs(mod, listed + ([newpkg] if added else [])))
+        calls = run_stages(d, base, scratch, real_go, newpkg)
+        want_all = sorted(prod_pkgs(mod, listed + [newpkg]))
         req = [c for c in calls if c[:2] == ["-C", "tools/requirements"]]
         unit = [c for c in calls if any("unit.out" in a for a in c)]
         inte = [c for c in calls if any("integration.out" in a for a in c)]
@@ -523,7 +539,7 @@ def check_stages(d, base):   # the two test stages are RUN under a stand-in go: 
         if sorted(up + ip) != want_all:
             fail("the two stages do not cover `go list ./...` exactly: missing %s, extra %s"
                  % (sorted(set(want_all) - set(up + ip)), sorted(set(up + ip) - set(want_all))))
-        if added and "./internal/zznewpackage" not in up:
+        if "./internal/zznewpackage" not in up:
             fail("a package added later (internal/zznewpackage) is not in the unit stage")
         for name, c, prof in (("unit", u, "unit.out"), ("integration", i, "integration.out")):
             if "-race" not in c: fail("the %s stage runs without -race: %s" % (name, " ".join(c)))

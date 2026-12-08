@@ -74,8 +74,8 @@ jobs:
         run: |
           set -euo pipefail
           integration=$(go list ./internal/server ./cmd/fscache)
-          go test -race -shuffle=on -covermode=atomic -coverprofile=/tmp/unit.out \
-            $(go list ./... | grep -vxF "$integration")
+          pkgs=$(go list ./... | grep -vxF "$integration")
+          go test -race -shuffle=on -covermode=atomic -coverprofile=/tmp/unit.out $pkgs
       - name: unit tests of tools/requirements, with its coverage profile
         run: go -C tools/requirements test -covermode=atomic -coverprofile=/tmp/req.out ./...
       # Zero uncovered eligible statements per profile (not a rounded 100.0% display); the exclusions live in the
