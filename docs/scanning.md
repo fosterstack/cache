@@ -46,8 +46,8 @@ The release carries two images, production and `-fips`, and neither has a shell.
 | Grype | `fosterstack-cache.openvex.json` | `grype IMAGE --vex fosterstack-cache.openvex.json` |
 | Trivy | `fosterstack-cache.openvex.json` | `trivy image --vex fosterstack-cache.openvex.json IMAGE` |
 | Docker Scout | none | No file needed: Scout reads our statements from the image itself. |
-| Amazon Inspector | `fosterstack-cache-<version>.inspector-filters.json` | Run `aws inspector2 create-filter` once for each suppression rule in the file. [Using our VEX files](using-our-vex.md#amazon-inspector) has a loop that reads the file and makes each call. |
-| Google Artifact Analysis | `fosterstack-cache-<version>.csaf.json` | `gcloud artifacts vulnerabilities load-vex`. [Google Artifact Analysis](using-our-vex.md#google-artifact-analysis) shows how to name your image path. |
+| Amazon Inspector | `fosterstack-cache-v${VER}.inspector-filters.json` | Run `aws inspector2 create-filter` once for each suppression rule in the file. [Using our VEX files](using-our-vex.md#amazon-inspector) has a loop that reads the file and makes each call. |
+| Google Artifact Analysis | `fosterstack-cache-v${VER}.csaf.json` | `gcloud artifacts vulnerabilities load-vex`. [Google Artifact Analysis](using-our-vex.md#google-artifact-analysis) shows how to name your image path. |
 
 We generate all three files from one set of statements, kept in [`.vex/`](../.vex/):
 
@@ -82,13 +82,13 @@ This Grype scan of a published image applies our VEX file and fails on any findi
 
 ```sh
 # Apply our VEX file; fail on a finding of any severity:
-grype ghcr.io/fosterstack/cache:X.Y.Z \
+grype ghcr.io/fosterstack/cache:vX.Y.Z \
   --fail-on negligible --vex fosterstack-cache.openvex.json -o json > result.json
 # --fail-on does not fire on a finding of UNKNOWN severity, so this check fails on any finding left:
 jq -e '(.matches | type) == "array" and (.matches | length) == 0' result.json
 ```
 
-Replace `X.Y.Z` with the version you run. To scan the exact digest, write `ghcr.io/fosterstack/cache@<digest>` in place of the tag.
+Replace `vX.Y.Z` with the version you run. To scan the exact digest, write `ghcr.io/fosterstack/cache@<digest>` in place of the tag.
 
 This is a simpler version of our script. Our script also:
 

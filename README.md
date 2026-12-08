@@ -24,13 +24,13 @@ curl localhost:8080/healthz   # -> ok
 For anything more, pin a version instead of `:latest`:
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:X.Y.Z
+docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:vX.Y.Z
 curl localhost:8080/healthz   # -> ok
 ```
 
 The port is open to this machine only. To serve other machines, turn on Basic Auth first: see [One-command Docker deploy](docs/docker-deploy.md).
 
-Replace `X.Y.Z` with a version number. The badge above shows the current version, and [`docs/docker-deploy.md`](docs/docker-deploy.md) covers pinning by digest.
+Replace `vX.Y.Z` with a version number. The badge above shows the current version, and [upgrading and pinning](docs/upgrading.md) shows how to pin by digest.
 
 The same images, with the same digests, are also at `docker.io/fosterstack/cache`. GHCR is the main home. If Docker Hub's pull limits block you, sign in or pull from GHCR.
 
@@ -94,8 +94,8 @@ There are no macOS or Windows binaries, because this is a server that runs next 
 
 | Tag | Use |
 |---|---|
-| `X.Y.Z` | Production |
-| `X.Y.Z-fips` | Production with the FIPS 140-3 validated Go cryptographic module ([details](docs/fips.md)) |
+| `vX.Y.Z` | Production |
+| `vX.Y.Z-fips` | Production with the FIPS 140-3 validated Go cryptographic module ([details](docs/fips.md)) |
 
 Both images hold only the `fscache` binary and the few packages it needs (base layout, time zone data). There is no base image, no CA certificate bundle, no shell to exec into and no package manager. There is no debug image. The server can't verify any outside certificate; it serves HTTPS from the certificate and key you give it. To troubleshoot, attach a second container ([below](#debugging-a-running-container)). More in [the image tags](docs/docker-deploy.md#platforms-and-multi-arch-images).
 

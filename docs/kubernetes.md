@@ -415,7 +415,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fscache
-          image: ghcr.io/fosterstack/cache:X.Y.Z
+          image: ghcr.io/fosterstack/cache:vX.Y.Z
           ports:
             - name: http
               containerPort: 8080
@@ -501,7 +501,7 @@ The four manifests reference each other by name, so apply them together as writt
 
 To check the image is the one we signed before it goes into a cluster, see [Verify a release](verify-release.md).
 
-To make your cluster require our signature at admission, start from this Kyverno policy (Kyverno is a policy engine for Kubernetes). Put the contents of `release.rsa.pub` in the key.
+To make your cluster require our signature at admission, start from this Kyverno policy (Kyverno is a policy engine for Kubernetes). Put the contents of `release.rsa.pub`, our release public key, in the key. Get the file from [Check the release key](verify-key.md).
 
 ```yaml
 apiVersion: kyverno.io/v1

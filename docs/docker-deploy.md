@@ -70,12 +70,12 @@ At the larger end, the network matters more than the CPU. Put the server in the 
 
 ## A slightly more real deployment (docker-compose)
 
-This is the shape for a shared cache. It listens on every interface so CI runners can reach it, so it needs a credential: a cache that anyone can write to can feed bytes into your builds. It also serves HTTPS, because over plain HTTP anyone on the network path can read the password and then write to your cache.
+This is the shape for a shared cache. It listens on every interface so CI runners can reach it, so it needs a credential: a cache that anyone can write to can feed bytes into your builds. It also serves HTTPS, because over plain HTTP anyone on the network path can read the password and then write to your cache. Replace `vX.Y.Z` with the version you run.
 
 ```yaml
 services:
   fscache:
-    image: ghcr.io/fosterstack/cache:latest
+    image: ghcr.io/fosterstack/cache:vX.Y.Z
     restart: unless-stopped
     ports:
       - "8080:8080"                    # all interfaces — which is why auth is on
@@ -214,14 +214,14 @@ docker manifest inspect ghcr.io/fosterstack/cache:latest \
 # linux/arm64
 ```
 
-The index also holds one VEX attestation entry per platform, which lists as `unknown/unknown` and which the filter leaves out. The image signature and release-manifest attestation are stored against each image digest. SBOMs and provenance are files on the GitHub release: see [Verify a release](verify-release.md).
+The list this command reads (the image index) also holds one more entry per platform: our VEX attestation, a signed statement of which known vulnerabilities do not affect the image. It shows as `unknown/unknown`, and the `jq` filter above leaves it out. You need do nothing with it here. The image signature, and the attestation that carries our release manifest, are stored against each image's digest. SBOMs and provenance are files on the GitHub release: see [Verify a release](verify-release.md).
 
 | Tag | What it is |
 |---|---|
-| `X.Y.Z` | The production image. Deploy this one. |
-| `X.Y.Z-fips` | The same source built with `GOFIPS140=v1.0.0` <!-- pinned: upstream -->, Go's FIPS 140-3 validated module. See [FIPS 140-3](fips.md). It has its exact tag only. |
-| `X.Y` | Floating: moves to every final release of that line. |
-| `X` and `latest` | Floating: move only when the release is the highest released version. |
+| `vX.Y.Z` | The production image. Deploy this one. |
+| `vX.Y.Z-fips` | The same source built with `GOFIPS140=v1.0.0` <!-- pinned: upstream -->, Go's FIPS 140-3 validated module. See [FIPS 140-3](fips.md). It has its exact tag only. |
+| `vX.Y` | Floating: moves to each new release of that line. |
+| `vX` and `latest` | Floating: move only when the release is the highest released version. |
 
 There are no macOS or Windows images or binaries. Docker on those systems runs a Linux VM and pulls `linux/*`.
 
