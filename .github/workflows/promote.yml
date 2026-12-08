@@ -5,142 +5,82 @@ name: Promote
 # Nothing here builds: CI built the candidate containers once and pushed them to the private package
 # ghcr.io/fosterstack/cache-candidates as X.Y.Z-g<hash> and X.Y.Z-g<hash>-fips (git tag X.Y.Z-g<hash> on the commit).
 # This file tests that same candidate, by digest, and cuts the branch from the commit it was built from.
-#   workflow_dispatch (the box starts it on the owner's word, "promote develop, minor"): plan, acceptance on both chips,
-#     cut release/vX.Y and open the VERSION bump pull request on develop, the personas on the candidate, then cleanup.
-#   workflow_run (CI completed on a release/** branch, which only a bugfix push makes): the personas on the new
-#     candidate, then acceptance on it, then cleanup.
+# Input start (the box sets it): minor or major is develop to release, run on develop (acceptance on both chips, cut
+# release/vX.Y, the VERSION bump pull request on develop by that kind, the personas); personas is after a bugfix, run
+# on the release branch (the personas again); main is release to main, run on the release branch once its personas
+# are green (acceptance, then cleanup).
 # Cleanup (REQ-PROMOTE-001-AC9) keeps the CI tag and candidates of the latest commit of develop and of each release
 # and hotfix branch (the owner's rule), and of every Promote run still going, read from its run name (the commit it
 # promotes): a release branch waits for his tag, a hotfix release compares its rebuild with them, and a run in flight
 # tests its candidate by digest.
-# The personas job holds the model identity token and the persona-uat environment, gated by PERSONA_UAT_ENABLED.
+# The persona steps hold the model identity token, gated by PERSONA_UAT_ENABLED.
 on:
   workflow_dispatch:
     inputs:
-      bump:
-        description: the kind of release being cut; develop's VERSION goes to the next minor or major
+      start:
+        description: >-
+          minor or major: develop to release (run on develop); personas: after a bugfix (run on the release branch);
+          main: release to main (run on the release branch)
         type: choice
         required: true
         options:
           - minor
           - major
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: ['release/**']
+          - personas
+          - main
 
 permissions:
   contents: read
 
-run-name: Promote ${{ github.event.workflow_run.head_sha || github.sha }}
+run-name: Promote ${{ github.sha }}
 
-# One run per source at a time, none cancelled while it runs: a CI run that finishes on a release branch must not
-# cancel the owner's dispatch while it waits.
+# One run per branch at a time, none cancelled while it runs.
 concurrency:
-  group: promote-${{ github.event.workflow_run.head_branch || 'develop' }}
+  group: promote-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
-  plan:
-    if: >-
-      ${{ github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-      startsWith(github.event.workflow_run.head_branch, 'release/')) }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      packages: read
-    outputs:
-      commit: ${{ steps.plan.outputs.commit }}
-      version: ${{ steps.plan.outputs.version }}
-      release_branch: ${{ steps.plan.outputs.release_branch }}
-      tag: ${{ steps.plan.outputs.tag }}
-      candidate: ${{ steps.plan.outputs.candidate }}
-      digest: ${{ steps.plan.outputs.digest }}
-      candidate_fips: ${{ steps.plan.outputs.candidate_fips }}
-      digest_fips: ${{ steps.plan.outputs.digest_fips }}
-    steps:
-      - name: a promotion starts from develop only
-        env:
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-        run: |
-          if [ "$EVENT" = workflow_dispatch ] && [ "$REF" != refs/heads/develop ]; then
-            echo "::error::a promotion starts from develop, not from ${REF}"
-            exit 1
-          fi
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: name the candidate CI built for this commit
-        id: plan
-        env:
-          COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          version=$(cat VERSION)
-          tags=$(git tag --points-at "$COMMIT" --list "${version}-g*")
-          if [ "$(grep -c . <<<"$tags")" != 1 ]; then
-            echo "::error::CI has not put exactly one candidate tag ${version}-g<hash> on ${COMMIT}: [${tags}]"
-            exit 1
-          fi
-          tag=$tags
-          candidate="ghcr.io/fosterstack/cache-candidates:${tag}"
-          candidate_fips="${candidate}-fips"
-          creds="${GITHUB_ACTOR}:${GH_TOKEN}"
-          # the digest is the sha256 of the manifest's bytes as the registry returns them:
-          # hashed from the file, never through a variable or a here-string
-          skopeo inspect --raw --creds "$creds" "docker://${candidate}" > manifest.json || {
-            echo "::error::the candidate ${candidate} is not in the registry (is CI finished?)"
-            exit 1
-          }
-          skopeo inspect --raw --creds "$creds" "docker://${candidate_fips}" > manifest_fips.json || {
-            echo "::error::the candidate ${candidate_fips} is not in the registry (is CI finished?)"
-            exit 1
-          }
-          IFS=. read -r major minor _ <<<"$version"
-          {
-            echo "commit=${COMMIT}"
-            echo "version=${version}"
-            echo "release_branch=release/v${major}.${minor}"
-            echo "tag=${tag}"
-            echo "candidate=${candidate}"
-            echo "candidate_fips=${candidate_fips}"
-            echo "digest=sha256:$(sha256sum manifest.json | cut -d' ' -f1)"
-            echo "digest_fips=sha256:$(sha256sum manifest_fips.json | cut -d' ' -f1)"
-          } >> "$GITHUB_OUTPUT"
-
+  # One leg per chip, and no job for either alone: each chip's image runs only on that chip's own runner.
   acceptance:
-    needs: plan
-    if: ${{ github.event_name == 'workflow_dispatch' }}
-    name: acceptance (${{ matrix.suite }}, ${{ matrix.os }})
+    if: ${{ inputs.start != 'personas' }}
+    name: acceptance (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # the four suites in turn, each as long as it had its own runner
+    timeout-minutes: 240
     permissions:
       contents: read
       packages: read
     strategy:
       fail-fast: false
       matrix:
-        suite: [gradle, maven, egress, k8s]
         os: [ubuntu-24.04, ubuntu-24.04-arm]
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      release_branch: ${{ steps.plan.outputs.release_branch }}
+      candidate: ${{ steps.plan.outputs.candidate }}
+      digest: ${{ steps.plan.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.plan.outputs.commit }}
+          ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: name the candidate CI built for this commit
+        id: plan
+        env:
+          START: ${{ inputs.start }}
+          REF: ${{ github.ref }}
+          COMMIT: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash bin/promote-plan.sh
 
       - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
         env:
-          CANDIDATE: ${{ needs.plan.outputs.candidate }}
-          CANDIDATE_FIPS: ${{ needs.plan.outputs.candidate_fips }}
-          DIGEST: ${{ needs.plan.outputs.digest }}
-          DIGEST_FIPS: ${{ needs.plan.outputs.digest_fips }}
+          CANDIDATE: ${{ steps.plan.outputs.candidate }}
+          CANDIDATE_FIPS: ${{ steps.plan.outputs.candidate_fips }}
+          DIGEST: ${{ steps.plan.outputs.digest }}
+          DIGEST_FIPS: ${{ steps.plan.outputs.digest_fips }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -151,26 +91,68 @@ jobs:
             "docker://${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" oci:images/fips
           printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DIGEST" "$DIGEST_FIPS" > digests.json
 
-      - name: the ${{ matrix.suite }} acceptance suite against the candidate
-        env:
-          SUITE: ${{ matrix.suite }}
+      - name: the gradle acceptance suite against the candidate
         run: |
           set -euo pipefail
           export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
-          bash bin/check-acceptance.sh "$SUITE" --digests digests.json --images images --out acceptance-out
+          bash bin/check-acceptance.sh gradle --digests digests.json --images images --out acceptance-out
 
-  cut:
-    needs: [plan, acceptance]
-    if: ${{ github.event_name == 'workflow_dispatch' }}
+      - name: the maven acceptance suite against the candidate
+        run: |
+          set -euo pipefail
+          export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
+          bash bin/check-acceptance.sh maven --digests digests.json --images images --out acceptance-out
+
+      - name: the egress acceptance suite against the candidate
+        run: |
+          set -euo pipefail
+          export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
+          bash bin/check-acceptance.sh egress --digests digests.json --images images --out acceptance-out
+
+      - name: the k8s acceptance suite against the candidate
+        run: |
+          set -euo pipefail
+          export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
+          bash bin/check-acceptance.sh k8s --digests digests.json --images images --out acceptance-out
+
+  # One job once both legs are green, for every start: its steps run once, which a step in the two-leg job would not.
+  # The persona steps run on one chip, ubuntu-24.04; cut and cleanup need none.
+  promote:
+    needs: acceptance
+    if: ${{ !cancelled() && needs.acceptance.result != 'failure' }}
     runs-on: ubuntu-24.04
-    # The branch, the commit and the pull request are made with the auditor App's token: the repository setting that
-    # would let Actions' own token open pull requests stays off, and a push by that token starts no CI.
-    # The App's secrets live in the agent environment.
+    timeout-minutes: 120
+    # The App's secrets, for the cut, live in the agent environment; the persona steps run in it too.
     environment: agent
     permissions:
-      contents: read
+      actions: read
+      contents: write
+      packages: write
+      id-token: write
+    services:
+      registry:
+        image: registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+        ports:
+          - 127.0.0.1:5000:5000
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: name the candidate CI built for this commit (the acceptance legs did it on the other starts)
+        if: ${{ inputs.start == 'personas' }}
+        id: plan
+        env:
+          START: ${{ inputs.start }}
+          REF: ${{ github.ref }}
+          COMMIT: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash bin/promote-plan.sh
+
       - name: mint the auditor App's token (exactly the auditor's scope)
+        if: ${{ inputs.start == 'minor' || inputs.start == 'major' }}
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
@@ -181,11 +163,12 @@ jobs:
           permission-pull-requests: write
 
       - name: cut the release branch at the commit the candidate was built from
+        if: ${{ inputs.start == 'minor' || inputs.start == 'major' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
-          RELEASE: ${{ needs.plan.outputs.release_branch }}
-          COMMIT: ${{ needs.plan.outputs.commit }}
+          RELEASE: ${{ needs.acceptance.outputs.release_branch || steps.plan.outputs.release_branch }}
+          COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
           # release/vX.Y at the promoted commit, not at develop's head now; a rerun finds it there and goes on
@@ -199,12 +182,13 @@ jobs:
           fi
 
       - name: open the pull request that bumps develop's VERSION
+        if: ${{ inputs.start == 'minor' || inputs.start == 'major' }}
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
-          BUMP: ${{ inputs.bump }}
-          VERSION: ${{ needs.plan.outputs.version }}
-          RELEASE: ${{ needs.plan.outputs.release_branch }}
+          BUMP: ${{ inputs.start }}
+          VERSION: ${{ needs.acceptance.outputs.version || steps.plan.outputs.version }}
+          RELEASE: ${{ needs.acceptance.outputs.release_branch || steps.plan.outputs.release_branch }}
         run: |
           set -euo pipefail
           IFS=. read -r major minor _ <<<"$VERSION"
@@ -237,33 +221,11 @@ jobs:
               --title "Bump VERSION to ${next}" --body-file body.md
           fi
 
-  personas:
-    needs: [plan, cut]
-    if: >-
-      ${{ !cancelled() && needs.plan.result == 'success' && vars.PERSONA_UAT_ENABLED == 'true' &&
-      (github.event_name == 'workflow_run' || needs.cut.result == 'success') }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 120
-    environment: persona-uat
-    permissions:
-      contents: read
-      packages: read
-      id-token: write
-    services:
-      registry:
-        image: registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
-        ports:
-          - 127.0.0.1:5000:5000
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.workflow_run.head_sha || needs.plan.outputs.commit }}
-          persist-credentials: false
-
       - name: put the candidate, by its digest, in the registry on this runner
+        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         env:
-          CANDIDATE: ${{ needs.plan.outputs.candidate }}
-          DIGEST: ${{ needs.plan.outputs.digest }}
+          CANDIDATE: ${{ needs.acceptance.outputs.candidate || steps.plan.outputs.candidate }}
+          DIGEST: ${{ needs.acceptance.outputs.digest || steps.plan.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -271,14 +233,17 @@ jobs:
             "docker://${CANDIDATE%:*}@${DIGEST}" docker://localhost:5000/cache:rc
 
       - name: kind from the runner image
+        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         run: kind version || { echo "::error::PIPELINE, no kind"; exit 1; }
 
       - name: install the provider SDK (hash-pinned)
+        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         run: |
           python3 -m pip install --quiet --break-system-packages --require-hashes --only-binary=:all: \
             -r bin/persona-uat-requirements.txt
 
       - name: mint the federated identity token for the model provider
+        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         run: |
           set -euo pipefail
           f="${RUNNER_TEMP}/anthropic-identity-token"
@@ -287,6 +252,7 @@ jobs:
           echo "::add-mask::$(cat "$f")"
 
       - name: keep the identity token fresh for the whole job (a detached refresher)
+        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         # The assertion lives about five minutes, the job up to two hours, and every model call is a new process.
         # A timer inside a step dies with its step, so this is a process of its own, detached
         # (nohup, output redirected, disowned): it re-mints into the same 0600 file until the last step removes it.
@@ -304,6 +270,7 @@ jobs:
           disown
 
       - name: run the four release-candidate personas against the candidate on the local registry
+        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         env:
           PERSONA_UAT_MODEL: ${{ secrets.PERSONA_UAT_MODEL }}
           PERSONA_UAT_TOKEN_BUDGET: ${{ vars.PERSONA_UAT_TOKEN_BUDGET }}
@@ -312,7 +279,7 @@ jobs:
           ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ secrets.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
           ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/anthropic-identity-token
-          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.plan.outputs.digest }}
+          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.acceptance.outputs.digest || steps.plan.outputs.digest }}
         run: |
           python3 bin/persona-uat.py --mode rc --image "$PERSONA_UAT_IMAGE" --repo . --out persona-uat-out \
             --tools bin/persona-uat-tools.json --recipient bin/persona-uat-recipient.pem \
@@ -321,9 +288,9 @@ jobs:
       - name: run the container-debugging commands of the README and docs/docker-deploy.md against the candidate
         # One pass/fail line per command as the docs write them (no -t: the runner has no tty).
         # docker debug without its plugin is "not run".
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         env:
-          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.plan.outputs.digest }}
+          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.acceptance.outputs.digest || steps.plan.outputs.digest }}
         run: |
           set -uo pipefail
           fail=0
@@ -363,7 +330,7 @@ jobs:
           exit "$fail"
 
       - name: upload the encrypted reports and transcripts
-        if: ${{ always() }}
+        if: ${{ always() && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: persona-uat-encrypted
@@ -371,67 +338,13 @@ jobs:
           if-no-files-found: error
 
       - name: delete the identity token file
-        if: ${{ always() }}
+        if: ${{ always() && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         run: |
           python3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token" ||
             rm -f "${RUNNER_TEMP}/anthropic-identity-token" "${RUNNER_TEMP}/anthropic-identity-token.tmp"
 
-  acceptance-release:
-    needs: [plan, personas]
-    if: ${{ github.event_name == 'workflow_run' && needs.personas.result == 'success' }}
-    name: acceptance-release (${{ matrix.suite }}, ${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      packages: read
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: [gradle, maven, egress, k8s]
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ needs.plan.outputs.commit }}
-          persist-credentials: false
-
-      - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
-        env:
-          CANDIDATE: ${{ needs.plan.outputs.candidate }}
-          CANDIDATE_FIPS: ${{ needs.plan.outputs.candidate_fips }}
-          DIGEST: ${{ needs.plan.outputs.digest }}
-          DIGEST_FIPS: ${{ needs.plan.outputs.digest_fips }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          creds="${GITHUB_ACTOR}:${GH_TOKEN}"
-          skopeo copy --all --preserve-digests --src-creds "$creds" \
-            "docker://${CANDIDATE%:*}@${DIGEST}" oci:images/production
-          skopeo copy --all --preserve-digests --src-creds "$creds" \
-            "docker://${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" oci:images/fips
-          printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DIGEST" "$DIGEST_FIPS" > digests.json
-
-      - name: the ${{ matrix.suite }} acceptance suite against the candidate
-        env:
-          SUITE: ${{ matrix.suite }}
-        run: |
-          set -euo pipefail
-          export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
-          bash bin/check-acceptance.sh "$SUITE" --digests digests.json --images images --out acceptance-out
-
-  cleanup:
-    needs: [personas, acceptance-release]
-    if: >-
-      ${{ !cancelled() && (needs.acceptance-release.result == 'success' ||
-      (github.event_name == 'workflow_dispatch' && needs.personas.result == 'success')) }}
-    runs-on: ubuntu-24.04
-    permissions:
-      actions: read
-      contents: write
-      packages: write
-    steps:
       - name: delete the CI tags and candidate packages of every commit but the kept ones
+        if: ${{ inputs.start == 'main' }}
         env:
           REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
