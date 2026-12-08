@@ -1,12 +1,19 @@
 name: Promote
 
-# Promotion of the develop candidate to a release branch (REQ-PROMOTE-001; v0.4 pieces 6 and 7, docs/ratify/2026-12-03-cicd-gitflow-v04.md, 2026-12-04-cicd-v04-workflows.md).
-# Nothing here builds: CI built the candidate containers once, on develop, and pushed them to the private package ghcr.io/fosterstack/cache-candidates as X.Y.Z-g<hash>
-# and X.Y.Z-g<hash>-fips (with the git tag X.Y.Z-g<hash> on the commit). This file tests that same candidate, by digest, and cuts the branch from the commit it was built from.
-#   workflow_dispatch (the owner's word, "promote develop, minor"; the box starts it): plan, acceptance on both chips, cut release/vX.Y and open the VERSION bump pull request
-#     on develop, then the personas on the candidate. The CI tags and candidates are cleaned up by the release-to-main promotion, not here: a pending release or hotfix still needs them.
-#   workflow_run (CI completed on a release/** branch, which only a bugfix push makes: creating the branch runs no CI): the personas again, on the new candidate.
-# The personas job is the one with the model identity token and the persona-uat environment; it is gated by PERSONA_UAT_ENABLED as persona-uat.yml's release-branch leg is.
+# Promotion of the develop candidate to a release branch (REQ-PROMOTE-001; v0.4 pieces 6 and 7,
+# docs/ratify/2026-12-03-cicd-gitflow-v04.md, 2026-12-04-cicd-v04-workflows.md).
+# Nothing here builds: CI built the candidate containers once and pushed them to the private package
+# ghcr.io/fosterstack/cache-candidates as X.Y.Z-g<hash> and X.Y.Z-g<hash>-fips (git tag X.Y.Z-g<hash> on the commit).
+# This file tests that same candidate, by digest, and cuts the branch from the commit it was built from.
+#   workflow_dispatch (the box starts it on the owner's word, "promote develop, minor"): plan, acceptance on both chips,
+#     cut release/vX.Y and open the VERSION bump pull request on develop, the personas on the candidate, then cleanup.
+#   workflow_run (CI completed on a release/** branch, which only a bugfix push makes): the personas on the new
+#     candidate, then acceptance on it, then cleanup.
+# Cleanup (REQ-PROMOTE-001-AC9) keeps the CI tag and candidates of the latest commit of develop and of each release
+# and hotfix branch (the owner's rule), and of every Promote run still going, read from its run name (the commit it
+# promotes): a release branch waits for his tag, a hotfix release compares its rebuild with them, and a run in flight
+# tests its candidate by digest.
+# The personas job holds the model identity token and the persona-uat environment, gated by PERSONA_UAT_ENABLED.
 on:
   workflow_dispatch:
     inputs:
@@ -25,14 +32,20 @@ on:
 permissions:
   contents: read
 
-# One promotion at a time, none cancelled while it runs.
+run-name: Promote ${{ github.event.workflow_run.head_sha || github.sha }}
+
+# One run per source at a time, none cancelled while it runs: a CI run that finishes on a release branch must not
+# cancel the owner's dispatch while it waits.
 concurrency:
-  group: promote
+  group: promote-${{ github.event.workflow_run.head_branch || 'develop' }}
   cancel-in-progress: false
 
 jobs:
   plan:
-    if: ${{ github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'release/')) }}
+    if: >-
+      ${{ github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.head_branch, 'release/')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -79,14 +92,17 @@ jobs:
           tag=$tags
           candidate="ghcr.io/fosterstack/cache-candidates:${tag}"
           candidate_fips="${candidate}-fips"
-          # the digest is the sha256 of the manifest's bytes as the registry returns them: hashed from the file, never through a variable or a here-string
-          for v in "" _fips; do
-            ref=candidate$v
-            if ! skopeo inspect --raw --creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://${!ref}" > "manifest$v.json"; then
-              echo "::error::the candidate ${!ref} is not in the registry (is the CI run on this commit finished?)"
-              exit 1
-            fi
-          done
+          creds="${GITHUB_ACTOR}:${GH_TOKEN}"
+          # the digest is the sha256 of the manifest's bytes as the registry returns them:
+          # hashed from the file, never through a variable or a here-string
+          skopeo inspect --raw --creds "$creds" "docker://${candidate}" > manifest.json || {
+            echo "::error::the candidate ${candidate} is not in the registry (is CI finished?)"
+            exit 1
+          }
+          skopeo inspect --raw --creds "$creds" "docker://${candidate_fips}" > manifest_fips.json || {
+            echo "::error::the candidate ${candidate_fips} is not in the registry (is CI finished?)"
+            exit 1
+          }
           IFS=. read -r major minor _ <<<"$version"
           {
             echo "commit=${COMMIT}"
@@ -106,6 +122,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     permissions:
+      contents: read
       packages: read
     strategy:
       fail-fast: false
@@ -118,7 +135,7 @@ jobs:
           ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
 
-      - name: take both candidates, bit for bit, as the layouts bin/check-acceptance.sh reads
+      - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
         env:
           CANDIDATE: ${{ needs.plan.outputs.candidate }}
           CANDIDATE_FIPS: ${{ needs.plan.outputs.candidate_fips }}
@@ -127,8 +144,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://${CANDIDATE}" oci:images/production
-          skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://${CANDIDATE_FIPS}" oci:images/fips
+          creds="${GITHUB_ACTOR}:${GH_TOKEN}"
+          skopeo copy --all --preserve-digests --src-creds "$creds" \
+            "docker://${CANDIDATE%:*}@${DIGEST}" oci:images/production
+          skopeo copy --all --preserve-digests --src-creds "$creds" \
+            "docker://${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" oci:images/fips
           printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DIGEST" "$DIGEST_FIPS" > digests.json
 
       - name: the ${{ matrix.suite }} acceptance suite against the candidate
@@ -143,8 +163,9 @@ jobs:
     needs: [plan, acceptance]
     if: ${{ github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-24.04
-    # The branch, the commit and the pull request are made with the auditor App's token (the repository setting that would let Actions' own
-    # token open pull requests stays off, and a push by that token starts no CI); the App's secrets live in the agent environment.
+    # The branch, the commit and the pull request are made with the auditor App's token: the repository setting that
+    # would let Actions' own token open pull requests stays off, and a push by that token starts no CI.
+    # The App's secrets live in the agent environment.
     environment: agent
     permissions:
       contents: read
@@ -167,7 +188,7 @@ jobs:
           COMMIT: ${{ needs.plan.outputs.commit }}
         run: |
           set -euo pipefail
-          # release/vX.Y at the promoted commit, not at develop's head now; a rerun finds it there and goes on, at any other commit it fails
+          # release/vX.Y at the promoted commit, not at develop's head now; a rerun finds it there and goes on
           if cur=$(gh api "repos/${REPO}/git/ref/heads/${RELEASE}" --jq .object.sha 2>/dev/null); then
             if [ "$cur" != "$COMMIT" ]; then
               echo "::error::${RELEASE} exists at ${cur}, not at the promoted commit ${COMMIT}"
@@ -188,6 +209,12 @@ jobs:
           set -euo pipefail
           IFS=. read -r major minor _ <<<"$VERSION"
           if [ "$BUMP" = major ]; then next="$((major + 1)).0.0"; else next="${major}.$((minor + 1)).0"; fi
+          # a rerun after the bump pull request merged has nothing left to do
+          current=$(gh api "repos/${REPO}/contents/VERSION?ref=develop" --jq .content | base64 -d)
+          if [ "$current" = "$next" ]; then
+            echo "develop's VERSION is already ${next}"
+            exit 0
+          fi
           branch="feature/version-${next}"
           # a rerun finds what an earlier attempt made: the branch, its commit, the pull request
           if ! gh api "repos/${REPO}/git/ref/heads/${branch}" > /dev/null 2>&1; then
@@ -197,19 +224,24 @@ jobs:
           have=$(gh api "repos/${REPO}/contents/VERSION?ref=${branch}" --jq .content | base64 -d)
           if [ "$have" != "$next" ]; then
             blob=$(gh api "repos/${REPO}/contents/VERSION?ref=${branch}" --jq .sha)
-            gh api -X PUT "repos/${REPO}/contents/VERSION" -f message="Bump VERSION to ${next}" -f branch="$branch" -f sha="$blob" -f content="$(printf '%s\n' "$next" | base64)"
+            gh api -X PUT "repos/${REPO}/contents/VERSION" -f message="Bump VERSION to ${next}" \
+              -f branch="$branch" -f sha="$blob" -f content="$(printf '%s\n' "$next" | base64)"
           fi
-          if [ "$(gh pr list --repo "$REPO" --base develop --head "$branch" --state open --json number --jq length)" = 0 ]; then
+          open=$(gh pr list --repo "$REPO" --base develop --head "$branch" --state open --json number --jq length)
+          if [ "$open" = 0 ]; then
             {
               echo "${RELEASE} is cut from the develop candidate, which passed the acceptance tests."
               echo "This moves develop's VERSION from ${VERSION} to ${next} (${BUMP})."
             } > body.md
-            gh pr create --repo "$REPO" --base develop --head "$branch" --title "Bump VERSION to ${next}" --body-file body.md
+            gh pr create --repo "$REPO" --base develop --head "$branch" \
+              --title "Bump VERSION to ${next}" --body-file body.md
           fi
 
   personas:
     needs: [plan, cut]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && vars.PERSONA_UAT_ENABLED == 'true' && ((github.event_name == 'workflow_dispatch' && needs.cut.result == 'success') || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && startsWith(github.event.workflow_run.head_branch, 'release/'))) }}
+    if: >-
+      ${{ !cancelled() && needs.plan.result == 'success' && vars.PERSONA_UAT_ENABLED == 'true' &&
+      (github.event_name == 'workflow_run' || needs.cut.result == 'success') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     environment: persona-uat
@@ -228,28 +260,29 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || needs.plan.outputs.commit }}
           persist-credentials: false
 
-      - name: put the candidate, bit for bit, in the registry on this runner, and check its digest
+      - name: put the candidate, by its digest, in the registry on this runner
         env:
           CANDIDATE: ${{ needs.plan.outputs.candidate }}
           DIGEST: ${{ needs.plan.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" --dest-tls-verify=false "docker://${CANDIDATE}" docker://localhost:5000/cache:rc
-          got="sha256:$(skopeo inspect --raw --tls-verify=false docker://localhost:5000/cache:rc | sha256sum | cut -d' ' -f1)"
-          [ "$got" = "$DIGEST" ] || { echo "::error::the digest held here ${got} is not the candidate's (${DIGEST})"; exit 1; }
+          skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" --dest-tls-verify=false \
+            "docker://${CANDIDATE%:*}@${DIGEST}" docker://localhost:5000/cache:rc
 
       - name: kind from the runner image
         run: kind version || { echo "::error::PIPELINE, no kind"; exit 1; }
 
       - name: pin pip (hash-checked)
         run: |
-          python3 -m pip install --quiet --require-hashes --only-binary=:all: --break-system-packages -r .github/agent/pip-requirements.txt
+          python3 -m pip install --quiet --require-hashes --only-binary=:all: --break-system-packages \
+            -r .github/agent/pip-requirements.txt
           python3 -m pip --version
 
       - name: install the provider SDK (hash-pinned)
         run: |
-          python3 -m pip install --quiet --break-system-packages --require-hashes --only-binary=:all: -r bin/persona-uat-requirements.txt
+          python3 -m pip install --quiet --break-system-packages --require-hashes --only-binary=:all: \
+            -r bin/persona-uat-requirements.txt
 
       - name: mint the federated identity token for the model provider
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
@@ -260,11 +293,12 @@ jobs:
             core.setSecret(token);
             const f = process.env.RUNNER_TEMP + '/anthropic-identity-token';
             fs.writeFileSync(f, token, { mode: 0o600 });
-            // Print ONLY the identity claims the Anthropic federation rule matches on (never the token, which stays masked): a token-exchange 401 is then diagnosable.
+            // Log only the claims the federation rule matches on, never the token: a 401 is then diagnosable.
             try {
               const payload = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'));
               const claims = {};
-              for (const k of ['sub', 'aud', 'ref', 'job_workflow_ref', 'environment', 'repository', 'repository_owner_id', 'event_name', 'iss']) {
+              for (const k of ['sub', 'aud', 'ref', 'job_workflow_ref', 'environment',
+                               'repository', 'repository_owner_id', 'event_name', 'iss']) {
                 claims[k] = payload[k];
               }
               core.info('OIDC identity claims (federation-rule inputs): ' + JSON.stringify(claims));
@@ -273,9 +307,9 @@ jobs:
             }
 
       - name: keep the identity token fresh for the whole job (a detached refresher)
-        # The assertion lives about five minutes, the job up to two hours and every model call is a NEW process. A timer inside
-        # actions/github-script dies with its step, so this is a process of its own: detached (nohup, output redirected, disowned),
-        # it re-mints from the runner's OIDC endpoint into the same 0600 file until the file is removed by the last step.
+        # The assertion lives about five minutes, the job up to two hours, and every model call is a new process.
+        # A timer inside actions/github-script dies with its step, so this is a process of its own, detached
+        # (nohup, output redirected, disowned): it re-mints into the same 0600 file until the last step removes it.
         run: |
           set -euo pipefail
           f="${RUNNER_TEMP}/anthropic-identity-token"
@@ -300,38 +334,53 @@ jobs:
           ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
           ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/anthropic-identity-token
           PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.plan.outputs.digest }}
-        run: python3 bin/persona-uat.py --mode rc --image "$PERSONA_UAT_IMAGE" --repo . --out persona-uat-out --tools bin/persona-uat-tools.json --recipient bin/persona-uat-recipient.pem --agent "python3 bin/persona-uat-agent.py" --allow-listen 5000
+        run: |
+          python3 bin/persona-uat.py --mode rc --image "$PERSONA_UAT_IMAGE" --repo . --out persona-uat-out \
+            --tools bin/persona-uat-tools.json --recipient bin/persona-uat-recipient.pem \
+            --agent "python3 bin/persona-uat-agent.py" --allow-listen 5000
 
       - name: run the container-debugging commands of the README and docs/docker-deploy.md against the candidate
-        # one pass/fail line per command, as the docs write them (the tty flag -t dropped: the runner has none); docker debug without its plugin is "not run"
+        # One pass/fail line per command as the docs write them (no -t: the runner has no tty).
+        # docker debug without its plugin is "not run".
         if: ${{ !cancelled() }}
         env:
           PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.plan.outputs.digest }}
         run: |
           set -uo pipefail
           fail=0
+          busybox=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
           check() { local name=$1; shift; if "$@"; then echo "pass: ${name}"; else echo "fail: ${name}"; fail=1; fi; }
-          trap 'docker rm -f cache >/dev/null 2>&1; docker volume rm -f fscache-data >/dev/null 2>&1; kind delete cluster --name debug-check >/dev/null 2>&1' EXIT
+          trap 'docker rm -f cache >/dev/null 2>&1; docker volume rm -f fscache-data >/dev/null 2>&1;
+                kind delete cluster --name debug-check >/dev/null 2>&1' EXIT
           docker volume create fscache-data >/dev/null
           docker run -d --name cache -v fscache-data:/home/nonroot "$PERSONA_UAT_IMAGE" >/dev/null
           sleep 5
           check "README docker without docker debug: busybox sharing the network and process namespaces" \
-            bash -c "printf 'wget -qO- http://127.0.0.1:8080/healthz\nps\n' | docker run --rm -i --network=container:cache --pid=container:cache busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec sh -e"
-          if docker debug --help 2>&1 | grep '^Usage:  docker debug' >/dev/null; then check "README docker debug" bash -c "echo exit | docker debug cache"; else echo "not run: README docker debug (the docker debug plugin is not on the runner)"; fi
+            bash -c "printf 'wget -qO- http://127.0.0.1:8080/healthz\nps\n' |
+              docker run --rm -i --network=container:cache --pid=container:cache $busybox sh -e"
+          if docker debug --help 2>&1 | grep -qF 'Usage:  docker debug'; then
+            check "README docker debug" bash -c "echo exit | docker debug cache"
+          else
+            echo "not run: README docker debug (the docker debug plugin is not on the runner)"
+          fi
           check "docker-deploy toolbox sharing the server's network and processes" \
-            bash -c "printf 'wget -qO- http://localhost:8080/healthz\n' | docker run --rm -i --pid=container:cache --network=container:cache busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec sh"
+            bash -c "printf 'wget -qO- http://localhost:8080/healthz\n' |
+              docker run --rm -i --pid=container:cache --network=container:cache $busybox sh"
           check "docker-deploy blob volume, read-only" \
-            docker run --rm -i -v fscache-data:/data:ro busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec sh -c 'du -sh /data; ls -la /data/data/blobs'
-          skopeo copy --src-tls-verify=false docker://localhost:5000/cache:rc docker-archive:rc-image.tar:localhost:5000/cache:rc
+            docker run --rm -i -v fscache-data:/data:ro "$busybox" sh -c 'du -sh /data; ls -la /data/data/blobs'
+          skopeo copy --src-tls-verify=false docker://localhost:5000/cache:rc \
+            docker-archive:rc-image.tar:localhost:5000/cache:rc
           kind create cluster --name debug-check --image "$(jq -er .kind bin/persona-uat-tools.json)"
           kind load image-archive rc-image.tar --name debug-check
           timeout 60 bash -c 'until kubectl get serviceaccount default >/dev/null 2>&1; do sleep 1; done'
           kubectl run cache --image="${PERSONA_UAT_IMAGE%@*}:rc" --image-pull-policy=IfNotPresent
           kubectl wait --for=condition=Ready pod/cache --timeout=120s
           check "README kubectl debug" \
-            bash -c "{ sleep 10; printf 'wget -qO- http://127.0.0.1:8080/healthz && echo HEALTHZ_OK\nps\n'; sleep 20; } | kubectl debug -i cache --image=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec --target=cache -- sh -e | tee /dev/stderr | grep -q HEALTHZ_OK"
+            bash -c "{ sleep 10; printf 'wget -qO- http://127.0.0.1:8080/healthz && echo HEALTHZ_OK\nps\n'
+              sleep 20; } |
+              kubectl debug -i cache --image=$busybox --target=cache -- sh -e | tee /dev/stderr | grep -q HEALTHZ_OK"
           check "docker-deploy kubectl debug" \
-            kubectl debug -i cache --image=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec --target=cache -- true
+            kubectl debug -i cache --image="$busybox" --target=cache -- true
           exit "$fail"
 
       - name: upload the encrypted reports and transcripts
@@ -344,4 +393,116 @@ jobs:
 
       - name: delete the identity token file
         if: ${{ always() }}
-        run: python3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token" || rm -f "${RUNNER_TEMP}/anthropic-identity-token" "${RUNNER_TEMP}/anthropic-identity-token.tmp"
+        run: |
+          python3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token" ||
+            rm -f "${RUNNER_TEMP}/anthropic-identity-token" "${RUNNER_TEMP}/anthropic-identity-token.tmp"
+
+  acceptance-release:
+    needs: [plan, personas]
+    if: ${{ github.event_name == 'workflow_run' && needs.personas.result == 'success' }}
+    name: acceptance-release (${{ matrix.suite }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [gradle, maven, egress, k8s]
+        os: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+
+      - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
+        env:
+          CANDIDATE: ${{ needs.plan.outputs.candidate }}
+          CANDIDATE_FIPS: ${{ needs.plan.outputs.candidate_fips }}
+          DIGEST: ${{ needs.plan.outputs.digest }}
+          DIGEST_FIPS: ${{ needs.plan.outputs.digest_fips }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          creds="${GITHUB_ACTOR}:${GH_TOKEN}"
+          skopeo copy --all --preserve-digests --src-creds "$creds" \
+            "docker://${CANDIDATE%:*}@${DIGEST}" oci:images/production
+          skopeo copy --all --preserve-digests --src-creds "$creds" \
+            "docker://${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" oci:images/fips
+          printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DIGEST" "$DIGEST_FIPS" > digests.json
+
+      - name: the ${{ matrix.suite }} acceptance suite against the candidate
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          set -euo pipefail
+          export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
+          bash bin/check-acceptance.sh "$SUITE" --digests digests.json --images images --out acceptance-out
+
+  cleanup:
+    needs: [personas, acceptance-release]
+    if: >-
+      ${{ !cancelled() && (needs.acceptance-release.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && needs.personas.result == 'success')) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    steps:
+      - name: delete the CI tags and candidate packages of every commit but the kept ones
+        env:
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          package=orgs/fosterstack/packages/container/cache-candidates/versions
+          registry=ghcr.io/fosterstack/cache-candidates
+          tags=$(gh api --paginate "repos/${REPO}/git/matching-refs/tags" --jq '.[].ref | ltrimstr("refs/tags/")')
+          versions=$(gh api --paginate "$package" \
+            --jq '.[] | [.id, .name, (.metadata.container.tags | join(" "))] | @tsv')
+          # the commits to keep are read last: a push or a run that starts during the cleanup counts by now
+          develop=$(gh api "repos/${REPO}/git/ref/heads/develop" --jq .object.sha)
+          release=$(gh api --paginate "repos/${REPO}/git/matching-refs/heads/release/" --jq '.[].object.sha')
+          hotfix=$(gh api --paginate "repos/${REPO}/git/matching-refs/heads/hotfix/" --jq '.[].object.sha')
+          running=$(gh api --paginate "repos/${REPO}/actions/workflows/promote.yml/runs" \
+            --jq '.workflow_runs[] | select(.status != "completed") | .display_title | ltrimstr("Promote ")')
+          kept() {
+            local sha
+            for sha in $develop $release $hotfix $running; do [[ $sha == "$1"* ]] && return 0; done
+            return 1
+          }
+          # a CI tag is X.Y.Z-g<start of its commit>, with -fips on the second image; the owner's tags start with v
+          goes() {
+            local t=${1%-fips}
+            case $t in [0-9]*.[0-9]*.[0-9]*-g[0-9a-f]*) ! kept "${t##*-g}" ;; *) return 1 ;; esac
+          }
+          # the per-platform manifests of an image index are untagged versions of their own
+          children() {
+            skopeo inspect --raw --creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://${registry}@$1" |
+              jq -r '.manifests[]?.digest'
+          }
+          # safe: the platform manifests a kept index names; doomed: the tagged versions that go
+          safe="" doomed=""
+          while IFS=$'\t' read -r id name vtags; do
+            [ -n "$vtags" ] || continue
+            go=1
+            for t in $vtags; do goes "$t" || go=0; done
+            if [ $go = 1 ]; then doomed+="${id} ${name}"$'\n'; else safe+="$(children "$name")"$'\n'; fi
+          done <<<"$versions"
+          while read -r id name; do
+            [ -n "$id" ] || continue
+            kids=$(children "$name")
+            for c in $kids; do
+              grep -qxF "$c" <<<"$safe" && continue
+              child=$(awk -F'\t' -v n="$c" '$2 == n && $3 == "" { print $1 }' <<<"$versions")
+              [ -z "$child" ] || gh api -X DELETE "${package}/${child}"
+              safe+="${c}"$'\n'
+            done
+            gh api -X DELETE "${package}/${id}"
+          done <<<"$doomed"
+          for t in $tags; do
+            if goes "$t"; then gh api -X DELETE "repos/${REPO}/git/refs/tags/${t}"; fi
+          done

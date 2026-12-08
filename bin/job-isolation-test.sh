@@ -93,13 +93,15 @@ def steps_text(s):
     return "\n".join(l for l in t.split("\n") if not l.strip().startswith("#"))
 RELEASE_SECRETS = {"DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN"}   # ruling R5: the release job that pushes images holds exactly these, nothing else
 # AC3 (b): DOCKERHUB_USERNAME, DOCKERHUB_TOKEN and packages: write live in the release job of release.yml alone. The only exception is the probe holder live-test-release, keyed on the triple
-# (workflow file, job, environment): a same-named job whose environment changed or went away is not the holder. None holds packages: write or runs a signature or an attach; it also runs no login for a push and no push. One further job holds packages: write, wolfi-refresh.yml/refresh (environment agent, same triple key): it stores the package archive by digest with the run's own token.
+# (workflow file, job, environment): a same-named job whose environment changed or went away is not the holder. None holds packages: write or runs a signature or an attach; it also runs no login for a push and no push. promote.yml/cleanup (no environment, same key) holds packages: write and nothing else of the registry kind: exactly actions: read, contents: write, packages: write, no secret. One further job holds packages: write, wolfi-refresh.yml/refresh (environment agent, same triple key): it stores the package archive by digest with the run's own token.
 PROBE_HOLDERS = {("release.yml", "live-test-release", "live-test")}
 PUSH_WORDS = re.compile(r"\bcrane\s+auth\s+login\b|\bcosign\s+login\b|\bcrane\s+(?:push|copy|cp|append|mutate|tag)\b|\bdocker\s+(?:push|buildx\s+imagetools\s+create)\b|\bcosign\s+(?:sign|sign-blob|attach|attest|copy)\b|\boras\s+(?:login|push)\b|\bskopeo\s+(?:login|copy)\b|\bregctl\s+(?:registry\s+login|image\s+copy)\b")
 # the one credential holder of release.yml that is neither a sign job, the release job, merge nor live-test-release (REQ-REL-017-AC18): the release gate `scan` (the three scanners' federations and the
 # registry read), keyed like PROBE_HOLDERS on the triple (workflow file, job, environment): a job of the same name in another environment is not the holder. It builds nothing, is no build-side job and no sign job.
 GATE_HOLDERS = {("release.yml", "scan", "agent")}
 ARCHIVE_WRITER = ("wolfi-refresh.yml", "refresh", "agent")   # the one further job that holds packages: write
+PROMOTE_CLEANUP = ("promote.yml", "cleanup", None)   # v0.4 part 3: the cleanup job deletes the candidate package versions with the run's own token; it holds exactly actions: read, contents: write, packages: write
+PROMOTE_CLEANUP_PERMS = {"actions": "read", "contents": "write", "packages": "write"}
 CANDIDATE_PUSHER = ("ci.yml", "candidate", None)   # v0.4 part 2: the candidate job pushes the candidate images to the private package with the run's own token (no environment, no stored secret)
 READ_ONLY_LOGIN = re.compile(r"\bdocker\s+login\b")   # a docker login passes only in a step that carries a read-only token (DOCKERHUB_SCOUT_TOKEN or the job's own GH_TOKEN with packages: read)
 def holds(d, j):
@@ -232,6 +234,10 @@ for f in sorted(glob.glob(os.path.join(wf, "*.y*ml"))):
             hit_ = re.search(r"\bDOCKERHUB_(?:USERNAME|TOKEN)\b|\bsecrets\s*\[|secrets:\s*inherit", yaml.safe_dump(j) + wf_lv)
             if (key[0], jn, j.get("environment")) in (ARCHIVE_WRITER, CANDIDATE_PUSHER):
                 pw_ = False
+            if (key[0], jn, j.get("environment")) == PROMOTE_CLEANUP:
+                pw_ = False   # packages: write only, and only with these exact permissions: any other permission keeps the job refused
+                if j.get("permissions") != PROMOTE_CLEANUP_PERMS:
+                    bad.append("%s/%s holds packages: write with permissions beyond actions: read, contents: write and packages: write: holds the registry secret or packages: write only in the exact set" % key)
             holder_ = (key[0], jn, j.get("environment"))
             if holder_ in GATE_HOLDERS and re.search(r"\bDOCKERHUB_TOKEN\b|\bsecrets\s*\[|secrets:\s*inherit", yaml.safe_dump(j) + wf_lv):
                 bad.append("%s/%s is the release gate holder and names the registry write secret DOCKERHUB_TOKEN (or all secrets): it may name DOCKERHUB_USERNAME and DOCKERHUB_SCOUT_TOKEN only" % key)
@@ -655,6 +661,29 @@ mutate "ci.yml candidate reads secrets.DOCKERHUB_TOKEN" '
 edit("ci.yml", lambda s: re.sub(r"(  candidate:.*?    steps:\n)", lambda m: m.group(1) + "      - name: leak\n        run: echo ${{ secrets.DOCKERHUB_TOKEN }}\n", s, count=1, flags=re.S))'
 mutate "ci.yml build (the per-chip job) is granted packages: write" '
 edit("ci.yml", lambda s: s.replace("    permissions:\n      contents: read\n", "    permissions:\n      contents: read\n      packages: write\n", 1))'
+# v0.4 part 3: promote.yml/cleanup (no environment) holds packages: write, exactly with actions: read and contents: write; no other job of promote.yml does, and the cleanup job holds no registry secret
+mcheck=check_job
+mjob="promote.yml/cleanup "
+mwant=ok
+mutate "promote.yml cleanup with packages: write is allowed" '
+edit("promote.yml", lambda s: in_job(s, "cleanup", "      contents: write\n      packages: write\n", "      packages: write\n      contents: write\n"))'
+mwant=bad
+want_msg="holds the registry secret or packages: write"
+mutate "promote.yml cleanup reads secrets.DOCKERHUB_TOKEN" '
+edit("promote.yml", lambda s: in_job(s, "cleanup", r"(    steps:\n)", r"\1      - name: leak\n        env:\n          K: ${{ secrets.DOCKERHUB_TOKEN }}\n        run: echo x\n", regex=True))'
+mutate "promote.yml cleanup is given id-token: write" '
+edit("promote.yml", lambda s: in_job(s, "cleanup", "      packages: write\n", "      packages: write\n      id-token: write\n"))'
+mutate "promote.yml cleanup is given an environment" '
+edit("promote.yml", lambda s: in_job(s, "cleanup", "    permissions:\n", "    environment: release\n    permissions:\n"))'
+mjob="promote.yml/plan "
+mutate "promote.yml plan is granted packages: write" '
+edit("promote.yml", lambda s: in_job(s, "plan", "      packages: read\n", "      packages: write\n"))'
+mjob="promote.yml/acceptance "
+mutate "promote.yml acceptance is granted packages: write" '
+edit("promote.yml", lambda s: in_job(s, "acceptance", "      packages: read\n", "      packages: write\n"))'
+mcheck=check
+mjob=
+want_msg="holds the registry secret or packages: write"
 mutate "a second job of ci.yml is granted packages: write" '
 edit("ci.yml", lambda s: s.rstrip("\n") + "\n\n  second:\n    runs-on: ubuntu-24.04\n    permissions:\n      packages: write\n    steps:\n      - run: echo x\n")'
 # wolfi-refresh.yml/refresh (environment agent) is the one further job that holds packages: write; keyed on (workflow, job, environment)
