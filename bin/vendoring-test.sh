@@ -334,7 +334,8 @@ d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
 fail = lambda m: sys.exit("vendor steps: " + m)
 job = d.get("jobs", {}).get("ci")
 if not job: fail("ci.yml has no job with the id ci")
-if job.get("name") != "ci (${{ matrix.chip }})": fail("the job's check name is " + str(job.get("name")) + ", not ci (${{ matrix.chip }})")
+if job.get("name") != "ci (${{ matrix.chip }})": fail("the job's check name is " + str(job.get("name")) +
+    ", not ci (${{ matrix.chip }})")
 if d.get("defaults"): fail("a workflow-level defaults block (a shell default can skip every step)")
 if d.get("env"): fail("a workflow-level env block (SHELLOPTS, BASH_ENV and the like change what a step runs)")
 if job.get("runs-on") != "${{ matrix.runner }}": fail("runs-on " + str(job.get("runs-on")) + " is not the matrix runner")
@@ -392,10 +393,14 @@ mutate provenance-other-file 's = s.replace("--provenance dependency-provenance.
 mutate provenance-before-check 's = s.replace("        run: bash bin/vendor-check.sh\n      - name: dependency-provenance.json lists the modules of vendor/ with the hashes of go.sum (REQ-VEND-001-AC4)\n        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json\n", "        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json\n      - name: p\n        run: bash bin/vendor-check.sh\n", 1)'
 mutate or-true 's = s.replace("run: bash bin/vendor-check.sh\n", "run: bash bin/vendor-check.sh || true\n", 1)'
 mutate echo-only 's = s.replace("run: bash bin/vendor-check.sh\n", "run: echo bin/vendor-check.sh\n", 1)'
-mutate coe-expression 's = s.replace("  ci:\n    name: ci (${{ matrix.chip }})\n", "  ci:\n    name: ci (${{ matrix.chip }})\n    continue-on-error: ${{ true }}\n", 1)'
+mutate coe-expression 's = s.replace(
+  "  ci:\n    name: ci (${{ matrix.chip }})\n",
+  "  ci:\n    name: ci (${{ matrix.chip }})\n    continue-on-error: ${{ true }}\n", 1)'
 mutate job-if 's = s.replace("    if: join(github.event.commits.*.id, \x27\x27) != \x27\x27\n", "    if: github.actor != \x27dependabot[bot]\x27\n", 1)'
 mutate step-if-always 's = s.replace("      - name: vendor/ is what go mod vendor regenerates\n", "      - name: vendor/ is what go mod vendor regenerates\n        if: ${{ !cancelled() && false }}\n", 1)'
-mutate job-env-goflags 's = s.replace("  ci:\n    name: ci (${{ matrix.chip }})\n", "  ci:\n    name: ci (${{ matrix.chip }})\n    env:\n      GOFLAGS: -mod=mod\n", 1)'
+mutate job-env-goflags 's = s.replace(
+  "  ci:\n    name: ci (${{ matrix.chip }})\n",
+  "  ci:\n    name: ci (${{ matrix.chip }})\n    env:\n      GOFLAGS: -mod=mod\n", 1)'
 mutate shell-override 's = s.replace("        run: bash bin/vendor-check.sh\n", "        shell: bash {0}\n        run: bash bin/vendor-check.sh\n", 1)'
 mutate unpinned-action 's = s.replace(
   "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",

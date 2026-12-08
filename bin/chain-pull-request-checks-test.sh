@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-014-AC1, REQ-REL-014-AC2, REQ-REL-014-AC3
-# No workflow runs on pull requests (dependabot-auto-merge.yml is deleted; scan.yml is gone); ci.yml (the job ci, checks ci (amd64) and ci (arm64); and the job candidate, check candidate, which needs ci) runs on push to every
+# No workflow runs on pull requests (dependabot-auto-merge.yml is deleted; scan.yml is gone); ci.yml (the job ci,
+# checks ci (amd64) and ci (arm64); and the job candidate, check candidate, which needs ci) runs on
+# push to every
 # branch only, so a pull request is checked by the push run of its latest commit (v0.4); every other job runs on push to main or in the release chain (REQ-REL-014-AC1).
 # required-checks.json has no pin-age entry (AC2) and no acceptance entry, and every check it scopes to push is produced by a
 # job that runs on push (AC3). Reads the committed workflows and required-checks.json.
@@ -93,7 +95,8 @@ res(on_pr == ALLOWED, "AC1: the jobs that run on pull_request, merge_group or pu
 res(not (on_pr - ALLOWED), "AC1: no other job runs on a pull request or the merge queue (%s)" % sorted(on_pr - ALLOWED)[:12])
 res("scan.yml" not in wf, "AC1: scan.yml is gone (its jobs are in ci.yml)")
 res(set(triggers(wf["ci.yml"])) == {"push"}, "AC1: ci.yml triggers on push alone (%s)" % sorted(triggers(wf["ci.yml"])))
-res(list(wf["ci.yml"]["jobs"]) == ["ci", "candidate"], "AC1: ci.yml has exactly the jobs ci and candidate (%s)" % sorted(wf["ci.yml"]["jobs"]))
+res(list(wf["ci.yml"]["jobs"]) == ["ci", "candidate"],
+    "AC1: ci.yml has exactly the jobs ci and candidate (%s)" % sorted(wf["ci.yml"]["jobs"]))
 res("codeql.yml" not in wf, "AC1: codeql.yml is gone (its job is a step of ci)")
 
 # the job candidate keeps its check name, runs on push, and is skipped for a push with no new commit
@@ -104,7 +107,8 @@ res(runs_on(cand.get("if"), "push") and "push" in triggers(wf["ci.yml"]) and (no
 
 # ---- jobs that run on push to main only: their job-level if is the one string, so they cannot run on a pull request
 cij = wf["ci.yml"]["jobs"]["ci"]
-res(cond("ci.yml", "ci") == "join(github.event.commits.*.id, '') != ''", "AC1: ci.yml ci has the job-level if that skips a push with no new commit (%r)" % cond("ci.yml", "ci"))
+res(cond("ci.yml", "ci") == "join(github.event.commits.*.id, '') != ''",
+    "AC1: ci.yml ci has the job-level if that skips a push with no new commit (%r)" % cond("ci.yml", "ci"))
 res(cij.get("name") == "ci (${{ matrix.chip }})", "AC1: ci.yml ci has the check name ci (${{ matrix.chip }}) (%r)" % cij.get("name"))
 res(not runs_on(cij.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"]), "AC1: ci.yml ci does not run on pull_request or merge_group")
 res(runs_on(cij.get("if"), "push") and "push" in triggers(wf["ci.yml"]), "AC1: ci.yml ci runs on push")
