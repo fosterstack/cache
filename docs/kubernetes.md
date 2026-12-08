@@ -292,6 +292,14 @@ spec:
 
 Use `secretKeyRef` as shown. An `envFrom` shortcut would create variables named `username` and `password`, not the `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` that `settings.gradle.kts` reads, and the server would answer 401.
 
+A pod can read a Secret only in its own namespace. If your runners run in a different namespace from the cache, create a Secret there with the same name, username and password. Replace `runners-ns` with your runners' namespace, and `gradle` and `CHANGE-ME` with the username and password in the server's Secret:
+
+```sh
+kubectl -n runners-ns create secret generic fscache-auth --from-literal=username='gradle' --from-literal=password='CHANGE-ME'
+```
+
+When you change the password, change it in both Secrets. Then restart the cache and your runners, because a pod reads these values only when it starts.
+
 ## Reaching it from outside the cluster
 
 ### First: a smoke test with nothing exposed
