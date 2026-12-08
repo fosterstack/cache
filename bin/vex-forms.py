@@ -10,7 +10,7 @@ linux/amd64 and linux/arm64 children. No registry read, no network, no cloud cal
     has no rule, so the same CVE in another package is never hidden (owner Oct 16, handoff 0482); the guide applies it with GUIDE_INSPECTOR_COMMAND;
   - a CSAF 2.0 VEX file (csaf_vex) carrying each OpenVEX statement about this release's images, each with its own
     scope, except a Go standard library version the build does not ship (build/melange.yaml; named on stderr), in the shape `gcloud artifacts vulnerabilities load-vex` reads (applied with GUIDE_GOOGLE_COMMAND; a preview
-    feature; loading is proven by rule 12's live test).
+    feature).
 "The same statements" (advisor's words), less one thing: a stdlib subcomponent at a Go version the build does not ship is left out of
 both files, and the OpenVEX file keeps it. The CSAF file carries every other statement; the Inspector file carries one
 rule for each product scope and package that a suppressible statement (not_affected, fixed) names, and none for affected or under_investigation.

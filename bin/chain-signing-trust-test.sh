@@ -55,7 +55,7 @@ def mutate(wfs, how):
         w["ci.yml"]["jobs"]["extra"] = extra
     elif how == "persona-uat-asks":
         w["persona-uat.yml"]["jobs"]["extra"] = dict(extra, environment="persona-uat")
-    elif how == "live-test-asks":
+    elif how == "scan-asks":
         jobs["scan"]["env"] = dict(jobs["scan"].get("env") or {}, RELEASE_KMS_KEY_REF="awskms:///alias/x")
     elif how == "sign-and-publish-leaves-sign":
         jobs["sign-and-publish"]["environment"] = "release"
@@ -94,7 +94,7 @@ mutated() { # mutated NAME
   else failn=$((failn+1)); echo "FAIL mutation $1 -> rc=$rc, wanted a refusal: $out"; fi
 }
 for m in build-job-signs build-job-in-sign fifth-job-in-release-yml job-of-another-file persona-uat-asks \
-         live-test-asks sign-and-publish-leaves-sign sign-and-publish-drops-token workflow-level-token \
+         scan-asks sign-and-publish-leaves-sign sign-and-publish-drops-token workflow-level-token \
          merge-in-sign release-failed-asks sign-rebuild-returns sign-gone verify-in-sign; do
   mutated "$m"
 done

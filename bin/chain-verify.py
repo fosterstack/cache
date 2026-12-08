@@ -1,14 +1,12 @@
 #!/usr/bin/env python3
 """The plain verifier of the v0.3.0 release chain (rules 52, 53, 53b, 57 verify side, 58, 63, 67).
 
-Subcommands: policy make, verify, sign --check, check-build-record, stage-start, actions, hostile-row, hostile-collect,
-hostile-material, hostile-verdict, kms-sign and bundle-check (the apk signature through the aws CLI and one Rekor
+Subcommands: policy make, verify, sign --check, check-build-record, stage-start, actions, kms-sign and bundle-check (the apk signature through the aws CLI and one Rekor
 entry).
-The CLI contract is the header of the verify test; the hostile
-subcommands are specified in the header of the hostile test.
+The CLI contract is the header of the verify test.
 
 Every refusal exits 1 and prints, as its FIRST stderr line, `refused at <stage>: <reason>`. Anything else
-(bad usage, an unreadable input of the hostile helpers) is `error: ...` and exits 2 (or 1 where the test says so).
+(bad usage) is `error: ...` and exits 2 (or 1 where the test says so).
 No network is used (except kms-sign, which calls the aws CLI and posts one Rekor entry): the record's signature, the key manifest and the Rekor entries (the signed entry timestamp, the
 inclusion proof and the checkpoint) are verified from files only, with the openssl binary (the fixed path OPENSSL in the
 common helper module). Tokens in the environment are never read, printed or stored here.
@@ -58,7 +56,6 @@ Refuse, b64d, b64e, load_json, refuse, ssl_done, strict_json = (
     _common.Refuse, _common.b64d, _common.b64e, _common.load_json, _common.refuse, _common.ssl_done,
     _common.strict_json)
 OPENSSL = _common.OPENSSL
-chain_hostile = load_sibling("chain_hostile")
 chain_items = load_sibling("chain_items")
 
 PROV = "https://slsa.dev/provenance/v1"
@@ -2243,20 +2240,6 @@ def build_parser():
     ac.add_argument("workflow")
     ac.add_argument("--allowed", required=True)
     ac.add_argument("--root")
-    hr = sub.add_parser("hostile-row")
-    hr.add_argument("--attempt", required=True)
-    hr.add_argument("--exit-code", type=int, required=True)
-    hr.add_argument("--stderr", required=True)
-    hr.add_argument("--out", required=True)
-    hc = sub.add_parser("hostile-collect")
-    hc.add_argument("dir")
-    hc.add_argument("--out", required=True)
-    hm = sub.add_parser("hostile-material")
-    hm.add_argument("--kind", required=True)
-    hm.add_argument("--file", required=True)
-    hm.add_argument("--policy")
-    hv = sub.add_parser("hostile-verdict")
-    hv.add_argument("results")
     chain_items.add_parsers(sub)
     return p
 
@@ -2296,14 +2279,6 @@ def main(argv):
             cmd_actions(a)
         elif a.cmd in chain_items.COMMANDS:
             chain_items.COMMANDS[a.cmd](a)
-        elif a.cmd == "hostile-row":
-            chain_hostile.cmd_hostile_row(a)
-        elif a.cmd == "hostile-collect":
-            chain_hostile.cmd_hostile_collect(a)
-        elif a.cmd == "hostile-material":
-            chain_hostile.cmd_hostile_material(a)
-        elif a.cmd == "hostile-verdict":
-            chain_hostile.cmd_hostile_verdict(a)
     except Refuse as r:
         print("refused at %s: %s" % (r.stage, r.reason), file=sys.stderr)
         sys.exit(1)

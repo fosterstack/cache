@@ -110,18 +110,13 @@ ALLOW_PATTERNS=(
   '^bin/inspector-reuse\.py$'
   '^bin/inspector-reuse-test\.sh$'
   '^bin/vex-guide-test\.sh$'
-  '^bin/vex-live-test\.py$'
-  '^bin/vex-live-run\.sh$'
-  '^bin/vex-live-test-test\.sh$'
   '^bin/grype-scan\.sh$'
   '^bin/vex-both-scanners-test\.sh$'
   '^bin/vex-scope-test\.sh$'
-  # The v0.3.0 release chain, Sign boundary (PR 1): the verifier, its tests, the hostile dry-run step and the signer table the
-  # tests share; the Sigstore PUBLIC trust material the release policy pins (exact names: a private key never matches); results/
-  # holds the dry run's per-attempt rows (.gitkeep only, the rows come from the run)
+  # The v0.3.0 release chain, Sign boundary (PR 1): the verifier, its tests and the signer table the
+  # tests share; the Sigstore PUBLIC trust material the release policy pins (exact names: a private key never matches)
   '^bin/chain-verify\.py$'
-  '^bin/chain_(common|hostile)\.py$'
-  '^bin/chain-hostile-step\.sh$'
+  '^bin/chain_common\.py$'
   '^bin/chain-(verify|records|sign-wiring|manifest|rekor-key|trust-files|no-keyless-tag)-test\.sh$'
   '^bin/chain-test-signers\.(py|json)$'
   '^\.github/policy/cosign-signing-config\.json$'
@@ -130,7 +125,6 @@ ALLOW_PATTERNS=(
   '^\.github/policy/release-key-root\.pub$'
   '^\.github/policy/release-key-manifest\.sig$'
   '^test-evidence/witness-real/(build|apk|scanners)-collection\.real\.txt$'
-  '^results/\.gitkeep$'
   # The v0.3.0 release chain, Build and Rebuild (PR 2): the Witness wrapper, the per-job stage scripts and their snapshot variants, the version
   # script, the items and archive helpers, and the
   # suites with their two test helpers

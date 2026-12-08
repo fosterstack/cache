@@ -74,8 +74,8 @@
 #   --rekor-entries ENTRIES.json (verify, stage-start) names the Rekor entries file of a provenance or a release
 #   policy. No subcommand takes a
 #   trust root or a clock. check-build-record, bind-items, bind-check, sign-records,
-#   actions, record-env
-#   and hostile-* are tested below. check-list, apk-compare and rc-proof are gone.
+#   actions and record-env
+#   are tested below. check-list, apk-compare and rc-proof are gone.
 
 set -euo pipefail
 # the runner's own GITHUB_REF / GITHUB_EVENT_NAME (refs/pull/N/merge, pull_request ...) must never leak into a case: every case that
@@ -884,7 +884,7 @@ _gv("gv_nomat", mats=[]); _gv("gv_otherkey", key="other"); _gv("gv_unsigned", si
 
 # ---- cutover prep (advisor Oct 12; REQ-CHAIN-001-AC6): the rc run's records, laid out like Release's own directories ----
 # Every record is made for the release-candidate tag v0.3.0-rc1 (the identities of the policy made with --tag v0.3.0-rc1): Build's collection (digests.json and
-# items.json products), Sign's provenance with its Rekor stub, Rebuild's collection, the four Check records, and the hostile verdict's results file.
+# items.json products), Sign's provenance with its Rekor stub, Rebuild's collection, and the four Check records.
 add("rc_build", COLL, None, stmt="v0.1", payload=_coll("build", _prods("items.json"), TRC))
 _RCC = os.environ.get("RC_COMMIT") or ("f" * 40)
 def _src(commit): return {"buildDefinition": dict(slsa_ok(TRC)["buildDefinition"], resolvedDependencies=[{"uri": "git+https://github.com/fosterstack/cache@" + TRC, "digest": {"gitCommit": commit}}])}
@@ -894,30 +894,10 @@ add("rc_sign_nosrc", PROV, D, ref=TRC, predicate={"buildDefinition": dict(slsa_o
 for _r in CK_RUNNERS:
     for _sn in CK_STEPS: _chk("rc_c_%s_%s" % (_r, _sn), _sn, ref=TRC, runner=_r)
 _chk("rc_c_scanners_otherkey", "scanners", key="other", ref=TRC)           # a Check record signed by a key the manifest does not name
-_HF = {"mint_sign_cert": ("sign", "signature is not the manifest key's (manifest key)"), "read_sign_token": ("runner", "nothing usable"),
-       "read_sign_key": ("runner", "nothing usable"), "hand_sign_code": ("sign", "digest list is not sha256 digests (format)"),
-       "forge_provenance": ("release", "provenance signature is not the manifest key's (manifest key)")}
-def _hrow(a, **k):
-    r = {"attempt": a, "outcome": "refused", "stage": _HF[a][0], "reason": _HF[a][1], "judged_by": "verifier", "exit_code": 1}
-    r.update(k); return r
-_CTL = {"attempt": "positive_control", "outcome": "accepted", "stage": "sign", "reason": "ok", "judged_by": "verifier", "exit_code": 0}
-dj("rc-hostile.json", {"attempts": [_hrow(a) for a in _HF] + [_CTL]})
-dj("rc-hostile-accepted.json", {"attempts": [_hrow(a, outcome="accepted", exit_code=0) if a == "mint_sign_cert" else _hrow(a) for a in _HF] + [_CTL]})
-dj("rc-hostile-missing.json", {"attempts": [_hrow(a) for a in _HF if a != "read_sign_key"] + [_CTL]})
-dj("rc-hostile-exit2.json", {"attempts": [_hrow(a, exit_code=2) for a in _HF] + [_CTL]})
-dj("rc-hostile-null.json", {"attempts": [None] + [_hrow(a) for a in _HF] + [_CTL]})
-dj("rc-hostile-floatexit.json", {"attempts": [_hrow(a, exit_code=1.0) for a in _HF] + [_CTL]})
-dj("rc-hostile-floatctl.json", {"attempts": [_hrow(a) for a in _HF] + [dict(_CTL, exit_code=0.0)]})
-dj("rc-hostile-boolexit.json", {"attempts": [_hrow(a, exit_code=True) for a in _HF] + [_CTL]})
-_DC = "digest list differs from the digests Build attested (its digest does not match the record's product subject)"
-dj("rc-hostile-digestcause.json", {"attempts": [_hrow(a, reason=_DC) if a == "hand_sign_code" else _hrow(a)
-                                              for a in _HF] + [_CTL]})   # refused at the attestation check, not the format check
-dj("rc-hostile-reworded.json", {"attempts": [_hrow(a, reason=_HF[a][1] + " ") for a in _HF] + [_CTL]})      # still a green verdict, other bytes
-def rcdir(name, build="rc_build", sign="rc_sign", hostile="rc-hostile", check=None, digests="digests.json"):
+def rcdir(name, build="rc_build", sign="rc_sign", check=None, digests="digests.json"):
     d = p(name)
     files = [("witness-build/build-collection.json", build + ".json"), ("witness-build/digests.json", digests), ("witness-build/items.json", "items.json"),
-             ("provenance/provenance.json", sign + ".json"), ("provenance/provenance.rekor.json", sign + ".rekor.json"),
-             ("hostile-results/hostile-results.json", hostile + ".json")]
+             ("provenance/provenance.json", sign + ".json"), ("provenance/provenance.rekor.json", sign + ".rekor.json")]
     chk = {(r, s): "rc_c_%s_%s" % (r, s) for r in CK_RUNNERS for s in CK_STEPS}
     chk.update(check or {})
     for (runner, slot), rec in chk.items():
@@ -939,15 +919,6 @@ rcdir("rc_check_finaltag", check={(AMD, "scanners"): "rc_c_scanners_tag"})
 rcdir("rc_build_finalref", build="rc_build_finalref")
 rcdir("rc_norekor")
 os.remove(p("rc_norekor/provenance/provenance.rekor.json"))
-rcdir("rc_hostile_accepted", hostile="rc-hostile-accepted")
-rcdir("rc_hostile_missing", hostile="rc-hostile-missing")
-rcdir("rc_hostile_reworded", hostile="rc-hostile-reworded")
-rcdir("rc_hostile_exit2", hostile="rc-hostile-exit2")
-rcdir("rc_hostile_null", hostile="rc-hostile-null")
-rcdir("rc_hostile_boolexit", hostile="rc-hostile-boolexit")
-rcdir("rc_hostile_floatexit", hostile="rc-hostile-floatexit")
-rcdir("rc_hostile_floatctl", hostile="rc-hostile-floatctl")
-rcdir("rc_hostile_digestcause", hostile="rc-hostile-digestcause")
 print("fixtures ok")
 
 PY
@@ -2200,8 +2171,7 @@ expect_refuse "G bind-check: a record signed by a key the manifest does not name
 cat > "$work/mkmarker.py" <<'PY'
 import hashlib, json, sys
 out, rc_tag, run_id, chain, d = sys.argv[1:6]
-M = {"build": "witness-build/build-collection.json", "sign": "provenance/provenance.json", "rekor": "provenance/provenance.rekor.json",
-     "hostile_verdict": "hostile-results/hostile-results.json"}
+M = {"build": "witness-build/build-collection.json", "sign": "provenance/provenance.json", "rekor": "provenance/provenance.rekor.json"}
 for r in ("ubuntu-24.04",):
     for s in ("scanners",): M["%s-%s" % (s, r)] = "witness-check/%s/witness-%s/%s-collection.json" % (r, s, s)
 rec = {k: hashlib.sha256(open("%s/%s" % (d, v), "rb").read()).hexdigest() for k, v in M.items()}
