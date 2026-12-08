@@ -586,24 +586,6 @@ check("a scanner that reports the same finding twice keeps the HIGHEST severity 
       a_["severity"] == b_["severity"] == "critical" and a_["aliases"] == b_["aliases"] == ["GHSA-1111-2222-3333", "GHSA-4444-5555-6666"] or sorted(a_["aliases"]) == sorted(b_["aliases"]) == ["GHSA-1111-2222-3333", "GHSA-4444-5555-6666"] and a_["severity"] == b_["severity"] == "critical", (a_, b_))
 check("every verdict finding has details for exactly its seen_by scanners", all(sorted(x["details"]) == sorted(x["seen_by"]) for x in v["findings"]), "")
 
-# --- the auditor reads this verdict through one strict, closed validator (auditorlib/parsers.py, cache#466): it must accept every
-# shape the tally really writes, or a real day would turn red; the opposite direction (refusals) is tested in auditor-matrix-test.sh
-sys.path.insert(0, os.path.join(os.path.dirname(sys.argv[1]), "..", ".github", "agent", "bin"))
-from auditorlib import parsers as PL
-SCEN = {"clean": tree(), "two scanners report one finding": tree({("grype", "production-amd64"): [("CVE-2099-1", "tzdata", "2026c")],
-                                                                   ("scout", "production-amd64"): [("CVE-2099-1", "tzdata", "2026c")]}),
-        "one scanner only (unique)": tree({("inspector", "fips-arm64"): [("CVE-2099-2", "busybox", "1.37.0")]}),
-        "google did not run": tree(skip=("google",)), "an image short of its quorum": tree(skip=("grype", "scout")),
-        "a scanner's package URL outside the grammar": BADPURL_ROOT}
-for name, root in SCEN.items():
-    try:
-        PL.validate_panel_verdict(json.loads(json.dumps(judge(root))))
-        bad = ""
-    except PL.ParseError as e:
-        bad = str(e)
-    check("the auditor's strict verdict validator accepts the tally's real output: %s" % name, bad == "", bad)
-
-
 # --- one folder per scanner artifact (the Witness adversarial pass): the rescan's panel job downloads panel-<scanner> artifacts WITHOUT merging, so each lands in <in>/panel-<scanner>/<scanner>/<image>/;
 # the tally refuses a layout where one artifact holds another scanner's output, a second copy of an artifact, an artifact from an unexpected job, or a stray file
 import shutil, subprocess

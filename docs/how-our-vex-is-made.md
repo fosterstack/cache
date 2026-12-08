@@ -1,58 +1,38 @@
 # How our VEX statements are made
 
-Every statement in [`.vex/`](../.vex/) comes out of one daily workflow, the [daily CVE auditor](../.github/workflows/auditor.yml). This page says what it does, what it can and cannot decide, and where you can watch it. Every change it makes is a pull request you can read, and no model closes a finding on its own say-so.
+A VEX statement is a short record we publish about one known vulnerability: whether it affects the FosterStack Cache container image, and why. Many vulnerability scanners can read these statements. Yours can then stop reporting a vulnerability we have shown does not affect you. All our statements are in [`.vex/`](../.vex/). This page explains where each statement comes from and how it reaches you.
 
-## What starts it
+## Every day we scan our latest release
 
-1. At 07:41 UTC the [daily rescan](../.github/workflows/main-candidate-rescan.yml) builds the image `main` would ship, in the production and `-fips` variants. Grype, Docker Scout and Amazon Inspector scan all four images (both variants, both chip architectures). Google Artifact Analysis scans the two variants on `linux/amd64`. A scanner that did not run is recorded as "did not run", never as clean.
-2. At 08:23 UTC the auditor takes that rescan's results, whatever its outcome. A red rescan is the day that most needs judging. It also fetches the CISA Known Exploited Vulnerabilities (KEV) list, and scans the Go source of the commit the image was built from with `govulncheck`, which reports whether vulnerable code is actually called.
+Once a day we scan the images of our latest release, the same images you pull for that release. We scan the latest release only.
 
-Maintainers can also start the auditor by hand.
+The scan finds each image by its digest, the `sha256:` value that names one exact build of an image. It takes the digests from the release's own list of images, so it scans exactly what the release published.
 
-## How each finding is judged
+We build two variants of the image: production, and `-fips`, which uses a FIPS 140-3 validated Go cryptographic module. FIPS 140-3 is the US government's standard for cryptographic modules ([details](fips.md)). Each variant is built for two chip architectures, amd64 and arm64. Grype, OSV-Scanner, Docker Scout and Amazon Inspector scan all four images. Google Artifact Analysis scans the two amd64 images.
 
-The auditor tries the checks that need no model first:
+If a scanner could not run, we record that it did not run. We never count it as a clean result.
 
-- A finding already recorded as a known scanner mistake is closed from that record.
-- A Go module that `govulncheck` shows is imported but never called is closed as not reachable.
-- A fix in a Go module we build becomes a bump pull request, not a statement. A fix that needs a new base image waits for Dependabot's base image update.
-- A real vulnerability with no upstream fix gets an `affected` statement, covered below.
+## How we decide each finding
 
-A finding that only one scanner reports is treated as suspect, never closed just because it is unique. It is judged against the shipped bytes: the image's package database, binary build information and file contents.
+AI models review each finding the scanners report and decide what it means for our image. We then make the change that decision calls for, a fix or a VEX statement, in a pull request to this repository. Like every change here, that pull request merges only after reviewers approve it and our automated tests and scans pass. Nothing a model decides reaches a release without that.
 
-- If the scanner's recorded behaviour already explains why it reports such findings alone, one AI audit decides.
-- Otherwise two AI audits decide, from two different providers: one through Anthropic's SDK, one through OpenAI's. The finding counts as real only if both say so and each quotes evidence found in the image. An audit that errors or quotes nothing counts as "no evidence".
-- If they disagree, they debate for up to three more rounds, stopping as soon as they agree. No agreement after round four means "false by default".
-- Each debate is recorded. It is scored only when the real answer arrives (another scanner reports it, an advisory names a package we ship, or a fix ships): +1 for the side that was right, -2 for a side that convinced the other of a wrong answer.
+A finding ends in one of these ways:
 
-Model names are not in the repository. They are held as secrets of a protected environment, and the model calls use short-lived GitHub identity tokens, not stored keys.
-
-## What comes out
-
-| Result | What is written |
+| What the finding is | What we do |
 |---|---|
-| Not present, or never called | A `not_affected` statement with the justification `component_not_present` or `vulnerable_code_not_in_execute_path`, and the evidence in its `impact_statement`. |
-| False by default | A log entry only. No public statement, because there is no evidence to publish. |
-| Real, with no fix upstream | An `affected` statement with an action and a target date, valid for 30 days. If there is still no fix when it expires, the statement is removed and the finding is judged again from scratch. |
-| Real, fix available in a Go module | A pull request with the bump. |
-| A major-version bump | A draft pull request and an issue, held for a person. |
+| A real vulnerability, with a fix we can take by updating a dependency | We ship the fix in a patch release. |
+| Not a problem for our image: the vulnerable component is not in it | We publish a `not_affected` statement with the justification `component_not_present`. |
+| Not a problem for our image: the component is there, but our product never runs the vulnerable code | We publish a `not_affected` statement with the justification `vulnerable_code_not_in_execute_path`. |
+| A real vulnerability in a package that one of our dependencies brings in, where we can take the fix only after that dependency releases a new version with it | We publish an `affected` statement that says what we are doing about it. |
 
-A real, reachable finding with no fix is held to a higher bar if it is **Critical**, is on the **CISA KEV** list, or is otherwise known to be exploited. The statement is still written, so CI stays green, and a maintainer is also assigned an issue to knowingly accept the risk. If the KEV list cannot be read, the finding is treated as above the bar.
+Find a statement in `.vex/fosterstack-cache.openvex.json` by the vulnerability's ID, such as its CVE number (the public ID of a known vulnerability, like CVE-2024-24790). Each `not_affected` statement gives its evidence in its `impact_statement` field, written so you can check the claim yourself.
 
-A maintainer is notified in only five cases: a reachable, unfixed finding above that bar; a finding the models could not settle; the same finding unsettled for five runs in a row; a FIPS module selection failure; and a product behaviour change under a bump. Each arrives as one issue that later runs update, never a duplicate.
+## How a statement reaches you
 
-Nothing decides alone: the auditor never pushes to `main`, tags a release or posts publicly. It can only open pull requests and issues, and the model's standing instructions are never merged automatically.
-
-## How a statement reaches a release
-
-1. The auditor opens a pull request from an `auditor/` branch, as a GitHub App with no bypass of the branch rules. The change is `.vex/fosterstack-cache.openvex.json`, plus the records that go with it.
-2. The pull request is a draft for a person to review, unless the maintainers have turned auto-merge on. Even then it merges only after all required checks pass.
-3. Once merged, the statement is in `.vex/` and ships with the next release, with the Inspector and CSAF files generated from it. See [Using our VEX files in your scanner](scanning.md#using-our-vex-files-in-your-scanner).
-
-The auditor runs every day after the rescan, judges everything and acts on its findings: it writes its report and opens the pull requests and issues described above.
+1. We add the statement to `.vex/fosterstack-cache.openvex.json` in a pull request, which merges only after review and passing checks.
+2. It ships with our next release. Each release also carries the same statements in two more files made from that one: `fosterstack-cache-<version>.inspector-filters.json` for Amazon Inspector, and `fosterstack-cache-<version>.csaf.json` for Google Artifact Analysis. [Using our VEX files in your scanner](scanning.md#using-our-vex-files-in-your-scanner) shows how to load each one.
 
 ## Where you can see it
 
-- **Workflow runs.** [Daily main-candidate rescan](../.github/workflows/main-candidate-rescan.yml) and [Daily CVE auditor](../.github/workflows/auditor.yml) in the Actions tab. The auditor's report is in each run's summary, and the full trail is the `auditor-run` artifact.
-- **Statement IDs.** Each statement is `https://fosterstack.com/vex/cache/openvex#stmt-<vulnerability id in lower case>`. A statement for a narrower scope adds `~` and a 16-character hash.
-- **Pull requests and issues.** Everything the auditor opens has a title starting `auditor:`. Findings that two or more of the four rescan scanners report are tracked in the issue "Daily scanner panel: findings on main".
+- **The statements.** [`.vex/fosterstack-cache.openvex.json`](../.vex/fosterstack-cache.openvex.json). Its history in this repository shows the pull request that added or changed each statement.
+- **Each release.** The three VEX files are attached to every release. The release's `release-manifest.json` lists each file with its sha256 checksum. The release signs that manifest. Compare the checksum listed there with the one you get from the file you downloaded, for example with `sha256sum`, to check that the file is ours.

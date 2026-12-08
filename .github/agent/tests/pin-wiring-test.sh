@@ -83,11 +83,6 @@ if "concurrency" in d and (not isinstance(d["concurrency"], dict) or set(d["conc
     bad.append("the workflow's concurrency is not the reviewed block")
 if d.get("permissions") != {"contents": "read"}:
     bad.append("the workflow permissions are not exactly {contents: read}")
-on = d.get("on", {})
-# the only trigger of ci.yml is a push of any branch (C1): a check belongs to a commit, so a push run on a pull request's latest commit satisfies the pull request. A pull_request,
-# merge_group, workflow_call, workflow_dispatch, schedule or tag trigger would carry another context into the reviewed concurrency group.
-if on != {"push": {"branches": ["**"]}}:
-    bad.append("ci.yml is not triggered by exactly `push` of `branches: ['**']` and nothing else")
 # no job of ci.yml may carry a concurrency setting: a job group competes with its parent workflow's group and can cancel the whole run
 for _jid, _j in (d.get("jobs") or {}).items():
     if isinstance(_j, dict) and "concurrency" in _j:
@@ -230,15 +225,15 @@ JUDGED = json.loads(r'''
     "run": "python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/pip-requirements.txt\npython3 -m pip --version"
    },
    {
-    "name": "auditor Python coverage \u2014 zero uncovered (REQ-AUD-18 AC2)",
-    "run": "set -euo pipefail\npython3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/coverage-requirements.txt\npython3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/test-requirements.txt\nCOVERAGE_REPORT_OUT=/tmp/auditor-python-coverage.txt bash .github/agent/tests/coverage-gate.sh\n{ echo \"## Auditor Python coverage (REQ-AUD-18 AC2)\"; echo; echo '```'; cat /tmp/auditor-python-coverage.txt; echo '```'; } >> \"$GITHUB_STEP_SUMMARY\""
+    "name": "pin plain forms",
+    "run": "set -euo pipefail\npython3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/test-requirements.txt\npython3 .github/agent/bin/tests/test_pin_plain_forms.py"
    },
    {
     "name": "publish both profiles as evidence",
     "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
     "with": {
      "name": "coverage-profiles-${{ matrix.chip }}",
-     "path": "/tmp/root.out\n/tmp/req.out\n/tmp/auditor-python-coverage.txt\n",
+     "path": "/tmp/root.out\n/tmp/req.out\n",
      "retention-days": "90"
     }
    },
@@ -269,30 +264,6 @@ JUDGED = json.loads(r'''
    {
     "name": "the documented Gradle and Maven snippets have the structure acceptance runs, and the Kubernetes reset order",
     "run": "bash .github/agent/tests/docs-snippets-test.sh"
-   },
-   {
-    "name": "auditor Python requirements resolve (hash-pinned SDK + coverage tool)",
-    "run": "for r in .github/agent/adjudicator-requirements.txt .github/agent/coverage-requirements.txt .github/agent/test-requirements.txt; do\n  python3 -m pip install --quiet --dry-run --ignore-installed --require-hashes --only-binary=:all: \\\n    --target \"$RUNNER_TEMP/resolve-check\" -r \"$r\"\ndone"
-   },
-   {
-    "name": "auditor layout \u2014 everything auditor-related under .github/agent/ (REQ-AUD-18 AC1)",
-    "run": "git ls-files | python3 .github/agent/bin/auditor-layout-check.py"
-   },
-   {
-    "name": "auditor suites \u2014 parser unit tests and the requirements-matrix suite",
-    "run": "bash .github/agent/tests/auditor-parser-tests.sh"
-   },
-   {
-    "name": "auditor requirements-matrix suite (REQ-CI-005, a counting step)",
-    "run": "bash .github/agent/tests/auditor-matrix-test.sh"
-   },
-   {
-    "name": "auditor report-label suite (REQ-CI-005, a counting step)",
-    "run": "bash .github/agent/tests/auditor-labels-test.sh"
-   },
-   {
-    "name": "the probe's one-request-per-seat cap against the hash-pinned SDKs (REQ-SCAN-008)",
-    "run": "set -euo pipefail\npython3 -m venv \"$RUNNER_TEMP/panel-sdk\"\n\"$RUNNER_TEMP/panel-sdk/bin/python\" -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/pip-requirements.txt\n\"$RUNNER_TEMP/panel-sdk/bin/python\" -m pip --version\n\"$RUNNER_TEMP/panel-sdk/bin/pip\" install --quiet --require-hashes --only-binary=:all: -r .github/agent/adjudicator-requirements.txt\nPANEL_SDK_TEST_REQUIRED=1 \"$RUNNER_TEMP/panel-sdk/bin/python\" .github/agent/bin/tests/test_panel_sdk_probe.py -v"
    },
    {
     "name": "the committed melange recipes are exactly the generator's output from build/melange.yaml.tmpl (REQ-BUILDTOOLS-001-AC5)",
@@ -973,16 +944,6 @@ case_ job-if-false          bad "d['jobs']['build']['if'] = 'false'"
 case_ job-if-gone           bad "d['jobs']['build'].pop('if', None)"
 case_ job-if-always         bad "d['jobs']['build']['if'] = 'always()'"
 case_ job-if-head-commit    bad "d['jobs']['build']['if'] = 'github.event.head_commit != null'"
-case_ no-push               bad "d['on'].pop('push')"
-case_ pull-request-added    bad "d['on']['pull_request'] = ''"
-case_ merge-group-added     bad "d['on']['merge_group'] = {'types': ['checks_requested']}"
-case_ push-main-only        bad "d['on']['push']['branches'] = ['main']"
-case_ push-not-main         bad "d['on']['push']['branches'] = ['release']"
-case_ push-tags             bad "d['on']['push']['tags'] = ['v*']"
-case_ pr-paths-filter       bad "d['on']['pull_request'] = {'paths': ['README.md']}"
-case_ pr-branches-filter    bad "d['on']['pull_request'] = {'branches': ['release']}"
-case_ push-paths-filter     bad "d['on']['push']['paths'] = ['README.md']"
-case_ push-paths-ignore     bad "d['on']['push']['paths-ignore'] = ['**']"
 case_ job-defaults-shell    bad "d['jobs']['build']['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
 case_ other-job-defaults    bad "${EXTRA}d['jobs']['extra']['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
 case_ workflow-defaults     bad "d['defaults'] = {'run': {'shell': \"bash -c 'true' {0}\"}}"
@@ -998,7 +959,7 @@ case_ github-env-write-other-job bad "${EXTRA}d['jobs']['extra']['steps'].insert
 case_ checkout-other-ref    bad "$steps[0]['with'] = {'ref': 'main'}"
 
 # the counting steps of the job ci (REQ-CI-005): each is one step with exactly its name and its counting line and nothing else, so a pull request cannot remove, skip, rename, weaken, wrap or move it
-for sfx in check-file-allowlist govulncheck-fixtures docs-snippets auditor-matrix auditor-labels version-script; do
+for sfx in check-file-allowlist govulncheck-fixtures docs-snippets version-script; do
   sel=$(cnt "$sfx-test.sh")
   case_ "$sfx-removed"  bad "$steps[:] = [s for s in $steps if s is not $sel]"
   case_ "$sfx-if"       bad "$sel['if'] = 'false'"
@@ -1271,10 +1232,6 @@ case_ job-concurrency            bad "d['jobs']['build']['concurrency'] = {'grou
 case_ job-concurrency-other-job  bad "${EXTRA}d['jobs']['extra']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
 case_fs job-concurrency-suites     bad "d['jobs']['suites']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
 case_ job-concurrency-same       bad "d['jobs']['build']['concurrency'] = d['concurrency'] if 'concurrency' in d else {'group': \"\${{ github.event_name == 'pull_request' && github.run_attempt == '1' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-{0}-{1}', github.run_id, github.run_attempt) }}\", 'cancel-in-progress': 'true'}"
-case_ on-workflow-call           bad "d['on']['workflow_call'] = {}"
-case_ on-workflow-dispatch       bad "d['on']['workflow_dispatch'] = {}"
-case_ on-merge-group             bad "d['on']['merge_group'] = {'types': ['checks_requested']}"
-case_ on-schedule                bad "d['on']['schedule'] = [{'cron': '0 0 * * *'}]"
 case_ wf-concurrency             bad "d['concurrency'] = {'group': 'x', 'cancel-in-progress': 'true'}"
 case_ wf-concurrency-reviewed ok "d['concurrency'] = {'group': \"ci-\${{ github.ref }}\", 'cancel-in-progress': \"\${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}\"}"
 case_ wf-concurrency-shared-ref bad "d['concurrency'] = {'group': \"\${{ github.workflow }}-\${{ github.ref }}\", 'cancel-in-progress': \"\${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}\"}"

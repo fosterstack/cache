@@ -58,7 +58,7 @@ STEPS = [
     (R, ["bash bin/coverage-gate.sh /tmp/root.out \"root module\""], False, None, None),
     (U, "actions/setup-python", False, None, {"python-version": "3.12"}),
     (R, ["-r .github/agent/pip-requirements.txt"], False, None, None),
-    (R, ["COVERAGE_REPORT_OUT=/tmp/auditor-python-coverage.txt bash .github/agent/tests/coverage-gate.sh"], False, None, None),
+    (R, ["-r .github/agent/test-requirements.txt", "python3 .github/agent/bin/tests/test_pin_plain_forms.py"], False, None, None),
     (U, "actions/upload-artifact", False, None, {"name": "coverage-profiles-${{ matrix.chip }}"}),
     (R, ["GOFIPS140=v", "go build -o /tmp/fscache-fips ./cmd/fscache"], False, None, None),   # the module version is left out: a new certificate moves it (bin/refresh-inputs.sh), not this suite
     (R, ["GOFIPS140=v", "GODEBUG=fips140=only go test -race -shuffle=on ./..."], False, None, None),
@@ -67,12 +67,6 @@ STEPS = [
     (R, ["bash bin/suite-guard.sh files"], True, None, None),
     (R, ["python3 bin/check-workflow-permissions.py"], True, None, None),
     (R, ["bash .github/agent/tests/docs-snippets-test.sh"], True, None, None),
-    (R, ["--dry-run", "adjudicator-requirements.txt"], False, None, None),
-    (R, ["python3 .github/agent/bin/auditor-layout-check.py"], False, None, None),
-    (R, ["bash .github/agent/tests/auditor-parser-tests.sh"], True, None, None),
-    (R, ["bash .github/agent/tests/auditor-matrix-test.sh"], True, None, None),
-    (R, ["bash .github/agent/tests/auditor-labels-test.sh"], True, None, None),
-    (R, ["test_panel_sdk_probe.py"], False, None, None),
     (R, ["python3 bin/gen-recipes.py --check"], True, None, None),
     (R, ["./bin/check-version-literals.sh"], True, None, None),
     (R, ["golang-jwt"], False, None, None),
@@ -104,7 +98,7 @@ if [ "$BRANCH" = main ]; then want=skipped; else want=success; fi
 [ "$CANDIDATE" = "$want" ] || { echo "candidate: $CANDIDATE, want $want" >&2; exit 1; }
 """
 NOCHIP = "matrix.chip"
-NEXT_AFTER_VERSION_TEST = 35   # the stand-in numbers its steps; the build block follows step 34, the version suite
+NEXT_AFTER_VERSION_TEST = 29   # the stand-in numbers its steps; the build block follows step 28, the version suite
 DEP = "!startsWith(github.ref_name, 'dependabot/')"
 ARCHIVE_PULL = "bash bin/archive-pull.sh --pointer build/archive.json --out archive"
 def runs_tool(run, script, tool): return re.search(r"bin/%s\s+%s(\s|$)" % (re.escape(script), re.escape(tool)), run) is not None
@@ -443,7 +437,8 @@ def check(name, base):
     if name == "name":
         if d.get("name") != "CI": fail("name is %r, want CI" % d.get("name"))
     elif name == "c1":
-        if on_of(d) != {"push": {"branches": ["**"]}}: fail("on is %r, want only push of branches ['**']" % on_of(d))
+        if on_of(d) != {"push": {"branches": ["**", "!release-merge-tmp/**"]}}:
+            fail("on is %r, want only push of branches ['**', '!release-merge-tmp/**']" % on_of(d))
     elif name == "c2":  # D1 and R4: exactly three jobs: build (the old per-chip ci), candidate, and ci (the verdict, judged by r4)
         if sorted(d["jobs"]) != ["build", "candidate", "ci"]: fail("jobs are %s, want build, candidate and ci" % list(d["jobs"]))
         j = job_of(d)
@@ -497,7 +492,7 @@ def check(name, base):
                 if got != v: fail("%s: with.%s is %r, want %r" % (needle if kind == U else needle[0], k, got, v))
         cps = steps[pos[STEPS.index(next(s for s in STEPS if s[1] == "actions/upload-artifact"))]]
         paths = str(cps["with"].get("path", ""))
-        for want in ("/tmp/root.out", "/tmp/req.out", "/tmp/auditor-python-coverage.txt"):
+        for want in ("/tmp/root.out", "/tmp/req.out"):
             if want not in paths: fail("the coverage artifact does not hold " + want)
         if not str(steps[pos[0]].get("uses", "")).startswith("actions/checkout@"): fail("the first step is not checkout")
         if steps[pos[1]].get("with", {}).get("check-latest") is not True: fail("setup-go does not keep check-latest: true")
@@ -815,7 +810,8 @@ EMS_TXT = r"""      - name: ems
 def q(s): return json.dumps(s)
 def gen(base):
     os.makedirs(base + "/.github/workflows", exist_ok=True); os.makedirs(base + "/.github/policy", exist_ok=True)
-    L = ["name: CI", "", "on:", "  push:", "    branches: ['**']", "", "concurrency:", "  group: " + GROUP, "  cancel-in-progress: ${{ %s }}" % CANCEL, "",
+    L = ["name: CI", "", "on:", "  push:", "    branches: ['**', '!release-merge-tmp/**']", "",
+         "concurrency:", "  group: " + GROUP, "  cancel-in-progress: ${{ %s }}" % CANCEL, "",
          "permissions:", "  contents: read", "", "jobs:", "  build:", "    name: build (${{ matrix.chip }})", "    if: %s" % IF, "    runs-on: ${{ matrix.runner }}",
          "    strategy:", "      fail-fast: false", "      matrix:", "        chip: [amd64, arm64]", "        include:", "          - chip: amd64", "            runner: ubuntu-24.04",
          "          - chip: arm64", "            runner: ubuntu-24.04-arm", "    permissions:", "      contents: read", "      security-events: write", "    steps:"]
@@ -836,7 +832,7 @@ def gen(base):
         if w:
             w = dict(w)
             if needle == "actions/setup-go": w["check-latest"] = True
-            if needle == "actions/upload-artifact": w["path"] = "|\n            /tmp/root.out\n            /tmp/req.out\n            /tmp/auditor-python-coverage.txt"
+            if needle == "actions/upload-artifact": w["path"] = "|\n            /tmp/root.out\n            /tmp/req.out"
             L.append("        with:")
             for k, v in w.items():
                 L.append("          %s: %s" % (k, v if k == "path" else (q(v) if isinstance(v, str) else json.dumps(v))))
@@ -879,12 +875,23 @@ def mut(kind, base):
         nonlocal t
         if a not in t: fail("mutation %s: anchor %r not found" % (kind, a))
         t = t.replace(a, b, count)
-    if kind == "pr-trigger": sub("branches: ['**']", "branches: ['**']\n  pull_request:")
-    elif kind == "tags-trigger": sub("branches: ['**']", "branches: ['**']\n    tags: ['v*']")
-    elif kind == "main-only": sub("['**']", "[main]")
-    elif kind == "schedule": sub("    branches: ['**']\n", "    branches: ['**']\n  schedule:\n    - cron: '1 1 * * *'\n")
-    elif kind == "dispatch": sub("    branches: ['**']\n", "    branches: ['**']\n  workflow_dispatch:\n")
-    elif kind == "workflow-call": sub("    branches: ['**']\n", "    branches: ['**']\n  workflow_call:\n")
+    if kind == "pr-trigger": sub(
+        "branches: ['**', '!release-merge-tmp/**']",
+        "branches: ['**', '!release-merge-tmp/**']\n  pull_request:")
+    elif kind == "tags-trigger": sub(
+        "branches: ['**', '!release-merge-tmp/**']",
+        "branches: ['**', '!release-merge-tmp/**']\n    tags: ['v*']")
+    elif kind == "exclusion-dropped": sub("['**', '!release-merge-tmp/**']", "['**']")
+    elif kind == "main-only": sub("['**', '!release-merge-tmp/**']", "[main]")
+    elif kind == "schedule": sub(
+        "    branches: ['**', '!release-merge-tmp/**']\n",
+        "    branches: ['**', '!release-merge-tmp/**']\n  schedule:\n    - cron: '1 1 * * *'\n")
+    elif kind == "dispatch": sub(
+        "    branches: ['**', '!release-merge-tmp/**']\n",
+        "    branches: ['**', '!release-merge-tmp/**']\n  workflow_dispatch:\n")
+    elif kind == "workflow-call": sub(
+        "    branches: ['**', '!release-merge-tmp/**']\n",
+        "    branches: ['**', '!release-merge-tmp/**']\n  workflow_call:\n")
     elif kind == "second-job": t += "  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n"
     elif kind == "needs": sub("    runs-on: ${{ matrix.runner }}", "    needs: other\n    runs-on: ${{ matrix.runner }}")
     elif kind == "latest-runner": sub("runner: ubuntu-24.04\n", "runner: ubuntu-latest\n")
@@ -909,10 +916,10 @@ def mut(kind, base):
     elif kind == "chip-loose": sub("if: matrix.chip == 'amd64'\n", "if: ${{ matrix.chip == 'amd64' }}\n")
     elif kind == "version-always": sub("        if: github.ref_name != 'main'\n", "")
     elif kind == "version-test-skipped": sub('        run: "bash bin/version-script-test.sh"\n', '        run: "bash bin/version-script-test.sh"\n        if: github.ref_name != \'main\'\n')
-    elif kind == "no-version-test": sub('      - name: step 34\n        run: "bash bin/version-script-test.sh"\n', "")
+    elif kind == "no-version-test": sub('      - name: step 28\n        run: "bash bin/version-script-test.sh"\n', "")
     elif kind == "codeql-first":
-        i = t.index("      - name: step 40\n"); e = t.index("  candidate:\n")
-        blk = t[i:e]; t = t[:i] + t[e:]; j = t.index("      - name: step 36\n"); t = t[:j] + blk + t[j:]
+        i = t.index("      - name: step 34\n"); e = t.index("  candidate:\n")
+        blk = t[i:e]; t = t[:i] + t[e:]; j = t.index("      - name: step 30\n"); t = t[:j] + blk + t[j:]
     elif kind == "amd-block-split":
         k = t.index("uses: github/codeql-action/autobuild"); k = t.rindex("      - name:", 0, k); t = t[:k] + '      - name: between\n        run: "echo done"\n' + t[k:]
     elif kind == "codeql-go-only": sub('languages: "go, actions"', 'languages: "go"')
@@ -1135,6 +1142,7 @@ broken workflow-name name "the workflow named something other than CI is refused
 broken pr-trigger c1 "C1 a pull_request trigger is refused"
 broken tags-trigger c1 "C1 a tags filter is refused"
 broken main-only c1 "C1 push of main only is refused"
+broken exclusion-dropped c1 "C1 the branch list without the release-merge-tmp exclusion is refused"
 broken schedule c1 "C1 a schedule is refused"
 broken dispatch c1 "C1 workflow_dispatch is refused"
 broken workflow-call c1 "C1 workflow_call is refused"

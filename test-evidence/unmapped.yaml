@@ -41,3 +41,87 @@ unmapped:
     reason: "the pin-wiring judge (.github/agent/tests/pin-wiring-test.sh) that held it was deleted by the release audit ruling of Nov 12; no check holds this criterion now"
   - ac: REQ-SUP-001-AC13
     reason: "Pins are a markdown rule; reviewers and the release audit check them (docs/ratify/2026-11-19-pins-markdown-no-checker.md:5)."
+  - ac: REQ-REL-004-AC5
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-001-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-001-AC2
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-001-AC3
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-002-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-004-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-007-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC10
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC2
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC3
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC4
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC5
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC6
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC7
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC8
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC9
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-009-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-009-AC2
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-009-AC3
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-013-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-013-AC3
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-013-AC4
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-014-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-014-AC2
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-014-AC3
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-014-AC4
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-009-AC4
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-013-AC2
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-AUD-018-AC1
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-AUD-018-AC2
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-AUD-018-AC3
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-AUD-019-AC1
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-AUD-019-AC2
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-AUD-019-AC3
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-VEND-001-AC16
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-VEND-001-AC17
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-VEND-001-AC18
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-VEND-001-AC19
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-VEND-001-AC20
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-VEND-001-AC21
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-REL-004-AC12
+    reason: "left cache on Dec 7 2026: its subject, the daily rescan workflow, is deleted; the rule lives on in cache-internal's README, not in this repository"

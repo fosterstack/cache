@@ -14,7 +14,7 @@
 # Enable once per clone:
 #   git config core.hooksPath .githooks
 #
-# Enabling the hook is the only guard for commits made without it.
+# Nothing else checks a commit made without the hook enabled: CI runs only this script's own test.
 
 set -euo pipefail
 

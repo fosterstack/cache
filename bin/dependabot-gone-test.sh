@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Dependabot is lane work like any feature: its pull requests target develop (cache's default branch) and no
 # workflow handles them. So: dependabot-auto-merge.yml and dependabot-reviewer.yml are gone, with the screen script
-# only they used. .github/dependabot.yml keeps exactly its five update entries, names no target-branch but develop and
-# no longer claims a deleted workflow; no workflow file names either deleted workflow. What the audit-record gate
-# still uses (the reviewer program, its version script, its prompt) stays.
+# only they used. The records sweep went with the old auditor (Dec 7 2026); .github/dependabot.yml keeps exactly its
+# five update entries, names no target-branch but develop and no longer claims a deleted workflow; no workflow file
+# names either deleted workflow. What the audit-record gate still uses (the reviewer program, its version script, its
+# prompt) stays.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 # the agent folder's name is split so this file does not refer to that folder (the layout check)
@@ -63,12 +64,11 @@ for f in requirements/requirements.yaml docs/quality/traceability.md; do
     no "$f names a deleted workflow as a requirement's source: retire the requirement as retired ones are"
   else ok "$f names no deleted workflow as a source"; fi
 done
-lists="test-evidence/mappings.yaml $ag/coverage-exclusions.txt $ag/supply-chain/pin-inventory.py"
-lists="$lists bin/check-file-allowlist.sh $ag/bin/tests/test_reviewed_inputs.py"
+lists="test-evidence/mappings.yaml $ag/supply-chain/pin-inventory.py bin/check-file-allowlist.sh"
 gone='dependabot-screen|dependabot-auto-merge\.yml|dependabot-reviewer\.yml'
 if grep -qE "$gone" $lists; then
   no "a list still names a deleted file: $(grep -lE "$gone" $lists | tr '\n' ' ')"
-else ok "no list (mappings, coverage-exclusions, pin-inventory, allowlist, reviewed-inputs test) names a deleted file"
+else ok "no list (mappings, pin-inventory, allowlist) names a deleted file"
 fi
 
 echo "----"

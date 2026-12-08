@@ -41,10 +41,9 @@ printf '#!/usr/bin/env bash\ntouch untracked-marker\n' > "$r/bin/untracked-test.
 run "$r" untracked-test.sh
 if [ "$rc" != 0 ] && [ ! -e "$r/untracked-marker" ]; then ok "untracked file: non-zero and not run"; else bad "untracked file -> rc=$rc, marker present? $([ -e "$r/untracked-marker" ] && echo yes || echo no)"; fi
 
-# 5: a suite under the agent tests folder is found and run (the path is spelled in two parts so no file outside it names it, REQ-AUD-18 AC1)
-agent=agent/tests
-r=$(newrepo c5); mkdir -p "$r/.github/$agent"
-printf '#!/usr/bin/env bash\ntouch agent-marker\n' > "$r/.github/$agent/agent-test.sh"; commit "$r"
+# 5: a suite under the agent tests folder is found and run
+r=$(newrepo c5); mkdir -p "$r/.github/agent/tests"
+printf '#!/usr/bin/env bash\ntouch agent-marker\n' > "$r/.github/agent/tests/agent-test.sh"; commit "$r"
 run "$r" agent-test.sh
 if [ "$rc" = 0 ] && [ -f "$r/agent-marker" ]; then ok "agent tests suite: found and run"; else bad "agent tests suite -> rc=$rc: ${out:0:160}"; fi
 
