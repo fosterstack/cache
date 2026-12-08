@@ -415,7 +415,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fscache
-          image: ghcr.io/fosterstack/cache:vX.Y.Z
+          image: ghcr.io/fosterstack/cache:X.Y.Z
           ports:
             - name: http
               containerPort: 8080
