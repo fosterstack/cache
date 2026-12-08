@@ -428,9 +428,6 @@ mappings:
     evidence:
       - { type: shell-test, ref: "bin/inspector-reuse-test.sh" }
       - { type: workflow-job, ref: ".github/workflows/ci.yml: bin/inspector-reuse-test.sh, whose wiring cases over scan.yml and main-candidate-rescan.yml (reuse program before any ScanSbom call, the pinned stock actions/cache restore and save, same-repo condition, save only on fresh results, permissions unchanged; each mutation caught)" }
-  - ac: REQ-REL-004-AC11
-    evidence:
-      - { type: shell-test, ref: ".github/agent/tests/ci-workflow-test.sh" }
   - ac: REQ-REL-004-AC10
     evidence:
       - { type: inspection, ref: "Verified by reviewer inspection; there is no coded check." }

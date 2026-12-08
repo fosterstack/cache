@@ -61,6 +61,8 @@ ALLOW_PATTERNS=(
   # The suite guard (REQ-TEST-001): the guard and its test.
   '^bin/suite-guard(-test)?\.sh$'
 
+  # The runner of one suite of the suites matrix (full-suite.yml, job suites).
+  '^bin/run-ci-suite\.py$'
   '^bin/(chain-signing-trust|persona-uat-file)-test\.sh$'
   '^docs/quality/[A-Za-z0-9._-]+\.md$'
   '^docs/quality/releases/[A-Za-z0-9._-]+\.md$'

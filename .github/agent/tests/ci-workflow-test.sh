@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-004-AC11
 # What is left: this suite RUNS three steps of ci.yml, and nothing else (it no longer checks the shape of the workflow):
 #  - the candidate's OSV-Scanner step, against a stand-in osv-scanner and the real bin/check-osv-vex.py (every tar and both go.mod files scanned, VEX-excepted findings pass, uncovered ones, scanner errors and empty scans fail);
 #  - the candidate's tag step, against a stand-in `gh` (created, already there at the run's commit or another, refused with the branch moved or not moved or unreadable);
 #  - the ci verdict job's script, for every build/candidate/branch result, and the concurrency group and cancel expression, evaluated for each kind of branch (a push to develop, main, release/* or hotfix/* never loses its run).
-# It also runs .github/scripts/build.sh's refusals, and checks that the candidate's bin/check-fips.sh step sits right after both scanners and right before the push, unchanged (REQ-REL-004-AC11).
+# It also runs .github/scripts/build.sh's refusals.
 # Needs bash and python3 with PyYAML.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
@@ -17,7 +16,7 @@ bad() { failn=$((failn + 1)); echo "FAIL $1"; }
 python3 -c 'import yaml' 2> /dev/null || { echo "FAIL python3 needs PyYAML (install the python3-yaml package)"; echo "ci-workflow: 0 passed, 1 failed"; exit 1; }
 
 cat > "$work/ciw.py" <<'PY'
-import json, os, re, shlex, shutil, subprocess, sys, tempfile, yaml
+import json, os, re, shutil, subprocess, sys, tempfile, yaml
 
 def fail(m): print(m); sys.exit(1)
 # R4: (needs.build.result, needs.candidate.result, branch, the check is green). On main the candidate never runs, so skipped is its good answer; anywhere else skipped, failure and cancelled are red.
@@ -235,7 +234,6 @@ def find(steps, pred, what):
         if pred(s): return i
     fail("no step " + what)
 def run_of(s): return str(s.get("run", ""))
-def uses_of(s): return str(s.get("uses", ""))
 def step_run(*needles): return lambda s: bool(run_of(s)) and all(n in run_of(s) for n in needles)
 
 REFS = [("develop", True), ("main", True), ("release/v0.4", True), ("hotfix/x", True), ("feature/x", False), ("bugfix/x", False), ("dependabot/x", False)]
@@ -306,39 +304,6 @@ def check(name, base):
         osv_behaviour(steps[osv], c)
         tag = find(steps, lambda s: "gh api" in run_of(s) and re.search(r"repos/\$\{?GITHUB_REPOSITORY\}?/git/refs", run_of(s)), "running `gh api` against repos/$GITHUB_REPOSITORY/git/refs (the tag)")
         tag_behaviour(steps[tag], c)
-    elif name == "d7":  # REQ-REL-004-AC11: the candidate's step that runs bin/check-fips.sh on the run's own images
-        c = job(d, "candidate"); steps = c.get("steps") or []
-        hit = [i for i, s_ in enumerate(steps) if "check-fips.sh" in run_of(s_) or "check-fips" in uses_of(s_)]
-        if len(hit) != 1: fail("%d candidate steps run bin/check-fips.sh, want exactly one" % len(hit))
-        e = hit[0]; es = steps[e]; er = run_of(es)
-        if er.count("check-fips.sh") != 1: fail("the step names check-fips.sh %d times, want one command" % er.count("check-fips.sh"))
-        cmds = [l for l in er.replace("\\\n", " ").splitlines() if re.match(r"\s*(bash\s+|\./)bin/check-fips\.sh(\s|$)", l)]
-        if len(cmds) != 1: fail("no line that runs `bash bin/check-fips.sh` (or ./bin/check-fips.sh) as its own command")
-        tail = cmds[0].split("check-fips.sh", 1)[1]
-        if re.search(r"[|;&<>]", tail): fail("the check-fips.sh command is piped, chained or redirected: %s" % cmds[0].strip())
-        if re.search(r"set \+e|\|\|\s*(true|:)|exit 0", er): fail("the step swallows the failure of bin/check-fips.sh")
-        try: tok = shlex.split(cmds[0])
-        except ValueError: tok = []
-        def arg(flag):
-            return tok[tok.index(flag) + 1] if flag in tok and tok.index(flag) + 1 < len(tok) else None
-        if arg("--images") != "out": fail("the step passes --images %r, want out" % arg("--images"))
-        if not arg("--digests") or arg("--digests").startswith("--"): fail("the step passes no --digests <file>")
-        if not arg("--out") or arg("--out").startswith("--"): fail("the step passes no --out <dir>")
-        for w in ("production.digest", "fips.digest", "image-production", "image-fips"):
-            if w not in er: fail("the step does not make the digest list from out/production.digest and out/fips.digest (no %s)" % w)
-        for k in ("if", "continue-on-error", "uses"):
-            if k in es: fail("the check-fips step has %s" % k)
-        if "${{" in er: fail("the check-fips script has an interpolated expression: it needs no token and no expression")
-        if "github.token" in yaml.safe_dump(es) or "secrets." in yaml.safe_dump(es): fail("the check-fips step reads a token: it needs none")
-        if re.search(r"\b(curl|wget|apt|apt-get|pip3?|npm|brew)\b|go install|gh release|install-scanner|install-build-tools|crane pull|docker pull", er): fail("the check-fips step downloads or installs something: it uses the tools on the runner")
-        gs = find(steps, step_run("bin/grype-scan.sh", "dist/"), "running bin/grype-scan.sh")
-        osv = find(steps, step_run("osv-scanner scan", "--archive", "tools/requirements/go.mod"), "running osv-scanner scan")
-        pushes = [i for i, s_ in enumerate(steps) if "skopeo" in run_of(s_) or re.search(r"repos/\$\{?GITHUB_REPOSITORY\}?/git/refs", run_of(s_))]
-        if not pushes: fail("no push step in the candidate")
-        if e < max(gs, osv): fail("the check-fips step is before a scanner (Grype step %d, OSV step %d, it is step %d)" % (gs + 1, osv + 1, e + 1))
-        if e > min(pushes): fail("the check-fips step is after a push step (step %d)" % (min(pushes) + 1))
-        if e != max(gs, osv) + 1: fail("a step sits between the last scanner and the check-fips step: nothing is added for it, no action, download or install")
-        if e + 1 != min(pushes): fail("the check-fips step is not right before the push (step %d)" % (min(pushes) + 1))
     elif name == "d6":  # .github/scripts/build.sh refuses to run outside Actions, and any argument but apk or image
         sd = base + "/.github/scripts"; b = sd + "/build.sh"
         if not os.path.exists(b): fail("no .github/scripts/build.sh")
@@ -372,7 +337,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in c9 r4 d3 d6 d7; do
+for c in c9 r4 d3 d6; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 

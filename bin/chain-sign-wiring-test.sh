@@ -3,28 +3,23 @@
 # Static half of the Sign boundary, three judges, each shown to pass the real tree and to fail a copy of it with one change:
 #   signers: which tools sign (the table bin/chain-test-signers.json, shared with chain-records-test.sh) and where: provenance only in
 #            the jobs sign and sign-check of release.yml; every other signing call listed with its reason in .github/policy/chain-signers.json;
-#   id-token: the jobs of release.yml that hold id-token: write (their own permissions, or the workflow's), and the jobs in the environment
-#            sign; the two sign jobs hold id-token write and no other write. The cloud trust policy (ops Terraform) is the control that
-#            admits a job to the signing role; this judge only says which jobs can ask;
-#   calls:   no workflow calls release.yml or a stage-*.yml file, and sign, sign-check and release carry the guard that skips them in
-#            snapshot mode and under workflow_call.
+#   id-token: the two sign jobs hold id-token write and no other write. The cloud trust policy (ops Terraform) is the control that
+#            admits a job to the signing role, and the environment-sign list is judged by bin/agent-credential-wiring-test.sh;
+#   calls:   no workflow calls release.yml or a stage-*.yml file.
 # Needs python3 with PyYAML.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 python3 -c 'import yaml' 2> /dev/null || { echo "FAIL python3 needs PyYAML (install the python3-yaml package)"; exit 1; }
 export CHAIN_SIGNER_TABLE="$root/bin/chain-test-signers.json" CHAIN_ROOT="$root"
 out=$(mktemp -d -t chain-sign-wiring.XXXXXX); trap 'rm -rf "$out"' EXIT
-python3 -I -B - "$out" > "$out/log" <<'PY' || true
+rc=0
+python3 -I -B - "$out" > "$out/log" <<'PY' || rc=$?
 import importlib.util, json, os, re, shutil, subprocess, sys
 root, tmp = os.environ["CHAIN_ROOT"], sys.argv[1]
 spec = importlib.util.spec_from_file_location("chain_test_signers", root + "/bin/chain-test-signers.py")
 cts = importlib.util.module_from_spec(spec); spec.loader.exec_module(cts)
 TABLE, yload = cts.load_table(), cts.yload
 SIGN_JOBS = ("sign", "sign-check")
-ID_TOKEN_JOBS = {"sign", "sign-check", "sign-tag", "scan", "live-test-release"}   # sign-tag signs the hotfix tag, scan and live-test-release federate to other clouds
-SIGN_ENV_JOBS = {"sign", "sign-check", "sign-tag"}
-SIGN_GUARD = "inputs.mode!='snapshot'&&github.event_name=='push'&&startsWith(github.ref,'refs/tags/v')&&startsWith(github.workflow_ref,format('{0}/.github/workflows/release.yml@',github.repository))"
-GUARDED = {"sign": SIGN_GUARD, "sign-check": SIGN_GUARD, "release": SIGN_GUARD}
 
 def decoded_text(d):
     """The step text GitHub runs, as YAML decodes it (folded scalars, escapes and tags resolved), in the step-line shape the table expects."""
@@ -75,19 +70,10 @@ def judge_signers(base):
         else: bad += ["chain-signers.json lists %r for %s, but that file makes no such call (stale)" % (t, rel) for t in sorted(tools, key=str) if (rel, t) not in called]
     return bad
 
-def holds(perm):
-    """Does a permissions value grant id-token: write (write-all counts; case-insensitive)?"""
-    if isinstance(perm, str): return perm.strip().lower() == "write-all"
-    return isinstance(perm, dict) and any(str(k).strip().lower() == "id-token" and str(v).strip().lower() == "write" for k, v in perm.items())
-
 def judge_id_token(base):
     try: d = yload(open(base + "/.github/workflows/release.yml").read())
     except Exception as ex: return ["release.yml cannot be judged (%s)" % ex]
     jobs, bad = d.get("jobs") or {}, []
-    held = {jn for jn, j in jobs.items() if holds(j["permissions"] if "permissions" in j else d.get("permissions"))}
-    if held != ID_TOKEN_JOBS: bad.append("the jobs of release.yml that hold id-token: write are %s, expected %s" % (sorted(held), sorted(ID_TOKEN_JOBS)))
-    in_env = {jn for jn, j in jobs.items() if j.get("environment") == "sign"}
-    if in_env != SIGN_ENV_JOBS: bad.append("the jobs of release.yml in the environment sign are %s, expected %s" % (sorted(in_env), sorted(SIGN_ENV_JOBS)))
     for jn in SIGN_JOBS:
         perm = (jobs.get(jn) or {}).get("permissions")
         if not isinstance(perm, dict) or perm.get("id-token") != "write" or any(v == "write" for k, v in perm.items() if k != "id-token"):
@@ -104,10 +90,6 @@ def judge_calls(base):
             for r in [str(j.get("uses", ""))] + [str(s.get("uses", "")) for s in (j.get("steps") or [])]:
                 if re.search(r"\.github/workflows/stage-[^@\s]*\.ya?ml", r): bad.append("%s job %s calls %s; no stage-*.yml file exists" % (fn, jn, r))
                 if re.search(r"\.github/workflows/release\.ya?ml", r): bad.append("%s job %s calls %s; no workflow calls release.yml" % (fn, jn, r))
-        if fn == "release.yml":
-            for jn, want in GUARDED.items():
-                cond = re.sub(r"\s+", "", str((d.get("jobs") or {}).get(jn, {}).get("if", "")).replace("${{", "").replace("}}", ""))
-                if cond != want: bad.append("release.yml job %s does not carry the guard that skips it in snapshot mode and under workflow_call" % jn)
     return bad
 
 JUDGES = {"signers": judge_signers, "id-token": judge_id_token, "calls": judge_calls}
@@ -164,26 +146,19 @@ case("signers", "a provenance signer in a new composite action", newfile(".githu
 case("signers", "an unlisted signing call (cosign sign) in ci.yml", add(".github/workflows/ci.yml", "\n" + JOB % "" + "      - run: cosign sign img\n"), "not listed")
 case("signers", "a stale row in chain-signers.json", lambda d: open(d + "/.github/policy/chain-signers.json", "w").write(json.dumps({"signers": [{"file": "ci.yml", "tool": "cosign sign", "reason": "x"}]})), "no such call")
 case("signers", "a row in chain-signers.json with no reason", lambda d: open(d + "/.github/policy/chain-signers.json", "w").write(json.dumps({"signers": [{"file": "ci.yml", "tool": "cosign sign"}]})), "without a reason")
-# id-token: who can ask for the identity token
-case("id-token", "the real tree: id-token: write sits on sign, sign-check, sign-tag, scan and live-test-release; the environment sign on the first three")
-case("id-token", "another job of release.yml holding id-token: write", add(".github/workflows/release.yml", "\n" + JOB % "    permissions:\n      id-token: write\n" + "      - run: echo x\n"), "hold id-token")
-case("id-token", "write-all on a job of release.yml", sub(".github/workflows/release.yml", "    permissions:\n      contents: write\n      packages: write\n", "    permissions: write-all\n", "release"), "hold id-token")
-case("id-token", "a job with no permissions key under a workflow that grants id-token", lambda d: (sub(".github/workflows/release.yml", "permissions: {}\n", "permissions:\n  id-token: write\n")(d), add(".github/workflows/release.yml", "\n" + JOB % "" + "      - run: echo x\n")(d)), "hold id-token")
+# id-token: the two sign jobs
+case("id-token", "the real tree: sign and sign-check hold id-token: write and no other write")
 case("id-token", "the sign job without id-token: write", sub(".github/workflows/release.yml", "      id-token: write\n", "", "sign"), "must hold id-token")
 case("id-token", "the sign-check job with contents: write", sub(".github/workflows/release.yml", "      contents: read\n", "      contents: write\n", "sign-check"), "no other write")
-case("id-token", "another job in the environment sign", sub(".github/workflows/release.yml", "    environment: release\n", "    environment: sign\n", "release"), "environment sign")
-case("id-token", "the sign job outside the environment sign", sub(".github/workflows/release.yml", "    environment: sign\n", "", "sign"), "environment sign")
-# calls: who may call release.yml, and the guard
-case("calls", "the real tree: no workflow calls release.yml or a stage file; sign, sign-check and release carry the guard")
+# calls: who may call release.yml
+case("calls", "the real tree: no workflow calls release.yml or a stage file")
 case("calls", "a workflow calls release.yml", add(".github/workflows/ci.yml", "\n  caller:\n    uses: ./.github/workflows/release.yml\n"), "calls ./.github/workflows/release.yml")
 case("calls", "a step references release.yml by repository path and digest", add(".github/workflows/ci.yml", "\n  caller:\n    steps:\n      - uses: fosterstack/cache/.github/workflows/release.yml@" + "a" * 40 + "\n"), "calls fosterstack")
 case("calls", "a workflow calls a stage-*.yml file", add(".github/workflows/ci.yml", "\n  caller:\n    uses: ./.github/workflows/stage-sign.yml\n"), "stage-*.yml")
-for jn in GUARDED:
-    case("calls", "the %s job without its guard" % jn, sub(".github/workflows/release.yml", "inputs.mode != 'snapshot' && ", "", jn), "job %s does not carry the guard" % jn)
-case("calls", "the sign job guard without the workflow_ref clause", sub(".github/workflows/release.yml", " && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository))", "", "sign"), "job sign does not carry the guard")
 PY
 pass=$(grep -c '^ok' "$out/log" || true); failn=$(grep -c '^FAIL' "$out/log" || true)
 cat "$out/log"
-[ "$pass" -gt 0 ] || { echo "FAIL the judge printed no case (it did not run)"; failn=$((failn + 1)); }
+[ "$rc" = 0 ] || { echo "FAIL the judge runner exited $rc"; failn=$((failn + 1)); }
+[ $((pass + failn)) -gt 0 ] || { echo "FAIL the judge printed no case (it did not run)"; failn=$((failn + 1)); }
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

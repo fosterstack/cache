@@ -351,28 +351,21 @@ with open(work + "/digests.json", "w") as f:
     json.dump({"image-production": "sha256:" + "a" * 64}, f)
 # ---- REAL git and REAL go: the tag lines of the snapshot apk scripts make Go stamp v0.0.0-rc.1 -------------------
 # Go stamps the highest semver tag at HEAD, so with v0.3.0 at HEAD the single line `git tag --force v0.0.0-rc.1 HEAD` still gives the stamp v0.3.0 and cache's
-# driver (which reads the buildinfo `mod` line) would refuse. The lines (SNAPSHOT_TAG_LINES, below) run in a throw-away repository with a go.mod and a tiny main, whose
+# driver (which reads the buildinfo `mod` line) would refuse. The tag lines of bin/build-stage-snapshot-apk.sh and bin/build-stage-snapshot-rebuild-apk.sh, read from those scripts, run in a throw-away repository with a go.mod and a tiny main, whose
 # origin is a bare repository. Skipped (counted apart from the passes, so the total is
 # stable) when go or git is missing; in CI a skip fails the suite.
-SNAPSHOT_VERSION = "0.0.0-rc.1"
-SNAPSHOT_TAG = "v" + SNAPSHOT_VERSION
 
-# cache's driver (rule 24) accepts a binary only when its Go build stamp is exactly v<version> and vcs.revision is the source HEAD, so an untagged commit
-# (a pseudo-version) is refused. The snapshot apk script therefore makes a LOCAL lightweight tag at HEAD in the job's own checkout and never pushes it.
-# ADVISOR RULING (Oct 9): a v* tag that HEAD already carries in snapshot mode (scan.yml also runs on a push of a v* tag) is ACCEPTED: nothing is refused. But
-# Go stamps the HIGHEST semver tag at HEAD (probe: with v0.3.0 at HEAD, `git tag --force v0.0.0-rc.1 HEAD` still gives the stamp v0.3.0, and cache's
-# driver reads the buildinfo `mod` line and would refuse). So the script first DELETES every other local v* tag that points at HEAD (git tag -d in the
-# job's own checkout; nothing is pushed, fetched or restored, and no ref of the remote is touched), then makes v0.0.0-rc.1, then refuses, naming the tag, if HEAD still carries any
-# tag other than v0.0.0-rc.1 (a non-v* tag is not ours to delete). The real-Go proof is in bin/chain-snapshot-test.sh.
-# GUARD (advisor, Oct 9 night): deleting tags is destructive on a developer's clone (an unpushed local tag would be lost), so outside GitHub Actions the script
-# refuses, before any `git tag`, and exits 2 naming the reason. A local run belongs in a throwaway clone, where GITHUB_ACTIONS=true can be set on purpose.
-SNAPSHOT_TAG_GUARD = ('[ "${GITHUB_ACTIONS:-}" = true ] || { echo "refusing to delete tags outside GitHub Actions (run in a throwaway clone)" >&2; exit 2; }')
-SNAPSHOT_TAG_DELETE = ("for t in $(git tag --list 'v*' --points-at HEAD); do [ \"$t\" = %s ] || git tag -d \"$t\" > /dev/null; done" % SNAPSHOT_TAG)
-SNAPSHOT_TAG_LINE = "git tag --force %s HEAD" % SNAPSHOT_TAG
-SNAPSHOT_TAG_CHECK = ("if git tag --points-at HEAD | grep -qvx '%s'; then "
-                      "echo \"::error::HEAD carries the tag $(git tag --points-at HEAD | grep -vx '%s' | head -1): not a snapshot\" >&2; exit 1; fi"
-                      % (SNAPSHOT_TAG, SNAPSHOT_TAG))
-SNAPSHOT_TAG_LINES = [SNAPSHOT_TAG_GUARD, SNAPSHOT_TAG_DELETE, SNAPSHOT_TAG_LINE, SNAPSHOT_TAG_CHECK]
+
+def tag_lines(script):
+    """The tag lines of a snapshot apk script, read from the script itself: from its GITHUB_ACTIONS guard to the end of its leftover-tag check."""
+    lines = open(root + "/bin/" + script).read().splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith('[ "${GITHUB_ACTIONS:-}"'))
+    end = next(i for i, l in enumerate(lines) if "HEAD carries the tag" in l)
+    return lines[start:end + 1]
+
+
+SNAPSHOT_TAG_LINES = tag_lines("build-stage-snapshot-apk.sh")
+REBUILD_TAG_LINES = tag_lines("build-stage-snapshot-rebuild-apk.sh")
 HAVE_TOOLS = shutil.which("go") is not None and shutil.which("git") is not None
 
 
@@ -437,9 +430,9 @@ def case_control():
     return version == "v0.3.0", "stamp %r (the control: the single tag line alone leaves the highest tag, v0.3.0, as the stamp)" % version
 
 
-def case_stamp():
+def case_stamp(lines=SNAPSHOT_TAG_LINES):
     clone, bare = make_repo("fix")
-    r = run_lines(clone, SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, lines)
     version, rev, err = stamp(clone)
     head = git(clone, "rev-parse", "HEAD").stdout.strip()
     return (r.returncode == 0 and version == "v0.0.0-rc.1" and rev == head,
@@ -516,6 +509,7 @@ real("real git: outside GitHub Actions (unset, empty, false, FALSE, TRUE, 1, 'tr
      case_guard)
 real("real git and go: CONTROL - with only `git tag --force v0.0.0-rc.1 HEAD` and v0.3.0 at HEAD, Go's stamp is still v0.3.0 (the problem)", case_control)
 real("real git and go: the snapshot tag lines make the stamp v0.0.0-rc.1 and vcs.revision equal to HEAD, although v0.3.0 was at HEAD", case_stamp)
+real("real git and go: the same for the tag lines of the rebuild script", lambda: case_stamp(REBUILD_TAG_LINES))
 real("real git and go: after the lines HEAD carries only v0.0.0-rc.1 (v0.3.0 and v0.2.9 deleted locally)", case_tags)
 real("real git and go: the remote is untouched - v0.3.0 is still there, v0.0.0-rc.1 was never pushed", case_remote)
 real("real git and go: a non-v* tag at HEAD fails the lines naming it, and it is not deleted or restored", case_nonv)

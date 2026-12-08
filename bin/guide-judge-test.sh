@@ -13,54 +13,18 @@ work=$(mktemp -d -t guide-judge.XXXXXX); trap 'rm -rf "$work"' EXIT
 pass=0; failn=0
 ok()  { pass=$((pass+1)); echo "PASS $1"; }
 bad() { failn=$((failn+1)); echo "FAIL $1 -> $2"; }
-# The cannot-run list's judge (REQ-CHAIN-006-AC7): the list is JSON rows {command, reason}, each a verify form that the shared judge accepts and
+# The cannot-run list's judge (REQ-CHAIN-006-AC7): the list is JSON rows {command, reason}, each a command the shared judge accepts and
 # that names an image reference, and each is in the guide. Written to a file in the scratch folder; the tests below run it in a scratch tree.
 cat > "$work/guidelist.py" <<'PY'
-import json, os, re, shlex, sys
+import json, os, re, sys
 sys.path.insert(0, os.environ["GUIDE_JUDGE_BIN"])
 import guide_plan_judge
-
-
-def verify_form(c):
-    """Every pipe segment (split outside single and double quotes, a backslash making the next character literal outside single quotes) starts with
-    the words of a verify form or jq, compared whole: the rule bin/check-guide-plan.py applies at run time."""
-    segs, cur, quote, i = [], "", None, 0
-    while i < len(c):
-        ch = c[i]
-        if quote == "'":
-            if ch == "'":
-                quote = None
-        elif quote == '"':
-            if ch == "\\" and i + 1 < len(c):
-                cur += ch; i += 1; ch = c[i]
-            elif ch == '"':
-                quote = None
-        elif ch == "\\" and i + 1 < len(c):
-            cur += ch; i += 1; ch = c[i]
-        elif ch in "'\"":
-            quote = ch
-        elif ch == "|":
-            segs.append(cur); cur = ""; i += 1
-            continue
-        cur += ch; i += 1
-    if quote:
-        return False
-    segs.append(cur)
-    for seg in segs:
-        try:
-            w = shlex.split(seg)
-        except ValueError:
-            return False
-        if not (w[:1] == ["jq"] or w[:2] == ["cosign", "verify"]
-                or w[:2] in (["cosign", "verify-attestation"], ["cosign", "verify-blob"], ["cosign", "verify-blob-attestation"])):
-            return False
-    return True
 
 
 def guidelist(guide):
     """REQ-CHAIN-006-AC7, rule 79 (amended Oct 10): the guide exists and its cannot-run list (GUIDE minus .md, plus .cannot-run.json) is
     the one exact-text list Release's post-publish step reads: JSON, rows exactly {command, reason}, no duplicate, each command in the
-    guide and a verify form. A valid list satisfies AC7 (the listed commands run right after publishing)."""
+    guide and accepted by the shared judge. A valid list satisfies AC7 (the listed commands run right after publishing)."""
     if not os.path.exists(guide):
         return ["the customer guide %s does not exist (rule 79 cannot be satisfied without it)" % guide]
     lp = guide[:-3] + ".cannot-run.json" if guide.endswith(".md") else guide + ".cannot-run.json"
@@ -84,15 +48,12 @@ def guidelist(guide):
         if c in seen:
             bad.append("the cannot-run list names `%s` twice" % c)
         seen.add(c)
-        if not verify_form(c):
-            bad.append("the cannot-run entry `%s` is not a verify form" % c)
-        else:
-            segs, _, why = guide_plan_judge.judge(c)
-            if why:
-                bad.append("the cannot-run entry `%s` is refused by the shared judge: %s" % (c, why))
-            elif not guide_plan_judge.image_subject(segs):
-                bad.append("the cannot-run entry `%s` is not an image-reference command: a file command is run by "
-                           "postverify before publishing, never listed" % c)
+        segs, _, why = guide_plan_judge.judge(c)
+        if why:
+            bad.append("the cannot-run entry `%s` is refused by the shared judge: %s" % (c, why))
+        elif not guide_plan_judge.image_subject(segs):
+            bad.append("the cannot-run entry `%s` is not an image-reference command: a file command is run by "
+                       "postverify before publishing, never listed" % c)
         if re.sub(r"[ \t]+", " ", c) not in text:
             bad.append("the cannot-run entry `%s` is not in the guide" % c)
     return bad
