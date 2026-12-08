@@ -18,17 +18,16 @@ response.
 
 - **Dependencies** are kept on their latest versions.
 - **Operating-system packages** in our images are updated daily to their latest versions.
-- **A daily CVE audit** scans the current release with five different scanners. For each finding, an LLM decides whether it is:
-  1. a real vulnerability fixed by a dependency update, which we ship as a patch release;
-  2. a scanner false positive;
-  3. not reachable from our product or container image;
-  4. real, with a fix that exists but is not pullable by us: it sits in a dependency of one of our dependencies (sometimes compiled into it), and that dependency has to ship the fix first.
+- **A daily scan** checks the images of our latest release with five different scanners: Grype, OSV-Scanner, Amazon Inspector, Docker Scout and Google Artifact Analysis. It is separate from the scan of each release before it ships, described under Known vulnerabilities below. AI models review each finding and rule whether it is a real vulnerability in our image or a false alarm. We then make the change that ruling calls for, in a pull request that merges only after reviewers approve it and our automated checks pass. A finding ends in one of three ways:
+  1. It is real, and updating a dependency fixes it. We ship the fix in a patch release.
+  2. It does not affect our image: the vulnerable component is not in the image, or our product never runs the vulnerable code. We publish a VEX statement that says so and gives the evidence. A VEX statement is a machine-readable note about one known vulnerability, and it ships with our next release.
+  3. It is real, and we cannot take the fix yet, because one of our dependencies has to ship it first. We publish a VEX statement that says the image is affected, that no fix is available to us yet, and what we are doing about it.
 
-  For 2–4 we publish a VEX statement, which you can load into your own scanner.
+  You can load our VEX statements into your own scanner.
 
 ## Known vulnerabilities
 
-You run our images on your own systems, so you need to know which known vulnerabilities they carry when we ship them, and why. Three independent scanners check every release: Amazon Inspector, Docker Scout and Google Artifact Analysis. Google Artifact Analysis checks only the amd64 images. A finding at any severity stops the release. The release goes ahead only if we publish a VEX statement for each finding: a machine-readable note that your own scanner can read. Each statement says one of two things. Either the finding does not affect you, and the statement says why. Or the finding affects you and no fix exists yet, and that image then ships with the vulnerability still in it. We also build each image twice, each time on a fresh build machine. The two builds must have the same digest (the sha256 fingerprint that names one build of an image) before the image ships.
+You run our images on your own systems, so you need to know which known vulnerabilities they carry when we ship them, and why. Three independent scanners check every release: Amazon Inspector, Docker Scout and Google Artifact Analysis. Google Artifact Analysis checks only the amd64 images. Amazon Inspector and Docker Scout check the images for both chips, amd64 and arm64. A finding at any severity stops the release. The release goes ahead only if we publish a VEX statement for each finding: a machine-readable note that your own scanner can read. Each statement says one of three things. The finding does not affect you, and the statement says why. Or the image already carries the fix, though the scanner does not see it. Or the finding affects you and no fix exists yet, and that image then ships with the vulnerability still in it. We also build each image twice, each time on a fresh build machine. The two builds must have the same digest (the sha256 fingerprint that names one build of an image) before the image ships.
 
 [Using our VEX with your scanner](docs/using-our-vex.md) shows how.
 
