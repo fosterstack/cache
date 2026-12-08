@@ -897,11 +897,13 @@ class Cluster:
         self.kubectl("wait", "--for=condition=Ready", "node", "--all", "--timeout=120s")       # `kind create cluster --wait 0s` returns before the node is Ready
 
     def load(self, ref, timeout):
-        """the rc image goes into the kind node from the runner's loopback registry, which the node cannot reach: crane pull of ref to an archive, kind load of the archive (the node then holds it under ref)"""
+        """the node cannot reach the runner's loopback registry: skopeo copy of ref to an archive, kind load of it
+        (the node then holds it under ref)"""
         arch = os.path.join(self.dir, "rc-image.tar")
         try:
-            if host_run(["crane", "pull", ref, arch], timeout=timeout).returncode != 0:
-                raise RuntimeError("crane pull of the image failed")
+            copy = ["skopeo", "copy", "--src-tls-verify=false", "docker://" + ref, "docker-archive:%s:%s" % (arch, ref)]
+            if host_run(copy, timeout=timeout).returncode != 0:
+                raise RuntimeError("skopeo copy of the image failed")
             if host_run(["kind", "load", "image-archive", arch, "--name", KIND_NAME], timeout=timeout).returncode != 0:
                 raise RuntimeError("kind load of the image failed")
         except subprocess.TimeoutExpired:

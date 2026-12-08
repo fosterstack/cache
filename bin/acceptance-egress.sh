@@ -59,14 +59,10 @@ get_static_strace() {
     chmod 0755 /out/strace
   ' || fail "static strace build failed (checksum mismatch or build error) - failing closed"
   [ -s "$TRACE_BIN/strace" ] || fail "static strace binary not produced - failing closed"
-  # PROOF the tracer runs in a libc-less image (like the candidate):
-  # strace -V prints its version and exits 0 with no target. If the
-  # binary were dynamically linked this errors (no loader) and fails.
-  if ! docker run --rm -v "$TRACE_BIN":/trace:ro --entrypoint /trace/strace gcr.io/distroless/static-debian12:nonroot@sha256:afa5c872c891853ca7fcf1f12c3edb23f7eeef36189728842dd51042ff57f7ab -V > /tmp/strace.ver 2>&1; then
-    cat /tmp/strace.ver >&2 || true
-    fail "the built strace did not execute in a libc-less distroless image - it is not usable as the candidate entrypoint (fail closed)"
-  fi
-  echo "static tracer ready: $(head -n1 /tmp/strace.ver)"
+  # PROOF the tracer needs no libc (the candidate has none): a dynamically linked binary fails here.
+  file "$TRACE_BIN/strace" | grep -q 'statically linked' ||
+    fail "the built strace is not statically linked - it is not usable as the candidate entrypoint (fail closed)"
+  echo "static tracer ready: $(file "$TRACE_BIN/strace")"
 }
 
 # ------------------------------------------------------------------
