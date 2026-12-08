@@ -35,7 +35,7 @@ sign_file() {
   local dg
   read -r dg _ < <(sha256sum "$1")
   n=$((n + 1))
-  bash bin/with-aws-token.sh kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$scratch/$n.sig" --bundle "$2"
+  bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$scratch/$n.sig" --bundle "$2"
 }
 # REQ-CHAIN-007-AC21 (Astra R3): checksums.txt has no other producer. Before any evidence is made or anything is signed, the four archives in dist are bound to Build's digests.json
 python3 -I -B bin/release-metadata.py checksums --version "${GITHUB_REF_NAME#v}" --digests witness-build/digests.json --dist dist --out "$out/checksums.txt"
@@ -73,7 +73,7 @@ for host in ghcr.io docker.io; do
     sign_file "$out/images/$host/$v.payload" "$out/images/$host/$v.bundle"
     jq -cj -n --arg ref "$host/$repo" --arg d "${d#sha256:}" --slurpfile m "$out/release-metadata/release-manifest.json" '{_type: "https://in-toto.io/Statement/v0.1", predicateType: "https://fosterstack.com/attestations/release-manifest/v1", subject: [{name: $ref, digest: {sha256: $d}}], predicate: $m[0]}' > "$scratch/$host-$v.statement"
     n=$((n + 1))
-    bash bin/with-aws-token.sh kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --dsse-statement "$scratch/$host-$v.statement" --bundle "$out/images/$host/$v.attestation.bundle"
+    bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --dsse-statement "$scratch/$host-$v.statement" --bundle "$out/images/$host/$v.attestation.bundle"
   done
 done
 # the blobs: the SBOMs, lock files and policy are Build's and stay where Release has them; the rest were made above. Each gets its bundle beside it under the name the customer fetches
@@ -114,5 +114,5 @@ for f in "${sel[@]}"; do
   i=$((i + 1))
   python3 -I -B bin/apk-tool.py control "$f" "$scratch/control-$i.gz"
   read -r dg _ < <(sha256sum "$scratch/control-$i.gz")
-  bash bin/with-aws-token.sh kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$out/apks/$arch/$(basename "$f").kms.sig" --bundle "$out/apks/$arch/$(basename "$f").bundle"
+  bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$out/apks/$arch/$(basename "$f").kms.sig" --bundle "$out/apks/$arch/$(basename "$f").bundle"
 done

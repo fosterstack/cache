@@ -831,16 +831,20 @@ for v in production fips; do
   mkdir -p "$rp/images/$v"; : > "$rp/images/$v/oci-layout"; : > "$rp/images/$v/index.json"
 done
 printf '%s\n' "$DA" > "$rp/images/production.digest"; printf '%s\n' "$DB" > "$rp/images/fips.digest"
+# the registry knows no tag until the first copy; after it every tag answers with the same wrong manifest (whose sha256 is $DF)
 printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$FAKE_LOG"' \
-  'case "$1" in auth) cat > /dev/null ;; push) : > "$FAKE_STATE" ;;' \
-  '  digest) if [ -e "$FAKE_STATE" ]; then echo "$WRONG"; else echo MANIFEST_UNKNOWN >&2; exit 1; fi ;; esac' \
-  > "$rp/fake/crane"
-chmod +x "$rp/fake/crane"
+  'case "$1" in login) cat > /dev/null ;; copy) : > "$FAKE_STATE" ;;' \
+  '  inspect) if [ -e "$FAKE_STATE" ]; then printf "wrong manifest"; else echo "manifest unknown" >&2; exit 1; fi ;;' \
+  '  manifest-digest) echo "sha256:$(sha256sum < "$2" | cut -d" " -f1)" ;;' \
+  '  list-tags) echo "name unknown" >&2; exit 1 ;; esac' \
+  > "$rp/fake/skopeo"
+chmod +x "$rp/fake/skopeo"
+DF="sha256:$(printf 'wrong manifest' | sha256sum | cut -d' ' -f1)"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "cosign $*" >> "$FAKE_LOG.cosign"' 'exit 0' > "$rp/fake/cosign"; chmod +x "$rp/fake/cosign"
 rc=0; out=$(cd "$rp" && PATH="$rp/fake:$PATH" FAKE_LOG="$rp/log" FAKE_STATE="$rp/pushed" WRONG="$DF" \
   DOCKERHUB_USERNAME=u DOCKERHUB_TOKEN=t GH_TOKEN=g GITHUB_REF_NAME=v1.2.3 bash bin/release-publish.sh 2>&1) || rc=$?
-# the regex matches the log line "push images/production ghcr.io/fosterstack/cache:1.2.3" and refuses "auth login ghcr.io -u ..."; grep -c exits 1 at 0
-pushes=$(grep -c '^push ' "$rp/log" || true)
+# the log line of a copy is `copy --all --preserve-digests oci:images/production docker://ghcr.io/fosterstack/cache:1.2.3`; grep -c exits 1 at 0
+pushes=$(grep -c '^copy --all --preserve-digests oci:images/' "$rp/log" || true)
 if [ "$rc" = 1 ] \
    && grep -Fq "ghcr.io/fosterstack/cache:1.2.3 differs: the registry shows $DF, Build attested $DA" <<< "$out" \
    && [ "$pushes" = 1 ]; then

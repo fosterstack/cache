@@ -91,7 +91,7 @@ cat >"$rfd/$c_/bin/archive-push.sh" <<'S'
 #!/bin/bash
 echo "archive-push.sh $*" >>"$CALLS"
 { [ "${1:-}" = --dir ] && [ -d "${2:-}" ]; } || { echo "stub archive-push: usage" >&2; exit 2; }
-[ -z "${STUB_PUSH_FAIL:-}" ] || { echo "stub archive-push: crane push failed" >&2; exit 1; }
+[ -z "${STUB_PUSH_FAIL:-}" ] || { echo "stub archive-push: skopeo copy failed" >&2; exit 1; }
 echo "$2" >"$CALLS.pushdir"
 rm -rf "$ARCHIVE_REG" && cp -a "$2" "$ARCHIVE_REG" && echo "$PUSH_DIGEST"
 S

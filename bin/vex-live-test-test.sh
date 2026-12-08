@@ -274,7 +274,7 @@ _run = open(os.path.join(root, "bin", "vex-live-run.sh")).read()
 check("main mode pages through every release before selecting", "gh api --paginate" in _run and "| jq -s ." in _run and "per_page=50" not in _run and "?per_page=50" not in _run)
 
 # --- AC4: at most 50 pushes per run (the counter in the orchestration script)
-out = subprocess.run(["bash", "-c", 'source "$0"; export PUSHED_LOG=$(mktemp); crane() { :; }; for i in $(seq 1 50); do push_copy a b || exit 9; done; push_copy a b && exit 7; exit 0',
+out = subprocess.run(["bash", "-c", 'source "$0"; export PUSHED_LOG=$(mktemp); skopeo() { :; }; for i in $(seq 1 50); do push_copy a b || exit 9; done; push_copy a b && exit 7; exit 0',
                       os.path.join(root, "bin/vex-live-run.sh")], capture_output=True, text=True, env=dict(os.environ, VEX_LIVE_TEST_LIB="1"))
 check("the 51st push fails the run", out.returncode == 0, (out.returncode, out.stderr[-300:]))
 
@@ -447,6 +447,8 @@ def sh(body, stubs, env=None):
         os.makedirs(os.path.join(t, "stub"))
         for name, code in stubs.items():
             with open(os.path.join(t, "stub", name), "w") as fh:
+                # the stub skopeo answers `manifest-digest FILE` like the real one (sha256:<hex> of the file), before it logs or fails anything
+                if name == "skopeo": code = 'if [ "${1:-}" = manifest-digest ]; then echo "sha256:$(sha256sum < "$2" | cut -d" " -f1)"; exit 0; fi\n' + code
                 fh.write("#!/usr/bin/env bash\n" + code + "\n")
             os.chmod(os.path.join(t, "stub", name), 0o755)
         e = dict(os.environ, PATH=os.path.join(t, "stub") + ":" + os.environ["PATH"], VEX_LIVE_TEST_LIB="1", GITHUB_WORKSPACE=root,
@@ -675,8 +677,20 @@ for kind, doc, ok in [("notes", '{"notes": [], "nextPageToken": 3}', False), ("n
                         "--prefix", "fosterstack-cache-livetest-"], input=doc, capture_output=True, text=True)
     check("inventory %s %s is %s" % (kind, doc, "read" if ok else "refused"), (r.returncode == 0) == ok, r.stderr[-120:])
 # SEC-169-09: a push is journaled BEFORE the copy, so a copy that fails midway is still cleaned
-rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; push_copy a b || true; cat "$RUNNER_TEMP/p"', {"crane": "exit 1"})
+rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; push_copy a b || true; cat "$RUNNER_TEMP/p"', {"skopeo": "exit 1"})
 check("SEC-169-09 a failed copy is still in the journal", out.strip().endswith("b"), out)
+# R8: the registry calls are skopeo's: the exact argument lists, run for real against a stub that records them
+rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; push_copy docker.io/a/b@sha256:x ghcr.io/c/d:t; cat "$RUNNER_TEMP/skopeo.log"', {"skopeo": 'echo "$*" >> "$RUNNER_TEMP/skopeo.log"'})
+check("R8 push_copy is `skopeo copy --all --preserve-digests docker://<src> docker://<dst>`", rc == 0 and out.strip() == "copy --all --preserve-digests docker://docker.io/a/b@sha256:x docker://ghcr.io/c/d:t", (rc, out[-200:]))
+_body = "a manifest body"
+rc, out = sh('digest_of ghcr.io/c/d:t; cat "$RUNNER_TEMP/skopeo.log"', {"skopeo": 'echo "$*" >> "$RUNNER_TEMP/skopeo.log"; printf "%s" "' + _body + '"'})
+check("R8 the digest of a reference is `skopeo manifest-digest` of the `skopeo inspect --raw docker://<ref>` bytes", rc == 0 and out.split("\n")[0] == "sha256:" + hashlib.sha256(_body.encode()).hexdigest() and "inspect --raw docker://ghcr.io/c/d:t" in out, (rc, out[-200:]))
+rc, out = sh('digest_of ghcr.io/c/d:t && echo rc=0 || echo rc=1', {"skopeo": "exit 1"})
+check("R8 a failing skopeo inspect fails the digest read (no empty digest is ever taken)", "rc=1" in out and "rc=0" not in out, (rc, out[-200:]))
+rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; copy_candidate "$RUNNER_TEMP/layout" dst/cache:x sha256:%s; cat "$RUNNER_TEMP/skopeo.log"' % hashlib.sha256(_body.encode()).hexdigest(),
+             {"skopeo": 'echo "$*" >> "$RUNNER_TEMP/skopeo.log"; case "$1" in inspect) printf "%s" "' + _body + '" ;; esac'})
+check("R8 copy_candidate is `skopeo copy --all --preserve-digests oci:<layout> docker://<dst>`, then the digest read back with `skopeo inspect --raw`",
+      rc == 0 and out.strip().split("\n")[-2:] == ["copy --all --preserve-digests oci:%s/layout docker://dst/cache:x" % out.split("copy --all --preserve-digests oci:")[1].split("/layout")[0], "inspect --raw docker://dst/cache:x"], (rc, out[-300:]))
 # SEC-169-11 (v0.3): main mode with no published release carrying the rule-10 files is an announced skip (no v0.3 release exists yet), never a silent green:
 # the notice names it and the run does no live work
 rc, out = sh("MODE=main; select_release; echo tag=${tag:-none} skip=${skip:-no}", {"gh": "true"}, {"GITHUB_REPOSITORY": "fosterstack/cache"})
@@ -688,16 +702,17 @@ for mode, ref, ok in [("rc", "v0.3.0-rc1", False), ("rc", "v0.3.0", False),
     rc, out = sh("MODE=%s; select_release; echo tag=$tag" % mode, {}, {"GITHUB_REF_NAME": ref})
     check("SEC-170-02 %s mode on %s is %s" % (mode, ref, "accepted" if ok else "refused"), (rc == 0) == ok and (not ok or "tag=%s" % ref in out), (rc, out[-200:]))
 # the candidate copy: the pushed digest must equal Build's, else the run fails (no digest is ever taken from the registry after the fact)
-rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; copy_candidate "$RUNNER_TEMP/layout" dst/cache:x sha256:%s' % ("a" * 64),
-             {"crane": 'case "$1" in push) exit 0 ;; digest) echo sha256:%s ;; esac' % ("a" * 64)})
+_ha, _hb = hashlib.sha256(b"manifest a").hexdigest(), hashlib.sha256(b"manifest b").hexdigest()
+rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; copy_candidate "$RUNNER_TEMP/layout" dst/cache:x sha256:%s' % _ha,
+             {"skopeo": 'case "$1" in copy) exit 0 ;; inspect) printf "manifest a" ;; esac'})
 check("SEC-170-01 a candidate pushed to the digest Build attested is accepted", rc == 0, out[-200:])
-rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; copy_candidate "$RUNNER_TEMP/layout" dst/cache:x sha256:%s' % ("a" * 64),
-             {"crane": 'case "$1" in push) exit 0 ;; digest) echo sha256:%s ;; esac' % ("b" * 64)})
+rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; copy_candidate "$RUNNER_TEMP/layout" dst/cache:x sha256:%s' % _ha,
+             {"skopeo": 'case "$1" in copy) exit 0 ;; inspect) printf "manifest b" ;; esac'})
 check("SEC-170-01 a candidate that comes out at another digest fails the run", rc != 0, out[-200:])
-rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; copy_candidate "$RUNNER_TEMP/layout" dst/cache:x not-a-digest', {"crane": "exit 0"})
+rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; copy_candidate "$RUNNER_TEMP/layout" dst/cache:x not-a-digest', {"skopeo": "exit 0"})
 check("SEC-170-01 a malformed attested digest fails the run", rc != 0, out[-200:])
 rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; copy_candidate "$RUNNER_TEMP/layout" dst/cache:x sha256:%s || true; cat "$RUNNER_TEMP/p"' % ("a" * 64),
-             {"crane": 'case "$1" in push) exit 1 ;; esac'})
+             {"skopeo": 'case "$1" in copy) exit 1 ;; esac'})
 check("SEC-170-01 a candidate push is journaled before it starts, so a failed push is still swept", out.strip().endswith("dst/cache:x"), out)
 # SEC-169-07: one live test at a time, across both workflows, never cancelled midway
 # read typed: BaseLoader gives every scalar as text, so it cannot tell the boolean `false` from a quoted 'false' (a string)
@@ -1105,7 +1120,7 @@ ENV_OK = {"DH_REPO": "fosterstack-live/cache-live-test", "DOCKERHUB_USERNAME": "
 for missing in ENV_OK:
     env = {k: v for k, v in ENV_OK.items() if k != missing}
     rc, out = sh("for v in DH_REPO DOCKERHUB_USERNAME DOCKERHUB_TEST_USERNAME DOCKERHUB_TEST_PUSH_TOKEN DOCKERHUB_SCOUT_TOKEN; do eval \"[ -n \\\"\\${$v-}\\\" ]\" || unset $v; done; scout_preflight",
-                 {"crane": "echo CALLED >> calls; exit 0", "docker": "echo CALLED >> calls; exit 0"}, dict(env, **{missing: ""}))
+                 {"skopeo": "echo CALLED >> calls; exit 0", "docker": "echo CALLED >> calls; exit 0"}, dict(env, **{missing: ""}))
     check("scout preflight fails closed without %s, naming it" % missing, rc != 0 and missing in out, (rc, out[-200:]))
 rc, out = sh("scout_preflight", {}, ENV_OK)
 check("scout preflight passes with the repository, the user and both tokens", rc == 0, (rc, out[-200:]))
@@ -1159,7 +1174,7 @@ finally:
         os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v)
 check("hub-sweep (the command): logs in as DOCKERHUB_TEST_USERNAME with DOCKERHUB_TEST_PUSH_TOKEN, never the Scout user or token", _rc == 0 and _swept == [("ns/name", "test-user-sentinel", "push-sentinel")], (_rc, _swept))
 
-# --- PR-C part C: the whole leg against stubs. A real attestation tool runs on a fixture layout the stub crane "pulls"; Scout is a stub that answers from canned reports in call
+# --- PR-C part C: the whole leg against stubs. A real attestation tool runs on a fixture layout the stub skopeo "pulls"; Scout is a stub that answers from canned reports in call
 #     order (fixture before/after, production before/after, then the published tag and digest in the post-publish modes)
 import shutil
 FX_DIGEST_STALE = "6" * 64
@@ -1173,13 +1188,22 @@ with tempfile.TemporaryDirectory() as lt:
         for base_, dirs_, files_ in os.walk(d_):
             os.chmod(base_, 0o755)
             for f_ in files_: os.chmod(os.path.join(base_, f_), 0o644)
-    CRANE = r'''echo "$*" >> "$RUNNER_TEMP/crane.log"; echo "crane $*" >> "$RUNNER_TEMP/events.log"
+    SKOPEO = r'''echo "$*" >> "$RUNNER_TEMP/skopeo.log"; echo "skopeo $*" >> "$RUNNER_TEMP/events.log"
+blob() { for l in "$FIXTURE_LAYOUT_SRC" "$CAND_LAYOUT"; do [ -f "$l/blobs/sha256/$1" ] && { cat "$l/blobs/sha256/$1"; return 0; }; done; [ -f "$RUNNER_TEMP/reg/$1" ] && cat "$RUNNER_TEMP/reg/$1"; }
 case "$1" in
-  auth) case "$2" in login) [ "$(cat)" = push-tok ] && echo "PUSH-LOGIN-OK" >> "$RUNNER_TEMP/events.log" || echo "BAD-PUSH-LOGIN" >> "$RUNNER_TEMP/events.log" ;; logout) echo "PUSH-LOGOUT" >> "$RUNNER_TEMP/events.log" ;; esac ;;
-  pull) dir="${@: -1}"; cp -R "$FIXTURE_LAYOUT_SRC" "$dir"; chmod -R go-w "$dir" ;;
-  push) d=$(jq -r '.manifests[0].digest' "$2/index.json"); echo "$3 $d" >> "$RUNNER_TEMP/pushed.map" ;;
-  copy) echo "$3 ${2##*@}" >> "$RUNNER_TEMP/pushed.map" ;;
-  digest) if [ -n "${CRANE_DIGEST_OVERRIDE:-}" ]; then echo "$CRANE_DIGEST_OVERRIDE"; else grep "^$2 " "$RUNNER_TEMP/pushed.map" | tail -1 | cut -d' ' -f2; fi ;;
+  login) [ "$(cat)" = push-tok ] && echo "PUSH-LOGIN-OK" >> "$RUNNER_TEMP/events.log" || echo "BAD-PUSH-LOGIN" >> "$RUNNER_TEMP/events.log" ;;
+  logout) echo "PUSH-LOGOUT" >> "$RUNNER_TEMP/events.log" ;;
+  copy) last="${@: -1}"; prev="${@: -2:1}"
+        case "$prev" in
+          docker://*) case "$last" in
+                        oci:*) dir="${last#oci:}"; cp -R "$FIXTURE_LAYOUT_SRC" "$dir"; chmod -R go-w "$dir" ;;
+                        docker://*) echo "${last#docker://} ${prev##*@}" >> "$RUNNER_TEMP/pushed.map" ;; esac ;;
+          oci:*) d=$(jq -r '.manifests[0].digest' "${prev#oci:}/index.json"); echo "${last#docker://} $d" >> "$RUNNER_TEMP/pushed.map"
+                 mkdir -p "$RUNNER_TEMP/reg"; cp "${prev#oci:}/blobs/sha256/${d#sha256:}" "$RUNNER_TEMP/reg/${d#sha256:}" ;; esac ;;
+  inspect) ref="${@: -1}"; ref=${ref#docker://}
+           if [ -n "${SKOPEO_BODY_OVERRIDE:-}" ]; then printf '%s' "$SKOPEO_BODY_OVERRIDE"; exit 0; fi
+           d=$(grep "^$ref " "$RUNNER_TEMP/pushed.map" | tail -1 | cut -d' ' -f2); [ -n "$d" ] || d="${ref##*@}"
+           blob "${d#sha256:}" ;;
 esac'''
     SCOUT = r'''printf '%s\n' "$*" >> "$RUNNER_TEMP/docker.log"; echo "docker $*" >> "$RUNNER_TEMP/events.log"
 case "$*" in
@@ -1199,10 +1223,10 @@ case "$*" in
                 + 'FIXTURE_SRC=docker.io/library/debian@%s; FIX=%s; RUN=live-1-1; CVE=%s; ' % (fx_man, fx_man, LEG_CVE)
                 + "echo '{\"production\": {\"index\": \"%s\", \"children\": {\"linux/amd64\": \"sha256:%s\", \"linux/arm64\": \"sha256:%s\"}}}' > images.json; " % (prod_man, "2" * 64, "3" * 64)
                 + 'python3 "$GITHUB_WORKSPACE/bin/vex-live-test.py" settings --state state.env "DIGEST=sha256:%s"; guide() { echo "guide $1: $(cat state.env)" >> "$RUNNER_TEMP/guide.log"; }; ' % FX_DIGEST_STALE
-                + extra + "scout_leg && echo leg-rc=0 || echo leg-rc=$?; echo \"push-tok-after=${DOCKERHUB_TEST_PUSH_TOKEN-UNSET} scout-tok-after=${DOCKERHUB_SCOUT_TOKEN-UNSET}\"; cat \"$RUNNER_TEMP/crane.log\" \"$RUNNER_TEMP/docker.log\" \"$PUSHED_LOG\" \"$RUNNER_TEMP/guide.log\" 2>/dev/null || true; echo =EVENTS=; cat \"$RUNNER_TEMP/events.log\"")
-        e = dict(ENV_OK, FIXTURE_LAYOUT_SRC=fx_src)
+                + extra + "scout_leg && echo leg-rc=0 || echo leg-rc=$?; echo \"push-tok-after=${DOCKERHUB_TEST_PUSH_TOKEN-UNSET} scout-tok-after=${DOCKERHUB_SCOUT_TOKEN-UNSET}\"; cat \"$RUNNER_TEMP/skopeo.log\" \"$RUNNER_TEMP/docker.log\" \"$PUSHED_LOG\" \"$RUNNER_TEMP/guide.log\" 2>/dev/null || true; echo =EVENTS=; cat \"$RUNNER_TEMP/events.log\"")
+        e = dict(ENV_OK, FIXTURE_LAYOUT_SRC=fx_src, CAND_LAYOUT=cand)
         e.update(env or {})
-        return sh(body, {"crane": CRANE, "docker": SCOUT, "python3": py or hub_py(None if hub is None else hub)}, e)
+        return sh(body, {"skopeo": SKOPEO, "docker": SCOUT, "python3": py or hub_py(None if hub is None else hub)}, e)
     OK_FIX = [gl_report(LEG_CVE, "CVE-A", OURS_CVE), gl_report("CVE-A", OURS_CVE)]
     OK_PROD = [gl_report("CVE-B", OURS_CVE), gl_report("CVE-B")]
     rc, out = leg(OK_FIX + OK_PROD)
@@ -1215,7 +1239,7 @@ case "$*" in
     ev = out.split("=EVENTS=\n", 1)[1].split("\n") if "=EVENTS=" in out else []
     def cat_of(l):
         if "PUSH-LOGIN-OK" in l: return 1
-        if l.startswith("crane push") or l.startswith("crane copy"): return 2
+        if l.startswith("skopeo copy"): return 2
         if "PUSH-LOGOUT" in l: return 3
         if "SCOUT-LOGIN-OK" in l: return 4
         if l.startswith("docker scout cves"): return 5
@@ -1225,23 +1249,23 @@ case "$*" in
     check("scout leg: the push token is on the machine only for the pushes (login, pushes, logout), then the Scout token only for the scans (login, scans, logout); neither is ever on a command line",
           cats == sorted(cats) and {1, 2, 3, 4, 5, 6} <= set(cats) and "BAD-" not in out and "push-tok" not in "\n".join(ev) and "scout-tok" not in "\n".join(ev), (cats, out[-500:]))
     check("scout leg: the user names are the only secret-backed values on a command line (public Docker Hub account names): the push login uses the test user, the Scout login the Scout user",
-          all("hubtest-user" in l and "hubuser-secret" not in l for l in ev if "auth login" in l)
+          all("hubtest-user" in l and "hubuser-secret" not in l for l in ev if l.startswith("skopeo login"))
           and all("hubuser-secret" in l and "hubtest-user" not in l for l in ev if l.startswith("docker login"))
-          and not any("hubuser-secret" in l or "hubtest-user" in l for l in ev if "scout cves" in l or " push " in l or " copy " in l))
+          and not any("hubuser-secret" in l or "hubtest-user" in l for l in ev if "scout cves" in l or " copy " in l))
     check("scout leg: the push token is gone from the environment once it is logged out (a Scout scan or the page's Scout block never sees it)",
           "SCAN-ENV push-env=\n" in out and "SCAN-ENV push-env=set" not in out, out[-300:])
     for why, call in (("copy_candidate", 'copy_candidate "$RUNNER_TEMP/layout" dst/cache:x sha256:%s' % ("a" * 64)), ("push_copy", "push_copy a b")):
-        rc, out2 = sh('export PUSHED_LOG=/dev/null/not-a-directory; { %s && echo rc=0; } || echo rc=1; echo crane-calls=$(cat "$RUNNER_TEMP/crane.log" 2>/dev/null | wc -l)' % call,
-                      {"crane": 'echo "$*" >> "$RUNNER_TEMP/crane.log"; case "$1" in digest) echo sha256:%s ;; esac' % ("a" * 64)})
-        check("%s: a journal that cannot be written stops the push before crane runs (a push nobody journaled would escape the sweep's record)" % why,
-              "rc=1" in out2 and "crane-calls=0" in out2.replace(" ", ""), (rc, out2[-200:]))
+        rc, out2 = sh('export PUSHED_LOG=/dev/null/not-a-directory; { %s && echo rc=0; } || echo rc=1; echo skopeo-calls=$(cat "$RUNNER_TEMP/skopeo.log" 2>/dev/null | wc -l)' % call,
+                      {"skopeo": 'echo "$*" >> "$RUNNER_TEMP/skopeo.log"; case "$1" in inspect) printf "manifest a" ;; esac'})
+        check("%s: a journal that cannot be written stops the push before skopeo runs (a push nobody journaled would escape the sweep's record)" % why,
+              "rc=1" in out2 and "skopeo-calls=0" in out2.replace(" ", ""), (rc, out2[-200:]))
     rc, out2 = leg(OK_FIX + OK_PROD, extra='export PUSHED_LOG=/dev/null/not-a-directory; ')
-    check("scout leg: an unwritable journal fails the leg with no crane push or copy", "leg-rc=0" not in out2 and "crane push" not in out2 and "crane copy" not in out2, out2[-300:])
+    check("scout leg: an unwritable journal fails the leg with no push (no `skopeo copy --preserve-digests`; the pull of the fixture is not a push)", "leg-rc=0" not in out2 and "skopeo copy --all --preserve-digests" not in out2, out2[-300:])
     for why, reports, env in (("the fixture's finding still shown with our author", [OK_FIX[0], OK_FIX[0]] + OK_PROD, {}),
                               ("the fixture's finding not shown without our author", [gl_report("CVE-A"), gl_report("CVE-A")] + OK_PROD, {}),
                               ("another fixture finding lost with our author", [OK_FIX[0], gl_report(OURS_CVE)] + OK_PROD, {}),
                               ("our production image keeping the finding our statement covers", OK_FIX + [gl_report("CVE-B", OURS_CVE), gl_report("CVE-B", OURS_CVE)], {}),
-                              ("a candidate that comes out of the registry at another digest", OK_FIX + OK_PROD, {"CRANE_DIGEST_OVERRIDE": "sha256:" + "0" * 64}),
+                              ("a candidate that comes out of the registry at another digest", OK_FIX + OK_PROD, {"SKOPEO_BODY_OVERRIDE": "a manifest that is not the pushed one"}),
                               ("an unreadable report for the fixture", ["{}", "{}", "not json", "not json"] + OK_PROD, {})):
         rc, out = leg(reports, env)
         check("scout leg fails on %s" % why, "leg-rc=0" not in out and "leg-rc=" in out, (rc, out[-300:]))
@@ -1256,13 +1280,13 @@ case "$*" in
         check("scout leg fails on %s, never the warning path" % why, "leg-rc=0" not in out and "Docker Scout leg passed" not in out, (rc, out[-300:]))
     for missing in ENV_OK:
         rc, out = leg(["{}"], {missing: ""})
-        check("scout leg fails closed without %s, before any crane or docker call" % missing, "leg-rc=0" not in out and "crane" not in out.replace("crane.log", "") and "auth login" not in out, (rc, out[-300:]))
+        check("scout leg fails closed without %s, before any skopeo or docker call" % missing, "leg-rc=0" not in out and "skopeo" not in out.replace("skopeo.log", ""), (rc, out[-300:]))
     rc, out = leg(OK_FIX + OK_PROD, extra='PUSHES=49; ')
     check("scout leg: the leg's pushes count against the 50 of the run (a second push beyond 50 fails it)", "leg-rc=0" not in out and "more than 50 pushes" in out, (rc, out[-300:]))
     check("scout leg: a push that fails after the push login still logs the push token out and unsets it (it never stays in the job's Docker config)",
           "PUSH-LOGIN-OK" in out and "PUSH-LOGOUT" in out and "leg-rc=0" not in out and out.index("PUSH-LOGIN-OK") < out.index("PUSH-LOGOUT"), (rc, out[-400:]))
     check("…and the push token is gone from the environment too", "push-tok-after=UNSET" in out, (rc, out[-400:]))
-    BAD_DIGEST = 'crane() { if [ "$1" = digest ] && [[ "$2" == *-production ]]; then echo sha256:' + "0" * 64 + '; else command crane "$@"; fi; }; '
+    BAD_DIGEST = 'skopeo() { if [ "$1" = inspect ] && [[ "${@: -1}" == *-production ]]; then printf "not the production manifest"; else command skopeo "$@"; fi; }; '
     for md in ("release", "main"):
         rc, out = leg(OK_FIX + OK_PROD, mode=md, extra=BAD_DIGEST)
         check("scout leg (%s): a production copy that does not keep its digest fails the leg, and the push token is logged out and unset first" % md,
@@ -1284,9 +1308,9 @@ case "$*" in
     # the Docker Hub repository must be proven private by the hub-private command before the first push (PANEL:94)
     rc, out = leg(OK_FIX + OK_PROD)
     ev = out.split("=EVENTS=\n", 1)[1].split("\n") if "=EVENTS=" in out else []
-    first_push = next((i for i, l in enumerate(ev) if l.startswith(("crane push", "crane copy"))), None)
+    first_push = next((i for i, l in enumerate(ev) if l.startswith("skopeo copy")), None)
     seen_hub = [i for i, l in enumerate(ev) if l.startswith("hub-private-call")]
-    check("scout leg: when the hub-private command succeeds the leg proceeds, and the call comes before the first crane push",
+    check("scout leg: when the hub-private command succeeds the leg proceeds, and the call comes before the first skopeo copy",
           "leg-rc=0" in out and seen_hub and first_push is not None and seen_hub[0] < first_push, (rc, ev[:6], out[-200:]))
     check("scout leg: the hub-private call is made once with the repository and holds neither the token nor the user on its command line",
           len(seen_hub) == 1 and "--repository fosterstack-live/cache-live-test" in ev[seen_hub[0]]
@@ -1295,8 +1319,8 @@ case "$*" in
           len(seen_hub) == 1 and [w for w in ev[seen_hub[0]].split() if w.startswith("--")] == ["--repository"]
           and ev[seen_hub[0]].split()[-3:-1] == ["hub-private", "--repository"], [ev[i] for i in seen_hub])
     rc, out = leg(OK_FIX + OK_PROD, hub=None)
-    check("scout leg refuses to push when the hub-private command fails: non-zero, and no crane push, copy or journal line",
-          "leg-rc=0" not in out and "leg-rc=" in out and "crane push" not in out and "crane copy" not in out and "live-1-1" not in out and "hub-private-call" in out, (rc, out[-300:]))
+    check("scout leg refuses to push when the hub-private command fails: non-zero, and no skopeo copy or journal line",
+          "leg-rc=0" not in out and "leg-rc=" in out and "skopeo copy" not in out and "live-1-1" not in out and "hub-private-call" in out, (rc, out[-300:]))
 
 # --- review rulings (s2-rows-P456, rows 85-86): sourcing runs nothing; one journal_push needing PUSHED_LOG; one root; a private Docker Hub repository
 def run_script(args, env, stubs, body=None):   # body: sourced with the stubs on PATH; else the script is executed; the stub calls come back as a list
@@ -1311,7 +1335,7 @@ def run_script(args, env, stubs, body=None):   # body: sourced with the stubs on
         r = subprocess.run(cmd, cwd=t, env=e, capture_output=True, text=True)
         calls = open(os.path.join(t, "calls")).read().split("\n")[:-1] if os.path.exists(os.path.join(t, "calls")) else []
         return r.returncode, r.stdout + r.stderr, calls
-TOOLS = ["docker", "curl", "crane", "aws", "gcloud", "gh", "python3x"]
+TOOLS = ["docker", "curl", "crane", "skopeo", "aws", "gcloud", "gh", "python3x"]
 LIVE_ENV = {"ECR": "1.dkr.ecr.us-east-1.amazonaws.com/x", "GAR": "r-docker.pkg.dev/p/r", "GITHUB_RUN_ID": "1", "GITHUB_WORKSPACE": root,
             "RUNNER_TEMP": "/nonexistent-live-test-temp", "MODE": "release", **ENV_OK}   # no VEX_LIVE_TEST_LIB: the hook is `return` alone
 for args in ([], ["run"], ["cleanup"]):
@@ -1349,11 +1373,11 @@ rc, out = sh('export PUSHED_LOG="$RUNNER_TEMP/p"; journal_push dst/cache:x; cat 
 check("journal_push <ref> appends the ref as one line of PUSHED_LOG", rc == 0 and out.strip() == "dst/cache:x", (rc, out[-200:]))
 rc, out = sh('unset PUSHED_LOG; ( journal_push dst/cache:x ) && echo rc=0 || echo rc=1', {})
 check("journal_push without PUSHED_LOG fails", "rc=1" in out and "PUSHED_LOG" in out, (rc, out[-200:]))
-CRANE_LOG = 'echo "$*" >> "$RUNNER_TEMP/crane.log"; case "$1" in digest) echo sha256:%s ;; esac' % ("a" * 64)
+SKOPEO_LOG = 'echo "$*" >> "$RUNNER_TEMP/skopeo.log"; case "$1" in inspect) printf "manifest a" ;; esac'
 for why, call in (("copy_candidate", 'copy_candidate "$RUNNER_TEMP/layout" dst/cache:x sha256:%s' % ("a" * 64)), ("push_copy", "push_copy a b")):
-    rc, out = sh('unset PUSHED_LOG; ( %s ) && echo rc=0 || echo rc=1; echo crane-calls=$(cat "$RUNNER_TEMP/crane.log" 2>/dev/null | wc -l)' % call, {"crane": CRANE_LOG})
-    check("%s without PUSHED_LOG fails before any push (crane is never called)" % why,
-          "rc=1" in out and "crane-calls=0" in out.replace(" ", ""), (rc, out[-200:]))
+    rc, out = sh('unset PUSHED_LOG; ( %s ) && echo rc=0 || echo rc=1; echo skopeo-calls=$(cat "$RUNNER_TEMP/skopeo.log" 2>/dev/null | wc -l)' % call, {"skopeo": SKOPEO_LOG})
+    check("%s without PUSHED_LOG fails before any push (skopeo is never called)" % why,
+          "rc=1" in out and "skopeo-calls=0" in out.replace(" ", ""), (rc, out[-200:]))
 
 # one root variable: every path under the repository is built from the same one
 _code = "\n".join(l.split("  #")[0] for l in _run.split("\n") if not l.lstrip().startswith("#"))

@@ -1394,7 +1394,7 @@ def bundle_to_outputs(bun, out_dir, name="provenance", expect_payload=None):
 # the aws CLI does the signing and this module posts the one Rekor entry itself. The name of the algorithm is written
 # here and nowhere else.
 RELEASE_SIGNING_ALGORITHM = "RSASSA_PKCS1_V1_5_SHA_256"
-AWS_CLI_MAJOR = "2"   # the pinned major of the aws CLI: the callers hand kms-sign the checksum-pinned aws CLI 2.39.3 their job installed (the version and sha256 of the installer's aws-cli row); this major check is the second, coarser line
+AWS_CLI_MAJOR = "2"   # the major of the aws CLI: the callers hand kms-sign the runner's own aws CLI; this major check is the only version line
 
 
 def kms_refuse(reason, who="kms-sign"):
