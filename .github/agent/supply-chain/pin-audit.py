@@ -1309,7 +1309,7 @@ def body_of(f, rb, owner, ran, today):
 def history_items(root, start, now, unread=None):
     since = (now - dt.timedelta(days=LOOKBACK_DAYS)).strftime("%Y-%m-%dT%H:%M:%SZ")
     paths = [".github", "bin/install-scanner.sh", ":(glob)**/*requirements*.txt", ":(glob)**/*.sh",
-             ":(glob)**/action.yml", ":(glob)**/action.yaml", inv.PERSONA_TOOLS, inv.KERNEL_LOCK, *inv.GOVULN_FILES]
+             ":(glob)**/action.yml", ":(glob)**/action.yaml", inv.PERSONA_TOOLS, *inv.GOVULN_FILES]
     # open pull request heads are read by open_pr_items, which continues as incomplete when one cannot be read
     refs = ["--all"] if start == "HEAD" else [start]    # daily mode: every branch and PR ref this checkout has
     revs = [r for r in inv.git(root, "log", f"--since={since}", "--format=%H", *refs, "--", *paths).split() if r]

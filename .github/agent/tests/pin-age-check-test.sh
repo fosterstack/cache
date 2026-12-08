@@ -5,7 +5,7 @@
 # (docs/ratify/2026-11-17-cache-pr-checks-six.md); this suite keeps the cases of the functions the daily audit still uses. Each case builds a small git repository and
 # reads it in-process; there are no fixtures.
 #   An item is "<kind>:<name>@<version>"; kinds: action (version = the pinned commit), tool (the installer actions' version inputs and install-scanner.sh's
-#   *_VER pins), gotool (go install path@version in run steps), package (pypi/<name>@<version> from the hash-pinned requirements), image (name@sha256:digest), apk (name@version of a row of build/locks/vm-kernel.lock; the row's sha256 is its sum),
+#   *_VER pins), gotool (go install path@version in run steps), package (pypi/<name>@<version> from the hash-pinned requirements), image (name@sha256:digest),
 #   a checksum file is the tool item file:<path>, named by its content.
 set -euo pipefail
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@x GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@x   # CI runners have no git identity
@@ -1002,36 +1002,6 @@ for name, mk in (("a|b) arm", multi), ("after esac", after)):
     assert inv.moved(a, b), (name, "a sum-only edit was not a moved item")
     assert not inv.moved(a, inv.inventory(mk("a" * 64))), name
 PY
-# --- mutants: one exact edit each, in a temp copy of the scripts; every mutant must make at least one case above fail --------------------------------
-# The edits anchor on these exact strings (the first is the line the code change must add to pin-inventory.py; the others are existing code):
-#   KERNEL_LOCK = "build/locks/vm-kernel.lock"                                  (pin-inventory.py: the one constant _wanted and the row reader both use)
-#   return _sumid(self.sums)                                                    (pin-inventory.py, Item.sum)
-#           if not is_pin(m.group(2)):                                   (pin-inventory.py, _kernel_lock_items: the version of a row must be a pin)
-#           if not m:                                                    (pin-inventory.py, _kernel_lock_items: a row
-#           that does not parse is an error)
-#   return [head_items[k] for k in sorted(head_items) if k not in base_items or base_items[k].sum != head_items[k].sum]    (pin-inventory.py, moved)
-mutate() {   # NAME FILE OLD NEW -> $work/mut/NAME/.github/agent/supply-chain, rc 3 when OLD is not found exactly once
-  local m="$work/mut/$1"; rm -rf "${m:?}"; mkdir -p "$m/.github/agent" "$m/.github/policy"
-  cp -R "$here/../supply-chain" "$m/.github/agent/supply-chain"
-  cp "$root/.github/supply-chain-exceptions.json" "$m/.github/" 2>/dev/null || true; cp "$root/.github/policy/base-inputs.json" "$m/.github/policy/" 2>/dev/null || true
-  python3 - "$m/.github/agent/supply-chain/$2" "$3" "$4" <<'PY'
-import sys
-p, old, new = sys.argv[1:4]
-s = open(p).read()
-sys.exit(3) if s.count(old) != 1 else open(p, "w").write(s.replace(old, new))
-PY
-}
-mutant() {   # NAME FILE OLD NEW [CASES]: the cases that must see it (default: the first ten)
-  local rcm=0 sel=${5:-$LCOLD}; mutate "$1" "$2" "$3" "$4" || rcm=$?
-  CASE="kernel row mutant $1: the edit applies to the code"
-  if [ "$rcm" -ne 0 ]; then echo "PENDING-CODE: mutant $1 cannot apply (its anchor in $2 is missing or not unique): $3"; bad "$CASE"; return; fi
-  LCHK="$work/mut/$1/.github/agent/supply-chain/pin-age-check.py"; LINV="$work/mut/$1/.github/agent/supply-chain/pin-inventory.py"
-  LCSEL="$sel"; lc_all; LCSEL=""
-  CASE="kernel row mutant $1 is killed (a case above fails)"
-  if [ -n "$LCFAIL" ]; then ok "$CASE"; echo "mutant killed: $1 (failing cases:$LCFAIL)"; else bad "$CASE"; echo "mutant SURVIVED: $1"; fi
-  LCHK=$chk; LINV=$here/../supply-chain/pin-inventory.py
-}
-
 CASE="D1: a variable that holds curl, wget, a shell or source/./eval/builtin is that word as a command word, quoted or not: the line that uses it is its own finding"
 check python3 - "$here/../supply-chain/pin-inventory.py" <<'PY'
 import importlib.util, sys

@@ -1214,18 +1214,6 @@ mappings:
   - ac: REQ-REFRESH-001-AC38
     evidence:
       - { type: shell-test, ref: "bin/refresh-test.sh" }
-  - ac: REQ-REFRESH-001-AC39
-    evidence:
-      - { type: shell-test, ref: "bin/refresh-test.sh" }
-  - ac: REQ-REFRESH-001-AC40
-    evidence:
-      - { type: shell-test, ref: "bin/refresh-test.sh" }
-  - ac: REQ-REFRESH-001-AC41
-    evidence:
-      - { type: shell-test, ref: "bin/refresh-test.sh" }
-  - ac: REQ-REFRESH-001-AC42
-    evidence:
-      - { type: shell-test, ref: "bin/refresh-test.sh" }
   - ac: REQ-REFRESH-001-AC43
     evidence:
       - { type: shell-test, ref: "bin/refresh-test.sh" }

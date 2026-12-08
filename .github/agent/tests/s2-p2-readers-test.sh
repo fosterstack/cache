@@ -2,7 +2,7 @@
 # proves: REQ-SUP-001-AC5
 # cache#359 round 5, section 2, group P2, row "working-tree readers": tree_files, tree_scripts and tree_surfaces of
 # pin-inventory.py (rev None = the working tree)
-#   (1) skip a tracked symbolic link (the kernel-lock path already refuses one), whatever it points at;
+#   (1) skip a tracked symbolic link, whatever it points at;
 #   (2) read at most MAX_FILE+1 bytes of a file before the size check (a file that never ends must not be read whole);
 #   (3) every git / cat-file child is started with a timeout;
 #   (4) tree_files reads nothing under .github/agent/tests/ (fixtures are not inventory), the other agent folders still are.
@@ -144,8 +144,7 @@ CASE+="tree and a revision) is started with a timeout"
 check python3 - "$work/pre.py" "$work" <<'PY'
 import sys; exec(open(sys.argv[1]).read())
 r = sys.argv[2] + "/r6"
-repo(r, {".github/workflows/ci.yml": "on: push\n", "bin/x.sh": "echo hi\n", "tools/a.py": "x = 1\n",
-         "build/locks/vm-kernel.lock": "linux-virt=6.18.60-r0 sha256:" + "a" * 64 + "\n"})
+repo(r, {".github/workflows/ci.yml": "on: push\n", "bin/x.sh": "echo hi\n", "tools/a.py": "x = 1\n"})
 calls = []
 real = subprocess.run
 def spy(cmd, *a, **kw):

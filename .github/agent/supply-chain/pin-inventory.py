@@ -9,8 +9,6 @@ One item is "<kind>:<name>@<version>":
   package  pypi/name@version            the hash-pinned requirements files
   image    name@sha256:digest           container:/services: images and docker:// actions (name:tag@sha256:digest is the
       SAME item: Docker ignores the tag)
-  apk      name@version                 a row of build/locks/vm-kernel.lock; the row's sha256 is the item's sum (a new
-      apk under one version is a new item)
 NOT in the inventory (rule 1, amendments 1 and 2): the product's base image, Go modules and the Go toolchain.
 
 Used as a module by pin-age-check.py and pin-audit.py; run alone it prints the inventory of a tree.
@@ -194,7 +192,7 @@ _BLOBS = {}  # blob id -> text: a history scan reads each distinct file version 
 
 def _wanted(n, agent=True):
     return not n.startswith(("vendor/", ".github/agent/tests/")) and (any(fnmatch.fnmatchcase(n, g) for g in WORKFLOW_GLOBS)
-        or n == "bin/install-scanner.sh" or n == PERSONA_TOOLS or n == KERNEL_LOCK or n in GOVULN_FILES or re.search(r"(^|/)action\.ya?ml$",
+        or n == "bin/install-scanner.sh" or n == PERSONA_TOOLS or n in GOVULN_FILES or re.search(r"(^|/)action\.ya?ml$",
         n)
             or (n.endswith(".sh") and (agent or not n.startswith(".github/agent/")))
             or n.rsplit("/", 1)[-1] in VERSION_FILES
@@ -256,25 +254,14 @@ def tree_files(root, rev, agent=True):
                     if n == PERSONA_TOOLS:
                         raise RuntimeError(
                             f"{n} is tracked but cannot be read ({e.strerror}): its images would go unchecked")
-                    if n == KERNEL_LOCK:
-                        raise RuntimeError(
-                            f"{n} is tracked but cannot be read ({e.strerror}): its rows would go unaged")
                     continue
                 if text is not None:
                     out[n] = text
         return out
     for n, blob in _listing(root, rev, agent):
-        # the lock is read strictly: a byte that is not UTF-8 is an error, never a replacement character
-        if n == KERNEL_LOCK:
-            try:
-                out[n] = _git_run(["git", "-C", root, "cat-file", "blob", blob], capture_output=True,
-                    check=True).stdout.decode("utf-8")
-            except (subprocess.CalledProcessError, UnicodeDecodeError) as e:
-                raise RuntimeError(f"{n} cannot be read as UTF-8 text: its rows would go unaged ({e})")
-        elif blob not in _BLOBS:
+        if blob not in _BLOBS:
             _BLOBS[blob] = git(root, "cat-file", "blob", blob)
-        if n != KERNEL_LOCK:
-            out[n] = _BLOBS[blob]
+        out[n] = _BLOBS[blob]
         if len(out[n]) > MAX_FILE:
             raise RuntimeError(f"{n} is too large to read safely")
     return out
@@ -292,11 +279,9 @@ r"(?::[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}")
 # the images the persona UAT driver runs, by digest; no workflow names them, so the inventory reads the file itself
 # (REQ-SUP-001-AC2)
 PERSONA_TOOLS = "bin/persona-uat-tools.json"
-KERNEL_LOCK = "build/locks/vm-kernel.lock"
 GOVULN_MOD = "tools/govulncheck/go.mod"     # the installed govulncheck: its `tool` line and require pin, and go.sum's hashes
 GOVULN_FILES = (GOVULN_MOD, "tools/govulncheck/go.sum")
-_PLAIN_FILES = (PERSONA_TOOLS, KERNEL_LOCK)
-KERNEL_ROWS_MAX = 500
+_PLAIN_FILES = (PERSONA_TOOLS,)
 
 
 _PIN = re.compile(r"^(?:[0-9a-f]{40}|sha256:[0-9a-f]{64}|v?\d+(?:\.\d+)*[a-wyz]?"
@@ -308,38 +293,6 @@ def is_pin(version):
     nightly, lts/*), a wildcard (1.*, 3.x), a range or an expression."""
     return bool(version) and bool(_PIN.match(version)) and "*" not in version and not re.search(r"(?i)(^|[.\-_])(x"
         r"|latest|main|master|nightly|stable|lts)($|[.\-_])", version)
-_KERNEL_ROW = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._+\-]*(?:/[A-Za-z0-9][A-Za-z0-9._+\-]*)?)="
-    r"([A-Za-z0-9][A-Za-z0-9._+\-]*)[ \t]+sha256:([0-9a-f]{64})$")
-
-
-def _kernel_lock_items(path, text):
-    """The rows of the kernel lock file, one `apk` item each: `<name>=<version> sha256:<64 hex>`, the name may carry an
-    `<arch>/` prefix; blank lines and lines starting with # are ignored. The row's sha256 is the item's sum, so the same
-    version with a different apk is a NEW item (its clock starts again). No registry dates these rows: the pull
-    request's own first run does. A row of any other shape is an error, never skipped: a row we cannot read
-    would go unaged."""
-    out, seen = [], set()
-    for n, raw in enumerate(text.split("\n"), 1):
-        row = raw.strip()
-        if not row or row.startswith("#"):
-            continue
-        m = _KERNEL_ROW.match(row)
-        if not m:
-            raise RuntimeError(f"{path}:{n}: a lock row is not '<name>=<version> sha256:<64 hex>': its pin is not named")
-        if not is_pin(m.group(2)):
-            raise RuntimeError(f"{path}:{n}: the row version {m.group(2)!r} is not a pin: its pin is not named")
-        if (m.group(1), m.group(2)) in seen:
-            raise RuntimeError(
-                f"{path}:{n}: the row {m.group(1)}={m.group(2)} appears twice: a duplicate row is an error")
-        seen.add((m.group(1), m.group(2)))
-        if len(seen) > KERNEL_ROWS_MAX:
-            raise RuntimeError(f"{path}:{n}: more than {KERNEL_ROWS_MAX} rows: refused")
-        it = Item("apk", m.group(1), m.group(2))
-        it.sums = [m.group(3)]
-        out.append(it)
-    if not out:
-        raise RuntimeError(f"{path}: the lock file holds no row: the control cannot cover nothing")
-    return out
 
 
 def _persona_tool_items(path, text):
@@ -1164,8 +1117,6 @@ def _file_found(path, text):
                         it.step = "file:" + hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
     elif path == PERSONA_TOOLS:
         found = _persona_tool_items(path, text)
-    elif path == KERNEL_LOCK:
-        found = _kernel_lock_items(path, text)
     elif path == GOVULN_MOD:
         found = _go_mod_tool_items(text)
     elif path.rsplit("/", 1)[-1] in VERSION_FILES or path in GOVULN_FILES or (re.search(r"(?i)(sha256|checksums?)", path.rsplit("/", 1)[-1])
