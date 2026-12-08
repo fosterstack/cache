@@ -325,7 +325,7 @@ jobs:
             if [ "${n:-0}" -eq 0 ]; then echo "::error::osv-scanner found no packages in ${label}" >&2; rc=2; return; fi
             echo "- ${label}: ${n} packages, ${f} findings, exit ${c}" >> "$GITHUB_STEP_SUMMARY"
             # osv-scanner can list a finding and still exit 0, and it cannot read VEX: any finding, or an exit 1, is
-            # judged against the published VEX, as at release (bin/check-scan.sh).
+            # judged against the published VEX, as at release.
             if [ "$c" -eq 1 ] || [ "${f:-0}" -gt 0 ]; then
               if ! python3 bin/check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json --report "$report" \
                   ${variant:+--variant "$variant"} ${platform:+--platform "$platform"}; then

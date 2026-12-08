@@ -243,8 +243,7 @@ class FixtureNet:
     def versions(self, item):
         return (self.fx.get("versions") or {}).get(item.name) or []
 
-GO_TOOLS = {"trivy": "github.com/aquasecurity/trivy", "grype": "github.com/anchore/grype",
-            "syft": "github.com/anchore/syft",
+GO_TOOLS = {"grype": "github.com/anchore/grype",
             "osv": "github.com/google/osv-scanner/v2", "golangci-lint": "github.com/golangci/golangci-lint/v2",
             "goreleaser": "github.com/goreleaser/goreleaser/v2", "scout": "github.com/docker/scout-cli",
             "cosign": "github.com/sigstore/cosign/v3", "sigstore/cosign": "github.com/sigstore/cosign/v3",
@@ -252,7 +251,6 @@ GO_TOOLS = {"trivy": "github.com/aquasecurity/trivy", "grype": "github.com/ancho
             # Go's own toolchain: the Go vulnerability database files the standard library under the package stdlib
             # (REQ-SUP-001-AC27: the exempt release is still audited)
             "go": "stdlib"}
-NPM_TOOLS = {"snyk": "snyk"}
 
 # REQ-SUP-001-AC14: Go gives a module of major N >= 2 the path ending in /vN, and majors 0 and 1 the bare path. The
 # table above holds the path of the
@@ -547,8 +545,6 @@ class LiveNet:
             return {"package": {"name": item.name, "ecosystem": "GitHub Actions"}}
         if item.kind == "package":
             return {"package": {"name": item.name.split("/", 1)[1], "ecosystem": "PyPI"}, "version": version}
-        if item.kind == "tool" and item.name in NPM_TOOLS:
-            return {"package": {"name": NPM_TOOLS[item.name], "ecosystem": "npm"}, "version": version}
         mod = None
         if item.kind == "gotool":
             # the module root, resolved through the proxy; unresolved: not covered (never the raw command path)

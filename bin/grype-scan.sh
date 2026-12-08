@@ -73,7 +73,7 @@ fi
 # Grype's own non-zero status already blocks. The judgment below is for a grype that exited 0.
 if [ "$rc" -eq 0 ]; then
   # "Blocks at any severity": --fail-on negligible does not fire on a finding of UNKNOWN severity (grype ranks it below negligible), so the findings that
-  # survived --vex are judged here, whatever their severity (bin/check-scan.sh does the same for the release Check). Grype leaves every VEX-covered
+  # survived --vex are judged here, whatever their severity. Grype leaves every VEX-covered
   # finding out of the CycloneDX file and the matches list, so these counts never hold one. Findings that cannot be read are not a pass (exit 2).
   if [[ ! "$f" =~ ^[0-9]+$ ]]; then
     echo "::error::grype ${label}: the findings in its CycloneDX output cannot be read; nothing is judged behind a result that cannot be read" >&2

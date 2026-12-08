@@ -90,7 +90,6 @@ ALLOW_PATTERNS=(
   '^bin/install-scanner-test\.sh$'
   '^bin/dependabot-gone-test\.sh$'
   '^bin/panel\.py$'
-  '^bin/scout-selfcheck\.py$'
   '^bin/acceptance-maven-413-test\.sh$'
   '^bin/acceptance-gradle-test\.sh$'
   '^bin/acceptance-k8s-manifests-test\.sh$'

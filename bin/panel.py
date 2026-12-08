@@ -241,7 +241,7 @@ def read_scout(d):
         dep = (v.get("location") or {}).get("dependency") or {}
         name, ver = (dep.get("package") or {}).get("name") or "?", dep.get("version") or ""
         purl = None
-        if name.startswith("pkg:"):   # Scout's GitLab report puts the package URL in name (scout-selfcheck.py:124): name it as the other scanners do
+        if name.startswith("pkg:"):   # Scout's GitLab report puts the package URL in name: name it as the other scanners do
             purl = name
             name, pver = purl_name_version(purl)
             ver = ver or pver
