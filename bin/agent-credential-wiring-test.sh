@@ -17,12 +17,11 @@ pass=0 failn=0
 # kind | workflow file | job | why it holds it. This is the only copy of the list in the tree.
 export TABLE='
 app      | wolfi-refresh.yml | refresh      | opens the refresh pull request with the auditor App token
-app      | release.yml       | scan         | Google is reached only through the workload identity from main and the environment agent
+app      | release.yml       | compare      | Google only via workload identity from main and the agent environment
 app      | promote.yml       | cut          | opens the release branch and the VERSION bump pull request
 merge    | release.yml       | merge        | merges the tagged commit with its own App (REQ-REL-017-AC15)
-registry | release.yml       | compare      | pushes each chip layout to the private candidate registry: packages: write
+registry | release.yml       | compare      | pushes layouts to the private candidate registry; Docker Hub scout token
 registry | release.yml       | sign-and-publish | publishes the images: the registry secrets and packages: write
-registry | release.yml       | scan         | names DOCKERHUB_USERNAME with the read-only scout token, to read images
 registry | ci.yml            | candidate    | pushes the candidate images to the private package with the run token
 registry | promote.yml       | cleanup      | deletes candidate package versions with the run token
 registry | wolfi-refresh.yml | refresh      | stores the package archive by digest with the run token

@@ -1,8 +1,8 @@
 name: Release
 
 # Two starts: the owner's signed tag vX.Y.Z on the latest commit of release/vX.Y, or a dispatch on main for a hotfix/*
-# branch, which makes its own tag vX.Y.Z in the signing job. Either way one run: verify, build, compare, scan,
-# sign and publish, merge. Every job asks for what it needs: the workflow-level permissions are empty.
+# branch, which makes its own tag vX.Y.Z in the signing job. Either way one run: verify, build, compare
+# (which scans), sign and publish, merge. Every job asks for what it needs: the workflow-level permissions are empty.
 # Only sign-and-publish holds the release key (environment sign) and makes anything public. The jobs that build hold
 # no key, no token and no secret: their Witness records are made under a throwaway key and trusted by nobody
 # until sign-and-publish checks them against the artifacts it receives and signs them.
@@ -29,6 +29,8 @@ jobs:
   # Holds no key, no secret and no write. Checks the tag or the hotfix branch, the commits behind it, the two CI runs
   # and the candidate in the private registry (bin/release-tag-verify.sh), before any other job starts. The tag and
   # the commit it proved are this job's outputs: every later job takes them from here.
+  # both chip legs build the one commit this job proves; on a hotfix start that commit is the branch's latest, which can
+  # move between two legs
   verify:
     if: >-
       ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
@@ -192,7 +194,7 @@ jobs:
         with:
           name: dist
           path: dist
-      # the two OCI layouts go to compare and scan; they never reach sign-and-publish, which takes the bytes by digest
+      # the two OCI layouts go to compare; they never reach sign-and-publish, which takes the bytes by digest
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: images
@@ -208,13 +210,19 @@ jobs:
             out/*.full.lock.json
             out/*-sbom
 
-  # The release images must be the candidate CI built and the personas tested, bit for bit (REQ-REL-017-AC9). It runs
-  # no build code. It holds packages write to push each layout to the private candidate registry by its digest.
+  # The release images must be the candidate CI built and the personas tested, bit for bit (REQ-REL-017-AC9), and
+  # nothing is signed or published unless every release scanner ran on them and found nothing our OpenVEX file does
+  # not cover. It runs no build code and holds no key of the release; its identity token reaches only the
+  # ScanSbom-only AWS role and Google's scanner identity. Scout 1.26.0 ignores --vex-location on a local tar, so the
+  # gate filters every result against the OpenVEX itself. Google scans linux/amd64 only (scanner-panel rule 1).
+  # the release build cannot reach this check, and the scanners' sign-ins stay out of the job with the KMS key
   compare:
     needs: [verify, assemble]
     runs-on: ubuntu-24.04
+    environment: agent
     permissions:
       contents: read
+      id-token: write   # the ScanSbom-only AWS role and Google's workload identity, by OIDC (no stored secret)
       packages: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -240,34 +248,12 @@ jobs:
           export REGISTRY_AUTH_FILE="$RUNNER_TEMP/candidate-auth.json"
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
           bash bin/release-candidate-compare.sh candidate/candidate.json witness-build/digests.json images
-
-  # The release's scanners (spec-v04-cicd, owner Dec 6): Amazon Inspector, Docker Scout and Google Artifact Analysis
-  # scan the images this release built, which compare has shown equal to the candidate. Nothing is signed or published
-  # unless every scanner ran on its images and found nothing our OpenVEX file does not cover (bin/panel.py tally
-  # --gate). No key of the release: its identity token reaches only the ScanSbom-only AWS role and Google's scanner
-  # identity. Scout 1.26.0 ignores --vex-location on a local tar, so the gate filters every result against the OpenVEX
-  # itself. Google scans linux/amd64 only (scanner-panel rule 1). The environment agent holds the Docker Hub read token.
-  scan:
-    needs: [verify, assemble, compare]
-    runs-on: ubuntu-24.04
-    environment: agent
-    permissions:
-      contents: read
-      id-token: write   # the ScanSbom-only AWS role and Google's workload identity, by OIDC (no stored secret)
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       # data only: the OpenVEX file the release signs; no script of this tree is run
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ needs.verify.outputs.commit }}
           path: release-commit
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: images
-          path: oci/
       - name: install docker-scout and inspector-sbomgen (pinned by checksum)
         run: |
           set -euo pipefail
@@ -287,7 +273,7 @@ jobs:
           for v in production fips; do
             for arch in amd64 arm64; do
               tag="ghcr.io/fosterstack/cache:cand-${v}-${arch}"
-              ./bin/layout-archive.sh "oci/${v}" "${arch}" "/tmp/arc/${v}-${arch}.tar" "${tag}" > /dev/null \
+              ./bin/layout-archive.sh "images/${v}" "${arch}" "/tmp/arc/${v}-${arch}.tar" "${tag}" > /dev/null \
                 && docker load -i "/tmp/arc/${v}-${arch}.tar" > /dev/null \
                 || echo "::warning::no tar for ${v}-${arch} (the tally counts it as did not run)"
             done
@@ -376,7 +362,7 @@ jobs:
   # :vX and :latest from the registry's tag list, so two runs must not interleave. A queued run waits and a running
   # one is never cancelled; a second queued run replaces the pending one, which ends cancelled.
   sign-and-publish:
-    needs: [verify, build, assemble, compare, scan]
+    needs: [verify, build, assemble, compare]
     if: ${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -551,6 +537,8 @@ jobs:
   # contents write on this repository alone and nothing else: no key, no identity token, no registry credential. The
   # release-merge App (the one App that may bypass) must bypass the pull request rule of main and develop (the owner's
   # ruleset setting).
+  # a merge conflict is resolved by a lane and this job alone is re-run; a re-run of sign-and-publish would publish
+  # again
   merge:
     needs: [sign-and-publish, verify]
     runs-on: ubuntu-24.04

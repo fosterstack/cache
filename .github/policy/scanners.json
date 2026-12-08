@@ -5,8 +5,8 @@
     "on overlapping upstream advisory sources; their disagreement is an investigation signal, never proof of a false positive.",
     "`source_scanners`: the Go source scan, run once per release on the amd64 build by bin/check-govulncheck.py; its dated stream",
     "is a product of the scanners record and goes into the signed dependency evidence. It is not a per-image scanner.",
-    "`release`: the three that gate a release (job scan of release.yml: Amazon Inspector, Docker Scout, Google Artifact Analysis;",
-    "bin/panel.py tally --gate). Google scans linux/amd64 only (scanner-panel rules, rule 1)."
+    "`release`: the three that gate a release (job compare of release.yml: Amazon Inspector, Docker Scout,",
+    "Google Artifact Analysis; bin/panel.py tally --gate). Google scans linux/amd64 only (scanner-panel rules, rule 1)."
   ],
   "release": [ "inspector", "scout", "google" ],
   "scanners": [ "grype", "osv-scanner" ],
