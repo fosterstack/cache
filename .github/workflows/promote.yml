@@ -10,8 +10,9 @@ name: Promote
 #   workflow_run (CI completed on a release/** branch, which only a bugfix push makes): the personas on the new
 #     candidate, then acceptance on it, then cleanup.
 # Cleanup (REQ-PROMOTE-001-AC9) keeps the CI tag and candidates of the latest commit of develop and of each release
-# and hotfix branch (the owner's rule), and of every Promote run still going: a release branch waits for his tag,
-# a hotfix release compares its rebuild with them, and a run in flight tests its candidate by digest.
+# and hotfix branch (the owner's rule), and of every Promote run still going, read from its run name (the commit it
+# promotes): a release branch waits for his tag, a hotfix release compares its rebuild with them, and a run in flight
+# tests its candidate by digest.
 # The personas job holds the model identity token and the persona-uat environment, gated by PERSONA_UAT_ENABLED.
 on:
   workflow_dispatch:
@@ -30,6 +31,8 @@ on:
 
 permissions:
   contents: read
+
+run-name: Promote ${{ github.event.workflow_run.head_sha || github.sha }}
 
 # One run per source at a time, none cancelled while it runs: a CI run that finishes on a release branch must not
 # cancel the owner's dispatch while it waits.
@@ -445,6 +448,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && needs.personas.result == 'success')) }}
     runs-on: ubuntu-24.04
     permissions:
+      actions: read
       contents: write
       packages: write
     steps:
@@ -464,7 +468,7 @@ jobs:
           release=$(gh api --paginate "repos/${REPO}/git/matching-refs/heads/release/" --jq '.[].object.sha')
           hotfix=$(gh api --paginate "repos/${REPO}/git/matching-refs/heads/hotfix/" --jq '.[].object.sha')
           running=$(gh api --paginate "repos/${REPO}/actions/workflows/promote.yml/runs" \
-            --jq '.workflow_runs[] | select(.status != "completed") | .head_sha')
+            --jq '.workflow_runs[] | select(.status != "completed") | .display_title | ltrimstr("Promote ")')
           kept() {
             local sha
             for sha in $develop $release $hotfix $running; do [[ $sha == "$1"* ]] && return 0; done
@@ -490,7 +494,8 @@ jobs:
           done <<<"$versions"
           while read -r id name; do
             [ -n "$id" ] || continue
-            for c in $(children "$name"); do
+            kids=$(children "$name")
+            for c in $kids; do
               grep -qxF "$c" <<<"$safe" && continue
               child=$(awk -F'\t' -v n="$c" '$2 == n && $3 == "" { print $1 }' <<<"$versions")
               [ -z "$child" ] || gh api -X DELETE "${package}/${child}"

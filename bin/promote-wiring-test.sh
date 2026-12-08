@@ -482,18 +482,20 @@ GETS = {RP + "git/matching-refs/tags", RP + "git/ref/heads/develop", RP + "git/m
         RP + "git/matching-refs/heads/hotfix", RP + "actions/workflows/promote.yml/runs", PKG}
 def T(c, v="0.4.0", fips=False): return "%s-g%s%s" % (v, c * 12, "-fips" if fips else "")
 def dg(i): return "sha256:%064x" % i
-def cleanup_case(st, branches, tags, versions, fail_tags=(), fail_versions=(), runs=()):
+def cleanup_case(st, branches, tags, versions, fail_tags=(), fail_versions=(), runs=(), no_manifest=()):
     """branches and tags map a name to one hex digit, the commit sha being that digit 40 times; versions are
     (id, tags) or (id, tags, ids of the platform versions its image index names); a version's name is dg(id); runs are
-    (status, hex digit) of Promote runs; every tagged version is an image index, so it gets a manifest fixture"""
+    (status, hex digit) or (status, head digit, titled digit) of Promote runs: head_sha is the first digit 40 times and
+    display_title is "Promote " and the last digit 40 times (the run name, the commit the plan job promotes); every
+    tagged version is an image index, so it gets a manifest fixture, except the ids of no_manifest"""
     vs = [(v + ([],))[:3] for v in versions]
     s = scene({"branches": {b: {"sha": c * 40, "version": ""} for b, c in branches.items()},
                "tags": {t: c * 40 for t, c in tags.items()}, "fail_delete": list(fail_tags),
                "fail_versions": list(fail_versions),
-               "runs": [{"status": x, "head_sha": c * 40} for x, c in runs],
+               "runs": [{"status": x[0], "head_sha": x[1] * 40, "display_title": "Promote " + x[-1] * 40} for x in runs],
                "versions": [{"id": i, "name": dg(i), "metadata": {"container": {"tags": t}}} for i, t, _ in vs]})
     for i, t, kids in vs:
-        if t: manifest(s, CAND + "@" + dg(i), json.dumps({"manifests": [{"digest": dg(k)} for k in kids]}).encode())
+        if t and i not in no_manifest: manifest(s, CAND + "@" + dg(i), json.dumps({"manifests": [{"digest": dg(k)} for k in kids]}).encode())
     return go(st, s, {"REPO": "fosterstack/cache", "GH_TOKEN": "tok"}), s
 def idseq(s):
     return [int(c["path"].rsplit("/", 1)[1]) for c in writes(s)
@@ -533,7 +535,12 @@ def ac9():
     want = "!cancelled() && (needs.acceptance-release.result == 'success' || " \
            "(github.event_name == 'workflow_dispatch' && needs.personas.result == 'success'))"
     if cond(CL) != want: B("AC9 if", "cleanup runs on %s" % cond(CL))
-    if CL.get("permissions") != {"contents": "write", "packages": "write"}:
+    if d.get("run-name") != "Promote ${{ github.event.workflow_run.head_sha || github.sha }}":
+        B("AC9 run-name", "the run name is %s" % d.get("run-name"))
+    if not any((x.get("env") or {}).get("COMMIT") == "${{ github.event.workflow_run.head_sha || github.sha }}"
+               for x in steps(J("plan"))):
+        B("AC9 run-name", "the run name is not the commit the plan job promotes")
+    if CL.get("permissions") != {"actions": "read", "contents": "write", "packages": "write"}:
         B("AC9 permissions", "cleanup has %s" % CL.get("permissions"))
     if any(str(x.get("uses", "")).startswith("actions/checkout@") for x in steps(CL)):
         B("AC9 checkout", "cleanup checks out the repository: it needs no clone")
@@ -607,6 +614,18 @@ def ac9():
                         [(1, [T(d_)]), (2, [nine], [40]), (3, [T("9", fips=True)]), (40, [])],
                         runs=[("completed", "9")])
     cl_check("run completed", r, s, [nine], [2, 3, 40], [(40, 2)])
+    # 9: the commit a run promotes is its title, not its head_sha (a workflow_run run's head_sha is develop's head,
+    # its title names the release commit): the titled commit is kept whole
+    r, s = cleanup_case(st, {"develop": d_}, {T(d_): d_, nine: "9"},
+                        [(1, [T(d_)]), (2, [nine], [40]), (3, [T("9", fips=True)]), (40, [])],
+                        runs=[("in_progress", d_, "9")])
+    cl_check("run titled with another commit", r, s, [], [])
+    # 10: a doomed index whose platform lookup fails fails the step and deletes nothing of it
+    r, s = cleanup_case(st, {"develop": d_}, {T(d_): d_},
+                        [(1, [T(d_)]), (3, [ft], [20]), (20, [])], no_manifest=[3])
+    if r.returncode == 0: B("AC9 failed lookup", "a doomed index whose platforms cannot be read did not fail the step")
+    got = deleted(s)
+    if got["ids"] or got["tags"]: B("AC9 failed lookup", "deleted %s though the lookup failed" % got)
 
 for f in (ac1, ac2, ac3, ac4, ac6, ac7, ac8, ac9):
     if only and f.__name__ != only: continue
@@ -629,7 +648,7 @@ kept=$({ echo "$dev"
     gh api --paginate "repos/${REPO}/git/matching-refs/heads/${p}" --jq '.[].object.sha'
   done
   gh api --paginate "repos/${REPO}/actions/workflows/promote.yml/runs" \
-    --jq '.workflow_runs[] | select(.status != "completed") | .head_sha'
+    --jq '.workflow_runs[] | select(.status != "completed") | .display_title | ltrimstr("Promote ")'
 } | cut -c1-12)
 is_kept() { grep -qx "$1" <<<"$kept"; }
 for t in $(gh api --paginate "repos/${REPO}/git/matching-refs/tags" --jq '.[].ref | ltrimstr("refs/tags/")'); do
@@ -638,7 +657,7 @@ for t in $(gh api --paginate "repos/${REPO}/git/matching-refs/tags" --jq '.[].re
   esac
 done
 versions=$(gh api --paginate "$package" --jq '.[] | "\(.id) \(.name) \(.metadata.container.tags | join(" "))"')
-kids() {
+children() {
   skopeo inspect --raw --creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://$reg@$1" | jq -r '.manifests[]?.digest'
 }
 safe="" doomed=""
@@ -652,11 +671,12 @@ while read -r id name tags; do
       *) del=0;;
     esac
   done
-  if [ $del = 1 ]; then doomed+="$id $name"$'\n'; else safe+="$(kids "$name")"$'\n'; fi
+  if [ $del = 1 ]; then doomed+="$id $name"$'\n'; else safe+="$(children "$name")"$'\n'; fi
 done <<<"$versions"
 while read -r id name; do
   [ -n "$id" ] || continue
-  for c in $(kids "$name"); do
+  kids=$(children "$name")
+  for c in $kids; do
     grep -qxF "$c" <<<"$safe" && continue
     cid=$(awk -v n="$c" '$2 == n && NF == 2 { print $1 }' <<<"$versions")
     [ -z "$cid" ] || gh api -X DELETE "$package/$cid"
@@ -914,6 +934,13 @@ m cl-needs-plan           "AC9 needs"             'CL["needs"] = ["acceptance-re
 m cl-extra-permission     "AC9 permissions"       'CL["permissions"]["pull-requests"] = "write"'
 m cl-packages-read        "AC9 permissions"       'CL["permissions"]["packages"] = "read"'
 m cl-no-contents-write    "AC9 permissions"       'CL["permissions"].pop("contents")'
+m cl-no-actions-read      "AC9 permissions"       'CL["permissions"].pop("actions")'
+m cl-actions-write        "AC9 permissions"       'CL["permissions"]["actions"] = "write"'
+m run-name-gone           "AC9 run-name"          'd.pop("run-name")'
+m run-name-github-sha "AC9 run-name" \
+  'd["run-name"] = "Promote ${{ github.sha }}"'
+m run-name-no-prefix "AC9 run-name" \
+  'd["run-name"] = d["run-name"].replace("Promote ", "")'
 m cl-reference-step ok \
   'refstep()'
 m cl-checkout-added "AC9 checkout" \
@@ -952,9 +979,13 @@ m cl-deletes-shared-platform "AC9 versions" \
 m cl-leaves-orphan-platform "AC9 versions" \
   'refstep(("gh api -X DELETE \"$package/$cid\"", "true"))'
 m cl-platform-after-index "AC9 order" \
-  'refstep(("  for c in $(kids \"$name\"); do",
-            "  gh api -X DELETE \"$package/$id\"\n  for c in $(kids \"$name\"); do"),
+  'refstep(("  for c in $kids; do",
+            "  gh api -X DELETE \"$package/$id\"\n  for c in $kids; do"),
            ("\n  gh api -X DELETE \"$package/$id\"\ndone <<<", "\ndone <<<"))'
+m cl-reads-head-sha "AC9 tags" \
+  'refstep(("| .display_title | ltrimstr(\"Promote \")", "| .head_sha"))'
+m cl-lookup-in-for-list "AC9 failed lookup" \
+  'refstep(("  kids=$(children \"$name\")\n  for c in $kids; do", "  for c in $(children \"$name\"); do"))'
 
 wait
 for i in $(seq 1 "$ncase"); do
