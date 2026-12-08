@@ -78,9 +78,6 @@ jobs:
           cat /tmp/coverage-gate.txt
           { echo "## Statement coverage (zero-uncovered gate, max_uncovered=$(jq -r '.max_uncovered' .github/policy/coverage.json))"; echo; echo '```'; cat /tmp/coverage-gate.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           [ "$fail" -eq 0 ]
-      # REQ-AUD-18 AC2: the auditor's Python (.github/agent/bin/) is held to the same gate —
-      # ZERO uncovered eligible statements over the parser tests + the matrix suite; the only
-      # exclusions are the reasoned line ranges in .github/agent/coverage-exclusions.txt.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -88,13 +85,11 @@ jobs:
         run: |
           python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/pip-requirements.txt
           python3 -m pip --version
-      - name: auditor Python coverage — zero uncovered (REQ-AUD-18 AC2)
+      - name: pin plain forms
         run: |
           set -euo pipefail
-          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/coverage-requirements.txt
           python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/test-requirements.txt
-          COVERAGE_REPORT_OUT=/tmp/auditor-python-coverage.txt bash .github/agent/tests/coverage-gate.sh
-          { echo "## Auditor Python coverage (REQ-AUD-18 AC2)"; echo; echo '```'; cat /tmp/auditor-python-coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/agent/bin/tests/test_pin_plain_forms.py
       - name: publish both profiles as evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -102,7 +97,6 @@ jobs:
           path: |
             /tmp/root.out
             /tmp/req.out
-            /tmp/auditor-python-coverage.txt
           retention-days: 90
 
       - name: build the -fips variant (same env as the released binary)
@@ -124,40 +118,6 @@ jobs:
 
       - name: the documented Gradle and Maven snippets have the structure acceptance runs, and the Kubernetes reset order
         run: bash .github/agent/tests/docs-snippets-test.sh
-
-      # The hash-pinned auditor requirements must RESOLVE: a lone Dependabot bump of pydantic-core
-      # (pydantic pins it exactly) merged green twice (#106, #111) and broke every real/scheduled
-      # auditor run at install. Resolving here makes such a bump fail the required check instead.
-      - name: auditor Python requirements resolve (hash-pinned SDK + coverage tool)
-        run: |
-          for r in .github/agent/adjudicator-requirements.txt .github/agent/coverage-requirements.txt .github/agent/test-requirements.txt; do
-            python3 -m pip install --quiet --dry-run --ignore-installed --require-hashes --only-binary=:all: \
-              --target "$RUNNER_TEMP/resolve-check" -r "$r"
-          done
-
-      - name: auditor layout — everything auditor-related under .github/agent/ (REQ-AUD-18 AC1)
-        run: git ls-files | python3 .github/agent/bin/auditor-layout-check.py
-
-      - name: auditor suites — parser unit tests and the requirements-matrix suite
-        run: bash .github/agent/tests/auditor-parser-tests.sh
-
-      - name: auditor requirements-matrix suite (REQ-CI-005, a counting step)
-        run: bash .github/agent/tests/auditor-matrix-test.sh
-
-      - name: auditor report-label suite (REQ-CI-005, a counting step)
-        run: bash .github/agent/tests/auditor-labels-test.sh
-
-      # The scanner-panel probe's request cap against the PINNED SDKs (Codex #155 phase-2 r2): both re-send once after a
-      # 401 outside max_retries, so the cap is proven on the real SDK code, offline (a mock transport serves every request).
-      - name: the probe's one-request-per-seat cap against the hash-pinned SDKs (REQ-SCAN-008)
-        run: |
-          set -euo pipefail
-          python3 -m venv "$RUNNER_TEMP/panel-sdk"
-          # the venv's own pip is the interpreter's bundled one: pin it first, from the same hash-checked file (REQ-SUP-001 AC13)
-          "$RUNNER_TEMP/panel-sdk/bin/python" -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/pip-requirements.txt
-          "$RUNNER_TEMP/panel-sdk/bin/python" -m pip --version
-          "$RUNNER_TEMP/panel-sdk/bin/pip" install --quiet --require-hashes --only-binary=:all: -r .github/agent/adjudicator-requirements.txt
-          PANEL_SDK_TEST_REQUIRED=1 "$RUNNER_TEMP/panel-sdk/bin/python" .github/agent/bin/tests/test_panel_sdk_probe.py -v
 
       - name: the committed melange recipes are exactly the generator's output from build/melange.yaml.tmpl (REQ-BUILDTOOLS-001-AC5)
         run: python3 bin/gen-recipes.py --check

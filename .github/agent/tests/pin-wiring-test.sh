@@ -225,15 +225,15 @@ JUDGED = json.loads(r'''
     "run": "python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/pip-requirements.txt\npython3 -m pip --version"
    },
    {
-    "name": "auditor Python coverage \u2014 zero uncovered (REQ-AUD-18 AC2)",
-    "run": "set -euo pipefail\npython3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/coverage-requirements.txt\npython3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/test-requirements.txt\nCOVERAGE_REPORT_OUT=/tmp/auditor-python-coverage.txt bash .github/agent/tests/coverage-gate.sh\n{ echo \"## Auditor Python coverage (REQ-AUD-18 AC2)\"; echo; echo '```'; cat /tmp/auditor-python-coverage.txt; echo '```'; } >> \"$GITHUB_STEP_SUMMARY\""
+    "name": "pin plain forms",
+    "run": "set -euo pipefail\npython3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/test-requirements.txt\npython3 .github/agent/bin/tests/test_pin_plain_forms.py"
    },
    {
     "name": "publish both profiles as evidence",
     "uses": "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9",
     "with": {
      "name": "coverage-profiles-${{ matrix.chip }}",
-     "path": "/tmp/root.out\n/tmp/req.out\n/tmp/auditor-python-coverage.txt\n",
+     "path": "/tmp/root.out\n/tmp/req.out\n",
      "retention-days": "90"
     }
    },
@@ -264,30 +264,6 @@ JUDGED = json.loads(r'''
    {
     "name": "the documented Gradle and Maven snippets have the structure acceptance runs, and the Kubernetes reset order",
     "run": "bash .github/agent/tests/docs-snippets-test.sh"
-   },
-   {
-    "name": "auditor Python requirements resolve (hash-pinned SDK + coverage tool)",
-    "run": "for r in .github/agent/adjudicator-requirements.txt .github/agent/coverage-requirements.txt .github/agent/test-requirements.txt; do\n  python3 -m pip install --quiet --dry-run --ignore-installed --require-hashes --only-binary=:all: \\\n    --target \"$RUNNER_TEMP/resolve-check\" -r \"$r\"\ndone"
-   },
-   {
-    "name": "auditor layout \u2014 everything auditor-related under .github/agent/ (REQ-AUD-18 AC1)",
-    "run": "git ls-files | python3 .github/agent/bin/auditor-layout-check.py"
-   },
-   {
-    "name": "auditor suites \u2014 parser unit tests and the requirements-matrix suite",
-    "run": "bash .github/agent/tests/auditor-parser-tests.sh"
-   },
-   {
-    "name": "auditor requirements-matrix suite (REQ-CI-005, a counting step)",
-    "run": "bash .github/agent/tests/auditor-matrix-test.sh"
-   },
-   {
-    "name": "auditor report-label suite (REQ-CI-005, a counting step)",
-    "run": "bash .github/agent/tests/auditor-labels-test.sh"
-   },
-   {
-    "name": "the probe's one-request-per-seat cap against the hash-pinned SDKs (REQ-SCAN-008)",
-    "run": "set -euo pipefail\npython3 -m venv \"$RUNNER_TEMP/panel-sdk\"\n\"$RUNNER_TEMP/panel-sdk/bin/python\" -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/pip-requirements.txt\n\"$RUNNER_TEMP/panel-sdk/bin/python\" -m pip --version\n\"$RUNNER_TEMP/panel-sdk/bin/pip\" install --quiet --require-hashes --only-binary=:all: -r .github/agent/adjudicator-requirements.txt\nPANEL_SDK_TEST_REQUIRED=1 \"$RUNNER_TEMP/panel-sdk/bin/python\" .github/agent/bin/tests/test_panel_sdk_probe.py -v"
    },
    {
     "name": "the committed melange recipes are exactly the generator's output from build/melange.yaml.tmpl (REQ-BUILDTOOLS-001-AC5)",
@@ -983,7 +959,7 @@ case_ github-env-write-other-job bad "${EXTRA}d['jobs']['extra']['steps'].insert
 case_ checkout-other-ref    bad "$steps[0]['with'] = {'ref': 'main'}"
 
 # the counting steps of the job ci (REQ-CI-005): each is one step with exactly its name and its counting line and nothing else, so a pull request cannot remove, skip, rename, weaken, wrap or move it
-for sfx in check-file-allowlist govulncheck-fixtures docs-snippets auditor-matrix auditor-labels version-script; do
+for sfx in check-file-allowlist govulncheck-fixtures docs-snippets version-script; do
   sel=$(cnt "$sfx-test.sh")
   case_ "$sfx-removed"  bad "$steps[:] = [s for s in $steps if s is not $sel]"
   case_ "$sfx-if"       bad "$sel['if'] = 'false'"

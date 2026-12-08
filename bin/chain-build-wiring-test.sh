@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-004-AC17, REQ-CHAIN-004-AC12, REQ-CHAIN-004-AC14, REQ-CHAIN-005-AC7, REQ-CHAIN-004-AC1, REQ-CHAIN-004-AC2, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC6, REQ-CHAIN-004-AC8, REQ-CHAIN-004-AC9, REQ-CHAIN-004-AC10, REQ-CHAIN-004-AC11, REQ-CHAIN-005-AC1, REQ-CHAIN-005-AC2, REQ-CHAIN-005-AC4, REQ-CHAIN-005-AC5, REQ-CHAIN-005-AC6, REQ-REL-010-AC1, REQ-REL-010-AC2, REQ-REL-010-AC3, REQ-REL-010-AC4, REQ-CHAIN-004-AC16, REQ-REL-017-AC1, REQ-REL-017-AC2, REQ-REL-017-AC10, REQ-REL-017-AC11, REQ-REL-017-AC15, REQ-REL-017-AC16, REQ-REL-017-AC17 — the flags; PR 1's verify cases cover the identity
+# proves: REQ-CHAIN-004-AC17, REQ-CHAIN-004-AC12, REQ-CHAIN-005-AC7, REQ-CHAIN-004-AC1, REQ-CHAIN-004-AC2, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC6, REQ-CHAIN-004-AC8, REQ-CHAIN-004-AC9, REQ-CHAIN-004-AC10, REQ-CHAIN-004-AC11, REQ-CHAIN-005-AC1, REQ-CHAIN-005-AC2, REQ-CHAIN-005-AC4, REQ-CHAIN-005-AC5, REQ-CHAIN-005-AC6, REQ-REL-010-AC1, REQ-REL-010-AC2, REQ-REL-010-AC3, REQ-REL-010-AC4, REQ-CHAIN-004-AC16, REQ-REL-017-AC1, REQ-REL-017-AC2, REQ-REL-017-AC10, REQ-REL-017-AC11, REQ-REL-017-AC15, REQ-REL-017-AC16, REQ-REL-017-AC17 — the flags; PR 1's verify cases cover the identity
 # proves: REQ-CHAIN-004-AC18
 # proves: REQ-CHAIN-008-AC6
 # Build and Rebuild: the shape of the two stage files, the four stage scripts, the one Witness helper, the job
@@ -2373,92 +2373,6 @@ guard 1 "releasE is refused" releasE
 guard 1 "release with a trailing space is refused" "release "
 guard 1 "an empty mode is refused" ""
 guard 1 "no argument is refused"
-# Codex A r1 F1: the snapshot callers consume only what Build uploads (images, dist, digests, items), the images are Build's OCI layout directories <variant>/ of production and fips
-# (no debug variant: owner, Oct 9), and the checksum text is rebuilt from the digests.json output (Build has no checksums output)
-cat > "$work/f1.py" <<'PY'
-import re, sys, yaml
-text = open(sys.argv[1]).read()
-d = yaml.load(text, Loader=yaml.BaseLoader)
-bad = []
-own = {(s.get("with") or {}).get("name") for jn, j in (d.get("jobs") or {}).items() for s in (j.get("steps") or []) if jn == "vex-attach" and str(s.get("uses", "")).startswith("actions/upload-artifact@")} & {"vex-attach"}      # what the rescan's own vex-attach job uploads (the digests of its scratch attestations), nothing else
-for jn, j in (d.get("jobs") or {}).items():
-    for s in (j.get("steps") or []):
-        w_ = s.get("with") or {}
-        # the daily rescan's panel job downloads each scanner job's artifact by ARTIFACT ID (cache#602: one artifact can never stand for another); bin/panel-wiring-test.sh judges those four in full
-        if str(s.get("uses", "")).startswith("actions/download-artifact@") and "artifact-ids" in w_:
-            if jn != "panel" or not re.fullmatch(r"\$\{\{ needs\.panel-(grype|scout|inspector|google)\.outputs\.artifact-id \}\}", w_.get("artifact-ids", "")) or set(w_) != {"artifact-ids", "path"}:
-                bad.append("%s downloads by artifact id %r, which only the panel job may do, and only a scanner job's own artifact" % (jn, w_.get("artifact-ids")))
-            continue
-        if str(s.get("uses", "")).startswith("actions/download-artifact@") and "pattern" not in (s.get("with") or {}) and (s.get("with") or {}).get("name") not in ("images", "dist", "digests", "items") + tuple(own):
-            bad.append("%s downloads %r, which neither Build nor this workflow's own vex-attach job uploads" % (jn, (s.get("with") or {}).get("name")))
-        if str(s.get("uses", "")).startswith("actions/download-artifact@") and (s.get("with") or {}).get("name") in own and jn != "panel-scout":
-            bad.append("%s downloads %r, which only panel-scout may download" % (jn, (s.get("with") or {}).get("name")))
-for gone in ("oci-candidate", "dist-snapshot", "outputs.checksums"):
-    if gone in text: bad.append("still names %s" % gone)
-if re.search(r"\bdebug\b", re.sub(r"(?m)^\s*#.*$", "", text)): bad.append("still names the debug variant")
-# the tars a job may name: the three scan tars bin/layout-archive.sh builds under /tmp/arc/ in the job,
-# each a whole double-quoted word with a space on both sides; any other spelling keeps its .tar and is caught
-own_tars = text
-for name in ("${tag}", "${v}-${arch}", "${v}-amd64"):
-    for scheme in ("", "docker-archive:"):
-        own_tars = own_tars.replace(' "' + scheme + "/tmp/arc/" + name + '.tar" ', " ")
-if re.search(r"\.oci\b|\.tar\b(?!\.gz)|oci-archive:", re.sub(r"application/vnd\.oci\.(?:image\.(?:index|manifest|config)\.v1|empty\.v1)\+json(?![A-Za-z0-9._+-])", "", own_tars)): bad.append("still reads an archive file (Build's images artifact holds the OCI layout directory <variant>/: skopeo oci:/tmp/oci/<variant>)")
-layout_read = r"\boci:/tmp/oci/\$\{v\}|\boci:%s|layout-archive\.sh \"/tmp/oci/\$\{v\}\""
-if "/tmp/oci/" in text and not re.search(layout_read, text):
-    bad.append("does not read the layout with skopeo oci: or bin/layout-archive.sh")
-print("; ".join(bad) or "ok"); sys.exit(1 if bad else 0)
-PY
-f1() { # f1 ok|caught LABEL FILE [sed-expr]
-  local f="$work/f1-$$.yml" out rc=0
-  if [ -n "${4:-}" ]; then sed -e "$4" "$3" > "$f"; else cp "$3" "$f"; fi
-  out=$(python3 "$work/f1.py" "$f") || rc=$?
-  if { [ "$1" = ok ] && [ "$rc" = 0 ]; } || { [ "$1" = caught ] && [ "$rc" != 0 ]; }; then ok "AC14/F1 $2${out:+ ($out)}"; else bad "AC14/F1 $2 -> $out"; fi; }
-# v0.4 (part 2): scan.yml is gone (its jobs are the candidate job of ci.yml, which the CI test judges), so only the daily rescan is read here and the cases that changed scan.yml are removed.
-for w in main-candidate-rescan; do f1 ok "the real $w.yml consumes only Build's artifacts, no debug, no .oci, no checksums output" "$root/.github/workflows/$w.yml"; done
-f1 caught "an archive path that only looks like a media type (/tmp/oci/vnd.oci) is caught (take 30, Codex sol B4 and terra B1)" "$root/.github/workflows/main-candidate-rescan.yml" 's/name: images/name: images # tar -xf \/tmp\/oci\/vnd.oci/'
-f1 caught "an archive path glued onto a media type (application/vnd.oci.x.tar) is caught (take 30 round 2, Codex terra)" "$root/.github/workflows/main-candidate-rescan.yml" 's/name: images/name: images # tar -xf \/tmp\/application\/vnd.oci.x.tar/'
-f1 caught "an archive path glued onto a real media type (application/vnd.oci.image.manifest.v1.oci) is caught" "$root/.github/workflows/main-candidate-rescan.yml" 's/name: images/name: images # tar -xf application\/vnd.oci.image.manifest.v1.oci/'
-f1 caught "an archive path glued onto a real media type (application/vnd.oci.image.index.v1+json.tar) is caught" "$root/.github/workflows/main-candidate-rescan.yml" 's/name: images/name: images # tar -xf application\/vnd.oci.image.index.v1+json.tar/'
-f1 caught "a Build archive spelled as a tar of the layout (/tmp/oci/production.tar) is caught" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's/name: images/name: images # tar -xf \/tmp\/oci\/production.tar/'
-f1 ok "a scan tar the job builds itself under /tmp/arc/ is not a Build archive" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's/name: images/name: images # grype "docker-archive:\/tmp\/arc\/${v}-amd64.tar" x/'
-f1 caught "a Build archive nested so it ends in /tmp/arc/ (/tmp/oci/tmp/arc/production.tar) is caught" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's/name: images/name: images # tar -xf \/tmp\/oci\/tmp\/arc\/production.tar/'
-f1 caught "a Build archive reached from /tmp/arc/ by .. (/tmp/arc/../oci/production.tar) is caught" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's/name: images/name: images # tar -xf \/tmp\/arc\/..\/oci\/production.tar/'
-f1 caught "a variable prefix before /tmp/arc/ (\${ROOT}/tmp/arc/production.tar) is caught" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's/name: images/name: images # tar -xf ${ROOT}\/tmp\/arc\/production.tar/'
-f1 caught "a glob under /tmp/arc/ (/tmp/arc/*.tar) is not one of the job's own tar names" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's/name: images/name: images # tar -xf \/tmp\/arc\/*.tar/'
-f1 caught "a suffix after an own tar name (/tmp/arc/\${v}-amd64.tar.evil) is caught" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's/name: images/name: images # tar -xf \/tmp\/arc\/${v}-amd64.tar.evil/'
-f1 caught "a variable prefix before an own tar name (\${ROOT}/tmp/arc/\${v}-amd64.tar) is caught" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's/name: images/name: images # tar -xf ${ROOT}\/tmp\/arc\/${v}-amd64.tar/'
-f1 caught "a quoted own tar name with a word glued on (\"/tmp/arc/\${v}-amd64.tar\"evil) is caught" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's/name: images/name: images # tar -xf "\/tmp\/arc\/${v}-amd64.tar"evil/'
-f1 caught "an own tar name with a colon suffix (/tmp/arc/\${v}-amd64.tar:evil) is caught" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's/name: images/name: images # tar -xf \/tmp\/arc\/${v}-amd64.tar:evil/'
-f1 caught "an archive file production.oci is caught" "$root/.github/workflows/main-candidate-rescan.yml" 's/name: images/name: images # tar -xf production.oci/'
-f1 caught "the vex-attach artifact downloaded by a job other than panel-scout (here vex-attach itself) is caught" "$root/.github/workflows/main-candidate-rescan.yml" '1,/name: images/s/name: images/name: vex-attach/'
-f1 caught "a <variant>.tar archive path is caught" \
-  "$root/.github/workflows/main-candidate-rescan.yml" \
-  's#layout-archive.sh "/tmp/oci/${v}"#layout-archive.sh "/tmp/oci/${v}.tar"#'
-f1 caught "a download of an artifact Build never uploads is caught" "$root/.github/workflows/main-candidate-rescan.yml" 's/name: images/name: oci-images/'
-f1 caught "a panel download by artifact id of something that is not a scanner job's own artifact is caught" "$root/.github/workflows/main-candidate-rescan.yml" 's/artifact-ids: ${{ needs.panel-grype.outputs.artifact-id }}/artifact-ids: ${{ needs.vex-attach.outputs.artifact-id }}/'
-f1 caught "a download by artifact id outside the panel job is caught" "$root/.github/workflows/main-candidate-rescan.yml" '1,/name: images/s/name: images/artifact-ids: ${{ needs.panel-grype.outputs.artifact-id }}/'
-f1 caught "a panel download by artifact id with a name beside it is caught" "$root/.github/workflows/main-candidate-rescan.yml" 's#path: /tmp/panel/panel-scout#name: images#'
-f1 caught "a panel download by artifact id with another key (run-id) in place of the path is caught" "$root/.github/workflows/main-candidate-rescan.yml" 's#path: /tmp/panel/panel-scout#run-id: 123#'
 # REQ-CHAIN-007-AC14, ruling 2 of cache#921: release-verify (its own job, no if) and the job after it, release, carries exactly guard S as its job if
 # (release candidates as rc tags are gone, Nov 23: no tag-name rule is left in any job's if).
 cat > "$work/rcgate.py" <<'PY'
@@ -2794,105 +2708,6 @@ if [ "$new_fail" -gt 0 ]; then
 else
   bad "control: the script without the digest-list copy passed every behaviour case"
 fi
-# ---- REQ-CHAIN-004-AC14: the proof workflows call Build in snapshot mode and nothing else -------------------------------------------------------------
-# The fixture is shaped like scan.yml / main-candidate-rescan.yml after the rewire: the `build` call, a scanner job (cache's, never read by the judge) and a
-# `manifests` job with deliberately odd content (cache's REQ-REL-004-AC5 edits it; the judge must not read it).
-cat > "$work/caller.yml" <<'EOF'
-name: Proof
-on:
-  pull_request:
-  push:
-    branches: [main]
-permissions:
-  contents: read
-jobs:
-  build:
-    permissions:
-      contents: write
-      packages: write
-      id-token: write
-      issues: write
-      checks: read
-    uses: ./.github/workflows/release.yml
-    with:
-      mode: snapshot
-  scanners:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: images
-          path: /tmp/oci
-  manifests:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: enumerate release manifests
-        run: echo anything at all, including secrets ${{ secrets.X }}
-EOF
-cl() { replace "$work/caller.yml" "$work/$1.yml" "$3" "$4" && expect caught "$2" "$5" callers "$work/$1.yml"; return 0; }
-expect ok "AC14 fixture: build calls release.yml with mode: snapshot, exactly the stage's permissions; the scanner and manifests jobs are not read" "" \
-       callers "$work/caller.yml"
-cl c1  "AC14 mode: release" "mode: snapshot" "mode: release" "must pass exactly with"
-cl c2  "AC14 an extra input (hostile)" "      mode: snapshot" "      mode: snapshot\n      hostile: true" "must pass exactly with"
-cl c3  "AC14 no input at all (the stage's default is release)" "    with:\n      mode: snapshot\n" "" "must pass exactly with"
-cl c4  "AC14 secrets: inherit" "      mode: snapshot" "      mode: snapshot\n    secrets: inherit" "keys outside"
-cl c5 "AC14 an if on the call" "    uses: ./.github/workflows/release.yml" \
-    "    if: github.event_name == 'push'\n    uses: ./.github/workflows/release.yml" "keys outside"
-cl c6 "AC14 a grant beyond the ceiling (actions: write)" "      checks: read\n    uses" \
-    "      checks: read\n      actions: write\n    uses" "static ceiling"
-cl c6b "AC14 a grant of actions: read (the old decide job needed it, no job of release.yml does now: REQ-REL-017-AC11)" "      checks: read\n    uses" \
-    "      checks: read\n      actions: read\n    uses" "static ceiling"
-cl c7 "AC14 a missing grant (id-token: write gone: GitHub refuses the called file's jobs, startup_failure)" "      id-token: write\n" "" "static ceiling"
-cl c8 "AC14 a call of a stage file (the five stage files are deleted)" "  scanners:" \
-    "  assemble:\n    needs: build\n    uses: ./.github/workflows/stage-build.yml\n  scanners:" "allowlist"
-cl c9 "AC14 a call of a stage-sign.yml (a proof workflow never signs)" "  scanners:" \
-    "  sign:\n    needs: build\n    uses: ./.github/workflows/stage-sign.yml\n  scanners:" "allowlist"
-cl c10 "AC14 a rebuild caller job (release.yml's snapshot mode runs Rebuild itself)" "  scanners:" \
-    "  rebuild:\n    needs: build\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n  scanners:" "allowlist"
-cl c11 "AC14 a call of persona-uat.yml" "  scanners:" "  persona:\n    uses: ./.github/workflows/persona-uat.yml\n  scanners:" "allowlist"
-cl c12 "AC14 a second call of release.yml" "  scanners:" \
-    "  build2:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n  scanners:" "allowlist"
-cl c13 "AC14 the workflow can be called (REQ-SCAN-015)" "  pull_request:\n" "  pull_request:\n  workflow_call:\n" "workflow_call"
-# THE ALLOWLIST (step-6 round 1): any other job-level `uses` is refused whatever its form
-SB="fosterstack/cache/.github/workflows"
-cl a1 "AC14 allowlist: build calls release.yml with an @ref" "uses: ./.github/workflows/release.yml" \
-    "uses: ./.github/workflows/release.yml@main" "must call exactly"
-cl a2  "AC14 allowlist: build calls the repository-qualified release.yml" "uses: ./.github/workflows/release.yml" \
-       "uses: $SB/release.yml@1111111111111111111111111111111111111111" "must call exactly"
-cl a3  "AC14 allowlist: a second job build2 calls release.yml in release mode" "  scanners:" \
-       "  build2:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: release\n  scanners:" "allowlist"
-cl a4  "AC14 allowlist: a repository-qualified release.yml under another job name" "  scanners:" \
-       "  other:\n    uses: $SB/release.yml@1111111111111111111111111111111111111111\n    with:\n      mode: snapshot\n  scanners:" "allowlist"
-cl a5  "AC14 allowlist: a repository-qualified stage-sign.yml" "  scanners:" "  other:\n    uses: $SB/stage-sign.yml@main\n  scanners:" "allowlist"
-cl a8  "AC14 allowlist: any other local workflow file" "  scanners:" "  other:\n    uses: ./.github/workflows/ci.yml\n  scanners:" "allowlist"
-cl a12 "AC14 allowlist: a job-level uses of an action-like reference" "  scanners:" \
-    "  other:\n    uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n  scanners:" "allowlist"
-printf '' > "$work/empty.yml"
-expect caught "AC14 an empty file is refused, not read as having no calls" "not a YAML mapping" callers "$work/empty.yml"
-printf 'on:\n  pull_request:\njobs:\n  - build\n' > "$work/jobslist.yml"
-expect caught "AC14 jobs as a list is refused with a clear message" "jobs must be a non-empty mapping" callers "$work/jobslist.yml"
-printf 'on:\n  pull_request:\njobs:\n' > "$work/jobsnull.yml"
-expect caught "AC14 an empty jobs key is refused" "jobs must be a non-empty mapping" callers "$work/jobsnull.yml"
-printf 'on:\n  pull_request:\njobs:\n  build: nonsense\n' > "$work/jobscalar.yml"
-expect caught "AC14 a job that is not a mapping is refused" "is not a mapping" callers "$work/jobscalar.yml"
-# AC14's stale artifact-acceptance call is gone: the same call of any acceptance file is refused as one more job-level uses
-cl a13 "AC14 allowlist: an artifact-acceptance job calling a stage-acceptance file is refused" "  scanners:" \
-    "  artifact-acceptance:\n    needs: build\n    uses: ./.github/workflows/stage-acceptance-artifacts.yml\n  scanners:" "allowlist"
-expect ok "AC14 fixture scan.yml and main-candidate-rescan.yml: build only" "" callers "$work/caller.yml"
-cl c14 "AC14 the build call is gone" "  build:\n" "  built:\n" "build is missing"
-# (B) the callers' grants are a STATIC CEILING: read only, whatever the stage asks for (the building jobs hold no identity token)
-cl w1 "AC14 ceiling: contents narrowed to read on the build call" "      contents: write\n" "      contents: read\n" "static ceiling"
-cl w2 "AC14 ceiling: packages write gone from the build call" "      packages: write\n" "" "static ceiling"
-cl w3 "AC14 ceiling: attestations write on the build call is beyond the ceiling" "      id-token: write\n" "      attestations: write\n      id-token: write\n" "static ceiling"
-cl w4 "AC14 ceiling: checks: write on the build call" "      checks: read" "      checks: write" "static ceiling"
-replace "$work/caller.yml" "$work/c15.yml" "echo anything at all, including secrets" "echo changed" \
-  && expect ok "AC14 an edit inside the manifests job (cache's REQ-REL-004-AC5) does not change the verdict" "" callers "$work/c15.yml"
-replace "$work/caller.yml" "$work/c16.yml" "    runs-on: ubuntu-latest\n    steps:\n      - uses: actions/download-artifact" \
-    "    runs-on: self-hosted\n    steps:\n      - uses: actions/download-artifact" \
-  && expect ok "AC14 the scanner steps are cache's: a change there does not change the verdict" "" callers "$work/c16.yml"
 # ---- nosource: no step of Build or Rebuild runs source code outside melange (sandboxed-build rule 1) ----------------
 # The stage, helper and Witness shell scripts are held as exact text (line 1 included); the other closure files are
 # followed for what they start.
@@ -3346,8 +3161,6 @@ BASE = {"bin/build-stage-assemble.sh",
         "bin/vex-index.py", "bin/vex-index-test.sh", "bin/chain-build-wiring-test.sh", "bin/chain-test-harness.py", "bin/chain-test-shape.py", ".github/policy/chain-scripts.json",
         "bin/check-file-allowlist.sh"}      # the allowlist only names the file (it admits it as a repository file; it runs nothing)
 RUN, TEST = "bin/vex-live-run.sh", "bin/vex-live-test-test.sh"
-RESCAN = ".github/workflows/main-candidate-rescan.yml"      # the daily rescan (cache#489, handoff 0521) attaches our OpenVEX to its own SCRATCH copies of the candidates (never a published version; its vex-attach job pushes only candidate and fixture tags to the scratch package, judged by bin/panel-wiring-test.sh): in that one file a line naming vex-index is a comment or a line of the vex-attach job, once each
-PANEL = "bin/panel-wiring-test.sh"      # the test that judges the rescan's vex-attach job quotes its calls as needles and mutation fixtures (data, never run as the tool), so it may name vex-index
 RUN_CALL = 'python3 "$GITHUB_WORKSPACE/bin/vex-index.py" layout --layout scout-fixture --vex scout-fixture.vex.json >/dev/null || return 1'
 VI_RESULT_LINES = ('check("wrap-index: the real attestation tool accepts the wrapped layout and makes the final index from it", vi_run.returncode == 0, vi_run.stderr[-300:])',
                    'check("scout-vex: the attached document passes the attestation tool\'s own OpenVEX check (the tool is run, never loaded into this process)", vi_run.returncode == 0, vi_run.stderr[-300:])')
@@ -3370,18 +3183,6 @@ def stray(root):
             if not os.path.isfile(path):
                 continue
             text = open(path, errors="replace").read()
-            if os.path.relpath(path, root) == PANEL:
-                continue
-            if os.path.relpath(path, root) == RESCAN:
-                nl = [ln.strip() for ln in text.splitlines() if "vex-index" in ln]
-                try:      # cache#561 ruling: every line once, and the calls only inside jobs.vex-attach
-                    va = ((yaml.safe_load(text) or {}).get("jobs") or {}).get("vex-attach") or {}
-                    inside = {l.strip() for st in (va.get("steps") or []) for l in (st.get("run") or "").splitlines()}
-                except (yaml.YAMLError, AttributeError):
-                    inside = None
-                if inside is None or len(nl) != len(set(nl)) or not all(ln.startswith("#") or ln in inside for ln in nl):
-                    named.add(os.path.relpath(path, root))
-                continue
             if "vex-index" in text:
                 named.add(os.path.relpath(path, root))
     for d, dirs, files in os.walk(root):      # a link to the tool is the tool: looked for in every folder, the skipped prose ones too
@@ -3472,26 +3273,11 @@ vim k4 "REQ-REL-010-AC4 a Go file under tools/requirements (a skipped name below
 vim k5 "REQ-REL-010-AC4 a script under bin/docs (a skipped name below the top level) running the tool is refused" bin/docs/attach.sh '' $'python3 bin/vex-index.py layout --layout "$CANDIDATE_DIR/images/production" --vex v.json\n'
 vim k6 "REQ-REL-010-AC4 loading the tool in the live-test test file from the path the allowed subprocess line holds (r.args[1]) is refused" bin/vex-live-test-test.sh '' $'\nM = load("m", r.args[1])\n'
 vim k7 "REQ-REL-010-AC4 an importlib spec on a path variable in the live-test test file is refused" bin/vex-live-test-test.sh '' $'\nsp = importlib.util.spec_from_file_location("z", os.path.join(root, "bin", NAME))\n'
-vimok() { # vimok NAME LABEL FILE NEW   (the scope function must find NOTHING stray)
-  local d="$work/vimok-$1"; rm -rf "$d"; mkdir -p "$d/bin" "$d/.github/workflows" "$d/.github/policy"
-  cp "$root/bin/vex-live-run.sh" "$root/bin/vex-live-test-test.sh" "$d/bin/"
-  printf '%s' "$4" > "$d/$3"
-  if python3 -c 'import sys; exec(open(sys.argv[1]).read()); b = stray(sys.argv[2]); print(b, file=sys.stderr); sys.exit(0 if not b else 1)' "$work/vi-named.py" "$d" 2>/dev/null; then ok "$2"; else bad "$2"; fi
-}
-# the daily rescan (main-candidate-rescan.yml, cache#489, handoff 0521) attaches our OpenVEX to its own scratch copies of the candidates (never a published version): in THAT file, and only there, a line naming
-# vex-index is named only once per line and only inside jobs.vex-attach
-RS=.github/workflows/main-candidate-rescan.yml
 RSHEAD=$'jobs:\n  vex-attach:\n    steps:\n      - run: |\n'
 R2=$'          python3 bin/vex-index.py layout --layout /tmp/layout/fixture-ours --vex /tmp/attach/selfcheck-ours.json\n'
-R1=$'          python3 bin/vex-index.py verify-layout --layout /tmp/layout/fixture-ours --vex /tmp/attach/selfcheck-ours.json --base-digest "${before}"\n'
-vimok r1 "REQ-REL-010-AC4 the daily rescan's reviewed vex-index lines (the fixture calls on a scratch layout), once each inside jobs.vex-attach, are admitted in main-candidate-rescan.yml only" $RS "$RSHEAD$R1$R2"
-vim r4 "REQ-REL-010-AC4 a reviewed rescan line in another workflow file is refused" .github/workflows/other.yml '' "$RSHEAD$R2"
-vim r8 "REQ-REL-010-AC5 a reviewed rescan line twice (once more than reviewed) is refused (cache#561 ruling: each admitted line exactly once)" $RS '' "$RSHEAD$R2$R2"
-vim r9 "REQ-REL-010-AC5 a reviewed rescan line inside a job other than vex-attach is refused (R2 probe: the line steered at a published copy in panel-scout)" $RS '' "$RSHEAD$R2"$'  panel-scout:\n    steps:\n      - run: |\n'"$R1"
-PT=bin/panel-wiring-test.sh
+vim r4 "REQ-REL-010-AC4 a workflow file that names the tool is refused (no workflow attaches a VEX document now)" .github/workflows/other.yml '' "$RSHEAD$R2"
 R3=$(printf '%s\n' '        if "vex-index" in att[0].get("run", ""):'); R3="$R3"$'\n'
-vimok r5 "REQ-REL-010-AC4 the panel wiring test's reviewed lines that name the tool (its checks and one mutation fixture) are admitted in bin/panel-wiring-test.sh only" $PT "$R3"
-vim r7 "REQ-REL-010-AC4 the panel wiring test's reviewed needle line in another test file is refused" bin/other-wiring-test.sh '' "$R3"
+vim r7 "REQ-REL-010-AC4 a test file that names the tool in a needle line is refused" bin/other-wiring-test.sh '' "$R3"
 # a link to the tool is the tool: refused wherever it sits
 ld="$work/vim-link"; rm -rf "$ld"; mkdir -p "$ld/bin" "$ld/.github/workflows" "$ld/.github/policy"; cp "$root/bin/vex-live-run.sh" "$root/bin/vex-live-test-test.sh" "$ld/bin/"
 printf 'x\n' > "$ld/bin/vex-index.py"; ln -s vex-index.py "$ld/bin/attach.py"
@@ -3523,7 +3309,6 @@ then ok "REQ-REL-010-AC4/AC5 a script row without a runs list is no runner of bi
 else bad "REQ-REL-010-AC4/AC5 the runs-row check on rows without runs or with a foreign runner"
 fi
 expect ok "005-AC5 the real release.yml chain jobs" "" graph "$root/.github/workflows/release.yml"
-expect ok "AC14 the real main-candidate-rescan.yml calls release.yml in snapshot mode and nothing else" "" callers "$root/.github/workflows/main-candidate-rescan.yml"
 expect ok "AC11/005-AC6 release.yml does not name apko in a run line (Build and Rebuild run the one assemble script)" "" lockflow \
        "$root/.github/workflows/release.yml"
 label="AC1 the real workflow directory: no file added beyond persona-uat.yml and full-suite.yml, no stage-*.yml file left"

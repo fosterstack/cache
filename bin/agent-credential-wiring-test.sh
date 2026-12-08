@@ -13,14 +13,7 @@ tree = sys.argv[2]
 bad = []
 # (SEC-157-02 B): repository-wide, the jobs that may reach the agent environment, the App's secrets, the token action,
 # every secret (toJSON) or inherited secrets are exactly these; a new consumer must come through review and be listed.
-ALLOWED = {("auditor.yml", "audit"),
-           ("auditor.yml", "panel-probe"), ("wolfi-refresh.yml", "refresh"),
-           ("main-candidate-rescan.yml", "panel-scout"),
-           ("main-candidate-rescan.yml", "panel-google"),  # the release.yml promotion job (scans) is gone: Check holds no secret (PR 3), Release is the release job (PR 4)
-           # the records sweep (handoff 0681), moved from the removed dependabot-reviewer.yml with the same power: mints the
-           # auditor App's token (contents write, this repository) to add the vendored tree and provenance records to a
-           # dependency-bump branch; schedule only, on the default branch, in the agent environment
-           ("auditor.yml", "vendor-records"),
+ALLOWED = {("wolfi-refresh.yml", "refresh"),
            # release.yml's cut job (the hotfix start pushes its signed tag, REQ-REL-018-AC3); the merge job is no longer here: it has its own App in the environment release-merge (REQ-REL-017-AC15)
            ("release.yml", "cut"),
            # the release's scan job (REQ-REL-017-AC18): scans in the environment agent because Google is reached only through the

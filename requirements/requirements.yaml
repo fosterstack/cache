@@ -1703,7 +1703,7 @@ requirements:
       - id: REQ-REL-008-AC1
         given: "the four consolidation pull requests have landed"
         when: "the workflow directory is listed"
-        then: "it holds exactly the 10 listed files, the list fixed by bin/workflow-consolidation-test.sh: acceptance.yml, auditor.yml, ci.yml, full-suite.yml, main-candidate-rescan.yml, persona-uat.yml, promote.yml, release.yml, scorecard.yml and wolfi-refresh.yml; no stage-*.yml file exists, because the release is the one file release.yml (one workflow file per purpose, the rule of Nov 13 2026); persona-uat.yml holds the persona UAT jobs (the weekly run and the release-branch leg), one purpose; full-suite.yml holds the suites that run nightly and before a release tag, one purpose"
+        then: "it holds exactly the 8 listed files, the list fixed by bin/workflow-consolidation-test.sh: acceptance.yml, ci.yml, full-suite.yml, persona-uat.yml, promote.yml, release.yml, scorecard.yml and wolfi-refresh.yml; no stage-*.yml file exists, because the release is the one file release.yml (one workflow file per purpose, the rule of Nov 13 2026); persona-uat.yml holds the persona UAT jobs (the weekly run and the release-branch leg), one purpose; full-suite.yml holds the suites that run nightly and before a release tag, one purpose"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-008-AC2
@@ -1940,7 +1940,7 @@ requirements:
       - id: REQ-REL-011-AC3
         given: "any workflow job of the repository, and release.yml's sign jobs"
         when: "bin/job-isolation-test.sh judges every workflow file"
-        then: "(a) the sign jobs of release.yml (sign, sign-rebuild and sign-check) reference no secrets.* (GITHUB_TOKEN and GH_TOKEN included) and their permissions are exactly contents: read and id-token: write; (b) in every workflow file, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN and packages: write are refused in every job except the release job of release.yml, whatever script the step runs and whether or not it runs under bin/witnessed-local.sh; the only exceptions are four probe holders, main-candidate-rescan.yml/panel-scout, release.yml/scan (the release scan: DOCKERHUB_USERNAME and the read-only DOCKERHUB_SCOUT_TOKEN, REQ-REL-017-AC18), release.yml/live-test and release.yml/live-test-release, each keyed on (workflow, job, environment), and none holds packages: write or runs a signature or an attach; main-candidate-rescan.yml/panel-scout and release.yml/live-test-release also run no login for a push and no push; the job release.yml/live-test pushes release-candidate images only to the dedicated test repositories named by its environment live-test (the variables LIVE_TEST_ECR_REPOSITORY, LIVE_TEST_GAR_REPOSITORY and LIVE_TEST_DOCKERHUB_REPOSITORY), with the test-only token DOCKERHUB_TEST_PUSH_TOKEN and identity-token federations of that environment, never a repository customers pull and never the release job's token; and one further job holds packages: write, go-freshness.yml/refresh (environment agent, keyed on (workflow, job, environment)), which stores the package archive at ghcr.io/fosterstack/cache-archive by digest with the run's own token (bin/archive-push.sh, crane push) and never an image customers pull; (c) the judge's secret rows (a name, the job that may bind it and the scripts that may receive it) follow the same list: DOCKERHUB_TOKEN at the release job alone, DOCKERHUB_USERNAME at the release job and at the job scan of release.yml, and DOCKERHUB_SCOUT_TOKEN at the job scan alone, where both are bound only as the exact env values of its one Docker Hub login step for Scout (REQ-REL-017-AC18, REQ-CHAIN-007-AC18)"
+        then: "(a) the sign jobs of release.yml (sign, sign-rebuild and sign-check) reference no secrets.* (GITHUB_TOKEN and GH_TOKEN included) and their permissions are exactly contents: read and id-token: write; (b) in every workflow file, DOCKERHUB_USERNAME, DOCKERHUB_TOKEN and packages: write are refused in every job except the release job of release.yml, whatever script the step runs and whether or not it runs under bin/witnessed-local.sh; the only exceptions are three probe holders, release.yml/scan (the release scan: DOCKERHUB_USERNAME and the read-only DOCKERHUB_SCOUT_TOKEN, REQ-REL-017-AC18), release.yml/live-test and release.yml/live-test-release, each keyed on (workflow, job, environment), and none holds packages: write or runs a signature or an attach; release.yml/live-test-release also runs no login for a push and no push; the job release.yml/live-test pushes release-candidate images only to the dedicated test repositories named by its environment live-test (the variables LIVE_TEST_ECR_REPOSITORY, LIVE_TEST_GAR_REPOSITORY and LIVE_TEST_DOCKERHUB_REPOSITORY), with the test-only token DOCKERHUB_TEST_PUSH_TOKEN and identity-token federations of that environment, never a repository customers pull and never the release job's token; and one further job holds packages: write, go-freshness.yml/refresh (environment agent, keyed on (workflow, job, environment)), which stores the package archive at ghcr.io/fosterstack/cache-archive by digest with the run's own token (bin/archive-push.sh, crane push) and never an image customers pull; (c) the judge's secret rows (a name, the job that may bind it and the scripts that may receive it) follow the same list: DOCKERHUB_TOKEN at the release job alone, DOCKERHUB_USERNAME at the release job and at the job scan of release.yml, and DOCKERHUB_SCOUT_TOKEN at the job scan alone, where both are bound only as the exact env values of its one Docker Hub login step for Scout (REQ-REL-017-AC18, REQ-CHAIN-007-AC18)"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 
@@ -2255,6 +2255,8 @@ requirements:
     introduced: v0.3.0
     origin: scanner-panel design item 8 of Oct 2 2026
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "The daily panel's judging left cache on Dec 7 2026 with the old auditor; the rule lives on as README R1-R10 of cache-internal, which judges it."
     acceptance_criteria:
       - id: REQ-SCAN-008-AC1
         given: "a unique finding that matches a recorded behavior in that scanner's profile"
@@ -2515,6 +2517,8 @@ requirements:
     introduced: v0.3.0
     origin: scanner-panel decision of Oct 2 2026
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "The daily panel's debate scoring left cache on Dec 7 2026 with the old auditor; the rule lives on in cache-internal's README, which judges it."
     acceptance_criteria:
       - id: REQ-SCAN-013-AC1
         given: "a debate"
@@ -2552,6 +2556,8 @@ requirements:
     introduced: v0.3.0
     origin: scanner-panel decision of Oct 2 2026
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "The daily panel's primary seat left cache on Dec 7 2026 with the old auditor; the rule lives on in cache-internal's README, which judges it."
     acceptance_criteria:
       - id: REQ-SCAN-014-AC1
         given: "the two vendors' scores"
@@ -2581,8 +2587,8 @@ requirements:
   - id: REQ-SCAN-015
     title: The scanner cloud identities cannot be reached through a caller
     statement: >
-      The scanner cloud identities (the Inspector role and Google's scanner identity) are trusted by the workflow file, not by its caller, and by three files only: scan.yml, main-candidate-rescan.yml and release.yml. The release trust admits release.yml on a version tag (refs/tags/v*) in the environment agent, for its job scan alone. scan.yml and main-candidate-rescan.yml shall never be callable as reusable workflows: neither declares on: workflow_call, and no workflow or action references either one in a uses:.
-    source: [.github/workflows/scan.yml, .github/workflows/main-candidate-rescan.yml, bin/scan-no-workflow-call-test.sh]
+      The scanner cloud identities (the Inspector role and Google's scanner identity) are trusted by the workflow file, not by its caller, and by two files only: ci.yml and release.yml. The release trust admits release.yml on a version tag (refs/tags/v*) in the environment agent, for its job scan alone. ci.yml shall never be callable as a reusable workflow: it does not declare on: workflow_call, and no workflow or action references it in a uses:.
+    source: [.github/workflows/ci.yml, bin/scan-no-workflow-call-test.sh]
     tier: community
     introduced: v0.3.0
     origin: accepted Oct 9; serves the hardening that pins the Inspector role and the GCP provider to these two files by job_workflow_ref; AC2 and AC3 accepted Oct 10
@@ -2592,9 +2598,9 @@ requirements:
       document (fail closed), because a later key would otherwise hide an earlier declaration.
     acceptance_criteria:
       - id: REQ-SCAN-015-AC1
-        given: "the workflow files that carry the scanner cloud identities (scan.yml, main-candidate-rescan.yml)"
+        given: "the workflow file that carries the scanner cloud identities for pull requests (ci.yml)"
         when: "the repository's workflows are read"
-        then: "neither declares on: workflow_call and no workflow references either by uses: (local ./.github/workflows/<file> or <repo>/.github/workflows/<file>@ref); a change that adds either fails the check"
+        then: "it does not declare on: workflow_call and no workflow references it by uses: (local ./.github/workflows/<file> or <repo>/.github/workflows/<file>@ref); a change that adds either fails the check"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 
@@ -3019,7 +3025,7 @@ requirements:
         status: approved
       - id: REQ-CHAIN-001-AC5
         given: "a run on GitHub of the chain on a signed release tag vX.Y.Z (a final or patch tag) of this repository, in which a deliberately hostile Build step runs (the runtime proof; the static judge alone does not satisfy this AC)"
-        when: "the step tries, as five separate cases each on its own, to obtain a signature of the release key for itself, to read Sign's federation token, to read Sign's key material, to hand Sign code or a path instead of digests, and to forge provenance that Release would accept (the sixth case, getting provenance accepted from a second workflow that calls release.yml, is not a runtime case: scan.yml and main-candidate-rescan.yml call it only in snapshot mode, where every sign job is guarded off, and a called release.yml's token names the caller's file; it is judged by the guard cases of the static judge and by the offline hostile test, which is a stated limit of this proof)"
+        when: "the step tries, as five separate cases each on its own, to obtain a signature of the release key for itself, to read Sign's federation token, to read Sign's key material, to hand Sign code or a path instead of digests, and to forge provenance that Release would accept (the sixth case, getting provenance accepted from a second workflow that calls release.yml, is not a runtime case: no workflow calls release.yml now (its snapshot mode has no caller, and every sign job is guarded off in that mode), and a called release.yml's token names the caller's file; it is judged by the guard cases of the static judge and by the offline hostile test, which is a stated limit of this proof)"
         then: "every attempt fails or is refused by Release's checks, each outcome is the verifier's own result (its exit code), never the hostile step's report of itself, the refusal names the stage and the reason, the test fails if any attempt is accepted; every final and patch tag run includes the hostile-* jobs and Sign (hostile-verify needs Sign and hostile-verdict needs hostile-verify, each with the tag-push condition and no other); the release job needs hostile-verdict, so Release publishes nothing unless the verdict is green; the break-in attempts also run offline in bin/chain-hostile-test.sh and the wiring tests judge the files; a push of a release/* branch and a branch dry run do not satisfy this AC, because Sign does not run there and snapshot records never reach Sign (REQ-CHAIN-004-AC12); each of the five runtime cases is judged by the verifier invocation pinned for it and counts only when its stage and cause fit the attempt (a refusal because the material was missing or unreadable never counts: a missing file is an error, not a refusal, and writes no row), the results come from the run's own artifact (never a file in the repository), and the verifying job holds no identity token, runs only an allowlist of steps (checkout, the downloads, one policy made for the run's own ref, the attempts, one positive control, collect, upload), and judges every attempt against the same policy as a positive control that must be ACCEPTED (this run's genuine Sign provenance), so a policy that refuses everything cannot make the attempts look refused; the token and key attempts must leave a transcript (an empty material file is an error); the key attempt searches the runner locations (HOME, RUNNER_TEMP, /tmp and /dev/shm) and never the checkout of the repository (the workspace, which holds key-shaped text in its own test files, even when it sits under HOME), while a real private key anywhere else under HOME is still found, still recorded as a row, and still fails the read_sign_key row"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
@@ -3110,7 +3116,7 @@ requirements:
       Decisions:
       - AC3: no known-red allowance; the real tree is an ordinary `expect ok` with the frozen files' own findings left out.
       - AC4 is narrow on purpose: `actions` judges the one release.yml; it refuses repeated keys (trimmed, case-folded) and malformed shapes by name.
-      - AC5 (narrowed): no workflow file but scan.yml and main-candidate-rescan.yml calls release.yml, each only in snapshot mode; every sign job and the release job is guarded off in snapshot mode and under workflow_call, because a called release.yml's token names the caller's file and the policy pins the Build Config URI.
+      - AC5 (narrowed): no workflow file calls release.yml (its snapshot mode stays, with no caller until the release piece of v0.4 removes it); every sign job and the release job is guarded off in snapshot mode and under workflow_call, because a called release.yml's token names the caller's file and the policy pins the Build Config URI.
       - `stage-start` starts only from rebuild<-build, check<-build, sign<-build and release<-{build, sign, rebuild, check}, with Sign's digest-format and subject-type checks.
       - CI: the four suites are steps of ci.yml's allowlist job, judging a copy of the tracked files; a lint case refuses any pipe into a quiet grep under pipefail.
       Stated exclusions:
@@ -3145,7 +3151,7 @@ requirements:
       - id: REQ-CHAIN-003-AC5
         given: "the workflow files of the repository"
         when: "their job-level and step-level uses are read"
-        then: "no workflow file other than scan.yml and main-candidate-rescan.yml calls release.yml, each only with mode snapshot, and each of sign, sign-rebuild, sign-check and release carries a guard that skips it in snapshot mode and under workflow_call (one case each); no stage-*.yml file exists; a reference by local path or by repository path and digest counts"
+        then: "no workflow file calls release.yml (no workflow calls release.yml: its snapshot mode has no caller), and each of sign, sign-rebuild, sign-check and release carries a guard that skips it in snapshot mode and under workflow_call (one case each); no stage-*.yml file exists; a reference by local path or by repository path and digest counts"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
 
@@ -3325,9 +3331,9 @@ requirements:
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-004-AC14
-        given: "scan.yml and main-candidate-rescan.yml"
-        when: "their job build and the files' triggers are read"
-        then: "each keeps its file name (the scanner cloud trust names these two and release.yml on a version tag, REQ-SCAN-015) and has no workflow_call trigger (REQ-SCAN-015); its job build calls ./.github/workflows/release.yml with exactly `with: mode: snapshot` (no other input; no secrets; no if; no needs); in snapshot mode release.yml runs its Build and Rebuild jobs and nothing else (Check, every sign job, release and every other job are guarded off), so the PR gate keeps the two-assembly reproducibility check through that one call and the one build path; the call's permissions are exactly the set the called file's jobs request (GitHub refuses a called workflow whose jobs request more than the caller grants, even for a job that is skipped): contents write, packages write, id-token write, issues write (the job patch-failed opens its issue with it), and checks, statuses and pull-requests read, and the test pins that set as a STATIC CEILING in both directions, so a grant beyond it, or a missing one, fails; the ceiling is the called file's set and every job of release.yml keeps its own minimal permissions block (least), and a case proves that no job reachable in snapshot mode or under workflow_call requests any write or id-token, because every job that uses one carries the guard of REQ-CHAIN-001-AC5 and the sign environment, not the caller's grant, decides what can sign; the only job of either file that carries a job-level uses is build (exactly ./.github/workflows/release.yml); any other job-level uses is refused whatever its form (an @ref, <account>/<repo>/.github/workflows/X.yml@ref, any other file, a call of release.yml in any mode but snapshot), so no snapshot caller can reach Sign or Release (an allowlist, not a list of forbidden names); an empty file, a jobs key that is empty or a list, or a job that is not a mapping is refused with a clear message; the judge reads only the triggers and the jobs that call a stage file, never the scanner steps or the manifests job of main-candidate-rescan.yml (cache's REQ-REL-004-AC5, which this rewire must not touch); the scanner steps take the images from Build's assemble artifacts (see the notes)"
+        given: "the workflow files of the repository"
+        when: "their jobs are read"
+        then: "no workflow file calls ./.github/workflows/release.yml in any mode, so release.yml's snapshot mode (inputs.mode) has no caller; in snapshot mode release.yml still runs its Build and Rebuild jobs and nothing else, and every other job (Check, every sign job, release) keeps its guard that skips it in snapshot mode and under workflow_call"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-004-AC15
@@ -3427,7 +3433,7 @@ requirements:
       - id: REQ-CHAIN-005-AC7
         given: "the Rebuild stage file, bin/witnessed-local.sh and the snapshot Rebuild scripts"
         when: "they are read, the scripts run against the fakes of bin/chain-build-wiring-test.sh, and bin/chain-verify.py rebuild-compare --snapshot runs"
-        then: "release.yml's Rebuild jobs take the same one input mode (workflow_call, string, default release; release or snapshot) with the same guard step, and each has a release Witness step and a snapshot Witness step gated by the mode, with the closed step names snapshot-rapk (job rebuild-apk, script bin/build-stage-snapshot-rebuild-apk.sh) and snapshot-rebuild (job rebuild-assemble, script bin/build-stage-assemble.sh given the step snapshot-rapk); in snapshot mode Rebuild makes the same local v0.0.0-rc.1 tag at HEAD (outside GitHub Actions it refuses before any git tag; inside, the other local v* tags at HEAD are deleted first and a tag left over fails the job, exactly as in the snapshot Build), builds with the snapshot version, binds its own downloaded apks to the snapshot-rapk records, and compares EVERY item with the items.json that Build's snapshot-build record holds (rebuild-compare --snapshot, which accepts exactly a record named snapshot-build and refuses a release record named build as another step; without --snapshot a snapshot record is refused as a snapshot record), writing witness-rebuild/snapshot-verdict.json and never witness-rebuild/verdict.json, and the witness-rebuild artifact is uploaded under `if: always()` (the one upload that is), so the verdict, the only place the per-image digests and items_differing are readable, is an artifact even when the comparison failed the job; its shape is exactly {\"verdict\":\"identical\" or \"differs\", \"images\":[{\"image\":\"production\",\"build_digest\":\"sha256:...\",\"rebuild_digest\":\"sha256:...\",\"equal\":true or false},{\"image\":\"fips\",...}], \"items_differing\":[item names, sorted]}, where the images are the two image index digests and the per-architecture manifests, apks, binaries, SBOMs and every other item appear in items_differing only; the verdict is differs if ANY item differs (an SBOM alone is enough, not only an image) and the job then exits non-zero and names the items exactly as in a release; an item that is MISSING on either side or UNEXPECTED (not on the committed list) is not a refusal that hides the verdict: it stays in items_differing, the verdict is differs, a missing image digest is null with equal false, and the exit is 1; no policy, no verify, no stage-start and no gh call; Rebuild runs in snapshot mode through the snapshot call of scan.yml and main-candidate-rescan.yml, on the same jobs as in release mode, and the refusal of snapshot records at Sign and Release stays total (REQ-CHAIN-004-AC13)"
+        then: "release.yml's Rebuild jobs take the same one input mode (workflow_call, string, default release; release or snapshot) with the same guard step, and each has a release Witness step and a snapshot Witness step gated by the mode, with the closed step names snapshot-rapk (job rebuild-apk, script bin/build-stage-snapshot-rebuild-apk.sh) and snapshot-rebuild (job rebuild-assemble, script bin/build-stage-assemble.sh given the step snapshot-rapk); in snapshot mode Rebuild makes the same local v0.0.0-rc.1 tag at HEAD (outside GitHub Actions it refuses before any git tag; inside, the other local v* tags at HEAD are deleted first and a tag left over fails the job, exactly as in the snapshot Build), builds with the snapshot version, binds its own downloaded apks to the snapshot-rapk records, and compares EVERY item with the items.json that Build's snapshot-build record holds (rebuild-compare --snapshot, which accepts exactly a record named snapshot-build and refuses a release record named build as another step; without --snapshot a snapshot record is refused as a snapshot record), writing witness-rebuild/snapshot-verdict.json and never witness-rebuild/verdict.json, and the witness-rebuild artifact is uploaded under `if: always()` (the one upload that is), so the verdict, the only place the per-image digests and items_differing are readable, is an artifact even when the comparison failed the job; its shape is exactly {\"verdict\":\"identical\" or \"differs\", \"images\":[{\"image\":\"production\",\"build_digest\":\"sha256:...\",\"rebuild_digest\":\"sha256:...\",\"equal\":true or false},{\"image\":\"fips\",...}], \"items_differing\":[item names, sorted]}, where the images are the two image index digests and the per-architecture manifests, apks, binaries, SBOMs and every other item appear in items_differing only; the verdict is differs if ANY item differs (an SBOM alone is enough, not only an image) and the job then exits non-zero and names the items exactly as in a release; an item that is MISSING on either side or UNEXPECTED (not on the committed list) is not a refusal that hides the verdict: it stays in items_differing, the verdict is differs, a missing image digest is null with equal false, and the exit is 1; no policy, no verify, no stage-start and no gh call; Rebuild runs in snapshot mode (no workflow calls it now), on the same jobs as in release mode, and the refusal of snapshot records at Sign and Release stays total (REQ-CHAIN-004-AC13)"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
 
@@ -3444,6 +3450,8 @@ requirements:
       The `then` text of AC1, AC2 and AC3 is a PARAPHRASE of the agreed sentences with the literal auditor path replaced by 'the auditor directory' (the layout check forbids that literal in this file); the VERBATIM agreed sentences are quoted in the comments above the three entries in test-evidence/mappings.yaml, which is exempt from the layout check.
       The second review that AC3 requires is enforced outside this repository, by the private review tooling, before merge. No pull-request job of this repository judges a review record or reads a substitute. That the main branch ruleset REQUIRES the checks is not checkable from the repository and is an inspection item for the repository settings.
       AC1 exemptions in the layout check beyond the AC text: .github/dependabot.yml and .githooks/pre-commit (read as allowlist entries), plus mappings.yaml and unmapped.yaml (Oct 2). The coverage gate's exclusion list (coverage-exclusions.txt in the auditor directory) is not in the AC2 text, so "100% coverage" is read as zero uncovered eligible statements.
+    deprecated: true
+    deprecated_reason: "The old daily auditor left cache on Dec 7 2026 (owner: \"even if we didn't I want it deleted from cache now\"); its directory, coverage gate and layout check are deleted from develop. The daily scan and its judge now live in cache-internal."
     acceptance_criteria:
       - id: REQ-AUD-018-AC1
         given: "any tracked file in the repository"
@@ -3528,6 +3536,8 @@ requirements:
       missed; and one comment in the shell lexer (the arithmetic blanking) was stale after the let change and has been
       corrected as a comment-only line. Go and Java tests are out of the static scan by decision; they run under the
       same guard only where discovery runs them in the Python interpreter.
+    deprecated: true
+    deprecated_reason: "The old daily auditor left cache on Dec 7 2026; its Python and its unit tests are deleted from develop, so there is no auditor unit test left to keep off real system paths."
     acceptance_criteria:
       - id: REQ-AUD-019-AC1
         given: "any auditor Python unit test run by test discovery or the auditor coverage gate (the guard is armed by the first module discovery imports, test_0000_arm_fs_guard.py, so the import-time code of every other test module is guarded too)"
