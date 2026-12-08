@@ -106,6 +106,8 @@ log({"cmd": cmd, "args": args, "kind": "read" if method == "GET" else "write", "
      "fields": fields})
 pkg = "orgs/fosterstack/packages/container/cache-candidates/versions"
 if p == pkg and method == "GET": say(json.dumps(st["versions"]), jq)
+if p == "repos/fosterstack/cache/actions/workflows/promote.yml/runs" and method == "GET":
+    say(json.dumps({"workflow_runs": st["runs"]}), jq)
 if p.startswith(pkg + "/") and method == "DELETE":
     if p[len(pkg) + 1:] in map(str, st["fail_versions"]): die("cannot delete version (HTTP 422)")
     keep = [v for v in st["versions"] if str(v["id"]) != p[len(pkg) + 1:]]
@@ -149,7 +151,8 @@ for prog in ("skopeo", "gh"):
     os.chmod(f, 0o755)
 # git is real; every call is noted, and a push is refused, since tags may go only through gh
 f = os.path.join(BIN, "git")
-open(f, "w").write('#!/bin/bash\necho "$*" >> "$STUB_LOG.git"\nfor a in "$@"; do\n  [ "$a" = push ] && { echo push >> "$STUB_LOG.push"; exit 97; }\n'
+open(f, "w").write('#!/bin/bash\necho "$*" >> "$STUB_LOG.git"\nfor a in "$@"; do\n'
+                   '  [ "$a" = push ] && { echo push >> "$STUB_LOG.push"; exit 97; }\n'
                    'done\nexec %s "$@"\n' % REALGIT)
 os.chmod(f, 0o755)
 GENV = {"PATH": os.environ["PATH"], "HOME": tmp, "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1",
@@ -166,7 +169,7 @@ def scene(state=None):
          "state": os.path.join(c, "state.json"), "out": os.path.join(c, "output")}
     os.makedirs(s["cwd"]); os.makedirs(s["fix"]); open(s["log"], "w").close()
     base = {"branches": {}, "version_at": {}, "prs": [], "versions": [], "tags": {}, "fail_delete": [],
-            "fail_versions": []}
+            "fail_versions": [], "runs": []}
     json.dump({**base, **(state or {})}, open(s["state"], "w"))
     return s
 def calls(s, cmd):
@@ -276,10 +279,14 @@ def candidates(jn, ac, want_needs, want_if):
     if A.get("runs-on") != "${{ matrix.os }}": B(ac + " runs-on", "runs-on is %s" % A.get("runs-on"))
     if sorted(needs(A)) != sorted(want_needs): B(ac + " needs", "needs are %s, want %s" % (needs(A), want_needs))
     if cond(A) != want_if: B(ac + " if", "condition is %s, want %s" % (cond(A), want_if))
-    if A.get("permissions") != {"contents": "read", "packages": "read"}: B(ac + " permissions", "permissions are %s" % A.get("permissions"))
+    if A.get("permissions") != {"contents": "read", "packages": "read"}:
+        B(ac + " permissions", "permissions are %s" % A.get("permissions"))
     co = next((x for x in steps(A) if str(x.get("uses", "")).startswith("actions/checkout@")), None)
-    if co is None or "ref" in (co.get("with") or {}):
-        B(ac + " checkout ref", "the job needs a checkout with no ref: it runs its own commit's script")
+    cw = (co.get("with") or {}) if co else {}
+    if co is None or cw.get("ref") != plan_out("commit") or cw.get("persist-credentials") != "false":
+        B(ac + " checkout ref", "the job needs a checkout of the promoted commit (ref %s) with persist-credentials "
+          "false, so a release branch's candidate is tested with that release's own scripts: %s"
+          % (plan_out("commit"), cw))
     if "bin/check-acceptance.sh" not in run(A): B(ac + " check-acceptance", "bin/check-acceptance.sh is not run")
     for t in ("go test", "pytest", "npm test", "persona-uat.py", "make test", "bats "):
         if t in run(A): B(ac + " other test", "runs " + t)
@@ -472,35 +479,54 @@ def ac8():
 # ---- AC9: the cleanup job: its step runs with stub gh and no git repository ----
 PKG, RP = "orgs/fosterstack/packages/container/cache-candidates/versions", "repos/fosterstack/cache/"
 GETS = {RP + "git/matching-refs/tags", RP + "git/ref/heads/develop", RP + "git/matching-refs/heads/release",
-        RP + "git/matching-refs/heads/hotfix", PKG}
+        RP + "git/matching-refs/heads/hotfix", RP + "actions/workflows/promote.yml/runs", PKG}
 def T(c, v="0.4.0", fips=False): return "%s-g%s%s" % (v, c * 12, "-fips" if fips else "")
-def cleanup_case(st, branches, tags, versions, fail_tags=(), fail_versions=()):
-    """branches and tags map a name to one hex digit, the commit sha being that digit 40 times; versions are (id, tags)"""
+def dg(i): return "sha256:%064x" % i
+def cleanup_case(st, branches, tags, versions, fail_tags=(), fail_versions=(), runs=()):
+    """branches and tags map a name to one hex digit, the commit sha being that digit 40 times; versions are
+    (id, tags) or (id, tags, ids of the platform versions its image index names); a version's name is dg(id); runs are
+    (status, hex digit) of Promote runs; every tagged version is an image index, so it gets a manifest fixture"""
+    vs = [(v + ([],))[:3] for v in versions]
     s = scene({"branches": {b: {"sha": c * 40, "version": ""} for b, c in branches.items()},
                "tags": {t: c * 40 for t, c in tags.items()}, "fail_delete": list(fail_tags),
                "fail_versions": list(fail_versions),
-               "versions": [{"id": i, "metadata": {"container": {"tags": t}}} for i, t in versions]})
+               "runs": [{"status": x, "head_sha": c * 40} for x, c in runs],
+               "versions": [{"id": i, "name": dg(i), "metadata": {"container": {"tags": t}}} for i, t, _ in vs]})
+    for i, t, kids in vs:
+        if t: manifest(s, CAND + "@" + dg(i), json.dumps({"manifests": [{"digest": dg(k)} for k in kids]}).encode())
     return go(st, s, {"REPO": "fosterstack/cache", "GH_TOKEN": "tok"}), s
+def idseq(s):
+    return [int(c["path"].rsplit("/", 1)[1]) for c in writes(s)
+            if c["method"] == "DELETE" and "/versions/" in c["path"]]
 def deleted(s):
-    out = {"tags": [], "ids": []}
+    out = {"tags": [], "ids": sorted(idseq(s))}
     for c in writes(s):
         if c["method"] == "DELETE" and "/git/refs/tags/" in c["path"]:
             out["tags"].append(c["path"].split("/tags/", 1)[1])
-        elif c["method"] == "DELETE" and "/versions/" in c["path"]: out["ids"].append(int(c["path"].rsplit("/", 1)[1]))
-    return {k: sorted(v) for k, v in out.items()}
-def cl_check(name, r, s, tags=None, ids=None):
-    """tags and ids None: the run need only be clean; otherwise it must end 0 and delete exactly these"""
+    out["tags"].sort()
+    return out
+def cl_check(name, r, s, tags=None, ids=None, before=()):
+    """tags and ids None: the run need only be clean; otherwise it must end 0 and delete exactly these, and each
+    (child, index) of before in that order"""
     if os.path.exists(s["log"] + ".git"): B("AC9 git", "%s: the step ran git" % name)
     if pushed(s): B("AC9 push", "%s: the step ran git push: tags go only through gh" % name)
     other = [label(c) for c in calls(s, "gh") if not (
         (c.get("method") == "GET" and c["path"].rstrip("/") in GETS)
         or (c.get("method") == "DELETE" and c["path"].startswith((RP + "git/refs/tags/", PKG + "/"))))]
     if other: B("AC9 calls", "%s: calls other than the allowed ones: %s" % (name, other))
+    sk = [c["args"] for c in calls(s, "skopeo")]
+    odd = [a for a in sk if a[:2] != ["inspect", "--raw"] or not a[-1].startswith("docker://%s@sha256:" % CAND)]
+    if odd: B("AC9 calls", "%s: skopeo calls other than inspect --raw of an index by digest: %s" % (name, odd))
     if tags is None: return
     if r.returncode != 0: B("AC9 run", "%s: %s" % (name, why(r))); return
     got = deleted(s)
     if got["tags"] != sorted(tags): B("AC9 tags", "%s: deleted tags %s, want %s" % (name, got["tags"], sorted(tags)))
-    if got["ids"] != sorted(ids): B("AC9 versions", "%s: deleted versions %s, want %s" % (name, got["ids"], sorted(ids)))
+    if got["ids"] != sorted(ids):
+        B("AC9 versions", "%s: deleted versions %s, want %s" % (name, got["ids"], sorted(ids)))
+    seq = idseq(s)
+    for ch, ix in before:
+        if ch in seq and ix in seq and seq.index(ch) > seq.index(ix):
+            B("AC9 order", "%s: version %d (platform) must go before its index %d: order %s" % (name, ch, ix, seq))
 def ac9():
     CL = J("cleanup")
     if sorted(needs(CL)) != ["acceptance-release", "personas"]: B("AC9 needs", "cleanup needs %s" % needs(CL))
@@ -546,21 +572,41 @@ def ac9():
                         [(1, [T(d_)]), (2, [T(d_, fips=True)]), (3, [old]), (4, [T(b, "0.3.0", True)])])
     cl_check("develop head without a tag", r, s, [old], [3, 4])
     # 6: a mixed scene, its rerun with nothing left, and a tag gh refuses to delete
+    # platform versions: 20 and 25 are named by doomed indexes 3 and 4 (25 by both), 21 by doomed 12, 26 by doomed 5,
+    # 22 by kept 1 and doomed 5 (stays), 28 by kept 8 and doomed 12 (stays), 27 is named but already gone, 29 and 7
+    # are untagged and named by none (never touched)
     def mixed(**kw):
         return cleanup_case(st, {"develop": d_, "release/v0.4": e_, "hotfix/x": f_},
             {T(d_): d_, T(e_): e_, T(f_, "0.3.1"): f_, ft: a, old: b, T(c): c, "v0.3.0": b, "1.2-gate": d_, "0.3.9": b},
-            [(1, [T(d_)]), (2, [T(d_, fips=True)]), (3, [ft]), (4, [T(a, "0.0.0", True)]), (5, [old, T(b, "0.3.0", True)]),
-             (6, ["v0.3.0"]), (7, []), (8, [T(d_), old]), (9, [old, "v0.3.0"]), (10, [T(e_)]),
-             (11, [T(f_, "0.3.1", True)]), (12, [T(c)]), (13, ["1.2-gate"]), (14, ["0.2.0-g" + "9" * 12]),
-             (15, [old, "1.2-gate"])], **kw)
+            [(1, [T(d_)], [22]), (2, [T(d_, fips=True)]), (3, [ft], [20, 25]), (4, [T(a, "0.0.0", True)], [25]),
+             (5, [old, T(b, "0.3.0", True)], [22, 26, 27]), (6, ["v0.3.0"]), (7, []), (8, [T(d_), old], [28]),
+             (9, [old, "v0.3.0"]), (10, [T(e_)]), (11, [T(f_, "0.3.1", True)]), (12, [T(c)], [21, 28]),
+             (13, ["1.2-gate"]), (14, ["0.2.0-g" + "9" * 12]), (15, [old, "1.2-gate"]),
+             (20, []), (21, []), (22, []), (25, []), (26, []), (28, []), (29, [])], **kw)
     r, s = mixed()
-    cl_check("mixed scene", r, s, sorted([ft, old, T(c)]), [3, 4, 5, 12, 14])
+    cl_check("mixed scene", r, s, sorted([ft, old, T(c)]), [3, 4, 5, 12, 14, 20, 21, 25, 26],
+             [(20, 3), (25, 3), (26, 5), (21, 12)])
     s["log"] = s["log"] + ".2"; open(s["log"], "w").close()
     r = go(st, s, {"REPO": "fosterstack/cache", "GH_TOKEN": "tok"})
     cl_check("rerun with nothing left", r, s, [], [])
     r, s = mixed(fail_tags=[ft])
     cl_check("failed tag delete", r, s)
     if r.returncode == 0: B("AC9 failed delete (tag)", "a tag gh cannot delete did not fail the step")
+    # 7: a rerun after an index went and left its platform versions: nothing names them any more, so they stay
+    r, s = cleanup_case(st, {"develop": d_}, {T(d_): d_}, [(1, [T(d_)]), (20, []), (21, [])])
+    cl_check("orphans nothing names", r, s, [], [])
+    # 8: a Promote run still going keeps the tag and versions of its commit, though no branch is there; completed,
+    # they go
+    nine = T("9")
+    for status in ("in_progress", "queued"):
+        r, s = cleanup_case(st, {"develop": d_}, {T(d_): d_, nine: "9"},
+                            [(1, [T(d_)]), (2, [nine], [40]), (3, [T("9", fips=True)]), (40, [])],
+                            runs=[(status, "9"), ("completed", "8")])
+        cl_check("run " + status, r, s, [], [])
+    r, s = cleanup_case(st, {"develop": d_}, {T(d_): d_, nine: "9"},
+                        [(1, [T(d_)]), (2, [nine], [40]), (3, [T("9", fips=True)]), (40, [])],
+                        runs=[("completed", "9")])
+    cl_check("run completed", r, s, [nine], [2, 3, 40], [(40, 2)])
 
 for f in (ac1, ac2, ac3, ac4, ac6, ac7, ac8, ac9):
     if only and f.__name__ != only: continue
@@ -572,11 +618,18 @@ sys.exit(1 if bad else 0)
 PY
 }
 
-# a correct cleanup step, small and plain; the AC9 mutations are edits of it, so they do not depend on the real step's text
+# a correct cleanup step, small and plain; the AC9 mutations are edits of it, so they do not depend on the real
+# step's text
 REFSTEP=$(cat <<'SH'
+package=orgs/fosterstack/packages/container/cache-candidates/versions
+reg=ghcr.io/fosterstack/cache-candidates
 dev=$(gh api "repos/${REPO}/git/ref/heads/develop" --jq .object.sha)
 kept=$({ echo "$dev"
-  for p in release/ hotfix/; do gh api --paginate "repos/${REPO}/git/matching-refs/heads/${p}" --jq '.[].object.sha'; done
+  for p in release/ hotfix/; do
+    gh api --paginate "repos/${REPO}/git/matching-refs/heads/${p}" --jq '.[].object.sha'
+  done
+  gh api --paginate "repos/${REPO}/actions/workflows/promote.yml/runs" \
+    --jq '.workflow_runs[] | select(.status != "completed") | .head_sha'
 } | cut -c1-12)
 is_kept() { grep -qx "$1" <<<"$kept"; }
 for t in $(gh api --paginate "repos/${REPO}/git/matching-refs/tags" --jq '.[].ref | ltrimstr("refs/tags/")'); do
@@ -584,7 +637,13 @@ for t in $(gh api --paginate "repos/${REPO}/git/matching-refs/tags" --jq '.[].re
     [0-9]*.[0-9]*.[0-9]*-g????????????) is_kept "${t##*-g}" || gh api -X DELETE "repos/${REPO}/git/refs/tags/${t}";;
   esac
 done
-gh api --paginate "orgs/fosterstack/packages/container/cache-candidates/versions" --jq '.[] | select(.metadata.container.tags | length > 0) | "\(.id) \(.metadata.container.tags | join(" "))"' | while read -r id tags; do
+versions=$(gh api --paginate "$package" --jq '.[] | "\(.id) \(.name) \(.metadata.container.tags | join(" "))"')
+kids() {
+  skopeo inspect --raw --creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://$reg@$1" | jq -r '.manifests[]?.digest'
+}
+safe="" doomed=""
+while read -r id name tags; do
+  [ -n "$tags" ] || continue
   del=1
   for t in $tags; do
     c=${t%-fips}
@@ -593,8 +652,18 @@ gh api --paginate "orgs/fosterstack/packages/container/cache-candidates/versions
       *) del=0;;
     esac
   done
-  if [ $del = 1 ]; then gh api -X DELETE "orgs/fosterstack/packages/container/cache-candidates/versions/$id"; fi
-done
+  if [ $del = 1 ]; then doomed+="$id $name"$'\n'; else safe+="$(kids "$name")"$'\n'; fi
+done <<<"$versions"
+while read -r id name; do
+  [ -n "$id" ] || continue
+  for c in $(kids "$name"); do
+    grep -qxF "$c" <<<"$safe" && continue
+    cid=$(awk -v n="$c" '$2 == n && NF == 2 { print $1 }' <<<"$versions")
+    [ -z "$cid" ] || gh api -X DELETE "$package/$cid"
+    safe+="$c"$'\n'
+  done
+  gh api -X DELETE "$package/$id"
+done <<<"$doomed"
 SH
 )
 export REFSTEP
@@ -635,7 +704,8 @@ d = yaml.load(open(p), Loader=yaml.BaseLoader)
 PL, A, CU, PE, AR, CL = (d["jobs"][n] for n in
                          ("plan", "acceptance", "cut", "personas", "acceptance-release", "cleanup"))
 def refstep(*pairs, add=""):
-    """the cleanup job as the English rules it, its step a reference script (REFSTEP) with each (old, new) edit applied once"""
+    """the cleanup job as the English rules it, its step a reference script (REFSTEP) with each (old, new) edit
+    applied once"""
     r = os.environ["REFSTEP"]
     for o, n in pairs:
         assert o in r, o
@@ -710,8 +780,10 @@ m acc-extra-suite         "AC3 matrix"            'A["strategy"]["matrix"]["extr
 m acc-runs-on-fixed       "AC3 runs-on"           'A["runs-on"] = "ubuntu-24.04"'
 m acc-no-plan-need        "AC3 needs"             'A["needs"] = []'
 m acc-runs-on-dispatch-no "AC3 if"                'A.pop("if")'
-m acc-checkout-ref "AC3 checkout ref" \
-  'stp(A, "actions/checkout@").setdefault("with", {})["ref"] = "${{ needs.plan.outputs.commit }}"'
+m acc-checkout-no-ref "AC3 checkout ref" 'stp(A, "actions/checkout@")["with"].pop("ref")'
+m acc-checkout-other-ref "AC3 checkout ref" 'stp(A, "actions/checkout@")["with"]["ref"] = "develop"'
+m acc-checkout-keeps-credentials "AC3 checkout ref" \
+  'stp(A, "actions/checkout@")["with"]["persist-credentials"] = "true"'
 m acc-contents-write      "AC3 permissions"       'A["permissions"]["contents"] = "write"'
 m acc-no-contents         "AC3 permissions"       'A["permissions"].pop("contents")'
 m acc-extra-permission    "AC3 permissions"       'A["permissions"]["pull-requests"] = "read"'
@@ -823,8 +895,8 @@ m ar-no-personas-need     "AC8 needs"             'AR["needs"] = ["plan"]'
 m ar-runs-after-dispatch  "AC8 if"                'AR["if"] = "needs.personas.result == " + Q + "success" + Q'
 m ar-ignores-personas     "AC8 if"                'AR["if"] = "github.event_name == " + Q + "workflow_run" + Q'
 m ar-contents-write       "AC8 permissions"       'AR["permissions"]["contents"] = "write"'
-m ar-checkout-ref "AC8 checkout ref" \
-  'stp(AR, "actions/checkout@").setdefault("with", {})["ref"] = "${{ needs.plan.outputs.commit }}"'
+m ar-checkout-no-ref "AC8 checkout ref" 'stp(AR, "actions/checkout@")["with"].pop("ref")'
+m ar-checkout-other-ref "AC8 checkout ref" 'stp(AR, "actions/checkout@")["with"]["ref"] = "develop"'
 m ar-no-contents          "AC8 permissions"       'AR["permissions"].pop("contents")'
 m ar-extra-permission     "AC8 permissions"       'AR["permissions"]["pull-requests"] = "read"'
 m ar-copy-one-arch        "AC8 copy"              'suball(AR, "--all", "")'
@@ -862,7 +934,8 @@ m cl-develop-not-kept "AC9 tags" \
 m cl-deletes-every-version "AC9 versions" \
   'refstep(("if [ $del = 1 ]", "if true"))'
 m cl-deletes-untagged "AC9 versions" \
-  'refstep(("select(.metadata.container.tags | length > 0) | ", ""))'
+  'refstep(("[ -n \"$tags\" ] || continue",
+            "if [ -z \"$tags\" ]; then gh api -X DELETE \"$package/$id\"; continue; fi"))'
 m cl-deletes-mixed-versions "AC9 versions" \
   'refstep(("del=1\n", "del=0\n"), ("&& del=0", "|| del=1"))'
 m cl-kept-only-with-git-tag "AC9 versions" \
@@ -871,7 +944,17 @@ m cl-kept-only-with-git-tag "AC9 versions" \
 m cl-ignores-tag-failure "AC9 failed delete (tag)" \
   'refstep(("\"repos/${REPO}/git/refs/tags/${t}\"", "\"repos/${REPO}/git/refs/tags/${t}\" || true"))'
 m cl-ignores-version-failure "AC9 failed delete (version)" \
-  'refstep(("cache-candidates/versions/$id\"", "cache-candidates/versions/$id\" || true"))'
+  'refstep(("gh api -X DELETE \"$package/$id\"\ndone", "gh api -X DELETE \"$package/$id\" || true\ndone"))'
+m cl-ignores-running-promote "AC9 tags" \
+  'refstep(("select(.status != \"completed\")", "select(.status == \"none\")"))'
+m cl-deletes-shared-platform "AC9 versions" \
+  'refstep(("grep -qxF \"$c\" <<<\"$safe\" && continue", "true"))'
+m cl-leaves-orphan-platform "AC9 versions" \
+  'refstep(("gh api -X DELETE \"$package/$cid\"", "true"))'
+m cl-platform-after-index "AC9 order" \
+  'refstep(("  for c in $(kids \"$name\"); do",
+            "  gh api -X DELETE \"$package/$id\"\n  for c in $(kids \"$name\"); do"),
+           ("\n  gh api -X DELETE \"$package/$id\"\ndone <<<", "\ndone <<<"))'
 
 wait
 for i in $(seq 1 "$ncase"); do
