@@ -104,7 +104,7 @@ bin/sealed-proof.sh bin/lock-proof.sh bin/with-aws-token.sh
 .github/scripts/refresh.sh .github/scripts/create-hotfix.sh .github/scripts/refresh.py
 bin/apk-tool.py bin/gen-recipes.py bin/go-module-sbom.py bin/install-host-bwrap.py
 bin/melange-apko-lib.sh
-bin/build-helpers-test.sh bin/refresh-test.sh bin/create-hotfix-test.sh bin/wolfi-refresh-wiring-test.sh bin/build-apk-test.sh bin/assemble-image-test.sh bin/archive-test.sh
+bin/build-helpers-test.sh bin/refresh-test.sh bin/create-hotfix-test.sh bin/build-apk-test.sh bin/assemble-image-test.sh bin/archive-test.sh
 bin/oci-digest.py bin/net-probe.py
 bin/archive-push.sh bin/archive-pull.sh bin/archive-verify.py
 .github/secret_scanning.yml
@@ -112,14 +112,14 @@ bin/archive-push.sh bin/archive-pull.sh bin/archive-verify.py
 .github/release-identity.json
 docs/verify-release.md docs/verify-release.cannot-run.json bin/verify-release-guide-test.sh bin/verify-key-page-test.sh
 bin/build-apk-helper.py build/sealed-env.json
-bin/layout-archive.sh bin/layout-archive-test.sh bin/full-suite-wiring-test.sh
+bin/layout-archive.sh bin/layout-archive-test.sh
 bin/chain-sandbox-probe.sh bin/build-sandbox-hostile-test.sh
 build/probe/control.yaml.tmpl build/probe/read-record.yaml.tmpl build/probe/write-record.yaml.tmpl
 build/probe/read-keydir.yaml.tmpl build/probe/read-token.yaml.tmpl build/probe/network.yaml.tmpl
 bin/tag-sign.py bin/tag-sign-test.sh bin/chain-tag-jobs-judge.py bin/chain-tag-jobs-test.sh bin/patch-tag-texts-test.sh
 bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py bin/patch-decide-test.sh
 """.split())
-if len(DECLARED) != 101: errs.append("declared list is not 101 paths: %d" % len(DECLARED))
+if len(DECLARED) != 99: errs.append("declared list is not 99 paths: %d" % len(DECLARED))
 # Every non-comment line outside the array blocks that may mention PATTERNS (stripped), one per real line:
 ALLOWED_MENTIONS = {
     'for pattern in "${ALLOW_PATTERNS[@]}"; do',                         # the allow loop
@@ -539,7 +539,7 @@ runeach fail "feature/x" "v030: bin/../build-apk.sh traversal refused"        "b
 # it is NOT part of the v0.3.0 build plan.
 passfam "feature/x" "v030: the split build-chain test files and library" \
   "bin/melange-apko-lib.sh" "bin/build-helpers-test.sh" \
-  "bin/refresh-test.sh" "bin/create-hotfix-test.sh" "bin/wolfi-refresh-wiring-test.sh" "bin/build-apk-test.sh" "bin/assemble-image-test.sh"
+  "bin/refresh-test.sh" "bin/create-hotfix-test.sh" "bin/build-apk-test.sh" "bin/assemble-image-test.sh"
 passfam "feature/x" "REQ-CHAIN-001-AC5: the sandbox wall probe, its offline test and its six recipe templates" "bin/chain-sandbox-probe.sh" "bin/build-sandbox-hostile-test.sh" "build/probe/control.yaml.tmpl" "build/probe/read-record.yaml.tmpl" "build/probe/write-record.yaml.tmpl" "build/probe/read-keydir.yaml.tmpl" "build/probe/read-token.yaml.tmpl" "build/probe/network.yaml.tmpl"
 runeach fail "feature/x" "REQ-CHAIN-001-AC5: sandbox probe near-miss siblings refused" "bin/chain-sandbox-probe.py" "bin/chain-sandbox-probes.sh" "bin/build-sandbox-hostile-test.py" "bin/build-sandbox-hostile-tests.sh" "build/probe/other.yaml.tmpl" "build/probe/control.yaml" "build/probe/control.yaml.tmpl.bak" "build/probe/sub/control.yaml.tmpl"
 runeach fail "feature/x" "acceptance-gradle: the removed lib path is refused" "bin/acceptance-gradle-lib.sh"
@@ -548,14 +548,16 @@ passfam "feature/x" "REQ-BUILDAPK-001: the build-apk helper and the sealed envir
 runeach fail "feature/x" "REQ-BUILDAPK-001: near-miss siblings refused" "bin/build-apk-helper.sh" "bin/build-apk-helpers.py" "bin/Build-Apk-Helper.py" "build/sealed-env.yaml" "build/sealed-env.json.bak" "build/locks/sealed-env.json" "build/sealed_env.json" "bin/sealed-env.json"
 passfam "feature/x" "REQ-TEST-001: the suite guard and its test" "bin/suite-guard.sh" "bin/suite-guard-test.sh"
 runeach fail "feature/x" "REQ-TEST-001: near-miss siblings refused" "bin/suite-guard.py" "bin/suite-guard-run.sh" "bin/suite-guard-run.pyc" "bin/suite-guard-run-other.py" "bin/suite-guard-other.sh" "bin/suite-guard-run-test.sh" "bin/Suite-Guard.sh" "bin/suite-guards.sh"
-passfam "feature/x" "the one-suite runner of the ci suites job and its test" "bin/run-ci-suite.py" "bin/run-ci-suite-test.sh"
-runeach fail "feature/x" "near-miss siblings of the one-suite runner refused" "bin/run-ci-suite.sh" "bin/run-ci-suite-test.py" "bin/run-ci-suite.pyc" "bin/run-ci-suite-other.py" "bin/Run-Ci-Suite.py"
+passfam "feature/x" "the one-suite runner of the ci suites job" "bin/run-ci-suite.py"
+runeach fail "feature/x" "near-miss siblings of the one-suite runner refused" \
+  "bin/run-ci-suite.sh" "bin/run-ci-suite-test.py" "bin/run-ci-suite.pyc" "bin/run-ci-suite-other.py" \
+  "bin/Run-Ci-Suite.py" "bin/run-ci-suite-test.sh"
 passfam "feature/x" "v030: the archive scripts and their test" "bin/archive-push.sh" "bin/archive-pull.sh" "bin/archive-verify.py" "bin/archive-test.sh"
 passfam "feature/x" "v030: the secret-scanning config" ".github/secret_scanning.yml"
 runeach fail "feature/x" "v030: near-miss siblings refused" "bin/melange-apko-test.sh" "bin/archive-push.py" "bin/archive-verify.sh" "bin/archive-pull.py" "bin/archive-test.py" "bin/oci-digest.sh" "bin/net-probe.sh" "bin/build-helpers.sh" "bin/archive-list.sh" ".github/secret_scanning.yaml" ".github/secret-scanning.yml" ".github/Secret_Scanning.yml" "secret_scanning.yml"
 passfam "feature/x" "REQ-REL-009: .github/release-identity.json" ".github/release-identity.json"
 runeach fail "feature/x" "REQ-REL-009: release-identity near-miss refused" ".github/release-identity.json.bak" ".github/Release-Identity.json" ".github/release-identity.yaml" ".github/other.json" ".github/nested/release-identity.json" ".github/x/release-identity.json" "release-identity.json" ".github/release-identity.json " ".github/release-identityXjson" ".github/policy/../release-identity.json"
-passfam "feature/x" "REQ-UAT-001: the persona UAT driver, agent, provider, decrypt script, tests, recipient key, tool list and requirements" "bin/persona-uat.py" "bin/persona-uat-agent.py" "bin/persona-uat-provider.py" "bin/persona-uat-test.sh" "bin/persona-uat-wiring-test.sh" "bin/persona-uat-agent-test.sh" "bin/persona-uat-decrypt-test.sh" "bin/persona-uat-decrypt.sh" "bin/persona-uat-recipient.pem" "bin/persona-uat-tools.json" "bin/persona-uat-requirements.txt"
+passfam "feature/x" "REQ-UAT-001: the persona UAT driver, agent, provider, decrypt script, tests, recipient key, tool list and requirements" "bin/persona-uat.py" "bin/persona-uat-agent.py" "bin/persona-uat-provider.py" "bin/persona-uat-test.sh" "bin/persona-uat-agent-test.sh" "bin/persona-uat-decrypt-test.sh" "bin/persona-uat-decrypt.sh" "bin/persona-uat-recipient.pem" "bin/persona-uat-tools.json" "bin/persona-uat-requirements.txt"
 runeach fail "feature/x" "REQ-UAT-001: near-miss siblings refused" "bin/persona-uat.sh" "bin/persona-uat-other.py" "bin/persona-uat-provider-test.sh" "bin/persona-uat-agent.sh" "bin/persona-uat-decrypt.py" "bin/persona-uat-recipient.key" "bin/persona-uat-recipient.pem.bak" "bin/persona-uat-tools.yaml" "bin/persona-uat-requirements.in" "bin/Persona-UAT.py" "bin/persona-uat-agent-wiring-test.sh"
 # REQ-UAT-001 is the rule the six bin/persona-uat* patterns above serve: it must be defined on the tree that admits
 # them (round 2, seat A: an allowlist grant citing a requirement the source of truth lacks has no ratified rule behind it).
@@ -584,8 +586,6 @@ run pass "feature/x" "REQ-GUIDE-001: the cannot-run list" "docs/verify-release.c
 runeach fail "feature/x" "REQ-GUIDE-001: verify-release.cannot-run.json near-miss refused" "docs/verify-release.cannot-run.json.bak" "docs/verify-release.cannot-run.jsonx" "docs/verify-release.cannot-run.yaml" "docs/x/verify-release.cannot-run.json" "./docs/verify-release.cannot-run.json" "verify-release.cannot-run.json" "docs/verify-release.cannot-runXjson" "docs/verify-release.cannot-run.json/" "x/docs/verify-release.cannot-run.json" "docs/../verify-release.cannot-run.json" "docs/verify-release.cannot-run.json "
 passfam "feature/x" "REQ-GUIDE-001: the guide page checker" "bin/verify-release-guide-test.sh"
 runeach fail "feature/x" "REQ-GUIDE-001: verify-release-guide-test near-miss refused" "bin/verify-release-guide-test.sh.bak" "bin/verify-release-guide-test.shx" "bin/Verify-Release-Guide-Test.sh" "bin/VERIFY-RELEASE-GUIDE-TEST.SH" "bin/sub/verify-release-guide-test.sh" "./bin/verify-release-guide-test.sh" "bin/verify-release-guide-test.py" "bin/verify-release-guide.sh" "verify-release-guide-test.sh" "bin/../verify-release-guide-test.sh" "bin/verify-release-guide-test.sh "
-passfam "feature/x" "REQ-CI-001: the suite that judges the full suite's wiring" "bin/full-suite-wiring-test.sh"
-runeach fail "feature/x" "REQ-CI-001: near-miss siblings of the full-suite wiring suite refused" "bin/full-suite-wiring-test.sh.bak" "bin/full-suite-wiring-test.py" "bin/full-suite-wiring.sh" "bin/Full-Suite-Wiring-Test.sh"
 passfam "feature/x" "REQ-CHAIN-008: the key page checker" "bin/verify-key-page-test.sh"
 runeach fail "feature/x" "REQ-CHAIN-008: verify-key-page-test near-miss refused" "bin/verify-key-page-test.sh.bak" "bin/verify-key-page-test.shx" "bin/Verify-Key-Page-Test.sh" "bin/VERIFY-KEY-PAGE-TEST.SH" "bin/sub/verify-key-page-test.sh" "./bin/verify-key-page-test.sh" "bin/verify-key-page-test.py" "bin/verify-key-page.sh" "verify-key-page-test.sh" "bin/../verify-key-page-test.sh" "bin/verify-key-page-test.sh "
 
@@ -596,12 +596,6 @@ passfam "feature/x" "REQ-CHAIN-007: the sign verifier and the referrer verifier 
 runeach fail "feature/x" "REQ-CHAIN-007: sign-verify and referrer-verify-test near-misses refused" "bin/release-sign-verify.py" "bin/release-sign-verify.sh.bak" "bin/Release-Sign-Verify.sh" "bin/sub/release-sign-verify.sh" "bin/release-referrer-verify.sh" "bin/release-referrer-verify-test.py" "bin/release-referrer-verify-test.sh.bak" "bin/sub/release-referrer-verify-test.sh"
 
 
-# the reviewer's version script is the four files' list-keeper: admitted by its exact path only
-passfam "feature/x" "the reviewer's version script" "bin/dependabot-reviewer-version.sh"
-runeach fail "feature/x" "reviewer-version near-miss refused" \
-  "bin/dependabot-reviewer-version.sh.bak" "bin/dependabot-reviewer-version-x.sh" \
-  "bin/dependabot-reviewer-version.py" "bin/Dependabot-Reviewer-Version.sh" \
-  "bin/sub/dependabot-reviewer-version.sh" "bin/dependabot-reviewer-version.sh "
 
 passfam "feature/x" "REQ-REL-009: the patch tag signer, the tag jobs judge and their tests" "bin/tag-sign.py" "bin/tag-sign-test.sh" "bin/chain-tag-jobs-judge.py" "bin/chain-tag-jobs-test.sh" "bin/patch-tag-texts-test.sh"
 runeach fail "feature/x" "REQ-REL-009: tag signer near-miss siblings refused" "bin/tag-sign.sh" "bin/tag-sign-test.py" "bin/tag-sign.py.bak" "bin/chain-tag-jobs-judge.sh" "bin/chain-tag-jobs-test.py" "bin/patch-tag-texts-test.py"

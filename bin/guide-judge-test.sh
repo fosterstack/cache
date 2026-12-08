@@ -13,6 +13,59 @@ work=$(mktemp -d -t guide-judge.XXXXXX); trap 'rm -rf "$work"' EXIT
 pass=0; failn=0
 ok()  { pass=$((pass+1)); echo "PASS $1"; }
 bad() { failn=$((failn+1)); echo "FAIL $1 -> $2"; }
+# The cannot-run list's judge (REQ-CHAIN-006-AC7): the list is JSON rows {command, reason}, each a command the shared
+# judge accepts and that names an image reference, and each is in the guide. Written to a file in the scratch folder;
+# the tests below run it in a scratch tree.
+cat > "$work/guidelist.py" <<'PY'
+import json, os, re, sys
+sys.path.insert(0, os.environ["GUIDE_JUDGE_BIN"])
+import guide_plan_judge
+
+
+def guidelist(guide):
+    """REQ-CHAIN-006-AC7, rule 79 (amended Oct 10): the guide exists and its cannot-run list (GUIDE minus .md, plus
+    .cannot-run.json) is the one exact-text list Release's post-publish step reads: JSON, rows exactly
+    {command, reason}, no duplicate, each command in the guide and accepted by the shared judge. A valid list
+    satisfies AC7 (the listed commands run right after publishing)."""
+    if not os.path.exists(guide):
+        return ["the customer guide %s does not exist (rule 79 cannot be satisfied without it)" % guide]
+    lp = guide[:-3] + ".cannot-run.json" if guide.endswith(".md") else guide + ".cannot-run.json"
+    if not os.path.exists(lp):
+        return []
+    try:
+        rows = json.load(open(lp))
+    except ValueError as e:
+        return ["the cannot-run list %s is not JSON: %s" % (lp, e)]
+    if not isinstance(rows, list):
+        return ["the cannot-run list %s is not a list" % lp]
+    text = open(guide).read().replace("\\\n", " ")
+    text = re.sub(r"[ \t]+", " ", text)
+    bad, seen = [], set()
+    for r in rows:
+        if not (isinstance(r, dict) and set(r) == {"command", "reason"} and isinstance(r["command"], str) and isinstance(r["reason"], str)
+                and r["command"].strip() and r["reason"].strip()):
+            bad.append("a cannot-run entry must be exactly {command, reason}, both non-empty (a reason is required): %r" % (r,))
+            continue
+        c = r["command"]
+        if c in seen:
+            bad.append("the cannot-run list names `%s` twice" % c)
+        seen.add(c)
+        segs, _, why = guide_plan_judge.judge(c)
+        if why:
+            bad.append("the cannot-run entry `%s` is refused by the shared judge: %s" % (c, why))
+        elif not guide_plan_judge.image_subject(segs):
+            bad.append("the cannot-run entry `%s` is not an image-reference command: a file command is run by "
+                       "postverify before publishing, never listed" % c)
+        if re.sub(r"[ \t]+", " ", c) not in text:
+            bad.append("the cannot-run entry `%s` is not in the guide" % c)
+    return bad
+
+
+bad = guidelist(sys.argv[1])
+print("; ".join(bad) or "ok")
+sys.exit(1 if bad else 0)
+PY
+export GUIDE_JUDGE_BIN="$root/bin"
 A=$(printf 'a%.0s' $(seq 64))
 
 # tree: a scratch tree with the real bin/ and policy files and the plan's one command listed (listed=0: not listed)
@@ -212,7 +265,7 @@ t=$(NOROOTKEY=1 tree "$KC" 0); rm -f "$t/build/keys/release.rsa.pub"; v=$(check_
 [ "$v" = refuse ] && [[ $(cat "$work/last") == *release.rsa.pub* ]] && ok "ROW3 no release.rsa.pub in build/keys/ fails naming it" \
   || bad "ROW3 no release.rsa.pub in build/keys/" "got $v: $(head -c 160 "$work/last")"
 # the four SBOM and lock commands exist only after publish: placed in postverify, accepted by Check without their files, and not in cannot-run
-GL="bin/chain-check-shape.py guidelist docs/verify-release.md"
+GL="$work/guidelist.py docs/verify-release.md"
 SB="cosign verify-blob $K --bundle production.sbom.json.bundle production.sbom.json"
 SF="cosign verify-blob $K --bundle fips.sbom.json.bundle fips.sbom.json"
 LP="cosign verify-blob $K --bundle production.full.lock.json.bundle production.full.lock.json"
@@ -259,7 +312,7 @@ v=$(check_says "$t"); [ "$v" = accept ] && ok "check-guide-plan: listed image co
   || bad "check-guide-plan: mixed guide rows" "wanted one null row (image) and one run row (file)"
 
 # the list keeps image-reference commands only: a file-subject entry is refused, naming the entry (Check and guidelist)
-GL="bin/chain-check-shape.py guidelist docs/verify-release.md"
+GL="$work/guidelist.py docs/verify-release.md"
 VB="cosign verify-blob --key release.rsa.pub --bundle x.bundle x"
 for c in "$VB" "cosign verify-blob-attestation --key release.rsa.pub --bundle x.bundle --check-claims=false" \
          "jq -e '.ok' x.bundle"; do

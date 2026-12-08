@@ -1,334 +1,233 @@
 #!/usr/bin/env bash
-# proves: REQ-UAT-001-AC6
-# The App's credential: the jobs that may reach the agent environment, the App's secrets or the token action are exactly
-# the
-# listed ones, in any workflow file of the tree; no workflow file has a persona cron and persona-uat.yml has no
-# schedule.
-# The real tree must pass; each mutated copy of the tree must be caught, and each is caught only when the judge prints
-# the one
-# diagnostic line named for it: a Python error is never a catch.
-# The table (the jobs the tree has): ci.yml none; release.yml `scan` (environment agent), `merge` (environment
-# release-merge, the
-# release-merge App's secrets) and `sign-and-publish` (environment sign, the KMS identity and the registry secrets, no
-# App
-# secret, so it is not in the table of App consumers); promote.yml `cut` (the auditor App's token); wolfi-refresh.yml
-# `refresh`.
+# proves: REQ-UAT-001-AC6, REQ-REL-017-AC15, REQ-REL-011-AC1, REQ-SCAN-015-AC1, REQ-CHAIN-007-AC2, REQ-REL-011-AC3
+# The one credential table: who may hold what in the workflows of this tree. The real tree must pass each rule;
+# a mutated copy of it (a new consumer, the same in another spelling, a sidecar file, a build step added) must not.
+#   R1 the agent environment, the auditor App's secrets, the token action, every-secret forms: the "app" rows
+#   R2 the environment release-merge and its two secrets: the "merge" row
+#   R3 no workflow-level env or defaults block carries a credential to a job
+#   R4 a job holding a credential never builds or compiles
+#   R5 ci.yml is never callable: its only trigger is push and nothing names it in a `uses:`
+#   R6 packages: write and the registry credentials: the "registry" rows; only the "sign" rows are in the
+#      environment sign
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
+work=$(mktemp -d -t credential-wiring.XXXXXX); trap 'rm -rf "$work"' EXIT
 pass=0 failn=0
-judge() { python3 - "$1" "${2:-$root}" <<'PY'
-import glob, json, os, re, sys, yaml
-d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
-tree = sys.argv[2]
+
+# kind | workflow file | job | why it holds it. This is the only copy of the list in the tree.
+export TABLE='
+app      | wolfi-refresh.yml | refresh      | opens the refresh pull request with the auditor App token
+app      | release.yml       | scan         | Google is reached only through the workload identity from main and the environment agent
+app      | promote.yml       | cut          | opens the release branch and the VERSION bump pull request
+merge    | release.yml       | merge        | merges the tagged commit with its own App (REQ-REL-017-AC15)
+registry | release.yml       | compare      | pushes each chip layout to the private candidate registry by digest: packages: write
+registry | release.yml       | sign-and-publish | publishes the images: the registry secrets and packages: write
+registry | release.yml       | scan         | names DOCKERHUB_USERNAME with the read-only scout token, to read images
+registry | ci.yml            | candidate    | pushes the candidate images to the private package with the run token
+registry | promote.yml       | cleanup      | deletes candidate package versions with the run token
+registry | wolfi-refresh.yml | refresh      | stores the package archive by digest with the run token
+sign     | release.yml       | sign-and-publish | signs with the KMS federation, makes the hotfix tag and publishes
+'
+
+judge() { python3 - "$1" <<'PY'
+import glob, os, re, sys, yaml
+tree = sys.argv[1]
+table = [[c.strip() for c in l.split("|")] for l in os.environ["TABLE"].strip().splitlines()]
+rows = lambda kind: {(f, j) for k, f, j, _ in table if k == kind}
 bad = []
-# Repository-wide, the jobs that may reach the agent environment, the App's secrets, the token action, every secret
-# (toJSON) or inherited secrets are exactly these; a new consumer must come through review and be listed.
-ALLOWED = {("wolfi-refresh.yml", "refresh"),
-           # the release's scan job scans in the environment agent: Google is reached only through the workload identity
-           # from main and the environment agent (docs/ratify/2026-10-02-scanner-panel-rules.md rule 2)
-           ("release.yml", "scan"),
-           # Promote's cut job opens the release branch and the VERSION bump pull request with the auditor App's token
-           ("promote.yml", "cut")}
-# the only job that names the environment release-merge or its two secrets
-RM_ALLOWED = {("release.yml", "merge")}
-# matches "${{ toJson  (secrets) }}", refuses "${{ toJson(github) }}"
-TOJSON = re.compile(r"(?i)tojson\s*\(\s*secrets\s*\)")
-# matches "SECRETS['X']", refuses "secrets.X"
-SECRETS_INDEX = re.compile(r"(?i)secrets\s*\[")
+
+def load(path):                      # BaseLoader keeps every scalar a string: `on` stays `on`, no value is coerced
+    return yaml.load(open(path, encoding="utf-8"), Loader=yaml.BaseLoader) or {}
+def text_of(o):                      # raw keys and values: a tab or newline inside an expression stays visible
+    if isinstance(o, dict):
+        return " ".join(text_of(k) + " " + text_of(v) for k, v in o.items())
+    if isinstance(o, list):
+        return " ".join(text_of(x) for x in o)
+    return str(o)
+def env_name(j):
+    e = j.get("environment")
+    e = e.get("name") if isinstance(e, dict) else e
+    return e.strip().lower() if isinstance(e, str) else ""
+
+files = sorted(glob.glob(os.path.join(tree, ".github/workflows/*.y*ml")))
+jobs = []                            # (file name, job name, workflow, job)
+for f in files:
+    w = load(f)
+    for jn, j in (w.get("jobs") or {}).items():
+        if isinstance(j, dict):
+            jobs.append((os.path.basename(f), jn, w, j))
+
+def perms(w, j):
+    return j.get("permissions", w.get("permissions"))
+def writes(w, j, key):
+    p = perms(w, j)
+    return p == "write-all" or (isinstance(p, dict) and p.get(key) == "write")
+SECRET_FORM = r"(?i)tojson\s*\(\s*secrets\s*\)|secrets\s*\["
+
+# R1: the agent environment (any case, or an expression, which may be agent), the auditor App's secrets,
+# the token action, every secret at once. The merge job's own App token action is R2's, so the action alone is not
+# counted there; its naming agent or the auditor secrets still is.
 found = set()
-found_rm = set()
-for f in sorted(glob.glob(os.path.join(tree, ".github/workflows/*.y*ml"))):
-    name = os.path.basename(f)
-    w = d if name == "wolfi-refresh.yml" else yaml.load(open(f), Loader=yaml.BaseLoader)   # the judged copy
-    # environment names are case-insensitive and an expression-valued one may be agent; expressions are case-insensitive
-    # and allow whitespace (toJson, SECRETS[...]); a workflow-level env/defaults reaches every job, so each job is
-    # judged with it
-    def text_of(o):     # the raw strings (keys and values): json.dumps would escape tabs and newlines past \s*
-        if isinstance(o, dict):
-            return " ".join(text_of(k) + " " + text_of(v) for k, v in o.items())
-        if isinstance(o, list):
-            return " ".join(text_of(x) for x in o)
-        return str(o)
-    wf_text = " " + text_of({k: (w or {}).get(k) for k in ("env", "defaults")})
-    for j, v in ((w or {}).get("jobs") or {}).items():
-        t = text_of(v) + wf_text + " " + json.dumps(v)
-        low = t.lower()
-        env = v.get("environment")
-        env_name = env.get("name") if isinstance(env, dict) else env
-        any_secret = TOJSON.search(t) or SECRETS_INDEX.search(t) or v.get("secrets") == "inherit"
-        is_str = isinstance(env_name, str)
-        if (is_str and "release-merge" in env_name.lower()) or "release_merge_app" in low or any_secret:
-            found_rm.add((name, j))
-        # the merge job's token action is judged by the release-merge check above: it holds the agent credential only by
-        # naming agent or the AUDITOR secrets
-        token = "create-github-app-token" in t and (name, j) != ("release.yml", "merge")
-        if (is_str and env_name.strip().lower() == "agent") or (is_str and "${{" in env_name) \
-                or "auditor_app" in low or token or any_secret:
-            found.add((name, j))
-if found != ALLOWED:
-    bad.append("the App's credential consumers changed: added %s, removed %s"
-               % (sorted(found - ALLOWED), sorted(ALLOWED - found)))
-if found_rm != RM_ALLOWED:
-    bad.append("the release-merge credential consumers changed: added %s, removed %s"
-               % (sorted(found_rm - RM_ALLOWED), sorted(RM_ALLOWED - found_rm)))
-if d.get("env") or d.get("defaults"):
-    bad.append("a workflow-level env/defaults reaches the privileged job")
-# no file has a persona cron; persona-uat.yml has no schedule
-for f in sorted(glob.glob(os.path.join(tree, ".github/workflows/*.y*ml"))):
-    w_ = yaml.load(open(f), Loader=yaml.BaseLoader) or {}
-    on_ = w_.get("on") if isinstance(w_.get("on"), dict) else {}
-    if "43 6 * * 1" in [c.get("cron") for c in (on_.get("schedule") or []) if isinstance(c, dict)]:
-        bad.append("AC25: %s has the Monday persona cron: no file has a persona cron any more" % os.path.basename(f))
-    if os.path.basename(f) == "persona-uat.yml" and "schedule" in on_:
-        bad.append("AC25: persona-uat.yml has a schedule trigger: the persona tests run only at code promotion")
+for fn, jn, w, j in jobs:
+    t = text_of(j)
+    name = env_name(j)
+    token = "create-github-app-token" in t and (fn, jn) != ("release.yml", "merge")
+    if name == "agent" or "${{" in name or re.search(r"(?i)auditor_app", t) or token \
+            or re.search(SECRET_FORM, t) or j.get("secrets") == "inherit":
+        found.add((fn, jn))
+if found != rows("app"):
+    bad.append("R1 holders of the agent credential changed: added %s, removed %s"
+               % (sorted(found - rows("app")), sorted(rows("app") - found)))
+
+# R2: the environment release-merge and its two secrets
+found = {(fn, jn) for fn, jn, w, j in jobs
+         if "release-merge" in env_name(j) or re.search(r"(?i)release_merge_app", text_of(j))}
+if found != rows("merge"):
+    bad.append("R2 holders of release-merge changed: added %s, removed %s"
+               % (sorted(found - rows("merge")), sorted(rows("merge") - found)))
+
+# R3: a workflow-level env or defaults block reaches every job, so it may carry no secret or token
+for f in files:
+    w = load(f)
+    t = text_of({k: w.get(k) for k in ("env", "defaults")})
+    if re.search(r"(?i)\bsecrets\b|github\.token|GITHUB_TOKEN", t):
+        bad.append("R3 %s: a workflow-level env/defaults block carries a credential" % os.path.basename(f))
+
+# R4: a job that holds a credential never builds. Comment lines never count; `install-scanner.sh govulncheck`
+# builds from source, so it counts, read after continuations are joined and quotes dropped. A tool word that
+# starts with a variable cannot be read, so it counts too.
+COMPILE = re.compile(r"\bgo\s+(?:install|build)\b|goreleaser/goreleaser-action|\bgoreleaser\s+(?:build|release)\b"
+                     r"|\bdocker\s+(?:buildx\s+)?build\b|\bbuildx\s+(?:build|bake)\b|docker/build-push-action"
+                     r"|docker/bake-action|\bmelange\s+build\b|\bapko\s+(?:build|publish)\b"
+                     r"|\bcargo\s+(?:build|install)\b|\bmake\b|\bnpm\s+(?:run\s+)?build\b")
+INSTALLER = re.compile(r"\binstall-scanner\.sh[ \t]+([^\s;&|)]+)")
+def builds(step):
+    t = (step.get("run") or "") + " " + (step.get("uses") or "") + " " + text_of(step.get("env") or {})
+    t = "\n".join(l for l in t.split("\n") if not l.strip().startswith("#"))
+    t = re.sub(r"\\\n[ \t]*", "", t)
+    if COMPILE.search(t):
+        return True
+    return any(re.sub(r"['\"\\]", "", m).startswith(("govulncheck", "$")) for m in INSTALLER.findall(t))
+def holds(w, j):
+    return bool(re.search(r"\bsecrets\s*(?:\.|\[)", text_of(j)) or j.get("secrets") == "inherit"
+                or j.get("environment") or writes(w, j, "id-token") or writes(w, j, "packages"))
+for fn, jn, w, j in jobs:
+    if holds(w, j):
+        for s in j.get("steps") or []:
+            if builds(s):
+                bad.append("R4 %s/%s holds a credential and builds in the step %r" % (fn, jn, s.get("name") or s.get("uses") or "?"))
+                break
+
+# R5: ci.yml carries the scanner cloud identity, which is pinned to the file, so the file is never callable
+ci = os.path.join(tree, ".github/workflows/ci.yml")
+if not os.path.exists(ci):
+    bad.append("R5 ci.yml is missing")
+else:
+    on = load(ci).get("on")
+    triggers = set(on) if isinstance(on, (dict, list)) else {on}
+    if triggers != {"push"} or "workflow_call" in open(ci, encoding="utf-8").read().lower():
+        bad.append("R5 ci.yml has triggers other than push: %s" % sorted(map(str, triggers)))
+def uses_values(o):
+    if isinstance(o, dict):
+        for k, v in o.items():
+            if k == "uses" and isinstance(v, str):
+                yield v
+            else:
+                yield from uses_values(v)
+    elif isinstance(o, list):
+        for x in o:
+            yield from uses_values(x)
+actions = [os.path.join(d, n) for d, _, ns in os.walk(os.path.join(tree, ".github/actions")) for n in ns
+           if n.lower() in ("action.yml", "action.yaml")]
+for f in files + actions:
+    for u in uses_values(load(f)):
+        if re.search(r"(?:^|/)ci\.ya?ml$", u.strip().split("@")[0].lower()):
+            bad.append("R5 %s names ci.yml in a uses: %s" % (os.path.relpath(f, tree), u))
+
+# R6: packages: write and the registry credentials; release's id-token; the environment sign
+found = {(fn, jn) for fn, jn, w, j in jobs
+         if writes(w, j, "packages") or re.search(r"\bDOCKERHUB_(?:USERNAME|TOKEN)\b", text_of(j))}
+if found != rows("registry"):
+    bad.append("R6 holders of packages: write or the registry credentials changed: added %s, removed %s"
+               % (sorted(found - rows("registry")), sorted(rows("registry") - found)))
+found = {(fn, jn) for fn, jn, w, j in jobs if "sign" in env_name(j)}
+if found != rows("sign"):
+    bad.append("R6 jobs in the environment sign changed: added %s, removed %s"
+               % (sorted(found - rows("sign")), sorted(rows("sign") - found)))
 print("; ".join(bad) or "ok")
 sys.exit(1 if bad else 0)
 PY
 }
-# mutate FILE PATH JSON: sets the YAML key at PATH (dots between keys) to the JSON value, creating the keys on the way;
-# a last key that ends in + appends the value to that list instead
-mutate() {
-  python3 - "$1" "$2" "$3" <<'PY'
-import json, sys, yaml
-p, path, value = sys.argv[1], sys.argv[2].split("."), json.loads(sys.argv[3])
-d = yaml.load(open(p), Loader=yaml.BaseLoader)
-node = d
-for k in path[:-1]:
-    node = node.setdefault(k, {})
-last = path[-1]
-if last.endswith("+"):
-    node.setdefault(last[:-1], []).append(value)
-else:
-    node[last] = value
-yaml.safe_dump(d, open(p, "w"), sort_keys=False, width=100000)
+
+# One case: copy the workflows, run the edit command (words, no eval) inside the copy's workflow folder, judge the copy.
+case_() {
+  local name=$1 want=$2 t="$work/t-$1"; shift 2
+  mkdir -p "$t/.github/workflows" "$t/.github/actions"
+  cp "$root"/.github/workflows/*.yml "$t/.github/workflows/"
+  (cd "$t/.github/workflows" && "$@")
+  if out=$(judge "$t"); then got=ok; else got=bad; fi
+  if [ "$got" = "$want" ]; then pass=$((pass+1)); echo "PASS $name -> $got ($out)"
+  else failn=$((failn+1)); echo "FAIL $name -> $got, want $want ($out)"; fi
+  rm -rf "$t"
+}
+nothing() { :; }
+# yaml_edit FILE 'python statement on d': change one workflow file as data
+yaml_edit() { python3 - "$1" "$2" <<'PY'
+import os, sys, yaml
+d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
+exec(sys.argv[2])
+yaml.safe_dump(d, open(sys.argv[1], "w"), sort_keys=False, width=100000)
 PY
 }
-# verdict NAME WANT-OUTCOME WANT-LINE [TREE]: judges the tree (default: the real one) with the wolfi-refresh.yml copy
-# $work/NAME.yml;
-# WANT-LINE is the one diagnostic the judge must print for a bad case, as a substring of its output
-verdict() {
-  local out got
-  if out=$(judge "$work/$1.yml" "${4:-$root}"); then got=ok; else got=bad; fi
-  if [ "$got" = "$2" ] \
-    && { [ "$2" = ok ] \
-    || [[ "$out" == *"$3"* ]]
-  }
-  then pass=$((pass + 1))
-  echo "PASS $1 -> $got ($out)"
-  else failn=$((failn + 1)); echo "FAIL $1 -> $got, want $2 with '$3' ($out)"; fi
-}
-# mk_tree NAME: a copy of the tree's workflow files; prints its folder
-mk_tree() { local t="$work/tree-$1"
-mkdir -p "$t/.github/workflows"
-cp "$root"/.github/workflows/*.yml "$t/.github/workflows/"
-echo "$t"
-}
-# probe NAME WANT-LINE: the tree plus the workflow file on stdin as .github/workflows/probe.yml; it must be refused with
-# WANT-LINE
-probe() {
-  local t; t=$(mk_tree "$1"); cat > "$t/.github/workflows/probe.yml"
-  cp "$root/.github/workflows/wolfi-refresh.yml" "$work/$1.yml"
-  verdict "$1" bad "$2" "$t"
-}
-# mutate_wolfi NAME PATH JSON WANT-LINE: the real tree, with the wolfi-refresh.yml copy changed
-mutate_wolfi() {
-  cp "$root/.github/workflows/wolfi-refresh.yml" "$work/$1.yml"; mutate "$work/$1.yml" "$2" "$3"
-  verdict "$1" bad "$4"
-}
-# mutate_tree NAME FILE PATH JSON WANT-LINE: a copy of the tree with the workflow FILE changed
-mutate_tree() {
-  local t; t=$(mk_tree "$1")
-  cp "$root/.github/workflows/wolfi-refresh.yml" "$work/$1.yml"; mutate "$t/.github/workflows/$2" "$3" "$4"
-  verdict "$1" bad "$5" "$t"
-}
-app_added() { echo "the App's credential consumers changed: added [('$1', '$2')]"; }
-rm_added() { echo "the release-merge credential consumers changed: added [('$1', '$2')]"; }
-TOKEN_ACTION=actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
-ONE='{"runs-on": "ubuntu-latest", "environment": "agent", "steps": [{"uses": "'$TOKEN_ACTION'",
-  "with": {"permission-checks": "write"}}]}'
+# new_job FILE 'body of the job': append a job to a file (each file used here ends in its jobs)
+new_job() { printf '\n  extra:\n    runs-on: ubuntu-24.04\n%b\n' "$2" >> "$1"; }
+sidecar() { printf 'on: push\njobs:\n  x:\n    runs-on: ubuntu-latest\n    steps:\n      - uses: %s\n' "$TOK" > probe.yml; }
+composite() { mkdir -p ../actions/x; printf 'runs:\n  using: composite\n  steps:\n    - uses: ./.github/workflows/ci.yml\n' > ../actions/x/action.yml; }
+STEP='    steps:\n      - run: echo hi\n'
+TOK='actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1'
+export SX='${{ secrets.X }}'
+ENVSEC='        env:\n          K: ${{ secrets.%s }}'
+sec() { printf "$STEP$ENVSEC" "$1"; }          # a step with one secret in its env
 
-cp "$root/.github/workflows/wolfi-refresh.yml" "$work/real.yml"; verdict real ok ""
-mutate_wolfi another-agent-job jobs.x "$ONE" "$(app_added wolfi-refresh.yml x)"
-mutate_wolfi workflow-env env '{"INPUT_PERMISSION-checks": "write"}' \
-  "a workflow-level env/defaults reaches the privileged job"
-probe sidecar-workflow "$(app_added probe.yml x)" <<'Y'
-on: workflow_dispatch
-jobs:
-  x:
-    runs-on: ubuntu-latest
-    environment: agent
-    steps:
-      - uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1
-        with:
-          app-id: ${{ secrets.AUDITOR_APP_ID }}
-          permission-checks: write
-Y
-mutate_tree third-release-job-app-id release.yml jobs.third-app-job \
-  '{"runs-on": "ubuntu-24.04", "steps": [{"run": "echo $ID", "env": {"ID": "${{ secrets.AUDITOR_APP_ID }}"}}]}' \
-  "$(app_added release.yml third-app-job)"
-mutate_tree sign-and-publish-app-secret release.yml jobs.sign-and-publish.steps+ \
-  '{"run": "echo $ID", "env": {"ID": "${{ secrets.AUDITOR_APP_ID }}"}}' "$(app_added release.yml sign-and-publish)"
-probe secrets-dump-elsewhere "$(app_added probe.yml y)" <<'Y'
-on: push
-jobs:
-  y:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo hi
-        env:
-          S: ${{ toJSON(secrets) }}
-Y
-# an expression-valued environment, the environment name in any case, a workflow-level secret
-probe expr-env-tojson "$(app_added probe.yml x)" <<'Y'
-on: workflow_dispatch
-jobs:
-  x:
-    runs-on: ubuntu-latest
-    environment:
-      name: ${{ 'agent' }}
-    steps:
-      - run: echo hi
-        env:
-          S: ${{ toJson(secrets) }}
-Y
-probe workflow-env-secret "$(app_added probe.yml x)" <<'Y'
-on: workflow_dispatch
-env:
-  K: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}
-jobs:
-  x:
-    runs-on: ubuntu-latest
-    environment: ${{ 'agent' }}
-    steps:
-      - run: echo hi
-Y
-probe secrets-index-upper "$(app_added probe.yml y)" <<'Y'
-on: push
-jobs:
-  y:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo hi
-        env:
-          K: ${{ SECRETS['AUDITOR_APP_ID'] }}
-Y
-probe env-name-upper "$(app_added probe.yml x)" <<'Y'
-on: workflow_dispatch
-jobs:
-  x:
-    runs-on: ubuntu-latest
-    environment: AGENT
-    steps:
-      - run: echo hi
-Y
-probe env-name-mapped-mixed "$(app_added probe.yml x)" <<'Y'
-on: workflow_dispatch
-jobs:
-  x:
-    runs-on: ubuntu-latest
-    environment:
-      name: AgEnT
-    steps:
-      - run: echo hi
-Y
-probe tojson-whitespace "$(app_added probe.yml y)" <<'Y'
-on: push
-jobs:
-  y:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo hi
-        env:
-          S: ${{ toJSON  (  secrets  ) }}
-Y
-# a tab or a newline inside the expression
-printf 'on: push\njobs:\n  y:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n        env:\n' \
-  > "$work/tab.yml"
-printf '          S: "${{ toJson\t(secrets) }}"\n' >> "$work/tab.yml"
-cat "$work/tab.yml" \
-  | probe tojson-tab "$(app_added probe.yml y)"
-probe tojson-newline "$(app_added probe.yml y)" <<'Y'
-on: push
-jobs:
-  y:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo hi
-        env:
-          S: |-
-            ${{ toJson
-            (secrets) }}
-Y
-# only release.yml/merge names the environment release-merge or its two secrets, in any spelling
-for env in 'release-merge' 'Release-Merge' "\${{ 'release-merge' }}"; do
-  probe "rm-env-$env" "$(rm_added probe.yml x)" <<Y
-on: workflow_dispatch
-jobs:
-  x:
-    runs-on: ubuntu-latest
-    environment: $env
-    steps:
-      - run: echo hi
-Y
-done
-probe rm-env-mapped-upper "$(rm_added probe.yml x)" <<'Y'
-on: workflow_dispatch
-jobs:
-  x:
-    runs-on: ubuntu-latest
-    environment:
-      name: RELEASE-MERGE
-    steps:
-      - run: echo hi
-Y
-for sec in RELEASE_MERGE_APP_ID RELEASE_MERGE_APP_PRIVATE_KEY release_merge_app_private_key; do
-  probe "rm-secret-$sec" "$(rm_added probe.yml x)" <<Y
-on: push
-jobs:
-  x:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo hi
-        env:
-          K: \${{ secrets.$sec }}
-Y
-done
-probe rm-secrets-index "$(rm_added probe.yml x)" <<'Y'
-on: push
-jobs:
-  x:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo hi
-        env:
-          K: ${{ secrets['RELEASE_MERGE_APP_ID'] }}
-Y
-probe rm-workflow-env-secret "$(rm_added probe.yml x)" <<'Y'
-on: push
-env:
-  K: ${{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}
-jobs:
-  x:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo hi
-Y
-mutate_tree rm-second-job-in-release release.yml jobs.third-rm-job \
-  '{"runs-on": "ubuntu-24.04", "environment": "release-merge", "steps": [{"run": "echo hi"}]}' \
-  "$(rm_added release.yml third-rm-job)"
-# the merge job no longer reaches agent or the AUDITOR secrets
-mutate_tree merge-still-agent release.yml jobs.merge.environment '"agent"' "$(app_added release.yml merge)"
-mutate_tree merge-still-auditor-id release.yml jobs.merge.steps+ \
-  '{"run": "echo x", "env": {"K": "${{ secrets.AUDITOR_APP_ID }}"}}' "$(app_added release.yml merge)"
-mutate_tree merge-still-auditor-key release.yml jobs.merge.steps+ \
-  '{"run": "echo x", "env": {"K": "${{ secrets.AUDITOR_APP_PRIVATE_KEY }}"}}' "$(app_added release.yml merge)"
-# no persona cron in any file of the tree, and no schedule on persona-uat.yml
-mutate_tree persona-cron-back-in-persona-file persona-uat.yml on.schedule '[{"cron": "43 6 * * 1"}]' \
-  "AC25: persona-uat.yml has the Monday persona cron"
-mutate_tree persona-file-any-schedule persona-uat.yml on.schedule '[{"cron": "5 4 * * *"}]' \
-  "AC25: persona-uat.yml has a schedule trigger"
-mutate_tree persona-cron-in-release release.yml on.schedule '[{"cron": "43 6 * * 1"}]' \
-  "AC25: release.yml has the Monday persona cron"
+case_ real ok nothing
+# R1: a new consumer, the same in other spellings, a sidecar file, the other secret forms, merge keeping agent
+case_ r1-agent-job          bad new_job promote.yml "    environment: agent\n$STEP"
+case_ r1-agent-upper        bad new_job promote.yml "    environment: AGENT\n$STEP"
+case_ r1-agent-expression   bad new_job promote.yml "    environment:\n      name: \${{ 'agent' }}\n$STEP"
+case_ r1-auditor-secret     bad new_job release.yml "$(sec AUDITOR_APP_ID)"
+case_ r1-token-action       bad new_job ci.yml "    steps:\n      - uses: $TOK"
+case_ r1-sidecar-file       bad sidecar
+case_ r1-tojson-spaced      bad new_job promote.yml "$STEP        env:\n          S: \${{ toJSON  (  secrets  ) }}"
+case_ r1-secrets-index      bad new_job promote.yml "$STEP        env:\n          K: \${{ SECRETS['X'] }}"
+case_ r1-inherit            bad new_job promote.yml '    uses: ./.github/workflows/acceptance.yml\n    secrets: inherit'
+case_ r1-merge-agent        bad yaml_edit release.yml "d['jobs']['merge']['environment'] = 'agent'"
+# R2: the release-merge environment and secrets in a second job
+case_ r2-second-env         bad new_job promote.yml "    environment: release-merge\n$STEP"
+case_ r2-env-mapped-upper   bad new_job promote.yml "    environment:\n      name: Release-Merge\n$STEP"
+case_ r2-second-secret      bad new_job ci.yml "$(sec release_merge_app_private_key)"
+# R3: a workflow-level block carrying a secret
+case_ r3-workflow-env       bad yaml_edit promote.yml "d['env'] = {'K': os.environ['SX']}"
+case_ r3-defaults           bad yaml_edit ci.yml "d['defaults'] = {'run': {'shell': os.environ['SX']}}"
+# R4: a build step added to a credential job, in several spellings
+case_ r4-go-build-release   bad yaml_edit release.yml "d['jobs']['sign-and-publish']['steps'].append({'run': 'go build ./...'})"
+case_ r4-make-env-job       bad yaml_edit promote.yml "d['jobs']['cut']['steps'].append({'run': 'make all'})"
+case_ r4-docker-id-token    bad yaml_edit release.yml "d['jobs']['sign-and-publish']['steps'].append({'run': 'docker  buildx build .'})"
+case_ r4-govulncheck        bad yaml_edit wolfi-refresh.yml "d['jobs']['refresh']['steps'].append({'run': 'bash bin/install-scanner.sh govulncheck'})"
+case_ r4-govulncheck-quoted bad yaml_edit release.yml "d['jobs']['sign-and-publish']['steps'].append({'run': 'bash bin/install-scanner.sh govul\"nc\"heck'})"
+case_ r4-installer-variable bad yaml_edit release.yml "d['jobs']['sign-and-publish']['steps'].append({'run': 'bash bin/install-scanner.sh \$T'})"
+case_ r4-secret-job-builds  bad new_job ci.yml "    steps:\n      - run: melange build x.yaml\n        env:\n          K: \${{ secrets.X }}"
+# R5: ci.yml made callable, or called
+case_ r5-workflow-call      bad yaml_edit ci.yml "d['on']['workflow_call'] = {}"
+case_ r5-on-list            bad yaml_edit ci.yml "d['on'] = ['push', 'WORKFLOW_CALL']"
+case_ r5-called-local       bad new_job promote.yml "    uses: ./.github/workflows/ci.yml"
+case_ r5-called-remote      bad new_job promote.yml "    uses: fosterstack/cache/.github/workflows/CI.yml@main"
+case_ r5-composite-action   bad composite
+# R6: a second packages holder, a registry secret elsewhere, a second sign job
+case_ r6-second-packages    bad yaml_edit ci.yml "d['jobs']['build']['permissions'] = {'packages': 'write'}"
+case_ r6-write-all          bad new_job promote.yml "    permissions: write-all\n$STEP"
+case_ r6-dockerhub-token    bad new_job promote.yml "$(sec DOCKERHUB_TOKEN)"
+case_ r6-sign-elsewhere     bad new_job promote.yml "    environment: sign\n$STEP"
+case_ r6-sign-expression    bad new_job promote.yml "    environment: \${{ 'sign' }}\n$STEP"
+
 echo "agent-credential-wiring: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

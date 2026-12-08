@@ -7,8 +7,7 @@
 #  KMS signing of the base and is named here for the same reason.)
 # Tests for how Sign's helpers sign with the release KMS key (handoff 0713, rows P2 and P9) and for the Release helper that does not (S2, R1, R3):
 #   bin/witnessed.sh STEP SCRIPT...      Release's six steps: `witness run` with a throwaway ed25519 key made under RUNNER_TEMP, nothing else. The Release job holds no KMS role, no key, no AWS name and no identity
-#                                        token: no token fetch, no `signers` list, no sign-record tail; the record is witness-DIR/STEP-collection.local.json (DIR: the step without a leading snapshot-). Its text is judged exactly by
-#                                        bin/chain-test-shape.py (`python3 -I -B bin/chain-test-shape.py helper bin/witnessed.sh` prints ok); here it is run against doubles.
+#                                        token: no token fetch, no `signers` list, no sign-record tail; the record is witness-DIR/STEP-collection.local.json (DIR: the step without a leading snapshot-). Here it is run against doubles.
 #   bin/witness-sign-staged.sh STAGED SIGNED   Sign's step for Build's, Rebuild's and Check's records: the one signing function (sign-record, through bin/with-aws-token.sh)
 # Offline: `witness`, the token endpoint helper (bin/loopback-get.sh, which only Sign's wrapper uses) and the verifier (which holds the signing function, `sign-record`) are doubles made here;
 # nothing reaches AWS, KMS, a network or a public log (the signing function itself is tested in bin/chain-rekor-key-test.sh with a fake cosign).
@@ -249,7 +248,7 @@ def run_witnessed(text, step="release-verify", extra=None, drop=(), identity=Fal
     return t, repo, log, runner, r
 
 
-def problems_witnessed(text, shape=True):
+def problems_witnessed(text):
     """Everything wrong with a witnessed.sh (R3): Witness signs with a throwaway ed25519 key made under RUNNER_TEMP; no identity token, no signers, no KMS tail; the record is witness-DIR/STEP-collection.local.json"""
     bad = []
     for stp in STEPS:
@@ -320,13 +319,6 @@ def problems_witnessed(text, shape=True):
     for pat in (r"\bsigners\b", r"sign-record", r"kms-sign", r"with-aws-token", r"loopback", r"RELEASE_ROLE_ARN", r"RELEASE_TOKEN_FILE", r"RELEASE_KMS_KEY_REF", r"AWS_REGION", r"audience", r"-collection\.json", r"\bjq\b", r"\bcurl\b"):
         if re.search(pat, code):
             bad.append("witnessed.sh still names %s" % pat)
-    if shape:
-        tf = tempfile.mkdtemp()
-        open(os.path.join(tf, "w.sh"), "w").write(text)
-        rs = subprocess.run([sys.executable, "-I", "-B", os.path.join(root, "bin", "chain-test-shape.py"), "helper", os.path.join(tf, "w.sh")], capture_output=True, text=True, cwd=root)
-        shutil.rmtree(tf, ignore_errors=True)
-        if rs.stdout.strip() != "ok":
-            bad.append("bin/chain-test-shape.py helper does not print ok: %s" % (rs.stdout + rs.stderr).strip()[:200])
     for d in (t3, t4, t5):
         shutil.rmtree(d, ignore_errors=True)
     return bad
@@ -334,7 +326,7 @@ def problems_witnessed(text, shape=True):
 
 src = open(os.path.join(root, "bin", "witnessed.sh")).read()
 b = problems_witnessed(src)
-check("witnessed.sh: Witness signs with a throwaway ed25519 key under RUNNER_TEMP, no identity token, no KMS, record at witness-DIR/STEP-collection.local.json, cleaned up, shape ok", not b, "; ".join(b))
+check("witnessed.sh: Witness signs with a throwaway ed25519 key under RUNNER_TEMP, no identity token, no KMS, record at witness-DIR/STEP-collection.local.json, cleaned up", not b, "; ".join(b))
 
 
 def mutant(label, fn):
@@ -342,7 +334,7 @@ def mutant(label, fn):
     if text == src:
         check("mutant (%s) changed nothing: the mutation is wrong" % label, False)
         return
-    bad = problems_witnessed(text, shape=False)
+    bad = problems_witnessed(text)
     check("witnessed.sh mutant caught: %s" % label, bool(bad), "caught nothing")
 
 

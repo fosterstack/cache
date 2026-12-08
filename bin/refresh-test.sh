@@ -3,7 +3,7 @@
 # proves: REQ-REFRESH-001-AC32, REQ-REFRESH-001-AC33, REQ-REFRESH-001-AC35, REQ-REFRESH-001-AC36, REQ-REFRESH-001-AC37, REQ-REFRESH-001-AC38, REQ-REFRESH-001-AC39, REQ-REFRESH-001-AC40, REQ-REFRESH-001-AC41, REQ-REFRESH-001-AC42, REQ-REFRESH-001-AC43
 # Tests of the daily input refresh script .github/scripts/refresh.sh (v0.4; it replaced .github/scripts/refresh.sh). The script rewrites
 # the locks in git and stores the packages in the archive; it never runs git or gh, never branches, commits, pushes or opens a pull
-# request (the Wolfi refresh workflow does that, bin/wolfi-refresh-wiring-test.sh judges it).
+# request (the Wolfi refresh workflow does that).
 # Every assertion runs offline against PATH stubs; nothing here calls a real sudo, sysctl, unshare, melange or apko (the harness
 # refuses to run on a non-Linux host unless the stubs are in front). The archive store is a directory, $work/ar: the stub
 # bin/archive-pull.sh copies it to the place the script asks for, the stub bin/archive-push.sh replaces it with what the script
@@ -299,7 +299,7 @@ for f in need:
 # a file that carries the literal and is neither named nor a fixture, a generated file, a test of something else or a record is a file the body would have to name
 exempt = ('build/', 'docs/quality/', 'requirements/', 'test-evidence/', 'audits/')
 exempt_files = {'bin/build-apk.sh', 'bin/melange-apko-lib.sh', 'bin/check-version-literals.sh', 'bin/build-apk-test.sh', 'bin/build-helpers-test.sh', 'bin/chain-check-scripts-test.sh',
-                'bin/chain-check-wiring-test.sh', 'bin/refresh-test.sh', 'internal/server/tls_test.go',
+                'bin/refresh-test.sh', 'internal/server/tls_test.go',
                 '.vex/fosterstack-cache.openvex.json'}
 for f in subprocess.run(['git', '-C', root, 'ls-files'], capture_output=True, text=True).stdout.split():
     if f in need or f in exempt_files or f.startswith(exempt):

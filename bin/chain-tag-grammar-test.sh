@@ -2,7 +2,7 @@
 # proves: REQ-CHAIN-004-AC20, REQ-CHAIN-007-AC14
 #
 # The release tag grammar of the scripts that read a release tag: vX.Y.Z, no leading zero in any number, full match only (no trailing
-# newline, no prefix). release-metadata.py, release-postverify.py and marker-pr-gate.py each hold it; chain-verify.py policy make
+# newline, no prefix). release-metadata.py and release-postverify.py each hold it; chain-verify.py policy make
 # takes a --tag as given (only a snapshot version v0.0.0 is refused); a --ref is refs/tags/<non-empty>, or, with a
 # --tag, refs/tags/<that tag> or refs/heads/main.
 #
@@ -135,31 +135,6 @@ for t in v01.2.3 v1.2.3-rc0 v1.2.3-rc.1 v1.2.3-rc1 v1.2.3-rc01 "v1.2.3$NL"; do
 done
 for t in v1.2.3 v0.0.0; do
   pvcase "$t"; ! grep -qi 'refused at tag' "$S/pv/err" && ok "release-postverify accepts $t (goes on past the tag check)" || bad "release-postverify accepts $t" "exit $RC: $ERR"
-done
-
-# ------------------------------------------------------------------ F. marker-pr-gate.py: read_marker (it refuses every marker tag)
-mkdir -p "$S/mg/bin"; cp "$root/bin/marker-pr-gate.py" "$S/mg/bin/"
-mgcase() { # mgcase TAG: sets RC (0 accepted, 1 refused, 2 other failure)
-  mkdir -p "$S/mg/head/.github/policy"
-  "$REALPY" - "$1" "$S/mg/head/.github/policy/rc-proof.json" <<'PY'
-import json, sys
-json.dump({"rc_tag": sys.argv[1], "run_id": "424242"}, open(sys.argv[2], "w"))
-PY
-  RC=0
-  (cd "$S/mg" && "$REALPY" - bin/marker-pr-gate.py head <<'PY' > out 2> err
-import importlib.util, sys
-s = importlib.util.spec_from_file_location("gate", sys.argv[1]); g = importlib.util.module_from_spec(s); s.loader.exec_module(g)
-try:
-    m = g.read_marker(sys.argv[2])
-except g.Refusal as e:
-    print("refused: %s" % e); sys.exit(1)
-print(m["rc_tag"])
-PY
-  ) || RC=$?
-  ERR=$(head -c 200 "$S/mg/err" "$S/mg/out" | tr '\n' ' ')
-}
-for t in v1.2.3-rc0 v01.2.3-rc1 v1.2.3-rc.1 v1.2.3 v1.2.3-rc01 "v1.2.3-rc1$NL"; do
-  mgcase "$t"; [ "$RC" = 1 ] && ok "marker-pr-gate refuses the marker tag $(printf %q "$t")" || bad "marker-pr-gate refuses the marker tag $(printf %q "$t")" "exit $RC: $ERR"
 done
 
 echo "pass=$pass fail=$failn"

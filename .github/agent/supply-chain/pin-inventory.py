@@ -1443,8 +1443,7 @@ def _line_id(tainted, line):
 # with no shell syntax to spell around.
 # bin/check-no-outbound.py and its test are listed because they are ours: the check skips vendor/ by name and
 # the test builds a vendor/ fixture to prove it.
-# bin/build-apk-helper.py holds the "$src/vendor is missing" refusal that moved out of bin/build-apk.sh;
-# bin/chain-test-shape.py holds, as exact text, the build-apk.sh line that names $src/vendor/modules.txt.
+# bin/build-apk-helper.py holds the "$src/vendor is missing" refusal that moved out of bin/build-apk.sh.
 # The listed .github/agent files use the word "vendor" for the company behind an audit seat or a record.
 _VENDOR_NAMING_FILES = frozenset("""
 .github/agent/supply-chain/pin-inventory.py
@@ -1456,12 +1455,10 @@ bin/assemble-image-test.sh
 bin/build-apk-test.sh
 bin/build-apk.sh
 bin/build-helpers-test.sh
-bin/dependabot-reviewer.py
 bin/go-module-sbom.py
 bin/vex-forms.py
 bin/check-file-allowlist-test.sh
 bin/check-file-allowlist.sh
-bin/dependabot-reviewer-test.sh
 bin/melange-apko-lib.sh
 bin/sealed-proof.sh
 bin/vendor-check.sh
@@ -1478,7 +1475,6 @@ bin/check-no-outbound-test.sh
 bin/check-no-outbound.py
 bin/install-scanner.sh
 bin/build-apk-helper.py
-bin/chain-test-shape.py
 """.split())
 _VENDOR_LETTER = lambda c: r"(?:" + c + r"|\[[^\]]*" + c + r"[^\]]*\]|\?|\*)"
 # ven""dor, ven\dor, vendo[r], v*ndor, vend?r

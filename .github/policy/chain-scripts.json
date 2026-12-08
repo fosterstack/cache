@@ -292,11 +292,6 @@
           "rule": "witness-target",
           "text": "bash \"$@\" || rc=$?",
           "why": "REQ-CHAIN-004-AC2 (handoff 0713): the wrapped command is `bash STEP-SCRIPT`; the target is one of the arg_map scripts, bound by the stage line"
-        },
-        {
-          "rule": "script-name",
-          "text": "bin/chain-test-shape.py",
-          "why": "a comment naming the helper that judges this file's exact text; it is never run from here"
         }
       ]
     },
@@ -345,11 +340,6 @@
           "rule": "witness-target",
           "text": "bash \"$@\" || rc=$?",
           "why": "REQ-CHAIN-004-AC2: the wrapped command is `bash STEP-SCRIPT`; the target is one of the arg_map scripts, bound by the stage line"
-        },
-        {
-          "rule": "script-name",
-          "text": "bin/chain-test-shape.py",
-          "why": "a comment naming the judge of this file's exact text; it is never run from here"
         }
       ]
     },
@@ -378,23 +368,34 @@
     },
     {
       "path": "bin/tag-sign.py",
-      "tools": ["git"],
+      "tools": [
+        "git"
+      ],
       "runs": [],
       "signs": false,
       "reason": "the offline halves of signing a hotfix release's tag (REQ-REL-018-AC3): prepare writes the unsigned tag object and the digest the release KMS key signs, assemble checks the returned RSA signature against the release key's public line and puts it into the object as one SSH SIGNATURE block; it holds no key, calls no tool and signs nothing itself (release.yml's sign-tag runs the KMS call between the two); `git` is only the namespace string of the SSH signature"
     },
     {
       "path": "bin/tag-sign-prepare.sh",
-      "tools": ["bash", "python3"],
-      "runs": ["bin/tag-sign.py"],
+      "tools": [
+        "bash",
+        "python3"
+      ],
+      "runs": [
+        "bin/tag-sign.py"
+      ],
       "signs": false,
       "reason": "sign-tag's first step (REQ-REL-018-AC8): tag-sign.py prepare writes the tag object the tag request asks for (its commit comes from the request) and the digest the release key signs",
       "reads_env": []
     },
     {
       "path": "bin/tag-sign-kms.sh",
-      "tools": ["bash"],
-      "runs": ["bin/with-aws-token.sh"],
+      "tools": [
+        "bash"
+      ],
+      "runs": [
+        "bin/with-aws-token.sh"
+      ],
       "signs": "other",
       "reason": "sign-tag's one signing call (REQ-REL-018-AC3): bin/with-aws-token.sh kms-sign has the release key sign the digest tag-sign.py prepare wrote, as the detached signature tag-sign.py assemble puts into the tag object",
       "reads_env": []
@@ -472,42 +473,6 @@
           "name": "PATH",
           "text": "# (r10, A low 3 / B 4). Go itself is not on the decide job's PATH (release.yml installs no Go toolchain), so the parser is",
           "why": "prose or the comment about a go.mod PATH directive or an -I isolation note: a word, never read or set"
-        }
-      ]
-    },
-    {
-      "path": "bin/dependabot-reviewer-version.sh",
-      "tools": [
-        "bash",
-        "cd",
-        "cut",
-        "printf",
-        "sha256sum"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "prints the sha256 of the sha256sum lines of the three fixed files that decide the Dependabot reviewer's verdict and runs nothing else; it signs and writes nothing",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "if [ \"${1:-}\" = --files ]; then printf '%s\\n' \"${files[@]}\"; exit 0; fi",
-          "count": 1,
-          "why": "the array subscript is the fixed array files: `${files[@]}` is its expansion to the three literal paths listed at the top of the script, and nothing is substituted inside the brackets (REQ-CHAIN-001-AC1; reviewed line-bound waiver, the script is main's, kept as main wrote it)"
-        },
-        {
-          "rule": "script-name",
-          "text": "bin/dependabot-reviewer.py",
-          "why": "a file name in the list of files the version covers: sha256sum reads and hashes it, nothing starts it (python script)"
-        },
-        {
-          "rule": "script-name",
-          "text": ".github/policy/dependabot-reviewer-prompt.txt",
-          "why": "a file name in the list of files the version covers: sha256sum reads and hashes it, nothing starts it (prompt text)"
-        },
-        {
-          "rule": "script-name",
-          "text": ".github/policy/required-checks.json",
-          "why": "a file name in the list of files the version covers: sha256sum reads and hashes it, nothing starts it (policy file)"
         }
       ]
     },
@@ -743,7 +708,7 @@
         "trap"
       ],
       "runs": [
-        
+        "bin/release-version.sh",
         "bin/check-guide-plan.py"
       ],
       "signs": false,
