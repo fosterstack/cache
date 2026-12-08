@@ -2,48 +2,64 @@
 # proves: REQ-CHAIN-004-AC12, REQ-CHAIN-004-AC13, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC9, REQ-CHAIN-005-AC7, REQ-REL-017-AC12 — the assemble job binds every file it uses to the verified record (rule 58); digests.json and items.json are what an honest merge writes; Rebuild binds the same way
 #
 # The REAL chain-verify.py subcommands that bin/chain-test-harness.py only fakes. Needs: python3, ubuntu-24.04 or macOS. No network, no keys.
-# Records are DSSE envelopes built here (the shape of bin/chain-rebuild-test.sh): `bind` and `items-*` never check a signature, because the
+# Records are DSSE envelopes built here (the shape of Witness 0.12.0's collections): `bind` and `items-*` never check a
+# signature, because the
 # `verify` line that runs right before `bind` in the stage script does that (the script order is pinned in bin/chain-build-wiring-test.sh).
 # Every command runs from the repository root of a throw-away tree with RELATIVE paths, as the stage scripts do.
 #
 # THE CLI THIS TEST ASSUMES:
-#   chain-verify.py bind --step apk|rapk|snapshot-apk|snapshot-rapk --record REC.json --dir DIR --as PREFIX      (--dir and --as are relative paths)
-#     REC.json   the Witness collection of the apk matrix job (step apk, Build) or of the Rebuild apk job (step rapk). Its Statement holds product
+#   chain-verify.py bind --step apk --record REC.json --dir DIR --as PREFIX      (--dir and --as are relative paths)
+#     REC.json   the Witness collection of the apk matrix job (step apk). Its Statement holds product
 #                subjects https://witness.dev/attestations/product/v0.1/file:PREFIX/<path relative to DIR> with digests {sha256, gitoid...}.
 #                Witness runs from the repo root, so the artifact DIR is the job's `out` and PREFIX is out (in-toto-witness
 #                docs/tutorials/artifact-policy.md:58-70).
 #     exit 0 only when EVERY regular file under DIR is the product the record holds under PREFIX/<its path> with the same sha256, and the record
-#     holds no product under PREFIX/ that has no file in DIR. Exit 1, first stderr line `refused at <build|rebuild>: <cause>: <paths>` (the paths
+#     holds no product under PREFIX/ that has no file in DIR. Exit 1, first stderr line `refused at build: <cause>:
+#     <paths>` (the paths
 #     it names, space separated, as PREFIX/<path>), cause one of
 #       digest   a file's sha256 differs from the product's; a file has no product; a product has no file; two products for one name;
 #                a subject of another kind (material) for the name does not count; a product with no sha256 key
-#       step     the record's collection name is not the --step (an apk record of Rebuild given to Build, and the reverse)
+#       step     the record's collection name is not the --step (a record of another step given to --step apk)
 #       empty    DIR holds no file
 #       symlink  DIR holds a symbolic link, to a file or to a directory, dangling or not (what it points at is not what the record covers)
 #       hidden   DIR holds a file or directory whose name starts with a dot. upload-artifact leaves hidden files out of an artifact by default, so a
 #                dotfile in out/ would be a product with no file after the upload: refused here instead of relied on
 #       record   the file is not a DSSE envelope of a Witness collection
 #     Exit 2 (usage, never a pass): an unreadable record, a missing option, --dir or --as absolute or holding `..`, an unknown --step.
-#   chain-verify.py bind --local --step apk|rapk --record STEP-collection.local.json --dir DIR --as PREFIX      (the Witness move, owner Oct 22)
-#     Build and Rebuild's Witness records are made inside the building job with a throwaway key, so they are UNTRUSTED until Sign re-signs them
+#   chain-verify.py bind --local --step apk --record STEP-collection.local.json --dir DIR --as PREFIX (the Witness move,
+#   owner Oct 22)
+#     Build's Witness records are made inside the building job with a throwaway key, so they are UNTRUSTED until Sign
+#     re-signs them
 #     keyless. The building jobs' assemble steps still bind their files to the record they just made: --local says the record is such a file. It is a
 #     DSSE envelope of a Witness collection whose NAME ends in .local.json (the throwaway-key form: signatures [{keyid, sig}], no certificate), and the
 #     product binding is the same as without --local; no signature or identity is checked (there is nothing to check). WITHOUT --local a record whose name
 #     ends in .local.json is refused (cause record: an unsigned local record is not a trusted record), and WITH --local a record whose name does not end in
 #     .local.json is refused (cause record) too, so a signed record can never pass as a local one nor the reverse. Step names, snapshot steps and the other
 #     causes are as without --local.
-#   chain-verify.py sign-records --stage build|rebuild|check|release --template T.json --digests FILE --out DIR --record-dir D... [--artifacts-dir A]      (the Witness move)
-#     Sign's check-and-stage step. Each --record-dir D holds exactly one <step>-collection.local.json (step apk or build for --stage build, rapk or rebuild for
-#     --stage rebuild; a snapshot- step, another step, a record whose name is not <step>-collection.local.json, two records, or a file that is not a record or one of
-#     digests.json / items.json / verdict.json is refused) and those data files. The record is a DSSE envelope of a Witness collection (the
-#     throwaway-key form) whose name is the step, whose attestors are EXACTLY environment, git, material and product, which names no token variable or value
-#     (record-env), whose git commit is the run's commit ($GITHUB_SHA, a 40-hex), and which is not a snapshot record or version. The per-tag policy is made from --template
-#     and $GITHUB_REF / $GITHUB_EVENT_NAME exactly as `sign --check` does (a pushed tag, or a workflow_dispatch on a branch for the dry run). Every artifact file Sign
-#     RECEIVES (the files under A/<D-name>/ and the data files of D) must be a product of the record with the same sha256: no received file the record does not name,
-#     no different byte; a product the record names that Sign does not hold is NOT refused, except the required names (build: digests.json items.json; rebuild: verdict.json), which a record of the assembling step must receive. For --stage rebuild the record's material file:witness-build/digests.json
-#     must equal --digests (Build's attested list). On success it writes, per record, OUT/<D-name>/<step>-collection.payload (the DSSE payload, byte for byte) and the
-#     data files unchanged, and prints one line per record `OUT/<D-name>/<step>-collection.payload<TAB>signed/<D-name>/<step>-collection.json`. Any refusal: exit 1,
-#     `refused at <build|rebuild>: <reason>`, and OUT is not created. Exit 2: --out exists, a usage error.
+#   chain-verify.py sign-records --stage build|release --template T.json --digests FILE --out DIR --record-dir D...
+#   [--artifacts-dir A]
+#     Sign's check-and-stage step. Each --record-dir D holds exactly one <step>-collection.local.json (step apk, build
+#     or scanners for
+#     --stage build) and its data files (digests.json, items.json); a snapshot- step, another step, a record whose name
+#     is not
+#     <step>-collection.local.json, two records, or a file that is neither is refused. The record is a DSSE envelope of
+#     a Witness collection
+#     whose name is the step, whose attestors are EXACTLY environment, git, material, command-run and product, which
+#     names no token variable
+#     or value (record-env) and whose git commit is the run's commit (RELEASE_COMMIT, a 40-hex). The policy is made from
+#     --template, the
+#     run's GITHUB_REF and GITHUB_EVENT_NAME and RELEASE_TAG (vX.Y.Z): the pushed tag, or a workflow_dispatch on main.
+#     Every artifact file
+#     Sign RECEIVES (the files under A/<D-name>/ and the data files of D) must be a product of the record with the same
+#     sha256; the required
+#     names are digests.json and items.json (build) and check-results/govulncheck.json (scanners); the two OCI layouts
+#     out/production and
+#     out/fips are never received. On success it writes, per record, OUT/<D-name>/<step>-collection.payload (the DSSE
+#     payload, byte for
+#     byte) and the data files unchanged, and prints one line per record
+#     `OUT/<D-name>/<step>-collection.payload<TAB>signed/<D-name>/<step>-collection.json`. Any refusal: exit 1, `refused
+#     at <build|sign>:
+#     <reason>`, and OUT is not created. Exit 2: --out exists, a usage error.
 #     --stage release (ruling Q-e, REQ-CHAIN-007-AC1): exactly two --record-dir, witness-release-verify and witness-release-publish (the folder is witness-<step> for its record's
 #     step), each holding only <step>-collection.local.json (step release-verify / release-publish; any other step, a snapshot name, a third or a missing folder, or a data file is refused),
 #     the same record checks as the other stages (DSSE, collection name, no token, exactly the five attestors, Sign's ref, the run's commit), exactly one material subject
@@ -135,7 +151,7 @@ def bind(label, d, want_rc, cause=None, names=None, step="apk", flags=(), **over
     first = err.split("\n", 1)[0]
     ok = rc == want_rc and "Traceback" not in err
     if want_rc == 1:
-        ok = ok and first.startswith("refused at %s: %s: " % ("rebuild" if step in ("rapk", "snapshot-rapk") else "build", cause))
+        ok = ok and first.startswith("refused at build: %s: " % cause)
         ok = ok and (names is None or set(first.split(": ", 2)[2].split()) == set(names))
     check(label, ok, "exit %s, first line %r" % (rc, first[:160]))
 
@@ -179,44 +195,12 @@ bind("bind: a product with a gitoid digest and no sha256 is refused", d, 1, "dig
 d = tree("wrongstep")
 record(d + "/rec.json", good_subjects(), name="rapk")
 bind("bind: a Rebuild apk record (step rapk) given to Build (--step apk) is refused", d, 1, "step", ["rapk"])
-d = tree("wrongstep2")
-record(d + "/rec.json", good_subjects(), name="apk")
-bind("bind: a Build apk record given to Rebuild (--step rapk) is refused", d, 1, "step", ["apk"], step="rapk")
-d = tree("rapk")
-record(d + "/rec.json", good_subjects(), name="rapk")
-bind("bind: the Rebuild step accepts its own record", d, 0, step="rapk")
-
-# REQ-CHAIN-004-AC12 / REQ-CHAIN-005-AC7: a snapshot build's record is named snapshot-apk, a snapshot Rebuild's snapshot-rapk; bind takes each
-# under its own step only
-d = tree("snapok")
-record(d + "/rec.json", good_subjects(), name="snapshot-apk")
-bind("bind: the snapshot step accepts its own record (snapshot-apk)", d, 0, step="snapshot-apk")
-# the 0.0.0 refusal belongs to the VERIFIERS only: bind must ACCEPT the files of a real snapshot run, which are all 0.0.0 (a wrong implementation
-# that refused the version in the shared record reader would break every snapshot run while every refusal test stayed green)
-FILES_SNAP = {"x86_64/fscache-0.0.0_rc1-r0.apk": b"SIG:assembly\napk-s", "x86_64/fscache-fips-0.0.0_rc1-r0.apk": b"SIG:assembly\napk-sf",
-              "x86_64/APKINDEX.tar.gz": b"index", "items-apk.json": b"{}"}
-for step, name in (("snapshot-apk", "snapok0"), ("snapshot-rapk", "snaprapk0")):
-    d = tree(name, FILES_SNAP)
-    record(d + "/rec.json", good_subjects(FILES_SNAP), name=step)
-    bind("bind: --step %s accepts a record whose files are fscache-0.0.0_rc1-r0.apk (the version refusal is the verifiers')" % step, d, 0, step=step)
-d = tree("snapwrong1")
-record(d + "/rec.json", good_subjects(), name="apk")
-bind("bind: a release apk record given to the snapshot step is refused as another step", d, 1, "step", ["apk"], step="snapshot-apk")
 d = tree("snapwrong2")
 record(d + "/rec.json", good_subjects(), name="snapshot-apk")
 bind("bind: a snapshot record given to the release step (--step apk) is refused as another step", d, 1, "step", ["snapshot-apk"])
-d = tree("snaprapk")
-record(d + "/rec.json", good_subjects(), name="snapshot-rapk")
-bind("bind: the snapshot Rebuild step accepts its own record (snapshot-rapk)", d, 0, step="snapshot-rapk")
-d = tree("snaprapk2")
-record(d + "/rec.json", good_subjects(), name="snapshot-rapk")
-bind("bind: a snapshot-rapk record given to the release Rebuild step (--step rapk) is refused as another step", d, 1, "step", ["snapshot-rapk"], step="rapk")
-d = tree("snaprapk3")
-record(d + "/rec.json", good_subjects(), name="rapk")
-bind("bind: a release rapk record given to the snapshot Rebuild step is refused as another step", d, 1, "step", ["rapk"], step="snapshot-rapk")
 d = tree("snapevil")
 record(d + "/rec.json", good_subjects(), name="snapshot-evil")
-bind("bind: snapshot-evil is not a step (the snapshot names are a closed list): a usage error", d, 2, step="snapshot-evil")
+bind("bind: a step that is not apk is a usage error", d, 2, step="snapshot-evil")
 
 d = tree("prefix")
 record(d + "/rec.json", [subject("other/" + r, b) for r, b in FILES.items()])
@@ -582,7 +566,8 @@ check("items-merge: a release candidate's files merge to the oracle's items (PRO
       rc == 0 and os.path.exists(d + "/items.json") and json.load(open(d + "/items.json")) == h.expected(d, "assemble", "items", "v0.3.0-rc1", vex=False),
       "exit %s %s" % (rc, err[:100]))
 
-# ---- bind --local (the Witness move: a Build/Rebuild record made with a throwaway key, untrusted until Sign) ---------------------------------------------
+# ---- bind --local (the Witness move: a Build record made with a throwaway key, untrusted until Sign)
+# ---------------------------------------------
 def local_record(path, subjects, name="apk"):
     """The throwaway-key form Witness 0.12.0 writes with a file key: signatures [{keyid, sig}], no certificate (pipeline-cc's probe)."""
     record(path, subjects, name)
@@ -594,9 +579,6 @@ def local_record(path, subjects, name="apk"):
 d = tree("loc1")
 local_record(d + "/apk-collection.local.json", good_subjects())
 bind("bind --local: a throwaway-key record named *.local.json binds the files as without --local", d, 0, flags=["--local"], record="apk-collection.local.json")
-d = tree("loc2")
-local_record(d + "/rapk-collection.local.json", good_subjects(), "rapk")
-bind("bind --local: the Rebuild step (rapk) accepts its own local record", d, 0, flags=["--local"], step="rapk", record="rapk-collection.local.json")
 d = tree("loc3")
 local_record(d + "/apk-collection.local.json", good_subjects(), "rapk")
 bind("bind --local: a rapk local record given to the apk step is refused as another step", d, 1, "step", ["rapk"], flags=["--local"], record="apk-collection.local.json")
@@ -621,7 +603,8 @@ check("bind --local: a *.local.json that is not JSON is a usage error, never a p
 # ---- sign-records (the Witness move: Sign checks the building jobs' local records, then re-signs the payloads keyless) ------------------------------------------
 TAGSHA = "f" * 40
 ATT = ["environment", "git", "material", "command-run", "product"]      # the five kinds pinned Witness 0.12.0 `run` writes, in its order
-GOODENV = {"GITHUB_REF": "refs/tags/v0.3.0", "GITHUB_EVENT_NAME": "push", "GITHUB_SHA": TAGSHA}
+GOODENV = {"GITHUB_REF": "refs/tags/v0.3.0", "GITHUB_EVENT_NAME": "push", "RELEASE_TAG": "v0.3.0",
+    "RELEASE_COMMIT": TAGSHA}
 
 
 def run_env(args, cwd, env):
@@ -665,26 +648,12 @@ BUILD_DATA = {"digests.json": b'{"apk":"sha256:' + b"c" * 64 + b'"}', "items.jso
 BUILD_ART = {"dist/fscache_0.3.0_linux_amd64.tar.gz": b"archive-bytes", "out/production/index.json": b"{}"}   # Sign downloads Build's images to artifacts/witness-build/out and dist to artifacts/witness-build/dist (stage-sign.yml)
 
 
-# Check is ONE job on the amd64 runner with ONE record, scanners, whose only product is govulncheck's result (REQ-REL-017-AC12): no arm64 runner, no acceptance, no runtime record
-CHECK_RUNNERS = ("ubuntu-24.04",)
-CHECK_STEPS = ("scanners",)
-CHECK_PRODS = {"scanners": {"govulncheck.json": b'{"vulns":[]}'}}
-
-
-def check_prods(runner, step):
-    """What the runner's record of a step names."""
-    return dict(CHECK_PRODS[step])
-
-
-def check_dir(runner, step):
-    return "rec-check/%s/witness-%s" % (runner, step)
-
-
 def put(root, rel, data):
     os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
     open(os.path.join(root, rel), "wb").write(data)
 
 
+SCANNERS_PROD = b'{"vulns":[]}'      # govulncheck's result, the one product of the scanners record
 REL_STEPS = ("release-verify", "release-publish")
 REL_PRODS = {"release-verify": {"release-policy/policy.json": b'{"policy":1}'}, "release-publish": {"release-publish/published.json": b'{"published":1}'}}   # no product is matched: any names
 
@@ -711,71 +680,24 @@ def sr_tree(name, stage="build"):
         os.makedirs(root + "/witness-apk-ubuntu-24.04")
         pays["witness-apk-ubuntu-24.04"] = coll_record(root + "/witness-apk-ubuntu-24.04/apk-collection.local.json", "apk", {"out/x86_64/fscache-0.3.0-r0.apk": b"apk-x", "out/x86_64/APKINDEX.tar.gz": b"idx", "admission.json": b"{}"})
         put(root, "artifacts/witness-apk-ubuntu-24.04/out/x86_64/fscache-0.3.0-r0.apk", b"apk-x"); put(root, "artifacts/witness-apk-ubuntu-24.04/out/x86_64/APKINDEX.tar.gz", b"idx")
-    elif stage == "check":
-        mat = [("witness-build/digests.json", BUILD_DATA["digests.json"])]
-        for runner in CHECK_RUNNERS:
-            for step in CHECK_STEPS:
-                os.makedirs(root + "/" + check_dir(runner, step))
-                prods = check_prods(runner, step)
-                pays[runner + "/witness-" + step] = coll_record(root + "/" + check_dir(runner, step) + "/" + step + "-collection.local.json", step, {"check-results/" + n: d for n, d in prods.items()}, mat)
-                for n, d in prods.items():
-                    put(root, "artifacts/check-results-%s/%s" % (runner, n), d)
-    elif stage == "release":
+        os.makedirs(root + "/witness-scanners")
+        pays["witness-scanners"] = coll_record(root + "/witness-scanners/scanners-collection.local.json", "scanners",
+                                               {"check-results/govulncheck.json": SCANNERS_PROD})
+        put(root, "artifacts/witness-scanners/check-results/govulncheck.json", SCANNERS_PROD)
+    else:
         mat = [("witness-build/digests.json", BUILD_DATA["digests.json"])]
         for step in REL_STEPS:
             os.makedirs(root + "/" + rel_dir(step))
             pays[step] = coll_record(root + "/" + rel_dir(step) + "/" + step + "-collection.local.json", step, REL_PRODS[step], mat)
-    else:
-        mat = [("witness-build/digests.json", BUILD_DATA["digests.json"])]
-        os.makedirs(root + "/witness-rebuild"); os.makedirs(root + "/witness-rapk-ubuntu-24.04")
-        pays["witness-rebuild"] = coll_record(root + "/witness-rebuild/rebuild-collection.local.json", "rebuild", {"witness-rebuild/verdict.json": b'{"verdict":"pass"}'}, mat)
-        put(root, "witness-rebuild/verdict.json", b'{"verdict":"pass"}')
-        pays["witness-rapk-ubuntu-24.04"] = coll_record(root + "/witness-rapk-ubuntu-24.04/rapk-collection.local.json", "rapk", {"out/x86_64/fscache-0.3.0-r0.apk": b"apk-x", "admission.json": b"{}"}, mat)
     return root, pays
 
 
-def sr_expect(tree, name="expected-records.json"):
-    """The Rebuild assemble job's list of its records, made by the REAL bin/rebuild-records-digests.sh from the tree as it is now (its rec-rapk/<runner> folders are the
-    witness-rapk-<runner> folders Sign receives). Returns the file's name."""
-    rr = tree + "/rec-rapk-listing"
-    shutil.rmtree(rr, ignore_errors=True)
-    legs = sorted(x[len("witness-rapk-"):] for x in os.listdir(tree) if x.startswith("witness-rapk-"))
-    for leg in legs:
-        shutil.copytree(tree + "/witness-rapk-" + leg, rr + "/" + leg)
-    out = subprocess.run(["bash", REPO_ROOT + "/bin/rebuild-records-digests.sh", tree + "/witness-rebuild"] + [rr + "/" + leg for leg in legs], capture_output=True, text=True)
-    assert out.returncode == 0, out.stderr
-    open(tree + "/" + name, "w").write(out.stdout)
-    return name
-
-
-def sr_expect_check(root, runners=CHECK_RUNNERS):
-    """Check's lists as each runner's job prints them, made by the REAL bin/check-records-digests.sh from the tree as it is now: rec-digests/<runner>/check-records.json.
-    Returns the file names."""
-    names = []
-    for runner in runners:
-        dirs = ["%s/rec-check/%s/%s" % (root, runner, f) for f in sorted(os.listdir("%s/rec-check/%s" % (root, runner)))]
-        os.makedirs("%s/rec-digests/%s" % (root, runner), exist_ok=True)
-        outfile = "%s/rec-digests/%s/check-records.json" % (root, runner)
-        out = subprocess.run(["bash", REPO_ROOT + "/bin/check-records-digests.sh", runner, outfile] + dirs, capture_output=True, text=True)
-        assert out.returncode == 0 and out.stdout == "", out.stderr
-        names.append("rec-digests/%s/check-records.json" % runner)
-    return names
-
-
-def sr_args(stage, root, dirs=None, out="staged", artifacts=True, expect=True):
-    dirs = dirs or (["witness-build", "witness-apk-ubuntu-24.04"] if stage == "build" else [rel_dir(st) for st in REL_STEPS] if stage == "release" else [check_dir(r, st) for r in CHECK_RUNNERS for st in CHECK_STEPS] if stage == "check" else ["witness-rapk-ubuntu-24.04", "witness-rebuild"])
+def sr_args(stage, root, dirs=None, out="staged", artifacts=True):
+    dirs = dirs or (["witness-build", "witness-apk-ubuntu-24.04", "witness-scanners"] if stage == "build"
+                    else [rel_dir(st) for st in REL_STEPS])
     a = ["sign-records", "--stage", stage, "--template", REPO_TEMPLATE, "--digests", "digests.json", "--out", out]
-    if stage == "rebuild" and expect:
-        a += ["--expect-digests", expect if isinstance(expect, str) else sr_expect(root)]
-    if stage == "check" and expect:
-        for x in (expect if isinstance(expect, list) else sr_expect_check(root)):
-            a += ["--expect-digests", x]
-    if stage == "release":
-        pass        # release takes neither --expect-digests nor --artifacts-dir
-    elif artifacts and stage in ("build", "check"):
-        a += ["--artifacts-dir", "artifacts"]
-    elif artifacts and os.path.isdir(root + "/artifacts"):
-        a += ["--artifacts-dir", "artifacts"]
+    if artifacts and stage == "build":
+        a += ["--artifacts-dir", "artifacts"]      # the release stage takes no --artifacts-dir
     for x in dirs:
         a += ["--record-dir", x]
     return a
@@ -821,11 +743,15 @@ def sr(label, root, stage, want_rc, words=(), env=None, args=None, at=None):
 
 
 d, pays = sr_tree("sr1")
-rc, out, err = sr("sign-records build: a valid set (Build's record and one apk leg) is accepted", d, "build", 0)
+rc, out, err = sr("sign-records build: a valid set (Build's record, one apk leg and the scanners record) is accepted",
+    d, "build", 0)
 lines = [l.split("\t") for l in out.strip().split("\n") if l]
 check("sign-records build: one `payload<TAB>final` line per record, the final name is signed/<dir>/<step>-collection.json",
       sorted(lines) == sorted([["staged/witness-build/build-collection.payload", "signed/witness-build/build-collection.json"],
-                               ["staged/witness-apk-ubuntu-24.04/apk-collection.payload", "signed/witness-apk-ubuntu-24.04/apk-collection.json"]]), repr(lines))
+                               ["staged/witness-apk-ubuntu-24.04/apk-collection.payload",
+                                   "signed/witness-apk-ubuntu-24.04/apk-collection.json"],
+                               ["staged/witness-scanners/scanners-collection.payload",
+                                   "signed/witness-scanners/scanners-collection.json"]]), repr(lines))
 check("sign-records build: OUT/plan.txt is the printed list, line for line (the signing step signs exactly it)", rc == 0 and open(d + "/staged/plan.txt").read() == out.strip("\n") + "\n")
 check("sign-records build: the staged payload is the record's payload byte for byte", rc == 0 and open(d + "/staged/witness-build/build-collection.payload", "rb").read() == pays["witness-build"])
 check("sign-records build: the data files are copied unchanged and no *.local.json is staged",
@@ -839,7 +765,7 @@ d, _ = sr_tree("sr4"); os.remove(d + "/witness-build/items.json")
 sr("sign-records build: a required name the record holds but Sign did not receive (items.json) is refused", d, "build", 1, ["items.json"])
 d, _ = sr_tree("sr5"); put(d, "witness-build/digests.json", b'{"apk":"sha256:' + b"d" * 64 + b'"}')
 sr("sign-records build: a data file whose bytes differ from the record's product is refused", d, "build", 1, ["digests.json"])
-for _st in ("build", "rebuild", "check", "release"):
+for _st in ("build", "release"):
     d, _ = sr_tree("sr6-" + _st, _st)
     sr("sign-records %s: a real-shaped record (environment, git, material, command-run, product, as Witness 0.12.0 writes it) is accepted" % _st, d, _st, 0)
 d, _ = sr_tree("sr6a"); coll_record(d + "/witness-build/build-collection.local.json", "build", dict(BUILD_DATA, **BUILD_ART), attestors=["environment", "git", "material", "product"])
@@ -877,12 +803,19 @@ def real_tree(name):
     write_real("build", d + "/witness-build/build-collection.local.json")
     write_real("apk", d + "/witness-apk-ubuntu-24.04/apk-collection.local.json")
     return d
+ARGS_REAL = ["witness-build",
+    "witness-apk-ubuntu-24.04"]      # the records of the real tree; the scanners record has its own commit
 d = real_tree("srreal1")
-sr("sign-records build: the records the pinned Witness really writes (environment, git, material, command-run, product) are accepted", d, "build", 0, env={"GITHUB_SHA": REAL_SHA})
+sr("sign-records build: the records the pinned Witness really writes (environment, git, material, command-run, "
+    "product) are accepted", d, "build", 0, env={"RELEASE_COMMIT": REAL_SHA}, args=sr_args("build", d, ARGS_REAL))
 d = real_tree("srreal2")
-sr("sign-records build: the same real records at another tag (GITHUB_REF refs/tags/v0.3.1) are refused by the ref in their environment attestor", d, "build", 1, ["ref"], env={"GITHUB_SHA": REAL_SHA, "GITHUB_REF": "refs/tags/v0.3.1"})
+sr("sign-records build: the same real records at another tag (Sign at v0.3.1) are refused by the ref in their "
+    "environment attestor", d, "build", 1, ["ref"],
+   env={"RELEASE_COMMIT": REAL_SHA, "GITHUB_REF": "refs/tags/v0.3.1", "RELEASE_TAG": "v0.3.1"}, args=sr_args("build",
+       d, ARGS_REAL))
 d = real_tree("srreal3")
-sr("sign-records build: the same real records at another commit than Sign's are refused", d, "build", 1, ["commit"], env={"GITHUB_SHA": "e" * 40})
+sr("sign-records build: the same real records at another commit than Sign's are refused", d, "build", 1, ["commit"],
+    env={"RELEASE_COMMIT": "e" * 40}, args=sr_args("build", d, ARGS_REAL))
 d, _ = sr_tree("sr7"); coll_record(d + "/witness-build/build-collection.local.json", "build", dict(BUILD_DATA, **BUILD_ART), env_vars={"GITHUB_TOKEN": "x"})
 sr("sign-records build: a record that names a token variable is refused (record-env)", d, "build", 1, ["env", "GITHUB_TOKEN"])
 d, _ = sr_tree("sr7l"); coll_record(d + "/witness-build/build-collection.local.json", "build", dict(BUILD_DATA, **BUILD_ART), env_raw=["GITHUB_REF=refs/tags/v0.3.0"])
@@ -896,7 +829,8 @@ sr("sign-records build: a record whose collection name is not the file's step is
 d, _ = sr_tree("sr10"); coll_record(d + "/witness-apk-ubuntu-24.04/apk-collection.local.json", "snapshot-apk", {"out/x86_64/fscache-0.3.0-r0.apk": b"apk-x", "out/x86_64/APKINDEX.tar.gz": b"idx"})
 sr("sign-records build: a snapshot collection name is refused", d, "build", 1, ["snapshot"])
 d, _ = sr_tree("sr11")
-sr("sign-records build: a git commit that is not the run's commit is refused", d, "build", 1, ["commit"], env={"GITHUB_SHA": "e" * 40})
+sr("sign-records build: a git commit that is not the run's commit is refused", d, "build", 1, ["commit"],
+    env={"RELEASE_COMMIT": "e" * 40})
 d, _ = sr_tree("sr12"); coll_record(d + "/witness-build/build-collection.local.json", "build", dict(BUILD_DATA, **BUILD_ART), commit=None)
 sr("sign-records build: a record with no git commit subject is refused", d, "build", 1, ["commit"])
 d, _ = sr_tree("sr13"); put(d, "witness-build/build-collection.json", b"{}")
@@ -913,249 +847,96 @@ d, _ = sr_tree("sr18"); os.makedirs(d + "/staged")
 rc, out, err = run_env(sr_args("build", d), d, GOODENV)
 check("sign-records: an existing --out is a usage error (exit 2), nothing overwritten", rc == 2 and "Traceback" not in err and os.listdir(d + "/staged") == [], "exit %s" % rc)
 d, _ = sr_tree("sr19")
-sr("sign-records: GITHUB_REF that is neither a pushed tag nor a dispatch on a branch is refused", d, "build", 1, ["github_ref"], env={"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "push"}, at="sign")
-SR_REF = "refs/heads/dry"
+sr("sign-records: GITHUB_REF that is neither the pushed tag nor a dispatch on main is refused", d, "build", 1,
+    ["github_ref"], env={"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "push"}, at="sign")
+SR_REF = "refs/heads/main"
 d, _ = sr_tree("sr20")
 SR_REF = "refs/tags/v0.3.0"
-sr("sign-records: a dry run (workflow_dispatch on a branch) is accepted", d, "build", 0, env={"GITHUB_REF": "refs/heads/dry", "GITHUB_EVENT_NAME": "workflow_dispatch"})
+sr("sign-records: a hotfix start (workflow_dispatch on main) is accepted", d, "build", 0,
+    env={"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch"})
+SR_REF = "refs/heads/dry"
+d, _ = sr_tree("sr20b")
+SR_REF = "refs/tags/v0.3.0"
+sr("sign-records: a workflow_dispatch on a branch other than main is refused", d, "build", 1, ["github_ref"],
+   env={"GITHUB_REF": "refs/heads/dry", "GITHUB_EVENT_NAME": "workflow_dispatch"}, at="sign")
+d, _ = sr_tree("sr20c")
+sr("sign-records: a RELEASE_TAG that is not vX.Y.Z is refused", d, "build", 1, ["release_tag"],
+    env={"RELEASE_TAG": "v0.3.0-rc1"}, at="sign")
 for _lab, _r in (("the rc tag", "refs/tags/v0.3.0-rc1"), ("another tag", "refs/tags/v0.3.1"), ("a branch", "refs/heads/v0.3.0")):
     SR_REF = _r
     d, _ = sr_tree("sr20x")
     SR_REF = "refs/tags/v0.3.0"
     sr("sign-records: a record made at %s is refused at Sign's tag (the KMS key never signs a collection of another ref)" % _lab, d, "build", 1, ["ref"])
-d, _ = sr_tree("sr21", "rebuild")
-rc, out, err = sr("sign-records rebuild: a valid set (Rebuild's record and one rapk leg) is accepted without Rebuild's apks or images", d, "rebuild", 0)
-check("sign-records rebuild: the final names are rebuild-collection.json and rapk-collection.json", rc == 0 and sorted(l.split("\t")[1] for l in out.strip().split("\n")) == ["signed/witness-rapk-ubuntu-24.04/rapk-collection.json", "signed/witness-rebuild/rebuild-collection.json"], out)
-d, _ = sr_tree("sr21b", "rebuild"); shutil.rmtree(d + "/artifacts", ignore_errors=True)
-sr("sign-records rebuild: without --artifacts-dir the data files of the record directories are the received files (sign-rebuild passes none)", d, "rebuild", 0, args=sr_args("rebuild", d, artifacts=False))
-d, _ = sr_tree("sr22", "rebuild"); put(d, "witness-rebuild/verdict.json", b'{"verdict":"fail"}')
-sr("sign-records rebuild: a verdict.json whose bytes differ from the record's product is refused", d, "rebuild", 1, ["verdict.json"])
-d, _ = sr_tree("sr23", "rebuild"); put(d, "digests.json", b'{"apk":"sha256:' + b"9" * 64 + b'"}')
-sr("sign-records rebuild: a record whose material digests.json is not Build's attested list (--digests) is refused", d, "rebuild", 1, ["material", "digests"])
-d, _ = sr_tree("sr24", "rebuild"); os.remove(d + "/witness-rebuild/verdict.json")
-sr("sign-records rebuild: Rebuild's record without the verdict.json it names is refused", d, "rebuild", 1, ["verdict.json"])
-# the Rebuild job's list of the records it made (--expect-digests): Sign's second call refuses any record
-# folder that differs from it
-d, _ = sr_tree("sr32", "rebuild"); ex = sr_expect(d)
-rc, out, err = sr("sign-records rebuild: the folders match the Rebuild job's list (made by the real bin/rebuild-records-digests.sh) -> accepted", d, "rebuild", 0, args=sr_args("rebuild", d, expect=ex))
-d, _ = sr_tree("sr33", "rebuild"); ex = sr_expect(d); put(d, "witness-rebuild/verdict.json", b'{"verdict":"swapped after the job listed it"}')
-sr("sign-records rebuild: a verdict.json swapped after the Rebuild job listed its records is refused", d, "rebuild", 1, ["expect-digests", "verdict.json"], args=sr_args("rebuild", d, expect=ex))
-d, _ = sr_tree("sr34", "rebuild"); ex = sr_expect(d); coll_record(d + "/witness-rebuild/rebuild-collection.local.json", "rebuild", {"witness-rebuild/verdict.json": b'{"verdict":"pass"}', "other": b"x"}, [("witness-build/digests.json", BUILD_DATA["digests.json"])])
-sr("sign-records rebuild: a rebuild record other than the one the Rebuild job listed (a forged record under the artifact name) is refused", d, "rebuild", 1, ["expect-digests", "rebuild-collection.local.json"], args=sr_args("rebuild", d, expect=ex))
-d, _ = sr_tree("sr35", "rebuild"); ex = sr_expect(d); coll_record(d + "/witness-rapk-ubuntu-24.04/rapk-collection.local.json", "rapk", {"out/x86_64/evil.apk": b"evil"}, [("witness-build/digests.json", BUILD_DATA["digests.json"])])
-sr("sign-records rebuild: a rapk record other than the one the Rebuild job listed is refused", d, "rebuild", 1, ["expect-digests", "rapk-collection.local.json"], args=sr_args("rebuild", d, expect=ex))
-# v0.3.0 tag run: Witness records a file as material only if it was in the tree when the step started; a Rebuild job that did not download Build's digests there made records with no such material
-d, _ = sr_tree("sr37", "rebuild"); coll_record(d + "/witness-rebuild/rebuild-collection.local.json", "rebuild", {"witness-rebuild/verdict.json": b'{"verdict":"pass"}'}, [])
-sr("sign-records rebuild: Rebuild's record whose material lacks witness-build/digests.json is refused", d, "rebuild", 1, ["no sha256", "witness-build/digests.json"])
-d, _ = sr_tree("sr38", "rebuild"); coll_record(d + "/witness-rapk-ubuntu-24.04/rapk-collection.local.json", "rapk", {"out/x86_64/fscache-0.3.0-r0.apk": b"apk-x", "admission.json": b"{}"}, [])
-sr("sign-records rebuild: a rapk record whose material lacks witness-build/digests.json is refused", d, "rebuild", 1, ["no sha256", "witness-build/digests.json"])
-d, _ = sr_tree("sr36", "rebuild"); ex = sr_expect(d); put(d, "witness-rebuild/items.json", b"{}")
-sr("sign-records rebuild: an extra file in a record folder is refused", d, "rebuild", 1, ["expect-digests", "items.json"], args=sr_args("rebuild", d, expect=ex))
-d, _ = sr_tree("sr37", "rebuild"); ex = sr_expect(d); os.remove(d + "/witness-rebuild/verdict.json")
-sr("sign-records rebuild: a file the Rebuild job listed but the folder lacks is refused", d, "rebuild", 1, ["expect-digests", "verdict.json"], args=sr_args("rebuild", d, expect=ex))
-d, _ = sr_tree("sr38", "rebuild"); ex = sr_expect(d); shutil.copytree(d + "/witness-rapk-ubuntu-24.04", d + "/witness-rapk-ubuntu-24.04-arm")
-sr("sign-records rebuild: an extra record folder the Rebuild job did not list is refused", d, "rebuild", 1, ["expect-digests", "folders"], args=sr_args("rebuild", d, dirs=["witness-rapk-ubuntu-24.04", "witness-rapk-ubuntu-24.04-arm", "witness-rebuild"], expect=ex))
-d, _ = sr_tree("sr39", "rebuild"); ex = sr_expect(d)
-sr("sign-records rebuild: a folder the Rebuild job listed but Sign was not given is refused", d, "rebuild", 1, ["expect-digests", "folders"], args=sr_args("rebuild", d, dirs=["witness-rebuild"], expect=ex))
-d, _ = sr_tree("sr40", "rebuild")
-sr("sign-records rebuild: without --expect-digests the rebuild stage is refused", d, "rebuild", 1, ["expect-digests", "required"], args=sr_args("rebuild", d, expect=False))
-d, _ = sr_tree("sr41", "rebuild"); open(d + "/bad.json", "w").write("{not json")
-sr("sign-records rebuild: a list that is not JSON is refused", d, "rebuild", 1, ["expect-digests"], args=sr_args("rebuild", d, expect="bad.json"))
-d, _ = sr_tree("sr42", "rebuild"); open(d + "/bad.json", "w").write('{"witness-rebuild":{"verdict.json":"abc"}}')
-sr("sign-records rebuild: a list whose digest is not sha256:<64 hex> is refused", d, "rebuild", 1, ["expect-digests"], args=sr_args("rebuild", d, expect="bad.json"))
-# the apk legs' own lists and the assemble job's --check: each rapk job prints its folder's list after its
-# Witness step, and the assemble job refuses any record
-# folder that changed between that upload and its own start
-RRD = REPO_ROOT + "/bin/rebuild-records-digests.sh"
-def rrd(args, cwd, env=None):
-    e = {"PATH": os.environ["PATH"], "HOME": work}
-    e.update(env or {})
-    p = subprocess.run(["bash", RRD] + args, capture_output=True, text=True, cwd=cwd, env=e, timeout=60)
-    return p.returncode, p.stdout.strip(), p.stderr
-def rrd_tree(name):
-    t = "%s/%s" % (work, name)
-    shutil.rmtree(t, ignore_errors=True)
-    for leg, body in (("ubuntu-24.04", b"x86 record"), ("ubuntu-24.04-arm", b"arm record")):
-        put(t, "rec-rapk/%s/rapk-collection.local.json" % leg, body)
-    put(t, "witness-rebuild/verdict.json", b"{}"); put(t, "witness-rebuild/rebuild-collection.local.json", b"rec")
-    outs = {}
-    for leg in ("ubuntu-24.04", "ubuntu-24.04-arm"):
-        rrd(["--rapk", leg, "rec-rapk/" + leg, leg + ".out.json"], t)
-        outs[leg] = open(t + "/" + leg + ".out.json").read().strip()
-    return t, outs
-def rrd_check(t, outs, **kw):
-    """--check takes the two files the legs uploaded: write each leg's text to its file (x86 / arm override the text), then pass the paths."""
-    x = kw["x86"] if "x86" in kw else outs["ubuntu-24.04"]
-    a = kw["arm"] if "arm" in kw else outs["ubuntu-24.04-arm"]
-    open(t + "/x86.json", "w").write(x); open(t + "/arm.json", "w").write(a + "\n")
-    return rrd(["--check", kw.get("x86_path", "x86.json"), kw.get("arm_path", "arm.json")], t)
-def rrd_case(label, rc_want, words, res):
-    rc, out, err = res
-    ok = (rc == 0) if rc_want == 0 else (rc == rc_want and "Traceback" not in err and all(w in err for w in words))
-    check(label, ok, "exit %s, stderr %r" % (rc, err[:240]))
-t, outs = rrd_tree("rrd1")
-whole = json.loads(rrd(["witness-rebuild", "rec-rapk/ubuntu-24.04", "rec-rapk/ubuntu-24.04-arm"], t)[1])
-check("rebuild-records-digests --rapk: each leg's list is that folder's entry of the assemble job's whole list (same format)",
-      all(json.loads(outs[leg]) == {"witness-rapk-" + leg: whole["witness-rapk-" + leg]} for leg in outs) and list(json.loads(outs["ubuntu-24.04"])) == ["witness-rapk-ubuntu-24.04"], repr(outs))
-rrd_case("rebuild-records-digests --check: both legs match the folders -> accepted", 0, (), rrd_check(t, outs))
-t, outs = rrd_tree("rrd2"); put(t, "rec-rapk/ubuntu-24.04/rapk-collection.local.json", b"swapped after the upload")
-rrd_case("rebuild-records-digests --check: the ubuntu-24.04 record swapped after its upload is refused, naming the leg and the file", 1, ("ubuntu-24.04:", "rapk-collection.local.json"), rrd_check(t, outs))
-t, outs = rrd_tree("rrd3"); put(t, "rec-rapk/ubuntu-24.04-arm/rapk-collection.local.json", b"swapped after the upload")
-rrd_case("rebuild-records-digests --check: the ubuntu-24.04-arm record swapped after its upload is refused, naming the leg and the file", 1, ("ubuntu-24.04-arm:", "rapk-collection.local.json"), rrd_check(t, outs))
-t, outs = rrd_tree("rrd4"); put(t, "rec-rapk/ubuntu-24.04/extra.json", b"x")
-rrd_case("rebuild-records-digests --check: an extra file in a leg's folder is refused, naming it", 1, ("ubuntu-24.04:", "extra.json"), rrd_check(t, outs))
-t, outs = rrd_tree("rrd5"); os.remove(t + "/rec-rapk/ubuntu-24.04-arm/rapk-collection.local.json")
-rrd_case("rebuild-records-digests --check: a leg's folder with no file is refused", 1, ("no file in",), rrd_check(t, outs))
-t, outs = rrd_tree("rrd4b"); put(t, "rec-rapk/ubuntu-24.04/.hidden", b"x")
-rrd_case("rebuild-records-digests --check: a hidden extra file in a leg's folder is refused (it is a file of the folder)", 1, ("ubuntu-24.04:", ".hidden"), rrd_check(t, outs))
-rrd(["--rapk", "ubuntu-24.04", "rec-rapk/ubuntu-24.04", "hid.json"], t)
-rrd_case("rebuild-records-digests --rapk lists a hidden file too", 0, (), (0 if ".hidden" in open(t + "/hid.json").read() else 1, "", ""))
-t, outs = rrd_tree("rrd5b"); os.remove(t + "/rec-rapk/ubuntu-24.04-arm/rapk-collection.local.json")
-rrd_case("rebuild-records-digests --check: an EMPTY leg folder is refused with 'no file in'", 1, ("no file in",), rrd_check(t, outs))
-t, outs = rrd_tree("rrd6b"); shutil.rmtree(t + "/rec-rapk/ubuntu-24.04")
-rrd_case("rebuild-records-digests --check: a missing leg folder is refused", 1, ("not a plain folder",), rrd_check(t, outs))
-t, outs = rrd_tree("rrd7")
-rrd_case("rebuild-records-digests --check: an empty job output is refused, naming the leg", 1, ("ubuntu-24.04:", "empty"), rrd_check(t, outs, x86=""))
-rrd_case("rebuild-records-digests --check: an empty arm output is refused, naming the leg", 1, ("ubuntu-24.04-arm:", "empty"), rrd_check(t, outs, arm=""))
-rrd_case("rebuild-records-digests --check: an output that is not JSON is refused", 1, ("ubuntu-24.04:", "not a JSON object"), rrd_check(t, outs, x86="{not json"))
-rrd_case("rebuild-records-digests --check: an output that is JSON but not an object is refused", 1, ("ubuntu-24.04:", "not a JSON object"), rrd_check(t, outs, x86="[]"))
-rrd_case("rebuild-records-digests --check: the other runner's output given for this leg (it names the other runner) is refused", 1, ("ubuntu-24.04:", "changed"), rrd_check(t, outs, x86=outs["ubuntu-24.04-arm"]))
-rrd_case("rebuild-records-digests --check: the legs' outputs swapped between the two variables are refused", 1, ("changed",), rrd_check(t, outs, x86=outs["ubuntu-24.04-arm"], arm=outs["ubuntu-24.04"]))
-rrd_case("rebuild-records-digests --check: an output that names a folder besides the leg's own is refused", 1, ("changed",), rrd_check(t, outs, x86=json.dumps(dict(json.loads(outs["ubuntu-24.04"]), **{"witness-rebuild": {"verdict.json": "sha256:" + "0" * 64}}))))
-rrd_case("rebuild-records-digests --check takes exactly the two files (one, none or three arguments: exit 2)", 2, ("usage",), rrd(["--check", "x"], t, {}))
-rrd_case("rebuild-records-digests --check with no argument at all (exit 2)", 2, ("usage",), rrd(["--check"], t, {}))
-rrd_case("rebuild-records-digests --check with a third argument (exit 2)", 2, ("usage",), rrd(["--check", "a", "b", "c"], t, {}))
-rrd_case("rebuild-records-digests --check does not read the environment (the old variables alone do not pass)", 2, ("usage",), rrd(["--check"], t, {"RAPK_RECORDS": outs["ubuntu-24.04"], "RAPK_ARM_RECORDS": outs["ubuntu-24.04-arm"]}))
-rrd_case("rebuild-records-digests --check: a path that does not exist is refused, naming the file", 1, ("nowhere.json",), rrd_check(t, outs, x86_path="nowhere.json"))
-rrd_case("rebuild-records-digests --check: the arm path that does not exist is refused, naming the file", 1, ("nowhere.json",), rrd_check(t, outs, arm_path="nowhere.json"))
-os.makedirs(t + "/adir.json", exist_ok=True)
-rrd_case("rebuild-records-digests --check: a path that is a folder, not a regular file, is refused, naming it", 1, ("adir.json",), rrd_check(t, outs, x86_path="adir.json"))
-rrd_case("rebuild-records-digests --check: a file with no trailing newline and one with it are both read (accepted)", 0, (), rrd_check(t, outs))
-rc, out, err = rrd(["--rapk", "ubuntu-24.04", "rec-rapk/ubuntu-24.04", "o.json"], t)
-check("rebuild-records-digests --rapk writes its list to the file and prints nothing on stdout", rc == 0 and out == "" and json.loads(open(t + "/o.json").read()) == json.loads(outs["ubuntu-24.04"]), "exit %s, stdout %r" % (rc, out[:80]))
-open(t + "/o.json", "w").write("old text")
-rrd(["--rapk", "ubuntu-24.04", "rec-rapk/ubuntu-24.04", "o.json"], t)
-check("rebuild-records-digests --rapk overwrites an existing file", open(t + "/o.json").read().strip() == outs["ubuntu-24.04"], "")
-rrd_case("rebuild-records-digests --rapk with the old three arguments (no file) is exit 2 usage", 2, ("usage",), rrd(["--rapk", "ubuntu-24.04", "rec-rapk/ubuntu-24.04"], t, {}))
-rrd_case("rebuild-records-digests --rapk with a fifth argument is exit 2 usage", 2, ("usage",), rrd(["--rapk", "ubuntu-24.04", "rec-rapk/ubuntu-24.04", "o.json", "p.json"], t, {}))
-rrd_case("rebuild-records-digests --rapk: a folder that is not a plain folder is refused", 1, ("not a plain folder",), rrd(["--rapk", "ubuntu-24.04", "rec-rapk/none", "o.json"], t, {}))
-rrd_case("rebuild-records-digests --rapk takes a plain runner name (exit 2)", 2, ("usage",), rrd(["--rapk", "../x", "rec-rapk/ubuntu-24.04", "o.json"], t, {}))
-
-# Check's one record: scanners, named <runner>/<folder> (REQ-REL-017-AC12: one runner, one record), the runner's results in check-results-<runner>, one expect-digests list
-def ck_rec(d, runner, step, prods=None, material=None, **kw):
-    """Rewrite one Check record of the tree; its products default to the ones the runner makes, its material to Build's attested digests.json."""
-    prods = check_prods(runner, step) if prods is None else prods
-    mat = [("witness-build/digests.json", BUILD_DATA["digests.json"])] if material is None else material
-    return coll_record("%s/%s/%s-collection.local.json" % (d, check_dir(runner, step), step), step, {"check-results/" + n: v for n, v in prods.items()}, mat, **kw)
+# the scanners record (step scanners, folder witness-scanners): a record of stage build whose one product is
+# govulncheck's result,
+# check-results/govulncheck.json, received in artifacts/witness-scanners/
+SC = "witness-scanners"
+SCP = "check-results/govulncheck.json"
 
 
-def ck_lists(d, drop=()):
-    """Check's list (the real script), then changed: the folders in drop removed."""
-    names = sr_expect_check(d)
-    for n in names:
-        lst = json.load(open(d + "/" + n))
-        open(d + "/" + n, "w").write(json.dumps({k: v for k, v in lst.items() if k not in drop}))
-    return names
+def sc_rec(d, products=None, **kw):
+    """Rewrite the scanners record of the tree; its product defaults to govulncheck's result."""
+    products = {SCP: SCANNERS_PROD} if products is None else products
+    return coll_record("%s/%s/scanners-collection.local.json" % (d, SC), "scanners", products, **kw)
 
 
-AMD, = CHECK_RUNNERS
-d, pays = sr_tree("ck1", "check")
-rc, out, err = sr("sign-records check: a valid set (one runner, one record, its results, one list) is accepted", d, "check", 0)
-lines = [l.split("\t") for l in out.strip().split("\n") if l]
-check("sign-records check: one `payload<TAB>final` line, the record, final names signed/<runner>/witness-scanners/scanners-collection.json",
-      sorted(l[1] for l in lines) == ["signed/%s/witness-scanners/scanners-collection.json" % AMD], repr(lines))
-check("sign-records check: the staged payload is the record's payload byte for byte, in the runner's tree",
-      rc == 0 and all(open(d + "/staged/%s/%s-collection.payload" % (n, n.split("/witness-")[1]), "rb").read() == pays[n] for n in pays))
-check("sign-records check: staged/<runner>/plan.txt is the printed list, and there is no plan.txt at the root of the out folder",
-      rc == 0 and not os.path.exists(d + "/staged/plan.txt")
-      and open(d + "/staged/%s/plan.txt" % AMD).read() == "".join(l + "\n" for l in out.strip().split("\n") if l.split("\t")[1].startswith("signed/%s/" % AMD)))
-check("sign-records check: govulncheck's result is received from the amd64 runner's folder", rc == 0 and os.path.exists(d + "/artifacts/check-results-" + AMD + "/govulncheck.json"))
-d, _ = sr_tree("ck2", "check"); ex = sr_expect_check(d); put(d, "artifacts/check-results-%s/govulncheck.json" % AMD, b'{"vulns":["changed after the record"]}')
-sr("sign-records check: a result whose bytes differ from the record's product is refused", d, "check", 1, ["check-results/govulncheck.json"], args=sr_args("check", d, expect=ex))
-d, _ = sr_tree("ck3", "check"); put(d, "artifacts/check-results-%s/extra.txt" % AMD, b"x")
-sr("sign-records check: a received file no record of that runner names is refused", d, "check", 1, ["check-results/extra.txt"])
-d, _ = sr_tree("ck4", "check"); os.remove(d + "/artifacts/check-results-%s/govulncheck.json" % AMD)
-sr("sign-records check: a check-results product a record names but Sign did not receive is refused", d, "check", 1, ["check-results/govulncheck.json"])
-d, _ = sr_tree("ck7", "check"); shutil.rmtree(d + "/artifacts/check-results-" + AMD)
-sr("sign-records check: a missing check-results-<runner> artifact is refused", d, "check", 1, ["check-results-" + AMD])
-d, _ = sr_tree("ck8", "check"); os.symlink("/etc/passwd", d + "/artifacts/check-results-%s/link" % AMD)
-sr("sign-records check: a symlink among the received results is refused", d, "check", 1, ["symlink"])
-d, _ = sr_tree("ck9", "check"); os.makedirs(d + "/artifacts/check-results-%s/locked" % AMD); put(d, "artifacts/check-results-%s/locked/f" % AMD, b"x"); os.chmod(d + "/artifacts/check-results-%s/locked" % AMD, 0)
-sr("sign-records check: an unreadable results folder is refused, not counted as empty", d, "check", 1, ["unreadable"]); os.chmod(d + "/artifacts/check-results-%s/locked" % AMD, 0o755)
-d, _ = sr_tree("ck10", "check")
-sr("sign-records check: without --expect-digests the check stage is refused", d, "check", 1, ["expect-digests", "required"], args=sr_args("check", d, expect=False))
-d, _ = sr_tree("ck11", "check"); ex = sr_expect_check(d); put(d, check_dir(AMD, "scanners") + "/scanners-collection.local.json.bak", b"x")
-sr("sign-records check: an extra file in the record folder (not on the producing job's list) is refused", d, "check", 1, ["expect-digests"], args=sr_args("check", d, expect=ex))
-d, _ = sr_tree("ck12", "check"); ex = sr_expect_check(d); ck_rec(d, AMD, "scanners", {"govulncheck.json": b"forged result"})
-sr("sign-records check: the scanners record swapped after the job listed it is refused", d, "check", 1, ["expect-digests", "scanners-collection.local.json"], args=sr_args("check", d, expect=ex))
-d, _ = sr_tree("ck14", "check"); ex = ck_lists(d, drop=(AMD + "/witness-scanners",))
-sr("sign-records check: the record folder on no list (an empty list) is refused", d, "check", 1, ["expect-digests", "non-empty"], args=sr_args("check", d, expect=ex))
-d, _ = sr_tree("ck15c", "check"); shutil.copytree(d + "/" + check_dir(AMD, "scanners"), d + "/rec-check/%s/witness-arm64" % AMD); os.rename(d + "/rec-check/%s/witness-arm64/scanners-collection.local.json" % AMD, d + "/rec-check/%s/witness-arm64/arm64-collection.local.json" % AMD)
-sr("sign-records check: a second record, an arm64 record, beside scanners is refused", d, "check", 1, ["arm64"], args=sr_args("check", d, dirs=[check_dir(AMD, "scanners"), "rec-check/%s/witness-arm64" % AMD]))
-d, _ = sr_tree("ck15d", "check"); os.rename(d + "/" + check_dir(AMD, "scanners"), d + "/rec-check/%s/witness-arm64" % AMD); os.rename(d + "/rec-check/%s/witness-arm64/scanners-collection.local.json" % AMD, d + "/rec-check/%s/witness-arm64/arm64-collection.local.json" % AMD)
-sr("sign-records check: an arm64 record in place of the scanners record is refused", d, "check", 1, ["arm64"], args=sr_args("check", d, dirs=["rec-check/%s/witness-arm64" % AMD]))
-for _old in ("acceptance", "runtime"):
-    d, _ = sr_tree("ck15e", "check"); shutil.copytree(d + "/" + check_dir(AMD, "scanners"), d + "/rec-check/%s/witness-%s" % (AMD, _old)); os.rename(d + "/rec-check/%s/witness-%s/scanners-collection.local.json" % (AMD, _old), d + "/rec-check/%s/witness-%s/%s-collection.local.json" % (AMD, _old, _old))
-    sr("sign-records check: a %s record (a step the release no longer runs) beside scanners is refused" % _old, d, "check", 1, [_old], args=sr_args("check", d, dirs=[check_dir(AMD, "scanners"), "rec-check/%s/witness-%s" % (AMD, _old)]))
-d, _ = sr_tree("ck16", "check"); os.rename(d + "/" + check_dir(AMD, "scanners") + "/scanners-collection.local.json", d + "/" + check_dir(AMD, "scanners") + "/acceptance-collection.local.json")
-sr("sign-records check: an acceptance record in the scanners folder is refused (the folder names its step)", d, "check", 1, ["step"])
-d, _ = sr_tree("ck17", "check"); os.rename(d + "/" + check_dir(AMD, "scanners") + "/scanners-collection.local.json", d + "/" + check_dir(AMD, "scanners") + "/rebuild-collection.local.json")
-sr("sign-records check: a Rebuild record (rebuild-collection.local.json) passed off as Check's is refused", d, "check", 1, ["step"])
-d, _ = sr_tree("ck18", "check"); os.rename(d + "/" + check_dir(AMD, "scanners") + "/scanners-collection.local.json", d + "/" + check_dir(AMD, "scanners") + "/build-collection.local.json")
-sr("sign-records check: a Build record passed off as Check's is refused", d, "check", 1, ["step"])
-d, _ = sr_tree("ck20", "check"); ck_rec(d, AMD, "scanners", env_vars={"GH_TOKEN": "x"})
-sr("sign-records check: a Check record that names a token variable is refused (record-env)", d, "check", 1, ["env", "GH_TOKEN"])
-d, _ = sr_tree("ck21", "check"); ck_rec(d, AMD, "scanners", env_vars={"X": "github_pat_" + "A" * 30})
-sr("sign-records check: a Check record that holds a github_pat_ token value is refused (record-env)", d, "check", 1, ["env", "token"])
-d, _ = sr_tree("ck22", "check"); put(d, check_dir(AMD, "scanners") + "/digests.json", b"{}")
-sr("sign-records check: a data file in the Check record folder (digests.json) is refused: the folder holds only its record", d, "check", 1, ["witness-scanners", "digests.json"])
-for runner_ in CHECK_RUNNERS:
-    for step_ in CHECK_STEPS:
-        d, _ = sr_tree("ck23%s%s" % (runner_, step_), "check"); ck_rec(d, runner_, step_, material=[("witness-build/digests.json", b"another list")])
-        sr("sign-records check: the %s record of %s must have Build's attested digests.json as material" % (step_, runner_), d, "check", 1, ["material", step_])
-d, _ = sr_tree("ck24", "check"); ck_rec(d, AMD, "scanners", material=())
-sr("sign-records check: a Check record with no material at all is refused", d, "check", 1, ["material"])
-# B-F2, the REAL record: Check's scanners record as the pinned Witness 0.12.0 wrote it (no material subject; the digest is in the material body, key witness-build/digests.json)
+def sc_run(label, d, want_rc, words=(), env=None):
+    """The scanners record alone, as the sign-records call of the build stage takes it among the others."""
+    return sr(label, d, "build", want_rc, words, env=env, args=sr_args("build", d, [SC]))
+
+
+d, pays = sr_tree("ck1")
+rc, out, err = sc_run("sign-records build: the scanners record alone, with govulncheck's result, is accepted", d, 0)
+check("sign-records build: the scanners record's final name is signed/witness-scanners/scanners-collection.json and "
+    "its payload is the record's, byte for byte",
+      rc == 0 and out.strip().split("\t")[1] == "signed/%s/scanners-collection.json" % SC
+      and open(d + "/staged/%s/scanners-collection.payload" % SC, "rb").read() == pays[SC])
+d, _ = sr_tree("ck2"); put(d, "artifacts/%s/%s" % (SC, SCP), b'{"vulns":["changed after the record"]}')
+sc_run("sign-records build: a govulncheck result whose bytes differ from the record's product is refused", d, 1, [SCP])
+d, _ = sr_tree("ck3"); put(d, "artifacts/%s/check-results/extra.txt" % SC, b"x")
+sc_run("sign-records build: a received file the scanners record does not name is refused", d, 1,
+    ["check-results/extra.txt"])
+d, _ = sr_tree("ck4"); os.remove(d + "/artifacts/%s/%s" % (SC, SCP))
+sc_run("sign-records build: govulncheck's result, named by the record but not received, is refused", d, 1, [SCP])
+d, _ = sr_tree("ck4b"); sc_rec(d, {"check-results/other.json": b"{}"}); shutil.rmtree(d + "/artifacts/" + SC)
+sc_run("sign-records build: a scanners record that does not name govulncheck's result is refused", d, 1, [SCP])
+d, _ = sr_tree("ck8"); os.symlink("/etc/passwd", d + "/artifacts/%s/check-results/link" % SC)
+sc_run("sign-records build: a symlink among the received scanner results is refused", d, 1, ["symlink"])
+d, _ = sr_tree("ck16"); os.rename(d + "/" + SC + "/scanners-collection.local.json",
+    d + "/" + SC + "/acceptance-collection.local.json")
+sc_run("sign-records build: an acceptance record (a step the release no longer runs) in the scanners folder is "
+    "refused", d, 1, ["step"])
+d, _ = sr_tree("ck17"); os.rename(d + "/" + SC + "/scanners-collection.local.json",
+    d + "/" + SC + "/rebuild-collection.local.json")
+sc_run("sign-records build: a Rebuild record (rebuild-collection.local.json) passed off as the scanners record is "
+    "refused", d, 1, ["step"])
+d, _ = sr_tree("ck20"); sc_rec(d, env_vars={"GH_TOKEN": "x"})
+sc_run("sign-records build: a scanners record that names a token variable is refused (record-env)", d, 1, ["env",
+    "GH_TOKEN"])
+d, _ = sr_tree("ck21"); sc_rec(d, env_vars={"X": "github_pat_" + "A" * 30})
+sc_run("sign-records build: a scanners record that holds a github_pat_ token value is refused (record-env)", d, 1,
+    ["env", "token"])
+# the REAL record: the scanners record as the pinned Witness 0.12.0 wrote it (committed under
+# test-evidence/witness-real/)
 SCANNERS_SHA = "6879d71cfc3552de83bb67b1d4b0919daa063ee0"      # the commit of the committed real scanners record
-REAL_DIGESTS = b'{"image-production":"sha256:' + b"a" * 64 + b'"}\n'
-check("the real scanners record's material body holds the sha256 of the one-line digests.json fixture", hashlib.sha256(REAL_DIGESTS).hexdigest() == "ac7c39b0decb3685b7fadbdaaaf3d249e1901e678e60e4ec0215e8deccd8d87a")
-def real_check_tree(name, digests=REAL_DIGESTS):
-    d, _ = sr_tree(name, "check")
-    put(d, "digests.json", digests)
-    for r_ in CHECK_RUNNERS:
-        for s_ in CHECK_STEPS:
-            if (r_, s_) != (AMD, "scanners"):
-                ck_rec(d, r_, s_, material=[("witness-build/digests.json", digests)], commit=SCANNERS_SHA)
-    write_real("scanners", d + "/" + check_dir(AMD, "scanners") + "/scanners-collection.local.json")
-    shutil.rmtree(d + "/artifacts/check-results-" + AMD + "/grype", ignore_errors=True)          # the real record's only product is check-results/govulncheck.json
-    put(d, "artifacts/check-results-" + AMD + "/govulncheck.json", b"{}\n")
-    return d
-d = real_check_tree("ck26")
-sr("sign-records check: the real scanners record (digest only in the material body) beside records for the same digests.json is accepted", d, "check", 0, env={"GITHUB_SHA": SCANNERS_SHA})
-d = real_check_tree("ck27", b'{"image-production":"sha256:' + b"b" * 64 + b'"}\n')
-sr("sign-records check: the real scanners record against another digests.json than its material body holds is refused", d, "check", 1, ["material"], env={"GITHUB_SHA": SCANNERS_SHA})
-d, _ = sr_tree("sr25", "rebuild"); coll_record(d + "/witness-rebuild/rebuild-collection.local.json", "rebuild", {"verdict.json": b'{"verdict":"pass"}'}, [("witness-build/digests.json", BUILD_DATA["digests.json"])])
-sr("sign-records rebuild: a record that names the verdict by its bare file name is refused (the product is witness-rebuild/verdict.json, matched in full)", d, "rebuild", 1, ["witness-rebuild/verdict.json"])
+d, _ = sr_tree("ck26"); write_real("scanners", d + "/" + SC + "/scanners-collection.local.json")
+put(d, "artifacts/%s/%s" % (SC, SCP), b"{}\n")
+sc_run("sign-records build: the real scanners record is accepted", d, 0, env={"RELEASE_COMMIT": SCANNERS_SHA})
 d, _ = sr_tree("sr26"); os.makedirs(d + "/artifacts/witness-build/dist/locked"); put(d, "artifacts/witness-build/dist/locked/f", b"x"); os.chmod(d + "/artifacts/witness-build/dist/locked", 0)
 sr("sign-records build: an unreadable folder among the received files is refused, not counted as empty", d, "build", 1, ["unreadable"]); os.chmod(d + "/artifacts/witness-build/dist/locked", 0o755)
 d, _ = sr_tree("sr27"); coll_record(d + "/witness-build/build-collection.local.json", "build", dict(BUILD_DATA, **BUILD_ART), env_vars={"X": "github_pat_" + "A" * 30})
 sr("sign-records build: a record that holds a fine-grained github_pat_ token value is refused (record-env)", d, "build", 1, ["env", "token"])
 d, _ = sr_tree("sr28"); coll_record(d + "/witness-build/build-collection.local.json", "build", dict(BUILD_DATA, **BUILD_ART, **{"out/never-received.tar": b"z"}))
 sr("sign-records build: a Build product under out/ that Sign did not receive is refused", d, "build", 1, ["out/never-received.tar"])
-d, _ = sr_tree("sr29", "rebuild"); os.rename(d + "/witness-rebuild/rebuild-collection.local.json", d + "/witness-rebuild/build-collection.local.json")
-sr("sign-records rebuild: a Build record (build-collection.local.json) passed off as Rebuild's is refused", d, "rebuild", 1, ["step"])
 d, _ = sr_tree("sr30"); os.rename(d + "/witness-build/build-collection.local.json", d + "/witness-build/rebuild-collection.local.json")
 sr("sign-records build: a Rebuild record (rebuild-collection.local.json) passed off as Build's is refused", d, "build", 1, ["step"])
 d, _ = sr_tree("sr31"); os.rename(d + "/witness-apk-ubuntu-24.04/apk-collection.local.json", d + "/witness-apk-ubuntu-24.04/rapk-collection.local.json")
 sr("sign-records build: a rapk record (Rebuild's apk leg) passed off as Build's apk leg is refused", d, "build", 1, ["step"])
-d, _ = sr_tree("sr25");
-open(d + "/own-list.json", "w").write(json.dumps({x: {f: "sha256:" + hashlib.sha256(open(d + "/" + x + "/" + f, "rb").read()).hexdigest() for f in os.listdir(d + "/" + x)} for x in ("witness-build", "witness-apk-ubuntu-24.04")}))
-sr("sign-records: --stage rebuild given Build's apk/build records (listed as they are) is refused (a record's step must be a step of the stage)", d, "rebuild", 1, ["step"], args=sr_args("rebuild", d, ["witness-build", "witness-apk-ubuntu-24.04"], expect="own-list.json"))
-d, _ = sr_tree("sr26", "rebuild"); put(d, "artifacts/witness-rapk-ubuntu-24.04/out/x86_64/fscache-0.3.0-r0.apk", b"apk-x")
-sr("sign-records rebuild: Rebuild's apks must never reach Sign: an artifact dir for a rapk record is refused", d, "rebuild", 1, ["rapk"])
 # REQ-CHAIN-002-AC2: the policy made from the committed template names the one release file in every stage, and no stage-*.yml file
 _pd = work + "/polmake"; os.makedirs(_pd)
-_pr = subprocess.run([sys.executable, CV, "policy", "make", "--template", REPO_TEMPLATE, "--tag", "v0.3.0", "--out", _pd + "/policy.json"], capture_output=True, text=True, cwd=_pd, timeout=120, env={"PATH": os.environ["PATH"], "HOME": work})
+_pr = subprocess.run([sys.executable, CV, "policy", "make", "--template", REPO_TEMPLATE, "--tag", "v0.3.0", "--ref",
+    "refs/tags/v0.3.0", "--out", _pd + "/policy.json"], capture_output=True, text=True, cwd=_pd,
+    timeout=120, env={"PATH": os.environ["PATH"], "HOME": work})
 _pol = json.load(open(_pd + "/policy.json")) if _pr.returncode == 0 else {}
 _stages = _pol.get("stages", [])
 _text = json.dumps(_pol)
@@ -1164,7 +945,8 @@ check("policy make: every stage of the made policy names .github/workflows/relea
       bool(_stages) and ".github/workflows/release.yml" in _text and "stage-" not in _text
       and all(".github/workflows/release.yml" in json.dumps(_s) for _s in _stages if isinstance(_s, dict)), "stages %s" % json.dumps(_stages)[:300])
 
-# ---- sign-records --stage release (ruling Q-e: sign-release signs the release stage's two local records, as sign, sign-rebuild and sign-check sign theirs) ----------
+# ---- sign-records --stage release (ruling Q-e: sign-release signs the release stage's two local records, as sign signs
+# its own) ----------
 VF, PF = rel_dir("release-verify"), rel_dir("release-publish")
 def rr(d, step, **kw):      # rewrite one release record in place (name, products and the rest as coll_record takes them)
     kw.setdefault("material", [("witness-build/digests.json", BUILD_DATA["digests.json"])])
@@ -1203,9 +985,6 @@ d, _ = sr_tree("rl6b", "release"); os.rename(d + "/" + VF, d + "/rec-release/tmp
 sr("sign-records release: the two records in each other's folders (a folder not named witness-<its record's step>) are refused, in the words the other sign stages use", d, "release", 1,
    ["record: the folder witness-release-verify holds the release-publish record; Release's folders are witness-release-publish witness-release-verify, each named for its step"])
 # Q-h: the release material is checked against Build's digests only; a flag that would do nothing is an error, and nothing is staged
-d, _ = sr_tree("rl6c", "release"); put(d, "expect.json", b"{}")
-sr("sign-records release: --expect-digests is refused (the release stage takes no list of records)", d, "release", 1,
-   ["flag: --expect-digests is not taken by the release stage"], args=sr_args("release", d) + ["--expect-digests", "expect.json"])
 d, _ = sr_tree("rl6d", "release"); os.makedirs(d + "/artifacts")
 sr("sign-records release: --artifacts-dir is refused (the release stage receives no artifacts)", d, "release", 1,
    ["flag: --artifacts-dir is not taken by the release stage"], args=sr_args("release", d) + ["--artifacts-dir", "artifacts"])
@@ -1218,7 +997,8 @@ sr("sign-records release: a record that holds a github_pat_ token value is refus
 d, _ = sr_tree("rl7d", "release"); rr(d, "release-verify", stdout="log\nGITHUB_TOKEN=ghp_" + "a" * 36 + "\n")
 sr("sign-records release: a GitHub token printed in command-run's stdout is refused", d, "release", 1, ["env"])
 d, _ = sr_tree("rl8", "release")
-sr("sign-records release: a git commit that is not the run's commit is refused", d, "release", 1, ["commit"], env={"GITHUB_SHA": "e" * 40})
+sr("sign-records release: a git commit that is not the run's commit is refused", d, "release", 1, ["commit"],
+    env={"RELEASE_COMMIT": "e" * 40})
 d, _ = sr_tree("rl8b", "release"); rr(d, "release-publish", commit=None)
 sr("sign-records release: a record with no git commit subject is refused", d, "release", 1, ["commit"])
 for _lab, _r in (("the rc tag", "refs/tags/v0.3.0-rc1"), ("another tag", "refs/tags/v0.3.1"), ("a branch", "refs/heads/v0.3.0")):
@@ -1249,14 +1029,6 @@ for _lab, _kw in (("only a forged material SUBJECT with Build's digest and no bo
     _fg = [("witness-build/digests.json", BUILD_DATA["digests.json"])] if "forged" in _kw else []      # the other records carry the forged subject too, so only the record under test lacks a body entry
     d, _ = sr_tree("rl13", "release"); rr(d, "release-verify", forged=_fg); rr(d, "release-publish", **_kw)
     sr("sign-records release: a record with %s is refused naming material" % _lab, d, "release", 1, ["material"])
-    d, _ = sr_tree("ck25", "check")
-    for _r, _s in ((r, s) for r in CHECK_RUNNERS for s in CHECK_STEPS):
-        ck_rec(d, _r, _s, forged=_fg)
-    ck_rec(d, AMD, "scanners", **{k: v for k, v in _kw.items() if k != "material"}, **({"material": ()} if "material" in _kw else {}))
-    sr("sign-records check: a record with %s is refused naming material" % _lab, d, "check", 1, ["material"])
-    d, _ = sr_tree("sr26", "rebuild"); coll_record(d + "/witness-rapk-ubuntu-24.04/rapk-collection.local.json", "rapk", {"out/x86_64/fscache-0.3.0-r0.apk": b"apk-x", "admission.json": b"{}"}, [("witness-build/digests.json", BUILD_DATA["digests.json"])], forged=_fg)
-    coll_record(d + "/witness-rebuild/rebuild-collection.local.json", "rebuild", {"witness-rebuild/verdict.json": b'{"verdict":"pass"}'}, **_kw)
-    sr("sign-records rebuild: a record with %s is refused naming material" % _lab, d, "rebuild", 1, ["material"])
 d, _ = sr_tree("rl12", "release"); put(d, VF + "/digests.json", b"{}")
 sr("sign-records release: a data file in a release record folder (digests.json) is refused: the folder holds only its record", d, "release", 1, ["witness-release-verify", "digests.json"])
 d, _ = sr_tree("rl12b", "release"); put(d, PF + "/notes.txt", b"x")
@@ -1269,6 +1041,11 @@ d, _ = sr_tree("rl14", "release"); rr(d, "release-verify", ptype="text/plain")
 sr("sign-records release: a payloadType other than application/vnd.in-toto+json is refused", d, "release", 1, ["payloadtype"])
 d, _ = sr_tree("rl15", "release"); rr(d, "release-publish", env_raw=["GITHUB_REF=refs/tags/v0.3.0"])
 sr("sign-records release: environment variables that are a list are refused (no traceback)", d, "release", 1, ["ref"])
+SR_REF = "refs/heads/main"
+d, _ = sr_tree("rl15b", "release")
+SR_REF = "refs/tags/v0.3.0"
+sr("sign-records release: a hotfix start (workflow_dispatch on main) is accepted", d, "release", 0,
+    env={"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch"})
 d, _ = sr_tree("rl16", "release")
 sr("sign-records release: GITHUB_REF that is not a pushed tag is refused", d, "release", 1, ["github_ref"], env={"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "push"}, at="sign")
 d, _ = sr_tree("rl17", "release"); os.makedirs(d + "/staged")

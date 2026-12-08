@@ -311,7 +311,7 @@ ALLOW_PATTERNS=(
   '^bin/full-suite-wiring-test\.sh$'
   # REQ-REL-009: CI cuts a patch tag and the one release KMS key signs it: the tag signer, the tag jobs judge and their tests
   '^bin/tag-sign\.py$'
-  '^bin/tag-sign-(prepare|test)\.sh$'
+  '^bin/tag-sign-(prepare|kms|test)\.sh$'
   '^bin/patch-decide\.py$'
   '^bin/patch-decide-test\.sh$'
   '^bin/chain-tag-jobs-(judge\.py|test\.sh)$'

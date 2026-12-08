@@ -3,7 +3,8 @@
 #
 # The release tag grammar of the scripts that read a release tag: vX.Y.Z, no leading zero in any number, full match only (no trailing
 # newline, no prefix). release-metadata.py, release-postverify.py and marker-pr-gate.py each hold it; chain-verify.py policy make
-# takes a --tag as given (only a snapshot version v0.0.0 is refused) and a --ref as refs/tags/<non-empty> or refs/heads/<non-empty>.
+# takes a --tag as given (only a snapshot version v0.0.0 is refused); a --ref is refs/tags/<non-empty>, or, with a
+# --tag, refs/tags/<that tag> or refs/heads/main.
 #
 # Every case runs in a scratch folder made with mktemp -d (files are copied in, never linked); nothing is written into the tree under
 # test.
@@ -60,7 +61,7 @@ polcase() { # polcase WORD VALUE (--tag | --ref): refused or made
 }
 cv_refuse() { [ "$RC" = 1 ] && [ ! -e "$S/cv/policy.json" ] && grep -q 'refused at policy' "$S/cv/err"; }
 polref() { cvrun policy make --template "$K/template.json" --ref "$1" --out "$S/cv/policy.json"; }
-cv_made() { # cv_made TAG DRY: policy.json exists and holds that tag (and dry_run true only for a branch)
+cv_made() { # cv_made TAG wet: policy.json exists and holds that tag, and no dry_run
   [ "$RC" = 0 ] && [ -s "$S/cv/policy.json" ] && "$REALPY" - "$S/cv/policy.json" "$1" "$2" <<'PY'
 import json, sys
 p = json.load(open(sys.argv[1]))
@@ -77,9 +78,17 @@ for how in tag ref; do
     polcase "$how" "$t"; cv_refuse && ok "chain-verify policy make --$how refuses the snapshot version $t" || bad "chain-verify policy make --$how refuses the snapshot version $t" "exit $RC: $ERR"
   done
 done
-# --ref: refs/tags/<non-empty> or refs/heads/<non-empty> (the dry run); anything else is refused at policy
-polref refs/heads/main; cv_made "" dry && ok "chain-verify policy make --ref refs/heads/main is the dry run (no tag)" || bad "chain-verify policy make --ref refs/heads/main is the dry run" "exit $RC: $ERR"
-polref refs/heads/feature/x; cv_made "" dry && ok "chain-verify policy make --ref refs/heads/feature/x is the dry run" || bad "chain-verify policy make --ref refs/heads/feature/x is the dry run" "exit $RC: $ERR"
+# --ref alone: refs/tags/<non-empty>; a branch has no tag to take, so it is refused (there is no dry run any more)
+for r in refs/heads/main refs/heads/feature/x; do
+  polref "$r"; cv_refuse && ok "chain-verify policy make --ref $r alone is refused at policy (no tag, no dry run)" || bad "chain-verify policy make --ref $r alone is refused at policy" "exit $RC: $ERR"
+done
+# --tag with --ref: the run's own ref is the pushed tag or, for a hotfix start, main
+polboth() { cvrun policy make --template "$K/template.json" --tag "$1" --ref "$2" --out "$S/cv/policy.json"; }
+polboth v1.2.3 refs/tags/v1.2.3; cv_made v1.2.3 wet && ok "chain-verify policy make --tag v1.2.3 --ref refs/tags/v1.2.3 is made" || bad "chain-verify policy make --tag with its own tag ref" "exit $RC: $ERR"
+polboth v1.2.3 refs/heads/main; cv_made v1.2.3 wet && ok "chain-verify policy make --tag v1.2.3 --ref refs/heads/main (a hotfix start) is made for that tag" || bad "chain-verify policy make --tag with main" "exit $RC: $ERR"
+for r in refs/heads/dev refs/tags/v1.2.4 refs/heads/main2 v1.2.3; do
+  polboth v1.2.3 "$r"; cv_refuse && ok "chain-verify policy make --tag v1.2.3 --ref $r is refused at policy" || bad "chain-verify policy make --tag v1.2.3 --ref $r is refused at policy" "exit $RC: $ERR"
+done
 for r in refs/tags/ refs/heads/ refs/heads refs/tags refs/pull/1/merge v1.2.3 main "" refs/notes/v1.2.3 x/refs/tags/v1.2.3; do
   polref "$r"; cv_refuse && ok "chain-verify policy make --ref $(printf %q "$r") is refused at policy" || bad "chain-verify policy make --ref $(printf %q "$r") is refused at policy" "exit $RC: $ERR"
 done

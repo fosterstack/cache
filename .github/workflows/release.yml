@@ -443,20 +443,20 @@ jobs:
           name: check-results
           path: artifacts/witness-scanners/check-results
       - name: check Build's records against the artifacts, then sign them
-        run: >-
-          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL
-          python3 -I -B bin/chain-verify.py sign-records --stage build
-          --template .github/policy/release-policy.template.json --digests local/witness-build/digests.json
-          --artifacts-dir artifacts --out staged --record-dir local/witness-build
-          --record-dir local/witness-apk-ubuntu-24.04 --record-dir local/witness-apk-ubuntu-24.04-arm
-          --record-dir local/witness-scanners
+        run: |
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -I -B bin/chain-verify.py sign-records --stage build \
+            --template .github/policy/release-policy.template.json --digests local/witness-build/digests.json \
+            --artifacts-dir artifacts --out staged --record-dir local/witness-build \
+            --record-dir local/witness-apk-ubuntu-24.04 --record-dir local/witness-apk-ubuntu-24.04-arm \
+            --record-dir local/witness-scanners
       - name: sign the staged records and check each signed one
         run: bash bin/witness-sign-staged.sh staged signed
       - name: check Build's record and the digests, then sign the provenance
-        run: >-
-          bash bin/with-aws-token.sh sign --check --digests local/witness-build/digests.json
-          --items local/witness-build/items.json --build-record signed/witness-build/build-collection.json
-          --template .github/policy/release-policy.template.json --out provenance
+        run: |
+          bash bin/with-aws-token.sh sign --check --digests local/witness-build/digests.json \
+            --items local/witness-build/items.json --build-record signed/witness-build/build-collection.json \
+            --template .github/policy/release-policy.template.json --out provenance
       - name: put what was checked where the release steps read it
         run: |
           set -euo pipefail
@@ -480,10 +480,7 @@ jobs:
         run: bash bin/tag-sign-prepare.sh "$RELEASE_TAG" "$RELEASE_COMMIT"
       - name: sign the digest with the release key
         if: ${{ steps.tag.outputs.have == 'false' }}
-        run: >-
-          bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF"
-          --signing-config .github/policy/cosign-signing-config.json --public-key build/keys/release.rsa.pub
-          --digest "$(cat tag-work/tag.digest)" --out tag-work/tag.sig --bundle tag-work/tag.bundle
+        run: bash bin/tag-sign-kms.sh
       - name: put the signature into the tag object, as the local tag
         if: ${{ steps.tag.outputs.have == 'false' }}
         run: |

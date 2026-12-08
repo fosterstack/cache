@@ -19,10 +19,22 @@ check_tag() {
   git -c gpg.ssh.allowedSignersFile=.github/policy/release_tag_signer verify-tag "$tag" > /dev/null 2>&1 \
     || die "$tag is not signed by the release key"
 }
-held=$(git ls-remote --tags origin "refs/tags/$tag")
+# the token, when there is one, goes in a header for https only: never in the remote's URL and never printed
+auth=()
+case "$(git remote get-url origin)" in
+  https://*)
+    if [ -n "${GH_TOKEN:-}" ]; then
+      token=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+      echo "::add-mask::$token"
+      auth=(-c "http.extraheader=AUTHORIZATION: basic $token")
+    fi ;;
+esac
+git_net() { git ${auth[@]+"${auth[@]}"} "$@"; }
+# an origin that cannot be read is no answer for find; push finds out by pushing
+held=$(git_net ls-remote --tags origin "refs/tags/$tag") || { [ "$mode" = push ] || die "cannot read origin"; held=; }
 if [ "$mode" = find ]; then
   [ -n "$held" ] || { echo have=false; exit 0; }
-  git fetch -q origin "+refs/tags/$tag:refs/tags/$tag"
+  git_net fetch -q origin "+refs/tags/$tag:refs/tags/$tag"
   check_tag
   echo have=true
   exit 0
@@ -32,11 +44,4 @@ if [ -n "$held" ]; then
   [ "${held%%[[:space:]]*}" = "$(git rev-parse "refs/tags/$tag")" ] || die "origin holds another tag $tag"
   exit 0
 fi
-auth=()
-case "$(git remote get-url origin)" in
-  https://*)
-    token=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-    echo "::add-mask::$token"
-    auth=(-c "http.extraheader=AUTHORIZATION: basic $token") ;;
-esac
-git ${auth[@]+"${auth[@]}"} push -q origin "refs/tags/$tag" || die "origin refused the tag"
+git_net push -q origin "refs/tags/$tag" || die "origin refused the tag"

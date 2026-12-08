@@ -747,6 +747,70 @@ check("AC19: that Scout-only covered finding is listed in vex_covered with scann
 novex_ = os.path.join(tempfile.mkdtemp(), "novex.json"); json.dump({"@context": "x", "statements": []}, open(novex_, "w"))
 rc_, o_ = cli(["tally", "--in", d_, "--vex", novex_] + GATE + ["--out", tempfile.mkdtemp()])
 check("AC19: the same Scout-only finding with a VEX that does not cover it -> exit 1 with --gate", rc_ == 1 and "Traceback" not in o_, (rc_, o_[-200:]))
+# --- REQ-REL-017-AC19: what the gate prints. A not-counted image names the scanners that did not run on it; every
+# blocking
+# finding is one `::error::<id> <package>@<version> <image>` line; the daily run's quorum wording stays.
+def lines_of(o):
+    return o.split("\n")
+rc_, o_ = gate_cli(skip=("grype", ("scout", "production-arm64")))
+want_ = "::error::scanner panel: production-arm64 does not count today \u2014 did not run: scout"
+check("AC19: --gate: an image that does not count names the scanner that did not run on it",
+      want_ in lines_of(o_), o_[-300:])
+check("AC19: --gate: the not-counted line does not say 'fewer than'", "fewer than" not in o_, o_[-300:])
+rc_, o_ = gate_cli(skip=("grype", ("scout", "production-amd64"), ("google", "production-amd64")))
+line_ = [l for l in lines_of(o_) if "production-amd64 does not count today" in l]
+pre_ = "::error::scanner panel: production-amd64 does not count today \u2014 did not run: "
+check("AC19: --gate: an image with two scanners missing names both after 'did not run: '",
+      len(line_) == 1 and line_[0].startswith(pre_)
+      and all(w in line_[0][len(pre_):] for w in ("scout", "google")), line_)
+rc_, o_ = cli(["tally", "--in", as_artifacts(tree(skip=("grype", ("scout", "production-arm64")))), "--vex", VEX,
+               "--out", tempfile.mkdtemp()])
+check("the daily run (no --gate) keeps its quorum wording: 'fewer than 3 scanners ran on it'",
+      "::error::scanner panel: production-arm64 does not count today \u2014 fewer than 3 scanners ran on it"
+      in lines_of(o_), o_[-300:])
+two = {("inspector", "production-amd64"): [("CVE-2099-0001", "tzdata", "2026c")],
+       ("scout", "fips-arm64"): [("CVE-2099-0002", "busybox", "1.37.0")]}
+out_ = tempfile.mkdtemp()
+rc_, o_ = cli(["tally", "--in", as_artifacts(tree(two, skip=("grype",))), "--vex", VEX] + GATE + ["--out", out_])
+errs_ = [l for l in lines_of(o_) if l.startswith("::error::CVE")]
+check("AC19: --gate: each blocking finding prints one ::error::<id> <package>@<version> <image> line, exit 1",
+      
+      rc_ == 1 and sorted(errs_) == ["::error::CVE-2099-0001 tzdata@2026c production-amd64",
+                                     "::error::CVE-2099-0002 busybox@1.37.0 fips-arm64"], (rc_, errs_))
+smd_ = open(os.path.join(out_, "summary.md")).read() if os.path.exists(os.path.join(out_, "summary.md")) else ""
+check("AC19: --gate: the summary says a single-scanner finding blocks", "block" in smd_, smd_[-300:])
+rc_, o_ = gate_cli({("inspector", "production-amd64"): [covered], ("google", "production-amd64"): [covered]})
+check("AC19: --gate: a finding the VEX covers prints no ::error:: finding line",
+      "::error::CVE" not in o_ and rc_ == 0, o_[-300:])
+rc_, o_ = gate_cli(one, skip=(), args=[])
+check("without --gate a unique finding prints no ::error:: finding line", "::error::CVE" not in o_, o_[-300:])
+rc_, o_ = gate_cli(skip=("grype", ("scout", "production-arm64")))
+check("AC19: --gate: a scanner that did not run exits 2 and prints no finding line",
+      rc_ == 2 and "::error::CVE" not in o_, (rc_, o_[-200:]))
+
+# --- the API: `expected` alone makes the gate (tally has no gate parameter), the verdict keeps its keys, summary takes
+# the flag
+import inspect
+check("tally(root, vexidx, dirs, expected=None) has no gate parameter",
+      list(inspect.signature(P.tally).parameters) == ["root", "vexidx", "dirs", "expected"], inspect.signature(P.tally))
+gated_ = {s_: P.EXPECTED[s_] for s_ in ("inspector", "scout", "google")}
+r = tree(one, skip=("grype",)); v = P.tally(r, P.load_vex(VEX), dirs_of(r), gated_)
+check("an `expected` map is the gate: a unique finding blocks (exit 1)",
+      v["exit"] == 1 and len(v["findings"]) == 1, v["exit"])
+r = tree(one); v_all = P.tally(r, P.load_vex(VEX), dirs_of(r), P.EXPECTED)
+check("an `expected` map that is the whole panel is the gate as well: the unique finding blocks",
+      v_all["exit"] == 1, v_all["exit"])
+v_day = P.tally(r, P.load_vex(VEX), dirs_of(r))
+check("no `expected` is the daily run: the unique finding is only listed (exit 0)",
+      v_day["exit"] == 0 and len(v_day["unique"]) == 1,
+      v_day["exit"])
+keys_ = {"images", "not_counted", "scanner_failures", "findings", "unique", "vex_covered", "issue", "exit"}
+check("the verdict keeps today's keys under the gate and without it",
+      set(v) == keys_ and set(v_day) == keys_, (sorted(v), sorted(v_day)))
+check("summary(v, gate=True) says a single-scanner finding blocks; summary(v) is today's text",
+      "block" in P.summary(v, gate=True) and "block" not in P.summary(v_day)
+      and "unique (for the auditor's audits)" in P.summary(v_day)
+      and P.summary(v_day) == P.summary(v_day, gate=False), P.summary(v, gate=True)[-200:])
 print("panel: %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
 PY

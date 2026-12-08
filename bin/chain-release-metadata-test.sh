@@ -382,13 +382,27 @@ check("Build/Rebuild comparison" not in CS["bin/release-apks.sh"]["reason"] and 
 check("--rebuild-dir" not in open(os.path.join(BIN, "melange-apko-lib.sh")).read(), "text: melange-apko-lib.sh no longer shows release-sign-apks.sh with --rebuild-dir")
 check("TODO (PR 2" not in open(os.path.join(BIN, "release-verify.sh")).read(), "text: release-verify.sh has no TODO for the rc tag grammar it already accepts")
 check("docs/apk-signing-key.md" not in open(os.path.join(BIN, "..", "build", "keys", "release.rsa.pub")).read(), "text: release.rsa.pub does not point at a document that does not exist")
-# ---- the policy file of Sign's release step (G1, G2): release-signatures.sh makes policy.json itself, because a stage file's run lines cannot read GITHUB_REF_NAME ----------
+# ---- the policy file of Sign's release step (G1, G2): release-signatures.sh makes policy.json itself ----------
 POLICY_MAKE = ('python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json '
-               '--tag "$GITHUB_REF_NAME" --out policy.json')
-SIGS = [l.strip() for l in open(os.path.join(BIN, "release-signatures.sh")).read().split("\n") if l.strip() and not l.strip().startswith("#")]
+               '--tag "$RELEASE_TAG" --ref "$GITHUB_REF" --out policy.json')
+def logical_lines(name):
+    """The script's commands: a command wrapped with a trailing backslash is one line; comments are left out."""
+    out, cur = [], ""
+    for l in open(os.path.join(BIN, name)).read().split("\n"):
+        l = l.strip()
+        if not cur and (not l or l.startswith("#")):
+            continue
+        cur = (cur + " " + l[:-1].strip()).strip() if l.endswith("\\") else (cur + " " + l).strip()
+        if not l.endswith("\\"):
+            out.append(cur)
+            cur = ""
+    return out
+SIGS = logical_lines("release-signatures.sh")
 def line_of(part): return next((i for i, l in enumerate(SIGS) if part in l), None)
-check(SIGS.count(POLICY_MAKE) == 1 and sum("policy make" in l for l in SIGS) == 1,
-      "G1 release-signatures.sh runs exactly once, as one whole line, the policy make command of release-verify.sh (no `|| true`, no other spelling)")
+check(SIGS.count(POLICY_MAKE) == 1 and sum("policy make" in l for l in SIGS) == 1
+      and logical_lines("release-verify.sh").count(POLICY_MAKE) == 1,
+      "G1 release-signatures.sh runs exactly once, as one whole command, the policy make command of release-verify.sh "
+      "(no `|| true`, no other spelling)")
 at_key, at_make, at_sign = line_of("chain-verify.py key-ref-check"), line_of("policy make"), line_of("sign_file ")
 check(None not in (at_key, at_make, at_sign) and at_key < at_make < at_sign,
       "G1 the policy make line comes after the key-reference check and before anything is signed", str((at_key, at_make, at_sign)))

@@ -1216,7 +1216,7 @@ if [ "$rc" = 0 ] && [ "$addrs" = " 3 127.0.0.1:0;" ]; then
 else
   bad "PLAT-001-AC1 the servers were given [$addrs] (rc=$rc): ${out:0:160}"
 fi
-# REQ-CHAIN-006-AC17: the same checks for the linux/arm64 binaries and images, run by the arm64 leg of the check matrix (bin/check-phase.sh passes --arch from uname -m)
+# REQ-CHAIN-006-AC17: the same checks for the linux/arm64 binaries and images, run on the arm64 runner
 mkarch "$fa/dist"
 aok "AC17 --arch arm64: the arm64 binaries execute, the postures are truthful, the images have no shell and serve: exit 0" -- "${ART[@]}" --arch arm64
 if loaded_only "$work/fakedir/members-production" "$fa/images/production" arm64 && loaded_only "$work/fakedir/members-fips" "$fa/images/fips" arm64; then ok "AC33 check-artifacts --arch arm64 hands docker load the linux/arm64 child of each layout"; else bad "AC33 the arm64 run's tars [$MO_WHY]"; fi
@@ -1340,7 +1340,7 @@ printf 'key\n' > "$fx/release.rsa.pub"; mkdir -p "$fx/build/keys"; cp "$fx/relea
 REPO=registry.example/fosterstack/cache
 grun() { # grun SCRIPT ARGS...  like run, with the candidate's environment of a release run
   : > "$work/log"; rc=0
-  out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" CANDIDATE_REPOSITORY="$REPO" GITHUB_REF_NAME=v0.3.0 \
+  out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" CANDIDATE_REPOSITORY="$REPO" RELEASE_TAG=v0.3.0 \
           GITHUB_REPOSITORY=fosterstack/cache GITHUB_REF=refs/tags/v0.3.0 bash "bin/$1" "${@:2}") 2>&1) || rc=$?
 }
 gwant_ok() { local l=$1; grun "${GUIDE[@]}"; if [ "$rc" = 0 ]; then ok "$l"; else bad "$l -> rc=$rc: ${out:0:160}"; fi; }
@@ -1691,7 +1691,7 @@ for c in "jq -n '.a' checksums.txt.bundle" "jq -e --rawfile k checksums.txt '.' 
 done
 # <TAG> must fullmatch vX.Y.Z or vX.Y.Z-rcN (read from bin/release-version.sh, whose output loses a trailing newline: that refusal is guide-judge-test's)
 tagrun() { local t=$1; : > "$work/log"; rc=0
-  out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" CANDIDATE_REPOSITORY="$REPO" GITHUB_REF_NAME="$t" \
+  out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" CANDIDATE_REPOSITORY="$REPO" RELEASE_TAG="$t" \
           GITHUB_REPOSITORY=fosterstack/cache GITHUB_REF="refs/tags/$t" bash "bin/${GUIDE[0]}" "${GUIDE[@]:1}") 2>&1) || rc=$?; }
 g "$(blk "$L1")"
 for t in v0.3.0 v10.20.30 v0.3.0-rc1 v0.3.0-rc12; do tagrun "$t"; if [ "$rc" = 0 ]; then ok "AC7 judge: <TAG> $t is accepted"; else bad "AC7 judge: <TAG> $t -> rc=$rc: ${out:0:160}"; fi; done
@@ -1849,7 +1849,8 @@ rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production"
 run check-acceptance.sh gradle --digests digests.json --images images --out out
 if [ "$rc" = 1 ] && ! grep -q '^docker load' "$work/log"; then ok "AC33 check-acceptance on a production layout with no linux/$harch child fails and loads nothing"; else bad "AC33 check-acceptance without the host child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"; fi
 rm -rf "$fx/images/production"; cp -R "$work/keep-pr" "$fx/images/production"; cp "$work/keep-pr.map" "$fx/images/production.map"; cp "$work/dig.pr" "$fx/digests.json"; rm -f "$fx/bin/acceptance-serve.sh" "$fx/bin/acceptance-gradle.sh" "$fx/bin/acceptance-gradle-capped.sh"
-# ---- REQ-CHAIN-006-AC11 (rule 68, amended): the helper bin/witnessed-local.sh (Check's four steps hold no identity token; REQ-REL-011-AC1) -------------------------------------------
+# ---- REQ-CHAIN-006-AC11 (rule 68, amended): the helper bin/witnessed-local.sh (its building steps hold no identity
+# token) -------------------------------------------
 hw="$work/hw"; mkdir -p "$hw/bin" "$hw/fakebin" "$hw/tmp"
 cp "$root/bin/witnessed-local.sh" "$hw/bin/" 2> /dev/null || true
 printf '#!/usr/bin/env bash\necho "step $*" >> "$HW_LOG"\n[ -z "${STEP_FAIL:-}" ] || exit 1\n' > "$hw/bin/step.sh"
@@ -1889,106 +1890,19 @@ if [ "$wcmd" = "bash bin/step.sh scanners" ] && ! grep -q '^timeout' "$work/hwlo
 if grep -q -- '--step scanners' "$work/hwargv" && grep -q -- '-o witness-scanners/scanners-collection.local.json' "$work/hwargv" && grep -q -- '--signer-file-key-path' "$work/hwargv" \
    && grep -q -- '--env-filter-sensitive-vars' "$work/hwargv" && ! grep -Eq -- '-a [a-z,-]*(github|slsa)' "$work/hwargv" && ! grep -q -- 'fulcio' "$work/hwargv"; then ok "AC9 the helper gives Witness the step name, the local record path, the throwaway key and the environment filter, and never the github or slsa attestor or a Fulcio signer"; else bad "AC9 witness argv: $(cat "$work/hwargv" | cut -c1-200)"; fi
 if [ "$h_ok" = 1 ] && grep -qx 'tokenvars=\[\]' "$work/hwargv"; then ok "AC9 the identity-token request variables never reach Witness (the helper unsets them; Check holds no token)"; else bad "AC9 an identity-token variable reached Witness: $(grep tokenvars "$work/hwargv")"; fi
-reset_h; hrun STEP_FAIL=1 -- acceptance bin/step.sh acceptance
-if [ "$h_ok" = 1 ] && [ "$rc" != 0 ] && [ ! -e "$hw/witness-acceptance/acceptance-collection.local.json" ]; then ok "AC11 a failing script makes the helper fail and leaves no record"; else bad "AC11 a failing script must fail with no record: rc=$rc"; fi
+reset_h; hrun STEP_FAIL=1 -- scanners bin/step.sh scanners
+if [ "$h_ok" = 1 ] && [ "$rc" != 0 ] && [ ! -e "$hw/witness-scanners/scanners-collection.local.json" ]; then ok "AC11 a failing script makes the helper fail and leaves no record"; else bad "AC11 a failing script must fail with no record: rc=$rc"; fi
 reset_h; hrun X=1 -- '../x' bin/step.sh a
 if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ]; then ok "AC11 a step name that is not a plain lower-case word is refused (exit 2) before anything runs"; else bad "AC11 bad step name -> rc=$rc, log: $(cat "$work/hwlog")"; fi
 reset_h; hrun X=1 -- extra bin/step.sh extra
-if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then ok "AC11 a fourth step outside the closed list (extra) is refused (exit 2) before anything runs"; else bad "AC11 unknown step extra -> rc=$rc"; fi
-reset_h; hrun X=1 -- arm64 bin/step.sh arm64
-if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then ok "AC11 there is no arm64 step in the closed list (exit 2) before anything runs"; else bad "AC11 step arm64 -> rc=$rc"; fi
-reset_h; for s in scanners acceptance runtime; do hrun X=1 -- "$s" bin/step.sh "$s"; done
+if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then ok "AC11 a step outside the closed list (extra) is refused (exit 2) before anything runs"; else bad "AC11 unknown step extra -> rc=$rc"; fi
+for gone in acceptance runtime arm64 rebuild rapk; do
+  reset_h; hrun X=1 -- "$gone" bin/step.sh "$gone"
+  if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then ok "AC11 there is no $gone step in the closed list (exit 2) before anything runs"; else bad "AC11 step $gone -> rc=$rc"; fi
+done
+reset_h; for s in apk build scanners; do hrun X=1 -- "$s" bin/step.sh "$s"; done
 got=$(cd "$hw" && find . -path './witness-*' -type f | sed 's|^\./||' | sort | tr '\n' ' ')
-if [ "$got" = "witness-acceptance/acceptance-collection.local.json witness-runtime/runtime-collection.local.json witness-scanners/scanners-collection.local.json " ]; then ok "AC12 the three steps are accepted and leave exactly three records, one per step (the next stage verifies the list)"; else bad "AC12 the records: $got"; fi
-# ---- REQ-CHAIN-006-AC1 / AC3, REQ-REL-017-AC12: bin/check-phase.sh PHASE, Check's one script (the one phase scanners, which runs only govulncheck) ----
-# The chip comes from `uname -m` inside the script (a stub uname is first on PATH here), never from an argument.
-dp="$work/dp"; mkdir -p "$dp/bin"; cp "$root/bin/check-phase.sh" "$dp/bin/" 2> /dev/null || true
-for s in check-scan check-fips check-artifacts check-acceptance check-guide; do printf '#!/usr/bin/env bash\necho "%s $*" >> "$DP_LOG"\n[ "${CHECK_FAIL:-}" != %s ] || exit 1\n' "$s" "$s" > "$dp/bin/$s.sh"; done
-cat > "$dp/bin/python3" <<'EOF'
-#!/usr/bin/env bash
-[ "$1 $2" = "-I -B" ] || { echo "python3 not isolated: $*" >> "$DP_LOG"; exit 3; }
-script=$3; shift 3
-[ "$script" = bin/check-govulncheck.py ] || { echo "python3 ran another script: $script" >> "$DP_LOG"; exit 3; }
-echo "check-govulncheck $*" >> "$DP_LOG"; [ "${CHECK_FAIL:-}" != check-govulncheck ] || exit 1
-EOF
-printf '#!/usr/bin/env bash\n[ "$*" = "-m" ] || exit 64\necho "${UNAME_M:-x86_64}"\n' > "$dp/bin/uname"
-chmod +x "$dp/bin/python3" "$dp/bin/uname"
-mkdir -p "$dp/witness-build"; : > "$dp/witness-build/digests.json"
-drun() { rc=0; : > "$work/dplog"; out=$( (cd "$dp" && PATH="$dp/bin:$PATH" DP_LOG="$work/dplog" UNAME_M="${UNAME_M:-x86_64}" GITHUB_REF_NAME=v0.3.0 bash bin/check-phase.sh "$@") 2>&1) || rc=$?; }   # a release run always has its tag (Q5)
-checks_of() { grep -E '^check-' "$work/dplog" | cut -d' ' -f"$1" | tr '\n' ' '; }
-# REQ-REL-017-AC12: the release's Check runs only bin/check-govulncheck.py: the scanners phase is the one phase and runs no image scan, acceptance, runtime, FIPS, artifact or guide check.
-drun scanners; d_ok=0; [ "$rc" = 0 ] && grep -q '^check-govulncheck' "$work/dplog" && d_ok=1
-drun nosuch
-if [ "$d_ok" = 1 ] && [ "$rc" = 2 ] && grep -Fq 'unknown phase: nosuch' <<< "$out" && ! grep -q '^check-' "$work/dplog"; then ok "AC3 an unknown phase is refused (exit 2) naming it, and no check runs"; else bad "AC3 unknown phase -> rc=$rc: ${out:0:100}"; fi
-drun arm64
-if [ "$d_ok" = 1 ] && [ "$rc" = 2 ] && ! grep -q '^check-' "$work/dplog"; then ok "AC1 there is no arm64 phase: the chip is not a phase (exit 2, no check runs)"; else bad "AC1 phase arm64 -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
-drun scanners
-if [ "$rc" = 0 ] && [ "$(grep -c . "$work/dplog")" = 1 ] && [ "$(checks_of 1)" = "check-govulncheck " ]; then ok "REL-017-AC12 phase scanners on amd64: the source scan alone and nothing else"; else bad "REL-017-AC12 phase scanners ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-if grep -q -- '--scanners .github/policy/scanners.json --out check-results' "$work/dplog"; then ok "REL-017-AC12 the source scan reads the policy list and writes into check-results"; else bad "REL-017-AC12 the source scan got: $(cat "$work/dplog")"; fi
-CHECK_FAIL=check-govulncheck drun scanners
-if [ "$rc" != 0 ]; then ok "AC3 a failing source scan fails the scanners phase"; else bad "AC3 failing check-govulncheck -> rc=$rc"; fi
-CHECK_FAIL=check-scan drun scanners
-if [ "$rc" = 0 ] && ! grep -q '^check-scan' "$work/dplog"; then ok "REL-017-AC12 the image scan is not run by the scanners phase (a failing check-scan.sh changes nothing)"; else bad "REL-017-AC12 scanners phase with a failing check-scan -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
-for ph in acceptance runtime; do
-  drun "$ph"
-  if [ "$d_ok" = 1 ] && [ "$rc" = 2 ] && grep -Fq "unknown phase: $ph" <<< "$out" && ! grep -q '^check-' "$work/dplog"; then ok "REL-017-AC12 phase $ph is refused (exit 2) and no check runs: no $ph check runs in the release"; else bad "REL-017-AC12 phase $ph -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
-done
-# the chip case, where the script keeps it (the one runner is amd64, so the script may read no chip at all)
-if grep -q 'uname -m' "$root/bin/check-phase.sh"; then
-  for u in riscv64 x86 armv7l; do
-    UNAME_M="$u" drun scanners
-    if [ "$rc" != 0 ] && ! grep -q '^check-' "$work/dplog"; then ok "AC1 a chip other than x86_64 and aarch64 ('$u') stops the script and no check runs"; else bad "AC1 chip '$u' -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
-  done
-fi
-if ! grep -q 'provenance' "$root/bin/check-phase.sh"; then ok "AC17 the script never names Sign's provenance"; else bad "AC17 a mention of Sign's provenance in bin/check-phase.sh"; fi
-for gone in check-stage.sh check-phase-scanners.sh check-phase-acceptance.sh check-phase-runtime.sh check-phase-arm64.sh; do
-  if [ ! -e "$root/bin/$gone" ]; then ok "AC1 bin/$gone is gone (bin/check-phase.sh is the one script)"; else bad "AC1 bin/$gone still exists"; fi
-done
-# ---- REQ-REL-011-AC1: bin/check-records-digests.sh RUNNER DIR... (a Check job's list of its records, keyed <runner>/<folder>) ----
-crd="$work/crd"; mkdir -p "$crd/witness-scanners" "$crd/witness-runtime"
-printf 'scanners record\n' > "$crd/witness-scanners/scanners-collection.json"; printf 'rekor entry\n' > "$crd/witness-scanners/scanners-collection.rekor.json"; printf 'runtime record\n' > "$crd/witness-runtime/runtime-collection.json"
-# crd_run RUNNER DIR...: the script gets RUNNER, the out file o.json, then the folders; $out is the file's text, $so what it printed on stdout
-crd_run() {
-  local a=(); rm -f "$crd/o.json"; [ "$#" = 0 ] || a=("$1" o.json "${@:2}")
-  rc=0; so=$( (cd "$crd" && bash "$root/bin/check-records-digests.sh" ${a[@]+"${a[@]}"}) 2> "$work/crderr") || rc=$?
-  out=$(cat "$crd/o.json" 2> /dev/null || true)
-}
-crd_run ubuntu-24.04 witness-scanners witness-runtime
-want=$(jq -S -c -n --arg a "sha256:$(sha256sum "$crd/witness-scanners/scanners-collection.json" | cut -d' ' -f1)" --arg b "sha256:$(sha256sum "$crd/witness-scanners/scanners-collection.rekor.json" | cut -d' ' -f1)" --arg c "sha256:$(sha256sum "$crd/witness-runtime/runtime-collection.json" | cut -d' ' -f1)" '{"ubuntu-24.04/witness-scanners": {"scanners-collection.json": $a, "scanners-collection.rekor.json": $b}, "ubuntu-24.04/witness-runtime": {"runtime-collection.json": $c}}')
-if [ "$rc" = 0 ] && [ "$out" = "$want" ]; then ok "REL-011-AC1 the list is one key-sorted JSON object keyed <runner>/<folder>, each file with its sha256"; else bad "REL-011-AC1 check-records-digests ubuntu-24.04 -> rc=$rc: ${out:0:200}"; fi
-crd_run ubuntu-24.04-arm witness-scanners witness-runtime
-if [ "$rc" = 0 ] && [ "$(jq -c 'keys' <<< "$out")" = '["ubuntu-24.04-arm/witness-runtime","ubuntu-24.04-arm/witness-scanners"]' ] && [ "$(jq -c '[.[][]] | length' <<< "$out")" = 3 ]; then ok "REL-011-AC1 the arm runner's list is keyed ubuntu-24.04-arm/<folder>"; else bad "REL-011-AC1 check-records-digests ubuntu-24.04-arm -> rc=$rc: ${out:0:200}"; fi
-crd_run ubuntu-24.04 witness-scanners witness-runtime; a=$out; crd_run ubuntu-24.04-arm witness-scanners witness-runtime; b=$out
-if [ "$(jq -n -c --argjson a "$a" --argjson b "$b" '($a + $b) | length')" = 4 ] && [ "$(jq -c -n --argjson a "$a" --argjson b "$b" '$a * $b | [.[][]] | length')" = 6 ]; then ok "REL-011-AC1 the two chips' lists never collide (the same folders under two runner keys)"; else bad "REL-011-AC1 the two lists collide"; fi
-for r in arm64 ubuntu-latest ubuntu-22.04 macos-14 ubuntu-24.04-arm64 ""; do
-  crd_run "$r" witness-scanners
-  if [ "$rc" = 2 ] && [ -z "$out$so" ]; then ok "REL-011-AC1 an unknown runner ('$r') exits 2 and prints nothing"; else bad "REL-011-AC1 runner '$r' -> rc=$rc, out: ${out:0:100}"; fi
-done
-crd_run ubuntu-24.04
-if [ "$rc" = 2 ] && [ -z "$out$so" ]; then ok "REL-011-AC1 a runner, the out file and no folder exits 2"; else bad "REL-011-AC1 runner only -> rc=$rc: ${out:0:100}"; fi
-(cd "$crd" && rm -f o.json && bash "$root/bin/check-records-digests.sh" ubuntu-24.04 o.json witness-scanners witness-runtime > "$work/crdso" 2> /dev/null) || true
-if [ ! -s "$work/crdso" ] && [ -s "$crd/o.json" ]; then ok "REL-011-AC1 the list goes to the out file and nothing is printed on stdout"; else bad "REL-011-AC1 stdout: $(head -c 100 "$work/crdso")"; fi
-(cd "$crd" && printf 'old' > o.json && bash "$root/bin/check-records-digests.sh" ubuntu-24.04 o.json witness-scanners witness-runtime) || true
-if [ "$(jq -c 'length' "$crd/o.json" 2> /dev/null)" = 2 ]; then ok "REL-011-AC1 an existing out file is overwritten"; else bad "REL-011-AC1 out file not overwritten"; fi
-crd_run
-if [ "$rc" = 2 ] && [ -z "$out$so" ]; then ok "REL-011-AC1 no argument exits 2"; else bad "REL-011-AC1 no argument -> rc=$rc: ${out:0:100}"; fi
-mkdir -p "$crd/witness-empty"; crd_run ubuntu-24.04 witness-scanners witness-empty
-if [ "$rc" = 1 ] && [ -z "$so" ]; then ok "REL-011-AC1 a record folder with no file fails (a missing record is not a smaller list)"; else bad "REL-011-AC1 empty folder -> rc=$rc: ${out:0:100}"; fi
-crd_run ubuntu-24.04 witness-scanners witness-missing
-if [ "$rc" = 1 ] && [ -z "$so" ] && grep -q "not a plain folder" "$work/crderr"; then ok "REL-011-AC1 a record folder that is not there fails"; else bad "REL-011-AC1 missing folder -> rc=$rc: ${out:0:100}"; fi
-ln -s witness-runtime "$crd/witness-link"; crd_run ubuntu-24.04 witness-link
-if [ "$rc" = 1 ] && grep -q "not a plain folder" "$work/crderr"; then ok "REL-011-AC1 a symlinked record folder fails"; else bad "REL-011-AC1 symlinked folder -> rc=$rc"; fi
-rm -f "$crd/witness-link"; mkdir -p "$crd/witness-sub/inner"; crd_run ubuntu-24.04 witness-sub
-if [ "$rc" = 1 ] && grep -q "not a regular file" "$work/crderr"; then ok "REL-011-AC1 a folder holding a folder (not a regular file) fails"; else bad "REL-011-AC1 inner folder -> rc=$rc"; fi
-# ---- bin/check-records-digests.sh: the list of the records a Check job made (REQ-REL-011-AC1) ----------------------------------
-crd="$work/crd"; mkdir -p "$crd/witness-a" "$crd/witness-empty" "$crd/witness-link"; printf 'x\n' > "$crd/witness-a/a.json"; ln -s a.json "$crd/witness-link/l.json"
-crun() { rc=0; rm -f "$crd/o.json"; msg=$( (cd "$crd" && bash "$root/bin/check-records-digests.sh" ubuntu-24.04 o.json "$@") 2>&1) || rc=$?; out=$(cat "$crd/o.json" 2> /dev/null || true); }
-crun witness-a; want=$(printf 'x\n' | sha256sum | cut -d' ' -f1)
-if [ "$rc" = 0 ] && [ "$out" = "{\"ubuntu-24.04/witness-a\":{\"a.json\":\"sha256:$want\"}}" ]; then ok "REL-011-AC1 a folder is listed by its runner and name with the sha256 of each file"; else bad "REL-011-AC1 records list -> rc=$rc: ${out:0:140}"; fi
-for c in empty link missing; do
-  crun witness-$c
-  if [ "$rc" = 1 ] && grep -Fq "witness-$c" <<< "$msg"; then ok "REL-011-AC1 the list refuses a bad folder ($c), naming it"; else bad "REL-011-AC1 records list of a $c folder -> rc=$rc: ${msg:0:140}"; fi
-done
+if [ "$got" = "witness-apk/apk-collection.local.json witness-build/build-collection.local.json witness-scanners/scanners-collection.local.json " ]; then ok "AC12 the three steps are accepted and leave exactly three records, one per step (the next stage verifies the list)"; else bad "AC12 the records: $got"; fi
 # ---- bin/check-govulncheck.py, the source scan of the product module, whose output Release reads
 # from Check's record -----------------------
 # `govulncheck -json ./...` runs once in the scanners step with the pinned Go (the fixed path /usr/local/bin/fscache-go/bin first on PATH, GOTOOLCHAIN=local,

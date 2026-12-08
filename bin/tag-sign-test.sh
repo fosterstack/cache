@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-009-AC5, REQ-REL-009-AC8, REQ-REL-018-AC8, REQ-REL-018-AC14
-# bin/tag-sign.py: the two offline halves of signing a patch tag with the one release KMS key (the sign-tag job of release.yml, the hotfix start of REQ-REL-018; bin/tag-sign-prepare.sh reads the commit from tag-request/commit, not from GITHUB_SHA (REQ-REL-018-AC8). It ran
-# `prepare` (bin/tag-sign-prepare.sh), then the KMS call (bin/tag-sign-kms.sh, which has bin/with-aws-token.sh kms-sign sign the digest), then `assemble`). No AWS, no network: the KMS call is stood in
-# for here by `openssl pkeyutl` with a fixture RSA key made at test time (RSASSA-PKCS1-v1_5 over the 32-byte sha256 digest, as KMS signs a
-# DIGEST with RSASSA_PKCS1_V1_5_SHA_256). The oracle is git itself: the assembled tag is verified with `git verify-tag` against a one-line
+# bin/tag-sign.py: the two offline halves of signing a patch tag with the one release KMS key (the signing job of
+# release.yml,
+# the hotfix start of REQ-REL-018). bin/tag-sign-prepare.sh TAG COMMIT runs `prepare` (its time is the clock's, its
+# notes are
+# 'Patch release TAG'), then the KMS call (one line of the workflow step), then `assemble`.
+# No AWS, no network: the KMS call is stood in for here by `openssl pkeyutl` with a fixture RSA key made at test time
+# (RSASSA-PKCS1-v1_5 over the 32-byte sha256 digest, as KMS signs a DIGEST with RSASSA_PKCS1_V1_5_SHA_256). The oracle
+# is git itself: the assembled tag is verified with `git verify-tag` against a one-line
 # allowed-signers file, the check a verifier makes.
 #
 # THE CLI THIS TEST ASSUMES (bin/tag-sign.py; the one file this test needs the implementation to add; TAG_SIGN=path overrides the script):
@@ -168,26 +172,38 @@ if [ -s "$W/obj-bad" ]; then
     { [ "$rc" = 2 ] && grep -q 'tag message:' "$W/n5.err"; } && ok "patch-decide tag-notes refuses a '-----BEGIN ' in the notes of a signed generated tag (exit 2, the line named)" || bad "tag-notes on a notes line holding BEGIN -> exit $rc: $(head -c 150 "$W/n5.err")"
   else bad "the tag with a BEGIN line in its notes could not be stored"; fi
 else bad "prepare wrote no object for the notes holding a BEGIN line (the notes are decide's to check, not prepare's)"; fi
-# ---- the two scripts the sign-tag job runs around it (bin/tag-sign-prepare.sh, bin/tag-sign-kms.sh), in a scratch tree laid out as the job lays it out ----
-S="$W/job"; mkdir -p "$S/bin" "$S/tag-request"
-cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$root/bin/tag-sign-kms.sh" "$S/bin/"
-printf 'v0.3.1' > "$S/tag-request/tag"; printf '%s' "$SHA" > "$S/tag-request/commit"; printf '1700000000\n' > "$S/tag-request/time"; cp "$W/notes.md" "$S/tag-request/notes.md"
-rc=0; (cd "$S" && env -u GITHUB_SHA bash bin/tag-sign-prepare.sh) > "$W/job-prep.out" 2>&1 || rc=$?
-prep v0.3.1 "$SHA" "$W/notes.md" "$TAGGER" 1700000000 "$W/ref.obj" "$W/ref.digest" > /dev/null 2>&1 || true
-{ [ "$rc" = 0 ] && cmp -s "$S/tag-work/tag.object" "$W/ref.obj" && cmp -s "$S/tag-work/tag.digest" "$W/ref.digest"; } && ok "bin/tag-sign-prepare.sh makes tag-work/tag.object and tag-work/tag.digest from the tag request (its tag, commit, time and notes) and the fixed release tagger" || bad "tag-sign-prepare.sh -> exit $rc: $(head -c 200 "$W/job-prep.out")"
-mkdir -p "$S/stub"; cat > "$S/bin/with-aws-token.sh" <<'STUB'
-#!/usr/bin/env bash
-printf '%s\n' "$@" > stub-args.txt
-STUB
-rc=0; (cd "$S" && RUNNER_TEMP="$S/rt" RELEASE_KMS_KEY_REF='awskms:///alias/fosterstack-release-signing' bash bin/tag-sign-kms.sh) > "$W/job-kms.out" 2>&1 || rc=$?
-python3 -I - "$S/stub-args.txt" "$(cat "$S/tag-work/tag.digest")" "$rc" <<'PY' && ok "bin/tag-sign-kms.sh makes exactly one call, bin/with-aws-token.sh kms-sign, with the runner's own aws (/usr/local/bin/aws), the release key reference, the digest of tag-work/tag.digest and tag-work/tag.sig as the output" || bad "tag-sign-kms.sh did not call the signer as the job needs it (exit $rc): $(head -c 300 "$W/job-kms.out")"
-import sys
-a = open(sys.argv[1]).read().split("\n")[:-1]
-assert sys.argv[3] == "0", sys.argv[3]
-assert a[0] == "kms-sign", a
-opt = {a[i]: a[i + 1] for i in range(1, len(a) - 1, 2)}
-assert opt["--key-ref"] == "awskms:///alias/fosterstack-release-signing" and opt["--digest"] == sys.argv[2] and opt["--aws"] == "/usr/local/bin/aws" and opt["--out"] == "tag-work/tag.sig", opt
-PY
+# ---- bin/tag-sign-prepare.sh TAG COMMIT: the first step of the signing job, in a scratch tree as the job lays it out
+# ----
+# The time is the clock's (read back from the object, between the two reads of `date`), the notes are 'Patch release
+# TAG',
+# the tagger the fixed release identity; only a patch tag vX.Y.Z (Z >= 1) and a 40-hex commit are accepted, and nothing
+# is
+# written otherwise.
+S="$W/job"; mkdir -p "$S/bin"
+cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$S/bin/"
+t0=$(date -u +%s)
+rc=0; (cd "$S" && env -u GITHUB_SHA bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/job-prep.out" 2>&1 || rc=$?
+t1=$(date -u +%s)
+when=$(sed -n 's/^tagger .* \([0-9]*\) +0000$/\1/p' "$S/tag-work/tag.object" 2> /dev/null || true)
+printf 'Patch release v0.3.1\n' > "$W/job-notes.md"
+prep v0.3.1 "$SHA" "$W/job-notes.md" "$TAGGER" "${when:-0}" "$W/ref.obj" "$W/ref.digest" > /dev/null 2>&1 || true
+if [ "$rc" = 0 ] && [ -n "$when" ] && [ "$when" -ge "$t0" ] && [ "$when" -le "$t1" ] \
+  && cmp -s "$S/tag-work/tag.object" "$W/ref.obj" && cmp -s "$S/tag-work/tag.digest" "$W/ref.digest"; then
+  ok "bin/tag-sign-prepare.sh TAG COMMIT makes the object and the digest (clock time, 'Patch release TAG')"
+else
+  bad "prepare.sh v0.3.1 COMMIT -> exit $rc, time '${when:-none}' not in [$t0,$t1] or differs"
+fi
+if [ ! -e "$S/tag-request" ]; then ok "bin/tag-sign-prepare.sh needs and makes no tag-request directory"
+else bad "bin/tag-sign-prepare.sh made a tag-request directory"; fi
+for args in "v0.3.0 $SHA" "0.3.1 $SHA" "v0.3 $SHA" "v0.3.1-rc1 $SHA" "v0.3.1 ${SHA:0:12}" "v0.3.1" "" \
+  "v0.3.1 $SHA extra"; do
+  rm -rf "$S/tag-work"; rc=0
+  # shellcheck disable=SC2086 # the words are plain names without spaces
+  (cd "$S" && bash bin/tag-sign-prepare.sh $args) > "$W/job-bad.out" 2>&1 || rc=$?
+  if [ "$rc" != 0 ] && [ ! -e "$S/tag-work/tag.object" ] && [ ! -e "$S/tag-work/tag.digest" ]; then
+    ok "bin/tag-sign-prepare.sh '${args:0:20}...' is refused and writes nothing"
+  else bad "bin/tag-sign-prepare.sh '$args' -> exit $rc, object $(ls "$S/tag-work" 2> /dev/null | tr '\n' ' ')"; fi
+done
 # ---- REQ-REL-018-AC14: the real release_tag_signer is the signed manifest's key, on one line, under a CI identity ----
 # The files are the repository's own: .github/policy/release-key-manifest.json (the offline root's signature covers it, checked by bin/chain-verify.py's check_manifest), release_tag_signer.
 # The ssh-rsa line is derived from the manifest's public_key and the file must be exactly `release@fosterstack-ci ssh-rsa KEY` and a newline. Two copies prove the comparison can fail.

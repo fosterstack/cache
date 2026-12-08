@@ -117,9 +117,9 @@ bin/chain-sandbox-probe.sh bin/build-sandbox-hostile-test.sh
 build/probe/control.yaml.tmpl build/probe/read-record.yaml.tmpl build/probe/write-record.yaml.tmpl
 build/probe/read-keydir.yaml.tmpl build/probe/read-token.yaml.tmpl build/probe/network.yaml.tmpl
 bin/tag-sign.py bin/tag-sign-test.sh bin/chain-tag-jobs-judge.py bin/chain-tag-jobs-test.sh bin/patch-tag-texts-test.sh
-bin/tag-sign-prepare.sh bin/patch-decide.py bin/patch-decide-test.sh
+bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py bin/patch-decide-test.sh
 """.split())
-if len(DECLARED) != 100: errs.append("declared list is not 100 paths: %d" % len(DECLARED))
+if len(DECLARED) != 101: errs.append("declared list is not 101 paths: %d" % len(DECLARED))
 # Every non-comment line outside the array blocks that may mention PATTERNS (stripped), one per real line:
 ALLOWED_MENTIONS = {
     'for pattern in "${ALLOW_PATTERNS[@]}"; do',                         # the allow loop
@@ -605,7 +605,7 @@ runeach fail "feature/x" "reviewer-version near-miss refused" \
 
 passfam "feature/x" "REQ-REL-009: the patch tag signer, the tag jobs judge and their tests" "bin/tag-sign.py" "bin/tag-sign-test.sh" "bin/chain-tag-jobs-judge.py" "bin/chain-tag-jobs-test.sh" "bin/patch-tag-texts-test.sh"
 runeach fail "feature/x" "REQ-REL-009: tag signer near-miss siblings refused" "bin/tag-sign.sh" "bin/tag-sign-test.py" "bin/tag-sign.py.bak" "bin/chain-tag-jobs-judge.sh" "bin/chain-tag-jobs-test.py" "bin/patch-tag-texts-test.py"
-passfam "feature/x" "REQ-REL-009: the tag step script and the patch decision script with its test" "bin/tag-sign-prepare.sh" "bin/patch-decide.py" "bin/patch-decide-test.sh"
+passfam "feature/x" "REQ-REL-009: the sign-tag step scripts and the patch decision script with its test" "bin/tag-sign-prepare.sh" "bin/tag-sign-kms.sh" "bin/patch-decide.py" "bin/patch-decide-test.sh"
 runeach fail "feature/x" "REQ-REL-009: near-miss siblings of the sign-tag step scripts and the patch decision script refused" "bin/tag-sign-prepare.py" "bin/tag-sign-kms.py" "bin/tag-sign-other.sh" "bin/tag-sign-prepare.sh.bak" "bin/Tag-Sign-Kms.sh" "bin/patch-decide.sh" "bin/patch-decide-test.py" "bin/patch-decide.py.bak" "bin/patch-decides.py" "bin/sub/patch-decide.py" "bin/patch-decide-other-test.sh"
 
 # the hotfix merge flow (v0.4): the release-merge scripts with their tests, the VERSION file and the tag signer's key

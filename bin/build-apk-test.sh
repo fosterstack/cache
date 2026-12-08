@@ -1111,155 +1111,19 @@ P
 # Sign's signatures of the four attested apks (they are four copies of one apk): release-signed/apks/<arch>/<apk>.kms.sig and .bundle, as the Release job downloads them
 rm -rf "$work/rasrc" "$work/rasrc.sigs"; mkdir -p "$work/rasrc/x86_64" "$work/rasrc/aarch64"; for a_ in x86_64 aarch64; do for n_ in fscache fscache-fips; do cp "$pr/a.apk" "$work/rasrc/$a_/$n_-0.3.0-r0.apk"; done; done
 mkS rasrc; mkdir -p "$work/ra/release-signed"; cp -R "$work/rasrc.sigs" "$work/ra/release-signed/apks"
-( cd "$work/ra" && run_s env -u RELEASE_KMS_KEY_REF -u RELEASE_ROLE_ARN -u RELEASE_TOKEN_FILE GITHUB_REF_NAME=v0.3.0 bash bin/release-apks.sh ); cp "$work/rc" "$work/ra.rc"; cp "$work/log" "$work/ra.log"; cp "$CALLS" "$work/ra.calls"
+( cd "$work/ra" && run_s env -u RELEASE_KMS_KEY_REF -u RELEASE_ROLE_ARN -u RELEASE_TOKEN_FILE RELEASE_TAG=v0.3.0 bash bin/release-apks.sh ); cp "$work/rc" "$work/ra.rc"; cp "$work/log" "$work/ra.log"; cp "$CALLS" "$work/ra.calls"
 t "rule 22" "I4 release-apks.sh, with no RELEASE_KMS_KEY_REF, no role and no token file, takes Sign's signatures through the signer: exit 0, no aws call at all, every released apk is signed by release.rsa.pub with its .bundle beside it" bash -c "
   [ \"\$(cat '$work/ra.rc')\" = 0 ] && ! grep -q '^aws ' '$work/ra.calls' && [ \"\$(find '$work/ra/release-apks' -name '*.apk' | wc -l)\" = 4 ] && [ \"\$(find '$work/ra/release-apks' -name '*.apk.bundle' | wc -l)\" = 4 ] \
   && find '$work/ra/release-apks' -name '*.apk' -print0 \
   | while IFS= read -r -d '' f; do [ \"\$(python3 '$AT' signer \"\$f\")\" = release.rsa.pub ] || exit 1; done"
 t "rule 22" "I4 release-apks.sh calls the signer with --build-dir release-apks-build --signatures release-signed/apks (the source says so, and the run above used Sign's files)" bash -c "grep -Ev '^ *#' '$root/bin/release-apks.sh' | grep -q 'bash bin/release-sign-apks.sh --build-dir release-apks-build --signatures release-signed/apks'"
 mv "$work/ra/release-signed" "$work/ra/release-signed.away"; rm -rf "$work/ra/release-apks" "$work/ra/release-apks-build"
-( cd "$work/ra" && run_s env -u RELEASE_KMS_KEY_REF GITHUB_REF_NAME=v0.3.0 bash bin/release-apks.sh ); cp "$CALLS" "$work/ra.calls"
+( cd "$work/ra" && run_s env -u RELEASE_KMS_KEY_REF RELEASE_TAG=v0.3.0 bash bin/release-apks.sh ); cp "$CALLS" "$work/ra.calls"
 t "rule 22" "I4 release-apks.sh without Sign's release-signed/apks fails and releases no apk" bash -c "[ \"\$(cat '$work/rc')\" != 0 ] && [ ! -e '$work/ra/release-apks' ] && ! grep -q '^aws ' '$work/ra.calls'"
 mv "$work/ra/release-signed.away" "$work/ra/release-signed"
 # The ratified rule of Oct 21 2026 (ops/docs/ratify/2026-10-21-signer-builder-separate-jobs.md): the job that holds the signing key never receives Rebuild's apks, so the
-# signer no longer takes --rebuild-dir (an old call is an unknown argument, exit 2) and the comparison lives only in bin/release-compare.sh, which runs in a job without a key
-sr "rule 22" "release signing has no --rebuild-dir any more: the old call is refused as an unknown argument (the comparison is release-compare.sh's, in a job without the key)" 'unknown argument' "${RK[@]}" "$RS" --build-dir "$work/rsA" --rebuild-dir "$work/rsB"
-cmpmk() { # <dir>: a repo-shaped tree around the script, with four identical Build/Rebuild pairs under apks/ and rapks/
-  rm -rf "$1"; mkdir -p "$1/bin" "$1/build/keys"; cp "$root/bin/apk-tool.py" "$1/bin/"; cp "$root/build/keys/assembly.rsa.pub" "$1/build/keys/"
-  [ -f "$root/bin/release-compare.sh" ] && cp "$root/bin/release-compare.sh" "$1/bin/"; [ -f "$root/bin/release-compare.py" ] && cp "$root/bin/release-compare.py" "$1/bin/"; mkdir -p "$1/.github/policy"; cp "$root/.github/policy/release-policy.template.json" "$1/.github/policy/"; cmpwrap "$1"
-  for top in apks rapks; do for rn in ubuntu-24.04:x86_64 ubuntu-24.04-arm:aarch64; do d="$1/$top/${rn%%:*}/${rn##*:}"; mkdir -p "$d"; for n in fscache fscache-fips fscache-baselayout; do cp "$fx/pair/a.apk" "$d/$n-0.3.0-r0.apk"; done; done; done; }
-# The Witness move: the compare job binds Rebuild's apks to the records Sign signed for them (bind_rebuild_apks: policy make, verify, bind). The tree gets a chain-verify.py
-# wrapper whose `policy make` and `verify` are doubles (the signature, the identity and the timestamp are bin/chain-verify-test.sh's business; a missing record is still refused)
-# and whose `bind` is the REAL bin/chain-verify.py; the records are made from the rapks of the tree just before the script runs (cmprec), so a case that edits the apks first
-# still gets honest records, and NOREC=1 keeps the records already there (the tamper cases).
-cmpwrap() { cat >"$1/bin/chain-verify.py" <<WRAP
-import os, subprocess, sys
-a = sys.argv[1:]
-if a[:2] == ["policy", "make"]:
-    open(a[a.index("--out") + 1], "w").write("{}\n"); print("ok"); sys.exit(0)
-if a[:1] == ["verify"]:
-    rec = a[a.index("--record") + 1]
-    if not os.path.isfile(rec): print("refused at rebuild: record missing", file=sys.stderr); sys.exit(1)
-    if os.path.exists(os.path.join(os.path.dirname(rec), "not-signed-by-sign")): print("refused at rebuild: the record carries no signature", file=sys.stderr); sys.exit(1)
-    print("ok"); sys.exit(0)
-sys.exit(subprocess.call([sys.executable, "-I", "-B", "$root/bin/chain-verify.py"] + a))
-WRAP
-}
-cmprec() { # <dir>: witness-rapk-<runner>/rapk-collection.json for the rapks under <dir>, products out/<path under rapks/<runner>> with the sha256 of the file (regular files only)
-  python3 - "$1" <<'PYREC'
-import base64, hashlib, json, os, sys
-r = sys.argv[1]
-for runner in ("ubuntu-24.04", "ubuntu-24.04-arm"):
-    base = os.path.join(r, "rapks", runner); subj = []
-    for dp, dn, fn in os.walk(base):
-        for n in fn:
-            f = os.path.join(dp, n)
-            if os.path.islink(f) or not os.path.isfile(f): continue
-            subj.append({"name": "https://witness.dev/attestations/product/v0.1/file:out/" + os.path.relpath(f, base), "digest": {"sha256": hashlib.sha256(open(f, "rb").read()).hexdigest()}})
-    st = {"_type": "https://in-toto.io/Statement/v0.1", "predicateType": "https://witness.testifysec.com/attestation-collection/v0.1", "subject": subj, "predicate": {"name": "rapk", "attestations": []}}
-    d = os.path.join(r, "witness-rapk-" + runner); os.makedirs(d, exist_ok=True)
-    json.dump({"payloadType": "application/vnd.in-toto+json", "payload": base64.b64encode(json.dumps(st).encode()).decode(), "signatures": [{"keyid": "ab" * 32, "sig": "eA=="}]}, open(os.path.join(d, "rapk-collection.json"), "w"))
-PYREC
-}
-cmprun() { [ -n "${NOREC:-}" ] || cmprec "$1"; (cd "$1" && env -i PATH="$PATH" HOME=/nonexistent LC_ALL=C GITHUB_REF=refs/tags/v0.3.0 "$(command -v bash)" bin/release-compare.sh) >"$work/log" 2>&1 </dev/null; echo $? >"$work/rc"; }
-cmpexpect() { # <desc> <rc> <regex of the message> <dir>: this exit status, the message names the reason, and no pass record exists
-  local d=$1 want=$2 kw=$3 dir=$4; cmprun "$dir"
-  if [ "$(rc)" = "$want" ] && grep -Eqi -- "$kw" "$work/log" && ! grep -q '"verdict": *"pass"' "$dir/apk-compare/apk-compare.json" 2>/dev/null; then ok; else bad "rule 22" "release-compare: $d (exit $(rc), wanted $want naming '$kw')"; fi; }
-cmpmk "$work/cm1"; cmprun "$work/cm1"
-t "rule 22" "release-compare: four identical pairs -> exit 0 and apk-compare/apk-compare.json says pass with four pairs" bash -c "test \"\$(cat '$work/rc')\" = 0 && python3 - '$work/cm1/apk-compare/apk-compare.json' <<'P'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d['verdict'] == 'pass' and len(d['pairs']) == 4, d
-assert sorted((p['arch'], p['variant']) for p in d['pairs']) == [('amd64', 'fips'), ('amd64', 'standard'), ('arm64', 'fips'), ('arm64', 'standard')], d
-P"
-t "rule 22" "release-compare: every pair has exactly five keys, and the apk-tool digest of both the Build apk and the Rebuild apk, real values" bash -c "python3 - '$work/cm1' <<'P'
-import json, subprocess, sys
-r = sys.argv[1]; d = json.load(open(r + '/apk-compare/apk-compare.json'))
-for p in d['pairs']:
-    assert set(p) == {'arch', 'variant', 'name', 'build_digest', 'rebuild_digest'}, sorted(p)
-    short = {'amd64': ('ubuntu-24.04', 'x86_64'), 'arm64': ('ubuntu-24.04-arm', 'aarch64')}[p['arch']]
-    for side, top in (('build', 'apks'), ('rebuild', 'rapks')):
-        f = '%s/%s/%s/%s/%s' % (r, top, short[0], short[1], p['name'])
-        dg = subprocess.run(['python3', '-I', '-B', r + '/bin/apk-tool.py', 'digest', f], capture_output=True, text=True, check=True).stdout.strip()
-        assert p[side + '_digest'] == dg, (side, p, dg)
-    assert p['build_digest'] == p['rebuild_digest']
-P"
-cmpmk "$work/cm2"; cp "$fx/pair/ctrl-post-install.apk" "$work/cm2/rapks/ubuntu-24.04-arm/aarch64/fscache-fips-0.3.0-r0.apk"
-cmpexpect "Rebuild's apk differs in the control section (an extra .post-install, same data) -> exit 1, the apk is named, no pass record" 1 'fscache-fips-0.3.0-r0.apk' "$work/cm2"
-cmpmk "$work/cm3"; cp "$fx/pair/ctrl-post-install.apk" "$work/cm3/apks/ubuntu-24.04/x86_64/fscache-0.3.0-r0.apk"
-cmpexpect "the same difference the other way round (Build has the extra script) is refused too" 1 'fscache-0.3.0-r0.apk' "$work/cm3"
-cmpmk "$work/cm4"; cp "$fx/pair/c.apk" "$work/cm4/rapks/ubuntu-24.04/x86_64/fscache-0.3.0-r0.apk"
-cmpexpect "Rebuild's apk has other contents (data) -> exit 1" 1 'differs' "$work/cm4"
-cmpmk "$work/cm5"; rm "$work/cm5/rapks/ubuntu-24.04-arm/aarch64/fscache-fips-0.3.0-r0.apk"
-cmpexpect "an apk Build made and Rebuild did not -> refused (exit 2), named" 2 'counterpart|missing' "$work/cm5"
-cmpmk "$work/cm6"; cp "$fx/pair/a.apk" "$work/cm6/rapks/ubuntu-24.04/x86_64/fscache-extra-0.3.0-r0.apk"
-cmpexpect "an apk only Rebuild has -> refused (exit 2), named" 2 'extra|counterpart' "$work/cm6"
-cmpmk "$work/cm7"; rm "$work/cm7/apks/ubuntu-24.04/x86_64/fscache-0.3.0-r0.apk"; ln -s "$fx/pair/a.apk" "$work/cm7/apks/ubuntu-24.04/x86_64/fscache-0.3.0-r0.apk"
-cmpexpect "a symlinked apk in Build -> refused (exit 2), the symlink is named" 2 'symlink|not a regular file' "$work/cm7"
-cmpmk "$work/cm8"; rm "$work/cm8/rapks/ubuntu-24.04/x86_64/fscache-0.3.0-r0.apk"; ln -s "$fx/pair/a.apk" "$work/cm8/rapks/ubuntu-24.04/x86_64/fscache-0.3.0-r0.apk"
-cmpexpect "a symlinked apk in Rebuild -> refused (exit 2)" 2 'symlink|not a regular file' "$work/cm8"
-cmpmk "$work/cm9"; : >"$work/cm9/apks/ubuntu-24.04/x86_64/$(printf 'evil\nname.apk')"; : >"$work/cm9/rapks/ubuntu-24.04/x86_64/$(printf 'evil\nname.apk')"
-cmpexpect "an apk whose NAME holds a newline -> refused (exit 2), never split into two names" 2 'control|newline|name' "$work/cm9"
-cmpmk "$work/cmw1"; cmprec "$work/cmw1"; printf 'tampered after the record was signed' >>"$work/cmw1/rapks/ubuntu-24.04/x86_64/fscache-0.3.0-r0.apk"
-NOREC=1 cmpexpect "a Rebuild apk changed after Sign signed its record (a rapk the record does not vouch for) -> refused (exit 2), the digest mismatch is named, no pass record" 2 'bind of Rebuild.*digest|digest' "$work/cmw1"
-cmpmk "$work/cmw2"; cmprec "$work/cmw2"; rm -rf "$work/cmw2/witness-rapk-ubuntu-24.04-arm"
-NOREC=1 cmpexpect "no signed record for one rapk leg -> refused (exit 2): Rebuild's apks are compared only when Sign signed for them" 2 'verify.*record|record' "$work/cmw2"
-cmpmk "$work/cmw3"; cp "$fx/pair/a.apk" "$work/cmw3/rapks/ubuntu-24.04/x86_64/fscache-extra-0.3.0-r0.apk"; cmprec "$work/cmw3"; rm "$work/cmw3/rapks/ubuntu-24.04/x86_64/fscache-extra-0.3.0-r0.apk"
-NOREC=1 cmpexpect "the signed record names a Rebuild apk that is not there (a product with no file) -> refused (exit 2)" 2 'bind of Rebuild.*digest|digest' "$work/cmw3"
-cmpmk "$work/cmw4"; cmprec "$work/cmw4"; cp "$fx/pair/a.apk" "$work/cmw4/rapks/ubuntu-24.04/x86_64/fscache-extra-0.3.0-r0.apk"
-NOREC=1 cmpexpect "a Rebuild apk the signed record does not name (a file with no product) -> refused (exit 2)" 2 'bind of Rebuild.*digest|digest' "$work/cmw4"
-cmpmk "$work/cmw5"; cmprec "$work/cmw5"; for r in ubuntu-24.04 ubuntu-24.04-arm; do : >"$work/cmw5/witness-rapk-$r/not-signed-by-sign"; done
-NOREC=1 cmpexpect "a record Sign did not sign (the verify double finds it unsigned) -> refused (exit 2) at the verify call" 2 'verify.*record|no signature' "$work/cmw5"
-# Mutation: the same tree with the verify call cut out of release-compare.py must NOT refuse the unsigned record, which proves the case above is held by that call and nothing else.
-cmpmk "$work/cmw6"; cmprec "$work/cmw6"; cp -R "$work/cmw5/witness-rapk-ubuntu-24.04" "$work/cmw5/witness-rapk-ubuntu-24.04-arm" "$work/cmw6/" 2>/dev/null
-python3 - "$work/cmw6/bin/release-compare.py" <<'PYMUT'
-import sys
-p = sys.argv[1]; s = open(p).read(); cut = 'for args in (["verify", "--policy", "policy.json", "--stage", "rebuild", "--record", rec],\n                     ["bind"'
-assert cut in s, "the verify call moved: update this mutation"
-open(p, "w").write(s.replace(cut, 'for args in (["policy", "make", "--template", ".github/policy/release-policy.template.json", "--ref", ref, "--out", "policy.json"],\n                     ["bind"'))
-PYMUT
-NOREC=1 cmprun "$work/cmw6"
-t "rule 22" "release-compare mutation: with the verify call removed the unsigned record is accepted (so the case above fails if the call is dropped)" bash -c "test \"\$(cat '$work/rc')\" = 0"
-cmpmk "$work/cm10"; cp "$pr/b.apk" "$work/cm10/apks/ubuntu-24.04/x86_64/fscache-0.3.0-r0.apk"
-cmpexpect "a Build apk already signed by anything but assembly.rsa.pub -> refused (exit 2), naming the signer" 2 'assembly\.rsa\.pub' "$work/cm10"
-cmpmk "$work/cm11"; cp "$pr/b.apk" "$work/cm11/rapks/ubuntu-24.04/x86_64/fscache-0.3.0-r0.apk"
-cmpexpect "a Rebuild apk signed by anything but assembly.rsa.pub -> refused (exit 2)" 2 'assembly\.rsa\.pub' "$work/cm11"
-cmpmk "$work/cm12"; rm -rf "$work/cm12/apks" "$work/cm12/rapks"; mkdir -p "$work/cm12/apks" "$work/cm12/rapks"
-cmpexpect "no apk at all -> refused (exit 2), never an empty pass (the binding of Rebuild's apks to the signed record refuses an empty folder first)" 2 'no apk|empty' "$work/cm12"
-# two refusals the first release-compare lacked (review of cache#514, both Codex seats): a symlink AT the root of apks/ or rapks/ (a rapks -> apks link would compare Build with itself), and a directory named like an apk
-cmpmk "$work/cm14"; mv "$work/cm14/apks" "$work/cm14/apks-real"; ln -s apks-real "$work/cm14/apks"
-cmpexpect "apks/ itself a symlink -> refused (exit 2), the symlink is named" 2 'symlink' "$work/cm14"
-cmpmk "$work/cm15"; rm -rf "$work/cm15/rapks"; ln -s apks "$work/cm15/rapks"
-cmpexpect "rapks/ a symlink to apks/ (Build compared with itself) -> refused (exit 2)" 2 'symlink' "$work/cm15"
-cmpmk "$work/cm16"; mkdir "$work/cm16/apks/ubuntu-24.04/x86_64/unexpected.apk"
-cmpexpect "a directory named unexpected.apk in Build -> refused (exit 2), not a regular file" 2 'not a regular file' "$work/cm16"
-cmpmk "$work/cm17"; mkdir "$work/cm17/rapks/ubuntu-24.04-arm/aarch64/unexpected.apk"
-cmpexpect "a directory named unexpected.apk in Rebuild -> refused (exit 2), not a regular file" 2 'not a regular file' "$work/cm17"
-t "0710" "release-compare: the base-layout apk on both sides is checked but has no row: the record holds the four pairs and no baselayout name" bash -c "python3 - '$work/cm1/apk-compare/apk-compare.json' <<'P'
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert len(d['pairs']) == 4 and not [p for p in d['pairs'] if 'baselayout' in p['name'] or p['variant'] == 'baselayout'], d
-P"
-cmpmk "$work/cmb1"; rm "$work/cmb1/rapks/ubuntu-24.04-arm/aarch64/fscache-baselayout-0.3.0-r0.apk"
-cmpexpect "the base-layout apk on one side only -> refused (exit 2), named" 2 'baselayout' "$work/cmb1"
-cmpmk "$work/cmb2"; cp "$fx/pair/a.apk" "$work/cmb2/apks/ubuntu-24.04/x86_64/fscache-other-0.3.0-r0.apk"; cp "$fx/pair/a.apk" "$work/cmb2/rapks/ubuntu-24.04/x86_64/fscache-other-0.3.0-r0.apk"
-cmpexpect "a fifth apk named fscache-other-0.3.0-r0.apk on both sides is still an extra (exit 2)" 2 'extra' "$work/cmb2"
-cmpmk "$work/cmb5"; for top in apks rapks; do mv "$work/cmb5/$top/ubuntu-24.04/x86_64/fscache-baselayout-0.3.0-r0.apk" "$work/cmb5/$top/ubuntu-24.04/x86_64/fscache-baselayout-addon-0.3.0-r0.apk"; done
-cmpexpect "an apk named fscache-baselayout-addon-... in place of the base-layout apk is not the base-layout apk: refused (exit 2)" 2 'baselayout|extra' "$work/cmb5"
-cmpmk "$work/cmb3"; cp "$pr/b.apk" "$work/cmb3/rapks/ubuntu-24.04/x86_64/fscache-baselayout-0.3.0-r0.apk"
-cmpexpect "a base-layout apk signed by another key -> refused (exit 2), naming the signer" 2 'assembly\.rsa\.pub' "$work/cmb3"
-cmpmk "$work/cmb4"; cp "$fx/pair/c.apk" "$work/cmb4/rapks/ubuntu-24.04/x86_64/fscache-baselayout-0.3.0-r0.apk"
-cmpexpect "a base-layout apk whose bytes differ between Build and Rebuild -> exit 1, named, no pass record" 1 'fscache-baselayout-0.3.0-r0.apk' "$work/cmb4"
-cmpmk "$work/cm13"; mkdir -p "$work/cm13/elsewhere"; (cd "$work/cm13/elsewhere" && env -i PATH="$PATH" HOME=/nonexistent "$(command -v bash)" ../bin/release-compare.sh) >"$work/log" 2>&1 </dev/null; echo $? >"$work/rc"
-t "rule 22" "release-compare: a run from another directory is refused (exit 2) naming the repository root" bash -c "test \"\$(cat '$work/rc')\" = 2 && grep -qi 'repository root' '$work/log'"
-t "rule 22" "release-compare: the root refusal is one line, kept in one place" bash -c "test \"\$(grep -ci 'repository root' '$work/log')\" = 1"
-# the no-key guard and its mutated-compare case run ONE pattern (NOKEY_PAT) through ONE function (nokey_flags): a copy of the pattern in the case would stay green when the guard's pattern is reverted
-NOKEY_PAT='melange|openssl|release\.rsa\b|RELEASE_KMS_KEY_REF|awskms|APK_RELEASE|DOCKERHUB|GH_TOKEN|cu''rl|wg''et|\bnc\b|socket|urllib|requests|crane'
-nokey_flags() { grep -v '^ *#' | grep -Eqi "$NOKEY_PAT"; }
-export NOKEY_PAT; export -f nokey_flags
-t "rule 22" "release-compare reads no key, no secret and no signing tool: it names none of melange, openssl, a key file, the KMS key reference, a credential, a download tool or a network library" bash -c "test -f '$root/bin/release-compare.py' && ! cat '$root/bin/release-compare.sh' '$root/bin/release-compare.py' | nokey_flags"
-t "rule 22" "release-compare (K5): the no-key guard (the same pattern and function) flags a compare that names RELEASE_KMS_KEY_REF or an awskms reference (a mutated copy is flagged)" bash -c "for w in 'echo \$RELEASE_KMS_KEY_REF' 'x=awskms:///k'; do { cat '$root/bin/release-compare.sh'; echo \"\$w\"; } | nokey_flags || exit 1; done"
-
+# signer no longer takes --rebuild-dir (an old call is an unknown argument, exit 2) and the comparison is the compare job's, in a job without a key
+sr "rule 22" "release signing has no --rebuild-dir any more: the old call is refused as an unknown argument (the comparison is the compare job's, in a job without the key)" 'unknown argument' "${RK[@]}" "$RS" --build-dir "$work/rsA" --rebuild-dir "$work/rsB"
 # ===== rule 17 18: key policy ===========================================================================================
 t "rule 17" "build-apk.sh names the committed assembly key (build/keys/assembly.rsa) as the only key it signs with" bash -c "test -f '$BA_PROD' && grep -q 'build/keys/assembly.rsa' '$BA_PROD'"
 t "rule 22" "build/keys/assembly.rsa and assembly.rsa.pub start with the NON-SECRET header line, then a PEM block" bash -c "for f in assembly.rsa assembly.rsa.pub; do p='$root/build/keys/'\$f; test -f \$p && head -1 \$p | grep -Fq 'NON-SECRET assembly key, public by design, ratified rule 22; signs nothing a customer trusts' && grep -q -- '-----BEGIN ' \$p || exit 1; done"
@@ -1330,7 +1194,7 @@ t "rule 24" "0.0.0-rc.1 maps to the apk version 0.0.0_rc1: the apk is OUT/x86_64
 for v in 0.3 v0.3.0 0.3.0-rc 0.3.0-rc.1 0.3.0-rc01 0.3.0-rc0 0.3.0-rc1.2 0.3.0-rc1-x 0.3.0-RC1 0.3.0-beta1 0.3.0_rc1 0.0.0-rc.2 0.0.0-rc.01 0.0.0-rc.1.2 1.0.0-rc.1 01.2.3 0.3.0+x \
          "" "(devel)" " 0.3.0" "0.3.0 " $'0.3.0\n' $'0.3.0-rc1\n' $'\n0.3.0'; do
   sr "rule 24" "refuses version '$v' (only X.Y.Z, X.Y.Z-rcN or 0.0.0-rc.1)" 'version' "${bae[@]}" "$BA" "${ba_args[@]}" --version "$v" --out "$(mo)"; done
-# REQ-IMAGE-001-AC9 widened: X.Y.Z-g<12 lowercase hex> is refused when it is not exactly that (the accepted case is in the check-args cases below)
+# the -g<hash> version form is gone: X.Y.Z-g<12 hex> is refused (the refusals are in the check-args cases below)
 for v in 0.4.0-g00000000000 0.4.0-g0000000000000 0.4.0-g00000000000A 0.4.0-g0x0000000000 01.4.0-g00000000000a v0.4.0-g00000000000a 0.4.0-g.abc 0.4.0-g.00000000000a 0.4.0-g00000000000a-rc1; do
   sr "rule 24" "refuses version '$v' (a -g version is exactly 12 lowercase hex digits)" 'version' "${bae[@]}" "$BA" "${ba_args[@]}" --version "$v" --out "$(mo)"; done
 # R2 (rule 40): a name-resolution failure inside the sealed call is a network attempt (exit 4), like ENETUNREACH
@@ -2605,10 +2469,9 @@ for v in ("0.3.0", "10.20.30", "0.3.0-rc1", "1.0.0-rc12", "0.0.0-rc.1"):
     check("check-args: version %s is accepted" % v, 0, "build", version=v)
 for v in ("v0.3.0", "0.3", "01.3.0", "0.3.0-rc01", "0.3.0-rc", "0.3.0-rc.1", "0.0.1-rc.1", "0.3.0\n", "", "(devel)"):
     check("check-args: version %r is refused" % v, 2, VERSION % v, version=v)
-# REQ-IMAGE-001-AC9 widened: X.Y.Z-g<12 lowercase hex> too; nothing else (the refusal's wording is not looked at here)
-for v in ("0.4.0-g00000000000a", "0.4.0-gffffffffffff", "0.4.0-g000000000000", "10.20.30-g0123456789ab"):
-    check("check-args: version %s is accepted" % v, 0, "build", version=v)
-for v in ("0.4.0-g00000000000", "0.4.0-g0000000000000", "0.4.0-g00000000000A", "0.4.0-g0x0000000000", "0.4.0-gg00000000000",
+# the -g<hash> version form is gone: X.Y.Z-g<12 hex> is refused like any other malformed version
+for v in ("0.4.0-g00000000000a", "0.4.0-gffffffffffff", "0.4.0-g000000000000", "10.20.30-g0123456789ab",
+          "0.4.0-g00000000000", "0.4.0-g0000000000000", "0.4.0-g00000000000A", "0.4.0-g0x0000000000", "0.4.0-gg00000000000",
           "01.4.0-g00000000000a", "v0.4.0-g00000000000a", "0.4.0-g.abc", "0.4.0-g.00000000000a", "0.4.0-g", "0.4.0-G00000000000a",
           "0.4.0-g00000000000a-rc1", "0.4.0-rc1-g00000000000a", "0.0.0-g00000000000a.1", "0.4.0-g00000000000a\n"):
     case("check-args: version %r is refused" % v, ["check-args", "Linux", "x86_64"] + argv(version=v), rc=2, env=ENV)
@@ -2734,9 +2597,6 @@ arg("aarch64 is Go arm64", "goarch", "arm64", arch="aarch64")
 arg("the value", "version", "0.3.0")
 arg("a final release keeps its number", "apkver", "0.3.0")
 arg("-rcN becomes _rcN", "apkver", "0.3.0_rc1", version="0.3.0-rc1")
-arg("-g<hex> becomes _git<N>", "apkver", "0.4.0_git10", version="0.4.0-g00000000000a")
-arg("-g000000000000 becomes _git0", "apkver", "0.4.0_git0", version="0.4.0-g000000000000")
-arg("-gffffffffffff becomes _git281474976710655", "apkver", "0.4.0_git281474976710655", version="0.4.0-gffffffffffff")
 arg("the epoch as an ISO time", "build-date", "2026-09-21T00:59:40Z")
 arg("epoch 0", "build-date", "1970-01-01T00:00:00Z", env={"SOURCE_DATE_EPOCH": "0"})
 arg("a relative file becomes absolute", "keyring", kr, cwd=T, keyring="kr.pub")

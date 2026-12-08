@@ -228,10 +228,6 @@ cv.remove_own_out(rm_dir)
 (ok if sorted(os.listdir(rm_dir)) == ["foreign.txt"] else bad)(
     "Sign removes provenance.rekor.json with its other files on a refusal and leaves a foreign file: %r"
     % sorted(os.listdir(rm_dir)))
-if ("rekor", "provenance/provenance.rekor.json") in tuple(cv.RC_RECORDS):
-    ok("rc-proof lists the rekor record")
-else:
-    bad("RC_RECORDS has no rekor row: %r" % (cv.RC_RECORDS,))
 
 # the policy takes the Rekor key from the committed files, only when sigstore-trust.json pins it by sha256 (policy make reads both)
 pinned = os.path.join(work, "pin"); os.makedirs(pinned)
@@ -739,7 +735,9 @@ SIGN = ["sign", "--check", "--public-key", "k", "--out", "o", "--items", "i", "-
 for script in ("witness-sign-staged.sh",):   # bin/witnessed.sh signs nothing: Release's steps record with a throwaway key only
     lines = open(os.path.join(root, "bin", script)).read().split("\n")
     i = [n for n, l in enumerate(lines) if re.search(r"(chain-verify\.py|with-aws-token\.sh) sign-record --payload", l)][0]
-    flags = set(re.findall(r" (--[a-z-]+)", "\n".join(lines[i:i + 2]))) | {"--aws", "--public-key"}
+    # the call and its continuation line, not the next command
+    call = lines[i] + (lines[i + 1] if lines[i].endswith("\\") else "")
+    flags = set(re.findall(r" (--[a-z-]+)", call)) | {"--aws", "--public-key"}
     (ok if parses(["sign-record"] + [x for f in sorted(flags) for x in (f, "x")]) else bad)("%s: its sign-record call (%s) is accepted by the parser" % (script, " ".join(sorted(flags))))
 
 print("pass=%d fail=%d" % (passed, failed))

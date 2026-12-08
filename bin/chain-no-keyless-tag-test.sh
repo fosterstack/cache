@@ -100,12 +100,13 @@ check(not f, "release.yml: no job signs a tag (the owner's signed tag starts it)
 check(os.path.exists(root + "/.github/workflows/release.yml") and not os.path.exists(root + "/.github/workflows/stage-sign.yml"), "there is no stage-sign.yml: the signing jobs are jobs of release.yml")
 # a check that cannot fail shows nothing: the same checks refuse a mutated copy of the real file
 def after(text, anchor, add): return text.replace(anchor, anchor + add, 1)
-MUT = (("a job names gitsign", after(rel, "\n  sign:\n", "    x-mutant: gitsign\n")),
-       ("a job names smimesign", after(rel, "\n  sign-check:\n", "    x-mutant: smimesign\n")),
-       ("a job sets gpg.format x509", after(rel, "\n  sign-check:\n", "    x-mutant: git config gpg.format x509\n")),
-       ("a job sets gpg.x509.program", after(rel, "\n  sign:\n", "    x-mutant: gpg.x509.program\n")),
-       ("a step signs the tag with tag -s", after(rel, "\n  sign:\n", "    x-mutant: git tag -s v9.9.9 -m x\n")),
-       ("a step signs with ssh-keygen -Y sign", after(rel, "\n  sign-check:\n", "    x-mutant: ssh-keygen -Y sign -f k x\n")))
+MUT = (("a job names gitsign", after(rel, "\n  sign-and-publish:\n", "    x-mutant: gitsign\n")),
+       ("a job names smimesign", after(rel, "\n  scan:\n", "    x-mutant: smimesign\n")),
+       ("a job sets gpg.format x509", after(rel, "\n  scan:\n", "    x-mutant: git config gpg.format x509\n")),
+       ("a job sets gpg.x509.program", after(rel, "\n  sign-and-publish:\n", "    x-mutant: gpg.x509.program\n")),
+       ("a step signs the tag with tag -s", after(rel, "\n  sign-and-publish:\n",
+           "    x-mutant: git tag -s v9.9.9 -m x\n")),
+       ("a step signs with ssh-keygen -Y sign", after(rel, "\n  scan:\n", "    x-mutant: ssh-keygen -Y sign -f k x\n")))
 for label, text in MUT:
     f = tag_job_faults(text) if text != rel else []
     check(f, "the tag checks refuse a copy of release.yml where %s (%s)" % (label, f[0][:70] if f else "NOT REFUSED, or the mutation did not apply"))
