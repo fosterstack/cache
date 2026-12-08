@@ -196,6 +196,21 @@ jobs:
           name: apk-${{ matrix.chip }}
           path: out
 
+      # TRIAL (not for merge): the arm64 binaries made on this amd64 job, and an aarch64 apk build tried here
+      - name: trial, cross-build the arm64 binaries
+        if: github.ref_name != 'main' && matrix.chip == 'amd64'
+        run: bash .github/scripts/trial-cross.sh cross
+      - name: trial, try the aarch64 apk build on this amd64 host
+        if: github.ref_name != 'main' && matrix.chip == 'amd64'
+        continue-on-error: true
+        run: bash .github/scripts/trial-cross.sh try
+      - name: trial, keep the cross-built binaries and the log
+        if: github.ref_name != 'main' && matrix.chip == 'amd64' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cross-arm64
+          path: ${{ runner.temp }}/trial
+
       # amd64 only from here
       - name: install golangci-lint (pinned)
         if: matrix.chip == 'amd64'
@@ -225,6 +240,32 @@ jobs:
       - name: perform CodeQL analysis
         if: matrix.chip == 'amd64'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+
+  # TRIAL (not for merge): the cross-built arm64 binaries against the ones inside the natively built arm64 apks
+  trial-compare:
+    name: trial, compare cross and native arm64
+    needs: build
+    if: join(github.event.commits.*.id, '') != '' && github.ref_name != 'main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: apk-arm64
+          path: apk
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: cross-arm64
+          path: cross
+      - run: bash .github/scripts/trial-cross.sh compare
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: trial-result
+          path: ${{ runner.temp }}/trial
 
   # One image for both chips from the two chips' apks, scanned by Grype and OSV-Scanner (Amazon Inspector scans at
   # release), then pushed to the private package with its git tag. A finding blocks at any severity, the published VEX
