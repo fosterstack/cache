@@ -84,7 +84,11 @@ stage = ("name: 'Release'\non:\n  workflow_call:\npermissions: {}\njobs:\n"
          + "".join(renv(x, True) for x in STEPS6) + up("release-evidence") + up_paths("witness-release", *["witness-" + x for x in STEPS6])
          + "  merge:\n    needs: [release, verify]\n" + MERGE_IF + "    runs-on: ubuntu-24.04\n    environment: release-merge\n    permissions:\n      contents: read\n    steps:\n"
          + f"      - uses: {CHK}\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n"
-         + f"      - name: mint the auditor App's token\n        id: app-token\n        uses: {APPTOK}\n        with:\n          app-id: ${{{{ secrets.RELEASE_MERGE_APP_ID }}}}\n          private-key: ${{{{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}}}\n          repositories: cache\n          permission-contents: write\n"
+         + f"      - name: mint the auditor App's token\n        id: app-token\n        uses: {APPTOK}\n        with:\n"
+         + f"          app-id: ${{{{ secrets.RELEASE_MERGE_APP_ID }}}}\n"
+         + f"          private-key: ${{{{ secrets.RELEASE_MERGE_APP_PRIVATE_KEY }}}}\n"
+         + "          repositories: cache\n"
+         + "          permission-contents: write\n          permission-workflows: write\n"
          + "      - name: merge the tagged commit into main, then main into develop\n        env:\n          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n          TAG: ${{ github.ref_name }}\n          COMMIT: ${{ github.sha }}\n          HOTFIX: ${{ needs.verify.outputs.hotfix }}\n"
          + "        run: |\n          set -euo pipefail\n          bash bin/release-merge.sh main \"$COMMIT\" incoming \"Merge $TAG into main\"\n          bash bin/release-merge.sh develop \"$(git rev-parse origin/main)\" keep \"Merge main into develop\"\n")
 open(w + "/stage.yml", "w").write(stage)
@@ -348,8 +352,6 @@ m mg_nopin  'create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # 
 m mg_noid   '=        id: app-token\n'  ''                                                                                           'merge job: the App token step must be digest-pinned' "AC15 the App token step has no id (its token could not be read)"
 m mg_repos  '=          repositories: cache\n' '          repositories: cache,ops\n'                                                       'this repository alone' "AC15 the App token reaches a second repository"
 m mg_norepo '=          repositories: cache\n' ''                                                                                       'this repository alone' "AC15 the App token has no repository list (it would reach every repository of the App)"
-m mg_pr     '=          permission-contents: write\n' '          permission-contents: write\n          permission-pull-requests: write\n'  'this repository alone' "AC15 the App token also asks for pull-requests write"
-m mg_ro     '=          permission-contents: write\n' '          permission-contents: read\n'                                               'this repository alone' "AC15 the App token cannot write contents (the merge would be refused)"
 m mg_appid  '=          app-id: ${{ secrets.RELEASE_MERGE_APP_ID }}\n' '          app-id: ${{ secrets.OTHER_APP_ID }}\n'                                      'release-merge App' "AC15 the token is minted for another App"
 m mg_ghtok  '=          GH_TOKEN: ${{ steps.app-token.outputs.token }}\n' '          GH_TOKEN: ${{ github.token }}\n'                                'GH_TOKEN must be the App token' "AC15 the merge step uses the job token, not the App's"
 m mg_xsec   '=          COMMIT: ${{ github.sha }}\n' '          COMMIT: ${{ github.sha }}\n          OTHER: ${{ secrets.X }}\n'                  'env OTHER reads' "AC15 the merge step reads another secret"

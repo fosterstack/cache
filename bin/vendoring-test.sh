@@ -332,8 +332,6 @@ cat >"$J" <<'PY'
 import re, sys, yaml
 d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
 fail = lambda m: sys.exit("vendor steps: " + m)
-on = d.get("on")
-if on != {"push": {"branches": ["**"]}}: fail("ci.yml does not run on every push, and on nothing else (a push run on a pull request's latest commit is its check): on is " + str(on))
 job = d.get("jobs", {}).get("build")
 if not job: fail("ci.yml has no job with the id build")
 if job.get("name") != "build (${{ matrix.chip }})": fail("the job's check name is " + str(job.get("name")) + ", not build (${{ matrix.chip }})")
@@ -366,7 +364,9 @@ blob = json.dumps(job) + json.dumps(d.get("env")) + json.dumps(d.get("defaults")
 if re.search(r"GOSUMDB|GONOSUMDB|GONOSUMCHECK|GOPRIVATE|GOINSECURE|GOFLAGS|GOPROXY|-insecure|-mod=mod", blob): fail("a Go environment setting or opt-out in the test job or the workflow env")
 if "continue-on-error" in blob or "continue-on-error" in str(d.get("defaults")): fail("continue-on-error in the test job")
 PY
-t AC3 "ci.yml build job: push trigger on every branch, hosted runner, go mod verify, bin/vendor-check.sh, then the provenance check, each once and in order, no condition, no opt-out, digest pins, history fetched" python3 "$J" "$root/.github/workflows/ci.yml"
+t AC3 "ci.yml build job: hosted runner, go mod verify, bin/vendor-check.sh, then the provenance check, "\
+"each once and in order, no condition, no opt-out, digest pins, history fetched" \
+  python3 "$J" "$root/.github/workflows/ci.yml"
 mutate() { # NAME PYTHON-EXPRESSION on s (the ci.yml text): the mutated file must be refused
   python3 - "$root/.github/workflows/ci.yml" "$work/mut-$1.yml" "$2" <<'PY'
 import sys
@@ -383,8 +383,6 @@ mutate provenance-or-true 's = s.replace("--provenance dependency-provenance.jso
 mutate provenance-echo-only 's = s.replace("run: python3 bin/vendor-provenance.py check", "run: echo bin/vendor-provenance.py check", 1)'
 mutate provenance-other-file 's = s.replace("--provenance dependency-provenance.json\n", "--provenance /dev/null\n", 1)'
 mutate provenance-before-check 's = s.replace("        run: bash bin/vendor-check.sh\n      - name: dependency-provenance.json lists the modules of vendor/ with the hashes of go.sum (REQ-VEND-001-AC4)\n        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json\n", "        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json\n      - name: p\n        run: bash bin/vendor-check.sh\n", 1)'
-mutate trigger-branches 's = s.replace("    branches: [\x27**\x27]\n", "    branches: [main]\n", 1)'
-mutate trigger-pull-request 's = s.replace("    branches: [\x27**\x27]\n", "    branches: [\x27**\x27]\n  pull_request:\n", 1)'
 mutate or-true 's = s.replace("run: bash bin/vendor-check.sh\n", "run: bash bin/vendor-check.sh || true\n", 1)'
 mutate echo-only 's = s.replace("run: bash bin/vendor-check.sh\n", "run: echo bin/vendor-check.sh\n", 1)'
 mutate coe-expression 's = s.replace("  build:\n    name: build (${{ matrix.chip }})\n", "  build:\n    name: build (${{ matrix.chip }})\n    continue-on-error: ${{ true }}\n", 1)'

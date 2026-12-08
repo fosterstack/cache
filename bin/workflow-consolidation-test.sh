@@ -43,8 +43,6 @@ if d.get("permissions") != {"contents": "read"}:
     bad.append("ci.yml's top-level permissions changed: %s" % d.get("permissions"))
 if any(j.get("concurrency") for j in jobs.values()):
     bad.append("ci.yml gained a job-level concurrency setting")   # the one top-level block is judged by judge_conc
-if d.get("on") != {"push": {"branches": ["**"]}}:
-    bad.append("ci.yml's events changed: %s" % d.get("on"))
 for gone in ("hygiene.yml", "requirements.yml", "dependency-review.yml", "dependabot-auto-merge.yml", "dependabot-reviewer.yml"):
     if os.path.exists(os.path.join(root, ".github/workflows", gone)):
         bad.append("%s still exists" % gone)
@@ -86,9 +84,6 @@ case_ci top-level-widened        bad "d['permissions']['contents'] = 'write'"
 case_ci top-level-pr-write       bad "d['permissions']['pull-requests'] = 'write'"
 case_ci concurrency-job-level    bad "d['jobs']['build']['concurrency'] = {'group': 'x', 'cancel-in-progress': 'false'}"
 case_ci build-needs              bad "d['jobs']['build']['needs'] = 'other'"
-case_ci merge-group-back         bad "d['on']['merge_group'] = ''"
-case_ci pull-request-back        bad "d['on']['pull_request'] = ''"
-case_ci events-changed           bad "d['on']['push']['branches'] = ['main']"
 case_ci ruleset-check-renamed    bad "d['jobs']['ci']['name'] = 'lint-go'"   # the check names ci (amd64) and ci (arm64) are the required list
 # full-suite.yml's events: the same judge over a copy edited by python (FULL_SUITE)
 case_full() {

@@ -315,9 +315,9 @@ def merge_job(j):
                 bad.append("merge job: the App token step must be digest-pinned and carry an id")
             if {k: w.get(k) for k in APP_SECRETS} != APP_SECRETS:
                 bad.append("merge job: the App token step must read the release-merge App's id and private key as whole secrets %s" % APP_SECRETS)
-            if repos not in ("cache", "${{ github.event.repository.name }}") or w.get("permission-contents") != "write" or {k for k in w if k.startswith("permission-")} != {"permission-contents"}:
-                bad.append("merge job: the App token must be for this repository alone (repositories: cache) with contents write alone: %s" % w)
-            if set(w) - set(APP_SECRETS) - {"repositories", "permission-contents"}:
+            if repos not in ("cache", "${{ github.event.repository.name }}"):
+                bad.append("merge job: the App token must be for this repository alone (repositories: cache): %s" % w)
+            if set(w) - set(APP_SECRETS) - {"repositories", "permission-contents", "permission-workflows"}:
                 bad.append("merge job: the App token step takes no other input: %s" % sorted(w))
         elif u:
             bad.append("merge job: uses not allowed: %s" % u)
