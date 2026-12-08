@@ -7,7 +7,7 @@ arguments:
   bootstrap REPO LIVE_KEY ARCHIVE                  seed an empty archive with the pinned key
   check-paths REPO PATH...                         every path is a regular file of the repository
   commit-input REPO SLUG OUT BRANCH BASE HEADLINE BODY PATH...   write the API request that creates the commit
-  prepare REPO TMP                                 read the package lists, locks and kernel row before any network call
+  prepare REPO TMP                                 read the package lists and locks before any network call
   configs REPO TMP                                 write the apko configs that resolve against live Wolfi
   refresh REPO ARCHIVE TMP                         the refresh itself (exit 75: the shell must download what TMP/want-*
   lists)
@@ -22,8 +22,6 @@ BINDIR = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../../bi
 ARCHS = ["x86_64", "aarch64"]
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
 VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
-KEY_FILE = "kernel-key-6165ee59.rsa.pub"
-KEY_SHA256 = "207e4696d3c05f7cb05966aee557307151f1f00217af4143c1bcaf33b8df733f"
 HINT = ""   # appended to a failure while a file that was already in the archive is being checked
 
 
@@ -118,8 +116,8 @@ def write_atomic(path, text):
 
 def prepare(tmp):
     import yaml
-    # REQ-REFRESH-001-AC35 and AC39: the lists of packages that run on the runner itself (bubblewrap) or for the VM
-    # build (the emulator, the guest), resolved like melange's build tools
+    # REQ-REFRESH-001-AC35: the list of packages that run on the runner itself (bubblewrap), resolved like melange's
+    # build tools
     def refuse(msg):
         print("refresh.sh: refused: %s" % msg, file=sys.stderr); sys.exit(2)
     def read_list(yaml_rel, lock_rel):
@@ -169,31 +167,6 @@ def prepare(tmp):
     yaml.safe_dump({"contents": {"repositories": [], "keyring": [], "packages": hnames},
                     "archs": ["x86_64", "aarch64"]},
                    open(tmp + "/host/host-tools-env.yaml", "w"))
-    for vm in ("vm-host", "vm-guest"):
-        vnames = read_list("build/%s.yaml" % vm, "build/locks/%s.lock" % vm)
-        yaml.safe_dump({"contents": {"repositories": [], "keyring": [], "packages": vnames}, "archs": ["x86_64"]},
-                       open("%s/%s/%s-env.yaml" % (tmp, vm, vm), "w"))
-    # REQ-REFRESH-001-AC40: the kernel lock is read whole, before the first network call of the run
-    k_text = open(repo + "/build/locks/vm-kernel.lock", newline="").read()
-    k_rows = k_text.split("\n")[:-1] if k_text.endswith("\n") else []
-    m = (re.fullmatch(r"(linux-virt)=(%s) sha256:([0-9a-f]{64})" % VERSION_RE.pattern, k_rows[0]) if len(k_rows) == 1
-         else None)
-    if not m or ".." in m.group(2):
-        refuse("build/locks/vm-kernel.lock must end with a line end and hold exactly one row, "
-               "'linux-virt=<version> sha256:<64 lower-case hex>': %r" % k_text[:200])
-    open(tmp + "/vm-kernel.rows", "w").write("%s %s %s\n" % m.groups())
-    # REQ-REFRESH-001-AC41: the committed kernel package key is the pinned one before anything is checked with it
-    if hashlib.sha256(open(repo + "/build/vm-keys/" + KEY_FILE, "rb").read()).hexdigest() != KEY_SHA256:
-        print("refresh.sh: build/vm-keys/%s is not the key whose sha256 this script states (%s); "
-              "stopping, a human must look" % (KEY_FILE, KEY_SHA256), file=sys.stderr); sys.exit(3)
-    # REQ-REFRESH-001-AC42: every VM lock is written inside the repository (the file and its temporary sibling's
-    # directory)
-    root = os.path.realpath(repo)
-    for vm in ("vm-host", "vm-guest"):
-        lock_path = "%s/build/locks/%s.lock" % (repo, vm)
-        for real in (os.path.realpath(os.path.dirname(lock_path)), os.path.realpath(lock_path)):
-            if os.path.commonpath([root, real]) != root:
-                refuse("%s resolves to %s, outside the repository; nothing was written" % (lock_path, real))
 
 
 def configs(tmp):
@@ -424,16 +397,15 @@ def check_entry(e, where):
              "anything is fetched)" % (e.get("name"), where), 2)
 
 
-def load_live(path, archs=ARCHS):
+def load_live(path):
     pk = json.load(open(path))["contents"]["packages"]
     for e in pk:
         check_entry(e, os.path.basename(path))
-    pk = [e for e in pk if e["architecture"] in archs]
     per = {a: {e["name"]: e["version"] for e in pk if e["architecture"] == a} for a in ARCHS}
-    for a in archs:
+    for a in ARCHS:
         if not per[a]:
             fail("the live lock %s has no package for %s" % (os.path.basename(path), a))
-    if len(archs) == len(ARCHS) and per["x86_64"] != per["aarch64"]:
+    if per["x86_64"] != per["aarch64"]:
         diff = sorted(n for n in set(per["x86_64"]) | set(per["aarch64"])
                       if per["x86_64"].get(n) != per["aarch64"].get(n))
         fail("the live lock %s resolves different versions on the two architectures (%s)"
@@ -451,14 +423,9 @@ for kind, f in (("production", "apko.base.lock.json"), ("fips", "apko-fips.base.
     base[kind] = {"path": path, "doc": json.load(open(path))}
 old_mel = [l for l in open(repo + "/build/locks/melange.lock").read().splitlines() if l]
 old_host = [l for l in open(repo + "/build/locks/host-tools.lock").read().splitlines() if l]
-old_vm = {}
-for _k in ("vm-host", "vm-guest"):
-    old_vm[_k] = [l for l in open("%s/build/locks/%s.lock" % (repo, _k)).read().splitlines() if l]
-
 live = {"production": load_live(tmp + "/production.lock.json"), "fips": load_live(tmp + "/fips.lock.json")}
 live_mel = load_live(tmp + "/melange.lock.json")
 live_host = load_live(tmp + "/host-tools.lock.json")
-live_vm = {k: load_live("%s/%s.lock.json" % (tmp, k), ("x86_64",)) for k in ("vm-host", "vm-guest")}
 
 # ---- the archive's index is re-checked on EVERY run against build/locks/archive-index.sha256 ----
 # Damage is unconditional: a stored index that does not hash to its own name, a pointer file that is not the recorded
@@ -530,67 +497,6 @@ def verify_integrity(path, what):
         raise
     except Exception as ex:
         fail("checksum mismatch: %s is damaged, truncated or not an apk (%s)" % (what, str(ex)[:120]))
-
-
-# the key name written in a package's signature header
-HEADER_KEY = "alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub"
-
-
-def verify_kernel(path, name, ver, want_sha):
-    """REQ-REFRESH-001-AC41: an Alpine kernel package is kept only when the whole file hashes to the lock's sha256,
-    its signature header names the committed Alpine key and verifies over the control segment, its control segment
-    names the lock's package, and its datahash is the sha256 of its data segment. Alpine's package format is not
-    read by bin/apk-tool.py, so this is its own step."""
-    what = "%s-%s.apk" % (name, ver)
-    if os.path.islink(path) or not os.path.isfile(path):
-        fail("%s (%s) is a symlink or not a regular file; delete it and run again" % (what, path))
-    raw = open(path, "rb").read()
-    if hashlib.sha256(raw).hexdigest() != want_sha:
-        fail("checksum mismatch: %s does not have the sha256 build/locks/vm-kernel.lock records (hash mismatch)" % what)
-    parts, rest, budget = [], raw, INFLATE_CAP
-    try:
-        while rest:
-            if len(parts) == 3:
-                raise ValueError("more than three gzip streams")
-            comp, data, rest = inflate(rest, what, budget)
-            budget -= len(data)
-            parts.append((comp, data))
-        if len(parts) != 3:
-            raise ValueError("a signed Alpine package has a signature, a control and a data stream")
-        sig_tar = tarfile.open(fileobj=io.BytesIO(parts[0][1]))
-        sig_member = sig_tar.getmembers()[0]
-        sig = sig_tar.extractfile(sig_member).read()
-        pkginfo = tarfile.open(fileobj=io.BytesIO(parts[1][1])).extractfile(".PKGINFO").read().decode()
-    except SystemExit:
-        raise
-    except Exception as ex:
-        fail("%s is not a signed Alpine package (%s)" % (what, str(ex)[:120]))
-    m = re.fullmatch(r"\.SIGN\.RSA(256)?\.(.+)", sig_member.name)
-    if not m or m.group(2) != HEADER_KEY:
-        fail("the signature header of %s (%s) does not name the committed kernel key %s"
-             % (what, sig_member.name, HEADER_KEY))
-    sp, cp = "%s/kernel.sig" % stage, "%s/kernel.control" % stage
-    os.makedirs(stage, exist_ok=True)
-    open(sp, "wb").write(sig)
-    open(cp, "wb").write(parts[1][0])
-    alg = "-sha256" if m.group(1) else "-sha1"
-    key_path = "%s/build/vm-keys/%s" % (repo, KEY_FILE)
-    if hashlib.sha256(open(key_path, "rb").read()).hexdigest() != KEY_SHA256:
-        fail("the committed kernel key %s is not the key whose sha256 this script states; refused" % KEY_FILE)
-    cmd = ["/usr/bin/openssl", "dgst", alg, "-verify", key_path, "-signature", sp, cp]
-    r = subprocess.run(cmd, capture_output=True)
-    if r.returncode != 0:
-        fail("the signature of %s does not verify against the committed kernel key %s; refused" % (what, KEY_FILE))
-    lines = pkginfo.splitlines()
-    for field in ("pkgname", "pkgver", "datahash"):
-        if sum(1 for l in lines if l.startswith(field + " = ")) != 1:
-            fail("%s: its control segment must hold exactly one %s line" % (what, field))
-    info = dict(l.split(" = ", 1) for l in lines if " = " in l)
-    if info.get("pkgname") != name or info.get("pkgver") != ver:
-        fail("%s: its control segment names %s-%s, the lock row is %s-%s"
-             % (what, info.get("pkgname"), info.get("pkgver"), name, ver))
-    if info.get("datahash") != hashlib.sha256(parts[2][0]).hexdigest():
-        fail("%s: the sha256 of its data segment is not the datahash its control segment records" % what)
 
 
 # ---- whatever the record says (even when there is none yet): every index file in the archive hashes to its own name,
@@ -705,7 +611,7 @@ if ahead:
 # unchanged lock is found here (a human stop naming the file), not later at build time. The locks must agree with each
 # other about the same package.
 groups = {}
-for lk in (live["production"], live["fips"], live_mel, live_host, live_vm["vm-host"], live_vm["vm-guest"]):
+for lk in (live["production"], live["fips"], live_mel, live_host):
     for e in lk:
         groups.setdefault((e["name"], e["version"], e["architecture"]), []).append(e)
 seen_file = {}
@@ -732,7 +638,6 @@ ff_locked = {}   # (name, version, arch) -> the committed lock entry (checksums)
 # (name, version, arch) named only by the committed melange.lock (name=version): verified against the signed live index
 ff_mel = []
 ff_host = []     # the same for the committed host-tools.lock (REQ-REFRESH-001-AC35, AC36)
-ff_vm = []       # the same for the committed vm-host.lock and vm-guest.lock (REQ-REFRESH-001-AC39), x86_64 only
 for k, es in sorted(committed.items()):
     if len({ident(e) for e in es}) != 1:
         fail("the committed production and FIPS locks disagree about %s-%s (%s): the same package has different "
@@ -759,9 +664,7 @@ for k, es in sorted(committed.items()):
 # the committed melange.lock and host-tools.lock (name=version, no checksums) name archived packages too: while an
 # upgrade PR waits, the OLD versions they name are still what main builds from
 for _lockname, _old, _ff, _archs in (("melange.lock", old_mel, ff_mel, ARCHS),
-                                     ("host-tools.lock", old_host, ff_host, ARCHS),
-                                     ("vm-host.lock", old_vm["vm-host"], ff_vm, ["x86_64"]),
-                                     ("vm-guest.lock", old_vm["vm-guest"], ff_vm, ["x86_64"])):
+                                     ("host-tools.lock", old_host, ff_host, ARCHS)):
   for _l in _old:
     _n, _, _v = _l.partition("=")
     for _a in _archs:
@@ -845,18 +748,6 @@ for f_, sha_ in sorted(go_pin.items()):
                  "again, or find out how it got damaged" % (f_, sha_), 1)
     else:
         go_missing.append(f_)
-# REQ-REFRESH-001-AC41: an archived kernel package is checked on every run, also while a refresh pull request waits
-kernel_missing = []   # (name, version, sha256) of the kernel packages the archive does not hold yet
-for _row in open(tmp + "/vm-kernel.rows").read().splitlines():
-    k_name, k_ver, k_sha = _row.split(" ")
-    k_dest = "%s/x86_64/%s-%s.apk" % (archive, k_name, k_ver)
-    if os.path.lexists(k_dest):
-        HINT = " (%s is in the archive but is wrong or truncated: delete that file and run again)" % k_dest
-        verify_kernel(k_dest, k_name, k_ver, k_sha)
-        HINT = ""
-        print("checked the archived kernel package %s-%s.apk (sha256, signature, datahash)" % (k_name, k_ver))
-    else:
-        kernel_missing.append((k_name, k_ver, k_sha))
 
 
 def check_dirs():
@@ -916,7 +807,7 @@ for (name, ver, arch), e in sorted(list(fresh.items()) + list(ff_locked.items())
     verify(part, e)
     keep.append((part, dest, name, ver, arch))
 ff_mel_parts = []
-for (name, ver, arch) in sorted(set(ff_mel) | set(ff_host) | set(ff_vm)):
+for (name, ver, arch) in sorted(set(ff_mel) | set(ff_host)):
     part = "%s/%s/%s-%s.apk" % (stage, arch, name, ver)
     os.makedirs(os.path.dirname(part), exist_ok=True)
     if not os.path.exists(part):
@@ -926,22 +817,6 @@ for (name, ver, arch) in sorted(set(ff_mel) | set(ff_host) | set(ff_vm)):
     ff_mel_parts.append((part, "%s/%s/%s-%s.apk" % (archive, arch, name, ver), name, ver, arch))
 if want_pk:
     open(tmp + "/want-packages", "w").write("".join(l + "\n" for l in want_pk))
-    sys.exit(75)
-# REQ-REFRESH-001-AC41: a kernel package the archive lacks is fetched, checked and kept
-want_kn, kernel_added = [], []
-for k_name, k_ver, k_sha in kernel_missing:
-    k_file = "%s-%s.apk" % (k_name, k_ver)
-    k_part = "%s/x86_64/%s" % (stage, k_file)
-    os.makedirs(os.path.dirname(k_part), exist_ok=True)
-    if not os.path.exists(k_part):
-        want_kn.append(k_file)   # the name passed the plain-set grammar of the lock reader
-        continue
-    verify_kernel(k_part, k_name, k_ver, k_sha)
-    print("checked the downloaded kernel package %s (sha256, signature, datahash)" % k_file)
-    keep.append((k_part, "%s/x86_64/%s" % (archive, k_file), k_name, k_ver, "x86_64"))
-    kernel_added.append(k_file)
-if want_kn:
-    open(tmp + "/want-kernel", "w").write("".join(f + "\n" for f in want_kn))
     sys.exit(75)
 keep_go, want_go = [], []
 for f_ in go_missing:
@@ -995,7 +870,7 @@ def verify_index(path, arch):
         if _a == arch and (_n, _v, _e["checksum"]) not in listed:
             fail("the signed %s package index does not list the committed package %s-%s (%s); it cannot be checked "
                  "against the index, a human must look" % (arch, _n, _v, _e["checksum"]))
-    for lockpk in (live["production"], live["fips"], live_mel, live_host, live_vm["vm-host"], live_vm["vm-guest"]):
+    for lockpk in (live["production"], live["fips"], live_mel, live_host):
         for e in lockpk:
             if e["architecture"] == arch and (e["name"], e["version"], e["checksum"]) not in listed:
                 fail("the signed %s package index does not list the locked package %s-%s (%s); the lock is not backed "
@@ -1052,17 +927,6 @@ if sorted(old_host) != new_host:
         if host_names.get(n) != v:
             notes.append("%s %s is no longer in live Wolfi's resolution (host tools); the archived copy is kept"
                          % (n, v))
-vm_new = {}
-for _k in ("vm-host", "vm-guest"):
-    _names = {e["name"]: e["version"] for e in live_vm[_k] if e["architecture"] == "x86_64"}
-    _path = "%s/build/locks/%s.lock" % (repo, _k)
-    vm_new[_path] = sorted("%s=%s" % p for p in _names.items())
-    if sorted(old_vm[_k]) != vm_new[_path]:
-        changed.append(_path)
-        for n, v in sorted(dict(l.split("=", 1) for l in old_vm[_k]).items()):
-            if _names.get(n) != v:
-                notes.append("%s %s is no longer in live Wolfi's resolution (%s); the archived copy is kept"
-                             % (n, v, _k))
 recipes = {}
 if sorted(old_mel) != new_mel:
     changed.append(mel_path)
@@ -1095,21 +959,15 @@ for rf in ("melange.yaml", "melange-fips.yaml", "melange-baselayout.yaml"):
 
 for n in notes:
     print("note: " + n)
-gains = []
 if go_missing:
     notes.append("the archive gains the Go toolchain tarball(s) the recipes pin: %s" % ", ".join(go_missing))
-    gains.append("Go tarballs")
-if kernel_added:
-    notes.append("the archive gains the kernel package(s) the VM build boots: %s" % ", ".join(kernel_added))
-    gains.append("the kernel package")
-if gains:
     _ptr = repo + "/build/archive.json"
     if os.path.exists(_ptr):
         if _ptr not in changed:
             # the pointer is rewritten by open-pr once the archive is stored; the pull request exists because the
             # archive gained files
             changed.append(_ptr)
-    elif not changed and go_missing:   # a kernel package alone, with no pointer yet, is just put into the archive
+    elif not changed:
         fail("the archive gains Go tarballs but there is no pointer and nothing else changes, so no pull request could "
              "carry it; "
              "a human must look", 1)
@@ -1200,9 +1058,6 @@ if mel_path in changed:
     write_atomic(mel_path, "".join(l + "\n" for l in new_mel))
 if host_path in changed:
     write_atomic(host_path, "".join(l + "\n" for l in new_host))
-for _path, _rows in vm_new.items():
-    if _path in changed:
-        write_atomic(_path, "".join(l + "\n" for l in _rows))
 for path, out in recipes.items():
     write_atomic(path, out)
 

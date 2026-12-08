@@ -96,8 +96,6 @@ build/baselayout/etc/group build/baselayout/etc/hosts build/baselayout/etc/nsswi
 build/baselayout/etc/passwd build/baselayout/etc/protocols build/baselayout/etc/services
 build/locks/apko.base.lock.json build/locks/apko-fips.base.lock.json build/locks/melange.lock build/locks/archive-keys.sha256 build/locks/archive-index.sha256 build/locks/fips-module.txt
 build/host-tools.yaml build/locks/host-tools.lock
-build/vm-host.yaml build/vm-guest.yaml build/locks/vm-host.lock build/locks/vm-guest.lock build/locks/vm-kernel.lock
-build/vm-keys/kernel-key-6165ee59.rsa.pub
 build/keys/assembly.rsa build/keys/assembly.rsa.pub build/keys/release.rsa.pub build/archive.json
 bin/build-apk.sh bin/assemble-image.sh bin/apko-lock.sh bin/install-build-tools.sh bin/release-sign-apks.sh
 bin/sealed-proof.sh bin/lock-proof.sh bin/with-aws-token.sh
@@ -119,7 +117,7 @@ build/probe/read-keydir.yaml.tmpl build/probe/read-token.yaml.tmpl build/probe/n
 bin/tag-sign.py bin/tag-sign-test.sh bin/chain-tag-jobs-judge.py bin/chain-tag-jobs-test.sh
 bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py
 """.split())
-if len(DECLARED) != 97: errs.append("declared list is not 97 paths: %d" % len(DECLARED))
+if len(DECLARED) != 91: errs.append("declared list is not 91 paths: %d" % len(DECLARED))
 # Every non-comment line outside the array blocks that may mention PATTERNS (stripped), one per real line:
 ALLOWED_MENTIONS = {
     'for pattern in "${ALLOW_PATTERNS[@]}"; do',                         # the allow loop
