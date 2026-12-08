@@ -606,10 +606,6 @@ mappings:
     evidence:
       - { type: shell-test, ref: "bin/persona-uat-agent-test.sh" }
       - { type: shell-test, ref: "bin/persona-uat-test.sh" }
-  - ac: REQ-UAT-001-AC2
-    evidence:
-      - { type: shell-test, ref: "bin/persona-uat-agent-test.sh" }
-      - { type: shell-test, ref: "bin/persona-uat-test.sh" }
   - ac: REQ-UAT-001-AC3
     evidence:
       - { type: shell-test, ref: "bin/persona-uat-test.sh" }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-UAT-001-AC1, REQ-UAT-001-AC2, REQ-UAT-001-AC4, REQ-UAT-001-AC5
+# proves: REQ-UAT-001-AC1, REQ-UAT-001-AC4, REQ-UAT-001-AC5
 # The persona agent (bin/persona-uat-agent.py) and its model provider (bin/persona-uat-provider.py), proved with a FAKE
 # provider and a fake `docker` that really runs the shell action inside the directory it was given: the loop stops at the
 # owner's token budget (counted across ALL calls, never calling the model again once reached: a runaway stop, not a
