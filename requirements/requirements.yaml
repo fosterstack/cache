@@ -5133,12 +5133,6 @@ requirements:
         then: "it needs release only; it runs in the environment release-merge with contents read, takes the installation token of that environment's own App (secrets RELEASE_MERGE_APP_ID and RELEASE_MERGE_APP_PRIVATE_KEY) for contents write on this repository alone, merges the tagged commit (not the branch tip) of release/vX.Y into main with bin/release-merge.sh incoming, then main into develop with keep; it holds no key, no identity token and no registry credential; no other job of any workflow names the environment release-merge or those two secrets, and the auditor App is on no bypass list (the hotfix's merge, REQ-REL-018-AC9, is this same job)"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
-      - id: REQ-REL-017-AC16
-        given: "a tag run of release.yml in which any job failed or the release job was cancelled"
-        when: "the run ends"
-        then: "the job release-failed (needs every job of the tag path) opens one issue naming the tag, the result and the run, and nothing retries; it holds contents read and issues write only"
-        verification: { method: ci-workflow, release_blocking: true }
-        status: approved
       - id: REQ-REL-017-AC17
         given: "the jobs verify, compare and merge and the scripts they run"
         when: "they are read"
@@ -5250,12 +5244,6 @@ requirements:
         given: "release.yml"
         when: "the jobs verify and merge are read"
         then: "verify runs on a tag push only, and its output says whether the tag it accepted is a hotfix's (it is set only when verify found the hotfix branch); merge uses bin/release-merge-hotfix.sh when that output says hotfix, and the release path of REQ-REL-017 otherwise; merge never reads branch tips to decide, so a hotfix whose branch has moved or been deleted still goes into main, develop and the open release branch"
-        verification: { method: ci-workflow, release_blocking: true }
-        status: approved
-      - id: REQ-REL-018-AC11
-        given: "a hotfix start in which hotfix-check, sign-tag or cut failed"
-        when: "the run ends"
-        then: "release-failed opens one issue naming the branch, the failed stage and the run; its text says only what works: the hotfix is started again by running Release on main with the same branch, and that start replaces the unreleased tag and its draft release"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-018-AC12

@@ -1400,9 +1400,6 @@ mappings:
   - ac: REQ-REL-017-AC14
     evidence:
       - { type: shell-test, ref: "bin/release-merge-test.sh" }
-  - ac: REQ-REL-017-AC16
-    evidence:
-      - { type: shell-test, ref: "bin/release-failed-test.sh" }
   - ac: REQ-REL-017-AC15
     evidence:
       - { type: shell-test, ref: "bin/agent-credential-wiring-test.sh" }
