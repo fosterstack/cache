@@ -49,6 +49,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: crane check (throwaway)
+        run: |
+          command -v crane && crane version || echo "crane: not on this runner"
+          command -v skopeo && skopeo --version
       # The one Go of the job: the toolchain go.mod names, pinned by checksum, which every step below (tests, lint, the
       # scan) uses from PATH.
       - name: install the pinned Go (pinned by checksum)
