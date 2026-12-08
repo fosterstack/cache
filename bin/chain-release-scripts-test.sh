@@ -669,9 +669,9 @@ import yaml
 _rel = yaml.safe_load(open(os.path.join(os.environ["RELEASE_ROOT"],
     ".github/workflows/release.yml")))["jobs"]["sign-and-publish"]
 _GUARD_S = "${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}"
-check(_rel.get("if") == _GUARD_S and {"verify", "build", "assemble", "compare"} <= set(_rel.get("needs", [])),
-    "AC14 the sign-and-publish job, which holds the credentials, needs the verify, build, assemble and compare jobs "
-    "and runs only from this workflow file")
+check(_rel.get("if") == _GUARD_S and {"verify", "build-arm64", "build-amd64", "compare"} <= set(_rel.get("needs", [])),
+    "AC14 the sign-and-publish job, which holds the credentials, needs the verify, build-arm64, build-amd64 "
+    "and compare jobs and runs only from this workflow file")
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "docker.io"})
 check(rc != 0 and "differ" in se and DIG["image-production"] in se and "docker.io" in se, "AC7 a registry that shows another digest blocks release, naming the image and both digests", "rc=%s %s" % (rc, first(se)))
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "ghcr.io"}); h = [p[3].split("/")[0] for p in pushes(t)]
