@@ -12,6 +12,14 @@ It ships as a single static binary or a minimal container image, and it is MIT-l
 
 Moving off Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
 
+## Which branch to read
+
+This repository opens on the `develop` branch, which holds unreleased work. Its code and its documentation, this README included, may describe things that are in no release yet, and they may change without notice.
+
+Use the latest release instead: its tag holds the code and the documentation that match what you run. Find it on the [releases page](https://github.com/fosterstack/cache/releases), then pick its tag from the branch menu above the file list, under **Tags**.
+
+`develop` is our default branch because all our work lands there first. GitHub sends its automatic dependency updates to the default branch, and we want those to land with the rest of our work.
+
 ## Quickstart (Docker)
 
 For a first look, run `:latest`:
