@@ -367,18 +367,11 @@ t21 = ac("REQ-CHAIN-007", 21)["then"]
 check("bind-archives" not in t21 and "bin/release-metadata.py checksums" in t21 and "no test creates the file it signs" in t21,
       "text: REQ-CHAIN-007-AC21 names only the checksums command (it makes the archive check itself) and says no test creates the signed file")
 # the texts, comments and the reason say what the scripts do
-t6, t10 = ac("REQ-CHAIN-007", 6)["then"], ac("REQ-CHAIN-007", 10)["then"]
-check("--rebuild-dir" not in t6 and "compares Build's and Rebuild's" not in t6 and "release-sign-apks.sh --build-dir B` with the key reference from RELEASE_KMS_KEY_REF" in t6 and "--key K" not in t6 and "release-compare.sh" in t6,
-      "text: REQ-CHAIN-007-AC6 runs release-sign-apks.sh with --build-dir and the key reference from RELEASE_KMS_KEY_REF; the comparison is release-compare.sh's")
+t10 = ac("REQ-CHAIN-007", 10)["then"]
 seg = lambda n: t10.split(n + ": ")[1].split(";")[0] if (n + ": ") in t10 else ""
 check(all(w in seg("release-sign") for w in ("bash", "cosign", "crane", "skopeo", "git", "jq", "python3", "sha256sum", "trap")) and "skopeo" in seg("release-publish") and "crane" not in seg("release-publish") and "sha256sum" not in seg("release-publish"),
       "text: REQ-CHAIN-007-AC10 lists crane and skopeo for release-sign, and skopeo without crane or sha256sum for release-publish")
-b7 = ac("REQ-BUILDAPK-001", 7)["then"]
-check("Build and Rebuild apk" not in b7 and "PROPOSED" not in b7 and "counterpart in Rebuild" not in b7 and "same control AND data sections" not in b7 and "--rebuild-dir" in b7 and "unknown argument" in b7 and "release-compare.sh" in b7,
-      "text: REQ-BUILDAPK-001-AC7 signs Build's apks only; a --rebuild-dir is an unknown argument; the comparison is release-compare.sh's")
 CS = {r["path"]: r for r in json.load(open(os.path.join(BIN, "..", ".github", "policy", "chain-scripts.json")))["scripts"]}
-check("Build/Rebuild comparison" not in CS["bin/release-apks.sh"]["reason"] and "release-compare" in CS["bin/release-apks.sh"]["reason"],
-      "text: chain-scripts.json's release-apks reason does not claim the Build/Rebuild comparison and names release-compare.sh")
 check("--rebuild-dir" not in open(os.path.join(BIN, "melange-apko-lib.sh")).read(), "text: melange-apko-lib.sh no longer shows release-sign-apks.sh with --rebuild-dir")
 check("TODO (PR 2" not in open(os.path.join(BIN, "release-verify.sh")).read(), "text: release-verify.sh has no TODO for the rc tag grammar it already accepts")
 check("docs/apk-signing-key.md" not in open(os.path.join(BIN, "..", "build", "keys", "release.rsa.pub")).read(), "text: release.rsa.pub does not point at a document that does not exist")

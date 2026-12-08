@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # proves: REQ-CHAIN-004-AC2, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC6, REQ-CHAIN-004-AC8, REQ-CHAIN-004-AC9, REQ-CHAIN-004-AC12, REQ-CHAIN-005-AC2, REQ-CHAIN-005-AC7
 # proves: REQ-CHAIN-008-AC6
-# What the real helpers do against fake tools: the local Witness helper, the record-env check, the tree-exclude block of bin/build-apk.sh, the key rotation cutover and two release scripts.
+# What the real helpers do against fake tools: the local Witness helper, the record-env check, the tree-exclude block
+# of bin/build-apk.sh, the key rotation cutover and two release scripts.
 # record-env check, the key rotation cutover and two release scripts. The shape of release.yml and of the scripts is not judged here.
 # Runs on ubuntu-24.04 with: bash, timeout(1), python3 + PyYAML (apt: python3-yaml), jq, shasum.
 # No network, no secrets, no keys.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-harness="$root/bin/chain-test-harness.py"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 pass=0 failn=0
 python3 -c 'import yaml' 2> /dev/null || { echo "FAIL PyYAML is required (apt: python3-yaml)"; exit 1; }
@@ -292,7 +292,8 @@ DF="sha256:$(printf 'wrong manifest' | sha256sum | cut -d' ' -f1)"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "cosign $*" >> "$FAKE_LOG.cosign"' 'exit 0' > "$rp/fake/cosign"; chmod +x "$rp/fake/cosign"
 rc=0; out=$(cd "$rp" && PATH="$rp/fake:$PATH" FAKE_LOG="$rp/log" FAKE_STATE="$rp/pushed" WRONG="$DF" \
   DOCKERHUB_USERNAME=u DOCKERHUB_TOKEN=t GH_TOKEN=g RELEASE_TAG=v1.2.3 bash bin/release-publish.sh 2>&1) || rc=$?
-# the log line of a copy is `copy --all --preserve-digests docker://ghcr.io/fosterstack/cache-candidates@sha256:... docker://ghcr.io/fosterstack/cache:v1.2.3`; grep -c exits 1 at 0
+# the log line of a copy is `copy --all --preserve-digests docker://ghcr.io/fosterstack/cache-candidates@sha256:...
+# docker://ghcr.io/fosterstack/cache:v1.2.3`; grep -c exits 1 at 0
 pushes=$(grep -c '^copy --all --preserve-digests docker://ghcr.io/fosterstack/cache-candidates@' "$rp/log" || true)
 if [ "$rc" = 1 ] \
    && grep -Fq "ghcr.io/fosterstack/cache:v1.2.3 differs: the registry shows $DF, Build attested $DA" <<< "$out" \

@@ -1111,19 +1111,25 @@ P
 # Sign's signatures of the four attested apks (they are four copies of one apk): release-signed/apks/<arch>/<apk>.kms.sig and .bundle, as the Release job downloads them
 rm -rf "$work/rasrc" "$work/rasrc.sigs"; mkdir -p "$work/rasrc/x86_64" "$work/rasrc/aarch64"; for a_ in x86_64 aarch64; do for n_ in fscache fscache-fips; do cp "$pr/a.apk" "$work/rasrc/$a_/$n_-0.3.0-r0.apk"; done; done
 mkS rasrc; mkdir -p "$work/ra/release-signed"; cp -R "$work/rasrc.sigs" "$work/ra/release-signed/apks"
-( cd "$work/ra" && run_s env -u RELEASE_KMS_KEY_REF -u RELEASE_ROLE_ARN -u RELEASE_TOKEN_FILE RELEASE_TAG=v0.3.0 bash bin/release-apks.sh ); cp "$work/rc" "$work/ra.rc"; cp "$work/log" "$work/ra.log"; cp "$CALLS" "$work/ra.calls"
+( cd "$work/ra" && run_s env -u RELEASE_KMS_KEY_REF -u RELEASE_ROLE_ARN -u RELEASE_TOKEN_FILE \
+    RELEASE_TAG=v0.3.0 bash bin/release-apks.sh )
+cp "$work/rc" "$work/ra.rc"; cp "$work/log" "$work/ra.log"; cp "$CALLS" "$work/ra.calls"
 t "rule 22" "I4 release-apks.sh, with no RELEASE_KMS_KEY_REF, no role and no token file, takes Sign's signatures through the signer: exit 0, no aws call at all, every released apk is signed by release.rsa.pub with its .bundle beside it" bash -c "
   [ \"\$(cat '$work/ra.rc')\" = 0 ] && ! grep -q '^aws ' '$work/ra.calls' && [ \"\$(find '$work/ra/release-apks' -name '*.apk' | wc -l)\" = 4 ] && [ \"\$(find '$work/ra/release-apks' -name '*.apk.bundle' | wc -l)\" = 4 ] \
   && find '$work/ra/release-apks' -name '*.apk' -print0 \
   | while IFS= read -r -d '' f; do [ \"\$(python3 '$AT' signer \"\$f\")\" = release.rsa.pub ] || exit 1; done"
 t "rule 22" "I4 release-apks.sh calls the signer with --build-dir release-apks-build --signatures release-signed/apks (the source says so, and the run above used Sign's files)" bash -c "grep -Ev '^ *#' '$root/bin/release-apks.sh' | grep -q 'bash bin/release-sign-apks.sh --build-dir release-apks-build --signatures release-signed/apks'"
 mv "$work/ra/release-signed" "$work/ra/release-signed.away"; rm -rf "$work/ra/release-apks" "$work/ra/release-apks-build"
-( cd "$work/ra" && run_s env -u RELEASE_KMS_KEY_REF RELEASE_TAG=v0.3.0 bash bin/release-apks.sh ); cp "$CALLS" "$work/ra.calls"
+( cd "$work/ra" && run_s env -u RELEASE_KMS_KEY_REF RELEASE_TAG=v0.3.0 bash bin/release-apks.sh )
+cp "$CALLS" "$work/ra.calls"
 t "rule 22" "I4 release-apks.sh without Sign's release-signed/apks fails and releases no apk" bash -c "[ \"\$(cat '$work/rc')\" != 0 ] && [ ! -e '$work/ra/release-apks' ] && ! grep -q '^aws ' '$work/ra.calls'"
 mv "$work/ra/release-signed.away" "$work/ra/release-signed"
 # The ratified rule of Oct 21 2026 (ops/docs/ratify/2026-10-21-signer-builder-separate-jobs.md): the job that holds the signing key never receives Rebuild's apks, so the
-# signer no longer takes --rebuild-dir (an old call is an unknown argument, exit 2) and the comparison is the compare job's, in a job without a key
-sr "rule 22" "release signing has no --rebuild-dir any more: the old call is refused as an unknown argument (the comparison is the compare job's, in a job without the key)" 'unknown argument' "${RK[@]}" "$RS" --build-dir "$work/rsA" --rebuild-dir "$work/rsB"
+# signer no longer takes --rebuild-dir (an old call is an unknown argument, exit 2) and the comparison is the
+# compare job's, in a job without a key
+sr "rule 22" "release signing has no --rebuild-dir any more: the old call is refused as an unknown argument \
+(the comparison is the compare job's, in a job without the key)" \
+  'unknown argument' "${RK[@]}" "$RS" --build-dir "$work/rsA" --rebuild-dir "$work/rsB"
 # ===== rule 17 18: key policy ===========================================================================================
 t "rule 17" "build-apk.sh names the committed assembly key (build/keys/assembly.rsa) as the only key it signs with" bash -c "test -f '$BA_PROD' && grep -q 'build/keys/assembly.rsa' '$BA_PROD'"
 t "rule 22" "build/keys/assembly.rsa and assembly.rsa.pub start with the NON-SECRET header line, then a PEM block" bash -c "for f in assembly.rsa assembly.rsa.pub; do p='$root/build/keys/'\$f; test -f \$p && head -1 \$p | grep -Fq 'NON-SECRET assembly key, public by design, ratified rule 22; signs nothing a customer trusts' && grep -q -- '-----BEGIN ' \$p || exit 1; done"
@@ -2471,7 +2477,8 @@ for v in ("v0.3.0", "0.3", "01.3.0", "0.3.0-rc01", "0.3.0-rc", "0.3.0-rc.1", "0.
     check("check-args: version %r is refused" % v, 2, VERSION % v, version=v)
 # the -g<hash> version form is gone: X.Y.Z-g<12 hex> is refused like any other malformed version
 for v in ("0.4.0-g00000000000a", "0.4.0-gffffffffffff", "0.4.0-g000000000000", "10.20.30-g0123456789ab",
-          "0.4.0-g00000000000", "0.4.0-g0000000000000", "0.4.0-g00000000000A", "0.4.0-g0x0000000000", "0.4.0-gg00000000000",
+          "0.4.0-g00000000000", "0.4.0-g0000000000000", "0.4.0-g00000000000A", "0.4.0-g0x0000000000",
+          "0.4.0-gg00000000000",
           "01.4.0-g00000000000a", "v0.4.0-g00000000000a", "0.4.0-g.abc", "0.4.0-g.00000000000a", "0.4.0-g", "0.4.0-G00000000000a",
           "0.4.0-g00000000000a-rc1", "0.4.0-rc1-g00000000000a", "0.0.0-g00000000000a.1", "0.4.0-g00000000000a\n"):
     case("check-args: version %r is refused" % v, ["check-args", "Linux", "x86_64"] + argv(version=v), rc=2, env=ENV)

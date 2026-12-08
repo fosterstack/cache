@@ -1676,7 +1676,9 @@ expect_refuse "003-AC1 check <- build: check is no stage" "check|stage" $(ST che
 expect_ok     "003-AC1 release <- sign: provenance with its Rekor entry lets Release start" $(ST release sign) $(rec sign_prov) --digests "$work/digests.json"
 expect_refuse "003-AC1 release <- sign with a SUPERSET of the provenance's subjects is refused" "sign|digest" $(ST release sign) $(rec sign_prov) --digests "$work/digests-extra.json"
 expect_refuse "003-AC1 release <- sign with a SUBSET of the provenance's subjects is refused" "sign|digest" $(ST release sign) $(rec sign_prov) --digests "$work/digests-subset.json"
-expect_refuse "REL-017-AC12 release <- rebuild: Release starts from build, sign and check, never from a Rebuild record" "rebuild|stage" $(ST release rebuild) $(rec rebuild_coll) --digests "$work/digests.json"
+expect_refuse "REL-017-AC12 release <- rebuild: Release starts from build, sign and check, \
+never from a Rebuild record" \
+  "rebuild|stage" $(ST release rebuild) $(rec rebuild_coll) --digests "$work/digests.json"
 expect_refuse "003-AC1 release <- check: check is no stage" "check|stage" $(ST release check) $(rec check_coll) \
   --digests "$work/digests.json"
 expect_refuse "003-AC1 other digests: names build and the digest cause" "build|digest" $(ST sign build) \
@@ -1694,7 +1696,8 @@ expect_refuse "003-AC1 tamper through stage-start: payload changed after signing
 expect_refuse "003-AC1 no record: names build and missing" "build|missing" $(ST sign build) --record \
   "$work/does-not-exist.json" --digests "$work/digests.json"
 expect_refuse "003-AC1 replay: release <- sign with the provenance of OLD digests is refused as a digest mismatch" "sign|digest" $(ST release sign) $(rec sign_otherdigests) --digests "$work/digests.json"
-expect_refuse "REL-017-AC12 release <- rebuild with a Rebuild record of other digests is refused as a stage, not read" "rebuild|stage" $(ST release rebuild) $(rec rebuild_coll_other) --digests "$work/digests.json"
+expect_refuse "REL-017-AC12 release <- rebuild with a Rebuild record of other digests is refused as a stage, not read" \
+  "rebuild|stage" $(ST release rebuild) $(rec rebuild_coll_other) --digests "$work/digests.json"
 
 # ---- REQ-CHAIN-003-AC4: every action reference is a listed full digest -------------------------------------------------
 a40=$(printf 'a%.0s' $(seq 40)); b40=$(printf 'b%.0s' $(seq 40)); i64=$(printf '1%.0s' $(seq 64)); j64=$(printf '2%.0s' $(seq 64))

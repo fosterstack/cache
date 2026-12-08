@@ -2,7 +2,8 @@
 """The plain verifier of the v0.3.0 release chain (rules 52, 53, 53b, 57 verify side, 58, 63, 67).
 
 Subcommands: policy make, verify, sign --check, check-build-record, stage-start, actions, hostile-row, hostile-collect,
-hostile-material, hostile-verdict, kms-sign and bundle-check (the apk signature through the aws CLI and one Rekor entry).
+hostile-material, hostile-verdict, kms-sign and bundle-check (the apk signature through the aws CLI and one Rekor
+entry).
 The CLI contract is the header of the verify test; the hostile
 subcommands are specified in the header of the hostile test.
 

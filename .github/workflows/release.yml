@@ -385,6 +385,11 @@ jobs:
       group: release-publish
       cancel-in-progress: false
     environment: sign
+    # how far publication got, for release-failed: each is written as its stage begins (done: as it ends)
+    outputs:
+      publish_began: ${{ steps.publish.outputs.publish_began }}
+      assets_began: ${{ steps.assets.outputs.assets_began }}
+      assets_done: ${{ steps.assets_done.outputs.assets_done }}
     permissions:
       contents: write   # the hotfix tag and the GitHub release
       id-token: write   # the identity the KMS federation trusts
@@ -509,11 +514,14 @@ jobs:
       - name: release-apks under Witness
         run: bash bin/witnessed.sh release-apks bin/release-apks.sh
       - name: release-publish under Witness
+        id: publish
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           GH_TOKEN: ${{ github.token }}
-        run: bash bin/witnessed.sh release-publish bin/release-publish.sh
+        run: |
+          echo publish_began=true >> "$GITHUB_OUTPUT"
+          bash bin/witnessed.sh release-publish bin/release-publish.sh
       - name: release-sign under Witness
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -523,9 +531,15 @@ jobs:
       - name: release-postverify under Witness
         run: bash bin/witnessed.sh release-postverify bin/release-postverify.sh
       - name: release-assets under Witness
+        id: assets
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash bin/witnessed.sh release-assets bin/release-assets.sh
+        run: |
+          echo assets_began=true >> "$GITHUB_OUTPUT"
+          bash bin/witnessed.sh release-assets bin/release-assets.sh
+      - name: the release is public
+        id: assets_done
+        run: echo assets_done=true >> "$GITHUB_OUTPUT"
       - name: no Witness record of this job holds a token (REQ-CHAIN-007-AC12)
         run: |
           set -euo pipefail
@@ -615,24 +629,47 @@ jobs:
           GH_REPO: ${{ github.repository }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           RELEASE_TAG: ${{ needs.verify.outputs.tag }}
+          COMMIT: ${{ needs.verify.outputs.commit }}
           BRANCH: ${{ inputs.branch }}
           NEEDS: ${{ toJSON(needs) }}
+          PUBLISH_BEGAN: ${{ needs.sign-and-publish.outputs.publish_began }}
+          ASSETS_BEGAN: ${{ needs.sign-and-publish.outputs.assets_began }}
+          ASSETS_DONE: ${{ needs.sign-and-publish.outputs.assets_done }}
         run: |
           set -euo pipefail
           failed=$(jq -r 'to_entries | map(select(.value.result | IN("failure", "cancelled")) | .key) | join(", ")' \
             <<< "$NEEDS")
-          published=$(jq -r '."sign-and-publish".result' <<< "$NEEDS")
+          signed=$(jq -r '."sign-and-publish".result' <<< "$NEEDS")
           what="${RELEASE_TAG:-the release}"
-          if [ "$published" = success ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            title="hotfix release of $BRANCH failed"
+          else
+            title="release $what failed"
+          fi
+          if [ "$signed" = success ]; then
             title="release $what is published, but $failed failed"
             body="$what is published. The failed jobs: $failed. Re-run the failed jobs of the run: the merge into main"
             body="$body and develop is redone, and nothing is published twice."
+          elif [ -n "$ASSETS_DONE" ]; then
+            body="The GitHub release $what is public and so are its images. The failed jobs: $failed. The merge into"
+            body="$body main and develop did not run. Do not re-run sign-and-publish: it stops at the release that"
+            body="$body already exists. Merge the released commit $COMMIT into main by hand with a merge commit, then"
+            body="$body main into develop (a hotfix also into the release branch that is still open)."
+          elif [ -n "$PUBLISH_BEGAN" ]; then
+            body="The images of $what are public on ghcr.io and Docker Hub: $what and $what-fips, and perhaps the"
+            body="$body floating tags. The GitHub release is not public. The failed jobs: $failed."
+            if [ -n "$ASSETS_BEGAN" ]; then
+              body="$body A draft release $what may be left behind: delete it by hand (gh release delete $what) before"
+              body="$body any re-run: creating the release stops at a tag that already has a release or a draft."
+            fi
+            body="$body Start no new run: another build could show another digest, and a published tag is never moved."
+            body="$body Fix the cause named in the log of sign-and-publish, then re-run the failed jobs of that run:"
+            body="$body publishing accepts tags that already show the attested digest. Read the log of the re-run;"
+            body="$body if it stops again, it names the line to act on."
           elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            title="hotfix release of $BRANCH failed"
             body="The hotfix start for $BRANCH failed: $failed. Nothing is published. Run Release on main with the same"
             body="$body branch to start it again: a tag an earlier try made is reused."
           else
-            title="release $what failed"
             body="The release run for $what failed or was cancelled before publication: $failed. Nothing is"
             body="$body published. Fix the cause, then re-run the failed jobs of the run."
           fi

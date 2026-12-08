@@ -80,14 +80,22 @@ for how in tag ref; do
 done
 # --ref alone: refs/tags/<non-empty>; a branch has no tag to take, so it is refused (there is no dry run any more)
 for r in refs/heads/main refs/heads/feature/x; do
-  polref "$r"; cv_refuse && ok "chain-verify policy make --ref $r alone is refused at policy (no tag, no dry run)" || bad "chain-verify policy make --ref $r alone is refused at policy" "exit $RC: $ERR"
+  polref "$r"; cv_refuse \
+    && ok "chain-verify policy make --ref $r alone is refused at policy (no tag, no dry run)" \
+    || bad "chain-verify policy make --ref $r alone is refused at policy" "exit $RC: $ERR"
 done
 # --tag with --ref: the run's own ref is the pushed tag or, for a hotfix start, main
 polboth() { cvrun policy make --template "$K/template.json" --tag "$1" --ref "$2" --out "$S/cv/policy.json"; }
-polboth v1.2.3 refs/tags/v1.2.3; cv_made v1.2.3 wet && ok "chain-verify policy make --tag v1.2.3 --ref refs/tags/v1.2.3 is made" || bad "chain-verify policy make --tag with its own tag ref" "exit $RC: $ERR"
-polboth v1.2.3 refs/heads/main; cv_made v1.2.3 wet && ok "chain-verify policy make --tag v1.2.3 --ref refs/heads/main (a hotfix start) is made for that tag" || bad "chain-verify policy make --tag with main" "exit $RC: $ERR"
+polboth v1.2.3 refs/tags/v1.2.3; cv_made v1.2.3 wet \
+    && ok "chain-verify policy make --tag v1.2.3 --ref refs/tags/v1.2.3 is made" \
+    || bad "chain-verify policy make --tag with its own tag ref" "exit $RC: $ERR"
+polboth v1.2.3 refs/heads/main; cv_made v1.2.3 wet \
+    && ok "chain-verify policy make --tag v1.2.3 --ref refs/heads/main (a hotfix start) is made for that tag" \
+    || bad "chain-verify policy make --tag with main" "exit $RC: $ERR"
 for r in refs/heads/dev refs/tags/v1.2.4 refs/heads/main2 v1.2.3; do
-  polboth v1.2.3 "$r"; cv_refuse && ok "chain-verify policy make --tag v1.2.3 --ref $r is refused at policy" || bad "chain-verify policy make --tag v1.2.3 --ref $r is refused at policy" "exit $RC: $ERR"
+  polboth v1.2.3 "$r"; cv_refuse \
+    && ok "chain-verify policy make --tag v1.2.3 --ref $r is refused at policy" \
+    || bad "chain-verify policy make --tag v1.2.3 --ref $r is refused at policy" "exit $RC: $ERR"
 done
 for r in refs/tags/ refs/heads/ refs/heads refs/tags refs/pull/1/merge v1.2.3 main "" refs/notes/v1.2.3 x/refs/tags/v1.2.3; do
   polref "$r"; cv_refuse && ok "chain-verify policy make --ref $(printf %q "$r") is refused at policy" || bad "chain-verify policy make --ref $(printf %q "$r") is refused at policy" "exit $RC: $ERR"

@@ -995,7 +995,8 @@ p = sys.argv[1]; s = open(p).read(); s = s.replace("@PACKAGES@\n", "      - lite
 P
 fails "rule 21" "gen-recipes: a template without the @PACKAGES@ placeholder is refused (the pins would not come from the lock)" 'PACKAGES' trule
 
-# ---- REQ-IMAGE-001-AC9: the apk spelling of a version in the three spellers (the -g<hash> form is gone and is refused) ----
+# ---- REQ-IMAGE-001-AC9: the apk spelling of a version in the three spellers
+# (the -g<hash> form is gone and is refused) ----
 # bin/build-archives.py has no suite of its own: its spelling shows in the apk it looks for. The repository holds one empty file of the wanted name
 # for the first apk it reads (standard, x86_64); the apk is not an apk, so a spelling that matches ends in "reading usr/bin/fscache from <that
 # path>" and one that does not ends in "<path> is not a file".
@@ -1004,7 +1005,8 @@ ba_run() { # <version> <apk spelling>: the stderr of build-archives.py with only
   ( cd "$root" && SOURCE_DATE_EPOCH=0 python3 -I -B bin/build-archives.py --melange-repo "$d/repo" --version "$1" --out "$d/out" ) 2>&1 || true; }
 ba_accepts() { [[ $(ba_run "$1" "$2") == *"reading usr/bin/fscache from"* ]]; }
 for v in 0.4.0-g00000000000a 0.4.0-gffffffffffff 0.4.0-g000000000000 10.20.30-g0123456789ab \
-         0.4.0-g00000000000 0.4.0-g0000000000000 0.4.0-g00000000000A 0.4.0-g0x0000000000 01.4.0-g00000000000a v0.4.0-g00000000000a 0.4.0-g.abc 0.4.0-g.00000000000a; do
+         0.4.0-g00000000000 0.4.0-g0000000000000 0.4.0-g00000000000A 0.4.0-g0x0000000000 \
+         01.4.0-g00000000000a v0.4.0-g00000000000a 0.4.0-g.abc 0.4.0-g.00000000000a; do
   t "REQ-IMAGE-001-AC9" "build-archives.py: --version $v is refused (exit 1, names the version)" \
     bash -c "cd '$root' && ! SOURCE_DATE_EPOCH=0 python3 -I -B bin/build-archives.py --melange-repo '$work' --version '$v' --out '$work/ba-out' 2>'$work/ba.err'; grep -q 'archives refused: version' '$work/ba.err'"
 done
@@ -1019,7 +1021,8 @@ cross_spelling() {
     [ "$helper" = "$want" ] && [ "$digest" = "$want" ] && [[ $archives == *"reading usr/bin/fscache from"* ]] \
       || { echo "$v: want $want; helper '$helper', oci-digest '$digest', build-archives: $archives"; return 1; }
   done; }
-t "REQ-IMAGE-001-AC9" "the three spellers (build-apk-helper.py, oci-digest.py, build-archives.py) write the same apk version for the same input, rc and snapshot cases alike" cross_spelling
+t "REQ-IMAGE-001-AC9" "the three spellers (build-apk-helper.py, oci-digest.py, build-archives.py) \
+write the same apk version for the same input, rc and snapshot cases alike" cross_spelling
 
 # ---- end verbatim sections ----
 echo "build-helpers-test: $pass passed, $failn failed"

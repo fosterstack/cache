@@ -590,7 +590,10 @@ passfam "feature/x" "REQ-CHAIN-008: the key page checker" "bin/verify-key-page-t
 runeach fail "feature/x" "REQ-CHAIN-008: verify-key-page-test near-miss refused" "bin/verify-key-page-test.sh.bak" "bin/verify-key-page-test.shx" "bin/Verify-Key-Page-Test.sh" "bin/VERIFY-KEY-PAGE-TEST.SH" "bin/sub/verify-key-page-test.sh" "./bin/verify-key-page-test.sh" "bin/verify-key-page-test.py" "bin/verify-key-page.sh" "verify-key-page-test.sh" "bin/../verify-key-page-test.sh" "bin/verify-key-page-test.sh "
 
 # round 1 (Codex B1): every Release script and helper of REQ-CHAIN-007 is a tracked file the allowlist admits, and near misses are not
-passfam "feature/x" "REQ-CHAIN-007: the Release scripts and helpers" "bin/release-verify.sh" "bin/release-apks.sh" "bin/release-publish.sh" "bin/release-sign.sh" "bin/release-assets.sh" "bin/release-postverify.sh" "bin/release-postverify.py" "bin/release-metadata.py" "bin/release-layout.py" "bin/release-gate.py"
+passfam "feature/x" "REQ-CHAIN-007: the Release scripts and helpers" \
+  "bin/release-verify.sh" "bin/release-apks.sh" "bin/release-publish.sh" "bin/release-sign.sh" \
+  "bin/release-assets.sh" "bin/release-postverify.sh" "bin/release-postverify.py" \
+  "bin/release-metadata.py" "bin/release-layout.py" "bin/release-gate.py"
 runeach fail "feature/x" "REQ-CHAIN-007: Release helper near-misses refused" "bin/release-layout.py.bak" "bin/release-layout.pyx" "bin/Release-Layout.py" "bin/release-other.py" "bin/sub/release-layout.py" "./bin/release-layout.py"
 passfam "feature/x" "REQ-CHAIN-007: the sign verifier and the referrer verifier suite" "bin/release-sign-verify.sh" "bin/release-referrer-verify-test.sh"
 runeach fail "feature/x" "REQ-CHAIN-007: sign-verify and referrer-verify-test near-misses refused" "bin/release-sign-verify.py" "bin/release-sign-verify.sh.bak" "bin/Release-Sign-Verify.sh" "bin/sub/release-sign-verify.sh" "bin/release-referrer-verify.sh" "bin/release-referrer-verify-test.py" "bin/release-referrer-verify-test.sh.bak" "bin/sub/release-referrer-verify-test.sh"
@@ -606,7 +609,8 @@ runeach fail "feature/x" "REQ-REL-009: near-miss siblings of the sign-tag step s
 passfam "feature/x" "v0.4: the release tag, candidate and merge scripts and their tests" \
   "bin/release-tag-verify.sh" "bin/release-candidate-compare.sh" "bin/release-merge.sh" "bin/release-merge-hotfix.sh" \
   "bin/release-tag.sh" "bin/release-tag-verify-test.sh" "bin/release-candidate-compare-test.sh" \
-  "bin/release-merge-test.sh" "bin/release-merge-hotfix-test.sh" "bin/release-tag-test.sh" "bin/release-verify-test-lib.sh"
+  "bin/release-merge-test.sh" "bin/release-merge-hotfix-test.sh" "bin/release-tag-test.sh" \
+  "bin/release-verify-test-lib.sh"
 passfam "feature/x" "v0.4: the VERSION file at the repo root" "VERSION"
 passfam "feature/x" "v0.4: the release tag signer's public key" ".github/policy/release_tag_signer"
 # .gitattributes is deleted from the repository (VERSION merges in the merge script) and must not come back

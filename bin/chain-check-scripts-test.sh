@@ -1891,18 +1891,37 @@ if grep -q -- '--step scanners' "$work/hwargv" && grep -q -- '-o witness-scanner
    && grep -q -- '--env-filter-sensitive-vars' "$work/hwargv" && ! grep -Eq -- '-a [a-z,-]*(github|slsa)' "$work/hwargv" && ! grep -q -- 'fulcio' "$work/hwargv"; then ok "AC9 the helper gives Witness the step name, the local record path, the throwaway key and the environment filter, and never the github or slsa attestor or a Fulcio signer"; else bad "AC9 witness argv: $(cat "$work/hwargv" | cut -c1-200)"; fi
 if [ "$h_ok" = 1 ] && grep -qx 'tokenvars=\[\]' "$work/hwargv"; then ok "AC9 the identity-token request variables never reach Witness (the helper unsets them; Check holds no token)"; else bad "AC9 an identity-token variable reached Witness: $(grep tokenvars "$work/hwargv")"; fi
 reset_h; hrun STEP_FAIL=1 -- scanners bin/step.sh scanners
-if [ "$h_ok" = 1 ] && [ "$rc" != 0 ] && [ ! -e "$hw/witness-scanners/scanners-collection.local.json" ]; then ok "AC11 a failing script makes the helper fail and leaves no record"; else bad "AC11 a failing script must fail with no record: rc=$rc"; fi
+if [ "$h_ok" = 1 ] && [ "$rc" != 0 ] && [ ! -e "$hw/witness-scanners/scanners-collection.local.json" ]; then
+  ok "AC11 a failing script makes the helper fail and leaves no record"
+else
+  bad "AC11 a failing script must fail with no record: rc=$rc"
+fi
 reset_h; hrun X=1 -- '../x' bin/step.sh a
 if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ]; then ok "AC11 a step name that is not a plain lower-case word is refused (exit 2) before anything runs"; else bad "AC11 bad step name -> rc=$rc, log: $(cat "$work/hwlog")"; fi
 reset_h; hrun X=1 -- extra bin/step.sh extra
-if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then ok "AC11 a step outside the closed list (extra) is refused (exit 2) before anything runs"; else bad "AC11 unknown step extra -> rc=$rc"; fi
+if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then
+  ok "AC11 a step outside the closed list (extra) is refused (exit 2) before anything runs"
+else
+  bad "AC11 unknown step extra -> rc=$rc"
+fi
 for gone in acceptance runtime arm64 rebuild rapk; do
   reset_h; hrun X=1 -- "$gone" bin/step.sh "$gone"
-  if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then ok "AC11 there is no $gone step in the closed list (exit 2) before anything runs"; else bad "AC11 step $gone -> rc=$rc"; fi
+  if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then
+    ok "AC11 there is no $gone step in the closed list (exit 2) before anything runs"
+  else
+    bad "AC11 step $gone -> rc=$rc"
+  fi
 done
 reset_h; for s in apk build scanners; do hrun X=1 -- "$s" bin/step.sh "$s"; done
 got=$(cd "$hw" && find . -path './witness-*' -type f | sed 's|^\./||' | sort | tr '\n' ' ')
-if [ "$got" = "witness-apk/apk-collection.local.json witness-build/build-collection.local.json witness-scanners/scanners-collection.local.json " ]; then ok "AC12 the three steps are accepted and leave exactly three records, one per step (the next stage verifies the list)"; else bad "AC12 the records: $got"; fi
+want="witness-apk/apk-collection.local.json witness-build/build-collection.local.json \
+witness-scanners/scanners-collection.local.json "
+if [ "$got" = "$want" ]; then
+  ok "AC12 the three steps are accepted and leave exactly three records, one per step \
+(the next stage verifies the list)"
+else
+  bad "AC12 the records: $got"
+fi
 # ---- bin/check-govulncheck.py, the source scan of the product module, whose output Release reads
 # from Check's record -----------------------
 # `govulncheck -json ./...` runs once in the scanners step with the pinned Go (the fixed path /usr/local/bin/fscache-go/bin first on PATH, GOTOOLCHAIN=local,

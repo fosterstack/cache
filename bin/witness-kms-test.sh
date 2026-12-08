@@ -61,7 +61,8 @@ set -u
   echo "ROLE ${AWS_ROLE_ARN-UNSET}"
   echo "TOKFILE ${AWS_WEB_IDENTITY_TOKEN_FILE-UNSET}"
   echo "REQ ${ACTIONS_ID_TOKEN_REQUEST_TOKEN-UNSET}|${ACTIONS_ID_TOKEN_REQUEST_URL-UNSET}|${ACTIONS_RUNTIME_TOKEN-UNSET}"
-  echo "NAMES $(env | grep -E '^(AWS_|RELEASE_)' | grep -vE '^RELEASE_(TAG|COMMIT)=' | cut -d= -f1 | sort | tr '\n' ' ')"
+  echo "NAMES $(env | grep -E '^(AWS_|RELEASE_)' | grep -vE '^RELEASE_(TAG|COMMIT)=' \
+    | cut -d= -f1 | sort | tr '\n' ' ')"
   if [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ]; then
     echo "TOKEXISTS $([ -f "$AWS_WEB_IDENTITY_TOKEN_FILE" ] && echo yes || echo no)"
     echo "TOKMODE $(stat -c %a "$AWS_WEB_IDENTITY_TOKEN_FILE" 2> /dev/null || echo none)"
@@ -171,7 +172,8 @@ if a[:1] == ["sign-record"]:
 '''
 
 FAKE_INNER = r'''#!/usr/bin/env bash
-env | grep -E '^(AWS_|ACTIONS_ID_TOKEN|ACTIONS_RUNTIME|SIGSTORE|RELEASE_)' | grep -vE '^RELEASE_(TAG|COMMIT)=' | sort >> "$LOG/inner.log"
+env | grep -E '^(AWS_|ACTIONS_ID_TOKEN|ACTIONS_RUNTIME|SIGSTORE|RELEASE_)' \
+  | grep -vE '^RELEASE_(TAG|COMMIT)=' | sort >> "$LOG/inner.log"
 t="${AWS_WEB_IDENTITY_TOKEN_FILE-${RELEASE_TOKEN_FILE-}}"
 if [ -n "$t" ]; then
   echo "TOKEXISTS $([ -f "$t" ] && echo yes || echo no)" >> "$LOG/inner.log"

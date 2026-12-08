@@ -20,7 +20,7 @@ app      | wolfi-refresh.yml | refresh      | opens the refresh pull request wit
 app      | release.yml       | scan         | Google is reached only through the workload identity from main and the environment agent
 app      | promote.yml       | cut          | opens the release branch and the VERSION bump pull request
 merge    | release.yml       | merge        | merges the tagged commit with its own App (REQ-REL-017-AC15)
-registry | release.yml       | compare      | pushes each chip layout to the private candidate registry by digest: packages: write
+registry | release.yml       | compare      | pushes each chip layout to the private candidate registry: packages: write
 registry | release.yml       | sign-and-publish | publishes the images: the registry secrets and packages: write
 registry | release.yml       | scan         | names DOCKERHUB_USERNAME with the read-only scout token, to read images
 registry | ci.yml            | candidate    | pushes the candidate images to the private package with the run token
@@ -209,12 +209,16 @@ case_ r2-second-secret      bad new_job ci.yml "$(sec release_merge_app_private_
 case_ r3-workflow-env       bad yaml_edit promote.yml "d['env'] = {'K': os.environ['SX']}"
 case_ r3-defaults           bad yaml_edit ci.yml "d['defaults'] = {'run': {'shell': os.environ['SX']}}"
 # R4: a build step added to a credential job, in several spellings
-case_ r4-go-build-release   bad yaml_edit release.yml "d['jobs']['sign-and-publish']['steps'].append({'run': 'go build ./...'})"
+case_ r4-go-build-release   bad yaml_edit release.yml \
+  "d['jobs']['sign-and-publish']['steps'].append({'run': 'go build ./...'})"
 case_ r4-make-env-job       bad yaml_edit promote.yml "d['jobs']['cut']['steps'].append({'run': 'make all'})"
-case_ r4-docker-id-token    bad yaml_edit release.yml "d['jobs']['sign-and-publish']['steps'].append({'run': 'docker  buildx build .'})"
+case_ r4-docker-id-token    bad yaml_edit release.yml \
+  "d['jobs']['sign-and-publish']['steps'].append({'run': 'docker  buildx build .'})"
 case_ r4-govulncheck        bad yaml_edit wolfi-refresh.yml "d['jobs']['refresh']['steps'].append({'run': 'bash bin/install-scanner.sh govulncheck'})"
-case_ r4-govulncheck-quoted bad yaml_edit release.yml "d['jobs']['sign-and-publish']['steps'].append({'run': 'bash bin/install-scanner.sh govul\"nc\"heck'})"
-case_ r4-installer-variable bad yaml_edit release.yml "d['jobs']['sign-and-publish']['steps'].append({'run': 'bash bin/install-scanner.sh \$T'})"
+case_ r4-govulncheck-quoted bad yaml_edit release.yml \
+  "d['jobs']['sign-and-publish']['steps'].append({'run': 'bash bin/install-scanner.sh govul\"nc\"heck'})"
+case_ r4-installer-variable bad yaml_edit release.yml \
+  "d['jobs']['sign-and-publish']['steps'].append({'run': 'bash bin/install-scanner.sh \$T'})"
 case_ r4-secret-job-builds  bad new_job ci.yml "    steps:\n      - run: melange build x.yaml\n        env:\n          K: \${{ secrets.X }}"
 # R5: ci.yml made callable, or called
 case_ r5-workflow-call      bad yaml_edit ci.yml "d['on']['workflow_call'] = {}"

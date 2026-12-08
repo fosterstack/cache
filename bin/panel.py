@@ -24,8 +24,8 @@ and this tallies the day, mechanically:
 Rules 7-9 (profiles, audits, debates, what "false" does) are the auditor's: its daily run reads this run's
 verdict.json right after the rescan (rule 9, owner Oct 3). This judges no unique finding.
 Exit: 0 clean (unique findings alone are not a failure here; under --gate every finding blocks), 1 something to
-report, 2 a scanner did not run, an image did not count, or an input (the artifacts folder, the VEX file) is unreadable (the run fails visibly; never
-reported clean), 3 a crash of this script.
+report, 2 a scanner did not run, an image did not count, or an input (the artifacts folder, the VEX file) is
+unreadable (the run fails visibly; never reported clean), 3 a crash of this script.
 
 usage: panel.py tally --in DIR --vex F --out DIR [--gate SCANNER,...]
          (--gate: the release; every named scanner runs on its images, any finding the VEX does not cover exits 1)
@@ -349,8 +349,8 @@ def scanner_dirs(inp):
 
 def tally(root, vexidx, dirs, expected=None):
     """`dirs` is scanner_dirs()'s answer: a scanner it lacks did not run. `root` is only the artifacts folder it was made from.
-    `expected` given is the gate (the release): it is the scanners the release runs, every one must run on every image it
-    names, and any finding the VEX does not cover blocks, a unique one too."""
+    `expected` given is the gate (the release): it is the scanners the release runs, every one must run on every
+    image it names, and any finding the VEX does not cover blocks, a unique one too."""
     gate = expected is not None
     expected = expected or EXPECTED
     images, findings, covered_log = {}, {}, []

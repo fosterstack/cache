@@ -45,7 +45,8 @@ def mutate(wfs, how):
     jobs = w["release.yml"]["jobs"]
     extra = {"runs-on": "ubuntu-24.04", "environment": "sign", "permissions": {"id-token": "write"}, "env": {"AWS_ROLE_ARN": "arn:aws:iam::1:role/fosterstack-cache-release-signing"}, "steps": []}
     if how == "build-job-signs":
-        jobs["build"]["permissions"] = {"id-token": "write"}; jobs["build"]["env"] = dict(jobs["build"].get("env") or {}, AWS_ROLE_ARN="x")
+        jobs["build"]["permissions"] = {"id-token": "write"}
+        jobs["build"]["env"] = dict(jobs["build"].get("env") or {}, AWS_ROLE_ARN="x")
     elif how == "build-job-in-sign":
         jobs["build"]["environment"] = "sign"
     elif how == "fifth-job-in-release-yml":
@@ -85,13 +86,16 @@ report() { # report NAME RC TEXT
   if [ "$2" = 0 ]; then pass=$((pass+1)); echo "PASS $1 -> $3"; else failn=$((failn+1)); echo "FAIL $1 -> $3"; fi
 }
 rc=0; out=$(python3 "$work/jobs.py" real "$root" 2>&1) || rc=$?
-report "only sign-and-publish of release.yml runs in the environment sign and request the KMS role's identity token" "$rc" "$out"
+report "only sign-and-publish of release.yml runs in the environment sign \
+and request the KMS role's identity token" "$rc" "$out"
 mutated() { # mutated NAME
   local rc=0 out; out=$(python3 "$work/jobs.py" "$1" "$root" 2>&1) || rc=$?
   if [ "$rc" = 1 ] && [[ "$out" != *Traceback* ]]; then pass=$((pass+1)); echo "PASS mutation $1 -> refused ($out)"
   else failn=$((failn+1)); echo "FAIL mutation $1 -> rc=$rc, wanted a refusal: $out"; fi
 }
-for m in build-job-signs build-job-in-sign fifth-job-in-release-yml job-of-another-file persona-uat-asks live-test-asks sign-and-publish-leaves-sign sign-and-publish-drops-token workflow-level-token merge-in-sign release-failed-asks sign-rebuild-returns sign-gone verify-in-sign; do
+for m in build-job-signs build-job-in-sign fifth-job-in-release-yml job-of-another-file persona-uat-asks \
+         live-test-asks sign-and-publish-leaves-sign sign-and-publish-drops-token workflow-level-token \
+         merge-in-sign release-failed-asks sign-rebuild-returns sign-gone verify-in-sign; do
   mutated "$m"
 done
 echo "chain-signing-trust: $pass passed, $failn failed"

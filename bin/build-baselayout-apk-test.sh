@@ -106,8 +106,10 @@ sr "0710" "refuses --go-archive (the recipe builds no Go)" 'unknown argument' "$
 sr "0710" "refuses an https repository" 'local' "${bbe[@]}" "$BBT" "${bb_args[@]}" --repo https://packages.wolfi.dev/os --out "$(mo)"
 sr "0710" "refuses a version that is not X.Y.Z or X.Y.Z-rcN" 'version' "${bbe[@]}" "$BBT" "${bb_args[@]}" --version 1.2 --out "$(mo)"
 for v in 0.4.0-g00000000000a 0.4.0-gffffffffffff 0.4.0-g000000000000 10.20.30-g0123456789ab \
-         0.4.0-g00000000000 0.4.0-g0000000000000 0.4.0-g00000000000A 0.4.0-g0x0000000000 01.4.0-g00000000000a v0.4.0-g00000000000a 0.4.0-g.abc 0.4.0-g.00000000000a; do
-  sr "0710" "refuses version '$v' (the -g<hash> form is gone)" 'version' "${bbe[@]}" "$BBT" "${bb_args[@]}" --version "$v" --out "$(mo)"; done
+         0.4.0-g00000000000 0.4.0-g0000000000000 0.4.0-g00000000000A 0.4.0-g0x0000000000 \
+         01.4.0-g00000000000a v0.4.0-g00000000000a 0.4.0-g.abc 0.4.0-g.00000000000a; do
+  sr "0710" "refuses version '$v' (the -g<hash> form is gone)" 'version' \
+    "${bbe[@]}" "$BBT" "${bb_args[@]}" --version "$v" --out "$(mo)"; done
 sr "0710" "refuses a source directory with no .git" '\.git' "${bbe[@]}" "$BBT" "${bb_args[@]}" --source-dir "$work/nogit" --out "$(mo)"
 mkdir -p "$work/nokey/build/keys"
 mkcopy "$bt/bb-nokey.sh" "$root/build/melange-baselayout.yaml"; wrapper "$bt/bb-nokey-w.sh" "$bt/bb-nokey.sh"
