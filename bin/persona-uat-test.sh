@@ -1883,8 +1883,8 @@ c = kh.create(d)
 name = c["argv"][c["argv"].index("--name") + 1]
 arc = cr[0]["archive"]
 av = cr[0]["argv"]
-assert av[0] == "copy" and len(av) in (3, 4) and av[1:-2] in ([], ["--src-tls-verify=false"]), av
-assert av[-2].startswith("docker://") and av[-1] == "docker-archive:" + arc + ":" + repo + ":rc", av
+assert av == ["copy", "--src-tls-verify=false", "docker://" + repo + ":rc",
+              "docker-archive:" + arc + ":" + repo + ":rc"], av
 assert ld[0]["argv"] == ["load", "image-archive", arc, "--name", name], ld[0]["argv"]
 assert arc.startswith("/"), arc
 rows = kh.allrows(d)
