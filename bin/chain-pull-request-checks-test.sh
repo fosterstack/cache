@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-014-AC1, REQ-REL-014-AC2, REQ-REL-014-AC3
 # No workflow runs on pull requests (dependabot-auto-merge.yml is deleted; scan.yml is gone); ci.yml (the job build, checks build (amd64) and build (arm64); the job candidate, check candidate; and the job ci, which needs both, checks ci (amd64) and ci (arm64)) runs on push to every
-# branch only, so a pull request is checked by the push run of its latest commit (v0.4); every other job runs on push to main, on a
-# schedule or in the release chain (REQ-REL-014-AC1); suite-list, suites and allowlist-chain are in full-suite.yml, on a schedule and dispatch only.
+# branch only, so a pull request is checked by the push run of its latest commit (v0.4); every other job runs on push to main or in the release chain (REQ-REL-014-AC1).
 # required-checks.json has no pin-age entry (AC2) and no acceptance entry, and every check it scopes to push is produced by a
 # job that runs on push (AC3). Reads the committed workflows and required-checks.json.
 set -uo pipefail
@@ -117,20 +116,6 @@ res(cond("ci.yml", "ci") == "always() && join(github.event.commits.*.id, '') != 
 res(cij.get("name") == "ci (${{ matrix.chip }})", "AC1: ci.yml ci has the check name ci (${{ matrix.chip }}) (%r)" % cij.get("name"))
 res(not runs_on(cij.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"]), "AC1: ci.yml ci does not run on pull_request or merge_group")
 res(runs_on(cij.get("if"), "push") and "push" in triggers(wf["ci.yml"]), "AC1: ci.yml ci runs on push")
-
-# ---- the suites moved to full-suite.yml (REQ-CI-007-AC2, AC4): schedule and workflow_dispatch only, never push or a pull request, and ci.yml holds none of them
-FS = wf["full-suite.yml"]
-res(set(triggers(FS)) == {"schedule", "workflow_dispatch"}, "AC1: full-suite.yml triggers only on schedule and workflow_dispatch (%s)" % sorted(triggers(FS)))
-for j in ("suite-list", "suites", "allowlist-chain"):
-    jb = (FS.get("jobs") or {}).get(j)
-    res(jb is not None, "AC1: full-suite.yml has the job %s" % j)
-    res(j not in (wf["ci.yml"].get("jobs") or {}), "AC1: ci.yml has no job %s" % j)
-    res(not any(runs_on((jb or {}).get("if"), e) and e in triggers(FS) for e in PR_EVENTS + ("push",)),
-        "AC1: full-suite.yml %s does not run on pull_request, merge_group or push" % j)
-    res(("full-suite.yml:" + j) not in on_pr and ("full-suite.yml:" + j) not in jobs_on("push"),
-        "AC1: full-suite.yml %s is in no pull-request or push job list" % j)
-    res(runs_on((jb or {}).get("if"), "schedule") and runs_on((jb or {}).get("if"), "workflow_dispatch"),
-        "AC1: full-suite.yml %s runs on schedule and workflow_dispatch" % j)
 
 # ---- REQ-REL-014-AC2: the list of required checks
 checks = json.load(open(root + "/.github/policy/required-checks.json"))["required_checks"]

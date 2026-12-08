@@ -61,10 +61,9 @@ ALLOW_PATTERNS=(
   # The suite guard (REQ-TEST-001): the guard and its test.
   '^bin/suite-guard(-test)?\.sh$'
 
-  # The runner of one suite of the suites matrix (ci.yml, job suites) and its test.
-  '^bin/run-ci-suite(\.py|-test\.sh)$'
-  '^bin/(chain-signing-trust|ci-suites-matrix|persona-uat-file|release-workflow-wiring)-test\.sh$'
-  '^test-evidence/dependabot-reviewer/[A-Za-z0-9._-]+\.json$'
+  # The runner of one suite of the suites matrix (full-suite.yml, job suites).
+  '^bin/run-ci-suite\.py$'
+  '^bin/(chain-signing-trust|persona-uat-file)-test\.sh$'
   '^docs/quality/[A-Za-z0-9._-]+\.md$'
   '^docs/quality/releases/[A-Za-z0-9._-]+\.md$'
   '^tools/requirements/[A-Za-z0-9._-]+\.go$'
@@ -80,8 +79,6 @@ ALLOW_PATTERNS=(
   '^bin/vex-index-test\.sh$'
   '^bin/release-layout\.py$'
   '^bin/fips-image-posture\.py$'
-  '^bin/scan-no-workflow-call-test\.sh$'
-  '^bin/job-isolation-test\.sh$'
   '^bin/check-version-literals\.sh$'
   '^bin/coverage-gate\.sh$'
   '^bin/check-workflow-permissions\.py$'
@@ -91,10 +88,6 @@ ALLOW_PATTERNS=(
   '^bin/analyze-egress-trace-test\.sh$'
   '^bin/install-scanner\.sh$'
   '^bin/install-scanner-test\.sh$'
-  '^bin/dependabot-reviewer\.py$'
-  '^bin/dependabot-reviewer-version\.sh$'
-  '^bin/dependabot-reviewer-test\.sh$'
-  '^bin/dependency-lanes-test\.sh$'
   '^bin/dependabot-gone-test\.sh$'
   '^bin/panel\.py$'
   '^bin/scout-selfcheck\.py$'
@@ -103,17 +96,15 @@ ALLOW_PATTERNS=(
   '^bin/acceptance-k8s-manifests-test\.sh$'
   '^bin/panel-test\.sh$'
   '^bin/persona-uat(-agent|-provider)?\.py$'
-  '^bin/persona-uat(-wiring|-agent|-decrypt)?-test\.sh$'
+  '^bin/persona-uat(-agent|-decrypt)?-test\.sh$'
   '^bin/persona-uat-decrypt\.sh$'
   '^bin/persona-uat-recipient\.pem$'
   '^bin/persona-uat-tools\.json$'
   '^bin/persona-uat-requirements\.txt$'
   '^\.github/agent/supply-chain/pin-(inventory|age-check|audit)\.py$'
   '^\.github/supply-chain-exceptions\.json$'
-  '^bin/workflow-consolidation-test\.sh$'
   '^bin/agent-credential-wiring-test\.sh$'
   '^bin/pull-request-checks-test\.sh$'
-  '^bin/dependabot-reviewer-gather-test\.sh$'
   '^bin/inspector-gate\.py$'
   '^bin/inspector-gate-test\.sh$'
   '^bin/inspector-reuse\.py$'
@@ -131,7 +122,7 @@ ALLOW_PATTERNS=(
   '^bin/chain-verify\.py$'
   '^bin/chain_(common|hostile)\.py$'
   '^bin/chain-hostile-step\.sh$'
-  '^bin/chain-(verify|hostile|records|sign-wiring|manifest|rekor-key|trust-files|no-keyless-tag)-test\.sh$'
+  '^bin/chain-(verify|records|sign-wiring|manifest|rekor-key|trust-files|no-keyless-tag)-test\.sh$'
   '^bin/chain-test-signers\.(py|json)$'
   '^\.github/policy/cosign-signing-config\.json$'
   '^\.github/policy/rekor\.pub$'
@@ -154,7 +145,7 @@ ALLOW_PATTERNS=(
   '^bin/release-version(-test)?\.sh$'
   '^bin/build-version-check-test\.sh$'
   '^bin/chain_items\.py$'
-  '^bin/chain-(sign-wiring|check-scripts)-fixtures\.txt$'
+  '^bin/chain-check-scripts-fixtures\.txt$'
   '^bin/chain-(bind|build-wiring|install-witness|pull-request-checks|rebuild|snapshot)-test\.sh$'
   '^bin/chain-(test-(harness|shape)|known-red)\.py$'
   '^test-evidence/known-red\.json$'
@@ -170,15 +161,12 @@ ALLOW_PATTERNS=(
   '^bin/guide_plan_judge\.py$'
   '^bin/acceptance-(gradle|gradle-capped|maven|maven-capped|egress|k8s|serve)\.sh$'
   '^bin/acceptance-k8s-(manifests|smoke)\.py$'
-  '^bin/chain-check-(scripts|wiring)-test\.sh$'
-  '^bin/chain-check-shape\.py$'
+  '^bin/chain-check-scripts-test\.sh$'
   # Check's source scan of the product module (ruling G, Oct 12): the script, and the committed tool module whose go.sum pins govulncheck (tools/govulncheck).
   '^bin/check-govulncheck\.py$'
   '^tools/govulncheck/go\.(mod|sum)$'
   # The rc-proof marker helper (REQ-CHAIN-001-AC6): the one definition of the chain-file set.
   '^bin/chain-bytes-sha\.py$'
-  # The marker-only pull request gate (REQ-CHAIN-001-AC6, slice 4b-6): the script and its suite.
-  '^bin/marker-(pr-gate\.py|gate-test\.sh)$'
   # Release (PR 4): the six Witness-step scripts and the post-publish planner, the crane pin test, and the Release wiring and script tests with their judge.
   '^bin/release-(verify|apks|compare|publish|sign|signatures|stage|assets|postverify)\.sh$'
   '^bin/release-(tag-verify|candidate-compare|merge|merge-hotfix)(-test)?\.sh$'
@@ -186,8 +174,7 @@ ALLOW_PATTERNS=(
   '^VERSION$'
   '^\.github/policy/release_tag_signer$'
   '^bin/release-(postverify|metadata|layout|compare|gate)\.py$'
-  '^bin/chain-(install-crane|release-scripts|release-wiring|release-metadata|tag-grammar)-test\.sh$'
-  '^bin/chain-release-shape\.py$'
+  '^bin/chain-(install-crane|release-scripts|release-metadata|tag-grammar)-test\.sh$'
   '^bin/release-sign-verify\.sh$'
   '^bin/release-referrer-verify-test\.sh$'
   # The one Python test left under .github/agent/bin (the Gradle wrapper pins, REQ-SUP-001), and the suites under .github/agent/tests.
@@ -279,7 +266,6 @@ ALLOW_PATTERNS=(
   # The shared test library and the split build-chain tests.
   '^bin/melange-apko-lib\.sh$'
   '^bin/(build-helpers|refresh|create-hotfix|build-apk|assemble-image|archive)-test\.sh$'
-  '^bin/wolfi-refresh-wiring-test\.sh$'
   # OCI digest and network-probe tools.
   '^bin/(oci-digest|net-probe)\.py$'
   # The sandbox wall probe of the dry run (sandboxed-build rules 3, 5, 6): the probe, its offline test and its six test-only recipe templates.
@@ -311,8 +297,6 @@ ALLOW_PATTERNS=(
   # The release key page (docs/verify-key.md) is judged by bin/verify-key-page-test.sh, REQ-CHAIN-008.
   '^bin/verify-key-page-test\.sh$'
   '^bin/layout-archive(-test)?\.sh$'
-  # The suite that judges the full suite's wiring, REQ-CI-001.
-  '^bin/full-suite-wiring-test\.sh$'
   # REQ-REL-009: CI cuts a patch tag and the one release KMS key signs it: the tag signer, the tag jobs judge and their tests
   '^bin/tag-sign\.py$'
   '^bin/tag-sign-(prepare|kms|test)\.sh$'

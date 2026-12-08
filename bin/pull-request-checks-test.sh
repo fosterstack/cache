@@ -4,8 +4,7 @@
 # before it, six checks ran on the pull request itself, owner Nov 17 2026). Read from the PARSED workflow files:
 #   AC1  the jobs that run on the pull_request event (a workflow's `on:` keys and each job's `if` and `needs` decide) are
 #        none (no workflow other than ci.yml runs on pull requests, and ci.yml runs on push alone; scan.yml is gone); every job of ci.yml
-#        runs on push; the suites and acceptance.yml are called or run
-#        only by full-suite.yml, which has no pull_request or push trigger.
+#        runs on push; acceptance.yml is called alone.
 #   AC2  The pin-age pull-request scan was deleted. The chain has no dependency-review job.
 #   AC3  required-checks.json lists ci (amd64), ci (arm64) and candidate, each scoped to push, and none of the six old contexts, nor scan or reproducibility.
 # (marker-gate, the old pull-request job of ci.yml, is deleted.)
@@ -186,9 +185,6 @@ def judge_ac1(wfs):
         lost = set(wfs[f]["jobs"]) - runs_on(wfs[f], "push")
         if lost:
             bad.append("%s jobs that no longer run on push to main: %s" % (f, sorted(lost)))
-    fs = events_of(wfs["full-suite.yml"])
-    if fs & {"push", "pull_request"}:
-        bad.append("full-suite.yml has a push or pull_request trigger: %s" % sorted(fs))
     if events_of(wfs["acceptance.yml"]) != {"workflow_call"}:
         bad.append("acceptance.yml is not callable alone: %s" % sorted(events_of(wfs["acceptance.yml"])))
     return bad
@@ -230,8 +226,6 @@ for name, f, edit, want_bad in [
     ("ci-renamed", "ci.yml", "J['ci']['name'] = 'ci'", True),
     ("candidate-skipped-on-push", "ci.yml", "J['candidate']['if'] = \"github.event_name != 'push'\"", True),
     ("candidate-on-pull-request-only", "ci.yml", "J['candidate']['if'] = \"${{ github.event_name == 'pull_request' }}\"", True),
-    ("full-suite-on-pull-request", "full-suite.yml", "d['on']['pull_request'] = ''", True),
-    ("full-suite-on-push", "full-suite.yml", "d['on']['push'] = {'branches': ['main']}", True),
     ("acceptance-on-push", "acceptance.yml", "d['on']['push'] = {'branches': ['main']}", True),
     ("acceptance-on-pull-request", "acceptance.yml", "d['on']['pull_request'] = ''", True),
 ]:

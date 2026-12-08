@@ -292,11 +292,6 @@
           "rule": "witness-target",
           "text": "bash \"$@\" || rc=$?",
           "why": "REQ-CHAIN-004-AC2 (handoff 0713): the wrapped command is `bash STEP-SCRIPT`; the target is one of the arg_map scripts, bound by the stage line"
-        },
-        {
-          "rule": "script-name",
-          "text": "bin/chain-test-shape.py",
-          "why": "a comment naming the helper that judges this file's exact text; it is never run from here"
         }
       ]
     },
@@ -345,11 +340,6 @@
           "rule": "witness-target",
           "text": "bash \"$@\" || rc=$?",
           "why": "REQ-CHAIN-004-AC2: the wrapped command is `bash STEP-SCRIPT`; the target is one of the arg_map scripts, bound by the stage line"
-        },
-        {
-          "rule": "script-name",
-          "text": "bin/chain-test-shape.py",
-          "why": "a comment naming the judge of this file's exact text; it is never run from here"
         }
       ]
     },
@@ -553,42 +543,6 @@
           "line": "  [ \"${GITHUB_ACTIONS:-}\" = true ] || { echo \"refusing to delete tags outside GitHub Actions (run in a throwaway clone)\" >&2; exit 2; }",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; the same guard line as the snapshot apk scripts, indented inside the release-branch block)"
-        }
-      ]
-    },
-    {
-      "path": "bin/dependabot-reviewer-version.sh",
-      "tools": [
-        "bash",
-        "cd",
-        "cut",
-        "printf",
-        "sha256sum"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "prints the sha256 of the sha256sum lines of the three fixed files that decide the Dependabot reviewer's verdict and runs nothing else; it signs and writes nothing",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "if [ \"${1:-}\" = --files ]; then printf '%s\\n' \"${files[@]}\"; exit 0; fi",
-          "count": 1,
-          "why": "the array subscript is the fixed array files: `${files[@]}` is its expansion to the three literal paths listed at the top of the script, and nothing is substituted inside the brackets (REQ-CHAIN-001-AC1; reviewed line-bound waiver, the script is main's, kept as main wrote it)"
-        },
-        {
-          "rule": "script-name",
-          "text": "bin/dependabot-reviewer.py",
-          "why": "a file name in the list of files the version covers: sha256sum reads and hashes it, nothing starts it (python script)"
-        },
-        {
-          "rule": "script-name",
-          "text": ".github/policy/dependabot-reviewer-prompt.txt",
-          "why": "a file name in the list of files the version covers: sha256sum reads and hashes it, nothing starts it (prompt text)"
-        },
-        {
-          "rule": "script-name",
-          "text": ".github/policy/required-checks.json",
-          "why": "a file name in the list of files the version covers: sha256sum reads and hashes it, nothing starts it (policy file)"
         }
       ]
     },

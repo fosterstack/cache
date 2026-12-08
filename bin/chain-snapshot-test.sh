@@ -350,14 +350,25 @@ for label, args, stage, env in SUBCOMMANDS:
 with open(work + "/digests.json", "w") as f:
     json.dump({"image-production": "sha256:" + "a" * 64}, f)
 # ---- REAL git and REAL go: the tag lines of the snapshot apk scripts make Go stamp v0.0.0-rc.1 -------------------
-# Go stamps the highest semver tag at HEAD, so with v0.3.0 at HEAD the single line `git tag --force v0.0.0-rc.1 HEAD` still gives the stamp v0.3.0 and cache's
-# driver (which reads the buildinfo `mod` line) would refuse. The lines come from bin/chain-test-shape.py (SNAPSHOT_TAG_LINES, the same text the script judge
-# demands of the committed scripts) and run in a throw-away repository with a go.mod and a tiny main, whose
-# origin is a bare repository. Skipped (counted apart from the passes, so the total is
+# Go stamps the highest semver tag at HEAD, so with v0.3.0 at HEAD the single line
+# `git tag --force v0.0.0-rc.1 HEAD` still gives the stamp v0.3.0 and cache's
+# driver (which reads the buildinfo `mod` line) would refuse. The tag lines of bin/build-stage-snapshot-apk.sh and
+# bin/build-stage-snapshot-rebuild-apk.sh, read from those scripts, run in a throw-away repository with a go.mod and
+# a tiny main, whose origin is a bare repository. Skipped (counted apart from the passes, so the total is
 # stable) when go or git is missing; in CI a skip fails the suite.
-spec = importlib.util.spec_from_file_location("shape", root + "/bin/chain-test-shape.py")
-shape = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(shape)
+
+
+def tag_lines(script):
+    """The tag lines of a snapshot apk script, read from the script itself: from its GITHUB_ACTIONS guard to the end of
+    its leftover-tag check."""
+    lines = open(root + "/bin/" + script).read().splitlines()
+    start = next(i for i, l in enumerate(lines) if l.startswith('[ "${GITHUB_ACTIONS:-}"'))
+    end = next(i for i, l in enumerate(lines) if "HEAD carries the tag" in l)
+    return lines[start:end + 1]
+
+
+SNAPSHOT_TAG_LINES = tag_lines("build-stage-snapshot-apk.sh")
+REBUILD_TAG_LINES = tag_lines("build-stage-snapshot-rebuild-apk.sh")
 HAVE_TOOLS = shutil.which("go") is not None and shutil.which("git") is not None
 
 
@@ -422,9 +433,9 @@ def case_control():
     return version == "v0.3.0", "stamp %r (the control: the single tag line alone leaves the highest tag, v0.3.0, as the stamp)" % version
 
 
-def case_stamp():
+def case_stamp(lines=SNAPSHOT_TAG_LINES):
     clone, bare = make_repo("fix")
-    r = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, lines)
     version, rev, err = stamp(clone)
     head = git(clone, "rev-parse", "HEAD").stdout.strip()
     return (r.returncode == 0 and version == "v0.0.0-rc.1" and rev == head,
@@ -434,7 +445,7 @@ def case_stamp():
 def case_tags():
     clone, bare = make_repo("tags")
     git(clone, "tag", "v0.2.9")
-    r = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, SNAPSHOT_TAG_LINES)
     left = git(clone, "tag", "--points-at", "HEAD").stdout.split()
     return r.returncode == 0 and left == ["v0.0.0-rc.1"], "rc %s, tags at HEAD %s" % (r.returncode, left)
 
@@ -442,7 +453,7 @@ def case_tags():
 def case_remote():
     clone, bare = make_repo("remote")
     before = subprocess.run(["git", "ls-remote", "--tags", bare], capture_output=True, text=True).stdout
-    r = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, SNAPSHOT_TAG_LINES)
     after = subprocess.run(["git", "ls-remote", "--tags", bare], capture_output=True, text=True).stdout
     return r.returncode == 0 and before == after and "v0.3.0" in after and "v0.0.0-rc.1" not in after, "remote before %r after %r" % (before, after)
 
@@ -450,7 +461,7 @@ def case_remote():
 def case_nonv():
     clone, bare = make_repo("nonv")
     git(clone, "tag", "keep-me")
-    r = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, SNAPSHOT_TAG_LINES)
     left = sorted(git(clone, "tag", "--points-at", "HEAD").stdout.split())
     return (r.returncode != 0 and "keep-me" in r.stderr and "keep-me" in left and "v0.3.0" not in left,
             "rc %s, stderr %r, tags %s" % (r.returncode, r.stderr[:120], left))
@@ -458,8 +469,8 @@ def case_nonv():
 
 def case_rerun():
     clone, bare = make_repo("rerun")
-    first = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
-    second = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    first = run_lines(clone, SNAPSHOT_TAG_LINES)
+    second = run_lines(clone, SNAPSHOT_TAG_LINES)
     version, rev, err = stamp(clone)
     return first.returncode == 0 and second.returncode == 0 and version == "v0.0.0-rc.1", "rc %s %s, stamp %r" % (first.returncode, second.returncode, version)
 
@@ -472,7 +483,7 @@ def case_guard():
         git(clone, "tag", "keep-me")
         git(clone, "tag", "unpushed-local-v9.9.9")
         before = sorted(git(clone, "tag", "--points-at", "HEAD").stdout.split())
-        r = run_lines(clone, shape.SNAPSHOT_TAG_LINES, value)
+        r = run_lines(clone, SNAPSHOT_TAG_LINES, value)
         after = sorted(git(clone, "tag", "--points-at", "HEAD").stdout.split())
         if r.returncode != 2 or "outside GitHub Actions" not in r.stderr or before != after:
             problems.append("GITHUB_ACTIONS=%r -> rc %s, stderr %r, tags %s -> %s" % (value, r.returncode, r.stderr[:100], before, after))
@@ -483,7 +494,7 @@ def case_guard():
 
 def case_git_only():
     clone, bare = make_repo("gitonly")
-    r = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, SNAPSHOT_TAG_LINES)
     at_head = git(clone, "tag", "--points-at", "HEAD").stdout.split()
     remote = subprocess.run(["git", "ls-remote", "--tags", bare], capture_output=True, text=True).stdout
     good = r.returncode == 0 and at_head == ["v0.0.0-rc.1"] and "v0.3.0" in remote and "rc.1" not in remote
@@ -501,6 +512,7 @@ real("real git: outside GitHub Actions (unset, empty, false, FALSE, TRUE, 1, 'tr
      case_guard)
 real("real git and go: CONTROL - with only `git tag --force v0.0.0-rc.1 HEAD` and v0.3.0 at HEAD, Go's stamp is still v0.3.0 (the problem)", case_control)
 real("real git and go: the snapshot tag lines make the stamp v0.0.0-rc.1 and vcs.revision equal to HEAD, although v0.3.0 was at HEAD", case_stamp)
+real("real git and go: the same for the tag lines of the rebuild script", lambda: case_stamp(REBUILD_TAG_LINES))
 real("real git and go: after the lines HEAD carries only v0.0.0-rc.1 (v0.3.0 and v0.2.9 deleted locally)", case_tags)
 real("real git and go: the remote is untouched - v0.3.0 is still there, v0.0.0-rc.1 was never pushed", case_remote)
 real("real git and go: a non-v* tag at HEAD fails the lines naming it, and it is not deleted or restored", case_nonv)

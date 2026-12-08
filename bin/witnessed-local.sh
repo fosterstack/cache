@@ -15,7 +15,6 @@
 #  - Attestors: environment, git, material and product only (never github, whose record embeds the raw token, and never slsa: Sign's alone). The sensitive-key list keeps the
 #    token and credential variable names out of the record.
 #  - Witness runs from the repository root (no working-directory flag), so product subjects are named relative to it.
-# The exact text of this file is judged by bin/chain-test-shape.py (localhelper); change both together.
 set -euo pipefail
 step="$1"
 shift

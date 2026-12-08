@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-CHAIN-001-AC5
-# Offline half of the sandbox wall probe (sandboxed-build rules 3, 5 and 6; sibling of bin/chain-hostile-test.sh, the
-# static half of the hostile Build step). bin/chain-sandbox-probe.sh renders six test-only recipes
+# Offline half of the sandbox wall probe (sandboxed-build rules 3, 5 and 6; sibling of the
+# hostile Build step, bin/chain-hostile-step.sh). bin/chain-sandbox-probe.sh renders six test-only recipes
 # (build/probe/*.yaml.tmpl), runs each through the same sealed melange call as the apk build and judges by melange's
 # exit status alone: every attempt recipe is `if <attempt>; then exit 1; fi`, so a wall is held only when melange
 # exits 0. Here melange, unshare and sudo are stubs and the probe runs as a COPY in which exactly the lines ending in
