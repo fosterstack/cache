@@ -13,8 +13,7 @@ set -eo pipefail
 step_02() (
 set -euo pipefail
 
-# Builder for the static strace and a libc-less image used to PROVE
-# the tracer is truly static (pinned by digest, row 78).
+# Builder for the static strace; `file` PROVES the tracer is truly static.
 # strace release built from source, statically linked, so it can be
 # the entrypoint of the distroless (no libc) candidate image.
 STRACE_VER=6.9
@@ -35,11 +34,10 @@ fail() { echo "::error::$*" >&2; exit 1; }
 # get_static_strace
 # Build a statically-linked strace from pinned, checksum-verified
 # source in a pinned Alpine (musl) builder, write it to TRACE_BIN,
-# and PROVE it executes with no libc present by running `strace -V`
-# inside a distroless "static" image (the same class of image as the
-# candidate). Any failure fails the job (fail closed): a tracer that
-# cannot run in the candidate's environment would let the candidate
-# run untraced, which is precisely the audited gap.
+# and PROVE with `file` that it is statically linked, so it needs no libc
+# (the candidate has none). Any failure fails the job (fail closed): a
+# tracer that cannot run in the candidate's environment would let the
+# candidate run untraced, which is precisely the audited gap.
 # ------------------------------------------------------------------
 get_static_strace() {
   rm -rf "$TRACE_BIN" "$TRACE_OUT"
@@ -60,9 +58,12 @@ get_static_strace() {
   ' || fail "static strace build failed (checksum mismatch or build error) - failing closed"
   [ -s "$TRACE_BIN/strace" ] || fail "static strace binary not produced - failing closed"
   # PROOF the tracer needs no libc (the candidate has none): a dynamically linked binary fails here.
-  file "$TRACE_BIN/strace" | grep -q 'statically linked' ||
-    fail "the built strace is not statically linked - it is not usable as the candidate entrypoint (fail closed)"
-  echo "static tracer ready: $(file "$TRACE_BIN/strace")"
+  trace_kind=$(file -b "$TRACE_BIN/strace")
+  case $trace_kind in
+    *'statically linked'* | *'static-pie linked'*) ;;
+    *) fail "the built strace is not statically linked - it is not usable as the candidate entrypoint (fail closed)" ;;
+  esac
+  echo "static tracer ready: $trace_kind"
 }
 
 # ------------------------------------------------------------------

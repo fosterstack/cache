@@ -8,7 +8,8 @@
 #   persona-uat.py --mode rc --image REF@sha256:... --repo DIR --out DIR --tools FILE [--docker CMD] [--recipient
 #   CERT] --agent CMD [--port N]
 #   PERSONA TESTS RUN ONLY AT CODE PROMOTION, NEVER ON A TIMER (owner decision; the weekly run is deleted, `--mode weekly` is refused like any unknown mode, exit 2):
-#     --mode rc      the four personas gradle-platform-engineer, maven-jenkins-ci, readme-evaluator, on-call-engineer on the release candidate's image (crane pull + kind load);
+#     --mode rc      the four personas gradle-platform-engineer, maven-jenkins-ci, readme-evaluator, on-call-engineer on
+#                    the release candidate's image (skopeo copy + kind load);
 #                    The model variable is required (a missing one is a refused configuration, exit 2).
 #   env PERSONA_UAT_MODEL (required), PERSONA_UAT_TOKEN_BUDGET (default 400000)
 #   RESULTS STAY PRIVATE (amendment 0215): the driver makes NO gh call and opens NO issue (there is no --gh and no --publish); its stdout and stderr are ONLY one
@@ -760,7 +761,8 @@ elif a[:2] == ["delete", "cluster"]:
     noise("delete")
 if cfg.get("kind_hang") and a[:2] == ["create", "cluster"]:
     time.sleep(90)
-if a[:2] == ["load", "image-archive"]:       # rc mode only: the rc image goes into the node from the archive `crane pull` wrote
+# rc mode only: the rc image goes into the node from the archive `skopeo copy` wrote
+if a[:2] == ["load", "image-archive"]:
     if cfg.get("load_hang"):
         time.sleep(90)
     if cfg.get("load_fail"):
@@ -795,28 +797,35 @@ elif a[:2] == ["delete", "cluster"]:
         open(pn + "/tcp", "w").writelines(keep)
 sys.exit(0)
 PY
-cat >"$work/crane.tmpl" <<'PY'
+cat >"$work/skopeo.tmpl" <<'PY'
 #!/usr/bin/env python3
-# The recording `crane` of the job's PATH: `crane pull REF ARCHIVE` writes the archive file (so `kind load` can find it) and logs the call (argv, instant, whether the cluster
-# was up, the archive's directory mode) to host.log; crane_fail (prints the registry reference and the archive path on stdout and stderr, as the real one does) and crane_hang
-# are switched by host.cfg.
+# The recording `skopeo` of the job's PATH: `skopeo copy [--src-tls-verify=false] docker://REF
+# docker-archive:ARCHIVE:REPO:rc` writes the archive file (so `kind load` can find it) and logs the call (argv,
+# instant, whether the cluster was up, the archive's directory mode) to host.log; skopeo_fail (prints the registry
+# reference and the archive path on stdout and stderr, as the real one does) and skopeo_hang are switched by host.cfg.
 import json, os, sys, time
 D = "__DIR__"
 cfg = json.load(open(D + "/host.cfg"))
 a = sys.argv[1:]
-row = {"tool": "crane", "t": time.time(), "argv": a, "env": sorted(os.environ), "cwd": os.getcwd(), "alive": os.path.exists(D + "/alive")}
-if len(a) == 3 and a[0] == "pull":
-    arc = os.path.abspath(a[2]); row["archive"] = arc
+opts = [x for x in a[1:] if x.startswith("-")]
+pos = [x for x in a[1:] if not x.startswith("-")]
+ok = (a[:1] == ["copy"] and a[1:1 + len(opts)] == opts and set(opts) <= {"--src-tls-verify=false"} and len(pos) == 2
+      and pos[0].startswith("docker://") and pos[1].startswith("docker-archive:") and pos[1].endswith(":rc"))
+row = {"tool": "skopeo", "t": time.time(), "argv": a, "env": sorted(os.environ), "cwd": os.getcwd(),
+       "alive": os.path.exists(D + "/alive")}
+if ok:
+    arc = os.path.abspath(pos[1][len("docker-archive:"):].split(":", 1)[0]); row["archive"] = arc
     row["dir_mode"] = oct(os.stat(os.path.dirname(arc)).st_mode & 0o7777) if os.path.isdir(os.path.dirname(arc)) else None
 open(D + "/host.log", "a").write(json.dumps(row) + "\n")
-if cfg.get("crane_hang"):
+if cfg.get("skopeo_hang"):
     time.sleep(90)
-if cfg.get("crane_fail"):
-    t = "Error: pulling %s: GET https://%s/v2/: connection refused (writing %s)\n" % (a[1], a[1].split("/")[0], a[2])
+if cfg.get("skopeo_fail"):
+    t = "FATA[0000] initializing source %s: connection refused (writing %s)\n" % (pos[0] if ok else a, a[-1])
     sys.stdout.write(t); sys.stderr.write(t); sys.exit(1)
-if len(a) != 3 or a[0] != "pull":
-    sys.stderr.write("crane: only `pull REF ARCHIVE` is modelled\n"); sys.exit(2)
-open(a[2], "w").write("RC-IMAGE-ARCHIVE-BYTES")
+if not ok:
+    sys.stderr.write("skopeo: only `copy [--src-tls-verify=false] docker://REF docker-archive:ARCHIVE:REPO:rc`"
+                     " is modelled\n"); sys.exit(2)
+open(row["archive"], "w").write("RC-IMAGE-ARCHIVE-BYTES")
 sys.exit(0)
 PY
 cat >"$work/kubectl.tmpl" <<'PY'
@@ -1019,7 +1028,9 @@ if verb != "apply":
     row["manifests"] = []
 finish(0)
 PY
-# mkhost <case dir>: the per-case HOSTBIN (kind, kubectl, crane) and host.cfg from CRANE_FAIL, CRANE_HANG, LOAD_FAIL, LOAD_HANG (rc mode: `crane pull`, `kind load image-archive`), KIND_FAIL, KUBECTL_FAIL_MATCH, KIND_PORT (default 18090), KIND_PROCNET
+# mkhost <case dir>: the per-case HOSTBIN (kind, kubectl, skopeo) and host.cfg from SKOPEO_FAIL, SKOPEO_HANG,
+# LOAD_FAIL, LOAD_HANG (rc mode: `skopeo copy`, `kind load image-archive`), KIND_FAIL, KUBECTL_FAIL_MATCH, KIND_PORT
+# (default 18090), KIND_PROCNET
 mkhost() {
   local d=$1; mkdir -p "$d/hostbin"; : >"$d/host.log"
   printf '#!/bin/sh\necho "$*" >>"%s/gh.log"\necho "gh: the persona UAT must never call gh" >&2\nexit 1\n' "$d" >"$d/hostbin/gh"; chmod +x "$d/hostbin/gh"; : >"$d/gh.log"
@@ -1046,10 +1057,19 @@ os.execv(REAL, [REAL] + sys.argv[1:])
 """)
 os.chmod(d + "/hostbin/openssl", 0o755); open(d + "/openssl.log", "w").close()
 PYO
-  sed "s#__DIR__#$d#" "$work/kind.tmpl" >"$d/hostbin/kind"; sed "s#__DIR__#$d#" "$work/kubectl.tmpl" >"$d/hostbin/kubectl"; sed "s#__DIR__#$d#" "$work/crane.tmpl" >"$d/hostbin/crane"; chmod +x "$d/hostbin/kind" "$d/hostbin/kubectl" "$d/hostbin/crane"
-  python3 - "$d/host.cfg" "${KIND_FAIL:-}" "${KUBECTL_FAIL_MATCH:-}" "${KIND_PORT:-18090}" "${KIND_PROCNET:-}" "${KIND_DELETE_FAIL:-}" "${KIND_HANG:-}" "${KIND_TOKEN_LIFETIME:-}" "${KIND_API_AUD:-}" "${KIND_NODE_READY:-}" "${CRANE_FAIL:-}" "${CRANE_HANG:-}" "${LOAD_FAIL:-}" "${LOAD_HANG:-}" <<'PYC'
+  sed "s#__DIR__#$d#" "$work/kind.tmpl" >"$d/hostbin/kind"; \
+  sed "s#__DIR__#$d#" "$work/kubectl.tmpl" >"$d/hostbin/kubectl"; \
+  sed "s#__DIR__#$d#" "$work/skopeo.tmpl" >"$d/hostbin/skopeo"; \
+  chmod +x "$d/hostbin/kind" "$d/hostbin/kubectl" "$d/hostbin/skopeo"
+  python3 - "$d/host.cfg" "${KIND_FAIL:-}" "${KUBECTL_FAIL_MATCH:-}" "${KIND_PORT:-18090}" "${KIND_PROCNET:-}" \
+    "${KIND_DELETE_FAIL:-}" "${KIND_HANG:-}" "${KIND_TOKEN_LIFETIME:-}" "${KIND_API_AUD:-}" "${KIND_NODE_READY:-}" \
+    "${SKOPEO_FAIL:-}" "${SKOPEO_HANG:-}" "${LOAD_FAIL:-}" "${LOAD_HANG:-}" <<'PYC'
 import json, sys
-json.dump({"kind_fail": sys.argv[2], "kubectl_fail_match": sys.argv[3], "kind_port": int(sys.argv[4]), "procnet": sys.argv[5], "kind_delete_fail": sys.argv[6], "kind_hang": sys.argv[7], "token_lifetime": sys.argv[8], "api_aud": sys.argv[9], "node_ready_delay": sys.argv[10], "crane_fail": sys.argv[11], "crane_hang": sys.argv[12], "load_fail": sys.argv[13], "load_hang": sys.argv[14]}, open(sys.argv[1], "w"))
+json.dump({"kind_fail": sys.argv[2], "kubectl_fail_match": sys.argv[3],
+    "kind_port": int(sys.argv[4]), "procnet": sys.argv[5], "kind_delete_fail": sys.argv[6],
+    "kind_hang": sys.argv[7], "token_lifetime": sys.argv[8], "api_aud": sys.argv[9], "node_ready_delay": sys.argv[10],
+    "skopeo_fail": sys.argv[11], "skopeo_hang": sys.argv[12], "load_fail": sys.argv[13],
+    "load_hang": sys.argv[14]}, open(sys.argv[1], "w"))
 PYC
 }
 # The driver makes NO gh call and opens NO issue (results stay private): a recording `gh` is first on every run's PATH (hostbin) and any call is a failure.
@@ -1430,7 +1450,7 @@ assert sorted(r["persona"] for r in rows) == sorted(sys.argv[2].split()), [r["pe
 PY
 # --- 0486 (advisor Oct 17; amended for REQ-UAT-001-AC1): --mode rc means something. A release candidate is exercised before anything is signed or published, so rc runs the FOUR personas whose job can
 # be done against an unsigned, unpublished candidate (the Gradle platform engineer, the Maven CI user on Jenkins, the README evaluator and the on-call engineer, whose cluster gets the rc image
-# by `crane pull` + `kind load`); the compliance reviewer is gone (it needed a signed, published release); persona
+# by `skopeo copy` + `kind load`); the compliance reviewer is gone (it needed a signed, published release); persona
 # runs happen at code promotion only (never on a timer: there is no weekly run); one fixed list in the driver, no flag
 run rc3 '{}' rc
 CASE="rc exits 0 with four personas"; check test "$rc" -eq 0
@@ -1721,10 +1741,11 @@ def issued(d):
 def kind(d):
     return [r for r in rows(d) if r["tool"] == "kind"]
 def allrows(d):
-    """every host call in the order it was made (kind, kubectl, crane)"""
-    return [r for r in (json.loads(l) for l in open(d + "/host.log") if l.strip()) if r["tool"] in ("kind", "kubectl", "crane")]
-def crane(d):
-    return [r for r in allrows(d) if r["tool"] == "crane"]
+    """every host call in the order it was made (kind, kubectl, skopeo)"""
+    return [r for r in (json.loads(l) for l in open(d + "/host.log") if l.strip())
+            if r["tool"] in ("kind", "kubectl", "skopeo")]
+def skopeo(d):
+    return [r for r in allrows(d) if r["tool"] == "skopeo"]
 def loads(d):
     return [r for r in kind(d) if r["argv"][:2] == ["load", "image-archive"]]
 def kubectl(d):
@@ -1842,29 +1863,35 @@ assert o["--image"] == knd, a
 assert re.fullmatch(r"[a-z][a-z0-9-]{2,30}", o["--name"]), a
 assert o["--kubeconfig"].startswith("/"), a
 PY
-# --- rc mode only (REQ-UAT-001-AC1): the rc image goes into the on-call engineer's kind node with exactly two host calls, `crane pull <REPO>:rc <ARCHIVE>` then
+# --- rc mode only (REQ-UAT-001-AC1): the rc image goes into the on-call engineer's kind node with exactly two host
+# calls, `skopeo copy docker://<ref> docker-archive:<ARCHIVE>:<REPO>:rc` then
 # `kind load image-archive <ARCHIVE> --name <the create name>`, after `kind create cluster` returned and before the persona's request; <REPO> is --image up to its @sha256 part;
 # <ARCHIVE> lies in the driver-private cluster directory (the admin kubeconfig's) and is gone when the run ends.
-CASE="rc image into the node: exactly one 'crane pull <REPO>:rc <ARCHIVE>' (REPO = the --image reference without @sha256:...), then exactly one 'kind load image-archive <ARCHIVE> --name <the create name>', both after 'kind create cluster' and before the persona starts, in that order, nothing else"
+CASE="rc image into the node: exactly one 'skopeo copy' to 'docker-archive:<ARCHIVE>:<REPO>:rc' (REPO = \
+the --image reference without @sha256:...), then exactly one 'kind load image-archive <ARCHIVE> \
+--name <the create name>', both after 'kind create cluster' and before the persona starts, in that \
+order, nothing else"
 check python3 - "$work/rc3" "$work" "$IMG" <<'PY'
 import json, sys
 sys.path.insert(0, sys.argv[2]); import kh
 d, img = sys.argv[1], sys.argv[3]
 repo = img.split("@sha256:")[0]
 assert repo == "ghcr.io/example/cache", repo
-cr, ld = kh.crane(d), kh.loads(d)
+cr, ld = kh.skopeo(d), kh.loads(d)
 assert len(cr) == 1 and len(ld) == 1, (cr, ld)
 c = kh.create(d)
 name = c["argv"][c["argv"].index("--name") + 1]
-arc = cr[0]["argv"][2]
-assert cr[0]["argv"] == ["pull", repo + ":rc", arc], cr[0]["argv"]
+arc = cr[0]["archive"]
+av = cr[0]["argv"]
+assert av[0] == "copy" and len(av) in (3, 4) and av[1:-2] in ([], ["--src-tls-verify=false"]), av
+assert av[-2].startswith("docker://") and av[-1] == "docker-archive:" + arc + ":" + repo + ":rc", av
 assert ld[0]["argv"] == ["load", "image-archive", arc, "--name", name], ld[0]["argv"]
 assert arc.startswith("/"), arc
 rows = kh.allrows(d)
-i_create, i_crane, i_load = rows.index(c), rows.index(cr[0]), rows.index(ld[0])
-assert i_create < i_crane < i_load, (i_create, i_crane, i_load)
+i_create, i_skopeo, i_load = rows.index(c), rows.index(cr[0]), rows.index(ld[0])
+assert i_create < i_skopeo < i_load, (i_create, i_skopeo, i_load)
 assert cr[0]["alive"] and ld[0]["alive"], "the cluster was not up when the image was put into it"
-assert ld[0]["archive_exists"], "kind load found no archive: crane pull must have written it first"
+assert ld[0]["archive_exists"], "kind load found no archive: skopeo copy must have written it first"
 t0 = [json.loads(l) for l in open(d + "/timing.log") if '"on-call-engineer"' in l][0]["t0"]
 assert ld[0]["t"] < t0, "the image was loaded after the persona started"
 dels = [r for r in kh.kind(d) if r["argv"][:2] == ["delete", "cluster"]]
@@ -1875,10 +1902,11 @@ check python3 - "$work/rc3" "$work" "$repo" <<'PY'
 import json, os, sys
 sys.path.insert(0, sys.argv[2]); import kh
 d = sys.argv[1]
-arc = os.path.realpath(kh.crane(d)[0]["argv"][2])
+arc = os.path.realpath(kh.skopeo(d)[0]["archive"])
 kc = os.path.realpath(kh.create(d)["kc"])
 assert os.path.dirname(arc) == os.path.dirname(kc), (arc, kc)
-assert int(kh.crane(d)[0]["dir_mode"], 8) & 0o77 == 0 or int(kh.create(d)["dir_mode"], 8) & 0o77 == 0, "the cluster directory is open to others"
+assert int(kh.skopeo(d)[0]["dir_mode"], 8) & 0o77 == 0 or int(kh.create(d)["dir_mode"], 8) & 0o77 == 0, \
+       "the cluster directory is open to others"
 for r in kh.persona_row(d, "on-call-engineer") + kh.persona_row(d, "gradle-platform-engineer") + kh.persona_row(d, "readme-evaluator"):
     assert not arc.startswith(os.path.realpath(r["request"]["docs_dir"]) + os.sep), ("inside a sandbox", arc)
 assert not arc.startswith(os.path.realpath(d + "/out") + os.sep), "inside the public output directory"
@@ -1890,7 +1918,7 @@ check python3 - "$work/rc3" "$work" <<'PY'
 import glob, json, os, sys
 sys.path.insert(0, sys.argv[2]); import kh
 d = sys.argv[1]
-arc = kh.crane(d)[0]["argv"][2]
+arc = kh.skopeo(d)[0]["archive"]
 blobs = [open(d + "/docker.log").read(), open(d + "/log").read(), open(d + "/stdout").read(), open(d + "/stderr").read()]
 blobs += [open(f, errors="replace").read() for f in glob.glob(d + "/out/*") + glob.glob(d + "/plain/*")]
 for b in blobs:
@@ -3713,7 +3741,9 @@ seg_on
 mkdir -p "$work/pathA" "$work/optional"; : >"$work/optional/log"; : >"$work/optional/docker.log"
 echo '{"maven-jenkins-ci":{"findings":[{"kind":"friction","text":"a step is confusing"}]}}' >"$work/optional/plan.json"
 sed "s#__LOG__#$work/optional/docker.log#" "$work/docker.tmpl" >"$work/pathA/docker"; chmod +x "$work/pathA/docker"
-mkhost "$work/optional"; cp "$work/optional/hostbin/kind" "$work/optional/hostbin/kubectl" "$work/optional/hostbin/crane" "$work/optional/hostbin/gh" "$work/optional/hostbin/openssl" "$work/pathA/"
+mkhost "$work/optional"; \
+  cp "$work/optional/hostbin/kind" "$work/optional/hostbin/kubectl" "$work/optional/hostbin/skopeo" \
+  "$work/optional/hostbin/gh" "$work/optional/hostbin/openssl" "$work/pathA/"
 rc=0
 env -u PERSONA_UAT_TOKEN_BUDGET PATH="$work/pathA:$PATH" GITHUB_RUN_ID=4242 \
   PERSONA_UAT_MODEL=M1 python3 "$driver" --mode rc --image "$IMG" --repo "$repo" --out "$work/optional/out" \
@@ -4314,18 +4344,19 @@ assert "Traceback" not in open(d + "/stderr").read()
 assert "on-call-engineer" not in [json.loads(l)["persona"] for l in open(d + "/log")] and len(open(d + "/log").read().splitlines()) == 3
 assert "did not run" in open(sys.argv[2] + "/on-call-engineer.report.md").read().lower()
 PY
-# rc mode: `crane pull` or `kind load` fails or hangs: the on-call engineer does not run, exactly as after a failed `kind create cluster` (blocking "did not run", the cluster is still
+# rc mode: `skopeo copy` or `kind load` fails or hangs: the on-call engineer does not run, exactly as after a failed
+# `kind create cluster` (blocking "did not run", the cluster is still
 # deleted, the run ends non-zero), and the public log names no registry reference and no path
-CRANE_FAIL=1 run rccranefail '{}' rc
-echo "$rc" >"$work/rccranefail/rc"; echo "$RUNSECS" >"$work/rccranefail/runsecs"
+SKOPEO_FAIL=1 run rcskopeofail '{}' rc
+echo "$rc" >"$work/rcskopeofail/rc"; echo "$RUNSECS" >"$work/rcskopeofail/runsecs"
 LOAD_FAIL=1 run rcloadfail '{}' rc
 echo "$rc" >"$work/rcloadfail/rc"; echo "$RUNSECS" >"$work/rcloadfail/runsecs"
-CRANE_HANG=1 READY_TIMEOUT=2 RUN_TIMEOUT=60 run rccranehang '{}' rc
-echo "$rc" >"$work/rccranehang/rc"; echo "$RUNSECS" >"$work/rccranehang/runsecs"
+SKOPEO_HANG=1 READY_TIMEOUT=2 RUN_TIMEOUT=60 run rcskopeohang '{}' rc
+echo "$rc" >"$work/rcskopeohang/rc"; echo "$RUNSECS" >"$work/rcskopeohang/runsecs"
 LOAD_HANG=1 READY_TIMEOUT=2 RUN_TIMEOUT=60 run rcloadhang '{}' rc
 echo "$rc" >"$work/rcloadhang/rc"; echo "$RUNSECS" >"$work/rcloadhang/runsecs"
 RCP="gradle-platform-engineer maven-jenkins-ci readme-evaluator on-call-engineer"
-for name in rccranefail rcloadfail rccranehang rcloadhang; do
+for name in rcskopeofail rcloadfail rcskopeohang rcloadhang; do
   CASE="rc ($name): the on-call persona did not run (blocking 'did not run', no agent for it, no apply and no token), the other three ran, the cluster is deleted, the admin kubeconfig and the archive are gone, no traceback"
   check python3 - "$work/$name" "$work" "$(out $name)" <<'PY'
 import json, os, sys
@@ -4341,21 +4372,22 @@ c = kh.create(d)
 name = c["argv"][c["argv"].index("--name") + 1]
 dels = [r for r in kh.kind(d) if r["argv"][:2] == ["delete", "cluster"] and name in r["argv"]]
 assert len(dels) == 1 and not os.path.exists(c["kc"]), ("the cluster or its admin kubeconfig is left behind", [r["argv"] for r in kh.kind(d)])
-for r in kh.crane(d):
-    assert not os.path.exists(r["argv"][2]), "the archive is left behind"
+for r in kh.skopeo(d):
+    assert not os.path.exists(r["archive"]), "the archive is left behind"
 assert "Traceback" not in open(d + "/stderr").read(), open(d + "/stderr").read()[-600:]
 PY
   CASE="rc ($name): the run ends non-zero"; check test "$(cat "$work/$name/rc" 2>/dev/null || echo 1)" -ne 0
   CASE="rc ($name): the public log is ONLY the pass/fail lines of the four rc personas: no registry reference, no archive path, no tool output"; check publiclog "$name" "$RCP"
 done
-CASE="rc (rccranefail): 'kind load' is never run when 'crane pull' failed"
-check python3 - "$work/rccranefail" "$work" <<'PY'
+CASE="rc (rcskopeofail): 'kind load' is never run when 'skopeo copy' failed"
+check python3 - "$work/rcskopeofail" "$work" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[2]); import kh
-assert len(kh.crane(sys.argv[1])) == 1 and kh.loads(sys.argv[1]) == []
+assert len(kh.skopeo(sys.argv[1])) == 1 and kh.loads(sys.argv[1]) == []
 PY
-CASE="rc (rccranehang, rcloadhang): a hung 'crane pull' or 'kind load' is bounded (the fakes hang 90s, past the 60s run timeout): the run ends in under 45s"
-check python3 - "$work/rccranehang/runsecs" "$work/rcloadhang/runsecs" <<'PY'
+CASE="rc (rcskopeohang, rcloadhang): a hung 'skopeo copy' or 'kind load' is bounded (the fakes hang 90s, \
+past the 60s run timeout): the run ends in under 45s"
+check python3 - "$work/rcskopeohang/runsecs" "$work/rcloadhang/runsecs" <<'PY'
 import sys
 for f in sys.argv[1:]:
     assert int(open(f).read()) < 45, (f, "the driver waited for a hung host call")
