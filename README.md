@@ -10,7 +10,7 @@ FosterStack Cache is a self-hosted, drop-in remote build cache for **Gradle**. I
 
 It ships as a single static binary or a minimal container image, and it is MIT-licensed. It is built to run inside a secured boundary; see [Security and privacy](#security-and-privacy).
 
-Moving off Gradle's Develocity Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
+Moving off Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
 
 ## Quickstart (Docker)
 
@@ -30,9 +30,9 @@ curl localhost:8080/healthz   # -> ok
 
 The port is open to this machine only. To serve other machines, turn on Basic Auth first: see [One-command Docker deploy](docs/docker-deploy.md).
 
-Replace `vX.Y.Z` with a version number. The badge above shows the current version. To pin by digest, see [Upgrading and pinning](docs/upgrading.md).
+Replace `vX.Y.Z` with a version number. The badge above shows the current version, and [Upgrading and pinning](docs/upgrading.md) covers pinning by digest.
 
-The same images, with the same digests, are also at `docker.io/fosterstack/cache`. GHCR (GitHub Container Registry) is the main home. If Docker Hub's pull limits block you, sign in or pull from GHCR.
+The same images, with the same digests, are also at `docker.io/fosterstack/cache`. GHCR is the main home. If Docker Hub's pull limits block you, sign in or pull from GHCR.
 
 That's the whole install. There is no registration, no waitlist and no license key. Pull, run, and point your build tool at it.
 
@@ -88,7 +88,7 @@ We track the roadmap in this repository's issues, where you can also argue with 
 | FIPS binaries (`fscache-fips`) | `linux/amd64`, `linux/arm64` |
 | Container images (production, `-fips`) | multi-arch: `linux/amd64` + `linux/arm64` |
 
-There are no macOS or Windows binaries, because this is a server that runs next to your CI runners. On a Mac, run the container image. `docker pull` picks the right architecture by itself, on an Apple Silicon Mac as on an AWS Graviton server. To develop on Windows, use WSL2. For which archive to download and a systemd unit, see [docs/install.md](docs/install.md).
+There are no macOS or Windows binaries, because this is a server that runs next to your CI runners. On a Mac, run the container image: `docker pull` picks the right architecture by itself on Apple Silicon and Graviton. To develop on Windows, use WSL2. For which archive to download and a systemd unit, see [docs/install.md](docs/install.md).
 
 ### Image variants
 
@@ -99,7 +99,7 @@ There are no macOS or Windows binaries, because this is a server that runs next 
 
 Both images hold only the `fscache` binary and the few packages it needs (base layout, time zone data). There is no base image, no CA certificate bundle, no shell to exec into and no package manager. There is no debug image. The server can't verify any outside certificate; it serves HTTPS from the certificate and key you give it. To troubleshoot, attach a second container ([below](#debugging-a-running-container)). More in [the image tags](docs/docker-deploy.md#platforms-and-multi-arch-images).
 
-The `-fips` build uses the Go Cryptographic Module, validated under CMVP certificate #5247. CMVP is the US and Canadian government program that tests cryptographic modules. Our base operating system, Wolfi, is not a platform the certificate names, so how far the validation reaches on our images is a question [docs/fips.md](docs/fips.md) answers in full.
+The `-fips` build uses the Go Cryptographic Module, validated under CMVP certificate #5247. Our base operating system, Wolfi, is not a platform the certificate names, so how far the validation reaches on our images is a question [docs/fips.md](docs/fips.md) answers in full.
 
 ## Debugging a running container
 
@@ -115,7 +115,7 @@ wget -qO- http://127.0.0.1:8080/healthz
 
 The pod's network is shared, so `127.0.0.1:8080` is the cache. The debug container runs with the pod's security context, which in our [Deployment](docs/kubernetes.md) is non-root, so it can't install packages. Bring an image that already has what you need.
 
-**Docker.** Start a tools container that shares the cache container's network and process namespaces. This works on any Docker, with no paid Docker plan and no sign-in:
+**Docker.** Start a tools container that shares the cache container's network and process namespaces. This works on any Docker, with no plan or sign-in:
 
 ```sh
 docker run --rm -it --network=container:<name> --pid=container:<name> \

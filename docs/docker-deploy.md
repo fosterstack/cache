@@ -214,7 +214,7 @@ docker manifest inspect ghcr.io/fosterstack/cache:latest \
 # linux/arm64
 ```
 
-The list this command reads (the image index) also holds one more entry per platform: our VEX attestation, a signed statement of which known vulnerabilities do not affect the image. It shows as `unknown/unknown`, and the `jq` filter above leaves it out. You need do nothing with it here. The image signature, and the attestation that carries our release manifest, are stored against each image's digest. SBOMs and provenance are files on the GitHub release: see [Verify a release](verify-release.md).
+The index also holds one VEX attestation entry per platform, which lists as `unknown/unknown` and which the filter leaves out. The image signature and release-manifest attestation are stored against each image digest. SBOMs and provenance are files on the GitHub release: see [Verify a release](verify-release.md).
 
 | Tag | What it is |
 |---|---|
