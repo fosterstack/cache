@@ -5,9 +5,8 @@
 # that make git sign with an X.509 certificate (gpg.format=x509, gpg.x509.program). No tracked file that is code, a
 # workflow or policy names one (the two detectors below excepted): not an installer entry, a pinned version, a
 # workflow step, a policy row, a verifier route or a tool list. Tests and documents may still say the words (this
-# test, the tests that prove a keyless signature is refused, the history in docs/). Who creates, signs and pushes a tag is the
-# release judges' job (bin/chain-release-shape.py); here: since REQ-REL-017 the owner signs the tag and release.yml runs only on it, so no job of release.yml
-# signs a tag or names a keyless tag signer.
+# test, the tests that prove a keyless signature is refused, the history in docs/). Here: since REQ-REL-017 the owner signs the tag and
+# release.yml runs only on it, so no job of release.yml signs a tag or names a keyless tag signer.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 python3 -I - "$root" <<'PY'
@@ -60,10 +59,9 @@ for form in ("git config gpg.format 'x509'", 'git config gpg.format "x509"', "gi
 check(not names_signer("git tag -s v1 with gpg.format=ssh and a signing key"),
       "the scan does not flag an SSH-signed tag")
 
-# two files keep the words on purpose, because they DETECT them: the signer table that makes any use of gitsign in
-# a chain file an unlisted signer (bin/chain-test-signers.json), the shape judge's list of signing words
-# (bin/chain-check-shape.py)
-DETECTORS = {"bin/chain-test-signers.json", "bin/chain-check-shape.py"}
+# one file keeps the words on purpose, because it DETECTS them: the signer table that makes any use of gitsign in
+# a chain file an unlisted signer (bin/chain-test-signers.json)
+DETECTORS = {"bin/chain-test-signers.json"}
 hits = {}
 for f in files:
     if not f or SKIP.search(f) or f in DETECTORS:

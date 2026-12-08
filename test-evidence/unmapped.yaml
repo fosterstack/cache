@@ -125,3 +125,145 @@ unmapped:
     reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
   - ac: REQ-REL-004-AC12
     reason: "left cache on Dec 7 2026: its subject, the daily rescan workflow, is deleted; the rule lives on in cache-internal's README, not in this repository"
+  - ac: REQ-REL-004-AC13
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-011-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-013-AC6
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-007-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-007-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-007-AC3
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-007-AC4
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-008-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-008-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-010-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-010-AC4
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC3
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC4
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC6
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC7
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC8
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC9
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-001-AC7
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-002-AC4
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-004-AC11
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-005-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-005-AC5
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-005-AC6
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-004-AC14
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-004-AC16
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-004-AC17
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-004-AC18
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-004-AC19
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-006-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-006-AC8
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-006-AC10
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-006-AC13
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-006-AC14
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-007-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-007-AC3
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-007-AC11
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-007-AC13
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-007-AC18
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC5
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC15
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC24
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC25
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC26
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC27
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC28
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC29
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC31
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC34
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC44
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-001-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-001-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-001-AC3
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-001-AC4
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-005-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-005-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-005-AC5
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-005-AC6
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-005-AC7
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC11
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC16
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC17
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC18
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-018-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-018-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-018-AC3
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-018-AC11
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-018-AC12
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"

@@ -3,8 +3,7 @@
 # workflow handles them. So: dependabot-auto-merge.yml and dependabot-reviewer.yml are gone, with the screen script
 # only they used. The records sweep went with the old auditor (Dec 7 2026); .github/dependabot.yml keeps exactly its
 # five update entries, names no target-branch but develop and no longer claims a deleted workflow; no workflow file
-# names either deleted workflow. What the audit-record gate still uses (the reviewer program, its version script, its
-# prompt) stays.
+# names either deleted workflow. The reviewer program, its version script and its prompt are gone with them.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 # the agent folder's name is split so this file does not refer to that folder (the layout check)
@@ -14,13 +13,9 @@ ok() { echo "ok:   $1"; pass=$((pass+1)); }
 no() { echo "FAIL: $1"; fail=$((fail+1)); }
 
 for f in .github/workflows/dependabot-auto-merge.yml .github/workflows/dependabot-reviewer.yml \
-    bin/dependabot-screen.sh; do
-  if [ -e "$f" ]; then no "$f still exists"; else ok "$f is gone"; fi
-done
-for f in bin/dependabot-reviewer.py bin/dependabot-reviewer-version.sh \
+    bin/dependabot-screen.sh bin/dependabot-reviewer.py bin/dependabot-reviewer-version.sh \
     .github/policy/dependabot-reviewer-prompt.txt; do
-  if [ -f "$f" ]; then ok "$f stays (the audit-record gate uses it)"
-  else no "$f is missing: the audit-record gate still uses it"; fi
+  if [ -e "$f" ]; then no "$f still exists"; else ok "$f is gone"; fi
 done
 
 names='dependabot-reviewer|dependabot-auto-merge'
@@ -52,9 +47,6 @@ PY
 else no "dependabot.yml: $out"; fi
 
 # the policy and record files no longer point at a deleted file
-if grep -q 'dependabot-reviewer\.yml' .github/policy/id-token-jobs.json; then
-  no "id-token-jobs.json still has an entry for dependabot-reviewer.yml"
-else ok "id-token-jobs.json has no entry for dependabot-reviewer.yml"; fi
 if grep -q 'dependabot-reviewer\.yml' .github/policy/chain-scripts.json; then
   no "chain-scripts.json still lists .github/workflows/dependabot-reviewer.yml"
 else ok "chain-scripts.json does not list the deleted workflow"; fi

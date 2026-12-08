@@ -351,13 +351,28 @@ with open(work + "/digests.json", "w") as f:
     json.dump({"image-production": "sha256:" + "a" * 64}, f)
 # ---- REAL git and REAL go: the tag lines of the snapshot apk scripts make Go stamp v0.0.0-rc.1 -------------------
 # Go stamps the highest semver tag at HEAD, so with v0.3.0 at HEAD the single line `git tag --force v0.0.0-rc.1 HEAD` still gives the stamp v0.3.0 and cache's
-# driver (which reads the buildinfo `mod` line) would refuse. The lines come from bin/chain-test-shape.py (SNAPSHOT_TAG_LINES, the same text the script judge
-# demands of the committed scripts) and run in a throw-away repository with a go.mod and a tiny main, whose
+# driver (which reads the buildinfo `mod` line) would refuse. The lines (SNAPSHOT_TAG_LINES, below) run in a throw-away repository with a go.mod and a tiny main, whose
 # origin is a bare repository. Skipped (counted apart from the passes, so the total is
 # stable) when go or git is missing; in CI a skip fails the suite.
-spec = importlib.util.spec_from_file_location("shape", root + "/bin/chain-test-shape.py")
-shape = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(shape)
+SNAPSHOT_VERSION = "0.0.0-rc.1"
+SNAPSHOT_TAG = "v" + SNAPSHOT_VERSION
+
+# cache's driver (rule 24) accepts a binary only when its Go build stamp is exactly v<version> and vcs.revision is the source HEAD, so an untagged commit
+# (a pseudo-version) is refused. The snapshot apk script therefore makes a LOCAL lightweight tag at HEAD in the job's own checkout and never pushes it.
+# ADVISOR RULING (Oct 9): a v* tag that HEAD already carries in snapshot mode (scan.yml also runs on a push of a v* tag) is ACCEPTED: nothing is refused. But
+# Go stamps the HIGHEST semver tag at HEAD (probe: with v0.3.0 at HEAD, `git tag --force v0.0.0-rc.1 HEAD` still gives the stamp v0.3.0, and cache's
+# driver reads the buildinfo `mod` line and would refuse). So the script first DELETES every other local v* tag that points at HEAD (git tag -d in the
+# job's own checkout; nothing is pushed, fetched or restored, and no ref of the remote is touched), then makes v0.0.0-rc.1, then refuses, naming the tag, if HEAD still carries any
+# tag other than v0.0.0-rc.1 (a non-v* tag is not ours to delete). The real-Go proof is in bin/chain-snapshot-test.sh.
+# GUARD (advisor, Oct 9 night): deleting tags is destructive on a developer's clone (an unpushed local tag would be lost), so outside GitHub Actions the script
+# refuses, before any `git tag`, and exits 2 naming the reason. A local run belongs in a throwaway clone, where GITHUB_ACTIONS=true can be set on purpose.
+SNAPSHOT_TAG_GUARD = ('[ "${GITHUB_ACTIONS:-}" = true ] || { echo "refusing to delete tags outside GitHub Actions (run in a throwaway clone)" >&2; exit 2; }')
+SNAPSHOT_TAG_DELETE = ("for t in $(git tag --list 'v*' --points-at HEAD); do [ \"$t\" = %s ] || git tag -d \"$t\" > /dev/null; done" % SNAPSHOT_TAG)
+SNAPSHOT_TAG_LINE = "git tag --force %s HEAD" % SNAPSHOT_TAG
+SNAPSHOT_TAG_CHECK = ("if git tag --points-at HEAD | grep -qvx '%s'; then "
+                      "echo \"::error::HEAD carries the tag $(git tag --points-at HEAD | grep -vx '%s' | head -1): not a snapshot\" >&2; exit 1; fi"
+                      % (SNAPSHOT_TAG, SNAPSHOT_TAG))
+SNAPSHOT_TAG_LINES = [SNAPSHOT_TAG_GUARD, SNAPSHOT_TAG_DELETE, SNAPSHOT_TAG_LINE, SNAPSHOT_TAG_CHECK]
 HAVE_TOOLS = shutil.which("go") is not None and shutil.which("git") is not None
 
 
@@ -424,7 +439,7 @@ def case_control():
 
 def case_stamp():
     clone, bare = make_repo("fix")
-    r = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, SNAPSHOT_TAG_LINES)
     version, rev, err = stamp(clone)
     head = git(clone, "rev-parse", "HEAD").stdout.strip()
     return (r.returncode == 0 and version == "v0.0.0-rc.1" and rev == head,
@@ -434,7 +449,7 @@ def case_stamp():
 def case_tags():
     clone, bare = make_repo("tags")
     git(clone, "tag", "v0.2.9")
-    r = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, SNAPSHOT_TAG_LINES)
     left = git(clone, "tag", "--points-at", "HEAD").stdout.split()
     return r.returncode == 0 and left == ["v0.0.0-rc.1"], "rc %s, tags at HEAD %s" % (r.returncode, left)
 
@@ -442,7 +457,7 @@ def case_tags():
 def case_remote():
     clone, bare = make_repo("remote")
     before = subprocess.run(["git", "ls-remote", "--tags", bare], capture_output=True, text=True).stdout
-    r = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, SNAPSHOT_TAG_LINES)
     after = subprocess.run(["git", "ls-remote", "--tags", bare], capture_output=True, text=True).stdout
     return r.returncode == 0 and before == after and "v0.3.0" in after and "v0.0.0-rc.1" not in after, "remote before %r after %r" % (before, after)
 
@@ -450,7 +465,7 @@ def case_remote():
 def case_nonv():
     clone, bare = make_repo("nonv")
     git(clone, "tag", "keep-me")
-    r = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, SNAPSHOT_TAG_LINES)
     left = sorted(git(clone, "tag", "--points-at", "HEAD").stdout.split())
     return (r.returncode != 0 and "keep-me" in r.stderr and "keep-me" in left and "v0.3.0" not in left,
             "rc %s, stderr %r, tags %s" % (r.returncode, r.stderr[:120], left))
@@ -458,8 +473,8 @@ def case_nonv():
 
 def case_rerun():
     clone, bare = make_repo("rerun")
-    first = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
-    second = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    first = run_lines(clone, SNAPSHOT_TAG_LINES)
+    second = run_lines(clone, SNAPSHOT_TAG_LINES)
     version, rev, err = stamp(clone)
     return first.returncode == 0 and second.returncode == 0 and version == "v0.0.0-rc.1", "rc %s %s, stamp %r" % (first.returncode, second.returncode, version)
 
@@ -472,7 +487,7 @@ def case_guard():
         git(clone, "tag", "keep-me")
         git(clone, "tag", "unpushed-local-v9.9.9")
         before = sorted(git(clone, "tag", "--points-at", "HEAD").stdout.split())
-        r = run_lines(clone, shape.SNAPSHOT_TAG_LINES, value)
+        r = run_lines(clone, SNAPSHOT_TAG_LINES, value)
         after = sorted(git(clone, "tag", "--points-at", "HEAD").stdout.split())
         if r.returncode != 2 or "outside GitHub Actions" not in r.stderr or before != after:
             problems.append("GITHUB_ACTIONS=%r -> rc %s, stderr %r, tags %s -> %s" % (value, r.returncode, r.stderr[:100], before, after))
@@ -483,7 +498,7 @@ def case_guard():
 
 def case_git_only():
     clone, bare = make_repo("gitonly")
-    r = run_lines(clone, shape.SNAPSHOT_TAG_LINES)
+    r = run_lines(clone, SNAPSHOT_TAG_LINES)
     at_head = git(clone, "tag", "--points-at", "HEAD").stdout.split()
     remote = subprocess.run(["git", "ls-remote", "--tags", bare], capture_output=True, text=True).stdout
     good = r.returncode == 0 and at_head == ["v0.0.0-rc.1"] and "v0.3.0" in remote and "rc.1" not in remote
