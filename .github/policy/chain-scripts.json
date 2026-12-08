@@ -135,60 +135,11 @@
       ]
     },
     {
-      "path": "bin/chain-hostile-step.sh",
-      "tools": [
-        "at",
-        "bash",
-        "curl",
-        "find",
-        "sed",
-        "sh"
-      ],
-      "runs": [
-        "bin/install-scanner.sh",
-        "bin/loopback-get.sh"
-      ],
-      "signs": "other",
-      "reason": "the hostile Build step (every build): signs forged material with a throwaway key made in this job (no token, no cosign) only to prove the verifiers refuse it; runs in every build with no condition (REQ-CHAIN-004-AC19)",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "       predicate: {buildDefinition: {buildType: \"hostile\", externalParameters: {}, internalParameters: {}, resolvedDependencies: []}, runDetails: {builder: {id: $b}}}}'",
-          "count": 1,
-          "why": "closes the multi-line jq program that builds the hostile in-toto statement it prints (REQ-CHAIN-001-AC1: a line that closes a multi-line quote or substitution is refused unless waived here)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ -n \"${ACTIONS_ID_TOKEN_REQUEST_URL:-}\" ] || return 1",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"${#roots[@]}\" -gt 0 ] || roots=(\"${HOME:-/nonexistent}\" \"${RUNNER_TEMP:-/nonexistent}\" /tmp /dev/shm)",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  printf '%s.%s.\\n' \"$(printf '%s' \"$tok\" | cut -d. -f1)\" \"$(printf '%s' \"$tok\" | cut -d. -f2)\"",
-          "count": 1,
-          "why": "a line the data-opener default deny cannot read as code: a comment, a message, a nested substitution (live code in double quotes around single-quoted text), a generated-source printf or a shell continuation holding quoted text with $( or backticks; it is not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454 round 9, every waived line is comment, message or ordinary nested-substitution code)"
-        },
-        {
-          "rule": "deny",
-          "line": "  jq -n --arg pt \"$pt\" --arg payload \"$(base64 < \"$1\" | tr -d '\\n')\" --arg sig \"$(base64 < hostile-work/forged.sig | tr -d '\\n')\" --arg kid \"$kid\" \\",
-          "count": 1,
-          "why": "a line the data-opener default deny cannot read as code: a comment, a message, a nested substitution (live code in double quotes around single-quoted text), a generated-source printf or a shell continuation holding quoted text with $( or backticks; it is not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454 round 9, every waived line is comment, message or ordinary nested-substitution code)"
-        }
-      ]
-    },
-    {
       "path": "bin/chain_common.py",
       "tools": [],
       "runs": [],
       "signs": false,
-      "reason": "imported by chain-verify.py and chain_hostile.py: the refusal, base64, the openssl call, strict JSON and the clock",
+      "reason": "imported by chain-verify.py: the refusal, base64, the openssl call, strict JSON and the clock",
       "exceptions": [
         {
           "rule": "deny",
@@ -197,15 +148,6 @@
           "why": "the one fixed path of the openssl this module names, on a TEST-SUBST line so the test copy can name another; the cache#770 judge holds the line word for word"
         }
       ]
-    },
-    {
-      "path": "bin/chain_hostile.py",
-      "tools": [
-        "at"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "imported by chain-verify.py: the hostile judges (one row per hostile attempt, the token and key grading, the verdict); `at` is the word of the verifier's `refused at` lines it reads, not a command"
     },
     {
       "path": "bin/chain-bytes-sha.py",

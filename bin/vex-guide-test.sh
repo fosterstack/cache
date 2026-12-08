@@ -47,8 +47,7 @@ check("no new key or signature is introduced: no sign-blob, and no --key other t
 mut = code.replace("--key release.rsa.pub", '--certificate-identity="x" --certificate-oidc-issuer=\'y\'')
 check("mutant: the identity and issuer flags put back in place of --key are caught by the key check",
       not ("--key release.rsa.pub" in mut and "--certificate-identity" not in mut))
-# the exact commands: the generator's constants, with <file> bound to the named file (copy-pasteable, run verbatim by
-# the rule-12 live test)
+# the exact commands: the generator's constants, with <file> bound to the named file (copy-pasteable)
 check("the Inspector command is GUIDE_INSPECTOR_COMMAND verbatim",
       V.GUIDE_INSPECTOR_COMMAND.replace("<file>", '"%s"' % insp) in code)
 check("the Google command is GUIDE_GOOGLE_COMMAND verbatim",
@@ -69,7 +68,7 @@ pattern = "^" + re.sub(r"([\[\]\\.*^$+?(){}|/])", r"\\\1", author) + "$"
 check("the Scout command names our author as the anchored, escaped pattern (Scout applies only statements of an author the scan names) and the image by digest",
       scout_blocks and scout_blocks[0] == "docker scout cves --vex-author '%s' \"registry://ghcr.io/fosterstack/cache@${DIGEST}\"\n" % pattern, scout_blocks)
 check("no Scout local-file flag anywhere", "--vex-location" not in doc)
-# the blocks that need a published release or a registry are listed by exact text for the live test (rule 79 precedent: docs/verify-release.cannot-run.json)
+# the blocks that need a published release or a registry are listed by exact text (rule 79 precedent: docs/verify-release.cannot-run.json)
 cr = json.load(open(os.path.join(root, "docs/using-our-vex.cannot-run.json")))
 blocks_all = re.findall(r"```sh\n(.*?)```", doc, re.S)
 check("the cannot-run list holds blocks of the page, each exactly once", all(blocks_all.count(b) == 1 for b in cr["blocks"]) and len(set(cr["blocks"])) == len(cr["blocks"]))

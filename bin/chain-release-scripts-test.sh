@@ -349,7 +349,7 @@ def seed_manifest(t, body=None, signer="root", root_pub="root", sig=None, drop=(
         os.remove(os.path.join(rp, as_dir)); os.mkdir(os.path.join(rp, as_dir))
 def real_verifier(t):
     """release-postverify.py loads the verifier and the verifier loads its helpers: the real files go over the fake chain-verify.py the other scripts' tests use"""
-    for extra in ("chain-verify.py", "chain_common.py", "chain_hostile.py", "chain_items.py"):
+    for extra in ("chain-verify.py", "chain_common.py", "chain_items.py"):
         if os.path.exists(os.path.join(BIN, extra)): shutil.copy(os.path.join(BIN, extra), os.path.join(t, "bin", extra))
     if os.path.exists(os.path.join(BIN, "..", ".github/policy/chain-scripts.json")):
         os.makedirs(os.path.join(t, ".github/policy"), exist_ok=True); shutil.copy(os.path.join(BIN, "..", ".github/policy/chain-scripts.json"), os.path.join(t, ".github/policy/chain-scripts.json"))

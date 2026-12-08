@@ -796,15 +796,10 @@ mappings:
   - ac: REQ-CHAIN-005-AC2
     evidence:
       - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
-  - ac: REQ-CHAIN-005-AC3
-    evidence:
-      - { type: shell-test, ref: "bin/chain-rebuild-test.sh" }
-  # chain-sign-wiring-test.sh does not exercise signing a record with the release key.
   - ac: REQ-CHAIN-005-AC4
     evidence:
       - { type: shell-test, ref: "bin/chain-release-scripts-test.sh" }
       - { type: shell-test, ref: "bin/build-apk-test.sh" }
-      - { type: shell-test, ref: "bin/chain-verify-test.sh" }
 
   - ac: REQ-CHAIN-004-AC12
     evidence:
@@ -812,11 +807,7 @@ mappings:
       - { type: shell-test, ref: "bin/chain-bind-test.sh" }
   - ac: REQ-CHAIN-004-AC13
     evidence:
-      - { type: shell-test, ref: "bin/chain-snapshot-test.sh" }
       - { type: shell-test, ref: "bin/chain-bind-test.sh" }
-  - ac: REQ-CHAIN-004-AC15
-    evidence:
-      - { type: shell-test, ref: "bin/chain-snapshot-test.sh" }
   - ac: REQ-CHAIN-004-AC20
     evidence:
       - { type: shell-test, ref: "bin/chain-release-metadata-test.sh" }
@@ -824,7 +815,6 @@ mappings:
   - ac: REQ-CHAIN-005-AC7
     evidence:
       - { type: shell-test, ref: "bin/chain-build-wiring-test.sh" }
-      - { type: shell-test, ref: "bin/chain-rebuild-test.sh" }
       - { type: shell-test, ref: "bin/chain-bind-test.sh" }
   - ac: REQ-OBS-001-AC2
     evidence:
@@ -1376,31 +1366,9 @@ mappings:
   - ac: REQ-SCAN-011-AC2
     evidence:
       - { type: shell-test, ref: "bin/vex-guide-test.sh" }
-  - ac: REQ-SCAN-011-AC3
-    evidence:
-      - { type: workflow-job, ref: ".github/workflows/release.yml job live-test-release (MODE release): bin/vex-live-run.sh run executes every command block of docs/using-our-vex.md as written against the real services; the main-push job in ci.yml runs every block against the newest published release its selection picks (bin/vex-live-test.py release_under_test), printing a notice and skipping when the selection finds none" }
-      - { type: shell-test, ref: "bin/vex-live-test-test.sh" }
   - ac: REQ-SCAN-011-AC4
     evidence:
       - { type: shell-test, ref: "bin/vex-guide-test.sh" }
-  - ac: REQ-SCAN-012-AC1
-    evidence:
-      - { type: shell-test, ref: "bin/vex-live-test-test.sh" }
-  - ac: REQ-SCAN-012-AC2
-    evidence:
-      - { type: shell-test, ref: "bin/vex-live-test-test.sh" }
-  - ac: REQ-SCAN-012-AC3
-    evidence:
-      - { type: shell-test, ref: "bin/vex-live-test-test.sh" }
-  - ac: REQ-SCAN-012-AC4
-    evidence:
-      - { type: shell-test, ref: "bin/vex-live-test-test.sh" }
-  - ac: REQ-SCAN-012-AC5
-    evidence:
-      - { type: shell-test, ref: "bin/vex-live-test-test.sh" }
-  - ac: REQ-SCAN-012-AC6
-    evidence:
-      - { type: shell-test, ref: "bin/vex-live-test-test.sh" }
   - ac: REQ-CI-006-AC1
     evidence:
       - { type: inspection, ref: "Rule only, not built (owner, Oct 24 2026): the persona suite is not sharded; ops/docs/ratify/2026-10-24-ci-suites-once-and-persona-shard.md item 2." }
@@ -1433,13 +1401,15 @@ mappings:
       - { type: shell-test, ref: "bin/chain-bind-test.sh" }
       - { type: shell-test, ref: "bin/chain-check-scripts-test.sh" }
       - { type: shell-test, ref: "bin/chain-release-scripts-test.sh" }
-      - { type: shell-test, ref: "bin/chain-snapshot-test.sh" }
   - ac: REQ-REL-017-AC13
     evidence:
       - { type: shell-test, ref: "bin/release-merge-test.sh" }
   - ac: REQ-REL-017-AC14
     evidence:
       - { type: shell-test, ref: "bin/release-merge-test.sh" }
+  - ac: REQ-REL-017-AC16
+    evidence:
+      - { type: shell-test, ref: "bin/release-failed-test.sh" }
   - ac: REQ-REL-017-AC15
     evidence:
       - { type: shell-test, ref: "bin/agent-credential-wiring-test.sh" }
@@ -1461,16 +1431,14 @@ mappings:
   - ac: REQ-REL-018-AC8
     evidence:
       - { type: shell-test, ref: "bin/tag-sign-test.sh" }
-      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+      - { type: shell-test, ref: "bin/release-tag-test.sh" }
   - ac: REQ-REL-018-AC9
     evidence:
       - { type: shell-test, ref: "bin/release-merge-hotfix-test.sh" }
-  - ac: REQ-REL-018-AC10
-    evidence:
-      - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
   - ac: REQ-REL-018-AC13
     evidence:
       - { type: shell-test, ref: "bin/release-hotfix-verify-test.sh" }
+      - { type: shell-test, ref: "bin/release-tag-test.sh" }
   - ac: REQ-REL-018-AC14
     evidence:
       - { type: shell-test, ref: "bin/tag-sign-test.sh" }

@@ -290,7 +290,7 @@ def verifier_copy(name):
     shutil.rmtree(c, ignore_errors=True)
     os.makedirs(c + "/bin")
     shutil.copytree(root + "/.github/policy", c + "/.github/policy")
-    for f in ("chain-verify.py", "chain_common.py", "chain_hostile.py", "chain_items.py"):
+    for f in ("chain-verify.py", "chain_common.py", "chain_items.py"):
         shutil.copy(root + "/bin/" + f, c + "/bin/" + f)
     h.write(c + "/bin/apk-tool.py", h.FAKE_APKTOOL, 0o755)
     return c + "/bin/chain-verify.py"
