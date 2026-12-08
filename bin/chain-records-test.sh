@@ -56,10 +56,10 @@ bad, produced = [], {}
 # Matches `"$out/apks/$a/$(basename "$f").bundle"`; refuses `'a""b'` and `"a b"`.
 WORD = r'"(?:[\w$/.{}-]|\$\(basename "\$f"\))+"'
 # A new call form fails here until its form is added: that is the design.
-# Matches `bash bin/with-aws-token.sh kms-sign --aws "$x" ... --digest "$d" --out "$o" --bundle "$b"`
+# Matches `bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws (the runner's own aws, bare or as one quoted word) ... --digest "$d" --out "$o" --bundle "$b"`
 # (or --dsse-statement "$s" in place of --digest/--out);
 # refuses `sh -c '...'`, a quoted script path, a trailing comment and `--dsse-statement=FILE`.
-KMS_CALL = re.compile(r"bash bin/with-aws-token\.sh kms-sign --aws W --key-ref W --signing-config W --public-key W (?:"
+KMS_CALL = re.compile(r"bash bin/with-aws-token\.sh kms-sign --aws (?:W|/usr/local/bin/aws) --key-ref W --signing-config W --public-key W (?:"
                       r"(?P<digest>--digest W --out W)|--dsse-statement (?P<file>W)) --bundle W".replace("W", WORD))
 # The options before the one program are a closed list: -c -j -n -r (alone or joined, as -cj),
 # and --arg, --slurpfile, --argjson each with NAME VALUE.
@@ -445,7 +445,7 @@ expect ok "an UNLISTED script is not scanned here (a stage file cannot run it: c
 # and one with --dsse-statement the single literal predicateType the script names; anything else fails closed
 # kmssign DIR [sign] [attest] [TYPE...]: DIR/bin/ks.sh with the named kms-sign calls, listed; each TYPE is a predicateType
 # literal of a jq line (default the release manifest's)
-KMS='bash bin/with-aws-token.sh kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub"'
+KMS='bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub"'
 kmssign() {
   local d=$1 sg=${2:-} at=${3:-} k; mkdir -p "$d/bin"; shift $(($# < 3 ? $# : 3))
   { printf '#!/usr/bin/env bash\nsign_file() {\n'
@@ -472,7 +472,7 @@ d=$(mk kmstwo); kmssign "$d" sign attest "$REL_MANIFEST" https://example.com/oth
 expect_named "KA-2 mutant: two jq lines writing the statement file fail closed" "$d" \
   "kms-sign --dsse-statement file without exactly one jq writer line"
 # KA-2 one-form scan of kms-sign lines in a listed script (pasted after the helpers)
-P='bash bin/with-aws-token.sh kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF"'
+P='bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF"'
 P="$P"' --signing-config "$cfg" --public-key "$pub"'
 RM=https://fosterstack.com/attestations/release-manifest/v1
 # ka2 DIR: stdin (with @P@ for the real prefix) becomes DIR/bin/ks.sh, listed
@@ -550,7 +550,7 @@ expect_named "KA-2 a writer > '\$st' is not the writer of \"\$st\": no writer" \
 
 d=$(mk ka2qpath); ka2 "$d" <<'EOF'
 #!/usr/bin/env bash
-bash "bin/with-aws-token.sh" kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --digest "$dg" --out "$o" --bundle "$2"
+bash "bin/with-aws-token.sh" kms-sign --aws /usr/local/bin/aws --digest "$dg" --out "$o" --bundle "$2"
 EOF
 expect_named "KA-2 a call through a quoted script path fails" \
   "$d" "bin/ks.sh: line 2: kms-sign in a form the scan does not read"

@@ -1575,7 +1575,7 @@ requirements:
       - id: REQ-REL-004-AC13
         given: "ci.yml's candidate job"
         when: "pin-wiring-test.sh reads its steps"
-        then: "they are exactly these, in this order: the checkout, the installs of apko and crane, the pull of the archive, the two apk downloads, the assembly of both images, the installs of grype and osv-scanner, the tar of every variant and platform child, the Grype scan, the OSV-Scanner scan, the check that the -fips image refuses a TLS 1.2 handshake without EMS (AC11), the push of the candidate images to the private package, and last the creation of the candidate's git tag through the API (not a push); a step missing, a step added, or the same steps in another order is refused, and so is a tag made by a push"
+        then: "they are exactly these, in this order: the checkout, the install of apko, the pull of the archive, the two apk downloads, the assembly of both images, the installs of grype and osv-scanner, the tar of every variant and platform child, the Grype scan, the OSV-Scanner scan, the check that the -fips image refuses a TLS 1.2 handshake without EMS (AC11), the push of the candidate images to the private package, and last the creation of the candidate's git tag through the API (not a push); a step missing, a step added, or the same steps in another order is refused, and so is a tag made by a push"
         verification: { method: unit, release_blocking: false }
         status: approved
 
@@ -3357,13 +3357,13 @@ requirements:
       - id: REQ-CHAIN-004-AC16
         given: "the Build and Rebuild jobs of release.yml (build-apk, build-assemble, rebuild-apk, rebuild-assemble): each of the four builds from archive/, and the committed pointer build/archive.json names the archive by digest"
         when: "a stage job runs"
-        then: "right after the build tool that job installs (melange in an apk job, apko in an assemble job) and before any download or Witness step, it installs the checksum-pinned crane with bin/install-scanner.sh crane and pulls the archive with bin/archive-pull.sh --pointer build/archive.json --out archive, each a step of a name and a run and nothing else (no env, no if, no continue-on-error, no digest of its own, no other directory or pointer), so the build runs only after a pull that exited 0 and verified every file against the committed record, and a failed pull or a missing pointer stops the job with no fallback to Wolfi or any other source; both files the step runs (bin/archive-pull.sh, bin/archive-verify.py) are rows of .github/policy/chain-scripts.json; the workflow edit adds no new workflow file and every action stays a commit digest"
+        then: "right after the build tool that job installs (melange in an apk job, apko in an assemble job) and before any download or Witness step, it pulls the archive with bin/archive-pull.sh --pointer build/archive.json --out archive, which copies it with the runner's own skopeo, a step of a name and a run and nothing else (no env, no if, no continue-on-error, no digest of its own, no other directory or pointer), so the build runs only after a pull that exited 0 and verified every file against the committed record, and a failed pull or a missing pointer stops the job with no fallback to Wolfi or any other source; both files the step runs (bin/archive-pull.sh, bin/archive-verify.py) are rows of .github/policy/chain-scripts.json; the workflow edit adds no new workflow file and every action stays a commit digest"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-004-AC17
         given: "a Build or Rebuild apk job (the two jobs that run melange), the archive pulled into archive/ by AC16's step, and the committed build/locks/host-tools.lock (REQ-REFRESH-001-AC35)"
         when: "the job runs"
-        then: "right after the archive pull and before any Witness step, one step runs `python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools` (a name and a run and nothing else: no env, no if, no continue-on-error, no sudo, no other argument), which takes ONLY the packages the lock names, for the job's architecture (x86_64 or aarch64), from archive/<arch>/<name>-<version>.apk, checks each one (the file is present, its control segment names the lock's name, version and this architecture, and the sha256 of its data segment equals the datahash that control segment records), unpacks the data of all of them into the new directory host-tools/ (a path that is absolute, has a .. part, a hard link, a device, or a relative symlink that leaves the directory, or one path from two packages, is refused; an absolute symlink is not created (it is skipped and logged); nothing is placed through a link), and writes /usr/local/bin/bwrap as a small wrapper that runs the extracted loader with --library-path over the extracted libraries and the extracted usr/bin/bwrap; it uses no network, no package manager and no sudo, and a lock that is empty or not closed, a missing file, an extra or colliding file, a checksum mismatch, a missing loader or bubblewrap, or a host-tools directory that already exists fails the job before the build with nothing written; an apk job installs melange, crane and the host tools from the archive, and no system package (this amends AC3 and AC5); the script is a row of .github/policy/chain-scripts.json, the workflow edit adds no new workflow file, and the Build and Rebuild jobs run no package manager"
+        then: "right after the archive pull and before any Witness step, one step runs `python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools` (a name and a run and nothing else: no env, no if, no continue-on-error, no sudo, no other argument), which takes ONLY the packages the lock names, for the job's architecture (x86_64 or aarch64), from archive/<arch>/<name>-<version>.apk, checks each one (the file is present, its control segment names the lock's name, version and this architecture, and the sha256 of its data segment equals the datahash that control segment records), unpacks the data of all of them into the new directory host-tools/ (a path that is absolute, has a .. part, a hard link, a device, or a relative symlink that leaves the directory, or one path from two packages, is refused; an absolute symlink is not created (it is skipped and logged); nothing is placed through a link), and writes /usr/local/bin/bwrap as a small wrapper that runs the extracted loader with --library-path over the extracted libraries and the extracted usr/bin/bwrap; it uses no network, no package manager and no sudo, and a lock that is empty or not closed, a missing file, an extra or colliding file, a checksum mismatch, a missing loader or bubblewrap, or a host-tools directory that already exists fails the job before the build with nothing written; an apk job installs melange and the host tools from the archive, and no system package (this amends AC3 and AC5); the script is a row of .github/policy/chain-scripts.json, the workflow edit adds no new workflow file, and the Build and Rebuild jobs run no package manager"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
 
@@ -3948,7 +3948,7 @@ requirements:
       - id: REQ-CHAIN-007-AC10
         given: "the release scripts and the witnessed helper"
         when: "chain-scripts.json and the scripts are read"
-        then: "each is listed with exactly the tools it uses (release-verify: python3 only; release-apks: bash, jq and python3; release-publish: bash, crane, jq, python3 and trap; release-sign: bash, cosign, crane, git, jq, python3, sha256sum and trap; release-sign-verify: jq, python3, sha256sum and trap; release-assets: gh, git and python3; release-postverify: python3), signs false for release-verify, release-publish, release-assets and release-postverify and other, with a reason, for release-apks and release-sign, no script starts another script except through the list, no script prints a credential, and a run with credential sentinels in the environment shows none of them in any output or file"
+        then: "each is listed with exactly the tools it uses (release-verify: python3 only; release-apks: bash, jq and python3; release-publish: bash, skopeo, jq, python3 and trap; release-sign: bash, cosign, crane, skopeo, git, jq, python3, sha256sum and trap; release-sign-verify: jq, python3, sha256sum and trap; release-assets: gh, git and python3; release-postverify: python3), signs false for release-verify, release-publish, release-assets and release-postverify and other, with a reason, for release-apks and release-sign, no script starts another script except through the list, no script prints a credential, and a run with credential sentinels in the environment shows none of them in any output or file"
         verification: { method: unit, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-007-AC11
@@ -4644,7 +4644,7 @@ requirements:
       - id: REQ-REFRESH-001-AC44
         given: ".github/workflows/wolfi-refresh.yml"
         when: "the workflow runs"
-        then: "an open pull request from a branch of this repository, on a feature/wolfi-refresh- branch, stops it with success before anything is installed or stored; otherwise it installs apko, crane and the pinned Go only through bin/install-build-tools.sh and bin/install-scanner.sh, runs refresh.sh once with --go-root and --summary, and, when files changed, creates feature/wolfi-refresh-<UTC date and time from date -u, to the second, so a rerun on the same day never meets a branch an earlier run left>, one signed commit through the API and a pull request into develop whose body is the summary; it never merges, never arms auto-merge and never names a merge type; a failed commit or pull request deletes the branch and fails the job"
+        then: "an open pull request from a branch of this repository, on a feature/wolfi-refresh- branch, stops it with success before anything is installed or stored; otherwise it installs apko and the pinned Go only through bin/install-build-tools.sh and bin/install-scanner.sh, runs refresh.sh once with --go-root and --summary, and, when files changed, creates feature/wolfi-refresh-<UTC date and time from date -u, to the second, so a rerun on the same day never meets a branch an earlier run left>, one signed commit through the API and a pull request into develop whose body is the summary; it never merges, never arms auto-merge and never names a merge type; a failed commit or pull request deletes the branch and fails the job"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC45
@@ -4682,9 +4682,9 @@ requirements:
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-ARCHIVE-001-AC2
-        given: "a directory that holds a symlink, any entry that is not a regular file, no file, a file name outside letters, digits and . _ + ~ - (or starting with a dot), or a push after which crane reports a digest other than the one computed from the layout"
+        given: "a directory that holds a symlink, any entry that is not a regular file, no file, a file name outside letters, digits and . _ + ~ - (or starting with a dot), or a push after which skopeo writes a digest other than the one computed from the layout"
         when: "bin/archive-push.sh runs"
-        then: "it refuses before calling crane (exit 2, naming the entry) for the directory problems, and exits 1 printing nothing on stdout when crane fails or reports another digest than the computed one"
+        then: "it refuses before calling skopeo (exit 2, naming the entry) for the directory problems, and exits 1 printing nothing on stdout when skopeo fails or writes another digest than the computed one"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-ARCHIVE-001-AC3
@@ -4696,7 +4696,7 @@ requirements:
       - id: REQ-ARCHIVE-001-AC4
         given: "a pointer naming a digest, and optionally --digest"
         when: "bin/archive-pull.sh --pointer FILE --out DIR [--digest sha256:<hex>] runs"
-        then: "it pulls exactly the artifact the pointer names, by digest, with crane pull --format oci, and refuses (exit 2, before any crane call, nothing written) a --digest that is not the pointer's own; it never pulls by tag and has no fallback to any other source"
+        then: "it pulls exactly the artifact the pointer names, by digest, with skopeo copy, and refuses (exit 2, before any skopeo call, nothing written) a --digest that is not the pointer's own; it never pulls by tag and has no fallback to any other source"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-ARCHIVE-001-AC5
@@ -4706,7 +4706,7 @@ requirements:
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-ARCHIVE-001-AC6
-        given: "an artifact that was altered after it was pushed, an artifact that holds a file the pointer does not list or lacks one it lists, a crane that fails half-way, or an output path that already exists"
+        given: "an artifact that was altered after it was pushed, an artifact that holds a file the pointer does not list or lacks one it lists, a skopeo that fails half-way, or an output path that already exists"
         when: "bin/archive-pull.sh runs"
         then: "it checks the manifest hashes to the committed digest, every layer hashes to its digest and annotation, and the files equal the pointer's list, in a staging directory beside the output; it renames the staging directory to the output path only after all checks passed, otherwise exits 1 naming the file and leaves nothing at the output path or beside it; an output path that already exists (a half-pulled directory) is refused (exit 2) untouched"
         verification: { method: unit, release_blocking: false }
@@ -4720,13 +4720,13 @@ requirements:
       - id: REQ-ARCHIVE-001-AC8
         given: "the three archive tools"
         when: "they are read and run"
-        then: "bin/archive-push.sh is the only one that names a crane write (crane push); bin/archive-pull.sh and bin/archive-verify.py name none; none names sudo, unshare, melange or apko, a token, a password or a login; the shell scripts read no variable of the caller (the push uses the workflow's own credential, which crane finds itself) and a hostile caller environment (a tool or repository variable, PYTHONPATH, PYTHONSTARTUP) changes nothing; STATED RESIDUAL: TMPDIR, which mktemp itself reads for the scratch directory of the push and the pull, and the process environment the script starts in (read-back item 3)"
+        then: "bin/archive-push.sh is the only one that names a skopeo write (skopeo copy to a docker:// reference); bin/archive-pull.sh and bin/archive-verify.py name none; none names sudo, unshare, melange or apko, a token, a password or a login; the shell scripts read no variable of the caller (the push uses the workflow's own credential, which skopeo finds itself) and a hostile caller environment (a tool or repository variable, PYTHONPATH, PYTHONSTARTUP) changes nothing; STATED RESIDUAL: TMPDIR, which mktemp itself reads for the scratch directory of the push and the pull, and the process environment the script starts in (read-back item 3)"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-ARCHIVE-001-AC9
         given: "bin/archive-push.sh, bin/archive-pull.sh and bin/archive-verify.py"
         when: "they are read and run"
-        then: "the shell scripts name crane, python3, mktemp and rm by their literal fixed absolute path at every call, no program being named by a variable (never through the caller's search path, also not inside nested substitutions or quoted words), every python3 runs as python3 -I -B, there is no test hook (no test-mode variable), and bin/archive-test.sh runs a copy that differs from each file ONLY in occurrences of those four fixed paths, each replaced one for one by the dispatcher of that tool, any other byte difference failing the test (same form as REQ-BUILDAPK-001-AC3 and REQ-REFRESH-001-AC23)"
+        then: "the shell scripts name skopeo, python3, mktemp and rm by their literal fixed absolute path at every call, no program being named by a variable (never through the caller's search path, also not inside nested substitutions or quoted words), every python3 runs as python3 -I -B, there is no test hook (no test-mode variable), and bin/archive-test.sh runs a copy that differs from each file ONLY in occurrences of those four fixed paths, each replaced one for one by the dispatcher of that tool, any other byte difference failing the test (same form as REQ-BUILDAPK-001-AC3 and REQ-REFRESH-001-AC23)"
         verification: { method: unit, release_blocking: false }
         status: approved
   - id: REQ-IMAGE-001

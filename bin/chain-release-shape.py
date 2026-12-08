@@ -110,9 +110,9 @@ ROWS = {
     "bin/release-apks.sh":    {"tools": ["bash", "jq", "python3"], "signs": False, "runs": ["bin/apk-tool.py", "bin/release-postverify.py", "bin/release-sign-apks.sh"]},   # S2: Release holds no key; the script it calls only checks Sign's signatures and attaches them
     "bin/release-compare.sh": {"tools": ["python3"], "signs": False, "runs": ["bin/apk-tool.py", "bin/release-compare.py"]},   # no longer a job's step (REQ-REL-017-AC10: the Rebuild comparison is gone from release.yml); the script stays until the snapshot callers go
     "bin/release-compare.py": {"tools": ["make"], "signs": False, "runs": ["bin/apk-tool.py", "bin/chain-verify.py"]},   # no key, no signing, no network: it reads the two apk trees, binds Rebuild's apks to the signed rapk records (chain-verify.py verify and bind) and writes the result file; `make` is the word of `policy make`
-    "bin/release-publish.sh": {"tools": ["bash", "crane", "jq", "python3", "trap"], "signs": False, "runs": ["bin/release-layout.py", "bin/release-sign-verify.sh"]},   # round 1 B4: the layout is checked first
+    "bin/release-publish.sh": {"tools": ["bash", "skopeo", "jq", "python3", "trap"], "signs": False, "runs": ["bin/release-layout.py", "bin/release-sign-verify.sh"]},   # round 1 B4: the layout is checked first
     "bin/release-layout.py":  {"tools": [], "signs": False, "runs": []},
-    "bin/release-sign.sh":    {"tools": ["bash", "cosign", "crane", "git", "jq", "python3", "sha256sum", "trap"], "signs": False, "runs": ["bin/chain-verify.py", "bin/release-sign-verify.sh"]},
+    "bin/release-sign.sh":    {"tools": ["bash", "cosign", "crane", "skopeo", "git", "jq", "python3", "sha256sum", "trap"], "signs": False, "runs": ["bin/chain-verify.py", "bin/release-sign-verify.sh"]},
     "bin/release-sign-verify.sh": {"tools": ["jq", "python3", "sha256sum", "trap"], "signs": False, "runs": ["bin/chain-verify.py"]},   # row 2: every signature is checked before release-publish logs in   # S2: Release checks Sign's signatures (bundle-check) and pushes them (cosign login, attach, verify); it signs nothing
     "bin/release-signatures.sh": {"tools": ["bash", "git", "jq", "python3", "sha256sum", "trap"], "signs": "other", "runs": ["bin/chain-verify.py", "bin/release-metadata.py", "bin/vendor-provenance.py", "bin/vex-forms.py", "bin/apk-tool.py", "bin/with-aws-token.sh"]},   # S2: the Sign job's release step: the one place the release KMS key is reached
     "bin/release-gate.py":    {"tools": [], "signs": False, "runs": []},   # AC20: the coverage gate alone, so release-assets.sh (a secret holder) runs nothing else
@@ -650,7 +650,7 @@ def scan(path, jsonpath):
     for n, l in enumerate(text.split("\n"), 1):
         if n == 1 and l.startswith("#!"):
             continue
-        bare = re.sub(r"\b(docker\.io|ghcr\.io)\b|\bpolicy make\b|cosign container image signature", " ", l)   # registry host names and the one subcommand are not commands
+        bare = re.sub(r"\b(docker\.io|ghcr\.io)\b|docker://|\bpolicy make\b|cosign container image signature", " ", l)   # registry host names, the docker:// transport and the one subcommand are not commands
         for w in DENY:
             if w not in tools and re.search(r"(?<![\w./$-])" + re.escape(w) + r"(?![\w-])", bare):
                 bad.append("%s:%d uses %r which the row does not list" % (os.path.basename(path), n, w))
@@ -777,13 +777,13 @@ def metadata(path):
             if n not in lines[marks[k]]:
                 bad.append("the %s step must carry %s" % (k, n))
     # R1: every signature of the release is one KMS call through the token wrapper, with the pinned aws CLI, the job's key reference, the signing config and the release public key
-    kms = re.compile(r'bash bin/with-aws-token\.sh kms-sign --aws "\$RUNNER_TEMP/aws-cli/aws" --key-ref "\$RELEASE_KMS_KEY_REF" --signing-config (?:"\$cfg"|\.github/policy/cosign-signing-config\.json) '
+    kms = re.compile(r'bash bin/with-aws-token\.sh kms-sign --aws /usr/local/bin/aws --key-ref "\$RELEASE_KMS_KEY_REF" --signing-config (?:"\$cfg"|\.github/policy/cosign-signing-config\.json) '
                      r'--public-key (?:"\$pub"|build/keys/release\.rsa\.pub) --(?:digest|dsse-statement) ')
     odd = [l for l in lines if "kms-sign" in l and not kms.match(l)]
     if odd:
-        bad.append("every kms-sign line must be exactly `bash bin/with-aws-token.sh kms-sign --aws \"$RUNNER_TEMP/aws-cli/aws\" --key-ref \"$RELEASE_KMS_KEY_REF\" --signing-config ... --public-key ... --digest|--dsse-statement ...`: %r" % odd[:2])
-    if any(re.search(r"(?:^|[;&|(]\s*|\$\()(cosign|crane|gh)\s", l) for l in lines):
-        bad.append("release-signatures.sh runs no cosign, crane or gh: it only makes files in release-signed/ (R1: Release pushes)")
+        bad.append("every kms-sign line must be exactly `bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref \"$RELEASE_KMS_KEY_REF\" --signing-config ... --public-key ... --digest|--dsse-statement ...`: %r" % odd[:2])
+    if any(re.search(r"(?:^|[;&|(]\s*|\$\()(cosign|skopeo|gh)\s", l) for l in lines):
+        bad.append("release-signatures.sh runs no cosign, skopeo or gh: it only makes files in release-signed/ (R1: Release pushes)")
     py = [l for l in lines if re.search(r"(?<![\w./-])python3(?![\w-])", l) and not re.search(r"python3 -I -B ", l)]
     if py:
         bad.append("every python3 line must be `python3 -I -B` (R4): %r" % py[:2])

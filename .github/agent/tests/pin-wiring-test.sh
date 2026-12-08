@@ -309,11 +309,6 @@ JUDGED = json.loads(r'''
     "run": "bash bin/install-build-tools.sh melange"
    },
    {
-    "name": "install crane (pinned by checksum)",
-    "if": "github.ref_name != 'main'",
-    "run": "bash bin/install-scanner.sh crane"
-   },
-   {
     "name": "pull the archive by its committed digest",
     "if": "github.ref_name != 'main'",
     "run": "bash bin/archive-pull.sh --pointer build/archive.json --out archive"
@@ -391,10 +386,6 @@ JUDGED = json.loads(r'''
    {
     "name": "install apko (pinned by checksum)",
     "run": "bash bin/install-build-tools.sh apko"
-   },
-   {
-    "name": "install crane (pinned by checksum)",
-    "run": "bash bin/install-scanner.sh crane"
    },
    {
     "name": "pull the archive by its committed digest",
@@ -1200,6 +1191,8 @@ case_ candidate-step-dropped bad "d['jobs']['candidate']['steps'].pop(3)"
 case_ candidate-extra-env-token bad "d['jobs']['candidate']['env']['BASH_ENV'] = '/tmp/x'"
 case_ candidate-id-token-back bad "d['jobs']['candidate']['permissions']['id-token'] = 'write'"
 case_ candidate-aws-role-action bad "d['jobs']['candidate']['steps'].insert(9, {'uses': 'aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e', 'with': {'role-to-assume': 'x'}})"
+case_ candidate-crane-install-back bad "d['jobs']['candidate']['steps'].insert(1, {'name': 'install crane (pinned by checksum)', 'run': 'bash bin/install-scanner.sh crane'})"
+case_ ci-crane-install-back bad "d['jobs']['build']['steps'].insert(5, {'name': 'install crane (pinned by checksum)', 'run': 'bash bin/install-scanner.sh crane'})"
 case_ candidate-osv-install-dropped bad "d['jobs']['candidate']['steps'] = [s for s in d['jobs']['candidate']['steps'] if s.get('run') != 'bash bin/install-scanner.sh osv-scanner']"
 case_ candidate-tag-push-local-tag bad "[s.__setitem__('run', 'git push origin \"refs/tags/\$(bash .github/scripts/version.sh)\"') for s in d['jobs']['candidate']['steps'] if s.get('name') == \"create the candidate\\'s git tag\"]"
 case_ candidate-tag-push-with-v bad "[s.__setitem__('run', 'git push origin \"HEAD:refs/tags/v\$(bash .github/scripts/version.sh)\"') for s in d['jobs']['candidate']['steps'] if s.get('name') == \"create the candidate\\'s git tag\"]"

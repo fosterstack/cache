@@ -383,7 +383,7 @@ slot check "the real workflows" ok "$root/.github/workflows"
 mutate "ci.yml candidate job: a matrix back in the scanning job" '
 edit("ci.yml", lambda s: s.replace("    needs: build\n", "    needs: build\n    strategy:\n      matrix:\n        scanner: [grype]\n", 1))'
 mutate "go install added to wolfi-refresh refresh (App key, packages: write)" '
-edit("wolfi-refresh.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh crane\n", "GOBIN=/usr/local/bin go install github.com/google/go-containerregistry/cmd/crane@v0.22.1 \n"))'
+edit("wolfi-refresh.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh go\n", "GOBIN=/usr/local/bin go install github.com/google/go-containerregistry/cmd/crane@v0.22.1 \n"))'
 mutate "go build added to a job with an environment (release.yml scan, the gate holder)" '
 edit("release.yml", lambda s: in_job(s, "scan", r"(    steps:\n)", r"\1      - name: mutant\n        run: go build ./...\n", regex=True))'
 mutate "make added to the Check job given id-token: write back" '
@@ -510,7 +510,7 @@ edit("ci.yml", lambda s: re.sub(r"(  candidate:.*?    steps:\n)", lambda m: m.gr
 
 # the same hidden build written in the other ordinary shell forms, in a credential-holding job that is not the Check job (wolfi-refresh refresh: App key, packages: write)
 gf() { local name=$1; GFLINE=$2 mutate "$name" '
-edit("wolfi-refresh.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh crane\n", "./bin/install-scanner.sh crane\n          " + os.environ["GFLINE"] + "\n"))'; }
+edit("wolfi-refresh.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh go\n", "./bin/install-scanner.sh go\n          " + os.environ["GFLINE"] + "\n"))'; }
 gf "install-scanner.sh \"govulncheck\" (double-quoted tool word)" 'bash bin/install-scanner.sh "govulncheck"'
 gf "install-scanner.sh 'govulncheck' (single-quoted tool word)" "bash bin/install-scanner.sh 'govulncheck'"
 gf "install-scanner.sh govu\"\"lncheck (quotes inside the word)" 'bash bin/install-scanner.sh govu""lncheck'
@@ -615,7 +615,7 @@ edit("release.yml", lambda s: re.sub(r"(\n  sign:\n.*?    steps:\n)", lambda m: 
 mutate "install-scanner.sh govulncheck added to a job with an environment (release.yml scan, the gate holder)" '
 edit("release.yml", lambda s: in_job(s, "scan", r"(    steps:\n)", r"\1      - name: mutant\n        run: bash bin/install-scanner.sh govulncheck\n", regex=True))'
 mutate "install-scanner.sh govulncheck added to wolfi-refresh refresh (App key, packages: write)" '
-edit("wolfi-refresh.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh crane\n", "./bin/install-scanner.sh crane\n          bash bin/install-scanner.sh govulncheck\n"))'
+edit("wolfi-refresh.yml", lambda s: in_refresh(s, "./bin/install-scanner.sh go\n", "./bin/install-scanner.sh go\n          bash bin/install-scanner.sh govulncheck\n"))'
 
 # AC3: the sign jobs hold no registry credential, no GH_TOKEN and no packages write; a stored secret in any other job is refused whatever the script, under witnessed-local.sh or not
 want_msg="the sign jobs hand signatures over as artifacts"

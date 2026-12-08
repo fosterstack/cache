@@ -145,8 +145,7 @@ def stage_text(family):
         out += "      - name: install Witness (pinned by checksum)\n        run: bash bin/install-scanner.sh witness\n"
         if sp.get("setup_go"): out += "      - name: install Go (pinned by checksum)\n        run: %s\n" % S.INSTALL_GO
         for tl in sp.get("tools", ()): out += "      - name: install %s (pinned by checksum)\n        run: %s\n" % (tl.rsplit(" ", 1)[1], tl)
-        # REQ-CHAIN-004-AC16: every job that builds from the archive installs crane (pinned) and pulls the archive by its committed digest, before the downloads
-        out += "      - name: install crane (pinned by checksum)\n        run: %s\n" % S.INSTALL_CRANE
+        # REQ-CHAIN-004-AC16: every job that builds from the archive pulls it by its committed digest (with the runner's own skopeo: no tool is installed for it), before the downloads
         out += "      - name: pull the archive by its committed digest\n        run: %s\n" % S.ARCHIVE_PULL
         if sp.get("hosttools"): out += "      - name: unpack the host tools from the archive (bubblewrap for melange's runner)\n        run: %s\n" % S.INSTALL_HOSTTOOLS
         for name, path in sp["down"]:
@@ -244,7 +243,7 @@ st s_bt_dest   "004-AC3 the installer given another destination" "install-build-
 st s_bt_env    "004-AC3 an env on the installer step" "install-build-tools.sh apko" "$APKINST" '      - name: install apko (pinned by checksum)\n        env:\n          K: ${{ secrets.X }}\n        run: bash bin/install-build-tools.sh apko\n'
 st s_bt_menv   "004-AC3 an env on the melange installer step (the melange half of s_bt_env, no env, no secret)" "no env, no secret" "$MELINST" '      - name: install melange (pinned by checksum)\n        env:\n          GH_TOKEN: ${{ secrets.X }}\n        run: bash bin/install-build-tools.sh melange\n'
 st s_go_first "AC4 Go installed BEFORE Witness (rule 68: Witness first)" "install-scanner.sh" "$WINST$GOINST" "$GOINST$WINST"
-# REQ-CHAIN-004-AC16 (advisor ACs 10-13 of Oct 15, owner rules 3 and 9): the archive is pulled by the committed digest, by the pinned crane, before anything builds
+# REQ-CHAIN-004-AC16 (advisor ACs 10-13 of Oct 15, owner rules 3 and 9): the archive is pulled by the committed digest, by the runner's skopeo (R1: no crane is installed), before anything builds
 CRANEINST='      - name: install crane (pinned by checksum)\n        run: bash bin/install-scanner.sh crane\n'
 PULLSTEP='      - name: pull the archive by its committed digest\n        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive\n'
 PULLRUN='run: bash bin/archive-pull.sh --pointer build/archive.json --out archive'
@@ -259,7 +258,7 @@ PY
 HTSTEP='      - name: unpack the host tools from the archive (bubblewrap for melange'"'"'s runner)\n        run: '"$HTRUN"'\n'
 st s_ht_gone    "AC17 the host-tools step is missing from Build's apk job (melange's runner would find no bwrap)" "install-host-bwrap" "$HTSTEP" ''
 st s_ht_before  "AC17 the host tools unpacked BEFORE the archive pull (there is no archive yet)" "install-host-bwrap" "$PULLSTEP$HTSTEP" "$HTSTEP$PULLSTEP"
-st s_ht_asm     "AC17 the assemble job unpacks the host tools too (an assemble job runs apko only)" "crane" "$APKINST" "$APKINST$HTSTEP"
+st s_ht_asm     "AC17 the assemble job unpacks the host tools too (an assemble job runs apko only)" "" "$APKINST" "$APKINST$HTSTEP"
 st s_ht_env     "AC17 an env on the host-tools step" "install-host-bwrap" "$HTSTEP" "${HTSTEP%run: *}"'env:\n          K: ${{ secrets.X }}\n        run: '"$HTRUN"'\n'
 st s_ht_if      "AC17 an if on the host-tools step (a skipped step is a build with no sandbox)" "install-host-bwrap" "$HTSTEP" "${HTSTEP%run: *}"'if: always()\n        run: '"$HTRUN"'\n'
 st s_ht_soft    "AC17 continue-on-error on the host-tools step" "install-host-bwrap" "$HTSTEP" "${HTSTEP%run: *}"'continue-on-error: true\n        run: '"$HTRUN"'\n'
@@ -270,8 +269,8 @@ st s_ht_arch    "AC17 the host tools unpacked from another directory than archiv
 HT_APT_RUN='run: sudo apt-get install -y bubblewrap'
 st s_ht_apt     "AC17 the host tools taken from the distribution instead of the archive (a package manager line)" "install-host-bwrap" "run: $HTRUN" "$HT_APT_RUN"
 st s_ht_bash    "AC17 the host-tools script started with bash (it is a Python file)" "install-host-bwrap" "run: python3 -I bin/install-host-bwrap.py" "run: bash bin/install-host-bwrap.py"
-st s_ar_crane   "AC16 the crane install is missing (the pull needs the pinned tool)" "install-scanner.sh crane" "$CRANEINST" ''
-st s_ar_order   "AC16 the pull before the crane install" "install-scanner.sh crane" "$CRANEINST$PULLSTEP" "$PULLSTEP$CRANEINST"
+st s_ar_crane   "R1 a crane install before the pull is refused (the pull uses the runner's skopeo, nothing is installed for it)" "" "$PULLSTEP" "$CRANEINST$PULLSTEP"
+st s_ar_crane2  "R1 a crane install after the pull is refused" "" "$PULLSTEP" "$PULLSTEP$CRANEINST"
 st s_ar_digest  "AC16 the pull names a digest of its own (only the committed one is allowed)" "archive-pull.sh" "$PULLRUN" "$PULLRUN --digest sha256:0000000000000000000000000000000000000000000000000000000000000000"
 st s_ar_out     "AC16 the pull into another directory than archive" "archive-pull.sh" "$PULLRUN" 'run: bash bin/archive-pull.sh --pointer build/archive.json --out arch'
 st s_ar_ptr     "AC16 the pull reads another pointer than build/archive.json" "archive-pull.sh" "$PULLRUN" 'run: bash bin/archive-pull.sh --pointer archive.json --out archive'
@@ -279,7 +278,6 @@ st s_ar_soft    "AC16 a pull that may fail (continue-on-error)" "archive-pull.sh
 st s_ar_ortrue  "AC16 a pull whose failure is swallowed" "archive-pull.sh" "$PULLRUN" "$PULLRUN || true"
 st s_ar_env     "AC16 an env on the pull step" "archive-pull.sh" "$PULLSTEP" "$PULLSTEP        env:\n          GH_TOKEN: x\n"
 st s_ar_if      "AC16 an if on the pull step (a skipped pull is a build with no archive)" "archive-pull.sh" 'name: pull the archive by its committed digest\n' 'name: pull the archive by its committed digest\n        if: always()\n'
-st s_ar_cdest   "AC16 crane installed to another directory (archive-pull.sh names /usr/local/bin/crane)" "install-scanner.sh crane" 'install-scanner.sh crane' 'install-scanner.sh crane /tmp/bin'
 st s_ar_bycrane "AC16 the archive fetched by a crane command in the stage instead of archive-pull.sh" "archive-pull.sh" "$PULLRUN" 'run: crane pull ghcr.io/fosterstack/archive:latest archive'
 st s_go_other "AC4 the Go install line names another target" "install-scanner.sh go" 'install-scanner.sh go' 'install-scanner.sh go 1.20'
 FXD_4='run: curl -sSL https://go.dev/dl/go1.27.2.linux-amd64.tar.gz | tar xz -C /usr/local'
@@ -460,7 +458,7 @@ rb r_recdir "R2 the record-digest step reads another rapk directory" "must be ex
 rb r_recif "R2 the record-digest step runs in snapshot mode too" "must be exactly id: records" "        if: \${{ inputs.mode != 'snapshot' }}\n        run: r=" '        run: r='
 rb r_recjob "R2 the assemble job exposes the records of another step" "must expose exactly" 'steps.records.outputs.records }}\n    steps' 'steps.other.outputs.records }}\n    steps'
 rb r_ht_gone "005-AC17 the host-tools step is missing from Rebuild's apk job" "install-host-bwrap" "$HTSTEP" ''
-rb r_ht_asm  "005-AC17 Rebuild's assemble job unpacks the host tools too (it runs apko only)" "crane" "$APKINST" "$APKINST$HTSTEP"
+rb r_ht_asm  "005-AC17 Rebuild's assemble job unpacks the host tools too (it runs apko only)" "" "$APKINST" "$APKINST$HTSTEP"
 # Release review R1 (Oct 21), REQ-CHAIN-005-AC2/AC6: Rebuild's apk job installs the same checksum-pinned Go toolchain as Build's (build-apk.sh refuses to run in CI without it), right after Witness
 rb r_go_gone  "005-AC2 the Go toolchain install is missing from Rebuild's apk job (build-apk.sh would die in CI)" "install-scanner.sh go" "$GOINST" ''
 rb r_go_twice "005-AC2 Rebuild's apk job installs Go twice" "step" "$GOINST" "$GOINST$GOINST"
@@ -1361,7 +1359,7 @@ ptr_bad "AC16 fixture: a file name that leaves the directory is refused" "$work/
 ptr_bad "AC16 fixture: files out of order are refused" "$work/ptr/unsorted.json" "sorted and unique"
 ptr_bad "AC16 fixture: a short sha256 is refused" "$work/ptr/shortsha.json" "64 lower-case hex"
 av_out=$(python3 -I "$AV" artifact --pointer "$work/ptr/good.json" 2>/dev/null)
-if grep -Fq "sha256:$(printf 'a%.0s' $(seq 64))" <<< "$av_out"; then ok "AC16 fixture: the digest the pull passes to crane is the pointer's"; else bad "AC16 fixture: the digest the pull passes to crane is not the pointer's"; fi
+if grep -Fq "sha256:$(printf 'a%.0s' $(seq 64))" <<< "$av_out"; then ok "AC16 fixture: the digest the pull passes to skopeo is the pointer's"; else bad "AC16 fixture: the digest the pull passes to skopeo is not the pointer's"; fi
 ptr_ok  "AC16 the committed build/archive.json, the input of every stage pull, is a valid pointer" "$root/build/archive.json"
 # REQ-CHAIN-004-AC16 (release review R1): every part of archive/ that a stage script reads is something the archive holds. The archive the refresh job stores
 # (cache#345, REQ-ARCHIVE-001) holds keys/ and one directory per architecture (apk files, signed indexes); the stage scripts name archive/keys/..., the repository
@@ -3541,16 +3539,20 @@ for v in production fips; do
   mkdir -p "$rp/images/$v"; : > "$rp/images/$v/oci-layout"; : > "$rp/images/$v/index.json"
 done
 printf '%s\n' "$DA" > "$rp/images/production.digest"; printf '%s\n' "$DB" > "$rp/images/fips.digest"
+# the registry knows no tag until the first copy; after it every tag answers with the same wrong manifest (whose sha256 is $DF)
 printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$FAKE_LOG"' \
-  'case "$1" in auth) cat > /dev/null ;; push) : > "$FAKE_STATE" ;;' \
-  '  digest) if [ -e "$FAKE_STATE" ]; then echo "$WRONG"; else echo MANIFEST_UNKNOWN >&2; exit 1; fi ;; esac' \
-  > "$rp/fake/crane"
-chmod +x "$rp/fake/crane"
+  'case "$1" in login) cat > /dev/null ;; copy) : > "$FAKE_STATE" ;;' \
+  '  inspect) if [ -e "$FAKE_STATE" ]; then printf "wrong manifest"; else echo "manifest unknown" >&2; exit 1; fi ;;' \
+  '  manifest-digest) echo "sha256:$(sha256sum < "$2" | cut -d" " -f1)" ;;' \
+  '  list-tags) echo "name unknown" >&2; exit 1 ;; esac' \
+  > "$rp/fake/skopeo"
+chmod +x "$rp/fake/skopeo"
+DF="sha256:$(printf 'wrong manifest' | sha256sum | cut -d' ' -f1)"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "cosign $*" >> "$FAKE_LOG.cosign"' 'exit 0' > "$rp/fake/cosign"; chmod +x "$rp/fake/cosign"
 rc=0; out=$(cd "$rp" && PATH="$rp/fake:$PATH" FAKE_LOG="$rp/log" FAKE_STATE="$rp/pushed" WRONG="$DF" \
   DOCKERHUB_USERNAME=u DOCKERHUB_TOKEN=t GH_TOKEN=g GITHUB_REF_NAME=v1.2.3 bash bin/release-publish.sh 2>&1) || rc=$?
-# the regex matches the log line "push images/production ghcr.io/fosterstack/cache:1.2.3" and refuses "auth login ghcr.io -u ..."; grep -c exits 1 at 0
-pushes=$(grep -c '^push ' "$rp/log" || true)
+# the log line of a copy is `copy --all --preserve-digests oci:images/production docker://ghcr.io/fosterstack/cache:1.2.3`; grep -c exits 1 at 0
+pushes=$(grep -c '^copy --all --preserve-digests oci:images/' "$rp/log" || true)
 if [ "$rc" = 1 ] \
    && grep -Fq "ghcr.io/fosterstack/cache:1.2.3 differs: the registry shows $DF, Build attested $DA" <<< "$out" \
    && [ "$pushes" = 1 ]; then

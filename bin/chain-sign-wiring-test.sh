@@ -47,7 +47,6 @@ def signer_calls(text, strip_comments=True): return _cts.signer_calls(text, TABL
 
 R_PRINTF = r"printf '%s' \"\$DIGESTS\" > digests\.json"
 R_PRINTF_REC = r"printf '%s' \"\$RECORDS\" > rebuild-records\.json"
-R_INSTALL_AWS = r"bash bin/install-scanner\.sh aws-cli"      # KA-2 p4 group 4: the pinned aws CLI, installed in the three jobs that reach KMS
 R_SIGNSTAGED = r"bash bin/witness-sign-staged\.sh staged signed"
 R_SIGNSTAGED_RUNNER = r"bash bin/witness-sign-staged\.sh staged/(ubuntu-24\.04|ubuntu-24\.04-arm) signed/(ubuntu-24\.04|ubuntu-24\.04-arm)"      # Check: one tree per runner, each signed on its own
 R_INSTALL_WIT = r"bash bin/install-scanner\.sh witness"
@@ -64,13 +63,13 @@ EXPECT_STEPS = {
             + [("download", "witness-apk-" + r, "witness-apk-" + r) for r in RUNNERS]
             + [("download", "images", "artifacts/witness-build/out"), ("download", "dist", "artifacts/witness-build/dist")]
             + [("download", "apk-" + r, "artifacts/witness-apk-" + r + "/out") for r in RUNNERS]
-            + [("install", "aws-cli"), ("printf",), ("records", "build"), ("signstaged",), ("sign",), ("upload", "provenance", "provenance"),
+            + [("printf",), ("records", "build"), ("signstaged",), ("sign",), ("upload", "provenance", "provenance"),
                ("upload", "signed-witness-build", "signed/witness-build")]
             # ROW 2: Build's signed apk records leave Sign too, each as its own artifact (apk-compare --build-apk reads them in Release)
             + [("upload", "signed-witness-apk-" + r, "signed/witness-apk-" + r) for r in RUNNERS],
     "sign-rebuild": [("checkout",)]
             + [("download", "witness-rapk-" + r, "witness-rapk-" + r) for r in RUNNERS]
-            + [("download", "witness-rebuild", "witness-rebuild"), ("install", "aws-cli"), ("printf",), ("printfrec",), ("records", "rebuild"), ("signstaged",)]
+            + [("download", "witness-rebuild", "witness-rebuild"), ("printf",), ("printfrec",), ("records", "rebuild"), ("signstaged",)]
             + [("upload", "signed-witness-rapk-" + r, "signed/witness-rapk-" + r) for r in RUNNERS]
             + [("upload", "signed-witness-rebuild", "signed/witness-rebuild")],
     # REQ-REL-011-AC1 (cache#606): the third call signs the Check jobs' records; Sign receives the records and the check-results the records name, nothing else
@@ -82,7 +81,7 @@ EXPECT_STEPS = {
             + [("download", "images", "images"), ("download", "dist", "dist")]
             + [("download", "apk-" + r, "apks/" + r) for r in RUNNERS]
             + [("download", "check-results-ubuntu-24.04", "check-results/ubuntu-24.04")]
-            + [("install", "aws-cli"), ("printf",), ("records", "check")]
+            + [("printf",), ("records", "check")]
             + [("signstaged", r) for r in RUNNERS] + [("signatures",)]
             + [("upload", "signed-witness-check-" + r, "signed/" + r) for r in RUNNERS] + [("upload", "release-signed", "release-signed")],
 }
@@ -162,9 +161,6 @@ def judge_sign(path):
                 elif "\n" not in line and re.fullmatch(R_PRINTF_REC, line):
                     seq.append(("printfrec",))
                     if env != {"RECORDS": "${{ inputs.records }}"}: bad.append("AC3: the records step must have exactly env RECORDS: ${{ inputs.records }}, found %s" % env)
-                elif "\n" not in line and re.fullmatch(R_INSTALL_AWS, line):
-                    seq.append(("install", "aws-cli"))
-                    if env: bad.append("AC3: step %r passes env" % sn)
                 elif "\n" not in line and re.fullmatch(R_SIGN, line):
                     seq.append(("sign",))
                     if env != want_sign_env(): bad.append("W1: the provenance signing step must have exactly the step env %s (literals; the key reference is the verifier's RELEASE_KEY_REF), found %s" % (want_sign_env(), env))
@@ -184,7 +180,7 @@ def judge_sign(path):
                 else:
                     sinks = [n for n, rx in (("file", r">>?\s*\S|\btee\b|\bcp\b|\bmv\b"), ("log", r"\becho\b|\bprintf\b|\bcat\b|\bset\s+-\w*x"),
                                              ("step output", r"GITHUB_(OUTPUT|ENV|STEP_SUMMARY|PATH)"), ("artifact", os.environ["SINK_ARTIFACT_RX"])) if re.search(rx, run)]
-                    why = "touches the identity token request (sinks reachable: %s)" % (", ".join(sinks) or "none, but no step may touch it") if re.search(TOKEN, run, re.I) else "is not one of the allowed command lines (install witness or the aws CLI; printf an env value into one of the four record/digest files; the three sign-records forms; witness-sign-staged.sh; bin/release-signatures.sh in sign-check; the one chain-verify.py sign --check ... --out provenance)"
+                    why = "touches the identity token request (sinks reachable: %s)" % (", ".join(sinks) or "none, but no step may touch it") if re.search(TOKEN, run, re.I) else "is not one of the allowed command lines (install witness; printf an env value into one of the four record/digest files; the three sign-records forms; witness-sign-staged.sh; bin/release-signatures.sh in sign-check; the one chain-verify.py sign --check ... --out provenance)"
                     bad.append("AC2/AC3: run step %r %s" % (sn, why))
                 if "${{" in run or ".." in run: bad.append("AC2: run step %r interpolates an expression or uses `..`" % sn)
             # S3: no step of sign, sign-rebuild or sign-check carries an if (the job-level guard S decides for the whole job)
@@ -686,8 +682,6 @@ jobs:
         with:
           name: apk-ubuntu-24.04-arm
           path: artifacts/witness-apk-ubuntu-24.04-arm/out
-      - name: install the aws CLI (pinned by checksum)
-        run: bash bin/install-scanner.sh aws-cli
       - name: write the digest list to a file
         env:
           DIGESTS: \${{ inputs.digests }}
@@ -744,8 +738,6 @@ jobs:
         with:
           name: witness-rebuild
           path: witness-rebuild
-      - name: install the aws CLI (pinned by checksum)
-        run: bash bin/install-scanner.sh aws-cli
       - name: write the digest list to a file
         env:
           DIGESTS: \${{ inputs.digests }}
@@ -836,8 +828,6 @@ jobs:
         with:
           name: check-results-ubuntu-24.04
           path: check-results/ubuntu-24.04
-      - name: install the aws CLI (pinned by checksum)
-        run: bash bin/install-scanner.sh aws-cli
       - name: write the digest list to a file
         env:
           DIGESTS: \${{ inputs.digests }}
@@ -945,11 +935,10 @@ caught "WIT3 the records step with an env" "      - name: check Build's records 
 caught "WIT3 the records step after the provenance step (the records must be checked first)" "(      - name: check Build's records against the artifacts, then sign them\n        run: [^\n]*\n)(      - name: sign the staged records and check each signed one\n(?:        env:\n(?:          [^\n]*\n)+)?        run: [^\n]*\n)(      - name: check Build's record, compare the digests, then sign the provenance\n(?:        env:\n(?:          [^\n]*\n)+)?        run: [^\n]*\n)" '\3\1\2'
 caught "WIT3 the whole signed directory uploaded (only the named signed-witness-* directories may leave)" 'name: signed-witness-build\n          path: signed/witness-build' 'name: signed-witness-build\n          path: signed'
 caught "WIT3 an unsigned record directory uploaded as a signed artifact" 'name: signed-witness-build\n          path: signed/witness-build\n' 'name: signed-witness-build\n          path: witness-build\n'
-caught "WIT3 cosign is not installed by a download in the sign job" 'run: bash bin/install-scanner.sh aws-cli' 'run: cu''''rl -sL https://example.com/cosign -o /usr/local/bin/cosign'
-caught "WIT3 sign installs no cosign (a pinned-installer cosign step added before the aws CLI step is refused)" '      - name: install the aws CLI \(pinned by checksum\)\n' '      - name: install the signing tool\n        run: bash bin/install-scanner.sh cosign\n      - name: install the aws CLI \(pinned by checksum\)\n'
+caught "WIT3 cosign is not installed by a download in the sign job" '      - name: write the digest list to a file\n' '      - name: fetch\n        run: cu''''rl -sL https://example.com/cosign -o /usr/local/bin/cosign\n      - name: write the digest list to a file\n'
 caught "WIT3 sign installs no cosign (a pinned-installer cosign step added after the aws CLI step is refused)" '      - name: write the digest list to a file\n' '      - name: install the signing tool\n        run: bash bin/install-scanner.sh cosign\n      - name: write the digest list to a file\n'
 # ---- W1 (#822 round 1; wording pending the owner's approval for REQ-CHAIN-001-AC2, whose text lists Sign's steps with a Witness install and a Witness sign step and no step env, REQ-CHAIN-001-AC1, whose text says step env names come from the closed env_names list, and REQ-CHAIN-007-AC18): the signing steps carry exactly the three federation entries as step-level literals
-caught "KA-2 p4 group 4 sign installs no aws CLI (the pinned one the signing call needs)" '      - name: install the aws CLI \(pinned by checksum\)\n        run: bash bin/install-scanner.sh aws-cli\n' ''
+caught "R2 sign installs no aws CLI (the runner's own /usr/local/bin/aws is used): an install step for it is refused" '      - name: write the digest list to a file\n' '      - name: install the aws CLI\n        run: bash bin/install-scanner.sh aws-cli\n      - name: write the digest list to a file\n'
 caught "W1 the staged-signing step has no federation env" '        env:\n          AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing\n          AWS_REGION: us-east-1\n          RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing\n        run: bash bin/witness-sign-staged.sh' '        run: bash bin/witness-sign-staged.sh'
 caught "W1 the provenance step has no federation env" '        env:\n          AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing\n          AWS_REGION: us-east-1\n          RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing\n        run: bash bin/with-aws-token.sh sign --check' '        run: bash bin/with-aws-token.sh sign --check'
 caught "W1 the staged-signing step has a fourth env key" 'RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing\n        run: bash bin/witness-sign-staged.sh' 'RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing\n          GH_TOKEN: x\n        run: bash bin/witness-sign-staged.sh'
@@ -958,7 +947,7 @@ caught "W1 the role is another account's" 'AWS_ROLE_ARN: arn:aws:iam::8213028038
 caught "W1 the region differs" 'AWS_REGION: us-east-1' 'AWS_REGION: eu-west-1'
 caught "W1 the key reference differs from the verifier's RELEASE_KEY_REF" 'RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing' 'RELEASE_KMS_KEY_REF: awskms:///alias/other'
 caught "W1 job-level env carrying a federation entry" '    runs-on: ubuntu-24.04' '    runs-on: ubuntu-24.04\n    env:\n      AWS_REGION: us-east-1'
-caught "W1 an install step carries a federation entry" '      - name: install the aws CLI \(pinned by checksum\)\n' '      - env:\n          AWS_REGION: us-east-1\n        name: install the aws CLI (pinned by checksum)\n'
+caught "W1 a step that signs nothing carries a federation entry" '      - name: write the digest list to a file\n' '      - env:\n          AWS_REGION: us-east-1\n        name: write the digest list to a file\n'
 # ---- A1 (#822 round 2; wording pending the owner's approval for REQ-CHAIN-001-AC2): the provenance signature is made with a fresh identity token fetched by the one token-fetch script, for that one call only
 caught "A1 the provenance step calls chain-verify.py sign without the token wrapper" 'run: bash bin/with-aws-token.sh sign --check' 'run: python3 -I -B bin/chain-verify.py sign --check'
 caught "A1 the provenance step wraps another command in the token wrapper" 'run: bash bin/with-aws-token.sh sign --check' 'run: bash bin/with-aws-token.sh bash -c true; python3 -I -B bin/chain-verify.py sign --check'
@@ -983,7 +972,7 @@ caught "AC1 two top-level permissions: keys (the second the benign one)" 'permis
 # UTF-8 bytes, not $'\u...': bash leaves \u as text under LC_ALL=C
 NBSP=$(printf '\xc2\xa0'); ZWSP=$(printf '\xe2\x80\x8b')
 caught "AC1 run line: a trailing NBSP after the sign line (str.strip() would drop it; bash keeps it in the last word)" "$SIGNLINE" "$SIGNLINE$NBSP"
-caught "AC1 run line: a leading NBSP before the install line" 'run: bash bin/install-scanner.sh aws-cli' "run: ${NBSP}bash bin/install-scanner.sh aws-cli"
+caught "AC1 run line: a leading NBSP before the sign line" 'run: bash bin/with-aws-token.sh sign --check' "run: ${NBSP}bash bin/with-aws-token.sh sign --check"
 caught "AC1 run line: a trailing U+200B after the sign line" "$SIGNLINE" "$SIGNLINE$ZWSP"
 # ---- S2/S3 (cache#912): sign-check runs bin/release-signatures.sh and uploads release-signed, with no step if
 caught "S2 sign-check does not run bin/release-signatures.sh" '      - name: sign the release files\n        env:\n(?:          [^\n]*\n)+        run: bash bin/release-signatures\.sh\n' ''
@@ -1030,8 +1019,7 @@ cat > "$FXDIR/FXD_44" <<'FXEOF'
 run: curl -sL https://example.com/cosign -o cosign
 FXEOF
 FXD_44=$(cat "$FXDIR/FXD_44")
-caught "AC2 a cosign tool downloaded in the sign job (no pinned installer, no cosign at all)" 'run: bash bin/install-scanner.sh aws-cli' "$FXD_44"
-caught "AC2 a cosign install added to the sign job (the job installs no cosign)" '      - name: install the aws CLI \(pinned by checksum\)\n' '      - name: install the signing tool\n        run: bash bin/install-scanner.sh cosign\n      - name: install the aws CLI \(pinned by checksum\)\n'
+caught "AC2 a cosign tool downloaded in the sign job (no pinned installer, no cosign at all)" '      - name: write the digest list to a file\n' "      - name: fetch\n        $FXD_44\n      - name: write the digest list to a file\n"
 caught "AC2 two signing steps" "        $SIGNLINE" "        $SIGNLINE\n      - run: python3 bin/chain-verify.py sign --check --digests digests.json --items witness-build/items.json --build-record signed/witness-build/build-collection.json --template .github/policy/release-policy.template.json --out provenance"
 # 0707 fix 4: Sign names its SBOM input, the items.json the Build record holds, downloaded to witness-build/
 caught "AC2 the signing step without --items" ' --items witness-build/items\.json' ''
@@ -3637,6 +3625,7 @@ d=$(cfix c_go 'archive/go build' '["go"]'); expm caught "$d" 'by a path' "comman
 d=$(cfix fp_mktemp '/usr/bin/mktemp -d x' '["mktemp"]'); expm ok "$d" - "fixed path: /usr/bin/mktemp with mktemp in tools"
 d=$(cfix fp_rm '/bin/rm -rf x' '["rm"]'); expm ok "$d" - "fixed path: /bin/rm with rm in tools"
 d=$(cfix fp_crane '/usr/local/bin/crane pull a b' '["crane"]'); expm ok "$d" - "fixed path: /usr/local/bin/crane with crane in tools"
+d=$(cfix fp_aws '/usr/local/bin/aws --version' '["aws"]'); expm ok "$d" - "R9 fixed path: the runner's /usr/local/bin/aws with aws in tools"
 d=$(cfix fp_subst 'x=$(/usr/bin/mktemp -d y)' '["mktemp"]'); expm ok "$d" - "fixed path inside a command substitution"
 d=$(cfix py_ib '/usr/bin/python3 -I -B bin/build-apk.sh a --b c' '["python3"]' '["bin/build-apk.sh"]'); expm ok "$d" - "python3: -I -B before the listed script, the script's own arguments after it, by the fixed path"
 d=$(cfix py_bi 'python3 -B -I bin/build-apk.sh a' '["python3"]' '["bin/build-apk.sh"]'); expm ok "$d" - "python3: -B -I (either order), bare name"
@@ -3660,6 +3649,7 @@ pyx py_dash 'python3 -I -B - bin/build-apk.sh' "- (stdin) before the script"
 pyx py_long '/usr/bin/python3 --version' "a long option"
 # REFUSED: the fixed-path form needs NAME in tools, exactly the three directories, a plain name
 d=$(cfix fp_notin '/usr/bin/mktemp -d x' '[]'); expm caught "$d" 'absolute path or built at run time' "fixed path: /usr/bin/mktemp with mktemp NOT in tools stays refused"
+d=$(cfix fp_notin_aws '/usr/local/bin/aws --version' '[]'); expm caught "$d" 'absolute path or built at run time' "R9 fixed path: /usr/local/bin/aws with aws NOT in tools stays refused"
 d=$(cfix fp_notin2 '/usr/bin/python3 -I -B bin/build-apk.sh' '[]' '["bin/build-apk.sh"]'); expm caught "$d" 'python3' "fixed path: /usr/bin/python3 with python3 NOT in tools stays refused"
 d=$(cfix fp_otherdir '/opt/bin/mktemp -d x' '["mktemp"]'); expm caught "$d" 'absolute path or built at run time' "fixed path: /opt/bin outside the three directories"
 d=$(cfix fp_sbin '/usr/sbin/mktemp -d x' '["mktemp"]'); expm caught "$d" 'absolute path or built at run time' "fixed path: /usr/sbin is not one of the three directories"
@@ -5529,7 +5519,7 @@ if ! grep -q 'witness-evil' "$t/log" 2> /dev/null; then pass=$((pass + 1)); echo
 # a plan entry is matched whole: a staged file whose name only contains a planned name is not on the plan
 t=$(ws_tree longer); echo '{}' > "$t/staged/witness-build/build-collection.payload.payload"; wsno "F4 a staged payload whose name only contains a planned payload's name is refused" "$t"
 
-# ---- KA-2 p4 group 3 (ruling of 2026-11-03T14:05Z, Q3): bin/with-aws-token.sh adds `--aws "$RUNNER_TEMP/aws-cli/aws" --public-key build/keys/release.rsa.pub` to sign and sign-record only (literal), and
+# ---- KA-2 p4 group 3 (ruling of 2026-11-03T14:05Z, Q3): bin/with-aws-token.sh adds `--aws aws --public-key build/keys/release.rsa.pub` to sign and sign-record only (literal), and
 # REFUSES (exit 2, before the token is fetched and before any call) a caller that already passes --aws or --public-key to either. A stub verifier records its argv; the stage judge is not loosened.
 # WRAPPER-FILE ARGS... : runs the wrapper in a throw-away tree with a stub verifier; sets WR_RC, WR_FETCHES (token
 # fetches), WR_ARGV (what the verifier was called with), WR_OUT, WR_RT (its RUNNER_TEMP)
@@ -5549,12 +5539,12 @@ WRSTUB
 }
 wr_battery() { # WRAPPER-FILE : prints one "name rc-ok" line per case: the six behaviours of the wrapper (the caller counts the failures)
   local w=$1 opts bad=0
-  wr_run "$w" sign-record --payload p --out o --template t; opts="--aws $WR_RT/aws-cli/aws --public-key build/keys/release.rsa.pub"
+  wr_run "$w" sign-record --payload p --out o --template t; opts="--aws aws --public-key build/keys/release.rsa.pub"
   [ "$WR_RC" = 0 ] && [ "$WR_FETCHES" = 1 ] \
     && [ "$WR_ARGV" = "sign-record --payload p --out o --template t $opts" ] \
     || { echo "sign-record is not called with the two options appended exactly once: rc=$WR_RC [$WR_ARGV]"
          bad=1; }
-  wr_run "$w" sign --check --signer cosign; opts="--aws $WR_RT/aws-cli/aws --public-key build/keys/release.rsa.pub"
+  wr_run "$w" sign --check --signer cosign; opts="--aws aws --public-key build/keys/release.rsa.pub"
   [ "$WR_RC" = 0 ] && [ "$WR_ARGV" = "sign --check --signer cosign $opts" ] || { echo "sign is not called with the two options appended exactly once: rc=$WR_RC [$WR_ARGV]"; bad=1; }
   wr_run "$w" kms-sign --digest abc
   [ "$WR_RC" = 0 ] && [ "$WR_ARGV" = "kms-sign --digest abc" ] || { echo "kms-sign gets something appended: rc=$WR_RC [$WR_ARGV]"; bad=1; }
@@ -5581,7 +5571,7 @@ wr_mutant() { # LABEL SED-EXPRESSION : the wrapper with one change must fail the
   if wr_battery "$m" > /dev/null; then failn=$((failn + 1)); echo "FAIL KA-2 p4 g3 wrapper mutant not caught: $1"
   else pass=$((pass + 1)); echo "ok   KA-2 p4 g3 wrapper mutant caught: $1"; fi
 }
-wr_mutant "the wrapper drops --aws" 's#--aws "\$RUNNER_TEMP/aws-cli/aws" ##'
+wr_mutant "the wrapper drops --aws" 's#--aws aws ##'
 wr_mutant "the wrapper appends for a third subcommand (kms-sign)" 's/sign-record|sign) extra=/sign-record|sign|kms-sign) extra=/'
 wr_mutant "the token is fetched before a caller's option is refused" \
   's#^case "\${1:-}" in sign-record|sign|kms-sign) ;;#sh bin/loopback-get.sh\n&#'

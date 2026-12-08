@@ -5,12 +5,12 @@
 #
 # One layer per regular file, annotated with name, version and sha256. Prints the artifact digest (sha256:<hex>) and nothing else on stdout.
 # This is the only writer of the archive store and only the refresh job calls it, with the workflow's own credential (packages: write),
-# which crane finds itself: this script reads no token and no variable of the caller.
-# Exit codes: 0 ok, 1 the push failed or crane reported another digest than the one computed, 2 refused (bad input).
+# which skopeo finds itself: this script reads no token and no variable of the caller.
+# Exit codes: 0 ok, 1 the push failed or skopeo wrote another digest than the one computed, 2 refused (bad input).
 set -euo pipefail
 
 # ---- fixed locations (REQ-ARCHIVE-001-AC9): no tool is resolved through the caller's search path, and there is no test hook in this file:
-# every call names its tool by the literal fixed path (/usr/bin/python3, /usr/bin/mktemp, /bin/rm, /usr/local/bin/crane); bin/archive-test.sh runs a COPY that differs
+# every call names its tool by the literal fixed path (/usr/bin/python3, /usr/bin/mktemp, /bin/rm, /usr/bin/skopeo); bin/archive-test.sh runs a COPY that differs
 # only in occurrences of those four paths, each replaced one for one by a dispatcher.
 
 SELF=archive-push.sh
@@ -34,6 +34,6 @@ trap cleanup EXIT
 ref=$(/usr/bin/python3 -I -B bin/archive-verify.py pack --dir "$dir" --layout "$tmp/layout") || exit $?
 digest=${ref#*@}
 
-out=$(/usr/local/bin/crane push "$tmp/layout" "$ref") || die "crane push failed" 1
-[ "$out" = "$ref" ] || die "the registry reported $out, not the digest computed from the layout ($ref)" 1
+/usr/bin/skopeo copy --digestfile "$tmp/digest" "oci:$tmp/layout" "docker://$ref" >&2 || die "skopeo copy to $ref failed" 1
+[ "$(<"$tmp/digest")" = "$digest" ] || die "skopeo wrote another digest than the one computed from the layout ($digest)" 1
 echo "$digest"

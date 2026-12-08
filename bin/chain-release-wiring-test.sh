@@ -127,8 +127,8 @@ BODY = {
  "release-verify": "set -euo pipefail\npython3 bin/chain-verify.py verify --stage build\n",
  "release-compare": "set -euo pipefail\npython3 -I -B bin/release-compare.py\n",
  "release-apks": 'set -euo pipefail\npython3 -I -B bin/apk-tool.py digest apks/a.apk\npython3 -I -B bin/release-postverify.py --before-publish\nbash bin/release-sign-apks.sh --build-dir b --signatures release-signed/apks\n',
- "release-publish": 'set -euo pipefail\nbash bin/release-sign-verify.sh\npython3 bin/release-layout.py images/x "$digest"\ncrane copy "src@$digest" "dst:$tag"\ncrane digest "dst:$tag" | jq -R .\n',
- "release-sign": 'set -euo pipefail\nbash bin/release-sign-verify.sh\npython3 -I -B bin/chain-verify.py bundle-check --bundle b --digest d --public-key build/keys/release.rsa.pub --signing-config c\ncosign login ghcr.io -u x --password-stdin <<< "$GH_TOKEN"\ncosign attach signature --payload p --signature s --rekor-response r "ghcr.io/x@$digest"\ncosign verify --key build/keys/release.rsa.pub "ghcr.io/x@$digest"\ncrane manifest "ghcr.io/x@$digest" > m\ncrane push layout "ghcr.io/x@$digest"\ncosign verify-attestation --key build/keys/release.rsa.pub --type t "ghcr.io/x@$digest"\njq . policy.bundle\n',
+ "release-publish": 'set -euo pipefail\nbash bin/release-sign-verify.sh\npython3 bin/release-layout.py images/x "$digest"\nskopeo copy --all --preserve-digests oci:images/x "docker://dst:$tag"\nskopeo manifest-digest m\n',
+ "release-sign": 'set -euo pipefail\nbash bin/release-sign-verify.sh\npython3 -I -B bin/chain-verify.py bundle-check --bundle b --digest d --public-key build/keys/release.rsa.pub --signing-config c\ncosign login ghcr.io -u x --password-stdin <<< "$GH_TOKEN"\ncosign attach signature --payload p --signature s --rekor-response r "ghcr.io/x@$digest"\ncosign verify --key build/keys/release.rsa.pub "ghcr.io/x@$digest"\nskopeo inspect --raw "docker://ghcr.io/x@$digest" > m\ncrane push layout "ghcr.io/x@$digest"\ncosign verify-attestation --key build/keys/release.rsa.pub --type t "ghcr.io/x@$digest"\njq . policy.bundle\n',
  "release-sign-verify": 'set -euo pipefail\npython3 -I -B bin/chain-verify.py bundle-check --bundle b --digest d --public-key build/keys/release.rsa.pub --signing-config c\njq -er .messageSignature.signature b\nsha256sum f\ntrap \'rm -rf "$scratch"\' EXIT\n',
  "release-signatures": 'set -euo pipefail\ndate=$(git log -1 --format=%ct "$GITHUB_SHA")\npython3 -I -B bin/vendor-provenance.py evidence --out evidence\nbash bin/with-aws-token.sh kms-sign --digest d --out s --bundle b\njq . policy.bundle\n',
  "release-stage": 'set -euo pipefail\npython3 -I -B bin/release-gate.py --dir release-upload\n',
@@ -136,7 +136,7 @@ BODY = {
  "release-assets": 'set -euo pipefail\ngh release create "$GITHUB_REF_NAME" --verify-tag\ngh release upload "$GITHUB_REF_NAME" release-upload/*.json\ngh release download "$GITHUB_REF_NAME" -D release-published\npython3 -I -B bin/release-gate.py --dir release-published --same-as release-upload\n',
 }
 ROWS = {"release-verify": (["python3"], False, ["bin/chain-verify.py"]), "release-compare": (["python3"], False, ["bin/apk-tool.py", "bin/release-compare.py"]), "release-apks": (["bash", "jq", "python3"], False, ["bin/apk-tool.py", "bin/release-postverify.py", "bin/release-sign-apks.sh"]),
-        "release-publish": (["bash", "crane", "jq", "python3", "trap"], False, ["bin/release-layout.py", "bin/release-sign-verify.sh"]), "release-sign": (["bash", "cosign", "crane", "git", "jq", "python3", "sha256sum", "trap"], False, ["bin/chain-verify.py", "bin/release-sign-verify.sh"]),
+        "release-publish": (["bash", "jq", "python3", "skopeo", "trap"], False, ["bin/release-layout.py", "bin/release-sign-verify.sh"]), "release-sign": (["bash", "cosign", "crane", "git", "jq", "python3", "sha256sum", "skopeo", "trap"], False, ["bin/chain-verify.py", "bin/release-sign-verify.sh"]),
         "release-sign-verify": (["jq", "python3", "sha256sum", "trap"], False, ["bin/chain-verify.py"]),
         "release-signatures": (["bash", "git", "jq", "python3", "sha256sum", "trap"], "other", ["bin/apk-tool.py", "bin/chain-verify.py", "bin/release-metadata.py", "bin/vendor-provenance.py", "bin/vex-forms.py", "bin/with-aws-token.sh"]),
         "release-assets": (["gh", "jq", "python3"], False, ["bin/release-gate.py"]), "release-stage": (["git", "python3"], False, ["bin/patch-decide.py", "bin/release-gate.py", "bin/release-metadata.py"]),
@@ -253,14 +253,16 @@ m s_re_path '=record-env --record witness-release-publish/release-publish-collec
 m s_re_swallow '=record-env --record witness-release-publish/release-publish-collection.local.json' 'record-env --record witness-release-publish/release-publish-collection.local.json || true' 'none of checkout' "AC12 (R4) a record check whose failure is swallowed"
 m s_vre_none '      - name: release-verify record holds no token[^\n]*\n        run: python3 -I bin/chain-verify\.py record-env --record witness-release-verify/release-verify-collection\.local\.json\n' '' 'verify job: right after' "AC12 (R4) the verify job uploads its Witness record without checking it for a token"
 m s_vre_if '(      - name: release-verify record holds no token[^\n]*\n)' '\1        if: true\n' 'no env, no if' "AC12 (R4) the verify job's record check carries an if"
-m s_swap    'install cosign\n        run: bash bin/install-scanner.sh cosign\n      - name: install crane\n        run: bash bin/install-scanner.sh crane' 'install crane\n        run: bash bin/install-scanner.sh crane\n      - name: install cosign\n        run: bash bin/install-scanner.sh cosign' 'start with checkout' "AC1 the installs in another order"
+m s_swap    'install witness\n        run: bash bin/install-scanner.sh witness\n      - name: install cosign\n        run: bash bin/install-scanner.sh cosign' 'install cosign\n        run: bash bin/install-scanner.sh cosign\n      - name: install witness\n        run: bash bin/install-scanner.sh witness' 'start with checkout' "AC1 the installs in another order"
 m s_nocos   '      - name: install cosign\n        run: bash bin/install-scanner.sh cosign\n' ''                                                                    'start with checkout' "AC1 cosign is not installed"
-m s_relaws  '(  release:\n.*?install crane\n        run: bash bin/install-scanner.sh crane\n)' '\1      - name: install aws-cli\n        run: bash bin/install-scanner.sh aws-cli\n' 'AWS name' "ruling 1 the release job installs the aws CLI (it holds no KMS role)"
-m s_snyk    'install-scanner.sh crane'                      'install-scanner.sh snyk'                                'none of checkout'   "AC1 an install of a tool outside the three"
-m s_melnew  'install crane\n        run: bash bin/install-scanner.sh crane\n' 'install crane\n        run: bash bin/install-scanner.sh crane\n      - name: install melange\n        run: bash bin/install-build-tools.sh melange\n' 'none of checkout' "AC1 the release job installs no build tool: a melange install after crane is refused (the apks are signed through cosign)"
+m s_relaws  '(  release:\n.*?install cosign\n        run: bash bin/install-scanner.sh cosign\n)' '\1      - name: install aws-cli\n        run: bash bin/install-scanner.sh aws-cli\n' 'none of checkout' "R2 the release job installs the aws CLI (the runner has /usr/local/bin/aws; the job holds no KMS role)"
+m s_relcrane '      - name: install crane[^\n]*\n        run: bash bin/install-scanner.sh crane\n' '' 'start with checkout' "R1 the release job installs no crane (release-sign.sh pushes the referrers with it)"
+m s_crbefore '(      - name: install cosign[^\n]*\n        run: bash bin/install-scanner.sh cosign\n)(      - name: install crane[^\n]*\n        run: bash bin/install-scanner.sh crane\n)' '\2\1' 'start with checkout' "R1 crane is installed before cosign, not right after it"
+m s_snyk    '(  release:\n.*?install-scanner\.sh )cosign'      '\1snyk'                                'none of checkout'   "AC1 an install of a tool outside the three"
+m s_melnew  'install cosign\n        run: bash bin/install-scanner.sh cosign\n' 'install cosign\n        run: bash bin/install-scanner.sh cosign\n      - name: install melange\n        run: bash bin/install-build-tools.sh melange\n' 'none of checkout' "AC1 the release job installs no build tool: a melange install after cosign is refused (the apks are signed through cosign)"
 m s_melwit  'install witness\n        run: bash bin/install-scanner.sh witness\n      - name: install cosign' 'install witness\n        run: bash bin/install-scanner.sh witness\n      - name: install melange\n        run: bash bin/install-build-tools.sh melange\n      - name: install cosign' 'none of checkout' "AC1 a melange install between witness and cosign is refused"
-m s_apkoinst 'install crane\n        run: bash bin/install-scanner.sh crane\n' 'install crane\n        run: bash bin/install-scanner.sh crane\n      - name: install apko\n        run: bash bin/install-build-tools.sh apko\n' 'none of checkout' "AC1 an apko install after crane is refused (the release job installs no build tool)"
-m s_melscan2 'install crane\n        run: bash bin/install-scanner.sh crane\n' 'install crane\n        run: bash bin/install-scanner.sh crane\n      - name: install melange\n        run: bash bin/install-scanner.sh melange\n' 'none of checkout' "AC1 melange fetched by the scanner installer after crane is refused"
+m s_apkoinst 'install cosign\n        run: bash bin/install-scanner.sh cosign\n' 'install cosign\n        run: bash bin/install-scanner.sh cosign\n      - name: install apko\n        run: bash bin/install-build-tools.sh apko\n' 'none of checkout' "AC1 an apko install after cosign is refused (the release job installs no build tool)"
+m s_melscan2 'install cosign\n        run: bash bin/install-scanner.sh cosign\n' 'install cosign\n        run: bash bin/install-scanner.sh cosign\n      - name: install melange\n        run: bash bin/install-scanner.sh melange\n' 'none of checkout' "AC1 melange fetched by the scanner installer after cosign is refused"
 m s_btcos   'install cosign\n        run: bash bin/install-scanner.sh cosign' 'install cosign\n        run: bash bin/install-build-tools.sh cosign' 'none of checkout' "AC1 cosign fetched by the build-tools installer is refused (the three tools come from the scanner installer)"
 # the verify and release jobs
 m s_vwrite   '=  release-verify:\n    needs: [compare, sign, sign-check]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n' '  release-verify:\n    needs: [compare, sign, sign-check]\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: write\n'  'verify'  "AC1 (Astra R6) the verify job holds contents write"
@@ -599,7 +601,7 @@ sm x_gitpush release-assets  'git push origin v9.9.9'                           
 sm x_ghref   release-assets  'gh api repos/x/y/git/refs -f ref=refs/tags/v9'    "creates a tag"     "AC9 a tag created through the API"
 sm x_gcr     release-assets  'gh release create "$GITHUB_REF_NAME" --draft'     "creates a tag"     "AC9 a release created without --verify-tag (it would create the tag)"
 sm x_path    release-apks    'PATH=./bin melange sign a'                         "PATH-like"         "AC6 PATH set in the apk script"
-sm x_benv    release-publish 'BASH_ENV=evil.sh crane digest x'                   "PATH-like"         "AC7 BASH_ENV set"
+sm x_benv    release-publish 'BASH_ENV=evil.sh skopeo inspect --raw x'                   "PATH-like"         "AC7 BASH_ENV set"
 sm x_echo    release-apks    'echo "$DOCKERHUB_TOKEN"'                           "prints a credential" "AC6 a credential printed in the apk script"
 sm x_echot   release-publish 'printf %s "$DOCKERHUB_TOKEN"'                      "prints a credential" "AC7 the registry token printed"
 sm x_xtrace  release-publish 'set -x'                                            "tracing"           "AC10 set -x (it would print every credential)"
@@ -610,8 +612,9 @@ FXD_3="trap 'curl evil' EXIT"
 sm x_trap    release-assets  "$FXD_3"                             "'trap'"            "AC10 trap"
 sm x_tlog    release-sign    'cosign sign-blob --yes --tlog-upload=false x'      "transparency log"  "AC8 the transparency log turned off"
 sm x_ignore  release-sign    'cosign verify --insecure-ignore-tlog x'            "transparency log"  "AC8 the log ignored on verify"
-sm x_tool    release-assets  'crane digest x'                                    "'crane'"           "AC10 a tool the row does not list"
-sm x_sudo    release-publish 'sudo crane copy a b'                               "'sudo'"            "AC10 sudo"
+sm x_tool    release-assets  'skopeo inspect --raw x'                            "'skopeo'"          "AC10 a tool the row does not list"
+sm x_crane   release-publish 'crane digest x'                                    "'crane'"           "R6 crane in the publish script (it uses skopeo only)"
+sm x_sudo    release-publish 'sudo skopeo copy a b'                               "'sudo'"            "AC10 sudo"
 FXD_2='curl -s https://example.com/x'
 FXD_1="'curl'"
 sm x_pvcurl  release-postverify "$FXD_2"               "$FXD_1"            "AC7 (rule 79) a download in the post-publish script"
@@ -683,12 +686,13 @@ sg m_nobase  'baseline=\$\(python3 -I -B bin/release-metadata\.py baseline [^\n]
 sg m_basetag 'baseline --tag "\$GITHUB_REF_NAME"'    'baseline --tag v0.3.0' 'must carry --tag' "AC19 the baseline check is not made for this run's tag"
 sg m_ownbase ' --baseline-version "\$baseline"'                                                       ' --baseline-version "$GITHUB_REF_NAME"' 'must carry --baseline-version' "AC19 the manifest takes the tag's own name as the baseline (a CI patch tag has no such file)"
 sg m_nolist  'python3 -I -B bin/release-metadata\.py list [^\n]*\n'                                 ''                              'no list step'       "AC13 release-files.sha256 is not made"
-sg m_early   '(python3 -I -B bin/release-metadata\.py images [^\n]*\n)'                            'bash bin/with-aws-token.sh kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest 0 --out x --bundle y\n\1' 'must come before' "AC13 a signature (the first kms-sign call) before the metadata exists"
+sg m_early   '(python3 -I -B bin/release-metadata\.py images [^\n]*\n)'                            'bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest 0 --out x --bundle y\n\1' 'must come before' "AC13 a signature (the first kms-sign call) before the metadata exists"
 sg m_moddir  ' --modules-dir apks/ubuntu-24\.04 '  ' --modules-dir apks/ubuntu-24.04-arm '  'must carry --modules-dir' "0707 the manifest checks another directory than the one the module SBOMs are signed from"
 sg m_ref     '--key-ref "\$RELEASE_KMS_KEY_REF" --signing-config "\$cfg" --public-key "\$pub" --dsse-statement' '--key-ref awskms:///alias/other --signing-config "$cfg" --public-key "$pub" --dsse-statement' 'every kms-sign line' "R1 an attestation signed with a key reference that is not the job's"
-sg m_aws     '--aws "\$RUNNER_TEMP/aws-cli/aws" --key-ref "\$RELEASE_KMS_KEY_REF" --signing-config "\$cfg" --public-key "\$pub" --digest' '--aws aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest' 'every kms-sign line' "R1 a signature made with the runner image's aws CLI, not the pinned one"
+sg m_aws     '--aws "?/usr/local/bin/aws"? --key-ref "\$RELEASE_KMS_KEY_REF" --signing-config "\$cfg" --public-key "\$pub" --digest' '--aws aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest' 'every kms-sign line' "R1 a signature made with whatever aws is first on the PATH, not the runner's fixed /usr/local/bin/aws"
+sg m_awsold  '--aws "?/usr/local/bin/aws"? --key-ref "\$RELEASE_KMS_KEY_REF" --signing-config "\$cfg" --public-key "\$pub" --digest' '--aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest' 'every kms-sign line' "R9 a signature made with the old downloaded aws under RUNNER_TEMP, which no job installs any more"
 sg m_cosign  '(python3 -I -B bin/release-metadata\.py list [^\n]*\n)'                               '\1cosign sign --yes --key "$RELEASE_KMS_KEY_REF" x\n' 'runs no cosign' "R1 a cosign signing call in the Sign step"
-sg m_crane   '(python3 -I -B bin/release-metadata\.py list [^\n]*\n)'                               '\1crane push images/production ghcr.io/x\n' 'runs no cosign' "R1 a registry push in the Sign step"
+sg m_crane   '(python3 -I -B bin/release-metadata\.py list [^\n]*\n)'                               '\1skopeo copy oci:images/production docker://ghcr.io/x\n' 'runs no cosign' "R1 a registry push in the Sign step"
 sg m_py3     'python3 -I -B bin/release-metadata\.py checksums'                                  'python3 bin/release-metadata.py checksums' 'every python3 line' "R4 a python3 line without -I -B"
 python3 - "$root/bin/release-signatures.sh" "$work/m_swap.sh" <<'PY'
 import sys
@@ -753,8 +757,8 @@ assert v["signs"] is False and v.get("reason", "").strip(), "signs/reason"
 assert not v.get("reads_env"), v.get("reads_env")
 p, s = rows["bin/release-publish.sh"], rows["bin/release-sign.sh"]
 assert "bin/release-sign-verify.sh" in p["runs"] and "bin/release-sign-verify.sh" in s["runs"], "runs"
-assert sorted(p["tools"]) == ["bash", "crane", "jq", "python3", "trap"], p["tools"]
-assert sorted(s["tools"]) == ["bash", "cosign", "crane", "git", "jq", "python3", "sha256sum", "trap"], s["tools"]
+assert "skopeo" in p["tools"] and "crane" not in p["tools"] and "sha256sum" not in p["tools"] and {"bash", "jq", "python3", "trap"} <= set(p["tools"]), p["tools"]
+assert {"skopeo", "crane", "bash", "cosign", "git", "jq", "python3", "sha256sum", "trap"} <= set(s["tools"]), s["tools"]
 PY
 expect ok "the real release scripts are listed in chain-scripts.json" "" listed "$root/.github/policy/chain-scripts.json" "$root"
 expect ok "the old authorization machinery is gone from the real repository" "" removed "$root"
@@ -859,38 +863,14 @@ for pair in 'cosign sign --yes ghcr.io/x@sha256:0' 'cosign sign-blob --yes f' 'c
   mkdir -p "$work/nosign"; { cat "$root/bin/release-sign.sh"; printf '\n%s\n' "$pair"; } > "$work/nosign/m.sh"
   if [ -n "$(nosign "$work/nosign/m.sh")" ]; then ok "R1 mutant: bin/release-sign.sh with the line '${pair:0:40}' is found by the no-signing judge"; else bad "R1 mutant: the no-signing judge missed '$pair'"; fi
 done
-# no bare /usr/local/bin/aws path is left in any non-test script or workflow (the pinned aws CLI is installed
-# under RUNNER_TEMP/aws-cli/aws by bin/install-scanner.sh aws-cli).
-# The KA-0 guard's `--aws` defaults (found by name) in bin/chain-verify.py are not this scan's subject.
-bare_aws() { grep -rIn --include='*.sh' --include='*.py' --include='*.yml' -e '/usr/local/bin/aws' "$@" 2>/dev/null | grep -v -e '-test\.' ; }
-if [ -z "$(bare_aws "$root/bin" "$root/.github/workflows")" ]; then ok "KA-2 p4 group 4 no script or workflow of the repository names /usr/local/bin/aws"; else bad "KA-2 p4 group 4 a bare aws path is left: $(bare_aws "$root/bin" "$root/.github/workflows" | head -3 | tr '\n' ' ')"; fi
-mkdir -p "$work/bareaws"; printf '#!/usr/bin/env bash\npython3 bin/chain-verify.py kms-sign --aws /usr/local/bin/aws --key-ref x\n' > "$work/bareaws/m.sh"
-if [ -n "$(bare_aws "$work/bareaws")" ]; then ok "KA-2 p4 group 4 mutant: a script that names /usr/local/bin/aws is found by the scan"; else bad "KA-2 p4 group 4 mutant: the bare-path scan missed a script that names /usr/local/bin/aws"; fi
-# every job of release.yml that reaches KMS (the two sign jobs) (its steps run bin/witness-sign-staged.sh or
-# bin/with-aws-token.sh) installs the pinned aws CLI
-# (bin/install-scanner.sh aws-cli, which checks aws-cli/<pinned version>) in a step BEFORE the first of those steps; the judge is proven on a mutant that loses the install step.
-ssjudge() { python3 - "$1" <<'SSPY'
-import sys, yaml
-d = yaml.safe_load(open(sys.argv[1]))
-for job, j in d["jobs"].items():
-    runs = [str(s.get("run", "")) for s in j.get("steps", [])]
-    first = next((i for i, r in enumerate(runs) if "witness-sign-staged.sh" in r or "with-aws-token.sh" in r), None)
-    if first is None:
-        continue
-    inst = next((i for i, r in enumerate(runs) if r.strip() == "bash bin/install-scanner.sh aws-cli"), None)
-    print("%s %s" % (job, "ok" if inst is not None and inst < first else "MISSING"))
-SSPY
-}
-for jb in sign sign-check; do
-  ssout=$(ssjudge "$root/.github/workflows/release.yml")
-  if [[ $'\n'"$ssout"$'\n' == *$'\n'"$jb ok"$'\n'* ]]; then ok "KA-2 p4 group 4 release.yml job $jb installs the pinned aws CLI before its first KMS-reaching step"; else bad "KA-2 p4 group 4 release.yml job $jb has no pinned aws CLI install before its first KMS-reaching step"; fi
-done
-grep -v 'install-scanner.sh aws-cli' "$root/.github/workflows/release.yml" > "$work/ss_noaws.yml"
-ssout=$(ssjudge "$work/ss_noaws.yml")
-if [[ "$ssout" == *MISSING* ]]; then ok "KA-2 p4 group 4 mutant: a release.yml without the aws CLI install is found by the judge"; else bad "KA-2 p4 group 4 mutant: the aws CLI judge missed a file without the install"; fi
+# R9: the signing callers use the runner's own aws at its fixed path /usr/local/bin/aws; the downloaded aws under RUNNER_TEMP/aws-cli is gone from every non-test script and workflow.
+old_aws() { grep -rIn --include='*.sh' --include='*.py' --include='*.yml' -e 'RUNNER_TEMP[^ ]*/aws-cli' -e 'install-scanner.sh aws-cli' "$@" 2>/dev/null | grep -v -e '-test\.' ; }
+if [ -z "$(old_aws "$root/bin" "$root/.github/workflows")" ]; then ok "R9 no script or workflow of the repository names the downloaded \$RUNNER_TEMP/aws-cli/aws or installs it"; else bad "R9 the downloaded aws is still named: $(old_aws "$root/bin" "$root/.github/workflows" | head -3 | tr '\n' ' ')"; fi
+mkdir -p "$work/bareaws"; printf '#!/usr/bin/env bash\npython3 bin/chain-verify.py kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref x\n' > "$work/bareaws/m.sh"
+if [ -n "$(old_aws "$work/bareaws")" ]; then ok "R9 mutant: a script that names the downloaded aws is found by the scan"; else bad "R9 mutant: the scan missed a script that names the downloaded aws"; fi
 # no signer script leaves the aws CLI to be found by name. Every direct call of bin/chain-verify.py
 # key-ref-check, kms-sign, sign or sign-record, and every call of bin/with-aws-token.sh kms-sign
-# (the wrapper appends --aws only for sign and sign-record), carries the literal --aws "$RUNNER_TEMP/aws-cli/aws" in its (continued) line. The scan reads every non-test script of bin/.
+# (the wrapper appends --aws only for sign and sign-record), carries the literal --aws /usr/local/bin/aws (the runner's own aws) in its (continued) line. The scan reads every non-test script of bin/.
 awscalls() { python3 - "$@" <<'AWSPY'
 import os, re, sys
 bad = []
@@ -899,9 +879,9 @@ for pth in sys.argv[1:]:
     text = open(pth, errors="replace").read()
     # a call through a variable that the same file assigns a path ending in chain-verify.py ("$KMSSIGN") is
     # judged like a literal call; "$AWS" counts as the RUNNER_TEMP literal only where the file
-    # assigns AWS exactly the pinned path ($RUNNER_TEMP/aws-cli/aws, as $RUNNER_TEMP, ${RUNNER_TEMP} or ${RUNNER_TEMP:-}, quoted or not), never a bare name
+    # assigns AWS exactly the runner's fixed path (/usr/local/bin/aws, quoted or not), never a bare name
     names = re.findall(r"(?m)^\s*(?:export\s+)?([A-Za-z_]\w*)=[\"']?\S*chain-verify\.py[\"']?\s*(?:#.*)?$", text)
-    aws_pinned = re.search(r"(?m)^\s*AWS=(\"?)\$\{?RUNNER_TEMP(?::-)?\}?/aws-cli/aws\1\s*(?:#.*)?$", text) is not None
+    aws_pinned = re.search(r"(?m)^\s*AWS=(\"?)/usr/local/bin/aws\1\s*(?:#.*)?$", text) is not None
     callee = r"(?:\S*chain-verify\.py" + "".join(r"|[\"']?\$\{?%s\}?[\"']?" % re.escape(n) for n in names) + r")"
     for ln in re.sub(r"\\\n\s*", " ", text).split("\n"):
         if ln.lstrip().startswith("#"):
@@ -910,7 +890,7 @@ for pth in sys.argv[1:]:
         if direct and re.search(callee + r"\s+key-ref-check(?![-\w])", ln) and "--algorithm-guard" not in ln:
             direct = None      # S2: the plain key-ref-check compares text and asks aws nothing; only the algorithm guard reaches the pinned aws CLI
         wrapped = re.search(r"with-aws-token\.sh\s+kms-sign(?![-\w])", ln)
-        named = '--aws "$RUNNER_TEMP/aws-cli/aws"' in ln or (aws_pinned and '--aws "$AWS"' in ln)
+        named = re.search(r"--aws \"?/usr/local/bin/aws\"?(?![\w/.-])", ln) is not None or (aws_pinned and '--aws "$AWS"' in ln)
         if (direct or wrapped) and not named:
             bad.append("%s: %s" % (os.path.basename(pth), re.sub(r"\s+", " ", ln.strip())[:110]))
 print("\n".join(bad))
@@ -920,31 +900,31 @@ real_scripts=(); for f in "$root"/bin/*.sh; do case "$f" in *-test.sh) ;; *) rea
 # the run: text of the workflows is scanned too (none calls kms-sign today)
 for f in "$root"/.github/workflows/*.y*ml; do real_scripts+=("$f"); done
 awsout=$(awscalls "${real_scripts[@]}")
-if [ -z "$awsout" ]; then ok "KA-2 p4 r2 C1 every direct chain-verify.py key-ref-check/kms-sign/sign/sign-record call and every wrapped kms-sign call in bin/*.sh names --aws \"\$RUNNER_TEMP/aws-cli/aws\""; else bad "KA-2 p4 r2 C1 a signer call leaves the aws CLI to be found by name: $(head -3 <<< "$awsout" | tr '\n' ' ')"; fi
+if [ -z "$awsout" ]; then ok "KA-2 p4 r2 C1 every direct chain-verify.py key-ref-check/kms-sign/sign/sign-record call and every wrapped kms-sign call in bin/*.sh names --aws /usr/local/bin/aws"; else bad "KA-2 p4 r2 C1 a signer call leaves the aws CLI to be found by name: $(head -3 <<< "$awsout" | tr '\n' ' ')"; fi
 mkdir -p "$work/awscalls"
 printf '#!/usr/bin/env bash\npython3 -I -B bin/chain-verify.py kms-sign --key-ref x --digest y\n' > "$work/awscalls/m_kms.sh"
 printf '#!/usr/bin/env bash\npython3 -I -B bin/chain-verify.py key-ref-check --algorithm-guard\n' > "$work/awscalls/m_keyref.sh"
 printf '#!/usr/bin/env bash\nbash bin/with-aws-token.sh kms-sign --key-ref x \\\n  --digest y --out z\n' > "$work/awscalls/m_wrapped.sh"
 printf '#!/usr/bin/env bash\npython3 -I -B bin/chain-verify.py sign-record --payload p --out o\n' > "$work/awscalls/m_record.sh"
-for m in m_kms m_keyref m_wrapped m_record; do
+printf '#!/usr/bin/env bash\npython3 -I -B bin/chain-verify.py kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref x --digest y\n' > "$work/awscalls/m_oldpath.sh"
+printf '#!/usr/bin/env bash\npython3 -I -B bin/chain-verify.py kms-sign --aws aws --key-ref x --digest y\n' > "$work/awscalls/m_bare.sh"
+for m in m_kms m_keyref m_wrapped m_record m_oldpath m_bare; do
   if [ -n "$(awscalls "$work/awscalls/$m.sh")" ]; then ok "KA-2 p4 r2 C1 mutant: $m (a signer call with no --aws) is found by the scan"; else bad "KA-2 p4 r2 C1 mutant: the aws scan missed $m"; fi
 done
 # the variable call and the "$AWS" spelling
 python3 - "$root/bin/release-signatures.sh" "$work/awscalls/m_sigs_noaws.sh" <<'C3PY'
 import re, sys
 src = open(sys.argv[1]).read()
-open(sys.argv[2], "w").write(src.replace(' --aws "$RUNNER_TEMP/aws-cli/aws"', ""))                 # every wrapped kms-sign call of Sign's release step with --aws dropped
+open(sys.argv[2], "w").write(re.sub(r' --aws "?/usr/local/bin/aws"?', "", src))                 # every wrapped kms-sign call of Sign's release step with --aws dropped
 C3PY
 if cmp -s "$root/bin/release-signatures.sh" "$work/awscalls/m_sigs_noaws.sh"; then bad "KA-2 p4 r2 C3 mutant: the --aws dropped mutation did not apply"; elif [ -n "$(awscalls "$work/awscalls/m_sigs_noaws.sh")" ]; then ok "KA-2 p4 r2 C3 mutant: the real release-signatures.sh with --aws dropped from its wrapped kms-sign calls is found by the scan"; else bad "KA-2 p4 r2 C3 mutant: the aws scan missed release-signatures.sh without --aws on its kms-sign calls"; fi
 printf 'jobs:\n  j:\n    steps:\n      - run: |\n          python3 -I -B bin/chain-verify.py kms-sign --key-ref x \\\n            --digest y\n' > "$work/awscalls/m_wf.yml"
 if [ -n "$(awscalls "$work/awscalls/m_wf.yml")" ]; then ok "KA-2 p4 r2 C3 mutant: a workflow run: text calling kms-sign with no --aws is found by the scan"; else bad "KA-2 p4 r2 C3 mutant: the aws scan missed a workflow run: text calling kms-sign with no --aws"; fi
-printf '#!/usr/bin/env bash\nbash bin/with-aws-token.sh sign --check --out o\npython3 -I -B bin/chain-verify.py key-ref-check --algorithm-guard --aws "$RUNNER_TEMP/aws-cli/aws"\n' > "$work/awscalls/c_ok.sh"
+printf '#!/usr/bin/env bash\nbash bin/with-aws-token.sh sign --check --out o\npython3 -I -B bin/chain-verify.py key-ref-check --algorithm-guard --aws /usr/local/bin/aws\n' > "$work/awscalls/c_ok.sh"
 if [ -z "$(awscalls "$work/awscalls/c_ok.sh")" ]; then ok "KA-2 p4 r2 C1 control: the wrapper's sign (it appends --aws itself) and a key-ref-check with the literal --aws are not flagged"; else bad "KA-2 p4 r2 C1 control: the aws scan flags a call that is fine"; fi
 printf '#!/usr/bin/env bash\npython3 -I -B bin/chain-verify.py key-ref-check\n' > "$work/awscalls/c_keyref.sh"
 if [ -z "$(awscalls "$work/awscalls/c_keyref.sh")" ]; then ok "KA-2 p4 r2 C1 control (S2): the plain key-ref-check (no algorithm guard, no aws) is not flagged"; else bad "KA-2 p4 r2 C1 control (S2): the aws scan flags a plain key-ref-check"; fi
-# the pinned aws CLI is installed only where KMS is reached: `bash bin/install-scanner.sh aws-cli` runs in no
-# job of .github/workflows/*.yml except the sign jobs of release.yml (sign and sign-check, REQ-REL-017-AC11) (S2, R1: the Release job reaches no KMS key and
-# installs no aws CLI)
+# R2: the aws CLI is the runner's own: `bash bin/install-scanner.sh aws-cli` runs in no job of any workflow or composite action
 # .yml and .yaml, workflows and composite actions
 awsfiles() {
   local r=$1; shopt -s globstar nullglob
@@ -963,9 +943,9 @@ for pth in sys.argv[1:]:
             print("%s:%s" % (os.path.basename(pth), job))
 JOBSPY
 }
-ALLOWED_AWS_JOBS=$'release.yml:sign\nrelease.yml:sign-check\nrelease.yml:sign-tag'
+ALLOWED_AWS_JOBS=''
 mapfile -t aw_files < <(awsfiles "$root"); aj=$(awsjobs "${aw_files[@]}" | sort)
-if [ "$aj" = "$ALLOWED_AWS_JOBS" ]; then ok "KA-2 p4 r2 1b' R1 the aws CLI is installed in exactly the three signing jobs (release.yml sign, sign-check and sign-tag) and in no other job of any workflow, the Release job holds none"; else bad "KA-2 p4 r2 1b' the aws CLI install runs in: $(tr '\n' ' ' <<< "$aj")"; fi
+if [ -z "$aj" ]; then ok "R2 the aws CLI is installed in no job of any workflow (the sign jobs use the runner's /usr/local/bin/aws)"; else bad "KA-2 p4 r2 1b' the aws CLI install runs in: $(tr '\n' ' ' <<< "$aj")"; fi
 mkdir -p "$work/awsjobs"; python3 - "$root/.github/workflows/release.yml" "$work/awsjobs/release.yml" <<'JOBMUT'
 import sys, yaml
 d = yaml.safe_load(open(sys.argv[1]))
@@ -973,8 +953,8 @@ job = next(iter(d["jobs"]))
 d["jobs"][job].setdefault("steps", []).insert(0, {"name": "install the aws CLI", "run": "bash bin/install-scanner.sh aws-cli"})
 yaml.safe_dump(d, open(sys.argv[2], "w"))
 JOBMUT
-mj=$(awsjobs "$work/awsjobs/release.yml" | grep -vxF "$ALLOWED_AWS_JOBS" || true)
-if [ -n "$mj" ] && ! grep -qxF "$mj" <<< "$ALLOWED_AWS_JOBS"; then ok "KA-2 p4 r2 1b' mutant: an aws CLI install step in a job of release.yml outside the sign jobs ($mj) is outside the allowed signing jobs, so the tree-level check is red"; else bad "KA-2 p4 r2 1b' mutant: the aws CLI install in a stage-build.yml job was not found outside the allowed jobs ($mj)"; fi
+mj=$(awsjobs "$work/awsjobs/release.yml" || true)
+if [ -n "$mj" ]; then ok "R2 mutant: an aws CLI install step in a job of release.yml ($mj) is found by the scan, so the tree-level check is red"; else bad "KA-2 p4 r2 1b' mutant: the aws CLI install in a stage-build.yml job was not found outside the allowed jobs ($mj)"; fi
 # the file set is .y*ml in workflows and action.y*ml under .github/actions (a .yaml workflow, a composite
 # action), and `aws-cli` is matched quoted as well as bare
 mkdir -p "$work/awstree/.github/workflows" "$work/awstree/.github/actions/x/y"

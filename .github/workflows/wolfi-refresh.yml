@@ -49,15 +49,12 @@ jobs:
             echo "a refresh pull request is still open (${open}): nothing done" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: install apko, crane and the pinned Go toolchain
+      - name: install apko and the pinned Go toolchain
         if: ${{ steps.open.outputs.number == '' }}
         run: |
           set -euo pipefail
           sudo ./bin/install-build-tools.sh apko /usr/local/bin
           sudo chown "$(id -un)" /usr/local/bin
-          # crane is the installer's checksum-pinned release binary: nothing is compiled in this job, which holds the auditor App's key
-          # (REQ-REL-011-AC1)
-          ./bin/install-scanner.sh crane
           # the FIPS module check asks whether OUR toolchain ships a newer FIPS module version, so it reads the pinned toolchain the recipes build with
           ./bin/install-scanner.sh go
 
@@ -67,7 +64,7 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          printf '%s' "$REGISTRY_TOKEN" | /usr/local/bin/crane auth login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
 
       # A changed Wolfi signing key exits 3 here and fails the job: a human looks, nothing is stored.
       - name: refresh the inputs

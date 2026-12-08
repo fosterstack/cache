@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-ARCHIVE-001-AC1, REQ-ARCHIVE-001-AC2, REQ-ARCHIVE-001-AC3, REQ-ARCHIVE-001-AC4, REQ-ARCHIVE-001-AC5, REQ-ARCHIVE-001-AC6, REQ-ARCHIVE-001-AC7, REQ-ARCHIVE-001-AC8, REQ-ARCHIVE-001-AC9
 # Tests of the archive tooling: bin/archive-push.sh, bin/archive-pull.sh, bin/archive-verify.py (REQ-ARCHIVE-001; rules 26, 27, 29, 30, 38a, 38b, 44).
-# Offline: crane is a stub that serves a directory registry and records its argv; nothing here touches a network. The production scripts
+# Offline: skopeo is a stub that serves a directory registry and records its argv; nothing here touches a network. The production scripts
 # name every tool by its literal fixed path at the call; the suite runs a COPY in which each occurrence of one of the four fixed paths is replaced, one
 # for one, by a dispatcher, and checks that the copy differs from the production file in nothing else. The scripts run from the repository root.
 set -uo pipefail
@@ -16,37 +16,41 @@ PUSH="$root/bin/archive-push.sh" PULL="$root/bin/archive-pull.sh" VER="$root/bin
 REPO=ghcr.io/fosterstack/cache-archive
 export STUB_CALLS="$work/calls" STUB_REG="$work/reg"; : >"$STUB_CALLS"
 
-# ---- the crane stub and the dispatchers --------------------------------------------------------------------------------------------
+# ---- the skopeo stub and the dispatchers --------------------------------------------------------------------------------------------
 mkdir -p "$work/tools"
-cat >"$work/tools/crane" <<'STUB'
+cat >"$work/tools/skopeo" <<'STUB'
 #!/bin/bash
-echo "crane $*" >>"$STUB_CALLS"
+echo "skopeo $*" >>"$STUB_CALLS"
+[ "$1" = copy ] || exit 64
+shift
 case "$1" in
-  push)
-    d=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1] + "/index.json"))["manifests"][0]["digest"])' "$2") || exit 1
-    hex=${d#sha256:}; mkdir -p "$STUB_REG"; rm -rf "${STUB_REG:?}/${hex:?}"; cp -R "$2" "$STUB_REG/$hex"
-    if [ -n "${STUB_PUSH_PRINT:-}" ]; then echo "$STUB_PUSH_PRINT"; else echo "${3%@*}@$d"; fi;;
-  pull)
-    [ "$2" = --format ] && [ "$3" = oci ] || exit 64
-    hex=${4#*@sha256:}
-    [ -d "$STUB_REG/$hex" ] || { echo "MANIFEST_UNKNOWN" >&2; exit 1; }
-    if [ -n "${STUB_PULL_DIE:-}" ]; then mkdir -p "$5"; echo half >"$5/index.json"; exit 1; fi
-    cp -R "$STUB_REG/$hex" "$5";;
+  --digestfile)   # push: copy --digestfile FILE oci:<layout> docker://<repo>@<digest>
+    [ "${3#oci:}" != "$3" ] && [ "${4#docker://}" != "$4" ] || exit 64
+    d=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1] + "/index.json"))["manifests"][0]["digest"])' "${3#oci:}") || exit 1
+    hex=${d#sha256:}; mkdir -p "$STUB_REG"; rm -rf "${STUB_REG:?}/${hex:?}"; cp -R "${3#oci:}" "$STUB_REG/$hex"
+    echo "Copying blob sha256:0 (skopeo prints progress on stdout)"
+    printf '%s' "${STUB_PUSH_PRINT:-$d}" >"$2";;
+  docker://*)   # pull: copy docker://<repo>@<digest> oci:<layout>
+    [ "${2#oci:}" != "$2" ] || exit 64
+    hex=${1#*@sha256:}
+    [ -d "$STUB_REG/$hex" ] || { echo "manifest unknown" >&2; exit 1; }
+    if [ -n "${STUB_PULL_DIE:-}" ]; then mkdir -p "${2#oci:}"; echo half >"${2#oci:}/index.json"; exit 1; fi
+    cp -R "$STUB_REG/$hex" "${2#oci:}";;
   *) exit 64;;
 esac
 STUB
-cat >"$work/tools/crane-fail" <<'STUB'
+cat >"$work/tools/skopeo-fail" <<'STUB'
 #!/bin/bash
 echo "denied" >&2; exit 1
 STUB
-chmod +x "$work/tools/crane" "$work/tools/crane-fail"
+chmod +x "$work/tools/skopeo" "$work/tools/skopeo-fail"
 for t_ in python3 mktemp rm; do printf '#!/bin/bash\nexec %s "$@"\n' "$t_" >"$work/tools/$t_"; chmod +x "$work/tools/$t_"; done
 mkcopy() {   # mkcopy DIR [FILE OLD NEW]: a copy of the three production files with each occurrence of a fixed tool path replaced by its dispatcher; optionally one mutation
   local d=$1; mkdir -p "$d"
   python3 - "$root/bin" "$d" "$work/tools" "${2:-}" "${3:-}" "${4:-}" <<'P'
 import os, re, sys
 src, dst, tools, mfile, old, new = sys.argv[1:7]
-paths = {"/usr/bin/python3": "python3", "/usr/local/bin/crane": "crane", "/usr/bin/mktemp": "mktemp", "/bin/rm": "rm"}
+paths = {"/usr/bin/python3": "python3", "/usr/bin/skopeo": "skopeo", "/usr/bin/mktemp": "mktemp", "/bin/rm": "rm"}
 for f in ("archive-push.sh", "archive-pull.sh", "archive-verify.py"):
     s = open(src + "/" + f).read()
     for path, n in paths.items():
@@ -108,7 +112,7 @@ LAYOUT="$STUB_REG/${DIGEST#sha256:}"; cp -R "$LAYOUT" "$work/layout-keep"
 
 # ===== AC1: push packs one layer per file, with annotations, pushes by digest and prints the digest ====================================
 t AC1 "push exits 0 and prints exactly one line, the artifact digest sha256:<64 hex>" bash -c "test '$PUSH_RC' = 0 && grep -Eq '^sha256:[0-9a-f]{64}\$' '$work/o' && test \"\$(wc -l <'$work/o')\" -eq 1"
-t AC1 "push calls crane push once, with the layout and the repository by digest (no tag), and no other crane command" bash -c "test \"\$(grep -c '^crane ' '$work/push-calls')\" -eq 1 && grep -Eq '^crane push [^ ]+/layout $REPO@$DIGEST\$' '$work/push-calls'"
+t AC1 "push calls skopeo copy once: --digestfile <file> oci:<layout> docker://<repo>@<digest> (by digest, no tag), and no other skopeo command" bash -c "test \"\$(grep -c '^skopeo ' '$work/push-calls')\" -eq 1 && grep -Eq '^skopeo copy --digestfile [^ ]+ oci:[^ ]+/layout docker://$REPO@$DIGEST\$' '$work/push-calls'"
 t AC1 "the artifact has one layer per regular file, named by relative path, each annotated with name, version and sha256 (the layer's own digest)" python3 - "$work/layout-keep" "$fx" <<'P'
 import hashlib, json, os, sys
 l, fx = sys.argv[1:3]
@@ -137,34 +141,34 @@ t AC1 "push is deterministic: the same directory gives the same digest" bash -c 
 cp -R "$fx" "$work/fx2"; touch -t 200001010000 "$work/fx2/keys/wolfi-signing.rsa.pub"; reset; run "$P_PUSH" --dir "$work/fx2"
 t AC1 "push does not depend on file times" bash -c "test \"\$(cat '$work/o')\" = '$DIGEST'"
 
-# ===== AC2: push refuses what it cannot represent, and checks the digest crane reports =============================================
+# ===== AC2: push refuses what it cannot represent, and checks the digest skopeo writes =============================================
 mkfx "$work/fs"; ln -s ../keys/wolfi-signing.rsa.pub "$work/fs/x86_64/APKINDEX.tar.gz"
 reset; run "$P_PUSH" --dir "$work/fs"
-t AC2 "a symlink in the directory is refused (exit 2, names it), crane is not called" bash -c "test '$(rc)' = 2 && grep -q APKINDEX.tar.gz '$work/log' && ! test -s '$STUB_CALLS'"
+t AC2 "a symlink in the directory is refused (exit 2, names it), skopeo is not called" bash -c "test '$(rc)' = 2 && grep -q APKINDEX.tar.gz '$work/log' && ! test -s '$STUB_CALLS'"
 mkdir -p "$work/empty"; reset; run "$P_PUSH" --dir "$work/empty"
-t AC2 "an empty directory is refused (exit 2), crane is not called" bash -c "test '$(rc)' = 2 && ! test -s '$STUB_CALLS'"
+t AC2 "an empty directory is refused (exit 2), skopeo is not called" bash -c "test '$(rc)' = 2 && ! test -s '$STUB_CALLS'"
 reset; run "$P_PUSH" --dir "$work/nonexistent"
 t AC2 "a missing directory is refused (exit 2)" bash -c "test '$(rc)' = 2"
 mkfx "$work/fn"; printf x >"$work/fn/x86_64/bad name.apk"
 reset; run "$P_PUSH" --dir "$work/fn"
-t AC2 "a file name with a space is refused (exit 2), crane is not called" bash -c "test '$(rc)' = 2 && ! test -s '$STUB_CALLS'"
+t AC2 "a file name with a space is refused (exit 2), skopeo is not called" bash -c "test '$(rc)' = 2 && ! test -s '$STUB_CALLS'"
 mkfx "$work/fn2"; printf x >"$work/fn2/x86_64/.hidden"
 reset; run "$P_PUSH" --dir "$work/fn2"
 t AC2 "a file name starting with a dot is refused (exit 2)" bash -c "test '$(rc)' = 2"
 reset; run "$P_PUSH"
 t AC2 "no --dir is refused (exit 2)" bash -c "test '$(rc)' = 2"
 ZERO=sha256:$(printf '0%.0s' $(seq 64))
-det_push_digest() { reset; run env STUB_PUSH_PRINT="$REPO@$ZERO" "$1/archive-push.sh" --dir "$fx"; [ "$(rc)" = 1 ] && ! test -s "$work/o" && grep -q "$ZERO" "$work/e"; }
-t AC2 "crane reporting another digest than the one computed: exit 1, nothing on stdout, the message names the reported digest" det_push_digest "$CP"
-mkcopy "$work/cpf"; python3 - "$work/cpf/archive-push.sh" "$work/tools/crane-fail" <<'P'
+det_push_digest() { reset; run env STUB_PUSH_PRINT="$ZERO" "$1/archive-push.sh" --dir "$fx"; [ "$(rc)" = 1 ] && ! test -s "$work/o"; }
+t AC2 "skopeo writing another digest than the one computed: exit 1, nothing on stdout" det_push_digest "$CP"
+mkcopy "$work/cpf"; python3 - "$work/cpf/archive-push.sh" "$work/tools/skopeo-fail" <<'P'
 import re, sys
-s = open(sys.argv[1]).read(); s = re.sub(r"[^\s\"'(=]+/tools/crane(?![\w-])", sys.argv[2], s); open(sys.argv[1], "w").write(s)
+s = open(sys.argv[1]).read(); s = re.sub(r"[^\s\"'(=]+/tools/skopeo(?![\w-])", sys.argv[2], s); open(sys.argv[1], "w").write(s)
 P
 reset; run "$work/cpf/archive-push.sh" --dir "$fx"
-t AC2 "a crane push that fails: exit 1, nothing on stdout" bash -c "test '$(rc)' = 1 && ! test -s '$work/o'"
+t AC2 "a skopeo copy that fails: exit 1, nothing on stdout" bash -c "test '$(rc)' = 1 && ! test -s '$work/o'"
 
 # ===== AC3: the pointer ============================================================================================================
-badptr() {   # badptr DESC KEY=JSON...: an edited pointer is refused by verify (exit 2) and by pull (exit 2, crane not called, nothing written)
+badptr() {   # badptr DESC KEY=JSON...: an edited pointer is refused by verify (exit 2) and by pull (exit 2, skopeo not called, nothing written)
   local d=$1; shift; cp "$work/ptr.json" "$work/p.json"; $LIB edit "$work/p.json" "$@"
   reset; run python3 -I -B "$P_VER" verify --pointer "$work/p.json" --dir "$fx"; local a; a=$(rc)
   reset; rm -rf "${work:?}/o-bad"; run "$P_PULL" --pointer "$work/p.json" --out "$work/o-bad"; local b; b=$(rc)
@@ -210,23 +214,23 @@ t AC3 "the committed build/archive.json, when present, is a valid pointer" bash 
 reset; run "$P_PUSH" --dir "$fx"; : >"$STUB_CALLS"; rm -rf "${work:?}/out1"
 run "$P_PULL" --pointer "$work/ptr.json" --out "$work/out1"
 t AC4 "pull of the committed digest exits 0 and the output directory holds exactly the pointer's files" bash -c "test '$(rc)' = 0 && test \"\$($LIB tree '$work/out1')\" = \"\$($LIB tree '$fx')\""
-t AC4 "pull calls crane once: crane pull --format oci <repo>@<committed digest> (by digest, never a tag), and no other crane command" bash -c "test \"\$(grep -c '^crane ' '$STUB_CALLS')\" -eq 1 && grep -Eq '^crane pull --format oci $REPO@$DIGEST [^ ]+/layout\$' '$STUB_CALLS'"
+t AC4 "pull calls skopeo once: skopeo copy docker://<repo>@<committed digest> oci:<tmp>/layout (by digest, never a tag), and no other skopeo command" bash -c "test \"\$(grep -c '^skopeo ' '$STUB_CALLS')\" -eq 1 && grep -Eq '^skopeo copy docker://$REPO@$DIGEST oci:[^ ]+/layout\$' '$STUB_CALLS'"
 rm -rf "${work:?}/out1"; reset; run "$P_PUSH" --dir "$fx"; : >"$STUB_CALLS"
 run "$P_PULL" --pointer "$work/ptr.json" --out "$work/out1" --digest "$DIGEST"
 t AC4 "--digest equal to the committed one is accepted" bash -c "test '$(rc)' = 0"
 WRONG=sha256:$(printf 'b%.0s' $(seq 64))
-det_wrong_digest() {   # 0 when the scripts in $1 refuse a digest other than the committed one before any crane call
+det_wrong_digest() {   # 0 when the scripts in $1 refuse a digest other than the committed one before any skopeo call
   local b=$1; reset; run "$b/archive-push.sh" --dir "$fx"; : >"$STUB_CALLS"; rm -rf "${work:?}/o-wd"
   run "$b/archive-pull.sh" --pointer "$work/ptr.json" --out "$work/o-wd" --digest "$WRONG"
-  [ "$(rc)" = 2 ] && ! grep -q '^crane pull' "$STUB_CALLS" && [ ! -e "$work/o-wd" ]
+  [ "$(rc)" = 2 ] && ! grep -q '^skopeo copy' "$STUB_CALLS" && [ ! -e "$work/o-wd" ]
 }
-t AC4 "a --digest other than the committed one is refused (exit 2) before crane runs, nothing is written" det_wrong_digest "$CP"
+t AC4 "a --digest other than the committed one is refused (exit 2) before skopeo runs, nothing is written" det_wrong_digest "$CP"
 rm -rf "${work:?}/o-t"; reset; run "$P_PULL" --pointer "$work/ptr.json" --out "$work/o-t"
 t AC4 "an artifact that is not in the registry: exit 1, nothing at the output path, no partial directory beside it" bash -c "test '$(rc)' = 1 && ! test -e '$work/o-t' && ! ls '$work'/o-t.partial.* >/dev/null 2>&1"
 reset; run "$P_PULL" --pointer "$work/ptr.json" --out "$work/o-tag" --digest "latest"
 t AC4 "--digest that is not sha256:<64 hex> (a tag) is refused (exit 2)" bash -c "test '$(rc)' = 2"
 rm -rf "${work:?}/o-empty"; reset; run "$P_PULL" --pointer "$work/ptr.json" --out "$work/o-empty" --digest ""
-t AC4 "an explicit empty --digest is refused (exit 2) before crane runs, nothing is written (a supplied value is never treated as omitted)" bash -c "test '$(rc)' = 2 && ! test -e '$work/o-empty' && ! test -s '$STUB_CALLS'"
+t AC4 "an explicit empty --digest is refused (exit 2) before skopeo runs, nothing is written (a supplied value is never treated as omitted)" bash -c "test '$(rc)' = 2 && ! test -e '$work/o-empty' && ! test -s '$STUB_CALLS'"
 
 # ===== AC5: verify: no missing, extra or altered file ===============================================================================
 vrun() { run python3 -I -B "$1/archive-verify.py" verify --pointer "$work/ptr.json" --dir "$2"; }
@@ -254,9 +258,9 @@ det_half() {   # 0 when verify refuses a directory holding only some of the file
   grep -q 'x86_64/tzdata-2026b-r0.apk' "$work/log" || return 1
   reset; run "$1/archive-push.sh" --dir "$fx"; : >"$STUB_CALLS"; local before; before=$($LIB tree "$work/h")
   run "$1/archive-pull.sh" --pointer "$work/ptr.json" --out "$work/h"
-  [ "$(rc)" != 0 ] && [ "$($LIB tree "$work/h")" = "$before" ] && ! grep -q '^crane pull' "$STUB_CALLS"
+  [ "$(rc)" != 0 ] && [ "$($LIB tree "$work/h")" = "$before" ] && ! grep -q '^skopeo copy' "$STUB_CALLS"
 }
-t AC6 "a half-pulled directory is refused by verify, and pull will not write into or over it (non-zero, the directory untouched, crane not called)" det_half "$CP"
+t AC6 "a half-pulled directory is refused by verify, and pull will not write into or over it (non-zero, the directory untouched, skopeo not called)" det_half "$CP"
 pullbad() {   # pullbad DESC: the registry content was edited by the caller; pull must fail (exit 1) with nothing left
   rm -rf "${work:?}/o-x"; : >"$STUB_CALLS"; run "$P_PULL" --pointer "$work/ptr.json" --out "$work/o-x"
   if [ "$(rc)" = 1 ] && [ ! -e "$work/o-x" ] && ! leftover "$work/o-x"; then ok; else bad AC6 "pull refused with nothing left: $1 (rc $(rc))"; fi
@@ -292,7 +296,7 @@ $LIB pointer "$fx" "$DIG_A" >"$work/p-alt.json"; : >"$STUB_CALLS"; rm -rf "${wor
 run "$P_PULL" --pointer "$work/p-alt.json" --out "$work/o-a"
 t AC6 "an artifact whose file differs from the pointer's sha256 is refused (exit 1) naming it, nothing left" bash -c "test '$(rc)' = 1 && grep -q tzdata-2026b-r0.apk '$work/log' && ! test -e '$work/o-a' && ! ls '$work'/o-a.partial.* >/dev/null 2>&1"
 fresh; : >"$STUB_CALLS"; rm -rf "${work:?}/o-d"; run env STUB_PULL_DIE=1 "$P_PULL" --pointer "$work/ptr.json" --out "$work/o-d"
-t AC6 "crane dying half-way: exit 1, nothing at the output path, no partial directory left beside it" bash -c "test '$(rc)' = 1 && ! test -e '$work/o-d' && ! ls '$work'/o-d.partial.* >/dev/null 2>&1"
+t AC6 "skopeo dying half-way: exit 1, nothing at the output path, no partial directory left beside it" bash -c "test '$(rc)' = 1 && ! test -e '$work/o-d' && ! ls '$work'/o-d.partial.* >/dev/null 2>&1"
 fresh; mkdir -p "$work/o-exist"; run "$P_PULL" --pointer "$work/ptr.json" --out "$work/o-exist"
 t AC6 "an existing output path (even an empty directory) is refused (exit 2)" bash -c "test '$(rc)' = 2"
 rm -rf "${work:?}/o-ok"; fresh; run "$P_PULL" --pointer "$work/ptr.json" --out "$work/o-ok"
@@ -311,10 +315,10 @@ reset; run "$P_PUSH" --dir "$fx"; PUSHED=$(cat "$work/o")
 t AC7 "the digest push printed is the one the pointer names (the flow the refresh job runs)" python3 -I -B "$P_VER" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "$PUSHED"
 
 # ===== AC8: the push is the only writer; the pull runs outside the sealed call; nothing secret ======================================
-t AC8 "archive-pull.sh and archive-verify.py never name a crane write (push, copy, cp, tag, delete, append, mutate)" bash -c "! grep -En '(crane|CRANE\"?) +\"?(push|copy|cp|tag|delete|append|mutate)' '$PULL' '$VER'"
-t AC8 "archive-push.sh calls crane only as push" bash -c "grep -q '/usr/local/bin/crane push ' '$PUSH' && test \"\$(grep -v '^ *#' '$PUSH' | grep -c '/usr/local/bin/crane')\" -eq \"\$(grep -v '^ *#' '$PUSH' | grep -c '/usr/local/bin/crane push ')\""
-t AC8 "none of the three names sudo, unshare, melange, apko, docker or a network client (the pull runs before and outside the sealed call)" bash -c "! grep -Ewn 'sudo|unshare|melange|apko|docker|ssh|nc' '$PUSH' '$PULL' '$VER' | grep -Ev '^[^:]*:[0-9]+:[[:space:]]*#'"
-t AC8 "none of the three names a token, password, secret, login or credential variable (the push uses the workflow's own credential, which crane finds itself)" bash -c "! grep -Eiwn 'token|password|secret|login|GITHUB_TOKEN|GH_TOKEN|DOCKER_CONFIG|insecure' '$PUSH' '$PULL' '$VER' | grep -Ev '^[^:]*:[0-9]+:[[:space:]]*#'"
+t AC8 "archive-pull.sh and archive-verify.py never name a skopeo write (anything but copy from docker:// to oci:)" bash -c "! grep -En 'skopeo +\"?(login|delete|sync|standalone-sign)' '$PULL' '$VER' && grep -q '/usr/bin/skopeo copy \"docker://' '$PULL'"
+t AC8 "archive-push.sh calls skopeo only as copy --digestfile, never crane" bash -c "grep -q '/usr/bin/skopeo copy --digestfile ' '$PUSH' && test \"\$(grep -v '^ *#' '$PUSH' | grep -c '/usr/bin/skopeo')\" -eq \"\$(grep -v '^ *#' '$PUSH' | grep -c '/usr/bin/skopeo copy --digestfile ')\" && ! grep -qi crane '$PUSH' '$PULL'"
+t AC8 "none of the three names sudo, unshare, melange, apko, docker or a network client (the pull runs before and outside the sealed call)" bash -c "! grep -Ewn 'sudo|unshare|melange|apko|docker|ssh|nc' '$PUSH' '$PULL' '$VER' | grep -Ev 'docker://|^[^:]*:[0-9]+:[[:space:]]*#'"
+t AC8 "none of the three names a token, password, secret, login or credential variable (the push uses the workflow's own credential, which skopeo finds itself)" bash -c "! grep -Eiwn 'token|password|secret|login|GITHUB_TOKEN|GH_TOKEN|DOCKER_CONFIG|insecure' '$PUSH' '$PULL' '$VER' | grep -Ev '^[^:]*:[0-9]+:[[:space:]]*#'"
 cat >"$work/vars.py" <<'PY'
 import re, sys
 # closed list of caller variables: every $NAME the shell scripts read must be assigned in the script itself
@@ -329,8 +333,8 @@ PY
 t AC8 "the shell scripts read no variable they do not set themselves (BASH_SOURCE aside)" python3 "$work/vars.py" "$PUSH" "$PULL"
 t AC8 "archive-verify.py reads no environment variable" bash -c "! grep -En 'environ|getenv' '$VER'"
 mkdir -p "$work/evil"; printf 'raise SystemExit("hostile hashlib")\n' >"$work/evil/hashlib.py"
-reset; run env CRANE=/bin/false PY3=/bin/false MKTEMP=/bin/false RM=/bin/false REPO=evil/x PYTHONPATH="$work/evil" PYTHONSTARTUP="$work/evil/hashlib.py" PYTHONOPTIMIZE=1 "$P_PUSH" --dir "$fx"
-t AC8 "a hostile caller environment (CRANE, PY3, REPO, PYTHONPATH, PYTHONSTARTUP) does not change the digest push prints" bash -c "test '$(rc)' = 0 && test \"\$(cat '$work/o')\" = '$DIGEST'"
+reset; run env SKOPEO=/bin/false PY3=/bin/false MKTEMP=/bin/false RM=/bin/false REPO=evil/x PYTHONPATH="$work/evil" PYTHONSTARTUP="$work/evil/hashlib.py" PYTHONOPTIMIZE=1 "$P_PUSH" --dir "$fx"
+t AC8 "a hostile caller environment (SKOPEO, PY3, REPO, PYTHONPATH, PYTHONSTARTUP) does not change the digest push prints" bash -c "test '$(rc)' = 0 && test \"\$(cat '$work/o')\" = '$DIGEST'"
 
 # ===== AC9: tool paths, isolated interpreters, no test hook, the copy differs only on TEST-SUBST lines (NEW, PROPOSED) ======================
 cat >"$work/toolscan.py" <<'PY'
@@ -378,16 +382,16 @@ for n, ln in enumerate(open(sys.argv[1]).read().split("\n"), 1):
     bad += ["%s:%d %s" % (sys.argv[1], n, w) for w in sys.argv[2:] if w in ws]
 sys.exit("bare tool words: %r" % bad if bad else 0)
 PY
-TOOLS="crane python3 python mktemp rm mv cp cat dirname readlink sha256sum shasum openssl git gh tar gzip find sed awk env"
+TOOLS="crane skopeo python3 python mktemp rm mv cp cat dirname readlink sha256sum shasum openssl git gh tar gzip find sed awk env"
 t AC9 "no bare tool word in archive-push.sh (every tool is named by a variable holding a fixed path)" python3 "$work/toolscan.py" "$PUSH" $TOOLS
 t AC9 "no bare tool word in archive-pull.sh" python3 "$work/toolscan.py" "$PULL" $TOOLS
-t AC9 "each shell script names its tools by their literal fixed absolute path at the call (python3, mktemp, rm and crane) and no variable holds a program" python3 - "$PUSH" "$PULL" <<'P'
+t AC9 "each shell script names its tools by their literal fixed absolute path at the call (python3, mktemp, rm and skopeo) and no variable holds a program" python3 - "$PUSH" "$PULL" <<'P'
 import re, sys
 for p in sys.argv[1:]:
     s = open(p).read()
-    for want in ("/usr/bin/python3", "/usr/bin/mktemp", "/bin/rm", "/usr/local/bin/crane"): assert want in s, (p, want)
-    assert not re.search(r"(?m)^(PY3|CRANE|MKTEMP|RM)=", s), p
-    assert not re.search(r"\"\$\{?(PY3|CRANE|MKTEMP|RM)\}?\"", s), p
+    for want in ("/usr/bin/python3", "/usr/bin/mktemp", "/bin/rm", "/usr/bin/skopeo"): assert want in s, (p, want)
+    assert not re.search(r"(?m)^(PY3|SKOPEO|MKTEMP|RM)=", s), p
+    assert not re.search(r"\"\$\{?(PY3|SKOPEO|MKTEMP|RM)\}?\"", s), p
 P
 t AC9 "every python3 call is python3 -I -B" python3 - "$PUSH" "$PULL" <<'P'
 import re, sys
@@ -403,7 +407,7 @@ t AC9 "archive-verify.py runs no subprocess and opens no socket (hashlib, json, 
 t AC9 "no test hook: neither script mentions a test mode or a TEST_ or ARCHIVE_ variable" bash -c "! grep -v TEST-SUBST '$PUSH' '$PULL' '$VER' | grep -En 'TEST_MODE|FSCACHE_TEST|ARCHIVE_[A-Z]+|TEST_[A-Z]+'"
 t AC9 "the copy the suite runs differs from each production file ONLY in occurrences of the four fixed paths, each replaced one for one by the dispatcher of that tool (any other byte difference fails)" python3 - "$root/bin" "$CP" "$work/tools" <<'P'
 import re, sys
-paths = {"python3": "/usr/bin/python3", "crane": "/usr/local/bin/crane", "mktemp": "/usr/bin/mktemp", "rm": "/bin/rm"}
+paths = {"python3": "/usr/bin/python3", "skopeo": "/usr/bin/skopeo", "mktemp": "/usr/bin/mktemp", "rm": "/bin/rm"}
 pa = re.compile(r"(?<![\w./-])(%s)(?![\w.-])" % "|".join(re.escape(p) for p in paths.values()))
 pb = re.compile(r"(?<![\w./-])%s/(%s)(?![\w.-])" % (re.escape(sys.argv[3]), "|".join(paths)))
 for f in ("archive-push.sh", "archive-pull.sh", "archive-verify.py"):
@@ -437,7 +441,7 @@ mut() {   # mut NAME FILE OLD NEW DETECTOR: the mutated copy differs from the or
   if cmp -s "$d/$f" "$CP/$f"; then bad AC9 "mutant $n equals the original"; return; fi
   if "$det" "$d" >/dev/null 2>&1; then bad AC9 "mutant $n (check removed) is NOT noticed by $det"; else ok; fi
 }
-mut push-digest-unchecked archive-push.sh '[ "$out" = "$ref" ] || die' 'true || die' det_push_digest
+mut push-digest-unchecked archive-push.sh '|| die "skopeo wrote another' '|| true "skopeo wrote another' det_push_digest
 mut wrong-digest-accepted archive-pull.sh '[ "$want" != "$have" ]' 'false' det_wrong_digest
 mut altered-unchecked archive-verify.py 'altered = sorted(n for n in want if n in have and have[n] != want[n])' 'altered = []' det_altered
 mut missing-unchecked archive-verify.py 'missing = sorted(set(want) - set(have))' 'missing = []' det_missing
@@ -445,11 +449,11 @@ mut extra-unchecked archive-verify.py 'extra = sorted(set(have) - set(want))' 'e
 mut half-pull-overwrites archive-pull.sh '[ ! -e "$out" ] && [ ! -L "$out" ]' 'true' det_half
 mut half-pull-missing archive-verify.py 'missing = sorted(set(want) - set(have))' 'missing = []' det_half
 mut pushed-digest-unchecked archive-verify.py 'if pushed is not None and pushed != digest:' 'if False:' det_pushed
-for spec in "m-crane|archive-push.sh|$work/tools/crane push \"\$tmp/layout\"|crane push \"\$tmp/layout\"" \
-            "m-crane-q|archive-pull.sh|$work/tools/crane pull --format oci|cr'an'e pull --format oci" \
+for spec in "m-skopeo|archive-push.sh|$work/tools/skopeo copy --digestfile|skopeo copy --digestfile" \
+            "m-skopeo-q|archive-pull.sh|$work/tools/skopeo copy \"docker|sko'pe'o copy \"docker" \
             "m-mktemp|archive-pull.sh|$work/tools/mktemp -d|mktemp -d" \
             "m-rm|archive-push.sh|$work/tools/rm -rf \"\$tmp\"|rm -rf \"\$tmp\"" \
-            "m-nest|archive-pull.sh|$work/tools/crane pull --format oci|\"\$(true \$(printf x); crane pull)\" --format oci"; do
+            "m-nest|archive-pull.sh|$work/tools/skopeo copy \"docker|\"\$(true \$(printf x); skopeo copy)\" \"docker"; do
   IFS='|' read -r n f old new <<<"$spec"
   if ! mkcopy "$work/mt-$n" "$f" "$old" "$new" 2>"$work/mkerr"; then bad AC9 "tool mutant $n: $(tail -1 "$work/mkerr")"; continue; fi
   if cmp -s "$work/mt-$n/$f" "$CP/$f"; then bad AC9 "tool mutant $n equals the original"; continue; fi

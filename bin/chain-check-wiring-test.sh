@@ -167,7 +167,7 @@ sign_check = {"needs": ["build-assemble", "check", "sign"], "runs-on": "ubuntu-2
                        + [dl("witness-check-" + r, "rec-check/%s/witness-scanners" % r) for r in RUNNERS] + [dl("check-results-" + r, "artifacts/check-results-" + r) for r in RUNNERS] + [dl("check-records-" + r, "rec-digests/" + r) for r in RUNNERS]
                        + [dl(n, "witness-build") for n in ("digests", "items")] + [dl("images", "images"), dl("dist", "dist")]
                        + [dl("apk-" + r, "apks/" + r) for r in ("ubuntu-24.04", "ubuntu-24.04-arm")] + [dl("check-results-ubuntu-24.04", "check-results/ubuntu-24.04")]
-                       + [{"run": "bash bin/install-scanner.sh aws-cli"}, {"run": "printf '%s' \"$DIGESTS\" > digests.json"}, {"run": " ".join(sr)}]
+                       + [{"run": "printf '%s' \"$DIGESTS\" > digests.json"}, {"run": " ".join(sr)}]
                        + [{"run": "bash bin/witness-sign-staged.sh staged/%s signed/%s" % (r, r)} for r in RUNNERS]
                        + [{"run": "bash bin/release-signatures.sh"}]
                        + [ul("signed-witness-check-" + r, "signed/" + r) for r in RUNNERS] + [ul("release-signed", "release-signed")]}
@@ -467,6 +467,7 @@ scm sc_tok     "$SRI"'; j["steps"][i]["run"] = sr.replace("env -u ACTIONS_ID_TOK
 scm sc_iso     "$SRI"'; j["steps"][i]["run"] = sr.replace("python3 -I -B", "python3")'                              'sign-records step must be exactly' "AC1 sign-records not isolated"
 scm sc_flat    'j["steps"] = [s for s in j["steps"] if "staged/ubuntu-24.04 " not in s.get("run", "")]; j["steps"].insert(-2, {"run": "bash bin/witness-sign-staged.sh staged signed"})' 'sign each runner' "AC1 one signing step over the flat staged folder (the check stage stages one tree per runner)"
 scm sc_one     'j["steps"] = [s for s in j["steps"] if "staged/ubuntu-24.04 " not in s.get("run", "")]'      'sign each runner'      "AC1 the runner's staged tree is not signed"
+scm sc_awsinst 'j["steps"].insert(-4, {"run": "bash bin/install-scanner.sh aws-cli"})'                                  ''                      "R2 sign-check installs the aws CLI (the runner has /usr/local/bin/aws): the install line is not an allowed run"
 scm sc_signarm 'j["steps"].insert(-2, {"run": "bash bin/witness-sign-staged.sh staged/ubuntu-24.04-arm signed/ubuntu-24.04-arm"})' 'sign each runner' "AC12 a signing step for the arm chip's staged tree (there is none)"
 scm sc_early   'k = [n for n, s in enumerate(j["steps"]) if "witness-sign-staged" in s.get("run", "")][0]; s = j["steps"].pop(k); j["steps"].insert(1, s)' 'sign after sign-records' "AC1 a signing step before sign-records stages anything"
 scm sc_noup    'j["steps"] = [s for s in j["steps"] if s.get("with", {}).get("name") != "signed-witness-check-ubuntu-24.04"]' 'must upload exactly' "AC1 the runner's signed records are not uploaded"

@@ -180,13 +180,13 @@ mkdir -p "$S/stub"; cat > "$S/bin/with-aws-token.sh" <<'STUB'
 printf '%s\n' "$@" > stub-args.txt
 STUB
 rc=0; (cd "$S" && RUNNER_TEMP="$S/rt" RELEASE_KMS_KEY_REF='awskms:///alias/fosterstack-release-signing' bash bin/tag-sign-kms.sh) > "$W/job-kms.out" 2>&1 || rc=$?
-python3 -I - "$S/stub-args.txt" "$(cat "$S/tag-work/tag.digest")" "$rc" <<'PY' && ok "bin/tag-sign-kms.sh makes exactly one call, bin/with-aws-token.sh kms-sign, with the release key reference, the digest of tag-work/tag.digest and tag-work/tag.sig as the output" || bad "tag-sign-kms.sh did not call the signer as the job needs it (exit $rc): $(head -c 300 "$W/job-kms.out")"
+python3 -I - "$S/stub-args.txt" "$(cat "$S/tag-work/tag.digest")" "$rc" <<'PY' && ok "bin/tag-sign-kms.sh makes exactly one call, bin/with-aws-token.sh kms-sign, with the runner's own aws (/usr/local/bin/aws), the release key reference, the digest of tag-work/tag.digest and tag-work/tag.sig as the output" || bad "tag-sign-kms.sh did not call the signer as the job needs it (exit $rc): $(head -c 300 "$W/job-kms.out")"
 import sys
 a = open(sys.argv[1]).read().split("\n")[:-1]
 assert sys.argv[3] == "0", sys.argv[3]
 assert a[0] == "kms-sign", a
 opt = {a[i]: a[i + 1] for i in range(1, len(a) - 1, 2)}
-assert opt["--key-ref"] == "awskms:///alias/fosterstack-release-signing" and opt["--digest"] == sys.argv[2] and opt["--out"] == "tag-work/tag.sig", opt
+assert opt["--key-ref"] == "awskms:///alias/fosterstack-release-signing" and opt["--digest"] == sys.argv[2] and opt["--aws"] == "/usr/local/bin/aws" and opt["--out"] == "tag-work/tag.sig", opt
 PY
 # ---- REQ-REL-018-AC14: the real release_tag_signer is the signed manifest's key, on one line, under a CI identity ----
 # The files are the repository's own: .github/policy/release-key-manifest.json (the offline root's signature covers it, checked by bin/chain-verify.py's check_manifest), release_tag_signer.

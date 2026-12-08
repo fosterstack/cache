@@ -132,9 +132,6 @@ jobs:
           name: tag-request
           path: tag-request
 
-      - name: install the pinned aws CLI
-        run: bash bin/install-scanner.sh aws-cli
-
       - name: make the tag object and the digest to sign
         run: bash bin/tag-sign-prepare.sh
 
@@ -233,8 +230,6 @@ jobs:
         run: bash bin/install-scanner.sh go
       - name: install melange (pinned by checksum)
         run: bash bin/install-build-tools.sh melange
-      - name: install crane (pinned by checksum)
-        run: bash bin/install-scanner.sh crane
       - name: pull the archive by its committed digest
         run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
       - name: unpack the host tools from the archive (bubblewrap for melange's runner)
@@ -280,8 +275,6 @@ jobs:
         run: bash bin/install-scanner.sh witness
       - name: install apko (pinned by checksum)
         run: bash bin/install-build-tools.sh apko
-      - name: install crane (pinned by checksum)
-        run: bash bin/install-scanner.sh crane
       - name: pull the archive by its committed digest
         run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -391,8 +384,6 @@ jobs:
         with:
           name: apk-ubuntu-24.04-arm
           path: artifacts/witness-apk-ubuntu-24.04-arm/out
-      - name: install the aws CLI (pinned by checksum)
-        run: bash bin/install-scanner.sh aws-cli
       - name: write Build's digest list to a file
         env:
           DIGESTS: ${{ needs.build-assemble.outputs.digests }}
@@ -446,8 +437,6 @@ jobs:
         run: bash bin/install-scanner.sh go
       - name: install melange (pinned by checksum)
         run: bash bin/install-build-tools.sh melange
-      - name: install crane (pinned by checksum)
-        run: bash bin/install-scanner.sh crane
       - name: pull the archive by its committed digest
         run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
       - name: unpack the host tools from the archive (bubblewrap for melange's runner)
@@ -511,8 +500,6 @@ jobs:
         run: bash bin/install-scanner.sh witness
       - name: install apko (pinned by checksum)
         run: bash bin/install-build-tools.sh apko
-      - name: install crane (pinned by checksum)
-        run: bash bin/install-scanner.sh crane
       - name: pull the archive by its committed digest
         run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -708,8 +695,6 @@ jobs:
         with:
           name: check-results-ubuntu-24.04
           path: check-results/ubuntu-24.04
-      - name: install the aws CLI (pinned by checksum)
-        run: bash bin/install-scanner.sh aws-cli
       - name: write Build's digest list to a file
         env:
           DIGESTS: ${{ needs.build-assemble.outputs.digests }}
