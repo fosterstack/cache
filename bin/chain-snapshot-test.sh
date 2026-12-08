@@ -350,14 +350,17 @@ for label, args, stage, env in SUBCOMMANDS:
 with open(work + "/digests.json", "w") as f:
     json.dump({"image-production": "sha256:" + "a" * 64}, f)
 # ---- REAL git and REAL go: the tag lines of the snapshot apk scripts make Go stamp v0.0.0-rc.1 -------------------
-# Go stamps the highest semver tag at HEAD, so with v0.3.0 at HEAD the single line `git tag --force v0.0.0-rc.1 HEAD` still gives the stamp v0.3.0 and cache's
-# driver (which reads the buildinfo `mod` line) would refuse. The tag lines of bin/build-stage-snapshot-apk.sh and bin/build-stage-snapshot-rebuild-apk.sh, read from those scripts, run in a throw-away repository with a go.mod and a tiny main, whose
-# origin is a bare repository. Skipped (counted apart from the passes, so the total is
+# Go stamps the highest semver tag at HEAD, so with v0.3.0 at HEAD the single line
+# `git tag --force v0.0.0-rc.1 HEAD` still gives the stamp v0.3.0 and cache's
+# driver (which reads the buildinfo `mod` line) would refuse. The tag lines of bin/build-stage-snapshot-apk.sh and
+# bin/build-stage-snapshot-rebuild-apk.sh, read from those scripts, run in a throw-away repository with a go.mod and
+# a tiny main, whose origin is a bare repository. Skipped (counted apart from the passes, so the total is
 # stable) when go or git is missing; in CI a skip fails the suite.
 
 
 def tag_lines(script):
-    """The tag lines of a snapshot apk script, read from the script itself: from its GITHUB_ACTIONS guard to the end of its leftover-tag check."""
+    """The tag lines of a snapshot apk script, read from the script itself: from its GITHUB_ACTIONS guard to the end of
+    its leftover-tag check."""
     lines = open(root + "/bin/" + script).read().splitlines()
     start = next(i for i, l in enumerate(lines) if l.startswith('[ "${GITHUB_ACTIONS:-}"'))
     end = next(i for i, l in enumerate(lines) if "HEAD carries the tag" in l)

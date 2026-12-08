@@ -13,8 +13,9 @@ work=$(mktemp -d -t guide-judge.XXXXXX); trap 'rm -rf "$work"' EXIT
 pass=0; failn=0
 ok()  { pass=$((pass+1)); echo "PASS $1"; }
 bad() { failn=$((failn+1)); echo "FAIL $1 -> $2"; }
-# The cannot-run list's judge (REQ-CHAIN-006-AC7): the list is JSON rows {command, reason}, each a command the shared judge accepts and
-# that names an image reference, and each is in the guide. Written to a file in the scratch folder; the tests below run it in a scratch tree.
+# The cannot-run list's judge (REQ-CHAIN-006-AC7): the list is JSON rows {command, reason}, each a command the shared
+# judge accepts and that names an image reference, and each is in the guide. Written to a file in the scratch folder;
+# the tests below run it in a scratch tree.
 cat > "$work/guidelist.py" <<'PY'
 import json, os, re, sys
 sys.path.insert(0, os.environ["GUIDE_JUDGE_BIN"])
@@ -22,9 +23,10 @@ import guide_plan_judge
 
 
 def guidelist(guide):
-    """REQ-CHAIN-006-AC7, rule 79 (amended Oct 10): the guide exists and its cannot-run list (GUIDE minus .md, plus .cannot-run.json) is
-    the one exact-text list Release's post-publish step reads: JSON, rows exactly {command, reason}, no duplicate, each command in the
-    guide and accepted by the shared judge. A valid list satisfies AC7 (the listed commands run right after publishing)."""
+    """REQ-CHAIN-006-AC7, rule 79 (amended Oct 10): the guide exists and its cannot-run list (GUIDE minus .md, plus
+    .cannot-run.json) is the one exact-text list Release's post-publish step reads: JSON, rows exactly
+    {command, reason}, no duplicate, each command in the guide and accepted by the shared judge. A valid list
+    satisfies AC7 (the listed commands run right after publishing)."""
     if not os.path.exists(guide):
         return ["the customer guide %s does not exist (rule 79 cannot be satisfied without it)" % guide]
     lp = guide[:-3] + ".cannot-run.json" if guide.endswith(".md") else guide + ".cannot-run.json"

@@ -3,8 +3,9 @@
 # Static half of the Sign boundary, three judges, each shown to pass the real tree and to fail a copy of it with one change:
 #   signers: which tools sign (the table bin/chain-test-signers.json, shared with chain-records-test.sh) and where: provenance only in
 #            the jobs sign and sign-check of release.yml; every other signing call listed with its reason in .github/policy/chain-signers.json;
-#   id-token: the two sign jobs hold id-token write and no other write. The cloud trust policy (ops Terraform) is the control that
-#            admits a job to the signing role, and the environment-sign list is judged by bin/agent-credential-wiring-test.sh;
+#   id-token: the two sign jobs hold id-token write and no other write. The cloud trust policy (ops Terraform) is the
+#            control that admits a job to the signing role, and the environment-sign list is judged by
+#            bin/agent-credential-wiring-test.sh;
 #   calls:   no workflow calls release.yml or a stage-*.yml file.
 # Needs python3 with PyYAML.
 set -euo pipefail
