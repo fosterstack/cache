@@ -4,7 +4,6 @@ file makes every check and every file. Run as `python3 -I -B refresh.py MODE REP
 arguments:
 
   pinned-key REPO LIVE_KEY                         the live Wolfi key is the pinned one
-  tree-hash REPO ARCHIVE                           print one digest of the archive's files
   bootstrap REPO LIVE_KEY ARCHIVE                  seed an empty archive with the pinned key
   check-paths REPO PATH...                         every path is a regular file of the repository
   commit-input REPO SLUG OUT BRANCH BASE HEADLINE BODY PATH...   write the API request that creates the commit
@@ -117,32 +116,12 @@ def write_atomic(path, text):
     os.replace(t, path)
 
 
-def tree_hash(archive):
-    """One digest of every file of the archive (name and bytes), to tell whether a run added to it."""
-    h = hashlib.sha256()
-    for root, dirs, files in os.walk(archive):
-        dirs.sort()
-        for f in sorted(files):
-            path = os.path.join(root, f)
-            # a symlink is hashed by its target text, never followed: the later checks refuse it
-            data = os.readlink(path).encode() if os.path.islink(path) else open(path, "rb").read()
-            h.update(("%s %s\n" % (os.path.relpath(path, archive), hashlib.sha256(data).hexdigest())).encode())
-    print(h.hexdigest())
-
-
 def prepare(tmp):
     import yaml
     # REQ-REFRESH-001-AC35 and AC39: the lists of packages that run on the runner itself (bubblewrap) or for the VM
     # build (the emulator, the guest), resolved like melange's build tools
     def refuse(msg):
         print("refresh.sh: refused: %s" % msg, file=sys.stderr); sys.exit(2)
-    # the module the FIPS build uses is data: refuse a bad committed value before anything is fetched
-    try:
-        mod_raw = open(repo + "/build/locks/fips-module.txt", "rb").read().decode("ascii")
-    except (OSError, UnicodeDecodeError):
-        mod_raw = None
-    if mod_raw is not None and not re.fullmatch(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-[0-9a-f]{8}\n", mod_raw):
-        refuse("build/locks/fips-module.txt must hold exactly one line vMAJOR.MINOR.PATCH-<8 hex> and a plain newline")
     def read_list(yaml_rel, lock_rel):
         """The names in a package list file, after the strict reading of the file and of its committed lock."""
         class StrictLoader(yaml.SafeLoader):
@@ -220,10 +199,15 @@ def prepare(tmp):
 def configs(tmp):
     import yaml
     for src, out in (("apko.yaml", "production/apko.yaml"), ("apko-fips.yaml", "fips/apko-fips.yaml")):
-        # the image labels hold placeholders (a plain scalar cannot start with @) and the lock does not need them
-        d = yaml.safe_load(re.sub(r"(?m)^(\s+[A-Za-z0-9_.-]+:\s+)(@FSCACHE_[A-Z_]+@)\s*$", r'\1"\2"',
-                                  open("%s/build/%s" % (repo, src)).read()))
-        d.pop("annotations", None)
+        # the image labels hold placeholders (a plain scalar cannot start with @) and the lock does not need them: leave
+        # the annotations block out before the file is parsed
+        kept, skip = [], False
+        for line in open("%s/build/%s" % (repo, src)).read().splitlines():
+            if line and line[0] not in " #":
+                skip = line == "annotations:"
+            if not skip:
+                kept.append(line)
+        d = yaml.safe_load("\n".join(kept))
         c = d.setdefault("contents", {})
         c["repositories"] = []; c["keyring"] = []
         c["packages"] = [p for p in c.get("packages", []) if not str(p).startswith("fscache")]
@@ -310,7 +294,7 @@ def fips_module(goroot, modfile, tmp):
     print("a newer certified module: %s (the FIPS build uses %s)" % (newest, cur))
 
 
-MODES = {"pinned-key": pinned_live_key, "tree-hash": tree_hash, "bootstrap": bootstrap, "check-paths": check_paths,
+MODES = {"pinned-key": pinned_live_key, "bootstrap": bootstrap, "check-paths": check_paths,
          "commit-input": commit_input, "prepare": prepare, "configs": configs, "fips-module": fips_module}
 if mode != "refresh":
     MODES[mode](*sys.argv[3:])

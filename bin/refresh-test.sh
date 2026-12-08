@@ -100,8 +100,17 @@ done
 RFPY="$rfd/rfcopy/.github/scripts/refresh.py"
 RF="$rfd/rfcopy/.github/scripts/refresh.sh"; RFN="$rfd/rfcopy-nossl/.github/scripts/refresh.sh"
 AV="$rfd/rfcopy/bin/archive-verify.py"
-# the repository's pointer file as main holds it (the stub pull reads no digest from it)
-mkptr_static() { printf '{"schema":1,"artifact":"ghcr.io/fosterstack/cache-archive@sha256:%s","files":[{"name":"keys/wolfi-signing.rsa.pub","sha256":"%s"}]}\n' "$(printf 'c%.0s' $(seq 1 64))" "$(printf 'b%.0s' $(seq 1 64))" >"$work/rp/build/archive.json"; }
+# the repository's pointer file as main holds it: it names the archive $work/ar holds now, so the run finds the archive
+# matching it; without that archive (the registry is empty) it is a pointer to a one-file archive the stub cannot serve
+mkptr_static() {
+  if [ -d "$work/ar" ]; then
+    python3 "$AV" make-pointer --dir "$work/ar" --digest "$DIGEST_X" --out "$work/rp/build/archive.json"
+  else
+    { printf '{"schema":1,"artifact":"ghcr.io/fosterstack/cache-archive@sha256:%s",' "$(printf 'c%.0s' $(seq 1 64))"
+      printf '"files":[{"name":"keys/wolfi-signing.rsa.pub","sha256":"%s"}]}\n' "$(printf 'b%.0s' $(seq 1 64))"
+    } >"$work/rp/build/archive.json"
+  fi
+}
 # ---- begin ported sections ----
 # ===== rules 44-49: the refresh job ======================================================================================
 t "rule 45" "dependabot.yml has no apk, apko, melange or lock-file entry (this refresh job is their only updater)" bash -c "test -x '$RF' && python3 '$work/chk.py' dependabot '$root/.github/dependabot.yml'"
@@ -240,6 +249,34 @@ if [ "$(rc)" = 0 ] && [ "$(grep -c '^apko lock ' "$CALLS")" -ge 3 ]; then ok; el
 if [ "$(rc)" = 0 ] && grep '^apko lock ' "$CALLS" | grep -q -- '--repository-append https://packages.wolfi.dev/os'; then ok; else bad "rule 44" "refresh: the locks are made against live Wolfi (--repository-append https://packages.wolfi.dev/os)"; fi
 if [ "$(rc)" = 0 ] && ! grep -Eq '^(gh |git |archive-push)' "$CALLS" && [ ! -e "$work/summary.md" ] && [ "$(treehash "$work/rp" "$work/ar")" = "$before" ]; then ok; else bad "rule 44" "refresh: nothing changed -> exit 0, no store, no git or gh call, no summary, repository and archive byte for byte unchanged (AC43 R3)"; fi
 if [ "$(rc)" = 0 ] && grep -Eq "^$FETCH .*https://packages\.wolfi\.dev/os/.*wolfi-signing\.rsa\.pub" "$CALLS"; then ok; else bad "rule 32" "refresh compares the live Wolfi key to the archived one on every run (even when nothing changed)"; fi
+lock_archs() {   # the config's apko lock was made once, for both chips
+  [ "$(grep '^apko lock ' "$CALLS" | grep -- "$1" | grep -c -- '--arch x86_64,aarch64 ')" = 1 ]
+}
+t "rule 44" "refresh: the production, fips, melange and host-tool locks are made for both chips, each once" \
+  bash -c "$(declare -f lock_archs); CALLS='$CALLS'
+  for c in production/apko.yaml fips/apko-fips.yaml melange/melange-env.yaml host/host-tools-env.yaml; do
+    lock_archs \$c || exit 1; done"
+# the archive is stored only when it no longer matches the pointer (AC43 R3): the same locks, three pointers
+stored_once() { [ "$(cat "$work/rc")" = 0 ] && [ "$(grep -c '^archive-push.sh ' "$CALLS")" = 1 ]; }
+mkrepo; printf 'extra' >"$work/ar/x86_64/extra-1.0-r0.apk"   # the archive holds a file the pointer does not name
+run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+t "AC43" "R3: an archive that no longer matches the pointer is stored once, the pointer is rewritten, the summary \
+names the digest" \
+  bash -c "$(declare -f stored_once); work='$work'; CALLS='$CALLS'
+    stored_once && grep -qF '$DIGEST_X' '$work/summary.md' \
+    && python3 '$AV' verify --pointer '$work/rp/build/archive.json' --dir '$work/ar' --pushed-digest '$DIGEST_X'"
+mkrepo; printf 'this is not a pointer\n' >"$work/rp/build/archive.json"
+cp "$work/rp/build/archive.json" "$work/ptr.before"
+run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+t "AC43" "R3: a pointer the check cannot read stops the run with its own non-zero exit, nothing is stored, pointer \
+untouched" \
+  bash -c "test \"\$(cat '$work/rc')\" = 2 && ! grep -q '^archive-push.sh ' '$CALLS' \
+    && cmp -s '$work/rp/build/archive.json' '$work/ptr.before'"
+rm -f "$work/ptr.before"
+# refresh.py has no tree-hash mode any more: asking for it is refused, and no digest is printed
+t "AC43" "R3: refresh.py refuses the retired tree-hash mode (non-zero exit, no digest)" \
+  bash -c "out=\$(python3 -I -B '$RFPY' tree-hash '$work/rp' '$work/ar' 2>/dev/null); rc=\$?
+    test \$rc -ne 0 && test -z \"\$out\""
 cp "$fx/live-new.lock.json" "$work/ln.json"
 mkrepo; rfn=(env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$work/ln.json" STUB_LOCK_FIPS="$work/ln.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$fx/live")
 run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
@@ -717,7 +754,8 @@ t "AC23" "the test copy of refresh.py differs from the production file only in t
   python3 - "$RFPY_PROD" "$RFPY" "$rfd/tools" <<'P'
 import re, sys
 a = open(sys.argv[1]).read(); b = open(sys.argv[2]).read(); tools = sys.argv[3]
-# the one other line the copy may state differently
+# the one other line the copy may state differently: the key pin; '  KEY_SHA256 = "sha256:<64 hex>"' matches,
+# '  KEY_SHA256 = "sha256:abc"' (too short) and 'KEY = "<64 hex>"' (another name) do not
 kl = re.compile(r'^( *KEY_SHA256 = ")(?:sha256:)?[0-9a-f]{64}"', re.M)
 a = kl.sub(r'\1X"', a); b = kl.sub(r'\1X"', b)
 paths = {"python3": "/usr/bin/python3", "openssl": "/usr/bin/openssl"}
@@ -738,8 +776,13 @@ for n, l in enumerate(code, 1):
         continue
     m = re.search(r"<<'(\w+)'", l)
     if m: inh = m.group(1)
+    # a program named by a variable at the start of a command: 'x=$(  $CURL -s u' and 'then "$PY3" f' match,
+    # 'echo $CURL' (an argument, not a command) does not
     if re.search(r"(?:^|[;&|(]|\$\(|\bthen |\bdo |\belse |\|\| |&& |! )\s*\"?\$\{?(PY3|CURL|APKO|OPENSSL|CMP|MKTEMP|RM|MKDIR)\}?\"?\s", l): bad.append("%d: %s" % (n, l.strip()[:90]))
+    # a line that puts a program in a variable: 'CURL=/usr/bin/curl' and 'printf -v CURL %s curl' match,
+    # 'CURLY=1' does not
     if re.match(r"^(?:printf -v )?(PY3|CURL|APKO|OPENSSL|CMP|MKTEMP|RM|MKDIR)(?:=| %s )", l): bad.append("assignment: " + l[:60])
+    # git or gh run as a command: '/usr/bin/git log' and 'then gh pr list' match, 'echo git is not used' does not
     if re.search(r"/usr/bin/(git|gh)\b", l) or re.search(r"(?:^|[;&|(]|\$\(|\bthen |\bdo |\belse |\|\| |&& |! )\s*(git|gh)\s", l): bad.append("git or gh: " + l.strip()[:90])
 assert not bad, bad
 uses = re.findall(r"/usr/bin/python3(?!\")[^\n]*", "\n".join(code))   # the shell calls; the calls inside the heredocs are judged by the subprocess test
@@ -786,6 +829,7 @@ run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "rule 31" "AC16: nothing changed against live Wolfi but build/locks/archive-index.sha256 is missing -> the record is written (from the verified index) in the working tree and a summary is left" bash -c "test \"\$(cat '$work/rc')\" = 0 && test -s '$work/rp/build/locks/archive-index.sha256' && test -s '$work/summary.md' && grep -q 'x86_64 sha256:$live_sha_x' '$work/rp/build/locks/archive-index.sha256'"
 # an archived package that is missing although its lock entry did not change is fetched again (nothing to commit: the archive is not in git)
 mkrepo; rm -f "$work/ar/x86_64/tzdata-2026a-r0.apk"; rm -rf "$work/live-restore"; cp -R "$fx/live" "$work/live-restore"; cp "$fx/archive/x86_64/tzdata-2026a-r0.apk" "$work/live-restore/x86_64/"
+mkptr_static   # the pointer describes the archive as the registry holds it, damaged
 run_r "${rfe[@]}" STUB_CURL_DIR="$work/live-restore" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "rule 27" "refresh: nothing changed but an archived package file is missing -> it is fetched again and verified (exit 0)" bash -c "test \"\$(cat '$work/rc')\" = 0 && test -f '$work/ar/x86_64/tzdata-2026a-r0.apk'"
 # a missing archived package that cannot be fetched again (upstream gone) fails the job naming the package
@@ -810,7 +854,7 @@ for v_ in forged garbage; do
   t "rule 27" "refresh: ...archive and repo unchanged after the $v_ index" \
     test "$(treehash "$work/ar" "$work/rp")" = "$before"
 done
-mkrepo; rm -f "$work/ar/x86_64/tzdata-2026a-r0.apk"
+mkrepo; rm -f "$work/ar/x86_64/tzdata-2026a-r0.apk"; mkptr_static
 run_r "${rfe[@]}" STUB_CURL_DIR="$work/live-restore" \
   "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "rule 27" "refresh: re-downloaded packages with a verified index are stored (index downloaded, \
@@ -932,7 +976,16 @@ t "rule 32" "every live fetch is a shell line in the ruled grammar (fixed flags,
   python3 -I - "$RF_PROD" <<'PYT'
 import os, re, sys
 s = open(sys.argv[1]).read()
-lines = [l for l in s.split("\n") if " -fsSL " in l and not l.lstrip().startswith("#")]   # the fetch lines are the ones carrying the fixed flag cluster
+# a command wrapped with backslash-newline is one logical line: join its parts with one space each
+logical, part = [], []
+for raw in s.split("\n"):
+    part.append(raw if not part else raw.strip())
+    if part[-1].endswith("\\"):
+        part[-1] = part[-1][:-1].rstrip()
+    else:
+        logical.append(" ".join(part)); part = []
+# the fetch lines are the ones carrying the fixed flag cluster
+lines = [l for l in logical if " -fsSL " in l and not l.lstrip().startswith("#")]
 shell = [l for l in lines if l.lstrip().startswith("/usr/bin/")]
 assert len(shell) == len(lines) and len(lines) == 5, "fetch lines are shell lines: %d of %d" % (len(shell), len(lines))
 FLAGS = (r'^\s*/usr/bin/[a-z]+ -q -fsSL -g --max-filesize [0-9]+ --max-time [0-9]+'
@@ -940,6 +993,9 @@ FLAGS = (r'^\s*/usr/bin/[a-z]+ -q -fsSL -g --max-filesize [0-9]+ --max-time [0-9
 OPERANDS = (r'("https://packages\.wolfi\.dev/os/\$p"|"https://go\.dev/dl/\$f"'
             r'|https://packages\.wolfi\.dev/os/wolfi-signing\.rsa\.pub'
             r'|"https://dl-cdn\.alpinelinux\.org/alpine/v3\.24/main/x86_64/\$f")')
+# one fetch line: the fixed flags, one allowed operand, then an optional '|| die "text" 1'; it matches
+# '/usr/bin/curl -q -fsSL -g ... -o "x" "https://go.dev/dl/$f" || die "no" 1' matches; the same line with another host
+# does not
 g = re.compile(FLAGS + OPERANDS + r'( \|\| die "[^"$]*" [0-9]+)?$')
 bad = [l for l in lines if not g.match(l)]
 assert not bad, bad
@@ -1035,7 +1091,10 @@ fi
 # a proof value with one more hex digit is not the value the recipe builds
 fr; printf 'v1.0.0-c2097c7c9\n' >"$work/rp3/build/locks/fips-module.txt"; h9=$(bash "$work/bhash.sh")
 run_f "$gr"
-t "rule 73" "fips-module: a recipe value with a ninth hex digit is refused (exit 2), never rewritten to a corrupt value; recipe unchanged" bash -c "test \"\$(cat '$work/rc')\" = 2 && test \"\$(bash '$work/bhash.sh')\" = '$h9'"
+t "rule 73" "fips-module: a recipe value with a ninth hex digit is refused by the recipe generator (exit 1), never \
+rewritten to a corrupt value; recipe unchanged, no PR" \
+  bash -c "test \"\$(cat '$work/rc')\" = 1 && ! grep -q '^archive-push.sh ' '$CALLS' \
+    && test \"\$(bash '$work/bhash.sh')\" = '$h9'"
 # archive names compared case-insensitively
 python3 - "$work/ln.json" "$work/ln-case.json" <<'P'
 import copy, json, sys
@@ -1063,7 +1122,7 @@ reset_repo_keep_archive() { rm -rf "$work/rp"; mkdir -p "$work/rp"; cp -R "$fx/r
 t "AC43" "R6: refresh.sh and refresh.py hold no open-pull-request lookup (no 'pr list', no closed-pull-request sentence)" \
   bash -c "! grep -Eqi 'pr list|supersedes|closed unmerged|earlier (refresh )?pull request' '$RF_PROD' '$RFPY_PROD'"
 mkrepo; run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"   # day 1: a changed lock, the archive moves on
-reset_repo_keep_archive; before=$(treehash "$work/ar")   # day 2: main is as before (the earlier change was never merged); the archive is ahead of the record
+reset_repo_keep_archive   # day 2: main is as before (the earlier change was never merged); the archive is ahead
 run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "rule 31" "day 2, the archive ahead of the record: the run says it is reconciling and rewrites the record from the verified live index (exit 0)" bash -c "test \"\$(cat '$work/rc')\" = 0 && grep -qi 'reconcil' '$work/log' && grep -q 'x86_64 sha256:$live_sha_x' '$work/rp/build/locks/archive-index.sha256'"
 t "AC43" "R6: ...its summary says the record moved because the archive was ahead" bash -c "grep -qi 'ahead' '$work/summary.md'"
@@ -1095,7 +1154,10 @@ for v in "c2097c7c.9" "c2097c7c_9" "c2097c7c-9"; do
   fr; printf 'v1.0.0-%s\n' "$v" >"$work/rp3/build/locks/fips-module.txt"; hx=$(bash "$work/bhash.sh")
   echo "v1.1.0-deadbeef" >"$gr/lib/fips140/certified.txt"
   run_f "$gr"
-  t "rule 73" "fips-module: a recipe proof value followed by '${v#c2097c7c}' is not the value the recipe builds: refused (exit 2), recipe unchanged" bash -c "test \"\$(cat '$work/rc')\" = 2 && test \"\$(bash '$work/bhash.sh')\" = '$hx'"
+  t "rule 73" "fips-module: a recipe proof value followed by '${v#c2097c7c}' is not the value the recipe builds: \
+refused by the recipe generator (exit 1), recipe unchanged, no PR" \
+    bash -c "test \"\$(cat '$work/rc')\" = 1 && ! grep -q '^archive-push.sh ' '$CALLS' \
+      && test \"\$(bash '$work/bhash.sh')\" = '$hx'"
 done
 
 # ---- snapshot-7 round 7 (Sonnet/Opus P3) -----------------------------------------------------------------------------------------------------------------------
@@ -1127,6 +1189,7 @@ rows = sorted("%s=%s\n" % (e["name"], e["version"])
 for f in ("vm-host", "vm-guest"):
     open("%s/build/locks/%s.lock" % (rp, f), "w").write("".join(rows))
 P
+mkptr_static   # the pointer describes the archive as the registry holds it now, its index copies on the old index
 run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "rule 31" "AC22: when re-copying the pointer leaves nothing to change in the repository the run exits 0 and the archive's pointer is a regular-file copy of the live index" bash -c "test \"\$(cat '$work/rc')\" = 0 && test ! -L '$work/ar/x86_64/APKINDEX.tar.gz' && cmp '$work/ar/x86_64/APKINDEX.tar.gz' '$work/ar/x86_64/index/APKINDEX-$live_sha_x.tar.gz'"
 # the recorded index file is checked whatever the pointer is
@@ -1473,17 +1536,18 @@ for n, l in enumerate(open(sys.argv[1]).read().split("\n"), 1):
 assert not bad, bad
 P
 # B (AC22): a legacy plain pointer must be a signed index BEFORE any early exit, also when it equals the record
-for path in none-same; do
-  mkrepo
-  for a in x86_64 aarch64; do rm -f "$work/ar/$a/APKINDEX.tar.gz"; printf 'junk-unsigned-%s' "$a" >"$work/ar/$a/APKINDEX.tar.gz"; rm -rf "$work/ar/$a/index"; done
-  printf 'x86_64 sha256:%s\naarch64 sha256:%s\n' "$(shasum -a 256 "$work/ar/x86_64/APKINDEX.tar.gz" | cut -d' ' -f1)" "$(shasum -a 256 "$work/ar/aarch64/APKINDEX.tar.gz" | cut -d' ' -f1)" >"$work/rp/build/locks/archive-index.sha256"
-  case $path in
-    open-changed) run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md";;
-    open-same)    run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md";;
-    none-same)    run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md";;
-  esac
-  t "rule 31" "AC22 probe B ($path): an unsigned legacy plain pointer equal to the record stops the job (exit 1, names the legacy index), never 'wait' or 'nothing changed'" bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -qi 'legacy' '$work/log' && ! grep -Eqi 'nothing changed|still open' '$work/log'"
+mkrepo
+for a in x86_64 aarch64; do
+  rm -rf "$work/ar/$a/index"; printf 'junk-unsigned-%s' "$a" >"$work/ar/$a/APKINDEX.tar.gz"
 done
+{ printf 'x86_64 sha256:%s\n' "$(shasum -a 256 "$work/ar/x86_64/APKINDEX.tar.gz" | cut -d' ' -f1)"
+  printf 'aarch64 sha256:%s\n' "$(shasum -a 256 "$work/ar/aarch64/APKINDEX.tar.gz" | cut -d' ' -f1)"
+} >"$work/rp/build/locks/archive-index.sha256"
+run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+t "rule 31" "AC22 probe B: an unsigned legacy plain pointer equal to the record stops the job (exit 1, names the \
+legacy index), never 'wait' or 'nothing changed'" \
+  bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -qi 'legacy' '$work/log' \
+    && ! grep -Eqi 'nothing changed|still open' '$work/log'"
 mkrepo
 run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "rule 31" "AC22 probe B (B0): a SIGNED legacy plain pointer equal to the record is accepted (exit 0, nothing changed)" bash -c "test \"\$(cat '$work/rc')\" = 0 && grep -qi 'nothing changed' '$work/log'"
@@ -1532,6 +1596,7 @@ run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "AC36" "refresh: the committed host-tools.lock names a package the archive does not hold: exit 1 naming host-tools.lock and the file, nothing changed" bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'host-tools.lock' '$work/log' && grep -q 'nosuchtool-9.9.9-r0.apk' '$work/log' && ! grep -q '^archive-push.sh ' '$CALLS'"
 # AC36 (round 1 of cache#491): a committed host version that live Wolfi still resolves and the archive lacks is downloaded again (the repair of AC17/AC32), not refused
 mkrepo; rm -rf "$work/lv"; cp -R "$fx/live" "$work/lv"; for a in x86_64 aarch64; do mkdir -p "$work/lv/$a"; cp "$work/ar/$a/busybox-1.37.0-r5.apk" "$work/lv/$a/"; done; rm -f "$work"/ar/*/busybox-1.37.0-r5.apk
+mkptr_static   # the pointer describes the archive as the registry holds it, damaged
 run_r "${rfe[@]}" STUB_CURL_DIR="$work/lv" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "AC36" "refresh: a host package the committed lock names and live Wolfi still resolves is downloaded again when the archive lacks it (exit 0, restored, verified)" bash -c "test \"\$(cat '$work/rc')\" = 0 && ls '$work'/ar/*/busybox-1.37.0-r5.apk >/dev/null 2>&1"
 # AC36: a damaged archived copy of a host package stops the job on every run
@@ -1871,7 +1936,10 @@ ordered "AC43" "R1: the archive is pulled before the first apko lock" '^archive-
 ordered "AC43" "R1: the archive is stored after the locks are made" '^apko lock ' '^archive-push\.sh '
 t "AC43" "R1: no download of anything precedes the key fetch (the key is the first call)" bash -c "head -1 '$CALLS' | grep -Eq '^$FETCH .*wolfi-signing\.rsa\.pub'"
 t "AC43" "R1: the archive is pulled by the committed pointer of the repository (--pointer <repo-dir>/build/archive.json) into a new directory outside the repository" \
-  bash -c "grep -q '^archive-pull.sh .*--pointer [^ ]*build/archive.json' '$CALLS' && grep -q -- ' --out ' '$CALLS' && out=\$(cat '$CALLS.pullout') && case \$out in '$work/rp'/*|'$work/ar') exit 1;; esac"
+  bash -c "set -- \$(grep '^archive-pull.sh ' '$CALLS') && while [ \$# -gt 0 ] && [ \"\$1\" != --pointer ]; do \
+      shift; done \
+    && test \"\$2\" = '$work/rp/build/archive.json' && grep -q -- ' --out ' '$CALLS' && out=\$(cat '$CALLS.pullout') \
+    && case \$out in '$work/rp'/*|'$work/ar') exit 1;; esac"
 t "AC43" "R1: the archive is stored with bin/archive-push.sh --dir DIR, a directory outside the repository" \
   bash -c "grep -q '^archive-push.sh --dir ' '$CALLS' && out=\$(cat '$CALLS.pushdir') && case \$out in '$work/rp'/*|'$work/ar') exit 1;; esac"
 t "AC43" "R1: build/archive.json then names the stored digest and the archive's files (archive-verify.py verify passes on the stored archive)" \
@@ -1886,7 +1954,7 @@ mkrepo; run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp"
 t "AC43" "R4: without --summary the run succeeds and writes no summary file anywhere" bash -c "test \"\$(cat '$work/rc')\" = 0 && test ! -e '$SUM' && test -z \"\$(find '$work/rp' -iname '*summary*')\""
 t "AC43" "R4: ...and the repository and the archive are the same as after the run with --summary" test "$(treehash "$work/rp" "$work/ar")" = "$treehash_with"
 # R1 (f): a failed store is exit 1 and the pointer stays as it was; a failed pull stops before any lock is made
-mkrepo; run_r env STUB_PUSH_FAIL=1 "${rfn[@]:1}" "$RF" --repo-dir "$work/rp" --summary "$SUM"; before=$(treehash "$work/ar")
+mkrepo; run_r env STUB_PUSH_FAIL=1 "${rfn[@]:1}" "$RF" --repo-dir "$work/rp" --summary "$SUM"
 t "AC43" "R1: a failed store (archive-push.sh fails) is exit 1 and build/archive.json is byte for byte what it was" \
   bash -c "test \"\$(cat '$work/rc')\" = 1 && cmp -s '$work/rp/build/archive.json' '$work/rp.before/build/archive.json'"
 mkrepo; run_r env STUB_PULL_FAIL=1 "${rfn[@]:1}" "$RF" --repo-dir "$work/rp" --summary "$SUM"
