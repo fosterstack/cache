@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-CHAIN-001-AC1, REQ-CHAIN-001-AC2, REQ-CHAIN-001-AC3, REQ-CHAIN-001-AC7, REQ-CHAIN-002-AC4, REQ-CHAIN-003-AC5, REQ-CHAIN-007-AC18
 # proves: REQ-CHAIN-004-AC10, REQ-CHAIN-005-AC4 — the Sign job and its signing of the Build and Rebuild records; wording pending the owner's approval where the one-key change makes the approved sentence false
-# proves: REQ-CHAIN-001-AC9
+# proves: REQ-CHAIN-001-AC9, REQ-CHAIN-004-AC14
 # Static half of the Sign boundary: four judges (judge_sign: the steps of the sign jobs; judge_build: the signing
 # steps of the build jobs; judge_tree: the tracked files of the repository; judge_calls: who may call release.yml
 # and which of its jobs carry the guard), each first shown to pass a known-good fixture and to fail every mutated
@@ -3074,7 +3074,7 @@ f = sys.argv[1] + "/.github/policy/chain-signers.json"; j = json.load(open(f))
 j["signers"].append({"file": "stage-sign.yml", "tool": "gitsign", "reason": "no such file exists any more"}); json.dump(j, open(f, "w"))
 PY
 expect caught "AC1 a signer row naming stage-sign.yml, a file that no longer exists" tree "$d"
-# 003-AC5: no workflow calls release.yml (its snapshot mode has no caller); no stage-*.yml is called; every sign job and release carries the guard that skips it
+# 003-AC5, 004-AC14: no workflow calls release.yml (its snapshot mode has no caller); no stage-*.yml is called; every sign job and release carries the guard that skips it
 # in snapshot mode and under workflow_call (a called release.yml's token names the caller's file)
 GUARD="\${{ inputs.mode != 'snapshot' && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}"
 rel_fixture() { # rel_fixture DIR [JOB-WITHOUT-GUARD]: release.yml with the three jobs, each guarded by S

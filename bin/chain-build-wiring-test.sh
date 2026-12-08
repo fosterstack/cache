@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-004-AC17, REQ-CHAIN-004-AC12, REQ-CHAIN-004-AC14, REQ-CHAIN-005-AC7, REQ-CHAIN-004-AC1, REQ-CHAIN-004-AC2, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC6, REQ-CHAIN-004-AC8, REQ-CHAIN-004-AC9, REQ-CHAIN-004-AC10, REQ-CHAIN-004-AC11, REQ-CHAIN-005-AC1, REQ-CHAIN-005-AC2, REQ-CHAIN-005-AC4, REQ-CHAIN-005-AC5, REQ-CHAIN-005-AC6, REQ-REL-010-AC1, REQ-REL-010-AC2, REQ-REL-010-AC3, REQ-REL-010-AC4, REQ-CHAIN-004-AC16, REQ-REL-017-AC1, REQ-REL-017-AC2, REQ-REL-017-AC10, REQ-REL-017-AC11, REQ-REL-017-AC15, REQ-REL-017-AC16, REQ-REL-017-AC17 — the flags; PR 1's verify cases cover the identity
+# proves: REQ-CHAIN-004-AC17, REQ-CHAIN-004-AC12, REQ-CHAIN-005-AC7, REQ-CHAIN-004-AC1, REQ-CHAIN-004-AC2, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC6, REQ-CHAIN-004-AC8, REQ-CHAIN-004-AC9, REQ-CHAIN-004-AC10, REQ-CHAIN-004-AC11, REQ-CHAIN-005-AC1, REQ-CHAIN-005-AC2, REQ-CHAIN-005-AC4, REQ-CHAIN-005-AC5, REQ-CHAIN-005-AC6, REQ-REL-010-AC1, REQ-REL-010-AC2, REQ-REL-010-AC3, REQ-REL-010-AC4, REQ-CHAIN-004-AC16, REQ-REL-017-AC1, REQ-REL-017-AC2, REQ-REL-017-AC10, REQ-REL-017-AC11, REQ-REL-017-AC15, REQ-REL-017-AC16, REQ-REL-017-AC17 — the flags; PR 1's verify cases cover the identity
 # proves: REQ-CHAIN-004-AC18
 # proves: REQ-CHAIN-008-AC6
 # Build and Rebuild: the shape of the two stage files, the four stage scripts, the one Witness helper, the job
@@ -2692,59 +2692,6 @@ if [ "$new_fail" -gt 0 ]; then
 else
   bad "control: the script without the digest-list copy passed every behaviour case"
 fi
-# ---- REQ-CHAIN-004-AC14: no workflow calls release.yml, in any mode -------------------------------------------------------------
-# The fixture is shaped like a workflow with a scanner job and a `manifests` job with deliberately odd content: the judge reads only the job-level `uses`.
-cat > "$work/caller.yml" <<'EOF'
-name: Proof
-on:
-  pull_request:
-  push:
-    branches: [main]
-permissions:
-  contents: read
-jobs:
-  scanners:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: images
-          path: /tmp/oci
-  manifests:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: enumerate release manifests
-        run: echo anything at all, including secrets ${{ secrets.X }}
-EOF
-cl() { replace "$work/caller.yml" "$work/$1.yml" "$3" "$4" && expect caught "$2" "$5" callers "$work/$1.yml"; return 0; }
-expect ok "AC14 fixture: no job calls release.yml; the scanner and manifests jobs are not read" "" callers "$work/caller.yml"
-SB="fosterstack/cache/.github/workflows"
-cl c1  "AC14 a call of release.yml in snapshot mode" "  scanners:" \
-    "  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: snapshot\n  scanners:" "no workflow calls release.yml"
-cl c2  "AC14 a call of release.yml in release mode" "  scanners:" \
-    "  build:\n    uses: ./.github/workflows/release.yml\n    with:\n      mode: release\n  scanners:" "no workflow calls release.yml"
-cl c3  "AC14 a call of release.yml with no input (the default mode is release)" "  scanners:" \
-    "  build:\n    uses: ./.github/workflows/release.yml\n  scanners:" "no workflow calls release.yml"
-cl c4  "AC14 a call of release.yml with secrets: inherit" "  scanners:" \
-    "  build:\n    uses: ./.github/workflows/release.yml\n    secrets: inherit\n  scanners:" "no workflow calls release.yml"
-cl c5  "AC14 a call of release.yml with an @ref" "  scanners:" \
-    "  build:\n    uses: ./.github/workflows/release.yml@main\n  scanners:" "no workflow calls release.yml"
-cl a2  "AC14 a call of the repository-qualified release.yml" "  scanners:" \
-    "  other:\n    uses: $SB/release.yml@1111111111111111111111111111111111111111\n    with:\n      mode: snapshot\n  scanners:" "no workflow calls release.yml"
-cl c6  "AC14 a call of release.yml under another job name, beside a second one" "  scanners:" \
-    "  build:\n    uses: ./.github/workflows/release.yml\n  build2:\n    uses: ./.github/workflows/release.yml\n  scanners:" "no workflow calls release.yml"
-printf '' > "$work/empty.yml"
-expect caught "AC14 an empty file is refused, not read as having no calls" "not a YAML mapping" callers "$work/empty.yml"
-printf 'on:\n  pull_request:\njobs:\n  - build\n' > "$work/jobslist.yml"
-expect caught "AC14 jobs as a list is refused with a clear message" "jobs must be a non-empty mapping" callers "$work/jobslist.yml"
-printf 'on:\n  pull_request:\njobs:\n' > "$work/jobsnull.yml"
-expect caught "AC14 an empty jobs key is refused" "jobs must be a non-empty mapping" callers "$work/jobsnull.yml"
-printf 'on:\n  pull_request:\njobs:\n  build: nonsense\n' > "$work/jobscalar.yml"
-expect caught "AC14 a job that is not a mapping is refused" "is not a mapping" callers "$work/jobscalar.yml"
-replace "$work/caller.yml" "$work/c15.yml" "echo anything at all, including secrets" "echo changed" \
-  && expect ok "AC14 an edit inside the manifests job does not change the verdict" "" callers "$work/c15.yml"
 # ---- nosource: no step of Build or Rebuild runs source code outside melange (sandboxed-build rule 1) ----------------
 # The stage, helper and Witness shell scripts are held as exact text (line 1 included); the other closure files are
 # followed for what they start.
@@ -3346,7 +3293,6 @@ then ok "REQ-REL-010-AC4/AC5 a script row without a runs list is no runner of bi
 else bad "REQ-REL-010-AC4/AC5 the runs-row check on rows without runs or with a foreign runner"
 fi
 expect ok "005-AC5 the real release.yml chain jobs" "" graph "$root/.github/workflows/release.yml"
-expect ok "AC14 no real workflow calls release.yml" "" callers "$root"/.github/workflows/*.yml
 expect ok "AC11/005-AC6 release.yml does not name apko in a run line (Build and Rebuild run the one assemble script)" "" lockflow \
        "$root/.github/workflows/release.yml"
 label="AC1 the real workflow directory: no file added beyond persona-uat.yml and full-suite.yml, no stage-*.yml file left"

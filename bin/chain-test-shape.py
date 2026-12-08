@@ -15,7 +15,6 @@ the job graph is exactly the keys and targets in CHAIN. Anything else is a fault
   script FILE KIND                          REQ-CHAIN-004-AC3, AC6, AC11 / REQ-CHAIN-005-AC2: FILE is exactly expected_lines(KIND)
   lockflow WORKFLOW...                      REQ-CHAIN-004-AC11 / REQ-CHAIN-005-AC6: no workflow names apko beyond the pinned install
   listed CHAIN_SCRIPTS.json ROOT            the stage scripts are rows of .github/policy/chain-scripts.json and exist
-  callers FILE...                           REQ-CHAIN-004-AC14: no workflow file calls release.yml, in any mode
   graph FILE                                REQ-CHAIN-005-AC5: the fifteen chain jobs of release.yml, each with its exact needs, if, permissions and environment, and the jobs around them
   workflows DIR                             REQ-CHAIN-004-AC1: no workflow file is added beyond persona-uat.yml and full-suite.yml,
                                              and no stage-*.yml file exists
@@ -1479,29 +1478,6 @@ def graph(path):
     return bad
 
 
-# ---- no workflow calls release.yml (REQ-CHAIN-004-AC14) ------------------------------------------------------------------------------
-# release.yml's snapshot mode (inputs.mode) stays, with no caller: scan.yml and main-candidate-rescan.yml, the two that called it, are gone.
-
-
-def callers(paths):
-    bad = []
-    for path in paths:
-        d = yaml.load(read_exact(path), Loader=yaml.BaseLoader)
-        if not isinstance(d, dict):
-            bad.append("%s is not a YAML mapping (an empty or malformed workflow file is refused, never read as having no calls)" % path)
-            continue
-        jobs = d.get("jobs")
-        if not isinstance(jobs, dict) or not jobs:
-            bad.append("%s: jobs must be a non-empty mapping, got %s" % (path, type(jobs).__name__))
-            continue
-        for n, j in jobs.items():
-            if not isinstance(j, dict):
-                bad.append("job %s is not a mapping" % n)
-            elif re.search(r"\.github/workflows/release\.ya?ml", str(j.get("uses", ""))):
-                bad.append("%s job %s calls %s: no workflow calls release.yml (its snapshot mode has no caller)" % (path, n, j["uses"]))
-    return bad
-
-
 # ---- no other workflow file is added (REQ-CHAIN-004-AC1) -------------------------------------------------------------------------------
 KNOWN_WORKFLOWS = set("""acceptance.yml agent-review-gate.yml auditor.yml ci.yml codeql.yml
 go-freshness.yml main-candidate-rescan.yml release.yml reserved-branch-guard.yml scan.yml scorecard.yml supply-chain.yml""".split())    # the v0.2.2 set that stays; every stage-*.yml is gone
@@ -1549,7 +1525,6 @@ if __name__ == "__main__":
     bad = {"stage": lambda: stage(sys.argv[2], sys.argv[3], sys.argv[4] if len(sys.argv) > 4 else None), "script": lambda: script(sys.argv[2], sys.argv[3]),
            "lockflow": lambda: lockflow(sys.argv[2:]), "graph": lambda: graph(sys.argv[2]), "recordenv": lambda: recordenv(sys.argv[2]),
            "listed": lambda: listed(sys.argv[2], sys.argv[3]), "archive-listed": lambda: archive_listed(sys.argv[2], sys.argv[3]), "helper": lambda: helper(sys.argv[2]), "localhelper": lambda: localhelper(sys.argv[2]), "workflows": lambda: workflows(sys.argv[2]),
-            "callers": lambda: callers(sys.argv[2:]),
             "directwitness": lambda: directwitness(sys.argv[2:]), "nosource": lambda: nosource(sys.argv[2])}[cmd]()
     if bad and os.environ.get("CHAIN_FINDINGS") == "1":      # output only: the structured ids the known-red judge compares (bin/chain-known-red.py)
         print("FINDINGS-JSON " + json.dumps(bad), file=sys.stderr)

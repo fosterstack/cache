@@ -28,7 +28,7 @@ response.
 
 ## Known vulnerabilities
 
-You will run our images inside your own security boundary, so you need to know they carry no known vulnerabilities when we ship them. Every release is scanned by two independent scanners, and a finding at any severity stops the release. The only exception is a finding we have looked at and shown does not affect you; for each one we publish a VEX statement that says why, which your own scanner can read. Each image is assembled twice, on a fresh runner each time, and the two digests must be equal before it ships.
+You run our images on your own systems, so you need to know they carry no known vulnerabilities when we ship them. Three independent scanners check every release: Amazon Inspector, Docker Scout and Google Artifact Analysis. Google Artifact Analysis checks only the amd64 images. A finding at any severity stops the release. There is one exception: a finding we have looked at and shown does not affect you. For each of these we publish a VEX statement, a machine-readable note that says why. Your own scanner can read it. We also build each image twice, each time on a fresh build machine. The two builds must have the same digest (the sha256 fingerprint that names one build of an image) before the image ships.
 
 [Using our VEX with your scanner](docs/using-our-vex.md) shows how.
 

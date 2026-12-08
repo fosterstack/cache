@@ -18,13 +18,32 @@ from someone quietly turning a scanner down.
 
 ## How it is consumed
 
-One document, many statements: adding an exception appends to `statements[]` and
-increments the document's `version`. The findings of both release scanners are held to this file in the
-release gate and in the daily scan, so an exception applies identically at release time and
-for the life of the shipped bytes:
+This file holds all our statements in one document. To add an exception (a finding we have shown
+does not affect our images), we add a statement to the document's `statements` list and raise its
+`version` number.
 
-- One scanner reads the document itself: we pass it with `--vex`, in the release gate and in the daily scan.
-- The other cannot read it, so its findings are held to the document by a statement match, in the release gate and in the daily scan. A finding is excepted only when a `not_affected` or `fixed` statement names its vulnerability (or an alias), the release image or the Go product, and, when the statement names subcomponents, the finding's package and version.
+Our statement match is our own check of a scanner's findings against this file. A statement covers a
+finding when all of these hold:
+
+- its status is `not_affected` or `fixed`;
+- it names the finding's vulnerability, by the same ID or by another ID for the same vulnerability;
+- it names our image or our Go module;
+- if it lists packages (its `subcomponents`), one of those entries has the finding's package name and
+  version.
+
+A covered finding is set aside. Every other finding stays.
+
+We scan our images at three points: on every change we push, on every release, and every day on the
+images of our latest release. This table shows which scanners run at each point and how each one is
+given this file:
+
+| When | Scanner | How this file is applied |
+|---|---|---|
+| Every change we push | Grype | Grype reads the file itself: we pass it with `--vex`. Any finding Grype still reports then goes through our statement match. |
+| Every change we push | OSV-Scanner | OSV-Scanner cannot read the file. Each of its findings goes through our statement match. |
+| Every release | Amazon Inspector, Docker Scout, Google Artifact Analysis (amd64 images only) | Each scanner's findings go through our statement match. |
+| Every day, on our latest release | Grype, Docker Scout | Grype gets the file with `--vex`. Docker Scout gets it with `--vex-location`. |
+| Every day, on our latest release | OSV-Scanner, Amazon Inspector, Google Artifact Analysis (amd64 images only) | Each scanner's findings go through our statement match. |
 
 It ships as a release asset, so anyone auditing an artifact gets our claims alongside
 the SBOM and the provenance rather than having to take the scan result on faith.
@@ -100,8 +119,11 @@ readers that refuse a document stop, so a malformed statement never widens a sup
   architecture in both variants (an index has no one architecture); both together name one child.
 - Prefer scoping a statement by the package it names (a `subcomponents` entry) over scoping it by image: a
   package-scoped statement is applied by every scanner.
-- **Known limit:** Grype's own `--vex` option never reads the `variant=` / `arch=` qualifiers. Our pull-request
-  scan and release check therefore also run each Grype finding through the same reader as Inspector, so there a
-  statement scoped by them is applied to the images it names and to no other. The daily scan gives Grype and
-  Docker Scout the file as it is and reads the qualifiers for neither, so do not count on either applying such a
-  statement: a finding it leaves in is reported. That is the safe direction. No statement is scoped this way today.
+- **Known limit:** Grype's own `--vex` option ignores the `variant=` and `arch=` qualifiers. Our statement
+  match reads them. On every change we push, each finding Grype still reports goes through our statement
+  match. So at that point, a statement scoped by `variant=` or `arch=` applies to the images it names and to
+  no others. The same is true on every release, because every finding of all three release scanners goes
+  through our statement match. In the daily scan, Grype and Docker Scout get the file as it is, and neither
+  of them reads these qualifiers. So do not count on Grype or Docker Scout applying a statement scoped this
+  way. If one of them leaves the finding in, the finding is reported, so the scan shows more, never less.
+  No statement is scoped this way today.

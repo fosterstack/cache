@@ -8,7 +8,6 @@
 # Every case runs in a scratch folder made with mktemp -d (files are copied in, never linked); nothing is written into the tree under
 # test.
 # Needs: bash, python3 with PyYAML, openssl 3.
-# Needs: bash, python3 with PyYAML, openssl 3.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 S=$(mktemp -d -t chain-tag-grammar.XXXXXX)
