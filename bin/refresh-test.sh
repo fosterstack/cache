@@ -85,7 +85,9 @@ while [ $# -gt 0 ]; do case $1 in --pointer) ptr=$2; shift 2;; --out) out=$2; sh
 { [ ! -e "$out" ] && [ ! -L "$out" ]; } || { echo "stub archive-pull: $out exists" >&2; exit 2; }
 [ -z "${STUB_PULL_FAIL:-}" ] || { echo "stub archive-pull: the pull failed" >&2; exit 1; }
 [ -d "$ARCHIVE_REG" ] || { echo "stub archive-pull: the registry holds no archive" >&2; exit 1; }
-cp -a "$ARCHIVE_REG" "$out" && echo "$out" >"$CALLS.pullout"
+cp -a "$ARCHIVE_REG" "$out" && echo "$out" >"$CALLS.pullout" || exit 1
+# a file the pull leaves unreadable (permission denied): archive-verify must stop the run with its own exit 2
+[ -z "${STUB_PULL_UNREADABLE:-}" ] || chmod 000 "$out/$STUB_PULL_UNREADABLE"
 S
 cat >"$rfd/$c_/bin/archive-push.sh" <<'S'
 #!/bin/bash
@@ -250,12 +252,45 @@ if [ "$(rc)" = 0 ] && grep '^apko lock ' "$CALLS" | grep -q -- '--repository-app
 if [ "$(rc)" = 0 ] && ! grep -Eq '^(gh |git |archive-push)' "$CALLS" && [ ! -e "$work/summary.md" ] && [ "$(treehash "$work/rp" "$work/ar")" = "$before" ]; then ok; else bad "rule 44" "refresh: nothing changed -> exit 0, no store, no git or gh call, no summary, repository and archive byte for byte unchanged (AC43 R3)"; fi
 if [ "$(rc)" = 0 ] && grep -Eq "^$FETCH .*https://packages\.wolfi\.dev/os/.*wolfi-signing\.rsa\.pub" "$CALLS"; then ok; else bad "rule 32" "refresh compares the live Wolfi key to the archived one on every run (even when nothing changed)"; fi
 lock_archs() {   # the config's apko lock was made once, for both chips
-  [ "$(grep '^apko lock ' "$CALLS" | grep -- "$1" | grep -c -- '--arch x86_64,aarch64 ')" = 1 ]
+  # every lock line that names the config counts, with or without --arch: a second call with another --arch must fail it
+  [ "$(grep '^apko lock ' "$CALLS" | grep -c -- "$1")" = 1 ] \
+    && grep '^apko lock ' "$CALLS" | grep -- "$1" | grep -Eq -- '--arch x86_64,aarch64( |$)'
 }
 t "rule 44" "refresh: the production, fips, melange and host-tool locks are made for both chips, each once" \
   bash -c "$(declare -f lock_archs); CALLS='$CALLS'
   for c in production/apko.yaml fips/apko-fips.yaml melange/melange-env.yaml host/host-tools-env.yaml; do
     lock_archs \$c || exit 1; done"
+# lock_archs can fail: a second lock for the same config (with another --arch, and one with no --arch) is refused
+printf 'apko lock --arch x86_64,aarch64 production/apko.yaml\n' >"$work/lk2"
+printf 'apko lock --arch x86_64 production/apko.yaml\n' >>"$work/lk2"
+printf 'apko lock production/apko.yaml\n' >"$work/lk3"
+printf 'apko lock --arch x86_64,aarch64 production/apko.yaml\n' >>"$work/lk3"
+printf 'apko lock --arch x86_64 production/apko.yaml\n' >"$work/lk4"
+t "rule 44" "refresh: lock_archs refuses a config locked twice, or locked for one chip only" \
+  bash -c "$(declare -f lock_archs); CALLS='$work/lk2'; ! lock_archs production/apko.yaml \
+    && CALLS='$work/lk3' && ! lock_archs production/apko.yaml && CALLS='$work/lk4' && ! lock_archs production/apko.yaml"
+# the config's annotations header may carry a comment or trailing spaces: it is still the annotations block,
+# which is left out
+mkrepo
+printf 'annotations:  # labels\n  org.example.version: @FSCACHE_VERSION@\n' >>"$work/rp/build/apko.yaml"
+printf 'annotations: \n  org.example.version: @FSCACHE_VERSION@\n' >>"$work/rp/build/apko-fips.yaml"
+run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+t "rule 44" "refresh: an annotations header with a comment or trailing spaces is accepted like the plain one (exit 0, \
+nothing stored, every lock made)" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && ! grep -q '^archive-push.sh ' '$CALLS' \
+    && test \"\$(grep -c '^apko lock ' '$CALLS')\" -ge 3"
+# a file of the pulled archive that cannot be read: verify (run by refresh.sh) exits 2, the run stops, nothing is stored
+if [ "$(id -u)" = 0 ]; then echo "refresh-test: skipped the unreadable-archive case: root can read a mode 000 file"
+else
+  mkrepo; cp "$work/rp/build/archive.json" "$work/ptr.before"
+  run_r "${rfe[@]}" STUB_PULL_UNREADABLE=x86_64/tzdata-2026b-r0.apk "$RF" --repo-dir "$work/rp" \
+    --summary "$work/summary.md"
+  t "AC43" "R3: an archive file that cannot be read stops the run (non-zero), nothing is stored, the pointer is \
+byte for byte unchanged" \
+    bash -c "test \"\$(cat '$work/rc')\" != 0 && ! grep -q '^archive-push.sh ' '$CALLS' \
+      && grep -q '^archive-pull.sh ' '$CALLS' && cmp -s '$work/rp/build/archive.json' '$work/ptr.before'"
+  rm -f "$work/ptr.before"
+fi
 # the archive is stored only when it no longer matches the pointer (AC43 R3): the same locks, three pointers
 stored_once() { [ "$(cat "$work/rc")" = 0 ] && [ "$(grep -c '^archive-push.sh ' "$CALLS")" = 1 ]; }
 mkrepo; printf 'extra' >"$work/ar/x86_64/extra-1.0-r0.apk"   # the archive holds a file the pointer does not name
@@ -785,7 +820,9 @@ for n, l in enumerate(code, 1):
     # git or gh run as a command: '/usr/bin/git log' and 'then gh pr list' match, 'echo git is not used' does not
     if re.search(r"/usr/bin/(git|gh)\b", l) or re.search(r"(?:^|[;&|(]|\$\(|\bthen |\bdo |\belse |\|\| |&& |! )\s*(git|gh)\s", l): bad.append("git or gh: " + l.strip()[:90])
 assert not bad, bad
-uses = re.findall(r"/usr/bin/python3(?!\")[^\n]*", "\n".join(code))   # the shell calls; the calls inside the heredocs are judged by the subprocess test
+# the shell calls of python3 (the calls inside the heredocs are judged by the subprocess test):
+# '/usr/bin/python3 -I -B x.py' matches, 'echo "/usr/bin/python3"' (the path ends at a quote) does not
+uses = re.findall(r"/usr/bin/python3(?!\")[^\n]*", "\n".join(code))
 assert len(uses) >= 3 and all(u.startswith("/usr/bin/python3 -I -B") for u in uses), uses
 P
 t "AC43" "refresh.sh calls bin/archive-pull.sh and bin/archive-push.sh by path, and refresh.py never runs git or gh and neither file reads a token or runs a pull request lookup" python3 - "$RF_PROD" "$RFPY_PROD" <<'P'
@@ -1922,37 +1959,53 @@ t "AC39" "the committed build/locks/vm-host.lock and vm-guest.lock are files who
   bash -c "for f in vm-host vm-guest; do test -f '$realroot/build/locks/'\$f.lock && ! grep -Evq '^[^ =]+=[^ =]+\$' '$realroot/build/locks/'\$f.lock || exit 1; done"
 t "AC39" "the committed build/locks/vm-kernel.lock holds exactly one row, linux-virt=<version> sha256:<64 hex>" \
   bash -c "test \"\$(wc -l <'$realroot/build/locks/vm-kernel.lock')\" = 1 && grep -Eq '^linux-virt=[^ ]+ sha256:[0-9a-f]{64}\$' '$realroot/build/locks/vm-kernel.lock'"
-# ===== REQ-REFRESH-001-AC43: refresh.sh in v0.4: the order of a run, the two key checks, the store, the pointer, the summary, no git ==========================
+# ===== REQ-REFRESH-001-AC43: refresh.sh in v0.4: the order of a run, the key checks, the store, the pointer ==
 SUM="$work/summary.md"
 run_r "$RF"
 t "AC43" "no arguments: the usage (exit 2) names --repo-dir, --go-root and --summary" \
-  bash -c "test \"\$(cat '$work/rc')\" = 2 && for w in --repo-dir --go-root --summary; do grep -qF -- \"\$w\" '$work/log' || exit 1; done"
-# R1 (a)-(f): the order of a run, read off the call log of a run that changes everything: the key, the pull, the locks, the store
+  bash -c "test \"\$(cat '$work/rc')\" = 2 \
+    && for w in --repo-dir --go-root --summary; do grep -qF -- \"\$w\" '$work/log' || exit 1; done"
+# R1 (a)-(f): the order of a run, read off the call log of a run that changes everything: the key, the pull, the locks,
+# the store
 echo "v1.0.0-c2097c7c" >"$gr/lib/fips140/certified.txt"
 mkrepo; run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --go-root "$gr" --summary "$SUM"
-t "AC43" "R1: a run that changes things exits 0, stores the archive exactly once and leaves a summary" bash -c "test \"\$(cat '$work/rc')\" = 0 && test \"\$(grep -c '^archive-push.sh ' '$CALLS')\" = 1 && test -s '$SUM'"
-ordered "AC43" "R1: the live Wolfi key is fetched before the archive is pulled" "^$FETCH .*wolfi-signing\.rsa\.pub" '^archive-pull\.sh '
+t "AC43" "R1: a run that changes things exits 0, stores the archive exactly once and leaves a summary" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && test \"\$(grep -c '^archive-push.sh ' '$CALLS')\" = 1 \
+    && test -s '$SUM'"
+ordered "AC43" "R1: the live Wolfi key is fetched before the archive is pulled" \
+  "^$FETCH .*wolfi-signing\.rsa\.pub" '^archive-pull\.sh '
 ordered "AC43" "R1: the archive is pulled before the first apko lock" '^archive-pull\.sh ' '^apko lock '
 ordered "AC43" "R1: the archive is stored after the locks are made" '^apko lock ' '^archive-push\.sh '
-t "AC43" "R1: no download of anything precedes the key fetch (the key is the first call)" bash -c "head -1 '$CALLS' | grep -Eq '^$FETCH .*wolfi-signing\.rsa\.pub'"
-t "AC43" "R1: the archive is pulled by the committed pointer of the repository (--pointer <repo-dir>/build/archive.json) into a new directory outside the repository" \
+t "AC43" "R1: no download of anything precedes the key fetch (the key is the first call)" \
+  bash -c "head -1 '$CALLS' | grep -Eq '^$FETCH .*wolfi-signing\.rsa\.pub'"
+t "AC43" "R1: the archive is pulled by the committed pointer of the repository (--pointer \
+<repo-dir>/build/archive.json) into a new directory outside it" \
   bash -c "set -- \$(grep '^archive-pull.sh ' '$CALLS') && while [ \$# -gt 0 ] && [ \"\$1\" != --pointer ]; do \
       shift; done \
     && test \"\$2\" = '$work/rp/build/archive.json' && grep -q -- ' --out ' '$CALLS' && out=\$(cat '$CALLS.pullout') \
     && case \$out in '$work/rp'/*|'$work/ar') exit 1;; esac"
 t "AC43" "R1: the archive is stored with bin/archive-push.sh --dir DIR, a directory outside the repository" \
-  bash -c "grep -q '^archive-push.sh --dir ' '$CALLS' && out=\$(cat '$CALLS.pushdir') && case \$out in '$work/rp'/*|'$work/ar') exit 1;; esac"
-t "AC43" "R1: build/archive.json then names the stored digest and the archive's files (archive-verify.py verify passes on the stored archive)" \
+  bash -c "grep -q '^archive-push.sh --dir ' '$CALLS' && out=\$(cat '$CALLS.pushdir') \
+    && case \$out in '$work/rp'/*|'$work/ar') exit 1;; esac"
+t "AC43" "R1: build/archive.json then names the stored digest and the archive's files (archive-verify.py verify passes \
+on the stored archive)" \
   python3 "$AV" verify --pointer "$work/rp/build/archive.json" --dir "$work/ar" --pushed-digest "$DIGEST_X"
-t "AC43" "R4: the changed lock files and the pointer are left in the working tree, uncommitted (no .git was touched, no commit exists)" \
-  bash -c "$GHPATHS | grep -q '^build/locks/apko.base.lock.json\$' && $GHPATHS | grep -q '^build/archive.json\$' && test ! -e '$work/rp/.git'"
-t "AC43" "R4: the summary names what was archived and which files changed" bash -c "grep -q 'tzdata' '$SUM' && grep -q 'build/locks/apko.base.lock.json' '$SUM'"
-t "AC43" "R4: a summary is a file the script writes only where --summary says (the repository gets no summary file)" bash -c "test \"\$($GHPATHS | grep -ci summary)\" = 0"
+t "AC43" "R4: the changed lock files and the pointer are left in the working tree, uncommitted (no .git was touched, \
+no commit exists)" \
+  bash -c "$GHPATHS | grep -q '^build/locks/apko.base.lock.json\$' && $GHPATHS | grep -q '^build/archive.json\$' \
+    && test ! -e '$work/rp/.git'"
+t "AC43" "R4: the summary names what was archived and which files changed" \
+  bash -c "grep -q 'tzdata' '$SUM' && grep -q 'build/locks/apko.base.lock.json' '$SUM'"
+t "AC43" "R4: a summary is a file the script writes only where --summary says (the repository gets no summary file)" \
+  bash -c "test \"\$($GHPATHS | grep -ci summary)\" = 0"
 # R4: without --summary nothing is written, and the repository and the archive end the same as with it
 treehash_with=$(treehash "$work/rp" "$work/ar")
 mkrepo; run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp"
-t "AC43" "R4: without --summary the run succeeds and writes no summary file anywhere" bash -c "test \"\$(cat '$work/rc')\" = 0 && test ! -e '$SUM' && test -z \"\$(find '$work/rp' -iname '*summary*')\""
-t "AC43" "R4: ...and the repository and the archive are the same as after the run with --summary" test "$(treehash "$work/rp" "$work/ar")" = "$treehash_with"
+t "AC43" "R4: without --summary the run succeeds and writes no summary file anywhere" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && test ! -e '$SUM' \
+    && test -z \"\$(find '$work/rp' -iname '*summary*')\""
+t "AC43" "R4: ...and the repository and the archive are the same as after the run with --summary" \
+  test "$(treehash "$work/rp" "$work/ar")" = "$treehash_with"
 # R1 (f): a failed store is exit 1 and the pointer stays as it was; a failed pull stops before any lock is made
 mkrepo; run_r env STUB_PUSH_FAIL=1 "${rfn[@]:1}" "$RF" --repo-dir "$work/rp" --summary "$SUM"
 t "AC43" "R1: a failed store (archive-push.sh fails) is exit 1 and build/archive.json is byte for byte what it was" \

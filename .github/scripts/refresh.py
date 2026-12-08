@@ -204,7 +204,7 @@ def configs(tmp):
         kept, skip = [], False
         for line in open("%s/build/%s" % (repo, src)).read().splitlines():
             if line and line[0] not in " #":
-                skip = line == "annotations:"
+                skip = line.split("#", 1)[0].rstrip() == "annotations:"
             if not skip:
                 kept.append(line)
         d = yaml.safe_load("\n".join(kept))
