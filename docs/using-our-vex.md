@@ -10,7 +10,7 @@ The files are on the release page of the version you run, so start by setting th
 VER=X.Y.Z
 ```
 
-The next command looks up the digest of the image you run, which the later steps use. For the FIPS image, use `cache:v${VER}-fips` in it.
+The next command looks up the digest of the image you run, which the later steps use. It needs Docker with its `buildx` plugin. For the FIPS image, use `cache:v${VER}-fips` in it.
 
 ```sh
 DIGEST=$(docker buildx imagetools inspect "ghcr.io/fosterstack/cache:v${VER}" --format '{{.Manifest.Digest}}')
@@ -27,7 +27,7 @@ curl -fsSLO "https://raw.githubusercontent.com/fosterstack/cache/v${VER}/build/k
 
 To check that this key is the one the release names, follow [Check the release key](verify-key.md).
 
-Before you load anything, check that the files are ours. The image carries a signed list of each file's checksum, and this command compares your downloads with it. Every line must say `OK`; if anything else appears, stop and do not load the files. On macOS, use `shasum -a 256 -c` in place of `sha256sum -c`, and `base64 -D` in place of `base64 -d` before macOS 14.
+Before you load anything, check that the files are ours. You need `cosign` and `jq` for this. The image carries a signed list of each file's checksum, and this command compares your downloads with it. Every line must say `OK`; if anything else appears, stop and do not load the files. On macOS, use `shasum -a 256 -c` in place of `sha256sum -c`, and `base64 -D` in place of `base64 -d` before macOS 14.
 
 ```sh
 (set -eo pipefail
@@ -57,13 +57,15 @@ Inspector takes our statements as suppression rules in your account, so run this
 
 ## Google Artifact Analysis
 
-Google applies our statements only to the image the file names, so first set the path of your own Artifact Registry copy of our image, which must be copied by digest:
+Google applies our statements only to the image the file names, so first set the path of your own copy of our image in Artifact Registry:
 
 ```sh
 IMAGE=us-docker.pkg.dev/my-project/my-repo/cache
 ```
 
-Then load the statements. Google's loader reads only statements about the whole image, so a finding we state for one package inside it stays reported, and Google's VEX upload is a preview feature that may change.
+Your copy must have the same digest as ours. A copy made by digest keeps it, for example `crane copy "ghcr.io/fosterstack/cache@${DIGEST}" "$IMAGE:v${VER}"`.
+
+Then load the statements. Google's loader reads only statements about the whole image, so a finding we state for one package inside it stays reported. Google's VEX upload is a preview feature and may change.
 
 ```sh
 jq --arg u "$IMAGE" --arg d "$DIGEST" '.product_tree.branches |= map(if (.product.product_identification_helper.purl | startswith("pkg:oci/cache@" + $d + "?")) then .name = $u else . end)' "fosterstack-cache-v${VER}.csaf.json" > vex-for-my-image.json && gcloud artifacts vulnerabilities load-vex --source=vex-for-my-image.json --uri="$IMAGE@$DIGEST"

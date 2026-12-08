@@ -1,9 +1,10 @@
 # Deploying on Kubernetes
 
 This page gives you plain manifests: a Secret, a PersistentVolumeClaim, a
-Deployment and a Service. Copy the four blocks below into one file and run
-`kubectl apply -f` on it. We test them as written in a test cluster before
-every `vX.Y.0` release.
+Deployment and a Service. Copy the four blocks below into one file, replace
+`vX.Y.Z` in the Deployment with the version you run, and run `kubectl apply -f`
+on it. We test these manifests as written in a test cluster before every
+`vX.Y.0` release.
 
 ## Read this before you scale
 
@@ -24,7 +25,7 @@ cache and run slower. Nothing breaks. To move to a new version, see
 
 ## Sizing
 
-[Sizing](docker-deploy.md#sizing) gives the numbers as machines. The Deployment
+The [sizing table](docker-deploy.md#sizing) of the Docker guide gives the CPU, memory and disk to plan for. The Deployment
 below turns them into pod resources:
 
 ```yaml
@@ -188,7 +189,7 @@ The server has no readiness signal for disk trouble, so a pod with a bad disk st
 
 ### Startup and reconcile
 
-After an unclean shutdown the server reconciles its stores before it serves. The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends, so the kubelet kills it about 30 seconds later, and the next start begins the reconcile from the beginning. The result is `CrashLoopBackOff`.
+After an unclean shutdown, the server first repairs its index against the cache files on disk (the reconcile), and only then serves. The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends, so the kubelet kills it about 30 seconds later, and the next start begins the reconcile from the beginning. The result is `CrashLoopBackOff`.
 
 Add a startup probe, which holds the other two probes off until it first succeeds:
 
@@ -269,7 +270,7 @@ matters — Gradle appends the cache key directly to the URL.
 
 Gradle requires `isAllowInsecureProtocol = true` for any `http://` URL except the loopback address `127.0.0.1`, cluster-internal URLs included. Here the traffic stays inside the cluster network. If you want TLS on this hop anyway, see [TLS](#tls-in-front-or-in-the-server).
 
-**Give the runner the credentials too.** Without the same Secret in its environment, the server answers 401 and Gradle turns the remote cache off for that build (see [gradle.md](gradle.md#5-credentials-that-stop-working-on-monday)):
+**Give the runner the credentials too.** Without the same Secret in its environment, the server answers 401 and Gradle turns the remote cache off for that build (see the [Gradle guide](gradle.md#5-credentials-that-stop-working-on-monday)):
 
 ```yaml
 # In your runner pod spec / ARC RunnerScaleSet template

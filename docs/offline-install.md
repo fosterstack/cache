@@ -8,7 +8,7 @@ The server is one static binary with no runtime dependencies and makes no outbou
 
 ### Copy-paste: the whole set, on the connected machine
 
-This puts what you need in the current directory. Set `BIN` and `PLATFORM` once.
+This puts what you need in the current directory. Set `BIN` once, and set `PLATFORM` to `linux_arm64` on an arm64 machine.
 
 ```sh
 VERSION=$(curl -fsSL https://api.github.com/repos/fosterstack/cache/releases/latest \
@@ -48,7 +48,11 @@ From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z
 - `checksums.txt` and `checksums.txt.bundle` (the signature over the checksums file).
 - The files that let you check all of this again on the disconnected side, with our public key alone. [Verify again inside the gap](#verify-again-inside-the-gap) uses them:
   - `release.rsa.pub`, the release key (downloaded by step 1 above).
-  - `release-key-root.pub`, the root key that vouches for the release key, and `release-key-manifest.json` with `release-key-manifest.sig`, which carry the release key. `digests.json` lists each image's digest, for step 3 inside the gap. Fetch them on the connected machine:
+  - `release-key-root.pub`, the root key. It vouches for the release key.
+  - `release-key-manifest.json` and `release-key-manifest.sig`. They carry the release key, signed by the root key.
+  - `digests.json`. It lists each image's digest, for step 3 inside the gap.
+
+  Fetch these four files on the connected machine:
 
     ```sh
     curl -fsSLO "https://raw.githubusercontent.com/fosterstack/cache/v${VERSION}/.github/policy/release-key-root.pub"
@@ -106,7 +110,7 @@ cosign verify-blob --key release-key-root.pub --signature release-key-manifest.s
 jq -r .public_key release-key-manifest.json > release.rsa.pub
 ```
 
-Run the second command only if the first prints `Verified OK` and this machine's clock is within `valid_from` and any `valid_to` in `release-key-manifest.json`.
+Run the second command only if the first prints `Verified OK`. Then check the dates in `release-key-manifest.json` (`jq '{valid_from, valid_to}' release-key-manifest.json` prints them). This machine's clock must be at or after `valid_from` and before `valid_to`. A manifest with no `valid_to` has no end date.
 
 ### 2. Check the binary archive
 
@@ -128,7 +132,7 @@ cosign verify --key release.rsa.pub --insecure-ignore-tlog 127.0.0.1:5000/fscach
 
 A good result lists the image's digest: compare it with `image-production` (or `image-fips`) in the carried `digests.json`. A wrong key or a changed image fails with `no matching signatures`.
 
-In the next sections, run the image from your registry, not the `ghcr.io` tag.
+To run the container from your registry, use the `docker run` command of [Install: container tarball](#install-container-tarball) below. Skip its `docker load`, and use your registry's image name (here `127.0.0.1:5000/fscache:X.Y.Z`) in place of `ghcr.io/fosterstack/cache:vX.Y.Z`.
 
 ## Install: bare binary
 
@@ -154,7 +158,7 @@ The port is open to this machine only. To serve other machines, set `FSCACHE_USE
 
 ## FIPS build note
 
-The `-fips` variant (`GOFIPS140=v1.0.0` <!-- pinned: upstream -->) is the same source as the standard build, and everything above applies to it. It is built for `linux/amd64` and `linux/arm64` and is a free download like every other artifact.
+The `-fips` variant is the same source as the standard build, built with Go's FIPS 140-3 cryptographic module (the `GOFIPS140=v1.0.0` <!-- pinned: upstream -->build setting). Everything above applies to it. It is built for `linux/amd64` and `linux/arm64` and is a free download like every other artifact.
 
 It announces itself at startup, which helps in an air gap where you cannot check a registry afterward:
 
