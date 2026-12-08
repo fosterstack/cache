@@ -407,8 +407,8 @@ def refused(label, d, result, cause, name=None):
 
 d = merge_tree("m1")
 rc, out, err = do_merge(d)
-expected_items = h.expected(d, "items", "v0.3.0", vex=False)
-expected_digests = h.expected(d, "digests", "v0.3.0", vex=False)
+expected_items = h.expected(d, "items", "v0.3.0")
+expected_digests = h.expected(d, "digests", "v0.3.0")
 got_items = json.load(open(d + "/items.json")) if os.path.exists(d + "/items.json") else None
 got_digests = json.load(open(d + "/digests.json")) if os.path.exists(d + "/digests.json") else None
 check("items-merge: items.json is exactly the oracle's 32 items",
@@ -560,13 +560,13 @@ d = merge_tree("m8", "v0.0.0-rc.1")
 rc, out, err = do_merge(d, tag="v0.0.0-rc.1")
 check("items-merge: a snapshot build's files (version 0.0.0-rc.1, archives fscache_0.0.0-rc.1_linux_*) merge to the oracle's items",
       rc == 0 and os.path.exists(d + "/items.json")
-      and json.load(open(d + "/items.json")) == h.expected(d, "items", "v0.0.0-rc.1", vex=False),
+      and json.load(open(d + "/items.json")) == h.expected(d, "items", "v0.0.0-rc.1"),
       "exit %s %s" % (rc, err[:100]))
 d = merge_tree("m7", "v0.3.0-rc1")
 rc, out, err = do_merge(d, tag="v0.3.0-rc1")
 check("items-merge: a release candidate's files merge to the oracle's items (PROPOSED names)",
       rc == 0 and os.path.exists(d + "/items.json")
-      and json.load(open(d + "/items.json")) == h.expected(d, "items", "v0.3.0-rc1", vex=False),
+      and json.load(open(d + "/items.json")) == h.expected(d, "items", "v0.3.0-rc1"),
       "exit %s %s" % (rc, err[:100]))
 
 # ---- bind --local (the Witness move: a Build record made with a throwaway key, untrusted until Sign)

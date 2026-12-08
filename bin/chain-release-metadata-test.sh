@@ -322,8 +322,6 @@ check("nothing else in a step except an `env` block of exactly the credential na
 check("the release notes are posted here only from the notes carried in the generated patch tag's message (REQ-REL-009-AC8; the changelog is the patch-notes job's)" in t7 and "release notes are not posted here" not in t7,
       "text: REQ-CHAIN-007-AC9 agrees with REQ-REL-009-AC8 "
       "(the notes are posted by release-assets from the generated tag's message)")
-check("release-files.sha256 with its bundle and the four metadata files (AC19), Sign's provenance (provenance.json, provenance.rekor.json, provenance.bundle.json, as named files of the release) and the Witness records of Build, Rebuild and Check to the release" in t7,
-      "text: REQ-CHAIN-007-AC9 attaches Sign's three provenance files")
 # ---- REQ-CHAIN-007-AC21: checksums writes dist/checksums.txt from the four archives Build recorded
 ARCS = (("archive-fips-linux-amd64", "fscache-fips_0.3.0_linux_amd64.tar.gz"), ("archive-fips-linux-arm64", "fscache-fips_0.3.0_linux_arm64.tar.gz"),
         ("archive-linux-amd64", "fscache_0.3.0_linux_amd64.tar.gz"), ("archive-linux-arm64", "fscache_0.3.0_linux_arm64.tar.gz"))

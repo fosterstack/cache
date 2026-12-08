@@ -162,22 +162,10 @@ def digests_of(items):
     return d
 
 
-VEX_FILE = ".vex/fosterstack-cache.openvex.json"
-
-
-def vex_final(o):
-    """image_outputs with the digest of the FINAL index (REQ-REL-010-AC1): what the REAL vex-index.py makes of the built index and the repository's OpenVEX file"""
-    import importlib.util
-    here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    spec = importlib.util.spec_from_file_location("vexidx_oracle", os.path.join(here, "bin", "vex-index.py"))
-    tool = importlib.util.module_from_spec(spec); spec.loader.exec_module(tool)
-    final_bytes, _blobs, _result = tool.compute(o["blob"], open(os.path.join(here, VEX_FILE), "rb").read())
-    return dict(o, digest=tool.digest_of(final_bytes))
-
-
-def expected(d, which, tag, vex=True):
+def expected(d, which, tag):
     frags = [json.load(open("%s/apk/%s/items-apk.json" % (d, r))) for r, _, _ in RUNNERS]
-    items = merge(frags, {i: (vex_final if vex else dict)(image_outputs(i, tag)) for i in IMAGES}, {k: b for k, (_, b) in archive_files(tag).items()}, d + "/archive")
+    images = {i: image_outputs(i, tag) for i in IMAGES}
+    items = merge(frags, images, {k: b for k, (_, b) in archive_files(tag).items()}, d + "/archive")
     return digests_of(items) if which == "digests" else items
 
 

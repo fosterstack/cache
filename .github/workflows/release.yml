@@ -385,11 +385,9 @@ jobs:
       group: release-publish
       cancel-in-progress: false
     environment: sign
-    # how far publication got, for release-failed: each is written as its stage begins (done: as it ends)
+    # the state of the GitHub release when the job ends, for release-failed: only a token that can write sees a draft
     outputs:
-      publish_began: ${{ steps.publish.outputs.publish_began }}
-      assets_began: ${{ steps.assets.outputs.assets_began }}
-      assets_done: ${{ steps.assets_done.outputs.assets_done }}
+      release_state: ${{ steps.release_state.outputs.release_state }}
     permissions:
       contents: write   # the hotfix tag and the GitHub release
       id-token: write   # the identity the KMS federation trusts
@@ -514,14 +512,11 @@ jobs:
       - name: release-apks under Witness
         run: bash bin/witnessed.sh release-apks bin/release-apks.sh
       - name: release-publish under Witness
-        id: publish
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           GH_TOKEN: ${{ github.token }}
-        run: |
-          echo publish_began=true >> "$GITHUB_OUTPUT"
-          bash bin/witnessed.sh release-publish bin/release-publish.sh
+        run: bash bin/witnessed.sh release-publish bin/release-publish.sh
       - name: release-sign under Witness
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
@@ -531,15 +526,21 @@ jobs:
       - name: release-postverify under Witness
         run: bash bin/witnessed.sh release-postverify bin/release-postverify.sh
       - name: release-assets under Witness
-        id: assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash bin/witnessed.sh release-assets bin/release-assets.sh
+      - name: read the GitHub release for release-failed
+        id: release_state
+        if: ${{ always() }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          echo assets_began=true >> "$GITHUB_OUTPUT"
-          bash bin/witnessed.sh release-assets bin/release-assets.sh
-      - name: the release is public
-        id: assets_done
-        run: echo assets_done=true >> "$GITHUB_OUTPUT"
+          # public, draft, none or unknown: never fails the job
+          state=unknown
+          if out=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft 2>&1); then
+            case "$out" in true) state=draft ;; false) state=public ;; esac
+          elif [[ "$out" == *"release not found"* ]]; then state=none; fi
+          echo "release_state=$state" >> "$GITHUB_OUTPUT"
       - name: no Witness record of this job holds a token (REQ-CHAIN-007-AC12)
         run: |
           set -euo pipefail
@@ -632,9 +633,7 @@ jobs:
           COMMIT: ${{ needs.verify.outputs.commit }}
           BRANCH: ${{ inputs.branch }}
           NEEDS: ${{ toJSON(needs) }}
-          PUBLISH_BEGAN: ${{ needs.sign-and-publish.outputs.publish_began }}
-          ASSETS_BEGAN: ${{ needs.sign-and-publish.outputs.assets_began }}
-          ASSETS_DONE: ${{ needs.sign-and-publish.outputs.assets_done }}
+          RELEASE_STATE: ${{ needs.sign-and-publish.outputs.release_state }}
         run: |
           set -euo pipefail
           failed=$(jq -r 'to_entries | map(select(.value.result | IN("failure", "cancelled")) | .key) | join(", ")' \
@@ -646,31 +645,74 @@ jobs:
           else
             title="release $what failed"
           fi
+          # One image tag as the registry shows it, read without a login: public, none or unknown.
+          image_state() {
+            local err
+            if err=$(skopeo inspect --raw "docker://$1" 2>&1 > /dev/null); then echo public
+            elif [[ "$err" == *"manifest unknown"* || "$err" == *"name unknown"* ]]; then echo none
+            else echo unknown; fi
+          }
           if [ "$signed" = success ]; then
             title="release $what is published, but $failed failed"
             body="$what is published. The failed jobs: $failed. Re-run the failed jobs of the run: the merge into main"
             body="$body and develop is redone, and nothing is published twice."
-          elif [ -n "$ASSETS_DONE" ]; then
-            body="The GitHub release $what is public and so are its images. The failed jobs: $failed. The merge into"
-            body="$body main and develop did not run. Do not re-run sign-and-publish: it stops at the release that"
-            body="$body already exists. Merge the released commit $COMMIT into main by hand with a merge commit, then"
-            body="$body main into develop (a hotfix also into the release branch that is still open)."
-          elif [ -n "$PUBLISH_BEGAN" ]; then
-            body="The images of $what are public on ghcr.io and Docker Hub: $what and $what-fips, and perhaps the"
-            body="$body floating tags. The GitHub release is not public. The failed jobs: $failed."
-            if [ -n "$ASSETS_BEGAN" ]; then
-              body="$body A draft release $what may be left behind: delete it by hand (gh release delete $what) before"
-              body="$body any re-run: creating the release stops at a tag that already has a release or a draft."
+          elif [ "$signed" = skipped ]; then
+            # sign-and-publish never started, so this run published nothing
+            if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+              body="The hotfix start for $BRANCH failed: $failed. Nothing is published. Run Release on main with"
+              body="$body the same branch to start it again: a tag an earlier try made is reused."
+            else
+              body="The release run for $what failed or was cancelled before publication: $failed. Nothing is"
+              body="$body published. Fix the cause, then re-run the failed jobs of the run."
             fi
-            body="$body Start no new run: another build could show another digest, and a published tag is never moved."
-            body="$body Fix the cause named in the log of sign-and-publish, then re-run the failed jobs of that run:"
-            body="$body publishing accepts tags that already show the attested digest. Read the log of the re-run;"
-            body="$body if it stops again, it names the line to act on."
-          elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
-            body="The hotfix start for $BRANCH failed: $failed. Nothing is published. Run Release on main with the same"
-            body="$body branch to start it again: a tag an earlier try made is reused."
           else
-            body="The release run for $what failed or was cancelled before publication: $failed. Nothing is"
-            body="$body published. Fix the cause, then re-run the failed jobs of the run."
+            # sign-and-publish began: say what is public from what the registries and GitHub show now
+            public=() unknown=()
+            for host in ghcr.io docker.io; do
+              for tag in "$what" "$what-fips"; do
+                case $(image_state "$host/$GH_REPO:$tag") in
+                  public) public+=("$host/$GH_REPO:$tag") ;;
+                  unknown) unknown+=("$host/$GH_REPO:$tag") ;;
+                esac
+              done
+            done
+            rel=${RELEASE_STATE:-unknown}
+            [ "$rel" != public ] || title="release $what is public, but $failed failed"
+            body="Read just now. Images: "
+            if [ "${#public[@]}" = 0 ]; then body="${body}none of $what is public."
+            else body="${body}public are ${public[*]} (the floating tags may have moved too)."; fi
+            [ "${#unknown[@]}" = 0 ] || body="$body Unknown, could not be read: ${unknown[*]}."
+            case "$rel" in
+              public) body="$body The GitHub release $what is public: never delete it." ;;
+              draft) body="$body The GitHub release $what is only a draft left behind: it is not public." ;;
+              none) body="$body There is no GitHub release for $what." ;;
+              *) body="$body The GitHub release for $what could not be read: its state is unknown." ;;
+            esac
+            body="$body The failed jobs: $failed."
+            if [ "$rel" = public ]; then
+              body="$body Do not re-run sign-and-publish: it stops at the release that already exists. The merge into"
+              body="$body main and develop did not run. Merge the released commit $COMMIT into main by hand with a"
+              body="$body merge commit, then main into develop (a hotfix also into the release branch that is still"
+              body="$body open)."
+            else
+              if [ "$rel" = draft ]; then
+                body="$body Delete the draft by hand (gh release delete $what) before any re-run: creating the release"
+                body="$body stops at a tag that already has a release or a draft."
+              fi
+              if [ "$rel" = unknown ] || [ "${#unknown[@]}" != 0 ]; then
+                body="$body No re-run is advised while a state is unknown: read the log of sign-and-publish, the"
+                body="$body registries and the Releases page, then decide by hand."
+              elif [ "${#public[@]}" != 0 ] || [ "$rel" = draft ]; then
+                body="$body Start no new run: another build could show another digest, and a published tag is never"
+                body="$body moved. Fix the cause named in the log of sign-and-publish, then re-run the failed jobs of"
+                body="$body that run: publishing accepts tags that already show the attested digest. Read the log of"
+                body="$body the re-run; if it stops again, it names the line to act on."
+              elif [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+                body="$body Nothing is published. Run Release on main with the same branch to start it again: a tag"
+                body="$body an earlier try made is reused."
+              else
+                body="$body Nothing is published. Fix the cause, then re-run the failed jobs of the run."
+              fi
+            fi
           fi
           gh issue create --title "$title" --body "$body Run: $RUN_URL"
