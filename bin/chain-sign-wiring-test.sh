@@ -9,8 +9,8 @@
 #            control that admits a job to the signing role, and the environment-sign list is judged by
 #            bin/agent-credential-wiring-test.sh;
 #   calls:   no workflow calls release.yml or a stage-*.yml file.
-#   scan:    the job scan of release.yml checks out the verified commit beside its own tree; its gate reads that
-#            commit's OpenVEX.
+#   compare: the job compare of release.yml (which also scans) checks out the verified commit beside its own
+#            tree; its gate reads that commit's OpenVEX.
 # Needs python3 with PyYAML.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -102,21 +102,21 @@ def judge_calls(base):
 
 RC_VEX = "release-commit/.vex/fosterstack-cache.openvex.json"
 CHECKOUT = "actions/checkout@"
-def judge_scan(base):
-    """The job scan: the workflow's own tree and the verified commit side by side; the gate reads its OpenVEX."""
+def judge_compare(base):
+    """The job compare: the workflow's own tree and the verified commit side by side; the gate reads its OpenVEX."""
     try: d = yload(open(base + "/.github/workflows/release.yml").read())
     except Exception as ex: return ["release.yml cannot be judged (%s)" % ex]
     jobs, bad = d.get("jobs") or {}, []
-    job = jobs.get("scan") or {}
+    job = jobs.get("compare") or {}
     needs = job.get("needs") or []
     if "verify" not in (needs if isinstance(needs, list) else [needs]):
-        bad.append("scan does not need verify: %s" % needs)
+        bad.append("compare does not need verify: %s" % needs)
     steps = [s for s in (job.get("steps") or []) if isinstance(s, dict)]
     checkouts = [s for s in steps if str(s.get("uses", "")).startswith(CHECKOUT)]
     own = [c for c in checkouts if not (c.get("with") or {}).get("path") and not (c.get("with") or {}).get("ref")]
     other = [c for c in checkouts if (c.get("with") or {}).get("path") == "release-commit"]
-    if len(own) != 1: bad.append("scan has %d checkouts of the workflow's own tree, not one" % len(own))
-    if len(other) != 1: bad.append("scan has %d checkouts into release-commit, not one" % len(other))
+    if len(own) != 1: bad.append("compare has %d checkouts of the workflow's own tree, not one" % len(own))
+    if len(other) != 1: bad.append("compare has %d checkouts into release-commit, not one" % len(other))
     for c in other:
         w = c.get("with") or {}
         if w.get("ref") != "${{ needs.verify.outputs.commit }}":
@@ -127,7 +127,7 @@ def judge_scan(base):
             if str(c.get("uses", "")).startswith(CHECKOUT)}
     if len(shas) != 1: bad.append("the checkouts of release.yml are not all one pinned sha: %s" % sorted(shas))
     gates = [s for s in steps if "panel.py tally" in str(s.get("run", ""))]
-    if len(gates) != 1: bad.append("scan has %d gate steps, not one" % len(gates))
+    if len(gates) != 1: bad.append("compare has %d gate steps, not one" % len(gates))
     for g in gates:
         run = str(g.get("run"))
         toks = run.split()
@@ -140,13 +140,13 @@ def judge_scan(base):
     for s in steps:
         for t in str(s.get("run", "")).replace('"', " ").replace("'", " ").split():
             if t.startswith("release-commit") and t != RC_VEX:
-                bad.append("a scan step uses %s from release-commit/" % t)
+                bad.append("a compare step uses %s from release-commit/" % t)
         if "release-commit" in str(s.get("working-directory", "")) \
                 or str(s.get("uses", "")).startswith("./release-commit"):
-            bad.append("a scan step runs from release-commit/")
+            bad.append("a compare step runs from release-commit/")
     return bad
 
-JUDGES = {"scan": judge_scan, "signers": judge_signers, "id-token": judge_id_token, "calls": judge_calls}
+JUDGES = {"compare": judge_compare, "signers": judge_signers, "id-token": judge_id_token, "calls": judge_calls}
 # one copy of the tracked YAML files and the signer list of the real tree; every case edits a fresh copy of it
 snap = os.path.join(tmp, "snap")
 for f in subprocess.check_output(["git", "-C", root, "ls-files", "-z", "--", ".github", ":(icase,glob)**/*.yml", ":(icase,glob)**/*.yaml"]).decode().split("\0"):
@@ -178,12 +178,12 @@ def sub(rel, old, new, job=None):
 def add(rel, text):
     def go(d): open(d + "/" + rel, "a").write(text)
     return go
-def edit_scan(fn):
-    """Change the parsed scan job with fn(job) and write release.yml back (plain strings, as the judges read it)."""
+def edit_compare(fn):
+    """Change the parsed compare job with fn(job) and write release.yml back (plain strings, as the judges read it)."""
     def go(d):
         p = d + "/.github/workflows/release.yml"
         doc = yload(open(p).read())
-        fn(doc["jobs"]["scan"])
+        fn(doc["jobs"]["compare"])
         open(p, "w").write(yaml.safe_dump(doc, sort_keys=False, width=100000))
     return go
 def drop_rc_checkout(job):
@@ -225,29 +225,29 @@ case("calls", "the real tree: no workflow calls release.yml or a stage file")
 case("calls", "a workflow calls release.yml", add(".github/workflows/ci.yml", "\n  caller:\n    uses: ./.github/workflows/release.yml\n"), "calls ./.github/workflows/release.yml")
 case("calls", "a step references release.yml by repository path and digest", add(".github/workflows/ci.yml", "\n  caller:\n    steps:\n      - uses: fosterstack/cache/.github/workflows/release.yml@" + "a" * 40 + "\n"), "calls fosterstack")
 case("calls", "a workflow calls a stage-*.yml file", add(".github/workflows/ci.yml", "\n  caller:\n    uses: ./.github/workflows/stage-sign.yml\n"), "stage-*.yml")
-# scan: the gate uses the verified commit's OpenVEX; the program and the scanners list stay the workflow's own
-case("scan", "the real tree: scan gate uses the verified commit's OpenVEX, the rest stays on the workflow's tree")
-case("scan", "the second checkout of scan missing", edit_scan(drop_rc_checkout), "checkouts into release-commit")
-case("scan", "the release-commit checkout without the commit ref",
-     edit_scan(lambda j: rc_checkout(j)["with"].pop("ref")), "no ref of the verified commit")
-case("scan", "the release-commit checkout keeps credentials",
-     edit_scan(lambda j: rc_checkout(j)["with"].update({"persist-credentials": "true"})), "keeps credentials")
-case("scan", "the release-commit checkout on another pinned sha",
-     edit_scan(lambda j: rc_checkout(j).update(uses=CHECKOUT + "b" * 40 + " # v7")), "not all one pinned sha")
-case("scan", "the gate --vex reads .vex of the workflow's tree",
-     edit_scan(gate_sub(" release-commit/.vex/", " .vex/")), "--vex is not")
-case("scan", "the gate program path points into release-commit",
-     edit_scan(gate_sub("python3 bin/panel.py", "python3 release-commit/bin/panel.py")), "gate program")
-case("scan", "the scanners list is read from release-commit",
-     edit_scan(gate_sub(" .github/policy/scanners.json", " release-commit/.github/policy/scanners.json")),
+# compare: the gate uses the verified commit's OpenVEX; the program and the scanners list stay the workflow's own
+case("compare", "the real tree: compare gate uses the verified commit's OpenVEX, the rest stays on the workflow's tree")
+case("compare", "the second checkout missing", edit_compare(drop_rc_checkout), "checkouts into release-commit")
+case("compare", "the release-commit checkout without the commit ref",
+     edit_compare(lambda j: rc_checkout(j)["with"].pop("ref")), "no ref of the verified commit")
+case("compare", "the release-commit checkout keeps credentials",
+     edit_compare(lambda j: rc_checkout(j)["with"].update({"persist-credentials": "true"})), "keeps credentials")
+case("compare", "the release-commit checkout on another pinned sha",
+     edit_compare(lambda j: rc_checkout(j).update(uses=CHECKOUT + "b" * 40 + " # v7")), "not all one pinned sha")
+case("compare", "the gate --vex reads .vex of the workflow's tree",
+     edit_compare(gate_sub(" release-commit/.vex/", " .vex/")), "--vex is not")
+case("compare", "the gate program path points into release-commit",
+     edit_compare(gate_sub("python3 bin/panel.py", "python3 release-commit/bin/panel.py")), "gate program")
+case("compare", "the scanners list is read from release-commit",
+     edit_compare(gate_sub(" .github/policy/scanners.json", " release-commit/.github/policy/scanners.json")),
      "from release-commit/")
-case("scan", "a scan step runs a script of release-commit",
-     edit_scan(lambda j: j["steps"].append({"run": "bash release-commit/bin/x.sh"})), "from release-commit/")
-case("scan", "a scan step works in release-commit",
-     edit_scan(lambda j: j["steps"].append({"run": "true", "working-directory": "release-commit"})),
+case("compare", "a compare step runs a script of release-commit",
+     edit_compare(lambda j: j["steps"].append({"run": "bash release-commit/bin/x.sh"})), "from release-commit/")
+case("compare", "a compare step works in release-commit",
+     edit_compare(lambda j: j["steps"].append({"run": "true", "working-directory": "release-commit"})),
      "runs from release-commit/")
-case("scan", "verify missing from the needs of scan",
-     edit_scan(lambda j: j.update(needs=["assemble", "compare"])), "does not need verify")
+case("compare", "verify missing from the needs of compare",
+     edit_compare(lambda j: j.update(needs=["assemble"])), "does not need verify")
 PY
 pass=$(grep -c '^ok' "$out/log" || true); failn=$(grep -c '^FAIL' "$out/log" || true)
 cat "$out/log"

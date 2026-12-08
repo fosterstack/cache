@@ -5,7 +5,7 @@
 #      qualifier or our own module's version; the full sha256), decide / store (the stored file must be Inspector's
 #      ScanSbom ENVELOPE and its own inventory must equal the requested SBOM's; same UTC day; no links; atomic, fsync).
 #   The call sites that reused a result on the same day (scan.yml, main-candidate-rescan.yml) are gone: the daily rescan left on
-#   Dec 7 2026, so their simulated runs and wiring cases (B, C) left with them. The release scan job calls only `validate`.
+#   Dec 7 2026, so their simulated runs and wiring cases (B, C) left with them. The release compare job (which scans) calls only `validate`.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 prog="$root/bin/inspector-reuse.py"
