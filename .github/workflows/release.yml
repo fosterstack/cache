@@ -248,7 +248,7 @@ jobs:
   # identity. Scout 1.26.0 ignores --vex-location on a local tar, so the gate filters every result against the OpenVEX
   # itself. Google scans linux/amd64 only (scanner-panel rule 1). The environment agent holds the Docker Hub read token.
   scan:
-    needs: [assemble, compare]
+    needs: [verify, assemble, compare]
     runs-on: ubuntu-24.04
     environment: agent
     permissions:
@@ -257,6 +257,12 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+      # data only: the OpenVEX file the release signs; no script of this tree is run
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.verify.outputs.commit }}
+          path: release-commit
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -352,8 +358,8 @@ jobs:
         run: |
           set -o pipefail
           gate="$(jq -r '.release | join(",")' .github/policy/scanners.json)"
-          python3 bin/panel.py tally --in /tmp/panel --vex .vex/fosterstack-cache.openvex.json --out /tmp/panel-out \
-            --gate "$gate" | tee -a "$GITHUB_STEP_SUMMARY"
+          python3 bin/panel.py tally --in /tmp/panel --vex release-commit/.vex/fosterstack-cache.openvex.json \
+            --out /tmp/panel-out --gate "$gate" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
