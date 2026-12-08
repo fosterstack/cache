@@ -679,8 +679,10 @@ jobs:
             rel=${RELEASE_STATE:-unknown}
             [ "$rel" != public ] || title="release $what is public, but $failed failed"
             body="Read just now. Images: "
-            if [ "${#public[@]}" = 0 ]; then body="${body}none of $what is public."
-            else body="${body}public are ${public[*]} (the floating tags may have moved too)."; fi
+            if [ "${#public[@]}" != 0 ]; then
+              body="${body}public are ${public[*]} (the floating tags may have moved too)."
+            elif [ "${#unknown[@]}" = 0 ]; then body="${body}none of $what is public."
+            else body="${body}no image was read as public."; fi
             [ "${#unknown[@]}" = 0 ] || body="$body Unknown, could not be read: ${unknown[*]}."
             case "$rel" in
               public) body="$body The GitHub release $what is public: never delete it." ;;

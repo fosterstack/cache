@@ -243,6 +243,7 @@ suite() {  # suite RUN_FILE: the situations of the rules R2 to R4
   scenario v0.4.1 push "" failure skipped success public unknown unknown; run_block "$f" $n
   common $n; refs $n v0.4.1; title_has $n "public"; has $n "never delete"; has $n "unknown"; has $n "$g:v0.4.1"
   lacks $n "gh release delete"; lacks $n "re-run the failed jobs"; lacks $n "Nothing is published"
+  lacks $n "none of v0.4.1 is public"; has $n "no image was read as public"
 
   n=r4a-images-public-docker-unknown
   scenario v0.4.1 push "" failure skipped success public public unknown; run_block "$f" $n
@@ -268,12 +269,14 @@ suite() {  # suite RUN_FILE: the situations of the rules R2 to R4
   scenario v0.4.1 push "" failure skipped success draft unknown none; run_block "$f" $n
   common $n; refs $n v0.4.1; has $n "draft"; has $n "gh release delete v0.4.1"; has $n "unknown"
   has $n "$g:v0.4.1"; lacks $n "re-run the failed jobs"; lacks $n "Nothing is published"
+  lacks $n "none of v0.4.1 is public"; has $n "no image was read as public"
 
   # R4c: nothing is public
   n=r4c-nothing-tag-run
   scenario v0.4.1 push "" failure skipped success none none none; run_block "$f" $n
   common $n; refs $n v0.4.1; nothing $n; has $n "fix the cause"; has $n "re-run the failed jobs"
   lacks $n "gh release delete"; lacks $n "never delete"; lacks $n "do not re-run"; lacks $n "unknown"
+  has $n "none of v0.4.1 is public"
 
   n=r4c-nothing-hotfix-dispatch
   scenario v0.4.1 workflow_dispatch hotfix/parser cancelled skipped success none none none; run_block "$f" $n
@@ -334,11 +337,13 @@ suite() {  # suite RUN_FILE: the situations of the rules R2 to R4
   scenario v0.4.1 push "" cancelled skipped success public unknown unknown; run_block "$f" $n
   common $n; refs $n v0.4.1; title_has $n "public"; has $n "never delete"; has $n "unknown"
   lacks $n "re-run the failed jobs"; lacks $n "gh release delete"; lacks $n "Nothing is published"
+  lacks $n "none of v0.4.1 is public"; has $n "no image was read as public"
 
   n=r4e-release-none-one-ref-unknown
   scenario v0.4.1 push "" failure skipped success none none none "$d:v0.4.1-fips unknown"; run_block "$f" $n
   common $n; refs $n v0.4.1; has $n "unknown"; has $n "$d:v0.4.1-fips"; lacks $n "re-run the failed jobs"
   lacks $n "gh release delete"; lacks $n "Nothing is published"
+  lacks $n "none of v0.4.1 is public"; has $n "no image was read as public"
 }
 
 # state_case NAME MODE EXPECT: the step that reads the release writes release_state=EXPECT, once, and exits 0
