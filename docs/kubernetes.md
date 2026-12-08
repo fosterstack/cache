@@ -1,14 +1,15 @@
 # Deploying on Kubernetes
 
 This page gives you plain manifests: a Secret, a PersistentVolumeClaim, a
-Deployment and a Service. Copy the four blocks below into one file and run
-`kubectl apply -f` on it. We test them as written against each release image
-in a test cluster.
+Deployment and a Service. Copy the four blocks below into one file, replace
+`vX.Y.Z` in the Deployment with the version you run, and run `kubectl apply -f`
+on it. Before every release that adds features (a `vX.Y.0` release), we test
+these manifests as written in a test cluster.
 
 ## Read this before you scale
 
 Run exactly one replica. The cache keeps its index in a
-[bbolt](https://github.com/etcd-io/bbolt) database, which one process holds
+[bbolt](https://github.com/etcd-io/bbolt) database (a key-value store in one file), which one process holds
 under an exclusive lock. A second pod on the same volume does not share the
 cache: it blocks on the lock or fails to start. Two pods on different volumes
 give you two half-filled caches.
@@ -24,7 +25,7 @@ cache and run slower. Nothing breaks. To move to a new version, see
 
 ## Sizing
 
-[Sizing](docker-deploy.md#sizing) gives the numbers as machines. The Deployment
+The [sizing table](docker-deploy.md#sizing) of the Docker guide gives the CPU, memory and disk to plan for. The Deployment
 below turns them into pod resources:
 
 ```yaml
@@ -116,7 +117,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fscache
-          image: ghcr.io/fosterstack/cache:X.Y.Z
+          image: ghcr.io/fosterstack/cache:vX.Y.Z
           ports:
             - name: http
               containerPort: 8080
@@ -137,7 +138,7 @@ spec:
                 secretKeyRef:
                   name: fscache-auth
                   key: password
-            # Optional settings (upload limit, read-only user, entry-size cap): docs/docker-deploy.md#configuration
+            # Optional settings (upload limit, read-only user, entry-size cap): see Configuration in the Docker guide (docs/docker-deploy.md)
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -179,7 +180,7 @@ spec:
 
 These are example Prometheus rules, not shipped configuration. The series exist at 0 from the first scrape, so `increase()` and `rate()` work at once.
 
-- **Page:** `fscache_store_writable == 0` for 5 minutes (a read-only mount, wrong permissions or a full disk). The server checks by creating, syncing and deleting one small file in the data directory, at most every 5 seconds while something scrapes. A slow network volume can read 0 while still working, so use `for: 5m`.
+- **Page:** `fscache_store_writable == 0` for 5 minutes (a read-only mount, wrong permissions or a full disk). The server checks this by creating, syncing and deleting one small file in the data directory. The check runs when your monitoring reads the metrics (a Prometheus scrape, for example), at most once every 5 seconds. A slow network volume can read 0 while still working, so use `for: 5m`.
 - **Warn:** `fscache_store_free_bytes < 10 * 1024^3` for 10 minutes, or less than 10 percent of the volume. This is the free space of the filesystem that holds the data directory (what `df` shows as Avail), so pick the threshold per volume. If the volume hangs completely, this gauge stays at its last value, so it does not replace the page alert above.
 - **Warn:** `increase(fscache_put_errors_total{reason=~"no_space|read_only|other"}[10m]) > 0`.
 - **Information only:** `reason="too_large"` (oversized outputs are normal) and `reason="client_aborted"` (a build hung up mid-upload).
@@ -188,7 +189,7 @@ The server has no readiness signal for disk trouble, so a pod with a bad disk st
 
 ### Startup and reconcile
 
-After an unclean shutdown the server reconciles its stores before it serves. The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends, so the kubelet kills it about 30 seconds later, and the next start begins the reconcile from the beginning. The result is `CrashLoopBackOff`.
+After an unclean shutdown, the server first repairs its index against the cache files on disk (the reconcile), and only then serves. The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends. So the kubelet kills it about 30 seconds later. The next start begins the reconcile again from the beginning. The result is `CrashLoopBackOff`.
 
 Add a startup probe, which holds the other two probes off until it first succeeds:
 
@@ -269,7 +270,7 @@ matters — Gradle appends the cache key directly to the URL.
 
 Gradle requires `isAllowInsecureProtocol = true` for any `http://` URL except the loopback address `127.0.0.1`, cluster-internal URLs included. Here the traffic stays inside the cluster network. If you want TLS on this hop anyway, see [TLS](#tls-in-front-or-in-the-server).
 
-**Give the runner the credentials too.** Without the same Secret in its environment, the server answers 401 and Gradle turns the remote cache off for that build (see [gradle.md](gradle.md#5-credentials-that-stop-working-on-monday)):
+**Give the runner the credentials too.** Without the same Secret in its environment, the server answers 401 and Gradle turns the remote cache off for that build (see the [Gradle guide](gradle.md#5-credentials-that-stop-working-on-monday)):
 
 ```yaml
 # In your runner pod spec / ARC RunnerScaleSet template
@@ -415,7 +416,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fscache
-          image: ghcr.io/fosterstack/cache:X.Y.Z
+          image: ghcr.io/fosterstack/cache:vX.Y.Z
           ports:
             - name: http
               containerPort: 8080
@@ -440,7 +441,7 @@ spec:
                 secretKeyRef:
                   name: fscache-auth
                   key: password
-            # Optional settings (upload limit, read-only user, entry-size cap): docs/docker-deploy.md#configuration
+            # Optional settings (upload limit, read-only user, entry-size cap): see Configuration in the Docker guide (docs/docker-deploy.md)
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
