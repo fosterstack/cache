@@ -7,10 +7,6 @@
 # it holds on the real files, and a copy of the files with that one fact removed fails it (a fence that cannot fail proves nothing).
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
-# the vendored pure-Python PyYAML as `yaml` (the coverage job's python has none of its own)
-pylib=$(mktemp -d); trap 'rm -rf "$pylib"' EXIT
-ln -s "$root/.github/agent/fixtures/testlib/pyyaml" "$pylib/yaml"
-export PYTHONPATH="$pylib${PYTHONPATH:+:$PYTHONPATH}"
 python3 - "$root" <<'PY'
 import ast, importlib.util, os, re, subprocess, sys, tempfile
 root = sys.argv[1]

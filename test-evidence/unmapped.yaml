@@ -39,8 +39,6 @@ unmapped:
     reason: "the pin-wiring judge (.github/agent/tests/pin-wiring-test.sh) that held it was deleted by the release audit ruling of Nov 12; no check holds this criterion now"
   - ac: REQ-REL-013-AC4
     reason: "the pin-wiring judge (.github/agent/tests/pin-wiring-test.sh) that held it was deleted by the release audit ruling of Nov 12; no check holds this criterion now"
-  - ac: REQ-SUP-001-AC13
-    reason: "Pins are a markdown rule; reviewers and the release audit check them (docs/ratify/2026-11-19-pins-markdown-no-checker.md:5)."
   - ac: REQ-REL-004-AC5
     reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
   - ac: REQ-SCAN-001-AC1

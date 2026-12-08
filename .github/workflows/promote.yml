@@ -273,12 +273,6 @@ jobs:
       - name: kind from the runner image
         run: kind version || { echo "::error::PIPELINE, no kind"; exit 1; }
 
-      - name: pin pip (hash-checked)
-        run: |
-          python3 -m pip install --quiet --require-hashes --only-binary=:all: --break-system-packages \
-            -r .github/agent/pip-requirements.txt
-          python3 -m pip --version
-
       - name: install the provider SDK (hash-pinned)
         run: |
           python3 -m pip install --quiet --break-system-packages --require-hashes --only-binary=:all: \
