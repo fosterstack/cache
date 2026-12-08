@@ -47,12 +47,17 @@ GO_VER=1.27.4
 pipeline_fail() { echo "::error::scanner installer: $*  (PIPELINE failure - not a scan finding)" >&2; exit 1; }
 die() { pipeline_fail "$@"; }   # the plain-text failure word of the pinned Go fetch line (the pin scan honours that line shape, REQ-SUP-001-AC23)
 
-case "$TOOL" in grype|osv-scanner|inspector-sbomgen|docker-scout|cosign|witness|go|crane|govulncheck) ;; *) pipeline_fail "unknown scanner '${TOOL}' (want grype|osv-scanner|inspector-sbomgen|docker-scout|cosign|witness|go|crane|govulncheck)" ;; esac
+case "$TOOL" in grype|osv-scanner|inspector-sbomgen|docker-scout|cosign|witness|go|crane|govulncheck) ;;
+  *) pipeline_fail "unknown scanner '${TOOL}' (want grype|osv-scanner|inspector-sbomgen|docker-scout|\
+cosign|witness|go|crane|govulncheck)" ;;
+esac
 
 arch="$(uname -m)"   # TEST-SUBST
 case "$arch" in
-  x86_64|amd64) A_GRYPE=linux_amd64; A_OSV=osv-scanner_linux_amd64; A_SBOMGEN=amd64; A_SCOUT=linux_amd64; A_GO=linux-amd64 ;;
-  aarch64|arm64) A_GRYPE=linux_arm64; A_OSV=osv-scanner_linux_arm64; A_SBOMGEN=arm64; A_SCOUT=linux_arm64; A_GO=linux-arm64 ;;
+  x86_64|amd64)
+    A_GRYPE=linux_amd64; A_OSV=osv-scanner_linux_amd64; A_SBOMGEN=amd64; A_SCOUT=linux_amd64; A_GO=linux-amd64 ;;
+  aarch64|arm64)
+    A_GRYPE=linux_arm64; A_OSV=osv-scanner_linux_arm64; A_SBOMGEN=arm64; A_SCOUT=linux_arm64; A_GO=linux-arm64 ;;
   *) pipeline_fail "unsupported architecture: $arch" ;;
 esac
 
@@ -203,7 +208,8 @@ case "$TOOL" in
     "${DEST}/crane" version >/dev/null || pipeline_fail "the installed crane binary does not start"
     ;;
   *)
-    pipeline_fail "unknown scanner '${TOOL}' (want grype|osv-scanner|inspector-sbomgen|docker-scout|cosign|witness|go|crane|govulncheck)"
+    pipeline_fail "unknown scanner '${TOOL}' (want grype|osv-scanner|inspector-sbomgen|docker-scout|\
+cosign|witness|go|crane|govulncheck)"
     ;;
 esac
 echo "installed ${TOOL} (pinned, checksum-verified) to ${DEST}"
