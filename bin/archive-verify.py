@@ -123,7 +123,10 @@ def cmd_verify(a):
         die("--pushed-digest must be sha256:<64 lower-case hex>")
     if pushed is not None and pushed != digest:
         die("the pointer names %s but the job pushed %s" % (digest, pushed), 1)
-    problems = verify_dir(a["--dir"], want)
+    try:
+        problems = verify_dir(a["--dir"], want)
+    except OSError as e:
+        die("%s cannot be read: %s" % (a["--dir"], e))
     if problems:
         die("%s does not match the pointer:\n  %s" % (a["--dir"], "\n  ".join(problems)), 1)
 

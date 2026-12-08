@@ -250,6 +250,14 @@ rm -rf "${work:?}/d"; cp -R "$fx" "$work/d"; rm "$work/d/x86_64/tzdata-2026b-r0.
 t AC5 "a symlink in place of a listed file is refused (exit 1)" bash -c "test '$(rc)' = 1"
 vrun "$CP" "$work/nonexistent"
 t AC5 "a missing directory is refused (never exit 0)" bash -c "test '$(rc)' != 0"
+# a file that exists but cannot be read is an error (exit 2), never a mismatch (exit 1):
+# the archive was not judged at all
+if [ "$(id -u)" = 0 ]; then echo "archive-test: skipped the unreadable-file case: root can read a mode 000 file"
+else
+  rm -rf "${work:?}/d"; cp -R "$fx" "$work/d"; chmod 000 "$work/d/x86_64/tzdata-2026b-r0.apk"; vrun "$CP" "$work/d"
+  t AC5 "a listed file that cannot be read (mode 000) stops verify with exit 2, never 1" bash -c "test '$(rc)' = 2"
+  chmod 644 "$work/d/x86_64/tzdata-2026b-r0.apk"
+fi
 
 # ===== AC6: pull stages, verifies, and leaves nothing half-done ======================================================================
 det_half() {   # 0 when verify refuses a directory holding only some of the files and pull will not write into or over it
