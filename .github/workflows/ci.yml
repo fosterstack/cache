@@ -1,30 +1,35 @@
 name: CI
 
-# Runs on every push to every branch but the release merge's throwaway release-merge-tmp/**, and on nothing else:
-# a check belongs to a commit, so the run of a pull request's latest commit satisfies the pull request.
-# Creating a branch sends a push event whose commits list is empty, and a push of an existing tip does too: such a push is skipped (`commits` holds every commit
-# between `before` and `after`, GitHub's push payload). One job `build` per chip holds the checks of main's old ruleset (test, lint, govulncheck, analyze (go), fips140-only) as steps and builds
-# the chip's apks; `candidate` assembles, scans and pushes the image; the job `ci` per chip, the required check, waits for both and is red unless both are green, so a scan that fails
-# keeps the merge out. lint, govulncheck and CodeQL run on amd64 only.
+# Runs on every push except the release merge's throwaway branches: a check belongs to a commit, so the run of a pull
+# request's latest commit satisfies the pull request. A push that brings no new commit (a new branch, or a tip pushed
+# again) has an empty `commits` list in GitHub's push payload and is skipped.
+# `build`, one per chip, holds the checks of main's old rule set as steps and builds the chip's apks; `candidate`
+# assembles, scans and pushes the image; `ci`, one per chip, is the required check and is red unless both are green.
+# lint, govulncheck and CodeQL run on amd64 only.
 on:
   push:
     branches: ['**', '!release-merge-tmp/**']
 
-# A newer push to a feature, bugfix or Dependabot branch cancels the older run; develop, main, release and hotfix runs are never cancelled, and each has a group of its own (a shared group
-# keeps one pending run and drops the middle one).
+# A newer push to a feature, bugfix or Dependabot branch cancels the older run. A develop, main, release or hotfix run
+# is never cancelled and has a group of its own (a shared group keeps one pending run and drops the middle one).
 concurrency:
-  group: ci-${{ (github.ref_name == 'develop' || github.ref_name == 'main' || startsWith(github.ref_name, 'release/') || startsWith(github.ref_name, 'hotfix/')) && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/') && !startsWith(github.ref_name, 'hotfix/') }}
+  group: >-
+    ci-${{ (github.ref_name == 'develop' || github.ref_name == 'main' || startsWith(github.ref_name, 'release/')
+    || startsWith(github.ref_name, 'hotfix/')) && github.run_id || github.ref }}
+  cancel-in-progress: >-
+    ${{ github.ref_name != 'develop' && github.ref_name != 'main' && !startsWith(github.ref_name, 'release/')
+    && !startsWith(github.ref_name, 'hotfix/') }}
 
 permissions:
   contents: read
 
 jobs:
-  # The vendored tree is what `go mod vendor` regenerates (REQ-VEND-001-AC3) on every push, Dependabot's included: it only compares, with no token and no commit.
-  # The whole history is fetched so origin/main is readable: bin/vendor-check.sh passes a tree without vendor/ only when origin/main has none either.
-  # The race run writes the coverage profile, so the tests run once. The FIPS run is a second test run (GOFIPS140 selects Go's CMVP-validated cryptographic module at
-  # build time; GODEBUG=fips140=only makes it REFUSE any non-approved algorithm at runtime). =only proves the paths the tests execute; the depguard crypto allowlist
-  # covers the static side.
+  # The vendored tree is what `go mod vendor` regenerates (REQ-VEND-001-AC3) on every push, Dependabot's included: it
+  # only compares, with no token and no commit. The whole history is fetched so origin/main is readable
+  # (bin/vendor-check.sh passes a tree without vendor/ only when origin/main has none either).
+  # The FIPS run is a second run of every test, on purpose: GOFIPS140 selects Go's validated cryptographic module at
+  # build time and GODEBUG=fips140=only makes it refuse any non-approved algorithm at run time, which proves the paths
+  # the tests run; the depguard crypto allowlist covers the static side.
   build:
     name: build (${{ matrix.chip }})
     if: join(github.event.commits.*.id, '') != ''
@@ -60,23 +65,45 @@ jobs:
         run: CGO_ENABLED=0 go build -o /dev/null ./cmd/fscache
       - name: the cache's own code and the built binary have no HTTP client and no outbound dial (REQ-IMAGE-001-AC13)
         run: bash bin/check-no-outbound-test.sh
-      # The coverage RATCHET. Coverage says the tests ran the code, not that they would notice it being wrong;
-      # this gate is the floor, not the claim. Two Go modules, each measured and reported separately (an honest denominator - a root
-      # `go test ./...` does not include the nested tools/requirements module). -coverpkg=./... on the root credits a
-      # statement executed as a dependency of another package's test.
-      - name: go test (race), with the root module's coverage profile
-        run: go test -race -shuffle=on -covermode=atomic -coverpkg=./... -coverprofile=/tmp/root.out ./...
-      - name: measure tools/requirements module
+      # The coverage RATCHET, in two stages: unit tests, then integration tests, each with its own profile and gate. A
+      # stage measures its own packages only, so a statement that only the other stage runs counts as uncovered here.
+      # Coverage says the tests ran the code, not that they would notice it being wrong; the gate is the floor, not the
+      # claim. The integration packages run the real server over sockets and the real program; every other package
+      # (and tools/requirements, a Go module of its own that a root `go test ./...` does not reach) is a unit package.
+      - name: unit tests (race), with the root module's coverage profile
+        run: |
+          set -euo pipefail
+          integration=$(go list ./internal/server ./cmd/fscache)
+          go test -race -shuffle=on -covermode=atomic -coverprofile=/tmp/unit.out \
+            $(go list ./... | grep -vxF "$integration")
+      - name: unit tests of tools/requirements, with its coverage profile
         run: go -C tools/requirements test -covermode=atomic -coverprofile=/tmp/req.out ./...
-      # Enforce ZERO uncovered eligible statements per module (not a rounded 100.0% display); the exclusions live in the
+      # Zero uncovered eligible statements per profile (not a rounded 100.0% display); the exclusions live in the
       # committed policy file and there are none.
-      - name: enforce the coverage floor
+      - name: unit coverage floor
         run: |
           fail=0
-          bash bin/coverage-gate.sh /tmp/root.out "root module" > /tmp/coverage-gate.txt 2>&1 || fail=1
-          bash bin/coverage-gate.sh /tmp/req.out "tools/requirements module" >> /tmp/coverage-gate.txt 2>&1 || fail=1
-          cat /tmp/coverage-gate.txt
-          { echo "## Statement coverage (zero-uncovered gate, max_uncovered=$(jq -r '.max_uncovered' .github/policy/coverage.json))"; echo; echo '```'; cat /tmp/coverage-gate.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          out=/tmp/unit-gate.txt
+          bash bin/coverage-gate.sh /tmp/unit.out "unit tests, root module" > $out 2>&1 || fail=1
+          bash bin/coverage-gate.sh /tmp/req.out "unit tests, tools/requirements module" >> $out 2>&1 || fail=1
+          cat $out
+          max=$(jq -r .max_uncovered .github/policy/coverage.json)
+          { echo "## Unit tests, statement coverage (zero-uncovered gate, max_uncovered=$max)"; echo
+            echo '```'; cat $out; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          [ "$fail" -eq 0 ]
+      - name: integration tests (race), with their coverage profile
+        run: |
+          go test -race -shuffle=on -covermode=atomic -coverprofile=/tmp/integration.out \
+            ./internal/server ./cmd/fscache
+      - name: integration coverage floor
+        run: |
+          fail=0
+          out=/tmp/integration-gate.txt
+          bash bin/coverage-gate.sh /tmp/integration.out "integration tests" > $out 2>&1 || fail=1
+          cat $out
+          max=$(jq -r .max_uncovered .github/policy/coverage.json)
+          { echo "## Integration tests, statement coverage (zero-uncovered gate, max_uncovered=$max)"; echo
+            echo '```'; cat $out; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           [ "$fail" -eq 0 ]
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -90,13 +117,14 @@ jobs:
           set -euo pipefail
           python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/test-requirements.txt
           python3 .github/agent/bin/tests/test_pin_plain_forms.py
-      - name: publish both profiles as evidence
+      - name: publish the profiles as evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-profiles-${{ matrix.chip }}
           path: |
-            /tmp/root.out
+            /tmp/unit.out
             /tmp/req.out
+            /tmp/integration.out
           retention-days: 90
 
       - name: build the -fips variant (same env as the released binary)
@@ -116,38 +144,26 @@ jobs:
       - name: every reusable-workflow caller covers its callees' permissions (R01)
         run: python3 bin/check-workflow-permissions.py
 
-      - name: the documented Gradle and Maven snippets have the structure acceptance runs, and the Kubernetes reset order
+      - name: documented Gradle and Maven snippets have the structure acceptance runs; Kubernetes reset order
         run: bash .github/agent/tests/docs-snippets-test.sh
 
-      - name: the committed melange recipes are exactly the generator's output from build/melange.yaml.tmpl (REQ-BUILDTOOLS-001-AC5)
+      - name: melange recipes are the generator's output from build/melange.yaml.tmpl (REQ-BUILDTOOLS-001-AC5)
         run: python3 bin/gen-recipes.py --check
 
-      # Punch list #3c/#6c. Version literals in prose and commands rot at
-      # the next release, and this class has bitten twice: a README
-      # "Release pipeline (v0.1.0)" line, and an entire RELEASING.md
-      # verification section built around one tag. The standing rule is that
-      # "we need not forget" resolves to a mechanical check, never to
-      # memory. This is that check, and it lands only now that every doc is
-      # already clean, so it goes green on arrival rather than as a
-      # standing red.
+      # A version literal in prose or a command rots at the next release (a README line and a RELEASING.md section
+      # already did), so the rule is a mechanical check, never memory.
       - name: no unmarked version literals in public docs
         run: ./bin/check-version-literals.sh
 
-      # VEX tripwire (punch list #4b). A dependency we answered with a VEX
-      # statement is answered on the facts as they were: golang-jwt is not
-      # in the build at all, which is why CVE-2024-51744 does not apply to
-      # us. If it ever enters go.sum, that premise is dead and the published
-      # statement becomes a false public claim — the worst failure mode an
-      # attestation has. Fail loudly and make someone re-check it.
-      #
-      # go.sum, not `go mod graph`: the graph lists modules that packages we
-      # do not import happen to require, which is exactly the distinction
-      # the VEX statement rests on.
+      # The published VEX statement for CVE-2024-51744 says golang-jwt is not in the build. If it enters go.sum that
+      # premise is dead and the statement a false public claim, so fail and make someone re-check it. go.sum, not
+      # `go mod graph`: the graph lists modules that packages we do not import happen to require.
       - name: VEX tripwire — components answered by a VEX statement must stay absent
         run: |
           set -euo pipefail
           if grep -q 'golang-jwt' go.sum; then
-            echo "::error::golang-jwt has entered go.sum. The published VEX statement for CVE-2024-51744 claims component_not_present, which is no longer true on its face. VEX statement requires review before this can merge — see .vex/README.md." >&2
+            echo "::error::golang-jwt has entered go.sum. The published VEX statement for CVE-2024-51744 claims" \
+              "component_not_present, which is no longer true on its face; see .vex/README.md." >&2
             exit 1
           fi
           echo "VEX tripwire: golang-jwt absent from go.sum, as the published statement asserts."
@@ -167,9 +183,10 @@ jobs:
       - name: the rescan statement script
         run: bash bin/rescan-statement-test.sh
 
-      # The candidate's apks (before the amd64-only steps: lint and CodeQL leave files behind, and the build refuses a modified tree): this chip's, built with the code the release chain runs today, handed to the `candidate` job. Nothing is signed.
-      - name: install the pinned Go for the build
-        if: github.ref_name != 'main'
+      # This chip's apks, handed to the `candidate` job; nothing is signed. They are built before the amd64-only steps
+      # because lint and CodeQL leave files behind and the build refuses a modified tree.
+      - name: install the pinned Go (pinned by checksum)
+        if: github.ref_name != 'main' || matrix.chip == 'amd64'
         run: bash bin/install-scanner.sh go
       - name: install melange (pinned by checksum)
         if: github.ref_name != 'main'
@@ -193,7 +210,8 @@ jobs:
       # amd64 only from here
       - name: install golangci-lint (pinned)
         if: matrix.chip == 'amd64'
-        # golangci-lint v2.13.2's prebuilt binary reads export data up to version 4, and Go 1.27.2's compiler writes 5, so it is installed with `go install` under the CI Go
+        # The prebuilt golangci-lint binary reads export data up to version 4 and Go 1.27's compiler writes 5, so it is
+        # installed with `go install` under the CI Go.
         run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
       - name: golangci-lint (staticcheck, gofmt, goimports, md5/sha1 import ban)
         if: matrix.chip == 'amd64'
@@ -201,9 +219,6 @@ jobs:
           gobin="$(go env GOPATH)/bin"; export PATH="$gobin:$PATH"   # the program named literally
           golangci-lint config verify
           golangci-lint run ./...
-      - name: install the pinned Go (pinned by checksum)
-        if: matrix.chip == 'amd64'
-        run: bash bin/install-scanner.sh go
       - name: install govulncheck
         if: matrix.chip == 'amd64'
         run: bash bin/install-scanner.sh govulncheck
@@ -222,9 +237,10 @@ jobs:
         if: matrix.chip == 'amd64'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
-  # One image for both chips from the two chips' apks, scanned by Grype and OSV-Scanner (Amazon Inspector scans at release), then pushed to the private package with its git tag. Findings block at any severity,
-  # with the published VEX document the only exception; a scanner that cannot run is a failure, never a clean pass. Dependabot's push gets a read-only token, so its candidate is built and
-  # scanned and not pushed.
+  # One image for both chips from the two chips' apks, scanned by Grype and OSV-Scanner (Amazon Inspector scans at
+  # release), then pushed to the private package with its git tag. A finding blocks at any severity, the published VEX
+  # document the only exception; a scanner that cannot run is a failure, never a clean pass. A Dependabot push gets a
+  # read-only token, so its candidate is built and scanned and not pushed.
   candidate:
     name: candidate
     needs: build
@@ -257,7 +273,8 @@ jobs:
         run: bash bin/install-scanner.sh grype
       - name: install osv-scanner (pinned by checksum)
         run: bash bin/install-scanner.sh osv-scanner
-      # Each single-arch child is made into a docker-save tar of its own blobs, which both scanners read without a Docker daemon.
+      # Each single-arch child is made into a docker-save tar of its own blobs, which both scanners read without a
+      # Docker daemon.
       - name: make a tar of every variant and platform child
         run: |
           set -euo pipefail
@@ -273,38 +290,49 @@ jobs:
           done
           cat /tmp/refs.txt /tmp/arc/*.id
       - name: Grype scan every image tar and every archive
+        id: grype
         run: |
           set -euo pipefail
           grype db update >/dev/null 2>&1 || true
           echo "## Grype" >> "$GITHUB_STEP_SUMMARY"
-          g() { ./bin/grype-scan.sh "$1" "$2"; }
           rc=0   # a finding in one image must not hide the rest: every target is scanned
           while read -r ref; do
             tag="${ref##*:}"
             EXPECT_IMAGE_ID="$(awk '{print $4}' "/tmp/arc/${tag}.id")" \
-              g "docker-archive:/tmp/arc/${tag}.tar" "${tag}" || rc=1
+              ./bin/grype-scan.sh "docker-archive:/tmp/arc/${tag}.tar" "${tag}" || rc=1
           done < /tmp/refs.txt
-          for a in dist/*.tar.gz; do g "file:${a}" "${a#dist/}" || rc=1; done
+          for a in dist/*.tar.gz; do ./bin/grype-scan.sh "file:${a}" "${a#dist/}" || rc=1; done
           exit "$rc"
       - name: OSV-Scanner every image tar and the Go modules
+        # A Grype finding must not hide OSV's result; the push below still waits for both.
+        if: success() || steps.grype.outcome == 'failure'
         run: |
           set +e -uo pipefail   # every target is scanned before the verdict
           echo "## OSV-Scanner" >> "$GITHUB_STEP_SUMMARY"
           rc=0
-          o() { # <label> <variant> <platform> <image|source> <path>...: a finding the published VEX does not except fails; a scanner error or an empty inventory is a scan that did not run
+          report=/tmp/osv.json
+          # o <label> <variant> <platform> <image|source> <path>...: a finding the VEX does not except, a scanner error
+          # and an empty inventory (a scan that did not run) each fail the step.
+          o() {
             local label=$1 variant=$2 platform=$3 kind=$4 c n f flags=(); shift 4
             [ "$kind" != image ] || flags=(--archive)
-            osv-scanner scan "$kind" "${flags[@]}" --all-vulns --all-packages --format json "$@" > /tmp/osv.json; c=$?
-            n=$(jq '[.results[]?.packages[]?] | length' /tmp/osv.json 2>/dev/null) || n=0
-            f=$(jq '[.results[]?.packages[]?.vulnerabilities[]?] | length' /tmp/osv.json 2>/dev/null) || f=0
-            if [ "$c" -ne 0 ] && [ "$c" -ne 1 ]; then echo "::error::osv-scanner could not scan ${label} (exit ${c})" >&2; rc=2; return; fi
+            osv-scanner scan "$kind" "${flags[@]}" --all-vulns --all-packages --format json "$@" > "$report"; c=$?
+            n=$(jq '[.results[]?.packages[]?] | length' "$report" 2>/dev/null) || n=0
+            f=$(jq '[.results[]?.packages[]?.vulnerabilities[]?] | length' "$report" 2>/dev/null) || f=0
+            if [ "$c" -ne 0 ] && [ "$c" -ne 1 ]; then
+              echo "::error::osv-scanner could not scan ${label} (exit ${c})" >&2; rc=2; return
+            fi
             if [ "${n:-0}" -eq 0 ]; then echo "::error::osv-scanner found no packages in ${label}" >&2; rc=2; return; fi
             echo "- ${label}: ${n} packages, ${f} findings, exit ${c}" >> "$GITHUB_STEP_SUMMARY"
-            # osv-scanner can list a finding and still exit 0, and it cannot read VEX: any finding, or an exit 1, is judged against the published VEX, as at release (bin/check-scan.sh)
+            # osv-scanner can list a finding and still exit 0, and it cannot read VEX: any finding, or an exit 1, is
+            # judged against the published VEX, as at release (bin/check-scan.sh).
             if [ "$c" -eq 1 ] || [ "${f:-0}" -gt 0 ]; then
-              if ! python3 bin/check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json --report /tmp/osv.json ${variant:+--variant "$variant"} ${platform:+--platform "$platform"}; then
+              if ! python3 bin/check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json --report "$report" \
+                  ${variant:+--variant "$variant"} ${platform:+--platform "$platform"}; then
                 echo "::error::osv-scanner: ${label} has findings the published VEX does not except" >&2
-                jq -r '.results[]?.packages[]? | select((.vulnerabilities // []) | length > 0) | "  " + .package.name + "@" + .package.version + ": " + ([.vulnerabilities[].id] | join(" "))' /tmp/osv.json >&2
+                jq -r '.results[]?.packages[]? | select((.vulnerabilities // []) | length > 0)
+                  | "  " + .package.name + "@" + .package.version + ": " + ([.vulnerabilities[].id] | join(" "))' \
+                  "$report" >&2
                 [ "$rc" -eq 0 ] && rc=1
               fi
             fi
@@ -317,11 +345,14 @@ jobs:
           o "go.mod" "" "" source go.mod   # one call per module: a module with an empty inventory fails on its own
           o "tools/requirements/go.mod" "" "" source tools/requirements/go.mod
           exit "$rc"
-      # bin/check-fips.sh as it is, on this run's own images (REQ-REL-004-AC11): the -fips image must refuse a TLS 1.2 handshake without the Extended Master Secret (REQ-CHAIN-006-AC19). It needs docker, openssl and jq, which the runner has; the runner's own chip is the image it starts.
+      # bin/check-fips.sh on this run's own images (REQ-REL-004-AC11): the -fips image must refuse a TLS 1.2 handshake
+      # without the Extended Master Secret (REQ-CHAIN-006-AC19). It needs docker, openssl and jq, which the runner has,
+      # and starts the image of the runner's own chip.
       - name: the -fips image refuses a TLS 1.2 handshake without EMS
         run: |
           set -euo pipefail
-          jq -n --arg p "$(cat out/production.digest)" --arg f "$(cat out/fips.digest)" '{"image-production": $p, "image-fips": $f}' > "$RUNNER_TEMP/digests.json"
+          jq -n --arg p "$(cat out/production.digest)" --arg f "$(cat out/fips.digest)" \
+            '{"image-production": $p, "image-fips": $f}' > "$RUNNER_TEMP/digests.json"
           bash bin/check-fips.sh --images out --digests "$RUNNER_TEMP/digests.json" --out "$RUNNER_TEMP/fips-check"
       # The push comes last, after both scanners and the EMS check passed.
       - name: push the candidate images to the private package
@@ -334,23 +365,31 @@ jobs:
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
           skopeo copy --all "oci:out/production" "docker://${PACKAGE}:${version}"
           skopeo copy --all "oci:out/fips" "docker://${PACKAGE}:${version}-fips"
-      # The tag is made by the API for this run's commit, so no object is sent: a git push is refused when develop has moved on and the newer tip changed a workflow file (the job token has no `workflows` permission). The API create may be refused for the same reason: then the step passes with a notice if the branch has moved past this commit (Promote looks the tag up only on develop's head), and fails if the branch is still at this commit.
+      # The tag is made by the API for this run's commit, so no object is sent: a git push is refused when develop has
+      # moved on and the newer tip changed a workflow file (the job token has no `workflows` permission). The API create
+      # may be refused for the same reason: the step then passes with a notice if the branch has moved past this commit
+      # (Promote looks the tag up on develop's head only) and fails if the branch is still at this commit.
       - name: create the candidate's git tag
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$(bash .github/scripts/version.sh)
-          if ! out=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/$v" -f sha="$GITHUB_SHA" 2>&1); then
+          if ! out=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+              -f ref="refs/tags/$v" -f sha="$GITHUB_SHA" 2>&1); then
             case $out in *"Reference already exists"*) ;; *)
-              tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) || { echo "$out" >&2; exit 1; }
+              tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) \
+                || { echo "$out" >&2; exit 1; }
               [ "$tip" != "$GITHUB_SHA" ] || { echo "$out" >&2; exit 1; }
-              echo "::notice::tag $v not created: the create was refused ($out) and $GITHUB_REF_NAME has moved past $GITHUB_SHA"; exit 0 ;; esac
+              echo "::notice::tag $v not created: the create was refused ($out)" \
+                "and $GITHUB_REF_NAME has moved past $GITHUB_SHA"
+              exit 0 ;; esac
             have=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$v" --jq .object.sha)
             [ "$have" = "$GITHUB_SHA" ] || { echo "tag $v exists at $have, not $GITHUB_SHA" >&2; exit 1; }
           fi
 
-  # The required check of the merge: one per chip, green only when the chip's build and the candidate's scans are. Nothing runs here but the verdict. main never builds a candidate.
+  # The required check of the merge: one per chip, green only when the chip's build and the candidate's scans are.
+  # Nothing runs here but the verdict. main never builds a candidate.
   ci:
     name: ci (${{ matrix.chip }})
     needs: [build, candidate]
