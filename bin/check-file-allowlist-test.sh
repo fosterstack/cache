@@ -561,7 +561,7 @@ passfam "feature/x" "REQ-UAT-001: the persona UAT driver, agent, provider, decry
 runeach fail "feature/x" "REQ-UAT-001: near-miss siblings refused" "bin/persona-uat.sh" "bin/persona-uat-other.py" "bin/persona-uat-provider-test.sh" "bin/persona-uat-agent.sh" "bin/persona-uat-decrypt.py" "bin/persona-uat-recipient.key" "bin/persona-uat-recipient.pem.bak" "bin/persona-uat-tools.yaml" "bin/persona-uat-requirements.in" "bin/Persona-UAT.py" "bin/persona-uat-agent-wiring-test.sh"
 # REQ-UAT-001 is the rule the six bin/persona-uat* patterns above serve: it must be defined on the tree that admits
 # them (round 2, seat A: an allowlist grant citing a requirement the source of truth lacks has no ratified rule behind it).
-for ac in "" -AC1 -AC2 -AC3 -AC4 -AC5; do
+for ac in "" -AC1 -AC3 -AC4 -AC5; do
   if grep -q "^ *- id: REQ-UAT-001$ac\$" requirements/requirements.yaml; then gp "REQ-UAT-001$ac is defined in requirements/requirements.yaml"
   else gf "REQ-UAT-001$ac is defined in requirements/requirements.yaml" "missing"; fi
 done

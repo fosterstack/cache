@@ -46,7 +46,9 @@ import shlex as _shlex
 warnings.simplefilter("ignore")        # nothing but the fixed lines is ever printed: no interpreter warning either
 RC_PERSONAS = ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer")   # the release candidate runs these four; compliance-reviewer needs a signed, published image
 RELEASE_PERSONAS = ("compliance-reviewer",)   # the run a release tag starts runs this one, after the image is published
-RC_TAG = "rc"             # the tag the rc job pushed Build's image under on the runner's registry (persona-uat.yml); the on-call engineer's cluster holds it under that name
+# the tag the personas job of promote.yml pushed the candidate under on the runner's registry; the on-call engineer's
+# cluster holds it under that name
+RC_TAG = "rc"
 TOOLS_FOR = {"maven-jenkins-ci": ("jenkins", "gitlab-runner"), "on-call-engineer": ("kind",)}
 DIGEST_REF = re.compile(r"^[a-z0-9][^\s@]*@sha256:[0-9a-f]{64}$")
 TOOL_KEYS = ("capture", "cosign", "gitlab-runner", "gradle", "jenkins", "kind", "kubectl", "maven", "shell")

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-UAT-001-AC1, REQ-UAT-001-AC2, REQ-UAT-001-AC3, REQ-UAT-001-AC4, REQ-UAT-001-AC5
+# proves: REQ-UAT-001-AC1, REQ-UAT-001-AC3, REQ-UAT-001-AC4, REQ-UAT-001-AC5
 # The persona UAT driver (owner ratified Oct 3 and Oct 4; ops/docs/ratify/2026-10-02-owner-load.md point 9; amendments 0215 and 0216: RESULTS STAY PRIVATE, FLAG
 # DON'T BLOCK), proved against a STUB agent and a recording `docker`, `kind`, `kubectl`, `openssl` and `gh`, so no model credential, container or GitHub call is
 # needed. Each case runs the real driver and inspects what it DID: which containers it started (the image by digest, the pinned CI tools only for the persona that
