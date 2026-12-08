@@ -18,7 +18,7 @@ response.
 
 - **Dependencies** are kept on their latest versions.
 - **Operating-system packages** in our images are updated daily to their latest versions.
-- **A daily scan** checks the images of our latest release with five scanners: Grype, OSV-Scanner, Amazon Inspector, Docker Scout and Google Artifact Analysis. When a finding is real and an update fixes it, we ship the fix in a patch release. When it is real and no fix exists yet, or the image shows it does not apply, we publish a VEX statement that says so: a machine-readable note you can load into your own scanner. The statement ships with our next release.
+- **A daily scan** checks the images of our latest release with five scanners: Grype, OSV-Scanner, Amazon Inspector, Docker Scout and Google Artifact Analysis. When a finding is real and an update fixes it, we ship the fix in a patch release. When it is real and no fix exists yet, or the image shows it does not apply, we publish a VEX statement that says so: a machine-readable note you can load into your own scanner. The statement ships in a patch release.
 
 ## Known vulnerabilities
 
