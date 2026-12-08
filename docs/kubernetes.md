@@ -295,7 +295,7 @@ Use `secretKeyRef` as shown. An `envFrom` shortcut would create variables named 
 A pod can read a Secret only in its own namespace. If your runners run in a different namespace from the cache, create a Secret there with the same name, username and password. Replace `runners-ns` with your runners' namespace, and `gradle` and `CHANGE-ME` with the username and password in the server's Secret:
 
 ```sh
-kubectl -n runners-ns create secret generic fscache-auth --from-literal=username=gradle --from-literal=password=CHANGE-ME
+kubectl -n runners-ns create secret generic fscache-auth --from-literal=username='gradle' --from-literal=password='CHANGE-ME'
 ```
 
 When you change the password, change it in both Secrets. Then restart the cache and your runners, because a pod reads these values only when it starts.
