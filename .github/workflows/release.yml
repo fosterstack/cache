@@ -210,15 +210,12 @@ jobs:
             out/*.full.lock.json
             out/*-sbom
 
-  # The release images must be the candidate CI built and the personas tested, bit for bit (REQ-REL-017-AC9), then
-  # every scanner of the release (spec-v04-cicd, owner Dec 6): Amazon Inspector, Docker Scout and Google Artifact
-  # Analysis scan those images, and nothing is signed or published unless every scanner ran on its images and found
-  # nothing our OpenVEX file does not cover (bin/panel.py tally --gate). It runs no build code. Packages write pushes
-  # each layout to the private candidate registry by its digest; id-token reaches only the ScanSbom-only AWS role and
-  # Google's scanner identity, and the job holds no key of the release. Scout 1.26.0 ignores --vex-location on a
-  # local tar, so the gate filters every result against the OpenVEX itself. Google scans linux/amd64 only
-  # (scanner-panel rule 1). The environment agent holds the Docker Hub read token.
-  # the release build cannot reach this check, and the signer takes no build output
+  # The release images must be the candidate CI built and the personas tested, bit for bit (REQ-REL-017-AC9), and
+  # nothing is signed or published unless every release scanner ran on them and found nothing our OpenVEX file does
+  # not cover. It runs no build code and holds no key of the release; its identity token reaches only the
+  # ScanSbom-only AWS role and Google's scanner identity. Scout 1.26.0 ignores --vex-location on a local tar, so the
+  # gate filters every result against the OpenVEX itself. Google scans linux/amd64 only (scanner-panel rule 1).
+  # the release build cannot reach this check, and the scanners' sign-ins stay out of the job with the KMS key
   compare:
     needs: [verify, assemble]
     runs-on: ubuntu-24.04
@@ -364,7 +361,6 @@ jobs:
   # identity token in their environment (bin/witnessed.sh). One publication at a time: bin/release-publish.sh decides
   # :vX and :latest from the registry's tag list, so two runs must not interleave. A queued run waits and a running
   # one is never cancelled; a second queued run replaces the pending one, which ends cancelled.
-  # the only job with the KMS key
   sign-and-publish:
     needs: [verify, build, assemble, compare]
     if: ${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
