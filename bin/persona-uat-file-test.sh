@@ -19,7 +19,8 @@ import glob, json, os, re, sys, yaml
 tree = sys.argv[1]                                    # a repository root (the real one, or a scratch copy with one workflow edited)
 WF = os.path.join(tree, ".github/workflows")
 CRON = "43 6 * * 1"                                  # the old Monday persona cron: no file has it any more
-ALLOWED_SECRETS = {"ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID", "ANTHROPIC_WORKSPACE_ID", "PERSONA_UAT_MODEL", "PERSONA_UAT_COMPLIANCE_MODEL"}
+ALLOWED_SECRETS = {"ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID",
+                   "ANTHROPIC_WORKSPACE_ID", "PERSONA_UAT_MODEL"}
 def load(p): return yaml.load(open(p), Loader=yaml.BaseLoader)
 bad = []
 # the other files: no persona job, no persona environment

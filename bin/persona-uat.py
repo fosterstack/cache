@@ -10,7 +10,7 @@ endpoint (the image's request counter), and writes ONE encrypted artifact per pe
 
   persona-uat.py --mode rc --image REF@sha256:... --repo DIR --out DIR --tools FILE [--docker CMD] [--recipient CERT]
                  --agent CMD [--port N] [--ready-timeout S] [--agent-timeout S]
-  env PERSONA_UAT_MODEL, PERSONA_UAT_COMPLIANCE_MODEL (required; no built-in default), PERSONA_UAT_TOKEN_BUDGET (default 400000)
+  env PERSONA_UAT_MODEL (required; no built-in default), PERSONA_UAT_TOKEN_BUDGET (default 400000)
 
 Results are private (this repository is public; job logs and artifacts are public): the only output is one
 `persona-uat: <persona|overall>: pass|fail` line per persona and overall, on stdout and in GITHUB_STEP_SUMMARY. Each persona's
@@ -44,7 +44,8 @@ import uuid
 import shlex as _shlex
 
 warnings.simplefilter("ignore")        # nothing but the fixed lines is ever printed: no interpreter warning either
-RC_PERSONAS = ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer")   # the release candidate runs these four
+# the release candidate runs these four
+RC_PERSONAS = ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer")
 # the tag the personas job of promote.yml pushed the candidate under on the runner's registry; the on-call engineer's
 # cluster holds it under that name
 RC_TAG = "rc"
@@ -1415,7 +1416,8 @@ OBSERVED_LABEL = "Hosts observed on the network (DNS names and connection destin
 ADDR_LABEL = "Addresses observed with no DNS name in the capture (flagged):"
 NO_OBSERVED = "No outside hosts observed on the network."
 def env_limits_line():
-    return "Environment limits of this run (reported as friction, never blocking): " + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", LIMITS))
+    return ("Environment limits of this run (reported as friction, never blocking): "
+            + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", LIMITS)))
 COUNTER_GUARANTEE = ("Counter guarantee: this persona ran against its OWN fresh container of the image under test, published on a host port of its own, and its request counter "
                      "was read from that container only, at its start and again at its end, each time once it had been unchanged for 3 seconds (the closing reading after its processes and "
                      "action containers were removed); the container was removed afterwards, so a request of an earlier persona can only land "
@@ -1491,11 +1493,9 @@ def parse_args():
 
 
 def configure(a):
-    models = {}
-    for var in ("PERSONA_UAT_MODEL", "PERSONA_UAT_COMPLIANCE_MODEL"):
-        if not os.environ.get(var):
-            raise Refuse("%s is not set (the owner sets the model; there is no default)" % var)
-        models[var] = os.environ[var]
+    model = os.environ.get("PERSONA_UAT_MODEL")
+    if not model:
+        raise Refuse("PERSONA_UAT_MODEL is not set (the owner sets the model; there is no default)")
     raw = os.environ.get("PERSONA_UAT_TOKEN_BUDGET", "")
     if raw == "":
         budget = DEFAULT_BUDGET
@@ -1522,7 +1522,7 @@ def configure(a):
         raise Refuse("--recipient is not readable")
     if "PRIVATE KEY" in cert or "BEGIN CERTIFICATE" not in cert:
         raise Refuse("--recipient is not a certificate (a private key is never accepted)")
-    return models, budget, tools
+    return model, budget, tools
 
 
 STATE = {}        # what the last-resort handler needs to write the encrypted reports of what is known: filled by _main as soon as it is known
@@ -1647,7 +1647,7 @@ def _main():
     ACTIVE[:] = RC_PERSONAS
     rc_ref = a.image.split("@")[0] + ":" + RC_TAG
     try:
-        models, budget, tools = configure(a)
+        model, budget, tools = configure(a)
     except Refuse as e:
         log("refused: %s" % e)
         return 2
@@ -1660,7 +1660,7 @@ def _main():
     out_dir = os.path.abspath(a.out)
     os.makedirs(out_dir, exist_ok=True)
     STATE.update(out_dir=out_dir, recipient=a.recipient)
-    secrets = [v for v in models.values() if len(v) >= 4]
+    secrets = [model] if len(model) >= 4 else []
     run_id = os.environ.get("GITHUB_RUN_ID") or "local"
 
     results = {}        # persona -> {"verdict", "findings", "tokens", "capped"}
@@ -1756,7 +1756,9 @@ def _main():
                 findings.append({"kind": "blocking", "text": extra_blocking})
             elif not proven:
                 # no proof of exercising the RC image blocks the persona whatever else it reported (friction stays information, and stays in the report)
-                findings.append({"kind": "blocking", "text": "the persona did not exercise the image under test: the endpoint was never exercised (its request counter did not move during this persona's run)"})
+                findings.append({"kind": "blocking", "text": (
+                    "the persona did not exercise the image under test: the endpoint was never exercised "
+                    "(its request counter did not move during this persona's run)")})
             capped = tokens >= budget
             verdict = "blocking" if any(f["kind"] == "blocking" for f in findings) else ("friction" if findings else "pass")
             hosts, bad, fl = hosts_of(answer.get("commands", []))
@@ -1911,8 +1913,9 @@ def _main():
                     continue
                 request = {
                     "docs_dir": sandbox, "endpoint": "http://endpoint:8080", "image": a.image,
-                    "instructions": (RC_ON_CALL % rc_ref if persona == "on-call-engineer" else INSTRUCTIONS[persona]) + " " + env_limits() + CLASSIFY_TAIL,
-                    "model": models["PERSONA_UAT_MODEL"],
+                    "instructions": (RC_ON_CALL % rc_ref if persona == "on-call-engineer"
+                                     else INSTRUCTIONS[persona]) + " " + CLASSIFY,
+                    "model": model,
                     "persona": persona, "token_budget": budget, "tools": req_tools,
                 }
                 try:
