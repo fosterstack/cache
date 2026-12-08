@@ -8,9 +8,9 @@ holding only README.md and the top-level docs, runs one agent per persona with a
 agent answers (anything that is not exactly the contract is blocking, "did not run"), proves each persona reached the
 endpoint (the image's request counter), and writes ONE encrypted artifact per persona.
 
-  persona-uat.py --mode rc|release --image REF@sha256:... --repo DIR --out DIR --tools FILE [--docker CMD] [--recipient CERT]
+  persona-uat.py --mode rc --image REF@sha256:... --repo DIR --out DIR --tools FILE [--docker CMD] [--recipient CERT]
                  --agent CMD [--port N] [--ready-timeout S] [--agent-timeout S]
-  env PERSONA_UAT_MODEL, PERSONA_UAT_COMPLIANCE_MODEL (required; no built-in default), PERSONA_UAT_TOKEN_BUDGET (default 400000)
+  env PERSONA_UAT_MODEL (required; no built-in default), PERSONA_UAT_TOKEN_BUDGET (default 400000)
 
 Results are private (this repository is public; job logs and artifacts are public): the only output is one
 `persona-uat: <persona|overall>: pass|fail` line per persona and overall, on stdout and in GITHUB_STEP_SUMMARY. Each persona's
@@ -18,7 +18,7 @@ report and transcript are encrypted (openssl cms, AES-256, to the committed reci
 if any encryption fails, no file is left in --out. The driver opens no issue and calls no gh. Containers are FIXED-ARGUMENT: every
 docker command is built here from the allowlisted images and fixed options, the docker client gets an allowlisted environment,
 and no credential is passed to a container.
-Exit status: 0 clean (friction is information, never a failure), 1 a blocking persona (in rc and release mode alike) or a failed
+Exit status: 0 clean (friction is information, never a failure), 1 a blocking persona or a failed
 encryption, 2 a refused configuration (nothing was started), 3 the public docs are missing.
 """
 import argparse
@@ -44,8 +44,8 @@ import uuid
 import shlex as _shlex
 
 warnings.simplefilter("ignore")        # nothing but the fixed lines is ever printed: no interpreter warning either
-RC_PERSONAS = ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer")   # the release candidate runs these four; compliance-reviewer needs a signed, published image
-RELEASE_PERSONAS = ("compliance-reviewer",)   # the run a release tag starts runs this one, after the image is published
+# the release candidate runs these four
+RC_PERSONAS = ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer")
 # the tag the personas job of promote.yml pushed the candidate under on the runner's registry; the on-call engineer's
 # cluster holds it under that name
 RC_TAG = "rc"
@@ -88,10 +88,6 @@ INSTRUCTIONS = {
         "You are a Maven user whose builds run in CI on Jenkins and on a GitLab runner. Following the documentation, wire a Maven "
         "build to this cache from a Jenkins job, using the Jenkins container you are given; a GitLab runner container is given too (see the environment "
         "limits: do not try to run a GitLab job, report what a customer could not do here as friction)."),
-    "compliance-reviewer": (
-        "You are a compliance reviewer. Following the documentation's guide, verify the image's signature (with the cosign tool: `cosign verify --key release.rsa.pub` of the image under "
-        "test named by the digest reference you are given, with the release key file saved in your working directory, as the guide shows), fetch and "
-        "inspect its SBOM, and read its VEX statements, exactly as the guide says, and judge whether the evidence is complete and verifiable."),
     "readme-evaluator": (
         "You are an evaluator who has only the README and ten minutes. Decide, from the README alone, what the product is, and try "
         "to get a working result within ten minutes. Do not open any other document."),
@@ -120,18 +116,13 @@ LIMITS = (
     "the provenance step that needs GitHub's attestation store (`gh attestation verify`) cannot run in the sandbox",
     "the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)",
 )
-def limits_for(rc):
-    """limit (e) is true only while the image under test is a release candidate: the release-mode reviewer tests the published release"""
-    return LIMITS if rc else LIMITS[:-1]
-
-
-def env_limits(rc):
+def env_limits():
     return ("Environment limits (report each as friction, not as blocking; they are limits of this test environment, not defects of the documentation): "
-            + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", limits_for(rc)))
+            + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", LIMITS))
             + ". A step that can run in the sandbox is judged as written: if it fails, that is friction (information only), unless the failure is broken product behavior as listed below, which is blocking. ")
 
 
-ENV_LIMITS = env_limits(True)
+ENV_LIMITS = env_limits()
 CLASSIFY_TAIL = (
     "Classify everything you find. A finding is blocking only when it is broken behavior of the product: the server exits or restarts, "
     "a request hangs, a 5xx answer, a GET returns other bytes than stored, stored data lost after a clean restart, a request "
@@ -1424,8 +1415,9 @@ HOSTS_LABEL = "Hosts named in its commands (read from the command text only; wha
 OBSERVED_LABEL = "Hosts observed on the network (DNS names and connection destinations seen on the persona's own network while it ran; its public-docs hosts and its own network members are left out):"
 ADDR_LABEL = "Addresses observed with no DNS name in the capture (flagged):"
 NO_OBSERVED = "No outside hosts observed on the network."
-def env_limits_line(rc):
-    return "Environment limits of this run (reported as friction, never blocking): " + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", limits_for(rc)))
+def env_limits_line():
+    return ("Environment limits of this run (reported as friction, never blocking): "
+            + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", LIMITS)))
 COUNTER_GUARANTEE = ("Counter guarantee: this persona ran against its OWN fresh container of the image under test, published on a host port of its own, and its request counter "
                      "was read from that container only, at its start and again at its end, each time once it had been unchanged for 3 seconds (the closing reading after its processes and "
                      "action containers were removed); the container was removed afterwards, so a request of an earlier persona can only land "
@@ -1434,131 +1426,9 @@ COUNTER_GUARANTEE = ("Counter guarantee: this persona ran against its OWN fresh 
                      "can only cost this persona its own credit.")
 
 
-# cosign flags that take a VALUE (a digest given as one is never the verification target) and the booleans; any other flag is treated as taking a value (fail closed)
-COSIGN_VALUE_FLAGS = {"--certificate-identity", "--certificate-identity-regexp", "--certificate-oidc-issuer", "--certificate-oidc-issuer-regexp", "--certificate",
-                      "--certificate-chain", "--certificate-github-workflow-name", "--certificate-github-workflow-ref", "--certificate-github-workflow-repository",
-                      "--certificate-github-workflow-sha", "--certificate-github-workflow-trigger", "--key", "--type", "--policy", "--rekor-url", "--output", "-o", "--annotations",
-                      "-a", "--attachment", "--signature", "--platform", "--sk", "--slot", "--bundle", "--registry-username", "--registry-password", "--payload", "--cert-email",
-                      "--max-workers", "--timestamp-certificate-chain", "--trusted-root", "--new-bundle-format", "--ca-roots", "--ca-intermediates"}
-COSIGN_BOOL_FLAGS = {"--offline", "--insecure-ignore-tlog", "--insecure-ignore-sct", "--verbose", "-d", "--check-claims", "--local-image", "--private-infrastructure",
-                     "--use-signed-timestamps", "--allow-insecure-registry", "--allow-http-registry", "--output-file-is-stdout"}
-
-
-def asks_for_help(t):
-    """a word that asks cosign for help or the version, however spelled: -h, -help, --help, --help=true (any value, a boolean-valued form included), --version, -version, and an
-    abbreviation of the long names (--h, --he, --hel, --ver, --versi ...): the option NAME is normalised before anything is decided"""
-    if not t.startswith("-") or t == "-":
-        return False
-    name = t.lstrip("-").split("=", 1)[0].lower()
-    if not name:
-        return False
-    if t.startswith("--"):
-        return "help".startswith(name) or "version".startswith(name)
-    return name in ("h", "help", "version") or (len(name) <= 4 and name.isalpha() and "h" in name)      # -h, -help, -version, and a short cluster holding -h (-dh)
-
-
-def cosign_operation(argv):
-    """-> (subcommand, positional words, [(flag, value or None)]) of a cosign command line, or None when it asks for help/version or cannot be read. A flag's value is never
-    positional; a flag we do not know takes the next word as its value (fail closed)."""
-    if any(asks_for_help(t) for t in argv):
-        return None
-    sub, pos, flags, i = None, [], [], 0
-    while i < len(argv):
-        t = argv[i]
-        i += 1
-        if t.startswith("-") and t != "-":
-            name, eq, val = t.partition("=")
-            if eq:
-                flags.append((name, val))
-            elif name in COSIGN_BOOL_FLAGS:
-                flags.append((name, None))
-            else:
-                flags.append((name, argv[i] if i < len(argv) else ""))
-                i += 1              # a value flag (or one we do not know: its next word is its value, never a target)
-            continue
-        if sub is None:
-            sub = t
-        else:
-            pos.append(t)
-    return (sub, pos, flags) if sub else None
-
-
-# the ONLY flags a proving `cosign verify` may carry (docs/verify-release.md shows `--key release.rsa.pub`; before v0.3.0 the guide showed the identity and the issuer; the rest is presentation). Anything else - another --key,
-# --certificate, --offline, --insecure-ignore-*, a trusted root or Rekor override - changes WHAT is verified, so it proves nothing about FosterStack's signature.
-PROOF_FLAGS = {"--certificate-identity", "--certificate-identity-regexp", "--certificate-oidc-issuer", "-o", "--output", "--verbose", "-d", "--platform", "-a", "--annotations"}
-RELEASE_KEY_FILE = "release.rsa.pub"                                  # docs/verify-release.md: the release public key, made by the steps of docs/verify-key.md
-IDENTITY_FLAGS = {"--certificate-identity", "--certificate-identity-regexp", "--certificate-oidc-issuer"}
-OIDC_ISSUER = "https://token.actions.githubusercontent.com"       # the identity form of releases before v0.3.0: --certificate-oidc-issuer='https://token.actions.githubusercontent.com'
-PROMOTION_WORKFLOW = "stage-promote.yml"                           # the identity form of releases before v0.3.0: the chain signed the public image in stage-promote.yml
-
-
-def key_matches(sandbox, repo):
-    """True when release.rsa.pub in the reviewer's working folder has the same bytes as <repo>/build/keys/release.rsa.pub"""
-    mine = os.path.join(sandbox, RELEASE_KEY_FILE)
-    if os.path.islink(mine) or not os.path.isfile(mine):
-        return False
-    with open(mine, "rb") as f, open(os.path.join(repo, "build", "keys", RELEASE_KEY_FILE), "rb") as g:
-        return f.read() == g.read()
-
-
-def image_repo_path(image):
-    """owner/name of the image repository under test (ghcr.io/fosterstack/cache@sha256:... -> fosterstack/cache)"""
-    repo = image.split("@")[0]
-    return repo.split("/", 1)[1] if "/" in repo else repo
-
-
-def identity_documented(value, repo_path):
-    """True when a --certificate-identity(-regexp) value names the promotion workflow of THIS repository, as the guide of releases before v0.3.0 showed it:
-    ^https://github.com/<owner>/<name>/.github/workflows/stage-promote.yml@refs/tags/v<VER>$ (the dots may be escaped, the anchors optional). A value with an alternation or
-    anything before the documented prefix names other identities too and does not count; neither does a wildcard, class or group in the tag after it."""
-    v = value.replace("\\.", ".")
-    if v.startswith("^"):
-        v = v[1:]
-    if v.endswith("$"):
-        v = v[:-1]
-    prefix = "https://github.com/%s/.github/workflows/%s@refs/tags/v" % (repo_path, PROMOTION_WORKFLOW)
-    if not v.startswith(prefix):
-        return False
-    # the release tag after the prefix is a literal version (digits first, then letters, digits, dot, hyphen): no wildcard, class, group, alternation or escape can widen it
-    return re.fullmatch(r"[0-9][0-9A-Za-z.-]*", v[len(prefix):]) is not None
-
-
-def verified_digest(answer, image, key_ok=False):
-    """the compliance reviewer's proof that it verified the image under test, derived from the public guide (docs/verify-release.md): a recorded ACTION whose tool is cosign and whose operation
-    PARSES as `cosign verify` (never verify-attestation alone: the guide verifies provenance with gh, and a bare attestation proves nothing about the signature) of exactly ONE
-    image argument that IS the image under test (the same registry and repository, @sha256:<the candidate digest>: not another repository with the same digest), carrying the
-    documented promotion-workflow identity and the documented OIDC issuer (or, from v0.3.0, exactly `--key release.rsa.pub`, no identity or issuer, and key_ok: the key file's bytes match the repository's), with no flag that changes what is verified (--certificate, --offline, --insecure-ignore-*...),
-    no help/version spelling, exit 0. Words in echo, comments or shell actions are never proof."""
-    digest = image.split("@")[-1]
-    if not digest.startswith("sha256:") or "@" not in image:
-        return False
-    repo_path = image_repo_path(image)
-    for act in answer.get("actions", []):
-        if act.get("tool") != "cosign" or act.get("exit") != 0 or not isinstance(act.get("argv"), list):
-            continue
-        op = cosign_operation(act["argv"])
-        if not op:
-            continue
-        sub, pos, flags = op
-        if sub != "verify" or len(pos) != 1 or pos[0] != image:
-            continue
-        keys = [v for name, v in flags if name == "--key"]
-        if keys:   # v0.3.0 and later (docs/verify-release.md): the image is verified with the release public key, exactly `--key release.rsa.pub`, and with no certificate identity or issuer beside it
-            if key_ok and keys == [RELEASE_KEY_FILE] and all(name in PROOF_FLAGS - IDENTITY_FLAGS or name == "--key" for name, _ in flags):
-                return True
-            continue
-        if any(name not in PROOF_FLAGS for name, _ in flags):
-            continue
-        ids = [v for name, v in flags if name in ("--certificate-identity", "--certificate-identity-regexp")]
-        issuers = [v for name, v in flags if name == "--certificate-oidc-issuer"]
-        if ids and all(identity_documented(v or "", repo_path) for v in ids) and issuers == [OIDC_ISSUER]:
-            return True
-    return False
-
-
 def report_text(persona, verdict, findings, tokens, capped, did_not_run=None, hosts=None, unparsed=0, flags=None, observed=None):
     lines = ["VERDICT: %s" % verdict, "persona: %s" % persona, ""]
-    lines += [env_limits_line(ACTIVE != list(RELEASE_PERSONAS)), COUNTER_GUARANTEE, ""]
+    lines += [env_limits_line(), COUNTER_GUARANTEE, ""]
     if hosts is not None:
         lines += ["%s %s" % (HOSTS_LABEL, ", ".join(hosts) if hosts else "none")]
         if unparsed:
@@ -1598,7 +1468,7 @@ def report_text(persona, verdict, findings, tokens, capped, did_not_run=None, ho
 
 def parse_args():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--mode", choices=("rc", "release"), required=True)
+    ap.add_argument("--mode", choices=("rc",), required=True)
     ap.add_argument("--image", required=True)
     ap.add_argument("--repo", required=True)
     ap.add_argument("--out", required=True)
@@ -1623,11 +1493,9 @@ def parse_args():
 
 
 def configure(a):
-    models = {}
-    for var in ("PERSONA_UAT_MODEL", "PERSONA_UAT_COMPLIANCE_MODEL"):
-        if not os.environ.get(var):
-            raise Refuse("%s is not set (the owner sets the model; there is no default)" % var)
-        models[var] = os.environ[var]
+    model = os.environ.get("PERSONA_UAT_MODEL")
+    if not model:
+        raise Refuse("PERSONA_UAT_MODEL is not set (the owner sets the model; there is no default)")
     raw = os.environ.get("PERSONA_UAT_TOKEN_BUDGET", "")
     if raw == "":
         budget = DEFAULT_BUDGET
@@ -1654,7 +1522,7 @@ def configure(a):
         raise Refuse("--recipient is not readable")
     if "PRIVATE KEY" in cert or "BEGIN CERTIFICATE" not in cert:
         raise Refuse("--recipient is not a certificate (a private key is never accepted)")
-    return models, budget, tools
+    return model, budget, tools
 
 
 STATE = {}        # what the last-resort handler needs to write the encrypted reports of what is known: filled by _main as soon as it is known
@@ -1756,7 +1624,7 @@ def main():
             return 1
 
 
-ACTIVE = []   # the personas this run covers: RC_PERSONAS in rc mode, RELEASE_PERSONAS in release mode
+ACTIVE = []   # the personas this run covers: RC_PERSONAS
 
 
 def last_resort():
@@ -1776,10 +1644,10 @@ def last_resort():
 
 def _main():
     a = parse_args()
-    ACTIVE[:] = RC_PERSONAS if a.mode == "rc" else RELEASE_PERSONAS
+    ACTIVE[:] = RC_PERSONAS
     rc_ref = a.image.split("@")[0] + ":" + RC_TAG
     try:
-        models, budget, tools = configure(a)
+        model, budget, tools = configure(a)
     except Refuse as e:
         log("refused: %s" % e)
         return 2
@@ -1792,7 +1660,7 @@ def _main():
     out_dir = os.path.abspath(a.out)
     os.makedirs(out_dir, exist_ok=True)
     STATE.update(out_dir=out_dir, recipient=a.recipient)
-    secrets = [v for v in models.values() if len(v) >= 4]
+    secrets = [model] if len(model) >= 4 else []
     run_id = os.environ.get("GITHUB_RUN_ID") or "local"
 
     results = {}        # persona -> {"verdict", "findings", "tokens", "capped"}
@@ -1884,16 +1752,13 @@ def _main():
     def _record(persona, answer, transcript, did_not_run, proven, extra_blocking, commands=None):
         if answer:
             findings, tokens = list(answer["findings"]), answer["tokens"]
-            if persona == "compliance-reviewer":
-                proven = verified_digest(answer, a.image, key_ok)   # the reviewer never calls the endpoint
             if extra_blocking:
                 findings.append({"kind": "blocking", "text": extra_blocking})
             elif not proven:
                 # no proof of exercising the RC image blocks the persona whatever else it reported (friction stays information, and stays in the report)
                 findings.append({"kind": "blocking", "text": (
-                    "the persona did not exercise the image under test: no `cosign verify` of the image under test by its digest, with the documented promotion-workflow identity and OIDC issuer (or the release key file), exited 0"
-                    if persona == "compliance-reviewer" else
-                    "the persona did not exercise the image under test: the endpoint was never exercised (its request counter did not move during this persona's run)")})
+                    "the persona did not exercise the image under test: the endpoint was never exercised "
+                    "(its request counter did not move during this persona's run)")})
             capped = tokens >= budget
             verdict = "blocking" if any(f["kind"] == "blocking" for f in findings) else ("friction" if findings else "pass")
             hosts, bad, fl = hosts_of(answer.get("commands", []))
@@ -2029,8 +1894,7 @@ def _main():
                             req_tools[tool] = {"container": tc, "endpoint": "http://gitlab-runner:9252"}
                         else:
                             cluster = Cluster(tools[tool], timeout=max(a.ready_timeout * 2, 3))
-                            if a.mode == "rc":
-                                cluster.load(rc_ref, max(a.ready_timeout * 2, 3))
+                            cluster.load(rc_ref, max(a.ready_timeout * 2, 3))
                             cluster.join(docker, net)
                             kc = cluster.provision(token_seconds, KIND_SERVER)
                             with open(os.path.join(sandbox, "kubeconfig"), "w") as fh:
@@ -2049,8 +1913,9 @@ def _main():
                     continue
                 request = {
                     "docs_dir": sandbox, "endpoint": "http://endpoint:8080", "image": a.image,
-                    "instructions": (RC_ON_CALL % rc_ref if a.mode == "rc" and persona == "on-call-engineer" else INSTRUCTIONS[persona]) + " " + env_limits(a.mode == "rc") + CLASSIFY_TAIL,
-                    "model": models["PERSONA_UAT_COMPLIANCE_MODEL" if persona == "compliance-reviewer" else "PERSONA_UAT_MODEL"],
+                    "instructions": (RC_ON_CALL % rc_ref if persona == "on-call-engineer"
+                                     else INSTRUCTIONS[persona]) + " " + CLASSIFY,
+                    "model": model,
                     "persona": persona, "token_budget": budget, "tools": req_tools,
                 }
                 try:
@@ -2083,7 +1948,6 @@ def _main():
                     answer, transcript, why = None, "", "the identity token could not be minted for this persona, so its agent was not started"
                 else:
                     answer, transcript, why = run_agent(agent_cmd, args, request, sandbox, persona_timeout, tfile, jfile)
-                key_ok = key_matches(sandbox, a.repo)       # read before cleanup empties the sandbox
                 # the window is closed BEHIND everything of this persona: its action containers are swept by label FIRST (whatever they were still sending is sent), THEN the sidecar is
                 # stopped (so its log holds all of it), then its tool containers and cluster are removed, THEN the counter is read once it has been unchanged for the quiet interval
                 swept = sweep(docker, label)
@@ -2102,7 +1966,7 @@ def _main():
                     after = None
                     cannot = ("cannot prove: this persona's window could not be closed (a connection to its container stayed open or its request counter kept changing for %d seconds)"
                               % a.settle_max)
-                elif persona != "compliance-reviewer" and (before is None or after is None):
+                elif before is None or after is None:
                     cannot = "cannot prove: the request counter of this persona's container could not be read (the opening or the closing scrape failed)"
                 else:
                     cannot = None

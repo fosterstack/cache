@@ -173,15 +173,13 @@ ALLOW_PATTERNS=(
   '^\.github/agent/tests/fixtures/image-publishers/[A-Za-z0-9._-]+\.json$'
   # the hash-pinned, test-only requirements (PyYAML for the pin tests)
   '^\.github/agent/test-requirements\.txt$'
-  # pip itself, pinned and hash-checked for CI (REQ-SUP-001-AC13); one requirement, bumped by the pip
+  # pip itself, pinned and hash-checked; one requirement, bumped by the pip
   # ecosystem in dependabot.yml.
   '^\.github/agent/pip-requirements\.txt$'
 
-  # Test inputs under .github/agent/fixtures: recorded advisory JSON, and the vendored pure-Python PyYAML (with its LICENSE),
-  # the test-owned YAML reader; the tiny Go modules that produced the real govulncheck fixtures.
+  # Test inputs under .github/agent/fixtures: recorded advisory JSON, and the tiny Go modules that produced the real
+  # govulncheck fixtures.
   '^\.github/agent/fixtures/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.json$'
-  '^\.github/agent/fixtures/testlib/pyyaml/[A-Za-z0-9._-]+\.py$'
-  '^\.github/agent/fixtures/testlib/pyyaml/LICENSE$'
   # The fixture modules are stored ENTIRELY as .fixture files — go.mod.fixture / go.sum.fixture
   # AND the sources as *.go.fixture — and materialized into a throwaway temp module at test time
   # (.github/agent/tests/govulncheck-fixtures-test.sh). Storing go.mod/go.sum would re-index the deliberate

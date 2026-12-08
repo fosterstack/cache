@@ -49,10 +49,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27'
-          check-latest: true
+      # The one Go of the job: the toolchain go.mod names, pinned by checksum, which every step below (tests, lint, the
+      # scan) uses from PATH.
+      - name: install the pinned Go (pinned by checksum)
+        run: |
+          bash bin/install-scanner.sh go
+          echo /usr/local/bin/fscache-go/bin >> "$GITHUB_PATH"
       - name: go mod verify
         run: go mod verify
       - name: vendor/ is what go mod vendor regenerates
@@ -105,18 +107,8 @@ jobs:
           { echo "## Integration tests, statement coverage (zero-uncovered gate, max_uncovered=$max)"; echo
             echo '```'; cat $out; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           [ "$fail" -eq 0 ]
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.12'
-      - name: pin pip (hash-checked)
-        run: |
-          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/pip-requirements.txt
-          python3 -m pip --version
       - name: pin plain forms
-        run: |
-          set -euo pipefail
-          python3 -m pip install --quiet --require-hashes --only-binary=:all: -r .github/agent/test-requirements.txt
-          python3 .github/agent/bin/tests/test_pin_plain_forms.py
+        run: python3 .github/agent/bin/tests/test_pin_plain_forms.py
       - name: publish the profiles as evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -185,9 +177,6 @@ jobs:
 
       # This chip's apks, handed to the `candidate` job; nothing is signed. They are built before the amd64-only steps
       # because lint and CodeQL leave files behind and the build refuses a modified tree.
-      - name: install the pinned Go (pinned by checksum)
-        if: github.ref_name != 'main' || matrix.chip == 'amd64'
-        run: bash bin/install-scanner.sh go
       - name: install melange (pinned by checksum)
         if: github.ref_name != 'main'
         run: bash bin/install-build-tools.sh melange

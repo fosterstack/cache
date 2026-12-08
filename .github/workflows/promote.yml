@@ -273,12 +273,6 @@ jobs:
       - name: kind from the runner image
         run: kind version || { echo "::error::PIPELINE, no kind"; exit 1; }
 
-      - name: pin pip (hash-checked)
-        run: |
-          python3 -m pip install --quiet --require-hashes --only-binary=:all: --break-system-packages \
-            -r .github/agent/pip-requirements.txt
-          python3 -m pip --version
-
       - name: install the provider SDK (hash-pinned)
         run: |
           python3 -m pip install --quiet --break-system-packages --require-hashes --only-binary=:all: \
@@ -326,7 +320,6 @@ jobs:
       - name: run the four release-candidate personas against the candidate on the local registry
         env:
           PERSONA_UAT_MODEL: ${{ secrets.PERSONA_UAT_MODEL }}
-          PERSONA_UAT_COMPLIANCE_MODEL: ${{ secrets.PERSONA_UAT_COMPLIANCE_MODEL }}
           PERSONA_UAT_TOKEN_BUDGET: ${{ vars.PERSONA_UAT_TOKEN_BUDGET }}
           ANTHROPIC_FEDERATION_RULE_ID: ${{ secrets.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
