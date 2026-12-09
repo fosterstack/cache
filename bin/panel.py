@@ -381,8 +381,9 @@ def tally(root, vexidx, dirs, expected=None):
                 if purl and not purl_ok(purl):
                     purl = None           # a package URL outside the verdict's grammar is dropped, never written (the finding still counts)
                 filtered_here = s in FILTER_HERE or (gate and s == "scout")
-                if filtered_here and _gate.covered(vexidx[img], vid, (name.lower(), ver), typ=typ,
-                                                   fixed=extra.get("fixed_version")):
+                if filtered_here and any(
+                        _gate.covered(vexidx[img], i, (name.lower(), ver), typ=typ, fixed=extra.get("fixed_version"))
+                        for i in [vid] + list(extra.get("aliases") or [])):
                     covered_log.append({"image": img, "scanner": s, "id": vid, "package": name, "version": ver,
                                         "severity": extra.get("severity"), "fixed_version": extra.get("fixed_version"),
                                         "aliases": list(extra.get("aliases") or [])})

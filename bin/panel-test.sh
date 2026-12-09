@@ -779,6 +779,43 @@ check("AC19: that Scout-only covered finding is listed in vex_covered with scann
 novex_ = os.path.join(tempfile.mkdtemp(), "novex.json"); json.dump({"@context": "x", "statements": []}, open(novex_, "w"))
 rc_, o_ = cli(["tally", "--in", d_, "--vex", novex_] + GATE + ["--out", tempfile.mkdtemp()])
 check("AC19: the same Scout-only finding with a VEX that does not cover it -> exit 1 with --gate", rc_ == 1 and "Traceback" not in o_, (rc_, o_[-200:]))
+# --- AC19: a finding is covered when its id or any alias is covered (Scout lists a GHSA first and the CVE second)
+def alias_vex(name, pkg, vid, ver="1.37.0"):
+    f = os.path.join(tempfile.mkdtemp(), "alias.json")
+    json.dump({"@context": "x", "statements": [{"vulnerability": {"name": vid}, "status": "not_affected",
+        "justification": "component_not_present",
+        "products": [{"@id": R + "&variant=production&arch=amd64",
+                      "subcomponents": [{"@id": "pkg:generic/%s@%s" % (pkg, ver)}]}]}]}, open(f, "w"))
+    return f
+def alias_gate(scanner, ids, vexfile, pkg="busybox"):
+    """gate exit, vex_covered ids, finding ids for a production-amd64 busybox finding of `scanner` with these ids"""
+    r = tree(skip=("grype",)); d = os.path.join(r, scanner, "production-amd64")
+    if scanner == "scout":
+        W(d, "cves.json", {"vulnerabilities": [{"identifiers": [{"type": "x", "value": i} for i in ids],
+            "location": {"dependency": {"package": {"name": pkg}, "version": "1.37.0"}}}]})
+    else:
+        inspector_one(d, {"references": [{"id": i} for i in ids[1:]]})
+        s = json.load(open(os.path.join(d, "scan.json"))); s["sbom"]["vulnerabilities"][0]["id"] = ids[0]
+        W(d, "scan.json", s)
+    out = tempfile.mkdtemp()
+    rc, o = cli(["tally", "--in", as_artifacts(r), "--vex", vexfile] + GATE + ["--out", out])
+    vd = json.load(open(os.path.join(out, "verdict.json"))) if os.path.exists(os.path.join(out, "verdict.json")) else {}
+    return rc, [c["id"] for c in vd.get("vex_covered", [])], [x["id"] for x in vd.get("findings", [])]
+GHSA, CVE = "GHSA-aaaa-bbbb-cccc", "CVE-2099-0031"
+for scanner in ("scout", "inspector"):
+    got = alias_gate(scanner, [GHSA, CVE], alias_vex("a", "busybox", CVE))
+    check("AC19: a %s finding listed GHSA first is covered by its CVE alias statement: exit 0, once" % scanner,
+          got == (0, [GHSA], []), got)
+    got = alias_gate(scanner, [GHSA, CVE], alias_vex("b", "tzdata", CVE, "2026c"))
+    check("AC19: a %s alias statement for another package: still exit 1" % scanner,
+          got[0] == 1 and got[1] == [], got)
+    got = alias_gate(scanner, [GHSA, CVE], alias_vex("c", "busybox", CVE, "9.9.9"))
+    check("AC19: a %s alias statement for another version: still exit 1" % scanner,
+          got[0] == 1 and got[1] == [], got)
+    got = alias_gate(scanner, [GHSA, CVE], alias_vex("d", "busybox", GHSA))
+    check("AC19: a %s statement under the first id still covers it (exit 0, once)" % scanner,
+          got == (0, [GHSA], []), got)
+# Google's reader gives no aliases (a finding has the one id it reported): nothing to test there
 # --- REQ-REL-017-AC19: what the gate prints. A not-counted image names the scanners that did not run on it; every
 # blocking
 # finding is one `::error::<id> <package>@<version> <image>` line; the daily run's quorum wording stays.
