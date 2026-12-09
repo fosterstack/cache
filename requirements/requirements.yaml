@@ -1850,7 +1850,7 @@ requirements:
       - id: REQ-REL-011-AC3
         given: "any workflow job of the repository, and release.yml's sign-and-publish"
         when: "bin/agent-credential-wiring-test.sh judges every workflow file (its credential table and rules R1 to R6)"
-        then: "(a) the table in that test is the one list of who holds what, and a job that holds a credential it does not list, or a listed job that no longer holds it, fails the test; (b) packages: write and the Docker Hub secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are held only by the jobs its registry rows name: release.yml sign-and-publish (publishes the images), release.yml compare (pushes the candidate layouts to the private candidate registry by digest, and logs in to Docker Hub for Scout with DOCKERHUB_USERNAME and the read-only DOCKERHUB_SCOUT_TOKEN, REQ-REL-017-AC18), and, with the run's own token and never an image customers pull, ci.yml candidate, promote.yml cleanup and wolfi-refresh.yml refresh; (c) sign-and-publish is the only job in the environment sign, the one that signs with the KMS federation; a second job in that environment, or a second holder in any row, fails the test"
+        then: "(a) the table in that test is the one list of who holds what, and for each kind of row it compares the set of jobs: a job that holds that kind (R6: packages: write or either Docker Hub secret, counted together) and is not in the row's set, or a listed job that no longer holds any of the kind, fails the test; a listed job that gains or loses one credential of the kind but keeps another is not seen; (b) packages: write and the Docker Hub secrets DOCKERHUB_USERNAME and DOCKERHUB_TOKEN are held only by the jobs its registry rows name: release.yml sign-and-publish (publishes the images), release.yml compare (pushes the candidate layouts to the private candidate registry by digest, and logs in to Docker Hub for Scout with DOCKERHUB_USERNAME and the read-only DOCKERHUB_SCOUT_TOKEN, REQ-REL-017-AC18), and, with the run's own token and never an image customers pull, ci.yml candidate, promote.yml cleanup and wolfi-refresh.yml refresh; (c) sign-and-publish is the only job in the environment sign, the one that signs with the KMS federation; a second job in that environment, or a second holder in any row, fails the test"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
   - id: REQ-CI-007
@@ -4685,7 +4685,7 @@ requirements:
     title: Release runs only on the owner's signed tag
     statement: >
       A release (minor or major) shall start only from the owner's signed tag vX.Y.Z, pushed on the latest commit of release/vX.Y.
-      Nothing else starts it: no branch push, no schedule, and no manual run except the hotfix start of REQ-REL-018, which makes a signed patch tag and ends there. Its first job, verify, checks the tag, the commits and the candidate before
+      Nothing else starts it: no branch push, no schedule, and no manual run except the hotfix start of REQ-REL-018, which is the same run and makes its own signed patch tag in sign-and-publish. Its first job, verify, checks the tag, the commits and the candidate before
       any job that holds a key, a secret, an environment or a write token starts. The release image is built once per chip under Witness
       and shall match the candidate that CI built and the personas tested, bit for bit (same image digests), or the run stops. The release key signs (every
       signature with its Rekor entry, no keyless signing anywhere), the images are published to the public registries and the GitHub release is
@@ -4831,13 +4831,13 @@ requirements:
     title: A passed hotfix is released with no human tag
     statement: >
       A branch hotfix/NAME, made from main by a lane, is released without a human tag once its fix has been proved. The hotfix start of Release (v0.4 piece 9) is a
-      workflow_dispatch of release.yml with one input, the branch name, and it runs only from main's own copy of release.yml. Its first job, hotfix-check, holds no key,
+      workflow_dispatch of release.yml with one input, the branch name, and it runs only from main's own copy of release.yml. It is one run of the same chain as the owner's tag. Its first job, verify, holds no key,
       no secret and no write, and checks the branch (named hotfix/ and one more name, never release/, feature/ or any other), that the branch holds main's tip, that its
       VERSION is main's VERSION with the patch number raised by exactly one, that the tag of that version is not released (no published release carries it; a tag an earlier failed run left, naming the same commit, is reused by the new start), that every commit since main is signed by an
       allowed signer, that CI's two check runs passed on the branch's latest commit, and that the candidate CI built for that commit is in the private registry. Then
-      sign-tag (environment sign, the release KMS key, the one job that signs a tag) signs the tag object vX.Y.Z+1 of that commit with the notes "Patch release vX.Y.Z+1",
-      and cut pushes it with the auditor App's token. That tag push starts the same chain as the owner's tag (verify, build, compare, sign, publish). The first job of the
-      chain accepts a tag signed by the release key only on the latest commit of a hotfix branch that passes the same checks, and still accepts the owner's key only on the
+      the images are built and compared with that candidate, and sign-and-publish (environment sign, the release KMS key, the one job that signs a tag) makes and signs the tag object vX.Y.Z+1
+      of that commit with the notes "Patch release vX.Y.Z+1" (or finds and reuses the one an earlier failed run left), pushes it, and publishes as for the owner's tag. The verify job
+      accepts a tag signed by the release key only on the latest commit of a hotfix branch that passes the same checks, and still accepts the owner's key only on the
       latest commit of release/vX.Y. A release that came from a hotfix branch is merged into main, then main into develop and into the release branch that is still open
       (the one whose tip main does not hold yet), as merge commits; a VERSION that both sides changed is taken from the source for main and kept from the target for the others, any
       other conflict turns the run red and merges nothing further. A hotfix whose run failed opens one issue and is started again by the same start, with no hand step. This replaces the automatic patch release from main.
@@ -4849,8 +4849,7 @@ requirements:
     notes: >
       Who starts it: the lane that proved the fix, or a box program for it, dispatches release.yml on main with the branch name. How it gets the power to dispatch (actions write on cache)
       is an owner step and is not built here. The tag signer file .github/policy/release_tag_signer (one line `PRINCIPAL ssh-rsa KEY`, the release key's public key in allowed-signers
-      form) is read from origin/main, never from the branch. AC12 (the job cut's clone) was retired Dec 9 2026 with the jobs hotfix-check, sign-tag and cut; its id is not reused. The AWS role trusts the job sign-tag by environment sign and job_workflow_ref release.yml@refs/heads/main (ops terraform, local.release_callers.patch_tag),
-      which is why the hotfix start runs from main. The candidate, the check runs and the commit signers are read as REQ-REL-017 reads them.
+      form) is read from origin/main, never from the branch. AC12 (the job cut's clone) was retired Dec 9 2026 with the jobs hotfix-check, sign-tag and cut; its id is not reused. The candidate, the check runs and the commit signers are read as REQ-REL-017 reads them.
       Interfaces the tests call. (1) bin/release-tag-verify.sh --hotfix hotfix/NAME, run in a clone with tags and the remote branches fetched (remote origin), the same env and tools as REQ-REL-017
       (gh and skopeo on PATH, GITHUB_REPOSITORY, GH_TOKEN): on success writes ./candidate.json (same keys as REQ-REL-017: tag, commit, version, production, fips) and the directory ./tag-request holding the files
       tag (vX.Y.Z+1 with no newline), commit (the 40 hex of the branch tip, no newline), time (epoch seconds, no newline) and notes.md ("Patch release vX.Y.Z+1" and a newline), and exits 0; on refusal exits 1
@@ -4918,13 +4917,13 @@ requirements:
       - id: REQ-REL-018-AC10
         given: "release.yml"
         when: "the jobs verify and merge are read"
-        then: "verify runs on a tag push only, and its output says whether the tag it accepted is a hotfix's (it is set only when verify found the hotfix branch); merge uses bin/release-merge-hotfix.sh when that output says hotfix, and the release path of REQ-REL-017 otherwise; merge never reads branch tips to decide, so a hotfix whose branch has moved or been deleted still goes into main, develop and the open release branch"
+        then: "verify runs on a tag push and on the hotfix start, and its output hotfix names the branch on the hotfix start only; merge uses bin/release-merge-hotfix.sh when that output says hotfix, and the release path of REQ-REL-017 otherwise; merge never reads branch tips to decide, so a hotfix whose branch has moved or been deleted still goes into main, develop and the open release branch"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-018-AC13
         given: "a hotfix whose earlier run pushed its tag and then failed before any release was published (the tag stands, a draft release may stand, no run of it is going)"
         when: "the hotfix start runs again on its branch"
-        then: "bin/release-tag-verify.sh --hotfix accepts it when the tag names the commit of the branch tip and no release of it is published (a draft counts as none) and writes the tag request; sign-and-publish finds that tag with bin/release-tag.sh find and reuses it, making no second tag object; a tag that names another commit, or has a published release, is refused with one stderr line naming that; a draft release an earlier run left is not deleted: bin/release-assets.sh stops on it, and an operator deletes it by hand"
+        then: "bin/release-tag-verify.sh --hotfix accepts it when the tag names the commit of the branch tip and no release of it is published (a draft counts as none) and writes candidate.json and no tag request; sign-and-publish finds that tag with bin/release-tag.sh find and reuses it, making no second tag object; a tag that names another commit, or has a published release, is refused with one stderr line naming that; a draft release an earlier run left is not deleted: bin/release-assets.sh stops on it, and an operator deletes it by hand"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-REL-018-AC14

@@ -3,7 +3,7 @@
 Exit 1: not a generated patch tag (an owner's release keeps the fixed release text). Exit 2: its notes hold a form
 Markdown could hide text in (or a vendor or model name is redacted), the line named, nothing written.
 The patch decider that once lived here is gone with the release.yml patch path (REQ-REL-017); the hotfix flow replaces it."""
-import html, re, sys
+import re, sys
 
 def _sep(*words):
     """An alternation of names in which - _ or . may split any two letters: open-ai, co_here, deep.seek are the same
@@ -44,8 +44,7 @@ def _clean(s):
 
 def _visible(s):
     """Markdown output (notes, changelog, tag notes): the redaction marker as visible text — "<redacted>" parses as an
-    HTML tag and renders as nothing (Codex #300 r4, B low). Lines only: a VEX value is never converted (_lit; Codex #300
-    b11, B item 2: a value holding a marker form is refused, _marker_form)"""
+    HTML tag and renders as nothing (Codex #300 r4, B low). Lines only"""
     return s.replace("<redacted>", "(redacted)")
 
 
@@ -59,28 +58,12 @@ UNESC = re.compile(r"\\([%s])" % PUNCT)
 MARKS = ("(redacted)", "\\(redacted\\)")         # the marker as the notes print it, and as it renders after one escape
 FREE_PRE = re.compile(r"- |#{1,6} ")             # a bullet or an ATX heading stays one
 
-# "\\u0041" and "\\n" match
-JSON_ESC = re.compile(r'\\(?:u([0-9A-Fa-f]{4})|(["\\/bfnrt]))')
-JSON_CHAR = {'"': '"', "\\": "\\", "/": "/", "b": "\b", "f": "\f", "n": "\n", "r": "\r", "t": "\t"}
-
-
-def _json_body(s):
-    """s read once as the body of a JSON string (the printer's quoted form): \\uXXXX and the two-character escapes"""
-    return JSON_ESC.sub(lambda m: chr(int(m.group(1), 16)) if m.group(1) else JSON_CHAR[m.group(2)], s)
-
-
-def _readings(s):
-    """the one definition of the readings of a string (advisor (c), Codex #300 b13: the readers recognise exactly what the
-    refusal refuses): as written, with the Markdown backslash escapes undone once, as a JSON string body, with its HTML
-    character references decoded. _marker_form searches all four; _marked (the readers) uses the first two; each alone, once"""
-    return (s, UNESC.sub(r"\1", s), _json_body(s), html.unescape(s))
-
 
 def _marked(s):
     """s holds the marker, as written or read unescaped once (Codex #300 r8: the historical forms are cut back, advisor
     step 5: no published text ever held '<redacted>' or another form, and a source holding '<' before a letter is refused,
     REQ-REL-009-AC14; 'notredacted' is not the marker, r7 A medium)"""
-    return any(m in t for m in MARKS for t in _readings(s)[:2])
+    return any(m in t for m in MARKS for t in (s, UNESC.sub(r"\1", s)))
 
 
 def _own_form(body):
