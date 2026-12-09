@@ -336,10 +336,12 @@ fixed12() { local variant=production version=0.3.0 archive=$fx/archive melange=$
     --apko-config "$cfg" --base-lock "$lock" --index-record "$idxrec" --key-record "$keyrec"); }
 # ===== REQ-IMAGE-001-AC12 (rule 1), run-time proof (REQ-BUILDAPK-001-AC9's method): the image assembly runs with a search path that holds only the
 # coreutils it uses and a uname that says Linux; the privileged tools are the fixed-path stubs. A tool called by its bare name is not found. ============
-IMG_RP_CORE="awk basename cat cp cut dirname find grep head ln ls mkdir mktemp mv rm rmdir sed sort tail tr wc cmp readlink realpath date"
+IMG_RP_CORE="awk basename cat cp cut dirname find grep head ln ls mkdir mktemp mv rm rmdir sed sort tail tr wc cmp readlink"
+IMG_RP_CORE="$IMG_RP_CORE realpath date"   # the assembler asks them for absolute paths and the build date
 rpd="$work/imgrp"; rps="$work/imgrp-stub"; rpw="$work/imgrp-wrap"; mkdir -p "$rpw"
 restricted_path_dir "$rpd" $IMG_RP_CORE && ln -s "$stubs/uname" "$rpd/uname" || { echo "FIXTURE SETUP FAILED: image restricted path"; exit 1; }
-restricted_path_dir "$rps" $IMG_RP_CORE env python3 openssl chmod git || { echo "FIXTURE SETUP FAILED: image stub path"; exit 1; }
+restricted_path_dir "$rps" $IMG_RP_CORE env python3 openssl chmod git \
+  || { echo "FIXTURE SETUP FAILED: image stub path"; exit 1; }
 for w in sudo unshare apko; do restricted_stub_copy "$stubs/$w" "$rpw/$w" "$rps" || { echo "FIXTURE SETUP FAILED: image stub copy $w"; exit 1; }; done
 t "AC12" "the restricted directory holds the coreutils and uname and none of python3, sudo, unshare, apko, sha256sum, openssl, git, bash, env" bash -c "
   for n in python3 sudo unshare apko sha256sum shasum openssl git bash env; do [ ! -e '$rpd'/\$n ] || exit 1; done
@@ -765,7 +767,8 @@ for stage in lock build; do
   done
   stage_run $stage "open /tmp/x: permission denied"
   t "rule 40" "apko $stage says 'permission denied': exit 1, not a network attempt" \
-    bash -c "[ \"\$(cat '$work/rc')\" = 1 ] && ! grep -q 'network attempt' '$work/log' && grep -q 'apko $stage failed' '$work/log'"
+    bash -c "[ \"\$(cat '$work/rc')\" = 1 ] && ! grep -q 'network attempt' '$work/log' \\
+      && grep -q 'apko $stage failed' '$work/log'"
   stage_run $stage "dial tcp 192.0.2.1:443: network is unreachable" 0
   t "rule 40" "apko $stage shows a network error but the probe gets out: exit 1, the seal is blamed" \
     bash -c "[ \"\$(cat '$work/rc')\" = 1 ] && grep -q 'not sealed' '$work/log'"
@@ -794,25 +797,39 @@ rel=$(mo); relname=$(basename "$rel"); rm -rf "$rel"
 ( cd "$air" && relp() { python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1]))' "$1"; } && PATH="$stubs:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" --variant production --version 0.3.0 --archive "$(relp "$fx/archive")" --melange-repo "$(relp "$fx/melrepo")" --keyring-dir "$(relp "$fx/keyring")" --apko-config "$(relp "$fx/apko.yaml")" --base-lock "$(relp "$BL")" --index-record "$(relp "$idxrec")" --key-record "$(relp "$keyrec")" --out "$(relp "$work/rel-out-$relname")" >"$work/log" 2>&1; echo $? >"$work/rc" )
 t "rule 31" "assemble with RELATIVE paths (archive, repo, keys, config, locks, records, out) works and writes the digest where --out says" bash -c "test \"\$(cat '$work/rc')\" = 0 && test -s '$work/rel-out-$relname/production.digest'"
 # the assembler does its path, variant, apk version and date jobs itself: it asks the helper none of them (SCF 4, 13)
-t "rule 31" "assemble-image.sh calls none of the removed oci-digest.py subcommands (abs-dir, abs-file, apk-version, variant-field, render-date, check-keydir)" \
-  bash -c "! grep -v '^ *#' '$AI_PROD' | grep -Eq 'oci-digest[.]py +(abs-dir|abs-file|apk-version|variant-field|render-date|check-keydir)'"
+gone_re='(abs-dir|abs-file|apk-version|variant-field|render-date|check-keydir)'
+t "rule 31" "assemble-image.sh calls none of the six removed oci-digest.py subcommands" \
+  bash -c "! grep -v '^ *#' '$AI_PROD' | grep -Eq 'oci-digest[.]py +$gone_re'"
 t "rule 31" "assemble-image.sh checks the keyring directory with check-keys alone" \
   bash -c "grep -Fq 'oci-digest.py check-keys' '$AI_PROD' && ! grep -Fq 'check-keydir' '$AI_PROD'"
 t "rule 31" "assemble-image.sh gives check-inputs five words: no OUT" \
   bash -c "! grep -Eq 'check-inputs .*[\"]\$out[\"]' '$AI_PROD'"
-# every directory handed to the sealed calls is absolute and physical: a relative name and a link in the path both end up as the real path
+# every directory handed to the sealed calls is absolute and physical: a relative name and a link in the path
+# both end up as the real path
+# relp: a path relative to the fixture root; fxlink: a link to the fixtures, so the melange repo path has a link in it
 : >"$CALLS"; rel2=$(mo); relname2=$(basename "$rel2"); rm -rf "$rel2"; ln -s "$fx" "$work/fxlink"
-( cd "$air" && relp() { python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1]))' "$1"; } && PATH="$stubs:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" --variant production --version 0.3.0 --archive "$(relp "$fx/archive")" --melange-repo "$work/fxlink/melrepo" --keyring-dir "$(relp "$fx/keyring")" --apko-config "$(relp "$fx/apko.yaml")" --base-lock "$(relp "$BL")" --index-record "$(relp "$idxrec")" --key-record "$(relp "$keyrec")" --out "$(relp "$work/rel-out-$relname2")" >"$work/log" 2>&1; echo $? >"$work/rc" )
-t "rule 31" "assemble with relative paths and a linked parent: exit 0, and the three /work links point at absolute physical paths" bash -c "test \"\$(cat '$work/rc')\" = 0 \
-  && grep -Fxq 'sudo ln -sT $(realpath "$fx/melrepo") /work/melange-repo' '$CALLS' && grep -Fxq 'sudo ln -sT $(realpath "$fx/keyring") /work/keyring' '$CALLS' \
-  && grep -Eq '^sudo ln -sT /[^ ]+ /work/archive\$' '$CALLS'"
+( cd "$air" && relp() { python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1]))' "$1"; }
+  PATH="$stubs:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" \
+    --variant production --version 0.3.0 --archive "$(relp "$fx/archive")" --melange-repo "$work/fxlink/melrepo" \
+    --keyring-dir "$(relp "$fx/keyring")" --apko-config "$(relp "$fx/apko.yaml")" --base-lock "$(relp "$BL")" \
+    --index-record "$(relp "$idxrec")" --key-record "$(relp "$keyrec")" --out "$(relp "$work/rel-out-$relname2")" \
+    >"$work/log" 2>&1; echo $? >"$work/rc" )
+rel_ok() {
+  [ "$(cat "$work/rc")" = 0 ] \
+    && grep -Fxq "sudo ln -sT $(realpath "$fx/melrepo") /work/melange-repo" "$CALLS" \
+    && grep -Fxq "sudo ln -sT $(realpath "$fx/keyring") /work/keyring" "$CALLS" \
+    && grep -Eq '^sudo ln -sT /[^ ]+ /work/archive$' "$CALLS"; }
+t "rule 31" "assemble with relative paths and a linked parent: exit 0, the /work links are absolute and physical" \
+  rel_ok
 # --variant: production or fips, nothing else (the fields of each variant are proven by the rule 25 and 33 cases above)
 for v in staging Production FIPS ''; do
   fixed12 variant="$v"; sr "rule 25" "assemble refuses --variant '$v'" 'variant' "${aie[@]}" "$AI" "${w12[@]}"; done
 # SOURCE_DATE_EPOCH: digits only; the build date is that epoch in UTC
 for e in 1.5 -5 0x10 ' 5' 5e3; do
-  sr "rule 31" "assemble refuses SOURCE_DATE_EPOCH '$e'" SOURCE_DATE_EPOCH env STUB_LOCK="$FL" SOURCE_DATE_EPOCH="$e" "$AI" "${ai_args[@]}" --out "$(mo)"; done
-sd "rule 31" "SOURCE_DATE_EPOCH=0 is the build date 1970-01-01T00:00:00Z" '^apko build .*--build-date 1970-01-01T00:00:00Z( |$)' \
+  sr "rule 31" "assemble refuses SOURCE_DATE_EPOCH '$e'" SOURCE_DATE_EPOCH \
+    env STUB_LOCK="$FL" SOURCE_DATE_EPOCH="$e" "$AI" "${ai_args[@]}" --out "$(mo)"; done
+sd "rule 31" "SOURCE_DATE_EPOCH=0 is the build date 1970-01-01T00:00:00Z" \
+  '^apko build .*--build-date 1970-01-01T00:00:00Z( |$)' \
   env SOURCE_DATE_EPOCH=0 STUB_LOCK="$FL" "$AI" "${ai_args[@]}" --out "$(mo)"
 # ---- P5 round 1 (Opus B1, Sonnet R1/R3, R4, R6, R10), group B: lock-proof, sealed-proof, oci-digest (tests first) ---------------------------------------
 # B1: lock-proof must run a POSITIVE control first (the untouched archive must assemble, exit 0), then every bad case must exit exactly 2 with its own reason
@@ -2327,7 +2344,8 @@ for v_ in data-last data-first toplevel sigsum; do
 done
 # ---- end verbatim sections ----
 
-# ===== cache#770: the checks of assemble-image.sh are oci-digest.py subcommands, those of apko-lock.sh apko-lock-check.py =====
+# ===== cache#770: the checks of assemble-image.sh are oci-digest.py subcommands, those of apko-lock.sh are
+# apko-lock-check.py subcommands =====
 # The cases say what assemble-image.sh said and did before: the same message, the same exit status, the same order.
 # They call the subcommands directly; the whole script is run by every case above.
 cat >"$work/ocd-cases.py" <<'PY'
@@ -2381,16 +2399,16 @@ def mkdir(*parts):
 
 
 # ---- the subcommands the assembler does in bash now: gone from the helper, which answers with its usage
-GONE = ("abs-dir", "abs-file", "apk-version", "render-date", "check-keydir")
-for name in GONE:
-    rc, out, err = helper([name, "x"])
-    report("%s is gone: usage, exit 2, no answer" % name,
-           [] if (rc, out) == (2, "") and err.startswith("usage: ") else ["exit %r, stdout %r, stderr %r" % (rc, out, err)])
-    report("%s is gone: the usage does not list it" % name, [name] if name in err else [])
-rc, out, err = helper(["variant-field", "production", "pkg"])
-report("variant-field is gone: usage, exit 2, no answer",
-       [] if (rc, out) == (2, "") and err.startswith("usage: ") and "variant-field" not in err
-       else ["exit %r, stdout %r, stderr %r" % (rc, out, err)])
+GONE = {"abs-dir": ["x"], "abs-file": ["x"], "apk-version": ["0.3.0"], "render-date": ["0"], "check-keydir": ["x"],
+        "variant-field": ["production", "pkg"]}
+for name, words in GONE.items():
+    rc, out, err = helper([name] + words)
+    problems = []
+    if (rc, out) != (2, "") or not err.startswith("usage: "):
+        problems.append("exit %r, stdout %r, stderr %r" % (rc, out, err))
+    if name in err:
+        problems.append("the usage still lists it")
+    report("%s is gone: usage, exit 2, no answer" % name, problems)
 
 # ---- check-roots: archive, melange repo, keyring dir, out, render dir
 real = [mkdir("r", n) for n in ("archive", "melrepo", "keydir", "out")]
@@ -2640,7 +2658,8 @@ HEX = "0123456789abcdef" * 4
 
 def refused(label, args, needle, rc=2, run=None):
     got_rc, _, got_err = (run or helper)(args)
-    report(label, [] if got_rc == rc and needle in got_err else ["exit %r, stderr %r, wanted %r" % (got_rc, got_err, needle)])
+    problems = [] if got_rc == rc and needle in got_err else ["exit %r, stderr %r" % (got_rc, got_err)]
+    report(label, problems)
 
 
 def lockrun(args):
@@ -2656,11 +2675,10 @@ put(kd + "/assembly.rsa.pub", "b")
 sums = {n: hashlib.sha256(open(kd + "/" + n, "rb").read()).hexdigest() for n in os.listdir(kd)}
 good = "".join("%s sha256:%s\n" % (n, sums[n]) for n in sorted(sums))
 case("key record: two lines, lowercase hex", ["check-keys", put(T + "/t6/k-good", good), kd])
-refused("key record: upper-case hex", ["check-keys", put(T + "/t6/k-up", good.upper().replace("SHA256", "sha256")
-        .replace("WOLFI-SIGNING.RSA.PUB", "wolfi-signing.rsa.pub").replace("ASSEMBLY.RSA.PUB", "assembly.rsa.pub")), kd],
-        "malformed or repeated line")
-refused("key record: a name that is not one of the two",
-        ["check-keys", put(T + "/t6/k-name", good + "other.rsa.pub sha256:" + HEX + "\n"), kd], "malformed or repeated line")
+upper = "".join("%s sha256:%s\n" % (n, sums[n].upper()) for n in sorted(sums))
+refused("key record: upper-case hex", ["check-keys", put(T + "/t6/k-up", upper), kd], "malformed or repeated line")
+other = put(T + "/t6/k-name", good + "other.rsa.pub sha256:" + HEX + "\n")
+refused("key record: a name that is not one of the two", ["check-keys", other, kd], "malformed or repeated line")
 refused("key record: a repeated name", ["check-keys", put(T + "/t6/k-twice", good + good.splitlines()[0] + "\n"), kd],
         "malformed or repeated line")
 
@@ -2671,8 +2689,8 @@ for arch in ("x86_64", "aarch64"):
     put("%s/%s/APKINDEX.tar.gz" % (ar, arch), arch)
     rec += "%s sha256:%s\n" % (arch, hashlib.sha256(arch.encode()).hexdigest())
 case("index record: both architectures", ["check-index", put(T + "/t6/i-good", rec), ar])
-refused("index record: arm64 is not an architecture here", ["check-index", put(T + "/t6/i-arch", rec + "arm64 sha256:" + HEX + "\n"), ar],
-        "malformed line")
+arm = put(T + "/t6/i-arch", rec + "arm64 sha256:" + HEX + "\n")
+refused("index record: arm64 is not an architecture here", ["check-index", arm, ar], "malformed line")
 refused("index record: 63 hex digits", ["check-index", put(T + "/t6/i-short", "x86_64 sha256:" + HEX[1:] + "\n"), ar],
         "malformed line")
 refused("index record: upper-case hex", ["check-index", put(T + "/t6/i-up", "x86_64 sha256:" + HEX.upper() + "\n"), ar],
@@ -2702,20 +2720,23 @@ def unpacked(extra):
 base_rc, _, base_names = unpacked([])
 extra = b"an extra layer"
 h = hashlib.sha256(extra).hexdigest()
-for label, name in (("a bare <hex> name", h), ("a <hex>.tar.gz name", h + ".tar.gz"), ("a sha256:<hex> name", "sha256:" + h)):
+for label, name in (("a bare <hex> name", h), ("a <hex>.tar.gz name", h + ".tar.gz"),
+                    ("a sha256:<hex> name", "sha256:" + h)):
     rc, _, names = unpacked([(name, extra)])
     report("blob names: %s is a blob" % label, [] if rc == 0 and base_rc == 0 and names == sorted(base_names + [h])
            else ["exit %r, blobs %r" % (rc, names)])
 rc, _, names = unpacked([(h[1:], extra)])
-report("blob names: 63 hex digits is not a blob", [] if rc == 0 and names == base_names else ["exit %r, blobs %r" % (rc, names)])
+report("blob names: 63 hex digits is not a blob", [] if (rc, names) == (0, base_names) else [repr((rc, names))])
 rc, _, names = unpacked([(h + ".tar", extra)])
-report("blob names: <hex>.tar is not a blob", [] if rc == 0 and names == base_names else ["exit %r, blobs %r" % (rc, names)])
-for label, name in (("sha256:<hex>.tar.gz", "sha256:" + h + ".tar.gz"), ("sha256:<upper-case hex>", "sha256:" + h.upper())):
+report("blob names: <hex>.tar is not a blob", [] if (rc, names) == (0, base_names) else [repr((rc, names))])
+for label, name in (("sha256:<hex>.tar.gz", "sha256:" + h + ".tar.gz"),
+                    ("sha256:<upper-case hex>", "sha256:" + h.upper())):
     rc, err, _ = unpacked([(name, extra)])
     report("blob names: %s is refused as named like a blob" % label,
            [] if rc == 1 and "is named like a blob" in err else ["exit %r, stderr %r" % (rc, err)])
 rc, err, _ = unpacked([("blobs/sha256/" + h.upper(), extra)])
-report("blob names: blobs/sha256/<upper-case hex> is refused", [] if rc == 1 and "blob namespace" in err else [repr((rc, err))])
+report("blob names: blobs/sha256/<upper-case hex> is refused",
+       [] if rc == 1 and "blob namespace" in err else [repr((rc, err))])
 
 # the config grammar: plain scalars only
 GOOD_CFG = "contents:\n  repositories:\n    - /work/archive\n    - /work/melange-repo\n"
@@ -2744,10 +2765,13 @@ rc, _, err = lock_with("good")
 report("lock entry: a plain name, version and architecture are read", [] if rc == 0 else [repr((rc, err))])
 for label, kw in (("a name that starts with a dot", dict(name=".tz")), ("a name with a space", dict(name="t z")),
                   ("a version that starts with a dash", dict(ver="-1.0")), ("a version with a space", dict(ver="1 .0")),
-                  ("an upper-case architecture", dict(arch="X86_64")), ("an architecture with a dash", dict(arch="x86-64"))):
+                  ("an upper-case architecture", dict(arch="X86_64")),
+                  ("an architecture with a dash", dict(arch="x86-64"))):
     rc, _, err = lock_with(label, **kw)
-    report("lock entry: " + label + " is refused", [] if rc == 2 and "malformed lock entry" in err else [repr((rc, err))])
-for label, rng in (("no dash", "bytes=1"), ("letters", "bytes=a-b"), ("a third number", "bytes=1-2-3"), ("a missing start", "bytes=-5")):
+    report("lock entry: " + label + " is refused",
+           [] if rc == 2 and "malformed lock entry" in err else [repr((rc, err))])
+for label, rng in (("no dash", "bytes=1"), ("letters", "bytes=a-b"), ("a third number", "bytes=1-2-3"),
+                   ("a missing start", "bytes=-5")):
     rc, _, err = lock_with("range-" + label, mutate=lambda e, r=rng: e["control"].update(range=r))
     report("lock range: %s is refused as unreadable" % label,
            [] if rc == 1 and "cannot read the control range or checksum" in err else [repr((rc, err))])
@@ -2783,7 +2807,8 @@ python3 -I -B "$OD" lock arch-check "$BL" >"$work/old-lock.out" 2>&1 && old_rc=0
 t "770" "oci-digest.py lock arch-check is a usage error now: exit 2, it says usage" \
   bash -c "[ '$old_rc' = 2 ] && grep -q '^usage: ' '$work/old-lock.out'"
 
-# apko-lock-check.py takes the checksum kind of a lock section by name from hashlib: sha1 and sha256 are read, others refused
+# apko-lock-check.py takes the checksum kind of a lock section by name from hashlib: sha1 and sha256 are read,
+# others refused
 python3 - "$root" "$BL" "$fx/archive" "$work" <<'PY' >"$work/kinds.out" 2>&1
 import base64, hashlib, json, subprocess, sys
 root, base, archive, work = sys.argv[1:5]

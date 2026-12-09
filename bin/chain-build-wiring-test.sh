@@ -302,10 +302,12 @@ if [ "$rc" = 1 ] \
 else
   bad "AC7 release-publish.sh with a wrong registry digest: exit $rc, pushes $pushes: ${out:0:140}"
 fi
-# ---- the build-version check is part of build-apk-helper.py now: the shared build calls no separate script --------------------------------------
-if ! grep -q 'build-version-check' "$root/.github/scripts/build.sh"; then ok "AC7 .github/scripts/build.sh does not call bin/build-version-check.py"
+# ---- the build-version check is part of build-apk-helper.py now: the shared build calls no separate script ------
+if ! grep -q 'build-version-check' "$root/.github/scripts/build.sh"; then
+  ok "AC7 .github/scripts/build.sh does not call bin/build-version-check.py"
 else bad "AC7 .github/scripts/build.sh still names build-version-check"; fi
-if [ ! -e "$root/bin/build-version-check.py" ] && [ ! -e "$root/bin/build-version-check-test.sh" ]; then ok "AC7 bin/build-version-check.py and its test are gone"
+if [ ! -e "$root/bin/build-version-check.py" ] && [ ! -e "$root/bin/build-version-check-test.sh" ]; then
+  ok "AC7 bin/build-version-check.py and its test are gone"
 else bad "AC7 bin/build-version-check.py or its test is still there"; fi
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

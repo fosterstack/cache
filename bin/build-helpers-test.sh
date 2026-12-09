@@ -1010,7 +1010,8 @@ for v in 0.4.0-g00000000000a 0.4.0-gffffffffffff 0.4.0-g000000000000 10.20.30-g0
   t "REQ-IMAGE-001-AC9" "build-archives.py: --version $v is refused (exit 1, names the version)" \
     bash -c "cd '$root' && ! SOURCE_DATE_EPOCH=0 python3 -I -B bin/build-archives.py --melange-repo '$work' --version '$v' --out '$work/ba-out' 2>'$work/ba.err'; grep -q 'archives refused: version' '$work/ba.err'"
 done
-# the same input gives the same apk string in the helper (build-baselayout-apk.sh takes it from there) and build-archives.py;
+# the same input gives the same apk string in the helper (build-baselayout-apk.sh takes it from there) and
+# build-archives.py;
 # assemble-image.sh's own spelling is proven by its tests (bin/assemble-image-test.sh, rc and snapshot versions)
 cross_spelling() {
   local v want helper archives
