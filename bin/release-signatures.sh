@@ -101,17 +101,9 @@ for host in ghcr.io docker.io; do
   mkdir -p "$out/images/$host"
   for pair in "production:$prod" "fips:$fips"; do
     v="${pair%%:*}"; d="${pair#*:}"
-    jq -cj -n --arg ref "$host/$repo" --arg d "$d" \
-        '{critical: {identity: {"docker-reference": $ref}, image: {"docker-manifest-digest": $d},
-                  type: "cosign container image signature"}, optional: null}' \
-        > "$out/images/$host/$v.payload"
+    jq -cj -n --arg ref "$host/$repo" --arg d "$d" '{critical: {identity: {"docker-reference": $ref}, image: {"docker-manifest-digest": $d}, type: "cosign container image signature"}, optional: null}' > "$out/images/$host/$v.payload"
     sign_file "$out/images/$host/$v.payload" "$out/images/$host/$v.bundle"
-    jq -cj -n --arg ref "$host/$repo" --arg d "${d#sha256:}" --slurpfile m \
-        "$out/release-metadata/release-manifest.json" \
-        '{_type: "https://in-toto.io/Statement/v0.1",
-         predicateType: "https://fosterstack.com/attestations/release-manifest/v1",
-         subject: [{name: $ref, digest: {sha256: $d}}], predicate: $m[0]}' \
-        > "$scratch/$host-$v.statement"
+    jq -cj -n --arg ref "$host/$repo" --arg d "${d#sha256:}" --slurpfile m "$out/release-metadata/release-manifest.json" '{_type: "https://in-toto.io/Statement/v0.1", predicateType: "https://fosterstack.com/attestations/release-manifest/v1", subject: [{name: $ref, digest: {sha256: $d}}], predicate: $m[0]}' > "$scratch/$host-$v.statement"
     n=$((n + 1))
     bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config \
         "$cfg" --public-key "$pub" --dsse-statement "$scratch/$host-$v.statement" \
