@@ -297,7 +297,7 @@ def cmd_unpack(a):
         os.rename(stage, out)
     except BaseException:
         _ignore_signals()           # whatever failed, the cleanup that follows is not interrupted by a signal
-        shutil.rmtree(stage)          # a failed or interrupted extraction leaves neither the stage nor the output behind
+        shutil.rmtree(stage)        # a failed or interrupted extraction leaves neither the stage nor the output
         raise
 
 
