@@ -399,10 +399,11 @@ mkhk; hkbranch other ops/x data; ( cd "$HK" && echo 'package f' > f.go && nohk a
 hkexpect fail "hook: merge replacing the other parent's file with a gitlink is rejected even with diff.ignoreSubmodules=all" 'hk merge -q --no-ff --no-commit other && hk rm -q --cached ops/x && hk update-index --add --cacheinfo 160000,"$(git rev-parse HEAD)",ops/x && hk commit -q -m merge'
 # non-ASCII paths, UTF-8 locale, unquoted names: the merge still judges the right paths
 NA=$(printf 'ops/caf\303\251.md')
+NI=$(printf 'ops/na\303\257ve.md')
 mkhk; hkbranch other "$NA" x; ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat && git config core.quotePath false )
 hkexpect pass "hook: merge bringing a non-ASCII unlisted path from the other parent passes (UTF-8 locale, quotePath=false)" 'export LC_ALL=en_US.UTF-8; hk merge -q --no-ff --no-commit other && hk commit -q -m merge'
 mkhk; hkbranch other "$NA" x; ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat && git config core.quotePath false )
-hkexpect fail "hook: merge resolution adding a non-ASCII unlisted path is rejected (UTF-8 locale, quotePath=false)" 'export LC_ALL=en_US.UTF-8; hk merge -q --no-ff --no-commit other && printf z > "ops/na\303\257ve.md" && hk add -A && hk commit -q -m merge'
+hkexpect fail "hook: merge resolution adding a non-ASCII unlisted path is rejected (UTF-8 locale, quotePath=false)" 'export LC_ALL=en_US.UTF-8; hk merge -q --no-ff --no-commit other && printf z > "$NI" && hk add -A && hk commit -q -m merge'
 
 # fail closed when the list cannot be produced: a PATH-shadowed tool that fails must make the merge commit
 # fail (non-zero, no merge commit created), never an empty list that accepts everything
