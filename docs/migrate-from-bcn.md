@@ -43,7 +43,7 @@ writers apart.
 **1. Start FosterStack Cache.**
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:latest
+docker run -d --name fscache -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:latest
 ```
 
 This listens on this machine only. For a server your team or CI shares, use the

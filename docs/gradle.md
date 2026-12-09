@@ -194,7 +194,7 @@ stored. Use the same username and password as your build, in place of
 `USERNAME` and `PASSWORD`. First, send a wrong password:
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' -u USERNAME:wrong-password \
+curl -s -o /dev/null -w '%{http_code}\n' -u 'USERNAME:wrong-password' \
   https://cache.example.com/some-unused-key
 ```
 
@@ -204,7 +204,7 @@ any password.
 Then send the right password:
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' -u USERNAME:PASSWORD \
+curl -s -o /dev/null -w '%{http_code}\n' -u 'USERNAME:PASSWORD' \
   https://cache.example.com/some-unused-key
 ```
 
