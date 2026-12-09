@@ -18,16 +18,20 @@
 # the commit the run releases, or exit 1 and one stderr line "release-tag-verify: <what>".
 set -euo pipefail
 die() { echo "release-tag-verify: $*" >&2; exit 1; }
-{ [ $# = 1 ] && [ "$1" != --hotfix ]; } || { [ $# = 2 ] && [ "$1" = --hotfix ]; } || die "usage: release-tag-verify.sh vX.Y.Z | --hotfix hotfix/NAME"
+{ [ $# = 1 ] && [ "$1" != --hotfix ]; } || { [ $# = 2 ] && [ "$1" = --hotfix ]; } ||
+  die "usage: release-tag-verify.sh vX.Y.Z | --hotfix hotfix/NAME"
 registry=ghcr.io/fosterstack/cache-candidates
 
 scratch=$(mktemp -d)
 [ -n "$scratch" ] && [ -d "$scratch" ] || die "no scratch directory"
 trap 'rm -rf "$scratch"' EXIT
 
-git show origin/main:.github/policy/allowed_signers > "$scratch/signers" 2> /dev/null || die "origin/main has no .github/policy/allowed_signers"
-git show origin/main:.github/policy/github-web-flow.gpg > "$scratch/web-flow.gpg" 2> /dev/null || die "origin/main has no .github/policy/github-web-flow.gpg"
-git show origin/main:.github/policy/commit_signers.txt > "$scratch/commit_signers" 2> /dev/null || die "origin/main has no .github/policy/commit_signers.txt"
+git show origin/main:.github/policy/allowed_signers > "$scratch/signers" 2> /dev/null ||
+  die "origin/main has no .github/policy/allowed_signers"
+git show origin/main:.github/policy/github-web-flow.gpg > "$scratch/web-flow.gpg" 2> /dev/null ||
+  die "origin/main has no .github/policy/github-web-flow.gpg"
+git show origin/main:.github/policy/commit_signers.txt > "$scratch/commit_signers" 2> /dev/null ||
+  die "origin/main has no .github/policy/commit_signers.txt"
 cat "$scratch/signers" "$scratch/commit_signers" > "$scratch/commit-signers"
 
 # the facts of a hotfix branch, before any tag: sets branch, commit, version, tag
@@ -43,7 +47,8 @@ hotfix_facts() {
   main_version=$(git show origin/main:VERSION 2> /dev/null || true)
   [[ "$main_version" =~ $rx ]] || die "main's VERSION is not x.y.z"
   version=${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))
-  [ "$(git show "$commit:VERSION" 2> /dev/null || true)" = "$version" ] || die "the VERSION of origin/$branch is not main's $main_version with the patch raised by one ($version)"
+  [ "$(git show "$commit:VERSION" 2> /dev/null || true)" = "$version" ] ||
+    die "the VERSION of origin/$branch is not main's $main_version with the patch raised by one ($version)"
   tag=v$version
 }
 
@@ -51,16 +56,21 @@ hotfix_facts() {
 check_commit() {
   # GitHub's key alone is in this keyring; a signature of any other gpg key finds no key and fails
   mkdir -m 700 "$scratch/gnupg"
-  GNUPGHOME="$scratch/gnupg" gpg --batch --quiet --import "$scratch/web-flow.gpg" 2> /dev/null || die "the pinned web-flow key does not import"
+  GNUPGHOME="$scratch/gnupg" gpg --batch --quiet --import "$scratch/web-flow.gpg" 2> /dev/null ||
+    die "the pinned web-flow key does not import"
   local sha runs name out
   for sha in $(git rev-list "origin/main..$commit"); do
-    GNUPGHOME="$scratch/gnupg" git -c "gpg.ssh.allowedSignersFile=$scratch/commit-signers" verify-commit "$sha" > /dev/null 2>&1 \
+    GNUPGHOME="$scratch/gnupg" git -c "gpg.ssh.allowedSignersFile=$scratch/commit-signers" \
+      verify-commit "$sha" > /dev/null 2>&1 \
       || die "commit $sha is not signed by an allowed or commit signer or by GitHub's web-flow key"
   done
 
-  runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?per_page=100") || die "cannot read the check runs of $commit"
+  runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?per_page=100") ||
+    die "cannot read the check runs of $commit"
   for name in "ci (amd64)" "ci (arm64)"; do
-    [ "$(jq --arg n "$name" '[.check_runs[] | select(.name == $n and .status == "completed" and .conclusion == "success")] | length' <<< "$runs")" -gt 0 ] \
+    [ "$(jq --arg n "$name" \
+      '[.check_runs[] | select(.name == $n and .status == "completed" and .conclusion == "success")] | length' \
+      <<< "$runs")" -gt 0 ] \
       || die "the check run $name did not complete successfully on $commit"
   done
 
@@ -78,7 +88,8 @@ check_commit() {
   production=$(candidate_digest "$base")
   fips=$(candidate_digest "$base-fips")
 
-  jq -n --arg tag "$tag" --arg commit "$commit" --arg version "$version" --arg production "$production" --arg fips "$fips" \
+  jq -n --arg tag "$tag" --arg commit "$commit" --arg version "$version" --arg production "$production" \
+    --arg fips "$fips" \
     '{tag: $tag, commit: $commit, version: $version, production: $production, fips: $fips}' > candidate.json
 }
 
@@ -91,7 +102,9 @@ if [ "$1" = --hotfix ]; then
       die "the tag $tag names another commit than origin/$branch"
     # only a 404 means "no published release" (a draft is not found either): any other failure must not let a release
     # be made twice
-    if answer=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>&1 > /dev/null); then die "the tag $tag has a published release"; fi
+    if answer=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" 2>&1 > /dev/null); then
+      die "the tag $tag has a published release"
+    fi
     [[ "$answer" == *"HTTP 404"* ]] || die "the release of the tag $tag cannot be read: $answer"
   fi
   check_commit

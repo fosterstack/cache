@@ -35,6 +35,8 @@ for variant in production fips; do
     fail "cannot push $variant to the candidate registry"
     continue
   fi
+  # containers/image v5.26.2 (skopeo 1.13.3) sends the top manifest to the digest in the destination name without
+  # comparing them: only a registry that checks would refuse a layout that is not the candidate, so read it back.
   skopeo inspect --raw "docker://$registry@$digest" > "$scratch/manifest" ||
     { fail "cannot read $variant back"; continue; }
   back=$(skopeo manifest-digest "$scratch/manifest")
