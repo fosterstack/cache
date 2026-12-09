@@ -187,9 +187,6 @@ REVIEWED_CA = [
     ("SECURITY.md",
         'The image carries no CA certificate bundle, so the server holds no list of trusted '
         'certificate authorities and could not open a verified TLS connection to an outside server.'),
-    ("docs/docker-deploy.md",
-        'The image has no CA certificate bundle, so the server cannot verify any outside '
-        'certificate;'),
     ("docs/controls.md",
         '| After the CM-7 `cosign verify-blob` check, `jq -e \'[.packages[].name | '
         'select(test("ca-certificates"))] | length == 0\' production.sbom.json` prints `true`.'),
