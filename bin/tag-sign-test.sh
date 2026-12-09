@@ -180,7 +180,7 @@ else bad "prepare wrote no object for the notes holding a BEGIN line (the notes 
 # is
 # written otherwise.
 S="$W/job"; mkdir -p "$S/bin"
-cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$S/bin/"
+cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$root/bin/patch-decide.py" "$S/bin/"
 t0=$(date -u +%s)
 rc=0; (cd "$S" && env -u GITHUB_SHA bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/job-prep.out" 2>&1 || rc=$?
 t1=$(date -u +%s)
@@ -212,6 +212,19 @@ notes_case "is the heading only without a CHANGELOG.md" - $'Patch release v0.3.1
 notes_case "takes the last entry of the file, with no heading after it" \
   $'## v0.3.0\n\n- first\n\n## v0.3.1\n- last one\n' $'Patch release v0.3.1\n- last one\n'
 notes_case "keeps a non-ASCII arrow in the entry" $'## v0.3.1\n- a \u2192 b\n' $'Patch release v0.3.1\n- a \u2192 b\n'
+# an entry the notes reader refuses (an HTML entity; two bullets of one block publishing one line) stops the release
+refused_case() { # NAME CHANGELOG-TEXT EXPECTED-EXIT-IS-ZERO(0/1)
+  rm -rf "$S/tag-work"; printf '%s' "$2" > "$S/CHANGELOG.md"; rc=0
+  (cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/rf.out" 2>&1 || rc=$?
+  if { [ "$3" = 1 ] && [ "$rc" != 0 ] && grep -q 'CHANGELOG.md' "$W/rf.out"; } \
+    || { [ "$3" = 0 ] && [ "$rc" = 0 ]; }; then
+    ok "bin/tag-sign-prepare.sh $1"
+  else bad "bin/tag-sign-prepare.sh $1 -> exit $rc: $(head -c 200 "$W/rf.out")"; fi
+}
+refused_case "stops on an entry with an HTML entity, naming CHANGELOG.md" $'## v0.3.1\n- fix &amp; more\n' 1
+refused_case "stops on an entry listing '- none' under both headings, naming CHANGELOG.md" \
+  $'## v0.3.1\n### Fixes\n- none\n### VEX\n- none\n' 1
+refused_case "accepts an ordinary entry" $'## v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n' 0
 # the entry reaches the tag object's body
 rm -rf "$S/tag-work"; printf '## v0.3.1\n- body line\n' > "$S/CHANGELOG.md"
 (cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > /dev/null 2>&1 || true
