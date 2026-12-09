@@ -682,6 +682,19 @@ check({"verify", "build-arm64", "build-amd64", "compare"} <= _reach("sign-and-pu
     "AC14 sign-and-publish reaches the verify, build-arm64, build-amd64 and compare jobs through needs")
 check(_rel.get("environment") == "sign" and all(k in _rel for k in ("timeout-minutes", "runs-on", "permissions")),
     "AC14 the sign-and-publish job still holds its environment sign, permissions, timeout and runner")
+# H9: the runner has no witness, cosign or crane, so each pinned install says so in a comment directly above it
+_wl = open(os.path.join(os.environ["RELEASE_ROOT"], ".github/workflows/release.yml")).read().split("\n")
+for _tool in ("witness", "cosign", "crane"):
+    _at = [i for i, l in enumerate(_wl) if l.strip() == "- name: install %s (pinned by checksum)" % _tool]
+    _above = []
+    for _l in reversed(_wl[:_at[0]] if _at else []):
+        if not _l.strip().startswith("#"):
+            break
+        _above.append(_l)
+    check(len(_at) == 1 and any(_tool in _l and "ubuntu-24.04" in _l and "20261129.29.1" in _l and "2026-12-09" in _l
+                                for _l in _above),
+        "AC14 the %s install is kept; a comment above it names the tool, ubuntu-24.04, 20261129.29.1, 2026-12-09"
+        % _tool)
 # H7: one workflow-level concurrency group for the tag start and the hotfix start; no job has its own
 check(_wf.get("concurrency") == {"group": "release", "cancel-in-progress": False},
     "AC14 release.yml has one workflow-level concurrency: group release, cancel-in-progress false")

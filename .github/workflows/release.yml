@@ -408,11 +408,14 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
+      # ubuntu-24.04 image 20261129.29.1 lists no witness (the runner image's published list, read 2026-12-09)
       - name: install witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
+      # ubuntu-24.04 image 20261129.29.1 lists no cosign (the runner image's published list, read 2026-12-09)
       - name: install cosign (pinned by checksum)
         run: bash bin/install-scanner.sh cosign
       # skopeo does not maintain the referrers fallback tag, so crane pushes the release manifest's referrer
+      # ubuntu-24.04 image 20261129.29.1 lists no crane (the runner image's published list, read 2026-12-09)
       - name: install crane (pinned by checksum)
         run: bash bin/install-scanner.sh crane
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
