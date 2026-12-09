@@ -1947,9 +1947,7 @@ expect_postsign_refuse() { local l=$1 words=$2 mode=$3 where=${4:-stage} rc=0 l1
   # KA-2 p4 g3 fix 2: a fault kms-sign itself catches (the Rekor answer, its signed entry timestamp, its inclusion proof) ends the call with kms-sign's own one-line reason; Sign's stage line then says only that kms-sign refused
   # ("its reason is the line above"). With where=reason both are asserted: that stage line, and the words in kms-sign's reason line.
   if [ "$where" = reason ]; then
-    grep -F -q -- 'kms-sign refused to sign the statement' <<< "$subj" || miss=1
-    subj=$(grep -m1 '^refused at kms-sign: ' "$work/err" | tr 'A-Z' 'a-z' || true)
-    [ -n "$subj" ] || miss=1; subj="${subj#*: }"
+    : # the reason is the one `refused at sign:` line: kms-sign's refusal is no longer wrapped in a nested line
   fi
   IFS='|' read -r -a ws <<< "$words"
   for x in "${ws[@]}"; do case $x in '!'*) ! grep -F -q -- "${x#!}" <<< "$subj" || miss=1 ;; *) grep -F -q -- "$x" <<< "$subj" || miss=1 ;; esac; done
@@ -2880,27 +2878,27 @@ for kind in dsse dig; do
       || bad "H2 F4 kms-sign $kind: --public-key key-$n (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
   done
 done
-# the same refusals reached through sign and sign-record: Sign's own line names kms-sign, the reason is kms-sign's
-# line above it
-NEST='kms-sign refused to sign the statement (its reason is the line above)'
+# the same refusals reached through sign and sign-record: one line `refused at sign: REASON` (or at sign-record)
+sreason() { grep -m1 -E '^refused at (sign|sign-record|kms-sign): ' "$work/err" \
+  | sed -E 's/^refused at [a-z-]+: //' || true; }
 SIGNA=(sign --check --items "$work/items.json" --build-record "$work/build_coll.json" --policy "$work/policy.json"
   --digests "$work/digests.json" --aws "$work/fakebin/aws")
 for n in before garbage; do
   rc=0; KN=$((KN + 1)); krun "${SIGNA[@]}" --public-key "$KDIR/key-$n.pub" --out "$work/sd/h2s$KN" || rc=$?
   [ "$n" = garbage ] && want="$nomatch" || want="$noread"
   l1=$(grep -m1 '^refused at sign: ' "$work/err" || true); IFS='|' read -r -a ws <<< "$want"; miss=0
-  for x in "${ws[@]}"; do kreason | tr 'A-Z' 'a-z' | grep -F -q -- "$x" || miss=1; done
-  [ "$rc" = 1 ] && [ "$miss" = 0 ] && grep -F -q "$NEST" <<< "$l1" \
+  for x in "${ws[@]}"; do sreason | tr 'A-Z' 'a-z' | grep -F -q -- "$x" || miss=1; done
+  [ "$rc" = 1 ] && [ "$miss" = 0 ] && [ -n "$(sreason)" ] \
     && [ ! -s "$work/kmssign-argv.log" ] && [ ! -e "$work/sd/h2s$KN" ] \
-    && ok "H2 F4 sign: --public-key key-$n is refused: kms-sign's reason line, Sign's nested line, KMS never signs" \
+    && ok "H2 F4 sign: --public-key key-$n is refused: its reason, KMS never signs" \
     || bad "H2 F4 sign: --public-key key-$n (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
 done
 SRA=(sign-record --payload "$KSTMT" --template "$work/template.json" --aws "$work/fakebin/aws")
 rc=0; KN=$((KN + 1)); R="$KDIR/sr$KN/a.json"
 RELEASE_KMS_KEY_REF=$KREF krun "${SRA[@]}" --public-key "$KDIR/key-after.pub" --out "$R" || rc=$?
 l1=$(grep -m1 '^refused at sign: ' "$work/err" || true)
-[ "$rc" = 1 ] && kreason | grep -F -q "cannot read the Rekor URL of the signing config" \
-  && grep -F -q "$NEST" <<< "$l1" && [ ! -s "$work/kmssign-argv.log" ] && [ ! -e "$R" ] \
+[ "$rc" = 1 ] && sreason | grep -F -q "cannot read the Rekor URL of the signing config" \
+  && [ -n "$(sreason)" ] && [ ! -s "$work/kmssign-argv.log" ] && [ ! -e "$R" ] \
   && ok "H2 F4 sign-record: a --public-key with text after the PEM is refused before KMS signs, no record is left" \
   || bad "H2 F4 sign-record: --public-key key-after (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
 rc=0; KN=$((KN + 1)); R="$KDIR/sr$KN/a.json"
@@ -2908,20 +2906,20 @@ RELEASE_KMS_KEY_REF=$KREF krun "${SRA[@]}" --public-key "$work/rel.pub" --out "$
 [ "$rc" = 0 ] && [ -s "$R" ] && [ -s "${R%.json}.rekor.json" ] && [ "$(wc -l < "$work/kmssign-argv.log")" = 1 ] \
   && ok "H2 F3 sign-record: an honest Rekor gives the record and its entries file, KMS asked once" \
   || bad "H2 F3 sign-record control (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
-# sign and sign-record over the log checks (F1/F2/F3): the reason line is kms-sign's, Sign's line is the nested wording
+# sign and sign-record over the log checks (F1/F2/F3): one refusal line with the reason
 for m in set_bad logid_other noproof path_wrong cp_size cp_root cp_sig_other envhash_wrong payhash_wrong sigs_two \
          ver_other body_junk entries0 status200; do
   rc=0; KN=$((KN + 1)); FAKE2_MODE=$m krun "${SIGNA[@]}" --public-key "$work/rel.pub" --out "$work/sd/h2s$KN" || rc=$?
   l1=$(grep -m1 '^refused at sign: ' "$work/err" || true)
-  [ "$rc" = 1 ] && [ -n "$(kreason)" ] && grep -F -q "$NEST" <<< "$l1" \
+  [ "$rc" = 1 ] && [ -n "$(sreason)" ] && [ -n "$(sreason)" ] \
     && [ -s "$work/kmssign-argv.log" ] && [ ! -e "$work/sd/h2s$KN" ] \
-    && ok "H2 F1/F2 sign: a Rekor answer '$m' ends sign with the nested line: $(kreason | cut -c1-80)" \
+    && ok "H2 F1/F2 sign: a Rekor answer '$m' ends sign with its reason: $(sreason | cut -c1-80)" \
     || bad "H2 F1/F2 sign: a Rekor answer '$m' (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
   rc=0; KN=$((KN + 1)); R="$KDIR/sr$KN/a.json"
   FAKE2_MODE=$m RELEASE_KMS_KEY_REF=$KREF krun "${SRA[@]}" --public-key "$work/rel.pub" --out "$R" || rc=$?
-  [ "$rc" = 1 ] && [ -n "$(kreason)" ] && grep -F -q "$NEST" "$work/err" \
+  [ "$rc" = 1 ] && [ -n "$(sreason)" ] && [ -n "$(sreason)" ] \
     && [ ! -e "$R" ] && [ ! -e "${R%.json}.rekor.json" ] \
-    && ok "H2 F1/F2 sign-record: a Rekor answer '$m' leaves no record and no entries file: $(kreason | cut -c1-80)" \
+    && ok "H2 F1/F2 sign-record: a Rekor answer '$m' leaves no record and no entries file: $(sreason | cut -c1-80)" \
     || bad "H2 F1/F2 sign-record: a Rekor answer '$m' (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
 done
 # F2 on bundle-check: a hashedrekord bundle as kms-sign writes it, the entry damaged one way, the checks of the signing
@@ -3074,7 +3072,7 @@ kuse "H2 F5 kms-sign: a call with neither a digest nor a statement is a usage er
 kuse "H2 F5 kms-sign: a digest that is not 64 lowercase hex is a usage error" "--digest 64 lowercase hex" \
   --key-ref "$KREF" --digest ABC --out "$KDIR/u7.sig" --bundle "$KDIR/u7.json"
 kuse "H2 F5 kms-sign: a bad --key-ref on a digest call is a usage error" \
-  "error: kms-sign needs --key-ref awskms:///<key>" \
+  "error: kms-sign: needs --key-ref awskms:///<key> and --digest 64 lowercase hex" \
   --key-ref alias/x --digest "$KDIG" --out "$KDIR/u8.sig" --bundle "$KDIR/u8.json"
 # F6: policy make writes exactly this file; the refusals say exactly this; the in-memory policy of sign --check and
 # sign-records leaves no temporary file

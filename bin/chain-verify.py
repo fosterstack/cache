@@ -1064,8 +1064,7 @@ AWS_CLI_MAJOR = "2"   # the major of the aws CLI: the callers hand kms-sign the 
 
 
 def kms_refuse(reason, who="kms-sign"):
-    print(who + ": refused: " + reason, file=sys.stderr)
-    sys.exit(1)
+    raise Refuse(who, reason)
 
 
 def kms_key_file_check(key_file, kms_public_key_b64):
@@ -1520,8 +1519,7 @@ def cmd_kms_sign(a):
         if val is None:
             kms_usage("needs %s (or --dsse-statement FILE with --bundle)" % opt)
     if not KMS_KEY_REF.fullmatch(a.key_ref) or not re.fullmatch(r"[0-9a-f]{64}", a.digest):
-        print("error: kms-sign needs --key-ref awskms:///<key> and --digest 64 lowercase hex", file=sys.stderr)
-        sys.exit(2)
+        kms_usage("needs --key-ref awskms:///<key> and --digest 64 lowercase hex")
     for pth in (a.out, a.bundle):
         if os.path.lexists(pth):
             kms_refuse("%s already exists; kms-sign writes only files it makes and removes none of another's" % pth)
@@ -1554,10 +1552,7 @@ def kms_sign(statement_path, out_record, signing_config, aws, public_key, bundle
         statement = f.read()
     with tempfile.TemporaryDirectory() as tmp:
         bundle = bundle_path or os.path.join(tmp, "record.bundle.json")
-        try:
-            kms_dsse_bundle(aws, RELEASE_KEY_REF, statement_path, bundle, signing_config, public_key, answer)
-        except SystemExit:
-            refuse("sign", "kms-sign refused to sign the statement (its reason is the line above)")
+        kms_dsse_bundle(aws, RELEASE_KEY_REF, statement_path, bundle, signing_config, public_key, answer)
         try:
             with open(bundle, "rb") as f:
                 bun = strict_json(f.read())
