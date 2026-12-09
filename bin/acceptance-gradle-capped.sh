@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
-# bin/acceptance-gradle-capped.sh: the Gradle capped-server suite (REQ-EVICT-002-AC3) and the suite's results line, extracted
-# unchanged from the old acceptance workflow (advisor ruling Q7; REQ-CHAIN-006-AC5). The capped server is already
-# listening on localhost:18096.
-# Its last step writes the asserted ACs to $GITHUB_OUTPUT (the old acceptance workflow's results step; the Check
-# acceptance wrapper reads it).
-# Before the steps, the wrapper jar is checked (preamble, not from that workflow). Each step_NN
-# below is the `run:` body of that step, byte for byte, run in its own subshell with the step's working directory, as
-# GitHub runs a step (bash -eo pipefail, its own process): its exit, cd, variables and traps stay inside it, and the first failing
-# step stops the suite. Only errexit and pipefail are applied here, GitHub's default for a run step (no -u: the bodies never ran with it).
+# bin/acceptance-gradle-capped.sh: the Gradle capped-server suite (REQ-EVICT-002-AC3). The capped server is already
+# listening on localhost:18096. Its last step writes the AC it asserted to $GITHUB_OUTPUT for bin/check-acceptance.sh.
+# Each step_NN is the `run:` body of a former workflow step. It runs in its own subshell, as a GitHub run step does
+# (errexit and pipefail, no -u), so its cd and variables stay inside it and the first failing step stops the suite.
 set -eo pipefail
 # the wrapper jar is the reviewed one before anything runs it (REQ-SUP-001-AC32): the expected file is one line, for the
 # jar, and the jar matches it
@@ -19,9 +14,10 @@ if [ "$(grep -c '' "$policy")" != 1 ] || [ "$(sed 's/^[0-9a-f]*//' "$policy")" !
   exit 1
 fi
 # The one Gradle invocation of the three builds below (the sample project's own wrapper).
-capped_build() { ./gradlew build --build-cache -PcacheUrl=http://localhost:18096/ --no-daemon --console=plain --info 2>&1; }
+capped_build() {
+  ./gradlew build --build-cache -PcacheUrl=http://localhost:18096/ --no-daemon --console=plain --info 2>&1
+}
 
-# step 17: REQ-EVICT-002-AC3 — capped cold build (413 disables remote caching mid-build)
 # R03: this scenario proves the REAL post-413 behavior of Gradle
 # 9.7.1 against a capped server — not merely that some PUT was 413'd.
 # The oversized output is in module-a (after :core, before module-b/c),
@@ -65,32 +61,55 @@ find /tmp/gradle-recovery -name build -type d -not -path '*/.gradle/*' -exec rm 
 # the assertions below verify EXACT keys on the server, not a raw
 # PUT count (same environment-independent pattern used above).
 (cd /tmp/gradle-capped-a && capped_build | tee /tmp/capped-cold.log) \
-  || { echo "::error::first (cold) build against the capped server failed - a 413 must be a cache miss, never a build failure" >&2; exit 1; }
+  || {
+    echo "::error::first (cold) build against the capped server failed" \
+      "- a 413 must be a cache miss, never a build failure" >&2
+    exit 1
+  }
 )
 
-# step 18: REQ-EVICT-002-AC3 — small task stored, oversized key and post-413 tasks absent
 step_18() (
 set -euo pipefail
-key_of() { grep -oE "Build cache key for task '$1' is [0-9a-f]+" /tmp/capped-cold.log | awk '{print $NF}' | head -1; }
+# the word after PREFIX in the cold log; no output, and exit 0, when the log has no such line
+word_after() {
+  awk -v p="$1" 'i = index($0, p) {split(substr($0, i + length(p)), w, " "); print w[1]; exit}' /tmp/capped-cold.log
+}
+key_of() { word_after "Build cache key for task '$1' is "; }
 head_code() { curl -s -o /dev/null -w '%{http_code}' -I "localhost:18096/$1"; }
 
 # (2) A small task that finished BEFORE the 413 uploaded and IS on
 # the server.
 core_key=$(key_of ':core:compileJava')
-[ -n "${core_key}" ] || { echo "::error::no cache key logged for :core:compileJava in the cold build" >&2; exit 1; }
+[ -n "${core_key}" ] || {
+  echo "::error::no cache key logged for :core:compileJava in the cold build" >&2
+  exit 1
+}
 code=$(head_code "${core_key}")
-[ "${code}" = "200" ] || { echo "::error:::core:compileJava (key ${core_key}), uploaded before the 413, must be on the server: HEAD=${code}" >&2; exit 1; }
+[ "${code}" = "200" ] || {
+  echo "::error:::core:compileJava (key ${core_key}), uploaded before the 413, must be on the server: HEAD=${code}" >&2
+  exit 1
+}
 echo "before 413, stored: :core:compileJava -> ${core_key} (HEAD 200)"
 
 # (3) The oversized task's OWN cache key was rejected 413 and must
 # NOT be stored. Cross-check the logged task key against the key in
 # the "Could not store entry ..." 413 line so we assert the real one.
 a_key=$(key_of ':module-a:compileJava')
-[ -n "${a_key}" ] || { echo "::error::no cache key logged for the oversized task :module-a:compileJava" >&2; exit 1; }
-rej_key=$(grep -oE "Could not store entry [0-9a-f]+" /tmp/capped-cold.log | awk '{print $NF}' | head -1)
-[ "${rej_key}" = "${a_key}" ] || { echo "::error::the 413'd entry (${rej_key:-none}) is not :module-a:compileJava's key (${a_key})" >&2; exit 1; }
+[ -n "${a_key}" ] || {
+  echo "::error::no cache key logged for the oversized task :module-a:compileJava" >&2
+  exit 1
+}
+rej_key=$(word_after "Could not store entry ")
+[ "${rej_key}" = "${a_key}" ] || {
+  echo "::error::the 413'd entry (${rej_key:-none}) is not :module-a:compileJava's key (${a_key})" >&2
+  exit 1
+}
 code=$(head_code "${a_key}")
-[ "${code}" = "404" ] || { echo "::error::the oversized :module-a:compileJava key ${a_key} must be absent (rejected, not stored): HEAD=${code}" >&2; exit 1; }
+[ "${code}" = "404" ] || {
+  echo "::error::the oversized :module-a:compileJava key ${a_key} must be absent (rejected, not stored):" \
+    "HEAD=${code}" >&2
+  exit 1
+}
 echo "rejected, absent: :module-a:compileJava -> ${a_key} (413, HEAD 404)"
 
 # (4) Remote caching was disabled after the 413, so a cacheable task
@@ -101,59 +120,78 @@ for t in ':module-b:compileJava' ':module-c:compileJava'; do
   [ -n "${k}" ] || continue
   post_found=1
   code=$(head_code "${k}")
-  [ "${code}" = "404" ] || { echo "::error::${t} (key ${k}) ran after the 413 but is on the server (HEAD=${code}) - remote caching should have been disabled" >&2; exit 1; }
+  [ "${code}" = "404" ] || {
+    echo "::error::${t} (key ${k}) ran after the 413 but is on the server (HEAD=${code})" \
+      "- remote caching should have been disabled" >&2
+    exit 1
+  }
   echo "after 413, absent: ${t} -> ${k} (HEAD 404)"
 done
-[ "${post_found}" -eq 1 ] || { echo "::error::no post-413 cacheable task key found in the cold log to verify" >&2; exit 1; }
+[ "${post_found}" -eq 1 ] || {
+  echo "::error::no post-413 cacheable task key found in the cold log to verify" >&2
+  exit 1
+}
 
 # The cap really fired, a small entry really stored, and Gradle
 # really disabled the remote cache after the error.
 curl -s localhost:18096/metrics > /tmp/capped-metrics.txt
-put201=$(awk '/^fscache_http_requests_total\{method="PUT",status="201"\}/ {print $2}' /tmp/capped-metrics.txt)
-put413=$(awk '/^fscache_http_requests_total\{method="PUT",status="413"\}/ {print $2}' /tmp/capped-metrics.txt)
+put201=$(awk '$1 == "fscache_http_requests_total{method=\"PUT\",status=\"201\"}" {print $2}' /tmp/capped-metrics.txt)
+put413=$(awk '$1 == "fscache_http_requests_total{method=\"PUT\",status=\"413\"}" {print $2}' /tmp/capped-metrics.txt)
 echo "capped server (after cold build): 201s=${put201:-0} 413s=${put413:-0}"
-[ "${put413:-0}" -ge 1 ] || { echo "::error::no PUT was rejected 413 - the oversized output did not exercise the cap" >&2; exit 1; }
-[ "${put201:-0}" -ge 1 ] || { echo "::error::no PUT was stored - a small output before the 413 must still cache" >&2; exit 1; }
-grep -q 'remote build cache was disabled' /tmp/capped-cold.log \
-  || { echo "::error::expected Gradle to disable the remote cache for the rest of the build after the 413" >&2; exit 1; }
+[ "${put413:-0}" -ge 1 ] || {
+  echo "::error::no PUT was rejected 413 - the oversized output did not exercise the cap" >&2
+  exit 1
+}
+[ "${put201:-0}" -ge 1 ] || {
+  echo "::error::no PUT was stored - a small output before the 413 must still cache" >&2
+  exit 1
+}
+grep -q 'remote build cache was disabled' /tmp/capped-cold.log || {
+  echo "::error::expected Gradle to disable the remote cache for the rest of the build after the 413" >&2
+  exit 1
+}
 )
 
-# step 19: REQ-EVICT-002-AC3 — capped warm build restores only the pre-stored small task
 step_19() (
 set -euo pipefail
 (cd /tmp/gradle-capped-b && capped_build | tee /tmp/capped-warm.log) \
-  || { echo "::error::second (warm) build against the capped server failed" >&2; exit 1; }
+  || {
+    echo "::error::second (warm) build against the capped server failed" >&2
+    exit 1
+  }
 # (5) The restore list is EXACTLY the small task stored before the
 # 413 (:core:compileJava). module-a must NOT be restored — it
 # re-executes and 413s again — and the summary must read 1 from cache.
-{ grep -E '> Task .* FROM-CACHE' /tmp/capped-warm.log || true; } \
-  | sed 's/^> Task //; s/ FROM-CACHE.*//' | sort > /tmp/capped-warm-from-cache.txt
+awk '$1 == ">" && $2 == "Task" && $4 == "FROM-CACHE" {print $3}' /tmp/capped-warm.log | sort \
+  > /tmp/capped-warm-from-cache.txt
 printf ':core:compileJava\n' > /tmp/capped-warm-expected.txt
 echo "restored FROM-CACHE:"; cat /tmp/capped-warm-from-cache.txt
 if ! diff -u /tmp/capped-warm-expected.txt /tmp/capped-warm-from-cache.txt; then
   echo "::error::warm restore list is not exactly the pre-stored small task (:core:compileJava)" >&2
   exit 1
 fi
-if grep -qE '^> Task :module-a:compileJava FROM-CACHE' /tmp/capped-warm.log; then
-  echo "::error::the oversized :module-a:compileJava was restored FROM-CACHE - it must execute, not restore" >&2
+grep -qF '> Task :module-a:compileJava' /tmp/capped-warm.log || {
+  echo "::error:::module-a:compileJava did not execute in the warm build" >&2
   exit 1
-fi
-grep -qE '^> Task :module-a:compileJava' /tmp/capped-warm.log \
-  || { echo "::error:::module-a:compileJava did not execute in the warm build" >&2; exit 1; }
-grep -qE '[0-9]+ actionable tasks: [0-9]+ executed, 1 from cache' /tmp/capped-warm.log \
-  || { echo "::error::warm build summary is not '... 1 from cache' (expected exactly one restore)" >&2; exit 1; }
+}
+grep -qF 'executed, 1 from cache' /tmp/capped-warm.log || {
+  echo "::error::warm build summary is not '... 1 from cache' (expected exactly one restore)" >&2
+  exit 1
+}
 echo "warm build: only :core:compileJava restored; :module-a executed locally"
 )
 
-# step 20: REQ-EVICT-002-AC3 — a later small-only build reuses the remote cache (recovery)
 step_20() (
 set -euo pipefail
 # (6) A third build in a fresh workspace of the ORIGINAL sample (no
 # oversized file) against the SAME capped server must still get a
 # remote hit — the earlier 413 must not poison later builds.
 (cd /tmp/gradle-recovery && capped_build | tee /tmp/capped-recovery.log) \
-  || { echo "::error::the recovery build (original sample, no oversized file) failed" >&2; exit 1; }
-if ! grep -qE '^> Task :core:compileJava FROM-CACHE' /tmp/capped-recovery.log; then
+  || {
+    echo "::error::the recovery build (original sample, no oversized file) failed" >&2
+    exit 1
+  }
+if ! grep -qxF '> Task :core:compileJava FROM-CACHE' /tmp/capped-recovery.log; then
   echo "::error::a subsequent small-only build did NOT get a remote cache hit - the cap poisoned later builds" >&2
   exit 1
 fi
@@ -164,27 +202,31 @@ fi
 echo "recovery: the original sample got :core:compileJava FROM-CACHE against the same capped server"
 )
 
-# step 21: REQ-EVICT-002-AC3 — direct 413 rejection probe (mechanism check)
 step_21() (
 set -euo pipefail
 # (7) The rejection mechanism, probed directly: 413 AND the header
 # AND the entry is not retrievable. A mechanism check only — NOT a
 # substitute for the real build evidence asserted above.
 head -c 65536 /dev/zero | tr '\0' 'y' > /tmp/oversized-probe.bin
-hdr=$(curl -s -D - -o /dev/null -X PUT --data-binary @/tmp/oversized-probe.bin http://localhost:18096/oversizedprobe)
-grep -q '^HTTP/[0-9.]* 413' <<<"$hdr" || { echo "::error::oversized probe was not 413" >&2; exit 1; }
-grep -qi '^X-FSCache-Reject: entry-exceeds-cache-cap' <<<"$hdr" \
-  || { echo "::error::413 lacks the X-FSCache-Reject: entry-exceeds-cache-cap header" >&2; exit 1; }
+status=$(curl -s -D /tmp/oversized-probe.hdr -o /dev/null -w '%{http_code}' -X PUT \
+  --data-binary @/tmp/oversized-probe.bin http://localhost:18096/oversizedprobe)
+[ "$status" = 413 ] || { echo "::error::oversized probe was not 413" >&2; exit 1; }
+grep -qiF 'X-FSCache-Reject: entry-exceeds-cache-cap' /tmp/oversized-probe.hdr || {
+  echo "::error::413 lacks the X-FSCache-Reject: entry-exceeds-cache-cap header" >&2
+  exit 1
+}
 code=$(curl -s -o /dev/null -w '%{http_code}' -I http://localhost:18096/oversizedprobe)
-[ "$code" = "404" ] || { echo "::error::rejected entry is retrievable (${code}) - it was stored" >&2; exit 1; }
+[ "$code" = "404" ] || {
+  echo "::error::rejected entry is retrievable (${code}) - it was stored" >&2
+  exit 1
+}
 echo "REQ-EVICT-002-AC3: both builds succeeded; oversized 413'd and absent; recovery confirmed"
 )
 
-# step 23: report the ACs this suite asserted
 # Reached only when every assertion above passed; the aggregation
 # stage merges this into the acceptance predicate (chain mode).
 step_23() (
-echo 'results=[{"ac":"REQ-GRADLE-001-AC1","result":"pass"},{"ac":"REQ-GRADLE-001-AC2","result":"pass"},{"ac":"REQ-GRADLE-001-AC3","result":"pass"},{"ac":"REQ-GRADLE-001-AC4","result":"pass"},{"ac":"REQ-EVICT-002-AC3","result":"pass"}]' >> "$GITHUB_OUTPUT"
+echo 'results=[{"ac":"REQ-EVICT-002-AC3","result":"pass"}]' >> "$GITHUB_OUTPUT"
 )
 
 step_17

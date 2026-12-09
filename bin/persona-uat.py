@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The persona UAT driver (REQ-UAT-001-AC1..AC5; owner ratified Oct 3 and Oct 4, point 9; results stay private, amendment 0215).
 
-Five agents, each playing a different customer, read only our PUBLIC documents and exercise the image under test by digest.
+Five agents, each playing a different customer, break-test the image under test by digest
+in three cases; our PUBLIC documents are only a reference.
 The driver owns everything with authority: it starts the image and the pinned CI tools (Jenkins, a GitLab runner) as
 digest-pinned containers on loopback, creates the on-call persona's kind cluster with the job's kind binary, builds a sandbox
 holding only README.md and the top-level docs, runs one agent per persona with a scrubbed environment, validates what each
@@ -18,7 +19,7 @@ report and transcript are encrypted (openssl cms, AES-256, to the committed reci
 if any encryption fails, no file is left in --out. The driver opens no issue and calls no gh. Containers are FIXED-ARGUMENT: every
 docker command is built here from the allowlisted images and fixed options, the docker client gets an allowlisted environment,
 and no credential is passed to a container.
-Exit status: 0 clean (friction is information, never a failure), 1 a blocking persona or a failed
+Exit status: 0 clean (info and a case 3 break never fail), 1 a persona with a case 1 or 2 break or a failed
 encryption, 2 a refused configuration (nothing was started), 3 the public docs are missing.
 """
 import argparse
@@ -87,7 +88,7 @@ INSTRUCTIONS = {
     "maven-jenkins-ci": (
         "You are a Maven user whose builds run in CI on Jenkins and on a GitLab runner. Following the documentation, wire a Maven "
         "build to this cache from a Jenkins job, using the Jenkins container you are given; a GitLab runner container is given too (see the environment "
-        "limits: do not try to run a GitLab job, report what a customer could not do here as friction)."),
+        "limits: do not try to run a GitLab job, report what a customer could not do here as info)."),
     "readme-evaluator": (
         "You are an evaluator who has only the README and ten minutes. Decide, from the README alone, what the product is, and try "
         "to get a working result within ten minutes. Do not open any other document."),
@@ -117,19 +118,35 @@ LIMITS = (
     "the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)",
 )
 def env_limits():
-    return ("Environment limits (report each as friction, not as blocking; they are limits of this test environment, not defects of the documentation): "
+    return ("Environment limits (report each as info, not as a break; "
+            "they are limits of this test environment, not defects of the documentation): "
             + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", LIMITS))
-            + ". A step that can run in the sandbox is judged as written: if it fails, that is friction (information only), unless the failure is broken product behavior as listed below, which is blocking. ")
+            + ". A step that can run in the sandbox is judged as written: "
+            "if it fails, that is info (information only), "
+            "unless the failure is broken product behavior as listed below, which is a break. ")
 
 
 ENV_LIMITS = env_limits()
 CLASSIFY_TAIL = (
-    "Classify everything you find. A finding is blocking only when it is broken behavior of the product: the server exits or restarts, "
+    "Classify everything you find. A finding is a break only when it is broken behavior of the product: "
+    "the server exits or restarts, "
     "a request hangs, a 5xx answer, a GET returns other bytes than stored, stored data lost after a clean restart, a request "
-    "served without valid credentials while auth is on, secrets or another key's data exposed. Quote the commands and output of each blocking finding. "
-    "A documented step that fails as written (unless what fails is one of the behaviors above), and anything about wording, docs, links or friction, is friction (information only), "
+    "served without valid credentials while auth is on, secrets or another key's data exposed. "
+    "Quote the commands and output of each break exactly. "
+    "A documented step that fails as written (unless what fails is one of the behaviors above), "
+    "and anything about wording, docs, links or friction, is info (information only), "
     "also when everything works but something is confusing, slow or easy to get wrong. Report nothing you did not observe.")
-CLASSIFY = ENV_LIMITS + CLASSIFY_TAIL
+# The three cases and their verdicts: the owner, Dec 1 2026 (REQ-UAT-001-AC7, AC8).
+CASES = (
+    " Test the product in three cases, in this order. "
+    "Case 1: your day-to-day happy path: execute the product along the happy path your end user will take, "
+    "doing the things your end user does on a day to day basis. "
+    "Case 2: do things one end user out of thousands may do one time a year or one time ever: "
+    "an edge use case something our end users will actually try. Does it break the application? "
+    "Case 3: do things no end user would probably ever do, and see if the app breaks. "
+    "The documentation is a reference you may read, not the test. "
+    "Report each finding as a break with its case (1, 2 or 3), or as info. ")
+CLASSIFY = CASES + ENV_LIMITS + CLASSIFY_TAIL
 
 # The driver's own source holds no model or vendor name (a rule the tests enforce), so the scan's list is assembled from parts.
 CRED_RES = [re.compile(x) for x in (
@@ -589,9 +606,11 @@ def validate_answer(text):
     if not isinstance(fs, list):
         raise ValueError("findings is not a list")
     for f in fs:
-        if (not isinstance(f, dict) or sorted(f) != ["kind", "text"] or f["kind"] not in ("blocking", "friction")
-                or not isinstance(f["text"], str) or not f["text"].strip()):
-            raise ValueError("a finding is not {kind, text}")
+        if (not isinstance(f, dict) or not isinstance(f.get("text"), str) or not f["text"].strip()
+                or not ((f.get("kind") == "info" and sorted(f) == ["kind", "text"])
+                        or (f.get("kind") == "break" and sorted(f) == ["case", "kind", "text"]
+                            and type(f["case"]) is int and f["case"] in (1, 2, 3)))):
+            raise ValueError("a finding is not a break with its case or info")
     return a
 
 
@@ -1418,7 +1437,7 @@ OBSERVED_LABEL = "Hosts observed on the network (DNS names and connection destin
 ADDR_LABEL = "Addresses observed with no DNS name in the capture (flagged):"
 NO_OBSERVED = "No outside hosts observed on the network."
 def env_limits_line():
-    return ("Environment limits of this run (reported as friction, never blocking): "
+    return ("Environment limits of this run (reported as info, never as a break): "
             + "; ".join("(%s) %s" % (k, t) for k, t in zip("abcde", LIMITS)))
 COUNTER_GUARANTEE = ("Counter guarantee: this persona ran against its OWN fresh container of the image under test, published on a host port of its own, and its request counter "
                      "was read from that container only, at its start and again at its end, each time once it had been unchanged for 3 seconds (the closing reading after its processes and "
@@ -1426,6 +1445,11 @@ COUNTER_GUARANTEE = ("Counter guarantee: this persona ran against its OWN fresh 
                      "in an earlier, removed container. If a scrape failed or the window could not be closed within 20 seconds the persona is blocking (cannot prove). Not "
                      "covered: this persona's own request still being served more than 3 seconds after its connection closed (the server exposes no in-flight gauge), which "
                      "can only cost this persona its own credit.")
+
+
+def case1(text):
+    """a finding the driver itself makes: it always blocks"""
+    return {"kind": "break", "case": 1, "text": text}
 
 
 def report_text(persona, verdict, findings, tokens, capped, did_not_run=None, hosts=None, unparsed=0, flags=None, observed=None):
@@ -1455,8 +1479,10 @@ def report_text(persona, verdict, findings, tokens, capped, did_not_run=None, ho
         lines += [""]
     if did_not_run:
         lines += ["This persona did not run: %s." % did_not_run, ""]
-    for kind, title in (("blocking", "Blocking findings"), ("friction", "Friction (information only)")):
-        fs = [f["text"] for f in findings if f["kind"] == kind]
+    for kind, case, title in (("break", 1, "Breaks in case 1 (blocking)"), ("break", 2, "Breaks in case 2 (blocking)"),
+                              ("break", 3, "Breaks in case 3 (reported, not blocking)"),
+                              ("info", None, "Info (information only)")):
+        fs = [f["text"] for f in findings if f["kind"] == kind and f.get("case") == case]
         if fs:
             lines.append(title + ":")
             lines += ["- " + t.strip() for t in fs]
@@ -1637,7 +1663,8 @@ def last_resort():
     for persona in ACTIVE:
         if persona in results:
             continue
-        text = report_text(persona, "blocking", [{"kind": "blocking", "text": "the driver failed before this persona could be recorded (driver error)"}], None, False,
+        text = report_text(persona, "blocking", [case1("the driver failed before this persona could be recorded "
+                                                        "(driver error)")], None, False,
                            "the driver failed (driver error)")
         ok = encrypt(recipient, persona, out_dir, [text.encode(), b"\n=== TRANSCRIPT ===\ndriver error\n"])
         results[persona] = {"verdict": "blocking", "findings": [], "tokens": None, "capped": False, "encfail": not ok}
@@ -1734,7 +1761,8 @@ def _main():
         try:
             _record(persona, answer, transcript, did_not_run, proven, extra_blocking, commands)
         except Exception:
-            text = report_text(persona, "blocking", [{"kind": "blocking", "text": "the driver failed while recording this persona (driver error)"}], None, False,
+            text = report_text(persona, "blocking", [case1("the driver failed while recording this "
+                                                            "persona (driver error)")], None, False,
                                "the driver failed while recording (driver error)")
             try:        # the evidence collected so far still goes into the encrypted payload
                 ok = encrypt(a.recipient, persona, out_dir, itertools.chain([text.encode(), b"\n=== TRANSCRIPT ===\n"],
@@ -1755,18 +1783,19 @@ def _main():
         if answer:
             findings, tokens = list(answer["findings"]), answer["tokens"]
             if extra_blocking:
-                findings.append({"kind": "blocking", "text": extra_blocking})
+                findings.append(case1(extra_blocking))
             elif not proven:
                 # no proof of exercising the RC image blocks the persona whatever else it reported (friction stays information, and stays in the report)
-                findings.append({"kind": "blocking", "text": (
+                findings.append(case1(
                     "the persona did not exercise the image under test: the endpoint was never exercised "
-                    "(its request counter did not move during this persona's run)")})
+                    "(its request counter did not move during this persona's run)"))
             capped = tokens >= budget
-            verdict = "blocking" if any(f["kind"] == "blocking" for f in findings) else ("friction" if findings else "pass")
+            verdict = ("blocking" if any(f["kind"] == "break" and f["case"] in (1, 2) for f in findings) else
+                       "reported" if any(f["kind"] == "break" for f in findings) else "info" if findings else "pass")
             hosts, bad, fl = hosts_of(answer.get("commands", []))
             text = report_text(persona, verdict, findings, tokens, capped, hosts=labelled(hosts, persona), unparsed=bad, flags=fl, observed=observed_for(persona))
         else:       # fail closed: whatever is not exactly the contract is a blocking persona that did not run
-            findings = [{"kind": "blocking", "text": "%s did not run: %s" % (persona, did_not_run)}]
+            findings = [case1("%s did not run: %s" % (persona, did_not_run))]
             tokens, capped, verdict = None, False, "blocking"
             if commands is not None:
                 cmds_, inc_ = commands, 0
@@ -1774,11 +1803,12 @@ def _main():
                 cmds_, inc_ = transcript_commands(transcript)
             hosts, bad, fl = hosts_of(cmds_)
             fl = dict(fl or {}, incomplete=inc_)
-            text = report_text(persona, verdict, [], None, False, did_not_run, hosts=labelled(hosts, persona), unparsed=bad, flags=fl, observed=observed_for(persona))
+            text = report_text(persona, verdict, findings, None, False, did_not_run, hosts=labelled(hosts, persona),
+                               unparsed=bad, flags=fl, observed=observed_for(persona))
         ok = encrypt(a.recipient, persona, out_dir, itertools.chain([text.encode("utf-8", "replace"), b"\n=== TRANSCRIPT ===\n"],
                                                                     (c.encode("utf-8", "replace") for c in transcript_chunks(transcript, secrets))))
         if not ok:          # no readable fallback: the persona fails closed and nothing plaintext exists
-            findings = [{"kind": "blocking", "text": "the report could not be encrypted"}]
+            findings = [case1("the report could not be encrypted")]
             verdict = "blocking"
         results[persona] = {"verdict": verdict, "findings": findings, "tokens": tokens, "capped": capped, "encfail": not ok}
         if verdict == "blocking":
