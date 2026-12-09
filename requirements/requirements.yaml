@@ -1410,7 +1410,7 @@ requirements:
     confidence: claimed-unverified
     notes: >
       Acceptance coverage built 2026-09-11 (remediation item 1.6):
-      Promote's acceptance job runs the eight audit-§21 scenarios against a
+      Promote's promote job runs the eight audit-§21 scenarios against a
       real multi-module project, over an extension-version matrix that IS
       the compatibility policy (a version not in the matrix is not a
       claim). Empirical facts the assertions rest on: cold = 2 lookup
@@ -1862,7 +1862,7 @@ requirements:
   - id: REQ-CI-007
     title: The long suites run at promotion, not on a timer
     statement: >
-      Every tracked test suite that no step of ci.yml runs shall run at promotion, in Promote's acceptance job. None
+      Every tracked test suite that no step of ci.yml runs shall run at promotion, in Promote's promote job. None
       runs on a
       pull request and none runs on a timer.
     source: [.github/workflows/promote.yml, .github/workflows/ci.yml]
@@ -1882,7 +1882,7 @@ requirements:
       - id: REQ-CI-007-AC2
         given: "a tracked suite that no step of ci.yml runs by its path"
         when: "a candidate is promoted"
-        then: "Promote's acceptance job runs it, on the candidate that is promoted"
+        then: "Promote's promote job runs it, as a step after the four acceptance suites, on a start of minor, major or main"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 
@@ -1977,7 +1977,7 @@ requirements:
       - id: REQ-REL-014-AC3
         given: a tag whose commit has a red or missing run of a check that required-checks.json scopes to push
         when: the patch release's ready step runs
-        then: it refuses the tag; acceptance is no required-check entry, because Promote's acceptance job runs the acceptance suites
+        then: it refuses the tag; acceptance is no required-check entry, because Promote's promote job runs the acceptance suites
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 
@@ -2567,7 +2567,7 @@ requirements:
       - id: REQ-UAT-001-AC1
         given: a start of Promote of minor or major whose cut steps passed, or a start of personas (a bugfix gave the release branch a new candidate), and the repository variable PERSONA_UAT_ENABLED set to true
         when: the persona steps of the promote job of promote.yml run on the promoted candidate
-        then: "the personas that can be exercised against an unsigned, unpublished candidate (a Gradle platform engineer setting up for the first time, a Maven CI user on Jenkins, an evaluator with only the README and ten minutes, and an on-call engineer who upgrades from the latest published release to the candidate image, loaded into the persona's kind cluster, and rolls back) exercise the candidate image by digest, each told to use only the public docs and the endpoint, each writes one UAT report, and any broken behavior or doc step that fails as written fails the promote job; the image is copied by the digest the acceptance legs or the plan script found into a registry bound to localhost on the runner (a digest-pinned registry service; nothing is pushed anywhere else), the digest the personas receive is the digest the legs or the plan script found, the persona steps use the run token only to read the private registry (the job's token also holds packages write, for the cleanup step); the personas keep their federated model-provider identity token, no stored key; and the only public trace of a persona run is a pass or fail line per persona and overall; no compliance reviewer runs in this job, and it runs in rc mode: the four personas named, and no other"
+        then: "the personas that can be exercised against an unsigned, unpublished candidate (a Gradle platform engineer setting up for the first time, a Maven CI user on Jenkins, an evaluator with only the README and ten minutes, and an on-call engineer who upgrades from the latest published release to the candidate image, loaded into the persona's kind cluster, and rolls back) exercise the candidate image by digest, each told to use only the public docs and the endpoint, each writes one UAT report, and any broken behavior or doc step that fails as written fails the promote job; the image is copied by the digest the plan script found into a registry bound to localhost on the runner (a digest-pinned registry service; nothing is pushed anywhere else), the digest the personas receive is the digest the plan script found, the persona steps use the run token only to read the private registry (the job's token also holds packages write, for the cleanup step); the personas keep their federated model-provider identity token, no stored key; and the only public trace of a persona run is a pass or fail line per persona and overall; no compliance reviewer runs in this job, and it runs in rc mode: the four personas named, and no other"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-UAT-001-AC3
@@ -2599,7 +2599,7 @@ requirements:
   - id: REQ-PROMOTE-001
     title: Promotion of the develop candidate to a release branch
     statement: >
-      A promotion shall take the candidate container built on develop, test it without rebuilding it, cut the release branch from the commit that candidate was built from, and have the personas test that same candidate; when a bugfix gives the release branch a new candidate, it shall test that candidate with the personas, and at the release to main it shall run the acceptance tests on that candidate once its personas are green, and once every gate has passed it shall delete the CI tags and candidate packages, except those of the latest commit of develop and of each release and hotfix branch and of every Promote run still going; no step of the promotion builds anything or runs a performance test.
+      A promotion shall take the candidate container built on develop, test it without rebuilding it, cut the release branch from the commit that candidate was built from, and have the personas test that same candidate; when a bugfix gives the release branch a new candidate, it shall test that candidate with the personas, and at the release to main it shall run the acceptance tests and the tracked suites on that candidate once its personas are green, and once every gate has passed it shall delete the CI tags and candidate packages, except those of the latest commit of develop and of each release and hotfix branch and of every Promote run still going; no step of the promotion builds anything or runs a performance test.
     source: [.github/workflows/promote.yml]
     tier: community
     introduced: v0.4.0
@@ -2614,44 +2614,44 @@ requirements:
         status: approved
       - id: REQ-PROMOTE-001-AC2
         given: "a start"
-        when: "bin/promote-plan.sh runs, as the first step after the checkout of each acceptance leg and, on a personas start, of the promote job (there is no plan job)"
-        then: "it takes the commit the run was started on as the promoted commit, reads VERSION at that commit, finds the git tag X.Y.Z-g<hash> (no v) CI put on that commit (it fails when none is on it), names the candidate ghcr.io/fosterstack/cache-candidates:X.Y.Z-g<hash> from that tag and the FIPS candidate with the same name and the suffix -fips, fails when skopeo cannot inspect either, and writes the version, the release branch name release/vX.Y, the two candidate names and the two digests as step outputs, of which each acceptance leg passes the version, the release branch name, the candidate and its digest on as job outputs (the digests it tested) and the promote job uses them, pulling by digest; each digest is the sha256 of the manifest's bytes exactly as the registry returns them (written to a file and hashed there, never passed through a shell variable or a here-string, which would change the bytes)"
+        when: "bin/promote-plan.sh runs, as the first step after the checkout of the promote job (there is no plan job)"
+        then: "it takes the commit the run was started on as the promoted commit, reads VERSION at that commit, finds the git tag X.Y.Z-g<hash> (no v) CI put on that commit (it fails when none is on it), names the candidate ghcr.io/fosterstack/cache-candidates:X.Y.Z-g<hash> from that tag and the FIPS candidate with the same name and the suffix -fips, fails when skopeo cannot inspect either, and writes the version, the release branch name release/vX.Y, the two candidate names and the two digests as step outputs, which the later steps of the job read, pulling by digest; each digest is the sha256 of the manifest's bytes exactly as the registry returns them (written to a file and hashed there, never passed through a shell variable or a here-string, which would change the bytes)"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC3
         given: "a start of minor, major or main"
-        when: "the acceptance job runs"
-        then: "it is a matrix of the two chips only (the runners ubuntu-24.04 and ubuntu-24.04-arm), each leg checking out the promoted commit, running bin/promote-plan.sh, copying each of the two candidates by skopeo from the digest the script found (never from the tag, which can move), with all its architectures, into its own OCI layout directory (production and fips), writing the digests file that names their digests as image-production and image-fips, which is what bin/check-bind.py requires, and running the four suites of bin/check-acceptance.sh (gradle, maven, egress, k8s) on them, each as a step of that leg in turn; it does not run on a personas start; the job reads its checkout and the registry with the permissions contents read and packages read and nothing else, and no leg builds the image, installs a download, or runs any other test"
+        when: "the acceptance steps of the promote job run"
+        then: "the job is on one chip only, the runner ubuntu-24.04 (amd64), with no matrix and no job output, and the arm64 image is started by none of its steps; after the checkout and bin/promote-plan.sh it copies each of the two candidates by skopeo from the digest the script found (never from the tag, which can move), with all its architectures, into its own OCI layout directory (production and fips), writing the digests file that names their digests as image-production and image-fips, which is what bin/check-bind.py requires, and running the four suites of bin/check-acceptance.sh (gradle, maven, egress, k8s) on them, each as a step in turn; they do not run on a personas start; no step builds the image or runs a performance test"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC4
-        given: "every acceptance leg passed"
+        given: "every acceptance step and the tracked suites passed"
         when: "the promote job runs on a start of minor or major"
-        then: "its cut steps run only on those starts, after the whole acceptance job and before the persona steps; they create the branch release/vX.Y at the promoted commit (the commit the candidate was built from, not develop's head now), and fails when that branch exists at any other commit (a rerun after a partial failure finds it at the promoted commit and goes on); it then opens one pull request into develop, from a feature/ branch, whose one commit changes VERSION to the next minor (start minor: x.y+1.0) or the next major (start major: x+1.0.0), made through the GitHub API so GitHub signs it, with a title and a body of at most 10 lines (a rerun that finds the feature/ branch or the pull request already there does not fail and creates no second one; a rerun after that pull request has merged, when develop's VERSION already holds the next version, stops at the bump with success and creates and changes nothing); it merges nothing and turns on no auto-merge; the branch, the commit and the pull request are made with the token of the GitHub App this repository already uses for its own automated pull requests (minted by actions/create-github-app-token pinned to a commit, with contents write and pull requests write only), never the workflow's own token, so that the pull request's head starts the required checks"
+        then: "its cut steps run only on those starts, after the acceptance steps and the tracked suites and before the persona steps; they create the branch release/vX.Y at the promoted commit (the commit the candidate was built from, not develop's head now), and fails when that branch exists at any other commit (a rerun after a partial failure finds it at the promoted commit and goes on); it then opens one pull request into develop, from a feature/ branch, whose one commit changes VERSION to the next minor (start minor: x.y+1.0) or the next major (start major: x+1.0.0), made through the GitHub API so GitHub signs it, with a title and a body of at most 10 lines (a rerun that finds the feature/ branch or the pull request already there does not fail and creates no second one; a rerun after that pull request has merged, when develop's VERSION already holds the next version, stops at the bump with success and creates and changes nothing); it merges nothing and turns on no auto-merge; the branch, the commit and the pull request are made with the token of the GitHub App this repository already uses for its own automated pull requests (minted by actions/create-github-app-token pinned to a commit, with contents write and pull requests write only), never the workflow's own token, so that the pull request's head starts the required checks"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC6
         given: "a start of minor or major whose cut steps passed, or a start of personas"
         when: "the persona steps of the promote job run"
-        then: "they run only when the repository variable PERSONA_UAT_ENABLED is exactly true, in the job's environment agent, on ubuntu-24.04 (the one chip they run on); they copy the candidate from the private registry with skopeo, from the digest the acceptance legs or, on a personas start, bin/promote-plan.sh found (never from the tag), into a registry:2 service pinned by digest on the runner's loopback, so the bytes it tests are the planned ones, and runs bin/persona-uat.py in rc mode against it with the model secrets, the token budget variable and the federated identity token exactly as the release-branch personas of REQ-UAT-001-AC1 do; they use no crane, rebuild nothing, and upload only the encrypted reports; they use the commit the run was started on and its CI candidate"
+        then: "they run only when the repository variable PERSONA_UAT_ENABLED is exactly true, in the job's environment agent, on ubuntu-24.04 (the one chip they run on); they copy the candidate from the private registry with skopeo, from the digest bin/promote-plan.sh found (never from the tag), into a registry:2 service pinned by digest on the runner's loopback, so the bytes it tests are the planned ones, and runs bin/persona-uat.py in rc mode against it with the model secrets, the token budget variable and the federated identity token exactly as the release-branch personas of REQ-UAT-001-AC1 do; they use no crane, rebuild nothing, and upload only the encrypted reports; they use the commit the run was started on and its CI candidate"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC7
         given: "the file .github/workflows/promote.yml"
         when: "every job and step is read"
-        then: "the workflow has two jobs, acceptance and promote, each with one comment line saying why it is not combined with the other; the workflow's own permissions are contents read only and each job states its own, only the promote job holds id-token write, no step downloads or installs a tool, no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and the concurrency group is named for the branch the run was started on and never cancels a running run"
+        then: "the workflow has one job, promote, on ubuntu-24.04, whose comment line says why it is one job and that it does not start the arm64 image; the workflow's own permissions are contents read only and each job states its own, the promote job holds id-token write, no step downloads or installs a tool but the one that runs bin/install-scanner.sh (go, grype, cosign, crane) for the tracked suites, no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and the concurrency group is named for the branch the run was started on and never cancels a running run"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC8
         given: "a start of main, run on a release branch whose personas are green (the box checks that before it starts it)"
-        when: "the acceptance job runs"
-        then: "it is the one job of REQ-PROMOTE-001-AC3 (there is no second acceptance job), on the candidate of that release branch's commit, and the promote job after it runs neither its cut steps nor its persona steps; a start of personas runs no acceptance (a start of minor or major ran it before the cut)"
+        when: "the promote job runs"
+        then: "its acceptance steps and tracked suites run (REQ-PROMOTE-001-AC3) on the candidate of that release branch's commit, and neither its cut steps nor its persona steps run; a start of personas runs no acceptance (a start of minor or major ran it before the cut)"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC9
-        given: "a start of main whose acceptance job passed"
+        given: "a start of main whose acceptance steps and tracked suites passed"
         when: "the cleanup step of the promote job runs"
-        then: "it deletes every git tag of the form X.Y.Z-g<hash> (no v) whose commit is not the latest commit of develop, of a release/ branch or of a hotfix/ branch, nor the commit of a Promote run that has not completed (the commit its run name carries, which is the one that run promotes, not the head of the CI run behind it), whether or not the tag is behind the promoted commit (feature branches' tags go too), and deletes the candidate package versions in ghcr.io/fosterstack/cache-candidates whose tags are all such deleted tags or their -fips forms, together with the untagged per-platform versions that those versions' image indexes name and no kept index names (a platform version two commits share stays), chosen from the package's own list, so that a rerun after a failed package delete, with the tags already gone, deletes what is left; it leaves the owner's v tags and the tags of the kept commits with their candidates, and a version that carries any other tag; it needs no checkout of its own; it runs on no other start and does not run when the acceptance job failed or was cancelled; a rerun with nothing left to delete passes; it is a step of the promote job (no job or workflow of its own), whose permissions are actions read, contents write, packages write and id-token write"
+        then: "it deletes every git tag of the form X.Y.Z-g<hash> (no v) whose commit is not the latest commit of develop, of a release/ branch or of a hotfix/ branch, nor the commit of a Promote run that has not completed (the commit its run name carries, which is the one that run promotes, not the head of the CI run behind it), whether or not the tag is behind the promoted commit (feature branches' tags go too), and deletes the candidate package versions in ghcr.io/fosterstack/cache-candidates whose tags are all such deleted tags or their -fips forms, together with the untagged per-platform versions that those versions' image indexes name and no kept index names (a platform version two commits share stays), chosen from the package's own list, so that a rerun after a failed package delete, with the tags already gone, deletes what is left; it leaves the owner's v tags and the tags of the kept commits with their candidates, and a version that carries any other tag; it needs no checkout of its own; it runs on no other start and after the steps before it passed; a rerun with nothing left to delete passes; it is a step of the promote job (no job or workflow of its own), whose permissions are actions read, contents write, packages write and id-token write"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
   - id: REQ-CHAIN-001
@@ -3422,7 +3422,7 @@ requirements:
       db_built_or_published is its database build time). db_source_basis is "observed" for grype (its status output names the URL) and "documented"
       for osv-scanner: neither its files nor its output name the URL it downloaded from, so a wrong osv host can only be caught on GitHub (a network
       allow-list on the runner, or osv-scanner's log) and is listed under proof on GitHub. Acceptance suites: the gradle, maven, egress and Kubernetes
-      suites are plain scripts (bin/acceptance-*.sh) run by Promote's acceptance job. kind and kubectl are the runner
+      suites are plain scripts (bin/acceptance-*.sh) run by Promote's promote job. kind and kubectl are the runner
       image's own (image 20261012: Kind
       0.33.0, Kubectl 1.37.1) and no step installs them. The kind node image is given by digest: kindest/node:v1.37.0@sha256:a1ed56cf...580ae5, from
       the kind v0.33.0 release notes (published 2026-08-26). Guide: every command in the customer verification guide (cosign, jq; verify forms only)
@@ -4615,7 +4615,7 @@ requirements:
     statement: >
       Every suite, a tracked *-test.sh file under bin/ or the agent tests folder, is run once per release path: by the
       step of ci.yml that runs it by its path or,
-      when no step does, in Promote's acceptance job. No file lists the suites: the job reads the tracked files.
+      when no step does, in Promote's promote job. No file lists the suites: the job reads the tracked files.
     source: [ci-speed read-back of Oct 23, .github/workflows/promote.yml]
     tier: community
     introduced: v0.3.0
@@ -4627,18 +4627,18 @@ requirements:
       - id: REQ-CI-005-AC1
         given: "a tracked suite and a step of ci.yml that runs it by its path (`bash PATH`)"
         when: "the workflow runs"
-        then: "the suite is run once, by that step, which carries no `if` and no `continue-on-error` (a skipped step would drop the suite from the run), and Promote's acceptance job does not run it again"
+        then: "the suite is run once, by that step, which carries no `if` and no `continue-on-error` (a skipped step would drop the suite from the run), and Promote's promote job does not run it again"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-CI-005-AC2
         given: "a tracked suite that no step of ci.yml runs by its path"
         when: "the workflow runs"
-        then: "Promote's acceptance job runs it, and a suite that fails fails the job"
+        then: "Promote's promote job runs it, as one step after the four acceptance suites, and a suite that fails fails the job"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-CI-005-AC5
         given: "the committed ci.yml, promote.yml and the tracked tree"
-        when: "Promote's acceptance job lists its suites"
+        when: "Promote's promote job lists its suites"
         then: "they are exactly the tracked suites that no step of ci.yml runs by its path, so every tracked suite runs once: a tracked suite that nothing runs, and a suite that runs twice, fail"
         verification: { method: unit, release_blocking: false }
         status: approved

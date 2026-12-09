@@ -58,6 +58,8 @@ for f in sorted(glob.glob(os.path.join(WF, "*.y*ml"))):
 pj = (load(os.path.join(WF, "promote.yml")) or {}).get("jobs")
 if not isinstance(pj, dict) or "promote" not in pj:
     bad.append("promote.yml has no job named promote: it is the only persona gate before the release tag")
+elif list(pj) != ["promote"]:
+    bad.append("promote.yml has jobs %s: Promote is one job named promote (REQ-PROMOTE-001-AC1)" % sorted(pj))
 elif not any(re.search(DRIVER, json.dumps(s)) for s in pj["promote"].get("steps") or []):
     bad.append("promote.yml job promote has no persona step: it is the only persona gate before the release tag")
 gf = load(os.path.join(WF, "wolfi-refresh.yml")) or {}
@@ -126,9 +128,21 @@ PERSONA_STEP="{'name': 'p', 'if': \"\${{ vars.PERSONA_UAT_ENABLED == 'true' }}\"
 case_ promote-second-persona-job bad "the promote job of promote.yml is the only persona job" \
   promote.yml \
   "d['jobs']['personas2'] = {'runs-on': 'ubuntu-24.04', 'steps': [$PERSONA_STEP]}"
-case_ promote-acceptance-env bad "is in the environment persona-uat" promote.yml "d['jobs']['acceptance']['environment'] = 'persona-uat'"
-case_ promote-acceptance-driver bad "runs the persona driver" promote.yml "d['jobs']['acceptance']['steps'].append({'run': 'python3 bin/persona-uat.py --mode rc'})"
-case_ promote-agent-driver bad "runs the persona driver" promote.yml "d['jobs']['acceptance']['steps'].append({'run': 'python3 bin/persona-uat-agent.py'})"
+case_ promote-extra-job-env bad "is in the environment persona-uat" \
+  promote.yml \
+  "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
+case_ promote-second-job bad "Promote is one job named promote" \
+  promote.yml \
+  "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'true'}]}"
+case_ promote-matrix-leg-job bad "Promote is one job named promote" \
+  promote.yml \
+  "d['jobs']['acceptance'] = {'runs-on': '\${{ matrix.runner }}', 'steps': [{'run': 'true'}]}"
+case_ promote-acceptance-driver bad "runs the persona driver" \
+  promote.yml \
+  "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat.py --mode rc'}]}"
+case_ promote-agent-driver bad "runs the persona driver" \
+  promote.yml \
+  "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat-agent.py'}]}"
 case_ promote-job-removed bad "promote.yml has no job named promote" promote.yml "d['jobs'].pop('promote')"
 case_ promote-job-renamed bad "promote.yml has no job named promote" promote.yml "d['jobs']['persona-run'] = d['jobs'].pop('promote')"
 case_ promote-no-persona-steps bad "promote.yml job promote has no persona step" promote.yml "d['jobs']['promote']['steps'] = [s for s in d['jobs']['promote']['steps'] if 'persona-uat' not in str(s)]"

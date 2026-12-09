@@ -5,7 +5,7 @@ name: Promote
 # Nothing here builds: CI built the candidate containers once and pushed them to the private package
 # ghcr.io/fosterstack/cache-candidates as X.Y.Z-g<hash> and X.Y.Z-g<hash>-fips (git tag X.Y.Z-g<hash> on the commit).
 # This file tests that same candidate, by digest, and cuts the branch from the commit it was built from.
-# Input start (the box sets it): minor or major is develop to release, run on develop (acceptance on both chips, cut
+# Input start (the box sets it): minor or major is develop to release, run on develop (acceptance, cut
 # release/vX.Y, the VERSION bump pull request on develop by that kind, the personas); personas is after a bugfix, run
 # on the release branch (the personas again); main is release to main, run on the release branch once its personas
 # are green (acceptance, then cleanup).
@@ -40,88 +40,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # One leg per chip, and no job for either alone: each chip's image runs only on that chip's own runner.
-  acceptance:
-    if: ${{ inputs.start != 'personas' }}
-    name: acceptance (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
-    # the four suites in turn, each as long as it had its own runner
-    timeout-minutes: 240
-    permissions:
-      contents: read
-      packages: read
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-24.04, ubuntu-24.04-arm]
-    outputs:
-      version: ${{ steps.plan.outputs.version }}
-      release_branch: ${{ steps.plan.outputs.release_branch }}
-      candidate: ${{ steps.plan.outputs.candidate }}
-      digest: ${{ steps.plan.outputs.digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: name the candidate CI built for this commit
-        id: plan
-        env:
-          START: ${{ inputs.start }}
-          REF: ${{ github.ref }}
-          COMMIT: ${{ github.sha }}
-          GH_TOKEN: ${{ github.token }}
-        run: bash bin/promote-plan.sh
-
-      - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
-        env:
-          CANDIDATE: ${{ steps.plan.outputs.candidate }}
-          CANDIDATE_FIPS: ${{ steps.plan.outputs.candidate_fips }}
-          DIGEST: ${{ steps.plan.outputs.digest }}
-          DIGEST_FIPS: ${{ steps.plan.outputs.digest_fips }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          creds="${GITHUB_ACTOR}:${GH_TOKEN}"
-          skopeo copy --all --preserve-digests --src-creds "$creds" \
-            "docker://${CANDIDATE%:*}@${DIGEST}" oci:images/production
-          skopeo copy --all --preserve-digests --src-creds "$creds" \
-            "docker://${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" oci:images/fips
-          printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DIGEST" "$DIGEST_FIPS" > digests.json
-
-      - name: the gradle acceptance suite against the candidate
-        run: |
-          set -euo pipefail
-          export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
-          bash bin/check-acceptance.sh gradle --digests digests.json --images images --out acceptance-out
-
-      - name: the maven acceptance suite against the candidate
-        run: |
-          set -euo pipefail
-          export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
-          bash bin/check-acceptance.sh maven --digests digests.json --images images --out acceptance-out
-
-      - name: the egress acceptance suite against the candidate
-        run: |
-          set -euo pipefail
-          export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
-          bash bin/check-acceptance.sh egress --digests digests.json --images images --out acceptance-out
-
-      - name: the k8s acceptance suite against the candidate
-        run: |
-          set -euo pipefail
-          export JAVA_HOME_21_X64="${JAVA_HOME_21_X64:-${JAVA_HOME_21_arm64:-}}"
-          bash bin/check-acceptance.sh k8s --digests digests.json --images images --out acceptance-out
-
-  # One job once both legs are green, for every start: its steps run once, which a step in the two-leg job would not.
-  # The persona steps run on one chip, ubuntu-24.04; cut and cleanup need none.
+  # One job on ubuntu-24.04 (the owner's word, Dec 8 2026): the steps share one workspace and hand nothing over. It does
+  # not start the arm64 image: no job of CI, Promote or Release does; CI's arm64 leg runs the Go tests on that chip.
   promote:
-    needs: acceptance
-    if: ${{ !cancelled() && needs.acceptance.result != 'failure' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 120
+    # the four acceptance suites, the tracked suites, the cut and the personas, in turn
+    timeout-minutes: 360
     # The App's secrets, for the cut, live in the agent environment; the persona steps run in it too.
     environment: agent
     permissions:
@@ -141,8 +65,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: name the candidate CI built for this commit (the acceptance legs did it on the other starts)
-        if: ${{ inputs.start == 'personas' }}
+      - name: name the candidate CI built for this commit
         id: plan
         env:
           START: ${{ inputs.start }}
@@ -150,6 +73,64 @@ jobs:
           COMMIT: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
         run: bash bin/promote-plan.sh
+
+      - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
+        if: ${{ inputs.start != 'personas' }}
+        env:
+          CANDIDATE: ${{ steps.plan.outputs.candidate }}
+          CANDIDATE_FIPS: ${{ steps.plan.outputs.candidate_fips }}
+          DIGEST: ${{ steps.plan.outputs.digest }}
+          DIGEST_FIPS: ${{ steps.plan.outputs.digest_fips }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          creds="${GITHUB_ACTOR}:${GH_TOKEN}"
+          skopeo copy --all --preserve-digests --src-creds "$creds" \
+            "docker://${CANDIDATE%:*}@${DIGEST}" oci:images/production
+          skopeo copy --all --preserve-digests --src-creds "$creds" \
+            "docker://${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" oci:images/fips
+          printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DIGEST" "$DIGEST_FIPS" > digests.json
+
+      - name: the gradle acceptance suite against the candidate
+        if: ${{ inputs.start != 'personas' }}
+        run: bash bin/check-acceptance.sh gradle --digests digests.json --images images --out acceptance-out
+
+      - name: the maven acceptance suite against the candidate
+        if: ${{ inputs.start != 'personas' }}
+        run: bash bin/check-acceptance.sh maven --digests digests.json --images images --out acceptance-out
+
+      - name: the egress acceptance suite against the candidate
+        if: ${{ inputs.start != 'personas' }}
+        run: bash bin/check-acceptance.sh egress --digests digests.json --images images --out acceptance-out
+
+      - name: the k8s acceptance suite against the candidate
+        if: ${{ inputs.start != 'personas' }}
+        run: bash bin/check-acceptance.sh k8s --digests digests.json --images images --out acceptance-out
+
+      # The tools the suites below run for real. Runner image ubuntu-24.04 20261129.29.1 (CI run 48187838020's own
+      # report; its published list, read 2026-12-08) has none of grype, cosign or crane, and the Go the suites run is
+      # the pinned one at /usr/local/bin/fscache-go, as in ci.yml: the list's default Go is 1.26, go.mod names 1.27.4.
+      - name: install the tools the suites run for real, pinned by checksum
+        if: ${{ inputs.start != 'personas' }}
+        run: |
+          set -euo pipefail
+          bash bin/install-scanner.sh go
+          bash bin/install-scanner.sh grype
+          bash bin/install-scanner.sh cosign
+          bash bin/install-scanner.sh crane
+          echo /usr/local/bin/fscache-go/bin >> "$GITHUB_PATH"
+
+      # Every tracked suite that ci.yml does not run by its path (REQ-CI-007-AC2), once.
+      - name: the tracked suites that ci.yml does not run, in turn; the first that fails stops the job
+        if: ${{ inputs.start != 'personas' }}
+        run: |
+          set -euo pipefail
+          for suite in bin/*-test.sh .github/agent/tests/*-test.sh; do
+            grep -qF "run: bash $suite" .github/workflows/ci.yml && continue
+            echo "::group::$suite"
+            bash "$suite" || { echo "::error::the suite $suite failed"; exit 1; }
+            echo "::endgroup::"
+          done
 
       - name: mint the auditor App's token (exactly the auditor's scope)
         if: ${{ inputs.start == 'minor' || inputs.start == 'major' }}
@@ -167,7 +148,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
-          RELEASE: ${{ needs.acceptance.outputs.release_branch || steps.plan.outputs.release_branch }}
+          RELEASE: ${{ steps.plan.outputs.release_branch }}
           COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
@@ -187,8 +168,8 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           BUMP: ${{ inputs.start }}
-          VERSION: ${{ needs.acceptance.outputs.version || steps.plan.outputs.version }}
-          RELEASE: ${{ needs.acceptance.outputs.release_branch || steps.plan.outputs.release_branch }}
+          VERSION: ${{ steps.plan.outputs.version }}
+          RELEASE: ${{ steps.plan.outputs.release_branch }}
         run: |
           set -euo pipefail
           IFS=. read -r major minor _ <<<"$VERSION"
@@ -224,8 +205,8 @@ jobs:
       - name: put the candidate, by its digest, in the registry on this runner
         if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         env:
-          CANDIDATE: ${{ needs.acceptance.outputs.candidate || steps.plan.outputs.candidate }}
-          DIGEST: ${{ needs.acceptance.outputs.digest || steps.plan.outputs.digest }}
+          CANDIDATE: ${{ steps.plan.outputs.candidate }}
+          DIGEST: ${{ steps.plan.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -279,7 +260,7 @@ jobs:
           ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ secrets.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
           ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/anthropic-identity-token
-          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.acceptance.outputs.digest || steps.plan.outputs.digest }}
+          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ steps.plan.outputs.digest }}
         run: |
           python3 bin/persona-uat.py --mode rc --image "$PERSONA_UAT_IMAGE" --repo . --out persona-uat-out \
             --tools bin/persona-uat-tools.json --recipient bin/persona-uat-recipient.pem \
@@ -290,7 +271,7 @@ jobs:
         # docker debug without its plugin is "not run".
         if: ${{ !cancelled() && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         env:
-          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.acceptance.outputs.digest || steps.plan.outputs.digest }}
+          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ steps.plan.outputs.digest }}
         run: |
           set -uo pipefail
           fail=0
