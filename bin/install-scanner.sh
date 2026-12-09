@@ -144,7 +144,8 @@ case "$TOOL" in
     "${DEST}/witness" version >/dev/null || pipeline_fail "the installed witness binary does not start"
     ;;
   govulncheck)
-    # built from a module, so there is no runner list to compare; the Go on PATH builds it in a closed environment:
+    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no govulncheck
+    # the Go on PATH builds it in a closed environment:
     # read-only modules (go.sum is the pin), a local toolchain, no cgo, no workspace, fresh caches, one proxy
     [ -f tools/govulncheck/go.mod ] || pipeline_fail "tools/govulncheck/go.mod is missing: it holds the govulncheck pin"
     [ -s tools/govulncheck/go.sum ] ||
