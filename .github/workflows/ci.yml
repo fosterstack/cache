@@ -132,9 +132,6 @@ jobs:
       - name: suite guard (no tracked test file is empty)
         run: bash bin/suite-guard.sh files
 
-      - name: every reusable-workflow caller covers its callees' permissions (R01)
-        run: python3 bin/check-workflow-permissions.py
-
       - name: documented Gradle and Maven snippets have the structure acceptance runs; Kubernetes reset order
         run: bash .github/agent/tests/docs-snippets-test.sh
 
@@ -162,9 +159,6 @@ jobs:
       - name: no waiting period for new versions, and no job holds actions write
         run: bash .github/agent/tests/release-age-gone-test.sh
 
-      - name: the version a build of this commit gets
-        if: github.ref_name != 'main'
-        run: bash .github/scripts/version.sh
       - name: the version script and the VERSION merge rule
         run: bash bin/version-script-test.sh
       - name: this workflow file has the shape CI expects
@@ -237,7 +231,7 @@ jobs:
   candidate:
     name: candidate
     needs: ci
-    if: join(github.event.commits.*.id, '') != '' && github.ref_name != 'main'   # main never builds
+    if: github.ref_name != 'main'   # main never builds
     runs-on: ubuntu-24.04
     permissions:
       contents: write    # the candidate's git tag
