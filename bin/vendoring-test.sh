@@ -393,9 +393,9 @@ PY
 }
 tn() { local ac=$1 d=$2; shift 2; if "$@" >"$work/out" 2>&1; then bad "$ac" "$d (expected a refusal)"; else ok; fi; }
 mutate provenance-or-true 's = s.replace("--provenance dependency-provenance.json\n", "--provenance dependency-provenance.json || true\n", 1)'
-mutate provenance-echo-only 's = s.replace("run: python3 bin/vendor-provenance.py check", "run: echo bin/vendor-provenance.py check", 1)'
+mutate provenance-echo-only 's = s.replace("run: >-\n          python3 bin/vendor-provenance.py check", "run: >-\n          echo bin/vendor-provenance.py check", 1)'
 mutate provenance-other-file 's = s.replace("--provenance dependency-provenance.json\n", "--provenance /dev/null\n", 1)'
-mutate provenance-before-check 's = s.replace("        run: bash bin/vendor-check.sh\n      - name: dependency-provenance.json lists the modules of vendor/ with the hashes of go.sum (REQ-VEND-001-AC4)\n        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json\n", "        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json\n      - name: p\n        run: bash bin/vendor-check.sh\n", 1)'
+mutate provenance-before-check 's = s.replace("        run: bash bin/vendor-check.sh\n      - name: dependency-provenance.json matches vendor/ and go.sum\n        run: >-\n          python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum\n          --provenance dependency-provenance.json\n", "        run: >-\n          python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum\n          --provenance dependency-provenance.json\n      - name: p\n        run: bash bin/vendor-check.sh\n", 1)'
 mutate or-true 's = s.replace("run: bash bin/vendor-check.sh\n", "run: bash bin/vendor-check.sh || true\n", 1)'
 mutate echo-only 's = s.replace("run: bash bin/vendor-check.sh\n", "run: echo bin/vendor-check.sh\n", 1)'
 mutate coe-expression 's = s.replace(
