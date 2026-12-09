@@ -1,21 +1,6 @@
 #!/usr/bin/env bash
-# Release, first job: checks the tag, the commits behind it and the
-# candidate before any job that holds a key starts.
-#   bin/release-tag-verify.sh vX.Y.Z                the owner's signed tag; run in a clone that has the tags and the
-#                                                   remote branches (remote origin)
-#   bin/release-tag-verify.sh --hotfix hotfix/NAME  the same checks on a hotfix branch, before its tag exists (the
-#                                                   hotfix start of Release)
-# The owner's tag is annotated, signed by a key listed in origin/main's .github/policy/allowed_signers, on the latest
-# commit of origin/release/vX.Y, and its version is the VERSION file at that commit. A hotfix is the latest commit of
-# an origin/hotfix/NAME branch that holds main's tip and whose VERSION is main's with the patch raised by one; the
-# signing job makes its tag later. Every commit in origin/main..commit is signed by an allowed signer, a commit signer
-# (origin/main:.github/policy/commit_signers.txt, the lanes' key: it never signs a tag) or GitHub's web-flow key
-# pinned in origin/main:.github/policy/github-web-flow.gpg. The signer files are read from origin/main, never from
-# the tag's own tree.
-# The commit's two CI check runs passed, and the candidate CI built for it is in the private registry (its name is
-# x.y.z-g<12 hex>).
-# Needs gh and skopeo (the runner's own) and GITHUB_REPOSITORY. Exit 0 and ./candidate.json, which holds the tag and
-# the commit the run releases, or exit 1 and one stderr line "release-tag-verify: <what>".
+# bin/release-tag-verify.sh vX.Y.Z | --hotfix hotfix/NAME, in a clone with the tags and origin's branches.
+# Writes ./candidate.json, or exits 1 with "release-tag-verify: <what>". Needs gh, skopeo and GITHUB_REPOSITORY.
 set -euo pipefail
 die() { echo "release-tag-verify: $*" >&2; exit 1; }
 is_digest() { local hex=${1#sha256:}; [[ $1 == "sha256:$hex" && ${#hex} -eq 64 && $hex != *[!0123456789abcdef]* ]]; }
@@ -24,7 +9,6 @@ is_digest() { local hex=${1#sha256:}; [[ $1 == "sha256:$hex" && ${#hex} -eq 64 &
 registry=ghcr.io/fosterstack/cache-candidates
 
 scratch=$(mktemp -d)
-[ -n "$scratch" ] && [ -d "$scratch" ] || die "no scratch directory"
 trap 'rm -rf "$scratch"' EXIT
 
 git show origin/main:.github/policy/allowed_signers > "$scratch/signers" 2> /dev/null ||
@@ -33,7 +17,7 @@ git show origin/main:.github/policy/github-web-flow.gpg > "$scratch/web-flow.gpg
   die "origin/main has no .github/policy/github-web-flow.gpg"
 git show origin/main:.github/policy/commit_signers.txt > "$scratch/commit_signers" 2> /dev/null ||
   die "origin/main has no .github/policy/commit_signers.txt"
-cat "$scratch/signers" "$scratch/commit_signers" > "$scratch/commit-signers"
+cat "$scratch/signers" "$scratch/commit_signers" > "$scratch/all-signers"
 
 # the facts of a hotfix branch, before any tag: sets branch, commit, version, tag
 hotfix_facts() {
@@ -61,7 +45,7 @@ check_commit() {
     die "the pinned web-flow key does not import"
   local sha runs name out
   for sha in $(git rev-list "origin/main..$commit"); do
-    GNUPGHOME="$scratch/gnupg" git -c "gpg.ssh.allowedSignersFile=$scratch/commit-signers" \
+    GNUPGHOME="$scratch/gnupg" git -c "gpg.ssh.allowedSignersFile=$scratch/all-signers" \
       verify-commit "$sha" > /dev/null 2>&1 \
       || die "commit $sha is not signed by an allowed or commit signer or by GitHub's web-flow key"
   done

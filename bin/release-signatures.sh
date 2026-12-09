@@ -27,7 +27,6 @@ out=release-signed
 rm -rf "$out"
 mkdir -p "$out/release-evidence" "$out/release-metadata" "$out/images" "$out/apks"
 scratch=$(mktemp -d)
-[ -n "$scratch" ] && [ -d "$scratch" ] || { echo "release-signatures: no scratch directory" >&2; exit 1; }
 trap 'rm -rf "$scratch"' EXIT
 n=0
 # sign_file FILE BUNDLE: the detached signature over the file's sha256, with its Rekor entry, as a bundle
@@ -35,7 +34,8 @@ sign_file() {
   local dg
   read -r dg _ < <(sha256sum "$1")
   n=$((n + 1))
-  bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$scratch/$n.sig" --bundle "$2"
+  bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" \
+    --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$scratch/$n.sig" --bundle "$2"
 }
 # checksums.txt has no other producer; the archives in dist are bound to digests.json
 python3 -I -B bin/release-metadata.py checksums --version "${RELEASE_TAG#v}" --digests witness-build/digests.json \
@@ -67,12 +67,8 @@ cp .vex/fosterstack-cache.openvex.json release-signed/release-metadata/
 python3 -I -B bin/vex-forms.py --openvex .vex/fosterstack-cache.openvex.json \
   --images "$out/release-metadata/vex-images.json" --version "$RELEASE_TAG" --out-dir "$out/release-metadata"
 baseline=$(python3 -I -B bin/release-metadata.py baseline --tag "$RELEASE_TAG")
-# the manifest's reason is the first line of the annotated release tag's message (the owner's own words); none: fails
-tagobj=$(git cat-file tag "$RELEASE_TAG" 2> /dev/null) || tagobj=""
-# the message starts after the header's blank line; its first line
-reason=${tagobj#*$'\n\n'}; reason=${reason%%$'\n'*}
-[[ "$tagobj" == *$'\n\n'* ]] || reason=""
-[[ "$reason" =~ [^[:space:]] ]] || { echo "release-signatures: the release tag $RELEASE_TAG has no annotated message" \
+reason=$(git tag -l --format='%(contents:subject)' "$RELEASE_TAG")
+[[ $reason == *[![:space:]]* ]] || { echo "release-signatures: the release tag $RELEASE_TAG has no annotated message" \
   "to take the manifest's reason from" >&2; exit 1; }
 published_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 ci_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT"
@@ -88,11 +84,18 @@ for host in ghcr.io docker.io; do
   mkdir -p "$out/images/$host"
   for pair in "production:$prod" "fips:$fips"; do
     v="${pair%%:*}"; d="${pair#*:}"
-    jq -cj -n --arg ref "$host/$repo" --arg d "$d" '{critical: {identity: {"docker-reference": $ref}, image: {"docker-manifest-digest": $d}, type: "cosign container image signature"}, optional: null}' > "$out/images/$host/$v.payload"
+    jq -cj -n --arg ref "$host/$repo" --arg d "$d" \
+      '{critical: {identity: {"docker-reference": $ref}, image: {"docker-manifest-digest": $d},
+                   type: "cosign container image signature"}, optional: null}' > "$out/images/$host/$v.payload"
     sign_file "$out/images/$host/$v.payload" "$out/images/$host/$v.bundle"
-    jq -cj -n --arg ref "$host/$repo" --arg d "${d#sha256:}" --slurpfile m "$out/release-metadata/release-manifest.json" '{_type: "https://in-toto.io/Statement/v0.1", predicateType: "https://fosterstack.com/attestations/release-manifest/v1", subject: [{name: $ref, digest: {sha256: $d}}], predicate: $m[0]}' > "$scratch/$host-$v.statement"
-    n=$((n + 1))
-    bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --dsse-statement "$scratch/$host-$v.statement" --bundle "$out/images/$host/$v.attestation.bundle"
+    jq -cj -n --arg ref "$host/$repo" --arg d "${d#sha256:}" \
+      --slurpfile m "$out/release-metadata/release-manifest.json" \
+      '{_type: "https://in-toto.io/Statement/v0.1",
+        predicateType: "https://fosterstack.com/attestations/release-manifest/v1",
+        subject: [{name: $ref, digest: {sha256: $d}}], predicate: $m[0]}' > "$scratch/$host-$v.statement"
+    bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" \
+      --signing-config "$cfg" --public-key "$pub" --dsse-statement "$scratch/$host-$v.statement" \
+      --bundle "$out/images/$host/$v.attestation.bundle"
   done
 done
 # the blobs: the SBOMs, lock files and policy are Build's and stay where Release has them; the rest were made above
@@ -136,5 +139,7 @@ for f in "${sel[@]}"; do
   i=$((i + 1))
   python3 -I -B bin/apk-tool.py control "$f" "$scratch/control-$i.gz"
   read -r dg _ < <(sha256sum "$scratch/control-$i.gz")
-  bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$out/apks/$arch/$(basename "$f").kms.sig" --bundle "$out/apks/$arch/$(basename "$f").bundle"
+  bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" \
+    --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$out/apks/$arch/$(basename "$f").kms.sig" \
+    --bundle "$out/apks/$arch/$(basename "$f").bundle"
 done

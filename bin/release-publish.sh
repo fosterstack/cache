@@ -22,8 +22,6 @@ bash bin/release-sign-verify.sh
 
 # The logins live in a private auth file of this step, removed when it ends, not in skopeo's shared one.
 private=$(mktemp -d)
-[ -n "$private" ] && [ -d "$private" ] || { echo \
-    "release-publish: no private credential directory: refusing to log in" >&2; exit 1; }
 export REGISTRY_AUTH_FILE="$private/auth.json"
 trap 'rm -rf "$private"' EXIT
 digest_of() {
@@ -33,7 +31,7 @@ digest_of() {
   elif [[ "$err" == *"manifest unknown"* || "$err" == *"name unknown"* ]]; then echo none
   else echo "release-publish: cannot read $1: $err" >&2; return 1; fi
 }
-skopeo login ghcr.io -u "${GITHUB_ACTOR:-fosterstack}" --password-stdin <<< "$GH_TOKEN"
+skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
 skopeo login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin <<< "$DOCKERHUB_TOKEN"
 
 # The highest released version, as x.y.z: ghcr.io's X.Y.Z and vX.Y.Z tags with this version counted as released
