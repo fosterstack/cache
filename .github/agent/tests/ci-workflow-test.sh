@@ -445,7 +445,7 @@ def bash_of(step):   # the shell Actions gives a step: bash -e, or with pipefail
     return ["bash", "--noprofile", "--norc", "-e", "-c"]
 def step_env(base, d, job_, step, scratch, extra):
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": scratch, "GITHUB_ACTIONS": "true",
-           "GITHUB_STEP_SUMMARY": scratch + "/summary", "GITHUB_WORKSPACE": base, "RUNNER_TEMP": scratch}
+           "GITHUB_WORKSPACE": base, "RUNNER_TEMP": scratch}
     for src in (d, job_, step):
         env.update({k: str(v) for k, v in (src.get("env") or {}).items() if "${{" not in str(v)})
     env.update(extra)
@@ -524,36 +524,40 @@ def report(name, is_good):
     cov, unc = PROFILES[name]
     return "%d/%d statements covered" % (cov, cov + (0 if is_good else unc))
 
-def check_gates(d, base):   # each coverage gate step is RUN against synthetic profiles, every good/bad combination
+GATE_RUNS = {"unit coverage floor": ['bash bin/coverage-gate.sh /tmp/unit.out "unit tests, root module"',
+                                     'bash bin/coverage-gate.sh /tmp/req.out "unit tests, tools/requirements module"'],
+             "integration coverage floor": ['bash bin/coverage-gate.sh /tmp/integration.out "integration tests"']}
+def check_gates(d, base):   # each coverage gate step is exactly its gate commands, RUN against synthetic profiles
     j = job(d, "ci"); steps = j.get("steps") or []
-    ug = find(steps, step_run("bin/coverage-gate.sh", "/tmp/unit.out", "/tmp/req.out"),
-              "running bin/coverage-gate.sh on /tmp/unit.out and /tmp/req.out (the unit gate)")
-    ig = find(steps, step_run("bin/coverage-gate.sh", "/tmp/integration.out"),
-              "running bin/coverage-gate.sh on /tmp/integration.out (the integration gate)")
+    idx = {n: find(steps, lambda s, n=n: s.get("name") == n, "named %r" % n) for n in GATE_RUNS}
+    for n, want in GATE_RUNS.items():
+        got = [l.strip() for l in run_of(steps[idx[n]]).strip().splitlines()]
+        if got != want: fail("the step %r runs %r, want exactly %r" % (n, got, want))
     scratch = tempfile.mkdtemp(prefix="ciw-gates.")
     try:
-        repo = scratch + "/repo"; os.makedirs(repo + "/.github/policy")
+        repo = scratch + "/repo"; os.makedirs(repo)
         os.symlink(base + "/bin", repo + "/bin")
-        if os.path.exists(base + "/.github/policy/coverage.json"):
-            shutil.copy2(base + "/.github/policy/coverage.json", repo + "/.github/policy/coverage.json")
         def run(step, state):   # state: {profile name: is_good}; the other profiles are bad files
             for n in PROFILES: open("%s/%s.out" % (scratch, n), "w").write(profile(n, state[n]))
-            open(scratch + "/summary", "w").close()
             r = subprocess.run(bash_of(step) + [run_of(step).replace("/tmp/", scratch + "/")], cwd=repo,
                                env=step_env(base, d, j, step, scratch, {}), capture_output=True, text=True,
                                timeout=60)
-            return r.returncode, r.stdout + r.stderr + open(scratch + "/summary").read()
-        for name, idx, owned in (("unit", ug, ("unit", "req")), ("integration", ig, ("integration",))):
+            return r.returncode, r.stdout + r.stderr
+        for name, owned in (("unit coverage floor", ("unit", "req")), ("integration coverage floor", ("integration",))):
             others = [n for n in PROFILES if n not in owned]
             for bits in range(2 ** len(owned)):
                 good = {n: bool(bits >> k & 1) for k, n in enumerate(owned)}
                 for other_good in (True, False):
                     state = dict(good, **{n: other_good for n in others})
-                    rc, out = run(steps[idx], state)
-                    desc = "%s gate with %s, other stage %s" % (name, good, "good" if other_good else "bad")
+                    rc, out = run(steps[idx[name]], state)
+                    desc = "%s with %s, other stage %s" % (name, good, "good" if other_good else "bad")
                     if (rc == 0) != all(good.values()):
                         fail("the %s: exit %d, want %s" % (desc, rc, "green" if all(good.values()) else "red"))
-                    for n in owned:
+                    ran = []
+                    for n in owned:   # the step stops at the first gate that fails: later gates do not run
+                        ran.append(n)
+                        if not good[n]: break
+                    for n in ran:
                         if report(n, good[n]) not in out:
                             fail("the %s: the report of %s (%s) is not printed" % (desc, n, report(n, good[n])))
                     for n in others:
@@ -579,9 +583,73 @@ def check_r3(d, base):   # candidate's needs: ci already skips it when ci is ski
     if "join(github.event.commits.*.id, '') != ''" not in str(ci.get("if", "")):
         fail("job ci lost its join(github.event.commits.*.id, '') != '' test")
 
+def check_r2_summary(d, base):   # no step of the four workflows, and not bin/grype-scan.sh, writes to the run summary
+    for f in ("ci.yml", "promote.yml", "scorecard.yml", "wolfi-refresh.yml"):
+        if "GITHUB_STEP_SUMMARY" in open(base + "/.github/workflows/" + f).read():
+            fail("%s still names GITHUB_STEP_SUMMARY" % f)
+    g = open(base + "/bin/grype-scan.sh").read()
+    if "STEP_SUMMARY" in g: fail("bin/grype-scan.sh still names the step summary")
+
+def check_r2_tar(d, base):   # the tar step makes the tars and .id files and prints nothing
+    c = job(d, "candidate")
+    step = c["steps"][find(c["steps"], lambda s: s.get("name") == "make a tar of each image, per variant and chip",
+                           "named `make a tar of each image, per variant and chip`")]
+    if "cat /tmp/arc" in run_of(step): fail("the tar step still prints the image ids with cat /tmp/arc/*.id")
+    scratch = tempfile.mkdtemp(prefix="ciw-tar.")
+    try:
+        os.makedirs(scratch + "/repo/bin")
+        open(scratch + "/repo/bin/layout-archive.sh", "w").write(
+            '#!/bin/bash\n: > "$3"\necho "sha256:$2 $4"\n')
+        os.chmod(scratch + "/repo/bin/layout-archive.sh", 0o755)
+        r = subprocess.run(bash_of(step) + [run_of(step).replace("/tmp/", scratch + "/")], cwd=scratch + "/repo",
+                           env=step_env(base, c, c, step, scratch, {}), capture_output=True, text=True, timeout=60)
+        if r.returncode != 0: fail("the tar step fails: %s" % (r.stdout + r.stderr)[-160:])
+        if r.stdout.strip(): fail("the tar step prints to the log: %r" % r.stdout[-160:])
+        for v in ("production", "fips"):
+            for a in ("amd64", "arm64"):
+                t = "%s/arc/cand-%s-%s" % (scratch, v, a)
+                if not os.path.exists(t + ".tar"): fail("the tar step made no %s.tar" % os.path.basename(t))
+                if not open(t + ".id").read().startswith("sha256:%s " % a):
+                    fail("the .id file of %s is not the layout script's output" % os.path.basename(t))
+    finally: shutil.rmtree(scratch, ignore_errors=True)
+
+def check_r2_wolfi(d, base):   # the open-refresh message is a plain echo; number= still goes to GITHUB_OUTPUT
+    w = yaml.safe_load(open(base + "/.github/workflows/wolfi-refresh.yml").read())
+    steps = [s for j in w["jobs"].values() for s in j.get("steps") or []]
+    step = steps[find(steps, lambda s: s.get("name") == "look for an open refresh pull request",
+                      "named `look for an open refresh pull request`")]
+    if "tee" in run_of(step): fail("the wolfi-refresh step still pipes its message through tee")
+    scratch = tempfile.mkdtemp(prefix="ciw-wolfi.")
+    try:
+        os.makedirs(scratch + "/bin")
+        open(scratch + "/bin/gh", "w").write('#!/bin/bash\necho "$GH_OUT"\n'); os.chmod(scratch + "/bin/gh", 0o755)
+        for out, msg in (("#7 #9", "a refresh pull request is still open (#7 #9): nothing done"), ("", None)):
+            open(scratch + "/out", "w").close()
+            env = {"PATH": scratch + "/bin:" + os.environ.get("PATH", "/usr/bin:/bin"), "HOME": scratch,
+                   "GH_OUT": out, "GITHUB_OUTPUT": scratch + "/out", "GITHUB_REPOSITORY": "fosterstack/cache",
+                   "GH_TOKEN": "t"}
+            r = subprocess.run(bash_of(step) + [run_of(step)], cwd=scratch, env=env, capture_output=True,
+                               text=True, timeout=60)
+            if r.returncode != 0: fail("the step fails (open=%r): %s" % (out, (r.stdout + r.stderr)[-160:]))
+            if open(scratch + "/out").read() != "number=%s\n" % out: fail("the step's number= output changed")
+            if r.stdout.strip() != (msg or ""):
+                fail("the step printed %r for open=%r, want %r" % (r.stdout.strip(), out, msg))
+    finally: shutil.rmtree(scratch, ignore_errors=True)
+
+def check_r3_tripwire(d, base):   # the golang-jwt tripwire step and every word of it are gone from ci.yml
+    text = open(base + "/.github/workflows/ci.yml").read()
+    for w in ("golang-jwt", "CVE-2024-51744"):
+        if w in text: fail("ci.yml still names %s" % w)
+
+def check_r4_names(d, base):   # the job ids and names the required checks use stay
+    if sorted(d["jobs"]) != ["candidate", "ci"]: fail("the jobs are %s, want candidate and ci" % sorted(d["jobs"]))
+    if job(d, "ci").get("name") != "ci (${{ matrix.chip }})": fail("job ci lost its name `ci (<chip>)`")
+    if job(d, "candidate").get("name") != "candidate": fail("job candidate lost its name")
+
 CHECKS = {"c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
-          "r3": check_r3}
+          "r3": check_r3, "r2summary": check_r2_summary, "r2tar": check_r2_tar,
+          "r2wolfi": check_r2_wolfi, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
     CHECKS[name](load(base), base)
@@ -589,7 +657,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in c9 d3 d6 stages gates uploads r3; do
+for c in c9 d3 d6 stages gates uploads r3 r2summary r2tar r2wolfi r3tripwire r4names; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 

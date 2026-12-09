@@ -45,7 +45,7 @@ jobs:
                    | "#\(.number)"] | join(" ")')
           echo "number=${open}" >> "$GITHUB_OUTPUT"
           if [ -n "$open" ]; then
-            echo "a refresh pull request is still open (${open}): nothing done" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "a refresh pull request is still open (${open}): nothing done"
           fi
 
       # the FIPS module check asks whether the Go that go.mod names ships a newer FIPS module version, so it reads that

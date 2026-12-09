@@ -116,9 +116,7 @@ jobs:
           set -euo pipefail
           for suite in bin/*-test.sh .github/agent/tests/*-test.sh; do
             grep -qF "run: bash $suite" .github/workflows/ci.yml && continue
-            echo "::group::$suite"
             bash "$suite" || { echo "::error::the suite $suite failed"; exit 1; }
-            echo "::endgroup::"
           done
 
       # The App's token, not github.token: a push made with github.token starts no other workflow.
