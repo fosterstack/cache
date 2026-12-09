@@ -296,9 +296,9 @@ jobs:
           else
             echo "not run: README docker debug (the docker debug plugin is not on the runner)"
           fi
-          check "docker-deploy toolbox sharing the server's network and processes" \
-            bash -c "printf 'wget -qO- http://localhost:8080/healthz\n' |
-              docker run --rm -i --pid=container:cache --network=container:cache $busybox sh"
+          check "docker-deploy toolbox sharing the server's network and processes, reading its blobs" \
+            bash -c "printf 'wget -qO- http://localhost:8080/healthz\nls /proc/1/root/home/nonroot/data/blobs\n' |
+              docker run --rm -i --pid=container:cache --network=container:cache --cap-add SYS_PTRACE $busybox sh -e"
           check "docker-deploy blob volume, read-only" \
             docker run --rm -i -v fscache-data:/data:ro "$busybox" sh -c 'du -sh /data; ls -la /data/data/blobs'
           skopeo copy --src-tls-verify=false docker://localhost:5000/cache:rc \
@@ -312,8 +312,8 @@ jobs:
             bash -c "{ sleep 10; printf 'wget -qO- http://127.0.0.1:8080/healthz && echo HEALTHZ_OK\nps\n'
               sleep 20; } |
               kubectl debug -i cache --image=$busybox --target=cache -- sh -e | tee /dev/stderr | grep -q HEALTHZ_OK"
-          check "docker-deploy kubectl debug" \
-            kubectl debug -i cache --image="$busybox" --target=cache -- true
+          check "docker-deploy kubectl debug, reading the server's blobs" \
+            kubectl debug -i cache --image="$busybox" --target=cache -- ls /proc/1/root/home/nonroot/data/blobs
           exit "$fail"
 
       - name: upload the encrypted reports and transcripts
