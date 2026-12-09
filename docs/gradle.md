@@ -190,10 +190,11 @@ and misses, cache size against its cap and entry count, in a browser or as JSON
 to `curl`.
 
 To check that the login works, send two requests for a key that is not
-stored. First, send a wrong password:
+stored. Use the same username and password as your build, in place of
+`USERNAME` and `PASSWORD`. First, send a wrong password:
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' -u gradle:wrong-password \
+curl -s -o /dev/null -w '%{http_code}\n' -u USERNAME:wrong-password \
   https://cache.example.com/some-unused-key
 ```
 
@@ -203,7 +204,7 @@ any password.
 Then send the right password:
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' -u "gradle:$FSCACHE_PASSWORD" \
+curl -s -o /dev/null -w '%{http_code}\n' -u USERNAME:PASSWORD \
   https://cache.example.com/some-unused-key
 ```
 

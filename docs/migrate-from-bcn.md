@@ -68,12 +68,15 @@ buildCache {
 }
 ```
 
-For a shared server with Basic Auth, use its `https://` address and its login:
+For a shared server with Basic Auth, use its `https://` address, port
+included, and its login. The
+[Docker Compose deploy](docker-deploy.md#a-slightly-more-real-deployment-docker-compose)
+serves on port 8080:
 
 ```kotlin
 buildCache {
     remote<HttpBuildCache> {
-        url = uri("https://cache.example.com/")
+        url = uri("https://cache.example.com:8080/")
         isPush = true
         credentials {
             username = "gradle"
@@ -121,9 +124,9 @@ it. In its place:
   the server has one.
 - **`/metrics`** serves Prometheus metrics. This repository includes a
   [Grafana dashboard](grafana-dashboard.json).
-- **Purging** means recreating the storage: `docker compose down -v && docker
-  compose up -d`. On Kubernetes, follow the steps in
-  [Resetting the cache](docker-deploy.md#resetting-the-cache).
+- **Purging** means removing the cache's data and starting the server again.
+  [Resetting the cache](docker-deploy.md#resetting-the-cache) has the steps
+  for Docker, Docker Compose and Kubernetes.
 
 ### What you get
 

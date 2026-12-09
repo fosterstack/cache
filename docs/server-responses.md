@@ -16,7 +16,7 @@ A cache key is the request path without its leading slash. The cache handles thr
 | `PUT` | 413 with the header `X-FSCache-Reject: entry-exceeds-cache-cap` | The entry is larger than the whole cache size `FSCACHE_MAX_BYTES`, when that is set. Nothing is stored and nothing is evicted. The header tells this case apart from the body limit above. |
 | `PUT` | 429 with `Retry-After: 1` | More uploads are running at once than `FSCACHE_MAX_CONCURRENT_UPLOADS` allows (`0` turns the bound off). The server does not queue the upload; it refuses it at once. |
 | any method except `GET`, `PUT`, `HEAD` | 405 with `Allow: GET, PUT, HEAD` | The method is not part of the cache protocol, for example `DELETE`. The server gives this answer only after the request has passed authentication and its path has no empty, `.` or `..` segment. |
-| any | 500 | The server could not read or write the entry on disk, for example because the disk is full. On a `PUT`, a 500 can also mean the client disconnected or its upload ended early. `fscache_put_errors_total` on `/metrics` tells the two apart: it counts failed uploads by reason, and `client_aborted` is the reason for an upload the client cut short. The server logs the method, the key and the error. |
+| any | 500 | The server could not read or write the entry, or its record in the index, on disk, for example because the disk is full. On a `PUT`, a 500 can also mean the client disconnected or its upload ended early. `fscache_put_errors_total` on `/metrics` tells the two apart: it counts failed uploads by reason, and `client_aborted` is the reason for an upload the client cut short. The server logs the method, the key and the error. |
 
 ## Key rules
 
