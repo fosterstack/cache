@@ -751,12 +751,12 @@ for txt in "network request blocked in offline mode" "connect: connection refuse
 # after `apko build` (the wrapper fails only the stage named and hands the other stage to the stub)
 cat >"$work/apko-stage" <<EOS
 #!/bin/bash
-if [ "\$1" = "\$STAGE" ]; then echo "apko \$*" >>"\$CALLS"; echo "\$STAGE_TEXT" >&2; exit "\${STAGE_RC:-1}"; fi
+if [ "\$1" = "\$STUB_STAGE" ]; then echo "apko \$*" >>"\$CALLS"; echo "\$STUB_STAGE_TEXT" >&2; exit 1; fi
 exec "$stubs/apko" "\$@"
 EOS
 chmod +x "$work/apko-stage"
 stage_run() { # STAGE TEXT [PROBE_RC]: apko fails at STAGE printing TEXT; the probe answers PROBE_RC (default: sealed)
-  run_s env SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" TEST_APKO="$work/apko-stage" STAGE="$1" STAGE_TEXT="$2" \
+  run_s env SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" TEST_APKO="$work/apko-stage" STUB_STAGE="$1" STUB_STAGE_TEXT="$2" \
     ${3:+STUB_PROBE_RC=$3} "$AI" "${ai_args[@]}" --out "$(mo)"; }
 for stage in lock build; do
   for txt in "dial tcp 192.0.2.1:443: network is unreachable" "no such host" "Name or service not known" \
@@ -773,7 +773,11 @@ for stage in lock build; do
   t "rule 40" "apko $stage shows a network error but the probe gets out: exit 1, the seal is blamed" \
     bash -c "[ \"\$(cat '$work/rc')\" = 1 ] && grep -q 'not sealed' '$work/log'"
 done
-t "rule 40" "a lock stage refusal never reaches apko build" bash -c "! grep -q '^apko build ' '$CALLS'"
+# the lock stage stops the run before the build stage; the build stage runs only after a lock that passed
+stage_run lock "no such host"
+t "rule 40" "a refused apko lock never reaches apko build" bash -c "! grep -q '^apko build ' '$CALLS'"
+stage_run build "no such host"
+t "rule 40" "a refused apko build comes after an apko lock that passed" bash -c "grep -q '^apko lock ' '$CALLS'"
 # OUT must be empty or absent: stale files from an earlier run are never mixed with a new result
 mkdir -p "$work/out-stale"; : >"$work/out-stale/production.digest"
 sr "rule 31" "assemble refuses an --out directory that already holds this variant's files (a stale digest would be mixed into the result)" 'not empty|already|stale' "${aie[@]}" "$AI" "${ai_args[@]}" --out "$work/out-stale"
