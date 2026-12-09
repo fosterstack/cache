@@ -1,24 +1,14 @@
 #!/usr/bin/env bash
-# The PR gate's Grype verdict for one target (scan.yml, REQ-REL-004-AC1):
-# one pass, the table to the log, CycloneDX and grype's native JSON to files for the verdict.
-# Blocks at any severity, UNKNOWN included; the published VEX document is the only exception
-# (Grype applies it natively). A zero-package inventory is "did not run"
-# (row 53) and fails, never a clean pass.
-#
-# "The VEX is the only exception" is enforced three ways, because grype also drops findings through a config file (.grype.yaml `ignore:`, a home or XDG
-# config) and through GRYPE_* settings (GRYPE_ONLY_FIXED, GRYPE_IGNORE_WONTFIX, ...):
-#   1. grype runs with `-c` and an EMPTY config file, so no config of the repository, the home directory or XDG applies;
-#   2. any GRYPE_* variable other than GRYPE_DB_CACHE_DIR and GRYPE_DB_AUTO_UPDATE stops the script with exit 2, naming the variable (never its value);
-#   3. every entry of the native JSON's `ignoredMatches` must come from a VEX rule (namespace "vex" and a vex-status); an entry with no rule, no namespace
-#      or any other rule exits 1 and is named.
-#
-# Usage: grype-scan.sh <grype-target> <label>
-#   e.g. grype-scan.sh docker:ghcr.io/fosterstack/cache:cand-production-amd64 cand-production-amd64
-# EXPECT_IMAGE_ID=<config digest> (optional) makes grype's reported image ID have to equal it (exit 2 otherwise).
+# The PR gate's Grype verdict for one target: the table to the log, CycloneDX and grype's JSON to files for the verdict.
+# Blocks at any severity, UNKNOWN included; the published VEX document is the only exception, enforced three ways:
+#   1. grype runs with an EMPTY config file (-c), so no repository, home or XDG config can drop a finding;
+#   2. any GRYPE_* variable but GRYPE_DB_CACHE_DIR and GRYPE_DB_AUTO_UPDATE stops the script with exit 2 (names only);
+#   3. every `ignoredMatches` entry must come from a VEX rule; any other exits 1 and is named.
+# A zero-package inventory is "did not run" (row 53) and fails, never a clean pass.
+# Usage: grype-scan.sh <grype-target> <label>   (EXPECT_IMAGE_ID=<config digest>: grype's image ID must equal it)
 # Appends "- <label>: N packages, M finding(s)" to $GITHUB_STEP_SUMMARY when set.
-# Exit: grype's own status (0 clean, non-zero findings or error); 1 when grype exits 0 but findings survive the VEX (UNKNOWN severity, which
-# --fail-on negligible does not fire on) or something other than the VEX hid a finding; 2 on zero packages, on a GRYPE_* setting, or when an output
-# of grype cannot be read.
+# Exit: grype's status; 1 when findings survive the VEX or something other than the VEX hid one; 2 on zero packages,
+# a GRYPE_* setting, an image ID that differs, or an output that cannot be read.
 set -uo pipefail
 target="${1:?usage: grype-scan.sh <target> <label>}"; label="${2:?usage: grype-scan.sh <target> <label>}"
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -72,9 +62,8 @@ if [ "${n}" -eq 0 ]; then
 fi
 # Grype's own non-zero status already blocks. The judgment below is for a grype that exited 0.
 if [ "$rc" -eq 0 ]; then
-  # "Blocks at any severity": --fail-on negligible does not fire on a finding of UNKNOWN severity (grype ranks it below negligible), so the findings that
-  # survived --vex are judged here, whatever their severity. Grype leaves every VEX-covered
-  # finding out of the CycloneDX file and the matches list, so these counts never hold one. Findings that cannot be read are not a pass (exit 2).
+  # --fail-on negligible does not fire on UNKNOWN severity, so the findings that survived --vex are judged here.
+  # Grype leaves VEX-covered findings out of both files, so these counts never hold one. Unreadable findings exit 2.
   if [[ ! "$f" =~ ^[0-9]+$ ]]; then
     echo "::error::grype ${label}: the findings in its CycloneDX output cannot be read; nothing is judged behind a result that cannot be read" >&2
     exit 2
