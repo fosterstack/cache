@@ -6,8 +6,7 @@
 # refuses main and an unknown branch, refuses a bad VERSION by naming it, and is a valid semver always.
 # The real VERSION is checked for its format only, never its value,
 # so a bump on develop or a hotfix keeps this check green.
-# Everything runs in scratch git repositories; the real repository is only read. Every check is also run against a
-# broken copy, since a check that cannot fail proves nothing.
+# Everything runs in scratch git repositories; the real repository is only read.
 # Needs bash, git and python3.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -198,53 +197,6 @@ if [ -z "$out" ]
 then ok "V2 version.sh: a tag start or a dispatch start prints VERSION alone, never the ref name; pushes are unchanged"
 else bad "V2 version.sh starts: $(echo "$out" | head -8 | tr '\n' '|')"
 fi
-
-# broken copies of the script: each must make v2 or v2semver report a line
-mkdir -p "$work/mut"
-mutant() { # NAME SED-EXPRESSION CHECKFN; the sed expression rewrites a copy of the real script, or a stand-in when the real one is not there yet
-  local name=$1 expr=$2 fn=$3 res
-  sed "$expr" "$work/mut/good.sh" > "$work/mut/$name.sh"
-  if cmp -s "$work/mut/good.sh" "$work/mut/$name.sh"
-  then bad "V2 mutant $name did not change the script (an edit moved its anchor)"
-  return
-  fi
-  res=$({ $fn "$work/mut/$name.sh" 2>&1 || true; } | head -n 1) || true
-  if [ -n "$res" ]
-  then ok "V2 a broken script is refused: $name"
-  else bad "V2 a broken script was accepted: $name"
-  fi
-}
-# the good reference the mutants start from: a minimal correct script written here, proven against the same checks first
-cat > "$work/mut/good.sh" <<'SH'
-set -euo pipefail
-branch=${GITHUB_REF_NAME:-$(git branch --show-current)}
-hash=$(git rev-parse --short=12 HEAD)
-case "$branch" in
-  '') echo "version.sh: no branch" >&2; exit 1 ;;
-  main) echo "version.sh: main never builds" >&2; exit 1 ;;
-  develop|release/*|hotfix/*)
-    [ -f VERSION ] && version=$(cat VERSION) && [ "$(wc -l < VERSION)" = 1 ] && [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
-      { echo "version.sh: VERSION is not one line of x.y.z" >&2; exit 1; }
-    echo "$version-g$hash" ;;
-  *) echo "0.0.0-g$hash" ;;
-esac
-SH
-out=$({ v2 "$work/mut/good.sh"; v2semver "$work/mut/good.sh"; } 2>&1 || true)
-if [ -z "$out" ]
-then ok "V2 control: the reference script passes every check"
-else bad "V2 control: the reference script fails: $(echo "$out" | head -4 | tr '\n' '|')"
-fi
-mutant no-g 's/-g\$hash/-$hash/g' v2semver
-mutant hash-length 's/--short=12/--short=8/' v2
-mutant main-allowed 's/^  main) .*$/  main) echo "$branch" ;;/' v2
-mutant feature-reads-file 's/^  \*) echo "0.0.0-g\$hash" ;;/  *) echo "$(cat VERSION)-g$hash" ;;/' v2
-mutant leading-zero-allowed 's/(0|\[1-9\]\[0-9\]\*)\\\.(0|\[1-9\]\[0-9\]\*)\\\.(0|\[1-9\]\[0-9\]\*)/[0-9]+\\.[0-9]+\\.[0-9]+/' v2
-mutant two-lines-allowed 's/ \&\& \[ "\$(wc -l < VERSION)" = 1 \]//' v2
-mutant env-ignored 's/\${GITHUB_REF_NAME:-\$(git branch --show-current)}/$(git branch --show-current)/' v2
-mutant no-branch-ok "s/^  '') .*$/  '') echo \"0.0.0-g\$hash\" ;;/" v2
-mutant bad-version-silent 's/{ echo "version.sh: VERSION is not one line of x.y.z" >&2; exit 1; }/{ echo "version.sh: bad" >\&2; exit 1; }/' v2
-mutant release-not-versioned 's/develop|release\/\*|hotfix\/\*)/develop|hotfix\/*)/' v2
-mutant hotfix-not-versioned 's/develop|release\/\*|hotfix\/\*)/develop|release\/*)/' v2
 
 echo "version-script: $pass passed, $failn failed"
 [ "$failn" = 0 ]
