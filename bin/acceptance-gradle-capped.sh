@@ -71,7 +71,7 @@ find /tmp/gradle-recovery -name build -type d -not -path '*/.gradle/*' -exec rm 
 # step 18: REQ-EVICT-002-AC3 — small task stored, oversized key and post-413 tasks absent
 step_18() (
 set -euo pipefail
-key_of() { grep -oE "Build cache key for task '$1' is [0-9a-f]+" /tmp/capped-cold.log | awk '{print $NF}' | head -1; }
+key_of() { awk -v p="Build cache key for task '$1' is " 'i = index($0, p) {split(substr($0, i + length(p)), w, " "); print w[1]; exit}' /tmp/capped-cold.log; }
 head_code() { curl -s -o /dev/null -w '%{http_code}' -I "localhost:18096/$1"; }
 
 # (2) A small task that finished BEFORE the 413 uploaded and IS on
@@ -87,7 +87,7 @@ echo "before 413, stored: :core:compileJava -> ${core_key} (HEAD 200)"
 # the "Could not store entry ..." 413 line so we assert the real one.
 a_key=$(key_of ':module-a:compileJava')
 [ -n "${a_key}" ] || { echo "::error::no cache key logged for the oversized task :module-a:compileJava" >&2; exit 1; }
-rej_key=$(grep -oE "Could not store entry [0-9a-f]+" /tmp/capped-cold.log | awk '{print $NF}' | head -1)
+rej_key=$(awk -v p="Could not store entry " 'i = index($0, p) {split(substr($0, i + length(p)), w, " "); print w[1]; exit}' /tmp/capped-cold.log)
 [ "${rej_key}" = "${a_key}" ] || { echo "::error::the 413'd entry (${rej_key:-none}) is not :module-a:compileJava's key (${a_key})" >&2; exit 1; }
 code=$(head_code "${a_key}")
 [ "${code}" = "404" ] || { echo "::error::the oversized :module-a:compileJava key ${a_key} must be absent (rejected, not stored): HEAD=${code}" >&2; exit 1; }
@@ -184,7 +184,7 @@ echo "REQ-EVICT-002-AC3: both builds succeeded; oversized 413'd and absent; reco
 # Reached only when every assertion above passed; the aggregation
 # stage merges this into the acceptance predicate (chain mode).
 step_23() (
-echo 'results=[{"ac":"REQ-GRADLE-001-AC1","result":"pass"},{"ac":"REQ-GRADLE-001-AC2","result":"pass"},{"ac":"REQ-GRADLE-001-AC3","result":"pass"},{"ac":"REQ-GRADLE-001-AC4","result":"pass"},{"ac":"REQ-EVICT-002-AC3","result":"pass"}]' >> "$GITHUB_OUTPUT"
+echo 'results=[{"ac":"REQ-EVICT-002-AC3","result":"pass"}]' >> "$GITHUB_OUTPUT"
 )
 
 step_17
