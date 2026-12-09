@@ -355,8 +355,12 @@ for s in trivy snyk; do
 done
 for s in trivy snyk; do
   mf=$D/m; : >"$mf"; child "$mf" 1 linux/amd64 0 "{}"
-  python3 "$SCRIPT" statement --scanner $s --children "$mf" "${STMT_EXTRA[@]}" >/dev/null 2>&1 \
-    && bad "$s statement must be refused (unknown scanner)" || ok
+  # the same arguments assert_stmt passes, so argparse accepts it and only the unknown-scanner refusal can stop it
+  rc=0
+  python3 "$SCRIPT" statement --scanner $s --children "$mf" --expect-children 1 "${STMT_EXTRA[@]}" \
+    --raw-out "$D/raw.json" --out "$D/stmt.json" >"$D/refuse.out" 2>"$D/refuse.err" || rc=$?
+  if [ "$rc" = 2 ] && grep -q "unknown scanner '$s'" "$D/refuse.err"; then ok
+  else bad "$s statement must be refused as an unknown scanner (exit $rc: $(head -c 200 "$D/refuse.err"))"; fi
 done
 # the same statement with the workflow's real VEX file still parses (the document the pipeline passes)
 vrun osv-scanner 1 "$OSV_FIND" ".vex/fosterstack-cache.openvex.json"
