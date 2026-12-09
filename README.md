@@ -10,15 +10,13 @@ FosterStack Cache is a self-hosted, drop-in remote build cache for **Gradle**. I
 
 It ships as a single static binary or a minimal container image, and it is MIT-licensed. It is built to run inside a secured boundary; see [Security and privacy](#security-and-privacy).
 
-Moving off Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
+Moving off Build Cache Node, Gradle's free standalone cache server? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
 
 ## Which branch to read
 
 This repository opens on the `develop` branch, which holds unreleased work. Its code and its documentation, this README included, may describe things that are in no release yet, and they may change without notice.
 
 Use the tag of the release you run instead, or of the latest release if you are starting out: that tag holds the code and the documentation that match it. Find that release on the [releases page](https://github.com/fosterstack/cache/releases), then pick its tag from the branch menu above the file list, under **Tags**.
-
-`develop` is our default branch because all our work lands there first. GitHub sends its automatic dependency updates to the default branch, and we want those to land with the rest of our work.
 
 ## Quickstart (Docker)
 
@@ -38,9 +36,9 @@ curl localhost:8080/healthz   # -> ok
 
 The port is open to this machine only. To serve other machines, turn on Basic Auth first: see [One-command Docker deploy](docs/docker-deploy.md).
 
-Replace `vX.Y.Z` with a version number. The badge above shows the current version. To pin by digest, see [Upgrading and pinning](docs/upgrading.md).
+Replace `vX.Y.Z` with the tag of a release, leading `v` included, as the [releases page](https://github.com/fosterstack/cache/releases) lists it. To pin the image by its digest (the hash that identifies one exact image), see [Upgrading and pinning](docs/upgrading.md).
 
-The same images, with the same digests, are also at `docker.io/fosterstack/cache`. GHCR is the main home. If Docker Hub's pull limits block you, sign in or pull from GHCR.
+The same images, with the same digests, are also at `docker.io/fosterstack/cache`. GHCR (GitHub Container Registry, `ghcr.io`) is the main home. If Docker Hub's pull limits block you, sign in or pull from GHCR.
 
 That's the whole install. There is no registration, no waitlist and no license key. Pull, run, and point your build tool at it.
 
@@ -54,9 +52,9 @@ That's the whole install. There is no registration, no waitlist and no license k
 
 You can check every release yourself, with no account:
 
-- We sign each image with our release signing key, a key held in a cloud key service, and record each signature in Rekor, a public log.
+- We sign each image with our release signing key. The key is held in a cloud key service. We record each signature in Rekor, a public log.
 - We sign a checksums file that covers every binary archive.
-- We sign a provenance statement, a record of how the images were built that names each image by its digest (the hash that identifies the exact image).
+- We sign a provenance statement. It is a record of how the images were built, and it names each image by its digest.
 
 [Verifying a release][releasing-verify] has the commands.
 
@@ -66,9 +64,9 @@ You can check every release yourself, with no account:
 
 ## Why this exists
 
-Teams that run the free, standalone build cache node for open-source Gradle need a maintained replacement they can drop in. FosterStack Cache is one server that speaks two protocols over the same core:
+Teams that run Build Cache Node with open-source Gradle need a maintained replacement they can drop in. FosterStack Cache is one server that speaks two protocols over the same core:
 
-- **Gradle.** It speaks Gradle's documented [`HttpBuildCache`][gradle-http] protocol: plain `GET` and `PUT` over HTTP, with each entry stored under a hash of its content.
+- **Gradle.** It speaks Gradle's documented [`HttpBuildCache`][gradle-http] protocol: plain `GET` and `PUT` over HTTP. Each entry is stored under the cache key that Gradle sends.
 - **Maven.** It speaks the remote HTTP mode of the [Apache Maven Build Cache Extension][maven-cache]: `GET`, `PUT` and `HEAD`.
 
 [gradle-http]: https://docs.gradle.org/current/userguide/build_cache.html#sec:build_cache_configure_remote
@@ -76,8 +74,8 @@ Teams that run the free, standalone build cache node for open-source Gradle need
 
 ## What you get, and what you don't yet
 
-- **The cache server.** It stores blobs on the filesystem under their content hash, indexes them in a `bbolt` database, and evicts the least recently used entries when it reaches its size cap. Basic Auth is optional. Prometheus metrics are at `/metrics` and a health check is at `/healthz`.
-- **Signed images and archives.** Production and `-fips` container images on GHCR, plus Linux binaries and a signed checksums file.
+- **The cache server.** It stores each entry as a file on disk, under the key the build tool sends. It does not hash or check the bytes it stores. It evicts the least recently used entries when it reaches its size cap. Basic Auth is optional. Prometheus metrics are at `/metrics` and a health check is at `/healthz`.
+- **Signed images and archives.** Production and `-fips` container images on GHCR, plus Linux binaries and a signed checksums file. FIPS 140-3 is the US government standard for cryptographic modules; [FIPS 140-3](docs/fips.md) says what our `-fips` builds cover.
 - **Deployment guides.** [Install](docs/install.md) (binaries and systemd), [Docker](docs/docker-deploy.md), [Kubernetes](docs/kubernetes.md), [Gradle](docs/gradle.md), [Maven](docs/maven.md) and [disconnected networks](docs/offline-install.md).
 
 **Not yet:**
@@ -96,7 +94,7 @@ We track the roadmap in this repository's issues, where you can also argue with 
 | FIPS binaries (`fscache-fips`) | `linux/amd64`, `linux/arm64` |
 | Container images (production, `-fips`) | multi-arch: `linux/amd64` + `linux/arm64` |
 
-There are no macOS or Windows binaries, because this is a server that runs next to your CI runners. On a Mac, run the container image: `docker pull` picks the right architecture by itself on Apple Silicon and Graviton. To develop on Windows, use WSL2. For which archive to download and a systemd unit, see [docs/install.md](docs/install.md).
+There are no macOS or Windows binaries, because this is a server that runs next to your CI runners. On a Mac, run the container image: `docker pull` picks the right architecture by itself on Apple Silicon. To develop on Windows, use WSL2. For which archive to download and a systemd unit, see [docs/install.md](docs/install.md).
 
 ### Image variants
 
@@ -105,7 +103,7 @@ There are no macOS or Windows binaries, because this is a server that runs next 
 | `vX.Y.Z` | Production |
 | `vX.Y.Z-fips` | Production with the FIPS 140-3 validated Go cryptographic module ([details](docs/fips.md)) |
 
-Both images hold only the `fscache` binary and the few packages it needs (base layout, time zone data). There is no base image, no CA certificate bundle, no shell to exec into and no package manager. There is no debug image. The server can't verify any outside certificate; it serves HTTPS from the certificate and key you give it. To troubleshoot, attach a second container ([below](#debugging-a-running-container)). More in [the image tags](docs/docker-deploy.md#platforms-and-multi-arch-images).
+Both images are built from packages alone, with no other image underneath. They hold only the `fscache` binary and the few packages it needs: our base layout and the time zone data from Wolfi, a minimal Linux distribution made for containers. There is no CA certificate bundle, no shell to exec into and no package manager. There is no debug image. The server can't verify any outside certificate; it serves HTTPS from the certificate and key you give it. To troubleshoot, attach a second container ([below](#debugging-a-running-container)). More in [the image tags](docs/docker-deploy.md#platforms-and-multi-arch-images).
 
 The `-fips` build uses the Go Cryptographic Module, validated under CMVP certificate #5247. CMVP is the US and Canadian government program that tests cryptographic modules. Our base operating system, Wolfi, is not a platform the certificate names, so how far the validation reaches on our images is a question [docs/fips.md](docs/fips.md) answers in full.
 
@@ -131,6 +129,8 @@ docker run --rm -it --network=container:<name> --pid=container:<name> \
 # inside it: wget -qO- http://127.0.0.1:8080/healthz, then ps
 ```
 
+Replace `<name>` with the cache container's name or ID. `docker ps` lists both.
+
 To read the server's files from that container, add `--cap-add SYS_PTRACE` and look under `/proc/1/root`. The [full steps](docs/docker-deploy.md#troubleshooting-without-a-shell-in-the-image) show how.
 
 If you use Docker Desktop, `docker debug <container>` opens a shell in an attached toolbox. [Troubleshooting without a shell](docs/docker-deploy.md#troubleshooting-without-a-shell-in-the-image) has more.
@@ -140,20 +140,23 @@ If you use Docker Desktop, `docker debug <container>` opens a shell in an attach
 ```sh
 git clone https://github.com/fosterstack/cache.git
 cd cache
+git checkout vX.Y.Z
 CGO_ENABLED=0 go build -o fscache ./cmd/fscache
 ./fscache
 ```
+
+Replace `vX.Y.Z` with the tag of the release you run, as [Which branch to read](#which-branch-to-read) explains. You need Go 1.27.4 or later, the version on the `go` line of `go.mod`. <!-- pinned: upstream -->
 
 You configure the server with environment variables; it has no flags.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `FSCACHE_ADDR` | `:8080` | Listen address |
-| `FSCACHE_DATA_DIR` | `./data` | Where blobs and the metadata index live |
-| `FSCACHE_MAX_BYTES` | `0` (unbounded) | Size cap; oldest-unused entries evicted first |
+| `FSCACHE_DATA_DIR` | `./data` | Where the cache entries and their index live |
+| `FSCACHE_MAX_BYTES` | `0` (unbounded) | Size cap, in bytes; oldest-unused entries evicted first |
 | `FSCACHE_USERNAME` / `FSCACHE_PASSWORD` | unset (auth disabled) | HTTP Basic Auth, required together |
 | `FSCACHE_RO_USERNAME` / `FSCACHE_RO_PASSWORD` | unset | Optional read-only pair: `GET`/`HEAD` only, writes get 403. Requires the read-write pair; usernames must differ |
-| `FSCACHE_MAX_BODY_BYTES` | `1073741824` (1 GiB) | Max accepted blob size per `PUT` |
+| `FSCACHE_MAX_BODY_BYTES` | `1073741824` (1 GiB) | Max accepted entry size per `PUT` |
 | `FSCACHE_MAX_CONCURRENT_UPLOADS` | `32` (`0` disables the bound) | Max `PUT`s in flight; the request past the limit gets `429` with `Retry-After` and stores nothing |
 | `FSCACHE_TLS_CERT` / `FSCACHE_TLS_KEY` | unset (plain HTTP) | PEM certificate file (it may hold the chain) and its private key file, required together. When both are set the server serves HTTPS only, on `FSCACHE_ADDR`, with TLS 1.2 as the minimum version; HTTP/2 is not offered. Each file may be at most 1 MiB. The files are read only at startup: replace them, then restart |
 
@@ -163,7 +166,7 @@ To point Gradle or Maven at the server, see [Gradle setup](docs/gradle.md) and [
 
 ## Security and privacy
 
-FosterStack Cache is built to run inside your secured boundary. The package and image build steps run with the network cut, and every build step is recorded and signed as it runs. The image is built from a minimal set of Wolfi packages and has no shell. Five vulnerability scanners check the images of our latest release every day. We check each finding against our code. The fix, or a VEX statement that says why our image is not affected, ships in a patch release. FIPS 140-3 images are available. [Read the full list](https://fosterstack.com/everything-we-do-for-security/).
+FosterStack Cache is built to run inside your secured boundary. The packages and the image are built with no network access. Each build step is recorded as it runs, and the records are signed. The image is built from a minimal set of Wolfi packages and has no shell. Five vulnerability scanners check the images of our latest release every day. We check each finding against our code. A patch release then ships the fix or a VEX statement. The statement says why our image is not affected, or, when no fix exists yet, that the image is affected and no fix is available. FIPS 140-3 images are available. [Read the full list](https://fosterstack.com/everything-we-do-for-security/).
 
 To report a vulnerability or read our security policies, see [SECURITY.md](SECURITY.md).
 

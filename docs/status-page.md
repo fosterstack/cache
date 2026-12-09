@@ -8,7 +8,7 @@ These read-only paths tell you the server is up and what state it is in.
 | `GET /statusz` | The status page for a browser, or JSON for anything else. | Required. |
 | `GET /healthz` | `ok` (200). | Not required. |
 
-`/metrics` (Prometheus format) is also open. All of these paths are read-only: any method other than `GET` or `HEAD` gets 405, and they never shadow a cache key ([server responses](server-responses.md)).
+Like `/healthz`, `/metrics` (Prometheus format) needs no credentials. All of these paths are read-only: any method other than `GET` or `HEAD` gets 405, so no cache entry can ever take the place of one of them ([server responses](server-responses.md)).
 
 ## The landing page
 
@@ -24,4 +24,4 @@ The JSON has these fields: `version`, `revision` and `build_modified` (only when
 curl -s localhost:8080/statusz
 ```
 
-With authentication on, add `-u USER:PASSWORD`.
+With authentication on, add `-u USER:PASSWORD`, using the login the server was started with: `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`, or the read-only pair.

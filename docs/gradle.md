@@ -1,15 +1,16 @@
 # Gradle setup
 
 FosterStack Cache implements Gradle's documented [`HttpBuildCache`][gradle-http]
-protocol: a plain `GET` and `PUT` of content-addressed entries over HTTP. The
-settings below are standard Gradle, pointed at your own server.
+protocol: a plain `GET` and `PUT` over HTTP. Each entry is stored under the
+cache key Gradle sends. The settings below are standard Gradle, pointed at
+your own server.
 
 [gradle-http]: https://docs.gradle.org/current/userguide/build_cache.html
 
 ## 1. Turn the build cache on
 
-The `buildCache` block says where the cache is. It does not turn caching on. Without
-this line your builds run as before and nothing tells you why:
+The `buildCache` block in section 2 says where the cache is. It does not turn
+caching on. Without this line your builds run as before and nothing tells you why:
 
 ```properties
 # gradle.properties
@@ -59,10 +60,18 @@ exfiltration to a reviewer who has no context, and the comment explains it.
 
 Keep the trailing slash on the URL. Gradle appends the cache key to it.
 
-Always include the `credentials` block. A server with no login ignores the
-extra header, so the same file works against a test server and a production
-one. A server with a login and a client without credentials answers `401`
-(see section 5).
+The username and password are the login your server was started with:
+`FSCACHE_USERNAME` and `FSCACHE_PASSWORD`, or the read-only pair
+`FSCACHE_RO_USERNAME` and `FSCACHE_RO_PASSWORD`. Replace `gradle` with that
+username. The server refuses uploads from the read-only pair with `403`, so a
+build that uses it sets `isPush = false` (`push = false` in Groovy).
+
+The password is read from the `FSCACHE_PASSWORD` environment variable. Set it
+in the environment that starts the build: your shell, your IDE or your CI job.
+
+Always include the `credentials` block. A server with no login ignores it, so
+the same file works against a test server and a production one. A server with
+a login answers `401` to a client without credentials (see section 5).
 
 ## 3. Trying it out without TLS
 
@@ -73,12 +82,17 @@ the files are read only at startup, so a new certificate needs a restart). Gradl
 sends your login with every request, so over plain HTTP it travels in the
 clear.
 
-For a throwaway test, Gradle refuses plain HTTP unless you opt in. The one
-exception is the loopback address `127.0.0.1` (the name `localhost` is
-refused too; see the local-only quickstart below):
+Gradle refuses a plain `http://` URL unless you opt in with
+`isAllowInsecureProtocol = true`. The one exception is the loopback address
+`127.0.0.1`, which the [local-only quickstart](#local-only-quickstart) at the
+end of this page uses. The name `localhost` is refused like any other host.
+
+The block below is for a short test against a server on another address that
+has no login, so it has no `credentials` block. Do not use it for a real
+deployment:
 
 > ```kotlin
-> // TEST RIG ONLY — not a deployment configuration.
+> // Short test against a server with no login. Not for a real deployment.
 > buildCache {
 >     remote<HttpBuildCache> {
 >         url = uri("http://203.0.113.10:8080/")
@@ -101,7 +115,8 @@ Behind a company proxy? See [Gradle and Maven behind a company proxy](client-pro
 ## 4. Push or pull only
 
 `isPush = true` suits a private cache with no untrusted writers. To let only CI
-fill the cache while developer machines read from it:
+fill the cache while developer machines read from it, replace `isPush = true`
+with:
 
 ```kotlin
 isPush = System.getenv("CI") != null
@@ -111,7 +126,7 @@ This is a choice the client makes. It does not stop a client that holds the
 read-write login from writing. To give someone read access only, use the
 read-only login described in [server responses](server-responses.md).
 
-## 5. Credentials that stop working on Monday
+## 5. When the password is missing from the environment
 
 `System.getenv` reads the environment of the shell or IDE that starts the build.
 If `FSCACHE_PASSWORD` is missing there, for example after a reboot or in a new
@@ -125,18 +140,21 @@ The remote build cache was disabled during the build due to errors.
 ```
 
 A password you keep in `~/.gradle/gradle.properties` (never the project's, and
-never committed) does not depend on the shell:
+never committed) does not depend on the shell. Put it there:
 
 ```properties
 # ~/.gradle/gradle.properties
 fscachePassword=...
 ```
+
+Then, in the `credentials` block, replace the `System.getenv` line with:
+
 ```kotlin
 password = providers.gradleProperty("fscachePassword").orNull
 ```
 
-If a build still reports `401` after you fix the password, run `./gradlew --stop`
-to start a fresh daemon.
+If a build still reports `401` after you fix the password, run `./gradlew --stop`.
+It stops the Gradle daemon, and your next build starts a fresh one.
 
 Gradle's local cache keeps serving hits while the remote is rejecting you, so a
 build can look fast and still not use the server. The `401` line is how you
@@ -144,7 +162,7 @@ notice. What the server answers to each request, and why: [server responses](ser
 
 ## 6. Check that it is used
 
-Run the build twice with `./gradlew build --build-cache`. On the second run, look
+Run the build twice with `./gradlew clean build --build-cache`. On the second run, look
 for `FROM-CACHE` next to tasks and the `X from cache` line in the summary. Not
 every task can be cached, so a low count is not necessarily a failure.
 
@@ -155,7 +173,7 @@ first:
 ```sh
 rm -rf ~/.gradle/caches/build-cache-1
 ./gradlew --stop
-./gradlew build --build-cache -i
+./gradlew clean build --build-cache -i
 ```
 
 Or set `buildCache { local { isEnabled = false } }` for the test.
@@ -163,7 +181,7 @@ Or set `buildCache { local { isEnabled = false } }` for the test.
 On the server, watch the counters move:
 
 ```sh
-curl -s http://cache.example.com:8080/metrics | grep -E 'fscache_cache_(hits|misses)_total'
+curl -s https://cache.example.com/metrics | grep -E 'fscache_cache_(hits|misses)_total'
 ```
 
 `/metrics` and `/healthz` need no login even when the server has one, so a
@@ -171,14 +189,27 @@ Prometheus scraper needs no credentials. `/statusz` does need it. It shows hits
 and misses, cache size against its cap and entry count, in a browser or as JSON
 to `curl`.
 
-To check that the login works, send a wrong password. A `401` means the
-credentials were refused, and a `404` means they were accepted and the key is
-not stored:
+To check that the login works, send two requests for a key that is not
+stored. Use the same username and password as your build, in place of
+`USERNAME` and `PASSWORD`. First, send a wrong password:
 
 ```sh
-curl -s -o /dev/null -w '%{http_code}\n' -u gradle:wrong-password \
-  http://cache.example.com:8080/some-key
+curl -s -o /dev/null -w '%{http_code}\n' -u 'USERNAME:wrong-password' \
+  https://cache.example.com/some-unused-key
 ```
+
+It must print `401`. If it prints `404`, the server has no login and accepts
+any password.
+
+Then send the right password:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' -u 'USERNAME:PASSWORD' \
+  https://cache.example.com/some-unused-key
+```
+
+It must print `404`: the login was accepted, and nothing is stored under that
+key.
 
 Gradle may suggest enabling the "configuration cache". That is a different,
 local feature and has no effect on the remote cache.
@@ -199,10 +230,8 @@ buildCache {
 }
 ```
 
-Use the address `127.0.0.1`, not `localhost`. Gradle refuses plain `http://localhost` but
-accepts the loopback address, so `isAllowInsecureProtocol` is not needed here.
-For any other plain-HTTP host, use `https://` or set
-`isAllowInsecureProtocol = true` as in section 3.
+Use the address `127.0.0.1`, not `localhost`; section 3 says why. The server started above
+has no login, so this block has no `credentials` block.
 
 ## Moving from the Build Cache Node
 
