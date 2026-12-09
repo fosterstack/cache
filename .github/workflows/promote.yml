@@ -46,8 +46,9 @@ jobs:
     runs-on: ubuntu-24.04
     # the four acceptance suites, the tracked suites, the cut and the personas, in turn
     timeout-minutes: 360
-    # The App's secrets, for the cut, live in the agent environment; the persona steps run in it too.
-    environment: agent
+    # The App's secrets, for the cut, live in the agent environment, which admits develop; on the release branch the
+    # personas and the main start run in persona-uat, which admits release/v*.
+    environment: ${{ (inputs.start == 'minor' || inputs.start == 'major') && 'agent' || 'persona-uat' }}
     permissions:
       actions: read
       contents: write
@@ -203,6 +204,7 @@ jobs:
           fi
 
       - name: put the candidate, by its digest, in the registry on this runner
+        id: copy
         if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         env:
           CANDIDATE: ${{ steps.plan.outputs.candidate }}
@@ -269,7 +271,7 @@ jobs:
       - name: run the container-debugging commands of the README and docs/docker-deploy.md against the candidate
         # One pass/fail line per command as the docs write them (no -t: the runner has no tty).
         # docker debug without its plugin is "not run".
-        if: ${{ !cancelled() && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
+        if: ${{ !cancelled() && steps.copy.outcome == 'success' && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         env:
           PERSONA_UAT_IMAGE: localhost:5000/cache@${{ steps.plan.outputs.digest }}
         run: |
@@ -311,7 +313,7 @@ jobs:
           exit "$fail"
 
       - name: upload the encrypted reports and transcripts
-        if: ${{ always() && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
+        if: ${{ always() && steps.copy.outcome == 'success' && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: persona-uat-encrypted

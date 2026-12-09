@@ -25,6 +25,7 @@ ALLOWED_SECRETS = {"ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", 
 def load(p): return yaml.load(open(p), Loader=yaml.BaseLoader)
 bad = []
 DRIVER = r"bin/persona-uat(-agent)?\.py"
+ENV = "${{ (inputs.start == 'minor' || inputs.start == 'major') && 'agent' || 'persona-uat' }}"
 GATE = "vars.PERSONA_UAT_ENABLED == 'true'"
 for f in sorted(glob.glob(os.path.join(WF, "*.y*ml"))):
     b = os.path.basename(f)
@@ -34,8 +35,8 @@ for f in sorted(glob.glob(os.path.join(WF, "*.y*ml"))):
         # which calls no workflow, has no signing key and no secret beyond the persona federation and the auditor App
         if b == "promote.yml" and jn == "promote":
             t = json.dumps(j, sort_keys=True)
-            if j.get("environment") == "persona-uat":
-                bad.append("promote.yml job promote is in the environment persona-uat: the persona steps run in the environment agent")
+            if j.get("environment") != ENV:
+                bad.append("promote.yml job promote is in the environment %r, not the exact expression %s: persona-uat admits release/v* and agent does not" % (j.get("environment"), ENV))
             if "uses" in j:
                 bad.append("promote.yml job promote calls another workflow")
             for s in j.get("steps") or []:
@@ -146,7 +147,8 @@ case_ promote-agent-driver bad "runs the persona driver" \
 case_ promote-job-removed bad "promote.yml has no job named promote" promote.yml "d['jobs'].pop('promote')"
 case_ promote-job-renamed bad "promote.yml has no job named promote" promote.yml "d['jobs']['persona-run'] = d['jobs'].pop('promote')"
 case_ promote-no-persona-steps bad "promote.yml job promote has no persona step" promote.yml "d['jobs']['promote']['steps'] = [s for s in d['jobs']['promote']['steps'] if 'persona-uat' not in str(s)]"
-case_ promote-persona-env bad "promote.yml job promote is in the environment persona-uat" promote.yml "d['jobs']['promote']['environment'] = 'persona-uat'"
+case_ promote-persona-env bad "promote.yml job promote is in the environment 'persona-uat'" promote.yml "d['jobs']['promote']['environment'] = 'persona-uat'"
+case_ promote-env-changed bad "not the exact expression" promote.yml "d['jobs']['promote']['environment'] = '\${{ inputs.start == \\'minor\\' && \\'agent\\' || \\'persona-uat\\' }}'"
 case_ promote-persona-step-no-gate bad "has a persona step without the gate" promote.yml "d['jobs']['promote']['steps'].append({'name': 'ungated', 'run': 'python3 bin/persona-uat.py --mode rc'})"
 case_ promote-persona-step-wrong-gate bad "has a persona step without the gate" promote.yml "d['jobs']['promote']['steps'].append({'name': 'wronggate', 'if': '\${{ always() }}', 'run': 'python3 bin/persona-uat-agent.py'})"
 case_ promote-calls bad "promote.yml job promote calls another workflow" promote.yml "d['jobs']['promote']['uses'] = './.github/workflows/release.yml'"

@@ -3,7 +3,7 @@
 # Promote's one job runs every tracked suite that ci.yml does not run, once, as one step after the four acceptance
 # suites:
 #   - the step is in the job promote, after the gradle, maven, egress and k8s suite steps and after the tool install,
-#     is skipped on a start of personas and runs on minor, major and main, and has no continue-on-error and no
+#     is skipped on a start of personas and runs on every other start (its if is exactly `${{ inputs.start != 'personas' }}`), and has no continue-on-error and no
 #     `|| true`;
 #   - its own script, run in a scratch copy of the repository with `bash` shadowed (recorded, not executed), runs
 #     exactly the tracked *-test.sh files directly under bin/ and .github/agent/tests/ minus those ci.yml runs as
@@ -24,6 +24,7 @@ root, files_list, work = sys.argv[1], sys.argv[2], sys.argv[3]
 REAL_BASH = subprocess.check_output(["bash", "-c", "command -v bash"], text=True).strip()
 SUITE = re.compile(r"^(bin|\.github/agent/tests)/[^/]+-test\.sh$")
 ACCEPT = ["gradle", "maven", "egress", "k8s"]
+COND = "${{ inputs.start != 'personas' }}"
 TOOLS = ["cosign", "crane", "go", "grype"]
 STUB = ('#!%s\nprintf \'%%s\\n\' "$*" >> "$RECORD"\n'
         '[ -z "${FAIL_ON:-}" ] || [ "$*" != "$FAIL_ON" ] || exit 1\n') % REAL_BASH
@@ -40,14 +41,6 @@ def ci_runs(ci):
             if m:
                 out.append(m.group(1))
     return out
-def holds(cond, start):
-    c = str(cond).strip()
-    c = re.sub(r"^\$\{\{(.*)\}\}$", r"\1", c, flags=re.S).strip()
-    c = c.replace("steps.plan.outputs.start", repr(start)).replace("inputs.start", repr(start))
-    c = c.replace("||", " or ").replace("&&", " and ")
-    if not re.fullmatch(r"[\s'a-z0-9!=()_]*", c) or "__" in c:
-        return None
-    return bool(eval(c, {"__builtins__": {}}, {}))
 def run_step(step, cwd, record, env_extra=None):
     """run the step's script with bash shadowed by a recorder; returns (rc, output)"""
     stub = tempfile.mkdtemp(dir=work)
@@ -90,11 +83,8 @@ def judge(tree, fail_on=None):
     if ii > si:
         out.append("the tool install step is after the suites step: the suites need the tools")
     for what, s in (("suites", ss), ("tool install", ins)):
-        if holds(s.get("if", "1 == 1"), "personas") is not False:
-            out.append("the %s step is not skipped on a start of personas" % what)
-        for start in ("minor", "major", "main"):
-            if holds(s.get("if", "1 == 1"), start) is not True:
-                out.append("the %s step does not run on a start of %s" % (what, start))
+        if s.get("if") != COND:
+            out.append("the %s step is not skipped on a start of personas: its if is %r, wanted %s" % (what, s.get("if"), COND))
         if "continue-on-error" in s or "continue-on-error" in jobs["promote"]:
             out.append("the %s step has continue-on-error: a suite that fails must fail the job" % what)
         if re.search(r"\|\|\s*true\b", run(s)):
