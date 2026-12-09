@@ -108,15 +108,19 @@ machine:
 
 ```sh
 # Through the proxy. Add -U your-proxy-user:your-proxy-password if the proxy asks for a login.
-curl -s -o /dev/null -w '%{http_code}\n' -x http://proxy.example.com:8080 https://cache.example.com/healthz
+curl -s -o /dev/null -w '%{http_connect} %{http_code}\n' -x http://proxy.example.com:8080 https://cache.example.com/healthz
 
 # Straight to the cache:
 curl -s -o /dev/null -w '%{http_code}\n' --noproxy cache.example.com https://cache.example.com/healthz
 ```
 
-`200` means that route reaches the cache. `407` means the proxy wants a login:
-add `-U`, or check the user and password. `000` means no answer came back:
-check the host names and the port.
+The through-proxy command prints two numbers: the proxy's answer first, then
+the cache's. The other command prints only the cache's.
+
+`200` from the cache means that route reaches the cache. `407` from the proxy
+means the proxy wants a login: add `-U`, or check the user and password. `000`
+from the cache, with no `407` before it, means no answer came back: check the
+host names and the port.
 
 ## Locked-down networks
 

@@ -66,7 +66,7 @@ Start from the recommended row. Size the disk from your cache cap plus about 20%
 
 A cap that is too small, such as `20971520` (20 MiB) instead of 20 GiB, causes constant eviction and a hit rate that never climbs. `/statusz` shows the parsed cap next to current usage, so check there. Leaving `FSCACHE_MAX_BYTES` at its default of `0` (no cap) on a small volume is the most common way to fill a disk.
 
-After each write, the server deletes the least recently used entries until the cache is back under the cap. If a delete fails, for example on a read-only disk, the cache stays over the cap and the server logs an error.
+After each write, the server deletes the least recently used entries until the cache is back under the cap. If deletes keep failing, for example on a read-only disk, the cache can stay over the cap and the server logs an error.
 
 Uploads still in progress are not counted in the cap or in `/statusz`. Up to `FSCACHE_MAX_CONCURRENT_UPLOADS` uploads run at once (32 by default; `0` removes the limit). Each can be as large as `FSCACHE_MAX_BODY_BYTES` (1 GiB by default), or the cap if that is smaller. Together they can add their count times their size on top of the cap: 32 GiB with the defaults. On a small volume, lower either setting until that fits in the room you left above the cap.
 
@@ -118,7 +118,7 @@ curl -s -u gradle https://HOST:8080/testkey123                   # -> hello
 
 The image has no shell, so the compose file has no `HEALTHCHECK`. Check `/healthz` from outside instead, with your platform's HTTP health check or `curl -f https://HOST:8080/healthz` from a runner.
 
-`/healthz` only says that the server is running. It never reports disk trouble. To hear about a full or read-only data directory, read the server's metrics at `/metrics` and alert on `fscache_store_writable`, `fscache_store_free_bytes` and `fscache_put_errors_total` (examples in [Kubernetes](kubernetes.md)).
+`/healthz` checks liveness only: it says that the server is running. It never reports disk trouble. To hear about a full or read-only data directory, read the server's metrics at `/metrics` and alert on `fscache_store_writable`, `fscache_store_free_bytes` and `fscache_put_errors_total` (examples in [Kubernetes](kubernetes.md)).
 
 ## Configuration
 
@@ -148,8 +148,8 @@ Four settings need more than a table row:
   Mount the files read-only, for example
   `-v /etc/fscache/tls:/etc/fscache/tls:ro` with
   `-e FSCACHE_TLS_CERT=/etc/fscache/tls/tls.crt -e FSCACHE_TLS_KEY=/etc/fscache/tls/tls.key`.
-  Each file may be at most 1 MiB. The server reads the files only at startup,
-  so restart the container after you replace them.
+  Each file may be at most 1 MiB. The files are read only at startup, so
+  restart the container after you replace them.
 
   You can also end TLS in a reverse proxy in front of the server. Then you
   need neither variable.
@@ -259,6 +259,8 @@ There are no macOS or Windows images or binaries. Docker on those systems runs a
 ## Troubleshooting without a shell in the image
 
 The images have no shell, so `docker exec ... sh` fails. There is no debug image. Instead, run a separate container that shares the server's namespaces.
+
+The commands below use the container name `fscache` and the volume name `fscache-data` of the one-command deploy. Under compose the names differ: find yours with `docker compose ps` and `docker volume ls`.
 
 ```sh
 # a throwaway toolbox that sees the server's network and processes

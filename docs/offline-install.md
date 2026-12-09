@@ -20,9 +20,11 @@ You need two tools besides the release files. A fresh machine inside the gap wil
 This puts what you need in the current directory. Before you run it, edit the `BIN` and `PLATFORM` lines in the block: `BIN=fscache-fips` for the FIPS build, `PLATFORM=linux_arm64` for an arm64 server.
 
 ```sh
-VERSION=$(curl -fsSL https://api.github.com/repos/fosterstack/cache/releases/latest \
-            | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
-: "${VERSION:?could not read the latest release. Set VERSION=X.Y.Z by hand, without the v, from https://github.com/fosterstack/cache/releases}"
+if [ -z "${VERSION:-}" ]; then
+  VERSION=$(curl -fsSL https://api.github.com/repos/fosterstack/cache/releases/latest \
+              | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
+fi
+: "${VERSION:?could not read the latest release. Set VERSION=X.Y.Z, without the v, from https://github.com/fosterstack/cache/releases, then run this block again}"
 PLATFORM=linux_amd64
 BIN=fscache            # or fscache-fips for the FIPS build (Linux only)
 BASE="https://github.com/fosterstack/cache/releases/download/v${VERSION}"
@@ -156,7 +158,7 @@ Follow [Install](install.md#install) from the `tar xzf` step, since you already 
 ```sh
 # Docker
 docker load -i "fscache-${VERSION}.tar"    # prints: Loaded image: ghcr.io/fosterstack/cache:v<version>
-docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot "ghcr.io/fosterstack/cache:v${VERSION}"
+docker run -d --name fscache -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot "ghcr.io/fosterstack/cache:v${VERSION}"
 ```
 
 The port is open to this machine only. To serve other machines, publish the port on every interface (`-p 8080:8080`) and set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`, with a password you choose: add `-e FSCACHE_USERNAME=<user> -e FSCACHE_PASSWORD=<password>` to the `docker run` command. [One-command Docker deploy](docker-deploy.md) explains the volume path and the compose form.

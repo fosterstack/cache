@@ -53,10 +53,12 @@ If the command prints `darwin_...`, you are on a Mac. There is no archive for it
 ## Install
 
 ```sh
-# Resolve the current release — anonymous, no gh auth needed.
-VERSION=$(curl -fsSL https://api.github.com/repos/fosterstack/cache/releases/latest \
-            | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
-: "${VERSION:?could not read the latest release. Set VERSION=X.Y.Z by hand, without the v, from https://github.com/fosterstack/cache/releases}"
+# Look up the latest release, unless you set VERSION yourself. No GitHub login needed.
+if [ -z "${VERSION:-}" ]; then
+  VERSION=$(curl -fsSL https://api.github.com/repos/fosterstack/cache/releases/latest \
+              | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
+fi
+: "${VERSION:?could not read the latest release. Set VERSION=X.Y.Z, without the v, from https://github.com/fosterstack/cache/releases, then run this block again}"
 
 PLATFORM=linux_amd64   # or the output of the command above
 BIN=fscache            # use fscache-fips for the FIPS build
