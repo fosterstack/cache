@@ -1,10 +1,8 @@
 # Install FosterStack Cache
 
-FosterStack Cache is a remote build cache server for Gradle and Maven. The server is one static binary with no runtime dependencies. You download the archive for your platform, verify it and run it.
+The server is one static binary with no runtime dependencies. You download the archive for your platform, verify it and run it. It fetches nothing at startup.
 
-The steps on this page download from GitHub, so the machine you install from needs internet access. The server itself needs none: it fetches nothing at startup or while it runs.
-
-For containers, see [One-command Docker deploy](docker-deploy.md) or [Deploying on Kubernetes](kubernetes.md). If the server's network has no internet access, follow [Installing on disconnected networks](offline-install.md). It says what to download on a connected machine and carry across.
+For containers, see [One-command Docker deploy](docker-deploy.md) or [Deploying on Kubernetes](kubernetes.md). If your network has no internet access, start here and then read [Installing on disconnected networks](offline-install.md).
 
 ## Supported platforms
 
@@ -26,10 +24,8 @@ on trust:
 
 Standard builds report `"fips140":"off"`.
 
-The server prints this line to your terminal, or to the journal (`journalctl -u fscache`) when it runs as the systemd service below.
-
-The status page `/statusz` carries the same information as two fields: `fips140` (a boolean)
-and `fips140_note` (the same text, with the module version in it). On the server itself it is at `http://127.0.0.1:8080/statusz`. If you set a username and password, add them with `curl -u`.
+`/statusz` carries the same information as two fields: `fips140` (a boolean)
+and `fips140_note` (the same text, with the module version in it).
 
 If you run a standard build with `GODEBUG=fips140=on`, it does not claim the
 certificate. The note then reads `active (fips140 mode forced at runtime; not
@@ -37,7 +33,9 @@ the validated-module build)`.
 
 An assessor can confirm which build is running from the process log and the install path, without access to your build pipeline.
 
-**Container images** (`ghcr.io/fosterstack/cache`) cover `linux/amd64` and `linux/arm64`, so `docker pull` picks the right one, including on Apple Silicon and Graviton ([details](docker-deploy.md#platforms-and-multi-arch-images)).
+**Container images** cover `linux/amd64` and `linux/arm64`, so `docker pull` picks the right one, including on Apple Silicon and Graviton ([details](docker-deploy.md#platforms-and-multi-arch-images)).
+
+**The container images carry no CA certificate bundle.** The server makes no outbound connection and verifies no certificate. For HTTPS it uses the certificate and key you give it ([docker-deploy.md](docker-deploy.md)).
 
 **On a Mac or Windows machine,** run the container image (on Windows, you can also run the Linux binary under WSL2).
 
@@ -53,15 +51,12 @@ If the command prints `darwin_...`, you are on a Mac. There is no archive for it
 ## Install
 
 ```sh
-# Look up the latest release, unless you set VERSION yourself. No GitHub login needed.
-if [ -z "${VERSION:-}" ]; then
-  VERSION=$(curl -fsSL https://api.github.com/repos/fosterstack/cache/releases/latest \
-              | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
-fi
-: "${VERSION:?could not read the latest release. Set VERSION=X.Y.Z, without the v, from https://github.com/fosterstack/cache/releases, then run this block again}"
+# Resolve the current release — anonymous, no gh auth needed.
+VERSION=$(curl -fsSL https://api.github.com/repos/fosterstack/cache/releases/latest \
+            | sed -n 's/.*"tag_name": *"v\([^"]*\)".*/\1/p')
 
 PLATFORM=linux_amd64   # or the output of the command above
-BIN=fscache            # use fscache-fips for the FIPS build
+BIN=fscache            # use fscache-fips for the FIPS build (Linux only)
 
 curl -fsSLO "https://github.com/fosterstack/cache/releases/download/v${VERSION}/${BIN}_${VERSION}_${PLATFORM}.tar.gz"
 tar xzf "${BIN}_${VERSION}_${PLATFORM}.tar.gz"
@@ -71,7 +66,7 @@ FSCACHE_ADDR=127.0.0.1:8080 "${BIN}" &       # listens on this machine only
 curl -fsS localhost:8080/healthz             # -> ok
 ```
 
-To serve other machines, change two settings. Set `FSCACHE_ADDR=:8080`, so the server listens on every network interface and not on 127.0.0.1 alone. Set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` too, with a password you choose, so only builds that know them can use the cache. Set all three the way `FSCACHE_ADDR` is set above: in front of the binary on its command line, or as `Environment=` lines in the systemd unit below. [One-command Docker deploy](docker-deploy.md) says more about these settings.
+To serve other machines, set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` first: see [docker-deploy.md](docker-deploy.md).
 
 `BIN` carries through this section and the next. The systemd unit names its binary itself, so for the FIPS build you edit its `ExecStart`.
 
@@ -84,7 +79,7 @@ To move to another version later, see [upgrading and pinning](upgrading.md).
 
 ## Verify what you downloaded
 
-Do this before you install. Every release has a `checksums.txt` that lists a checksum for every archive, and a signature bundle for that file made with our release key. To check the signature you need `cosign`, the tool that checks our signatures: download it from [sigstore/cosign releases](https://github.com/sigstore/cosign/releases).
+Do this before you install. Every release has a `checksums.txt` that lists a checksum for each of the four archives, and a signature bundle for that file made with our release key:
 
 ```sh
 curl -fsSLO "https://github.com/fosterstack/cache/releases/download/v${VERSION}/checksums.txt"
@@ -103,6 +98,8 @@ To check that this key is the one the release names, follow [Check the release k
 For image signatures and SLSA provenance (the signed record of how an image was built), see [Verify a release](verify-release.md).
 
 ## Run it as a service (systemd)
+
+The unit's `ExecStart` must name the binary you installed. If the unit fails with `status=203/EXEC`, they do not match, usually because you installed `fscache-fips` and the unit still says `fscache`.
 
 ```ini
 [Unit]
@@ -126,12 +123,9 @@ ProtectHome=yes
 WantedBy=multi-user.target
 ```
 
-The unit's `ExecStart` must name the binary you installed. If the unit fails with `status=203/EXEC`, they do not match, usually because you installed `fscache-fips` and the unit still says `fscache`.
-
-Save as `/etc/systemd/system/fscache.service`. If the server you started under Install still runs, stop it first, because the service needs the same port 8080. Then start the service:
+Save as `/etc/systemd/system/fscache.service`, then:
 
 ```sh
-pkill -x fscache    # stops the test server; use fscache-fips for the FIPS build
 sudo systemctl daemon-reload
 sudo systemctl enable --now fscache
 systemctl status fscache
@@ -139,15 +133,13 @@ systemctl status fscache
 
 With `DynamicUser=yes` and `StateDirectory=fscache`, systemd creates an unprivileged user and `/var/lib/fscache` with the right ownership, so you do not run `useradd`.
 
-The example sets `FSCACHE_MAX_BYTES` to 53687091200 bytes, which is 50 GiB. Set it to the size where eviction should start, and give the disk about 20% more than that. See [Sizing](docker-deploy.md#sizing).
+Set `FSCACHE_MAX_BYTES` to the size where eviction should start, and make the disk bigger. See [Sizing](docker-deploy.md#sizing).
 
 ## Configuration
 
 You configure the server with environment variables. The full table is in the [README](../README.md#build-and-run-from-source).
 
 ## Build from source
-
-Building from source needs Go 1.27.4 or newer, the version our `go.mod` names. <!-- pinned: upstream -->
 
 ```sh
 git clone https://github.com/fosterstack/cache.git
