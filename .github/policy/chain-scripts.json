@@ -344,79 +344,13 @@
     },
     {
       "path": "bin/patch-decide.py",
-      "tools": [
-        "git",
-        "at",
-        "aws",
-        "go",
-        "script",
-        "make",
-        "source",
-        "gh"
-      ],
+      "tools": [],
       "runs": [],
       "signs": false,
-      "reason": "the one reader of a generated patch tag's notes (REQ-REL-009-AC8, AC14): its tag-notes subcommand prints the notes the tag carries, else exits 1, and refuses a notes text with a signature block; release-stage.sh (no credential) writes that output to the notes file that release-assets.sh posts on the GitHub release",
+      "reason": "the one reader of a generated patch tag's notes (REQ-REL-009-AC8, AC14): its one command, tag-notes, prints the notes the tag carries, else exits 1, and refuses a notes text with a signature block; release-stage.sh (no credential) writes that output to the notes file that release-assets.sh posts on the GitHub release",
       "reads_env": [],
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "x.sh",
-          "why": "a file-name pattern or an example of one in the classifier (data and prose), never run from here"
-        },
-        {
-          "rule": "script-name",
-          "text": "bin/a-test.sh",
-          "why": "a file-name pattern or an example of one in the classifier (data and prose), never run from here"
-        },
-        {
-          "rule": "script-name",
-          "text": "tests/test_a.py",
-          "why": "a file-name pattern or an example of one in the classifier (data and prose), never run from here"
-        },
-        {
-          "rule": "script-name",
-          "text": "bin/a.sh",
-          "why": "a file-name pattern or an example of one in the classifier (data and prose), never run from here"
-        },
-        {
-          "rule": "script-name",
-          "text": "-tests?\\.sh",
-          "why": "a file-name pattern or an example of one in the classifier (data and prose), never run from here"
-        },
-        {
-          "rule": "script-name",
-          "text": "test_[^/]*\\.py",
-          "why": "a file-name pattern or an example of one in the classifier (data and prose), never run from here"
-        },
-        {
-          "rule": "script-name",
-          "text": "-check\\.py",
-          "why": "a file-name pattern or an example of one in the classifier (data and prose), never run from here"
-        }
-      ],
-      "env_mentions": [
-        {
-          "name": "PATH",
-          "text": "# shape but its own (Codex #300 r10, A low 2 / B 3): module PATH; go a Go release version (modfile's GoVersionRE: 1.21,",
-          "why": "prose or the comment about a go.mod PATH directive or an -I isolation note: a word, never read or set"
-        },
-        {
-          "name": "PATH",
-          "text": "# 1.21.0, 1.21rc1); toolchain 'default' or go + a Go release version; require / exclude PATH VERSION; replace",
-          "why": "prose or the comment about a go.mod PATH directive or an -I isolation note: a word, never read or set"
-        },
-        {
-          "name": "PATH",
-          "text": "# PATH [VERSION] => DIR or => PATH VERSION; retract VERSION or [VERSION, VERSION]; godebug KEY=VALUE; tool / ignore PATH.",
-          "why": "prose or the comment about a go.mod PATH directive or an -I isolation note: a word, never read or set"
-        },
-        {
-          "name": "PATH",
-          "text": "# (r10, A low 3 / B 4). Go itself is not on the decide job's PATH (release.yml installs no Go toolchain), so the parser is",
-          "why": "prose or the comment about a go.mod PATH directive or an -I isolation note: a word, never read or set"
-        }
-      ]
+      "exceptions": [],
+      "env_mentions": []
     },
     {
       "path": "bin/build-version-check.py",
