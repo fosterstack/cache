@@ -336,10 +336,10 @@ fixed12() { local variant=production version=0.3.0 archive=$fx/archive melange=$
     --apko-config "$cfg" --base-lock "$lock" --index-record "$idxrec" --key-record "$keyrec"); }
 # ===== REQ-IMAGE-001-AC12 (rule 1), run-time proof (REQ-BUILDAPK-001-AC9's method): the image assembly runs with a search path that holds only the
 # coreutils it uses and a uname that says Linux; the privileged tools are the fixed-path stubs. A tool called by its bare name is not found. ============
-IMG_RP_CORE="awk basename cat cp cut dirname find grep head ln ls mkdir mktemp mv rm rmdir sed sort tail tr wc cmp readlink"
+IMG_RP_CORE="awk basename cat cp cut dirname find grep head ln ls mkdir mktemp mv rm rmdir sed sort tail tr wc cmp readlink realpath date"
 rpd="$work/imgrp"; rps="$work/imgrp-stub"; rpw="$work/imgrp-wrap"; mkdir -p "$rpw"
 restricted_path_dir "$rpd" $IMG_RP_CORE && ln -s "$stubs/uname" "$rpd/uname" || { echo "FIXTURE SETUP FAILED: image restricted path"; exit 1; }
-restricted_path_dir "$rps" $IMG_RP_CORE env python3 openssl chmod date git || { echo "FIXTURE SETUP FAILED: image stub path"; exit 1; }
+restricted_path_dir "$rps" $IMG_RP_CORE env python3 openssl chmod git || { echo "FIXTURE SETUP FAILED: image stub path"; exit 1; }
 for w in sudo unshare apko; do restricted_stub_copy "$stubs/$w" "$rpw/$w" "$rps" || { echo "FIXTURE SETUP FAILED: image stub copy $w"; exit 1; }; done
 t "AC12" "the restricted directory holds the coreutils and uname and none of python3, sudo, unshare, apko, sha256sum, openssl, git, bash, env" bash -c "
   for n in python3 sudo unshare apko sha256sum shasum openssl git bash env; do [ ! -e '$rpd'/\$n ] || exit 1; done
@@ -465,9 +465,9 @@ if [ "$(rc)" = 0 ] && [ "$(grep -c '^APKO-ENV ' "$CALLS")" = 2 ] \
 else bad "rule 31" "apko lock and build see only PATH, HOME, LC_ALL, SOURCE_DATE_EPOCH (not an ambient \
 AWS_ACCESS_KEY_ID)"; fi
 sd "rule 33" "the -fips image is assembled from the -fips config" 'apko-fips\.yaml|fscache-fips' "${aie[@]}" "$AI" "${aif_args[@]}" --out "$(mo)"
-# the names are in the script, or (straight-line form) in oci-digest.py variant-field
+# the names are in the script itself (a bash case on the variant), not in a helper
 t "rule 25" "assemble-image.sh picks build/apko.yaml for production and build/apko-fips.yaml for fips by default" \
-  bash -c "cat '$AI_PROD' '$OD' | grep -q 'apko-fips.yaml' && cat '$AI_PROD' '$OD' | grep -q 'apko.yaml'"
+  bash -c "grep -q 'apko-fips.yaml' '$AI_PROD' && grep -q 'apko.yaml' '$AI_PROD'"
 rd2="$work/render2"; mkdir -p "$rd2"
 t "rule 25" "--render-dir writes the config with the version, no @FSCACHE_VERSION@ left" bash -c "env SOURCE_DATE_EPOCH=$SDE STUB_LOCK='$FL' PATH='$stubs':\$PATH CALLS='$CALLS' STUB_LIB='$work/lib.py' '$AI' ${ai_args[*]} --render-dir '$rd2' --out $(mo) >/dev/null 2>&1; f=\$(ls '$rd2'/*.yaml | head -1); test -n \"\$f\" && ! grep -q @FSCACHE_VERSION@ \$f && grep -Eq 'fscache=0\\.3\\.0-r0' \$f"
 # refusals: nothing may run
@@ -767,6 +767,27 @@ sr "rule 19" "a missing key record is refused" 'key record' "${aie[@]}" "$AI" "$
 rel=$(mo); relname=$(basename "$rel"); rm -rf "$rel"
 ( cd "$air" && relp() { python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1]))' "$1"; } && PATH="$stubs:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" --variant production --version 0.3.0 --archive "$(relp "$fx/archive")" --melange-repo "$(relp "$fx/melrepo")" --keyring-dir "$(relp "$fx/keyring")" --apko-config "$(relp "$fx/apko.yaml")" --base-lock "$(relp "$BL")" --index-record "$(relp "$idxrec")" --key-record "$(relp "$keyrec")" --out "$(relp "$work/rel-out-$relname")" >"$work/log" 2>&1; echo $? >"$work/rc" )
 t "rule 31" "assemble with RELATIVE paths (archive, repo, keys, config, locks, records, out) works and writes the digest where --out says" bash -c "test \"\$(cat '$work/rc')\" = 0 && test -s '$work/rel-out-$relname/production.digest'"
+# the assembler does its path, variant, apk version and date jobs itself: it asks the helper none of them (SCF 4, 13)
+t "rule 31" "assemble-image.sh calls none of the removed oci-digest.py subcommands (abs-dir, abs-file, apk-version, variant-field, render-date, check-keydir)" \
+  bash -c "! grep -v '^ *#' '$AI_PROD' | grep -Eq 'oci-digest[.]py +(abs-dir|abs-file|apk-version|variant-field|render-date|check-keydir)'"
+t "rule 31" "assemble-image.sh checks the keyring directory with check-keys alone" \
+  bash -c "grep -Fq 'oci-digest.py check-keys' '$AI_PROD' && ! grep -Fq 'check-keydir' '$AI_PROD'"
+t "rule 31" "assemble-image.sh gives check-inputs five words: no OUT" \
+  bash -c "! grep -Eq 'check-inputs .*[\"]\$out[\"]' '$AI_PROD'"
+# every directory handed to the sealed calls is absolute and physical: a relative name and a link in the path both end up as the real path
+: >"$CALLS"; rel2=$(mo); relname2=$(basename "$rel2"); rm -rf "$rel2"; ln -s "$fx" "$work/fxlink"
+( cd "$air" && relp() { python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1]))' "$1"; } && PATH="$stubs:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" --variant production --version 0.3.0 --archive "$(relp "$fx/archive")" --melange-repo "$work/fxlink/melrepo" --keyring-dir "$(relp "$fx/keyring")" --apko-config "$(relp "$fx/apko.yaml")" --base-lock "$(relp "$BL")" --index-record "$(relp "$idxrec")" --key-record "$(relp "$keyrec")" --out "$(relp "$work/rel-out-$relname2")" >"$work/log" 2>&1; echo $? >"$work/rc" )
+t "rule 31" "assemble with relative paths and a linked parent: exit 0, and the three /work links point at absolute physical paths" bash -c "test \"\$(cat '$work/rc')\" = 0 \
+  && grep -Fxq 'sudo ln -sT $(realpath "$fx/melrepo") /work/melange-repo' '$CALLS' && grep -Fxq 'sudo ln -sT $(realpath "$fx/keyring") /work/keyring' '$CALLS' \
+  && grep -Eq '^sudo ln -sT /[^ ]+ /work/archive\$' '$CALLS'"
+# --variant: production or fips, nothing else (the fields of each variant are proven by the rule 25 and 33 cases above)
+for v in staging Production FIPS ''; do
+  fixed12 variant="$v"; sr "rule 25" "assemble refuses --variant '$v'" 'variant' "${aie[@]}" "$AI" "${w12[@]}"; done
+# SOURCE_DATE_EPOCH: digits only; the build date is that epoch in UTC
+for e in 1.5 -5 0x10 ' 5' 5e3; do
+  sr "rule 31" "assemble refuses SOURCE_DATE_EPOCH '$e'" SOURCE_DATE_EPOCH env STUB_LOCK="$FL" SOURCE_DATE_EPOCH="$e" "$AI" "${ai_args[@]}" --out "$(mo)"; done
+sd "rule 31" "SOURCE_DATE_EPOCH=0 is the build date 1970-01-01T00:00:00Z" '^apko build .*--build-date 1970-01-01T00:00:00Z( |$)' \
+  env SOURCE_DATE_EPOCH=0 STUB_LOCK="$FL" "$AI" "${ai_args[@]}" --out "$(mo)"
 # ---- P5 round 1 (Opus B1, Sonnet R1/R3, R4, R6, R10), group B: lock-proof, sealed-proof, oci-digest (tests first) ---------------------------------------
 # B1: lock-proof must run a POSITIVE control first (the untouched archive must assemble, exit 0), then every bad case must exit exactly 2 with its own reason
 mkdir -p "$work/lpjunk"
@@ -2333,15 +2354,17 @@ def mkdir(*parts):
     return path
 
 
-# ---- variant-field and apk-version
-FIELDS = {"production": ("fscache", "build/apko.yaml", "build/locks/apko.base.lock.json"),
-          "fips": ("fscache-fips", "build/apko-fips.yaml", "build/locks/apko-fips.base.lock.json")}
-for variant, values in FIELDS.items():
-    for field, want in zip(("pkg", "config", "baselock"), values):
-        case("variant-field %s %s" % (variant, field), ["variant-field", variant, field], out=want)
-for version, want in (("0.3.0", "0.3.0"), ("0.3.0-rc1", "0.3.0_rc1"), ("1.0.0-rc12", "1.0.0_rc12"),
-                      ("0.0.0-rc.1", "0.0.0_rc1")):
-    case("apk-version %s" % version, ["apk-version", version], out=want)
+# ---- the subcommands the assembler does in bash now: gone from the helper, which answers with its usage
+GONE = ("abs-dir", "abs-file", "apk-version", "render-date", "check-keydir")
+for name in GONE:
+    rc, out, err = helper([name, "x"])
+    report("%s is gone: usage, exit 2, no answer" % name,
+           [] if (rc, out) == (2, "") and err.startswith("usage: ") else ["exit %r, stdout %r, stderr %r" % (rc, out, err)])
+    report("%s is gone: the usage does not list it" % name, [name] if name in err else [])
+rc, out, err = helper(["variant-field", "production", "pkg"])
+report("variant-field is gone: usage, exit 2, no answer",
+       [] if (rc, out) == (2, "") and err.startswith("usage: ") and "variant-field" not in err
+       else ["exit %r, stdout %r, stderr %r" % (rc, out, err)])
 
 # ---- check-roots: archive, melange repo, keyring dir, out, render dir
 real = [mkdir("r", n) for n in ("archive", "melrepo", "keydir", "out")]
@@ -2398,29 +2421,7 @@ refuse("check-roots: within one root a control character comes before the dots",
 refuse("check-roots: within one root the dots come before the symlink",
        ["check-roots", T + "/r/link/./x"] + real[1:] + [""], DOTS % ("--archive", T + "/r/link/./x"))
 
-# ---- abs-dir and abs-file
-W = mkdir("w")
-mkdir("w", "real")
-mkdir("w", "-P")
-os.symlink(W + "/real", W + "/via")
-put(W + "/real/f.txt", "x")
-case("abs-dir: a real directory", ["abs-dir", W + "/real"], out=W + "/real")
-case("abs-dir: a symlink is resolved", ["abs-dir", W + "/via"], out=W + "/real")
-case("abs-dir: a relative name", ["abs-dir", "real"], out=W + "/real", cwd=W)
-case("abs-dir: dot-dot is folded away", ["abs-dir", "real/../real"], out=W + "/real", cwd=W)
-case("abs-dir: a name that is not a directory stays as typed", ["abs-dir", "nope/x"], out="nope/x", cwd=W)
-case("abs-dir: a file stays as typed", ["abs-dir", "real/f.txt"], out="real/f.txt", cwd=W)
-case("abs-dir: a directory named -P is a directory, not an option", ["abs-dir", "-P"], out=W + "/-P", cwd=W)
-case("abs-file: a file", ["abs-file", W + "/real/f.txt"], out=W + "/real/f.txt")
-case("abs-file: the directory of the file is resolved", ["abs-file", W + "/via/f.txt"], out=W + "/real/f.txt")
-case("abs-file: a relative name", ["abs-file", "real/f.txt"], out=W + "/real/f.txt", cwd=W)
-case("abs-file: a name that is not there yet", ["abs-file", "real/new"], out=W + "/real/new", cwd=W)
-case("abs-file: a trailing slash is dropped (the shell basename did)", ["abs-file", "real/f.txt/"],
-     out=W + "/real/f.txt", cwd=W)
-case("abs-file: a bare name", ["abs-file", "f.txt"], out=W + "/real/f.txt", cwd=W + "/real")
-case("abs-file: a directory that is not there stays as typed", ["abs-file", "nope/x"], out="nope/x", cwd=W)
-
-# ---- check-inputs: archive, melange repo, keyring dir, out, config, base lock
+# ---- check-inputs: archive, melange repo, keyring dir, config, base lock
 cfg, base = put(T + "/i/apko.yaml", "x"), put(T + "/i/base.lock.json", "{}")
 archive, melrepo, keydir = [mkdir("i", n) for n in ("archive", "melrepo", "keydir")]
 none = T + "/i/none"
@@ -2452,29 +2453,6 @@ inputs("the melange repo comes before the config", "--melange-repo is not a dire
        melrepo=none, config=none + ".yaml")
 inputs("the config comes before the base lock", "apko config not found: " + none + ".yaml",
        config=none + ".yaml", baselock=none + ".json")
-
-# ---- check-keydir
-KEYS = ("wolfi-signing.rsa.pub", "assembly.rsa.pub")
-NOKEY = "the keyring dir %s has no %s: every package is checked against its key (rule 19)"
-both = mkdir("k", "both")
-for key in KEYS:
-    put(both + "/" + key, "key")
-case("check-keydir: both keys there", ["check-keydir", both])
-only_assembly, only_wolfi = mkdir("k", "only-assembly"), mkdir("k", "only-wolfi")
-put(only_assembly + "/assembly.rsa.pub")
-put(only_wolfi + "/wolfi-signing.rsa.pub")
-refuse("check-keydir: no wolfi key", ["check-keydir", only_assembly], NOKEY % (only_assembly, KEYS[0]))
-refuse("check-keydir: no assembly key", ["check-keydir", only_wolfi], NOKEY % (only_wolfi, KEYS[1]))
-empty = mkdir("k", "empty")
-refuse("check-keydir: neither: the wolfi key is named first", ["check-keydir", empty], NOKEY % (empty, KEYS[0]))
-dirs = mkdir("k", "dirs")
-mkdir("k", "dirs", KEYS[0])
-refuse("check-keydir: a directory is not a key", ["check-keydir", dirs], NOKEY % (dirs, KEYS[0]))
-refuse("check-keydir: the directory is not there", ["check-keydir", T + "/k/none"], NOKEY % (T + "/k/none", KEYS[0]))
-links = mkdir("k", "links")
-for key in KEYS:
-    os.symlink(put(T + "/k/target-" + key, "key"), links + "/" + key)
-case("check-keydir: a link to a regular file is a file here (check-keys judges links later)", ["check-keydir", links])
 
 # ---- check-melrepo
 NOAPK = "the melange repository %s has no %s/%s-%s-r0.apk (our apk)"
