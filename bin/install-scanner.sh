@@ -14,12 +14,8 @@ GRYPE_VER=0.118.0
 OSV_VER=2.6.0
 SBOMGEN_VER=1.16.0
 SCOUT_VER=1.26.0
-# cosign signs the release provenance; its sums were checked against the release's own signatures (Oct 9 2026).
-COSIGN_VER=3.1.3
-# witness signs every Build and Rebuild step; its sums equal the release's checksums.txt and signatures (Oct 9 2026).
-WITNESS_VER=0.12.0
-# crane copies the exact image bytes by digest in Release; its sums equal the release's checksums.txt (Oct 11 2026).
-# Its version is written only in the two literal release URLs of the crane arm: the pin scan names those URLs.
+# cosign, witness and crane have no variable: each version is written only in its literal release URLs below, and the
+# pin scan names those URLs. Their sums equal the release's own checksums and signatures (checked Oct 9 and Oct 11 2026).
 
 pipeline_fail() { echo "::error::scanner installer: $*  (PIPELINE failure - not a scan finding)" >&2; exit 1; }
 
@@ -112,8 +108,8 @@ case "$TOOL" in
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no cosign
     # the release URL names the pinned version literally: the pin scan names a download from its URL
     case "$arch" in
-      x86_64|amd64) curl -fsSL -o "$tmp/cosign" "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64" || pipeline_fail "download failed: cosign v${COSIGN_VER}" ;;
-      *) curl -fsSL -o "$tmp/cosign" "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-arm64" || pipeline_fail "download failed: cosign v${COSIGN_VER}" ;;
+      x86_64|amd64) curl -fsSL -o "$tmp/cosign" "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64" || pipeline_fail "download failed: cosign" ;;
+      *) curl -fsSL -o "$tmp/cosign" "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-arm64" || pipeline_fail "download failed: cosign" ;;
     esac
     verify "$tmp/cosign"
     install -m 0755 "$tmp/cosign" "${DEST}/cosign" || pipeline_fail "install failed for cosign"
@@ -123,8 +119,8 @@ case "$TOOL" in
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no witness
     # the release URL names the pinned version literally: the pin scan names a download from its URL
     case "$arch" in
-      x86_64|amd64) curl -fsSL -o "$tmp/w.tgz" "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_amd64.tar.gz" || pipeline_fail "download failed: witness v${WITNESS_VER}" ;;
-      *) curl -fsSL -o "$tmp/w.tgz" "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_arm64.tar.gz" || pipeline_fail "download failed: witness v${WITNESS_VER}" ;;
+      x86_64|amd64) curl -fsSL -o "$tmp/w.tgz" "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_amd64.tar.gz" || pipeline_fail "download failed: witness" ;;
+      *) curl -fsSL -o "$tmp/w.tgz" "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_arm64.tar.gz" || pipeline_fail "download failed: witness" ;;
     esac
     verify "$tmp/w.tgz"
     tar -xzf "$tmp/w.tgz" -C "$tmp" witness || pipeline_fail "extract failed for witness"
