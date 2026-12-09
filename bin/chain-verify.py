@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The plain verifier of the v0.3.0 release chain (rules 52, 53, 53b, 57 verify side, 58, 63, 67).
 
-Subcommands: policy make, verify, sign --check, check-build-record, stage-start, actions, kms-sign and bundle-check (the apk signature through the aws CLI and one Rekor
-entry).
+Subcommands: policy make, verify, sign --check, stage-start, kms-sign and bundle-check (the apk signature through
+the aws CLI and one Rekor entry).
 The CLI contract is the header of the verify test.
 
 Every refusal exits 1 and prints, as its FIRST stderr line, `refused at <stage>: <reason>`. Anything else
@@ -31,7 +31,6 @@ import sys
 import tempfile
 import time
 
-# PyYAML is imported by the `actions` subcommand only (load_yaml): the Sign job installs nothing of the kind
 import types
 
 
@@ -52,9 +51,8 @@ def load_sibling(name):
 
 
 _common = load_sibling("chain_common")
-Refuse, b64d, b64e, load_json, refuse, ssl_done, strict_json = (
-    _common.Refuse, _common.b64d, _common.b64e, _common.load_json, _common.refuse, _common.ssl_done,
-    _common.strict_json)
+Refuse, b64d, b64e, load_json, refuse, strict_json = (
+    _common.Refuse, _common.b64d, _common.b64e, _common.load_json, _common.refuse, _common.strict_json)
 OPENSSL = _common.OPENSSL
 chain_items = load_sibling("chain_items")
 
@@ -134,7 +132,7 @@ def check_manifest(keys_dir, at=None, window=True):
         if not sig or verified.returncode != 0:
             refuse("manifest", "the signature of the manifest does not verify with the root key")
         m = parse_manifest_body(body)
-        key = manifest_key(m, tmp)
+        key = manifest_key(m)
     now = at or dt.datetime.now(dt.timezone.utc)
     start = manifest_date(m, "valid_from", True)
     end, revoked = manifest_date(m, "valid_to", False), manifest_date(m, "revoked_at", False)
@@ -188,7 +186,7 @@ def is_rsa4096_spki(der):
             and der[n] & 0x80 != 0 and der.endswith(RSA4096_SPKI_SUFFIX))
 
 
-def manifest_key(m, tmp):
+def manifest_key(m):
     """The manifest's key: one PEM public key block, RSA-4096 (the KMS key's type), and key_id = the lower-case
     sha256 of its DER."""
     pem = m["public_key"]
@@ -1006,11 +1004,6 @@ def sbom_byproducts(stmt, items_path):
             refuse("sign", "--items: %s is missing or is not sha256:<64 lower-case hex>" % name)
         out.append({"name": name, "digest": {"sha256": v.split(":", 1)[1]}})
     return out
-
-
-def cmd_check_build_record(a):
-    check_build_record(a)
-    print("ok")
 
 
 # the KMS key, named by its alias and never by an ARN, a token or a file (ruling of Oct 28)
@@ -1966,181 +1959,6 @@ def verify_own_output(out_dir, pol, statement, tmpd):
         refuse("sign", "the statement signed is not the statement Sign built (subjects or predicate differ)")
 
 
-# ---- actions: every reference is a listed full digest ------------------------------------------------------------
-def _walk_uses(tree, out, where=""):
-    """Collect every reference: ("uses", ref) for a step, ("jobuses", ref) for a job-level `uses:` (a reusable workflow call)."""
-    if isinstance(tree, dict):
-        for k, v in tree.items():
-            if k == "jobs" and isinstance(v, dict) and where == "":
-                for job in v.values():
-                    if isinstance(job, dict):
-                        if isinstance(job.get("uses"), str):
-                            out.append(("jobuses", job["uses"], where))
-                        _walk_uses({kk: vv for kk, vv in job.items() if kk != "uses"}, out, where)
-            elif k == "uses" and isinstance(v, str):
-                out.append(("uses", v, where))
-            elif k == "container":
-                out.append(("image", v.get("image") if isinstance(v, dict) else v, where))
-            elif k == "services" and isinstance(v, dict):
-                for sv in v.values():
-                    if isinstance(sv, dict):
-                        out.append(("image", sv.get("image"), where))
-            elif k == "image" and isinstance(v, str) and where == "runs":
-                out.append(("runsimage", v, where))
-            else:
-                _walk_uses(v, out, "runs" if k == "runs" else where)
-    elif isinstance(tree, list):
-        for x in tree:
-            _walk_uses(x, out, where)
-
-
-def follow_local(ref, allowed, root, seen, errs, job_level):
-    """A local reference must be listed by path; a listed local action is read and judged too. Only a JOB-level `uses:` names a
-    reusable workflow FILE (judged as a workflow of its own, so not opened here); a step-level reference names an action directory
-    wherever it sits and whatever it is called."""
-    p = ref[2:]
-    if p not in set(allowed.get("local", [])):
-        errs.append("%s is a local reference that is not on the allowed list" % ref)
-    elif (job_level and p.endswith((".yml", ".yaml"))) or p in seen:
-        return
-    elif not root:
-        errs.append("%s is a listed local action but no --root was given to read it" % ref)
-    else:
-        seen.add(p)
-        found = [os.path.join(root, p, n) for n in ("action.yml", "action.yaml") if os.path.exists(os.path.join(root, p, n))]
-        if not found:
-            errs.append("%s is a listed local action with no action.yml or action.yaml under --root" % ref)
-        for f in found:
-            check_actions(f, allowed, root, seen, errs)
-
-
-class DuplicateKey(Exception):
-    pass
-
-
-def import_yaml():
-    """PyYAML, which only this subcommand needs (Codex security r1 S4); missing, it is a usage error that says so."""
-    try:
-        import yaml
-    except ImportError:
-        print("error: the actions subcommand needs PyYAML (apt: python3-yaml; pip: pyyaml)", file=sys.stderr)
-        sys.exit(2)
-    return yaml
-
-
-def load_yaml(path):
-    """The file as plain strings (BaseLoader), refusing a mapping key that repeats another key of the same mapping once both are
-    trimmed and case-folded (REQ-CHAIN-003-AC4, Codex security r1 S5): a YAML reader keeps only one of two `uses:` keys, so the
-    reference judged here need not be the one GitHub runs. A key that is not a plain scalar is refused for the same reason."""
-    yaml = import_yaml()
-
-    class NoDuplicateKeys(yaml.BaseLoader):
-        def construct_mapping(self, mnode, deep=False):
-            first = {}
-            for key, _value in mnode.value:
-                if not isinstance(key, yaml.ScalarNode):
-                    raise DuplicateKey("%s: a mapping key at line %d is not a plain scalar" % (path, key.start_mark.line + 1))
-                norm = key.value.strip().casefold()
-                if norm in first:
-                    raise DuplicateKey("%s: duplicate key %r at line %d repeats %r at line %d (a YAML reader keeps only one of them)"
-                                       % (path, key.value, key.start_mark.line + 1, first[norm].value, first[norm].start_mark.line + 1))
-                first[norm] = key
-            return super().construct_mapping(mnode, deep)
-
-    with open(path) as f:
-        return yaml.load(f.read(), Loader=NoDuplicateKeys)
-
-
-def workflow_shape(path, d):
-    """The shapes GitHub accepts, named where they are not (Codex security r3): a reference that is not a string, a services entry that is
-    not a mapping, a container that is neither, steps that are not a list of mappings, jobs that are not a mapping. A shape the walk below
-    would skip is refused here instead (REQ-CHAIN-003-AC4)."""
-    errs = []
-    if not isinstance(d, dict):
-        return ["%s: the file is not a mapping" % path]
-    def steps_of(where, steps):
-        if steps is None:
-            return
-        if not isinstance(steps, list):
-            errs.append("%s: %s steps is not a list" % (path, where)); return
-        for i, st in enumerate(steps):
-            if not isinstance(st, dict):
-                errs.append("%s: %s step %d is not a mapping" % (path, where, i))
-            elif "uses" in st and not isinstance(st["uses"], str):
-                errs.append("%s: %s step %d uses is not a string" % (path, where, i))
-    if "jobs" in d:
-        if not isinstance(d["jobs"], dict):
-            return ["%s: jobs is not a mapping" % path]
-        for jn, j in d["jobs"].items():
-            where = "job %s" % jn
-            if not isinstance(j, dict):
-                errs.append("%s: %s is not a mapping" % (path, where)); continue
-            if "uses" in j and not isinstance(j["uses"], str):
-                errs.append("%s: %s uses is not a string" % (path, where))
-            c = j.get("container")
-            if c is not None and not isinstance(c, str) and not (isinstance(c, dict) and isinstance(c.get("image"), str)):
-                errs.append("%s: %s container is not an image string or a mapping with an image string" % (path, where))
-            sv = j.get("services")
-            if sv is not None and (not isinstance(sv, dict) or not all(isinstance(x, dict) and isinstance(x.get("image"), str) for x in sv.values())):
-                errs.append("%s: %s services is not a mapping of service mappings, each with an image string" % (path, where))
-            steps_of(where, j.get("steps"))
-    runs = d.get("runs")
-    if isinstance(runs, dict):
-        steps_of("runs", runs.get("steps"))
-    return errs
-
-
-def check_actions(path, allowed, root, seen, errs):
-    try:
-        d = load_yaml(path)
-    except DuplicateKey as ex:
-        errs.append(str(ex))
-        return
-    except Exception as ex:
-        errs.append("%s is not YAML (%s)" % (path, type(ex).__name__))
-        return
-    shape = workflow_shape(path, d)
-    if shape:
-        errs.extend(shape)
-        return
-    refs = []
-    _walk_uses(d, refs)
-    acts = set(allowed.get("actions", []))
-    imgs = set(allowed.get("images", []))
-    local = set(allowed.get("local", []))
-    for kind, ref, _w in refs:
-        if ref is None or not isinstance(ref, str):
-            continue
-        job_level = kind == "jobuses"
-        kind = "uses" if job_level else kind
-        if "${{" in ref:
-            errs.append("%s is an expression, not a pinned reference" % ref)
-        elif kind in ("image", "runsimage") or ref.startswith("docker://"):
-            img = ref[len("docker://"):] if ref.startswith("docker://") else ref
-            if kind == "runsimage" and not ref.startswith("docker://"):
-                errs.append("%s: a build file or unpinned image in a container action is built at run time" % ref)
-            elif not re.fullmatch(r"[^@\s]+@sha256:[0-9a-f]{64}", img):
-                errs.append("%s is not pinned by a full image digest" % ref)
-            elif img not in imgs:
-                errs.append("%s is a digest that is not on the allowed list" % ref)
-        elif ref.startswith("./"):
-            follow_local(ref, allowed, root, seen, errs, job_level)
-        else:
-            if not re.fullmatch(r"[^@\s]+@[0-9a-f]{40}", ref):
-                errs.append("%s is not pinned by a full lower-case commit digest" % ref)
-            elif ref not in acts:
-                errs.append("%s is a digest that is not on the allowed list" % ref)
-
-
-def cmd_actions(a):
-    allowed = load_json(a.allowed, "allowed list")
-    errs = []
-    check_actions(a.workflow, allowed, a.root, set(), errs)
-    if errs:
-        refuse("actions", "; ".join(errs))
-    print("ok")
-
-
 # ---- main ----------------------------------------------------------------------------------------------------------
 class Parser(argparse.ArgumentParser):
     """key-ref-check names its aws CLI only when it asks the key's algorithms: --algorithm-guard requires --aws."""
@@ -2168,20 +1986,19 @@ def build_parser():
     v.add_argument("--record", required=True)
     # the Rekor entries file of a provenance or a release policy (provenance.rekor.json)
     v.add_argument("--rekor-entries", dest="rekor_entries")
-    for name in ("sign", "check-build-record"):
-        s = sub.add_parser(name)
-        if name == "sign":
-            s.add_argument("--check", action="store_true")
-            s.add_argument("--aws", required=True)      # the aws CLI the KA-0 guard asks and kms-sign runs
-            s.add_argument("--public-key", required=True)   # the release public key (PEM) kms-sign compares with the KMS key and the Rekor entry carries
-            s.add_argument("--out", required=True)
-            s.add_argument("--items", required=True)    # the items.json Build's record holds (the SBOM byproducts)
-        s.add_argument("--digests", required=True)
-        s.add_argument("--build-record", required=True)
-        which = s.add_mutually_exclusive_group(required=True)
-        # the committed release-policy template: the policy is made here from the run's ref and RELEASE_TAG
-        which.add_argument("--template")
-        which.add_argument("--policy")     # a finished policy
+    s = sub.add_parser("sign")
+    s.add_argument("--check", action="store_true")
+    s.add_argument("--aws", required=True)      # the aws CLI the KA-0 guard asks and kms-sign runs
+    # the release public key (PEM) kms-sign compares with the KMS key and the Rekor entry carries
+    s.add_argument("--public-key", required=True)
+    s.add_argument("--out", required=True)
+    s.add_argument("--items", required=True)    # the items.json Build's record holds (the SBOM byproducts)
+    s.add_argument("--digests", required=True)
+    s.add_argument("--build-record", required=True)
+    which = s.add_mutually_exclusive_group(required=True)
+    # the committed release-policy template: the policy is made here from the run's ref and RELEASE_TAG
+    which.add_argument("--template")
+    which.add_argument("--policy")     # a finished policy
     sg = sub.add_parser("sign-record")
     sg.add_argument("--payload", required=True)      # the staged statement, signed byte for byte
     sg.add_argument("--out", required=True)          # the record to write; its Rekor entries file is written beside it
@@ -2236,10 +2053,6 @@ def build_parser():
     bc.add_argument("--record", required=True)
     bc.add_argument("--file", required=True)
     bc.add_argument("--product", required=True)
-    ac = sub.add_parser("actions")
-    ac.add_argument("workflow")
-    ac.add_argument("--allowed", required=True)
-    ac.add_argument("--root")
     chain_items.add_parsers(sub)
     return p
 
@@ -2253,8 +2066,6 @@ def main(argv):
             cmd_verify(a)
         elif a.cmd == "sign":
             cmd_sign(a)
-        elif a.cmd == "check-build-record":
-            cmd_check_build_record(a)
         elif a.cmd == "stage-start":
             cmd_stage_start(a)
         elif a.cmd == "bind-items":
@@ -2275,8 +2086,6 @@ def main(argv):
             cmd_manifest_now(a)
         elif a.cmd == "sign-records":
             cmd_sign_records(a)
-        elif a.cmd == "actions":
-            cmd_actions(a)
         elif a.cmd in chain_items.COMMANDS:
             chain_items.COMMANDS[a.cmd](a)
     except Refuse as r:
