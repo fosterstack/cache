@@ -123,9 +123,12 @@ cp "$gv/repo/tools/govulncheck/go.mod" "$gv/repo-nosum/tools/govulncheck/"
 cp "$gv/repo/tools/govulncheck/go.mod" "$gv/repo/tools/govulncheck/go.sum" "$gv/repo-vendor/tools/govulncheck/"
 cat > "$gv/gobin/go" <<'EOF'
 #!/usr/bin/env bash
+{ echo "## go $*"; env | grep -vE '^(PWD|OLDPWD|SHLVL|_)=' | sort; } >> "$(dirname "$0")/.seenenv"   # before .env: what the installer passed
 . "$(dirname "$0")/.env"      # the installer runs the build in a clean environment (env -i): the test's own settings come from this file
 echo "go $* [pwd=${PWD##*/}] [GOFLAGS=${GOFLAGS:-}] [GOTOOLCHAIN=${GOTOOLCHAIN:-}] [GOPROXY=${GOPROXY:-}] [CGO_ENABLED=${CGO_ENABLED:-}] [GOWORK=${GOWORK:-}]" >> "$GV_LOG"
 case "$1" in
+  list) [ -z "${GV_LIST_RC:-}" ] || { echo "list failed" >&2; exit "$GV_LIST_RC"; }
+        echo "${GV_LIST_OUT-$GV_PIN}" ;;
   build) [ -z "${GV_BUILD_RC:-}" ] || { echo "build failed" >&2; exit "$GV_BUILD_RC"; }
          while [ $# -gt 0 ]; do [ "$1" = -o ] && o=$2; shift; done
          # one write for the three lines (cat, not printf, which writes each line alone): the installer's `-version | grep -qx` under pipefail
@@ -137,7 +140,7 @@ chmod +x "$gv/gobin/go"
 GV_PIN=$(sed -n 's/^[[:space:]]*golang.org\/x\/vuln \(v[0-9][0-9.]*\).*/\1/p' "$root/tools/govulncheck/go.mod" 2> /dev/null | head -1)
 gvins() { # gvins LABEL REPO DEST REGEX ENV...: the installer run in REPO; a failure must be a labelled pipeline failure matching REGEX
   local label=$1 repo=$2 dest=$3 re=$4; shift 4; local out rc=0 a envs=()
-  : > "$work/gvlog"
+  : > "$work/gvlog"; : > "$gv/gobin/.seenenv"
   { printf 'GV_LOG=%q\nGV_PIN=%q\n' "$work/gvlog" "${GV_PIN:-v0.0.0}"
     for a in "$@"; do case "$a" in GV_*) printf '%s\n' "$a" ;; esac; done; } > "$gv/gobin/.env"
   for a in "$@"; do case "$a" in GV_*) ;; *) envs+=("$a") ;; esac; done
@@ -174,6 +177,38 @@ gvins "govulncheck: no tools/govulncheck module at all is refused" "$gv/repo-nom
 gvins "govulncheck: a tools/govulncheck/vendor directory is refused (vendor mode does not check contents against go.sum), and nothing is installed" "$gv/repo-vendor" "$gv/dest" "vendor.*PIPELINE failure|PIPELINE failure.*vendor"
 gvins "govulncheck: a failing build is a pipeline failure and installs nothing" "$gv/repo" "$gv/dest" "build.*PIPELINE failure|PIPELINE failure.*build" GV_BUILD_RC=1
 gvins "govulncheck: a built binary that reports another version than the module pins is refused" "$gv/repo" "$gv/dest" "version.*PIPELINE failure|PIPELINE failure.*version" GV_REPORTS=v9.9.9
+# the build runs in a CLOSED environment (env -i with the allowed names only): nothing of the caller's reaches go,
+# not even a name the installer never heard of; the fake go recorded the environment of each call it got
+gvins "govulncheck: hostile Go variables of the caller never reach go (build or list), exactly the allowed names do" \
+  "$gv/repo" "$gv/dest" OK GOFIPS140=bad GOARM64=v9 CGO_FFLAGS=-x GOFLAGS=-x GOOS=plan9 GOROOT=/nonexistent
+names=$(grep -vE '^## ' "$gv/gobin/.seenenv" | cut -d= -f1 | sort -u | tr '\n' ' ')
+want="CGO_ENABLED GOCACHE GOENV GOMODCACHE GOPROXY GOTOOLCHAIN GOWORK HOME PATH TMPDIR "
+if [ "$names" = "$want" ] && ! grep -qE '^(GOFIPS140|GOARM64|CGO_FFLAGS|GOFLAGS|GOOS|GOROOT)=' "$gv/gobin/.seenenv"; then
+  ok "govulncheck: go sees exactly HOME TMPDIR GOCACHE GOMODCACHE GOTOOLCHAIN GOPROXY CGO_ENABLED GOWORK GOENV PATH"
+else bad "govulncheck: go saw: $names"; fi
+if grep -q 'env -i' "$sut" && ! grep -qE '^[[:space:]]*\( *unset |unset GOFLAGS' "$sut"; then
+  ok "govulncheck: the build is run with env -i, not an unset list"
+else bad "govulncheck: the installer has no env -i, or still unsets a list of names"; fi
+rm -f "$gv/dest/govulncheck"
+# the version it checks the built binary against is the output of go list -m, run in tools/govulncheck in that environment
+gvins "govulncheck: the version checked is what go list -m prints (v8.8.8 reported by the binary: accepted)" \
+  "$gv/repo" "$gv/dest" OK GV_LIST_OUT=v8.8.8 GV_REPORTS=v8.8.8
+if grep -q '^go list -m -f {{.Version}} golang.org/x/vuln \[pwd=govulncheck\]' "$work/gvlog" \
+   && grep -q '^## go list -m' "$gv/gobin/.seenenv"; then
+  ok "govulncheck: go list -m -f '{{.Version}}' golang.org/x/vuln ran in tools/govulncheck"
+else bad "govulncheck: no go list -m call: $(head -3 "$work/gvlog")"; fi
+awk '/^## go list/{f=1;next} /^## /{f=0} f' "$gv/gobin/.seenenv" | cut -d= -f1 | sort -u | tr '\n' ' ' > "$work/listnames"
+if [ "$(cat "$work/listnames")" = "$want" ]; then ok "govulncheck: go list ran in the same closed environment"
+else bad "govulncheck: go list saw: $(cat "$work/listnames")"; fi
+rm -f "$gv/dest/govulncheck"
+gvins "govulncheck: a binary that does not report go list's version is refused" "$gv/repo" "$gv/dest" \
+  "version.*PIPELINE failure|PIPELINE failure.*version" GV_LIST_OUT=v8.8.8
+gvins "govulncheck: a failing go list is a pipeline failure and installs nothing" "$gv/repo" "$gv/dest" \
+  "PIPELINE failure" GV_LIST_RC=1
+gvins "govulncheck: a go list that prints nothing is a pipeline failure and installs nothing" "$gv/repo" "$gv/dest" \
+  "PIPELINE failure" GV_LIST_OUT=
+if ! grep -qE 'while read|< *tools/govulncheck/go\.mod' "$sut"; then ok "govulncheck: the installer does not read go.mod by hand"
+else bad "govulncheck: the installer still reads go.mod with a loop"; fi
 # the pin is ONE version in two places (tools/govulncheck/go.mod and go.sum, which Dependabot bumps; ci.yml builds the tool through bin/install-scanner.sh): the
 # equality is a test, so a bump of either one alone is red
 gvpin_ok() { # gvpin_ok GOMOD GOSUM: the module pins golang.org/x/vuln at a version, go.sum holds its h1, no replace/exclude
