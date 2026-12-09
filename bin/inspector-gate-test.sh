@@ -376,8 +376,13 @@ echo "$IDXOUT" | sed 's/^/  /'
 [ "$idx_rc" = 0 ] && [ "$(grep -c '^\(ok\|FAIL\):' <<<"$IDXOUT")" = 61 ] && grep -qx 'index-cases-run' <<<"$IDXOUT" || { echo "FAIL: the index section ran $(grep -c '^\(ok\|FAIL\):' <<<"$IDXOUT") cases, want 61, or the section exited non-zero (a crash or a skipped case)"; fail=$((fail+1)); }
 pass=$((pass + $(grep -c '^ok:' <<<"$IDXOUT"))); fail=$((fail + $(grep -c '^FAIL:' <<<"$IDXOUT")))
 
-# The COMMITTED document (rc-5a G review round 1): the one statement covers the jwt/v4 module at any version, in the image and in the Go product, and nothing else.
-live="${here}/../.vex/fosterstack-cache.openvex.json"
+# A document scoped to one Go module (rc-5a G review round 1): its statement covers the jwt/v4 module at any version, in the image and in the Go product, and nothing else.
+live="$w/one-go-module.json"
+cat > "$live" <<'EOF'
+{"statements":[{"vulnerability":{"name":"CVE-2024-51744"},"status":"not_affected",
+ "products":[{"@id":"pkg:golang/github.com/fosterstack/cache","subcomponents":[{"@id":"pkg:golang/github.com/golang-jwt/jwt/v4"}]},
+  {"@id":"pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache","subcomponents":[{"@id":"pkg:golang/github.com/golang-jwt/jwt/v4"}]}]}]}
+EOF
 cat > "$w/live-sbom.json" <<'EOF'
 {"components":[
  {"bom-ref":"j4","name":"github.com/golang-jwt/jwt/v4","purl":"pkg:golang/github.com/golang-jwt/jwt/v4@v4.5.0"},
@@ -391,11 +396,11 @@ f '{"id":"CVE-2024-51744","ratings":[{"severity":"low"}],"affects":[{"ref":"j4b"
 f '{"id":"CVE-2024-51744","ratings":[{"severity":"low"}],"affects":[{"ref":"j5"}]}' live-j5.json
 f '{"id":"CVE-2024-51744","ratings":[{"severity":"low"}],"affects":[{"ref":"v4"}]}' live-v4.json
 f '{"id":"CVE-2024-51744","ratings":[{"severity":"low"}],"affects":[{"ref":"bb"}]}' live-bb.json
-check "live document: CVE-2024-51744 on jwt/v4 v4.5.0 is covered"          0 "1 covered" cand-production-amd64 "$w/live-sbom.json" "$w/live-j4.json" "$live"
-check "live document: ...on jwt/v4 at another version is covered (the subcomponent names none)" 0 "1 covered" cand-fips-arm64 "$w/live-sbom.json" "$w/live-j4b.json" "$live"
-check "live document: ...on jwt/v5 is NOT covered (another module)"        1 "1 finding" cand-production-amd64 "$w/live-sbom.json" "$w/live-j5.json" "$live"
-check "live document: ...on a bare package named v4 is NOT covered (no last-segment match for a module path)" 1 "1 finding" cand-production-amd64 "$w/live-sbom.json" "$w/live-v4.json" "$live"
-check "live document: ...on busybox is NOT covered (scoped to the module, not the image)" 1 "1 finding" cand-production-amd64 "$w/live-sbom.json" "$w/live-bb.json" "$live"
+check "Go-module-scoped document: CVE-2024-51744 on jwt/v4 v4.5.0 is covered"          0 "1 covered" cand-production-amd64 "$w/live-sbom.json" "$w/live-j4.json" "$live"
+check "Go-module-scoped document: ...on jwt/v4 at another version is covered (the subcomponent names none)" 0 "1 covered" cand-fips-arm64 "$w/live-sbom.json" "$w/live-j4b.json" "$live"
+check "Go-module-scoped document: ...on jwt/v5 is NOT covered (another module)"        1 "1 finding" cand-production-amd64 "$w/live-sbom.json" "$w/live-j5.json" "$live"
+check "Go-module-scoped document: ...on a bare package named v4 is NOT covered (no last-segment match for a module path)" 1 "1 finding" cand-production-amd64 "$w/live-sbom.json" "$w/live-v4.json" "$live"
+check "Go-module-scoped document: ...on busybox is NOT covered (scoped to the module, not the image)" 1 "1 finding" cand-production-amd64 "$w/live-sbom.json" "$w/live-bb.json" "$live"
 
 # R1: only the Go standard library loses the go prefix when a finding is matched to a statement's subcomponent; any other package keeps its version as written.
 # A finding is a CycloneDX component with a purl, or (stdlib only) a component with just a name and a version beside one with a purl.

@@ -367,9 +367,9 @@ named = lambda s: any(p.get("subcomponents") for p in s["products"] if "pkg:oci/
 wsup = sorted({s["vulnerability"]["name"] for s in real["statements"] if applies(s, IMAGES) and s["status"] in ("not_affected", "fixed") and named(s)})
 rcv = sorted({r["filterCriteria"]["vulnerabilityId"][0]["value"] for r in V.inspector(real, IMAGES, "v0.3.0")["filters"]})
 check("AC2 the real file: the Inspector file has a rule for each suppressible statement that applies and names a package, and no other", rcv == wsup, (rcv, wsup))
-check(f"the real file's CSAF passes the loader's checks; its jwt/v4 statement stays scoped to that module, the busybox statements add only busybox@1.37.0, and the stdlib@1.27.2 statement is absent (the build ships go{BUILD_GO})",
-      bool(google_validate(rc)) and {r["product_reference"] for r in rc["product_tree"]["relationships"]} == {"component-github.com%2Fgolang-jwt%2Fjwt%2Fv4@", "component-busybox@1.37.0"}
-      and "CVE-2026-111943" not in {v["cve"] for v in rc["vulnerabilities"]} and "CVE-2024-51744" in {v["cve"] for v in rc["vulnerabilities"]}
+check(f"the real file's CSAF passes the loader's checks; the busybox statements add only busybox@1.37.0, no Go module statement is in it, and the stdlib@1.27.2 statement is absent (the build ships go{BUILD_GO})",
+      bool(google_validate(rc)) and {r["product_reference"] for r in rc["product_tree"]["relationships"]} == {"component-busybox@1.37.0"}
+      and sorted(v["cve"] for v in rc["vulnerabilities"]) == ["CVE-2024-58251", "CVE-2025-46394", "CVE-2025-60876"]
       and "go1.27.2" not in json.dumps(rc))
 # cache#772 round 1 (A2, ruled): the relationship SET above does not say which statement points at which component. For every vulnerability of the real
 # file's CSAF, each product id in its product_status must resolve to a relationship whose product_reference is the component that statement names
@@ -390,7 +390,7 @@ def stmt_scope_ok(doc, csaf_doc):
         ids = [i for lst in v["product_status"].values() for i in lst]
         if not ids:
             return False
-        if not want:                        # a statement with no subcomponent is an image-wide statement (CVE-2024-51744 here): its ids are whole-image products only
+        if not want:                        # a statement with no subcomponent is an image-wide statement: its ids are whole-image products only
             if any(i not in images for i in ids):
                 return False
         elif any(i in images or i not in rel or rel[i]["product_reference"] not in want for i in ids):
@@ -400,10 +400,16 @@ check("A2 every product id of each real vulnerability resolves to a relationship
       stmt_scope_ok(real, rc))
 import copy as _copy
 wide = _copy.deepcopy(rc)
-_v = next(v for v in wide["vulnerabilities"] if v["cve"] == "CVE-2024-51744")
+_v = next(v for v in wide["vulnerabilities"] if v["cve"] == "CVE-2025-60876")
 _k = next(iter(_v["product_status"]))
 _v["product_status"][_k] = sorted({b["product"]["product_id"] for b in wide["product_tree"]["branches"]})
-check("A2 red proof: widening CVE-2024-51744's product_status to every whole-image product (a temporary copy) is refused", not stmt_scope_ok(real, wide))
+check("A2 red proof: widening CVE-2025-60876's product_status to every whole-image product (a temporary copy) is refused", not stmt_scope_ok(real, wide))
+_wide_doc = {"statements": [scoped("CVE-A2W", "not_affected", [{"@id": WHOLE}])]}
+_wide_rc = V.csaf(_wide_doc, IMAGES, "v0.3.0")
+check("A2 a statement with no subcomponent is image-wide: its ids are whole-image products only", _wide_rc["vulnerabilities"] and stmt_scope_ok(_wide_doc, _wide_rc), _wide_rc["vulnerabilities"])
+_bad = _copy.deepcopy(_wide_rc)
+_bad["vulnerabilities"][0]["product_status"] = {"known_not_affected": ["component-busybox@1.37.0"]}
+check("A2 red proof: an image-wide statement whose id is not a whole-image product (a temporary copy) is refused", not stmt_scope_ok(_wide_doc, _bad))
 # cache#772 audit: the cache-candidates claim for CVE-2026-111943 has no evidence
 _s = next(s for s in real["statements"] if s["vulnerability"]["name"] == "CVE-2026-111943")
 _img = "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"
@@ -428,7 +434,7 @@ if src:
 # the CSAF carries no CVE-2025-60876, CVE-2025-46394 or CVE-2024-58251 and no relationships, and the Inspector file
 # has no rule for them. Today's file names the whole repository, so those statements still apply to every digest and
 # that assertion would be false today; the AC2 check above already holds the rule and follows the file (`want` drops to
-# CVE-2024-51744 alone once the edit lands).
+# nothing once the edit lands).
 # The published :debug images (GHCR; final AC file C.3): v0.2.2's in the production slot and v0.2.1's in the fips
 # slot. The generator's shape names slots, not content; these six images all carry busybox 1.37.0. This holds today
 # (whole repository) and after the edit (the statements name exactly these digests, among others).
@@ -681,11 +687,12 @@ check("G a Go module and a generic package of the same last segment stay distinc
 gj = V.inspector({"statements": [scoped("CVE-G4", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}]}])]}, IMAGES, "v0.3.0")["filters"]
 check("G the Inspector rule names the Go module by its full path", [f["filterCriteria"]["vulnerablePackages"] for f in gj] == [[{"name": {"comparison": "EQUALS", "value": "github.com/golang-jwt/jwt/v4"}}]], gj)
 sts = real["statements"]
-check("G the published document holds exactly five statements in order: CVE-2024-51744, the three busybox CVEs, CVE-2026-111943",
-      [s_["vulnerability"]["name"] for s_ in sts] == ["CVE-2024-51744", "CVE-2025-60876", "CVE-2025-46394", "CVE-2024-58251", "CVE-2026-111943"])
-oci = [p_ for s_ in sts if s_["vulnerability"]["name"] == "CVE-2024-51744" for p_ in s_["products"]]
-check("G every product of that statement (the image products AND the Go product) names the jwt/v4 module, and nothing else, as its subcomponent",
-      oci and all([x["@id"] for x in p_.get("subcomponents", [])] == [JWT] for p_ in oci), oci)
+check("G the published document holds exactly four statements in order: the three busybox CVEs, CVE-2026-111943",
+      [s_["vulnerability"]["name"] for s_ in sts] == ["CVE-2025-60876", "CVE-2025-46394", "CVE-2024-58251", "CVE-2026-111943"])
+check("G the published document names no Go module but the standard library", not any("golang-jwt" in json.dumps(s_) for s_ in sts))
+check("G the document's version is 9", real["version"] == 9, real["version"])
+check("G the document's timestamp is later than the one of version 8 (2026-11-19T08:11:28+00:00)",
+      _dt.fromisoformat(real["timestamp"].replace("Z", "+00:00")) > _dt.fromisoformat("2026-11-19T08:11:28+00:00"), real["timestamp"])
 for sub_ in ("pkg:golang/foo/bar", "pkg:golang/foo/bar@v1", "pkg:generic/github.com%2Fgolang-jwt%2Fjwt%2Fv4", "pkg:generic/busybox%401.37.0", "pkg:generic/busybox@1.37.0%2F1", "pkg:golang/github.com/golang-jwt/jwt%40v4"):
     check("G a subcomponent that is not a Go module path nor a plain generic name stops generation: " + sub_, refused({"@id": OURS, "subcomponents": [{"@id": sub_}]}))
 check("G a double-encoded delimiter is decoded once and stays a literal name (never the Go module it spells after a second decoding)",

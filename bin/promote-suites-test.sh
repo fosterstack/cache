@@ -8,7 +8,8 @@
 #   - its own script, run in a scratch copy of the repository with `bash` shadowed (recorded, not executed), runs
 #     exactly the tracked *-test.sh files directly under bin/ and .github/agent/tests/ minus those ci.yml runs as
 #     `run: bash PATH`,
-#     each once; a suite that fails stops the loop and is named; so every tracked suite runs once, in ci.yml or here;
+#     each once; a suite that fails stops the loop and is named by `::error::the suite <name> failed`; so every
+#     tracked suite runs once, in ci.yml or here; the step prints no ::group:: lines and writes no run summary;
 #   - the tool-install step installs exactly grype, cosign and crane through bin/install-scanner.sh, before the
 #     suites (it installs no go); the runner's own Go is selected before it by one step
 #     `uses: actions/setup-go@<ref>` with exactly `go-version-file: go.mod`, under the same condition; no step puts
@@ -127,10 +128,13 @@ def judge(tree, fail_on=None):
     ran = calls(rec)
     if fail_on:
         if rc == 0 or not ran or ran[-1] != fail_on or len(set(ran)) != len(ran) or not set(ran) <= set(want) \
-                or fail_on not in o:
+                or "::error::the suite %s failed" % fail_on not in o or "::group::" in o:
             out.append("a failing suite must stop the loop and be named: rc=%s, ran %d, last %s, names it: %s"
                        % (rc, len(ran), ran[-1:], fail_on in o))
         return out
+    if "::group::" in o or "::endgroup::" in o or "::group::" in run(ss) or "STEP_SUMMARY" in run(ss):
+        out.append("the suites step writes ::group:: lines or to the run summary: it prints only the suites' own "
+                   "output and its ::error:: line")
     if rc != 0:
         out.append("the suites step fails with every suite passing (rc=%s): %s" % (rc, o[-200:]))
     if sorted(ran) != want or len(set(ran)) != len(ran):

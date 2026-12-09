@@ -6,7 +6,6 @@
 #   3. every `ignoredMatches` entry must come from a VEX rule; any other exits 1 and is named.
 # A zero-package inventory is "did not run" (row 53) and fails, never a clean pass.
 # Usage: grype-scan.sh <grype-target> <label>   (EXPECT_IMAGE_ID=<config digest>: grype's image ID must equal it)
-# Appends "- <label>: N packages, M finding(s)" to $GITHUB_STEP_SUMMARY when set.
 # Exit: grype's status; 1 when findings survive the VEX or something other than the VEX hid one; 2 on zero packages,
 # a GRYPE_* setting, an image ID that differs, or an output that cannot be read.
 set -uo pipefail
@@ -62,7 +61,6 @@ fi
 case $n in ''|*[!0-9]*) n=0 ;; esac
 case $f in ''|*[!0-9]*) f="?" ;; esac
 echo "grype ${label}: ${n} packages, ${f} finding(s)"
-[ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "- ${label}: ${n} packages, ${f} finding(s)" >> "$GITHUB_STEP_SUMMARY"
 if [ "${n}" -eq 0 ]; then
   echo "::error::grype inventoried 0 packages in ${label} — did not run (row 53), not a clean pass" >&2
   exit 2

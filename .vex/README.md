@@ -63,7 +63,7 @@ release's own image digests — never edited by hand:
 | File | For | Statements |
 |---|---|---|
 | `fosterstack-cache.openvex.json` | scanners that read OpenVEX | the source |
-| `fosterstack-cache-<version>.inspector-filters.json` | Amazon Inspector suppression rules (`aws inspector2 create-filter`, one rule per call) | one rule for each product scope and package that a suppressible statement (`not_affected`, `fixed`) names, and none for `affected`, `under_investigation` or a statement that names no package, each scoped by its CVE, by the released image digests the statement covers and, when the statement names a package (e.g. the golang-jwt/jwt/v4 module, or the Go standard library as `pkg:golang/stdlib@<version>`), by that package and version | <!-- pinned: upstream -->
+| `fosterstack-cache-<version>.inspector-filters.json` | Amazon Inspector suppression rules (`aws inspector2 create-filter`, one rule per call) | one rule for each product scope and package that a suppressible statement (`not_affected`, `fixed`) names, and none for `affected`, `under_investigation` or a statement that names no package, each scoped by its CVE, by the released image digests the statement covers and, when the statement names a package (for example, the BusyBox package, or the Go standard library as `pkg:golang/stdlib@<version>`), by that package and version | <!-- pinned: upstream -->
 | `fosterstack-cache-<version>.csaf.json` | `gcloud artifacts vulnerabilities load-vex` | each OpenVEX statement about this release's images (except a Go standard library version the release is not built with, which it omits), as a CSAF 2.0 VEX document, each with its own scope: a whole-image statement names the image digests; a package statement names that package inside each image |
 
 In other words: the OpenVEX file keeps every statement; the CSAF file carries every statement
@@ -78,9 +78,7 @@ Google's loader matches the file to the image path you load it for, and applies 
 name the digest you run (one of this release's digests, listed in `release-manifest.json`) and your own image path:
 `jq --arg u "$IMAGE" --arg d "$DIGEST" '.product_tree.branches |= map(if (.product.product_identification_helper.purl | startswith("pkg:oci/cache@" + $d + "?")) then .name = $u else . end)' <file> > vex-for-my-image.json`,
 then `gcloud artifacts vulnerabilities load-vex --source=vex-for-my-image.json --uri="$IMAGE@$DIGEST"` — the
-statements then bind to that digest only. Google applies whole-image statements only; a statement that names a package
-inside the image (our one statement, scoped to the golang-jwt/jwt/v4 module) is carried in the file but not applied by Google's loader —
-the conservative direction (it never hides a finding the statement does not cover).
+statements then bind to that digest only. Google's loader applies only statements about a whole image. A statement that names a package inside the image (one with a `subcomponents` entry) stays in the file, but Google's loader skips it, so Google can still show that finding. Google never hides a finding that a statement does not cover.
 
 All three files are listed, with their sha256, in the release's `release-manifest.json`,
 which the release already signs and attaches to every image. That is how to check a

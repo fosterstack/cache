@@ -68,29 +68,14 @@ jobs:
         run: go -C tools/requirements test -covermode=atomic -coverprofile=/tmp/req.out ./...
       - name: unit coverage floor
         run: |
-          fail=0
-          out=/tmp/unit-gate.txt
-          bash bin/coverage-gate.sh /tmp/unit.out "unit tests, root module" > $out 2>&1 || fail=1
-          bash bin/coverage-gate.sh /tmp/req.out "unit tests, tools/requirements module" >> $out 2>&1 || fail=1
-          cat $out
-          max=$(jq -r .max_uncovered .github/policy/coverage.json)
-          { echo "## Unit tests, statement coverage (zero-uncovered gate, max_uncovered=$max)"; echo
-            echo '```'; cat $out; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          [ "$fail" -eq 0 ]
+          bash bin/coverage-gate.sh /tmp/unit.out "unit tests, root module"
+          bash bin/coverage-gate.sh /tmp/req.out "unit tests, tools/requirements module"
       - name: integration tests (race), with their coverage profile
         run: |
           go test -race -shuffle=on -covermode=atomic -coverprofile=/tmp/integration.out \
             ./internal/server ./cmd/fscache
       - name: integration coverage floor
-        run: |
-          fail=0
-          out=/tmp/integration-gate.txt
-          bash bin/coverage-gate.sh /tmp/integration.out "integration tests" > $out 2>&1 || fail=1
-          cat $out
-          max=$(jq -r .max_uncovered .github/policy/coverage.json)
-          { echo "## Integration tests, statement coverage (zero-uncovered gate, max_uncovered=$max)"; echo
-            echo '```'; cat $out; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          [ "$fail" -eq 0 ]
+        run: bash bin/coverage-gate.sh /tmp/integration.out "integration tests"
       - name: every pin uses a plain form
         run: python3 .github/agent/bin/tests/test_pin_plain_forms.py
       - name: publish the profiles as evidence
@@ -126,18 +111,6 @@ jobs:
 
       - name: no unmarked version literals in public docs
         run: ./bin/check-version-literals.sh
-
-      # The published VEX statement for CVE-2024-51744 says golang-jwt is not in the build: if it enters go.sum the
-      # statement is false. go.sum, not `go mod graph`, which lists modules of packages we do not import.
-      - name: fail if golang-jwt enters go.sum, which the VEX statement says is absent
-        run: |
-          set -euo pipefail
-          if grep -q 'golang-jwt' go.sum; then
-            echo "::error::golang-jwt has entered go.sum. The published VEX statement for CVE-2024-51744 claims" \
-              "component_not_present, which is no longer true on its face; see .vex/README.md." >&2
-            exit 1
-          fi
-          echo "VEX tripwire: golang-jwt absent from go.sum, as the published statement asserts."
 
       - name: no waiting period for new versions, and no job holds actions write
         run: bash .github/agent/tests/release-age-gone-test.sh
@@ -257,13 +230,11 @@ jobs:
                 > "/tmp/arc/${tag}.id"
             done
           done
-          cat /tmp/arc/*.id
       - name: Grype scan every image tar and every release archive
         id: grype
         run: |
           set -euo pipefail
           grype db update >/dev/null 2>&1 || true
-          echo "## Grype" >> "$GITHUB_STEP_SUMMARY"
           rc=0   # a finding in one image must not hide the rest: every target is scanned
           for v in production fips; do
             for arch in amd64 arm64; do
@@ -279,7 +250,6 @@ jobs:
         if: success() || steps.grype.outcome == 'failure'
         run: |
           set +e -uo pipefail   # every target is scanned before the verdict
-          echo "## OSV-Scanner" >> "$GITHUB_STEP_SUMMARY"
           rc=0
           report=/tmp/osv.json
           # o <label> <variant> <platform> <image|source> <path>...: a finding the VEX does not except, a scanner error
@@ -294,7 +264,6 @@ jobs:
               echo "::error::osv-scanner could not scan ${label} (exit ${c})" >&2; rc=2; return
             fi
             if [ "${n:-0}" -eq 0 ]; then echo "::error::osv-scanner found no packages in ${label}" >&2; rc=2; return; fi
-            echo "- ${label}: ${n} packages, ${f} findings, exit ${c}" >> "$GITHUB_STEP_SUMMARY"
             # osv-scanner can list a finding and still exit 0, and it cannot read VEX
             if [ "$c" -eq 1 ] || [ "${f:-0}" -gt 0 ]; then
               if ! python3 bin/check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json --report "$report" \

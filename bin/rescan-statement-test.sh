@@ -835,19 +835,21 @@ osvrep() { jq -nc --arg n "$1" --arg p "$2" --arg v "$3" \
 }
 # the retired busybox statements (rc-5a G): the namespace-preserving match still needs a document that holds them
 PUBVEX=test-evidence/vex-scope/busybox.openvex.json
-# the COMMITTED document says no more than it names (rc-5a G review round 1): the jwt/v4 module at any version, not
-# CVE-2024-51744 anywhere, not another module, not a bare "v4"
-LIVE=.vex/fosterstack-cache.openvex.json
+# a document scoped to one Go module says no more than it names (rc-5a G review round 1): the jwt/v4 module at any
+# version, not CVE-2024-51744 anywhere, not another module, not a bare "v4"
+LIVE=$D/v/one-go-module.json
+vexdoc "$LIVE" "[$(st CVE-2024-51744 '[]' not_affected \
+    '[{"@id":"pkg:golang/github.com/fosterstack/cache","subcomponents":[{"@id":"pkg:golang/github.com/golang-jwt/jwt/v4"}]},{"@id":"pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache","subcomponents":[{"@id":"pkg:golang/github.com/golang-jwt/jwt/v4"}]}]')]"
 vrun osv-scanner 1 "$(osvrep CVE-2024-51744 github.com/golang-jwt/jwt/v4 v4.0.0)" "$LIVE" production linux/amd64 \
     "$REPO@$AMD"
-expect "the committed VEX: jwt/v4 at any version is suppressed" clean false 0 1
+expect "a Go-module-scoped VEX: jwt/v4 at any version is suppressed" clean false 0 1
 vrun osv-scanner 1 "$(osvrep CVE-2024-51744 github.com/golang-jwt/jwt/v5 v5.2.1)" "$LIVE" production linux/amd64 \
     "$REPO@$AMD"
-expect "the committed VEX: jwt/v5 is another module, its finding counts" findings true 1 0
+expect "a Go-module-scoped VEX: jwt/v5 is another module, its finding counts" findings true 1 0
 vrun osv-scanner 1 "$(osvrep CVE-2024-51744 v4 v4.5.0)" "$LIVE" production linux/amd64 "$REPO@$AMD"
-expect "the committed VEX: a bare package named v4 is not the jwt/v4 module, its finding counts" findings true 1 0
+expect "a Go-module-scoped VEX: a bare package named v4 is not the jwt/v4 module, its finding counts" findings true 1 0
 vrun osv-scanner 1 "$(osvrep CVE-2024-51744 busybox 1.37.0)" "$LIVE" production linux/amd64 "$REPO@$AMD"
-expect "the committed VEX: busybox is not the jwt/v4 module, its finding counts" findings true 1 0
+expect "a Go-module-scoped VEX: busybox is not the jwt/v4 module, its finding counts" findings true 1 0
 vrun osv-scanner 1 "$(osvrep CVE-2025-60876 evil/busybox 1.37.0)" "$PUBVEX"
 expect "published VEX: evil/busybox 1.37.0 is NOT busybox (namespace kept, finding counts)" findings true 1 0
 vrun osv-scanner 1 "$(osvrep CVE-2025-60876 busybox 1.37.0)" "$PUBVEX"
