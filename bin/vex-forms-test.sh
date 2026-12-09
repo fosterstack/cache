@@ -1045,8 +1045,11 @@ def csaf_components(c, cve):
     """{status: [subcomponent purl names]} of one CVE: the relationships' product ids resolve to component purls"""
     comp = {r["full_product_name"]["product_id"]: r["product_reference"] + "|" + r["relates_to_product_reference"]
             for r in c["product_tree"].get("relationships", [])}
-    v = next(v for v in c["vulnerabilities"] if v["cve"] == cve)
-    return {k: sorted(comp.get(i, i) for i in ids) for k, ids in v["product_status"].items()}
+    out = {}                                    # one entry per live statement: merge them all
+    for v in (v for v in c["vulnerabilities"] if v["cve"] == cve):
+        for k, ids in v["product_status"].items():
+            out[k] = sorted(set(out.get(k, [])) | {comp.get(i, i) for i in ids})
+    return out
 # the legitimate replacement: the same full purl, later statement wins whatever its status
 rep_i, rep_c = generate({"statements": [mod_st("CVE-M3", "affected", MOD_A, EARLY),
                                         mod_st("CVE-M3", "not_affected", MOD_A, LATE)]}, IMAGES, "v0.3.0")
@@ -1065,6 +1068,52 @@ rep_i, _ = generate({"statements": [mod_st("CVE-M5", "affected", BB37, EARLY),
 check("a later not_affected for busybox 1.36.0 leaves busybox 1.37.0 affected (another version is another package)",
       [(x["filterCriteria"]["vulnerablePackages"][0]["version"]["value"]) for x in rep_i["filters"]] == ["1.36.0"],
       rep_i["filters"])
+# another module with the same last path segment (v4) is another package: an earlier affected one stays
+bug_i, bug_c = generate({"statements": [mod_st("CVE-M1", "affected", MOD_A, EARLY),
+                                        mod_st("CVE-M1", "not_affected", MOD_B, LATE)]}, IMAGES, "v0.3.0")
+check("a later not_affected for github.com/b/y/v4 leaves the earlier affected github.com/a/x/v4 in the CSAF file",
+      sorted(csaf_components(bug_c, "CVE-M1")) == ["known_affected", "known_not_affected"]
+      and all("a/x/v4" in c or "a%2Fx" in c for c in csaf_components(bug_c, "CVE-M1")["known_affected"])
+      and all("b/y/v4" in c or "b%2Fy" in c for c in csaf_components(bug_c, "CVE-M1")["known_not_affected"]),
+      csaf_components(bug_c, "CVE-M1"))
+check("...and the Inspector file suppresses github.com/b/y/v4 only, never the affected github.com/a/x/v4",
+      rule_names(bug_i) == ["github.com/b/y/v4"], rule_names(bug_i))
+bug_i2, bug_c2 = generate({"statements": [mod_st("CVE-M2", "affected", MOD_A, EARLY),
+                                          mod_st("CVE-M2", "not_affected", MOD_B, EARLY)]}, IMAGES, "v0.3.0")
+check("the same holds with equal times (document order): the affected module has no SUPPRESS rule",
+      rule_names(bug_i2) == ["github.com/b/y/v4"], rule_names(bug_i2))
+check("...and its CSAF status stays known_affected for the affected module",
+      any("a/x/v4" in c or "a%2Fx" in c for c in csaf_components(bug_c2, "CVE-M2").get("known_affected", [])),
+      csaf_components(bug_c2, "CVE-M2"))
+# the contradiction check still sees the earlier affected statement: a/x/v4 and zlib affected, b/y/v4 and zlib
+# not_affected later, and a third statement not_affected for a/x/v4 alone: generation is refused
+ZL = "pkg:generic/zlib@2"
+def mod_two(cve, status, purl, ts):
+    x = scoped(cve, status, [{"@id": OURS, "subcomponents": [{"@id": purl}, {"@id": ZL}]}])
+    x["timestamp"] = ts; return x
+try:
+    generate({"statements": [mod_two("CVE-M6", "affected", MOD_A, EARLY),
+                             mod_two("CVE-M6", "not_affected", MOD_B, LATE),
+                             mod_st("CVE-M6", "not_affected", MOD_A, EARLY)]}, IMAGES, "v0.3.0"); got = "accepted"
+except ValueError:
+    got = "refused"
+check("an affected github.com/a/x/v4 contradicted by a not_affected for it alone is refused, not dropped by a later "
+      "statement about github.com/b/y/v4", got == "refused", got)
+# the same purl spelled differently is still the same package: the later statement replaces the earlier one
+for spelled in ("pkg:golang/GitHub.com/a/x/v4@1.0.0", "pkg:golang/github%2Ecom/a/x/v4@1.0.0",
+                MOD_A + "?goos=linux#sub"):
+    sp_i, sp_c = generate({"statements": [mod_st("CVE-M7", "affected", spelled, EARLY),
+                                          mod_st("CVE-M7", "not_affected", MOD_A, LATE)]}, IMAGES, "v0.3.0")
+    check("a later not_affected for github.com/a/x/v4 replaces an earlier affected spelled " + spelled,
+          rule_names(sp_i) == ["github.com/a/x/v4"]
+          and sorted(csaf_components(sp_c, "CVE-M7")) == ["known_not_affected"],
+          (rule_names(sp_i), csaf_components(sp_c, "CVE-M7")))
+# the Go standard library: a later statement for it replaces an earlier one of another status
+sd_i, sd_c = generate({"statements": [mod_st("CVE-M8", "affected", STD, EARLY),
+                                      mod_st("CVE-M8", "not_affected", STD, LATE)]}, IMAGES, "v0.3.0")
+check("a later not_affected for the Go standard library replaces the earlier affected: one rule, no contradiction",
+      rule_names(sd_i) == ["stdlib"] and sorted(csaf_components(sd_c, "CVE-M8")) == ["known_not_affected"],
+      (rule_names(sd_i), csaf_components(sd_c, "CVE-M8")))
 print("vex-forms: %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
 PY

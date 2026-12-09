@@ -277,17 +277,46 @@ def _scopes(statement, digests, meta=None):
     return out
 
 
+def _whole_purl(sid):
+    """One purl with the slashes of its namespace and name replaced, so that the gate's package key (which keeps only
+    the last path segment) sees the whole name: two modules that end the same way are two packages."""
+    s = urllib.parse.unquote(sid).split("?", 1)[0].split("#", 1)[0]
+    if s.startswith("pkg:") and "/" in s:
+        ptype, _, rest = s.partition("/")
+        return ptype + "/" + rest.replace("/", "~")
+    return s.replace("/", "~")
+
+
+def _gate_subcomponent(c):
+    """A subcomponent known only by identifiers.purl is the package that purl names; its id is its whole purl."""
+    if not isinstance(c, dict):
+        return c
+    sid = c.get("@id")
+    if sid is None and isinstance((c.get("identifiers") or {}).get("purl"), str):
+        sid = c["identifiers"]["purl"]
+    if not isinstance(sid, str):
+        return c
+    return dict(c, **{"@id": _whole_purl(sid)})
+
+
+def _gate_statement(st):
+    """The statement as the gate's superseded() compares it: every subcomponent under its whole purl."""
+    if not isinstance(st, dict):
+        return st
+    products = []
+    for p in st.get("products") or []:
+        if isinstance(p, dict):
+            p = dict(p, subcomponents=[_gate_subcomponent(c) for c in p.get("subcomponents") or []])
+        products.append(p)
+    return dict(st, products=products)
+
+
 def _live(vex):
     """The statements without the products a later statement replaces (the gate's superseded()): a replaced one neither
-    contradicts nor makes a rule."""
+    contradicts nor makes a rule. A later statement replaces an earlier one only for the same package: the whole purl
+    must match, not only its last path segment."""
     statements = vex["statements"]
-    def named(c):   # a subcomponent known only by identifiers.purl is the package that purl names
-        if isinstance(c, dict) and c.get("@id") is None and isinstance((c.get("identifiers") or {}).get("purl"), str):
-            return dict(c, **{"@id": c["identifiers"]["purl"]})
-        return c
-    dead = _gate.superseded([dict(st, products=[dict(p, subcomponents=[named(c) for c in p.get("subcomponents") or []])
-                                                if isinstance(p, dict) else p for p in st.get("products") or []])
-                             if isinstance(st, dict) else st for st in statements])
+    dead = _gate.superseded([_gate_statement(st) for st in statements])
     live = []
     for si, st in enumerate(statements):
         prods = [p for pi, p in enumerate(st.get("products") or []) if (si, pi) not in dead]
