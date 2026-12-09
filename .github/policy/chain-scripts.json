@@ -335,32 +335,6 @@
       "env_mentions": []
     },
     {
-      "path": "bin/build-version-check.py",
-      "tools": [
-        "python3",
-        "go",
-        "at",
-        "env"
-      ],
-      "runs": [
-        "bin/apk-tool.py"
-      ],
-      "signs": false,
-      "reason": "the version, revision and clean-tree check of a built binary or apk",
-      "env_mentions": [
-        {
-          "name": "PATH",
-          "text": "(--binary PATH | --apk-dir DIR",
-          "why": "the usage line of the module docstring naming a path operand; nothing is set"
-        },
-        {
-          "name": "PATH",
-          "text": "`go version -m PATH`",
-          "why": "a docstring naming the path operand of go version -m; nothing is set"
-        }
-      ]
-    },
-    {
       "path": "bin/build-archives.py",
       "tools": [
         "python3",
