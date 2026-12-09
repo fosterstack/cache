@@ -145,7 +145,7 @@ You configure the server with environment variables. The full table is in the [R
 
 ## Build from source
 
-Building from source needs Go 1.27.4 or newer, the version our `go.mod` names.
+Building from source needs Go 1.27.4 or newer, the version our `go.mod` names. <!-- pinned: upstream -->
 
 ```sh
 git clone https://github.com/fosterstack/cache.git
