@@ -697,6 +697,8 @@ passfam "feature/x" "v030: the OCI digest, lock check and network probe tools" "
     "bin/apko-lock-check.py" "bin/net-probe.py"
 runeach fail "feature/x" "apko-lock-check near-miss siblings refused" "bin/apko-lock-check.sh" \
     "bin/apko-lock-checks.py" "bin/Apko-Lock-Check.py"
+runeach fail "feature/x" "the deleted build-version check and its test are refused" \
+    "bin/build-version-check.py" "bin/build-version-check-test.sh"
 passfam "feature/x" "REQ-BUILDAPK-001: the build-apk helper and the sealed environment list" "bin/build-apk-helper.py" \
     "build/sealed-env.json"
 runeach fail "feature/x" "REQ-BUILDAPK-001: near-miss siblings refused" "bin/build-apk-helper.sh" \

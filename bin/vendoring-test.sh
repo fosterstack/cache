@@ -482,7 +482,7 @@ t ONEGO "wolfi-refresh.yml refresh: the same step under steps.open.outputs.numbe
   python3 "$OG" "$root/$W/wolfi-refresh.yml" refresh "\${{ steps.open.outputs.number == '' }}"
 t ONEGO "no workflow, script or test-facing tool list names the removed install-scanner go tool or fscache-go" \
   bash -c "cd '$root' && ! grep -rIl 'fscache-go\|install-scanner\.sh go\b' .github bin/install-scanner.sh \
-    bin/build-apk.sh bin/check-artifacts.sh bin/check-govulncheck.py bin/build-version-check.py \
+    bin/build-apk.sh bin/check-artifacts.sh bin/check-govulncheck.py \
     bin/vendor-provenance-records.py"
 ogmut() { # NAME FILE JOB COND PYTHON-EXPRESSION on s: the mutated workflow must be refused
   python3 - "$root/$W/$2" "$work/og-$1.yml" "$5" <<'PY'
