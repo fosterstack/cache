@@ -1,12 +1,8 @@
 name: Wolfi refresh
 
-# The daily refresh of the build inputs (REQ-REFRESH-001). It looks for a newer version of every base package and
-# build tool, saves what it finds to the package archive (an OCI artifact in ghcr.io, named by build/archive.json)
-# after checking its signature and checksum, and opens a pull request into develop on a
-# feature/wolfi-refresh-<date and time> branch that moves the locks to the new versions. It never merges, never arms
-# auto-merge and never pushes to develop or main: the pull request is reviewed like any other.
-# The job's own token is read-only plus packages: write (the archive store) and pull-requests: read (the lookup); the
-# branch, the commit and the pull request are made with the auditor App's token, which only the last step uses.
+# The daily refresh of the build inputs (REQ-REFRESH-001): newer base packages and build tools go to the package
+# archive after a signature and checksum check, and a pull request into develop moves the locks. It never merges.
+# The branch, the commit and the pull request are made with the auditor App's token, which only the last step uses.
 on:
   schedule:
     - cron: '23 6 * * *'    # daily
@@ -36,8 +32,7 @@ jobs:
           ref: develop
           persist-credentials: false   # the App token, via gh, is the only push credential
 
-      # An earlier refresh pull request still open means the archive is ahead of develop until it merges: no
-      # second one. Only a branch of this repository counts.
+      # An open refresh pull request means the archive is ahead of develop: no second one. Only our own branches count.
       - name: look for an open refresh pull request
         id: open
         env:

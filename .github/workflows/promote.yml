@@ -1,19 +1,7 @@
 name: Promote
 
-# Promotion of the develop candidate to a release branch.
-# Nothing here builds: CI built the candidate containers once and pushed them to the private package
-# ghcr.io/fosterstack/cache-candidates as X.Y.Z-g<hash> and X.Y.Z-g<hash>-fips (git tag X.Y.Z-g<hash> on the commit).
-# This file tests that same candidate, by digest, and cuts the branch from the commit it was built from.
-# The input start (the box sets it) says which part runs:
-#   minor or major: run on develop. Acceptance, cut release/vX.Y, a pull request on develop that moves its VERSION on,
-#     then the personas.
-#   personas: run on the release branch after a bugfix. The personas again.
-#   main: run on the release branch once its personas are green. Acceptance, then cleanup.
-# Cleanup keeps the CI tag and candidates of the latest commit of develop and of each release and hotfix branch (the
-# owner's rule), and of every Promote run still going, read from its run name (the commit it promotes): a release
-# branch waits for his tag, a hotfix release compares its rebuild with them, and a run in flight tests its candidate
-# by digest.
-# The persona steps hold the model identity token, gated by PERSONA_UAT_ENABLED.
+# Promotion of the develop candidate to a release branch. Nothing here builds: it tests the candidate CI built, by
+# digest, and cuts the branch from the commit that candidate was built from.
 on:
   workflow_dispatch:
     inputs:
@@ -35,7 +23,6 @@ permissions:
 
 run-name: Promote ${{ github.sha }}
 
-# One run per branch at a time, none cancelled while it runs.
 concurrency:
   group: promote-${{ github.ref_name }}
   cancel-in-progress: false
@@ -47,8 +34,7 @@ jobs:
     runs-on: ubuntu-24.04
     # the four acceptance suites, the tracked suites, the cut and the personas, in turn
     timeout-minutes: 360
-    # The App's secrets, for the cut, live in the agent environment, which admits develop; on the release branch the
-    # personas and the main start run in persona-uat, which admits release/v*.
+    # The App's secrets live in `agent`, which admits develop; on a release branch the run is in persona-uat.
     environment: ${{ (inputs.start == 'minor' || inputs.start == 'major') && 'agent' || 'persona-uat' }}
     permissions:
       actions: read
@@ -116,7 +102,6 @@ jobs:
         with:
           go-version-file: go.mod
 
-      # The tools the suites below run for real.
       - name: install the tools the suites run for real, pinned by checksum
         if: ${{ inputs.start != 'personas' }}
         run: |
@@ -125,7 +110,6 @@ jobs:
           bash bin/install-scanner.sh cosign
           bash bin/install-scanner.sh crane
 
-      # Every tracked suite that ci.yml does not run by its path (REQ-CI-007-AC2), once.
       - name: the tracked suites that ci.yml does not run, in turn; the first that fails stops the job
         if: ${{ inputs.start != 'personas' }}
         run: |
@@ -137,8 +121,7 @@ jobs:
             echo "::endgroup::"
           done
 
-      # The App's token, not github.token: what these steps create must start other workflows, and pushes made with
-      # github.token do not.
+      # The App's token, not github.token: a push made with github.token starts no other workflow.
       - name: mint the auditor App's token (exactly the auditor's scope)
         if: ${{ inputs.start == 'minor' || inputs.start == 'major' }}
         id: app-token
@@ -240,9 +223,8 @@ jobs:
 
       - name: keep the identity token fresh for the whole job (a detached refresher)
         if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
-        # The assertion lives about five minutes, the job up to six hours, and every model call is a new process.
-        # A timer inside a step dies with its step, so this is a process of its own, detached
-        # (nohup, output redirected, disowned): it re-mints into the same 0600 file until the last step removes it.
+        # The assertion lives about five minutes and the job up to six hours; a timer inside a step dies with its step,
+        # so a detached process re-mints into the same file until the last step removes it.
         run: |
           set -euo pipefail
           f="${RUNNER_TEMP}/anthropic-identity-token"
@@ -272,8 +254,7 @@ jobs:
             --agent "python3 bin/persona-uat-agent.py" --allow-listen 5000
 
       - name: run the container-debugging commands of the README and docs/docker-deploy.md against the candidate
-        # One pass/fail line per command as the docs write them (no -t: the runner has no tty).
-        # docker debug without its plugin is "not run".
+        # The docs' commands without -t (the runner has no tty); docker debug without its plugin is "not run".
         if: ${{ !cancelled() && steps.copy.outcome == 'success' && inputs.start != 'main'
           && vars.PERSONA_UAT_ENABLED == 'true' }}
         env:
@@ -331,6 +312,8 @@ jobs:
         run: |
           python3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token"
 
+      # Kept: the commits of develop's head, of each release and hotfix branch, and of every Promote run still going
+      # (read from its run name): a release waits for his tag, a hotfix compares its rebuild, a run in flight tests.
       - name: delete the CI tags and candidate packages of every commit but the kept ones
         if: ${{ inputs.start == 'main' }}
         env:
