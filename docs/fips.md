@@ -6,13 +6,28 @@ The validation covers the cryptographic module. It does not cover FosterStack Ca
 
 ## Check it yourself
 
-The `-fips` build reports its status in the startup log, with default runtime settings:
+You need Docker and curl. Start the `-fips` image of your release on this machine. Replace `X.Y.Z` with your version:
+
+```sh
+docker run -d --name fscache-fips -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:vX.Y.Z-fips
+```
+
+The `-fips` build reports its status in the startup log, with default runtime settings. Read the log with `docker logs fscache-fips`. Its `fscache: starting` line holds:
 
 ```
 "fips140":"active (Go validated module ..., CMVP cert ...)"
 ```
 
-The dots stand for the module version and the certificate number. On `/statusz` the same text is in `fips140_note`, next to `"fips140":true`. With default runtime settings, a standard build reports `"fips140":"off"` at startup and `"fips140":false` on `/statusz`. If FIPS mode is forced on in a standard build (`GODEBUG=fips140=on`), the note says it is not the validated-module build.
+The dots stand for the module version and the certificate number. `/statusz` is the server's status page. Read it with `curl -s localhost:8080/statusz`. The same text is in `fips140_note`, next to `"fips140":true`. If you turned on TLS or Basic Auth as [docker-deploy.md](docker-deploy.md) shows, use `https://` and your user name, as that page does.
+
+With default runtime settings, a standard build reports `"fips140":"off"` at startup and `"fips140":false` on `/statusz`. The standard build is the production image, `ghcr.io/fosterstack/cache:vX.Y.Z`. If FIPS mode is forced on in a standard build (`GODEBUG=fips140=on`), the note says it is not the validated-module build. `GODEBUG` is an environment variable that Go programs read when they start. To try it, start the production image with it on another port, then read its `/statusz`:
+
+```sh
+docker run -d --name fscache-forced -p 127.0.0.1:8081:8080 -e GODEBUG=fips140=on ghcr.io/fosterstack/cache:vX.Y.Z
+curl -s localhost:8081/statusz
+```
+
+When you are done, remove both containers with `docker rm -f fscache-fips fscache-forced`.
 
 - [Certificate #5247](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5247) at NIST.
 - [Security Policy](https://csrc.nist.gov/CSRC/media/projects/cryptographic-module-validation-program/documents/security-policies/140sp5247.pdf): Table 4 lists the vendor-affirmed operating environments, including Linux 3.10 and later on x86-64, ARMv8 and ARMv9.

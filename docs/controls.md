@@ -1,15 +1,12 @@
 # Controls: how our build and images are made and checked
 
-DRAFT. Not signed. It says how our build chain
-meets each control below, what evidence the chain leaves and the command that checks it. It makes no promise beyond those
-facts, and no claim that FosterStack Cache is compliant with, or certified against, any framework: a control here means the
-practice is designed to serve it.
+DRAFT. Not signed.
 
-None of the commands below has been run against a published release yet. Each one says so. The published release files are the evidence; this page names the file that carries each one.
+FosterStack Cache is a self-hosted remote build cache for Gradle and Maven, shipped as container images and download archives ([README](../README.md)). This page is for your security reviewer or auditor. It maps our build to security controls of NIST SP 800-53, the US government's catalog of security practices. For each control it gives what we do, the file that shows it, and a command you can run.
 
-The version changes only when the build chain changes, never for a
-patch release. Earlier versions and the differences between
-them are in this repository's history.
+The page makes no promise beyond those facts. It makes no claim that FosterStack Cache is compliant with, or certified against, any framework. A control listed here means our practice is designed to serve it.
+
+This page has a version number, in the table below. It changes only when the way we build and sign a release changes, never for a patch release.
 
 ## Version history
 
@@ -19,38 +16,78 @@ them are in this repository's history.
 
 ## How a release is built
 
-A release is built only by the workflow [release.yml](../.github/workflows/release.yml). It starts in one of two ways.
-Either we push a signed version tag, or we start a [patch release](patch-releases.md); then the workflow makes that
-release's version tag and signs it. Each job runs on a fresh
-GitHub-hosted runner and asks only for the permissions it needs.
+A release is built only by our release workflow, [release.yml](../.github/workflows/release.yml), which runs on GitHub. It starts in one of two ways:
+
+- We push a signed version tag, such as the tag of a new minor version.
+- We start a [patch release](patch-releases.md), a release that only fixes bugs or vulnerabilities. The workflow then makes that release's version tag and signs it.
+
+Each job of the workflow runs on a fresh GitHub-hosted machine (a runner). Each job asks only for the permissions it needs. The jobs run in this order:
 
 | Stage | Jobs | What it does |
 |---|---|---|
-| Verify | `verify` | Checks the version tag, or a patch release's branch, and the commit it names. Checks that CI passed on that commit. Checks the candidate images in our private registry: the images CI built from that commit, which we tested. The build jobs and the sign-and-publish job use that one commit. |
-| Build | `build-arm64`, `build-amd64` | Builds our software packages on a runner of each chip, amd64 and arm64. The amd64 job then builds the production and `-fips` images and the program's download archives. It lists the digest (SHA-256 checksum) of everything it made. It also runs govulncheck (the Go project's vulnerability checker) on our Go code. Neither job holds a stored secret or can reach the release key. |
-| Compare | `compare` | Checks that the images Build made are the candidate images, bit for bit. Then Amazon Inspector, Docker Scout and Google Artifact Analysis scan them. This job signs in to those scanners but cannot reach the release key, the key that signs our releases. |
-| Sign and publish | `sign-and-publish` | The only job that can reach the release key. It first checks Build's records (what each build step read and made) against the files Build made, and signs the records. It then signs the provenance (the record of the commit and the run that built the release), each release file and a patch release's tag. It checks all of that before it publishes. It publishes the images under the digests we tested and attaches the signed files to the GitHub release. |
+| Verify | `verify` | Checks the version tag, or a patch release's branch, and the commit it names. Checks that our automated tests (CI) passed on that commit. CI already built images from that commit and we tested them. Verify checks that those images, the candidate images, are in our private registry. The later jobs all use that one commit. |
+| Build | `build-arm64`, `build-amd64` | Builds our software packages, once on an amd64 machine and once on an arm64 machine. The amd64 job then builds the two images and the download archives of the `fscache` program. The two images are production and `-fips`, the build with FIPS 140-3 validated cryptography ([fips.md](fips.md)). The job lists the digest (SHA-256 checksum) of everything it made. It also runs govulncheck, the Go project's vulnerability checker, on our Go code. Neither job holds a stored secret or can reach the release key. |
+| Compare | `compare` | Checks that the images the Build jobs made are the candidate images, bit for bit. Then three vulnerability scanners scan them: Amazon Inspector, Docker Scout and Google Artifact Analysis. This job signs in to those scanners. It cannot reach the release key, the key that signs our releases. |
+| Sign and publish | `sign-and-publish` | The only job that can reach the release key. Each build job keeps a record of what it read and made. This job checks those records against the files the build jobs made, and signs the records. It then signs the provenance, the record of the commit and the run that built the release. It also signs each release file, and a patch release's tag. It checks all of that, then publishes. It publishes the images under the digests we tested. It attaches the signed files to the release's page on GitHub, under [Releases](https://github.com/fosterstack/cache/releases). |
 | Merge | `merge` | Merges the released commit into our main branch. It cannot reach the release key. |
 
-Before a minor or major release, the candidate images run our Gradle, Maven and Kubernetes tests, and a test that the
-server makes no outbound connection ([promote.yml](../.github/workflows/promote.yml)). A patch release gets
-the tests CI runs on every change. The Compare job is what ties the tested images to the release.
+Before a minor or major release, the production image runs our tests on an amd64 machine ([promote.yml](../.github/workflows/promote.yml)). They run the cache with Gradle, with Maven and on Kubernetes. One more test shows that the server makes no outbound connection. A patch release gets the tests CI runs on every change. The Compare job is what ties the tested images to the release.
 
 ## The controls
 
-Control numbers are from NIST SP 800-53 Rev. 5. In every command, `<IMAGE_REF>`, `<IMAGE_REF_FIPS>` and `<TAG>` are the
-ones defined in [verify-release.md](verify-release.md), which also tells you how to get `release.rsa.pub`.
+Control numbers are from NIST SP 800-53 Rev. 5. The commands are below the table.
 
-| Control | How the build and images meet it | Evidence: the release file or repository file that shows it | Command you run |
+| Control | How the build and images meet it | Evidence: the release file or repository file that shows it | Command |
 |---|---|---|---|
-| CM-7 Least functionality | Each image holds only our own base-layout package, time zone data and the `fscache` program: no shell, no package manager, no base image ([apko.yaml](../build/apko.yaml)). | `production.sbom.json` and `fips.sbom.json`, each with its `.bundle`, on every release. | `cosign verify-blob --key release.rsa.pub --bundle production.sbom.json.bundle production.sbom.json`, then `jq -r '.packages[].name' production.sbom.json` lists every package in the image. Not run against a real release. |
-| SC-7 Boundary protection | The program makes no outbound connection and the images carry no certificate bundle, so no call to a public server can succeed. A test of each release starts the candidate with outbound traffic denied; a source check refuses outbound code ([check-no-outbound.py](../bin/check-no-outbound.py)). | The package list in the SBOM above; the runtime record of the Check stage for each chip, `ubuntu-24.04-runtime-collection.json` and `ubuntu-24.04-arm-runtime-collection.json`, each with its `.rekor.json`, on every release. | The `jq` command of the CM-7 row. The record's contents are for you to read; no command that checks the denied-traffic result is published yet. |
-| SC-12 Cryptographic key management | One long-lived key signs every release file except the key manifest: the release key, held in a cloud key service and never in a build job. Only the `sign-and-publish` job ([release.yml](../.github/workflows/release.yml)) can reach it. Each signature has an entry in Rekor, a public log of signatures. A separate root key, kept offline, signs the manifest that names the release key and its validity. | `release-key-manifest.json` and `release-key-manifest.sig` on every release (the repository holds the first ones in `.github/policy/`, with the root key's public half, `release-key-root.pub`). | The commands of [Check the release key](verify-key.md). Not run against a real release. |
-| SC-13 Cryptographic protection | The `-fips` image uses Go's FIPS 140-3 module with FIPS mode on by default, as [fips.md](fips.md) states, including what the validation does and does not cover. The release pipeline's own signing tools are not claimed to be FIPS-validated. The test suite also runs in `fips140=only` mode on every push to every branch ([ci.yml](../.github/workflows/ci.yml)). CI starts both images it builds, including every release's candidate images, and fails unless the `-fips` image reports FIPS mode on and the production image reports it off ([check-fips.sh](../bin/check-fips.sh)). | The startup log and `/statusz` of the image you run. | Run the `-fips` image as [docker-deploy.md](docker-deploy.md) runs the production image, with `<IMAGE_REF_FIPS>` as the image, then `curl -fsS localhost:8080/statusz`: it shows `"fips140":true` and the module note described in [fips.md](fips.md). Not run against a real release. |
-| SC-17 Public key infrastructure certificates | The images hold no public root certificates; the server uses only a certificate and key the operator supplies (`FSCACHE_TLS_CERT` and `FSCACHE_TLS_KEY`, see [docker-deploy.md](docker-deploy.md)). Our release signing uses a key, not a certificate, so there is no certificate authority of ours to trust. | The package list in the SBOM. | After the CM-7 `cosign verify-blob` check, `jq -e '[.packages[].name | select(test("ca-certificates"))] | length == 0' production.sbom.json` prints `true`. Not run against a real release. |
-| SR-4 Provenance | Each release carries signed build provenance that names the commit and the run that made the images and archives, and the digest of each image. | `provenance.bundle.json` on every release. | `cosign verify-blob-attestation --key release.rsa.pub --bundle provenance.bundle.json --type https://slsa.dev/provenance/v1 --check-claims=false`, and the digest check in step 4 of [verify-release.md](verify-release.md#4-digests). Not run against a real release. |
-| SR-11 Component authenticity | Packages come only from our own archive, named by a committed digest, and each is checked against its recorded hash and its signing key before an image is assembled; the build tools are checked against pinned checksums. The images are signed by digest in both registries. | `production.full.lock.json` and `fips.full.lock.json` (the packages each image was assembled from), `dependency-list.json`, each with its `.bundle`, and the image signatures, on every release. | `cosign verify-blob --key release.rsa.pub --bundle production.full.lock.json.bundle production.full.lock.json`, and `cosign verify --key release.rsa.pub <IMAGE_REF>`. Not run against a real release. |
+| CM-7 Least functionality | Each image holds only three packages: our own base-layout package (a few system files, such as the user list), time zone data and the `fscache` program. It has no shell and no package manager. It is not built on top of another image ([apko.yaml](../build/apko.yaml)). | `production.sbom.json` and `fips.sbom.json` on every release. An SBOM (software bill of materials) lists what is in an image. Each comes with a `.bundle` file that holds its signature. | [CM-7](#cm-7) |
+| SC-7 Boundary protection | The program makes no outbound connection. The images carry no certificate bundle, the list of public certificates a program needs to trust an outside server, so no call to a public server can succeed. Before each minor or major release, a test starts the amd64 production image with outbound traffic denied and records any attempt ([acceptance-egress.sh](../bin/acceptance-egress.sh)). A check of our source code refuses code that makes outbound connections ([check-no-outbound.py](../bin/check-no-outbound.py)). | The package list in the SBOM above. | [CM-7](#cm-7). No command checks the egress test's result. |
+| SC-12 Cryptographic key management | One long-lived key, the release key, signs every release file except the key manifest. It is held in AWS KMS, Amazon's key service, and never in a build job. Only the `sign-and-publish` job ([release.yml](../.github/workflows/release.yml)) can reach it. Each signature has an entry in Rekor, a public log of signatures. A separate root key, kept offline, signs the key manifest. The key manifest names the release key and the times it is valid. | `release-key-manifest.json` and `release-key-manifest.sig` on every release. The repository holds the first ones in `.github/policy/`, with the root key's public half, `release-key-root.pub`. | The commands of [Check the release key](verify-key.md). |
+| SC-13 Cryptographic protection | The `-fips` image uses Go's FIPS 140-3 module with FIPS mode on by default, as [fips.md](fips.md) states, including what the validation does and does not cover. The release pipeline's own signing tools are not claimed to be FIPS-validated. The test suite also runs in `fips140=only` mode on every push to every branch ([ci.yml](../.github/workflows/ci.yml)). In that mode, any cryptography outside the module fails. CI starts the amd64 images it builds, including every release's candidate images. It fails unless the `-fips` image reports FIPS mode on and the production image reports it off ([check-fips.sh](../bin/check-fips.sh)). | The startup log and the `/statusz` status page of the `-fips` image you run. | [SC-13](#sc-13) |
+| SC-17 Public key infrastructure certificates | The images hold no public root certificates. The server uses only the certificate and key you supply (`FSCACHE_TLS_CERT` and `FSCACHE_TLS_KEY`, see [docker-deploy.md](docker-deploy.md)). Our release signing uses a key, not a certificate. So there is no certificate authority of ours that you would need to trust. | The package list in the SBOM. | [SC-17](#sc-17) |
+| SR-4 Provenance | Each release carries signed build provenance. It names the commit and the run that made the images and archives, and the digest of each image. | `provenance.bundle.json` on every release. | Steps 3 and 4 of [Verify a release](verify-release.md#3-provenance). |
+| SR-11 Component authenticity | Packages come only from our own package archive, named by a digest we commit to the repository. Before an image is assembled, each package is checked against its recorded hash and its signing key. The build tools are checked against checksums we record in advance. The images are signed by digest in both registries we publish to, ghcr.io and Docker Hub. | `production.full.lock.json` and `fips.full.lock.json` (lock files: the packages each image was assembled from), `dependency-list.json`, each with its `.bundle`, and the image signatures, on every release. | [SR-11](#sr-11) |
+
+## Commands
+
+You need [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) and [jq](https://jqlang.org/download/). Download the files each command names from the release's page under [Releases](https://github.com/fosterstack/cache/releases). Get `release.rsa.pub` from [Check the release key](verify-key.md). Replace `<IMAGE_REF>` and `<IMAGE_REF_FIPS>`, angle brackets included, as [Verify a release](verify-release.md) says. If a command fails, do not run the image.
+
+### CM-7
+
+The first command prints `Verified OK`. The second lists every package in the production image.
+
+```sh
+cosign verify-blob --key release.rsa.pub --bundle production.sbom.json.bundle production.sbom.json
+jq -r '.packages[].name' production.sbom.json
+```
+
+### SC-13
+
+Start the `-fips` image on this machine, then read its status page:
+
+```sh
+docker run -d --name fscache-fips -p 127.0.0.1:8080:8080 <IMAGE_REF_FIPS>
+curl -fsS localhost:8080/statusz
+```
+
+It shows `"fips140":true` and the module note described in [fips.md](fips.md). If you turned on TLS or Basic Auth as [docker-deploy.md](docker-deploy.md) shows, use `https://` and your user name, as that page does.
+
+### SC-17
+
+After the CM-7 `cosign verify-blob` check, this prints `true` when the image has no `ca-certificates` package:
+
+```sh
+jq -e '[.packages[].name | select(test("ca-certificates"))] | length == 0' production.sbom.json
+```
+
+### SR-11
+
+The first command prints `Verified OK`. The second lists the checks cosign made on the image signature.
+
+```sh
+cosign verify-blob --key release.rsa.pub --bundle production.full.lock.json.bundle production.full.lock.json
+cosign verify --key release.rsa.pub <IMAGE_REF>
+```
 
 ## What this document does not cover
 
-- Hardware separation of builds is not something GitHub-hosted runners let us show.
+- Hardware separation of builds. GitHub-hosted runners do not let us show that each build ran on its own hardware.
