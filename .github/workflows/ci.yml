@@ -275,16 +275,15 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p /tmp/arc
-          : > /tmp/refs.txt
           for v in production fips; do
             for arch in amd64 arm64; do
-              ref="ghcr.io/fosterstack/cache:cand-${v}-${arch}"
-              tag="${ref##*:}"
-              ./bin/layout-archive.sh "out/${v}" "${arch}" "/tmp/arc/${tag}.tar" "${ref}" > "/tmp/arc/${tag}.id"
-              echo "${ref}" >> /tmp/refs.txt
+              tag="cand-${v}-${arch}"
+              # the repository in the tar's image name is what the published VEX statements match on
+              ./bin/layout-archive.sh "out/${v}" "${arch}" "/tmp/arc/${tag}.tar" "ghcr.io/fosterstack/cache:${tag}" \
+                > "/tmp/arc/${tag}.id"
             done
           done
-          cat /tmp/refs.txt /tmp/arc/*.id
+          cat /tmp/arc/*.id
       - name: Grype scan every image tar and every release archive
         id: grype
         run: |
@@ -292,11 +291,13 @@ jobs:
           grype db update >/dev/null 2>&1 || true
           echo "## Grype" >> "$GITHUB_STEP_SUMMARY"
           rc=0   # a finding in one image must not hide the rest: every target is scanned
-          while read -r ref; do
-            tag="${ref##*:}"
-            EXPECT_IMAGE_ID="$(awk '{print $4}' "/tmp/arc/${tag}.id")" \
-              ./bin/grype-scan.sh "docker-archive:/tmp/arc/${tag}.tar" "${tag}" || rc=1
-          done < /tmp/refs.txt
+          for v in production fips; do
+            for arch in amd64 arm64; do
+              tag="cand-${v}-${arch}"
+              EXPECT_IMAGE_ID="$(awk '{print $4}' "/tmp/arc/${tag}.id")" \
+                ./bin/grype-scan.sh "docker-archive:/tmp/arc/${tag}.tar" "${tag}" || rc=1
+            done
+          done
           for a in dist/*.tar.gz; do ./bin/grype-scan.sh "file:${a}" "${a#dist/}" || rc=1; done
           exit "$rc"
       - name: OSV-Scanner every image tar and the Go modules
@@ -333,11 +334,11 @@ jobs:
               fi
             fi
           }
-          while read -r ref; do
-            tag="${ref##*:}"   # cand-<variant>-<arch>
-            v="${tag#cand-}"
-            o "${tag}" "${v%-*}" "linux/${tag##*-}" image "/tmp/arc/${tag}.tar"
-          done < /tmp/refs.txt
+          for v in production fips; do
+            for arch in amd64 arm64; do
+              o "cand-${v}-${arch}" "$v" "linux/${arch}" image "/tmp/arc/cand-${v}-${arch}.tar"
+            done
+          done
           o "go.mod" "" "" source go.mod   # one call per module: a module with an empty inventory fails on its own
           o "tools/requirements/go.mod" "" "" source tools/requirements/go.mod
           exit "$rc"
