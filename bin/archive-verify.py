@@ -149,6 +149,9 @@ def cmd_make_pointer(a):
         die("%s holds what a pointer cannot name:\n  %s" % (a["--dir"], "\n  ".join(sorted(odd))), 1)
     if not have:
         die("%s holds no file" % a["--dir"], 1)
+    for rel in sorted(have):
+        if not safe_name(rel):
+            die("%s: file names are letters, digits and . _ + ~ - only, never starting with a dot" % rel)
     doc = {"schema": 1, "artifact": "%s@%s" % (REPO, digest), "files": [{"name": n, "sha256": have[n]} for n in sorted(have)]}
     out = a["--out"]
     tmp = "%s.tmp-%s" % (out, os.urandom(8).hex())

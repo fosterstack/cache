@@ -205,6 +205,28 @@ t AC3 "make-pointer is deterministic: the same directory and digest give the sam
 t AC3 "make-pointer refuses a digest that is not sha256:<64 hex> (exit 2) and writes nothing" bash -c "rm -f '$work/mp3.json'; ! python3 -I -B '$P_VER' make-pointer --dir '$fx' --digest sha256:XYZ --out '$work/mp3.json' 2>/dev/null; test ! -e '$work/mp3.json'"
 rm -rf "$work/mpd"; cp -R "$fx" "$work/mpd"; ln -s keys "$work/mpd/linkdir"
 t AC3 "make-pointer refuses a directory holding a symlink (exit 1, names it) and writes nothing" bash -c "rm -f '$work/mp4.json'; python3 -I -B '$P_VER' make-pointer --dir '$work/mpd' --digest $D_MP --out '$work/mp4.json' >'$work/mp4.log' 2>&1; test \$? = 1 && grep -q linkdir '$work/mp4.log' && test ! -e '$work/mp4.json'"
+# make-pointer refuses a name safe_name refuses, as pack does (same message, same exit status) and writes no pointer
+mpbad() {   # mpbad LABEL NAME: $fx plus one file NAME; make-pointer and pack must refuse it alike, no pointer written
+  local n=$2 d="$work/mpb"; rm -rf "$d" "$work/mpb.json" "$work/mpb.layout"; cp -R "$fx" "$d"
+  mkdir -p "$d/$(dirname "$n")"; echo x >"$d/$n"
+  python3 -I -B "$VER" make-pointer --dir "$d" --digest "$D_MP" --out "$work/mpb.json" \
+    >/dev/null 2>"$work/mpb.mp"; local mrc=$?
+  python3 -I -B "$VER" pack --dir "$d" --layout "$work/mpb.layout" \
+    >/dev/null 2>"$work/mpb.pk"; local prc=$?
+  t AC3 "make-pointer refuses $1 with pack's exit status (2) and writes no pointer" \
+    bash -c "test $mrc = $prc && test $mrc = 2 && test ! -e '$work/mpb.json' && \
+! ls '$work'/mpb.json.tmp-* >/dev/null 2>&1"
+  t AC3 "make-pointer's refusal of $1 is pack's message, word for word" \
+    bash -c "test -s '$work/mpb.pk' && cmp '$work/mpb.mp' '$work/mpb.pk'"
+}
+mpbad "a stray dotfile (.DS_Store)" ".DS_Store"
+mpbad "a hidden file (.hidden)" ".hidden"
+mpbad "a dotfile inside a subdirectory (sub/.hidden)" "sub/.hidden"
+mpbad "a name with a space" "odd name"
+mpbad "a name with a shell character" 'a$b'
+t AC3 "make-pointer still writes the pointer for a good directory (the same bytes as before)" \
+  bash -c "rm -f '$work/mpg.json'; python3 -I -B '$P_VER' make-pointer --dir '$fx' --digest $D_MP \
+--out '$work/mpg.json' && cmp '$work/mpg.json' '$work/mp.json'"
 t AC3 "a pointer that is not JSON is refused (exit 2)" bash -c "test '$(rc)' = 2"
 reset; run python3 -I -B "$P_VER" verify --pointer "$work/none.json" --dir "$fx"
 t AC3 "a missing pointer file is refused (exit 2)" bash -c "test '$(rc)' = 2"
