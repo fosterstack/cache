@@ -469,8 +469,37 @@ if job == "refresh":
     ap = [st for st in steps if "install-build-tools.sh apko" in st.get("run", "")]
     if len(ap) != 1: fail("not exactly one apko install step")
     r = ap[0]["run"]
-    if "install-build-tools.sh go" in r or "chown" in r or "bin/install-build-tools.sh apko" not in r:
+    if "install-build-tools.sh go" in r or "chown" in r:
         fail("the apko step installs Go or chowns: " + r)
+    if r.strip() != "bash bin/install-build-tools.sh apko":
+        fail("the apko step is not exactly bash bin/install-build-tools.sh apko (no sudo, no destination): " + r)
+    # the comment block right above the step names both runner images, a read date, and that neither lists apko
+    i = next(n for n, l in enumerate(lines) if "- name: install apko" in l)
+    cm = []
+    while lines[i - 1].strip().startswith("#"):
+        i -= 1; cm.insert(0, lines[i])
+    cm = " ".join(c.strip().lstrip("# ") for c in cm)
+    if not (re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", cm) and "ubuntu-24.04" in cm and "ubuntu-26.04" in cm
+            and re.search(r"neither lists apko", cm)):
+        fail("no dated runner line beside the apko step saying neither ubuntu-24.04 nor ubuntu-26.04 lists apko: " + cm)
+    # the changed-gate: the refresh step ends by writing changed=true when the tree changed; the App token and the pull
+    # request run only then, with exactly that condition, and the pull request step has no early exit of its own
+    GATE = "${{ steps.refresh.outputs.changed == 'true' }}"
+    rf = [st for st in steps if ".github/scripts/refresh.sh" in st.get("run", "")]
+    if len(rf) != 1 or rf[0].get("id") != "refresh": fail("the refresh step is not one step with id refresh")
+    last = [l for l in rf[0]["run"].split("\n") if l.strip()][-1]
+    if last != '[ -z "$(git status --porcelain)" ] || echo changed=true >> "$GITHUB_OUTPUT"':
+        fail("the refresh step does not end by writing changed=true when the tree changed: " + last)
+    mint = [st for st in steps if st.get("uses", "").startswith("actions/create-github-app-token@")]
+    pr = [st for st in steps if "gh pr create" in st.get("run", "")]
+    if len(mint) != 1 or len(pr) != 1: fail("not exactly one App token step and one pull request step")
+    for what, st in (("the App token step", mint[0]), ("the pull request step", pr[0])):
+        if st.get("if") != GATE: fail(what + " does not run only under " + GATE + ": " + str(st.get("if")))
+    ids = [st.get("id") for st in steps]
+    if not (steps.index(rf[0]) < steps.index(mint[0]) < steps.index(pr[0])):
+        fail("the order is not refresh, App token, pull request")
+    if re.search(r"nothing changed|verified=|exit 0", pr[0]["run"]):
+        fail("the pull request step has an early exit or a verified= lookup of its own")
 PY
 W=.github/workflows
 t ONEGO "ci.yml ci: the runner's Go by one setup-go step" python3 "$OG" "$root/$W/ci.yml" ci
@@ -513,9 +542,108 @@ ogmut refresh-no-cond wolfi-refresh.yml refresh "$RC" 's = s.replace(
   "        with:\n          go-version-file", 1)'
 ogmut refresh-old-goroot wolfi-refresh.yml refresh "$RC" 's = s.replace(
   "--go-root \"$(go env GOROOT)\"", "--go-root /usr/local/bin/fscache-go", 1)'
-ogmut refresh-apko-go wolfi-refresh.yml refresh "$RC" 's = s.replace(
-  "sudo ./bin/install-build-tools.sh apko /usr/local/bin\n",
-  "sudo ./bin/install-build-tools.sh apko /usr/local/bin\n          sudo chown -R runner /usr/local/bin\n", 1)'
+AK='        run: bash bin/install-build-tools.sh apko\n'
+ogmut refresh-apko-go wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$AK"'",
+  "        run: |\n          bash bin/install-build-tools.sh apko\n          sudo chown -R runner /usr/local/bin\n", 1)'
+ogmut refresh-apko-installs-go wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$AK"'",
+  "        run: |\n          bash bin/install-build-tools.sh apko\n          bash bin/install-build-tools.sh go\n", 1)'
+ogmut refresh-apko-sudo wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$AK"'",
+  "        run: sudo ./bin/install-build-tools.sh apko /usr/local/bin\n", 1)'
+ogmut refresh-apko-destination wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$AK"'",
+  "        run: bash bin/install-build-tools.sh apko /usr/local/bin\n", 1)'
+ogmut refresh-apko-no-runner-line wolfi-refresh.yml refresh "$RC" 's = s.replace("neither lists apko", "lists apko", 1)'
+ogmut refresh-apko-undated wolfi-refresh.yml refresh "$RC" \
+  's = s.replace("# Runner lists read 2026-12-09: ubuntu-24.04",
+  "# Runner lists read: ubuntu-24.04", 1)'
+# the changed-gate
+GT='${{ steps.refresh.outputs.changed == \x27true\x27 }}'
+MINT='        uses: actions/create-github-app-token'
+OPR='      - name: open the pull request into develop\n'
+OPEN='${{ steps.open.outputs.number == \x27\x27 }}'
+ogmut gate-mint-no-cond wolfi-refresh.yml refresh "$RC" \
+  's = s.replace("        if: '"$GT"'\n'"$MINT"'", "'"$MINT"'", 1)'
+ogmut gate-mint-open-cond wolfi-refresh.yml refresh "$RC" 's = s.replace("        if: '"$GT"'\n'"$MINT"'",
+  "        if: '"$OPEN"'\n'"$MINT"'", 1)'
+ogmut gate-pr-no-cond wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$OPR"'        if: '"$GT"'\n", "'"$OPR"'", 1)'
+ogmut gate-pr-other-cond wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$OPR"'        if: '"$GT"'\n",
+  "'"$OPR"'        if: ${{ steps.refresh.outputs.changed != \x27\x27 }}\n", 1)'
+ogmut gate-pr-always wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$OPR"'        if: '"$GT"'\n",
+  "'"$OPR"'        if: ${{ always() && steps.refresh.outputs.changed == \x27true\x27 }}\n", 1)'
+ogmut gate-refresh-id-renamed wolfi-refresh.yml refresh "$RC" \
+  's = s.replace("        id: refresh\n", "        id: refreshed\n", 1)'
+GL='          [ -z \"$(git status --porcelain)\" ] || echo changed=true >> \"$GITHUB_OUTPUT\"\n'
+ogmut gate-refresh-no-output wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$GL"'", "", 1)'
+ogmut gate-refresh-output-false wolfi-refresh.yml refresh "$RC" \
+  's = s.replace("echo changed=true >>", "echo changed=false >>", 1)'
+PB='          base=$(git rev-parse HEAD)\n'
+ogmut gate-pr-verified wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$PB"'",
+  "'"$PB"'          verified=$(gh api repos/$GITHUB_REPOSITORY/commits/$base --jq .commit.verification.verified)\n", 1)'
+PP='          paths=$(git ls-files --modified --others --exclude-standard)\n'
+ogmut gate-pr-nothing-changed wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$PP"'",
+  "'"$PP"'          [ -n \"$paths\" ] || { echo nothing changed; exit 0; }\n", 1)'
+
+# ===== the candidate job runs bin/check-artifacts.sh on its own images and archives, before the push =====
+CK="$work/candcheck.py"
+cat >"$CK" <<'PY'
+import re, sys, yaml
+path = sys.argv[1]
+fail = lambda m: sys.exit("candidate artifact check (%s): %s" % (path, m))
+text = open(path).read()
+d = yaml.load(text, Loader=yaml.BaseLoader)
+jobs = d.get("jobs", {})
+WANT = ('bash bin/check-artifacts.sh --digests digests.json --images out --archives dist '
+        '--out "$RUNNER_TEMP/artifacts"')
+hits = [(j, i) for j, v in jobs.items() for i, st in enumerate(v.get("steps") or [])
+        if "check-artifacts.sh" in st.get("run", "")]
+if len(hits) != 1: fail("not exactly one step that runs check-artifacts.sh in the workflow: %s" % hits)
+j, i = hits[0]
+if j != "candidate": fail("the step is in job %s, not candidate" % j)
+steps = jobs[j]["steps"]
+st = steps[i]
+if set(st) - {"name", "run"}: fail("a key beyond name and run (a condition or an opt-out): " + str(sorted(st)))
+run = re.sub(r"\s*\\\n\s*", " ", st["run"]).strip()
+if run != WANT: fail("the command is not exactly the ruled one: " + run)
+ems = [n for n, s_ in enumerate(steps) if "EMS" in s_.get("name", "")]
+push = [n for n, s_ in enumerate(steps) if re.search(r"push the candidate images", s_.get("name", ""))]
+if len(ems) != 1 or len(push) != 1: fail("the EMS step or the push step is not found once")
+if not ems[0] < i < push[0]: fail("the step is not after the EMS check and before the push step")
+sg = [(jn, s_) for jn, v in jobs.items() for s_ in v.get("steps") or []
+      if s_.get("uses", "").startswith("actions/setup-go@")]
+if len(sg) != 1 or sg[0][0] != "ci": fail("not exactly one actions/setup-go, in the ci job: " + str([x[0] for x in sg]))
+PY
+t CANDCHK "ci.yml candidate: one step runs check-artifacts.sh, exact arguments, after the EMS check, before the push" \
+  python3 "$CK" "$root/$W/ci.yml"
+candmut() { # NAME PYTHON-EXPRESSION on s: the mutated ci.yml must be refused
+  python3 - "$root/$W/ci.yml" "$work/cand-$1.yml" "$2" <<'PY'
+import sys
+s = open(sys.argv[1]).read(); o = s
+exec(sys.argv[3])
+assert s != o, "mutation did not apply"
+open(sys.argv[2], "w").write(s)
+PY
+  [ $? -eq 0 ] || { bad CANDCHK "the mutation $1 did not apply to ci.yml"; return; }
+  tn CANDCHK "the candidate check refuses: $1" python3 "$CK" "$work/cand-$1.yml"
+}
+CS='      - name: the binaries run and the images hold no shell\n'
+CE='\"$RUNNER_TEMP/artifacts\"\n'
+CUT='i = s.index("'"$CS"'"); j = s.index("'"$CE"'", i) + 25; blk = s[i:j]; s = s[:i] + s[j:]; '
+candmut after-push "$CUT"'k = s.index("      - name: create the candidate"); s = s[:k] + blk + s[k:]'
+candmut before-ems "$CUT"'k = s.index("      - name: the -fips image refuses a TLS 1.2"); s = s[:k] + blk + s[k:]'
+candmut other-images-dir 's = s.replace("--images out --archives dist", "--images images --archives dist", 1)'
+candmut other-archives-dir 's = s.replace("--images out --archives dist", "--images out --archives out", 1)'
+candmut other-digests 's = s.replace("check-artifacts.sh --digests digests.json",
+  "check-artifacts.sh --digests $RUNNER_TEMP/digests.json", 1)'
+candmut other-out 's = s.replace("--out '"$CE"'", "--out artifacts\n", 1)'
+candmut extra-arch-option 's = s.replace("--out '"$CE"'", "--out '"$CE"' --arch arm64\n", 1)'
+candmut or-true 's = s.replace("--out '"$CE"'", "--out '"$CE"' || true\n", 1)'
+candmut step-condition 's = s.replace("'"$CS"'",
+  "'"$CS"'        if: ${{ !startsWith(github.ref_name, \x27dependabot/\x27) }}\n", 1)'
+candmut continue-on-error 's = s.replace("'"$CS"'", "'"$CS"'        continue-on-error: true\n", 1)'
+candmut echo-only 's = s.replace("          bash bin/check-artifacts.sh", "          echo bin/check-artifacts.sh", 1)'
+candmut step-removed 'i = s.index("'"$CS"'"); j = s.index("'"$CE"'", i) + 25; s = s[:i] + s[j:]'
+SG1='      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n'
+SG="$SG1"'        with:\n          go-version-file: go.mod\n'
+candmut second-setup-go 's = s.replace("'"$CS"'", "'"$SG$CS"'", 1)'
 
 # ===== AC11: listable shape =======================================================================
 f=bin/vendor-check.sh
