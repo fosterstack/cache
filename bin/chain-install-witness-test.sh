@@ -36,11 +36,14 @@ echo "not the real witness tarball either" > "$work/rel/v${VER:-0.12.0}/witness_
 # the version is written only in the literal release URLs of each arm (no version variable): one per architecture,
 # and every URL of a tool names the same version
 for tool_ in cosign witness crane; do
-  lines_=$(grep -i "$tool_" "$sut" | grep 'releases/download/')
+  pat_=$tool_; [ "$tool_" = crane ] && pat_=go-containerregistry/   # crane's URLs do not carry the word crane
+  lines_=$(grep -i "$pat_" "$sut" | grep 'releases/download/')
   pinned_=$(grep -o 'releases/download/v[0-9.]*/' <<< "$lines_" | head -1 | sed 's|releases/download/v||; s|/||')
   total_=$(grep -c . <<< "$lines_")
+  msg_=$pinned_   # only crane's failure message carries a version: it must be the URLs' one
+  [ "$tool_" = crane ] && msg_=$(grep -o 'download failed: crane v[0-9.]*' "$sut" | sort -u | sed 's/.* v//')
   good_=$(grep -c "releases/download/v${pinned_}/" <<< "$lines_")
-  if [ -n "$pinned_" ] && [ "$total_" = 2 ] && [ "$total_" = "$good_" ]; then
+  if [ -n "$pinned_" ] && [ "$msg_" = "$pinned_" ] && [ "$total_" = 2 ] && [ "$total_" = "$good_" ]; then
     ok "$tool_: both release URLs (one per architecture) name the one pinned version $pinned_"
   else
     bad "$tool_: $good_ of $total_ release URLs name the pinned version '${pinned_}'"
