@@ -3459,7 +3459,7 @@ requirements:
       - id: REQ-CHAIN-006-AC5
         given: "the Gradle and Maven acceptance suites, the no-phone-home test and the Kubernetes suite, each one plain script shared with the workflow that runs it today"
         when: "bin/check-acceptance.sh runs each against the production candidate"
-        then: "each runs the existing suite unchanged against the candidate from Build's artifacts, a failing suite fails the script, a suite that ran no test fails it, and a results file per suite names the candidate digest; each suite script is run as a plain command without a redirected standard input"
+        then: "each runs the existing suite unchanged against the candidate from Build's artifacts, a failing suite fails the script and a suite that ran no test fails it; each suite script is run as a plain command without a redirected standard input"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-006-AC6

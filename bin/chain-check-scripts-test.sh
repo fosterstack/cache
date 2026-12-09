@@ -1067,11 +1067,12 @@ for t in v0.3.0-rc.1 0.3.0 v0.3 v0.3.0-rc v0.3.0-beta1 v0.3.0-rc1-fips 'v0.3.0 x
 done
 # ---- REQ-CHAIN-006-AC5: the interface, and a failing or empty suite (suite scripts are stubs in the
 # throw-away tree) ----
-want_rc "AC5 an unknown suite name is a named refusal (exit 2)" 2 check-acceptance.sh nosuch --digests digests.json --images images --out out
-want_rc "AC5 no suite name is a named refusal (exit 2)" 2 check-acceptance.sh --digests digests.json --images images --out out
-want_rc "AC5 a missing image directory is a named refusal (exit 2)" 2 check-acceptance.sh gradle --digests digests.json --images /nonexistent --out out
+want_rc "AC5 an unknown suite name is a named refusal (exit 2)" 2 check-acceptance.sh nosuch --digests digests.json --images images
+want_rc "AC5 no suite name is a named refusal (exit 2)" 2 check-acceptance.sh --digests digests.json --images images
+want_rc "AC5 --out is an unknown argument now: refused (exit 2)" 2 check-acceptance.sh gradle --digests digests.json --images images --out out
+want_rc "AC5 a missing image directory is a named refusal (exit 2)" 2 check-acceptance.sh gradle --digests digests.json --images /nonexistent
 rm -rf "$work/keep-p"; cp -R "$fx/images/production" "$work/keep-p"; rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" other > /dev/null
-want_fail "AC5 F1 a valid OCI layout that is not Build's production image (digests.json intact) is refused naming the image before the suite or docker" image-production check-acceptance.sh gradle --digests digests.json --images images --out out
+want_fail "AC5 F1 a valid OCI layout that is not Build's production image (digests.json intact) is refused naming the image before the suite or docker" image-production check-acceptance.sh gradle --digests digests.json --images images
 if ! grep -q '^docker' "$work/log"; then ok "AC5 F1 nothing was loaded behind the refused production layout"; else bad "AC5 F1 docker ran: $(head -2 "$work/log" | tr '\n' '|')"; fi
 rm -rf "$fx/images/production"; cp -R "$work/keep-p" "$fx/images/production"
 # a suite script that fails, or reports no passing assertion, fails the script; one that passes names the
@@ -1080,44 +1081,33 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/acceptance-serve.sh"
 for suite in egress k8s; do
   # stub BODY: the suite script, in the throw-away tree only
   stub() { printf '#!/usr/bin/env bash\n%s\n' "$1" > "$fx/bin/acceptance-$suite.sh"; }
-  rm -f "$fx/out/acceptance-$suite.json"
   stub 'echo "the suite broke" >&2; exit 3'
   want_fail "AC5 the $suite suite script exits non-zero: the script fails naming the suite" \
     "$suite suite script failed" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
+    --digests digests.json --images images
   stub 'echo "results=[{\"ac\":\"AC5\",\"result\":\"pass\"}]" >> "$GITHUB_OUTPUT"; exit 3'
   want_fail "AC5 the $suite suite script exits non-zero after reporting a pass: the script still fails" \
     "$suite suite script failed" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
+    --digests digests.json --images images
   stub 'exit 0'
   want_fail "AC5 the $suite suite exits 0 with no results line: ran no test, the script fails" \
     "no passing assertion" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
+    --digests digests.json --images images
   stub 'echo "results=[]" >> "$GITHUB_OUTPUT"'
   want_fail "AC5 the $suite suite reports an empty results array: ran no test, the script fails" \
     "no passing assertion" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
+    --digests digests.json --images images
   stub 'echo "results=[{\"ac\":\"AC5\",\"result\":\"pass\"},{\"ac\":\"AC6\",\"result\":\"fail\"}]" >> "$GITHUB_OUTPUT"'
   want_fail "AC5 the $suite suite reports one failed assertion beside a pass: the script fails" \
     "no passing assertion" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
+    --digests digests.json --images images
   stub 'echo "results=[{\"ac\":\"AC5\"}]" >> "$GITHUB_OUTPUT"'
   want_fail "AC5 the $suite suite reports an assertion with no result: the script fails" \
     "no passing assertion" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
-  if [ ! -e "$fx/out/acceptance-$suite.json" ]; then
-    ok "AC5 no $suite results file is written for a failed suite"
-  else
-    bad "AC5 a $suite results file exists after failed suites"
-  fi
+    --digests digests.json --images images
   stub 'echo "results=[{\"ac\":\"AC5\",\"result\":\"pass\"}]" >> "$GITHUB_OUTPUT"'
   want_ok "AC5 the $suite suite reports a passing assertion: the script passes" \
-    check-acceptance.sh $suite --digests digests.json --images images --out out
-  if [ "$(jq -r '.suite + " " + .candidate' "$fx/out/acceptance-$suite.json" 2> /dev/null)" = "$suite $D1" ]; then
-    ok "AC5 acceptance-$suite.json names the candidate digest"
-  else
-    bad "AC5 acceptance-$suite.json: $(cat "$fx/out/acceptance-$suite.json" 2> /dev/null)"
-  fi
+    check-acceptance.sh $suite --digests digests.json --images images
   rm -f "$fx/bin/acceptance-$suite.sh"
 done
 # gradle runs two suite scripts (main, capped): a failure of either fails the script even after it reported a pass
@@ -1131,14 +1121,8 @@ for failing in gradle gradle-capped; do
   else
     printf '#!/usr/bin/env bash\n%s; exit 3\n' "$PASS_LINE" > "$fx/bin/acceptance-gradle-capped.sh"
   fi
-  rm -f "$fx/out/acceptance-gradle.json"
   want_fail "AC5 the $failing suite script exits non-zero: the script fails naming it" \
-    "$failing suite script failed" check-acceptance.sh gradle --digests digests.json --images images --out out
-  if [ ! -e "$fx/out/acceptance-gradle.json" ]; then
-    ok "AC5 no gradle results file is written when the $failing script failed"
-  else
-    bad "AC5 a gradle results file exists after the $failing script failed"
-  fi
+    "$failing suite script failed" check-acceptance.sh gradle --digests digests.json --images images
 done
 # a suite script is a plain command: the caller's standard input reaches it, it is not redirected
 # (maven is not run: its branch deletes /tmp/mvn-* and rewrites bench/maven-sample, which a stub must not touch)
@@ -1155,7 +1139,7 @@ for suite in gradle egress k8s; do
     printf '#!/usr/bin/env bash\n%s\n%s\n' "$READ_LINE" "$PASS_LINE" > "$fx/bin/acceptance-$suite.sh"
     want_seen="acceptance-$suite.sh:caller-line-1 "
   fi
-  run check-acceptance.sh $suite --digests digests.json --images images --out out < "$work/stdin-in"
+  run check-acceptance.sh $suite --digests digests.json --images images < "$work/stdin-in"
   seen=$(cd "$work/fakedir" && for f in stdin-seen-*; do
     if [ -e "$f" ]; then echo "${f#stdin-seen-}:$(cat "$f")"; fi
   done | tr '\n' ' ')
@@ -1196,7 +1180,7 @@ for sc in acceptance-serve acceptance-gradle acceptance-gradle-capped; do
     *) printf '#!/usr/bin/env bash\necho "results=[{\\"ac\\":\\"AC30\\",\\"result\\":\\"pass\\"}]" >> "${GITHUB_OUTPUT:-/dev/null}"\n' > "$fx/bin/$sc.sh";;
   esac
 done
-mkdir -p "$work/fakedir"; rm -f "$work/fakedir/serve-refs"; run check-acceptance.sh gradle --digests digests.json --images images --out out
+mkdir -p "$work/fakedir"; rm -f "$work/fakedir/serve-refs"; run check-acceptance.sh gradle --digests digests.json --images images
 if [ "$rc" = 0 ]; then ok "AC30 check-acceptance finishes (rc=0) with the serve stub and valid results lines"; else bad "AC30 check-acceptance rc=$rc: ${out:0:200}"; fi
 if [ -s "$work/fakedir/serve-refs" ] && [ "$(sort -u "$work/fakedir/serve-refs")" = "sha256:$H64" ]; then ok "AC30 check-acceptance passes serve the inspected image ID, never the tag docker load printed"; else bad "AC30 serve got: $(sort -u "$work/fakedir/serve-refs" 2> /dev/null | tr '\n' '|') (rc=$rc) $out"; fi
 if grep -Fq 'docker image inspect --format {{.Id}} fscache:production' "$work/log"; then ok "AC30 the ID comes from docker image inspect of the very name docker load printed (fscache:production)"; else bad "AC30 no docker image inspect --format ran: $(grep -c '^docker' "$work/log") docker calls"; fi
@@ -1205,7 +1189,7 @@ rm -f "$fx/bin/acceptance-serve.sh" "$fx/bin/acceptance-gradle.sh" "$fx/bin/acce
 for sc in acceptance-serve acceptance-gradle; do printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/$sc.sh"; done
 printf '#!/usr/bin/env bash\necho "results=[{\\"ac\\":\\"AC33\\",\\"result\\":\\"pass\\"}]" >> "${GITHUB_OUTPUT:-/dev/null}"\n' > "$fx/bin/acceptance-gradle-capped.sh"
 plant_stray "$fx/images/production"; rm -rf "$work/fakedir"; mkdir -p "$work/fakedir"
-run check-acceptance.sh gradle --digests digests.json --images images --out out
+run check-acceptance.sh gradle --digests digests.json --images images
 if [ "$rc" = 0 ] && loaded_only "$work/fakedir/members-production" "$fx/images/production" "$harch"; then ok "AC33 check-acceptance hands docker load a docker-save tar of the production layout's linux/$harch child: manifest.json, its config and its layers only (a stray manifest.json, fake.tar and unreferenced blob stay out)"; else bad "AC33 check-acceptance rc=$rc handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-production" 2> /dev/null | cut -c1-200) $out"; fi
 if loaded_tag "$work/fakedir/tag-production" "fscache:production"; then ok "AC33 check-acceptance tags the archive fscache:production"; else bad "AC33 check-acceptance tagged the archive [$(cat "$work/fakedir/tag-production" 2> /dev/null)]"; fi
 if ! grep -Fq -- '--members-out' "$fx/bin/check-acceptance.sh"; then ok "AC33 check-acceptance no longer asks the bind for a member list"; else bad "AC33 check-acceptance still passes --members-out"; fi
@@ -1213,7 +1197,7 @@ unplant_stray "$fx/images/production"
 # a production layout without the host chip's child: the script fails and nothing is loaded
 rm -rf "$work/keep-pr" "$work/keep-pr.map" "$work/dig.pr"; cp -R "$fx/images/production" "$work/keep-pr"; cp "$fx/images/production.map" "$work/keep-pr.map"; cp "$fx/digests.json" "$work/dig.pr"
 rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" production "linux/$oarch" > /dev/null; mkdig "$fx"; : > "$work/log"
-run check-acceptance.sh gradle --digests digests.json --images images --out out
+run check-acceptance.sh gradle --digests digests.json --images images
 if [ "$rc" = 1 ] && ! grep -q '^docker load' "$work/log"; then ok "AC33 check-acceptance on a production layout with no linux/$harch child fails and loads nothing"; else bad "AC33 check-acceptance without the host child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"; fi
 rm -rf "$fx/images/production"; cp -R "$work/keep-pr" "$fx/images/production"; cp "$work/keep-pr.map" "$fx/images/production.map"; cp "$work/dig.pr" "$fx/digests.json"; rm -f "$fx/bin/acceptance-serve.sh" "$fx/bin/acceptance-gradle.sh" "$fx/bin/acceptance-gradle-capped.sh"
 # ---- REQ-CHAIN-006-AC11 (rule 68, amended): the helper bin/witnessed-local.sh (its building steps hold no identity
@@ -1501,8 +1485,25 @@ if [ -n "$ce_" ] && grep -q "go build -trimpath -o \${{targets.destdir}}${ce_} "
 # the tracer target is assigned ONCE and the strace command line really ends with it: a literal path in the
 # strace launch line, or a second assignment after the first, would leave the value above checked but not used
 if [ "$(grep -c '^CANDIDATE_ENTRYPOINT=' "$root/bin/acceptance-egress.sh")" = 1 ]; then ok "acceptance-egress.sh: CANDIDATE_ENTRYPOINT is assigned exactly once"; else bad "acceptance-egress.sh: CANDIDATE_ENTRYPOINT is assigned $(grep -c '^CANDIDATE_ENTRYPOINT=' "$root/bin/acceptance-egress.sh") times (the first one is the one checked, the last one is the one used)"; fi
-cl_=$(grep -- '--entrypoint /trace/strace' "$root/bin/acceptance-egress.sh" | grep -- 'fscache-cand-')
-n_cl_=$(printf '%s\n' "$cl_" | grep -c . || true)
-if [ "$n_cl_" = 1 ] && grep -Eq '"\$CANDIDATE_ENTRYPOINT"( >/dev/null)?[[:space:]]*$' <<< "$cl_"; then ok "acceptance-egress.sh: the one candidate strace launch line (--entrypoint /trace/strace) ends with \"\$CANDIDATE_ENTRYPOINT\""; else bad "acceptance-egress.sh: the candidate strace launch is not one line ending with \"\$CANDIDATE_ENTRYPOINT\""; fi
+# the candidate launch is one multi-line `docker run` (one option per line): take the command (from a line holding
+# `docker run` through its first line without a trailing backslash) that holds --entrypoint /trace/strace
+cl_=$(awk '/docker run/ { cmd = ""; on = 1 } on { cmd = cmd $0 "\n" } on && $0 !~ /\\[[:space:]]*$/ { if (cmd ~ /--entrypoint \/trace\/strace/) printf "%s---\n", cmd; on = 0 }' "$root/bin/acceptance-egress.sh")
+n_cl_=$(grep -c '^---$' <<< "$cl_" || true)
+last_cl_=$(grep -v '^---$' <<< "$cl_" | sed 's/[[:space:]]*\\$//' | grep . | tail -1 || true)
+if [ "$n_cl_" = 1 ] && grep -Eq '"\$CANDIDATE_ENTRYPOINT"( >/dev/null)?[[:space:]]*$' <<< "$last_cl_" && ! grep -Fq -- "$ce_" <<< "$cl_"; then ok "acceptance-egress.sh: the one candidate strace docker run (--entrypoint /trace/strace) ends with \"\$CANDIDATE_ENTRYPOINT\", no literal path"; else bad "acceptance-egress.sh: the candidate strace launch ($n_cl_ found) does not end with \"\$CANDIDATE_ENTRYPOINT\" or holds the literal path: ${last_cl_:0:120}"; fi
+# acceptance-gradle-capped.sh asserts only REQ-EVICT-002-AC3: every results line it writes names that AC alone
+gc_="$root/bin/acceptance-gradle-capped.sh"
+gc_n_=$(grep -v '^[[:space:]]*#' "$gc_" | grep -c 'GITHUB_OUTPUT' || true)
+gc_acs_=$(grep -o '"ac":"[^"]*"' "$gc_" | sort -u | tr '\n' ' ')
+if [ "$gc_n_" = 1 ] && [ "$gc_acs_" = '"ac":"REQ-EVICT-002-AC3" ' ]; then ok "acceptance-gradle-capped.sh: one results line, asserting only REQ-EVICT-002-AC3"; else bad "acceptance-gradle-capped.sh: $gc_n_ GITHUB_OUTPUT writes, ACs named: $gc_acs_"; fi
+# promote.yml wiring of the persona-uat and container-debugging steps
+pf_="$root/.github/workflows/promote.yml"
+if ! grep -q 'kind from the runner image' "$pf_"; then ok "promote.yml: no step 'kind from the runner image'"; else bad "promote.yml: still has a 'kind from the runner image' step"; fi
+if ! grep -q 'PERSONA_UAT_REFRESH_SECONDS' "$pf_" && ! grep -Eq 'exit 3' "$pf_"; then ok "promote.yml: the identity-token refresher has no PERSONA_UAT_REFRESH_SECONDS and no exit-3 branch"; else bad "promote.yml: PERSONA_UAT_REFRESH_SECONDS or an exit 3 is still in the workflow"; fi
+rm_=$(awk '/- name: delete the identity token file/ { on = 1; next } on && /^      - name:/ { exit } on && /^ *(run:|python3|bash|rm |[a-z])/ { print }' "$pf_" | grep -v '^ *if:' | sed 's/^ *//')
+if [ "$rm_" = $'run: |\npython3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token"' ]; then ok "promote.yml: the identity cleanup step runs only persona-uat.py --remove-identity"; else bad "promote.yml: identity cleanup step is: ${rm_//$'\n'/|}"; fi
+if grep -q 'docker run --rm -i --pid=container:cache --network=container:cache --cap-add SYS_PTRACE' "$pf_" && [ "$(grep -c '/proc/1/root/home/nonroot/data/blobs' "$pf_")" -ge 2 ]; then ok "promote.yml: the docker-deploy toolbox check uses --cap-add SYS_PTRACE and lists the blobs, as does the kubectl debug check"; else bad "promote.yml: toolbox/kubectl debug blob listing missing"; fi
+if grep -Eq 'kubectl debug -i cache --image="\$busybox" --target=cache -- ls /proc/1/root/home/nonroot/data/blobs' "$pf_" && ! grep -Eq 'kubectl debug .*-- true' "$pf_"; then ok "promote.yml: the docker-deploy kubectl debug check runs the blob listing, not true"; else bad "promote.yml: kubectl debug check does not list the blobs or still runs true"; fi
+if ! grep -q 'check-acceptance.sh.*--out' "$pf_"; then ok "promote.yml: no check-acceptance call has --out"; else bad "promote.yml: a check-acceptance call still has --out"; fi
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]
