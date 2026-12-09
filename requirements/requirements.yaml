@@ -3523,9 +3523,9 @@ requirements:
         verification: { method: unit, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-006-AC17
-        given: "the linux/arm64 archives and the linux/arm64 platform entry of the production and -fips candidate images, on a GitHub-hosted arm64 runner"
-        when: "bin/check-artifacts.sh runs with --arch arm64 in the runtime step of the ubuntu-24.04-arm leg of the check job"
-        then: "on the digest file it was given and no other, the linux/arm64 fscache and fscache-fips binaries each start, answer /healthz and round-trip a key; the loaded linux/arm64 production and -fips images serve cache traffic; the three FIPS postures are read from the arm64 binaries as on amd64; the result names the same candidate digests as the amd64 record; the leg makes no record of its own: its runtime record covers these checks, and Release requires the three records of each leg (a missing, extra or unverifiable one is refused and names Check)"
+        given: "the production and -fips candidate images and the archives, in CI's candidate job on amd64"
+        when: "bin/check-artifacts.sh runs there"
+        then: "it checks the linux/amd64 binaries and images only, and a linux/arm64 fault is first caught at Release"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
 

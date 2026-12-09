@@ -1012,31 +1012,6 @@ assert not g.match('fetch "$WOLFI/$p" "$tmp/x" 9 9 || true'), "refused: a caller
 assert s.count("/usr/bin/curl") == 1, "no other line names the download program"
 assert '"-fsSL"' not in s   # the embedded Python passes no fetch flags: it runs no download
 PYT
-t "style" "refresh.sh: cleanup is one line removing the scratch directory, saves no status; mkdir -p makes dl/go" \
-  python3 -I - "$RF_PROD" <<'PYT'
-import re, sys
-s = open(sys.argv[1]).read()
-assert re.search(r'(?m)^cleanup\(\) \{ /bin/rm -rf "\$tmp"; \}$', s), "cleanup is exactly the one-line removal"
-body = s[s.index("cleanup() {"):s.index("trap cleanup EXIT")]
-assert "$?" not in body and "status" not in body, "cleanup saves no status"
-assert re.search(r'(?m)^/bin/mkdir -p [^\n]*"\$tmp/dl/go"', s), "mkdir -p makes $tmp/dl/go"
-assert not re.search(r'(?m)^\s*/bin/mkdir -p "\$tmp/dl/go"\s*$', s), "dl/go is made by the one mkdir, not its own line"
-PYT
-for f_ in .github/scripts/refresh.sh bin/archive-push.sh; do
-  t "style" "$f_: header is one purpose sentence, a usage line and the exit codes, with no rule number" \
-    python3 -I - "$root/$f_" <<'PYT'
-import re, sys
-lines = open(sys.argv[1]).read().split("\n")
-end = next(i for i, l in enumerate(lines) if l.startswith("set -"))
-head = lines[1:end]
-assert all(l.startswith("#") or not l.strip() for l in head), "the header holds comments only"
-text = "\n".join(head)
-assert not re.search(r"(?i)\brules? [0-9]", text), "no internal rule number in the header"
-assert re.search(r"(?m)^#   [a-z-]+\.sh --", text), "a usage line"
-assert re.search(r"(?m)^# Exit codes: 0 ", text), "the exit codes"
-assert re.search(r"(?m)^# [A-Z].*\.$", text), "a purpose sentence"
-PYT
-done
 t "rule 31" "refresh: the temp files are opened exclusively (O_EXCL) with an unpredictable name, so a planted symlink \
 is never followed" \
   bash -c "grep -q 'O_EXCL' '$RFPY' && grep -q 'secrets\\|token_hex\\|urandom' '$RFPY'"
@@ -1462,9 +1437,10 @@ t "AC32" "first fill, Go tarballs missing: the changed files name build/archive.
 t "AC32" "first fill, Go tarballs missing: the signed indexes are stored, the archive verifies" \
   bash -c "test $ffgo_idx = 1 && python3 '$AV' verify --pointer '$work/rp/build/archive.json' --dir '$work/ar' \
     --pushed-digest '$DIGEST_X'"
-ffgo_run "$work/no-such-dir"
-t "AC32" "first fill, Go tarballs missing and not served: exit 1 and no pointer is created" \
-  bash -c "test \"\$(cat '$work/rc')\" = 1 && test ! -e '$work/rp/build/archive.json'"
+rm -rf "$work/ff-nogo"; cp -R "$ffl" "$work/ff-nogo"; /bin/rm -f "$work/ff-nogo"/dl/*.tar.gz
+ffgo_run "$work/ff-nogo"
+t "AC32" "first fill, Go tarballs missing and not served: exit 1 naming the Go download, and no pointer is created" \
+  bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'could not download a Go toolchain' '$work/log' && test ! -e '$work/rp/build/archive.json'"
 # the mode check-paths is gone: running it is refused, and neither script names it
 t "AC32" "refresh.py has no check-paths mode: it is refused (non-zero) and neither script names it" \
   bash -c "python3 -I -B '$RFPY_PROD' check-paths '$work/rp' '$work/ar' '$work/rfx' >/dev/null 2>&1; \

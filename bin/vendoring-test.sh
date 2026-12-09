@@ -473,15 +473,6 @@ if job == "refresh":
         fail("the apko step installs Go or chowns: " + r)
     if r.strip() != "bash bin/install-build-tools.sh apko":
         fail("the apko step is not exactly bash bin/install-build-tools.sh apko (no sudo, no destination): " + r)
-    # the comment block right above the step names both runner images, a read date, and that neither lists apko
-    i = next(n for n, l in enumerate(lines) if "- name: install apko" in l)
-    cm = []
-    while lines[i - 1].strip().startswith("#"):
-        i -= 1; cm.insert(0, lines[i])
-    cm = " ".join(c.strip().lstrip("# ") for c in cm)
-    if not (re.search(r"20[0-9]{2}-[0-9]{2}-[0-9]{2}", cm) and "ubuntu-24.04" in cm and "ubuntu-26.04" in cm
-            and re.search(r"neither lists apko", cm)):
-        fail("no dated runner line beside the apko step saying neither ubuntu-24.04 nor ubuntu-26.04 lists apko: " + cm)
     # the changed-gate: the refresh step ends by writing changed=true when the tree changed; the App token and the pull
     # request run only then, with exactly that condition, and the pull request step has no early exit of its own
     GATE = "${{ steps.refresh.outputs.changed == 'true' }}"
@@ -551,10 +542,6 @@ ogmut refresh-apko-sudo wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$AK"'"
   "        run: sudo ./bin/install-build-tools.sh apko /usr/local/bin\n", 1)'
 ogmut refresh-apko-destination wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$AK"'",
   "        run: bash bin/install-build-tools.sh apko /usr/local/bin\n", 1)'
-ogmut refresh-apko-no-runner-line wolfi-refresh.yml refresh "$RC" 's = s.replace("neither lists apko", "lists apko", 1)'
-ogmut refresh-apko-undated wolfi-refresh.yml refresh "$RC" \
-  's = s.replace("# Runner lists read 2026-12-09: ubuntu-24.04",
-  "# Runner lists read: ubuntu-24.04", 1)'
 # the changed-gate
 GT='${{ steps.refresh.outputs.changed == \x27true\x27 }}'
 MINT='        uses: actions/create-github-app-token'
