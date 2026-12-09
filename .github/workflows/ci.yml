@@ -2,9 +2,10 @@ name: CI
 
 # Runs on every push except the release merge's throwaway branches: a check belongs to a commit, so the run of a pull
 # request's latest commit satisfies the pull request. A push that brings no new commit (a new branch, or a tip pushed
-# again) has an empty `commits` list in GitHub's push payload and is skipped.
-# `ci`, one per chip, holds the checks of main's old rule set as steps and builds the chip's apks; `candidate`
-# assembles, scans and pushes the image.
+# again) has an empty `commits` list in GitHub's push payload and is skipped. The `merge` job of release.yml makes
+# the release-merge-tmp/ branches.
+# The required checks are `ci (amd64)`, `ci (arm64)` and `candidate`: `ci` runs the tests and builds the chip's apks;
+# `candidate` assembles, scans and pushes the image.
 # lint, govulncheck and CodeQL run on amd64 only.
 on:
   push:
@@ -25,8 +26,8 @@ permissions:
 
 jobs:
   # The vendored tree is what `go mod vendor` regenerates (REQ-VEND-001-AC3) on every push, Dependabot's included: it
-  # only compares, with no token and no commit. The whole history is fetched so origin/main is readable
-  # (bin/vendor-check.sh passes a tree without vendor/ only when origin/main has none either).
+  # only compares, with no token and no commit. The whole history is fetched so origin/main is readable: a tree
+  # without vendor/ passes (bin/vendor-check.sh) only when origin/main has none either.
   # The FIPS run is a second run of every test, on purpose: GOFIPS140 selects Go's validated cryptographic module at
   # build time and GODEBUG=fips140=only makes it refuse any non-approved algorithm at run time, which proves the paths
   # the tests run; the depguard crypto allowlist covers the static side.
@@ -44,7 +45,7 @@ jobs:
             runner: ubuntu-24.04-arm
     permissions:
       contents: read
-      security-events: write   # CodeQL's upload; a Dependabot push gets a read-only token that this key raises
+      security-events: write   # lets CodeQL upload its results, which a Dependabot push's read-only token cannot
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,19 +60,15 @@ jobs:
         run: go mod verify
       - name: vendor/ is what go mod vendor regenerates
         run: bash bin/vendor-check.sh
-      - name: dependency-provenance.json lists the modules of vendor/ with the hashes of go.sum (REQ-VEND-001-AC4)
+      - name: dependency-provenance.json matches vendor/ and go.sum
         run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json
       - name: go vet
         run: go vet ./...
       - name: static build (CGO_ENABLED=0)
         run: CGO_ENABLED=0 go build -o /dev/null ./cmd/fscache
-      - name: the cache's own code and the built binary have no HTTP client and no outbound dial (REQ-IMAGE-001-AC13)
+      - name: the code and the built binary have no HTTP client and make no outbound connection
         run: bash bin/check-no-outbound-test.sh
-      # The coverage RATCHET, in two stages: unit tests, then integration tests, each with its own profile and gate. A
-      # stage measures its own packages only, so a statement that only the other stage runs counts as uncovered here.
-      # Coverage says the tests ran the code, not that they would notice it being wrong; the gate is the floor, not the
-      # claim. The integration packages run the real server over sockets and the real program; every other package
-      # (and tools/requirements, a Go module of its own that a root `go test ./...` does not reach) is a unit package.
+      # A zero-uncovered gate per stage (unit, then integration): each stage counts only its own packages.
       - name: unit tests (race), with the root module's coverage profile
         run: |
           set -euo pipefail
@@ -107,8 +104,9 @@ jobs:
           { echo "## Integration tests, statement coverage (zero-uncovered gate, max_uncovered=$max)"; echo
             echo '```'; cat $out; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           [ "$fail" -eq 0 ]
-      - name: pin plain forms
+      - name: every pin uses a plain form
         run: python3 .github/agent/bin/tests/test_pin_plain_forms.py
+      # The profiles are the evidence the coverage gates read, kept 90 days for whoever audits a run.
       - name: publish the profiles as evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -128,7 +126,7 @@ jobs:
       - name: allowlist branch-scoping regressions
         run: bash bin/check-file-allowlist-test.sh
 
-      - name: govulncheck fixture modules materialize (never indexed by the dependency graph)
+      - name: govulncheck test modules are written out when the test runs
         run: bash .github/agent/tests/govulncheck-fixtures-test.sh
 
       - name: suite guard (no tracked test file is empty)
@@ -151,7 +149,7 @@ jobs:
       # The published VEX statement for CVE-2024-51744 says golang-jwt is not in the build. If it enters go.sum that
       # premise is dead and the statement a false public claim, so fail and make someone re-check it. go.sum, not
       # `go mod graph`: the graph lists modules that packages we do not import happen to require.
-      - name: VEX tripwire — components answered by a VEX statement must stay absent
+      - name: fail if golang-jwt enters go.sum, which the VEX statement says is absent
         run: |
           set -euo pipefail
           if grep -q 'golang-jwt' go.sum; then
@@ -161,9 +159,7 @@ jobs:
           fi
           echo "VEX tripwire: golang-jwt absent from go.sum, as the published statement asserts."
 
-      - name: >-
-          no wait for new versions — no text of it, Dependabot proposes at once, the pin-age context stays,
-          no job holds actions write (REQ-SUP-001 AC30, AC32, AC33)
+      - name: no waiting period for new versions, and no job holds actions write
         run: bash .github/agent/tests/release-age-gone-test.sh
 
       - name: the version a build of this commit gets
@@ -171,19 +167,22 @@ jobs:
         run: bash .github/scripts/version.sh
       - name: the version script and the VERSION merge rule
         run: bash bin/version-script-test.sh
-      - name: this workflow file (the checks of CI's own shape)
+      - name: this workflow file has the shape CI expects
         run: bash .github/agent/tests/ci-workflow-test.sh
       - name: the rescan statement script
         run: bash bin/rescan-statement-test.sh
 
       # This chip's apks, handed to the `candidate` job; nothing is signed. They are built before the amd64-only steps
       # because lint and CodeQL leave files behind and the build refuses a modified tree.
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no melange.
       - name: install melange (pinned by checksum)
         if: github.ref_name != 'main'
         run: bash bin/install-build-tools.sh melange
       - name: pull the archive by its committed digest
         if: github.ref_name != 'main'
         run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no bubblewrap.
+      # Its unprivileged namespaces come with the archive's host tools.
       - name: unpack the host tools from the archive (bubblewrap for melange's runner)
         if: github.ref_name != 'main'
         run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools
@@ -199,6 +198,7 @@ jobs:
           overwrite: true   # a re-run of this run id uploads the same name again
 
       # amd64 only from here
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no golangci-lint.
       - name: install golangci-lint (pinned)
         if: matrix.chip == 'amd64'
         # The prebuilt golangci-lint binary reads export data up to version 4 and Go 1.27's compiler writes 5, so it is
@@ -207,13 +207,14 @@ jobs:
       - name: golangci-lint (staticcheck, gofmt, goimports, md5/sha1 import ban)
         if: matrix.chip == 'amd64'
         run: |
-          gobin="$(go env GOPATH)/bin"; export PATH="$gobin:$PATH"   # the program named literally
+          gobin="$(go env GOPATH)/bin"; export PATH="$gobin:$PATH"
           golangci-lint config verify
           golangci-lint run ./...
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no govulncheck.
       - name: install govulncheck
         if: matrix.chip == 'amd64'
         run: bash bin/install-scanner.sh govulncheck
-      - name: govulncheck (the same judgment as Check)
+      - name: govulncheck, judged against the committed scanners list and the vendored tree
         if: matrix.chip == 'amd64'
         run: python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"
       - name: initialize CodeQL (the Go code and the workflow files)
@@ -232,7 +233,7 @@ jobs:
   # release), then pushed to the private package with its git tag. A finding blocks at any severity, the published VEX
   # document the only exception; a scanner that cannot run is a failure, never a clean pass. A Dependabot push gets a
   # read-only token, so its candidate is built and scanned and not pushed.
-  # both chips' apks meet here; each chip builds on its own runner and a leg cannot wait for the other.
+  # A separate job because both chips' apks meet here, and each chip builds on its own runner that cannot wait.
   candidate:
     name: candidate
     needs: ci
@@ -247,6 +248,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no apko.
       - name: install apko (pinned by checksum)
         run: bash bin/install-build-tools.sh apko
       - name: pull the archive by its committed digest
@@ -261,13 +263,15 @@ jobs:
           path: apk
       - name: assemble both images and the archives
         run: bash .github/scripts/build.sh image
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no grype.
       - name: install grype (pinned by checksum)
         run: bash bin/install-scanner.sh grype
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no osv-scanner.
       - name: install osv-scanner (pinned by checksum)
         run: bash bin/install-scanner.sh osv-scanner
       # Each single-arch child is made into a docker-save tar of its own blobs, which both scanners read without a
       # Docker daemon.
-      - name: make a tar of every variant and platform child
+      - name: make a tar of each image, per variant and chip
         run: |
           set -euo pipefail
           mkdir -p /tmp/arc
@@ -281,7 +285,7 @@ jobs:
             done
           done
           cat /tmp/refs.txt /tmp/arc/*.id
-      - name: Grype scan every image tar and every archive
+      - name: Grype scan every image tar and every release archive
         id: grype
         run: |
           set -euo pipefail
