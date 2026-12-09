@@ -267,19 +267,13 @@ mutins "readarray -t -O 200"                1 "readarray -t -O 200 ALLOW_PATTERN
 mutins "extra ALLOW_PATTERNS+= after the array"   1 "ALLOW_PATTERNS+=('^.*\$')"
 mutins "SUPPRESSION_PATTERNS index assign"  1 "SUPPRESSION_PATTERNS[9]='^evil/.*\$'"
 # B1 (round 5): the readable denylist must kill each of these.
-pinkill() { # <desc> ; the mutant is already in $_mut_dir/m.sh
-  if cmp -s bin/check-file-allowlist.sh "$_mut_dir/m.sh"; then gf "mutant did not apply: $1" ""; elif struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" ""; else gp "struct check kills mutant: $1"; fi
-}
-killmutins() { # <desc> <text inserted after the array close>
-  awk -v n=1 -v t="$2" '{print} /^\)$/{c++; if(c==n) print t}' bin/check-file-allowlist.sh > "$_mut_dir/m.sh"; killed "$1"
-}
-pinmutins "process-substitution dot-source of a split-name append" ". <(echo \"ALLOW_PAT\"\"TERNS+=('^evil/.*\\\$')\")"
-pinmutins "read into a computed array element name"                'n="ALLOW_PAT""TERNS[200]"; read -r "$n" <<< '"'"'^evil/.*$'"'"
-pinmutins "plain dot-source of ./extra.sh"                          ". ./extra.sh"
-pinmutins "DEBUG trap after the arrays"                             "trap 'exit 0' DEBUG"
-pinmutins "RETURN trap after the arrays"                            "trap ':' RETURN"
-pinmutins "ERR trap after the arrays"                               "trap 'exit 0' ERR"
-pinmutins "exec of another script"                                  "exec bash ./other.sh"
+mutins "process-substitution dot-source of a split-name append" 1 ". <(echo \"ALLOW_PAT\"\"TERNS+=('^evil/.*\\\$')\")"
+mutins "read into a computed array element name" 1 'n="ALLOW_PAT""TERNS[200]"; read -r "$n" <<< '"'"'^evil/.*$'"'"
+mutins "plain dot-source of ./extra.sh" 1 ". ./extra.sh"
+mutins "DEBUG trap after the arrays" 1 "trap 'exit 0' DEBUG"
+mutins "RETURN trap after the arrays" 1 "trap ':' RETURN"
+mutins "ERR trap after the arrays" 1 "trap 'exit 0' ERR"
+mutins "exec of another script" 1 "exec bash ./other.sh"
 # B1 (round 6): the script is read once as bytes and any CR (lone or CRLF), NUL or other control byte, and any
 # Unicode line separator, is refused. Each mutant is built from the real script by the python helper below.
 bytemut() { # <desc> <python expression over b (bytes of the real script) returning the mutated bytes>
