@@ -1,26 +1,27 @@
 name: Promote
 
-# Promotion of the develop candidate to a release branch (REQ-PROMOTE-001; v0.4 pieces 6 and 7,
-# docs/ratify/2026-12-03-cicd-gitflow-v04.md, 2026-12-04-cicd-v04-workflows.md).
+# Promotion of the develop candidate to a release branch.
 # Nothing here builds: CI built the candidate containers once and pushed them to the private package
 # ghcr.io/fosterstack/cache-candidates as X.Y.Z-g<hash> and X.Y.Z-g<hash>-fips (git tag X.Y.Z-g<hash> on the commit).
 # This file tests that same candidate, by digest, and cuts the branch from the commit it was built from.
-# Input start (the box sets it): minor or major is develop to release, run on develop (acceptance, cut
-# release/vX.Y, the VERSION bump pull request on develop by that kind, the personas); personas is after a bugfix, run
-# on the release branch (the personas again); main is release to main, run on the release branch once its personas
-# are green (acceptance, then cleanup).
-# Cleanup (REQ-PROMOTE-001-AC9) keeps the CI tag and candidates of the latest commit of develop and of each release
-# and hotfix branch (the owner's rule), and of every Promote run still going, read from its run name (the commit it
-# promotes): a release branch waits for his tag, a hotfix release compares its rebuild with them, and a run in flight
-# tests its candidate by digest.
+# The input start (the box sets it) says which part runs:
+#   minor or major: run on develop. Acceptance, cut release/vX.Y, a pull request on develop that moves its VERSION on,
+#     then the personas.
+#   personas: run on the release branch after a bugfix. The personas again.
+#   main: run on the release branch once its personas are green. Acceptance, then cleanup.
+# Cleanup keeps the CI tag and candidates of the latest commit of develop and of each release and hotfix branch (the
+# owner's rule), and of every Promote run still going, read from its run name (the commit it promotes): a release
+# branch waits for his tag, a hotfix release compares its rebuild with them, and a run in flight tests its candidate
+# by digest.
 # The persona steps hold the model identity token, gated by PERSONA_UAT_ENABLED.
 on:
   workflow_dispatch:
     inputs:
       start:
         description: >-
-          minor or major: develop to release (run on develop); personas: after a bugfix (run on the release branch);
-          main: release to main (run on the release branch)
+          minor or major: cut release/v of develop's VERSION now, then move develop's VERSION to the next minor or major
+          (run on develop); personas: after a bugfix (run on the release branch); main: test the release branch again
+          and clean up, while Release merges it (run on the release branch)
         type: choice
         required: true
         options:
@@ -94,19 +95,19 @@ jobs:
 
       - name: the gradle acceptance suite against the candidate
         if: ${{ inputs.start != 'personas' }}
-        run: bash bin/check-acceptance.sh gradle --digests digests.json --images images --out acceptance-out
+        run: bash bin/check-acceptance.sh gradle --digests digests.json --images images
 
       - name: the maven acceptance suite against the candidate
         if: ${{ inputs.start != 'personas' }}
-        run: bash bin/check-acceptance.sh maven --digests digests.json --images images --out acceptance-out
+        run: bash bin/check-acceptance.sh maven --digests digests.json --images images
 
       - name: the egress acceptance suite against the candidate
         if: ${{ inputs.start != 'personas' }}
-        run: bash bin/check-acceptance.sh egress --digests digests.json --images images --out acceptance-out
+        run: bash bin/check-acceptance.sh egress --digests digests.json --images images
 
       - name: the k8s acceptance suite against the candidate
         if: ${{ inputs.start != 'personas' }}
-        run: bash bin/check-acceptance.sh k8s --digests digests.json --images images --out acceptance-out
+        run: bash bin/check-acceptance.sh k8s --digests digests.json --images images
 
       # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09) has no line for grype, cosign or
       # crane. Its Cached Tools Go is 1.25.14, 1.26.11 and 1.27.4, and go.mod names 1.27.4: that Go goes first on PATH.
@@ -136,6 +137,8 @@ jobs:
             echo "::endgroup::"
           done
 
+      # The App's token, not github.token: what these steps create must start other workflows, and pushes made with
+      # github.token do not.
       - name: mint the auditor App's token (exactly the auditor's scope)
         if: ${{ inputs.start == 'minor' || inputs.start == 'major' }}
         id: app-token
@@ -218,10 +221,8 @@ jobs:
           skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" --dest-tls-verify=false \
             "docker://${CANDIDATE%:*}@${DIGEST}" docker://localhost:5000/cache:rc
 
-      - name: kind from the runner image
-        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
-        run: kind version || { echo "::error::PIPELINE, no kind"; exit 1; }
-
+      # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09) lists Pip 24.0 and no Python
+      # package: the provider SDK in bin/persona-uat-requirements.txt (anthropic and its dependencies) is not there.
       - name: install the provider SDK (hash-pinned)
         if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         run: |
@@ -239,20 +240,19 @@ jobs:
 
       - name: keep the identity token fresh for the whole job (a detached refresher)
         if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
-        # The assertion lives about five minutes, the job up to two hours, and every model call is a new process.
+        # The assertion lives about five minutes, the job up to six hours, and every model call is a new process.
         # A timer inside a step dies with its step, so this is a process of its own, detached
         # (nohup, output redirected, disowned): it re-mints into the same 0600 file until the last step removes it.
         run: |
           set -euo pipefail
           f="${RUNNER_TEMP}/anthropic-identity-token"
-          [ -f "$f" ] || { echo "::error::the identity token file does not exist yet: mint it first"; exit 1; }
           nohup bash -c '
             f="$1"; every="$2"
             while [ -e "$f" ] && sleep "$every"; do
               [ -e "$f" ] || break
-              python3 bin/persona-uat.py --mint-identity "$f" || { [ "$?" -eq 3 ] && break; continue; }
+              python3 bin/persona-uat.py --mint-identity "$f"
             done
-          ' identity-refresher "$f" "${PERSONA_UAT_REFRESH_SECONDS:-60}" </dev/null >/dev/null 2>&1 &
+          ' identity-refresher "$f" 60 </dev/null >/dev/null 2>&1 &
           disown
 
       - name: run the four release-candidate personas against the candidate on the local registry
@@ -328,8 +328,7 @@ jobs:
       - name: delete the identity token file
         if: ${{ always() && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
         run: |
-          python3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token" ||
-            rm -f "${RUNNER_TEMP}/anthropic-identity-token" "${RUNNER_TEMP}/anthropic-identity-token.tmp"
+          python3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token"
 
       - name: delete the CI tags and candidate packages of every commit but the kept ones
         if: ${{ inputs.start == 'main' }}

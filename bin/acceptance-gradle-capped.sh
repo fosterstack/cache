@@ -1,13 +1,8 @@
 #!/usr/bin/env bash
-# bin/acceptance-gradle-capped.sh: the Gradle capped-server suite (REQ-EVICT-002-AC3) and the suite's results line, extracted
-# unchanged from the old acceptance workflow (advisor ruling Q7; REQ-CHAIN-006-AC5). The capped server is already
-# listening on localhost:18096.
-# Its last step writes the asserted ACs to $GITHUB_OUTPUT (the old acceptance workflow's results step; the Check
-# acceptance wrapper reads it).
-# Before the steps, the wrapper jar is checked (preamble, not from that workflow). Each step_NN
-# below is the `run:` body of that step, byte for byte, run in its own subshell with the step's working directory, as
-# GitHub runs a step (bash -eo pipefail, its own process): its exit, cd, variables and traps stay inside it, and the first failing
-# step stops the suite. Only errexit and pipefail are applied here, GitHub's default for a run step (no -u: the bodies never ran with it).
+# bin/acceptance-gradle-capped.sh: the Gradle capped-server suite (REQ-EVICT-002-AC3). The capped server is already
+# listening on localhost:18096. Its last step writes the AC it asserted to $GITHUB_OUTPUT for bin/check-acceptance.sh.
+# Each step_NN is the `run:` body of a former workflow step. It runs in its own subshell, as a GitHub run step does
+# (errexit and pipefail, no -u), so its cd and variables stay inside it and the first failing step stops the suite.
 set -eo pipefail
 # the wrapper jar is the reviewed one before anything runs it (REQ-SUP-001-AC32): the expected file is one line, for the
 # jar, and the jar matches it
@@ -21,7 +16,6 @@ fi
 # The one Gradle invocation of the three builds below (the sample project's own wrapper).
 capped_build() { ./gradlew build --build-cache -PcacheUrl=http://localhost:18096/ --no-daemon --console=plain --info 2>&1; }
 
-# step 17: REQ-EVICT-002-AC3 — capped cold build (413 disables remote caching mid-build)
 # R03: this scenario proves the REAL post-413 behavior of Gradle
 # 9.7.1 against a capped server — not merely that some PUT was 413'd.
 # The oversized output is in module-a (after :core, before module-b/c),
@@ -68,7 +62,6 @@ find /tmp/gradle-recovery -name build -type d -not -path '*/.gradle/*' -exec rm 
   || { echo "::error::first (cold) build against the capped server failed - a 413 must be a cache miss, never a build failure" >&2; exit 1; }
 )
 
-# step 18: REQ-EVICT-002-AC3 — small task stored, oversized key and post-413 tasks absent
 step_18() (
 set -euo pipefail
 key_of() { awk -v p="Build cache key for task '$1' is " 'i = index($0, p) {split(substr($0, i + length(p)), w, " "); print w[1]; exit}' /tmp/capped-cold.log; }
@@ -118,7 +111,6 @@ grep -q 'remote build cache was disabled' /tmp/capped-cold.log \
   || { echo "::error::expected Gradle to disable the remote cache for the rest of the build after the 413" >&2; exit 1; }
 )
 
-# step 19: REQ-EVICT-002-AC3 — capped warm build restores only the pre-stored small task
 step_19() (
 set -euo pipefail
 (cd /tmp/gradle-capped-b && capped_build | tee /tmp/capped-warm.log) \
@@ -145,7 +137,6 @@ grep -qE '[0-9]+ actionable tasks: [0-9]+ executed, 1 from cache' /tmp/capped-wa
 echo "warm build: only :core:compileJava restored; :module-a executed locally"
 )
 
-# step 20: REQ-EVICT-002-AC3 — a later small-only build reuses the remote cache (recovery)
 step_20() (
 set -euo pipefail
 # (6) A third build in a fresh workspace of the ORIGINAL sample (no
@@ -164,7 +155,6 @@ fi
 echo "recovery: the original sample got :core:compileJava FROM-CACHE against the same capped server"
 )
 
-# step 21: REQ-EVICT-002-AC3 — direct 413 rejection probe (mechanism check)
 step_21() (
 set -euo pipefail
 # (7) The rejection mechanism, probed directly: 413 AND the header
@@ -180,7 +170,6 @@ code=$(curl -s -o /dev/null -w '%{http_code}' -I http://localhost:18096/oversize
 echo "REQ-EVICT-002-AC3: both builds succeeded; oversized 413'd and absent; recovery confirmed"
 )
 
-# step 23: report the ACs this suite asserted
 # Reached only when every assertion above passed; the aggregation
 # stage merges this into the acceptance predicate (chain mode).
 step_23() (
