@@ -569,11 +569,12 @@ def rekor_entry_fields(e):
 
 
 def public_key_der(pem):
-    """The DER of one PEM public key, or None when the text is not one."""
+    """The DER of one PEM public key (text or bytes), or None when it is not one. Keys are compared as DER, never as
+    PEM text: Rekor canonicalizes the verifier it stores."""
     with tempfile.TemporaryDirectory() as d:
         kp = os.path.join(d, "key.pem")
         with open(kp, "w") as f:
-            f.write(pem)
+            f.write(pem.decode() if isinstance(pem, bytes) else pem)
         r = subprocess.run([OPENSSL, "pkey", "-pubin", "-in", kp, "-outform", "DER"], capture_output=True)
     return r.stdout if r.returncode == 0 and r.stdout else None
 
@@ -1076,12 +1077,10 @@ def kms_key_file_check(key_file, kms_public_key_b64):
         want = b""
     if not want:
         kms_refuse("get-public-key did not answer with the key's PublicKey (base64)")
-    got = None
     try:
-        r = subprocess.run([OPENSSL, "pkey", "-pubin", "-in", key_file, "-outform", "DER"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
-        if r.returncode == 0 and r.stdout:
-            got = r.stdout
-    except (OSError, subprocess.SubprocessError):
+        with open(key_file) as f:
+            got = public_key_der(f.read())
+    except (OSError, ValueError):
         got = None
     if got != want:
         kms_refuse("the key file %s does not match the KMS key" % key_file)
@@ -1103,7 +1102,7 @@ def rekor_entry_check(item, digest_hex, sig, pub_pem):
             return "the Rekor entry names another digest than the signed control stream"
         if base64.b64decode(spec["signature"]["content"], validate=True) != sig:
             return "the Rekor entry names another signature than the one made"
-        if pem_der(base64.b64decode(spec["signature"]["publicKey"]["content"], validate=True)) != pem_der(pub_pem):
+        if not same_key(base64.b64decode(spec["signature"]["publicKey"]["content"], validate=True), pub_pem):
             return "the Rekor entry names another public key than build/keys/release.rsa.pub"
     except (KeyError, TypeError, ValueError, AttributeError):
         return "the Rekor entry carries no readable hashedrekord body"
@@ -1301,15 +1300,15 @@ def kms_rekor_item(doc, code, kind):
     return item
 
 
-def pem_der(pem_bytes):
-    """The DER of a PEM public key (its base64 body, whatever the line width): the key is compared as DER, never as PEM text (Rekor canonicalizes the verifier it stores)."""
-    lines = pem_bytes.decode().strip().splitlines()
-    return base64.b64decode("".join(lines[1:-1]), validate=True)
+def same_key(pem_a, pem_b):
+    """True when both PEM public keys (text or bytes) are keys and have the same DER."""
+    der = public_key_der(pem_a)
+    return der is not None and der == public_key_der(pem_b)
 
 
 def kms_pubkey_hint(pem_bytes):
     """publicKey.hint of every bundle kind: base64(sha256(DER public key))."""
-    return b64e(hashlib.sha256(pem_der(pem_bytes)).digest())
+    return b64e(hashlib.sha256(public_key_der(pem_bytes)).digest())
 
 
 def kms_rekor_entry(config_path, pub_path, digest_hex, sig, rekor_pem):
@@ -1355,7 +1354,7 @@ def rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes):
         sigs = spec["signatures"]
         if not isinstance(sigs, list) or len(sigs) != 1 or sigs[0]["signature"] != sig_b64:
             return "the Rekor entry names another signature than the one made"
-        if pem_der(base64.b64decode(sigs[0]["verifier"], validate=True)) != pem_der(pem_bytes):
+        if not same_key(base64.b64decode(sigs[0]["verifier"], validate=True), pem_bytes):
             return "the Rekor entry names another public key (verifier) than build/keys/release.rsa.pub"
     except (KeyError, TypeError, ValueError, AttributeError):
         return "the Rekor entry carries no readable dsse body"
