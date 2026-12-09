@@ -88,8 +88,8 @@ out="$(bash "$(gsc "$grype")" "sbom:$w/g-empty.json" empty 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && grep -q "0 packages.*did not run" <<<"$out" && ok "grype: zero packages fails (exit 2)" || bad "grype: zero packages (rc $rc)" "$out"
 # grype that cannot catalog at all (no output written) is also 0 packages, exit 2 (round-4 blocker).
 out="$(bash "$(gsc "$grype")" "sbom:$w/does-not-exist.json" crashed 2>&1)"; rc=$?
-[ "$rc" -eq 2 ] && grep -q "crashed: 0 packages" <<<"$out" && grep -q "0 packages in crashed.*did not run" <<<"$out" \
-  && ok "grype: a catalog failure is 0 packages, exit 2" || bad "grype: catalog failure (rc $rc)" "$out"
+[ "$rc" -eq 2 ] && grep -q "its JSON output is not one complete JSON document" <<<"$out" \
+  && ok "grype: a catalog failure (no report written) is an unreadable report, exit 2" || bad "grype: catalog failure (rc $rc)" "$out"
 insp_inputs 1.37.0 i-empty empty
 out="$(python3 "$here/inspector-gate.py" empty "$w/i-empty.sbom.json" "$w/i-empty.resp.json" "$vex" 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && grep -q "0 packages.*did not run" <<<"$out" && ok "inspector: zero packages fails (exit 2)" || bad "inspector: zero packages (rc $rc)" "$out"
@@ -351,6 +351,37 @@ out="$(GRYPE="$w/grype-named-by-env" bash "$(gsc "$w/grype-ok")" "sbom:$w/g-unc.
 [ "$rc" -eq 0 ] && [ ! -e "$w/named-by-env-ran" ] && grep -q "env-ignored: 1 packages, 0 finding" <<<"$out" \
   && ok "grype: GRYPE in the environment has no effect (the fake it names is never run)" \
   || bad "grype: GRYPE in the environment (rc $rc)" "$out"
+
+# A report that is not JSON is exit 2 whatever grype's own exit status and EXPECT_IMAGE_ID are ('-': grype wrote no JSON file)
+fake_grype_rc() { # name grype-exit cdx-text json-text
+  cat > "$w/$1" <<SH
+#!/usr/bin/env bash
+cdx=""; js=""; for a in "\$@"; do case "\$a" in cyclonedx-json=*) cdx="\${a#cyclonedx-json=}";; json=*) js="\${a#json=}";; esac; done
+printf '%s' '$3' > "\$cdx"
+[ '$4' = - ] || printf '%s' '$4' > "\$js"
+exit $2
+SH
+  chmod +x "$w/$1"
+}
+for gx in 0 1 2; do
+  for report in 'not json' '' '-'; do
+    fake_grype_rc grype-unreadable "$gx" "$OKCDX" "$report"
+    for expect in "" "$CFG" sha256:other; do
+      out="$(EXPECT_IMAGE_ID=$expect bash "$(gsc "$w/grype-unreadable")" "sbom:$w/does-not-matter.json" unreadable 2>&1)"; rc=$?
+      [ "$rc" -eq 2 ] && ok "grype: an unreadable report ('$report'), grype exit $gx, expected image ID '${expect:0:9}': exit 2" \
+        || bad "grype: an unreadable report ('$report'), grype exit $gx, expected image ID '${expect:0:9}' (rc $rc, want 2)" "$out"
+    done
+  done
+done
+
+# a package counts only when its purl is pkg: and a non-empty type, a slash, and a non-empty rest
+for purl in 'pkg:' 'pkg:apk' 'pkg:/x' 'pkg:apk/' 'pkg:apk/wolfi/x@1'; do
+  fake_grype grype-purl "{\"components\":[{\"type\":\"library\",\"name\":\"x\",\"purl\":\"$purl\"}],\"vulnerabilities\":[]}" "$OKJSON"
+  out="$(bash "$(gsc "$w/grype-purl")" "sbom:$w/does-not-matter.json" purl 2>&1)"; rc=$?
+  if [ "$purl" = pkg:apk/wolfi/x@1 ]; then want=0 count=1; else want=2 count=0; fi
+  [ "$rc" -eq "$want" ] && grep -q "purl: $count packages" <<<"$out" \
+    && ok "grype: the purl '$purl' counts as $count package(s), exit $want" || bad "grype: the purl '$purl' (rc $rc, want $want)" "$out"
+done
 
 echo "----"
 echo "vex-both-scanners: ${pass} passed, ${fail} failed"
