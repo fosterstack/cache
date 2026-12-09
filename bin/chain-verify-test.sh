@@ -1053,6 +1053,9 @@ if W:
         rb = {"apiVersion": "0.0.1", "kind": "dsse", "spec": {"envelopeHash": {"algorithm": "sha256", "value": hashlib.sha256(env_text.encode()).hexdigest()},
               "payloadHash": {"algorithm": "sha256", "value": hashlib.sha256(body).hexdigest()},
               "signatures": [{"signature": env["signatures"][0]["sig"], "verifier": canon_verifier(prop["verifiers"][0])}]}}
+        if MODE == "wrongenv":      # H1: the envelopeHash is of other text
+            rb["spec"]["envelopeHash"]["value"] = hashlib.sha256(env_text.encode() + b" ").hexdigest()
+        if MODE == "noenv": del rb["spec"]["envelopeHash"]      # H1: a body with no envelopeHash
         cb = b64(json.dumps(rb, sort_keys=True, separators=(",", ":")).encode())
         rder = sh("pkey", "-pubin", "-in", W + "/rekor.pub", "-outform", "DER")
         log_id = hashlib.sha256(rder).hexdigest()
@@ -1908,6 +1911,10 @@ rc=0; run sign --check --items "$work/items.json" --build-record "$work/build_co
   --policy "$work/policy.json" --digests "$work/digests.json" --out "$work/sd/f1-control" || rc=$?
 [ "$rc" = 0 ] && [ -s "$work/sd/f1-control/provenance.json" ] && ok "F1 control: the honest fakes (KMS signs the statement Sign built, Rekor answers for it) are accepted and the provenance is written" || bad "F1 control: the honest sign failed (exit $rc; $(head -c 200 "$work/err" | tr '\n' ' '))"
 [ "$POSTSIGN" = 14 ] && ok "F1/I1 control: KMS WAS asked to sign in each of the four cases above" || bad "F1/I1 KMS was asked to sign in only $((POSTSIGN - 10)) of the four cases"
+# H1: Rekor v1.5.3 writes spec.envelopeHash (sha256 of the posted envelope text); a body with a wrong
+# envelopeHash, or with none, is refused
+expect_postsign_refuse "H1 a Rekor entry with a wrong envelopeHash is refused" "another envelope" wrongenv reason
+expect_postsign_refuse "H1 a Rekor entry body with no envelopeHash is refused" "no readable dsse body" noenv reason
 
 # 001-AC2: --out must not exist yet. Sign creates it and, on a refusal, removes only what it created; an existing
 # path (., a directory, a file, a symlink) is a usage error before anything runs: nothing deleted, nothing written, KMS never asked to sign

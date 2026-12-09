@@ -531,7 +531,9 @@ def verify_record(pol, stage, rec_path, tmp, rekor_path=None):
 # decimal strings; logId.keyId and canonicalizedBody are base64; inclusionPromise.signedEntryTimestamp is the log's
 # signature).
 # Its body is a Rekor `dsse` 0.0.1 entry:
-# {"apiVersion","kind":"dsse","spec":{"payloadHash","signatures":[{"signature","verifier"}]}}.
+# {"apiVersion","kind":"dsse","spec":{"envelopeHash","payloadHash","signatures":[{"signature","verifier"}]}}.
+# Read 2026-12-09 at sigstore/rekor v1.5.3, pkg/types/dsse/v0.0.1/entry.go:342-351 and Canonicalize (:371-393): the
+# canonical body carries payloadHash (sha256 of the decoded payload) and envelopeHash (sha256 of the posted envelope).
 # For a key signature the verifier is the base64 PEM of the PUBLIC KEY, so the entry is bound to the manifest's KMS key,
 # not to a
 # certificate. The signed entry timestamp is the log's ECDSA signature over the canonical JSON {body, integratedTime,
@@ -1365,9 +1367,12 @@ def kms_rekor_entry(config_path, pub_path, digest_hex, sig, rekor_pem):
 
 
 def rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes):
-    """The dsse 0.0.1 twin of rekor_entry_check: one tlogEntries item is a Rekor entry for THIS envelope: its canonicalized body is a dsse 0.0.1 whose envelopeHash is the sha256 of the envelope text posted, whose
-    payloadHash is the sha256 of the statement's bytes, whose one signature is the one made and whose verifier is the release public key (base64 of the PEM), and it carries a logIndex and an integratedTime.
-    Returns None or the reason it is not. UNVERIFIED against a real Rekor v1.5.3: the canonical body shape is the one the suite's stub writes (the envelopeHash of the text posted is read from the stub)."""
+    """The dsse 0.0.1 twin of rekor_entry_check: one tlogEntries item is a Rekor entry for THIS envelope: its
+    canonicalized body is a dsse 0.0.1 whose envelopeHash is the sha256 of the envelope text posted, whose payloadHash
+    is the sha256 of the statement's bytes, whose one signature is the one made and whose verifier is the release
+    public key (base64 of the PEM), and it carries a logIndex and an integratedTime. The body shape is the one Rekor
+    v1.5.3 writes (pkg/types/dsse/v0.0.1/entry.go:342-351, read 2026-12-09).
+    Returns None or the reason it is not."""
     why = rekor_item_numbers_why(item)
     if why:
         return why
