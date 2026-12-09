@@ -254,7 +254,7 @@ jobs:
             --agent "python3 bin/persona-uat-agent.py" --allow-listen 5000
 
       - name: run the container-debugging commands of the README and docs/docker-deploy.md against the candidate
-        # The docs' commands without -t (the runner has no tty); docker debug without its plugin is "not run".
+        # The docs' commands without -t (the runner has no tty).
         if: ${{ !cancelled() && steps.copy.outcome == 'success' && inputs.start != 'main'
           && vars.PERSONA_UAT_ENABLED == 'true' }}
         env:

@@ -5,8 +5,7 @@ on:
   push:
     branches: ['**', '!release-merge-tmp/**']
 
-# A newer push cancels the older run of a feature, bugfix or Dependabot branch; the other branches' runs are never
-# cancelled, and a shared group would drop the middle pending run, so each has its own.
+# A shared group would drop the middle pending run, so each never-cancelled branch has its own.
 concurrency:
   group: >-
     ci-${{ (github.ref_name == 'develop' || github.ref_name == 'main' || startsWith(github.ref_name, 'release/')
@@ -40,7 +39,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # The one Go of the job, from PATH.
       # Runner lists read 2026-12-09, Cached Tools, Go 1.25.14, 1.26.11, 1.27.4: ubuntu-24.04
       # image 20261129.29.1 and ubuntu-24.04-arm image 20261129.199.1. go.mod names 1.27.4.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
