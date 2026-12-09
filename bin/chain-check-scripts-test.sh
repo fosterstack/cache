@@ -1442,7 +1442,7 @@ gvfips="$gvt/build/melange-fips.yaml"
 sed -i.bak 's#^      export GOFIPS140=.*#      export GOFIPS140=v1.1.0#' "$gvfips"; rm -f "$gvt"/build/*.bak
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
 gvf=$(grep '^goenv ' "$work/gvlog" | sed -e 's/.*GOFIPS140=//' | sort | tr '\n' ' ')
-if [ "$rc" = 0 ] && [ "$gvf" = "unset unset v1.1.0 v1.1.0 " ]; then
+if [ "$rc" = 0 ] && [ "$gvf" = "unset unset unset v1.1.0 v1.1.0 " ]; then
   ok "G the FIPS runs get the recipe's GOFIPS140 (v1.1.0), the ./... runs none"
 else bad "G GOFIPS140 was not the recipe's: rc=$rc [$gvf] $out"; fi
 gv_recipes
