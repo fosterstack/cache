@@ -53,7 +53,6 @@ root_=$PWD
 "$PY3" -I -B bin/build-apk-helper.py baselayout-check-args "$(uname -s)" "$(uname -m)" "$@" >/dev/null
 src=$("$PY3" -I -B bin/build-apk-helper.py baselayout-arg src "$@")
 arch=$("$PY3" -I -B bin/build-apk-helper.py baselayout-arg arch "$@")
-version=$("$PY3" -I -B bin/build-apk-helper.py baselayout-arg version "$@")
 apkver=$("$PY3" -I -B bin/build-apk-helper.py baselayout-arg apkver "$@")
 build_date=$("$PY3" -I -B bin/build-apk-helper.py baselayout-arg build-date "$@")
 repo=$("$PY3" -I -B bin/build-apk-helper.py baselayout-arg repo "$@")

@@ -87,7 +87,6 @@ def scan(d):
     if not os.path.isdir(d) or os.path.islink(d):
         die("%s is not a directory" % d, 1)
     for root, dirs, files in os.walk(d):
-        dirs.sort()
         for n in sorted(dirs):
             p = os.path.join(root, n)
             rel = os.path.relpath(p, d)
@@ -201,9 +200,10 @@ def cmd_pack(a):
         digest = put(layout, data)
         layers.append({"mediaType": M_FILE, "digest": digest, "size": len(data),
                        "annotations": {T_TITLE: rel, T_VERSION: m.group(2) if m else "", T_SHA: digest[7:]}})
-    config = put(layout, canon({"schema": 1, "files": [x["annotations"][T_TITLE] for x in layers]}))
+    config_bytes = canon({"schema": 1, "files": [x["annotations"][T_TITLE] for x in layers]})
+    config = put(layout, config_bytes)
     manifest = {"schemaVersion": 2, "mediaType": M_MANIFEST,
-                "config": {"mediaType": M_CONFIG, "digest": config, "size": len(canon({"schema": 1, "files": [x["annotations"][T_TITLE] for x in layers]}))},
+                "config": {"mediaType": M_CONFIG, "digest": config, "size": len(config_bytes)},
                 "layers": layers}
     raw = canon(manifest)
     md = put(layout, raw)
@@ -261,8 +261,9 @@ def cmd_unpack(a):
             die("unsafe layer name %r" % name, 1)
         if name in got:
             die("%s appears twice in the artifact" % name, 1)
-        if h != str(ld)[7:] or h != sha(blob(layout, ld)):
+        if h != str(ld)[7:]:
             die("%s: the layer does not match its sha256 annotation" % name, 1)
+        blob(layout, ld)    # refuses bytes that do not hash to the digest
         got[name] = h
     # the artifact must be exactly the pointer's list before anything is written
     bad = ["missing: %s" % n for n in sorted(set(want) - set(got))] + ["extra: %s" % n for n in sorted(set(got) - set(want))] \
