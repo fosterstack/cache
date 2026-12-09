@@ -2503,10 +2503,10 @@ HOST = "refusing to build %s on a %s host: each architecture builds natively on 
 check("check-args: aarch64 on an x86_64 host", 2, HOST % ("aarch64", "x86_64"), arch="aarch64")
 check("check-args: x86_64 on an aarch64 host", 2, HOST % ("x86_64", "aarch64"), m="aarch64")
 check("check-args: x86_64 on an unknown host is named as uname says", 2, HOST % ("x86_64", "riscv64"), m="riscv64")
-SDE_DIGITS = "SOURCE_DATE_EPOCH must hold digits (the commit time, at most 12 digits)"
+SDE_BAD = "SOURCE_DATE_EPOCH %s is not a date (the commit time in seconds: at most 12 digits)"
 for v in (None, "", "yesterday", "12 3", "1234567890123", "-5"):
-    check("check-args: SOURCE_DATE_EPOCH %r" % v, 2, SDE_DIGITS, env={"SOURCE_DATE_EPOCH": v})
-check("check-args: twelve digits that are not a date", 2, "SOURCE_DATE_EPOCH 999999999999 is not a date",
+    check("check-args: SOURCE_DATE_EPOCH %r" % v, 2, SDE_BAD % (v or ""), env={"SOURCE_DATE_EPOCH": v})
+check("check-args: twelve digits that are not a date", 2, SDE_BAD % "999999999999",
       env={"SOURCE_DATE_EPOCH": "999999999999"})
 check("check-args: the epoch 0 is a date", 0, "build", env={"SOURCE_DATE_EPOCH": "0"})
 check("check-args: the release signing key", 2,
@@ -2559,7 +2559,7 @@ STEPS = [
     ("arch", dict(arch="amd64"), {}, None, ARCH % "amd64"),
     ("host", {}, {}, "aarch64", HOST % ("x86_64", "aarch64")),
     ("version", dict(version="v0.3.0"), {}, None, VERSION % "v0.3.0"),
-    ("epoch", {}, {"SOURCE_DATE_EPOCH": "x"}, None, SDE_DIGITS),
+    ("epoch", {}, {"SOURCE_DATE_EPOCH": "x"}, None, SDE_BAD % "x"),
     ("release key", {}, {"RELEASE_KMS_KEY_REF": "k"}, None,
      "the release signing key must not be in a build's environment (RELEASE_KMS_KEY_REF is defined)"),
     ("GOPROXY", {}, {"GOPROXY": "x"}, None, GOPROXY),
@@ -2586,7 +2586,7 @@ for _, o, e, _, _ in reversed(date_chain):
     env.update(e)
 env["SOURCE_DATE_EPOCH"] = "999999999999"
 check("check-args order: a bad epoch date comes before the release key and all after it", 2,
-      "SOURCE_DATE_EPOCH 999999999999 is not a date", env=env, **over)
+      SDE_BAD % "999999999999", env=env, **over)
 
 # ---- arg: the values the script reads from its options
 link = T + "/link"
@@ -2706,8 +2706,8 @@ for v in ("0", "123456789012"):
     check("check-args: SOURCE_DATE_EPOCH %r is accepted" % v, 0, "build", env={"SOURCE_DATE_EPOCH": v})
 for v in ("", "1234567890123", "12a", "-1", " 1", "\u0661\u0662\u0663", "1\n"):
     rc, _, err = helper(["check-args", "Linux", "x86_64"] + argv(), {"SOURCE_DATE_EPOCH": v})
-    named = rc == 2 and err.startswith(P + "SOURCE_DATE_EPOCH")
-    print("ok check-args: SOURCE_DATE_EPOCH %a is refused naming it" % v if named else
+    named = rc == 2 and err == P + SDE_BAD % v + "\n"
+    print("ok check-args: SOURCE_DATE_EPOCH %a is refused with the one message" % v if named else
           "FAIL check-args: SOURCE_DATE_EPOCH %a: exit %r stderr %r" % (v, rc, err))
     rc, out_, _ = helper(["arg", "build-date"] + argv(), {"SOURCE_DATE_EPOCH": v})
     print("ok arg build-date: epoch %a gives no date" % v if out_.strip() == "" else
