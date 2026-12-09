@@ -3,8 +3,8 @@ name: CI
 # Runs on every push except the release merge's throwaway branches: a check belongs to a commit, so the run of a pull
 # request's latest commit satisfies the pull request. A push that brings no new commit (a new branch, or a tip pushed
 # again) has an empty `commits` list in GitHub's push payload and is skipped.
-# `build`, one per chip, holds the checks of main's old rule set as steps and builds the chip's apks; `candidate`
-# assembles, scans and pushes the image; `ci`, one per chip, is the required check and is red unless both are green.
+# `ci`, one per chip, holds the checks of main's old rule set as steps and builds the chip's apks; `candidate`
+# assembles, scans and pushes the image.
 # lint, govulncheck and CodeQL run on amd64 only.
 on:
   push:
@@ -30,8 +30,8 @@ jobs:
   # The FIPS run is a second run of every test, on purpose: GOFIPS140 selects Go's validated cryptographic module at
   # build time and GODEBUG=fips140=only makes it refuse any non-approved algorithm at run time, which proves the paths
   # the tests run; the depguard crypto allowlist covers the static side.
-  build:
-    name: build (${{ matrix.chip }})
+  ci:
+    name: ci (${{ matrix.chip }})
     if: join(github.event.commits.*.id, '') != ''
     runs-on: ${{ matrix.runner }}
     strategy:
@@ -230,9 +230,10 @@ jobs:
   # release), then pushed to the private package with its git tag. A finding blocks at any severity, the published VEX
   # document the only exception; a scanner that cannot run is a failure, never a clean pass. A Dependabot push gets a
   # read-only token, so its candidate is built and scanned and not pushed.
+  # both chips' apks meet here; each chip builds on its own runner and a leg cannot wait for the other.
   candidate:
     name: candidate
-    needs: build
+    needs: ci
     if: join(github.event.commits.*.id, '') != '' && github.ref_name != 'main'   # main never builds
     runs-on: ubuntu-24.04
     permissions:
@@ -376,25 +377,3 @@ jobs:
             have=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$v" --jq .object.sha)
             [ "$have" = "$GITHUB_SHA" ] || { echo "tag $v exists at $have, not $GITHUB_SHA" >&2; exit 1; }
           fi
-
-  # The required check of the merge: one per chip, green only when the chip's build and the candidate's scans are.
-  # Nothing runs here but the verdict. main never builds a candidate.
-  ci:
-    name: ci (${{ matrix.chip }})
-    needs: [build, candidate]
-    if: ${{ always() && join(github.event.commits.*.id, '') != '' }}
-    runs-on: ubuntu-24.04
-    strategy:
-      fail-fast: false
-      matrix:
-        chip: [amd64, arm64]
-    steps:
-      - name: the build and the candidate's scans are green
-        env:
-          BUILD: ${{ needs.build.result }}
-          CANDIDATE: ${{ needs.candidate.result }}
-          BRANCH: ${{ github.ref_name }}
-        run: |
-          want=success; [ "$BRANCH" != main ] || want=skipped
-          [ "$BUILD" = success ] || { echo "::error::the build is ${BUILD}" >&2; exit 1; }
-          [ "$CANDIDATE" = "$want" ] || { echo "::error::the candidate is ${CANDIDATE}, not ${want}" >&2; exit 1; }

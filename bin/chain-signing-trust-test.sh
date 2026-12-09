@@ -45,10 +45,12 @@ def mutate(wfs, how):
     jobs = w["release.yml"]["jobs"]
     extra = {"runs-on": "ubuntu-24.04", "environment": "sign", "permissions": {"id-token": "write"}, "env": {"AWS_ROLE_ARN": "arn:aws:iam::1:role/fosterstack-cache-release-signing"}, "steps": []}
     if how == "build-job-signs":
-        jobs["build"]["permissions"] = {"id-token": "write"}
-        jobs["build"]["env"] = dict(jobs["build"].get("env") or {}, AWS_ROLE_ARN="x")
+        for b in ("build-arm64", "build-amd64"):
+            jobs[b]["permissions"] = {"id-token": "write"}
+            jobs[b]["env"] = dict(jobs[b].get("env") or {}, AWS_ROLE_ARN="x")
     elif how == "build-job-in-sign":
-        jobs["build"]["environment"] = "sign"
+        for b in ("build-arm64", "build-amd64"):
+            jobs[b]["environment"] = "sign"
     elif how == "fifth-job-in-release-yml":
         jobs["extra"] = extra
     elif how == "job-of-another-file":
@@ -70,7 +72,9 @@ def mutate(wfs, how):
     elif how == "verify-in-sign":
         jobs["verify"] = dict(extra, permissions={"contents": "read"}, env={})
     elif how == "workflow-level-token":
-        w["ci.yml"]["jobs"]["build"].pop("permissions", None)   # the per-chip job build of ci.yml has a block of its own (CodeQL's upload); without it the job inherits the workflow's
+        # the per-chip job ci of ci.yml has a block of its own (CodeQL's upload);
+        # without it the job inherits the workflow's
+        w["ci.yml"]["jobs"]["ci"].pop("permissions", None)
         w["ci.yml"]["permissions"] = {"id-token": "write"}; w["ci.yml"]["env"] = {"AWS_ROLE_ARN": "arn:aws:iam::1:role/fosterstack-cache-release-signing"}
     return w
 
