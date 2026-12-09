@@ -56,7 +56,7 @@ spec:
     type: Recreate
 ```
 
-To upgrade, set the new tag or digest as the Deployment's `image` and apply the Deployment.
+To upgrade, keep the Deployment's `image` as the full reference to our image and change only its tag (`ghcr.io/fosterstack/cache:vX.Y.Z`) or digest (`ghcr.io/fosterstack/cache@sha256:...`) to the new one, then apply the Deployment.
 
 The default rolling update starts the new pod before the old one stops. If the new pod starts while the old one still holds the lock, it exits after 5 seconds, and its log shows `fscache: fatal` with `open metadata store: metadata: open: timeout`.
 
