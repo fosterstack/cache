@@ -226,7 +226,7 @@ case_ r5-called-local       bad new_job promote.yml "    uses: ./.github/workflo
 case_ r5-called-remote      bad new_job promote.yml "    uses: fosterstack/cache/.github/workflows/CI.yml@main"
 case_ r5-composite-action   bad composite
 # R6: a second packages holder, a registry secret elsewhere, a second sign job
-case_ r6-second-packages    bad yaml_edit ci.yml "d['jobs']['build']['permissions'] = {'packages': 'write'}"
+case_ r6-second-packages    bad yaml_edit ci.yml "d['jobs']['ci']['permissions'] = {'packages': 'write'}"
 case_ r6-write-all          bad new_job promote.yml "    permissions: write-all\n$STEP"
 case_ r6-dockerhub-token    bad new_job promote.yml "$(sec DOCKERHUB_TOKEN)"
 case_ r6-sign-elsewhere     bad new_job promote.yml "    environment: sign\n$STEP"

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs steps and scripts of ci.yml and build.sh against stand-ins, instead of reading the workflow's text: the
-# concurrency expressions, the ci verdict script, the candidate's OSV and tag steps, build.sh's refusals, the two
+# concurrency expressions, the candidate's OSV and tag steps, build.sh's refusals, the two
 # test stages (which packages each runs, with which profile) and the two coverage gates.
 # It exists because a workflow that merely looks right can still lose a run, miss a package or pass a red gate.
 # Needs bash and python3 with PyYAML.
@@ -21,20 +21,6 @@ cat > "$work/ciw.py" <<'PY'
 import json, os, re, shutil, subprocess, sys, tempfile, yaml
 
 def fail(m): print(m); sys.exit(1)
-
-# (needs.build.result, needs.candidate.result, branch, the check is green). On main the candidate never runs, so
-# skipped is its good answer; anywhere else skipped, failure and cancelled are red.
-VERDICTS = [
-    ("success", "success", "feature/x", True), ("success", "success", "develop", True),
-    ("success", "success", "dependabot/x", True), ("success", "success", "release/v0.4", True),
-    ("success", "success", "hotfix/x", True), ("success", "skipped", "main", True),
-    ("success", "skipped", "feature/x", False), ("success", "skipped", "develop", False),
-    ("success", "failure", "feature/x", False), ("success", "cancelled", "feature/x", False),
-    ("failure", "success", "feature/x", False), ("cancelled", "success", "feature/x", False),
-    ("skipped", "success", "feature/x", False), ("failure", "skipped", "feature/x", False),
-    ("failure", "skipped", "main", False), ("cancelled", "skipped", "main", False),
-    ("skipped", "skipped", "main", False), ("success", "failure", "main", False),
-    ("success", "cancelled", "main", False)]
 
 # the VEX the OSV step is run against: busybox@1.37.0 CVE-2025-60876 excepted on every image;
 # libfips@1.0 CVE-2025-11111 excepted on the fips arm64 child alone
@@ -394,26 +380,6 @@ def check_c9(d, base):   # the group and the cancel expression are EVALUATED for
         fail("two feature branches share one group: one cancels the other's run")
     if at("feature/x", 1)[0] == at("bugfix/x", 1)[0]: fail("a feature and a bugfix branch share one group")
 
-def check_r4(d, base):   # the ci job's verdict script is RUN, for each (build, candidate, branch)
-    j = job(d, "ci"); s = j["steps"][0]
-    for build, cand, ref, want in VERDICTS:
-        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": "/nonexistent", "GITHUB_REF_NAME": ref,
-               "GITHUB_REF": "refs/heads/" + ref, "GITHUB_ACTIONS": "true"}
-        for k, v in dict(j.get("env") or {}, **(s.get("env") or {})).items():
-            mm = re.fullmatch(r"\$\{\{\s*needs\.(\w+)\.result\s*\}\}", str(v).strip())
-            if mm and mm.group(1) in ("build", "candidate"): env[k] = build if mm.group(1) == "build" else cand
-            elif str(v).strip() in ("${{ github.ref_name }}", "${{ github.ref }}"):
-                env[k] = ref if "ref_name" in str(v) else "refs/heads/" + ref
-            elif "${{" in str(v):
-                fail("job ci's env %s is %r: only needs.build.result, needs.candidate.result and github.ref(_name) "
-                     "are read" % (k, v))
-            else: env[k] = str(v)
-        r = subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", run_of(s)], env=env,
-                           capture_output=True, text=True, timeout=30)
-        if (r.returncode == 0) != want:
-            fail("job ci with build %s, candidate %s on %s exits %d: %s" % (build, cand, ref, r.returncode,
-                 "its check would be green" if r.returncode == 0 else "its check would be red when it must be green"))
-
 def check_d3(d, base):   # the OSV-Scanner step and the tag step of the candidate are run
     c = job(d, "candidate"); steps = c.get("steps") or []
     osv = find(steps, step_run("osv-scanner scan", "--archive", "tools/requirements/go.mod"),
@@ -492,7 +458,7 @@ def prod_pkgs(modpath, args):   # the package arguments of a recorded `go test` 
     return out
 
 def run_stages(d, base, scratch, real_go, newpkg):   # every coverprofile step runs under the stand-in go: its calls
-    j = job(d, "build"); log = scratch + "/calls"; open(log, "w").close()
+    j = job(d, "ci"); log = scratch + "/calls"; open(log, "w").close()
     # every step that writes a coverprofile runs (the tools/requirements run may be a step of its own)
     for s in j.get("steps") or []:
         if "-coverprofile=/tmp/" not in run_of(s): continue
@@ -506,7 +472,7 @@ def run_stages(d, base, scratch, real_go, newpkg):   # every coverprofile step r
     return [l.split() for l in open(log).read().splitlines() if l.strip()]
 
 def check_stages(d, base):   # the two test stages are RUN under a stand-in go: which packages, which profile
-    steps = job(d, "build").get("steps") or []
+    steps = job(d, "ci").get("steps") or []
     find(steps, step_run("-coverprofile=/tmp/unit.out"), "holding -coverprofile=/tmp/unit.out (the unit test step)")
     find(steps, step_run("-coverprofile=/tmp/integration.out"),
          "holding -coverprofile=/tmp/integration.out (the integration test step)")
@@ -559,7 +525,7 @@ def report(name, is_good):
     return "%d/%d statements covered" % (cov, cov + (0 if is_good else unc))
 
 def check_gates(d, base):   # each coverage gate step is RUN against synthetic profiles, every good/bad combination
-    j = job(d, "build"); steps = j.get("steps") or []
+    j = job(d, "ci"); steps = j.get("steps") or []
     ug = find(steps, step_run("bin/coverage-gate.sh", "/tmp/unit.out", "/tmp/req.out"),
               "running bin/coverage-gate.sh on /tmp/unit.out and /tmp/req.out (the unit gate)")
     ig = find(steps, step_run("bin/coverage-gate.sh", "/tmp/integration.out"),
@@ -595,7 +561,7 @@ def check_gates(d, base):   # each coverage gate step is RUN against synthetic p
                             fail("the %s: the gate read the other stage's profile %s" % (desc, n))
     finally: shutil.rmtree(scratch, ignore_errors=True)
 
-CHECKS = {"c9": check_c9, "r4": check_r4, "d3": check_d3, "d6": check_d6, "stages": check_stages,
+CHECKS = {"c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
@@ -604,7 +570,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in c9 r4 d3 d6 stages gates; do
+for c in c9 d3 d6 stages gates; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 

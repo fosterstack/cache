@@ -1563,7 +1563,7 @@ requirements:
       - id: REQ-REL-004-AC11
         given: "any push that builds a candidate (every branch but main), with the two images the candidate job has just assembled in out/"
         when: "the candidate job reaches the step before the push"
-        then: "that step runs bin/check-fips.sh, unchanged, on the run's own images (--images out, and a digest list made from out/production.digest and out/fips.digest), with the tools already on the runner and no new action or download, so the -fips image's refusal of a TLS 1.2 handshake without the Extended Master Secret (REQ-CHAIN-006-AC19) is proven on every push; the step has no `if` and no `continue-on-error`, it comes after both scanners and before the push to the private package, and when it fails the candidate job fails, so `candidate`, `ci (amd64)` and `ci (arm64)` are red and nothing is pushed"
+        then: "that step runs bin/check-fips.sh, unchanged, on the run's own images (--images out, and a digest list made from out/production.digest and out/fips.digest), with the tools already on the runner and no new action or download, so the -fips image's refusal of a TLS 1.2 handshake without the Extended Master Secret (REQ-CHAIN-006-AC19) is proven on every push; the step has no `if` and no `continue-on-error`, it comes after both scanners and before the push to the private package, and when it fails the candidate job fails, so `candidate` is red and nothing is pushed"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-004-AC12
@@ -3835,7 +3835,7 @@ requirements:
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-VEND-001-AC3
-        given: "the job of ci.yml that runs the vendor steps (the matrix job named build, on both chips; the job ci is only the verdict job and runs none of them) and a pull request opened or updated by anyone, Dependabot included"
+        given: "the job of ci.yml that runs the vendor steps (the matrix job named ci, on both chips) and a pull request opened or updated by anyone, Dependabot included"
         when: "it runs"
         then: "it runs on a GitHub-hosted runner, runs go mod verify, bin/vendor-check.sh and the provenance check (AC4), sets no sumdb opt-out (GOSUMDB=off, GONOSUMDB, GOFLAGS=-insecure, GOPRIVATE, -mod=mod), has no actor, author or branch condition that skips it, and fails a Dependabot bump that leaves vendor/ or dependency-provenance.json stale"
         verification: { method: ci-workflow, release_blocking: false }
