@@ -61,7 +61,9 @@ jobs:
       - name: vendor/ is what go mod vendor regenerates
         run: bash bin/vendor-check.sh
       - name: dependency-provenance.json matches vendor/ and go.sum
-        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json
+        run: >-
+          python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum
+          --provenance dependency-provenance.json
       - name: go vet
         run: go vet ./...
       - name: static build (CGO_ENABLED=0)
