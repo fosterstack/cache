@@ -95,9 +95,22 @@ def add_turn(messages, act, turn, text):
     messages.append(dict({"role": "user", "content": text}, **({"tool_use_id": turn["tool_use_id"]} if turn else {})))
 
 
+def case1(text):
+    """a finding the agent itself makes: it always blocks"""
+    return {"kind": "break", "case": 1, "text": text}
+
+
+def ok_finding(f):
+    if not isinstance(f, dict) or not isinstance(f.get("text"), str) or not f["text"].strip():
+        return False
+    if f.get("kind") == "info":
+        return sorted(f) == ["kind", "text"]
+    c = f.get("case")
+    return f.get("kind") == "break" and sorted(f) == ["case", "kind", "text"] and type(c) is int and c in (1, 2, 3)
+
+
 def valid_findings(fs):
-    return (isinstance(fs, list) and all(isinstance(f, dict) and sorted(f) == ["kind", "text"] and f["kind"] in ("blocking", "friction")
-                                         and isinstance(f["text"], str) for f in fs))
+    return (isinstance(fs, list) and all(isinstance(f, dict) and ok_finding(f) for f in fs))
 
 
 class Provider:
@@ -243,14 +256,16 @@ def open_stream(path):
 def system_prompt(req):
     return "\n".join([
         "You are a simulated customer doing an acceptance test of a software product, in the role described below.",
-        "You may use only the public documentation in your working directory (README.md and the docs) and the product's running endpoint. "
+        "The public documentation in your working directory (README.md and the docs) is a reference you may read, "
+        "not the test; use the product's running endpoint. "
         "Do not clone the repository, do not read its source, do not look for internal documents: a real customer cannot.",
-        "Follow the documentation as written, step by step, with shell commands. Each command runs in a fresh minimal container whose "
+        "Use shell commands. Each command runs in a fresh minimal container whose "
         "working directory is /work (your documentation) on your private network, where the endpoint and tool endpoints below are reachable by the names given.",
         "Every turn ends with a call to the `act` tool, and with nothing after it. Its input is one JSON object. To run a command: {\"action\": \"shell\", \"tool\": \"shell\", \"command\": \"<sh command>\"}. "
         "To run another tool (cosign, kubectl, gradle, maven) give its args as a list: {\"action\": \"shell\", \"tool\": \"cosign\", \"args\": [\"version\"]}. "
         "For gradle and maven the FIRST element of args is the program (\"gradle\", \"mvn\"); for cosign and kubectl it is the subcommand. ",
-        "When you are done: {\"action\": \"finish\", \"findings\": [{\"kind\": \"blocking\" or \"friction\", \"text\": \"<what happened>\"}]}.",
+        "When you are done: {\"action\": \"finish\", \"findings\": [{\"kind\": \"break\", \"case\": 1|2|3, "
+        "\"text\": \"...\"} or {\"kind\": \"info\", \"text\": \"...\"}]}.",
         "Each command's result comes back with its exit status, stdout and stderr. Report only what you observed, quoting the failing step.",
         "",
         "Your role and task:",
@@ -355,13 +370,15 @@ def main():
                     note("[finish] %s" % json.dumps(findings))
                 else:
                     ended = "budget"
-                    findings = [{"kind": "blocking", "text": "the persona did not finish within its budget (%d tokens): its findings so far were lost" % req["token_budget"]}]
+                    findings = [case1("the persona did not finish within its budget (%d tokens): "
+                                      "its findings so far were lost" % req["token_budget"])]
                     note("[no finish within the budget]")
                 break
             if steps >= a.max_steps:
                 note("[step limit reached]")
                 ended = "steplimit"
-                findings = [{"kind": "blocking", "text": "the persona did not finish: the step limit (%d model calls) was reached" % a.max_steps}]
+                findings = [case1("the persona did not finish: the step limit (%d model calls) was reached"
+                                  % a.max_steps)]
                 break
             tokens, act, turn = call_provider(provider, req["model"], system, messages, a.provider_timeout)
             steps += 1
@@ -400,7 +417,7 @@ def main():
         findings = list(findings or [])
         # a pass must be earned: the persona ran something, and a clean finish needs an answer from the endpoint
         if ended == "finish" and shells == 0:
-            findings.append({"kind": "blocking", "text": "the persona finished without running a single shell action: nothing was exercised"})
+            findings.append(case1("the persona finished without running a single shell action: nothing was exercised"))
         out = {"findings": findings, "tokens": used, "transcript": scrub("\n".join(transcript) + "\n", req["model"]), "commands": [scrub(c, req["model"]) for c in commands], "actions": [dict(x, argv=[scrub(t, req["model"]) for t in x["argv"]]) for x in actions]}
     except Fail as e:
         if holder:

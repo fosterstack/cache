@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-UAT-001-AC1, REQ-UAT-001-AC3, REQ-UAT-001-AC4, REQ-UAT-001-AC5
+# proves: REQ-UAT-001-AC1, REQ-UAT-001-AC3, REQ-UAT-001-AC4, REQ-UAT-001-AC5, REQ-UAT-001-AC7, REQ-UAT-001-AC8
 # The persona UAT driver (owner ratified Oct 3 and Oct 4; ops/docs/ratify/2026-10-02-owner-load.md point 9; amendments 0215 and 0216: RESULTS STAY PRIVATE, FLAG
 # DON'T BLOCK), proved against a STUB agent and a recording `docker`, `kind`, `kubectl`, `openssl` and `gh`, so no model credential, container or GitHub call is
 # needed. Each case runs the real driver and inspects what it DID: which containers it started (the image by digest, the pinned CI tools only for the persona that
@@ -1513,13 +1513,13 @@ assert "diagnos" not in oc, ("AC5: the on-call text must not contain the words d
 assert "kubeconfig" in oc and "upgrade" in oc and "rollback" in oc, oc
 assert "and find and read the logs that show what the upgrade and the rollback did, and report what they say." in oc, ("AC5: the new log step", rows["on-call-engineer"])
 for p, text in rows.items():          # every persona is told how to classify what it finds, and what a doc step is
-    for w in ("broken behavior", "friction", "as written"):
+    for w in ("broken behavior", "info", "as written"):
         assert w in text.lower(), (p, w)
     low = text.lower()
     assert "these tools are not in the sandbox: gh, docker, jq" in low and "kubectl exec" in low, (p, "the missing tools are not named exactly")
-    assert "report each as friction, not as blocking" in low, (p, low[-700:])
+    assert "report each as info, not as a break" in low, (p, low[-700:])
     assert "never as a step that" not in low, (p, "a blanket exemption of documented steps is back")
-    assert "a step that can run in the sandbox is judged as written: if it fails, that is friction (information only)" in low, (p, "a failing documented step is friction now")
+    assert "a step that can run in the sandbox is judged as written: if it fails, that is info (information only)" in low, (p, "a failing documented step is info now")
 PY
 CASE="the environment limits are NAMED, once each, in the prompt and in the encrypted report header (advisor 0250/0207, step 8 round 2): (a) a foreground kubectl port-forward cannot be held across disposable actions, (b) no pre-seeded Jenkins job or credentials and no GitLab server or runner registration, (c) gh, docker, jq not in the sandbox and kubectl exec not permitted, (d) the provenance step needing GitHub's attestation store (gh attestation verify) cannot run; they are friction, never blocking; a step that CAN run is judged as written; the counter's attribution limit (3 seconds) is in every header too"
 check python3 - "$work/clean" "$(out clean)" <<'PY'
@@ -1531,7 +1531,7 @@ for p, t in rows.items():
     low = t.lower()
     for it in ITEMS:
         assert low.count(it) == 1, (p, it, low.count(it))
-    assert low.count("a step that can run in the sandbox is judged as written: if it fails, that is friction (information only)") == 1, p
+    assert low.count("a step that can run in the sandbox is judged as written: if it fails, that is info (information only)") == 1, p
     assert "metrics endpoint only" in rows["maven-jenkins-ci"].lower()
 import re
 for p in rows:
@@ -1541,7 +1541,7 @@ for p in rows:
     low = hdr[0].lower()
     for it in ITEMS:
         assert low.count(it) == 1, (p, "header", it, low.count(it))
-    assert "friction, never blocking" in low, hdr[0]
+    assert "info, never as a break" in low, hdr[0]
     lim = [l for l in r.splitlines() if l.startswith("Counter guarantee:")]
     assert len(lim) == 1, (p, lim)
     g = lim[0].lower()
@@ -1584,7 +1584,7 @@ assert [r["request"]["endpoint"] for r in rows] == ["http://endpoint:8080"] * 4,
 assert all(r["request"]["image"] == sys.argv[3] for r in rows)
 PY
 CASE="every container started is removed (rm -f) before the driver exits, even after a failure"
-run blockrm '{"maven-jenkins-ci":{"findings":[{"kind":"blocking","text":"x"}]}}' rc
+run blockrm '{"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,"text":"x"}]}}' rc
 check python3 - "$work/clean/docker.log" "$work/blockrm/docker.log" <<'PY'
 import sys
 for path in sys.argv[1:]:
@@ -1943,9 +1943,9 @@ i_inst, i_up, i_rb = low.index("install"), low.index("upgrade"), max(low.rfind("
 assert i_inst < low.index("0.2.2") and i_inst < i_up < i_rb < i_logs, ("order: install, upgrade, roll back, logs", t)
 assert low.rfind("0.2.2") > i_up, ("the rollback does not name 0.2.2", t)
 assert t.count(ref) >= 1 and "@sha256" not in t, "the image is named by the tag, never by a digest"
-for w in ("broken behavior", "friction", "as written"):
+for w in ("broken behavior", "info", "as written"):
     assert w in low, w
-assert "these tools are not in the sandbox: gh, docker, jq" in low and "report each as friction, not as blocking" in low, low[-700:]
+assert "these tools are not in the sandbox: gh, docker, jq" in low and "report each as info, not as a break" in low, low[-700:]
 PY
 CASE="rc: the on-call instruction matches what the cluster holds: the driver applied only Namespace, ServiceAccount, Role and RoleBinding (no workload) and ran no kubectl run/create/apply of a workload, so the instruction tells the persona to install 0.2.2 itself, claims nothing is already running, and names no image but <REPO>:rc and ghcr.io/fosterstack/cache:0.2.2"
 check python3 - "$work/rc3" "$work" "$IMG" <<'PY'
@@ -2022,23 +2022,23 @@ assert "never returns" in low or "does not return" in low or "never return" in l
 oc = m.INSTRUCTIONS["on-call-engineer"].lower()
 assert "logs -f" not in oc and "--kubeconfig" not in oc, oc
 PY
-CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is judged as written: if it fails, that is friction (information only), unless the failure is broken product behavior as listed below, which is blocking.'; it is still introduced as friction, not as blocking"
+CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is judged as written: if it fails, that is info (information only), unless the failure is broken product behavior as listed below, which is blocking.'; it is still introduced as friction, not as blocking"
 check python3 - "$work/rc3" "$driver" <<'PY'
 import importlib.util, json, sys
 rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
 sp = importlib.util.spec_from_file_location("drv", sys.argv[2]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
 E = "(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (v0.2.2)"
-END = ". A step that can run in the sandbox is judged as written: if it fails, that is friction (information only), unless the failure is broken product behavior as listed below, which is blocking. "
+END = ". A step that can run in the sandbox is judged as written: if it fails, that is info (information only), unless the failure is broken product behavior as listed below, which is a break. "
 assert len(rows) == 4 and E in m.ENV_LIMITS, (list(rows), m.ENV_LIMITS)
 for t in list(rows.values()) + [m.CLASSIFY]:
     assert t.count(E) == 1, t
     assert t.index(E) > t.index("(d) the provenance step that needs GitHub's attestation store"), t
     assert t.index(E) + len(E) == t.index(END), ("(e) is the last limit, then the closing sentence", t)
-    assert "(f)" not in t and "report each as friction, not as blocking" in t
+    assert "(f)" not in t and "report each as info, not as a break" in t
 for k, lim in zip("abcd", m.LIMITS[:4]):
     assert "(%s) %s" % (k, lim) in m.ENV_LIMITS, k
 PY
-CASE="docs are information only (owner, Dec 1-2): every persona's prompt and CLASSIFY say a finding is blocking ONLY for broken product behavior (the server exits or restarts, a request hangs, a 5xx answer, a GET returns other bytes than stored, stored data lost after a clean restart, a request served without valid credentials while auth is on, secrets or another key's data exposed), that a documented step failing as written and anything about wording, docs, links or friction is friction (information only), that a documented step failing because of one of those broken behaviors is still blocking (the documented-step rule never overrides the list, in the environment limits and in CLASSIFY), that blocking findings quote the commands and output; the old doc-step-blocks wording is gone"
+CASE="docs are information only (owner, Dec 1-2): every persona's prompt and CLASSIFY list as breaks ONLY broken product behavior (the server exits or restarts, a request hangs, a 5xx answer, a GET returns other bytes than stored, stored data lost after a clean restart, a request served without valid credentials while auth is on, secrets or another key's data exposed), that a documented step failing as written and anything about wording, docs, links or friction is information only, that a documented step failing because of one of those broken behaviors is still a break (the documented-step rule never overrides the list, in the environment limits and in CLASSIFY), that breaks quote the commands and output; the old doc-step-blocks wording is gone"
 check python3 - "$work/rc3" "$driver" <<'PY'
 import importlib.util, json, sys
 rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
@@ -2049,15 +2049,14 @@ BLOCKING = ("the server exits or restarts", "a request hangs", "a 5xx answer", "
 assert len(rows) == 4, list(rows)
 for name, t in list(rows.items()) + [("CLASSIFY", m.CLASSIFY)]:
     low = " ".join(t.lower().split())
-    assert "blocking only when" in low, (name, "blocking is limited to broken product behavior")
     for b in BLOCKING:
         assert b in low, (name, b)
     assert "a documented step that fails as written" in low, (name, "the doc step is named")
-    assert "is friction (information only)" in low, (name, "docs are information only")
-    assert "wording, docs, links or friction" in low, (name, "wording, docs and links are friction")
+    assert "(information only)" in low, (name, "docs are information only")
+    assert "wording, docs, links" in low, (name, "wording, docs and links are information")
     assert "unless the failure is broken product behavior" in low, (name, "environment limits: the broken-behavior list wins over the step rule")
     assert "unless what fails is one of the behaviors above" in low, (name, "CLASSIFY: the broken-behavior list wins over the step rule")
-    assert "quote the commands and output" in low, (name, "blocking findings quote commands and output")
+    assert "quote the commands and output" in low, (name, "breaks quote commands and output")
     assert "report nothing you did not observe" in low, name
     assert "fails as written (quote the step" not in low, (name, "old doc-step-blocks rule")
     assert "if it fails, that is blocking" not in low, (name, "old env-limits rule")
@@ -2278,7 +2277,7 @@ dels = [r for r in rows[i + 1:] if r["tool"] == "kind" and r["argv"][:2] == ["de
 assert len(dels) == 1 and dels[0]["argv"][dels[0]["argv"].index("--name") + 1] == name, rows
 assert not os.path.exists(c["kc"])
 PY
-for c in 'kindblock|{"on-call-engineer":{"findings":[{"kind":"blocking","text":"upgrade step fails"}]}}' 'kindcrash|{"on-call-engineer":{"crash":true}}' 'kindgarbage|{"on-call-engineer":{"raw_out":"not json"}}'; do
+for c in 'kindblock|{"on-call-engineer":{"findings":[{"kind":"break","case":1,"text":"upgrade step fails"}]}}' 'kindcrash|{"on-call-engineer":{"crash":true}}' 'kindgarbage|{"on-call-engineer":{"raw_out":"not json"}}'; do
   name=${c%%|*}; plan=${c#*|}
   run "$name" "$plan" rc
   CASE="kind ($name): the cluster is deleted and the admin kubeconfig removed whatever the persona's outcome"
@@ -2439,7 +2438,7 @@ PY
 seg_begin 7
 seg_on
 # --- AC1: broken behavior or a failing doc step fails the RC run ------------------------------------------------
-run blocking '{"maven-jenkins-ci":{"findings":[{"kind":"blocking","text":"docs/maven.md step 3 fails as written: 404"}]}}' rc
+run blocking '{"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,"text":"docs/maven.md step 3 fails as written: 404"}]}}' rc
 CASE="rc: a blocking finding fails the run"; check test "$rc" -ne 0
 CASE="the blocking persona's report says blocking and carries the finding"
 check grep -q 'VERDICT: blocking' "$(out blocking)/maven-jenkins-ci.report.md"
@@ -2465,8 +2464,8 @@ failclosed truncated    on-call-engineer    '{"raw_out":"{\"findings\": [], \"to
 failclosed empty-out    on-call-engineer    '{"raw_out":""}'
 failclosed findings-str gradle-platform-engineer '{"override":{"findings":"none"}}'
 failclosed kind-bad     gradle-platform-engineer '{"findings":[{"kind":"meh","text":"x"}]}'
-failclosed text-missing gradle-platform-engineer '{"findings":[{"kind":"friction"}]}'
-failclosed text-notstr  gradle-platform-engineer '{"findings":[{"kind":"friction","text":5}]}'
+failclosed text-missing gradle-platform-engineer '{"findings":[{"kind":"info"}]}'
+failclosed text-notstr  gradle-platform-engineer '{"findings":[{"kind":"info","text":5}]}'
 failclosed tokens-neg   maven-jenkins-ci         '{"override":{"tokens":-1}}'
 failclosed tokens-str   maven-jenkins-ci         '{"override":{"tokens":"many"}}'
 failclosed tokens-bool  maven-jenkins-ci         '{"override":{"tokens":true}}'
@@ -2657,7 +2656,7 @@ check test "$(reason_of rsnlast gradle-platform-engineer)" = "the agent failed (
 check test "$(reason_of rsnlast maven-jenkins-ci)" = "the agent failed (exit 7): the provider failed (exit 1): the reply holds no JSON action"
 check none_match 'FORGED|sk-abcdefghijklmnop|ghp_abcdefghij|Bearer|Errno|/etc/shadow|/srv/secret|echo ' "$work/rsnlast/stdout" "$work/rsnlast/stderr" "$work/rsnlast/summary.md"
 # a blocking finding: its text, the first or any other, stays in the encrypted report; the log has the fixed driver text
-run rsnfind '{"gradle-platform-engineer":{"findings":[{"kind":"friction","text":"FRICTION-FIRST"},{"kind":"blocking","text":"BLOCK-FIRST-LINE\nBLOCK-SECOND-LINE"},{"kind":"blocking","text":"BLOCK-OTHER"}]},"maven-jenkins-ci":{"findings":[{"kind":"blocking","text":"'"$(printf 'L%.0s' $(seq 300))"'"}]}}' rc
+run rsnfind '{"gradle-platform-engineer":{"findings":[{"kind":"info","text":"FRICTION-FIRST"},{"kind":"break","case":1,"text":"BLOCK-FIRST-LINE\nBLOCK-SECOND-LINE"},{"kind":"break","case":1,"text":"BLOCK-OTHER"}]},"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,"text":"'"$(printf 'L%.0s' $(seq 300))"'"}]}}' rc
 CASE="reason: a persona that ran and ended blocking shows the fixed driver text, never any finding's text"
 check publiclog rsnfind
 check test "$(reason_of rsnfind gradle-platform-engineer)" = "a blocking finding (see the encrypted report)" -a "$(reason_of rsnfind maven-jenkins-ci)" = "a blocking finding (see the encrypted report)"
@@ -2665,18 +2664,220 @@ check none_match 'FRICTION-FIRST|BLOCK-FIRST-LINE|BLOCK-SECOND-LINE|BLOCK-OTHER|
 
 seg_begin 8
 seg_on
+# --- AC7, AC8: a finding is a break with its case (1, 2 or 3) or info; the case decides the verdict ---------------
+# verdict: blocking if any break is of case 1 or 2; else reported if any break (all case 3); else info if any info;
+# else pass. A reported persona reads pass in the log and does not fail the run.
+B1='{"kind":"break","case":1,"text":"B1 PUT answered 500"}'
+B2='{"kind":"break","case":2,"text":"B2 restart lost the blob"}'
+B3='{"kind":"break","case":3,"text":"B3 a 40 MB key hangs"}'
+I1='{"kind":"info","text":"I1 the link is dead"}'
+# plan4 <gradle findings> <maven findings> <readme findings> <on-call findings>: a plan with one findings list each
+plan4() {
+  printf '{"gradle-platform-engineer":{"findings":[%s]},"maven-jenkins-ci":{"findings":[%s]},' "$1" "$2"
+  printf '"readme-evaluator":{"findings":[%s]},"on-call-engineer":{"findings":[%s]}}' "$3" "$4"
+}
+# verdicts_are <out dir> <gradle> <maven> <readme> <on-call>: the first line of each persona's decrypted report
+verdicts_are() {
+  python3 - "$@" <<'PY'
+import sys
+d, want = sys.argv[1], dict(zip(("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer"),
+                                 sys.argv[2:]))
+for p, v in want.items():
+    first = open("%s/%s.report.md" % (d, p)).read().splitlines()[0]
+    assert first == "VERDICT: " + v, (p, first, v)
+PY
+}
+run kbv "$(plan4 "$B1" "$B2" "$B3" "$I1")" rc
+CASE="verdicts: a case 1 break and a case 2 break are blocking, a case 3 break alone is reported, info alone is info"
+check verdicts_are "$(out kbv)" blocking blocking reported info
+CASE="verdicts: the run with a case 1 or 2 break fails (exit 1); the log says fail for those, pass for the others"
+check test "$rc" -eq 1
+check python3 - "$work/kbv" <<'PY'
+import re, sys
+log = open(sys.argv[1] + "/stdout").read() + open(sys.argv[1] + "/stderr").read()
+got = dict(re.findall(r"^persona-uat: ([a-z-]+): (pass|fail)$", log, re.M))
+assert got == {"gradle-platform-engineer": "fail", "maven-jenkins-ci": "fail", "readme-evaluator": "pass",
+               "on-call-engineer": "pass", "overall": "fail"}, got
+PY
+check publiclog kbv
+run kbm "$(plan4 "$B3,$I1" "$B3,$B1" "" "$I1,$B2,$B3")" rc
+CASE="verdicts: case 3 with info is reported, case 3 with case 1 is blocking, none is pass, case 2 among others blocks"
+check verdicts_are "$(out kbm)" reported blocking pass blocking
+run kb3 "$(plan4 "$B3" "$B3,$I1" "" "$B3,$B3")" rc
+CASE="a run whose personas found only case 3 breaks, info or nothing exits 0 (a reported persona reads pass)"
+check test "$rc" -eq 0
+CASE="the case 3 only run: four pass lines and overall pass, reports say reported, no break text is public"
+check verdicts_are "$(out kb3)" reported reported pass reported
+check python3 - "$work/kb3" <<'PY'
+import re, sys
+log = open(sys.argv[1] + "/stdout").read() + open(sys.argv[1] + "/stderr").read()
+got = dict(re.findall(r"^persona-uat: ([a-z-]+): (pass|fail)$", log, re.M))
+assert len(got) == 5 and set(got.values()) == {"pass"}, got
+assert "reason:" not in log and "B3" not in log and "hangs" not in log, log
+PY
+check publiclog kb3
+CASE="report sections: each case has its own titled section, in the order case 1, 2, 3, info; each item is '- <text>'"
+run kbr "$(plan4 "$B3,$I1,$B2,$B1,{\"kind\":\"break\",\"case\":1,\"text\":\"B1b second\"}" "$B2" "" "")" rc
+check python3 - "$(out kbr)" <<'PY'
+import sys
+d = sys.argv[1]
+g = open(d + "/gradle-platform-engineer.report.md").read()
+assert g.splitlines()[0] == "VERDICT: blocking", g
+heads = ["Breaks in case 1 (blocking):", "Breaks in case 2 (blocking):",
+         "Breaks in case 3 (reported, not blocking):", "Info (information only):"]
+pos = [g.index(h) for h in heads]
+assert pos == sorted(pos), pos
+sec = lambda i: g[pos[i]:pos[i + 1] if i < 3 else len(g)]
+assert "- B1 PUT answered 500" in sec(0) and "- B1b second" in sec(0), sec(0)
+assert "B2" not in sec(0) and "B3" not in sec(0), sec(0)
+assert "- B2 restart lost the blob" in sec(1) and "B1" not in sec(1), sec(1)
+assert "- B3 a 40 MB key hangs" in sec(2) and "B2" not in sec(2), sec(2)
+assert "- I1 the link is dead" in sec(3), sec(3)
+assert "Blocking findings" not in g and "Friction" not in g, g
+o = open(d + "/maven-jenkins-ci.report.md").read()
+assert "Breaks in case 2 (blocking):\n- B2 restart lost the blob" in o, o
+for h in (heads[0], heads[2], heads[3]):
+    assert h not in o, ("a section is shown only when it has items", h, o)
+r = open(d + "/readme-evaluator.report.md").read()
+assert r.splitlines()[0] == "VERDICT: pass" and "Breaks in case" not in r and "Info (information" not in r, r
+PY
+CASE="report_text (driver unit): VERDICT first, a section only when it has items, in the order case 2, 3, info"
+check python3 - "$driver" <<'PY'
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("drv", sys.argv[1])
+m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+fs = [{"kind": "break", "case": 3, "text": "c3"}, {"kind": "info", "text": "i"},
+      {"kind": "break", "case": 2, "text": "c2"}]
+t = m.report_text("readme-evaluator", "blocking", fs, 10, False)
+assert t.startswith("VERDICT: blocking\n"), t
+assert "Breaks in case 2 (blocking):\n- c2" in t, t
+assert "Breaks in case 3 (reported, not blocking):\n- c3" in t, t
+assert "Info (information only):\n- i" in t and "Breaks in case 1" not in t, t
+assert t.index("Breaks in case 2") < t.index("Breaks in case 3") < t.index("Info (information only)"), t
+t = m.report_text("readme-evaluator", "pass", [], 10, False)
+assert t.startswith("VERDICT: pass\n") and "Breaks in case" not in t and "Info (information only)" not in t, t
+PY
+CASE="driver-made findings are case 1 breaks: an agent that did not run is blocking, its reason under 'Breaks in case 1'"
+run kbfc '{"readme-evaluator":{"crash":true}}' rc
+check python3 - "$(out kbfc)" <<'PY'
+import sys
+r = open(sys.argv[1] + "/readme-evaluator.report.md").read()
+assert r.splitlines()[0] == "VERDICT: blocking", r
+i = r.index("Breaks in case 1 (blocking):")
+assert "did not run" in r[i:].lower() and "Breaks in case 2" not in r and "Breaks in case 3" not in r, r
+PY
+CASE="driver-made findings are case 1 breaks: an endpoint never exercised is blocking, under 'Breaks in case 1'"
+run kbpf '{"readme-evaluator":{"requests":0,"findings":[{"kind":"info","text":"the README is vague"}]}}' rc
+check python3 - "$(out kbpf)" <<'PY'
+import sys
+r = open(sys.argv[1] + "/readme-evaluator.report.md").read()
+assert r.splitlines()[0] == "VERDICT: blocking", r
+i = r.index("Breaks in case 1 (blocking):")
+assert "never exercised" in r[i:].lower(), r
+assert "- the README is vague" in r[r.index("Info (information only):"):], r
+PY
+# an agent whose finding is not exactly a break with its case, or info, did not run: fail closed (blocking)
+G=gradle-platform-engineer
+failclosed kind-blocking   $G '{"findings":[{"kind":"blocking","text":"x"}]}'
+failclosed kind-friction   $G '{"findings":[{"kind":"friction","text":"x"}]}'
+failclosed break-nocase    $G '{"findings":[{"kind":"break","text":"x"}]}'
+failclosed break-case0     $G '{"findings":[{"kind":"break","case":0,"text":"x"}]}'
+failclosed break-case4     $G '{"findings":[{"kind":"break","case":4,"text":"x"}]}'
+failclosed break-casestr   $G '{"findings":[{"kind":"break","case":"1","text":"x"}]}'
+failclosed break-casebool  $G '{"findings":[{"kind":"break","case":true,"text":"x"}]}'
+failclosed break-casefloat $G '{"findings":[{"kind":"break","case":2.0,"text":"x"}]}'
+failclosed break-notext    $G '{"findings":[{"kind":"break","case":1}]}'
+failclosed break-blanktext $G '{"findings":[{"kind":"break","case":1,"text":"  "}]}'
+failclosed info-withcase   $G '{"findings":[{"kind":"info","case":1,"text":"x"}]}'
+failclosed info-blanktext  $G '{"findings":[{"kind":"info","text":""}]}'
+failclosed finding-extra   $G '{"findings":[{"kind":"info","text":"x","more":1}]}'
+failclosed finding-nokind  $G '{"findings":[{"case":1,"text":"x"}]}'
+failclosed one-bad-of-many $G "{\"findings\":[$B3,{\"kind\":\"blocking\",\"text\":\"x\"}]}"
+CASE="finding validation (driver): validate_answer takes a break of case 1, 2, 3 and info, and refuses the rest"
+check python3 - "$driver" <<'PY'
+import importlib.util, json, sys
+sp = importlib.util.spec_from_file_location("drv", sys.argv[1])
+m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+def ans(f):
+    return json.dumps({"findings": f, "tokens": 1, "transcript": "t"})
+good = [{"kind": "break", "case": c, "text": "t"} for c in (1, 2, 3)] + [{"kind": "info", "text": "t"}]
+assert m.validate_answer(ans(good))["findings"] == good
+bad = [{"kind": "blocking", "text": "t"}, {"kind": "friction", "text": "t"}, {"kind": "break", "text": "t"},
+       {"kind": "break", "case": 0, "text": "t"}, {"kind": "break", "case": 4, "text": "t"},
+       {"kind": "break", "case": "1", "text": "t"}, {"kind": "break", "case": True, "text": "t"},
+       {"kind": "break", "case": 1.0, "text": "t"}, {"kind": "break", "case": 1},
+       {"kind": "break", "case": 1, "text": " "}, {"kind": "info", "case": 1, "text": "t"},
+       {"kind": "info", "text": ""}, {"kind": "info", "text": 5}, {"kind": "info"},
+       {"kind": "meh", "text": "t"}, {"case": 1, "text": "t"},
+       {"kind": "break", "case": 1, "text": "t", "x": 1}, "text", None, [], 5]
+for b in bad:
+    try:
+        m.validate_answer(ans([b]))
+    except ValueError as e:
+        assert str(e).startswith("a finding is not"), (b, str(e))
+    else:
+        raise AssertionError(("accepted", b))
+try:
+    m.validate_answer(ans(good + [bad[0]]))
+except ValueError:
+    pass
+else:
+    raise AssertionError("one bad finding among good ones was accepted")
+PY
+CASE="prompts (AC7): every persona is told the three cases 1, 2, 3 in order: day-to-day, one user in thousands, no user"
+check python3 - "$work/rc3" "$driver" <<'PY'
+import importlib.util, json, re, sys
+rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
+sp = importlib.util.spec_from_file_location("drv", sys.argv[2])
+m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+assert len(rows) == 4, list(rows)
+texts = list(rows.items()) + [("%s + CLASSIFY" % p, t + " " + m.CLASSIFY) for p, t in m.INSTRUCTIONS.items()]
+texts.append(("RC_ON_CALL + CLASSIFY", m.RC_ON_CALL % "x@sha256:" + m.CLASSIFY))
+for name, t in texts:
+    low = " ".join(t.lower().split())
+    pos = [re.search(r"case %d\b" % n, low) for n in (1, 2, 3)]
+    assert all(pos), (name, "case 1, case 2 and case 3 are each named")
+    p1, p2, p3 = (x.start() for x in pos)
+    assert p1 < p2 < p3, (name, "in order")
+    assert "day-to-day" in low[p1:p2], (name, "case 1 is the persona's own day-to-day happy path")
+    assert "out of thousands" in low[p2:p3], (name, "case 2 is a rare edge use of one user out of thousands")
+    assert "would probably ever do" in low[p3:], (name, "case 3 is what no user would probably ever do")
+    assert "reference" in low and "not the test" in low, (name, "the docs are a reference, not the test")
+    assert "break" in low and "info" in low, (name, "a finding is a break with its case, or info")
+    assert "quote" in low, (name, "a break quotes the exact commands and output")
+PY
+CASE="prompts (AC7): each persona keeps its role and the environment limits beside the three cases"
+check python3 - "$work/rc3/log" <<'PY'
+import json, sys
+rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"].lower() for l in open(sys.argv[1])}
+need = {"gradle-platform-engineer": ("gradle platform engineer", "proxy"), "maven-jenkins-ci": ("maven", "jenkins"),
+        "readme-evaluator": ("readme", "ten minutes"),
+        "on-call-engineer": ("on-call engineer", "rollback", "kubeconfig")}
+lim = ("these tools are not in the sandbox: gh, docker, jq", "(e) the release under test is not published yet")
+for p, words in need.items():
+    for w in words + lim:
+        assert w in rows[p], (p, w)
+PY
+CASE="driver docstring (AC5): the agents are no longer said to read only the public documents"
+check python3 - "$driver" <<'PY'
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("drv", sys.argv[1])
+m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+doc = " ".join(m.__doc__.split()).lower()
+assert "read only our public documents" not in doc, doc[:400]
+PY
 # --- AC3 (amended): friction is information INSIDE the encrypted report only, blocks nothing, and NO public issue is opened --------------------------
-FR='{"gradle-platform-engineer":{"findings":[{"kind":"friction","text":"the proxy URL is easy to mistype"}]},"on-call-engineer":{"findings":[{"kind":"friction","text":"no log level hint"},{"kind":"friction","text":"rollback needs two reads"}]}}'
+FR='{"gradle-platform-engineer":{"findings":[{"kind":"info","text":"the proxy URL is easy to mistype"}]},"on-call-engineer":{"findings":[{"kind":"info","text":"no log level hint"},{"kind":"info","text":"rollback needs two reads"}]}}'
 run friction "$FR" rc
 CASE="friction alone does not fail an rc run (exit 0)"; check test "$rc" -eq 0
-CASE="the friction notes are INSIDE the personas' encrypted reports (decrypted: each under 'Friction', verdict friction), and nowhere else"
+CASE="the friction notes are INSIDE the personas' encrypted reports (decrypted: each under 'Info (information only)', verdict info), and nowhere else"
 check python3 - "$(out friction)" <<'PY'
 import sys
 d = sys.argv[1]
 g = open(d + "/gradle-platform-engineer.report.md").read()
 o = open(d + "/on-call-engineer.report.md").read()
-assert g.splitlines()[0] == "VERDICT: friction" and "Friction" in g and "the proxy URL is easy to mistype" in g, g
-assert o.splitlines()[0] == "VERDICT: friction" and "no log level hint" in o and "rollback needs two reads" in o, o
+assert g.splitlines()[0] == "VERDICT: info" and "Info (information only):" in g and "the proxy URL is easy to mistype" in g, g
+assert o.splitlines()[0] == "VERDICT: info" and "no log level hint" in o and "rollback needs two reads" in o, o
 PY
 CASE="no public trace of friction: the job log is a pass/fail line per persona and overall (friction reads pass), the artifact directory holds only <persona>.cms, there is no issue file, and gh was never called"
 publiclog friction >/dev/null 2>&1 && ok "$CASE" || bad "$CASE"
@@ -2690,7 +2891,7 @@ for w in ("proxy", "log level", "rollback needs", "friction", "issue"):
     assert w not in blob.lower(), w
 PY
 CASE="friction blocks nothing: a mixed run (blocking in one persona, friction in another) fails (exit 1) on the blocking one only; the friction note stays inside its own encrypted report; the log reads fail for the blocking persona and overall, pass for the friction one"
-run mixed '{"maven-jenkins-ci":{"findings":[{"kind":"blocking","text":"jenkins step fails"}]},"gradle-platform-engineer":{"findings":[{"kind":"friction","text":"confusing proxy text"}]}}' rc
+run mixed '{"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,"text":"jenkins step fails"}]},"gradle-platform-engineer":{"findings":[{"kind":"info","text":"confusing proxy text"}]}}' rc
 check test "$rc" -ne 0
 check publiclog mixed
 check grep -q 'confusing proxy text' "$(out mixed)/gradle-platform-engineer.report.md"
@@ -2699,7 +2900,7 @@ check none_match 'jenkins step fails|confusing proxy' "$work/mixed/stdout" "$wor
 CASE="a blocking persona's reason line is the fixed driver text; a friction-only persona that passes has no reason line (reasons are for failed personas only)"
 check test "$(reason_of mixed maven-jenkins-ci)" = "a blocking finding (see the encrypted report)" -a -z "$(reason_of mixed gradle-platform-engineer)"
 CASE="a friction-only persona's verdict is friction"
-check grep -q 'VERDICT: friction' "$(out friction)/gradle-platform-engineer.report.md"
+check grep -q 'VERDICT: info' "$(out friction)/gradle-platform-engineer.report.md"
 CASE="the driver has no issue machinery left: --publish and --gh are refused (exit 2), nothing starts"
 for opt in "--publish" "--gh gh"; do
   mkdir -p "$work/noissue"; : >"$work/noissue/docker.log"; : >"$work/noissue/log"; rc=0
@@ -2712,7 +2913,7 @@ done
 seg_begin 9
 seg_on
 # --- AC2 (amended): the rc run exercises the four personas on the image it is given; a blocking finding FAILS the run; the only public trace is the pass/fail line --
-WK='{"maven-jenkins-ci":{"findings":[{"kind":"blocking","text":"jenkins step fails"}]},"on-call-engineer":{"findings":[{"kind":"blocking","text":"rollback step fails as written"}]}}'
+WK='{"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,"text":"jenkins step fails"}]},"on-call-engineer":{"findings":[{"kind":"break","case":1,"text":"rollback step fails as written"}]}}'
 IMAGE="$IMG2" run rcblock "$WK" rc
 CASE="rc: all four personas run, on the image it was given, and each persona's encrypted artifact is written"
 check python3 - "$work/rcblock/log" "$PERSONAS" "$IMG2" "$work/rcblock/docker.log" <<'PY'
@@ -2737,7 +2938,7 @@ IMAGE="$IMG2" run rcclean '{}' rc
 check test "$rc" -eq 0
 check publiclog rcclean
 CASE="rc with friction only exits 0 (AC3: friction blocks nothing); the note is inside the encrypted report"
-IMAGE="$IMG2" run rcfr '{"gradle-platform-engineer":{"findings":[{"kind":"friction","text":"f-note"}]}}' rc
+IMAGE="$IMG2" run rcfr '{"gradle-platform-engineer":{"findings":[{"kind":"info","text":"f-note"}]}}' rc
 check test "$rc" -eq 0
 check grep -q 'f-note' "$(out rcfr)/gradle-platform-engineer.report.md"
 check none_match 'f-note' "$work/rcfr/stdout" "$work/rcfr/stderr"
@@ -3427,7 +3628,7 @@ class Anthropic:
             return _Msg(json.dumps({"action": "shell", "command": "cat docs/documented-step-that-does-not-exist.md"}))
         # the finding is driven by what the failing step REALLY returned: its exit status and its stderr
         if "exit status: 1" in last and "No such file" in last:
-            return _Msg(json.dumps({"action": "finish", "findings": [{"kind": "blocking", "text": "documented step failed as written: No such file"}]}))
+            return _Msg(json.dumps({"action": "finish", "findings": [{"kind":"break","case":1,"text": "documented step failed as written: No such file"}]}))
         return _Msg(json.dumps({"action": "finish", "findings": []}))
 PY
 # a python3 first on PATH that makes the fake SDK importable WITHOUT any environment variable reaching the scrubbed agent
@@ -3482,7 +3683,8 @@ assert len(calls) == 12, len(calls)      # three model calls per persona, all se
 for r in calls:
     ctx = (r["system"] + " " + r["first"]).lower()
     assert "http://endpoint:8080" in ctx and not re.search(r"127\.0\.0\.1", ctx), "the persona is told its own endpoint BY NAME on its network (never a loopback address)"
-    assert "only the public documentation" in ctx and "do not clone" in ctx and "source" in ctx, "the restriction is not in the prompt"
+    assert "do not clone" in ctx and "source" in ctx, "the restriction is not in the prompt"
+    assert "reference" in ctx and "only the public documentation" not in ctx, "the docs are a reference"
 assert any("http://jenkins:8080" in (r["system"] + r["first"]) for r in calls), "Jenkins' endpoint never reaches the Maven persona"
 assert any("kubeconfig" in (r["system"] + r["first"]).lower() for r in calls), "the kubeconfig never reaches the on-call persona"
 models = [r["model"] for r in rows if "model" in r]
@@ -3739,7 +3941,7 @@ seg_begin 21
 seg_on
 # --- FIX A: --docker is optional (default: the plain command on PATH); there is no --gh and no --publish; --recipient defaults to bin/persona-uat-recipient.pem ----
 mkdir -p "$work/pathA" "$work/optional"; : >"$work/optional/log"; : >"$work/optional/docker.log"
-echo '{"maven-jenkins-ci":{"findings":[{"kind":"friction","text":"a step is confusing"}]}}' >"$work/optional/plan.json"
+echo '{"maven-jenkins-ci":{"findings":[{"kind":"info","text":"a step is confusing"}]}}' >"$work/optional/plan.json"
 sed "s#__LOG__#$work/optional/docker.log#" "$work/docker.tmpl" >"$work/pathA/docker"; chmod +x "$work/pathA/docker"
 mkhost "$work/optional"; \
   cp "$work/optional/hostbin/kind" "$work/optional/hostbin/kubectl" "$work/optional/hostbin/skopeo" \
@@ -3905,14 +4107,14 @@ assert sorted(os.listdir(sys.argv[2] + "/out")) == sorted(os.path.basename(r)[:-
 PY
 python3 - >"$work/hostsplan2.json" <<'PY'
 import json
-print(json.dumps({"maven-jenkins-ci": {"findings": [{"kind": "blocking", "text": "step 3 fails as written"}], "commands": ["curl https://evil.example/x"]},
-                  "gradle-platform-engineer": {"findings": [{"kind": "friction", "text": "slow"}], "commands": ["curl https://evil.example/y", "curl https://other.example/z"]}}))
+print(json.dumps({"maven-jenkins-ci": {"findings": [{"kind":"break","case":1,"text": "step 3 fails as written"}], "commands": ["curl https://evil.example/x"]},
+                  "gradle-platform-engineer": {"findings": [{"kind":"info","text": "slow"}], "commands": ["curl https://evil.example/y", "curl https://other.example/z"]}}))
 PY
 run hosts2 "$(cat "$work/hostsplan2.json")" rc
 CASE="hosts: a blocking persona and a friction persona carry the line too, next to their findings, and the line does not change their verdicts"
 check test "$(hostsline "$(out hosts2)/maven-jenkins-ci.report.md")" = "evil.example"
 check test "$(hostsline "$(out hosts2)/gradle-platform-engineer.report.md")" = "evil.example,other.example"
-check test "$(head -1 "$(out hosts2)/maven-jenkins-ci.report.md")" = "VERDICT: blocking" -a "$(head -1 "$(out hosts2)/gradle-platform-engineer.report.md")" = "VERDICT: friction"
+check test "$(head -1 "$(out hosts2)/maven-jenkins-ci.report.md")" = "VERDICT: blocking" -a "$(head -1 "$(out hosts2)/gradle-platform-engineer.report.md")" = "VERDICT: info"
 check grep -q 'step 3 fails as written' "$(out hosts2)/maven-jenkins-ci.report.md"
 # the report is ENCRYPTED, so a vendor-named or credential-looking host is listed as it is (there is no public scan to trip); it never reaches a public place
 V1="anth""ropic"; V2="open""ai"
@@ -3920,9 +4122,9 @@ python3 - "$V1" "$V2" >"$work/hostsplan3.json" <<'PY'
 import json, sys
 v1, v2 = sys.argv[1:3]
 print(json.dumps({
- "gradle-platform-engineer": {"findings": [{"kind": "friction", "text": "the proxy URL is easy to mistype"}], "commands": ["curl https://api.%s.com/v1/x" % v1, "curl https://evil.example/y"]},
+ "gradle-platform-engineer": {"findings": [{"kind":"info","text": "the proxy URL is easy to mistype"}], "commands": ["curl https://api.%s.com/v1/x" % v1, "curl https://evil.example/y"]},
  "readme-evaluator": {"commands": ["curl https://%s.com/" % v2, "curl https://0123456789abcdef0123456789abcdef.evil.example/z", "curl https://plain.example/q"]},
- "maven-jenkins-ci": {"findings": [{"kind": "blocking", "text": "step 3 fails as written"}], "commands": ["curl https://www.%s.com/" % v1]}}))
+ "maven-jenkins-ci": {"findings": [{"kind":"break","case":1,"text": "step 3 fails as written"}], "commands": ["curl https://www.%s.com/" % v1]}}))
 PY
 run hosts3 "$(cat "$work/hostsplan3.json")" rc
 CASE="hosts (encrypted report): vendor-named and credential-looking hosts are listed plainly next to the plain ones, in the decrypted report; the report is not withheld; the job log and the artifact names hold none of them"
@@ -3942,13 +4144,13 @@ blob = (open(c + "/stdout").read() + open(c + "/stderr").read() + " ".join(os.li
 assert v1 not in blob and v2 not in blob and "0123456789abcdef" not in blob and "evil" not in blob and "plain.example" not in blob
 PY
 CASE="hosts: a friction-only persona with outside and model-company hosts stays FRICTION, a clean persona with a model-company host stays PASS, a blocking one stays blocking for ITS finding only; the exit follows only the real blocking finding, and the log is pass/fail lines"
-check test "$(head -1 "$(out hosts3)/gradle-platform-engineer.report.md")" = "VERDICT: friction" -a "$(head -1 "$(out hosts3)/readme-evaluator.report.md")" = "VERDICT: pass" -a "$(head -1 "$(out hosts3)/maven-jenkins-ci.report.md")" = "VERDICT: blocking"
+check test "$(head -1 "$(out hosts3)/gradle-platform-engineer.report.md")" = "VERDICT: info" -a "$(head -1 "$(out hosts3)/readme-evaluator.report.md")" = "VERDICT: pass" -a "$(head -1 "$(out hosts3)/maven-jenkins-ci.report.md")" = "VERDICT: blocking"
 check grep -q 'proxy URL is easy to mistype' "$(out hosts3)/gradle-platform-engineer.report.md"
 check test "$rc" -ne 0
 check publiclog hosts3
 python3 - "$V1" >"$work/hostsplan4.json" <<'PY'
 import json, sys
-print(json.dumps({"gradle-platform-engineer": {"commands": ["curl https://api.%s.com/v1/x" % sys.argv[1]], "findings": [{"kind": "friction", "text": "slow"}]}}))
+print(json.dumps({"gradle-platform-engineer": {"commands": ["curl https://api.%s.com/v1/x" % sys.argv[1]], "findings": [{"kind":"info","text": "slow"}]}}))
 PY
 run hosts4 "$(cat "$work/hostsplan4.json")" rc
 CASE="hosts: friction-only plus a model-company host and nothing else: the run exits 0 (friction blocks nothing), the friction and the host are in the encrypted report, and the log is four pass lines plus overall"
@@ -4014,7 +4216,7 @@ PY
 # informational, but "did not exercise the image" blocks that persona. The proof is the counted-request delta (after
 # - before > 0).
 CASE="proof (rule of advisor 0250): friction-only with NO counted request is BLOCKING for each of the four endpoint personas (the friction is kept in the report, the verdict is blocking, 'did not exercise the image' is said); a persona that reports a blocking finding of its own and no requests stays blocking (and also says it did not exercise)"
-run proof2 '{"readme-evaluator":{"requests":0,"findings":[{"kind":"friction","text":"the README is vague"}]},"gradle-platform-engineer":{"requests":0,"findings":[{"kind":"blocking","text":"step 1 fails as written"}]},"maven-jenkins-ci":{"requests":0,"findings":[{"kind":"friction","text":"jenkins slow"}]},"on-call-engineer":{"requests":0,"findings":[{"kind":"friction","text":"logs hard to find"}]}}' rc
+run proof2 '{"readme-evaluator":{"requests":0,"findings":[{"kind":"info","text":"the README is vague"}]},"gradle-platform-engineer":{"requests":0,"findings":[{"kind":"break","case":1,"text":"step 1 fails as written"}]},"maven-jenkins-ci":{"requests":0,"findings":[{"kind":"info","text":"jenkins slow"}]},"on-call-engineer":{"requests":0,"findings":[{"kind":"info","text":"logs hard to find"}]}}' rc
 check python3 - "$(out proof2)" "$rc" <<'PY'
 import sys
 o, rc = sys.argv[1], int(sys.argv[2])
@@ -4105,7 +4307,7 @@ CASE="windows: from the stub agents' own start/end instants and the server's scr
 check python3 "$work/windows.py" "$work/proof"
 python3 - >"$work/proofplan2.json" <<'PY'
 import json
-print(json.dumps({"gradle-platform-engineer": {"requests": 2, "sleep": 0.1}, "maven-jenkins-ci": {"requests": 0, "sleep": 0.1, "findings": [{"kind": "friction", "text": "f"}]},
+print(json.dumps({"gradle-platform-engineer": {"requests": 2, "sleep": 0.1}, "maven-jenkins-ci": {"requests": 0, "sleep": 0.1, "findings": [{"kind":"info","text": "f"}]},
                   "readme-evaluator": {"requests": 4, "uncounted": ["/statusz"], "sleep": 0.1}, "on-call-engineer": {"requests": 3, "sleep": 0.1}}))
 PY
 IMAGE="$IMG2" DOCKER_NOISE=3 run rcproof "$(cat "$work/proofplan2.json")" rc
@@ -4479,7 +4681,7 @@ done
 # secrets in retained artifacts (C-B8): the request's model value and a credential marker injected into transcripts and failure output
 python3 - >"$work/leakplan.json" <<'PY'
 import json
-print(json.dumps({"gradle-platform-engineer": {"leak": True}, "readme-evaluator": {"leak": True, "findings": [{"kind": "friction", "text": "slow start"}]},
+print(json.dumps({"gradle-platform-engineer": {"leak": True}, "readme-evaluator": {"leak": True, "findings": [{"kind":"info","text": "slow start"}]},
                   "maven-jenkins-ci": {"crash": True, "leak": True, "journal": [{"t": "action", "id": 1, "command": "curl https://crash-host.example/x", "started_at": "2026-10-08T00:00:00Z"}]}, "on-call-engineer": {"leak": True}}))
 PY
 run leak "$(cat "$work/leakplan.json")" rc

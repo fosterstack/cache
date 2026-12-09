@@ -597,6 +597,14 @@ mappings:
     evidence:
       - { type: shell-test, ref: "bin/persona-uat-file-test.sh" }
       - { type: shell-test, ref: "bin/agent-credential-wiring-test.sh" }
+  - ac: REQ-UAT-001-AC7
+    evidence:
+      - { type: shell-test, ref: "bin/persona-uat-agent-test.sh" }
+      - { type: shell-test, ref: "bin/persona-uat-test.sh" }
+  - ac: REQ-UAT-001-AC8
+    evidence:
+      - { type: shell-test, ref: "bin/persona-uat-agent-test.sh" }
+      - { type: shell-test, ref: "bin/persona-uat-test.sh" }
   - ac: REQ-PROMOTE-001-AC2
     evidence:
       - { type: shell-test, ref: "bin/promote-plan-test.sh" }
