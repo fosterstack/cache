@@ -1315,25 +1315,32 @@ def kms_pubkey_hint(pem_bytes):
     return b64e(hashlib.sha256(public_key_der(pem_bytes)).digest())
 
 
-def kms_rekor_entry(config_path, pub_path, digest_hex, sig, rekor_pem):
-    """Post ONE hashedrekord 0.0.1 entry to the Rekor v1 of the signing config and return it as the one tlogEntries item of a v0.3 bundle. When the log already holds the equivalent entry (409), that entry is
-    fetched and judged by the same checks. The entry must be for THIS signature (rekor_entry_check), signed by the pinned Rekor key and naming that log (rekor_set_check), and IN the log's tree (check_inclusion)."""
+def kms_post_entry(config_path, pub_path, kind, body_for, what, check, rekor_pem):
+    """Post ONE Rekor entry of `kind` to the Rekor v1 of the signing config and return it as the one tlogEntries item
+    of a v0.3 bundle, with the key's hint. `body_for(pem_bytes)` is the proposed entry; the answer (a 409 is fetched
+    and judged the same way) must be the entry of `what` (check(item, pem_bytes), None when it is), be signed by the
+    pinned Rekor key and name that log (rekor_set_check), and be IN the log's tree (check_inclusion)."""
     base, pem_bytes = kms_rekor_config(config_path, pub_path)
-    body = json.dumps({"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": {
-        "data": {"hash": {"algorithm": "sha256", "value": digest_hex}},
-        "signature": {"content": base64.b64encode(sig).decode(), "publicKey": {"content": base64.b64encode(pem_bytes).decode()}}}}).encode()
-    doc, code = kms_rekor_post(base, body)
-    item = kms_rekor_item(doc, code, "hashedrekord")
-    why = rekor_entry_check(item, digest_hex, sig, pem_bytes)
+    doc, code = kms_rekor_post(base, json.dumps(body_for(pem_bytes)).encode())
+    item = kms_rekor_item(doc, code, kind)
+    why = check(item, pem_bytes)
     if why:
-        kms_refuse("Rekor's answer is not the entry of this signature: " + why)
-    why = rekor_set_check(item, rekor_pem)
-    if why:
-        kms_refuse("Rekor's answer: " + why)
-    why = check_inclusion(item, rekor_pem)
+        kms_refuse("Rekor's answer is not the entry of this %s: %s" % (what, why))
+    why = rekor_set_check(item, rekor_pem) or check_inclusion(item, rekor_pem)
     if why:
         kms_refuse("Rekor's answer: " + why)
     return item, kms_pubkey_hint(pem_bytes)
+
+
+def kms_rekor_entry(config_path, pub_path, digest_hex, sig, rekor_pem):
+    """The hashedrekord 0.0.1 entry of a detached signature over `digest_hex`."""
+    def body_for(pem_bytes):
+        return {"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": {
+            "data": {"hash": {"algorithm": "sha256", "value": digest_hex}},
+            "signature": {"content": base64.b64encode(sig).decode(),
+                          "publicKey": {"content": base64.b64encode(pem_bytes).decode()}}}}
+    return kms_post_entry(config_path, pub_path, "hashedrekord", body_for, "signature",
+                          lambda item, pem: rekor_entry_check(item, digest_hex, sig, pem), rekor_pem)
 
 
 def rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes):
@@ -1364,23 +1371,16 @@ def rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes):
 
 
 def kms_rekor_dsse_entry(config_path, pub_path, envelope, payload, sig_b64, rekor_pem):
-    """Post ONE dsse 0.0.1 entry (proposedContent.envelope = the envelope JSON text, verifiers = [base64 of the PEM public key]) and return the one tlogEntries item and the hint. The answer is judged like the hashedrekord
-    answer: this envelope and this key (rekor_dsse_entry_check), the signed entry timestamp against the pinned Rekor key, the log named, the inclusion proof."""
-    base, pem_bytes = kms_rekor_config(config_path, pub_path)
+    """The dsse 0.0.1 entry of a DSSE envelope (proposedContent.envelope is its JSON text, verifiers the base64 of the
+    PEM public key)."""
     envelope_text = json.dumps(envelope, sort_keys=True, separators=(",", ":"))
-    body = json.dumps({"apiVersion": "0.0.1", "kind": "dsse", "spec": {"proposedContent": {"envelope": envelope_text, "verifiers": [base64.b64encode(pem_bytes).decode()]}}}).encode()
-    doc, code = kms_rekor_post(base, body)
-    item = kms_rekor_item(doc, code, "dsse")
-    why = rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes)
-    if why:
-        kms_refuse("Rekor's answer is not the entry of this envelope: " + why)
-    why = rekor_set_check(item, rekor_pem)
-    if why:
-        kms_refuse("Rekor's answer: " + why)
-    why = check_inclusion(item, rekor_pem)
-    if why:
-        kms_refuse("Rekor's answer: " + why)
-    return item, kms_pubkey_hint(pem_bytes)
+
+    def body_for(pem_bytes):
+        return {"apiVersion": "0.0.1", "kind": "dsse", "spec": {"proposedContent": {
+            "envelope": envelope_text, "verifiers": [base64.b64encode(pem_bytes).decode()]}}}
+    return kms_post_entry(config_path, pub_path, "dsse", body_for, "envelope",
+                          lambda item, pem: rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem),
+                          rekor_pem)
 
 
 def kms_usage(reason):
