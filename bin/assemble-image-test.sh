@@ -745,6 +745,32 @@ the base-vs-full comparison alone, naming it" 'extra' env SOURCE_DATE_EPOCH=$SDE
 # the exit-4 classifier knows apko's own wording
 for txt in "network request blocked in offline mode" "connect: connection refused" "Get \"https://packages.wolfi.dev/os/x86_64/APKINDEX.tar.gz\": no route to host"; do
   se "rule 40" "assemble: apko says '$txt' in the sealed namespace -> exit 4 (the probe confirms)" 4 'network attempt' env SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" STUB_NETATTEMPT=1 STUB_NETTEXT="$txt" "$AI" "${ai_args[@]}" --out "$(mo)"; done
+# one network-failure check serves both sealed calls: the same output is judged the same way after `apko lock` and
+# after `apko build` (the wrapper fails only the stage named and hands the other stage to the stub)
+cat >"$work/apko-stage" <<EOS
+#!/bin/bash
+if [ "\$1" = "\$STAGE" ]; then echo "apko \$*" >>"\$CALLS"; echo "\$STAGE_TEXT" >&2; exit "\${STAGE_RC:-1}"; fi
+exec "$stubs/apko" "\$@"
+EOS
+chmod +x "$work/apko-stage"
+stage_run() { # STAGE TEXT [PROBE_RC]: apko fails at STAGE printing TEXT; the probe answers PROBE_RC (default: sealed)
+  run_s env SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" TEST_APKO="$work/apko-stage" STAGE="$1" STAGE_TEXT="$2" \
+    ${3:+STUB_PROBE_RC=$3} "$AI" "${ai_args[@]}" --out "$(mo)"; }
+for stage in lock build; do
+  for txt in "dial tcp 192.0.2.1:443: network is unreachable" "no such host" "Name or service not known" \
+             "could not resolve host: packages.wolfi.dev"; do
+    stage_run $stage "$txt"
+    t "rule 40" "apko $stage says '$txt': exit 4 naming the network attempt" \
+      bash -c "[ \"\$(cat '$work/rc')\" = 4 ] && grep -q 'network attempt' '$work/log'"
+  done
+  stage_run $stage "open /tmp/x: permission denied"
+  t "rule 40" "apko $stage says 'permission denied': exit 1, not a network attempt" \
+    bash -c "[ \"\$(cat '$work/rc')\" = 1 ] && ! grep -q 'network attempt' '$work/log' && grep -q 'apko $stage failed' '$work/log'"
+  stage_run $stage "dial tcp 192.0.2.1:443: network is unreachable" 0
+  t "rule 40" "apko $stage shows a network error but the probe gets out: exit 1, the seal is blamed" \
+    bash -c "[ \"\$(cat '$work/rc')\" = 1 ] && grep -q 'not sealed' '$work/log'"
+done
+t "rule 40" "a lock stage refusal never reaches apko build" bash -c "! grep -q '^apko build ' '$CALLS'"
 # OUT must be empty or absent: stale files from an earlier run are never mixed with a new result
 mkdir -p "$work/out-stale"; : >"$work/out-stale/production.digest"
 sr "rule 31" "assemble refuses an --out directory that already holds this variant's files (a stale digest would be mixed into the result)" 'not empty|already|stale' "${aie[@]}" "$AI" "${ai_args[@]}" --out "$work/out-stale"
