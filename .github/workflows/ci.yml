@@ -170,6 +170,7 @@ jobs:
 
       # This chip's apks, handed to the `candidate` job; nothing is signed. They are built before the amd64-only steps
       # because lint and CodeQL leave files behind and the build refuses a modified tree.
+      # Main builds nothing here: it ships the candidate that Promote took from a release branch.
       # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no melange.
       - name: install melange (pinned by checksum)
         if: github.ref_name != 'main'
