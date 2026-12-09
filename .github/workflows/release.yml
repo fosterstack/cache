@@ -20,9 +20,11 @@ on:
 
 permissions: {}
 
-# One hotfix start at a time (two would both want main's next patch number); a tag run has its own group.
+# One run at a time, whichever start: a hotfix verified on main must not merge after a later release has, and
+# bin/release-publish.sh decides :vX and :latest from the registry's tag list. A queued run waits and a running one is
+# never cancelled; the one cost: a start queued behind a pending one cancels the pending run, which ends red.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && 'hotfix-start' || github.run_id }}
+  group: release
   cancel-in-progress: false
 
 jobs:
@@ -385,17 +387,12 @@ jobs:
   # tag, then the release files, the image signatures and the evidence; verifies all of it under Witness before any
   # credential step; pushes the hotfix tag; and publishes by digest from the candidate registry, signs the public
   # images, checks them and creates the GitHub release. The job's Witness records are made under a throwaway key, no
-  # identity token in their environment (bin/witnessed.sh). One publication at a time: bin/release-publish.sh decides
-  # :vX and :latest from the registry's tag list, so two runs must not interleave. A queued run waits and a running
-  # one is never cancelled; a second queued run replaces the pending one, which ends cancelled.
+  # identity token in their environment (bin/witnessed.sh).
   sign-and-publish:
     needs: [verify, build-arm64, build-amd64, compare]
     if: ${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    concurrency:
-      group: release-publish
-      cancel-in-progress: false
     environment: sign
     permissions:
       contents: write   # the hotfix tag and the GitHub release

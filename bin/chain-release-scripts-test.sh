@@ -666,12 +666,27 @@ for s in ("release-sign", "release-publish", "release-assets"):
               "AC14 bin/release-publish.sh never matches the release tag against a pattern")
     check(not re.search(r"v\[0-9\]|\^v|-rc\[", src), "AC14 bin/%s.sh holds no tag regex" % s)
 import yaml
-_rel = yaml.safe_load(open(os.path.join(os.environ["RELEASE_ROOT"],
-    ".github/workflows/release.yml")))["jobs"]["sign-and-publish"]
-_GUARD_S = "${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}"
-check(_rel.get("if") == _GUARD_S and {"verify", "build-arm64", "build-amd64", "compare"} <= set(_rel.get("needs", [])),
-    "AC14 the sign-and-publish job, which holds the credentials, needs the verify, build-arm64, build-amd64 "
-    "and compare jobs and runs only from this workflow file")
+_wf = yaml.safe_load(open(os.path.join(os.environ["RELEASE_ROOT"], ".github/workflows/release.yml")))
+_jobs = _wf["jobs"]
+_rel = _jobs["sign-and-publish"]
+# H8: no `if` (the old workflow_ref guard could never be false); needs is exactly verify and compare, and every build
+# job is reached through them
+def _reach(j):
+    n = _jobs[j].get("needs", [])
+    n = [n] if isinstance(n, str) else n
+    return set(n).union(*[_reach(x) for x in n])
+_n = _rel.get("needs", [])
+check("if" not in _rel and isinstance(_n, list) and sorted(_n) == ["compare", "verify"],
+    "AC14 the sign-and-publish job, which holds the credentials, has no `if` and needs exactly verify and compare")
+check({"verify", "build-arm64", "build-amd64", "compare"} <= _reach("sign-and-publish"),
+    "AC14 sign-and-publish reaches the verify, build-arm64, build-amd64 and compare jobs through needs")
+check(_rel.get("environment") == "sign" and all(k in _rel for k in ("timeout-minutes", "runs-on", "permissions")),
+    "AC14 the sign-and-publish job still holds its environment sign, permissions, timeout and runner")
+# H7: one workflow-level concurrency group for the tag start and the hotfix start; no job has its own
+check(_wf.get("concurrency") == {"group": "release", "cancel-in-progress": False},
+    "AC14 release.yml has one workflow-level concurrency: group release, cancel-in-progress false")
+check(not [j for j, v in _jobs.items() if "concurrency" in v],
+    "AC14 no job of release.yml has a concurrency of its own")
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "docker.io"})
 check(rc != 0 and "differ" in se and DIG["image-production"] in se and "docker.io" in se, "AC7 a registry that shows another digest blocks release, naming the image and both digests", "rc=%s %s" % (rc, first(se)))
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "ghcr.io"}); h = [p[3].split("/")[0] for p in pushes(t)]
