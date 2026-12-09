@@ -201,14 +201,17 @@ REVIEWED_CA = [
         'The image has no CA certificate bundle, so the server cannot verify any outside '
         'certificate;'),
     ("docs/controls.md",
-        '| After the CM-7 `cosign verify-blob` check, `jq -e \'[.packages[].name | '
-        'select(test("ca-certificates"))] | length == 0\' production.sbom.json` prints `true`.'),
+        'After the CM-7 `cosign verify-blob` check, this prints `true` when the image has no '
+        '`ca-certificates` package:'),
+    ("docs/controls.md",
+        '```sh jq -e \'[.packages[].name | select(test("ca-certificates"))] | length == 0\' '
+        'production.sbom.json ```'),
     ("docs/install.md",
         '**The container images carry no CA certificate bundle.** The server makes no outbound '
         'connection and verifies no certificate.'),
     ("docs/everything-we-do-for-security.md",
-        '- **No CA certificate bundle.** Neither image carries one, so the server cannot open a '
-        'verified TLS connection to any outside server.'),
+        'Neither image carries a CA certificate bundle, the list of public certificates a program '
+        'uses to trust outside servers.'),
     ("docs/quality/traceability.md",
         'then the configs declare only our base-layout package fscache-baselayout, tzdata and our '
         'apk, no CA bundle, no base image and no shell, take packages only from /work/archive and '

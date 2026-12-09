@@ -10,9 +10,9 @@
 # A verify command whose operand is an image reference (<IMAGE_REF>, <IMAGE_REF_FIPS>, oci://..., or a literal reference with a
 # path and a : or @; flag values are skipped, as pipeline's check skips them) needs a registry and cannot run on
 # a candidate, which Check holds as a file: they are listed, word for word, in docs/verify-release.cannot-run.json as
-# [{"command", "reason"}], each is marked on the page by the words "Not run before release" on the nearest line above it
-# (a # comment in its block, or the line before the block's fence), and while the list is not empty the page may not claim
-# that its commands were checked before release (the phrase list is CLAIM_PHRASES below).
+# [{"command", "reason"}]; the page carries no note about it (no "Not run before release" or "Not run against a real
+# release" text anywhere: the notes stop being true at the first release), and while the list is not empty the page may not
+# claim that its commands were checked before release (the phrase list is CLAIM_PHRASES below).
 #
 # usage: bin/verify-release-guide-test.sh            draft mode: the page and every mutant
 #        bin/verify-release-guide-test.sh --final    final mode, the page only: fails on any command still on the cannot-run list (AC7: the page cannot be final)
@@ -297,14 +297,10 @@ for c, ln, bo, segs in parsed:
         err("AC7", "line %d: `%s` needs a registry image and cannot run on a candidate, but the cannot-run list does not name it" % (ln+1, c))
     if c in listed and not unrunnable:
         err("AC7", "line %d: `%s` is on the cannot-run list but needs no registry image (a runnable command is run, never excused)" % (ln+1, c))
-    if c in listed:
-        j = ln - 1
-        while j >= 0 and not lines[j].strip(): j -= 1
-        if j == bo:
-            j -= 1
-            while j >= 0 and not lines[j].strip(): j -= 1
-        if j < 0 or "not run before release" not in lines[j].lower():
-            err("AC7", "line %d: `%s` is on the cannot-run list but the line above it does not say 'Not run before release'" % (ln+1, c))
+# The notes are cut: a listed command carries no mark, and the page carries no such note anywhere.
+for i, l in enumerate(lines):
+    for note in ("not run before release", "not run against a real release"):
+        if note in l.lower(): err("AC7", "line %d: the page carries the note '%s'; the notes are cut" % (i+1, note))
 if listed:
     for i, l in enumerate(lines):
         for ph in CLAIM_PHRASES:
@@ -373,8 +369,6 @@ Offline: add `--insecure-ignore-tlog` to each verify-blob command below. Images 
 
 ## 1. Images
 
-Not run before release: it needs the image in a registry.
-
 ```sh
 cosign verify <IMAGE_REF> --key release.rsa.pub
 ```
@@ -382,7 +376,6 @@ cosign verify <IMAGE_REF> --key release.rsa.pub
 ## 2. Files
 
 ```sh
-# Not run before release: it needs the image in a registry.
 cosign verify <IMAGE_REF_FIPS> --key release.rsa.pub
 cosign verify-blob-attestation --bundle provenance.json --type https://slsa.dev/provenance/v1 \
   --key release.rsa.pub
@@ -402,7 +395,7 @@ out=$(judge "$work/f/good.md" draft); rc=$?
 out=$(judge "$work/f/good.md" final); rc=$?
 case "$out" in *"final mode: 2 command(s) are on the cannot-run list"*) ok "final mode refuses a page while commands remain on the cannot-run list";; *) bad "final mode with a non-empty cannot-run list" "$out";; esac
 # the same page with an empty list and no registry commands is final-ready
-grep -v -e '^cosign verify <IMAGE_REF>' -e '^cosign verify <IMAGE_REF_FIPS>' -e 'Not run before release' "$work/f/good.md" \
+grep -v -e '^cosign verify <IMAGE_REF>' -e '^cosign verify <IMAGE_REF_FIPS>' "$work/f/good.md" \
   | sed 's/^jq -e/cosign verify-blob --bundle fips.bundle fips.json | jq -e/' > "$work/f/final.md"
 echo '[]' > "$work/f/final.cannot-run.json"
 out=$(judge "$work/f/final.md" final); rc=$?
@@ -427,7 +420,7 @@ mutant "no command at all"              "has no command" \
 # AC2
 mutant "a command outside a sh fence"   "outside a \`\`\`sh fence" \
     's.replace("Witness records", "jq . provenance.json\n\nWitness records")'
-mutant "a shell block fenced as bash"   "not fenced as \`\`\`sh"       's.replace("```sh\n# Not", "```bash\n# Not")'
+mutant "a shell block fenced as bash"   "not fenced as \`\`\`sh"       's.replace("```sh\ncosign verify <IMAGE_REF_FIPS>", "```bash\ncosign verify <IMAGE_REF_FIPS>")'
 mutant "a placeholder defined twice"    "<TAG> is defined 2 times"     's.replace("- `<TAG>`: the release tag.\n", "- `<TAG>`: the release tag.\n- `<TAG>`: again.\n")'
 mutant "a placeholder not defined"      "<TAG> is defined 0 times"     's.replace("- `<TAG>`: the release tag.\n", "")'
 mutant "<IMAGE_REF_FIPS> defined twice"  "<IMAGE_REF_FIPS> is defined 2 times" 's.replace("- `<TAG>`", "- `<IMAGE_REF_FIPS>`: again.\n- `<TAG>`")'
@@ -452,7 +445,7 @@ mutant "a pager flag"                   "asks for a browser, prompt, editor or p
     's.replace("jq -e", "cosign verify-blob --bundle x.bundle --web x.json | jq -e")'
 mutant "jq before the verify of its file" "before any cosign/gh command verifies it" \
     '(s.replace("jq -e \x27.subject[].digest.sha256\x27 provenance.json\n", "")
-     .replace("```sh\n# Not", "```sh\njq -e \x27.subject[].digest.sha256\x27 provenance.json\n# Not"))'
+     .replace("```sh\ncosign verify <IMAGE_REF_FIPS>", "```sh\njq -e \x27.subject[].digest.sha256\x27 provenance.json\ncosign verify <IMAGE_REF_FIPS>"))'
 mutant "a trailing continuation"        "ends in a line continuation" \
     's.replace("inputs.json\n```", "inputs.json \\\n```")'
 # AC3
@@ -465,7 +458,7 @@ mutant "$GHDL_NAME"                       "is not cosign verify"         "$GHDL_
 mutant "cosign sign"                    "is not cosign verify" \
     's.replace("cosign verify-blob --bundle sbom", "cosign sign-blob --bundle sbom")'
 mutant "export VAR"                     "is not cosign verify" \
-    's.replace("```sh\n# Not", "```sh\nexport A=1\n# Not")'
+    's.replace("```sh\ncosign verify <IMAGE_REF_FIPS>", "```sh\nexport A=1\ncosign verify <IMAGE_REF_FIPS>")'
 mutant "base64 in a pipe"               "is not cosign verify" \
     's.replace("jq -e", "jq -r .payload provenance.json | base64 -d | jq -e")'
 # AC4
@@ -482,7 +475,7 @@ mutant "no command for fips"            "no command covers the -fips image" 's.r
 mutant "a debug image"                  "names a debug image"          's.replace("are both covered.", "are both covered; the -debug image is not.")'
 # AC6
 mutant "Witness in a command block"     "Witness inside a code block" \
-    's.replace("```sh\n# Not", "```sh\n# witness verify is extra\n# Not")'
+    's.replace("```sh\ncosign verify <IMAGE_REF_FIPS>", "```sh\n# witness verify is extra\ncosign verify <IMAGE_REF_FIPS>")'
 mutant "Witness on two lines"           "Witness appears on 2 lines"   's + "\nAlso see Witness.\n"'
 for t in melange apko wolfi bubblewrap docker crane syft in-toto; do
   mutant "the tool name $t"             "the build-chain tool name \`$t\`" "s.replace('are both covered.', 'are both covered by $t.')"
@@ -509,11 +502,14 @@ mutant "a stale cannot-run entry"       "a stale entry"                's.replac
 mutant "a runnable command on the list" "needs no registry image"      's + " "' '[{"command": "cosign verify <IMAGE_REF> --key release.rsa.pub", "reason": "r"}, {"command": "cosign verify <IMAGE_REF_FIPS> --key release.rsa.pub", "reason": "r"}, {"command": "jq -e '"'"'.subject[].digest.sha256'"'"' provenance.json", "reason": "r"}]'
 mutant "a list entry without a reason"  "not exactly {command, reason}" 's + " "' '[{"command": "cosign verify <IMAGE_REF> --key release.rsa.pub", "reason": ""}]'
 mutant "a list that is not JSON"        "not JSON"                     's + " "' '[{'
-mutant "a listed command without the mark (prose)" "does not say 'Not run before release'" \
-    '(s.replace("Not run before release: it needs the image in a registry.\n\n```sh\ncosign",
-     "Run this.\n\n```sh\ncosign"))'
-mutant "a listed command without the mark (comment)" "does not say 'Not run before release'" \
-    's.replace("# Not run before release: it needs the image in a registry.\ncosign", "# check the fips image\ncosign")'
+mutant "the mark is back above the first command (prose)" "the notes are cut" \
+    's.replace("```sh\ncosign verify <IMAGE_REF> --key", "Not run before release: it needs the image in a registry.\n\n```sh\ncosign verify <IMAGE_REF> --key")'
+mutant "the mark is back inside the block (comment)" "the notes are cut" \
+    's.replace("```sh\ncosign verify <IMAGE_REF_FIPS>", "```sh\n# Not run before release: it needs the image in a registry.\ncosign verify <IMAGE_REF_FIPS>")'
+mutant "the mark is back in its other wording" "the notes are cut" \
+    's.replace("Witness records", "Not run against a real release.\n\nWitness records")'
+mutant "the mark is back in capitals" "the notes are cut" \
+    's.replace("Witness records", "NOT RUN BEFORE RELEASE.\n\nWitness records")'
 mutant "a claim: every command"         "wording that claims" \
     's.replace("are both covered.", "are both covered. Every command was checked.")'
 mutant "a claim: tested"                "wording that claims" \
