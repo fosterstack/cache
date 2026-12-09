@@ -1491,8 +1491,19 @@ for what, env in (("the list", {"GH_LIST_FAIL": "1"}), ("the upload", {"GH_FAIL_
     if what == "the list": check(not [l for l in Lf if re.match(r"gh release (create|upload|download)", l)], "AC9 a failed release list creates and uploads nothing")
 # a created release carries the fixed evidence text, except for a generated patch tag: its notes are `git cat-file tag` read by `python3 bin/patch-decide.py tag-notes` (REQ-REL-009-AC8), given with --notes-file; `gh release edit` is gone
 FIXED = "Evidence: see docs/verify-release.md for the verification commands of this release."
+OWNER_NOTES = FIXED + "\n- [README](https://github.com/fosterstack/cache/blob/v0.3.0/README.md)\n" \
+    "- [docs](https://github.com/fosterstack/cache/tree/v0.3.0/docs)\n"
+def owner_notes_ok(n):
+    """AC13: the evidence line, then the README and docs/ links at the tag as list items, ending in a newline"""
+    if not n or not n.endswith("\n"): return False
+    L = [l for l in n.split("\n")[:-1] if l.strip()]
+    return len(L) == 3 and L[0] == FIXED and all(l.startswith(("- ", "* ")) for l in L[1:]) \
+        and "(https://github.com/fosterstack/cache/blob/v0.3.0/README.md)" in L[1] \
+        and "(https://github.com/fosterstack/cache/tree/v0.3.0/docs)" in L[2]
 def notes_of(t): p = os.path.join(t, "calls.log.notes"); return open(p).read() if os.path.exists(p) else None
-check(notes_of(t2) == FIXED, "AC9 rule 3 a missing release (an owner's tag) is created with the fixed evidence text", repr(notes_of(t2)))
+check(owner_notes_ok(notes_of(t2)),
+      "AC9 rule 3 / REQ-REL-009-AC13 an owner's tag is created with the evidence line and the README and docs links",
+      repr(notes_of(t2)))
 GEN = ("object 0123\ntype commit\ntag v0.3.0\ntagger fosterstack release <release@users.noreply.github.com> 1 +0000\n\n"
        "Patch release v0.3.0\n\n### Fixes\n- none (dependency or VEX maintenance only)\n\n### VEX\n- no change\n"
        "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n")
@@ -1517,7 +1528,8 @@ for what, obj in (("another tagger's message", GEN.replace("fosterstack release 
     t3b = full_assets(); open(os.path.join(t3b, "tagobj"), "w").write(obj)
     rc3b, so3b, se3b = staged_assets(t3b, env={"TAG_OBJECT": os.path.join(t3b, "tagobj")})
     C3b = [l for l in log(t3b) if l.startswith("gh release create")]
-    check(rc3b == 0 and len(C3b) == 1 and " --notes-file " in C3b[0] and " --notes " not in C3b[0] and notes_of(t3b) == FIXED and len([l for l in log(t3b) if l.startswith("gh release edit")]) == 1,
+    check(rc3b == 0 and len(C3b) == 1 and " --notes-file " in C3b[0] and " --notes " not in C3b[0]
+          and owner_notes_ok(notes_of(t3b)) and len([l for l in log(t3b) if l.startswith("gh release edit")]) == 1,
           "AC9 rule 3 a tag object with %s keeps the fixed text" % what, "rc=%s %r %s" % (rc3b, notes_of(t3b), first(se3b)))
 # a generated tag whose notes hold a refused form (a signature-shaped line, REQ-REL-009-AC14): tag-notes exits 2, the step fails, nothing is created or uploaded
 t3c = full_assets(); open(os.path.join(t3c, "tagobj"), "w").write(GEN.replace("### VEX", "-----BEGIN SIGNED MESSAGE-----\n### VEX"))
