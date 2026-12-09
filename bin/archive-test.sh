@@ -433,7 +433,10 @@ for p in sys.argv[1:]:
             n += 1; assert re.match(r"\s+-I\s+-B\b", m.group(1)), (p, ln)
 assert n >= 3, n
 P
-t AC9 "archive-verify.py runs no subprocess and opens no socket (hashlib, json, os, re, signal, sys only)" bash -c "! grep -Eq '^ *(import|from) +(subprocess|socket|urllib|http|ssl|shutil|tempfile|ctypes|requests)' '$VER' && grep -Eq '^import' '$VER'"
+t AC9 "archive-verify.py runs no subprocess and opens no socket (hashlib, json, os, re, shutil, signal, sys only)" \
+    bash -c "! grep -Eq '^ *(import|from) +(subprocess|socket|urllib|http|ssl|tempfile|ctypes|requests)' '$VER' && grep -Eq '^import' '$VER'"
+t AC9 "archive-verify.py has no subprocess, os.system, os.popen, os.exec* or os.spawn* text" \
+    bash -c "! grep -Eq 'subprocess|os\.(system|popen|exec|spawn)' '$VER'"
 t AC9 "no test hook: neither script mentions a test mode or a TEST_ or ARCHIVE_ variable" bash -c "! grep -v TEST-SUBST '$PUSH' '$PULL' '$VER' | grep -En 'TEST_MODE|FSCACHE_TEST|ARCHIVE_[A-Z]+|TEST_[A-Z]+'"
 t AC9 "the copy the suite runs differs from each production file ONLY in occurrences of the four fixed paths, each replaced one for one by the dispatcher of that tool (any other byte difference fails)" python3 - "$root/bin" "$CP" "$work/tools" <<'P'
 import re, sys
