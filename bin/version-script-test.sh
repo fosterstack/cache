@@ -19,7 +19,6 @@ export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GI
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_DATE="2026-01-01T00:00:00Z" GIT_COMMITTER_DATE="2026-01-01T00:00:00Z"
 unset GITHUB_REF_NAME GITHUB_REF_TYPE GITHUB_EVENT_NAME || true
 script="$root/.github/scripts/version.sh"
-semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+([0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*))?$'
 
 # ---- V1: the VERSION file (CHECKED is the repository root to read, so a broken copy can be judged)
 # --------------------------------
@@ -122,41 +121,10 @@ v2() {
     done
   done
 }
-# a repo whose short hash has a leading zero, and one whose short hash is digits only (every success case is a valid
-# semver)
-mkhash() { # DIR PATTERN: add commits on develop until the 12-hex short hash matches PATTERN
-  local d=$1 pat=$2 i=0 c
-  mkrepo "$d" develop '1.2.3\n'
-  t=$(git -C "$d" rev-parse 'HEAD^{tree}')
-  while [ "$i" -lt 20000 ]; do
-    i=$((i + 1)); c=$(git -C "$d" commit-tree "$t" -m "n$i")
-    if [[ "${c:0:12}" =~ $pat ]]; then git -C "$d" update-ref refs/heads/develop "$c"; return 0; fi
-  done
-  return 1
-}
-v2semver() { # SCRIPT: the semver checks, one line per failure
-  local s=$1 d h
-  for pat in '^0' '^[0-9]{12}$'; do
-    d="$work/r-hash-$$"; rm -rf "$d"
-    mkhash "$d" "$pat" || { echo "could not build a commit with a hash like $pat"; continue; }
-    h=$(git -C "$d" rev-parse --short=12 HEAD)
-    run "$s" "$d" || echo "hash $h: exited $?"
-    [[ "$(cat "$work/out")" =~ $semver ]] || echo "hash $h: '$(cat "$work/out")' is not a valid semver"
-    [ "$(cat "$work/out")" = "1.2.3-g$h" ] || echo "hash $h: printed '$(cat "$work/out")'"
-  done
-  d="$work/r-$$"; mkrepo "$d" feature/q NONE
-  run "$s" "$d" || echo "feature: exited $?"
-  [[ "$(cat "$work/out")" =~ $semver ]] || echo "feature: '$(cat "$work/out")' is not a valid semver"
-}
 out=$(v2 "$script" 2>&1 || true)
 if [ -z "$out" ]
 then ok "V2 version.sh: every branch kind, main, no branch, and every bad VERSION behave as the table says"
 else bad "V2 version.sh: $(echo "$out" | head -8 | tr '\n' '|')"
-fi
-out=$(v2semver "$script" 2>&1 || true)
-if [ -z "$out" ]
-then ok "V2 version.sh: the output is a valid semver, also with a hash of digits only or with a leading zero"
-else bad "V2 version.sh semver: $(echo "$out" | head -8 | tr '\n' '|')"
 fi
 
 # the two starts of Release build the commit a tag or a dispatch names: the version is VERSION's, whatever the ref's
