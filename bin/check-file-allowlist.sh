@@ -79,7 +79,6 @@ ALLOW_PATTERNS=(
   '^bin/fips-image-posture\.py$'
   '^bin/check-version-literals\.sh$'
   '^bin/coverage-gate\.sh$'
-  '^bin/check-workflow-permissions\.py$'
   '^bin/rescan-statement\.py$'
   '^bin/rescan-statement-test\.sh$'
   '^bin/version-script-test\.sh$'

@@ -328,6 +328,21 @@ out="$(bash "$(gsc "$w/grype-twopkgs")" "sbom:$w/does-not-matter.json" twopkgs 2
   && ok "grype: two named package URLs, one malformed purl and a file are 2 packages" \
   || bad "grype: counting packages (rc $rc)" "$out"
 
+# A count that is not one whole number is unreadable, never a pass: two JSON documents make jq print a count each
+# per document: a stream of components makes n two lines, of vulnerabilities f, of matches m.
+C1='{"components":[{"name":"busybox","version":"1.36.0","purl":"pkg:generic/busybox@1.36.0"}],"vulnerabilities":[]}'
+fake_grype grype-stream-n "$C1
+$C1" "$OKJSON"
+fake_grype grype-stream-f "$C1
+$C1" "$OKJSON"
+fake_grype grype-stream-m "$OKCDX" "$OKJSON
+$OKJSON"
+for g in grype-stream-n grype-stream-f grype-stream-m; do
+  out="$(bash "$(gsc "$w/$g")" "sbom:$w/does-not-matter.json" "$g" 2>&1)"; rc=$?
+  [ "$rc" -eq 2 ] && ok "grype: $g (a stream of documents, a multi-line count) exits 2" \
+    || bad "grype: $g (rc $rc, want 2)" "$out"
+done
+
 # GRYPE in the environment has no effect: the scanner is fixed in the script, so the fake it names is never run
 fake_grype grype-ok "$OKCDX" "$OKJSON"
 printf '#!/bin/sh\ntouch "%s/named-by-env-ran"\nexit 0\n' "$w" > "$w/grype-named-by-env"

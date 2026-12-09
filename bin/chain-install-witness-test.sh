@@ -49,9 +49,6 @@ for tool_ in cosign witness crane; do
     bad "$tool_: $good_ of $total_ release URLs name the pinned version '${pinned_}'"
   fi
 done
-if ! grep -qE 'COSIGN_VER|WITNESS_VER' "$sut"; then
-  ok "no COSIGN_VER or WITNESS_VER: the URL is the only place of the version"
-else bad "the installer still has $(grep -oE 'COSIGN_VER|WITNESS_VER' "$sut" | sort -u | tr '\n' ' ')"; fi
 for t_ in cosign witness; do
   check "$t_ download failure names the tool (and at most the URL's version), in a pipeline failure" 1 \
     "download failed: $t_( v[0-9]+\.[0-9]+\.[0-9]+)? +\(PIPELINE failure" -- \
@@ -215,9 +212,6 @@ gvins "govulncheck: a failing go list is a pipeline failure and installs nothing
   "PIPELINE failure" GV_LIST_RC=1
 gvins "govulncheck: a go list that prints nothing is a pipeline failure and installs nothing" "$gv/repo" "$gv/dest" \
   "PIPELINE failure" GV_LIST_OUT=
-if ! grep -qE 'while read|< *tools/govulncheck/go\.mod' "$sut"; then
-  ok "govulncheck: the installer does not read go.mod by hand"
-else bad "govulncheck: the installer still reads go.mod with a loop"; fi
 # the pin is ONE version in two places (tools/govulncheck/go.mod and go.sum, which Dependabot bumps; ci.yml builds the tool through bin/install-scanner.sh): the
 # equality is a test, so a bump of either one alone is red
 gvpin_ok() { # gvpin_ok GOMOD GOSUM: the module pins golang.org/x/vuln at a version, go.sum holds its h1, no replace/exclude

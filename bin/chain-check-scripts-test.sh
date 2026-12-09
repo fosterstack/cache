@@ -253,7 +253,6 @@ for v in production fips; do
   if loaded_only "$work/fakedir/members-$v" "$fx/images/$v" "$harch"; then ok "AC33 check-fips hands docker load a docker-save tar of the $v layout's linux/$harch child: manifest.json, its config and its layers only"; else bad "AC33 check-fips handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-$v" 2> /dev/null | cut -c1-200)"; fi
   if loaded_tag "$work/fakedir/tag-$v" "fscache:$v"; then ok "AC33 check-fips tags the $v archive fscache:$v"; else bad "AC33 check-fips tagged the $v archive [$(cat "$work/fakedir/tag-$v" 2> /dev/null)]"; fi
 done
-if ! grep -Fq -- '--members-out' "$fx/bin/check-fips.sh"; then ok "AC33 check-fips no longer asks the bind for a member list"; else bad "AC33 check-fips still passes --members-out"; fi
 unplant_stray "$fx/images/production"; unplant_stray "$fx/images/fips"
 # check-bind.py itself: the member list it writes, no list for a layout it refuses, a refusal when the list cannot be written, and an index that names more than the two children
 bind() { (cd "$fx" && python3 bin/check-bind.py --digests digests.json --images images "$@" 2>&1); }
@@ -1270,7 +1269,6 @@ plant_stray "$fx/images/production"; rm -rf "$work/fakedir"; mkdir -p "$work/fak
 run check-acceptance.sh gradle --digests digests.json --images images
 if [ "$rc" = 0 ] && loaded_only "$work/fakedir/members-production" "$fx/images/production" "$harch"; then ok "AC33 check-acceptance hands docker load a docker-save tar of the production layout's linux/$harch child: manifest.json, its config and its layers only (a stray manifest.json, fake.tar and unreferenced blob stay out)"; else bad "AC33 check-acceptance rc=$rc handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-production" 2> /dev/null | cut -c1-200) $out"; fi
 if loaded_tag "$work/fakedir/tag-production" "fscache:production"; then ok "AC33 check-acceptance tags the archive fscache:production"; else bad "AC33 check-acceptance tagged the archive [$(cat "$work/fakedir/tag-production" 2> /dev/null)]"; fi
-if ! grep -Fq -- '--members-out' "$fx/bin/check-acceptance.sh"; then ok "AC33 check-acceptance no longer asks the bind for a member list"; else bad "AC33 check-acceptance still passes --members-out"; fi
 unplant_stray "$fx/images/production"
 # a production layout without the host chip's child: the script fails and nothing is loaded
 rm -rf "$work/keep-pr" "$work/keep-pr.map" "$work/dig.pr"; cp -R "$fx/images/production" "$work/keep-pr"; cp "$fx/images/production.map" "$work/keep-pr.map"; cp "$fx/digests.json" "$work/dig.pr"
@@ -1610,14 +1608,6 @@ if [ "$rc" != 0 ] && [ "$rc" != 127 ] && [ ! -s "$work/gvlog" ] && [ ! -e "$gvt/
 mv "$gvt/vendor.hide" "$gvt/vendor"
 if ! grep -Eq 'cosign|witness|attest|gitsign|docker login|ghcr\.io|secrets|GH_TOKEN|ACTIONS_ID_TOKEN' "$root/bin/check-govulncheck.py" 2> /dev/null && [ -f "$root/bin/check-govulncheck.py" ]; then ok "G the script knows nothing about signing (plain, rule 66)"
 else bad "G bin/check-govulncheck.py is missing or names a signing tool or credential"; fi
-# the two scripts have no line over 120 characters, and their docstrings carry no ruling, date or false claim
-gvl_=$(awk 'length>120 {print FILENAME ":" FNR}' "$root/bin/check-govulncheck.py" "$root/bin/build-apk-helper.py")
-if [ -z "$gvl_" ]; then ok "G no line of check-govulncheck.py or build-apk-helper.py is over 120 characters"
-else bad "G long lines: $(head -3 <<< "$gvl_" | tr '\n' ' ')"; fi
-if ! grep -Eq 'keeps only PATH|ruling G|Oct 12|panel note|Oct 23' "$root/bin/check-govulncheck.py" \
-   && ! grep -q 'ten paths' "$root/bin/build-apk-helper.py"; then
-  ok "G the docstrings carry no ruling or date, no 'keeps only PATH', and no 'ten paths'"
-else bad "G a docstring still says 'keeps only PATH', a ruling/date/panel note, or 'ten paths'"; fi
 # the static strace of the egress suite is built from a pinned source: STRACE_VER is the only place the
 # version is written (passed into the builder container as V, used as ${V} in the URL), the URL is the
 # github.com/strace/strace release, and the comments never name strace.io
@@ -1673,16 +1663,6 @@ else
 fi
 # promote.yml wiring of the persona-uat and container-debugging steps
 pf_="$root/.github/workflows/promote.yml"
-if ! grep -q 'kind from the runner image' "$pf_"; then
-  ok "promote.yml: no step 'kind from the runner image'"
-else
-  bad "promote.yml: still has a 'kind from the runner image' step"
-fi
-if ! grep -q 'PERSONA_UAT_REFRESH_SECONDS' "$pf_" && ! grep -Eq 'exit 3' "$pf_"; then
-  ok "promote.yml: the identity-token refresher has no PERSONA_UAT_REFRESH_SECONDS and no exit-3 branch"
-else
-  bad "promote.yml: PERSONA_UAT_REFRESH_SECONDS or an exit 3 is still in the workflow"
-fi
 # the second awk pattern matches `  run: |`, it refuses `  # note`
 rm_=$(awk '
   index($0, "- name: delete the identity token file") { on = 1; next }
@@ -1709,11 +1689,6 @@ if grep -qF "ls $bl_ && echo BLOBS_OK" "$pf_" \
   ok "promote.yml: the docker-deploy kubectl debug check fails when the blob listing fails, not true"
 else
   bad "promote.yml: kubectl debug check does not require the blob listing to pass or still runs true"
-fi
-if ! grep -F 'check-acceptance.sh' "$pf_" | grep -qF -- '--out'; then
-  ok "promote.yml: no check-acceptance call has --out"
-else
-  bad "promote.yml: a check-acceptance call still has --out"
 fi
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

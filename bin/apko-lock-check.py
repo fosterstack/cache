@@ -218,9 +218,8 @@ def verify_apk(path, e):
 def recorded_index(record, archive):
     """{arch: path} of the archive's recorded package index, as oci-digest.py check-index reads it (it exits 2 and
     says why on a refusal); python -I cannot import it, and one copy of the record's grammar is enough"""
-    helper = os.path.join(os.path.dirname(os.path.abspath(__file__)), "oci-digest.py")
-    r = subprocess.run([sys.executable, "-I", "-B", helper, "check-index", record, archive], stdout=subprocess.PIPE,
-                       text=True)
+    r = subprocess.run([sys.executable, "-I", "-B", "bin/oci-digest.py", "check-index", record, archive],
+                       stdout=subprocess.PIPE, text=True)
     if r.returncode:
         sys.exit(r.returncode)
     return dict(line.split("\t") for line in r.stdout.splitlines())

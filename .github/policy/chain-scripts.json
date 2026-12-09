@@ -1815,7 +1815,9 @@
         "at",
         "python"
       ],
-      "runs": [],
+      "runs": [
+        "bin/oci-digest.py"
+      ],
       "signs": false,
       "reason": "the lock-file checks apko-lock.sh runs"
     },

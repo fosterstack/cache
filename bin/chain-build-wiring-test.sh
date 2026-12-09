@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-004-AC2, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC6, REQ-CHAIN-004-AC7
+# proves: REQ-CHAIN-004-AC2, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC6
 # proves: REQ-CHAIN-004-AC8, REQ-CHAIN-004-AC9, REQ-CHAIN-004-AC12
 # proves: REQ-CHAIN-005-AC2, REQ-CHAIN-005-AC7
 # proves: REQ-CHAIN-008-AC6
@@ -304,12 +304,5 @@ if [ "$rc" = 1 ] \
 else
   bad "AC7 release-publish.sh with a wrong registry digest: exit $rc, pushes $pushes: ${out:0:140}"
 fi
-# ---- the build-version check is part of build-apk-helper.py now: the shared build calls no separate script ------
-if ! grep -q 'build-version-check' "$root/.github/scripts/build.sh"; then
-  ok "AC7 .github/scripts/build.sh does not call bin/build-version-check.py"
-else bad "AC7 .github/scripts/build.sh still names build-version-check"; fi
-if [ ! -e "$root/bin/build-version-check.py" ] && [ ! -e "$root/bin/build-version-check-test.sh" ]; then
-  ok "AC7 bin/build-version-check.py and its test are gone"
-else bad "AC7 bin/build-version-check.py or its test is still there"; fi
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

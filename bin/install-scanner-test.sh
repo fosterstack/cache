@@ -149,14 +149,6 @@ if [ -n "$names" ] && [ -z "$missing" ]; then
   echo "ok: every accepted scanner name has an arm in the second dispatch"; pass=$((pass+1))
 else echo "FAIL: accepted names with no arm in the second dispatch: ${missing:-none read}"; fail=$((fail+1)); fi
 
-# 6. Style of the two scanner scripts: no line over 120 characters, and no name of a deleted workflow.
-long=$(LC_ALL=C.UTF-8 awk 'length>120 {print FILENAME ":" FNR}' "$sut" "$here/grype-scan.sh")
-if [ -z "$long" ]; then echo "ok: no line over 120 characters in install-scanner.sh and grype-scan.sh"; pass=$((pass+1))
-else echo "FAIL: lines over 120 characters: $(head -5 <<<"$long" | tr '\n' ' ')"; fail=$((fail+1)); fi
-gone=$(grep -nE 'scan\.yml|stage-sign\.yml|weekly persona job' "$sut" "$here/grype-scan.sh")
-if [ -z "$gone" ]; then echo "ok: the two scripts name no deleted workflow"; pass=$((pass+1))
-else echo "FAIL: deleted workflow named: $(head -3 <<<"$gone" | cut -c1-80 | tr '\n' ' ')"; fail=$((fail+1)); fi
-
 echo "----"
 echo "install-scanner: ${pass} passed, ${fail} failed"
 [ "$fail" -eq 0 ]

@@ -547,9 +547,30 @@ assert not os.path.lexists(out + ".stage"), "the stage directory was left behind
 assert not os.path.lexists(out), "a partial output was left behind"
 P
 done
-t AC6 "a SECOND signal during the cleanup does not stop it: no <out>.stage and no <out> are left" python3 - "$VER" "$work/ptr.json" "$work/layout-keep" "$work/o-sig-twice" <<'P'
+t AC6 "a SIGTERM before the stage exists keeps exit code 143: no FileNotFoundError from the cleanup" \
+  python3 - "$VER" "$work/ptr.json" "$work/layout-keep" "$work/o-nostage" <<'P'
 import importlib.util, os, signal, sys
 spec = importlib.util.spec_from_file_location("av", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ptr, layout, out = sys.argv[2:5]
+real = os.makedirs
+def early(p, *a, **k):
+    os.kill(os.getpid(), signal.SIGTERM)   # the failure comes before the stage is made
+    return real(p, *a, **k)
+os.makedirs = early
+try:
+    m.cmd_unpack({"--pointer": ptr, "--layout": layout, "--out": out})
+except SystemExit as e:
+    assert e.code == 143, "the exit code was %r, not the signal's 143" % (e.code,)
+except FileNotFoundError:
+    raise SystemExit("the cleanup of a stage that never existed hid the real failure")
+else:
+    raise SystemExit("the signal did not stop the extraction")
+assert not os.path.lexists(out + ".stage") and not os.path.lexists(out), "something was left behind"
+P
+t AC6 "a SECOND signal during the cleanup does not stop it: no <out>.stage and no <out> are left" python3 - "$VER" "$work/ptr.json" "$work/layout-keep" "$work/o-sig-twice" <<'P'
+import importlib.util, os, signal, sys
+spec = importlib.util.spec_from_file_location("av", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 ptr, layout, out = sys.argv[2:5]
 n = [0]; real_chmod, real_unlink = os.chmod, os.unlink
 def second(p, *a, **k):

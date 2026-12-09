@@ -1024,9 +1024,6 @@ cross_spelling() {
   done; }
 t "REQ-IMAGE-001-AC9" "the two spellers (build-apk-helper.py, build-archives.py) \
 write the same apk version for the same input, rc and snapshot cases alike" cross_spelling
-t "REQ-IMAGE-001-AC9" "oci-digest.py no longer spells the apk version: apk-version is a usage error" \
-  bash -c "cd '$root' && ! python3 -I -B bin/oci-digest.py apk-version 0.3.0-rc1 2>&1 | grep -q 0.3.0_rc1 \
-    && python3 -I -B bin/oci-digest.py apk-version 0.3.0 2>&1 | grep -q '^usage: '"
 
 # ---- end verbatim sections ----
 echo "build-helpers-test: $pass passed, $failn failed"

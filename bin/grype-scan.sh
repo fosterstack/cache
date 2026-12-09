@@ -59,6 +59,8 @@ if jq -e . "$cdx" >/dev/null 2>&1; then
 else
   n=0; f="?"
 fi
+case $n in ''|*[!0-9]*) n=0 ;; esac
+case $f in ''|*[!0-9]*) f="?" ;; esac
 echo "grype ${label}: ${n} packages, ${f} finding(s)"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "- ${label}: ${n} packages, ${f} finding(s)" >> "$GITHUB_STEP_SUMMARY"
 if [ "${n}" -eq 0 ]; then
@@ -81,6 +83,7 @@ if [ "$rc" -eq 0 ]; then
   fi
   m=$(jq -e 'if (.matches | type) == "array" then (.matches | length)
     else error("matches is not a list") end' "$js" 2>/dev/null) || m="?"
+  case $m in ''|*[!0-9]*) m="?" ;; esac
   if [ "$m" = "?" ]; then
     echo "::error::grype ${label}: its JSON output has no readable matches list;" \
       "nothing is judged behind a result that cannot be read" >&2

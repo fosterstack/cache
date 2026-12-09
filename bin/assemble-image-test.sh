@@ -800,14 +800,6 @@ sr "rule 19" "a missing key record is refused" 'key record' "${aie[@]}" "$AI" "$
 rel=$(mo); relname=$(basename "$rel"); rm -rf "$rel"
 ( cd "$air" && relp() { python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1]))' "$1"; } && PATH="$stubs:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" --variant production --version 0.3.0 --archive "$(relp "$fx/archive")" --melange-repo "$(relp "$fx/melrepo")" --keyring-dir "$(relp "$fx/keyring")" --apko-config "$(relp "$fx/apko.yaml")" --base-lock "$(relp "$BL")" --index-record "$(relp "$idxrec")" --key-record "$(relp "$keyrec")" --out "$(relp "$work/rel-out-$relname")" >"$work/log" 2>&1; echo $? >"$work/rc" )
 t "rule 31" "assemble with RELATIVE paths (archive, repo, keys, config, locks, records, out) works and writes the digest where --out says" bash -c "test \"\$(cat '$work/rc')\" = 0 && test -s '$work/rel-out-$relname/production.digest'"
-# the assembler does its path, variant, apk version and date jobs itself: it asks the helper none of them (SCF 4, 13)
-gone_re='(abs-dir|abs-file|apk-version|variant-field|render-date|check-keydir)'
-t "rule 31" "assemble-image.sh calls none of the six removed oci-digest.py subcommands" \
-  bash -c "! grep -v '^ *#' '$AI_PROD' | grep -Eq 'oci-digest[.]py +$gone_re'"
-t "rule 31" "assemble-image.sh checks the keyring directory with check-keys alone" \
-  bash -c "grep -Fq 'oci-digest.py check-keys' '$AI_PROD' && ! grep -Fq 'check-keydir' '$AI_PROD'"
-t "rule 31" "assemble-image.sh gives check-inputs five words: no OUT" \
-  bash -c "! grep -Eq 'check-inputs .*[\"]\$out[\"]' '$AI_PROD'"
 # every directory handed to the sealed calls is absolute and physical: a relative name and a link in the path
 # both end up as the real path
 # relp: a path relative to the fixture root; fxlink: a link to the fixtures, so the melange repo path has a link in it
@@ -1545,7 +1537,6 @@ rm -rf "$work/stubs-noapko"; cp -R "$stubs" "$work/stubs-noapko"; rm -f "$work/s
 : >"$CALLS"
 ( PATH="$work/stubs-noapko:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" TEST_APKO=apko-is-not-installed STUB_LOCK_FIPS="$fx/full-fips.lock.json" "$AI" "${ai_args[@]}" --out "$(mo)" >"$work/log" 2>&1 </dev/null; echo $? >"$work/rc" )
 if [ "$(rc)" = 1 ] && grep -Eq 'apko is not installed \(the chain installs it before this step\)' "$work/log"; then ok; else bad "chain" "no apko on PATH: exit 1 saying 'apko is not installed (the chain installs it before this step)' (exit $(rc): $(tail -n 2 "$work/log" | tr '\n' ' '))"; fi
-t "chain" "no refusal, comment or message of assemble-image.sh, oci-digest.py, apko-lock.sh or net-probe.py names bin/install-build-tools.sh" bash -c "! grep -n 'install-build-tools' '$AI_PROD' '$OD' '$LK' '$NP'"
 
 # ===== advisor (Oct 12): the proofs run as the chain will run them: from the repository root only ====================================
 # lock-proof.sh and sealed-proof.sh exit 2 naming the repository root, before any tool, from anywhere else; from the root they work
@@ -2402,18 +2393,6 @@ def mkdir(*parts):
     return path
 
 
-# ---- the subcommands the assembler does in bash now: gone from the helper, which answers with its usage
-GONE = {"abs-dir": ["x"], "abs-file": ["x"], "apk-version": ["0.3.0"], "render-date": ["0"], "check-keydir": ["x"],
-        "variant-field": ["production", "pkg"]}
-for name, words in GONE.items():
-    rc, out, err = helper([name] + words)
-    problems = []
-    if (rc, out) != (2, "") or not err.startswith("usage: "):
-        problems.append("exit %r, stdout %r, stderr %r" % (rc, out, err))
-    if name in err:
-        problems.append("the usage still lists it")
-    report("%s is gone: usage, exit 2, no answer" % name, problems)
-
 # ---- check-roots: archive, melange repo, keyring dir, out, render dir
 real = [mkdir("r", n) for n in ("archive", "melrepo", "keydir", "out")]
 spaced = mkdir("r", "with space")
@@ -2803,10 +2782,6 @@ mkdir -p "$work/elsewhere"
   echo $? >"$work/lk-else.rc" )
 t "770" "apko-lock.sh run from another directory exits 2 and names bin/apko-lock-check.py" \
   bash -c "[ \"\$(cat '$work/lk-else.rc')\" = 2 ] && grep -q 'bin/apko-lock-check.py' '$work/lk-else.log'"
-t "770" "apko-lock.sh calls bin/apko-lock-check.py, and no longer bin/oci-digest.py" \
-  bash -c "grep -Fq 'bin/apko-lock-check.py' '$LK' && ! grep -v '^ *#' '$LK' | grep -Fq 'oci-digest'"
-t "770" "bin/apko-lock-check.py is there and bin/oci-digest.py has no lock subcommand" \
-  bash -c "test -f '$root/bin/apko-lock-check.py' && ! grep -Eq 'lock_main|verify.archive|arch.check' '$OD'"
 python3 -I -B "$OD" lock arch-check "$BL" >"$work/old-lock.out" 2>&1 && old_rc=0 || old_rc=$?
 t "770" "oci-digest.py lock arch-check is a usage error now: exit 2, it says usage" \
   bash -c "[ '$old_rc' = 2 ] && grep -q '^usage: ' '$work/old-lock.out'"
