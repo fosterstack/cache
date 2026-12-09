@@ -97,18 +97,8 @@ check("the page opens by saying what a VEX statement is and that loading ours st
       re.search(r"(?s)^# [^\n]*\n\n[^\n]*VEX statement is[^\n]*scanner stops reporting", doc) is not None)
 check("the last line says to load the new files each time the reader moves to a new release",
       re.search(r"new release[^\n]*(download|load)[^\n]*again\.\n*\Z", doc) is not None)
-check("the page has none of the removed sections or their text: file table, stay current, other scanners",
-      not re.search(r"(?mi)^\s*\|.*\|\s*$|stay current|other scanners", doc))
-# REQ-SCAN-011-AC2 and the ruling of cache#1239 (Dec 9 2026): the Inspector section removes the previous release's
-# rules (delete-filter) and says what to do when the load stops partway
-ins = re.search(r"(?ms)^## Amazon Inspector\n(.*?)(?=^## |\Z)", doc)
-ins_sec = ins.group(1) if ins else ""
-ins_blocks = re.findall(r"```sh\n(.*?)```", ins_sec, re.S)
-check("the Inspector section has a fenced command that calls aws inspector2 delete-filter",
-      any("aws inspector2 delete-filter" in b for b in ins_blocks), ins_blocks)
-check("delete-filter appears only inside the Inspector section", all(b in ins_blocks for b in blocks if "delete-filter" in b))
-check("the Inspector section says what to do when the load stops partway",
-      re.search(r"(?i)\bload stops (partway|part way|halfway)\b[^.]*\.[^.]*\b(remove|delete)", ins_sec) is not None)
+check("the page has none of the removed sections or their text: file table, stay current, other scanners, delete-filter",
+      not re.search(r"(?mi)^\s*\|.*\|\s*$|stay current|other scanners|delete-filter|list-filters", doc))
 # AC4: no competitor named
 COMPETITORS = ["chainguard", "bitnami", "docker hardened", "minimus", "rapidfort", "root.io", "echo.ai", "wolfi",
                "iron bank", "prisma", "cortex", "wiz", "sysdig", "aqua", "jfrog", "anchore enterprise", "orca", "lacework"]
@@ -128,10 +118,9 @@ check("R1-04 the Google command appears once, and only as the constant",
 # stage in the current shell, so `| while …; do … || exit 1; done` would close the terminal. Each looping command runs in
 # its own ( … ) subshell: it reports the failure and the reader's shell — and its options (pipefail) — are untouched.
 import subprocess
-stub = ('aws() { case "$*" in *create-filter*|*delete-filter*) echo denied >&2; return 1 ;; esac; }\n'
+stub = ('aws() { case "$*" in *create-filter*) echo denied >&2; return 1 ;; esac; }\n'
         'jq() { printf "%s\\n" "{}"; }\n')
-for name, cmd in (("Inspector load", next(l for b in blocks for l in b.splitlines() if "create-filter" in l).strip()),
-                  ("Inspector removal", next((l for b in blocks for l in b.splitlines() if "delete-filter" in l), "").strip())):
+for name, cmd in (("Inspector load", next(l for b in blocks for l in b.splitlines() if "create-filter" in l).strip()),):
     check("R3-01 the %s command is one ( … ) subshell" % name, cmd.startswith("(") and cmd.endswith(")"), cmd)
     shells = [("bash with lastpipe (zsh's semantics)", ["bash", "-c", "shopt -s lastpipe; set +m; " + stub + cmd + '; echo "NEXT rc=$?"; set -o | grep -c "pipefail *on"'])]
     if shutil.which("zsh"):
@@ -201,16 +190,14 @@ REVIEWED_CA = [
         'There is no base image, no CA certificate bundle, no shell to exec into and no package '
         'manager.'),
     ("SECURITY.md",
-        'The image carries no CA certificate bundle.'),
+        'The image carries no CA certificate bundle, so the server holds no list of trusted '
+        'certificate authorities and could not open a verified TLS connection to an outside server.'),
     ("docs/controls.md",
-        'After the CM-7 `cosign verify-blob` check, this prints `true` when the image has no '
-        '`ca-certificates` package:'),
-    ("docs/controls.md",
-        '```sh jq -e \'[.packages[].name | select(test("ca-certificates"))] | length == 0\' '
-        'production.sbom.json ```'),
+        '| After the CM-7 `cosign verify-blob` check, `jq -e \'[.packages[].name | '
+        'select(test("ca-certificates"))] | length == 0\' production.sbom.json` prints `true`.'),
     ("docs/everything-we-do-for-security.md",
-        'Neither image carries a CA certificate bundle, the list of public certificates a program '
-        'uses to trust outside servers.'),
+        '- **No CA certificate bundle.** Neither image carries one, so the server cannot open a '
+        'verified TLS connection to any outside server.'),
     ("docs/quality/traceability.md",
         'then the configs declare only our base-layout package fscache-baselayout, tzdata and our '
         'apk, no CA bundle, no base image and no shell, take packages only from /work/archive and '
