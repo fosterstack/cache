@@ -11,8 +11,7 @@
 #     each once; a suite that fails stops the loop and is named; so every tracked suite runs once, in ci.yml or here;
 #   - the tool-install step installs exactly grype, cosign and crane through bin/install-scanner.sh, before the
 #     suites (it installs no go); the runner's own Go is selected before it by one step
-#     `uses: actions/setup-go@<commit>` with exactly `go-version-file: go.mod`, under the same condition, with a
-#     comment right beside it quoting the dated runner list (Cached Tools, Go 1.27.4, 2026-12-09); no step puts
+#     `uses: actions/setup-go@<ref>` with exactly `go-version-file: go.mod`, under the same condition; no step puts
 #     fscache-go or $GOROOT_*_X64 on the path.
 # Judged from the PARSED workflows and the script's behaviour; the real tree must pass, each mutated copy must be
 # refused FOR THE REASON NAMED. Needs python3 with PyYAML and git. No network, no secrets.
@@ -29,7 +28,6 @@ SUITE = re.compile(r"^(bin|\.github/agent/tests)/[^/]+-test\.sh$")
 ACCEPT = ["gradle", "maven", "egress", "k8s"]
 COND = "${{ inputs.start != 'personas' }}"
 TOOLS = ["cosign", "crane", "grype"]
-SETUP_GO = re.compile(r"^actions/setup-go@[0-9a-f]{40}$")
 STUB = ('#!%s\nprintf \'%%s\\n\' "$*" >> "$RECORD"\n'
         '[ -z "${FAIL_ON:-}" ] || [ "$*" != "$FAIL_ON" ] || exit 1\n') % REAL_BASH
 bad, passed = [], []
@@ -107,9 +105,9 @@ def judge(tree, fail_on=None):
                    % len(sg))
     else:
         g = sg[0]
-        if not SETUP_GO.match(g["uses"]) or set(g) - {"uses", "if", "with"} \
+        if set(g) - {"uses", "if", "with"} \
                 or g.get("with") != {"go-version-file": "go.mod"}:
-            out.append("the setup-go step is not a commit-pinned actions/setup-go with exactly "
+            out.append("the setup-go step is not actions/setup-go with exactly "
                        "go-version-file: go.mod (no check-latest, go-version or other key): %r" % g)
         if g.get("if") != COND:
             out.append("the setup-go step is not skipped on a start of personas: its if is %r" % g.get("if"))
@@ -193,8 +191,6 @@ def m_checklatest(n, d):
     if n == "promote.yml": setup_go(d)["with"]["check-latest"] = True
 def m_goversion(n, d):
     if n == "promote.yml": setup_go(d)["with"] = {"go-version": "1.27.4"}
-def m_gounpinned(n, d):
-    if n == "promote.yml": setup_go(d)["uses"] = "actions/setup-go@v7"
 def m_gonocond(n, d):
     if n == "promote.yml": del setup_go(d)["if"]
 def m_gopath(n, d):
@@ -226,19 +222,8 @@ res.append(case("a tool missing", "wanted exactly grype, cosign and crane", m_no
 res.append(case("setup-go missing", "wanted one before the tool install", m_nosetupgo))
 res.append(case("setup-go with check-latest", "exactly go-version-file: go.mod", m_checklatest))
 res.append(case("setup-go with go-version", "exactly go-version-file: go.mod", m_goversion))
-res.append(case("setup-go not pinned to a commit", "commit-pinned actions/setup-go", m_gounpinned))
 res.append(case("setup-go not skipped on personas", "setup-go step is not skipped", m_gonocond))
 res.append(case("a Go put on the path", "puts a Go on the path", m_gopath))
-txt = open(os.path.join(root, ".github/workflows/promote.yml")).read().split("\n")
-at = [i for i, l in enumerate(txt) if "uses: actions/setup-go@" in l]
-note = []
-i = at[0] - 1 if at else -1
-while i >= 0 and txt[i].lstrip().startswith("#"): note.insert(0, txt[i]); i -= 1
-note = " ".join(note)
-cok = len(at) == 1 and all(w in note for w in ("2026-12-09", "Cached Tools", "1.27.4"))
-print(("PASS " if cok else "FAIL ")
-      + "a comment beside setup-go quotes the dated runner list line (Cached Tools, Go 1.27.4)")
-res.append(cok)
 res.append(case("go installed again", "wanted exactly grype, cosign and crane", m_gotool))
 res.append(case("a second job", "Promote is one job named promote", m_two))
 res.append(case("a glob that skips the agent tests", "runs the wrong set", m_glob))

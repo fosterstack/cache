@@ -696,12 +696,18 @@ d="$work/f15-exists"; mkrec "$d"; mkdir "$d/records"
 rc AC15 "an --out-dir that already exists is refused (exit 2) and left untouched" 2 bash -c "cd '$d' && python3 -I '$d/bin/vendor-provenance-records.py' --vendor-dir '$d/vendor' --go-sum '$d/go.sum' --licenses '$d/licenses.json' --out-dir '$d/records'; r=\$?; ls '$d/records' | wc -l | grep -q '^ *0\$' && exit \$r"
 d="$work/f15-nogo"; mkrec "$d"; rm "$d/go"
 rc AC15 "an absent toolchain is a refusal (exit 2), never a fallback to another go" 2 recs "$d"
+d="$work/f15-pathnogo"; mkrec "$d"; mkdir "$d/emptybin"
+rc AC15 "the production file with no go on PATH is a refusal (exit 2), never a fallback to another go" 2 \
+  bash -c "cd '$d' && PATH='$d/emptybin' '$(command -v python3)' -I '$bin_vr' \
+  --vendor-dir '$d/vendor' --go-sum '$d/go.sum' --licenses '$d/licenses.json' \
+  --recorded-origins '$d/rec15.json' --out-dir '$d/records'"
+t AC15 "... and writes nothing" test ! -e "$d/records"
 d="$work/f15-gorc"; mkrec "$d"; echo 1 >"$d/go-rc"
 rc AC15 "a go that exits non-zero is a refusal (exit 2) writing nothing" 2 recs "$d"
 t AC15 "... and writes nothing" test ! -e "$d/records"
 t AC15 "the production file holds its go as exactly one TEST-SUBST line, the go found on PATH (the job's setup-go)" \
   bash -c "test \$(grep -c '^GO_TOOL = .*# TEST-SUBST' '$bin_vr') = 1 \
-  && grep -Fxq 'GO_TOOL = shutil.which(\"go\") or \"go\"  # TEST-SUBST' '$bin_vr' && ! grep -q fscache-go '$bin_vr'"
+  && grep -Fxq 'GO_TOOL = shutil.which(\"go\")  # TEST-SUBST' '$bin_vr' && ! grep -q fscache-go '$bin_vr'"
 t AC15 "the production file sets no sumdb opt-out and no module-mode flag: no GOSUMDB=off, GONOSUMDB, GOPRIVATE, GOINSECURE or GOFLAGS value" bash -c "! grep -En '\"(GOSUMDB)\": *\"off\"|\"(GONOSUMDB|GOPRIVATE|GOINSECURE|GONOSUMCHECK)\"|-mod=|-insecure' '$bin_vr'"
 t AC15 "the production file opens no socket of its own (no urllib, http, socket, ssl, requests): the network is reached only through the Go toolchain" bash -c "! grep -Eq '^ *(import|from) +(urllib|http|socket|ssl|requests)' '$bin_vr'"
 t AC15 "bin/vendor-provenance.py is unchanged in kind: still no network, no subprocess, no environment" bash -c "! grep -Eq '^ *(import|from) +(subprocess|socket|urllib|http|ssl|requests)' '$bin_vp'"

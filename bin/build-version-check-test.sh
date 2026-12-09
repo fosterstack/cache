@@ -166,9 +166,15 @@ PATH="$W/failbin:$PATH" python3 "$BVR" --binary "$W/fscache" --tag v0.3.0 --sha 
   && ok "AC7 a go on PATH that fails is a refusal" \
   || bad "AC7 failing go on PATH -> exit $rc, stderr $(head -c 150 "$W/vc.err")"
 [ "$(grep -c '^GO_TOOL = .*# TEST-SUBST$' "$BVR")" = 1 ] \
-  && grep -Fxq 'GO_TOOL = shutil.which("go") or "go"  # TEST-SUBST' "$BVR" \
-  && ok "AC7 the production file holds its go as one TEST-SUBST line: shutil.which(\"go\") or \"go\"" \
-  || bad "AC7 the production file's GO_TOOL line is not shutil.which(\"go\") or \"go\" on one TEST-SUBST line"
+  && grep -Fxq 'GO_TOOL = shutil.which("go")  # TEST-SUBST' "$BVR" \
+  && ok "AC7 the production file holds its go as one TEST-SUBST line: shutil.which(\"go\"), no fallback" \
+  || bad "AC7 the production file's GO_TOOL line is not shutil.which(\"go\") on one TEST-SUBST line"
+rc=0; mkdir -p "$W/nogobin"
+PATH="$W/nogobin" "$(command -v python3)" "$BVR" --binary "$W/fscache" --tag v0.3.0 --sha "$SHA" \
+  > /dev/null 2> "$W/vc.err" || rc=$?
+[ "$rc" = 1 ] && grep -Fq "buildinfo" "$W/vc.err" \
+  && ok "AC7 no go on PATH is a buildinfo refusal (the production file, no substitution)" \
+  || bad "AC7 no go on PATH -> exit $rc, stderr $(head -c 150 "$W/vc.err")"
 grep -q 'fscache-go' "$BVR" \
   && bad "AC7 the production file still names fscache-go" \
   || ok "AC7 the production file names no pinned Go path"

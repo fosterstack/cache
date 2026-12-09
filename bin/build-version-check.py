@@ -20,7 +20,7 @@ import tempfile
 
 # the job's Go (actions/setup-go), found on PATH here because the call gets a closed environment: only these three
 # variables, nothing inherited
-GO_TOOL = shutil.which("go") or "go"  # TEST-SUBST
+GO_TOOL = shutil.which("go")  # TEST-SUBST
 GO_ENV = {"GOTOOLCHAIN": "local", "GOFLAGS": "", "GOENV": "off"}
 
 
@@ -72,6 +72,8 @@ def extract_binary(apk, dest):
 
 
 def build_info(binary):
+    if GO_TOOL is None:
+        raise Refusal("buildinfo", "cannot run go: none on PATH")
     try:
         r = subprocess.run([GO_TOOL, "version", "-m", binary], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=GO_ENV)
     except OSError as e:

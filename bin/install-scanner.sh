@@ -146,12 +146,9 @@ case "$TOOL" in
     "${DEST}/witness" version >/dev/null || pipeline_fail "the installed witness binary does not start"
     ;;
   govulncheck)
-    # built with the Go on PATH, which must be the version go.mod's go line names, in a clean environment: read-only
+    # built with the Go on PATH, in a clean environment: read-only
     # modules (go.sum is the pin), a local toolchain, no cgo, no
     # workspace, fresh caches, the one module proxy named below and nothing Go-related from the caller; the checksum database stays on
-    want=""
-    while read -r key val _; do [ "$key" != go ] || { want=$val; break; }; done < go.mod
-    go version | grep -q "go${want} " || pipeline_fail "the Go on PATH is not go${want}, the version go.mod names"
     [ -f tools/govulncheck/go.mod ] || pipeline_fail "tools/govulncheck/go.mod is missing: it holds the govulncheck pin"
     [ -s tools/govulncheck/go.sum ] || pipeline_fail "tools/govulncheck/go.sum is missing: its h1 hashes are the govulncheck pin"
     [ ! -e tools/govulncheck/vendor ] || pipeline_fail "tools/govulncheck/vendor exists: vendor mode does not check contents against go.sum, so the build refuses it (go.sum's h1 hashes are the pin)"

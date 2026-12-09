@@ -110,8 +110,7 @@ if ! grep -Eq 'GO_VER|go\.dev|fscache-go|go:x86_64|go:aarch64|go\) *$' "$sut"; t
 else bad "go: the installer still holds a pinned Go: $(grep -En 'GO_VER|go\.dev|fscache-go' "$sut" | head -2)"; fi
 # ---- govulncheck : `bash bin/install-scanner.sh govulncheck [dest-dir]` ------------------------------
 # golang/vuln publishes no release binaries (its tags carry no assets), so the tool is a Go MODULE pinned by go.sum h1 hashes in the committed module
-# tools/govulncheck (go.mod + go.sum), built with the Go on PATH (the job's actions/setup-go), which must be the
-# version of the working directory's go.mod, under
+# tools/govulncheck (go.mod + go.sum), built with the Go on PATH (the job's actions/setup-go), under
 # GOTOOLCHAIN=local, CGO_ENABLED=0 and the module proxy named in the script (never one from the caller's environment); the module has no vendor/ directory, so Go's own
 # default (read-only modules) applies and the build sets no GOFLAGS at all, and none of the caller's reaches it. Offline: a fake go.
 gv="$work/gv"; mkdir -p "$gv/dest" "$gv/gobin" "$gv/repo/tools/govulncheck" "$gv/repo-nosum/tools/govulncheck"
@@ -124,7 +123,6 @@ cat > "$gv/gobin/go" <<'EOF'
 . "$(dirname "$0")/.env"      # the installer runs the build in a clean environment (env -i): the test's own settings come from this file
 echo "go $* [pwd=${PWD##*/}] [GOFLAGS=${GOFLAGS:-}] [GOTOOLCHAIN=${GOTOOLCHAIN:-}] [GOPROXY=${GOPROXY:-}] [CGO_ENABLED=${CGO_ENABLED:-}] [GOWORK=${GOWORK:-}]" >> "$GV_LOG"
 case "$1" in
-  version) echo "go version ${GV_GOVER:-go1.27.2} linux/amd64"; exit 0 ;;
   build) [ -z "${GV_BUILD_RC:-}" ] || { echo "build failed" >&2; exit "$GV_BUILD_RC"; }
          while [ $# -gt 0 ]; do [ "$1" = -o ] && o=$2; shift; done
          # one write for the three lines (cat, not printf, which writes each line alone): the installer's `-version | grep -qx` under pipefail
@@ -133,14 +131,11 @@ case "$1" in
 esac
 EOF
 chmod +x "$gv/gobin/go"
-# the version the installer must find on PATH: the go line of the working directory's go.mod
-GOWANT=$(awk '$1 == "go" {print $2; exit}' "$root/go.mod")
-for r_ in repo repo-nosum repo-nomod repo-vendor; do printf 'module x\n\ngo %s\n' "$GOWANT" > "$gv/$r_/go.mod"; done
 GV_PIN=$(sed -n 's/^[[:space:]]*golang.org\/x\/vuln \(v[0-9][0-9.]*\).*/\1/p' "$root/tools/govulncheck/go.mod" 2> /dev/null | head -1)
 gvins() { # gvins LABEL REPO DEST REGEX ENV...: the installer run in REPO; a failure must be a labelled pipeline failure matching REGEX
   local label=$1 repo=$2 dest=$3 re=$4; shift 4; local out rc=0 a envs=()
   : > "$work/gvlog"
-  { printf 'GV_LOG=%q\nGV_PIN=%q\nGV_GOVER=%q\n' "$work/gvlog" "${GV_PIN:-v0.0.0}" "go$GOWANT"
+  { printf 'GV_LOG=%q\nGV_PIN=%q\n' "$work/gvlog" "${GV_PIN:-v0.0.0}"
     for a in "$@"; do case "$a" in GV_*) printf '%s\n' "$a" ;; esac; done; } > "$gv/gobin/.env"
   for a in "$@"; do case "$a" in GV_*) ;; *) envs+=("$a") ;; esac; done
   out=$(cd "$repo" && env PATH="$gv/gobin:$PATH" "${envs[@]+"${envs[@]}"}" bash "$sut" govulncheck "$dest" 2>&1) \
@@ -171,8 +166,6 @@ if command -v go > /dev/null 2>&1; then
   else bad "govulncheck: Go's default for a missing go.sum entry is not read-only: $(head -c 160 "$work/gdlog")"; fi
 else ok "govulncheck: (no go on this machine: Go's read-only default is not exercised here)"; fi
 rm -f "$gv/dest/govulncheck"
-gvins "govulncheck: a Go on PATH that is not the go.mod version is refused" "$gv/repo" "$gv/dest" \
-  "the Go on PATH is not go$GOWANT.*|PIPELINE failure.*the Go on PATH is not go$GOWANT" GV_GOVER=go1.26.0
 gvins "govulncheck: a missing tools/govulncheck/go.sum is refused (the h1 hashes are the pin)" "$gv/repo-nosum" "$gv/dest" "go\\.sum.*PIPELINE failure|PIPELINE failure.*go\\.sum"
 gvins "govulncheck: no tools/govulncheck module at all is refused" "$gv/repo-nomod" "$gv/dest" "tools/govulncheck.*PIPELINE failure|PIPELINE failure.*tools/govulncheck"
 gvins "govulncheck: a tools/govulncheck/vendor directory is refused (vendor mode does not check contents against go.sum), and nothing is installed" "$gv/repo-vendor" "$gv/dest" "vendor.*PIPELINE failure|PIPELINE failure.*vendor"

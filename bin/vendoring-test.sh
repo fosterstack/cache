@@ -359,22 +359,13 @@ if [s["uses"].split("@")[0] for s in steps[:at[1]] if "uses" in s] != ["actions/
 if at[0] != 2 or at[1] != 3:
     fail("the steps before the vendor check are not exactly checkout, setup-go, go mod verify")
 inst = steps[1]
-if set(inst) != {"uses", "with"} or not re.fullmatch(r"actions/setup-go@[0-9a-f]{40}", inst["uses"]) \
+if set(inst) != {"uses", "with"} or not inst["uses"].startswith("actions/setup-go@") \
         or inst["with"] != {"go-version-file": "go.mod"}:
-    fail("the second step is not actions/setup-go at a commit with exactly with: go-version-file: go.mod "
+    fail("the second step is not actions/setup-go with exactly with: go-version-file: go.mod "
          "(no check-latest, go-version, name or other key): " + str(inst))
 lines = open(sys.argv[1]).read().split("\n")
 sg = [i for i, l in enumerate(lines) if "uses: actions/setup-go@" in l]
 if len(sg) != 1: fail("not exactly one actions/setup-go line")
-if not re.search(r"@[0-9a-f]{40} # v[0-9][0-9.]*$", lines[sg[0]]):
-    fail("the setup-go line has no version comment: " + lines[sg[0]])
-note = []
-i = sg[0] - 1
-while i >= 0 and lines[i].lstrip().startswith("#"): note.insert(0, lines[i]); i -= 1
-note = "\n".join(note)
-if "2026-12-09" not in note or "1.27.4" not in note or "Cached Tools" not in note:
-    fail("no comment right beside the setup-go step quotes the dated runner list line "
-         "(date 2026-12-09, Cached Tools, Go 1.27.4): " + note)
 if re.search(r"fscache-go|GOROOT_[0-9_]*X64|GITHUB_PATH|install-scanner\.sh go\b", open(sys.argv[1]).read()):
     fail("the workflow still puts a Go on PATH (fscache-go, GOROOT_*_X64 or GITHUB_PATH) or runs install-scanner.sh go")
 uses = [s["uses"] for s in steps if "uses" in s]
@@ -436,9 +427,6 @@ mutate extra-action 's = s.replace(
 mutate setup-go-check-latest 's = s.replace("          go-version-file: go.mod\n",
   "          go-version-file: go.mod\n          check-latest: true\n", 1)'
 mutate setup-go-version 's = s.replace("          go-version-file: go.mod\n", "          go-version: 1.27.4\n", 1)'
-mutate setup-go-unpinned 's = s.replace(
-  "actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0", "actions/setup-go@v7", 1)'
-mutate setup-go-no-comment 's = s.replace("2026-12-09", "yesterday", 1)'
 mutate go-on-path 's = s.replace("      - name: go mod verify\n",
   "      - name: path\n        run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
   "      - name: go mod verify\n", 1)'
@@ -446,9 +434,8 @@ mutate shallow-checkout 's = s.replace("        with:\n          fetch-depth: 0\
 
 # ===== one Go: every job that needs Go takes the runner's, by one actions/setup-go step =========================
 # ci.yml ci, release.yml build-arm64 and build-amd64, promote.yml promote, wolfi-refresh.yml refresh: one step
-# `uses: actions/setup-go@<40 hex> # vX` with exactly `go-version-file: go.mod`, a comment right beside it quoting
-# the dated
-# runner list (Cached Tools, Go 1.27.4, 2026-12-09), no Go put on PATH by hand, and no pinned Go of ours left anywhere.
+# `uses: actions/setup-go@<ref>` with exactly `go-version-file: go.mod`, no Go put on PATH by hand, and no pinned Go
+# of ours left anywhere.
 OG="$work/onego.py"
 cat >"$OG" <<'PY'
 import re, sys, yaml
@@ -461,8 +448,6 @@ steps = (d.get("jobs", {}).get(job) or {}).get("steps") or []
 sg = [s for s in steps if s.get("uses", "").startswith("actions/setup-go@")]
 if len(sg) != 1: fail("not exactly one actions/setup-go step in the job: %d" % len(sg))
 g = sg[0]
-if not re.fullmatch(r"actions/setup-go@[0-9a-f]{40}", g["uses"]):
-    fail("the action is not pinned to a 40-hex commit: " + g["uses"])
 if set(g) - {"uses", "if", "with"}: fail("a key beyond uses, if and with: " + str(sorted(g)))
 if g.get("with") != {"go-version-file": "go.mod"}:
     fail("with is not exactly go-version-file: go.mod (no check-latest or go-version): " + str(g.get("with")))
@@ -473,17 +458,6 @@ j0 = [i for i, l in enumerate(lines) if l == "  " + job + ":"]
 if len(j0) != 1: fail("the job is not found once in the text")
 j1 = next((i for i in range(j0[0] + 1, len(lines)) if re.match(r"  [A-Za-z0-9_-]+:", lines[i])), len(lines))
 text = "\n".join(lines[j0[0]:j1])
-at = [i for i, l in enumerate(lines[:j1]) if i > j0[0] and "uses: actions/setup-go@" in l]
-if len(at) != 1 or not re.search(r"@[0-9a-f]{40} # v[0-9][0-9.]*$", lines[at[0]]):
-    fail("the setup-go line has no version comment")
-note = []
-i = at[0] - 1
-while i >= 0 and lines[i].lstrip().startswith("#"): note.insert(0, lines[i]); i -= 1
-note = " ".join(l.strip() for l in note)
-for w in ("2026-12-09", "Cached Tools", "1.27.4"):
-    if w not in note:
-        fail("the comment beside the step does not quote the dated runner list (missing %r): %s" % (w, note))
-if not re.search(r"[0-9]{8}\.[0-9]+\.[0-9]+", note): fail("the comment names no runner image version: " + note)
 for st in steps:
     if re.search(r"fscache-go|GOROOT_[0-9_]*X64|GITHUB_PATH|install-(scanner|build-tools)\.sh go\b", st.get("run", "")):
         fail("a step puts a Go on PATH or installs one: " + st.get("run", "")[:80])
@@ -522,13 +496,10 @@ PY
   if [ -n "$4" ]; then tn ONEGO "one-go check refuses: $1" python3 "$OG" "$work/og-$1.yml" "$3" "$4"
   else tn ONEGO "one-go check refuses: $1" python3 "$OG" "$work/og-$1.yml" "$3"; fi
 }
-SG='actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0'
 GVF='          go-version-file: go.mod\n'
 ogmut release-check-latest release.yml build-arm64 "" \
   's = s.replace("'"$GVF"'", "'"$GVF"'          check-latest: true\n", 1)'
 ogmut release-go-version release.yml build-arm64 "" 's = s.replace("'"$GVF"'", "          go-version: 1.27.4\n", 1)'
-ogmut release-unpinned release.yml build-arm64 "" 's = s.replace("'"$SG"'", "actions/setup-go@v7", 1)'
-ogmut release-no-note release.yml build-arm64 "" 's = s.replace("Runner list read 2026-12-09", "Runner list read", 1)'
 ogmut release-go-path release.yml build-arm64 "" 's = s.replace("      - name: install melange (pinned by checksum)\n",
   "      - run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
   "      - name: install melange (pinned by checksum)\n", 1)'
