@@ -212,19 +212,19 @@ notes_case "is the heading only without a CHANGELOG.md" - $'Patch release v0.3.1
 notes_case "takes the last entry of the file, with no heading after it" \
   $'## v0.3.0\n\n- first\n\n## v0.3.1\n- last one\n' $'Patch release v0.3.1\n- last one\n'
 notes_case "keeps a non-ASCII arrow in the entry" $'## v0.3.1\n- a \u2192 b\n' $'Patch release v0.3.1\n- a \u2192 b\n'
+notes_case "holds a Fixes and VEX entry with one '- none' as it is" \
+  $'## v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n' $'Patch release v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n'
 # an entry the notes reader refuses (an HTML entity; two bullets of one block publishing one line) stops the release
-refused_case() { # NAME CHANGELOG-TEXT EXPECTED-EXIT-IS-ZERO(0/1)
+refused_case() { # NAME CHANGELOG-TEXT
   rm -rf "$S/tag-work"; printf '%s' "$2" > "$S/CHANGELOG.md"; rc=0
   (cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/rf.out" 2>&1 || rc=$?
-  if { [ "$3" = 1 ] && [ "$rc" != 0 ] && grep -q 'CHANGELOG.md' "$W/rf.out"; } \
-    || { [ "$3" = 0 ] && [ "$rc" = 0 ]; }; then
+  if [ "$rc" != 0 ] && grep -q 'CHANGELOG.md' "$W/rf.out"; then
     ok "bin/tag-sign-prepare.sh $1"
   else bad "bin/tag-sign-prepare.sh $1 -> exit $rc: $(head -c 200 "$W/rf.out")"; fi
 }
-refused_case "stops on an entry with an HTML entity, naming CHANGELOG.md" $'## v0.3.1\n- fix &amp; more\n' 1
+refused_case "stops on an entry with an HTML entity, naming CHANGELOG.md" $'## v0.3.1\n- fix &amp; more\n'
 refused_case "stops on an entry listing '- none' under both headings, naming CHANGELOG.md" \
-  $'## v0.3.1\n### Fixes\n- none\n### VEX\n- none\n' 1
-refused_case "accepts an ordinary entry" $'## v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n' 0
+  $'## v0.3.1\n### Fixes\n- none\n### VEX\n- none\n'
 # the entry reaches the tag object's body
 rm -rf "$S/tag-work"; printf '## v0.3.1\n- body line\n' > "$S/CHANGELOG.md"
 (cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > /dev/null 2>&1 || true
