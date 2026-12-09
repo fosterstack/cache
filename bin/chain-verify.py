@@ -221,31 +221,36 @@ def rekor_pin(trust_path, rekor_path):
     return text
 
 
-def policy_make(a):
-    # the key files sit beside the template: there is no flag that points elsewhere
-    pol_dir = os.path.dirname(os.path.abspath(a.template))
+def policy_make(template, tag, ref):
+    """The policy of one tag, made from a template; the key files sit beside the template: there is no flag that
+    points elsewhere."""
+    pol_dir = os.path.dirname(os.path.abspath(template))
     key = check_manifest(pol_dir)
-    tpl = load_json(a.template, "template")
+    tpl = load_json(template, "template")
     rekor_text = rekor_pin(os.path.join(pol_dir, "sigstore-trust.json"), os.path.join(pol_dir, "rekor.pub"))
-    if re.match(r"(refs/tags/)?v0\.0\.0($|-)", a.tag or a.ref or ""):
+    if re.match(r"(refs/tags/)?v0\.0\.0($|-)", tag or ref or ""):
         refuse("policy", "snapshot version")      # no policy, hence no Sign or Release, can exist for a snapshot version (REQ-CHAIN-004-AC15)
-    if a.tag and a.ref:
+    if tag and ref:
         # a hotfix start is a dispatch on main: the run's ref is main's, the tag is the one Release makes
-        if a.ref not in ("refs/tags/" + a.tag, "refs/heads/main"):
-            refuse("policy", "ref %r is neither refs/tags/%s nor refs/heads/main" % (a.ref, a.tag))
-        ref, tag = a.ref, a.tag
-    elif a.tag:
-        ref, tag = "refs/tags/" + a.tag, a.tag
-    elif (a.ref or "").startswith("refs/tags/") and len(a.ref) > len("refs/tags/"):
-        ref, tag = a.ref, a.ref[len("refs/tags/"):]
+        if ref not in ("refs/tags/" + tag, "refs/heads/main"):
+            refuse("policy", "ref %r is neither refs/tags/%s nor refs/heads/main" % (ref, tag))
+        ref, tag = ref, tag
+    elif tag:
+        ref, tag = "refs/tags/" + tag, tag
+    elif (ref or "").startswith("refs/tags/") and len(ref) > len("refs/tags/"):
+        ref, tag = ref, ref[len("refs/tags/"):]
     else:
-        refuse("policy", "ref %r is not a tag ref" % a.ref)
+        refuse("policy", "ref %r is not a tag ref" % ref)
     pol = {"tag": tag, "ref": ref, "repository": tpl["repository"], "release_key": key,
            "rekor_public_key": rekor_text, "stages": tpl["stages"]}
+    return pol
+
+
+def cmd_policy_make(a):
+    pol = policy_make(a.template, a.tag, a.ref)
     with open(a.out, "w") as f:
         json.dump(pol, f, sort_keys=True, indent=1)
         f.write("\n")
-    return pol
 
 
 # ---- DSSE records --------------------------------------------------------------------------------------------------
@@ -904,7 +909,7 @@ def cmd_bind_check(a):
 RELEASE_TAG_FORM = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
 
 
-def make_policy_from_template(a, tpl_path):
+def make_policy_from_template(tpl_path):
     """Release's policy: the run's own ref and the tag it releases (RELEASE_TAG). The run is the owner's tag pushed, or
     the dispatch of a hotfix start on main, whose tag is made later in the same run."""
     ref = os.environ.get("GITHUB_REF", "")
@@ -914,12 +919,7 @@ def make_policy_from_template(a, tpl_path):
         refuse("sign", "RELEASE_TAG %r is not a release tag vX.Y.Z" % tag)
     if not ((ev == "push" and ref == "refs/tags/" + tag) or (ev == "workflow_dispatch" and ref == "refs/heads/main")):
         refuse("sign", "GITHUB_REF %r (event %r) is neither the pushed tag %s nor a dispatch on main" % (ref, ev, tag))
-    out = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-    out.close()
-    try:
-        return policy_make(argparse.Namespace(template=tpl_path, tag=tag, ref=ref, out=out.name))
-    finally:
-        os.unlink(out.name)
+    return policy_make(tpl_path, tag, ref)
 
 
 def check_build_record(a):
@@ -928,7 +928,7 @@ def check_build_record(a):
     Signs nothing and calls no tool."""
     # two clearly named inputs: --template makes the per-tag policy here (the production Sign job), --policy is a
     # finished one; exactly one is given
-    pol = make_policy_from_template(a, a.template) if a.template else load_json(a.policy, "policy")
+    pol = make_policy_from_template(a.template) if a.template else load_json(a.policy, "policy")
     if "release_key" not in pol:
         refuse("sign", "--policy must be a finished policy; a template goes to --template")
     try:
@@ -1840,7 +1840,7 @@ def sr_check_record(stage, rec_dir, name, art_dir, commit, ref):
 def cmd_sign_records(a):
     stage = a.stage
     require_fresh_out(a.out)
-    make_policy_from_template(a, a.template)                    # the same policy gate as `sign --check`
+    make_policy_from_template(a.template)                       # the same policy gate as `sign --check`
     commit = os.environ.get("RELEASE_COMMIT", "")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         refuse(stage, "commit: RELEASE_COMMIT is not a 40-hex commit")
@@ -1990,7 +1990,7 @@ def main(argv):
     a = build_parser().parse_args(argv)
     try:
         if a.cmd == "policy":
-            policy_make(a)
+            cmd_policy_make(a)
         elif a.cmd == "verify":
             cmd_verify(a)
         elif a.cmd == "sign":
