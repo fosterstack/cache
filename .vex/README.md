@@ -48,7 +48,7 @@ This table shows which scanners run at each point and how each one is given this
 | Every change we push, except to main | OSV-Scanner | OSV-Scanner cannot read the file. Each of its findings goes through our statement match. |
 | Every release | Amazon Inspector, Docker Scout, Google Artifact Analysis (amd64 images only) | Each scanner's findings go through our statement match. |
 | Every day, on our latest release | Grype | Grype gets the file with `--vex`. |
-| Every day, on our latest release | Docker Scout | The daily scan passes the file to Scout with `--vex-location`, and Scout applies none of it to our images. Scout's findings do not go through our statement match, so it can report a finding that a statement covers. |
+| Every day, on our latest release | Docker Scout | Scout applies none of our statements to these images. Its findings do not go through our statement match, so it can report a finding that a statement covers. |
 | Every day, on our latest release | OSV-Scanner, Amazon Inspector, Google Artifact Analysis (amd64 images only) | Each scanner's findings go through our statement match. |
 
 This file is attached to every release, next to the SBOM (the list of what is in each image) and the provenance (the

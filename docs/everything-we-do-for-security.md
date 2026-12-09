@@ -72,7 +72,7 @@ Each release carries build provenance (a signed record of the commit and the CI 
 
 Our VEX file, `fosterstack-cache.openvex.json`, ships with each release on the same page. [Using our VEX statements](using-our-vex.md) shows how to load it into your scanner.
 
-Before the publishing job is given any credential for the image registries, it checks the signed records in order: the build records, the govulncheck record and the provenance. After publishing, it reads each image back from both registries and checks that its digest matches ([release.yml](../.github/workflows/release.yml)).
+Before the publishing job is given any credential for the image registries, it checks the signed records in order: the build records, the provenance and the govulncheck record. After publishing, it reads each image back from both registries and checks that its digest matches ([release.yml](../.github/workflows/release.yml)).
 
 Before a minor or major release, the production image that will ship runs our tests on an amd64 machine, using the cache the way our customers do: with Gradle, with Maven and on Kubernetes. A test also shows that the server makes no outbound connections ([promote.yml](../.github/workflows/promote.yml)). A patch release gets the tests CI runs on every change. The release then checks that it ships the tested images.
 
