@@ -159,11 +159,11 @@ refused("an entry for another payload is refused", entries_file("otherp.json", {
 (ok if not hasattr(cv, "rekor_with_retry") and not hasattr(cv, "RekorDown") else bad)("rekor_with_retry and RekorDown are deleted")
 
 # the wiring: verify_record asks for the Rekor entry of every record type:
-# the provenance, the release policy and a Witness collection
+# the provenance and a Witness collection
 # (the signature and the record-type checks are replaced here by stubs that accept; only the Rekor decision is under test)
 tmpd = os.path.join(work, "vr"); os.makedirs(tmpd)
 real = {n: getattr(cv, n) for n in ("local_records", "read_record", "check_signature", "check_record_type")}
-PROV, POLT, COLL = cv.PROV, cv.POLT, cv.COLL
+PROV, COLL = cv.PROV, cv.COLL
 dsse = {"payloadType": "application/vnd.in-toto+json", "payload": b64(payload), "signatures": [{"keyid": "", "sig": b64(sig)}]}
 vpol = {"rekor_public_key": rekor_pem, "release_key": {"public_key": kms_pem}, "stages": {"sign": {}, "build": {}, "release": {}}}
 
@@ -191,9 +191,10 @@ def vr(label, stage, ptype, predicate_type, rekor_path, want):
 
 
 stat = entries_file("vr-good.json", {"entries": [e_good]})
-# the same cases run over all three record types
+# the same cases run over both record types
 other_entries = entries_file("vr-other.json", {"entries": [entry(payload=b"another payload")[0]]})
-for kind, stage_, ptype_, pred_ in (("provenance", "sign", cv.DSSE_STMT, PROV), ("release policy", "release", POLT, "policy"), ("Witness collection", "build", cv.DSSE_STMT, COLL)):
+for kind, stage_, ptype_, pred_ in (("provenance", "sign", cv.DSSE_STMT, PROV),
+                                    ("Witness collection", "build", cv.DSSE_STMT, COLL)):
     vr("verify_record: a %s with its entry is accepted" % kind, stage_, ptype_, pred_, stat, None)
     vr("verify_record: a %s with no entries file is refused" % kind, stage_, ptype_, pred_, None, "rekor")
     vr("verify_record: a %s with a missing entries file is refused" % kind, stage_, ptype_, pred_, os.path.join(work, "absent-entries.json"), "entries file")

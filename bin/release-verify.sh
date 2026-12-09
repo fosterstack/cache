@@ -5,10 +5,11 @@
 set -euo pipefail
 # The signed key manifest, its signature and the offline root key must exist before anything else runs (B-F22): the
 # later steps hold credentials and publish.
-for f in release-key-manifest.json release-key-manifest.sig release-key-root.pub; do \
-  [ -f ".github/policy/$f" ] && [ ! -L ".github/policy/$f" ] || \
-  { echo "release-verify: .github/policy/$f is missing: the release is refused before any credential step" >&2; \
-  exit 1; }; \
+for f in release-key-manifest.json release-key-manifest.sig release-key-root.pub; do
+  [ -f ".github/policy/$f" ] && [ ! -L ".github/policy/$f" ] || {
+    echo "release-verify: .github/policy/$f is missing: the release is refused before any credential step" >&2
+    exit 1
+  }
 done
 python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json \
   --tag "$RELEASE_TAG" --ref "$GITHUB_REF" --out policy.json

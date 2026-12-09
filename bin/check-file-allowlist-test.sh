@@ -791,7 +791,7 @@ runeach fail "feature/x" "REQ-CHAIN-008: verify-key-page-test near-miss refused"
 # misses are not
 passfam "feature/x" "REQ-CHAIN-007: the Release scripts and helpers" \
   "bin/release-verify.sh" "bin/release-apks.sh" "bin/release-publish.sh" "bin/release-sign.sh" \
-  "bin/release-assets.sh" "bin/release-postverify.sh" "bin/release-postverify.py" \
+  "bin/release-assets.sh" \
   "bin/release-metadata.py" "bin/release-layout.py" "bin/release-gate.py"
 runeach fail "feature/x" "REQ-CHAIN-007: Release helper near-misses refused" "bin/release-layout.py.bak" \
     "bin/release-layout.pyx" "bin/Release-Layout.py" "bin/release-other.py" "bin/sub/release-layout.py" \

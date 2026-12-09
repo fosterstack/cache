@@ -95,7 +95,7 @@ publish v1.2.0
 run_verify v1.2.0
 refused "AC4 a tag signed by a key only the tag's own tree lists" v1.2.0
 
-for bad_name in v1.2 1.2.0 v1.2.0-rc.1 v1.2.0.1 v1.2.0x; do
+for bad_name in v1.2 1.2.0 v1.2.0-rc.1 v0.3.0-rc1 v1.2.0.1 v1.2.0x main; do
   standard "name-$bad_name"; tag_signed "$bad_name"; publish "$bad_name"; run_verify "$bad_name"
   refused "AC4 a tag named $bad_name is not vX.Y.Z" "$bad_name"
 done

@@ -2,13 +2,13 @@
 # proves: REQ-SCAN-011-AC2, REQ-SCAN-011-AC4
 # Scanner-panel rule 11 (owner RATIFIED Oct 2; read-back approved, advisor 0097): docs/using-our-vex.md gives, per
 # scanner, the file, where it lives, how to check it is ours with the release's existing signing, the exact command —
-# the generator's own GUIDE_* constants, copy-pasteable, never a hand copy that can drift — what it does in the
+# this test's GUIDE_* commands, copy-pasteable, never a hand copy that can drift — what it does in the
 # customer's account, and when to load the files again; it names no competitor. (Owner, Nov 29: the page is short, only
 # the commands needed; its file table, three-forms paragraph, Scout draft notice, stay-current and other-scanners sections are gone.)
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 python3 - "$root" <<'PY'
-import glob, importlib.util, os, re, shutil, sys, tempfile
+import glob, os, re, shutil, sys, tempfile
 root = sys.argv[1]
 passed = failed = 0
 def check(name, ok, got=""):
@@ -20,8 +20,13 @@ doc = open(path).read() if os.path.exists(path) else ""
 check("the guide exists", bool(doc))
 blocks = re.findall(r"```sh\n(.*?)```", doc, re.S)
 code = "\n".join(blocks)
-spec = importlib.util.spec_from_file_location("vf", os.path.join(root, "bin/vex-forms.py"))
-V = importlib.util.module_from_spec(spec); spec.loader.exec_module(V)
+GUIDE_INSPECTOR_COMMAND = ("(set -o pipefail; jq -c '.filters[]' <file> | while read -r f; do "
+                           "aws inspector2 create-filter --cli-input-json \"$f\" || exit 1; done)")
+GUIDE_GOOGLE_COMMAND = ("jq --arg u \"$IMAGE\" --arg d \"$DIGEST\" '.product_tree.branches |= map(if "
+                        "(.product.product_identification_helper.purl | startswith(\"pkg:oci/cache@\" + $d + \"?\")) "
+                        "then .name = $u else . end)' <file> > vex-for-my-image.json && "
+                        "gcloud artifacts vulnerabilities load-vex --source=vex-for-my-image.json "
+                        "--uri=\"$IMAGE@$DIGEST\"")
 openvex, insp, csaf = ("fosterstack-cache.openvex.json", "fosterstack-cache-v${VER}.inspector-filters.json",
                        "fosterstack-cache-v${VER}.csaf.json")
 # which file, where it lives (the release page of each version)
@@ -49,9 +54,9 @@ check("mutant: the identity and issuer flags put back in place of --key are caug
       not ("--key release.rsa.pub" in mut and "--certificate-identity" not in mut))
 # the exact commands: the generator's constants, with <file> bound to the named file (copy-pasteable)
 check("the Inspector command is GUIDE_INSPECTOR_COMMAND verbatim",
-      V.GUIDE_INSPECTOR_COMMAND.replace("<file>", '"%s"' % insp) in code)
+      GUIDE_INSPECTOR_COMMAND.replace("<file>", '"%s"' % insp) in code)
 check("the Google command is GUIDE_GOOGLE_COMMAND verbatim",
-      V.GUIDE_GOOGLE_COMMAND.replace("<file>", '"%s"' % csaf) in code)
+      GUIDE_GOOGLE_COMMAND.replace("<file>", '"%s"' % csaf) in code)
 check("the Google step sets every variable it reads", all(re.search(r"(?m)^%s=" % v, code) for v in ("VER", "IMAGE", "DIGEST")))
 check("Grype reads the OpenVEX file", re.search(r"grype \S+ --vex %s" % re.escape(openvex), code) is not None)
 # Docker Scout (REQ-REL-010): no draft notice or gate marker on a customer page (owner, Nov 29). Scout's local-file flag (--vex-location) applies nothing on Scout 1.24 to 1.26
@@ -116,9 +121,9 @@ check("R1-01 never claims the three files carry the same statements",
 check("R1-02 says Google's loader reads only whole-image statements",
       re.search(r"Google[^.]*(loader|upload)[^.]*whole[- ]image", doc, re.I | re.S) is not None)
 check("R1-04 the Inspector command appears once, and only as the constant",
-      code.count("create-filter") == 1 and V.GUIDE_INSPECTOR_COMMAND.replace("<file>", '"%s"' % insp) in code)
+      code.count("create-filter") == 1 and GUIDE_INSPECTOR_COMMAND.replace("<file>", '"%s"' % insp) in code)
 check("R1-04 the Google command appears once, and only as the constant",
-      code.count("load-vex") == 1 and V.GUIDE_GOOGLE_COMMAND.replace("<file>", '"%s"' % csaf) in code)
+      code.count("load-vex") == 1 and GUIDE_GOOGLE_COMMAND.replace("<file>", '"%s"' % csaf) in code)
 # Sonnet #167 r3 (R3-01): a pasted command never ends the reader's shell. zsh (the macOS default) runs a pipeline's last
 # stage in the current shell, so `| while …; do … || exit 1; done` would close the terminal. Each looping command runs in
 # its own ( … ) subshell: it reports the failure and the reader's shell — and its options (pipefail) — are untouched.
@@ -153,9 +158,9 @@ for sname, argv0 in (("bash", ["bash", "-c"]), ("zsh", ["zsh", "-c"])):
 # residual R1-04: the runnable line IS the constant, nothing appended or prepended
 lines = [l.strip() for b in blocks for l in b.splitlines()]
 check("R1-04 the Inspector line is exactly the constant",
-      [l for l in lines if "create-filter" in l] == [V.GUIDE_INSPECTOR_COMMAND.replace("<file>", '"%s"' % insp)])
+      [l for l in lines if "create-filter" in l] == [GUIDE_INSPECTOR_COMMAND.replace("<file>", '"%s"' % insp)])
 check("R1-04 the Google line is exactly the constant",
-      [l for l in lines if "load-vex" in l] == [V.GUIDE_GOOGLE_COMMAND.replace("<file>", '"%s"' % csaf)])
+      [l for l in lines if "load-vex" in l] == [GUIDE_GOOGLE_COMMAND.replace("<file>", '"%s"' % csaf)])
 # owner Nov 29: the page explains no VEX statuses; it may mention none our statements do not use
 used = {x["status"] for x in json.load(open(os.path.join(root, ".vex/fosterstack-cache.openvex.json")))["statements"]}
 said = {"not_affected": "not affected", "fixed": "fixed", "affected": "affected", "under_investigation": "under investigation"}

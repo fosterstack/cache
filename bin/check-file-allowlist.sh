@@ -125,7 +125,6 @@ ALLOW_PATTERNS=(
   # suites with their two test helpers
   '^bin/witnessed\.sh$'
   '^bin/install-scanner-test-lib\.sh$'
-  '^bin/witnessed-local\.sh$'
   '^bin/witness-sign-staged\.sh$'
   '^bin/witness-kms-test\.sh$'
   '^bin/build-archives\.py$'
@@ -151,13 +150,13 @@ ALLOW_PATTERNS=(
   # The rc-proof marker helper (REQ-CHAIN-001-AC6): the one definition of the chain-file set.
   '^bin/chain-bytes-sha\.py$'
   # Release (PR 4): the six Witness-step scripts and the post-publish planner, the crane pin test, and the Release wiring and script tests with their judge.
-  '^bin/release-(verify|apks|publish|sign|signatures|stage|assets|postverify)\.sh$'
+  '^bin/release-(verify|apks|publish|sign|signatures|stage|assets)\.sh$'
   '^bin/release-(tag-verify|candidate-compare|merge|merge-hotfix|tag)(-test)?\.sh$'
   '^bin/release-verify-test-lib\.sh$'
   '^bin/release-merge-fake-gh\.sh$'
   '^VERSION$'
   '^\.github/policy/release_tag_signer$'
-  '^bin/release-(postverify|metadata|layout|gate)\.py$'
+  '^bin/release-(metadata|layout|gate)\.py$'
   '^bin/chain-(install-crane|release-scripts|release-metadata|tag-grammar)-test\.sh$'
   '^bin/release-sign-verify\.sh$'
   '^bin/release-referrer-verify-test\.sh$'

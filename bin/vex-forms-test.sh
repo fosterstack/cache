@@ -14,7 +14,7 @@ set -euo pipefail
 TMPDIR=$(mktemp -d); export TMPDIR; trap 'rm -rf "$TMPDIR"' EXIT  # python tempfile and mktemp dirs all live under this one, removed on exit
 here=$(cd "$(dirname "$0")" && pwd); root=$(cd "$here/.." && pwd)
 python3 - "$here/vex-forms.py" "$root" "$here/vex-forms-test.sh" <<'PY'
-import importlib.util, json, os, sys, tempfile
+import contextlib, importlib.util, io, json, os, sys, tempfile
 spec = importlib.util.spec_from_file_location("vf", sys.argv[1]); V = importlib.util.module_from_spec(spec); spec.loader.exec_module(V)
 root = sys.argv[2]
 passed = failed = 0
@@ -23,6 +23,31 @@ def check(name, ok, got=""):
     if ok: passed += 1; print("ok:", name)
     else: failed += 1; print("FAIL:", name, "->", got)
 D = lambda c: "sha256:" + c * 64
+_guide = [l.strip() for l in open(os.path.join(root, "docs/using-our-vex.md")).read().splitlines()]
+GUIDE_INSPECTOR_COMMAND = next(l for l in _guide if "create-filter" in l).replace(
+    '"fosterstack-cache-v${VER}.inspector-filters.json"', "<file>")
+GUIDE_GOOGLE_COMMAND = next(l for l in _guide if "load-vex" in l).replace(
+    '"fosterstack-cache-v${VER}.csaf.json"', "<file>")
+def generate(vex, images, version):
+    """Both forms of `vex` and `images`, made by the generator's main() as the release runs it: (inspector, csaf).
+    A refusal (exit 1) is raised as ValueError, so no test depends on the generator's inner functions."""
+    d = tempfile.mkdtemp()
+    for name, doc in (("v.json", vex), ("i.json", images)):
+        with open(os.path.join(d, name), "w") as fh: json.dump(doc, fh)
+    err = io.StringIO()
+    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+        rc = V.main(["--openvex", os.path.join(d, "v.json"), "--images", os.path.join(d, "i.json"),
+                     "--version", version, "--out-dir", d])
+    if rc:
+        raise ValueError(err.getvalue())
+    base = os.path.join(d, "fosterstack-cache-%s." % version)
+    return tuple(json.load(open(base + x + ".json")) for x in ("inspector-filters", "csaf"))
+def gen_inspector(vex, images, version): return generate(vex, images, version)[0]
+def gen_csaf(vex, images, version): return generate(vex, images, version)[1]
+def digests_of(images):
+    """[(variant, platform|None, digest)]: each variant's index, then its two children"""
+    return [(v, p, d) for v in ("production", "fips") for p, d in
+            [(None, images[v]["index"])] + list(images[v]["children"].items())]
 # AC5: exactly two variants, production and fips, each an index and its two linux children (6 digests)
 IMAGES = {v: {"index": D(a), "children": {"linux/amd64": D(b), "linux/arm64": D(c)}}
           for v, a, b, c in (("production", "1", "2", "3"), ("fips", "7", "8", "9"))}
@@ -40,8 +65,8 @@ VEX = {"@context": "https://openvex.dev/ns/v0.2.0", "@id": "https://fosterstack.
        "statements": [st("CVE-2099-1", "not_affected", "component_not_present"), st("CVE-2099-2", "fixed"),
                       st("CVE-2099-3", "affected"), st("CVE-2099-4", "under_investigation"),
                       st("CVE-2099-5", "not_affected", "vulnerable_code_not_in_execute_path")]}
-insp = V.inspector(VEX, IMAGES, "v0.3.0")
-csaf = V.csaf(VEX, IMAGES, "v0.3.0")
+insp = gen_inspector(VEX, IMAGES, "v0.3.0")
+csaf = gen_csaf(VEX, IMAGES, "v0.3.0")
 cves = lambda xs: sorted(xs)
 # --- AC2, the advisor's words
 check("the CSAF file carries every OpenVEX statement", cves(v["cve"] for v in csaf["vulnerabilities"]) == ["CVE-2099-%d" % i for i in range(1, 6)],
@@ -115,7 +140,7 @@ FOREIGN = [{"@id": "pkg:oci/other?repository_url=ghcr.io/someone/other"}]
 ONE = [{"@id": "pkg:oci/cache@%s?repository_url=ghcr.io/fosterstack/cache" % D("8").replace(":", "%3A")}]   # a fips child
 SV = {"statements": [scoped("CVE-2099-10", "not_affected", BB), scoped("CVE-2099-11", "not_affected", FOREIGN),
                      scoped("CVE-2099-12", "not_affected", ONE)]}
-ri = {r["filterCriteria"]["vulnerabilityId"][0]["value"]: r["filterCriteria"] for r in V.inspector(SV, IMAGES, "v0.3.0")["filters"]}
+ri = {r["filterCriteria"]["vulnerabilityId"][0]["value"]: r["filterCriteria"] for r in gen_inspector(SV, IMAGES, "v0.3.0")["filters"]}
 check("a package-scoped statement suppresses only that package and version",
       ri.get("CVE-2099-10", {}).get("vulnerablePackages") == [{"name": {"comparison": "EQUALS", "value": "busybox"},
                                                             "version": {"comparison": "EQUALS", "value": "1.37.0"}}], ri.get("CVE-2099-10"))
@@ -130,7 +155,7 @@ TOY = [{"@id": REPO_P, "subcomponents": [{"@id": "pkg:generic/toybox@0.8"}]}]
 PK = {"statements": [scoped("CVE-2099-30", "not_affected", BB), scoped("CVE-2099-31", "not_affected", [{"@id": REPO_P}]),
                      scoped("CVE-2099-32", "fixed", ONEBB), scoped("CVE-2099-33", "not_affected", ANYVER),
                      scoped("CVE-2099-34", "affected", TOY)]}
-rp = V.inspector(PK, IMAGES, "v0.3.0")["filters"]
+rp = gen_inspector(PK, IMAGES, "v0.3.0")["filters"]
 rc = {r["filterCriteria"]["vulnerabilityId"][0]["value"]: r["filterCriteria"] for r in rp}
 check("OWNER-3 every Inspector rule carries a vulnerablePackages entry with a name", rp and all(
       r["filterCriteria"].get("vulnerablePackages") and all(p.get("name", {}).get("value") for p in r["filterCriteria"]["vulnerablePackages"]) for r in rp), rp)
@@ -144,17 +169,17 @@ check("OWNER-3 the rules are exactly the package-named, suppressible statements"
 # Codex #381 r5/r6: Inspector's package filter has no ecosystem, so an ecosystem-specific package (npm, pypi, ...) would give one rule for two different packages: refused
 for kind in ("npm", "pypi", "deb", "golang"):
     try:
-        V.inspector({"statements": [scoped("CVE-2099-50", "not_affected", [{"@id": REPO_P, "subcomponents": [{"@id": "pkg:%s/foo@1" % kind}]}])]}, IMAGES, "v0.3.0"); got = "accepted"
+        gen_inspector({"statements": [scoped("CVE-2099-50", "not_affected", [{"@id": REPO_P, "subcomponents": [{"@id": "pkg:%s/foo@1" % kind}]}])]}, IMAGES, "v0.3.0"); got = "accepted"
     except ValueError:
         got = "refused"
     check("OWNER-3 a pkg:%s package is refused before any rule is made (only pkg:generic and a Go module path name a package these forms can carry; foo@1 has neither a namespace nor is generic)" % kind, got == "refused", got)
 # the same CVE in two packages, only one of them not affected: the rule names that package alone
 TWO = {"statements": [scoped("CVE-2099-40", "not_affected", BB), scoped("CVE-2099-40", "affected", TOY)]}
-r2p = V.inspector(TWO, IMAGES, "v0.3.0")["filters"]
+r2p = gen_inspector(TWO, IMAGES, "v0.3.0")["filters"]
 check("OWNER-3 the same CVE in two packages, one not affected: one rule, for that package and version only",
       len(r2p) == 1 and r2p[0]["filterCriteria"]["vulnerablePackages"] == [{"name": {"comparison": "EQUALS", "value": "busybox"},
                                                                           "version": {"comparison": "EQUALS", "value": "1.37.0"}}], r2p)
-cs = V.csaf(SV, IMAGES, "v0.3.0")
+cs = gen_csaf(SV, IMAGES, "v0.3.0")
 rel = {r["full_product_name"]["product_id"]: r for r in cs["product_tree"].get("relationships", [])}
 v10 = next(v for v in cs["vulnerabilities"] if v["cve"] == "CVE-2099-10")
 ids10 = list(v10["product_status"].values())[0]
@@ -170,29 +195,29 @@ check("CSAF scopes a one-digest statement to that digest's product", len(list(v1
 for name, sts in [("whole image affected, package not_affected", [scoped("CVE-2099-20", "not_affected", BB), scoped("CVE-2099-20", "affected", [{"@id": "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"}])]),
                   ("one digest affected, the repo not_affected", [scoped("CVE-2099-21", "affected", ONE), scoped("CVE-2099-21", "not_affected", [{"@id": "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"}])])]:
     try:
-        V.inspector({"statements": sts}, IMAGES, "v0.3.0"); ok = False
+        gen_inspector({"statements": sts}, IMAGES, "v0.3.0"); ok = False
     except ValueError:
         ok = True
     check("conflict refused: " + name, ok)
 try:
-    V.inspector({"statements": [scoped("CVE-2099-22", "not_affected", [{"@id": "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache&tag=latest"}])]}, IMAGES, "v0.3.0"); ok = False
+    gen_inspector({"statements": [scoped("CVE-2099-22", "not_affected", [{"@id": "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache&tag=latest"}])]}, IMAGES, "v0.3.0"); ok = False
 except ValueError:
     ok = True
 check("a product qualifier the forms cannot represent stops generation (fail closed)", ok)
-mixed = V.inspector({"statements": [scoped("CVE-2099-23", "affected", ONE), scoped("CVE-2099-23", "not_affected", [{"@id": "pkg:oci/cache@%s?repository_url=ghcr.io/fosterstack/cache" % D("1").replace(":", "%3A"), "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}])]}, IMAGES, "v0.3.0")
+mixed = gen_inspector({"statements": [scoped("CVE-2099-23", "affected", ONE), scoped("CVE-2099-23", "not_affected", [{"@id": "pkg:oci/cache@%s?repository_url=ghcr.io/fosterstack/cache" % D("1").replace(":", "%3A"), "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}])]}, IMAGES, "v0.3.0")
 check("disjoint scopes are fine: only the not_affected digest is suppressed",
       [x["value"] for r in mixed["filters"] for x in r["filterCriteria"]["ecrImageHash"]] == [D("1")], mixed)
 # --- the command the guide will print, tested exactly as written against a stub aws (advisor 0077 check 2)
 d = tempfile.mkdtemp(); fp = os.path.join(d, "fosterstack-cache-v0.3.0.inspector-filters.json"); json.dump(insp, open(fp, "w"))
 stub = os.path.join(d, "aws"); open(stub, "w").write('#!/bin/sh\necho "$@" >> "%s/calls"\n' % d); os.chmod(stub, 0o755)
 import subprocess
-cmd = V.GUIDE_INSPECTOR_COMMAND.replace("<file>", fp)
+cmd = GUIDE_INSPECTOR_COMMAND.replace("<file>", fp)
 subprocess.run(["bash", "-c", cmd], check=True, env=dict(os.environ, PATH=d + ":" + os.environ["PATH"]))
 calls = open(os.path.join(d, "calls")).read().splitlines()
 check("the guide's command calls create-filter once per rule, each with one rule's JSON", len(calls) == len(rules)
       and all(c.startswith("inspector2 create-filter --cli-input-json {") for c in calls), calls)
 # Codex #165 r1 SEC-165-03: the command fails when the file is missing or a call fails, never reports success
-bad = subprocess.run(["bash", "-c", V.GUIDE_INSPECTOR_COMMAND.replace("<file>", os.path.join(d, "missing.json"))],
+bad = subprocess.run(["bash", "-c", GUIDE_INSPECTOR_COMMAND.replace("<file>", os.path.join(d, "missing.json"))],
                      env=dict(os.environ, PATH=d + ":" + os.environ["PATH"]), capture_output=True)
 check("…and fails on a missing file", bad.returncode != 0)
 open(stub, "w").write("#!/bin/sh\nexit 3\n")
@@ -201,24 +226,24 @@ check("…and fails when a create-filter call fails", bad.returncode != 0)
 # Codex #381 r1 (P2): a generated file with NO rule (every statement is affected or under investigation) is valid; the command then does nothing and succeeds
 empty = os.path.join(d, "empty.json"); json.dump({"filters": []}, open(empty, "w"))
 open(stub, "w").write('#!/bin/sh\necho "$@" >> "%s/calls-empty"\n' % d)
-ok0 = subprocess.run(["bash", "-c", V.GUIDE_INSPECTOR_COMMAND.replace("<file>", empty)], env=dict(os.environ, PATH=d + ":" + os.environ["PATH"]), capture_output=True)
+ok0 = subprocess.run(["bash", "-c", GUIDE_INSPECTOR_COMMAND.replace("<file>", empty)], env=dict(os.environ, PATH=d + ":" + os.environ["PATH"]), capture_output=True)
 check("…and succeeds, calling nothing, for a valid file with no rule", ok0.returncode == 0 and not os.path.exists(os.path.join(d, "calls-empty")), (ok0.returncode, ok0.stderr[-120:]))
 nofilters = os.path.join(d, "nofilters.json"); json.dump({}, open(nofilters, "w"))
-bad = subprocess.run(["bash", "-c", V.GUIDE_INSPECTOR_COMMAND.replace("<file>", nofilters)], env=dict(os.environ, PATH=d + ":" + os.environ["PATH"]), capture_output=True)
+bad = subprocess.run(["bash", "-c", GUIDE_INSPECTOR_COMMAND.replace("<file>", nofilters)], env=dict(os.environ, PATH=d + ":" + os.environ["PATH"]), capture_output=True)
 check("…but a file without a filters list is not a generated file and fails", bad.returncode != 0)
 # the Google step: the loader matches a branch name to --uri, so the guide renames the branches to the customer's image
-g = V.GUIDE_GOOGLE_COMMAND
+g = GUIDE_GOOGLE_COMMAND
 check("the guide's Google command renames the chosen digest's branch to the image it loads, then loads that file at that digest",
       "$DIGEST" in g and "load-vex" in g and '--uri="$IMAGE@$DIGEST"' in g, g)
 # --- refusal: an unknown status, a missing variant
 try:
-    V.inspector({"statements": [st("CVE-2099-9", "maybe")]}, IMAGES, "v0.3.0"); ok = False
+    gen_inspector({"statements": [st("CVE-2099-9", "maybe")]}, IMAGES, "v0.3.0"); ok = False
 except ValueError:
     ok = True
 check("an unknown OpenVEX status is refused, never guessed", ok)
 for gone in ("fips", "production"):
     try:
-        V.csaf(VEX, {k: v for k, v in IMAGES.items() if k != gone}, "v0.3.0"); ok = False
+        gen_csaf(VEX, {k: v for k, v in IMAGES.items() if k != gone}, "v0.3.0"); ok = False
     except ValueError as e:
         ok = gone in str(e)
     check("AC6 both variants' digests are required: digests without %s are refused, naming it" % gone, ok)
@@ -359,13 +384,13 @@ def applies(s, imgs):
         if pid == WHOLE or (m and "sha256:" + m.group(1) in six_of(imgs)):
             return True
     return False
-rc = V.csaf(real, IMAGES, "v0.3.0")
+rc = gen_csaf(real, IMAGES, "v0.3.0")
 want = sorted(s["vulnerability"]["name"] for s in real["statements"] if applies(s, IMAGES))
 check("AC2 the real file: the CSAF carries every statement that applies to this release's images, and no other",
       want and sorted(v["cve"] for v in rc["vulnerabilities"]) == want, (sorted(v["cve"] for v in rc["vulnerabilities"]), want))
 named = lambda s: any(p.get("subcomponents") for p in s["products"] if "pkg:oci/cache?" in p["@id"] or "pkg:oci/cache@" in p["@id"])   # owner Oct 16: a rule needs a named package
 wsup = sorted({s["vulnerability"]["name"] for s in real["statements"] if applies(s, IMAGES) and s["status"] in ("not_affected", "fixed") and named(s)})
-rcv = sorted({r["filterCriteria"]["vulnerabilityId"][0]["value"] for r in V.inspector(real, IMAGES, "v0.3.0")["filters"]})
+rcv = sorted({r["filterCriteria"]["vulnerabilityId"][0]["value"] for r in gen_inspector(real, IMAGES, "v0.3.0")["filters"]})
 check("AC2 the real file: the Inspector file has a rule for each suppressible statement that applies and names a package, and no other", rcv == wsup, (rcv, wsup))
 check(f"the real file's CSAF passes the loader's checks; the busybox statements add only busybox@1.37.0, no Go module statement is in it, and the stdlib@1.27.2 statement is absent (the build ships go{BUILD_GO})",
       bool(google_validate(rc)) and {r["product_reference"] for r in rc["product_tree"]["relationships"]} == {"component-busybox@1.37.0"}
@@ -446,14 +471,14 @@ DEBUG = {"production": {"index": "sha256:87887f55ffa41cc63d4aa6f6d9459fd0dbf9194
                   "children": {"linux/amd64": "sha256:fd52446f5bb30b17c7b20e5d4b381722180f63911f678937e75b16b6f080ac5a",
                                "linux/arm64": "sha256:596adb2363f907a62634a24aeea0295e147bf45e4c4a3bb44b1c75963bad5653"}}}
 bbvex = json.load(open(BBVEX))
-dc = V.csaf(bbvex, DEBUG, "v0.2.2")
+dc = gen_csaf(bbvex, DEBUG, "v0.2.2")
 check("the busybox fixture on the published :debug images: each busybox CVE is present", BUSYBOX <= {v["cve"] for v in dc["vulnerabilities"]})
 p2d = {b["product"]["product_id"]: b["product"]["product_identification_helper"]["purl"].split("@", 1)[1].split("?")[0]
        for b in dc["product_tree"]["branches"]}
 rels = dc["product_tree"].get("relationships", [])
 check("…every relationship is busybox 1.37.0 on one of those :debug digests",
       rels and all(x["product_reference"] == "component-busybox@1.37.0" and p2d.get(x["relates_to_product_reference"]) in six_of(DEBUG) for x in rels))
-bb = [x for x in V.inspector(bbvex, DEBUG, "v0.2.2")["filters"] if x["filterCriteria"]["vulnerabilityId"][0]["value"] in BUSYBOX]
+bb = [x for x in gen_inspector(bbvex, DEBUG, "v0.2.2")["filters"] if x["filterCriteria"]["vulnerabilityId"][0]["value"] in BUSYBOX]
 check("…each busybox Inspector rule carries busybox 1.37.0 and only those digests",
       {x["filterCriteria"]["vulnerabilityId"][0]["value"] for x in bb} == BUSYBOX
       and all(x["filterCriteria"].get("vulnerablePackages") == [{"name": {"comparison": "EQUALS", "value": "busybox"},
@@ -494,27 +519,27 @@ for name, sts in [("unversioned not_affected vs versioned affected", [pkgst("CVE
                   ("versioned not_affected vs unversioned affected", [pkgst("CVE-2099-31", "not_affected", "pkg:generic/busybox@1.37.0"),
                                                                        pkgst("CVE-2099-31", "affected", "pkg:generic/busybox")])]:
     try:
-        V.inspector({"statements": sts}, IMAGES, "v0.3.0"); ok = False
+        gen_inspector({"statements": sts}, IMAGES, "v0.3.0"); ok = False
     except ValueError:
         ok = True
     check("SEC-165-01 overlap refused: " + name, ok)
 for purl in ("pkg:generic/busybox@1.37.0?arch=amd64", "pkg:generic/busybox@1.37.0#bin/wget"):
     try:
-        V.inspector({"statements": [pkgst("CVE-2099-32", "not_affected", purl)]}, IMAGES, "v0.3.0"); ok = False
+        gen_inspector({"statements": [pkgst("CVE-2099-32", "not_affected", purl)]}, IMAGES, "v0.3.0"); ok = False
     except ValueError:
         ok = True
     check("SEC-165-01 an unrepresentable subcomponent restriction stops generation: " + purl, ok)
-col = V.csaf({"statements": [pkgst("CVE-2099-33", "not_affected", "pkg:generic/busybox-extra@1.0"),
+col = gen_csaf({"statements": [pkgst("CVE-2099-33", "not_affected", "pkg:generic/busybox-extra@1.0"),
                              pkgst("CVE-2099-33", "affected", "pkg:generic/busybox@extra-1.0")]}, IMAGES, "v0.3.0")
 check("SEC-165-07 distinct packages stay distinct CSAF components", len(col["product_tree"]["full_product_names"]) == 2,
       [p["product_id"] for p in col["product_tree"]["full_product_names"]])
-rc = V.csaf(real, IMAGES, "v0.3.0")
+rc = gen_csaf(real, IMAGES, "v0.3.0")
 check("SEC-165-02 every description note carries the title Google's loader reads",
       all(n.get("title") and n.get("text") for v in rc["vulnerabilities"] for n in v.get("notes", [])))
 # the Google step, exactly as the guide prints it: rename only the chosen digest's branch, load with --uri path@digest
 gd = tempfile.mkdtemp(); src = os.path.join(gd, "x.csaf.json"); json.dump(rc, open(src, "w"))
 IMAGE, DIG = "us-east1-docker.pkg.dev/review-project/review-repo/cache", IMAGES["production"]["index"]
-cmd = V.GUIDE_GOOGLE_COMMAND.replace("<file>", src).replace("gcloud artifacts", "echo gcloud artifacts")
+cmd = GUIDE_GOOGLE_COMMAND.replace("<file>", src).replace("gcloud artifacts", "echo gcloud artifacts")
 out = subprocess.run(["bash", "-c", cmd], cwd=gd, env=dict(os.environ, IMAGE=IMAGE, DIGEST=DIG), capture_output=True, text=True)
 mine = json.load(open(os.path.join(gd, "vex-for-my-image.json")))
 named = [b for b in mine["product_tree"]["branches"] if b["name"] == IMAGE]
@@ -574,12 +599,14 @@ check("SEC-165-01 a product known only by identifiers.purl is resolved to our im
 check("SEC-165-01 a subcomponent known only by identifiers.purl keeps its package",
       V._scopes(scoped("CVE-IS", "affected", [{"@id": OURS, "subcomponents": [{"identifiers": {"purl": "pkg:generic/busybox@1.37.0"}}]}]), [D("1")])
       == [([D("1")], ("busybox", "1.37.0"))])
-pair = {"statements": [scoped("CVE-PAIR", "not_affected", [{"@id": OURS}]), scoped("CVE-PAIR", "affected", [{"identifiers": {"purl": OURS}}])]}
-try:
-    V._check_conflicts(pair, [D("1")]); got = "accepted"
-except ValueError:
-    got = "refused"
-check("SEC-165-01 the reviewer's pair (not_affected by @id, affected by identifiers) is a contradiction: refused", got == "refused", got)
+BBP = [{"@id": "pkg:generic/busybox@1.37.0"}]
+pair = {"statements": [scoped("CVE-PAIR", "not_affected", [{"@id": OURS, "subcomponents": BBP}]),
+                       scoped("CVE-PAIR", "affected", [{"identifiers": {"purl": OURS}, "subcomponents": BBP}])]}
+pi_, pc_ = generate(pair, IMAGES, "v0.3.0")
+check("SEC-165-01 the reviewer's pair (not_affected by @id, affected by identifiers.purl, one product and package): "
+      "the later replaces the earlier, so no Inspector rule suppresses the affected product", pi_["filters"] == [], pi_)
+check("SEC-165-01 ...and the CSAF file reports it known_affected only",
+      [list(v["product_status"]) for v in pc_["vulnerabilities"]] == [["known_affected"]], pc_["vulnerabilities"])
 check("SEC-165-01 @id and an equal identifiers.purl (the real file's form) is our image",
       V._scopes(scoped("CVE-EQ", "affected", [{"@id": OURS, "identifiers": {"purl": OURS}}]), [D("1")]) == [([D("1")], None)])
 check("SEC-165-01 another repository's image named both ways is still not ours",
@@ -590,10 +617,10 @@ check("SEC-165-01 a Go module product stays out of image scope",
 #     set, arch maps to the platform digests); the rescan no longer accepts debug; the same table of product forms goes through every reader
 OURS_Q = "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"
 def META(images):
-    return {d: (v, plat) for v, plat, d in V._digests(images)}
-ALL6 = {d for _, _, d in V._digests(IMAGES)}
+    return {d: (v, plat) for v, plat, d in digests_of(images)}
+ALL6 = {d for _, _, d in digests_of(IMAGES)}
 def digs(pred):
-    return {d for v, plat, d in V._digests(IMAGES) if pred(v, plat)}
+    return {d for v, plat, d in digests_of(IMAGES) if pred(v, plat)}
 def sc(q, meta=True):
     st_ = scoped("CVE-H1", "not_affected", [{"@id": OURS_Q + q, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}])
     return V._scopes(st_, sorted(ALL6), META(IMAGES) if meta else None)
@@ -612,14 +639,14 @@ try:
 except ValueError:
     got = "refused"
 check("H a scoped product with no digest map cannot be placed: refused, never widened", got == "refused", got)
-ir = V.inspector({"statements": [scoped("CVE-H2", "not_affected", [{"@id": OURS_Q + "&variant=production", "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}])]}, IMAGES, "v0.3.0")["filters"]
+ir = gen_inspector({"statements": [scoped("CVE-H2", "not_affected", [{"@id": OURS_Q + "&variant=production", "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}])]}, IMAGES, "v0.3.0")["filters"]
 check("H the Inspector rule of a variant-scoped statement carries the digests of that variant only",
       len(ir) == 1 and {c["value"] for c in ir[0]["filterCriteria"]["ecrImageHash"]} == digs(lambda v, p: v == "production"), ir)
-cs = V.csaf({"statements": [scoped("CVE-H3", "not_affected", [{"@id": OURS_Q + "&arch=arm64", "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}])]}, IMAGES, "v0.3.0")
+cs = gen_csaf({"statements": [scoped("CVE-H3", "not_affected", [{"@id": OURS_Q + "&arch=arm64", "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}])]}, IMAGES, "v0.3.0")
 rel = cs["product_tree"].get("relationships", [])
 check("H the CSAF relationships of an arch-scoped statement sit on the arm64 children only",
       {r["relates_to_product_reference"] for r in rel} == {"fosterstack-cache-v0.3.0-production-linux-arm64", "fosterstack-cache-v0.3.0-fips-linux-arm64"} and len(rel) == 2, rel)
-two_ = V.inspector({"statements": [scoped("CVE-H7", "not_affected", [{"@id": OURS_Q + "&variant=" + v, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}
+two_ = gen_inspector({"statements": [scoped("CVE-H7", "not_affected", [{"@id": OURS_Q + "&variant=" + v, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}
                                                                     for v in ("production", "fips")])]}, IMAGES, "v0.3.0")["filters"]
 check("H one statement whose two product scopes each name a package gives two rules: disjoint digests, the second name suffixed -2",
       [r["name"] for r in two_] == ["fosterstack-cache-v0.3.0-CVE-H7", "fosterstack-cache-v0.3.0-CVE-H7-2"]
@@ -684,7 +711,7 @@ for sub in ("pkg:golang/jwt", "pkg:golang/jwt@v4.5.0", JWT + "?goos=linux", JWT 
 check("G a Go module and a generic package of the same last segment stay distinct",
       V._scopes(scoped("CVE-G3", "affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}, {"@id": "pkg:generic/jwt"}]}]), [D("1")])
       == [([D("1")], ("github.com/golang-jwt/jwt/v4", "")), ([D("1")], ("jwt", ""))])
-gj = V.inspector({"statements": [scoped("CVE-G4", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}]}])]}, IMAGES, "v0.3.0")["filters"]
+gj = gen_inspector({"statements": [scoped("CVE-G4", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}]}])]}, IMAGES, "v0.3.0")["filters"]
 check("G the Inspector rule names the Go module by its full path", [f["filterCriteria"]["vulnerablePackages"] for f in gj] == [[{"name": {"comparison": "EQUALS", "value": "github.com/golang-jwt/jwt/v4"}}]], gj)
 sts = real["statements"]
 check("G the published document holds exactly four statements in order: the three busybox CVEs, CVE-2026-111943",
@@ -712,11 +739,11 @@ def std_scopes():
 check(f"G the Go standard library with a version is the package (stdlib, go{BUILD_GO}: the form scanners report)",
       std_scopes() == [([D("1")], ("stdlib", f"go{BUILD_GO}"))], std_scopes())
 try: gs = [f["filterCriteria"]["vulnerablePackages"]
-           for f in V.inspector(std_doc("CVE-G12"), IMAGES, "v0.3.0")["filters"]]
+           for f in gen_inspector(std_doc("CVE-G12"), IMAGES, "v0.3.0")["filters"]]
 except ValueError as e: gs = str(e)
 check(f"G the Inspector rule names the standard library and its version as the scanner field has it (go{BUILD_GO}, one rule)",
       gs == [[{"name": {"comparison": "EQUALS", "value": "stdlib"}, "version": {"comparison": "EQUALS", "value": f"go{BUILD_GO}"}}]], gs)
-try: grels = V.csaf(std_doc("CVE-G13"), IMAGES, "v0.3.0")["product_tree"].get("relationships", [])
+try: grels = gen_csaf(std_doc("CVE-G13"), IMAGES, "v0.3.0")["product_tree"].get("relationships", [])
 except ValueError as e: grels = str(e)
 GIDS = sorted("fosterstack-cache-v0.3.0-" + x for x in ("production", "production-linux-amd64", "production-linux-arm64",
                                                          "fips", "fips-linux-amd64", "fips-linux-arm64"))
@@ -734,12 +761,12 @@ check("G pkg:generic/stdlib@1.27.2 stays a plain generic package, apart from pkg
                 [D("1")])
       == [([D("1")], ("stdlib", "1.27.2"))])
 check("G the empty version leaves no stray space in the published text",
-      "  " not in V.inspector({"statements": [scoped("CVE-G9", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}]}])]}, IMAGES, "v0.3.0")["filters"][0]["description"])
+      "  " not in gen_inspector({"statements": [scoped("CVE-G9", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}]}])]}, IMAGES, "v0.3.0")["filters"][0]["description"])
 def rule_text(cve, impact):
     s_ = scoped(cve, "not_affected", BB)
     if impact: s_["impact_statement"] = impact
     else: s_.pop("impact_statement")
-    return V.inspector({"statements": [s_]}, IMAGES, "v0.3.0")["filters"][0]["description"]
+    return gen_inspector({"statements": [s_]}, IMAGES, "v0.3.0")["filters"][0]["description"]
 LONG = "".join("Reason %d. " % i for i in range(300))[:1960] + " This holds only while the default config is unchanged."
 for what, impact in (("a 2000-character impact statement", LONG), ("no impact statement", None)):
     d_ = rule_text("CVE-D1", impact)
@@ -788,16 +815,60 @@ def two(first, second):
     a["timestamp"], b["timestamp"] = "2026-09-01T00:00:00Z", "2026-09-02T00:00:00Z"
     return dict(VEX, statements=[a, b])
 def made(doc):
-    r = tried(lambda: V.inspector(doc, IMAGES, "v0.3.0"))
+    r = tried(lambda: gen_inspector(doc, IMAGES, "v0.3.0"))
     return "refused" if r == "ValueError" else [x["filterCriteria"]["vulnerabilityId"][0]["value"] for x in r["filters"]]
 check("a not_affected replaced by a later affected is no conflict, and makes no rule", made(two("not_affected", "affected")) == [],
       made(two("not_affected", "affected")))
 check("an affected replaced by a later not_affected is no conflict, and makes the rule", made(two("affected", "not_affected")) == ["CVE-SUP"],
       made(two("affected", "not_affected")))
-check("the CSAF form applies the same order", tried(lambda: V.csaf(two("not_affected", "affected"), IMAGES, "v0.3.0")) != "ValueError")
+check("the CSAF form applies the same order", tried(lambda: gen_csaf(two("not_affected", "affected"), IMAGES, "v0.3.0")) != "ValueError")
 other = scoped("CVE-SUP", "affected", [{"@id": OURS, "subcomponents": [{"@id": "pkg:generic/zlib@1.3"}]}])
 check("a statement on another package does not supersede, so the conflict stays",
       made(dict(VEX, statements=[scoped("CVE-SUP", "not_affected", [{"@id": OURS}]), other])) == "refused")
+def live_pair(first, second, how="@id", ts=("2026-09-01T00:00:00Z", "2026-09-02T00:00:00Z")):
+    """the subcomponent purls of each statement still live after V._live, in document order (one list per statement kept)"""
+    def sub(p): return {"@id": p} if how == "@id" else {"identifiers": {"purl": p}}
+    a = scoped("CVE-LV", "affected", [{"@id": OURS, "subcomponents": [sub(first)]}])
+    b = scoped("CVE-LV", "affected", [{"@id": OURS, "subcomponents": [sub(second)]}])
+    a["timestamp"], b["timestamp"] = ts
+    doc = V._live(dict(VEX, statements=[a, b]))
+    out = []
+    for s_ in doc["statements"]:
+        for p_ in s_["products"]:
+            for c_ in p_.get("subcomponents", []):
+                out.append(c_.get("@id") or c_.get("identifiers", {}).get("purl"))
+    return out
+for what, p1, p2 in (("AC1 a/b and a~b (same last segment)", "pkg:golang/a/b@1.0.0", "pkg:golang/a~b@1.0.0"),
+                     ("AC2 golang/x and generic/x (different type)", "pkg:golang/x@1.0.0", "pkg:generic/x@1.0.0"),
+                     ("AC3 generic/A and generic/a (case only)", "pkg:generic/A@1.0.0", "pkg:generic/a@1.0.0"),
+                     ("AC5 same name, versions 1.0.0 and 2.0.0", "pkg:golang/a/b@1.0.0", "pkg:golang/a/b@2.0.0")):
+    got_ = tried(lambda: live_pair(p1, p2))
+    check("%s: both entries stay live" % what, got_ == [p1, p2], got_)
+    got_ = tried(lambda: live_pair(p2, p1))
+    check("%s, in the other order: both entries stay live" % what, got_ == [p2, p1], got_)
+got_ = tried(lambda: live_pair("pkg:golang/A@1.0.0", "pkg:golang/a@1.0.0"))
+check("AC3 golang names differing only in case are the same package: only the later stays", got_ == ["pkg:golang/a@1.0.0"], got_)
+RC1, RC2 = "pkg:golang/github.com/a/b@v1.2.3-RC1", "pkg:golang/github.com/a/b@v1.2.3-rc1"
+got_ = tried(lambda: live_pair(RC1, RC2))
+check("AC7 golang versions differing only in case are different packages: both stay live", got_ == [RC1, RC2], got_)
+got_ = tried(lambda: live_pair(RC2, RC1))
+check("AC7 golang versions differing only in case, other order: both stay live", got_ == [RC2, RC1], got_)
+got_ = tried(lambda: live_pair("pkg:golang/A@v1.0.0-RC1", "pkg:golang/a@v1.0.0-RC1"))
+check("AC7 module case differs, same capital version: only the later stays", got_ == ["pkg:golang/a@v1.0.0-RC1"], got_)
+got_ = tried(lambda: live_pair(RC1, RC1))
+check("AC7 the identical golang purl with a capital version: only the later stays", got_ == [RC1], got_)
+SAME = "pkg:golang/a/b@1.0.0"
+got_ = tried(lambda: live_pair(SAME, SAME))
+check("AC4 the identical full purl: only the later statement stays", got_ == [SAME], got_)
+got_ = tried(lambda: live_pair(SAME, SAME, how="identifiers"))
+check("AC4 the identical purl given only as identifiers.purl: only the later statement stays", got_ == [SAME], got_)
+got_ = tried(lambda: live_pair(SAME, SAME, ts=("2026-09-02T00:00:00Z", "2026-09-01T00:00:00Z")))
+check("AC4 the later timestamp wins when it comes first in the document: still one entry", got_ == [SAME], got_)
+SUR = json.loads('"pkg:golang/a\\ud800b@1.0.0"')
+got_ = tried(lambda: live_pair(SUR, SUR))
+check("AC6 a purl with a lone surrogate does not crash _live", isinstance(got_, list), got_)
+got_ = tried(lambda: live_pair(SUR, "pkg:golang/a/b@1.0.0"))
+check("AC6 a lone-surrogate purl beside another does not crash _live", isinstance(got_, list), got_)
 # --- the delimiter count refuses a delimiter that was only percent-encoded, in the name or the version
 for sid in ("pkg:generic/busybox%2Fx@1", "pkg:generic/busybox%40x@1", "pkg:generic/busybox%3Fx@1", "pkg:generic/busybox%23x@1",
             "pkg:generic/busybox@1%2F2", "pkg:generic/busybox@1%3Fx", "pkg:generic/busybox@1%23x",
@@ -808,7 +879,7 @@ for sid in ("pkg:generic/busybox%2Fx@1", "pkg:generic/busybox%40x@1", "pkg:gener
 def sub_doc(*subs):
     return {"statements": [scoped("CVE-B2", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": x} for x in subs]}])]}
 def forms_of(doc):
-    return V.inspector(doc, IMAGES, "v0.3.0"), V.csaf(doc, IMAGES, "v0.3.0")
+    return gen_inspector(doc, IMAGES, "v0.3.0"), gen_csaf(doc, IMAGES, "v0.3.0")
 fi_, fc_ = forms_of(sub_doc(f"pkg:golang/stdlib@{OTHER_GO}"))
 check(f"AC-B2-1 stdlib@{OTHER_GO} (not the build's {BUILD_GO}) is left out of the Inspector file: no rule",
       fi_["filters"] == [], fi_["filters"])
@@ -889,8 +960,8 @@ check("R2 …and that description is at most 512 characters and still ends with 
 check("R2 …the rule still names the whole module path", fi_["filters"] and fi_["filters"][0]["filterCriteria"]["vulnerablePackages"][0]["name"]["value"] == LONGMOD[len("pkg:golang/"):])
 check("R2 …and the CSAF keeps the full statement text", long_impact in json.dumps(fc_), "impact statement missing")
 check("R2 every description of every rule built from a mixed statement list is at most 512 characters",
-      all(len(f["description"]) <= 512 for f in V.inspector({"statements": [ls_, scoped("CVE-R2b", "not_affected", BB)]}, IMAGES, "v0.3.0")["filters"]))
-mixed_ = V.inspector({"statements": [ls_, scoped("CVE-R2b", "not_affected", BB)]}, IMAGES, "v0.3.0")["filters"]
+      all(len(f["description"]) <= 512 for f in gen_inspector({"statements": [ls_, scoped("CVE-R2b", "not_affected", BB)]}, IMAGES, "v0.3.0")["filters"]))
+mixed_ = gen_inspector({"statements": [ls_, scoped("CVE-R2b", "not_affected", BB)]}, IMAGES, "v0.3.0")["filters"]
 check("R2 …and each of them ends with the whole pointer sentence", all(f["description"].endswith(SENT) for f in mixed_))
 # --- R6: only the exact go.dev/dl/go<ver>.linux-<arch>.tar.gz form names the build's Go; the file is read once per run
 def run_with(melange_text, doc):
@@ -987,16 +1058,19 @@ check("R7 one statement naming two products with the same stale stdlib gives two
       r_.returncode == 0 and len(lp) == 2 and len(set(lp)) == 2, (r_.returncode, r_.stderr[-400:]))
 # --- identifiers.purl is normalized before superseded() reads the statements: a subcomponent known only by
 #     identifiers.purl is the package it names
-def live_n(*stmts): return len(V._live({"statements": list(stmts)})["statements"])
+def live_rules(*stmts):
+    """the Inspector rule names of these statements: a replaced statement neither contradicts nor makes one"""
+    return [f["filterCriteria"]["vulnerablePackages"][0]["name"]["value"]
+            for f in gen_inspector({"statements": list(stmts)}, IMAGES, "v0.3.0")["filters"]]
 def sub_ids(p): return [{"@id": OURS, "subcomponents": [{"identifiers": {"purl": p}}]}]
 check("R7 two statements for one image whose packages are named only by identifiers.purl (busybox, wget) stay two",
-      live_n(scoped("CVE-SUP1", "not_affected", sub_ids("pkg:generic/busybox@1.37.0")),
-             scoped("CVE-SUP1", "affected", sub_ids("pkg:generic/wget@1.21"))) == 2)
+      live_rules(scoped("CVE-SUP1", "not_affected", sub_ids("pkg:generic/busybox@1.37.0")),
+                 scoped("CVE-SUP1", "affected", sub_ids("pkg:generic/wget@1.21"))) == ["busybox"])
 BB_ID = [{"@id": OURS, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}]
 check("R7 the same package named by @id in one statement and by identifiers.purl in a later one: the later "
-      "replaces the earlier",
-      live_n(scoped("CVE-SUP2", "not_affected", BB_ID),
-             scoped("CVE-SUP2", "affected", sub_ids("pkg:generic/busybox@1.37.0"))) == 1)
+      "replaces the earlier (no contradiction, no rule)",
+      live_rules(scoped("CVE-SUP2", "not_affected", BB_ID),
+                 scoped("CVE-SUP2", "affected", sub_ids("pkg:generic/busybox@1.37.0"))) == [])
 # AC-B2-3: a comment line is not a fetch URL, whatever it names
 DOC_ = sub_doc(f"pkg:golang/stdlib@{BUILD_GO}")
 KEPT = lambda g: [f["filterCriteria"]["vulnerablePackages"][0]["version"]["value"]
@@ -1010,6 +1084,77 @@ r_, got_, o_ = run_in_tree(MEL.replace("https://go.dev/dl/", "https://example.in
 check("AC-B2-4 Go fetch lines on a host other than go.dev make the generator refuse (exit 1, nothing written)",
       r_.returncode == 1 and "vex-forms: refused, nothing written" in r_.stderr and not got_,
       (r_.returncode, r_.stderr[-300:], list(got_)))
+MOD_A, MOD_B = "pkg:golang/github.com/a/x/v4@1.0.0", "pkg:golang/github.com/b/y/v4@1.0.0"
+def mod_st(cve, status, purl, ts):
+    x = scoped(cve, status, [{"@id": OURS, "subcomponents": [{"@id": purl}]}]); x["timestamp"] = ts; return x
+EARLY, LATE = "2026-09-01T12:00:00-04:00", "2026-09-02T12:00:00-04:00"
+def rule_names(f): return [x["filterCriteria"]["vulnerablePackages"][0]["name"]["value"] for x in f["filters"]]
+def csaf_components(c, cve):
+    """{status: [subcomponent purl names]} of one CVE: the relationships' product ids resolve to component purls"""
+    comp = {r["full_product_name"]["product_id"]: r["product_reference"] + "|" + r["relates_to_product_reference"]
+            for r in c["product_tree"].get("relationships", [])}
+    out = {}                                    # one entry per live statement: merge them all
+    for v in (v for v in c["vulnerabilities"] if v["cve"] == cve):
+        for k, ids in v["product_status"].items():
+            out[k] = sorted(set(out.get(k, [])) | {comp.get(i, i) for i in ids})
+    return out
+rep_i, rep_c = generate({"statements": [mod_st("CVE-M3", "affected", MOD_A, EARLY),
+                                        mod_st("CVE-M3", "not_affected", MOD_A, LATE)]}, IMAGES, "v0.3.0")
+check("a later not_affected for the SAME module purl replaces the earlier affected: one rule, no contradiction",
+      rule_names(rep_i) == ["github.com/a/x/v4"] and sorted(csaf_components(rep_c, "CVE-M3")) == ["known_not_affected"],
+      (rule_names(rep_i), csaf_components(rep_c, "CVE-M3")))
+rep_i, rep_c = generate({"statements": [mod_st("CVE-M4", "not_affected", MOD_A, EARLY),
+                                        mod_st("CVE-M4", "affected", MOD_A, LATE)]}, IMAGES, "v0.3.0")
+check("a later affected for the SAME module purl retracts the earlier not_affected: no rule",
+      rule_names(rep_i) == [] and sorted(csaf_components(rep_c, "CVE-M4")) == ["known_affected"],
+      (rule_names(rep_i), csaf_components(rep_c, "CVE-M4")))
+BB37, BB36 = "pkg:generic/busybox@1.37.0", "pkg:generic/busybox@1.36.0"
+rep_i, _ = generate({"statements": [mod_st("CVE-M5", "affected", BB37, EARLY),
+                                    mod_st("CVE-M5", "not_affected", BB36, LATE)]}, IMAGES, "v0.3.0")
+check("a later not_affected for busybox 1.36.0 leaves busybox 1.37.0 affected (another version is another package)",
+      [(x["filterCriteria"]["vulnerablePackages"][0]["version"]["value"]) for x in rep_i["filters"]] == ["1.36.0"],
+      rep_i["filters"])
+bug_i, bug_c = generate({"statements": [mod_st("CVE-M1", "affected", MOD_A, EARLY),
+                                        mod_st("CVE-M1", "not_affected", MOD_B, LATE)]}, IMAGES, "v0.3.0")
+check("a later not_affected for github.com/b/y/v4 leaves the earlier affected github.com/a/x/v4 in the CSAF file",
+      sorted(csaf_components(bug_c, "CVE-M1")) == ["known_affected", "known_not_affected"]
+      and all("a/x/v4" in c or "a%2Fx" in c for c in csaf_components(bug_c, "CVE-M1")["known_affected"])
+      and all("b/y/v4" in c or "b%2Fy" in c for c in csaf_components(bug_c, "CVE-M1")["known_not_affected"]),
+      csaf_components(bug_c, "CVE-M1"))
+check("...and the Inspector file suppresses github.com/b/y/v4 only, never the affected github.com/a/x/v4",
+      rule_names(bug_i) == ["github.com/b/y/v4"], rule_names(bug_i))
+bug_i2, bug_c2 = generate({"statements": [mod_st("CVE-M2", "affected", MOD_A, EARLY),
+                                          mod_st("CVE-M2", "not_affected", MOD_B, EARLY)]}, IMAGES, "v0.3.0")
+check("the same holds with equal times (document order): the affected module has no SUPPRESS rule",
+      rule_names(bug_i2) == ["github.com/b/y/v4"], rule_names(bug_i2))
+check("...and its CSAF status stays known_affected for the affected module",
+      any("a/x/v4" in c or "a%2Fx" in c for c in csaf_components(bug_c2, "CVE-M2").get("known_affected", [])),
+      csaf_components(bug_c2, "CVE-M2"))
+ZL = "pkg:generic/zlib@2"
+def mod_two(cve, status, purl, ts):
+    x = scoped(cve, status, [{"@id": OURS, "subcomponents": [{"@id": purl}, {"@id": ZL}]}])
+    x["timestamp"] = ts; return x
+try:
+    generate({"statements": [mod_two("CVE-M6", "affected", MOD_A, EARLY),
+                             mod_two("CVE-M6", "not_affected", MOD_B, LATE),
+                             mod_st("CVE-M6", "not_affected", MOD_A, EARLY)]}, IMAGES, "v0.3.0"); got = "accepted"
+except ValueError:
+    got = "refused"
+check("an affected github.com/a/x/v4 contradicted by a not_affected for it alone is refused, not dropped by a later "
+      "statement about github.com/b/y/v4", got == "refused", got)
+for spelled in ("pkg:golang/GitHub.com/a/x/v4@1.0.0", "pkg:golang/github%2Ecom/a/x/v4@1.0.0",
+                MOD_A + "?goos=linux#sub"):
+    sp_i, sp_c = generate({"statements": [mod_st("CVE-M7", "affected", spelled, EARLY),
+                                          mod_st("CVE-M7", "not_affected", MOD_A, LATE)]}, IMAGES, "v0.3.0")
+    check("a later not_affected for github.com/a/x/v4 replaces an earlier affected spelled " + spelled,
+          rule_names(sp_i) == ["github.com/a/x/v4"]
+          and sorted(csaf_components(sp_c, "CVE-M7")) == ["known_not_affected"],
+          (rule_names(sp_i), csaf_components(sp_c, "CVE-M7")))
+sd_i, sd_c = generate({"statements": [mod_st("CVE-M8", "affected", STD, EARLY),
+                                      mod_st("CVE-M8", "not_affected", STD, LATE)]}, IMAGES, "v0.3.0")
+check("a later not_affected for the Go standard library replaces the earlier affected: one rule, no contradiction",
+      rule_names(sd_i) == ["stdlib"] and sorted(csaf_components(sd_c, "CVE-M8")) == ["known_not_affected"],
+      (rule_names(sd_i), csaf_components(sd_c, "CVE-M8")))
 print("vex-forms: %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)
 PY
