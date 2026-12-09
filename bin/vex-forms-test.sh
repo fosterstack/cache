@@ -430,7 +430,7 @@ _k = next(iter(_v["product_status"]))
 _v["product_status"][_k] = sorted({b["product"]["product_id"] for b in wide["product_tree"]["branches"]})
 check("A2 red proof: widening CVE-2025-60876's product_status to every whole-image product (a temporary copy) is refused", not stmt_scope_ok(real, wide))
 _wide_doc = {"statements": [scoped("CVE-A2W", "not_affected", [{"@id": WHOLE}])]}
-_wide_rc = V.csaf(_wide_doc, IMAGES, "v0.3.0")
+_wide_rc = gen_csaf(_wide_doc, IMAGES, "v0.3.0")
 check("A2 a statement with no subcomponent is image-wide: its ids are whole-image products only", _wide_rc["vulnerabilities"] and stmt_scope_ok(_wide_doc, _wide_rc), _wide_rc["vulnerabilities"])
 _bad = _copy.deepcopy(_wide_rc)
 _bad["vulnerabilities"][0]["product_status"] = {"known_not_affected": ["component-busybox@1.37.0"]}
