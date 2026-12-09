@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
-"""The Python half of .github/scripts/refresh.sh: the shell runs the tools and the downloads, this file makes every
-check and every file. Run as `python3 -I -B refresh.py MODE REPO ARGS...`; the modes and their arguments:
+"""The Python half of .github/scripts/refresh.sh: the shell runs the tools, this file makes every check and every file
+and downloads what it needs. Run as `python3 -I -B refresh.py MODE REPO ARGS...`; the modes and their arguments:
 
   pinned-key REPO LIVE_KEY                         the live Wolfi key is the pinned one
   bootstrap REPO LIVE_KEY ARCHIVE                  seed an empty archive with the pinned key
   commit-input REPO SLUG OUT BRANCH BASE HEADLINE BODY PATH...   write the API request that creates the commit
   prepare REPO TMP                                 read the package lists and locks before any network call
   configs REPO TMP                                 write the apko configs that resolve against live Wolfi
-  refresh REPO ARCHIVE TMP                         the refresh itself (exit 75: download what TMP/want-* lists)
+  refresh REPO ARCHIVE TMP                         the refresh itself
   fips-module REPO GOROOT MODFILE TMP              move the FIPS build to the module Go's own file certifies
 
-Exit codes: 0 ok, 1 verification failed, 2 refused (bad input), 3 the Wolfi signing key changed, 75 downloads wanted.
+Exit codes: 0 ok, 1 verification failed, 2 refused (bad input), 3 the Wolfi signing key changed.
 """
-import base64, hashlib, io, json, os, re, secrets, shutil, string, subprocess, sys, tarfile, zlib
+import base64, hashlib, io, json, os, re, secrets, shutil, subprocess, sys, tarfile, zlib
 
 mode, repo = sys.argv[1:3]
 BINDIR = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../../bin")
@@ -26,7 +26,6 @@ NUM = r"(0|[1-9][0-9]*)"
 MODULE_RE = re.compile(r"^v%s\.%s\.%s-[0-9a-f]{8}$" % (NUM, NUM, NUM))
 INFLATE_CAP = 128 * 1024 * 1024   # the live index is about 42 MiB decompressed today
 WOLFI_URL = "https://packages.wolfi.dev/os/"
-PLAIN = set(string.ascii_letters + string.digits + "._+~/-")
 POINTER_PATH = repo + "/build/archive.json"
 RECORD_PATH = repo + "/build/locks/archive-index.sha256"
 MEL_PATH = repo + "/build/locks/melange.lock"
@@ -91,12 +90,11 @@ def pinned_live_key(live):
         stop("build/locks/archive-keys.sha256 is missing or unreadable, so there is no pinned Wolfi key to check the "
              "live one against")
     mine = [l for l in rows if l.split(" ")[0] == "wolfi-signing.rsa.pub"]
-    # matches "wolfi-signing.rsa.pub sha256:" and 64 lower-case hex digits; refuses the same row with 63 digits or an
-    # upper-case digit
-    if len(mine) != 1 or not re.fullmatch(r"wolfi-signing\.rsa\.pub sha256:[0-9a-f]{64}", mine[0]):
+    name, _, sha = (mine[0] if len(mine) == 1 else "").partition(" sha256:")
+    if name != "wolfi-signing.rsa.pub" or not is_sha256(sha):
         stop("build/locks/archive-keys.sha256 must hold exactly one line 'wolfi-signing.rsa.pub sha256:<64 hex>'")
     raw = open(live, "rb").read()
-    if hashlib.sha256(raw).hexdigest() != mine[0].split("sha256:")[1]:
+    if hashlib.sha256(raw).hexdigest() != sha:
         stop("the live Wolfi signing key is not the key pinned in build/locks/archive-keys.sha256")
     return raw
 
@@ -165,7 +163,6 @@ def prepare(tmp):
             h = yaml.load(open(repo + "/" + yaml_rel), Loader=StrictLoader)
         except yaml.YAMLError as e:
             refuse("%s is not valid YAML (%s)" % (yaml_rel, str(e).splitlines()[0]))
-        # a closed shape: exactly one key, packages, a non-empty list of unique plain package names
         if not isinstance(h, dict) or set(h) != {"packages"}:
             refuse("%s must hold exactly one key, packages" % yaml_rel)
         names = h["packages"]
@@ -425,20 +422,12 @@ def ident(e):
 
 
 def check_entry(e, where):
-    """Names, versions and architectures become archive paths, and the url is fetched: refuse anything else."""
+    """Names, versions and architectures become archive paths: refuse anything else."""
     for k, rx in (("name", NAME_RE), ("version", VERSION_RE)):
         if not isinstance(e.get(k), str) or not rx.fullmatch(e[k]) or ".." in e[k]:
             fail("refused: invalid package %s %r in %s" % (k, e.get(k), where), 2)
     if e.get("architecture") not in ARCHS:
         fail("refused: invalid architecture %r for %s in %s" % (e.get("architecture"), e.get("name"), where), 2)
-    u = str(e.get("url", ""))
-    rest = u[len(WOLFI_URL):]
-    if not u.startswith(WOLFI_URL) or not rest or not set(rest) <= PLAIN:
-        fail("refused: the url of %s in %s holds a character outside the plain set (letters, digits and . _ + ~ - /) "
-             "or is not a packages.wolfi.dev/os address" % (e.get("name"), where), 2)
-    if ".." in rest.split("/"):
-        fail("refused: the url of %s in %s is not a plain https://packages.wolfi.dev/os/ address (a .. segment)"
-             % (e.get("name"), where), 2)
 
 
 def load_live(path):
@@ -719,7 +708,7 @@ def check_go():
 
 
 def check_dirs():
-    """Every directory on the way into the archive is a real directory, and nothing sits where a temp name goes."""
+    """Every directory on the way into the archive is a real directory."""
     if os.path.islink(archive.rstrip("/") or archive):
         fail("%s is a symlink; the archive directory itself must be a real directory (nothing was written)" % archive)
     for arch in ARCHS:
@@ -727,10 +716,6 @@ def check_dirs():
             if os.path.islink(comp):
                 fail("%s is a symlink; every directory on the way into the archive must be a real directory (nothing "
                      "was written)" % comp)
-        pointer_tmp = "%s/%s/APKINDEX.tar.gz.new" % (archive, arch)
-        if os.path.isdir(pointer_tmp) and not os.path.islink(pointer_tmp):
-            fail("%s is a directory where the pointer's temporary name goes; remove it (nothing was written)"
-                 % pointer_tmp)
 
 
 def writable(path):
@@ -751,55 +736,51 @@ def preflight(targets):
                  "was written)" % (t, os.path.dirname(t)))
 
 
-def need_download(want_file, lines):
-    """Exit 75: the shell downloads what TMP/<want_file> lists and runs this program again."""
-    open(tmp + "/" + want_file, "w").write("".join(l + "\n" for l in lines))
-    sys.exit(75)
+def download(url, out, max_bytes, max_seconds, what):
+    r = subprocess.run(["/usr/bin/curl", "-q", "-fsSL", "-g", "--max-filesize", str(max_bytes), "--max-time",
+                        str(max_seconds), "--proto", "=https", "--tlsv1.2", "-o", out, url])
+    if r.returncode != 0:
+        fail("could not download " + what)
+
+
+def download_package(arch, name, ver, part):
+    print("refresh.sh: fetching %s/%s-%s.apk" % (arch, name, ver))
+    os.makedirs(os.path.dirname(part), exist_ok=True)
+    download("%s%s/%s-%s.apk" % (WOLFI_URL, arch, name, ver), part, 536870912, 900, "a package from live Wolfi")
 
 
 def plan_packages(fresh, ff_locked, ff_mel, ff_host):
     """Verify what is archived, and the downloaded rest before it is kept. Returns the files to keep and the
-    first-fill melange and host-tool packages that need the signed index; exits 75 for what is still missing."""
-    keep, ff_mel_parts, want = [], [], []
+    first-fill melange and host-tool packages that need the signed index."""
+    keep, ff_mel_parts = [], []
     for (name, ver, arch), e in sorted(list(fresh.items()) + list(ff_locked.items())):
         dest = "%s/%s/%s-%s.apk" % (archive, arch, name, ver)
         if os.path.exists(dest):
             verify(dest, e, damaged(dest))   # the same name and version is archived: the bytes must be the same
             continue
         part = "%s/%s/%s-%s.apk" % (stage, arch, name, ver)
-        os.makedirs(os.path.dirname(part), exist_ok=True)
-        if not os.path.exists(part):
-            want.append("%s/%s-%s.apk %s/%s-%s.apk" % (arch, name, ver, arch, name, ver))
-            continue
+        download_package(arch, name, ver, part)
         verify(part, e)
         keep.append((part, dest, name, ver, arch))
     for (name, ver, arch) in sorted(set(ff_mel) | set(ff_host)):
         part = "%s/%s/%s-%s.apk" % (stage, arch, name, ver)
-        os.makedirs(os.path.dirname(part), exist_ok=True)
-        if not os.path.exists(part):
-            want.append("%s/%s-%s.apk %s/%s-%s.apk" % (arch, name, ver, arch, name, ver))
-            continue
+        download_package(arch, name, ver, part)
         verify_integrity(part, "%s-%s.apk (%s)" % (name, ver, arch))
         ff_mel_parts.append((part, "%s/%s/%s-%s.apk" % (archive, arch, name, ver), name, ver, arch))
-    if want:
-        need_download("want-packages", want)
     return keep, ff_mel_parts
 
 
 def plan_go(go_pin, go_missing):
-    keep_go, want = [], []
+    keep_go = []
     for f in go_missing:
         part = "%s/go/%s" % (stage, f)
         os.makedirs(os.path.dirname(part), exist_ok=True)
-        if not os.path.exists(part):
-            want.append(f)
-            continue
+        print("refresh.sh: fetching the Go toolchain " + f)
+        download(GO_URL + f, part, 268435456, 900, "a Go toolchain from go.dev")
         if sha256_file(part) != go_pin[f]:
             fail("checksum mismatch: %s fetched from go.dev does not have the sha256 its recipe pins (%s); nothing was "
                  "stored" % (f, go_pin[f]), 1)
         keep_go.append((part, "%s/go/%s" % (archive, f), f))
-    if want:
-        need_download("want-go", want)
     return keep_go
 
 
@@ -828,19 +809,15 @@ def verify_index(path, arch, live, ff_locked):
 
 
 def fetch_indexes(live, ff_locked):
-    """The live signed index of each architecture; the shell downloads what is missing (exit 75). Returns
-    ({arch: (path, sha256)}, {arch: the (name, version, checksum) it lists})."""
-    index_parts, index_listed, want = {}, {}, []
+    """The live signed index of each architecture. Returns ({arch: (path, sha256)}, {arch: the (name, version,
+    checksum) it lists})."""
+    index_parts, index_listed = {}, {}
     for arch in ARCHS:
         part = "%s/index/%s/APKINDEX.tar.gz" % (stage, arch)
         os.makedirs(os.path.dirname(part), exist_ok=True)
-        if not os.path.exists(part):
-            want.append("%s/APKINDEX.tar.gz index/%s/APKINDEX.tar.gz" % (arch, arch))
-            continue
+        download("%s%s/APKINDEX.tar.gz" % (WOLFI_URL, arch), part, 268435456, 600, "the live package index")
         index_listed[arch] = verify_index(part, arch, live, ff_locked)
         index_parts[arch] = (part, sha256_file(part))
-    if want:
-        need_download("want-index", want)
     return index_parts, index_listed
 
 
@@ -923,10 +900,10 @@ def report_text(changed, notes, keep, keep_go, index_parts, ahead):
                 for a in ARCHS])
     ahead_note = []
     if ahead:
-        digs = "; ".join("%s: the record named sha256:%s, the archive held sha256:%s" % (a, rec, sha)
-                         for a, sha, rec in ahead)
-        ahead_note = ["The archive's package index was ahead of build/locks/archive-index.sha256, so the record moves "
-                      "to it (%s)." % digs, ""]
+        ahead_note = (["The archive's package index was ahead of build/locks/archive-index.sha256, so the record now "
+                       "names the live index stored below:"]
+                      + ["- %s: the record named sha256:%s, the archive held sha256:%s, the record now names the live "
+                         "index sha256:%s" % (a, rec, sha, index_parts[a][1]) for a, sha, rec in ahead] + [""])
     return "\n".join(["The daily input refresh found changes against live Wolfi.", ""] + ahead_note + lines + [""]
                      + ["- " + n for n in notes] + [""]
                      + ["Files: " + ", ".join(os.path.relpath(p, repo) for p in changed)])

@@ -454,9 +454,12 @@ steps = (d.get("jobs", {}).get(job) or {}).get("steps") or []
 sg = [s for s in steps if s.get("uses", "").startswith("actions/setup-go@")]
 if len(sg) != 1: fail("not exactly one actions/setup-go step in the job: %d" % len(sg))
 g = sg[0]
-if set(g) - {"uses", "if", "with"}: fail("a key beyond uses, if and with: " + str(sorted(g)))
-if g.get("with") != {"go-version-file": "go.mod"}:
-    fail("with is not exactly go-version-file: go.mod (no check-latest or go-version): " + str(g.get("with")))
+if set(g) - {"name", "uses", "if", "with"}: fail("a key beyond name, uses, if and with: " + str(sorted(g)))
+want_with = {"go-version-file": "go.mod"}
+if job == "refresh": want_with["cache"] = "false"
+if g.get("with") != want_with:
+    fail("with is not exactly %s (no check-latest or go-version): %s" %
+         (want_with, g.get("with")))
 if cond is not None and g.get("if") != cond: fail("the step condition is %r, wanted %r" % (g.get("if"), cond))
 if cond is None and "if" in g: fail("the step has a condition: " + g["if"])
 lines = text.split("\n")
@@ -485,7 +488,7 @@ if job == "refresh":
     rf = [st for st in steps if ".github/scripts/refresh.sh" in st.get("run", "")]
     if len(rf) != 1 or rf[0].get("id") != "refresh": fail("the refresh step is not one step with id refresh")
     last = [l for l in rf[0]["run"].split("\n") if l.strip()][-1]
-    if last != '[ -z "$(git status --porcelain)" ] || echo changed=true >> "$GITHUB_OUTPUT"':
+    if last != 'if [ -n "$(git status --porcelain)" ]; then echo changed=true >> "$GITHUB_OUTPUT"; fi':
         fail("the refresh step does not end by writing changed=true when the tree changed: " + last)
     mint = [st for st in steps if st.get("uses", "").startswith("actions/create-github-app-token@")]
     pr = [st for st in steps if "gh pr create" in st.get("run", "")]
@@ -504,8 +507,8 @@ t ONEGO "release.yml build-arm64: the runner's Go by one setup-go step" python3 
 t ONEGO "release.yml build-amd64: the runner's Go by one setup-go step" python3 "$OG" "$root/$W/release.yml" build-amd64
 t ONEGO "promote.yml promote: the same step, kept under inputs.start != 'personas'" \
   python3 "$OG" "$root/$W/promote.yml" promote "\${{ inputs.start != 'personas' }}"
-t ONEGO "wolfi-refresh.yml refresh: the same step under steps.open.outputs.number == ''; apko only; --go-root" \
-  python3 "$OG" "$root/$W/wolfi-refresh.yml" refresh "\${{ steps.open.outputs.number == '' }}"
+t ONEGO "wolfi-refresh.yml refresh: the same step with no condition and the cache off; apko only; --go-root" \
+  python3 "$OG" "$root/$W/wolfi-refresh.yml" refresh
 t ONEGO "no workflow, script or test-facing tool list names the removed install-scanner go tool or fscache-go" \
   bash -c "cd '$root' && ! grep -rIl 'fscache-go\|install-scanner\.sh go\b' .github bin/install-scanner.sh \
     bin/build-apk.sh bin/check-artifacts.sh bin/check-govulncheck.py \
@@ -530,13 +533,14 @@ ogmut release-go-path release.yml build-arm64 "" 's = s.replace("      - name: i
   "      - run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
   "      - name: install melange (pinned by checksum)\n", 1)'
 PC="\${{ inputs.start != 'personas' }}"
-RC="\${{ steps.open.outputs.number == '' }}"
+RC=""
 ogmut promote-no-cond promote.yml promote "$PC" 's = s.replace(
   "        if: ${{ inputs.start != \x27personas\x27 }}\n        with:\n          go-version-file",
   "        with:\n          go-version-file", 1)'
-ogmut refresh-no-cond wolfi-refresh.yml refresh "$RC" 's = s.replace(
-  "        if: ${{ steps.open.outputs.number == \x27\x27 }}\n        with:\n          go-version-file",
-  "        with:\n          go-version-file", 1)'
+ogmut refresh-setup-go-cond wolfi-refresh.yml refresh "$RC" 's = s.replace(
+  "        with:\n          go-version-file",
+  "        if: ${{ steps.refresh.outputs.changed == \x27true\x27 }}\n        with:\n          go-version-file", 1)'
+ogmut refresh-go-cache-on wolfi-refresh.yml refresh "$RC" 's = s.replace("          cache: false\n", "", 1)'
 ogmut refresh-old-goroot wolfi-refresh.yml refresh "$RC" 's = s.replace(
   "--go-root \"$(go env GOROOT)\"", "--go-root /usr/local/bin/fscache-go", 1)'
 AK='        run: bash bin/install-build-tools.sh apko\n'
@@ -564,16 +568,17 @@ ogmut gate-pr-always wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$OPR"'   
   "'"$OPR"'        if: ${{ always() && steps.refresh.outputs.changed == \x27true\x27 }}\n", 1)'
 ogmut gate-refresh-id-renamed wolfi-refresh.yml refresh "$RC" \
   's = s.replace("        id: refresh\n", "        id: refreshed\n", 1)'
-GL='          [ -z \"$(git status --porcelain)\" ] || echo changed=true >> \"$GITHUB_OUTPUT\"\n'
+GL='          if [ -n \"$(git status --porcelain)\" ]; then echo changed=true >> \"$GITHUB_OUTPUT\"; fi\n'
 ogmut gate-refresh-no-output wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$GL"'", "", 1)'
 ogmut gate-refresh-output-false wolfi-refresh.yml refresh "$RC" \
   's = s.replace("echo changed=true >>", "echo changed=false >>", 1)'
-PB='          base=$(git rev-parse HEAD)\n'
+PB='          parent=$(git rev-parse HEAD)\n'
 ogmut gate-pr-verified wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$PB"'",
-  "'"$PB"'          verified=$(gh api repos/$GITHUB_REPOSITORY/commits/$base --jq .commit.verification.verified)\n", 1)'
-PP='          paths=$(git ls-files --modified --others --exclude-standard)\n'
+  "'"$PB"'          verified=$(gh api repos/$GITHUB_REPOSITORY/commits/$parent "
+  "--jq .commit.verification.verified)\n", 1)'
+PP='          mapfile -t files < <(git ls-files --modified --others --exclude-standard)\n'
 ogmut gate-pr-nothing-changed wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$PP"'",
-  "'"$PP"'          [ -n \"$paths\" ] || { echo nothing changed; exit 0; }\n", 1)'
+  "'"$PP"'          [ \"${#files[@]}\" -gt 0 ] || { echo nothing changed; exit 0; }\n", 1)'
 
 # ===== the candidate job runs bin/check-artifacts.sh on its own images and archives, before the push =====
 CK="$work/candcheck.py"
