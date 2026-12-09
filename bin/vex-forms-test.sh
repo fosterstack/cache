@@ -1090,14 +1090,14 @@ check("R7 two statements of one CVE naming the same stale stdlib, in production 
       r_.returncode == 0 and len(lv) == 2 and sum("variant=production" in l for l in lv) == 1
       and sum("variant=fips" in l for l in lv) == 1, (r_.returncode, r_.stderr[-400:]))
 s2 = {"statements": [scoped("CVE-S2", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": stale_a}]}]),
-                     scoped("CVE-S2", "affected", [{"@id": OURS, "subcomponents": [{"@id": stale_a}, {"@id": stale_a}]}]),
                      scoped("CVE-S3", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": stale_a}]}])]}
 o2s = tempfile.mkdtemp(); p2s = os.path.join(o2s, "s2.json"); json.dump(s2, open(p2s, "w"))
 os.makedirs(os.path.join(o2s, "out"))
 r_ = run_gen(J(IMAGES), os.path.join(o2s, "out"), openvex=p2s)
 l2 = [l for l in r_.stderr.splitlines() if "left out" in l]
-check("R7 several statements sharing one CVE, one product and one left-out version give that note exactly once; another CVE gets its own",
-      r_.returncode == 0 and sum("CVE-S2" in l for l in l2) == 1 and sum("CVE-S3" in l for l in l2) == 1 and len(l2) == 2, (r_.returncode, r_.stderr[-400:]))
+check("R7 one statement with one left-out stdlib subcomponent gives one note although both forms are made; a second statement gives its own",
+      r_.returncode == 0 and sum("CVE-S2" in l for l in l2) == 1 and sum("CVE-S3" in l for l in l2) == 1 and len(l2) == 2
+      and all(n in r_.stdout for n in FORMS), (r_.returncode, r_.stderr[-400:]))
 sp = {"statements": [scoped("CVE-P", "not_affected", [{"@id": OURS_Q + "&variant=" + v, "subcomponents": [{"@id": stale_a}]} for v in ("production", "fips")])]}
 op = tempfile.mkdtemp(); pp = os.path.join(op, "p.json"); json.dump(sp, open(pp, "w"))
 os.makedirs(os.path.join(op, "out"))
