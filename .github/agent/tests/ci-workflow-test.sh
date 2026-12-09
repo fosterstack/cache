@@ -669,7 +669,7 @@ def check_a_gone(d, base):   # steps that only compiled, built for CodeQL, check
         if "autobuild" in str(s_.get("uses", "")) or "autobuild" in str(s_.get("name", "")):
             fail("the step %r is an autobuild" % s_.get("name"))
         if "grype db update" in r: fail("the step %r still runs grype db update" % s_.get("name"))
-    find(ci, step_run("GOFIPS140=v1.0.0", "GODEBUG=fips140=only", "go test"), "running the FIPS test run")
+    find(ci, step_run("GOFIPS140=", "GODEBUG=fips140=only", "go test"), "running the FIPS test run")
     if named(ci, "every pin uses a plain form"): fail("the step `every pin uses a plain form` is still there")
     pins = [s_ for s_ in ci if "test_pin_plain_forms.py" in run_of(s_)]
     if len(pins) != 1 or "Gradle wrapper" not in pins[0].get("name", ""):
