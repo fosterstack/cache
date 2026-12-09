@@ -28,27 +28,30 @@ check() { # check LABEL EXPECTED_RC REGEX -- cmd...  (a failure must be non-zero
   if [ "$rc" -ne 0 ] && [ "$want" -eq 0 ]; then bad "$label: expected 0, got $rc: ${out:0:160}"; return; fi
   if grep -qiE "$re" <<< "$out"; then ok "$label"; else bad "$label: output did not match /$re/: ${out:0:160}"; fi
 }
-VER=$(sed -n 's/^WITNESS_VER=\([0-9.]*\).*/\1/p' "$sut" | head -1)
+# the pinned version is written only in the release URLs: read it from the first witness URL
+VER=$(grep -o 'in-toto/witness/releases/download/v[0-9.]*' "$sut" | head -1 | sed 's|.*/download/v||')
 mkdir -p "$work/rel/v${VER:-0.12.0}"
 echo "not the real witness tarball" > "$work/rel/v${VER:-0.12.0}/witness_${VER:-0.12.0}_linux_amd64.tar.gz"
 echo "not the real witness tarball either" > "$work/rel/v${VER:-0.12.0}/witness_${VER:-0.12.0}_linux_arm64.tar.gz"
-# the release URL of each tool names the pinned version literally: the two must agree
-for tool_ in COSIGN WITNESS CRANE; do
-  pinned_=$(sed -n "s/^${tool_}_VER=\([0-9.]*\).*/\1/p" "$sut" | head -1)
-  # crane has no version variable (main's REQ-SUP-001-AC26: the pin-age scan measures the literal release URLs):
-  # its pinned version is the one its first release URL names, and every URL must name that same version
-  if [ "$tool_" = CRANE ] && [ -z "$pinned_" ]; then
-    pinned_=$(grep -i 'crane' "$sut" | grep -o 'releases/download/v[0-9.]*/' | head -1 \
-      | sed 's|releases/download/v||; s|/||')
-  fi
-  lines_=$(grep -i "${tool_}\|$(printf '%s' "$tool_" | tr 'A-Z' 'a-z')" "$sut" | grep 'releases/download/')
+# the version is written only in the literal release URLs of each arm (no version variable): one per architecture,
+# and every URL of a tool names the same version
+for tool_ in cosign witness crane; do
+  lines_=$(grep -i "$tool_" "$sut" | grep 'releases/download/')
+  pinned_=$(grep -o 'releases/download/v[0-9.]*/' <<< "$lines_" | head -1 | sed 's|releases/download/v||; s|/||')
   total_=$(grep -c . <<< "$lines_")
   good_=$(grep -c "releases/download/v${pinned_}/" <<< "$lines_")
-  if [ -n "$pinned_" ] && [ "$total_" -ge 2 ] && [ "$total_" = "$good_" ]; then
-    ok "$tool_: every release URL ($total_, one per architecture) names the pinned version $pinned_"
+  if [ -n "$pinned_" ] && [ "$total_" = 2 ] && [ "$total_" = "$good_" ]; then
+    ok "$tool_: both release URLs (one per architecture) name the one pinned version $pinned_"
   else
     bad "$tool_: $good_ of $total_ release URLs name the pinned version '${pinned_}'"
   fi
+done
+if ! grep -qE 'COSIGN_VER|WITNESS_VER' "$sut"; then ok "no COSIGN_VER or WITNESS_VER: the URL is the only place of the version"
+else bad "the installer still has $(grep -oE 'COSIGN_VER|WITNESS_VER' "$sut" | sort -u | tr '\n' ' ')"; fi
+for t_ in cosign witness; do
+  check "$t_ download failure names the tool (and at most the URL's version), in a pipeline failure" 1 \
+    "download failed: $t_( v[0-9]+\.[0-9]+\.[0-9]+)? +\(PIPELINE failure" -- \
+    env PATH="$stubbin:$PATH" STUB_REL="$work/nope" bash "$(sutc x86_64)" "$t_" "$work/bin"
 done
 check "an unknown tool is still refused" 1 "unknown scanner.*PIPELINE failure" -- bash "$sut" bogus "$work/bin"
 check "witness checksum mismatch (amd64) is a pipeline failure" 1 "checksum mismatch.*PIPELINE failure" -- \
