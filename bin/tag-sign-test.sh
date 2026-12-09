@@ -180,7 +180,7 @@ else bad "prepare wrote no object for the notes holding a BEGIN line (the notes 
 # is
 # written otherwise.
 S="$W/job"; mkdir -p "$S/bin"
-cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$S/bin/"
+cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$root/bin/patch-decide.py" "$S/bin/"
 t0=$(date -u +%s)
 rc=0; (cd "$S" && env -u GITHUB_SHA bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/job-prep.out" 2>&1 || rc=$?
 t1=$(date -u +%s)
@@ -195,6 +195,43 @@ else
 fi
 if [ ! -e "$S/tag-request" ]; then ok "bin/tag-sign-prepare.sh needs and makes no tag-request directory"
 else bad "bin/tag-sign-prepare.sh made a tag-request directory"; fi
+# ---- REQ-REL-009-AC13: the notes are 'Patch release TAG' and the CHANGELOG.md entry of TAG, no other version's ----
+notes_case() { # NAME CHANGELOG-TEXT-or-"-" EXPECTED-NOTES
+  rm -rf "$S/tag-work" "$S/CHANGELOG.md"; [ "$2" = - ] || printf '%s' "$2" > "$S/CHANGELOG.md"
+  rc=0; (cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/nc.out" 2>&1 || rc=$?
+  if [ "$rc" = 0 ] && [ "$(cat "$S/tag-work/notes.md"; echo x)" = "$3x" ] \
+    && grep -qxF 'Patch release v0.3.1' "$S/tag-work/tag.object"; then ok "notes.md $1"
+  else bad "notes.md $1 -> exit $rc, got: $(head -c 200 "$S/tag-work/notes.md" 2> /dev/null)"; fi
+}
+notes_case "holds the heading and the entry of v0.3.1 only, the entry's own heading not repeated" \
+  $'# Changelog\n## v0.3.2\n- later\n## v0.3.1\n- fixed a\n- fixed b\n## v0.3.0\n- first\n' \
+  $'Patch release v0.3.1\n- fixed a\n- fixed b\n'
+notes_case "is the heading only when the changelog has an entry of another version only" \
+  $'# Changelog\n\n## v0.3.2\n\n- later\n' $'Patch release v0.3.1\n'
+notes_case "is the heading only without a CHANGELOG.md" - $'Patch release v0.3.1\n'
+notes_case "takes the last entry of the file, with no heading after it" \
+  $'## v0.3.0\n\n- first\n\n## v0.3.1\n- last one\n' $'Patch release v0.3.1\n- last one\n'
+notes_case "keeps a non-ASCII arrow in the entry" $'## v0.3.1\n- a \u2192 b\n' $'Patch release v0.3.1\n- a \u2192 b\n'
+notes_case "holds a Fixes and VEX entry with one '- none' as it is" \
+  $'## v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n' $'Patch release v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n'
+# an entry the notes reader refuses (an HTML entity; two bullets of one block publishing one line) stops the release
+refused_case() { # NAME CHANGELOG-TEXT
+  rm -rf "$S/tag-work"; printf '%s' "$2" > "$S/CHANGELOG.md"; rc=0
+  (cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/rf.out" 2>&1 || rc=$?
+  if [ "$rc" != 0 ] && grep -q 'CHANGELOG.md' "$W/rf.out"; then
+    ok "bin/tag-sign-prepare.sh $1"
+  else bad "bin/tag-sign-prepare.sh $1 -> exit $rc: $(head -c 200 "$W/rf.out")"; fi
+}
+refused_case "stops on an entry with an HTML entity, naming CHANGELOG.md" $'## v0.3.1\n- fix &amp; more\n'
+refused_case "stops on an entry listing '- none' under both headings, naming CHANGELOG.md" \
+  $'## v0.3.1\n### Fixes\n- none\n### VEX\n- none\n'
+# the entry reaches the tag object's body
+rm -rf "$S/tag-work"; printf '## v0.3.1\n- body line\n' > "$S/CHANGELOG.md"
+(cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > /dev/null 2>&1 || true
+grep -qxF -- '- body line' "$S/tag-work/tag.object" 2> /dev/null \
+  && ok "the CHANGELOG entry is in the body of tag.object" \
+  || bad "the CHANGELOG entry of v0.3.1 is not in tag.object"
+rm -f "$S/CHANGELOG.md"
 for args in "v0.3.0 $SHA" "0.3.1 $SHA" "v0.3 $SHA" "v0.3.1-rc1 $SHA" "v0.3.1 ${SHA:0:12}" "v0.3.1" "" \
   "v0.3.1 $SHA extra"; do
   rm -rf "$S/tag-work"; rc=0

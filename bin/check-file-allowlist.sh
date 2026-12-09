@@ -22,7 +22,7 @@ ALLOW_PATTERNS=(
   '^go\.(mod|sum)$'
 
   # Repo-root documentation and policy.
-  '^(README|SECURITY|CONTRIBUTING)\.md$'
+  '^(README|SECURITY|CONTRIBUTING|CHANGELOG)\.md$'
   '^LICENSE$'
 
   # Published documentation, plus the Grafana dashboard operators import.

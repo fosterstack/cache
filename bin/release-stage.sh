@@ -38,7 +38,9 @@ status=0
 git cat-file tag "$rel" 2>/dev/null | python3 -I -B bin/patch-decide.py tag-notes > release-notes.txt || status=$?
 case $status in
   0) ;;
-  1) printf '%s' "Evidence: see docs/verify-release.md for the verification commands of this release." > release-notes.txt ;;
+  1) printf '%s\n' "Evidence: see docs/verify-release.md for the verification commands of this release." "" \
+       "- [README](https://github.com/fosterstack/cache/blob/$rel/README.md)" \
+       "- [Docs](https://github.com/fosterstack/cache/tree/$rel/docs)" > release-notes.txt ;;
   *) rm -f release-notes.txt; echo "release-stage: the notes of $rel are refused" >&2; exit 1 ;;
 esac
 # Everything attached comes from an explicit inventory, and a release name has exactly one origin (round 1 F4): a second file under a name already

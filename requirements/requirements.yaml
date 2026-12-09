@@ -1770,6 +1770,12 @@ requirements:
         then: "both reviewers' records for that PR say no behavior change; otherwise only the release manager applies it, or the change waits for a minor release"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
+      - id: REQ-REL-009-AC13
+        given: "a release whose GitHub release is being created"
+        when: "its notes are written"
+        then: "a generated patch tag's notes are its first line `Patch release vX.Y.Z` followed by the lines of CHANGELOG.md, read at the released commit, under the heading `## vX.Y.Z` up to the next `## ` heading (the changelog's entry for that version, written on the hotfix branch with the fields of REQ-REL-009-AC8), and are just that first line when the file or the entry is missing, so a missing entry fails nothing, but an entry that tag-notes refuses stops the release before the tag is signed; any other tag's notes are the fixed evidence line followed by a link to README.md and a link to the docs/ folder at that tag"
+        verification: { method: unit, release_blocking: false }
+        status: approved
 
   - id: REQ-REL-010
     title: Our OpenVEX is attached to each published image index for Docker Scout
