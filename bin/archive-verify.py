@@ -9,12 +9,13 @@
   archive-verify.py make-pointer --dir DIR --digest sha256:HEX --out FILE   write the pointer naming that artifact and DIR's files
 
 Exit codes: 0 ok, 1 verification failed (names the file), 2 refused (bad input).
-This file reads nothing from its caller's surroundings and runs no other program; it uses hashlib, json, os, re, signal and sys only.
+This file reads nothing from its caller's surroundings and runs no other program; it uses hashlib, json, os, re, shutil, signal and sys only.
 """
 import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 
@@ -290,7 +291,7 @@ def cmd_unpack(a):
         os.rename(stage, out)
     except BaseException:
         _ignore_signals()           # whatever failed, the cleanup that follows is not interrupted by a signal
-        remove_tree(stage)          # a failed or interrupted extraction leaves neither the stage nor the output behind
+        shutil.rmtree(stage)          # a failed or interrupted extraction leaves neither the stage nor the output behind
         raise
 
 
@@ -302,22 +303,6 @@ def _stop(signum, frame):
 def _ignore_signals():
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
-
-
-def remove_tree(path):
-    """remove a directory tree this process made (os only: this file runs no subprocess)"""
-    if not os.path.lexists(path):
-        return
-    if os.path.islink(path) or not os.path.isdir(path):
-        os.unlink(path)
-        return
-    for root, dirs, files in os.walk(path, topdown=False):
-        for n in files:
-            os.unlink(os.path.join(root, n))
-        for n in dirs:
-            p = os.path.join(root, n)
-            os.unlink(p) if os.path.islink(p) else os.rmdir(p)
-    os.rmdir(path)
 
 
 def main(argv):
