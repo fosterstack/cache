@@ -52,7 +52,7 @@ def messages(raw):
 BUILD_LINE = re.compile(
     r"go build -trimpath -o \$\{\{targets\.destdir\}\}/usr/bin/fscache (\./[A-Za-z0-9_][A-Za-z0-9_./-]*)")
 CGO_LINES = ('    CGO_ENABLED: "0"', '    CGO_ENABLED: "1"')
-# matches "      export GOFIPS140=v1.0.0"; refuses "      export GOFIPS140="
+# matches "      export GOFIPS140=v2.3.4"; refuses "      export GOFIPS140="
 GOFIPS_LINE = re.compile(r"      export GOFIPS140=([A-Za-z0-9.-]+)")
 
 

@@ -77,7 +77,7 @@ def read_fips_module(path):
     except (OSError, UnicodeDecodeError):
         return None
     num = r"(?:0|[1-9][0-9]*)"
-    # matches "v1.0.0-c2097c7c"; refuses "v1.0-c2097c7c"
+    # matches "v2.3.4-0a1b2c3d"; refuses "v2.3-0a1b2c3d"
     grammar = r"v%s\.%s\.%s-[0-9a-f]{8}" % (num, num, num)
     if not raw.endswith("\n") or raw.count("\n") != 1 or not re.fullmatch(grammar, raw[:-1]):
         return None
