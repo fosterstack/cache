@@ -1607,9 +1607,6 @@ def release_key_algorithm_guard(who, aws):
 
 
 def cmd_key_ref_check(a):
-    if a.algorithm_guard and not a.aws:     # key-ref-check names its aws CLI only when it asks the key's algorithms
-        print("error: --algorithm-guard needs --aws: the aws CLI is named, never looked up by name", file=sys.stderr)
-        sys.exit(2)
     release_key_ref_check("key-ref-check")
     if a.algorithm_guard:
         release_key_algorithm_guard("key-ref-check", a.aws)
@@ -1904,9 +1901,19 @@ def verify_own_output(out_dir, pol, statement, tmpd):
 
 
 # ---- main ----------------------------------------------------------------------------------------------------------
+class Parser(argparse.ArgumentParser):
+    """key-ref-check names its aws CLI only when it asks the key's algorithms: --algorithm-guard requires --aws."""
+
+    def parse_known_args(self, args=None, namespace=None):
+        ns, rest = super().parse_known_args(args, namespace)
+        if getattr(ns, "algorithm_guard", False) and not ns.aws:
+            self.error("--algorithm-guard needs --aws: the aws CLI is named, never looked up by name")
+        return ns, rest
+
+
 def build_parser():
-    p = argparse.ArgumentParser(prog="chain-verify.py")
-    sub = p.add_subparsers(dest="cmd", required=True)
+    p = Parser(prog="chain-verify.py")
+    sub = p.add_subparsers(dest="cmd", required=True, parser_class=Parser)
     pm = sub.add_parser("policy")
     ps = pm.add_subparsers(dest="sub", required=True)
     m = ps.add_parser("make")
