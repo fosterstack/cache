@@ -94,7 +94,7 @@ v2() {
   # main never builds (as the current branch and as GITHUB_REF_NAME)
   d="$work/r-$$"; mkrepo "$d" main '1.2.3\n'
   if run "$s" "$d"; then echo "main: exit 0"; else r=$?; [ "$r" = 1 ] || echo "main: exit $r, want 1"; fi
-  cat "$work/out" "$work/err" | grep -qiE 'main.*never build|never build.*main' \
+  cat "$work/out" "$work/err" | grep -qF 'main never builds' \
     || echo "main: the message does not say main never builds: $(cat "$work/err")"
   [ ! -s "$work/out" ] || echo "main: wrote to stdout"
   d="$work/r-$$"; mkrepo "$d" scratch '1.2.3\n'
