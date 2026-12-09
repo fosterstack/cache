@@ -1230,7 +1230,9 @@ chmod +x "$hw/fakebin/"*
 hrun() { # hrun [VAR=val...] -- STEP SCRIPT ARGS...  (runs in the helper tree, fakes first on PATH)
   local env=(); while [ "$1" != -- ]; do env+=("$1"); shift; done; shift; rc=0
   out=$( (cd "$hw" && env "${env[@]}" PATH="$hw/fakebin:$PATH" HW_LOG="$work/hwlog" HW_ARGV="$work/hwargv" RUNNER_TEMP="$hw/tmp" \
-          ACTIONS_ID_TOKEN_REQUEST_TOKEN=t ACTIONS_ID_TOKEN_REQUEST_URL="https://x/?a=b" ACTIONS_RUNTIME_TOKEN=rt ACTIONS_RUNTIME_URL="https://x/rt" AWS_WEB_IDENTITY_TOKEN_FILE=st AWS_ROLE_ARN=ar bash bin/witnessed.sh "$@") 2>&1) || rc=$?
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN=t ACTIONS_ID_TOKEN_REQUEST_URL="https://x/?a=b" \
+          ACTIONS_RUNTIME_TOKEN=rt ACTIONS_RUNTIME_URL="https://x/rt" AWS_WEB_IDENTITY_TOKEN_FILE=st AWS_ROLE_ARN=ar \
+          bash bin/witnessed.sh "$@") 2>&1) || rc=$?
 }
 reset_h() { rm -rf "$hw"/witness-*; : > "$work/hwlog"; : > "$work/hwargv"; }
 reset_h; hrun X=1 -- scanners bin/step.sh scanners
@@ -1264,9 +1266,8 @@ for gone in acceptance runtime arm64 rebuild rapk; do
     bad "AC11 step $gone -> rc=$rc"
   fi
 done
-reset_h; for s in apk build scanners; do hrun X=1 -- "$s" bin/step.sh "$s"; done
-nine="apk build scanners release-verify release-apks release-publish release-sign release-postverify release-assets"
-for s in $nine; do
+steps="apk build scanners release-verify release-apks release-publish release-sign release-assets"
+for s in $steps; do
   reset_h; hrun X=1 -- "$s" bin/step.sh "$s"
   if [ "$rc" = 0 ] && [ -f "$hw/witness-$s/$s-collection.local.json" ] && grep -qx 'tokenvars=\[\]' "$work/hwargv"; then
     ok "H14 step $s runs through bin/witnessed.sh with no token variable in Witness's environment"

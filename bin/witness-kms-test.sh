@@ -234,8 +234,8 @@ def lines(log, name, key):
     return [l.split(" ", 1)[1] if " " in l else "" for l in read(os.path.join(log, name)).splitlines() if l.split(" ", 1)[0] == key]
 
 
-STEPS = ("apk", "build", "scanners", "release-verify", "release-apks", "release-publish", "release-sign", "release-assets",
-         "release-postverify")
+STEPS = ("apk", "build", "scanners",
+         "release-verify", "release-apks", "release-publish", "release-sign", "release-assets")
 IDENTITY = ("AWS_ROLE_ARN", "AWS_REGION", "RELEASE_KMS_KEY_REF", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL")
 
 
@@ -321,7 +321,7 @@ def problems_witnessed(text):
         bad.append("an unknown step does not exit 2 before Witness runs")
     if "witnessed: unknown step release-nonsense" not in r5.stderr:
         bad.append("an unknown step does not say `witnessed: unknown step STEP` on stderr: %r" % r5.stderr[:120])
-    for odd in ("snapshot-release-verify", "witnessed-local", "rebuild"):
+    for odd in ("snapshot-release-verify", "witnessed-local", "rebuild", "release-postverify"):
         t6, repo6, log6, runner6, r6 = run_witnessed(text, odd)
         if r6.returncode != 2 or os.path.exists(os.path.join(log6, "witness.log")):
             bad.append("the step %s is not refused with exit 2 before Witness runs (exit %d)" % (odd, r6.returncode))
@@ -331,7 +331,7 @@ def problems_witnessed(text):
     for pat in (r"\bsigners\b", r"sign-record", r"kms-sign", r"with-aws-token", r"loopback", r"RELEASE_ROLE_ARN", r"RELEASE_TOKEN_FILE", r"RELEASE_KMS_KEY_REF", r"AWS_REGION", r"audience", r"-collection\.json", r"\bjq\b", r"\bcurl\b"):
         if re.search(pat, code):
             bad.append("witnessed.sh still names %s" % pat)
-    for d in (t3, t4, t5):
+    for d in (t3, t4, t5, t6):
         shutil.rmtree(d, ignore_errors=True)
     return bad
 
@@ -359,7 +359,8 @@ mutant("the github attestor added", lambda s: s.replace("environment,git,materia
 mutant("the identity request variables left in Witness's environment", lambda s: re.sub(r'^unset ACTIONS_ID_TOKEN_REQUEST_TOKEN.*\n', "", s, flags=re.M))
 mutant("an identity token fetched before Witness", lambda s: s.replace("rc=0\n", "rc=0\nsh bin/loopback-get.sh -sSf https://token.example/ > /dev/null\n", 1))
 mutant("the role handed to the wrapped script", lambda s: s.replace('-- bash "$@"', '-- env RELEASE_ROLE_ARN=x bash "$@"'))
-mutant("a KMS tail signs the record", lambda s: s.replace('exit "$rc"', 'bash bin/with-aws-token.sh sign-record --payload x\nexit "$rc"'))
+mutant("a KMS tail signs the record",
+       lambda s: s.replace('exit "$rc"', 'bash bin/with-aws-token.sh sign-record --payload x\nexit "$rc"'))
 mutant("an ed25519 key replaced by an RSA key", lambda s: s.replace("-algorithm ed25519", "-algorithm RSA"))
 mutant("GH_TOKEN not a sensitive key", lambda s: s.replace("  --env-add-sensitive-key GH_TOKEN \\\n", ""))
 mutant("an unknown step goes on", lambda s: re.sub(r'echo "witnessed: unknown step \$step" >&2; exit 2', ":", s))
@@ -371,7 +372,8 @@ for rel in (".github/workflows/release.yml", ".github/policy/chain-scripts.json"
 _calls = re.findall(r"bin/witnessed[-a-z]*\.sh", open(os.path.join(root, ".github/workflows/release.yml")).read())
 check("release.yml calls only bin/witnessed.sh, for the apk, build and scanners steps too",
       bool(_calls) and set(_calls) == {"bin/witnessed.sh"}, repr(set(_calls)))
-_steps = set(re.findall(r"bash bin/witnessed\.sh ([a-z-]+) ", open(os.path.join(root, ".github/workflows/release.yml")).read()))
+_release_yml = open(os.path.join(root, ".github/workflows/release.yml")).read()
+_steps = set(re.findall(r"bash bin/witnessed\.sh ([a-z-]+) ", _release_yml))
 check("release.yml runs the apk, build and scanners steps through bin/witnessed.sh",
       {"apk", "build", "scanners"} <= _steps, repr(_steps))
 
@@ -481,7 +483,8 @@ def problems_staged(text, wrapper=None):
         t7, repo7, log7, runner7, fakebin7 = staged_tree(text, wrapper)
         setup(os.path.join(repo7, "staged", "plan.txt"))
         e7 = env_of(t7, log7, runner7, fakebin7, {"GITHUB_REF": "refs/tags/v0.3.0"})
-        r7 = subprocess.run(["bash", "bin/witness-sign-staged.sh", os.path.join(repo7, "staged"), os.path.join(repo7, "signed")],
+        r7 = subprocess.run(["bash", "bin/witness-sign-staged.sh",
+                             os.path.join(repo7, "staged"), os.path.join(repo7, "signed")],
                             cwd=repo7, env=e7, capture_output=True, text=True, timeout=60)
         if r7.returncode != 1 or any(os.path.exists(os.path.join(log7, n)) for n in ("loop.log", "signrec.env")):
             bad.append("%s: the helper does not exit 1 before any token request (exit %d)" % (label, r7.returncode))
@@ -512,8 +515,11 @@ def mutant2(label, fn, on_wrapper=False):
 mutant2("audience sigstore", lambda s: s.replace("audience=sts.amazonaws.com", "audience=sigstore"), True)
 mutant2("Witness used again to sign", lambda s: s.replace("bash bin/with-aws-token.sh sign-record --payload", "witness sign -f"))
 mutant2("the staged payload not signed", lambda s: s.replace("sign-record", "verify"))
-mutant2("the signing step runs under another template", lambda s: s.replace("    --template .github/policy/release-policy.template.json\n  python3", "    --template other.json\n  python3"))
-mutant2("the sign-record call without the token script (no token per record)", lambda s: s.replace("bash bin/with-aws-token.sh sign-record", "python3 -I -B bin/chain-verify.py sign-record"))
+mutant2("the signing step runs under another template",
+        lambda s: s.replace("    --template .github/policy/release-policy.template.json\n  python3",
+                            "    --template other.json\n  python3"))
+mutant2("the sign-record call without the token script (no token per record)",
+        lambda s: s.replace("bash bin/with-aws-token.sh sign-record", "python3 -I -B bin/chain-verify.py sign-record"))
 mutant2("no cleanup of the token directory", lambda s: re.sub(r"^trap .*\n", "", s, flags=re.M).replace('rm -rf "$td"\n', ""), True)
 mutant2("the signed record not checked", lambda s: re.sub(r"^  python3 -I -B bin/chain-verify.py verify .*\n", "", s, flags=re.M))
 mutant2("the token directory inside the repository", lambda s: s.replace('"${RUNNER_TEMP:?}/witness-aws.XXXXXX"', '"./witness-aws.XXXXXX"'), True)

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Release, run by release-postverify (rules 56 and 64): gathers the evidence the GitHub release will carry in
+# Release, its own step before release-assets (rules 56 and 64): gathers the evidence the GitHub release will carry in
 # release-upload/ and copies it to release-published/. It holds no credential and creates and uploads nothing
-# (release-assets does, after release-postverify has passed). The apks of the two architectures, and the SBOMs and
+# (release-assets does, after it). The apks of the two architectures, and the SBOMs and
 # lock files of the two images, have the same file names, so each is staged under its architecture's or
 # variant's name.
 set -euo pipefail

@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # proves: REQ-CHAIN-006-AC7, REQ-CHAIN-007-AC14 — Check and Release judge a guide command with ONE judge module
-# (bin/guide_plan_judge.py, imported by bin/check-guide-plan.py and bin/release-postverify.py): the same plan gets
-# the same verdict from both scripts. Black box: a one-command plan in, accept or refuse out. Check reads the plan
-# as a guide plus its cannot-run list; Release reads the list alone and stops at its first step after the judge
-# ("release-published/ is not a directory"), so reaching that step is its accept.
-# Rule 79 (Oct 10): a command whose subject is a FILE and that Check cannot run is run by Release's postverify on the
-# staged copy (release-published/), never listed: the cannot-run list keeps image-reference commands only. Release
-# reads the guide (docs/verify-release.md, as Check does) as well as the list.
+# (bin/guide_plan_judge.py, imported by bin/check-guide-plan.py). Black box: a one-command plan in, accept or
+# refuse out. Check reads the plan as a guide plus its cannot-run list.
+# Rule 79 (Oct 10): the cannot-run list keeps image-reference commands only; a command whose subject is a FILE
+# is never listed.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d -t guide-judge.XXXXXX); trap 'rm -rf "$work"' EXIT
@@ -96,26 +93,17 @@ check_says() {
   printf '%s' "$out" > "$work/last"
   case $out in *Traceback*) echo crash;; *) [ $rc = 0 ] && echo accept || echo refuse;; esac
 }
-release_says() {
-  local t=$1 tag=${2:-v0.3.0} out rc=0
-  out=$(cd "$t" && RELEASE_TAG=$tag GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
-  case $out in *Traceback*) echo crash;; *"is not a directory"*) echo accept;; *) echo refuse;; esac
-}
 # both NAME WANT COMMAND [listed]: each script, same plan, must say WANT
 both() {
   local name=$1 want=$2 t v
   t=$(tree "$3" "${4:-1}"); v=$(check_says "$t")
   [ "$v" = "$want" ] && ok "check-guide-plan: $name ($want)" || bad "check-guide-plan: $name" "wanted $want, got $v"
-  if [ "${4:-1}" = 1 ]; then
-    v=$(release_says "$t")
-    [ "$v" = "$want" ] && ok "release-postverify: $name ($want)" || bad "release-postverify: $name" "wanted $want, got $v"
-  fi
 }
 K="--key release.rsa.pub"
 B="--bundle b.json"
 
 # the shared module is imported by both scripts (name assumed: bin/guide_plan_judge.py)
-for s in check-guide-plan release-postverify; do
+for s in check-guide-plan; do
   grep -q 'guide_plan_judge' "$root/bin/$s.py" && ok "$s names the shared judge guide_plan_judge" \
     || bad "$s names the shared judge guide_plan_judge" "not found"
 done
@@ -184,13 +172,6 @@ for pair in "v0.3.0:accept" "$NL:refuse" "v0.3.0-rc1:accept" "v0.3.0-rc.1:refuse
   [ "$v" = "$want" ] && ok "check-guide-plan: <TAG> value ${tag@Q} ($want)" \
     || bad "check-guide-plan: <TAG> value ${tag@Q}" "wanted $want, got $v"
 done
-t=$(tree "cosign verify <IMAGE_REF> $K")
-for tag in "$NL" "v0.3.0-rc.1"; do
-  v=$(release_says "$t" "$tag")
-  [ "$v" = refuse ] && ok "release-postverify: tag ${tag@Q} (refuse)" || bad "release-postverify: tag ${tag@Q}" "got $v"
-done
-v=$(release_says "$t" v0.3.0); [ "$v" = accept ] && ok "release-postverify: tag v0.3.0 (accept)" \
-  || bad "release-postverify: tag v0.3.0" "got $v"
 
 # ---- rule 79: a file-subject command is run by postverify before publishing, an image reference needs the list ----
 # setlist TREE COMMAND...: the cannot-run list of the tree holds exactly these commands
@@ -353,33 +334,6 @@ rc=0; g=$(cd "$root" && python3 -I $GL 2>&1) || rc=$?
 [ "$rc" = 0 ] && ok "guidelist: the real list is accepted" || bad "guidelist: the real list" "rc=$rc: ${g:0:200}"
 jq -e 'length > 0 and all(.[]; .command | test("<IMAGE_REF(_FIPS)?>"))' "$root/docs/verify-release.cannot-run.json" > /dev/null \
   && ok "the real list holds only image-reference commands" || bad "the real list holds only image-reference commands" "a file command is listed"
-
-# release-postverify reads the guide too (docs/verify-release.md in the cwd, beside the list; no new argument) and
-# runs EVERY file-subject command of it in the staged copy: a file such a command names that release-published/
-# does not hold fails the run (exit 1), naming the file. The list is empty in these cases: the guide alone decides.
-for pair in "cosign verify-blob $K $B absent.txt:absent.txt" "cosign verify-blob $K --bundle absent.bundle other.txt:absent.bundle" \
-            "jq -e '.ok' absent.json:absent.json"; do
-  cmd=${pair%:*}; file=${pair##*:}
-  t=$(tree "$cmd" 0); mkdir "$t/release-published"; : > "$t/release-published/other.txt"
-  rc=0; out=$(cd "$t" && RELEASE_TAG=v0.3.0 GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
-  [ "$rc" = 1 ] && [[ $out == *"$file"* ]] && [[ $out != *Traceback* ]] \
-    && ok "release-postverify: a guide file absent from release-published/ fails naming it: $file" \
-    || bad "release-postverify: absent file $file" "rc=$rc: ${out:0:200}"
-done
-# ROW 3 (5): the four SBOM/lock commands run in postverify from the folder of published assets; a missing operand fails the run (non-zero exit) naming it
-for miss in production.sbom.json.bundle production.sbom.json fips.sbom.json.bundle fips.sbom.json production.full.lock.json.bundle production.full.lock.json fips.full.lock.json.bundle fips.full.lock.json; do
-  t=$(tree "$SB" 0); printf '%s\n' '```sh' "$SF" "$LP" "$LF" '```' >> "$t/docs/verify-release.md"
-  mkdir "$t/release-published"; for x in production.sbom.json production.sbom.json.bundle fips.sbom.json fips.sbom.json.bundle production.full.lock.json production.full.lock.json.bundle fips.full.lock.json fips.full.lock.json.bundle; do : > "$t/release-published/$x"; done
-  rm -f "$t/release-published/$miss"
-  rc=0; out=$(cd "$t" && RELEASE_TAG=v0.3.0 GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
-  [ "$rc" != 0 ] && [[ $out == *"$miss"* ]] && [[ $out != *Traceback* ]] \
-    && ok "ROW3 release-postverify: the SBOM/lock commands fail the run on a missing operand, naming it: $miss" \
-    || bad "ROW3 release-postverify: missing $miss must fail the run naming it" "rc=$rc: ${out:0:200}"
-done
-# an image-only guide with an image-only list behaves as before: it reaches the staged-copy step
-t=$(tree "cosign verify <IMAGE_REF> $K" 1); v=$(release_says "$t")
-[ "$v" = accept ] && ok "release-postverify: an image-only guide with an image-only list is judged as before (accept)" \
-  || bad "release-postverify: image-only guide and list" "got $v"
 
 echo "guide-judge-test: $pass passed, $failn failed"
 [ "$failn" = 0 ]

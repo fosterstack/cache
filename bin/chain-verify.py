@@ -235,15 +235,14 @@ def policy_make(template, tag, ref):
     key = check_manifest(pol_dir)
     tpl = load_json(template, "template")
     rekor_text = rekor_pin(os.path.join(pol_dir, "sigstore-trust.json"), os.path.join(pol_dir, "rekor.pub"))
-    # accepts (as a snapshot): v0.0.0, refs/tags/v0.0.0-1; refuses (as none): v0.0.1, v0.0.01
-    if re.match(r"(refs/tags/)?v0\.0\.0($|-)", tag or ref or ""):
+    name = (tag or ref or "").removeprefix("refs/tags/")
+    if name == "v0.0.0" or name.startswith("v0.0.0-"):
         # no policy, hence no Sign or Release, can exist for a snapshot version (REQ-CHAIN-004-AC15)
         refuse("policy", "snapshot version")
     if tag and ref:
         # a hotfix start is a dispatch on main: the run's ref is main's, the tag is the one Release makes
         if ref not in ("refs/tags/" + tag, "refs/heads/main"):
             refuse("policy", "ref %r is neither refs/tags/%s nor refs/heads/main" % (ref, tag))
-        ref, tag = ref, tag
     elif tag:
         ref, tag = "refs/tags/" + tag, tag
     elif (ref or "").startswith("refs/tags/") and len(ref) > len("refs/tags/"):

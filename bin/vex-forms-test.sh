@@ -820,6 +820,42 @@ check("the CSAF form applies the same order", tried(lambda: gen_csaf(two("not_af
 other = scoped("CVE-SUP", "affected", [{"@id": OURS, "subcomponents": [{"@id": "pkg:generic/zlib@1.3"}]}])
 check("a statement on another package does not supersede, so the conflict stays",
       made(dict(VEX, statements=[scoped("CVE-SUP", "not_affected", [{"@id": OURS}]), other])) == "refused")
+# --- a later statement replaces an earlier one only for the same FULL subcomponent purl (V._live)
+def live_pair(first, second, how="@id", ts=("2026-09-01T00:00:00Z", "2026-09-02T00:00:00Z")):
+    """the subcomponent purls of each statement still live after V._live, in document order (one list per statement kept)"""
+    def sub(p): return {"@id": p} if how == "@id" else {"identifiers": {"purl": p}}
+    a = scoped("CVE-LV", "affected", [{"@id": OURS, "subcomponents": [sub(first)]}])
+    b = scoped("CVE-LV", "affected", [{"@id": OURS, "subcomponents": [sub(second)]}])
+    a["timestamp"], b["timestamp"] = ts
+    doc = V._live(dict(VEX, statements=[a, b]))
+    out = []
+    for s_ in doc["statements"]:
+        for p_ in s_["products"]:
+            for c_ in p_.get("subcomponents", []):
+                out.append(c_.get("@id") or c_.get("identifiers", {}).get("purl"))
+    return out
+for what, p1, p2 in (("AC1 a/b and a~b (same last segment)", "pkg:golang/a/b@1.0.0", "pkg:golang/a~b@1.0.0"),
+                     ("AC2 golang/x and generic/x (different type)", "pkg:golang/x@1.0.0", "pkg:generic/x@1.0.0"),
+                     ("AC3 generic/A and generic/a (case only)", "pkg:generic/A@1.0.0", "pkg:generic/a@1.0.0"),
+                     ("AC5 same name, versions 1.0.0 and 2.0.0", "pkg:golang/a/b@1.0.0", "pkg:golang/a/b@2.0.0")):
+    got_ = tried(lambda: live_pair(p1, p2))
+    check("%s: both entries stay live" % what, got_ == [p1, p2], got_)
+    got_ = tried(lambda: live_pair(p2, p1))
+    check("%s, in the other order: both entries stay live" % what, got_ == [p2, p1], got_)
+got_ = tried(lambda: live_pair("pkg:golang/A@1.0.0", "pkg:golang/a@1.0.0"))
+check("AC3 golang names differing only in case are the same package: only the later stays", got_ == ["pkg:golang/a@1.0.0"], got_)
+SAME = "pkg:golang/a/b@1.0.0"
+got_ = tried(lambda: live_pair(SAME, SAME))
+check("AC4 the identical full purl: only the later statement stays", got_ == [SAME], got_)
+got_ = tried(lambda: live_pair(SAME, SAME, how="identifiers"))
+check("AC4 the identical purl given only as identifiers.purl: only the later statement stays", got_ == [SAME], got_)
+got_ = tried(lambda: live_pair(SAME, SAME, ts=("2026-09-02T00:00:00Z", "2026-09-01T00:00:00Z")))
+check("AC4 the later timestamp wins when it comes first in the document: still one entry", got_ == [SAME], got_)
+SUR = json.loads('"pkg:golang/a\\ud800b@1.0.0"')
+got_ = tried(lambda: live_pair(SUR, SUR))
+check("AC6 a purl with a lone surrogate does not crash _live", isinstance(got_, list), got_)
+got_ = tried(lambda: live_pair(SUR, "pkg:golang/a/b@1.0.0"))
+check("AC6 a lone-surrogate purl beside another does not crash _live", isinstance(got_, list), got_)
 # --- the delimiter count refuses a delimiter that was only percent-encoded, in the name or the version
 for sid in ("pkg:generic/busybox%2Fx@1", "pkg:generic/busybox%40x@1", "pkg:generic/busybox%3Fx@1", "pkg:generic/busybox%23x@1",
             "pkg:generic/busybox@1%2F2", "pkg:generic/busybox@1%3Fx", "pkg:generic/busybox@1%23x",

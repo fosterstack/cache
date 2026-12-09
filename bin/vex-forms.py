@@ -278,13 +278,12 @@ def _scopes(statement, digests, meta=None):
 
 
 def _whole_purl(sid):
-    """One purl with the slashes of its namespace and name replaced, so that the gate's package key (which keeps only
-    the last path segment) sees the whole name: two modules that end the same way are two packages."""
+    """The purl as one name of hex digits: the gate keeps only a name's last path segment, lowercased, so two purls
+    share a key only when they are the same purl (a Go name has no case in a purl)."""
     s = urllib.parse.unquote(sid).split("?", 1)[0].split("#", 1)[0]
-    if s.startswith("pkg:") and "/" in s:
-        ptype, _, rest = s.partition("/")
-        return ptype + "/" + rest.replace("/", "~")
-    return s.replace("/", "~")
+    if s.startswith("pkg:golang/"):
+        s = s.lower()
+    return "pkg:" + s.encode("utf-8", "surrogatepass").hex()
 
 
 def _gate_subcomponent(c):

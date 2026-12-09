@@ -210,7 +210,6 @@
         "release-publish": "bin/release-publish.sh",
         "release-sign": "bin/release-sign.sh",
         "release-assets": "bin/release-assets.sh",
-        "release-postverify": "bin/release-postverify.sh",
         "apk": "bin/build-stage-apk.sh",
         "build": "bin/build-stage-assemble.sh",
         "scanners": "bin/check-phase.sh"
@@ -906,11 +905,10 @@
         "sh"
       ],
       "runs": [
-        "bin/check-guide-plan.py",
-        "bin/release-postverify.py"
+        "bin/check-guide-plan.py"
       ],
       "signs": false,
-      "reason": "imported by check-guide-plan.py and release-postverify.py: the one judge of a customer-guide command (REQ-CHAIN-006-AC7, REQ-CHAIN-007-AC20); it runs nothing; the listed words are the commands of a guide command it judges (prose and strings), which the text scan over-reports",
+      "reason": "imported by check-guide-plan.py: the one judge of a customer-guide command (REQ-CHAIN-006-AC7, REQ-CHAIN-007-AC20); it runs nothing; the listed words are the commands of a guide command it judges (prose and strings), which the text scan over-reports",
       "env_mentions": [
         {
           "name": "ENV",
@@ -1037,11 +1035,10 @@
       ],
       "runs": [
         "bin/apk-tool.py",
-        "bin/release-postverify.py",
         "bin/release-sign-apks.sh"
       ],
       "signs": false,
-      "reason": "Release, step release-apks: checks the four apks against the digests Build attested, runs bin/release-postverify.py --before-publish (the guide's provenance commands on a staged copy, before anything is published), then calls cache's bin/release-sign-apks.sh with Sign's signatures (release-signed/apks; it holds no key; comparing them with Rebuild's is bin/release-compare.sh's job) and copies each signed apk with its Rekor bundle (REQ-CHAIN-007-AC6); no key file exists and no stored secret is read",
+      "reason": "Release, step release-apks: checks the four apks against the digests Build attested, then calls cache's bin/release-sign-apks.sh with Sign's signatures (release-signed/apks; it holds no key; comparing them with Rebuild's is bin/release-compare.sh's job) and copies each signed apk with its Rekor bundle (REQ-CHAIN-007-AC6); no key file exists and no stored secret is read",
       "reads_env": [],
       "exceptions": [
         {
@@ -1156,7 +1153,7 @@
         "bin/release-metadata.py"
       ],
       "signs": false,
-      "reason": "Release, run by release-postverify: gathers the evidence the GitHub release will carry in release-upload/ and copies it to release-published/; no credential, no gh call (B-F22)",
+      "reason": "Release, its own step before release-assets: gathers the evidence the GitHub release will carry in release-upload/ and copies it to release-published/; no credential, no gh call (B-F22)",
       "reads_env": [],
       "exceptions": [
         {
@@ -1202,7 +1199,7 @@
         "bin/release-gate.py"
       ],
       "signs": false,
-      "reason": "Release, step release-assets: creates the GitHub release after release-postverify has passed, only with --verify-tag, and attaches release-upload/ (REQ-CHAIN-007-AC9)",
+      "reason": "Release, step release-assets: creates the GitHub release after release-stage, only with --verify-tag, and attaches release-upload/ (REQ-CHAIN-007-AC9)",
       "reads_env": [
         "GH_TOKEN"
       ],
@@ -1220,38 +1217,6 @@
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
         }
       ]
-    },
-    {
-      "path": "bin/release-postverify.sh",
-      "tools": [
-        "bash",
-        "python3"
-      ],
-      "runs": [
-        "bin/release-postverify.py",
-        "bin/release-stage.sh"
-      ],
-      "signs": false,
-      "reason": "Release, step release-postverify: runs the customer-guide commands that need a registry against what was just published (rule 79 as amended Oct 10; REQ-CHAIN-006-AC7)",
-      "reads_env": []
-    },
-    {
-      "path": "bin/release-postverify.py",
-      "tools": [
-        "at",
-        "command",
-        "cosign",
-        "exec",
-        "gh",
-        "jq",
-        "just"
-      ],
-      "runs": [
-        "bin/chain-verify.py",
-        "bin/guide_plan_judge.py"
-      ],
-      "signs": false,
-      "reason": "the planner and runner of release-postverify: judges every listed command first, then runs the verify forms in both registries; the listed words at, command and just are prose and the {command, reason} row key of the list, which the text scan over-reports; the judged verify pipes run without a shell (run_pipe); load_verifier compiles and runs (exec) the sha256-checked bytes of bin/chain-verify.py as a module, to call its bundle_certificate_why on the bundles a listed command names"
     },
     {
       "path": "bin/release-gate.py",

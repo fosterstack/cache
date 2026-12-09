@@ -10,7 +10,7 @@ set -euo pipefail
 step="$1"
 shift
 case "$step" in
-  apk|build|scanners|release-verify|release-apks|release-publish|release-sign|release-postverify|release-assets) ;;
+  apk|build|scanners|release-verify|release-apks|release-publish|release-sign|release-assets) ;;
   *) echo "witnessed: unknown step $step" >&2; exit 2 ;;
 esac
 mkdir -p "witness-$step"

@@ -347,12 +347,6 @@ def seed_manifest(t, body=None, signer="root", root_pub="root", sig=None, drop=(
         os.replace(os.path.join(rp, link), os.path.join(t, "elsewhere-" + link)); os.symlink(os.path.join(t, "elsewhere-" + link), os.path.join(rp, link))
     if as_dir:
         os.remove(os.path.join(rp, as_dir)); os.mkdir(os.path.join(rp, as_dir))
-def real_verifier(t):
-    """release-postverify.py loads the verifier and the verifier loads its helpers: the real files go over the fake chain-verify.py the other scripts' tests use"""
-    for extra in ("chain-verify.py", "chain_common.py", "chain_items.py"):
-        if os.path.exists(os.path.join(BIN, extra)): shutil.copy(os.path.join(BIN, extra), os.path.join(t, "bin", extra))
-    if os.path.exists(os.path.join(BIN, "..", ".github/policy/chain-scripts.json")):
-        os.makedirs(os.path.join(t, ".github/policy"), exist_ok=True); shutil.copy(os.path.join(BIN, "..", ".github/policy/chain-scripts.json"), os.path.join(t, ".github/policy/chain-scripts.json"))
 KEYFILES = ("release-key-manifest.json", "release-key-manifest.sig", "release-key-root.pub")
 def tree():
     t = tempfile.mkdtemp(); fb = os.path.join(t, ".fakebin"); os.makedirs(fb); os.makedirs(os.path.join(t, "bin")); os.makedirs(os.path.join(t, "reg"))
@@ -361,10 +355,10 @@ def tree():
             open(os.path.join(t, n), "w").write(body)
         else:
             open(os.path.join(fb, n), "w").write(body); os.chmod(os.path.join(fb, n), 0o755)
-    for s in ("release-verify", "release-apks", "release-publish", "release-sign", "release-sign-verify", "release-signatures", "release-stage", "release-assets", "release-postverify"):
+    for s in ("release-verify", "release-apks", "release-publish", "release-sign", "release-sign-verify", "release-signatures", "release-stage", "release-assets"):
         src = os.path.join(BIN, s + ".sh")
         if os.path.exists(src): shutil.copy(src, os.path.join(t, "bin", s + ".sh"))
-    for extra in ("release-postverify.py", "release-metadata.py", "release-gate.py", "patch-decide.py", "release-layout.py", "chain_common.py", "guide_plan_judge.py"):
+    for extra in ("release-metadata.py", "release-gate.py", "patch-decide.py", "release-layout.py", "chain_common.py", "guide_plan_judge.py"):
         if os.path.exists(os.path.join(BIN, extra)): shutil.copy(os.path.join(BIN, extra), os.path.join(t, "bin", extra))
     os.makedirs(os.path.join(t, "build/keys")); open(os.path.join(t, "build/keys/release.rsa.pub"), "w").write("-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n-----END PUBLIC KEY-----\n")
     os.makedirs(os.path.join(t, ".vex")); open(os.path.join(t, ".vex/fosterstack-cache.openvex.json"), "w").write("{}")
@@ -411,7 +405,7 @@ def tree():
                  ("archive-fips-linux-amd64", "fscache-fips_0.3.0_linux_amd64.tar.gz"), ("archive-fips-linux-arm64", "fscache-fips_0.3.0_linux_arm64.tar.gz")):
         open(os.path.join(t, "dist", n), "wb").write(k.encode())
     os.makedirs(os.path.join(t, "docs"), exist_ok=True); open(os.path.join(t, "docs/verify-release.cannot-run.json"), "w").write("[]")
-    open(os.path.join(t, "docs/verify-release.md"), "w").write("# Verify a release\n\nA minimal guide for the post-publish fixture: it holds no command block, so only the cannot-run list's image commands run.\n")   # release-postverify reads the guide first
+    open(os.path.join(t, "docs/verify-release.md"), "w").write("# Verify a release\n\nA minimal guide for check-guide fixtures.\n")
     os.makedirs(os.path.join(t, "build/keys"), exist_ok=True); open(os.path.join(t, "build/keys/release.rsa.pub"), "w").write(KEYTXT)
     os.makedirs(os.path.join(t, ".github/policy"), exist_ok=True); open(os.path.join(t, ".github/policy/cosign-signing-config.json"), "w").write("{}")
     os.makedirs(os.path.join(t, "release-published"), exist_ok=True)   # what release-stage.sh copies release-upload into and release-assets.sh downloads the published release into
@@ -419,31 +413,12 @@ def tree():
     os.makedirs(os.path.join(t, ".github/policy"), exist_ok=True)      # the committed key manifest, its signature and the offline root key
     for n in KEYFILES: open(os.path.join(t, ".github/policy", n), "w").write("committed " + n + "\n")
     return t
-STAGE_STUB = '#!/usr/bin/env bash\necho "release-stage ran" >> "$LOG.stage"\n[ -z "${STAGE_FAIL:-}" ] || { echo "release-stage: stub refusal" >&2; exit 1; }\n'      # what release-postverify.sh runs first, for the cases that judge only what comes after it
 def vtree():
     """a tree for release-verify: the signed key manifest, its signature and the offline root key committed in .github/policy/ (B-F22: release-verify checks they exist)"""
     t = tree(); os.makedirs(os.path.join(t, ".github/policy"), exist_ok=True)
     for n in KEYFILES: open(os.path.join(t, ".github/policy", n), "w").write("committed " + n + "\n")
     return t
 KMS = "awskms:///alias/fosterstack-release-signing"      # the value stage-promote.yml gives RELEASE_KMS_KEY_REF; the P3 workflow cases below read it from that file
-def stage_before_publish(t):
-    """What release-apks needs for its pre-publish pass (R2): a guide with provenance commands, the committed key manifest, and a key-signed provenance bundle."""
-    if not os.path.exists(os.path.join(t, "bin/release-postverify.py")): return
-    real_verifier(t); seed_manifest(t)
-    guide_with(t, [PBF0, PJX0])
-    open(os.path.join(t, "provenance/provenance.bundle.json"), "w").write(OKB)
-    rp = os.path.join(t, "release-published")
-    for n in ("release-key-manifest.json", "release-key-manifest.sig"):
-        if os.path.exists(os.path.join(rp, n)): os.replace(os.path.join(rp, n), os.path.join(t, ".github/policy", n))
-def guide_with(t, cmds, listed=()):
-    open(os.path.join(t, "docs/verify-release.md"), "w").write("# Verify a release\n\n```sh\n" + "\n".join(cmds) + "\n```\n")
-    json.dump([{"command": c, "reason": "needs the image in a registry"} for c in listed], open(os.path.join(t, "docs/verify-release.cannot-run.json"), "w"))
-IDQ0 = "--key release.rsa.pub"
-PBF0 = "cosign verify-blob-attestation --bundle provenance.bundle.json --type https://slsa.dev/provenance/v1 --check-claims=false " + IDQ0
-PJX0 = "jq -e '.messageSignature' provenance.bundle.json"
-SBOM0 = "cosign verify-blob " + IDQ0 + " --bundle production.sbom.json.bundle production.sbom.json"
-IMG0 = "cosign verify " + IDQ0 + " <IMAGE_REF>"
-OKB = json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "verificationMaterial": {"publicKey": {"hint": "k"}}, "messageSignature": True})
 REAL_GIT = shutil.which("git")
 GITENV = {**os.environ, "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
 def tag_repo(kind, msg="", name="v0.3.0"):
@@ -478,9 +453,7 @@ def run(t, script, env=None, creds=None, tag="v0.3.0", args=()):
     if script in ("release-signatures", "release-sign-apks"): e.setdefault("RELEASE_KMS_KEY_REF", KMS); e.setdefault("RUNNER_TEMP", os.path.join(t, "rt"))      # only Sign's steps are handed the key reference; the pinned aws CLI is at RUNNER_TEMP/aws-cli/aws
     e.update(env or {})
     if script == "release-signatures": e.setdefault("TAG_REPO", deftag(tag)); e["REAL_GIT"] = REAL_GIT      # the real tag the step reads its reason from
-    if script == "release-apks": stage_before_publish(t)
     for k in [k for k, v in e.items() if v is None]: del e[k]      # an env value None unsets the name
-    if script == "release-postverify" and not (env or {}).get("REAL_STAGE"): open(os.path.join(t, "bin/release-stage.sh"), "w").write(STAGE_STUB)      # the post-publish cases below judge release-postverify.py; the stage's own cases run the real script
     e.pop("REAL_STAGE", None)
     r = subprocess.run(["bash", path, *args], cwd=t, env=e, capture_output=True, text=True)
     LAST[0] = r.returncode if r.returncode == 127 else 0
@@ -621,8 +594,6 @@ t = atree(); os.remove(os.path.join(t, "apks/ubuntu-24.04-arm/aarch64/fscache-0.
 check(rc != 0 and "no apk" in se.lower() and "aarch64" in se, "AC6 one missing apk (the artifact table row for aarch64) is an error naming the architecture")
 t = atree(); shutil.copy(os.path.join(t, "apks/ubuntu-24.04/x86_64/fscache-0.3.0-r0.apk"), os.path.join(t, "apks/ubuntu-24.04/x86_64/fscache-9.9.9-r0.apk")); rc, so, se = run(t, "release-apks", creds=KEY)
 check(rc != 0 and "exactly one" in se, "AC6 two standard apks in one architecture directory are refused (Build attests exactly one)")
-for tag in ("v0.3.0-rc1", "v0.3.0-rc.1", "main"):
-    t = atree(); rc, so, se = run(t, "release-apks", creds=KEY, tag=tag); check(rc != 0 and "tag" in se and not log(t), "AC14 release-apks refuses the tag %r (only a final vX.Y.Z reaches it; a release candidate never signs)" % tag, "rc=%s %s" % (rc, first(se)))
 # ---- AC7: release-publish.sh -------------------------------------------------------------------------------------------------------------
 REG = ["DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "GH_TOKEN"]
 CAND = "ghcr.io/fosterstack/cache-candidates"      # where compare pushed the built images, by digest
@@ -700,6 +671,27 @@ check(_wf.get("concurrency") == {"group": "release", "cancel-in-progress": False
     "AC14 release.yml has one workflow-level concurrency: group release, cancel-in-progress false")
 check(not [j for j, v in _jobs.items() if "concurrency" in v],
     "AC14 no job of release.yml has a concurrency of its own")
+_RELYML = os.path.join(os.environ["RELEASE_ROOT"], ".github/workflows/release.yml")
+_relsteps = _rel["steps"]
+_relnames = [s_.get("name", "") for s_ in _relsteps]
+check("release-postverify" not in open(_RELYML).read(),
+      "H6 release.yml holds no release-postverify: no step, no list entry, no artifact path")
+_FIVE = "release-verify release-apks release-publish release-sign release-assets".split()
+_ia = _relnames.index("release-assets under Witness") if "release-assets under Witness" in _relnames else -1
+_st = _relsteps[_ia - 1] if _ia > 0 else {}
+check(_st.get("run") == "bash bin/release-stage.sh" and "env" not in _st and "with" not in _st
+      and "GH_TOKEN" not in str(_st),
+      "H6 a plain step `bash bin/release-stage.sh`, no env, no token, comes right before release-assets under Witness",
+      str(_st)[:160])
+_loop = [s_.get("run", "") for s_ in _relsteps if "record-env" in s_.get("run", "")]
+_lm = re.search(r"for step in ([^;]*); do", _loop[0]) if _loop else None
+check(_lm is not None and _lm.group(1).split() == _FIVE,
+      "H6 the no-token record loop names exactly the five Release steps", _lm.group(1) if _lm else "no loop")
+_up = [s_ for s_ in _relsteps if str(s_.get("uses", "")).startswith("actions/upload-artifact")
+       and s_.get("with", {}).get("name") == "witness-release"]
+check(len(_up) == 1 and [p_.strip() for p_ in _up[0]["with"]["path"].split("\n") if p_.strip()]
+      == ["witness-" + s_ for s_ in _FIVE],
+      "H6 the witness-release upload names exactly the five witness folders", str(_up)[:160])
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "docker.io"})
 check(rc != 0 and "differ" in se and DIG["image-production"] in se and "docker.io" in se, "AC7 a registry that shows another digest blocks release, naming the image and both digests", "rc=%s %s" % (rc, first(se)))
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "ghcr.io"}); h = [p[3].split("/")[0] for p in pushes(t)]
@@ -1364,82 +1356,19 @@ vp = os.path.join(BIN, "release-sign-verify.sh")
 vl = code_lines("release-sign-verify.sh") if os.path.exists(vp) else None
 check(vl is not None and not [l for l in vl if re.search(r"(?:^|[;&|(]|\bthen\b|\bdo\b)\s*(cp|mv|ln|install|crane|skopeo|cosign|aws|gh)\s", l)] and not [l for l in vl if re.search(r'(?<![\w./-])python3(?![\w-])', l) and not re.search(r"python3 -I -B ", l)], "AC7 row 2 bin/release-sign-verify.sh exists, copies or moves nothing, names no crane, skopeo, cosign, aws or gh, and every python3 line is `python3 -I -B`")
 check(vl is not None and not [l for l in vl if re.search(r"DOCKERHUB_|GH_TOKEN|GITHUB_TOKEN|printenv", l)], "AC7 row 2 bin/release-sign-verify.sh reads no registry credential")
-# ---- R2/R3: release-postverify.py --before-publish, called by release-apks.sh before anything is signed ----------------------------------------
-def bp_tree(cmds=None, listed=(IMG0,)):
-    """A tree for the pre-publish pass: the guide (provenance, SBOM and image commands), the committed key manifest, provenance/provenance.bundle.json."""
-    t = tree(); real_verifier(t); stage_before_publish(t)
-    guide_with(t, [PBF0, PJX0, SBOM0, IMG0] if cmds is None else cmds, listed)
-    return t
-def bp_run(t, args=("--before-publish",), env=None):
-    e = {"PATH": os.path.join(t, ".fakebin") + ":" + os.environ["PATH"], "HOME": t, "LOG": os.path.join(t,
-        "calls.log"), "GITHUB_REPOSITORY": "fosterstack/cache", "RELEASE_TAG": "v0.3.0"}
-    e.update(env or {})
-    r = subprocess.run(["python3", "-I", "-B", "bin/release-postverify.py", *args], cwd=t, env=e, capture_output=True, text=True)
-    return r.returncode, r.stdout, r.stderr
-def cos(t): return [l for l in log(t) if l.startswith(("cosign ", "gh ", "crane ", "skopeo "))]
-def one_line(se): return len(se.strip().split("\n")) == 1 and se.startswith("release-postverify:")
+# ---- H6: the guide's live test is not part of Release: release-apks.sh and its tree hold no release-postverify ----
 RA2 = open(os.path.join(BIN, "release-apks.sh")).read()
-CALL = "python3 -I -B bin/release-postverify.py --before-publish"
-check(CALL in RA2 and RA2.count("release-postverify.py") == 1, "R2 release-apks.sh runs `%s`" % CALL)
-RL = [l for l in RA2.split("\n") if not l.lstrip().startswith("#")]      # code lines only, no comments
-ci = next((i for i, l in enumerate(RL) if CALL in l), None)
-si = next((i for i, l in enumerate(RL) if "release-sign-apks.sh --build-dir" in l), None)
-di = next((i for i, l in enumerate(RL) if "apk-tool.py digest" in l), None)      # the first digest comparison is the pre-signing check
-check(ci is not None and si is not None and ci < si, "R2 release-apks.sh runs the pre-publish pass before the release-sign-apks.sh --build-dir line")
-check(ci is not None and si is not None and di is not None and di < ci < si, "R2 the pass comes after the attested-digest check and before the signing command")
-check(ci is not None and not [l for l in RL[:ci] if re.search(r"cosign|release-sign-apks|kms-sign", l)], "R2 no command line of release-apks.sh signs before the pre-publish pass")
-t = atree(); rc, so, se = run(t, "release-apks", creds=KEY); L = log(t)
-iv = next((i for i, l in enumerate(L) if l.startswith("cosign verify-blob-attestation")), None); isg = next((i for i, l in enumerate(L) if l.startswith("release-sign-apks")), None)
-check(rc == 0 and iv is not None and isg is not None and iv < isg, "R2 a good release-apks run verifies the provenance (cosign verify-blob-attestation) before release-sign-apks runs", "rc=%s iv=%s isg=%s %s" % (rc, iv, isg, first(se)))
-t = atree(); rc, so, se = run(t, "release-apks", creds=KEY, env={"COSIGN_FAIL_ON": "verify-blob-attestation"})
-check(rc != 0 and any(l.startswith("cosign verify-blob-attestation") for l in log(t)) and not [l for l in log(t) if l.startswith("release-sign-apks")] and not os.path.exists(os.path.join(t, "release-apks")),
-      "R2 a failing provenance check stops release-apks: non-zero exit, nothing signed, nothing in release-apks/", "rc=%s %s" % (rc, first(se)))
-t = tree(); stage_before_publish(t); os.remove(os.path.join(t, "provenance/provenance.bundle.json"))
-e_ = {"PATH": os.path.join(t, ".fakebin") + ":" + os.environ["PATH"], "HOME": t, "LOG": os.path.join(t, "calls.log"),
-    "REG": os.path.join(t,
-    "reg"), "RELEASE_TAG": "v0.3.0", "GITHUB_REPOSITORY": "fosterstack/cache", "RELEASE_KMS_KEY_REF": KMS,
-    "RUNNER_TEMP": os.path.join(t, "rt"), "RELEASE_ROLE_ARN": "arn:aws:iam::111122223333:role/release-signing",
-    "RELEASE_TOKEN_FILE": os.path.join(t, "idtoken")}
-r_ = subprocess.run(["bash", os.path.join(t, "bin/release-apks.sh")], cwd=t, env=e_, capture_output=True, text=True)
-check(r_.returncode != 0 and "provenance.bundle.json" in r_.stderr and not [l for l in log(t) if l.startswith("release-sign-apks")], "R2 release-apks with no provenance/provenance.bundle.json stops, naming the file, nothing signed", "rc=%s %s" % (r_.returncode, first(r_.stderr)))
-# R3: the pass itself
-t = bp_tree(); rc, so, se = bp_run(t, env={"FAKE_NEEDFILES": "1"}); C = cos(t)
-cwds = open(os.path.join(t, "calls.log.cwd")).read().split() if os.path.exists(os.path.join(t, "calls.log.cwd")) else []
-check(rc == 0 and len(C) == 1 and C[0].startswith("cosign verify-blob-attestation") and "--bundle provenance.bundle.json" in C[0], "R3 --before-publish runs the provenance cosign command once and passes", "rc=%s calls=%s %s" % (rc, C, first(se)))
-check(rc == 0 and cwds and all(os.path.realpath(c) == os.path.realpath(os.path.join(t, "release-staged")) for c in cwds), "R3 the provenance commands run in release-staged/", "rc=%s cwds=%s %s" % (rc, cwds, first(se)))
-keyseen = open(os.path.join(t, "calls.log.keyseen")).read() if os.path.exists(os.path.join(t, "calls.log.keyseen")) else ""
-check(rc == 0 and keyseen == kpem("rel"), "R3 release.rsa.pub in release-staged/ is the manifest's public_key", "rc=%s %r" % (rc, keyseen[:40]))
-check(rc == 0 and not os.path.exists(os.path.join(t, "release-staged")) and not os.path.exists(os.path.join(t, "release-published/release.rsa.pub")), "R3 release-staged/ is removed when the pass ends (and release-published/ is not used)", "rc=%s %s" % (rc, first(se)))
-check(rc == 0 and C and all(c.startswith("cosign verify-blob-attestation") for c in C) and not [l for l in log(t) if l.startswith(("gh ", "crane ", "skopeo ")) or "ghcr.io" in l or "docker.io" in l or "sbom" in l], "R3 no image command, no non-provenance file command and no registry call is run", "rc=%s calls=%s" % (rc, log(t)))
-t = bp_tree(); rc, so, se = bp_run(t, env={"COSIGN_FAIL": "1"})
-cwds = open(os.path.join(t, "calls.log.cwd")).read().split() if os.path.exists(os.path.join(t, "calls.log.cwd")) else []
-check(rc != 0 and cos(t) and cwds and all(os.path.basename(c) == "release-staged" for c in cwds) and ("release-postverify:" in se or "::error::" in se), "R3 a provenance command that fails (stub cosign exits 1) fails the run", "rc=%s %s" % (rc, first(se)))
-check(rc != 0 and cwds and not os.path.exists(os.path.join(t, "release-staged")), "R3 release-staged/ is removed when the pass fails too", "rc=%s %s" % (rc, first(se)))
-t = bp_tree(); os.remove(os.path.join(t, "provenance/provenance.bundle.json")); rc, so, se = bp_run(t)
-check(rc != 0 and "provenance/provenance.bundle.json" in se and not cos(t), "R3 a missing provenance/provenance.bundle.json fails the run, naming the file, nothing runs", "rc=%s %s" % (rc, first(se)))
-for a in (["--other"], ["--before-publish", "x"], ["--before-publish", "--before-publish"], ["x"], ["--before-publish=1"], ["-h"]):
-    t = bp_tree(); rc, so, se = bp_run(t, args=a)
-    check(rc == 1 and not cos(t) and one_line(se) and not os.path.exists(os.path.join(t, "release-staged")) and a[-1] in se, "R3 the argument list %r is refused: exit 1, one release-postverify: line, nothing runs" % (a,), "rc=%s %s" % (rc, se[:160]))
-t = bp_tree(cmds=[SBOM0, IMG0]); rc, so, se = bp_run(t)
-check(rc != 0 and not cos(t) and se.startswith("release-postverify:") and "provenance" in se and "release-published" not in se, "R3 a guide with no provenance command fails the run (no vacuous pass), nothing runs", "rc=%s %s" % (rc, first(se)))
-t = bp_tree(cmds=[PBF0, PJX0]); rc, so, se = bp_run(t)
-check(rc == 0 and len(cos(t)) == 1, "R3 a guide of provenance commands only passes", "rc=%s %s" % (rc, first(se)))
-t = bp_tree(cmds=[PJX0]); rc, so, se = bp_run(t)
-check(rc != 0 and not cos(t) and "earlier" in se and "release-published" not in se, "R3 a guide whose only provenance command is a jq with no earlier verify is refused by the same judge", "rc=%s %s" % (rc, first(se)))
-t = bp_tree(); os.remove(os.path.join(t, ".github/policy/release-key-manifest.sig")); rc, so, se = bp_run(t)
-check(rc != 0 and not cos(t) and "release-published" not in se and not os.path.exists(os.path.join(t, "release-staged")), "R3 a missing committed key manifest signature fails the run, nothing runs", "rc=%s %s" % (rc, first(se)))
-t = bp_tree(); open(os.path.join(t, ".github/policy/release-key-manifest.json"), "a").write(" ")
-rc, so, se = bp_run(t)
-check(rc != 0 and not cos(t) and "release-published" not in se, "R3 a committed key manifest that does not match its signature fails the run, nothing runs", "rc=%s %s" % (rc, first(se)))
-t = bp_tree(); open(os.path.join(t, "provenance/provenance.bundle.json"), "w").write(json.dumps({"verificationMaterial": {"certificate": {"rawBytes": "eA=="}}}))
-rc, so, se = bp_run(t)
-check(rc != 0 and not cos(t) and "release-published" not in se, "R3 a staged provenance bundle that carries a certificate is refused, nothing runs", "rc=%s %s" % (rc, first(se)))
-# R4: without the argument the pass is the post-publish pass, on release-published/, with every file command (provenance included) and the list's image commands
-t = tree(); real_verifier(t); seed_manifest(t); guide_with(t, [PBF0, PJX0], [IMG0.replace("<IMAGE_REF>", "<IMAGE_REF>")])
-open(os.path.join(t, "release-published/provenance.bundle.json"), "w").write(OKB)
-rc, so, se = run(t, "release-postverify", env={"GITHUB_REPOSITORY": "fosterstack/cache"}, creds=["GH_TOKEN"]); C = cos(t)
-check(rc == 0 and len(C) == 3 and sum("provenance.bundle.json" in c for c in C) == 1 and sum("<" not in c and "@sha256:" in c for c in C) == 2, "R4 without the argument the post-publish pass runs the provenance command once and the image command in both registries", "rc=%s calls=%s %s" % (rc, C, first(se)))
-check(rc == 0 and not os.path.exists(os.path.join(t, "release-staged")) and os.path.exists(os.path.join(t, "release-published/release.rsa.pub")), "R4 the post-publish pass places the key in release-published/ and makes no release-staged/", "rc=%s %s" % (rc, first(se)))
+check("release-postverify" not in RA2, "H6 bin/release-apks.sh never mentions release-postverify")
+t = atree()
+for f_ in ("release-postverify.py", "release-postverify.sh"):
+    if os.path.exists(os.path.join(t, "bin", f_)): os.remove(os.path.join(t, "bin", f_))
+rc, so, se = run(t, "release-apks", creds=KEY)
+bundled = all(os.path.isfile(os.path.join(t, "release-apks", a, n + ".bundle")) for a, n in ALLAPKS)
+check(rc == 0 and signers(t) == ["release.rsa.pub"] * 4 and bundled,
+      "H6 release-apks in a tree with no release-postverify file checks, signs and copies all four apks",
+      "rc=%s %s" % (rc, first(se)))
+check(not [l for l in log(t) if "postverify" in l] and "postverify" not in so + se,
+      "H6 release-apks never mentions release-postverify in its output or calls")
 # ---- AC9: release-assets.sh ----------------------------------------------------------------------------------------------------------------------
 def full_base():
     t, rc_, so_, se_ = signed_released()
@@ -1453,10 +1382,6 @@ def full_base():
     for n, c in arcs: open(os.path.join(t, "dist", n), "wb").write(c)
     os.makedirs(os.path.join(t, ".github/policy"), exist_ok=True)      # the committed manifest and its signature (REQ-CHAIN-008-AC2): bytes release-assets.sh must attach as they are
     for n in ("release-key-manifest.json", "release-key-manifest.sig"): open(os.path.join(t, ".github/policy", n), "w").write("committed " + n + "\n")
-    # postverify is a stub that logs its run and fails when POSTVERIFY_FAIL is set, whichever file the script starts it by
-    open(os.path.join(t, "bin/release-postverify.sh"), "w").write('echo "postverify" >> "$LOG"\n[ -z "${POSTVERIFY_FAIL:-}" ] || { echo "postverify failed" >&2; exit 1; }\n')
-    # the .py stub also records how it was started (rule 3: python -I -B, no GH_TOKEN, release-published/ staged): calls.log.pv = "isolated bytecode token files"
-    open(os.path.join(t, "bin/release-postverify.py"), "w").write('import os, sys\nopen(os.environ["LOG"], "a").write("postverify\\n")\nrp = "release-published"\nopen(os.environ["LOG"] + ".pv", "w").write("%d %d %d %s" % (sys.flags.isolated, sys.flags.dont_write_bytecode, "GH_TOKEN" in os.environ, ",".join(sorted(os.listdir(rp))) if os.path.isdir(rp) else "NODIR"))\nsys.exit(1 if os.environ.get("POSTVERIFY_FAIL") else 0)\n')
     return t
 FULLB = full_base()      # one Sign run and one Release signing step; each case works on its own copy
 def full_assets():
@@ -1465,7 +1390,7 @@ def full_assets():
         if f.startswith("calls.log"): (shutil.rmtree if os.path.isdir(os.path.join(t, f)) else os.remove)(os.path.join(t, f))
     return t
 def staged_assets(t, env=None, tag="v0.3.0"):
-    """the Release stage's order: release-postverify.sh runs release-stage.sh (no credential), then release-assets.sh runs with the token; a refusal of the stage is the result"""
+    """the Release stage's order: the plain step release-stage.sh runs (no credential), then release-assets.sh runs with the token; a refusal of the stage is the result"""
     rc, so, se = run(t, "release-stage", env=env, tag=tag)
     if "TAG_OBJECT" not in (env or {}):      # the tag object release-assets reads: an owner's tag (no generated notes) unless a case names its own
         open(os.path.join(t, "tagobj-owner"), "w").write("object 0123\ntype commit\ntag %s\ntagger Owner <o@example.com> 1 +0000\n\n%s\n" % (tag, tag)); env = dict(env or {}, TAG_OBJECT=os.path.join(t, "tagobj-owner"))
@@ -1706,7 +1631,7 @@ check(rcs == 0 and rc == 2 and "GH_TOKEN" in se and len(log(t)) == n0, "B-F22 a 
 # B-F22: release-stage.sh holds no credential and makes no call to the release service; release-assets.sh stages nothing
 t = full_assets(); n0 = len(log(t)); rc, so, se = run(t, "release-stage", creds=list(SENT))
 check(rc == 0 and os.path.isdir(os.path.join(t, "release-upload")) and os.path.isdir(os.path.join(t, "release-published")) and [l for l in log(t)[n0:] if l and not l.startswith("git cat-file tag ")] == [], "B-F22 release-stage stages release-upload/ and release-published/ and makes no gh, registry or signing call", "rc=%s %s" % (rc, first(se)))
-check(sorted(os.listdir(os.path.join(t, "release-upload"))) == sorted(os.listdir(os.path.join(t, "release-published"))), "B-F22 release-published/ is a copy of release-upload/ for release-postverify")
+check(sorted(os.listdir(os.path.join(t, "release-upload"))) == sorted(os.listdir(os.path.join(t, "release-published"))), "B-F22 release-published/ is a copy of release-upload/")
 src = open(os.path.join(t, "bin", "release-stage.sh")).read()
 check("GH_TOKEN" not in src and not re.search(r"\bgh\b", re.sub(r"#[^\n]*", "", src)), "B-F22 release-stage.sh names no token and no gh call in its code")
 t = full_assets(); rc, so, se = run(t, "release-assets", creds=["GH_TOKEN"])
@@ -1715,572 +1640,17 @@ t = full_assets(); rc, so, se = staged_assets(t)
 check(rc == 0 and [l.split(" ")[2] for l in log(t) if l.startswith("gh ")][:5] == ["list", "create", "upload", "download", "edit"], "B-F22 release-assets lists, creates (only when none exists), uploads, downloads the release back, then undrafts it", "rc=%s %s" % (rc, first(se)))
 t = full_assets(); rcs, sos, ses = run(t, "release-stage"); open(os.path.join(t, "release-upload", "stray.json"), "w").write("{}"); rc, so, se = run(t, "release-assets", creds=["GH_TOKEN"], env={"GH_DROP": "stray.json"})
 check(rcs == 0 and rc != 0 and "stray.json" in se, "B-F22 the gate after publishing compares the release with release-upload/ (--same-as): a file that did not reach the release fails the run", "rc=%s %s" % (rc, first(se)))
-# ---- REQ-CHAIN-006-AC7: the post-publish verification, release-postverify.sh -----------------------------------
-# it reads docs/verify-release.cannot-run.json ([{command, reason}], the one exact-text list Check also
-# reads), runs each
-# listed command with <IMAGE_REF> / <IMAGE_REF_FIPS> = ghcr.io/fosterstack/cache@ the image-production / image-fips digest of
-# witness-build/digests.json, <TAG> = $GITHUB_REF_NAME, the key flag is release.rsa.pub.
-# Every command is judged BEFORE any is run (a verify form only, a placeholder it cannot fill is refused): a refusal runs nothing. A command
-# that fails fails the script (exit non-zero, naming the command) after all have run. The step holds GH_TOKEN (read) and no registry credential.
-IDQ = "--key release.rsa.pub"      # every verify form carries exactly one key flag, whose value is the committed release key file
-PV1 = "cosign verify <IMAGE_REF> " + IDQ
-PV2 = "cosign verify <IMAGE_REF_FIPS> " + IDQ
-PV3 = "cosign verify-attestation --type https://slsa.dev/provenance/v1 " + IDQ + " <IMAGE_REF>"
-PV4 = "cosign verify-blob " + IDQ + " --type slsa-<TAG> --bundle b.json x.txt"
-def stub_verifier(t, extra_source):
-    """The verifier with extra_source appended"""
-    open(os.path.join(t, "bin/chain-verify.py"), "a").write("\n" + extra_source + "\n")
-def stage_operands(t, rows):
-    """release-postverify refuses before running anything when a file a verify command names as an operand (a --bundle value or a positional blob) is not in release-published/:
-    make each such file there (a few bytes: the fake cosign does not read it) unless the case put it there itself. release.rsa.pub is the script's own; brace, glob and path operands are the cases' own."""
-    import shlex
-    rp = os.path.join(t, "release-published")
-    if not os.path.isdir(rp): return
-    for c in rows or []:
-        try: words = shlex.split(c)
-        except ValueError: continue
-        for i, w in enumerate(words):
-            if w.startswith("--bundle="): w = w[len("--bundle="):]
-            elif not re.fullmatch(r"[\w][\w.-]*\.(json|txt|bundle|sig|pem)", w) and not (i and words[i - 1] == "--bundle"): continue
-            if w == "release.rsa.pub" or "/" in w or any(ch in w for ch in "{}*?[]") or os.path.lexists(os.path.join(rp, w)): continue
-            body = json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "verificationMaterial": {"publicKey": {"hint": "k"}}, "messageSignature": True}) if w.endswith(".json") else "staged\n"   # the script reads a .json operand as strict JSON (the same shape as OK below, which is not defined yet when pv first runs)
-            open(os.path.join(rp, w), "w").write(body)
-def pv(rows, env=None, raw=None, tag="v0.3.0", digs=None, creds=("GH_TOKEN",), seed=None):
-    t = tree(); os.makedirs(os.path.join(t, "docs"), exist_ok=True)
-    real_verifier(t); seed_manifest(t, **(seed or {}))
-    lp = os.path.join(t, "docs/verify-release.cannot-run.json")
-    if rows is None and raw is None: os.remove(lp)
-    if raw is not None: open(lp, "w").write(raw)
-    elif rows is not None: json.dump([{"command": c, "reason": "needs the image in a registry"} for c in rows], open(lp, "w"))
-    if rows is not None and raw is None: stage_operands(t, rows)
-    if digs is not None: json.dump(digs, open(os.path.join(t, "witness-build/digests.json"), "w"))
-    e = {"GITHUB_REPOSITORY": "fosterstack/cache"}; e.update(env or {})
-    rc, so, se = run(t, "release-postverify", env=e, creds=list(creds), tag=tag)
-    return t, rc, so, se
-def calls(t): return [l for l in log(t) if l.startswith(("cosign ", "gh "))]
-REGS = ["ghcr.io/fosterstack/cache", "docker.io/fosterstack/cache"]   # the two repositories are constants of the script (identical digests in both)
-def refs(key): return [r + "@" + DIG[key] for r in REGS]
-t, rc, so, se = pv([PV1, PV2, PV3, PV4]); C = calls(t)
-P, F = refs("image-production"), refs("image-fips")
-check(rc == 0, "AC7 post-publish: a good list of four commands passes in both registries", se)
-check(len(C) == 7, "AC7 post-publish: the three image commands run twice and the verify-blob (no image placeholder) once: seven runs, not eight", str(len(C)))
-kp = lambda t: "release.rsa.pub"   # the key flag the post-publish run passes: the release key placed in the working directory
-mk = lambda ref: "cosign verify %s --key %s" % (ref, kp(t))
-check(C[:1] == [mk(P[0])] and mk(P[1]) in C, "AC7 post-publish: <IMAGE_REF> is the repository@digest, once per registry (ghcr.io first, then docker.io), with the SAME digest", str(C[:2]))
-check(any(c.startswith("cosign verify " + F[0] + " ") for c in C) and any(c.startswith("cosign verify " + F[1] + " ") for c in C), "AC7 post-publish: <IMAGE_REF_FIPS> is substituted in both registries with the one -fips digest", str(C))
-check(all(("cosign verify-attestation --type https://slsa.dev/provenance/v1 --key %s %s" % (kp(t), r)) in C for r in P),
-        "AC7 post-publish: <IMAGE_REF> in a verify-attestation is substituted per registry, beside the key "
-                "file", str(C))
-check(len([c for c in C if c.startswith("cosign verify-blob")]) == 1 and
-        "--type slsa-v0.3.0 " in [c for c in C if c.startswith("cosign verify-blob")][0] and not re.search(r"<[A-Z_]+>",
-        "\n".join(C)),
-        "AC7 post-publish: a command with no image placeholder runs once; <TAG> is the release tag; no placeholder "
-                "is left in any command run", str(C))
-for tag in ("v0.3.0-rc1", "v0.3.0-rc.1"):
-    t, rc, so, se = pv([PV1], tag=tag); check(rc != 0 and not calls(t), "AC14 post-publish: the tag %r is refused, nothing runs (a release candidate publishes nothing to verify)" % tag, "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pv([]); check(rc == 0 and not calls(t), "AC7 post-publish: an empty list runs nothing and passes")
-t, rc, so, se = pv([PV1, PV3], env={"COSIGN_FAIL_ON": "verify-attestation"}); C = calls(t)
-t2, rc2, so2, se2 = pv([PV1, PV3], env={"COSIGN_FAIL_ON": "docker.io"})
-E2 = [l for l in se2.split("\n") if l.startswith("::error::")]
-check(rc2 != 0 and len(calls(t2)) == 4 and len(E2) == 2 and all("docker.io/fosterstack/cache" in l and
-        "ghcr.io" not in l for l in E2),
-        "AC7 post-publish: commands that fail only against docker.io fail the run, and each ::error:: line names "
-                "docker.io",
-        "rc=%s %s" % (rc2, se2[:300]))
-t2, rc2, so2, se2 = pv([PV1, PV3], env={"COSIGN_FAIL_ON": "ghcr.io"})
-check(rc2 != 0 and len(calls(t2)) == 4 and "ghcr.io/fosterstack/cache" in [l for l in se2.split("\n") if l.startswith("::error::")][0], "AC7 post-publish: a command that fails only against ghcr.io fails the run (the docker.io pass still runs), the ::error:: line names ghcr.io", "rc=%s %s" % (rc2, se2[:300]))
-t2, rc2, so2, se2 = pv([PV1, PV2, PV3], env={"COSIGN_FAIL_ON": "docker.io"})
-check(rc2 != 0 and len([l for l in se2.split("\n") if l.startswith("::error::")]) == 3,
-        "AC7 post-publish: every failed run (registry x command) gets its own ::error:: line: three commands on "
-                "docker.io = 3", se2[:300])
-check(rc != 0 and len(C) == 4 and "post-publish verification failed" in se and "verify-attestation" in se,
-        "AC7 post-publish: a failing command fails the script (exit non-zero), the others still run, and the "
-                "failure names the command",
-        "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pv([PV1, PV2], env={"COSIGN_FAIL": "1"}); check(rc != 0 and "post-publish verification failed" in se, "AC7 post-publish: a failing cosign verify fails the script")
-t, rc, so, se = pv(None); check(rc != 0 and "verify-release.cannot-run.json" in se and not calls(t), "AC7 post-publish: a missing list file fails the script, naming it, and runs nothing")
-for raw, what in (("[{\"command\": ", "unparsable JSON"), ("{\"command\": \"x\"}", "an object, not a list"), ("[\"cosign verify x\"]", "a row that is not {command, reason}"),
-                  ("[{\"command\": \"cosign verify <IMAGE_REF>\"}]", "a row with no reason"), ("[{\"command\": \"cosign verify <IMAGE_REF>\", \"reason\": \"\"}]", "a row with an empty reason")):
-    t, rc, so, se = pv(None, raw=raw); check(rc != 0 and "verify-release.cannot-run.json" in se and not calls(t), "AC7 post-publish: %s fails the script and runs nothing" % what, "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pv([PV1, PV1]); check(rc != 0 and "twice" in se and not calls(t), "AC7 post-publish: a command listed twice is refused and nothing runs")
-for bad_cmd, what in (("curl -sS https://example.com/x", "curl"), ("cosign sign <IMAGE_REF>", "cosign sign"), ("cosign verify <IMAGE_REF>; id", "a ; after a verify"), ("cosign verify <IMAGE_REF> | sh", "a pipe into sh"),
-                      ("cosign verify <IMAGE_REF> $(id)", "a command substitution"), ("cosign verify <IMAGE_REF> `id`", "a backquote"), ("cosign verify <IMAGE_REF> > /tmp/x", "a redirect"),
-                      ("rm -rf .", "rm"), ("gh release delete v0.3.0", "gh release delete"), ("gh api -X DELETE repos/x/y", "gh api"), ("jq -n 1", "jq alone"), ("cosign verify --key $COSIGN_KEY <IMAGE_REF>", "a $ outside single quotes"),
-                      ("cosign verify <IMAGE_REF>\nprintf LOCAL_MARKER", "a newline after a verify (bash runs it as a second command)"), ("cosign verify <IMAGE_REF>\rprintf LOCAL_MARKER", "a carriage return after a verify"),
-                      ("cosign verify <IMAGE_REF> --certificate-identity \\'x${HOME}y\\'", "a backslash-escaped quote before a $"),
-                      ("cosign verify <IMAGE_REF> # '\nprintf LOCAL_MARKER", "a comment holding a quote, then a newline and a second command"), ("cosign verify <IMAGE_REF> #\nprintf LOCAL_MARKER", "a comment, then a newline and a second command")):
-    t, rc, so, se = pv([PV1, bad_cmd, PV2]); check(rc != 0 and "not an allowed verify form" in se and not calls(t), "AC7 post-publish: %s is refused (not an allowed verify form) and NOTHING runs, not even the good commands before it" % what, "rc=%s calls=%s %s" % (rc, calls(t), first(se)))
-t, rc, so, se = pv([PV1, "cosign verify <IMAGE_REF> " + IDQ + " --type <DIGEST>"])
-check(rc != 0 and "<DIGEST>" in se and not calls(t), "AC7 post-publish: a command with a placeholder the step "
-        "cannot fill is refused, never run literally, and nothing runs")
-t, rc, so, se = pv([PV1 + " --type <TAGS>"])
-check(rc != 0 and "<TAGS>" in se and not calls(t), "AC7 post-publish: a misspelt placeholder is refused, never run "
-        "literally")
-digs = {"image-production": DIG["image-production"], "apk-amd64": "sha256:" + "c" * 64}
-t, rc, so, se = pv([PV2], digs=digs); check(rc != 0 and "image-fips" in se and not calls(t), "AC7 post-publish: <IMAGE_REF_FIPS> with no image-fips digest in the digest list is refused")
-t, rc, so, se = pv([PV1], digs={"image-production": "sha256:zz"}); check(rc != 0 and not calls(t), "AC7 post-publish: a malformed image digest is refused")
-fipsbad = {"image-production": DIG["image-production"], "image-fips": "sha256:" + "B" * 64}
-for dg, what in ((digs, "no image-fips digest"), (fipsbad, "an upper-case (not lower-case hex) -fips digest"), ({"image-fips": DIG["image-fips"]}, "no image-production digest"),
-                 ({"image-production": DIG["image-production"], "image-fips": "sha256:" + "b" * 63}, "a short -fips digest"), ({"image-production": "sha256:zz", "image-fips": DIG["image-fips"]}, "a malformed production digest"),
-                 ({"image-production": 5, "image-fips": DIG["image-fips"]}, "a non-string production digest")):
-    t, rc, so, se = pv([PV3], digs=dg); check(rc != 0 and "digest" in se and not calls(t), "AC7 post-publish: %s runs nothing even when no command uses it" % what, "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pv([PV4], digs=digs); check(rc != 0 and not calls(t), "AC7 post-publish: a bad digest list runs nothing, also for a command with no image placeholder")
-t, rc, so, se = pv([PV1, PV2], digs=dict(DIG, repository="evil.example/x", repositories=["evil.example/x"]))
-check(rc == 0 and len(calls(t)) == 4 and not [c for c in calls(t) if "evil" in c], "AC7 post-publish: a repository named in the digest list is ignored (the two repositories are constants)", str(calls(t)))
-t, rc, so, se = pv([PV1], env={"RELEASE_REPOSITORY": "evil.example/x", "REPOSITORY": "evil.example/x", "IMAGE_REPOSITORY": "evil.example/x", "CANDIDATE_REPOSITORY": "evil.example/x"})
-check(rc == 0 and len(calls(t)) == 2 and not [c for c in calls(t) if "evil" in c], "AC7 post-publish: no environment variable can name a repository", str(calls(t)))
-t, rc, so, se = pv(None, raw=json.dumps([{"command": PV1, "reason": "r", "repository": "evil.example/x"}])); check(rc != 0 and not calls(t), "AC7 post-publish: a list row with a repository key is refused (a third repository cannot be injected through the list)")
-for lit in ("evil.example/x/cache@" + DIG["image-production"], "docker.io/library/alpine@sha256:" + "d" * 64, "ghcr.io/fosterstack/cache@" + DIG["image-production"], "oci://evil.example/x/cache@" + DIG["image-production"], "quay.io/x/y:latest"):
-    t, rc, so, se = pv([PV1, "cosign verify " + lit + " " + IDQ])
-    check(rc != 0 and "image" in se and not calls(t),
-            "AC7 post-publish: a literal image reference (%s) in a listed command is refused and nothing runs: only "
-                    "the two constant repositories, through the placeholders" % lit[:28],
-            "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pv([PV4.replace("x.txt", "dir/x.txt")])
-check(rc != 0 and "dir/x.txt" in se and "plain file name" in se and not calls(t),
-      "AC7 post-publish: a file path with a slash is not an image reference and not a file of the flat "
-      "release-published/: refused, nothing runs",
-      "rc=%s calls=%s %s" % (rc, calls(t), first(se)))
-for tag in ("main", "v0.3", "0.3.0", "v0.3.0-RC1", ""):
-    t, rc, so, se = pv([PV1], tag=tag); check(rc != 0 and not calls(t), "AC7 post-publish: the tag %r is refused, nothing runs" % tag, "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pv([PV1], env={"GITHUB_REPOSITORY": ""})
-check(rc == 0 and len(calls(t)) == 2, "AC7 post-publish: no input names a signer or a repository: an empty "
-        "GITHUB_REPOSITORY changes nothing")
-t, rc, so, se = pv([PV1, PV3]); L = "\n".join(log(t))
-check(rc == 0 and not re.search(r"crane|skopeo|docker login|auth login|\bpush\b", L) and SENT["GH_TOKEN"] not in L + so + se, "AC7 post-publish: no registry login or push, and the read token is never on a command line or in output")
-# the step holds no token, so the script passes a good list with no GH_TOKEN in its environment
-t, rc, so, se = pv([PV1], creds=())
-check(rc == 0 and len(calls(t)) == 2, "AC7 post-publish: with no GH_TOKEN in the environment a passing list exits 0 (the step holds no token; one command in each of the two registries)", "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se)))
-# ---- REQ-CHAIN-007-AC20: the commands run from the downloaded assets;
-# a jq-only command only after a verify of the same file
-PBF = "cosign verify-blob-attestation --bundle provenance.bundle.json --type https://slsa.dev/provenance/v1 --check-claims=false " + IDQ
-PJ = "jq -e '.ok == true' provenance.bundle.json"
-def pva(rows, assets=None, nodir=False, cv=None, links=None, seed=None, **kw):
-    """pv with files in release-published/ (assets: name -> text), or the directory removed.
-    cv: "drop" removes bin/chain-verify.py from the tree. links: name -> target, made as symbolic links in release-published/."""
-    t = tree()
-    real_verifier(t)
-    if cv == "drop": os.remove(os.path.join(t, "bin/chain-verify.py"))
-    rp = os.path.join(t, "release-published")
-    if nodir: shutil.rmtree(rp)
-    else:
-        for n, c in (assets or {}).items(): open(os.path.join(rp, n), "w").write(c)
-        for n, target in (links or {}).items(): os.symlink(target, os.path.join(rp, n))
-    seed_manifest(t, **(seed or {}))
-    os.makedirs(os.path.join(t, "docs"), exist_ok=True)
-    json.dump([{"command": c, "reason": "needs a release file"} for c in rows], open(os.path.join(t, "docs/verify-release.cannot-run.json"), "w"))
-    if not kw.get("unstaged"): stage_operands(t, rows)      # unstaged=True: the case tests a file absent from release-published/
-    e = {"GITHUB_REPOSITORY": "fosterstack/cache"}; e.update(kw.get("env") or {})
-    rc, so, se = run(t, "release-postverify", env=e, creds=["GH_TOKEN"])
-    return t, rc, so, se
-# a bundle signed with a key (what release-postverify.py accepts); messageSignature is the field the jq filters below read, OKF lacks it
-OK = json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "verificationMaterial": {"publicKey": {"hint": "k"}}, "messageSignature": True})
-OKF = json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "verificationMaterial": {"publicKey": {"hint": "k"}}})
-PJX = "jq -e '.messageSignature' provenance.bundle.json"      # PJ's twin for the cases that run jq: PJ itself stays as it is, it is part of the judge's corpus below
-t, rc, so, se = pva([PBF], assets={"provenance.bundle.json": OK})
-cwds = open(os.path.join(t, "calls.log.cwd")).read().split() if os.path.exists(os.path.join(t, "calls.log.cwd")) else []
-check(rc == 0 and cwds and all(os.path.realpath(c) == os.path.realpath(os.path.join(t, "release-published")) for c in cwds), "AC20 post-publish: a listed command runs with release-published/ as its working directory", "rc=%s cwds=%s %s" % (rc, cwds, first(se)))
-t, rc, so, se = pva([PV1], nodir=True); check(rc != 0 and not calls(t) and "release-published" in se, "AC20 post-publish: a missing release-published/ fails the run before anything runs, naming it", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF, PV1], env={"FAKE_NEEDFILES": "1"}, unstaged=True); check(rc != 0 and not calls(t) and "provenance.bundle.json" in se and "does not hold" in se, "AC20 post-publish: a command naming a file absent from release-published/ refuses before running anything", "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se)))
-t, rc, so, se = pva([PBF, PJX], assets={"provenance.bundle.json": OK}); check(rc == 0 and len(calls(t)) == 1, "AC20 post-publish: a jq-only command after a verify of the same file runs and passes (jq read the file)", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF, PJX], assets={"provenance.bundle.json": OKF}); check(rc != 0 and "post-publish verification failed" in se and PJX in se, "AC20 post-publish: the jq-only command really runs on the file: a false filter fails the run, naming it", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PJX], assets={"provenance.bundle.json": OK}); check(rc != 0 and not calls(t) and "earlier" in se, "AC20 post-publish: a jq-only command with no earlier verify is refused and nothing runs", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PJX, PBF], assets={"provenance.bundle.json": OK}); check(rc != 0 and not calls(t) and "earlier" in se, "AC20 post-publish: a jq-only command listed BEFORE its verify is refused and nothing runs", "rc=%s %s" % (rc, first(se)))
-# every verify form carries exactly one --key release.rsa.pub and no flag but --key, --bundle, --type and --check-claims
-PK = "cosign verify-blob --key release.rsa.pub --bundle provenance.bundle.json provenance.bundle.json"
-for label, row in (("no key flag", "cosign verify-blob --bundle provenance.bundle.json provenance.bundle.json"),
-                   ("another key file", "cosign verify-blob --key other.pub --bundle provenance.bundle.json provenance.bundle.json"),
-                   ("a second key flag", PK + " --key other.pub"),
-                   ("the offline flag", PK + " --insecure-ignore-tlog"),
-                   ("--rekor-url", PK + " --rekor-url https://example.org"),
-                   ("a certificate identity", PK + " --certificate-identity x")):
-    t, rc, so, se = pva([row], assets={"provenance.bundle.json": OK})
-    check(rc != 0 and not calls(t), "AC20 post-publish: %s in a verify form: refused, nothing runs" % label, "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PK + " --type https://slsa.dev/provenance/v1 --check-claims=true"], assets={"provenance.bundle.json": OK})
-check(rc == 0 and len(calls(t)) == 1, "AC20 rule 1 --key, --bundle, --type and --check-claims=true are the whole allowed set of a verify-blob", "rc=%s %s" % (rc, first(se)))
-OTHER = PBF.replace("provenance.bundle.json", "other.bundle.json")
-t, rc, so, se = pva([OTHER, PJX], assets={"provenance.bundle.json": OK, "other.bundle.json": OK}); check(rc != 0 and not calls(t) and "provenance.bundle.json" in se, "AC20 post-publish: a verify of a DIFFERENT file does not license the jq-only command: refused, nothing runs", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF, PJX], assets={"provenance.bundle.json": OK}, env={"COSIGN_FAIL_ON": "provenance.bundle.json"}); E = [l for l in se.split("\n") if l.startswith("::error::")]
-check(rc != 0 and len(E) == 2 and "did not pass" in se, "AC20 post-publish: when the earlier verify failed the jq-only command is not run and fails the run (two ::error:: lines)", "rc=%s %s" % (rc, se[:300]))
-for bad_cmd, what in (("jq -e '.messageSignature'", "no file operand (it would read stdin)"), ("jq -e --slurpfile o other.json '.messageSignature' provenance.bundle.json", "--slurpfile (reads another file)"),
-                      ("jq -e -f prog.jq provenance.bundle.json", "-f (loads a program from a file)"), ("jq -e -L /tmp '.messageSignature' provenance.bundle.json", "-L (a module directory)"),
-                      ("jq -e '.messageSignature' provenance.bundle.json other.json", "a second file that no earlier verify names"), ("jq -e '.messageSignature' ../provenance.bundle.json", "a file spelled differently from the verify's"),
-                      ("jq -n 1", "jq -n alone")):
-    t, rc, so, se = pva([PBF, bad_cmd], assets={"provenance.bundle.json": OK, "other.json": OK}); check(rc != 0 and not calls(t), "AC20 post-publish: a jq-only command with %s is refused and nothing runs" % what, "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF, "jq -c '.messageSignature' provenance.bundle.json | jq -e '. == true'"], assets={"provenance.bundle.json": OK}); check(rc == 0, "AC20 post-publish: a jq pipe whose first jq reads a verified file is accepted (the later jq reads the pipe)", "rc=%s %s" % (rc, first(se)))
-# the release key is the public key of the verified manifest (REQ-CHAIN-008-AC5), never a release asset: the commands that say `--key release.rsa.pub` find it in release-published/ (the working directory)
-PVK = "cosign verify --key release.rsa.pub <IMAGE_REF>"
-PVKB = "cosign verify-blob --key release.rsa.pub --bundle b.json x.txt"
-def keyseen(t):
-    p = os.path.join(t, "calls.log.keyseen"); return open(p).read() if os.path.exists(p) else ""
-def placed_key(t):
-    p = os.path.join(t, "release-published/release.rsa.pub"); return open(p).read() if os.path.lexists(p) else None
-t, rc, so, se = pv([PVK, PVKB])
-check(rc == 0 and len(calls(t)) == 3, "AC20 post-publish: `--key release.rsa.pub` commands run (two registries for the image form, once for the blob form)", "rc=%s %s calls=%s" % (rc, first(se), calls(t)))
-check(keyseen(t) == kpem("rel") * 3, "AC20 post-publish: every `--key release.rsa.pub` command finds the manifest's key in its working directory, byte for byte", repr(keyseen(t))[:120])
-t, rc, so, se = pva([PVK], assets={"release.rsa.pub": "a published asset\n"})
-check(rc != 0 and "release-published/release.rsa.pub" in se and not calls(t) and placed_key(t) == "a published asset\n", "AC20 post-publish: a release asset named release.rsa.pub is refused, never overwritten and never taken for the key, nothing runs", "rc=%s %s" % (rc, first(se)))
-# ---- REQ-CHAIN-008-AC1: the manifest check is the verifier's, not a copy in this script ----------------------------------------------------------
-pv_tree = ast.parse(open(os.path.join(BIN, "release-postverify.py")).read())
-pv_calls = {n.func.attr for n in ast.walk(pv_tree) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)}
-pv_text = {n.value for n in ast.walk(pv_tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)}
-check("check_manifest" in pv_calls, "REQ-CHAIN-008-AC1 release-postverify.py calls check_manifest of the verifier it loads")
-own = [w for w in ("valid_from", "valid_to", "revoked_at", "dgst") if any(w in c for c in pv_text)] + [c for c in pv_text if "openssl" in c.lower()]
-check("check_manifest" in pv_calls and not own, "REQ-CHAIN-008-AC1 release-postverify.py holds no manifest check of its own (no window field, no openssl, no signature code) and relies on the verifier's", str(own))
-check(open(os.path.join(BIN, "chain-verify.py")).read().count("def check_manifest(") == 1, "REQ-CHAIN-008-AC1 bin/chain-verify.py defines the one check_manifest")
-# the verifier is the only judge: a verifier that refuses stops the run, and the key it returns is the key that is placed
-t = tree(); real_verifier(t); stub_verifier(t, "def check_manifest(keys_dir):\n    refuse('manifest', 'stub verifier refuses')")
-seed_manifest(t); os.makedirs(os.path.join(t, "docs"), exist_ok=True); json.dump([{"command": PVK, "reason": "r"}], open(os.path.join(t, "docs/verify-release.cannot-run.json"), "w"))
-rc, so, se = run(t, "release-postverify", env={"GITHUB_REPOSITORY": "fosterstack/cache"}, creds=["GH_TOKEN"])
-check(rc != 0 and "stub verifier refuses" in se and not calls(t) and placed_key(t) is None, "REQ-CHAIN-008-AC1 a verifier that refuses the manifest stops the run: the good files on disk are not judged again by this script", "rc=%s %s" % (rc, first(se)))
-t = tree(); real_verifier(t); stub_verifier(t, "def check_manifest(keys_dir):\n    return {'key_id': 'k' * 64, 'public_key': 'KEY RETURNED BY THE VERIFIER\\n'}")
-seed_manifest(t); os.makedirs(os.path.join(t, "docs"), exist_ok=True); json.dump([{"command": PVK, "reason": "r"}], open(os.path.join(t, "docs/verify-release.cannot-run.json"), "w"))
-rc, so, se = run(t, "release-postverify", env={"GITHUB_REPOSITORY": "fosterstack/cache"}, creds=["GH_TOKEN"])
-check(rc == 0 and placed_key(t) == "KEY RETURNED BY THE VERIFIER\n", "REQ-CHAIN-008-AC5 release.rsa.pub holds the public key the verifier returned and nothing else", "rc=%s %s key=%r" % (rc, first(se), placed_key(t)))
-# ---- REQ-CHAIN-008-AC3 and AC5: a good manifest is checked against the committed root key and its key is the key of the commands ----------------------
-t, rc, so, se = pv([PVK])
-bk = open(os.path.join(t, "build/keys/release.rsa.pub")).read()
-check(rc == 0 and len(calls(t)) == 2, "REQ-CHAIN-008-AC3 a manifest signed by the committed root key, in its window, lets the listed commands run", "rc=%s %s" % (rc, first(se)))
-check(placed_key(t) == kpem("rel") and keyseen(t) == kpem("rel") * 2, "REQ-CHAIN-008-AC5 release.rsa.pub is exactly the manifest's public_key and the commands read that file", repr(placed_key(t))[:80])
-check(bk != kpem("rel") and placed_key(t) != bk and bk not in keyseen(t), "REQ-CHAIN-008-AC5 a different build/keys/release.rsa.pub in the tree is not used", "")
-t = tree(); real_verifier(t); seed_manifest(t); shutil.rmtree(os.path.join(t, "build/keys"))
-os.makedirs(os.path.join(t, "docs"), exist_ok=True); json.dump([{"command": PVK, "reason": "r"}], open(os.path.join(t, "docs/verify-release.cannot-run.json"), "w"))
-rc, so, se = run(t, "release-postverify", env={"GITHUB_REPOSITORY": "fosterstack/cache"}, creds=["GH_TOKEN"])
-check(rc == 0 and placed_key(t) == kpem("rel"), "REQ-CHAIN-008-AC3 with no build/keys/release.rsa.pub in the tree the run still passes: that file is not an input", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PVK], seed={"body": manifest(valid_to=at(30), revoked_at=at(30))})
-check(rc == 0 and placed_key(t) == kpem("rel"), "REQ-CHAIN-008-AC3 a valid_to and a revoked_at still in the future are accepted", "rc=%s %s" % (rc, first(se)))
-# ---- REQ-CHAIN-008-AC4: a manifest that does not pass stops the run before any listed command and leaves no key ----------------------------------------
-good_body = body_of(manifest())
-MUTANTS = (
-    ("the manifest missing", dict(drop=("release-key-manifest.json",)), ("missing",)),
-    ("the signature missing", dict(drop=("release-key-manifest.sig",)), ("signature", "missing")),
-    ("the committed root key missing", dict(no_root=True), ("root", "missing")),
-    ("a garbage signature", dict(sig="!!!not-base64!!!\n"), ("signature",)),
-    ("an empty signature (unsigned)", dict(sig=""), ("signature",)),
-    ("a manifest signed by another root key", dict(signer="otherroot"), ("signature",)),
-    ("a manifest altered after it was signed", dict(body=good_body.replace(b'"valid_from"', b'"valid_from" '), sig=sig_of("root", good_body)), ("signature",)),
-    ("a manifest that expired", dict(body=manifest(valid_to=at(-1))), ("expired",)),
-    ("a manifest not yet valid", dict(body=manifest(valid_from=at(1))), ("not yet valid",)),
-    ("a revoked key", dict(body=manifest(revoked_at=at(-1))), ("revoked",)),
-    ("an RSA root key", dict(signer="rsaroot", root_pub="rsaroot"), ("root key", "p-256")),
-    ("an Ed25519 root key", dict(signer="edroot", root_pub="edroot"), ("root key", "p-256")),
-    ("an unknown field", dict(body=manifest(note="x")), ("unknown field", "note")),
-    ("a key_id that is not the hash of the key", dict(body=manifest(key_id=hashlib.sha256(b"x").hexdigest())), ("key_id",)),
-    ("a manifest that is a symlink", dict(link="release-key-manifest.json"), ("manifest", "link")),
-    ("a signature that is a symlink", dict(link="release-key-manifest.sig"), ("signature", "link")),
-    ("a manifest that is a directory", dict(as_dir="release-key-manifest.json"), ("manifest", "regular file")),
-    ("a signature that is a directory", dict(as_dir="release-key-manifest.sig"), ("signature", "regular file")),
-)
-for label, seed, words in MUTANTS:
-    t, rc, so, se = pva([PVK, PVKB], seed=seed); low = se.lower()
-    why = [w for w in ("manifest",) + words if w not in low]
-    check(rc != 0 and not why and "Traceback" not in se and not calls(t) and placed_key(t) is None,
-          "REQ-CHAIN-008-AC4 %s: exit non-zero naming the manifest and the reason, no listed command runs, no release.rsa.pub is written" % label,
-          "rc=%s missing words=%s calls=%d key=%s: %s" % (rc, why, len(calls(t)), placed_key(t) is not None, first(se)))
-t, rc, so, se = pv([PV1, PV3]); check(rc == 0 and len(calls(t)) == 4, "AC20 post-publish: a good list of two image commands runs in both registries", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([]); check(rc == 0 and not calls(t), "AC20 post-publish: an empty list runs nothing and passes with the assets directory present")
-# the grammar is CLOSED, so none of these reads a file nothing verified
-for bad_cmd, what in (("jq -ef unverified.jq provenance.bundle.json", "combined short options (-ef loads a program file)"), ("jq -er '.messageSignature' provenance.bundle.json", "combined short options (-er)"),
-                      ("jq -L. '.messageSignature' provenance.bundle.json", "an attached module path (-L.)"), ("jq --run-tests unverified.jq provenance.bundle.json", "--run-tests"),
-                      ("jq -e '.messageSignature' -- -unverified.json provenance.bundle.json", "a -- before a dash-prefixed file"), ("jq --exit-status 'import \"other\" as $x {\"search\":\".\"}; $x::x[0].messageSignature' provenance.bundle.json", "an import inside the filter"),
-                      ("jq -e 'include \"other\"; .messageSignature' provenance.bundle.json", "an include inside the filter"), ("jq -e 'input_filename' provenance.bundle.json", "input_filename (not an allowed builtin)"),
-                      ("jq -e '$ENV.HOME' provenance.bundle.json", "$ENV"), ("jq -e 'env.HOME' provenance.bundle.json", "env"), ("jq -e '[inputs]' provenance.bundle.json", "inputs"),
-                      ("jq -e 'debug' provenance.bundle.json", "debug"), ("jq -e '\"\\(.messageSignature)\"' provenance.bundle.json", "a string interpolation"),
-                      ("jq -e '.messageSignature # c' provenance.bundle.json", "a comment"), ("jq -e '@sh \"x\"' provenance.bundle.json", "the @sh format"),
-                      ("jq -e '.messageSignature' provenance.*", "a glob in the file operand"), ("jq -e '.messageSignature' provenance.bundle.js{on,}", "a brace in the file operand"),
-                      ("jq -e '.messageSignature' $HOME/provenance.bundle.json", "a $ in the file operand"), ("jq -e '.messageSignature' ./provenance.bundle.json", "a ./ in the file operand"),
-                      ("jq -e '.messageSignature' sub/provenance.bundle.json", "a slash in the file operand"), ("jq -e '.messageSignature' <TAG>.bundle.json", "a placeholder in the file operand"),
-                      ("jq -e '.messageSignature' PH_TAG.bundle.json", "a name spelled like the placeholder form"), ("jq -e --arg ref '.messageSignature' provenance.bundle.json", "--arg with no value"),
-                      ("jq -e '.messageSignature' provenance.bundle.json | jq -ef x.jq", "a later pipe segment with a program file"),
-                      ("jq -e '.messageSignature' provenance.bundle.json > out.json", "a redirect"), ("jq -e '.messageSignature' provenance.bundle.json; id", "a ; after it")):
-    t, rc, so, se = pva(
-        [PBF, bad_cmd],
-        assets={"provenance.bundle.json": OK, "unverified.jq": ".ok", "other.json": OK, "-unverified.json": OK}
-    )
-    check(rc != 0 and not calls(t), "AC20 %s is refused and nothing runs" % what, "rc=%s %s" % (rc, first(se)))
-# a verify command's FLAG VALUES (an identity, an issuer, a type) never license a file; only a file flag's value and a positional do
-VID = "cosign verify-blob " + IDQ + " --certificate-identity provenance.bundle.json --bundle b.json x.txt"
-t, rc, so, se = pva([VID, PJX], assets={"provenance.bundle.json": OK, "b.json": OK, "x.txt": "x"}); check(rc != 0 and not calls(t), "AC20 rule 1 a verify with a --certificate-identity flag is refused (any other flag), so its value licenses no jq operand: nothing runs", "rc=%s %s" % (rc, first(se)))
-VT = "cosign verify-blob-attestation --type provenance.bundle.json --bundle b.json " + IDQ
-t, rc, so, se = pva([VT, PJX], assets={"provenance.bundle.json": OK, "b.json": OK})
-check(rc != 0 and not calls(t), "AC20 a verify's --type value does not license a file", "rc=%s %s" % (rc, first(se)))
-VP = "cosign verify-blob " + IDQ + " --bundle b.json provenance.bundle.json"
-t, rc, so, se = pva([VP, PJX], assets={"provenance.bundle.json": OK, "b.json": OK})
-check(
-    rc == 0,
-    "AC20 a verify's positional blob operand licenses the jq read of that file",
-    "rc=%s %s" % (rc, first(se))
-)
-VB = "cosign verify-blob " + IDQ + " --bundle=provenance.bundle.json x.txt"
-t, rc, so, se = pva([VB, PJX], assets={"provenance.bundle.json": OK, "x.txt": "x"}); check(rc == 0, "AC20 a --bundle=FILE value licenses the file", "rc=%s %s" % (rc, first(se)))
-VU = "cosign verify-blob " + IDQ + " --check-claims provenance.bundle.json x.txt"      # a bare --check-claims means true: accepted
-t, rc, so, se = pva([VU, PJX], assets={"provenance.bundle.json": OK, "x.txt": "x"}); check(rc == 0 and len(calls(t)) == 1, "AC20 rule 1 a bare --check-claims is accepted (it means true), and its two operands are files the jq read may name", "rc=%s %s" % (rc, first(se)))
-# the page's own two jq commands (docs/verify-release.md section 3) are in the grammar
-J1 = "jq -e --arg ref '<IMAGE_REF>' '.dsseEnvelope.payload | @base64d | fromjson | .predicateType == \"https://slsa.dev/provenance/v1\" and any(.subject[]; .name == \"image-production\" and (.digest.sha256 as $d | $ref | endswith(\"@sha256:\" + $d)))' provenance.bundle.json"
-# the judge corpus below keeps the OLD second jq (its digest must not move); the test of the page's commands reads the
-# REAL one
-J2OLD = ("jq -r '.dsseEnvelope.payload | @base64d | fromjson | .subject[] | "
-         ".name + \" sha256:\" + .digest.sha256' provenance.bundle.json")
-PAGE_LINES = [l_ for l_ in open(os.path.join(os.environ["REPO_ROOT"], "docs/verify-release.md")).read().split("\n")
-              if l_.startswith("jq -r") and "runDetails.byproducts" in l_]
-# the page's second jq, read from the page (a file-subject command is not on the cannot-run list), not retyped
-check(len(PAGE_LINES) == 1,
-      "AC20 the second jq is read from the page, and the page holds exactly one such line", "found %d" % len(PAGE_LINES))
-J2 = PAGE_LINES[0] if PAGE_LINES else ""
-SBOMD = "5b" * 32
-def prov_of(subjects, byproducts=None):
-    st = {"predicateType": "https://slsa.dev/provenance/v1", "subject": subjects}
-    if byproducts is not None: st["predicate"] = {"runDetails": {"byproducts": byproducts}}
-    return json.dumps({"verificationMaterial": {"publicKey": {"hint": "k"}}, "dsseEnvelope": {"payload": __import__("base64").b64encode(json.dumps(st).encode()).decode()}})
-PROV = prov_of([{"name": "image-production", "digest": {"sha256": DIG["image-production"].split(":")[1]}},
-                {"name": "image-fips", "digest": {"sha256": DIG["image-fips"].split(":")[1]}}],
-               [{"name": "sbom-production", "digest": {"sha256": SBOMD}}])
-t, rc, so, se = pva([PBF, J1, J2], assets={"provenance.bundle.json": PROV})
-check(rc == 0 and len(calls(t)) == 1 and ("sbom-production sha256:" + SBOMD) in so,
-      "AC20 the guide's two real jq commands are accepted and PASS on a provenance of the right shape, and "
-              "the second prints the SBOM line (the image commands' placeholder is filled per "
-              "registry)", "rc=%s %s" % (rc, se[:300]))
-FIPSONLY = json.dumps({"verificationMaterial": {"publicKey": {"hint": "k"}}, "dsseEnvelope": {"payload": __import__("base64").b64encode(json.dumps({"predicateType": "https://slsa.dev/provenance/v1", "subject": [{"name": "image-fips", "digest": {"sha256": DIG["image-production"].split(":")[1]}}]}).encode()).decode()}})
-t, rc, so, se = pva([PBF, J1], assets={"provenance.bundle.json": FIPSONLY})
-check(
-    rc != 0 and "post-publish verification failed" in se,
-    "AC20 the production digest check fails when the matching digest sits under another subject name",
-    "rc=%s %s" % (rc, se[:200])
-)
-# the shell never sees a jq-only command, and a placeholder is never a file name
-t, rc, so, se = pva([PBF, "jq -e --arg x {safe,--rawfile,hidden,other.json} '.messageSignature' provenance.bundle.json"], assets={"provenance.bundle.json": OK, "other.json": '{"unverified":true}'})
-check(rc != 0 and not calls(t) and se.strip(), "AC20 rule 1 an unquoted brace in a jq --arg value is refused (bash would expand it), nothing runs", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF, "jq -e --arg x '~' '.messageSignature' provenance.bundle.json"], assets={"provenance.bundle.json": OK}); check(rc == 0, "AC20 a tilde in an --arg value is text, not a home directory", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF.replace("provenance.bundle.json", "<TAG>.bundle.json"), "jq -e '.messageSignature' PH_TAG.bundle.json"], assets={"v0.3.0.bundle.json": OKF, "PH_TAG.bundle.json": OK})
-check(rc != 0 and not calls(t), "AC20 a verify of <TAG>.bundle.json does not license a jq read of a file literally named PH_TAG.bundle.json (refused, nothing runs)", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF.replace("provenance.bundle.json", "<TAG>.bundle.json"), "jq -e '.messageSignature' v0.3.0.bundle.json"], assets={"v0.3.0.bundle.json": OK}); check(rc != 0 and not calls(t), "AC20 a verify of <TAG>.bundle.json does not license the substituted name either (fail closed)", "rc=%s %s" % (rc, first(se)))
-# the names a verify command names are checked with the tag filled in: <TAG>.bundle.json is the
-# staged v0.3.0.bundle.json, and a marker nothing fills is a refusal that runs nothing
-PBT = PBF.replace("provenance.bundle.json", "<TAG>.bundle.json")
-t, rc, so, se = pva([PBT], assets={"v0.3.0.bundle.json": OK})
-check(rc == 0 and len(calls(t)) == 1 and "--bundle v0.3.0.bundle.json" in calls(t)[0],
-      "AC20 a verify of <TAG>.bundle.json is checked as the staged v0.3.0.bundle.json and runs with that name",
-      "rc=%s calls=%s %s" % (rc, calls(t), first(se)))
-t, rc, so, se = pva([PBT], assets={})
-check(rc != 0 and "v0.3.0.bundle.json" in se and not calls(t),
-      "AC20 a verify of <TAG>.bundle.json with no staged v0.3.0.bundle.json is refused naming the filled "
-      "name, nothing runs", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF.replace("provenance.bundle.json", "<NOSUCH>.bundle.json")],
-                    assets={"provenance.bundle.json": OK})
-check(rc != 0 and "<NOSUCH>" in se and not calls(t),
-      "AC20 an unfilled marker in a named file fails, nothing runs", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF, "jq -e --arg ref 'ghcr.io/x/y@sha256:" + "a" * 64 + "' '.messageSignature' provenance.bundle.json"], assets={"provenance.bundle.json": OK}); check(rc == 0, "AC20 a repository-looking --arg VALUE to jq is text and is not refused as a repository literal (jq opens no network)", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF, "jq -e 'any(.messageSignature[]; endswith(\"@sha256:abc\"))' provenance.bundle.json"], assets={"provenance.bundle.json": json.dumps({"verificationMaterial": {"publicKey": {"hint": "k"}}, "messageSignature": {"signature": "x@sha256:abc"}})}); check(rc == 0, "AC20 @sha256: inside a jq filter string is not a repository operand", "rc=%s %s" % (rc, first(se)))
-# ---- a bundle that carries a certificate is refused by the post-publish check, with the check chain-verify.py holds ----------------
-# The bundle files read are the --bundle operands of the listed verify commands, under release-published/. The refusal is chain-verify.py's own function, loaded
-# (never run as a program, never copied); a missing, altered or unloadable chain-verify.py refuses; a list that names no bundle reads nothing and needs nothing.
-def kbundle(identity):
-    """A bundle in the shape Sign checks: a DSSE envelope and a tlog entry that is the right shape (not a real Rekor proof), with the identity material given."""
-    vm = {"tlogEntries": [{"logIndex": "7", "kindVersion": {"kind": "dsse", "version": "0.0.1"}}]}; vm.update(identity)
-    return json.dumps({"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "verificationMaterial": vm,
-                       "dsseEnvelope": {"payloadType": "application/vnd.in-toto+json", "payload": "e30=", "signatures": [{"sig": "eA==", "keyid": ""}]}})
-KCERT = kbundle({"certificate": {"rawBytes": "eA=="}})
-KX509 = kbundle({"x509CertificateChain": {"certificates": [{"rawBytes": "eA=="}]}})
-KKEY = kbundle({"publicKey": {"hint": "awskms:///alias/fosterstack-release-signing"}})
-CERTMSG = "the bundle kms-sign wrote carries a certificate: no certificate belongs to this chain"
-for what, kb in (("a certificate", KCERT), ("an x509CertificateChain", KX509)):
-    t, rc, so, se = pva([PBF], assets={"provenance.bundle.json": kb})
-    check(
-        rc == 1 and not calls(t) and ("release-postverify: provenance.bundle.json: " + CERTMSG) in se,
-        "post-publish: a bundle named by --bundle that carries %s is refused (exit 1, chain-verify.py's text) "
-        "and NOTHING runs" % what,
-        "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-    )
-t, rc, so, se = pva([PBF], assets={"provenance.bundle.json": KKEY})
-check(
-    rc == 0 and len(calls(t)) == 1 and "certificate" not in se,
-    "post-publish control: the same bundle with a publicKey and no certificate is not refused for a certificate, and "
-    "its command runs",
-    "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-)
-t, rc, so, se = pva([PBF.replace("--bundle provenance.bundle.json", "--bundle=provenance.bundle.json")], assets={"provenance.bundle.json": KCERT})
-check(
-    rc == 1 and not calls(t) and CERTMSG in se,
-    "post-publish: the --bundle=FILE form is read too",
-    "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-)
-t, rc, so, se = pva([PV1], assets={"provenance.bundle.json": KCERT})
-check(
-    rc == 0 and len(calls(t)) == 2,
-    "post-publish: a certificate bundle that no listed command names is not read (the check is not required of a "
-    "list that names none)",
-    "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-)
-t, rc, so, se = pva([PV1], assets={}, cv="drop")
-check(
-    rc != 0 and not calls(t) and "bin/chain-verify.py cannot be loaded" in se,
-    "post-publish: with no bundle named, a missing bin/chain-verify.py still refuses the run (the manifest check is "
-    "loaded from it), and no listed command runs",
-    "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-)
-t, rc, so, se = pva([PBF], assets={"provenance.bundle.json": "not json"})
-check(
-    rc == 1 and not calls(t) and "release-postverify: provenance.bundle.json" in se,
-    "post-publish: a named bundle that is not JSON is refused (exit 1), never skipped, and nothing runs",
-    "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-)
-for esc, what in (("../escape.bundle.json", "a path that climbs out of release-published/"), ("/etc/hostname", "an absolute path")):
-    t, rc, so, se = pva([PBF.replace("provenance.bundle.json", esc)], assets={"provenance.bundle.json": KCERT})
-    check(rc == 1 and not calls(t) and esc in se, "post-publish: a --bundle operand that is %s is refused as not a plain file name, and nothing runs" % what, "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se)))
-for odd, what in (("provenance.bundle.js?n", "a ? glob"), ("provenance.bundle.[j]son", "a [ ] glob"), ("provenance.bundle.*", "a * glob"), ("{provenance,x}.bundle.json", "a brace list"),
-                  ("~/provenance.bundle.json", "a tilde"), ("provenance.bundle.json\\", "a trailing backslash")):
-    t, rc, so, se = pva([PBF.replace("provenance.bundle.json", odd)], assets={"provenance.bundle.json": KCERT})
-    check(rc == 1 and not calls(t) and se.strip(), "post-publish: a --bundle operand that is not a plain name (%s) is refused before anything runs, even when its glob would match a present certificate bundle" % what, "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se)))
-for cvmode, what in (("drop", "missing"),):
-    t, rc, so, se = pva([PBF], assets={"provenance.bundle.json": KKEY}, cv=cvmode)
-    check(
-        rc == 1 and not calls(t) and "chain-verify" in se,
-        "post-publish: a bundle is named and bin/chain-verify.py is %s: refused (exit 1), nothing runs, never "
-        "a skip" % what,
-        "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-    )
-# a plain name that is a link out of release-published/ resolves outside it, and is refused
-outside = tempfile.mkdtemp(); open(os.path.join(outside, "x.json"), "w").write(KKEY)
-t, rc, so, se = pva([PBF], links={"provenance.bundle.json": os.path.join(outside, "x.json")})
-check(
-    rc == 1 and not calls(t) and "provenance.bundle.json: resolves outside release-published/" in se,
-    "post-publish: a plain bundle name that is a link out of release-published/ is refused",
-    "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-)
-# the shape of a bundle signed with a key: an object with an object verificationMaterial, strict JSON, and only the keys such a bundle holds
-def kmod(change):
-    b = json.loads(KKEY); change(b); return json.dumps(b)
-def drop(b): del b["verificationMaterial"]
-def spelled(b): b["verification_material"] = b.pop("verificationMaterial")
-for what, text, want in (
-        ("a bundle whose key is spelled verification_material (no verificationMaterial)", kmod(spelled), "provenance.bundle.json: not a bundle"),
-        ("a bundle with no verificationMaterial", kmod(drop), "provenance.bundle.json: not a bundle"),
-        ("a bundle whose verificationMaterial is a list", kmod(lambda b: b.update(verificationMaterial=[1])), "provenance.bundle.json: not a bundle"),
-        ("a bundle whose verificationMaterial is a string", kmod(lambda b: b.update(verificationMaterial="x")), "provenance.bundle.json: not a bundle"),
-        ("a bundle with a repeated key (Python keeps the last, another reader the first)", '{"verificationMaterial": {"publicKey": {}, "publicKey": {"hint": "x"}}}', "provenance.bundle.json: cannot be read as strict JSON"),
-        ("a verificationMaterial key spelled x509_certificate_chain", kmod(lambda b: b["verificationMaterial"].update(x509_certificate_chain={})), "verificationMaterial.x509_certificate_chain is not allowed"),
-        ("an unknown verificationMaterial key (cert)", kmod(lambda b: b["verificationMaterial"].update(cert="x")), "verificationMaterial.cert is not allowed"),
-        ("an unknown top-level key (cert)", kmod(lambda b: b.update(cert="x")), "provenance.bundle.json: cert is not allowed at the top of a bundle")):
-    t, rc, so, se = pva([PBF], assets={"provenance.bundle.json": text})
-    check(
-        rc == 1 and not calls(t) and want in se,
-        "post-publish: %s is refused and nothing runs" % what,
-        "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-    )
-t, rc, so, se = pva([PBF], assets={"provenance.bundle.json": kmod(lambda b: b.update(cert="x", verificationMaterial=json.loads(KCERT)["verificationMaterial"]))})
-check(
-    rc == 1 and not calls(t) and CERTMSG in se,
-    "post-publish: a certificate bundle with an unknown key too gets the certificate refusal first",
-    "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-)
-KREAL = kmod(lambda b: b["verificationMaterial"].update(timestampVerificationData={"rfc3161Timestamps": []}))      # the key set of a real key-signed bundle (the image-publishers fixture)
-t, rc, so, se = pva([PBF], assets={"provenance.bundle.json": KREAL})
-check(
-    rc == 0 and len(calls(t)) == 1,
-    "post-publish control: a bundle with publicKey, tlogEntries and timestampVerificationData is accepted (the shape "
-    "check is not vacuous)",
-    "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-)
-# the listed commands run WITHOUT a shell, and bundle discovery does not depend on the
-# unknown-flag rule of the licensing walk
-for flag in ("--offline", "--insecure-ignore-tlog", "--new-bundle-format"):
-    for form in (" cert.json", "=cert.json"):
-        t, rc, so, se = pva(["cosign verify-blob --key release.rsa.pub %s --bundle%s x.txt" % (flag, form)], assets={"cert.json": KCERT, "x.txt": "x"})
-        check(
-            rc == 1 and not calls(t) and "not an allowed verify form" in se,
-            "post-publish: a boolean flag (%s) before --bundle%s (the file named after it) is outside "
-            "the closed flag set: refused, nothing runs" % (flag, form),
-            "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-        )
-t, rc, so, se = pva(["cosign verify-blob --key release.rsa.pub {--bundle,cert.json} x.txt"], assets={"cert.json": KCERT, "x.txt": "x"}, env={"FAKE_NEEDFILES": "1"})
-check(rc != 0 and not calls(t) and "{--bundle,cert.json}" in se, "rule 1 a brace that would build the --bundle flag is refused before anything runs, and the refusal names the command", "rc=%s %s" % (rc, calls(t)))
-t, rc, so, se = pva(["cosign verify-blob --key release.rsa.pub --bun\\\ndle cert.json x.txt"], assets={"cert.json": KCERT, "x.txt": "x"})
-lg = open(os.path.join(t, "calls.log")).read() if os.path.exists(os.path.join(t, "calls.log")) else ""
-check(
-    "--bundle" not in lg,
-    "post-publish: a backslash-newline inside the flag does not join into --bundle (no shell removes it): the "
-    "verifier never receives --bundle",
-    "rc=%s log=%r" % (rc, lg[:120])
-)
-t, rc, so, se = pva(["cosign verify-blob --key release.rsa.pub x.txt --bundle"], assets={"x.txt": "x"})
-check(
-    rc == 1 and not calls(t) and "--bundle" in se,
-    "post-publish: a trailing --bundle with no file name is refused and nothing runs",
-    "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se))
-)
-t, rc, so, se = pva(["cosign verify-blob --key release.rsa.pub x*.txt"], assets={"x1.txt": "x"}, env={"FAKE_NEEDFILES": "1"})
-check(rc != 0 and not calls(t) and "x*.txt" in se, "rule 1 an unquoted glob in an operand is refused before anything runs, and the refusal names the command", "rc=%s %s" % (rc, calls(t)))
-# an EMPTY list still requires the assets directory (nothing is skipped by listing nothing)
-t, rc, so, se = pva([], nodir=True); check(rc != 0 and "release-published" in se, "AC20 an empty list with no release-published/ fails (the directory is required whatever the list holds)", "rc=%s %s" % (rc, first(se)))
-# ---- Release rule 1: the ONE judge shared with Check, tried through release-postverify.py (a refusal exits non-zero, prints why, and NOTHING runs) --------
-# Each row is a one-command list after a good verify of provenance.bundle.json (so a jq segment may name it). ok = accepted and runs; otherwise refused.
-# Example: "cosign verify <IMAGE_REF> --key release.rsa.pub # c" is refused (a # outside quotes); the same # inside single quotes is not.
-def judged(cmd, files=None):
-    t, rc, so, se = pva([cmd], assets=dict({"provenance.bundle.json": OK, "x.txt": "x"}, **(files or {})))
-    return t, rc, se
-K = " --key release.rsa.pub"
-V = "cosign verify" + K + " <IMAGE_REF>"
-RULE1_REFUSED = [
-    ("a # outside quotes", V + " # x"), ("an escaped pipe", V + " \\| jq -e '.a'"), ("a quoted pipe operand", "cosign verify" + K + " '<IMAGE_REF>|x'"),
-    ("a quoted semicolon", "cosign verify" + K + " '<IMAGE_REF>;x'"), ("a quoted ampersand", "cosign verify" + K + " \"<IMAGE_REF>&x\""),
-    ("an escaped greater-than", V + " \\>x"), ("a $ outside quotes", V + " $HOME"), ("a backtick outside quotes", V + " `id`"),
-    ("a $ inside double quotes", "cosign verify" + K + " \"$X\""), ("a command substitution", V + " $(id)"),
-    ("a backslash before $", V + " \\$X"), ("a backslash at the end", V + " \\"), ("an unquoted brace", V + " {a,b}"),
-    ("an unquoted glob *", V + " x*"), ("an unquoted glob ?", V + " x?"), ("an unquoted bracket", V + " x[1]"), ("an unquoted tilde", V + " ~"),
-    ("a newline outside quotes", V + "\n" + V), ("an empty pipe segment", V + " | | jq -e '.a'"), ("a trailing pipe", V + " |"),
-    ("a redirection", V + " > out"), ("a subshell", "(" + V + ")"), ("a semicolon list", V + " ; " + V), ("a non-verify command", "ls -l"),
-    ("no key flag", "cosign verify <IMAGE_REF>"), ("two key flags", V + " --key release.rsa.pub"), ("another key file", "cosign verify --key other.pub <IMAGE_REF>"),
-    ("an unlisted flag", V + " --insecure-ignore-tlog"), ("--check-claims=false on verify", "cosign verify" + K + " --check-claims=false <IMAGE_REF>"),
-    ("a --bundle operand that climbs out (../x)", PBF.replace("provenance.bundle.json", "../x.json")),
-    ("a --bundle operand with a ? glob", PBF.replace("provenance.bundle.json", "p?.json")), ("a --bundle operand with a [ ] glob", PBF.replace("provenance.bundle.json", "p[1].json")),
-    ("a --bundle operand with a * glob", PBF.replace("provenance.bundle.json", "p*.json")), ("a --bundle operand with a brace list", PBF.replace("provenance.bundle.json", "{a,b}.json")),
-    ("a --bundle operand with a tilde", PBF.replace("provenance.bundle.json", "~/b.json")),
-    ("a literal ghcr.io image", "cosign verify" + K + " ghcr.io/fosterstack/cache@sha256:" + "a" * 64), ("a literal docker.io image", "cosign verify" + K + " docker.io/fosterstack/cache:x"),
-    ("a literal quay.io image", "cosign verify" + K + " quay.io/o/r"), ("an oci:// reference", "cosign verify" + K + " oci://x"),
-    ("a host:port image", "cosign verify" + K + " localhost:5000/r"), ("a digest reference", "cosign verify" + K + " a@sha256:" + "b" * 64),
-    ("the <RELEASE_KEY> placeholder", "cosign verify --key <RELEASE_KEY> <IMAGE_REF>"),
-]
-for what, cmd in RULE1_REFUSED:
-    t, rc, se = judged(cmd)
-    check(rc != 0 and not calls(t) and se.strip(), "REQ-CHAIN-007 rule 1 the shared judge refuses %s: non-zero, a message on stderr, nothing runs" % what, "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se)))
-RULE1_OK = [
-    ("a verify with the placeholder", V), ("the fips placeholder", "cosign verify" + K + " <IMAGE_REF_FIPS>"), ("--check-claims=true", "cosign verify" + K + " --check-claims=true <IMAGE_REF>"), ("a bare --check-claims (means true in cosign)", "cosign verify" + K + " --check-claims <IMAGE_REF>"),
-    ("--check-claims=false on verify-blob-attestation", PBF), ("a # inside single quotes", "jq -e --arg x '#' '.messageSignature' provenance.bundle.json"), ("a pipe of verify and jq", V + " | jq -e '.a'"),
-    ("jq with --arg and a pipe inside its quoted filter", "jq -r --arg k v '.a | .b' provenance.bundle.json"), ("jq long flags", "jq --exit-status --raw-output --compact-output --sort-keys '.a' provenance.bundle.json"),
-    ("jq @base64d", "jq -r '.a | @base64d' provenance.bundle.json"), ("jq -S -c -e", "jq -S -c -e '.messageSignature' provenance.bundle.json"),
-]
-for what, cmd in RULE1_OK:
-    jq_only = cmd.startswith("jq")
-    t, rc, so, se = pva(([PBF] if jq_only else []) + [cmd], assets={"provenance.bundle.json": OK})
-    check(rc == 0 or "closed grammar" not in se and "refus" not in se.lower() and "not an allowed" not in se, "REQ-CHAIN-007 rule 1 the shared judge does not refuse %s" % what, "rc=%s %s" % (rc, first(se)))
-RULE1_JQ_REFUSED = [
-    ("an unlisted flag", "jq -e --rawfile f x.json '.a' provenance.bundle.json"), ("--from-file", "jq -e --from-file f.jq provenance.bundle.json"),
-    ("-n", "jq -n '.a' provenance.bundle.json"), ("string interpolation", "jq -e '\"\\(.a)\"' provenance.bundle.json"), ("a comment in the filter", "jq -e '.a # c\n' provenance.bundle.json"),
-    ("a placeholder in the filter", "jq -e '<IMAGE_REF>' provenance.bundle.json"), ("input", "jq -e 'input' provenance.bundle.json"), ("env", "jq -e 'env' provenance.bundle.json"),
-    ("import", "jq -e 'import \"a\" as a; .' provenance.bundle.json"), ("a non-ASCII letter", "jq -e '.ok \u00e9' provenance.bundle.json"), ("a file operand that is not a plain name", "jq -e '.a' ../x.json"),
-    ("a file operand with a slash", "jq -e '.a' d/x.json"), ("a file never named by a verify", "jq -e '.a' other.json"),
-]
-for what, cmd in RULE1_JQ_REFUSED:
-    t, rc, so, se = pva([PBF, cmd], assets={"provenance.bundle.json": OK, "other.json": "{}", "x.json": "{}"})
-    check(rc != 0 and not calls(t) and se.strip(), "REQ-CHAIN-007 rule 1 the shared jq grammar refuses %s: nothing runs" % what, "rc=%s calls=%d %s" % (rc, len(calls(t)), first(se)))
-# a jq segment that follows another command names no file (example: "cosign verify ... | jq -e '.a' provenance.bundle.json" is refused; "| jq -e '.a'" is not)
-t, rc, so, se = pva([PBF + " | jq -e '.a' provenance.bundle.json"], assets={"provenance.bundle.json": OK})
-check(rc != 0 and not calls(t), "REQ-CHAIN-007 rule 1 a jq segment after another command names no file: refused, nothing runs", "rc=%s %s" % (rc, first(se)))
-# a verify form and jq-only files only after the verify exited 0 (REQ-CHAIN-007-AC20)
-t, rc, so, se = pva([PBF, PJX], assets={"provenance.bundle.json": OK}, env={"COSIGN_FAIL": "1"})
-check(rc != 0 and "post-publish verification failed" in se, "REQ-CHAIN-007-AC20 a failing verify fails the run", "rc=%s %s" % (rc, first(se)))
-# <TAG> must fullmatch v0.3.0 or vX.Y.Z-rcN: no trailing newline, no -rc.N (example: "v0.3.0-rc2\n" and "v0.3.0-rc.2" are refused)
-# release-postverify takes ONLY vX.Y.Z: a release candidate publishes nothing to verify (example: "v0.3.0-rc1" is refused here; -rcN is accepted only by the Check-side guide-plan judge)
-for tg in ("v0.3.0\n", "v0.3.0-rc1", "v0.3.0-rc2", "v1.12.3-rc10", "v0.3.0-rc.2", "v0.3.0-rc", "v0.3", "v0.3.0-RC1"):
-    t, rc, so, se = pva([PV4], env={"RELEASE_TAG": tg}); L_ = calls(t)
-    check(rc != 0 and not L_, "REQ-CHAIN-007 rule 1 release-postverify refuses the tag %r (only vX.Y.Z), nothing runs" % tg, "rc=%s %s" % (rc, first(se)))
-for tg in ("v0.3.0", "v1.2.3"):
-    t, rc, so, se = pva([PV4], env={"RELEASE_TAG": tg})
-    check(rc == 0 and len(calls(t)) == 1, "REQ-CHAIN-007 rule 1 the tag %r fills <TAG>" % tg, "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = pva([PBF, "jq -e '.ok \u00e9' provenance.bundle.json"], assets={"provenance.bundle.json": OK})
-check(rc != 0 and not calls(t) and "Traceback" not in se and "closed grammar" in se,
-      "judge: a letter outside ASCII in a jq filter is a refusal, not a crash", first(se))
-# ---- release-stage.sh (run by release-postverify.sh, before release-assets.sh creates the release): the images' files are staged unconditionally, the evidence folders are named
+# H6: release-stage.sh stages release-upload/ for release-assets, in a tree with no release-postverify file anywhere
+t = full_assets()
+check(not [f_ for _r, _d, fs_ in os.walk(t) for f_ in fs_ if "postverify" in f_],
+      "H6 the release-assets tree holds no release-postverify file")
+rc_s, so_s, se_s = run(t, "release-stage")
+staged_ok = os.path.isdir(os.path.join(t, "release-upload")) and os.path.isdir(os.path.join(t, "release-published"))
+rc, so, se = run(t, "release-assets", creds=["GH_TOKEN"])
+check(rc_s == 0 and staged_ok and rc == 0 and any(l.startswith("gh release upload") for l in log(t)),
+      "H6 release-stage.sh stages release-upload/ and release-assets.sh then publishes it, with no postverify",
+      "rc=%s/%s %s" % (rc_s, rc, first(se_s or se)))
+# ---- release-stage.sh (a plain step before release-assets.sh creates the release): the images' files are staged unconditionally, the evidence folders are named
 for v in ("production", "fips"):
     for rel_ in ("images/%s.full.lock.json" % v, "images/%s-sbom/sbom.json" % v):
         t = full_assets(); os.remove(os.path.join(t, rel_)); rc, so, se = staged_assets(t)
@@ -2312,18 +1682,12 @@ _probe = subprocess.run(["bash", "-c", _pattern.group(0) + '\nfor v in standard 
 check(_probe is not None and _probe.stdout.split("\n")[:-1] == ["standard fscache-0.3.0-r0.apk", "fips fscache-fips-0.3.0-r0.apk"],
       "0710 the patterns of the fixed table match fscache's two variants and do not match fscache-baselayout", _probe.stdout if _probe else "no pattern() line")
 check("baselayout" not in _ra, "0710 release-apks.sh names no base-layout package: the apk is assembled into the images only, it is neither signed nor attached")
-# release-postverify.sh stages first, and does not go on when the stage refuses
-t = tree(); real_verifier(t); seed_manifest(t); rc, so, se = run(t, "release-postverify", env={"GITHUB_REPOSITORY": "fosterstack/cache", "STAGE_FAIL": "1"}, creds=["GH_TOKEN"])
-check(rc != 0 and "release-stage" in se and not calls(t) and os.path.exists(os.path.join(t, "calls.log.stage")), "B-F22 release-postverify runs release-stage.sh first and stops when it refuses: no cosign or gh call follows", "rc=%s %s" % (rc, first(se)))
-t = tree(); real_verifier(t); seed_manifest(t); rc, so, se = run(t, "release-postverify", env={"GITHUB_REPOSITORY": "fosterstack/cache", "REAL_STAGE": "1"}, creds=["GH_TOKEN"])
-check(rc != 0 and first(se).startswith("release-stage:") and not calls(t), "B-F22 release-postverify runs the real release-stage.sh: an empty tree stops at the stage's own refusal", "rc=%s %s" % (rc, first(se)))
 # ---- AC10: no script prints a credential, anywhere ---------------------------------------------------------------------------------------------
 for s, creds in (("release-verify", list(SENT)), ("release-apks", KEY), ("release-publish", REG),
-                 ("release-sign", REG), ("release-assets", ["GH_TOKEN"]), ("release-postverify", ["GH_TOKEN"])):
+                 ("release-sign", REG), ("release-assets", ["GH_TOKEN"])):
     t = full_assets() if s == "release-assets" else vtree() if s == "release-verify" else atree() if s == "release-apks" else signed_released()[0] if s == "release-sign" else stree() if s == "release-publish" else tree()
     if s == "release-sign": shutil.rmtree(os.path.join(t, "release-evidence")); os.remove(os.path.join(t, "dist/checksums.txt")); [os.remove(os.path.join(t, f)) for f in os.listdir(t) if f.startswith("calls.log")]
     if s == "release-assets": run(t, "release-stage")      # the step before it, which staged release-upload/
-    if s == "release-postverify": real_verifier(t); seed_manifest(t)      # a post-publish run needs the manifest to get as far as its commands
     rc, so, se = run(t, s, creds=creds)
     blob = so + se + tree_text(t)
     leaked = [k for k, v in SENT.items() if k != "DOCKERHUB_USERNAME" and v in blob]   # the user name is not a secret

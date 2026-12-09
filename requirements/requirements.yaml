@@ -3569,8 +3569,8 @@ requirements:
       read-back, a final whole-diff review round and names the switch moment. A v* tag is made by hand, not by the chain; the first real run is the
       first release-candidate tag. Release creates no tag. THE WITNESS WRAPPING is the one seam shared with the other stages: every Witness step runs
       through bin/witnessed.sh STEP SCRIPT, except the verify job's release-verify, which runs through bin/witnessed.sh, with the command run as
-      plain `bash SCRIPT ARGS` inside it; the stage file never repeats Witness flags. Release has six such steps (release-verify, release-apks,
-      release-publish, release-sign, release-assets, release-postverify) so that a credential reaches only the step that needs it.
+      plain `bash SCRIPT ARGS` inside it; the stage file never repeats Witness flags. Release has five such steps (release-verify, release-apks,
+      release-publish, release-sign, release-assets) so that a credential reaches only the step that needs it.
       PROPOSED/UNVERIFIED: the script names and command lines of bin/release-*.sh; the tool that re-signs an apk with the stored key (melange sign is
       assumed; cache-3f's apk-tool.py signer reports assembly.rsa.pub, release.rsa.pub or unsigned and is fixed by cache's tests); the copy tool
       (crane, pinned by checksum through bin/install-scanner.sh); the registry-state check before publishing; the artifact names images and apks; the

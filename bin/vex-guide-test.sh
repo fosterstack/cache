@@ -32,7 +32,8 @@ GUIDE_INSPECTOR_COMMAND = ("(set -o pipefail; jq -c '.filters[]' <file> | while 
 GUIDE_GOOGLE_COMMAND = ("jq --arg u \"$IMAGE\" --arg d \"$DIGEST\" '.product_tree.branches |= map(if "
                         "(.product.product_identification_helper.purl | startswith(\"pkg:oci/cache@\" + $d + \"?\")) "
                         "then .name = $u else . end)' <file> > vex-for-my-image.json && "
-                        "gcloud artifacts vulnerabilities load-vex --source=vex-for-my-image.json --uri=\"$IMAGE@$DIGEST\"")
+                        "gcloud artifacts vulnerabilities load-vex --source=vex-for-my-image.json "
+                        "--uri=\"$IMAGE@$DIGEST\"")
 openvex, insp, csaf = ("fosterstack-cache.openvex.json", "fosterstack-cache-v${VER}.inspector-filters.json",
                        "fosterstack-cache-v${VER}.csaf.json")
 # which file, where it lives (the release page of each version)

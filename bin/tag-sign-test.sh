@@ -175,9 +175,10 @@ else bad "prepare wrote no object for the notes holding a BEGIN line (the notes 
 # the notes' free-text lines as patch-decide prints them: a hand-made generated tag (the release tagger, an SSH signature
 # block) around the given notes, read back by `patch-decide.py tag-notes`
 pd_notes() { # NOTES (after the heading line) -> exit code in $pd_rc, stdout in $pd_out, stderr in $pd_err
-  printf 'object %s\ntype commit\ntag v0.3.1\ntagger fosterstack release <release@users.noreply.github.com> 1 +0000\n\n' \
-    "$(printf '%040d' 0)" > "$W/pd.raw"
-  printf 'Patch release v0.3.1\n%s-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n' "$1" >> "$W/pd.raw"
+  printf 'object %s\ntype commit\ntag v0.3.1\n' "$(printf '%040d' 0)" > "$W/pd.raw"
+  printf 'tagger fosterstack release <release@users.noreply.github.com> 1 +0000\n\n' >> "$W/pd.raw"
+  printf 'Patch release v0.3.1\n%s' "$1" >> "$W/pd.raw"
+  printf -- '-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n' >> "$W/pd.raw"
   pd_rc=0; python3 "$root/bin/patch-decide.py" tag-notes < "$W/pd.raw" > "$W/pd.out" 2> "$W/pd.err" || pd_rc=$?
   pd_out=$(cat "$W/pd.out"; echo x); pd_out=${pd_out%x}; pd_err=$(cat "$W/pd.err")
 }

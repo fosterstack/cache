@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Release, last witnessed step (rules 56 and 64): creates the release as a draft, attaches release-upload/ (already
-# staged and verified by release-postverify), compares the stored draft with it, and only then publishes. It never
+# staged by release-stage), compares the stored draft with it, and only then publishes. It never
 # creates, moves or pushes a tag (--verify-tag), and rebuilds and signs nothing.
 set -euo pipefail
 shopt -s nullglob

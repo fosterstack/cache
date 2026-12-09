@@ -56,7 +56,11 @@ if [ -n "$kb" ] && ! grep -rqF -- "$kb" "$wl/witness-apk" "$wl/out.log"; then ok
 wrun apk fail
 if [ "$wl_rc" = 3 ] && [ -z "$(ls -A "$wl/tmp")" ]; then ok "WIT2 a failing Witness run keeps its exit status (3) and the key is still destroyed"; else bad "WIT2 failure case: rc=$wl_rc, temp: $(ls -A "$wl/tmp" | tr '\n' ' ')"; fi
 wrun release-nonsense ok
-if [ "$wl_rc" = 2 ] && [ ! -e "$wl/keep/argv" ]; then ok "WIT2 a step outside the nine (release-nonsense) is refused with exit 2 before anything runs"; else bad "WIT2 release-nonsense was not refused (rc=$wl_rc)"; fi
+if [ "$wl_rc" = 2 ] && [ ! -e "$wl/keep/argv" ]; then
+  ok "WIT2 a step outside the nine (release-nonsense) is refused with exit 2 before anything runs"
+else
+  bad "WIT2 release-nonsense was not refused (rc=$wl_rc)"
+fi
 # a TERM signal while Witness runs: the trap destroys the key directory
 wclean
 ( cd "$wl" && env -i PATH="$wl/stub:$PATH" HOME="$wl" RUNNER_TEMP="$wl/tmp" STUB_KEEP="$wl/keep" STUB_MODE=sleep bash bin/witnessed.sh apk true > "$wl/sig.log" 2>&1 ) &

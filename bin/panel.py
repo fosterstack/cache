@@ -195,7 +195,6 @@ def _cdx_findings(doc, comps, inspector=False):
             # Grype writes its CISA KEV listing as a rating (source 'CISA KEV Catalog', method other, justification
             # 'Listed in CISA KEV'): that is the known-exploited marker, not a severity; its 'Negligible' is
             # CycloneDX 'none'.
-            # marker, not a severity; its 'Negligible' is CycloneDX 'none'
             rts = [r for r in v.get("ratings") or [] if isinstance(r, dict)]
             is_kev = lambda r: (r.get("method") == "other" and r.get("justification") == "Listed in CISA KEV"
                                 and isinstance(r.get("source"), dict) and r["source"].get("name") == "CISA KEV Catalog")
