@@ -174,8 +174,7 @@ def is_p256_spki(der):
     return len(der) == n + 65 and der.startswith(P256_SPKI_PREFIX) and der[n] == 4
 
 
-# SubjectPublicKeyInfo of an RSA-4096 key with exponent 65537, up to its modulus (512 bytes, high bit set) and the
-# exponent
+# SubjectPublicKeyInfo of an RSA-4096 key with exponent 65537, up to its modulus (512 bytes, high bit set)
 RSA4096_SPKI_PREFIX = bytes.fromhex("30820222300d06092a864886f70d01010105000382020f003082020a0282020100")
 RSA4096_SPKI_SUFFIX = bytes.fromhex("0203010001")
 
@@ -237,7 +236,6 @@ def policy_make(template, tag, ref):
     rekor_text = rekor_pin(os.path.join(pol_dir, "sigstore-trust.json"), os.path.join(pol_dir, "rekor.pub"))
     name = (tag or ref or "").removeprefix("refs/tags/")
     if name == "v0.0.0" or name.startswith("v0.0.0-"):
-        # no policy, hence no Sign or Release, can exist for a snapshot version (REQ-CHAIN-004-AC15)
         refuse("policy", "snapshot version")
     if tag and ref:
         # a hotfix start is a dispatch on main: the run's ref is main's, the tag is the one Release makes
@@ -557,7 +555,6 @@ def verify_record(pol, stage, rec_path, tmp, rekor_path=None):
     check_rekor(pol, stage, rekor_path or rekor_entries_path(rec_path, None), payload, sig,
                 public_key_der(release_key_pem(stage, pol)))
     if isinstance(stmt, dict) and stmt.get("predicateType") == COLL:
-        # REQ-CHAIN-004-AC8: no token variable or value in a verified Witness collection
         chain_items.check_record_env(stage, dsse, payload)
     return stmt, payload, dsse
 
@@ -565,22 +562,16 @@ def verify_record(pol, stage, rec_path, tmp, rekor_path=None):
 # ---- Rekor (v1 log, the DSSE entry kind kms-sign posts) ------------------------------------------------------------
 # Ratify B (owner, Oct 29): every signature by the KMS release key keeps its Rekor entry, and Release refuses a
 # signature without one.
-# An entry is a protobuf-JSON TransparencyLogEntry as it sits in a Sigstore bundle's tlogEntries (logIndex and
-# integratedTime are
-# decimal strings; logId.keyId and canonicalizedBody are base64; inclusionPromise.signedEntryTimestamp is the log's
-# signature).
+# An entry is a protobuf-JSON TransparencyLogEntry as in a Sigstore bundle's tlogEntries (logIndex, integratedTime:
+# decimal strings; logId.keyId, canonicalizedBody: base64; inclusionPromise.signedEntryTimestamp: the log's signature).
 # Its body is a Rekor `dsse` 0.0.1 entry:
 # {"apiVersion","kind":"dsse","spec":{"envelopeHash","payloadHash","signatures":[{"signature","verifier"}]}}.
 # Read 2026-12-09 at sigstore/rekor v1.5.3, pkg/types/dsse/v0.0.1/entry.go:342-351 and Canonicalize (:371-393): the
 # canonical body carries payloadHash (sha256 of the decoded payload) and envelopeHash (sha256 of the posted envelope).
-# For a key signature the verifier is the base64 PEM of the PUBLIC KEY, so the entry is bound to the manifest's KMS key,
-# not to a
-# certificate. The signed entry timestamp is the log's ECDSA signature over the canonical JSON {body, integratedTime,
-# logID, logIndex}.
-# The entry must also be IN the log: its inclusionProof (RFC 9162 audit path to the root) and the checkpoint signed by
-# the same key are checked.
-# No time in the entry is trusted: the log's signature over it is checked, and the integrated time is not compared with
-# anything.
+# For a key signature the verifier is the base64 PEM of the PUBLIC KEY: the entry is bound to the manifest's KMS key.
+# The signed entry timestamp is the log's ECDSA signature over the canonical JSON {body, integratedTime, ...}.
+# The entry must also be IN the log: its inclusionProof and the checkpoint signed by the same key are checked.
+# No time in the entry is trusted: the log's signature over it is checked; the integrated time is compared with nothing.
 
 
 def is_canonical_decimal(v):
@@ -901,9 +892,7 @@ def cmd_stage_start(a):
 
 
 # ---- Release's two refuse-only bindings (PR 4; advisor read-back verifier-bindings)
-# -------------------------------------------------------
-# Both are new commands run by Release's first witnessed step only. They add refusals and change no existing
-# subcommand, pin or message.
+# Both are new commands run by Release's first witnessed step only; they add refusals and change nothing else.
 ITEMS_PRODUCT = "https://witness.dev/attestations/product/v0.1/file:items.json"
 
 
@@ -1124,8 +1113,7 @@ def bundle_to_outputs(bun, out_dir, name="provenance", expect_payload=None):
                            "missing or "
                            "empty): Release refuses a signature without one")
     except (KeyError, IndexError, TypeError, ValueError, AttributeError) as ex:
-        # a malformed bundle is a refusal, never a traceback (property e); the field named is the one that
-        # was missing or wrong
+        # a malformed bundle is a refusal, never a traceback (property e)
         refuse("sign", "the bundle kms-sign wrote is malformed: envelope field %s (%s)" % (ex, type(ex).__name__))
     with open(os.path.join(out_dir, name + ".json"), "w") as f:
         json.dump(envelope, f)
@@ -1134,13 +1122,10 @@ def bundle_to_outputs(bun, out_dir, name="provenance", expect_payload=None):
 
 
 
-# --- kms-sign: the apk signature (KA-1). The algorithm is named on every call, never "the first one the key lists"
-# (the owner, Nov 1):
-# the aws CLI does the signing and this module posts the one Rekor entry itself. The name of the algorithm is written
-# here and nowhere else.
+# --- kms-sign (KA-1): the algorithm is named on every call, never "the first one the key lists" (owner, Nov 1).
+# The name of the algorithm is written here and nowhere else.
 RELEASE_SIGNING_ALGORITHM = "RSASSA_PKCS1_V1_5_SHA_256"
-# the major of the aws CLI: the callers hand kms-sign the runner's own aws CLI; this major check is the only version
-# line
+# the aws CLI major: the callers hand kms-sign the runner's own aws CLI; this is the only version check
 AWS_CLI_MAJOR = "2"
 
 
@@ -1274,8 +1259,7 @@ def kms_aws(aws, argv, who="kms-sign"):
     except (OSError, subprocess.SubprocessError) as ex:
         kms_refuse("cannot run the aws CLI %s (%s)" % (aws, type(ex).__name__), who)
     if r.returncode != 0:
-        # never the stderr text: an AccessDenied message names the assumed-role ARN, and the Witness record
-        # keeps stderr (the error code is enough to act on)
+        # never the stderr text: an AccessDenied message names the assumed-role ARN (the error code is enough)
         text, code = (r.stderr or "") + (r.stdout or ""), ""
         k = text.find("An error occurred (")
         if k >= 0:
@@ -1329,7 +1313,6 @@ def rekor_get_existing(base, location):
             with rekor_open(urllib.request.Request(url, method="GET", headers={"Accept": "application/json"})) as resp:
                 code, raw = resp.status, resp.read(1 << 20)
             doc = strict_json(raw)
-        # the same rule as the POST: a 429 or a 5xx is retried, any other status (a 3xx included) fails at once
         except urllib.error.HTTPError as ex:
             if ex.code != 429 and ex.code < 500:
                 kms_refuse("Rekor's existing entry could not be fetched (%s, status %d)" % (type(ex).__name__, ex.code))
@@ -1675,8 +1658,7 @@ def kms_sign(statement_path, out_record, signing_config, aws, public_key, bundle
     out_dir, base = os.path.split(out_record)
     stem = base[:-len(".json")] if base.endswith(".json") else base
     entries = os.path.join(out_dir, stem + ".rekor.json")
-    # both paths are checked before KMS is asked: lexists, so a symlink or a directory counts as taken and is
-    # never followed or written through
+    # both paths are checked before KMS is asked: lexists counts a symlink or a directory as taken
     if os.path.lexists(out_record):
         refuse("sign", "the record %s exists: a signed record is never overwritten" % os.path.basename(out_record))
     if os.path.lexists(entries):
@@ -1698,9 +1680,8 @@ def kms_sign(statement_path, out_record, signing_config, aws, public_key, bundle
             record_bytes = f.read()
         with open(os.path.join(tmp, stem + ".rekor.json"), "rb") as f:
             entries_bytes = f.read()
-        # the entries file first and the record last: the record is the commit point, so a failure leaves no
-        # record; each file is created
-        # exclusively and never through a link, and what this call made is removed when a later write fails
+        # the entries file first, the record last: the record is the commit point, so a failure leaves no record;
+        # each file is created exclusively, never through a link; what this call made is removed on a later failure
         made = []
         try:
             for path, data in ((entries, entries_bytes), (out_record, record_bytes)):
@@ -1823,8 +1804,7 @@ def cmd_sign(a):
             remove_own_out(a.out)   # a failed sign leaves no provenance behind (001-AC2)
             refuse("sign", bad.reason)
         except Exception as ex:
-            # anything else in the self-check (openssl failing, a file that cannot be written) is a
-            # refusal too, never a traceback
+            # anything else in the self-check is a refusal too, never a traceback
             remove_own_out(a.out)
             refuse("sign", "the check of the provenance Sign wrote could not run: %s" % str(ex)[:200])
     print("ok")
@@ -2084,19 +2064,16 @@ def build_parser():
     v.add_argument("--policy", required=True)
     v.add_argument("--stage", required=True)
     v.add_argument("--record", required=True)
-    # the Rekor entries file of a provenance or a release policy (provenance.rekor.json)
     v.add_argument("--rekor-entries", dest="rekor_entries")
     s = sub.add_parser("sign")
     s.add_argument("--check", action="store_true")
     s.add_argument("--aws", required=True)      # the aws CLI the KA-0 guard asks and kms-sign runs
-    # the release public key (PEM) kms-sign compares with the KMS key and the Rekor entry carries
     s.add_argument("--public-key", required=True)
     s.add_argument("--out", required=True)
     s.add_argument("--items", required=True)    # the items.json Build's record holds (the SBOM byproducts)
     s.add_argument("--digests", required=True)
     s.add_argument("--build-record", required=True)
     which = s.add_mutually_exclusive_group(required=True)
-    # the committed release-policy template: the policy is made here from the run's ref and RELEASE_TAG
     which.add_argument("--template")
     which.add_argument("--policy")     # a finished policy
     sg = sub.add_parser("sign-record")
@@ -2112,25 +2089,17 @@ def build_parser():
     kc.add_argument("--aws")
     ks = sub.add_parser("kms-sign")
     ks.add_argument("--key-ref", required=True)       # awskms:///<key>
-    # the sha256 of the signed bytes, 64 lowercase hex (the digest kind: with --out)
     ks.add_argument("--digest")
     ks.add_argument("--out")                          # the raw signature, created exclusively (the digest kind)
-    # the DSSE kind: the statement file whose bytes are the payload verbatim (no --digest, no --out)
     ks.add_argument("--dsse-statement")
     ks.add_argument("--aws", required=True)           # the aws CLI at its fixed path (the caller's fixed location)
-    # the signing config naming the Rekor v1 (the Rekor key pinned beside it judges the answer)
     ks.add_argument("--signing-config", required=True)
-    # the release public key (PEM): the Rekor entry carries it and, before any Sign or POST, its DER must equal
-    # the key KMS answers (KA-2)
     ks.add_argument("--public-key", required=True)
-    # the v0.3 bundle to write, created exclusively, with the one Rekor entry (required, checked with the kind's
-    # other options)
     ks.add_argument("--bundle")
     bk = sub.add_parser("bundle-check")
     bk.add_argument("--bundle", required=True)        # <apk>.bundle written by kms-sign
     bk.add_argument("--digest", required=True)        # the sha256 of the signed bytes, 64 lowercase hex
     bk.add_argument("--public-key", required=True)    # build/keys/release.rsa.pub
-    # the signed entry timestamp and the inclusion proof are checked against the Rekor key pinned beside it
     bk.add_argument("--signing-config", required=True)
     sr = sub.add_parser("sign-records")
     sr.add_argument("--stage", required=True, choices=sorted(SR_STEPS))

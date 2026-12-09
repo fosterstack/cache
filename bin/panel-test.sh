@@ -779,7 +779,6 @@ check("AC19: that Scout-only covered finding is listed in vex_covered with scann
 novex_ = os.path.join(tempfile.mkdtemp(), "novex.json"); json.dump({"@context": "x", "statements": []}, open(novex_, "w"))
 rc_, o_ = cli(["tally", "--in", d_, "--vex", novex_] + GATE + ["--out", tempfile.mkdtemp()])
 check("AC19: the same Scout-only finding with a VEX that does not cover it -> exit 1 with --gate", rc_ == 1 and "Traceback" not in o_, (rc_, o_[-200:]))
-# --- AC19: a finding is covered when its id or any alias is covered (Scout lists a GHSA first and the CVE second)
 def alias_vex(name, pkg, vid, ver="1.37.0"):
     f = os.path.join(tempfile.mkdtemp(), "alias.json")
     json.dump({"@context": "x", "statements": [{"vulnerability": {"name": vid}, "status": "not_affected",
@@ -815,7 +814,6 @@ for scanner in ("scout", "inspector"):
     got = alias_gate(scanner, [GHSA, CVE], alias_vex("d", "busybox", GHSA))
     check("AC19: a %s statement under the first id still covers it (exit 0, once)" % scanner,
           got == (0, [GHSA], []), got)
-# Google's reader gives no aliases (a finding has the one id it reported): nothing to test there
 # --- REQ-REL-017-AC19: what the gate prints. A not-counted image names the scanners that did not run on it; every
 # blocking
 # finding is one `::error::<id> <package>@<version> <image>` line; the daily run's quorum wording stays.

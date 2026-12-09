@@ -1,16 +1,14 @@
 #!/usr/bin/env bash
 # Release, its own step before release-assets (rules 56 and 64): gathers the evidence the GitHub release will carry in
 # release-upload/ and copies it to release-published/. It holds no credential and creates and uploads nothing
-# (release-assets does, after it). The apks of the two architectures, and the SBOMs and
-# lock files of the two images, have the same file names, so each is staged under its architecture's or
-# variant's name.
+# (release-assets does, after it). The apks of the two architectures, and the SBOMs and lock files of the two images,
+# have the same file names, so each is staged under its architecture's or variant's name.
 set -euo pipefail
 shopt -s nullglob
 rel="$RELEASE_TAG"
 # Round 1 B3: what is attached is what Build recorded and the list is complete, checked before anything is staged.
-# The four Linux archives are exactly Build's (digests.json items archive-linux-ARCH and archive-fips-linux-ARCH
-# name the sha256 of fscache_VER_linux_ARCH.tar.gz and fscache-fips_VER_linux_ARCH.tar.gz); both architectures
-# have an apk.
+# The four Linux archives are exactly Build's (the sha256 of fscache_VER_linux_ARCH.tar.gz and
+# fscache-fips_VER_linux_ARCH.tar.gz in digests.json); both architectures have an apk.
 for arch in x86_64 aarch64; do
   std=(release-apks/$arch/fscache-[0-9]*.apk)
   fips=(release-apks/$arch/fscache-fips-*.apk)

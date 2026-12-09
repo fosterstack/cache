@@ -110,7 +110,6 @@ def purl_name_version(purl):
 
 
 _NOCTL = r"[^\s\x00-\x1f\x7f"
-# accepts pkg:deb/debian/libc@2.36?arch=amd64&distro=debian-12#sub; refuses pkg:deb/debian/libc@ and pkg:deb/x?arch=
 _PURL_RE = re.compile(
     r"pkg:[a-z][a-z0-9.+-]*/" + _NOCTL + r"?#@]+(@" + _NOCTL + r"?#]+)?"                  # type/namespace/name@version
     r"(\?[A-Za-z][A-Za-z0-9._-]*=" + _NOCTL + r"&#]+"
@@ -176,8 +175,6 @@ def _cdx_findings(doc, comps, inspector=False):
     out = []
     for v in doc.get("vulnerabilities") or []:
         affects = v.get("affects") or []
-        # a vulnerability nobody can attribute (no affects, or an entry that is no object) is an incomplete report:
-        # did not run, never silence
         if not affects or not all(isinstance(a, dict) for a in affects):
             raise ValueError("vulnerability %s has no usable affects list: the report is incomplete"
                              % (v.get("id") or "?"))
@@ -192,18 +189,15 @@ def _cdx_findings(doc, comps, inspector=False):
             if name == "?":   # the component has neither a package URL nor a name: still a finding nobody can attribute
                 raise ValueError("vulnerability %s affects the component %r, which has neither a package URL "
                                  "nor a name: the report is incomplete" % (v.get("id") or "?", a.get("ref")))
-            # Grype writes its CISA KEV listing as a rating (source 'CISA KEV Catalog', method other, justification
-            # 'Listed in CISA KEV'): that is the known-exploited marker, not a severity; its 'Negligible' is
-            # CycloneDX 'none'.
+            # Grype writes its CISA KEV listing as a rating (source 'CISA KEV Catalog'): the known-exploited marker,
+            # not a severity; its 'Negligible' is CycloneDX 'none'
             rts = [r for r in v.get("ratings") or [] if isinstance(r, dict)]
             is_kev = lambda r: (r.get("method") == "other" and r.get("justification") == "Listed in CISA KEV"
                                 and isinstance(r.get("source"), dict) and r["source"].get("name") == "CISA KEV Catalog")
-            # (is_kev matches Grype v0.118.0's emitter, grype/presenter/cyclonedx/vulnerability.go)
             word = lambda r: (r.get("severity").strip().lower() if isinstance(r.get("severity"), str) else None)
             sev = _top((norm_severity(r.get("severity")) or ("negligible" if word(r) == "none" else None))
                        for r in rts if not is_kev(r))
-            # CycloneDX 'unaffected' versions say which versions are not affected, not that one contains the fix:
-            # no fixed version from them.
+            # CycloneDX 'unaffected' versions say which versions are not affected, not that one has the fix
             # Inspector documents its own properties: the fixed version per affected component and the CISA KEV date.
             fixed, kev = None, any(is_kev(r) for r in rts)
             if inspector:
@@ -274,7 +268,6 @@ def read_google(d):
             out.append((vid, p.get("affectedPackage") or "?", (p.get("affectedVersion") or {}).get("fullName") or "",
                         None,
                         _extra(norm_severity(p.get("effectiveSeverity")) or norm_severity(x.get("severity")),
-                               # (the package-level severity wins)
                                (p.get("fixedVersion") or {}).get("fullName"), (), vid,
                                isinstance(x.get("risk"), dict) and "cisaKev" in x["risk"])))
     return len(pkgs), out
@@ -318,8 +311,7 @@ def render_issue(reported):
     return "\n".join(lines) + "\n"
 
 
-# a scanner's diagnostics its job writes beside the results (Scout's raw attestation reports): read by nobody here,
-# allowed so the real artifact is not refused
+# a scanner's diagnostics its job writes (Scout's raw attestation reports): read by nobody here, allowed, not refused
 DIAG = {"scout": {"scout-diag"}}
 
 

@@ -279,10 +279,11 @@ def _scopes(statement, digests, meta=None):
 
 def _whole_purl(sid):
     """The purl as one name of hex digits: the gate keeps only a name's last path segment, lowercased, so two purls
-    share a key only when they are the same purl (a Go name has no case in a purl)."""
+    share a key only when they are the same purl (a Go module path has no case in a purl, its version does)."""
     s = urllib.parse.unquote(sid).split("?", 1)[0].split("#", 1)[0]
     if s.startswith("pkg:golang/"):
-        s = s.lower()
+        path, at, version = s.partition("@")
+        s = path.lower() + at + version
     return "pkg:" + s.encode("utf-8", "surrogatepass").hex()
 
 

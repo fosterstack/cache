@@ -23,7 +23,6 @@
 # Real formats this models (Modelled on, read-only clones):
 #   Witness collection: predicateType https://witness.testifysec.com/attestation-collection/v0.1 inside a Statement
 #     _type https://in-toto.io/Statement/v0.1 (in-toto-witness docs/tutorials/artifact-policy.md:60-70). Statement v1 is accepted too.
-#   Signed policy payloadType https://witness.testifysec.com/policy/v0.1: no record type, refused as not allowed.
 #   SLSA provenance: https://slsa.dev/provenance/v1, Statement v1 (in-toto-attestation spec/predicates/provenance.md:3). Only v1 is allowed.
 #
 # THE CLI THIS TEST ASSUMES (the implementer matches it; anything else is a change to this header first):
@@ -268,7 +267,6 @@ def record(name, ptype, subjects, key="rel", signed=True, stmt="v1", dsse=DSSE, 
                     "material": [wrong, nm(P + "material/v0.1/file:digests.json"), subj[1]],
                     # the right file name but its digest set has only a gitoid, no sha256 key
                     "gitoidonly": [dict(subj[0], digest={k: v for k, v in subj[0]["digest"].items() if k != "sha256"}), subj[1]]}[coll_variant]
-        # the environment attestor records GITHUB_REF (witnessed.sh runs it); the verifier binds the collection to the policy's ref by it
         env_att = coll_env if coll_env is not None else [{"os": "linux", "variables": {"GITHUB_REF": coll_ref or ref}}]
         if not coll_variant:
             idata = open(p("items.json"), "rb").read()
@@ -327,7 +325,6 @@ FMT = {"foobar": {"foo": "bar"}, "sha512": dict(D, apk="sha512:" + "c" * 128), "
        "newlinename": {"image-production\n": D["image-production"], "image-fips": D["image-fips"], "apk": D["apk"]},
        "unicodename": {"imag\u00e9-production": D["image-production"], "image-fips": D["image-fips"], "apk": D["apk"]},
        "unicodehex": dict(D, apk="sha256:" + "\u0663" * 64), "fullwidthhex": dict(D, apk="sha256:" + "\uff41" * 64),
-       # the prefix: no prefix, no hex, an upper-case prefix, and a 64 hex digest with the other prefixes
        "nopfx": dict(D, apk="c" * 64), "nohex": dict(D, apk="sha256:"), "upperpfx": dict(D, apk="SHA256:" + "c" * 64),
        "sha1pfx": dict(D, apk="sha1:" + "c" * 64)}
 for k, v in FMT.items(): dj("digests-%s.json" % k, v)
@@ -378,9 +375,6 @@ RK_ENTRY = {   # name: (what is wrong, builder)
     "itnum": ("an integrated time spelled as a number", _mut(_edit(["integratedTime"], 1761800000))), "itfloat": ("an integrated time spelled as a float", _mut(_edit(["integratedTime"], 1761800000.0))),
     "itplus": ("an integrated time spelled with a plus", _mut(_edit(["integratedTime"], "+1761800000"))), "itzero": ("an integrated time with a leading zero", _mut(_edit(["integratedTime"], "01761800000"))),
 }
-# the canonical decimal strings of an entry (logIndex, integratedTime, proof logIndex and treeSize): 0 and 7 are
-# accepted (cd_ok_*); 07, +7, " 7", 7.0, "" and the Arabic-Indic digit three are refused wherever they stand
-# (cd_<field>_<kind>)
 CD_FIELDS = {"idx": (["logIndex"], "7"), "it": (["integratedTime"], "1761800000"),
              "pidx": (["inclusionProof", "logIndex"], "2"), "psize": (["inclusionProof", "treeSize"], "5")}
 CD_SPELL = {"lead0": lambda v: "0" + v, "plus": lambda v: "+" + v, "space": lambda v: " " + v,
@@ -389,8 +383,6 @@ def _cd(field, kind):
     path, real = CD_FIELDS[field]
     spelled = CD_SPELL[kind](real)
     def go(payload, sig):
-        # int() reads the first four spellings of the outer fields, so the log signs them as they are:
-        # only the spelling is wrong
         if field in ("idx", "it") and kind not in ("dot", "empty"):
             return rekor_entry(payload, sig, **{"index" if field == "idx" else "itime": spelled})
         e = rekor_entry(payload, sig); _edit(path, spelled)(e); return e
@@ -416,8 +408,6 @@ RK_FILE = {    # the entries file itself
     "none": ("no entries file at all", lambda pl, sg: None),
 }
 for _n, (_, _f) in list(RK_ENTRY.items()) + list(RK_FILE.items()): _rv(_n, _f)
-# H2: one more damaged entry per check of check_rekor and check_rekor_entry, so a merge that drops one is seen
-# (cases h2_*)
 RDER = sh("openssl", "pkey", "-pubin", "-in", p("rekor.pub"), "-outform", "DER")
 PEMR = open(p("rel.pub")).read()
 RELDER64 = b64(sh("openssl", "pkey", "-pubin", "-in", p("rel.pub"), "-outform", "DER"))
@@ -778,8 +768,6 @@ SUBJ_BAD = {"absent": None, "null": "NULL", "num": 17, "dict": {}, "strlist": ["
             "upper": [dict(_G, digest={"sha256": "A" * 64})], "nothex": [dict(_G, digest={"sha256": "g" * 64})], "sha1len": [dict(_G, digest={"sha1": "a" * 64})],
             "sha512len": [dict(_G, digest={"sha512": "a" * 64})], "algupper": [dict(_G, digest={"SHA256": "a" * 64})], "algempty": [dict(_G, digest={"": "a" * 64})],
             "second": [_G, {"name": "x"}],
-            # the length of each algorithm, upper case, and digits and letters that are not ASCII
-            # (Arabic-Indic three, full-width a)
             "sha1short": [dict(_G, digest={"sha1": "a" * 39})], "sha1long": [dict(_G, digest={"sha1": "a" * 41})],
             "sha1upper": [dict(_G, digest={"sha1": "A" * 40})], "sha384short": [dict(_G, digest={"sha384": "a" * 95})],
             "sha384long": [dict(_G, digest={"sha384": "a" * 97})],
@@ -1530,7 +1518,6 @@ GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 GITHUB_RUN_ID="" expect_refu
 [ ! -e "$work/sd/r1a-noid" ] && ok "R1a r1a-noid: no output folder was made" || bad "R1a r1a-noid: an output folder exists"
 GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 GITHUB_RUN_ID=42a expect_refuse "R1a a GITHUB_RUN_ID that is not digits is refused by sign, naming it" "github_run_id" $(SGN r1a-badid)
 [ ! -e "$work/sd/r1a-badid" ] && ok "R1a r1a-badid: no output folder was made" || bad "R1a r1a-badid: an output folder exists"
-# CD: the commit is 40 lowercase hex and the run id is digits only (ASCII 0-9), whatever way the checks are written
 CD_UNI=$(python3 -c 'print("\u0663")'); CD_WIDE=$(python3 -c 'print("\uff41")'); CD_DIG=$(python3 -c 'print("\uff11")')
 CD_UNI40=$(python3 -c 'print("\u0663" * 40)')
 for _c in short:0123456789abcdef0123456789abcdef0123456 long:0123456789abcdef0123456789abcdef012345678 \
@@ -1657,7 +1644,6 @@ GITHUB_REF= GITHUB_EVENT_NAME=push expect_refuse "001-AC2 template mode with no 
 # record
 TPR() { echo sign --check --items "$work/items.json" --build-record "$work/$1.json" --template "$work/template.json" \
   --digests "$work/digests.json" --out "$work/sd/$2"; }
-# CBR <record> [digests]: the sign --check arguments but the policy, each with an output folder of its own
 CBR() { echo sign --check --items "$work/items.json" --out "$work/sd/cbr-$RANDOM$RANDOM" \
   --digests "$work/${2:-digests}.json" --build-record "$work/$1.json"; }
 for t in v0.3.0-RC1 v0.3.0-rc v0.3.0-rc1x v0.3.0-rc.1 v0.3.0rc1 v0.3.0-rc1-rc1 v0.3.0-1rc1 v0.3.0-rc-1 v0.3-rc1; do
@@ -1725,7 +1711,6 @@ for t in 0.3.0 v0.3 v0.3.0x V0.3.0; do
     "001-AC2 a dispatch on main with the malformed RELEASE_TAG '$t' is refused" "" \
     $(TPR build_coll_main dm-${#t}-$RANDOM)
 done
-# the grammar of RELEASE_TAG is vX.Y.Z of plain decimal numbers with no leading zero (the dispatch on main names it)
 GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch RELEASE_TAG=v10.20.30 expect_ok \
   "CD sign: a dispatch on main with RELEASE_TAG v10.20.30 makes the policy and signs" $(TPR build_coll_main cd-tag-ok)
 GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch RELEASE_TAG=v0.0.0 expect_refuse \
@@ -1875,7 +1860,6 @@ expect_ok     "N-2 control: sign <- build is a pair" $(ST sign build) $(rec buil
 # a malformed statement is a refusal with a name, not a traceback
 expect_refuse "SF3 a collection whose subject list holds non-subjects is refused with a 'refused at' line" \
   "subjects|malformed" $(ST sign build) $(rec build_badsubj) --digests "$work/digests.json"
-# sign --check refuses (KMS Sign never asked) what the removed check-build-record subcommand refused
 expect_refuse "sign --check refuses a digest list Build did not attest: names digest" "digest" \
   $(CBR build_coll digests-other) --policy "$work/policy.json"
 expect_refuse "sign --check refuses attested digests of the wrong format: names format" "format" \
@@ -2005,7 +1989,6 @@ builtins.open = real_open
 assert len(opened) == 1, "digest file opened %d times" % len(opened)
 assert obj == json.load(open(w + "/digests.json")), "the digest object does not match the attested file"
 PY
-# the REAL record: test-evidence/witness-real/build-collection.real.txt was written by the pinned Witness 0.12.0 (bin/witnessed.sh, step build, GITHUB_REF refs/tags/v0.3.0);
 # its environment attestor is the real shape, and the tag binding (collection_ref) and the variables guard (environment_ref) are run against it
 python3 - "$root" 2>&1 <<'PY' && ok "004-AC1 the environment attestor of a real Witness record binds the tag: it passes at its own ref, is refused at another, and variables that are not an object give a refusal, never a traceback" || bad "004-AC1 real Witness record: tag binding"
 import base64, importlib.util, json, sys
@@ -2092,8 +2075,6 @@ rc=0; run sign --check --items "$work/items.json" --build-record "$work/build_co
   --policy "$work/policy.json" --digests "$work/digests.json" --out "$work/sd/f1-control" || rc=$?
 [ "$rc" = 0 ] && [ -s "$work/sd/f1-control/provenance.json" ] && ok "F1 control: the honest fakes (KMS signs the statement Sign built, Rekor answers for it) are accepted and the provenance is written" || bad "F1 control: the honest sign failed (exit $rc; $(head -c 200 "$work/err" | tr '\n' ' '))"
 [ "$POSTSIGN" = 14 ] && ok "F1/I1 control: KMS WAS asked to sign in each of the four cases above" || bad "F1/I1 KMS was asked to sign in only $((POSTSIGN - 10)) of the four cases"
-# H1: Rekor v1.5.3 writes spec.envelopeHash (sha256 of the posted envelope text); a body with a wrong
-# envelopeHash, or with none, is refused
 expect_postsign_refuse "H1 a Rekor entry with a wrong envelopeHash is refused" "another envelope" wrongenv reason
 expect_postsign_refuse "H1 a Rekor entry body with no envelopeHash is refused" "no readable dsse body" noenv reason
 
@@ -2138,7 +2119,6 @@ expect_refuse "S3 a signed payload holding NaN is refused (not JSON)" "predicate
 expect_refuse "S3 an envelope holding Infinity is refused" "envelope" verify $(V) --stage sign $(rec sign_envinf)
 sed 's/^{/{"nan": NaN, /' "$work/policy.json" > "$work/policy-nan.json"
 expect_refuse "S3 a policy holding NaN is refused" "policy" verify --policy "$work/policy-nan.json" --stage sign $(rec sign_prov)
-# S4 (001-AC1, the Sign job installs only cosign): the Sign path runs without PyYAML
 mkdir -p "$work/noyaml"; printf 'raise ImportError("no PyYAML here (test stub)")\n' > "$work/noyaml/yaml.py"
 rc=0; PYTHONPATH="$work/noyaml" "$PY3" -S "$cv" --help > /dev/null 2> "$work/err" || rc=$?
 [ "$rc" = 0 ] && ! crashed && ok "S4 python3 -S chain-verify.py --help works with PyYAML unimportable" || bad "S4 --help needs PyYAML (exit $rc; $(head -c 200 "$work/err" | tr '\n' ' '))"
@@ -2440,8 +2420,6 @@ expect_ok "002-AC3 provenance with a matching, correctly signed Rekor entry (inc
 for k in idx_edit it_edit set_garbage set_star keyid_nl body_nl body_dupkey body_nan verifier_junk verifier_nl hashedrekord other_payload other_sig other_key no_proof bad_checkpoint idxnum idxplus idxspace idxzero itnum itfloat itplus itzero utf16 nan inf big nbig ent_int ent_str ent_null ent_dict ent_nondict ent_empty; do
   expect_refuse "002-AC3 verify: a provenance whose Rekor entry file is damaged ($k, see RK_ENTRY and RK_FILE in the fixtures) is refused" "rekor" verify $(V) --stage sign $(rec sign_prov_rk_$k)
 done
-# canonical decimal strings: 0 and 7 are accepted, and 07, +7, " 7", 7.0, "" and an Arabic-Indic digit are refused
-# in the log index, the integrated time, the proof's leaf index and the proof's tree size
 for k in a b c; do
   expect_ok "CD verify: the entry cd_ok_$k (canonical decimals: 0, 7, 100, 1000) is accepted" \
     verify $(V) --stage sign $(rec sign_prov_rk_cd_ok_$k)
@@ -2581,11 +2559,6 @@ if len(hits) != 1 or not re.fullmatch(r'OPENSSL = "/[A-Za-z0-9_./+-]+"  # TEST-S
 if "environ" in text:
     sys.exit("chain_common.py reads the environment")
 PY
-# ---- H2: every refusal path of the repeated checks of bin/chain-verify.py, one case each, so a merge of those
-# checks that drops a refusal is seen (the entry checks of both sides, the key-file reads, kms-sign's refusals,
-# policy make, key-ref-check).
-# F1/F2, verify side: a provenance whose Rekor entry is damaged one way each; the reason is pinned exactly
-# (the fixtures are RK_ENTRY and RK_H2 above; first-candidate order is pinned by the two_bad* files)
 while IFS== read -r k w; do
   expect_refuse "H2 F1/F2 verify: the entry '$k' is refused: $w" "$w" \
     verify $(V) --stage sign $(rec "sign_prov_rk_$k")
@@ -2630,14 +2603,10 @@ idxnum=rekor entry is malformed (logindex 7 is not a canonical decimal string)
 h2_two_badbad=rekor entry body is for another signature than this record's
 h2_two_badbad2=rekor entry body is for another key than the manifest's release key
 TBL
-# accepted today: a verifier PEM with whitespace around it (blank line first, CRLF, no final newline, 32-column
-# lines) and a file in which one entry out of two is good; a verifier with spaces in front of BEGIN, text around
-# it or two blocks is refused above
 for k in ver_lead_nl ver_trail_nl ver_nonl ver_crlf ver_wrap32 two_badgood two_goodbad; do
   expect_ok "H2 F1/F4 verify: the entry '$k' is accepted (one verifier PEM, whitespace around it allowed)" \
     verify $(V) --stage sign $(rec "sign_prov_rk_h2_$k")
 done
-# the same entry checks through stage-start (Release starting from Sign's record)
 expect_refuse "H2 F2 stage-start: a garbage signed entry timestamp is refused" \
   "the signed entry timestamp does not verify" $(ST release sign) $(rec sign_prov_rk_set_garbage) \
   --digests "$work/digests.json"
@@ -2646,13 +2615,8 @@ expect_refuse "H2 F2 stage-start: a changed audit path is refused" \
   --digests "$work/digests.json"
 expect_ok "H2 F1 stage-start: an entries file with one bad and one good entry is accepted" \
   $(ST release sign) $(rec sign_prov_rk_h2_two_badgood) --digests "$work/digests.json"
-# F1/F2/F3 and F4/F5, signing side: a second Rekor double (h2fake.py under $work/shim2) answers a hashedrekord or a
-# dsse POST with the entry of the request, damaged one way by FAKE2_MODE. kms-sign is run through the CLI with the
-# fake aws of the sign cases.
 mkdir -p "$work/shim2" "$work/h2k"
 cat > "$work/shim2/h2fake.py" <<'PYFAKE'
-# The fake Rekor of the H2 cases: answer(posted, mode, W) -> (the answer's JSON, its status). One honest entry for the
-# hashedrekord or dsse request posted, damaged one way by `mode`; W holds rekor.key, rekor.pub, other.key and other.pub.
 import base64, hashlib, json, os, subprocess
 
 SSL = os.environ.get("OPENSSL", "openssl")
@@ -2835,7 +2799,6 @@ if W:
     urllib.request.build_opener = lambda *h: Opener()
 PYSHIM2
 cat > "$work/h2k/mkbundle.py" <<'PYMK'
-# mkbundle.py SHIMDIR WORK MODE DIGEST OUT: a hashedrekord bundle (as kms-sign writes it) with the entry damaged by MODE
 import base64, json, sys
 sys.path.insert(0, sys.argv[1])
 import h2fake
@@ -2867,8 +2830,6 @@ KDIG=$(printf 'ab%.0s' {1..32})
 KSTMT="$work/h2k/statement.json"
 printf '{"_type":"https://in-toto.io/Statement/v1","subject":[],"predicate":{}}\n' > "$KSTMT"
 KN=0; KB=; KO=
-# krun ARGS...: the verifier under the network cut, the fake aws first on PATH, the H2 Rekor double on PYTHONPATH,
-# TMPDIR a folder of ours
 krun() { : > "$work/kmssign-argv.log"; : > "$work/aws-argv.log"; rm -rf "$work/h2tmp"; mkdir "$work/h2tmp"; local rc=0
   local wf="fosterstack/cache/.github/workflows/release.yml@${GITHUB_REF:-refs/tags/v0.3.0}"
   "${netcut[@]+"${netcut[@]}"}" env PATH="$work/fakebin:$PATH" FAKE_WORK2="$work" FAKE2_MODE="${FAKE2_MODE:-}" \
@@ -2881,8 +2842,6 @@ krun() { : > "$work/kmssign-argv.log"; : > "$work/aws-argv.log"; rm -rf "$work/h
     ${FAKE_ALGS:+FAKE_ALGS=$FAKE_ALGS} ${FAKE_AWS_RC:+FAKE_AWS_RC=$FAKE_AWS_RC} PYTHONPATH="$work/shim2" \
     "$PY3" "$cvr" "$@" 2> "$work/err" > "$work/out" || rc=$?
   return $rc; }
-# kms_try KIND: kms-sign of the kind dsse (--dsse-statement) or dig (--digest and --out), a fresh bundle path in KB
-# and signature path in KO; KPK is the --public-key file and KST the statement, when a case names them
 kms_try() { KN=$((KN + 1)); KB="$work/h2k/b$KN.json"; KO="$work/h2k/o$KN.sig"
   local common=(--key-ref "$KREF" --aws "$work/fakebin/aws" --signing-config "$KCFG"
     --public-key "${KPK:-$work/rel.pub}")
@@ -2890,11 +2849,8 @@ kms_try() { KN=$((KN + 1)); KB="$work/h2k/b$KN.json"; KO="$work/h2k/o$KN.sig"
     dsse) krun kms-sign "${common[@]}" --dsse-statement "${KST:-$KSTMT}" --bundle "$KB" ;;
     dig) krun kms-sign "${common[@]}" --digest "$KDIG" --out "$KO" --bundle "$KB" ;;
   esac; }
-# the reason of kms-sign's refusal line, whichever of the two prefixes the line has (the F5 cases pin the prefix)
 KP='(kms-sign: refused|refused at kms-sign): '
 kreason() { grep -m1 -E "^$KP" "$work/err" | sed -E "s/^$KP//" || true; }
-# kexp LABEL "word|word" KIND: exit 1, no traceback, kms-sign's refusal line holds every word, no bundle and no
-# signature file are left, and the KMS Sign call was made (KSIGN=yes, the default) or not (KSIGN=no)
 kexp() { local l=$1 w=$2 x rr rc=0 miss=0 asked=no; kms_try "$3" || rc=$?
   rr=$(kreason | tr 'A-Z' 'a-z'); [ -n "$rr" ] || miss=1
   IFS='|' read -r -a ws <<< "$w"; for x in "${ws[@]}"; do grep -F -q -- "$x" <<< "$rr" || miss=1; done
@@ -2961,9 +2917,6 @@ kdig hr_alg "$H1|$RE names another digest than the signed control stream" F3
 kdig hr_sig "$H1|$RE names another signature than the one made" F3
 kdig hr_key "$H1|$RE names another public key than build/keys/release.rsa.pub" F3
 kdig body_junk "$H1|$RE carries no readable hashedrekord body" F3
-# F4: --public-key read by kms-sign. kms_key_file_check reads it with openssl (a key and nothing else it
-# understands), then release_pub_pem wants one PEM block, an LF or CRLF text, no blank line first, no text around
-# and exactly one final newline
 python3 - "$work" <<'PY'
 import sys
 w = sys.argv[1]
@@ -3042,8 +2995,6 @@ for m in set_bad logid_other noproof path_wrong cp_size cp_root cp_sig_other env
     && ok "H2 F1/F2 sign-record: a Rekor answer '$m' leaves no record and no entries file: $(sreason | cut -c1-80)" \
     || bad "H2 F1/F2 sign-record: a Rekor answer '$m' (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
 done
-# F2 on bundle-check: a hashedrekord bundle as kms-sign writes it, the entry damaged one way, the checks of the signing
-# side on the verify side of the apk signer; the refusal line is `bundle-check: refused: tlogEntries: ...` today
 BP='(bundle-check: refused|refused at bundle-check): '
 bcreason() { grep -m1 -E "^$BP" "$work/err" | sed -E "s/^$BP//" || true; }
 BCA=(bundle-check --digest "$KDIG" --signing-config "$KCFG")
@@ -3121,10 +3072,6 @@ for n in crlf wrap32; do
   [ "$rc" = 0 ] && ok "H2 F4 bundle-check: --public-key key-$n (CRLF or 32-column lines) is accepted" \
     || bad "H2 F4 bundle-check key-$n (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
 done
-# F5 (the new wording, red until the code is written): a kms-sign refusal is `refused at kms-sign: REASON` on stderr,
-# exit 1; the old `kms-sign: refused: REASON` is gone; a usage error stays `error: kms-sign: ...` with exit 2
-# knew LABEL "word|word" KIND: the first stderr line that names a refusal starts `refused at kms-sign: ` and holds
-# every word
 knew() { local l=$1 w=$2 x r rc=0 miss=0; kms_try "$3" || rc=$?
   r=$(grep -m1 '^refused at kms-sign: ' "$work/err" | tr 'A-Z' 'a-z' || true); [ -n "$r" ] || miss=1
   IFS='|' read -r -a ws <<< "$w"; for x in "${ws[@]}"; do grep -F -q -- "$x" <<< "$r" || miss=1; done
@@ -3223,8 +3170,6 @@ done
 kacc "CD kms-sign: a --digest of 0 to 9 and a to f passes the usage check" --key-ref "$KREF" \
   --digest 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --out "$KDIR/cd-$RANDOM.sig" \
   --bundle "$KDIR/cd-$RANDOM.json"
-# F6: policy make writes exactly this file; the refusals say exactly this; the in-memory policy of sign --check and
-# sign-records leaves no temporary file
 h2pol() { python3 - "$work" "$@" <<'PY'
 import hashlib, json, subprocess, sys
 w, f, tag, ref = sys.argv[1:5]
@@ -3272,8 +3217,6 @@ h2no "H2 F6 policy make --ref refs/heads/main alone: not a tag ref" "ref 'refs/h
 h2no "H2 F6 policy make --ref refs/tags/ alone: an empty tag is not a tag ref" "ref 'refs/tags/' is not a tag ref" \
   --ref refs/tags/
 h2no "H2 F6 policy make with neither --tag nor --ref: not a tag ref" "ref none is not a tag ref"
-# F4: rekor.pub as policy make reads it (rekor_pin): any file text that holds the pinned key's PEM is accepted and the
-# policy keeps the text read; text that holds no key, or another key than the pinned one, is refused
 h2rk() { local n=$1 d="$work/h2rk-$1"; mkdir -p "$d"
   cp "$work/template.json" "$work/sigstore-trust.json" "$work"/release-key-* "$d/"
   python3 - "$work/rekor.pub" "$work/otherroot.pub" "$d/rekor.pub" "$n" <<'PY'
@@ -3318,8 +3261,6 @@ l1=$(head -n 1 "$work/err")
 [ "$rc" = 1 ] && grep -q '^refused at policy: trust: cannot read ' <<< "$l1" \
   && ok "H2 F4 policy make: a missing rekor.pub is refused: cannot read" \
   || bad "H2 F4 policy make: a missing rekor.pub (exit $rc; $l1)"
-# sign --check --template and sign-records make the policy in memory from the run's environment: the same refusals,
-# and TMPDIR stays empty
 h2tp() { local l=$1 w=$2 rc=0 left r; KN=$((KN + 1)); local bc=${3:-build_coll}
   krun sign --check --items "$work/items.json" --build-record "$work/$bc.json" --template "$work/template.json" \
     --digests "$work/digests.json" --out "$work/sd/h2tp$KN" --aws "$work/fakebin/aws" --public-key "$work/rel.pub" \

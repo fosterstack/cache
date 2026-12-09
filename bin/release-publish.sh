@@ -20,13 +20,10 @@ fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
 [[ "$prod" =~ $rx ]] || { echo "release-publish: the attested image-production digest is missing or malformed" >&2; \
     exit 1; }
 [[ "$fips" =~ $rx ]] || { echo "release-publish: the attested image-fips digest is missing or malformed" >&2; exit 1; }
-# Every signature made earlier in this job must verify before any login or push (bin/release-sign-verify.sh exits 1
-# and names the file when one does not).
+# Every signature made earlier in this job must verify before any login or push (bin/release-sign-verify.sh exits 1).
 bash bin/release-sign-verify.sh
 
-# The logins live in a private auth file of this step, removed when it ends (round 1 F2): skopeo would otherwise save
-# credentials in the runner's
-# shared auth file, where a later step without the secret could still use them.
+# The logins live in a private auth file of this step, removed when it ends (round 1 F2), not in skopeo's shared one.
 private=$(mktemp -d)
 [ -n "$private" ] && [ -d "$private" ] || { echo \
     "release-publish: no private credential directory: refusing to log in" >&2; exit 1; }

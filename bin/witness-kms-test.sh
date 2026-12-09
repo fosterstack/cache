@@ -365,7 +365,6 @@ mutant("an ed25519 key replaced by an RSA key", lambda s: s.replace("-algorithm 
 mutant("GH_TOKEN not a sensitive key", lambda s: s.replace("  --env-add-sensitive-key GH_TOKEN \\\n", ""))
 mutant("an unknown step goes on", lambda s: re.sub(r'echo "witnessed: unknown step \$step" >&2; exit 2', ":", s))
 
-# H14: bin/witnessed.sh is the one Witness wrapper: bin/witnessed-local.sh is gone and nothing names it
 check("bin/witnessed-local.sh does not exist", not os.path.exists(os.path.join(root, "bin", "witnessed-local.sh")))
 for rel in (".github/workflows/release.yml", ".github/policy/chain-scripts.json"):
     check("%s does not name witnessed-local" % rel, "witnessed-local" not in open(os.path.join(root, rel)).read())
@@ -467,7 +466,11 @@ def problems_staged(text, wrapper=None):
         bad.append("a record whose signing failed is still checked")
     shutil.rmtree(t2, ignore_errors=True)
     # refusals before any token is asked for
-    for label, extra, drop in (("no role", {}, ("AWS_ROLE_ARN",)), ("no region", {}, ("AWS_REGION",)), ("no key reference", {}, ("RELEASE_KMS_KEY_REF",)), ("a failed fetch", {"FAKE_FETCH_FAIL": "1"}, ()), ("a null token", {"FAKE_TOKEN": "null"}, ())):
+    for label, extra, drop in (("no role", {}, ("AWS_ROLE_ARN",)),
+                               ("no region", {}, ("AWS_REGION",)),
+                               ("no key reference", {}, ("RELEASE_KMS_KEY_REF",)),
+                               ("a failed fetch", {"FAKE_FETCH_FAIL": "1"}, ()),
+                               ("a null token", {"FAKE_TOKEN": "null"}, ())):
         t3, repo3, log3, runner3, fakebin3 = staged_tree(text, wrapper)
         open(os.path.join(repo3, "staged", "plan.txt"), "w").write("%s\t%s\n" % (os.path.join(repo3, "staged/witness-build/build-collection.payload"), os.path.join(repo3, "signed/witness-build/build-collection.json")))
         e3 = env_of(t3, log3, runner3, fakebin3, dict({"GITHUB_REF": "refs/tags/v0.3.0"}, **extra), drop)
@@ -477,7 +480,6 @@ def problems_staged(text, wrapper=None):
         if os.listdir(runner3):
             bad.append("%s: a token directory is left behind" % label)
         shutil.rmtree(t3, ignore_errors=True)
-    # the plan itself: it must be a regular file and must not be empty (exit 1, before any token request)
     for label, setup in (("no plan.txt", lambda p: os.remove(p)), ("an empty plan", lambda p: open(p, "w").close()),
                          ("a plan that is a symlink", lambda p: (os.remove(p), os.symlink("/dev/null", p)))):
         t7, repo7, log7, runner7, fakebin7 = staged_tree(text, wrapper)

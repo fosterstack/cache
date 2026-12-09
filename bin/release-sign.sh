@@ -1,15 +1,10 @@
 #!/usr/bin/env bash
 # Release, fourth witnessed step (rules 53, 56, 63): pushes the signatures made earlier in this job and holds no key
 # (docs/ratify/2026-10-28-kms-signing-key-and-one-step-build.md:24). Every file in release-signed/ is first checked by
-# bin/release-sign-verify.sh against build/keys/release.rsa.pub and its bundle's one Rekor entry (bin/chain-verify.py
-# bundle-check, offline: the entry travels in the bundle); a signature with no entry, or with an entry that is not this
-# signature's, stops the step and names the file, so nothing is pushed without a log entry. The images' signatures are
-# attached by digest in BOTH registries (a signature is a per-registry object): the payload and signature, with the
-# Rekor entry as the bundle of the signature object. The release manifest stays attached to each public digest as an OCI
-# referrer, as on v0.2.x (REQ-CHAIN-007-AC8): GHCR is authoritative and required; the Docker Hub mirror is best-effort
-# with a loud warning. The blobs and their bundles are placed where release-stage reads them: release-evidence/,
-# release-metadata/ and dist/checksums.txt. The Witness records of the earlier stages are extra evidence, not signed
-# again.
+# bin/release-sign-verify.sh (bundle-check, offline); a signature with no Rekor entry, or one that is not this
+# signature's, stops the step and names the file. Signatures go by digest to BOTH registries; the release manifest stays
+# attached to each public digest as an OCI referrer (REQ-CHAIN-007-AC8): GHCR is required; Docker Hub is best-effort
+# with a loud warning. The Witness records of the earlier stages are extra evidence, not signed again.
 set -euo pipefail
 for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN GH_TOKEN; do
   printenv "$name" > /dev/null || { echo "release-sign: $name is unset" >&2; exit 2; }
@@ -23,8 +18,7 @@ fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
 scratch=$(mktemp -d)
 [ -n "$scratch" ] && [ -d "$scratch" ] || { echo "release-sign: no scratch directory" >&2; exit 1; }
 trap 'rm -rf "$scratch"' EXIT
-# the blobs signed earlier in this job, which bin/release-sign-verify.sh has checked: placed where release-stage reads
-# them
+# the blobs signed earlier in this job, checked by bin/release-sign-verify.sh: placed where release-stage reads them
 mkdir -p release-evidence release-metadata
 for f in "$signed"/release-evidence/*.json; do
   cp "$f" "$f.bundle" release-evidence/
@@ -49,8 +43,7 @@ for host in ghcr.io docker.io; do
   for pair in "production:$prod" "fips:$fips"; do
     v="${pair%%:*}"; d="${pair#*:}"; ref="$host/$repo@$d"
     p="$signed/images/$host/$v.payload"; b="$signed/images/$host/$v.bundle"
-    # cosign's signature object: the payload, the signature (base64) and the log entry in the form cosign reads
-    # (--rekor-response)
+    # cosign's signature object: the payload, the signature (base64) and the log entry cosign reads (--rekor-response)
     jq -erj .messageSignature.signature "$b" > "$scratch/image.sig"
     logid=$(jq -er '.verificationMaterial.tlogEntries[0].logId.keyId' "$b" | base64 -d | od -An -tx1 | tr -d ' \n')
     jq -ce --arg logid "$logid" \
@@ -67,9 +60,8 @@ for host in ghcr.io docker.io; do
   done
 done
 # cosign attach cannot write a Sigstore bundle (pinned cosign 3.1.3: "invalid payloadType"), so the bundle, with its
-# Rekor entry, is the
-# one layer of an OCI referrer manifest in a layout, and crane push keeps the manifest's subject (skopeo does not
-# maintain the referrers fallback tag).
+# Rekor entry, is the one layer of an OCI referrer manifest in a layout, and crane push keeps the manifest's subject
+# (skopeo does not maintain the referrers fallback tag).
 # write_referrer_layout BUNDLE SUBJECT-MANIFEST-FILE DIGEST DIR
 write_referrer_layout() {
   local bundle=$1 subject=$2 digest=$3 dir=$4 type blobs layer manifest
@@ -103,8 +95,7 @@ attach_manifest() {
     cosign verify-attestation --key "$pub" \
       --type https://fosterstack.com/attestations/release-manifest/v1 "$2" > /dev/null
 }
-# the release manifest, attached to each public digest: the attestation made earlier in this job (a bundle with its
-# Rekor entry)
+# the release manifest, attached to each public digest: the attestation made earlier in this job
 for host in ghcr.io docker.io; do
   for pair in "production:$prod" "fips:$fips"; do
     v="${pair%%:*}"; d="${pair#*:}"; ref="$host/$repo@$d"

@@ -266,7 +266,6 @@ got = mod.check_manifest(keys_dir)
 assert got == {"key_id": key_id, "public_key": open(pub).read()}, got
 PY
 
-# ---- the manifest is judged for the current time only: no manifest-at, no manifest-now, no `at` parameter -----
 for sc in manifest-at manifest-now; do
   rc=0; python3 -I "$cv" "$sc" "$work/good" > "$work/out" 2> "$work/err" || rc=$?
   [ "$rc" = 2 ] && grep -q "invalid choice" "$work/err" && ok "$sc is no subcommand (exit 2)" \

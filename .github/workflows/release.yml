@@ -87,7 +87,7 @@ jobs:
       # ubuntu-24.04-arm image 20261129.199.1 lists no Witness (the runner image's published list, read 2026-12-09)
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
-      # ubuntu-24.04-arm image 20261129.199.1 lists Go 1.27.4, which go.mod names (the runner image's published list, read 2026-12-09)
+      # ubuntu-24.04-arm image 20261129.199.1 lists Go 1.27.4, which go.mod names (published list, 2026-12-09)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -132,7 +132,7 @@ jobs:
       # ubuntu-24.04 image 20261129.29.1 lists no Witness (the runner image's published list, read 2026-12-09)
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
-      # ubuntu-24.04 image 20261129.29.1 lists Go 1.27.4, which go.mod names (the runner image's published list, read 2026-12-09)
+      # ubuntu-24.04 image 20261129.29.1 lists Go 1.27.4, which go.mod names (published list, 2026-12-09)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -270,7 +270,7 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           path: release-commit
           persist-credentials: false
-      # ubuntu-24.04 image 20261129.29.1 lists neither docker-scout nor inspector-sbomgen (the runner image's published list, read 2026-12-09)
+      # ubuntu-24.04 image 20261129.29.1 lists neither docker-scout nor inspector-sbomgen (published list, 2026-12-09)
       - name: install docker-scout and inspector-sbomgen (pinned by checksum)
         run: |
           set -euo pipefail
@@ -335,7 +335,7 @@ jobs:
           workload_identity_provider: ${{ vars.CACHE_SCANNER_PROVIDER }}
           service_account: ${{ vars.CACHE_SCANNER_SERVICE_ACCOUNT }}
           project_id: fosterstack-cache
-      # ubuntu-24.04 image 20261129.29.1 lists gcloud 594.0.1 with no local-extract (the runner image's published list, read 2026-12-09)
+      # ubuntu24/20261129.29 install-google-cloud-cli.sh: apt google-cloud-cli only, no local-extract (read 2026-12-09)
       - name: a pinned gcloud with the local-extract component
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:

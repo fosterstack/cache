@@ -20,15 +20,8 @@ doc = open(path).read() if os.path.exists(path) else ""
 check("the guide exists", bool(doc))
 blocks = re.findall(r"```sh\n(.*?)```", doc, re.S)
 code = "\n".join(blocks)
-# The two commands the guide prints, word for word, <file> being the file's name. The Inspector command: a missing
-# file or a failed call must fail it, a valid file with no rule succeeds (so jq has no -e), and one ( ... )
-# subshell, so that zsh (the macOS default shell runs a pipeline's last stage in the current shell) is never
-# closed by the `exit 1`.
 GUIDE_INSPECTOR_COMMAND = ("(set -o pipefail; jq -c '.filters[]' <file> | while read -r f; do "
                            "aws inspector2 create-filter --cli-input-json \"$f\" || exit 1; done)")
-# The Google command: Google's loader applies the products of every branch named like --uri's image path and prefixes
-# https:// once per matching branch, so exactly one branch may match: the one of the digest being loaded, renamed to the
-# customer's own image path; --uri carries that digest, so the notes bind to it.
 GUIDE_GOOGLE_COMMAND = ("jq --arg u \"$IMAGE\" --arg d \"$DIGEST\" '.product_tree.branches |= map(if "
                         "(.product.product_identification_helper.purl | startswith(\"pkg:oci/cache@\" + $d + \"?\")) "
                         "then .name = $u else . end)' <file> > vex-for-my-image.json && "

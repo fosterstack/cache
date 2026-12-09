@@ -172,8 +172,6 @@ if [ -s "$W/obj-bad" ]; then
     { [ "$rc" = 2 ] && grep -q 'tag message:' "$W/n5.err"; } && ok "patch-decide tag-notes refuses a '-----BEGIN ' in the notes of a signed generated tag (exit 2, the line named)" || bad "tag-notes on a notes line holding BEGIN -> exit $rc: $(head -c 150 "$W/n5.err")"
   else bad "the tag with a BEGIN line in its notes could not be stored"; fi
 else bad "prepare wrote no object for the notes holding a BEGIN line (the notes are decide's to check, not prepare's)"; fi
-# the notes' free-text lines as patch-decide prints them: a hand-made generated tag (the release tagger, an SSH signature
-# block) around the given notes, read back by `patch-decide.py tag-notes`
 pd_notes() { # NOTES (after the heading line) -> exit code in $pd_rc, stdout in $pd_out, stderr in $pd_err
   printf 'object %s\ntype commit\ntag v0.3.1\n' "$(printf '%040d' 0)" > "$W/pd.raw"
   printf 'tagger fosterstack release <release@users.noreply.github.com> 1 +0000\n\n' >> "$W/pd.raw"

@@ -23,8 +23,6 @@ def check(name, ok, got=""):
     if ok: passed += 1; print("ok:", name)
     else: failed += 1; print("FAIL:", name, "->", got)
 D = lambda c: "sha256:" + c * 64
-# the two commands the guide prints, read from the guide itself (bin/vex-guide-test.sh holds them word for word),
-# with the file name left as <file>
 _guide = [l.strip() for l in open(os.path.join(root, "docs/using-our-vex.md")).read().splitlines()]
 GUIDE_INSPECTOR_COMMAND = next(l for l in _guide if "create-filter" in l).replace(
     '"fosterstack-cache-v${VER}.inspector-filters.json"', "<file>")
@@ -820,7 +818,6 @@ check("the CSAF form applies the same order", tried(lambda: gen_csaf(two("not_af
 other = scoped("CVE-SUP", "affected", [{"@id": OURS, "subcomponents": [{"@id": "pkg:generic/zlib@1.3"}]}])
 check("a statement on another package does not supersede, so the conflict stays",
       made(dict(VEX, statements=[scoped("CVE-SUP", "not_affected", [{"@id": OURS}]), other])) == "refused")
-# --- a later statement replaces an earlier one only for the same FULL subcomponent purl (V._live)
 def live_pair(first, second, how="@id", ts=("2026-09-01T00:00:00Z", "2026-09-02T00:00:00Z")):
     """the subcomponent purls of each statement still live after V._live, in document order (one list per statement kept)"""
     def sub(p): return {"@id": p} if how == "@id" else {"identifiers": {"purl": p}}
@@ -844,6 +841,15 @@ for what, p1, p2 in (("AC1 a/b and a~b (same last segment)", "pkg:golang/a/b@1.0
     check("%s, in the other order: both entries stay live" % what, got_ == [p2, p1], got_)
 got_ = tried(lambda: live_pair("pkg:golang/A@1.0.0", "pkg:golang/a@1.0.0"))
 check("AC3 golang names differing only in case are the same package: only the later stays", got_ == ["pkg:golang/a@1.0.0"], got_)
+RC1, RC2 = "pkg:golang/github.com/a/b@v1.2.3-RC1", "pkg:golang/github.com/a/b@v1.2.3-rc1"
+got_ = tried(lambda: live_pair(RC1, RC2))
+check("AC7 golang versions differing only in case are different packages: both stay live", got_ == [RC1, RC2], got_)
+got_ = tried(lambda: live_pair(RC2, RC1))
+check("AC7 golang versions differing only in case, other order: both stay live", got_ == [RC2, RC1], got_)
+got_ = tried(lambda: live_pair("pkg:golang/A@v1.0.0-RC1", "pkg:golang/a@v1.0.0-RC1"))
+check("AC7 module case differs, same capital version: only the later stays", got_ == ["pkg:golang/a@v1.0.0-RC1"], got_)
+got_ = tried(lambda: live_pair(RC1, RC1))
+check("AC7 the identical golang purl with a capital version: only the later stays", got_ == [RC1], got_)
 SAME = "pkg:golang/a/b@1.0.0"
 got_ = tried(lambda: live_pair(SAME, SAME))
 check("AC4 the identical full purl: only the later statement stays", got_ == [SAME], got_)
@@ -1071,7 +1077,6 @@ r_, got_, o_ = run_in_tree(MEL.replace("https://go.dev/dl/", "https://example.in
 check("AC-B2-4 Go fetch lines on a host other than go.dev make the generator refuse (exit 1, nothing written)",
       r_.returncode == 1 and "vex-forms: refused, nothing written" in r_.stderr and not got_,
       (r_.returncode, r_.stderr[-300:], list(got_)))
-# --- a later statement replaces an earlier one only for the SAME subcomponent purl
 MOD_A, MOD_B = "pkg:golang/github.com/a/x/v4@1.0.0", "pkg:golang/github.com/b/y/v4@1.0.0"
 def mod_st(cve, status, purl, ts):
     x = scoped(cve, status, [{"@id": OURS, "subcomponents": [{"@id": purl}]}]); x["timestamp"] = ts; return x
@@ -1086,7 +1091,6 @@ def csaf_components(c, cve):
         for k, ids in v["product_status"].items():
             out[k] = sorted(set(out.get(k, [])) | {comp.get(i, i) for i in ids})
     return out
-# the legitimate replacement: the same full purl, later statement wins whatever its status
 rep_i, rep_c = generate({"statements": [mod_st("CVE-M3", "affected", MOD_A, EARLY),
                                         mod_st("CVE-M3", "not_affected", MOD_A, LATE)]}, IMAGES, "v0.3.0")
 check("a later not_affected for the SAME module purl replaces the earlier affected: one rule, no contradiction",
@@ -1097,14 +1101,12 @@ rep_i, rep_c = generate({"statements": [mod_st("CVE-M4", "not_affected", MOD_A, 
 check("a later affected for the SAME module purl retracts the earlier not_affected: no rule",
       rule_names(rep_i) == [] and sorted(csaf_components(rep_c, "CVE-M4")) == ["known_affected"],
       (rule_names(rep_i), csaf_components(rep_c, "CVE-M4")))
-# two generic packages of the same name at another version do not replace each other
 BB37, BB36 = "pkg:generic/busybox@1.37.0", "pkg:generic/busybox@1.36.0"
 rep_i, _ = generate({"statements": [mod_st("CVE-M5", "affected", BB37, EARLY),
                                     mod_st("CVE-M5", "not_affected", BB36, LATE)]}, IMAGES, "v0.3.0")
 check("a later not_affected for busybox 1.36.0 leaves busybox 1.37.0 affected (another version is another package)",
       [(x["filterCriteria"]["vulnerablePackages"][0]["version"]["value"]) for x in rep_i["filters"]] == ["1.36.0"],
       rep_i["filters"])
-# another module with the same last path segment (v4) is another package: an earlier affected one stays
 bug_i, bug_c = generate({"statements": [mod_st("CVE-M1", "affected", MOD_A, EARLY),
                                         mod_st("CVE-M1", "not_affected", MOD_B, LATE)]}, IMAGES, "v0.3.0")
 check("a later not_affected for github.com/b/y/v4 leaves the earlier affected github.com/a/x/v4 in the CSAF file",
@@ -1121,8 +1123,6 @@ check("the same holds with equal times (document order): the affected module has
 check("...and its CSAF status stays known_affected for the affected module",
       any("a/x/v4" in c or "a%2Fx" in c for c in csaf_components(bug_c2, "CVE-M2").get("known_affected", [])),
       csaf_components(bug_c2, "CVE-M2"))
-# the contradiction check still sees the earlier affected statement: a/x/v4 and zlib affected, b/y/v4 and zlib
-# not_affected later, and a third statement not_affected for a/x/v4 alone: generation is refused
 ZL = "pkg:generic/zlib@2"
 def mod_two(cve, status, purl, ts):
     x = scoped(cve, status, [{"@id": OURS, "subcomponents": [{"@id": purl}, {"@id": ZL}]}])
@@ -1135,7 +1135,6 @@ except ValueError:
     got = "refused"
 check("an affected github.com/a/x/v4 contradicted by a not_affected for it alone is refused, not dropped by a later "
       "statement about github.com/b/y/v4", got == "refused", got)
-# the same purl spelled differently is still the same package: the later statement replaces the earlier one
 for spelled in ("pkg:golang/GitHub.com/a/x/v4@1.0.0", "pkg:golang/github%2Ecom/a/x/v4@1.0.0",
                 MOD_A + "?goos=linux#sub"):
     sp_i, sp_c = generate({"statements": [mod_st("CVE-M7", "affected", spelled, EARLY),
@@ -1144,7 +1143,6 @@ for spelled in ("pkg:golang/GitHub.com/a/x/v4@1.0.0", "pkg:golang/github%2Ecom/a
           rule_names(sp_i) == ["github.com/a/x/v4"]
           and sorted(csaf_components(sp_c, "CVE-M7")) == ["known_not_affected"],
           (rule_names(sp_i), csaf_components(sp_c, "CVE-M7")))
-# the Go standard library: a later statement for it replaces an earlier one of another status
 sd_i, sd_c = generate({"statements": [mod_st("CVE-M8", "affected", STD, EARLY),
                                       mod_st("CVE-M8", "not_affected", STD, LATE)]}, IMAGES, "v0.3.0")
 check("a later not_affected for the Go standard library replaces the earlier affected: one rule, no contradiction",

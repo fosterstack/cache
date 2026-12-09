@@ -1,17 +1,11 @@
 #!/usr/bin/env bash
 # Release signatures (rules 53, 56, 63; docs/ratify/2026-10-28-kms-signing-key-and-one-step-build.md:22, :24, :27):
-# the sign-and-publish job's first signing step, before anything is published. From Build's verified outputs it makes
-# everything a customer verifies and signs each with the release key: one detached KMS signature with its own Rekor
-# entry (bin/chain-verify.py kms-sign through bin/with-aws-token.sh, one fresh identity token per call) over each image
-# payload, each release manifest attestation, each blob and each apk's control stream. The blobs are made here, once:
-# the checksums file, the vendor evidence, the dependency list, the release metadata files (made from Build's verified
-# digest list) and release-files.sha256, which pins them.
-# Output, release-signed/, which the later steps of the same job read (release-sign-verify.sh checks it, release-sign.sh
-# and release-apks.sh push it):
-#   checksums.txt, release-evidence/*, release-metadata/*   the blobs, each with its <file>.bundle (the SBOMs,
-#                                                            lock files and policy only the bundle)
-#   images/<host>/<variant>.payload, .bundle                the simple-signing payload of the image digest, its
-#                                                            signature
+# the sign-and-publish job's first signing step. From Build's verified outputs it makes everything a customer verifies
+# and signs each with the release key: one detached KMS signature with its own Rekor entry (bin/chain-verify.py
+# kms-sign, a fresh token per call). The blobs are made here, once, and pinned by release-files.sha256.
+# Output, release-signed/, read by the later steps of the same job:
+#   checksums.txt, release-evidence/*, release-metadata/*   the blobs and their <file>.bundle (SBOMs, locks: bundle)
+#   images/<host>/<variant>.payload, .bundle                the image digest's simple-signing payload and signature
 #   images/<host>/<variant>.attestation.bundle              the release manifest attestation (a DSSE bundle)
 #   apks/<arch>/<apk>.kms.sig, <apk>.bundle                 the signature of each apk's control stream
 # Exit codes: 0 all signed | 1 a signing step or an input check failed | 2 refused: an unset name.
@@ -23,8 +17,7 @@ done
 # the one key-reference check (bin/chain-verify.py key-ref-check): the job's reference is the release key's, byte for
 # byte; exit 2 before anything is made or signed. kms-sign asks the key for its algorithm on every call.
 python3 -I -B bin/chain-verify.py key-ref-check || exit $?
-# the release policy of this tag, made as release-verify makes it for Release: it is signed below, and Release checks
-# the bundle against its own copy
+# the release policy of this tag, made as release-verify makes it for Release: signed below, checked by Release
 python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json \
   --tag "$RELEASE_TAG" --ref "$GITHUB_REF" --out policy.json
 repo="fosterstack/cache"
@@ -44,8 +37,7 @@ sign_file() {
   n=$((n + 1))
   bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$scratch/$n.sig" --bundle "$2"
 }
-# REQ-CHAIN-007-AC21 (Astra R3): checksums.txt has no other producer. Before any evidence is made or anything is
-# signed, the four archives in dist are bound to Build's digests.json
+# REQ-CHAIN-007-AC21 (Astra R3): checksums.txt has no other producer; the archives in dist are bound to digests.json
 python3 -I -B bin/release-metadata.py checksums --version "${RELEASE_TAG#v}" --digests witness-build/digests.json \
   --dist dist --out "$out/checksums.txt"
 prod=$(jq -r '."image-production" // empty' witness-build/digests.json)
@@ -68,8 +60,7 @@ date=$(git log -1 --format=%ct "$RELEASE_COMMIT")
   { echo "release-signatures: the commit date of $RELEASE_COMMIT is not epoch seconds: $date" >&2; exit 1; }
 python3 -I -B bin/vendor-provenance.py evidence --out "$out/release-evidence" --provenance dependency-provenance.json \
     --govulncheck "$gv" --date "$date"
-# the dependency list is signed and shipped as dependency-list.json: a signing call that names provenance is read as a
-# provenance signer, which only Sign may be
+# the dependency list is signed and shipped as dependency-list.json: a call naming provenance is a provenance signer
 cp dependency-provenance.json release-signed/release-evidence/dependency-list.json
 python3 -I -B bin/release-metadata.py images --digests witness-build/digests.json --images-dir images --items \
     witness-build/items.json --out "$out/release-metadata/vex-images.json"
@@ -77,8 +68,7 @@ cp .vex/fosterstack-cache.openvex.json release-signed/release-metadata/
 python3 -I -B bin/vex-forms.py --openvex .vex/fosterstack-cache.openvex.json \
   --images "$out/release-metadata/vex-images.json" --version "$RELEASE_TAG" --out-dir "$out/release-metadata"
 baseline=$(python3 -I -B bin/release-metadata.py baseline --tag "$RELEASE_TAG")
-# the manifest's reason is the first line of the annotated release tag's message (the owner's own words); a tag with
-# no message, or no annotation, fails: no default text
+# the manifest's reason is the first line of the annotated release tag's message (the owner's own words); none: fails
 tagobj=$(git cat-file tag "$RELEASE_TAG" 2> /dev/null) || tagobj=""
 # the message starts after the header's blank line; its first line
 reason=${tagobj#*$'\n\n'}; reason=${reason%%$'\n'*}
@@ -94,8 +84,7 @@ python3 -I -B bin/release-metadata.py manifest --digests witness-build/digests.j
   --out "$out/release-metadata/release-manifest.json"
 python3 -I -B bin/release-metadata.py list --version "$RELEASE_TAG" --dir "$out/release-metadata" \
   --out "$out/release-metadata/release-files.sha256"
-# the images: for each registry and variant, the payload of the digest and its signature; the release manifest stays
-# attached to each digest as an in-toto attestation (REQ-CHAIN-007-AC8)
+# the images: per registry and variant, the payload of the digest and its signature; the manifest stays attached (AC8)
 for host in ghcr.io docker.io; do
   mkdir -p "$out/images/$host"
   for pair in "production:$prod" "fips:$fips"; do
@@ -107,8 +96,7 @@ for host in ghcr.io docker.io; do
     bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --dsse-statement "$scratch/$host-$v.statement" --bundle "$out/images/$host/$v.attestation.bundle"
   done
 done
-# the blobs: the SBOMs, lock files and policy are Build's and stay where Release has them; the rest were made above.
-# Each gets its bundle beside it under the name the customer fetches
+# the blobs: the SBOMs, lock files and policy are Build's and stay where Release has them; the rest were made above
 sign_file images/production-sbom/sbom.json "$out/release-evidence/production.sbom.json.bundle"
 sign_file images/fips-sbom/sbom.json "$out/release-evidence/fips.sbom.json.bundle"
 sign_file apks/ubuntu-24.04/fscache-modules.spdx.json "$out/release-evidence/fscache-modules.spdx.json.bundle"
@@ -120,10 +108,8 @@ for f in vendor-evidence.json dependency-list.json; do sign_file "$out/release-e
     "$out/release-evidence/$f.bundle"; done
 sign_file "$out/checksums.txt" "$out/checksums.txt.bundle"
 sign_file "$out/release-metadata/release-files.sha256" "$out/release-metadata/release-files.sha256.bundle"
-# the apks: the four Build attested, selected through the fixed table the Release apk step reads (a runner's directory
-# also holds Build's base-layout apk, which is not one of them); each must be there exactly
-# once with the digest Build attested, before any is signed. The sha256 of each control stream goes in as the apk tool
-# puts it in front of the unchanged streams.
+# the apks: the four Build attested, picked by the fixed table the Release apk step reads; each must be there once
+# with the digest Build attested, before any is signed. Each control stream's sha256 goes in as the apk tool puts it.
 shopt -s nullglob
 sel=()
 for row in ubuntu-24.04:x86_64:amd64 ubuntu-24.04-arm:aarch64:arm64; do
