@@ -238,7 +238,7 @@ ALLOW_PATTERNS=(
   '^bin/melange-apko-lib\.sh$'
   '^bin/(build-helpers|refresh|create-hotfix|build-apk|assemble-image|archive)-test\.sh$'
   # OCI digest and network-probe tools.
-  '^bin/(oci-digest|net-probe)\.py$'
+  '^bin/(oci-digest|net-probe|apko-lock-check)\.py$'
   # The sandbox wall probe of the dry run (sandboxed-build rules 3, 5, 6): the probe, its offline test and its six test-only recipe templates.
   '^bin/chain-sandbox-probe\.sh$'
   '^bin/build-sandbox-hostile-test\.sh$'

@@ -1784,13 +1784,7 @@
         },
         {
           "rule": "deny",
-          "line": "[ -z \"$render\" ] || render=$(\"$PY3\" -I -B bin/oci-digest.py abs-file \"$render\")",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
-        },
-        {
-          "rule": "deny",
-          "line": "[[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]{1,12}$ ]] \\",
+          "line": "[ -z \"$render\" ] || render=$(realpath -m -- \"$render\")   # -m: prepare-render makes it, parents too",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
         },
@@ -1798,7 +1792,7 @@
           "rule": "deny",
           "line": "[[ ${FSCACHE_REVISION:-} =~ ^[0-9a-f]{40}$ ]] \\",
           "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the revision guard of the image labels, the same form as the SOURCE_DATE_EPOCH guard above)"
+          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the revision guard of the image labels, the same form as the render guard above)"
         }
       ]
     },
@@ -1809,10 +1803,21 @@
         "python"
       ],
       "runs": [
-        "bin/oci-digest.py"
+        "bin/apko-lock-check.py"
       ],
       "signs": false,
       "reason": "the apko lock proof helper assemble-image.sh runs"
+    },
+    {
+      "path": "bin/apko-lock-check.py",
+      "tools": [
+        "tar",
+        "at",
+        "python"
+      ],
+      "runs": [],
+      "signs": false,
+      "reason": "the lock-file checks apko-lock.sh runs"
     },
     {
       "path": "bin/oci-digest.py",
@@ -1829,11 +1834,6 @@
         {
           "rule": "script-name",
           "text": "assemble-image.sh",
-          "why": "a comment or message naming the script; prose, never run from here"
-        },
-        {
-          "rule": "script-name",
-          "text": "apko-lock.sh",
           "why": "a comment or message naming the script; prose, never run from here"
         }
       ],

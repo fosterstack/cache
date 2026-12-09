@@ -81,26 +81,30 @@ render=   # empty: a private temporary directory (the test copy sets its own)
 # refuses: unset, empty, 39 or 41 characters, uppercase, a trailing space or newline
 [[ ${FSCACHE_REVISION:-} =~ ^[0-9a-f]{40}$ ]] \
   || { echo "assemble-image.sh: FSCACHE_REVISION must be the 40 lowercase hex digits of the commit hash" >&2; exit 2; }
-pkg=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" pkg)
-config=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" config)
-baselock=$("$PY3" -I -B bin/oci-digest.py variant-field "$variant" baselock)
+case $variant in
+  production) pkg=fscache config=build/apko.yaml baselock=build/locks/apko.base.lock.json ;;
+  fips) pkg=fscache-fips config=build/apko-fips.yaml baselock=build/locks/apko-fips.base.lock.json ;;
+esac
 # a symlink as a ROOT (archive, melange repo, keyring directory, out) is refused: copies and writes would go through it
 "$PY3" -I -B bin/oci-digest.py check-roots "$archive" "$melrepo" "$keydir" "$out" "$render"
 # absolute paths from here on: the sealed calls run with the render directory as their working directory
-archive=$("$PY3" -I -B bin/oci-digest.py abs-dir "$archive")
-melrepo=$("$PY3" -I -B bin/oci-digest.py abs-dir "$melrepo")
-keydir=$("$PY3" -I -B bin/oci-digest.py abs-dir "$keydir")
-baselock=$("$PY3" -I -B bin/oci-digest.py abs-file "$baselock")
-config=$("$PY3" -I -B bin/oci-digest.py abs-file "$config")
-[ -z "$render" ] || render=$("$PY3" -I -B bin/oci-digest.py abs-file "$render")
-apkver=$("$PY3" -I -B bin/oci-digest.py apk-version "$version")
+# a name that is not a directory stays as typed: check-inputs refuses it with its own words (an address, a file)
+[ ! -d "$archive" ] || archive=$(realpath -- "$archive")
+[ ! -d "$melrepo" ] || melrepo=$(realpath -- "$melrepo")
+[ ! -d "$keydir" ] || keydir=$(realpath -- "$keydir")
+baselock=$(realpath -- "$baselock")
+config=$(realpath -- "$config")
+[ -z "$render" ] || render=$(realpath -m -- "$render")   # -m: prepare-render makes it, parents too
+apkver=${version/-rc/_rc}   # 0.3.0-rc1 -> 0.3.0_rc1, 0.0.0-rc.1 -> 0.0.0_rc1
+apkver=${apkver/_rc./_rc}
 # accepts: 1 to 12 digits, the commit time
 # refuses: an empty value, 1.5 (not only digits), 1234567890123 (13 digits)
-[[ ${SOURCE_DATE_EPOCH:-} =~ ^[0-9]{1,12}$ ]] \
+epoch=${SOURCE_DATE_EPOCH:-}
+case $epoch in ''|*[!0-9]*) epoch= ;; esac
+[ -n "$epoch" ] && [ "${#epoch}" -le 12 ] \
   || { echo "assemble-image.sh: SOURCE_DATE_EPOCH must hold digits (the commit time, at most 12 digits)" >&2; exit 2; }
-build_date=$("$PY3" -I -B bin/oci-digest.py render-date "$SOURCE_DATE_EPOCH" 2>/dev/null) \
-  || { echo "assemble-image.sh: SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH is not a date" >&2; exit 2; }
-"$PY3" -I -B bin/oci-digest.py check-inputs "$archive" "$melrepo" "$keydir" "$out" "$config" "$baselock"
+build_date=$(date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ)
+"$PY3" -I -B bin/oci-digest.py check-inputs "$archive" "$melrepo" "$keydir" "$config" "$baselock"
 "$PY3" -I -B bin/oci-digest.py check-config "$config" || exit 2
 # the keyring directory is pinned by digest: exactly the two recorded keys, with the recorded bytes
 keyrec=build/locks/archive-keys.sha256
@@ -131,7 +135,7 @@ rendered=$rdir/$(basename "$config")
 # --out may already hold the OTHER variant's result (the chain assembles production and fips into one OUT)
 "$PY3" -I -B bin/oci-digest.py check-out "$out" "$variant"
 mkdir -p "$out"
-out=$("$PY3" -I -B bin/oci-digest.py abs-dir "$out")
+out=$(realpath -- "$out")
 
 # the archive as apko sees it: every apk of the archive, and as APKINDEX.tar.gz exactly the recorded index
 view=$rdir/archive-view
@@ -166,19 +170,23 @@ mapfile -d '' -t sealed < <("$PY3" -I -B bin/build-apk-helper.py sealed-env buil
 # A sealed apko call: network cut with unshare -n, the render directory as the working directory (apko records the
 # config path as typed, in the lock and in the image: a random temp path would make two builds differ). A failure that
 # shows a network error is checked with the probe (rule 40).
+# accepts: any of the phrases a failed network attempt prints (unreachable, no route, dial tcp, name resolution)
+# refuses: a failure that prints none of them (for example "permission denied"): that is not a network attempt
+apko_verdict() {   # KIND (lock or build): judge the sealed call's $rc and its output in $tmp/apko.err
+  local probe
+  [ "$rc" != 0 ] && grep -Eqi -e 'ENETUNREACH|network is unreachable|dial tcp|no such host|no route to host' \
+    -e 'connection refused|network request blocked|name resolution|Name or service not known|could not resolve host' \
+    "$tmp/apko.err" 2>/dev/null && probe=0 || probe=
+  [ -z "$probe" ] || "$SUDO" "$UNSHARE" -n "$PY3" -I -B bin/net-probe.py >/dev/null 2>&1 || probe=$?
+  "$PY3" -I -B bin/oci-digest.py apko-verdict "$1" "$rc" "$probe"
+}
 full=$tmp/$variant.full.lock.json
 cd "$rdir"
 "$SUDO" "$ENVBIN" -i "${sealed[@]}" "$UNSHARE" -n "$APKO" lock "$(basename "$rendered")" \
   --cache-dir "$tmp/apko-cache" --output "$full" >"$tmp/apko.err" 2>&1 && rc=0 || rc=$?
 cd "$root"
 cat "$tmp/apko.err" >&2
-# accepts: any of the phrases a failed network attempt prints (unreachable, no route, dial tcp, name resolution)
-# refuses: a failure that prints none of them (for example "permission denied"): that is not a network attempt
-[ "$rc" != 0 ] && grep -Eqi -e 'ENETUNREACH|network is unreachable|dial tcp|no such host|no route to host' \
-  -e 'connection refused|network request blocked|name resolution|Name or service not known|could not resolve host' \
-  "$tmp/apko.err" 2>/dev/null && probe=0 || probe=
-[ -z "$probe" ] || "$SUDO" "$UNSHARE" -n "$PY3" -I -B bin/net-probe.py >/dev/null 2>&1 || probe=$?
-"$PY3" -I -B bin/oci-digest.py apko-verdict lock "$rc" "$probe"
+apko_verdict lock
 
 # ---- 4. the full lock must be the base lock plus our apk ----
 "$BASHBIN" bin/apko-lock.sh compare "$baselock" "$full" --apk "$pkg,fscache-baselayout" \
@@ -201,13 +209,7 @@ cd "$rdir"
   --sbom-path "$tmp/sbom" --build-date "$build_date" >"$tmp/apko.err" 2>&1 && rc=0 || rc=$?
 cd "$root"
 cat "$tmp/apko.err" >&2
-# accepts: any of the phrases a failed network attempt prints (unreachable, no route, dial tcp, name resolution)
-# refuses: a failure that prints none of them (for example "permission denied"): that is not a network attempt
-[ "$rc" != 0 ] && grep -Eqi -e 'ENETUNREACH|network is unreachable|dial tcp|no such host|no route to host' \
-  -e 'connection refused|network request blocked|name resolution|Name or service not known|could not resolve host' \
-  "$tmp/apko.err" 2>/dev/null && probe=0 || probe=
-[ -z "$probe" ] || "$SUDO" "$UNSHARE" -n "$PY3" -I -B bin/net-probe.py >/dev/null 2>&1 || probe=$?
-"$PY3" -I -B bin/oci-digest.py apko-verdict build "$rc" "$probe"
+apko_verdict build
 
 # ---- 6. the layout directory, the digests and the SBOM ----
 "$PY3" -I -B bin/oci-digest.py unpack "$tmp/$variant.tar" "$out/$variant" "$out/$variant.digest" \
