@@ -1458,7 +1458,7 @@ pdr = subprocess.run(["python3", os.path.join(BIN, "patch-decide.py"), "tag-note
 check(pdr.returncode == 0 and pdr.stdout.strip() == GEN_NOTES.strip(), "AC9 rule 3 (fixture) patch-decide tag-notes reads the generated tag's notes", "rc=%s %r" % (pdr.returncode, pdr.stdout[:80]))
 GEN_V = GEN.replace("- no change", "- gpt\n- claude fixed (redacted) by Google Gemini")
 pdv = subprocess.run(["python3", os.path.join(BIN, "patch-decide.py"), "tag-notes"], input=GEN_V, capture_output=True, text=True)
-check(pdv.returncode == 0 and pdv.stdout == GEN_V.split("-----BEGIN")[0], "AC9 rule 3 (fixture) tag-notes prints vendor and model names unchanged", "rc=%s %r" % (pdv.returncode, pdv.stdout[-80:]))
+check(pdv.returncode == 0 and pdv.stdout == GEN_V.partition("\n\n")[2].split("-----BEGIN")[0], "AC9 rule 3 (fixture) tag-notes prints vendor and model names unchanged", "rc=%s %r" % (pdv.returncode, pdv.stdout[-80:]))
 # a release that exists under the tag, published or a leftover draft, stops the step before anything is created, uploaded or edited (REQ-CHAIN-007-AC9); nothing is deleted
 for what, dr in (("published", "false"), ("a leftover draft", "true")):
     t6 = full_assets()
