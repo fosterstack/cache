@@ -172,6 +172,43 @@ if [ -s "$W/obj-bad" ]; then
     { [ "$rc" = 2 ] && grep -q 'tag message:' "$W/n5.err"; } && ok "patch-decide tag-notes refuses a '-----BEGIN ' in the notes of a signed generated tag (exit 2, the line named)" || bad "tag-notes on a notes line holding BEGIN -> exit $rc: $(head -c 150 "$W/n5.err")"
   else bad "the tag with a BEGIN line in its notes could not be stored"; fi
 else bad "prepare wrote no object for the notes holding a BEGIN line (the notes are decide's to check, not prepare's)"; fi
+# the notes' free-text lines as patch-decide prints them: a hand-made generated tag (the release tagger, an SSH signature
+# block) around the given notes, read back by `patch-decide.py tag-notes`
+pd_notes() { # NOTES (after the heading line) -> exit code in $pd_rc, stdout in $pd_out, stderr in $pd_err
+  printf 'object %s\ntype commit\ntag v0.3.1\ntagger fosterstack release <release@users.noreply.github.com> 1 +0000\n\n' \
+    "$(printf '%040d' 0)" > "$W/pd.raw"
+  printf 'Patch release v0.3.1\n%s-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n' "$1" >> "$W/pd.raw"
+  pd_rc=0; python3 "$root/bin/patch-decide.py" tag-notes < "$W/pd.raw" > "$W/pd.out" 2> "$W/pd.err" || pd_rc=$?
+  pd_out=$(cat "$W/pd.out"; echo x); pd_out=${pd_out%x}; pd_err=$(cat "$W/pd.err")
+}
+pd_notes $'- fixed a plain bug\n'
+{ [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\n- fixed a plain bug\n' ]; } \
+  && ok "patch-decide tag-notes prints a free-text line without the marker unchanged" \
+  || bad "tag-notes on a plain line -> exit $pd_rc: $pd_out $pd_err"
+pd_notes $'- fixed a Gemini bug\n'
+{ [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\n- fixed a \\(redacted\\) bug\n' ]; } \
+  && ok "patch-decide tag-notes escapes every punctuation mark of a line that holds the marker (the bullet stays one)" \
+  || bad "tag-notes on a line naming a model -> exit $pd_rc: $pd_out $pd_err"
+pd_notes $'plain text\n\nGemini says so.\n'
+{ [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\nplain text\n\n\\(redacted\\) says so\\.\n' ]; } \
+  && ok "patch-decide tag-notes escapes a marker line after a blank line (it starts a block)" \
+  || bad "tag-notes on a marker line after a blank line -> exit $pd_rc: $pd_out $pd_err"
+pd_notes $'### Fixes\nGemini says so.\n'
+{ [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\n### Fixes\n\\(redacted\\) says so\\.\n' ]; } \
+  && ok "patch-decide tag-notes escapes a marker line right after a heading" \
+  || bad "tag-notes on a marker line after a heading -> exit $pd_rc: $pd_out $pd_err"
+pd_notes $'plain text\nGemini says so.\n'
+{ [ "$pd_rc" = 2 ] && [ -z "$pd_out" ] && grep -q 'tag message:3: .*continues the line above' <<< "$pd_err"; } \
+  && ok "patch-decide tag-notes refuses a marker line that continues the line above it (exit 2, the line named, no notes)" \
+  || bad "tag-notes on a continued marker line -> exit $pd_rc: $pd_out $pd_err"
+pd_notes $'- Claude fixed it\n- Gemini fixed it\n'
+{ [ "$pd_rc" = 2 ] && [ -z "$pd_out" ] && grep -q 'two entries publish the same line' <<< "$pd_err"; } \
+  && ok "patch-decide tag-notes refuses two bullets that publish one line once cleaned (exit 2)" \
+  || bad "tag-notes on two bullets publishing one line -> exit $pd_rc: $pd_out $pd_err"
+pd_notes $'### Fixes\n- a\n### VEX\n- a\n'
+{ [ "$pd_rc" = 2 ] && grep -q 'two entries publish the same line' <<< "$pd_err"; } \
+  && ok "patch-decide tag-notes: a '### ' heading does not start a new release block (the same bullet under two is refused)" \
+  || bad "tag-notes on one bullet under two ### headings -> exit $pd_rc: $pd_out $pd_err"
 # ---- bin/tag-sign-prepare.sh TAG COMMIT: the first step of the signing job, in a scratch tree as the job lays it out
 # ----
 # The time is the clock's (read back from the object, between the two reads of `date`), the notes are 'Patch release
@@ -214,6 +251,8 @@ notes_case "takes the last entry of the file, with no heading after it" \
 notes_case "keeps a non-ASCII arrow in the entry" $'## v0.3.1\n- a \u2192 b\n' $'Patch release v0.3.1\n- a \u2192 b\n'
 notes_case "holds a Fixes and VEX entry with one '- none' as it is" \
   $'## v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n' $'Patch release v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n'
+notes_case "prints one entry only, so the same bullet under another version's heading is never a repetition" \
+  $'## v0.3.1\n- same\n## v0.3.0\n- same\n' $'Patch release v0.3.1\n- same\n'
 # an entry the notes reader refuses (an HTML entity; two bullets of one block publishing one line) stops the release
 refused_case() { # NAME CHANGELOG-TEXT
   rm -rf "$S/tag-work"; printf '%s' "$2" > "$S/CHANGELOG.md"; rc=0
