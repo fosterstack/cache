@@ -593,7 +593,7 @@ def check_r2_summary(d, base):   # no step of the four workflows, and not bin/gr
 def check_release_summary(d, base):   # release.yml and the bin/ scripts it runs never write to the run summary
     t = open(base + "/.github/workflows/release.yml").read()
     if "GITHUB_STEP_SUMMARY" in t: fail("release.yml still names GITHUB_STEP_SUMMARY")
-    words = [w.replace("'", "").replace('"', "") for w in t.split()]
+    words = [w.replace("'", "").replace('"', "").removeprefix("./") for w in t.split()]
     for n in sorted({w for w in words if w.startswith("bin/")}):
         if not os.path.exists(base + "/" + n): continue
         if "GITHUB_STEP_SUMMARY" in open(base + "/" + n).read(): fail("%s still names GITHUB_STEP_SUMMARY" % n)
