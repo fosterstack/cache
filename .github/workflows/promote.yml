@@ -313,7 +313,8 @@ jobs:
               sleep 20; } |
               kubectl debug -i cache --image=$busybox --target=cache -- sh -e | tee /dev/stderr | grep -q HEALTHZ_OK"
           check "docker-deploy kubectl debug, reading the server's blobs" \
-            kubectl debug -i cache --image="$busybox" --target=cache -- ls /proc/1/root/home/nonroot/data/blobs
+            bash -c "{ sleep 10; printf 'ls /proc/1/root/home/nonroot/data/blobs && echo BLOBS_OK\n'; sleep 5; } |
+              kubectl debug -i cache --image=$busybox --target=cache -- sh -e | tee /dev/stderr | grep -q BLOBS_OK"
           exit "$fail"
 
       - name: upload the encrypted reports and transcripts

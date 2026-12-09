@@ -1069,7 +1069,8 @@ done
 # throw-away tree) ----
 want_rc "AC5 an unknown suite name is a named refusal (exit 2)" 2 check-acceptance.sh nosuch --digests digests.json --images images
 want_rc "AC5 no suite name is a named refusal (exit 2)" 2 check-acceptance.sh --digests digests.json --images images
-want_rc "AC5 --out is an unknown argument now: refused (exit 2)" 2 check-acceptance.sh gradle --digests digests.json --images images --out out
+want_rc "AC5 --out is an unknown argument now: refused (exit 2)" 2 \
+  check-acceptance.sh gradle --digests digests.json --images images --out out
 want_rc "AC5 a missing image directory is a named refusal (exit 2)" 2 check-acceptance.sh gradle --digests digests.json --images /nonexistent
 rm -rf "$work/keep-p"; cp -R "$fx/images/production" "$work/keep-p"; rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" other > /dev/null
 want_fail "AC5 F1 a valid OCI layout that is not Build's production image (digests.json intact) is refused naming the image before the suite or docker" image-production check-acceptance.sh gradle --digests digests.json --images images
@@ -1487,23 +1488,75 @@ if [ -n "$ce_" ] && grep -q "go build -trimpath -o \${{targets.destdir}}${ce_} "
 if [ "$(grep -c '^CANDIDATE_ENTRYPOINT=' "$root/bin/acceptance-egress.sh")" = 1 ]; then ok "acceptance-egress.sh: CANDIDATE_ENTRYPOINT is assigned exactly once"; else bad "acceptance-egress.sh: CANDIDATE_ENTRYPOINT is assigned $(grep -c '^CANDIDATE_ENTRYPOINT=' "$root/bin/acceptance-egress.sh") times (the first one is the one checked, the last one is the one used)"; fi
 # the candidate launch is one multi-line `docker run` (one option per line): take the command (from a line holding
 # `docker run` through its first line without a trailing backslash) that holds --entrypoint /trace/strace
-cl_=$(awk '/docker run/ { cmd = ""; on = 1 } on { cmd = cmd $0 "\n" } on && $0 !~ /\\[[:space:]]*$/ { if (cmd ~ /--entrypoint \/trace\/strace/) printf "%s---\n", cmd; on = 0 }' "$root/bin/acceptance-egress.sh")
+# (the backslash pattern matches `  -f \`, it refuses `  -f`)
+cl_=$(awk '
+  index($0, "docker run") { cmd = ""; on = 1 }
+  on { cmd = cmd $0 "\n" }
+  on && $0 !~ /\\[[:space:]]*$/ {
+    if (index(cmd, "--entrypoint /trace/strace")) printf "%s---\n", cmd
+    on = 0
+  }' "$root/bin/acceptance-egress.sh")
 n_cl_=$(grep -c '^---$' <<< "$cl_" || true)
 last_cl_=$(grep -v '^---$' <<< "$cl_" | sed 's/[[:space:]]*\\$//' | grep . | tail -1 || true)
-if [ "$n_cl_" = 1 ] && grep -Eq '"\$CANDIDATE_ENTRYPOINT"( >/dev/null)?[[:space:]]*$' <<< "$last_cl_" && ! grep -Fq -- "$ce_" <<< "$cl_"; then ok "acceptance-egress.sh: the one candidate strace docker run (--entrypoint /trace/strace) ends with \"\$CANDIDATE_ENTRYPOINT\", no literal path"; else bad "acceptance-egress.sh: the candidate strace launch ($n_cl_ found) does not end with \"\$CANDIDATE_ENTRYPOINT\" or holds the literal path: ${last_cl_:0:120}"; fi
+if [ "$n_cl_" = 1 ] && grep -Eq '"\$CANDIDATE_ENTRYPOINT"( >/dev/null)?[[:space:]]*$' <<< "$last_cl_" \
+  && ! grep -Fq -- "$ce_" <<< "$cl_"; then
+  ok "acceptance-egress.sh: the one candidate strace docker run ends with \"\$CANDIDATE_ENTRYPOINT\", no literal path"
+else
+  bad "acceptance-egress.sh: strace launch ($n_cl_ found) lacks \"\$CANDIDATE_ENTRYPOINT\" \
+    or holds the path: ${last_cl_:0:60}"
+fi
 # acceptance-gradle-capped.sh asserts only REQ-EVICT-002-AC3: every results line it writes names that AC alone
 gc_="$root/bin/acceptance-gradle-capped.sh"
 gc_n_=$(grep -v '^[[:space:]]*#' "$gc_" | grep -c 'GITHUB_OUTPUT' || true)
-gc_acs_=$(grep -o '"ac":"[^"]*"' "$gc_" | sort -u | tr '\n' ' ')
-if [ "$gc_n_" = 1 ] && [ "$gc_acs_" = '"ac":"REQ-EVICT-002-AC3" ' ]; then ok "acceptance-gradle-capped.sh: one results line, asserting only REQ-EVICT-002-AC3"; else bad "acceptance-gradle-capped.sh: $gc_n_ GITHUB_OUTPUT writes, ACs named: $gc_acs_"; fi
+gc_acs_=$(grep -oF '"ac":' "$gc_" | wc -l)
+if [ "$gc_n_" = 1 ] && [ "$gc_acs_" = 1 ] && grep -qF '"ac":"REQ-EVICT-002-AC3"' "$gc_"; then
+  ok "acceptance-gradle-capped.sh: one results line, asserting only REQ-EVICT-002-AC3"
+else
+  bad "acceptance-gradle-capped.sh: $gc_n_ GITHUB_OUTPUT writes, $gc_acs_ \"ac\" keys"
+fi
 # promote.yml wiring of the persona-uat and container-debugging steps
 pf_="$root/.github/workflows/promote.yml"
-if ! grep -q 'kind from the runner image' "$pf_"; then ok "promote.yml: no step 'kind from the runner image'"; else bad "promote.yml: still has a 'kind from the runner image' step"; fi
-if ! grep -q 'PERSONA_UAT_REFRESH_SECONDS' "$pf_" && ! grep -Eq 'exit 3' "$pf_"; then ok "promote.yml: the identity-token refresher has no PERSONA_UAT_REFRESH_SECONDS and no exit-3 branch"; else bad "promote.yml: PERSONA_UAT_REFRESH_SECONDS or an exit 3 is still in the workflow"; fi
-rm_=$(awk '/- name: delete the identity token file/ { on = 1; next } on && /^      - name:/ { exit } on && /^ *(run:|python3|bash|rm |[a-z])/ { print }' "$pf_" | grep -v '^ *if:' | sed 's/^ *//')
-if [ "$rm_" = $'run: |\npython3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token"' ]; then ok "promote.yml: the identity cleanup step runs only persona-uat.py --remove-identity"; else bad "promote.yml: identity cleanup step is: ${rm_//$'\n'/|}"; fi
-if grep -q 'docker run --rm -i --pid=container:cache --network=container:cache --cap-add SYS_PTRACE' "$pf_" && [ "$(grep -c '/proc/1/root/home/nonroot/data/blobs' "$pf_")" -ge 2 ]; then ok "promote.yml: the docker-deploy toolbox check uses --cap-add SYS_PTRACE and lists the blobs, as does the kubectl debug check"; else bad "promote.yml: toolbox/kubectl debug blob listing missing"; fi
-if grep -Eq 'kubectl debug -i cache --image="\$busybox" --target=cache -- ls /proc/1/root/home/nonroot/data/blobs' "$pf_" && ! grep -Eq 'kubectl debug .*-- true' "$pf_"; then ok "promote.yml: the docker-deploy kubectl debug check runs the blob listing, not true"; else bad "promote.yml: kubectl debug check does not list the blobs or still runs true"; fi
-if ! grep -q 'check-acceptance.sh.*--out' "$pf_"; then ok "promote.yml: no check-acceptance call has --out"; else bad "promote.yml: a check-acceptance call still has --out"; fi
+if ! grep -q 'kind from the runner image' "$pf_"; then
+  ok "promote.yml: no step 'kind from the runner image'"
+else
+  bad "promote.yml: still has a 'kind from the runner image' step"
+fi
+if ! grep -q 'PERSONA_UAT_REFRESH_SECONDS' "$pf_" && ! grep -Eq 'exit 3' "$pf_"; then
+  ok "promote.yml: the identity-token refresher has no PERSONA_UAT_REFRESH_SECONDS and no exit-3 branch"
+else
+  bad "promote.yml: PERSONA_UAT_REFRESH_SECONDS or an exit 3 is still in the workflow"
+fi
+# the second awk pattern matches `  run: |`, it refuses `  # note`
+rm_=$(awk '
+  index($0, "- name: delete the identity token file") { on = 1; next }
+  on && index($0, "      - name:") == 1 { exit }
+  on && /^ *[a-z]/ { print }' "$pf_" | grep -v '^ *if:' | sed 's/^ *//')
+if [ "$rm_" = $'run: |\npython3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token"' ]; then
+  ok "promote.yml: the identity cleanup step runs only persona-uat.py --remove-identity"
+else
+  bad "promote.yml: identity cleanup step is: ${rm_//$'\n'/|}"
+fi
+bl_=/proc/1/root/home/nonroot/data/blobs
+if grep -q 'docker run --rm -i --pid=container:cache --network=container:cache --cap-add SYS_PTRACE' "$pf_" \
+  && [ "$(grep -cF "$bl_" "$pf_")" -ge 2 ]; then
+  ok "promote.yml: the docker-deploy toolbox check uses --cap-add SYS_PTRACE and lists the blobs, as does kubectl debug"
+else
+  bad "promote.yml: toolbox/kubectl debug blob listing missing"
+fi
+# the kubectl debug check must fail when ls fails: ls feeds a BLOBS_OK marker that grep -q requires
+if grep -qF "ls $bl_ && echo BLOBS_OK" "$pf_" \
+  && grep -qF 'kubectl debug -i cache --image=$busybox --target=cache -- sh -e' "$pf_" \
+  && grep -qF 'grep -q BLOBS_OK' "$pf_" \
+  && ! grep -qF -- '--target=cache -- ls' "$pf_" \
+  && ! grep -qF -- '--target=cache -- true' "$pf_"; then
+  ok "promote.yml: the docker-deploy kubectl debug check fails when the blob listing fails, not true"
+else
+  bad "promote.yml: kubectl debug check does not require the blob listing to pass or still runs true"
+fi
+if ! grep -F 'check-acceptance.sh' "$pf_" | grep -qF -- '--out'; then
+  ok "promote.yml: no check-acceptance call has --out"
+else
+  bad "promote.yml: a check-acceptance call still has --out"
+fi
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]
