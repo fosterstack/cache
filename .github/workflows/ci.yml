@@ -1,18 +1,11 @@
 name: CI
 
-# Runs on every push except the release merge's throwaway branches: a check belongs to a commit, so the run of a pull
-# request's latest commit satisfies the pull request. A push that brings no new commit (a new branch, or a tip pushed
-# again) has an empty `commits` list in GitHub's push payload and is skipped. The `merge` job of release.yml makes
-# the release-merge-tmp/ branches.
-# The required checks are `ci (amd64)`, `ci (arm64)` and `candidate`: `ci` runs the tests and builds the chip's apks;
-# `candidate` assembles, scans and pushes the image.
-# lint, govulncheck and CodeQL run on amd64 only.
+# Not the throwaway release-merge-tmp/ branches of release.yml. A push with no new commit (empty `commits`) is skipped.
 on:
   push:
     branches: ['**', '!release-merge-tmp/**']
 
-# A newer push to a feature, bugfix or Dependabot branch cancels the older run. A develop, main, release or hotfix run
-# is never cancelled and has a group of its own (a shared group keeps one pending run and drops the middle one).
+# A shared group would drop the middle pending run, so each never-cancelled branch has its own.
 concurrency:
   group: >-
     ci-${{ (github.ref_name == 'develop' || github.ref_name == 'main' || startsWith(github.ref_name, 'release/')
@@ -25,12 +18,8 @@ permissions:
   contents: read
 
 jobs:
-  # The vendored tree is what `go mod vendor` regenerates (REQ-VEND-001-AC3) on every push, Dependabot's included: it
-  # only compares, with no token and no commit. The whole history is fetched so origin/main is readable: a tree
-  # without vendor/ passes (bin/vendor-check.sh) only when origin/main has none either.
-  # The FIPS run is a second run of every test, on purpose: GOFIPS140 selects Go's validated cryptographic module at
-  # build time and GODEBUG=fips140=only makes it refuse any non-approved algorithm at run time, which proves the paths
-  # the tests run; the depguard crypto allowlist covers the static side.
+  # The whole history is fetched so vendor-check.sh can read origin/main.
+  # The FIPS run is a second run of every test, on purpose: fips140=only refuses non-approved algorithms at run time.
   ci:
     name: ci (${{ matrix.chip }})
     if: join(github.event.commits.*.id, '') != ''
@@ -45,13 +34,12 @@ jobs:
             runner: ubuntu-24.04-arm
     permissions:
       contents: read
-      security-events: write   # lets CodeQL upload its results, which a Dependabot push's read-only token cannot
+      security-events: write   # CodeQL's upload, which a Dependabot push's read-only token cannot make
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # The one Go of the job: the runner's own, the version go.mod names, which every step below (tests, lint, the
-      # scan) uses from PATH. Runner lists read 2026-12-09, Cached Tools, Go 1.25.14, 1.26.11, 1.27.4: ubuntu-24.04
+      # Runner lists read 2026-12-09, Cached Tools, Go 1.25.14, 1.26.11, 1.27.4: ubuntu-24.04
       # image 20261129.29.1 and ubuntu-24.04-arm image 20261129.199.1. go.mod names 1.27.4.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -70,7 +58,6 @@ jobs:
         run: CGO_ENABLED=0 go build -o /dev/null ./cmd/fscache
       - name: the code and the built binary have no HTTP client and make no outbound connection
         run: bash bin/check-no-outbound-test.sh
-      # A zero-uncovered gate per stage (unit, then integration): each stage counts only its own packages.
       - name: unit tests (race), with the root module's coverage profile
         run: |
           set -euo pipefail
@@ -79,8 +66,6 @@ jobs:
           go test -race -shuffle=on -covermode=atomic -coverprofile=/tmp/unit.out $pkgs
       - name: unit tests of tools/requirements, with its coverage profile
         run: go -C tools/requirements test -covermode=atomic -coverprofile=/tmp/req.out ./...
-      # Zero uncovered eligible statements per profile (not a rounded 100.0% display); the exclusions live in the
-      # committed policy file and there are none.
       - name: unit coverage floor
         run: |
           fail=0
@@ -108,7 +93,6 @@ jobs:
           [ "$fail" -eq 0 ]
       - name: every pin uses a plain form
         run: python3 .github/agent/bin/tests/test_pin_plain_forms.py
-      # The profiles are the evidence the coverage gates read, kept 90 days for whoever audits a run.
       - name: publish the profiles as evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -140,14 +124,11 @@ jobs:
       - name: melange recipes are the generator's output from build/melange.yaml.tmpl (REQ-BUILDTOOLS-001-AC5)
         run: python3 bin/gen-recipes.py --check
 
-      # A version literal in prose or a command rots at the next release (a README line and a RELEASING.md section
-      # already did), so the rule is a mechanical check, never memory.
       - name: no unmarked version literals in public docs
         run: ./bin/check-version-literals.sh
 
-      # The published VEX statement for CVE-2024-51744 says golang-jwt is not in the build. If it enters go.sum that
-      # premise is dead and the statement a false public claim, so fail and make someone re-check it. go.sum, not
-      # `go mod graph`: the graph lists modules that packages we do not import happen to require.
+      # The published VEX statement for CVE-2024-51744 says golang-jwt is not in the build: if it enters go.sum the
+      # statement is false. go.sum, not `go mod graph`, which lists modules of packages we do not import.
       - name: fail if golang-jwt enters go.sum, which the VEX statement says is absent
         run: |
           set -euo pipefail
@@ -168,9 +149,8 @@ jobs:
       - name: the rescan statement script
         run: bash bin/rescan-statement-test.sh
 
-      # This chip's apks, handed to the `candidate` job; nothing is signed. They are built before the amd64-only steps
-      # because lint and CodeQL leave files behind and the build refuses a modified tree.
-      # Main builds nothing here: it ships the candidate that Promote took from a release branch.
+      # Built before the amd64-only steps because lint and CodeQL leave files behind and the build refuses a modified
+      # tree. Main builds nothing: it ships the candidate Promote took from a release branch.
       # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no melange.
       - name: install melange (pinned by checksum)
         if: github.ref_name != 'main'
@@ -226,15 +206,13 @@ jobs:
         if: matrix.chip == 'amd64'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
-  # One image for both chips from the two chips' apks, scanned by Grype and OSV-Scanner (Amazon Inspector scans at
-  # release), then pushed to the private package with its git tag. A finding blocks at any severity, the published VEX
-  # document the only exception; a scanner that cannot run is a failure, never a clean pass. A Dependabot push gets a
-  # read-only token, so its candidate is built and scanned and not pushed.
+  # A finding blocks at any severity, the published VEX document the only exception; a scanner that cannot run is a
+  # failure. A Dependabot push gets a read-only token, so its candidate is scanned and not pushed.
   # A separate job because both chips' apks meet here, and each chip builds on its own runner that cannot wait.
   candidate:
     name: candidate
     needs: ci
-    if: github.ref_name != 'main'   # main never builds
+    if: github.ref_name != 'main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write    # the candidate's git tag
@@ -266,8 +244,7 @@ jobs:
       # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no osv-scanner.
       - name: install osv-scanner (pinned by checksum)
         run: bash bin/install-scanner.sh osv-scanner
-      # Each single-arch child is made into a docker-save tar of its own blobs, which both scanners read without a
-      # Docker daemon.
+      # A docker-save tar of each single-arch child, which both scanners read without a Docker daemon.
       - name: make a tar of each image, per variant and chip
         run: |
           set -euo pipefail
@@ -318,8 +295,7 @@ jobs:
             fi
             if [ "${n:-0}" -eq 0 ]; then echo "::error::osv-scanner found no packages in ${label}" >&2; rc=2; return; fi
             echo "- ${label}: ${n} packages, ${f} findings, exit ${c}" >> "$GITHUB_STEP_SUMMARY"
-            # osv-scanner can list a finding and still exit 0, and it cannot read VEX: any finding, or an exit 1, is
-            # judged against the published VEX, as at release.
+            # osv-scanner can list a finding and still exit 0, and it cannot read VEX
             if [ "$c" -eq 1 ] || [ "${f:-0}" -gt 0 ]; then
               if ! python3 bin/check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json --report "$report" \
                   ${variant:+--variant "$variant"} ${platform:+--platform "$platform"}; then
@@ -339,17 +315,15 @@ jobs:
           o "go.mod" "" "" source go.mod   # one call per module: a module with an empty inventory fails on its own
           o "tools/requirements/go.mod" "" "" source tools/requirements/go.mod
           exit "$rc"
-      # bin/check-fips.sh on this run's own images (REQ-REL-004-AC11): the -fips image must refuse a TLS 1.2 handshake
-      # without the Extended Master Secret (REQ-CHAIN-006-AC19). It needs docker, openssl and jq, which the runner has,
-      # and starts the image of the runner's own chip.
+      # REQ-REL-004-AC11: the -fips image must refuse a TLS 1.2 handshake without the Extended Master Secret
+      # (REQ-CHAIN-006-AC19); it starts the image of the runner's own chip.
       - name: the -fips image refuses a TLS 1.2 handshake without EMS
         run: |
           set -euo pipefail
           jq -n --arg p "$(cat out/production.digest)" --arg f "$(cat out/fips.digest)" \
             '{"image-production": $p, "image-fips": $f}' > "$RUNNER_TEMP/digests.json"
           bash bin/check-fips.sh --images out --digests "$RUNNER_TEMP/digests.json" --out "$RUNNER_TEMP/fips-check"
-      # bin/check-artifacts.sh on this run's own images and archives: the binaries run, the FIPS postures and build
-      # info are right, and neither image holds a shell. It needs docker, jq and a Go for `go version -m`, which the
+      # bin/check-artifacts.sh needs docker, jq and a Go for `go version -m`, which the
       # runner has: ubuntu-24.04 image 20261129.29.1, read 2026-12-09, lists Docker 28.0.4, jq 1.7 and, under Cached
       # Tools, Go: 1.25.14, 1.26.11, 1.27.4. The script sets GOTOOLCHAIN=local, so go.mod's go line fetches no other
       # Go. It installs nothing, and the one setup-go of this file stays in the ci job.
@@ -368,10 +342,9 @@ jobs:
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
           skopeo copy --all "oci:out/production" "docker://${PACKAGE}:${version}"
           skopeo copy --all "oci:out/fips" "docker://${PACKAGE}:${version}-fips"
-      # The tag is made by the API for this run's commit, so no object is sent: a git push is refused when develop has
-      # moved on and the newer tip changed a workflow file (the job token has no `workflows` permission). The API create
-      # may be refused for the same reason: the step then passes with a notice if the branch has moved past this commit
-      # (Promote looks the tag up on develop's head only) and fails if the branch is still at this commit.
+      # Made by the API, not a git push, which is refused when develop has moved on and changed a workflow file (the job
+      # token has no `workflows` permission). If the API refuses too, the step passes with a notice when the branch has
+      # moved past this commit (Promote looks the tag up on develop's head only), and fails when it has not.
       - name: create the candidate's git tag
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
         env:

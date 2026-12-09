@@ -21,8 +21,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # Run the image by digest: the upstream action.yaml uses a mutable tag. A docker:// step gets none of
-      # that action's input defaults, so the three it needs are set here.
+      # By digest, as the action's own tag is mutable; a docker:// step gets no input defaults, so these are set here.
       - uses: docker://ghcr.io/ossf/scorecard-action@sha256:ae5104dd3cc28466ebeb11144354be4cac4b7ff829654f9fab89021d71c46670 # v2.4.4
         with:
           results_file: results.sarif
