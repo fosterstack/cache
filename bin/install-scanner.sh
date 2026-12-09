@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install one pinned tool: the download's SHA256 must equal the sum written here, so the exact bytes are verified.
 # Any failure exits non-zero with a ::error:: naming a PIPELINE failure: the caller treats it as red, never clean.
-# Usage: install-scanner.sh <grype|osv-scanner|inspector-sbomgen|docker-scout|cosign|witness|crane|govulncheck> [dest-dir]
+# Usage: install-scanner.sh <grype|osv-scanner|inspector-sbomgen|docker-scout|
+#        cosign|witness|crane|govulncheck> [dest-dir]
 # govulncheck is a Go module (golang/vuln publishes no release archives): it is built from tools/govulncheck,
 # whose go.sum hashes are the pin, with the Go on PATH, and installed as <dest-dir>/govulncheck.
 set -euo pipefail
@@ -14,8 +15,8 @@ GRYPE_VER=0.118.0
 OSV_VER=2.6.0
 SBOMGEN_VER=1.16.0
 SCOUT_VER=1.26.0
-# cosign, witness and crane have no variable: each version is written only in its literal release URLs below, and the
-# pin scan names those URLs. Their sums equal the release's own checksums and signatures (checked Oct 9 and Oct 11 2026).
+# cosign, witness and crane have no variable: each version is written only in its literal release URLs below, and
+# the pin scan names those URLs. Their sums equal the release's own checksums and signatures (checked Oct 2026).
 
 pipeline_fail() { echo "::error::scanner installer: $*  (PIPELINE failure - not a scan finding)" >&2; exit 1; }
 
@@ -39,8 +40,10 @@ case "${TOOL}:${arch}" in
   grype:aarch64|grype:arm64) SUM=32aceeb8ee837244775fcb522372c8b3a47914986385f3148f4ee2c930482a84 ;;
   osv-scanner:x86_64|osv-scanner:amd64) SUM=ca69b3d3cd08f889a49dc0a383122f71cc528b83803671df5fd874d97485b108 ;;
   osv-scanner:aarch64|osv-scanner:arm64) SUM=2c71403eb443d05891c4f268c3ad771cf4f16e5443463fd7851ef8f454d3c7e4 ;;
-  inspector-sbomgen:x86_64|inspector-sbomgen:amd64) SUM=2aff31bd5f7f426020a5cdda7a58aaebde72e7dae9bc78f687978ad19ef487b4 ;;
-  inspector-sbomgen:aarch64|inspector-sbomgen:arm64) SUM=c0ee096fe6e25123b8420bdd09a14d0dbd15333c017825c6cc815ce68e465d0d ;;
+  inspector-sbomgen:x86_64|inspector-sbomgen:amd64)
+    SUM=2aff31bd5f7f426020a5cdda7a58aaebde72e7dae9bc78f687978ad19ef487b4 ;;
+  inspector-sbomgen:aarch64|inspector-sbomgen:arm64)
+    SUM=c0ee096fe6e25123b8420bdd09a14d0dbd15333c017825c6cc815ce68e465d0d ;;
   docker-scout:x86_64|docker-scout:amd64) SUM=47daa9ac442816316c65389f516b847146bb9f45e8d6afdcbb9ce835c4e138bd ;;
   docker-scout:aarch64|docker-scout:arm64) SUM=34282a50d6787eec46e44a377a1ed9e70342adf078135cca8617c9199852725c ;;
   cosign:x86_64|cosign:amd64) SUM=4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71 ;;
@@ -59,12 +62,14 @@ SBOMGEN_BASE=https://amazon-inspector-sbomgen.s3.amazonaws.com   # TEST-SUBST
 SCOUT_BASE=https://github.com/docker/scout-cli/releases/download   # TEST-SUBST
 
 tmp=$(mktemp -d)
-trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT   # a Go module cache is read-only: it is writable again before it is removed
+# a Go module cache is read-only: it is made writable again before it is removed
+trap 'chmod -R u+w "$tmp" 2>/dev/null; rm -rf "$tmp"' EXIT
 
 verify() { # file
   local got
   got=$(sha256sum "$1" | cut -d' ' -f1)
-  [ "$got" = "$SUM" ] || pipeline_fail "${TOOL} checksum mismatch (got ${got}, pinned ${SUM}) - refusing to run an unverified scanner"
+  [ "$got" = "$SUM" ] ||
+    pipeline_fail "${TOOL} checksum mismatch (got ${got}, pinned ${SUM}) - refusing to run an unverified scanner"
 }
 
 case "$TOOL" in
@@ -90,8 +95,10 @@ case "$TOOL" in
     url="${SBOMGEN_BASE}/${SBOMGEN_VER}/linux/${A_SBOMGEN}/inspector-sbomgen.zip"
     curl -fsSL -o "$tmp/s.zip" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/s.zip"
-    unzip -q -j "$tmp/s.zip" "inspector-sbomgen-${SBOMGEN_VER}/linux/${A_SBOMGEN}/inspector-sbomgen" -d "$tmp" || pipeline_fail "extract failed for inspector-sbomgen"
-    install -m 0755 "$tmp/inspector-sbomgen" "${DEST}/inspector-sbomgen" || pipeline_fail "install failed for inspector-sbomgen"
+    unzip -q -j "$tmp/s.zip" "inspector-sbomgen-${SBOMGEN_VER}/linux/${A_SBOMGEN}/inspector-sbomgen" -d "$tmp" ||
+      pipeline_fail "extract failed for inspector-sbomgen"
+    install -m 0755 "$tmp/inspector-sbomgen" "${DEST}/inspector-sbomgen" ||
+      pipeline_fail "install failed for inspector-sbomgen"
     "${DEST}/inspector-sbomgen" --version >/dev/null || pipeline_fail "inspector-sbomgen does not run after install"
     ;;
   docker-scout)
@@ -102,14 +109,19 @@ case "$TOOL" in
     verify "$tmp/d.tgz"
     tar -xzf "$tmp/d.tgz" -C "$tmp" docker-scout || pipeline_fail "extract failed for docker-scout"
     install -m 0755 "$tmp/docker-scout" "${DEST}/docker-scout" || pipeline_fail "install failed for docker-scout"
-    "${DEST}/docker-scout" docker-cli-plugin-metadata >/dev/null || pipeline_fail "docker-scout does not run after install"
+    "${DEST}/docker-scout" docker-cli-plugin-metadata >/dev/null ||
+      pipeline_fail "docker-scout does not run after install"
     ;;
   cosign)
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no cosign
     # the release URL names the pinned version literally: the pin scan names a download from its URL
     case "$arch" in
-      x86_64|amd64) curl -fsSL -o "$tmp/cosign" "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64" || pipeline_fail "download failed: cosign" ;;
-      *) curl -fsSL -o "$tmp/cosign" "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-arm64" || pipeline_fail "download failed: cosign" ;;
+      x86_64|amd64) curl -fsSL -o "$tmp/cosign" \
+        "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64" ||
+        pipeline_fail "download failed: cosign" ;;
+      *) curl -fsSL -o "$tmp/cosign" \
+        "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-arm64" ||
+        pipeline_fail "download failed: cosign" ;;
     esac
     verify "$tmp/cosign"
     install -m 0755 "$tmp/cosign" "${DEST}/cosign" || pipeline_fail "install failed for cosign"
@@ -119,8 +131,12 @@ case "$TOOL" in
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no witness
     # the release URL names the pinned version literally: the pin scan names a download from its URL
     case "$arch" in
-      x86_64|amd64) curl -fsSL -o "$tmp/w.tgz" "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_amd64.tar.gz" || pipeline_fail "download failed: witness" ;;
-      *) curl -fsSL -o "$tmp/w.tgz" "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_arm64.tar.gz" || pipeline_fail "download failed: witness" ;;
+      x86_64|amd64) curl -fsSL -o "$tmp/w.tgz" \
+        "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_amd64.tar.gz" ||
+        pipeline_fail "download failed: witness" ;;
+      *) curl -fsSL -o "$tmp/w.tgz" \
+        "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_arm64.tar.gz" ||
+        pipeline_fail "download failed: witness" ;;
     esac
     verify "$tmp/w.tgz"
     tar -xzf "$tmp/w.tgz" -C "$tmp" witness || pipeline_fail "extract failed for witness"
@@ -131,8 +147,10 @@ case "$TOOL" in
     # built from a module, so there is no runner list to compare; the Go on PATH builds it in a closed environment:
     # read-only modules (go.sum is the pin), a local toolchain, no cgo, no workspace, fresh caches, one proxy
     [ -f tools/govulncheck/go.mod ] || pipeline_fail "tools/govulncheck/go.mod is missing: it holds the govulncheck pin"
-    [ -s tools/govulncheck/go.sum ] || pipeline_fail "tools/govulncheck/go.sum is missing: its h1 hashes are the govulncheck pin"
-    [ ! -e tools/govulncheck/vendor ] || pipeline_fail "tools/govulncheck/vendor exists: vendor mode does not check contents against go.sum, so the build refuses it (go.sum's h1 hashes are the pin)"
+    [ -s tools/govulncheck/go.sum ] ||
+      pipeline_fail "tools/govulncheck/go.sum is missing: its h1 hashes are the govulncheck pin"
+    [ ! -e tools/govulncheck/vendor ] ||
+      pipeline_fail "tools/govulncheck/vendor exists: vendor mode does not check contents against go.sum"
     mkdir -p "$tmp/home" "$tmp/gocache" "$tmp/gomod"
     # nothing Go-related from the caller reaches go: it runs in tools/govulncheck with only these names set
     gorun() {
@@ -143,7 +161,8 @@ case "$TOOL" in
       pipeline_fail "go list could not read the golang.org/x/vuln version in tools/govulncheck/go.mod"
     gorun build -trimpath -o "$tmp/govulncheck" golang.org/x/vuln/cmd/govulncheck ||
       pipeline_fail "go build of govulncheck ${pin} failed"
-    "$tmp/govulncheck" -version 2>/dev/null | grep -qx "Scanner: govulncheck@${pin}" || pipeline_fail "the built govulncheck does not report version ${pin} (the module's pin)"
+    "$tmp/govulncheck" -version 2>/dev/null | grep -qx "Scanner: govulncheck@${pin}" ||
+      pipeline_fail "the built govulncheck does not report version ${pin} (the module's pin)"
     install -m 0755 "$tmp/govulncheck" "${DEST}/govulncheck" || pipeline_fail "install failed for govulncheck"
     ;;
   crane)
@@ -151,8 +170,12 @@ case "$TOOL" in
     # skopeo 1.13.3 is on the runner but does not push a referrer manifest's subject (bin/release-sign.sh), crane does
     # each release asset is written out in full, with its version: the pin scan names a literal release URL
     case "$arch" in
-      x86_64|amd64) curl -fsSL -o "$tmp/c.tgz" "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz" || pipeline_fail "download failed: crane v0.22.1" ;;
-      *) curl -fsSL -o "$tmp/c.tgz" "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_arm64.tar.gz" || pipeline_fail "download failed: crane v0.22.1" ;;
+      x86_64|amd64) curl -fsSL -o "$tmp/c.tgz" \
+    https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz ||
+      pipeline_fail "download failed: crane v0.22.1" ;;
+      *) curl -fsSL -o "$tmp/c.tgz" \
+    https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_arm64.tar.gz ||
+      pipeline_fail "download failed: crane v0.22.1" ;;
     esac
     verify "$tmp/c.tgz"
     tar -xzf "$tmp/c.tgz" -C "$DEST" crane || pipeline_fail "extract failed for crane"

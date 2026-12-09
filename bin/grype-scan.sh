@@ -19,16 +19,19 @@ for v in "${!GRYPE_@}"; do
   case "$v" in GRYPE_DB_CACHE_DIR|GRYPE_DB_AUTO_UPDATE) ;; *) bad_env="${bad_env}${v} " ;; esac
 done
 if [ -n "$bad_env" ]; then
-  echo "::error::grype ${label}: ${bad_env}set in the environment: only the VEX document may hide a finding, and these settings can; refusing to run (names only, values are never printed)" >&2
+  echo "::error::grype ${label}: ${bad_env}set in the environment: only the VEX document may hide a finding," \
+    "and these settings can; refusing to run (names only, values are never printed)" >&2
   exit 2
 fi
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
-cdx="$tmp/result.cdx.json"; js="$tmp/result.json"; cfg="$tmp/empty.yaml"; : > "$cfg"   # $cfg stays empty: it is the one config grype reads (grype needs the extension)
+cdx="$tmp/result.cdx.json"; js="$tmp/result.json"
+cfg="$tmp/empty.yaml"; : > "$cfg"   # stays empty: the one config grype reads (grype needs the extension)
 
 grype "$target" -c "$cfg" --fail-on negligible --vex "$vex" -o table \
   -o "cyclonedx-json=${cdx}" -o "json=${js}"; rc=$?
-# grype's --vex does not drop an `affected` statement's matches: findings that all have a VEX partner (affected while no fix is reported) are clean.
+# grype's --vex does not drop an `affected` statement's matches: findings that all have a VEX partner
+# (affected while no fix is reported) are clean.
 partnered=0
 if [ "$rc" -eq 0 ] || [ "$rc" -eq 2 ]; then
   python3 "$here/inspector-gate.py" grype "$label" "$js" "$vex" > /dev/null 2>&1 && { partnered=1; rc=0; }
@@ -43,14 +46,16 @@ if [ -n "${EXPECT_IMAGE_ID:-}" ] && jq -e . "$js" >/dev/null 2>&1; then
     exit 2
   fi
 fi
-# A grype that failed before writing leaves a file that is empty or not one complete JSON document: that is 0 packages here ("did not run").
+# A grype that failed before writing leaves an empty or incomplete JSON file: that is 0 packages here ("did not run").
 if jq -e . "$cdx" >/dev/null 2>&1; then
-  # packages are the components that carry a package URL (pkg:deb/debian/glibc@2.36, not any string); grype also lists every file it catalogued as a component (946 of 965 on a real image), and a
-  # file-only inventory is not a scan that ran (row 53; rc-5a C)
+  # packages are the components that carry a package URL (pkg:deb/debian/glibc@2.36); grype also lists every file it
+  # catalogued as a component (946 of 965 on a real image), and a file-only inventory is not a scan that ran (row 53)
   is_package='(.purl | type) == "string" and (.purl | startswith("pkg:"))'
   has_name='(.purl[4:] | index("/")) as $i | $i != null and $i > 0 and $i < (.purl | length) - 5'
   n=$(jq -e "[.components[]? | select(($is_package) and ($has_name))] | length" "$cdx" 2>/dev/null) || n=0
-  f=$(jq -e 'if .vulnerabilities == null then 0 elif (.vulnerabilities | type) == "array" then (.vulnerabilities | length) else error("vulnerabilities is not a list") end' "$cdx" 2>/dev/null) || f="?"
+  f=$(jq -e 'if .vulnerabilities == null then 0
+    elif (.vulnerabilities | type) == "array" then (.vulnerabilities | length)
+    else error("vulnerabilities is not a list") end' "$cdx" 2>/dev/null) || f="?"
 else
   n=0; f="?"
 fi
@@ -65,29 +70,36 @@ if [ "$rc" -eq 0 ]; then
   # --fail-on negligible does not fire on UNKNOWN severity, so the findings that survived --vex are judged here.
   # Grype leaves VEX-covered findings out of both files, so these counts never hold one. Unreadable findings exit 2.
   if [ "$f" = "?" ]; then
-    echo "::error::grype ${label}: the findings in its CycloneDX output cannot be read; nothing is judged behind a result that cannot be read" >&2
+    echo "::error::grype ${label}: the findings in its CycloneDX output cannot be read;" \
+      "nothing is judged behind a result that cannot be read" >&2
     exit 2
   fi
   if ! jq -e . "$js" >/dev/null 2>&1; then
-    echo "::error::grype ${label}: its JSON output is not one complete JSON document; nothing is judged behind a result that cannot be read" >&2
+    echo "::error::grype ${label}: its JSON output is not one complete JSON document;" \
+      "nothing is judged behind a result that cannot be read" >&2
     exit 2
   fi
-  m=$(jq -e 'if (.matches | type) == "array" then (.matches | length) else error("matches is not a list") end' "$js" 2>/dev/null) || m="?"
+  m=$(jq -e 'if (.matches | type) == "array" then (.matches | length)
+    else error("matches is not a list") end' "$js" 2>/dev/null) || m="?"
   if [ "$m" = "?" ]; then
-    echo "::error::grype ${label}: its JSON output has no readable matches list; nothing is judged behind a result that cannot be read" >&2
+    echo "::error::grype ${label}: its JSON output has no readable matches list;" \
+      "nothing is judged behind a result that cannot be read" >&2
     exit 2
   fi
   if [ "$partnered" -eq 0 ] && { [ "$f" -gt 0 ] || [ "$m" -gt 0 ]; }; then
-    echo "::error::grype ${label}: ${f} finding(s) in the CycloneDX output and ${m} in the matches list, of any severity, UNKNOWN included, that the VEX document does not except" >&2
+    echo "::error::grype ${label}: ${f} finding(s) in the CycloneDX output and ${m} in the matches list," \
+      "of any severity, UNKNOWN included, that the VEX document does not except" >&2
     exit 1
   fi
-  # Everything grype left out must have been left out by the VEX: absent or null is none; otherwise a list whose entries each have a non-empty LIST of rule
-  # OBJECTS, every one with namespace "vex" and a vex-status of not_affected or fixed. Known limit, pending the owner's ruling: grype's own distro
-  # exclusions (for example its built-in exclusion of some Debian findings) drop matches before results are built, so they are not in ignoredMatches
-  # and cannot be seen here; the images are assembled from Wolfi packages, where this has no known effect.
+  # Everything grype left out must have been left out by the VEX: absent or null is none; otherwise a list whose
+  # entries each have a non-empty list of rule objects, every one with namespace "vex" and a vex-status of
+  # not_affected or fixed. Known limit, pending the owner's ruling: grype's own distro exclusions (for example of some
+  # Debian findings) drop matches before results are built, so they are not in ignoredMatches and cannot be seen here;
+  # the images are assembled from Wolfi packages, where this has no known effect.
   nonvex=$(jq -r '
     def no_rules: ((.appliedIgnoreRules | type) != "array") or ((.appliedIgnoreRules | length) == 0);
-    def non_vex_rule: (type != "object") or (.namespace != "vex") or (.["vex-status"] | IN("not_affected", "fixed") | not);
+    def vex_status_ok: .["vex-status"] | IN("not_affected", "fixed");
+    def non_vex_rule: (type != "object") or (.namespace != "vex") or (vex_status_ok | not);
     def not_from_vex: (type != "object") or no_rules or (.appliedIgnoreRules | any(non_vex_rule));
     def describe: "\(.vulnerability.id // "?") \(.artifact.name // "?")@\(.artifact.version // "?")";
     if .ignoredMatches == null then empty
@@ -95,11 +107,13 @@ if [ "$rc" -eq 0 ]; then
       .ignoredMatches[] | select(not_from_vex) | if type == "object" then describe else "a malformed entry" end
     else error("ignoredMatches is not a list") end' "$js" 2>/dev/null); jqrc=$?
   if [ "$jqrc" -ne 0 ]; then
-    echo "::error::grype ${label}: its JSON output has no readable ignoredMatches list; nothing is judged behind a result that cannot be read" >&2
+    echo "::error::grype ${label}: its JSON output has no readable ignoredMatches list;" \
+      "nothing is judged behind a result that cannot be read" >&2
     exit 2
   fi
   if [ -n "$nonvex" ]; then
-    echo "::error::grype ${label}: finding(s) hidden by something other than the published VEX document (not a VEX rule): ${nonvex//$'\n'/, }" >&2
+    echo "::error::grype ${label}: finding(s) hidden by something other than the published VEX document" \
+      "(not a VEX rule): ${nonvex//$'\n'/, }" >&2
     exit 1
   fi
 fi
