@@ -6,7 +6,7 @@ Each fix ships as its own patch release as soon as the fix is ready. A patch is 
 
 - We run the tests we run on every change, on both chips we support, amd64 and arm64. The images built from the fix are scanned for known vulnerabilities.
 - Before the release starts, we run the images built from the fix and check that the bug is gone.
-- The release checks that those tests and scans passed. It builds the images again and stops unless they match the tested images bit for bit. It scans them again with Amazon Inspector, Docker Scout and Google Artifact Analysis, then signs them.
+- The release checks that the tests and scans of the first step passed. It builds the images again and stops unless they match the tested images bit for bit. It scans them again for known vulnerabilities, then signs them.
 
 A patch does not get the extra tests a minor or major release gets, including tests that run the images with Gradle, Maven and Kubernetes and a test that the server makes no outbound connection. [How a release is built](controls.md#how-a-release-is-built) lists every step.
 
