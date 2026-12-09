@@ -469,8 +469,10 @@ echo "go $*" >> "$FAKE_LOG"
 [ "$1 $2" = "version -m" ] || exit 2
 echo "$3: go1.26.0"; echo "	build	CGO_ENABLED=0"
 case "$(basename "$3")" in
-  fscache-fips) v=${FAKE_GOFIPS_FIPS-v1.0.0-c2097c7c}; [ -z "$v" ] || echo "	build	GOFIPS140=$v";;
-  fscache) [ -z "${FAKE_GOFIPS_STD:-}" ] || echo "	build	GOFIPS140=${FAKE_GOFIPS_STD}";;
+  fscache-fips) v=${FAKE_GOFIPS_FIPS-v1.0.0-c2097c7c}; [ -z "$v" ] || echo "	build	GOFIPS140=$v"
+    [ -z "${FAKE_GOFIPS_FIPS_RAW:-}" ] || printf '%s\n' "$FAKE_GOFIPS_FIPS_RAW";;
+  fscache) [ -z "${FAKE_GOFIPS_STD:-}" ] || echo "	build	GOFIPS140=${FAKE_GOFIPS_STD}"
+    [ -z "${FAKE_GOFIPS_STD_RAW:-}" ] || printf '%s\n' "$FAKE_GOFIPS_STD_RAW";;
 esac
 exit 0
 GOEOF
@@ -536,11 +538,23 @@ for v in production fips; do
   if loaded_tag "$work/fakedir/tag-$v" "fscache:$v"; then ok "AC33 check-artifacts tags the $v archive fscache:$v"; else bad "AC33 check-artifacts tagged the $v archive [$(cat "$work/fakedir/tag-$v" 2> /dev/null)]"; fi
 done
 unplant_stray "$fa/images/production"; unplant_stray "$fa/images/fips"
-# a layout without the requested chip's linux child fails the script and nothing is loaded (the --arch argument picks the child; arm64 here)
+# the image archive must carry both platforms: a layout without its linux/amd64 child fails the script and loads nothing
 rm -rf "$work/keep-fa2" "$work/keep-fa2.map" "$work/dig.fa2"; cp -R "$fa/images/fips" "$work/keep-fa2"; cp "$fa/images/fips.map" "$work/keep-fa2.map"; cp "$fa/digests.json" "$work/dig.fa2"
+rm -rf "$fa/images/fips"; python3 "$work/mkoci.py" "$fa/images/fips" fips linux/arm64 > /dev/null; mkdig "$fa"
+arun -- "${ART[@]}"
+if [ "$rc" = 1 ] && grep -Fq fips <<< "$out" && grep -Fq linux/amd64 <<< "$out" \
+  && ! grep -q '^docker load' "$work/log"; then
+  ok "AC33 check-artifacts on a -fips layout with no linux/amd64 child fails naming fips and linux/amd64, loads nothing"
+else
+  bad "AC33 without the amd64 child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"
+fi
 rm -rf "$fa/images/fips"; python3 "$work/mkoci.py" "$fa/images/fips" fips linux/amd64 > /dev/null; mkdig "$fa"
-arun -- "${ART[@]}" --arch arm64
-if [ "$rc" = 1 ] && grep -Fq fips <<< "$out" && ! grep -q '^docker load' "$work/log"; then ok "AC33 check-artifacts --arch arm64 on a -fips layout with no linux/arm64 child fails naming fips and loads nothing"; else bad "AC33 check-artifacts without the arm64 child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"; fi
+afail "AC33 check-artifacts on a -fips layout with no linux/arm64 child fails naming it" linux/arm64 -- "${ART[@]}"
+if ! grep -q '^docker load' "$work/log"; then
+  ok "AC33 nothing was loaded behind the layout with no linux/arm64 child"
+else
+  bad "AC33 docker load ran behind the layout with no linux/arm64 child"
+fi
 rm -rf "$fa/images/fips"; cp -R "$work/keep-fa2" "$fa/images/fips"; cp "$work/keep-fa2.map" "$fa/images/fips.map"; cp "$work/dig.fa2" "$fa/digests.json"
 # the bind comes first: an archive that is not the recorded one is refused by it, and nothing was extracted or run
 mkarch "$fa/dist"; printf 'not a gzip\n' > "$fa/dist/fscache_0.3.0_linux_amd64.tar.gz"
@@ -573,17 +587,23 @@ if [ "$rc" = 0 ] && [ "$addrs" = " 3 127.0.0.1:0;" ]; then
 else
   bad "PLAT-001-AC1 the servers were given [$addrs] (rc=$rc): ${out:0:160}"
 fi
-# REQ-CHAIN-006-AC17: the same checks for the linux/arm64 binaries and images, run on the arm64 runner
+# REQ-CHAIN-006-AC17: check-artifacts is amd64 only: it has no --arch option, whatever the value, and runs nothing then
 mkarch "$fa/dist"
-aok "AC17 --arch arm64: the arm64 binaries execute, the postures are truthful, the images have no shell and serve: exit 0" -- "${ART[@]}" --arch arm64
-if loaded_only "$work/fakedir/members-production" "$fa/images/production" arm64 && loaded_only "$work/fakedir/members-fips" "$fa/images/fips" arm64; then ok "AC33 check-artifacts --arch arm64 hands docker load the linux/arm64 child of each layout"; else bad "AC33 the arm64 run's tars [$MO_WHY]"; fi
-if grep -Fq -- '--platform linux/arm64' "$work/log" && [ -f "$fa/out/artifacts-result-arm64.json" ] && jq -e '.arch == "arm64" and .production.digest and .fips.digest' "$fa/out/artifacts-result-arm64.json" > /dev/null 2>&1; then ok "AC17 the arm64 images run with --platform linux/arm64 and the result names the arch and the same candidate digests"; else bad "AC17 arm64 run: no --platform linux/arm64, or artifacts-result-arm64.json incomplete"; fi
-# the arm64 run above: the same start code, the same port 0 (a second flake died waiting on the arm64 -fips server)
-addrs=$(servers_given)
-if [ "$addrs" = " 3 127.0.0.1:0;" ]; then
-  ok "AC17 the arm64 run also starts its three servers on 127.0.0.1:0"
+for av in arm64 amd64 riscv64; do
+  arun -- "${ART[@]}" --arch "$av"
+  if [ "$rc" = 2 ] && grep -Fqi usage <<< "$out" && ! grep -Eq '^(docker|go) ' "$work/log" \
+    && ! ls "$work"/fakedir/pid-* > /dev/null 2>&1; then
+    ok "AC17 --arch $av is a usage error (exit 2): nothing was loaded, started or read"
+  else
+    bad "AC17 --arch $av -> rc=$rc: ${out:0:120}"
+  fi
+done
+arun -- "${ART[@]}"
+if [ "$rc" = 0 ] && [ -f "$fa/out/artifacts-result.json" ] && ! ls "$fa"/out/artifacts-result-*.json > /dev/null 2>&1 \
+  && jq -e '.production.digest and .fips.digest' "$fa/out/artifacts-result.json" > /dev/null 2>&1; then
+  ok "AC17 the run writes out/artifacts-result.json only (no per-arch result file)"
 else
-  bad "AC17 the arm64 servers were given [$addrs]"
+  bad "AC17 result files: $(ls "$fa/out" | tr '\n' ' ')"
 fi
 arun -- "${ART[@]}"; if ! grep -Fq -- '--platform' "$work/log"; then ok "AC17 the default (amd64) run passes no --platform"; else bad "AC17 the amd64 run passed --platform"; fi
 # the images and archives are the ones Build recorded, bound before anything is loaded or executed
@@ -598,12 +618,7 @@ afail "ART F1 an archive that is not the one Build recorded (a runnable binary, 
 if ! grep -Eq '^docker (load|run)' "$work/log" && ! ls "$work"/fakedir/srv-* > /dev/null 2>&1; then ok "ART F1 the foreign archive's binary was not executed"; else bad "ART F1 something ran behind the refused archive"; fi
 mkarch "$fa/dist"
 mkarch "$fa/dist"; rm "$fa/dist/fscache-fips_0.3.0_linux_arm64.tar.gz"
-afail "AC17 --arch arm64 with the arm64 -fips archive missing fails naming it" archive-fips-linux-arm64 -- "${ART[@]}" --arch arm64
-mkarch "$fa/dist"
-arun -- "${ART[@]}" --arch riscv64; if [ "$rc" = 2 ] && grep -Fq arch <<< "$out"; then ok "AC17 an architecture other than amd64 and arm64 is a usage error (exit 2)"; else bad "AC17 --arch riscv64 -> rc=$rc: ${out:0:120}"; fi
-mkarch "$fa/dist"
-afail "AC17 --arch arm64: the fips binary reporting off fails" "fips build" FAKE_FIPS_NOTE=off -- "${ART[@]}" --arch arm64
-mkarch "$fa/dist"
+afail "AC17 the arm64 -fips archive missing fails naming it" archive-fips-linux-arm64 -- "${ART[@]}"
 mkarch "$fa/dist"
 afail "FIPS-001-AC1 the fips binary embeds no module selection fails" GOFIPS140 FAKE_GOFIPS_FIPS= -- "${ART[@]}"
 # the module id is read from build/locks/fips-module.txt, not written in the script
@@ -628,6 +643,33 @@ afail "FIPS-001-AC1 the fips binary embedding the version alone (v1.0.0) fails" 
 afail "FIPS-001-AC1 the fips binary embedding a longer id (v1.0.0-c2097c7c9) fails" GOFIPS140 FAKE_GOFIPS_FIPS=v1.0.0-c2097c7c9 -- "${ART[@]}"
 afail "FIPS-001-AC1 another module version than v1.0.0 fails" v1.0.0 FAKE_GOFIPS_FIPS=v1.26.0 -- "${ART[@]}"
 afail "FIPS-001-AC1 the standard binary embedding a selection (crossed variants) fails" crossed FAKE_GOFIPS_STD=v1.0.0 -- "${ART[@]}"
+# the id is one whole line of the -fips build info, matched as a fixed string: not shorter, longer, recased, a
+# pattern, or on another line
+afail "FIPS-001-AC1 the fips binary embedding a shorter id (v1.0.0-c2097c7) fails" GOFIPS140 \
+  FAKE_GOFIPS_FIPS=v1.0.0-c2097c7 -- "${ART[@]}"
+afail "FIPS-001-AC1 the fips binary embedding the id in another case (v1.0.0-C2097C7C) fails" GOFIPS140 \
+  FAKE_GOFIPS_FIPS=v1.0.0-C2097C7C -- "${ART[@]}"
+afail "FIPS-001-AC1 the fips binary embedding an empty id (GOFIPS140=) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\tGOFIPS140=')" -- "${ART[@]}"
+afail "FIPS-001-AC1 a dot in the id is not a wildcard (v1.0x0-c2097c7c is not v1.0.0-c2097c7c)" GOFIPS140 \
+  FAKE_GOFIPS_FIPS=v1.0x0-c2097c7c -- "${ART[@]}"
+afail "FIPS-001-AC1 the id inside another build line (a prefix before the id) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\t-X=GOFIPS140=v1.0.0-c2097c7c')" -- "${ART[@]}"
+afail "FIPS-001-AC1 text after the id on the build line (GOFIPS140=<id> more) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\tGOFIPS140=v1.0.0-c2097c7c more')" -- "${ART[@]}"
+afail "FIPS-001-AC1 the id on a line that is not a build line (a dep line) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tdep\tGOFIPS140=v1.0.0-c2097c7c')" -- "${ART[@]}"
+printf 'v1.0.0-.*\n' > "$fa/build/locks/fips-module.txt"
+afail "FIPS-001-AC1 a lock id that is a pattern (v1.0.0-.*) is matched as text" GOFIPS140 -- "${ART[@]}"
+printf '\n' > "$fa/build/locks/fips-module.txt"
+afail "FIPS-001-AC1 an empty id in the lock does not match a binary that embeds an id" GOFIPS140 -- "${ART[@]}"
+: > "$fa/build/locks/fips-module.txt"
+afail "FIPS-001-AC1 a lock file with no content does not match a binary that embeds an id" GOFIPS140 -- "${ART[@]}"
+printf 'v1.0.0-c2097c7c\n' > "$fa/build/locks/fips-module.txt"
+afail "FIPS-001-AC1 the standard binary with an empty GOFIPS140= selection (no id at all) is crossed variants" crossed \
+  "FAKE_GOFIPS_STD_RAW=$(printf '\tbuild\tGOFIPS140=')" -- "${ART[@]}"
+afail "FIPS-001-AC1 the standard binary with GOFIPS140= anywhere in its build info is crossed variants" crossed \
+  "FAKE_GOFIPS_STD_RAW=$(printf '\tbuild\t-X=GOFIPS140=off')" -- "${ART[@]}"
 afail "FIPS-002-AC1 the fips binary reporting off fails" "fips build" FAKE_FIPS_NOTE=off -- "${ART[@]}"
 # every posture is compared whole and together with its boolean; "v1.0.01" is not v1.0.0
 afail "FIPS-002-AC1 F5 a -fips note with the module version v1.0.01 (a prefix match accepted it) fails" "fips build" FAKE_FIPS_NOTE='active (Go validated module v1.0.01, CMVP cert #5247)' -- "${ART[@]}"
@@ -653,11 +695,46 @@ aok "PLAT-003-AC1 docker exit 126 (found, not executable) means no shell" FAKE_N
 afail "PLAT-003-AC1 a shell at /bin/sh in the production image fails naming production" production FAKE_SHELL="production:/bin/sh" -- "${ART[@]}"
 afail "PLAT-003-AC1 a shell at /busybox/sh in the -fips image fails naming fips" fips FAKE_SHELL="fips:/busybox/sh" -- "${ART[@]}"
 afail "PLAT-003-AC1 a shell at another path (/usr/bin/bash) fails" shell FAKE_SHELL="production:/usr/bin/bash" -- "${ART[@]}"
+# the probe: each of the nine literal paths, once per image variant, with exactly the ruled docker run
+SHPATHS="/busybox/sh /busybox/ash /bin/sh /bin/ash /bin/bash /bin/dash /usr/bin/sh /usr/bin/bash /sbin/sh"
+arun -- "${ART[@]}"
+probe_ok=1
+for v in production fips; do for sp in $SHPATHS; do
+  pl_="docker run --pull=never --rm --entrypoint $sp localhost/fscache-$v-image -c true "
+  [ "$(grep -cFx "$pl_" "$work/log")" = 1 ] || probe_ok=0
+done; done
+[ "$(grep -c '^docker run --pull=never --rm --entrypoint ' "$work/log")" = 18 ] || probe_ok=0
+if [ "$rc" = 0 ] && [ "$probe_ok" = 1 ]; then
+  ok "PLAT-003-AC1 the shell probe runs the ruled docker run once for each of the nine paths and each variant"
+else
+  bad "PLAT-003-AC1 the probe lines are not the ruled 18: rc=$rc, $(grep -c '^docker run --pull=never' "$work/log")"
+fi
+for v in production fips; do for sp in $SHPATHS; do
+  afail "PLAT-003-AC1 a shell at $sp in the $v image fails naming the path" "has a shell at $sp" \
+    FAKE_SHELL="$v:$sp" -- "${ART[@]}"
+done; done
+for nsrc in 137 255; do
+  arun FAKE_NOSHELL_RC=$nsrc -- "${ART[@]}"
+  if [ "$rc" = 1 ] && grep -Fq "exit $nsrc" <<< "$out"; then
+    ok "PLAT-003-AC1 a docker run that exits $nsrc is not 'no shell': the check fails naming the exit"
+  else
+    bad "PLAT-003-AC1 docker exit $nsrc: rc=$rc ${out:0:100}"
+  fi
+done
 mv "$fa/images/fips" "$work/fips.keep"; cp -R "$fa/images/fips-amd64only" "$fa/images/fips"; mkdig "$fa"
 afail "PLAT-002-AC1 an image archive without the linux/arm64 platform entry fails naming it" linux/arm64 -- "${ART[@]}"
 rm -rf "$fa/images/fips"; mv "$work/fips.keep" "$fa/images/fips"; mkdig "$fa"
 cp "$fa/digests.json" "$work/dig.keep"; printf '{"image-production":"%s"}\n' "$D1" > "$fa/digests.json"
 afail "ART a digest list without the -fips image digest fails" image-fips -- "${ART[@]}"
+# a digest is sha256: and 64 lower-case hex digits: 63 digits or an upper-case digit is refused by the list check
+for dv in production fips; do
+  dd=$(jq -r --arg k "image-$dv" '.[$k]' "$work/dig.keep")
+  for bad_d in "${dd:0:${#dd}-1}" "${dd:0:7}$(printf '%s' "${dd:7}" | tr a-f A-F)" "${dd}0"; do
+    jq --arg k "image-$dv" --arg d "$bad_d" '.[$k] = $d' "$work/dig.keep" > "$fa/digests.json"
+    afail "ART the digest list with image-$dv '${bad_d:0:12}...${bad_d: -4}' (63 or 65 digits, upper case) is refused" \
+      "no image-$dv digest" -- "${ART[@]}"
+  done
+done
 cp "$work/dig.keep" "$fa/digests.json"
 mv "$fa/images/production" "$fa/images/production.off"
 afail "ART a missing production image fails naming it" production -- "${ART[@]}"
