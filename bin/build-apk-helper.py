@@ -229,7 +229,7 @@ def check_arch_version(uname_m, opts):
 def check_environment():
     epoch = os.environ.get("SOURCE_DATE_EPOCH", "")
     if iso_time(epoch) is None:
-        raise Refused("SOURCE_DATE_EPOCH must hold digits (the commit time, at most 12 digits)")
+        raise Refused("SOURCE_DATE_EPOCH %s is not a date (the commit time in seconds: at most 12 digits)" % epoch)
     if os.environ.get("RELEASE_KMS_KEY_REF"):
         raise Refused("the release signing key must not be in a build's environment (RELEASE_KMS_KEY_REF is "
             "defined)")
