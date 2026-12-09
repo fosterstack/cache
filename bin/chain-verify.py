@@ -673,6 +673,23 @@ def rekor_body(e):
     return body if body.get("kind") == "dsse" and body.get("apiVersion") == "0.0.1" else None
 
 
+def dsse_signature_why(signatures, sig_b64, key_der):
+    """None when the dsse body's signatures are exactly the one signature made and its verifier is the release key
+    (the verifier is one PEM key block, compared as DER), else the reason they are not."""
+    if len(signatures) != 1 or signatures[0].get("signature") != sig_b64:
+        return "rekor entry body is for another signature than this record's"
+    try:
+        verifier_pem = b64d(signatures[0]["verifier"]).decode()
+        verifier_der = public_key_der(verifier_pem) if ONE_PUBLIC_KEY_PEM.fullmatch(verifier_pem) else None
+    except Exception:
+        verifier_der = None
+    if verifier_der is None:
+        return "rekor entry body has no usable public key (verifier)"
+    if verifier_der != key_der:
+        return "rekor entry body is for another key than the manifest's release key"
+    return None
+
+
 def check_rekor_entry(pol, e, body, sig, key_der):
     """None when the entry is good, else the reason it is not: the log's signed timestamp verifies against the policy's
     Rekor key, the entry
@@ -690,20 +707,7 @@ def check_rekor_entry(pol, e, body, sig, key_der):
     why = check_inclusion(e, rekor_pem)
     if why:
         return why
-    signatures = body["spec"].get("signatures") or []
-    if len(signatures) != 1 or signatures[0].get("signature") != b64e(sig):
-        return "rekor entry body is for another signature than this record's"
-    try:
-        verifier_pem = b64d(signatures[0]["verifier"]).decode()
-        # one key block, nothing around it
-        verifier_der = public_key_der(verifier_pem) if ONE_PUBLIC_KEY_PEM.fullmatch(verifier_pem) else None
-    except Exception:
-        verifier_der = None
-    if verifier_der is None:
-        return "rekor entry body has no usable public key (verifier)"
-    if verifier_der != key_der:
-        return "rekor entry body is for another key than the manifest's release key"
-    return None
+    return dsse_signature_why(body["spec"].get("signatures") or [], b64e(sig), key_der)
 
 
 def read_rekor_entries(stage, rekor_path):
@@ -1352,13 +1356,11 @@ def rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes):
         if spec["payloadHash"] != {"algorithm": "sha256", "value": hashlib.sha256(payload).hexdigest()}:
             return "the Rekor entry names another payload than the statement signed"
         sigs = spec["signatures"]
-        if not isinstance(sigs, list) or len(sigs) != 1 or sigs[0]["signature"] != sig_b64:
-            return "the Rekor entry names another signature than the one made"
-        if not same_key(base64.b64decode(sigs[0]["verifier"], validate=True), pem_bytes):
-            return "the Rekor entry names another public key (verifier) than build/keys/release.rsa.pub"
+        if not isinstance(sigs, list) or not all(isinstance(x, dict) for x in sigs):
+            return "the Rekor entry carries no readable dsse body"
+        return dsse_signature_why(sigs, sig_b64, public_key_der(pem_bytes))
     except (KeyError, TypeError, ValueError, AttributeError):
         return "the Rekor entry carries no readable dsse body"
-    return None
 
 
 def kms_rekor_dsse_entry(config_path, pub_path, envelope, payload, sig_b64, rekor_pem):
