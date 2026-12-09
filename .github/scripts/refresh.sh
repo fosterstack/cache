@@ -60,16 +60,13 @@ trap 'exit 129' HUP
 archive=$tmp/archive
 archived_key=$archive/keys/wolfi-signing.rsa.pub
 
-# the lists, locks and the kernel row are read whole before the first network call of the run (REQ-REFRESH-001-AC39 to
-# AC42)
+# the lists and locks are read whole before the first network call of the run
 for f in build/apko.yaml build/apko-fips.yaml build/melange.yaml build/melange-fips.yaml \
          build/locks/apko.base.lock.json build/locks/apko-fips.base.lock.json build/locks/melange.lock \
-         build/melange.yaml.tmpl build/locks/fips-module.txt build/host-tools.yaml build/locks/host-tools.lock \
-         build/vm-host.yaml build/vm-guest.yaml build/locks/vm-host.lock build/locks/vm-guest.lock \
-         build/locks/vm-kernel.lock build/vm-keys/kernel-key-6165ee59.rsa.pub; do
+         build/melange.yaml.tmpl build/locks/fips-module.txt build/host-tools.yaml build/locks/host-tools.lock; do
   [ -f "$repo/$f" ] || die "missing $f in $repo"
 done
-/bin/mkdir -p "$tmp/host" "$tmp/vm-host" "$tmp/vm-guest" "$tmp/production" "$tmp/fips" "$tmp/melange"
+/bin/mkdir -p "$tmp/host" "$tmp/production" "$tmp/fips" "$tmp/melange"
 /usr/bin/python3 -I -B "$here/refresh.py" prepare "$repo" "$tmp" || exit $?
 
 # rules 32 and 46: every run, before anything else, the live key must be the pinned one
@@ -101,12 +98,10 @@ lock x86_64,aarch64 "$tmp/production/apko.yaml" "$tmp/production.lock.json"
 lock x86_64,aarch64 "$tmp/fips/apko-fips.yaml" "$tmp/fips.lock.json"
 lock x86_64,aarch64 "$tmp/melange/melange-env.yaml" "$tmp/melange.lock.json"
 lock x86_64,aarch64 "$tmp/host/host-tools-env.yaml" "$tmp/host-tools.lock.json"
-lock x86_64 "$tmp/vm-host/vm-host-env.yaml" "$tmp/vm-host.lock.json"
-lock x86_64 "$tmp/vm-guest/vm-guest-env.yaml" "$tmp/vm-guest.lock.json"
 
 # Exit 75 means "download what TMP/want-* lists, then run me again": only the shell downloads, so the program
-# starts from the same state each pass. Five passes cover packages, kernel, Go and the index.
-for _pass in 1 2 3 4 5; do
+# starts from the same state each pass. Four passes cover packages, Go and the index.
+for _pass in 1 2 3 4; do
   _rc=0; /usr/bin/python3 -I -B "$here/refresh.py" refresh "$repo" "$archive" "$tmp" || _rc=$?
   [ "$_rc" = 75 ] || break
   if [ -s "$tmp/want-packages" ]; then
@@ -117,14 +112,6 @@ for _pass in 1 2 3 4 5; do
         || die "could not download a package from live Wolfi" 1
     done <"$tmp/want-packages"
     /bin/rm -f "$tmp/want-packages"
-  elif [ -s "$tmp/want-kernel" ]; then
-    while read -r f; do
-      echo "refresh.sh: fetching the kernel package $f"
-      /usr/bin/curl -q -fsSL -g --max-filesize 268435456 --max-time 900 --proto =https --tlsv1.2 \
-        -o "$tmp/dl/x86_64/$f" "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/$f" \
-        || die "could not download the kernel package from the Alpine mirror" 1
-    done <"$tmp/want-kernel"
-    /bin/rm -f "$tmp/want-kernel"
   elif [ -s "$tmp/want-go" ]; then
     while read -r f; do
       echo "refresh.sh: fetching the Go toolchain $f"

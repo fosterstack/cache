@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-REFRESH-001-AC1, REQ-REFRESH-001-AC2, REQ-REFRESH-001-AC3, REQ-REFRESH-001-AC4, REQ-REFRESH-001-AC6, REQ-REFRESH-001-AC7, REQ-REFRESH-001-AC8, REQ-REFRESH-001-AC10, REQ-REFRESH-001-AC11, REQ-REFRESH-001-AC12, REQ-REFRESH-001-AC13, REQ-REFRESH-001-AC14, REQ-REFRESH-001-AC16, REQ-REFRESH-001-AC17, REQ-REFRESH-001-AC18, REQ-REFRESH-001-AC19, REQ-REFRESH-001-AC20, REQ-REFRESH-001-AC21, REQ-REFRESH-001-AC22, REQ-REFRESH-001-AC23, REQ-REFRESH-001-AC30
-# proves: REQ-REFRESH-001-AC32, REQ-REFRESH-001-AC33, REQ-REFRESH-001-AC35, REQ-REFRESH-001-AC36, REQ-REFRESH-001-AC37, REQ-REFRESH-001-AC38, REQ-REFRESH-001-AC39, REQ-REFRESH-001-AC40, REQ-REFRESH-001-AC41, REQ-REFRESH-001-AC42, REQ-REFRESH-001-AC43
+# proves: REQ-REFRESH-001-AC32, REQ-REFRESH-001-AC33, REQ-REFRESH-001-AC35, REQ-REFRESH-001-AC36
+# proves: REQ-REFRESH-001-AC37, REQ-REFRESH-001-AC38, REQ-REFRESH-001-AC43
 # Tests of the daily input refresh script .github/scripts/refresh.sh (v0.4; it replaced .github/scripts/refresh.sh). The script rewrites
 # the locks in git and stores the packages in the archive; it never runs git or gh, never branches, commits, pushes or opens a pull
 # request (the Wolfi refresh workflow does that).
@@ -177,70 +178,6 @@ P
 mkdir -p "$fx/repo/build/locks"; printf 'wolfi-signing.rsa.pub sha256:%s\n' "$(shasum -a 256 "$fx/archive/keys/wolfi-signing.rsa.pub" | cut -d' ' -f1)" >"$fx/repo/build/locks/archive-keys.sha256"
 # REQ-REFRESH-001-AC35: the packages the Build jobs run ON the runner (data file) and the committed lock of their resolution; the fixture holds the same closure as melange.lock
 printf 'packages:\n  - busybox\n  - ca-certificates-bundle\n' >"$fx/repo/build/host-tools.yaml"; cp "$fx/melange.lock" "$fx/repo/build/locks/host-tools.lock"
-# REQ-REFRESH-001-AC39..AC41: the VM build's inputs (lists, locks, the kernel row, its key, signed packages)
-python3 - "$fx" <<'P'
-import gzip, hashlib, io, json, os, subprocess, sys, tarfile
-fx = sys.argv[1]
-NAME = "alpine-devel@lists.alpinelinux.org-6165ee59.rsa.pub"   # the signature header names the key by this
-def gz(b):
-    o = io.BytesIO()
-    with gzip.GzipFile(fileobj=o, mode="wb", mtime=0) as g: g.write(b)
-    return o.getvalue()
-def tarb(members):
-    b = io.BytesIO()
-    with tarfile.open(fileobj=b, mode="w", format=tarfile.GNU_FORMAT) as t:
-        for n, d in members:
-            i = tarfile.TarInfo(n); i.size = len(d); i.mtime = 0; t.addfile(i, io.BytesIO(d))
-    return b.getvalue()
-def genkey(name):
-    pem = "%s/%s.pem" % (fx, name)
-    subprocess.run(["openssl", "genrsa", "-out", pem, "2048"], check=True, capture_output=True)
-    pub = subprocess.run(["openssl", "rsa", "-in", pem, "-pubout"], check=True, capture_output=True).stdout
-    open("%s/%s.pub" % (fx, name), "wb").write(pub)
-def kernel_apk(path, key, member=NAME, datahash=None, info=None):
-    data = gz(tarb([("boot/vmlinuz-virt", b"KERNEL")]))
-    dh = datahash or hashlib.sha256(data).hexdigest()
-    pkginfo = info(dh) if info else "pkgname = linux-virt\npkgver = 6.18.60-r0\narch = x86_64\ndatahash = %s\n" % dh
-    ctl = gz(tarb([(".PKGINFO", pkginfo.encode())]))
-    open(path + ".ctl", "wb").write(ctl)
-    sig = subprocess.run(["openssl", "dgst", "-sha1", "-sign", "%s/%s.pem" % (fx, key), path + ".ctl"],
-                         check=True, capture_output=True).stdout
-    os.remove(path + ".ctl")
-    open(path, "wb").write(gz(tarb([(".SIGN.RSA." + member, sig)])) + ctl + data)
-genkey("alpinekey"); genkey("alpineother")
-os.makedirs(fx + "/kernel", exist_ok=True)
-kernel_apk(fx + "/kernel/good.apk", "alpinekey")
-kernel_apk(fx + "/kernel/othersig.apk", "alpineother")
-kernel_apk(fx + "/kernel/othername.apk", "alpinekey", member="someone-else-6165ee59.rsa.pub")
-kernel_apk(fx + "/kernel/baddatahash.apk", "alpinekey", datahash="0" * 64)
-HEAD = "pkgname = linux-virt\npkgver = 6.18.60-r0\narch = x86_64\n"
-ZERO = "0" * 64
-DUP = "datahash = %s\ndatahash = %s\n"
-kernel_apk(fx + "/kernel/dupdh-rw.apk", "alpinekey", info=lambda dh: HEAD + DUP % (dh, ZERO))
-kernel_apk(fx + "/kernel/dupdh-wr.apk", "alpinekey", info=lambda dh: HEAD + DUP % (ZERO, dh))
-kernel_apk(fx + "/kernel/dupname.apk", "alpinekey",
-           info=lambda dh: "pkgname = linux-virt\n" + HEAD + "datahash = " + dh + "\n")
-open(fx + "/kernel/notapk.apk", "wb").write(b"not an apk")
-live = json.load(open(fx + "/live-same.lock.json"))["contents"]["packages"]
-open(fx + "/vm.lock", "w").write("".join(sorted("%s=%s\n" % (e["name"], e["version"])
-                                                 for e in live if e["architecture"] == "x86_64")))
-P
-printf 'packages:\n  - busybox\n' >"$fx/repo/build/vm-host.yaml"
-printf 'packages:\n  - ca-certificates-bundle\n' >"$fx/repo/build/vm-guest.yaml"
-cp "$fx/vm.lock" "$fx/repo/build/locks/vm-host.lock"; cp "$fx/vm.lock" "$fx/repo/build/locks/vm-guest.lock"
-KNAME=kernel-key-6165ee59.rsa.pub   # the committed key file and its pin line
-KSHA=$(shasum -a 256 "$fx/kernel/good.apk" | cut -d' ' -f1)
-mkdir -p "$fx/repo/build/vm-keys"; cp "$fx/alpinekey.pub" "$fx/repo/build/vm-keys/$KNAME"
-printf 'linux-virt=6.18.60-r0 sha256:%s\n' "$KSHA" >"$fx/repo/build/locks/vm-kernel.lock"
-KKEY=$(shasum -a 256 "$fx/alpinekey.pub" | cut -d' ' -f1)
-# the script states the key's sha256 in one constant: the suite's copies state the fixture's, rfcopy-realkey keeps it
-cp -R "$rfd/rfcopy" "$rfd/rfcopy-realkey"
-for c_ in rfcopy rfcopy-nossl; do
-  sed -i -E "s/^( *KEY_SHA256 = \")(sha256:)?[0-9a-f]{64}\"/\\1\\2$KKEY\"/" "$rfd/$c_/.github/scripts/refresh.py"
-done
-RFK="$rfd/rfcopy-realkey/.github/scripts/refresh.sh"
-cp "$fx/kernel/good.apk" "$fx/archive/x86_64/linux-virt-6.18.60-r0.apk"
-mkdir -p "$fx/live/x86_64"; cp "$fx/kernel/good.apk" "$fx/live/x86_64/linux-virt-6.18.60-r0.apk"   # the Alpine mirror
 mkrepo() { rm -rf "$work/rp"; mkdir -p "$work/rp"; cp -R "$fx/repo/." "$work/rp/"; rm -rf "$work/ar"; cp -R "$fx/archive" "$work/ar"; for a in x86_64 aarch64; do cp -n "$fx/envrepo/$a/"*.apk "$work/ar/$a/"; done   # melange's build tools are archived too
   printf 'x86_64 sha256:%s\naarch64 sha256:%s\n' "$(shasum -a 256 "$fx/archive/x86_64/APKINDEX.tar.gz" | cut -d' ' -f1)" "$(shasum -a 256 "$fx/archive/aarch64/APKINDEX.tar.gz" | cut -d' ' -f1)" >"$work/rp/build/locks/archive-index.sha256"; mkptr_static; }   # the record names the index the archive holds now
 rfe=(env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$fx/live-same.lock.json" STUB_LOCK_FIPS="$fx/live-same.lock.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$fx/live")
@@ -788,14 +725,10 @@ assert len(fa) == len(fb) and [paths[n] for n in fb] == fa, ("occurrences differ
 assert pb.sub(lambda m: paths[m.group(1)], b) == a, "the copy differs from the production file in more than the eight fixed paths"
 assert set(fa) == set(paths.values()), sorted(set(paths.values()) - set(fa))
 P
-t "AC23" "the test copy of refresh.py differs from the production file only in the fixed paths of openssl and python3 (and the key constant)" \
+t "AC23" "the test copy of refresh.py differs from the production file only in the fixed paths of openssl and python3" \
   python3 - "$RFPY_PROD" "$RFPY" "$rfd/tools" <<'P'
 import re, sys
 a = open(sys.argv[1]).read(); b = open(sys.argv[2]).read(); tools = sys.argv[3]
-# the one other line the copy may state differently: the key pin; '  KEY_SHA256 = "sha256:<64 hex>"' matches,
-# '  KEY_SHA256 = "sha256:abc"' (too short) and 'KEY = "<64 hex>"' (another name) do not
-kl = re.compile(r'^( *KEY_SHA256 = ")(?:sha256:)?[0-9a-f]{64}"', re.M)
-a = kl.sub(r'\1X"', a); b = kl.sub(r'\1X"', b)
 paths = {"python3": "/usr/bin/python3", "openssl": "/usr/bin/openssl"}
 pb = re.compile(r"(?<![\w./-])%s/(%s)(?![\w.-])" % (re.escape(tools), "|".join(paths)))
 assert pb.sub(lambda m: paths[m.group(1)], b) == a, "the copy differs from the program in more than the two fixed paths"
@@ -1029,35 +962,29 @@ for raw in s.split("\n"):
 # the fetch lines are the ones carrying the fixed flag cluster
 lines = [l for l in logical if " -fsSL " in l and not l.lstrip().startswith("#")]
 shell = [l for l in lines if l.lstrip().startswith("/usr/bin/")]
-assert len(shell) == len(lines) and len(lines) == 5, "fetch lines are shell lines: %d of %d" % (len(shell), len(lines))
+assert len(shell) == len(lines) and len(lines) == 4, "fetch lines are shell lines: %d of %d" % (len(shell), len(lines))
 FLAGS = (r'^\s*/usr/bin/[a-z]+ -q -fsSL -g --max-filesize [0-9]+ --max-time [0-9]+'
          r' --proto =https --tlsv1\.2 -o "[^"]*" ')
 OPERANDS = (r'("https://packages\.wolfi\.dev/os/\$p"|"https://go\.dev/dl/\$f"'
-            r'|https://packages\.wolfi\.dev/os/wolfi-signing\.rsa\.pub'
-            r'|"https://dl-cdn\.alpinelinux\.org/alpine/v3\.24/main/x86_64/\$f")')
+            r'|https://packages\.wolfi\.dev/os/wolfi-signing\.rsa\.pub)')
 # one fetch line: the fixed flags, one allowed operand, then an optional '|| die "text" 1'; it matches
 # '/usr/bin/curl -q -fsSL -g ... -o "x" "https://go.dev/dl/$f" || die "no" 1' matches; the same line with another host
 # does not
 g = re.compile(FLAGS + OPERANDS + r'( \|\| die "[^"$]*" [0-9]+)?$')
 bad = [l for l in lines if not g.match(l)]
 assert not bad, bad
-# the Alpine operand is exactly one form: another host, branch, architecture or a bare URL stays refused
+# the Go operand is exactly one form: another host, scheme or path stays refused; no Alpine mirror form is admitted
 tail = '--proto =https --tlsv1.2 -o "$tmp/x" '
 head = "  /usr/bin/%s -q -fsSL -g --max-filesize 9 --max-time 9 " % os.environ["FETCH"]   # the suite names the download tool in one place only
-for u in ('"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/$f"',):
-    assert g.match(head + tail + u), "the one Alpine form is admitted"
-ALP = "https://dl-cdn.alpinelinux.org/alpine/"
-for u in (ALP + "v3.25/main/x86_64/$f", ALP + "edge/main/x86_64/$f", ALP + "v3.24/community/x86_64/$f",
-          ALP + "v3.24/main/aarch64/$f", "https://example.invalid/alpine/v3.24/main/x86_64/$f",
-          ALP + "v3.24/main/x86_64/linux-virt.apk", ALP + "v3.24/main/x86_64/$f/../x",
-          "http://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/$f"):
-    u = '"' + u + '"'
-    assert not g.match(head + tail + u), "refused: " + u
+AU = '"https://go.dev/dl/$f"'
+assert g.match(head + tail + AU), "the one Go form is admitted"
+for u in ("https://go.dev/dl/$f/../x", "http://go.dev/dl/$f", "https://example.invalid/dl/$f",
+          "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/$f"):
+    assert not g.match(head + tail + '"' + u + '"'), "refused: " + u
 # and the line stays exactly: the fixed flags, one operand, nothing added, nothing missing
-AU = '"' + ALP + 'v3.24/main/x86_64/$f"'
 variants = {
     "a second operand": head + tail + AU + ' "https://packages.wolfi.dev/os/$p"',
-    "a second Alpine operand": head + tail + AU + " " + AU,
+    "a second Go operand": head + tail + AU + " " + AU,
     "no --proto =https": head + '--tlsv1.2 -o "$tmp/x" ' + AU,
     "no --tlsv1.2": head + '--proto =https -o "$tmp/x" ' + AU,
     "an added flag": head + "--insecure " + tail + AU,
@@ -1221,15 +1148,6 @@ for f in ("apko.base.lock.json", "apko-fips.base.lock.json"):
     d = json.load(open("%s/build/locks/%s" % (rp, f)))
     d["contents"]["packages"] = [dict(e, url="/work/archive/%s/%s-%s.apk" % (e["architecture"], e["name"], e["version"])) for e in live["contents"]["packages"]]
     json.dump(d, open("%s/build/locks/%s" % (rp, f), "w"), indent=2)
-P
-python3 - "$work/rp" "$work/ln.json" <<'P'
-import json, sys
-# the VM locks follow the same live resolution, so that only the pointer is "behind"
-rp, ln = sys.argv[1:3]
-rows = sorted("%s=%s\n" % (e["name"], e["version"])
-              for e in json.load(open(ln))["contents"]["packages"] if e["architecture"] == "x86_64")
-for f in ("vm-host", "vm-guest"):
-    open("%s/build/locks/%s.lock" % (rp, f), "w").write("".join(rows))
 P
 mkptr_static   # the pointer describes the archive as the registry holds it now, its index copies on the old index
 run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
@@ -1436,7 +1354,6 @@ for a in ("x86_64", "aarch64"):
     noprod = "\n\n".join(st for st in text.split("\n\n") if not {"P:tzdata", "V:2026a-r0"} <= set(st.split("\n")))
     signed_index("%s/%s/APKINDEX-noprod.tar.gz" % (ffl, a), noprod.encode())
 P
-cp "$fx/kernel/good.apk" "$ffl/x86_64/linux-virt-6.18.60-r0.apk"   # the Alpine mirror serves the kernel package
 ffrun() {   # $1 = live fetch dir; the live melange resolution has moved busybox on, the production lock is unchanged
   run_r env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$fx/live-same.lock.json" STUB_LOCK_FIPS="$fx/live-same.lock.json" STUB_LOCK_MEL="$work/ff-mel-moved.json" STUB_CURL_DIR="$1" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"; }
 ffprod() {   # the live production and FIPS locks have moved tzdata on (2026a to 2026b)
@@ -1689,163 +1606,8 @@ mkrepo; run_r "${hostenv[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summa
 mkrepo; cp "$work/ht.lock" "$work/rp/build/locks/host-tools.lock"; printf 'X' >>"$work/ar/x86_64/zlib-1.3.2-r0.apk" 2>/dev/null || { cp "$fx/live/x86_64/zlib-1.3.2-r0.apk" "$work/ar/x86_64/"; printf 'X' >>"$work/ar/x86_64/zlib-1.3.2-r0.apk"; }; cp -n "$fx/live/aarch64/zlib-1.3.2-r0.apk" "$work/ar/aarch64/"
 run_r "${hostenv[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "AC36" "refresh: a damaged archived package that only the host tools name (zlib) is found: exit 1, names the file, no pull request" bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'zlib-1.3.2-r0.apk' '$work/log' && ! grep -q '^archive-push.sh ' '$CALLS'"
-# ===== REQ-REFRESH-001-AC39..AC41: the VM build's inputs (two lists, x86_64 locks, the kernel row and its check) =====
-# The lists resolve through the same stub as the other locks; their apko paths carry the names vm-host and vm-guest.
-RR() { run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"; }
-RRE() { run_r "${rfe[@]}" "$@" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"; }
-vmcalls() { grep "^apko lock " "$CALLS" | grep -c "$1"; }
-vm_both() { [ "$(rc)" = 0 ] && [ "$(vmcalls vm-host)" = 1 ] && [ "$(vmcalls vm-guest)" = 1 ]; }
-vm_x86only() {
-  grep '^apko lock ' "$CALLS" | grep "$1" | grep -q -- '--arch x86_64 ' &&
-    ! grep '^apko lock ' "$CALLS" | grep "$1" | grep -q aarch64
-}
-vm_refused() {   # exit 2, the file named, no apko call, no pull request
-  [ "$(rc)" = 2 ] && grep -q "$1" "$work/log" && [ "$(grep -c '^apko lock ' "$CALLS")" -eq 0 ] &&
-    ! grep -q '^archive-push.sh ' "$CALLS"
-}
-no_pr() { ! grep -q '^archive-push.sh ' "$CALLS"; }
-mkrepo; RR
-t "AC39" "refresh: each VM list gets its own apko lock (vm-host, vm-guest), x86_64 only" \
-  bash -c "$(declare -f rc vmcalls vm_both vm_x86only); CALLS='$CALLS'; work='$work'; vm_both &&
-  vm_x86only vm-host && vm_x86only vm-guest"
-t "AC39" "refresh: VM locks equal to the live resolution change nothing (no commit, no push, no pull request)" \
-  bash -c "! grep -Eq '^(gh |git |archive-push)' '$CALLS'"
-cp "$fx/live-new.lock.json" "$work/ln.json"
-mkrepo; RRE STUB_LOCK="$work/ln.json"
-t "AC39" "refresh: a changed resolution writes both VM locks as sorted name=version lines (new tzdata in each)" \
-  bash -c "for f in vm-host vm-guest; do l='$work/rp/build/locks/'\$f.lock; grep -q '^tzdata=2026b-r0\$' \$l &&
-  test \"\$(sort \$l)\" = \"\$(cat \$l)\" || exit 1; done"
-t "AC39" "refresh: both VM locks go in the one refresh pull request, never merged by the job" \
-  bash -c "test -s '$work/summary.md' && $GHPATHS | grep -q 'build/locks/vm-host.lock' &&
-  $GHPATHS | grep -q 'build/locks/vm-guest.lock' && ! grep -Eq '^gh pr merge|--admin|--auto' '$CALLS'"
-t "AC39" "refresh: the VM lists carry no waiting period" \
-  bash -c "! grep -Eqi 'cooldown|too young|minimum age' '$work/log'"
-for L in vm-host vm-guest; do
-  mkrepo; rm -f "$work/rp/build/$L.yaml"; RR
-  t "AC39" "refresh: no build/$L.yaml is refused (exit 2, names it) before any apko call" vm_refused "$L.yaml"
-  mkrepo; rm -f "$work/rp/build/locks/$L.lock"; RR
-  t "AC39" "refresh: no build/locks/$L.lock is refused (exit 2, names it) before any apko call" vm_refused "$L.lock"
-  while IFS='|' read -r lab txt; do
-    mkrepo; printf '%b' "$txt" >"$work/rp/build/$L.yaml"; RR
-    t "AC39" "refresh: build/$L.yaml $lab is refused (exit 2, names it) before any apko call" vm_refused "$L.yaml"
-  done <<'DATA'
-with a duplicate packages key|packages:\n  - busybox\npackages:\n  - zlib\n
-whose packages is a mapping|packages: {busybox: null}\n
-with an empty package list|packages: []\n
-with a package that pins a version|packages:\n  - busybox=1.37.0-r5\n
-with a package name that is a path|packages:\n  - ../busybox\n
-with a package named twice|packages:\n  - busybox\n  - busybox\n
-with another top-level key|packages:\n  - busybox\nrepositories:\n  - https://example.invalid\n
-DATA
-  while IFS='|' read -r lab txt; do
-    mkrepo; printf '%b' "$txt" >"$work/rp/build/locks/$L.lock"; RR
-    t "AC39" "refresh: build/locks/$L.lock $lab is refused (exit 2, names it) before any apko call" vm_refused "$L.lock"
-  done <<'DATA'
-with a row that is not name=version|busybox=1.37.0-r5\nnonsense\n
-with a package named twice|busybox=1.37.0-r5\nbusybox=1.36.0-r0\n
-with a name that is a path|../busybox=1.37.0-r5\n
-with a version that is a path|busybox=../1.37.0-r5\n
-with a blank row|busybox=1.37.0-r5\n\nzlib=1.3.2-r0\n
-with a carriage return|busybox=1.37.0-r5\r\nzlib=1.3.2-r0\n
-whose last row has no line end|busybox=1.37.0-r5\nzlib=1.3.2-r0
-DATA
-done
-# ---- AC40: the kernel lock is validated whole, before any apko call or network use ----
-HX=$(printf 'a%.0s' $(seq 1 64)); HX2=$(printf 'b%.0s' $(seq 1 64)); HU=$(printf 'A%.0s' $(seq 1 64))
-while IFS='|' read -r lab txt; do
-  mkrepo; before=$(treehash "$work/ar")
-  printf '%b' "${txt//HX2/$HX2}" | sed "s/HX/$HX/g;s/HU/$HU/g" >"$work/rp/build/locks/vm-kernel.lock"; RR
-  t "AC40" "refresh: vm-kernel.lock $lab is refused (exit 2, names it) before any apko call" \
-    bash -c "$(declare -f rc vm_refused); CALLS='$CALLS'; work='$work'; vm_refused vm-kernel.lock"
-  t "AC40" "refresh: ...vm-kernel.lock $lab: the archive is unchanged" test "$(treehash "$work/ar")" = "$before"
-  t "AC40" "refresh: ...vm-kernel.lock $lab: no network call at all (no download, no apko)" bash -c "! grep -Eq '^($FETCH|apko) ' '$CALLS'"
-done <<'DATA'
-with a row that has no hash|linux-virt=6.18.60-r0\n
-with a short hash|linux-virt=6.18.60-r0 sha256:abc123\n
-with an upper-case hash|linux-virt=6.18.60-r0 sha256:HU\n
-with a hash that has no sha256 prefix|linux-virt=6.18.60-r0 HX\n
-with a name twice|linux-virt=6.18.60-r0 sha256:HX\nlinux-virt=6.18.61-r0 sha256:HX2\n
-with rows not sorted by name|linux-virt=6.18.60-r0 sha256:HX\nlinux-lts=6.18.60-r0 sha256:HX2\n
-whose last row has no line end|linux-virt=6.18.60-r0 sha256:HX
-with a carriage return|linux-virt=6.18.60-r0 sha256:HX\r\n
-with a version that has a path part|linux-virt=../6.18.60-r0 sha256:HX\n
-with a name that is a path|../linux-virt=6.18.60-r0 sha256:HX\n
-with a name outside the plain grammar|Linux Virt=6.18.60-r0 sha256:HX\n
-with two spaces before the hash|linux-virt=6.18.60-r0  sha256:HX\n
-with a blank row|linux-virt=6.18.60-r0 sha256:HX\n\n
-with no rows at all|
-with a package other than linux-virt|busybox=1.0-r0 sha256:HX\n
-with linux-lts only|linux-lts=6.18.60-r0 sha256:HX\n
-with linux-virt and a second row|linux-virt=6.18.60-r0 sha256:HX\nzzz=1.0-r0 sha256:HX2\n
-with linux-virt twice, two versions|linux-virt=6.18.59-r0 sha256:HX\nlinux-virt=6.18.60-r0 sha256:HX2\n
-DATA
-# ---- AC41: the kernel package is checked in its own step before the archive keeps it ----
-KAPK=x86_64/linux-virt-6.18.60-r0.apk
-mkrepo; RR
-t "AC41" "refresh: the committed kernel package passes (hash, key, signature, datahash): exit 0, named in the log" \
-  bash -c "test \"\$(cat '$work/rc')\" = 0 && grep -q 'linux-virt-6.18.60-r0' '$work/log' && test -f '$work/ar/$KAPK'"
-t "AC41" "refresh: ...a passing kernel row opens no pull request" no_pr
-t "AC41" "refresh: ...the kernel package is not read by bin/apk-tool.py (its own step)" \
-  bash -c "! grep -E 'apk-tool.py' '$work/log' | grep -q linux-virt"
-kfail() {   # kfail LABEL WORD APK [LOCKHASH]: the archive holds APK as the kernel package; the run must refuse it
-  mkrepo; cp "$fx/kernel/$3" "$work/ar/$KAPK"
-  h=${4:-$(shasum -a 256 "$work/ar/$KAPK" | cut -d' ' -f1)}
-  printf 'linux-virt=6.18.60-r0 sha256:%s\n' "$h" >"$work/rp/build/locks/vm-kernel.lock"
-  lk=$(cat "$work/rp/build/locks/vm-kernel.lock"); before=$(treehash "$work/ar"); RR
-  t "AC41" "refresh: a kernel package with $1 is refused (non-zero, names linux-virt and $2), no pull request" \
-    bash -c "test \"\$(cat '$work/rc')\" != 0 && test \"\$(cat '$work/rc')\" != 127 &&
-    grep -q 'linux-virt' '$work/log' && grep -qi '$2' '$work/log' && ! grep -q '^archive-push.sh ' '$CALLS'"
-  t "AC41" "refresh: ...$1: the kernel lock is not changed" \
-    bash -c "test \"\$(cat '$work/rp/build/locks/vm-kernel.lock')\" = '$lk'"
-  t "AC41" "refresh: ...$1: the archive tree is unchanged" test "$(treehash "$work/ar")" = "$before"
-}
-kfail "a whole-file hash that differs from the lock" sha256 good.apk "$HX"
-kfail "a signature made by another key" signature othersig.apk
-kfail "a signature header that names another key" key othername.apk
-kfail "a datahash that is not the data segment's sha256" datahash baddatahash.apk
-kfail "bytes that are not a package" 'linux-virt' notapk.apk
-kfail "two datahash lines, the right one first" linux-virt dupdh-rw.apk
-kfail "two datahash lines, the right one last" linux-virt dupdh-wr.apk
-kfail "two pkgname lines" linux-virt dupname.apk
-t "AC41" "the script states the kernel key's sha256 in a KEY_SHA256 constant; the test copy states the fixture's" \
-  bash -c "grep -Eq '^ *KEY_SHA256 = \"(sha256:)?[0-9a-f]{64}\"' '$RFPY_PROD' &&
-  grep -Eq '^ *KEY_SHA256 = \"(sha256:)?$KKEY\"' '$RFPY'"
-t "AC41" "the committed build/vm-keys/kernel-key-6165ee59.rsa.pub has the sha256 that .github/scripts/refresh.py states" \
-  python3 -I - "$root" <<'P'
-import hashlib, re, sys
-root = sys.argv[1]
-m = re.search(r'^ *KEY_SHA256 = "(?:sha256:)?([0-9a-f]{64})"', open(root + "/.github/scripts/refresh.py").read(), re.M)
-assert m, "no KEY_SHA256 constant"
-assert hashlib.sha256(open(root + "/build/vm-keys/kernel-key-6165ee59.rsa.pub", "rb").read()).hexdigest() == m.group(1)
-P
-# ===== round 3 (cache#840 seat findings): key layout, waiting-PR kernel check, containment, VM-only packages =====
-rcnz() { [ "$(cat "$work/rc")" != 0 ] && [ "$(cat "$work/rc")" != 127 ]; }
-rcis() { [ "$(cat "$work/rc")" = "$1" ]; }
-nopr() { ! grep -q '^archive-push.sh ' "$CALLS"; }
-inlog() { grep -q -- "$1" "$work/log"; }
-mkrepo; run_r "${rfe[@]}" "$RFK" --repo-dir "$work/rp" --summary "$work/summary.md"
-t "AC41" "refresh: with the unmodified constant the fixture key is refused (exit 3, names the key and sha256)" \
-  bash -c "$(declare -f rcis inlog nopr); CALLS='$CALLS'; work='$work'
-  rcis 3 && inlog kernel-key-6165ee59 && inlog sha256 && nopr"
-mkrepo; printf 'bad\n' >"$work/rp/build/vm-keys/$KNAME"; RR
-t "AC41" "refresh: a committed kernel key whose bytes differ from the constant is refused (exit 3, names it)" \
-  bash -c "$(declare -f rcis inlog nopr); CALLS='$CALLS'; work='$work'; rcis 3 && inlog kernel-key-6165ee59 && nopr"
-mkrepo; rm -f "$work/rp/build/vm-keys/$KNAME"; RR
-t "AC41" "refresh: a missing kernel key file is refused (non-zero, names the key file)" \
-  bash -c "$(declare -f rcnz inlog nopr); CALLS='$CALLS'; work='$work'; rcnz && inlog kernel-key-6165ee59 && nopr"
-# the archive lacks the package: it is downloaded from the one pinned Alpine address and kept only when it passes
-KURL=https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/linux-virt-6.18.60-r0.apk
-mkrepo; rm -f "$work/ar/$KAPK"; mkdir -p "$work/kdl/x86_64"
-cp -R "$fx/live/." "$work/kdl/"; cp "$fx/kernel/good.apk" "$work/kdl/$KAPK"
-RRE STUB_CURL_DIR="$work/kdl"
-t "AC41" "refresh: a kernel package the archive lacks is downloaded from the pinned address, checked and kept" \
-  bash -c "test \"\$(cat '$work/rc')\" = 0 && grep -q '$KURL' '$CALLS' && test -f '$work/ar/$KAPK'"
-mkrepo; rm -f "$work/ar/$KAPK"; cp "$fx/kernel/othersig.apk" "$work/kdl/$KAPK"; RRE STUB_CURL_DIR="$work/kdl"
-t "AC41" "refresh: a downloaded kernel package that fails its check is refused and not kept (no pull request)" \
-  bash -c "test \"\$(cat '$work/rc')\" != 0 && test \"\$(cat '$work/rc')\" != 127 &&
-  ! grep -q '^archive-push.sh ' '$CALLS' && test ! -e '$work/ar/$KAPK'"
 # F1: the image assembler's key check keeps passing: archive-keys.sha256 is unchanged, no new pin file exists
-t "AC41" "the committed archive-keys.sha256 holds only the Wolfi and assembly lines and passes the assembler's check" \
+t "rule 32" "the committed archive-keys.sha256 holds only Wolfi and assembly lines and passes the assembler's check" \
   python3 -I - "$root" "$work" <<'P'
 import hashlib, os, re, shutil, subprocess, sys
 root, work = sys.argv[1:3]
@@ -1866,104 +1628,6 @@ r = subprocess.run(["python3", "-I", "-B", root + "/bin/oci-digest.py", "check-k
                    capture_output=True, text=True)
 assert r.returncode == 0, r.stderr
 P
-t "AC41" "no file build/locks/vm-keys.sha256 exists (a new checksum-record file is refused by the age check)" \
-  test ! -e "$root/build/locks/vm-keys.sha256"
-# F11 (b): a dangling symlink where the job looks for a file is a clean refusal naming the path, never a traceback
-dangle() {   # dangle LABEL NAME: the path now in the repository or archive is a dangling link; refuse it cleanly
-  RR
-  t "AC41" "refresh: $1 is a dangling symlink: non-zero, the path is named" \
-    bash -c "$(declare -f rcnz inlog); work='$work'; rcnz && inlog '$2'"
-  t "AC41" "refresh: ...$1 is a dangling symlink: no traceback in the log" bash -c "! grep -q Traceback '$work/log'"
-}
-mkrepo; rm -f "$work/ar/$KAPK"; ln -s nonexistent/kernel.apk "$work/ar/$KAPK"
-dangle "the archived kernel package" linux-virt-6.18.60-r0
-mkrepo; rm -f "$work/rp/build/locks/vm-kernel.lock"
-ln -s nonexistent/lock "$work/rp/build/locks/vm-kernel.lock"
-dangle "build/locks/vm-kernel.lock" vm-kernel.lock
-mkrepo; rm -f "$work/rp/build/vm-keys/$KNAME"
-ln -s nonexistent/key "$work/rp/build/vm-keys/$KNAME"
-dangle "the committed kernel key" kernel-key-6165ee59
-mkrepo; rm -f "$work/rp/build/locks/vm-host.lock"
-ln -s nonexistent/lock "$work/rp/build/locks/vm-host.lock"
-dangle "build/locks/vm-host.lock" vm-host.lock
-# F6 (AC42): every write destination of the VM locks, and each temp sibling's parent, resolves inside the repository
-outside_case() {   # outside_case LABEL: the caller has moved part of $work/rp to $work/out
-  RRE STUB_LOCK="$work/ln.json"
-  t "AC42" "refresh: $1: non-zero, the path is named, no pull request" \
-    bash -c "$(declare -f rcnz inlog nopr); CALLS='$CALLS'; work='$work'; rcnz && inlog 'locks\|build' && nopr"
-  t "AC42" "refresh: ...$1: nothing was written outside the repository" test "$(treehash "$work/outside")" = "$before"
-}
-mkrepo; rm -rf "$work/outside"; mv "$work/rp/build/locks" "$work/outside"; ln -s "$work/outside" "$work/rp/build/locks"
-before=$(treehash "$work/outside"); outside_case "build/locks is a symlink to a directory outside the repository"
-mkrepo; rm -rf "$work/outside"; mv "$work/rp/build" "$work/outside"; ln -s "$work/outside" "$work/rp/build"
-before=$(treehash "$work/outside"); outside_case "build is a symlink to a directory outside the repository"
-mkrepo; rm -rf "$work/outside"; mkdir -p "$work/outside"
-mv "$work/rp/build/locks/vm-host.lock" "$work/outside/vm-host.lock"
-ln -s "$work/outside/vm-host.lock" "$work/rp/build/locks/vm-host.lock"
-before=$(treehash "$work/outside")
-outside_case "build/locks/vm-host.lock is a symlink to a file outside the repository"
-# F10: packages that only a VM list resolves (zlib; the other resolutions never name it)
-mkdir -p "$work/stubs-vm"
-cat >"$work/stubs-vm/apko" <<EOF
-#!/bin/bash
-case "\$*" in *"lock "*vm-host*|*"lock "*vm-guest*)
-  echo "apko \$*" >>"\$CALLS"; out=; prev=
-  for a in "\$@"; do [ "\$prev" = --output ] && out=\$a; prev=\$a; done
-  case "\$*" in *vm-host*) s=\$STUB_LOCK_VMHOST;; *) s=\$STUB_LOCK_VMGUEST;; esac
-  cp "\$s" "\$out"; exit 0;; esac
-exec "$stubs/apko" "\$@"
-EOF
-chmod +x "$work/stubs-vm/apko"
-vmrun() {   # vmrun HOST-LOCK GUEST-LOCK: refresh with a separate live resolution for each VM list
-  run_r env PATH="$work/stubs-vm:$stubs2:$stubs:$PATH" STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" \
-    STUB_LOCK="$fx/live-same.lock.json" STUB_LOCK_FIPS="$fx/live-same.lock.json" \
-    STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$fx/live" \
-    STUB_LOCK_VMHOST="$1" STUB_LOCK_VMGUEST="$2" \
-    "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
-}
-vmrepo() {
-  mkrepo
-  for l_ in host guest; do cp "$fx/melange.lock" "$work/rp/build/locks/vm-$l_.lock"; done
-}
-MEL="$fx/live-mel.lock.json"; MELZ="$fx/live-mel-new.lock.json"; ZAPK=zlib-1.3.2-r0.apk
-vm_only_ok() {   # vm_only_ok L: zlib archived, in vm-L.lock alone, one pull request
-  local d="$work/rp/build/locks"
-  rcis 0 && test -f "$work/ar/x86_64/$ZAPK" && grep -q '^zlib=1.3.2-r0$' "$d/vm-$1.lock" &&
-    ! grep -q zlib "$d/melange.lock" "$d/host-tools.lock" "$d/apko.base.lock.json" &&
-    [ -s "$work/summary.md" ] && eval "$GHPATHS" | grep -q "build/locks/vm-$1.lock"
-}
-vm_only_not() { test ! -e "$work/ar/x86_64/$ZAPK" && ! grep -q zlib "$work/rp/build/locks/vm-$1.lock"; }
-vm_missing() { rcis 1 && inlog "$ZAPK" && inlog "vm-$1.lock" && nopr; }
-vm_damaged() { rcis 1 && inlog "$ZAPK" && nopr; }
-for L in host guest; do
-  if [ "$L" = host ]; then HR=$MELZ; GR=$MEL; else HR=$MEL; GR=$MELZ; fi
-  vmrepo; vmrun "$HR" "$GR"
-  t "AC39" "refresh: a package only the VM $L list resolves (zlib) is archived and written to vm-$L.lock alone" \
-    vm_only_ok "$L"
-  vmrepo; vmrun "$MEL" "$MEL"
-  t "AC39" "refresh: mutant: without zlib in the VM $L resolution it is not archived (the case above rests on it)" \
-    vm_only_not "$L"
-  vmrepo; printf 'zlib=1.3.2-r0\n' >>"$work/rp/build/locks/vm-$L.lock"; rm -f "$work/ar/x86_64/$ZAPK"
-  vmrun "$MEL" "$MEL"
-  t "AC39" "refresh: vm-$L.lock names zlib, the archive lacks it and live no longer has it: exit 1, names both" \
-    vm_missing "$L"
-  vmrepo; printf 'zlib=1.3.2-r0\n' >>"$work/rp/build/locks/vm-$L.lock"
-  cp "$fx/live/x86_64/$ZAPK" "$work/ar/x86_64/"; printf 'X' >>"$work/ar/x86_64/$ZAPK"; vmrun "$MEL" "$MEL"
-  t "AC39" "refresh: a damaged archived package that only vm-$L.lock names (zlib): exit 1, names the file" vm_damaged
-done
-# AC39: the committed VM locks may be empty: the first run resolves both lists and puts locks, archived packages and pointer in one pull request
-vmrepo; : >"$work/rp/build/locks/vm-host.lock"; : >"$work/rp/build/locks/vm-guest.lock"; rm -f "$work/ar/x86_64/$ZAPK"
-vmrun "$MELZ" "$MELZ"
-t "AC39" "refresh: both committed VM locks empty, the archive lacks zlib, the live resolution has it: exit 0, one pull request, both locks written with the live rows, zlib archived" \
-  bash -c "$(declare -f rcis nopr); work='$work'; CALLS='$CALLS'; test \"\$(cat '$work/rc')\" = 0 && test -f '$work/ar/x86_64/$ZAPK' &&
-  for f in vm-host vm-guest; do grep -q '^zlib=1.3.2-r0\$' '$work/rp/build/locks/'\$f.lock || exit 1; done &&
-  test -s '$work/summary.md' && $GHPATHS | grep -q 'build/locks/vm-host.lock' && $GHPATHS | grep -q 'build/locks/vm-guest.lock'"
-# AC39: the committed repository files: the two VM locks are files (empty or name=version rows, as the first refresh filled them), the kernel lock holds its one row
-realroot="$root"
-t "AC39" "the committed build/locks/vm-host.lock and vm-guest.lock are files whose every row is name=version" \
-  bash -c "for f in vm-host vm-guest; do test -f '$realroot/build/locks/'\$f.lock && ! grep -Evq '^[^ =]+=[^ =]+\$' '$realroot/build/locks/'\$f.lock || exit 1; done"
-t "AC39" "the committed build/locks/vm-kernel.lock holds exactly one row, linux-virt=<version> sha256:<64 hex>" \
-  bash -c "test \"\$(wc -l <'$realroot/build/locks/vm-kernel.lock')\" = 1 && grep -Eq '^linux-virt=[^ ]+ sha256:[0-9a-f]{64}\$' '$realroot/build/locks/vm-kernel.lock'"
 # ===== REQ-REFRESH-001-AC43: refresh.sh in v0.4: the order of a run, the key checks, the store, the pointer ==
 SUM="$work/summary.md"
 run_r "$RF"
