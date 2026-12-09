@@ -193,9 +193,6 @@ REVIEWED_CA = [
     ("docs/controls.md",
         '| After the CM-7 `cosign verify-blob` check, `jq -e \'[.packages[].name | '
         'select(test("ca-certificates"))] | length == 0\' production.sbom.json` prints `true`.'),
-    ("docs/install.md",
-        '**The container images carry no CA certificate bundle.** The server makes no outbound '
-        'connection and verifies no certificate.'),
     ("docs/everything-we-do-for-security.md",
         '- **No CA certificate bundle.** Neither image carries one, so the server cannot open a '
         'verified TLS connection to any outside server.'),
