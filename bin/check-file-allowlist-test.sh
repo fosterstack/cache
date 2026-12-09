@@ -114,7 +114,7 @@ bin/apk-tool.py bin/gen-recipes.py bin/go-module-sbom.py bin/install-host-bwrap.
 bin/melange-apko-lib.sh
 bin/build-helpers-test.sh bin/refresh-test.sh bin/create-hotfix-test.sh bin/build-apk-test.sh bin/assemble-image-test.sh
 bin/archive-test.sh
-bin/oci-digest.py bin/net-probe.py
+bin/oci-digest.py bin/net-probe.py bin/apko-lock-check.py
 bin/archive-push.sh bin/archive-pull.sh bin/archive-verify.py
 .github/secret_scanning.yml
 .github/agent/supply-chain/harness-manifest.json
@@ -128,7 +128,7 @@ build/probe/read-keydir.yaml.tmpl build/probe/read-token.yaml.tmpl build/probe/n
 bin/tag-sign.py bin/tag-sign-test.sh bin/chain-tag-jobs-judge.py bin/chain-tag-jobs-test.sh
 bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py
 """.split())
-if len(DECLARED) != 91: errs.append("declared list is not 91 paths: %d" % len(DECLARED))
+if len(DECLARED) != 92: errs.append("declared list is not 92 paths: %d" % len(DECLARED))
 # Every non-comment line outside the array blocks that may mention PATTERNS (stripped), one per real line:
 ALLOWED_MENTIONS = {
     'for pattern in "${ALLOW_PATTERNS[@]}"; do',                         # the allow loop
@@ -693,7 +693,10 @@ runeach fail "feature/x" "REQ-CHAIN-001-AC5: sandbox probe near-miss siblings re
     "build/probe/other.yaml.tmpl" "build/probe/control.yaml" "build/probe/control.yaml.tmpl.bak" \
     "build/probe/sub/control.yaml.tmpl"
 runeach fail "feature/x" "acceptance-gradle: the removed lib path is refused" "bin/acceptance-gradle-lib.sh"
-passfam "feature/x" "v030: the OCI digest and network probe tools" "bin/oci-digest.py" "bin/net-probe.py"
+passfam "feature/x" "v030: the OCI digest, lock check and network probe tools" "bin/oci-digest.py" \
+    "bin/apko-lock-check.py" "bin/net-probe.py"
+runeach fail "feature/x" "apko-lock-check near-miss siblings refused" "bin/apko-lock-check.sh" \
+    "bin/apko-lock-checks.py" "bin/Apko-Lock-Check.py"
 passfam "feature/x" "REQ-BUILDAPK-001: the build-apk helper and the sealed environment list" "bin/build-apk-helper.py" \
     "build/sealed-env.json"
 runeach fail "feature/x" "REQ-BUILDAPK-001: near-miss siblings refused" "bin/build-apk-helper.sh" \

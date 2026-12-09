@@ -2301,7 +2301,7 @@ for v_ in data-last data-first toplevel sigsum; do
 done
 # ---- end verbatim sections ----
 
-# ===== cache#770: the checks of assemble-image.sh and apko-lock.sh are oci-digest.py subcommands =====
+# ===== cache#770: the checks of assemble-image.sh are oci-digest.py subcommands, those of apko-lock.sh apko-lock-check.py =====
 # The cases say what assemble-image.sh said and did before: the same message, the same exit status, the same order.
 # They call the subcommands directly; the whole script is run by every case above.
 cat >"$work/ocd-cases.py" <<'PY'
@@ -2747,10 +2747,17 @@ t "770" "bin/assemble-image.sh makes no path absolute with cd and pwd in a subst
 mkdir -p "$work/elsewhere"
 ( cd "$work/elsewhere" && bash "$air/bin/apko-lock.sh" arch-check "$BL" >"$work/lk-else.log" 2>&1
   echo $? >"$work/lk-else.rc" )
-t "770" "apko-lock.sh run from another directory exits 2 and names bin/oci-digest.py" \
-  bash -c "[ \"\$(cat '$work/lk-else.rc')\" = 2 ] && grep -q 'bin/oci-digest.py' '$work/lk-else.log'"
+t "770" "apko-lock.sh run from another directory exits 2 and names bin/apko-lock-check.py" \
+  bash -c "[ \"\$(cat '$work/lk-else.rc')\" = 2 ] && grep -q 'bin/apko-lock-check.py' '$work/lk-else.log'"
+t "770" "apko-lock.sh calls bin/apko-lock-check.py, and no longer bin/oci-digest.py" \
+  bash -c "grep -Fq 'bin/apko-lock-check.py' '$LK' && ! grep -v '^ *#' '$LK' | grep -Fq 'oci-digest'"
+t "770" "bin/apko-lock-check.py is there and bin/oci-digest.py has no lock subcommand" \
+  bash -c "test -f '$root/bin/apko-lock-check.py' && ! grep -Eq 'lock_main|verify.archive|arch.check' '$OD'"
+python3 -I -B "$OD" lock arch-check "$BL" >"$work/old-lock.out" 2>&1 && old_rc=0 || old_rc=$?
+t "770" "oci-digest.py lock arch-check is a usage error now: exit 2, it says usage" \
+  bash -c "[ '$old_rc' = 2 ] && grep -q '^usage: ' '$work/old-lock.out'"
 
-# oci-digest.py takes the checksum kind of a lock section by name from hashlib: sha1 and sha256 are read, others refused
+# apko-lock-check.py takes the checksum kind of a lock section by name from hashlib: sha1 and sha256 are read, others refused
 python3 - "$root" "$BL" "$fx/archive" "$work" <<'PY' >"$work/kinds.out" 2>&1
 import base64, hashlib, json, subprocess, sys
 root, base, archive, work = sys.argv[1:5]
@@ -2761,7 +2768,7 @@ first = "%s-%s.apk" % (entries[0]["name"], entries[0]["version"])
 
 def verify():
     json.dump(lock, open(work + "/kinds.lock.json", "w"))
-    r = subprocess.run(["python3", "-I", "-B", root + "/bin/oci-digest.py", "lock", "verify-archive",
+    r = subprocess.run(["python3", "-I", "-B", root + "/bin/apko-lock-check.py", "verify-archive",
                         "--lock", work + "/kinds.lock.json", "--archive", archive], capture_output=True, text=True)
     return r.returncode, r.stderr
 
@@ -2779,7 +2786,7 @@ for bad in ("md5-AAAA", "sha512-AAAA", "SHA256-AAAA", "blake2b-AAAA", "-AAAA", "
     got = verify()
     print("ok" if got == (1, want) else "FAIL checksum %r is not refused as unreadable: %r" % (bad, got))
 PY
-t "770" "oci-digest.py lock verify-archive: sha1 and sha256 sums are read, any other kind is refused as unreadable" \
+t "770" "apko-lock-check.py verify-archive: sha1 and sha256 sums are read, any other kind is refused as unreadable" \
   bash -c "! grep -q FAIL '$work/kinds.out' && [ \"\$(grep -c '^ok' '$work/kinds.out')\" = 9 ]"
 # the sealed-env helper exits non-zero on a malformed build/sealed-env.json: the build stops before apko is called
 run_s env BREAK_SEALED=1 SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" "${ai_args[@]}" --out "$(mo)"
