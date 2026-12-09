@@ -66,7 +66,7 @@ for f in build/apko.yaml build/apko-fips.yaml build/melange.yaml build/melange-f
          build/melange.yaml.tmpl build/locks/fips-module.txt build/host-tools.yaml build/locks/host-tools.lock; do
   [ -f "$repo/$f" ] || die "missing $f in $repo"
 done
-/bin/mkdir -p "$tmp/host" "$tmp/production" "$tmp/fips" "$tmp/melange"
+/bin/mkdir -p "$tmp/host" "$tmp/production" "$tmp/fips" "$tmp/melange" "$tmp/dl/go"
 /usr/bin/python3 -I -B "$here/refresh.py" prepare "$repo" "$tmp" || exit $?
 
 # rules 32 and 46: every run, before anything else, the live key must be the pinned one
