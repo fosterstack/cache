@@ -4836,9 +4836,9 @@ requirements:
       VERSION is main's VERSION with the patch number raised by exactly one, that the tag of that version is not released (no published release carries it; a tag an earlier failed run left, naming the same commit, is reused by the new start), that every commit since main is signed by an
       allowed signer, that CI's two check runs passed on the branch's latest commit, and that the candidate CI built for that commit is in the private registry. Then
       the images are built and compared with that candidate, and sign-and-publish (environment sign, the release KMS key, the one job that signs a tag) makes and signs the tag object vX.Y.Z+1
-      of that commit with the notes "Patch release vX.Y.Z+1" (or finds and reuses the one an earlier failed run left), pushes it, and publishes as for the owner's tag. The verify job
-      accepts a tag signed by the release key only on the latest commit of a hotfix branch that passes the same checks, and still accepts the owner's key only on the
-      latest commit of release/vX.Y. A release that came from a hotfix branch is merged into main, then main into develop and into the release branch that is still open
+      of that commit with the notes "Patch release vX.Y.Z+1" (or finds and reuses the one an earlier failed run left), pushes it, and publishes as for the owner's tag. On the hotfix start the verify job runs
+      bin/release-tag-verify.sh --hotfix on the branch (release.yml:62-66); on a pushed tag it accepts only a tag signed by the owner's key on the latest commit of release/vX.Y
+      (bin/release-tag-verify.sh:108-115). The tag that sign-and-publish pushes starts no run. A release that came from a hotfix branch is merged into main, then main into develop and into the release branch that is still open
       (the one whose tip main does not hold yet), as merge commits; a VERSION that both sides changed is taken from the source for main and kept from the target for the others, any
       other conflict turns the run red and merges nothing further. A hotfix whose run failed opens one issue and is started again by the same start, with no hand step. This replaces the automatic patch release from main.
     source: ["docs/ratify/2026-12-03-cicd-gitflow-v04.md (piece 9)", "docs/ratify/2026-12-04-cicd-v04-workflows.md (Release: two ways to start, merge)", "docs/ratify/2026-11-29-gitflow-branching.md (rule 4)", ".github/workflows/release.yml"]
