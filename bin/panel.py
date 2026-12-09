@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """The scanner panel's tally, for the daily rescan and the release gate.
-Each scanner job leaves its output per image in its own artifact panel-<scanner>; the download lays them out as
-<in>/panel-<scanner>/<scanner>/<image>/ (one folder per artifact, never merged):
+Each scanner's output per image lies in <in>/panel-<scanner>/<scanner>/<image>/:
 
   grype      result.cdx.json
   scout      sbom.json, cves.json
@@ -18,7 +17,7 @@ image did not count or an input is unreadable, 3 a crash of this script.
 usage: panel.py tally --in DIR --vex F --out DIR [--gate SCANNER,...]
        panel.py google-packages HTTP_LOG
 """
-import argparse, importlib.util, json, os, re, sys, traceback, urllib.parse
+import argparse, importlib.util, json, os, sys, traceback, urllib.parse
 
 _gate_spec = importlib.util.spec_from_file_location(
     "inspector_gate", os.path.join(os.path.dirname(os.path.abspath(__file__)), "inspector-gate.py"))
@@ -108,24 +107,6 @@ def purl_name_version(purl):
     return name, urllib.parse.unquote(ver)
 
 
-_NOCTL = r"[^\s\x00-\x1f\x7f"
-_PURL_RE = re.compile(
-    r"pkg:[a-z][a-z0-9.+-]*/" + _NOCTL + r"?#@]+(@" + _NOCTL + r"?#]+)?"                  # type/namespace/name@version
-    r"(\?[A-Za-z][A-Za-z0-9._-]*=" + _NOCTL + r"&#]+"
-    r"(&[A-Za-z][A-Za-z0-9._-]*=" + _NOCTL + r"&#]+)*)?"                                  # ?key=value&key=value
-    r"(#" + _NOCTL + r"]+)?")                                                             # #subpath
-
-
-def purl_ok(purl):
-    """The package-URL grammar the verdict allows (the auditor reads the same rule from here): the expression plus
-    the one thing it cannot state, that a qualifier key appears once."""
-    if not isinstance(purl, str) or not _PURL_RE.fullmatch(purl):
-        return False
-    q = purl.partition("#")[0].partition("?")[2]
-    keys = [kv.partition("=")[0] for kv in q.split("&")] if q else []
-    return len(set(keys)) == len(keys)
-
-
 def key_of(image, vid, package, version):
     """One finding per CVE + package + version per image: case and a Go-style leading v ignored."""
     v = urllib.parse.unquote(version or "")
@@ -168,11 +149,27 @@ def _extra(severity=None, fixed=None, aliases=(), vid=None, known_exploited=Fals
     return out
 
 
+# Grype writes its CISA KEV listing as a rating: the known-exploited marker, not a severity
+def _is_kev(r):
+    return (r.get("method") == "other" and r.get("justification") == "Listed in CISA KEV"
+            and isinstance(r.get("source"), dict) and r["source"].get("name") == "CISA KEV Catalog")
+
+
+def _severity_word(r):
+    return r.get("severity").strip().lower() if isinstance(r.get("severity"), str) else None
+
+
 def _cdx_findings(doc, comps, inspector=False):
     by_ref = {c.get("bom-ref"): c for c in comps + [c for c in doc.get("components") or [] if isinstance(c, dict)]
               if c.get("bom-ref")}
     out = []
     for v in doc.get("vulnerabilities") or []:
+        rts = [r for r in v.get("ratings") or [] if isinstance(r, dict)]
+        sev = _top((norm_severity(r.get("severity")) or ("negligible" if _severity_word(r) == "none" else None))
+                   for r in rts if not _is_kev(r))
+        pre = "amazon:inspector:sbom_scanner:"
+        props = {p_.get("name"): p_.get("value") for p_ in v.get("properties") or [] if isinstance(p_, dict)}
+        kev = any(_is_kev(r) for r in rts) or (inspector and bool(props.get(pre + "cisa_kev_date_added")))
         affects = v.get("affects") or []
         if not affects or not all(isinstance(a, dict) for a in affects):
             raise ValueError("vulnerability %s has no usable affects list: the report is incomplete"
@@ -188,20 +185,8 @@ def _cdx_findings(doc, comps, inspector=False):
             if name == "?":   # the component has neither a package URL nor a name: still a finding nobody can attribute
                 raise ValueError("vulnerability %s affects the component %r, which has neither a package URL "
                                  "nor a name: the report is incomplete" % (v.get("id") or "?", a.get("ref")))
-            # Grype writes its CISA KEV listing as a rating: the known-exploited marker, not a severity
-            rts = [r for r in v.get("ratings") or [] if isinstance(r, dict)]
-            is_kev = lambda r: (r.get("method") == "other" and r.get("justification") == "Listed in CISA KEV"
-                                and isinstance(r.get("source"), dict) and r["source"].get("name") == "CISA KEV Catalog")
-            word = lambda r: (r.get("severity").strip().lower() if isinstance(r.get("severity"), str) else None)
-            sev = _top((norm_severity(r.get("severity")) or ("negligible" if word(r) == "none" else None))
-                       for r in rts if not is_kev(r))
             # CycloneDX 'unaffected' versions say which versions are not affected, not that one has the fix
-            fixed, kev = None, any(is_kev(r) for r in rts)
-            if inspector:
-                pre = "amazon:inspector:sbom_scanner:"
-                props = {p_.get("name"): p_.get("value") for p_ in v.get("properties") or [] if isinstance(p_, dict)}
-                fixed = props.get(pre + "fixed_version:" + str(a.get("ref")))
-                kev = kev or bool(props.get(pre + "cisa_kev_date_added"))
+            fixed = props.get(pre + "fixed_version:" + str(a.get("ref"))) if inspector else None
             al = [r.get("id") for r in v.get("references") or [] if isinstance(r, dict)]
             out.append((v.get("id") or "?", name, ver, c.get("purl"), _extra(sev, fixed, al, v.get("id"), kev)))
     return out
@@ -308,49 +293,6 @@ def render_issue(reported):
     return "\n".join(lines) + "\n"
 
 
-# a scanner's diagnostics its job writes (Scout's raw attestation reports): read by nobody here, allowed, not refused
-DIAG = {"scout": {"scout-diag"}}
-
-
-class LayoutError(Exception):
-    pass
-
-
-def scanner_dirs(inp):
-    """The downloaded artifacts laid out as <inp>/panel-<scanner>/<scanner>/<image>/: {scanner: its images' folder}.
-    A folder that is not panel-<a scanner of the panel>, a plain file or a link there, or an artifact folder holding
-    anything but its own scanner's folder is refused: one scanner's job can never write another's result. A scanner
-    with no artifact is simply absent (the tally calls it did-not-run)."""
-    dirs = {}
-    try:
-        names = sorted(os.listdir(inp))
-    except OSError as ex:
-        raise LayoutError("the panel artifacts folder %s cannot be read (%s)" % (inp, type(ex).__name__))
-    for n in names:
-        path = os.path.join(inp, n)
-        scanner = n[len("panel-"):] if n.startswith("panel-") else None
-        if scanner not in EXPECTED or os.path.islink(path) or not os.path.isdir(path):
-            raise LayoutError("%s is not the artifact of a panel scanner (expected a plain folder panel-%s)"
-                              % (n, "|".join(sorted(EXPECTED))))
-        inner = sorted(os.listdir(path))
-        diag_only = all(x in DIAG.get(scanner, set()) and not os.path.islink(os.path.join(path, x))
-                        and os.path.isdir(os.path.join(path, x)) for x in inner)
-        if inner and scanner not in inner and diag_only:
-            continue    # only its diagnostics (every image failed): no results, which the tally calls did-not-run
-        if [x for x in inner if x not in ({scanner} | DIAG.get(scanner, set()))] or scanner not in inner:
-            raise LayoutError("%s holds %s, not only %s%s: one scanner's artifact never carries another's output"
-                              % (n, " ".join(inner) or "nothing", scanner,
-                                 (" and " + " ".join(sorted(DIAG[scanner]))) if scanner in DIAG else ""))
-        for x in inner:
-            if x != scanner and (os.path.islink(os.path.join(path, x)) or not os.path.isdir(os.path.join(path, x))):
-                raise LayoutError("%s/%s is not a plain folder" % (n, x))
-        sub = os.path.join(path, scanner)
-        if os.path.islink(sub) or not os.path.isdir(sub):
-            raise LayoutError("%s/%s is not a plain folder" % (n, scanner))
-        dirs[scanner] = sub
-    return dirs
-
-
 def _vex_covers(idx, vid, name, ver, typ, extra):
     """Does the VEX index cover this finding, under its id or any alias the scanner gave?"""
     return any(_gate.covered(idx, i, (name.lower(), ver), typ=typ, fixed=extra.get("fixed_version"))
@@ -379,19 +321,16 @@ def _merge_finding(findings, img, s, vid, name, ver, purl, extra):
         have["purl"] = purl       # and THIS scanner's own: absent when it reported none, never borrowed
 
 
-def _read_image(dirs, s, img):
+def _read_image(inp, s, img):
     """(package count, findings) of scanner `s` on `img`; (0, []) when it did not run (no artifact or output)."""
-    if s not in dirs:
-        return 0, []
     try:
-        return READ[s](os.path.join(dirs[s], img))
+        return READ[s](os.path.join(inp, "panel-" + s, s, img))
     except (OSError, ValueError, AttributeError, TypeError):
         return 0, []
 
 
-def tally(root, vexidx, dirs, expected=None):
-    """`dirs` is scanner_dirs()'s answer: a scanner it lacks did not run. `root` is only its artifacts folder.
-    `expected` given is the gate (the release): it is the scanners the release runs, every one must run on every
+def tally(inp, vexidx, expected=None):
+    """`expected` given is the gate (the release): it is the scanners the release runs, every one must run on every
     image it names, and any finding the VEX does not cover blocks, a unique one too."""
     gate = expected is not None
     expected = expected or EXPECTED
@@ -399,7 +338,7 @@ def tally(root, vexidx, dirs, expected=None):
     for s, imgs in expected.items():
         for img in imgs:
             st = images.setdefault(img, {"counts": {}, "did_not_run": [], "ran": []})
-            n, found = _read_image(dirs, s, img)
+            n, found = _read_image(inp, s, img)
             if n <= 0:
                 st["did_not_run"].append(s)
                 continue
@@ -407,8 +346,6 @@ def tally(root, vexidx, dirs, expected=None):
             st["ran"].append(s)
             for vid, name, ver, purl, extra in found:
                 typ = _gate.package_type(purl or "", name.lower())
-                if purl and not purl_ok(purl):
-                    purl = None           # outside the verdict's grammar: dropped, never written (the finding counts)
                 filtered_here = s in FILTER_HERE or (gate and s == "scout")
                 if filtered_here and _vex_covers(vexidx[img], vid, name, ver, typ, extra):
                     covered_log.append({"image": img, "scanner": s, "id": vid, "package": name, "version": ver,
@@ -468,11 +405,6 @@ def main(argv=None):
             json.dump(google_packages(f.read()), sys.stdout)
         return 0
     try:
-        dirs = scanner_dirs(a.inp)
-    except LayoutError as ex:
-        print("::error::scanner panel: %s — a pipeline failure, never a clean result" % ex)
-        return 2
-    try:
         vex = load_vex(a.vex)
     except (OSError, ValueError) as ex:          # JSON errors are ValueErrors
         print("::error::scanner panel: the VEX file %s cannot be read (%s) — an input error, never a clean result"
@@ -482,12 +414,11 @@ def main(argv=None):
     if gate and not set(gate) <= set(EXPECTED):
         print("::error::scanner panel: --gate names %s, not scanners of the panel" % a.gate)
         return 2
-    v = tally(a.inp, vex, dirs, {s: EXPECTED[s] for s in gate} if gate else None)
+    v = tally(a.inp, vex, {s: EXPECTED[s] for s in gate} if gate else None)
     os.makedirs(a.out, exist_ok=True)
     json.dump(v, open(os.path.join(a.out, "verdict.json"), "w"), indent=1)
     open(os.path.join(a.out, "summary.md"), "w").write(summary(v, bool(gate)))
-    if v["issue"]:
-        open(os.path.join(a.out, "issue.md"), "w").write(v["issue"])
+    open(os.path.join(a.out, "issue.md"), "w").write(v["issue"])
     print(summary(v, bool(gate)))
     for x in v["scanner_failures"]:
         print("::error::scanner panel: %s did not run — a pipeline failure, never a clean result" % x)
