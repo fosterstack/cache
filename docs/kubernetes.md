@@ -289,7 +289,7 @@ matters — Gradle appends the cache key directly to the URL.
 
 Gradle requires `isAllowInsecureProtocol = true` for any `http://` URL except the loopback address `127.0.0.1`, cluster-internal URLs included. Here the traffic stays inside the cluster network. If you want TLS on this hop anyway, see [TLS](#tls-in-front-or-in-the-server).
 
-**Give the runner the credentials too.** Without the same Secret in its environment, the server answers 401 and Gradle turns the remote cache off for that build (see the [Gradle guide](gradle.md#5-when-the-password-is-missing-from-the-environment)):
+**Give the runner the credentials too.** Without the same Secret in its environment, the server answers 401 and Gradle turns the remote cache off for that build (see the [Gradle guide](gradle.md#5-credentials-that-stop-working-on-monday)):
 
 ```yaml
 # In your runner pod spec / ARC RunnerScaleSet template

@@ -9,9 +9,7 @@ settings for that project (see "Who supports what" below).
 
 ## 1. Enable the extension
 
-The extension goes in `.mvn/extensions.xml`. If the file does not exist, create
-it with the block below. If it exists, add only the `<extension>` element inside
-its `<extensions>` element.
+In `.mvn/extensions.xml` (create the file if it doesn't exist):
 
 ```xml
 <extensions>
@@ -23,9 +21,8 @@ its `<extensions>` element.
 </extensions>
 ```
 
-The block uses 1.2.3, the newest version we have tested. We have also tested 1.2.0. <!-- pinned: upstream -->
-[Maven Central](https://search.maven.org/artifact/org.apache.maven.extensions/maven-build-cache-extension)
-lists every version.
+Check [Maven Central](https://search.maven.org/artifact/org.apache.maven.extensions/maven-build-cache-extension)
+for the current version. Tested with extension versions 1.2.0 and 1.2.3. <!-- pinned: upstream -->
 
 ## 2. Point it at your FosterStack Cache server
 
@@ -51,22 +48,18 @@ Create `.mvn/maven-build-cache-config.xml`:
 Keep the comment. A build cache pointing at an unfamiliar host looks like data
 exfiltration to a reviewer who has no context, and the comment explains it.
 
-`<remote>` must sit inside `<configuration>`. If you put it next to
-`<configuration>` instead, Maven stops with "Unrecognised tag: 'remote'".
-
-`saveToRemote="true"` is what makes this build upload. Without it, the
-extension only reads from the remote, and nothing is ever stored.
+`<remote>` must sit inside `<configuration>` (as a sibling Maven aborts with
+"Unrecognised tag: 'remote'"), and `saveToRemote="true"` is what makes this
+build upload: without it the extension only reads from the remote and nothing
+is ever stored.
 
 Replace `https://cache.example.com` with your server's URL, with no trailing
-slash. The extension adds its own `/`, so a trailing slash puts `//` in each
-request. The server refuses those requests with `400`, and nothing is cached.
+slash: the extension adds its own `/`, so a trailing slash shows up as `//`.
 
 ## 3. Credentials (if Basic Auth is enabled on your server)
 
-The login goes in `~/.m2/settings.xml`, or in your CI system's equivalent. If
-the file does not exist, create it with the block below. If it exists, add
-only the `<server>` element inside its `<servers>` element, and add
-`<servers>` if it is missing.
+In `~/.m2/settings.xml` (or your CI system's equivalent), matching the
+`id` you chose above:
 
 ```xml
 <settings>
@@ -79,12 +72,6 @@ only the `<server>` element inside its `<servers>` element, and add
   </servers>
 </settings>
 ```
-
-The username and password are the login your server was started with:
-`FSCACHE_USERNAME` and `FSCACHE_PASSWORD`, or the read-only pair
-`FSCACHE_RO_USERNAME` and `FSCACHE_RO_PASSWORD`. Replace `maven` and the
-password placeholder with them. The server refuses uploads from the read-only
-pair with `403`, so a build that uses it sets `saveToRemote="false"`.
 
 The `<server>` `id` must match the `<remote id="...">` from step 2. If
 your server has no login (`FSCACHE_USERNAME` and `FSCACHE_PASSWORD` unset, the
