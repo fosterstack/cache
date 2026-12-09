@@ -1,6 +1,6 @@
 # What the server answers
 
-When your build tool reports an error from the cache, this page tells you what the server's answer means. It lists each HTTP status code the server returns, and when it returns it.
+This page lists the HTTP status codes the cache returns and what each one means for a build client. A request to a cache path is counted in `fscache_http_requests_total` by method and status code once it passes authentication and the path check; 401, 403, and the 400 for an empty, `.` or `..` path segment are not counted. Requests to `/healthz`, `/metrics` and `/statusz` are not counted.
 
 ## Cache requests
 
@@ -15,8 +15,8 @@ A cache key is the request path without its leading slash. The cache handles thr
 | `PUT` | 413 | The body is larger than `FSCACHE_MAX_BODY_BYTES` (default 1 GiB; `0` turns the limit off). Nothing is stored. |
 | `PUT` | 413 with the header `X-FSCache-Reject: entry-exceeds-cache-cap` | The entry is larger than the whole cache size `FSCACHE_MAX_BYTES`, when that is set. Nothing is stored and nothing is evicted. The header tells this case apart from the body limit above. |
 | `PUT` | 429 with `Retry-After: 1` | More uploads are running at once than `FSCACHE_MAX_CONCURRENT_UPLOADS` allows (`0` turns the bound off). The server does not queue the upload; it refuses it at once. |
-| any method except `GET`, `PUT`, `HEAD` | 405 with `Allow: GET, PUT, HEAD` | The method is not part of the cache protocol, for example `DELETE`. The server gives this answer only after the request has passed authentication and its path has no empty, `.` or `..` segment. |
-| any | 500 | The server could not read or write the entry, or its record in the index, on disk, for example because the disk is full. On a `PUT`, a 500 can also mean the client disconnected or its upload ended early. `fscache_put_errors_total` on `/metrics` tells the two apart: it counts failed uploads by reason, and `client_aborted` is the reason for an upload the client cut short. The server logs the method, the key and the error. |
+| any method except `GET`, `PUT`, `HEAD` | 405 with `Allow: GET, PUT, HEAD` | The method is not part of the cache protocol (for example `DELETE`), on a cache path with no empty, `.` or `..` segment that passed authentication. |
+| any | 500 | The store failed in a way that is not the client's doing. The server logs the method, the key and the error. |
 
 ## Key rules
 
@@ -31,7 +31,7 @@ A request that breaks a rule gets **400 `invalid key`**, with no redirect, and n
 
 ## Reserved paths
 
-`/`, `/healthz`, `/metrics` and `/statusz` belong to the server and are read-only. `GET` and `HEAD` work on them. Any other method (a `PUT` or a `DELETE`, for example) gets **405 with `Allow: GET, HEAD`**, and nothing is stored, so no cache entry can ever take the place of one of these paths. `GET /` returns a small HTML landing page.
+`/`, `/healthz`, `/metrics` and `/statusz` belong to the server and are read-only. `GET` and `HEAD` work on them. Any other method (a `PUT` or a `DELETE`, for example) gets **405 with `Allow: GET, HEAD`**, and nothing is stored, so a cache key can never shadow one of them. `GET /` returns a small HTML landing page.
 
 ## Authentication
 
@@ -42,14 +42,6 @@ When `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` are set:
 | 401 with `WWW-Authenticate: Basic realm="fosterstack-cache"` | The request has no credentials or the wrong ones. |
 | 403 `read-only credentials` | The credentials are the read-only pair (`FSCACHE_RO_USERNAME`, `FSCACHE_RO_PASSWORD`) and the request is not a `GET` or `HEAD`. There is no `WWW-Authenticate` header, because sending the same credentials again cannot help. |
 
-`/healthz` and `/metrics` stay open without credentials, for probes and scrapers. The cache paths, `/statusz` and the landing page at `/` require them. A server with no credentials set ignores the `Authorization` header, so it accepts any username and password.
+`/healthz` and `/metrics` stay open without credentials, for probes and scrapers. The cache paths, `/statusz` and the landing page at `/` require them. A server with no credentials set accepts requests that carry an `Authorization` header and ignores it.
 
-## Counting requests
-
-The server counts requests to cache paths in the metric `fscache_http_requests_total`, which you read on `/metrics`. It counts them by method and status code.
-
-A request is counted once it passes authentication and the path check. A 401, a 403 and the 400 for an empty, `.` or `..` path segment are not counted. Requests to `/healthz`, `/metrics` and `/statusz` are not counted either.
-
-## Where to set the login
-
-On the server: [Docker](docker-deploy.md#configuration), [Kubernetes](kubernetes.md). In the build tool: [Gradle](gradle.md), [Maven](maven.md).
+Where to set these variables: [Docker](docker-deploy.md#configuration), [Kubernetes](kubernetes.md), [Gradle](gradle.md), [Maven](maven.md).
