@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Release, compare job (REQ-REL-017-AC9): the image Build made must be the candidate CI built and the personas
-# tested, bit for bit.
+# Release, compare job: the image Build made must be the candidate CI built and the personas tested, bit for bit.
 #   bin/release-candidate-compare.sh CANDIDATE.json DIGESTS.json IMAGES_DIR
 # IMAGES_DIR holds one OCI layout per variant, production/ and fips/. Only when image-production and image-fips of
 # Build's digests.json equal production and fips of the candidate.json that bin/release-tag-verify.sh wrote, each

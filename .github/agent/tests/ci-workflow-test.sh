@@ -590,6 +590,17 @@ def check_r2_summary(d, base):   # no step of the four workflows, and not bin/gr
     g = open(base + "/bin/grype-scan.sh").read()
     if "STEP_SUMMARY" in g: fail("bin/grype-scan.sh still names the step summary")
 
+def check_release_summary(d, base):   # release.yml and the bin/ scripts it runs never write to the run summary
+    t = open(base + "/.github/workflows/release.yml").read()
+    if "GITHUB_STEP_SUMMARY" in t: fail("release.yml still names GITHUB_STEP_SUMMARY")
+    for n in sorted(set(re.findall(r"bin/[A-Za-z0-9_.-]+", t))):
+        if not os.path.exists(base + "/" + n): continue
+        if "GITHUB_STEP_SUMMARY" in open(base + "/" + n).read(): fail("%s still names GITHUB_STEP_SUMMARY" % n)
+    cmd = re.search(r"panel\.py tally.*?--gate \"\$gate\"", t, re.S)
+    if not cmd: fail("the release gate no longer runs bin/panel.py tally with --gate")
+    for a in ("--in", "--vex", "--out", "--gate"):
+        if a not in cmd.group(0): fail("the release gate lost " + a)
+
 def check_r2_tar(d, base):   # the tar step makes the tars and .id files and prints nothing
     c = job(d, "candidate")
     step = c["steps"][find(c["steps"], lambda s: s.get("name") == "make a tar of each image, per variant and chip",
@@ -648,7 +659,7 @@ def check_r4_names(d, base):   # the job ids and names the required checks use s
 
 CHECKS = {"c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
-          "r3": check_r3, "r2summary": check_r2_summary, "r2tar": check_r2_tar,
+          "r3": check_r3, "r2summary": check_r2_summary, "relsummary": check_release_summary, "r2tar": check_r2_tar,
           "r2wolfi": check_r2_wolfi, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
@@ -657,7 +668,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in c9 d3 d6 stages gates uploads r3 r2summary r2tar r2wolfi r3tripwire r4names; do
+for c in c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar r2wolfi r3tripwire r4names; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 

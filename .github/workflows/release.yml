@@ -2,10 +2,8 @@ name: Release
 
 # Two starts: the owner's signed tag vX.Y.Z on the latest commit of release/vX.Y, or a dispatch on main for a hotfix/*
 # branch, which makes its own tag vX.Y.Z in the signing job. Either way one run: verify, build (a job per chip), compare
-# (which scans), sign and publish, merge. Every job asks for what it needs: the workflow-level permissions are empty.
-# Only sign-and-publish holds the release key (environment sign) and makes anything public. The jobs that build hold
-# no key, no token and no secret: their Witness records are made under a throwaway key and trusted by nobody
-# until sign-and-publish checks them against the artifacts it receives and signs them.
+# (which scans), sign and publish, merge. Only sign-and-publish holds the release key and makes anything public; the
+# build jobs hold no key, token or secret.
 
 on:
   push:
@@ -20,17 +18,16 @@ on:
 
 permissions: {}
 
-# One run at a time, whichever start: a hotfix verified on main must not merge after a later release has, and
-# bin/release-publish.sh decides :vX and :latest from the registry's tag list. A queued run waits and a running one is
-# never cancelled; the one cost: a start queued behind a pending one cancels the pending run, which ends red.
+# One run at a time: a hotfix must not merge after a later release has, and bin/release-publish.sh decides :vX and
+# :latest from the registry's tag list. A running run is never cancelled.
 concurrency:
   group: release
   cancel-in-progress: false
 
 jobs:
-  # Holds no key, no secret and no write. Checks the tag or the hotfix branch, the commits behind it, the two CI runs
-  # and the candidate in the private registry (bin/release-tag-verify.sh), before any other job starts. The tag and
-  # the commit it proved are this job's outputs: every later job takes them from here.
+  # Checks the tag or the hotfix branch, the commits behind it, the two CI runs and the candidate in the private registry
+  # (bin/release-tag-verify.sh) before any other job starts. Its outputs, the tag and the commit it proved, are what
+  # every later job takes.
   # It proves the one commit both chip legs build, and holds the token no build job may have, so it is its own job.
   verify:
     if: ${{ github.event_name == 'push' || github.ref == 'refs/heads/main' }}
@@ -71,8 +68,8 @@ jobs:
           path: candidate.json
           if-no-files-found: error
 
-  # The apks of the arm64 chip, built by the one build script under Witness. Each chip is its own job because its apks
-  # are built on a runner of that chip (the owner: native builds are faster, more stable). No key, no token or secret.
+  # The arm64 apks, built by the one build script under Witness. Each chip is its own job because native builds are
+  # faster and more stable.
   build-arm64:
     needs: verify
     runs-on: ubuntu-24.04-arm
@@ -113,11 +110,9 @@ jobs:
           name: witness-apk-ubuntu-24.04-arm
           path: witness-apk
 
-  # The apks of the amd64 chip, then the images and archives of both chips (an image holds both), by the same build
-  # script under Witness. This chip is its own job for the reason above, and it waits for build-arm64 because the image
-  # takes both chips' apks and one job cannot run on two runners. The arm64 apks are first checked against the records
-  # that made them. The dated govulncheck scan of the dependency evidence runs here too, under its own Witness record
-  # (it reads the Go code and not the chip). No key, no token, no secret.
+  # The amd64 apks, then the images and archives of both chips. It waits for build-arm64 because the image takes both
+  # chips' apks and one job cannot run on two runners. The govulncheck scan of the dependency evidence runs here too,
+  # under its own Witness record.
   build-amd64:
     needs: [verify, build-arm64]
     runs-on: ubuntu-24.04
@@ -226,12 +221,11 @@ jobs:
             out/*.full.lock.json
             out/*-sbom
 
-  # The release images must be the candidate CI built and the personas tested, bit for bit (REQ-REL-017-AC9), and
-  # nothing is signed or published unless every release scanner ran on them and found nothing our OpenVEX file does
-  # not cover. It runs no build code and holds no key of the release; its identity token reaches only the
-  # ScanSbom-only AWS role and Google's scanner identity. Scout 1.26.0 ignores --vex-location on a local tar, so the
-  # gate filters every result against the OpenVEX itself. Google scans linux/amd64 only (scanner-panel rule 1).
-  # the release build cannot reach this check, and the scanners' sign-ins stay out of the job with the KMS key
+  # The release images must be the candidate CI built and the personas tested, bit for bit, and every release scanner
+  # must run on them and find nothing our OpenVEX file does not cover. It runs no build code and holds no key of the
+  # release. Scout ignores --vex-location on a local tar, so the gate filters every result against the OpenVEX itself.
+  # Its own job, so the release build cannot reach this check and the scanners' sign-ins stay out of the job with the KMS
+  # key.
   compare:
     needs: [verify, build-amd64]
     runs-on: ubuntu-24.04
@@ -239,7 +233,7 @@ jobs:
     permissions:
       contents: read
       id-token: write   # the ScanSbom-only AWS role and Google's workload identity, by OIDC (no stored secret)
-      packages: write   # puts the release images in the candidate registry (bin/release-publish.sh:3)
+      packages: write   # puts the release images in the candidate registry
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -360,10 +354,9 @@ jobs:
           done
       - name: the release gate - every scanner ran on its images and nothing the VEX does not cover
         run: |
-          set -o pipefail
           gate="$(jq -r '.release | join(",")' .github/policy/scanners.json)"
           python3 bin/panel.py tally --in /tmp/panel --vex release-commit/.vex/fosterstack-cache.openvex.json \
-            --out /tmp/panel-out --gate "$gate" | tee -a "$GITHUB_STEP_SUMMARY"
+            --out /tmp/panel-out --gate "$gate"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ always() }}
         with:
@@ -371,12 +364,10 @@ jobs:
           path: /tmp/panel-out/
           if-no-files-found: warn
 
-  # The only job that holds the release key and makes anything public, in this order: it checks Build's records
-  # against the artifacts and signs them, then the provenance, then (a hotfix start) makes and signs the annotated
-  # tag, then the release files, the image signatures and the evidence; verifies all of it under Witness before any
-  # credential step; pushes the hotfix tag; and publishes by digest from the candidate registry, signs the public
-  # images, checks them and creates the GitHub release. The job's Witness records are made under a throwaway key, no
-  # identity token in their environment (bin/witnessed.sh).
+  # The only job that holds the release key and makes anything public: it signs Build's records, the provenance, the
+  # hotfix tag (a hotfix start), the release files, the image signatures and the evidence, verifies all of it under
+  # Witness before any credential step, then publishes by digest from the candidate registry, signs the public images
+  # and creates the GitHub release.
   sign-and-publish:
     needs: [verify, compare]
     runs-on: ubuntu-24.04
@@ -403,7 +394,6 @@ jobs:
       # ubuntu-24.04 image 20261129.29.1 lists no cosign (the runner image's published list, read 2026-12-09)
       - name: install cosign (pinned by checksum)
         run: bash bin/install-scanner.sh cosign
-      # skopeo does not maintain the referrers fallback tag, so crane pushes the release manifest's referrer
       # ubuntu-24.04 image 20261129.29.1 lists no crane (the runner image's published list, read 2026-12-09)
       - name: install crane (pinned by checksum)
         run: bash bin/install-scanner.sh crane
@@ -547,13 +537,10 @@ jobs:
             witness-release-assets
 
   # After the release is published: the released commit goes into main, then main into develop (a hotfix also into the
-  # open release branch), as merge commits (REQ-REL-017-AC13). It holds the release-merge App's token for contents write
-  # (it pushes the merges) and workflows write (a merged commit can change a workflow file, which a push is refused
-  # without) on this repository alone and nothing else: no key, no identity token, no registry credential. The
-  # release-merge App (the one App that may bypass) must bypass the pull request rule of main and develop (the owner's
-  # ruleset setting).
-  # a merge conflict is resolved by a lane and this job alone is re-run; a re-run of sign-and-publish would publish
-  # again
+  # open release branch), as merge commits. It holds the release-merge App's token for this repository alone: no key, no
+  # identity token, no registry credential.
+  # Its own job: a merge conflict is resolved by a lane and this job alone is re-run, because a re-run of
+  # sign-and-publish would publish again.
   merge:
     needs: [sign-and-publish, verify]
     runs-on: ubuntu-24.04
@@ -591,7 +578,6 @@ jobs:
           git config http.https://github.com/.extraheader "AUTHORIZATION: basic $auth"
           if [ -n "$HOTFIX" ]; then
             # a hotfix: into main, then main into develop and into the release branch that is still open
-            # (REQ-REL-018-AC9)
             bash bin/release-merge-hotfix.sh "$COMMIT"
           else
             bash bin/release-merge.sh main "$COMMIT" incoming "Merge $RELEASE_TAG into main"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Unpack the host tools (bubblewrap and what it needs) from the pulled archive (REQ-CHAIN-004-AC17; rules 15 and 38a).
+"""Unpack the host tools (bubblewrap and what it needs) from the pulled archive.
 
   install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools [--bin /usr/local/bin] [--arch x86_64|aarch64]
 

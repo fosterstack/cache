@@ -10,13 +10,12 @@ set -euo pipefail
 TOOL="${1:-}"
 DEST="${2:-/usr/local/bin}"
 
-# Pinned versions.
 GRYPE_VER=0.118.0
 OSV_VER=2.6.0
 SBOMGEN_VER=1.16.0
 SCOUT_VER=1.26.0
-# cosign, witness and crane have no variable: each version is written only in its literal release URLs below, and
-# the pin scan names those URLs. Their sums equal the release's own checksums and signatures (checked Oct 2026).
+# cosign, witness and crane have no variable: each version is written only in its literal release URLs below, which
+# the pin scan reads.
 
 pipeline_fail() { echo "::error::scanner installer: $*  (PIPELINE failure - not a scan finding)" >&2; exit 1; }
 
@@ -34,7 +33,7 @@ case "$arch" in
   *) pipeline_fail "unsupported architecture: $arch" ;;
 esac
 
-# Repo-pinned SHA256s (arch-specific). Update alongside the version pins.
+# SHA256s per architecture; update alongside the version pins.
 case "${TOOL}:${arch}" in
   grype:x86_64|grype:amd64) SUM=1d444c5e7360471815f7158f71935fcecc68a3c417d85c7344f770854300bba2 ;;
   grype:aarch64|grype:arm64) SUM=32aceeb8ee837244775fcb522372c8b3a47914986385f3148f4ee2c930482a84 ;;
@@ -114,7 +113,6 @@ case "$TOOL" in
     ;;
   cosign)
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no cosign
-    # the release URL names the pinned version literally: the pin scan names a download from its URL
     case "$arch" in
       x86_64|amd64) curl -fsSL -o "$tmp/cosign" \
         "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64" ||
@@ -129,7 +127,6 @@ case "$TOOL" in
     ;;
   witness)
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no witness
-    # the release URL names the pinned version literally: the pin scan names a download from its URL
     case "$arch" in
       x86_64|amd64) curl -fsSL -o "$tmp/w.tgz" \
         "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_amd64.tar.gz" ||
@@ -168,8 +165,6 @@ case "$TOOL" in
     ;;
   crane)
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no crane
-    # skopeo 1.13.3 is on the runner but does not push a referrer manifest's subject (bin/release-sign.sh), crane does
-    # each release asset is written out in full, with its version: the pin scan names a literal release URL
     case "$arch" in
       x86_64|amd64) curl -fsSL -o "$tmp/c.tgz" \
     https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz ||

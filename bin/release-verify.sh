@@ -3,7 +3,7 @@
 # stage's signed record in the order of the release rules. A failure stops the run and the message starts with
 # the stage. No credential is bound to this step: it has no environment block and no secret.
 set -euo pipefail
-# The signed key manifest, its signature and the offline root key must exist before anything else runs (B-F22): the
+# The signed key manifest, its signature and the offline root key must exist before anything else runs: the
 # later steps hold credentials and publish.
 for f in release-key-manifest.json release-key-manifest.sig release-key-root.pub; do
   [ -f ".github/policy/$f" ] && [ ! -L ".github/policy/$f" ] || {

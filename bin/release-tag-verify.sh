@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release, first job (REQ-REL-017-AC3 to AC8, REQ-REL-018-AC4 to AC7): checks the tag, the commits behind it and the
+# Release, first job: checks the tag, the commits behind it and the
 # candidate before any job that holds a key starts.
 #   bin/release-tag-verify.sh vX.Y.Z                the owner's signed tag; run in a clone that has the tags and the
 #                                                   remote branches (remote origin)
@@ -77,7 +77,6 @@ check_commit() {
   # the candidate names, as CI builds them: x.y.z-g<first 12 lowercase hex of the commit>, and -fips
   candidate_digest() {
     if out=$(skopeo inspect --format '{{.Digest}}' "docker://$registry:$1" 2>&1); then
-      # accepts: sha256:<64 lowercase hex>; refuses: sha256:ABC..., an error message
       [[ "$out" =~ ^sha256:[0-9a-f]{64}$ ]] || die "candidate $1 shows no digest: $out"
       echo "$out"
     elif [[ "$out" == *"manifest unknown"* || "$out" == *"not found"* ]]; then die "candidate $1 is not in $registry"

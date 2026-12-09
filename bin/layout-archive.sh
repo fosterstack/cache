@@ -11,9 +11,8 @@ die() { echo "layout-archive: $*" >&2; exit 1; }
 tmp=$(mktemp -d); trap 'rm -rf "$tmp"' EXIT
 stage="$tmp/stage"; mkdir -p "$stage/blobs/sha256"
 
-# A layout is only ever read, never trusted. A digest becomes a path only here: it must be sha256:<64 hex>, the
-# blob must be a regular file, and a private copy of it must hash to the digest. Everything after this (parsing,
-# the tar) uses the copy, so the bytes checked are the bytes shipped, whatever happens to the layout meanwhile.
+# A layout is only ever read, never trusted. A digest becomes a path only here: it must be sha256:<64 hex>, the blob a
+# regular file, and a private copy of it must hash to the digest. Everything after this uses the copy.
 member() {
   [[ $1 =~ ^sha256:[0-9a-f]{64}$ ]] || die "not a sha256:<64 hex> digest: $1"
   local path="blobs/sha256/${1#sha256:}"

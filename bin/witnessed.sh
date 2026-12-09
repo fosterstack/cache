@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# bin/witnessed.sh STEP SCRIPT...  --  run one stage script under Witness (REQ-CHAIN-004-AC2); the command is the
+# bin/witnessed.sh STEP SCRIPT...  --  run one stage script under Witness; the command is the
 # plain `bash SCRIPT`.
 # The record is witness-STEP/STEP-collection.local.json. It is made under a throwaway ed25519 key and carries no trust:
 # Sign re-signs the checked payload with the release key, and verifiers refuse a record signed only by this key.

@@ -1,36 +1,24 @@
 #!/usr/bin/env python3
-# Same-day reuse of Amazon Inspector results (REQ-REL-004-AC8).
+# Same-day reuse of Amazon Inspector results.
 #
 #   key SBOM.json                  print the key (full sha256, 64 hex) of the SBOM's package inventory
 #   decide DIR DATE SBOM.json      print "reuse" and the stored path, or "call"
 #   validate SBOM.json FILE        exit 0 only if FILE is the ScanSbom envelope for that SBOM; writes nothing
 #   store DIR DATE SBOM.json FILE  keep FILE as DIR/DATE/<key of SBOM>.findings.json; refuse otherwise
 #
-# Why the SBOM and not the image digest: every commit stamps its id into the
-# binary, so image digests never repeat; the package inventory does.
+# The key is the sha256 of the sorted [name, version] identifiers of the request SBOM: its package inventory, not the
+# image digest, which never repeats because every commit stamps its id into the binary. An identifier is parsed from
+# the purl when the component has one (namespace kept in the name; type, qualifiers and subpath dropped;
+# percent-decoded), since the ScanSbom service rewrites the name and version fields of Go modules; else it is the
+# name and version fields. Our own module (github.com/fosterstack/cache) is left out so the key never depends on our
+# build stamp. An SBOM with no identifiers has no key.
 #
-# The key is the sha256 of the sorted component identifiers of the REQUEST SBOM.
-# An identifier is the structured pair [name, version] (never a joined string, so
-# a name containing "@" cannot collide): parsed from the purl when the component
-# has one (namespace kept in the name, type, qualifiers and subpath dropped,
-# percent-decoded), since the ScanSbom service rewrites the name and version
-# fields of Go modules; else its name and version fields (version "" if absent).
-# Our own module (github.com/fosterstack/cache, any version, any sub-package) is
-# left out so it never depends on our build stamp. Metadata, serial numbers and
-# timestamps are never read. An SBOM with no identifiers has no key.
+# A stored or fresh answer is accepted only when it is Inspector's ScanSbom envelope {"sbom": <CycloneDX object with
+# a "components" list>} whose component identifiers include every identifier of the request SBOM (the service adds
+# components, which cannot hide a finding), and it is a regular file, never a link, at DIR/DATE/<key>.findings.json
+# under DIR. `store` verifies FILE the same way before it copies anything.
 #
-# A stored or fresh answer is accepted only when it is Inspector's ScanSbom
-# envelope {"sbom": <CycloneDX object with a "components" list>} (the shape
-# bin/inspector-gate.py and bin/panel.py read) whose component identifiers
-# INCLUDE every identifier of the request SBOM (a superset: the service adds
-# components; an extra can only add identifiers, never hide a finding for the
-# requested set). It is a regular file (never a link) at
-# DIR/DATE/<key of the request>.findings.json whose real path lies under DIR.
-# `store` verifies FILE the same way before it copies anything.
-#
-# DATE is an argument (the workflow reads the UTC clock at each decision and
-# each store), so this program never reads the clock.
-# Pure python3, stdlib only, no network.
+# DATE is an argument, so this program never reads the clock. Python 3 stdlib only, no network.
 import contextlib
 import hashlib
 import importlib.util

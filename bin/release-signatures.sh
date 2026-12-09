@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Release signatures (rules 53, 56, 63; docs/ratify/2026-10-28-kms-signing-key-and-one-step-build.md:22, :24, :27):
-# the sign-and-publish job's first signing step. From Build's verified outputs it makes everything a customer verifies
-# and signs each with the release key: one detached KMS signature with its own Rekor entry (bin/chain-verify.py
-# kms-sign, a fresh token per call). The blobs are made here, once, and pinned by release-files.sha256.
+# Release signatures: the sign-and-publish job's first signing step. From Build's verified outputs it makes everything a
+# customer verifies and signs each with the release key: one detached KMS signature with its own Rekor entry
+# (bin/chain-verify.py kms-sign, a fresh token per call). The blobs are made here, once, and pinned by
+# release-files.sha256.
 # Output, release-signed/, read by the later steps of the same job:
 #   checksums.txt, release-evidence/*, release-metadata/*   the blobs and their <file>.bundle (SBOMs, locks: bundle)
 #   images/<host>/<variant>.payload, .bundle                the image digest's simple-signing payload and signature
@@ -37,17 +37,16 @@ sign_file() {
   n=$((n + 1))
   bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$scratch/$n.sig" --bundle "$2"
 }
-# REQ-CHAIN-007-AC21 (Astra R3): checksums.txt has no other producer; the archives in dist are bound to digests.json
+# checksums.txt has no other producer; the archives in dist are bound to digests.json
 python3 -I -B bin/release-metadata.py checksums --version "${RELEASE_TAG#v}" --digests witness-build/digests.json \
   --dist dist --out "$out/checksums.txt"
 prod=$(jq -r '."image-production" // empty' witness-build/digests.json)
 fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
-# accepts: sha256:<64 lowercase hex>; refuses: sha256:ABC, a bare hex string
 rx='^sha256:[0-9a-f]{64}$'
 [[ "$prod" =~ $rx ]] && [[ "$fips" =~ $rx ]] || { echo \
     "release-signatures: an attested image digest is missing or malformed" >&2; exit 1; }
-# ruling G (cache-ce's interface): the dependency list is the checkout's own file, the govulncheck stream is the
-# scanners record's product, and the date is the released commit's committer date, never a clock
+# the dependency list is the checkout's own file, the govulncheck stream is the scanners record's product, and the
+# date is the released commit's committer date, never a clock
 gv=check-results/govulncheck.json
 [ -f "$gv" ] && [ ! -L "$gv" ] && [ -s "$gv" ] ||
   { echo "release-signatures: $gv (the govulncheck stream) is missing, empty or not a regular file" >&2; exit 1; }
@@ -84,7 +83,7 @@ python3 -I -B bin/release-metadata.py manifest --digests witness-build/digests.j
   --out "$out/release-metadata/release-manifest.json"
 python3 -I -B bin/release-metadata.py list --version "$RELEASE_TAG" --dir "$out/release-metadata" \
   --out "$out/release-metadata/release-files.sha256"
-# the images: per registry and variant, the payload of the digest and its signature; the manifest stays attached (AC8)
+# the images: per registry and variant, the payload of the digest and its signature; the manifest stays attached
 for host in ghcr.io docker.io; do
   mkdir -p "$out/images/$host"
   for pair in "production:$prod" "fips:$fips"; do

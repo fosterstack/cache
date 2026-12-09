@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Release, third witnessed step (rules 56 and 64): publishes the exact image bytes Build made, with no rebuild: by
-# digest from the private candidate registry, where compare pushed them, to ghcr.io first and then to the Docker Hub
-# mirror. Each registry is read back; every digest read back must equal the attested one, else the release stops on
-# the first difference and names the image and both digests. Credentials are passed by standard input only. A version
-# tag that already shows another digest is refused before anything is pushed. The images get vX.Y.Z and vX.Y.Z-fips,
-# and the floating tags: vX.Y every time, vX and latest only when this is the highest released version. Releases made
-# before the v was added carry a plain X.Y.Z tag and count as released versions too.
+# Release, third witnessed step: publishes the exact image bytes Build made, by digest from the candidate registry to
+# ghcr.io, then to the Docker Hub mirror, and reads each registry back: every digest must equal the attested one.
+# Credentials go by standard input only. A version tag that already shows another digest is refused before any push.
+# The images get vX.Y.Z and vX.Y.Z-fips, and the floating tags: vX.Y every time, vX and latest only when this is the
+# highest released version.
 set -euo pipefail
 for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN GH_TOKEN; do
   if [ -z "${!name:-}" ]; then echo "release-publish: $name is unset" >&2; exit 2; fi
@@ -13,7 +11,6 @@ done
 ver="${RELEASE_TAG#v}"
 repo="fosterstack/cache"
 candidates="ghcr.io/fosterstack/cache-candidates"
-# accepts: sha256:<64 lowercase hex>; refuses: sha256:ABC, a bare hex string
 rx='^sha256:[0-9a-f]{64}$'
 prod=$(jq -r '."image-production" // empty' witness-build/digests.json)
 fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
@@ -23,7 +20,7 @@ fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
 # Every signature made earlier in this job must verify before any login or push (bin/release-sign-verify.sh exits 1).
 bash bin/release-sign-verify.sh
 
-# The logins live in a private auth file of this step, removed when it ends (round 1 F2), not in skopeo's shared one.
+# The logins live in a private auth file of this step, removed when it ends, not in skopeo's shared one.
 private=$(mktemp -d)
 [ -n "$private" ] && [ -d "$private" ] || { echo \
     "release-publish: no private credential directory: refusing to log in" >&2; exit 1; }
@@ -41,10 +38,8 @@ skopeo login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin <<< "$DOCKERHUB
 
 # The highest released version, as x.y.z: ghcr.io's X.Y.Z and vX.Y.Z tags with this version counted as released
 # (highest_now), or only those of one X.Y line (highest_now X.Y.). It is read again right before the floating tags are
-# pushed (release review R3, Oct 22): a higher release published meanwhile must never lose :vX and :latest to this
-# older one. The window that remains between a reading and a push is closed by the release job's concurrency group
-# (release.yml, job sign-and-publish); what is left of a lost race, a retry or a diverged mirror is caught by
-# verify_end_state below, which every run ends with.
+# pushed, so a higher release published meanwhile never loses :vX and :latest to this one; verify_end_state below
+# catches what is left of a lost race.
 highest_now() {
   local existing
   if existing=$(skopeo list-tags "docker://ghcr.io/$repo" 2>&1); then existing=$(jq -r '.Tags[]' <<< "$existing")
@@ -55,11 +50,9 @@ highest_now() {
     split("\n") | map(select(test("^v?[0-9]+\\.[0-9]+\\.[0-9]+$")) | ltrimstr("v")) + [$cur]
     | map(select(startswith($pre))) | map({s: ., k: (split(".") | map(tonumber))}) | max_by(.k) | .s'
 }
-# The end state of a run, in BOTH registries (audit ruling, Oct 22; a retry or a diverged mirror must never pass over
-# a rolled-back floating tag): the highest vX.Y.Z on ghcr.io exists on each registry with ghcr.io's digest; :latest
-# and :v<its major> and :v<its X.Y> carry that same digest; and :v<this version's X.Y> carries the digest of that
-# line's highest release (so the rollback of :vX.Y by a resumed older patch, which is pushed on purpose, is never
-# silent). Digests are only read: nothing is retagged.
+# The end state of a run, in both registries: the highest vX.Y.Z on ghcr.io exists on each registry with ghcr.io's
+# digest; :latest, :v<its major> and :v<its X.Y> carry that same digest; and :v<this version's X.Y> carries the digest
+# of that line's highest release. Digests are only read: nothing is retagged.
 verify_end_state() {
   local hi hl gd gl host t d xy bad=0
   xy=${ver%.*}
@@ -89,7 +82,7 @@ verify_end_state() {
   done
   return $bad
 }
-highest_now > /dev/null || exit 1       # an unreadable tag list stops the release before any push, as before
+highest_now > /dev/null || exit 1       # an unreadable tag list stops the release before any push
 plan=("production:v$ver" "fips:v$ver-fips" "production:v${ver%.*}")
 
 for host in ghcr.io docker.io; do
