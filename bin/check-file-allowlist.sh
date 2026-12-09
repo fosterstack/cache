@@ -125,7 +125,6 @@ ALLOW_PATTERNS=(
   # suites with their two test helpers
   '^bin/witnessed\.sh$'
   '^bin/install-scanner-test-lib\.sh$'
-  '^bin/witnessed-local\.sh$'
   '^bin/witness-sign-staged\.sh$'
   '^bin/witness-kms-test\.sh$'
   '^bin/build-(archives|version-check)\.py$'

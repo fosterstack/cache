@@ -777,7 +777,7 @@ d, _ = sr_tree("sr6b"); coll_record(d + "/witness-build/build-collection.local.j
 sr("sign-records build: a record without the material attestor is refused (the attestors are exactly the five)", d, "build", 1, ["material"])
 d, _ = sr_tree("sr6d"); coll_record(d + "/witness-build/build-collection.local.json", "build", dict(BUILD_DATA, **BUILD_ART), stdout="log line\nGITHUB_TOKEN=ghp_" + "a" * 36 + "\n")
 sr("sign-records build: a GitHub token printed in command-run's stdout is refused (the record scan covers the new attestor)", d, "build", 1, ["env"])
-# the REAL records: made by the pinned Witness 0.12.0 through bin/witnessed-local.sh (steps build and apk, one commit, GITHUB_REF refs/tags/v0.3.0, a clean
+# the REAL records: made by the pinned Witness 0.12.0 through bin/witnessed.sh (steps build and apk, one commit, GITHUB_REF refs/tags/v0.3.0, a clean
 # environment), committed under test-evidence/witness-real/; their products are the bytes of the fixture tree (BUILD_DATA, BUILD_ART, the apk leg)
 REAL_SHA = "5a3e9d23730aaa052794e767258134daba956e54"
 def write_real(step, dest):

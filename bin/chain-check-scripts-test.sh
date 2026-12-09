@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-017-AC12, REQ-SUP-001-AC42, REQ-SUP-001-AC39, REQ-CHAIN-006-AC19, REQ-CHAIN-006-AC18, REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC16, REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC4, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC6, REQ-CHAIN-006-AC7, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12
-# Behaviour of the Check scripts (bin/check-*.sh, bin/witnessed-local.sh). Each runs in a throw-away tree with
+# Behaviour of the Check scripts (bin/check-*.sh, bin/witnessed.sh). Each runs in a throw-away tree with
 # fake tools first on PATH (docker, the download stub, cosign, witness, ...), so the scripts carry no
 # test-only code path. No network, no Docker, no keys.
 # Needs bash, jq, python3.
@@ -1201,10 +1201,10 @@ rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production"
 run check-acceptance.sh gradle --digests digests.json --images images
 if [ "$rc" = 1 ] && ! grep -q '^docker load' "$work/log"; then ok "AC33 check-acceptance on a production layout with no linux/$harch child fails and loads nothing"; else bad "AC33 check-acceptance without the host child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"; fi
 rm -rf "$fx/images/production"; cp -R "$work/keep-pr" "$fx/images/production"; cp "$work/keep-pr.map" "$fx/images/production.map"; cp "$work/dig.pr" "$fx/digests.json"; rm -f "$fx/bin/acceptance-serve.sh" "$fx/bin/acceptance-gradle.sh" "$fx/bin/acceptance-gradle-capped.sh"
-# ---- REQ-CHAIN-006-AC11 (rule 68, amended): the helper bin/witnessed-local.sh (its building steps hold no identity
+# ---- REQ-CHAIN-006-AC11 (rule 68, amended): the helper bin/witnessed.sh (its building steps hold no identity
 # token) -------------------------------------------
 hw="$work/hw"; mkdir -p "$hw/bin" "$hw/fakebin" "$hw/tmp"
-cp "$root/bin/witnessed-local.sh" "$hw/bin/" 2> /dev/null || true
+cp "$root/bin/witnessed.sh" "$hw/bin/" 2> /dev/null || true
 printf '#!/usr/bin/env bash\necho "step $*" >> "$HW_LOG"\n[ -z "${STEP_FAIL:-}" ] || exit 1\n' > "$hw/bin/step.sh"
 cat > "$hw/fakebin/timeout" <<'EOF'
 #!/usr/bin/env bash
@@ -1230,7 +1230,7 @@ chmod +x "$hw/fakebin/"*
 hrun() { # hrun [VAR=val...] -- STEP SCRIPT ARGS...  (runs in the helper tree, fakes first on PATH)
   local env=(); while [ "$1" != -- ]; do env+=("$1"); shift; done; shift; rc=0
   out=$( (cd "$hw" && env "${env[@]}" PATH="$hw/fakebin:$PATH" HW_LOG="$work/hwlog" HW_ARGV="$work/hwargv" RUNNER_TEMP="$hw/tmp" \
-          ACTIONS_ID_TOKEN_REQUEST_TOKEN=t ACTIONS_ID_TOKEN_REQUEST_URL="https://x/?a=b" ACTIONS_RUNTIME_TOKEN=rt ACTIONS_RUNTIME_URL="https://x/rt" AWS_WEB_IDENTITY_TOKEN_FILE=st AWS_ROLE_ARN=ar bash bin/witnessed-local.sh "$@") 2>&1) || rc=$?
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN=t ACTIONS_ID_TOKEN_REQUEST_URL="https://x/?a=b" ACTIONS_RUNTIME_TOKEN=rt ACTIONS_RUNTIME_URL="https://x/rt" AWS_WEB_IDENTITY_TOKEN_FILE=st AWS_ROLE_ARN=ar bash bin/witnessed.sh "$@") 2>&1) || rc=$?
 }
 reset_h() { rm -rf "$hw"/witness-*; : > "$work/hwlog"; : > "$work/hwargv"; }
 reset_h; hrun X=1 -- scanners bin/step.sh scanners
@@ -1264,6 +1264,31 @@ for gone in acceptance runtime arm64 rebuild rapk; do
     bad "AC11 step $gone -> rc=$rc"
   fi
 done
+reset_h; for s in apk build scanners; do hrun X=1 -- "$s" bin/step.sh "$s"; done
+nine="apk build scanners release-verify release-apks release-publish release-sign release-postverify release-assets"
+for s in $nine; do
+  reset_h; hrun X=1 -- "$s" bin/step.sh "$s"
+  if [ "$rc" = 0 ] && [ -f "$hw/witness-$s/$s-collection.local.json" ] && grep -qx 'tokenvars=\[\]' "$work/hwargv"; then
+    ok "H14 step $s runs through bin/witnessed.sh with no token variable in Witness's environment"
+  else
+    bad "H14 step $s -> rc=$rc: ${out:0:140} $(grep tokenvars "$work/hwargv")"
+  fi
+  want_keys=0; for k in "'ACTIONS_ID_TOKEN_REQUEST*'" ACTIONS_RUNTIME_TOKEN GH_TOKEN GITHUB_TOKEN DOCKERHUB_USERNAME \
+      DOCKERHUB_TOKEN AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN; do
+    grep -Fq -- "--env-add-sensitive-key ${k//\'/}" "$work/hwargv" || want_keys=$((want_keys + 1)); done
+  if [ "$want_keys" = 0 ] && grep -q -- '--env-filter-sensitive-vars' "$work/hwargv" \
+     && grep -q -- '-a environment,git,material,product ' "$work/hwargv"; then
+    ok "H14 step $s hands Witness the nine sensitive keys, the filter and exactly the four attestors"
+  else
+    bad "H14 step $s: $want_keys of the sensitive keys missing: $(cut -c1-300 "$work/hwargv")"
+  fi
+done
+reset_h; hrun X=1 -- release-nonsense bin/step.sh x
+if [ "$rc" = 2 ] && grep -q 'witnessed: unknown step release-nonsense' <<< "$out" && [ ! -s "$work/hwargv" ]; then
+  ok "H14 an unknown step says 'witnessed: unknown step STEP', exits 2 and never starts Witness"
+else
+  bad "H14 unknown step message -> rc=$rc: ${out:0:140}"
+fi
 reset_h; for s in apk build scanners; do hrun X=1 -- "$s" bin/step.sh "$s"; done
 got=$(cd "$hw" && find . -path './witness-*' -type f | sed 's|^\./||' | sort | tr '\n' ' ')
 want="witness-apk/apk-collection.local.json witness-build/build-collection.local.json \

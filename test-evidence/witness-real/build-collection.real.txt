@@ -1,4 +1,4 @@
-# A collection record written by the pinned Witness 0.12.0 (bin/witnessed-local.sh, step build, GITHUB_REF refs/tags/v0.3.0, a clean environment),
+# A collection record written by the pinned Witness 0.12.0 (bin/witnessed.sh, step build, GITHUB_REF refs/tags/v0.3.0, a clean environment),
 # throwaway key, nothing trusts the signature. The DSSE envelope is {payload, payloadType, signatures:[{keyid, sig}]} as one JSON object; the payload
 # (base64) is wrapped at 76 columns so no line is long. The tests rebuild the envelope: join the payload lines, strip the newlines.
 payloadType: application/vnd.in-toto+json

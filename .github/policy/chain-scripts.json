@@ -192,12 +192,13 @@
         "command",
         "env",
         "git",
+        "openssl",
         "script",
         "trap"
       ],
       "runs": [],
       "signs": "other",
-      "reason": "the one Witness wrapper of Release (rule 68, REQ-CHAIN-004-AC2; Q-T2): runs witness run once with a throwaway key made in the job, as bin/witnessed-local.sh does, and writes the record as STEP-collection.local.json, which nothing trusts (Sign’s signatures are the trusted ones; the Release job holds no KMS role and no key); Witness’s environment holds no identity token, no AWS_ROLE_ARN and no AWS_WEB_IDENTITY_TOKEN_FILE, and the wrapped command is the plain bash SCRIPT (attestors environment, git, material, product; never slsa); a Witness collection is not a provenance statement",
+      "reason": "the one Witness wrapper (the building steps and Release's) (rule 68, REQ-CHAIN-004-AC2; Q-T2): runs witness run once with a throwaway key made in the job, and writes the record as STEP-collection.local.json, which nothing trusts (Sign’s signatures are the trusted ones; the Release job holds no KMS role and no key); Witness’s environment holds no identity token, no AWS_ROLE_ARN and no AWS_WEB_IDENTITY_TOKEN_FILE, and the wrapped command is the plain bash SCRIPT (attestors environment, git, material, product; never slsa); a Witness collection is not a provenance statement",
       "reads_env": [
         "GH_TOKEN",
         "DOCKERHUB_USERNAME",
@@ -209,7 +210,10 @@
         "release-publish": "bin/release-publish.sh",
         "release-sign": "bin/release-sign.sh",
         "release-assets": "bin/release-assets.sh",
-        "release-postverify": "bin/release-postverify.sh"
+        "release-postverify": "bin/release-postverify.sh",
+        "apk": "bin/build-stage-apk.sh",
+        "build": "bin/build-stage-assemble.sh",
+        "scanners": "bin/check-phase.sh"
       },
       "exceptions": [
         {
@@ -217,55 +221,10 @@
           "text": "bash \"$@\" || rc=$?",
           "why": "REQ-CHAIN-004-AC2 (handoff 0713): the wrapped command is `bash STEP-SCRIPT`; the target is one of the arg_map scripts, bound by the stage line"
         }
-      ]
-    },
-    {
-      "path": "bin/witnessed-local.sh",
-      "tools": [
-        "bash",
-        "git",
-        "openssl",
-        "script",
-        "trap"
       ],
-      "runs": [],
-      "signs": "other",
-      "reason": "the Witness wrapper of the BUILDING steps (owner Oct 22, option 1): makes a throwaway ed25519 key in a 0700 directory, runs witness run once with it (attestors environment, git, material, product; never slsa) and destroys the key; no identity token; the record is <step>-collection.local.json, trusted by nothing until Sign re-signs it",
-      "reads_env": [
-        "GH_TOKEN",
-        "DOCKERHUB_USERNAME",
-        "DOCKERHUB_TOKEN"
-      ],
-      "arg_map": {
-        "apk": "bin/build-stage-apk.sh",
-        "build": "bin/build-stage-assemble.sh",
-        "rapk": "bin/build-stage-rebuild-apk.sh",
-        "rebuild": "bin/build-stage-assemble.sh",
-        "snapshot-apk": "bin/build-stage-snapshot-apk.sh",
-        "snapshot-build": "bin/build-stage-assemble.sh",
-        "snapshot-rapk": "bin/build-stage-snapshot-rebuild-apk.sh",
-        "snapshot-rebuild": "bin/build-stage-assemble.sh",
-        "scanners": "bin/check-phase.sh",
-        "acceptance": "bin/check-phase.sh",
-        "runtime": "bin/check-phase.sh",
-        "release-verify": "bin/release-verify.sh",
-        "release-assets": "bin/release-assets.sh",
-        "release-postverify": "bin/release-postverify.sh",
-        "release-publish": "bin/release-publish.sh"
-      },
       "arg_extra": {
-        "build": "apk",
-        "rebuild": "rapk",
-        "snapshot-build": "snapshot-apk",
-        "snapshot-rebuild": "snapshot-rapk"
-      },
-      "exceptions": [
-        {
-          "rule": "witness-target",
-          "text": "bash \"$@\" || rc=$?",
-          "why": "REQ-CHAIN-004-AC2: the wrapped command is `bash STEP-SCRIPT`; the target is one of the arg_map scripts, bound by the stage line"
-        }
-      ]
+        "build": "apk"
+      }
     },
     {
       "path": "bin/witness-sign-staged.sh",

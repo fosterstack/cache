@@ -104,7 +104,7 @@ jobs:
           python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock
           --root host-tools
       - name: apk under Witness
-        run: bash bin/witnessed-local.sh apk .github/scripts/build.sh apk
+        run: bash bin/witnessed.sh apk .github/scripts/build.sh apk
       - name: sandbox wall probe (the build cannot read or write the Witness record, read keys, or use a network)
         run: bash bin/chain-sandbox-probe.sh apk-collection.local.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -156,7 +156,7 @@ jobs:
           python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock
           --root host-tools
       - name: apk under Witness
-        run: bash bin/witnessed-local.sh apk .github/scripts/build.sh apk
+        run: bash bin/witnessed.sh apk .github/scripts/build.sh apk
       - name: sandbox wall probe (the build cannot read or write the Witness record, read keys, or use a network)
         run: bash bin/chain-sandbox-probe.sh apk-collection.local.json
       # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1 (Ubuntu2404-Readme.md): no govulncheck
@@ -165,7 +165,7 @@ jobs:
         run: bash bin/install-scanner.sh govulncheck
       - name: govulncheck of the dependency evidence under Witness
         run: >-
-          bash bin/witnessed-local.sh scanners -c
+          bash bin/witnessed.sh scanners -c
           'python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out check-results'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -201,7 +201,7 @@ jobs:
           mv out apk
           cp -R apk-in/. apk/
       - name: build under Witness
-        run: bash bin/witnessed-local.sh build .github/scripts/build.sh image
+        run: bash bin/witnessed.sh build .github/scripts/build.sh image
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: witness-build
