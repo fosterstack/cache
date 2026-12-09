@@ -1,26 +1,12 @@
 #!/usr/bin/env bash
-# The daily input refresh (REQ-REFRESH-001; rules 44-49 and 73 of the v0.3.0 rules), shared by the Wolfi refresh
-# workflow and create-hotfix.sh.
+# The daily input refresh (REQ-REFRESH-001): rewrites the lock files in a working tree against live Wolfi and saves
+# new packages to the package archive. It is the only updater of image recipes, apk packages and lock files.
+# Shared by the Wolfi refresh workflow and create-hotfix.sh.
 #
 #   refresh.sh --repo-dir DIR [--go-root DIR] [--summary FILE]
 #
-# Rewrites the lock files in the working tree of DIR and saves the new packages to our archive; it never branches,
-# commits, pushes or opens a pull request: the caller does. This job is the only updater of image recipes, apk
-# packages and lock files: Dependabot does not watch them (rule 45).
-#
-# Every run, in this order: the live Wolfi signing key must be the pinned one (rules 32, 46: a difference stops the
-# run for a human, exit 3); the archive is pulled by the digest in build/archive.json (a repository with no pointer
-# seeds it with the pinned key instead); the image lock files are re-made and melange's and the host tools' build
-# tools re-resolved against live Wolfi; each NEW package is checked against the lock's checksums before it is kept
-# (rule 48: no waiting period, signature and checksum checks still apply); the base locks (archive paths), the melange
-# lock and recipe pins and the host-tool locks are updated. An old version that disappears from live Wolfi is noted,
-# not an error: the archive is the source of truth (rule 47). With --go-root, Go's own lib/fips140/certified.txt is
-# read too (rule 73): when it names a newer certified module than build/melange-fips.yaml builds, the recipe moves to
-# it. When the archive gained files it is stored with bin/archive-push.sh and build/archive.json names the stored
-# digest. --summary FILE gets the pull request text, only when something changed.
-#
-# The checks and the files are made by refresh.py next to this script; this script runs the tools and the downloads.
-# Run it with the repository root as the working directory.
+# It never branches, commits or pushes: the caller does. --summary FILE gets the pull request text when something
+# changed. Run it with the repository root as the working directory.
 #
 # Exit codes: 0 ok (changed or not), 1 verification or the archive push failed, 2 refused (bad input), 3 the Wolfi
 # signing key changed.
@@ -30,11 +16,12 @@ WOLFI=https://packages.wolfi.dev/os
 SELF=refresh.sh
 here=$(cd "${0%/*}" && pwd)
 
-# ---- fixed locations (REQ-REFRESH-001-AC23): every call names its tool by the literal fixed path (curl,
-# /usr/local/bin/apko, /usr/bin/openssl, /usr/bin/python3, /usr/bin/cmp, /usr/bin/mktemp, /bin/rm, /bin/mkdir), never
-# through the caller's search path, and there is no test hook in this file: bin/refresh-test.sh runs a COPY that
-# differs from this file only in occurrences of those paths, each replaced one for one by a dispatcher.
+# Every tool is called by its fixed path, so the caller's PATH cannot change what runs; bin/refresh-test.sh runs a
+# copy of this file with those paths swapped for test doubles.
 die() { echo "$SELF: $1" >&2; exit "${2:-2}"; }
+fetch() {   # fetch URL OUT MAXSIZE MAXTIME
+  /usr/bin/curl -q -fsSL -g --max-filesize "$3" --max-time "$4" --proto =https --tlsv1.2 -o "$2" "$1"
+}
 usage() { die "usage: $SELF --repo-dir DIR [--go-root DIR] [--summary FILE]"; }
 
 repo= goroot= summary=
@@ -52,7 +39,7 @@ done
   || die "openssl is required to verify the package index signature and was not found (/usr/bin/openssl)"
 
 tmp=$(/usr/bin/mktemp -d)
-cleanup() { local rc=$?; /bin/rm -rf "$tmp" 2>/dev/null || true; exit $rc; }   # cleanup never changes the exit status
+cleanup() { /bin/rm -rf "$tmp"; }
 trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
@@ -71,8 +58,7 @@ done
 
 # rules 32 and 46: every run, before anything else, the live key must be the pinned one
 # (build/locks/archive-keys.sha256)
-/usr/bin/curl -q -fsSL -g --max-filesize 65536 --max-time 60 --proto =https --tlsv1.2 -o "$tmp/live-key.pub" \
-  https://packages.wolfi.dev/os/wolfi-signing.rsa.pub || die "could not fetch the live Wolfi signing key" 1
+fetch "$WOLFI/wolfi-signing.rsa.pub" "$tmp/live-key.pub" 65536 60 || die "could not fetch the live Wolfi signing key" 1
 /usr/bin/python3 -I -B "$here/refresh.py" pinned-key "$repo" "$tmp/live-key.pub" || exit $?
 
 # the archive: by the committed digest, or, when the repository has no pointer, seeded with the pinned key (no trust
@@ -107,24 +93,19 @@ for _pass in 1 2 3 4; do
   if [ -s "$tmp/want-packages" ]; then
     while read -r p f; do
       echo "refresh.sh: fetching $p"
-      /usr/bin/curl -q -fsSL -g --max-filesize 536870912 --max-time 900 --proto =https --tlsv1.2 -o "$tmp/dl/$f" \
-        "https://packages.wolfi.dev/os/$p" \
-        || die "could not download a package from live Wolfi" 1
+      fetch "$WOLFI/$p" "$tmp/dl/$f" 536870912 900 || die "could not download a package from live Wolfi" 1
     done <"$tmp/want-packages"
     /bin/rm -f "$tmp/want-packages"
   elif [ -s "$tmp/want-go" ]; then
     while read -r f; do
       echo "refresh.sh: fetching the Go toolchain $f"
-      /usr/bin/curl -q -fsSL -g --max-filesize 268435456 --max-time 900 --proto =https --tlsv1.2 -o "$tmp/dl/go/$f" \
-        "https://go.dev/dl/$f" \
+      fetch "https://go.dev/dl/$f" "$tmp/dl/go/$f" 268435456 900 \
         || die "could not download a Go toolchain from go.dev" 1
     done <"$tmp/want-go"
     /bin/rm -f "$tmp/want-go"
   elif [ -s "$tmp/want-index" ]; then
     while read -r p f; do
-      /usr/bin/curl -q -fsSL -g --max-filesize 268435456 --max-time 600 --proto =https --tlsv1.2 -o "$tmp/dl/$f" \
-        "https://packages.wolfi.dev/os/$p" \
-        || die "could not download the live package index" 1
+      fetch "$WOLFI/$p" "$tmp/dl/$f" 268435456 600 || die "could not download the live package index" 1
     done <"$tmp/want-index"
     /bin/rm -f "$tmp/want-index"
   else
