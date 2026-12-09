@@ -512,6 +512,7 @@ jobs:
         run: bash bin/release-signatures.sh
       - name: release-verify under Witness
         run: bash bin/witnessed.sh release-verify bin/release-verify.sh
+      # the job token's tag push starts no new run of this workflow
       - name: push the hotfix tag
         if: ${{ needs.verify.outputs.hotfix != '' }}
         env:
