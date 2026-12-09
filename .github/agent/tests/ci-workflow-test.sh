@@ -572,8 +572,73 @@ def check_uploads(d, base):   # every upload-artifact step sets overwrite: true,
                      "its first attempt uploaded)" % (s.get("name"), jn))
     if n != 2: fail("ci.yml has %d upload-artifact steps, want the two (coverage-profiles and apk)" % n)
 
+def cand_steps(d): return job(d, "candidate").get("steps") or []
+def raw_lines(base): return open(base + "/.github/workflows/ci.yml").read().split("\n")
+
+def check_r1(d, base):   # the candidate keeps no list of image refs: each tar, Grype and OSV step loops for itself
+    text = "\n".join(raw_lines(base))
+    if "refs.txt" in text: fail("ci.yml still mentions refs.txt: a step must loop over variants and chips itself")
+    if "cache:cand-" in text: fail("ci.yml still builds a fake image ref ghcr.io/fosterstack/cache:cand-...")
+    steps = cand_steps(d)
+    for what, needles in (("the tar-making step", ("layout-archive.sh",)),
+                          ("the Grype step", ("grype-scan.sh", "docker-archive")),
+                          ("the OSV step", ("osv-scanner scan", "--archive"))):
+        i = find(steps, step_run(*needles), what + " (its run holds " + " and ".join(needles) + ")")
+        for loop in ("for v in production fips", "for arch in amd64 arm64"):
+            if loop not in run_of(steps[i]): fail("%s does not hold `%s` itself" % (what, loop))
+
+def check_r2(d, base):   # job ci does not run version.sh just to print a version nothing reads
+    for s in job(d, "ci").get("steps") or []:
+        if run_of(s).strip() == "bash .github/scripts/version.sh":
+            fail("job ci has the step %r, whose run is only `bash .github/scripts/version.sh`" % s.get("name"))
+
+def check_r3(d, base):   # candidate's needs: ci already skips it when ci is skipped
+    c, ci = job(d, "candidate"), job(d, "ci")
+    if "join(github.event.commits" in str(c.get("if", "")): fail("candidate's if repeats the join(...) test of job ci")
+    if "github.ref_name != 'main'" not in str(c.get("if", "")): fail("candidate's if lost github.ref_name != 'main'")
+    if "join(github.event.commits.*.id, '') != ''" not in str(ci.get("if", "")):
+        fail("job ci lost its join(github.event.commits.*.id, '') != '' test")
+
+def check_r4(d, base):   # no reusable-workflow caller exists, so the permissions check of callers is gone
+    for s in job(d, "ci").get("steps") or []:
+        if "check-workflow-permissions.py" in run_of(s):
+            fail("step %r runs check-workflow-permissions.py" % s.get("name"))
+    wd = base + "/.github/workflows"
+    for f in sorted(os.listdir(wd)):
+        if not f.endswith((".yml", ".yaml")): continue
+        for jn, j in (yaml.safe_load(open(wd + "/" + f).read()).get("jobs") or {}).items():
+            if "uses" in j: fail("%s job %s calls a reusable workflow: the callers check is needed" % (f, jn))
+
+INSTALLERS = ("bin/install-build-tools.sh", "bin/install-scanner.sh", "bin/install-host-bwrap.py", "go install")
+def check_r5(d, base):   # a step that installs a tool has a comment of 2026-12-09 directly above it
+    lines, n = raw_lines(base), 0
+    for jn in ("ci", "candidate"):
+        for s in job(d, jn).get("steps") or []:
+            if not any(i in run_of(s) for i in INSTALLERS): continue
+            n += 1
+            at = [k for k, l in enumerate(lines) if l.strip() == "- name: " + str(s.get("name"))]
+            if len(at) != 1: fail("the install step %r is found %d times in ci.yml text" % (s.get("name"), len(at)))
+            above, k = [], at[0] - 1
+            while k >= 0 and lines[k].strip().startswith("#"): above.append(lines[k]); k -= 1
+            if not any("2026-12-09" in l for l in above):
+                fail("job %s: the install step %r has no comment line dated 2026-12-09 directly above it"
+                     % (jn, s["name"]))
+    if n < 6: fail("found %d install steps in ci and candidate, want at least 6" % n)
+
+def check_r6(d, base):   # no line longer than 120 characters
+    for k, l in enumerate(raw_lines(base), 1):
+        if len(l) > 120: fail("ci.yml line %d is %d characters long, over 120" % (k, len(l)))
+
+def check_r7(d, base):   # step names and comments say what a step does in plain words
+    text = "\n".join(raw_lines(base))
+    for bad in ("the program named literally", "RATCHET"):
+        if bad in text: fail("ci.yml still says %r" % bad)
+    if re.search(r"\bCheck\b", text): fail("ci.yml still has the word Check (as in 'the same judgment as Check')")
+
 CHECKS = {"c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
-          "gates": check_gates, "uploads": check_uploads}
+          "gates": check_gates, "uploads": check_uploads,
+          "r1": check_r1, "r2": check_r2, "r3": check_r3, "r4": check_r4, "r5": check_r5, "r6": check_r6,
+          "r7": check_r7}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
     CHECKS[name](load(base), base)
@@ -581,7 +646,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in c9 d3 d6 stages gates uploads; do
+for c in c9 d3 d6 stages gates uploads r1 r2 r3 r4 r5 r6 r7; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 
