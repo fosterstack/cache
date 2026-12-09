@@ -1437,7 +1437,7 @@ gvrun GV_OUT=clean -- "${GVARGS[@]}"
 if [ "$rc" = 0 ] && [ "$(grep -c '^govulncheck -json ./cmd/other$' "$work/gvlog")" = 2 ] && ! grep -q 'cmd/fscache' "$work/gvlog" && [ "$(grep -c 'CGO_ENABLED=1' "$work/gvlog")" = 4 ]; then ok "G the shipped package and CGO_ENABLED are the recipes' own (./cmd/other and \"1\" reach all four runs)"; else bad "G package/CGO were not taken from the recipes: rc=$rc $out | $(grep -c 'CGO_ENABLED=1' "$work/gvlog")"; fi
 gv_recipes
 # GOFIPS140 of the FIPS runs is the -fips recipe's own `export GOFIPS140=` line, not a literal in the script
-# proves: a recipe with GOFIPS140=v1.1.0 gives it to the two FIPS runs, and none to the two ./... runs
+# shows: a recipe with GOFIPS140=v1.1.0 gives it to the two FIPS runs, and none to the two ./... runs
 gvfips="$gvt/build/melange-fips.yaml"
 sed -i.bak 's#^      export GOFIPS140=.*#      export GOFIPS140=v1.1.0#' "$gvfips"; rm -f "$gvt"/build/*.bak
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
@@ -1446,7 +1446,7 @@ if [ "$rc" = 0 ] && [ "$gvf" = "unset unset unset v1.1.0 v1.1.0 " ]; then
   ok "G the FIPS runs get the recipe's GOFIPS140 (v1.1.0), the ./... runs none"
 else bad "G GOFIPS140 was not the recipe's: rc=$rc [$gvf] $out"; fi
 gv_recipes
-# proves: a fips recipe whose GOFIPS140 is absent, empty or odd is refused, naming GOFIPS140, before any scan
+# shows: a fips recipe whose GOFIPS140 is absent, empty or odd is refused, naming GOFIPS140, before any scan
 for rc_ in 'absent|/export GOFIPS140=/d' 'empty|s#^      export GOFIPS140=.*#      export GOFIPS140=#' \
   'odd|s#^      export GOFIPS140=.*#      export GOFIPS140=v1;x#'; do
   sed -i.bak "${rc_#*|}" "$gvfips"; rm -f "$gvt"/build/*.bak
