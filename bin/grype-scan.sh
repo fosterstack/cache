@@ -47,13 +47,13 @@ fi
 if jq -e . "$cdx" >/dev/null 2>&1; then
   # packages are the components that carry a package URL (pkg:deb/debian/glibc@2.36, not any string); grype also lists every file it catalogued as a component (946 of 965 on a real image), and a
   # file-only inventory is not a scan that ran (row 53; rc-5a C)
-  n=$(jq -e '[.components[]? | select((.purl | type) == "string" and (.purl | startswith("pkg:") and (.[4:] | index("/") as $i | $i != null and $i > 0 and $i < length - 1)))] | length' "$cdx" 2>/dev/null) || n=0
+  is_package='(.purl | type) == "string" and (.purl | startswith("pkg:"))'
+  has_name='(.purl[4:] | index("/")) as $i | $i != null and $i > 0 and $i < (.purl | length) - 5'
+  n=$(jq -e "[.components[]? | select(($is_package) and ($has_name))] | length" "$cdx" 2>/dev/null) || n=0
   f=$(jq -e 'if .vulnerabilities == null then 0 elif (.vulnerabilities | type) == "array" then (.vulnerabilities | length) else error("vulnerabilities is not a list") end' "$cdx" 2>/dev/null) || f="?"
 else
   n=0; f="?"
 fi
-[[ "$n" =~ ^[0-9]+$ ]] || n=0
-[[ "$f" =~ ^[0-9]+$ ]] || f="?"
 echo "grype ${label}: ${n} packages, ${f} finding(s)"
 [ -n "${GITHUB_STEP_SUMMARY:-}" ] && echo "- ${label}: ${n} packages, ${f} finding(s)" >> "$GITHUB_STEP_SUMMARY"
 if [ "${n}" -eq 0 ]; then
@@ -64,7 +64,7 @@ fi
 if [ "$rc" -eq 0 ]; then
   # --fail-on negligible does not fire on UNKNOWN severity, so the findings that survived --vex are judged here.
   # Grype leaves VEX-covered findings out of both files, so these counts never hold one. Unreadable findings exit 2.
-  if [[ ! "$f" =~ ^[0-9]+$ ]]; then
+  if [ "$f" = "?" ]; then
     echo "::error::grype ${label}: the findings in its CycloneDX output cannot be read; nothing is judged behind a result that cannot be read" >&2
     exit 2
   fi
@@ -73,7 +73,7 @@ if [ "$rc" -eq 0 ]; then
     exit 2
   fi
   m=$(jq -e 'if (.matches | type) == "array" then (.matches | length) else error("matches is not a list") end' "$js" 2>/dev/null) || m="?"
-  if [[ ! "$m" =~ ^[0-9]+$ ]]; then
+  if [ "$m" = "?" ]; then
     echo "::error::grype ${label}: its JSON output has no readable matches list; nothing is judged behind a result that cannot be read" >&2
     exit 2
   fi
@@ -85,10 +85,15 @@ if [ "$rc" -eq 0 ]; then
   # OBJECTS, every one with namespace "vex" and a vex-status of not_affected or fixed. Known limit, pending the owner's ruling: grype's own distro
   # exclusions (for example its built-in exclusion of some Debian findings) drop matches before results are built, so they are not in ignoredMatches
   # and cannot be seen here; the images are assembled from Wolfi packages, where this has no known effect.
-  nonvex=$(jq -r 'if .ignoredMatches == null then [] elif (.ignoredMatches | type) == "array" then
-      [.ignoredMatches[] | select((type != "object") or ((.appliedIgnoreRules | type) != "array") or ((.appliedIgnoreRules | length) == 0) or
-          (.appliedIgnoreRules | any((type != "object") or (.namespace != "vex") or ((.["vex-status"] != "not_affected") and (.["vex-status"] != "fixed"))))) |
-        (if type == "object" then "\(.vulnerability.id // "?") \(.artifact.name // "?")@\(.artifact.version // "?")" else "a malformed entry" end)] else error("ignoredMatches is not a list") end | .[]' "$js" 2>/dev/null); jqrc=$?
+  nonvex=$(jq -r '
+    def no_rules: ((.appliedIgnoreRules | type) != "array") or ((.appliedIgnoreRules | length) == 0);
+    def non_vex_rule: (type != "object") or (.namespace != "vex") or (.["vex-status"] | IN("not_affected", "fixed") | not);
+    def not_from_vex: (type != "object") or no_rules or (.appliedIgnoreRules | any(non_vex_rule));
+    def describe: "\(.vulnerability.id // "?") \(.artifact.name // "?")@\(.artifact.version // "?")";
+    if .ignoredMatches == null then empty
+    elif (.ignoredMatches | type) == "array" then
+      .ignoredMatches[] | select(not_from_vex) | if type == "object" then describe else "a malformed entry" end
+    else error("ignoredMatches is not a list") end' "$js" 2>/dev/null); jqrc=$?
   if [ "$jqrc" -ne 0 ]; then
     echo "::error::grype ${label}: its JSON output has no readable ignoredMatches list; nothing is judged behind a result that cannot be read" >&2
     exit 2
