@@ -6,10 +6,12 @@
   archive-verify.py artifact --pointer FILE        print the artifact the pointer names
   archive-verify.py pack --dir DIR --layout DIR    write an OCI layout; print REPO@sha256:<manifest digest>
   archive-verify.py unpack --pointer FILE --layout DIR --out DIR
-  archive-verify.py make-pointer --dir DIR --digest sha256:HEX --out FILE   write the pointer naming that artifact and DIR's files
+  archive-verify.py make-pointer --dir DIR --digest sha256:HEX --out FILE
+                                                 write the pointer naming that artifact and DIR's files
 
 Exit codes: 0 ok, 1 verification failed (names the file), 2 refused (bad input).
-This file reads nothing from its caller's surroundings and runs no other program; it uses hashlib, json, os, re, shutil, signal and sys only.
+This file reads nothing from its caller's surroundings and runs no other program;
+it uses hashlib, json, os, re, shutil, signal and sys only.
 """
 import hashlib
 import json
@@ -112,7 +114,8 @@ def verify_dir(d, want):
     missing = sorted(set(want) - set(have))
     extra = sorted(set(have) - set(want))
     altered = sorted(n for n in want if n in have and have[n] != want[n])
-    problems = ["missing: %s" % n for n in missing] + ["extra: %s" % n for n in extra] + ["altered: %s" % n for n in altered] + ["extra: %s" % n for n in odd]
+    problems = (["missing: %s" % n for n in missing] + ["extra: %s" % n for n in extra]
+                + ["altered: %s" % n for n in altered] + ["extra: %s" % n for n in odd])
     return problems
 
 
@@ -152,7 +155,8 @@ def cmd_make_pointer(a):
     for rel in sorted(have):
         if not safe_name(rel):
             die("%s: file names are letters, digits and . _ + ~ - only, never starting with a dot" % rel)
-    doc = {"schema": 1, "artifact": "%s@%s" % (REPO, digest), "files": [{"name": n, "sha256": have[n]} for n in sorted(have)]}
+    doc = {"schema": 1, "artifact": "%s@%s" % (REPO, digest),
+           "files": [{"name": n, "sha256": have[n]} for n in sorted(have)]}
     out = a["--out"]
     tmp = "%s.tmp-%s" % (out, os.urandom(8).hex())
     with open(tmp, "x", encoding="utf-8") as f:
@@ -267,14 +271,16 @@ def cmd_unpack(a):
         blob(layout, ld)    # refuses bytes that do not hash to the digest
         got[name] = h
     # the artifact must be exactly the pointer's list before anything is written
-    bad = ["missing: %s" % n for n in sorted(set(want) - set(got))] + ["extra: %s" % n for n in sorted(set(got) - set(want))] \
+    bad = ["missing: %s" % n for n in sorted(set(want) - set(got))] \
+        + ["extra: %s" % n for n in sorted(set(got) - set(want))] \
         + ["altered: %s" % n for n in sorted(n for n in want if n in got and got[n] != want[n])]
     if bad:
         die("the artifact does not match the pointer:\n  %s" % "\n  ".join(bad), 1)
     stage = out + ".stage"
     if os.path.lexists(stage):
         die("%s exists" % stage)
-    # a terminating signal during the extraction must run the cleanup below: the default SIGTERM action ends the process without it
+    # a terminating signal during the extraction must run the cleanup below: the default SIGTERM action ends the
+    # process without it
     # (REQ-ARCHIVE-001-AC6: an interrupted pull leaves nothing at the output path or beside it)
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
@@ -309,8 +315,8 @@ def main(argv):
     if len(argv) < 2:
         die("usage: archive-verify.py verify|pointer-check|artifact|pack|unpack|make-pointer ...")
     cmd, rest = argv[1], argv[2:]
-    allowed = {"verify": ("--pointer", "--dir", "--pushed-digest"), "pointer-check": ("--pointer",), "artifact": ("--pointer",),
-               "pack": ("--dir", "--layout"), "unpack": ("--pointer", "--layout", "--out"),
+    allowed = {"verify": ("--pointer", "--dir", "--pushed-digest"), "pointer-check": ("--pointer",),
+               "artifact": ("--pointer",), "pack": ("--dir", "--layout"), "unpack": ("--pointer", "--layout", "--out"),
                "make-pointer": ("--dir", "--digest", "--out")}
     required = {"verify": ("--pointer", "--dir"), "pointer-check": ("--pointer",), "artifact": ("--pointer",),
                 "pack": ("--dir", "--layout"), "unpack": ("--pointer", "--layout", "--out"),
@@ -327,8 +333,8 @@ def main(argv):
     for r in required[cmd]:
         if r not in a:
             die("%s is required" % r)
-    {"verify": cmd_verify, "pointer-check": cmd_pointer_check, "artifact": cmd_artifact, "pack": cmd_pack, "unpack": cmd_unpack,
-     "make-pointer": cmd_make_pointer}[cmd](a)
+    {"verify": cmd_verify, "pointer-check": cmd_pointer_check, "artifact": cmd_artifact, "pack": cmd_pack,
+     "unpack": cmd_unpack, "make-pointer": cmd_make_pointer}[cmd](a)
 
 
 if __name__ == "__main__":

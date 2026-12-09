@@ -156,7 +156,8 @@ if ! cmp -s "$tmp/members" "$tmp/members.want"; then
   if [ -z "$first" ]; then
     first=$(grep -m1 -Fxv -f "$tmp/members" "$tmp/members.want" || true)
   fi
-  echo "build-baselayout-apk.sh: the entries of $apk differ from build/baselayout/members.txt, first at: ${first:-a repeated line}" >&2
+  echo "build-baselayout-apk.sh: the entries of $apk differ from build/baselayout/members.txt," \
+    "first at: ${first:-a repeated line}" >&2
   exit 1
 fi
 
