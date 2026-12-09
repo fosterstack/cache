@@ -1436,6 +1436,27 @@ gv_recipes 1; sed -i.bak 's#fscache ./cmd/fscache$#fscache ./cmd/other#' "$gvt/b
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
 if [ "$rc" = 0 ] && [ "$(grep -c '^govulncheck -json ./cmd/other$' "$work/gvlog")" = 4 ] && ! grep -q 'cmd/fscache' "$work/gvlog" && [ "$(grep -c 'CGO_ENABLED=1' "$work/gvlog")" = 6 ]; then ok "G the shipped package and CGO_ENABLED are the recipes' own (./cmd/other and \"1\" reach all six runs)"; else bad "G package/CGO were not taken from the recipes: rc=$rc $out | $(grep -c 'CGO_ENABLED=1' "$work/gvlog")"; fi
 gv_recipes
+# GOFIPS140 of the FIPS runs is the -fips recipe's own `export GOFIPS140=` line, not a literal in the script
+# proves: a recipe with GOFIPS140=v1.1.0 gives it to the two FIPS runs (the last two), and none to the other four
+gvfips="$gvt/build/melange-fips.yaml"
+sed -i.bak 's#^      export GOFIPS140=.*#      export GOFIPS140=v1.1.0#' "$gvfips"; rm -f "$gvt"/build/*.bak
+gvrun GV_OUT=clean -- "${GVARGS[@]}"
+gvf=$(grep '^goenv ' "$work/gvlog" | sed -e 's/.*GOFIPS140=//' | tr '\n' ' ')
+if [ "$rc" = 0 ] && [ "$gvf" = "unset unset unset unset unset v1.1.0 v1.1.0 " ]; then
+  ok "G the FIPS runs get the recipe's GOFIPS140 (v1.1.0), the non-FIPS runs none"
+else bad "G GOFIPS140 was not the recipe's: rc=$rc [$gvf] $out"; fi
+gv_recipes
+# proves: a fips recipe whose GOFIPS140 is absent, empty or odd is refused, naming GOFIPS140, before any scan
+for rc_ in 'absent|/export GOFIPS140=/d' 'empty|s#^      export GOFIPS140=.*#      export GOFIPS140=#' \
+  'odd|s#^      export GOFIPS140=.*#      export GOFIPS140=v1;x#'; do
+  sed -i.bak "${rc_#*|}" "$gvfips"; rm -f "$gvt"/build/*.bak
+  gvrun GV_OUT=clean -- "${GVARGS[@]}"
+  if [ "$rc" != 0 ] && [ "$rc" != 127 ] && ! grep -q '^govulncheck -json' "$work/gvlog" \
+     && grep -q 'GOFIPS140' <<< "$out"; then
+    ok "G a fips recipe with a ${rc_%%|*} GOFIPS140 is refused before any scan"
+  else bad "G GOFIPS140 ${rc_%%|*} accepted or not named: rc=$rc $out"; fi
+  gv_recipes
+done
 # the real shape of `go mod edit -json` (this machine's Go writes it): a decoy `ignore` is read from the real field, and a module without one passes
 mkdir -p "$work/realmod" && printf 'module example.com/a\n\ngo 1.27\n\nignore ./decoy\n' > "$work/realmod/go.mod"
 if ( cd "$work/realmod" && GOFLAGS= GOTOOLCHAIN=local go mod edit -json > "$work/real-ignore.json" ) 2> /dev/null && grep -q '"Ignore"' "$work/real-ignore.json"; then

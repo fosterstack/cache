@@ -62,31 +62,41 @@ def messages(raw):
 
 BUILD_LINE = re.compile(r"go build -trimpath -o \$\{\{targets\.destdir\}\}/usr/bin/fscache (\./[A-Za-z0-9_][A-Za-z0-9_./-]*)")
 CGO_LINE = re.compile(r'    CGO_ENABLED: "([01])"')
+# matches "      export GOFIPS140=v1.0.0"; refuses "      export GOFIPS140="
+GOFIPS_LINE = re.compile(r"      export GOFIPS140=([A-Za-z0-9.-]+)")
 
 
 def read_recipe(rec):
-    """(the package path, CGO_ENABLED) of one recipe: its one `go build` line and its one CGO_ENABLED line. The rest of the template is guarded by the recipe generator's check."""
+    """(the package path, CGO_ENABLED, GOFIPS140 or None) of one recipe: its one `go build` line, its one CGO_ENABLED
+    line and its `export GOFIPS140=` line if it has one. The rest of the template is guarded by the recipe generator's
+    check."""
     try:
         lines = open(rec).read().splitlines()
     except OSError:
         fail("the build recipe %s cannot be read: the shipped main package is not known, so nothing is scanned" % rec)
     builds = [l.strip() for l in lines if l.strip().startswith("go build")]
     cgos = [m.group(1) for m in map(CGO_LINE.fullmatch, lines) if m]
+    fips = [m.group(1) for m in map(GOFIPS_LINE.fullmatch, lines) if m]
     build = BUILD_LINE.fullmatch(builds[0]) if len(builds) == 1 else None
     if not build or ".." in build.group(1):
         fail("%s holds %d `go build` lines and not exactly one of the form the build uses: the shipped main package is not known" % (rec, len(builds)))
     if len(cgos) != 1:
         fail('%s must set CGO_ENABLED to "0" or "1" exactly once' % rec)
-    return build.group(1), cgos[0]
+    if len(fips) > 1 or any(l.strip().startswith("export GOFIPS140") for l in lines) != bool(fips):
+        fail("%s must hold at most one `export GOFIPS140=<module>` line, of a plain value" % rec)
+    return build.group(1), cgos[0], fips[0] if fips else None
 
 
 def recipe_facts():
-    """(the shipped main package path, the build's CGO_ENABLED) from the two recipes the build compiles from; the two must agree."""
-    pkg_a, cgo_a = read_recipe("build/melange.yaml")
-    pkg_b, cgo_b = read_recipe("build/melange-fips.yaml")
+    """(the shipped main package path, the build's CGO_ENABLED, the FIPS build's GOFIPS140) from the two recipes the
+    build compiles from; the two must agree on the first two, and only the FIPS recipe sets GOFIPS140."""
+    pkg_a, cgo_a, fips_a = read_recipe("build/melange.yaml")
+    pkg_b, cgo_b, fips_b = read_recipe("build/melange-fips.yaml")
     if pkg_a != pkg_b or cgo_a != cgo_b:
         fail("the two build recipes do not agree on the package (%s, %s) and CGO_ENABLED (%s, %s)" % (pkg_a, pkg_b, cgo_a, cgo_b))
-    return pkg_a, cgo_a
+    if fips_a is not None or fips_b is None:
+        fail("only build/melange-fips.yaml sets GOFIPS140, and it must set it: the FIPS scan needs the shipped module")
+    return pkg_a, cgo_a, fips_b
 
 
 def refuse_ignore(tool_env, search):
@@ -111,12 +121,12 @@ def refuse_ignore(tool_env, search):
         fail("go.mod carries an ignore directive (%s): it hides packages from the scan of ./..., so the scan is refused" % names)
 
 
-def run_one(tool, tool_env, goarch, cgo, target, fips=False):
+def run_one(tool, tool_env, goarch, cgo, target, fips=None):
     """One govulncheck run; (the stream bytes, the config message check done, the sorted called advisories, the number of advisories)."""
     env = dict(tool_env)
     env.update({"GOOS": "linux", "GOARCH": goarch, "CGO_ENABLED": cgo})
     if fips:
-        env["GOFIPS140"] = "v1.0.0"       # the FIPS recipe's only difference: it selects the frozen module sources and the fips140v1.0 build tag (probed)
+        env["GOFIPS140"] = fips   # the FIPS recipe's only difference: the frozen module sources and the build tag
     r = subprocess.run([tool, "-json", target], env=env, capture_output=True)
     if r.returncode != 0:
         sys.stderr.write(r.stderr.decode("utf-8", "replace")[:2000])
@@ -163,13 +173,14 @@ def main(argv):
     if os.path.lexists(dest):
         fail("%s exists already: a result file is never overwritten" % dest)
     refuse_ignore(tool_env, search)
-    pkg, cgo = recipe_facts()
+    pkg, cgo, gofips = recipe_facts()
     ver = subprocess.run([tool, "-version"], env=tool_env, capture_output=True, text=True)
     version = next((l[len("Scanner: "):] for l in ver.stdout.splitlines() if l.startswith("Scanner: ")), "")
     if not version:
         fail("govulncheck reports no version")
     bad, first, imported = [], None, 0
-    runs = [(a, t, False) for a in ("amd64", "arm64") for t in ("./...", pkg)] + [(a, pkg, True) for a in ("amd64", "arm64")]
+    runs = [(a, t, None) for a in ("amd64", "arm64") for t in ("./...", pkg)]
+    runs += [(a, pkg, gofips) for a in ("amd64", "arm64")]
     for goarch, target, fips in runs:
         stream, called, n = run_one(tool, tool_env, goarch, cgo, target, fips)
         if first is None:
