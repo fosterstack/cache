@@ -1440,7 +1440,8 @@ t "AC32" "first fill, Go tarballs missing: the signed indexes are stored, the ar
 rm -rf "$work/ff-nogo"; cp -R "$ffl" "$work/ff-nogo"; /bin/rm -f "$work/ff-nogo"/dl/*.tar.gz
 ffgo_run "$work/ff-nogo"
 t "AC32" "first fill, Go tarballs missing and not served: exit 1 naming the Go download, and no pointer is created" \
-  bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'could not download a Go toolchain' '$work/log' && test ! -e '$work/rp/build/archive.json'"
+  bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'could not download a Go toolchain' '$work/log' && \
+    test ! -e '$work/rp/build/archive.json'"
 # the mode check-paths is gone: running it is refused, and neither script names it
 t "AC32" "refresh.py has no check-paths mode: it is refused (non-zero) and neither script names it" \
   bash -c "python3 -I -B '$RFPY_PROD' check-paths '$work/rp' '$work/ar' '$work/rfx' >/dev/null 2>&1; \
