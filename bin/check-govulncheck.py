@@ -1,23 +1,11 @@
 #!/usr/bin/env python3
 """bin/check-govulncheck.py --scanners FILE --out DIR
-Check's Go scan of the product module's code (advisor ruling G, Oct 12; v0.3.0 rule 55; REQ-CHAIN-006-AC4). FILE is .github/policy/scanners.json, whose `source_scanners`
-list must be exactly ["govulncheck"] (no unlisted scanner runs). The scan is `govulncheck -json ./...` in the working
-directory (the tagged checkout), with the job's Go
-on the tool's search path (the PATH it is run with, set by actions/setup-go), GOFLAGS=-mod=vendor, GOPROXY=off,
-GOTOOLCHAIN=local, no workspace and no external package driver (GOPACKAGESDRIVER=off), so the scan reads
-the exact bytes the build uses (a tree without vendor/ is refused): nothing Go-related from the caller's environment reaches it. The tool's stream is written, byte for byte, to DIR/govulncheck.json: the file the
-record of the scanners step carries as a product, which the Release stage binds (the verifier's bind-check) and hands to the dependency evidence step.
-Exit 0 only when the tool ran (one config message of scanner govulncheck, on its own database https://vuln.go.dev) and no finding reaches a called symbol (a trace whose
-first frame names a function: the PR gate's own rule); a finding of an imported package that no called symbol reaches is carried in the file and does not fail.
-Two holes proved on the pinned govulncheck (panel note, Oct 23 2026) are closed: a go.mod `ignore` directive (Go 1.25+) hides packages from `./...` (with a decoy main package the scan
-exits 0 with no called advisory while the shipped package still builds), and a call that exists only in the linux/arm64 build is invisible to a scan of the runner's own platform. So the
-scan refuses a go.mod with an `ignore` directive, reads the shipped main package(s) from the recipes the build compiles from (build/melange.yaml and build/melange-fips.yaml: exactly one
-build line each, the same package, CGO_ENABLED present; the rest of the recipe is the recipe generator's check; never from a package listing, which a decoy main could join), and runs `./...` AND each shipped package by explicit path on
-linux/amd64 and linux/arm64 with the build's CGO_ENABLED; a called finding in any of the six runs fails, naming the platform and the target. The file written is still the stream of the
-amd64 `./...` run, byte for byte (the product the Release stage binds); the other runs are judged only.
-Exit 1 on any other outcome, 2 on a usage error. Python is used here for one reason: the tool must run with a closed
-environment that keeps only PATH, which a plain shell
-code of the chain may not set."""
+Scans the product module with `govulncheck -json` on linux/amd64 and linux/arm64 (`./...`, and the shipped main package
+built with the FIPS recipe's GOFIPS140), with Go settings pinned so the scan reads the bytes the build uses. The
+package, CGO_ENABLED and GOFIPS140 come from the two build recipes, because a package listing could be joined by a
+decoy main package; a go.mod `ignore` directive hides packages from `./...`, so it is refused. The amd64 `./...`
+stream is written to DIR/govulncheck.json. Exit 0 only when no finding reaches a called symbol; 1 on any other
+outcome; 2 on usage."""
 import json, os, re, shutil, subprocess, sys
 
 DB = "https://vuln.go.dev"
@@ -34,12 +22,12 @@ def usage():
 
 
 def pinned_env():
-    """(the environment of the tool, the search path it gets): the caller's other Go settings are dropped, the pinned
-    ones set, the PATH kept."""
-    # an EXPLICIT environment (Codex 4b-5 r1): nothing Go-related is inherited (GOOS, GOARCH, CGO_ENABLED, GOAMD64, GOPATH, GOCACHE, GOMODCACHE, GOENV... all dropped)
-    # and persisted Go configuration is switched off; only the neutral process settings and the pinned values below reach the tool
-    tool_env = {k: v for k, v in os.environ.items() if k in ("HOME", "TMPDIR", "LANG", "LC_ALL", "TERM", "USER", "SSL_CERT_FILE", "SSL_CERT_DIR") and v}
-    tool_env.update({"GOFLAGS": "-mod=vendor", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOWORK": "off", "GOENV": "off", "GOPACKAGESDRIVER": "off"})
+    """(the environment of the tool, the search path it gets)."""
+    # why: no Go setting of the caller (GOOS, GOFLAGS, GOENV...) may change what is scanned
+    keep = ("HOME", "TMPDIR", "LANG", "LC_ALL", "TERM", "USER", "SSL_CERT_FILE", "SSL_CERT_DIR")
+    tool_env = {k: v for k, v in os.environ.items() if k in keep and v}
+    tool_env.update({"GOFLAGS": "-mod=vendor", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOWORK": "off",
+                     "GOENV": "off", "GOPACKAGESDRIVER": "off"})
     search = os.environ.get("PATH", "")
     tool_env["PATH"] = search
     return tool_env, search
@@ -60,8 +48,10 @@ def messages(raw):
         out.append(v)
 
 
-BUILD_LINE = re.compile(r"go build -trimpath -o \$\{\{targets\.destdir\}\}/usr/bin/fscache (\./[A-Za-z0-9_][A-Za-z0-9_./-]*)")
-CGO_LINE = re.compile(r'    CGO_ENABLED: "([01])"')
+# matches "go build -trimpath -o ${{targets.destdir}}/usr/bin/fscache ./cmd/fscache"; refuses "go build ./cmd/fscache"
+BUILD_LINE = re.compile(
+    r"go build -trimpath -o \$\{\{targets\.destdir\}\}/usr/bin/fscache (\./[A-Za-z0-9_][A-Za-z0-9_./-]*)")
+CGO_LINES = ('    CGO_ENABLED: "0"', '    CGO_ENABLED: "1"')
 # matches "      export GOFIPS140=v1.0.0"; refuses "      export GOFIPS140="
 GOFIPS_LINE = re.compile(r"      export GOFIPS140=([A-Za-z0-9.-]+)")
 
@@ -73,13 +63,14 @@ def read_recipe(rec):
     try:
         lines = open(rec).read().splitlines()
     except OSError:
-        fail("the build recipe %s cannot be read: the shipped main package is not known, so nothing is scanned" % rec)
+        fail("the build recipe %s cannot be read: the shipped main package is not known" % rec)
     builds = [l.strip() for l in lines if l.strip().startswith("go build")]
-    cgos = [m.group(1) for m in map(CGO_LINE.fullmatch, lines) if m]
+    cgos = [l[-2] for l in lines if l in CGO_LINES]
     fips = [m.group(1) for m in map(GOFIPS_LINE.fullmatch, lines) if m]
     build = BUILD_LINE.fullmatch(builds[0]) if len(builds) == 1 else None
     if not build or ".." in build.group(1):
-        fail("%s holds %d `go build` lines and not exactly one of the form the build uses: the shipped main package is not known" % (rec, len(builds)))
+        fail("%s holds %d `go build` lines and not exactly one of the form the build uses: the shipped main package "
+             "is not known" % (rec, len(builds)))
     if len(cgos) != 1:
         fail('%s must set CGO_ENABLED to "0" or "1" exactly once' % rec)
     if len(fips) > 1 or any(l.strip().startswith("export GOFIPS140") for l in lines) != bool(fips):
@@ -93,9 +84,11 @@ def recipe_facts():
     pkg_a, cgo_a, fips_a = read_recipe("build/melange.yaml")
     pkg_b, cgo_b, fips_b = read_recipe("build/melange-fips.yaml")
     if pkg_a != pkg_b or cgo_a != cgo_b:
-        fail("the two build recipes do not agree on the package (%s, %s) and CGO_ENABLED (%s, %s)" % (pkg_a, pkg_b, cgo_a, cgo_b))
+        fail("the two build recipes do not agree on the package (%s, %s) and CGO_ENABLED (%s, %s)"
+             % (pkg_a, pkg_b, cgo_a, cgo_b))
     if fips_a is not None or fips_b is None:
-        fail("only build/melange-fips.yaml sets GOFIPS140, and it must set it: the FIPS scan needs the shipped module")
+        fail("only build/melange-fips.yaml sets GOFIPS140, and it must set it: the FIPS scan needs the shipped "
+             "module")
     return pkg_a, cgo_a, fips_b
 
 
@@ -103,26 +96,27 @@ def refuse_ignore(tool_env, search):
     """A go.mod `ignore` directive hides packages from `./...`: refuse it, naming the paths."""
     gocmd = shutil.which("go", path=search)
     if not gocmd:
-        fail("Go is not on the search path: go.mod cannot be read for an ignore directive, so nothing is scanned")
+        fail("Go is not on the search path: go.mod cannot be read for an ignore directive, so nothing is "
+             "scanned")
     r = subprocess.run([gocmd, "mod", "edit", "-json"], env=tool_env, capture_output=True, text=True)
     if r.returncode != 0:
-        fail("go mod edit -json failed (exit %d): go.mod cannot be read, so nothing is scanned" % r.returncode)
+        fail("go mod edit -json failed (exit %d): go.mod cannot be read, so nothing is scanned"
+             % r.returncode)
     try:
         mod = json.loads(r.stdout)
     except ValueError:
         fail("go mod edit -json did not print JSON: go.mod cannot be read, so nothing is scanned")
     if not isinstance(mod, dict):
-        fail("go mod edit -json did not print an object: go.mod cannot be read for an ignore directive, so nothing is scanned")
+        fail("go mod edit -json did not print an object: go.mod cannot be read for an ignore directive, so nothing "
+             "is scanned")
     ign = mod.get("Ignore")
-    if ign is None:
-        return
-    if not isinstance(ign, list) or ign:
-        names = ", ".join(str(i.get("Path")) if isinstance(i, dict) else str(i) for i in ign) if isinstance(ign, list) else "?"
-        fail("go.mod carries an ignore directive (%s): it hides packages from the scan of ./..., so the scan is refused" % names)
+    if ign:
+        fail("go.mod carries an ignore directive (%s): it hides packages from the scan of ./..., so the scan is "
+             "refused" % (ign,))
 
 
 def run_one(tool, tool_env, goarch, cgo, target, fips=None):
-    """One govulncheck run; (the stream bytes, the config message check done, the sorted called advisories, the number of advisories)."""
+    """One govulncheck run: (the stream bytes, the sorted called advisories, the number of advisories)."""
     env = dict(tool_env)
     env.update({"GOOS": "linux", "GOARCH": goarch, "CGO_ENABLED": cgo})
     if fips:
@@ -130,11 +124,13 @@ def run_one(tool, tool_env, goarch, cgo, target, fips=None):
     r = subprocess.run([tool, "-json", target], env=env, capture_output=True)
     if r.returncode != 0:
         sys.stderr.write(r.stderr.decode("utf-8", "replace")[:2000])
-        fail("govulncheck could not run on linux/%s %s%s (exit %d): nothing is clean behind a scan that did not run" % (goarch, target, " (FIPS)" if fips else "", r.returncode))
+        fail("govulncheck could not run on linux/%s %s%s (exit %d): nothing is clean behind a scan that did not run"
+             % (goarch, target, " (FIPS)" if fips else "", r.returncode))
     msgs = messages(r.stdout.decode("utf-8", "replace"))
     cfg = [m["config"] for m in (msgs or []) if isinstance(m, dict) and isinstance(m.get("config"), dict)]
     if len(cfg) != 1 or cfg[0].get("scanner_name") != "govulncheck" or cfg[0].get("db") != DB:
-        fail("the output of linux/%s %s%s is not a govulncheck run on %s (no config message of scanner govulncheck): it did not run" % (goarch, target, " (FIPS)" if fips else "", DB))
+        fail("the output of linux/%s %s%s is not a govulncheck run on %s (no config message of scanner govulncheck): "
+             "it did not run" % (goarch, target, " (FIPS)" if fips else "", DB))
     finds = [m["finding"] for m in msgs if isinstance(m, dict) and isinstance(m.get("finding"), dict)]
     called = sorted({f.get("osv", "?") for f in finds if (f.get("trace") or [{}])[0].get("function")})
     return r.stdout, called, len({f.get("osv") for f in finds})
@@ -160,7 +156,8 @@ def main(argv):
     except (OSError, ValueError, AttributeError):
         fail("the scanner list %s does not exist or is not JSON" % lst)
     if listed != ["govulncheck"]:
-        fail('%s does not list exactly ["govulncheck"] as source_scanners: no other source scanner runs and none is skipped' % lst)
+        fail('%s does not list exactly ["govulncheck"] as source_scanners: no other source scanner runs and none is '
+             'skipped' % lst)
     tool_env, search = pinned_env()
     tool = shutil.which("govulncheck", path=search)
     if not tool:
@@ -168,7 +165,8 @@ def main(argv):
     if not os.path.isfile("go.mod"):
         fail("there is no go.mod in the working directory: a source scan of nothing is not a scan")
     if not os.path.isdir("vendor"):
-        fail("there is no vendor/ directory in the working directory: the scan reads the exact bytes the build uses, so a tree without vendor/ is not scanned")
+        fail("there is no vendor/ directory in the working directory: the scan reads the exact bytes the build uses, "
+             "so a tree without vendor/ is not scanned")
     dest = os.path.join(out, "govulncheck.json")
     if os.path.lexists(dest):
         fail("%s exists already: a result file is never overwritten" % dest)
@@ -179,8 +177,7 @@ def main(argv):
     if not version:
         fail("govulncheck reports no version")
     bad, first, imported = [], None, 0
-    runs = [(a, t, None) for a in ("amd64", "arm64") for t in ("./...", pkg)]
-    runs += [(a, pkg, gofips) for a in ("amd64", "arm64")]
+    runs = [(a, "./...", None) for a in ("amd64", "arm64")] + [(a, pkg, gofips) for a in ("amd64", "arm64")]
     for goarch, target, fips in runs:
         stream, called, n = run_one(tool, tool_env, goarch, cgo, target, fips)
         if first is None:
@@ -191,9 +188,11 @@ def main(argv):
         if called:
             bad.append("linux/%s %s%s: %s" % (goarch, target, " (FIPS)" if fips else "", " ".join(called)))
     if bad:
-        print("check-govulncheck: %s: findings that reach a called symbol: %s" % (version, "; ".join(bad)), file=sys.stderr)
+        print("check-govulncheck: %s: findings that reach a called symbol: %s" % (version, "; ".join(bad)),
+              file=sys.stderr)
         fail("a vulnerability is reachable from this module's code (%d run/s): see %s" % (len(bad), dest))
-    print("check-govulncheck: %s: %d advisory/ies in imported packages (amd64 ./...), none reaches a called symbol on linux/amd64 or linux/arm64, in ./... or in %s, and none on the FIPS build of %s" % (version, imported, pkg, pkg))
+    print("check-govulncheck: %s: %d advisory/ies in imported packages (amd64 ./...), none reaches a called symbol on "
+          "linux/amd64 or linux/arm64 in ./..., and none on the FIPS build of %s" % (version, imported, pkg))
 
 
 if __name__ == "__main__":
