@@ -1727,21 +1727,22 @@ def sr_received(stage, rec_dir, art_dir, name):
     if art_dir:
         base = os.path.join(art_dir, name)
         if os.path.lexists(base):
-            links = []
+            links, found = [], []
             def walk_failed(ex):
                 refuse(stage, "unreadable: %s (%s)" % (ex.filename, type(ex).__name__))
             for here, dirs, files in os.walk(base, onerror=walk_failed):
                 for n in dirs + files:
+                    rel = os.path.relpath(os.path.join(here, n), base)
                     if os.path.islink(os.path.join(here, n)):
-                        links.append(os.path.relpath(os.path.join(here, n), base))
+                        links.append(rel)
+                    elif n in files:
+                        found.append(rel)
             if links:
                 refuse(stage, "symlink: %s" % " ".join(sorted(links)))
-            for here, _dirs, files in os.walk(base, onerror=walk_failed):
-                for n in files:
-                    rel = os.path.relpath(os.path.join(here, n), base)
-                    have = _sha256_bytes_of(os.path.join(here, n), stage, rel)
-                    if got.setdefault(rel, have) != have:
-                        refuse(stage, "digest: %s differs between the record directory and the artifacts" % rel)
+            for rel in found:
+                have = _sha256_bytes_of(os.path.join(base, rel), stage, rel)
+                if got.setdefault(rel, have) != have:
+                    refuse(stage, "digest: %s differs between the record directory and the artifacts" % rel)
     return got
 
 
