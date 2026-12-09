@@ -16,7 +16,8 @@ pass=0; failn=0
 ok()  { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { failn=$((failn + 1)); echo "FAIL $1"; }
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_DATE="2026-01-01T00:00:00Z" GIT_COMMITTER_DATE="2026-01-01T00:00:00Z"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_DATE="2026-01-01T00:00:00Z" \
+    GIT_COMMITTER_DATE="2026-01-01T00:00:00Z"
 unset GITHUB_REF_NAME GITHUB_REF_TYPE GITHUB_EVENT_NAME || true
 script="$root/.github/scripts/version.sh"
 
@@ -28,6 +29,7 @@ v1check() {
   [ -f "$1/VERSION" ] || return 1
   [ "$(tail -c 1 "$1/VERSION" | od -An -c | tr -d ' ')" = '\n' ] || return 1
   [ "$(wc -l < "$1/VERSION")" = 1 ] || return 1
+  # matches 0.4.1, refuses 0.04.1 (a leading zero)
   grep -qxE '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' "$1/VERSION"
 }
 v1() { # label content
