@@ -699,7 +699,9 @@ rc AC15 "an absent toolchain is a refusal (exit 2), never a fallback to another 
 d="$work/f15-gorc"; mkrec "$d"; echo 1 >"$d/go-rc"
 rc AC15 "a go that exits non-zero is a refusal (exit 2) writing nothing" 2 recs "$d"
 t AC15 "... and writes nothing" test ! -e "$d/records"
-t AC15 "the production file holds its go as exactly one TEST-SUBST line, the toolchain's fixed install path" bash -c "test \$(grep -c '^GO_TOOL = .*# TEST-SUBST' '$bin_vr') = 1 && grep -q '^GO_TOOL = \"/usr/local/bin/fscache-go/bin/go\"  # TEST-SUBST' '$bin_vr'"
+t AC15 "the production file holds its go as exactly one TEST-SUBST line, the go found on PATH (the job's setup-go)" \
+  bash -c "test \$(grep -c '^GO_TOOL = .*# TEST-SUBST' '$bin_vr') = 1 \
+  && grep -Fxq 'GO_TOOL = shutil.which(\"go\") or \"go\"  # TEST-SUBST' '$bin_vr' && ! grep -q fscache-go '$bin_vr'"
 t AC15 "the production file sets no sumdb opt-out and no module-mode flag: no GOSUMDB=off, GONOSUMDB, GOPRIVATE, GOINSECURE or GOFLAGS value" bash -c "! grep -En '\"(GOSUMDB)\": *\"off\"|\"(GONOSUMDB|GOPRIVATE|GOINSECURE|GONOSUMCHECK)\"|-mod=|-insecure' '$bin_vr'"
 t AC15 "the production file opens no socket of its own (no urllib, http, socket, ssl, requests): the network is reached only through the Go toolchain" bash -c "! grep -Eq '^ *(import|from) +(urllib|http|socket|ssl|requests)' '$bin_vr'"
 t AC15 "bin/vendor-provenance.py is unchanged in kind: still no network, no subprocess, no environment" bash -c "! grep -Eq '^ *(import|from) +(subprocess|socket|urllib|http|ssl|requests)' '$bin_vp'"

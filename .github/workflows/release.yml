@@ -88,8 +88,11 @@ jobs:
           fetch-depth: 0
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
-      - name: install Go (pinned by checksum)
-        run: bash bin/install-scanner.sh go
+      # Runner list read 2026-12-09: ubuntu-24.04-arm image 20261129.199.1, Cached Tools,
+      # Go 1.25.14, 1.26.11, 1.27.4. go.mod names 1.27.4.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - name: install melange (pinned by checksum)
         run: bash bin/install-build-tools.sh melange
       - name: pull the archive by its committed digest
@@ -129,8 +132,11 @@ jobs:
           fetch-depth: 0
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
-      - name: install Go (pinned by checksum)
-        run: bash bin/install-scanner.sh go
+      # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1, Cached Tools,
+      # Go 1.25.14, 1.26.11, 1.27.4. go.mod names 1.27.4.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - name: install melange (pinned by checksum)
         run: bash bin/install-build-tools.sh melange
       - name: install apko (pinned by checksum)

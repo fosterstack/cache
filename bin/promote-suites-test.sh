@@ -10,8 +10,10 @@
 #     `run: bash PATH`,
 #     each once; a suite that fails stops the loop and is named; so every tracked suite runs once, in ci.yml or here;
 #   - the tool-install step installs exactly grype, cosign and crane through bin/install-scanner.sh, before the
-#     suites, and appends the runner's own Go to the path with the one line
-#     `echo "$GOROOT_1_27_X64/bin" >> "$GITHUB_PATH"` (it installs no go).
+#     suites (it installs no go); the runner's own Go is selected before it by one step
+#     `uses: actions/setup-go@<commit>` with exactly `go-version-file: go.mod`, under the same condition, with a
+#     comment right beside it quoting the dated runner list (Cached Tools, Go 1.27.4, 2026-12-09); no step puts
+#     fscache-go or $GOROOT_*_X64 on the path.
 # Judged from the PARSED workflows and the script's behaviour; the real tree must pass, each mutated copy must be
 # refused FOR THE REASON NAMED. Needs python3 with PyYAML and git. No network, no secrets.
 set -euo pipefail
@@ -27,7 +29,7 @@ SUITE = re.compile(r"^(bin|\.github/agent/tests)/[^/]+-test\.sh$")
 ACCEPT = ["gradle", "maven", "egress", "k8s"]
 COND = "${{ inputs.start != 'personas' }}"
 TOOLS = ["cosign", "crane", "grype"]
-GO_LINE = 'echo "$GOROOT_1_27_X64/bin" >> "$GITHUB_PATH"'
+SETUP_GO = re.compile(r"^actions/setup-go@[0-9a-f]{40}$")
 STUB = ('#!%s\nprintf \'%%s\\n\' "$*" >> "$RECORD"\n'
         '[ -z "${FAIL_ON:-}" ] || [ "$*" != "$FAIL_ON" ] || exit 1\n') % REAL_BASH
 bad, passed = [], []
@@ -49,7 +51,7 @@ def run_step(step, cwd, record, env_extra=None):
     open(os.path.join(stub, "bash"), "w").write(STUB); os.chmod(os.path.join(stub, "bash"), 0o755)
     open(os.path.join(cwd, ".script"), "w").write(step["run"])
     env = dict(os.environ, PATH=stub + ":" + os.environ["PATH"], RECORD=record,
-               GITHUB_PATH=os.path.join(stub, "gh_path"), GOROOT_1_27_X64=os.path.join(stub, "go"))
+               GITHUB_PATH=os.path.join(stub, "gh_path"))
     env.update(env_extra or {})
     p = subprocess.run([REAL_BASH, "-e", ".script"], cwd=cwd, env=env, capture_output=True, text=True)
     os.remove(os.path.join(cwd, ".script"))
@@ -99,9 +101,20 @@ def judge(tree, fail_on=None):
     if rc != 0 or len(calls(rec)) != len(got) or got != TOOLS:
         out.append("the tool install step installs %s (rc=%s), wanted exactly grype, cosign and crane once each"
                    % (got, rc))
-    if [l.strip() for l in run(ins).split("\n")].count(GO_LINE) != 1:
-        out.append("the tool install step does not append the runner's Go to the path with exactly the line %s"
-                   % GO_LINE)
+    sg = [s for s in steps if str(s.get("uses") or "").startswith("actions/setup-go@")]
+    if len(sg) != 1 or steps.index(sg[0]) > si or steps.index(sg[0]) > ii:
+        out.append("the job promote has %d actions/setup-go steps, wanted one before the tool install and the suites"
+                   % len(sg))
+    else:
+        g = sg[0]
+        if not SETUP_GO.match(g["uses"]) or set(g) - {"uses", "if", "with"} \
+                or g.get("with") != {"go-version-file": "go.mod"}:
+            out.append("the setup-go step is not a commit-pinned actions/setup-go with exactly "
+                       "go-version-file: go.mod (no check-latest, go-version or other key): %r" % g)
+        if g.get("if") != COND:
+            out.append("the setup-go step is not skipped on a start of personas: its if is %r" % g.get("if"))
+    if any(re.search(r"fscache-go|GOROOT_|GITHUB_PATH", run(s)) for s in steps):
+        out.append("a step puts a Go on the path (fscache-go, GOROOT_*_X64 or GITHUB_PATH)")
     # the suites step, run in a scratch copy of the tracked tree
     sc = tempfile.mkdtemp(dir=work)
     allf = tracked(tree)
@@ -173,8 +186,19 @@ def m_tool(n, d):
     if n == "promote.yml": install_step(d)["run"] += "\nbash bin/install-scanner.sh osv-scanner\n"
 def m_notool(n, d):
     if n == "promote.yml": install_step(d)["run"] = install_step(d)["run"].replace(" crane", "")
-def m_nogoline(n, d):
-    if n == "promote.yml": install_step(d)["run"] = install_step(d)["run"].replace(GO_LINE, "")
+def setup_go(d): return next(s for s in steps_of(d) if str(s.get("uses") or "").startswith("actions/setup-go@"))
+def m_nosetupgo(n, d):
+    if n == "promote.yml": steps_of(d).remove(setup_go(d))
+def m_checklatest(n, d):
+    if n == "promote.yml": setup_go(d)["with"]["check-latest"] = True
+def m_goversion(n, d):
+    if n == "promote.yml": setup_go(d)["with"] = {"go-version": "1.27.4"}
+def m_gounpinned(n, d):
+    if n == "promote.yml": setup_go(d)["uses"] = "actions/setup-go@v7"
+def m_gonocond(n, d):
+    if n == "promote.yml": del setup_go(d)["if"]
+def m_gopath(n, d):
+    if n == "promote.yml": install_step(d)["run"] += '\necho "$GOROOT_1_27_X64/bin" >> "$GITHUB_PATH"\n'
 def m_gotool(n, d):
     if n == "promote.yml": install_step(d)["run"] += "\nbash bin/install-scanner.sh go\n"
 def m_two(n, d):
@@ -199,7 +223,22 @@ res.append(case("suites before the acceptance suites", "is before the last accep
 res.append(case("tool install after the suites", "install step is after the suites step", m_afterinstall))
 res.append(case("an extra tool", "wanted exactly grype, cosign and crane", m_tool))
 res.append(case("a tool missing", "wanted exactly grype, cosign and crane", m_notool))
-res.append(case("the Go path line missing", "does not append the runner's Go to the path", m_nogoline))
+res.append(case("setup-go missing", "wanted one before the tool install", m_nosetupgo))
+res.append(case("setup-go with check-latest", "exactly go-version-file: go.mod", m_checklatest))
+res.append(case("setup-go with go-version", "exactly go-version-file: go.mod", m_goversion))
+res.append(case("setup-go not pinned to a commit", "commit-pinned actions/setup-go", m_gounpinned))
+res.append(case("setup-go not skipped on personas", "setup-go step is not skipped", m_gonocond))
+res.append(case("a Go put on the path", "puts a Go on the path", m_gopath))
+txt = open(os.path.join(root, ".github/workflows/promote.yml")).read().split("\n")
+at = [i for i, l in enumerate(txt) if "uses: actions/setup-go@" in l]
+note = []
+i = at[0] - 1 if at else -1
+while i >= 0 and txt[i].lstrip().startswith("#"): note.insert(0, txt[i]); i -= 1
+note = " ".join(note)
+cok = len(at) == 1 and all(w in note for w in ("2026-12-09", "Cached Tools", "1.27.4"))
+print(("PASS " if cok else "FAIL ")
+      + "a comment beside setup-go quotes the dated runner list line (Cached Tools, Go 1.27.4)")
+res.append(cok)
 res.append(case("go installed again", "wanted exactly grype, cosign and crane", m_gotool))
 res.append(case("a second job", "Promote is one job named promote", m_two))
 res.append(case("a glob that skips the agent tests", "runs the wrong set", m_glob))

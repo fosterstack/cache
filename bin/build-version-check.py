@@ -12,14 +12,15 @@ import argparse
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
 
-# the build's own toolchain at its fixed install path (checksum-pinned by the scanner installer), never a go found by name; the call gets a closed
-# environment: only these three variables, nothing inherited
-GO_TOOL = "/usr/local/bin/fscache-go/bin/go"  # TEST-SUBST
+# the job's Go (actions/setup-go), found on PATH here because the call gets a closed environment: only these three
+# variables, nothing inherited
+GO_TOOL = shutil.which("go") or "go"  # TEST-SUBST
 GO_ENV = {"GOTOOLCHAIN": "local", "GOFLAGS": "", "GOENV": "off"}
 
 

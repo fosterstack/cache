@@ -15,8 +15,9 @@ SHA=0123456789abcdef0123456789abcdef01234567
 bi() { printf '%s\n' "$1: go1.27.2" "	path	github.com/fosterstack/cache/cmd/fscache" "	mod	github.com/fosterstack/cache	$2	" \
     "	build	-ldflags=\"-s -w\"" "	build	vcs=git" "	build	vcs.revision=$3" "	build	vcs.modified=$4";
 }
-# REQ-CHAIN-004-AC7 (release-candidate review, build area): the version check reads the buildinfo with the pinned toolchain at its fixed path
-# and a closed environment, never a `go` found on PATH. The production file holds the path as one TEST-SUBST line; the cases run a copy that
+# REQ-CHAIN-004-AC7 (release-candidate review, build area): the version check reads the buildinfo with the `go`
+# on PATH (the job's setup-go)
+# and a closed environment. The production file holds it as one TEST-SUBST line; the cases run a copy that
 # differs from it in that line only and points it at a recording wrapper.
 VCGO="$W/vcgo/go"; mkdir -p "$W/vcgo"
 cat > "$VCGO" <<EOF
@@ -27,7 +28,10 @@ EOF
 chmod +x "$VCGO"
 cat > "$FB/go" <<EOF
 #!/usr/bin/env bash
-echo "WHICH-GO runner-path \$*" >> "$W/vcgo.log"
+{
+  echo "WHICH-GO runner-path \$*"
+  for v in GOTOOLCHAIN GOFLAGS GOENV GOROOT GOPROXY GOPATH GOMODCACHE GOEXPERIMENT; do echo "ENV \$v=\${!v-unset}"; done
+} >> "$W/vcgo.log"
 cat "$W/buildinfo.txt"
 EOF
 chmod +x "$FB/go"
@@ -144,26 +148,29 @@ if [ "$rc" = 2 ]; then
 else
   bad "AC7 both options -> exit $rc, wanted 2"
 fi
-# the fixed path and the closed environment (the cases above ran through the wrapper at the substituted path, with a runner `go` on PATH)
+# R3: the production file runs the `go` found on PATH (the job's setup-go), in a closed environment;
+# the cases above ran through the copy
 bi out/fscache v0.3.0 "$SHA" false > "$W/buildinfo.txt"; : > "$W/fscache"; : > "$W/vcgo.log"; rc=0
-hostile env PATH="$FB:$PATH" python3 "$BV" --binary "$W/fscache" --tag v0.3.0 --sha "$SHA" > /dev/null 2> "$W/vc.err" || rc=$?
-[ "$rc" = 0 ] && grep -q 'WHICH-GO pinned version -m' "$W/vcgo.log" && ! grep -q 'runner-path' "$W/vcgo.log" \
-  && ok "AC7 the buildinfo is read by the go at the fixed path, never the runner's go on PATH" \
-  || bad "AC7 fixed go path -> exit $rc, log: $(head -c 200 "$W/vcgo.log")"
+hostile env PATH="$FB:$PATH" python3 "$BVR" --binary "$W/fscache" --tag v0.3.0 --sha "$SHA" \
+  > /dev/null 2> "$W/vc.err" || rc=$?
+[ "$rc" = 0 ] && grep -q 'WHICH-GO runner-path version -m' "$W/vcgo.log" \
+  && ok "AC7 the production file reads the buildinfo with the go found first on PATH" \
+  || bad "AC7 go from PATH -> exit $rc, log: $(head -c 200 "$W/vcgo.log")"
 for want in GOTOOLCHAIN=local GOFLAGS= GOENV=off GOROOT=unset GOPROXY=unset GOPATH=unset GOMODCACHE=unset GOEXPERIMENT=unset; do
   grep -qxF "ENV $want" "$W/vcgo.log" && ok "AC7 the go call's environment has $want (closed: nothing inherited)" || bad "AC7 the go call's environment lacks $want: $(grep '^ENV' "$W/vcgo.log" | tr '\n' ' ')"
 done
-mkvcopy "$W/bvc-absent.py" "$W/no-such-go"; rc=0; : > "$W/vcgo.log"
-PATH="$FB:$PATH" python3 "$W/bvc-absent.py" --binary "$W/fscache" --tag v0.3.0 --sha "$SHA" \
+rc=0; mkdir -p "$W/failbin"; printf '#!/bin/sh\nexit 3\n' > "$W/failbin/go"; chmod +x "$W/failbin/go"
+PATH="$W/failbin:$PATH" python3 "$BVR" --binary "$W/fscache" --tag v0.3.0 --sha "$SHA" \
   > /dev/null 2> "$W/vc.err" || rc=$?
-[ "$rc" = 1 ] && grep -Fq "buildinfo" "$W/vc.err" && ! grep -q 'runner-path' "$W/vcgo.log" \
-  && ok "AC7 an absent go at the fixed path is a refusal, and PATH is not consulted" \
-  || bad "AC7 absent go -> exit $rc, stderr $(head -c 150 "$W/vc.err"), log $(head -c 100 "$W/vcgo.log")"
-grep -Eq '^GO_TOOL = "/usr/local/bin/fscache-go/bin/go"  # TEST-SUBST$' "$BVR" \
-  && ok "AC7 the production file names the pinned toolchain's fixed path" \
-  || bad "AC7 the production file does not name /usr/local/bin/fscache-go/bin/go"
-! grep -Eq 'subprocess\.run\(\[ *"go"' "$BVR" \
-  && ok "AC7 the production file never runs go by its bare name" \
-  || bad "AC7 the production file runs go by its bare name"
+[ "$rc" = 1 ] && grep -Fq "buildinfo" "$W/vc.err" \
+  && ok "AC7 a go on PATH that fails is a refusal" \
+  || bad "AC7 failing go on PATH -> exit $rc, stderr $(head -c 150 "$W/vc.err")"
+[ "$(grep -c '^GO_TOOL = .*# TEST-SUBST$' "$BVR")" = 1 ] \
+  && grep -Fxq 'GO_TOOL = shutil.which("go") or "go"  # TEST-SUBST' "$BVR" \
+  && ok "AC7 the production file holds its go as one TEST-SUBST line: shutil.which(\"go\") or \"go\"" \
+  || bad "AC7 the production file's GO_TOOL line is not shutil.which(\"go\") or \"go\" on one TEST-SUBST line"
+grep -q 'fscache-go' "$BVR" \
+  && bad "AC7 the production file still names fscache-go" \
+  || ok "AC7 the production file names no pinned Go path"
 echo "build-version-check: $pass passed, $failn failed"
 [ "$failn" = 0 ]

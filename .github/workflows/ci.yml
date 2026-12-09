@@ -49,12 +49,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # The one Go of the job: the toolchain go.mod names, pinned by checksum, which every step below (tests, lint, the
-      # scan) uses from PATH.
-      - name: install the pinned Go (pinned by checksum)
-        run: |
-          bash bin/install-scanner.sh go
-          echo /usr/local/bin/fscache-go/bin >> "$GITHUB_PATH"
+      # The one Go of the job: the runner's own, the version go.mod names, which every step below (tests, lint, the
+      # scan) uses from PATH. Runner lists read 2026-12-09, Cached Tools, Go 1.25.14, 1.26.11, 1.27.4: ubuntu-24.04
+      # image 20261129.29.1 and ubuntu-24.04-arm image 20261129.199.1. go.mod names 1.27.4.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - name: go mod verify
         run: go mod verify
       - name: vendor/ is what go mod vendor regenerates

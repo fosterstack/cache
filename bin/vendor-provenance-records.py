@@ -19,8 +19,8 @@ import subprocess
 import sys
 import tempfile
 
-# the build's own toolchain at its fixed install path (checksum-pinned by the scanner installer), never a go found by name
-GO_TOOL = "/usr/local/bin/fscache-go/bin/go"  # TEST-SUBST
+# the job's Go (actions/setup-go), found on PATH
+GO_TOOL = shutil.which("go") or "go"  # TEST-SUBST
 LOG = "sum.golang.org"
 H1 = re.compile(r"h1:[A-Za-z0-9+/]{43}=")
 COMMIT = re.compile(r"[0-9a-f]{40}")

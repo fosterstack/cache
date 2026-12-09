@@ -613,7 +613,17 @@ afail "FIPS-001-AC1 a binary embedding another id than fips-module.txt names fai
 printf 'v1.0.0-c2097c7c\n' > "$fa/build/locks/fips-module.txt"
 arun -- "${ART[@]}"
 diff "$root/bin/check-artifacts.sh" "$fa/bin/check-artifacts.sh" > "$work/ca-diff" || true; subst_lines=$(grep -c '^>' "$work/ca-diff" || true)
-if [ "$rc" = 0 ] && grep -Eq '^go version -m .*/fscache-fips$' "$work/log" && grep -Eq '^go version -m .*/fscache$' "$work/log" && [ "$subst_lines" = 1 ] && grep -Eq '^GO_TOOL=/usr/local/bin/fscache-go/bin/go +# TEST-SUBST' "$root/bin/check-artifacts.sh" && ! grep -Eq '(^|[^A-Za-z_])PATH=|export +PATH|(^|[^A-Za-z_./"$])go +version' "$root/bin/check-artifacts.sh"; then ok "FIPS-001-AC1 the build info of both binaries is read by GO_TOOL (the pinned Go at its absolute path), the script sets no PATH and runs no bare go"; else bad "FIPS-001-AC1 build-info reads did not run through GO_TOOL, or the script sets PATH or runs a bare go: $(grep '^go ' "$work/log" | head -2)"; fi
+CA="$root/bin/check-artifacts.sh"
+if [ "$rc" = 0 ] && grep -Eq '^go version -m .*/fscache-fips$' "$work/log" \
+  && grep -Eq '^go version -m .*/fscache$' "$work/log" && [ "$subst_lines" = 1 ] \
+  && grep -Eq '^GO_TOOL=go +# TEST-SUBST' "$CA" && ! grep -q 'fscache-go' "$CA" \
+  && ! grep -Eq '(^|[^A-Za-z_])PATH=|export +PATH|(^|[^A-Za-z_./"$])go +version' "$CA"; then
+  ok "FIPS-001-AC1 the build info of both binaries is read by GO_TOOL (the Go on PATH, set up by actions/setup-go), \
+the script sets no PATH and runs no bare go"
+else
+  bad "FIPS-001-AC1 build-info reads did not run through GO_TOOL, or the script sets PATH or runs a bare go: \
+$(grep '^go ' "$work/log" | head -2)"
+fi
 afail "FIPS-001-AC1 the fips binary embedding the version alone (v1.0.0) fails" GOFIPS140 FAKE_GOFIPS_FIPS=v1.0.0 -- "${ART[@]}"
 afail "FIPS-001-AC1 the fips binary embedding a longer id (v1.0.0-c2097c7c9) fails" GOFIPS140 FAKE_GOFIPS_FIPS=v1.0.0-c2097c7c9 -- "${ART[@]}"
 afail "FIPS-001-AC1 another module version than v1.0.0 fails" v1.0.0 FAKE_GOFIPS_FIPS=v1.26.0 -- "${ART[@]}"
@@ -1281,7 +1291,8 @@ else
 fi
 # ---- bin/check-govulncheck.py, the source scan of the product module, whose output Release reads
 # from Check's record -----------------------
-# `govulncheck -json ./...` runs once in the scanners step with the pinned Go (the fixed path /usr/local/bin/fscache-go/bin first on PATH, GOTOOLCHAIN=local,
+# `govulncheck -json ./...` runs once in the scanners step with the Go on the caller's PATH (set up by
+# actions/setup-go; no Go directory is put in front of it), GOTOOLCHAIN=local,
 # GOFLAGS=-mod=vendor and GOPROXY=off, so the scan reads the exact bytes the build uses; never a flag or toolchain of the caller's environment); the raw stream is written byte for byte to OUT/govulncheck.json, which the Witness
 # record of the step carries as a product. Exit 0 only when the tool ran (a config message of scanner govulncheck, database https://vuln.go.dev) and no finding
 # reaches a called symbol (a trace whose first frame has a function); the file is written in every case that ran.
@@ -1302,6 +1313,7 @@ cat > "$gvt/fake/govulncheck" <<'EOF'
 [ ! -f "$(dirname "$0")/env" ] || . "$(dirname "$0")/env"
 echo "govulncheck $*" >> "$GV_LOG"
 echo "env GOFLAGS=${GOFLAGS:-} GOTOOLCHAIN=${GOTOOLCHAIN:-} GOPROXY=${GOPROXY:-} PATH1=${PATH%%:*}" >> "$GV_LOG"
+echo "path $PATH" >> "$GV_LOG"
 echo "pkgdriver GOPACKAGESDRIVER=${GOPACKAGESDRIVER-unset}" >> "$GV_LOG"
 echo "goenv GOOS=${GOOS-unset} GOARCH=${GOARCH-unset} CGO_ENABLED=${CGO_ENABLED-unset} GOAMD64=${GOAMD64-unset} GOPATH=${GOPATH-unset} GOCACHE=${GOCACHE-unset} GOMODCACHE=${GOMODCACHE-unset} GOENV=${GOENV-unset} GOFIPS140=${GOFIPS140-unset}" >> "$GV_LOG"
 case "$1" in -version) printf 'Go: go1.27.2\nScanner: govulncheck@v1.7.0\nDB: https://vuln.go.dev\nDB updated: 2026-10-10 00:00:00 +0000 UTC\n'; exit 0 ;; esac
@@ -1351,8 +1363,18 @@ else bad "G a clean source scan -> rc=$rc $out | $(tr '\n' '|' < "$work/gvlog" |
 if [ -f "$gvt/out/govulncheck.json" ] && cmp -s "$gvt/out/govulncheck.json" "$work/gv-expected.bin" && [ -s "$work/gv-expected.bin" ] \
    && [ "$(wc -l < "$gvt/out/govulncheck.json" | tr -d ' ')" = 2 ]; then ok "G the file is the tool's own output, byte for byte (the whole stream, whitespace included; two lines: config, progress)"
 else bad "G the written file is not the tool's output"; fi
-if grep -q 'GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off ' "$work/gvlog" && grep -q 'PATH1=/usr/local/bin/fscache-go/bin$' "$work/gvlog"; then ok "G the scan runs with GOFLAGS=-mod=vendor, GOPROXY=off, GOTOOLCHAIN=local and the pinned Go first on PATH"
+if grep -q 'GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off ' "$work/gvlog" \
+   && grep -qxF "path $gvt/fake:$PATH" "$work/gvlog"; then
+  ok "G the scan runs with GOFLAGS=-mod=vendor, GOPROXY=off, GOTOOLCHAIN=local and the caller's PATH unchanged \
+(no Go directory in front)"
 else bad "G the scan environment is not the pinned one: $(grep '^env' "$work/gvlog" | head -1)"; fi
+mkdir -p "$gvt/nogo"; ln -sf "$gvt/fake/govulncheck" "$gvt/nogo/govulncheck"; rc=0; : > "$work/gvlog"; rm -rf "$gvt/out"
+out=$( (cd "$gvt" && env PATH="$gvt/nogo" "$(command -v python3)" -I -B bin/check-govulncheck.py "${GVARGS[@]}") 2>&1) \
+  || rc=$?
+if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'Go is not on the search path' <<< "$out" \
+   && ! grep -q '^govulncheck ' "$work/gvlog"; then
+  ok "G no Go on the caller's PATH fails, saying Go is not on the search path, before any scan"
+else bad "G a PATH without Go -> rc=$rc $out"; fi
 gvrun GOFLAGS=-toolexec=/tmp/evil GOTOOLCHAIN=auto GOPROXY=https://evil.example GV_OUT=clean -- "${GVARGS[@]}"
 if [ "$rc" = 0 ] && grep -q 'GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off ' "$work/gvlog" && ! grep -q 'evil' "$work/gvlog"; then ok "G a GOFLAGS, GOTOOLCHAIN or GOPROXY of the caller's environment never reaches the scan"
 else bad "G the caller's Go environment reached the scan: $(grep '^env' "$work/gvlog" | head -1) rc=$rc"; fi
