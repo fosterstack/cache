@@ -18,8 +18,8 @@ unreachable, your builds get slower, and nothing is lost or wrong. So moving
 means starting the new server, pointing Gradle at it and retiring the old one.
 Your first build afterwards fills the new cache.
 
-That holds for availability only. A cache that returns wrong bytes is a
-different problem, and it is the subject of the next section.
+That is true of a cache that is empty, down or unreachable. A cache that serves
+wrong build outputs is a different problem, and the next section covers it.
 
 ## Who may write to your cache
 
@@ -35,7 +35,8 @@ outputs, so treat it as part of your supply chain.
 
 `isPush = false` in a Gradle config is the client choosing not to upload. It is
 not a permission, and any client with the read-write login can still write. The
-server has at most these two logins and does not identify individual writers.
+server knows only these two logins, or none, and does not tell individual
+writers apart.
 
 ## Step by step
 
@@ -47,24 +48,44 @@ docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/foste
 
 This listens on this machine only. For a server your team or CI shares, use the
 Basic Auth example in [One-command Docker deploy](docker-deploy.md#a-slightly-more-real-deployment-docker-compose).
-The volume mounts at `/home/nonroot`, not `/data`; the
-[Docker page](docker-deploy.md#the-one-command) says why.
 
 Without Docker, [install the Linux binary](install.md) and run it under systemd.
 We publish Linux archives only, for amd64 and arm64.
 
 **2. Change the URL in your Gradle config.** Wherever `settings.gradle(.kts)`
-points at your Build Cache Node, change only the URL. The protocol is the same
-`HttpBuildCache`; [Gradle setup](gradle.md) has the full configuration.
+points at your Build Cache Node, change the URL to the server you started. The
+protocol is the same `HttpBuildCache`; [Gradle setup](gradle.md) has the full
+configuration.
+
+For the server from step 1, on this machine:
 
 ```kotlin
 buildCache {
     remote<HttpBuildCache> {
-        url = uri("https://your-new-fosterstack-cache-url/")
+        url = uri("http://127.0.0.1:8080/")
         isPush = true
     }
 }
 ```
+
+For a shared server with Basic Auth, use its `https://` address and its login:
+
+```kotlin
+buildCache {
+    remote<HttpBuildCache> {
+        url = uri("https://cache.example.com/")
+        isPush = true
+        credentials {
+            username = "gradle"
+            password = System.getenv("FSCACHE_PASSWORD")
+        }
+    }
+}
+```
+
+Replace `gradle` with the username the server was started with
+(`FSCACHE_USERNAME`), and set `FSCACHE_PASSWORD` to its password in the
+environment that starts the build.
 
 **3. Check that it works.** Run the build twice:
 
@@ -72,7 +93,10 @@ buildCache {
 ./gradlew clean build --build-cache
 ```
 
-On the second run, `FROM-CACHE` appears next to cached tasks.
+On the second run, `FROM-CACHE` appears next to cached tasks. Gradle's local
+cache can show `FROM-CACHE` by itself, so this alone does not prove the new
+server works. [Gradle setup, section 6](gradle.md#6-check-that-it-is-used) has
+a check that reaches the server.
 
 **4. Retire the old container.** There is nothing to export.
 
@@ -98,7 +122,7 @@ it. In its place:
 - **`/metrics`** serves Prometheus metrics. This repository includes a
   [Grafana dashboard](grafana-dashboard.json).
 - **Purging** means recreating the storage: `docker compose down -v && docker
-  compose up -d`, or deleting the volume claim on Kubernetes. See
+  compose up -d`. On Kubernetes, follow the steps in
   [Resetting the cache](docker-deploy.md#resetting-the-cache).
 
 ### What you get
@@ -106,7 +130,8 @@ it. In its place:
 All of this is in the free MIT-licensed server:
 
 - Eviction of the least recently used entries once the cache reaches a size
-  limit you set, so nobody has to manage disk space by hand.
+  limit, so nobody has to manage disk space by hand. There is no limit by
+  default: set one in bytes with `FSCACHE_MAX_BYTES`.
 - Prometheus metrics.
 - Maven support in the same server ([Maven setup](maven.md)).
 - Images and release files you can check yourself, with no account:
