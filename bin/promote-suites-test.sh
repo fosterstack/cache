@@ -8,8 +8,7 @@
 #   - its own script, run in a scratch copy of the repository with `bash` shadowed (recorded, not executed), runs
 #     exactly the tracked *-test.sh files directly under bin/ and .github/agent/tests/ minus those ci.yml runs as
 #     `run: bash PATH`,
-#     each once; a suite that fails stops the loop and is named by `::error::the suite <name> failed`; so every
-#     tracked suite runs once, in ci.yml or here; the step prints no ::group:: lines and writes no run summary;
+#     each once; a suite that fails stops the loop and is named by its ::error:: line; no ::group::, no run summary;
 #   - the tool-install step installs exactly grype, cosign and crane through bin/install-scanner.sh, before the
 #     suites (it installs no go); the runner's own Go is selected before it by one step
 #     `uses: actions/setup-go@<ref>` with exactly `go-version-file: go.mod`, under the same condition; no step puts

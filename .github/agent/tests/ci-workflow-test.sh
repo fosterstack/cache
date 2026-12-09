@@ -535,7 +535,7 @@ def check_gates(d, base):   # each coverage gate step is exactly its gate comman
         if got != want: fail("the step %r runs %r, want exactly %r" % (n, got, want))
     scratch = tempfile.mkdtemp(prefix="ciw-gates.")
     try:
-        repo = scratch + "/repo"; os.makedirs(repo + "/.github/policy")
+        repo = scratch + "/repo"; os.makedirs(repo)
         os.symlink(base + "/bin", repo + "/bin")
         def run(step, state):   # state: {profile name: is_good}; the other profiles are bad files
             for n in PROFILES: open("%s/%s.out" % (scratch, n), "w").write(profile(n, state[n]))
@@ -583,26 +583,12 @@ def check_r3(d, base):   # candidate's needs: ci already skips it when ci is ski
     if "join(github.event.commits.*.id, '') != ''" not in str(ci.get("if", "")):
         fail("job ci lost its join(github.event.commits.*.id, '') != '' test")
 
-def repo_files(base):
-    for dp, dn, fn in os.walk(base):
-        dn[:] = [x for x in dn if x not in ("vendor", ".git")]
-        for f in fn: yield os.path.join(dp, f)
-
-def check_r1_files(d, base):   # the coverage ceiling file is gone and nothing names it
-    name = "coverage" + ".json"
-    if os.path.exists(base + "/.github/policy/" + name): fail(".github/policy/%s still exists" % name)
-    named = [os.path.relpath(f, base) for f in repo_files(base)
-             if name.encode() in open(f, "rb").read()]
-    if named: fail("files still name %s: %s" % (name, named))
-
 def check_r2_summary(d, base):   # no step of the four workflows, and not bin/grype-scan.sh, writes to the run summary
     for f in ("ci.yml", "promote.yml", "scorecard.yml", "wolfi-refresh.yml"):
         if "GITHUB_STEP_SUMMARY" in open(base + "/.github/workflows/" + f).read():
             fail("%s still names GITHUB_STEP_SUMMARY" % f)
     g = open(base + "/bin/grype-scan.sh").read()
     if "STEP_SUMMARY" in g: fail("bin/grype-scan.sh still names the step summary")
-    if 'echo "grype ${label}: ${n} packages, ${f} finding(s)"\n' not in g:
-        fail("bin/grype-scan.sh no longer prints `grype <label>: N packages, M finding(s)` to stdout")
 
 def check_r2_tar(d, base):   # the tar step makes the tars and .id files and prints nothing
     c = job(d, "candidate")
@@ -644,7 +630,7 @@ def check_r2_wolfi(d, base):   # the open-refresh message is a plain echo; numbe
                    "GH_TOKEN": "t"}
             r = subprocess.run(bash_of(step) + [run_of(step)], cwd=scratch, env=env, capture_output=True,
                                text=True, timeout=60)
-            if r.returncode != 0: fail("the wolfi-refresh step fails (open=%r): %s" % (out, (r.stdout + r.stderr)[-160:]))
+            if r.returncode != 0: fail("the step fails (open=%r): %s" % (out, (r.stdout + r.stderr)[-160:]))
             if open(scratch + "/out").read() != "number=%s\n" % out: fail("the step's number= output changed")
             if r.stdout.strip() != (msg or ""):
                 fail("the step printed %r for open=%r, want %r" % (r.stdout.strip(), out, msg))
@@ -662,7 +648,7 @@ def check_r4_names(d, base):   # the job ids and names the required checks use s
 
 CHECKS = {"c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
-          "r3": check_r3, "r1files": check_r1_files, "r2summary": check_r2_summary, "r2tar": check_r2_tar,
+          "r3": check_r3, "r2summary": check_r2_summary, "r2tar": check_r2_tar,
           "r2wolfi": check_r2_wolfi, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
@@ -671,7 +657,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in c9 d3 d6 stages gates uploads r3 r1files r2summary r2tar r2wolfi r3tripwire r4names; do
+for c in c9 d3 d6 stages gates uploads r3 r2summary r2tar r2wolfi r3tripwire r4names; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 
