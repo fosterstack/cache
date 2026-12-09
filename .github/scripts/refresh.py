@@ -901,7 +901,7 @@ def report_text(changed, notes, keep, keep_go, index_parts, ahead):
     ahead_note = []
     if ahead:
         ahead_note = (["The archive's package index was ahead of build/locks/archive-index.sha256, so the record now "
-                       "names the live index stored below, not the one the archive held:"]
+                       "names the live index stored below:"]
                       + ["- %s: the record named sha256:%s, the archive held sha256:%s, the record now names the live "
                          "index sha256:%s" % (a, rec, sha, index_parts[a][1]) for a, sha, rec in ahead] + [""])
     return "\n".join(["The daily input refresh found changes against live Wolfi.", ""] + ahead_note + lines + [""]

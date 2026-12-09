@@ -458,7 +458,8 @@ if set(g) - {"name", "uses", "if", "with"}: fail("a key beyond name, uses, if an
 want_with = {"go-version-file": "go.mod"}
 if job == "refresh": want_with["cache"] = "false"
 if g.get("with") != want_with:
-    fail("with is not exactly %s (no check-latest or go-version): %s" % (want_with, g.get("with")))
+    fail("with is not exactly %s (no check-latest or go-version): %s" %
+         (want_with, g.get("with")))
 if cond is not None and g.get("if") != cond: fail("the step condition is %r, wanted %r" % (g.get("if"), cond))
 if cond is None and "if" in g: fail("the step has a condition: " + g["if"])
 lines = text.split("\n")
@@ -481,9 +482,8 @@ if job == "refresh":
         fail("the apko step installs Go or chowns: " + r)
     if r.strip() != "bash bin/install-build-tools.sh apko":
         fail("the apko step is not exactly bash bin/install-build-tools.sh apko (no sudo, no destination): " + r)
-    # the changed-gate: the refresh step ends by writing changed=true when the tree changed (an open refresh pull request
-    # stops it before that); the App token and the pull request run only then, with exactly that condition, and the pull
-    # request step has no early exit of its own
+    # the changed-gate: the refresh step ends by writing changed=true when the tree changed; the App token and the pull
+    # request run only then, with exactly that condition, and the pull request step has no early exit of its own
     GATE = "${{ steps.refresh.outputs.changed == 'true' }}"
     rf = [st for st in steps if ".github/scripts/refresh.sh" in st.get("run", "")]
     if len(rf) != 1 or rf[0].get("id") != "refresh": fail("the refresh step is not one step with id refresh")
@@ -574,7 +574,8 @@ ogmut gate-refresh-output-false wolfi-refresh.yml refresh "$RC" \
   's = s.replace("echo changed=true >>", "echo changed=false >>", 1)'
 PB='          parent=$(git rev-parse HEAD)\n'
 ogmut gate-pr-verified wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$PB"'",
-  "'"$PB"'          verified=$(gh api repos/$GITHUB_REPOSITORY/commits/$parent --jq .commit.verification.verified)\n", 1)'
+  "'"$PB"'          verified=$(gh api repos/$GITHUB_REPOSITORY/commits/$parent "
+  "--jq .commit.verification.verified)\n", 1)'
 PP='          mapfile -t files < <(git ls-files --modified --others --exclude-standard)\n'
 ogmut gate-pr-nothing-changed wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$PP"'",
   "'"$PP"'          [ \"${#files[@]}\" -gt 0 ] || { echo nothing changed; exit 0; }\n", 1)'

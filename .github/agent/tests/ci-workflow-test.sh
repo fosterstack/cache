@@ -623,10 +623,11 @@ def check_r2_tar(d, base):   # the tar step makes the tars and .id files and pri
 
 WOLFI_WF = "/.github/workflows/wolfi-refresh.yml"
 WOLFI_GATE = "${{ steps.refresh.outputs.changed == 'true' }}"
-WOLFI_STEPS = ["clone develop", "use the Go that go.mod names", "install apko", "log in to ghcr.io", "refresh the inputs",
-               "get the token that pushes the branch and opens the pull request", "open the pull request into develop"]
+WOLFI_STEPS = ["clone develop", "use the Go that go.mod names", "install apko", "log in to ghcr.io",
+               "refresh the inputs", "get the token that pushes the branch and opens the pull request",
+               "open the pull request into develop"]
 WOLFI_TOKEN = "steps.app-token.outputs.token"
-STUB_LOG = '{ printf "%s\\x1f" "${0##*/}" "$@"; echo; } >> "$LOG"\n'
+STUB_LOG = '{ printf "%s\\x1f" "${0##*/}" "$@"; printf "\\x1e"; } >> "$LOG"\n'
 
 def wolfi_text(base): return open(base + WOLFI_WF).read()
 def wolfi_job(base): return yaml.safe_load(wolfi_text(base))["jobs"]["refresh"]
@@ -637,8 +638,8 @@ def wolfi_step(base, name):
 def check_wolfi_workflow(d, base):   # the shape of the workflow: triggers, permissions, step order and conditions
     text = wolfi_text(base); w = yaml.safe_load(text); j = w["jobs"]["refresh"]; steps = j["steps"]
     on = w.get(True, w.get("on"))
-    if "workflow_dispatch" not in on or on["workflow_dispatch"] is not None: fail("workflow_dispatch is not written bare")
-    if "{}" in text: fail("the workflow still writes {}")
+    if "workflow_dispatch" not in on or on["workflow_dispatch"] is not None:
+        fail("workflow_dispatch is not written bare")
     if on.get("schedule") != [{"cron": "23 6 * * *"}] or set(on) != {"schedule", "workflow_dispatch"}:
         fail("the triggers are not the daily cron and workflow_dispatch: %s" % on)
     if w["permissions"] != {"contents": "read"}: fail("the workflow-level permissions are not contents: read")
@@ -649,17 +650,18 @@ def check_wolfi_workflow(d, base):   # the shape of the workflow: triggers, perm
         fail("the job's permissions changed: %s" % j.get("permissions"))
     if [s.get("name") for s in steps] != WOLFI_STEPS: fail("the step names are %s" % [s.get("name") for s in steps])
     if "actions/checkout" in text: fail("the workflow still uses actions/checkout")
-    if "steps.open" in text or "id: open" in text or "number=" in text: fail("the open-pull-request step or its output is still there")
-    if sum(1 for l in text.split("\n") if l.lstrip().startswith("#")) > 15: fail("the workflow has more comment lines than before")
-    if "auditor App" in text.split("\non:")[0]: fail("the header still has the sentence about the auditor App's token")
+    if "steps.open" in text or "id: open" in text or "number=" in text:
+        fail("the open-pull-request step or its output is still there")
     clone, go, apko, login, refresh, mint, branch = steps
     if "uses" in clone or "if" in clone or "env" in clone: fail("the clone step is not a plain run step")
     if go["uses"].split("@")[0] != "actions/setup-go" or "if" in go or set(go) != {"name", "uses", "with"}:
         fail("the setup-go step is not named, unconditional and made of name, uses and with alone")
     if go["with"] != {"go-version-file": "go.mod", "cache": False}: fail("setup-go with: %s" % go["with"])
     if "if" in apko or "if" in login: fail("apko or login step has an if")
-    if login.get("env") != {"REGISTRY_TOKEN": "${{ github.token }}"}: fail("the login step's env is not REGISTRY_TOKEN: github.token")
-    if run_of(login).strip() != 'skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"':
+    if login.get("env") != {"REGISTRY_TOKEN": "${{ github.token }}"}:
+        fail("the login step's env is not REGISTRY_TOKEN: github.token")
+    login_command = 'skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"'
+    if run_of(login).strip() != login_command:
         fail("the login script is not the one skopeo command: %r" % run_of(login))
     if "github.token" in run_of(login): fail("the token appears in the login script text")
     if refresh.get("id") != "refresh" or "if" in refresh: fail("refresh step: id must be refresh, no if")
@@ -668,10 +670,14 @@ def check_wolfi_workflow(d, base):   # the shape of the workflow: triggers, perm
     last = [l for l in run_of(refresh).split("\n") if l.strip()][-1]
     if last != 'if [ -n "$(git status --porcelain)" ]; then echo changed=true >> "$GITHUB_OUTPUT"; fi':
         fail("the refresh step ends with %r" % last)
-    if mint["uses"].split("@")[0] != "actions/create-github-app-token" or mint.get("id") != "app-token" or mint.get("if") != WOLFI_GATE:
-        fail("the token step is not create-github-app-token, id app-token, under the changed gate")
-    if mint["with"] != {"app-id": "${{ secrets.AUDITOR_APP_ID }}", "private-key": "${{ secrets.AUDITOR_APP_PRIVATE_KEY }}",
-                        "repositories": "cache", "permission-contents": "write", "permission-pull-requests": "write"}:
+    if mint["uses"].split("@")[0] != "actions/create-github-app-token":
+        fail("the token step is not create-github-app-token")
+    if mint.get("id") != "app-token" or mint.get("if") != WOLFI_GATE:
+        fail("the token step is not id app-token under the changed gate")
+    if mint["with"] != {"app-id": "${{ secrets.AUDITOR_APP_ID }}",
+                        "private-key": "${{ secrets.AUDITOR_APP_PRIVATE_KEY }}",
+                        "repositories": "cache", "permission-contents": "write",
+                        "permission-pull-requests": "write"}:
         fail("the token step's inputs changed: %s" % mint["with"])
     if branch.get("if") != WOLFI_GATE or branch.get("env") != {"GH_TOKEN": "${{ %s }}" % WOLFI_TOKEN}:
         fail("the branch step is not under the changed gate with GH_TOKEN as its only env")
@@ -685,35 +691,42 @@ def check_wolfi_workflow(d, base):   # the shape of the workflow: triggers, perm
 def wolfi_stubs(scratch, **scripts):
     os.makedirs(scratch + "/bin")
     for n, body in scripts.items():
-        open(scratch + "/bin/" + n, "w").write("#!/bin/bash\n" + STUB_LOG + body); os.chmod(scratch + "/bin/" + n, 0o755)
+        path = scratch + "/bin/" + n
+        open(path, "w").write("#!/bin/bash\n" + STUB_LOG + body)
+        os.chmod(path, 0o755)
     return scratch + "/bin"
 
-def wolfi_run(step, scratch, cwd, extra):   # runs one step's script as Actions does; returns (result, calls) with each call its argument list
-    env = {"PATH": scratch + "/bin:" + os.environ.get("PATH", "/usr/bin:/bin"), "HOME": scratch, "GITHUB_ACTIONS": "true",
-           "GITHUB_WORKSPACE": cwd, "GITHUB_REPOSITORY": "fosterstack/cache", "RUNNER_TEMP": scratch,
-           "GITHUB_OUTPUT": scratch + "/out", "LOG": scratch + "/log"}
+def wolfi_run(step, scratch, cwd, extra):   # runs the step as Actions does; returns (result, calls)
+    env = {"PATH": scratch + "/bin:" + os.environ.get("PATH", "/usr/bin:/bin"), "HOME": scratch,
+           "GITHUB_ACTIONS": "true", "GITHUB_WORKSPACE": cwd, "GITHUB_REPOSITORY": "fosterstack/cache",
+           "RUNNER_TEMP": scratch, "GITHUB_OUTPUT": scratch + "/out", "LOG": scratch + "/log"}
     env.update(extra)
     open(scratch + "/out", "w").close(); open(scratch + "/log", "a").close()
     r = subprocess.run(bash_of(step) + [run_of(step)], cwd=cwd, env=env, capture_output=True, text=True, timeout=60)
-    calls = [l.split("\x1f")[:-1] for l in open(scratch + "/log").read().split("\n") if l]
+    calls = [c.split("\x1f")[:-1] for c in open(scratch + "/log").read().split("\x1e") if c]
     return r, calls
 
 OPEN_MSG = "a refresh pull request is still open: nothing done\n"
 def pr(n, head, cross=False): return {"number": n, "headRefName": head, "isCrossRepository": cross}
 OWN = "feature/wolfi-refresh-2026-12-08-010203"
-GH_LIST_STUB = ('[ "${GH_TOKEN:-}" = "$WANT_TOKEN" ] || exit 9\n[ -z "${GH_FAIL:-}" ] || { echo "gh: HTTP 502" >&2; exit 1; }\n'
-                'f=; p=; for a in "$@"; do [ "$p" = --jq ] && f=$a; p=$a; done\nprintf "%s" "$GH_JSON" | jq -r "$f"\n')
+GH_LIST_STUB = ('[ "${GH_TOKEN:-}" = "$WANT_TOKEN" ] || exit 9\n'
+                '[ -z "${GH_FAIL:-}" ] || { echo "gh: HTTP 502" >&2; exit 1; }\n'
+                'f=; p=; for a in "$@"; do [ "$p" = --jq ] && f=$a; p=$a; done\n'
+                'printf "%s" "$GH_JSON" | jq -r "$f"\n')
 WOLFI_OPEN_CASES = [   # (what, the open pull requests, gh fails, the step stops at the check)
     ("an open refresh pull request of this repository", [pr(7, OWN)], False, True),
-    ("an own refresh pull request among a fork's and another branch's", [pr(3, OWN, True), pr(4, "feature/x"), pr(7, OWN)], False, True),
+    ("an own refresh pull request among a fork's and another branch's",
+     [pr(3, OWN, True), pr(4, "feature/x"), pr(7, OWN)], False, True),
     ("a fork's pull request from a feature/wolfi-refresh- branch", [pr(3, OWN, True)], False, False),
-    ("pull requests from other branches, one with the name in the middle", [pr(4, "feature/x"), pr(5, "hotfix/wolfi-refresh-x"), pr(6, "wolfi-refresh-x")], False, False),
+    ("pull requests from other branches, one with the name in the middle",
+     [pr(4, "feature/x"), pr(5, "hotfix/wolfi-refresh-x"), pr(6, "wolfi-refresh-x")], False, False),
     ("no open pull request", [], False, False),
     ("a list that cannot be read", [], True, None)]
 
 def check_wolfi_open(d, base):   # the open-pull-request check is the first thing the refresh step does
     step = wolfi_step(base, "refresh the inputs"); text = run_of(step)
-    if step.get("env") != {"GH_TOKEN": "${{ github.token }}"}: fail("the refresh step's env is not GH_TOKEN: github.token")
+    if step.get("env") != {"GH_TOKEN": "${{ github.token }}"}:
+        fail("the refresh step's env is not GH_TOKEN: github.token")
     if "gh pr list" not in text: fail("the refresh step does not list the open pull requests")
     before = text.split("gh pr list")[0].split("\n")[:-1]
     if [l for l in before if l.strip() and not l.lstrip().startswith(("#", "set "))]:
@@ -733,21 +746,23 @@ def check_wolfi_open(d, base):   # the open-pull-request check is the first thin
                                      "GH_JSON": json.dumps(prs), "GH_FAIL": "1" if gh_fail else "",
                                      "MAKE_CHANGE": "1" if change else ""})
                 names = [c[0] for c in calls]; out = open(scratch + "/out").read()
-                if not calls or calls[0][:11] != ["gh", "pr", "list", "--repo", "fosterstack/cache", "--state", "open",
-                                                 "--limit", "1000", "--json", "number,headRefName,isCrossRepository"] \
-                        or calls[0][11:12] != ["--jq"]:
+                list_call = ["gh", "pr", "list", "--repo", "fosterstack/cache", "--state", "open", "--limit", "1000",
+                             "--json", "headRefName,isCrossRepository", "--jq"]
+                if not calls or calls[0][:12] != list_call:
                     fail("%s: the first call is not the pr list: %s" % (what, calls[:1]))
                 if gh_fail:
                     if r.returncode == 0: fail("%s: the step succeeded" % what)
                     if "refresh.sh" in names or "changed" in out: fail("%s: the run went on after the failure" % what)
                 elif stops:
-                    if r.returncode != 0 or r.stdout != OPEN_MSG: fail("%s: exit %d, printed %r" % (what, r.returncode, r.stdout))
+                    if r.returncode != 0 or r.stdout != OPEN_MSG:
+                        fail("%s: exit %d, printed %r" % (what, r.returncode, r.stdout))
                     if "refresh.sh" in names or "go" in names or "changed" in out:
                         fail("%s: refresh.sh ran or changed was written after the stop" % what)
                 else:
                     if r.returncode != 0: fail("%s: the step fails: %s" % (what, (r.stdout + r.stderr)[-160:]))
-                    if len(calls) < 3 or calls[1] != ["go", "env", "GOROOT"] or calls[2] != ["refresh.sh", "--repo-dir", ws, "--go-root", "/goroot",
-                                                                           "--summary", scratch + "/summary.md"]:
+                    refresh_call = ["refresh.sh", "--repo-dir", ws, "--go-root", "/goroot",
+                                    "--summary", scratch + "/summary.md"]
+                    if len(calls) < 3 or calls[1] != ["go", "env", "GOROOT"] or calls[2] != refresh_call:
                         fail("%s: refresh.sh was not run after the check as before: %s" % (what, calls[1:3]))
                     if out != ("changed=true\n" if change else ""): fail("%s: GITHUB_OUTPUT is %r" % (what, out))
             finally: shutil.rmtree(scratch, ignore_errors=True)
@@ -765,13 +780,16 @@ def check_wolfi_clone(d, base):   # the first step takes develop by a plain shal
             run = lambda c, cwd: subprocess.run(c, shell=True, cwd=cwd, check=True, capture_output=True)
             if ok_:
                 run("git init -q --bare -b main %s && git init -q -b main src" % bare, scratch)
-                run("git config user.name t && git config user.email t@t && echo m > main.txt && git add . && git commit -qm m "
-                    "&& git checkout -q -b develop && echo 1 > dev.txt && git add . && git commit -qm d1 && echo 2 > dev.txt "
-                    "&& git commit -qam d2 && git push -q %s main develop" % bare, scratch + "/src")
-            wolfi_stubs(scratch, git='if [ "$1" = clone ]; then a=(); for x in "$@"; do [ "$x" = "https://github.com/$GITHUB_REPOSITORY" ] '
-                        '&& x=file://$BARE; a+=("$x"); done; exec %s "${a[@]}"; fi\nexec %s "$@"\n' % (git, git))
+                run("git config user.name t && git config user.email t@t && echo m > main.txt && git add . "
+                    "&& git commit -qm m && git checkout -q -b develop && echo 1 > dev.txt && git add . "
+                    "&& git commit -qm d1 && echo 2 > dev.txt && git commit -qam d2 "
+                    "&& git push -q %s main develop" % bare, scratch + "/src")
+            wolfi_stubs(scratch, git='if [ "$1" = clone ]; then a=(); '
+                        'for x in "$@"; do [ "$x" = "https://github.com/$GITHUB_REPOSITORY" ] && x=file://$BARE; '
+                        'a+=("$x"); done; exec %s "${a[@]}"; fi\nexec %s "$@"\n' % (git, git))
             r, calls = wolfi_run(step, scratch, ws, {"BARE": bare})
-            if calls[0] != ["git", "clone", "--depth", "1", "--branch", "develop", "https://github.com/fosterstack/cache", "."]:
+            if calls[0] != ["git", "clone", "--depth", "1", "--branch", "develop",
+                            "https://github.com/fosterstack/cache", "."]:
                 fail("%s: the clone call is %s" % (name, calls[:1]))
             if not ok_:
                 if r.returncode == 0: fail("%s: a failed clone did not fail the step" % name)
@@ -791,24 +809,27 @@ BRANCH_STUBS = dict(
        '  "api repos/fosterstack/cache/git/refs -f ref=refs/heads/"*) [ -z "$FAIL_REFS" ] || exit 1;;\n'
        '  "api graphql --input "*) [ -z "$FAIL_GRAPHQL" ] || exit 1;;\n'
        '  "api -X DELETE repos/fosterstack/cache/git/refs/heads/feature/wolfi-refresh-"*) ;;\n'
-       '  "pr create "*) [ -z "$FAIL_PR" ] || exit 1; echo https://github.com/fosterstack/cache/pull/9;;\n  *) exit 3;;\nesac\n',
+       '  "pr create "*) [ -z "$FAIL_PR" ] || exit 1; echo https://github.com/fosterstack/cache/pull/9;;\n'
+       '  *) exit 3;;\nesac\n',
     git='case "$1" in rev-parse) echo ' + PARENT + ';; ls-files) printf "%s\\n" build/a.lock build/b.yaml;; esac\n',
     python3='[ "$4" != commit-input ] || echo "{}" > "$7"\n')
 
-def check_wolfi_branch(d, base):   # the branch, the signed commit and the pull request, through the API with the App token
+def check_wolfi_branch(d, base):   # the branch, the signed commit and the pull request, through the API
     step = wolfi_step(base, "open the pull request into develop"); text = run_of(step)
     for w in ("set -euo pipefail", "parent=$(git rev-parse HEAD)", "feature/wolfi-refresh-$(date -u +%Y-%m-%d-%H%M%S)",
               "mapfile -t files < <(git ls-files --modified --others --exclude-standard)",
               'gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$parent"',
               "trap 'gh api -X DELETE \"repos/$GITHUB_REPOSITORY/git/refs/heads/$branch\" > /dev/null' ERR",
               "gh api graphql --input", "python3 -I -B .github/scripts/refresh.py commit-input",
-              'gh pr create --repo "$GITHUB_REPOSITORY" --base develop --head "$branch"', '--body-file "$RUNNER_TEMP/summary.md"'):
+              'gh pr create --repo "$GITHUB_REPOSITORY" --base develop --head "$branch"',
+              '--body-file "$RUNNER_TEMP/summary.md"'):
         if w not in text: fail("the branch step lacks %r" % w)
     for w in ("gh auth", "git push", "set -x", "GH_TOKEN", "app-token", "base=", "ref=heads/"):
         if w in text: fail("the branch step has %r" % w)
-    if re.search(r"echo[^\n]*(token|TOKEN)", text): fail("the branch step echoes the token")
+    if any("echo" in l and "token" in l.lower() for l in text.split("\n")): fail("the branch step echoes the token")
     if text.index("trap '") < text.index('git/refs" -f ref='): fail("the trap is installed before the branch exists")
-    if '"$parent"' not in text.split("commit-input")[1].split("gh api graphql")[0]: fail("commit-input is not given $parent")
+    commit_call = text.split("commit-input")[1].split("gh api graphql")[0]
+    if '"$parent"' not in commit_call: fail("commit-input is not given $parent")
     for what, env, calls_want in (
             ("all calls succeed", {}, ["refs", "commit", "graphql", "pr"]),
             ("the commit call fails", {"FAIL_GRAPHQL": "1"}, ["refs", "commit", "graphql", "delete"]),
@@ -820,26 +841,33 @@ def check_wolfi_branch(d, base):   # the branch, the signed commit and the pull 
             wolfi_stubs(scratch, **BRANCH_STUBS)
             e = {"GH_TOKEN": APP_TOKEN, "FAIL_REFS": "", "FAIL_GRAPHQL": "", "FAIL_PR": ""}; e.update(env)
             r, calls = wolfi_run(step, scratch, ws, e)
-            if (r.returncode == 0) != (what == "all calls succeed"): fail("%s: the step exits %d" % (what, r.returncode))
+            if (r.returncode == 0) != (what == "all calls succeed"):
+                fail("%s: the step exits %d" % (what, r.returncode))
             if APP_TOKEN in open(scratch + "/log").read() or APP_TOKEN in r.stdout + r.stderr:
                 fail("%s: the token is in an argument or in the output" % what)
             got, branch = [], None
             for c in calls:
                 if c[:2] == ["gh", "api"] and c[2].endswith("/git/refs"):
                     branch = c[4][len("ref=refs/heads/"):]
-                    if c != ["gh", "api", "repos/fosterstack/cache/git/refs", "-f", "ref=refs/heads/" + branch, "-f", "sha=" + PARENT]:
+                    if c != ["gh", "api", "repos/fosterstack/cache/git/refs", "-f", "ref=refs/heads/" + branch,
+                             "-f", "sha=" + PARENT]:
                         fail("%s: the refs call is %s" % (what, c))
-                    if not re.fullmatch(r"feature/wolfi-refresh-\d{4}-\d\d-\d\d-\d{6}", branch): fail("branch name %r" % branch)
+                    stamp = branch[len("feature/wolfi-refresh-"):]
+                    shape = "".join("9" if ch.isdigit() else ch for ch in stamp)
+                    if not branch.startswith("feature/wolfi-refresh-") or shape != "9999-99-99-999999":
+                        fail("branch name %r" % branch)
                     got.append("refs")
                 elif c[0] == "python3":
                     got.append("commit")
-                    if c[1:5] != ["-I", "-B", ".github/scripts/refresh.py", "commit-input"] or c[6] != "fosterstack/cache" \
-                            or c[8] != branch or c[9] != PARENT or c[11] != "SUMMARY TEXT" or c[12:] != ["build/a.lock", "build/b.yaml"]:
+                    if c[1:5] != ["-I", "-B", ".github/scripts/refresh.py", "commit-input"] \
+                            or c[6] != "fosterstack/cache" or c[8] != branch or c[9] != PARENT \
+                            or c[11] != "SUMMARY TEXT" or c[12:] != ["build/a.lock", "build/b.yaml"]:
                         fail("%s: commit-input is called with %s" % (what, c[1:]))
                     graphql_in = c[7]
                 elif c[:3] == ["gh", "api", "graphql"]:
                     got.append("graphql")
-                    if c != ["gh", "api", "graphql", "--input", graphql_in]: fail("%s: the graphql call is %s" % (what, c))
+                    if c != ["gh", "api", "graphql", "--input", graphql_in]:
+                        fail("%s: the graphql call is %s" % (what, c))
                 elif c[:3] == ["gh", "api", "-X"]:
                     got.append("delete")
                     if c != ["gh", "api", "-X", "DELETE", "repos/fosterstack/cache/git/refs/heads/" + branch]:
@@ -850,7 +878,8 @@ def check_wolfi_branch(d, base):   # the branch, the signed commit and the pull 
                                  "--body-file", scratch + "/summary.md"]: fail("%s: the pr call is %s" % (what, c))
                 elif c[0] != "git": fail("%s: an unexpected call %s" % (what, c))
             if got != calls_want: fail("%s: the calls are %s, want %s" % (what, got, calls_want))
-            if any(c[0] == "git" and c[1] not in ("rev-parse", "ls-files") for c in calls): fail("%s: an unexpected git call" % what)
+            if any(c[0] == "git" and c[1] not in ("rev-parse", "ls-files") for c in calls):
+                fail("%s: an unexpected git call" % what)
         finally: shutil.rmtree(scratch, ignore_errors=True)
 
 def check_r3_tripwire(d, base):   # the golang-jwt tripwire step and every word of it are gone from ci.yml

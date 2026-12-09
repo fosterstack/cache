@@ -27,8 +27,8 @@ jobs:
       - name: clone develop
         run: git clone --depth 1 --branch develop "https://github.com/$GITHUB_REPOSITORY" .
 
-      # the FIPS module check reads the Go that go.mod names; the runner's default go is 1.26.11 and go.mod names 1.27.4,
-      # which the runner keeps in Cached Tools (lists read 2026-12-09)
+      # the FIPS module check reads the Go that go.mod names; the runner's default go is 1.26.11, go.mod names
+      # 1.27.4, which the runner keeps in Cached Tools (lists read 2026-12-09)
       - name: use the Go that go.mod names
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -51,8 +51,9 @@ jobs:
         run: |
           set -euo pipefail
           open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 \
-            --json number,headRefName,isCrossRepository \
-            --jq '[.[] | select((.isCrossRepository | not) and (.headRefName | startswith("feature/wolfi-refresh-")))] | length')
+            --json headRefName,isCrossRepository \
+            --jq '[.[] | select((.isCrossRepository | not)
+              and (.headRefName | startswith("feature/wolfi-refresh-")))] | length')
           [ "$open" = 0 ] || { echo "a refresh pull request is still open: nothing done"; exit 0; }
           .github/scripts/refresh.sh --repo-dir "$GITHUB_WORKSPACE" --go-root "$(go env GOROOT)" \
             --summary "$RUNNER_TEMP/summary.md"
