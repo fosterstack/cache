@@ -999,6 +999,17 @@ sr_tmp("sign-records: a dispatch on the tag is refused with its reason", "t5", 1
        {"GITHUB_EVENT_NAME": "workflow_dispatch"})
 sr_tmp("sign-records: no ref and no event is refused with its reason", "t6", 1,
        ["github_ref '' (event '')" + NOTPUSHED], {"GITHUB_REF": "", "GITHUB_EVENT_NAME": ""})
+# the grammar of RELEASE_TAG (vX.Y.Z, plain decimal numbers, no leading zero) and of RELEASE_COMMIT (40 lowercase hex)
+# in sign-records: what is refused today stays refused, ASCII digits and letters only
+for _i, _t in enumerate(["v00.3.0", "v0.03.0", "v0.3.00", "v0.3.0.1", "vv0.3.0", "0.3.0", "v0.3.0-rc1", "v\u0660.3.0",
+                         "v\uff10.3.0", "v0.3.", "v-1.3.0"]):
+    sr_tmp("sign-records: RELEASE_TAG %s is refused: it is not a release tag vX.Y.Z" % ascii(_t), "cdt%d" % _i, 1,
+           ["is not a release tag vx.y.z"], {"RELEASE_TAG": _t})
+for _k, _c in {"short": TAGSHA[:39], "long": TAGSHA + "0", "upper": "F" * 40,
+               "nothex": "g" + TAGSHA[1:], "uni": "\u0663" * 40, "wide": "\uff41" + TAGSHA[1:], "empty": ""}.items():
+    d, _ = sr_tree("cdc-" + _k)
+    sr("sign-records build: RELEASE_COMMIT of the kind '%s' is not a 40-hex commit and is refused" % _k, d, "build", 1,
+       ["RELEASE_COMMIT is not a 40-hex commit"], env={"RELEASE_COMMIT": _c})
 # REQ-CHAIN-002-AC2: the policy made from the committed template names the one release file in every stage, and no stage-*.yml file
 _pd = work + "/polmake"; os.makedirs(_pd)
 _pr = subprocess.run([sys.executable, CV, "policy", "make", "--template", REPO_TEMPLATE, "--tag", "v0.3.0", "--ref",

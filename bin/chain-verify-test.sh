@@ -187,7 +187,7 @@ def add_proof(e, sign, log_der, pos=2, n=5):
                            "checkpoint": {"envelope": note + "\n\u2014 rekor.sigstore.dev " + base64.b64encode(sg).decode() + "\n"}}
     return e
 
-def rekor_entry(payload, sig, keyname="rel", index="7", body_mut=None, cb_mut=None):
+def rekor_entry(payload, sig, keyname="rel", index="7", body_mut=None, cb_mut=None, itime="1761800000", pos=2, n=5):
     """A Rekor v1 dsse entry for this payload and signature, whose verifier is the public key of `keyname`, signed by this run's Rekor key."""
     body = {"apiVersion": "0.0.1", "kind": "dsse", "spec": {"envelopeHash": {"algorithm": "sha256", "value": "0" * 64},
             "payloadHash": {"algorithm": "sha256", "value": hashlib.sha256(payload).hexdigest()},
@@ -196,12 +196,14 @@ def rekor_entry(payload, sig, keyname="rel", index="7", body_mut=None, cb_mut=No
     cb = b64(json.dumps(body, sort_keys=True, separators=(",", ":")).encode())
     if cb_mut: cb = cb_mut(cb)
     log_id = der_sha_early("rekor")
-    canon = json.dumps({"body": cb, "integratedTime": 1761800000, "logID": log_id, "logIndex": int(index)}, sort_keys=True, separators=(",", ":")).encode()
+    canon = json.dumps({"body": cb, "integratedTime": int(itime), "logID": log_id, "logIndex": int(index)},
+                       sort_keys=True, separators=(",", ":")).encode()
     set_sig = sh("openssl", "dgst", "-sha256", "-sign", p("rekor.key"), p("rekor.set.in")) if open(p("rekor.set.in"), "wb").write(canon) else b""
-    e = {"logIndex": index, "integratedTime": "1761800000", "logId": {"keyId": b64(bytes.fromhex(log_id))}, "kindVersion": {"kind": "dsse", "version": "0.0.1"},
+    e = {"logIndex": index, "integratedTime": itime, "logId": {"keyId": b64(bytes.fromhex(log_id))},
+            "kindVersion": {"kind": "dsse", "version": "0.0.1"},
             "canonicalizedBody": cb, "inclusionPromise": {"signedEntryTimestamp": b64(set_sig)}}
     def _sg(note): open(p("rekor.note.in"), "wb").write(note); return sh("openssl", "dgst", "-sha256", "-sign", p("rekor.key"), p("rekor.note.in"))
-    return add_proof(e, _sg, sh("openssl", "pkey", "-pubin", "-in", p("rekor.pub"), "-outform", "DER"))
+    return add_proof(e, _sg, sh("openssl", "pkey", "-pubin", "-in", p("rekor.pub"), "-outform", "DER"), pos, n)
 genkey("throwaway", "-algorithm", "ED25519")                           # the building job's own key (Witness 0.12.0 with a file key): its records are refused
 def der_sha(name): return hashlib.sha256(sh("openssl", "pkey", "-pubin", "-in", p(name + ".pub"), "-outform", "DER")).hexdigest()
 def sign_file(key, path):
@@ -324,7 +326,10 @@ FMT = {"foobar": {"foo": "bar"}, "sha512": dict(D, apk="sha512:" + "c" * 128), "
        # Python's ^[a-z0-9-]+$ accepts a trailing newline, \d and \w accept Arabic-Indic digits and accented letters
        "newlinename": {"image-production\n": D["image-production"], "image-fips": D["image-fips"], "apk": D["apk"]},
        "unicodename": {"imag\u00e9-production": D["image-production"], "image-fips": D["image-fips"], "apk": D["apk"]},
-       "unicodehex": dict(D, apk="sha256:" + "\u0663" * 64), "fullwidthhex": dict(D, apk="sha256:" + "\uff41" * 64)}
+       "unicodehex": dict(D, apk="sha256:" + "\u0663" * 64), "fullwidthhex": dict(D, apk="sha256:" + "\uff41" * 64),
+       # the prefix: no prefix, no hex, an upper-case prefix, and a 64 hex digest with the other prefixes
+       "nopfx": dict(D, apk="c" * 64), "nohex": dict(D, apk="sha256:"), "upperpfx": dict(D, apk="SHA256:" + "c" * 64),
+       "sha1pfx": dict(D, apk="sha1:" + "c" * 64)}
 for k, v in FMT.items(): dj("digests-%s.json" % k, v)
 open(p("digests-dupkey.json"), "w").write('{"image-production":"sha256:%s","image-fips":"sha256:%s","apk":"sha256:%s","apk":"sha256:%s"}' % ("a" * 64, "b" * 64, "d" * 64, "c" * 64))
 open(p("digests-notobject.json"), "w").write('["sha256:%s"]' % ("a" * 64))
@@ -373,6 +378,32 @@ RK_ENTRY = {   # name: (what is wrong, builder)
     "itnum": ("an integrated time spelled as a number", _mut(_edit(["integratedTime"], 1761800000))), "itfloat": ("an integrated time spelled as a float", _mut(_edit(["integratedTime"], 1761800000.0))),
     "itplus": ("an integrated time spelled with a plus", _mut(_edit(["integratedTime"], "+1761800000"))), "itzero": ("an integrated time with a leading zero", _mut(_edit(["integratedTime"], "01761800000"))),
 }
+# the canonical decimal strings of an entry (logIndex, integratedTime, proof logIndex and treeSize): 0 and 7 are
+# accepted (cd_ok_*); 07, +7, " 7", 7.0, "" and the Arabic-Indic digit three are refused wherever they stand
+# (cd_<field>_<kind>)
+CD_FIELDS = {"idx": (["logIndex"], "7"), "it": (["integratedTime"], "1761800000"),
+             "pidx": (["inclusionProof", "logIndex"], "2"), "psize": (["inclusionProof", "treeSize"], "5")}
+CD_SPELL = {"lead0": lambda v: "0" + v, "plus": lambda v: "+" + v, "space": lambda v: " " + v,
+            "dot": lambda v: v + ".0", "empty": lambda v: "", "uni": lambda v: "".join(chr(0x660 + int(c)) for c in v)}
+def _cd(field, kind):
+    path, real = CD_FIELDS[field]
+    spelled = CD_SPELL[kind](real)
+    def go(payload, sig):
+        # int() reads the first four spellings of the outer fields, so the log signs them as they are:
+        # only the spelling is wrong
+        if field in ("idx", "it") and kind not in ("dot", "empty"):
+            return rekor_entry(payload, sig, **{"index" if field == "idx" else "itime": spelled})
+        e = rekor_entry(payload, sig); _edit(path, spelled)(e); return e
+    return go
+for _f in CD_FIELDS:
+    for _k in CD_SPELL:
+        RK_ENTRY["cd_%s_%s" % (_f, _k)] = ("%s spelled %r" % (_f, _k), _cd(_f, _k))
+RK_ENTRY["cd_ok_a"] = ("zeros: logIndex 0, integratedTime 0, proof leaf 0 of 1",
+                       lambda pl, sg: rekor_entry(pl, sg, index="0", itime="0", pos=0, n=1))
+RK_ENTRY["cd_ok_b"] = ("sevens: integratedTime 7, proof leaf 6 of 7",
+                       lambda pl, sg: rekor_entry(pl, sg, index="7", itime="7", pos=6, n=7))
+RK_ENTRY["cd_ok_c"] = ("multi-digit: logIndex 100, integratedTime 1000, proof leaf 3 of 10",
+                       lambda pl, sg: rekor_entry(pl, sg, index="100", itime="1000", pos=3, n=10))
 RK_FILE = {    # the entries file itself
     "utf16": ("an entries file in UTF-16", lambda pl, sg: json.dumps({"entries": [rekor_entry(pl, sg)]}).encode("utf-16")),
     "nan": ("an entries file holding NaN", lambda pl, sg: json.dumps({"entries": [rekor_entry(pl, sg)], "x": 0}).replace('"x": 0', '"x": NaN').encode()),
@@ -746,7 +777,23 @@ SUBJ_BAD = {"absent": None, "null": "NULL", "num": 17, "dict": {}, "strlist": ["
             "digestnull": [dict(_G, digest={"sha256": None})], "short": [dict(_G, digest={"sha256": "a" * 63})], "long": [dict(_G, digest={"sha256": "a" * 65})],
             "upper": [dict(_G, digest={"sha256": "A" * 64})], "nothex": [dict(_G, digest={"sha256": "g" * 64})], "sha1len": [dict(_G, digest={"sha1": "a" * 64})],
             "sha512len": [dict(_G, digest={"sha512": "a" * 64})], "algupper": [dict(_G, digest={"SHA256": "a" * 64})], "algempty": [dict(_G, digest={"": "a" * 64})],
-            "second": [_G, {"name": "x"}]}
+            "second": [_G, {"name": "x"}],
+            # the length of each algorithm, upper case, and digits and letters that are not ASCII
+            # (Arabic-Indic three, full-width a)
+            "sha1short": [dict(_G, digest={"sha1": "a" * 39})], "sha1long": [dict(_G, digest={"sha1": "a" * 41})],
+            "sha1upper": [dict(_G, digest={"sha1": "A" * 40})], "sha384short": [dict(_G, digest={"sha384": "a" * 95})],
+            "sha384long": [dict(_G, digest={"sha384": "a" * 97})],
+            "sha384upper": [dict(_G, digest={"sha384": "A" * 96})],
+            "sha384nothex": [dict(_G, digest={"sha384": "g" * 96})],
+            "sha512short": [dict(_G, digest={"sha512": "a" * 127})],
+            "sha512long": [dict(_G, digest={"sha512": "a" * 129})],
+            "sha512upper": [dict(_G, digest={"sha512": "A" * 128})],
+            "sha1uni": [dict(_G, digest={"sha1": "\u0663" * 40})],
+            "sha256uni": [dict(_G, digest={"sha256": "\u0663" * 64})],
+            "sha384uni": [dict(_G, digest={"sha384": "\u0663" * 96})],
+            "sha512uni": [dict(_G, digest={"sha512": "\u0663" * 128})],
+            "sha256wide": [dict(_G, digest={"sha256": "\uff41" * 64})],
+            "sha256nl": [dict(_G, digest={"sha256": "a" * 64 + "\n"})]}
 def _subj_payload(pt, subj, st="v1", pred=None):
     o = {"_type": STMT[st], "predicateType": pt, "predicate": pred if pred is not None else prov_predicate(pt, None)}
     if subj is not None: o["subject"] = None if subj == "NULL" else subj
@@ -754,7 +801,9 @@ def _subj_payload(pt, subj, st="v1", pred=None):
 for _k, _v in SUBJ_BAD.items():
     add("sign_subj_" + _k, PROV, None, payload=_subj_payload(PROV, _v))
     add("build_subj_" + _k, COLL, None, stmt="v0.1", payload=_subj_payload(COLL, _v, "v0.1", {"name": "build", "attestations": ENVATT}))
-add("sign_subj_ok", PROV, None, payload=_subj_payload(PROV, [_G, {"name": "b", "digest": {"sha512": "b" * 128, "sha1": "c" * 40}}]))
+add("sign_subj_ok", PROV, None, payload=_subj_payload(PROV, [
+    _G, {"name": "b", "digest": {"sha512": "b" * 128, "sha1": "c" * 40}},
+    {"name": "c", "digest": {"sha384": "d" * 96, "sha256": "0123456789abcdef" * 4}}]))
 add("build_subj_ok", COLL, None, stmt="v0.1", payload=_subj_payload(COLL, [{"name": "f", "digest": {"sha256": "a" * 64, "gitoid:sha1": "gitoid:blob:sha1:" + "b" * 40}}], "v0.1", {"name": "build", "attestations": ENVATT}))
 add("sign_type_v02", PROV, None, payload=json.dumps({"_type": "https://in-toto.io/Statement/v0.2", "predicateType": PROV, "predicate": SLSA_OK, "subject": [_G]}).encode())
 add("sign_ptype_num", PROV, None, payload=json.dumps({"_type": STMT["v1"], "predicateType": 5, "predicate": SLSA_OK, "subject": [_G]}).encode())
@@ -817,6 +866,10 @@ for _sb in ("modules-sbom-fips", "modules-sbom-standard", "sbom-fips", "sbom-pro
     add("si_no_" + _sb, COLL, None, stmt="v0.1", payload=_coll("build", _prods("items-no-%s.json" % _sb)))
 dj("items-badsbom.json", dict(ITEMS, **{"sbom-fips": "sha256:" + "G" * 64}))
 add("si_bad", COLL, None, stmt="v0.1", payload=_coll("build", _prods("items-badsbom.json")))
+for _k, _v in {"63": "sha256:" + "4" * 63, "65": "sha256:" + "4" * 65, "upper": "sha256:" + "A" * 64, "nopfx": "4" * 64,
+               "uni": "sha256:" + "\u0663" * 64, "nl": "sha256:" + "4" * 64 + "\n"}.items():
+    dj("items-bad-%s.json" % _k, dict(ITEMS, **{"sbom-fips": _v}))
+    add("si_bad_" + _k, COLL, None, stmt="v0.1", payload=_coll("build", _prods("items-bad-%s.json" % _k)))
 dj("items-dupkey.json", {})
 open(p("items-dupkey.json"), "w").write(json.dumps(ITEMS)[:-1] + ', "sbom-fips": "sha256:' + "4" * 64 + '"}')
 add("si_dup", COLL, None, stmt="v0.1", payload=_coll("build", _prods("items-dupkey.json")))
@@ -1327,7 +1380,20 @@ for _c in $(cat "$work/subj-bad.txt"); do
   expect_refuse "001-AC4 a signed, logged provenance whose subject is malformed ($_c) is refused at sign, naming subject" "sign|subject" verify $(V) --stage sign $(rec sign_subj_$_c)
   expect_refuse "001-AC4 a signed Witness collection whose subject is malformed ($_c) is refused at build, naming subject" "build|subject" verify $(V) --stage build $(rec build_subj_$_c)
 done
-expect_ok "001-AC4 control: a provenance with well-formed subjects (sha256, sha512, sha1) is accepted" verify $(V) --stage sign $(rec sign_subj_ok)
+expect_ok "001-AC4 control: a provenance with well-formed subjects (sha256, sha384, sha512, sha1) is accepted" \
+  verify $(V) --stage sign $(rec sign_subj_ok)
+for _c in sha1short:sha1:40 sha1long:sha1:40 sha1upper:sha1:40 sha1uni:sha1:40 \
+          sha384short:sha384:96 sha384long:sha384:96 \
+          sha384upper:sha384:96 sha384nothex:sha384:96 sha384uni:sha384:96 sha512short:sha512:128 \
+          sha512long:sha512:128 sha512upper:sha512:128 sha512uni:sha512:128 short:sha256:64 long:sha256:64 \
+          upper:sha256:64 nothex:sha256:64 \
+          sha256uni:sha256:64 sha256wide:sha256:64 sha256nl:sha256:64; do
+  IFS=: read -r _k _a _n <<< "$_c"
+  expect_refuse "001-AC4 a subject digest of the kind '$_k' is refused with the length of its algorithm" \
+    "sign|a $_a digest is not $_n lowercase hex characters" verify $(V) --stage sign $(rec sign_subj_$_k)
+  expect_refuse "001-AC4 a collection subject digest of the kind '$_k' is refused with the length of its algorithm" \
+    "build|a $_a digest is not $_n lowercase hex characters" verify $(V) --stage build $(rec build_subj_$_k)
+done
 expect_ok "001-AC4 control: a collection whose subject carries a gitoid digest beside sha256 is accepted" verify $(V) --stage build $(rec build_subj_ok)
 expect_refuse "001-AC4 a statement _type other than in-toto Statement v0.1 or v1 is refused (pinned)" "predicate|statement type" verify $(V) --stage sign $(rec sign_type_v02)
 expect_refuse "001-AC4 a predicateType that is not a string is refused (pinned)" "predicate" verify $(V) --stage sign $(rec sign_ptype_num)
@@ -1404,7 +1470,9 @@ for c in sha512:"a sha512 value" 63:"63 hex characters" upper:"upper-case hex" n
          hex65:"65 hex characters (an unanchored end)" newline:"a trailing newline after the hex" prefixed:"a path prefix before sha256: (search instead of match)" \
          emptyname:"an empty name" underscorename:"a name of one underscore" emptyobj:"an empty object (a provenance with zero subjects)" \
          newlinename:"a trailing newline after a name" unicodename:"a non-ASCII letter in a name (\\w instead of [a-z])" unicodehex:"Arabic-Indic digits as hex (\\d instead of [0-9])" \
-         fullwidthhex:"full-width letters as hex"; do
+         fullwidthhex:"full-width letters as hex" nopfx:"64 hex with no sha256: prefix" \
+         nohex:"sha256: and nothing after it" \
+         upperpfx:"an upper-case SHA256: prefix" sha1pfx:"the prefix sha1: before 64 hex"; do
   expect_refuse "001-AC2 Build attests the file AS IT IS and the content is still refused: ${c#*:}" "format" $(S build_coll_${c%%:*}) --digests "$work/digests-${c%%:*}.json"
 done
 expect_refuse "001-AC2 Build's record unsigned is refused before the digests are read" "build|signature" $(S build_coll_unsigned) --digests "$work/digests.json"
@@ -1462,6 +1530,28 @@ GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 GITHUB_RUN_ID="" expect_refu
 [ ! -e "$work/sd/r1a-noid" ] && ok "R1a r1a-noid: no output folder was made" || bad "R1a r1a-noid: an output folder exists"
 GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 GITHUB_RUN_ID=42a expect_refuse "R1a a GITHUB_RUN_ID that is not digits is refused by sign, naming it" "github_run_id" $(SGN r1a-badid)
 [ ! -e "$work/sd/r1a-badid" ] && ok "R1a r1a-badid: no output folder was made" || bad "R1a r1a-badid: an output folder exists"
+# CD: the commit is 40 lowercase hex and the run id is digits only (ASCII 0-9), whatever way the checks are written
+CD_UNI=$(python3 -c 'print("\u0663")'); CD_WIDE=$(python3 -c 'print("\uff41")'); CD_DIG=$(python3 -c 'print("\uff11")')
+CD_UNI40=$(python3 -c 'print("\u0663" * 40)')
+for _c in short:0123456789abcdef0123456789abcdef0123456 long:0123456789abcdef0123456789abcdef012345678 \
+          upper:0123456789ABCDEF0123456789ABCDEF01234567 nothex:g123456789abcdef0123456789abcdef01234567 \
+          uni:$CD_UNI40 wide:${CD_WIDE}123456789abcdef0123456789abcdef01234567; do
+  RELEASE_COMMIT=${_c#*:} expect_refuse "CD sign: RELEASE_COMMIT of the kind '${_c%%:*}' is refused" \
+    "commit|provenance: release_commit is not a 40-hex commit" $(SGN cd-commit-${_c%%:*})
+  [ ! -e "$work/sd/cd-commit-${_c%%:*}" ] && ok "CD cd-commit-${_c%%:*}: no output folder was made" \
+    || bad "CD cd-commit-${_c%%:*}: an output folder exists"
+done
+RELEASE_COMMIT=ffffffffffffffffffffffffffffffffffffffff expect_ok "CD sign: a RELEASE_COMMIT of f only is accepted" \
+  $(SGN cd-commit-f)
+RELEASE_COMMIT=0000000000000000000000000000000000000000 expect_ok "CD sign: a RELEASE_COMMIT of zeros is accepted" \
+  $(SGN cd-commit-0)
+for _c in 12 0 1234567890; do
+  GITHUB_RUN_ID=$_c expect_ok "CD sign: a GITHUB_RUN_ID of '$_c' is accepted" $(SGN cd-run-$_c)
+done
+for _c in 1x -1 +1 1.5 1_0 "$CD_UNI" "$CD_DIG" 1"$CD_UNI"; do
+  GITHUB_RUN_ID=$_c expect_refuse "CD sign: a GITHUB_RUN_ID of '$_c' is refused" \
+    "github_run_id|provenance: github_run_id is not a run number (digits)" $(SGN cd-runbad-${#_c}-$RANDOM)
+done
 # the provenance says what was built from which source in which run (SLSA v1 buildDefinition / runDetails), from
 # RELEASE_COMMIT (GITHUB_SHA, set to another commit here, is not read) and GitHub's run number
 RELEASE_COMMIT=0123456789abcdef0123456789abcdef01234567 GITHUB_SHA=ffffffffffffffffffffffffffffffffffffffff \
@@ -1508,6 +1598,11 @@ for miss in modules-sbom-fips modules-sbom-standard sbom-fips sbom-production; d
 done
 mkitems bad; cp "$work/items-badsbom.json" "$work/it-bad/items.json"
 GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 GITHUB_RUN_ID=424242 expect_refuse "0707-fix4 an SBOM entry that is not sha256:<64 lower-case hex> is refused, naming it" "sign|sbom-fips" $(SGI bad si_bad)
+for k in 63 65 upper nopfx uni nl; do
+  mkitems "bad$k"; cp "$work/items-bad-$k.json" "$work/it-bad$k/items.json"
+  expect_refuse "CD sign --check: an SBOM entry of the kind '$k' (not sha256:<64 lower-case hex>) is refused" \
+    "sign|sbom-fips|sha256:<64 lower-case hex>" $(SGI "bad$k" "si_bad_$k")
+done
 mkitems dup; cp "$work/items-dupkey.json" "$work/it-dup/items.json"
 GITHUB_SHA=0123456789abcdef0123456789abcdef01234567 GITHUB_RUN_ID=424242 expect_refuse "0707-fix4 an items.json with a duplicate key is refused" "sign|duplicate key" $(SGI dup si_dup)
 # the input is named: a different items.json sits beside digests.json, the one Build's record holds comes in through --items
@@ -1629,6 +1724,18 @@ for t in 0.3.0 v0.3 v0.3.0x V0.3.0; do
   GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch RELEASE_TAG="$t" expect_refuse \
     "001-AC2 a dispatch on main with the malformed RELEASE_TAG '$t' is refused" "" \
     $(TPR build_coll_main dm-${#t}-$RANDOM)
+done
+# the grammar of RELEASE_TAG is vX.Y.Z of plain decimal numbers with no leading zero (the dispatch on main names it)
+GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch RELEASE_TAG=v10.20.30 expect_ok \
+  "CD sign: a dispatch on main with RELEASE_TAG v10.20.30 makes the policy and signs" $(TPR build_coll_main cd-tag-ok)
+GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch RELEASE_TAG=v0.0.0 expect_refuse \
+  "CD sign: RELEASE_TAG v0.0.0 is the snapshot version and has no policy" "snapshot" $(TPR build_coll_main cd-tag-snap)
+CD_TAG_UNI=$(python3 -c 'print("v\u0660.3.0")'); CD_TAG_FULL=$(python3 -c 'print("v\uff10.3.0")')
+for t in v00.3.0 v0.03.0 v0.3.00 v0.3 v0.3.0.1 vv0.3.0 v0.3.0-rc1 v0..0 v.3.0 v0.3. v-1.3.0 0.3.0 \
+         "$CD_TAG_UNI" "$CD_TAG_FULL"; do
+  GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch RELEASE_TAG="$t" expect_refuse \
+    "CD sign: RELEASE_TAG '$t' is refused: it is not a release tag vX.Y.Z" "sign|is not a release tag vx.y.z" \
+    $(TPR build_coll_main cd-tagbad-${#t}-$RANDOM)
 done
 for r in refs/tags/ refs/heads/ refs/pull/1/merge x; do
   expect_refuse "002-AC2 policy make --ref $r is refused" "policy" policy make --template "$work/template.json" --ref \
@@ -2332,6 +2439,19 @@ expect_refuse "001-AC5 Sign's own output without its Rekor entries is refused 'r
 expect_ok "002-AC3 provenance with a matching, correctly signed Rekor entry (inclusion proof and checkpoint too) is accepted" verify $(V) --stage sign $(rec sign_prov)
 for k in idx_edit it_edit set_garbage set_star keyid_nl body_nl body_dupkey body_nan verifier_junk verifier_nl hashedrekord other_payload other_sig other_key no_proof bad_checkpoint idxnum idxplus idxspace idxzero itnum itfloat itplus itzero utf16 nan inf big nbig ent_int ent_str ent_null ent_dict ent_nondict ent_empty; do
   expect_refuse "002-AC3 verify: a provenance whose Rekor entry file is damaged ($k, see RK_ENTRY and RK_FILE in the fixtures) is refused" "rekor" verify $(V) --stage sign $(rec sign_prov_rk_$k)
+done
+# canonical decimal strings: 0 and 7 are accepted, and 07, +7, " 7", 7.0, "" and an Arabic-Indic digit are refused
+# in the log index, the integrated time, the proof's leaf index and the proof's tree size
+for k in a b c; do
+  expect_ok "CD verify: the entry cd_ok_$k (canonical decimals: 0, 7, 100, 1000) is accepted" \
+    verify $(V) --stage sign $(rec sign_prov_rk_cd_ok_$k)
+done
+for f in idx it pidx psize; do
+  case $f in idx|it) w="rekor entry is malformed";; *) w="rekor entry has no usable inclusion proof";; esac
+  for v in lead0 plus space dot empty uni; do
+    expect_refuse "CD verify: the entry cd_${f}_$v is refused as not a canonical decimal" "$w" \
+      verify $(V) --stage sign $(rec sign_prov_rk_cd_${f}_$v)
+  done
 done
 
 # ---- sign: the aws CLI of every case below is the fake in $work/fakebin
@@ -3074,6 +3194,35 @@ kuse "H2 F5 kms-sign: a digest that is not 64 lowercase hex is a usage error" "-
 kuse "H2 F5 kms-sign: a bad --key-ref on a digest call is a usage error" \
   "error: kms-sign: needs --key-ref awskms:///<key> and --digest 64 lowercase hex" \
   --key-ref alias/x --digest "$KDIG" --out "$KDIR/u8.sig" --bundle "$KDIR/u8.json"
+# CD: the key reference is awskms:/// and a key id of letters, digits and : / _ . - only; the digest is 64 lowercase hex
+kacc() { local l=$1 rc=0; shift
+  krun kms-sign --aws "$work/fakebin/aws" --signing-config "$KCFG" --public-key "$work/rel.pub" "$@" || rc=$?
+  [ "$rc" != 2 ] && ! grep -F -q "needs --key-ref" "$work/err" && ok "$l" \
+    || bad "$l (exit $rc, wanted a call that passes the usage check; $(head -c 300 "$work/err" | tr '\n' ' '))"; }
+NL=$'\n'; KE=$(python3 -c 'print("\u00e9")'); K3=$(python3 -c 'print("\u0663")'); KW=$(python3 -c 'print("\uff41")')
+for r in awskms:///alias/fosterstack-release-signing awskms:///abc awskms:///a:b/c_d.e-f awskms:///0; do
+  kacc "CD kms-sign: --key-ref $r passes the usage check (digest call)" --key-ref "$r" --digest "$KDIG" \
+    --out "$KDIR/cd-$RANDOM.sig" --bundle "$KDIR/cd-$RANDOM.json"
+  kacc "CD kms-sign: --key-ref $r passes the usage check (statement call)" --key-ref "$r" --dsse-statement "$KSTMT" \
+    --bundle "$KDIR/cd-$RANDOM.json"
+done
+for r in awskms:// awskms:/// "awskms:///a b" "awskms:///$KE" "awskms:///$K3" "awskms:///${KW}bc" "awskms:///abc$NL" \
+         kms:///x awskms:/abc AWSKMS:///abc " awskms:///abc" awskms:///abc! "awskms:///a;b" "" alias/x; do
+  kuse "CD kms-sign: --key-ref '$r' is a usage error (digest call)" "error: kms-sign: needs --key-ref awskms:///<key>" \
+    --key-ref "$r" --digest "$KDIG" --out "$KDIR/cd-$RANDOM.sig" --bundle "$KDIR/cd-$RANDOM.json"
+  kuse "CD kms-sign: --key-ref '$r' is a usage error (statement call)" \
+    "error: kms-sign: needs --key-ref awskms:///<key>" \
+    --key-ref "$r" --dsse-statement "$KSTMT" --bundle "$KDIR/cd-$RANDOM.json"
+done
+for d in "${KDIG:1}" "${KDIG}a" "${KDIG^^}" "${KDIG:0:63}$K3" "${KDIG:0:63}$KW" "${KDIG:0:63}g" "${KDIG}$NL" \
+         "sha256:$KDIG" \
+         "${KDIG:0:62} a" ""; do
+  kuse "CD kms-sign: --digest '${d:0:70}' is a usage error: it is not 64 lowercase hex" "--digest 64 lowercase hex" \
+    --key-ref "$KREF" --digest "$d" --out "$KDIR/cd-$RANDOM.sig" --bundle "$KDIR/cd-$RANDOM.json"
+done
+kacc "CD kms-sign: a --digest of 0 to 9 and a to f passes the usage check" --key-ref "$KREF" \
+  --digest 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef --out "$KDIR/cd-$RANDOM.sig" \
+  --bundle "$KDIR/cd-$RANDOM.json"
 # F6: policy make writes exactly this file; the refusals say exactly this; the in-memory policy of sign --check and
 # sign-records leaves no temporary file
 h2pol() { python3 - "$work" "$@" <<'PY'
