@@ -180,6 +180,8 @@ jobs:
           set -euo pipefail
           python3 -I bin/chain-verify.py bind --local --step apk \
             --record rec-apk/apk-collection.local.json --dir apk-in --as out
+          python3 -I bin/chain-verify.py bind --local --step apk \
+            --record witness-apk/apk-collection.local.json --dir out --as out
           mv out apk
           cp -R apk-in/. apk/
       - name: build under Witness
