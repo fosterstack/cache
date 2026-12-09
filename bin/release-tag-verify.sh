@@ -68,7 +68,7 @@ check_commit() {
 
   runs=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit/check-runs?per_page=100") ||
     die "cannot read the check runs of $commit"
-  for name in "ci (amd64)" "ci (arm64)"; do
+  for name in "ci (amd64)" "ci (arm64)" candidate; do
     [ "$(jq --arg n "$name" \
       '[.check_runs[] | select(.name == $n and .status == "completed" and .conclusion == "success")] | length' \
       <<< "$runs")" -gt 0 ] \
