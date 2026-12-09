@@ -853,12 +853,22 @@ check(
 )
 t, rc, so, se = float_run("v0.3.0", ["v0.3.1", "v0.3.1-fips", "v0.3", "v0", "latest"])
 check(
-    rc != 0 and ("ghcr.io", "v0.3") in tagset(t) and ("ghcr.io", "latest") not in tagset(t)
-    and "0.3.1" in se and "0.3" in se,
-    "AC11 a resumed older patch of the same line still moves :v0.3 (the owner's 'always move :X.Y') but the step "
-    "fails naming the line's highest, 0.3.1: the rollback is never silent",
+    rc == 0 and tagset(t) == want("v0.3.0", "v0.3.0-fips"),
+    "AC11 a resumed older patch of the same line moves no floating tag, :v0.3 included, and the end-state check passes "
+    "with :v0.3 on 0.3.1's digest",
     "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se))
 )
+# :vX.Y moves only for the highest released version of its line, compared by numbers (0.4.10 is above 0.4.9)
+t, rc, so, se = float_run("v0.4.10", ["v0.4.9", "v0.4.9-fips", "v0.4", "v0", "latest"])
+check(rc == 0 and tagset(t) == want("v0.4.10", "v0.4.10-fips", "v0.4", "v0", "latest"),
+    "AC11 0.4.10 is higher than 0.4.9 (numbers, not text): it moves :v0.4, :v0 and :latest", "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se)))
+t, rc, so, se = float_run("v0.4.9", ["v0.4.10", "v0.4.10-fips", "v0.4", "v0", "latest"])
+check(rc == 0 and tagset(t) == want("v0.4.9", "v0.4.9-fips"),
+    "AC11 re-running 0.4.9 after 0.4.10 exists moves no floating tag, :v0.4 included, and the end-state check passes with :v0.4 on 0.4.10's digest",
+    "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se)))
+t, rc, so, se = float_run("v0.4.0", ["v0.3.5", "v0.3.5-fips", "v0.3", "v0", "latest"])
+check(rc == 0 and tagset(t) == want("v0.4.0", "v0.4.0-fips", "v0.4", "v0", "latest"),
+    "AC11 the first release of a line pushes :v0.4", "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se)))
 t, rc, so, se = float_run("v0.3.0", ["0.2.2"], env={"LS_RACE_AFTER": "9"}); got = tagset(t)
 check(
     rc == 0 and got == want("v0.3.0", "v0.3.0-fips", "v0.3", "v0", "latest"),
