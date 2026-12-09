@@ -1,5 +1,10 @@
 # Gradle and Maven behind a company proxy
 
+The cache on this page is the FosterStack Cache server your team runs. Its URL
+is the one in your [Gradle setup](gradle.md) or [Maven setup](maven.md).
+`cache.example.com`, `proxy.example.com`, port `8080`, `your-proxy-user` and
+`your-proxy-password` are placeholders: put in your own values.
+
 If your network sends web traffic through a proxy, decide first how your
 builds should reach the cache. Both routes work; pick one.
 
@@ -10,17 +15,32 @@ builds should reach the cache. Both routes work; pick one.
   needs one.
 
 Use your cache's host name as it appears in the cache URL, for example
-`cache.example.com`. Several names are separated with `|`, and `*` matches
-any characters, so `*.example.com|localhost` is valid.
+`cache.example.com`. The `nonProxyHosts` lists below separate several names
+with `|`. A `*` matches any characters, so `*.example.com|localhost` is valid.
 
 ## Gradle
 
 Gradle takes its proxy settings from Java system properties. Put them in
 `gradle.properties`, in your home folder (`~/.gradle/gradle.properties`) so
-the proxy login stays out of the project:
+the proxy login stays out of the project.
+
+### Straight to the cache
+
+Add the cache's host name to the hosts that skip the proxy. Java has one
+setting for this. Its name says http, and Java uses it for https too:
 
 ```properties
-# Through the proxy (skip these lines to go straight to the cache)
+systemProp.http.nonProxyHosts=cache.example.com|localhost
+```
+
+If the file already has this line, add the cache's host name to it, after a `|`.
+
+### Through the proxy
+
+Give Java the proxy for both http and https. Leave out the user and password
+lines if the proxy does not ask for a login:
+
+```properties
 systemProp.http.proxyHost=proxy.example.com
 systemProp.http.proxyPort=8080
 systemProp.http.proxyUser=your-proxy-user
@@ -29,11 +49,10 @@ systemProp.https.proxyHost=proxy.example.com
 systemProp.https.proxyPort=8080
 systemProp.https.proxyUser=your-proxy-user
 systemProp.https.proxyPassword=your-proxy-password
-
-# Hosts that skip the proxy. Add the cache's host name to go straight to it.
-# The name really is http: Java uses it for https too.
-systemProp.http.nonProxyHosts=cache.example.com|localhost
 ```
+
+Keep the cache's host name out of `systemProp.http.nonProxyHosts`. A host in
+that list skips the proxy.
 
 The proxy settings are separate from the cache login in
 [Gradle setup](gradle.md); you need both when both apply.
@@ -42,7 +61,10 @@ The proxy settings are separate from the cache login in
 
 Maven reads proxies from `~/.m2/settings.xml`. The build cache extension
 sends its requests through Maven's own network layer, so the same entry
-covers the cache:
+covers the cache. If the file already has a `<proxies>` section, add the
+`<proxy>` inside it rather than a second `<proxies>`.
+
+### Through the proxy
 
 ```xml
 <settings>
@@ -55,27 +77,50 @@ covers the cache:
       <port>8080</port>
       <username>your-proxy-user</username>
       <password>your-proxy-password</password>
-      <!-- Add the cache's host name to go straight to it. -->
-      <nonProxyHosts>cache.example.com|localhost</nonProxyHosts>
     </proxy>
   </proxies>
 </settings>
 ```
 
-`<protocol>` is the one in the cache URL (`https` for `https://...`). Leave out `<username>` and `<password>` if the proxy does not ask for a login.
-To go straight to the cache, keep the `<proxy>` and list the cache's host
-name in `<nonProxyHosts>`, as above. The cache login is a separate `<server>`
-entry, described in [Maven setup](maven.md).
+Set `<protocol>` to the start of your cache URL: `https` for `https://...`,
+`http` for `http://...`. Leave out `<username>` and `<password>` if the proxy
+does not ask for a login. Keep the cache's host name out of this entry's
+`<nonProxyHosts>`.
+
+### Straight to the cache
+
+Keep the `<proxy>` entry and add the cache's host name to its
+`<nonProxyHosts>`:
+
+```xml
+      <nonProxyHosts>cache.example.com|localhost</nonProxyHosts>
+```
+
+The cache login is a separate `<server>` entry, described in
+[Maven setup](maven.md).
 
 ## Check it
 
-Run `curl -s -o /dev/null -w '%{http_code}\n' -x http://proxy.example.com:8080 https://cache.example.com/healthz`
-from the build machine, adding `-U your-proxy-user:your-proxy-password` if the
-proxy asks for a login. For the straight route, use `--noproxy cache.example.com`
-instead of `-x`. `200` means that route reaches the cache.
+`/healthz` is the cache's health address. It answers `200` when the cache is
+up, and it needs no cache login. Run the command for your route from the build
+machine:
+
+```sh
+# Through the proxy. Add -U your-proxy-user:your-proxy-password if the proxy asks for a login.
+curl -s -o /dev/null -w '%{http_code}\n' -x http://proxy.example.com:8080 https://cache.example.com/healthz
+
+# Straight to the cache:
+curl -s -o /dev/null -w '%{http_code}\n' --noproxy cache.example.com https://cache.example.com/healthz
+```
+
+`200` means that route reaches the cache. `407` means the proxy wants a login:
+add `-U`, or check the user and password. `000` means no answer came back:
+check the host names and the port.
 
 ## Locked-down networks
 
 The install steps in [install.md](install.md) look up the latest version at
-`api.github.com`. If your network blocks it, allow that host or set the
-version yourself and skip the lookup.
+`api.github.com`. If your network blocks it, allow that host, or skip the
+lookup and set the version yourself. Find the newest version on the
+[releases page](https://github.com/fosterstack/cache/releases) and set it
+without the `v`, for example `VERSION=X.Y.Z`.
