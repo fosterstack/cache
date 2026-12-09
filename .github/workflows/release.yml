@@ -389,8 +389,7 @@ jobs:
   # images, checks them and creates the GitHub release. The job's Witness records are made under a throwaway key, no
   # identity token in their environment (bin/witnessed.sh).
   sign-and-publish:
-    needs: [verify, build-arm64, build-amd64, compare]
-    if: ${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+    needs: [verify, compare]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: sign
