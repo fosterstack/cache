@@ -205,6 +205,28 @@ t AC3 "make-pointer is deterministic: the same directory and digest give the sam
 t AC3 "make-pointer refuses a digest that is not sha256:<64 hex> (exit 2) and writes nothing" bash -c "rm -f '$work/mp3.json'; ! python3 -I -B '$P_VER' make-pointer --dir '$fx' --digest sha256:XYZ --out '$work/mp3.json' 2>/dev/null; test ! -e '$work/mp3.json'"
 rm -rf "$work/mpd"; cp -R "$fx" "$work/mpd"; ln -s keys "$work/mpd/linkdir"
 t AC3 "make-pointer refuses a directory holding a symlink (exit 1, names it) and writes nothing" bash -c "rm -f '$work/mp4.json'; python3 -I -B '$P_VER' make-pointer --dir '$work/mpd' --digest $D_MP --out '$work/mp4.json' >'$work/mp4.log' 2>&1; test \$? = 1 && grep -q linkdir '$work/mp4.log' && test ! -e '$work/mp4.json'"
+# make-pointer refuses a name safe_name refuses, as pack does (same message, same exit status) and writes no pointer
+mpbad() {   # mpbad LABEL NAME: $fx plus one file NAME; make-pointer and pack must refuse it alike, no pointer written
+  local n=$2 d="$work/mpb"; rm -rf "$d" "$work/mpb.json" "$work/mpb.layout"; cp -R "$fx" "$d"
+  mkdir -p "$d/$(dirname "$n")"; echo x >"$d/$n"
+  python3 -I -B "$VER" make-pointer --dir "$d" --digest "$D_MP" --out "$work/mpb.json" \
+    >/dev/null 2>"$work/mpb.mp"; local mrc=$?
+  python3 -I -B "$VER" pack --dir "$d" --layout "$work/mpb.layout" \
+    >/dev/null 2>"$work/mpb.pk"; local prc=$?
+  t AC3 "make-pointer refuses $1 with pack's exit status (2) and writes no pointer" \
+    bash -c "test $mrc = $prc && test $mrc = 2 && test ! -e '$work/mpb.json' && \
+! ls '$work'/mpb.json.tmp-* >/dev/null 2>&1"
+  t AC3 "make-pointer's refusal of $1 is pack's message, word for word" \
+    bash -c "test -s '$work/mpb.pk' && cmp '$work/mpb.mp' '$work/mpb.pk'"
+}
+mpbad "a stray dotfile (.DS_Store)" ".DS_Store"
+mpbad "a hidden file (.hidden)" ".hidden"
+mpbad "a dotfile inside a subdirectory (sub/.hidden)" "sub/.hidden"
+mpbad "a name with a space" "odd name"
+mpbad "a name with a shell character" 'a$b'
+t AC3 "make-pointer still writes the pointer for a good directory (the same bytes as before)" \
+  bash -c "rm -f '$work/mpg.json'; python3 -I -B '$P_VER' make-pointer --dir '$fx' --digest $D_MP \
+--out '$work/mpg.json' && cmp '$work/mpg.json' '$work/mp.json'"
 t AC3 "a pointer that is not JSON is refused (exit 2)" bash -c "test '$(rc)' = 2"
 reset; run python3 -I -B "$P_VER" verify --pointer "$work/none.json" --dir "$fx"
 t AC3 "a missing pointer file is refused (exit 2)" bash -c "test '$(rc)' = 2"
@@ -411,7 +433,11 @@ for p in sys.argv[1:]:
             n += 1; assert re.match(r"\s+-I\s+-B\b", m.group(1)), (p, ln)
 assert n >= 3, n
 P
-t AC9 "archive-verify.py runs no subprocess and opens no socket (hashlib, json, os, re, signal, sys only)" bash -c "! grep -Eq '^ *(import|from) +(subprocess|socket|urllib|http|ssl|shutil|tempfile|ctypes|requests)' '$VER' && grep -Eq '^import' '$VER'"
+t AC9 "archive-verify.py runs no subprocess and opens no socket (hashlib, json, os, re, shutil, signal, sys only)" \
+    bash -c "! grep -Eq '^ *(import|from) +(subprocess|socket|urllib|http|ssl|tempfile|ctypes|requests)' '$VER' \
+&& grep -Eq '^import' '$VER'"
+t AC9 "archive-verify.py has no subprocess, os.system, os.popen, os.exec* or os.spawn* text" \
+    bash -c "! grep -Eq 'subprocess|os\.(system|popen|exec|spawn)' '$VER'"
 t AC9 "no test hook: neither script mentions a test mode or a TEST_ or ARCHIVE_ variable" bash -c "! grep -v TEST-SUBST '$PUSH' '$PULL' '$VER' | grep -En 'TEST_MODE|FSCACHE_TEST|ARCHIVE_[A-Z]+|TEST_[A-Z]+'"
 t AC9 "the copy the suite runs differs from each production file ONLY in occurrences of the four fixed paths, each replaced one for one by the dispatcher of that tool (any other byte difference fails)" python3 - "$root/bin" "$CP" "$work/tools" <<'P'
 import re, sys
@@ -521,9 +547,30 @@ assert not os.path.lexists(out + ".stage"), "the stage directory was left behind
 assert not os.path.lexists(out), "a partial output was left behind"
 P
 done
-t AC6 "a SECOND signal during the cleanup does not stop it: no <out>.stage and no <out> are left" python3 - "$VER" "$work/ptr.json" "$work/layout-keep" "$work/o-sig-twice" <<'P'
+t AC6 "a SIGTERM before the stage exists keeps exit code 143: no FileNotFoundError from the cleanup" \
+  python3 - "$VER" "$work/ptr.json" "$work/layout-keep" "$work/o-nostage" <<'P'
 import importlib.util, os, signal, sys
 spec = importlib.util.spec_from_file_location("av", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+ptr, layout, out = sys.argv[2:5]
+real = os.makedirs
+def early(p, *a, **k):
+    os.kill(os.getpid(), signal.SIGTERM)   # the failure comes before the stage is made
+    return real(p, *a, **k)
+os.makedirs = early
+try:
+    m.cmd_unpack({"--pointer": ptr, "--layout": layout, "--out": out})
+except SystemExit as e:
+    assert e.code == 143, "the exit code was %r, not the signal's 143" % (e.code,)
+except FileNotFoundError:
+    raise SystemExit("the cleanup of a stage that never existed hid the real failure")
+else:
+    raise SystemExit("the signal did not stop the extraction")
+assert not os.path.lexists(out + ".stage") and not os.path.lexists(out), "something was left behind"
+P
+t AC6 "a SECOND signal during the cleanup does not stop it: no <out>.stage and no <out> are left" python3 - "$VER" "$work/ptr.json" "$work/layout-keep" "$work/o-sig-twice" <<'P'
+import importlib.util, os, signal, sys
+spec = importlib.util.spec_from_file_location("av", sys.argv[1])
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 ptr, layout, out = sys.argv[2:5]
 n = [0]; real_chmod, real_unlink = os.chmod, os.unlink
 def second(p, *a, **k):

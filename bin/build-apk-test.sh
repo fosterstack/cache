@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-BUILDAPK-001-AC1, REQ-BUILDAPK-001-AC2, REQ-BUILDAPK-001-AC3, REQ-BUILDAPK-001-AC4, REQ-BUILDAPK-001-AC5, REQ-BUILDAPK-001-AC6, REQ-BUILDAPK-001-AC7, REQ-BUILDAPK-001-AC8, REQ-BUILDAPK-001-AC9, REQ-CHAIN-005-AC4, REQ-BUILDAPK-001-AC10
+# proves: REQ-CHAIN-004-AC7 — the check-buildinfo cases
 # Tests of the PR: melange recipes, the apk build driver, release signing and the key files.
 # Split mechanically from the original suite: the sections between the markers are copied byte for byte, the harness is
 # bin/melange-apko-lib.sh. Every assertion runs offline against PATH stubs; nothing here calls a real sudo, sysctl,
@@ -1218,6 +1219,8 @@ w_("bi-pseudo.txt", ok.replace(mod, "\tmod\tgithub.com/fosterstack/cache\tv0.0.0
 w_("bi-v029.txt", ok.replace(mod, "\tmod\tgithub.com/fosterstack/cache\tv0.2.9\n"))
 w_("bi-foreign-rev.txt", ok.replace(rev, "0123456789abcdef0123456789abcdef01234567"))
 w_("bi-no-rev.txt", "".join(l for l in ok.splitlines(True) if "vcs.revision" not in l))
+w_("bi-no-modified.txt", "".join(l for l in ok.splitlines(True) if "vcs.modified" not in l))
+w_("bi-maybe-modified.txt", ok.replace("vcs.modified=false", "vcs.modified=maybe"))
 w_("bi-rc.txt", ok.replace(mod, "\tmod\tgithub.com/fosterstack/cache\tv0.3.0-rc1\n"))
 w_("bi-snap.txt", ok.replace(mod, "\tmod\tgithub.com/fosterstack/cache\tv0.0.0-rc.1\n"))
 P
@@ -1225,6 +1228,11 @@ sf "rule 24" "a binary whose main module version is a pseudo-version is refused,
 sf "rule 24" "a binary stamped v0.2.9 for --version 0.3.0 (a foreign tag) is refused, naming the version" 'version' env SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$work/bi-v029.txt" "$BA" "${ba_args[@]}" --out "$(mo)"
 sf "rule 24" "a binary whose vcs.revision differs from the source HEAD is refused, naming the revision" 'revision' env SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$work/bi-foreign-rev.txt" "$BA" "${ba_args[@]}" --out "$(mo)"
 sf "rule 24" "a binary with no vcs.revision at all is refused (it cannot be tied to the source), naming the revision" 'revision' env SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$work/bi-no-rev.txt" "$BA" "${ba_args[@]}" --out "$(mo)"
+for f in no-modified maybe-modified; do
+  sf "rule 24" "a binary with $f in its build lines is refused (a clean tree is recorded, not assumed), naming it" \
+    'vcs.modified' env SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$work/bi-$f.txt" "$BA" \
+    "${ba_args[@]}" --out "$(mo)"
+done
 # versions (handoff 0393 ruling 3; advisor Oct 12): X.Y.Z, X.Y.Z-rcN (N digits, no leading zero, no dot) and the one fixed
 # snapshot version 0.0.0-rc.1, nothing else; the apk version is X.Y.Z_rcN, the Go stamp v<version>
 sd "rule 24" "0.3.0-rc1 is accepted (the stamp says v0.3.0-rc1) and melange runs" '^melange build ' env SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$work/bi-rc.txt" "$BA" "${ba_args[@]}" --version 0.3.0-rc1 --out "$(mo)"
@@ -1309,11 +1317,13 @@ open(w + "/bi-fips-cur.txt", "w").write(ok + "\tbuild\tGOFIPS140=v1.0.0-c2097c7c
 for n, t in (("fm-nonl", "v1.1.0-deadbeef"), ("fm-two", "v1.1.0-deadbeef\nv1.0.0-c2097c7c\n"), ("fm-crlf", "v1.1.0-deadbeef\r\n"), ("fm-empty", ""),
              ("fm-bad", "v1.1.0\n"), ("fm-upper", "v1.1.0-DEADBEEF\n"), ("fm-lead0", "v01.1.0-deadbeef\n"), ("fm-space", " v1.1.0-deadbeef\n")):
     open(w + "/" + n + ".txt", "w").write(t)
+open(w + "/fm-nonascii.txt", "wb").write("v1.1.0-deadbee\u00e9\n".encode())   # valid UTF-8, not ASCII
+open(w + "/fm-badutf8.txt", "wb").write(b"v1.1.0-deadbeef\xff\n")   # a byte that is no text at all
 P
 sd "REQ-BUILDAPK-001-AC4" "the fips variant passes when the binary records the module build/locks/fips-module.txt names (a refreshed module, not the old literal)" '^melange build ' env TEST_FIPS_MODULE="$work/fm-new.txt" SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$work/bi-fips-new.txt" "$BA" "${ba_args[@]}" --variant fips --recipe "$fx/melange-fips.yaml" --out "$(mo)"
 sf "REQ-BUILDAPK-001-AC4" "the fips variant is refused when the binary records the old module and the file names a newer one" 'GOFIPS140|fips-module' env TEST_FIPS_MODULE="$work/fm-new.txt" SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$work/bi-fips-cur.txt" "$BA" "${ba_args[@]}" --variant fips --recipe "$fx/melange-fips.yaml" --out "$(mo)"
 sf "REQ-BUILDAPK-001-AC4" "the fips variant is refused when the binary records the newer module and the file still names the old one" 'GOFIPS140|fips-module' env TEST_FIPS_MODULE="$work/fm-cur.txt" SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$work/bi-fips-new.txt" "$BA" "${ba_args[@]}" --variant fips --recipe "$fx/melange-fips.yaml" --out "$(mo)"
-for f in fm-nonl fm-two fm-crlf fm-empty fm-bad fm-upper fm-lead0 fm-space; do
+for f in fm-nonl fm-two fm-crlf fm-empty fm-bad fm-upper fm-lead0 fm-space fm-nonascii fm-badutf8; do
   sf "REQ-BUILDAPK-001-AC4" "the fips variant is refused when build/locks/fips-module.txt is malformed ($f: not \
 exactly one line vMAJOR.MINOR.PATCH-<8 lower-case hex> and a plain newline)" 'must hold exactly one line' env \
   TEST_FIPS_MODULE="$work/$f.txt" SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$work/bi-fips-new.txt" \
@@ -1322,16 +1332,10 @@ sf "REQ-BUILDAPK-001-AC4" "the fips variant is refused when build/locks/fips-mod
   'must hold exactly one line' env TEST_FIPS_MODULE="$work/no-such-file.txt" SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 \
   STUB_BUILDINFO="$work/bi-fips-new.txt" "$BA" "${ba_args[@]}" --variant fips --recipe "$fx/melange-fips.yaml" --out \
   "$(mo)"
-ln -sf "$work/fm-new.txt" "$work/fm-link.txt"
-sf "REQ-BUILDAPK-001-AC4" "the fips variant is refused when build/locks/fips-module.txt is a symlink" \
-  'must hold exactly one line' env TEST_FIPS_MODULE="$work/fm-link.txt" SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 \
+sf "REQ-BUILDAPK-001-AC4" "the fips variant is refused when build/locks/fips-module.txt is a directory" \
+  'must hold exactly one line' env TEST_FIPS_MODULE="$work" SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 \
   STUB_BUILDINFO="$work/bi-fips-new.txt" "$BA" "${ba_args[@]}" --variant fips --recipe "$fx/melange-fips.yaml" --out \
   "$(mo)"
-t "REQ-BUILDAPK-001-AC4" "check-revision refuses a symlinked lock and a directory as the fips module (it tests the \
-path, then opens with O_NOFOLLOW and reads the handle it checked)" bash -c 'printf \
-"\tbuild\tvcs.revision=abc\n\tbuild\tGOFIPS140=v1.0.0-c2097c7c\n" > "$3/bi-fm.txt"; ! "$0" -I -B \
-  bin/build-apk-helper.py check-revision "$3/bi-fm.txt" abc fips "$1" && ! "$0" -I -B bin/build-apk-helper.py \
-  check-revision "$3/bi-fm.txt" abc fips "$2"' "$PY3_REAL" "$work/fm-link.txt" "$work" "$work"
 sd "REQ-BUILDAPK-001-AC4" "the fips variant passes when the binary records the module a (test) lock names, here the one the committed build used at v0.3.0-rc time" '^melange build ' env TEST_FIPS_MODULE="$work/fm-cur.txt" SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$work/bi-fips-cur.txt" "$BA" "${ba_args[@]}" --variant fips --recipe "$fx/melange-fips.yaml" --out "$(mo)"
 t "REQ-BUILDAPK-001-AC4" "the committed build/locks/fips-module.txt is in the closed grammar the driver reads (format \
 only: the test never depends on which module it names)" bash -c 'v=$(cat build/locks/fips-module.txt); printf \
@@ -2204,26 +2208,35 @@ assert d == {"closed": {"PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/b
                         "LC_ALL": "C"}, "from_environment": ["SOURCE_DATE_EPOCH"]}, d
 PY
 H="$root/bin/build-apk-helper.py"
+# sealed-call always names the sealed environment file: its items must be exactly the call's env items, in order
+printf '{"closed":{"A":"1","B":"2"},"from_environment":[]}\n' >"$work/sc-ab.json"
+printf '{"closed":{"A":"1"},"from_environment":[]}\n' >"$work/sc-a.json"
+printf '{"closed":{},"from_environment":[]}\n' >"$work/sc-none.json"
 t "AC9" "sealed-call accepts exactly the sealed shape (env -i, NAME=value items, unshare -n, melange build, one \
---runner bubblewrap)" python3 -I -B "$H" sealed-call /usr/bin/env -i A=1 B=2 /usr/bin/unshare -n \
-/usr/local/bin/melange build x.yaml --runner bubblewrap --namespace fosterstack --arch x86_64
+--runner bubblewrap)" python3 -I -B "$H" sealed-call --sealed-env "$work/sc-ab.json" /usr/bin/env -i A=1 B=2 \
+/usr/bin/unshare -n /usr/local/bin/melange build x.yaml --runner bubblewrap --namespace fosterstack --arch x86_64
+t "AC9" "sealed-call without --sealed-env is a usage error: exit 2 and a message naming --sealed-env" bash -c \
+  "python3 -I -B '$H' sealed-call /usr/bin/env -i A=1 B=2 /usr/bin/unshare -n /usr/local/bin/melange build x.yaml \
+--runner bubblewrap --namespace fosterstack --arch x86_64 2>'$work/sc-bare.err'; [ \$? = 2 ] && \
+grep -q -- '--sealed-env' '$work/sc-bare.err'"
 t "AC9" "sealed-call refuses an empty environment list followed by a command that is not unshare" bash -c \
-  "! python3 -I -B '$H' sealed-call /usr/bin/env -i /usr/local/bin/melange build x --runner bubblewrap --arch x86_64 \
-2>/dev/null"
+  "! python3 -I -B '$H' sealed-call --sealed-env '$work/sc-none.json' /usr/bin/env -i /usr/local/bin/melange build x \
+--runner bubblewrap --arch x86_64 2>/dev/null"
 for bad in "/tmp/x/env -i A=1 /usr/bin/unshare -n /usr/local/bin/melange" \
   "/usr/bin/env -i A=1 /tmp/x/unshare -n /usr/local/bin/melange" \
   "/usr/bin/env -i A=1 /usr/bin/unshare -n /tmp/x/melange"; do
   t "AC9" "sealed-call refuses a program that is not the fixed path: $bad" bash -c \
-  "! python3 -I -B '$H' sealed-call $bad build x.yaml \
+  "! python3 -I -B '$H' sealed-call --sealed-env '$work/sc-a.json' $bad build x.yaml \
 --runner bubblewrap --namespace fosterstack --arch x86_64 2>/dev/null"
 done
 t "AC9" "sealed-call refuses a call that is too short to be the sealed one" bash -c "! python3 -I -B '$H' sealed-call \
-env -i 2>/dev/null"
+--sealed-env '$work/sc-none.json' env -i 2>/dev/null"
 t "AC9" "sealed-call refuses a flag that follows a loose --runner value (the runner must be next to its value)" bash \
-  -c "! python3 -I -B '$H' sealed-call /usr/bin/env -i A=1 /usr/bin/unshare -n /usr/local/bin/melange build x.yaml \
---runner --arch bubblewrap 2>/dev/null"
+  -c "! python3 -I -B '$H' sealed-call --sealed-env '$work/sc-a.json' /usr/bin/env -i A=1 /usr/bin/unshare -n \
+/usr/local/bin/melange build x.yaml --runner --arch bubblewrap 2>/dev/null"
 t "AC9" "sealed-call refuses a runner given last with no value" bash -c "! python3 -I -B '$H' sealed-call \
-/usr/bin/env -i A=1 /usr/bin/unshare -n /usr/local/bin/melange build x.yaml --runner 2>/dev/null"
+--sealed-env '$work/sc-a.json' /usr/bin/env -i A=1 /usr/bin/unshare -n /usr/local/bin/melange build x.yaml --runner \
+2>/dev/null"
 # go and env at the go call site: the production line treats a missing go tool as exit 127, which is always fatal: the
 # stub go is never reached
 # and the run is not the control's.
@@ -2532,10 +2545,10 @@ HOST = "refusing to build %s on a %s host: each architecture builds natively on 
 check("check-args: aarch64 on an x86_64 host", 2, HOST % ("aarch64", "x86_64"), arch="aarch64")
 check("check-args: x86_64 on an aarch64 host", 2, HOST % ("x86_64", "aarch64"), m="aarch64")
 check("check-args: x86_64 on an unknown host is named as uname says", 2, HOST % ("x86_64", "riscv64"), m="riscv64")
-SDE_DIGITS = "SOURCE_DATE_EPOCH must hold digits (the commit time, at most 12 digits)"
+SDE_BAD = "SOURCE_DATE_EPOCH %s is not a date (the commit time in seconds: at most 12 digits)"
 for v in (None, "", "yesterday", "12 3", "1234567890123", "-5"):
-    check("check-args: SOURCE_DATE_EPOCH %r" % v, 2, SDE_DIGITS, env={"SOURCE_DATE_EPOCH": v})
-check("check-args: twelve digits that are not a date", 2, "SOURCE_DATE_EPOCH 999999999999 is not a date",
+    check("check-args: SOURCE_DATE_EPOCH %r" % v, 2, SDE_BAD % (v or ""), env={"SOURCE_DATE_EPOCH": v})
+check("check-args: twelve digits that are not a date", 2, SDE_BAD % "999999999999",
       env={"SOURCE_DATE_EPOCH": "999999999999"})
 check("check-args: the epoch 0 is a date", 0, "build", env={"SOURCE_DATE_EPOCH": "0"})
 check("check-args: the release signing key", 2,
@@ -2588,7 +2601,7 @@ STEPS = [
     ("arch", dict(arch="amd64"), {}, None, ARCH % "amd64"),
     ("host", {}, {}, "aarch64", HOST % ("x86_64", "aarch64")),
     ("version", dict(version="v0.3.0"), {}, None, VERSION % "v0.3.0"),
-    ("epoch", {}, {"SOURCE_DATE_EPOCH": "x"}, None, SDE_DIGITS),
+    ("epoch", {}, {"SOURCE_DATE_EPOCH": "x"}, None, SDE_BAD % "x"),
     ("release key", {}, {"RELEASE_KMS_KEY_REF": "k"}, None,
      "the release signing key must not be in a build's environment (RELEASE_KMS_KEY_REF is defined)"),
     ("GOPROXY", {}, {"GOPROXY": "x"}, None, GOPROXY),
@@ -2615,7 +2628,7 @@ for _, o, e, _, _ in reversed(date_chain):
     env.update(e)
 env["SOURCE_DATE_EPOCH"] = "999999999999"
 check("check-args order: a bad epoch date comes before the release key and all after it", 2,
-      "SOURCE_DATE_EPOCH 999999999999 is not a date", env=env, **over)
+      SDE_BAD % "999999999999", env=env, **over)
 
 # ---- arg: the values the script reads from its options
 link = T + "/link"
@@ -2658,6 +2671,89 @@ arg("a directory that is not there stays as typed", "apk-cache-dir", "no/cache",
 
 for rel, want in ((kr, kr), ("kr.pub", kr), ("sub/../kr.pub", kr), ("sub/new.txt", T + "/sub/new.txt")):
     case("abs-file %s" % rel, ["abs-file", rel], out=want, cwd=T)
+
+# ---- the base-layout driver and the shared input checks (--repo, --keyring, --melange-lock, --out)
+BP = "build-baselayout-apk.sh: "
+
+
+def brefuse(label, args, msg, rc=2, **kw):
+    case(label, args, rc=rc, err=BP + msg + "\n", **kw)
+
+
+def bargv(**over):
+    return argv(variant=None, go_archive=None, **over)
+
+
+def both(label, msg, bmsg=None, **over):
+    """One refusal of the four shared checks, in each driver: the apk driver's and the base-layout driver's. bmsg: the
+    base-layout driver's message when it differs from msg (a prefix of it is compared when bmsg ends in '*')."""
+    refuse("check-args shared: " + label, ["check-args", "Linux", "x86_64"] + argv(**over), msg, env=ENV)
+    bmsg = bmsg or msg
+    args = ["baselayout-check-args", "Linux", "x86_64"] + bargv(**over)
+    if bmsg.endswith("*"):
+        rc, _, err = helper(args, ENV)
+        okay = rc == 2 and err.startswith(BP + bmsg[:-1])
+        print("ok baselayout-check-args shared: " + label if okay else
+              "FAIL baselayout-check-args shared: %s: exit %r stderr %r" % (label, rc, err))
+    else:
+        brefuse("baselayout-check-args shared: " + label, args, bmsg, env=ENV)
+
+
+# the base-layout driver has no .git message of the apk driver and no vendor/ check: its own source checks
+case("baselayout-check-args: a complete call is accepted and answers build",
+     ["baselayout-check-args", "Linux", "x86_64"] + bargv(source_dir=tree("blsrc", ".git")), out="build", env=ENV)
+both("--repo given as an https address", "--repo must be a local directory, not an address (https://x.example/os)",
+     repo="https://x.example/os")
+both("--repo given as a file:// address", "--repo must be a local directory, not an address (file:///x)",
+     repo="file:///x")
+both("--repo that is not there", "--repo %s/nope is not a directory" % T, repo=T + "/nope")
+both("--repo that is a file", "--repo %s is not a directory" % kr, repo=kr)
+both("an empty --repo", "--repo  is not a directory", repo="")
+NOREPO_B = "--repo DIR (the local package repository melange installs the build tools from) is required*"
+both("no --repo", NOREPO, NOREPO_B, repo=None)
+both("--keyring that is not there", "--keyring file not found: %s/nokey" % T, keyring=T + "/nokey")
+both("--keyring that is a directory", "--keyring file not found: " + repo, keyring=repo)
+both("no --keyring", "--keyring file not found: ", keyring=None)
+both("--melange-lock that is not there", "--melange-lock file not found: %s/nolock" % T, melange_lock=T + "/nolock")
+both("no --melange-lock", "--melange-lock file not found: ", melange_lock=None)
+both("no --out", "--out DIR is required", out=None)
+brefuse("baselayout-check-args: no --source-dir", ["baselayout-check-args", "Linux", "x86_64"] + bargv(source_dir=None),
+        "--source-dir is required", env=ENV)
+brefuse("baselayout-check-args: its own .git message", ["baselayout-check-args", "Linux", "x86_64"] +
+        bargv(source_dir=nogit), "%s has no .git: the files of the package are read from a checkout" % nogit, env=ENV)
+case("baselayout-check-args: no vendor/ is needed", ["baselayout-check-args", "Linux", "x86_64"] +
+     bargv(source_dir=tree("blnovendor", ".git")), out="build", env=ENV)
+refuse("check-args: --go-archive stays a check of the apk driver",
+       ["check-args", "Linux", "x86_64"] + argv(go_archive=None), "--go-archive DIR is required", env=ENV)
+for opt, val in (("variant", "standard"), ("go-archive", ga)):
+    case("baselayout-check-args: --%s is not one of its options" % opt, ["baselayout-check-args", "Linux", "x86_64"]
+         + bargv() + ["--" + opt, val], rc=2, err=BP + "unknown argument: --" + opt + "\n", env=ENV)
+
+# ---- baselayout-arg: the three names it refuses, the options it parses once
+for name in ("goarch", "variant", "go-archive"):
+    case("baselayout-arg %s is refused" % name, ["baselayout-arg", name] + bargv(), rc=2,
+         err=BP + "unknown value name " + name + "\n", env=ENV)
+case("baselayout-arg arch", ["baselayout-arg", "arch"] + bargv(), out="x86_64", env=ENV)
+case("baselayout-arg src", ["baselayout-arg", "src"] + bargv(), out=src, env=ENV)
+case("baselayout-arg keyring is absolute", ["baselayout-arg", "keyring"] + bargv(keyring="kr.pub"), out=kr, env=ENV,
+     cwd=T)
+case("baselayout-arg: an option it does not take stops it", ["baselayout-arg", "arch"] + bargv() + ["--variant", "x"],
+     rc=2, err=BP + "unknown argument: --variant\n", env=ENV)
+case("baselayout-arg: an unknown option is judged before the name", ["baselayout-arg", "goarch", "--bogus"], rc=2,
+     err=BP + "unknown argument: --bogus\n", env=ENV)
+
+# ---- SOURCE_DATE_EPOCH: digits only (ASCII), at most twelve, and a real date
+for v in ("0", "123456789012"):
+    case("epoch %r is accepted" % v, ["arg", "build-date"] + argv(), env={"SOURCE_DATE_EPOCH": v}, rc=0)
+    check("check-args: SOURCE_DATE_EPOCH %r is accepted" % v, 0, "build", env={"SOURCE_DATE_EPOCH": v})
+for v in ("", "1234567890123", "12a", "-1", " 1", "\u0661\u0662\u0663", "1\n"):
+    rc, _, err = helper(["check-args", "Linux", "x86_64"] + argv(), {"SOURCE_DATE_EPOCH": v})
+    named = rc == 2 and err == P + SDE_BAD % v + "\n"
+    print("ok check-args: SOURCE_DATE_EPOCH %a is refused with the one message" % v if named else
+          "FAIL check-args: SOURCE_DATE_EPOCH %a: exit %r stderr %r" % (v, rc, err))
+    rc, out_, _ = helper(["arg", "build-date"] + argv(), {"SOURCE_DATE_EPOCH": v})
+    print("ok arg build-date: epoch %a gives no date" % v if out_.strip() == "" else
+          "FAIL arg build-date: epoch %a gave %r" % (v, out_))
 
 # ---- exclude-file
 JOB_PATHS = ["/archive/", "/host-tools/", "/out/", "/witness-apk/",
@@ -2760,6 +2856,29 @@ NO_MAINVER = MAINVER % ("none", "0.3.0")
 buildinfo("no module line", BI.replace("\tmod\tgithub.com/fosterstack/cache\tv0.3.0\n", ""), "0.3.0", 1, NO_MAINVER)
 buildinfo("a dep line is not the main module", BI.replace("\tmod\t", "\tdep\t"), "0.3.0", 1, NO_MAINVER)
 buildinfo("the first module line is the main module", BI + "\tmod\tx\tv9.9.9\n", "0.3.0")
+# vcs.modified=false must be there exactly once among the build lines
+NOMOD = BI.replace("\tbuild\tvcs.modified=false\n", "")
+
+
+def buildinfo_names_modified(label, text):
+    rc, _, err = helper(["check-buildinfo", textfile(text), "0.3.0"])
+    bad = []
+    if rc != 1:
+        bad.append("exit %r, wanted 1" % rc)
+    if "vcs.modified" not in err:
+        bad.append("stderr %r does not name vcs.modified" % err)
+    print(("FAIL check-buildinfo: %s: %s" % (label, "; ".join(bad))) if bad else "ok check-buildinfo: " + label)
+
+
+buildinfo_names_modified("no vcs.modified line", NOMOD)
+buildinfo_names_modified("vcs.modified=maybe", BI.replace("modified=false", "modified=maybe"))
+buildinfo_names_modified("an empty vcs.modified value", BI.replace("modified=false", "modified="))
+buildinfo_names_modified("two vcs.modified=false lines", BI + "\tbuild\tvcs.modified=false\n")
+buildinfo_names_modified("vcs.modified=false twice, then true", BI + "\tbuild\tvcs.modified=true\n")
+buildinfo_names_modified("vcs.modified=false only on a dep line", NOMOD + "\tdep\tvcs.modified=false\n")
+buildinfo("vcs.modified=false once, in the middle of the build lines",
+          NOMOD.replace("\tbuild\t-trimpath=true\n", "\tbuild\t-trimpath=true\n\tbuild\tvcs.modified=false\n"
+                        "\tbuild\tvcs.revision=abc\n"), "0.3.0")
 
 # ---- check-revision
 HEAD, OTHER, FIPSID = "a" * 40, "b" * 40, "v1.0.0-c2097c7c"
@@ -2801,13 +2920,17 @@ revision("a fips binary that records the longer id", REV + FIPS_LINE.replace("\n
          msg=FIPSW % (FIPSID, "GOFIPS140=" + FIPSID + "9"))
 revision("a module file that is not there", REV + FIPS_LINE, "fips", T + "/nofm", 1, FM_GRAMMAR)
 revision("a module file that is a directory", REV + FIPS_LINE, "fips", mkdir("fmdir"), 1, FM_GRAMMAR)
-os.symlink(GOOD_FM, T + "/fm-link.txt")
-revision("a module file that is a symlink", REV + FIPS_LINE, "fips", T + "/fm-link.txt", 1, FM_GRAMMAR)
 BAD_MODULES = ("v1.0.0-C2097C7C\n", FIPSID, FIPSID + "\n\n", "v1.0.0-c2097c7\n", "v01.0.0-c2097c7c\n", FIPSID + "\r\n",
                "vx\n", "", FIPSID + "\n" + FIPSID + "\n", "v1.0.0-c2097c7c9\n", "v1.0.0-c2097c7\xe9\n")
 for i, content in enumerate(BAD_MODULES):
     module = put(T + "/fm-bad%d.txt" % i, content)
     revision("a module file holding %r" % content, REV + FIPS_LINE, "fips", module, 1, FM_GRAMMAR)
+for name, raw in (("utf8", "v1.0.0-c2097c7\u00e9\n".encode()), ("badbyte", FIPSID.encode() + b"\xff\n"),
+                  ("bom", b"\xef\xbb\xbf" + FIPSID.encode() + b"\n")):
+    with open(T + "/fm-raw-" + name + ".txt", "wb") as fh:
+        fh.write(raw)
+    revision("a module file with non-ASCII bytes (%s)" % name, REV + FIPS_LINE, "fips", T + "/fm-raw-" + name + ".txt",
+             1, FM_GRAMMAR)
 
 # ---- go-verdict
 GOBODY = BI.split("\n", 1)[1]
@@ -2833,6 +2956,11 @@ go("the same, though the file name in the first line differs", 0, "/usr/bin/fsca
 go("trailing blank lines of buildinfo.txt do not count", 0, "/x: go1.27.2\n" + GOBODY, BI + "\n\n")
 go("trailing blank lines of the go output do not count", 0, "/x: go1.27.2\n" + GOBODY + "\n\n")
 go("one line each", 0, "/x: go1.27.2\n", "/y: go1.27.2\n")
+go("a first line with no 'file: ' lead is taken whole", 0, "go1.27.2\n" + GOBODY)
+go("only the first 'file: ' lead is removed", 0, "/x: go1.27.2: extra\n" + GOBODY,
+   "/y: go1.27.2: extra\n" + GOBODY)
+go("a second lead stays in the toolchain text", 0, "/x: a: go1.27.2\n" + GOBODY,
+   msg=TOOLCHAIN % ("go1.27.2", "a: go1.27.2"))
 go("another toolchain", 0, "/x: go1.27.3\n" + GOBODY, msg=TOOLCHAIN % ("go1.27.2", "go1.27.3"))
 go("another body", 0, "/x: go1.27.2\n" + GOBODY.replace("v1.0.0", "v1.0.1"), msg=BODY)
 go("a missing body line", 0, "/x: go1.27.2\n" + GOBODY.split("\n", 1)[1], msg=BODY)

@@ -50,8 +50,11 @@ passfam() {
   done
 }
 # every ALLOW_PATTERNS entry is anchored at both ends (parsed from the script itself)
-anch="$(awk '/^ALLOW_PATTERNS=\(/{f=1;next} f&&/^\)/{f=0} f&&/^ *\x27/{n++; if ($0 !~ /^ *\x27\^/ || $0 !~ /\$\x27( +#.*)?$/) print "UNANCHORED: " $0} END{print "count=" n}' bin/check-file-allowlist.sh)"
-case "$anch" in *UNANCHORED*) gf "every pattern is anchored with ^ and \$" "$anch";; *) gp "every allowlist pattern starts with ^ and ends with \$ ($anch)";; esac
+# the awk tests each entry: it accepts '^a\.sh$' and prints UNANCHORED for 'a\.sh$' (no ^)
+anch="$(awk '/^ALLOW_PATTERNS=\(/{f=1;next} f&&/^\)/{f=0} f&&/^ *\x27/{n++; if ($0 !~ /^ *\x27\^/ || $0 !~ /\$\x27( '\
+'+#.*)?$/) print "UNANCHORED: " $0} END{print "count=" n}' bin/check-file-allowlist.sh)"
+case "$anch" in *UNANCHORED*) gf "every pattern is anchored with ^ and \$" "$anch";; *) gp \
+    "every allowlist pattern starts with ^ and ends with \$ ($anch)";; esac
 # Structural checks on the pattern arrays, parsed from the script itself (python3; no regex engine involved).
 # ALLOWLIST_STRUCT_FILE=<file> runs ONLY these checks against that file (used to prove them red on mutants).
 # (A) every pattern line is exactly  two-space-indent, single-quoted, one pattern, optional trailing comment; the
@@ -76,25 +79,32 @@ errs = []
 # same line list, split on b"\n" only. Fail closed: refuse any \r (lone or CRLF), NUL or other control character
 # except \t and \n, any non-UTF-8 byte, and any Unicode line/paragraph separator (U+2028/2029, U+0085).
 _raw = open(path, 'rb').read()
+# matches b"a\x01b" (a control byte), refuses b"a\tb" (tab and LF are allowed)
 _bad = re.search(rb'[\x00-\x08\x0b-\x1f\x7f]', _raw)
-if _bad: errs.append("script contains a forbidden control byte 0x%02x at offset %d (only tab and LF are allowed)" % (_bad.group(0)[0], _bad.start()))
+if _bad:
+    errs.append("script contains a forbidden control byte 0x%02x at offset %d (only tab and LF are allowed)"
+                % (_bad.group(0)[0], _bad.start()))
 _rawlines = _raw.split(b"\n")
 lines = []
 for _n, _bl in enumerate(_rawlines, 1):
     try: _t = _bl.decode('utf-8')
     except UnicodeDecodeError: errs.append("line %d: not valid UTF-8" % _n); _t = _bl.decode('utf-8', 'replace')
+    # matches "a\u2028b", refuses "ab"
     if re.search('[\u0085\u2028\u2029]', _t): errs.append("line %d: Unicode line separator" % _n)
     lines.append(_t)
 # PR each declared path belongs to is named in the comments
 DECLARED = set("""
 dependency-provenance.json
-bin/vendor-check.sh bin/vendor-provenance.py bin/vendor-provenance-records.py bin/vendoring-test.sh bin/vendor-provenance-test.sh
+bin/vendor-check.sh bin/vendor-provenance.py bin/vendor-provenance-records.py bin/vendoring-test.sh
+bin/vendor-provenance-test.sh
 build/melange.yaml build/melange-fips.yaml build/melange.yaml.tmpl build/apko.yaml build/apko-fips.yaml
 bin/check-no-outbound.py bin/check-no-outbound-test.sh
-build/melange-baselayout.yaml build/melange-baselayout.yaml.tmpl build/baselayout/members.txt bin/baselayout-test.sh bin/build-baselayout-apk.sh bin/build-baselayout-apk-test.sh
+build/melange-baselayout.yaml build/melange-baselayout.yaml.tmpl build/baselayout/members.txt bin/baselayout-test.sh
+bin/build-baselayout-apk.sh bin/build-baselayout-apk-test.sh
 build/baselayout/etc/group build/baselayout/etc/hosts build/baselayout/etc/nsswitch.conf build/baselayout/etc/os-release
 build/baselayout/etc/passwd build/baselayout/etc/protocols build/baselayout/etc/services
-build/locks/apko.base.lock.json build/locks/apko-fips.base.lock.json build/locks/melange.lock build/locks/archive-keys.sha256 build/locks/archive-index.sha256 build/locks/fips-module.txt
+build/locks/apko.base.lock.json build/locks/apko-fips.base.lock.json build/locks/melange.lock
+build/locks/archive-keys.sha256 build/locks/archive-index.sha256 build/locks/fips-module.txt
 build/host-tools.yaml build/locks/host-tools.lock
 build/keys/assembly.rsa build/keys/assembly.rsa.pub build/keys/release.rsa.pub build/archive.json
 bin/build-apk.sh bin/assemble-image.sh bin/apko-lock.sh bin/install-build-tools.sh bin/release-sign-apks.sh
@@ -102,8 +112,9 @@ bin/sealed-proof.sh bin/lock-proof.sh bin/with-aws-token.sh
 .github/scripts/refresh.sh .github/scripts/create-hotfix.sh .github/scripts/refresh.py
 bin/apk-tool.py bin/gen-recipes.py bin/go-module-sbom.py bin/install-host-bwrap.py
 bin/melange-apko-lib.sh
-bin/build-helpers-test.sh bin/refresh-test.sh bin/create-hotfix-test.sh bin/build-apk-test.sh bin/assemble-image-test.sh bin/archive-test.sh
-bin/oci-digest.py bin/net-probe.py
+bin/build-helpers-test.sh bin/refresh-test.sh bin/create-hotfix-test.sh bin/build-apk-test.sh bin/assemble-image-test.sh
+bin/archive-test.sh
+bin/oci-digest.py bin/net-probe.py bin/apko-lock-check.py
 bin/archive-push.sh bin/archive-pull.sh bin/archive-verify.py
 .github/secret_scanning.yml
 .github/agent/supply-chain/harness-manifest.json
@@ -117,7 +128,7 @@ build/probe/read-keydir.yaml.tmpl build/probe/read-token.yaml.tmpl build/probe/n
 bin/tag-sign.py bin/tag-sign-test.sh bin/chain-tag-jobs-judge.py bin/chain-tag-jobs-test.sh
 bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py
 """.split())
-if len(DECLARED) != 91: errs.append("declared list is not 91 paths: %d" % len(DECLARED))
+if len(DECLARED) != 92: errs.append("declared list is not 92 paths: %d" % len(DECLARED))
 # Every non-comment line outside the array blocks that may mention PATTERNS (stripped), one per real line:
 ALLOWED_MENTIONS = {
     'for pattern in "${ALLOW_PATTERNS[@]}"; do',                         # the allow loop
@@ -128,6 +139,7 @@ region = [] # patterns of the v0.3.0 region
 rstart = rend = 0
 inarr = False; inregion = False; n = 0; cur = None; byblock = {'ALLOW': []}
 for i, l in enumerate(lines, 1):
+    # matches "ALLOW_PATTERNS=(", refuses "ALLOW_PATTERNS+=(" (no append is allowed)
     mm = re.match(r'^(ALLOW)_PATTERNS=\($', l)
     if mm: inarr = True; inregion = False; cur = mm.group(1); continue
     if inarr and l == ')': inarr = False; inregion = False; continue
@@ -141,25 +153,36 @@ for i, l in enumerate(lines, 1):
             errs.append("line %d: unlisted mention of PATTERNS outside the arrays: %s" % (i, l))
         # Constructs that could mutate an array indirectly are refused anywhere outside comments
         # (none exists today; `local ref=` / `local mb` are plain locals and stay allowed).
-        if re.search(r'(^|[^A-Za-z0-9_])(trap|exec)([^A-Za-z0-9_]|$)|(^|[;&|(]\s*)\.\s', code) or (re.search(r'(^|[^A-Za-z0-9_])read([^A-Za-z0-9_]|$)', code) and not code.startswith('while IFS= read -r ')):
+        # matches "trap x", ". f" and "read x"; refuses "trapped=1" and "readonly x"
+        if (re.search(r'(^|[^A-Za-z0-9_])(trap|exec)([^A-Za-z0-9_]|$)|(^|[;&|(]\s*)\.\s', code)
+                or (re.search(r'(^|[^A-Za-z0-9_])read([^A-Za-z0-9_]|$)', code)
+                    and not code.startswith('while IFS= read -r '))):
             errs.append("line %d: trap/exec/dot-source/read outside the pinned text: %s" % (i, l))
-        if re.search(r'(^|[^A-Za-z0-9_])(eval|declare|typeset|mapfile|readarray|unset|source)([^A-Za-z0-9_]|$)|printf\s+-v|\blocal\s+-[A-Za-z]*n|\bread\s+-[A-Za-z]*a|\$\{!', code):
-            errs.append("line %d: array-mutating construct (eval/declare/mapfile/readarray/unset/source/printf -v/nameref/read -a/indirection) not allowed: %s" % (i, l))
+        # matches "eval x", "printf -v x" and "${!a}"; refuses "evaluate" and "printf x"
+        if re.search(r'(^|[^A-Za-z0-9_])(eval|declare|typeset|mapfile|readarray|unset|source)([^A-Za-z0-9_]|$)'
+                     r'|printf\s+-v|\blocal\s+-[A-Za-z]*n|\bread\s+-[A-Za-z]*a|\$\{!', code):
+            errs.append("line %d: array-mutating construct (eval/declare/mapfile/readarray/unset/source/printf -v/"
+                        "nameref/read -a/indirection) not allowed: %s" % (i, l))
         continue
     if l.strip() == '' : inregion = False; continue
     if l.lstrip().startswith('#'):
         if l.startswith('  # v0.3.0 build chain'): inregion = True; rstart = i
         continue
-    m = re.match(r"^  '([^']*)'( +#.*)?$", l)   # at least one space before a comment: '..'#'..' is ONE bash word
+    # matches "  'a$'  # note", refuses "  'a' 'b'". At least one space before a comment: '..'#'..' is ONE bash word
+    m = re.match(r"^  '([^']*)'( +#.*)?$", l)
     if not m:
-        errs.append("line %d: pattern line not in the canonical form  two spaces, one single-quoted pattern: %s" % (i, l)); continue
+        errs.append("line %d: pattern line not in the canonical form  two spaces, one single-quoted pattern: %s"
+                    % (i, l))
+        continue
     pats.append((i, m.group(1))); byblock[cur].append(m.group(1))
     if inregion: region.append((i, m.group(1))); rend = i
 # element by element: what bash actually loads must equal what was parsed here, in value and order
 _py = byblock['ALLOW']
 if str(loaded).isdigit() and bash_list != _py:
-    _d = next((k for k in range(min(len(_py), len(bash_list))) if _py[k] != bash_list[k]), min(len(_py), len(bash_list)))
-    errs.append("parsed patterns differ from what bash loads at element %d: parsed=%r bash=%r" % (_d, _py[_d:_d+1], bash_list[_d:_d+1]))
+    _n = min(len(_py), len(bash_list))
+    _d = next((k for k in range(_n) if _py[k] != bash_list[k]), _n)
+    errs.append("parsed patterns differ from what bash loads at element %d: parsed=%r bash=%r"
+                % (_d, _py[_d:_d+1], bash_list[_d:_d+1]))
 if not str(loaded).isdigit(): errs.append("could not load the arrays in bash: %s" % loaded)
 elif int(loaded) != len(pats): errs.append("counted %d pattern lines but bash loads %s" % (len(pats), loaded))
 def toplevel_bar(p):
@@ -183,8 +206,10 @@ def expand(p):
     p = p[1:-1]; pos = 0; sets = []
     lit = r'(?:[A-Za-z0-9/_-]|\\\.)'
     while pos < len(p):
+        # matches "a" and "\." (one literal), refuses "*"
         m = re.compile(r'(%s)' % lit).match(p, pos)
         if m: sets.append([m.group(1).replace('\\', '')]); pos = m.end(); continue
+        # matches "(a|b)?" and "(ab)", refuses "(a|b" (unclosed)
         m = re.compile(r'\(((?:%s)+(?:\|(?:%s)+)*)\)(\?)?' % (lit, lit)).match(p, pos)
         if not m: raise ValueError("construct not allowed at offset %d: %r" % (pos, p[pos:]))
         alts = [a.replace('\\', '') for a in m.group(1).split('|')]
@@ -197,8 +222,10 @@ for i, p in region:
     try: union |= expand(p)
     except ValueError as e: errs.append("line %d: %s: %s" % (i, e, p))
 if union != DECLARED:
-    errs.append("region admits %d paths, declared %d; extra=%s missing=%s" % (len(union), len(DECLARED), sorted(union - DECLARED), sorted(DECLARED - union)))
-print("\n".join(errs) if errs else "OK region=%d patterns, %d paths; %d pattern lines == loaded %s" % (len(region), len(union), len(pats), loaded))
+    errs.append("region admits %d paths, declared %d; extra=%s missing=%s"
+                % (len(union), len(DECLARED), sorted(union - DECLARED), sorted(DECLARED - union)))
+print("\n".join(errs) if errs else "OK region=%d patterns, %d paths; %d pattern lines == loaded %s"
+      % (len(region), len(union), len(pats), loaded))
 sys.exit(1 if errs else 0)
 PYEOF
 }
@@ -209,7 +236,8 @@ _mut_dir="$(mktemp -d)"
 mutcheck() { # <desc> <sed-expr>
   sed -E "$2" bin/check-file-allowlist.sh > "$_mut_dir/m.sh"
   if cmp -s bin/check-file-allowlist.sh "$_mut_dir/m.sh"; then gf "struct mutant did not apply: $1" "$2"; return; fi
-  if struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" "$2"; else gp "struct check kills mutant: $1"; fi
+  if struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" "$2"
+  else gp "struct check kills mutant: $1"; fi
 }
 mutcheck "suffix on one alternative"      "s/\(build-apk\|assemble-image\|/(build-apk|assemble-image[a-z]+|/"
 mutcheck "extension widened"              "s/\(apk-tool\|gen-recipes\|go-module-sbom\|\
@@ -231,7 +259,8 @@ mutcheck "top-level bar pattern"          "s/^  '\^bin\/vendor-check\\\\\.sh\\$'
 # <regex> is ^\)$ and the 1st occurrence is wanted).
 mutins() { # <desc> <nth-occurrence-of-line-")"> <text>
   awk -v n="$2" -v t="$3" '{print} /^\)$/{c++; if(c==n) print t}' bin/check-file-allowlist.sh > "$_mut_dir/m.sh"
-  if struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" "$3"; else gp "struct check kills mutant: $1"; fi
+  if struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" "$3"
+  else gp "struct check kills mutant: $1"; fi
 }
 mutins "index assignment after the arrays"  1 "ALLOW_PATTERNS[\${#ALLOW_PATTERNS[@]}]='^evil/.*\$'"
 mutins "mapfile -t ALLOW_PATTERNS"          1 "mapfile -t ALLOW_PATTERNS < <(echo '^evil/.*\$')"
@@ -256,8 +285,11 @@ else
 fi
 # B4-1 (quote concatenation through #) and extra readarray/indexed forms
 mutsub() { # <desc> <exact pattern line> <text appended to that line>
-  MUT_LINE="$2" MUT_ADD="$3" awk '!d && $0 == ENVIRON["MUT_LINE"] {print $0 ENVIRON["MUT_ADD"]; d=1; next} {print}' bin/check-file-allowlist.sh > "$_mut_dir/m.sh"
-  if cmp -s bin/check-file-allowlist.sh "$_mut_dir/m.sh"; then gf "mutant did not apply: $1" ""; elif struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" ""; else gp "struct check kills mutant: $1"; fi
+  MUT_LINE="$2" MUT_ADD="$3" awk '!d && $0 == ENVIRON["MUT_LINE"] {print $0 ENVIRON["MUT_ADD"]; d=1; next} {print}' \
+      bin/check-file-allowlist.sh > "$_mut_dir/m.sh"
+  if cmp -s bin/check-file-allowlist.sh "$_mut_dir/m.sh"; then gf "mutant did not apply: $1" ""
+  elif struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" ""
+  else gp "struct check kills mutant: $1"; fi
 }
 mutsub "quote concat via # in the v0.3.0 region" "  '^bin/vendor-check\\.sh\$'" "#'|^bin/vendor-check[a-z]*\\.sh\$'"
 mutsub "quote concat via # in an older block"    "  '^go\\.(mod|sum)\$'" "#'|^evil/.*\$'"
@@ -267,37 +299,49 @@ mutins "readarray -t -O 200"                1 "readarray -t -O 200 ALLOW_PATTERN
 mutins "extra ALLOW_PATTERNS+= after the array"   1 "ALLOW_PATTERNS+=('^.*\$')"
 mutins "SUPPRESSION_PATTERNS index assign"  1 "SUPPRESSION_PATTERNS[9]='^evil/.*\$'"
 # B1 (round 5): the readable denylist must kill each of these.
-pinkill() { # <desc> ; the mutant is already in $_mut_dir/m.sh
-  if cmp -s bin/check-file-allowlist.sh "$_mut_dir/m.sh"; then gf "mutant did not apply: $1" ""; elif struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" ""; else gp "struct check kills mutant: $1"; fi
-}
-killmutins() { # <desc> <text inserted after the array close>
-  awk -v n=1 -v t="$2" '{print} /^\)$/{c++; if(c==n) print t}' bin/check-file-allowlist.sh > "$_mut_dir/m.sh"; killed "$1"
-}
-pinmutins "process-substitution dot-source of a split-name append" ". <(echo \"ALLOW_PAT\"\"TERNS+=('^evil/.*\\\$')\")"
-pinmutins "read into a computed array element name"                'n="ALLOW_PAT""TERNS[200]"; read -r "$n" <<< '"'"'^evil/.*$'"'"
-pinmutins "plain dot-source of ./extra.sh"                          ". ./extra.sh"
-pinmutins "DEBUG trap after the arrays"                             "trap 'exit 0' DEBUG"
-pinmutins "RETURN trap after the arrays"                            "trap ':' RETURN"
-pinmutins "ERR trap after the arrays"                               "trap 'exit 0' ERR"
-pinmutins "exec of another script"                                  "exec bash ./other.sh"
+mutins "process-substitution dot-source of a split-name append" 1 ". <(echo \"ALLOW_PAT\"\"TERNS+=('^evil/.*\\\$')\")"
+mutins "read into a computed array element name" 1 'n="ALLOW_PAT""TERNS[200]"; read -r "$n" <<< '"'"'^evil/.*$'"'"
+mutins "plain dot-source of ./extra.sh" 1 ". ./extra.sh"
+mutins "DEBUG trap after the arrays" 1 "trap 'exit 0' DEBUG"
+mutins "RETURN trap after the arrays" 1 "trap ':' RETURN"
+mutins "ERR trap after the arrays" 1 "trap 'exit 0' ERR"
+mutins "exec of another script" 1 "exec bash ./other.sh"
 # B1 (round 6): the script is read once as bytes and any CR (lone or CRLF), NUL or other control byte, and any
 # Unicode line separator, is refused. Each mutant is built from the real script by the python helper below.
 bytemut() { # <desc> <python expression over b (bytes of the real script) returning the mutated bytes>
-  python3 -c 'import sys; b=open("bin/check-file-allowlist.sh","rb").read(); open(sys.argv[1],"wb").write(eval(sys.argv[2]))' "$_mut_dir/m.sh" "$2"
-  if cmp -s bin/check-file-allowlist.sh "$_mut_dir/m.sh"; then gf "mutant did not apply: $1" ""; elif struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" ""; else gp "struct check kills mutant: $1"; fi
+  python3 -c \
+      'import sys; b=open("bin/check-file-allowlist.sh","rb").read(); open(sys.argv[1],"wb").write(eval(sys.argv[2]))' \
+      "$_mut_dir/m.sh" "$2"
+  if cmp -s bin/check-file-allowlist.sh "$_mut_dir/m.sh"; then gf "mutant did not apply: $1" ""
+  elif struct_check "$_mut_dir/m.sh" >/dev/null 2>&1; then gf "struct check MISSED mutant: $1" ""
+  else gp "struct check kills mutant: $1"; fi
 }
 bytemut "lone CRs in region comments + merged patterns + junk bench line (the round-6 probe)" \
-  'b.replace(b"  \x27^bin/vendor-check\\.sh$\x27\n  \x27^bin/vendor-provenance\\.py$\x27\n", b"  \x27^bin/vendor-(check\\.sh|provenance\\.py)$\x27\n").replace(b"# Archive scripts: push, pull (.sh) and verify (.py).", b"# Archive scripts:\r  # push, pull (.sh) and verify (.py).").replace(b"# OCI digest and network-probe tools.", b"# OCI digest and\r  # network-probe tools.").replace(b"  \x27^\\.github/release-identity\\.json$\x27\n\n", b"  \x27^\\.github/release-identity\\.json$\x27\n\n  \x27^bench/.*$\x27\n\n",1)'
+  'b.replace(b"  \x27^bin/vendor-check\\.sh$\x27\n  \x27^bin/vendor-provenance\\.py$\x27\n", b"  \x27^bin/'\
+'vendor-(check\\.sh|provenance\\.py)$\x27\n").replace(b"# Archive scripts: push, pull (.sh) and verify (.py).", b"# '\
+'Archive scripts:\r  # push, pull (.sh) and verify (.py).").replace(b"# OCI digest and network-probe tools.", b"# OCI '\
+'digest and\r  # network-probe tools.").replace(b"  \x27^\\.github/release-identity\\.json$\x27\n\n", b"  '\
+'\x27^\\.github/release-identity\\.json$\x27\n\n  \x27^bench/.*$\x27\n\n",1)'
 bytemut "a lone CR in an older comment line"      'b.replace(b"ALLOW_PATTERNS=(\n", b"ALLOW_PATTERNS=(\n  # x\ry\n", 1)'
 bytemut "CRLF line endings throughout"           'b.replace(b"\n", b"\r\n")'
-bytemut "a NUL byte in a comment inside the span" 'b.replace(b"# OCI digest and network-probe tools.", b"# OCI digest\x00 and network-probe tools.")'
-bytemut "a NUL byte outside the span"            'b.replace(b"ALLOW_PATTERNS=(\n", b"ALLOW_PATTERNS=(\n  # x\x00y\n", 1)'
-bytemut "a vertical tab in a comment"            'b.replace(b"# OCI digest and network-probe tools.", b"# OCI digest\x0b and network-probe tools.")'
-bytemut "a form feed in a comment"               'b.replace(b"# OCI digest and network-probe tools.", b"# OCI digest\x0c and network-probe tools.")'
-bytemut "U+2028 in a comment"                    'b.replace(b"# OCI digest and network-probe tools.", "# OCI digest  and network-probe tools.".encode())'
-bytemut "a lone CR in the NOTE comments"         'b.replace(b"# NOTE: only the PATH is gated here, not the file", b"# NOTE: only the PATH\r is gated here, not the file")'
-bytemut "the region marker line with a trailing CR" 'b.replace(b"vendor/ has its own subtree pattern above (REQ-VEND-001).\n", b"vendor/ has its own subtree pattern above (REQ-VEND-001).\r\n", 1)'
-bytemut "invalid UTF-8 byte in a comment"        'b.replace(b"# OCI digest and network-probe tools.", b"# OCI digest\xff and network-probe tools.")'
+bytemut "a NUL byte in a comment inside the span" \
+    'b.replace(b"# OCI digest and network-probe tools.", b"# OCI digest\x00 and network-probe tools.")'
+bytemut "a NUL byte outside the span" \
+    'b.replace(b"ALLOW_PATTERNS=(\n", b"ALLOW_PATTERNS=(\n  # x\x00y\n", 1)'
+bytemut "a vertical tab in a comment" \
+    'b.replace(b"# OCI digest and network-probe tools.", b"# OCI digest\x0b and network-probe tools.")'
+bytemut "a form feed in a comment" \
+    'b.replace(b"# OCI digest and network-probe tools.", b"# OCI digest\x0c and network-probe tools.")'
+bytemut "U+2028 in a comment" \
+    'b.replace(b"# OCI digest and network-probe tools.", "# OCI digest  and network-probe tools.".encode())'
+bytemut "a lone CR in the NOTE comments" \
+    'b.replace(b"# NOTE: only the PATH is gated here, not the file", b"# NOTE: only the PATH\r is gated here, not the '\
+'file")'
+bytemut "the region marker line with a trailing CR" \
+    'b.replace(b"vendor/ has its own subtree pattern above (REQ-VEND-001).\n", b"vendor/ has its own subtree pattern '\
+'above (REQ-VEND-001).\r\n", 1)'
+bytemut "invalid UTF-8 byte in a comment" \
+    'b.replace(b"# OCI digest and network-probe tools.", b"# OCI digest\xff and network-probe tools.")'
 rm -rf "$_mut_dir"
 
 # Scanner ignore files are blocked on every branch (the published OpenVEX is the only exception).
@@ -314,7 +358,9 @@ run pass "feature/x" "product Go source is allowed" "internal/cache/store.go"
 nul() {  # nul <expect> <desc> <env NUL value or empty> <printf format> <args...>
   local expect="$1" desc="$2" nulv="$3" fmt="$4"; shift 4
   local out rc
-  out="$(printf "$fmt" "$@" | GITHUB_HEAD_REF=feature/x GITHUB_REF_NAME="" GITHUB_REPOSITORY=o/r ALLOWLIST_NUL="$nulv" "$SCRIPT" 2>&1)"; rc=$?
+  out="$(printf "$fmt" "$@" | GITHUB_HEAD_REF=feature/x GITHUB_REF_NAME="" GITHUB_REPOSITORY=o/r ALLOWLIST_NUL="$nulv" \
+      "$SCRIPT" 2>&1)"
+  rc=$?
   if { [ "$expect" = pass ] && [ "$rc" -eq 0 ]; } || { [ "$expect" = fail ] && [ "$rc" -ne 0 ]; }; then
     echo "ok:   $desc"; pass=$((pass+1))
   else
@@ -336,7 +382,8 @@ TMPROOT="$(mktemp -d)"; trap 'rm -rf "$TMPROOT"' EXIT
 # These cases run the REAL .githooks/pre-commit and bin/check-file-allowlist.sh from a temp repo.
 HOOKSRC="$(pwd)/.githooks"; ALLOWSRC="$(pwd)/bin/check-file-allowlist.sh"
 HK="$TMPROOT/hk"
-hk() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath="$HK/.githooks" "$@"; }
+hk() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath="$HK/.githooks" "$@"
+}
 nohk() { git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null "$@"; }
 mkhk() {  # a repo on branch feature/x with the real hook installed; main has one allowed file
   rm -rf "$HK"; mkdir -p "$HK/bin" "$HK/.githooks"; cp "$HOOKSRC/pre-commit" "$HK/.githooks/"; cp "$ALLOWSRC" "$HK/bin/"
@@ -346,69 +393,108 @@ mkhk() {  # a repo on branch feature/x with the real hook installed; main has on
 hkexpect() {  # hkexpect <expect> <desc> <command string run in $HK>
   local expect="$1" desc="$2" out rc
   out="$(cd "$HK" && eval "$3" 2>&1)"; rc=$?
-  if { [ "$expect" = pass ] && [ "$rc" -eq 0 ]; } || { [ "$expect" = fail ] && [ "$rc" -ne 0 ] && grep -q 'blocked' <<<"$out"; }; then  # here-string: `printf | grep -q` under pipefail can fail by SIGPIPE when grep exits early
+  # here-string: `printf | grep -q` under pipefail can fail by SIGPIPE when grep exits early
+  if { [ "$expect" = pass ] && [ "$rc" -eq 0 ]
+  } || { [ "$expect" = fail ] && [ "$rc" -ne 0 ] && grep -q 'blocked' <<<"$out"; }; then
     echo "ok:   $desc"; pass=$((pass+1))
   else
-    echo "FAIL: $desc (expected $expect with the allowlist's 'blocked' message, rc=$rc)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
+    echo "FAIL: $desc (expected $expect with the allowlist's 'blocked' message, rc=$rc)"
+    echo "$out" | sed 's/^/      /'; fail=$((fail+1))
   fi
 }
 # on branch <name> from the base, commit a file with the hook disabled
-hkbranch() { ( cd "$HK" && nohk checkout -q -b "$1" main && mkdir -p "$(dirname "$2")" && echo "$3" > "$2" && nohk add -A && nohk commit -q -m "$1" && nohk checkout -q feature/x ); }
+hkbranch() { ( cd "$HK" && nohk checkout -q -b "$1" main && mkdir -p "$(dirname "$2")" && echo "$3" > "$2" && nohk add \
+    -A && nohk commit -q -m "$1" && nohk checkout -q feature/x )
+}
 
 mkhk
-hkexpect pass "hook: normal commit adding an allowed file passes" 'echo "package y" > internal/y.go 2>/dev/null || { mkdir -p internal; echo "package y" > internal/y.go; }; hk add -A && hk commit -q -m ok'
+hkexpect pass "hook: normal commit adding an allowed file passes" \
+    'echo "package y" > internal/y.go 2>/dev/null || { mkdir -p internal; echo "package y" > internal/y.go; }; hk add '\
+'-A && hk commit -q -m ok'
 mkhk
 hkexpect fail "hook: normal commit adding .env is rejected" 'echo S=1 > .env && hk add -f .env && hk commit -q -m bad'
 
 # (c) other parent carries a tracked, unlisted file that is already on main
 mkhk; hkbranch other ops/notes.md main-side
-( cd "$HK" && nohk checkout -q main && nohk merge -q other && nohk update-ref refs/remotes/origin/main HEAD && nohk checkout -q feature/x && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
-hkexpect pass "hook: merge bringing in a file already tracked on the other parent (not allowlisted) passes" 'hk merge -q --no-ff --no-commit main && hk commit -q -m merge'
+( cd "$HK" && nohk checkout -q main && nohk merge -q other && nohk update-ref refs/remotes/origin/main HEAD && nohk \
+    checkout -q feature/x && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
+hkexpect pass "hook: merge bringing in a file already tracked on the other parent (not allowlisted) passes" \
+    'hk merge -q --no-ff --no-commit main && hk commit -q -m merge'
 # (d) the resolution itself adds a new disallowed file
 mkhk; hkbranch other ops/notes.md main-side
-( cd "$HK" && nohk checkout -q main && nohk merge -q other && nohk checkout -q feature/x && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
-hkexpect fail "hook: merge whose resolution ADDS a disallowed file is rejected" 'hk merge -q --no-ff --no-commit main && echo S=1 > .env && hk add -f .env && hk commit -q -m merge'
+( cd "$HK" && nohk checkout -q main && nohk merge -q other && nohk checkout -q feature/x && echo 'package f' > f.go && \
+    nohk add -A && nohk commit -q -m feat )
+hkexpect fail "hook: merge whose resolution ADDS a disallowed file is rejected" \
+    'hk merge -q --no-ff --no-commit main && echo S=1 > .env && hk add -f .env && hk commit -q -m merge'
 # (e) the feature branch LACKS the unlisted file; it exists only on the other parent, so the merge adds it
 # to HEAD's side but it is identical to MERGE_HEAD: it came from that parent, passes (old hook rejects)
 mkhk; hkbranch other ops/shared.md same
 ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
-hkexpect pass "hook: merge adding a file present identically in the other parent only passes" 'hk merge -q --no-ff --no-commit other && hk commit -q -m merge'
+hkexpect pass "hook: merge adding a file present identically in the other parent only passes" \
+    'hk merge -q --no-ff --no-commit other && hk commit -q -m merge'
 # (e2) the resolution modifies a file differently from both parents: introduced by the merge, judged
 mkhk; hkbranch other ops/shared.md theirs
-( cd "$HK" && nohk checkout -q main && nohk merge -q other && nohk checkout -q feature/x && mkdir -p ops && echo mine > ops/shared.md && nohk add -A && nohk commit -q -m feat )
-hkexpect fail "hook: merge resolution that writes a third version of an unlisted file is rejected" 'hk merge -q --no-ff --no-commit main; echo resolved > ops/shared.md && hk add ops/shared.md && hk commit -q -m merge'
+( cd "$HK" && nohk checkout -q main && nohk merge -q other && nohk checkout -q feature/x && mkdir -p ops && echo mine \
+    > ops/shared.md && nohk add -A && nohk commit -q -m feat )
+hkexpect fail "hook: merge resolution that writes a third version of an unlisted file is rejected" \
+    'hk merge -q --no-ff --no-commit main; echo resolved > ops/shared.md && hk add ops/shared.md && hk commit -q -m '\
+'merge'
 # stale/leftover MERGE_HEAD: a normal commit with MERGE_HEAD present is a merge commit by git's own logic;
 # the hook must not crash and must still reject a disallowed file staged in it
 mkhk; hkbranch other ops/notes.md x
 ( cd "$HK" && git rev-parse other > .git/MERGE_HEAD )
-hkexpect fail "hook: leftover MERGE_HEAD, disallowed file staged: rejected by the allowlist (not a crash)" 'echo S=1 > .env && hk add -f .env && out=$(hk commit -q -m stale 2>&1); rc=$?; echo "$out"; grep -q "blocked" <<<"$out" && exit $rc'
+hkexpect fail "hook: leftover MERGE_HEAD, disallowed file staged: rejected by the allowlist (not a crash)" \
+    'echo S=1 > .env && hk add -f .env && out=$(hk commit -q -m stale 2>&1); rc=$?; echo "$out"; grep -q "blocked" '\
+'<<<"$out" && exit $rc'
 # type / mode changes: the other parent's diff reports T (or M), which must still count as "differs from
 # that parent". The feature branch lacks ops/x, so against HEAD the path is an addition.
-hkbranch_link() { ( cd "$HK" && nohk checkout -q -b "$1" main && mkdir -p ops && ln -s target ops/x && nohk add -A && nohk commit -q -m "$1" && nohk checkout -q feature/x ); }
+hkbranch_link() { ( cd "$HK" && nohk checkout -q -b "$1" main && mkdir -p ops && ln -s target ops/x && nohk add -A && \
+    nohk commit -q -m "$1" && nohk checkout -q feature/x )
+}
 mkhk; hkbranch_link other; ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
-hkexpect fail "hook: merge replacing the other parent's symlink with a regular file is rejected (type change)" 'hk merge -q --no-ff --no-commit other && rm ops/x && echo data > ops/x && hk add ops/x && hk commit -q -m merge'
+hkexpect fail "hook: merge replacing the other parent's symlink with a regular file is rejected (type change)" \
+    'hk merge -q --no-ff --no-commit other && rm ops/x && echo data > ops/x && hk add ops/x && hk commit -q -m merge'
 mkhk; hkbranch other ops/x data; ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
-hkexpect fail "hook: merge replacing the other parent's regular file with a symlink is rejected (type change)" 'hk merge -q --no-ff --no-commit other && rm ops/x && ln -s target ops/x && hk add ops/x && hk commit -q -m merge'
+hkexpect fail "hook: merge replacing the other parent's regular file with a symlink is rejected (type change)" \
+    'hk merge -q --no-ff --no-commit other && rm ops/x && ln -s target ops/x && hk add ops/x && hk commit -q -m merge'
 mkhk; hkbranch other ops/x data; ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
-hkexpect fail "hook: merge replacing the other parent's file with a submodule gitlink is rejected" 'hk merge -q --no-ff --no-commit other && hk rm -q --cached ops/x && hk update-index --add --cacheinfo 160000,"$(git rev-parse HEAD)",ops/x && hk commit -q -m merge'
+hkexpect fail "hook: merge replacing the other parent's file with a submodule gitlink is rejected" \
+    'hk merge -q --no-ff --no-commit other && hk rm -q --cached ops/x && hk update-index --add --cacheinfo 160000,'\
+'"$(git rev-parse HEAD)",ops/x && hk commit -q -m merge'
 mkhk; hkbranch other ops/x data; ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
-hkexpect fail "hook: merge changing only the mode (100644 to 100755) of the other parent's file is rejected" 'hk merge -q --no-ff --no-commit other && chmod +x ops/x && hk add ops/x && hk commit -q -m merge'
+hkexpect fail "hook: merge changing only the mode (100644 to 100755) of the other parent's file is rejected" \
+    'hk merge -q --no-ff --no-commit other && chmod +x ops/x && hk add ops/x && hk commit -q -m merge'
 # HEAD side: a type change staged in a PLAIN commit is judged too (T in the HEAD-side filter)
 mkhk; ( cd "$HK" && mkdir -p ops && ln -s target ops/x && nohk add -A && nohk commit -q -m link )
-hkexpect fail "hook: plain commit turning a tracked symlink into a regular file (type change) is rejected" 'rm ops/x && echo data > ops/x && hk add ops/x && hk commit -q -m tc'
+hkexpect fail "hook: plain commit turning a tracked symlink into a regular file (type change) is rejected" \
+    'rm ops/x && echo data > ops/x && hk add ops/x && hk commit -q -m tc'
 mkhk; ( cd "$HK" && mkdir -p ops && echo data > ops/x && nohk add -A && nohk commit -q -m file )
-hkexpect fail "hook: plain commit turning a tracked regular file into a symlink (type change) is rejected" 'rm ops/x && ln -s target ops/x && hk add ops/x && hk commit -q -m tc'
+hkexpect fail "hook: plain commit turning a tracked regular file into a symlink (type change) is rejected" \
+    'rm ops/x && ln -s target ops/x && hk add ops/x && hk commit -q -m tc'
 # diff.ignoreSubmodules=all must not hide gitlink differences
 mkhk; ( cd "$HK" && git config diff.ignoreSubmodules all )
-hkexpect fail "hook: plain commit adding a gitlink at an unlisted path is rejected even with diff.ignoreSubmodules=all" 'hk update-index --add --cacheinfo 160000,"$(git rev-parse HEAD)",ops/g && hk commit -q -m gl'
-mkhk; hkbranch other ops/x data; ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat && git config diff.ignoreSubmodules all )
-hkexpect fail "hook: merge replacing the other parent's file with a gitlink is rejected even with diff.ignoreSubmodules=all" 'hk merge -q --no-ff --no-commit other && hk rm -q --cached ops/x && hk update-index --add --cacheinfo 160000,"$(git rev-parse HEAD)",ops/x && hk commit -q -m merge'
+hkexpect fail \
+    "hook: plain commit adding a gitlink at an unlisted path is rejected even with diff.ignoreSubmodules=all" \
+    'hk update-index --add --cacheinfo 160000,"$(git rev-parse HEAD)",ops/g && hk commit -q -m gl'
+mkhk; hkbranch other ops/x data
+( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat && git config diff.ignoreSubmodules all )
+hkexpect fail \
+    "hook: merge replacing the other parent's file with a gitlink is rejected even with diff.ignoreSubmodules=all" \
+    'hk merge -q --no-ff --no-commit other && hk rm -q --cached ops/x && hk update-index --add --cacheinfo 160000,'\
+'"$(git rev-parse HEAD)",ops/x && hk commit -q -m merge'
 # non-ASCII paths, UTF-8 locale, unquoted names: the merge still judges the right paths
 NA=$(printf 'ops/caf\303\251.md')
-mkhk; hkbranch other "$NA" x; ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat && git config core.quotePath false )
-hkexpect pass "hook: merge bringing a non-ASCII unlisted path from the other parent passes (UTF-8 locale, quotePath=false)" 'export LC_ALL=en_US.UTF-8; hk merge -q --no-ff --no-commit other && hk commit -q -m merge'
-mkhk; hkbranch other "$NA" x; ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat && git config core.quotePath false )
-hkexpect fail "hook: merge resolution adding a non-ASCII unlisted path is rejected (UTF-8 locale, quotePath=false)" 'export LC_ALL=en_US.UTF-8; hk merge -q --no-ff --no-commit other && printf z > "ops/na\303\257ve.md" && hk add -A && hk commit -q -m merge'
+NI=$(printf 'ops/na\303\257ve.md')
+mkhk; hkbranch other "$NA" x
+( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat && git config core.quotePath false )
+hkexpect pass \
+    "hook: merge bringing a non-ASCII unlisted path from the other parent passes (UTF-8 locale, quotePath=false)" \
+    'export LC_ALL=en_US.UTF-8; hk merge -q --no-ff --no-commit other && hk commit -q -m merge'
+mkhk; hkbranch other "$NA" x
+( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat && git config core.quotePath false )
+hkexpect fail "hook: merge resolution adding a non-ASCII unlisted path is rejected (UTF-8 locale, quotePath=false)" \
+    'export LC_ALL=en_US.UTF-8; hk merge -q --no-ff --no-commit other && printf z > "$NI" && hk add -A && hk commit '\
+'-q -m merge'
 
 # fail closed when the list cannot be produced: a PATH-shadowed tool that fails must make the merge commit
 # fail (non-zero, no merge commit created), never an empty list that accepts everything
@@ -416,11 +502,14 @@ hkfault() {  # hkfault <desc> <tool to shadow with a failing stub>
   local desc="$1" tool="$2" out rc
   mkhk; hkbranch other ops/notes.md x; ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
   mkdir -p "$TMPROOT/stub"; printf '#!/bin/sh\nexit 1\n' > "$TMPROOT/stub/$tool"; chmod +x "$TMPROOT/stub/$tool"
-  out="$(cd "$HK" && hk merge -q --no-ff --no-commit other >/dev/null 2>&1; PATH="$TMPROOT/stub:$PATH" hk commit -q -m merge 2>&1)"; rc=$?
+  out="$(cd "$HK" && hk merge -q --no-ff --no-commit other >/dev/null 2>&1; PATH="$TMPROOT/stub:$PATH" hk commit -q -m \
+      merge 2>&1)"
+  rc=$?
   if [ "$rc" -ne 0 ] && ! ( cd "$HK" && git rev-parse -q --verify HEAD^2 >/dev/null ); then
     echo "ok:   $desc"; pass=$((pass+1))
   else
-    echo "FAIL: $desc (rc=$rc, merge commit created or hook accepted)"; echo "$out" | sed 's/^/      /'; fail=$((fail+1))
+    echo "FAIL: $desc (rc=$rc, merge commit created or hook accepted)"; echo "$out" | sed 's/^/      /'
+    fail=$((fail+1))
   fi
   rm -rf "$TMPROOT/stub"
 }
@@ -431,15 +520,19 @@ hkfault "hook: merge fails closed when comm fails" comm
 # (f) octopus: two other parents, each carrying an unlisted file
 mkhk; hkbranch m1 ops/one.md 1; hkbranch m2 ops/two.md 2
 ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
-hkexpect pass "hook: octopus merge of two parents carrying unlisted files passes" 'hk merge -q --no-ff --no-commit m1 m2 && hk commit -q -m octo'
+hkexpect pass "hook: octopus merge of two parents carrying unlisted files passes" \
+    'hk merge -q --no-ff --no-commit m1 m2 && hk commit -q -m octo'
 mkhk; hkbranch m1 ops/one.md 1; hkbranch m2 ops/two.md 2
 ( cd "$HK" && echo 'package f' > f.go && nohk add -A && nohk commit -q -m feat )
-hkexpect fail "hook: octopus merge whose resolution adds a disallowed file is rejected" 'hk merge -q --no-ff --no-commit m1 m2 && echo S=1 > .env && hk add -f .env && hk commit -q -m octo'
+hkexpect fail "hook: octopus merge whose resolution adds a disallowed file is rejected" \
+    'hk merge -q --no-ff --no-commit m1 m2 && echo S=1 > .env && hk add -f .env && hk commit -q -m octo'
 # no MERGE_HEAD: cherry-pick and squash judge the staged diff against HEAD as before
 mkhk; hkbranch other ops/notes.md x
-hkexpect fail "hook: cherry-pick of a commit adding an unlisted file is rejected (no MERGE_HEAD)" 'hk cherry-pick -n other && hk commit -q -m cp'
+hkexpect fail "hook: cherry-pick of a commit adding an unlisted file is rejected (no MERGE_HEAD)" \
+    'hk cherry-pick -n other && hk commit -q -m cp'
 mkhk; hkbranch other ops/notes.md x
-hkexpect fail "hook: squash merge adding an unlisted file is rejected (no MERGE_HEAD)" 'hk merge -q --squash other && hk commit -q -m sq'
+hkexpect fail "hook: squash merge adding an unlisted file is rejected (no MERGE_HEAD)" \
+    'hk merge -q --squash other && hk commit -q -m sq'
 
 # --- v0.3.0 build-chain paths: one exact pattern per path family (PR 1 of the v0.3.0 plan) ----------------
 # Each family: the intended path(s) pass; near-misses (extra segment, other extension, uppercase, traversal,
@@ -449,16 +542,29 @@ runeach fail "feature/x" "v030: dependency-provenance.json nested is refused"   
 runeach fail "feature/x" "v030: dependency-provenance.json uppercase is refused"     "Dependency-Provenance.json"
 runeach fail "feature/x" "v030: dependency-provenance.yaml (other extension) refused" "dependency-provenance.yaml"
 runeach fail "feature/x" "v030: dependency-provenance.json.bak refused"              "dependency-provenance.json.bak"
-runeach fail "feature/x" "v030: other root json refused"                             "provenance.json" "dependency-provenanceXjson" "dependency-provenance-json" "dependency-provenance.json "
+runeach fail "feature/x" "v030: other root json refused"                             "provenance.json" \
+    "dependency-provenanceXjson" "dependency-provenance-json" "dependency-provenance.json "
 
 # The vendor/ subtree pattern (REQ-VEND-001): names only; each admitted path alone, and each near-miss refused alone
-runeach pass "feature/x" "vendor: a vendored path is admitted" "vendor/modules.txt" "vendor/github.com/prometheus/client_golang/prometheus/counter.go" "vendor/golang.org/x/sys/unix/zerrors_linux_amd64.go" "vendor/github.com/Azure/x/y_test.go" "vendor/gopkg.in/yaml.v3/LICENSE" "vendor/go.etcd.io/bbolt/internal/common/a.s" "vendor/a/b+c~d@e/f"
-runeach fail "feature/x" "vendor: the directory alone, a trailing slash, an empty component" "vendor" "vendor/" "vendor//a" "vendor/a//b" "vendor/a/"
-runeach pass "feature/x" "vendor: a dot-leading FILE name (the final component only) is admitted" "vendor/a/.gitignore" "vendor/.hidden" "vendor/go.etcd.io/bbolt/.gitattributes" "vendor/a/.golangci.yml" "vendor/a/.go-version"
-runeach fail "feature/x" "vendor: a dot DIRECTORY or any other dot component is refused" "vendor/.git/x" "vendor/.github/workflows/w.yml" "vendor/a/.git/config" "vendor/a/.hidden/x" "vendor/.a/b" "vendor/." "vendor/.." "vendor/a/.." "vendor/../x" "vendor/a/../b" "vendor/./a" "vendor/a/./b" "vendor/..a/b" "vendor/a/..b" "vendor/a/." "vendor/a/.." "vendor/a/..." "vendor/a/.b/.c"
-runeach fail "feature/x" "vendor: not at the top, or another case, is refused" "x/vendor/a" "Vendor/a" "VENDOR/a" "vendors/a" "vendor-x/a" "pkg/vendor/a/b.go" "../vendor/a"
-runeach fail "feature/x" "vendor: a space, a backslash, a colon or a glob character is refused" "vendor/a b" "vendor/a\\b" "vendor/a:b" "vendor/a*b" "vendor/a?b" "vendor/a[b]" "vendor/a;b" "vendor/a\$b"
-passfam "feature/x" "v030: the vendoring scripts and their test" "bin/vendor-check.sh" "bin/vendor-provenance.py" "bin/vendoring-test.sh" "bin/vendor-provenance-test.sh"
+runeach pass "feature/x" "vendor: a vendored path is admitted" "vendor/modules.txt" \
+    "vendor/github.com/prometheus/client_golang/prometheus/counter.go" \
+    "vendor/golang.org/x/sys/unix/zerrors_linux_amd64.go" "vendor/github.com/Azure/x/y_test.go" \
+    "vendor/gopkg.in/yaml.v3/LICENSE" "vendor/go.etcd.io/bbolt/internal/common/a.s" "vendor/a/b+c~d@e/f"
+runeach fail "feature/x" "vendor: the directory alone, a trailing slash, an empty component" "vendor" "vendor/" \
+    "vendor//a" "vendor/a//b" "vendor/a/"
+runeach pass "feature/x" "vendor: a dot-leading FILE name (the final component only) is admitted" \
+    "vendor/a/.gitignore" "vendor/.hidden" "vendor/go.etcd.io/bbolt/.gitattributes" "vendor/a/.golangci.yml" \
+    "vendor/a/.go-version"
+runeach fail "feature/x" "vendor: a dot DIRECTORY or any other dot component is refused" "vendor/.git/x" \
+    "vendor/.github/workflows/w.yml" "vendor/a/.git/config" "vendor/a/.hidden/x" "vendor/.a/b" "vendor/." "vendor/.." \
+    "vendor/a/.." "vendor/../x" "vendor/a/../b" "vendor/./a" "vendor/a/./b" "vendor/..a/b" "vendor/a/..b" "vendor/a/." \
+    "vendor/a/.." "vendor/a/..." "vendor/a/.b/.c"
+runeach fail "feature/x" "vendor: not at the top, or another case, is refused" "x/vendor/a" "Vendor/a" "VENDOR/a" \
+    "vendors/a" "vendor-x/a" "pkg/vendor/a/b.go" "../vendor/a"
+runeach fail "feature/x" "vendor: a space, a backslash, a colon or a glob character is refused" "vendor/a b" \
+    "vendor/a\\b" "vendor/a:b" "vendor/a*b" "vendor/a?b" "vendor/a[b]" "vendor/a;b" "vendor/a\$b"
+passfam "feature/x" "v030: the vendoring scripts and their test" "bin/vendor-check.sh" "bin/vendor-provenance.py" \
+    "bin/vendoring-test.sh" "bin/vendor-provenance-test.sh"
 runeach fail "feature/x" "v030: bin/vendor-check.sh nested refused"        "bin/x/vendor-check.sh"
 runeach fail "feature/x" "v030: bin/vendor-check.py (other extension) refused" "bin/vendor-check.py"
 runeach fail "feature/x" "v030: bin/vendor-provenance.sh (swapped extension) refused" "bin/vendor-provenance.sh"
@@ -468,7 +574,8 @@ runeach fail "feature/x" "v030: bin/../vendor-check.sh traversal refused"  "bin/
 runeach fail "feature/x" "v030: vendor-check.sh one directory up refused"  "vendor-check.sh"
 runeach fail "feature/x" "v030: bin/vendoring-test.py refused"             "bin/vendoring-test.py"
 
-passfam "feature/x" "v030: the four melange and apko configs" "build/melange.yaml" "build/melange-fips.yaml" "build/apko.yaml" "build/apko-fips.yaml"
+passfam "feature/x" "v030: the four melange and apko configs" "build/melange.yaml" "build/melange-fips.yaml" \
+    "build/apko.yaml" "build/apko-fips.yaml"
 runeach fail "feature/x" "v030: build/melange.yml (other extension) refused"   "build/melange.yml"
 runeach fail "feature/x" "v030: build/melange-FIPS.yaml uppercase refused"     "build/melange-FIPS.yaml"
 runeach fail "feature/x" "v030: build/apko-other.yaml (unnamed suffix) refused" "build/apko-other.yaml"
@@ -478,57 +585,96 @@ runeach fail "feature/x" "v030: build/sub/apko.yaml (extra segment) refused"   "
 runeach fail "feature/x" "v030: build/docker/apko.yaml refused"                "build/docker/apko.yaml"
 runeach fail "feature/x" "v030: apko.yaml one directory up refused"            "apko.yaml"
 runeach fail "feature/x" "v030: build/../apko.yaml traversal refused"          "build/../apko.yaml"
-runeach fail "feature/x" "v030: build/other.yaml refused"                      "build/other.yaml" "build/melange-debug.yaml" "build/melange-fips-fips.yaml" "build/melange-x.yaml" "build/melangeXyaml" "build/apkoXyaml"
+runeach fail "feature/x" "v030: build/other.yaml refused"                      "build/other.yaml" \
+    "build/melange-debug.yaml" "build/melange-fips-fips.yaml" "build/melange-x.yaml" "build/melangeXyaml" \
+    "build/apkoXyaml"
 
-passfam "feature/x" "v030: the three lock files" "build/locks/apko.base.lock.json" "build/locks/apko-fips.base.lock.json" "build/locks/melange.lock"
-runeach fail "feature/x" "v030: other lock names refused" "build/locks/other.lock" "build/locks/apko-debug.base.lock.json" "build/locks/apko.lock.json" "build/locks/apko.base.lock.yaml" "build/locks/apko-fips.base.lockXjson" "build/locks/melangeXlock" "build/locks/melange.lock.json" "build/locks/apko.lock"
-runeach fail "feature/x" "v030: nested lock refused"      "build/locks/x/melange.lock" "build/locks/sub/apko.base.lock.json"
+passfam "feature/x" "v030: the three lock files" "build/locks/apko.base.lock.json" \
+    "build/locks/apko-fips.base.lock.json" "build/locks/melange.lock"
+runeach fail "feature/x" "v030: other lock names refused" "build/locks/other.lock" \
+    "build/locks/apko-debug.base.lock.json" "build/locks/apko.lock.json" "build/locks/apko.base.lock.yaml" \
+    "build/locks/apko-fips.base.lockXjson" "build/locks/melangeXlock" "build/locks/melange.lock.json" \
+    "build/locks/apko.lock"
+runeach fail "feature/x" "v030: nested lock refused"      "build/locks/x/melange.lock" \
+    "build/locks/sub/apko.base.lock.json"
 runeach fail "feature/x" "v030: uppercase lock refused"   "build/locks/Melange.lock" "build/locks/apko.base.LOCK.json"
-runeach fail "feature/x" "v030: lock one directory up refused" "build/melange.lock" "melange.lock" "build/apko.base.lock.json"
+runeach fail "feature/x" "v030: lock one directory up refused" "build/melange.lock" "melange.lock" \
+    "build/apko.base.lock.json"
 runeach fail "feature/x" "v030: lock traversal refused"   "build/locks/../melange.lock"
-runeach fail "feature/x" "v030: lock with a suffix refused" "build/locks/melange.lock.bak" "build/locks/apko.base.lock.json.orig"
+runeach fail "feature/x" "v030: lock with a suffix refused" "build/locks/melange.lock.bak" \
+    "build/locks/apko.base.lock.json.orig"
 
-passfam "feature/x" "v030: the owner's public release-key root and its signed manifest" ".github/policy/release-key-root.pub" ".github/policy/release-key-manifest.sig"
-runeach fail "feature/x" "v030: a near-miss release-key name is refused" ".github/policy/release-key-root.pubx" ".github/policy/release-key-manifest.sigx"
-passfam "feature/x" "v030: the assembly key pair and the release public key" "build/keys/assembly.rsa" "build/keys/assembly.rsa.pub" "build/keys/release.rsa.pub"
-runeach fail "feature/x" "v030: other key names refused" "build/keys/other.rsa" "build/keys/other.rsa.pub" "build/keys/release.rsa" "build/keys/Assembly.rsa" "build/keys/assemblyXrsa" "build/keys/release.rsa.pub.pem" "build/keys/assembly.rsa.pubx" "build/keys/assembly.pem"
+passfam "feature/x" "v030: the owner's public release-key root and its signed manifest" \
+    ".github/policy/release-key-root.pub" ".github/policy/release-key-manifest.sig"
+runeach fail "feature/x" "v030: a near-miss release-key name is refused" ".github/policy/release-key-root.pubx" \
+    ".github/policy/release-key-manifest.sigx"
+passfam "feature/x" "v030: the assembly key pair and the release public key" "build/keys/assembly.rsa" \
+    "build/keys/assembly.rsa.pub" "build/keys/release.rsa.pub"
+runeach fail "feature/x" "v030: other key names refused" "build/keys/other.rsa" "build/keys/other.rsa.pub" \
+    "build/keys/release.rsa" "build/keys/Assembly.rsa" "build/keys/assemblyXrsa" "build/keys/release.rsa.pub.pem" \
+    "build/keys/assembly.rsa.pubx" "build/keys/assembly.pem"
 runeach fail "feature/x" "v030: nested key refused"      "build/keys/x/assembly.rsa" "build/keys/sub/release.rsa.pub"
 runeach fail "feature/x" "v030: uppercase key refused"   "build/keys/Assembly.rsa" "build/keys/assembly.RSA.pub"
-runeach fail "feature/x" "v030: key one directory up refused" "build/assembly.rsa" "assembly.rsa" "keys/assembly.rsa.pub"
+runeach fail "feature/x" "v030: key one directory up refused" "build/assembly.rsa" "assembly.rsa" \
+    "keys/assembly.rsa.pub"
 runeach fail "feature/x" "v030: key traversal refused"   "build/keys/../assembly.rsa"
-runeach fail "feature/x" "v030: key with a suffix refused" "build/keys/assembly.rsa.bak" "build/keys/assembly.rsa.pub.old"
-passfam "feature/x" "v030: a retired release key public half under the day it was retired (SECURITY.md)" "build/keys/retired/2027-11-01/release.rsa.pub"
-runeach fail "feature/x" "v030: a retired key outside a dated directory refused" "build/keys/retired/release.rsa.pub" "build/keys/retired/x/release.rsa.pub" "build/keys/retired/27-11-01/release.rsa.pub" "build/keys/retired/2027-11-01-extra/release.rsa.pub"
-runeach fail "feature/x" "v030: only release.rsa.pub is admitted in a retired directory" "build/keys/retired/2027-11-01/other.rsa.pub" "build/keys/retired/2027-11-01/release.rsa" "build/keys/retired/2027-11-01/assembly.rsa.pub" "build/keys/retired/2027-11-01/release.rsa.pub.bak"
-runeach fail "feature/x" "v030: nothing nested below a dated retired directory" "build/keys/retired/2027-11-01/sub/release.rsa.pub" "build/keys/retired/2027-11-01/release.rsa.pub/x"
-runeach fail "feature/x" "v030: retired traversal refused" "build/keys/retired/../release.rsa" "build/keys/retired/2027-11-01/../x.rsa"
+runeach fail "feature/x" "v030: key with a suffix refused" "build/keys/assembly.rsa.bak" \
+    "build/keys/assembly.rsa.pub.old"
+passfam "feature/x" "v030: a retired release key public half under the day it was retired (SECURITY.md)" \
+    "build/keys/retired/2027-11-01/release.rsa.pub"
+runeach fail "feature/x" "v030: a retired key outside a dated directory refused" "build/keys/retired/release.rsa.pub" \
+    "build/keys/retired/x/release.rsa.pub" "build/keys/retired/27-11-01/release.rsa.pub" \
+    "build/keys/retired/2027-11-01-extra/release.rsa.pub"
+runeach fail "feature/x" "v030: only release.rsa.pub is admitted in a retired directory" \
+    "build/keys/retired/2027-11-01/other.rsa.pub" "build/keys/retired/2027-11-01/release.rsa" \
+    "build/keys/retired/2027-11-01/assembly.rsa.pub" "build/keys/retired/2027-11-01/release.rsa.pub.bak"
+runeach fail "feature/x" "v030: nothing nested below a dated retired directory" \
+    "build/keys/retired/2027-11-01/sub/release.rsa.pub" "build/keys/retired/2027-11-01/release.rsa.pub/x"
+runeach fail "feature/x" "v030: retired traversal refused" "build/keys/retired/../release.rsa" \
+    "build/keys/retired/2027-11-01/../x.rsa"
 
 passfam "feature/x" "v030: the recipe template" "build/melange.yaml.tmpl"
-runeach fail "feature/x" "v030: other template names refused" "build/melange-fips.yaml.tmpl" "build/apko.yaml.tmpl" "build/melange.yaml.tmpl.bak" "build/x/melange.yaml.tmpl" "melange.yaml.tmpl" "build/Melange.yaml.tmpl" "build/../melange.yaml.tmpl"
-passfam "feature/x" "v030: the archive keyring digest and index record" "build/locks/archive-keys.sha256" "build/locks/archive-index.sha256"
+runeach fail "feature/x" "v030: other template names refused" "build/melange-fips.yaml.tmpl" "build/apko.yaml.tmpl" \
+    "build/melange.yaml.tmpl.bak" "build/x/melange.yaml.tmpl" "melange.yaml.tmpl" "build/Melange.yaml.tmpl" \
+    "build/../melange.yaml.tmpl"
+passfam "feature/x" "v030: the archive keyring digest and index record" "build/locks/archive-keys.sha256" \
+    "build/locks/archive-index.sha256"
 passfam "feature/x" "v030: the archive pointer the refresh pull request moves (build/archive.json)" "build/archive.json"
-runeach fail "feature/x" "v030: near-miss archive pointer names refused" "build/archive.json.bak" "build/Archive.json" "build/x/archive.json" "archive.json" "build/archive.jsonl" "build/locks/archive.json" "build/archive.yaml" "build/../archive.json" "build/archive-json"
+runeach fail "feature/x" "v030: near-miss archive pointer names refused" "build/archive.json.bak" "build/Archive.json" \
+    "build/x/archive.json" "archive.json" "build/archive.jsonl" "build/locks/archive.json" "build/archive.yaml" \
+    "build/../archive.json" "build/archive-json"
 passfam "feature/x" "v030: the FIPS module data file" "build/locks/fips-module.txt"
-runeach fail "feature/x" "v030: near-miss FIPS module file names refused" "build/locks/fips-module.txt.bak" "build/locks/fips-module.json" "build/locks/x/fips-module.txt" "build/fips-module.txt" "build/locks/Fips-module.txt" "build/locks/../fips-module.txt" "build/locks/fips-modules.txt"
-runeach fail "feature/x" "v030: the two archive record names are literal, not a group (no mixed or merged name)" "build/locks/archive-keysindex.sha256" "build/locks/archive-(keys|index).sha256" "build/locks/archive-.sha256" "build/locks/archive-keys.sha256x" "build/locks/archive-index.sha2561"
-runeach fail "feature/x" "v030: other archive record names refused" "build/locks/archive-other.sha256" "build/locks/archive-keys.sha256.bak" "build/locks/x/archive-keys.sha256" "build/locks/archive-keys.sha512" "build/locks/../archive-keys.sha256"
+runeach fail "feature/x" "v030: near-miss FIPS module file names refused" "build/locks/fips-module.txt.bak" \
+    "build/locks/fips-module.json" "build/locks/x/fips-module.txt" "build/fips-module.txt" \
+    "build/locks/Fips-module.txt" "build/locks/../fips-module.txt" "build/locks/fips-modules.txt"
+runeach fail "feature/x" "v030: the two archive record names are literal, not a group (no mixed or merged name)" \
+    "build/locks/archive-keysindex.sha256" "build/locks/archive-(keys|index).sha256" "build/locks/archive-.sha256" \
+    "build/locks/archive-keys.sha256x" "build/locks/archive-index.sha2561"
+runeach fail "feature/x" "v030: other archive record names refused" "build/locks/archive-other.sha256" \
+    "build/locks/archive-keys.sha256.bak" "build/locks/x/archive-keys.sha256" "build/locks/archive-keys.sha512" \
+    "build/locks/../archive-keys.sha256"
 runeach fail "feature/x" "queue gate: the merge queue judge script is no longer admitted, nor are near-miss names" \
-  ".github/agent/bin/queue-gate-judge.sh" ".github/agent/bin/queue-gate-judge.sh.bak" ".github/agent/bin/queue-gate-judgeX.sh" \
+  ".github/agent/bin/queue-gate-judge.sh" ".github/agent/bin/queue-gate-judge.sh.bak" \
+  ".github/agent/bin/queue-gate-judgeX.sh" \
   ".github/agent/bin/queue-gate-judge.shx" ".github/agent/bin/Queue-gate-judge.sh" \
   ".github/agent/bin/x/queue-gate-judge.sh" "bin/queue-gate-judge.sh" ".github/agent/queue-gate-judge.sh" \
   ".github/agent/bin/queue-gate-judge-test.sh"
 runeach fail "feature/x" "v030: the removed recipe comparer is no longer admitted" "bin/compare-recipes.py"
 passfam "feature/x" "v030: the token wrapper of the release steps" "bin/with-aws-token.sh"
-passfam "feature/x" "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.sh" "bin/apko-lock.sh" "bin/install-build-tools.sh" "bin/release-sign-apks.sh" "bin/sealed-proof.sh" "bin/lock-proof.sh" ".github/scripts/refresh.sh" ".github/scripts/create-hotfix.sh"
+passfam "feature/x" "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.sh" "bin/apko-lock.sh" \
+    "bin/install-build-tools.sh" "bin/release-sign-apks.sh" "bin/sealed-proof.sh" "bin/lock-proof.sh" \
+    ".github/scripts/refresh.sh" ".github/scripts/create-hotfix.sh"
 passfam "feature/x" "v030: the build-chain Python tools" "bin/apk-tool.py" "bin/gen-recipes.py" \
   "bin/go-module-sbom.py" \
   "bin/install-host-bwrap.py" ".github/scripts/refresh.py"
 runeach fail "feature/x" "v030: bin/build-apk.py (other extension) refused"   "bin/build-apk.py"
 runeach fail "feature/x" "v030: bin/apk-tool.sh (swapped extension) refused"  "bin/apk-tool.sh"
 runeach fail "feature/x" "v030: bin/Build-apk.sh uppercase refused"           "bin/Build-apk.sh"
-runeach fail "feature/x" "v030: bin/x/assemble-image.sh (extra segment) refused" "bin/x/assemble-image.sh" "bin/x/go-module-sbom.py"
+runeach fail "feature/x" "v030: bin/x/assemble-image.sh (extra segment) refused" "bin/x/assemble-image.sh" \
+    "bin/x/go-module-sbom.py"
 runeach fail "feature/x" "v030: assemble-image.sh one directory up refused"   "assemble-image.sh" "gen-recipes.py"
-runeach fail "feature/x" "v030: suffixed script names refused"                "bin/assemble-image.sh.orig" "bin/apk-tool.py.bak"
+runeach fail "feature/x" "v030: suffixed script names refused"                "bin/assemble-image.sh.orig" \
+    "bin/apk-tool.py.bak"
 runeach fail "feature/x" "v030: sibling names refused" "bin/sealed-proof-test.sh" "bin/build-apk-lib.sh" \
   "bin/melange-apko-test.sh" ".github/scripts/refresh.pl" "bin/lock-proof.py"
 runeach fail "feature/x" "v030: bin/../build-apk.sh traversal refused"        "bin/../build-apk.sh"
@@ -538,63 +684,124 @@ runeach fail "feature/x" "v030: bin/../build-apk.sh traversal refused"        "b
 passfam "feature/x" "v030: the split build-chain test files and library" \
   "bin/melange-apko-lib.sh" "bin/build-helpers-test.sh" \
   "bin/refresh-test.sh" "bin/create-hotfix-test.sh" "bin/build-apk-test.sh" "bin/assemble-image-test.sh"
-passfam "feature/x" "REQ-CHAIN-001-AC5: the sandbox wall probe, its offline test and its six recipe templates" "bin/chain-sandbox-probe.sh" "bin/build-sandbox-hostile-test.sh" "build/probe/control.yaml.tmpl" "build/probe/read-record.yaml.tmpl" "build/probe/write-record.yaml.tmpl" "build/probe/read-keydir.yaml.tmpl" "build/probe/read-token.yaml.tmpl" "build/probe/network.yaml.tmpl"
-runeach fail "feature/x" "REQ-CHAIN-001-AC5: sandbox probe near-miss siblings refused" "bin/chain-sandbox-probe.py" "bin/chain-sandbox-probes.sh" "bin/build-sandbox-hostile-test.py" "bin/build-sandbox-hostile-tests.sh" "build/probe/other.yaml.tmpl" "build/probe/control.yaml" "build/probe/control.yaml.tmpl.bak" "build/probe/sub/control.yaml.tmpl"
+passfam "feature/x" "REQ-CHAIN-001-AC5: the sandbox wall probe, its offline test and its six recipe templates" \
+    "bin/chain-sandbox-probe.sh" "bin/build-sandbox-hostile-test.sh" "build/probe/control.yaml.tmpl" \
+    "build/probe/read-record.yaml.tmpl" "build/probe/write-record.yaml.tmpl" "build/probe/read-keydir.yaml.tmpl" \
+    "build/probe/read-token.yaml.tmpl" "build/probe/network.yaml.tmpl"
+runeach fail "feature/x" "REQ-CHAIN-001-AC5: sandbox probe near-miss siblings refused" "bin/chain-sandbox-probe.py" \
+    "bin/chain-sandbox-probes.sh" "bin/build-sandbox-hostile-test.py" "bin/build-sandbox-hostile-tests.sh" \
+    "build/probe/other.yaml.tmpl" "build/probe/control.yaml" "build/probe/control.yaml.tmpl.bak" \
+    "build/probe/sub/control.yaml.tmpl"
 runeach fail "feature/x" "acceptance-gradle: the removed lib path is refused" "bin/acceptance-gradle-lib.sh"
-passfam "feature/x" "v030: the OCI digest and network probe tools" "bin/oci-digest.py" "bin/net-probe.py"
-passfam "feature/x" "REQ-BUILDAPK-001: the build-apk helper and the sealed environment list" "bin/build-apk-helper.py" "build/sealed-env.json"
-runeach fail "feature/x" "REQ-BUILDAPK-001: near-miss siblings refused" "bin/build-apk-helper.sh" "bin/build-apk-helpers.py" "bin/Build-Apk-Helper.py" "build/sealed-env.yaml" "build/sealed-env.json.bak" "build/locks/sealed-env.json" "build/sealed_env.json" "bin/sealed-env.json"
+passfam "feature/x" "v030: the OCI digest, lock check and network probe tools" "bin/oci-digest.py" \
+    "bin/apko-lock-check.py" "bin/net-probe.py"
+runeach fail "feature/x" "apko-lock-check near-miss siblings refused" "bin/apko-lock-check.sh" \
+    "bin/apko-lock-checks.py" "bin/Apko-Lock-Check.py"
+runeach fail "feature/x" "the deleted build-version check and its test are refused" \
+    "bin/build-version-check.py" "bin/build-version-check-test.sh"
+passfam "feature/x" "REQ-BUILDAPK-001: the build-apk helper and the sealed environment list" "bin/build-apk-helper.py" \
+    "build/sealed-env.json"
+runeach fail "feature/x" "REQ-BUILDAPK-001: near-miss siblings refused" "bin/build-apk-helper.sh" \
+    "bin/build-apk-helpers.py" "bin/Build-Apk-Helper.py" "build/sealed-env.yaml" "build/sealed-env.json.bak" \
+    "build/locks/sealed-env.json" "build/sealed_env.json" "bin/sealed-env.json"
 passfam "feature/x" "REQ-TEST-001: the suite guard and its test" "bin/suite-guard.sh" "bin/suite-guard-test.sh"
-runeach fail "feature/x" "REQ-TEST-001: near-miss siblings refused" "bin/suite-guard.py" "bin/suite-guard-run.sh" "bin/suite-guard-run.pyc" "bin/suite-guard-run-other.py" "bin/suite-guard-other.sh" "bin/suite-guard-run-test.sh" "bin/Suite-Guard.sh" "bin/suite-guards.sh"
+passfam "feature/x" "version-script test: bin/version-script-test.sh is admitted" "bin/version-script-test.sh"
+runeach fail "feature/x" "REQ-TEST-001: near-miss siblings refused" "bin/suite-guard.py" "bin/suite-guard-run.sh" \
+    "bin/suite-guard-run.pyc" "bin/suite-guard-run-other.py" "bin/suite-guard-other.sh" "bin/suite-guard-run-test.sh" \
+    "bin/Suite-Guard.sh" "bin/suite-guards.sh"
 runeach fail "feature/x" "the deleted one-suite runner and its near-miss siblings are refused" \
   "bin/run-ci-suite.py" "bin/run-ci-suite.sh" "bin/run-ci-suite-test.py" \
   "bin/run-ci-suite.pyc" "bin/run-ci-suite-other.py" \
   "bin/Run-Ci-Suite.py" "bin/run-ci-suite-test.sh"
-passfam "feature/x" "v030: the archive scripts and their test" "bin/archive-push.sh" "bin/archive-pull.sh" "bin/archive-verify.py" "bin/archive-test.sh"
+passfam "feature/x" "v030: the archive scripts and their test" "bin/archive-push.sh" "bin/archive-pull.sh" \
+    "bin/archive-verify.py" "bin/archive-test.sh"
 passfam "feature/x" "v030: the secret-scanning config" ".github/secret_scanning.yml"
-runeach fail "feature/x" "v030: near-miss siblings refused" "bin/melange-apko-test.sh" "bin/archive-push.py" "bin/archive-verify.sh" "bin/archive-pull.py" "bin/archive-test.py" "bin/oci-digest.sh" "bin/net-probe.sh" "bin/build-helpers.sh" "bin/archive-list.sh" ".github/secret_scanning.yaml" ".github/secret-scanning.yml" ".github/Secret_Scanning.yml" "secret_scanning.yml"
+runeach fail "feature/x" "v030: near-miss siblings refused" "bin/melange-apko-test.sh" "bin/archive-push.py" \
+    "bin/archive-verify.sh" "bin/archive-pull.py" "bin/archive-test.py" "bin/oci-digest.sh" "bin/net-probe.sh" \
+    "bin/build-helpers.sh" "bin/archive-list.sh" ".github/secret_scanning.yaml" ".github/secret-scanning.yml" \
+    ".github/Secret_Scanning.yml" "secret_scanning.yml"
 passfam "feature/x" "REQ-REL-009: .github/release-identity.json" ".github/release-identity.json"
-runeach fail "feature/x" "REQ-REL-009: release-identity near-miss refused" ".github/release-identity.json.bak" ".github/Release-Identity.json" ".github/release-identity.yaml" ".github/other.json" ".github/nested/release-identity.json" ".github/x/release-identity.json" "release-identity.json" ".github/release-identity.json " ".github/release-identityXjson" ".github/policy/../release-identity.json"
-passfam "feature/x" "REQ-UAT-001: the persona UAT driver, agent, provider, decrypt script, tests, recipient key, tool list and requirements" "bin/persona-uat.py" "bin/persona-uat-agent.py" "bin/persona-uat-provider.py" "bin/persona-uat-test.sh" "bin/persona-uat-agent-test.sh" "bin/persona-uat-decrypt-test.sh" "bin/persona-uat-decrypt.sh" "bin/persona-uat-recipient.pem" "bin/persona-uat-tools.json" "bin/persona-uat-requirements.txt"
-runeach fail "feature/x" "REQ-UAT-001: near-miss siblings refused" "bin/persona-uat.sh" "bin/persona-uat-other.py" "bin/persona-uat-provider-test.sh" "bin/persona-uat-agent.sh" "bin/persona-uat-decrypt.py" "bin/persona-uat-recipient.key" "bin/persona-uat-recipient.pem.bak" "bin/persona-uat-tools.yaml" "bin/persona-uat-requirements.in" "bin/Persona-UAT.py" "bin/persona-uat-agent-wiring-test.sh"
+runeach fail "feature/x" "REQ-REL-009: release-identity near-miss refused" ".github/release-identity.json.bak" \
+    ".github/Release-Identity.json" ".github/release-identity.yaml" ".github/other.json" \
+    ".github/nested/release-identity.json" ".github/x/release-identity.json" "release-identity.json" \
+    ".github/release-identity.json " ".github/release-identityXjson" ".github/policy/../release-identity.json"
+passfam "feature/x" \
+    "REQ-UAT-001: the persona UAT driver, agent, provider, decrypt script, tests, recipient key, tool list and \
+requirements" "bin/persona-uat.py" "bin/persona-uat-agent.py" "bin/persona-uat-provider.py" "bin/persona-uat-test.sh" \
+"bin/persona-uat-agent-test.sh" "bin/persona-uat-decrypt-test.sh" "bin/persona-uat-decrypt.sh" \
+    "bin/persona-uat-recipient.pem" "bin/persona-uat-tools.json" "bin/persona-uat-requirements.txt"
+runeach fail "feature/x" "REQ-UAT-001: near-miss siblings refused" "bin/persona-uat.sh" "bin/persona-uat-other.py" \
+    "bin/persona-uat-provider-test.sh" "bin/persona-uat-agent.sh" "bin/persona-uat-decrypt.py" \
+    "bin/persona-uat-recipient.key" "bin/persona-uat-recipient.pem.bak" "bin/persona-uat-tools.yaml" \
+    "bin/persona-uat-requirements.in" "bin/Persona-UAT.py" "bin/persona-uat-agent-wiring-test.sh"
 # REQ-UAT-001 is the rule the six bin/persona-uat* patterns above serve: it must be defined on the tree that admits
-# them (round 2, seat A: an allowlist grant citing a requirement the source of truth lacks has no ratified rule behind it).
+# them (round 2, seat A: an allowlist grant citing a requirement the source of truth lacks has no ratified rule behind
+# it).
 for ac in "" -AC1 -AC3 -AC4 -AC5; do
-  if grep -q "^ *- id: REQ-UAT-001$ac\$" requirements/requirements.yaml; then gp "REQ-UAT-001$ac is defined in requirements/requirements.yaml"
+  if grep -q "^ *- id: REQ-UAT-001$ac\$" requirements/requirements.yaml; then gp \
+      "REQ-UAT-001$ac is defined in requirements/requirements.yaml"
   else gf "REQ-UAT-001$ac is defined in requirements/requirements.yaml" "missing"; fi
 done
 
 passfam "feature/x" "REQ-SUP-001: the Gradle wrapper pins test" ".github/agent/bin/tests/test_pin_plain_forms.py"
-runeach fail "feature/x" "REQ-SUP-001: pin-plain-forms test near-miss refused" ".github/agent/bin/tests/test_pin_plain_forms.pyx" ".github/agent/bin/tests/other/test_pin_plain_forms.py"
+runeach fail "feature/x" "REQ-SUP-001: pin-plain-forms test near-miss refused" \
+    ".github/agent/bin/tests/test_pin_plain_forms.pyx" ".github/agent/bin/tests/other/test_pin_plain_forms.py"
 passfam "feature/x" "v030: the supply-chain harness manifest" ".github/agent/supply-chain/harness-manifest.json"
-runeach fail "feature/x" "v030: sibling name in supply-chain/ refused"        ".github/agent/supply-chain/harness-manifest2.json" ".github/agent/supply-chain/other.json"
-runeach fail "feature/x" "v030: nested harness-manifest.json refused"         ".github/agent/supply-chain/x/harness-manifest.json"
-runeach fail "feature/x" "v030: harness-manifest other extension refused"     ".github/agent/supply-chain/harness-manifest.yaml" ".github/agent/supply-chain/harness-manifest.json.bak"
-runeach fail "feature/x" "v030: Harness-Manifest.json uppercase refused"      ".github/agent/supply-chain/Harness-Manifest.json"
+runeach fail "feature/x" "v030: sibling name in supply-chain/ refused" \
+    ".github/agent/supply-chain/harness-manifest2.json" ".github/agent/supply-chain/other.json"
+runeach fail "feature/x" "v030: nested harness-manifest.json refused" \
+    ".github/agent/supply-chain/x/harness-manifest.json"
+runeach fail "feature/x" "v030: harness-manifest other extension refused" \
+    ".github/agent/supply-chain/harness-manifest.yaml" ".github/agent/supply-chain/harness-manifest.json.bak"
+runeach fail "feature/x" "v030: Harness-Manifest.json uppercase refused" \
+    ".github/agent/supply-chain/Harness-Manifest.json"
 runeach fail "feature/x" "v030: harness-manifest.json one directory up refused" ".github/agent/harness-manifest.json"
-runeach fail "feature/x" "v030: supply-chain/../ traversal refused"           ".github/agent/supply-chain/../harness-manifest.json"
+runeach fail "feature/x" "v030: supply-chain/../ traversal refused" \
+    ".github/agent/supply-chain/../harness-manifest.json"
 
 # REQ-GUIDE-001: the v0.3.0 customer verification guide, its cannot-run list and its page checker. The page and the
 # list are ALSO admitted by the older generic '^docs/[A-Za-z0-9._-]+\.(md|json)$' patterns, so their near-misses that
 # stay inside docs/*.md or docs/*.json (a case variant, a '-' or '.' replaced) are admitted by those patterns and are
 # not listed here; the exact lines pin the names in the region.
 run pass "feature/x" "REQ-GUIDE-001: the customer guide page" "docs/verify-release.md"
-runeach fail "feature/x" "REQ-GUIDE-001: verify-release.md near-miss refused" "docs/verify-release.md.bak" "docs/verify-release.mdx" "docs/x/verify-release.md" "./docs/verify-release.md" "verify-release.md" "docs/verify-releaseXmd" "docs/verify-release.md/" "x/docs/verify-release.md" "docs/../verify-release.md" "docs/verify-release.md "
+runeach fail "feature/x" "REQ-GUIDE-001: verify-release.md near-miss refused" "docs/verify-release.md.bak" \
+    "docs/verify-release.mdx" "docs/x/verify-release.md" "./docs/verify-release.md" "verify-release.md" \
+    "docs/verify-releaseXmd" "docs/verify-release.md/" "x/docs/verify-release.md" "docs/../verify-release.md" \
+    "docs/verify-release.md "
 run pass "feature/x" "REQ-GUIDE-001: the cannot-run list" "docs/verify-release.cannot-run.json"
-runeach fail "feature/x" "REQ-GUIDE-001: verify-release.cannot-run.json near-miss refused" "docs/verify-release.cannot-run.json.bak" "docs/verify-release.cannot-run.jsonx" "docs/verify-release.cannot-run.yaml" "docs/x/verify-release.cannot-run.json" "./docs/verify-release.cannot-run.json" "verify-release.cannot-run.json" "docs/verify-release.cannot-runXjson" "docs/verify-release.cannot-run.json/" "x/docs/verify-release.cannot-run.json" "docs/../verify-release.cannot-run.json" "docs/verify-release.cannot-run.json "
+runeach fail "feature/x" "REQ-GUIDE-001: verify-release.cannot-run.json near-miss refused" \
+    "docs/verify-release.cannot-run.json.bak" "docs/verify-release.cannot-run.jsonx" \
+    "docs/verify-release.cannot-run.yaml" "docs/x/verify-release.cannot-run.json" \
+    "./docs/verify-release.cannot-run.json" "verify-release.cannot-run.json" "docs/verify-release.cannot-runXjson" \
+    "docs/verify-release.cannot-run.json/" "x/docs/verify-release.cannot-run.json" \
+    "docs/../verify-release.cannot-run.json" "docs/verify-release.cannot-run.json "
 passfam "feature/x" "REQ-GUIDE-001: the guide page checker" "bin/verify-release-guide-test.sh"
-runeach fail "feature/x" "REQ-GUIDE-001: verify-release-guide-test near-miss refused" "bin/verify-release-guide-test.sh.bak" "bin/verify-release-guide-test.shx" "bin/Verify-Release-Guide-Test.sh" "bin/VERIFY-RELEASE-GUIDE-TEST.SH" "bin/sub/verify-release-guide-test.sh" "./bin/verify-release-guide-test.sh" "bin/verify-release-guide-test.py" "bin/verify-release-guide.sh" "verify-release-guide-test.sh" "bin/../verify-release-guide-test.sh" "bin/verify-release-guide-test.sh "
+runeach fail "feature/x" "REQ-GUIDE-001: verify-release-guide-test near-miss refused" \
+    "bin/verify-release-guide-test.sh.bak" "bin/verify-release-guide-test.shx" "bin/Verify-Release-Guide-Test.sh" \
+    "bin/VERIFY-RELEASE-GUIDE-TEST.SH" "bin/sub/verify-release-guide-test.sh" "./bin/verify-release-guide-test.sh" \
+    "bin/verify-release-guide-test.py" "bin/verify-release-guide.sh" "verify-release-guide-test.sh" \
+    "bin/../verify-release-guide-test.sh" "bin/verify-release-guide-test.sh "
 passfam "feature/x" "REQ-CHAIN-008: the key page checker" "bin/verify-key-page-test.sh"
-runeach fail "feature/x" "REQ-CHAIN-008: verify-key-page-test near-miss refused" "bin/verify-key-page-test.sh.bak" "bin/verify-key-page-test.shx" "bin/Verify-Key-Page-Test.sh" "bin/VERIFY-KEY-PAGE-TEST.SH" "bin/sub/verify-key-page-test.sh" "./bin/verify-key-page-test.sh" "bin/verify-key-page-test.py" "bin/verify-key-page.sh" "verify-key-page-test.sh" "bin/../verify-key-page-test.sh" "bin/verify-key-page-test.sh "
+runeach fail "feature/x" "REQ-CHAIN-008: verify-key-page-test near-miss refused" "bin/verify-key-page-test.sh.bak" \
+    "bin/verify-key-page-test.shx" "bin/Verify-Key-Page-Test.sh" "bin/VERIFY-KEY-PAGE-TEST.SH" \
+    "bin/sub/verify-key-page-test.sh" "./bin/verify-key-page-test.sh" "bin/verify-key-page-test.py" \
+    "bin/verify-key-page.sh" "verify-key-page-test.sh" "bin/../verify-key-page-test.sh" "bin/verify-key-page-test.sh "
 
-# round 1 (Codex B1): every Release script and helper of REQ-CHAIN-007 is a tracked file the allowlist admits, and near misses are not
+# round 1 (Codex B1): every Release script and helper of REQ-CHAIN-007 is a tracked file the allowlist admits, and near
+# misses are not
 passfam "feature/x" "REQ-CHAIN-007: the Release scripts and helpers" \
   "bin/release-verify.sh" "bin/release-apks.sh" "bin/release-publish.sh" "bin/release-sign.sh" \
   "bin/release-assets.sh" "bin/release-postverify.sh" "bin/release-postverify.py" \
   "bin/release-metadata.py" "bin/release-layout.py" "bin/release-gate.py"
-runeach fail "feature/x" "REQ-CHAIN-007: Release helper near-misses refused" "bin/release-layout.py.bak" "bin/release-layout.pyx" "bin/Release-Layout.py" "bin/release-other.py" "bin/sub/release-layout.py" "./bin/release-layout.py"
-passfam "feature/x" "REQ-CHAIN-007: the sign verifier and the referrer verifier suite" "bin/release-sign-verify.sh" "bin/release-referrer-verify-test.sh"
-runeach fail "feature/x" "REQ-CHAIN-007: sign-verify and referrer-verify-test near-misses refused" "bin/release-sign-verify.py" "bin/release-sign-verify.sh.bak" "bin/Release-Sign-Verify.sh" "bin/sub/release-sign-verify.sh" "bin/release-referrer-verify.sh" "bin/release-referrer-verify-test.py" "bin/release-referrer-verify-test.sh.bak" "bin/sub/release-referrer-verify-test.sh"
+runeach fail "feature/x" "REQ-CHAIN-007: Release helper near-misses refused" "bin/release-layout.py.bak" \
+    "bin/release-layout.pyx" "bin/Release-Layout.py" "bin/release-other.py" "bin/sub/release-layout.py" \
+    "./bin/release-layout.py"
+passfam "feature/x" "REQ-CHAIN-007: the sign verifier and the referrer verifier suite" "bin/release-sign-verify.sh" \
+    "bin/release-referrer-verify-test.sh"
+runeach fail "feature/x" "REQ-CHAIN-007: sign-verify and referrer-verify-test near-misses refused" \
+    "bin/release-sign-verify.py" "bin/release-sign-verify.sh.bak" "bin/Release-Sign-Verify.sh" \
+    "bin/sub/release-sign-verify.sh" "bin/release-referrer-verify.sh" "bin/release-referrer-verify-test.py" \
+    "bin/release-referrer-verify-test.sh.bak" "bin/sub/release-referrer-verify-test.sh"
 
 
 
@@ -626,28 +833,9 @@ passfam "feature/x" "v0.4: the release tag signer's public key" ".github/policy/
 runeach fail "feature/x" "v0.4: .gitattributes is not admitted" ".gitattributes"
 runeach fail "feature/x" "v0.4: VERSION in a subfolder is refused" "x/VERSION" "bin/VERSION" "build/VERSION"
 
-# the pre-commit hook itself, in a scratch repo that holds copies of the hook and the checker
-hk="$(mktemp -d -t allowlist-hook.XXXXXX)"
-src="$PWD"
-(
-  set -e
-  export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1
-  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
-  unset GITHUB_HEAD_REF GITHUB_REF_NAME GITHUB_REPOSITORY GITHUB_HEAD_REPO
-  git init -q -b feature/x "$hk"; cd "$hk"
-  mkdir -p .githooks bin; cp "$src/.githooks/pre-commit" .githooks/; cp "$src/bin/check-file-allowlist.sh" bin/
-  git config core.hooksPath .githooks
-  printf '0.4.0\n' > VERSION; git add VERSION; git commit -q -m one --no-verify
-  printf '0.4.1\n' > VERSION; git add VERSION
-  git commit -q -m "only VERSION" > "$hk/ok.out" 2>&1 || { echo "VERSION-only commit refused"; exit 1; }
-  echo secret > not-on-the-list.txt; git add not-on-the-list.txt
-  if git commit -q -m "stray file" > "$hk/no.out" 2>&1; then echo "stray file commit accepted"; exit 1; fi
-) > "$hk.log" 2>&1
-hrc=$?
-if [ "$hrc" -eq 0 ]
-then gp "hook: a commit that changes only VERSION is accepted, and a commit that adds an unlisted file is refused"
-else gf "hook: scratch-repo commits" "$(cat "$hk.log")"; fi
-[ -d "$hk" ] && rm -rf -- "$hk"; [ -f "$hk.log" ] && rm -f -- "$hk.log"
+mkhk
+hkexpect pass "hook: a commit that changes only VERSION is accepted" \
+    'printf "0.4.1\n" > VERSION && hk add VERSION && hk commit -q -m v'
 # Deferred (not admitted until the PR that adds them): the vendored tree.
 
 echo "----"

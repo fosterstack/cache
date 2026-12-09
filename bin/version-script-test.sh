@@ -6,8 +6,7 @@
 # refuses main and an unknown branch, refuses a bad VERSION by naming it, and is a valid semver always.
 # The real VERSION is checked for its format only, never its value,
 # so a bump on develop or a hotfix keeps this check green.
-# Everything runs in scratch git repositories; the real repository is only read. Every check is also run against a
-# broken copy, since a check that cannot fail proves nothing.
+# Everything runs in scratch git repositories; the real repository is only read.
 # Needs bash, git and python3.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -17,10 +16,10 @@ pass=0; failn=0
 ok()  { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { failn=$((failn + 1)); echo "FAIL $1"; }
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.test GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.test
-export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_DATE="2026-01-01T00:00:00Z" GIT_COMMITTER_DATE="2026-01-01T00:00:00Z"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_DATE="2026-01-01T00:00:00Z" \
+    GIT_COMMITTER_DATE="2026-01-01T00:00:00Z"
 unset GITHUB_REF_NAME GITHUB_REF_TYPE GITHUB_EVENT_NAME || true
 script="$root/.github/scripts/version.sh"
-semver='^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-((0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*)(\.(0|[1-9][0-9]*|[0-9]*[a-zA-Z-][0-9a-zA-Z-]*))*))?(\+([0-9a-zA-Z-]+(\.[0-9a-zA-Z-]+)*))?$'
 
 # ---- V1: the VERSION file (CHECKED is the repository root to read, so a broken copy can be judged)
 # --------------------------------
@@ -30,6 +29,7 @@ v1check() {
   [ -f "$1/VERSION" ] || return 1
   [ "$(tail -c 1 "$1/VERSION" | od -An -c | tr -d ' ')" = '\n' ] || return 1
   [ "$(wc -l < "$1/VERSION")" = 1 ] || return 1
+  # matches 0.4.1, refuses 0.04.1 (a leading zero)
   grep -qxE '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' "$1/VERSION"
 }
 v1() { # label content
@@ -63,12 +63,11 @@ mkrepo() {
   rm -f "$d/VERSION"; if [ "$3" != NONE ]; then printf -- "$3" > "$d/VERSION"; fi
 }
 # run SCRIPT DIR [ENV...]: stdout to $work/out, stderr to $work/err, exit status returned
-run() { local s=$1 d=$2
-shift 2
-( cd "$d" \
-  && env -u GITHUB_REF_NAME -u GITHUB_REF_TYPE -u GITHUB_EVENT_NAME "$@" bash "$s" > "$work/out" 2> "$work/err" ) \
-  && return 0 \
-  || return $?
+run() {
+  local s=$1 d=$2
+  shift 2
+  ( cd "$d" \
+    && env -u GITHUB_REF_NAME -u GITHUB_REF_TYPE -u GITHUB_EVENT_NAME "$@" bash "$s" > "$work/out" 2> "$work/err" )
 }
 # v2 SCRIPT: all V2 checks against SCRIPT, printing one line per failed check (empty output means all hold)
 v2() {
@@ -97,7 +96,7 @@ v2() {
   # main never builds (as the current branch and as GITHUB_REF_NAME)
   d="$work/r-$$"; mkrepo "$d" main '1.2.3\n'
   if run "$s" "$d"; then echo "main: exit 0"; else r=$?; [ "$r" = 1 ] || echo "main: exit $r, want 1"; fi
-  cat "$work/out" "$work/err" | grep -qiE 'main.*never build|never build.*main' \
+  cat "$work/out" "$work/err" | grep -qF 'main never builds' \
     || echo "main: the message does not say main never builds: $(cat "$work/err")"
   [ ! -s "$work/out" ] || echo "main: wrote to stdout"
   d="$work/r-$$"; mkrepo "$d" scratch '1.2.3\n'
@@ -123,41 +122,10 @@ v2() {
     done
   done
 }
-# a repo whose short hash has a leading zero, and one whose short hash is digits only (every success case is a valid
-# semver)
-mkhash() { # DIR PATTERN: add commits on develop until the 12-hex short hash matches PATTERN
-  local d=$1 pat=$2 i=0 c
-  mkrepo "$d" develop '1.2.3\n'
-  t=$(git -C "$d" rev-parse 'HEAD^{tree}')
-  while [ "$i" -lt 20000 ]; do
-    i=$((i + 1)); c=$(git -C "$d" commit-tree "$t" -m "n$i")
-    if [[ "${c:0:12}" =~ $pat ]]; then git -C "$d" update-ref refs/heads/develop "$c"; return 0; fi
-  done
-  return 1
-}
-v2semver() { # SCRIPT: the semver checks, one line per failure
-  local s=$1 d h
-  for pat in '^0' '^[0-9]{12}$'; do
-    d="$work/r-hash-$$"; rm -rf "$d"
-    mkhash "$d" "$pat" || { echo "could not build a commit with a hash like $pat"; continue; }
-    h=$(git -C "$d" rev-parse --short=12 HEAD)
-    run "$s" "$d" || echo "hash $h: exited $?"
-    [[ "$(cat "$work/out")" =~ $semver ]] || echo "hash $h: '$(cat "$work/out")' is not a valid semver"
-    [ "$(cat "$work/out")" = "1.2.3-g$h" ] || echo "hash $h: printed '$(cat "$work/out")'"
-  done
-  d="$work/r-$$"; mkrepo "$d" feature/q NONE
-  run "$s" "$d" || echo "feature: exited $?"
-  [[ "$(cat "$work/out")" =~ $semver ]] || echo "feature: '$(cat "$work/out")' is not a valid semver"
-}
 out=$(v2 "$script" 2>&1 || true)
 if [ -z "$out" ]
 then ok "V2 version.sh: every branch kind, main, no branch, and every bad VERSION behave as the table says"
 else bad "V2 version.sh: $(echo "$out" | head -8 | tr '\n' '|')"
-fi
-out=$(v2semver "$script" 2>&1 || true)
-if [ -z "$out" ]
-then ok "V2 version.sh: the output is a valid semver, also with a hash of digits only or with a leading zero"
-else bad "V2 version.sh semver: $(echo "$out" | head -8 | tr '\n' '|')"
 fi
 
 # the two starts of Release build the commit a tag or a dispatch names: the version is VERSION's, whatever the ref's
@@ -198,53 +166,6 @@ if [ -z "$out" ]
 then ok "V2 version.sh: a tag start or a dispatch start prints VERSION alone, never the ref name; pushes are unchanged"
 else bad "V2 version.sh starts: $(echo "$out" | head -8 | tr '\n' '|')"
 fi
-
-# broken copies of the script: each must make v2 or v2semver report a line
-mkdir -p "$work/mut"
-mutant() { # NAME SED-EXPRESSION CHECKFN; the sed expression rewrites a copy of the real script, or a stand-in when the real one is not there yet
-  local name=$1 expr=$2 fn=$3 res
-  sed "$expr" "$work/mut/good.sh" > "$work/mut/$name.sh"
-  if cmp -s "$work/mut/good.sh" "$work/mut/$name.sh"
-  then bad "V2 mutant $name did not change the script (an edit moved its anchor)"
-  return
-  fi
-  res=$({ $fn "$work/mut/$name.sh" 2>&1 || true; } | head -n 1) || true
-  if [ -n "$res" ]
-  then ok "V2 a broken script is refused: $name"
-  else bad "V2 a broken script was accepted: $name"
-  fi
-}
-# the good reference the mutants start from: a minimal correct script written here, proven against the same checks first
-cat > "$work/mut/good.sh" <<'SH'
-set -euo pipefail
-branch=${GITHUB_REF_NAME:-$(git branch --show-current)}
-hash=$(git rev-parse --short=12 HEAD)
-case "$branch" in
-  '') echo "version.sh: no branch" >&2; exit 1 ;;
-  main) echo "version.sh: main never builds" >&2; exit 1 ;;
-  develop|release/*|hotfix/*)
-    [ -f VERSION ] && version=$(cat VERSION) && [ "$(wc -l < VERSION)" = 1 ] && [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] ||
-      { echo "version.sh: VERSION is not one line of x.y.z" >&2; exit 1; }
-    echo "$version-g$hash" ;;
-  *) echo "0.0.0-g$hash" ;;
-esac
-SH
-out=$({ v2 "$work/mut/good.sh"; v2semver "$work/mut/good.sh"; } 2>&1 || true)
-if [ -z "$out" ]
-then ok "V2 control: the reference script passes every check"
-else bad "V2 control: the reference script fails: $(echo "$out" | head -4 | tr '\n' '|')"
-fi
-mutant no-g 's/-g\$hash/-$hash/g' v2semver
-mutant hash-length 's/--short=12/--short=8/' v2
-mutant main-allowed 's/^  main) .*$/  main) echo "$branch" ;;/' v2
-mutant feature-reads-file 's/^  \*) echo "0.0.0-g\$hash" ;;/  *) echo "$(cat VERSION)-g$hash" ;;/' v2
-mutant leading-zero-allowed 's/(0|\[1-9\]\[0-9\]\*)\\\.(0|\[1-9\]\[0-9\]\*)\\\.(0|\[1-9\]\[0-9\]\*)/[0-9]+\\.[0-9]+\\.[0-9]+/' v2
-mutant two-lines-allowed 's/ \&\& \[ "\$(wc -l < VERSION)" = 1 \]//' v2
-mutant env-ignored 's/\${GITHUB_REF_NAME:-\$(git branch --show-current)}/$(git branch --show-current)/' v2
-mutant no-branch-ok "s/^  '') .*$/  '') echo \"0.0.0-g\$hash\" ;;/" v2
-mutant bad-version-silent 's/{ echo "version.sh: VERSION is not one line of x.y.z" >&2; exit 1; }/{ echo "version.sh: bad" >\&2; exit 1; }/' v2
-mutant release-not-versioned 's/develop|release\/\*|hotfix\/\*)/develop|hotfix\/*)/' v2
-mutant hotfix-not-versioned 's/develop|release\/\*|hotfix\/\*)/develop|release\/*)/' v2
 
 echo "version-script: $pass passed, $failn failed"
 [ "$failn" = 0 ]

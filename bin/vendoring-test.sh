@@ -393,9 +393,15 @@ PY
 }
 tn() { local ac=$1 d=$2; shift 2; if "$@" >"$work/out" 2>&1; then bad "$ac" "$d (expected a refusal)"; else ok; fi; }
 mutate provenance-or-true 's = s.replace("--provenance dependency-provenance.json\n", "--provenance dependency-provenance.json || true\n", 1)'
-mutate provenance-echo-only 's = s.replace("run: python3 bin/vendor-provenance.py check", "run: echo bin/vendor-provenance.py check", 1)'
+mutate provenance-echo-only 's = s.replace("run: >-\n          python3 bin/vendor-provenance.py check", '\
+'"run: >-\n          echo bin/vendor-provenance.py check", 1)'
 mutate provenance-other-file 's = s.replace("--provenance dependency-provenance.json\n", "--provenance /dev/null\n", 1)'
-mutate provenance-before-check 's = s.replace("        run: bash bin/vendor-check.sh\n      - name: dependency-provenance.json lists the modules of vendor/ with the hashes of go.sum (REQ-VEND-001-AC4)\n        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json\n", "        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json\n      - name: p\n        run: bash bin/vendor-check.sh\n", 1)'
+mutate provenance-before-check 's = s.replace("        run: bash bin/vendor-check.sh\n\
+      - name: dependency-provenance.json matches vendor/ and go.sum\n\
+        run: >-\n          python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum\n\
+          --provenance dependency-provenance.json\n", "        run: >-\n\
+          python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum\n\
+          --provenance dependency-provenance.json\n      - name: p\n        run: bash bin/vendor-check.sh\n", 1)'
 mutate or-true 's = s.replace("run: bash bin/vendor-check.sh\n", "run: bash bin/vendor-check.sh || true\n", 1)'
 mutate echo-only 's = s.replace("run: bash bin/vendor-check.sh\n", "run: echo bin/vendor-check.sh\n", 1)'
 mutate coe-expression 's = s.replace(
@@ -502,7 +508,7 @@ t ONEGO "wolfi-refresh.yml refresh: the same step under steps.open.outputs.numbe
   python3 "$OG" "$root/$W/wolfi-refresh.yml" refresh "\${{ steps.open.outputs.number == '' }}"
 t ONEGO "no workflow, script or test-facing tool list names the removed install-scanner go tool or fscache-go" \
   bash -c "cd '$root' && ! grep -rIl 'fscache-go\|install-scanner\.sh go\b' .github bin/install-scanner.sh \
-    bin/build-apk.sh bin/check-artifacts.sh bin/check-govulncheck.py bin/build-version-check.py \
+    bin/build-apk.sh bin/check-artifacts.sh bin/check-govulncheck.py \
     bin/vendor-provenance-records.py"
 ogmut() { # NAME FILE JOB COND PYTHON-EXPRESSION on s: the mutated workflow must be refused
   python3 - "$root/$W/$2" "$work/og-$1.yml" "$5" <<'PY'

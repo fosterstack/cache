@@ -400,6 +400,13 @@ check(None not in (at_key, at_make, at_sign) and at_key < at_make < at_sign,
 row = CS["bin/release-signatures.sh"]
 check(row["tools"] == ["bash", "git", "jq", "python3", "sha256sum", "trap"] and row["runs"] == ["bin/chain-verify.py", "bin/release-metadata.py", "bin/vendor-provenance.py", "bin/vex-forms.py", "bin/apk-tool.py", "bin/with-aws-token.sh"],
       "G2 the chain-scripts.json row of release-signatures.sh keeps its tools and runs (chain-verify.py is already in runs): only the script changes", "%s %s" % (row["tools"], row["runs"]))
+# apko-lock-check.py starts its helper by the literal path callers use from the repository root; its policy row says so
+ALC = CS["bin/apko-lock-check.py"]; alc_src = open(os.path.join(BIN, "apko-lock-check.py")).read()
+check("bin/oci-digest.py" in ALC["runs"] and all(r in alc_src for r in ALC["runs"]),
+      "G2 the chain-scripts.json row of apko-lock-check.py lists in runs the helper its source calls by that path",
+      str(ALC["runs"]))
+check('"bin/oci-digest.py"' in alc_src and "__file__" not in alc_src,
+      "G2 apko-lock-check.py names oci-digest.py by the literal bin/oci-digest.py, with no path built from __file__")
 print("pass=%d fail=%d" % (passn, failn))
 sys.exit(1 if failn else 0)
 PY

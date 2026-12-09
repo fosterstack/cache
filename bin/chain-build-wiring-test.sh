@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-004-AC2, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC6, REQ-CHAIN-004-AC8, REQ-CHAIN-004-AC9, REQ-CHAIN-004-AC12, REQ-CHAIN-005-AC2, REQ-CHAIN-005-AC7
+# proves: REQ-CHAIN-004-AC2, REQ-CHAIN-004-AC3, REQ-CHAIN-004-AC6
+# proves: REQ-CHAIN-004-AC8, REQ-CHAIN-004-AC9, REQ-CHAIN-004-AC12
+# proves: REQ-CHAIN-005-AC2, REQ-CHAIN-005-AC7
 # proves: REQ-CHAIN-008-AC6
 # What the real helpers do against fake tools: the local Witness helper, the record-env check, the tree-exclude block
 # of bin/build-apk.sh, the key rotation cutover and two release scripts.

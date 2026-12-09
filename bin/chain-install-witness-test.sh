@@ -28,27 +28,31 @@ check() { # check LABEL EXPECTED_RC REGEX -- cmd...  (a failure must be non-zero
   if [ "$rc" -ne 0 ] && [ "$want" -eq 0 ]; then bad "$label: expected 0, got $rc: ${out:0:160}"; return; fi
   if grep -qiE "$re" <<< "$out"; then ok "$label"; else bad "$label: output did not match /$re/: ${out:0:160}"; fi
 }
-VER=$(sed -n 's/^WITNESS_VER=\([0-9.]*\).*/\1/p' "$sut" | head -1)
+# the pinned version is written only in the release URLs: read it from the first witness URL
+VER=$(grep -o 'in-toto/witness/releases/download/v[0-9.]*' "$sut" | head -1 | sed 's|.*/download/v||')
 mkdir -p "$work/rel/v${VER:-0.12.0}"
 echo "not the real witness tarball" > "$work/rel/v${VER:-0.12.0}/witness_${VER:-0.12.0}_linux_amd64.tar.gz"
 echo "not the real witness tarball either" > "$work/rel/v${VER:-0.12.0}/witness_${VER:-0.12.0}_linux_arm64.tar.gz"
-# the release URL of each tool names the pinned version literally: the two must agree
-for tool_ in COSIGN WITNESS CRANE; do
-  pinned_=$(sed -n "s/^${tool_}_VER=\([0-9.]*\).*/\1/p" "$sut" | head -1)
-  # crane has no version variable (main's REQ-SUP-001-AC26: the pin-age scan measures the literal release URLs):
-  # its pinned version is the one its first release URL names, and every URL must name that same version
-  if [ "$tool_" = CRANE ] && [ -z "$pinned_" ]; then
-    pinned_=$(grep -i 'crane' "$sut" | grep -o 'releases/download/v[0-9.]*/' | head -1 \
-      | sed 's|releases/download/v||; s|/||')
-  fi
-  lines_=$(grep -i "${tool_}\|$(printf '%s' "$tool_" | tr 'A-Z' 'a-z')" "$sut" | grep 'releases/download/')
+# the version is written only in the literal release URLs of each arm (no version variable): one per architecture,
+# and every URL of a tool names the same version
+for tool_ in cosign witness crane; do
+  pat_=$tool_; [ "$tool_" = crane ] && pat_=go-containerregistry/   # crane's URLs do not carry the word crane
+  lines_=$(grep -i "$pat_" "$sut" | grep 'releases/download/')
+  pinned_=$(grep -o 'releases/download/v[0-9.]*/' <<< "$lines_" | head -1 | sed 's|releases/download/v||; s|/||')
   total_=$(grep -c . <<< "$lines_")
+  msg_=$pinned_   # only crane's failure message carries a version: it must be the URLs' one
+  [ "$tool_" = crane ] && msg_=$(grep -o 'download failed: crane v[0-9.]*' "$sut" | sort -u | sed 's/.* v//')
   good_=$(grep -c "releases/download/v${pinned_}/" <<< "$lines_")
-  if [ -n "$pinned_" ] && [ "$total_" -ge 2 ] && [ "$total_" = "$good_" ]; then
-    ok "$tool_: every release URL ($total_, one per architecture) names the pinned version $pinned_"
+  if [ -n "$pinned_" ] && [ "$msg_" = "$pinned_" ] && [ "$total_" = 2 ] && [ "$total_" = "$good_" ]; then
+    ok "$tool_: both release URLs (one per architecture) name the one pinned version $pinned_"
   else
     bad "$tool_: $good_ of $total_ release URLs name the pinned version '${pinned_}'"
   fi
+done
+for t_ in cosign witness; do
+  check "$t_ download failure names the tool (and at most the URL's version), in a pipeline failure" 1 \
+    "download failed: $t_( v[0-9]+\.[0-9]+\.[0-9]+)? +\(PIPELINE failure" -- \
+    env PATH="$stubbin:$PATH" STUB_REL="$work/nope" bash "$(sutc x86_64)" "$t_" "$work/bin"
 done
 check "an unknown tool is still refused" 1 "unknown scanner.*PIPELINE failure" -- bash "$sut" bogus "$work/bin"
 check "witness checksum mismatch (amd64) is a pipeline failure" 1 "checksum mismatch.*PIPELINE failure" -- \
@@ -120,9 +124,13 @@ cp "$gv/repo/tools/govulncheck/go.mod" "$gv/repo-nosum/tools/govulncheck/"
 cp "$gv/repo/tools/govulncheck/go.mod" "$gv/repo/tools/govulncheck/go.sum" "$gv/repo-vendor/tools/govulncheck/"
 cat > "$gv/gobin/go" <<'EOF'
 #!/usr/bin/env bash
+# before .env: what the installer passed
+{ echo "## go $*"; env | grep -vE '^(PWD|OLDPWD|SHLVL|_)=' | sort; } >> "$(dirname "$0")/.seenenv"
 . "$(dirname "$0")/.env"      # the installer runs the build in a clean environment (env -i): the test's own settings come from this file
 echo "go $* [pwd=${PWD##*/}] [GOFLAGS=${GOFLAGS:-}] [GOTOOLCHAIN=${GOTOOLCHAIN:-}] [GOPROXY=${GOPROXY:-}] [CGO_ENABLED=${CGO_ENABLED:-}] [GOWORK=${GOWORK:-}]" >> "$GV_LOG"
 case "$1" in
+  list) [ -z "${GV_LIST_RC:-}" ] || { echo "list failed" >&2; exit "$GV_LIST_RC"; }
+        echo "${GV_LIST_OUT-$GV_PIN}" ;;
   build) [ -z "${GV_BUILD_RC:-}" ] || { echo "build failed" >&2; exit "$GV_BUILD_RC"; }
          while [ $# -gt 0 ]; do [ "$1" = -o ] && o=$2; shift; done
          # one write for the three lines (cat, not printf, which writes each line alone): the installer's `-version | grep -qx` under pipefail
@@ -134,7 +142,7 @@ chmod +x "$gv/gobin/go"
 GV_PIN=$(sed -n 's/^[[:space:]]*golang.org\/x\/vuln \(v[0-9][0-9.]*\).*/\1/p' "$root/tools/govulncheck/go.mod" 2> /dev/null | head -1)
 gvins() { # gvins LABEL REPO DEST REGEX ENV...: the installer run in REPO; a failure must be a labelled pipeline failure matching REGEX
   local label=$1 repo=$2 dest=$3 re=$4; shift 4; local out rc=0 a envs=()
-  : > "$work/gvlog"
+  : > "$work/gvlog"; : > "$gv/gobin/.seenenv"
   { printf 'GV_LOG=%q\nGV_PIN=%q\n' "$work/gvlog" "${GV_PIN:-v0.0.0}"
     for a in "$@"; do case "$a" in GV_*) printf '%s\n' "$a" ;; esac; done; } > "$gv/gobin/.env"
   for a in "$@"; do case "$a" in GV_*) ;; *) envs+=("$a") ;; esac; done
@@ -171,6 +179,39 @@ gvins "govulncheck: no tools/govulncheck module at all is refused" "$gv/repo-nom
 gvins "govulncheck: a tools/govulncheck/vendor directory is refused (vendor mode does not check contents against go.sum), and nothing is installed" "$gv/repo-vendor" "$gv/dest" "vendor.*PIPELINE failure|PIPELINE failure.*vendor"
 gvins "govulncheck: a failing build is a pipeline failure and installs nothing" "$gv/repo" "$gv/dest" "build.*PIPELINE failure|PIPELINE failure.*build" GV_BUILD_RC=1
 gvins "govulncheck: a built binary that reports another version than the module pins is refused" "$gv/repo" "$gv/dest" "version.*PIPELINE failure|PIPELINE failure.*version" GV_REPORTS=v9.9.9
+# the build runs in a CLOSED environment (env -i with the allowed names only): nothing of the caller's reaches go,
+# not even a name the installer never heard of; the fake go recorded the environment of each call it got
+gvins "govulncheck: hostile Go variables of the caller never reach go (build or list), exactly the allowed names do" \
+  "$gv/repo" "$gv/dest" OK GOFIPS140=bad GOARM64=v9 CGO_FFLAGS=-x GOFLAGS=-x GOOS=plan9 GOROOT=/nonexistent
+names=$(grep -vE '^## ' "$gv/gobin/.seenenv" | cut -d= -f1 | sort -u | tr '\n' ' ')
+want="CGO_ENABLED GOCACHE GOENV GOMODCACHE GOPROXY GOTOOLCHAIN GOWORK HOME PATH TMPDIR "
+if [ "$names" = "$want" ] &&
+   ! grep -qE '^(GOFIPS140|GOARM64|CGO_FFLAGS|GOFLAGS|GOOS|GOROOT)=' "$gv/gobin/.seenenv"; then
+  ok "govulncheck: go sees exactly HOME TMPDIR GOCACHE GOMODCACHE GOTOOLCHAIN GOPROXY CGO_ENABLED GOWORK GOENV PATH"
+else bad "govulncheck: go saw: $names"; fi
+if grep -q 'env -i' "$sut" && ! grep -qE '^[[:space:]]*\( *unset |unset GOFLAGS' "$sut"; then
+  ok "govulncheck: the build is run with env -i, not an unset list"
+else bad "govulncheck: the installer has no env -i, or still unsets a list of names"; fi
+rm -f "$gv/dest/govulncheck"
+# the version it checks the built binary against is the output of go list -m,
+# run in tools/govulncheck in that environment
+gvins "govulncheck: the version checked is what go list -m prints (v8.8.8 reported by the binary: accepted)" \
+  "$gv/repo" "$gv/dest" OK GV_LIST_OUT=v8.8.8 GV_REPORTS=v8.8.8
+if grep -q '^go list -m -f {{.Version}} golang.org/x/vuln \[pwd=govulncheck\]' "$work/gvlog" \
+   && grep -q '^## go list -m' "$gv/gobin/.seenenv"; then
+  ok "govulncheck: go list -m -f '{{.Version}}' golang.org/x/vuln ran in tools/govulncheck"
+else bad "govulncheck: no go list -m call: $(head -3 "$work/gvlog")"; fi
+awk '/^## go list/{f=1;next} /^## /{f=0} f' "$gv/gobin/.seenenv" |
+  cut -d= -f1 | sort -u | tr '\n' ' ' > "$work/listnames"
+if [ "$(cat "$work/listnames")" = "$want" ]; then ok "govulncheck: go list ran in the same closed environment"
+else bad "govulncheck: go list saw: $(cat "$work/listnames")"; fi
+rm -f "$gv/dest/govulncheck"
+gvins "govulncheck: a binary that does not report go list's version is refused" "$gv/repo" "$gv/dest" \
+  "version.*PIPELINE failure|PIPELINE failure.*version" GV_LIST_OUT=v8.8.8
+gvins "govulncheck: a failing go list is a pipeline failure and installs nothing" "$gv/repo" "$gv/dest" \
+  "PIPELINE failure" GV_LIST_RC=1
+gvins "govulncheck: a go list that prints nothing is a pipeline failure and installs nothing" "$gv/repo" "$gv/dest" \
+  "PIPELINE failure" GV_LIST_OUT=
 # the pin is ONE version in two places (tools/govulncheck/go.mod and go.sum, which Dependabot bumps; ci.yml builds the tool through bin/install-scanner.sh): the
 # equality is a test, so a bump of either one alone is red
 gvpin_ok() { # gvpin_ok GOMOD GOSUM: the module pins golang.org/x/vuln at a version, go.sum holds its h1, no replace/exclude

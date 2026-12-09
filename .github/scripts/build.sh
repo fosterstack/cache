@@ -28,8 +28,6 @@ case $1 in
       ./bin/build-apk.sh --variant "$variant" --arch "$arch" --version "$version" --source-dir . --repo archive \
         --keyring archive/keys/wolfi-signing.rsa.pub --go-archive archive/go \
         --melange-lock build/locks/melange.lock --out out
-      python3 -I bin/build-version-check.py --apk-dir "out/$arch" --variant "$variant" --tag "$tag" \
-        --sha "$(git rev-parse HEAD)"
     done
     ./bin/build-baselayout-apk.sh --arch "$arch" --version "$version" --source-dir . --repo archive \
       --keyring archive/keys/wolfi-signing.rsa.pub --melange-lock build/locks/melange.lock --out out

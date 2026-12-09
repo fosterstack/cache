@@ -6,15 +6,18 @@
   archive-verify.py artifact --pointer FILE        print the artifact the pointer names
   archive-verify.py pack --dir DIR --layout DIR    write an OCI layout; print REPO@sha256:<manifest digest>
   archive-verify.py unpack --pointer FILE --layout DIR --out DIR
-  archive-verify.py make-pointer --dir DIR --digest sha256:HEX --out FILE   write the pointer naming that artifact and DIR's files
+  archive-verify.py make-pointer --dir DIR --digest sha256:HEX --out FILE
+                                                 write the pointer naming that artifact and DIR's files
 
 Exit codes: 0 ok, 1 verification failed (names the file), 2 refused (bad input).
-This file reads nothing from its caller's surroundings and runs no other program; it uses hashlib, json, os, re, signal and sys only.
+This file reads nothing from its caller's surroundings and runs no other program;
+it uses hashlib, json, os, re, shutil, signal and sys only.
 """
 import hashlib
 import json
 import os
 import re
+import shutil
 import signal
 import sys
 
@@ -87,7 +90,6 @@ def scan(d):
     if not os.path.isdir(d) or os.path.islink(d):
         die("%s is not a directory" % d, 1)
     for root, dirs, files in os.walk(d):
-        dirs.sort()
         for n in sorted(dirs):
             p = os.path.join(root, n)
             rel = os.path.relpath(p, d)
@@ -112,7 +114,8 @@ def verify_dir(d, want):
     missing = sorted(set(want) - set(have))
     extra = sorted(set(have) - set(want))
     altered = sorted(n for n in want if n in have and have[n] != want[n])
-    problems = ["missing: %s" % n for n in missing] + ["extra: %s" % n for n in extra] + ["altered: %s" % n for n in altered] + ["extra: %s" % n for n in odd]
+    problems = (["missing: %s" % n for n in missing] + ["extra: %s" % n for n in extra]
+                + ["altered: %s" % n for n in altered] + ["extra: %s" % n for n in odd])
     return problems
 
 
@@ -149,7 +152,11 @@ def cmd_make_pointer(a):
         die("%s holds what a pointer cannot name:\n  %s" % (a["--dir"], "\n  ".join(sorted(odd))), 1)
     if not have:
         die("%s holds no file" % a["--dir"], 1)
-    doc = {"schema": 1, "artifact": "%s@%s" % (REPO, digest), "files": [{"name": n, "sha256": have[n]} for n in sorted(have)]}
+    for rel in sorted(have):
+        if not safe_name(rel):
+            die("%s: file names are letters, digits and . _ + ~ - only, never starting with a dot" % rel)
+    doc = {"schema": 1, "artifact": "%s@%s" % (REPO, digest),
+           "files": [{"name": n, "sha256": have[n]} for n in sorted(have)]}
     out = a["--out"]
     tmp = "%s.tmp-%s" % (out, os.urandom(8).hex())
     with open(tmp, "x", encoding="utf-8") as f:
@@ -198,9 +205,10 @@ def cmd_pack(a):
         digest = put(layout, data)
         layers.append({"mediaType": M_FILE, "digest": digest, "size": len(data),
                        "annotations": {T_TITLE: rel, T_VERSION: m.group(2) if m else "", T_SHA: digest[7:]}})
-    config = put(layout, canon({"schema": 1, "files": [x["annotations"][T_TITLE] for x in layers]}))
+    config_bytes = canon({"schema": 1, "files": [x["annotations"][T_TITLE] for x in layers]})
+    config = put(layout, config_bytes)
     manifest = {"schemaVersion": 2, "mediaType": M_MANIFEST,
-                "config": {"mediaType": M_CONFIG, "digest": config, "size": len(canon({"schema": 1, "files": [x["annotations"][T_TITLE] for x in layers]}))},
+                "config": {"mediaType": M_CONFIG, "digest": config, "size": len(config_bytes)},
                 "layers": layers}
     raw = canon(manifest)
     md = put(layout, raw)
@@ -258,18 +266,21 @@ def cmd_unpack(a):
             die("unsafe layer name %r" % name, 1)
         if name in got:
             die("%s appears twice in the artifact" % name, 1)
-        if h != str(ld)[7:] or h != sha(blob(layout, ld)):
+        if h != str(ld)[7:]:
             die("%s: the layer does not match its sha256 annotation" % name, 1)
+        blob(layout, ld)    # refuses bytes that do not hash to the digest
         got[name] = h
     # the artifact must be exactly the pointer's list before anything is written
-    bad = ["missing: %s" % n for n in sorted(set(want) - set(got))] + ["extra: %s" % n for n in sorted(set(got) - set(want))] \
+    bad = ["missing: %s" % n for n in sorted(set(want) - set(got))] \
+        + ["extra: %s" % n for n in sorted(set(got) - set(want))] \
         + ["altered: %s" % n for n in sorted(n for n in want if n in got and got[n] != want[n])]
     if bad:
         die("the artifact does not match the pointer:\n  %s" % "\n  ".join(bad), 1)
     stage = out + ".stage"
     if os.path.lexists(stage):
         die("%s exists" % stage)
-    # a terminating signal during the extraction must run the cleanup below: the default SIGTERM action ends the process without it
+    # a terminating signal during the extraction must run the cleanup below: the default SIGTERM action ends the
+    # process without it
     # (REQ-ARCHIVE-001-AC6: an interrupted pull leaves nothing at the output path or beside it)
     signal.signal(signal.SIGTERM, _stop)
     signal.signal(signal.SIGINT, _stop)
@@ -286,7 +297,8 @@ def cmd_unpack(a):
         os.rename(stage, out)
     except BaseException:
         _ignore_signals()           # whatever failed, the cleanup that follows is not interrupted by a signal
-        remove_tree(stage)          # a failed or interrupted extraction leaves neither the stage nor the output behind
+        if os.path.lexists(stage):  # a failed or interrupted extraction leaves neither the stage nor the output
+            shutil.rmtree(stage)
         raise
 
 
@@ -300,28 +312,12 @@ def _ignore_signals():
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
-def remove_tree(path):
-    """remove a directory tree this process made (os only: this file runs no subprocess)"""
-    if not os.path.lexists(path):
-        return
-    if os.path.islink(path) or not os.path.isdir(path):
-        os.unlink(path)
-        return
-    for root, dirs, files in os.walk(path, topdown=False):
-        for n in files:
-            os.unlink(os.path.join(root, n))
-        for n in dirs:
-            p = os.path.join(root, n)
-            os.unlink(p) if os.path.islink(p) else os.rmdir(p)
-    os.rmdir(path)
-
-
 def main(argv):
     if len(argv) < 2:
         die("usage: archive-verify.py verify|pointer-check|artifact|pack|unpack|make-pointer ...")
     cmd, rest = argv[1], argv[2:]
-    allowed = {"verify": ("--pointer", "--dir", "--pushed-digest"), "pointer-check": ("--pointer",), "artifact": ("--pointer",),
-               "pack": ("--dir", "--layout"), "unpack": ("--pointer", "--layout", "--out"),
+    allowed = {"verify": ("--pointer", "--dir", "--pushed-digest"), "pointer-check": ("--pointer",),
+               "artifact": ("--pointer",), "pack": ("--dir", "--layout"), "unpack": ("--pointer", "--layout", "--out"),
                "make-pointer": ("--dir", "--digest", "--out")}
     required = {"verify": ("--pointer", "--dir"), "pointer-check": ("--pointer",), "artifact": ("--pointer",),
                 "pack": ("--dir", "--layout"), "unpack": ("--pointer", "--layout", "--out"),
@@ -338,8 +334,8 @@ def main(argv):
     for r in required[cmd]:
         if r not in a:
             die("%s is required" % r)
-    {"verify": cmd_verify, "pointer-check": cmd_pointer_check, "artifact": cmd_artifact, "pack": cmd_pack, "unpack": cmd_unpack,
-     "make-pointer": cmd_make_pointer}[cmd](a)
+    {"verify": cmd_verify, "pointer-check": cmd_pointer_check, "artifact": cmd_artifact, "pack": cmd_pack,
+     "unpack": cmd_unpack, "make-pointer": cmd_make_pointer}[cmd](a)
 
 
 if __name__ == "__main__":

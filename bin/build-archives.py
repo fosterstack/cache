@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Build's Linux archives (REQ-PLAT-001): the four tar.gz files Release publishes, made from the melange repo's apks.
 
-  build-archives.py --melange-repo DIR --version V --out DIR      (V is the tag minus the leading v; SOURCE_DATE_EPOCH is read from the environment)
+  build-archives.py --melange-repo DIR --version V --out DIR
+      (V is the tag minus the leading v; SOURCE_DATE_EPOCH is read from the environment)
 
 DIR/x86_64/ and DIR/aarch64/ each hold the standard apk fscache-<ver>-r0.apk and the fips apk fscache-fips-<ver>-r0.apk
-(<ver> is V with -rc written _rc). For each variant and
-architecture the binary is read with `python3 bin/apk-tool.py cat APK usr/bin/fscache` and written to OUT under the archive names of the release:
+(<ver> is V with -rc written _rc). For each variant and architecture the binary is read with
+`python3 bin/apk-tool.py cat APK usr/bin/fscache` and written to OUT under the archive names of the release:
   fscache_<V>_linux_<amd64|arm64>.tar.gz       holds one file, fscache       (standard)
   fscache-fips_<V>_linux_<amd64|arm64>.tar.gz  holds one file, fscache-fips  (fips)
-Layout choice (deterministic): the archive holds only the binary, at the top level, mode 0755, uid/gid 0, no user/group name, mtime =
-SOURCE_DATE_EPOCH (0 if unset), ustar format; gzip level 9 with a zero timestamp and no file name. Same apks give the same bytes.
+Layout choice (deterministic): the archive holds only the binary, at the top level, mode 0755, uid/gid 0, no
+user/group name, mtime = SOURCE_DATE_EPOCH (0 if unset), ustar format; gzip level 9 with a zero timestamp and no
+file name. Same apks give the same bytes.
 """
 import argparse
 import gzip

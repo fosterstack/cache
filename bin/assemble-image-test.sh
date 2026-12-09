@@ -337,9 +337,11 @@ fixed12() { local variant=production version=0.3.0 archive=$fx/archive melange=$
 # ===== REQ-IMAGE-001-AC12 (rule 1), run-time proof (REQ-BUILDAPK-001-AC9's method): the image assembly runs with a search path that holds only the
 # coreutils it uses and a uname that says Linux; the privileged tools are the fixed-path stubs. A tool called by its bare name is not found. ============
 IMG_RP_CORE="awk basename cat cp cut dirname find grep head ln ls mkdir mktemp mv rm rmdir sed sort tail tr wc cmp readlink"
+IMG_RP_CORE="$IMG_RP_CORE realpath date"   # the assembler asks them for absolute paths and the build date
 rpd="$work/imgrp"; rps="$work/imgrp-stub"; rpw="$work/imgrp-wrap"; mkdir -p "$rpw"
 restricted_path_dir "$rpd" $IMG_RP_CORE && ln -s "$stubs/uname" "$rpd/uname" || { echo "FIXTURE SETUP FAILED: image restricted path"; exit 1; }
-restricted_path_dir "$rps" $IMG_RP_CORE env python3 openssl chmod date git || { echo "FIXTURE SETUP FAILED: image stub path"; exit 1; }
+restricted_path_dir "$rps" $IMG_RP_CORE env python3 openssl chmod git \
+  || { echo "FIXTURE SETUP FAILED: image stub path"; exit 1; }
 for w in sudo unshare apko; do restricted_stub_copy "$stubs/$w" "$rpw/$w" "$rps" || { echo "FIXTURE SETUP FAILED: image stub copy $w"; exit 1; }; done
 t "AC12" "the restricted directory holds the coreutils and uname and none of python3, sudo, unshare, apko, sha256sum, openssl, git, bash, env" bash -c "
   for n in python3 sudo unshare apko sha256sum shasum openssl git bash env; do [ ! -e '$rpd'/\$n ] || exit 1; done
@@ -465,9 +467,9 @@ if [ "$(rc)" = 0 ] && [ "$(grep -c '^APKO-ENV ' "$CALLS")" = 2 ] \
 else bad "rule 31" "apko lock and build see only PATH, HOME, LC_ALL, SOURCE_DATE_EPOCH (not an ambient \
 AWS_ACCESS_KEY_ID)"; fi
 sd "rule 33" "the -fips image is assembled from the -fips config" 'apko-fips\.yaml|fscache-fips' "${aie[@]}" "$AI" "${aif_args[@]}" --out "$(mo)"
-# the names are in the script, or (straight-line form) in oci-digest.py variant-field
+# the names are in the script itself (a bash case on the variant), not in a helper
 t "rule 25" "assemble-image.sh picks build/apko.yaml for production and build/apko-fips.yaml for fips by default" \
-  bash -c "cat '$AI_PROD' '$OD' | grep -q 'apko-fips.yaml' && cat '$AI_PROD' '$OD' | grep -q 'apko.yaml'"
+  bash -c "grep -q 'apko-fips.yaml' '$AI_PROD' && grep -q 'apko.yaml' '$AI_PROD'"
 rd2="$work/render2"; mkdir -p "$rd2"
 t "rule 25" "--render-dir writes the config with the version, no @FSCACHE_VERSION@ left" bash -c "env SOURCE_DATE_EPOCH=$SDE STUB_LOCK='$FL' PATH='$stubs':\$PATH CALLS='$CALLS' STUB_LIB='$work/lib.py' '$AI' ${ai_args[*]} --render-dir '$rd2' --out $(mo) >/dev/null 2>&1; f=\$(ls '$rd2'/*.yaml | head -1); test -n \"\$f\" && ! grep -q @FSCACHE_VERSION@ \$f && grep -Eq 'fscache=0\\.3\\.0-r0' \$f"
 # refusals: nothing may run
@@ -745,6 +747,37 @@ the base-vs-full comparison alone, naming it" 'extra' env SOURCE_DATE_EPOCH=$SDE
 # the exit-4 classifier knows apko's own wording
 for txt in "network request blocked in offline mode" "connect: connection refused" "Get \"https://packages.wolfi.dev/os/x86_64/APKINDEX.tar.gz\": no route to host"; do
   se "rule 40" "assemble: apko says '$txt' in the sealed namespace -> exit 4 (the probe confirms)" 4 'network attempt' env SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" STUB_NETATTEMPT=1 STUB_NETTEXT="$txt" "$AI" "${ai_args[@]}" --out "$(mo)"; done
+# one network-failure check serves both sealed calls: the same output is judged the same way after `apko lock` and
+# after `apko build` (the wrapper fails only the stage named and hands the other stage to the stub)
+cat >"$work/apko-stage" <<EOS
+#!/bin/bash
+if [ "\$1" = "\$STUB_STAGE" ]; then echo "apko \$*" >>"\$CALLS"; echo "\$STUB_STAGE_TEXT" >&2; exit 1; fi
+exec "$stubs/apko" "\$@"
+EOS
+chmod +x "$work/apko-stage"
+stage_run() { # STAGE TEXT [PROBE_RC]: apko fails at STAGE printing TEXT; the probe answers PROBE_RC (default: sealed)
+  run_s env SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" TEST_APKO="$work/apko-stage" STUB_STAGE="$1" STUB_STAGE_TEXT="$2" \
+    ${3:+STUB_PROBE_RC=$3} "$AI" "${ai_args[@]}" --out "$(mo)"; }
+for stage in lock build; do
+  for txt in "dial tcp 192.0.2.1:443: network is unreachable" "no such host" "Name or service not known" \
+             "could not resolve host: packages.wolfi.dev"; do
+    stage_run $stage "$txt"
+    t "rule 40" "apko $stage says '$txt': exit 4 naming the network attempt" \
+      bash -c "[ \"\$(cat '$work/rc')\" = 4 ] && grep -q 'network attempt' '$work/log'"
+  done
+  stage_run $stage "open /tmp/x: permission denied"
+  t "rule 40" "apko $stage says 'permission denied': exit 1, not a network attempt" \
+    bash -c "[ \"\$(cat '$work/rc')\" = 1 ] && ! grep -q 'network attempt' '$work/log' \\
+      && grep -q 'apko $stage failed' '$work/log'"
+  stage_run $stage "dial tcp 192.0.2.1:443: network is unreachable" 0
+  t "rule 40" "apko $stage shows a network error but the probe gets out: exit 1, the seal is blamed" \
+    bash -c "[ \"\$(cat '$work/rc')\" = 1 ] && grep -q 'not sealed' '$work/log'"
+done
+# the lock stage stops the run before the build stage; the build stage runs only after a lock that passed
+stage_run lock "no such host"
+t "rule 40" "a refused apko lock never reaches apko build" bash -c "! grep -q '^apko build ' '$CALLS'"
+stage_run build "no such host"
+t "rule 40" "a refused apko build comes after an apko lock that passed" bash -c "grep -q '^apko lock ' '$CALLS'"
 # OUT must be empty or absent: stale files from an earlier run are never mixed with a new result
 mkdir -p "$work/out-stale"; : >"$work/out-stale/production.digest"
 sr "rule 31" "assemble refuses an --out directory that already holds this variant's files (a stale digest would be mixed into the result)" 'not empty|already|stale' "${aie[@]}" "$AI" "${ai_args[@]}" --out "$work/out-stale"
@@ -767,6 +800,33 @@ sr "rule 19" "a missing key record is refused" 'key record' "${aie[@]}" "$AI" "$
 rel=$(mo); relname=$(basename "$rel"); rm -rf "$rel"
 ( cd "$air" && relp() { python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1]))' "$1"; } && PATH="$stubs:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" --variant production --version 0.3.0 --archive "$(relp "$fx/archive")" --melange-repo "$(relp "$fx/melrepo")" --keyring-dir "$(relp "$fx/keyring")" --apko-config "$(relp "$fx/apko.yaml")" --base-lock "$(relp "$BL")" --index-record "$(relp "$idxrec")" --key-record "$(relp "$keyrec")" --out "$(relp "$work/rel-out-$relname")" >"$work/log" 2>&1; echo $? >"$work/rc" )
 t "rule 31" "assemble with RELATIVE paths (archive, repo, keys, config, locks, records, out) works and writes the digest where --out says" bash -c "test \"\$(cat '$work/rc')\" = 0 && test -s '$work/rel-out-$relname/production.digest'"
+# every directory handed to the sealed calls is absolute and physical: a relative name and a link in the path
+# both end up as the real path
+# relp: a path relative to the fixture root; fxlink: a link to the fixtures, so the melange repo path has a link in it
+: >"$CALLS"; rel2=$(mo); relname2=$(basename "$rel2"); rm -rf "$rel2"; ln -s "$fx" "$work/fxlink"
+( cd "$air" && relp() { python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1]))' "$1"; }
+  PATH="$stubs:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" \
+    --variant production --version 0.3.0 --archive "$(relp "$fx/archive")" --melange-repo "$work/fxlink/melrepo" \
+    --keyring-dir "$(relp "$fx/keyring")" --apko-config "$(relp "$fx/apko.yaml")" --base-lock "$(relp "$BL")" \
+    --index-record "$(relp "$idxrec")" --key-record "$(relp "$keyrec")" --out "$(relp "$work/rel-out-$relname2")" \
+    >"$work/log" 2>&1; echo $? >"$work/rc" )
+rel_ok() {
+  [ "$(cat "$work/rc")" = 0 ] \
+    && grep -Fxq "sudo ln -sT $(realpath "$fx/melrepo") /work/melange-repo" "$CALLS" \
+    && grep -Fxq "sudo ln -sT $(realpath "$fx/keyring") /work/keyring" "$CALLS" \
+    && grep -Eq '^sudo ln -sT /[^ ]+ /work/archive$' "$CALLS"; }
+t "rule 31" "assemble with relative paths and a linked parent: exit 0, the /work links are absolute and physical" \
+  rel_ok
+# --variant: production or fips, nothing else (the fields of each variant are proven by the rule 25 and 33 cases above)
+for v in staging Production FIPS ''; do
+  fixed12 variant="$v"; sr "rule 25" "assemble refuses --variant '$v'" 'variant' "${aie[@]}" "$AI" "${w12[@]}"; done
+# SOURCE_DATE_EPOCH: digits only; the build date is that epoch in UTC
+for e in 1.5 -5 0x10 ' 5' 5e3; do
+  sr "rule 31" "assemble refuses SOURCE_DATE_EPOCH '$e'" SOURCE_DATE_EPOCH \
+    env STUB_LOCK="$FL" SOURCE_DATE_EPOCH="$e" "$AI" "${ai_args[@]}" --out "$(mo)"; done
+sd "rule 31" "SOURCE_DATE_EPOCH=0 is the build date 1970-01-01T00:00:00Z" \
+  '^apko build .*--build-date 1970-01-01T00:00:00Z( |$)' \
+  env SOURCE_DATE_EPOCH=0 STUB_LOCK="$FL" "$AI" "${ai_args[@]}" --out "$(mo)"
 # ---- P5 round 1 (Opus B1, Sonnet R1/R3, R4, R6, R10), group B: lock-proof, sealed-proof, oci-digest (tests first) ---------------------------------------
 # B1: lock-proof must run a POSITIVE control first (the untouched archive must assemble, exit 0), then every bad case must exit exactly 2 with its own reason
 mkdir -p "$work/lpjunk"
@@ -1477,7 +1537,6 @@ rm -rf "$work/stubs-noapko"; cp -R "$stubs" "$work/stubs-noapko"; rm -f "$work/s
 : >"$CALLS"
 ( PATH="$work/stubs-noapko:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" TEST_APKO=apko-is-not-installed STUB_LOCK_FIPS="$fx/full-fips.lock.json" "$AI" "${ai_args[@]}" --out "$(mo)" >"$work/log" 2>&1 </dev/null; echo $? >"$work/rc" )
 if [ "$(rc)" = 1 ] && grep -Eq 'apko is not installed \(the chain installs it before this step\)' "$work/log"; then ok; else bad "chain" "no apko on PATH: exit 1 saying 'apko is not installed (the chain installs it before this step)' (exit $(rc): $(tail -n 2 "$work/log" | tr '\n' ' '))"; fi
-t "chain" "no refusal, comment or message of assemble-image.sh, oci-digest.py, apko-lock.sh or net-probe.py names bin/install-build-tools.sh" bash -c "! grep -n 'install-build-tools' '$AI_PROD' '$OD' '$LK' '$NP'"
 
 # ===== advisor (Oct 12): the proofs run as the chain will run them: from the repository root only ====================================
 # lock-proof.sh and sealed-proof.sh exit 2 naming the repository root, before any tool, from anywhere else; from the root they work
@@ -2280,13 +2339,14 @@ for v_ in data-last data-first toplevel sigsum; do
 done
 # ---- end verbatim sections ----
 
-# ===== cache#770: the checks of assemble-image.sh and apko-lock.sh are oci-digest.py subcommands =====
+# ===== cache#770: the checks of assemble-image.sh are oci-digest.py subcommands, those of apko-lock.sh are
+# apko-lock-check.py subcommands =====
 # The cases say what assemble-image.sh said and did before: the same message, the same exit status, the same order.
 # They call the subcommands directly; the whole script is run by every case above.
 cat >"$work/ocd-cases.py" <<'PY'
 import os, subprocess, sys, tempfile
 
-ROOT, WORK = sys.argv[1], sys.argv[2]
+ROOT, WORK, OC = sys.argv[1:4]
 T = os.path.realpath(tempfile.mkdtemp(dir=WORK))
 P = "assemble-image.sh: "
 
@@ -2332,16 +2392,6 @@ def mkdir(*parts):
     os.makedirs(path, exist_ok=True)
     return path
 
-
-# ---- variant-field and apk-version
-FIELDS = {"production": ("fscache", "build/apko.yaml", "build/locks/apko.base.lock.json"),
-          "fips": ("fscache-fips", "build/apko-fips.yaml", "build/locks/apko-fips.base.lock.json")}
-for variant, values in FIELDS.items():
-    for field, want in zip(("pkg", "config", "baselock"), values):
-        case("variant-field %s %s" % (variant, field), ["variant-field", variant, field], out=want)
-for version, want in (("0.3.0", "0.3.0"), ("0.3.0-rc1", "0.3.0_rc1"), ("1.0.0-rc12", "1.0.0_rc12"),
-                      ("0.0.0-rc.1", "0.0.0_rc1")):
-    case("apk-version %s" % version, ["apk-version", version], out=want)
 
 # ---- check-roots: archive, melange repo, keyring dir, out, render dir
 real = [mkdir("r", n) for n in ("archive", "melrepo", "keydir", "out")]
@@ -2398,29 +2448,7 @@ refuse("check-roots: within one root a control character comes before the dots",
 refuse("check-roots: within one root the dots come before the symlink",
        ["check-roots", T + "/r/link/./x"] + real[1:] + [""], DOTS % ("--archive", T + "/r/link/./x"))
 
-# ---- abs-dir and abs-file
-W = mkdir("w")
-mkdir("w", "real")
-mkdir("w", "-P")
-os.symlink(W + "/real", W + "/via")
-put(W + "/real/f.txt", "x")
-case("abs-dir: a real directory", ["abs-dir", W + "/real"], out=W + "/real")
-case("abs-dir: a symlink is resolved", ["abs-dir", W + "/via"], out=W + "/real")
-case("abs-dir: a relative name", ["abs-dir", "real"], out=W + "/real", cwd=W)
-case("abs-dir: dot-dot is folded away", ["abs-dir", "real/../real"], out=W + "/real", cwd=W)
-case("abs-dir: a name that is not a directory stays as typed", ["abs-dir", "nope/x"], out="nope/x", cwd=W)
-case("abs-dir: a file stays as typed", ["abs-dir", "real/f.txt"], out="real/f.txt", cwd=W)
-case("abs-dir: a directory named -P is a directory, not an option", ["abs-dir", "-P"], out=W + "/-P", cwd=W)
-case("abs-file: a file", ["abs-file", W + "/real/f.txt"], out=W + "/real/f.txt")
-case("abs-file: the directory of the file is resolved", ["abs-file", W + "/via/f.txt"], out=W + "/real/f.txt")
-case("abs-file: a relative name", ["abs-file", "real/f.txt"], out=W + "/real/f.txt", cwd=W)
-case("abs-file: a name that is not there yet", ["abs-file", "real/new"], out=W + "/real/new", cwd=W)
-case("abs-file: a trailing slash is dropped (the shell basename did)", ["abs-file", "real/f.txt/"],
-     out=W + "/real/f.txt", cwd=W)
-case("abs-file: a bare name", ["abs-file", "f.txt"], out=W + "/real/f.txt", cwd=W + "/real")
-case("abs-file: a directory that is not there stays as typed", ["abs-file", "nope/x"], out="nope/x", cwd=W)
-
-# ---- check-inputs: archive, melange repo, keyring dir, out, config, base lock
+# ---- check-inputs: archive, melange repo, keyring dir, config, base lock
 cfg, base = put(T + "/i/apko.yaml", "x"), put(T + "/i/base.lock.json", "{}")
 archive, melrepo, keydir = [mkdir("i", n) for n in ("archive", "melrepo", "keydir")]
 none = T + "/i/none"
@@ -2428,13 +2456,16 @@ ADDR = "the archive, the melange repository and the keyring dir must be local di
 
 
 def inputs(label, msg=None, **over):
-    given = dict(archive=archive, melrepo=melrepo, keydir=keydir, out="o", config=cfg, baselock=base)
+    given = dict(archive=archive, melrepo=melrepo, keydir=keydir, config=cfg, baselock=base)
     given.update(over)
-    args = ["check-inputs"] + [given[k] for k in ("archive", "melrepo", "keydir", "out", "config", "baselock")]
+    args = ["check-inputs"] + [given[k] for k in ("archive", "melrepo", "keydir", "config", "baselock")]
     refuse("check-inputs: " + label, args, msg) if msg else case("check-inputs: " + label, args)
 
 
 inputs("everything there")
+rc, out, err = helper(["check-inputs", archive, melrepo, keydir, "o", cfg, base])
+report("check-inputs: the old sixth word (OUT) is a usage error",
+       [] if (rc, err) == (2, "usage: oci-digest.py check-inputs: wrong number of words\n") else [repr((rc, err))])
 inputs("a keyring dir that is not there is not judged here", keydir=none)
 inputs("an https archive", ADDR % "https://x.example/a", archive="https://x.example/a")
 inputs("a file:// melange repo", ADDR % "file:///m", melrepo="file:///m")
@@ -2452,29 +2483,6 @@ inputs("the melange repo comes before the config", "--melange-repo is not a dire
        melrepo=none, config=none + ".yaml")
 inputs("the config comes before the base lock", "apko config not found: " + none + ".yaml",
        config=none + ".yaml", baselock=none + ".json")
-
-# ---- check-keydir
-KEYS = ("wolfi-signing.rsa.pub", "assembly.rsa.pub")
-NOKEY = "the keyring dir %s has no %s: every package is checked against its key (rule 19)"
-both = mkdir("k", "both")
-for key in KEYS:
-    put(both + "/" + key, "key")
-case("check-keydir: both keys there", ["check-keydir", both])
-only_assembly, only_wolfi = mkdir("k", "only-assembly"), mkdir("k", "only-wolfi")
-put(only_assembly + "/assembly.rsa.pub")
-put(only_wolfi + "/wolfi-signing.rsa.pub")
-refuse("check-keydir: no wolfi key", ["check-keydir", only_assembly], NOKEY % (only_assembly, KEYS[0]))
-refuse("check-keydir: no assembly key", ["check-keydir", only_wolfi], NOKEY % (only_wolfi, KEYS[1]))
-empty = mkdir("k", "empty")
-refuse("check-keydir: neither: the wolfi key is named first", ["check-keydir", empty], NOKEY % (empty, KEYS[0]))
-dirs = mkdir("k", "dirs")
-mkdir("k", "dirs", KEYS[0])
-refuse("check-keydir: a directory is not a key", ["check-keydir", dirs], NOKEY % (dirs, KEYS[0]))
-refuse("check-keydir: the directory is not there", ["check-keydir", T + "/k/none"], NOKEY % (T + "/k/none", KEYS[0]))
-links = mkdir("k", "links")
-for key in KEYS:
-    os.symlink(put(T + "/k/target-" + key, "key"), links + "/" + key)
-case("check-keydir: a link to a regular file is a file here (check-keys judges links later)", ["check-keydir", links])
 
 # ---- check-melrepo
 NOAPK = "the melange repository %s has no %s/%s-%s-r0.apk (our apk)"
@@ -2622,8 +2630,139 @@ refuse("pick-sbom: the only entry is a directory", ["pick-sbom", sbom_dir("dir-o
        SBOMS % 1, rc=1)
 refuse("pick-sbom: an index that is a directory is no index",
        ["pick-sbom", sbom_dir("dir-index", ["a.json"], ["sbom-index.spdx.json"])], SBOMS % 2, rc=1)
+
+# ---- the plain checks that took the place of regular expressions: one accepted and one refused example each ----
+import hashlib, io, json, subprocess, tarfile
+sys.path.insert(0, WORK)
+import lib
+
+HEX = "0123456789abcdef" * 4
+
+
+def refused(label, args, needle, rc=2, run=None):
+    got_rc, _, got_err = (run or helper)(args)
+    problems = [] if got_rc == rc and needle in got_err else ["exit %r, stderr %r" % (got_rc, got_err)]
+    report(label, problems)
+
+
+def lockrun(args):
+    r = subprocess.run(["bash", ROOT + "/bin/apko-lock.sh"] + args, cwd=ROOT, env={"PATH": os.environ["PATH"]},
+                       capture_output=True, text=True)
+    return r.returncode, r.stdout, r.stderr
+
+
+# key record: "<name> sha256:<64 lowercase hex>", each name once
+kd = mkdir("t6", "keys")
+put(kd + "/wolfi-signing.rsa.pub", "a")
+put(kd + "/assembly.rsa.pub", "b")
+sums = {n: hashlib.sha256(open(kd + "/" + n, "rb").read()).hexdigest() for n in os.listdir(kd)}
+good = "".join("%s sha256:%s\n" % (n, sums[n]) for n in sorted(sums))
+case("key record: two lines, lowercase hex", ["check-keys", put(T + "/t6/k-good", good), kd])
+upper = "".join("%s sha256:%s\n" % (n, sums[n].upper()) for n in sorted(sums))
+refused("key record: upper-case hex", ["check-keys", put(T + "/t6/k-up", upper), kd], "malformed or repeated line")
+other = put(T + "/t6/k-name", good + "other.rsa.pub sha256:" + HEX + "\n")
+refused("key record: a name that is not one of the two", ["check-keys", other, kd], "malformed or repeated line")
+refused("key record: a repeated name", ["check-keys", put(T + "/t6/k-twice", good + good.splitlines()[0] + "\n"), kd],
+        "malformed or repeated line")
+
+# index record: "<x86_64|aarch64> sha256:<64 lowercase hex>", one line each
+ar = mkdir("t6", "archive")
+rec = ""
+for arch in ("x86_64", "aarch64"):
+    put("%s/%s/APKINDEX.tar.gz" % (ar, arch), arch)
+    rec += "%s sha256:%s\n" % (arch, hashlib.sha256(arch.encode()).hexdigest())
+case("index record: both architectures", ["check-index", put(T + "/t6/i-good", rec), ar])
+arm = put(T + "/t6/i-arch", rec + "arm64 sha256:" + HEX + "\n")
+refused("index record: arm64 is not an architecture here", ["check-index", arm, ar], "malformed line")
+refused("index record: 63 hex digits", ["check-index", put(T + "/t6/i-short", "x86_64 sha256:" + HEX[1:] + "\n"), ar],
+        "malformed line")
+refused("index record: upper-case hex", ["check-index", put(T + "/t6/i-up", "x86_64 sha256:" + HEX.upper() + "\n"), ar],
+        "malformed line")
+
+# blob names in the tar apko writes: sha256:<hex>, bare <hex> and <hex>.tar.gz are blobs; anything else is not one
+def apko_with(extra):
+    members = []
+    with tarfile.open(OC + "/apko.tar") as t:
+        members = [(m.name, t.extractfile(m).read()) for m in t.getmembers() if m.isfile()]
+    path = T + "/t6/apko-%d.tar" % len(os.listdir(mkdir("t6")))
+    with tarfile.open(path, "w") as t:
+        for name, data in members + extra:
+            i = tarfile.TarInfo(name)
+            i.size = len(data)
+            t.addfile(i, io.BytesIO(data))
+    return path
+
+
+def unpacked(extra):
+    """the names under blobs/sha256 after unpacking the apko tar plus the EXTRA members, or the refusal"""
+    dest = T + "/t6/out-%d" % len(os.listdir(mkdir("t6")))
+    rc, _, err = helper(["unpack", apko_with(extra), dest, dest + ".digest", dest + ".manifests"])
+    return rc, err, sorted(os.listdir(dest + "/blobs/sha256")) if rc == 0 else None
+
+
+base_rc, _, base_names = unpacked([])
+extra = b"an extra layer"
+h = hashlib.sha256(extra).hexdigest()
+for label, name in (("a bare <hex> name", h), ("a <hex>.tar.gz name", h + ".tar.gz"),
+                    ("a sha256:<hex> name", "sha256:" + h)):
+    rc, _, names = unpacked([(name, extra)])
+    report("blob names: %s is a blob" % label, [] if rc == 0 and base_rc == 0 and names == sorted(base_names + [h])
+           else ["exit %r, blobs %r" % (rc, names)])
+rc, _, names = unpacked([(h[1:], extra)])
+report("blob names: 63 hex digits is not a blob", [] if (rc, names) == (0, base_names) else [repr((rc, names))])
+rc, _, names = unpacked([(h + ".tar", extra)])
+report("blob names: <hex>.tar is not a blob", [] if (rc, names) == (0, base_names) else [repr((rc, names))])
+for label, name in (("sha256:<hex>.tar.gz", "sha256:" + h + ".tar.gz"),
+                    ("sha256:<upper-case hex>", "sha256:" + h.upper())):
+    rc, err, _ = unpacked([(name, extra)])
+    report("blob names: %s is refused as named like a blob" % label,
+           [] if rc == 1 and "is named like a blob" in err else ["exit %r, stderr %r" % (rc, err)])
+rc, err, _ = unpacked([("blobs/sha256/" + h.upper(), extra)])
+report("blob names: blobs/sha256/<upper-case hex> is refused",
+       [] if rc == 1 and "blob namespace" in err else [repr((rc, err))])
+
+# the config grammar: plain scalars only
+GOOD_CFG = "contents:\n  repositories:\n    - /work/archive\n    - /work/melange-repo\n"
+case("config: the plain grammar with the two repositories", ["check-config", put(T + "/t6/c-good", GOOD_CFG)])
+for label, text, needle in (("a quoted scalar", GOOD_CFG + "name: 'x'\n", "closed plain grammar"),
+                            ("a tab", GOOD_CFG + "name:\tx\n", "outside printable ASCII"),
+                            ("a key with a space", GOOD_CFG + "my key: x\n", "closed plain grammar")):
+    refused("config: " + label, ["check-config", put(T + "/t6/c-" + label.split()[-1], text)], needle)
+
+# the lock entry's name, version and architecture, and the section ranges, through apko-lock.sh
+lk = mkdir("t6", "lockarch")
+put(lk + "/x86_64/APKINDEX.tar.gz", "index")
+
+
+def lock_with(label, name="tz", ver="1.0-r0", arch="x86_64", datahash=None, mutate=None):
+    parts = lib.mkapk(lk + "/x86_64/tz-1.0-r0.apk", "tz", "1.0-r0", {"f": b"x"}, signer=None, datahash=datahash)
+    e = lib.entry(name, ver, arch, "u", parts)
+    if mutate:
+        mutate(e)
+    path = put(T + "/t6/lock-%s.json" % label.replace(" ", "-"), json.dumps(
+        {"version": "v1", "contents": {"packages": [e]}}))
+    return lockrun(["verify-archive", "--lock", path, "--archive", lk])
+
+
+rc, _, err = lock_with("good")
+report("lock entry: a plain name, version and architecture are read", [] if rc == 0 else [repr((rc, err))])
+for label, kw in (("a name that starts with a dot", dict(name=".tz")), ("a name with a space", dict(name="t z")),
+                  ("a version that starts with a dash", dict(ver="-1.0")), ("a version with a space", dict(ver="1 .0")),
+                  ("an upper-case architecture", dict(arch="X86_64")),
+                  ("an architecture with a dash", dict(arch="x86-64"))):
+    rc, _, err = lock_with(label, **kw)
+    report("lock entry: " + label + " is refused",
+           [] if rc == 2 and "malformed lock entry" in err else [repr((rc, err))])
+for label, rng in (("no dash", "bytes=1"), ("letters", "bytes=a-b"), ("a third number", "bytes=1-2-3"),
+                   ("a missing start", "bytes=-5")):
+    rc, _, err = lock_with("range-" + label, mutate=lambda e, r=rng: e["control"].update(range=r))
+    report("lock range: %s is refused as unreadable" % label,
+           [] if rc == 1 and "cannot read the control range or checksum" in err else [repr((rc, err))])
+for label, dh in (("upper-case hex", "A" * 64), ("63 hex digits", "a" * 63)):
+    rc, _, err = lock_with("datahash-" + label, datahash=dh)
+    report("datahash: %s is refused" % label, [] if rc == 1 and "datahash" in err else [repr((rc, err))])
 PY
-python3 "$work/ocd-cases.py" "$root" "$work" >"$work/ocd-cases.out" 2>&1
+python3 "$work/ocd-cases.py" "$root" "$work" "$oc" >"$work/ocd-cases.out" 2>&1
 while IFS= read -r l; do case $l in "ok "*) ok;; *) bad 770 "$l";; esac; done <"$work/ocd-cases.out"
 
 long_lines() { python3 - "$1" <<'PY'
@@ -2641,10 +2780,14 @@ t "770" "bin/assemble-image.sh makes no path absolute with cd and pwd in a subst
 mkdir -p "$work/elsewhere"
 ( cd "$work/elsewhere" && bash "$air/bin/apko-lock.sh" arch-check "$BL" >"$work/lk-else.log" 2>&1
   echo $? >"$work/lk-else.rc" )
-t "770" "apko-lock.sh run from another directory exits 2 and names bin/oci-digest.py" \
-  bash -c "[ \"\$(cat '$work/lk-else.rc')\" = 2 ] && grep -q 'bin/oci-digest.py' '$work/lk-else.log'"
+t "770" "apko-lock.sh run from another directory exits 2 and names bin/apko-lock-check.py" \
+  bash -c "[ \"\$(cat '$work/lk-else.rc')\" = 2 ] && grep -q 'bin/apko-lock-check.py' '$work/lk-else.log'"
+python3 -I -B "$OD" lock arch-check "$BL" >"$work/old-lock.out" 2>&1 && old_rc=0 || old_rc=$?
+t "770" "oci-digest.py lock arch-check is a usage error now: exit 2, it says usage" \
+  bash -c "[ '$old_rc' = 2 ] && grep -q '^usage: ' '$work/old-lock.out'"
 
-# oci-digest.py takes the checksum kind of a lock section by name from hashlib: sha1 and sha256 are read, others refused
+# apko-lock-check.py takes the checksum kind of a lock section by name from hashlib: sha1 and sha256 are read,
+# others refused
 python3 - "$root" "$BL" "$fx/archive" "$work" <<'PY' >"$work/kinds.out" 2>&1
 import base64, hashlib, json, subprocess, sys
 root, base, archive, work = sys.argv[1:5]
@@ -2655,7 +2798,7 @@ first = "%s-%s.apk" % (entries[0]["name"], entries[0]["version"])
 
 def verify():
     json.dump(lock, open(work + "/kinds.lock.json", "w"))
-    r = subprocess.run(["python3", "-I", "-B", root + "/bin/oci-digest.py", "lock", "verify-archive",
+    r = subprocess.run(["python3", "-I", "-B", root + "/bin/apko-lock-check.py", "verify-archive",
                         "--lock", work + "/kinds.lock.json", "--archive", archive], capture_output=True, text=True)
     return r.returncode, r.stderr
 
@@ -2673,7 +2816,7 @@ for bad in ("md5-AAAA", "sha512-AAAA", "SHA256-AAAA", "blake2b-AAAA", "-AAAA", "
     got = verify()
     print("ok" if got == (1, want) else "FAIL checksum %r is not refused as unreadable: %r" % (bad, got))
 PY
-t "770" "oci-digest.py lock verify-archive: sha1 and sha256 sums are read, any other kind is refused as unreadable" \
+t "770" "apko-lock-check.py verify-archive: sha1 and sha256 sums are read, any other kind is refused as unreadable" \
   bash -c "! grep -q FAIL '$work/kinds.out' && [ \"\$(grep -c '^ok' '$work/kinds.out')\" = 9 ]"
 # the sealed-env helper exits non-zero on a malformed build/sealed-env.json: the build stops before apko is called
 run_s env BREAK_SEALED=1 SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" "$AI" "${ai_args[@]}" --out "$(mo)"

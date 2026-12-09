@@ -2,48 +2,14 @@
 """The decisions of the apk and image build scripts (bin/build-apk.sh, bin/build-baselayout-apk.sh and
 bin/assemble-image.sh) that are Python, so the scripts stay straight-line text.
 
-  build-apk-helper.py recipe-facts RECIPE GOARCH OUTFILE
-      writes name=, file=, sha= (this architecture's toolchain fetch) and one pin= line per pinned build package;
-      exit 1 when the recipe cannot be read or has not exactly one such fetch for GOARCH.
-  build-apk-helper.py sealed-env DATAFILE
-      prints the closed list of the variables of the privileged melange and apko calls as NAME=value items, each
-      ended by a NUL byte: the entries of DATAFILE's "closed", then each of its "from_environment" names read from
-      this process (exit 1 when one is missing). Nothing else is ever passed: there is no test mode, no inherited
-      name and no prefix rule (REQ-BUILDAPK-001-AC3). DATAFILE is read as a closed object: any other key or value
-      type is refused (exit 1).
-
-
-  build-apk-helper.py sealed-call [--sealed-env FILE] ARG...
-      judges the argument list of the privileged melange call, as the driver will run it with raised rights
-      (sandboxed-build ratify Oct 27 2026, rule 2): an ABSOLUTE `env` and
-      `-i`, then NAME=value items only (with --sealed-env: exactly the items FILE yields, in order), then an absolute
-      `unshare -n`, then an absolute melange and `build`, the
-      recipe file, and only the options of MELANGE_FLAGS, each once with one value, `--runner` being `bubblewrap` and
-      `--namespace` being `fosterstack`.
-      Prints the first reason on standard error and exits 1 for
-      anything else (a call without the bubblewrap runner, without the cut network namespace, with a bare program name,
-      another option or an environment that is not the file's).
-
-  The other subcommands are the decisions the build driver makes, so that its script is straight-line text. Each prints
-  its answer or the refusal "<script name>: <reason>" on standard error and exits with the status the script had for
-  that refusal:
-  check-args UNAME_S UNAME_M ARG...     the host, the options, the environment and the inputs; prints "sde" or "build"
-    (exit 2 refused)
-  arg NAME ARG...                       one value of the options (src variant arch goarch version apkver build-date
-    repo keyring
-                                        go-archive melange-lock out render-dir apk-cache-dir); a directory is printed
-                                        absolute
-  abs-file FILE                         FILE as an absolute path
-  exclude-file EXCLUDE_FILE DIR         adds the job's ten paths to the checkout's exclude file, each once
-                                        (exit 1 refused)
-  melange-verdict RC PROBE              the status of the melange call (and of the network probe, empty if none ran):
-    0, 1 or 4
-  check-buildinfo FILE VERSION          the binary is stamped, clean, and carries the version being built (exit 1
-    refused)
-  check-revision FILE HEAD VARIANT MODULEFILE   the binary's revision is the source HEAD; the GOFIPS140 records fit the
-    variant
-  go-verdict RC GOOUT BUILDINFO GOERR   buildinfo.txt is the binary's own go version -m output (RC is the go tool's
-    exit status)
+  build-apk-helper.py recipe-facts RECIPE GOARCH OUTFILE   the toolchain fetch and package pins of a recipe
+  build-apk-helper.py sealed-env DATAFILE                  the closed environment list, NAME=value items ended by NUL
+  build-apk-helper.py sealed-call --sealed-env FILE ARG... judges the privileged melange call: absolute env -i with
+                                                           exactly FILE's items, then absolute unshare -n, melange
+                                                           build, and only the sealed options
+  build-apk-helper.py DECISION WORD...                     one decision of the build drivers (see DECISIONS below);
+                                                           its answer goes to standard output, a refusal to
+                                                           standard error as "<script name>: <reason>"
 
 Exit codes: 0 ok | 1 failed | 2 usage.
 """
@@ -107,21 +73,11 @@ def sealed_env(datafile):
 def read_fips_module(path):
     """GOFIPS140=<the module id> read from the file, or None when the file or its grammar is refused."""
     try:
-        # open without following a symlink, take the handle's own word that it is a regular file, and read THAT handle,
-        # so the path cannot be swapped between a test and the open (O_NONBLOCK so a fifo cannot hang the open)
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-        try:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                return None
-            # one byte over the longest line the grammar could ever allow: a longer file is refused, never cut
-            raw = os.read(fd, 4097).decode("ascii")
-            if len(raw) > 4096:
-                return None
-        finally:
-            os.close(fd)
+        raw = open(path, encoding="ascii", newline="").read()   # newline="": a CRLF stays visible to the grammar
     except (OSError, UnicodeDecodeError):
         return None
     num = r"(?:0|[1-9][0-9]*)"
+    # matches "v2.3.4-0a1b2c3d"; refuses "v2.3-0a1b2c3d"
     grammar = r"v%s\.%s\.%s-[0-9a-f]{8}" % (num, num, num)
     if not raw.endswith("\n") or raw.count("\n") != 1 or not re.fullmatch(grammar, raw[:-1]):
         return None
@@ -136,15 +92,16 @@ MELANGE_FLAGS = ("--arch", "--runner", "--namespace", "--signing-key", "--keyrin
 ENV_PATH, UNSHARE_PATH, MELANGE_PATH = "/usr/bin/env", "/usr/bin/unshare", "/usr/local/bin/melange"
 
 
-def sealed_call(call, expected_env=None):
+def sealed_call(call, expected_env):
     """None when the call is the sealed one, else the first reason. expected_env: the NAME=value items the sealed
-    environment file yields, in order (None: only their form is judged)."""
+    environment file yields, in order."""
     if len(call) < 6 or call[0] != ENV_PATH or call[1] != "-i":
         return "the call does not start with an absolute path to env and -i"
     i = 2
+    # matches "A_1=x y"; refuses "1A=x" and "/usr/bin/unshare"
     while i < len(call) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", call[i], re.S):
         i += 1
-    if expected_env is not None and call[2:i] != expected_env:
+    if call[2:i] != expected_env:
         return "the environment of the call is not exactly the items of the sealed environment file"
     if i + 3 >= len(call) or call[i] != UNSHARE_PATH or call[i + 1] != "-n":
         return "the call is not run under an absolute unshare -n (the network namespace is not cut)"
@@ -182,7 +139,8 @@ VALUE_OPTIONS = ("--variant", "--arch", "--version", "--source-dir", "--repo", "
 EXCLUDE_PATHS = ("/archive/", "/host-tools/", "/out/", "/witness-apk/", "/build-in/",
                  "/witness-build/", "/witness-rapk/", "/policy.json")
 PROXY_NAMES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
-VERSION_GRAMMAR = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc[1-9][0-9]*)?"   # X.Y.Z or X.Y.Z-rcN
+# X.Y.Z or X.Y.Z-rcN: matches "0.3.0-rc1"; refuses "0.3.00" and "v0.3.0"
+VERSION_GRAMMAR = r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc[1-9][0-9]*)?"
 
 
 class Refused(Exception):
@@ -193,7 +151,7 @@ class Refused(Exception):
 
 def iso_time(epoch):
     """EPOCH (digits) as an ISO 8601 UTC time, or None when it is not a date."""
-    if not re.fullmatch(r"[0-9]{1,12}", epoch):
+    if not (epoch.isascii() and epoch.isdigit() and len(epoch) <= 12):
         return None
     try:
         return datetime.datetime.fromtimestamp(int(epoch), datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -270,10 +228,8 @@ def check_arch_version(uname_m, opts):
 
 def check_environment():
     epoch = os.environ.get("SOURCE_DATE_EPOCH", "")
-    if not re.fullmatch(r"[0-9]{1,12}", epoch):
-        raise Refused("SOURCE_DATE_EPOCH must hold digits (the commit time, at most 12 digits)")
     if iso_time(epoch) is None:
-        raise Refused("SOURCE_DATE_EPOCH %s is not a date" % epoch)
+        raise Refused("SOURCE_DATE_EPOCH %s is not a date (the commit time in seconds: at most 12 digits)" % epoch)
     if os.environ.get("RELEASE_KMS_KEY_REF"):
         raise Refused("the release signing key must not be in a build's environment (RELEASE_KMS_KEY_REF is "
             "defined)")
@@ -284,26 +240,37 @@ def check_environment():
             raise Refused("a proxy is defined in the environment (%s); the sealed build has no network" % name)
 
 
-def check_inputs(opts):
+def check_go_archive(opts):
+    if not opts.get("go-archive"):
+        raise Refused("--go-archive DIR is required")
+
+
+def check_shared_inputs(opts, repo_hint, between=None):
+    """The --repo, --keyring, --melange-lock and --out checks both drivers make. repo_hint: what the driver adds to the
+    missing --repo message. between: the driver's own check made after --keyring."""
     repo = opts.get("repo")
     keyring = opts.get("keyring", "")
-    src = opts["source-dir"]
     if repo is None:
-        raise Refused("--repo DIR (the local package repository melange installs the build tools from) is required; "
-                      "a cache alone is not an input")
+        raise Refused("--repo DIR (the local package repository melange installs the build tools from) is required"
+                      + repo_hint)
     if "://" in repo:
         raise Refused("--repo must be a local directory, not an address (%s)" % repo)
     if not os.path.isdir(repo):
         raise Refused("--repo %s is not a directory" % repo)
     if not keyring or not os.path.isfile(keyring):
         raise Refused("--keyring file not found: " + keyring)
-    if not opts.get("go-archive"):
-        raise Refused("--go-archive DIR is required")
+    if between:
+        between(opts)
     melange_lock = opts.get("melange-lock", "")
     if not melange_lock or not os.path.isfile(melange_lock):
         raise Refused("--melange-lock file not found: " + melange_lock)
     if not opts.get("out"):
         raise Refused("--out DIR is required")
+
+
+def check_inputs(opts):
+    src = opts["source-dir"]
+    check_shared_inputs(opts, "; a cache alone is not an input", check_go_archive)
     if not os.path.isdir(src + "/vendor"):
         raise Refused("%s/vendor is missing: the build uses only vendored Go code" % src)
     if not os.path.exists(src + "/.git"):
@@ -315,9 +282,9 @@ def abs_dir_if_there(value):
     return os.path.abspath(value) if os.path.isdir(value) else value
 
 
-def arg(name, *args):
-    """One value of the options, as the script uses it."""
-    opts = parse_options(args)
+def arg(name, *args, allowed=None):
+    """One value of the options, as the script uses it. allowed: the options of the driver, if not the apk driver."""
+    opts = parse_options(args, allowed)
     version = opts.get("version", "")
     if name in ("variant", "arch", "version"):
         return opts.get(name, "")
@@ -396,6 +363,9 @@ def check_buildinfo(path, version):
         raise Refused("the binary says (devel): the source was not stamped", 1)
     if "vcs.modified=true" in text:
         raise Refused("the binary was built from a modified (dirty) tree (vcs.modified=true)", 1)
+    if build_values(text, "vcs.modified=") != ["false"]:
+        raise Refused("the binary's build lines must hold vcs.modified=false exactly once: a clean tree is recorded, "
+                      "not assumed", 1)
     mainver = ""
     for f in [line.split("\t") for line in text.split("\n")]:   # the first module line is the main module
         if len(f) > 1 and f[1] == "mod":
@@ -432,7 +402,7 @@ def check_revision(path, head, variant, module_file):
 def split_first_line(text):
     """(the first line without its 'file name: ' lead, the rest without its trailing newlines)."""
     first, _, rest = text.partition("\n")
-    return re.sub(r"^[^:]*: ", "", first), rest.rstrip("\n")
+    return first.split(": ", 1)[-1], rest.rstrip("\n")
 
 
 def go_verdict(rc, go_out, buildinfo, go_err):
@@ -475,21 +445,7 @@ def baselayout_check_args(uname_s, uname_m, *args):
         raise Refused("--source-dir is required")
     check_arch_version(uname_m, opts)
     check_environment()
-    repo = opts.get("repo")
-    keyring = opts.get("keyring", "")
-    if repo is None:
-        raise Refused("--repo DIR (the local package repository melange installs the build tools from) is required")
-    if "://" in repo:
-        raise Refused("--repo must be a local directory, not an address (%s)" % repo)
-    if not os.path.isdir(repo):
-        raise Refused("--repo %s is not a directory" % repo)
-    if not keyring or not os.path.isfile(keyring):
-        raise Refused("--keyring file not found: " + keyring)
-    melange_lock = opts.get("melange-lock", "")
-    if not melange_lock or not os.path.isfile(melange_lock):
-        raise Refused("--melange-lock file not found: " + melange_lock)
-    if not opts.get("out"):
-        raise Refused("--out DIR is required")
+    check_shared_inputs(opts, "")
     if not os.path.exists(src + "/.git"):
         raise Refused("%s has no .git: the files of the package are read from a checkout" % src)
     return "build"
@@ -498,18 +454,19 @@ def baselayout_check_args(uname_s, uname_m, *args):
 def baselayout_arg(name, *args):
     """One value of the base-layout driver's options, as the script uses it (the names of arg, without variant, goarch
     and go-archive)."""
-    parse_options(args, BASELAYOUT_OPTIONS)   # called for its refusals: an unknown option stops here
+    value = arg(name, *args, allowed=BASELAYOUT_OPTIONS)   # an unknown option is refused before the name is judged
     if name in ("goarch", "variant", "go-archive"):
         raise Refused("unknown value name " + name, 2)
-    return arg(name, *args)
+    return value
 
 
 BASELAYOUT_PACKAGE_KEYS = ("name", "version", "epoch", "description", "copyright")
 BASELAYOUT_COMMANDS = ("mkdir", "chmod", "cp")
-BASELAYOUT_LINE_CHARS = re.compile(r"[A-Za-z0-9._/ -]*")
-BASELAYOUT_PART = re.compile(r"[A-Za-z0-9._-]+")
-BASELAYOUT_MODE = re.compile(r"[0-7]{4}")
-BASELAYOUT_SOURCE = re.compile(r"build/baselayout/etc/[A-Za-z0-9._-]+")
+# each: one example it matches, one it refuses
+BASELAYOUT_LINE_CHARS = re.compile(r"[A-Za-z0-9._/ -]*")      # "mkdir -p a/b"; "mkdir -p a;b"
+BASELAYOUT_PART = re.compile(r"[A-Za-z0-9._-]+")              # "etc"; "e tc"
+BASELAYOUT_MODE = re.compile(r"[0-7]{4}")                     # "0644"; "644"
+BASELAYOUT_SOURCE = re.compile(r"build/baselayout/etc/[A-Za-z0-9._-]+")   # "build/baselayout/etc/passwd"; "/etc/passwd"
 DESTDIR_TOKEN = "${{targets.destdir}}"
 
 
@@ -651,7 +608,10 @@ def decide(name, words):
 def main(argv):
     if len(argv) >= 2 and argv[1] in DECISIONS:
         return decide(argv[1], argv[2:])
-    if len(argv) >= 5 and argv[1] == "sealed-call" and argv[2] == "--sealed-env":
+    if argv[1:2] == ["sealed-call"] and argv[2:3] != ["--sealed-env"]:
+        print("usage: build-apk-helper.py sealed-call --sealed-env FILE ARG...", file=sys.stderr)
+        return 2
+    if len(argv) >= 5 and argv[1] == "sealed-call":
         got = sealed_env_items(argv[3])
         if got is None:
             print("the sealed environment file cannot be read", file=sys.stderr)
@@ -661,17 +621,12 @@ def main(argv):
             print(why, file=sys.stderr)
             return 1
         return 0
-    if len(argv) >= 3 and argv[1] == "sealed-call":
-        why = sealed_call(argv[2:])
-        if why:
-            print(why, file=sys.stderr)
-            return 1
-        return 0
     if len(argv) == 5 and argv[1] == "recipe-facts":
         return recipe_facts(argv[2], argv[3], argv[4])
     if len(argv) == 3 and argv[1] == "sealed-env":
         return sealed_env(argv[2])
-    print("usage: build-apk-helper.py recipe-facts RECIPE GOARCH OUTFILE | sealed-env DATAFILE | sealed-call ARG... | "
+    print("usage: build-apk-helper.py recipe-facts RECIPE GOARCH OUTFILE | sealed-env DATAFILE | "
+          "sealed-call --sealed-env FILE ARG... | "
         "check-args | arg | abs-file | exclude-file | melange-verdict | check-buildinfo | check-revision | go-verdict",
         file=sys.stderr)
     return 2

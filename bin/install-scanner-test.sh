@@ -53,8 +53,10 @@ check "osv-scanner download failure rejected" 1 "download failed.*PIPELINE failu
   bash "$(sutc x86_64 OSV_BASE=file://$work/nope)" osv-scanner "$work/bin"
 
 # 4s. an older Scout version is not a pinned tool
-check "docker-scout-1.25.0 is not a pinned tool" 1 "(unknown scanner|no pinned checksum).*PIPELINE failure" \
-  bash "$(sutc x86_64)" docker-scout-1.25.0 "$work/bin"
+for t in docker-scout-1.25.0 docker-scout-1.2.3; do
+  check "$t is refused as an unknown scanner" 1 "unknown scanner '$t'.*PIPELINE failure" \
+    bash "$(sutc x86_64)" "$t" "$work/bin"
+done
 
 # 4d. inspector-sbomgen checksum mismatch is a labeled pipeline failure.
 mkdir -p "$work/sg/1.16.0/linux/amd64"
@@ -99,19 +101,21 @@ done
 if ! grep -qE 'INSTALL_SCANNER_ARCH|_BASE_URL' "$sut"; then
   echo "ok: the installer names no environment hook"; pass=$((pass+1))
 else echo "FAIL: the installer still names INSTALL_SCANNER_ARCH or a _BASE_URL"; fail=$((fail+1)); fi
-# 4i. The usage line names every subcommand the installer accepts (the docker-scout-<version> forms as one).
+# 4i. The usage line names every subcommand the installer accepts, and no docker-scout-<version> form.
 usage=$(sed -n '/^# Usage: install-scanner\.sh </,/\[dest-dir\]$/p' "$sut" | sed 's/^# *//' | tr -d '\n' |
   sed -n 's/^Usage: install-scanner\.sh <\(.*\)> \[dest-dir\]$/\1/p')
 unlisted=
 # Reads 'case "$TOOL" in grype|go) ;;' as "grype go"; skips the bare 'case "$TOOL" in' of the arms.
 accepted="$(grep -m1 '^case "\$TOOL" in [a-z]' "$sut" | sed 's/^case "\$TOOL" in //; s/) ;;.*//' | tr '|' ' ')"
 for n in $accepted; do
-  case "$n" in docker-scout-[0-9]*) n='docker-scout-<version>' ;; esac
   case "|$usage|" in *"|$n|"*) ;; *) unlisted="$unlisted $n" ;; esac
 done
 if [ -z "$accepted" ]; then echo "FAIL: the usage check read no subcommand names from the installer"; fail=$((fail+1))
 elif [ -n "$usage" ] && [ -z "$unlisted" ]; then echo "ok: the usage line lists every subcommand"; pass=$((pass+1))
 else echo "FAIL: the usage line lacks:${unlisted:- (no usage line found)}"; fail=$((fail+1)); fi
+if ! grep -qF 'docker-scout-<version>' "$sut"; then
+  echo "ok: no docker-scout-<version> in the installer"; pass=$((pass+1))
+else echo "FAIL: the installer still offers docker-scout-<version>"; fail=$((fail+1)); fi
 # 5. No arg is a labeled pipeline failure (empty tool).
 check "missing scanner arg rejected" 1 "unknown scanner.*PIPELINE failure" \
   bash "$sut"
@@ -129,13 +133,15 @@ if ! grep -qE 'aws-cli|awscli|AWSCLI' "$sut"; then
   echo "ok: the installer holds no aws-cli case, checksum row, version or download address"; pass=$((pass+1))
 else echo "FAIL: the installer still names aws-cli: $(grep -nE 'aws-cli|awscli|AWSCLI' "$sut" | head -2)"; fail=$((fail+1)); fi
 
-# 5. The second dispatch (the installer's own `case "$TOOL"` block) fails closed on a name it does not know, and has
-#    an arm for every name the first dispatch accepts. The first dispatch hides this from a run of the script, so the
-#    second block is cut out of the script and run on its own.
+# 5. One refusal only: the allowlist near the top. The second dispatch (the install `case`) holds no "unknown scanner"
+#    arm of its own, and has an arm for every name the allowlist accepts.
 sed -n '/^case "\$TOOL" in$/,/^esac$/p' "$sut" > "$work/dispatch2.sh"
-{ echo 'pipeline_fail() { echo "::error::PIPELINE failure: $*" >&2; exit 1; }'; echo 'TOOL=bogus'
-  cat "$work/dispatch2.sh"; echo 'echo fell-through'; } > "$work/dispatch2-run.sh"
-check "second dispatch rejects an unknown scanner" 1 "unknown scanner" bash "$work/dispatch2-run.sh"
+if [ "$(grep -c 'unknown scanner' "$sut")" = 1 ] && ! grep -q 'unknown scanner' "$work/dispatch2.sh"; then
+  echo "ok: the install case has no unknown-scanner arm (the allowlist is the one refusal)"; pass=$((pass+1))
+else
+  echo "FAIL: 'unknown scanner' is named $(grep -c 'unknown scanner' "$sut") times in the installer"
+  fail=$((fail+1))
+fi
 names="$(grep -m1 '^case "\$TOOL" in [a-z]' "$sut" | sed 's/^case "\$TOOL" in //; s/) ;;.*//' | tr '|' '\n')"
 arms="$(grep -E '^  [a-z][a-z0-9|.-]*\)$' "$work/dispatch2.sh" | tr -d ' )' | tr '|' '\n')"
 missing="$(grep -vxFf <(echo "$arms") <<<"$names" | tr '\n' ' ')"

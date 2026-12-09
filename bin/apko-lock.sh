@@ -20,9 +20,9 @@
 #       relative to DIR, byte-sorted) of every file in the archive (packages, indexes, the Wolfi key, the Go tarballs).
 #       exit 0 | 1 a package of L is not in the archive (names it) or the archive is unreadable | 2 bad input
 #
-# The checks live in bin/oci-digest.py (one committed helper, named by its literal path). Run from the repository root:
-# from anywhere else python cannot open bin/oci-digest.py and says so (exit 2).
+# The checks live in bin/apko-lock-check.py (one committed helper, named by its literal path). Run from the repository
+# root: from anywhere else python cannot open bin/apko-lock-check.py and says so (exit 2).
 set -euo pipefail
 
 PY3=/usr/bin/python3                 # TEST-SUBST
-"$PY3" -I -B bin/oci-digest.py lock "$@"
+"$PY3" -I -B bin/apko-lock-check.py "$@"

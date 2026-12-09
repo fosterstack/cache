@@ -1010,18 +1010,19 @@ for v in 0.4.0-g00000000000a 0.4.0-gffffffffffff 0.4.0-g000000000000 10.20.30-g0
   t "REQ-IMAGE-001-AC9" "build-archives.py: --version $v is refused (exit 1, names the version)" \
     bash -c "cd '$root' && ! SOURCE_DATE_EPOCH=0 python3 -I -B bin/build-archives.py --melange-repo '$work' --version '$v' --out '$work/ba-out' 2>'$work/ba.err'; grep -q 'archives refused: version' '$work/ba.err'"
 done
-# the same input gives the same apk string in the helper (build-baselayout-apk.sh takes it from there), oci-digest.py and build-archives.py
+# the same input gives the same apk string in the helper (build-baselayout-apk.sh takes it from there) and
+# build-archives.py;
+# assemble-image.sh's own spelling is proven by its tests (bin/assemble-image-test.sh, rc and snapshot versions)
 cross_spelling() {
-  local v want helper digest archives
+  local v want helper archives
   for pair in 0.3.0:0.3.0 0.3.0-rc1:0.3.0_rc1 1.0.0-rc12:1.0.0_rc12 0.0.0-rc.1:0.0.0_rc1; do
     v=${pair%%:*}; want=${pair##*:}
     helper=$(python3 -I -B "$root/bin/build-apk-helper.py" arg apkver --version "$v")
-    digest=$(python3 -I -B "$root/bin/oci-digest.py" apk-version "$v")
     archives=$(ba_run "$v" "$want")
-    [ "$helper" = "$want" ] && [ "$digest" = "$want" ] && [[ $archives == *"reading usr/bin/fscache from"* ]] \
-      || { echo "$v: want $want; helper '$helper', oci-digest '$digest', build-archives: $archives"; return 1; }
+    [ "$helper" = "$want" ] && [[ $archives == *"reading usr/bin/fscache from"* ]] \
+      || { echo "$v: want $want; helper '$helper', build-archives: $archives"; return 1; }
   done; }
-t "REQ-IMAGE-001-AC9" "the three spellers (build-apk-helper.py, oci-digest.py, build-archives.py) \
+t "REQ-IMAGE-001-AC9" "the two spellers (build-apk-helper.py, build-archives.py) \
 write the same apk version for the same input, rc and snapshot cases alike" cross_spelling
 
 # ---- end verbatim sections ----
