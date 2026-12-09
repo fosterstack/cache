@@ -1514,7 +1514,11 @@ assert a["assistant"] == [{"type": "thinking", "thinking": "", "signature": "SIG
     {"type": "tool_use", "id": "toolu_01A-b_c", "name": "act", "input": {"action": "shell", "command": "ls"}}], a
 assert a["tool_use_id"] == "toolu_01A-b_c" and sorted(a) == ["action", "assistant", "tool_use_id", "usage"], a
 PY
-SDK_REPLIES="$(rep "$(reply "$(printf '{"type":"tool_use","id":"toolu_2","name":"act","input":{"action":"finish","findings":[{"kind":"info","text":"slow"}]}}')")" "$(reply "$(printf '{"type":"tool_use","id":"toolu_3","name":"act","input":{"action":"shell","tool":"cosign","args":["version"]}}')")")" provm tu-two "$R1"$'\n'"$R3"
+tu2='{"type":"tool_use","id":"toolu_2","name":"act",'
+tu2+='"input":{"action":"finish","findings":[{"kind":"info","text":"slow"}]}}'
+tu3='{"type":"tool_use","id":"toolu_3","name":"act",'
+tu3+='"input":{"action":"shell","tool":"cosign","args":["version"]}}'
+SDK_REPLIES="$(rep "$(reply "$tu2")" "$(reply "$tu3")")" provm tu-two "$R1"$'\n'"$R3"
 CASE="tool-use reply (R2): finish and tool-shell inputs are validated and normalised as a text action is, one answer line per request"
 check python3 - "$work/tu-two/out" <<'PY'
 import json, sys
@@ -1629,28 +1633,21 @@ check grep -q '^persona-uat-provider: the reply holds no JSON action' "$work/ac-
 CASE="act schema (R5): the input_schema sent to the SDK is exact, down to required and additionalProperties false at top level and in a finding"
 check creates ac-one '
 s = c[0]["tools"][0]["input_schema"]
+brk = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["break"]},
+       "case": {"type": "integer", "enum": [1, 2, 3]}, "text": {"type": "string"}},
+       "required": ["kind", "case", "text"], "additionalProperties": False}
+info = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["info"]}, "text": {"type": "string"}},
+        "required": ["kind", "text"], "additionalProperties": False}
 want = {"type": "object",
-  "properties": {"action": {"type": "string", "enum": ["shell", "finish"]}, "tool": {"type": "string"}, "command": {"type": "string"},
-                 "args": {"type": "array", "items": {"type": "string"}},
-                 "findings": {"type": "array", "items": "FINDINGS-ITEMS"}},
+  "properties": {"action": {"type": "string", "enum": ["shell", "finish"]}, "tool": {"type": "string"},
+                 "command": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}},
+                 "findings": {"type": "array", "items": {"oneOf": [brk, info]}}},
   "required": ["action"], "additionalProperties": False}
 def strip(x):      # descriptions are free text; everything else is exact
     if isinstance(x, dict): return {k: strip(v) for k, v in x.items() if k != "description"}
     if isinstance(x, list): return [strip(v) for v in x]
     return x
-got = strip(s)
-assert got["additionalProperties"] is False and got["required"] == ["action"], got
-# a finding is a break (case 1, 2 or 3) or info; the schema shape (an object or a oneOf) is free, its content is not
-item = got["properties"]["findings"]["items"]
-assert item.get("type") == "object" or "oneOf" in item or "anyOf" in item, item
-alts = item.get("oneOf") or item.get("anyOf") or [item]
-dump = json.dumps(item)
-assert "blocking" not in dump and "friction" not in dump and "break" in dump and "info" in dump, item
-assert all(a.get("additionalProperties") is False for a in alts), item
-cs = [a["properties"].get("case", {}) for a in alts]
-assert any(c.get("enum") == [1, 2, 3] or c.get("type") == "integer" for c in cs), item
-got["properties"]["findings"]["items"] = "FINDINGS-ITEMS"
-assert got == want, got
+assert strip(s) == want, s
 '
 # R3: no tool call
 SDK_TEXTS="$(cr_texts 'let me think about it' "$ACT")" provm tu-corr "$R1"

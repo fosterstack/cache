@@ -110,7 +110,7 @@ def ok_finding(f):
 
 
 def valid_findings(fs):
-    return (isinstance(fs, list) and all(isinstance(f, dict) and ok_finding(f) for f in fs))
+    return (isinstance(fs, list) and all(ok_finding(f) for f in fs))
 
 
 class Provider:

@@ -2656,7 +2656,11 @@ check test "$(reason_of rsnlast gradle-platform-engineer)" = "the agent failed (
 check test "$(reason_of rsnlast maven-jenkins-ci)" = "the agent failed (exit 7): the provider failed (exit 1): the reply holds no JSON action"
 check none_match 'FORGED|sk-abcdefghijklmnop|ghp_abcdefghij|Bearer|Errno|/etc/shadow|/srv/secret|echo ' "$work/rsnlast/stdout" "$work/rsnlast/stderr" "$work/rsnlast/summary.md"
 # a blocking finding: its text, the first or any other, stays in the encrypted report; the log has the fixed driver text
-run rsnfind '{"gradle-platform-engineer":{"findings":[{"kind":"info","text":"FRICTION-FIRST"},{"kind":"break","case":1,"text":"BLOCK-FIRST-LINE\nBLOCK-SECOND-LINE"},{"kind":"break","case":1,"text":"BLOCK-OTHER"}]},"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,"text":"'"$(printf 'L%.0s' $(seq 300))"'"}]}}' rc
+gp='{"gradle-platform-engineer":{"findings":[{"kind":"info","text":"FRICTION-FIRST"},'
+gp+='{"kind":"break","case":1,"text":"BLOCK-FIRST-LINE\nBLOCK-SECOND-LINE"},'
+gp+='{"kind":"break","case":1,"text":"BLOCK-OTHER"}]},'
+mj='"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,"text":"'"$(printf 'L%.0s' $(seq 300))"'"}]}}'
+run rsnfind "$gp$mj" rc
 CASE="reason: a persona that ran and ended blocking shows the fixed driver text, never any finding's text"
 check publiclog rsnfind
 check test "$(reason_of rsnfind gradle-platform-engineer)" = "a blocking finding (see the encrypted report)" -a "$(reason_of rsnfind maven-jenkins-ci)" = "a blocking finding (see the encrypted report)"

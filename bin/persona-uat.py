@@ -136,13 +136,7 @@ CLASSIFY_TAIL = (
     "A documented step that fails as written (unless what fails is one of the behaviors above), "
     "and anything about wording, docs, links or friction, is info (information only), "
     "also when everything works but something is confusing, slow or easy to get wrong. Report nothing you did not observe.")
-# The owner, Dec 1 2026 22:19Z: "I want the persona's to make anything they find in docs to be not blocking. info only
-# ... personas chanages are breaks on the product and thats it. ... all personas execute like this 1. execute the
-# product along the happy path the end user will take that you are personifying - do the things your end user will do
-# on a day to day basis. 2. do things one end user (you are personifying) out of thousands may do one time a year or
-# one time ever. will and edge use case, something our end users will actually try break the application? 3. do things
-# no end user would probably ever do and see if the app breaks. ... report back, in which case did the app break
-# during your testing 1, 2, or 3. 1 is 100% blocking. 2. is probably blocking. 3. maybe not blocking."
+# The three cases and their verdicts: the owner, Dec 1 2026 (REQ-UAT-001-AC7, AC8).
 CASES = (
     " Test the product in three cases, in this order. "
     "Case 1: your day-to-day happy path: execute the product along the happy path your end user will take, "
