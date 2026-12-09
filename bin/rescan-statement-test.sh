@@ -292,9 +292,10 @@ vexdoc "$D/v/go-ret3.json" "[$(st CVE-2024-9999 '[]' affected "[$(subs pkg:golan
 vrun osv-scanner 1 "$(osv_std go1.27.2)" "$D/v/go-ret3.json"; expect "R1 osv: a not_affected stdlib@1.27.2 after an affected stdlib@go1.27.2 still covers (clean)" clean false 0 1
 # R6: a golang subcomponent covers only a Go finding, and only a golang statement covers a Go finding
 osv_eco() {
-  printf '{"results":[{"source":{"path":"go.mod","type":"lockfile"},"packages":[{"package":'"$(
-    )"'{"name":"stdlib","version":"1.27.2","ecosystem":"%s"},"vulnerabilities":'"$(
-    )"'[{"id":"GO-2024-0001","aliases":["CVE-2024-9999"]}]}]}]}' "$1"
+  local j='{"results":[{"source":{"path":"go.mod","type":"lockfile"},"packages":[{"package":'
+  j+='{"name":"stdlib","version":"1.27.2","ecosystem":"%s"},"vulnerabilities":'
+  j+='[{"id":"GO-2024-0001","aliases":["CVE-2024-9999"]}]}]}]}'
+  printf -- "$j" "$1"
 }
 SUBGEN='{"@id":"pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache",'
 SUBGEN+='"subcomponents":[{"@id":"pkg:generic/stdlib@go1.27.2"}]}'
