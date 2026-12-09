@@ -391,6 +391,7 @@ MEL = open(os.path.join(root, "build/melange.yaml")).read()
 # R5: the build's Go version is read from build/melange.yaml (the go.dev/dl/go<ver>.linux-<arch>.tar.gz lines), never typed here
 BUILD_GO = sorted(set(_re.findall(r"go\.dev/dl/go(\d+\.\d+\.\d+)\.linux-\w+\.tar\.gz", MEL)))[0]
 _maj, _min, _pat = BUILD_GO.split(".")
+def scopes(st, ds, meta=None): return V._scopes(st, ds, meta, BUILD_GO)
 OTHER_GO = "%s.%s.%d" % (_maj, _min, int(_pat) - 1)   # a version that is not the build's, derived from it
 # a stdlib subcomponent at any version but the build's is left out of the forms (AC-B2)
 STALE = "pkg:golang/stdlib@"
@@ -589,30 +590,30 @@ for pid in ("pkg:oci/cache@%s?repository_url=ghcr.io/fosterstack/cache#bin/foo" 
             "pkg:oci/cache@%s?repository_url=ghcr.io%%2ffosterstack%%2fcache&arch=amd64" % D1,
             "pkg:oci/cache@@x?repository_url=ghcr.io/fosterstack/cache"):
     try:
-        V._scopes(scoped("CVE-SUB2", "affected", [{"@id": pid}]), [D("1")]); ok = False
+        scopes(scoped("CVE-SUB2", "affected", [{"@id": pid}]), [D("1")]); ok = False
     except ValueError:
         ok = True
     check("SEC-165-01 our image's purl with an unrepresentable part stops generation: " + pid, ok)
 try:
-    V._scopes(scoped("CVE-ENC", "affected", [{"@id": "pkg:oci/cache@%s?repository_url=ghcr.io%%2Ffosterstack%%2Fcache" % D1}]), [D("1")]); got = "accepted"
+    scopes(scoped("CVE-ENC", "affected", [{"@id": "pkg:oci/cache@%s?repository_url=ghcr.io%%2Ffosterstack%%2Fcache" % D1}]), [D("1")]); got = "accepted"
 except ValueError:
     got = "refused"
 check("SEC-165-01 a percent-encoded repository_url is ours only after decoding, which the other readers do not do: refused, not honoured", got == "refused", got)
 check("SEC-165-01 a fork whose name extends ours is another repository, not ours",
-      V._scopes(scoped("CVE-FORK", "affected", [{"@id": "pkg:oci/cache-fork?repository_url=ghcr.io/fosterstack/cache-fork#x"}]), [D("1")]) == [])
+      scopes(scoped("CVE-FORK", "affected", [{"@id": "pkg:oci/cache-fork?repository_url=ghcr.io/fosterstack/cache-fork#x"}]), [D("1")]) == [])
 # Codex #165 r3 (SEC-165-01): identity is never discarded — a namespaced package and an identifiers-only product stop
 # generation instead of widening a suppression or dropping an affected statement
 OURS = "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"
 def refused(prod):
     try:
-        V._scopes(scoped("CVE-ID", "affected", [prod]), [D("1")]); return False
+        scopes(scoped("CVE-ID", "affected", [prod]), [D("1")]); return False
     except ValueError:
         return True
 for nm, pid in (("another owner's repository_url", "pkg:oci/cache?repository_url=ghcr.io/other/cache"),
                 ("two repository_url qualifiers", "pkg:oci/cache?repository_url=ghcr.io/other/cache&repository_url=ghcr.io/fosterstack/cache"),
                 ("another name with our repository_url", "pkg:oci/other?repository_url=ghcr.io/fosterstack/cache")):
     check("a product that is not our image (%s) is ignored, as before" % nm,
-          V._scopes(scoped("CVE-OWN", "affected", [{"@id": pid}]), [D("1")]) == [])
+          scopes(scoped("CVE-OWN", "affected", [{"@id": pid}]), [D("1")]) == [])
 for nm, pid in (("repository_url not first", "pkg:oci/cache?arch=amd64&repository_url=ghcr.io/fosterstack/cache"),
                 ("a qualifier it cannot represent after repository_url", "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache&tag=latest")):
     check("a product of our image with %s stops generation, as before" % nm, refused({"@id": pid}))
@@ -624,9 +625,9 @@ for name, prod in [("an IRI @id with our purl in identifiers", {"@id": "https://
                    ("a product with no purl at all", {"@id": "https://example.com/our-image"})]:
     check("SEC-165-01 %s stops generation" % name, refused(prod))
 check("SEC-165-01 a product known only by identifiers.purl is resolved to our image",
-      V._scopes(scoped("CVE-IO", "affected", [{"identifiers": {"purl": OURS}}]), [D("1")]) == [([D("1")], None)])
+      scopes(scoped("CVE-IO", "affected", [{"identifiers": {"purl": OURS}}]), [D("1")]) == [([D("1")], None)])
 check("SEC-165-01 a subcomponent known only by identifiers.purl keeps its package",
-      V._scopes(scoped("CVE-IS", "affected", [{"@id": OURS, "subcomponents": [{"identifiers": {"purl": "pkg:generic/busybox@1.37.0"}}]}]), [D("1")])
+      scopes(scoped("CVE-IS", "affected", [{"@id": OURS, "subcomponents": [{"identifiers": {"purl": "pkg:generic/busybox@1.37.0"}}]}]), [D("1")])
       == [([D("1")], ("busybox", "1.37.0"))])
 BBP = [{"@id": "pkg:generic/busybox@1.37.0"}]
 pair = {"statements": [scoped("CVE-PAIR", "not_affected", [{"@id": OURS, "subcomponents": BBP}]),
@@ -637,11 +638,11 @@ check("SEC-165-01 the reviewer's pair (not_affected by @id, affected by identifi
 check("SEC-165-01 ...and the CSAF file reports it known_affected only",
       [list(v["product_status"]) for v in pc_["vulnerabilities"]] == [["known_affected"]], pc_["vulnerabilities"])
 check("SEC-165-01 @id and an equal identifiers.purl (the real file's form) is our image",
-      V._scopes(scoped("CVE-EQ", "affected", [{"@id": OURS, "identifiers": {"purl": OURS}}]), [D("1")]) == [([D("1")], None)])
+      scopes(scoped("CVE-EQ", "affected", [{"@id": OURS, "identifiers": {"purl": OURS}}]), [D("1")]) == [([D("1")], None)])
 check("SEC-165-01 another repository's image named both ways is still not ours",
-      V._scopes(scoped("CVE-OT", "affected", [{"@id": "pkg:oci/x?repository_url=ghcr.io/a/x", "identifiers": {"purl": "pkg:oci/x?repository_url=ghcr.io/a/x"}}]), [D("1")]) == [])
+      scopes(scoped("CVE-OT", "affected", [{"@id": "pkg:oci/x?repository_url=ghcr.io/a/x", "identifiers": {"purl": "pkg:oci/x?repository_url=ghcr.io/a/x"}}]), [D("1")]) == [])
 check("SEC-165-01 a Go module product stays out of image scope",
-      V._scopes(scoped("CVE-GO", "affected", [{"@id": "pkg:golang/github.com/fosterstack/cache"}]), [D("1")]) == [])
+      scopes(scoped("CVE-GO", "affected", [{"@id": "pkg:golang/github.com/fosterstack/cache"}]), [D("1")]) == [])
 # --- rc-5a H (handoff 0666; ruling R2, astra R8): ONE scope grammar across the readers. vex-forms accepts variant=/arch= (variant filters the digest
 #     set, arch maps to the platform digests); the rescan no longer accepts debug; the same table of product forms goes through every reader
 OURS_Q = "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"
@@ -652,7 +653,7 @@ def digs(pred):
     return {d for v, plat, d in digests_of(IMAGES) if pred(v, plat)}
 def sc(q, meta=True):
     st_ = scoped("CVE-H1", "not_affected", [{"@id": OURS_Q + q, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}])
-    return V._scopes(st_, sorted(ALL6), META(IMAGES) if meta else None)
+    return scopes(st_, sorted(ALL6), META(IMAGES) if meta else None)
 def covered(q):
     return {d for ds, _ in sc(q) for d in ds}
 check("H no qualifier covers every digest of the release", covered("") == ALL6)
@@ -692,7 +693,7 @@ def r_resc(pid):
     except ValueError: return False
 def r_panel(pid): return any(PANEL._covers(pid, i) for imgs in PANEL.EXPECTED.values() for i in imgs)
 def r_forms(pid):
-    try: V._scopes(scoped("CVE-H4", "not_affected", [{"@id": pid, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}]), sorted(ALL6), META(IMAGES)); return True
+    try: scopes(scoped("CVE-H4", "not_affected", [{"@id": pid, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}]), sorted(ALL6), META(IMAGES)); return True
     except ValueError: return False
 BASE_Q = "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"
 OKQ = ["", "&variant=production", "&variant=fips", "&arch=amd64", "&arch=arm64", "&variant=fips&arch=arm64", "&arch=arm64&variant=production"]
@@ -704,7 +705,7 @@ for q in OKQ + BADQ:
     check("H one grammar: %r is %s by every reader" % (q, "accepted" if want else "refused"), set(got.values()) == {want}, got)
 # the shared table, whole product ids (confirmation round, finding 2): none of these is accepted by ANY of the four readers (forms: refused or not a scope)
 def r_forms_scope(pid):
-    try: return bool(V._scopes(scoped("CVE-H7", "not_affected", [{"@id": pid, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}]), sorted(ALL6), META(IMAGES)))
+    try: return bool(scopes(scoped("CVE-H7", "not_affected", [{"@id": pid, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}]), sorted(ALL6), META(IMAGES)))
     except ValueError: return False
 def r_gate_full(pid): return GATE.OUR_PRODUCTS.match(pid) is not None and GATE.scope_of(pid) is not None
 for pid in ("pkg:oci/cache?arch=amd64&repository_url=ghcr.io/fosterstack/cache", "pkg:oci/cache?repository_url=ghcr.io%2Ffosterstack%2Fcache&variant=production",
@@ -717,13 +718,13 @@ OURS_ENC = "pkg:oci/cache?repository_url=ghcr.io%2Ffosterstack%2Fcache"
 for pid in ("pkg:oci/cache?arch=amd64&repository_url=ghcr.io/fosterstack/cache", OURS_ENC + "&variant=production", "pkg:oci/cache?repository_url=ghcr.io%252Ffosterstack%252Fcache",
             "pkg:oci/ca%63he?repository_url=ghcr.io/fosterstack/cache"):
     try:
-        got = "honoured" if V._scopes(scoped("CVE-H5", "not_affected", [{"@id": pid, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}]), sorted(ALL6), META(IMAGES)) else "ignored"
+        got = "honoured" if scopes(scoped("CVE-H5", "not_affected", [{"@id": pid, "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}]), sorted(ALL6), META(IMAGES)) else "ignored"
     except ValueError:
         got = "refused"
     check("H the forms never honour a product the other readers ignore: %s is %s" % (pid, got), got != "honoured", got)
     check("H ...and for %s the gate really ignores it (OUR_PRODUCTS first)" % pid, GATE.OUR_PRODUCTS.match(pid) is None, pid)
 try:
-    V._scopes(scoped("CVE-H6", "affected", [{"@id": "pkg:oci/cache@%s?repository_url=ghcr.io/fosterstack/cache&variant=fips" % sorted(ALL6)[0].replace(":", "%3A"), "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}]), sorted(ALL6), META(IMAGES)); got = "accepted"
+    scopes(scoped("CVE-H6", "affected", [{"@id": "pkg:oci/cache@%s?repository_url=ghcr.io/fosterstack/cache&variant=fips" % sorted(ALL6)[0].replace(":", "%3A"), "subcomponents": [{"@id": "pkg:generic/busybox@1.37.0"}]}]), sorted(ALL6), META(IMAGES)); got = "accepted"
 except ValueError:
     got = "refused"
 fips_or_not = META(IMAGES)[sorted(ALL6)[0]][0]
@@ -732,13 +733,13 @@ check("H a pinned digest that its own variant qualifier excludes stops generatio
 #     module represents as its FULL module path (Inspector names a Go module by its path; the Codex #165 widening concern was a namespace-less name)
 JWT = "pkg:golang/github.com/golang-jwt/jwt/v4"
 check("G a Go subcomponent is the package named by its full module path",
-      V._scopes(scoped("CVE-G1", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}]}]), [D("1")]) == [([D("1")], ("github.com/golang-jwt/jwt/v4", ""))])
+      scopes(scoped("CVE-G1", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}]}]), [D("1")]) == [([D("1")], ("github.com/golang-jwt/jwt/v4", ""))])
 check("G a versioned Go subcomponent keeps its version",
-      V._scopes(scoped("CVE-G2", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": JWT + "@v4.5.0"}]}]), [D("1")]) == [([D("1")], ("github.com/golang-jwt/jwt/v4", "v4.5.0"))])
+      scopes(scoped("CVE-G2", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": JWT + "@v4.5.0"}]}]), [D("1")]) == [([D("1")], ("github.com/golang-jwt/jwt/v4", "v4.5.0"))])
 for sub in ("pkg:golang/jwt", "pkg:golang/jwt@v4.5.0", JWT + "?goos=linux", JWT + "#sub/dir", "pkg:golang/", "pkg:golang//x"):
     check("G a Go subcomponent the forms cannot represent stops generation: " + sub, refused({"@id": OURS, "subcomponents": [{"@id": sub}]}))
 check("G a Go module and a generic package of the same last segment stay distinct",
-      V._scopes(scoped("CVE-G3", "affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}, {"@id": "pkg:generic/jwt"}]}]), [D("1")])
+      scopes(scoped("CVE-G3", "affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}, {"@id": "pkg:generic/jwt"}]}]), [D("1")])
       == [([D("1")], ("github.com/golang-jwt/jwt/v4", "")), ([D("1")], ("jwt", ""))])
 gj = gen_inspector({"statements": [scoped("CVE-G4", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": JWT}]}])]}, IMAGES, "v0.3.0")["filters"]
 check("G the Inspector rule names the Go module by its full path", [f["filterCriteria"]["vulnerablePackages"] for f in gj] == [[{"name": {"comparison": "EQUALS", "value": "github.com/golang-jwt/jwt/v4"}}]], gj)
@@ -752,10 +753,10 @@ check("G the document's timestamp is later than the one of version 8 (2026-11-19
 for sub_ in ("pkg:golang/foo/bar", "pkg:golang/foo/bar@v1", "pkg:generic/github.com%2Fgolang-jwt%2Fjwt%2Fv4", "pkg:generic/busybox%401.37.0", "pkg:generic/busybox@1.37.0%2F1", "pkg:golang/github.com/golang-jwt/jwt%40v4"):
     check("G a subcomponent that is not a Go module path nor a plain generic name stops generation: " + sub_, refused({"@id": OURS, "subcomponents": [{"@id": sub_}]}))
 check("G a double-encoded delimiter is decoded once and stays a literal name (never the Go module it spells after a second decoding)",
-      V._scopes(scoped("CVE-G8", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": "pkg:generic/github.com%252Fgolang-jwt%252Fjwt%252Fv4"}]}]), [D("1")])
+      scopes(scoped("CVE-G8", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": "pkg:generic/github.com%252Fgolang-jwt%252Fjwt%252Fv4"}]}]), [D("1")])
       == [([D("1")], ("github.com%2Fgolang-jwt%2Fjwt%2Fv4", ""))])
 check("G an encoded dot in the host segment is still a Go module path (decoded once, then judged)",
-      V._scopes(scoped("CVE-G10", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": "pkg:golang/github%2Ecom/golang-jwt/jwt/v4"}]}]), [D("1")]) == [([D("1")], ("github.com/golang-jwt/jwt/v4", ""))])
+      scopes(scoped("CVE-G10", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": "pkg:golang/github%2Ecom/golang-jwt/jwt/v4"}]}]), [D("1")]) == [([D("1")], ("github.com/golang-jwt/jwt/v4", ""))])
 check("G an encoded slash in a Go module path (host or later segment) stops generation",
       all(refused({"@id": OURS, "subcomponents": [{"@id": x}]}) for x in ("pkg:golang/github%2Ecom%2Fgolang-jwt/jwt/v4", "pkg:golang/github.com/golang-jwt%2Fjwt/v4")))
 # rc-5a G amended: the Go standard library is the one name allowed outside a full module path, and only with a version
@@ -763,7 +764,7 @@ STD = f"pkg:golang/stdlib@{BUILD_GO}"
 STD_PRODUCT = [{"@id": OURS, "subcomponents": [{"@id": STD}]}]
 def std_doc(cve): return {"statements": [scoped(cve, "not_affected", STD_PRODUCT)]}
 def std_scopes():
-    try: return V._scopes(std_doc("CVE-G11")["statements"][0], [D("1")])
+    try: return scopes(std_doc("CVE-G11")["statements"][0], [D("1")])
     except ValueError as e: return str(e)    # a refusal is a failed check, not a crash of the whole run
 check(f"G the Go standard library with a version is the package (stdlib, go{BUILD_GO}: the form scanners report)",
       std_scopes() == [([D("1")], ("stdlib", f"go{BUILD_GO}"))], std_scopes())
@@ -786,7 +787,7 @@ for sub_ in ("pkg:golang/stdlib", "pkg:golang/stdlib@", "pkg:golang/stdlibx@1", 
           refused({"@id": OURS, "subcomponents": [{"@id": sub_}]}))
 # pkg:golang/stdlib@<build's Go> is (stdlib, go<build's Go>) and pkg:generic/stdlib@1.27.2 is (stdlib, 1.27.2): two packages (_scopes checked here)
 check("G pkg:generic/stdlib@1.27.2 stays a plain generic package, apart from pkg:golang/stdlib@1.27.2",
-      V._scopes(scoped("CVE-G14", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": "pkg:generic/stdlib@1.27.2"}]}]),
+      scopes(scoped("CVE-G14", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": "pkg:generic/stdlib@1.27.2"}]}]),
                 [D("1")])
       == [([D("1")], ("stdlib", "1.27.2"))])
 check("G the empty version leaves no stray space in the published text",
@@ -834,7 +835,7 @@ for name, comp in (("a null @id and no purl", {"@id": None}), ("a number @id", {
                    ("a dict @id", {"@id": {}}), ("a number @id beside a purl", {"@id": 5, "identifiers": {"purl": OURS}})):
     check("%s raises ValueError" % name, raises_value(comp))
 check("a null @id on a subcomponent is read from its identifiers.purl",
-      tried(lambda: V._scopes(scoped("CVE-N3", "affected", [{"@id": OURS, "subcomponents": [
+      tried(lambda: scopes(scoped("CVE-N3", "affected", [{"@id": OURS, "subcomponents": [
           {"@id": None, "identifiers": {"purl": "pkg:generic/busybox@1.37.0"}}]}]), [D("1")])) == [([D("1")], ("busybox", "1.37.0"))])
 check("the panel reads a null @id as the identifiers.purl, as the forms do",
       PANEL._product_id({"@id": None, "identifiers": {"purl": OURS}}) == OURS)
