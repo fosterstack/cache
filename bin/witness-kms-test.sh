@@ -291,11 +291,12 @@ def problems_witnessed(text):
             bad.append("%s: the wrapped script did not run" % stp)
         if re.search(r"^(AWS_|RELEASE_|ACTIONS_ID_TOKEN|ACTIONS_RUNTIME|SIGSTORE)", inner, re.M):
             bad.append("%s: the wrapped script sees an AWS_, RELEASE_, request or SIGSTORE variable: %r" % (stp, inner[:120]))
-        for k in ("--env-filter-sensitive-vars", "--env-add-sensitive-key GH_TOKEN", "--env-add-sensitive-key GITHUB_TOKEN", "--env-add-sensitive-key DOCKERHUB_USERNAME", "--env-add-sensitive-key DOCKERHUB_TOKEN",
-                  "--env-add-sensitive-key ACTIONS_ID_TOKEN_REQUEST*", "--env-add-sensitive-key ACTIONS_RUNTIME_TOKEN",
-                  "--env-add-sensitive-key AWS_WEB_IDENTITY_TOKEN_FILE", "--env-add-sensitive-key AWS_ROLE_ARN"):
+        for k in ("--env-filter-sensitive-vars", "--env-add-sensitive-key GH_TOKEN", "--env-add-sensitive-key GITHUB_TOKEN", "--env-add-sensitive-key DOCKERHUB_USERNAME", "--env-add-sensitive-key DOCKERHUB_TOKEN"):
             if k not in argv:
                 bad.append("%s: %s is not given to Witness (the record would hold Release's credentials)" % (stp, k))
+        for k in ("ACTIONS_ID_TOKEN_REQUEST*", "ACTIONS_RUNTIME_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN"):
+            if "--env-add-sensitive-key %s" % k in argv:
+                bad.append("%s: %s is listed as sensitive though it is unset before Witness runs" % (stp, k))
         if read(os.path.join(log, "github_env")):
             bad.append("%s: something was written to GITHUB_ENV" % stp)
         shutil.rmtree(t, ignore_errors=True)
@@ -479,6 +480,8 @@ def problems_staged(text, wrapper=None):
             bad.append("%s: the helper went on" % label)
         if os.listdir(runner3):
             bad.append("%s: a token directory is left behind" % label)
+        if drop and ("with-aws-token: %s is missing" % drop[0] not in r3.stderr or os.path.exists(os.path.join(log3, "loop.log"))):
+            bad.append("%s: not stopped by with-aws-token before a token is fetched: %r" % (label, r3.stderr[:160]))
         shutil.rmtree(t3, ignore_errors=True)
     for label, setup in (("no plan.txt", lambda p: os.remove(p)), ("an empty plan", lambda p: open(p, "w").close()),
                          ("a plan that is a symlink", lambda p: (os.remove(p), os.symlink("/dev/null", p)))):
@@ -567,7 +570,16 @@ def problems_wrapper(text):
         bad.append("the token is in the output")
     if read(os.path.join(log, "github_env")):
         bad.append("something was written to GITHUB_ENV")
+    if not read(os.path.join(log, "cv.log")).rstrip("\n").endswith(" --aws aws --public-key build/keys/release.rsa.pub"):
+        bad.append("sign-record does not end with --aws aws --public-key build/keys/release.rsa.pub")
     shutil.rmtree(t, ignore_errors=True)
+    for sub in ("sign-record", "sign"):
+        tc, repoc, logc, runnerc, rc_ = run_wrapper(text, args=(sub, "--aws", "mine", "--public-key", "mine.pub"))
+        if rc_.returncode != 0 or not read(os.path.join(logc, "cv.log")).rstrip("\n").endswith(
+                " --aws aws --public-key build/keys/release.rsa.pub"):
+            bad.append("%s with --aws and --public-key from the caller is refused or loses the wrapper's own (exit %d): %r"
+                       % (sub, rc_.returncode, rc_.stderr[:100]))
+        shutil.rmtree(tc, ignore_errors=True)
     # B3 (#822 round 3): the provenance signature of Sign is `with-aws-token.sh sign --check ...`: the same token, in the same private file, for that call too
     t9, repo9, log9, runner9, r9 = run_wrapper(text, args=("sign", "--check", "--signer", "cosign"))
     sp = read(os.path.join(log9, "signprov.tok")).splitlines()
@@ -599,6 +611,9 @@ def problems_wrapper(text):
             bad.append("%s: the call ran or the wrapper did not fail (exit %d)" % (label, r3.returncode))
         if label != "no RUNNER_TEMP" and os.listdir(runner3):
             bad.append("%s: a token directory is left behind" % label)
+        if drop and drop[0] != "RUNNER_TEMP" and ("with-aws-token: %s is missing" % drop[0] not in r3.stderr
+                                                  or os.path.exists(os.path.join(log3, "loop.log"))):
+            bad.append("%s: no 'with-aws-token: NAME is missing' before a token is fetched: %r" % (label, r3.stderr[:160]))
         shutil.rmtree(t3, ignore_errors=True)
     for label, args in (("no subcommand", ()), ("another subcommand (verify)", ("verify", "--record", "r.json")), ("a program instead of a subcommand", ("bash", "-c", "true"))):
         t4, repo4, log4, runner4, r4 = run_wrapper(text, args=args)

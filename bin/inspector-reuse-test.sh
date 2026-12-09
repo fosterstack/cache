@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-004-AC8
-# Same-day reuse of Amazon Inspector results (REQ-REL-004-AC8). Offline; bash on macOS and Linux.
-#   A. bin/inspector-reuse.py: key (the SBOM's package names and versions, never a timestamp, serial number, purl
-#      qualifier or our own module's version; the full sha256), decide / store (the stored file must be Inspector's
-#      ScanSbom ENVELOPE and its own inventory must equal the requested SBOM's; same UTC day; no links; atomic, fsync).
-#   The call sites that reused a result on the same day (scan.yml, main-candidate-rescan.yml) are gone: the daily rescan left on
-#   Dec 7 2026, so their simulated runs and wiring cases (B, C) left with them.
-#   The release compare job (which scans) calls only `validate`.
+# Amazon Inspector results (REQ-REL-004-AC8). Offline; bash on macOS and Linux.
+#   bin/inspector-reuse.py has one mode, `validate SBOM FILE`: exit 0 only if FILE is the ScanSbom envelope for the
+#   inventory of SBOM, and nothing is written. The release compare job (which scans) calls only `validate`.
+#   The modes key, decide and store are gone: they are usage errors now.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 prog="$root/bin/inspector-reuse.py"
@@ -17,10 +14,8 @@ bad()  { failn=$((failn+1)); echo "FAIL $1"; }
 expect() { # name want got
   if [ "$2" = "$3" ]; then ok "$1"; else bad "$1 (want '$2', got '$3')"; fi
 }
-is_root=0; [ "$(id -u)" = 0 ] && is_root=1
+D="2026-10-06"
 
-# ---------------------------------------------------------------------------------------------------------------
-# A. the program
 mksbom() { # out serial timestamp ourversion pkg@ver...
   python3 - "$@" <<'PY'
 import json, sys
@@ -75,102 +70,6 @@ mksbom "$w/c.json"  urn:uuid:1 2026-10-06T01:00:00Z v1 busybox@1.37.0 libc6@2.36
 mksbom "$w/d.json"  urn:uuid:1 2026-10-06T01:00:00Z v1 busybox@1.37.0 libc6@2.36 np:zlib@1.4  # name@version fallback differs
 mksbom "$w/only-ours.json" urn:uuid:1 2026-10-06T01:00:00Z v1                                   # nothing but our own module
 
-ka=$(python3 "$prog" key "$w/a.json") ; rc=$?
-expect "key: exits 0" 0 "$rc"
-if [[ "$ka" =~ ^[0-9a-f]{64}$ ]]; then ok "key: the full sha256 (64 hex)"; else bad "key: the full sha256 (64 hex) ('$ka')"; fi
-expect "key: another serial number, timestamp, our module version and component order: same key" "$ka" "$(python3 "$prog" key "$w/a2.json")"
-expect "key: no module component at all: same key (our module is excluded)" "$ka" "$(python3 "$prog" key "$w/a3.json")"
-for n in b c d; do
-  k=$(python3 "$prog" key "$w/$n.json"); [ -n "$k" ] && [ "$k" != "$ka" ] && ok "key: inventory $n differs: different key" || bad "key: inventory $n differs: different key"
-done
-# a sub-package of our module and the name form are also excluded; a look-alike module is NOT
-python3 - "$w" <<'PY'
-import json, sys
-w = sys.argv[1]
-def var(name, fn):
-    d = json.load(open(w + "/a.json")); fn(d); json.dump(d, open(w + "/" + name, "w"))
-def sub(d):
-    d["components"].append({"type": "library", "name": "github.com/fosterstack/cache/internal/x", "version": "v9", "purl": "pkg:golang/github.com/fosterstack/cache/internal/x@v9"})
-    d["components"].append({"type": "library", "name": "github.com/fosterstack/cache", "version": "v77"})
-    d["components"].append({"type": "library", "name": "github.com/fosterstack/cache", "version": "v78", "purl": "pkg:golang/github.com/fosterstack/cache@v78?type=module"})
-def look(d):
-    d["components"].append({"type": "library", "name": "github.com/fosterstack/cache-other", "version": "v1", "purl": "pkg:golang/github.com/fosterstack/cache-other@v1"})
-def generic(d, f):
-    for c in d["components"]:
-        if c.get("purl", "").startswith("pkg:generic/"):
-            f(c)
-def q(suffix):
-    def f(d): generic(d, lambda c: c.__setitem__("purl", c["purl"] + suffix))
-    return f
-def ver(d): generic(d, lambda c: c.__setitem__("version", "9.9.9"))
-def meta(d): d["metadata"] = "garbage"; d["serialNumber"] = 12; d["extra"] = {"timestamp": 1}
-var("a-sub.json", sub); var("a-look.json", look); var("a-meta.json", meta)
-var("a-amd64.json", q("?arch=amd64")); var("a-arm64.json", q("?arch=arm64"))
-var("a-qual.json", q("?arch=amd64&distro=debian-12&epoch=1")); var("a-subpath.json", q("#usr/bin/x")); var("a-both.json", q("?arch=arm64#sub"))
-var("a-ver.json", ver)   # the explicit version field changes, the purl does not
-def retype(typ):
-    def f(d): generic(d, lambda c: c.__setitem__("purl", c["purl"].replace("pkg:generic/", "pkg:%s/" % typ, 1)))
-    return f
-def nopurl(d): generic(d, lambda c: c.pop("purl"))
-def ns(d): generic(d, lambda c: c.__setitem__("purl", c["purl"].replace("pkg:generic/", "pkg:deb/debian/", 1)))
-var("a-apk.json", retype("apk")); var("a-deb.json", retype("deb")); var("a-nopurl.json", nopurl)
-# purl-only components (no name, no version field): name and version come from the purl, whatever its type
-def purlonly(typ, fmt="pkg:%s/%s@%s%s"):
-    def f(d):
-        for c in d["components"]:
-            if c.get("purl", "").startswith("pkg:generic/"):
-                n, v = c["name"], c["version"]
-                c.pop("name"); c.pop("version"); c["purl"] = fmt % (typ, n, v, "?arch=arm64&distro=x#sub")
-    return f
-var("a-po-apk.json", purlonly("apk")); var("a-po-deb.json", purlonly("deb"))
-var("a-po-enc.json", purlonly("deb", "pkg:%s/%s@%s%s"))
-def vdiff(d):
-    for c in d["components"]:
-        if c["name"] == "busybox": c["version"] = "9.9.9"; c["purl"] = "pkg:generic/busybox@9.9.9"
-def ndiff(d):
-    for c in d["components"]:
-        if c["name"] == "busybox": c["name"] = "busybox2"; c["purl"] = "pkg:generic/busybox2@1.37.0"
-var("a-vdiff.json", vdiff); var("a-ndiff.json", ndiff)
-PY
-expect "key: our module's sub-package and a purl-less entry of it are excluded" "$ka" "$(python3 "$prog" key "$w/a-sub.json")"
-[ "$(python3 "$prog" key "$w/a-look.json")" != "$ka" ] && ok "key: a look-alike module (cache-other) is an ordinary package" || bad "key: a look-alike module (cache-other) is an ordinary package"
-expect "key: metadata and serialNumber are never read" "$ka" "$(python3 "$prog" key "$w/a-meta.json")"
-expect "key: an arch-only purl qualifier (amd64 child vs arm64 child): the SAME key" "$(python3 "$prog" key "$w/a-amd64.json")" "$(python3 "$prog" key "$w/a-arm64.json")"
-expect "key: a purl qualifier does not move the key" "$ka" "$(python3 "$prog" key "$w/a-amd64.json")"
-expect "key: several qualifiers (distro, epoch, arch) do not move the key" "$ka" "$(python3 "$prog" key "$w/a-qual.json")"
-expect "key: a purl subpath does not move the key" "$ka" "$(python3 "$prog" key "$w/a-subpath.json")"
-expect "key: qualifier and subpath together do not move the key" "$ka" "$(python3 "$prog" key "$w/a-both.json")"
-expect "key: the purl wins when there is one: the explicit name/version fields (which the real service rewrites) are not read" "$ka" "$(python3 "$prog" key "$w/a-ver.json")"
-expect "key: the same name and version under purl type apk (pkg:apk/busybox@1 = pkg:generic/busybox@1): the same key" "$ka" "$(python3 "$prog" key "$w/a-apk.json")"
-expect "key: the same name and version under purl type deb: the same key" "$ka" "$(python3 "$prog" key "$w/a-deb.json")"
-expect "key: the same name and version with NO purl: the same key" "$ka" "$(python3 "$prog" key "$w/a-nopurl.json")"
-expect "key: purl-only components (no name/version fields), type apk, with qualifiers and subpath: name and version parsed from the purl, the same key" "$ka" "$(python3 "$prog" key "$w/a-po-apk.json")"
-expect "key: purl-only components, type deb: the same key as type apk" "$ka" "$(python3 "$prog" key "$w/a-po-deb.json")"
-[ "$(python3 "$prog" key "$w/a-vdiff.json")" != "$ka" ] && ok "key: a different version differs" || bad "key: a different version differs"
-[ "$(python3 "$prog" key "$w/a-ndiff.json")" != "$ka" ] && ok "key: a different name differs" || bad "key: a different name differs"
-python3 - "$w" <<'PY'
-import json, sys
-w = sys.argv[1]
-# our own module by purl alone (no name field) is still excluded
-d = json.load(open(w + "/a.json")); d["components"].append({"purl": "pkg:golang/github.com/fosterstack/cache@v5?type=module"}); json.dump(d, open(w + "/a-ours-purl.json", "w"))
-# a purl-only component with an encoded version (%2B) and a namespace
-d = json.load(open(w + "/a.json")); d["components"].append({"purl": "pkg:deb/debian/tzdata@2026c%2Bdeb12?arch=all"}); json.dump(d, open(w + "/a-enc1.json", "w"))
-d = json.load(open(w + "/a.json")); d["components"].append({"name": "debian/tzdata", "version": "2026c+deb12"}); json.dump(d, open(w + "/a-enc2.json", "w"))
-PY
-expect "key: our own module named only by a purl is excluded" "$ka" "$(python3 "$prog" key "$w/a-ours-purl.json")"
-expect "key: a purl-only component's namespace/name and decoded version equal the explicit fields" "$(python3 "$prog" key "$w/a-enc2.json")" "$(python3 "$prog" key "$w/a-enc1.json")"
-# malformed SBOMs exit non-zero and print no key
-printf 'not json' > "$w/m1.json"; printf '[]' > "$w/m2.json"; printf '{}' > "$w/m3.json"; : > "$w/m4.json"
-printf '{"components":{}}' > "$w/m5.json"; printf '{"components":[]}' > "$w/m6.json"; printf '{"components":[5]}' > "$w/m7.json"
-printf '{"components":[{"type":"library"}]}' > "$w/m8.json"
-cp "$w/only-ours.json" "$w/m9.json"
-for n in m1 m2 m3 m4 m5 m6 m7 m8 m9 nonexistent; do
-  out=$(python3 "$prog" key "$w/$n.json" 2>/dev/null); rc=$?
-  if [ "$rc" -ne 0 ] && [ -z "$out" ]; then ok "key: malformed or empty inventory ($n) exits non-zero, prints no key"; else bad "key: malformed or empty inventory ($n) (rc=$rc out='$out')"; fi
-done
-
-D="2026-10-06"; Y="2026-10-05"; K="$ka"
-kb=$(python3 "$prog" key "$w/b.json")
 mkenv "$w/f.json" "$w/a.json"                       # the answer for inventory a
 mkenv "$w/f-vuln.json" "$w/a.json" CVE-2099-0001:busybox
 mkenv "$w/f-b.json" "$w/b.json"                     # the answer for inventory b (one version differs)
@@ -181,24 +80,6 @@ import json, sys
 w = sys.argv[1]
 d = json.load(open(w + "/f.json")); d["sbom"]["components"] = [c for c in d["sbom"]["components"] if c.get("name") != "libc6"]; json.dump(d, open(w + "/f-missing.json", "w"))
 PY
-cdir="$w/cache"
-python3 "$prog" store "$cdir" "$D" "$w/a.json" "$w/f.json" > "$w/so.txt"; rc=$?
-expect "store: the envelope for the requested inventory is stored (exit 0)" 0 "$rc"
-expect "store: prints nothing on success" "" "$(cat "$w/so.txt")"
-[ -f "$cdir/$D/$K.findings.json" ] && cmp -s "$w/f.json" "$cdir/$D/$K.findings.json" && ok "store: copied byte for byte to DIR/DATE/KEY.findings.json" || bad "store: copied byte for byte"
-expect "store: no temp file left behind" "$K.findings.json" "$(ls -A "$cdir/$D")"
-out=$(python3 "$prog" decide "$cdir" "$D" "$w/a.json"); rc=$?
-expect "decide: a match reuses (exit 0)" 0 "$rc"
-expect "decide: reuse, then the path as the second line" "reuse
-$cdir/$D/$K.findings.json" "$out"
-expect "decide: the same inventory, other serial/timestamp/order, reuses" reuse "$(python3 "$prog" decide "$cdir" "$D" "$w/a2.json" | head -1)"
-expect "decide: the same inventory with other purl qualifiers reuses" reuse "$(python3 "$prog" decide "$cdir" "$D" "$w/a-arm64.json" | head -1)"
-expect "decide: a different inventory (one version differs) calls" call "$(python3 "$prog" decide "$cdir" "$D" "$w/b.json")"
-expect "decide: a different UTC day (an entry from yesterday) calls" call "$(python3 "$prog" decide "$cdir" "$Y" "$w/a.json")"
-mkdir -p "$cdir/$Y"; cp "$cdir/$D/$K.findings.json" "$cdir/$Y/$K.findings.json"
-expect "decide: yesterday's entry exists, tomorrow asked: calls" call "$(python3 "$prog" decide "$cdir" "2026-10-07" "$w/a.json")"
-expect "decide: yesterday's entry is only reused for yesterday" reuse "$(python3 "$prog" decide "$cdir" "$Y" "$w/a.json" | head -1)"
-
 # validate SBOM FILE: exit 0 only for the envelope bound to the SBOM's key; never writes
 vtry() { # name want-nonzero(0|1) file
   python3 "$prog" validate "$w/a.json" "$3" > "$w/v.out" 2>/dev/null; rc=$?
@@ -278,64 +159,6 @@ put("comp-noident", lambda cs: cs.append({"bom-ref": "extra2"}))
 put("comp-notobj", lambda cs: cs.append("extra3"))
 put("comp-namenum", lambda cs: cs.append({"bom-ref": "extra4", "name": 7}))
 PY
-# the readers themselves are the judge (Codex #188 r6): an answer is reusable only if bin/inspector-gate.py and bin/panel.py consume it without an exception and
-# keep every finding (a non-string fallback version, a non-string bom-ref even when there are no findings, ...)
-python3 - "$w" <<'PY'
-import json, sys
-w = sys.argv[1]
-f = json.load(open(w + "/f-vuln.json"))
-def put(name, mut):
-    g = json.loads(json.dumps(f)); mut(g["sbom"]); json.dump(g, open("%s/v-bad-%s.json" % (w, name), "w"))
-def verdict(s):
-    s["components"].append({"name": "audit-extra", "version": {"bad": 1}, "bom-ref": "audit-extra"})
-    s["vulnerabilities"][0]["affects"].append({"ref": "audit-extra"})
-put("rd-version-dict", verdict)
-def nover(s):
-    s["components"].append({"name": "audit-extra", "version": 3, "bom-ref": "audit-extra"})
-    s["vulnerabilities"][0]["affects"].append({"ref": "audit-extra"})
-put("rd-version-int", nover)
-def badref(s):
-    s.pop("vulnerabilities", None); s["components"].append({"name": "audit-extra", "version": "1", "bom-ref": ["bad"]})
-put("rd-ref-list-nofind", badref)
-PY
-# text the readers print must be encodable (Codex #188 r7): a lone surrogate (\ud800) parses as JSON but cannot be written out
-python3 - "$w" <<'PY'
-import json, sys
-w = sys.argv[1]
-f = json.load(open(w + "/f-vuln.json"))
-def put(name, mut):
-    s = json.dumps(f); g = json.loads(s); mut(g["sbom"]); open("%s/v-bad-%s.json" % (w, name), "w").write(json.dumps(g))
-def sur_name(s):
-    s["components"].append({"name": "audit-\ud800-extra", "version": "1", "bom-ref": "audit-extra"})
-    s["vulnerabilities"][0]["affects"].append({"ref": "audit-extra"})
-put("sur-name", sur_name)
-def sur_id(s):
-    s["vulnerabilities"][0]["id"] = "CVE-\udfff-1"
-put("sur-id", sur_id)
-def sur_unused(s):
-    s["metadata"] = {"note": "x\ud800y"}
-put("sur-unused", sur_unused)
-PY
-# the REQUEST SBOM must pass the panel's own reading too (Codex #188 r8): a CycloneDX envelope and at least one component with a package URL, else the panel discards the findings
-python3 - "$w" <<'PY'
-import json, sys
-w = sys.argv[1]
-a = json.load(open(w + "/a.json"))
-def put(name, mut):
-    g = json.loads(json.dumps(a)); mut(g); json.dump(g, open("%s/req-bad-%s.json" % (w, name), "w"))
-put("fmt-missing", lambda g: g.pop("bomFormat", None))
-put("fmt-null", lambda g: g.__setitem__("bomFormat", None))
-put("fmt-empty", lambda g: g.__setitem__("bomFormat", ""))
-put("nopurl", lambda g: [c.pop("purl", None) for c in g["components"]])
-put("emptypurl", lambda g: [c.__setitem__("purl", "") for c in g["components"]])
-PY
-rtry() { # name request-sbom ; the request is wrong, the answer is the good one
-  python3 "$prog" validate "$2" "$w/f-vuln.json" > /dev/null 2>&1; rc=$?
-  [ "$rc" -ne 0 ] && ok "validate: $1 exits non-zero" || bad "validate: $1 exits non-zero"
-}
-for n in fmt-missing fmt-null fmt-empty nopurl emptypurl; do rtry "a request SBOM the panel cannot read ($n)" "$w/req-bad-$n.json"; done
-for n in sur-name sur-id sur-unused; do vtry "the answer holds text that cannot be written out ($n)" 1 "$w/v-bad-$n.json"; done
-for n in rd-version-dict rd-version-int rd-ref-list-nofind; do vtry "the readers cannot consume the answer ($n)" 1 "$w/v-bad-$n.json"; done
 for n in comp-purlnum comp-noident comp-notobj comp-namenum; do vtry "an answer carrying a component the readers cannot use ($n)" 1 "$w/v-bad-$n.json"; done
 for n in ref-dup ref-dangling ref-null ref-empty ref-num; do vtry "an answer whose component references are not unique, not strings, or do not resolve ($n)" 1 "$w/v-bad-$n.json"; done
 vtry "an empty file" 1 "$w/m4.json"
@@ -613,19 +436,10 @@ cat > "$w/real-scan.json" <<'REALSCAN'
  }
 }
 REALSCAN
-kr=$(python3 "$prog" key "$w/real-sbom.json"); rcr=$?
-expect "real pair: the key of the real SBOM is computed (exit 0, 64 hex)" "0 64" "$rcr ${#kr}"
 python3 "$prog" validate "$w/real-sbom.json" "$w/real-scan.json"; expect "real pair: validate passes (truncated Go names, renumbered refs, properties)" 0 "$?"
-rd="$w/realcache"; python3 "$prog" store "$rd" "$D" "$w/real-sbom.json" "$w/real-scan.json"; expect "real pair: store accepts it" 0 "$?"
-expect "real pair: decide reuses it" "reuse
-$rd/$D/$kr.findings.json" "$(python3 "$prog" decide "$rd" "$D" "$w/real-sbom.json")"
 python3 - "$w" <<'PY'
 import json, sys
 w = sys.argv[1]
-s = json.load(open(w + "/real-sbom.json")); s["serialNumber"] = "urn:uuid:other"; s["metadata"] = {"timestamp": "2030-01-01T00:00:00Z"}
-for c in s["components"]:
-    if c["name"] == "github.com/fosterstack/cache": c["version"] = "v0.2.3-0.20271231000000-ffffffffffff"; c["purl"] = "pkg:golang/github.com/fosterstack/cache@v0.2.3-0.20271231000000-ffffffffffff"
-s["components"].reverse(); json.dump(s, open(w + "/real-sbom-next.json", "w"))
 r = json.load(open(w + "/real-scan.json")); r["sbom"]["components"] = [c for c in r["sbom"]["components"] if c["name"] != "perks"]; json.dump(r, open(w + "/real-scan-missing.json", "w"))
 r = json.load(open(w + "/real-scan.json")); r["sbom"]["components"] = [c for c in r["sbom"]["components"] if c["name"] != "sys"]; json.dump(r, open(w + "/real-scan-missing2.json", "w"))
 s = json.load(open(w + "/real-sbom.json"))
@@ -633,12 +447,9 @@ for c in s["components"]:
     if c["name"] == "github.com/beorn7/perks": c["purl"] = "pkg:golang/github.com/beorn7/perks@v1.0.2"; c["version"] = "v1.0.2"
 json.dump(s, open(w + "/real-sbom-other.json", "w"))
 PY
-expect "real pair: the next commit's SBOM (new serial, timestamp, our module's stamp, other order) has the same key" "$kr" "$(python3 "$prog" key "$w/real-sbom-next.json")"
-expect "real pair: ...and the stored answer is reused for it" reuse "$(python3 "$prog" decide "$rd" "$D" "$w/real-sbom-next.json" | head -1)"
 python3 "$prog" validate "$w/real-sbom.json" "$w/real-scan-missing.json" 2>/dev/null; [ $? -ne 0 ] && ok "real pair: a response missing a requested Go module (perks) is refused" || bad "real pair: response missing perks"
 python3 "$prog" validate "$w/real-sbom.json" "$w/real-scan-missing2.json" 2>/dev/null; [ $? -ne 0 ] && ok "real pair: a response missing another requested Go module (sys) is refused" || bad "real pair: response missing sys"
 python3 "$prog" validate "$w/real-sbom-other.json" "$w/real-scan.json" 2>/dev/null; [ $? -ne 0 ] && ok "real pair: the response for another inventory (perks v1.0.1, asked v1.0.2) is refused" || bad "real pair: other inventory"
-expect "real pair: ...and decide calls for that other inventory" call "$(python3 "$prog" decide "$rd" "$D" "$w/real-sbom-other.json")"
 python3 "$prog" validate "$w/real-sbom.json" "$w/real-sbom.json" 2>/dev/null; [ $? -ne 0 ] && ok "real pair: the unscanned SBOM in place of the answer is refused" || bad "real pair: unscanned SBOM accepted"
 # the real downloaded pairs of CI run 37479078522, when present locally (a local proof, not a CI dependency)
 if ls /tmp/lbl3/insp/inspector/*/scan.json >/dev/null 2>&1; then
@@ -664,163 +475,31 @@ sb("c3", "col3.json", {"purl": "pkg:generic/alpha%40beta@1"})
 sb("c4", "col4.json", {"purl": "pkg:generic/alpha@beta%401"})
 PY
 for n in 1 2 3 4; do mkenv "$w/fcol$n.json" "$w/col$n.json"; done
-[ "$(python3 "$prog" key "$w/col1.json")" != "$(python3 "$prog" key "$w/col2.json")" ] && ok "collision: name 'alpha@beta' version '1' and name 'alpha' version 'beta@1' have DIFFERENT keys" || bad "collision: keys equal"
-[ "$(python3 "$prog" key "$w/col3.json")" != "$(python3 "$prog" key "$w/col4.json")" ] && ok "collision: the same pair split differently inside a purl: different keys" || bad "collision: purl keys equal"
-expect "collision: an explicit pair and its purl form (alpha%40beta@1) are the same identifier" "$(python3 "$prog" key "$w/col1.json")" "$(python3 "$prog" key "$w/col3.json")"
 for pair in "1 2" "2 1" "3 4" "4 3"; do
   set -- $pair
   python3 "$prog" validate "$w/col$1.json" "$w/fcol$2.json" 2>/dev/null; [ $? -ne 0 ] && ok "collision: validate refuses the envelope of col$2 for col$1" || bad "collision: validate accepted col$2's envelope for col$1"
-  cc="$w/colcache$1$2"; python3 "$prog" store "$cc" "$D" "$w/col$1.json" "$w/fcol$2.json" 2>/dev/null; [ $? -ne 0 ] && [ ! -e "$cc" ] && ok "collision: store refuses the envelope of col$2 for col$1 and writes nothing" || bad "collision: store accepted col$2 for col$1"
-  mkdir -p "$cc/$D"; cp "$w/fcol$2.json" "$cc/$D/$(python3 "$prog" key "$w/col$1.json").findings.json"
-  expect "collision: decide calls for col$1 when the stored answer is col$2's" call "$(python3 "$prog" decide "$cc" "$D" "$w/col$1.json")"
 done
 python3 "$prog" validate "$w/col1.json" "$w/fcol1.json"; expect "collision: ...while an envelope for its own inventory validates" 0 "$?"
 
-# decide reads the stored file and keeps it only when it is Inspector's answer for THIS inventory
-bd="$w/badcache"; mkdir -p "$bd/$D"
-dec() { python3 "$prog" decide "$bd" "$D" "$w/a.json" 2>"$w/dec.err"; }
-put() { rm -rf "$bd/$D/$K.findings.json"; printf '%s' "$1" > "$bd/$D/$K.findings.json"; }
-rm -f "$bd/$D/$K.findings.json"
-expect "decide: a missing file calls" call "$(dec)"
-: > "$bd/$D/$K.findings.json";                 expect "decide: an empty file calls" call "$(dec)"
-put '{"bomFormat":'; expect "decide: invalid JSON calls" call "$(dec)"
-put '[]';            expect "decide: a JSON array calls" call "$(dec)"
-put '"CycloneDX"';   expect "decide: a JSON string calls" call "$(dec)"
-put '{"bomFormat":"CycloneDX"}'; expect "decide: a bare CycloneDX marker calls" call "$(dec)"
-put '{"bomFormat":"CycloneDX","specVersion":"1.5","components":[],"vulnerabilities":[]}'; expect "decide: a bare CycloneDX document with no envelope calls" call "$(dec)"
-cp "$w/a.json" "$bd/$D/$K.findings.json";    expect "decide: the unscanned SBOM itself (no envelope) calls" call "$(dec)"
-put '{"vulnerabilities":[]}'; expect "decide: a JSON object that is not CycloneDX calls" call "$(dec)"
-put '{"sbom":{"bomFormat":"nope","components":[]}}'; expect "decide: an envelope around a non-CycloneDX object calls" call "$(dec)"
-put '{"sbom":[]}';   expect "decide: an envelope around a non-object calls" call "$(dec)"
-python3 - "$w" <<'PY'
-import json, sys
-w = sys.argv[1]
-d = json.load(open(w + "/f.json"))
-d["sbom"].pop("components"); json.dump(d, open(w + "/f-nocomp.json", "w"))
-d = json.load(open(w + "/f.json")); d["sbom"]["components"] = []; json.dump(d, open(w + "/f-emptycomp.json", "w"))
-d = json.load(open(w + "/f.json")); d["sbom"]["components"] = {}; json.dump(d, open(w + "/f-dictcomp.json", "w"))
-PY
-cp "$w/f-nocomp.json" "$bd/$D/$K.findings.json";    expect "decide: an envelope with no components calls" call "$(dec)"
-cp "$w/f-emptycomp.json" "$bd/$D/$K.findings.json"; expect "decide: an envelope with an empty component list calls" call "$(dec)"
-cp "$w/f-dictcomp.json" "$bd/$D/$K.findings.json";  expect "decide: an envelope whose components are not a list calls" call "$(dec)"
-cp "$w/f-d.json" "$bd/$D/$K.findings.json";  expect "decide: an envelope for a DIFFERENT inventory (zlib 1.4 instead of 1.3) calls" call "$(dec)"
-cp "$w/f-missing.json" "$bd/$D/$K.findings.json"; expect "decide: an envelope missing one requested component (libc6) calls" call "$(dec)"
-cp "$w/f-c.json" "$bd/$D/$K.findings.json";  expect "decide: a SUPERSET envelope (the requested components plus one more) is reused" reuse "$(dec | head -1)"
-cp "$w/f-b.json" "$bd/$D/$K.findings.json";  expect "decide: an envelope whose components differ by one version calls" call "$(dec)"
-cp "$w/f.json" "$bd/$D/$kb.findings.json";   expect "decide: a valid envelope under a DIFFERENT key name (asked for b) calls" call "$(python3 "$prog" decide "$bd" "$D" "$w/b.json")"
-cp "$w/f.json" "$bd/$D/$K.findings.json";    expect "decide: the valid envelope for this inventory reuses" reuse "$(dec | head -1)"
-cp "$w/f-vuln.json" "$bd/$D/$K.findings.json"; expect "decide: an envelope carrying findings is reused as it is" reuse "$(dec | head -1)"
-rm -f "$bd/$D/$K.findings.json"; mkdir "$bd/$D/$K.findings.json"; expect "decide: a directory in its place calls" call "$(dec)"
-rmdir "$bd/$D/$K.findings.json"
-cp "$w/f.json" "$w/target.json"; ln -s "$w/target.json" "$bd/$D/$K.findings.json"; expect "decide: a symbolic link (to a valid envelope) calls" call "$(dec)"
-rm -f "$bd/$D/$K.findings.json"
-printf '\377\376' > "$bd/$D/$K.findings.json"; expect "decide: unreadable bytes call" call "$(dec)"
-expect "decide: unreadable bytes never raise" 0 "$(grep -c Traceback "$w/dec.err")"
-if [ "$is_root" = 1 ]; then
-  echo "NOTE: running as root, chmod 000 does not deny reads: the permission-denied cases are skipped"
-else
-  cp "$w/f.json" "$bd/$D/$K.findings.json"; chmod 000 "$bd/$D/$K.findings.json"
-  expect "decide: a VALID envelope that is unreadable (chmod 000) calls" call "$(dec)"
-  expect "decide: ...and never raises" 0 "$(grep -c Traceback "$w/dec.err")"
-  chmod 600 "$bd/$D/$K.findings.json"
-  expect "decide: ...readable again, the same file reuses (the denial was the only reason)" reuse "$(dec | head -1)"
-  # a DATE directory that cannot be entered
-  chmod 000 "$bd/$D"; expect "decide: an unreadable DATE directory calls" call "$(dec)"; chmod 700 "$bd/$D"
-  # store into a read-only DIR: non-zero, never a traceback
-  mkdir -p "$w/ro"; chmod 500 "$w/ro"
-  python3 "$prog" store "$w/ro/c" "$D" "$w/a.json" "$w/f.json" 2>"$w/st.err"; rc=$?
-  if [ "$rc" -ne 0 ] && ! grep -q Traceback "$w/st.err"; then ok "store: a DIR that cannot be written exits non-zero without a traceback"; else bad "store: unwritable DIR (rc=$rc)"; fi
-  chmod 700 "$w/ro"
-  # store of an unreadable answer
-  cp "$w/f.json" "$w/f-denied.json"; chmod 000 "$w/f-denied.json"
-  python3 "$prog" store "$w/cd2" "$D" "$w/a.json" "$w/f-denied.json" 2>"$w/st.err"; rc=$?
-  if [ "$rc" -ne 0 ] && [ ! -e "$w/cd2" ] && ! grep -q Traceback "$w/st.err"; then ok "store: an unreadable answer exits non-zero, writes nothing, no traceback"; else bad "store: unreadable answer (rc=$rc)"; fi
-  chmod 600 "$w/f-denied.json"
-fi
-rm -f "$bd/$D/$K.findings.json"
-expect "decide: a DIR that does not exist calls" call "$(python3 "$prog" decide "$w/nope" "$D" "$w/a.json" 2>/dev/null)"
-expect "decide: an SBOM that does not exist calls" call "$(python3 "$prog" decide "$cdir" "$D" "$w/nonexistent.json" 2>/dev/null)"
-expect "decide: an SBOM with no inventory (only our module) calls" call "$(python3 "$prog" decide "$cdir" "$D" "$w/only-ours.json" 2>/dev/null)"
-for d in "../x" "20261006" "" "2026-10-06
-" "2026-10-6"; do
-  expect "decide: a malformed date ($(printf %s "$d" | tr '\n' '$')) calls" call "$(python3 "$prog" decide "$cdir" "$d" "$w/a.json" 2>/dev/null)"
+# the deleted modes are usage errors now, whatever their arguments
+for args in "key $w/a.json" "decide $w/c $D $w/a.json" "store $w/c $D $w/a.json $w/f.json" "key" "decide" "store"; do
+  # shellcheck disable=SC2086
+  python3 "$prog" $args > "$w/u.out" 2> "$w/u.err"; rc=$?
+  { [ "$rc" = 2 ] && [ ! -s "$w/u.out" ] && grep -q usage "$w/u.err"; } && ok "${args%% *} is an unknown subcommand: usage, exit 2, no output" || bad "${args%% *} -> exit $rc, out '$(head -c 60 "$w/u.out")'"
 done
-expect "decide: a 16-hex key argument is not an SBOM: calls" call "$(python3 "$prog" decide "$cdir" "$D" 0123456789abcdef 2>/dev/null)"
-expect "decide: too few arguments calls (never raises)" call "$(python3 "$prog" decide 2>/dev/null)"
-expect "decide: no arguments at all calls" call "$(python3 "$prog" decide "$cdir" 2>/dev/null)"
-# links: DIR/DATE a symlink, an ancestor symlink: refused for decide and store
-mkdir -p "$w/elsewhere" "$w/anc"; cp "$w/f.json" "$w/elsewhere/$K.findings.json"; ln -s "$w/elsewhere" "$w/anc/$D"
-expect "decide: DIR/DATE is a symlink (to a directory holding a valid answer) calls" call "$(python3 "$prog" decide "$w/anc" "$D" "$w/a.json" 2>/dev/null)"
-python3 "$prog" store "$w/anc" "$D" "$w/a.json" "$w/f-vuln.json" >/dev/null 2>&1; rc=$?
-if [ "$rc" -ne 0 ] && cmp -s "$w/f.json" "$w/elsewhere/$K.findings.json" && [ "$(ls -A "$w/elsewhere")" = "$K.findings.json" ]; then ok "store: DIR/DATE is a symlink: refused, nothing written through it"; else bad "store: DIR/DATE is a symlink (rc=$rc)"; fi
-mkdir -p "$w/anc2/$D"; ln -s "$w/target.json" "$w/anc2/$D/$K.findings.json"
-python3 "$prog" store "$w/anc2" "$D" "$w/a.json" "$w/f-vuln.json" >/dev/null 2>&1; rc=$?
-if [ "$rc" -ne 0 ] && [ -L "$w/anc2/$D/$K.findings.json" ] && cmp -s "$w/f.json" "$w/target.json"; then ok "store: the stored file is a symlink: refused, not followed or replaced"; else bad "store: the stored file is a symlink (rc=$rc)"; fi
-
-# store refuses anything that is not Inspector's answer for the requested inventory, and writes nothing
-sd="$w/storecache"
-st() { python3 "$prog" store "$sd" "$D" "$w/a.json" "$1" > "$w/so.txt" 2>/dev/null; echo "$?"; }
-tryinv() { # name content
-  printf '%s' "$2" > "$w/inv.json"
-  rc=$(st "$w/inv.json")
-  if [ "$rc" -ne 0 ] && [ ! -e "$sd" ] && [ ! -s "$w/so.txt" ]; then ok "store: $1 exits non-zero and writes nothing"; else bad "store: $1 (rc=$rc, dir: $(ls -A "$sd" 2>&1))"; fi
-}
-tryfile() { # name file
-  rc=$(st "$2")
-  if [ "$rc" -ne 0 ] && [ ! -e "$sd" ] && [ ! -s "$w/so.txt" ]; then ok "store: $1 exits non-zero and writes nothing"; else bad "store: $1 (rc=$rc, dir: $(ls -A "$sd" 2>&1))"; fi
-}
-tryinv "an empty file" ""
-tryinv "invalid JSON" '{"bomFormat":'
-tryinv "a JSON array" '[]'
-tryinv "a JSON object that is not CycloneDX" '{"vulnerabilities":[]}'
-tryinv "a bare CycloneDX marker" '{"bomFormat":"CycloneDX"}'
-tryinv "a bare CycloneDX document (no envelope)" '{"bomFormat":"CycloneDX","specVersion":"1.5","components":[],"vulnerabilities":[]}'
-tryfile "the unscanned SBOM itself" "$w/a.json"
-tryfile "an envelope for a different inventory (zlib 1.4 instead of 1.3)" "$w/f-d.json"
-tryfile "an envelope missing one requested component" "$w/f-missing.json"
-tryfile "an envelope whose components differ by one version" "$w/f-b.json"
-tryfile "an envelope with no components" "$w/f-nocomp.json"
-tryfile "an envelope with an empty component list" "$w/f-emptycomp.json"
-rc=$(st "$w/nonexistent.json")
-if [ "$rc" -ne 0 ] && [ ! -e "$sd" ]; then ok "store: a missing file exits non-zero and writes nothing"; else bad "store: a missing file"; fi
-python3 "$prog" store "$sd" "../x" "$w/a.json" "$w/f.json" >/dev/null 2>&1; rc=$?
-if [ "$rc" -ne 0 ] && [ ! -e "$sd" ]; then ok "store: a malformed date exits non-zero and writes nothing"; else bad "store: a malformed date"; fi
-python3 "$prog" store "$sd" "$D" "$w/only-ours.json" "$w/f.json" >/dev/null 2>&1; rc=$?
-if [ "$rc" -ne 0 ] && [ ! -e "$sd" ]; then ok "store: an SBOM with no inventory exits non-zero and writes nothing"; else bad "store: an SBOM with no inventory"; fi
-python3 "$prog" store "$sd" "$D" "$w/a.json" "$w/f.json" 0123456789abcdef >/dev/null 2>&1; rc=$?
-[ "$rc" -ne 0 ] && ok "store: the old KEY-argument form (extra argument) is refused" || bad "store: the old form is refused"
-# a bad store never damages an existing valid entry
-python3 "$prog" store "$sd" "$D" "$w/a.json" "$w/f.json"
-printf 'garbage' > "$w/inv.json"; rc=$(st "$w/inv.json")
-[ "$rc" -ne 0 ] && cmp -s "$w/f.json" "$sd/$D/$K.findings.json" && ok "store: an invalid file leaves the existing valid entry intact" || bad "store: an invalid file leaves the existing entry intact"
-rc=$(st "$w/f-d.json")
-[ "$rc" -ne 0 ] && cmp -s "$w/f.json" "$sd/$D/$K.findings.json" && ok "store: another inventory's answer leaves the existing entry intact" || bad "store: another inventory's answer leaves the entry intact"
-# a second store of the same key keeps a valid file
-python3 "$prog" store "$sd" "$D" "$w/a.json" "$w/f-vuln.json"; rc=$?
-expect "store: a second store of the same key exits 0" 0 "$rc"
-cmp -s "$w/f-vuln.json" "$sd/$D/$K.findings.json" && ok "store: ...and holds the newer answer" || bad "store: ...and holds the newer answer"
-expect "store: ...and the stored file is still reused" reuse "$(python3 "$prog" decide "$sd" "$D" "$w/a.json" | head -1)"
-expect "store: ...no temp file left" "$K.findings.json" "$(ls -A "$sd/$D")"
-# the write is flushed to disk: the file and its directory are fsynced
-python3 - "$prog" "$w" "$D" <<'PY'
-import os, runpy, sys
-prog, w, day = sys.argv[1:4]
-calls = []
-real = os.fsync
-def spy(fd):
-    calls.append(os.fstat(fd).st_mode)
-    return real(fd)
-os.fsync = spy
-sys.argv = [prog, "store", w + "/fsync-cache", day, w + "/a.json", w + "/f.json"]
-try:
-    runpy.run_path(prog, run_name="__main__")
-except SystemExit as e:
-    assert not e.code, e.code
-import stat
-kinds = {"file" if stat.S_ISREG(m) else "dir" if stat.S_ISDIR(m) else "other" for m in calls}
-sys.exit(0 if kinds == {"file", "dir"} else 1)
-PY
-expect "store: fsyncs the file and its directory" 0 "$?"
+[ ! -e "$w/c" ] && ok "store wrote nothing" || bad "store wrote $w/c"
+python3 "$prog" > "$w/u.out" 2> "$w/u.err"; rc=$?
+{ [ "$rc" = 2 ] && grep -q 'validate SBOM FILE' "$w/u.err" && ! grep -Eq 'key|decide|store' "$w/u.err"; } \
+  && ok "no subcommand: the usage names validate alone" || bad "no subcommand -> exit $rc: $(cat "$w/u.err")"
+for args in "validate" "validate $w/a.json" "validate $w/a.json $w/f.json extra"; do
+  # shellcheck disable=SC2086
+  python3 "$prog" $args > /dev/null 2>&1; rc=$?
+  [ "$rc" = 2 ] && ok "'$args' (wrong argument count): usage, exit 2" || bad "'$args' -> exit $rc, wanted 2"
+done
+for name in cmd_decide cmd_store stored_path fsync_dir DATE_RE KEY_RE _readers_consume _load_sibling; do
+  grep -q "$name" "$prog" && bad "inspector-reuse.py still holds $name" || ok "inspector-reuse.py holds no $name"
+done
+grep -Eq 'def check_answer\([^)]*sbom_path' "$prog" && bad "check_answer still takes an sbom_path" || ok "check_answer takes no sbom_path"
 
 echo "inspector-reuse: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]
