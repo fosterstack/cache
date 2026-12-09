@@ -385,6 +385,60 @@ RK_FILE = {    # the entries file itself
     "none": ("no entries file at all", lambda pl, sg: None),
 }
 for _n, (_, _f) in list(RK_ENTRY.items()) + list(RK_FILE.items()): _rv(_n, _f)
+# H2: one more damaged entry per check of check_rekor and check_rekor_entry, so a merge that drops one is seen
+# (cases h2_*)
+RDER = sh("openssl", "pkey", "-pubin", "-in", p("rekor.pub"), "-outform", "DER")
+PEMR = open(p("rel.pub")).read()
+RELDER64 = b64(sh("openssl", "pkey", "-pubin", "-in", p("rel.pub"), "-outform", "DER"))
+def _resign_set(e, key="rekor"):
+    lid = base64.b64decode(e["logId"]["keyId"]).hex()
+    canon = json.dumps({"body": e["canonicalizedBody"], "integratedTime": int(e["integratedTime"]), "logID": lid,
+                        "logIndex": int(e["logIndex"])}, sort_keys=True, separators=(",", ":")).encode()
+    open(p("h2.set.in"), "wb").write(canon)
+    sig = sh("openssl", "dgst", "-sha256", "-sign", p(key + ".key"), p("h2.set.in"))
+    e["inclusionPromise"]["signedEntryTimestamp"] = b64(sig)
+def _cp(edit, key="rekor", signed=True):     # the note edited and signed again by `key`, under the Rekor key's hint
+    def f(e):
+        note = edit(e["inclusionProof"]["checkpoint"]["envelope"].split("\n\n")[0] + "\n")
+        open(p("h2.note.in"), "wb").write(note.encode())
+        sg = sh("openssl", "dgst", "-sha256", "-sign", p(key + ".key"), p("h2.note.in"))
+        line = "\n\u2014 rekor.sigstore.dev " + b64(hashlib.sha256(RDER).digest()[:4] + sg) + "\n"
+        e["inclusionProof"]["checkpoint"]["envelope"] = note + (line if signed else "\n")
+    return f
+def _bm(f): return lambda pl, sg: rekor_entry(pl, sg, body_mut=f)
+def _ver(v): return _bm(lambda b: b["spec"]["signatures"][0].update(verifier=b64(v.encode())))
+def _sig0(b): return b["spec"]["signatures"][0]
+def _other_log(e): e["logId"]["keyId"] = b64(bytes.fromhex(der_sha_early("otherroot"))); _resign_set(e)
+def _bad_path(e): e["inclusionProof"]["hashes"][0] = b64(b"\x00" * 32)
+def _del_root(e): del e["inclusionProof"]["rootHash"]
+def _set_other(e): _resign_set(e, "other")
+def _two(*es): return lambda pl, sg: json.dumps({"entries": [x(pl, sg) for x in es]}).encode()
+def _good(pl, sg): return rekor_entry(pl, sg)
+def _bad_sig(pl, sg): return rekor_entry(pl, b"another signature")
+def _bad_key(pl, sg): return rekor_entry(pl, sg, "other")
+_w32 = "\n".join(RELDER64[i:i + 32] for i in range(0, len(RELDER64), 32))
+WRAP32 = "-----BEGIN PUBLIC KEY-----\n" + _w32 + "\n-----END PUBLIC KEY-----\n"
+RK_H2 = {
+    "sigs_two": _bm(lambda b: b["spec"].update(signatures=b["spec"]["signatures"] * 2)),
+    "sigs_zero": _bm(lambda b: b["spec"].update(signatures=[])),
+    "sigs_nokey": _bm(lambda b: b["spec"].pop("signatures")),
+    "ver_absent": _bm(lambda b: _sig0(b).pop("verifier")), "ver_notkey": _ver("not a key"),
+    "ver_b64bad": _bm(lambda b: _sig0(b).update(verifier="!!!")), "ver_two": _ver(PEMR + PEMR),
+    "ver_lead_nl": _ver("\n" + PEMR), "ver_trail_nl": _ver(PEMR + "\n"), "ver_lead_sp": _ver("  " + PEMR),
+    "ver_nonl": _ver(PEMR.rstrip("\n")), "ver_crlf": _ver(PEMR.replace("\n", "\r\n")),
+    "ver_text_before": _ver("note\n" + PEMR), "ver_text_after": _ver(PEMR + "note\n"), "ver_wrap32": _ver(WRAP32),
+    "apiver": _bm(lambda b: b.update(apiVersion="0.0.2")), "kv_ver": _mut(_edit(["kindVersion", "version"], "0.0.2")),
+    "paysha_alg": _bm(lambda b: b["spec"]["payloadHash"].update(algorithm="sha512")),
+    "logid_other": _mut(_other_log), "set_otherkey": _mut(_set_other), "path_bad": _mut(_bad_path),
+    "proof_noroot": _mut(_del_root),
+    "cp_root": _mut(_cp(lambda n: n.replace(n.split("\n")[2], b64(b"\x02" * 32)))),
+    "cp_origin": _mut(_cp(lambda n: n.replace("rekor.sigstore.dev - ", "evil.example - "))),
+    "cp_size": _mut(_cp(lambda n: n.replace("\n5\n", "\n6\n", 1))),
+    "cp_otherkey": _mut(_cp(lambda n: n, key="other")), "cp_nosig": _mut(_cp(lambda n: n, signed=False)),
+    "two_badgood": _two(_bad_sig, _good), "two_goodbad": _two(_good, _bad_sig),
+    "two_badbad": _two(_bad_sig, _bad_key), "two_badbad2": _two(_bad_key, _bad_sig),
+}
+for _n, _f in RK_H2.items(): _rv("h2_" + _n, _f)
 add("sign_prov_v0.2", "https://slsa.dev/provenance/v0.2", D)
 for s in ("build", "release"): add(s + "_as_sign", PROV, D)
 add("sign_rc", PROV, D, ref=TRC)
@@ -1894,7 +1948,8 @@ expect_postsign_refuse() { local l=$1 words=$2 mode=$3 where=${4:-stage} rc=0 l1
   # ("its reason is the line above"). With where=reason both are asserted: that stage line, and the words in kms-sign's reason line.
   if [ "$where" = reason ]; then
     grep -F -q -- 'kms-sign refused to sign the statement' <<< "$subj" || miss=1
-    subj=$(grep -m1 '^kms-sign: refused: ' "$work/err" | tr 'A-Z' 'a-z'); [ -n "$subj" ] || miss=1; subj="${subj#*: }"
+    subj=$(grep -m1 '^refused at kms-sign: ' "$work/err" | tr 'A-Z' 'a-z' || true)
+    [ -n "$subj" ] || miss=1; subj="${subj#*: }"
   fi
   IFS='|' read -r -a ws <<< "$words"
   for x in "${ws[@]}"; do case $x in '!'*) ! grep -F -q -- "${x#!}" <<< "$subj" || miss=1 ;; *) grep -F -q -- "$x" <<< "$subj" || miss=1 ;; esac; done
@@ -2408,6 +2463,780 @@ if len(hits) != 1 or not re.fullmatch(r'OPENSSL = "/[A-Za-z0-9_./+-]+"  # TEST-S
 if "environ" in text:
     sys.exit("chain_common.py reads the environment")
 PY
+# ---- H2: every refusal path of the repeated checks of bin/chain-verify.py, one case each, so a merge of those
+# checks that drops a refusal is seen (the entry checks of both sides, the key-file reads, kms-sign's refusals,
+# policy make, key-ref-check).
+# F1/F2, verify side: a provenance whose Rekor entry is damaged one way each; the reason is pinned exactly
+# (the fixtures are RK_ENTRY and RK_H2 above; first-candidate order is pinned by the two_bad* files)
+while IFS== read -r k w; do
+  expect_refuse "H2 F1/F2 verify: the entry '$k' is refused: $w" "$w" \
+    verify $(V) --stage sign $(rec "sign_prov_rk_$k")
+done <<'TBL'
+other_payload=no rekor entry (kind dsse) binds this record's payload hash
+hashedrekord=no rekor entry (kind dsse) binds this record's payload hash
+body_nl=no rekor entry (kind dsse) binds this record's payload hash
+body_dupkey=no rekor entry (kind dsse) binds this record's payload hash
+body_nan=no rekor entry (kind dsse) binds this record's payload hash
+h2_apiver=no rekor entry (kind dsse) binds this record's payload hash
+h2_kv_ver=no rekor entry (kind dsse) binds this record's payload hash
+h2_paysha_alg=no rekor entry (kind dsse) binds this record's payload hash
+other_sig=rekor entry body is for another signature than this record's
+h2_sigs_two=rekor entry body is for another signature than this record's
+h2_sigs_zero=rekor entry body is for another signature than this record's
+h2_sigs_nokey=rekor entry body is for another signature than this record's
+other_key=rekor entry body is for another key than the manifest's release key
+verifier_junk=rekor entry body has no usable public key (verifier)
+verifier_nl=rekor entry body has no usable public key (verifier)
+h2_ver_absent=rekor entry body has no usable public key (verifier)
+h2_ver_notkey=rekor entry body has no usable public key (verifier)
+h2_ver_b64bad=rekor entry body has no usable public key (verifier)
+h2_ver_two=rekor entry body has no usable public key (verifier)
+h2_ver_lead_sp=rekor entry body has no usable public key (verifier)
+h2_ver_text_before=rekor entry body has no usable public key (verifier)
+h2_ver_text_after=rekor entry body has no usable public key (verifier)
+idx_edit=rekor entry: the signed entry timestamp does not verify against the policy's rekor key
+it_edit=rekor entry: the signed entry timestamp does not verify against the policy's rekor key
+set_garbage=rekor entry: the signed entry timestamp does not verify against the policy's rekor key
+h2_set_otherkey=rekor entry: the signed entry timestamp does not verify against the policy's rekor key
+h2_logid_other=rekor entry names another log (log id is not the policy's rekor key)
+no_proof=rekor entry has no usable inclusion proof (a signed entry timestamp alone is not enough)
+h2_proof_noroot=rekor entry has no usable inclusion proof (a signed entry timestamp alone is not enough)
+h2_path_bad=rekor entry is not in the tree: its audit path does not lead to the root hash
+bad_checkpoint=rekor entry checkpoint names another log or another tree size
+h2_cp_size=rekor entry checkpoint names another log or another tree size
+h2_cp_origin=rekor entry checkpoint names another log or another tree size
+h2_cp_root=rekor entry checkpoint names another root hash than the inclusion proof
+h2_cp_otherkey=rekor entry checkpoint is not signed by the policy's rekor key
+h2_cp_nosig=rekor entry checkpoint is not signed by the policy's rekor key
+idxnum=rekor entry is malformed (logindex 7 is not a canonical decimal string)
+h2_two_badbad=rekor entry body is for another signature than this record's
+h2_two_badbad2=rekor entry body is for another key than the manifest's release key
+TBL
+# accepted today: a verifier PEM with whitespace around it (blank line first, CRLF, no final newline, 32-column
+# lines) and a file in which one entry out of two is good; a verifier with spaces in front of BEGIN, text around
+# it or two blocks is refused above
+for k in ver_lead_nl ver_trail_nl ver_nonl ver_crlf ver_wrap32 two_badgood two_goodbad; do
+  expect_ok "H2 F1/F4 verify: the entry '$k' is accepted (one verifier PEM, whitespace around it allowed)" \
+    verify $(V) --stage sign $(rec "sign_prov_rk_h2_$k")
+done
+# the same entry checks through stage-start (Release starting from Sign's record)
+expect_refuse "H2 F2 stage-start: a garbage signed entry timestamp is refused" \
+  "the signed entry timestamp does not verify" $(ST release sign) $(rec sign_prov_rk_set_garbage) \
+  --digests "$work/digests.json"
+expect_refuse "H2 F2 stage-start: a changed audit path is refused" \
+  "its audit path does not lead to the root hash" $(ST release sign) $(rec sign_prov_rk_h2_path_bad) \
+  --digests "$work/digests.json"
+expect_ok "H2 F1 stage-start: an entries file with one bad and one good entry is accepted" \
+  $(ST release sign) $(rec sign_prov_rk_h2_two_badgood) --digests "$work/digests.json"
+# F1/F2/F3 and F4/F5, signing side: a second Rekor double (h2fake.py under $work/shim2) answers a hashedrekord or a
+# dsse POST with the entry of the request, damaged one way by FAKE2_MODE. kms-sign is run through the CLI with the
+# fake aws of the sign cases.
+mkdir -p "$work/shim2" "$work/h2k"
+cat > "$work/shim2/h2fake.py" <<'PYFAKE'
+# The fake Rekor of the H2 cases: answer(posted, mode, W) -> (the answer's JSON, its status). One honest entry for the
+# hashedrekord or dsse request posted, damaged one way by `mode`; W holds rekor.key, rekor.pub, other.key and other.pub.
+import base64, hashlib, json, os, subprocess
+
+SSL = os.environ.get("OPENSSL", "openssl")
+
+
+def b64(b):
+    return base64.b64encode(b).decode()
+
+
+def ssl(*a, inp=None):
+    return subprocess.run((SSL,) + a, input=inp, capture_output=True, check=True).stdout
+
+
+def sha(b):
+    return hashlib.sha256(b).hexdigest()
+
+
+def _mh(l, r):
+    return hashlib.sha256(b"\x01" + l + r).digest()
+
+
+def _mroot(ls):
+    if len(ls) == 1:
+        return ls[0]
+    k = 1
+    while k * 2 < len(ls):
+        k *= 2
+    return _mh(_mroot(ls[:k]), _mroot(ls[k:]))
+
+
+def _mpath(m, ls):
+    if len(ls) == 1:
+        return []
+    k = 1
+    while k * 2 < len(ls):
+        k *= 2
+    return _mpath(m, ls[:k]) + [_mroot(ls[k:])] if m < k else _mpath(m - k, ls[k:]) + [_mroot(ls[:k])]
+
+
+def canon_pem(v64):      # Rekor writes the verifier back as the canonical PEM of the key it parsed
+    e = b64(ssl("pkey", "-pubin", "-outform", "DER", inp=base64.b64decode(v64)))
+    return b64(("-----BEGIN PUBLIC KEY-----\n" + "\n".join(e[i:i + 64] for i in range(0, len(e), 64))
+                + "\n-----END PUBLIC KEY-----\n").encode())
+
+
+def edit_body(mode, body, W):
+    spec, kind = body["spec"], body["kind"]
+    other_pem = open(W + "/other.pub", "rb").read()
+    if mode == "kind_other":
+        body["kind"] = "hashedrekord" if kind == "dsse" else "dsse"
+    elif mode == "api_other":
+        body["apiVersion"] = "0.0.2"
+    elif mode == "envhash_wrong":
+        spec["envelopeHash"]["value"] = "0" * 64
+    elif mode == "envhash_absent":
+        del spec["envelopeHash"]
+    elif mode == "payhash_wrong":
+        spec["payloadHash"]["value"] = "1" * 64
+    elif mode == "sigs_two":
+        spec["signatures"] = spec["signatures"] * 2
+    elif mode == "sigs_zero":
+        spec["signatures"] = []
+    elif mode == "sig_other":
+        spec["signatures"][0]["signature"] = b64(b"another signature")
+    elif mode == "ver_absent":
+        del spec["signatures"][0]["verifier"]
+    elif mode == "ver_notkey":
+        spec["signatures"][0]["verifier"] = b64(b"not a key")
+    elif mode == "ver_other":
+        spec["signatures"][0]["verifier"] = b64(other_pem)
+    elif mode == "ver_b64bad":
+        spec["signatures"][0]["verifier"] = "!!!"
+    elif mode == "hr_digest":
+        spec["data"]["hash"]["value"] = "e" * 64
+    elif mode == "hr_alg":
+        spec["data"]["hash"]["algorithm"] = "sha512"
+    elif mode == "hr_sig":
+        spec["signature"]["content"] = b64(b"another signature")
+    elif mode == "hr_key":
+        spec["signature"]["publicKey"]["content"] = b64(other_pem)
+
+
+def answer(posted, mode, W):
+    req = json.loads(posted)
+    kind = req["kind"]
+    if kind == "dsse":
+        prop = req["spec"]["proposedContent"]
+        env_text = prop["envelope"]
+        env = json.loads(env_text)
+        spec = {"envelopeHash": {"algorithm": "sha256", "value": sha(env_text.encode())},
+                "payloadHash": {"algorithm": "sha256", "value": sha(base64.b64decode(env["payload"]))},
+                "signatures": [{"signature": env["signatures"][0]["sig"], "verifier": canon_pem(prop["verifiers"][0])}]}
+    else:
+        s = req["spec"]
+        pk = {"content": canon_pem(s["signature"]["publicKey"]["content"])}
+        spec = {"data": s["data"], "signature": {"content": s["signature"]["content"], "publicKey": pk}}
+    body = {"apiVersion": "0.0.1", "kind": kind, "spec": spec}
+    edit_body(mode, body, W)
+    cb = b64(json.dumps(body, sort_keys=True, separators=(",", ":")).encode())
+    if mode == "body_junk":
+        cb = b64(b"not json")
+    rder = ssl("pkey", "-pubin", "-in", W + "/rekor.pub", "-outform", "DER")
+    log_id = sha(rder)
+    if mode == "logid_other":
+        log_id = sha(ssl("pkey", "-pubin", "-in", W + "/other.pub", "-outform", "DER"))
+    canon = json.dumps({"body": cb, "integratedTime": 1761800000, "logID": log_id, "logIndex": 7},
+                       sort_keys=True, separators=(",", ":")).encode()
+    open(W + "/h2.set.in", "wb").write(canon)
+    set_key = "/other.key" if mode == "set_otherkey" else "/rekor.key"
+    set_sig = ssl("dgst", "-sha256", "-sign", W + set_key, W + "/h2.set.in")
+    if mode == "set_bad":
+        set_sig = b"not the log's signature"
+    ls = [hashlib.sha256(b"\x00" + bytes([i]) * 8).digest() for i in range(5)]
+    ls[2] = hashlib.sha256(b"\x00" + base64.b64decode(cb)).digest()
+    root = _mroot(ls)
+    hashes = _mpath(2, ls)
+    if mode == "path_wrong":
+        hashes[0] = b"\x00" * 32
+    note = "rekor.sigstore.dev - 1193050959916656506\n5\n%s\n" % b64(root)
+    if mode == "cp_size":
+        note = note.replace("\n5\n", "\n6\n", 1)
+    if mode == "cp_origin":
+        note = note.replace("rekor.sigstore.dev - ", "evil.example - ")
+    if mode == "cp_root":
+        note = note.replace(b64(root), b64(b"\x02" * 32))
+    open(W + "/h2.note.in", "wb").write(note.encode())
+    cp_key = "/other.key" if mode == "cp_sig_other" else "/rekor.key"
+    sg = hashlib.sha256(rder).digest()[:4] + ssl("dgst", "-sha256", "-sign", W + cp_key, W + "/h2.note.in")
+    ver = {"signedEntryTimestamp": b64(set_sig)}
+    if mode != "noproof":
+        sigline = "\n" if mode == "cp_nosig" else "\n\u2014 rekor.sigstore.dev " + b64(sg) + "\n"
+        ver["inclusionProof"] = {"logIndex": 2, "rootHash": root.hex(), "treeSize": 5,
+                                 "hashes": [h.hex() for h in hashes], "checkpoint": note + sigline}
+    e = {"body": cb, "integratedTime": 1761800000, "logID": log_id, "logIndex": 7, "verification": ver}
+    if mode == "noverif":
+        del e["verification"]
+    if mode == "idx_bad":
+        e["logIndex"] = "+7"
+    if mode == "itime_bad":
+        e["integratedTime"] = "01761800000"
+    if mode == "no_idx":
+        del e["logIndex"]
+    doc, status = {"%064x" % 1: e}, 201
+    if mode == "entries0":
+        doc = {}
+    if mode == "entries2":
+        doc["%064x" % 2] = e
+    if mode == "notdict":
+        doc = []
+    if mode == "status200":
+        status = 200
+    return doc, status
+PYFAKE
+cat > "$work/shim2/sitecustomize.py" <<'PYSHIM2'
+import os
+W = os.environ.get("FAKE_WORK2")
+if W:
+    import json, urllib.request
+    import h2fake
+
+    class Resp:
+        def __init__(self, status, raw):
+            self.status, self._raw = status, raw
+
+        def read(self, n=-1):
+            return self._raw
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    class Opener:
+        def open(self, req, timeout=None):
+            if req.get_method() != "POST":
+                raise OSError("the H2 cases expect no GET of an existing entry")
+            doc, status = h2fake.answer(req.data, os.environ.get("FAKE2_MODE", ""), W)
+            return Resp(status, json.dumps(doc).encode())
+    urllib.request.build_opener = lambda *h: Opener()
+PYSHIM2
+cat > "$work/h2k/mkbundle.py" <<'PYMK'
+# mkbundle.py SHIMDIR WORK MODE DIGEST OUT: a hashedrekord bundle (as kms-sign writes it) with the entry damaged by MODE
+import base64, json, sys
+sys.path.insert(0, sys.argv[1])
+import h2fake
+W, mode, digest, out = sys.argv[2:6]
+b64 = h2fake.b64
+pem, sig = open(W + "/rel.pub", "rb").read(), b"h2 signature bytes"
+spec = {"data": {"hash": {"algorithm": "sha256", "value": digest}},
+        "signature": {"content": b64(sig), "publicKey": {"content": b64(pem)}}}
+posted = json.dumps({"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": spec}).encode()
+doc, _ = h2fake.answer(posted, mode, W)
+e = next(iter(doc.values()))
+v = e["verification"]
+item = {"logIndex": str(e["logIndex"]), "logId": {"keyId": b64(bytes.fromhex(e["logID"]))},
+        "kindVersion": {"kind": "hashedrekord", "version": "0.0.1"}, "integratedTime": str(e["integratedTime"]),
+        "inclusionPromise": {"signedEntryTimestamp": v["signedEntryTimestamp"]}, "canonicalizedBody": e["body"]}
+ip = v.get("inclusionProof")
+if ip:
+    item["inclusionProof"] = {"logIndex": str(ip["logIndex"]), "rootHash": b64(bytes.fromhex(ip["rootHash"])),
+                              "treeSize": str(ip["treeSize"]), "hashes": [b64(bytes.fromhex(h)) for h in ip["hashes"]],
+                              "checkpoint": {"envelope": ip["checkpoint"]}}
+digest64 = b64(bytes.fromhex(digest))
+bun = {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+       "verificationMaterial": {"publicKey": {"hint": "h"}, "tlogEntries": [item]},
+       "messageSignature": {"messageDigest": {"algorithm": "SHA2_256", "digest": digest64}, "signature": b64(sig)}}
+json.dump(bun, open(out, "w"))
+PYMK
+KREF=awskms:///alias/fosterstack-release-signing; KCFG="$work/cosign-signing-config.json"
+KDIG=$(printf 'ab%.0s' {1..32})
+KSTMT="$work/h2k/statement.json"
+printf '{"_type":"https://in-toto.io/Statement/v1","subject":[],"predicate":{}}\n' > "$KSTMT"
+KN=0; KB=; KO=
+# krun ARGS...: the verifier under the network cut, the fake aws first on PATH, the H2 Rekor double on PYTHONPATH,
+# TMPDIR a folder of ours
+krun() { : > "$work/kmssign-argv.log"; : > "$work/aws-argv.log"; rm -rf "$work/h2tmp"; mkdir "$work/h2tmp"; local rc=0
+  local wf="fosterstack/cache/.github/workflows/release.yml@${GITHUB_REF:-refs/tags/v0.3.0}"
+  "${netcut[@]+"${netcut[@]}"}" env PATH="$work/fakebin:$PATH" FAKE_WORK2="$work" FAKE2_MODE="${FAKE2_MODE:-}" \
+    TMPDIR="$work/h2tmp" GITHUB_REF="${GITHUB_REF:-}" GITHUB_EVENT_NAME="${GITHUB_EVENT_NAME:-}" \
+    RELEASE_TAG="${RELEASE_TAG:-}" \
+    GITHUB_WORKFLOW_REF="${GITHUB_WORKFLOW_REF-$wf}" \
+    ${RELEASE_COMMIT:+RELEASE_COMMIT=$RELEASE_COMMIT} ${GITHUB_RUN_ID:+GITHUB_RUN_ID=$GITHUB_RUN_ID} \
+    ${GITHUB_SERVER_URL:+GITHUB_SERVER_URL=$GITHUB_SERVER_URL} \
+    ${RELEASE_KMS_KEY_REF:+RELEASE_KMS_KEY_REF=$RELEASE_KMS_KEY_REF} \
+    ${FAKE_ALGS:+FAKE_ALGS=$FAKE_ALGS} ${FAKE_AWS_RC:+FAKE_AWS_RC=$FAKE_AWS_RC} PYTHONPATH="$work/shim2" \
+    "$PY3" "$cvr" "$@" 2> "$work/err" > "$work/out" || rc=$?
+  return $rc; }
+# kms_try KIND: kms-sign of the kind dsse (--dsse-statement) or dig (--digest and --out), a fresh bundle path in KB
+# and signature path in KO; KPK is the --public-key file and KST the statement, when a case names them
+kms_try() { KN=$((KN + 1)); KB="$work/h2k/b$KN.json"; KO="$work/h2k/o$KN.sig"
+  local common=(--key-ref "$KREF" --aws "$work/fakebin/aws" --signing-config "$KCFG"
+    --public-key "${KPK:-$work/rel.pub}")
+  case $1 in
+    dsse) krun kms-sign "${common[@]}" --dsse-statement "${KST:-$KSTMT}" --bundle "$KB" ;;
+    dig) krun kms-sign "${common[@]}" --digest "$KDIG" --out "$KO" --bundle "$KB" ;;
+  esac; }
+# the reason of kms-sign's refusal line, whichever of the two prefixes the line has (the F5 cases pin the prefix)
+KP='(kms-sign: refused|refused at kms-sign): '
+kreason() { grep -m1 -E "^$KP" "$work/err" | sed -E "s/^$KP//" || true; }
+# kexp LABEL "word|word" KIND: exit 1, no traceback, kms-sign's refusal line holds every word, no bundle and no
+# signature file are left, and the KMS Sign call was made (KSIGN=yes, the default) or not (KSIGN=no)
+kexp() { local l=$1 w=$2 x rr rc=0 miss=0 asked=no; kms_try "$3" || rc=$?
+  rr=$(kreason | tr 'A-Z' 'a-z'); [ -n "$rr" ] || miss=1
+  IFS='|' read -r -a ws <<< "$w"; for x in "${ws[@]}"; do grep -F -q -- "$x" <<< "$rr" || miss=1; done
+  [ -s "$work/kmssign-argv.log" ] && asked=yes
+  if [ "$rc" = 1 ] && [ "$miss" = 0 ] && ! crashed && [ ! -e "$KB" ] && [ ! -e "$KO" ] && [ "$asked" = "${KSIGN:-yes}" ]
+  then ok "$l"
+  else bad "$l (exit $rc, wanted 1 and '$w' in kms-sign's refusal, nothing written, KMS Sign asked ${KSIGN:-yes}, \
+got asked $asked; $(head -c 300 "$work/err" | tr '\n' ' '))"; fi; }
+kdsse() { FAKE2_MODE=$1 kexp "H2 $3 kms-sign --dsse-statement: a Rekor answer '$1' is refused: ${2##*|}" "$2" dsse; }
+kdig() { FAKE2_MODE=$1 kexp "H2 $3 kms-sign --digest: a Rekor answer '$1' is refused: ${2##*|}" "$2" dig; }
+# the controls: with no damage both kinds are signed (the double and the fake aws are as they should be), KMS asked once
+rc=0; FAKE2_MODE= kms_try dsse || rc=$?
+[ "$rc" = 0 ] && [ -s "$KB" ] && [ "$(wc -l < "$work/kmssign-argv.log")" = 1 ] \
+  && ok "H2 control: kms-sign --dsse-statement with an honest Rekor writes the bundle" \
+  || bad "H2 control: kms-sign --dsse-statement (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+rc=0; FAKE2_MODE= kms_try dig || rc=$?
+[ "$rc" = 0 ] && [ -s "$KB" ] && [ -s "$KO" ] && [ "$(wc -l < "$work/kmssign-argv.log")" = 1 ] \
+  && ok "H2 control: kms-sign --digest with an honest Rekor writes the signature and the bundle" \
+  || bad "H2 control: kms-sign --digest (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+# the answer's shape and the log checks, for both kinds (F2, F3)
+A1="rekor answered with"; A2="exactly one entry is required"; RA="rekor's answer:"
+for kind in dsse dig; do
+  if [ "$kind" = dsse ]; then k=kdsse; kd=dsse; else k=kdig; kd=hashedrekord; fi
+  $k entries0 "$A1 0 entries and status 201: $A2" F3
+  $k entries2 "$A1 2 entries and status 201: $A2" F3
+  $k notdict "$A1 no entries and status 201: $A2" F3
+  $k status200 "$A1 1 entries and status 200: $A2" F3
+  $k noverif "rekor's answer is not a $kd entry with its signed entry timestamp" F3
+  $k no_idx "rekor's answer is not a $kd entry with its signed entry timestamp" F1
+  $k idx_bad "is not the entry of this|the rekor entry has no logindex" F1
+  $k itime_bad "is not the entry of this|the rekor entry has no integratedtime" F1
+  $k set_bad "$RA the signed entry timestamp does not verify against the pinned rekor key" F2
+  $k set_otherkey "$RA the signed entry timestamp does not verify against the pinned rekor key" F2
+  $k logid_other "$RA the entry names another log than the pinned rekor key" F2
+  $k noproof "$RA rekor entry has no usable inclusion proof (a signed entry timestamp alone is not enough)" F2
+  $k path_wrong "$RA rekor entry is not in the tree: its audit path does not lead to the root hash" F2
+  $k cp_size "$RA rekor entry checkpoint names another log or another tree size" F2
+  $k cp_origin "$RA rekor entry checkpoint names another log or another tree size" F2
+  $k cp_root "$RA rekor entry checkpoint names another root hash than the inclusion proof" F2
+  $k cp_sig_other "$RA rekor entry checkpoint is not signed by the policy's rekor key" F2
+  $k cp_nosig "$RA rekor entry checkpoint is not signed by the policy's rekor key" F2
+done
+# the dsse body checks of rekor_dsse_entry_check (F1)
+D1="rekor's answer is not the entry of this envelope"; RE="the rekor entry"
+kdsse kind_other "$D1|$RE is not a dsse 0.0.1 entry (its kind is \"hashedrekord\")" F1
+kdsse api_other "$D1|$RE is not a dsse 0.0.1 entry" F1
+kdsse envhash_wrong "$D1|$RE names another envelope than the one signed" F1
+kdsse envhash_absent "$D1|$RE carries no readable dsse body" F1
+kdsse payhash_wrong "$D1|$RE names another payload than the statement signed" F1
+kdsse sigs_two "$D1|$RE names another signature than the one made" F1
+kdsse sigs_zero "$D1|$RE names another signature than the one made" F1
+kdsse sig_other "$D1|$RE names another signature than the one made" F1
+kdsse ver_absent "$D1|$RE carries no readable dsse body" F1
+kdsse ver_b64bad "$D1|$RE carries no readable dsse body" F1
+kdsse body_junk "$D1|$RE carries no readable dsse body" F1
+kdsse ver_notkey "$D1|names another public key (verifier) than build/keys/release.rsa.pub" F1
+kdsse ver_other "$D1|names another public key (verifier) than build/keys/release.rsa.pub" F1
+# the hashedrekord body checks of rekor_entry_check (F1/F3)
+H1="rekor's answer is not the entry of this signature"
+kdig kind_other "$H1|$RE is not a hashedrekord 0.0.1" F3
+kdig api_other "$H1|$RE is not a hashedrekord 0.0.1" F3
+kdig hr_digest "$H1|$RE names another digest than the signed control stream" F3
+kdig hr_alg "$H1|$RE names another digest than the signed control stream" F3
+kdig hr_sig "$H1|$RE names another signature than the one made" F3
+kdig hr_key "$H1|$RE names another public key than build/keys/release.rsa.pub" F3
+kdig body_junk "$H1|$RE carries no readable hashedrekord body" F3
+# F4: --public-key read by kms-sign. kms_key_file_check reads it with openssl (a key and nothing else it
+# understands), then release_pub_pem wants one PEM block, an LF or CRLF text, no blank line first, no text around
+# and exactly one final newline
+python3 - "$work" <<'PY'
+import sys
+w = sys.argv[1]
+pem, other = open(w + "/rel.pub").read(), open(w + "/other.pub").read()
+b = "".join(l for l in pem.splitlines() if not l.startswith("-----"))
+wrap = "\n".join(b[i:i + 32] for i in range(0, len(b), 32))
+files = {"garbage": "not a key\n", "before": "note\n" + pem, "after": pem + "note\n", "two": pem + pem,
+         "two_other": pem + other, "other": other, "empty": "", "nonl": pem.rstrip("\n"), "extranl": pem + "\n",
+         "leadnl": "\n" + pem, "spaceeol": pem.replace("\n", " \n", 2), "crlf": pem.replace("\n", "\r\n"),
+         "private": open(w + "/rel.key").read(),
+         "wrap32": "-----BEGIN PUBLIC KEY-----\n" + wrap + "\n-----END PUBLIC KEY-----\n"}
+for n, t in files.items():
+    open(w + "/h2k/key-" + n + ".pub", "w", newline="").write(t)
+PY
+KDIR="$work/h2k"
+nomatch="does not match the kms key"; noread="cannot read the rekor url of the signing config|or the public key"
+for kind in dsse dig; do
+  for n in garbage other empty private; do
+    KPK="$KDIR/key-$n.pub" KSIGN=no kexp "H2 F4 kms-sign $kind: --public-key key-$n is refused before KMS signs" \
+      "$nomatch|key-$n.pub" $kind
+  done
+  KPK="$KDIR/key-missing.pub" KSIGN=no kexp "H2 F4 kms-sign $kind: a missing --public-key file is refused" \
+    "$nomatch|key-missing.pub" $kind
+  for n in before after two two_other nonl extranl leadnl spaceeol; do
+    KPK="$KDIR/key-$n.pub" KSIGN=no kexp \
+      "H2 F4 kms-sign $kind: --public-key key-$n is the KMS key but not one bare PEM block: refused" "$noread" $kind
+  done
+  for n in crlf wrap32; do
+    rc=0; KPK="$KDIR/key-$n.pub" kms_try $kind || rc=$?
+    [ "$rc" = 0 ] && [ -s "$KB" ] \
+      && ok "H2 F4 kms-sign $kind: --public-key key-$n (the KMS key, CRLF or 32-column lines) is accepted" \
+      || bad "H2 F4 kms-sign $kind: --public-key key-$n (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+  done
+done
+# the same refusals reached through sign and sign-record: Sign's own line names kms-sign, the reason is kms-sign's
+# line above it
+NEST='kms-sign refused to sign the statement (its reason is the line above)'
+SIGNA=(sign --check --items "$work/items.json" --build-record "$work/build_coll.json" --policy "$work/policy.json"
+  --digests "$work/digests.json" --aws "$work/fakebin/aws")
+for n in before garbage; do
+  rc=0; KN=$((KN + 1)); krun "${SIGNA[@]}" --public-key "$KDIR/key-$n.pub" --out "$work/sd/h2s$KN" || rc=$?
+  [ "$n" = garbage ] && want="$nomatch" || want="$noread"
+  l1=$(grep -m1 '^refused at sign: ' "$work/err" || true); IFS='|' read -r -a ws <<< "$want"; miss=0
+  for x in "${ws[@]}"; do kreason | tr 'A-Z' 'a-z' | grep -F -q -- "$x" || miss=1; done
+  [ "$rc" = 1 ] && [ "$miss" = 0 ] && grep -F -q "$NEST" <<< "$l1" \
+    && [ ! -s "$work/kmssign-argv.log" ] && [ ! -e "$work/sd/h2s$KN" ] \
+    && ok "H2 F4 sign: --public-key key-$n is refused: kms-sign's reason line, Sign's nested line, KMS never signs" \
+    || bad "H2 F4 sign: --public-key key-$n (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+done
+SRA=(sign-record --payload "$KSTMT" --template "$work/template.json" --aws "$work/fakebin/aws")
+rc=0; KN=$((KN + 1)); R="$KDIR/sr$KN/a.json"
+RELEASE_KMS_KEY_REF=$KREF krun "${SRA[@]}" --public-key "$KDIR/key-after.pub" --out "$R" || rc=$?
+l1=$(grep -m1 '^refused at sign: ' "$work/err" || true)
+[ "$rc" = 1 ] && kreason | grep -F -q "cannot read the Rekor URL of the signing config" \
+  && grep -F -q "$NEST" <<< "$l1" && [ ! -s "$work/kmssign-argv.log" ] && [ ! -e "$R" ] \
+  && ok "H2 F4 sign-record: a --public-key with text after the PEM is refused before KMS signs, no record is left" \
+  || bad "H2 F4 sign-record: --public-key key-after (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+rc=0; KN=$((KN + 1)); R="$KDIR/sr$KN/a.json"
+RELEASE_KMS_KEY_REF=$KREF krun "${SRA[@]}" --public-key "$work/rel.pub" --out "$R" || rc=$?
+[ "$rc" = 0 ] && [ -s "$R" ] && [ -s "${R%.json}.rekor.json" ] && [ "$(wc -l < "$work/kmssign-argv.log")" = 1 ] \
+  && ok "H2 F3 sign-record: an honest Rekor gives the record and its entries file, KMS asked once" \
+  || bad "H2 F3 sign-record control (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+# sign and sign-record over the log checks (F1/F2/F3): the reason line is kms-sign's, Sign's line is the nested wording
+for m in set_bad logid_other noproof path_wrong cp_size cp_root cp_sig_other envhash_wrong payhash_wrong sigs_two \
+         ver_other body_junk entries0 status200; do
+  rc=0; KN=$((KN + 1)); FAKE2_MODE=$m krun "${SIGNA[@]}" --public-key "$work/rel.pub" --out "$work/sd/h2s$KN" || rc=$?
+  l1=$(grep -m1 '^refused at sign: ' "$work/err" || true)
+  [ "$rc" = 1 ] && [ -n "$(kreason)" ] && grep -F -q "$NEST" <<< "$l1" \
+    && [ -s "$work/kmssign-argv.log" ] && [ ! -e "$work/sd/h2s$KN" ] \
+    && ok "H2 F1/F2 sign: a Rekor answer '$m' ends sign with the nested line: $(kreason | cut -c1-80)" \
+    || bad "H2 F1/F2 sign: a Rekor answer '$m' (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+  rc=0; KN=$((KN + 1)); R="$KDIR/sr$KN/a.json"
+  FAKE2_MODE=$m RELEASE_KMS_KEY_REF=$KREF krun "${SRA[@]}" --public-key "$work/rel.pub" --out "$R" || rc=$?
+  [ "$rc" = 1 ] && [ -n "$(kreason)" ] && grep -F -q "$NEST" "$work/err" \
+    && [ ! -e "$R" ] && [ ! -e "${R%.json}.rekor.json" ] \
+    && ok "H2 F1/F2 sign-record: a Rekor answer '$m' leaves no record and no entries file: $(kreason | cut -c1-80)" \
+    || bad "H2 F1/F2 sign-record: a Rekor answer '$m' (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+done
+# F2 on bundle-check: a hashedrekord bundle as kms-sign writes it, the entry damaged one way, the checks of the signing
+# side on the verify side of the apk signer; the refusal line is `bundle-check: refused: tlogEntries: ...` today
+BP='(bundle-check: refused|refused at bundle-check): '
+bcreason() { grep -m1 -E "^$BP" "$work/err" | sed -E "s/^$BP//" || true; }
+BCA=(bundle-check --digest "$KDIG" --signing-config "$KCFG")
+# bcexp LABEL "word|word" BUNDLE [bundle-check options that follow the first three]
+bcexp() { local l=$1 w=$2 b=$3 x rr rc=0 miss=0; shift 3
+  krun "${BCA[@]}" --bundle "$b" --public-key "$work/rel.pub" "$@" || rc=$?
+  rr=$(bcreason | tr 'A-Z' 'a-z'); [ -n "$rr" ] || miss=1
+  IFS='|' read -r -a ws <<< "$w"; for x in "${ws[@]}"; do grep -F -q -- "$x" <<< "$rr" || miss=1; done
+  if [ "$rc" = 1 ] && [ "$miss" = 0 ] && ! crashed; then ok "$l"
+  else bad "$l (exit $rc, wanted 1 and '$w' in the refusal; $(head -c 300 "$work/err" | tr '\n' ' '))"; fi; }
+mkb() { python3 "$KDIR/mkbundle.py" "$work/shim2" "$work" "$1" "$KDIG" "$KDIR/bc-$1.json"; echo "$KDIR/bc-$1.json"; }
+good=$(mkb ok); rc=0; krun "${BCA[@]}" --bundle "$good" --public-key "$work/rel.pub" || rc=$?
+[ "$rc" = 0 ] && ok "H2 F2 bundle-check: the honest hashedrekord bundle is accepted (control)" \
+  || bad "H2 F2 bundle-check control (exit $rc; $(head -c 300 "$work/err"))"
+while IFS== read -r m w; do
+  bcexp "H2 F2 bundle-check: the entry '$m' is refused: $w" "$w" "$(mkb "$m")"
+done <<'TBL'
+hr_digest=tlogentries: the rekor entry names another digest than the signed control stream
+hr_alg=tlogentries: the rekor entry names another digest than the signed control stream
+hr_sig=tlogentries: the rekor entry names another signature than the one made
+hr_key=tlogentries: the rekor entry names another public key than build/keys/release.rsa.pub
+kind_other=tlogentries: the rekor entry is not a hashedrekord 0.0.1
+api_other=tlogentries: the rekor entry is not a hashedrekord 0.0.1
+body_junk=tlogentries: the rekor entry carries no readable hashedrekord body
+idx_bad=tlogentries: the rekor entry has no logindex
+itime_bad=tlogentries: the rekor entry has no integratedtime
+set_bad=tlogentries: the signed entry timestamp does not verify against the pinned rekor key
+set_otherkey=tlogentries: the signed entry timestamp does not verify against the pinned rekor key
+logid_other=tlogentries: the entry names another log than the pinned rekor key
+noproof=tlogentries: rekor entry has no usable inclusion proof (a signed entry timestamp alone is not enough)
+path_wrong=tlogentries: rekor entry is not in the tree: its audit path does not lead to the root hash
+cp_size=tlogentries: rekor entry checkpoint names another log or another tree size
+cp_origin=tlogentries: rekor entry checkpoint names another log or another tree size
+cp_root=tlogentries: rekor entry checkpoint names another root hash than the inclusion proof
+cp_sig_other=tlogentries: rekor entry checkpoint is not signed by the policy's rekor key
+cp_nosig=tlogentries: rekor entry checkpoint is not signed by the policy's rekor key
+TBL
+bcexp "H2 F2 bundle-check: a good bundle for another --digest is refused" \
+  "tlogentries: the rekor entry names another digest" "$good" --digest "$(printf 'cd%.0s' {1..32})"
+python3 - "$good" "$KDIR" <<'PY'
+import json, sys
+g, d = sys.argv[1], sys.argv[2]
+b = json.load(open(g)); e = b["verificationMaterial"]["tlogEntries"]
+def w(n, x): json.dump(x, open(d + "/bc-" + n + ".json", "w"))
+w("two", dict(b, verificationMaterial={"tlogEntries": e * 2}))
+w("zero", dict(b, verificationMaterial={"tlogEntries": []}))
+w("cert", dict(b, verificationMaterial={"tlogEntries": e, "certificate": {"rawBytes": "AA=="}}))
+w("chain", dict(b, verificationMaterial={"tlogEntries": e, "x509CertificateChain": {}}))
+w("nolog", dict(b, verificationMaterial={})); w("nosig", {"verificationMaterial": b["verificationMaterial"]})
+w("badsig", dict(b, messageSignature={"signature": "!!!"}))
+open(d + "/bc-notjson.json", "w").write("not json")
+PY
+ONE="the bundle does not hold exactly one tlogentries item"; CERT="the bundle kms-sign wrote carries a certificate"
+bcexp "H2 F2 bundle-check: two entries are refused" "$ONE" "$KDIR/bc-two.json"
+bcexp "H2 F2 bundle-check: no entry is refused" "$ONE" "$KDIR/bc-zero.json"
+bcexp "H2 F2 bundle-check: a certificate is refused" "$CERT" "$KDIR/bc-cert.json"
+bcexp "H2 F2 bundle-check: a certificate chain is refused" "$CERT" "$KDIR/bc-chain.json"
+for b in nolog nosig badsig notjson; do
+  bcexp "H2 F2 bundle-check: the bundle '$b' is not readable" "is not readable with its signature and tlogentries" \
+    "$KDIR/bc-$b.json"
+done
+bcexp "H2 F2 bundle-check: a missing bundle is not readable" "is not readable with its signature and tlogentries" \
+  "$KDIR/absent.json"
+# F4 on bundle-check: the key file is read by release_pub_pem alone (the entry's key is compared as DER after it)
+for n in garbage before after two two_other nonl extranl leadnl spaceeol empty private; do
+  bcexp "H2 F4 bundle-check: --public-key key-$n is refused: cannot read the public key" "cannot read the public key" \
+    "$good" --public-key "$KDIR/key-$n.pub"
+done
+bcexp "H2 F4 bundle-check: a missing --public-key file is refused: cannot read the public key" \
+  "cannot read the public key" "$good" --public-key "$KDIR/absent.pub"
+bcexp "H2 F4 bundle-check: another key than the entry's is refused" \
+  "tlogentries: the rekor entry names another public key" "$good" --public-key "$KDIR/key-other.pub"
+for n in crlf wrap32; do
+  rc=0; krun "${BCA[@]}" --bundle "$good" --public-key "$KDIR/key-$n.pub" || rc=$?
+  [ "$rc" = 0 ] && ok "H2 F4 bundle-check: --public-key key-$n (CRLF or 32-column lines) is accepted" \
+    || bad "H2 F4 bundle-check key-$n (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+done
+# F5 (the new wording, red until the code is written): a kms-sign refusal is `refused at kms-sign: REASON` on stderr,
+# exit 1; the old `kms-sign: refused: REASON` is gone; a usage error stays `error: kms-sign: ...` with exit 2
+# knew LABEL "word|word" KIND: the first stderr line that names a refusal starts `refused at kms-sign: ` and holds
+# every word
+knew() { local l=$1 w=$2 x r rc=0 miss=0; kms_try "$3" || rc=$?
+  r=$(grep -m1 '^refused at kms-sign: ' "$work/err" | tr 'A-Z' 'a-z' || true); [ -n "$r" ] || miss=1
+  IFS='|' read -r -a ws <<< "$w"; for x in "${ws[@]}"; do grep -F -q -- "$x" <<< "$r" || miss=1; done
+  if [ "$rc" = 1 ] && [ "$miss" = 0 ] && ! crashed && ! grep -q '^kms-sign: refused' "$work/err"; then ok "$l"
+  else bad "$l (exit $rc, wanted 1 and a line 'refused at kms-sign: ' with '$w', no 'kms-sign: refused'; \
+$(head -c 300 "$work/err" | tr '\n' ' '))"; fi; }
+NOSTMT="is missing, empty or not one json object"
+KST="$KDIR/absent-statement.json" knew "H2 F5 kms-sign: a missing statement file is refused at kms-sign" \
+  "the statement file|$NOSTMT" dsse
+KST="$KDIR/key-garbage.pub" knew "H2 F5 kms-sign: a statement that is not one JSON object is refused at kms-sign" \
+  "$NOSTMT" dsse
+KPK="$KDIR/key-other.pub" knew "H2 F5 kms-sign --dsse-statement: a key file other than the KMS key is refused" \
+  "$nomatch" dsse
+KPK="$KDIR/key-other.pub" knew "H2 F5 kms-sign --digest: a key file other than the KMS key is refused" \
+  "$nomatch" dig
+FAKE2_MODE=set_bad knew "H2 F5 kms-sign --dsse-statement: a Rekor refusal is refused at kms-sign" \
+  "rekor's answer: the signed entry timestamp does not verify" dsse
+FAKE2_MODE=entries0 knew "H2 F5 kms-sign --digest: a Rekor refusal is refused at kms-sign" \
+  "rekor answered with 0 entries" dig
+FAKE_AWS_RC=255 knew "H2 F5 kms-sign: a failing aws CLI is refused at kms-sign" \
+  "aws kms get-public-key failed (exit 255, error accessdeniedexception)" dsse
+FAKE_ALGS='["RSASSA_PSS_SHA_256"]' knew "H2 F5 kms-sign: a key without the algorithm is refused at kms-sign" \
+  "does not support rsassa_pkcs1_v1_5_sha_256" dig
+KEXISTS="already exists; kms-sign writes only files it makes and removes none of another's"
+: > "$KDIR/exists.sig"; : > "$KDIR/exists.bundle"; rc=0
+krun kms-sign --key-ref "$KREF" --aws "$work/fakebin/aws" --signing-config "$KCFG" --public-key "$work/rel.pub" \
+  --digest "$KDIG" --out "$KDIR/exists.sig" --bundle "$KDIR/new.bundle" || rc=$?
+r=$(grep -m1 '^refused at kms-sign: ' "$work/err" || true)
+[ "$rc" = 1 ] && grep -F -q "exists.sig $KEXISTS" <<< "$r" \
+  && [ ! -s "$work/kmssign-argv.log" ] && [ ! -e "$KDIR/new.bundle" ] && [ ! -s "$KDIR/exists.sig" ] \
+  && ok "H2 F5 kms-sign --digest: an existing --out is refused at kms-sign before any aws call, and left as it was" \
+  || bad "H2 F5 kms-sign: an existing --out (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+for kind in dig dsse; do
+  rc=0
+  if [ $kind = dig ]; then a=(--digest "$KDIG" --out "$KDIR/fresh.sig"); else a=(--dsse-statement "$KSTMT"); fi
+  rm -f "$KDIR/fresh.sig"
+  krun kms-sign --key-ref "$KREF" --aws "$work/fakebin/aws" --signing-config "$KCFG" --public-key "$work/rel.pub" \
+    "${a[@]}" --bundle "$KDIR/exists.bundle" || rc=$?
+  r=$(grep -m1 '^refused at kms-sign: ' "$work/err" || true)
+  [ "$rc" = 1 ] && grep -F -q "exists.bundle $KEXISTS" <<< "$r" \
+    && [ ! -s "$work/kmssign-argv.log" ] && [ ! -e "$KDIR/fresh.sig" ] \
+    && ok "H2 F5 kms-sign $kind: an existing --bundle is refused at kms-sign before any aws call" \
+    || bad "H2 F5 kms-sign $kind: an existing --bundle (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+done
+# usage errors keep their wording and exit 2, and make no aws call
+kuse() { local l=$1 w=$2 rc=0; shift 2
+  krun kms-sign --aws "$work/fakebin/aws" --signing-config "$KCFG" --public-key "$work/rel.pub" "$@" || rc=$?
+  [ "$rc" = 2 ] && grep -F -q -- "$w" "$work/err" && [ ! -s "$work/aws-argv.log" ] && ok "$l" \
+    || bad "$l (exit $rc, wanted 2 and '$w'; $(head -c 300 "$work/err" | tr '\n' ' '))"; }
+U="error: kms-sign: "; ALT="(or --dsse-statement FILE with --bundle)"
+kuse "H2 F5 kms-sign: --dsse-statement with --digest is a usage error" "${U}--dsse-statement takes no --digest" \
+  --key-ref "$KREF" --dsse-statement "$KSTMT" --digest "$KDIG" --bundle "$KDIR/u1.json"
+kuse "H2 F5 kms-sign: --dsse-statement with --out is a usage error" "${U}--dsse-statement takes no --out" \
+  --key-ref "$KREF" --dsse-statement "$KSTMT" --out "$KDIR/u2.sig" --bundle "$KDIR/u2.json"
+kuse "H2 F5 kms-sign: --dsse-statement with no --bundle is a usage error" "${U}--dsse-statement needs --bundle" \
+  --key-ref "$KREF" --dsse-statement "$KSTMT"
+kuse "H2 F5 kms-sign: --dsse-statement with a bad --key-ref is a usage error" "${U}needs --key-ref awskms:///<key>" \
+  --key-ref alias/x --dsse-statement "$KSTMT" --bundle "$KDIR/u3.json"
+kuse "H2 F5 kms-sign: a digest call with no --bundle is a usage error" "${U}needs --bundle $ALT" \
+  --key-ref "$KREF" --digest "$KDIG" --out "$KDIR/u4.sig"
+kuse "H2 F5 kms-sign: a digest call with no --out is a usage error" "${U}needs --out $ALT" \
+  --key-ref "$KREF" --digest "$KDIG" --bundle "$KDIR/u5.json"
+kuse "H2 F5 kms-sign: a call with neither a digest nor a statement is a usage error" "${U}needs --digest $ALT" \
+  --key-ref "$KREF" --out "$KDIR/u6.sig" --bundle "$KDIR/u6.json"
+kuse "H2 F5 kms-sign: a digest that is not 64 lowercase hex is a usage error" "--digest 64 lowercase hex" \
+  --key-ref "$KREF" --digest ABC --out "$KDIR/u7.sig" --bundle "$KDIR/u7.json"
+kuse "H2 F5 kms-sign: a bad --key-ref on a digest call is a usage error" \
+  "error: kms-sign needs --key-ref awskms:///<key>" \
+  --key-ref alias/x --digest "$KDIG" --out "$KDIR/u8.sig" --bundle "$KDIR/u8.json"
+# F6: policy make writes exactly this file; the refusals say exactly this; the in-memory policy of sign --check and
+# sign-records leaves no temporary file
+h2pol() { python3 - "$work" "$@" <<'PY'
+import hashlib, json, subprocess, sys
+w, f, tag, ref = sys.argv[1:5]
+der = subprocess.run(["openssl", "pkey", "-pubin", "-in", w + "/rel.pub", "-outform", "DER"],
+                     capture_output=True, check=True).stdout
+tpl = json.load(open(w + "/template.json"))
+want = {"tag": tag, "ref": ref, "repository": tpl["repository"], "stages": tpl["stages"],
+        "rekor_public_key": open(w + "/rekor.pub").read(),
+        "release_key": {"key_id": hashlib.sha256(der).hexdigest(), "public_key": open(w + "/rel.pub").read()}}
+sys.exit(0 if open(f).read() == json.dumps(want, sort_keys=True, indent=1) + "\n" else 1)
+PY
+}
+h2make() { local l=$1 tag=$2 ref=$3; shift 3; local out="$work/h2-pol-$((++KN)).json" rc=0
+  run policy make --template "$work/template.json" "$@" --out "$out" || rc=$?
+  [ "$rc" = 0 ] && h2pol "$out" "$tag" "$ref" && ok "$l" \
+    || bad "$l (exit $rc: $(head -c 200 "$work/err" | tr '\n' ' '))"; }
+h2make "H2 F6 policy make --tag T writes exactly the policy of T at refs/tags/T (bytes pinned)" \
+  v0.3.0 refs/tags/v0.3.0 --tag v0.3.0
+h2make "H2 F6 policy make --tag T --ref refs/tags/T writes the same file" \
+  v0.3.0 refs/tags/v0.3.0 --tag v0.3.0 --ref refs/tags/v0.3.0
+h2make "H2 F6 policy make --tag T --ref refs/heads/main (the hotfix start) writes the tag T and the ref main" \
+  v0.3.1 refs/heads/main --tag v0.3.1 --ref refs/heads/main
+h2make "H2 F6 policy make --ref refs/tags/T alone writes the tag T taken from the ref" \
+  v0.3.2 refs/tags/v0.3.2 --ref refs/tags/v0.3.2
+h2make "H2 F6 policy make --tag takes the tag as given: a release candidate tag is the tag and the ref" \
+  v0.3.0-rc1 refs/tags/v0.3.0-rc1 --tag v0.3.0-rc1
+# h2no LABEL "words" ARGS...: policy make is refused with exactly this reason and writes no file
+h2no() { local l=$1 w=$2 out="$work/h2-pol-no-$((++KN)).json"; shift 2
+  expect_refuse "$l" "policy|$w" policy make --template "$work/template.json" "$@" --out "$out"
+  [ ! -e "$out" ] && ok "$l: no policy file" || bad "$l: a policy file was written"; }
+SNAP="snapshot version"; NEI="is neither refs/tags/v0.3.0 nor refs/heads/main"
+h2no "H2 F6 policy make --tag v0.0.0: the snapshot version has no policy" "$SNAP" --tag v0.0.0
+h2no "H2 F6 policy make --ref refs/tags/v0.0.0: the snapshot version has no policy" "$SNAP" --ref refs/tags/v0.0.0
+h2no "H2 F6 policy make --tag v0.0.0 --ref refs/tags/v0.0.0: the snapshot version has no policy" "$SNAP" \
+  --tag v0.0.0 --ref refs/tags/v0.0.0
+h2no "H2 F6 policy make --tag v0.0.0 --ref refs/heads/other: the snapshot is refused before the ref is judged" "$SNAP" \
+  --tag v0.0.0 --ref refs/heads/other
+h2no "H2 F6 policy make --ref refs/tags/v0.0.0-x: a snapshot prerelease has no policy" "$SNAP" --ref refs/tags/v0.0.0-x
+h2no "H2 F6 policy make --tag T --ref refs/heads/x: the ref is neither the tag's ref nor main" \
+  "ref 'refs/heads/x' $NEI" --tag v0.3.0 --ref refs/heads/x
+h2no "H2 F6 policy make --tag T --ref refs/tags/U: the ref is neither the tag's ref nor main" \
+  "ref 'refs/tags/v0.3.1' $NEI" --tag v0.3.0 --ref refs/tags/v0.3.1
+h2no "H2 F6 policy make --ref refs/heads/main alone: not a tag ref" "ref 'refs/heads/main' is not a tag ref" \
+  --ref refs/heads/main
+h2no "H2 F6 policy make --ref refs/tags/ alone: an empty tag is not a tag ref" "ref 'refs/tags/' is not a tag ref" \
+  --ref refs/tags/
+h2no "H2 F6 policy make with neither --tag nor --ref: not a tag ref" "ref none is not a tag ref"
+# F4: rekor.pub as policy make reads it (rekor_pin): any file text that holds the pinned key's PEM is accepted and the
+# policy keeps the text read; text that holds no key, or another key than the pinned one, is refused
+h2rk() { local n=$1 d="$work/h2rk-$1"; mkdir -p "$d"
+  cp "$work/template.json" "$work/sigstore-trust.json" "$work"/release-key-* "$d/"
+  python3 - "$work/rekor.pub" "$work/otherroot.pub" "$d/rekor.pub" "$n" <<'PY'
+import sys
+p, o, dest, v = open(sys.argv[1]).read(), open(sys.argv[2]).read(), sys.argv[3], sys.argv[4]
+t = {"before": "note\n" + p, "after": p + "note\n", "two": p + p, "leadnl": "\n" + p, "nonl": p.rstrip("\n"),
+     "crlf": p.replace("\n", "\r\n"), "garbage": "not a key\n", "empty": "", "other": o, "two_other": o + p}[v]
+open(dest, "w", newline="").write(t)
+PY
+  run policy make --template "$d/template.json" --tag v0.3.0 --out "$d/policy.json"; }
+for n in before after two leadnl nonl crlf; do
+  rc=0; h2rk $n || rc=$?
+  python3 - "$work/h2rk-$n" <<'PY' && same=yes || same=no
+import json, sys
+d = sys.argv[1]
+sys.exit(0 if json.load(open(d + "/policy.json"))["rekor_public_key"] == open(d + "/rekor.pub").read() else 1)
+PY
+  [ "$rc" = 0 ] && [ "$same" = yes ] \
+    && ok "H2 F4 policy make: a rekor.pub '$n' that holds the pinned key is accepted, the policy keeps the text read" \
+    || bad "H2 F4 policy make: rekor.pub '$n' (exit $rc, same text $same; $(head -c 200 "$work/err" | tr '\n' ' '))"
+done
+for n in garbage empty; do
+  rc=0; h2rk $n || rc=$?
+  l1=$(head -n 1 "$work/err")
+  [ "$rc" = 1 ] && [ "$l1" = "refused at policy: trust: the rekor key file is not a public key" ] \
+    && [ ! -e "$work/h2rk-$n/policy.json" ] \
+    && ok "H2 F4 policy make: a rekor.pub '$n' is refused: not a public key, no policy file" \
+    || bad "H2 F4 policy make: rekor.pub '$n' (exit $rc; $l1)"
+done
+SHA="refused at policy: trust: rekor_sha256 of the rekor key file does not match the committed trust file"
+for n in other two_other; do
+  rc=0; h2rk $n || rc=$?
+  l1=$(head -n 1 "$work/err")
+  [ "$rc" = 1 ] && [ "$l1" = "$SHA" ] \
+    && [ ! -e "$work/h2rk-$n/policy.json" ] \
+    && ok "H2 F4 policy make: a rekor.pub '$n' with the first key not the pinned one is refused, no policy file" \
+    || bad "H2 F4 policy make: rekor.pub '$n' (exit $rc; $l1)"
+done
+rc=0; h2rk before || true; rm "$work/h2rk-before/rekor.pub"
+run policy make --template "$work/h2rk-before/template.json" --tag v0.3.0 --out "$work/h2rk-before/p2.json" || rc=$?
+l1=$(head -n 1 "$work/err")
+[ "$rc" = 1 ] && grep -q '^refused at policy: trust: cannot read ' <<< "$l1" \
+  && ok "H2 F4 policy make: a missing rekor.pub is refused: cannot read" \
+  || bad "H2 F4 policy make: a missing rekor.pub (exit $rc; $l1)"
+# sign --check --template and sign-records make the policy in memory from the run's environment: the same refusals,
+# and TMPDIR stays empty
+h2tp() { local l=$1 w=$2 rc=0 left r; KN=$((KN + 1)); local bc=${3:-build_coll}
+  krun sign --check --items "$work/items.json" --build-record "$work/$bc.json" --template "$work/template.json" \
+    --digests "$work/digests.json" --out "$work/sd/h2tp$KN" --aws "$work/fakebin/aws" --public-key "$work/rel.pub" \
+    || rc=$?
+  left=$(ls -A "$work/h2tmp" | wc -l); r=$(head -n 1 "$work/err" | tr 'A-Z' 'a-z'); asked=no
+  [ -s "$work/kmssign-argv.log" ] && asked=yes
+  if [ -z "$w" ]; then
+    [ "$rc" = 0 ] && [ "$left" = 0 ] && [ -s "$work/sd/h2tp$KN/provenance.json" ] && ok "$l" \
+      || bad "$l (exit $rc, $left files left in TMPDIR; $r)"
+  else
+    [ "$rc" = 1 ] && [ "$left" = 0 ] && [ "$r" = "refused at sign: $w" ] && [ ! -s "$work/kmssign-argv.log" ] \
+      && [ ! -e "$work/sd/h2tp$KN" ] && ok "$l" \
+      || bad "$l (exit $rc, $left files left in TMPDIR, KMS asked $asked; $r)"
+  fi; }
+NOTPUSHED="is neither the pushed tag v0.3.0 nor a dispatch on main"; NOTAG="is not a release tag vx.y.z"
+GITHUB_REF=refs/tags/v0.3.0 GITHUB_EVENT_NAME=push RELEASE_TAG=v0.3.0 \
+  h2tp "H2 F6 sign --check --template: a pushed tag makes the policy and leaves no temporary file" ""
+GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=workflow_dispatch RELEASE_TAG=v0.3.0 \
+  h2tp "H2 F6 sign --check --template: a dispatch on main makes the policy, no file is left" "" build_coll_main
+GITHUB_REF=refs/tags/v0.3.0 GITHUB_EVENT_NAME=push RELEASE_TAG=v0.3 \
+  h2tp "H2 F6 sign --check --template: RELEASE_TAG v0.3 is refused" "release_tag 'v0.3' $NOTAG"
+GITHUB_REF=refs/tags/v0.3.0 GITHUB_EVENT_NAME=push RELEASE_TAG= \
+  h2tp "H2 F6 sign --check --template: an empty RELEASE_TAG is refused" "release_tag '' $NOTAG"
+GITHUB_REF=refs/tags/v0.3.0 GITHUB_EVENT_NAME=push RELEASE_TAG=v0.3.0-rc1 \
+  h2tp "H2 F6 sign --check --template: RELEASE_TAG with a prerelease is refused" "release_tag 'v0.3.0-rc1' $NOTAG"
+GITHUB_REF=refs/tags/v0.3.0 GITHUB_EVENT_NAME=push RELEASE_TAG=v01.3.0 \
+  h2tp "H2 F6 sign --check --template: RELEASE_TAG with a leading zero is refused" "release_tag 'v01.3.0' $NOTAG"
+GITHUB_REF=refs/tags/v0.3.1 GITHUB_EVENT_NAME=push RELEASE_TAG=v0.3.0 \
+  h2tp "H2 F6 sign --check --template: a push of another tag is refused" \
+  "github_ref 'refs/tags/v0.3.1' (event 'push') $NOTPUSHED"
+GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=push RELEASE_TAG=v0.3.0 \
+  h2tp "H2 F6 sign --check --template: a push on main is refused" \
+  "github_ref 'refs/heads/main' (event 'push') $NOTPUSHED"
+GITHUB_REF=refs/tags/v0.3.0 GITHUB_EVENT_NAME=workflow_dispatch RELEASE_TAG=v0.3.0 \
+  h2tp "H2 F6 sign --check --template: a dispatch on the tag is refused" \
+  "github_ref 'refs/tags/v0.3.0' (event 'workflow_dispatch') $NOTPUSHED"
+GITHUB_REF=refs/heads/x GITHUB_EVENT_NAME=workflow_dispatch RELEASE_TAG=v0.3.0 \
+  h2tp "H2 F6 sign --check --template: a dispatch on another branch is refused" \
+  "github_ref 'refs/heads/x' (event 'workflow_dispatch') $NOTPUSHED"
+GITHUB_REF= GITHUB_EVENT_NAME= RELEASE_TAG=v0.3.0 \
+  h2tp "H2 F6 sign --check --template: no ref and no event is refused" "github_ref '' (event '') $NOTPUSHED"
+# F7: key-ref-check
+rc=0; RELEASE_KMS_KEY_REF=$KREF krun key-ref-check --algorithm-guard || rc=$?
+[ "$rc" = 2 ] && grep -F -q -- "--algorithm-guard needs --aws" "$work/err" && [ ! -s "$work/aws-argv.log" ] \
+  && ok "H2 F7 key-ref-check --algorithm-guard without --aws: usage error, exit 2 '--algorithm-guard needs --aws'" \
+  || bad "H2 F7 key-ref-check --algorithm-guard without --aws (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+rc=0; RELEASE_KMS_KEY_REF=$KREF krun key-ref-check --algorithm-guard --aws "$work/fakebin/aws" || rc=$?
+[ "$rc" = 0 ] && grep -q 'get-public-key' "$work/aws-argv.log" && [ ! -s "$work/kmssign-argv.log" ] \
+  && ok "H2 F7 key-ref-check --algorithm-guard --aws asks the key (get-public-key) and signs nothing" \
+  || bad "H2 F7 key-ref-check --algorithm-guard --aws (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+rc=0; RELEASE_KMS_KEY_REF=$KREF krun key-ref-check || rc=$?
+[ "$rc" = 0 ] && [ ! -s "$work/aws-argv.log" ] && ok "H2 F7 plain key-ref-check needs no --aws and asks no aws" \
+  || bad "H2 F7 plain key-ref-check (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+rc=0; RELEASE_KMS_KEY_REF=$KREF krun key-ref-check --aws "$work/fakebin/aws" || rc=$?
+[ "$rc" = 0 ] && [ ! -s "$work/aws-argv.log" ] && ok "H2 F7 key-ref-check --aws without --algorithm-guard asks no aws" \
+  || bad "H2 F7 key-ref-check --aws alone (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+rc=0; RELEASE_KMS_KEY_REF=$KREF krun key-ref-check --algorithm-guard --aws "$work/no-such-aws" || rc=$?
+[ "$rc" = 1 ] && grep -F -q "cannot run the aws CLI" "$work/err" \
+  && ok "H2 F7 key-ref-check --algorithm-guard with an aws that cannot run is refused (exit 1)" \
+  || bad "H2 F7 key-ref-check with a missing aws (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+rc=0; RELEASE_KMS_KEY_REF=awskms:///alias/other krun key-ref-check --algorithm-guard || rc=$?
+[ "$rc" = 2 ] && grep -F -q -- "--algorithm-guard needs --aws" "$work/err" \
+  && ok "H2 F7 the --aws usage error comes before the key reference is judged" \
+  || bad "H2 F7 order of the checks (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
 # ---- every workflow caller of chain-verify: its arguments are accepted by the verifier's own parser ---------
 # A wrapper call (bin/with-aws-token.sh sign-record|sign|kms-sign ARG...) runs chain-verify.py with ARG... and,
 # for sign-record and sign, the --aws and --public-key the wrapper adds: so its ARG... must parse too (a flag

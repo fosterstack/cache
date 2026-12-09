@@ -930,6 +930,75 @@ d, _ = sr_tree("sr30"); os.rename(d + "/witness-build/build-collection.local.jso
 sr("sign-records build: a Rebuild record (rebuild-collection.local.json) passed off as Build's is refused", d, "build", 1, ["step"])
 d, _ = sr_tree("sr31"); os.rename(d + "/witness-apk-ubuntu-24.04/apk-collection.local.json", d + "/witness-apk-ubuntu-24.04/rapk-collection.local.json")
 sr("sign-records build: a rapk record (Rebuild's apk leg) passed off as Build's apk leg is refused", d, "build", 1, ["step"])
+# H2 F8: the artifact walk of sign-records, one refusal each, so a merge of its walks drops none of them
+WB = "/witness-build"
+d, _ = sr_tree("h2a1"); os.symlink("/etc", d + "/artifacts" + WB + "/linkdir")
+sr("sign-records build: a symlink to a folder among the received files is refused, naming it", d, "build", 1,
+   ["symlink: linkdir"])
+d, _ = sr_tree("h2a2"); os.makedirs(d + "/artifacts" + WB + "/dist/sub")
+os.symlink("/etc/passwd", d + "/artifacts" + WB + "/dist/sub/lnk")
+sr("sign-records build: a nested symlink among the received files is refused, naming its path", d, "build", 1,
+   ["symlink: dist/sub/lnk"])
+d, _ = sr_tree("h2a3"); os.remove(d + WB + "/items.json"); put(d, "items-elsewhere.json", BUILD_DATA["items.json"])
+os.symlink(d + "/items-elsewhere.json", d + WB + "/items.json")
+sr("sign-records build: a data file of the record directory that is a symlink is refused", d, "build", 1,
+   ["witness-build/items.json", "is not a regular file"])
+d, _ = sr_tree("h2a4"); os.remove(d + WB + "/items.json"); os.makedirs(d + WB + "/items.json")
+sr("sign-records build: a data file of the record directory that is a folder is refused", d, "build", 1,
+   ["witness-build/items.json", "is not a regular file"])
+d, _ = sr_tree("h2a5"); os.rename(d + WB + "/build-collection.local.json", d + "/elsewhere.json")
+os.symlink(d + "/elsewhere.json", d + WB + "/build-collection.local.json")
+sr("sign-records build: the record itself as a symlink is refused", d, "build", 1,
+   ["witness-build/build-collection.local.json", "is not a regular file"])
+d, _ = sr_tree("h2a6"); os.rename(d + WB, d + "/real-build"); os.symlink(d + "/real-build", d + WB)
+sr("sign-records build: a record directory that is a symlink is refused", d, "build", 1,
+   ["is not a distinct plain record directory"])
+d, _ = sr_tree("h2b1"); put(d, "artifacts" + WB + "/digests.json", b'{"apk":"sha256:' + b"d" * 64 + b'"}')
+sr("sign-records build: a file whose bytes differ between the record directory and the artifacts is refused, naming it",
+   d, "build", 1, ["digest: digests.json differs between the record directory and the artifacts"])
+d, _ = sr_tree("h2b2"); put(d, "artifacts" + WB + "/digests.json", BUILD_DATA["digests.json"])
+sr("sign-records build: a data file received twice with the same bytes is accepted", d, "build", 0)
+d, _ = sr_tree("h2b3"); put(d, "artifacts" + WB + "/dist/sub/extra.txt", b"x")
+sr("sign-records build: a received nested file the record does not name is refused, naming it", d, "build", 1,
+   ["a received file is not a product of the record with the same sha256", "dist/sub/extra.txt"])
+BP = dict(BUILD_DATA, **BUILD_ART)
+d, _ = sr_tree("h2c1")
+coll_record(d + WB + "/build-collection.local.json", "build", dict(BP, **{"dist/never.tar": b"z"}))
+sr("sign-records build: a Build product under dist/ that Sign did not receive is refused, naming it", d, "build", 1,
+   ["the record names build products under out/ or dist/ that sign did not receive", "dist/never.tar"])
+d, _ = sr_tree("h2c2")
+coll_record(d + WB + "/build-collection.local.json", "build", dict(BP, **{"out/fips/layout.json": b"l"}))
+sr("sign-records build: a Build product under out/fips/ that Sign did not receive is accepted (bound by digest)",
+   d, "build", 0)
+NEST = {"dist/a/b/c.txt": b"nested"}
+d, _ = sr_tree("h2d1"); coll_record(d + WB + "/build-collection.local.json", "build", dict(BP, **NEST))
+put(d, "artifacts" + WB + "/dist/a/b/c.txt", b"nested")
+sr("sign-records build: a nested received file that the record names with its sha256 is accepted", d, "build", 0)
+d, _ = sr_tree("h2d2"); coll_record(d + WB + "/build-collection.local.json", "build", dict(BP, **NEST))
+put(d, "artifacts" + WB + "/dist/a/b/c.txt", b"changed")
+sr("sign-records build: a nested received file with other bytes than the record's is refused, naming it", d, "build", 1,
+   ["a received file is not a product of the record with the same sha256", "dist/a/b/c.txt"])
+# H2 F6: sign-records makes the policy in memory from the template and the run's environment, as `sign --check`
+# does: the same refusals with the same words, and no temporary file is left in TMPDIR, whether it signs off or refuses
+def sr_tmp(label, name, want_rc, words=(), env=None):
+    t = work + "/h2tmp-" + name; os.makedirs(t); d, _ = sr_tree("h2t-" + name)
+    sr(label, d, "build", want_rc, words, env=dict(env or {}, TMPDIR=t), at="sign")
+    check(label + ": TMPDIR holds no file afterwards", os.listdir(t) == [], repr(os.listdir(t)))
+NOTPUSHED = " is neither the pushed tag v0.3.0 nor a dispatch on main"
+sr_tmp("sign-records: a pushed tag is accepted and leaves no temporary file", "ok", 0)
+sr_tmp("sign-records: RELEASE_TAG v0.3 is refused with its reason", "t1", 1,
+       ["release_tag 'v0.3' is not a release tag vx.y.z"], {"RELEASE_TAG": "v0.3"})
+sr_tmp("sign-records: an empty RELEASE_TAG is refused with its reason", "t2", 1,
+       ["release_tag '' is not a release tag vx.y.z"], {"RELEASE_TAG": ""})
+sr_tmp("sign-records: a push of another tag is refused with its reason", "t3", 1,
+       ["github_ref 'refs/tags/v0.3.1' (event 'push')" + NOTPUSHED], {"GITHUB_REF": "refs/tags/v0.3.1"})
+sr_tmp("sign-records: a push on main is refused with its reason", "t4", 1,
+       ["github_ref 'refs/heads/main' (event 'push')" + NOTPUSHED], {"GITHUB_REF": "refs/heads/main"})
+sr_tmp("sign-records: a dispatch on the tag is refused with its reason", "t5", 1,
+       ["github_ref 'refs/tags/v0.3.0' (event 'workflow_dispatch')" + NOTPUSHED],
+       {"GITHUB_EVENT_NAME": "workflow_dispatch"})
+sr_tmp("sign-records: no ref and no event is refused with its reason", "t6", 1,
+       ["github_ref '' (event '')" + NOTPUSHED], {"GITHUB_REF": "", "GITHUB_EVENT_NAME": ""})
 # REQ-CHAIN-002-AC2: the policy made from the committed template names the one release file in every stage, and no stage-*.yml file
 _pd = work + "/polmake"; os.makedirs(_pd)
 _pr = subprocess.run([sys.executable, CV, "policy", "make", "--template", REPO_TEMPLATE, "--tag", "v0.3.0", "--ref",
