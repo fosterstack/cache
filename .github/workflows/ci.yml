@@ -118,6 +118,7 @@ jobs:
             /tmp/req.out
             /tmp/integration.out
           retention-days: 90
+          overwrite: true   # a re-run of this run id uploads the same name again
 
       - name: build the -fips variant (same env as the released binary)
         run: CGO_ENABLED=0 GOFIPS140=v1.0.0 go build -o /tmp/fscache-fips ./cmd/fscache
@@ -195,6 +196,7 @@ jobs:
         with:
           name: apk-${{ matrix.chip }}
           path: out
+          overwrite: true   # a re-run of this run id uploads the same name again
 
       # amd64 only from here
       - name: install golangci-lint (pinned)

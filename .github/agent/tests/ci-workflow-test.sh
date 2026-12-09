@@ -561,8 +561,19 @@ def check_gates(d, base):   # each coverage gate step is RUN against synthetic p
                             fail("the %s: the gate read the other stage's profile %s" % (desc, n))
     finally: shutil.rmtree(scratch, ignore_errors=True)
 
+def check_uploads(d, base):   # every upload-artifact step sets overwrite: true, so a re-run of a leg can upload again
+    n = 0
+    for jn, j in (d.get("jobs") or {}).items():
+        for s in j.get("steps") or []:
+            if not str(s.get("uses", "")).startswith("actions/upload-artifact@"): continue
+            n += 1
+            if (s.get("with") or {}).get("overwrite") is not True:
+                fail("the upload-artifact step %r of job %s lacks overwrite: true (a re-run fails on the name "
+                     "its first attempt uploaded)" % (s.get("name"), jn))
+    if n != 2: fail("ci.yml has %d upload-artifact steps, want the two (coverage-profiles and apk)" % n)
+
 CHECKS = {"c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
-          "gates": check_gates}
+          "gates": check_gates, "uploads": check_uploads}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
     CHECKS[name](load(base), base)
@@ -570,7 +581,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in c9 d3 d6 stages gates; do
+for c in c9 d3 d6 stages gates uploads; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 
