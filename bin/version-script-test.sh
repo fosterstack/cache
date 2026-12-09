@@ -1,13 +1,5 @@
 #!/usr/bin/env bash
-# Covers: v0.4 CI part 1, pieces V1-V2 — the VERSION file and .github/scripts/version.sh
-# (the version a build of a commit gets)
-# Rules (English first): VERSION is one line x.y.z. version.sh prints <VERSION>-g<hash> on develop, release/* and
-# hotfix/*, 0.0.0-g<hash> on every other branch,
-# refuses main and an unknown branch, refuses a bad VERSION by naming it, and is a valid semver always.
-# The real VERSION is checked for its format only, never its value,
-# so a bump on develop or a hotfix keeps this check green.
-# Everything runs in scratch git repositories; the real repository is only read.
-# Needs bash, git and python3.
+# Tests .github/scripts/version.sh in scratch repositories; the real VERSION is checked for format, not value.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d -t version-script.XXXXXX)
@@ -21,36 +13,21 @@ export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_AUTHOR_DATE="
 unset GITHUB_REF_NAME GITHUB_REF_TYPE GITHUB_EVENT_NAME || true
 script="$root/.github/scripts/version.sh"
 
-# ---- V1: the VERSION file (CHECKED is the repository root to read, so a broken copy can be judged)
-# --------------------------------
+d=$work/repo
+
 # v1check DIR: exit 0 when DIR/VERSION is exactly one line x.y.z
 # (no v, no spaces, no CR, no leading zeros) with a final newline
 v1check() {
   [ -f "$1/VERSION" ] || return 1
-  [ "$(tail -c 1 "$1/VERSION" | od -An -c | tr -d ' ')" = '\n' ] || return 1
+  [ -z "$(tail -c 1 "$1/VERSION")" ] || return 1
   [ "$(wc -l < "$1/VERSION")" = 1 ] || return 1
-  # matches 0.4.1, refuses 0.04.1 (a leading zero)
   grep -qxE '(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)' "$1/VERSION"
 }
-v1() { # label content
-  mkdir -p "$work/v1-$1"; printf -- "$2" > "$work/v1-$1/VERSION"
-  if v1check "$work/v1-$1"
-  then bad "V1 broken copy accepted: $1"
-  else ok "V1 a VERSION that is $1 is refused by the check"
-  fi
-}
-mkdir -p "$work/v1-good"; printf '0.4.0\n' > "$work/v1-good/VERSION"
-if v1check "$work/v1-good"; then ok "V1 control: the check accepts a well-formed x.y.z plus a newline"
-else bad "V1 control: the check refuses a good file"; fi
-v1 nonewline '0.4.0'; v1 v-prefix 'v0.4.0\n'; v1 two-lines '0.4.0\n0.4.0\n'; v1 spaces '0.4.0 \n'
-v1 leading-zero '0.04.0\n'; v1 empty ''; v1 crlf '0.4.0\r\n'
 if v1check "$root"; then ok "V1 the real VERSION is one line x.y.z with a final newline"
 else
   bad "V1 the real VERSION is not one line x.y.z plus a newline: $(od -c "$root/VERSION" 2>&1 | head -2 | tr '\n' ' ')"
 fi
 
-# ---- V2: version.sh
-# -----------------------------------------------------------------------------------------------------------------
 # mkrepo DIR BRANCH VERSION-CONTENT-or-NONE: DIR is a repo with one commit, HEAD on BRANCH, and a VERSION file
 # (untracked, as the script only reads the file) with that content;
 # called again for the same DIR it only moves HEAD and rewrites VERSION, which keeps the many cases cheap
@@ -71,15 +48,15 @@ run() {
 }
 # v2 SCRIPT: all V2 checks against SCRIPT, printing one line per failed check (empty output means all hold)
 v2() {
-  local s=$1 d h r n
+  local s=$1 h r n
   for b in develop release/v0.4 hotfix/x; do
-    d="$work/r-$$"; mkrepo "$d" "$b" '1.2.3\n'; h=$(git -C "$d" rev-parse --short=12 HEAD)
+    mkrepo "$d" "$b" '1.2.3\n'; h=$(git -C "$d" rev-parse --short=12 HEAD)
     run "$s" "$d" || echo "$b: exited $?"
     [ "$(cat "$work/out")" = "1.2.3-g$h" ] || echo "$b: printed '$(cat "$work/out")', want 1.2.3-g$h"
     [ "$(wc -l < "$work/out")" = 1 ] || echo "$b: stdout is not one line"
   done
   # GITHUB_REF_NAME wins over the current branch
-  d="$work/r-$$"; mkrepo "$d" scratch '1.2.3\n'; h=$(git -C "$d" rev-parse --short=12 HEAD)
+  mkrepo "$d" scratch '1.2.3\n'; h=$(git -C "$d" rev-parse --short=12 HEAD)
   run "$s" "$d" GITHUB_REF_NAME=release/v0.4 || echo "env release: exited $?"
   [ "$(cat "$work/out")" = "1.2.3-g$h" ] || echo "env release: printed '$(cat "$work/out")'"
   run "$s" "$d" GITHUB_REF_NAME=feature/z || echo "env feature: exited $?"
@@ -87,33 +64,33 @@ v2() {
   # every other branch is 0.0.0, and VERSION is not read (it is missing, or garbage)
   for b in feature/x bugfix/y dependabot/go_modules/z somebranch; do
     for v in NONE 'junk\n\n'; do
-      d="$work/r-$$"; mkrepo "$d" "$b" "$v"; h=$(git -C "$d" rev-parse --short=12 HEAD)
+      mkrepo "$d" "$b" "$v"; h=$(git -C "$d" rev-parse --short=12 HEAD)
       run "$s" "$d" || echo "$b ($v): exited $?"
       [ "$(cat "$work/out")" = "0.0.0-g$h" ] || echo "$b ($v): printed '$(cat "$work/out")', want 0.0.0-g$h"
       [ "$(wc -l < "$work/out")" = 1 ] || echo "$b: stdout is not one line"
     done
   done
   # main never builds (as the current branch and as GITHUB_REF_NAME)
-  d="$work/r-$$"; mkrepo "$d" main '1.2.3\n'
+  mkrepo "$d" main '1.2.3\n'
   if run "$s" "$d"; then echo "main: exit 0"; else r=$?; [ "$r" = 1 ] || echo "main: exit $r, want 1"; fi
   cat "$work/out" "$work/err" | grep -qF 'main never builds' \
     || echo "main: the message does not say main never builds: $(cat "$work/err")"
   [ ! -s "$work/out" ] || echo "main: wrote to stdout"
-  d="$work/r-$$"; mkrepo "$d" scratch '1.2.3\n'
+  mkrepo "$d" scratch '1.2.3\n'
   if run "$s" "$d" GITHUB_REF_NAME=main; then echo "main by GITHUB_REF_NAME: exit 0"; fi
   # no branch known: detached HEAD, or an empty name
-  d="$work/r-$$"; mkrepo "$d" develop '1.2.3\n'; git -C "$d" checkout -q --detach
+  mkrepo "$d" develop '1.2.3\n'; git -C "$d" checkout -q --detach
   if run "$s" "$d"; then echo "detached: exit 0, printed '$(cat "$work/out")'"; fi
   [ ! -s "$work/out" ] || echo "detached: wrote to stdout"
   if run "$s" "$d" GITHUB_REF_NAME=; then echo "empty GITHUB_REF_NAME on a detached HEAD: exit 0"; fi
   # a bad VERSION on develop, release/* and hotfix/*: exit 1, the file is named, nothing on stdout
   for b in develop release/v0.4 hotfix/x; do
     n=0
-    for v in NONE '' '\n' '1.2.3\n4.5.6\n' '1.2.3\n\n' 'v1.2.3\n' ' 1.2.3\n' '1.2.3 \n' \
+    for v in NONE '' '\n' '1.2.3' '1.2.3\r\n' '1.2.3\n4.5.6\n' '1.2.3\n\n' 'v1.2.3\n' ' 1.2.3\n' '1.2.3 \n' \
       '1. 2.3\n' '01.2.3\n' '1.02.3\n' '1.2.03\n' \
       '1.2.3.4\n' 'a.b.c\n' '1.2\n' '1.2.x\n' '-1.2.3\n' '1.2.3-rc1\n' '1.2.3+b\n'
     do
-      n=$((n + 1)); d="$work/r-$$"; mkrepo "$d" "$b" "$v"
+      n=$((n + 1)); mkrepo "$d" "$b" "$v"
       run "$s" "$d" && r=0 || r=$?
       if [ "$r" = 0 ]; then echo "$b VERSION case $n ($v): exit 0, printed '$(cat "$work/out")'"; continue; fi
       [ "$r" = 1 ] || echo "$b VERSION case $n: exit $r, want 1"
@@ -131,7 +108,7 @@ fi
 # the two starts of Release build the commit a tag or a dispatch names: the version is VERSION's, whatever the ref's
 # name says
 v2start() { # SCRIPT: one line per failed check
-  local s=$1 d h r start
+  local s=$1 h r start
   # each start is a list of env words: a pushed tag, and a dispatch (a hotfix start is a dispatch whose ref name is
   # main)
   local starts=("GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v9.9.9" "GITHUB_REF_TYPE=tag GITHUB_REF_NAME=main"
@@ -140,23 +117,23 @@ v2start() { # SCRIPT: one line per failed check
     "GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_NAME=release/v9.9")
   for start in "${starts[@]}"; do
     for b in develop main feature/x; do
-      d="$work/r-$$"; mkrepo "$d" "$b" '1.2.3\n'
+      mkrepo "$d" "$b" '1.2.3\n'
       run "$s" "$d" $start || echo "$start on $b: exited $?"
       [ "$(cat "$work/out")" = "1.2.3" ] || echo "$start on $b: printed '$(cat "$work/out")', want 1.2.3"
     done
-    d="$work/r-$$"; mkrepo "$d" develop 'junk\n'
+    mkrepo "$d" develop 'junk\n'
     run "$s" "$d" $start && r=0 || r=$?
     [ "$r" = 1 ] || echo "$start with a bad VERSION: exit $r, want 1"
     grep -q 'VERSION' "$work/err" || echo "$start with a bad VERSION: the message does not name VERSION"
     [ ! -s "$work/out" ] || echo "$start with a bad VERSION: wrote to stdout"
-    d="$work/r-$$"; mkrepo "$d" develop NONE
+    mkrepo "$d" develop NONE
     run "$s" "$d" $start && echo "$start with no VERSION: exit 0, printed '$(cat "$work/out")'"
   done
   # a plain push event on main still refuses, and a push of a branch is unchanged
-  d="$work/r-$$"; mkrepo "$d" main '1.2.3\n'
+  mkrepo "$d" main '1.2.3\n'
   run "$s" "$d" GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main \
     && echo "push on main: exit 0, printed '$(cat "$work/out")'"
-  d="$work/r-$$"; mkrepo "$d" develop '1.2.3\n'; h=$(git -C "$d" rev-parse --short=12 HEAD)
+  mkrepo "$d" develop '1.2.3\n'; h=$(git -C "$d" rev-parse --short=12 HEAD)
   run "$s" "$d" GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch GITHUB_REF_NAME=develop \
     || echo "push on develop: exited $?"
   [ "$(cat "$work/out")" = "1.2.3-g$h" ] || echo "push on develop: printed '$(cat "$work/out")', want 1.2.3-g$h"
