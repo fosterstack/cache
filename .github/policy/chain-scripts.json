@@ -104,27 +104,9 @@
         },
         {
           "rule": "deny",
-          "line": "    [ \"$want\" = \"$GO_VER\" ] || pipeline_fail \"go.mod names go '${want}' but the pinned toolchain is ${GO_VER} (go.mod and GO_VER in bin/install-scanner.sh must agree)\"",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "    [ -x \"$gobin\" ] || pipeline_fail \"no pinned Go toolchain at ${DEST}/fscache-go (run install-scanner.sh go first): govulncheck is built with it\"",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
           "line": "      [ \"$key\" != require ] || { key=$val; val=${rest%% *}; }",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "# `go` installs the Go toolchain of the working directory's go.mod (its `toolchain` line, else its `go` line) into <dest-dir>/fscache-go, only when that",
-          "count": 1,
-          "why": "a comment, echo or die message line holding ( ... ${ } as plain text: it is a message, not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454, every waived line is comment or message text)"
         },
         {
           "rule": "deny",
@@ -375,14 +357,6 @@
           "name": "PATH",
           "text": "`go version -m PATH`",
           "why": "a docstring naming the path operand of go version -m; nothing is set"
-        }
-      ],
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "GO_TOOL = \"/usr/local/bin/fscache-go/bin/go\"  # TEST-SUBST",
-          "count": 1,
-          "why": "the fixed install path of the checksum-pinned Go toolchain (bash bin/install-scanner.sh go); the version check reads the buildinfo with exactly this go in a closed environment, never the runner's"
         }
       ]
     },

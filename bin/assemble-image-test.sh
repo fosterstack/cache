@@ -1575,7 +1575,10 @@ CLASS = {   # each variable has ITS OWN right-hand side: a tool is an absolute p
     "FIPS_MODULE": r"\$PWD/build/[A-Za-z0-9_./+-]+",
 }
 LINE = re.compile(r"^([A-Z][A-Z0-9_]*)=(\S*)[ ]+# TEST-SUBST(?: .*)?$")
+GO_LINE = "GO_TOOL=$(command -v go || true)"   # the one substituted line that holds a command: the job's Go from PATH
 def plain(line, allowed):
+    if "GO_TOOL" in allowed and re.fullmatch(re.escape(GO_LINE) + r"[ ]+# TEST-SUBST(?: .*)?", line):
+        return True
     m = LINE.match(line)
     return bool(m) and m.group(1) in allowed and m.group(1) in CLASS and re.fullmatch(CLASS[m.group(1)], m.group(2)) is not None
 bad = []
@@ -2241,7 +2244,8 @@ EXPECT = {
     "sealed-proof.sh": {"HOST_OS": "${BASH_VERSINFO[5]}", "PY3": "/usr/bin/python3", "SUDO": "/usr/bin/sudo", "UNSHARE": "/usr/bin/unshare", "BASHBIN": "/bin/bash"},
     "apko-lock.sh": {"PY3": "/usr/bin/python3"},
     "build-apk.sh": {"PY3": "/usr/bin/python3", "GIT": "/usr/bin/git", "SUDO": "/usr/bin/sudo", "UNSHARE": "/usr/bin/unshare", "MELANGE": "/usr/local/bin/melange",
-                     "GO_TOOL": "/usr/local/bin/fscache-go/bin/go", "SHA256SUM": "/usr/bin/sha256sum", "ENVBIN": "/usr/bin/env", "SEALED_ENV": "build/sealed-env.json",
+                     "GO_TOOL": "$(command -v go || true)", "SHA256SUM": "/usr/bin/sha256sum", "ENVBIN": "/usr/bin/env",
+                     "SEALED_ENV": "build/sealed-env.json",
                      "RECIPE_STANDARD": "$PWD/build/melange.yaml", "RECIPE_FIPS": "$PWD/build/melange-fips.yaml",
                      "FIPS_MODULE": "$PWD/build/locks/fips-module.txt"},
 }
@@ -2249,7 +2253,7 @@ bad = []
 for name, want in EXPECT.items():
     got = {}
     for ln in open("%s/bin/%s" % (root, name)).read().split("\n"):
-        m = re.match(r"^([A-Z][A-Z0-9_]*)=(\S*)\s+# TEST-SUBST", ln)
+        m = re.match(r"^([A-Z][A-Z0-9_]*)=(.*?)\s+# TEST-SUBST", ln)
         if m: got[m.group(1)] = m.group(2)
     if got != want:
         bad.append("%s: %r != %r" % (name, got, want))

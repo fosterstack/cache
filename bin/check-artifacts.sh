@@ -43,7 +43,7 @@ done
 tmp=$(mktemp -d)
 mkdir -p "$out" "$tmp/bin"
 pids=()
-GO_TOOL=/usr/local/bin/fscache-go/bin/go   # TEST-SUBST (the chain installs the pinned Go there, as check-govulncheck runs it)
+GO_TOOL=go   # TEST-SUBST (the job's Go from PATH, as check-govulncheck runs it)
 # stop one of this check's servers and wait until it is gone, so a server never outlives the check (a dying server must not meet a later run)
 stop_pid() { local p=$1 _; kill "$p" > /dev/null 2>&1 || true; for _ in $(seq 40); do kill -0 "$p" > /dev/null 2>&1 || break; sleep 0.25; done; kill -9 "$p" > /dev/null 2>&1 || true; wait "$p" > /dev/null 2>&1 || true; }
 cleanup() { for p in ${pids[@]+"${pids[@]}"}; do stop_pid "$p"; done; docker rm -f fscache-art-production fscache-art-fips > /dev/null 2>&1 || true; rm -rf "$tmp"; }

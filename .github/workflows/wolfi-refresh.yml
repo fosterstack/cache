@@ -52,15 +52,19 @@ jobs:
             echo "a refresh pull request is still open (${open}): nothing done" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: install apko and the pinned Go toolchain
+      # the FIPS module check asks whether the Go that go.mod names ships a newer FIPS module version, so it reads that
+      # Go. Runner lists read 2026-12-09, Cached Tools, Go 1.25.14, 1.26.11, 1.27.4: ubuntu-24.04 image 20261129.29.1
+      # and ubuntu-26.04 image 20261129.15.1, the two images ubuntu-latest can be. go.mod names 1.27.4.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: ${{ steps.open.outputs.number == '' }}
+        with:
+          go-version-file: go.mod
+
+      - name: install apko
         if: ${{ steps.open.outputs.number == '' }}
         run: |
           set -euo pipefail
           sudo ./bin/install-build-tools.sh apko /usr/local/bin
-          sudo chown "$(id -un)" /usr/local/bin
-          # the FIPS module check asks whether OUR toolchain ships a newer FIPS module version, so it reads the
-          # pinned toolchain the recipes build with
-          ./bin/install-scanner.sh go
 
       - name: log in to our registry with the job's own token
         if: ${{ steps.open.outputs.number == '' }}
@@ -75,7 +79,7 @@ jobs:
         if: ${{ steps.open.outputs.number == '' }}
         run: |
           set -euo pipefail
-          .github/scripts/refresh.sh --repo-dir "$GITHUB_WORKSPACE" --go-root /usr/local/bin/fscache-go \
+          .github/scripts/refresh.sh --repo-dir "$GITHUB_WORKSPACE" --go-root "$(go env GOROOT)" \
             --summary "$RUNNER_TEMP/summary.md"
 
       - name: mint the auditor App's token (exactly the auditor's scope)

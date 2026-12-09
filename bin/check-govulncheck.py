@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """bin/check-govulncheck.py --scanners FILE --out DIR
 Check's Go scan of the product module's code (advisor ruling G, Oct 12; v0.3.0 rule 55; REQ-CHAIN-006-AC4). FILE is .github/policy/scanners.json, whose `source_scanners`
-list must be exactly ["govulncheck"] (no unlisted scanner runs). The scan is `govulncheck -json ./...` in the working directory (the tagged checkout), with the pinned Go
-first on the tool's search path (/usr/local/bin/fscache-go/bin, installed by the pinned Go installer), GOFLAGS=-mod=vendor, GOPROXY=off, GOTOOLCHAIN=local, no workspace and no external package driver (GOPACKAGESDRIVER=off), so the scan reads
+list must be exactly ["govulncheck"] (no unlisted scanner runs). The scan is `govulncheck -json ./...` in the working
+directory (the tagged checkout), with the job's Go
+on the tool's search path (the PATH it is run with, set by actions/setup-go), GOFLAGS=-mod=vendor, GOPROXY=off,
+GOTOOLCHAIN=local, no workspace and no external package driver (GOPACKAGESDRIVER=off), so the scan reads
 the exact bytes the build uses (a tree without vendor/ is refused): nothing Go-related from the caller's environment reaches it. The tool's stream is written, byte for byte, to DIR/govulncheck.json: the file the
 record of the scanners step carries as a product, which the Release stage binds (the verifier's bind-check) and hands to the dependency evidence step.
 Exit 0 only when the tool ran (one config message of scanner govulncheck, on its own database https://vuln.go.dev) and no finding reaches a called symbol (a trace whose
@@ -13,11 +15,11 @@ scan refuses a go.mod with an `ignore` directive, reads the shipped main package
 build line each, the same package, CGO_ENABLED present; the rest of the recipe is the recipe generator's check; never from a package listing, which a decoy main could join), and runs `./...` AND each shipped package by explicit path on
 linux/amd64 and linux/arm64 with the build's CGO_ENABLED; a called finding in any of the six runs fails, naming the platform and the target. The file written is still the stream of the
 amd64 `./...` run, byte for byte (the product the Release stage binds); the other runs are judged only.
-Exit 1 on any other outcome, 2 on a usage error. Python is used here for one reason: the pinned toolchain has to be first on the tool's search path, which a plain shell
+Exit 1 on any other outcome, 2 on a usage error. Python is used here for one reason: the tool must run with a closed
+environment that keeps only PATH, which a plain shell
 code of the chain may not set."""
 import json, os, re, shutil, subprocess, sys
 
-GO_DIR = "/usr/local/bin/fscache-go/bin"
 DB = "https://vuln.go.dev"
 
 
@@ -32,12 +34,13 @@ def usage():
 
 
 def pinned_env():
-    """(the environment of the tool, the search path it gets): the caller's other Go settings are dropped, the pinned ones set, the pinned Go first."""
+    """(the environment of the tool, the search path it gets): the caller's other Go settings are dropped, the pinned
+    ones set, the PATH kept."""
     # an EXPLICIT environment (Codex 4b-5 r1): nothing Go-related is inherited (GOOS, GOARCH, CGO_ENABLED, GOAMD64, GOPATH, GOCACHE, GOMODCACHE, GOENV... all dropped)
     # and persisted Go configuration is switched off; only the neutral process settings and the pinned values below reach the tool
     tool_env = {k: v for k, v in os.environ.items() if k in ("HOME", "TMPDIR", "LANG", "LC_ALL", "TERM", "USER", "SSL_CERT_FILE", "SSL_CERT_DIR") and v}
     tool_env.update({"GOFLAGS": "-mod=vendor", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOWORK": "off", "GOENV": "off", "GOPACKAGESDRIVER": "off"})
-    search = GO_DIR + os.pathsep + os.environ.get("PATH", "")
+    search = os.environ.get("PATH", "")
     tool_env["PATH"] = search
     return tool_env, search
 
@@ -90,7 +93,7 @@ def refuse_ignore(tool_env, search):
     """A go.mod `ignore` directive hides packages from `./...`: refuse it, naming the paths."""
     gocmd = shutil.which("go", path=search)
     if not gocmd:
-        fail("the pinned Go is not on the search path: go.mod cannot be read for an ignore directive, so nothing is scanned")
+        fail("Go is not on the search path: go.mod cannot be read for an ignore directive, so nothing is scanned")
     r = subprocess.run([gocmd, "mod", "edit", "-json"], env=tool_env, capture_output=True, text=True)
     if r.returncode != 0:
         fail("go mod edit -json failed (exit %d): go.mod cannot be read, so nothing is scanned" % r.returncode)

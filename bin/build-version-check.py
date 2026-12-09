@@ -12,14 +12,15 @@ import argparse
 import glob
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 
 
-# the build's own toolchain at its fixed install path (checksum-pinned by the scanner installer), never a go found by name; the call gets a closed
-# environment: only these three variables, nothing inherited
-GO_TOOL = "/usr/local/bin/fscache-go/bin/go"  # TEST-SUBST
+# the job's Go (actions/setup-go), found on PATH here because the call gets a closed environment: only these three
+# variables, nothing inherited
+GO_TOOL = shutil.which("go")  # TEST-SUBST
 GO_ENV = {"GOTOOLCHAIN": "local", "GOFLAGS": "", "GOENV": "off"}
 
 
@@ -71,6 +72,8 @@ def extract_binary(apk, dest):
 
 
 def build_info(binary):
+    if GO_TOOL is None:
+        raise Refusal("buildinfo", "cannot run go: none on PATH")
     try:
         r = subprocess.run([GO_TOOL, "version", "-m", binary], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=GO_ENV)
     except OSError as e:

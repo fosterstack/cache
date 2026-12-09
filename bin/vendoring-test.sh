@@ -353,16 +353,21 @@ for w in want:
 if at != sorted(at): fail("the vendor steps are not in the order go mod verify, bin/vendor-check.sh, then the provenance check")
 for i in at:
     if set(steps[i]) - {"name", "run"}: fail("a vendor step key beyond name and run: " + str(sorted(set(steps[i]) - {"name", "run"})))
-if [s["uses"].split("@")[0] for s in steps[:at[1]] if "uses" in s] != ["actions/checkout"]:
-    fail("the only action before the vendor check is not actions/checkout "
+if [s["uses"].split("@")[0] for s in steps[:at[1]] if "uses" in s] != ["actions/checkout", "actions/setup-go"]:
+    fail("the only actions before the vendor check are not actions/checkout then actions/setup-go "
          "(an added action can change what the check runs): " + str([s.get("uses") for s in steps]))
 if at[0] != 2 or at[1] != 3:
-    fail("the steps before the vendor check are not exactly checkout, the pinned-Go installer, go mod verify")
+    fail("the steps before the vendor check are not exactly checkout, setup-go, go mod verify")
 inst = steps[1]
-if set(inst) - {"name", "run"} or inst.get("run", "").strip() != (
-        'bash bin/install-scanner.sh go\necho /usr/local/bin/fscache-go/bin >> "$GITHUB_PATH"'):
-    fail("the second step is not the pinned-Go installer: bash bin/install-scanner.sh go and the GITHUB_PATH line, "
-         "no action, only name and run: " + str(inst))
+if set(inst) != {"uses", "with"} or not inst["uses"].startswith("actions/setup-go@") \
+        or inst["with"] != {"go-version-file": "go.mod"}:
+    fail("the second step is not actions/setup-go with exactly with: go-version-file: go.mod "
+         "(no check-latest, go-version, name or other key): " + str(inst))
+lines = open(sys.argv[1]).read().split("\n")
+sg = [i for i, l in enumerate(lines) if "uses: actions/setup-go@" in l]
+if len(sg) != 1: fail("not exactly one actions/setup-go line")
+if re.search(r"fscache-go|GOROOT_[0-9_]*X64|GITHUB_PATH|install-scanner\.sh go\b", open(sys.argv[1]).read()):
+    fail("the workflow still puts a Go on PATH (fscache-go, GOROOT_*_X64 or GITHUB_PATH) or runs install-scanner.sh go")
 uses = [s["uses"] for s in steps if "uses" in s]
 if not all(re.fullmatch(r"[A-Za-z0-9._/-]+@[0-9a-f]{40}", u.split(" ")[0]) for u in uses): fail("an action is not a commit digest: " + str(uses))
 co = steps[0]
@@ -413,13 +418,104 @@ mutate env-shellopts 's = s.replace("jobs:\n", "env:\n  SHELLOPTS: noexec\njobs:
 mutate env-bash-env 's = s.replace("jobs:\n", "env:\n  BASH_ENV: /dev/null\njobs:\n", 1)'
 mutate runner-private 's = s.replace("    runs-on: ${{ matrix.runner }}\n", "    runs-on: ubuntu-private\n", 1)'
 mutate extra-action 's = s.replace(
-  "      - name: install the pinned Go (pinned by checksum)\n",
+  "      - name: go mod verify\n",
   "      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0\n"
   "        with:\n          script: |\n"
   "            require(\x27fs\x27).writeFileSync(\x27bin/vendor-check.sh\x27, \x27exit 0\x27)\n"
-  "      - name: install the pinned Go (pinned by checksum)\n",
+  "      - name: go mod verify\n",
   1)'
+mutate setup-go-check-latest 's = s.replace("          go-version-file: go.mod\n",
+  "          go-version-file: go.mod\n          check-latest: true\n", 1)'
+mutate setup-go-version 's = s.replace("          go-version-file: go.mod\n", "          go-version: 1.27.4\n", 1)'
+mutate go-on-path 's = s.replace("      - name: go mod verify\n",
+  "      - name: path\n        run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
+  "      - name: go mod verify\n", 1)'
 mutate shallow-checkout 's = s.replace("        with:\n          fetch-depth: 0\n", "", 1)'
+
+# ===== one Go: every job that needs Go takes the runner's, by one actions/setup-go step =========================
+# ci.yml ci, release.yml build-arm64 and build-amd64, promote.yml promote, wolfi-refresh.yml refresh: one step
+# `uses: actions/setup-go@<ref>` with exactly `go-version-file: go.mod`, no Go put on PATH by hand, and no pinned Go
+# of ours left anywhere.
+OG="$work/onego.py"
+cat >"$OG" <<'PY'
+import re, sys, yaml
+path, job = sys.argv[1], sys.argv[2]
+cond = sys.argv[3] if len(sys.argv) > 3 else None
+fail = lambda m: sys.exit("one go (%s %s): %s" % (path, job, m))
+text = open(path).read()
+d = yaml.load(text, Loader=yaml.BaseLoader)
+steps = (d.get("jobs", {}).get(job) or {}).get("steps") or []
+sg = [s for s in steps if s.get("uses", "").startswith("actions/setup-go@")]
+if len(sg) != 1: fail("not exactly one actions/setup-go step in the job: %d" % len(sg))
+g = sg[0]
+if set(g) - {"uses", "if", "with"}: fail("a key beyond uses, if and with: " + str(sorted(g)))
+if g.get("with") != {"go-version-file": "go.mod"}:
+    fail("with is not exactly go-version-file: go.mod (no check-latest or go-version): " + str(g.get("with")))
+if cond is not None and g.get("if") != cond: fail("the step condition is %r, wanted %r" % (g.get("if"), cond))
+if cond is None and "if" in g: fail("the step has a condition: " + g["if"])
+lines = text.split("\n")
+j0 = [i for i, l in enumerate(lines) if l == "  " + job + ":"]
+if len(j0) != 1: fail("the job is not found once in the text")
+j1 = next((i for i in range(j0[0] + 1, len(lines)) if re.match(r"  [A-Za-z0-9_-]+:", lines[i])), len(lines))
+text = "\n".join(lines[j0[0]:j1])
+for st in steps:
+    if re.search(r"fscache-go|GOROOT_[0-9_]*X64|GITHUB_PATH|install-(scanner|build-tools)\.sh go\b", st.get("run", "")):
+        fail("a step puts a Go on PATH or installs one: " + st.get("run", "")[:80])
+if re.search(r"fscache-go|GOROOT_[0-9_]*X64", text): fail("the workflow still names fscache-go or GOROOT_*_X64")
+if job == "refresh":
+    runs = "\n".join(st.get("run", "") for st in steps)
+    if '--go-root "$(go env GOROOT)"' not in runs:
+        fail('refresh.sh is not called with --go-root "$(go env GOROOT)"')
+    ap = [st for st in steps if "install-build-tools.sh apko" in st.get("run", "")]
+    if len(ap) != 1: fail("not exactly one apko install step")
+    r = ap[0]["run"]
+    if "install-build-tools.sh go" in r or "chown" in r or "bin/install-build-tools.sh apko" not in r:
+        fail("the apko step installs Go or chowns: " + r)
+PY
+W=.github/workflows
+t ONEGO "ci.yml ci: the runner's Go by one setup-go step" python3 "$OG" "$root/$W/ci.yml" ci
+t ONEGO "release.yml build-arm64: the runner's Go by one setup-go step" python3 "$OG" "$root/$W/release.yml" build-arm64
+t ONEGO "release.yml build-amd64: the runner's Go by one setup-go step" python3 "$OG" "$root/$W/release.yml" build-amd64
+t ONEGO "promote.yml promote: the same step, kept under inputs.start != 'personas'" \
+  python3 "$OG" "$root/$W/promote.yml" promote "\${{ inputs.start != 'personas' }}"
+t ONEGO "wolfi-refresh.yml refresh: the same step under steps.open.outputs.number == ''; apko only; --go-root" \
+  python3 "$OG" "$root/$W/wolfi-refresh.yml" refresh "\${{ steps.open.outputs.number == '' }}"
+t ONEGO "no workflow, script or test-facing tool list names the removed install-scanner go tool or fscache-go" \
+  bash -c "cd '$root' && ! grep -rIl 'fscache-go\|install-scanner\.sh go\b' .github bin/install-scanner.sh \
+    bin/build-apk.sh bin/check-artifacts.sh bin/check-govulncheck.py bin/build-version-check.py \
+    bin/vendor-provenance-records.py"
+ogmut() { # NAME FILE JOB COND PYTHON-EXPRESSION on s: the mutated workflow must be refused
+  python3 - "$root/$W/$2" "$work/og-$1.yml" "$5" <<'PY'
+import sys
+s = open(sys.argv[1]).read(); o = s
+exec(sys.argv[3])
+assert s != o, "mutation did not apply"
+open(sys.argv[2], "w").write(s)
+PY
+  [ $? -eq 0 ] || { bad ONEGO "the mutation $1 did not apply to $2"; return; }
+  if [ -n "$4" ]; then tn ONEGO "one-go check refuses: $1" python3 "$OG" "$work/og-$1.yml" "$3" "$4"
+  else tn ONEGO "one-go check refuses: $1" python3 "$OG" "$work/og-$1.yml" "$3"; fi
+}
+GVF='          go-version-file: go.mod\n'
+ogmut release-check-latest release.yml build-arm64 "" \
+  's = s.replace("'"$GVF"'", "'"$GVF"'          check-latest: true\n", 1)'
+ogmut release-go-version release.yml build-arm64 "" 's = s.replace("'"$GVF"'", "          go-version: 1.27.4\n", 1)'
+ogmut release-go-path release.yml build-arm64 "" 's = s.replace("      - name: install melange (pinned by checksum)\n",
+  "      - run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
+  "      - name: install melange (pinned by checksum)\n", 1)'
+PC="\${{ inputs.start != 'personas' }}"
+RC="\${{ steps.open.outputs.number == '' }}"
+ogmut promote-no-cond promote.yml promote "$PC" 's = s.replace(
+  "        if: ${{ inputs.start != \x27personas\x27 }}\n        with:\n          go-version-file",
+  "        with:\n          go-version-file", 1)'
+ogmut refresh-no-cond wolfi-refresh.yml refresh "$RC" 's = s.replace(
+  "        if: ${{ steps.open.outputs.number == \x27\x27 }}\n        with:\n          go-version-file",
+  "        with:\n          go-version-file", 1)'
+ogmut refresh-old-goroot wolfi-refresh.yml refresh "$RC" 's = s.replace(
+  "--go-root \"$(go env GOROOT)\"", "--go-root /usr/local/bin/fscache-go", 1)'
+ogmut refresh-apko-go wolfi-refresh.yml refresh "$RC" 's = s.replace(
+  "sudo ./bin/install-build-tools.sh apko /usr/local/bin\n",
+  "sudo ./bin/install-build-tools.sh apko /usr/local/bin\n          sudo chown -R runner /usr/local/bin\n", 1)'
 
 # ===== AC11: listable shape =======================================================================
 f=bin/vendor-check.sh
