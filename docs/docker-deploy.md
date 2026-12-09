@@ -99,7 +99,7 @@ volumes:
   fscache-data:
 ```
 
-Save it as `docker-compose.yml` in a folder of its own. The server reads the certificate and key as user 65532, so that user must be able to read both files. A key that only root can read stops the server at startup. Give both files to that user, then start the server from the folder that holds `docker-compose.yml`:
+Save it as `docker-compose.yml` in a folder of its own. Put your certificate and key on the host as `/etc/fscache/tls/tls.crt` and `/etc/fscache/tls/tls.key`. The server reads the certificate and key as user 65532, so that user must be able to read both files. A key that only root can read stops the server at startup. Give both files to that user, then start the server from the folder that holds `docker-compose.yml`:
 
 ```sh
 sudo chown 65532:65532 /etc/fscache/tls/tls.crt /etc/fscache/tls/tls.key

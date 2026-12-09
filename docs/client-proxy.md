@@ -8,9 +8,9 @@ is the one in your [Gradle setup](gradle.md) or [Maven setup](maven.md).
 If your network sends web traffic through a proxy, decide first how your
 builds should reach the cache. Both routes work; pick one.
 
-- **Straight to the cache.** Right when the cache runs inside your network.
+- **Straight to the cache.** The right choice when the cache runs inside your network.
   Tell the build tool not to use the proxy for the cache's host name.
-- **Through the proxy.** Right when the cache is outside and the proxy is the
+- **Through the proxy.** The right choice when the cache is outside and the proxy is the
   only way out. Give the build tool the proxy's address, and its login if it
   needs one.
 
@@ -89,8 +89,9 @@ does not ask for a login. Keep the cache's host name out of this entry's
 
 ### Straight to the cache
 
-Keep the `<proxy>` entry and add the cache's host name to its
-`<nonProxyHosts>`:
+If your `settings.xml` has no `<proxy>` entry, you need nothing here: Maven
+already goes straight to the cache. Otherwise keep the `<proxy>` entry and add
+the cache's host name to its `<nonProxyHosts>`:
 
 ```xml
       <nonProxyHosts>cache.example.com|localhost</nonProxyHosts>

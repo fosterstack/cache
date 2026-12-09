@@ -69,7 +69,7 @@ FSCACHE_ADDR=127.0.0.1:8080 "${BIN}" &       # listens on this machine only
 curl -fsS localhost:8080/healthz             # -> ok
 ```
 
-To serve other machines, change two settings. Set `FSCACHE_ADDR=:8080`, so the server listens on every network interface and not on 127.0.0.1 alone. Set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` too, with a password you choose, so only builds that know them can use the cache. Set all three the way `FSCACHE_ADDR` is set above: in front of the binary on its command line, or as `Environment=` lines in the systemd unit below. [One-command Docker deploy](docker-deploy.md) says more about both settings.
+To serve other machines, change two settings. Set `FSCACHE_ADDR=:8080`, so the server listens on every network interface and not on 127.0.0.1 alone. Set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` too, with a password you choose, so only builds that know them can use the cache. Set all three the way `FSCACHE_ADDR` is set above: in front of the binary on its command line, or as `Environment=` lines in the systemd unit below. [One-command Docker deploy](docker-deploy.md) says more about these settings.
 
 `BIN` carries through this section and the next. The systemd unit names its binary itself, so for the FIPS build you edit its `ExecStart`.
 

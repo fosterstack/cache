@@ -165,7 +165,7 @@ The port is open to this machine only. To serve other machines, publish the port
 
 - The server makes no outbound network calls. Normal operation needs only the traffic of your own build tools.
 - Updates are a manual import: there is no automatic update check. To update, repeat this page for the new version. Follow new releases and security advisories through whatever channel your environment allows, such as the GitHub releases feed.
-- If whoever reviews your security wants our vulnerability (CVE) status inside the gap, bring the release's three VEX files across with the binary: `fosterstack-cache.openvex.json`, `fosterstack-cache-vX.Y.Z.inspector-filters.json` and `fosterstack-cache-vX.Y.Z.csaf.json`. Bring [Scanning FosterStack in your compliance pipeline](scanning.md) too: it says which scanner reads which file.
+- If whoever reviews your security wants our vulnerability (CVE) status inside the gap, bring the release's three VEX files across with the binary. A VEX file says, for each known CVE, whether it affects FosterStack Cache. The three files are `fosterstack-cache.openvex.json`, `fosterstack-cache-vX.Y.Z.inspector-filters.json` and `fosterstack-cache-vX.Y.Z.csaf.json`. Bring [Scanning FosterStack in your compliance pipeline](scanning.md) too: it says which scanner reads which file.
 
 ## FIPS build note
 

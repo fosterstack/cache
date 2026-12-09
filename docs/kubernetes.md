@@ -5,7 +5,8 @@ page gives you plain manifests to run it: a Secret, a PersistentVolumeClaim, a
 Deployment and a Service. Everyone needs these four manifests. The rest of the
 page is optional: read the parts that match your setup.
 
-Copy the four blocks below into one file, `fscache.yaml`, with a line that
+Copy the four manifest blocks, under the headings Secret, PersistentVolumeClaim,
+Deployment and Service below, into one file, `fscache.yaml`, with a line that
 holds only `---` between one block and the next. Replace `vX.Y.Z` in the
 Deployment with the version you run; the
 [releases page](https://github.com/fosterstack/cache/releases) lists the
@@ -530,7 +531,7 @@ The four manifests (Secret, PersistentVolumeClaim, Deployment and Service) refer
 
 To check the image is the one we signed before it goes into a cluster, see [Verify a release](verify-release.md).
 
-To make your cluster require our signature at admission, start from this Kyverno policy (Kyverno is a policy engine for Kubernetes). Put the contents of [`release.rsa.pub`](verify-key.md) in place of the placeholder line: every line of the file, `BEGIN` and `END` lines included, indented like the placeholder.
+To make your cluster require our signature at admission, start from this Kyverno policy (Kyverno is a policy engine for Kubernetes). `release.rsa.pub` is our release public key; [Check the release key](verify-key.md) says how to get it. Put its contents in place of the placeholder line: every line of the file, `BEGIN` and `END` lines included, indented like the placeholder.
 
 ```yaml
 apiVersion: kyverno.io/v1
