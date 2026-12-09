@@ -394,6 +394,38 @@ Authorization: --- Token Redacted ---
 got = P.google_packages(log)
 check("Google's package count is read from the AnalyzePackages request it was sent", [p["package"] for p in got] == ["tzdata", "stdlib"], got)
 check("a log with no request body gives no packages (did not run)", P.google_packages("==== request start ====\nnothing") == [], "")
+import json as _gj
+def _req(body):
+    return "==== request start ====\n== body start ==\n" + body + "\n== body end ==\n==== request end ====\n"
+_loc = [{"path": "/usr/lib/x"}]
+_nested = _gj.dumps({"packages": [{"package": "libx", "version": "1", "fileLocation": _loc},
+                                  {"package": "liby", "version": "2"}], "resourceUri": "x"})
+got = P.google_packages(_req(_nested))
+check("a package carrying a nested array (fileLocation) does not lose the body; both packages come back, field intact",
+      [p.get("package") for p in got] == ["libx", "liby"] and got[0].get("fileLocation") == _loc, got)
+got = P.google_packages(_req('{"packages": [{"package": "a"}]}')
+                        + _req('{"packages": [{"package": "b"}, {"package": "c"}]}'))
+check("two request bodies in one log give the packages of both, in order",
+      [p.get("package") for p in got] == ["a", "b", "c"], got)
+got = P.google_packages(_req("this is not json {") + _req('{"packages": [{"package": "ok"}]}'))
+check("a body that is not JSON is skipped and a later good body is still read",
+      [p.get("package") for p in got] == ["ok"], got)
+_resp = "---- response start ----\n-- body start --\n" + '{"packages": [{"package": "resp"}]}' + "\n-- body end --\n"
+got = P.google_packages(_req('{"packages": [{"package": "req"}]}') + _resp)
+check("a response body holding a packages list is not read", [p.get("package") for p in got] == ["req"], got)
+got = P.google_packages('{"packages": [{"package": "loose"}]}\n' + _resp)
+check("a packages key outside any request body markers is not read", got == [], got)
+_pp = {"packages": [{"package": "p1", "fileLocation": _loc}, {"package": "p2"}]}
+got = P.google_packages(_req(_gj.dumps(_pp, indent=4)))
+check("a multi-line pretty-printed request body is read", [p.get("package") for p in got] == ["p1", "p2"], got)
+_mix = {"packages": [{"version": "1"}, "str", 7, None, {"package": ""}, {"package": "keep"}]}
+got = P.google_packages(_req(_gj.dumps(_mix)))
+check("entries without a package name and non-object entries are dropped",
+      [p.get("package") for p in got] == ["keep"], got)
+got = P.google_packages(_req("[1, 2]") + _req('{"resourceUri": "x"}') + _req('{"packages": "no"}')
+                        + _req('{"packages": [{"package": "z"}]}'))
+check("a body that is not an object or has no packages list is skipped without failing the others",
+      [p.get("package") for p in got] == ["z"], got)
 
 # --- 0600 option A (PR 2a): each scanner's own severity, fixed version and aliases travel in the verdict, per scanner, and a field the
 # scanner does not report is ABSENT, never guessed. Shapes follow the vendors' documented schemas (CycloneDX 1.4+ ratings/references/

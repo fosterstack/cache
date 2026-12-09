@@ -282,14 +282,22 @@ def read_google(d):
 
 def google_packages(log_text):
     """The packages gcloud extracted locally and sent to on-demand scanning, read from the AnalyzePackages
-    request bodies in its --log-http output (the scan answer itself carries no package list)."""
-    pkgs = []
-    for m in re.finditer(r'"packages"\s*:\s*(\[.*?\])\s*[,}]', log_text, re.S):
-        try:
-            got = json.loads(m.group(1))
-        except ValueError:
-            continue
-        pkgs += [p for p in got if isinstance(p, dict) and p.get("package")]
+    request bodies in its --log-http output (the scan answer itself carries no package list). A request body
+    sits between the lines `== body start ==` and `== body end ==`; response bodies use `--` and are not read."""
+    pkgs, body = [], None
+    for line in log_text.splitlines():
+        if line.strip() == "== body start ==":
+            body = []
+        elif line.strip() == "== body end ==" and body is not None:
+            try:
+                got = json.loads("\n".join(body)).get("packages")
+            except (ValueError, AttributeError):
+                got = None
+            if isinstance(got, list):
+                pkgs += [p for p in got if isinstance(p, dict) and p.get("package")]
+            body = None
+        elif body is not None:
+            body.append(line)
     return pkgs
 
 
