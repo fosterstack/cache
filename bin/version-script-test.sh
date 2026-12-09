@@ -61,12 +61,11 @@ mkrepo() {
   rm -f "$d/VERSION"; if [ "$3" != NONE ]; then printf -- "$3" > "$d/VERSION"; fi
 }
 # run SCRIPT DIR [ENV...]: stdout to $work/out, stderr to $work/err, exit status returned
-run() { local s=$1 d=$2
-shift 2
-( cd "$d" \
-  && env -u GITHUB_REF_NAME -u GITHUB_REF_TYPE -u GITHUB_EVENT_NAME "$@" bash "$s" > "$work/out" 2> "$work/err" ) \
-  && return 0 \
-  || return $?
+run() {
+  local s=$1 d=$2
+  shift 2
+  ( cd "$d" \
+    && env -u GITHUB_REF_NAME -u GITHUB_REF_TYPE -u GITHUB_EVENT_NAME "$@" bash "$s" > "$work/out" 2> "$work/err" )
 }
 # v2 SCRIPT: all V2 checks against SCRIPT, printing one line per failed check (empty output means all hold)
 v2() {
