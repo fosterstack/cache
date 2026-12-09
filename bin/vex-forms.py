@@ -7,7 +7,7 @@ network, no cloud call, no clock; the same inputs give the same bytes (AC7).
     scope of a not_affected or fixed statement that names a package, by CVE, image digests and package (and version
     where the statement gives one). A statement that names no package has no rule, so the same CVE in another package
     is never hidden.
-  - a CSAF 2.0 VEX file (csaf_vex) in the shape `gcloud artifacts vulnerabilities load-vex` reads, with every other
+  - a CSAF 2.0 VEX file (csaf_vex) in the shape `gcloud artifacts vulnerabilities load-vex` reads, with every
     statement, each with its own scope.
 Both files leave out a Go standard library version the build does not ship (build/melange.yaml; named on stderr); the
 OpenVEX file keeps it. Our own pipeline filters against the OpenVEX file itself; these files are for customers.
@@ -16,6 +16,8 @@ The digest file's shape and key set are checked here, and nothing else: that the
 the release workflow's check. Anything else is refused, naming the key path or the value, before a file is written.
 """
 import argparse, importlib.util, json, os, re, sys, urllib.parse
+
+import yaml
 
 # the gate's superseded(): the one reading of which statement a later one replaces
 _spec = importlib.util.spec_from_file_location(
@@ -31,27 +33,6 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 CSAF_STATUS = {"not_affected": "known_not_affected", "fixed": "fixed", "affected": "known_affected",
                "under_investigation": "under_investigation"}
 SUPPRESSIBLE = ("not_affected", "fixed")
-class _Obj(dict):
-    """A JSON object that remembers the keys its file repeated (json.load keeps the last of two and says nothing)."""
-    repeated = ()
-
-
-def _pairs(pairs):
-    d, rep = _Obj(), []
-    for k, v in pairs:
-        if k in d:
-            rep.append(k)
-        d[k] = v
-    d.repeated = tuple(rep)
-    return d
-
-
-def _refuse_repeats(obj, path=()):
-    if isinstance(obj, dict):
-        for k in getattr(obj, "repeated", ()):
-            raise ValueError("digest file: key %s is repeated" % ".".join(path + (k,)))
-        for k, v in obj.items():
-            _refuse_repeats(v, path + (k,))
 
 
 def _exact_keys(obj, keys, path):
@@ -63,13 +44,13 @@ def _exact_keys(obj, keys, path):
     for k in keys:
         if k not in obj:
             raise ValueError("digest file: key %s%s is missing" % (pre, k))
-    for k in sorted(set(obj) - set(keys)):
-        raise ValueError("digest file: key %s%s is not allowed (only %s)" % (pre, k, ", ".join(keys)))
+    extra = sorted(set(obj) - set(keys))
+    if extra:
+        raise ValueError("digest file: key %s%s is not allowed (only %s)" % (pre, extra[0], ", ".join(keys)))
 
 
 def check_images(images):
     """Raises ValueError naming the key path or the value at fault in the digest file's shape and key set."""
-    _refuse_repeats(images)
     _exact_keys(images, VARIANTS, ())
     seen = {}
     for v in VARIANTS:
@@ -88,10 +69,10 @@ def check_images(images):
 
 
 def read_images(path):
-    """The digest file, parsed with every repeated key kept visible, then shape-checked."""
+    """The digest file, parsed and shape-checked."""
     try:
         with open(path, encoding="utf-8") as fh:
-            images = json.load(fh, object_pairs_hook=_pairs)
+            images = json.load(fh)
     except (OSError, ValueError) as e:                 # ValueError: invalid JSON or invalid UTF-8
         raise ValueError("digest file %s is not readable JSON: %s" % (path, e))
     check_images(images)
@@ -135,12 +116,6 @@ def _purl_of(component, cve):
     return purls.pop()
 
 
-# Our image as the gate, panel and rescan recognise it: repository_url first and unencoded, an optional @digest.
-# "pkg:oci/cache@sha256:ab?repository_url=ghcr.io/fosterstack/cache" matches;
-# "pkg:oci/cache?arch=amd64&repository_url=ghcr.io/fosterstack/cache" does not
-RAW_OURS = re.compile(r"pkg:oci/cache(?:@[^?#]*)?\?repository_url=" + re.escape(REPO) + r"(?:&|$|#)")
-
-
 def _qualifiers(pid, qs, cve):
     """(variant|None, arch|None) of a product's query, read RAW (no percent-decoding) with the grammar of the gate's
     scope_of: key=value parts with a non-blank value, only repository_url, variant and arch, each once, variant
@@ -159,8 +134,7 @@ def _qualifiers(pid, qs, cve):
 
 # "https://go.dev/dl/go1.27.2.linux-amd64.tar.gz" matches, group 1 being the version;
 # "https://go.dev/dl/go1.27.linux-amd64.tar.gz" does not
-# (g[o] keeps the bare word out of a text search)
-GO_URI = r"https://go\.dev/dl/g[o](\d+\.\d+\.\d+)\.linux-\w+\.tar\.gz"
+GO_URI = r"https://go\.dev/dl/go(\d+\.\d+\.\d+)\.linux-\w+\.tar\.gz"
 # Inspector's filter has no ecosystem, so only these purls are read (a namespace on a generic one would widen to
 # every package of that name):
 # "pkg:generic/busybox@1.37.0" matches; "pkg:generic/acme/busybox" does not
@@ -168,31 +142,22 @@ GENERIC = r"pkg:generic/([^/@?#]+)(?:@([^?#]+))?"
 # a Go module by its full path, which Inspector and the SBOMs name it by: "pkg:golang/github.com/a/b@v1.0.0" matches;
 # "pkg:golang/b@v1.0.0" does not
 GO_MODULE = r"pkg:golang/([^/@?#]+(?:/[^/@?#]+)+)(?:@([^?#]+))?"
-# the Go standard library, a plain version: "pkg:golang/stdlib@1.27.2" matches; "pkg:golang/stdlib@go1.27.2" does not
-GO_STDLIB = r"pkg:golang/(stdlib)@(?!go|v)([^/@?#%]+)"
-_go_version = []                                         # the build's Go, read once per run
-_left_out = set()                                        # (CVE, product, subcomponent) named on stderr: once per run
+STDLIB = "pkg:golang/stdlib@"
 
 
 def _build_go_version():
     """The one Go version build/melange.yaml fetches from go.dev."""
-    if _go_version:
-        return _go_version[0]
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "build", "melange.yaml")
-    found = set()
     with open(path, encoding="utf-8") as fh:
-        for line in fh:
-            key, _, uri = line.strip().partition(": ")
-            uri = uri.partition(" #")[0].strip()         # a YAML trailing comment
-            if len(uri) > 1 and uri[0] == uri[-1] and uri[0] in "'\"":
-                uri = uri[1:-1]
-            m = key == "uri" and re.fullmatch(GO_URI, uri)
-            if m:
-                found.add(m.group(1))
+        recipe = yaml.safe_load(fh)
+    found = set()
+    for step in recipe["pipeline"]:
+        m = re.fullmatch(GO_URI, str((step.get("with") or {}).get("uri")))
+        if m:
+            found.add(m.group(1))
     if len(found) != 1:
         raise ValueError("build/melange.yaml names %d Go versions, not one" % len(found))
-    _go_version.append(found.pop())
-    return _go_version[0]
+    return found.pop()
 
 
 def _product_digests(prod, statement, digests, meta):
@@ -212,7 +177,7 @@ def _product_digests(prod, statement, digests, meta):
     # an empty fragment is a subpath too: the other readers refuse it
     if subpath or "#" in pid or (at and not version) or "@" in version:
         raise ValueError("%s: product %s has a part these forms cannot represent" % (cve, pid))
-    if not RAW_OURS.match(pid):                          # the other readers would ignore it, so these forms must too
+    if name != "cache" or qs.split("&")[0] != "repository_url=" + REPO:
         raise ValueError("%s: product %s names our image in a form the other readers do not recognise "
                          "(repository_url first, unencoded)" % (cve, pid))
     variant, arch = _qualifiers(pid, qs, cve)
@@ -234,30 +199,34 @@ def _go_module(sid):
     return pm
 
 
-def _subcomponent(sub, cve, pid):
+def _stdlib(sid, cve, pid, go):
+    """(name, version) of a Go standard library subcomponent, or None for a version the build does not ship."""
+    version = sid[len(STDLIB):]
+    if not version or version.startswith(("go", "v")) or any(c in version for c in "/@?#%"):
+        raise ValueError("%s: subcomponent %r cannot be represented" % (cve, sid))
+    if version != go:                                    # the images ship one Go
+        sys.stderr.write("vex-forms: left out %s: %s of %s is not the Go the build ships (go%s)\n"
+                         % (cve, sid, pid, go))
+        return None
+    return "stdlib", "go" + version                      # scanners write go1.27.2 for the stdlib's 1.27.2
+
+
+def _subcomponent(sub, cve, pid, go):
     """(name, version) of one subcomponent, or None for a Go standard library version the build does not ship."""
     sid = _purl_of(sub, cve)
+    if sid.startswith(STDLIB):
+        return _stdlib(sid, cve, pid, go)
     pm = re.fullmatch(GENERIC, sid) or _go_module(sid)
-    stdlib = not pm
-    pm = pm or re.fullmatch(GO_STDLIB, sid)
     if not pm:
         raise ValueError("%s: subcomponent %r cannot be represented" % (cve, sub.get("@id")))
     name, ver = urllib.parse.unquote(pm.group(1)), urllib.parse.unquote(pm.group(2) or "")
     # a delimiter only percent-encoded (busybox%401.37.0, github.com%2Fjwt%2Fx) would name another package decoded
     if name.count("/") != pm.group(1).count("/") or any(c in name for c in "@?#") or any(c in ver for c in "/?#"):
         raise ValueError("%s: subcomponent %r hides a purl delimiter in a percent escape" % (cve, sub.get("@id")))
-    if not stdlib:
-        return name, ver
-    if ver != _build_go_version():                       # the images ship one Go
-        if (cve, pid, sid) not in _left_out:
-            _left_out.add((cve, pid, sid))
-            sys.stderr.write("vex-forms: left out %s: %s of %s is not the Go the build ships (go%s)\n"
-                             % (cve, sid, pid, _build_go_version()))
-        return None
-    return name, "go%s" % ver                            # scanners write go1.27.2 for the stdlib's 1.27.2
+    return name, ver
 
 
-def _scopes(statement, digests, meta=None):
+def _scopes(statement, digests, meta, go):
     """[(digests, package)] a statement covers: each product that is an image of this repository, with each of its
     subcomponents as a package (name, version), or None for the whole image. `meta` maps each digest to
     (variant, platform|None); a product scoped by variant or arch needs it."""
@@ -271,7 +240,7 @@ def _scopes(statement, digests, meta=None):
         if not subs:
             out.append((ds, None))
         for sub in subs:
-            pkg = _subcomponent(sub, _cve(statement), pid)
+            pkg = _subcomponent(sub, _cve(statement), pid, go)
             if pkg:
                 out.append((ds, pkg))
     return out
@@ -325,12 +294,12 @@ def _live(vex):
     return dict(vex, statements=live)
 
 
-def _check_conflicts(vex, digests, meta=None):
+def _check_conflicts(statements, scopes):
     """A suppressible and a non-suppressible statement of one CVE that cover the same image and package contradict
     each other: generation stops, so an affected product is never suppressed."""
     by = {}
-    for st in vex["statements"]:
-        for ds, pkg in _scopes(st, digests, meta):
+    for st, scope in zip(statements, scopes):
+        for ds, pkg in scope:
             for d in ds:
                 by.setdefault((_cve(st), d), []).append((_status(st) in SUPPRESSIBLE, pkg))
 
@@ -346,13 +315,13 @@ def _check_conflicts(vex, digests, meta=None):
 POINTER = ". The full statement, with its scope, is in the CSAF file."
 
 
-def inspector(vex, digests, meta, version):
+def inspector(statements, scopes, version):
     filters = []
-    for st in vex["statements"]:
+    for st, scope in zip(statements, scopes):
         if _status(st) not in SUPPRESSIBLE:
             continue
         cve = _cve(st)
-        for ds, pkg in _scopes(st, digests, meta):
+        for ds, pkg in scope:
             if not ds or pkg is None:                    # Inspector cannot narrow a rule to an unnamed package
                 continue
             crit = {"vulnerabilityId": [{"comparison": "EQUALS", "value": cve}],
@@ -387,12 +356,12 @@ def _csaf_header(vex, version):
     }
 
 
-def _csaf_ids(st, digests, meta, pid, components, relationships):
+def _csaf_ids(scope, pid, components, relationships):
     """The product ids a statement names: an image product for a whole-image statement, else a "package inside the
     image" relationship. Google's loader reads branch products only, so it never applies a package-scoped statement
     (the safe direction)."""
     out = []
-    for ds, pkg in _scopes(st, digests, meta):
+    for ds, pkg in scope:
         for d in ds:
             if pkg is None:
                 out.append(pid[d])
@@ -416,11 +385,11 @@ def _csaf_vulnerability(st, these):
     if note:                                           # Google's loader reads the title too
         v["notes"] = [{"category": "description", "title": "%s: %s" % (_cve(st), st["status"]), "text": note}]
     if st["status"] == "affected" and st.get("action_statement"):
-        v["remediations"] = [{"category": "vendor_fix", "details": st["action_statement"], "product_ids": list(these)}]
+        v["remediations"] = [{"category": "none_available", "details": st["action_statement"], "product_ids": list(these)}]
     return v
 
 
-def csaf(vex, found, digests, meta, version):
+def csaf(vex, scopes, found, version):
     """CSAF 2.0 VEX in the shape Google's loader reads (gcloud vex_util: product_tree.branches, one per image, named by
     the image path)."""
     branches, pid = [], {}
@@ -430,8 +399,8 @@ def csaf(vex, found, digests, meta, version):
             "name": "%s@%s (%s%s)" % (REPO, d, v, "" if plat is None else ", " + plat), "product_id": pid[d],
             "product_identification_helper": {"purl": "pkg:oci/cache@%s?repository_url=%s" % (d, REPO)}}})
     components, relationships, vulns = {}, {}, []
-    for st in vex["statements"]:
-        these = _csaf_ids(st, digests, meta, pid, components, relationships)
+    for st, scope in zip(vex["statements"], scopes):
+        these = _csaf_ids(scope, pid, components, relationships)
         if these:                                      # else not about an image of this release
             vulns.append(_csaf_vulnerability(st, these))
     tree = {"branches": branches}
@@ -460,10 +429,13 @@ def main(argv=None):
         digests = [d for _, _, d in found]
         meta = {d: (v, plat) for v, plat, d in found}
         vex = _live(vex)
-        _check_conflicts(vex, digests, meta)
-        forms = [(base + ".inspector-filters.json", json.dumps(inspector(vex, digests, meta, a.version), indent=1)),
-                 (base + ".csaf.json", json.dumps(csaf(vex, found, digests, meta, a.version), indent=1))]
-    except (OSError, ValueError) as e:
+        go = _build_go_version()
+        scopes = [_scopes(st, digests, meta, go) for st in vex["statements"]]
+        _check_conflicts(vex["statements"], scopes)
+        forms = [(base + ".inspector-filters.json",
+                  json.dumps(inspector(vex["statements"], scopes, a.version), indent=1)),
+                 (base + ".csaf.json", json.dumps(csaf(vex, scopes, found, a.version), indent=1))]
+    except (OSError, ValueError, yaml.YAMLError) as e:
         print("vex-forms: refused, nothing written: %s" % e, file=sys.stderr)
         return 1
     for path, text in forms:
