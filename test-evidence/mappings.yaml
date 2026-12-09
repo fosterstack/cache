@@ -566,6 +566,9 @@ mappings:
   - ac: REQ-REL-009-AC8
     evidence:
       - { type: shell-test, ref: "bin/tag-sign-test.sh" }
+  - ac: REQ-REL-009-AC13
+    evidence:
+      - { type: shell-test, ref: "bin/tag-sign-test.sh" }
   - ac: REQ-REL-009-AC5
     evidence:
       - { type: shell-test, ref: "bin/chain-no-keyless-tag-test.sh" }

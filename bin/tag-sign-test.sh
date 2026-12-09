@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-009-AC5, REQ-REL-009-AC8, REQ-REL-018-AC8, REQ-REL-018-AC14
+# proves: REQ-REL-009-AC5, REQ-REL-009-AC8, REQ-REL-009-AC13, REQ-REL-018-AC8, REQ-REL-018-AC14
 # bin/tag-sign.py: the two offline halves of signing a patch tag with the one release KMS key (the signing job of
 # release.yml,
 # the hotfix start of REQ-REL-018). bin/tag-sign-prepare.sh TAG COMMIT runs `prepare` (its time is the clock's, its
