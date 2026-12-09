@@ -1148,6 +1148,8 @@ want_rc "AC5 no suite name is a named refusal (exit 2)" 2 check-acceptance.sh --
 want_rc "AC5 --out is an unknown argument now: refused (exit 2)" 2 \
   check-acceptance.sh gradle --digests digests.json --images images --out out
 want_rc "AC5 a missing image directory is a named refusal (exit 2)" 2 check-acceptance.sh gradle --digests digests.json --images /nonexistent
+# the trap's cleanup stops the acceptance servers, so the script exists in the throw-away tree from the first run on
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/acceptance-serve.sh"
 rm -rf "$work/keep-p"; cp -R "$fx/images/production" "$work/keep-p"; rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" other > /dev/null
 want_fail "AC5 F1 a valid OCI layout that is not Build's production image (digests.json intact) is refused naming the image before the suite or docker" image-production check-acceptance.sh gradle --digests digests.json --images images
 if ! grep -q '^docker' "$work/log"; then ok "AC5 F1 nothing was loaded behind the refused production layout"; else bad "AC5 F1 docker ran: $(head -2 "$work/log" | tr '\n' '|')"; fi
@@ -1716,5 +1718,81 @@ if grep -qF "ls $bl_ && echo BLOBS_OK" "$pf_" \
 else
   bad "promote.yml: kubectl debug check does not require the blob listing to pass or still runs true"
 fi
+# check-acceptance.sh: one trap (a function named cleanup, set once), a plain run of the gradle and maven main scripts
+# (no results line collected from them: only the capped, egress and k8s scripts write one), few comment lines
+ca_="$root/bin/check-acceptance.sh"
+ca_traps_=$(grep -cE '^[[:space:]]*trap ' "$ca_" || true)
+if [ "$ca_traps_" = 1 ] && grep -qE '^trap cleanup EXIT$' "$ca_"; then
+  ok "check-acceptance.sh: exactly one trap, trap cleanup EXIT"
+else
+  bad "check-acceptance.sh: $ca_traps_ trap lines, wanted exactly one: trap cleanup EXIT"
+fi
+ca_set_=$(grep -nE '^trap cleanup EXIT$' "$ca_" | cut -d: -f1); ca_mk_=$(grep -nE '^tmp=\$\(mktemp -d\)$' "$ca_" | cut -d: -f1)
+if [ -n "$ca_set_" ] && [ -n "$ca_mk_" ] && [ "$ca_set_" -le $((ca_mk_ + 7)) ] && [ "$ca_set_" -gt "$ca_mk_" ] \
+  && sed -n "$ca_mk_,${ca_set_}p" "$ca_" | grep -qF 'cleanup() {'; then
+  ok "check-acceptance.sh: cleanup is defined and trapped right after the tmp dir is made"
+else
+  bad "check-acceptance.sh: cleanup is not defined and trapped right after the tmp dir (mktemp line ${ca_mk_:-none}, trap line ${ca_set_:-none})"
+fi
+ca_main_=$(grep -v '^[[:space:]]*#' "$ca_" | grep -cE 'GITHUB_OUTPUT="\$tmp/output"[^|]*bash bin/acceptance-(gradle|maven)\.sh' || true)
+ca_plain_=$(grep -cE 'bash bin/acceptance-(gradle|maven)\.sh \|\| fail "the (gradle|maven) suite script failed against \$d"' "$ca_" || true)
+ca_out_=$(grep -v '^[[:space:]]*#' "$ca_" | grep -c 'GITHUB_OUTPUT=' || true)
+if [ "$ca_main_" = 0 ] && [ "$ca_plain_" = 2 ] && [ "$ca_out_" = 4 ]; then
+  ok "check-acceptance.sh: the gradle and maven main scripts run plainly; results come from the 4 capped, egress and k8s runs"
+else
+  bad "check-acceptance.sh: $ca_main_ main scripts with GITHUB_OUTPUT, $ca_plain_ plain runs (wanted 2), $ca_out_ GITHUB_OUTPUT= (wanted 4)"
+fi
+ca_cm_=$(tail -n +2 "$ca_" | grep -cE '^[[:space:]]*#' || true)   # the shebang line is not a comment
+if [ "$ca_cm_" -le 9 ]; then ok "check-acceptance.sh: at most 9 comment-only lines ($ca_cm_)"; else bad "check-acceptance.sh: $ca_cm_ comment-only lines, wanted at most 9"; fi
+# promote.yml (parsed): the job has no timeout-minutes, the workflow no run-name; the running-runs query keeps the commit sha
+# (head_sha), the debug step has no trap and no docker debug, the bump step's env var is RELEASED, the start input and the App
+# token step carry the exact words, no step traces or prints a token, the identity file is removed whatever way the job ends
+if python3 - "$pf_" > "$work/promote-yml.out" 2>&1 <<'PY'
+import re, sys, yaml
+text = open(sys.argv[1]).read()
+d = yaml.safe_load(text)
+job = d["jobs"]["promote"]
+steps = job["steps"]
+bad = []
+if "timeout-minutes" in job: bad.append("the job has timeout-minutes")
+if "run-name" in d: bad.append("the workflow has a run-name")
+want = ("minor/major: cut release/vX.Y from develop and bump develop's VERSION; personas: rerun the personas on a release "
+        "branch; main: retest a release branch and delete old CI tags")
+got = d[True]["workflow_dispatch"]["inputs"]["start"]["description"] if True in d else d["on"]["workflow_dispatch"]["inputs"]["start"]["description"]
+if " ".join(got.split()) != want: bad.append("the start description is %r" % got)
+byid = {s.get("id"): s for s in steps if s.get("id")}
+if byid.get("app-token", {}).get("name") != "mint the App token that pushes the release branch and opens the bump pull request":
+    bad.append("the app-token step is named %r" % byid.get("app-token", {}).get("name"))
+clean = next(s for s in steps if "delete the CI tags" in (s.get("name") or ""))["run"]
+if ".head_sha" not in clean or "display_title" in clean or "ltrimstr(\"Promote \")" in clean:
+    bad.append("the cleanup step does not read .head_sha alone for the runs in flight")
+if re.search(r"\(read from its run name\)", text): bad.append("a comment still says (read from its run name)")
+if re.search(r"^\s*trap\b", text, re.M) or "docker debug" in text or "not run: README docker debug" in text:
+    bad.append("promote.yml still has a trap or docker debug")
+bump = next(s for s in steps if "bumps develop's VERSION" in (s.get("name") or ""))
+if "VERSION" in bump["env"] or bump["env"].get("RELEASED") != "${{ steps.plan.outputs.version }}":
+    bad.append("the bump step env is %r, wanted RELEASED and no VERSION" % sorted(bump["env"]))
+if "$VERSION" in bump["run"] or "${VERSION}" in bump["run"] or "from ${RELEASED} to ${next}" not in bump["run"]:
+    bad.append("the bump step still reads VERSION or lost 'from <old> to <next>'")
+for s in steps:
+    r = s.get("run") or ""
+    if re.search(r"set\s+-\S*x|set\s+-o\s+xtrace|xtrace", r): bad.append("step %r traces (set -x)" % s.get("name"))
+    for line in r.splitlines():
+        if re.search(r"\becho\b|\bprintf\b", line) and re.search(r"GH_TOKEN|steps\.app-token|\.outputs\.token", line):
+            bad.append("step %r prints a token: %s" % (s.get("name"), line.strip()))
+    for k, v in (s.get("env") or {}).items():
+        if "steps.app-token.outputs.token" in str(v) and k != "GH_TOKEN": bad.append("step %r puts the App token in %s" % (s.get("name"), k))
+rm = next(s for s in steps if "--remove-identity" in (s.get("run") or ""))
+if not str(rm.get("if", "")).replace("${{", "").strip().startswith("always()"):
+    bad.append("the identity removal step's if does not begin with always(): %r" % rm.get("if"))
+comments = sum(1 for l in text.splitlines() if l.strip().startswith("#"))
+if comments > 23: bad.append("%d comment-only lines, wanted at most 23" % comments)
+for c in ("the four acceptance suites", "release/vX.Y at the promoted commit", "a rerun after the bump", "a rerun finds what"):
+    if c in text: bad.append("a deleted comment is still there: %s" % c)
+if text.startswith("name: Promote\n\n# Promotion of the develop"): bad.append("the intro comment is still there")
+print("\n".join(bad)); sys.exit(1 if bad else 0)
+PY
+then ok "promote.yml: no timeout-minutes or run-name, head_sha for runs in flight, no trap or docker debug, RELEASED, exact words, no set -x or printed token, always() removal, <= 23 comments"
+else bad "promote.yml: $(tr '\n' '|' < "$work/promote-yml.out")"; fi
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

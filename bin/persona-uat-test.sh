@@ -2594,7 +2594,7 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("persona_uat_under_test", sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 F = "persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: BadRequestError HTTP 400"
-D = "persona-uat-provider-detail: request_id=req_x error_type=invalid_request_error messages=3 chars=1234 max_tokens=16000"
+D = "persona-uat-provider-detail: request_id=req_x error_type=invalid_request_error max_tokens=16000"
 M = "persona-uat-provider-message: "
 B = ": BadRequestError HTTP 400 " + D.partition(": ")[2]
 r = m.provider_reason("%s\n%s\n%sprompt is too long\npersona-uat-provider: BadRequestError: refused\n" % (F, D, M))

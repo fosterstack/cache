@@ -28,7 +28,12 @@ done
 [ -n "$digests" ] && [ -n "$images" ] || usage "missing argument"
 [ -d "$images" ] || usage "the image directory $images does not exist"
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT   # until the suite's own cleanup below replaces it
+cleanup() {
+  [ ! -f "$tmp/extensions.xml" ] || cp "$tmp/extensions.xml" bench/maven-sample/.mvn/extensions.xml
+  bash bin/acceptance-serve.sh gradle stop
+  rm -rf "$tmp"
+}
+trap cleanup EXIT
 # the image is the one Build recorded, bound to the digest list before anything is loaded or run (REQ-SUP-001-AC39)
 python3 bin/check-bind.py --digests "$digests" --images "$images" || exit 1
 d=$(jq -r '."image-production"' "$digests")
@@ -42,12 +47,6 @@ ref=$(sed -n 's/^Loaded image: //p; s/^Loaded image ID: //p' <<< "$loaded" | tai
 [ -n "$ref" ] || fail "docker load named no image for the production candidate"
 # serve takes the image by its ID, never by a tag (REQ-SUP-001-AC42)
 ref=$(docker image inspect --format '{{.Id}}' "$ref") || fail "docker could not inspect the loaded production candidate"
-cleanup() {
-  [ ! -f "$tmp/extensions.xml" ] || cp "$tmp/extensions.xml" bench/maven-sample/.mvn/extensions.xml
-  bash bin/acceptance-serve.sh gradle stop
-  rm -rf "$tmp"
-}
-trap cleanup EXIT
 # The suites need Java 21; the ubuntu-24.04 runner carries one beside its default.
 [ -z "${JAVA_HOME_21_X64:-}" ] || export JAVA_HOME="$JAVA_HOME_21_X64"
 
@@ -57,8 +56,7 @@ collect() { sed -n 's/^results=//p' "$tmp/output" >> "$tmp/results"; }
 case "$suite" in
   gradle)
     IMAGE_REF="$ref" bash bin/acceptance-serve.sh gradle main
-    fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-gradle.sh ||
-      fail "the gradle suite script failed against $d"; collect
+    bash bin/acceptance-gradle.sh || fail "the gradle suite script failed against $d"
     IMAGE_REF="$ref" bash bin/acceptance-serve.sh gradle capped
     fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-gradle-capped.sh ||
       fail "the gradle-capped suite script failed against $d"; collect ;;
@@ -73,8 +71,7 @@ case "$suite" in
       sed "s|<version>[0-9.]*</version>|<version>$v</version>|" "$tmp/extensions.xml" \
         > bench/maven-sample/.mvn/extensions.xml
       IMAGE_REF="$ref" bash bin/acceptance-serve.sh maven main
-      fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-maven.sh ||
-        fail "the maven suite script failed against $d"; collect
+      bash bin/acceptance-maven.sh || fail "the maven suite script failed against $d"
       IMAGE_REF="$ref" bash bin/acceptance-serve.sh maven capped
       fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-maven-capped.sh ||
         fail "the maven-capped suite script failed against $d"; collect
