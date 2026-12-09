@@ -335,7 +335,7 @@ jobs:
           workload_identity_provider: ${{ vars.CACHE_SCANNER_PROVIDER }}
           service_account: ${{ vars.CACHE_SCANNER_SERVICE_ACCOUNT }}
           project_id: fosterstack-cache
-      # ubuntu24/20261129.29 install-google-cloud-cli.sh: apt google-cloud-cli only, no local-extract (read 2026-12-09)
+      # ubuntu24/20261129.29 install-google-cloud-cli.sh, read 2026-12-09: "apt-get install google-cloud-cli"
       - name: a pinned gcloud with the local-extract component
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
