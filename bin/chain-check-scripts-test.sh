@@ -1357,7 +1357,7 @@ gvrun() { # gvrun [ENV=V ...] -- ARGS... : runs the script in the throw-away tre
   out=$( (cd "$gvt" && env "${envs[@]}" PATH="$gvt/fake:$PATH" python3 -I -B bin/check-govulncheck.py "$@") 2>&1) || rc=$?; }
 GVARGS=(--scanners .github/policy/scanners.json --out out)
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
-if [ "$rc" = 0 ] && [ -f "$gvt/out/govulncheck.json" ] && [ "$(grep -c '^govulncheck -json ./\.\.\.$' "$work/gvlog")" = 2 ] && [ "$(grep -c '^govulncheck -json ./cmd/fscache$' "$work/gvlog")" = 4 ] && [ "$(grep -c '^govulncheck ' "$work/gvlog")" = 7 ]; then ok "G a clean source scan: exit 0, the stream is written to OUT/govulncheck.json, and the tool ran six times (./... and the shipped main on amd64 and arm64, then the shipped main on both with the FIPS build) after the version query"
+if [ "$rc" = 0 ] && [ -f "$gvt/out/govulncheck.json" ] && [ "$(grep -c '^govulncheck -json ./\.\.\.$' "$work/gvlog")" = 2 ] && [ "$(grep -c '^govulncheck -json ./cmd/fscache$' "$work/gvlog")" = 2 ] && [ "$(grep -c '^govulncheck ' "$work/gvlog")" = 5 ]; then ok "G a clean source scan: exit 0, the stream is written to OUT/govulncheck.json, and the tool ran four times (./... on amd64 and arm64, then the shipped main with the FIPS build on both) after the version query"
 else bad "G a clean source scan -> rc=$rc $out | $(tr '\n' '|' < "$work/gvlog" | cut -c1-200)"; fi
 ( cd "$gvt/fake" && : > env && GV_LOG=/dev/null GV_OUT=clean ./govulncheck -json ./... > "$work/gv-expected.bin" ) 2> /dev/null
 if [ -f "$gvt/out/govulncheck.json" ] && cmp -s "$gvt/out/govulncheck.json" "$work/gv-expected.bin" && [ -s "$work/gv-expected.bin" ] \
@@ -1382,7 +1382,7 @@ gvrun GOPACKAGESDRIVER=/tmp/evil-driver GV_OUT=clean -- "${GVARGS[@]}"
 if [ "$rc" = 0 ] && grep -q '^pkgdriver GOPACKAGESDRIVER=off$' "$work/gvlog"; then ok "G the scan sets GOPACKAGESDRIVER=off (no external package driver is searched for on PATH or taken from the caller's environment)"; else bad "G the package-driver setting is not off: $(grep '^pkgdriver' "$work/gvlog" | head -1) rc=$rc"; fi
 gvrun GOOS=windows GOARCH=arm64 CGO_ENABLED=0 GOAMD64=v4 GOPATH=/tmp/evil-path GOCACHE=/tmp/evil-cache GOMODCACHE=/tmp/evil-mod GOENV=/tmp/evil-env GOFIPS140=evil GV_OUT=clean -- "${GVARGS[@]}"
 gvenv_='GOAMD64=unset GOPATH=unset GOCACHE=unset GOMODCACHE=unset GOENV=off'
-if [ "$rc" = 0 ] && [ "$(grep -c '^goenv ' "$work/gvlog")" = 7 ] && [ "$(grep -c "^goenv GOOS=unset GOARCH=unset CGO_ENABLED=unset $gvenv_ GOFIPS140=unset\$" "$work/gvlog")" = 1 ] && [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=unset\$" "$work/gvlog")" = 4 ] && [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=v1.0.0\$" "$work/gvlog")" = 2 ] && [ "$(grep -c 'GOARCH=arm64' "$work/gvlog")" = 3 ]; then ok "G no Go setting of the caller (GOOS, GOARCH, CGO_ENABLED, GOAMD64, GOPATH, GOCACHE, GOMODCACHE, GOENV, GOFIPS140) reaches the scan, persisted Go configuration is off (GOENV=off), and GOFIPS140=v1.0.0 is set on exactly the two FIPS runs"
+if [ "$rc" = 0 ] && [ "$(grep -c '^goenv ' "$work/gvlog")" = 5 ] && [ "$(grep -c "^goenv GOOS=unset GOARCH=unset CGO_ENABLED=unset $gvenv_ GOFIPS140=unset\$" "$work/gvlog")" = 1 ] && [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=unset\$" "$work/gvlog")" = 2 ] && [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=v1.0.0\$" "$work/gvlog")" = 2 ] && [ "$(grep -c 'GOARCH=arm64' "$work/gvlog")" = 2 ]; then ok "G no Go setting of the caller (GOOS, GOARCH, CGO_ENABLED, GOAMD64, GOPATH, GOCACHE, GOMODCACHE, GOENV, GOFIPS140) reaches the scan, persisted Go configuration is off (GOENV=off), and GOFIPS140=v1.0.0 is set on exactly the two FIPS runs"
 else bad "G the caller's platform or cache settings reached the scan: $(grep '^goenv' "$work/gvlog" | head -1) rc=$rc"; fi
 gvrun GV_OUT=called -- "${GVARGS[@]}"
 if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'GO-2099-0002' <<< "$out" && [ -f "$gvt/out/govulncheck.json" ]; then ok "G a finding that reaches a called symbol fails the scan, naming the advisory, and the file is still written"
@@ -1399,7 +1399,7 @@ gvrun GV_IGNORE=./cmd GV_OUT=clean -- "${GVARGS[@]}"
 if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'ignore' <<< "$out" && grep -q './cmd' <<< "$out" && ! grep -q '^govulncheck ' "$work/gvlog" && [ ! -e "$gvt/out/govulncheck.json" ]; then ok "G a go.mod ignore directive fails before any scan, naming the ignored path"
 else bad "G a go.mod ignore directive -> rc=$rc $out"; fi
 gvrun GV_OUT=clean GV_OUT_EXPLICIT=called -- "${GVARGS[@]}"
-if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'GO-2099-0002' <<< "$out" && grep -q 'cmd/fscache' <<< "$out"; then ok "G a called advisory found only by the explicit scan of the shipped main package fails (the decoy-main case), naming the package"
+if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'GO-2099-0002' <<< "$out" && grep -q 'cmd/fscache' <<< "$out" && grep -q 'FIPS' <<< "$out"; then ok "G a called advisory found only by the FIPS scan of the shipped main package fails (the decoy-main case), naming the package and FIPS"
 else bad "G the explicit-path scan finding was not judged: rc=$rc $out"; fi
 gvrun GV_OUT=clean GV_OUT_ARM64=called -- "${GVARGS[@]}"
 if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'GO-2099-0002' <<< "$out" && grep -q 'arm64' <<< "$out"; then ok "G a called advisory that only the linux/arm64 scan finds fails, naming arm64"
@@ -1424,26 +1424,26 @@ done
 # the template's other lines are gen-recipes.py --check's to guard: a changed one does not stop the scan, which reads only the build line and CGO_ENABLED
 sed -i.bak "s#^  - runs: mkdir -p /usr/local/#  - runs: mkdir -p /usr/local/x#" "$gvt/build/melange.yaml"; rm -f "$gvt"/build/*.bak
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
-if [ "$rc" = 0 ] && [ "$(grep -c '^govulncheck -json ' "$work/gvlog")" = 6 ]; then ok "G a changed template line in a recipe does not stop the scan (six runs): only the build line is read"; else bad "G a changed template line was refused: rc=$rc $out"; fi
+if [ "$rc" = 0 ] && [ "$(grep -c '^govulncheck -json ' "$work/gvlog")" = 4 ]; then ok "G a changed template line in a recipe does not stop the scan (four runs): only the build line is read"; else bad "G a changed template line was refused: rc=$rc $out"; fi
 gv_recipes
 # a package-pin bump (the refresh rewrites the `- pkg=ver` lines) still scans
 gv_recipes; sed -i.bak 's#^      - busybox=[^ ]*#      - busybox=1.39.0-r1#' "$gvt/build/melange.yaml" "$gvt/build/melange-fips.yaml"; rm -f "$gvt"/build/*.bak
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
-if [ "$rc" = 0 ] && grep -q 'busybox=1.39.0-r1' "$gvt/build/melange.yaml" && [ "$(grep -c '^govulncheck -json ' "$work/gvlog")" = 6 ]; then ok "G a package-pin bump in the recipes still scans (six runs)"; else bad "G a package-pin bump was refused or the scan did not run: rc=$rc $out"; fi
+if [ "$rc" = 0 ] && grep -q 'busybox=1.39.0-r1' "$gvt/build/melange.yaml" && [ "$(grep -c '^govulncheck -json ' "$work/gvlog")" = 4 ]; then ok "G a package-pin bump in the recipes still scans (four runs)"; else bad "G a package-pin bump was refused or the scan did not run: rc=$rc $out"; fi
 gv_recipes
 # the package and CGO_ENABLED come from the recipes, never hard-coded: another path and CGO "1" reach the scan's target and environment
 gv_recipes 1; sed -i.bak 's#fscache ./cmd/fscache$#fscache ./cmd/other#' "$gvt/build/melange.yaml" "$gvt/build/melange-fips.yaml"; rm -f "$gvt"/build/*.bak
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
-if [ "$rc" = 0 ] && [ "$(grep -c '^govulncheck -json ./cmd/other$' "$work/gvlog")" = 4 ] && ! grep -q 'cmd/fscache' "$work/gvlog" && [ "$(grep -c 'CGO_ENABLED=1' "$work/gvlog")" = 6 ]; then ok "G the shipped package and CGO_ENABLED are the recipes' own (./cmd/other and \"1\" reach all six runs)"; else bad "G package/CGO were not taken from the recipes: rc=$rc $out | $(grep -c 'CGO_ENABLED=1' "$work/gvlog")"; fi
+if [ "$rc" = 0 ] && [ "$(grep -c '^govulncheck -json ./cmd/other$' "$work/gvlog")" = 2 ] && ! grep -q 'cmd/fscache' "$work/gvlog" && [ "$(grep -c 'CGO_ENABLED=1' "$work/gvlog")" = 4 ]; then ok "G the shipped package and CGO_ENABLED are the recipes' own (./cmd/other and \"1\" reach all four runs)"; else bad "G package/CGO were not taken from the recipes: rc=$rc $out | $(grep -c 'CGO_ENABLED=1' "$work/gvlog")"; fi
 gv_recipes
 # GOFIPS140 of the FIPS runs is the -fips recipe's own `export GOFIPS140=` line, not a literal in the script
-# proves: a recipe with GOFIPS140=v1.1.0 gives it to the two FIPS runs (the last two), and none to the other four
+# proves: a recipe with GOFIPS140=v1.1.0 gives it to the two FIPS runs, and none to the two ./... runs
 gvfips="$gvt/build/melange-fips.yaml"
 sed -i.bak 's#^      export GOFIPS140=.*#      export GOFIPS140=v1.1.0#' "$gvfips"; rm -f "$gvt"/build/*.bak
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
-gvf=$(grep '^goenv ' "$work/gvlog" | sed -e 's/.*GOFIPS140=//' | tr '\n' ' ')
-if [ "$rc" = 0 ] && [ "$gvf" = "unset unset unset unset unset v1.1.0 v1.1.0 " ]; then
-  ok "G the FIPS runs get the recipe's GOFIPS140 (v1.1.0), the non-FIPS runs none"
+gvf=$(grep '^goenv ' "$work/gvlog" | sed -e 's/.*GOFIPS140=//' | sort | tr '\n' ' ')
+if [ "$rc" = 0 ] && [ "$gvf" = "unset unset v1.1.0 v1.1.0 " ]; then
+  ok "G the FIPS runs get the recipe's GOFIPS140 (v1.1.0), the ./... runs none"
 else bad "G GOFIPS140 was not the recipe's: rc=$rc [$gvf] $out"; fi
 gv_recipes
 # proves: a fips recipe whose GOFIPS140 is absent, empty or odd is refused, naming GOFIPS140, before any scan
@@ -1474,6 +1474,20 @@ for nj in '[]' 'null' '"x"' '5'; do
   gvrun GV_GO_JSON="$work/nonobj.json" GV_OUT=clean -- "${GVARGS[@]}"
   if [ "$rc" != 0 ] && [ "$rc" != 127 ] && ! grep -q '^govulncheck ' "$work/gvlog" && [ ! -e "$gvt/out/govulncheck.json" ]; then ok "G go mod edit -json printing $nj (not an object) is refused before any scan (REQ-CHAIN-006-AC18)"; else bad "G non-object go mod JSON $nj accepted: rc=$rc $out"; fi
 done
+# any non-empty go.mod Ignore is refused before any scan and printed as it is: a list of objects, of strings, a scalar
+gvign() { printf '{"Module":{"Path":"example.com/a"},"Go":"1.27","Ignore":%s}\n' "$1" > "$work/ign.json"
+  gvrun GV_GO_JSON="$work/ign.json" GV_OUT=clean -- "${GVARGS[@]}"; }
+for ij in '[{"Path":"./cmd"},{"Path":"./decoy"}]|./cmd' '["./plain"]|./plain' '"./scalar"|./scalar' '{"Path":"./obj"}|./obj'; do
+  gvign "${ij%%|*}"
+  if [ "$rc" = 1 ] && grep -q 'ignore directive' <<< "$out" && grep -qF -- "${ij##*|}" <<< "$out" \
+     && ! grep -q '^govulncheck ' "$work/gvlog" && [ ! -e "$gvt/out/govulncheck.json" ]; then
+    ok "G go.mod Ignore ${ij%%|*} is refused before any scan and printed"
+  else bad "G Ignore ${ij%%|*}: rc=$rc $out"; fi
+done
+for ij in '[]' 'null'; do
+  gvign "$ij"
+  if [ "$rc" = 0 ]; then ok "G go.mod Ignore $ij (empty) does not stop the scan"; else bad "G Ignore $ij: rc=$rc $out"; fi
+done
 gvrun GV_RC=3 GV_OUT=clean -- "${GVARGS[@]}"
 if [ "$rc" != 0 ] && [ "$rc" != 127 ]; then ok "G a tool exit other than 0 fails (it could not run: nothing is clean behind it)"; else bad "G a failing tool was accepted"; fi
 rm -f "$gvt/fake/govulncheck.hide"; mv "$gvt/fake/govulncheck" "$gvt/fake/govulncheck.hide"
@@ -1497,6 +1511,14 @@ if [ "$rc" != 0 ] && [ "$rc" != 127 ] && [ ! -s "$work/gvlog" ] && [ ! -e "$gvt/
 mv "$gvt/vendor.hide" "$gvt/vendor"
 if ! grep -Eq 'cosign|witness|attest|gitsign|docker login|ghcr\.io|secrets|GH_TOKEN|ACTIONS_ID_TOKEN' "$root/bin/check-govulncheck.py" 2> /dev/null && [ -f "$root/bin/check-govulncheck.py" ]; then ok "G the script knows nothing about signing (plain, rule 66)"
 else bad "G bin/check-govulncheck.py is missing or names a signing tool or credential"; fi
+# the two scripts have no line over 120 characters, and their docstrings carry no ruling, date or false claim
+gvl_=$(awk 'length>120 {print FILENAME ":" FNR}' "$root/bin/check-govulncheck.py" "$root/bin/build-apk-helper.py")
+if [ -z "$gvl_" ]; then ok "G no line of check-govulncheck.py or build-apk-helper.py is over 120 characters"
+else bad "G long lines: $(head -3 <<< "$gvl_" | tr '\n' ' ')"; fi
+if ! grep -Eq 'keeps only PATH|ruling G|Oct 12|panel note|Oct 23' "$root/bin/check-govulncheck.py" \
+   && ! grep -q 'ten paths' "$root/bin/build-apk-helper.py"; then
+  ok "G the docstrings carry no ruling or date, no 'keeps only PATH', and no 'ten paths'"
+else bad "G a docstring still says 'keeps only PATH', a ruling/date/panel note, or 'ten paths'"; fi
 # the static strace of the egress suite is built from a pinned source: STRACE_VER is the only place the
 # version is written (passed into the builder container as V, used as ${V} in the URL), the URL is the
 # github.com/strace/strace release, and the comments never name strace.io
