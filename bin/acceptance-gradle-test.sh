@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The cold build of bin/acceptance-gradle.sh (step_06) must fail the step when gradle fails: the `|| true` belongs to
+# The cold build of bin/acceptance-gradle.sh (cold_build) must fail the step when gradle fails: the `|| true` belongs to
 # the grep that filters the output, not to the build. The step is read from the committed script, never copied here;
 # gradlew is a mock.
 set -uo pipefail
@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 sut="$here/acceptance-gradle.sh"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/bench/gradle-sample"
-step=$(awk '/^step_06\(\) \($/ {on=1} on {print} on && /^\)$/ {exit}' "$sut")
+step=$(awk '/^cold_build\(\) \($/ {on=1} on {print} on && /^\)$/ {exit}' "$sut")
 pass=0; fail=0
 # gradlew <mode>: ok prints task lines, quiet prints nothing the grep matches, fail prints a task line and exits 1
 mock() {
@@ -21,12 +21,12 @@ mock() {
 check() { # name, mode, want_rc (zero|nonzero)
   local rc
   mock "$2"
-  ( cd "$work" && set -eo pipefail && eval "$step" && step_06 ) >/dev/null 2>&1; rc=$?
+  ( cd "$work" && set -eo pipefail && eval "$step" && cold_build ) >/dev/null 2>&1; rc=$?
   if { [ "$3" = zero ] && [ "$rc" -eq 0 ]; } || { [ "$3" = nonzero ] && [ "$rc" -ne 0 ]; }; then
     echo "ok: $1"; pass=$((pass+1))
   else echo "FAIL: $1 (rc=$rc, wanted $3)"; fail=$((fail+1)); fi
 }
-[ -n "$step" ] || { echo "FAIL: step_06 not found in acceptance-gradle.sh"; exit 1; }
+[ -n "$step" ] || { echo "FAIL: cold_build not found in acceptance-gradle.sh"; exit 1; }
 check "a failing cold build fails the step" fail nonzero
 check "a build whose output the grep finds nothing in still passes" quiet zero
 check "a passing cold build passes the step" ok zero

@@ -1202,7 +1202,22 @@ for failing in gradle gradle-capped; do
     "$failing suite script failed" check-acceptance.sh gradle --digests digests.json --images images
 done
 # a suite script is a plain command: the caller's standard input reaches it, it is not redirected
-# (maven is not run: its branch deletes /tmp/mvn-* and rewrites bench/maven-sample, which a stub must not touch)
+# maven: two extension versions, each running the main then the capped script, one results line from each: four lines.
+# Its branch deletes /tmp/mvn-* globs; a fake rm skips exactly those and the sample is a throw-away copy.
+mkdir -p "$fx/bench/maven-sample/.mvn"; printf '<extension><version>1.2.0</version></extension>\n' > "$fx/bench/maven-sample/.mvn/extensions.xml"
+printf '#!/bin/bash\nfor a in "$@"; do case "$a" in /tmp/mvn-*|/tmp/m2-*|/tmp/m-cold*|/tmp/m-warm*) exit 0 ;; esac; done\nexec /bin/rm "$@"\n' > "$fake/rm"; chmod +x "$fake/rm"
+cat > "$fx/bin/acceptance-maven.sh" <<'EOM'
+#!/usr/bin/env bash
+echo 'results=[{"ac":"REQ-MAVEN-001-AC1","result":"pass"},{"ac":"REQ-MAVEN-001-AC2","result":"pass"}]' >> "$GITHUB_OUTPUT"
+EOM
+cat > "$fx/bin/acceptance-maven-capped.sh" <<'EOM'
+#!/usr/bin/env bash
+echo 'results=[{"ac":"REQ-EVICT-002-AC4","result":"pass"}]' >> "$GITHUB_OUTPUT"
+EOM
+want_ok "AC5 the maven suite's four results lines (two versions, main then capped) pass" check-acceptance.sh maven --digests digests.json --images images
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/acceptance-maven.sh"
+want_fail "AC5 a maven main script that writes no results line leaves two lines: the script fails" "no passing assertion" check-acceptance.sh maven --digests digests.json --images images
+rm -f "$fx/bin/acceptance-maven.sh" "$fx/bin/acceptance-maven-capped.sh" "$fake/rm"; rm -rf "$fx/bench"
 # each stub script takes one line of the caller's input and records it
 READ_LINE='IFS= read -r line; printf "%s\n" "$line" > "$FAKE_DIR/stdin-seen-$(basename "$0")"'
 printf 'caller-line-1\ncaller-line-2\n' > "$work/stdin-in"; mkdir -p "$work/fakedir"
@@ -1234,11 +1249,11 @@ H64=$(printf '%064d' 7); UP64=$(printf 'A%.0s' $(seq 1 64))
 serve() { # serve REF -> rc, out; the fake docker logs what ran
   : > "$work/log"; rc=0; out=$(cd "$srv" && PATH="$fake:$PATH" FAKE_LOG="$work/log" FAKE_DIR="$srv/fakedir" IMAGE_REF="$1" bash bin/acceptance-serve.sh gradle main 2>&1) || rc=$?
 }
-for ref in "fscache:production" "localhost/fa-production:latest" "sha256:${H64:0:63}" "SHA256:$H64" "sha256:$H64 extra" "name@sha256:${H64:0:63}" "-v/x:/y@sha256:$H64" "/@sha256:$H64" "a..b/x@sha256:$H64" "ghcr.io/o/R@sha256:$H64" "ghcr.io/o/r:t:u@sha256:$H64" "sha256:$UP64" "ghcr.io/o/r@sha256:$UP64" "$(printf 'sha256:%s\nfscache:production' "$H64")"; do
+for ref in "ghcr.io/o/r@sha256:$H64" "localhost/fa-production@sha256:$H64" "ghcr.io/fosterstack/cache:v0.3.0@sha256:$H64" "localhost:5000/team/app-x@sha256:$H64" "fscache:production" "localhost/fa-production:latest" "sha256:${H64:0:63}" "SHA256:$H64" "sha256:$H64 extra" "name@sha256:${H64:0:63}" "-v/x:/y@sha256:$H64" "/@sha256:$H64" "a..b/x@sha256:$H64" "ghcr.io/o/R@sha256:$H64" "ghcr.io/o/r:t:u@sha256:$H64" "sha256:$UP64" "ghcr.io/o/r@sha256:$UP64" "$(printf 'sha256:%s\nfscache:production' "$H64")"; do
   serve "$ref"
-  if [ "$rc" = 2 ] && ! grep -q '^docker tag' "$work/log" && ! grep -q '^docker run' "$work/log" && grep -Fq 'content-addressed' <<< "$out" && grep -Fq 'got: ' <<< "$out"; then ok "AC30 serve refuses '${ref//$'\n'/\\n}' before docker tag or run (exit 2, message names the rule and the ref)"; else bad "AC30 serve took '${ref//$'\n'/\\n}' (rc=$rc): $(head -2 "$work/log" | tr '\n' '|')"; fi
+  if [ "$rc" = 2 ] && ! grep -q '^docker tag' "$work/log" && ! grep -q '^docker run' "$work/log" && [[ "$out" == "acceptance-serve: IMAGE_REF must be content-addressed"* ]] && grep -Fq -- "$(printf '%q' "$ref")" <<< "$out"; then ok "AC30 serve refuses '${ref//$'\n'/\\n}' before docker tag or run (exit 2, message names the rule and the ref)"; else bad "AC30 serve took '${ref//$'\n'/\\n}' (rc=$rc): $(head -2 "$work/log" | tr '\n' '|')"; fi
 done
-for ref in "sha256:$H64" "localhost/fa-production@sha256:$H64" "ghcr.io/fosterstack/cache:v0.3.0@sha256:$H64" "localhost:5000/team/app-x@sha256:$H64"; do
+for ref in "sha256:$H64"; do
   serve "$ref"
   if [ "$rc" = 0 ] && grep -Eq "^docker tag sha256:$H64 localhost/fscache-serve-candidate( |$)" "$work/log" && grep -Eq '^docker run .* localhost/fscache-serve-candidate( |$)' "$work/log" && ! awk -v r="$ref" 'index($0, "docker run ") == 1 && index($0, r) { found = 1 } END { exit !found }' "$work/log"; then ok "AC30 serve starts the content-addressed image $ref: its inspected ID is tagged to the fixed local name and that name is run"; else bad "AC30 serve did not start $ref (rc=$rc): $(head -3 "$work/log" | tr '\n' '|') $out"; fi
 done
