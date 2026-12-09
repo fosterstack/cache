@@ -2917,7 +2917,8 @@ go("one line each", 0, "/x: go1.27.2\n", "/y: go1.27.2\n")
 go("a first line with no 'file: ' lead is taken whole", 0, "go1.27.2\n" + GOBODY)
 go("only the first 'file: ' lead is removed", 0, "/x: go1.27.2: extra\n" + GOBODY,
    "/y: go1.27.2: extra\n" + GOBODY)
-go("a second lead stays in the toolchain text", 0, "/x: a: go1.27.2\n" + GOBODY, msg=TOOLCHAIN % ("go1.27.2", "a: go1.27.2"))
+go("a second lead stays in the toolchain text", 0, "/x: a: go1.27.2\n" + GOBODY,
+   msg=TOOLCHAIN % ("go1.27.2", "a: go1.27.2"))
 go("another toolchain", 0, "/x: go1.27.3\n" + GOBODY, msg=TOOLCHAIN % ("go1.27.2", "go1.27.3"))
 go("another body", 0, "/x: go1.27.2\n" + GOBODY.replace("v1.0.0", "v1.0.1"), msg=BODY)
 go("a missing body line", 0, "/x: go1.27.2\n" + GOBODY.split("\n", 1)[1], msg=BODY)

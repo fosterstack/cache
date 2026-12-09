@@ -319,10 +319,14 @@ out="$(bash "$(gsc "$w/grype-filesandone")" "sbom:$w/does-not-matter.json" files
   && ok "grype: two files and one package are 1 package, and the scan passes" || bad "grype: files and one package (rc $rc)" "$out"
 
 # two packages with a package URL and a name, a malformed purl (no name) and a file: the count is 2, and the scan passes
-fake_grype grype-twopkgs '{"components":[{"type":"library","name":"glibc","purl":"pkg:deb/debian/glibc@2.36"},{"type":"library","name":"busybox","purl":"pkg:apk/wolfi/busybox@1.37.0"},{"type":"library","name":"x","purl":"pkg:deb/"},{"type":"file","name":"/usr/lib/f0"}],"vulnerabilities":[]}' "$OKJSON"
+fake_grype grype-twopkgs '{"components":[{"type":"library","name":"glibc","purl":"pkg:deb/debian/glibc@2.36"},'\
+'{"type":"library","name":"busybox","purl":"pkg:apk/wolfi/busybox@1.37.0"},'\
+'{"type":"library","name":"x","purl":"pkg:deb/"},'\
+'{"type":"file","name":"/usr/lib/f0"}],"vulnerabilities":[]}' "$OKJSON"
 out="$(bash "$(gsc "$w/grype-twopkgs")" "sbom:$w/does-not-matter.json" twopkgs 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && grep -q "twopkgs: 2 packages, 0 finding" <<<"$out" \
-  && ok "grype: two named package URLs, one malformed purl and a file are 2 packages" || bad "grype: counting packages (rc $rc)" "$out"
+  && ok "grype: two named package URLs, one malformed purl and a file are 2 packages" \
+  || bad "grype: counting packages (rc $rc)" "$out"
 
 # GRYPE in the environment has no effect: the scanner is fixed in the script, so the fake it names is never run
 fake_grype grype-ok "$OKCDX" "$OKJSON"

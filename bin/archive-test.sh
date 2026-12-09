@@ -434,7 +434,8 @@ for p in sys.argv[1:]:
 assert n >= 3, n
 P
 t AC9 "archive-verify.py runs no subprocess and opens no socket (hashlib, json, os, re, shutil, signal, sys only)" \
-    bash -c "! grep -Eq '^ *(import|from) +(subprocess|socket|urllib|http|ssl|tempfile|ctypes|requests)' '$VER' && grep -Eq '^import' '$VER'"
+    bash -c "! grep -Eq '^ *(import|from) +(subprocess|socket|urllib|http|ssl|tempfile|ctypes|requests)' '$VER' \
+&& grep -Eq '^import' '$VER'"
 t AC9 "archive-verify.py has no subprocess, os.system, os.popen, os.exec* or os.spawn* text" \
     bash -c "! grep -Eq 'subprocess|os\.(system|popen|exec|spawn)' '$VER'"
 t AC9 "no test hook: neither script mentions a test mode or a TEST_ or ARCHIVE_ variable" bash -c "! grep -v TEST-SUBST '$PUSH' '$PULL' '$VER' | grep -En 'TEST_MODE|FSCACHE_TEST|ARCHIVE_[A-Z]+|TEST_[A-Z]+'"

@@ -113,7 +113,8 @@ done
 if [ -z "$accepted" ]; then echo "FAIL: the usage check read no subcommand names from the installer"; fail=$((fail+1))
 elif [ -n "$usage" ] && [ -z "$unlisted" ]; then echo "ok: the usage line lists every subcommand"; pass=$((pass+1))
 else echo "FAIL: the usage line lacks:${unlisted:- (no usage line found)}"; fail=$((fail+1)); fi
-if ! grep -qF 'docker-scout-<version>' "$sut"; then echo "ok: no docker-scout-<version> in the installer"; pass=$((pass+1))
+if ! grep -qF 'docker-scout-<version>' "$sut"; then
+  echo "ok: no docker-scout-<version> in the installer"; pass=$((pass+1))
 else echo "FAIL: the installer still offers docker-scout-<version>"; fail=$((fail+1)); fi
 # 5. No arg is a labeled pipeline failure (empty tool).
 check "missing scanner arg rejected" 1 "unknown scanner.*PIPELINE failure" \
@@ -137,7 +138,10 @@ else echo "FAIL: the installer still names aws-cli: $(grep -nE 'aws-cli|awscli|A
 sed -n '/^case "\$TOOL" in$/,/^esac$/p' "$sut" > "$work/dispatch2.sh"
 if [ "$(grep -c 'unknown scanner' "$sut")" = 1 ] && ! grep -q 'unknown scanner' "$work/dispatch2.sh"; then
   echo "ok: the install case has no unknown-scanner arm (the allowlist is the one refusal)"; pass=$((pass+1))
-else echo "FAIL: 'unknown scanner' is named $(grep -c 'unknown scanner' "$sut") times in the installer"; fail=$((fail+1)); fi
+else
+  echo "FAIL: 'unknown scanner' is named $(grep -c 'unknown scanner' "$sut") times in the installer"
+  fail=$((fail+1))
+fi
 names="$(grep -m1 '^case "\$TOOL" in [a-z]' "$sut" | sed 's/^case "\$TOOL" in //; s/) ;;.*//' | tr '|' '\n')"
 arms="$(grep -E '^  [a-z][a-z0-9|.-]*\)$' "$work/dispatch2.sh" | tr -d ' )' | tr '|' '\n')"
 missing="$(grep -vxFf <(echo "$arms") <<<"$names" | tr '\n' ' ')"
