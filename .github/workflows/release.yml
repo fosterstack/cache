@@ -29,19 +29,15 @@ jobs:
   # Holds no key, no secret and no write. Checks the tag or the hotfix branch, the commits behind it, the two CI runs
   # and the candidate in the private registry (bin/release-tag-verify.sh), before any other job starts. The tag and
   # the commit it proved are this job's outputs: every later job takes them from here.
-  # both chip legs build the one commit this job proves; on a hotfix start that commit is the branch's latest, which can
-  # move between two legs
+  # It proves the one commit both chip legs build, and holds the token no build job may have, so it is its own job.
   verify:
-    if: >-
-      ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
-      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+    if: ${{ github.event_name == 'push' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.facts.outputs.tag }}
       commit: ${{ steps.facts.outputs.commit }}
       hotfix: ${{ steps.facts.outputs.hotfix }}
     permissions:
-      actions: read   # the hotfix checks read the workflow runs of main
       contents: read
       checks: read
       packages: read
@@ -86,13 +82,17 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
           fetch-depth: 0
+      # Runner list read 2026-12-09: ubuntu-24.04-arm image 20261129.199.1 (Ubuntu2404-Arm64-Readme.md):
+      # no Witness in its tool lists, so it is installed.
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
-      # Runner list read 2026-12-09: ubuntu-24.04-arm image 20261129.199.1, Cached Tools,
-      # Go 1.25.14, 1.26.11, 1.27.4. go.mod names 1.27.4.
+      # Runner list read 2026-12-09: ubuntu-24.04-arm image 20261129.199.1 (Ubuntu2404-Arm64-Readme.md), Cached Tools,
+      # Go 1.25.14, 1.26.11, 1.27.4. go.mod names 1.27.4; setup-go takes it from that cache.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # Runner list read 2026-12-09: ubuntu-24.04-arm image 20261129.199.1 (Ubuntu2404-Arm64-Readme.md):
+      # no melange in its tool lists, so it is installed.
       - name: install melange (pinned by checksum)
         run: bash bin/install-build-tools.sh melange
       - name: pull the archive by its committed digest
@@ -103,7 +103,7 @@ jobs:
           --root host-tools
       - name: apk under Witness
         run: bash bin/witnessed-local.sh apk .github/scripts/build.sh apk
-      - name: sandbox wall probe
+      - name: sandbox wall probe (the build cannot read or write the Witness record, read keys, or use a network)
         run: bash bin/chain-sandbox-probe.sh apk-collection.local.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -130,15 +130,21 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
           fetch-depth: 0
+      # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1 (Ubuntu2404-Readme.md): no Witness in its
+      # tool lists, so it is installed.
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
-      # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1, Cached Tools,
-      # Go 1.25.14, 1.26.11, 1.27.4. go.mod names 1.27.4.
+      # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1 (Ubuntu2404-Readme.md), Cached Tools,
+      # Go 1.25.14, 1.26.11, 1.27.4. go.mod names 1.27.4; setup-go takes it from that cache.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1 (Ubuntu2404-Readme.md): no melange
+      # in its tool lists, so it is installed.
       - name: install melange (pinned by checksum)
         run: bash bin/install-build-tools.sh melange
+      # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1 (Ubuntu2404-Readme.md): no apko in its
+      # tool lists, so it is installed.
       - name: install apko (pinned by checksum)
         run: bash bin/install-build-tools.sh apko
       - name: pull the archive by its committed digest
@@ -149,8 +155,10 @@ jobs:
           --root host-tools
       - name: apk under Witness
         run: bash bin/witnessed-local.sh apk .github/scripts/build.sh apk
-      - name: sandbox wall probe
+      - name: sandbox wall probe (the build cannot read or write the Witness record, read keys, or use a network)
         run: bash bin/chain-sandbox-probe.sh apk-collection.local.json
+      # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1 (Ubuntu2404-Readme.md): no govulncheck
+      # in its tool lists; it is built from the committed module, pinned by go.sum.
       - name: install govulncheck (pinned by go.sum)
         run: bash bin/install-scanner.sh govulncheck
       - name: govulncheck of the dependency evidence under Witness
@@ -237,7 +245,7 @@ jobs:
     permissions:
       contents: read
       id-token: write   # the ScanSbom-only AWS role and Google's workload identity, by OIDC (no stored secret)
-      packages: write
+      packages: write   # puts the release images in the candidate registry (bin/release-publish.sh:3)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -268,6 +276,8 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           path: release-commit
           persist-credentials: false
+      # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1 (Ubuntu2404-Readme.md):
+      # Docker, but no docker-scout and no inspector-sbomgen in its tool lists, so both are installed.
       - name: install docker-scout and inspector-sbomgen (pinned by checksum)
         run: |
           set -euo pipefail
@@ -332,6 +342,9 @@ jobs:
           workload_identity_provider: ${{ vars.CACHE_SCANNER_PROVIDER }}
           service_account: ${{ vars.CACHE_SCANNER_SERVICE_ACCOUNT }}
           project_id: fosterstack-cache
+      # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1 (Ubuntu2404-Readme.md):
+      # Google Cloud CLI 594.0.1, installed by apt (no component manager, no local-extract); the scan needs
+      # local-extract, so a pinned gcloud is installed.
       - name: a pinned gcloud with the local-extract component
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
@@ -547,8 +560,9 @@ jobs:
             witness-release-assets
 
   # After the release is published: the released commit goes into main, then main into develop (a hotfix also into the
-  # open release branch), as merge commits made by GitHub (REQ-REL-017-AC13). It holds the release-merge App's token for
-  # contents write on this repository alone and nothing else: no key, no identity token, no registry credential. The
+  # open release branch), as merge commits (REQ-REL-017-AC13). It holds the release-merge App's token for contents write
+  # (it pushes the merges) and workflows write (a merged commit can change a workflow file, which a push is refused
+  # without) on this repository alone and nothing else: no key, no identity token, no registry credential. The
   # release-merge App (the one App that may bypass) must bypass the pull request rule of main and develop (the owner's
   # ruleset setting).
   # a merge conflict is resolved by a lane and this job alone is re-run; a re-run of sign-and-publish would publish
