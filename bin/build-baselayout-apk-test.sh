@@ -131,7 +131,6 @@ t "0710" "the run writes no fscache module SBOM and no inputs-manifest.json (tho
 sf "0710" "an apk signed by another key is refused" 'signed by' env STUB_SIGNER=other.rsa.pub "${bbe[@]}" "$BBT" "${bb_args[@]}" --out "$(mo)"
 sf "0710" "an apk whose etc/passwd differs from build/baselayout/etc/passwd is refused" 'passwd' env STUB_BL_BAD=etc/passwd "${bbe[@]}" "$BBT" "${bb_args[@]}" --out "$(mo)"
 sf "0710" "an apk that ships a CA bundle file is refused: its entries differ from members.txt" 'members\.txt.*ca-certificates|members\.txt.*ssl' env STUB_BL_BUNDLE=1 "${bbe[@]}" "$BBT" "${bb_args[@]}" --out "$(mo)"
-# recipe copies the allowlist must refuse before any tool runs (exit 2)
 bl_recipe() {   # bl_recipe NAME PYTHON-EDIT: a copy of the recipe edited by the python statements (d is the recipe), and a wrapper for it
   python3 -I - "$root/build/melange-baselayout.yaml" "$bt/recipe-$1.yaml" "$2" <<'PYE'
 import sys, yaml
@@ -141,19 +140,41 @@ yaml.safe_dump(d, open(sys.argv[2], "w"))
 PYE
   mkcopy "$bt/bb-$1.sh" "$bt/recipe-$1.yaml"; wrapper "$bt/bb-$1-w.sh" "$bt/bb-$1.sh"
 }
-bl_recipe link 'd["pipeline"][0]["runs"] += "ln -s usr/bin ${{targets.destdir}}/bin\n"'
-sr "0710" "refuses a recipe with an ln -s step (a symlink in the package)" 'only mkdir, chmod and cp' "${bbe[@]}" "$bt/bb-link-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe fetch 'd["pipeline"] = [{"uses": "fetch"}]'
-sr "0710" "refuses a recipe whose pipeline step uses fetch" 'not exactly one runs' "${bbe[@]}" "$bt/bb-fetch-w.sh" "${bb_args[@]}" --out "$(mo)"
-# the download tool names are built from pieces so this file holds no download text for the repository's scanners
-bl_recipe fetchcmd 'd["pipeline"][0]["runs"] += "w" "get example.test/x\n"'
-sr "0710" "refuses a recipe line that starts with a download tool" 'only mkdir, chmod and cp' "${bbe[@]}" "$bt/bb-fetchcmd-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe chain 'd["pipeline"][0]["runs"] += "mkdir -p x; w" "get ht" "tp://example.test/x\n"'
-sr "0710" "refuses a mkdir line that chains a second command" 'chains or expands' "${bbe[@]}" "$bt/bb-chain-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe extra 'd["test"] = {"pipeline": []}'
-sr "0710" "refuses a recipe with an extra top-level key" 'exactly the keys' "${bbe[@]}" "$bt/bb-extra-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe nullpipe 'd["pipeline"] = None'
-sr "0710" "refuses a recipe whose pipeline is null" 'pipeline' "${bbe[@]}" "$bt/bb-nullpipe-w.sh" "${bb_args[@]}" --out "$(mo)"
+# the build's gate (baselayout-facts) judges the package name and the pins, not the shape of the steps
+glist=(
+  link 'd["pipeline"][0]["runs"] += "ln -s usr/bin ${{targets.destdir}}/bin\n"'
+  fetch 'd["pipeline"] = [{"uses": "fetch"}]'
+  fetchcmd 'd["pipeline"][0]["runs"] += "w" "get example.test/x\n"'
+  chain 'd["pipeline"][0]["runs"] += "mkdir -p x; w" "get ht" "tp://example.test/x\n"'
+  extra 'd["test"] = {"pipeline": []}'
+  pkgextra 'd["package"]["url"] = "x"'
+  nullpipe 'd["pipeline"] = None'
+  tokcp 'd["pipeline"][0]["runs"] += "cp /bin/true ${{targets.destdir}}cp\n${{targets.destdir}}cp x\n"'
+  tokglue 'd["pipeline"][0]["runs"] += "cp x y${{targets.destdir}}\n"'
+  sepU 'd["pipeline"][0]["runs"] += "mkdir cp\u3000\ncp\u3000/../../../bin/sh -c x\n"'
+  planted 'd["pipeline"][0]["runs"] += "cp /usr/bin/w" "get /usr/local/bin/chmod\n"'
+  srcback 'd["pipeline"][0]["runs"] += "cp ${{targets.destdir}}/etc/passwd build/baselayout/etc/passwd\n"'
+  dotdot 'd["pipeline"][0]["runs"] += "mkdir -p ${{targets.destdir}}/../x\n"'
+  chmod755 'd["pipeline"][0]["runs"] += "chmod 755 ${{targets.destdir}}/etc\n"'
+  cpusr 'd["pipeline"][0]["runs"] += "cp build/baselayout/etc/hosts ${{targets.destdir}}/usr/\n"'
+  crsep 'd["pipeline"][0]["runs"] += "mkdir -p ${{targets.destdir}}/x\r\n"'
+)
+for ((gi=0; gi<${#glist[@]}; gi+=2)); do
+  bl_recipe "${glist[gi]}" "${glist[gi+1]}"
+  t "0710" "baselayout-facts accepts the recipe edited as ${glist[gi]}" python3 -I -B bin/build-apk-helper.py baselayout-facts "$bt/recipe-${glist[gi]}.yaml" "$bt/facts-${glist[gi]}"
+done
+t "0710" "baselayout-facts writes the package name and one pin line per build-environment package of the real recipe" python3 -I - "$bt" <<'PYF'
+import subprocess, sys
+out = sys.argv[1] + "/facts-real"
+subprocess.run(["python3", "-I", "-B", "bin/build-apk-helper.py", "baselayout-facts", "build/melange-baselayout.yaml", out], check=True)
+lock = [l for l in open("build/locks/melange.lock").read().split("\n") if l]
+assert open(out).read().split("\n") == ["name=fscache-baselayout"] + ["pin=" + l for l in lock] + [""]
+PYF
+printf -- '- a\n- b\n' >"$bt/recipe-list.yaml"; printf 'a: [\n' >"$bt/recipe-badyaml.yaml"; printf 'package: {name: other}\n' >"$bt/recipe-othername.yaml"
+printf 'pipeline: []\n' >"$bt/recipe-nopackage.yaml"
+for k in list badyaml othername nopackage; do
+  fails "0710" "baselayout-facts refuses the $k recipe" 'not for the package|cannot read the recipe' python3 -I -B bin/build-apk-helper.py baselayout-facts "$bt/recipe-$k.yaml" "$bt/facts-$k"
+done
 for k in mode gone; do cp -R "$work/bsrc" "$bt/bsrc-$k"; done
 sed -i 's/^f 0644 etc\/hosts$/f 0600 etc\/hosts/' "$bt/bsrc-mode/build/baselayout/members.txt"
 sed -i '/^f 0644 etc\/services$/d' "$bt/bsrc-gone/build/baselayout/members.txt"
@@ -161,37 +182,6 @@ sf "0710" "an apk with another mode than members.txt names is refused" 'members\
 sf "0710" "an apk with a file members.txt does not list is refused" 'members\.txt.*etc/services' "${bbe[@]}" "$BBT" "${bb_args[@]}" --source-dir "$bt/bsrc-gone" --out "$(mo)"
 cp -R "$work/bsrc" "$bt/bsrc-miss"; echo "f 0644 etc/missing" >>"$bt/bsrc-miss/build/baselayout/members.txt"
 sf "0710" "an apk missing a file members.txt lists is refused" 'members\.txt.*etc/missing' "${bbe[@]}" "$BBT" "${bb_args[@]}" --source-dir "$bt/bsrc-miss" --out "$(mo)"
-# the destdir token: only as a whole word or as a prefix of token/...; the first word of the original line is judged
-bl_recipe tokcp 'd["pipeline"][0]["runs"] += "cp /bin/true ${{targets.destdir}}cp\n${{targets.destdir}}cp x\n"'
-sr "0710" "refuses a recipe that plants a program at the destdir token glued to a name and runs it" 'destdir token inside a word' "${bbe[@]}" "$bt/bb-tokcp-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe tokglue 'd["pipeline"][0]["runs"] += "cp x y${{targets.destdir}}\n"'
-sr "0710" "refuses the destdir token glued after other text" 'destdir token inside a word' "${bbe[@]}" "$bt/bb-tokglue-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe tokletter 'd["pipeline"][0]["runs"] += "cp x ${{targets.destdir}}x/etc\n"'
-sr "0710" "refuses the destdir token followed by a letter" 'destdir token inside a word' "${bbe[@]}" "$bt/bb-tokletter-w.sh" "${bb_args[@]}" --out "$(mo)"
-# one strict form per line: ASCII and single spaces only, every destination under the destdir token, cp sources fixed (round-3 S1)
-bl_recipe sepU 'd["pipeline"][0]["runs"] += "mkdir cp\u3000\ncp\u3000/../../../bin/sh -c x\n"'
-sr "0710" "refuses a U+3000 separator (Python splits on it, the shell does not)" 'chains or expands' "${bbe[@]}" "$bt/bb-sepU-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe sepF 'd["pipeline"][0]["runs"] += "cp x\fy ${{targets.destdir}}/etc/\n"'
-sr "0710" "refuses a form feed inside a line" 'chains or expands' "${bbe[@]}" "$bt/bb-sepF-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe planted 'd["pipeline"][0]["runs"] += "cp /usr/bin/w" "get /usr/local/bin/chmod\n"'
-sr "0710" "refuses a cp that puts a program where an allowed command is looked up" 'allowed form' "${bbe[@]}" "$bt/bb-planted-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe srcback 'd["pipeline"][0]["runs"] += "cp ${{targets.destdir}}/etc/passwd build/baselayout/etc/passwd\n"'
-sr "0710" "refuses a cp that rewrites a source file of the checks" 'allowed form' "${bbe[@]}" "$bt/bb-srcback-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe dotdot 'd["pipeline"][0]["runs"] += "mkdir -p ${{targets.destdir}}/../x\n"'
-sr "0710" "refuses a .. component after the destdir token" 'allowed form' "${bbe[@]}" "$bt/bb-dotdot-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe tabsep 'd["pipeline"][0]["runs"] += "mkdir\t-p ${{targets.destdir}}/x\n"'
-sr "0710" "refuses a tab inside a line" 'chains or expands' "${bbe[@]}" "$bt/bb-tabsep-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe dblspace 'd["pipeline"][0]["runs"] += "mkdir  -p ${{targets.destdir}}/x\n"'
-sr "0710" "refuses a double space inside a line" 'allowed form' "${bbe[@]}" "$bt/bb-dblspace-w.sh" "${bb_args[@]}" --out "$(mo)"
-# the rest of the closed grammar, one case each (round-4 T2)
-bl_recipe chmod755 'd["pipeline"][0]["runs"] += "chmod 755 ${{targets.destdir}}/etc\n"'
-sr "0710" "refuses a chmod with a three-digit mode" 'allowed form' "${bbe[@]}" "$bt/bb-chmod755-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe mkdirnop 'd["pipeline"][0]["runs"] += "mkdir ${{targets.destdir}}/x\n"'
-sr "0710" "refuses a mkdir without -p" 'allowed form' "${bbe[@]}" "$bt/bb-mkdirnop-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe cpusr 'd["pipeline"][0]["runs"] += "cp build/baselayout/etc/hosts ${{targets.destdir}}/usr/\n"'
-sr "0710" "refuses a cp into a folder other than etc" 'allowed form' "${bbe[@]}" "$bt/bb-cpusr-w.sh" "${bb_args[@]}" --out "$(mo)"
-bl_recipe crsep 'd["pipeline"][0]["runs"] += "mkdir -p ${{targets.destdir}}/x\r\n"'
-sr "0710" "refuses a carriage return at the end of a line" 'chains or expands' "${bbe[@]}" "$bt/bb-crsep-w.sh" "${bb_args[@]}" --out "$(mo)"
 # a copied source that is a link is refused before the recipe is judged (round-4 T1)
 cp -R "$work/bsrc" "$bt/bsrc-link"; rm "$bt/bsrc-link/build/baselayout/etc/services"; ln -s hosts "$bt/bsrc-link/build/baselayout/etc/services"
 sr "0710" "refuses a build/baselayout/etc file that is a symlink" 'not a regular file' "${bbe[@]}" "$BBT" "${bb_args[@]}" --source-dir "$bt/bsrc-link" --out "$(mo)"

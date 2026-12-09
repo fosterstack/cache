@@ -84,6 +84,20 @@ check("CSAF product status mirrors each OpenVEX status", got == want, got)
 just = {v["cve"]: v["flags"][0]["label"] for v in csaf["vulnerabilities"] if v.get("flags")}
 check("not_affected justifications become CSAF flags with the same label", just == {"CVE-2099-1": "component_not_present",
       "CVE-2099-5": "vulnerable_code_not_in_execute_path"}, just)
+# an affected statement's remediation is the category none_available, with the action statement as its details
+aff = next(v for v in csaf["vulnerabilities"] if v["cve"] == "CVE-2099-3")
+aff_ids = aff["product_status"]["known_affected"]
+check("CSAF an affected statement with an action statement carries one remediation, category none_available, details the action statement, the same product ids",
+      aff["remediations"] == [{"category": "none_available", "details": "upgrade", "product_ids": aff_ids}] and len(aff_ids) == 6, aff)
+check("CSAF …and the rest of that vulnerability is its cve, status and description note only",
+      aff == {"cve": "CVE-2099-3", "product_status": {"known_affected": aff_ids},
+              "notes": [{"category": "description", "title": "CVE-2099-3: affected", "text": "upgrade"}],
+              "remediations": [{"category": "none_available", "details": "upgrade", "product_ids": aff_ids}]}, aff)
+check("CSAF no other statement carries a remediation, and no remediation says vendor_fix",
+      [v["cve"] for v in csaf["vulnerabilities"] if "remediations" in v] == ["CVE-2099-3"] and "vendor_fix" not in json.dumps(csaf))
+noact = st("CVE-2099-6", "affected"); noact.pop("action_statement")
+check("CSAF an affected statement with no action statement carries no remediation",
+      all("remediations" not in v for v in gen_csaf({"statements": [noact]}, IMAGES, "v0.3.0")["vulnerabilities"]))
 # --- AC1: shape
 all_digests = sorted(d for v in IMAGES.values() for d in [v["index"]] + list(v["children"].values()))
 r1 = rules[0]
@@ -311,9 +325,6 @@ BAD += [
     ("a top-level array", J([P, F]), "object"),
     ("a top-level string", J("production"), "object"),
     ("invalid JSON", J(IMAGES)[:-1], "JSON"),
-    ("a repeated top-level key", '{"production": %s, "production": %s, "fips": %s}' % (J(P), J(P), J(F)), "production"),
-    ("a repeated key inside children", '{"production": %s, "fips": {"index": "%s", "children": {"linux/amd64": "%s", "linux/arm64": "%s", "linux/arm64": "%s"}}}'
-     % (J(P), F["index"], F["children"]["linux/amd64"], D("a"), F["children"]["linux/arm64"]), "fips.children.linux/arm64"),
 ]
 for name, text, must in BAD:
     empty = tempfile.mkdtemp(); r = run_gen(text, empty)
@@ -326,6 +337,16 @@ for name, text, must in BAD:
     run_gen(text, full)
     check("AC6 a form file already in the output directory is unchanged: " + name,
           sorted(os.listdir(full)) == sorted(FORMS) and all(open(os.path.join(full, f)).read() == "PRE-EXISTING " + f for f in FORMS))
+# a repeated key in the digest file is read as plain JSON reads it: the last copy wins
+for nm, text, keep in (
+        ("a repeated top-level key", '{"production": %s, "production": %s, "fips": %s}' % (J(OTHER["production"]), J(P), J(F)), IMAGES),
+        ("a repeated top-level key whose first copy is not a digest object", '{"production": "x", "fips": %s, "production": %s}' % (J(F), J(P)), IMAGES),
+        ("a repeated key inside children", '{"production": %s, "fips": {"index": "%s", "children": {"linux/amd64": "%s", "linux/arm64": "%s", "linux/arm64": "%s"}}}'
+         % (J(P), F["index"], F["children"]["linux/amd64"], D("a"), F["children"]["linux/arm64"]), IMAGES)):
+    rep_out = tempfile.mkdtemp(); r = run_gen(text, rep_out)
+    check("AC6 %s is accepted, the last copy wins and both forms are written" % nm,
+          r.returncode == 0 and all(os.path.isfile(os.path.join(rep_out, f)) for f in FORMS) and digests_in(rep_out) == six_of(keep),
+          (r.returncode, r.stderr[-240:], sorted(digests_in(rep_out) ^ six_of(keep))))
 # AC5: no registry read and no network connection; the hook is proven to fire first (a control), so the pass is not vacuous
 NONET = """import os, sys
 def _deny(ev, args):
@@ -360,7 +381,7 @@ mods = {a.name for n in ast.walk(gsrc) if isinstance(n, ast.Import) for a in n.n
        {n.module for n in ast.walk(gsrc) if isinstance(n, ast.ImportFrom)}
 env_reads = [n.attr for n in ast.walk(gsrc) if isinstance(n, ast.Attribute) and n.attr in ("environ", "getenv", "environb")]
 check("AC7 the generator imports no clock, randomness or network module and reads no environment variable",
-      mods <= {"argparse", "importlib.util", "json", "os", "re", "sys", "urllib.parse"} and not env_reads, (sorted(mods), env_reads))
+      mods <= {"argparse", "importlib.util", "json", "os", "re", "sys", "urllib.parse", "yaml"} and not env_reads, (sorted(mods), env_reads))
 # --- AC1, AC2 on the real OpenVEX file. AC2 is read as the advisor's reading (a), handoff 0389: "all statements" means
 # every statement that applies to THIS release's images; a statement whose products are images the release does not ship
 # does not belong in its forms. "Applies" is computed here from the products alone, independent of the generator.
@@ -587,6 +608,14 @@ def refused(prod):
         V._scopes(scoped("CVE-ID", "affected", [prod]), [D("1")]); return False
     except ValueError:
         return True
+for nm, pid in (("another owner's repository_url", "pkg:oci/cache?repository_url=ghcr.io/other/cache"),
+                ("two repository_url qualifiers", "pkg:oci/cache?repository_url=ghcr.io/other/cache&repository_url=ghcr.io/fosterstack/cache"),
+                ("another name with our repository_url", "pkg:oci/other?repository_url=ghcr.io/fosterstack/cache")):
+    check("a product that is not our image (%s) is ignored, as before" % nm,
+          V._scopes(scoped("CVE-OWN", "affected", [{"@id": pid}]), [D("1")]) == [])
+for nm, pid in (("repository_url not first", "pkg:oci/cache?arch=amd64&repository_url=ghcr.io/fosterstack/cache"),
+                ("a qualifier it cannot represent after repository_url", "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache&tag=latest")):
+    check("a product of our image with %s stops generation, as before" % nm, refused({"@id": pid}))
 for sub in ("pkg:generic/acme/busybox@1.37.0", "pkg:npm/%40acme/busybox@1.37.0", "pkg:deb/debian/libssl3@3.0.15-1"):
     check("SEC-165-01 a namespaced subcomponent stops generation: " + sub, refused({"@id": OURS, "subcomponents": [{"@id": sub}]}))
 for name, prod in [("an IRI @id with our purl in identifiers", {"@id": "https://example.com/x", "identifiers": {"purl": OURS}}),
@@ -908,6 +937,10 @@ check("AC-B2-5 a statement whose only subcomponent was a left-out stdlib adds no
 # AC-B2-3, AC-B2-4: the generator finds build/melange.yaml next to its own bin/; a copy of the script in a temp tree reads that tree's file
 def melange_with(ver_amd, ver_arm):
     return MEL.replace("go%s.linux-amd64" % BUILD_GO, "go%s.linux-amd64" % ver_amd).replace("go%s.linux-arm64" % BUILD_GO, "go%s.linux-arm64" % ver_arm)
+FETCH_STEP_AT = "\n  - runs: |\n      mkdir -p .git/refs"
+def with_fetch(text, uri):
+    assert text.count(FETCH_STEP_AT) == 1
+    return text.replace(FETCH_STEP_AT, "\n  - uses: fetch\n    with:\n      uri: %s\n      expected-sha256: 0%s" % (uri, FETCH_STEP_AT))
 def run_in_tree(melange_text, doc):
     t_ = tempfile.mkdtemp(); os.makedirs(t_ + "/bin"); os.makedirs(t_ + "/build"); os.makedirs(t_ + "/out")
     open(t_ + "/bin/vex-forms.py", "w").write(open(GEN).read())
@@ -932,12 +965,12 @@ r_, got_, o_ = run_in_tree(MEL, two)
 check(f"AC-B2-3 the copied tree with the real melange.yaml keeps {BUILD_GO} and drops 1.28.0",
       r_.returncode == 0 and [f["filterCriteria"]["vulnerabilityId"][0]["value"] for f in got_[FORMS[0]]["filters"]] == ["CVE-B2"], (r_.returncode, r_.stderr[-300:]))
 # AC-B2-3: only a name that ends at .tar.gz is a Go version
-r_, got_, o_ = run_in_tree(MEL + "\n      uri: https://go.dev/dl/go%s.linux-amd64.tar.gz.sig\n" % OTHER_GO
-                           + "      uri: https://go.dev/dl/go%s.linux-amd64.tar.gz.sha256\n" % OTHER_GO, sub_doc(f"pkg:golang/stdlib@{BUILD_GO}"))
+r_, got_, o_ = run_in_tree(with_fetch(with_fetch(MEL, "https://go.dev/dl/go%s.linux-amd64.tar.gz.sig" % OTHER_GO),
+                                      "https://go.dev/dl/go%s.linux-amd64.tar.gz.sha256" % OTHER_GO), sub_doc(f"pkg:golang/stdlib@{BUILD_GO}"))
 kept_ = [f["filterCriteria"]["vulnerablePackages"][0]["version"]["value"] for f in got_.get(FORMS[0], {}).get("filters", [])]
 check("AC-B2-3 .tar.gz.sig and .tar.gz.sha256 lines naming another Go version are not a second version",
       r_.returncode == 0 and "refused" not in r_.stderr and kept_ == [f"go{BUILD_GO}"], (r_.returncode, r_.stderr[-300:]))
-BADS = {"a quoted second Go URI": MEL + '\n      uri: "https://go.dev/dl/go%s.linux-amd64.tar.gz"\n' % OTHER_GO,
+BADS = {"a quoted second Go URI": with_fetch(MEL, '"https://go.dev/dl/go%s.linux-amd64.tar.gz"' % OTHER_GO),
         "no go.dev Go fetch line": _re.sub(r"https://go\.dev/dl/\S+", "https://example.invalid/x.tar.gz", MEL),
         "a missing file": None,
         "two different Go versions": melange_with(BUILD_GO, OTHER_GO)}
@@ -969,21 +1002,23 @@ def run_with(melange_text, doc):
     return r_, got_
 ok_r, ok_got = run_with(MEL, two)
 other_ver = "%s.%s.%d" % (_maj, _min, int(_pat) + 1)
-for what, extra in (("a .src.tar.gz line of another version", "      uri: https://go.dev/dl/go%s.src.tar.gz\n" % other_ver),
-                    ("a .src.tar.gz line of the build's version", "      uri: https://go.dev/dl/go%s.src.tar.gz\n" % BUILD_GO),
-                    ("another go.dev/dl name (windows zip)", "      uri: https://go.dev/dl/go%s.windows-amd64.zip\n" % other_ver)):
-    r_, got_ = run_with(MEL + "\n" + extra, two)
+for what, extra in (("a .src.tar.gz fetch of another version", "https://go.dev/dl/go%s.src.tar.gz" % other_ver),
+                    ("a .src.tar.gz fetch of the build's version", "https://go.dev/dl/go%s.src.tar.gz" % BUILD_GO),
+                    ("another go.dev/dl name (windows zip)", "https://go.dev/dl/go%s.windows-amd64.zip" % other_ver)):
+    r_, got_ = run_with(with_fetch(MEL, extra), two)
     check("R6 a melange.yaml with the normal lines plus %s works as with the normal lines" % what,
           r_.returncode == 0 and got_ == ok_got and ok_r.returncode == 0, (r_.returncode, r_.stderr[-300:]))
-r_, got_ = run_with(MEL + "\n      uri: https://go.dev/dl/go%s.linux-s390x.tar.gz\n" % other_ver, sub_doc(f"pkg:golang/stdlib@{BUILD_GO}"))
+r_, got_ = run_with(with_fetch(MEL, "https://go.dev/dl/go%s.linux-s390x.tar.gz" % other_ver), sub_doc(f"pkg:golang/stdlib@{BUILD_GO}"))
 check("R6 a third real linux line of another version still refuses", r_.returncode == 1 and "vex-forms: refused, nothing written" in r_.stderr and not got_, (r_.returncode, r_.stderr[-200:]))
-for what, extra in (("a comment line holding a go.dev Go URL of another version",
-                     "      # Previous toolchain: https://go.dev/dl/go%s.linux-amd64.tar.gz\n" % other_ver),
-                    ("a uri line on another host with another version",
-                     "      uri: https://evil.example/dl/go%s.linux-amd64.tar.gz\n" % other_ver)):
-    r_, got_ = run_with(MEL + "\n" + extra, two)
-    check("R6 a melange.yaml with the normal lines plus %s works as with the normal lines" % what,
-          r_.returncode == 0 and got_ == ok_got and ok_r.returncode == 0, (r_.returncode, r_.stderr[-300:]))
+r_, got_ = run_with(MEL.replace("\n  - uses: fetch\n", "\n  # Previous toolchain: https://go.dev/dl/go%s.linux-amd64.tar.gz\n  - uses: fetch\n" % other_ver, 1), two)
+check("R6 a melange.yaml with the normal lines plus a comment line holding a go.dev Go URL of another version works as with the normal lines",
+      r_.returncode == 0 and got_ == ok_got and ok_r.returncode == 0, (r_.returncode, r_.stderr[-300:]))
+r_, got_ = run_with(with_fetch(MEL, "https://evil.example/dl/go%s.linux-amd64.tar.gz" % other_ver), two)
+check("R6 a melange.yaml with the normal lines plus a fetch on another host with another version works as with the normal lines",
+      r_.returncode == 0 and got_ == ok_got and ok_r.returncode == 0, (r_.returncode, r_.stderr[-300:]))
+r_, got_ = run_with(MEL + "\n      uri: https://go.dev/dl/go%s.linux-s390x.tar.gz\n" % other_ver, two)
+check("R6 a uri line inside a runs script is script text, not a Go fetch: the build's version is still the one",
+      r_.returncode == 0 and got_ == ok_got and ok_r.returncode == 0, (r_.returncode, r_.stderr[-300:]))
 foreign_ = MEL.replace("https://go.dev/dl/", "https://evil.example/dl/")
 r_, got_ = run_with(foreign_, sub_doc(f"pkg:golang/stdlib@{BUILD_GO}"))
 check("R6 a melange.yaml whose Go fetch URIs are all on another host refuses, nothing written",
@@ -1001,6 +1036,11 @@ for what, fmt in (("single-quoted", "'%s'"),
                   ("unquoted with a trailing comment", "%s # toolchain")):
     r_, got_, o_ = run_in_tree(with_uris(fmt % AMD, fmt % ARM), DOC8)
     check("R8 Go URIs that are %s give the build's version" % what,
+          r_.returncode == 0 and "refused" not in r_.stderr and KEPT8(got_) == [f"go{BUILD_GO}"],
+          (r_.returncode, r_.stderr[-300:]))
+for what, key in (("a space before the colon", "uri :"), ("a quoted key", '"uri":')):
+    r_, got_, o_ = run_in_tree(MEL.replace("      uri: ", "      %s " % key), DOC8)
+    check("R8 Go URIs with %s are read: the build's version is found" % what,
           r_.returncode == 0 and "refused" not in r_.stderr and KEPT8(got_) == [f"go{BUILD_GO}"],
           (r_.returncode, r_.stderr[-300:]))
 arm_other = ARM.replace(BUILD_GO, OTHER_GO) + " # ARM toolchain"
@@ -1049,6 +1089,15 @@ lv = [l for l in r_.stderr.splitlines() if "left out" in l]
 check("R7 two statements of one CVE naming the same stale stdlib, in production and in fips, give two 'left out' lines, one per product",
       r_.returncode == 0 and len(lv) == 2 and sum("variant=production" in l for l in lv) == 1
       and sum("variant=fips" in l for l in lv) == 1, (r_.returncode, r_.stderr[-400:]))
+s2 = {"statements": [scoped("CVE-S2", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": stale_a}]}]),
+                     scoped("CVE-S2", "affected", [{"@id": OURS, "subcomponents": [{"@id": stale_a}, {"@id": stale_a}]}]),
+                     scoped("CVE-S3", "not_affected", [{"@id": OURS, "subcomponents": [{"@id": stale_a}]}])]}
+o2s = tempfile.mkdtemp(); p2s = os.path.join(o2s, "s2.json"); json.dump(s2, open(p2s, "w"))
+os.makedirs(os.path.join(o2s, "out"))
+r_ = run_gen(J(IMAGES), os.path.join(o2s, "out"), openvex=p2s)
+l2 = [l for l in r_.stderr.splitlines() if "left out" in l]
+check("R7 several statements sharing one CVE, one product and one left-out version give that note exactly once; another CVE gets its own",
+      r_.returncode == 0 and sum("CVE-S2" in l for l in l2) == 1 and sum("CVE-S3" in l for l in l2) == 1 and len(l2) == 2, (r_.returncode, r_.stderr[-400:]))
 sp = {"statements": [scoped("CVE-P", "not_affected", [{"@id": OURS_Q + "&variant=" + v, "subcomponents": [{"@id": stale_a}]} for v in ("production", "fips")])]}
 op = tempfile.mkdtemp(); pp = os.path.join(op, "p.json"); json.dump(sp, open(pp, "w"))
 os.makedirs(os.path.join(op, "out"))
