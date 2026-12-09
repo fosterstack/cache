@@ -771,10 +771,17 @@ row("later affected retracts the earlier not_affected: a fixed finding is not ma
 row("later affected is the winner and matches an unfixed finding", m(doc(NA, AF), finding(None)) is not None)
 row("later not_affected beats the earlier affected: a fixed finding is matched", m(doc(AF, NA), finding(["0.2.0"])) is not None)
 row("the timestamps decide: the later affected (by time) does not match a fixed finding", m(doc(("affected", REPO, "2026-02-01T00:00:00Z"), ("not_affected", REPO, "2026-01-01T00:00:00Z")), finding(["0.2.0"])) is None)
-row("an alias: a later affected under the alias retracts; a fixed finding is not matched", (lambda d: m(d, finding(["0.2.0"], ids=["CVE-2024-9999", "GO-2024-0001"])))(
-    (lambda p: R._vex_load(p))((lambda p: (json.dump({"@context": "https://openvex.dev/ns/v0.2.0", "@id": "https://fosterstack.com/vex/cache/openvex", "author": "FosterStack LLC", "version": 1, "statements": [
-        {"vulnerability": {"name": "CVE-2024-9999", "aliases": ["GO-2024-0001"]}, "status": "not_affected", "justification": "component_not_present", "products": [{"@id": REPO}]},
-        {"vulnerability": {"name": "GO-2024-0001"}, "status": "affected", "justification": "component_not_present", "products": [{"@id": REPO}]}]}, open(p, "w")), p)[1])(D + "/vm2.json"))) is None)
+alias_doc = {"@context": "https://openvex.dev/ns/v0.2.0", "@id": "https://fosterstack.com/vex/cache/openvex",
+             "author": "FosterStack LLC", "version": 1, "statements": [
+    {"vulnerability": {"name": "CVE-2024-9999", "aliases": ["GO-2024-0001"]}, "status": "not_affected",
+     "justification": "component_not_present", "products": [{"@id": REPO}]},
+    {"vulnerability": {"name": "GO-2024-0001"}, "status": "affected",
+     "justification": "component_not_present", "products": [{"@id": REPO}]}]}
+with open(D + "/vm2.json", "w") as f:
+    json.dump(alias_doc, f)
+alias_loaded = R._vex_load(D + "/vm2.json")
+row("an alias: a later affected under the alias retracts; a fixed finding is not matched",
+    m(alias_loaded, finding(["0.2.0"], ids=["CVE-2024-9999", "GO-2024-0001"])) is None)
 print("vm-cases-run")
 PYV
 ) && vm_rc=0 || vm_rc=$?
