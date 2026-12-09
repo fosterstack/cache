@@ -18,13 +18,13 @@ The `-fips` build reports its status in the startup log, with default runtime se
 "fips140":"active (Go validated module ..., CMVP cert ...)"
 ```
 
-The dots stand for the module version and the certificate number. `/statusz` is the server's status page. Read it with `curl -s localhost:8080/statusz`. The same text is in `fips140_note`, next to `"fips140":true`. If you turned on TLS ([docker-deploy.md](docker-deploy.md)), use `https://` and add `--cacert` with the certificate of the authority that signed yours. If you turned on Basic Auth, add `-u` and your user name.
+The dots stand for the module version and the certificate number. `/statusz` is the server's status page. Read it with `curl -s --retry 5 --retry-connrefused localhost:8080/statusz`, which waits for the server to start. The same text is in `fips140_note`, next to `"fips140":true`. If you turned on TLS ([docker-deploy.md](docker-deploy.md)), use `https://` and add `--cacert` with the certificate of the authority that signed yours. If you turned on Basic Auth, add `-u` and your user name.
 
 With default runtime settings, a standard build reports `"fips140":"off"` at startup and `"fips140":false` on `/statusz`. The standard build is the production image, `ghcr.io/fosterstack/cache:vX.Y.Z`. If FIPS mode is forced on in a standard build (`GODEBUG=fips140=on`), the note says it is not the validated-module build. `GODEBUG` is an environment variable that Go programs read when they start. To try it, start the production image with it on another port, then read its `/statusz`:
 
 ```sh
 docker run -d --name fscache-forced -p 127.0.0.1:8081:8080 -e GODEBUG=fips140=on ghcr.io/fosterstack/cache:vX.Y.Z
-curl -s localhost:8081/statusz
+curl -s --retry 5 --retry-connrefused localhost:8081/statusz
 ```
 
 When you are done, remove both containers with `docker rm -f fscache-fips fscache-forced`.

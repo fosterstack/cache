@@ -18,13 +18,15 @@ If a scanner could not run, we record that it did not run. We never count it as 
 
 AI models review each finding the scanners report and decide what it means for our image. We then make the change that decision calls for, a fix or a VEX statement, in a pull request to this repository. Like every change here, that pull request merges only after reviewers approve it and our automated tests and scans pass. Nothing a model decides reaches a release without that.
 
-A finding ends in one of these ways. In the table, `not_affected` and `affected` are a statement's status. `component_not_present` and `vulnerable_code_not_in_execute_path` are the standard VEX justifications: the reason a vulnerability does not affect the image.
+A finding ends in one of these ways. In the table, `not_affected`, `fixed` and `affected` are a statement's status. `component_not_present` and `vulnerable_code_not_in_execute_path` are the standard VEX justifications: the reason a vulnerability does not affect the image.
 
 | What the finding is | What we do |
 |---|---|
 | A real vulnerability, with a fix we can take by updating a dependency | We ship the fix in a patch release. |
 | Not a problem for our image: the vulnerable component is not in it | We publish a `not_affected` statement with the justification `component_not_present`. |
 | Not a problem for our image: the component is there, but our product never runs the vulnerable code | We publish a `not_affected` statement with the justification `vulnerable_code_not_in_execute_path`. |
+| Not a problem for our image: it already carries the fix, though the scanner does not see it | We publish a `fixed` statement. |
+| A real vulnerability with no fix available yet | We publish an `affected` statement that says what we are doing about it. The image ships with the vulnerability, and our VEX file names it ([SECURITY.md](../SECURITY.md#known-vulnerabilities)). |
 | A real vulnerability in a package that one of our dependencies brings in, where we can take the fix only after that dependency releases a new version with it | We publish an `affected` statement that says what we are doing about it. |
 
 Find a statement in `.vex/fosterstack-cache.openvex.json` by the vulnerability's ID, such as its CVE number (the public ID of a known vulnerability, like CVE-2024-24790). Each `not_affected` statement gives its evidence in its `impact_statement` field, written so you can check the claim yourself.

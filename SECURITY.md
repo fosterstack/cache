@@ -49,20 +49,20 @@ Some customers may only use cryptography approved under FIPS 140-3. For them we 
 
 The server may sit in a network that nothing outside should see, so you need to know what it sends and what it keeps. It sends no telemetry and never contacts FosterStack: no usage reporting, no license check, no update ping. It makes no outbound connections at all, so it behaves the same on a host with no route to the internet. The image carries no CA certificate bundle. That bundle is the list of certificate authorities a program trusts. Without it, the server could not open a verified TLS connection to an outside server.
 
-You can check this on a running server. The image has no shell, so run the check on the host that runs the server, as root. `nsenter` runs `lsof` inside the server's network namespace, so it sees the server's sockets whether the server runs in a container or not:
+You can check this on a running server. The image has no shell, so run the check on the host that runs the server, as root. You need `lsof` and `nsenter` (part of util-linux) on that host. `nsenter` runs `lsof` inside the server's network namespace, so it sees the server's sockets whether the server runs in a container or not:
 
 ```sh
 PID=$(pgrep -n fscache)
 sudo nsenter -t "$PID" -n lsof -nP -a -p "$PID" -i
 ```
 
-On a pass, every line ends in `:8080 (LISTEN)`, the server's listening port, or shows a connection whose first address ends in `:8080`, such as `172.17.0.2:8080->172.17.0.1:51234 (ESTABLISHED)`. Each such connection is one that a client, such as a build tool, opened to the server. 8080 is the default port; if you changed it, look for yours. Any other line is a connection the server opened itself: [report it to us](#reporting-a-vulnerability) as a vulnerability.
+The first line `lsof` prints is its column header, not a socket. On a pass, every line under it ends in `:8080 (LISTEN)`, the server's listening port, or shows a connection whose first address ends in `:8080`, such as `172.17.0.2:8080->172.17.0.1:51234 (ESTABLISHED)`. Each such connection is one that a client, such as a build tool, opened to the server. 8080 is the default port; if you changed it, look for yours. Any other line is a connection the server opened itself: [report it to us](#reporting-a-vulnerability) as a vulnerability.
 
 The server stores only the cache keys and the cached files (blobs) your build tools send it. It has no users or sessions; there is no per-user identity, only up to two optional shared Basic Auth credentials, one that can read and write and one that can only read. It keeps no request access log. When the server fails to read or store a cache entry, or a download to a build tool is cut off, it logs one line. That line names the HTTP method and the cache key. It never holds the request body, a credential or a client address. [What the server logs](docs/logging.md) has the details.
 
 ## The apk release key
 
-An apk is a package file. Our container images are built from the apks of each release. The apks of a release are signed with one release key. With the key's public half, you can check that an apk was signed by us. The public half is in this repository at
+An apk is a package file. Our container images are built from the apks of each release. The apks of a release are signed with one release key. With the key's public half, you can check that an apk was signed by us. Each release's page under [Releases](https://github.com/fosterstack/cache/releases) carries its apks, named like `amd64-fscache-X.Y.Z.apk`. The public half is in this repository at
 [`build/keys/release.rsa.pub`](build/keys/release.rsa.pub).
 
 - A retired key's public half stays published, so the apks it signed stay verifiable.

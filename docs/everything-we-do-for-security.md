@@ -12,7 +12,7 @@ Everything we use is pinned to one exact version. Our workflows are the automate
 
 A person or an AI agent reads every dependency update before it goes in. They compare it with its release notes and with how we use the dependency. They fix anything the update breaks. The update merges only after the full checks pass.
 
-`govulncheck` (the Go project's vulnerability checker) and CodeQL (GitHub's tool that reads source code for security bugs) run on every push to every branch. A pull request's branch is pushed here, so every pull request is scanned too. CodeQL scans our Go code and our workflow files ([CI](../.github/workflows/ci.yml)).
+`govulncheck` (the Go project's vulnerability checker) and CodeQL (GitHub's tool that reads source code for security bugs) run on every change we push to any branch, main included. A pull request merges only after CI, run in this repository, has passed on its latest commit. CodeQL scans our Go code and our workflow files ([CI](../.github/workflows/ci.yml)).
 
 OpenSSF Scorecard, a public rating of a project's security practices, runs weekly and publishes its result ([Scorecard](../.github/workflows/scorecard.yml)).
 
@@ -72,7 +72,7 @@ Each release carries build provenance (a signed record of the commit and the CI 
 
 Our VEX file, `fosterstack-cache.openvex.json`, ships with each release on the same page. [Using our VEX statements](using-our-vex.md) shows how to load it into your scanner.
 
-Before the publishing job is given any credential for the image registries, it checks the signed records in order: the build records, the govulncheck record and the provenance. After publishing, it downloads the published images without signing in and checks their digests ([release.yml](../.github/workflows/release.yml)).
+Before the publishing job is given any credential for the image registries, it checks the signed records in order: the build records, the govulncheck record and the provenance. After publishing, it reads each image back from both registries and checks that its digest matches ([release.yml](../.github/workflows/release.yml)).
 
 Before a minor or major release, the production image that will ship runs our tests on an amd64 machine, using the cache the way our customers do: with Gradle, with Maven and on Kubernetes. A test also shows that the server makes no outbound connections ([promote.yml](../.github/workflows/promote.yml)). A patch release gets the tests CI runs on every change. The release then checks that it ships the tested images.
 

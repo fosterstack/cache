@@ -66,7 +66,7 @@ Start the `-fips` image on this machine, then read its status page:
 
 ```sh
 docker run -d --name fscache-fips -p 127.0.0.1:8080:8080 <IMAGE_REF_FIPS>
-curl -fsS localhost:8080/statusz
+curl -fsS --retry 5 --retry-connrefused localhost:8080/statusz
 ```
 
 It shows `"fips140":true` and the module note described in [fips.md](fips.md). If you turned on TLS ([docker-deploy.md](docker-deploy.md)), use `https://` and add `--cacert` with the certificate of the authority that signed yours. If you turned on Basic Auth, add `-u` and your user name.

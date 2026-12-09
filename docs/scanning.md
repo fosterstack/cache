@@ -2,11 +2,11 @@
 
 FosterStack Cache is a self-hosted remote build cache for Gradle and Maven, shipped as container images ([README](../README.md)). This page is for you if you scan our images in your own pipeline. It says which scanners we run, what your scanner should find, and how to give it our VEX statements.
 
-We scan our images at three points, with five vulnerability scanners in all. We also check our Go code with govulncheck, the Go project's own vulnerability checker. Our VEX (Vulnerability Exploitability eXchange) statements say, for one vulnerability at a time, whether it affects our image and why. [Using our VEX files](using-our-vex.md) explains them.
+We scan our images at three points, with five vulnerability scanners in all. We also check our Go code with govulncheck, the Go project's own vulnerability checker, on every change we push to any branch, main included. It does not read our VEX statements. A finding in code our program calls stops the merge. Our VEX (Vulnerability Exploitability eXchange) statements say, for one vulnerability at a time, whether it affects our image and why. [Using our VEX files](using-our-vex.md) explains them.
 
 | Where | When | Scanners |
 |---|---|---|
-| Every change we push, on any branch except main (a change reaches main only after its images were built and scanned on the branch it came from) | before it can merge into our code | Grype and OSV-Scanner scan every image. OSV-Scanner also scans the Go libraries our code uses. A finding of any severity stops the merge, unless one of our VEX statements covers it. govulncheck checks our Go code. It does not read our VEX statements. A finding in code our program calls stops the merge. |
+| Every change we push, on any branch except main (a change reaches main only after its images were built and scanned on the branch it came from) | before it can merge into our code | Grype and OSV-Scanner scan every image. OSV-Scanner also scans the Go libraries our code uses. A finding of any severity stops the merge, unless one of our VEX statements covers it. |
 | Every release | before it is signed | Amazon Inspector, Docker Scout and Google Artifact Analysis scan the exact images the release built. Google Artifact Analysis scans only the amd64 images, in this scan and in the daily scan below. A finding of any severity stops the release, unless one of our VEX statements covers it. A scanner that could not scan its images also stops the release. |
 | The images of our latest release | every day | All five scanners: Grype, OSV-Scanner, Amazon Inspector, Docker Scout and Google Artifact Analysis |
 
@@ -40,7 +40,7 @@ The release carries two images, production and `-fips`, and neither has a shell.
 
 1. Set `VER` to the release version you run, without the leading `v`: for example, `VER=X.Y.Z` with your version in place of `X.Y.Z`.
 2. Download the release's VEX files: `gh release download v${VER} --repo fosterstack/cache -p 'fosterstack-cache*'`.
-3. Check them against the signed release manifest, as [Using our VEX files](using-our-vex.md) describes.
+3. Check them against the signed release manifest. Follow [Get the files for your release](using-our-vex.md#get-the-files-for-your-release) from its start: its steps also set up what the check needs.
 4. Give your scanner the file it reads, from the table below. In the Grype and Trivy rows, replace `IMAGE` with the image you scan, such as `ghcr.io/fosterstack/cache@<digest>`.
 
 | Your scanner | File | How |
@@ -76,7 +76,7 @@ A statement becomes one rule for each package it names and each set of images it
 
 Each rule names the CVE, the image digests of the release it was written for, and the package. It names the package's version too, when the statement gives one. So a rule does not hide the same CVE in a different image.
 
-For your own rules, put the statement ID in the rule's reason or comment, so a reviewer on your side can trace it back to our file.
+If you write a suppression rule by hand, put the CVE from the statement's `vulnerability` field in the rule's reason or comment, so a reviewer on your side can trace it back to our file.
 
 ## Docker Scout
 
@@ -114,4 +114,4 @@ To see which findings our VEX statements hide, run the scan twice against the sa
 
 ## Proof that we ran every scanner
 
-A release is signed only after its scan has passed. The signing step waits for the scan. It does not run if Amazon Inspector, Docker Scout or Google Artifact Analysis could not scan its images, or if one of them found something our VEX statements do not cover. Each release's run is public in [our release workflow's history](https://github.com/fosterstack/cache/actions/workflows/release.yml). On a run's page, the summary of its `compare` job has a "Scanner panel" table. The table lists each image, the scanners that ran on it with the number of packages each one read, and any scanner that did not run. Below it, one line gives the number of findings for the whole scan and how many our VEX statements cover.
+A release is signed only after its scan has passed. The signing step waits for the scan. It does not run if Amazon Inspector, Docker Scout or Google Artifact Analysis could not scan its images, or if one of them found something our VEX statements do not cover. Each release's run is public in [our release workflow's history](https://github.com/fosterstack/cache/actions/workflows/release.yml). On a run's page, the summary of its `compare` job has a "Scanner panel" table. The table lists each image, the scanners that ran on it with the number of packages each one read, and any scanner that did not run. Below it, one line starts with the number of findings our VEX statements do not cover and ends with the number they cover.

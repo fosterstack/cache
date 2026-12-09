@@ -10,7 +10,7 @@ The files are on the release page of the version you run, so start by setting th
 VER=X.Y.Z
 ```
 
-The next command looks up the digest of the image you run: the `sha256:` value that names one exact image. The later steps use it. It needs Docker with its `buildx` plugin. If you run the `-fips` image, use `cache:v${VER}-fips` in this command. The files you download next are the same for both images.
+The next command looks up the digest of the image you run: the `sha256:` value that names one exact image. It prints the digest of the image for both chips, amd64 and arm64. The VEX files name that digest, and the later steps use it. It needs Docker with its `buildx` plugin. If you run the `-fips` image, use `cache:v${VER}-fips` in this command. The files you download next are the same for both images.
 
 ```sh
 DIGEST=$(docker buildx imagetools inspect "ghcr.io/fosterstack/cache:v${VER}" --format '{{.Manifest.Digest}}')
@@ -68,7 +68,7 @@ If the load stops partway, some of its rules exist already. Remove them with the
 
 ## Google Artifact Analysis
 
-You need the [gcloud CLI](https://cloud.google.com/sdk/docs/install), signed in with `gcloud auth login` to the Google Cloud project that holds your copy of our image.
+You need the [gcloud CLI](https://cloud.google.com/sdk/docs/install), signed in with `gcloud auth login` to the Google Cloud project that holds your copy of our image. Loading VEX needs the Container Analysis Notes Editor role (`roles/containeranalysis.notes.editor`) on that project.
 
 Google applies our statements only to the image the file names, so first set the path of your own copy of our image in Artifact Registry. Replace `my-project` with your project and `my-repo` with your Artifact Registry repository:
 
