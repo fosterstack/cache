@@ -1,9 +1,26 @@
 # Deploying on Kubernetes
 
-This page gives you plain manifests: a Secret, a PersistentVolumeClaim, a
-Deployment and a Service. Copy the four blocks below into one file, replace
-`vX.Y.Z` in the Deployment with the version you run, and run `kubectl apply -f`
-on it. We test these manifests as written in a test cluster before every
+FosterStack Cache is a remote build cache server for Gradle and Maven. This
+page gives you plain manifests to run it: a Secret, a PersistentVolumeClaim, a
+Deployment and a Service. Everyone needs these four manifests. The rest of the
+page is optional: read the parts that match your setup.
+
+Copy the four manifest blocks, under the headings Secret, PersistentVolumeClaim,
+Deployment and Service below, into one file, `fscache.yaml`, with a line that
+holds only `---` between one block and the next. Replace `vX.Y.Z` in the
+Deployment with the version you run; the
+[releases page](https://github.com/fosterstack/cache/releases) lists the
+versions. Then apply the file:
+
+```sh
+kubectl apply -f fscache.yaml
+```
+
+The manifests name no namespace, so they go into your current namespace, and
+the commands on this page run there too. To use another namespace, add
+`-n <namespace>` to each `kubectl` command for the cache, this one included.
+
+We test these manifests as written in a test cluster before every
 `vX.Y.0` release.
 
 ## Read this before you scale
@@ -44,7 +61,8 @@ the cache during a burst, which is when you need it.
 A small node has less to give than its label says, because the kubelet and your
 provider's agents take roughly half of a 1 GB node. Plan on 2 GB nodes.
 
-Disk is what matters. Size the volume from `FSCACHE_MAX_BYTES` plus about 20%.
+Disk is what matters. The cache cap, set by `FSCACHE_MAX_BYTES`, is the most
+data the server keeps. Size the volume about 20% above the cap.
 
 ## Secret (credentials)
 
@@ -67,7 +85,8 @@ sealed-secrets or external-secrets, and do not commit it.
 
 ## PersistentVolumeClaim
 
-Size it from your cache cap plus about 20%: see [Sizing](docker-deploy.md#sizing).
+Size it from your cache cap plus about 20%: the 50Gi below fits the 40 GiB cap
+the Deployment sets. See [Sizing](docker-deploy.md#sizing).
 
 ```yaml
 apiVersion: v1
@@ -126,7 +145,7 @@ spec:
               value: /data        # required — see "The data directory"
             - name: FSCACHE_MAX_BYTES
               value: "42949672960"   # 40 GiB, under the 50Gi PVC above
-            # Credentials come from the fscache-auth Secret below. Both keys
+            # Credentials come from the fscache-auth Secret above. Both keys
             # must be set or neither; the server refuses to start with one.
             - name: FSCACHE_USERNAME
               valueFrom:
@@ -174,7 +193,7 @@ spec:
 
 **The probes are `httpGet`.** The image has no shell and no `curl`, so an `exec` probe has nothing to run. Point both probes at `/healthz`: any other path is a cache key, and a probe on an absent key gets 404, which fails the probe and counts as a miss.
 
-**`/healthz` is liveness only.** It answers 200 whenever the process is serving and never reports a full or read-only data directory, so a bad disk cannot restart or unroute the pod (a restart would not free a full volume anyway). To hear about disk trouble, alert on `fscache_store_writable == 0`, on `fscache_store_free_bytes` falling below your threshold, and on `rate(fscache_put_errors_total[5m]) > 0`. Builds carry on while the disk is bad: reads still work, and a failed store is a 500 (or a 413 for an oversized entry) on that one upload.
+**`/healthz` is liveness only.** It answers 200 whenever the process is serving. It never reports a full or read-only data directory. So a bad disk never restarts the pod or takes it out of the Service, and a restart would not free a full volume anyway. To hear about disk trouble, alert on `fscache_store_writable == 0`, on `fscache_store_free_bytes` falling below your threshold, and on `rate(fscache_put_errors_total[5m]) > 0`. Builds carry on while the disk is bad. Reads still work, and a failed store is a 500 (or a 413 for an oversized entry) on that one upload.
 
 ### Alerting on disk trouble
 
@@ -189,9 +208,9 @@ The server has no readiness signal for disk trouble, so a pod with a bad disk st
 
 ### Startup and reconcile
 
-After an unclean shutdown, the server first repairs its index against the cache files on disk (the reconcile), and only then serves. The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends, so the kubelet kills it about 30 seconds later, and the next start begins the reconcile from the beginning. The result is `CrashLoopBackOff`.
+After an unclean shutdown, the server first repairs its index against the cache files on disk (the reconcile), and only then serves. The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends. So the kubelet kills it about 30 seconds later, and the next start begins the reconcile again from the beginning. The pod then ends up in `CrashLoopBackOff`.
 
-Add a startup probe, which holds the other two probes off until it first succeeds:
+Add a startup probe under the container, beside `livenessProbe` and `readinessProbe`. It holds the other two probes off until it first succeeds:
 
     startupProbe:
       httpGet:
@@ -304,7 +323,7 @@ When you change the password, change it in both Secrets. Then restart the cache 
 
 ### First: a smoke test with nothing exposed
 
-`port-forward` tests the whole stack (Deployment, volume, probes, Service) without exposing anything:
+`port-forward` lets you check the pod, its volume, its probes and the credentials without exposing anything. It connects straight to the pod, so it does not test the path through the Service that your runners use:
 
 ```sh
 kubectl port-forward svc/fscache 8080:80
@@ -324,7 +343,7 @@ curl -s -u gradle:CHANGE-ME localhost:8080/testkey123            # -> hello
 curl -s -o /dev/null -w '%{http_code}\n' localhost:8080/testkey123  # -> 401 without them
 ```
 
-If these work, the deployment is correct, and anything that fails later is a networking problem.
+If these work, the server itself is set up correctly. If a runner still cannot reach it, look between the runner and the pod: the Service, a network policy or DNS.
 
 ### Service type: LoadBalancer (the recommended external path)
 
@@ -384,10 +403,12 @@ You can serve HTTPS in either of two ways.
 
 **TLS in the server.** Set `FSCACHE_TLS_CERT` and `FSCACHE_TLS_KEY` to a PEM certificate file (it may hold the chain) and its private key file. The server then serves HTTPS only, on the same port, with TLS 1.2 as the minimum version, and a plain-HTTP request gets `400`. If only one variable is set, or a file is missing, is not PEM or does not match the key, the server stops at start and names the variable and the path. Each file may be at most 1 MiB.
 
-Put the certificate in a Secret of type `kubernetes.io/tls` and mount it read-only. Both files must be readable by the container's non-root user (UID 65532 in the manifest above). A Secret volume's default file mode is readable:
+Put the certificate in a Secret of type `kubernetes.io/tls` and mount it read-only. Both files must be readable by the container's non-root user (UID 65532 in the manifest above). A Secret volume's default file mode lets that user read them.
+
+Create the Secret:
 
 ```sh
-kubectl -n fscache-ns create secret tls fscache-server-tls --cert=tls.crt --key=tls.key
+kubectl create secret tls fscache-server-tls --cert=tls.crt --key=tls.key
 ```
 
 This is the Deployment above with the TLS entries added: the two variables, `scheme: HTTPS` on both probes (and on a `startupProbe`, if you added one), and the Secret mounted beside the data volume. Apply it in place of the Deployment above:
@@ -437,7 +458,7 @@ spec:
               value: /etc/fscache/tls/tls.key
             - name: FSCACHE_MAX_BYTES
               value: "42949672960"   # 40 GiB, under the 50Gi PVC above
-            # Credentials come from the fscache-auth Secret below. Both keys
+            # Credentials come from the fscache-auth Secret above. Both keys
             # must be set or neither; the server refuses to start with one.
             - name: FSCACHE_USERNAME
               valueFrom:
@@ -491,7 +512,7 @@ spec:
 
 The certificate must name the host your clients use (for in-cluster runners, the Service's DNS name, such as `fscache.fscache-ns.svc.cluster.local`). A certificate from a private CA must be trusted by the build's JVM. Clients then use an `https://` URL and no longer need `isAllowInsecureProtocol`.
 
-The files are read only at startup. To rotate the certificate, update the Secret and restart the pod (`kubectl -n fscache-ns rollout restart deploy/fscache`). The startup log line shows `tls` as `enabled` or `disabled`.
+The files are read only at startup. To rotate the certificate, update the Secret and restart the pod (`kubectl rollout restart deploy/fscache`). The startup log line shows `tls` as `enabled` or `disabled`.
 
 If clients cannot connect over TLS, check from the client side:
 `openssl s_client -connect HOST:PORT -alpn http/1.1` (shows the certificate
@@ -500,7 +521,7 @@ log handshake failures at the default log level.
 
 ## Applying these manifests
 
-The four manifests reference each other by name, so apply them together as written. If you split them into files:
+The four manifests (Secret, PersistentVolumeClaim, Deployment and Service) refer to each other by name, so apply them together as written. If you split them into files:
 
 - `kubectl apply -f <directory>` ignores files that are not `.yaml`/`.yml`/`.json`.
   A manifest saved as `deployment.txt` is silently skipped.
@@ -510,7 +531,7 @@ The four manifests reference each other by name, so apply them together as writt
 
 To check the image is the one we signed before it goes into a cluster, see [Verify a release](verify-release.md).
 
-To make your cluster require our signature at admission, start from this Kyverno policy (Kyverno is a policy engine for Kubernetes). Put the contents of [`release.rsa.pub`](verify-key.md) in the key.
+To make your cluster require our signature at admission, start from this Kyverno policy (Kyverno is a policy engine for Kubernetes). `release.rsa.pub` is our release public key; [Check the release key](verify-key.md) says how to get it. Put its contents in place of the placeholder line: every line of the file, `BEGIN` and `END` lines included, indented like the placeholder.
 
 ```yaml
 apiVersion: kyverno.io/v1
@@ -534,7 +555,5 @@ spec:
             - entries:
                 - keys:
                     publicKeys: |-
-                      -----BEGIN PUBLIC KEY-----
-                      (the contents of release.rsa.pub)
-                      -----END PUBLIC KEY-----
+                      (the whole of release.rsa.pub)
 ```

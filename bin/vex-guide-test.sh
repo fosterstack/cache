@@ -202,18 +202,12 @@ REVIEWED_CA = [
         'manager.'),
     ("SECURITY.md",
         'The image carries no CA certificate bundle.'),
-    ("docs/docker-deploy.md",
-        'The image has no CA certificate bundle, so the server cannot verify any outside '
-        'certificate;'),
     ("docs/controls.md",
         'After the CM-7 `cosign verify-blob` check, this prints `true` when the image has no '
         '`ca-certificates` package:'),
     ("docs/controls.md",
         '```sh jq -e \'[.packages[].name | select(test("ca-certificates"))] | length == 0\' '
         'production.sbom.json ```'),
-    ("docs/install.md",
-        '**The container images carry no CA certificate bundle.** The server makes no outbound '
-        'connection and verifies no certificate.'),
     ("docs/everything-we-do-for-security.md",
         'Neither image carries a CA certificate bundle, the list of public certificates a program '
         'uses to trust outside servers.'),
