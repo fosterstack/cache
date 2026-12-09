@@ -3,14 +3,15 @@
 # Promote's one job runs every tracked suite that ci.yml does not run, once, as one step after the four acceptance
 # suites:
 #   - the step is in the job promote, after the gradle, maven, egress and k8s suite steps and after the tool install,
-#     is skipped on a start of personas and runs on every other start (its if is exactly `${{ inputs.start != 'personas' }}`), and has no continue-on-error and no
-#     `|| true`;
+#     is skipped on a start of personas and runs on every other start (its if is exactly
+#     `${{ inputs.start != 'personas' }}`), and has no continue-on-error and no `|| true`;
 #   - its own script, run in a scratch copy of the repository with `bash` shadowed (recorded, not executed), runs
 #     exactly the tracked *-test.sh files directly under bin/ and .github/agent/tests/ minus those ci.yml runs as
 #     `run: bash PATH`,
 #     each once; a suite that fails stops the loop and is named; so every tracked suite runs once, in ci.yml or here;
-#   - the tool-install step installs exactly go, grype, cosign and crane through bin/install-scanner.sh, before the
-#     suites.
+#   - the tool-install step installs exactly grype, cosign and crane through bin/install-scanner.sh, before the
+#     suites, and appends the runner's own Go to the path with the one line
+#     `echo "$GOROOT_1_27_X64/bin" >> "$GITHUB_PATH"` (it installs no go).
 # Judged from the PARSED workflows and the script's behaviour; the real tree must pass, each mutated copy must be
 # refused FOR THE REASON NAMED. Needs python3 with PyYAML and git. No network, no secrets.
 set -euo pipefail
@@ -25,7 +26,8 @@ REAL_BASH = subprocess.check_output(["bash", "-c", "command -v bash"], text=True
 SUITE = re.compile(r"^(bin|\.github/agent/tests)/[^/]+-test\.sh$")
 ACCEPT = ["gradle", "maven", "egress", "k8s"]
 COND = "${{ inputs.start != 'personas' }}"
-TOOLS = ["cosign", "crane", "go", "grype"]
+TOOLS = ["cosign", "crane", "grype"]
+GO_LINE = 'echo "$GOROOT_1_27_X64/bin" >> "$GITHUB_PATH"'
 STUB = ('#!%s\nprintf \'%%s\\n\' "$*" >> "$RECORD"\n'
         '[ -z "${FAIL_ON:-}" ] || [ "$*" != "$FAIL_ON" ] || exit 1\n') % REAL_BASH
 bad, passed = [], []
@@ -47,7 +49,7 @@ def run_step(step, cwd, record, env_extra=None):
     open(os.path.join(stub, "bash"), "w").write(STUB); os.chmod(os.path.join(stub, "bash"), 0o755)
     open(os.path.join(cwd, ".script"), "w").write(step["run"])
     env = dict(os.environ, PATH=stub + ":" + os.environ["PATH"], RECORD=record,
-               GITHUB_PATH=os.path.join(stub, "gh_path"))
+               GITHUB_PATH=os.path.join(stub, "gh_path"), GOROOT_1_27_X64=os.path.join(stub, "go"))
     env.update(env_extra or {})
     p = subprocess.run([REAL_BASH, "-e", ".script"], cwd=cwd, env=env, capture_output=True, text=True)
     os.remove(os.path.join(cwd, ".script"))
@@ -84,7 +86,8 @@ def judge(tree, fail_on=None):
         out.append("the tool install step is after the suites step: the suites need the tools")
     for what, s in (("suites", ss), ("tool install", ins)):
         if s.get("if") != COND:
-            out.append("the %s step is not skipped on a start of personas: its if is %r, wanted %s" % (what, s.get("if"), COND))
+            out.append("the %s step is not skipped on a start of personas: its if is %r, wanted %s"
+                       % (what, s.get("if"), COND))
         if "continue-on-error" in s or "continue-on-error" in jobs["promote"]:
             out.append("the %s step has continue-on-error: a suite that fails must fail the job" % what)
         if re.search(r"\|\|\s*true\b", run(s)):
@@ -94,8 +97,11 @@ def judge(tree, fail_on=None):
     rc, o = run_step(ins, scratch, rec)
     got = sorted(c.split("bin/install-scanner.sh ")[1] for c in calls(rec) if c.startswith("bin/install-scanner.sh "))
     if rc != 0 or len(calls(rec)) != len(got) or got != TOOLS:
-        out.append("the tool install step installs %s (rc=%s), wanted exactly go, grype, cosign and crane once each"
+        out.append("the tool install step installs %s (rc=%s), wanted exactly grype, cosign and crane once each"
                    % (got, rc))
+    if [l.strip() for l in run(ins).split("\n")].count(GO_LINE) != 1:
+        out.append("the tool install step does not append the runner's Go to the path with exactly the line %s"
+                   % GO_LINE)
     # the suites step, run in a scratch copy of the tracked tree
     sc = tempfile.mkdtemp(dir=work)
     allf = tracked(tree)
@@ -167,6 +173,10 @@ def m_tool(n, d):
     if n == "promote.yml": install_step(d)["run"] += "\nbash bin/install-scanner.sh osv-scanner\n"
 def m_notool(n, d):
     if n == "promote.yml": install_step(d)["run"] = install_step(d)["run"].replace(" crane", "")
+def m_nogoline(n, d):
+    if n == "promote.yml": install_step(d)["run"] = install_step(d)["run"].replace(GO_LINE, "")
+def m_gotool(n, d):
+    if n == "promote.yml": install_step(d)["run"] += "\nbash bin/install-scanner.sh go\n"
 def m_two(n, d):
     if n == "promote.yml": d["jobs"]["acceptance"] = {"runs-on": "ubuntu-24.04", "steps": [{"run": "true"}]}
 def m_afterinstall(n, d):
@@ -187,8 +197,10 @@ res.append(case("continue-on-error", "continue-on-error", m_coe))
 res.append(case("|| true", "|| true", m_true))
 res.append(case("suites before the acceptance suites", "is before the last acceptance suite step", m_first))
 res.append(case("tool install after the suites", "install step is after the suites step", m_afterinstall))
-res.append(case("an extra tool", "wanted exactly go, grype, cosign and crane", m_tool))
-res.append(case("a tool missing", "wanted exactly go, grype, cosign and crane", m_notool))
+res.append(case("an extra tool", "wanted exactly grype, cosign and crane", m_tool))
+res.append(case("a tool missing", "wanted exactly grype, cosign and crane", m_notool))
+res.append(case("the Go path line missing", "does not append the runner's Go to the path", m_nogoline))
+res.append(case("go installed again", "wanted exactly grype, cosign and crane", m_gotool))
 res.append(case("a second job", "Promote is one job named promote", m_two))
 res.append(case("a glob that skips the agent tests", "runs the wrong set", m_glob))
 sys.exit(0 if all(res) else 1)

@@ -108,18 +108,17 @@ jobs:
         if: ${{ inputs.start != 'personas' }}
         run: bash bin/check-acceptance.sh k8s --digests digests.json --images images --out acceptance-out
 
-      # The tools the suites below run for real. Runner image ubuntu-24.04 20261129.29.1 (CI run 48187838020's own
-      # report; its published list, read 2026-12-08) has none of grype, cosign or crane, and the Go the suites run is
-      # the pinned one at /usr/local/bin/fscache-go, as in ci.yml: the list's default Go is 1.26, go.mod names 1.27.4.
+      # The tools the suites below run for real. Runner image ubuntu-24.04 20261129.29.1 (its published list, read
+      # 2026-12-09) has no line for grype, cosign or crane. Its Cached Tools Go is 1.25.14, 1.26.11 and 1.27.4, and
+      # go.mod names 1.27.4: that Go goes first on PATH, so no Go is installed here.
       - name: install the tools the suites run for real, pinned by checksum
         if: ${{ inputs.start != 'personas' }}
         run: |
           set -euo pipefail
-          bash bin/install-scanner.sh go
           bash bin/install-scanner.sh grype
           bash bin/install-scanner.sh cosign
           bash bin/install-scanner.sh crane
-          echo /usr/local/bin/fscache-go/bin >> "$GITHUB_PATH"
+          echo "$GOROOT_1_27_X64/bin" >> "$GITHUB_PATH"
 
       # Every tracked suite that ci.yml does not run by its path (REQ-CI-007-AC2), once.
       - name: the tracked suites that ci.yml does not run, in turn; the first that fails stops the job
@@ -271,7 +270,8 @@ jobs:
       - name: run the container-debugging commands of the README and docs/docker-deploy.md against the candidate
         # One pass/fail line per command as the docs write them (no -t: the runner has no tty).
         # docker debug without its plugin is "not run".
-        if: ${{ !cancelled() && steps.copy.outcome == 'success' && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
+        if: ${{ !cancelled() && steps.copy.outcome == 'success' && inputs.start != 'main'
+          && vars.PERSONA_UAT_ENABLED == 'true' }}
         env:
           PERSONA_UAT_IMAGE: localhost:5000/cache@${{ steps.plan.outputs.digest }}
         run: |
@@ -313,7 +313,8 @@ jobs:
           exit "$fail"
 
       - name: upload the encrypted reports and transcripts
-        if: ${{ always() && steps.copy.outcome == 'success' && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
+        if: ${{ always() && steps.copy.outcome == 'success' && inputs.start != 'main'
+          && vars.PERSONA_UAT_ENABLED == 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: persona-uat-encrypted
