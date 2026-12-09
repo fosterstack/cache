@@ -77,42 +77,16 @@ fi
 
 # configs that resolve against live Wolfi: no local repositories or keys, and not our own apk (the base lock holds none)
 /usr/bin/python3 -I -B "$here/refresh.py" configs "$repo" "$tmp"
-lock() {   # lock ARCHS CONFIG OUTPUT
-  /usr/local/bin/apko lock --arch "$1" --repository-append "$WOLFI" --keyring-append "$archived_key" --output "$3" "$2"
+lock() {   # lock CONFIG OUTPUT
+  /usr/local/bin/apko lock --arch x86_64,aarch64 --repository-append "$WOLFI" --keyring-append "$archived_key" \
+    --output "$2" "$1"
 }
-lock x86_64,aarch64 "$tmp/production/apko.yaml" "$tmp/production.lock.json"
-lock x86_64,aarch64 "$tmp/fips/apko-fips.yaml" "$tmp/fips.lock.json"
-lock x86_64,aarch64 "$tmp/melange/melange-env.yaml" "$tmp/melange.lock.json"
-lock x86_64,aarch64 "$tmp/host/host-tools-env.yaml" "$tmp/host-tools.lock.json"
+lock "$tmp/production/apko.yaml" "$tmp/production.lock.json"
+lock "$tmp/fips/apko-fips.yaml" "$tmp/fips.lock.json"
+lock "$tmp/melange/melange-env.yaml" "$tmp/melange.lock.json"
+lock "$tmp/host/host-tools-env.yaml" "$tmp/host-tools.lock.json"
 
-# Exit 75 means "download what TMP/want-* lists, then run me again": only the shell downloads, so the program
-# starts from the same state each pass. Four passes cover packages, Go and the index.
-for _pass in 1 2 3 4; do
-  _rc=0; /usr/bin/python3 -I -B "$here/refresh.py" refresh "$repo" "$archive" "$tmp" || _rc=$?
-  [ "$_rc" = 75 ] || break
-  if [ -s "$tmp/want-packages" ]; then
-    while read -r p f; do
-      echo "refresh.sh: fetching $p"
-      fetch "$WOLFI/$p" "$tmp/dl/$f" 536870912 900 || die "could not download a package from live Wolfi" 1
-    done <"$tmp/want-packages"
-    /bin/rm -f "$tmp/want-packages"
-  elif [ -s "$tmp/want-go" ]; then
-    while read -r f; do
-      echo "refresh.sh: fetching the Go toolchain $f"
-      fetch "https://go.dev/dl/$f" "$tmp/dl/go/$f" 268435456 900 \
-        || die "could not download a Go toolchain from go.dev" 1
-    done <"$tmp/want-go"
-    /bin/rm -f "$tmp/want-go"
-  elif [ -s "$tmp/want-index" ]; then
-    while read -r p f; do
-      fetch "$WOLFI/$p" "$tmp/dl/$f" 268435456 600 || die "could not download the live package index" 1
-    done <"$tmp/want-index"
-    /bin/rm -f "$tmp/want-index"
-  else
-    die "the refresh program asked for downloads and named none" 1
-  fi
-done
-[ "$_rc" = 0 ] || exit "$_rc"
+/usr/bin/python3 -I -B "$here/refresh.py" refresh "$repo" "$archive" "$tmp" || exit $?
 [ -s "$tmp/changed" ] && changed=1 || changed=
 
 # the FIPS module check reads the pinned toolchain's own certified-module file; it edits the same working tree
@@ -142,14 +116,14 @@ if [ -n "$store" ]; then
 fi
 
 if [ -n "$summary" ] && { [ -n "$changed" ] || [ -n "$fips" ] || [ -n "${stored:-}" ]; }; then
-  [ ! -s "$tmp/body" ] || printf '%s\n\n' "$(<"$tmp/body")" >"$summary"
-  [ -z "${stored:-}" ] \
-    || printf '%s\n\n' "The archive was stored in our registry at $stored; build/archive.json names it." >>"$summary"
-  echo "This pull request goes through all the normal checks and the rebuild-from-archive test before anyone" \
-    "merges it." >>"$summary"
-  if [ -n "$fips" ]; then
-    { IFS= read -r newest; IFS= read -r cur; } <"$tmp/new"
-    {
+  {
+    [ ! -s "$tmp/body" ] || printf '%s\n\n' "$(<"$tmp/body")"
+    [ -z "${stored:-}" ] \
+      || printf '%s\n\n' "The archive was stored in our registry at $stored; build/archive.json names it."
+    echo "This pull request goes through all the normal checks and the rebuild-from-archive test before anyone" \
+      "merges it."
+    if [ -n "$fips" ]; then
+      { IFS= read -r newest; IFS= read -r cur; } <"$tmp/new"
       echo "The daily check found $newest in Go's own certified-module file; the FIPS build used $cur."
       echo "The recipes now build $newest."
       echo "A new certificate number is a human fact that no tool can read from Go, so this change cannot pass the"
@@ -160,6 +134,6 @@ if [ -n "$summary" ] && { [ -n "$changed" ] || [ -n "$fips" ] || [ -n "${stored:
       echo "docs/offline-install.md and docs/docker-deploy.md. The requirement text that names the certificate"
       echo "(requirements/requirements.yaml, REQ-FIPS-001) is an owner-ratified rule, so a change to its words goes"
       echo "to the owner. Search the tree for the current module and certificate number and review every hit."
-    } >>"$summary"
-  fi
+    fi
+  } >"$summary"
 fi

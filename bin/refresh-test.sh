@@ -64,8 +64,8 @@ for d, over in (("rfcopy", {}), ("rfcopy-nossl", {"/usr/bin/openssl": "/nonexist
     sdst = "%s/%s/.github/scripts" % (work, d); bdst = "%s/%s/bin" % (work, d)
     os.makedirs(sdst); os.makedirs(bdst)
     open(sdst + "/refresh.sh", "w").write(out); os.chmod(sdst + "/refresh.sh", 0o755)
-    out = py_text   # the program holds the checks and runs openssl and python3 itself
-    for path in ("/usr/bin/openssl", "/usr/bin/python3"):
+    out = py_text   # the program holds the checks and runs openssl, python3 and the download tool itself
+    for path in ("/usr/bin/openssl", "/usr/bin/python3", "/usr/bin/" + os.environ["FETCH"]):
         out = re.sub(r"(?<![\w./-])%s(?![\w.-])" % re.escape(path),
                      lambda m, n=paths[path], o=over, pth=path: o.get(pth, work + "/tools/" + n), out)
     open(sdst + "/refresh.py", "w").write(out)
@@ -514,18 +514,35 @@ P
   t "rule 48" "refresh: an invalid package $bad in a lock is refused (exit 2, 'invalid package' or 'invalid architecture')" bash -c "test \"\$(cat '$work/rc')\" = 2 && grep -Eqi 'invalid (package|architecture)' '$work/log'"
   t "rule 48" "refresh: ...$bad: archive and repo unchanged" test "$(treehash "$work/ar" "$work/rp")" = "$before"
 done
-# R6: a package url whose host is not packages.wolfi.dev is never fetched
-python3 - "$work/ln.json" "$work/evil-host.json" <<'P'
+# the url of a lock entry is not looked at: nothing fetches it and plan_locks overwrites it
+t "rule 32" "refresh.py no longer says that a lock entry's url is fetched" python3 -I - "$RFPY_PROD" <<'P'
+import ast, re, sys
+tree = ast.parse(open(sys.argv[1]).read())
+docs = [ast.get_docstring(tree)] + [ast.get_docstring(n) for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "check_entry"]
+assert not [d for d in docs if re.search(r"url[^.\n]*(fetch|download)|(fetch|download)[^.\n]*url", d or "", re.I)], docs
+P
+n=0; for u in missing 'https://evil.example/os/%s/tzdata-2026b-r0.apk' 'https://packages.wolfi.dev/os/../x/%s/tzdata-2026b-r0.apk' \
+    'https://packages.wolfi.dev/os/%s/tzdata 2026b-r0.apk' 'http://packages.wolfi.dev/os/%s/tzdata-2026b-r0.apk' \
+    'https://user@packages.wolfi.dev:444/os/%s/{a,b}.apk'; do
+  n=$((n+1)); python3 - "$work/ln.json" "$work/odd-url$n.json" "$u" <<'P'
 import json, sys
 d = json.load(open(sys.argv[1]))
 for e in d["contents"]["packages"]:
-    if e["name"] == "tzdata": e["url"] = "https://evil.example/os/%s/tzdata-2026b-r0.apk" % e["architecture"]
+    if e["name"] != "tzdata": continue
+    if sys.argv[3] == "missing": del e["url"]
+    else: e["url"] = sys.argv[3] % e["architecture"]
 json.dump(d, open(sys.argv[2], "w"))
 P
-mkrepo; before=$(treehash "$work/ar" "$work/rp")
-run_r env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$work/evil-host.json" STUB_LOCK_FIPS="$work/evil-host.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$fx/live" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
-t "rule 32" "refresh: a lock entry whose url is not under https://packages.wolfi.dev/os/ is refused (exit 2) and never fetched" bash -c "test \"\$(cat '$work/rc')\" = 2 && ! grep -q 'evil.example' '$CALLS' && grep -Eqi 'url|host' '$work/log'"
-t "rule 32" "refresh: ...url host: archive and repo unchanged" test "$(treehash "$work/ar" "$work/rp")" = "$before"
+  mkrepo; run_r env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$work/odd-url$n.json" STUB_LOCK_FIPS="$work/odd-url$n.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$fx/live" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+  t "rule 32" "refresh: a lock entry whose url is '$u' is accepted: exit 0, nothing fetched from it, the new package archived byte for byte and both base locks moved to it" \
+    bash -c "test \"\$(cat '$work/rc')\" = 0 && ! grep -Eq 'evil|:444|user@' '$CALLS' && cmp '$work/ar/x86_64/tzdata-2026b-r0.apk' '$fx/live/x86_64/tzdata-2026b-r0.apk' \
+      && python3 - '$work/rp' <<'P'
+import json, sys
+for f in ('apko.base.lock.json', 'apko-fips.base.lock.json'):
+    z = [e for e in json.load(open(sys.argv[1] + '/build/locks/' + f))['contents']['packages'] if e['name'] == 'tzdata']
+    assert z and all(e['version'] == '2026b-r0' and e['url'].startswith('/work/archive/') for e in z), f
+P"
+done
 
 # ---- P3 review round 2 (Sonnet extras): pointer, certified.txt shape, index tied to the locks, datahash, ranges, fetch flags, openssl -----------------------------
 mkrepo; run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
@@ -725,13 +742,13 @@ assert len(fa) == len(fb) and [paths[n] for n in fb] == fa, ("occurrences differ
 assert pb.sub(lambda m: paths[m.group(1)], b) == a, "the copy differs from the production file in more than the eight fixed paths"
 assert set(fa) == set(paths.values()), sorted(set(paths.values()) - set(fa))
 P
-t "AC23" "the test copy of refresh.py differs from the production file only in the fixed paths of openssl and python3" \
+t "AC23" "the test copy of refresh.py differs from the production file only in the fixed paths of openssl, python3 and curl" \
   python3 - "$RFPY_PROD" "$RFPY" "$rfd/tools" <<'P'
-import re, sys
+import os, re, sys
 a = open(sys.argv[1]).read(); b = open(sys.argv[2]).read(); tools = sys.argv[3]
-paths = {"python3": "/usr/bin/python3", "openssl": "/usr/bin/openssl"}
+paths = {"python3": "/usr/bin/python3", "openssl": "/usr/bin/openssl", os.environ["FETCH"]: "/usr/bin/" + os.environ["FETCH"]}
 pb = re.compile(r"(?<![\w./-])%s/(%s)(?![\w.-])" % (re.escape(tools), "|".join(paths)))
-assert pb.sub(lambda m: paths[m.group(1)], b) == a, "the copy differs from the program in more than the two fixed paths"
+assert pb.sub(lambda m: paths[m.group(1)], b) == a, "the copy differs from the program in more than the three fixed paths"
 assert all(p in a for p in paths.values())
 P
 t "AC23" "refresh.sh names curl, apko, openssl, python3, cmp, mktemp, rm and mkdir by their literal fixed absolute path at the call (no variable holds a program), never names git or gh, and runs every python3 with -I -B" python3 - "$RF_PROD" <<'P'
@@ -784,20 +801,6 @@ bad = [c for c in calls if not re.fullmatch(r'"/(?:usr/(?:local/)?bin|bin)/[a-z0
 assert not bad, bad
 assert not re.search(r"(?m)^(GH|CURL|OPENSSL)(?:\s*,\s*(GH|CURL|OPENSSL))*\s*=\s*sys\.argv", s), "a program is read from argv"
 P
-# url checks are parsed, not prefix-matched
-n=0; for u in 'https://packages.wolfi.dev:444/os/%s/tzdata-2026b-r0.apk' 'https://user@packages.wolfi.dev/os/%s/tzdata-2026b-r0.apk' 'https://packages.wolfi.dev/os/../x/%s/tzdata-2026b-r0.apk' 'https://packages.wolfi.dev/os/%s\tzdata-2026b-r0.apk' 'http://packages.wolfi.dev/os/%s/tzdata-2026b-r0.apk' 'https://packages.wolfi.dev.evil.example/os/%s/tzdata-2026b-r0.apk'; do
-  n=$((n+1)); python3 - "$work/ln.json" "$work/evil-url$n.json" "$u" <<'P'
-import json, sys
-d = json.load(open(sys.argv[1]))
-for e in d["contents"]["packages"]:
-    if e["name"] == "tzdata": e["url"] = sys.argv[3] % e["architecture"]
-json.dump(d, open(sys.argv[2], "w"))
-P
-  mkrepo; before=$(treehash "$work/ar" "$work/rp")
-  run_r env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$work/evil-url$n.json" STUB_LOCK_FIPS="$work/evil-url$n.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$fx/live" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
-  t "rule 32" "refresh: the url '$u' is refused (exit 2) and never fetched" bash -c "test \"\$(cat '$work/rc')\" = 2 && ! grep -Eq 'evil|:444|user@' '$CALLS' && grep -Eqi 'url|host' '$work/log'"
-  t "rule 32" "refresh: ...url $n: archive and repo unchanged" test "$(treehash "$work/ar" "$work/rp")" = "$before"
-done
 # nothing changed against live Wolfi but the index record is missing -> the record is written from the verified live index and left in the working tree
 mkrepo; rm -f "$work/rp/build/locks/archive-index.sha256"
 run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
@@ -892,10 +895,9 @@ if [ "$(id -u)" != 0 ]; then
   mkrepo; chmod 444 "$work/rp/build/locks/apko.base.lock.json" "$work/ar/x86_64/APKINDEX.tar.gz"
   run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
   t "rule 48" "refresh: read-only FILES in writable directories (a lock file, the previous index) are not a reason to refuse: they are replaced by rename" test "$(cat "$work/rc")" = 0
-  mkrepo; mkdir -p "$work/ar/x86_64/APKINDEX.tar.gz.new"; before=$(treehash "$work/ar" "$work/rp")
+  mkrepo; mkdir -p "$work/ar/x86_64/APKINDEX.tar.gz.new"; : >"$work/ar/x86_64/APKINDEX.tar.gz.new/keep"
   run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
-  t "rule 48" "refresh: a stale directory where the pointer's temp name goes is refused BEFORE any change (exit 1), archive and repo unchanged" bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'APKINDEX.tar.gz.new' '$work/log'"
-  t "rule 48" "refresh: ...stale temp name: archive and repo unchanged" test "$(treehash "$work/ar" "$work/rp")" = "$before"
+  t "rule 48" "refresh: a directory at APKINDEX.tar.gz.new does not stop the run (the writer never uses that name): exit 0, the new package is archived" bash -c "test \"\$(cat '$work/rc')\" = 0 && test -f '$work/ar/x86_64/tzdata-2026b-r0.apk'"
 fi
 # every directory on the way into the archive is a real directory
 mkrepo; mkdir -p "$work/ic-out/index"; mv "$work/ar/x86_64/index" "$work/ic-out/index-moved" 2>/dev/null || true; ln -s "$work/ic-out/index" "$work/ar/x86_64/index"; before=$(treehash "$work/rp")
@@ -933,21 +935,53 @@ mkrepo; before=$(treehash "$work/ar" "$work/rp")
 run_r "${rfn[@]}" STUB_CURL_DIR="$work/live-trail" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "rule 48" "refresh: bytes after the last range of a downloaded apk are refused (exit 1, names the end of the file)" bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -Eqi 'end|trailing|range' '$work/log'"
 t "rule 48" "refresh: ...trailing bytes: archive and repo unchanged" test "$(treehash "$work/ar" "$work/rp")" = "$before"
-# url characters, fetch flags and caps
-n=0; for u in 'https://packages.wolfi.dev/os/ARCH/tzdata 2026b-r0.apk' 'https://packages.wolfi.dev/os/ARCH/tzdata%2e2026b-r0.apk' 'https://packages.wolfi.dev/os/ARCH/*.apk' 'https://packages.wolfi.dev/os/ARCH/{a,b}.apk'; do
-  n=$((n+1)); python3 - "$work/ln.json" "$work/evil-chr$n.json" "$u" <<'P'
-import json, sys
-d = json.load(open(sys.argv[1]))
-for e in d["contents"]["packages"]:
-    if e["name"] == "tzdata": e["url"] = sys.argv[3].replace("ARCH", e["architecture"])
-json.dump(d, open(sys.argv[2], "w"))
-P
-  mkrepo; run_r env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$work/evil-chr$n.json" STUB_LOCK_FIPS="$work/evil-chr$n.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$fx/live" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
-  t "rule 32" "refresh: the url '$u' (a character outside the plain set) is refused (exit 2), never fetched" bash -c "test \"\$(cat '$work/rc')\" = 2 && ! grep -E '^$FETCH .*tzdata' '$CALLS'"
-done
+# fetch flags and caps
 mkrepo; run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "rule 32" "refresh: every package and index download is globoff (-g), size-capped (--max-filesize) and time-capped (--max-time)" bash -c "grep '^$FETCH ' '$CALLS' | grep -E 'tzdata|APKINDEX' | grep -v -E -- '(-g|--globoff).*--max-filesize|--max-filesize.*(-g|--globoff)' | grep -q . && exit 1; grep '^$FETCH ' '$CALLS' | grep -E 'tzdata|APKINDEX' | grep -q -- '--max-time'"
-t "rule 32" "every live fetch is a shell line in the ruled grammar (fixed flags, literal operand forms)" \
+t "AC23" "refresh.sh runs refresh.py refresh once, outside any loop, and has no exit 75, no want-* file and no download-request message; refresh.py has none either" \
+  python3 -I - "$RF_PROD" "$RFPY_PROD" <<'P'
+import re, sys
+sh, py = (open(p).read() for p in sys.argv[1:3])
+calls = [l for l in sh.split("\n") if re.search(r'refresh\.py" refresh ', l) and not l.lstrip().startswith("#")]
+assert len(calls) == 1 and not calls[0].startswith(" "), calls
+for word in (r"\b75\b", "want-", "asked for downloads", "_pass"):
+    assert not re.search(word, sh), word
+assert not re.search(r"\b75\b|want-|need_download", py)
+P
+t "AC23" "refresh.py downloads by the one fixed path /usr/bin/curl and by no other means" python3 -I - "$RFPY_PROD" <<'P'
+import re, sys
+py = open(sys.argv[1]).read()
+assert py.count("/usr/bin/curl") == 1, py.count("/usr/bin/curl")
+assert not re.search(r"\b(urllib|http\.client|requests|socket|ftplib)\b", py)
+P
+realpy=$(command -v python3); mkdir -p "$work/pyshim"
+printf '#!/bin/bash\necho "$*" >>"$PYLOG"\nexec %s "$@"\n' "$realpy" >"$work/pyshim/python3"
+printf '#!/bin/bash\necho "$(ps -o comm= -p $PPID) $*" >>"$CURLLOG"\nexec %s "$@"\n' "$stubs/curl" >"$work/pyshim/curl"
+chmod +x "$work/pyshim/python3" "$work/pyshim/curl"
+mkrepo; : >"$work/pylog"; : >"$work/curllog"
+run_r env PATH="$work/pyshim:$stubs2:$stubs:$PATH" PYLOG="$work/pylog" CURLLOG="$work/curllog" "${rfn[@]:1}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+t "AC23" "a run that has to download packages and the live indexes runs refresh.py refresh exactly once" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && test -f '$work/ar/x86_64/tzdata-2026b-r0.apk' && test \"\$(grep -c 'refresh\.py refresh ' '$work/pylog')\" = 1"
+CURLFL='-q -fsSL -g --max-filesize'; CURLTL='--proto =https --tlsv1\.2 -o'
+for a_ in x86_64 aarch64; do
+  t "AC23" "refresh.py itself downloads the $a_ package (max 536870912 bytes, 900 s) to TMP/dl/$a_/ from packages.wolfi.dev, and refresh.sh says it is fetching it" \
+    bash -c "grep -Eq '^python3 $CURLFL 536870912 --max-time 900 $CURLTL [^ ]+/dl/$a_/tzdata-2026b-r0\.apk https://packages\.wolfi\.dev/os/$a_/tzdata-2026b-r0\.apk\$' '$work/curllog' \
+      && grep -q 'refresh.sh: fetching $a_/tzdata-2026b-r0.apk' '$work/log'"
+  t "AC23" "refresh.py itself downloads the live $a_ index (max 268435456 bytes, 600 s) to TMP/dl/index/$a_/" \
+    bash -c "grep -Eq '^python3 $CURLFL 268435456 --max-time 600 $CURLTL [^ ]+/dl/index/$a_/APKINDEX\.tar\.gz https://packages\.wolfi\.dev/os/$a_/APKINDEX\.tar\.gz\$' '$work/curllog'"
+done
+t "AC23" "refresh.sh still fetches the live signing key itself (max 65536 bytes, 60 s), and nothing but refresh.py fetches anything else" \
+  bash -c "grep -Eq '^bash $CURLFL 65536 --max-time 60 $CURLTL [^ ]+ https://packages\.wolfi\.dev/os/wolfi-signing\.rsa\.pub\$' '$work/curllog' \
+    && test \"\$(grep -vc '^python3 \|wolfi-signing' '$work/curllog')\" = 0"
+mkrepo; rm -rf "$work/live-nopkg"; cp -R "$fx/live" "$work/live-nopkg"; rm -f "$work/live-nopkg"/*/tzdata-2026b-r0.apk; before=$(treehash "$work/ar" "$work/rp")
+run_r "${rfn[@]}" STUB_CURL_DIR="$work/live-nopkg" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+if [ "$(cat "$work/rc")" = 1 ] && grep -q 'could not download a package from live Wolfi' "$work/log" && [ "$(treehash "$work/ar" "$work/rp")" = "$before" ]; then ok
+else bad AC23 "a package that cannot be downloaded stops the run: exit 1, 'could not download a package from live Wolfi', nothing changed"; fi
+mkrepo; rm -rf "$work/live-noidx"; cp -R "$fx/live" "$work/live-noidx"; rm -f "$work/live-noidx"/*/APKINDEX.tar.gz; before=$(treehash "$work/ar" "$work/rp")
+run_r "${rfn[@]}" STUB_CURL_DIR="$work/live-noidx" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+if [ "$(cat "$work/rc")" = 1 ] && grep -q 'could not download the live package index' "$work/log" && [ "$(treehash "$work/ar" "$work/rp")" = "$before" ]; then ok
+else bad AC23 "a live index that cannot be downloaded stops the run: exit 1, 'could not download the live package index', nothing changed"; fi
+t "rule 32" "the live key fetch is the one shell fetch line of refresh.sh, in the ruled grammar (fixed flags, literal operand form)" \
   python3 -I - "$RF_PROD" <<'PYT'
 import os, re, sys
 s = open(sys.argv[1]).read()
@@ -990,25 +1024,24 @@ fvariants = {
 }
 for what, line in fvariants.items():
     assert not f.match(line), "refused: " + what
-# every caller of fetch(): one of exactly three URL forms, the output, the two caps, and its own die text
+# the only caller of fetch(): the live signing key, the output, the two caps, and its own die text (refresh.py downloads the rest)
 callers = [l.strip() for l in logical if re.match(r"^\s*fetch \S", l)]
-assert len(callers) == 4, "fetch has four callers, found %d" % len(callers)
-URLS = (r'("\$WOLFI/wolfi-signing\.rsa\.pub"|"\$WOLFI/\$p"|"https://go\.dev/dl/\$f")')
+assert len(callers) == 1, "fetch has one caller, found %d" % len(callers)
+URLS = r'("\$WOLFI/wolfi-signing\.rsa\.pub")'
 g = re.compile(r'^fetch ' + URLS + r' "[^"]*" [0-9]+ [0-9]+ \|\| die "[^"$]*" 1$')
 bad = [l for l in callers if not g.match(l)]
 assert not bad, bad
-forms = sorted(re.match(r'^fetch (\S+)', l).group(1) for l in callers)
-assert set(forms) == {'"$WOLFI/wolfi-signing.rsa.pub"', '"$WOLFI/$p"', '"https://go.dev/dl/$f"'}, forms
+assert re.match(r'^fetch "\$WOLFI/wolfi-signing\.rsa\.pub"', callers[0]), callers
 assert re.search(r"(?m)^WOLFI=https://packages\.wolfi\.dev/os$", s), "WOLFI is the one Wolfi origin"
-ok = 'fetch "$WOLFI/$p" "$tmp/dl/$f" 9 9 || die "no" 1'
-assert g.match(ok), "the packages-and-indexes form is admitted"
-for u in ('"https://go.dev/dl/$f/../x"', '"http://go.dev/dl/$f"', '"https://example.invalid/dl/$f"',
+ok = 'fetch "$WOLFI/wolfi-signing.rsa.pub" "$tmp/x" 9 9 || die "no" 1'
+assert g.match(ok), "the key form is admitted"
+for u in ('"$WOLFI/$p"', '"https://go.dev/dl/$f"', '"https://go.dev/dl/$f/../x"', '"http://go.dev/dl/$f"', '"https://example.invalid/dl/$f"',
           '"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/$f"', '"http://packages.wolfi.dev/os/$p"',
           '"$WOLFI/../$p"', '"$WOLFI/$p/.."', '"https://packages.wolfi.dev/os/$p"', '"$1"', '$WOLFI/$p'):
     assert not g.match('fetch ' + u + ' "$tmp/x" 9 9 || die "no" 1'), "refused: " + u
-assert not g.match('fetch "$WOLFI/$p" "$tmp/x" 9 9'), "refused: a caller with no die"
-assert not g.match('fetch "$WOLFI/$p" "$tmp/x" 9 9 || die "no" 2'), "refused: a die code other than 1"
-assert not g.match('fetch "$WOLFI/$p" "$tmp/x" 9 9 || true'), "refused: a caller that swallows the failure"
+assert not g.match('fetch "$WOLFI/wolfi-signing.rsa.pub" "$tmp/x" 9 9'), "refused: a caller with no die"
+assert not g.match('fetch "$WOLFI/wolfi-signing.rsa.pub" "$tmp/x" 9 9 || die "no" 2'), "refused: a die code other than 1"
+assert not g.match('fetch "$WOLFI/wolfi-signing.rsa.pub" "$tmp/x" 9 9 || true'), "refused: a caller that swallows the failure"
 assert s.count("/usr/bin/curl") == 1, "no other line names the download program"
 assert '"-fsSL"' not in s   # the embedded Python passes no fetch flags: it runs no download
 PYT
@@ -1114,6 +1147,67 @@ t "AC43" "R6: ...and makes no claim about an earlier pull request (no 'supersede
 reset_repo_keep_archive
 run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "rule 31" "AC22: the archive ahead of the record with UNCHANGED locks: the run reconciles, the record is rewritten to the live digest, the summary says the archive was ahead" bash -c "test \"\$(cat '$work/rc')\" = 0 && grep -qi 'reconcil' '$work/log' && grep -q 'x86_64 sha256:$live_sha_x' '$work/rp/build/locks/archive-index.sha256' && grep -qi 'ahead' '$work/summary.md'"
+# AC43 R6, the truth in the summary: Wolfi published a newer index after the pointer was stored, so the live index is neither the recorded one nor the one the archive held
+python3 - "$fx" "$work/live-newer" <<'P'
+import gzip, io, shutil, subprocess, sys, tarfile
+fx, dst = sys.argv[1:3]
+shutil.copytree(fx + "/live", dst)
+def gz(b):
+    o = io.BytesIO()
+    with gzip.GzipFile(fileobj=o, mode="wb", mtime=0) as g: g.write(b)
+    return o.getvalue()
+def tarb(members):
+    b = io.BytesIO()
+    with tarfile.open(fileobj=b, mode="w", format=tarfile.GNU_FORMAT) as t:
+        for n, d in members:
+            i = tarfile.TarInfo(n); i.size = len(d); i.mtime = 0; t.addfile(i, io.BytesIO(d))
+    return b.getvalue()
+for a in ("x86_64", "aarch64"):
+    text = open("%s/itext-%s" % (fx, a), "rb").read() + b"\nC:Q1" + b"A" * 27 + b"=\nP:newer-only\nV:1.0-r0\n"
+    idx = gz(tarb([("APKINDEX", text), ("DESCRIPTION", b"fixture")]))
+    open("%s/idx.tmp" % dst, "wb").write(idx)
+    sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", fx + "/idxkey.pem", dst + "/idx.tmp"], check=True, capture_output=True).stdout
+    open("%s/%s/APKINDEX.tar.gz" % (dst, a), "wb").write(gz(tarb([(".SIGN.RSA256.wolfi-signing.rsa.pub", sig)])) + idx)
+P
+mkrepo; run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+reset_repo_keep_archive
+run_r "${rfn[@]}" STUB_CURL_DIR="$work/live-newer" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+t "AC43" "R6: the archive ahead of the record and a newer live index: exit 0 and the record names the live index it stored, for both chips" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && for a in x86_64 aarch64; do grep -qx \"\$a sha256:\$(shasum -a 256 '$work/live-newer'/\$a/APKINDEX.tar.gz | cut -d' ' -f1)\" '$work/rp/build/locks/archive-index.sha256' || exit 1; done"
+for a_ in x86_64 aarch64; do
+  live_=$(shasum -a 256 "$work/live-newer/$a_/APKINDEX.tar.gz" | cut -d' ' -f1)
+  held_=$(shasum -a 256 "$fx/live/$a_/APKINDEX.tar.gz" | cut -d' ' -f1)
+  old_=$(shasum -a 256 "$fx/archive/$a_/APKINDEX.tar.gz" | cut -d' ' -f1)
+  t "AC43" "R6: the summary names, for $a_, the recorded sha256, the one the archive held and the live one that is now the record, exactly as written to the record file, and does not say the record moves to the archive's" \
+    python3 -I - "$work/summary.md" "$work/rp/build/locks/archive-index.sha256" $a_ $live_ $held_ $old_ <<'P'
+import re, sys
+text, record, arch, live, held, old = open(sys.argv[1]).read(), open(sys.argv[2]).read(), *sys.argv[3:7]
+assert "%s sha256:%s\n" % (arch, live) in record, "the record file does not name the live index"
+assert any(old in l and held in l and live in l for l in text.split("\n")), "no line names the recorded, held and live digests of " + arch
+for sentence in re.split(r"(?<=[.;])\s+|\n", text):
+    if live in sentence: assert re.search("live", sentence, re.I), sentence
+    if re.search(r"now names|moves to|record (is|becomes)|new record", sentence, re.I):
+        assert not (held in sentence and live not in sentence), sentence
+P
+done
+# rule 9: the summary is written fresh when anything changed, and left alone when nothing did
+OLD_SUMMARY='an old summary that must not survive'
+fips_summary() {   # $1 = the summary file; only Go's certified FIPS module differs from the repository
+  fr; echo "v1.1.0-deadbeef" >"$gr/lib/fips140/certified.txt"
+  run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp3" --go-root "$gr" --summary "$1"; }
+rm -f "$work/sum-fresh.md" "$work/sum-old.md"; fips_summary "$work/sum-fresh.md"
+printf '%s\n\n' "$OLD_SUMMARY" >"$work/sum-old.md"; fips_summary "$work/sum-old.md"
+echo "v1.0.0-c2097c7c" >"$gr/lib/fips140/certified.txt"
+t "AC43" "R9: a run that changes only the FIPS module replaces an old summary file: only this run's text is in it" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && grep -q 'v1.1.0-deadbeef' '$work/sum-old.md' && ! grep -q '$OLD_SUMMARY' '$work/sum-old.md' && cmp -s '$work/sum-old.md' '$work/sum-fresh.md'"
+mkrepo; run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/sum-fresh.md"
+printf '%s\n\n' "$OLD_SUMMARY" >"$work/sum-old.md"; mkrepo; run_r "${rfn[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/sum-old.md"
+t "AC43" "R9: a run that changes locks and stores the archive replaces an old summary file: only this run's text is in it" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && grep -q 'tzdata' '$work/sum-old.md' && ! grep -q '$OLD_SUMMARY' '$work/sum-old.md' && cmp -s '$work/sum-old.md' '$work/sum-fresh.md'"
+printf '%s\n' "$OLD_SUMMARY" >"$work/sum-old.md"; touch -d '2020-01-01 00:00:00' "$work/sum-old.md"; stamp_=$(stat -c %y "$work/sum-old.md")
+mkrepo; run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/sum-old.md"
+t "AC43" "R9: a run that changes nothing does not touch the summary file" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && test \"\$(cat '$work/sum-old.md')\" = '$OLD_SUMMARY' && test \"\$(stat -c %y '$work/sum-old.md')\" = '$stamp_'"
 # damage stays unconditional, also for a plain or missing pointer
 mkrepo; cp "$fx/live/x86_64/APKINDEX.tar.gz" "$work/ar/x86_64/APKINDEX.tar.gz"; before=$(treehash "$work/ar" "$work/rp")   # a SIGNED index that is not the recorded one
 run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
@@ -1462,6 +1556,13 @@ gorepo; ff_go_before=$(treehash "$work/rp"); gorun "$gofx"
 go_same=1; for f_ in $gofiles; do cmp -s "$work/ar/go/$f_" "$gofx/dl/$f_" || go_same=0; done
 t "AC33" "Go archive: a recipe-pinned Go tarball that the archive lacks is fetched, checked against the recipe's sha256 and stored: exit 0, both files archived byte for byte" bash -c "test \"\$(cat '$work/rc')\" = 0 && test $go_same = 1"
 t "AC33" "Go archive: the fetch names the go.dev file and the pointer moves even though no other file changed (the stored archive verifies against the new pointer)" bash -c "grep -q 'go.dev/dl/go1.27.2' '$CALLS' && python3 '$AV' verify --pointer '$work/rp/build/archive.json' --dir '$work/ar' --pushed-digest '$DIGEST_X'"
+gorepo; : >"$work/curllog"
+run_r env PATH="$work/pyshim:$stubs2:$stubs:$PATH" PYLOG="$work/pylog" CURLLOG="$work/curllog" STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$fx/live-same.lock.json" STUB_LOCK_FIPS="$fx/live-same.lock.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$gofx" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+for f_ in $gofiles; do
+  t "AC33" "Go archive: refresh.py itself downloads $f_ from go.dev (max 268435456 bytes, 900 s) to TMP/dl/go/, and refresh.sh says it is fetching it" \
+    bash -c "grep -Eq '^python3 -q -fsSL -g --max-filesize 268435456 --max-time 900 --proto =https --tlsv1\.2 -o [^ ]+/dl/go/$f_ https://go\.dev/dl/$f_\$' '$work/curllog' \
+      && grep -q 'refresh.sh: fetching the Go toolchain $f_' '$work/log'"
+done
 gorepo; gorun "$work/no-such-dir"
 t "AC33" "Go archive: a tarball that is not served stops the job (exit 1) naming the file, nothing stored" bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'go1.27.2' '$work/log' && ! test -d '$work/ar/go'"
 rm -rf "$work/go-bad"; mkdir -p "$work/go-bad/dl"; for f in $gofiles; do printf 'not the pinned bytes' >"$work/go-bad/dl/$f"; done
@@ -1571,6 +1672,23 @@ t "AC30" "refresh: no pinned key line is exit 3 (never trust the archived key al
 mkrepo; printf 'wolfi-signing.rsa.pub sha256:%s\n' "$(shasum -a 256 "$fx/archive/keys/wolfi-signing.rsa.pub" | cut -d' ' -f1)" >"$work/rp/build/locks/archive-keys.sha256"
 run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "AC30" "refresh: the pinned key, the archived key and the live key all equal -> the run proceeds (exit 0)" bash -c "test \"\$(cat '$work/rc')\" = 0"
+pin_=$(shasum -a 256 "$fx/archive/keys/wolfi-signing.rsa.pub" | cut -d' ' -f1)
+for v in 63-digits upper-case extra-text second-row wrong-name two-spaces no-prefix; do
+  case $v in
+    63-digits) row="wolfi-signing.rsa.pub sha256:${pin_:0:63}";;
+    upper-case) row="wolfi-signing.rsa.pub sha256:${pin_^^}";;
+    extra-text) row="wolfi-signing.rsa.pub sha256:$pin_ extra";;
+    second-row) row=$(printf 'wolfi-signing.rsa.pub sha256:%s\nwolfi-signing.rsa.pub sha256:%s' "$pin_" "$pin_");;
+    wrong-name) row="wolfi-signing.pub sha256:$pin_";;
+    two-spaces) row="wolfi-signing.rsa.pub  sha256:$pin_";;
+    no-prefix) row="wolfi-signing.rsa.pub $pin_";;
+  esac
+  mkrepo; printf '%s\n' "$row" >"$work/rp/build/locks/archive-keys.sha256"; before=$(treehash "$work/ar" "$work/rp")
+  run_r "${rfe[@]}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+  if [ "$(cat "$work/rc")" = 3 ] && grep -qi 'archive-keys.sha256' "$work/log" && [ "$(grep -c '^apko lock ' "$CALLS")" -eq 0 ] \
+      && [ "$(treehash "$work/ar" "$work/rp")" = "$before" ]; then ok
+  else bad AC30 "refresh: a pinned key row with $v is refused (exit 3, a human must look) before anything is used, nothing changed"; fi
+done
 # ===== REQ-REFRESH-001-AC35..AC38: the host tools (bubblewrap and its libraries, run on the runner by the Build jobs) are resolved, archived and locked like melange's build tools ==========
 # live host resolution = the fixture's "new melange closure" (adds zlib); melange's own live resolution is unchanged, so only the host lock and the archive move
 hostenv=(env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$fx/live-same.lock.json" STUB_LOCK_FIPS="$fx/live-same.lock.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_LOCK_HOST="$fx/live-mel-new.lock.json" STUB_CURL_DIR="$fx/live")
