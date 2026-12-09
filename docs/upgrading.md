@@ -17,7 +17,7 @@ Versions have the form vX.Y.Z, where X is the major version, Y the minor and Z t
 
 ## Pin a version
 
-`:latest`, `:vX.Y` and `:vX` move by design. For anything real, use an exact tag or a digest. The versions are on the [GitHub Releases page](https://github.com/fosterstack/cache/releases). Each release there has a `digests.json` file that gives its digests as `image-production` and `image-fips`. Set `VERSION` to the version you want:
+`:latest`, `:vX.Y` and `:vX` move by design. For anything real, use an exact tag or a digest. The versions are on the [GitHub Releases page](https://github.com/fosterstack/cache/releases). Each release there has a `digests.json` file that gives its digests as `image-production` and `image-fips`, each starting with `sha256:`. Set `VERSION` to the version you want (the digest lines need `jq`):
 
 ```sh
 VERSION=X.Y.Z
@@ -35,7 +35,7 @@ curl -s http://localhost:8080/statusz
 curl -s -u 'USERNAME:PASSWORD' http://localhost:8080/statusz
 ```
 
-With authentication on, use the username and password set in `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`, or the read-only pair.
+With authentication on, use the username and password set in `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`, or in `FSCACHE_RO_USERNAME` and `FSCACHE_RO_PASSWORD`.
 
 ## Move to another version
 
@@ -44,8 +44,8 @@ Only one server can use a data directory at a time. The running server holds an 
 **Container**
 
 1. Pull the new tag or digest.
-2. Stop the old container with `docker stop`, which sends `SIGTERM`. On `SIGTERM` or `SIGINT` the server tries to shut down cleanly, waiting up to 10 seconds for requests in flight. After 10 seconds it drops the requests still open and exits, and the next start repairs the index first (see below).
-3. Start the new one with the same data volume and the same [`FSCACHE_` settings](../README.md#build-and-run-from-source), using the [`docker run` command](docker-deploy.md#the-one-command) you started the old one with.
+2. Stop the old container with `docker stop -t 15`, which sends `SIGTERM`. On `SIGTERM` or `SIGINT` the server tries to shut down cleanly, waiting up to 10 seconds for requests in flight. After 10 seconds it drops the requests still open and exits, and the next start repairs the index first (see below). The `-t 15` matters: by default Docker kills the container after 10 seconds, which can cut the shutdown short.
+3. Start the new one with the same data volume and the same [`FSCACHE_` settings](../README.md#build-and-run-from-source), using the [`docker run` command](docker-deploy.md#the-one-command) you started the old one with and the new tag. If you gave the old container a name, remove it first with `docker rm`.
 
 **Kubernetes**: use one replica and the `Recreate` strategy in the Deployment, as in the [Kubernetes page](kubernetes.md#deployment):
 
