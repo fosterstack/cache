@@ -1,6 +1,6 @@
 # Patch releases
 
-A patch release fixes bugs and security flaws and adds no features. Apart from the fix itself, nothing behaves differently. It can also carry dependency and image package updates, and changes to our [VEX statements](using-our-vex.md). A VEX statement tells your scanner which known vulnerabilities do not affect our images, so it stops reporting them. A patch release gets the next patch number and is signed with the same [release key](verify-key.md) as every release.
+A patch release fixes bugs and security flaws and adds no features. Apart from the fix itself, nothing behaves differently. It can also carry dependency and image package updates, and changes to our [VEX statements](using-our-vex.md). A VEX statement tells your scanner whether a known vulnerability affects our images and whether it is fixed. A patch release gets the next patch number and is signed with the same [release key](verify-key.md) as every release.
 
 Each fix ships as its own patch release as soon as the fix is ready. A patch is built and signed by the same steps as every release, but it gets fewer tests before it ships. Here is what it goes through:
 

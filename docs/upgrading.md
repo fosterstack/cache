@@ -27,7 +27,7 @@ DIGEST=$(curl -fsSL "https://github.com/fosterstack/cache/releases/download/v$VE
 docker pull "ghcr.io/fosterstack/cache@$DIGEST"
 ```
 
-To see which version a running server is, read `version` in `/statusz` or in the [startup log line](logging.md#the-startup-line). On the default port, 8080:
+To see which version a running server is, read `version` in `/statusz` or in the [startup log line](logging.md#the-startup-line). On the default port, 8080 (when TLS is on, use `https://` and the server's address instead):
 
 ```sh
 curl -s http://localhost:8080/statusz
@@ -44,8 +44,8 @@ Only one server can use a data directory at a time. The running server holds an 
 **Container**
 
 1. Pull the new tag or digest.
-2. Stop the old container with `docker stop -t 15`, which sends `SIGTERM`. On `SIGTERM` or `SIGINT` the server tries to shut down cleanly, waiting up to 10 seconds for requests in flight. After 10 seconds it drops the requests still open and exits, and the next start repairs the index first (see below). The `-t 15` matters: by default Docker kills the container after 10 seconds, which can cut the shutdown short.
-3. Start the new one with the same data volume and the same [`FSCACHE_` settings](../README.md#build-and-run-from-source), using the [`docker run` command](docker-deploy.md#the-one-command) you started the old one with and the new tag. If you gave the old container a name, remove it first with `docker rm`.
+2. Stop the old container with `docker stop -t 15 CONTAINER`, which sends `SIGTERM`. `docker ps` shows the container's name or ID. On `SIGTERM` or `SIGINT` the server tries to shut down cleanly, waiting up to 10 seconds for requests in flight. After 10 seconds it drops the requests still open and exits, and the next start repairs the index first (see below). The `-t 15` matters: by default Docker kills the container after 10 seconds, which can cut the shutdown short.
+3. Start the new one with the same data volume and the same [`FSCACHE_` settings](../README.md#build-and-run-from-source), using the [`docker run` command](docker-deploy.md#the-one-command) you started the old one with and the tag or digest you pulled in step 1. If you gave the old container a name, remove it first with `docker rm CONTAINER`.
 
 **Kubernetes**: use one replica and the `Recreate` strategy in the Deployment, as in the [Kubernetes page](kubernetes.md#deployment):
 
@@ -56,7 +56,9 @@ spec:
     type: Recreate
 ```
 
-The default rolling update starts the new pod before the old one stops. The new pod then cannot get the lock: after 5 seconds it exits, and its log shows `fscache: fatal` with `open metadata store: metadata: open: timeout`.
+To upgrade, set the new tag or digest as the Deployment's `image` and apply the Deployment.
+
+The default rolling update starts the new pod before the old one stops. If the new pod starts while the old one still holds the lock, it exits after 5 seconds, and its log shows `fscache: fatal` with `open metadata store: metadata: open: timeout`.
 
 **Binary**: download the new archive from the [GitHub Releases page](https://github.com/fosterstack/cache/releases), [verify it](install.md#verify-what-you-downloaded), replace the binary and restart the service.
 
