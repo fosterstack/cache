@@ -574,7 +574,7 @@ def problems_wrapper(text):
         bad.append("sign-record does not end with --aws aws --public-key build/keys/release.rsa.pub")
     shutil.rmtree(t, ignore_errors=True)
     for sub in ("sign-record", "sign"):
-        tc, repoc, logc, runnerc, rc_ = run_wrapper(text, args=(sub, "--aws", "mine", "--public-key", "mine.pub"))
+        tc, repoc, logc, runnerc, rc_ = run_wrapper(text, args=(sub,) + (WARGS[1:] if sub == "sign-record" else ()) + ("--aws", "mine", "--public-key", "mine.pub"))
         if rc_.returncode != 0 or not read(os.path.join(logc, "cv.log")).rstrip("\n").endswith(
                 " --aws aws --public-key build/keys/release.rsa.pub"):
             bad.append("%s with --aws and --public-key from the caller is refused or loses the wrapper's own (exit %d): %r"
