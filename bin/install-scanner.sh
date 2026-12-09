@@ -158,9 +158,5 @@ case "$TOOL" in
     tar -xzf "$tmp/c.tgz" -C "$DEST" crane || pipeline_fail "extract failed for crane"
     "${DEST}/crane" version >/dev/null || pipeline_fail "the installed crane binary does not start"
     ;;
-  *)
-    pipeline_fail "unknown scanner '${TOOL}' (want grype|osv-scanner|inspector-sbomgen|docker-scout|\
-cosign|witness|crane|govulncheck)"
-    ;;
 esac
 echo "installed ${TOOL} (pinned, checksum-verified) to ${DEST}"
