@@ -266,5 +266,22 @@ got = mod.check_manifest(keys_dir)
 assert got == {"key_id": key_id, "public_key": open(pub).read()}, got
 PY
 
+# ---- the manifest is judged for the current time only: no manifest-at, no manifest-now, no `at` parameter -----
+for sc in manifest-at manifest-now; do
+  rc=0; python3 -I "$cv" "$sc" "$work/good" > "$work/out" 2> "$work/err" || rc=$?
+  [ "$rc" = 2 ] && grep -q "invalid choice" "$work/err" && ok "$sc is no subcommand (exit 2)" \
+    || bad "$sc is still a subcommand (exit $rc; $(head -c 200 "$work/err" | tr '\n' ' '))"
+done
+python3 -I - "$cv" "$work/good" > "$work/sig.out" 2>&1 <<'PY' && ok "check_manifest takes keys_dir and window only" \
+  || bad "check_manifest signature: $(head -c 300 "$work/sig.out")"
+import importlib.util, inspect, sys
+spec = importlib.util.spec_from_file_location("chain_verify", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+sig = inspect.signature(mod.check_manifest)
+assert list(sig.parameters) == ["keys_dir", "window"], sig
+assert mod.check_manifest(sys.argv[2], window=False)["key_id"]
+PY
+
 echo "chain-manifest-test: $pass passed, $failn failed"
 [ "$failn" = 0 ]

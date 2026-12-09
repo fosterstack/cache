@@ -58,7 +58,6 @@ chain_items = load_sibling("chain_items")
 
 PROV = "https://slsa.dev/provenance/v1"
 COLL = "https://witness.testifysec.com/attestation-collection/v0.1"
-POLT = "https://witness.testifysec.com/policy/v0.1"
 DSSE_STMT = "application/vnd.in-toto+json"
 STMT_TYPES = ("https://in-toto.io/Statement/v0.1", "https://in-toto.io/Statement/v1")
 PRODUCT = "https://witness.dev/attestations/product/v0.1/file:digests.json"
@@ -99,15 +98,13 @@ def manifest_date(m, field, required):
         refuse("manifest", "%s is not a date written YYYY-mm-ddTHH:MM:SSZ" % field)
 
 
-def check_manifest(keys_dir, at=None, window=True):
+def check_manifest(keys_dir, window=True):
     """The release key manifest, checked before anything else is read (handoff 0713 P1): the offline root key's
     signature over the exact
     bytes of the manifest file, then the closed field list, the key (RSA-4096) and its key_id, and the window against
     the clock of this run.
     No time inside a record is trusted (ruling R3), so a revoked_at at or before now refuses the manifest. Returns
-    {key_id, public_key}. With `at` (the time something was signed, from its Rekor entry) the window is judged at that time, and
-    any revoked_at refuses: a revoked key signs nothing, whenever it was revoked. With window=False only the revocation
-    is judged, not the validity window: the current manifest of a key that has long expired still says whether it was revoked."""
+    {key_id, public_key}. With window=False only the revocation is judged, not the validity window: the current manifest of a key that has long expired still says whether it was revoked."""
     root_p, man_p, sig_p = (os.path.join(keys_dir, n) for n in MANIFEST_FILES)
     root_raw = read_manifest_file(root_p, "root key file")
     body = read_manifest_file(man_p, "manifest file")
@@ -133,14 +130,14 @@ def check_manifest(keys_dir, at=None, window=True):
             refuse("manifest", "the signature of the manifest does not verify with the root key")
         m = parse_manifest_body(body)
         key = manifest_key(m)
-    now = at or dt.datetime.now(dt.timezone.utc)
+    now = dt.datetime.now(dt.timezone.utc)
     start = manifest_date(m, "valid_from", True)
     end, revoked = manifest_date(m, "valid_to", False), manifest_date(m, "revoked_at", False)
     if window and now < start:
         refuse("manifest", "the key is not yet valid (valid_from %s)" % m["valid_from"])
     if window and end is not None and now >= end:
         refuse("manifest", "the key has expired (valid_to %s)" % m["valid_to"])
-    if revoked is not None and (at is not None or now >= revoked):
+    if revoked is not None and now >= revoked:
         refuse("manifest", "the key was revoked (revoked_at %s)" % m["revoked_at"])
     return key
 
@@ -431,14 +428,7 @@ def check_slsa_v1(stage, predicate):
 
 
 def check_record_type(stage, pol, ptype, payload):
-    """Bind the record type to the stage. Returns the statement (the policy payload for the release stage)."""
-    if ptype == POLT:
-        if stage != "release":
-            refuse(stage, "predicate: the signed policy type (policy payloadType) is the release stage's record, not %s's" % stage)
-        try:
-            return strict_json(payload)
-        except ValueError:
-            refuse(stage, "predicate: the policy payload is not JSON")
+    """Bind the record type to the stage. Returns the statement."""
     if ptype != DSSE_STMT:
         refuse(stage, "predicate: payloadType %s is not allowed" % ptype)
     try:
@@ -844,8 +834,6 @@ def cmd_stage_start(a):
     with tempfile.TemporaryDirectory() as tmp:
         stmt, _payload, dsse = verify_record(pol, a.previous, a.record, tmp,
                                              rekor_path=rekor_entries_path(a.record, a.rekor_entries))
-    if dsse["payloadType"] == POLT:
-        refuse(a.previous, "predicate: a signed release policy is not a record a stage starts from")
     d_obj = parse_digest_bytes(d_bytes, a.previous)     # the format check Sign applies, before any comparison
     digest_compare(a.previous, stmt, d_bytes, d_obj)
     print("ok")
@@ -853,22 +841,6 @@ def cmd_stage_start(a):
 
 # ---- Release's two refuse-only bindings (PR 4; advisor read-back verifier-bindings) -------------------------------------------------------
 # Both are new commands run by Release's first witnessed step only. They add refusals and change no existing subcommand, pin or message.
-MATERIAL_TYPE = "https://witness.dev/attestations/material/v0.1"
-MATERIAL_FILE = "witness-build/digests.json"
-
-
-def material_sha256(stage, stmt, what="the record"):
-    """The sha256 of witness-build/digests.json in the one material attestation of the record: the pinned Witness writes the material files in the attestation body, never as subjects."""
-    atts = (stmt.get("predicate") or {}).get("attestations") if isinstance(stmt.get("predicate"), dict) else None
-    mats = [x for x in atts if isinstance(x, dict) and x.get("type") == MATERIAL_TYPE] if isinstance(atts, list) else []
-    if len(mats) != 1:
-        refuse(stage, "digests: %s holds %d material attestations of witness-build/digests.json, exactly one is required" % (what, len(mats)))
-    body = mats[0].get("attestation")
-    entry = body.get(MATERIAL_FILE) if isinstance(body, dict) else None
-    sha = entry.get("sha256") if isinstance(entry, dict) else None
-    if not isinstance(sha, str):
-        refuse(stage, "digests: the material attestation of %s holds no sha256 for %s" % (what, MATERIAL_FILE))
-    return sha
 ITEMS_PRODUCT = "https://witness.dev/attestations/product/v0.1/file:items.json"
 
 
@@ -886,8 +858,6 @@ def cmd_bind_items(a):
     have = _sha256_bytes_of(a.items, "build", "items.json")
     with tempfile.TemporaryDirectory() as tmp:
         stmt, _payload, dsse = verify_record(pol, "build", a.record, tmp)
-    if dsse["payloadType"] == POLT:
-        refuse("build", "predicate: a signed release policy is not Build's record")
     hits = [s for s in typed_subjects("build", stmt) if s["name"] == ITEMS_PRODUCT]
     if len(hits) != 1:
         refuse("build", "items.json: Build's record holds %d product subjects named file:items.json, exactly one is required" % len(hits))
@@ -912,8 +882,6 @@ def cmd_bind_check(a):
     have = _sha256_bytes_of(a.file, "build", a.product)
     with tempfile.TemporaryDirectory() as tmp:
         stmt, _payload, dsse = verify_record(pol, "build", a.record, tmp)
-    if dsse["payloadType"] == POLT:
-        refuse("build", "predicate: a signed release policy is not a build record")
     step = (stmt.get("predicate") or {}).get("name") if isinstance(stmt.get("predicate"), dict) else None
     if step != "scanners":
         refuse("build", "the record is the record of step %r, not scanners (a product is bound only to the record of "
@@ -1642,20 +1610,6 @@ def release_key_algorithm_guard(who, aws):
     return answer
 
 
-def cmd_manifest_at(a):
-    """The key manifest, the checks of check_manifest at the time --at names."""
-    if not re.fullmatch(r"[0-9]{1,12}", a.at):
-        refuse("release", "manifest-at: --at %r is not a unix time (digits only)" % a.at)
-    check_manifest(a.dir, dt.datetime.fromtimestamp(int(a.at), dt.timezone.utc))
-    print("ok")
-
-
-def cmd_manifest_now(a):
-    """The current key manifest, root-checked, and whether it revokes its key as of now (window ignored)."""
-    check_manifest(a.dir, window=False)
-    print("ok")
-
-
 def cmd_key_ref_check(a):
     release_key_ref_check("key-ref-check")
     if a.algorithm_guard:
@@ -1744,7 +1698,7 @@ def cmd_sign(a):
 # those records are UNTRUSTED. This step is the check that comes before Sign re-signs the payloads with the release
 # key: it signs nothing, calls no tool and reads no token. A shell step of the Sign job signs each staged payload and
 # `verify` checks the result.
-SR_STEPS = {"build": ("apk", "build", "scanners"), "release": ("release-verify", "release-publish")}
+SR_STEPS = {"build": ("apk", "build", "scanners")}
 SR_DATA = ("digests.json", "items.json")
 SR_REQUIRED = {"build": ("digests.json", "items.json"), "scanners": ("check-results/govulncheck.json",)}
 # the two OCI layouts never reach Sign: they are bound by digest, when compare pushes them to the registry and reads
@@ -1810,9 +1764,6 @@ def _sr_layout(stage, rec_dir, name):
         refuse(stage, "step: %s/%s is not a record of the %s stage (%s-collection.local.json)" % (name, fname, stage, " or ".join(steps)))
     step = m.group(1)
     for n in names:
-        if stage == "release" and n != fname:
-            refuse(stage, "record: %s holds %s: a release record folder holds only its record (%s), nothing else is "
-                          "staged or signed" % (name, n, fname))
         if n != fname and n not in SR_DATA:
             refuse(stage, "record: %s holds %s, which is neither the record (%s) nor a data file (%s)" % (name, n, fname, " ".join(SR_DATA)))
     return names, fname, step
@@ -1857,7 +1808,7 @@ def _sr_statement(stage, rec_dir, name, fname, step, ref):
     return payload, stmt
 
 
-def sr_check_record(stage, rec_dir, name, art_dir, commit, digests_sha, ref):
+def sr_check_record(stage, rec_dir, name, art_dir, commit, ref):
     """Checks one record directory; returns (step, payload bytes, [data file names])."""
     names, fname, step = _sr_layout(stage, rec_dir, name)
     payload, stmt = _sr_statement(stage, rec_dir, name, fname, step, ref)
@@ -1869,12 +1820,6 @@ def sr_check_record(stage, rec_dir, name, art_dir, commit, digests_sha, ref):
     for x in subs:
         if x["name"].startswith(PRODUCT_PREFIX):
             products.setdefault(x["name"][len(PRODUCT_PREFIX):], []).append(x["digest"].get("sha256"))
-    if stage == "release":
-        if name != "witness-" + step:
-            refuse(stage, "record: the folder %s holds the %s record; Release's folders are %s, each named for its step" % (name, step, " ".join(sorted("witness-" + n for n in SR_STEPS["release"]))))
-        if material_sha256(stage, stmt) != digests_sha:
-            refuse(stage, "material: the %s record's file:witness-build/digests.json is not Build's attested digests.json (--digests)" % step)
-        return step, payload, []
     received = sr_received(stage, rec_dir, art_dir, name)
     wrong = sorted(n for n, h in received.items() if products.get(n) != [h])
     if wrong:
@@ -1899,9 +1844,7 @@ def cmd_sign_records(a):
     commit = os.environ.get("RELEASE_COMMIT", "")
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         refuse(stage, "commit: RELEASE_COMMIT is not a 40-hex commit")
-    digests_sha = _sha256_bytes_of(a.digests, stage, "--digests")
-    if stage == "release" and a.artifacts_dir:
-        refuse(stage, "flag: --artifacts-dir is not taken by the release stage")
+    _sha256_bytes_of(a.digests, stage, "--digests")             # the file must be readable
     seen, plan = set(), []
     for rec_dir in a.record_dir:
         name = sr_record_name(rec_dir)
@@ -1910,13 +1853,9 @@ def cmd_sign_records(a):
                 or os.path.islink(rec_dir)):
             refuse(stage, "record: %r is not a distinct plain record directory" % rec_dir)
         seen.add(name)
-        step, payload, data = sr_check_record(stage, rec_dir, name, a.artifacts_dir, commit, digests_sha,
+        step, payload, data = sr_check_record(stage, rec_dir, name, a.artifacts_dir, commit,
                                               os.environ.get("GITHUB_REF", ""))
         plan.append((rec_dir, name, step, payload, data))
-    if stage == "release":
-        want = ["witness-" + n for n in SR_STEPS["release"]]
-        if sorted(seen) != sorted(want):
-            refuse(stage, "record: the release stage's records are exactly %s, got %s" % (" ".join(sorted(want)), " ".join(sorted(seen))))
     make_out(a.out)
     try:
         lines = []
@@ -2015,11 +1954,6 @@ def build_parser():
     kc = sub.add_parser("key-ref-check")
     kc.add_argument("--algorithm-guard", action="store_true")
     kc.add_argument("--aws")
-    ma = sub.add_parser("manifest-at")
-    ma.add_argument("--dir", required=True)           # holds release-key-root.pub, release-key-manifest.json and release-key-manifest.sig
-    ma.add_argument("--at", required=True)            # unix time it was signed: digits only
-    mn = sub.add_parser("manifest-now")
-    mn.add_argument("--dir", required=True)           # the same three files: the current manifest
     ks = sub.add_parser("kms-sign")
     ks.add_argument("--key-ref", required=True)       # awskms:///<key>
     ks.add_argument("--digest")                       # the sha256 of the signed bytes, 64 lowercase hex (the digest kind: with --out)
@@ -2085,10 +2019,6 @@ def main(argv):
             cmd_sign_record(a)
         elif a.cmd == "key-ref-check":
             cmd_key_ref_check(a)
-        elif a.cmd == "manifest-at":
-            cmd_manifest_at(a)
-        elif a.cmd == "manifest-now":
-            cmd_manifest_now(a)
         elif a.cmd == "sign-records":
             cmd_sign_records(a)
         elif a.cmd in chain_items.COMMANDS:

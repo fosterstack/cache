@@ -23,7 +23,7 @@
 # Real formats this models (Modelled on, read-only clones):
 #   Witness collection: predicateType https://witness.testifysec.com/attestation-collection/v0.1 inside a Statement
 #     _type https://in-toto.io/Statement/v0.1 (in-toto-witness docs/tutorials/artifact-policy.md:60-70). Statement v1 is accepted too.
-#   Signed policy (stage release): payloadType https://witness.testifysec.com/policy/v0.1, the payload is the policy JSON, not a Statement.
+#   Signed policy payloadType https://witness.testifysec.com/policy/v0.1: no record type, refused as not allowed.
 #   SLSA provenance: https://slsa.dev/provenance/v1, Statement v1 (in-toto-attestation spec/predicates/provenance.md:3). Only v1 is allowed.
 #
 # THE CLI THIS TEST ASSUMES (the implementer matches it; anything else is a change to this header first):
@@ -1296,7 +1296,28 @@ expect_refuse "004-AC8 stage-start refuses the same record as the previous stage
 expect_ok     "003-AC2 the Witness collection type (Statement v0.1, as Witness writes it) is allowed" verify $(V) --stage build $(rec build_coll)
 expect_ok     "003-AC2 the Witness collection type in a Statement v1 is allowed" verify $(V) --stage build $(rec build_coll_v1)
 expect_ok     "003-AC2 SLSA provenance v1 is allowed" verify $(V) --stage sign $(rec sign_prov)
-expect_ok     "003-AC2 the Witness policy payloadType is allowed (stage release)" verify $(V) --stage release $(rec release_policy)
+expect_refuse "003-AC2 the policy payloadType is refused as not allowed (stage release)" "predicate|not allowed" \
+  verify $(V) --stage release $(rec release_policy)
+expect_refuse "003-AC2 the Witness policy payloadType is refused as not allowed (stage build)" "predicate|not allowed" \
+  verify $(V) --stage build $(rec build_policy)
+expect_refuse "003-AC2 the Witness policy payloadType is refused as not allowed (stage sign)" "predicate|not allowed" \
+  verify $(V) --stage sign $(rec release_policy)
+python3 -I - "$cv" > "$work/polt.out" 2>&1 <<'PY' \
+  && ok "003-AC2 POLT is gone; check_record_type refuses the policy payloadType as not allowed" \
+  || bad "POLT/check_record_type: $(head -c 300 "$work/polt.out")"
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("chain_verify", sys.argv[1])
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+assert not hasattr(mod, "POLT"), "POLT is still defined"
+for stage in ("build", "sign", "release"):
+    try:
+        mod.check_record_type(stage, {}, "https://witness.testifysec.com/policy/v0.1", b"{}")
+    except mod.Refuse as ex:
+        assert "not allowed" in str(ex), str(ex)
+    else:
+        raise AssertionError("accepted at " + stage)
+PY
 expect_refuse "003-AC2 an in-toto release Statement is not the signed policy and is refused" "predicate" verify $(V) --stage release $(rec release_stmt_policy)
 expect_refuse "003-AC2 the policy type presented by stage build is refused" "predicate|policy" verify $(V) --stage build $(rec build_policy)
 for c in madeup ours ours_style v02 plural oldhost slash upper prefix slsa_slash; do
@@ -2256,7 +2277,6 @@ expect_refuse "001-AC5 verify of a provenance without its entries file is refuse
 rm -rf "$work/sd/norek"; mkdir -p "$work/sd/norek"; cp "$work/sd/ok/provenance.json" "$work/sd/norek/provenance.json"
 expect_refuse "001-AC5 Sign's own output without its Rekor entries is refused 'rekor' (no shortcut passes the control)" "rekor" verify $(V) --stage sign --record "$work/sd/norek/provenance.json"
 expect_ok "002-AC3 provenance with a matching, correctly signed Rekor entry (inclusion proof and checkpoint too) is accepted" verify $(V) --stage sign $(rec sign_prov)
-expect_ok "002-AC3 the signed release policy with its Rekor entry is accepted end to end (a real openssl signature, nothing stubbed)" verify $(V) --stage release $(rec release_policy)
 for k in idx_edit it_edit set_garbage set_star keyid_nl body_nl body_dupkey body_nan verifier_junk verifier_nl hashedrekord other_payload other_sig other_key no_proof bad_checkpoint idxnum idxplus idxspace idxzero itnum itfloat itplus itzero utf16 nan inf big nbig ent_int ent_str ent_null ent_dict ent_nondict ent_empty; do
   expect_refuse "002-AC3 verify: a provenance whose Rekor entry file is damaged ($k, see RK_ENTRY and RK_FILE in the fixtures) is refused" "rekor" verify $(V) --stage sign $(rec sign_prov_rk_$k)
 done

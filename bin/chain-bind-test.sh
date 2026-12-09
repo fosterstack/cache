@@ -36,7 +36,7 @@
 #     ends in .local.json is refused (cause record: an unsigned local record is not a trusted record), and WITH --local a record whose name does not end in
 #     .local.json is refused (cause record) too, so a signed record can never pass as a local one nor the reverse. Step names, snapshot steps and the other
 #     causes are as without --local.
-#   chain-verify.py sign-records --stage build|release --template T.json --digests FILE --out DIR --record-dir D...
+#   chain-verify.py sign-records --stage build --template T.json --digests FILE --out DIR --record-dir D...
 #   [--artifacts-dir A]
 #     Sign's check-and-stage step. Each --record-dir D holds exactly one <step>-collection.local.json (step apk, build
 #     or scanners for
@@ -60,11 +60,6 @@
 #     `OUT/<D-name>/<step>-collection.payload<TAB>signed/<D-name>/<step>-collection.json`. Any refusal: exit 1, `refused
 #     at <build|sign>:
 #     <reason>`, and OUT is not created. Exit 2: --out exists, a usage error.
-#     --stage release (ruling Q-e, REQ-CHAIN-007-AC1): exactly two --record-dir, witness-release-verify and witness-release-publish (the folder is witness-<step> for its record's
-#     step), each holding only <step>-collection.local.json (step release-verify / release-publish; any other step, a snapshot name, a third or a missing folder, or a data file is refused),
-#     the same record checks as the other stages (DSSE, collection name, no token, exactly the five attestors, Sign's ref, the run's commit), exactly one material subject
-#     file:witness-build/digests.json equal to --digests, no product or data-file matching, and neither --expect-digests nor --artifacts-dir; the staged tree is
-#     OUT/<folder>/<step>-collection.payload and the plan lines are `OUT/<folder>/<step>-collection.payload<TAB>signed/<folder>/<step>-collection.json`.
 #   chain-verify.py items-apk --out-dir out/ARCH --result FILE
 #     reads the apks in out/ARCH by their names (fscache-VERSION-r0.apk for standard, fscache-fips-VERSION-r0.apk for fips; exactly one each) and
 #     writes the fragment {"arch","items"}. The apk item is `python3 bin/apk-tool.py digest APK`, run from the working directory (cache's tool, by
@@ -768,9 +763,9 @@ d, _ = sr_tree("sr4"); os.remove(d + "/witness-build/items.json")
 sr("sign-records build: a required name the record holds but Sign did not receive (items.json) is refused", d, "build", 1, ["items.json"])
 d, _ = sr_tree("sr5"); put(d, "witness-build/digests.json", b'{"apk":"sha256:' + b"d" * 64 + b'"}')
 sr("sign-records build: a data file whose bytes differ from the record's product is refused", d, "build", 1, ["digests.json"])
-for _st in ("build", "release"):
-    d, _ = sr_tree("sr6-" + _st, _st)
-    sr("sign-records %s: a real-shaped record (environment, git, material, command-run, product, as Witness 0.12.0 writes it) is accepted" % _st, d, _st, 0)
+d, _ = sr_tree("sr6-build")
+sr("sign-records build: a real-shaped record (environment, git, material, command-run, product, as Witness 0.12.0 "
+   "writes it) is accepted", d, "build", 0)
 d, _ = sr_tree("sr6a"); coll_record(d + "/witness-build/build-collection.local.json", "build", dict(BUILD_DATA, **BUILD_ART), attestors=["environment", "git", "material", "product"])
 sr("sign-records build: a record without command-run is refused (every record comes from `witness run -- command`; the attestors are exactly the five)", d, "build", 1, ["command-run"])
 d, _ = sr_tree("sr6c"); coll_record(d + "/witness-build/build-collection.local.json", "build", dict(BUILD_DATA, **BUILD_ART), attestors=ATT + ["command-run"])
@@ -948,112 +943,16 @@ check("policy make: every stage of the made policy names .github/workflows/relea
       bool(_stages) and ".github/workflows/release.yml" in _text and "stage-" not in _text
       and all(".github/workflows/release.yml" in json.dumps(_s) for _s in _stages if isinstance(_s, dict)), "stages %s" % json.dumps(_stages)[:300])
 
-# ---- sign-records --stage release (ruling Q-e: sign-release signs the release stage's two local records, as sign signs
-# its own) ----------
-VF, PF = rel_dir("release-verify"), rel_dir("release-publish")
-def rr(d, step, **kw):      # rewrite one release record in place (name, products and the rest as coll_record takes them)
-    kw.setdefault("material", [("witness-build/digests.json", BUILD_DATA["digests.json"])])
-    return coll_record("%s/%s/%s-collection.local.json" % (d, rel_dir(step), step), kw.pop("name", step), REL_PRODS[step], **kw)
-d, pays = sr_tree("rl1", "release")
-rc, out, err = sr("sign-records release: a valid set (the release-verify and release-publish records, nothing else, no --expect-digests, no --artifacts-dir) is accepted", d, "release", 0)
-lines = [l.split("\t") for l in out.strip().split("\n") if l]
-check("sign-records release: one `payload<TAB>final` line per record, signed/witness-release-<step>/<step>-collection.json",
-      sorted(lines) == sorted([["staged/witness-release-verify/release-verify-collection.payload", "signed/witness-release-verify/release-verify-collection.json"],
-                               ["staged/witness-release-publish/release-publish-collection.payload", "signed/witness-release-publish/release-publish-collection.json"]]), repr(lines))
-check("sign-records release: OUT/plan.txt is the printed list, line for line", rc == 0 and open(d + "/staged/plan.txt").read() == out.strip("\n") + "\n")
-check("sign-records release: the staged payloads are the records' payloads byte for byte",
-      rc == 0 and all(open("%s/staged/witness-%s/%s-collection.payload" % (d, st, st), "rb").read() == pays[st] for st in REL_STEPS))
-d, _ = sr_tree("rl2", "release"); shutil.copytree(d + "/rec-release/witness-release-verify", d + "/rec-release/witness-build")
-os.rename(d + "/rec-release/witness-build/release-verify-collection.local.json", d + "/rec-release/witness-build/build-collection.local.json")
-sr("sign-records release: a third record folder is refused", d, "release", 1, ["record"], args=sr_args("release", d, [VF, PF, "rec-release/witness-build"]))
-d, _ = sr_tree("rl3", "release")
-sr("sign-records release: the release-publish folder missing is refused", d, "release", 1, ["record"], args=sr_args("release", d, [VF]))
-sr("sign-records release: the release-verify folder missing is refused", d, "release", 1, ["record"], args=sr_args("release", d, [PF]))
-sr("sign-records release: the same folder twice is refused", d, "release", 1, ["record"], args=sr_args("release", d, [VF, VF]))
-for _bad in ("apk", "build", "rebuild", "release-assets", "release-postverify", "release-apks"):
-    d, _ = sr_tree("rl4" + _bad, "release"); rr(d, "release-publish", name=_bad)
-    os.rename(d + "/" + PF + "/release-publish-collection.local.json", d + "/" + PF + "/%s-collection.local.json" % _bad)
-    sr("sign-records release: a %s record passed off as release-publish is refused (a record that is neither release-verify nor release-publish)" % _bad, d, "release", 1, ["step"])
-d, _ = sr_tree("rl5", "release"); rr(d, "release-publish", name="release-verify")
-sr("sign-records release: a record whose collection name is not the file's step is refused", d, "release", 1, ["step"])
-d, _ = sr_tree("rl5b", "release"); rr(d, "release-verify", name="snapshot-release-verify")
-sr("sign-records release: a snapshot collection name is refused", d, "release", 1, ["snapshot"])
-d, _ = sr_tree("rl5c", "release"); os.rename(d + "/" + VF + "/release-verify-collection.local.json", d + "/" + VF + "/snapshot-release-verify-collection.local.json")
-sr("sign-records release: a snapshot step file name is refused", d, "release", 1, ["snapshot"])
-d, _ = sr_tree("rl6", "release"); os.rename(d + "/" + PF, d + "/rec-release/witness-release-extra")
-sr("sign-records release: a record folder not named witness-<its step> is refused, in the words the other sign stages use", d, "release", 1,
-   ["record: the folder witness-release-extra holds the release-publish record; Release's folders are witness-release-publish witness-release-verify, each named for its step"],
-   args=sr_args("release", d, [VF, "rec-release/witness-release-extra"]))
-d, _ = sr_tree("rl6b", "release"); os.rename(d + "/" + VF, d + "/rec-release/tmp"); os.rename(d + "/" + PF, d + "/" + VF); os.rename(d + "/rec-release/tmp", d + "/" + PF)
-sr("sign-records release: the two records in each other's folders (a folder not named witness-<its record's step>) are refused, in the words the other sign stages use", d, "release", 1,
-   ["record: the folder witness-release-verify holds the release-publish record; Release's folders are witness-release-publish witness-release-verify, each named for its step"])
-# Q-h: the release material is checked against Build's digests only; a flag that would do nothing is an error, and nothing is staged
-d, _ = sr_tree("rl6d", "release"); os.makedirs(d + "/artifacts")
-sr("sign-records release: --artifacts-dir is refused (the release stage receives no artifacts)", d, "release", 1,
-   ["flag: --artifacts-dir is not taken by the release stage"], args=sr_args("release", d) + ["--artifacts-dir", "artifacts"])
-d, _ = sr_tree("rl7", "release"); rr(d, "release-verify", env_vars={"GH_TOKEN": "x"})
-sr("sign-records release: a record that names a token variable is refused (record-env)", d, "release", 1, ["env", "GH_TOKEN"])
-d, _ = sr_tree("rl7b", "release"); rr(d, "release-publish", env_vars={"DOCKERHUB_TOKEN": "x"})
-sr("sign-records release: a release-publish record that names DOCKERHUB_TOKEN is refused (record-env)", d, "release", 1, ["env", "DOCKERHUB_TOKEN"])
-d, _ = sr_tree("rl7c", "release"); rr(d, "release-publish", env_vars={"X": "github_pat_" + "A" * 30})
-sr("sign-records release: a record that holds a github_pat_ token value is refused (record-env)", d, "release", 1, ["env", "token"])
-d, _ = sr_tree("rl7d", "release"); rr(d, "release-verify", stdout="log\nGITHUB_TOKEN=ghp_" + "a" * 36 + "\n")
-sr("sign-records release: a GitHub token printed in command-run's stdout is refused", d, "release", 1, ["env"])
-d, _ = sr_tree("rl8", "release")
-sr("sign-records release: a git commit that is not the run's commit is refused", d, "release", 1, ["commit"],
-    env={"RELEASE_COMMIT": "e" * 40})
-d, _ = sr_tree("rl8b", "release"); rr(d, "release-publish", commit=None)
-sr("sign-records release: a record with no git commit subject is refused", d, "release", 1, ["commit"])
-for _lab, _r in (("the rc tag", "refs/tags/v0.3.0-rc1"), ("another tag", "refs/tags/v0.3.1"), ("a branch", "refs/heads/v0.3.0")):
-    d, _ = sr_tree("rl9", "release"); rr(d, "release-publish", ref=_r)
-    sr("sign-records release: a record made at %s is refused at Sign's ref (the environment attestor)" % _lab, d, "release", 1, ["ref"])
-for _att, _w, _lab in ((["environment", "git", "material", "product"], "command-run", "without command-run"), (["environment", "git", "command-run", "product"], "material", "without the material attestor"),
-                       (ATT + ["github"], "github", "with an added github attestor"), (ATT + ["command-run"], "repeated", "with command-run twice")):
-    d, _ = sr_tree("rl10", "release"); rr(d, "release-verify", attestors=_att)
-    sr("sign-records release: a record %s is refused (the attestors are exactly the five)" % _lab, d, "release", 1, [_w])
-d, _ = sr_tree("rl11", "release"); rr(d, "release-verify", material=[("witness-build/digests.json", b"another list")])
-sr("sign-records release: a record whose material digests.json is not Build's attested list (--digests) is refused", d, "release", 1, ["material"])
-d, _ = sr_tree("rl11b", "release"); rr(d, "release-publish", material=())
-sr("sign-records release: a record with no material at all is refused", d, "release", 1, ["material"])
-d, _ = sr_tree("rl11c", "release"); rr(d, "release-publish", attestors=ATT + ["material"], material=[("witness-build/digests.json", BUILD_DATA["digests.json"])])
-sr("sign-records release: a record with two material attestations is refused (exactly one)", d, "release", 1, ["repeated"])
-d, _ = sr_tree("rl11d", "release"); rr(d, "release-verify", material=[("witness-build/digests.json", BUILD_DATA["digests.json"]), ("witness-build/items.json", b"{}"), (".git/HEAD", b"ref")])
-sr("sign-records release: other files in the material body (the real one holds the whole working tree) do not matter: witness-build/digests.json is the one that counts", d, "release", 0)
-d, _ = sr_tree("rl11e", "release"); rr(d, "release-verify", material=[("digests.json", BUILD_DATA["digests.json"])])
-sr("sign-records release: a record whose material is named digests.json, not witness-build/digests.json, is refused", d, "release", 1, ["material"])
-# B-F2: the digest is read from the material attestation's BODY ({path: {sha256}}); a material SUBJECT is never read, and a malformed body is a refusal, never a traceback
-_BD = hashlib.sha256(BUILD_DATA["digests.json"]).hexdigest()
-for _lab, _kw in (("only a forged material SUBJECT with Build's digest and no body entry", dict(material=(), forged=[("witness-build/digests.json", BUILD_DATA["digests.json"])])),
-                  ("a material body that is a list", dict(material_raw=[]) ), ("a material body that is a string", dict(material_raw="x")),
-                  ("a body entry that is not an object", dict(material_raw={"witness-build/digests.json": _BD})),
-                  ("a body entry with no sha256", dict(material_raw={"witness-build/digests.json": {}})),
-                  ("a body entry whose sha256 is a number", dict(material_raw={"witness-build/digests.json": {"sha256": 5}})),
-                  ("a body entry whose sha256 is a list", dict(material_raw={"witness-build/digests.json": {"sha256": [_BD]}}))):
-    _fg = [("witness-build/digests.json", BUILD_DATA["digests.json"])] if "forged" in _kw else []      # the other records carry the forged subject too, so only the record under test lacks a body entry
-    d, _ = sr_tree("rl13", "release"); rr(d, "release-verify", forged=_fg); rr(d, "release-publish", **_kw)
-    sr("sign-records release: a record with %s is refused naming material" % _lab, d, "release", 1, ["material"])
-d, _ = sr_tree("rl12", "release"); put(d, VF + "/digests.json", b"{}")
-sr("sign-records release: a data file in a release record folder (digests.json) is refused: the folder holds only its record", d, "release", 1, ["witness-release-verify", "digests.json"])
-d, _ = sr_tree("rl12b", "release"); put(d, PF + "/notes.txt", b"x")
-sr("sign-records release: a file in a record folder that is not the record is refused", d, "release", 1, ["notes.txt"])
-d, _ = sr_tree("rl13", "release"); put(d, VF + "/release-verify-collection.json", b"{}")
-sr("sign-records release: a signed-looking record file beside the local one is refused (only <step>-collection.local.json)", d, "release", 1, ["release-verify-collection.json"])
-d, _ = sr_tree("rl13b", "release"); shutil.copy(d + "/" + PF + "/release-publish-collection.local.json", d + "/" + VF + "/release-publish-collection.local.json")
-sr("sign-records release: two records in one folder are refused", d, "release", 1, ["one"])
-d, _ = sr_tree("rl14", "release"); rr(d, "release-verify", ptype="text/plain")
-sr("sign-records release: a payloadType other than application/vnd.in-toto+json is refused", d, "release", 1, ["payloadtype"])
-d, _ = sr_tree("rl15", "release"); rr(d, "release-publish", env_raw=["GITHUB_REF=refs/tags/v0.3.0"])
-sr("sign-records release: environment variables that are a list are refused (no traceback)", d, "release", 1, ["ref"])
-SR_REF = "refs/heads/main"
-d, _ = sr_tree("rl15b", "release")
-SR_REF = "refs/tags/v0.3.0"
-sr("sign-records release: a hotfix start (workflow_dispatch on main) is accepted", d, "release", 0,
-    env={"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch"})
-d, _ = sr_tree("rl16", "release")
-sr("sign-records release: GITHUB_REF that is not a pushed tag is refused", d, "release", 1, ["github_ref"], env={"GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "push"}, at="sign")
-d, _ = sr_tree("rl17", "release"); os.makedirs(d + "/staged")
+# ---- sign-records --stage release is gone: --stage takes only build
+d, _ = sr_tree("rl1", "release")
 rc, out, err = run_env(sr_args("release", d), d, GOODENV)
-check("sign-records release: an existing --out is a usage error (exit 2), nothing overwritten", rc == 2 and "Traceback" not in err and os.listdir(d + "/staged") == [], "exit %s" % rc)
+check("sign-records --stage release is refused (a usage error, not a stage) and nothing is staged",
+      rc != 0 and "Traceback" not in err and not os.path.exists(d + "/staged") and out == "",
+      "exit %s, stderr %r" % (rc, err[:200]))
+check("sign-records --stage release names --stage in its usage error", rc == 2 and "--stage" in err,
+      "exit %s, stderr %r" % (rc, err[:200]))
+d, _ = sr_tree("rl2")
+sr("sign-records --stage build still works beside the refused release stage", d, "build", 0)
 shutil.rmtree(work, ignore_errors=True)
 print("pass=%d fail=%d" % (passed, failed))
 sys.exit(1 if failed else 0)
