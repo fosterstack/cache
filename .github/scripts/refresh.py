@@ -1,32 +1,40 @@
 #!/usr/bin/env python3
-"""The Python half of .github/scripts/refresh.sh (REQ-REFRESH-001): the shell runs the tools and the downloads, this
-file makes every check and every file. Run as `python3 -I -B refresh.py MODE REPO ARGS...`; the modes and their
-arguments:
+"""The Python half of .github/scripts/refresh.sh: the shell runs the tools and the downloads, this file makes every
+check and every file. Run as `python3 -I -B refresh.py MODE REPO ARGS...`; the modes and their arguments:
 
   pinned-key REPO LIVE_KEY                         the live Wolfi key is the pinned one
   bootstrap REPO LIVE_KEY ARCHIVE                  seed an empty archive with the pinned key
-  check-paths REPO PATH...                         every path is a regular file of the repository
   commit-input REPO SLUG OUT BRANCH BASE HEADLINE BODY PATH...   write the API request that creates the commit
   prepare REPO TMP                                 read the package lists and locks before any network call
   configs REPO TMP                                 write the apko configs that resolve against live Wolfi
-  refresh REPO ARCHIVE TMP                         the refresh itself (exit 75: the shell must download what TMP/want-*
-  lists)
+  refresh REPO ARCHIVE TMP                         the refresh itself (exit 75: download what TMP/want-* lists)
   fips-module REPO GOROOT MODFILE TMP              move the FIPS build to the module Go's own file certifies
 
 Exit codes: 0 ok, 1 verification failed, 2 refused (bad input), 3 the Wolfi signing key changed, 75 downloads wanted.
 """
-import base64, hashlib, io, json, os, re, secrets, shutil, subprocess, sys, tarfile, urllib.parse, zlib
+import base64, hashlib, io, json, os, re, secrets, shutil, string, subprocess, sys, tarfile, zlib
 
 mode, repo = sys.argv[1:3]
 BINDIR = os.path.abspath(os.path.dirname(os.path.abspath(__file__)) + "/../../bin")
 ARCHS = ["x86_64", "aarch64"]
+# a package name matches "busybox" and "libstdc++6", and refuses "/etc" and ".hidden"
 NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+# a version matches "1.37.0-r5" and "20260102~rc1-r0", and refuses "" and "1 0"
 VERSION_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
-HINT = ""   # appended to a failure while a file that was already in the archive is being checked
+# a module id matches "v1.0.0-a1b2c3d4" and refuses "v1.0.00-a1b2c3d4" (a leading zero is another spelling)
+NUM = r"(0|[1-9][0-9]*)"
+MODULE_RE = re.compile(r"^v%s\.%s\.%s-[0-9a-f]{8}$" % (NUM, NUM, NUM))
+INFLATE_CAP = 128 * 1024 * 1024   # the live index is about 42 MiB decompressed today
+WOLFI_URL = "https://packages.wolfi.dev/os/"
+PLAIN = set(string.ascii_letters + string.digits + "._+~/-")
+POINTER_PATH = repo + "/build/archive.json"
+RECORD_PATH = repo + "/build/locks/archive-index.sha256"
+MEL_PATH = repo + "/build/locks/melange.lock"
+HOST_PATH = repo + "/build/locks/host-tools.lock"
 
 
-def fail(msg, code=1):
-    print("refresh.sh: " + msg + HINT, file=sys.stderr)
+def fail(msg, code=1, hint=""):
+    print("refresh.sh: " + msg + hint, file=sys.stderr)
     sys.exit(code)
 
 
@@ -35,9 +43,46 @@ def stop(msg):
     sys.exit(3)
 
 
+def is_sha256(s):
+    return len(s) == 64 and set(s) <= set("0123456789abcdef")
+
+
+def sha256_file(path):
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def damaged(path):
+    return (" (%s is in the archive but is wrong or truncated: delete that file and run again, or find out how it got "
+            "damaged)" % path)
+
+
+def write_stream(dest, src):
+    """src's bytes to dest through a temp name in dest's directory opened with O_EXCL, fsync, then rename: nothing
+    appears under the final name half-written and a planted symlink at the temp name is never followed"""
+    t = "%s.tmp-%s" % (dest, secrets.token_hex(8))
+    with open(t, "xb") as d:
+        shutil.copyfileobj(src, d)
+        d.flush()
+        os.fsync(d.fileno())
+    os.replace(t, dest)
+
+
+def write_atomic(path, text):
+    write_stream(path, io.BytesIO(text.encode()))
+
+
+def place(src, dest):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with open(src, "rb") as s:
+        write_stream(dest, s)
+
+
 def pinned_live_key(live):
-    """The live Wolfi key must be the one pinned in build/locks/archive-keys.sha256, else exit 3. Returns the key's
-    bytes."""
+    """The live Wolfi key must be the one pinned in build/locks/archive-keys.sha256, else exit 3. Returns its bytes."""
     try:
         rows = [l
                 for l in open(repo + "/build/locks/archive-keys.sha256", "rb").read().decode("utf-8",
@@ -65,9 +110,7 @@ def bootstrap(live, archive):
 
 
 def bad_paths(paths, outcome):
-    """REQ-REFRESH-001-AC34: every planned path must be a regular file of the repository (no symlink, nothing
-    real-pathed outside it,
-    not under .git). Prints each refused path with what happens instead; returns how many."""
+    """Print each path that is not a regular file of the repository (a symlink, outside it, under .git); count them."""
     root = os.path.realpath(repo)
     bad = 0
     for p in paths:
@@ -82,19 +125,14 @@ def bad_paths(paths, outcome):
     return bad
 
 
-def check_paths(*paths):
-    sys.exit(1 if bad_paths(paths, "no branch was pushed") else 0)
-
-
 def commit_input(slug, out, branch, base, headline, body, *paths):
-    """The GraphQL request that creates the one commit through the API: the paths are checked again here, then read."""
+    """The GraphQL request that creates the one commit through the API."""
     if bad_paths(paths, "no commit was made"):
         sys.exit(1)
     adds, seen = [], set()
     for p in paths:
         if p in seen:
-            # the API refuses a path twice: the plan may already name build/archive.json when open-pr adds the pointer
-            continue
+            continue   # the API refuses a path twice, and the plan may already name build/archive.json
         seen.add(p)
         adds.append({"path": p, "contents": base64.b64encode(open(repo + "/" + p, "rb").read()).decode()})
     q = "mutation($input: CreateCommitOnBranchInput!){createCommitOnBranch(input:$input){commit{oid}}}"
@@ -104,20 +142,8 @@ def commit_input(slug, out, branch, base, headline, body, *paths):
     json.dump({"query": q, "variables": {"input": inp}}, open(out, "w"))
 
 
-def write_atomic(path, text):
-    """a repository file: O_EXCL temp name, fsync, rename"""
-    t = "%s.tmp-%s" % (path, secrets.token_hex(8))
-    with open(t, "xb") as d_:
-        shutil.copyfileobj(io.BytesIO(text.encode()), d_)
-        d_.flush()
-        os.fsync(d_.fileno())
-    os.replace(t, path)
-
-
 def prepare(tmp):
     import yaml
-    # REQ-REFRESH-001-AC35: the list of packages that run on the runner itself (bubblewrap), resolved like melange's
-    # build tools
     def refuse(msg):
         print("refresh.sh: refused: %s" % msg, file=sys.stderr); sys.exit(2)
     def read_list(yaml_rel, lock_rel):
@@ -140,7 +166,6 @@ def prepare(tmp):
         except yaml.YAMLError as e:
             refuse("%s is not valid YAML (%s)" % (yaml_rel, str(e).splitlines()[0]))
         # a closed shape: exactly one key, packages, a non-empty list of unique plain package names
-        # (no version, no path: the lock pins the versions)
         if not isinstance(h, dict) or set(h) != {"packages"}:
             refuse("%s must hold exactly one key, packages" % yaml_rel)
         names = h["packages"]
@@ -149,10 +174,8 @@ def prepare(tmp):
         if not plain or not names or len(set(names)) != len(names):
             refuse("%s packages must be a non-empty list of unique plain package names (no version, no path)"
                    % yaml_rel)
-        # the committed lock: name=version rows in the closed grammar, each name once
         seen_n = set()
-        # no newline translation: a CR is a bad row, not a line end
-        text = open(repo + "/" + lock_rel, newline="").read()
+        text = open(repo + "/" + lock_rel, newline="").read()   # a CR is a bad row, not a line end
         if text and not text.endswith("\n"):
             refuse("%s must end with a line end" % lock_rel)
         for row in (text.split("\n")[:-1] if text else []):
@@ -172,8 +195,7 @@ def prepare(tmp):
 def configs(tmp):
     import yaml
     for src, out in (("apko.yaml", "production/apko.yaml"), ("apko-fips.yaml", "fips/apko-fips.yaml")):
-        # the image labels hold placeholders (a plain scalar cannot start with @) and the lock does not need them: leave
-        # the annotations block out before the file is parsed
+        # the image labels hold placeholders (a plain scalar cannot start with @) and the lock does not need them
         kept, skip = [], False
         for line in open("%s/build/%s" % (repo, src)).read().splitlines():
             if line and line[0] not in " #":
@@ -191,106 +213,118 @@ def configs(tmp):
                    open(tmp + "/melange/melange-env.yaml", "w"))
 
 
-def fips_module(goroot, modfile, tmp):
-    cert = os.path.join(goroot, "lib", "fips140", "certified.txt")
+def gen_recipes(melange_lock, fips_module_file, gen_dir):
+    """{path: new text} of the recipes the generator makes from the two data files that differ from the tree."""
+    os.makedirs(gen_dir, exist_ok=True)
+    r = subprocess.run(["/usr/bin/python3", "-I", "-B", BINDIR + "/gen-recipes.py", "--template", repo
+                        + "/build/melange.yaml.tmpl", "--baselayout-template", repo
+                        + "/build/melange-baselayout.yaml.tmpl", "--melange-lock", melange_lock,
+                        "--fips-module", fips_module_file, "--emit", gen_dir], capture_output=True, text=True)
+    if r.returncode != 0:
+        fail("the recipe generator refused (%s): %s" % (r.returncode, r.stderr.strip()[:300]), 1)
+    changed = {}
+    for rf in ("melange.yaml", "melange-fips.yaml", "melange-baselayout.yaml"):
+        path = "%s/build/%s" % (repo, rf)
+        out = open("%s/%s" % (gen_dir, rf)).read()
+        if out != open(path).read():
+            changed[path] = out
+    return changed
 
+
+def module_version(module):
+    return tuple(int(x) for x in MODULE_RE.match(module).groups())
+
+
+def certified_module(cert):
+    """The one module id Go's own certified.txt names."""
     if not os.path.isfile(cert):
         fail("%s is missing; cannot tell which Go Cryptographic Module is certified" % cert, 2)
-    NUM = r"(0|[1-9][0-9]*)"   # no leading zeros: v1.0.00 is not another spelling of v1.0.0
-    PAT = re.compile(r"^v%s\.%s\.%s-[0-9a-f]{8}$" % (NUM, NUM, NUM))
-    mods = []
     try:
         cert_text = open(cert, "rb").read().decode("utf-8")
     except (OSError, UnicodeDecodeError) as e:
         fail("%s is not readable as UTF-8 text (%s); cannot tell which Go Cryptographic Module is certified"
              % (cert, e), 2)
+    mods = []
     for ln in cert_text.splitlines():
         ln = ln.strip()
         if not ln or ln.startswith("#"):
             continue
-        m = PAT.match(ln)
-        if not m:
+        if not MODULE_RE.match(ln):
             fail("%s: unreadable module value %r (expected vMAJOR.MINOR.PATCH-<8 hex>)" % (cert, ln), 2)
-        mods.append((tuple(int(x) for x in m.groups()), ln))
+        mods.append(ln)
     if not mods:
         fail("%s is empty; cannot tell which Go Cryptographic Module is certified" % cert, 2)
     if len(mods) != 1:
         fail("%s must hold exactly one module line (found %d); which one counts is a human decision"
              % (cert, len(mods)), 2)
-    newest = mods[0][1]
-    # the module the FIPS build uses now is DATA (build/locks/fips-module.txt), read with the same closed grammar the
-    # certified file is
+    return mods[0]
+
+
+def current_module(modfile):
+    """The module the FIPS build uses now, read with the same closed grammar."""
     try:
-        raw_cur = open(modfile, "rb").read().decode("ascii")
+        raw = open(modfile, "rb").read().decode("ascii")
     except (OSError, UnicodeDecodeError):
         fail("%s is not readable as plain ASCII text" % modfile, 2)
-    if not raw_cur.endswith("\n") or "\r" in raw_cur or raw_cur.count("\n") != 1 or not PAT.match(raw_cur[:-1]):
+    if not raw.endswith("\n") or "\r" in raw or raw.count("\n") != 1 or not MODULE_RE.match(raw[:-1]):
         fail("%s must hold exactly one line vMAJOR.MINOR.PATCH-<8 hex> and a plain newline; refusing" % modfile, 2)
-    cur = raw_cur[:-1]
-    cm = PAT.match(cur)
-    if tuple(int(x) for x in cm.groups()) > mods[0][0]:
+    return raw[:-1]
+
+
+def fips_module(goroot, modfile, tmp):
+    cert = os.path.join(goroot, "lib", "fips140", "certified.txt")
+    newest = certified_module(cert)
+    cur = current_module(modfile)
+    if module_version(cur) > module_version(newest):
         fail("%s names %s, older than the %s the FIPS build uses; refusing to move backward" % (cert, newest, cur), 2)
-    if cm.groups() == PAT.match(newest).groups() and cur != newest:
+    if module_version(cur) == module_version(newest) and cur != newest:
         fail("%s names %s, the SAME version as the %s the FIPS build uses with a different hash; refusing, a human "
              "must look" % (cert, newest, cur), 2)
     if cur == newest:
         print("up to date: Go's certified module %s is the one the FIPS build already uses; no pull request" % cur)
         open(tmp + "/new", "w").write("")
         sys.exit(0)
-    # only the DATA file changes; the recipes are what the generator makes of it (the template is never
-    # touched by an automated change)
-    gen_dir = tmp + "/gen"
-    os.makedirs(gen_dir, exist_ok=True)
+    # only the data file changes; the recipes are what the generator makes of it, and the template is never touched
     open(tmp + "/fips-module.new", "w").write(newest + "\n")
-    r_ = subprocess.run(["/usr/bin/python3", "-I", "-B", BINDIR + "/gen-recipes.py", "--template", repo
-                         + "/build/melange.yaml.tmpl", "--baselayout-template", repo
-                         + "/build/melange-baselayout.yaml.tmpl", "--melange-lock", repo + "/build/locks/melange.lock",
-                         "--fips-module", tmp + "/fips-module.new", "--emit", gen_dir], capture_output=True, text=True)
-    if r_.returncode != 0:
-        fail("the recipe generator refused (%s): %s" % (r_.returncode, r_.stderr.strip()[:300]), 1)
-    writes = []
-    for rf in ("melange.yaml", "melange-fips.yaml", "melange-baselayout.yaml"):
-        path = "%s/build/%s" % (repo, rf)
-        out = open("%s/%s" % (gen_dir, rf)).read()
-        if out != open(path).read():
-            writes.append((path, out))
-    # the DATA file last: a run killed half-way leaves the old data, so the next run does the whole job again
-    writes.append((modfile, newest + "\n"))
+    writes = list(gen_recipes(MEL_PATH, tmp + "/fips-module.new", tmp + "/gen").items())
+    writes.append((modfile, newest + "\n"))   # the data file last: a run killed half-way is redone whole next time
     for path, _ in writes:
         pdir = os.path.dirname(path)
-        # each file is replaced by a rename: the DIRECTORY must take it
-        if os.path.isdir(path) or not os.access(pdir, os.W_OK | os.X_OK):
+        if os.path.isdir(path) or not os.access(pdir, os.W_OK | os.X_OK):   # a rename needs the directory
             fail("%s cannot be written: its directory %s is not writable; changing nothing" % (path, pdir), 1)
     for path, content in writes:
-        write_atomic(path, content)   # a kill leaves the old file whole
+        write_atomic(path, content)
     open(tmp + "/new", "w").write(newest + "\n" + cur + "\n")
     print("a newer certified module: %s (the FIPS build uses %s)" % (newest, cur))
 
 
-MODES = {"pinned-key": pinned_live_key, "bootstrap": bootstrap, "check-paths": check_paths,
-         "commit-input": commit_input, "prepare": prepare, "configs": configs, "fips-module": fips_module}
-if mode != "refresh":
-    MODES[mode](*sys.argv[3:])
-    sys.exit(0)
+# ---- refresh: what the archive and the locks hold, and what live Wolfi offers ----
 
-# ---- refresh: the rest of this file ----
-import yaml
-archive, tmp = sys.argv[3:5]
-INFLATE_CAP = 128 * 1024 * 1024   # the live index is about 42 MiB decompressed today
-
-
-def inflate(rest, what, cap=None):
-    """one gzip stream from the front of rest, decompressed to at most cap (default 128 MiB): (compressed bytes, data,
-    remaining bytes)"""
+def inflate(rest, what, cap=None, hint=""):
+    """One gzip stream from the front of rest, decompressed to at most cap: (compressed bytes, data, the remainder)."""
     cap = INFLATE_CAP if cap is None else cap
     d = zlib.decompressobj(31)
     data = d.decompress(rest, cap + 1)
     if len(data) > cap or d.unconsumed_tail:
-        fail("%s decompresses to more than 128 MiB (too large; refusing before anything is checked)" % what)
+        fail("%s decompresses to more than 128 MiB (too large; refusing before anything is checked)" % what,
+             hint=hint)
     if not d.eof:
-        fail("%s is not a complete gzip stream (its trailer is missing); a human must look" % what)
+        fail("%s is not a complete gzip stream (its trailer is missing); a human must look" % what, hint=hint)
     used = len(rest) - len(d.unused_data) - len(d.unconsumed_tail)
     return rest[:used], data, d.unused_data
+
+
+def members(raw, what, max_n=None, hint=""):
+    """The (compressed, data) parts of the gzip members of raw, inflated within one INFLATE_CAP budget; a member
+    beyond max_n raises ValueError before it is inflated."""
+    parts, rest, budget = [], raw, INFLATE_CAP
+    while rest:
+        if len(parts) == max_n:
+            raise ValueError("more than %d gzip members" % max_n)
+        comp, data, rest = inflate(rest, what, budget, hint)
+        budget -= len(data)
+        parts.append((comp, data))
+    return parts
 
 
 def b64(raw): return base64.b64encode(raw).decode()
@@ -300,101 +334,111 @@ def digest(kind, raw):
     return {"sha1": hashlib.sha1, "sha256": hashlib.sha256}[kind](raw).digest()
 
 
-def verify(path, e):
-    """The bytes must match every checksum the lock records for this package; control and data ranges are REQUIRED (a
-    package with
-    nothing to check is not accepted), and the datahash in the control section must equal the sha256 of the data
-    stream."""
+def parse_range(text):
+    """(first, last) of 'bytes=first-last', or None."""
+    head, _, span = text.partition("=")
+    bits = span.split("-")
+    if head != "bytes" or len(bits) != 2 or not all(b.isascii() and b.isdigit() for b in bits):
+        return None
+    return int(bits[0]), int(bits[1])
+
+
+def datahashes(pkginfo):
+    """The sha256 values of the 'datahash = <64 hex>' lines of a .PKGINFO."""
+    rows = (l.partition(" = ") for l in pkginfo.split("\n"))
+    return [v for k, _, v in rows if k == "datahash" and is_sha256(v)]
+
+
+def verify(path, e, hint=""):
+    """The bytes match every checksum the lock records; the control and data ranges are required."""
     raw = open(path, "rb").read()
+    who = "%s-%s.apk (%s)" % (e["name"], e["version"], e["architecture"])
+    spans, pos = {}, 0
     for part in ("signature", "control", "data"):
         p = e.get(part) or {}
         if not p.get("range"):
             if part == "signature":
                 continue   # Wolfi's individual apks carry no per-package signature (the signed index does)
             fail("the lock has no %s range for %s-%s (%s); refusing a package with nothing to check"
-                 % (part, e["name"], e["version"], e["architecture"]))
-        m = re.fullmatch(r"bytes=([0-9]+)-([0-9]+)", p["range"])
+                 % (part, e["name"], e["version"], e["architecture"]), hint=hint)
+        span = parse_range(p["range"])
         kind, _, want = p["checksum"].partition("-")
-        if not m or kind not in ("sha1", "sha256"):
-            fail("cannot read the %s checksum of %s" % (part, e["name"]), 2)
-        got = b64(digest(kind, raw[int(m.group(1)):int(m.group(2)) + 1]))
+        if not span or kind not in ("sha1", "sha256"):
+            fail("cannot read the %s checksum of %s" % (part, e["name"]), 2, hint)
+        lo, hi = span
+        got = b64(digest(kind, raw[lo:hi + 1]))
         if got != want:
             fail("checksum mismatch: %s-%s.apk (%s) %s section is %s-%s, the lock says %s-%s"
-                 % (e["name"], e["version"], e["architecture"], part, kind, got, kind, want))
-    spans = []
-    for part in ("signature", "control", "data"):
-        pr = e.get(part) or {}
-        if pr.get("range"):
-            mm = re.fullmatch(r"bytes=([0-9]+)-([0-9]+)", pr["range"])
-            spans.append((part, int(mm.group(1)), int(mm.group(2))))
-    pos = 0
-    for part, lo, hi in spans:
+                 % (e["name"], e["version"], e["architecture"], part, kind, got, kind, want), hint=hint)
         if lo != pos:
-            fail("%s-%s.apk (%s): the %s range starts at byte %d, the previous section ends at %d (ranges must be "
-                 "contiguous)" % (e["name"], e["version"], e["architecture"], part, lo, pos))
+            fail("%s: the %s range starts at byte %d, the previous section ends at %d (ranges must be contiguous)"
+                 % (who, part, lo, pos), hint=hint)
         pos = hi + 1
+        spans[part] = (lo, hi)
     if pos != len(raw):
-        fail("%s-%s.apk (%s): the lock's ranges end at byte %d but the file has %d bytes (bytes after the last range, "
-             "or a short file: the end of the file is not covered)"
-             % (e["name"], e["version"], e["architecture"], pos, len(raw)))
-    ctrl = e["control"]; m = re.fullmatch(r"bytes=([0-9]+)-([0-9]+)", ctrl["range"])
-    cbytes = raw[int(m.group(1)):int(m.group(2)) + 1]
+        fail("%s: the lock's ranges end at byte %d but the file has %d bytes (bytes after the last range, or a short "
+             "file: the end of the file is not covered)" % (who, pos, len(raw)), hint=hint)
+    lo, hi = spans["control"]
+    cbytes = raw[lo:hi + 1]
     if "Q1" + b64(hashlib.sha1(cbytes).digest()) != e["checksum"]:
-        fail("checksum mismatch: %s-%s.apk (%s) package identity differs from the lock"
-             % (e["name"], e["version"], e["architecture"]))
-    dm = re.fullmatch(r"bytes=([0-9]+)-([0-9]+)", e["data"]["range"])
+        fail("checksum mismatch: %s package identity differs from the lock" % who, hint=hint)
     try:
-        pk = tarfile.open(fileobj=io.BytesIO(inflate(cbytes,
-                                                     "the control section")[1])).extractfile(".PKGINFO").read().decode()
-        dhs = re.findall(r"^datahash = ([0-9a-f]{64})$", pk, re.M)
+        pk = tarfile.open(fileobj=io.BytesIO(inflate(cbytes, "the control section", hint=hint)[1])
+                          ).extractfile(".PKGINFO").read().decode()
+        dhs = datahashes(pk)
         if len(dhs) != 1:
-            fail("%s-%s.apk (%s): the control section must hold exactly one datahash line (found %d)"
-                 % (e["name"], e["version"], e["architecture"], len(dhs)))
-        dh = dhs[0]
+            fail("%s: the control section must hold exactly one datahash line (found %d)" % (who, len(dhs)),
+                 hint=hint)
     except SystemExit:
         raise
     except Exception:
-        fail("%s-%s.apk (%s): the control section has no readable .PKGINFO datahash"
-             % (e["name"], e["version"], e["architecture"]))
-    if hashlib.sha256(raw[int(dm.group(1)):int(dm.group(2)) + 1]).hexdigest() != dh:
-        fail("%s-%s.apk (%s): the data stream does not hash to the datahash in its (checksummed) control section"
-             % (e["name"], e["version"], e["architecture"]))
+        fail("%s: the control section has no readable .PKGINFO datahash" % who, hint=hint)
+    lo, hi = spans["data"]
+    if hashlib.sha256(raw[lo:hi + 1]).hexdigest() != dhs[0]:
+        fail("%s: the data stream does not hash to the datahash in its (checksummed) control section" % who,
+             hint=hint)
+
+
+def verify_integrity(path, what, hint=""):
+    """The integrity floor for a package a lock without checksums names: every gzip stream inflates, there are two or
+    three, and the control section's datahash equals the sha256 of the data stream."""
+    raw = open(path, "rb").read()
+    try:
+        parts = members(raw, what, 3, hint)
+        if len(parts) not in (2, 3):
+            raise ValueError("an apk has two or three gzip streams")
+        pk = tarfile.open(fileobj=io.BytesIO(parts[-2][1])).extractfile(".PKGINFO").read().decode()
+        dhs = datahashes(pk)
+        if len(dhs) != 1 or hashlib.sha256(parts[-1][0]).hexdigest() != dhs[0]:
+            raise ValueError("the data stream does not hash to the datahash of the control section")
+    except SystemExit:
+        raise
+    except Exception as ex:
+        fail("checksum mismatch: %s is damaged, truncated or not an apk (%s)" % (what, str(ex)[:120]), hint=hint)
 
 
 def ident(e):
-    # every field a lock records about the bytes: the package identity checksum, the signature, control and data
-    # checksums and their ranges
+    """Every field a lock records about the bytes."""
     sig = e.get("signature") or {}
     return (e["name"], e["version"], e["architecture"], e.get("checksum"), sig.get("checksum"), sig.get("range"),
             e["control"]["checksum"], e["control"].get("range"), e["data"]["checksum"], e["data"].get("range"))
 
 
-WOLFI_URL = "https://packages.wolfi.dev/os/"
-
-
 def check_entry(e, where):
-    """Names, versions and architectures become archive paths: nothing with a slash, a dot-dot or an unknown
-    architecture gets that far."""
+    """Names, versions and architectures become archive paths, and the url is fetched: refuse anything else."""
     for k, rx in (("name", NAME_RE), ("version", VERSION_RE)):
         if not isinstance(e.get(k), str) or not rx.fullmatch(e[k]) or ".." in e[k]:
             fail("refused: invalid package %s %r in %s" % (k, e.get(k), where), 2)
     if e.get("architecture") not in ARCHS:
         fail("refused: invalid architecture %r for %s in %s" % (e.get("architecture"), e.get("name"), where), 2)
     u = str(e.get("url", ""))
-    if not re.fullmatch(r"https://packages\.wolfi\.dev/os/[A-Za-z0-9._+~/-]+", u):
+    rest = u[len(WOLFI_URL):]
+    if not u.startswith(WOLFI_URL) or not rest or not set(rest) <= PLAIN:
         fail("refused: the url of %s in %s holds a character outside the plain set (letters, digits and . _ + ~ - /) "
              "or is not a packages.wolfi.dev/os address" % (e.get("name"), where), 2)
-    try:
-        pu = urllib.parse.urlsplit(u)
-        port = pu.port
-    except ValueError:
-        pu, port = None, 0
-    if (pu is None or pu.scheme != "https" or pu.hostname != "packages.wolfi.dev" or port is not None or pu.username
-        or pu.password or "@" in u
-            or "\\" in u or not pu.path.startswith("/os/") or ".." in pu.path.split("/") or pu.query or pu.fragment
-            or not u.startswith(WOLFI_URL)):
-        fail("refused: the url of %s in %s is not a plain https://packages.wolfi.dev/os/ address (host check before "
-             "anything is fetched)" % (e.get("name"), where), 2)
+    if ".." in rest.split("/"):
+        fail("refused: the url of %s in %s is not a plain https://packages.wolfi.dev/os/ address (a .. segment)"
+             % (e.get("name"), where), 2)
 
 
 def load_live(path):
@@ -416,122 +460,81 @@ def load_live(path):
 def local_url(e): return "/work/archive/%s/%s-%s.apk" % (e["architecture"], e["name"], e["version"])
 
 
-# ---- what the repository holds now ----
-base = {}
-for kind, f in (("production", "apko.base.lock.json"), ("fips", "apko-fips.base.lock.json")):
-    path = "%s/build/locks/%s" % (repo, f)
-    base[kind] = {"path": path, "doc": json.load(open(path))}
-old_mel = [l for l in open(repo + "/build/locks/melange.lock").read().splitlines() if l]
-old_host = [l for l in open(repo + "/build/locks/host-tools.lock").read().splitlines() if l]
-live = {"production": load_live(tmp + "/production.lock.json"), "fips": load_live(tmp + "/fips.lock.json")}
-live_mel = load_live(tmp + "/melange.lock.json")
-live_host = load_live(tmp + "/host-tools.lock.json")
+def plain_package(name, version):
+    return bool(NAME_RE.fullmatch(name) and VERSION_RE.fullmatch(version) and ".." not in name and ".." not in version)
 
-# ---- the archive's index is re-checked on EVERY run against build/locks/archive-index.sha256 ----
-# Damage is unconditional: a stored index that does not hash to its own name, a pointer file that is not the recorded
-# index, or a missing pointer stops the job (a human must look). A pointer that is intact but NEWER than the record is
-# the state after an earlier run stored the archive and its change was not merged yet (the archive is outside git): the workflow
-# runs nothing while a refresh pull request is open, so here the run reconciles: it stores the verified live index and rewrites the record.
-stage = tmp + "/dl"
-archived_key = archive + "/keys/wolfi-signing.rsa.pub"
+
+def read_locks():
+    """What the repository holds now and what live Wolfi resolves to."""
+    base = {}
+    for kind, f in (("production", "apko.base.lock.json"), ("fips", "apko-fips.base.lock.json")):
+        path = "%s/build/locks/%s" % (repo, f)
+        base[kind] = {"path": path, "doc": json.load(open(path))}
+    old_mel = [l for l in open(MEL_PATH).read().splitlines() if l]
+    old_host = [l for l in open(HOST_PATH).read().splitlines() if l]
+    live = {"production": load_live(tmp + "/production.lock.json"), "fips": load_live(tmp + "/fips.lock.json"),
+            "melange": load_live(tmp + "/melange.lock.json"), "host": load_live(tmp + "/host-tools.lock.json")}
+    return base, old_mel, old_host, live
+
 
 def check_signature(path, arch, what):
-    """an apk index is exactly TWO gzip members (the signature stream, then the index stream), inflated within ONE
-    cumulative limit; a third member is refused
-    before it is inflated. The signature is checked against the ARCHIVED Wolfi key. Returns the two decompressed
-    streams' (compressed, data) parts."""
+    """An apk index is two gzip members, the signature stream and the index stream, which the archived Wolfi key
+    must verify. Returns the two (compressed, data) parts."""
     raw = open(path, "rb").read()
-    parts, rest, budget = [], raw, INFLATE_CAP
+    label = "the %s %s package index" % (what, arch)
     try:
-        while rest:
-            if len(parts) == 2:
-                fail("the %s %s package index has more than two gzip members (refused before the rest is inflated)"
-                     % (what, arch))
-            comp, data, rest = inflate(rest, "the %s %s package index" % (what, arch), budget)
-            budget -= len(data)
-            parts.append((comp, data))
+        try:
+            parts = members(raw, label, 2)
+        except ValueError:
+            fail("%s has more than two gzip members (refused before the rest is inflated)" % label)
         tf = tarfile.open(fileobj=io.BytesIO(parts[0][1])); m = tf.getmembers()[0]; sig = tf.extractfile(m).read()
         if len(parts) != 2:
             raise ValueError("an apk index is a signature stream and an index stream")
     except SystemExit:
         raise
     except Exception:
-        fail("the %s %s package index is not a signed apk index (a signature stream, then the index stream); signature "
-             "not verified" % (what, arch))
+        fail("%s is not a signed apk index (a signature stream, then the index stream); signature not verified"
+             % label)
+    # matches ".SIGN.RSA256.wolfi-signing.rsa.pub" and refuses ".SIGN.DSA.wolfi-signing.rsa.pub"
     mm = re.fullmatch(r"\.SIGN\.RSA(256|512)\.(.+)", m.name)
     if not mm:
-        fail("the %s %s package index signature %s is not an RSA-256/512 signature; refused" % (what, arch, m.name))
-    alg = "sha" + mm.group(1)
+        fail("%s signature %s is not an RSA-256/512 signature; refused" % (label, m.name))
     sp, ip = "%s/index-%s.sig" % (stage, arch), "%s/index-%s.stream" % (stage, arch)
     os.makedirs(stage, exist_ok=True)
     open(sp, "wb").write(sig); open(ip, "wb").write(parts[1][0])
-    r = subprocess.run(["/usr/bin/openssl", "dgst", "-" + alg, "-verify", archived_key, "-signature", sp, ip],
-                       capture_output=True)
+    r = subprocess.run(["/usr/bin/openssl", "dgst", "-sha" + mm.group(1), "-verify", archived_key, "-signature", sp,
+                        ip], capture_output=True)
     if r.returncode != 0:
-        fail("the %s %s package index signature does not verify against the archived Wolfi key; refused" % (what, arch))
+        fail("%s signature does not verify against the archived Wolfi key; refused" % label)
     return parts
 
 
-def verify_integrity(path, what):
-    """For a package that only a committed lock without checksums names (build/locks/melange.lock is name=version): the
-    file must exist and be whole. Every gzip stream
-    inflates (the gzip CRC catches truncation and bit flips), there are two or three streams, and the control section's
-    datahash equals the sha256 of the data stream.
-    (Authenticity against a checksum is the job of the apko locks; this is the integrity floor for what has none.)"""
-    raw = open(path, "rb").read()
-    parts, rest, budget = [], raw, INFLATE_CAP
-    try:
-        while rest:
-            if len(parts) == 3:
-                raise ValueError("more than three gzip streams")
-            comp, data, rest = inflate(rest, what, budget)
-            budget -= len(data)
-            parts.append((comp, data))
-        if len(parts) not in (2, 3):
-            raise ValueError("an apk has two or three gzip streams")
-        pk = tarfile.open(fileobj=io.BytesIO(parts[-2][1])).extractfile(".PKGINFO").read().decode()
-        dhs = re.findall(r"^datahash = ([0-9a-f]{64})$", pk, re.M)
-        if len(dhs) != 1 or hashlib.sha256(parts[-1][0]).hexdigest() != dhs[0]:
-            raise ValueError("the data stream does not hash to the datahash of the control section")
-    except SystemExit:
-        raise
-    except Exception as ex:
-        fail("checksum mismatch: %s is damaged, truncated or not an apk (%s)" % (what, str(ex)[:120]))
-
-
-# ---- whatever the record says (even when there is none yet): every index file in the archive hashes to its own name,
-# a pointer is a plain file or a link to such a file ----
-for _a in ARCHS:
-    _idir, _cur = "%s/%s/index" % (archive, _a), "%s/%s/APKINDEX.tar.gz" % (archive, _a)
-    if os.path.islink(_idir) or os.path.islink("%s/%s" % (archive, _a)):
-        fail("%s/%s (or its index/ directory) is a symlink; every directory on the way into the archive must be a real "
-             "directory (symlink)" % (archive, _a))
-    if os.path.isdir(_idir):
-        for _f in sorted(os.listdir(_idir)):
-            _mm = re.fullmatch(r"APKINDEX-([0-9a-f]{64})\.tar\.gz", _f)
-            if _mm:
-                _p = "%s/%s" % (_idir, _f)
-                if (os.path.islink(_p) or not os.path.isfile(_p)
-                    or hashlib.sha256(open(_p, "rb").read()).hexdigest() != _mm.group(1)):
+def check_archive_files():
+    """No directory into the archive is a link, every index file hashes to its own name, a pointer is a signed
+    regular file."""
+    for arch in ARCHS:
+        idir, cur = "%s/%s/index" % (archive, arch), "%s/%s/APKINDEX.tar.gz" % (archive, arch)
+        if os.path.islink(idir) or os.path.islink("%s/%s" % (archive, arch)):
+            fail("%s/%s (or its index/ directory) is a symlink; every directory on the way into the archive must be "
+                 "a real directory (symlink)" % (archive, arch))
+        if os.path.isdir(idir):
+            for f in sorted(os.listdir(idir)):
+                # matches "APKINDEX-<64 hex>.tar.gz" and refuses "APKINDEX-abc.tar.gz" and an upper-case digit
+                mm = re.fullmatch(r"APKINDEX-([0-9a-f]{64})\.tar\.gz", f)
+                p = "%s/%s" % (idir, f)
+                if mm and (os.path.islink(p) or not os.path.isfile(p) or sha256_file(p) != mm.group(1)):
                     fail("the index file %s is a link, not a regular file, or does not hash to its own name (hash "
-                         "mismatch); restore it or delete it and run again" % _p)
-    # the pointer is a regular-file COPY of index/APKINDEX-<sha256>.tar.gz (REQ-REFRESH-001-AC13); a link is never
-    # followed
-    if os.path.islink(_cur):
-        fail("the archive's %s pointer %s is a symlink; it must be a regular-file copy of its "
-             "index/APKINDEX-<sha256>.tar.gz (symlink)" % (_a, _cur))
-    if os.path.isfile(_cur):
-        # the pointer must be a SIGNED index, whatever the record says and before any early exit
-        check_signature(_cur, _a, "legacy archived")
-# REQ-REFRESH-001-AC32, the first fill: an archive that holds nothing but the pinned key and a main with no pointer
-# cannot already hold the versions the committed locks name, so the ones Wolfi still serves are fetched below and
-# verified before they are archived. Any other state keeps the rule: a missing version stops the job.
+                         "mismatch); restore it or delete it and run again" % p)
+        if os.path.islink(cur):
+            fail("the archive's %s pointer %s is a symlink; it must be a regular-file copy of its "
+                 "index/APKINDEX-<sha256>.tar.gz (symlink)" % (arch, cur))
+        if os.path.isfile(cur):
+            check_signature(cur, arch, "legacy archived")
+
+
 def first_fill_state():
-    """exactly the key and nothing else: a real archive directory holding one real keys directory that holds one regular
-    file, the pinned key (any other entry,
-    whatever its type, a symlinked archive or keys directory, or a listing that cannot be read is not the first-fill
-    state)"""
-    if os.path.lexists(repo + "/build/archive.json"):
+    """The archive holds exactly the pinned key and main has no pointer: the committed versions are fetched."""
+    if os.path.lexists(POINTER_PATH):
         return False
     try:
         if os.path.islink(archive) or not os.path.isdir(archive) or os.listdir(archive) != ["keys"]:
@@ -544,164 +547,135 @@ def first_fill_state():
         return False
 
 
-FIRST_FILL = first_fill_state()
-_rec_path = repo + "/build/locks/archive-index.sha256"
-ahead = False
-ahead_info = []
-if os.path.exists(_rec_path):
-    # newline="" keeps a carriage return visible: the record is exactly what the job writes
-    _text = open(_rec_path, newline="").read()
-    if not _text.endswith("\n") or "\r" in _text:
+def check_record(first_fill):
+    """The archive's indexes against build/locks/archive-index.sha256. A pointer newer than the record is the state
+    after an earlier run stored the archive and its pull request is not merged: returns those (arch, pointer sha,
+    recorded sha), and the run then stores the verified live index and moves the record."""
+    ahead = []
+    if not os.path.exists(RECORD_PATH):
+        return ahead
+    text = open(RECORD_PATH, newline="").read()   # newline="": a carriage return stays visible
+    if not text.endswith("\n") or "\r" in text:
         fail("build/locks/archive-index.sha256 is malformed: it must be exactly two lines, each ending in a plain "
              "newline (no carriage return, no missing final newline)", 2)
-    _lines = _text[:-1].split("\n")
-    _rec = {}
-    for _l in _lines:
-        _mm = re.fullmatch(r"(x86_64|aarch64) sha256:([0-9a-f]{64})", _l)
-        if not _mm or _mm.group(1) in _rec:
+    rec = {}
+    for line in text[:-1].split("\n"):
+        arch, _, sha = line.partition(" sha256:")
+        if arch not in ARCHS or not is_sha256(sha) or arch in rec:
             fail("build/locks/archive-index.sha256 is malformed (line %r): exactly one 'x86_64 sha256:<hex>' and one "
-                 "'aarch64 sha256:<hex>' line are expected" % _l, 2)
-        _rec[_mm.group(1)] = _mm.group(2)
-    if sorted(_rec) != sorted(ARCHS):
+                 "'aarch64 sha256:<hex>' line are expected" % line, 2)
+        rec[arch] = sha
+    if sorted(rec) != sorted(ARCHS):
         fail("build/locks/archive-index.sha256 is malformed: it must have exactly the two lines x86_64 and aarch64", 2)
-    for _a in ARCHS:
-        if FIRST_FILL:
-            break   # the archive holds only the pinned key: there is no index for the record to name yet
-        _cur = "%s/%s/APKINDEX.tar.gz" % (archive, _a)
-        _idir = "%s/%s/index" % (archive, _a)
-        if os.path.islink(_idir) or os.path.islink("%s/%s" % (archive, _a)):
-            fail("%s/%s (or its index/ directory) is a symlink; every directory on the way into the archive must be a "
-                 "real directory (symlink)" % (archive, _a))
-        # the recorded index itself (what assembly uses) is checked whatever the pointer is: if the file is there it
-        # must be a regular file that hashes to its name; if it is absent only a plain pointer that IS the recorded
-        # index (the legacy state before the first versioned file) is accepted
-        _rf = "%s/APKINDEX-%s.tar.gz" % (_idir, _rec[_a])
-        if os.path.lexists(_rf):
-            if (os.path.islink(_rf) or not os.path.isfile(_rf)
-                or hashlib.sha256(open(_rf, "rb").read()).hexdigest() != _rec[_a]):
-                fail("the recorded %s package index %s is a symlink, not a regular file, or does not hash to its name "
-                     "(hash mismatch); assembly would refuse it: a human must look" % (_a, _rf))
-        elif (os.path.islink(_cur) or not os.path.isfile(_cur)
-              or hashlib.sha256(open(_cur, "rb").read()).hexdigest() != _rec[_a]):
+    if first_fill:
+        return ahead   # a key-only archive has no index for the record to name yet
+    for arch in ARCHS:
+        cur, idir = "%s/%s/APKINDEX.tar.gz" % (archive, arch), "%s/%s/index" % (archive, arch)
+        rf = "%s/APKINDEX-%s.tar.gz" % (idir, rec[arch])
+        # the recorded index, if stored, was hashed by check_archive_files; if absent, only a plain pointer that IS
+        # the recorded index (the state before the first versioned file) is accepted
+        if not os.path.lexists(rf) and (os.path.islink(cur) or not os.path.isfile(cur)
+                                        or sha256_file(cur) != rec[arch]):
             fail("the recorded %s package index %s is missing (missing index) and the pointer is not a plain file "
-                 "holding it (hash mismatch); restore it from backup: a human must look" % (_a, _rf))
-        if os.path.isfile(_cur):
-            _ps = hashlib.sha256(open(_cur, "rb").read()).hexdigest()
-            if _ps != _rec[_a]:
-                # a copy that is not the record is the normal "ahead" state while a refresh PR waits, but only when it
-                # is the copy of a stored version (index/APKINDEX-<its sha256>.tar.gz exists; the directory scan above
-                # proved it hashes to its name)
-                if (os.path.isfile("%s/APKINDEX-%s.tar.gz" % (_idir, _ps))
-                    and not os.path.islink("%s/APKINDEX-%s.tar.gz" % (_idir, _ps))):
-                    ahead = True
-                    ahead_info.append((_a, _ps, _rec[_a]))
-                else:
-                    fail("the archive's %s package index %s is a plain file that is not the one recorded in "
-                         "build/locks/archive-index.sha256 (hash mismatch); it was replaced or damaged: a human must "
-                         "look" % (_a, _cur))
-        else:
+                 "holding it (hash mismatch); restore it from backup: a human must look" % (arch, rf))
+        if not os.path.isfile(cur):
             fail("the archive has no %s package index at %s although a record exists (missing index); restore it from "
-                 "index/ and run again" % (_a, _cur))
-if ahead:
-    print("note: the archive's package index is ahead of build/locks/archive-index.sha256 (a refresh PR is waiting, or "
-          "its pull request was not merged); reconciling")
+                 "index/ and run again" % (arch, cur))
+        sha = sha256_file(cur)
+        if sha == rec[arch]:
+            continue
+        stored = "%s/APKINDEX-%s.tar.gz" % (idir, sha)   # a copy of a stored version (its hash was checked above)
+        if not os.path.isfile(stored) or os.path.islink(stored):
+            fail("the archive's %s package index %s is a plain file that is not the one recorded in "
+                 "build/locks/archive-index.sha256 (hash mismatch); it was replaced or damaged: a human must look"
+                 % (arch, cur))
+        ahead.append((arch, sha, rec[arch]))
+    if ahead:
+        print("note: the archive's package index is ahead of build/locks/archive-index.sha256 (a refresh PR is "
+              "waiting, or its pull request was not merged); reconciling")
+    return ahead
 
-# ---- every package any live lock names: verify the archived copy, or fetch the missing one ----
-# The archive is checked on EVERY run, for production, FIPS and melange alike: a damaged or truncated file under an
-# unchanged lock is found here (a human stop naming the file), not later at build time. The locks must agree with each
-# other about the same package.
-groups = {}
-for lk in (live["production"], live["fips"], live_mel, live_host):
-    for e in lk:
-        groups.setdefault((e["name"], e["version"], e["architecture"]), []).append(e)
-seen_file = {}
-for (n_, v_, a_) in groups:
-    f_ = ("%s/%s-%s.apk" % (a_, n_, v_)).lower()   # compared case-insensitively: some file systems would merge them
-    if f_ in seen_file and seen_file[f_] != (n_, v_):
-        fail("two different packages map to the same archive file %s (%s %s and %s %s); refusing"
-             % (f_.split("/")[1], seen_file[f_][0], seen_file[f_][1], n_, v_))
-    seen_file[f_] = (n_, v_)
-fresh = {}
-for k, es in groups.items():
-    if len({ident(e) for e in es}) != 1:
-        fail("the production, FIPS, melange and host-tools locks disagree about %s-%s (%s): the same package has "
-             "different checksums; refusing" % k)
-    fresh[k] = es[0]
 
-# the archived inputs the COMMITTED locks (main's) require are checked too: damage to an old version that an upgrade PR
-# leaves behind is found before any guard can return
-committed = {}
-for kind in ("production", "fips"):
-    for e in base[kind]["doc"]["contents"]["packages"]:
-        committed.setdefault((e["name"], e["version"], e["architecture"]), []).append(e)
-ff_locked = {}   # (name, version, arch) -> the committed lock entry (checksums): verified like any package
-# (name, version, arch) named only by the committed melange.lock (name=version): verified against the signed live index
-ff_mel = []
-ff_host = []     # the same for the committed host-tools.lock (REQ-REFRESH-001-AC35, AC36)
-for k, es in sorted(committed.items()):
-    if len({ident(e) for e in es}) != 1:
-        fail("the committed production and FIPS locks disagree about %s-%s (%s): the same package has different "
-             "checksums; refusing" % k)
-    if k in fresh:
-        if ident(fresh[k]) != ident(es[0]):
-            fail("the committed lock and the live resolution disagree about %s-%s (%s): the same version has different "
+def merge_live(live):
+    """Every package any live lock names, once: {(name, version, arch): entry}; the locks must agree."""
+    groups = {}
+    for lk in live.values():
+        for e in lk:
+            groups.setdefault((e["name"], e["version"], e["architecture"]), []).append(e)
+    seen_file = {}
+    for (n, v, a) in groups:
+        f = ("%s/%s-%s.apk" % (a, n, v)).lower()   # compared case-insensitively: some file systems would merge them
+        if f in seen_file and seen_file[f] != (n, v):
+            fail("two different packages map to the same archive file %s (%s %s and %s %s); refusing"
+                 % (f.split("/")[1], seen_file[f][0], seen_file[f][1], n, v))
+        seen_file[f] = (n, v)
+    fresh = {}
+    for k, es in groups.items():
+        if len({ident(e) for e in es}) != 1:
+            fail("the production, FIPS, melange and host-tools locks disagree about %s-%s (%s): the same package has "
+                 "different checksums; refusing" % k)
+        fresh[k] = es[0]
+    return fresh
+
+
+def check_committed(base, old_mel, old_host, fresh, first_fill):
+    """The archived inputs the committed locks require are checked too: damage to an old version that an upgrade PR
+    leaves behind is found before any guard can return. Returns what the first fill must fetch: the committed
+    entries {key: entry}, and the (name, version, arch) only melange.lock and host-tools.lock name."""
+    committed = {}
+    for kind in ("production", "fips"):
+        for e in base[kind]["doc"]["contents"]["packages"]:
+            committed.setdefault((e["name"], e["version"], e["architecture"]), []).append(e)
+    ff_locked = {}
+    for k, es in sorted(committed.items()):
+        if len({ident(e) for e in es}) != 1:
+            fail("the committed production and FIPS locks disagree about %s-%s (%s): the same package has different "
                  "checksums; refusing" % k)
-        continue   # also checked below, from the live entry
-    dest = "%s/%s/%s-%s.apk" % (archive, k[2], k[0], k[1])
-    if not os.path.exists(dest) and FIRST_FILL:
-        if (not NAME_RE.fullmatch(k[0]) or not VERSION_RE.fullmatch(k[1]) or ".." in k[0] or ".." in k[1]
-            or k[2] not in ARCHS):
-            fail("refused: invalid package name, version or architecture %r in the committed lock" % (k,), 2)
-        ff_locked[k] = es[0]
-        continue
-    if not os.path.exists(dest):
-        fail("the committed lock names %s-%s.apk (%s), which the archive does not hold; an older version the archive "
-             "must keep (restore it from backup): a human must look" % k)
-    HINT = (" (%s is in the archive but is wrong or truncated: delete that file and run again, or find out how it got "
-            "damaged)" % dest)
-    verify(dest, es[0])
-    HINT = ""
-# the committed melange.lock and host-tools.lock (name=version, no checksums) name archived packages too: while an
-# upgrade PR waits, the OLD versions they name are still what main builds from
-for _lockname, _old, _ff, _archs in (("melange.lock", old_mel, ff_mel, ARCHS),
-                                     ("host-tools.lock", old_host, ff_host, ARCHS)):
-  for _l in _old:
-    _n, _, _v = _l.partition("=")
-    for _a in _archs:
-        if (_n, _v, _a) in committed or (_n, _v, _a) in fresh:
-            continue   # checked against its lock checksums
-        dest = "%s/%s/%s-%s.apk" % (archive, _a, _n, _v)
-        if not os.path.exists(dest) and FIRST_FILL:
-            if not NAME_RE.fullmatch(_n) or not VERSION_RE.fullmatch(_v) or ".." in _n or ".." in _v:
-                fail("refused: invalid package name or version %r in the committed %s" % (_l, _lockname), 2)
-            _ff.append((_n, _v, _a))
+        if k in fresh:
+            if ident(fresh[k]) != ident(es[0]):
+                fail("the committed lock and the live resolution disagree about %s-%s (%s): the same version has "
+                     "different checksums; refusing" % k)
+            continue   # checked from the live entry
+        dest = "%s/%s/%s-%s.apk" % (archive, k[2], k[0], k[1])
+        if not os.path.exists(dest) and first_fill:
+            if not plain_package(k[0], k[1]) or k[2] not in ARCHS:
+                fail("refused: invalid package name, version or architecture %r in the committed lock" % (k,), 2)
+            ff_locked[k] = es[0]
             continue
         if not os.path.exists(dest):
-            fail("the committed %s names %s-%s.apk (%s), which the archive does not hold; an older version the archive "
-                 "must keep (restore it from backup): a human must look" % (_lockname, _n, _v, _a))
-        HINT = (" (%s is in the archive but is wrong or truncated: delete that file and run again, or find out how it "
-                "got damaged)" % dest)
-        verify_integrity(dest, "%s-%s.apk (%s)" % (_n, _v, _a))
-        HINT = ""
-# the archived files are checked on EVERY run, also while a refresh PR waits (REQ-REFRESH-001-AC17): a damaged file
-# stops the job, whatever else is going on
-for (name, ver, arch), e in sorted(fresh.items()):
-    dest = "%s/%s/%s-%s.apk" % (archive, arch, name, ver)
-    if os.path.exists(dest):
-        HINT = (" (%s is in the archive but is wrong or truncated: delete that file and run again, or find out how it "
-                "got damaged)" % dest)
-        verify(dest, e)
-        HINT = ""
-# REQ-REFRESH-001-AC33 (rule 12: Go is kept in the archive): the Go tarballs that the committed recipes pin. A pin is
-# the go.dev file name and its sha256; the recipes must agree.
+            fail("the committed lock names %s-%s.apk (%s), which the archive does not hold; an older version the "
+                 "archive must keep (restore it from backup): a human must look" % k)
+        verify(dest, es[0], damaged(dest))
+    # melange.lock and host-tools.lock are name=version rows with no checksums, and name archived packages too
+    ff_mel, ff_host = [], []
+    for lockname, old, ff in (("melange.lock", old_mel, ff_mel), ("host-tools.lock", old_host, ff_host)):
+        for row in old:
+            n, _, v = row.partition("=")
+            for a in ARCHS:
+                if (n, v, a) in committed or (n, v, a) in fresh:
+                    continue   # checked against its lock checksums
+                dest = "%s/%s/%s-%s.apk" % (archive, a, n, v)
+                if not os.path.exists(dest) and first_fill:
+                    if not plain_package(n, v):
+                        fail("refused: invalid package name or version %r in the committed %s" % (row, lockname), 2)
+                    ff.append((n, v, a))
+                    continue
+                if not os.path.exists(dest):
+                    fail("the committed %s names %s-%s.apk (%s), which the archive does not hold; an older version "
+                         "the archive must keep (restore it from backup): a human must look" % (lockname, n, v, a))
+                verify_integrity(dest, "%s-%s.apk (%s)" % (n, v, a), damaged(dest))
+    return ff_locked, ff_mel, ff_host
+
+
+# matches "go1.27.2.linux-amd64.tar.gz" and "go1.27.linux-arm64.tar.gz", and refuses "go1.27.2.darwin-amd64.tar.gz"
 GO_FILE = re.compile(r"go[0-9]+(?:\.[0-9]+){1,2}\.linux-(?:amd64|arm64)\.tar\.gz")
 GO_URL = "https://go.dev/dl/"
 
 
 def go_pins():
-    """{file: sha256} of the Go tarballs pinned by build/melange.yaml and build/melange-fips.yaml; every fetch step must
-    be a go.dev/dl uri with a 64-hex pin, and the two
-    recipes may not pin one file with two checksums (a pin that is missing, malformed or in conflict stops the job)"""
+    """{file: sha256} of the Go tarballs the two recipes pin; a pin that is missing, malformed or in conflict stops the
+    job."""
+    import yaml
     pins, seen_in = {}, {}
     for rf in ("melange.yaml", "melange-fips.yaml"):
         try:
@@ -716,7 +690,7 @@ def go_pins():
                 fail("build/%s: a fetch step names %r, which is not %s followed by a Go tarball file name; refusing"
                      % (rf, uri, GO_URL), 2)
             f_ = uri[len(GO_URL):]
-            if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+            if not isinstance(sha, str) or not is_sha256(sha):
                 fail("build/%s: the Go fetch of %s has no valid expected-sha256 pin (64 lower-case hex); refusing"
                      % (rf, f_), 2)
             if f_ in pins and pins[f_] != sha:
@@ -726,32 +700,26 @@ def go_pins():
     return pins
 
 
-def sha256_file(path):
-    h_ = hashlib.sha256()
-    with open(path, "rb") as fh_:
-        for chunk in iter(lambda: fh_.read(1 << 20), b""):
-            h_.update(chunk)
-    return h_.hexdigest()
-
-
-go_pin = go_pins()
-go_dir = archive + "/go"
-if os.path.lexists(go_dir) and (os.path.islink(go_dir) or not os.path.isdir(go_dir)):
-    fail("%s is a symlink or not a directory; the archive's Go directory must be a real directory (nothing was written)"
-         % go_dir, 1)
-go_missing = []
-for f_, sha_ in sorted(go_pin.items()):
-    dest_ = "%s/%s" % (go_dir, f_)
-    if os.path.lexists(dest_):
-        if os.path.islink(dest_) or not os.path.isfile(dest_) or sha256_file(dest_) != sha_:
+def check_go():
+    """The Go tarballs in the archive are the pinned ones. Returns the pins and the files the archive lacks."""
+    pins = go_pins()
+    go_dir = archive + "/go"
+    if os.path.lexists(go_dir) and (os.path.islink(go_dir) or not os.path.isdir(go_dir)):
+        fail("%s is a symlink or not a directory; the archive's Go directory must be a real directory (nothing was "
+             "written)" % go_dir, 1)
+    missing = []
+    for f, sha in sorted(pins.items()):
+        dest = "%s/%s" % (go_dir, f)
+        if not os.path.lexists(dest):
+            missing.append(f)
+        elif os.path.islink(dest) or not os.path.isfile(dest) or sha256_file(dest) != sha:
             fail("go/%s is in the archive but does not have the sha256 its recipe pins (%s): delete that file and run "
-                 "again, or find out how it got damaged" % (f_, sha_), 1)
-    else:
-        go_missing.append(f_)
+                 "again, or find out how it got damaged" % (f, sha), 1)
+    return pins, missing
 
 
 def check_dirs():
-    """every directory on the way into the archive is a real directory, nothing sits where a temporary name goes"""
+    """Every directory on the way into the archive is a real directory, and nothing sits where a temp name goes."""
     if os.path.islink(archive.rstrip("/") or archive):
         fail("%s is a symlink; the archive directory itself must be a real directory (nothing was written)" % archive)
     for arch in ARCHS:
@@ -766,9 +734,7 @@ def check_dirs():
 
 
 def writable(path):
-    """every file is written under a temp name in its directory and renamed over its final name: what matters is the
-    DIRECTORY (write and search),
-    not the file (a read-only file is simply replaced). A path that is itself a directory cannot be written."""
+    """Files are written under a temp name and renamed, so what matters is the directory: write and search."""
     if os.path.isdir(path) and not os.path.islink(path):
         return False
     d = os.path.dirname(path)
@@ -779,82 +745,67 @@ def writable(path):
 
 def preflight(targets):
     check_dirs()
-    for t_ in targets:
-        if not writable(t_):
+    for t in targets:
+        if not writable(t):
             fail("%s cannot be written: its directory %s is not writable; refusing before anything is changed (nothing "
-                 "was written)" % (t_, os.path.dirname(t_)))
+                 "was written)" % (t, os.path.dirname(t)))
 
 
-# ---- download, verify, and only then keep ----
-stage = tmp + "/dl"
-keep = []
-want_pk = []
-for (name, ver, arch), e in sorted(list(fresh.items()) + list(ff_locked.items())):
-    dest = "%s/%s/%s-%s.apk" % (archive, arch, name, ver)
-    if os.path.exists(dest):
-        HINT = (" (%s is in the archive but is wrong or truncated: delete that file and run again, or find out how it "
-                "got damaged)" % dest)
-        verify(dest, e)   # same name and version already archived: the bytes must be the same bytes
-        HINT = ""
-        continue
-    part = "%s/%s/%s-%s.apk" % (stage, arch, name, ver)
-    os.makedirs(os.path.dirname(part), exist_ok=True)
-    # the shell fetches it (download lines of the ruled grammar), then runs this program again
-    if not os.path.exists(part):
-        # name, version and architecture passed the plain-set check above
-        want_pk.append("%s/%s-%s.apk %s/%s-%s.apk" % (arch, name, ver, arch, name, ver))
-        continue
-    verify(part, e)
-    keep.append((part, dest, name, ver, arch))
-ff_mel_parts = []
-for (name, ver, arch) in sorted(set(ff_mel) | set(ff_host)):
-    part = "%s/%s/%s-%s.apk" % (stage, arch, name, ver)
-    os.makedirs(os.path.dirname(part), exist_ok=True)
-    if not os.path.exists(part):
-        want_pk.append("%s/%s-%s.apk %s/%s-%s.apk" % (arch, name, ver, arch, name, ver))
-        continue
-    verify_integrity(part, "%s-%s.apk (%s)" % (name, ver, arch))
-    ff_mel_parts.append((part, "%s/%s/%s-%s.apk" % (archive, arch, name, ver), name, ver, arch))
-if want_pk:
-    open(tmp + "/want-packages", "w").write("".join(l + "\n" for l in want_pk))
-    sys.exit(75)
-keep_go, want_go = [], []
-for f_ in go_missing:
-    part = "%s/go/%s" % (stage, f_)
-    os.makedirs(os.path.dirname(part), exist_ok=True)
-    if not os.path.exists(part):
-        want_go.append(f_)       # the file name passed GO_FILE above
-        continue
-    if sha256_file(part) != go_pin[f_]:
-        fail("checksum mismatch: %s fetched from go.dev does not have the sha256 its recipe pins (%s); nothing was "
-             "stored" % (f_, go_pin[f_]), 1)
-    keep_go.append((part, "%s/%s" % (go_dir, f_), f_))
-if want_go:
-    open(tmp + "/want-go", "w").write("".join(f + "\n" for f in want_go))
+def need_download(want_file, lines):
+    """Exit 75: the shell downloads what TMP/<want_file> lists and runs this program again."""
+    open(tmp + "/" + want_file, "w").write("".join(l + "\n" for l in lines))
     sys.exit(75)
 
 
-def place(src, dest):
-    """copy to an exclusively created temp name (unpredictable, in the destination directory), fsync, then rename:
-    nothing ever appears under
-    a final name half-written, and a planted symlink at the temp name is never followed"""
-    os.makedirs(os.path.dirname(dest), exist_ok=True)
-    t = "%s.tmp-%s" % (dest, secrets.token_hex(8))
-    with open(src, "rb") as s_, open(t, "xb") as d_:   # "x" = O_CREAT|O_EXCL
-        shutil.copyfileobj(s_, d_)
-        d_.flush()
-        os.fsync(d_.fileno())
-    os.replace(t, dest)
+def plan_packages(fresh, ff_locked, ff_mel, ff_host):
+    """Verify what is archived, and the downloaded rest before it is kept. Returns the files to keep and the
+    first-fill melange and host-tool packages that need the signed index; exits 75 for what is still missing."""
+    keep, ff_mel_parts, want = [], [], []
+    for (name, ver, arch), e in sorted(list(fresh.items()) + list(ff_locked.items())):
+        dest = "%s/%s/%s-%s.apk" % (archive, arch, name, ver)
+        if os.path.exists(dest):
+            verify(dest, e, damaged(dest))   # the same name and version is archived: the bytes must be the same
+            continue
+        part = "%s/%s/%s-%s.apk" % (stage, arch, name, ver)
+        os.makedirs(os.path.dirname(part), exist_ok=True)
+        if not os.path.exists(part):
+            want.append("%s/%s-%s.apk %s/%s-%s.apk" % (arch, name, ver, arch, name, ver))
+            continue
+        verify(part, e)
+        keep.append((part, dest, name, ver, arch))
+    for (name, ver, arch) in sorted(set(ff_mel) | set(ff_host)):
+        part = "%s/%s/%s-%s.apk" % (stage, arch, name, ver)
+        os.makedirs(os.path.dirname(part), exist_ok=True)
+        if not os.path.exists(part):
+            want.append("%s/%s-%s.apk %s/%s-%s.apk" % (arch, name, ver, arch, name, ver))
+            continue
+        verify_integrity(part, "%s-%s.apk (%s)" % (name, ver, arch))
+        ff_mel_parts.append((part, "%s/%s/%s-%s.apk" % (archive, arch, name, ver), name, ver, arch))
+    if want:
+        need_download("want-packages", want)
+    return keep, ff_mel_parts
 
 
-# the archive's package index is the ORIGINAL Wolfi-signed index (apko reads it from the archive without re-signing). It
-# is kept IMMUTABLE and VERSIONED by its sha256 (index/APKINDEX-<sha256>.tar.gz) and never overwritten; APKINDEX.tar.gz
-# is a regular-file COPY (never a symlink) of the newest one, and the digests are recorded in
-# build/locks/archive-index.sha256. Each index must verify against the ARCHIVED key.
-def verify_index(path, arch):
+def plan_go(go_pin, go_missing):
+    keep_go, want = [], []
+    for f in go_missing:
+        part = "%s/go/%s" % (stage, f)
+        os.makedirs(os.path.dirname(part), exist_ok=True)
+        if not os.path.exists(part):
+            want.append(f)
+            continue
+        if sha256_file(part) != go_pin[f]:
+            fail("checksum mismatch: %s fetched from go.dev does not have the sha256 its recipe pins (%s); nothing was "
+                 "stored" % (f, go_pin[f]), 1)
+        keep_go.append((part, "%s/go/%s" % (archive, f), f))
+    if want:
+        need_download("want-go", want)
+    return keep_go
+
+
+def verify_index(path, arch, live, ff_locked):
+    """The live signed index backs every locked package. Returns the (name, version, checksum) it lists."""
     parts = check_signature(path, arch, "live")
-    # the signed index must back the locks: every locked package (name, version, Q1 checksum) of this architecture must
-    # be listed in it
     try:
         text = tarfile.open(fileobj=io.BytesIO(parts[1][1])).extractfile("APKINDEX").read().decode()
     except Exception:
@@ -864,215 +815,185 @@ def verify_index(path, arch):
         f = dict(l.split(":", 1) for l in st.split("\n") if len(l) > 2 and l[1] == ":")
         if "P" in f and "V" in f and "C" in f:
             listed.add((f["P"], f["V"], f["C"]))
-    index_listed[arch] = listed
-    # a committed version fetched by the first fill is backed by the signed index like every locked package
-    for (_n, _v, _a), _e in sorted(ff_locked.items()):
-        if _a == arch and (_n, _v, _e["checksum"]) not in listed:
+    for (n, v, a), e in sorted(ff_locked.items()):
+        if a == arch and (n, v, e["checksum"]) not in listed:
             fail("the signed %s package index does not list the committed package %s-%s (%s); it cannot be checked "
-                 "against the index, a human must look" % (arch, _n, _v, _e["checksum"]))
-    for lockpk in (live["production"], live["fips"], live_mel, live_host):
+                 "against the index, a human must look" % (arch, n, v, e["checksum"]))
+    for lockpk in live.values():
         for e in lockpk:
             if e["architecture"] == arch and (e["name"], e["version"], e["checksum"]) not in listed:
                 fail("the signed %s package index does not list the locked package %s-%s (%s); the lock is not backed "
                      "by the index, refused" % (arch, e["name"], e["version"], e["checksum"]))
+    return listed
 
 
-index_parts = {}
-index_listed = {}
-
-
-def fetch_indexes():
-    """The live signed index of each architecture, verified against the archived key and the locks; the shell downloads
-    what is missing (exit 75)."""
-    want_ix = []
+def fetch_indexes(live, ff_locked):
+    """The live signed index of each architecture; the shell downloads what is missing (exit 75). Returns
+    ({arch: (path, sha256)}, {arch: the (name, version, checksum) it lists})."""
+    index_parts, index_listed, want = {}, {}, []
     for arch in ARCHS:
         part = "%s/index/%s/APKINDEX.tar.gz" % (stage, arch)
         os.makedirs(os.path.dirname(part), exist_ok=True)
         if not os.path.exists(part):
-            want_ix.append("%s/APKINDEX.tar.gz index/%s/APKINDEX.tar.gz" % (arch, arch))
+            want.append("%s/APKINDEX.tar.gz index/%s/APKINDEX.tar.gz" % (arch, arch))
             continue
-        verify_index(part, arch)
-        index_parts[arch] = (part, hashlib.sha256(open(part, "rb").read()).hexdigest())
-    if want_ix:
-        open(tmp + "/want-index", "w").write("".join(l + "\n" for l in want_ix))
-        sys.exit(75)
+        index_listed[arch] = verify_index(part, arch, live, ff_locked)
+        index_parts[arch] = (part, sha256_file(part))
+    if want:
+        need_download("want-index", want)
+    return index_parts, index_listed
 
 
-# ---- the new locks ----
-changed = []
-notes = []
-for kind in ("production", "fips"):
-    doc = base[kind]["doc"]
-    old_pk = doc["contents"]["packages"]
-    new_pk = []
-    for e in live[kind]:
-        e = dict(e); e["url"] = local_url(e); new_pk.append(e)
-    if sorted(map(ident, old_pk)) != sorted(map(ident, new_pk)):
-        doc["contents"]["packages"] = new_pk
-        changed.append(base[kind]["path"])
-        newset = {(e["name"], e["version"]) for e in new_pk}
-        for e in old_pk:
-            if (e["name"], e["version"]) not in newset and e["architecture"] == "x86_64":
-                notes.append("%s %s is no longer in live Wolfi's resolution (%s lock); the archived copy is kept"
-                             % (e["name"], e["version"], kind))
-mel_names = {e["name"]: e["version"] for e in live_mel if e["architecture"] == "x86_64"}
-new_mel = sorted("%s=%s" % p for p in mel_names.items())
-mel_path = repo + "/build/locks/melange.lock"
-host_names = {e["name"]: e["version"] for e in live_host if e["architecture"] == "x86_64"}
-new_host = sorted("%s=%s" % p for p in host_names.items())
-host_path = repo + "/build/locks/host-tools.lock"
-if sorted(old_host) != new_host:
-    changed.append(host_path)
-    for n, v in sorted(dict(l.split("=", 1) for l in old_host).items()):
-        if host_names.get(n) != v:
-            notes.append("%s %s is no longer in live Wolfi's resolution (host tools); the archived copy is kept"
-                         % (n, v))
-recipes = {}
-if sorted(old_mel) != new_mel:
-    changed.append(mel_path)
-    old_names = dict(l.split("=", 1) for l in old_mel)
-    for n, v in sorted(old_names.items()):
-        if mel_names.get(n) != v:
-            notes.append("%s %s is no longer in live Wolfi's resolution (melange build tools); the archived copy is "
-                         "kept" % (n, v))
-# the recipes are regenerated and compared on EVERY run, whether or not the lock changed: a run interrupted between the
-# lock write and the recipe writes is repaired by the next one (the lock is already current, the recipes are not) the
-# recipes are GENERATED from the template and the two data files (the melange lock and the FIPS module file): the job
-# edits only the lock, then asks the generator what the recipes become. The template is never touched by an
-# automated change.
-gen_dir = tmp + "/gen"
-os.makedirs(gen_dir, exist_ok=True)
-open(tmp + "/melange.lock.new", "w").write("".join(l + "\n" for l in new_mel))
-r_ = subprocess.run(["/usr/bin/python3", "-I", "-B", BINDIR + "/gen-recipes.py", "--template", repo
-                     + "/build/melange.yaml.tmpl", "--baselayout-template", repo
-                     + "/build/melange-baselayout.yaml.tmpl", "--melange-lock", tmp + "/melange.lock.new",
-                     "--fips-module", repo + "/build/locks/fips-module.txt", "--emit", gen_dir], capture_output=True,
-                     text=True)
-if r_.returncode != 0:
-    fail("the recipe generator refused (%s): %s" % (r_.returncode, r_.stderr.strip()[:300]), 1)
-for rf in ("melange.yaml", "melange-fips.yaml", "melange-baselayout.yaml"):
-    path = "%s/build/%s" % (repo, rf)
-    out = open("%s/%s" % (gen_dir, rf)).read()
-    if out != open(path).read():
-        recipes[path] = out
-        changed.append(path)
+def plan_locks(base, old_mel, old_host, live):
+    """The new lock contents. Returns the changed paths, the notes, and the new melange and host-tool rows."""
+    changed, notes = [], []
+    for kind in ("production", "fips"):
+        doc = base[kind]["doc"]
+        old_pk = doc["contents"]["packages"]
+        new_pk = []
+        for e in live[kind]:
+            e = dict(e); e["url"] = local_url(e); new_pk.append(e)
+        if sorted(map(ident, old_pk)) != sorted(map(ident, new_pk)):
+            doc["contents"]["packages"] = new_pk
+            changed.append(base[kind]["path"])
+            newset = {(e["name"], e["version"]) for e in new_pk}
+            for e in old_pk:
+                if (e["name"], e["version"]) not in newset and e["architecture"] == "x86_64":
+                    notes.append("%s %s is no longer in live Wolfi's resolution (%s lock); the archived copy is kept"
+                                 % (e["name"], e["version"], kind))
+    mel_names = {e["name"]: e["version"] for e in live["melange"] if e["architecture"] == "x86_64"}
+    new_mel = sorted("%s=%s" % p for p in mel_names.items())
+    host_names = {e["name"]: e["version"] for e in live["host"] if e["architecture"] == "x86_64"}
+    new_host = sorted("%s=%s" % p for p in host_names.items())
+    if sorted(old_host) != new_host:
+        changed.append(HOST_PATH)
+        for n, v in sorted(dict(l.split("=", 1) for l in old_host).items()):
+            if host_names.get(n) != v:
+                notes.append("%s %s is no longer in live Wolfi's resolution (host tools); the archived copy is kept"
+                             % (n, v))
+    if sorted(old_mel) != new_mel:
+        changed.append(MEL_PATH)
+        for n, v in sorted(dict(l.split("=", 1) for l in old_mel).items()):
+            if mel_names.get(n) != v:
+                notes.append("%s %s is no longer in live Wolfi's resolution (melange build tools); the archived copy "
+                             "is kept" % (n, v))
+    return changed, notes, new_mel, new_host
 
-for n in notes:
-    print("note: " + n)
-if go_missing:
-    notes.append("the archive gains the Go toolchain tarball(s) the recipes pin: %s" % ", ".join(go_missing))
-    _ptr = repo + "/build/archive.json"
-    if os.path.exists(_ptr):
-        if _ptr not in changed:
-            # the pointer is rewritten by open-pr once the archive is stored; the pull request exists because the
-            # archive gained files
-            changed.append(_ptr)
-    elif not changed:
-        fail("the archive gains Go tarballs but there is no pointer and nothing else changes, so no pull request could "
-             "carry it; "
-             "a human must look", 1)
-record_path = repo + "/build/locks/archive-index.sha256"
-if not changed and os.path.exists(record_path) and not ahead:
-    if keep:
-        preflight([dest for _, dest, *_ in keep])
-        # what was fetched again is kept only after the signed index backs the locks, as on the changing path
-        fetch_indexes()
-    # archived packages that were missing are put back (the archive is not in git: there is nothing to commit)
-    for part, dest, *_ in keep:
+
+def first_fill_melange(ff_mel_parts, index_listed):
+    """A first-fill package only melange.lock or host-tools.lock names has no checksum in a lock: its identity
+    checksum must be the one the signed live index lists. Returns the files to keep."""
+    keep = []
+    for part, dest, name, ver, arch in ff_mel_parts:
+        wants = {c for (p, v, c) in index_listed[arch] if p == name and v == ver}
+        if not wants:
+            fail("the signed %s package index has no entry for %s-%s, which only a committed melange.lock or "
+                 "host-tools.lock names; it cannot be checked, a human must look" % (arch, name, ver))
+        parts = members(open(part, "rb").read(), "%s-%s.apk" % (name, ver))
+        if "Q1" + b64(hashlib.sha1(parts[-2][0]).digest()) not in wants:
+            fail("checksum mismatch: %s-%s.apk (%s) does not have the package checksum the signed live index lists "
+                 "for it" % (name, ver, arch))
+        keep.append((part, dest, name, ver, arch))
+    return keep
+
+
+def write_archive(keep, keep_go, index_parts):
+    """Everything is verified: the packages, the Go tarballs and the indexes go into the archive. The index is kept
+    immutable and versioned by its sha256, and APKINDEX.tar.gz is a regular-file copy of the newest."""
+    for part, dest, *_ in keep + keep_go:
         place(part, dest)
-    print("nothing changed against live Wolfi; no commit, no pull request"
-          + ("; %d missing archived package(s) were fetched again" % len(keep) if keep else ""))
-    open(tmp + "/changed", "w").write("")
+    for arch in ARCHS:
+        part, sha = index_parts[arch]
+        vdir, cur = "%s/%s/index" % (archive, arch), "%s/%s/APKINDEX.tar.gz" % (archive, arch)
+        os.makedirs(vdir, exist_ok=True)
+        if os.path.exists(cur):   # the old pointer copy stays under its own digest
+            keepold = "%s/APKINDEX-%s.tar.gz" % (vdir, sha256_file(cur))
+            if not os.path.exists(keepold):
+                place(cur, keepold)
+        dest = "%s/APKINDEX-%s.tar.gz" % (vdir, sha)
+        if not os.path.exists(dest):
+            place(part, dest)
+        place(dest, cur)
+
+
+def report_text(changed, notes, keep, keep_go, index_parts, ahead):
+    lines = (["- archived go/%s (the Go toolchain a recipe pins, checked against that pin)" % f for _, _, f in keep_go]
+             + ["- archived %s-%s.apk (%s)" % (n, v, a) for _, _, n, v, a in keep]
+             + ["- stored the live signed package index (%s) as index/APKINDEX-%s.tar.gz" % (a, index_parts[a][1])
+                for a in ARCHS])
+    ahead_note = []
+    if ahead:
+        digs = "; ".join("%s: the record named sha256:%s, the archive held sha256:%s" % (a, rec, sha)
+                         for a, sha, rec in ahead)
+        ahead_note = ["The archive's package index was ahead of build/locks/archive-index.sha256, so the record moves "
+                      "to it (%s)." % digs, ""]
+    return "\n".join(["The daily input refresh found changes against live Wolfi.", ""] + ahead_note + lines + [""]
+                     + ["- " + n for n in notes] + [""]
+                     + ["Files: " + ", ".join(os.path.relpath(p, repo) for p in changed)])
+
+
+def main():
+    base, old_mel, old_host, live = read_locks()
+    check_archive_files()
+    first_fill = first_fill_state()
+    ahead = check_record(first_fill)
+    fresh = merge_live(live)
+    ff_locked, ff_mel, ff_host = check_committed(base, old_mel, old_host, fresh, first_fill)
+    go_pin, go_missing = check_go()
+    keep, ff_mel_parts = plan_packages(fresh, ff_locked, ff_mel, ff_host)
+    keep_go = plan_go(go_pin, go_missing)
+    changed, notes, new_mel, new_host = plan_locks(base, old_mel, old_host, live)
+    # the recipes are compared on every run, so a run killed between the lock write and the recipe writes is repaired
+    open(tmp + "/melange.lock.new", "w").write("".join(l + "\n" for l in new_mel))
+    recipes = gen_recipes(tmp + "/melange.lock.new", repo + "/build/locks/fips-module.txt", tmp + "/gen")
+    changed += list(recipes)
+    for n in notes:
+        print("note: " + n)
+    if go_missing:
+        notes.append("the archive gains the Go toolchain tarball(s) the recipes pin: %s" % ", ".join(go_missing))
+        changed.append(POINTER_PATH)   # the commit step writes the pointer once the archive is stored
+    if not changed and os.path.exists(RECORD_PATH) and not ahead:
+        if keep:   # archived packages that were missing are put back; the archive is not in git
+            preflight([dest for _, dest, *_ in keep])
+            fetch_indexes(live, ff_locked)
+        for part, dest, *_ in keep:
+            place(part, dest)
+        print("nothing changed against live Wolfi; no commit, no pull request"
+              + ("; %d missing archived package(s) were fetched again" % len(keep) if keep else ""))
+        open(tmp + "/changed", "w").write("")
+        return
+    index_parts, index_listed = fetch_indexes(live, ff_locked)
+    keep += first_fill_melange(ff_mel_parts, index_listed)
+    record_text = "".join("%s sha256:%s\n" % (a, index_parts[a][1]) for a in ARCHS)
+    if not os.path.exists(RECORD_PATH) or open(RECORD_PATH).read() != record_text:
+        changed.append(RECORD_PATH)
+    targets = changed + [dest for _, dest, *_ in keep + keep_go]
+    for arch in ARCHS:
+        targets += ["%s/%s/APKINDEX.tar.gz" % (archive, arch),
+                    "%s/%s/index/APKINDEX-%s.tar.gz" % (archive, arch, index_parts[arch][1])]
+    preflight(targets)
+    write_archive(keep, keep_go, index_parts)
+    if RECORD_PATH in changed:
+        write_atomic(RECORD_PATH, record_text)
+    for kind in ("production", "fips"):
+        if base[kind]["path"] in changed:
+            write_atomic(base[kind]["path"], json.dumps(base[kind]["doc"], indent=2) + "\n")
+    if MEL_PATH in changed:
+        write_atomic(MEL_PATH, "".join(l + "\n" for l in new_mel))
+    if HOST_PATH in changed:
+        write_atomic(HOST_PATH, "".join(l + "\n" for l in new_host))
+    for path, out in recipes.items():
+        write_atomic(path, out)
+    open(tmp + "/changed", "w").write("".join(os.path.relpath(p, repo) + "\n" for p in changed))
+    open(tmp + "/body", "w").write(report_text(changed, notes, keep, keep_go, index_parts, ahead))
+
+
+MODES = {"pinned-key": pinned_live_key, "bootstrap": bootstrap, "commit-input": commit_input, "prepare": prepare,
+         "configs": configs, "fips-module": fips_module}
+if mode != "refresh":
+    MODES[mode](*sys.argv[3:])
     sys.exit(0)
-
-fetch_indexes()
-# the first fill of a version only the committed melange.lock names (it has no checksums): the package's identity
-# checksum (Q1 + sha1 of its control section) must be the one the SIGNED live index lists for that name, version and
-# architecture (the signature was checked against the archived key above)
-for part, dest, name, ver, arch in ff_mel_parts:
-    wants = {c_ for (p_, v_, c_) in index_listed[arch] if p_ == name and v_ == ver}
-    if not wants:
-        fail("the signed %s package index has no entry for %s-%s, which only a committed melange.lock or "
-             "host-tools.lock names; it cannot be checked, a human must look" % (arch, name, ver))
-    raw_ = open(part, "rb").read(); parts_, rest_, budget_ = [], raw_, INFLATE_CAP
-    while rest_:
-        comp_, data_, rest_ = inflate(rest_, "%s-%s.apk" % (name, ver), budget_)
-        budget_ -= len(data_)
-        parts_.append((comp_, data_))
-    if "Q1" + b64(hashlib.sha1(parts_[-2][0]).digest()) not in wants:
-        fail("checksum mismatch: %s-%s.apk (%s) does not have the package checksum the signed live index lists for it"
-             % (name, ver, arch))
-    keep.append((part, dest, name, ver, arch))
-# an existing file under a digest name is trusted only if it hashes to that name (a garbage or truncated file from an
-# earlier run fails closed)
-for arch in ARCHS:
-    vdir, cur = "%s/%s/index" % (archive, arch), "%s/%s/APKINDEX.tar.gz" % (archive, arch)
-    cands = ["%s/APKINDEX-%s.tar.gz" % (vdir, index_parts[arch][1])]
-    if os.path.exists(cur):
-        # a plain pointer is kept under its own digest only if it is a signed index (the archived Wolfi key)
-        check_signature(cur, arch, "legacy archived")
-        cands.append("%s/APKINDEX-%s.tar.gz" % (vdir, hashlib.sha256(open(cur, "rb").read()).hexdigest()))
-    for c in cands:
-        if os.path.lexists(c):
-            named = os.path.basename(c)[len("APKINDEX-"):-len(".tar.gz")]
-            if os.path.islink(c) or not os.path.isfile(c) or hashlib.sha256(open(c, "rb").read()).hexdigest() != named:
-                fail("the existing index file %s does not hash to its name (garbage, truncated or replaced); refusing, "
-                     "nothing changed" % c)
-record_text = "".join("%s sha256:%s\n" % (a, index_parts[a][1]) for a in ARCHS)
-if not os.path.exists(record_path) or open(record_path).read() != record_text:
-    changed.append(record_path)
-
-# before ANY change: directories, temp names and writability (the same checks the re-fetch path ran)
-targets = list(changed) + [dest for _, dest, *_ in keep] + [dest for _, dest, _f in keep_go]
-for arch in ARCHS:
-    targets += ["%s/%s/APKINDEX.tar.gz" % (archive, arch), "%s/%s/index/APKINDEX-%s.tar.gz"
-                % (archive, arch, index_parts[arch][1])]
-preflight(targets)
-
-# everything verified: now the archive and the repository change (each file is written under a temp name and renamed)
-for part, dest, *_ in keep:
-    place(part, dest)
-for part, dest, _f in keep_go:
-    place(part, dest)
-for arch in ARCHS:
-    part, sha = index_parts[arch]
-    vdir, cur = "%s/%s/index" % (archive, arch), "%s/%s/APKINDEX.tar.gz" % (archive, arch)
-    os.makedirs(vdir, exist_ok=True)
-    # the old pointer copy: keep it under its own digest first (a no-op when that version is already stored)
-    if os.path.exists(cur):
-        keepold = "%s/APKINDEX-%s.tar.gz" % (vdir, hashlib.sha256(open(cur, "rb").read()).hexdigest())
-        if not os.path.exists(keepold):
-            place(cur, keepold)
-    dest = "%s/APKINDEX-%s.tar.gz" % (vdir, sha)
-    # absent: write it atomically (a temp file in the same directory, then rename); an existing one was hashed above
-    if not os.path.exists(dest):
-        place(part, dest)
-    # the pointer is a regular-file COPY of the versioned index (same sha256), written atomically; never a symlink
-    place(dest, cur)
-if record_path in changed:
-    write_atomic(record_path, record_text)
-for kind in ("production", "fips"):
-    if base[kind]["path"] in changed:
-        write_atomic(base[kind]["path"], json.dumps(base[kind]["doc"], indent=2) + "\n")
-if mel_path in changed:
-    write_atomic(mel_path, "".join(l + "\n" for l in new_mel))
-if host_path in changed:
-    write_atomic(host_path, "".join(l + "\n" for l in new_host))
-for path, out in recipes.items():
-    write_atomic(path, out)
-
-lines = (["- archived go/%s (the Go toolchain a recipe pins, checked against that pin)" % f for _, _, f in keep_go]
-         + ["- archived %s-%s.apk (%s)" % (n, v, a) for _, _, n, v, a in keep]
-         + ["- stored the live signed package index (%s) as index/APKINDEX-%s.tar.gz" % (a, index_parts[a][1])
-            for a in ARCHS])
-ahead_note = []
-if ahead:   # the archive was stored by an earlier run whose pull request was not merged: the record catches up
-    digs = "; ".join("%s: the record named sha256:%s, the archive held sha256:%s" % (a_, rec_, archive_sha)
-                     for a_, archive_sha, rec_ in ahead_info)
-    ahead_note = ["The archive's package index was ahead of build/locks/archive-index.sha256, so the record moves to "
-                  "it (%s)." % digs, ""]
-body = "\n".join(["The daily input refresh found changes against live Wolfi.", ""] + ahead_note + lines + [""]
-                 + ["- " + n for n in notes] + [""] +
-                 ["Files: " + ", ".join(os.path.relpath(p, repo) for p in changed)])
-open(tmp + "/changed", "w").write(("\n".join(os.path.relpath(p, repo) for p in changed) + "\n") if changed else "")
-open(tmp + "/body", "w").write(body)
+archive, tmp = sys.argv[3:5]
+stage = tmp + "/dl"
+archived_key = archive + "/keys/wolfi-signing.rsa.pub"
+main()

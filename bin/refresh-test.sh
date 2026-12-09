@@ -959,42 +959,57 @@ for raw in s.split("\n"):
         part[-1] = part[-1][:-1].rstrip()
     else:
         logical.append(" ".join(part)); part = []
-# the fetch lines are the ones carrying the fixed flag cluster
+# the one download program line: the lines carrying the fixed flag cluster; there is exactly one, inside fetch()
 lines = [l for l in logical if " -fsSL " in l and not l.lstrip().startswith("#")]
-shell = [l for l in lines if l.lstrip().startswith("/usr/bin/")]
-assert len(shell) == len(lines) and len(lines) == 4, "fetch lines are shell lines: %d of %d" % (len(shell), len(lines))
-FLAGS = (r'^\s*/usr/bin/[a-z]+ -q -fsSL -g --max-filesize [0-9]+ --max-time [0-9]+'
-         r' --proto =https --tlsv1\.2 -o "[^"]*" ')
-OPERANDS = (r'("https://packages\.wolfi\.dev/os/\$p"|"https://go\.dev/dl/\$f"'
-            r'|https://packages\.wolfi\.dev/os/wolfi-signing\.rsa\.pub)')
-# one fetch line: the fixed flags, one allowed operand, then an optional '|| die "text" 1'; it matches
-# '/usr/bin/curl -q -fsSL -g ... -o "x" "https://go.dev/dl/$f" || die "no" 1' matches; the same line with another host
-# does not
-g = re.compile(FLAGS + OPERANDS + r'( \|\| die "[^"$]*" [0-9]+)?$')
-bad = [l for l in lines if not g.match(l)]
-assert not bad, bad
-# the Go operand is exactly one form: another host, scheme or path stays refused; no Alpine mirror form is admitted
-tail = '--proto =https --tlsv1.2 -o "$tmp/x" '
-head = "  /usr/bin/%s -q -fsSL -g --max-filesize 9 --max-time 9 " % os.environ["FETCH"]   # the suite names the download tool in one place only
-AU = '"https://go.dev/dl/$f"'
-assert g.match(head + tail + AU), "the one Go form is admitted"
-for u in ("https://go.dev/dl/$f/../x", "http://go.dev/dl/$f", "https://example.invalid/dl/$f",
-          "https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/$f"):
-    assert not g.match(head + tail + '"' + u + '"'), "refused: " + u
-# and the line stays exactly: the fixed flags, one operand, nothing added, nothing missing
-variants = {
-    "a second operand": head + tail + AU + ' "https://packages.wolfi.dev/os/$p"',
-    "a second Go operand": head + tail + AU + " " + AU,
-    "no --proto =https": head + '--tlsv1.2 -o "$tmp/x" ' + AU,
-    "no --tlsv1.2": head + '--proto =https -o "$tmp/x" ' + AU,
-    "an added flag": head + "--insecure " + tail + AU,
-    "an added flag after the proto": head + "--proto =https --tlsv1.2 --max-redirs 9 -o \"$tmp/x\" " + AU,
-    "the flags in another order (-o first)":
-        head.replace("--max-time 9 ", "") + '-o "$tmp/x" --max-time 9 --proto =https --tlsv1.2 ' + AU,
-    "no output file": head + "--proto =https --tlsv1.2 " + AU,
+assert len(lines) == 1, "exactly one download line, found %d" % len(lines)
+FETCHLINE = (r'^\s*/usr/bin/[a-z]+ -q -fsSL -g --max-filesize "\$3" --max-time "\$4" --proto =https --tlsv1\.2'
+             r' -o "\$2" "\$1"$')
+f = re.compile(FETCHLINE)
+head = "  /usr/bin/%s " % os.environ["FETCH"]   # the suite names the download tool in one place only
+FL = '-q -fsSL -g --max-filesize "$3" --max-time "$4" --proto =https --tlsv1.2 -o "$2" "$1"'
+assert f.match(lines[0]), "the download line is the ruled one: " + lines[0]
+assert f.match(head + FL), "the ruled line is admitted"
+i = logical.index(lines[0])
+assert re.match(r"^fetch\(\) \{\s*(#.*)?$", logical[i - 1]) and logical[i + 1] == "}", \
+    "the line is the whole body of fetch()"
+# the line stays exactly: the fixed flags, one operand, nothing added, nothing missing
+fvariants = {
+    "a second operand": head + FL + ' "$5"',
+    "no --proto =https": head + FL.replace(" --proto =https", ""),
+    "no --tlsv1.2": head + FL.replace(" --tlsv1.2", ""),
+    "an added flag": head + "--insecure " + FL,
+    "an added flag after the proto": head + FL.replace("--tlsv1.2", "--tlsv1.2 --max-redirs 9"),
+    "no -g": head + FL.replace(" -g", ""),
+    "no --max-filesize": head + FL.replace(' --max-filesize "$3"', ""),
+    "no --max-time": head + FL.replace(' --max-time "$4"', ""),
+    "no -q": head + FL.replace("-q ", ""),
+    "no output file": head + FL.replace(' -o "$2"', ""),
+    "the flags in another order (-o first)": head + '-o "$2" ' + FL.replace(' -o "$2"', ""),
+    "a literal operand in place of $1": head + FL.replace('"$1"', '"https://go.dev/dl/x"'),
+    "-k added": head + FL.replace("-fsSL", "-fsSLk"),
 }
-for what, line in variants.items():
-    assert not g.match(line), "refused: " + what
+for what, line in fvariants.items():
+    assert not f.match(line), "refused: " + what
+# every caller of fetch(): one of exactly three URL forms, the output, the two caps, and its own die text
+callers = [l.strip() for l in logical if re.match(r"^\s*fetch \S", l)]
+assert len(callers) == 4, "fetch has four callers, found %d" % len(callers)
+URLS = (r'("\$WOLFI/wolfi-signing\.rsa\.pub"|"\$WOLFI/\$p"|"https://go\.dev/dl/\$f")')
+g = re.compile(r'^fetch ' + URLS + r' "[^"]*" [0-9]+ [0-9]+ \|\| die "[^"$]*" 1$')
+bad = [l for l in callers if not g.match(l)]
+assert not bad, bad
+forms = sorted(re.match(r'^fetch (\S+)', l).group(1) for l in callers)
+assert set(forms) == {'"$WOLFI/wolfi-signing.rsa.pub"', '"$WOLFI/$p"', '"https://go.dev/dl/$f"'}, forms
+assert re.search(r"(?m)^WOLFI=https://packages\.wolfi\.dev/os$", s), "WOLFI is the one Wolfi origin"
+ok = 'fetch "$WOLFI/$p" "$tmp/dl/$f" 9 9 || die "no" 1'
+assert g.match(ok), "the packages-and-indexes form is admitted"
+for u in ('"https://go.dev/dl/$f/../x"', '"http://go.dev/dl/$f"', '"https://example.invalid/dl/$f"',
+          '"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/$f"', '"http://packages.wolfi.dev/os/$p"',
+          '"$WOLFI/../$p"', '"$WOLFI/$p/.."', '"https://packages.wolfi.dev/os/$p"', '"$1"', '$WOLFI/$p'):
+    assert not g.match('fetch ' + u + ' "$tmp/x" 9 9 || die "no" 1'), "refused: " + u
+assert not g.match('fetch "$WOLFI/$p" "$tmp/x" 9 9'), "refused: a caller with no die"
+assert not g.match('fetch "$WOLFI/$p" "$tmp/x" 9 9 || die "no" 2'), "refused: a die code other than 1"
+assert not g.match('fetch "$WOLFI/$p" "$tmp/x" 9 9 || true'), "refused: a caller that swallows the failure"
+assert s.count("/usr/bin/curl") == 1, "no other line names the download program"
 assert '"-fsSL"' not in s   # the embedded Python passes no fetch flags: it runs no download
 PYT
 t "rule 31" "refresh: the temp files are opened exclusively (O_EXCL) with an unpredictable name, so a planted symlink \
@@ -1397,6 +1412,40 @@ t "AC32" "first fill: a version named by the committed FIPS lock only (tzdata 20
 ffrec() { printf 'x86_64 sha256:%s\naarch64 sha256:%s\n' "$(printf 'a%.0s' $(seq 64))" "$(printf 'b%.0s' $(seq 64))" >"$work/rp/build/locks/archive-index.sha256"; }
 ffempty; ffrec; ffrun "$ffl"
 t "AC32" "first fill with the committed archive-index.sha256 record present (no build/archive.json): exit 0 and the old version is archived, byte for byte" bash -c "test \"\$(cat '$work/rc')\" = 0 && test -f '$work/ar/x86_64/busybox-$ffbv.apk' && cmp -s '$work/ar/x86_64/busybox-$ffbv.apk' '$ffl/x86_64/busybox-$ffbv.apk'"
+# AC32 + AC33 together, the first fill that also lacks the Go tarballs: the archive holds only the pinned key, the
+# repository has no build/archive.json and no archive-index record, the committed locks equal live Wolfi (melange.lock
+# current) and the committed recipes pin Go tarballs the archive lacks. The run must ask for the Go downloads (not
+# fail with exit 1), end 0 once they are supplied, and store everything.
+ffgo_run() {   # $1 = the fetch directory
+  ffempty; /bin/rm -f "$work/rp/build/locks/archive-index.sha256"
+  run_r env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$fx/live-same.lock.json" \
+    STUB_LOCK_FIPS="$fx/live-same.lock.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$1" \
+    "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"; }
+ffgo_run "$ffl"
+ffgo_fetched=1
+for f_ in $(cd "$fx/archive/go" && ls *.tar.gz); do
+  grep -q "go.dev/dl/$f_" "$CALLS" || ffgo_fetched=0
+  cmp -s "$work/ar/go/$f_" "$fx/archive/go/$f_" || ffgo_fetched=0
+done
+ffgo_idx=1; for a_ in x86_64 aarch64; do ls "$work/ar/$a_/index/"APKINDEX-*.tar.gz >/dev/null 2>&1 || ffgo_idx=0; done
+t "AC32" "first fill, Go tarballs missing from the archive: no exit 1, ends 0 once the Go downloads are supplied" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && ! grep -q 'could not' '$work/log'"
+t "AC32" "first fill, Go tarballs missing: the run asked for each Go download and stored it, byte for byte" \
+  bash -c "test $ffgo_fetched = 1 && grep -q 'fetching the Go toolchain' '$work/log'"
+t "AC32" "first fill, Go tarballs missing: the changed files name build/archive.json" \
+  bash -c "$GHPATHS | grep -q '^build/archive.json\$'"
+t "AC32" "first fill, Go tarballs missing: the signed indexes are stored, the archive verifies" \
+  bash -c "test $ffgo_idx = 1 && python3 '$AV' verify --pointer '$work/rp/build/archive.json' --dir '$work/ar' \
+    --pushed-digest '$DIGEST_X'"
+rm -rf "$work/ff-nogo"; cp -R "$ffl" "$work/ff-nogo"; /bin/rm -f "$work/ff-nogo"/dl/*.tar.gz
+ffgo_run "$work/ff-nogo"
+t "AC32" "first fill, Go tarballs missing and not served: exit 1 naming the Go download, and no pointer is created" \
+  bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'could not download a Go toolchain' '$work/log' && \
+    test ! -e '$work/rp/build/archive.json'"
+# the mode check-paths is gone: running it is refused, and neither script names it
+t "AC32" "refresh.py has no check-paths mode: it is refused (non-zero) and neither script names it" \
+  bash -c "python3 -I -B '$RFPY_PROD' check-paths '$work/rp' '$work/ar' '$work/rfx' >/dev/null 2>&1; \
+    test \$? -ne 0 && ! grep -q 'check-paths' '$RFPY_PROD' '$RF_PROD'"
 # ---- REQ-REFRESH-001-AC33: the Go toolchain tarballs the committed recipes pin are kept in the archive (rule 12; advisor reading Oct 16, release review R1) -----------------------
 # The recipes (build/melange.yaml, build/melange-fips.yaml) pin each Go tarball by its go.dev file name and sha256; build-apk.sh requires archive/go/<file> and checks the same
 # sha256. The refresh job stores a missing one only after the sha256 it fetched equals the pin; a present one must equal the pin; old files are never removed.

@@ -167,23 +167,64 @@ sed "s/grep -Eqx /grep -q /" "$MF" >"$work/gen-new/substr-fips.yaml"
 t "REQ-BUILDAPK-001-AC1" "mutant: a FIPS recipe whose proof line is the substring form (grep -q) is refused by mel-fipsproof" bash -c '! env ROOT="$1" python3 "$2" mel-fipsproof "$3"' _ "$root" "$work/chk.py" "$work/gen-new/substr-fips.yaml"
 awk '{print} /grep .*gobuildinfo/{print}' "$MF" >"$work/gen-new/dup-fips.yaml"
 t "REQ-BUILDAPK-001-AC1" "mutant: a FIPS recipe with the proof line twice is refused by mel-fipsproof" bash -c '! env ROOT="$1" python3 "$2" mel-fipsproof "$3"' _ "$root" "$work/chk.py" "$work/gen-new/dup-fips.yaml"
-# bin/check-artifacts.sh reads the id from the lock and requires the exact build line; these cases run the script's own command with the lock's id
-ca_cmd=$(sed -n 's/^\(grep -E.*GOFIPS140=\${fipsmod.*\) <<< "\$info_fips".*/\1/p' "$root/bin/check-artifacts.sh")
+# bin/check-artifacts.sh reads the id from the lock and requires the exact build line: the -fips build info holds a
+# whole line <TAB>build<TAB>GOFIPS140=<id>, matched as a fixed string on the whole line, and the standard build info
+# holds no GOFIPS140= at all. The id is not format-checked separately. These cases run the script's own grep commands
+# on build info fixtures.
+CA="$root/bin/check-artifacts.sh"
+ca_cmd=$(grep -E '^grep .*GOFIPS140=.*<<<' "$CA" | sed 's/ *||$//')
+ca_std=$(grep -E '^ *if grep .*GOFIPS140=.*<<<' "$CA" | sed 's/^ *if //; s/; then$//')
 ca_id=$(cat "$root/build/locks/fips-module.txt")
-t "REQ-FIPS-001-AC1" "bin/check-artifacts.sh has one grep command for the -fips build info" test "$(printf '%s\n' "$ca_cmd" | grep -c .)" = 1
-t "REQ-FIPS-001-AC1" "the id in the lock is found, and the script holds no id of its own" test -n "$ca_id" -a -z "$(grep -E 'GOFIPS140=v[0-9]' "$root/bin/check-artifacts.sh")"
-stub ca-exact "\tbuild\tGOFIPS140=$ca_id\n"
+ca_not() { ! "$@"; }
+# ca_run LOCK-ID BUILD-INFO-FILE
+ca_run() { env fipsmod="$1" info_fips="$(cat "$2")" bash -c "$ca_cmd"; }
+ca_std_run() { env info_std="$(cat "$1")" bash -c "$ca_std"; }
+R1=REQ-FIPS-001-AC1
+t $R1 "bin/check-artifacts.sh has one grep command for the -fips build info" \
+  test "$(printf '%s\n' "$ca_cmd" | grep -c .)" = 1
+t $R1 "bin/check-artifacts.sh has one grep command for the standard build info" \
+  test "$(printf '%s\n' "$ca_std" | grep -c .)" = 1
+t $R1 "the -fips command matches a fixed string on the whole line (-F and -x)" \
+  bash -c 'f=$(grep -oE "^grep( -[A-Za-z]+)+" <<< "$1" | tr -d "grep -"); [[ $f == *F* && $f == *x* ]]' _ "$ca_cmd"
+t $R1 "the standard command matches a fixed string (-F)" \
+  bash -c 'f=$(grep -oE "^grep( -[A-Za-z]+)+" <<< "$1" | tr -d "grep -"); [[ $f == *F* ]]' _ "$ca_std"
+t $R1 "the id in the lock is found, and the script holds no id of its own" \
+  test -n "$ca_id" -a -z "$(grep -E 'GOFIPS140=v[0-9]' "$CA")"
+t $R1 "the lock's id is not format-checked separately (no pattern match of the id in the script)" \
+  bash -c '! grep -Eq "fipsmod\"? *=~" "$1"' _ "$CA"
+stub ca-exact "\tbuild\t-trimpath=true\n\tbuild\tGOFIPS140=$ca_id\n"
 stub ca-longer "\tbuild\tGOFIPS140=${ca_id}9\n"
 stub ca-shorter "\tbuild\tGOFIPS140=${ca_id%?}\n"
-t "REQ-FIPS-001-AC1" "the check-artifacts.sh command passes on build info with the exact GOFIPS140 build line" env fipsmod="$ca_id" bash -c 'bash -c "$1" < "$2"' _ "$ca_cmd" "$work/bi-ca-exact.txt"
-for c in longer shorter; do
-  t "REQ-FIPS-001-AC1" "the check-artifacts.sh command fails on build info with a $c id" env fipsmod="$ca_id" bash -c '! bash -c "$1" < "$2"' _ "$ca_cmd" "$work/bi-ca-$c.txt"
+stub ca-empty "\tbuild\tGOFIPS140=\n"
+stub ca-none "\tbuild\t-trimpath=true\n"
+stub ca-case "\tbuild\tGOFIPS140=$(printf '%s' "$ca_id" | tr a-f A-F | sed 's/^V/v/')\n"
+stub ca-dot "\tbuild\tGOFIPS140=${ca_id/./x}\n"
+stub ca-nonbuild "\tdep\tGOFIPS140=$ca_id\n"
+stub ca-prefixed "\tbuild\t-X=GOFIPS140=$ca_id\n"
+stub ca-trailing "\tbuild\tGOFIPS140=$ca_id more\n"
+stub ca-cr "\tbuild\tGOFIPS140=$ca_id\r\n"
+stub ca-lead "build\tGOFIPS140=$ca_id\n"
+t $R1 "the check-artifacts.sh command passes on build info with the exact GOFIPS140 build line" \
+  ca_run "$ca_id" "$work/bi-ca-exact.txt"
+for c in longer shorter empty none case dot nonbuild prefixed trailing cr lead; do
+  t $R1 "the check-artifacts.sh command fails on build info with a $c id line" \
+    ca_not ca_run "$ca_id" "$work/bi-ca-$c.txt"
 done
-ca_chk=$(grep -F '[[ "$fipsmod" =~' "$root/bin/check-artifacts.sh")
+t $R1 "the lock's id is matched as text: a lock holding a pattern (v1.0.0-.*) matches no real id" \
+  ca_not ca_run "v1.0.0-.*" "$work/bi-ca-exact.txt"
 for v in "" "v1.0.0" "v1.0.0-DEADBEEF"; do
-  t "REQ-FIPS-001-AC1" "the check-artifacts.sh lock check refuses a lock holding '$v'" bash -c '! (fail() { exit 1; }; fipsmod=$1; eval "$2")' _ "$v" "$ca_chk"
+  t $R1 "a lock holding '$v' does not pass the build line of the real id" ca_not ca_run "$v" "$work/bi-ca-exact.txt"
 done
-t "REQ-FIPS-001-AC1" "the check-artifacts.sh lock check accepts the lock's id" bash -c 'fail() { exit 1; }; fipsmod=$1; eval "$2"' _ "$ca_id" "$ca_chk"
+stub ca-std-none "\tbuild\t-trimpath=true\n"
+stub ca-std-sel "\tbuild\t-trimpath=true\n\tbuild\tGOFIPS140=$ca_id\n"
+stub ca-std-empty "\tbuild\tGOFIPS140=\n"
+stub ca-std-embedded "\tbuild\t-X=GOFIPS140=off\n"
+t $R1 "the standard build info without GOFIPS140= is not found by the standard check (it passes)" \
+  ca_not ca_std_run "$work/bi-ca-std-none.txt"
+for c in sel empty embedded; do
+  t $R1 "the standard build info with GOFIPS140= ($c) is found by the standard check (crossed variants fail)" \
+    ca_std_run "$work/bi-ca-std-$c.txt"
+done
 printf 'v1.1.0-DEADBEEF\n' >"$work/lib-lock-bad.txt"
 t "REQ-BUILDAPK-001-AC1" "a malformed lock file fails the recipe checks (closed grammar, fail closed)" bash -c '! env FIPS_LOCK="$1" ROOT="$2" python3 "$3" mel-fips "$4" fips' _ "$work/lib-lock-bad.txt" "$root" "$work/chk.py" "$MF"
 t "rule 21" "bin/gen-recipes.py --check passes on the committed pair: both recipes are exactly the generator's output from build/melange.yaml.tmpl, so they differ only in name, description and the two FIPS lines" python3 "$root/bin/gen-recipes.py" --check

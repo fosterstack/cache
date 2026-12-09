@@ -31,8 +31,14 @@ TOOL = {      # the action as a tool: the API hands it back as a tool_use block 
             "tool": {"type": "string"},
             "command": {"type": "string"},
             "args": {"type": "array", "items": {"type": "string"}},
-            "findings": {"type": "array", "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["blocking", "friction"]}, "text": {"type": "string"}},
-                                                      "required": ["kind", "text"], "additionalProperties": False}},
+            "findings": {"type": "array", "items": {"oneOf": [
+                {"type": "object", "properties": {"kind": {"type": "string", "enum": ["break"]},
+                                                  "case": {"type": "integer", "enum": [1, 2, 3]},
+                                                  "text": {"type": "string"}},
+                 "required": ["kind", "case", "text"], "additionalProperties": False},
+                {"type": "object", "properties": {"kind": {"type": "string", "enum": ["info"]},
+                                                  "text": {"type": "string"}},
+                 "required": ["kind", "text"], "additionalProperties": False}]}},
         },
         "required": ["action"],
         "additionalProperties": False,
@@ -53,11 +59,19 @@ def fail(msg):
     sys.exit(1)
 
 
+def ok_finding(f):
+    if not isinstance(f, dict) or not isinstance(f.get("text"), str) or not f["text"].strip():
+        return False
+    if f.get("kind") == "info":
+        return sorted(f) == ["kind", "text"]
+    c = f.get("case")
+    return f.get("kind") == "break" and sorted(f) == ["case", "kind", "text"] and type(c) is int and c in (1, 2, 3)
+
+
 def finding(f):
-    if (not isinstance(f, dict) or sorted(f) != ["kind", "text"] or f["kind"] not in ("blocking", "friction")
-            or not isinstance(f["text"], str) or not f["text"].strip()):
-        raise BadAction("a finding is not exactly {kind: blocking|friction, text: non-empty string}")
-    return {"kind": f["kind"], "text": f["text"]}
+    if not ok_finding(f):
+        raise BadAction("a finding is not a break with its case or info")
+    return dict(f)
 
 
 def find_action(text):

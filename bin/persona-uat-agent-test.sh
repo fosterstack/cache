@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-UAT-001-AC1, REQ-UAT-001-AC4, REQ-UAT-001-AC5
+# proves: REQ-UAT-001-AC1, REQ-UAT-001-AC4, REQ-UAT-001-AC5, REQ-UAT-001-AC7, REQ-UAT-001-AC8
 # The persona agent (bin/persona-uat-agent.py) and its model provider (bin/persona-uat-provider.py), proved with a FAKE
 # provider and a fake `docker` that really runs the shell action inside the directory it was given: the loop stops at the
 # owner's token budget (counted across ALL calls, never calling the model again once reached: a runaway stop, not a
@@ -205,7 +205,7 @@ check python3 - "$work/cap/out.json" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
 assert a["tokens"] == 1600, a
-assert any(f["kind"] == "blocking" and "did not finish within its budget" in f["text"] for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "did not finish within its budget" in f["text"] for f in a["findings"]), a
 assert a["transcript"].count("$ echo step") == 3, a["transcript"]
 PY
 CASE="the forced call is a request to FINISH: its last message names the token budget and asks for a finish action with the findings so far, and it is the only such message"
@@ -261,12 +261,12 @@ a = json.load(open(sys.argv[1]))
 assert a["transcript"].count("$ echo step") == 2, a["transcript"]
 PY
 BUDGET=1000 agent capfin '[{"usage":{"tokens":400},"action":{"type":"shell","command":"echo step"}},{"usage":{"tokens":400},"action":{"type":"shell","command":"echo step"}},
-               {"usage":{"tokens":400},"action":{"type":"shell","command":"echo step"}},{"usage":{"tokens":100},"action":{"type":"finish","findings":[{"kind":"blocking","text":"step 2 fails as written (seen at step 2)"}]}}]'
+               {"usage":{"tokens":400},"action":{"type":"shell","command":"echo step"}},{"usage":{"tokens":100},"action":{"type":"finish","findings":[{"kind":"break","case":1,"text":"step 2 fails as written (seen at step 2)"}]}}]'
 CASE="a model that DOES finish when forced keeps what it observed: its findings are returned as they are (no extra 'did not finish' finding), the forced call's tokens are counted (1300), and the transcript marks the forced finish"
 check python3 - "$work/capfin/out.json" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert a["findings"] == [{"kind": "blocking", "text": "step 2 fails as written (seen at step 2)"}], a
+assert a["findings"] == [{"kind":"break","case":1,"text": "step 2 fails as written (seen at step 2)"}], a
 assert a["tokens"] == 1300, a
 assert "forced" in a["transcript"].lower() and "[finish]" in a["transcript"], a["transcript"]
 PY
@@ -276,7 +276,7 @@ CASE="a provider that FAILS on the forced call does not crash the agent (rc 0, a
 check python3 - "$work/capfail/out.json" "$work/capfail/err.txt" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert any(f["kind"] == "blocking" and "did not finish within its budget" in f["text"] for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "did not finish within its budget" in f["text"] for f in a["findings"]), a
 assert a["tokens"] == 1200 and a["transcript"].count("$ echo step") == 3, a
 PY
 CASE="the forced finish call that fails is the 4th call of the SAME provider process, which is then gone"
@@ -293,14 +293,14 @@ CASE="a persona stopped by the step limit did NOT finish: that is a blocking fin
 check python3 - "$work/steplimit/out.json" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert any(f["kind"] == "blocking" and "did not finish" in f["text"].lower() for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "did not finish" in f["text"].lower() for f in a["findings"]), a
 PY
 agent noaction '[{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]'
 CASE="a persona that finishes without running a single shell action exercised nothing: blocking, never a pass"
 check python3 - "$work/noaction/out.json" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert any(f["kind"] == "blocking" and "without running" in f["text"].lower() for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "without running" in f["text"].lower() for f in a["findings"]), a
 PY
 agent actions '[{"usage":{"tokens":1},"action":{"type":"shell","command":"exit 3"}},{"usage":{"tokens":1},"action":{"type":"shell","command":"echo ok"}},{"usage":{"tokens":1},"action":{"type":"shell","tool":"nosuchtool","args":["x"]}},{"usage":{"tokens":1},"action":{"type":"shell","tool":"cosign","args":["version"]}},{"usage":{"tokens":1},"action":{"type":"finish","findings":[]}}]'
 CASE="the answer's actions record WHAT was executed, in order: the TOOL, the argv and the exit status (shell: sh -c <command>; a tool: its args); a refused action is not among them; commands stay the display labels"
@@ -315,7 +315,7 @@ driver_py="$root/bin/persona-uat.py"
 # --- the transcript is STREAMED to a file after every action (step 8 round 1, Codex B5): a timeout kill keeps the completed actions ------------------------
 # --transcript-file PATH (the driver passes a private file OUTSIDE the sandbox, so no shell action can read or delete it): every executed action is appended,
 # scrubbed, and flushed and fsynced before the next model call.
-agent tfile '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo first-action-output"}},{"usage":{"tokens":10},"action":{"type":"shell","command":"echo second-action"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[{"kind":"friction","text":"f"}]}}]' --transcript-file "$work/tfile.log"
+agent tfile '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo first-action-output"}},{"usage":{"tokens":10},"action":{"type":"shell","command":"echo second-action"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[{"kind":"info","text":"f"}]}}]' --transcript-file "$work/tfile.log"
 CASE="the transcript file holds every executed action and its output, scrubbed, and equals the answer's transcript when the run ends normally"
 check python3 - "$work/tfile.log" "$work/tfile/out.json" <<'PY'
 import json, sys
@@ -430,7 +430,7 @@ check test "$rc" -ne 0 -a ! -s "$work/jbad/out.json"
 
 # --- the loop works: actions run, their output goes back, a finish ends it ----------------------------------------
 agent finish '[{"usage":{"tokens":300},"action":{"type":"shell","command":"echo $((6*7)) > made.txt; cat made.txt"}},
-               {"usage":{"tokens":250},"action":{"type":"finish","findings":[{"kind":"friction","text":"first step unclear"},{"kind":"blocking","text":"step 2 fails as written"}]}}]'
+               {"usage":{"tokens":250},"action":{"type":"finish","findings":[{"kind":"info","text":"first step unclear"},{"kind":"break","case":1,"text":"step 2 fails as written"}]}}]'
 CASE="the shell action ran (its file exists in the sandbox), its output went back to the model, and the finish ended the run"
 check test "$rc" -eq 0 -a "$(calls finish)" -eq 2 -a -s "$work/finish/sandbox/made.txt"
 check python3 - "$work/finish/fp.log" "$work/finish/out.json" <<'PY'
@@ -442,7 +442,7 @@ import re
 standalone_42 = lambda text: re.search(r"(?<![0-9])42(?![0-9])", text) is not None
 assert not standalone_42(first_cmd) and standalone_42(json.dumps(calls[1]["req"]["messages"])), "the action's COMPUTED output never reached the model"
 a = json.load(open(sys.argv[2]))
-assert a["findings"] == [{"kind": "friction", "text": "first step unclear"}, {"kind": "blocking", "text": "step 2 fails as written"}], a
+assert a["findings"] == [{"kind":"info","text": "first step unclear"}, {"kind":"break","case":1,"text": "step 2 fails as written"}], a
 assert a["tokens"] == 550, a
 assert a["commands"] == ["echo $((6*7)) > made.txt; cat made.txt"] and a["actions"] == [{"tool": "shell", "argv": ["sh", "-c", "echo $((6*7)) > made.txt; cat made.txt"], "exit": 0}], ("every executed action has its tool, argv and exit status, in order", a)
 assert standalone_42(a["transcript"]) and "step 2 fails" in a["transcript"], a
@@ -452,7 +452,10 @@ check python3 - "$work/finish/fp.log" <<'PY'
 import json, sys
 r = json.loads(open(sys.argv[1]).readline())["req"]
 s = (r["system"] + json.dumps(r["messages"])).lower()
-assert "only the public documentation" in s and "do not clone" in s and "source" in s, s
+assert "do not clone" in s and "source" in s, s
+assert "only the public documentation" not in s and "step by step" not in s, s
+assert "follow the documentation as written" not in s, s
+assert "reference" in s, s
 PY
 CASE="the first model call carries the persona's instructions and the endpoint"
 check python3 - "$work/finish/fp.log" <<'PY'
@@ -463,7 +466,7 @@ assert "evaluator with only the README" in s and "http://127.0.0.1:18080" in s, 
 PY
 
 # --- a FAILING documented step: its exit status and stderr (not merged into stdout) reach the model, and the model's finding is driven by them
-agent failcmd '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo before; echo oops-on-stderr >&2; exit 3"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[{"kind":"blocking","text":"step failed"}]}}]'
+agent failcmd '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo before; echo oops-on-stderr >&2; exit 3"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[{"kind":"break","case":1,"text":"step failed"}]}}]'
 CASE="a command that fails: the model receives its exit status (3), its stdout AND its stderr, labelled, in the next request"
 check python3 - "$work/failcmd/fp.log" <<'PY'
 import json, sys
@@ -507,7 +510,7 @@ CASE="a persona that reports its own findings keeps them, endpoint contact or no
 check python3 - "$work/finish/out.json" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert a["findings"] == [{"kind": "friction", "text": "first step unclear"}, {"kind": "blocking", "text": "step 2 fails as written"}], a
+assert a["findings"] == [{"kind":"info","text": "first step unclear"}, {"kind":"break","case":1,"text": "step 2 fails as written"}], a
 PY
 
 # --- AC5 (and AC4): the shell is a pinned, unprivileged container that can see ONLY the sandbox -------------------
@@ -704,7 +707,7 @@ assert len(calls) == 2, len(calls)
 told = calls[1]["req"]["messages"][-1]["content"].lower()
 assert re.search(r"refus|unknown|not allowed|not an allowed|no such tool|not a known", told), told
 a = json.load(open(d + "/out.json"))
-assert any(f["kind"] == "blocking" and "without running" in f["text"].lower() for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "without running" in f["text"].lower() for f in a["findings"]), a
 assert a["commands"] == [], ("a refused action is not a command the persona ran", a["commands"])
 PY
 done
@@ -1041,12 +1044,12 @@ import json, sys
 a = json.load(open(sys.argv[1]))
 assert a == {"usage": {"tokens": 150}, "action": {"type": "shell", "command": "ls"}}, a
 PY
-prov p-fin 'Here you go: {"action":"finish","findings":[{"kind":"friction","text":"slow"}]} thanks' "$REQ"
+prov p-fin 'Here you go: {"action":"finish","findings":[{"kind":"info","text":"slow"}]} thanks' "$REQ"
 CASE="provider: finds the JSON object inside prose and maps a finish reply to findings"
 check python3 - "$work/p-fin/out" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert a["action"] == {"type": "finish", "findings": [{"kind": "friction", "text": "slow"}]}, a
+assert a["action"] == {"type": "finish", "findings": [{"kind":"info","text": "slow"}]}, a
 PY
 for bad in 'no json at all' '{"action":"shell"}' '{"action":"explode","command":"x"}' '{"action":"finish","findings":"nope"}'; do
   prov "p-bad" "$bad" "$REQ"
@@ -1092,7 +1095,7 @@ kinds() { python3 -c 'import json,sys; print(" ".join(list(json.loads(l))[0] for
 R1='{"model":"MODEL-ONE","system":"sys one","messages":[{"role":"user","content":"first"}]}'
 R2='{"model":"MODEL-TWO","system":"sys two","messages":[{"role":"user","content":"first"},{"role":"assistant","content":"x"},{"role":"user","content":"second"}]}'
 R3='{"model":"MODEL-THREE","system":"sys three","messages":[{"role":"user","content":"third"}]}'
-SDK_TEXTS='["{\"action\":\"shell\",\"command\":\"ls\"}","chatter {\"action\":\"finish\",\"findings\":[{\"kind\":\"friction\",\"text\":\"slow\"}]} chatter","{\"action\":\"shell\",\"tool\":\"cosign\",\"args\":[\"version\"]}"]' SDK_IN=7 SDK_OUT=3 \
+SDK_TEXTS='["{\"action\":\"shell\",\"command\":\"ls\"}","chatter {\"action\":\"finish\",\"findings\":[{\"kind\":\"info\",\"text\":\"slow\"}]} chatter","{\"action\":\"shell\",\"tool\":\"cosign\",\"args\":[\"version\"]}"]' SDK_IN=7 SDK_OUT=3 \
   provm pm-three "$R1"$'\n'"$R2"$'\n'"$R3"
 CASE="persistent provider: three request lines get exactly three answer lines, in order, each parsed and counted as today (7 + 3 tokens), and end of input exits 0"
 check python3 - "$work/pm-three/out" "$work/pm-three/err" "$rc" <<'PY'
@@ -1100,7 +1103,7 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1]).read().split("\n") if l]
 assert open(sys.argv[1]).read().endswith("\n") and len(rows) == 3, rows
 assert rows[0] == {"usage": {"tokens": 10}, "action": {"type": "shell", "command": "ls"}}, rows
-assert rows[1] == {"usage": {"tokens": 10}, "action": {"type": "finish", "findings": [{"kind": "friction", "text": "slow"}]}}, rows
+assert rows[1] == {"usage": {"tokens": 10}, "action": {"type": "finish", "findings": [{"kind":"info","text": "slow"}]}}, rows
 assert rows[2] == {"usage": {"tokens": 10}, "action": {"type": "shell", "tool": "cosign", "args": ["version"]}}, rows
 assert sys.argv[3] == "0" and open(sys.argv[2]).read() == ""
 PY
@@ -1486,8 +1489,9 @@ assert sorted(s["properties"]["action"]["enum"]) == ["finish", "shell"], s
 assert s["properties"]["tool"]["type"] == "string" and s["properties"]["command"]["type"] == "string", s
 assert s["properties"]["args"]["type"] == "array" and s["properties"]["args"]["items"]["type"] == "string", s
 f = s["properties"]["findings"]
-assert f["type"] == "array" and f["items"]["type"] == "object", f
-assert sorted(f["items"]["properties"]["kind"]["enum"]) == ["blocking", "friction"] and f["items"]["properties"]["text"]["type"] == "string", f
+assert f["type"] == "array" and (f["items"].get("type") == "object" or "oneOf" in f["items"] or "anyOf" in f["items"]), f
+dump = json.dumps(f)
+assert "break" in dump and "info" in dump and "case" in dump and "blocking" not in dump and "friction" not in dump, f
 '
 CASE="act tool (R1): tool_choice is auto with parallel tool use disabled (never forced), no thinking parameter, the system string and model unchanged"
 check creates tu-ok '
@@ -1510,12 +1514,16 @@ assert a["assistant"] == [{"type": "thinking", "thinking": "", "signature": "SIG
     {"type": "tool_use", "id": "toolu_01A-b_c", "name": "act", "input": {"action": "shell", "command": "ls"}}], a
 assert a["tool_use_id"] == "toolu_01A-b_c" and sorted(a) == ["action", "assistant", "tool_use_id", "usage"], a
 PY
-SDK_REPLIES="$(rep "$(reply "$(printf '{"type":"tool_use","id":"toolu_2","name":"act","input":{"action":"finish","findings":[{"kind":"friction","text":"slow"}]}}')")" "$(reply "$(printf '{"type":"tool_use","id":"toolu_3","name":"act","input":{"action":"shell","tool":"cosign","args":["version"]}}')")")" provm tu-two "$R1"$'\n'"$R3"
+tu2='{"type":"tool_use","id":"toolu_2","name":"act",'
+tu2+='"input":{"action":"finish","findings":[{"kind":"info","text":"slow"}]}}'
+tu3='{"type":"tool_use","id":"toolu_3","name":"act",'
+tu3+='"input":{"action":"shell","tool":"cosign","args":["version"]}}'
+SDK_REPLIES="$(rep "$(reply "$tu2")" "$(reply "$tu3")")" provm tu-two "$R1"$'\n'"$R3"
 CASE="tool-use reply (R2): finish and tool-shell inputs are validated and normalised as a text action is, one answer line per request"
 check python3 - "$work/tu-two/out" <<'PY'
 import json, sys
 r = [json.loads(l) for l in open(sys.argv[1])]
-assert r[0]["action"] == {"type": "finish", "findings": [{"kind": "friction", "text": "slow"}]} and r[0]["tool_use_id"] == "toolu_2", r
+assert r[0]["action"] == {"type": "finish", "findings": [{"kind":"info","text": "slow"}]} and r[0]["tool_use_id"] == "toolu_2", r
 assert r[1]["action"] == {"type": "shell", "tool": "cosign", "args": ["version"]} and r[1]["tool_use_id"] == "toolu_3", r
 PY
 SDK_REPLIES="$(rep "$(reply "$TU" max_tokens)")" provm tu-trunc "$R1"
@@ -1532,7 +1540,7 @@ PY
 for bad in 'othername|{"type":"tool_use","id":"t1","name":"other","input":{"action":"shell","command":"ls"}}|persona-uat-provider: ' \
            'nocmd|{"type":"tool_use","id":"t1","name":"act","input":{"action":"shell"}}|persona-uat-provider: a shell action needs a non-empty command and no args' \
            'badaction|{"type":"tool_use","id":"t1","name":"act","input":{"action":"dance"}}|persona-uat-provider: unknown action' \
-           'badfinding|{"type":"tool_use","id":"t1","name":"act","input":{"action":"finish","findings":[{"kind":"x","text":"y"}]}}|persona-uat-provider: a finding is not exactly {kind: blocking|friction, text: non-empty string}'; do
+           'badfinding|{"type":"tool_use","id":"t1","name":"act","input":{"action":"finish","findings":[{"kind":"x","text":"y"}]}}|persona-uat-provider: a finding is not'; do
   IFS='|' read -r nm blk want <<<"$bad"
   one="$(reply "$TXP,$blk")"      # an invalid act input is corrected twice (see below): the model repeats the same call, and the third fails closed
   SDK_REPLIES="$(rep "$one" "$one" "$one")" provm "tu-bad-$nm" "$R1"
@@ -1606,7 +1614,7 @@ check test "$rc" -eq 0 -a "$(wc -l <"$work/ac-line2/out" | tr -d ' ')" -eq 2
 for bad in 'noargs-shell|{"action":"shell"}|a shell action needs a non-empty command and no args' \
            'nofind|{"action":"finish"}|' \
            'unknown|{"action":"dance"}|unknown action' \
-           'badfinding|{"action":"finish","findings":[{"kind":"x","text":"y"}]}|a finding is not exactly {kind: blocking|friction, text: non-empty string}' \
+           'badfinding|{"action":"finish","findings":[{"kind":"x","text":"y"}]}|a finding is not' \
            'notobj|"shell"|'; do
   IFS='|' read -r nm inp want <<<"$bad"
   blk="{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"act\",\"input\":$inp}"
@@ -1625,20 +1633,21 @@ check grep -q '^persona-uat-provider: the reply holds no JSON action' "$work/ac-
 CASE="act schema (R5): the input_schema sent to the SDK is exact, down to required and additionalProperties false at top level and in a finding"
 check creates ac-one '
 s = c[0]["tools"][0]["input_schema"]
+brk = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["break"]},
+       "case": {"type": "integer", "enum": [1, 2, 3]}, "text": {"type": "string"}},
+       "required": ["kind", "case", "text"], "additionalProperties": False}
+info = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["info"]}, "text": {"type": "string"}},
+        "required": ["kind", "text"], "additionalProperties": False}
 want = {"type": "object",
-  "properties": {"action": {"type": "string", "enum": ["shell", "finish"]}, "tool": {"type": "string"}, "command": {"type": "string"},
-                 "args": {"type": "array", "items": {"type": "string"}},
-                 "findings": {"type": "array", "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["blocking", "friction"]}, "text": {"type": "string"}},
-                                                         "required": ["kind", "text"], "additionalProperties": False}}},
+  "properties": {"action": {"type": "string", "enum": ["shell", "finish"]}, "tool": {"type": "string"},
+                 "command": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}},
+                 "findings": {"type": "array", "items": {"oneOf": [brk, info]}}},
   "required": ["action"], "additionalProperties": False}
 def strip(x):      # descriptions are free text; everything else is exact
     if isinstance(x, dict): return {k: strip(v) for k, v in x.items() if k != "description"}
     if isinstance(x, list): return [strip(v) for v in x]
     return x
-got = strip(s)
-assert got["additionalProperties"] is False and got["required"] == ["action"], got
-assert got["properties"]["findings"]["items"]["additionalProperties"] is False and got["properties"]["findings"]["items"]["required"] == ["kind", "text"], got
-assert got == want, got
+assert strip(s) == want, s
 '
 # R3: no tool call
 SDK_TEXTS="$(cr_texts 'let me think about it' "$ACT")" provm tu-corr "$R1"
@@ -1805,7 +1814,7 @@ told = calls[1]["req"]["messages"][-1]["content"]
 assert told.startswith("refused: ") and "\n" not in told.strip() and "kubectl logs -f" in told and "--tail" in told, told
 a = json.load(open(d + "/out.json"))
 assert a["commands"] == [], a["commands"]
-assert any(f["kind"] == "blocking" and "without running" in f["text"].lower() for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "without running" in f["text"].lower() for f in a["findings"]), a
 PY
 done
 i=0
@@ -1887,9 +1896,15 @@ def text_ok(s):
     assert "\x00" not in s and not re.search("[\ud800-\udfff]", s)
     s.encode("utf-8")
 def schema_ok(s):
+    for alt in ("oneOf", "anyOf"):          # a finding is a break or info: the coder may write either as alternatives
+        if isinstance(s, dict) and alt in s:
+            assert isinstance(s[alt], list) and s[alt], s
+            for a in s[alt]:
+                schema_ok(a)
+            return
     assert isinstance(s, dict) and s.get("type") in ("string", "number", "integer", "boolean", "array", "object", "null"), s
     if "enum" in s:
-        assert isinstance(s["enum"], list) and s["enum"] and all(isinstance(e, str) for e in s["enum"]), s
+        assert isinstance(s["enum"], list) and s["enum"] and all(isinstance(e, (str, int)) for e in s["enum"]), s
     if s["type"] == "array" and "items" in s:
         schema_ok(s["items"])
     if s["type"] == "object":
@@ -1922,6 +1937,94 @@ CASE="on-call request (R3): the on-call-engineer's first request, built as the j
 check grep -qx valid "$work/r3/out"
 CASE="on-call request (R3): it has the same tools, tool_choice, max_tokens and message roles as the readme-evaluator's request, differing only in the system and message text"
 check grep -qx same-structure "$work/r3/out"
+
+# --- AC7/AC8: a finding is exactly a break with its case (an int 1, 2 or 3) or info; the old kinds are invalid
+# one list for the layers: the agent (valid_findings), the provider text path and its tool-call path (finding())
+RUN1='{"usage":{"tokens":10},"action":{"type":"shell","command":"echo hi"}}'
+FIN() { printf '[%s,{"usage":{"tokens":10},"action":{"type":"finish","findings":[%s]}}]' "$RUN1" "$1"; }
+GOODF='break1|{"kind":"break","case":1,"text":"PUT returned 500"}
+break2|{"kind":"break","case":2,"text":"restart lost the blob"}
+break3|{"kind":"break","case":3,"text":"a 5xx on a 40 MB key"}
+info|{"kind":"info","text":"the docs link is dead"}'
+BADF='old-blocking|{"kind":"blocking","text":"x"}
+old-friction|{"kind":"friction","text":"x"}
+break-nocase|{"kind":"break","text":"x"}
+case0|{"kind":"break","case":0,"text":"x"}
+case4|{"kind":"break","case":4,"text":"x"}
+case-str|{"kind":"break","case":"1","text":"x"}
+case-bool|{"kind":"break","case":true,"text":"x"}
+case-float|{"kind":"break","case":1.5,"text":"x"}
+break-emptytext|{"kind":"break","case":1,"text":""}
+info-case|{"kind":"info","case":1,"text":"x"}
+info-empty|{"kind":"info","text":""}
+info-notstr|{"kind":"info","text":5}
+extra-key|{"kind":"break","case":1,"text":"x","more":1}
+no-kind|{"case":1,"text":"x"}
+info-notext|{"kind":"info"}'
+while IFS='|' read -r nm fj; do
+  agent "kf-$nm" "$(FIN "$fj")"
+  CASE="finding kinds (agent): $nm is a valid finding: the agent exits 0 and passes it through unchanged"
+  check python3 - "$work/kf-$nm/out.json" "$fj" "$rc" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+assert sys.argv[3] == "0" and a["findings"] == [json.loads(sys.argv[2])], a
+PY
+  prov "kp-$nm" "{\"action\":\"finish\",\"findings\":[$fj]}" "$REQ"
+  CASE="finding kinds (provider text path): $nm is a valid finding, answered unchanged"
+  check python3 - "$work/kp-$nm/out" "$fj" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+assert a["action"] == {"type": "finish", "findings": [json.loads(sys.argv[2])]}, a
+PY
+  blk="{\"type\":\"tool_use\",\"id\":\"toolu_g\",\"name\":\"act\",\"input\":{\"action\":\"finish\",\"findings\":[$fj]}}"
+  SDK_REPLIES="$(rep "$(reply "$blk")")" provm "kgt-$nm" "$R1"
+  CASE="finding kinds (provider tool-call path): $nm is a valid finding, answered unchanged"
+  check python3 - "$work/kgt-$nm/out" "$fj" "$rc" <<'PY'
+import json, sys
+a = json.loads(open(sys.argv[1]).readline())
+assert sys.argv[3] == "0" and a["action"] == {"type": "finish", "findings": [json.loads(sys.argv[2])]}, a
+PY
+done <<<"$GOODF"
+while IFS='|' read -r nm fj; do
+  agent "kfb-$nm" "$(FIN "$fj")"
+  CASE="finding kinds (agent): $nm is not a valid finding: the agent fails closed (non-zero, no answer)"
+  check test "$rc" -ne 0 -a ! -s "$work/kfb-$nm/out.json"
+  prov "kpb-$nm" "{\"action\":\"finish\",\"findings\":[$fj]}" "$REQ"
+  CASE="finding kinds (provider text path): $nm fails closed with 'a finding is not' (non-zero, nothing on stdout)"
+  check test "$rc" -ne 0 -a ! -s "$work/kpb-$nm/out"
+  check grep -q 'a finding is not' "$work/kpb-$nm/err"
+  blk="{\"type\":\"tool_use\",\"id\":\"toolu_f\",\"name\":\"act\",\"input\":{\"action\":\"finish\",\"findings\":[$fj]}}"
+  one="$(reply "$blk")"
+  SDK_REPLIES="$(rep "$one" "$one" "$one")" provm "kpt-$nm" "$R1"
+  CASE="finding kinds (provider tool-call path): $nm fails closed with 'a finding is not' after the corrections"
+  check test "$rc" -eq 1 -a ! -s "$work/kpt-$nm/out"
+  check grep -q 'a finding is not' "$work/kpt-$nm/err"
+done <<<"$BADF"
+CASE="finding kinds (agent): a break of each case and an info together are all kept, in order"
+agent kf-mix "$(FIN '{"kind":"break","case":3,"text":"c3"},{"kind":"info","text":"i"},'\
+'{"kind":"break","case":2,"text":"c2"},{"kind":"break","case":1,"text":"c1"}')"
+check python3 - "$work/kf-mix/out.json" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+got = [(f["kind"], f.get("case")) for f in a["findings"]]
+assert got == [("break", 3), ("info", None), ("break", 2), ("break", 1)], a
+PY
+CASE="agent prompt (AC5, AC7): the docs are a reference, not the test; the finish example is break+case or info"
+check python3 - "$work/finish/fp.log" <<'PY'
+import json, sys
+r = json.loads(open(sys.argv[1]).readline())["req"]
+sysp = r["system"]
+low = sysp.lower()
+assert "reference" in low, sysp
+assert "follow the documentation as written" not in low and "use only the public documentation" not in low, sysp
+assert "only the public documentation" not in low and "step by step" not in low, sysp
+assert "blocking" not in low and "friction" not in low, sysp
+assert '"kind": "break"' in sysp or '"kind":"break"' in sysp, sysp
+assert '"case"' in sysp and "1|2|3" in sysp.replace(" ", ""), sysp
+assert '"kind": "info"' in sysp or '"kind":"info"' in sysp, sysp
+assert '"action": "finish"' in sysp and '"findings"' in sysp, sysp
+assert "do not clone" in low, sysp         # the fences stay: no repository, no source
+PY
 
 echo "persona-uat-agent: $pass passed, $failn failed"
 test "$failn" -eq 0

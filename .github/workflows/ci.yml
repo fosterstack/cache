@@ -348,6 +348,15 @@ jobs:
           jq -n --arg p "$(cat out/production.digest)" --arg f "$(cat out/fips.digest)" \
             '{"image-production": $p, "image-fips": $f}' > "$RUNNER_TEMP/digests.json"
           bash bin/check-fips.sh --images out --digests "$RUNNER_TEMP/digests.json" --out "$RUNNER_TEMP/fips-check"
+      # bin/check-artifacts.sh on this run's own images and archives: the binaries run, the FIPS postures and build
+      # info are right, and neither image holds a shell. It needs docker, jq and a Go for `go version -m`, which the
+      # runner has: ubuntu-24.04 image 20261129.29.1, read 2026-12-09, lists Docker 28.0.4, jq 1.7 and, under Cached
+      # Tools, Go: 1.25.14, 1.26.11, 1.27.4. The script sets GOTOOLCHAIN=local, so go.mod's go line fetches no other
+      # Go. It installs nothing, and the one setup-go of this file stays in the ci job.
+      - name: the binaries run and the images hold no shell
+        run: |
+          bash bin/check-artifacts.sh --digests digests.json --images out --archives dist \
+            --out "$RUNNER_TEMP/artifacts"
       # The push comes last, after both scanners and the EMS check passed.
       - name: push the candidate images to the private package
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
