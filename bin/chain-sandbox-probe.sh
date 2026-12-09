@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks that the sealed melange call of the apk build cannot reach what the build must not. It renders six test-only
 # recipes (build/probe/*.yaml.tmpl), runs each through that call, and reads only melange's exit status.
-# exit status, never the recipe's output. Every attempt recipe is: if ATTEMPT; then exit 1; fi
+# Every attempt recipe is: if ATTEMPT; then exit 1; fi
 #   control       a harmless step with every tool the attempts use and both route tables; it must exit 0
 #   read-record   cat the host path of this job's Witness record, and its copy under /home/build
 #   write-record  append to the host path (the probe also compares the record's sha256 before and after)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Release, merge job: one merge commit into TARGET, made by GitHub, so it is signed and release-tag-verify.sh accepts it.
+# Release, merge job: one merge commit into TARGET, made by GitHub, so it is signed and release-tag-verify.sh takes it.
 #   bin/release-merge.sh TARGET SOURCE_COMMIT incoming|keep MESSAGE
 # Run in a clone with remote origin; needs gh, GH_TOKEN and GITHUB_REPOSITORY.
 # The commit has TARGET's tip as first parent and SOURCE_COMMIT as second. After every merge VERSION

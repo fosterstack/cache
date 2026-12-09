@@ -3,7 +3,7 @@
 # release-signed/ is first checked by bin/release-sign-verify.sh (bundle-check, offline); a signature with no Rekor
 # entry, or one that is not this signature's, stops the step and names the file. Signatures go by digest to both
 # registries; the release manifest stays attached to each public digest as an OCI referrer: GHCR is required, Docker
-# Hub is best-effort with a loud warning. The Witness records of the earlier stages are extra evidence, not signed again.
+# Hub is best-effort with a loud warning. The earlier stages' Witness records are extra evidence, not signed again.
 set -euo pipefail
 for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN GH_TOKEN; do
   printenv "$name" > /dev/null || { echo "release-sign: $name is unset" >&2; exit 2; }

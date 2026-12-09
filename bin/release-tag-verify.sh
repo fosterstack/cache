@@ -18,6 +18,7 @@
 # the commit the run releases, or exit 1 and one stderr line "release-tag-verify: <what>".
 set -euo pipefail
 die() { echo "release-tag-verify: $*" >&2; exit 1; }
+is_digest() { local hex=${1#sha256:}; [[ $1 == "sha256:$hex" && ${#hex} -eq 64 && $hex != *[!0123456789abcdef]* ]]; }
 { [ $# = 1 ] && [ "$1" != --hotfix ]; } || { [ $# = 2 ] && [ "$1" = --hotfix ]; } ||
   die "usage: release-tag-verify.sh vX.Y.Z | --hotfix hotfix/NAME"
 registry=ghcr.io/fosterstack/cache-candidates
@@ -77,7 +78,7 @@ check_commit() {
   # the candidate names, as CI builds them: x.y.z-g<first 12 lowercase hex of the commit>, and -fips
   candidate_digest() {
     if out=$(skopeo inspect --format '{{.Digest}}' "docker://$registry:$1" 2>&1); then
-      [[ "$out" =~ ^sha256:[0-9a-f]{64}$ ]] || die "candidate $1 shows no digest: $out"
+      is_digest "$out" || die "candidate $1 shows no digest: $out"
       echo "$out"
     elif [[ "$out" == *"manifest unknown"* || "$out" == *"not found"* ]]; then die "candidate $1 is not in $registry"
     else die "cannot read candidate $1: $(tr '\n' ' ' <<< "$out")"; fi

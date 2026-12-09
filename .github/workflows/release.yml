@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # Checks the tag or the hotfix branch, the commits behind it, the two CI runs and the candidate in the private registry
+  # Checks the tag or the hotfix branch, the commits behind it, both CI runs and the candidate in the private registry
   # (bin/release-tag-verify.sh) before any other job starts. Its outputs, the tag and the commit it proved, are what
   # every later job takes.
   # It proves the one commit both chip legs build, and holds the token no build job may have, so it is its own job.
@@ -224,8 +224,7 @@ jobs:
   # The release images must be the candidate CI built and the personas tested, bit for bit, and every release scanner
   # must run on them and find nothing our OpenVEX file does not cover. It runs no build code and holds no key of the
   # release. Scout ignores --vex-location on a local tar, so the gate filters every result against the OpenVEX itself.
-  # Its own job, so the release build cannot reach this check and the scanners' sign-ins stay out of the job with the KMS
-  # key.
+  # Its own job, so the release build cannot reach this check and the scanners' sign-ins stay out of the KMS key's job.
   compare:
     needs: [verify, build-amd64]
     runs-on: ubuntu-24.04
@@ -364,10 +363,10 @@ jobs:
           path: /tmp/panel-out/
           if-no-files-found: warn
 
-  # The only job that holds the release key and makes anything public: it signs Build's records, the provenance, the
-  # hotfix tag (a hotfix start), the release files, the image signatures and the evidence, verifies all of it under
-  # Witness before any credential step, then publishes by digest from the candidate registry, signs the public images
-  # and creates the GitHub release.
+  # Its own job, the only one that holds the release key, kept away from the build and scanner jobs. It signs Build's
+  # records, the provenance, the hotfix tag (a hotfix start), the release files, the image signatures and the evidence,
+  # verifies all of it under Witness before any credential step, then publishes by digest from the candidate registry,
+  # signs the public images and creates the GitHub release.
   sign-and-publish:
     needs: [verify, compare]
     runs-on: ubuntu-24.04
@@ -394,7 +393,7 @@ jobs:
       # ubuntu-24.04 image 20261129.29.1 lists no cosign (the runner image's published list, read 2026-12-09)
       - name: install cosign (pinned by checksum)
         run: bash bin/install-scanner.sh cosign
-      # ubuntu-24.04 image 20261129.29.1 lists no crane (the runner image's published list, read 2026-12-09)
+      # ubuntu-24.04 image 20261129.29.1 (list read 2026-12-09): no crane; its skopeo 1.13.3 keeps no referrers tag
       - name: install crane (pinned by checksum)
         run: bash bin/install-scanner.sh crane
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2

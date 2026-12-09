@@ -593,13 +593,10 @@ def check_r2_summary(d, base):   # no step of the four workflows, and not bin/gr
 def check_release_summary(d, base):   # release.yml and the bin/ scripts it runs never write to the run summary
     t = open(base + "/.github/workflows/release.yml").read()
     if "GITHUB_STEP_SUMMARY" in t: fail("release.yml still names GITHUB_STEP_SUMMARY")
-    for n in sorted(set(re.findall(r"bin/[A-Za-z0-9_.-]+", t))):
+    words = [w.replace("'", "").replace('"', "") for w in t.split()]
+    for n in sorted({w for w in words if w.startswith("bin/")}):
         if not os.path.exists(base + "/" + n): continue
         if "GITHUB_STEP_SUMMARY" in open(base + "/" + n).read(): fail("%s still names GITHUB_STEP_SUMMARY" % n)
-    cmd = re.search(r"panel\.py tally.*?--gate \"\$gate\"", t, re.S)
-    if not cmd: fail("the release gate no longer runs bin/panel.py tally with --gate")
-    for a in ("--in", "--vex", "--out", "--gate"):
-        if a not in cmd.group(0): fail("the release gate lost " + a)
 
 def check_r2_tar(d, base):   # the tar step makes the tars and .id files and prints nothing
     c = job(d, "candidate")

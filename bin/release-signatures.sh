@@ -42,8 +42,8 @@ python3 -I -B bin/release-metadata.py checksums --version "${RELEASE_TAG#v}" --d
   --dist dist --out "$out/checksums.txt"
 prod=$(jq -r '."image-production" // empty' witness-build/digests.json)
 fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
-rx='^sha256:[0-9a-f]{64}$'
-[[ "$prod" =~ $rx ]] && [[ "$fips" =~ $rx ]] || { echo \
+is_digest() { local hex=${1#sha256:}; [[ $1 == "sha256:$hex" && ${#hex} -eq 64 && $hex != *[!0123456789abcdef]* ]]; }
+is_digest "$prod" && is_digest "$fips" || { echo \
     "release-signatures: an attested image digest is missing or malformed" >&2; exit 1; }
 # the dependency list is the checkout's own file, the govulncheck stream is the scanners record's product, and the
 # date is the released commit's committer date, never a clock

@@ -1431,8 +1431,8 @@ def rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes):
     """The dsse 0.0.1 twin of rekor_entry_check: one tlogEntries item is a Rekor entry for THIS envelope: its
     canonicalized body is a dsse 0.0.1 whose envelopeHash is the sha256 of the envelope text posted, whose payloadHash
     is the sha256 of the statement's bytes, whose one signature is the one made and whose verifier is the release
-    public key (base64 of the PEM), and it carries a logIndex and an integratedTime. The body shape is the one Rekor
-    writes (pkg/types/dsse/v0.0.1/entry.go:342-351,).
+    public key (base64 of the PEM), and it carries a logIndex and an integratedTime. The body shape is the
+    one Rekor v1.5.3 writes.
     Returns None or the reason it is not."""
     why = rekor_item_numbers_why(item)
     if why:
@@ -2071,7 +2071,7 @@ def build_parser():
     sg.add_argument("--template", required=True)     # the release policy template: the signing config sits beside it
     sg.add_argument("--aws", required=True)          # the aws CLI the algorithm guard asks and kms-sign runs
     sg.add_argument("--public-key", required=True)   # the release public key (PEM) kms-sign compares with the KMS key
-    # the job's RELEASE_KMS_KEY_REF is the release key's reference; --algorithm-guard also asks the key's algorithm list,
+    # the job's RELEASE_KMS_KEY_REF is the release key's reference; --algorithm-guard asks the key's algorithm list,
     # through the aws CLI that --aws names
     kc = sub.add_parser("key-ref-check")
     kc.add_argument("--algorithm-guard", action="store_true")

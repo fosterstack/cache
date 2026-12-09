@@ -9,7 +9,7 @@
 # null token stops here, before the call runs.
 set -euo pipefail
 case "${1:-}" in sign-record|sign|kms-sign) ;; *) echo "with-aws-token: the first argument must be sign-record, sign or kms-sign" >&2; exit 2 ;; esac
-# for sign-record and sign the wrapper alone names the AWS CLI and the public key; a caller that passes either option is refused here, before any call
+# for sign-record and sign only the wrapper names the AWS CLI and public key; a caller passing either is refused here
 case "$1" in sign-record|sign)
   for a in "$@"; do
     case "$a" in --aws|--aws=*|--public-key|--public-key=*) echo "with-aws-token: $1 takes no $a from the caller; the wrapper passes --aws and --public-key itself" >&2; exit 2 ;; esac
@@ -29,7 +29,7 @@ tok=$(cat "$td/token")
 [ -n "$tok" ] && [ "$tok" != null ] || { echo "with-aws-token: no identity token" >&2; exit 1; }
 echo "::add-mask::$tok"
 rc=0
-# sign-record and sign sign through kms-sign, which runs the runner's own AWS CLI and compares the release public key with the KMS key
+# sign-record and sign go through kms-sign, which runs the runner's AWS CLI and compares the public key with the KMS key
 extra=()
 case "$1" in sign-record|sign) extra=(--aws aws --public-key build/keys/release.rsa.pub) ;; esac
 AWS_WEB_IDENTITY_TOKEN_FILE="$td/token" python3 -I -B bin/chain-verify.py "$@" ${extra[@]+"${extra[@]}"} || rc=$?

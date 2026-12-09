@@ -11,12 +11,12 @@ done
 ver="${RELEASE_TAG#v}"
 repo="fosterstack/cache"
 candidates="ghcr.io/fosterstack/cache-candidates"
-rx='^sha256:[0-9a-f]{64}$'
+is_digest() { local hex=${1#sha256:}; [[ $1 == "sha256:$hex" && ${#hex} -eq 64 && $hex != *[!0123456789abcdef]* ]]; }
 prod=$(jq -r '."image-production" // empty' witness-build/digests.json)
 fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
-[[ "$prod" =~ $rx ]] || { echo "release-publish: the attested image-production digest is missing or malformed" >&2; \
+is_digest "$prod" || { echo "release-publish: the attested image-production digest is missing or malformed" >&2; \
     exit 1; }
-[[ "$fips" =~ $rx ]] || { echo "release-publish: the attested image-fips digest is missing or malformed" >&2; exit 1; }
+is_digest "$fips" || { echo "release-publish: the attested image-fips digest is missing or malformed" >&2; exit 1; }
 # Every signature made earlier in this job must verify before any login or push (bin/release-sign-verify.sh exits 1).
 bash bin/release-sign-verify.sh
 
