@@ -68,7 +68,7 @@ policy_case() { # script, name, policy file content as plain data (-, no file), 
   if [ "$ok" -eq 1 ]; then echo "ok: $1: $2"; pass=$((pass+1)); else echo "FAIL: $1: $2 (rc=$rc)"; fail=$((fail+1)); fi
 }
 cases=0
-for script in acceptance-gradle.sh acceptance-gradle-capped.sh; do
+for script in acceptance-gradle.sh; do
   policy_case "$script" "a policy hash that is not the jar's hash is refused" "$zeros  $jar_path$nl" refuse
   policy_case "$script" "a second line in the policy file is refused" \
     "$jar_hash  $jar_path$nl$jar_hash  $jar_path$nl" refuse

@@ -2529,13 +2529,13 @@ requirements:
         status: approved
       - id: REQ-SUP-001-AC42
         given: "bin/acceptance-serve.sh started with an IMAGE_REF, and bin/check-acceptance.sh, which loads Build's production candidate and starts it through that script"
-        when: "the IMAGE_REF is not content-addressed: not exactly name@sha256:<64 lowercase hex> (name = [host[:port]/]path[/path]...[:tag]) and not exactly an image ID sha256:<64 lowercase hex> as one whole string (a tag only, an upper-case or short digest, trailing text, a second line, a leading option character)"
+        when: "the IMAGE_REF is not exactly an image ID sha256:<64 lowercase hex> as one whole string (a name, a tag, name@sha256:<64 hex>, an upper-case or short digest, trailing text, a second line, a leading option character)"
         then: "serve refuses it with exit 2 and a message naming the ref, before docker run; serve tags only the image's inspected ID to its fixed local name, checks that name still resolves to exactly that ID right before docker run (a re-tag is refused) and runs that name; check-acceptance.sh turns the tag that docker load printed into the loaded image's ID (docker image inspect) and hands serve that ID, never the tag; this is the plain form for an image: pinned by digest"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-SUP-001-AC43
-        given: "bin/acceptance-gradle.sh and bin/acceptance-gradle-capped.sh, which run the sample project's ./gradlew"
-        when: "either starts"
+        given: "bin/acceptance-gradle.sh, which runs the sample project's ./gradlew (bin/check-acceptance.sh runs it before bin/acceptance-gradle-capped.sh and stops the run when it fails)"
+        when: "it starts"
         then: "before any ./gradlew it checks gradle-wrapper.jar against the committed .github/policy/gradle-wrapper-jar-sha256.txt (sha256sum -c) and refuses with exit 1, naming the jar, when the jar differs, the expected file is missing, is not exactly one line naming the jar, or is for another jar; no gradlew runs behind a refusal (the owner's plain form for a tool download: exact version and checksum)"
         verification: { method: unit, release_blocking: false }
         status: approved
