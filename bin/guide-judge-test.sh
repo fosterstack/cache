@@ -98,7 +98,7 @@ check_says() {
 }
 release_says() {
   local t=$1 tag=${2:-v0.3.0} out rc=0
-  out=$(cd "$t" && GITHUB_REF_NAME=$tag GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
+  out=$(cd "$t" && RELEASE_TAG=$tag GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
   case $out in *Traceback*) echo crash;; *"is not a directory"*) echo accept;; *) echo refuse;; esac
 }
 # both NAME WANT COMMAND [listed]: each script, same plan, must say WANT
@@ -361,7 +361,7 @@ for pair in "cosign verify-blob $K $B absent.txt:absent.txt" "cosign verify-blob
             "jq -e '.ok' absent.json:absent.json"; do
   cmd=${pair%:*}; file=${pair##*:}
   t=$(tree "$cmd" 0); mkdir "$t/release-published"; : > "$t/release-published/other.txt"
-  rc=0; out=$(cd "$t" && GITHUB_REF_NAME=v0.3.0 GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
+  rc=0; out=$(cd "$t" && RELEASE_TAG=v0.3.0 GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
   [ "$rc" = 1 ] && [[ $out == *"$file"* ]] && [[ $out != *Traceback* ]] \
     && ok "release-postverify: a guide file absent from release-published/ fails naming it: $file" \
     || bad "release-postverify: absent file $file" "rc=$rc: ${out:0:200}"
@@ -371,7 +371,7 @@ for miss in production.sbom.json.bundle production.sbom.json fips.sbom.json.bund
   t=$(tree "$SB" 0); printf '%s\n' '```sh' "$SF" "$LP" "$LF" '```' >> "$t/docs/verify-release.md"
   mkdir "$t/release-published"; for x in production.sbom.json production.sbom.json.bundle fips.sbom.json fips.sbom.json.bundle production.full.lock.json production.full.lock.json.bundle fips.full.lock.json fips.full.lock.json.bundle; do : > "$t/release-published/$x"; done
   rm -f "$t/release-published/$miss"
-  rc=0; out=$(cd "$t" && GITHUB_REF_NAME=v0.3.0 GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
+  rc=0; out=$(cd "$t" && RELEASE_TAG=v0.3.0 GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
   [ "$rc" != 0 ] && [[ $out == *"$miss"* ]] && [[ $out != *Traceback* ]] \
     && ok "ROW3 release-postverify: the SBOM/lock commands fail the run on a missing operand, naming it: $miss" \
     || bad "ROW3 release-postverify: missing $miss must fail the run naming it" "rc=$rc: ${out:0:200}"

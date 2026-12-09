@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # proves: REQ-UAT-001-AC6
-# the personas job of promote.yml is the only persona job in the workflow files (REQ-UAT-001-AC6; owner rule
+# the promote job of promote.yml is the only job with persona steps in the workflow files (REQ-UAT-001-AC6; owner rule
 # workflow-grouped-by-purpose: one purpose per file).
-#   - that job is in the environment persona-uat, behind the gate PERSONA_UAT_ENABLED, calls no workflow, and names
-#     neither the release signing key's role nor a secret beyond the persona federation and the model ids;
+#   - each persona step of that job is behind the gate PERSONA_UAT_ENABLED, the job calls no workflow, and names
+#     neither the release signing key's role nor a secret beyond the persona federation, the model ids and the
+#     auditor App (AUDITOR_APP_ID, AUDITOR_APP_PRIVATE_KEY);
 #   - no other job is in the environment persona-uat, is named for it, or runs the persona driver;
 #   - wolfi-refresh.yml keeps only its daily cron, and no file has the old Monday persona cron (persona tests run only
 #     at code promotion, never on a timer).
@@ -20,40 +21,49 @@ tree = sys.argv[1]                                    # a repository root (the r
 WF = os.path.join(tree, ".github/workflows")
 CRON = "43 6 * * 1"                                  # the old Monday persona cron: no file has it any more
 ALLOWED_SECRETS = {"ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID", "ANTHROPIC_SERVICE_ACCOUNT_ID",
-                   "ANTHROPIC_WORKSPACE_ID", "PERSONA_UAT_MODEL"}
+                   "ANTHROPIC_WORKSPACE_ID", "PERSONA_UAT_MODEL", "AUDITOR_APP_ID", "AUDITOR_APP_PRIVATE_KEY"}
 def load(p): return yaml.load(open(p), Loader=yaml.BaseLoader)
 bad = []
-# the other files: no persona job, no persona environment
+DRIVER = r"bin/persona-uat(-agent)?\.py"
+ENV = "${{ (inputs.start == 'minor' || inputs.start == 'major') && 'agent' || 'persona-uat' }}"
+GATE = "vars.PERSONA_UAT_ENABLED == 'true'"
 for f in sorted(glob.glob(os.path.join(WF, "*.y*ml"))):
     b = os.path.basename(f)
     w = load(f) or {}
     for jn, j in ((w.get("jobs") or {}) if isinstance(w.get("jobs"), dict) else {}).items():
-        # the one exception (REQ-UAT-001-AC6): the personas job of promote.yml, in the persona-uat environment, behind the gate, running the driver, with no signing key and no secret beyond the persona federation
-        if b == "promote.yml" and jn == "personas":
+        # the one exception (REQ-UAT-001-AC6): the job promote of promote.yml, whose persona steps are each behind the gate,
+        # which calls no workflow, has no signing key and no secret beyond the persona federation and the auditor App
+        if b == "promote.yml" and jn == "promote":
             t = json.dumps(j, sort_keys=True)
-            if j.get("environment") != "persona-uat":
-                bad.append("promote.yml job personas is not in the environment persona-uat: %s" % j.get("environment"))
-            if "PERSONA_UAT_ENABLED" not in str(j.get("if", "")) or "'true'" not in str(j.get("if", "")):
-                bad.append("promote.yml job personas lacks the gate vars.PERSONA_UAT_ENABLED == 'true'")
+            if j.get("environment") != ENV:
+                bad.append("promote.yml job promote is in the environment %r, not the exact expression %s: "
+                           "persona-uat admits release/v* and agent does not" % (j.get("environment"), ENV))
             if "uses" in j:
-                bad.append("promote.yml job personas calls another workflow")
+                bad.append("promote.yml job promote calls another workflow")
+            for s in j.get("steps") or []:
+                if re.search(DRIVER, json.dumps(s)) and GATE not in str(s.get("if", "")):
+                    bad.append("promote.yml job promote has a persona step without the gate vars.PERSONA_UAT_ENABLED == 'true': %s" % s.get("name"))
             if re.search(r"RELEASE_KMS_KEY_REF|AWS_ROLE_ARN|AWS_REGION|fosterstack-cache-release-signing|environment.{0,6}\bsign\b|release-sign|release-apks", t):
-                bad.append("promote.yml job personas names the release signing key's role or a signing command")
+                bad.append("promote.yml job promote names the release signing key's role or a signing command")
             extra = set(re.findall(r"secrets\.([A-Za-z0-9_]+)", t)) - ALLOWED_SECRETS
             if extra:
-                bad.append("promote.yml job personas names secrets beyond the persona federation and the model ids: %s" % sorted(extra))
+                bad.append("promote.yml job promote names secrets beyond the persona federation, the model ids and the auditor App: %s" % sorted(extra))
             continue
         if j.get("environment") == "persona-uat":
             bad.append("%s job %s is in the environment persona-uat: "
-                       "the personas job of promote.yml is the only persona job" % (b, jn))
+                       "the promote job of promote.yml is the only persona job" % (b, jn))
         if "persona-uat" in jn:
-            bad.append("%s has a job named %s: the personas job of promote.yml is the only persona job" % (b, jn))
-        if re.search(r"bin/persona-uat(-agent)?\.py", json.dumps(j)):
-            bad.append("%s job %s runs the persona driver: the personas job of promote.yml is the only persona job"
+            bad.append("%s has a job named %s: the promote job of promote.yml is the only persona job" % (b, jn))
+        if re.search(DRIVER, json.dumps(j)):
+            bad.append("%s job %s runs the persona driver: the promote job of promote.yml is the only persona job"
                        % (b, jn))
 pj = (load(os.path.join(WF, "promote.yml")) or {}).get("jobs")
-if not isinstance(pj, dict) or "personas" not in pj:
-    bad.append("promote.yml has no job named personas: it is the only persona gate before the release tag")
+if not isinstance(pj, dict) or "promote" not in pj:
+    bad.append("promote.yml has no job named promote: it is the only persona gate before the release tag")
+elif list(pj) != ["promote"]:
+    bad.append("promote.yml has jobs %s: Promote is one job named promote (REQ-PROMOTE-001-AC1)" % sorted(pj))
+elif not any(re.search(DRIVER, json.dumps(s)) for s in pj["promote"].get("steps") or []):
+    bad.append("promote.yml job promote has no persona step: it is the only persona gate before the release tag")
 gf = load(os.path.join(WF, "wolfi-refresh.yml")) or {}
 crons = [c.get("cron") for c in ((gf.get("on") or {}).get("schedule") or [])]
 if crons != ["23 6 * * *"]:
@@ -101,33 +111,52 @@ PY
 }
 case_ real ok "" "" ""
 # the other files
-case_ wolfi-refresh-persona-job bad "the personas job of promote.yml is the only persona job" \
+case_ wolfi-refresh-persona-job bad "the promote job of promote.yml is the only persona job" \
   wolfi-refresh.yml \
   "d['jobs']['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
 case_ wolfi-refresh-weekly-cron bad "wolfi-refresh.yml keeps only its daily freshness cron" wolfi-refresh.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
 case_ wolfi-refresh-weekly-cron-named bad "has the Monday persona cron" wolfi-refresh.yml "d['on']['schedule'].append({'cron': '43 6 * * 1'})"
 case_ release-monday-cron bad "has the Monday persona cron" release.yml "d['on']['schedule'] = [{'cron': '43 6 * * 1'}]"
-case_ release-persona-call-named bad "the personas job of promote.yml is the only persona job" \
+case_ release-persona-call-named bad "the promote job of promote.yml is the only persona job" \
   release.yml \
   "d['jobs']['persona-uat-rc'] = {'uses': './.github/workflows/release.yml'}"
-case_ release-persona-job bad "the personas job of promote.yml is the only persona job" \
+case_ release-persona-job bad "the promote job of promote.yml is the only persona job" \
   release.yml \
   "d['jobs']['persona-uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
 case_ release-persona-env bad "is in the environment persona-uat" release.yml "d['jobs']['uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
 case_ ci-runs-the-driver  bad "runs the persona driver" ci.yml "d['jobs']['uat'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat.py --publish'}]}"
 # the exception is that one job and no wider
-case_ promote-second-personas-job bad "the personas job of promote.yml is the only persona job" \
+PERSONA_STEP="{'name': 'p', 'if': \"\${{ vars.PERSONA_UAT_ENABLED == 'true' }}\", 'run': 'python3 bin/persona-uat.py --mode rc'}"
+case_ promote-second-persona-job bad "the promote job of promote.yml is the only persona job" \
   promote.yml \
-  "d['jobs']['personas2'] = d['jobs']['personas']; d['jobs']['personas2']['environment'] = 'persona-uat'"
-case_ promote-other-job-env bad "is in the environment persona-uat" promote.yml "d['jobs']['plan']['environment'] = 'persona-uat'"
-case_ promote-other-job-driver bad "runs the persona driver" promote.yml "d['jobs']['cut']['steps'].append({'run': 'python3 bin/persona-uat.py --mode rc'})"
-case_ promote-personas-removed bad "promote.yml has no job named personas" promote.yml "d['jobs'].pop('personas')"
-case_ promote-personas-renamed bad "is in the environment persona-uat" promote.yml "d['jobs']['persona-run'] = d['jobs'].pop('personas')"
-case_ promote-personas-other-env bad "promote.yml job personas is not in the environment persona-uat" promote.yml "d['jobs']['personas']['environment'] = 'release'"
-case_ promote-personas-no-gate bad "promote.yml job personas lacks the gate" promote.yml "d['jobs']['personas']['if'] = '\${{ !cancelled() }}'"
-case_ promote-personas-calls bad "promote.yml job personas calls another workflow" promote.yml "d['jobs']['personas']['uses'] = './.github/workflows/release.yml'"
-case_ promote-personas-signing-key bad "promote.yml job personas names the release signing key's role" promote.yml "d['jobs']['personas'].setdefault('env', {})['RELEASE_KMS_KEY_REF'] = 'x'"
-case_ promote-personas-foreign-secret bad "promote.yml job personas names secrets beyond" promote.yml "d['jobs']['personas']['steps'].append({'run': 'echo x', 'env': {'T': '\${{ secrets.DOCKERHUB_TOKEN }}'}})"
+  "d['jobs']['personas2'] = {'runs-on': 'ubuntu-24.04', 'steps': [$PERSONA_STEP]}"
+case_ promote-extra-job-env bad "is in the environment persona-uat" \
+  promote.yml \
+  "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
+case_ promote-second-job bad "Promote is one job named promote" \
+  promote.yml \
+  "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'true'}]}"
+case_ promote-matrix-leg-job bad "Promote is one job named promote" \
+  promote.yml \
+  "d['jobs']['acceptance'] = {'runs-on': '\${{ matrix.runner }}', 'steps': [{'run': 'true'}]}"
+case_ promote-acceptance-driver bad "runs the persona driver" \
+  promote.yml \
+  "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat.py --mode rc'}]}"
+case_ promote-agent-driver bad "runs the persona driver" \
+  promote.yml \
+  "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat-agent.py'}]}"
+case_ promote-job-removed bad "promote.yml has no job named promote" promote.yml "d['jobs'].pop('promote')"
+case_ promote-job-renamed bad "promote.yml has no job named promote" promote.yml "d['jobs']['persona-run'] = d['jobs'].pop('promote')"
+case_ promote-no-persona-steps bad "promote.yml job promote has no persona step" promote.yml "d['jobs']['promote']['steps'] = [s for s in d['jobs']['promote']['steps'] if 'persona-uat' not in str(s)]"
+case_ promote-persona-env bad "promote.yml job promote is in the environment 'persona-uat'" promote.yml \
+  "d['jobs']['promote']['environment'] = 'persona-uat'"
+case_ promote-env-changed bad "not the exact expression" promote.yml \
+  "d['jobs']['promote']['environment'] = '\${{ inputs.start == \\'minor\\' && \\'agent\\' || \\'persona-uat\\' }}'"
+case_ promote-persona-step-no-gate bad "has a persona step without the gate" promote.yml "d['jobs']['promote']['steps'].append({'name': 'ungated', 'run': 'python3 bin/persona-uat.py --mode rc'})"
+case_ promote-persona-step-wrong-gate bad "has a persona step without the gate" promote.yml "d['jobs']['promote']['steps'].append({'name': 'wronggate', 'if': '\${{ always() }}', 'run': 'python3 bin/persona-uat-agent.py'})"
+case_ promote-calls bad "promote.yml job promote calls another workflow" promote.yml "d['jobs']['promote']['uses'] = './.github/workflows/release.yml'"
+case_ promote-signing-key bad "promote.yml job promote names the release signing key's role" promote.yml "d['jobs']['promote'].setdefault('env', {})['RELEASE_KMS_KEY_REF'] = 'x'"
+case_ promote-foreign-secret bad "promote.yml job promote names secrets beyond" promote.yml "d['jobs']['promote']['steps'].append({'run': 'echo x', 'env': {'T': '\${{ secrets.DOCKERHUB_TOKEN }}'}})"
 
 echo "persona-uat-file: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

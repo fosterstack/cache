@@ -97,6 +97,8 @@ step_11() (
 echo 'results=[{"ac":"REQ-DEPLOY-003-AC1","result":"pass"}]' >> "$GITHUB_OUTPUT"
 )
 
+# The cluster listens on loopback: leave none behind, pass or fail (the personas refuse to start with one up).
+trap 'kind delete cluster --name fscache-accept' EXIT
 create_cluster
 load_candidate
 step_03

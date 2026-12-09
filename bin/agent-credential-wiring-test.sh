@@ -18,12 +18,12 @@ pass=0 failn=0
 export TABLE='
 app      | wolfi-refresh.yml | refresh      | opens the refresh pull request with the auditor App token
 app      | release.yml       | compare      | Google only via workload identity from main and the agent environment
-app      | promote.yml       | cut          | opens the release branch and the VERSION bump pull request
+app      | promote.yml       | promote      | opens the release branch and the VERSION bump pull request
 merge    | release.yml       | merge        | merges the tagged commit with its own App (REQ-REL-017-AC15)
 registry | release.yml       | compare      | pushes layouts to the private candidate registry; Docker Hub scout token
 registry | release.yml       | sign-and-publish | publishes the images: the registry secrets and packages: write
 registry | ci.yml            | candidate    | pushes the candidate images to the private package with the run token
-registry | promote.yml       | cleanup      | deletes candidate package versions with the run token
+registry | promote.yml       | promote      | deletes candidate package versions with the run token
 registry | wolfi-refresh.yml | refresh      | stores the package archive by digest with the run token
 sign     | release.yml       | sign-and-publish | signs with the KMS federation, makes the hotfix tag and publishes
 '
@@ -210,7 +210,7 @@ case_ r3-defaults           bad yaml_edit ci.yml "d['defaults'] = {'run': {'shel
 # R4: a build step added to a credential job, in several spellings
 case_ r4-go-build-release   bad yaml_edit release.yml \
   "d['jobs']['sign-and-publish']['steps'].append({'run': 'go build ./...'})"
-case_ r4-make-env-job       bad yaml_edit promote.yml "d['jobs']['cut']['steps'].append({'run': 'make all'})"
+case_ r4-make-env-job       bad yaml_edit promote.yml "d['jobs']['promote']['steps'].append({'run': 'make all'})"
 case_ r4-docker-id-token    bad yaml_edit release.yml \
   "d['jobs']['sign-and-publish']['steps'].append({'run': 'docker  buildx build .'})"
 case_ r4-govulncheck        bad yaml_edit wolfi-refresh.yml "d['jobs']['refresh']['steps'].append({'run': 'bash bin/install-scanner.sh govulncheck'})"

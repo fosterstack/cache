@@ -127,9 +127,6 @@ unmapped:
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-CI-007-AC1
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-CI-007-AC2
-    reason: "not built yet, because Promote's acceptance job does not run these suites
-      until the change to promote.yml that adds them"
   - ac: REQ-REL-008-AC2
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-008-AC1
@@ -139,8 +136,6 @@ unmapped:
   - ac: REQ-REL-010-AC4
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-PROMOTE-001-AC1
-    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-PROMOTE-001-AC2
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-PROMOTE-001-AC3
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
@@ -220,12 +215,6 @@ unmapped:
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-CI-005-AC1
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-CI-005-AC2
-    reason: "not built yet, because Promote's acceptance job does not run these suites
-      until the change to promote.yml that adds them"
-  - ac: REQ-CI-005-AC5
-    reason: "not built yet, because Promote's acceptance job does not run these suites
-      until the change to promote.yml that adds them"
   - ac: REQ-CI-005-AC7
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-017-AC1
