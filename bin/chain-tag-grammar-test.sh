@@ -2,7 +2,7 @@
 # proves: REQ-CHAIN-004-AC20, REQ-CHAIN-007-AC14
 #
 # The release tag grammar of the scripts that read a release tag: vX.Y.Z, no leading zero in any number, full match only (no trailing
-# newline, no prefix). release-metadata.py and release-postverify.py each hold it; chain-verify.py policy make
+# newline, no prefix). release-metadata.py holds it; chain-verify.py policy make
 # takes a --tag as given (only a snapshot version v0.0.0 is refused); a --ref is refs/tags/<non-empty>, or, with a
 # --tag, refs/tags/<that tag> or refs/heads/main.
 #
@@ -129,20 +129,6 @@ for sub in manifest list checksums; do
   esac
   (cd "$S/rm" && "$REALPY" bin/release-metadata.py "$sub" "${args[@]}" > out 2> err) || RC=$?
   [ "$RC" = 1 ] && ! grep -qE 'nodir|nodigests|nodist|No such file|is not a file|cannot read|cannot open|missing' "$S/rm/err" && ok "release-metadata $sub refuses version $v before reading any file" || bad "release-metadata $sub refuses version $v before reading any file" "exit $RC: $(head -c 200 "$S/rm/err" | tr '\n' ' ')"
-done
-
-# ------------------------------------------------------------------ E. release-postverify.py (final only; GITHUB_REF_NAME)
-mkdir -p "$S/pv/bin" "$S/pv/.github/policy" "$S/pv/docs"; cp "$root/bin/release-postverify.py" "$S/pv/bin/"
-pvcase() { # pvcase TAG: sets RC, ERR
-  RC=0
-  (cd "$S/pv" && env -i PATH="/usr/bin:/bin" HOME="$S/pv" GITHUB_REF_NAME="$1" "$REALPY" -I bin/release-postverify.py > out 2> err) || RC=$?
-  ERR=$(head -c 300 "$S/pv/err" | tr '\n' ' ')
-}
-for t in v01.2.3 v1.2.3-rc0 v1.2.3-rc.1 v1.2.3-rc1 v1.2.3-rc01 "v1.2.3$NL"; do
-  pvcase "$t"; [ "$RC" = 1 ] && grep -qi 'tag' "$S/pv/err" && ok "release-postverify refuses $(printf %q "$t")" || bad "release-postverify refuses $(printf %q "$t")" "exit $RC: $ERR"
-done
-for t in v1.2.3 v0.0.0; do
-  pvcase "$t"; ! grep -qi 'refused at tag' "$S/pv/err" && ok "release-postverify accepts $t (goes on past the tag check)" || bad "release-postverify accepts $t" "exit $RC: $ERR"
 done
 
 echo "pass=$pass fail=$failn"

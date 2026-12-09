@@ -13,18 +13,20 @@ done
 ver="${RELEASE_TAG#v}"
 repo="fosterstack/cache"
 candidates="ghcr.io/fosterstack/cache-candidates"
+# accepts: sha256:<64 lowercase hex>; refuses: sha256:ABC, a bare hex string
 rx='^sha256:[0-9a-f]{64}$'
 prod=$(jq -r '."image-production" // empty' witness-build/digests.json)
 fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
-[[ "$prod" =~ $rx ]] || { echo "release-publish: the attested image-production digest is missing or malformed" >&2; exit 1; }
+[[ "$prod" =~ $rx ]] || { echo "release-publish: the attested image-production digest is missing or malformed" >&2; \
+    exit 1; }
 [[ "$fips" =~ $rx ]] || { echo "release-publish: the attested image-fips digest is missing or malformed" >&2; exit 1; }
-# Every signature Sign made must verify before any login or push (bin/release-sign-verify.sh exits 1 and names the file when one does not).
+# Every signature made earlier in this job must verify before any login or push (bin/release-sign-verify.sh exits 1).
 bash bin/release-sign-verify.sh
 
-# The logins live in a private auth file of this step, removed when it ends (round 1 F2): skopeo would otherwise save credentials in the runner's
-# shared auth file, where a later step without the secret could still use them.
+# The logins live in a private auth file of this step, removed when it ends (round 1 F2), not in skopeo's shared one.
 private=$(mktemp -d)
-[ -n "$private" ] && [ -d "$private" ] || { echo "release-publish: no private credential directory: refusing to log in" >&2; exit 1; }
+[ -n "$private" ] && [ -d "$private" ] || { echo \
+    "release-publish: no private credential directory: refusing to log in" >&2; exit 1; }
 export REGISTRY_AUTH_FILE="$private/auth.json"
 trap 'rm -rf "$private"' EXIT
 digest_of() {
@@ -95,7 +97,10 @@ for host in ghcr.io docker.io; do
     ref="$host/$repo:${entry#*:}"
     want="$prod"; [ "${entry%%:*}" = fips ] && want="$fips"
     have=$(digest_of "$ref")
-    if [ "$have" != none ] && [ "$have" != "$want" ]; then echo "release-publish: $ref already shows another digest ($have, attested $want): an exact release tag is never moved" >&2; exit 1; fi
+    if [ "$have" != none ] && [ "$have" != "$want" ]; then echo \
+        "release-publish: $ref already shows another digest ($have, attested $want):" \
+        "an exact release tag is never moved" \
+        >&2; exit 1; fi
   done
 done
 
@@ -105,7 +110,8 @@ for host in ghcr.io docker.io; do
     want="$prod"; [ "${entry%%:*}" = fips ] && want="$fips"
     skopeo copy --all --preserve-digests "docker://$candidates@$want" "docker://$ref"
     got=$(digest_of "$ref")
-    if [ "$got" != "$want" ]; then echo "release-publish: $ref differs: the registry shows $got, Build attested $want" >&2; exit 1; fi
+    if [ "$got" != "$want" ]; then echo \
+        "release-publish: $ref differs: the registry shows $got, Build attested $want" >&2; exit 1; fi
   done
   # decided again now, not from the reading made before the exact tags were pushed
   if ! highest=$(highest_now); then exit 1; fi
@@ -114,7 +120,8 @@ for host in ghcr.io docker.io; do
       ref="$host/$repo:$fl"
       skopeo copy --all --preserve-digests "docker://$candidates@$prod" "docker://$ref"
       got=$(digest_of "$ref")
-      if [ "$got" != "$prod" ]; then echo "release-publish: $ref differs: the registry shows $got, Build attested $prod" >&2; exit 1; fi
+      if [ "$got" != "$prod" ]; then echo \
+          "release-publish: $ref differs: the registry shows $got, Build attested $prod" >&2; exit 1; fi
     done
   fi
 done

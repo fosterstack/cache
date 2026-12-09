@@ -314,8 +314,8 @@ check("and the command run as plain `bash SCRIPT ARGS` (GitHub's default job tim
 n4, n7 = REQS["REQ-CHAIN-004"]["notes"], REQS["REQ-CHAIN-007"]["notes"]
 check("Every command run under Witness is plain `bash SCRIPT ARGS`; GitHub's default job time limit bounds a hung command" in n4 and "timeout -k 20 540" not in n4 and "timeout 540" not in n4
       and "with the command run as plain `bash SCRIPT ARGS` inside it" in n7 and "timeout -k 20 540" not in n7 and "timeout 540" not in n7
-      and "Release has six such steps (release-verify, release-apks, release-publish, release-sign, release-assets, release-postverify)" in n7 and "Release has five such steps" not in n7,
-      "text: the REQ-CHAIN-004 and REQ-CHAIN-007 notes say plain bash SCRIPT ARGS, no timeout 540, and six Release steps (E item B)")
+      and "Release has five such steps (release-verify, release-apks, release-publish, release-sign, release-assets)" in n7 and "Release has six such steps" not in n7,
+      "text: the REQ-CHAIN-004 and REQ-CHAIN-007 notes say plain bash SCRIPT ARGS, no timeout 540, and five Release steps (E item B)")
 t1 = ac("REQ-CHAIN-007", 1)["then"]
 check("nothing else in a step except an `env` block of exactly the credential names AC2 gives" in t1,
       "text: REQ-CHAIN-007-AC1 says the witnessed steps carry only an env block of the credentials AC2 names")

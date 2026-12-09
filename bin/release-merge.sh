@@ -26,7 +26,6 @@ fi
 tip=$(git rev-parse "origin/$target")
 [ "$mode" = incoming ] && version_from=$source || version_from=$tip
 scratch=$(mktemp -d)
-[ -n "$scratch" ] && [ -d "$scratch" ] || die "no scratch directory"
 tmp_branch=""
 cleanup() {
   [ -z "$tmp_branch" ] || git -C "$scratch/tree" push -q origin --delete "$tmp_branch" > /dev/null 2>&1 || true

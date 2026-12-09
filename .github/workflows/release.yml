@@ -20,28 +20,26 @@ on:
 
 permissions: {}
 
-# One hotfix start at a time (two would both want main's next patch number); a tag run has its own group.
+# One run at a time, whichever start: a hotfix verified on main must not merge after a later release has, and
+# bin/release-publish.sh decides :vX and :latest from the registry's tag list. A queued run waits and a running one is
+# never cancelled; the one cost: a start queued behind a pending one cancels the pending run, which ends red.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && 'hotfix-start' || github.run_id }}
+  group: release
   cancel-in-progress: false
 
 jobs:
   # Holds no key, no secret and no write. Checks the tag or the hotfix branch, the commits behind it, the two CI runs
   # and the candidate in the private registry (bin/release-tag-verify.sh), before any other job starts. The tag and
   # the commit it proved are this job's outputs: every later job takes them from here.
-  # both chip legs build the one commit this job proves; on a hotfix start that commit is the branch's latest, which can
-  # move between two legs
+  # It proves the one commit both chip legs build, and holds the token no build job may have, so it is its own job.
   verify:
-    if: >-
-      ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))
-      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+    if: ${{ github.event_name == 'push' || github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.facts.outputs.tag }}
       commit: ${{ steps.facts.outputs.commit }}
       hotfix: ${{ steps.facts.outputs.hotfix }}
     permissions:
-      actions: read   # the hotfix checks read the workflow runs of main
       contents: read
       checks: read
       packages: read
@@ -86,13 +84,14 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
           fetch-depth: 0
+      # ubuntu-24.04-arm image 20261129.199.1 lists no Witness (the runner image's published list, read 2026-12-09)
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
-      # Runner list read 2026-12-09: ubuntu-24.04-arm image 20261129.199.1, Cached Tools,
-      # Go 1.25.14, 1.26.11, 1.27.4. go.mod names 1.27.4.
+      # ubuntu-24.04-arm image 20261129.199.1 lists Go 1.27.4, which go.mod names (published list, 2026-12-09)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # ubuntu-24.04-arm image 20261129.199.1 lists no melange (the runner image's published list, read 2026-12-09)
       - name: install melange (pinned by checksum)
         run: bash bin/install-build-tools.sh melange
       - name: pull the archive by its committed digest
@@ -102,8 +101,8 @@ jobs:
           python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock
           --root host-tools
       - name: apk under Witness
-        run: bash bin/witnessed-local.sh apk .github/scripts/build.sh apk
-      - name: sandbox wall probe
+        run: bash bin/witnessed.sh apk .github/scripts/build.sh apk
+      - name: sandbox wall probe (the build cannot read or write the Witness record, read keys, or use a network)
         run: bash bin/chain-sandbox-probe.sh apk-collection.local.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -130,15 +129,17 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
           fetch-depth: 0
+      # ubuntu-24.04 image 20261129.29.1 lists no Witness (the runner image's published list, read 2026-12-09)
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
-      # Runner list read 2026-12-09: ubuntu-24.04 image 20261129.29.1, Cached Tools,
-      # Go 1.25.14, 1.26.11, 1.27.4. go.mod names 1.27.4.
+      # ubuntu-24.04 image 20261129.29.1 lists Go 1.27.4, which go.mod names (published list, 2026-12-09)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # ubuntu-24.04 image 20261129.29.1 lists no melange (the runner image's published list, read 2026-12-09)
       - name: install melange (pinned by checksum)
         run: bash bin/install-build-tools.sh melange
+      # ubuntu-24.04 image 20261129.29.1 lists no apko (the runner image's published list, read 2026-12-09)
       - name: install apko (pinned by checksum)
         run: bash bin/install-build-tools.sh apko
       - name: pull the archive by its committed digest
@@ -148,14 +149,15 @@ jobs:
           python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock
           --root host-tools
       - name: apk under Witness
-        run: bash bin/witnessed-local.sh apk .github/scripts/build.sh apk
-      - name: sandbox wall probe
+        run: bash bin/witnessed.sh apk .github/scripts/build.sh apk
+      - name: sandbox wall probe (the build cannot read or write the Witness record, read keys, or use a network)
         run: bash bin/chain-sandbox-probe.sh apk-collection.local.json
+      # ubuntu-24.04 image 20261129.29.1 lists no govulncheck (the runner image's published list, read 2026-12-09)
       - name: install govulncheck (pinned by go.sum)
         run: bash bin/install-scanner.sh govulncheck
       - name: govulncheck of the dependency evidence under Witness
         run: >-
-          bash bin/witnessed-local.sh scanners -c
+          bash bin/witnessed.sh scanners -c
           'python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out check-results'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -191,7 +193,7 @@ jobs:
           mv out apk
           cp -R apk-in/. apk/
       - name: build under Witness
-        run: bash bin/witnessed-local.sh build .github/scripts/build.sh image
+        run: bash bin/witnessed.sh build .github/scripts/build.sh image
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: witness-build
@@ -237,7 +239,7 @@ jobs:
     permissions:
       contents: read
       id-token: write   # the ScanSbom-only AWS role and Google's workload identity, by OIDC (no stored secret)
-      packages: write
+      packages: write   # puts the release images in the candidate registry (bin/release-publish.sh:3)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -268,6 +270,7 @@ jobs:
           ref: ${{ needs.verify.outputs.commit }}
           path: release-commit
           persist-credentials: false
+      # ubuntu-24.04 image 20261129.29.1 lists neither docker-scout nor inspector-sbomgen (published list, 2026-12-09)
       - name: install docker-scout and inspector-sbomgen (pinned by checksum)
         run: |
           set -euo pipefail
@@ -332,6 +335,7 @@ jobs:
           workload_identity_provider: ${{ vars.CACHE_SCANNER_PROVIDER }}
           service_account: ${{ vars.CACHE_SCANNER_SERVICE_ACCOUNT }}
           project_id: fosterstack-cache
+      # ubuntu24/20261129.29 install-google-cloud-cli.sh, read 2026-12-09: "apt-get install google-cloud-cli"
       - name: a pinned gcloud with the local-extract component
         uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
         with:
@@ -372,17 +376,11 @@ jobs:
   # tag, then the release files, the image signatures and the evidence; verifies all of it under Witness before any
   # credential step; pushes the hotfix tag; and publishes by digest from the candidate registry, signs the public
   # images, checks them and creates the GitHub release. The job's Witness records are made under a throwaway key, no
-  # identity token in their environment (bin/witnessed.sh). One publication at a time: bin/release-publish.sh decides
-  # :vX and :latest from the registry's tag list, so two runs must not interleave. A queued run waits and a running
-  # one is never cancelled; a second queued run replaces the pending one, which ends cancelled.
+  # identity token in their environment (bin/witnessed.sh).
   sign-and-publish:
-    needs: [verify, build-arm64, build-amd64, compare]
-    if: ${{ startsWith(github.workflow_ref, format('{0}/.github/workflows/release.yml@', github.repository)) }}
+    needs: [verify, compare]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    concurrency:
-      group: release-publish
-      cancel-in-progress: false
     environment: sign
     permissions:
       contents: write   # the hotfix tag and the GitHub release
@@ -399,11 +397,14 @@ jobs:
         with:
           ref: ${{ needs.verify.outputs.commit }}
           persist-credentials: false
+      # ubuntu-24.04 image 20261129.29.1 lists no witness (the runner image's published list, read 2026-12-09)
       - name: install witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
+      # ubuntu-24.04 image 20261129.29.1 lists no cosign (the runner image's published list, read 2026-12-09)
       - name: install cosign (pinned by checksum)
         run: bash bin/install-scanner.sh cosign
       # skopeo does not maintain the referrers fallback tag, so crane pushes the release manifest's referrer
+      # ubuntu-24.04 image 20261129.29.1 lists no crane (the runner image's published list, read 2026-12-09)
       - name: install crane (pinned by checksum)
         run: bash bin/install-scanner.sh crane
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -519,8 +520,8 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           GH_TOKEN: ${{ github.token }}
         run: bash bin/witnessed.sh release-sign bin/release-sign.sh
-      - name: release-postverify under Witness
-        run: bash bin/witnessed.sh release-postverify bin/release-postverify.sh
+      - name: stage the files the release carries (no credential)
+        run: bash bin/release-stage.sh
       - name: release-assets under Witness
         env:
           GH_TOKEN: ${{ github.token }}
@@ -528,7 +529,7 @@ jobs:
       - name: no Witness record of this job holds a token (REQ-CHAIN-007-AC12)
         run: |
           set -euo pipefail
-          for step in release-verify release-apks release-publish release-sign release-postverify release-assets; do
+          for step in release-verify release-apks release-publish release-sign release-assets; do
             python3 -I bin/chain-verify.py record-env --record "witness-$step/$step-collection.local.json"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -543,12 +544,12 @@ jobs:
             witness-release-apks
             witness-release-publish
             witness-release-sign
-            witness-release-postverify
             witness-release-assets
 
   # After the release is published: the released commit goes into main, then main into develop (a hotfix also into the
-  # open release branch), as merge commits made by GitHub (REQ-REL-017-AC13). It holds the release-merge App's token for
-  # contents write on this repository alone and nothing else: no key, no identity token, no registry credential. The
+  # open release branch), as merge commits (REQ-REL-017-AC13). It holds the release-merge App's token for contents write
+  # (it pushes the merges) and workflows write (a merged commit can change a workflow file, which a push is refused
+  # without) on this repository alone and nothing else: no key, no identity token, no registry credential. The
   # release-merge App (the one App that may bypass) must bypass the pull request rule of main and develop (the owner's
   # ruleset setting).
   # a merge conflict is resolved by a lane and this job alone is re-run; a re-run of sign-and-publish would publish
