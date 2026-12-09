@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Release, merge job for a hotfix (REQ-REL-018-AC9): the released hotfix commit goes into main, then main into
-# develop and into every release branch main does not hold yet.
+# Release, merge job for a hotfix: the released hotfix commit goes into main, then main into develop and into every
+# release branch main does not hold yet.
 #   bin/release-merge-hotfix.sh COMMIT      run in a clone with remote origin, with what release-merge.sh needs
 # Each merge is bin/release-merge.sh's: main takes the hotfix's VERSION (incoming), develop and a release branch
 # keep their own (keep). The first failure exits 1; what was merged before stays.

@@ -297,5 +297,30 @@ not_listed "AC4 a tag signed by the release key alone is refused with the line o
 standard release-key-other-rsa; tag_signed v1.2.0 rel2; publish v1.2.0; run_verify v1.2.0
 not_listed "AC4 a tag signed by an RSA key that no file lists is refused the same way" v1.2.0
 
+h64=$(printf 'a%.0s' {1..64})
+digest_cases=(
+  "uppercase A" "sha256:A${h64:1}" "uppercase B" "sha256:B${h64:1}" "uppercase C" "sha256:C${h64:1}"
+  "uppercase D" "sha256:D${h64:1}" "uppercase E" "sha256:E${h64:1}" "uppercase F" "sha256:F${h64:1}"
+  "63 hex characters" "sha256:${h64:1}" "65 hex characters" "sha256:${h64}a"
+  "a trailing space" "sha256:$h64 " "a leading space" " sha256:$h64"
+  "an Arabic-Indic digit in the middle" "sha256:${h64:0:31}"$'\xd9\xa3'"${h64:32}"
+  "64 characters with a multi-byte letter" "sha256:${h64:0:63}"$'\xc3\xa9'
+  "no sha256: prefix" "$h64" "a sha512: prefix" "sha512:$h64" "an empty value" ""
+)
+for suffix in "" "-fips"; do
+  standard "digest-ok$suffix"
+  t=$(candidate_tag 1.2.0 "$tip")$suffix
+  printf '%s\n' "sha256:$h64" > "$FIX/registry/$t"
+  tag_signed v1.2.0; publish v1.2.0; run_verify v1.2.0
+  accepted "AC8 a candidate$suffix digest of sha256: and 64 lowercase hex is accepted"
+  for ((i = 0; i < ${#digest_cases[@]}; i += 2)); do
+    standard "digest-bad$suffix-$i"
+    t=$(candidate_tag 1.2.0 "$tip")$suffix
+    printf '%s\n' "${digest_cases[i + 1]}" > "$FIX/registry/$t"
+    tag_signed v1.2.0; publish v1.2.0; run_verify v1.2.0
+    refused "AC8 a candidate$suffix digest with ${digest_cases[i]}" "shows no digest"
+  done
+done
+
 echo "release-tag-verify: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

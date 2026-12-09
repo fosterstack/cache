@@ -1714,6 +1714,36 @@ t, rc, se = guide_check("jq -e . data.json")
 check(rc == 0 and os.path.isfile(os.path.join(t, "out/guide-results.json")),
       "AC7 check-guide.sh passes a passing guide command and writes guide-results.json",
       "rc=%s %s" % (rc, first(se)))
+H64 = "a" * 64
+DIGEST_CASES = [("uppercase " + c, "sha256:" + c + H64[1:]) for c in "ABCDEF"] + [
+    ("63 hex characters", "sha256:" + H64[1:]), ("65 hex characters", "sha256:" + H64 + "a"),
+    ("a trailing space", "sha256:" + H64 + " "),
+    ("a leading space", " sha256:" + H64),
+    ("an Arabic-Indic digit in the middle", "sha256:" + H64[:31] + "\u0663" + H64[32:]),
+    ("64 characters with a multi-byte letter", "sha256:" + H64[:63] + "\u00e9"), ("no sha256: prefix", H64),
+    ("a sha512: prefix", "sha512:" + H64), ("an empty value", ""), ("an absent key", None)]
+def set_digest(t, key, v):
+    f = os.path.join(t, "witness-build/digests.json"); d = json.load(open(f))
+    if v is None: del d[key]
+    else: d[key] = v
+    json.dump(d, open(f, "w"))
+for key in ("image-production", "image-fips"):
+    t = stree(); rc, so, se = run(t, "release-publish", creds=REG)
+    check(rc == 0 and "malformed" not in se,
+        "AC7 digest check: the attested %s digest of sha256: and 64 lowercase hex is accepted by release-publish" % key,
+        "rc=%s %s" % (rc, first(se)))
+    t = tree(); rc, so, se = sign_step(t)
+    check(rc == 0 and "malformed" not in se,
+        "AC8 digest check: %s of sha256: and 64 lowercase hex is accepted by release-signatures" % key,
+        "rc=%s %s" % (rc, first(se)))
+    for what, v in DIGEST_CASES:
+        t = stree(); set_digest(t, key, v); rc, so, se = run(t, "release-publish", creds=REG)
+        check(rc == 1 and se.strip() == "release-publish: the attested %s digest is missing or malformed" % key
+            and not [l for l in log(t) if l.startswith("skopeo login")],
+            "AC7 digest check: release-publish refuses %s with %s" % (key, what), "rc=%s %s" % (rc, first(se)))
+        t = tree(); set_digest(t, key, v); rc, so, se = sign_step(t)
+        check(rc == 1 and se.strip() == "release-signatures: an attested image digest is missing or malformed",
+            "AC8 digest check: release-signatures refuses %s with %s" % (key, what), "rc=%s %s" % (rc, first(se)))
 print("pass=%d fail=%d" % (passn, failn))
 sys.exit(1 if failn else 0)
 PY

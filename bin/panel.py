@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The scanner panel's tally (scanner-panel rules 3-6; REQ-SCAN-003..006), for the daily rescan and the release gate.
+"""The scanner panel's tally, for the daily rescan and the release gate.
 Each scanner job leaves its output per image in its own artifact panel-<scanner>; the download lays them out as
 <in>/panel-<scanner>/<scanner>/<image>/ (one folder per artifact, never merged):
 
@@ -9,9 +9,9 @@ Each scanner job leaves its output per image in its own artifact panel-<scanner>
   google     packages.json, vulns.json
 
 Grype and Scout are given our VEX; Inspector's and Google's results (and Scout's under --gate, a local tar has no
-attestation) are filtered against it here (rule 4). A scanner that reports no packages did not run: a pipeline failure,
-never clean (rule 3). Findings are merged per CVE + package + version per image (rule 6); seen by two or more scanners
-goes to the tracking issue, seen by one ("unique") is listed for the auditor (rule 5), which judges it, not this script.
+attestation) are filtered against it here. A scanner that reports no packages did not run: a pipeline failure,
+never clean. Findings are merged per CVE + package + version per image; seen by two or more scanners
+goes to the tracking issue, seen by one ("unique") is listed for the auditor, which judges it, not this script.
 Exit: 0 clean (unique alone is not a failure, except under --gate), 1 something to report, 2 a scanner did not run, an
 image did not count or an input is unreadable, 3 a crash of this script.
 
@@ -26,7 +26,7 @@ _gate = importlib.util.module_from_spec(_gate_spec)
 _gate_spec.loader.exec_module(_gate)
 
 VARIANTS = ("production", "fips")
-# rule 1: Grype, Scout and Inspector on all four images (production and fips, both chips); Google on amd64 only
+# Grype, Scout and Inspector on all four images (production and fips, both chips); Google on amd64 only
 EXPECTED = {
     "grype": ["%s-%s" % (v, a) for v in VARIANTS for a in ("amd64", "arm64")],
     "scout": ["%s-%s" % (v, a) for v in VARIANTS for a in ("amd64", "arm64")],
@@ -92,10 +92,9 @@ def load_vex(path):
     return out
 
 
-# ----------------------------------------------------------------------------- readers: (count, findings)
 
 def _cdx_packages(doc):
-    """Rule 3's package count: components that carry a package URL. Grype's CycloneDX also lists every file it
+    """The package count: components that carry a package URL. Grype's CycloneDX also lists every file it
     catalogued as a component, which are not packages."""
     return [c for c in doc.get("components") or [] if isinstance(c, dict) and _gate.is_package_url(c.get("purl"))]
 
@@ -128,7 +127,7 @@ def purl_ok(purl):
 
 
 def key_of(image, vid, package, version):
-    """One finding per CVE + package + version per image (rule 6): case and a Go-style leading v ignored."""
+    """One finding per CVE + package + version per image: case and a Go-style leading v ignored."""
     v = urllib.parse.unquote(version or "")
     if v[:1] == "v" and v[1:2].isdigit():
         v = v[1:]
@@ -189,8 +188,7 @@ def _cdx_findings(doc, comps, inspector=False):
             if name == "?":   # the component has neither a package URL nor a name: still a finding nobody can attribute
                 raise ValueError("vulnerability %s affects the component %r, which has neither a package URL "
                                  "nor a name: the report is incomplete" % (v.get("id") or "?", a.get("ref")))
-            # Grype writes its CISA KEV listing as a rating (source 'CISA KEV Catalog'): the known-exploited marker,
-            # not a severity; its 'Negligible' is CycloneDX 'none'
+            # Grype writes its CISA KEV listing as a rating: the known-exploited marker, not a severity
             rts = [r for r in v.get("ratings") or [] if isinstance(r, dict)]
             is_kev = lambda r: (r.get("method") == "other" and r.get("justification") == "Listed in CISA KEV"
                                 and isinstance(r.get("source"), dict) and r["source"].get("name") == "CISA KEV Catalog")
@@ -198,7 +196,6 @@ def _cdx_findings(doc, comps, inspector=False):
             sev = _top((norm_severity(r.get("severity")) or ("negligible" if word(r) == "none" else None))
                        for r in rts if not is_kev(r))
             # CycloneDX 'unaffected' versions say which versions are not affected, not that one has the fix
-            # Inspector documents its own properties: the fixed version per affected component and the CISA KEV date.
             fixed, kev = None, any(is_kev(r) for r in rts)
             if inspector:
                 pre = "amazon:inspector:sbom_scanner:"
@@ -295,11 +292,11 @@ def google_packages(log_text):
 
 
 READ = {"grype": read_grype, "scout": read_scout, "inspector": read_inspector, "google": read_google}
-FILTER_HERE = ("inspector", "google")   # rule 4: their scan calls cannot read the VEX
+FILTER_HERE = ("inspector", "google")   # their scan calls cannot read the VEX
 
 
 def render_issue(reported):
-    """The tracking issue's text for the findings seen by two or more scanners (rule 5); empty when there are none.
+    """The tracking issue's text for the findings seen by two or more scanners; empty when there are none.
     One renderer: the tally writes it and the auditor's verdict validator compares against it."""
     if not reported:
         return ""
@@ -379,7 +376,7 @@ def _merge_finding(findings, img, s, vid, name, ver, purl, extra):
     if purl and purl not in f["purls"]:
         f["purls"].append(purl)   # the exact package identity, for a VEX statement scoped to it
     if purl and "purl" not in have:
-        have["purl"] = purl       # and THIS scanner's own (handoff 0601): absent when it reported none, never borrowed
+        have["purl"] = purl       # and THIS scanner's own: absent when it reported none, never borrowed
 
 
 def _read_image(dirs, s, img):
@@ -430,13 +427,12 @@ def tally(root, vexidx, dirs, expected=None):
         f["seen_by"].sort()
         f["of"] = len(images[f["image"]]["ran"])
         f["unique"] = len(f["seen_by"]) == 1
-        # rule 5: two or more scanners -> the tracking issue; one scanner -> the auditor's rule-8 audits (rule 9:
-        # the AI judging lives in the auditor's daily run; the rescan judges no unique finding)
+        # two or more scanners: the tracking issue; one scanner: left for the auditor, which judges it
         f["status"] = "unique" if f["unique"] else "report"
         out.append(f)
     reported = [f for f in out if f["status"] == "report"]
     issue = render_issue(reported)
-    # rule 3: a scanner that did not run is a pipeline failure even when the image still has its quorum
+    # a scanner that did not run is a pipeline failure even when the image still has its quorum
     blocking = out if gate else reported
     code = 2 if (not_counted or scanner_failures) else (1 if blocking else 0)
     return {"images": images, "not_counted": not_counted, "scanner_failures": scanner_failures, "findings": out,

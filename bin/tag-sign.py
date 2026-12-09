@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The two offline halves of signing a patch tag with the one release KMS key (REQ-REL-009-AC5, AC6).
+"""The two offline halves of signing a patch tag with the one release KMS key.
 
 `prepare` writes the unsigned annotated tag object and the sha256 of the OpenSSH signed-data blob over
 it: the digest the KMS key signs (RSASSA-PKCS1-v1_5 SHA-256), which is what the

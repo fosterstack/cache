@@ -1,11 +1,7 @@
 #!/usr/bin/env bash
-# Release, second witnessed step (rules 17, 22, 56, 64): the apks Build made get the release key's signature, which Sign made (this step holds no key). Build's names are read through one
-# fixed table (REQ-CHAIN-007-AC17): the artifact apk-ubuntu-24.04 holds x86_64/ (amd64) and apk-ubuntu-24.04-arm holds aarch64/ (arm64), each with the
-# standard apk fscache-<version>-r0.apk and the fips apk fscache-fips-<version>-r0.apk. Each of the
-# four apks must have exactly the digest Build attested (apk-standard-amd64, apk-standard-arm64, apk-fips-amd64, apk-fips-arm64) before anything is signed.
-# The signatures are Sign's, in release-signed/apks (bin/release-sign-apks.sh checks and attaches them): no key file exists and no secret is read. Each signed apk
-# is copied to release-apks/<arch>/ with its Rekor bundle <apk>.bundle beside it. Rebuild's apks are NOT here: the job that holds the signing role receives
-# no build output but Build's own apks (the owner's rule of Oct 21 2026); the comparison with Rebuild is the compare job's, which this job needs.
+# Release, second witnessed step: each of the four apks Build made (standard and fips, amd64 and arm64) must have the
+# digest Build attested before it is signed. The signatures are Sign's, in release-signed/apks; this step holds no key.
+# Each signed apk is copied to release-apks/<arch>/ with its Rekor bundle <apk>.bundle beside it.
 set -euo pipefail
 shopt -s nullglob
 runners="ubuntu-24.04:x86_64:amd64 ubuntu-24.04-arm:aarch64:arm64"

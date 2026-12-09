@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
-# Release, last witnessed step (rules 56 and 64): creates the release as a draft, attaches release-upload/ (already
-# staged by release-stage), compares the stored draft with it, and only then publishes. It never
-# creates, moves or pushes a tag (--verify-tag), and rebuilds and signs nothing.
+# Release, last witnessed step: creates the release as a draft, attaches release-upload/, compares the stored draft
+# with it, and only then publishes. It never creates, moves or pushes a tag (--verify-tag).
 set -euo pipefail
 shopt -s nullglob
 if [ -z "${GH_TOKEN:-}" ]; then echo "release-assets: GH_TOKEN is unset" >&2; exit 2; fi
@@ -12,12 +11,11 @@ for f in release-upload/*.apk release-upload/*.json release-upload/*.txt release
   files+=("$f")
 done
 if [ "${#files[@]}" = 0 ]; then echo "release-assets: nothing to attach" >&2; exit 1; fi
-# A tag with any release, a draft a failed run left included, stops here: nothing is deleted; delete the draft by hand.
+# A tag with any release, a draft included, stops here: nothing is deleted.
 listed=$(gh release list --limit 1000 --json tagName,isDraft | jq --arg t "$rel" 'any(.[]; .tagName == $t)')
 [ "$listed" = false ] || {
   echo "release-assets: $rel already has a release or a draft: delete it by hand before a re-run" >&2; exit 1
 }
-# the notes are release-stage's (a generated patch tag's notes, else the fixed evidence text); no tag object is read
 [ -f release-notes.txt ] && [ ! -L release-notes.txt ] || {
   echo "release-assets: release-notes.txt, written by release-stage, is missing" >&2; exit 1
 }

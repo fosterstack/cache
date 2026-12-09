@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# Install melange or apko from its pinned release (v0.3.0 rule 16: pinned by checksum, verified before first use).
+# Install melange or apko from its pinned release, verified against its sha256 before anything is unpacked.
 #
 #   install-build-tools.sh melange|apko [DEST]      DEST defaults to /usr/local/bin; the tool is installed as DEST/<tool>
 #
-# The release archive for this machine (Linux, amd64 or arm64) is fetched from the project's GitHub release by exact
-# version, its sha256 is compared with the pin below BEFORE anything is unpacked, and only then is the one binary
-# extracted. A mismatch installs nothing. No container image is used, so there is no image digest to pin.
-# Both versions are named by their exact release address and checksum below (supply-chain rule REQ-SUP-001);
-# the pin scan names them when they move.
-# Each tool and arch has ONE literal download line below (REQ-SUP-001-AC18): the exact release address, its version and the sha256 it
-# is verified against are written there and nowhere else. To move a pin: change the version (in the address and in `pinned`) and the
-# sha256 of every line of that tool together, from the release's checksums.txt.
-# Exit codes: 0 installed | 1 download failed or the sha256 does not match the pin (nothing installed) | 2 refused:
-# unknown tool, unsupported architecture or operating system, bad arguments.
+# Each tool and arch has one literal download line below, with the release address, its version and the sha256. To
+# move a pin, change the version (in the address and in `pinned`) and the sha256 of every line of that tool together,
+# from the release's checksums.txt.
+# Exit codes: 0 installed | 1 download failed or sha256 mismatch (nothing installed) | 2 refused: unknown tool,
+# unsupported architecture or operating system, bad arguments.
 set -euo pipefail
 
 die() { echo "install-build-tools.sh: $1" >&2; exit "${2:-2}"; }
@@ -49,8 +44,7 @@ mkdir -p "$tmp/x" "$dest"
 tar -xzf "$tmp/$file" -C "$tmp/x"
 bin=$(find "$tmp/x" -type f -name "$tool" | head -n 1)   # the release unpacks to <tool>_<version>_linux_<arch>/<tool>
 [ -n "$bin" ] || die "$file has no $tool binary" 1
-# literal destination names (not "$dest/$tool"): a job that runs this installer and then other committed scripts can then be shown
-# not to overwrite any of them (the action-pin checker needs the last path component to be a literal)
+# literal destination names, so the action-pin checker can see which files a job overwrites
 case $tool in
   melange) install -m 0755 "$bin" "$dest/melange";;
   apko) install -m 0755 "$bin" "$dest/apko";;

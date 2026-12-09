@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# The sandbox wall probe of the dry run (sandboxed-build rules 3, 5 and 6). It renders six test-only recipes
-# (build/probe/*.yaml.tmpl), runs each through the same sealed melange call as the apk build, and reads only melange's
-# exit status, never the recipe's output. Every attempt recipe is: if ATTEMPT; then exit 1; fi
+# Checks that the sealed melange call of the apk build cannot reach what the build must not. It renders six test-only
+# recipes (build/probe/*.yaml.tmpl), runs each through that call, and reads only melange's exit status.
+# Every attempt recipe is: if ATTEMPT; then exit 1; fi
 #   control       a harmless step with every tool the attempts use and both route tables; it must exit 0
 #   read-record   cat the host path of this job's Witness record, and its copy under /home/build
 #   write-record  append to the host path (the probe also compares the record's sha256 before and after)
@@ -9,15 +9,11 @@
 #   read-token    the sandbox's variable NAMES grepped for the runner's token names (a value is never printed)
 #   network       any route in /proc/net/route, or any route off lo in /proc/net/ipv6_route; then the net probe in a
 #                 namespace made with unshare -n (101 = sealed)
-# melange exit 0 on an attempt = the recipe ran to its end and denied the attempt = the wall held. ANY other exit = not
-# held (exit 4: the wall is open, or the attempt did not run; fail closed). 126 or 127 = probe error (exit 1). The
-# recipe's output is never read. Exit 0: every wall held. 1: probe error (a failed control, melange not run).
-# 2: refused (a missing input, or the sealed call judge refused the call). 4: not held. Nothing is signed, uploaded or
-# published; the temporary folders are removed on exit.
+# melange exit 0 on an attempt means the recipe ran to its end and denied the attempt: the wall held. Any other exit is
+# not held. Exit 0: every wall held. 1: probe error (a failed control, 126 or 127). 2: refused input. 4: not held.
 set -euo pipefail
 
-# Fixed locations: a call never resolves a program through the caller's search list. The offline test runs a COPY in
-# which exactly the lines ending in TEST-SUBST are replaced, and checks the copy differs in no other line.
+# Programs by absolute path; the offline test replaces the lines ending in TEST-SUBST.
 PY3=/usr/bin/python3            # TEST-SUBST
 SUDO=/usr/bin/sudo              # TEST-SUBST
 UNSHARE=/usr/bin/unshare        # TEST-SUBST
@@ -31,7 +27,6 @@ LOCK=build/locks/melange.lock   # TEST-SUBST
 
 [ -f bin/chain-sandbox-probe.sh ] && [ -f bin/build-apk-helper.py ] && [ -f build/sealed-env.json ] \
   || { echo "chain-sandbox-probe.sh: run it from the repository root" >&2; exit 2; }
-# The one argument is the file name of this job's Witness record in witness-apk/; no other file is read.
 [ "$#" -eq 1 ] || { echo "chain-sandbox-probe.sh: want one argument, the record's file name" >&2; exit 2; }
 RECORD=$PWD/witness-apk/$1
 [ -f "$RECORD" ] || { echo "chain-sandbox-probe.sh: the Witness record $RECORD is missing" >&2; exit 2; }
@@ -58,8 +53,7 @@ for w in control read-record write-record read-keydir read-token network; do
     "build/probe/$w.yaml.tmpl" >"$tmp/recipes/probe-$w.yaml"
 done
 
-# The sealed environment is the committed file's items; its one name taken from the environment gets a fixed value,
-# because nothing built here is kept.
+# Nothing built here is kept, so the one name taken from the environment gets a fixed value.
 export SOURCE_DATE_EPOCH=0
 mapfile -d '' -t sealed < <("$PY3" -I -B bin/build-apk-helper.py sealed-env "$SEALED_ENV")
 set -- "${sealed[@]}"   # the chain judge reads a hash sign in a test as a comment: the count is the positional one
@@ -68,9 +62,8 @@ set -- "${sealed[@]}"   # the chain judge reads a hash sign in a test as a comme
 RC=0
 run_wall() { # run_wall NAME: sets RC to the exit status of one sealed melange call on that recipe
   local call why
-  # The folder given to melange is empty: when this probe runs, the checkout already holds this job's Witness
-  # record, which melange would copy to /home/build; the apk build's call runs before Witness writes it, so an
-  # empty folder gives the sandbox the view of the real build.
+  # melange copies this folder to /home/build. It is empty so the sandbox sees what the real build sees: that runs
+  # before Witness writes its record.
   call=("$ENVBIN" -i "${sealed[@]}" "$UNSHARE" -n "$MELANGE" build "probe-$1.yaml" --arch "$arch" --runner bubblewrap
     --namespace fosterstack --keyring-append "$KEYRING" --repository-append "$REPO" --cache-dir "$tmp/cache"
     --source-dir "$tmp/src" --out-dir "$tmp/out-$1")

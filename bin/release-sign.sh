@@ -1,10 +1,9 @@
 #!/usr/bin/env bash
-# Release, fourth witnessed step (rules 53, 56, 63): pushes the signatures made earlier in this job and holds no key
-# (docs/ratify/2026-10-28-kms-signing-key-and-one-step-build.md:24). Every file in release-signed/ is first checked by
-# bin/release-sign-verify.sh (bundle-check, offline); a signature with no Rekor entry, or one that is not this
-# signature's, stops the step and names the file. Signatures go by digest to BOTH registries; the release manifest stays
-# attached to each public digest as an OCI referrer (REQ-CHAIN-007-AC8): GHCR is required; Docker Hub is best-effort
-# with a loud warning. The Witness records of the earlier stages are extra evidence, not signed again.
+# Release, fourth witnessed step: pushes the signatures made earlier in this job and holds no key. Every file in
+# release-signed/ is first checked by bin/release-sign-verify.sh (bundle-check, offline); a signature with no Rekor
+# entry, or one that is not this signature's, stops the step and names the file. Signatures go by digest to both
+# registries; the release manifest stays attached to each public digest as an OCI referrer: GHCR is required, Docker
+# Hub is best-effort with a loud warning. The earlier stages' Witness records are extra evidence, not signed again.
 set -euo pipefail
 for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN GH_TOKEN; do
   printenv "$name" > /dev/null || { echo "release-sign: $name is unset" >&2; exit 2; }
@@ -31,7 +30,7 @@ cp "$signed/release-metadata/release-files.sha256.bundle" release-evidence/relea
 for b in production.sbom.json fips.sbom.json fscache-modules.spdx.json fscache-modules-fips.spdx.json \
     production.full.lock.json fips.full.lock.json; do cp "$signed/release-evidence/$b.bundle" release-evidence/; done
 cp "$signed/release-evidence/release-policy.bundle" release-evidence/
-# The logins live in a private DOCKER_CONFIG of this step, removed when it ends (round 1 F2).
+# The logins live in a private DOCKER_CONFIG of this step, removed when it ends.
 DOCKER_CONFIG=$(mktemp -d)
 [ -n "$DOCKER_CONFIG" ] && [ -d "$DOCKER_CONFIG" ] || { echo \
     "release-sign: no private credential directory: refusing to log in" >&2; exit 1; }
@@ -59,9 +58,9 @@ for host in ghcr.io docker.io; do
         "release-sign: cosign verify --key does not pass on the signature attached to $ref" >&2; exit 1; }
   done
 done
-# cosign attach cannot write a Sigstore bundle (pinned cosign 3.1.3: "invalid payloadType"), so the bundle, with its
-# Rekor entry, is the one layer of an OCI referrer manifest in a layout, and crane push keeps the manifest's subject
-# (skopeo does not maintain the referrers fallback tag).
+# cosign attach cannot write a Sigstore bundle, so the bundle, with its Rekor entry, is the one layer of an OCI referrer
+# manifest in a layout, and crane push keeps the manifest's subject (skopeo does not maintain the referrers fallback
+# tag).
 # write_referrer_layout BUNDLE SUBJECT-MANIFEST-FILE DIGEST DIR
 write_referrer_layout() {
   local bundle=$1 subject=$2 digest=$3 dir=$4 type blobs layer manifest

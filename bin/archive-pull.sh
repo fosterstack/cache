@@ -1,18 +1,13 @@
 #!/usr/bin/env bash
-# Pull the archive from GHCR by the digest committed in build/archive.json, into a new directory
-# (REQ-ARCHIVE-001; rules 26, 27, 30, 44).
+# Pull the archive from GHCR by the digest committed in build/archive.json, into a new directory.
 #
 #   archive-pull.sh --pointer build/archive.json --out DIR [--digest sha256:<hex>]
 #
-# Runs before and outside the sealed call; melange and apko later see only the local directory (rules 38a, 38b).
-# Nothing is pulled by tag, nothing falls back to another source. The files are staged beside DIR, checked against
-# the pointer, and renamed to DIR only when every check passed: a failed or interrupted pull leaves nothing at DIR.
+# Nothing is pulled by tag. The files are staged beside DIR and renamed to DIR only when every check passed.
 # An existing DIR is refused.
 # Exit codes: 0 ok, 1 the artifact or a file did not match, 2 refused (bad input, a digest other than the committed
 # one).
 set -euo pipefail
-
-# ---- fixed locations (REQ-ARCHIVE-001-AC9), see archive-push.sh
 
 SELF=archive-pull.sh
 die() { echo "$SELF: $1" >&2; exit "${2:-2}"; }
