@@ -126,6 +126,7 @@ WantedBy=multi-user.target
 Save as `/etc/systemd/system/fscache.service`, then:
 
 ```sh
+pkill -x fscache    # fscache-fips for the FIPS build
 sudo systemctl daemon-reload
 sudo systemctl enable --now fscache
 systemctl status fscache

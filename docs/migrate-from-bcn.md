@@ -60,7 +60,7 @@ points at your Build Cache Node, change only the URL. The protocol is the same
 ```kotlin
 buildCache {
     remote<HttpBuildCache> {
-        url = uri("https://your-new-fosterstack-cache-url/")
+        url = uri("http://127.0.0.1:8080/")
         isPush = true
     }
 }
@@ -69,6 +69,9 @@ buildCache {
 **3. Check that it works.** Run the build twice:
 
 ```sh
+./gradlew clean build --build-cache
+rm -rf ~/.gradle/caches/build-cache-1
+./gradlew --stop
 ./gradlew clean build --build-cache
 ```
 
@@ -98,7 +101,7 @@ it. In its place:
 - **`/metrics`** serves Prometheus metrics. This repository includes a
   [Grafana dashboard](grafana-dashboard.json).
 - **Purging** means recreating the storage: `docker compose down -v && docker
-  compose up -d`, or deleting the volume claim on Kubernetes. See
+  compose up -d`. See
   [Resetting the cache](docker-deploy.md#resetting-the-cache).
 
 ### What you get

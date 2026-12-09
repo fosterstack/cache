@@ -1,7 +1,7 @@
 # Gradle setup
 
 FosterStack Cache implements Gradle's documented [`HttpBuildCache`][gradle-http]
-protocol: a plain `GET` and `PUT` of content-addressed entries over HTTP. The
+protocol: a plain `GET` and `PUT` over HTTP. The
 settings below are standard Gradle, pointed at your own server.
 
 [gradle-http]: https://docs.gradle.org/current/userguide/build_cache.html
@@ -144,7 +144,7 @@ notice. What the server answers to each request, and why: [server responses](ser
 
 ## 6. Check that it is used
 
-Run the build twice with `./gradlew build --build-cache`. On the second run, look
+Run the build twice with `./gradlew clean build --build-cache`. On the second run, look
 for `FROM-CACHE` next to tasks and the `X from cache` line in the summary. Not
 every task can be cached, so a low count is not necessarily a failure.
 
@@ -155,7 +155,7 @@ first:
 ```sh
 rm -rf ~/.gradle/caches/build-cache-1
 ./gradlew --stop
-./gradlew build --build-cache -i
+./gradlew clean build --build-cache -i
 ```
 
 Or set `buildCache { local { isEnabled = false } }` for the test.
@@ -177,7 +177,7 @@ not stored:
 
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' -u gradle:wrong-password \
-  http://cache.example.com:8080/some-key
+  http://cache.example.com:8080/some-key    # must print 401
 ```
 
 Gradle may suggest enabling the "configuration cache". That is a different,

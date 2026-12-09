@@ -32,7 +32,7 @@ systemProp.https.proxyPassword=your-proxy-password
 
 # Hosts that skip the proxy. Add the cache's host name to go straight to it.
 # The name really is http: Java uses it for https too.
-systemProp.http.nonProxyHosts=cache.example.com|localhost
+systemProp.http.nonProxyHosts=localhost
 ```
 
 The proxy settings are separate from the cache login in
@@ -56,7 +56,7 @@ covers the cache:
       <username>your-proxy-user</username>
       <password>your-proxy-password</password>
       <!-- Add the cache's host name to go straight to it. -->
-      <nonProxyHosts>cache.example.com|localhost</nonProxyHosts>
+      <nonProxyHosts>localhost</nonProxyHosts>
     </proxy>
   </proxies>
 </settings>
