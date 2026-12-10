@@ -222,16 +222,25 @@ TOOLS = {"melange": "chainguard-dev/melange", "apko": "chainguard-dev/apko"}
 ARCHES = ("amd64", "arm64")
 def die(msg):
     print("install-build-tools: " + msg); sys.exit(1)
+LABEL = re.compile(r"^\s*([a-z0-9]+)-([a-z0-9]+)\)\s")
+def blocks(lines):   # {(tool, arch): (first, last)}: a label line and its continuation lines up to the one ending in ;;
+    out = {}
+    for n, ln in enumerate(lines):
+        lab = LABEL.match(ln)
+        if not lab or lab.group(1) not in TOOLS: continue
+        last = n
+        while not lines[last].rstrip().endswith(";;"): last += 1
+        out[(lab.group(1), lab.group(2))] = (n, last)
+    return out
 def struct(path):
     text = open(path).read(); lines = text.split("\n"); seen = {}; vers = {}
-    for n, ln in enumerate(lines, 1):
-        if not DL.search(ln):
-            continue
-        lab = re.match(r"^\s*([a-z0-9]+)-([a-z0-9]+)\)\s", ln)
-        if not lab or lab.group(1) not in TOOLS or lab.group(2) not in ARCHES:
-            die("line %d downloads outside a tool-arch branch: %s" % (n, ln.strip()))
-        tool, arch = lab.groups()
-        links = re.findall(r"https?://[^\s'\"]+", ln)
+    inside = set()
+    for (tool, arch), (a, b) in sorted(blocks(lines).items()):
+        if arch not in ARCHES: continue
+        inside.update(range(a, b + 1))
+        block = " ".join(l.strip() for l in lines[a:b + 1]); n = a + 1
+        if not DL.search(block): continue
+        links = re.findall(r"https?://[^\s'\"]+", block)
         if len(links) != 1:
             die("line %d (%s-%s) must carry exactly one release address, found %d" % (n, tool, arch, len(links)))
         link = links[0]
@@ -245,40 +254,42 @@ def struct(path):
             die("line %d: %s downloads from %s, not %s" % (n, tool, repo, TOOLS[tool]))
         if asset != "%s_%s_linux_%s.tar.gz" % (tool, ver, arch):
             die("line %d (%s-%s): the asset %s does not match the version v%s of its address" % (n, tool, arch, asset, ver))
-        p = re.search(r"\bpinned\s+(\S+?)(?:\s+([0-9a-f]{64}))?\s*;", ln)
+        p = re.match(r"^\s*[a-z0-9]+-[a-z0-9]+\)\s+pinned\s+(\S+)(?:\s+([0-9a-f]{64}))?\s*$", lines[a])
         if not p or not p.group(2):
-            die("line %d (%s-%s): no sha256 is verified on the download line (pinned <version> <sha256>)" % (n, tool, arch))
+            die("line %d (%s-%s): no sha256 is verified on the pin line (pinned <version> <sha256>)" % (n, tool, arch))
         if p.group(1) != ver:
             die("line %d (%s-%s): the checksum is pinned for version %s but the address downloads v%s: the versions do not match" % (n, tool, arch, p.group(1), ver))
-        if (tool, arch) in seen:
-            die("%s-%s has two download lines (%d and %d)" % (tool, arch, seen[(tool, arch)], n))
         seen[(tool, arch)] = n
         if vers.setdefault(tool, ver) != ver:
             die("%s is pinned at two versions (%s and %s)" % (tool, vers[tool], ver))
         if text.count(p.group(2)) != 1:
-            die("the sha256 of %s-%s appears %d times: it must be written once, on its download line" % (tool, arch, text.count(p.group(2))))
+            die("the sha256 of %s-%s appears %d times: it must be written once, on its pin line" % (tool, arch, text.count(p.group(2))))
+    for n, ln in enumerate(lines):
+        if n in inside: continue
+        if DL.search(ln):
+            die("line %d downloads outside a tool-arch branch: %s" % (n + 1, ln.strip()))
     missing = sorted("%s-%s" % (t, a) for t in TOOLS for a in ARCHES if (t, a) not in seen)
     if missing:
         die("missing a download line for: " + ", ".join(missing))
-    for n, ln in enumerate(lines, 1):
-        if n in seen.values():
+    for n, ln in enumerate(lines):
+        if n in inside:
             continue
         if re.search(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])", ln):
-            die("line %d holds a sha256 outside the download lines (a second source that could drift)" % n)
+            die("line %d holds a sha256 outside the download lines (a second source that could drift)" % (n + 1))
         for tool, ver in sorted(vers.items()):
             if ver in ln:
-                die("line %d repeats the %s version %s outside its download lines (a second source that could drift)" % (n, tool, ver))
+                die("line %d repeats the %s version %s outside its download lines (a second source that could drift)" % (n + 1, tool, ver))
         if re.search(r"\bpinned\s+\S", ln) and not ln.lstrip().startswith("#"):
-            die("line %d calls pinned outside a download line" % n)
+            die("line %d calls pinned outside a download line" % (n + 1))
     print("ok: " + ", ".join("%s v%s" % kv for kv in sorted(vers.items())))
 def mutate(src, out, kind):
     lines = open(src).read().split("\n")
     def edit(label, rx, rep):
-        for i, ln in enumerate(lines):
-            if re.match(r"^\s*%s\)" % re.escape(label), ln):
-                new, k = re.subn(rx, rep, ln, count=1)
-                if k == 1:
-                    lines[i] = new; return
+        a, b = blocks(lines)[tuple(label.split("-"))]
+        for i in range(a, b + 1):
+            new, k = re.subn(rx, rep, lines[i], count=1)
+            if k == 1:
+                lines[i] = new; return
         print("mutant %s did not apply" % kind); sys.exit(3)
     if kind == "variable":
         edit("melange-amd64", r"/download/v[^/]+/", "/download/v$ver/")
@@ -289,10 +300,8 @@ def mutate(src, out, kind):
     elif kind == "nosum":
         edit("melange-arm64", r"\s+[0-9a-f]{64}", "")
     elif kind == "noline":
-        idx = [i for i, ln in enumerate(lines) if re.match(r"^\s*apko-amd64\)", ln)]
-        if len(idx) != 1:
-            print("mutant noline did not apply"); sys.exit(3)
-        del lines[idx[0]]
+        a, b = blocks(lines)[("apko", "amd64")]
+        del lines[a:b + 1]
     elif kind == "table":
         m = re.search(r"/download/v(\d+\.\d+\.\d+)/apko_", "\n".join(lines))
         if not m:
@@ -1026,5 +1035,55 @@ t "REQ-IMAGE-001-AC9" "the two spellers (build-apk-helper.py, build-archives.py)
 write the same apk version for the same input, rc and snapshot cases alike" cross_spelling
 
 # ---- end verbatim sections ----
+# ===== install-build-tools.sh against stand-in curl, uname and tar: only sha256sum is needed; the sha256 is compared before anything is unpacked ==
+ib="$work/ib"; mkdir -p "$ib/bin" "$ib/fx/melange_0.61.2_linux_amd64"
+printf '#!/bin/sh\necho melange\n' > "$ib/fx/melange_0.61.2_linux_amd64/melange"
+tar -czf "$ib/fx/melange_0.61.2_linux_amd64.tar.gz" -C "$ib/fx" melange_0.61.2_linux_amd64
+ib_sum=$(sha256sum "$ib/fx/melange_0.61.2_linux_amd64.tar.gz" | cut -d' ' -f1)
+ib_pin=$(sed -n 's/^  melange-amd64) pinned [0-9.]* \([0-9a-f]*\)$/\1/p' "$IT")
+sed "s/$ib_pin/$ib_sum/" "$IT" > "$ib/install.sh"
+cat > "$ib/bin/curl" <<'STUB'
+#!/bin/bash
+[ -z "${IB_CURL_FAIL:-}" ] || exit 22
+while [ $# -gt 0 ]; do case $1 in -o) out=$2; shift 2;; *) shift;; esac; done
+if [ -n "${IB_BOGUS:-}" ]; then printf bogus > "$out"; else cp "$IB_FIXTURE" "$out"; fi
+STUB
+printf '#!/bin/sh\ncase "$1" in -m) echo "${FAKE_UNAME:-x86_64}";; *) echo "${FAKE_OS:-Linux}";; esac\n' > "$ib/bin/uname"
+printf '#!/bin/sh\necho "$*" >> "%s/tarlog"\nexec %s "$@"\n' "$ib" "$(command -v tar)" > "$ib/bin/tar"
+chmod +x "$ib/bin/curl" "$ib/bin/uname" "$ib/bin/tar"
+for tool in bash env mktemp rm cut mkdir find head install gzip sha256sum cp; do ln -s "$(command -v $tool)" "$ib/bin/$tool"; done
+ib_n=0
+ib_run() {   # ib_run TOOL [VAR=val]...: the installer with only the stand-ins and the tools above on PATH; sets ib_rc, ib_out, ib_dest, ib_tmp
+  local tool=$1; shift
+  ib_n=$((ib_n + 1)); ib_dest="$ib/dest$ib_n"; ib_tmp="$ib/tmp$ib_n"; mkdir "$ib_tmp"; : > "$ib/tarlog"
+  ib_out=$(env -i PATH="$ib/bin" TMPDIR="$ib_tmp" IB_FIXTURE="$ib/fx/melange_0.61.2_linux_amd64.tar.gz" "$@" \
+    bash "$ib/install.sh" "$tool" "$ib_dest" 2>&1); ib_rc=$?
+}
+ib_clean() { [ -z "$(ls -A "$ib_tmp")" ]; }
+ib_empty() { [ -z "$(ls -A "$ib_dest" 2>/dev/null)" ]; }
+ib_untouched() { [ ! -s "$ib/tarlog" ] && ib_empty && ib_clean; }
+ib_run melange
+t "rule 16" "install-build-tools: with sha256sum and no shasum on PATH it installs the tool and exits 0" test "$ib_rc" = 0 -a -x "$ib_dest/melange"
+t "rule 16" "install-build-tools: the temp dir is removed after an install" ib_clean
+ib_run melange IB_BOGUS=1
+t "rule 16" "install-build-tools: a download that is not the pin exits 1, naming sha256" bash -c "[ $ib_rc = 1 ] && grep -q 'sha256 mismatch' <<< '$ib_out'"
+t "rule 16" "install-build-tools: on a mismatch nothing was unpacked, the destination holds nothing and the temp dir is gone" ib_untouched
+ib_run melange IB_CURL_FAIL=1
+t "rule 16" "install-build-tools: a failed download exits 1" [ "$ib_rc" = 1 ]
+t "rule 16" "install-build-tools: a failed download leaves nothing on the destination and no temp dir" ib_untouched
+ib_run melange FAKE_UNAME=riscv64
+t "rule 16" "install-build-tools: an unsupported architecture exits 2" [ "$ib_rc" = 2 ]
+ib_run melange FAKE_OS=Darwin
+t "rule 16" "install-build-tools: an unsupported operating system exits 2" [ "$ib_rc" = 2 ]
+ib_run bogus
+t "rule 16" "install-build-tools: an unknown tool exits 2" [ "$ib_rc" = 2 ]
+mkdir "$ib/failrm"; printf '#!/bin/sh\nexit 1\n' > "$ib/failrm/rm"; chmod +x "$ib/failrm/rm"
+ib_run melange PATH="$ib/failrm:$ib/bin"
+t "rule 40" "install-build-tools: a good install whose cleanup (rm) fails still exits 0" test "$ib_rc" = 0 -a -x "$ib_dest/melange"
+ib_run melange IB_BOGUS=1 PATH="$ib/failrm:$ib/bin"
+t "rule 40" "install-build-tools: a sha256 mismatch whose cleanup (rm) fails still exits 1" test "$ib_rc" = 1
+ib_out=$(env -i PATH="$ib/bin" bash "$ib/install.sh" melange "$ib/x" extra 2>&1); ib_rc=$?
+t "rule 16" "install-build-tools: a third argument exits 2" [ "$ib_rc" = 2 ]
+
 echo "build-helpers-test: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

@@ -164,10 +164,6 @@ passed REQ-FIPS-001-AC1 "fscache-fips"
   fail "fips build posture is '$note_fips', want the validated-module line, exactly, with fips140 true"
 [ "$note_std" = "false|off|end" ] ||
   fail "standard build reports '$note_std', want fips140 false and the note off, exactly"
-case "$note_forced" in
-  *"validated module"*|*cert*)
-    fail "forced-standard build claims the validated module or a certificate: '$note_forced'" ;;
-esac
 [ "$note_forced" = "true|active (fips140 mode forced at runtime; not the validated-module build)|end" ] ||
   fail "forced-standard posture is '$note_forced', want the mode-forced line, exactly, with fips140 true"
 passed REQ-FIPS-002-AC1 "fscache-fips, fscache, fscache with GODEBUG=fips140=on"

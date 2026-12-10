@@ -685,6 +685,7 @@ afail "FIPS-002-AC1 the standard note off plus a trailing newline fails" "standa
   FAKE_STD_NOTE=$'off\n' -- "${ART[@]}"
 afail "FIPS-002-AC1 the standard default reporting active fails" "standard" FAKE_STD_NOTE='active (x)' -- "${ART[@]}"
 afail "FIPS-001-AC2 the forced-standard build claiming the validated module fails" "forced" FAKE_FORCED_NOTE='active (Go validated module v1.0.0, CMVP cert #5247)' -- "${ART[@]}"
+afail "FIPS-001-AC2 the forced-standard build claiming a certificate fails" "forced" FAKE_FORCED_NOTE='active (fips140 mode forced at runtime; cert #5247)' -- "${ART[@]}"
 afail "FIPS-002-AC1 the forced-standard build reporting off (not its true state) fails" "forced" FAKE_FORCED_NOTE=off -- "${ART[@]}"
 for nsrc in 1 2 125 128; do
   arun FAKE_NOSHELL_RC=$nsrc -- "${ART[@]}"
