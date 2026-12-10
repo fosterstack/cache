@@ -39,8 +39,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # Runner lists read 2026-12-09, Cached Tools, Go 1.25.14, 1.26.11, 1.27.4: ubuntu-24.04
-      # image 20261129.29.1 and ubuntu-24.04-arm image 20261129.199.1. go.mod names 1.27.5, which they lack: setup-go fetches it.
+      # Read 2026-12-10: ubuntu-24.04 image 20261129.29.1 lists Cached Tools Go 1.25.14, 1.26.11, 1.27.4;
+      # ubuntu-24.04-arm image 20261129.199.1 lists none. go.mod names 1.27.5: setup-go fetches it.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
