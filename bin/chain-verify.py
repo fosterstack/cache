@@ -1007,7 +1007,7 @@ def provenance_statement(pol, obj, byproducts):
                 "buildType": "https://github.com/%s/release-chain/v0.3.0" % repo,
                 "externalParameters": {"ref": ref, "workflow": "https://github.com/" + caller},
                 "internalParameters": {},
-                "resolvedDependencies": [{"uri": "git+https://github.com/%s@%s" % (repo, ref),
+                "resolvedDependencies": [{"uri": "git+https://github.com/%s@refs/tags/%s" % (repo, pol["tag"]),
                     "digest": {"gitCommit": commit}}],
             },
             "runDetails": {"builder": {"id": "%s/.github/workflows/release.yml@%s" % (site, ref)},
