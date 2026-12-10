@@ -1083,10 +1083,6 @@ def rekor_entry_check(item, digest_hex, sig, pub_pem):
     return rekor_entry_why(item, "hashedrekord", spec_why)
 
 
-# accepts: exactly one PEM public key block ending in a newline; refuses: text around it, a missing final newline
-RELEASE_PUB_PEM = re.compile(r"-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=\n]+-----END PUBLIC KEY-----\n")
-
-
 def release_pub_pem(pub_path):
     """The public key file as bytes when it is exactly one PEM public key block and nothing else, else None."""
     try:
@@ -1094,7 +1090,7 @@ def release_pub_pem(pub_path):
             text = f.read()
     except (OSError, ValueError):
         return None
-    return text.encode() if RELEASE_PUB_PEM.fullmatch(text) else None
+    return text.encode() if ONE_PUBLIC_KEY_PEM.fullmatch(text) else None
 
 
 def cmd_bundle_check(a):
