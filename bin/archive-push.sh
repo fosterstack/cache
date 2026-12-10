@@ -3,13 +3,9 @@
 #
 #   archive-push.sh --dir DIR
 #
-# One layer per regular file. Prints the artifact digest (sha256:<hex>) and nothing else on stdout. Only the refresh
-# job calls it, with the registry login it already holds, which skopeo finds itself.
+# One layer per regular file. Prints the artifact digest (sha256:<hex>) and nothing else on stdout.
 # Exit codes: 0 ok, 1 the push failed or skopeo wrote another digest than the one computed, 2 refused (bad input).
 set -euo pipefail
-
-# Every tool is called by its fixed path, so the caller's PATH cannot change what runs; bin/archive-test.sh runs a
-# copy of this file with those paths swapped for test doubles.
 
 SELF=archive-push.sh
 die() { echo "$SELF: $1" >&2; exit "${2:-2}"; }

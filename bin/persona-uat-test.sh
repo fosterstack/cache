@@ -1824,6 +1824,8 @@ def doc_needs(texts):
                 continue
             elif w[0] == "create" and w[1:3] == ["secret", "tls"]:      # docs/kubernetes.md: the TLS secret the server mounts; the Secret create the Role already grants
                 needs |= {("", "secrets", v) for v in ("get", "create", "patch")}
+            elif w[0] == "create" and w[1:3] == ["secret", "generic"]:
+                needs |= {("", "secrets", "create")}
             elif w[0] == "scale":
                 needs |= {("apps", "deployments/scale", v) for v in ("get", "update", "patch")} | {("apps", "deployments", "get")}
             elif w[0] == "delete" and w[1] in ("pvc", "persistentvolumeclaim"):
