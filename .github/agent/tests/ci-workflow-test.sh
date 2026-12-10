@@ -913,7 +913,8 @@ def check_a_gone(d, base):   # steps that only compiled, built for CodeQL, check
     if len(pins) != 1 or "Gradle wrapper" not in pins[0].get("name", ""):
         fail("test_pin_plain_forms.py (it proves the Gradle wrapper jar and sum are checked) runs in %d steps, "
              "want one whose name says Gradle wrapper" % len(pins))
-    if job(d, "candidate").get("name", "candidate") != "candidate": fail("the job candidate's check name is not candidate")
+    if job(d, "candidate").get("name", "candidate") != "candidate":
+        fail("the job candidate's check name is not candidate")
     dl = [s_ for s_ in cand if str(s_.get("uses", "")).startswith("actions/download-artifact@")]
     if len(dl) != 1: fail("candidate has %d download-artifact steps, want one" % len(dl))
     w = dl[0].get("with") or {}

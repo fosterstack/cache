@@ -101,7 +101,8 @@ res("codeql.yml" not in wf, "AC1: codeql.yml is gone (its job is a step of ci)")
 
 # the job candidate keeps its check name, runs on push, and is skipped for a push with no new commit
 cand = wf["ci.yml"]["jobs"]["candidate"]
-res(cand.get("name", "candidate") == "candidate", "AC1: ci.yml candidate's check name is candidate (%r)" % cand.get("name", "candidate"))
+cand_name = cand.get("name", "candidate")
+res(cand_name == "candidate", "AC1: ci.yml candidate's check name is candidate (%r)" % cand_name)
 res(cond("ci.yml", "candidate") == "github.ref_name != 'main'",
     "AC1: ci.yml candidate has the job-level if that skips main alone (%r)" % cond("ci.yml", "candidate"))
 res(runs_on(cand.get("if"), "push") and "push" in triggers(wf["ci.yml"]) and (not runs_on(cand.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"])), "AC1: ci.yml candidate runs on push and not on pull_request")

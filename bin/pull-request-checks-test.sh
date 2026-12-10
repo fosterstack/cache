@@ -178,7 +178,7 @@ def judge_ac1(wfs):
         bad.append("the job ci does not have the check names ci (amd64) and ci (arm64)")
     if "codeql.yml" in wfs:
         bad.append("codeql.yml exists: its job is a step of ci")
-    if wfs["ci.yml"]["jobs"].get("candidate", {}).get("name", "candidate") != "candidate":
+    if wfs["ci.yml"]["jobs"]["candidate"].get("name", "candidate") != "candidate":
         bad.append("the check name of the job candidate is not candidate")
     # the checks that left the pull request still run on push to main (and so on the exact tagged commit)
     for f in ("ci.yml",):
