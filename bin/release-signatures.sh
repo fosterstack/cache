@@ -68,7 +68,9 @@ python3 -I -B bin/vex-forms.py --openvex .vex/fosterstack-cache.openvex.json \
   --images "$out/release-metadata/vex-images.json" --version "$RELEASE_TAG" --out-dir "$out/release-metadata"
 baseline=$(python3 -I -B bin/release-metadata.py baseline --tag "$RELEASE_TAG")
 tag_object=$(git cat-file tag "$RELEASE_TAG" 2> /dev/null) || tag_object=""
-reason=$(printf '%s\n' "$tag_object" | sed -n '1,/^$/!{p;q}')
+reason=$tag_object$'\n\n'
+reason=${reason#*$'\n\n'}
+reason=${reason%%$'\n'*}
 [[ $reason == *[![:space:]]* ]] || { echo "release-signatures: the release tag $RELEASE_TAG has no annotated message" \
   "to take the manifest's reason from" >&2; exit 1; }
 published_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
