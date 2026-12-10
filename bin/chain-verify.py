@@ -1709,12 +1709,10 @@ def _sr_layout(stage, rec_dir, name):
     fname = locals_[0]
     if fname.startswith("snapshot-"):
         refuse(stage, "snapshot record: %s/%s is a snapshot step's file name" % (name, fname))
-    # accepts: build-collection.local.json; refuses: Build-collection.local.json, collection.local.json
-    m = re.fullmatch(r"([a-z][a-z0-9-]*)-collection\.local\.json", fname)
-    if not m or m.group(1) not in steps:
+    if fname not in {s + "-collection.local.json" for s in steps}:
         refuse(stage, "step: %s/%s is not a record of the %s stage (%s-collection.local.json)" % (name, fname, stage,
             " or ".join(steps)))
-    step = m.group(1)
+    step = fname[:-len("-collection.local.json")]
     for n in names:
         if n != fname and n not in SR_DATA:
             refuse(stage, "record: %s holds %s, which is neither the record (%s) nor a data file (%s)" % (name, n,
