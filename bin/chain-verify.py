@@ -790,31 +790,24 @@ def check_rekor(pol, stage, rekor_path, payload, sig, key_der):
     refuse(stage, first)
 
 
-def typed_subjects(stage, stmt):
-    """The statement's subjects, each {name: string, digest: {algorithm: string}}; anything else is a refusal naming
-    the subject,
-    never a traceback (REQ-CHAIN-003-AC1, 001-AC2)."""
-    subs = stmt.get("subject")
-    if not isinstance(subs, list):
-        refuse(stage, "the record's subjects are malformed (subject is not a list)")
-    for s in subs:
-        ok = isinstance(s, dict) and isinstance(s.get("name"), str) and isinstance(s.get("digest"), dict) \
-            and all(isinstance(k, str) and isinstance(v, str) for k, v in s["digest"].items())
-        if not ok:
-            refuse(stage, "the record's subjects are malformed (a subject is {name: string, digest: {algorithm: "
-                          "string}}, got %s)" % json.dumps(s)[:120])
-    return subs
-
-
 def product_digest(subs):
     """The sha256 of the one product subject file:digests.json, or None when there is not exactly one."""
     hits = [s for s in subs if s["name"] == PRODUCT]
     return hits[0]["digest"].get("sha256") if len(hits) == 1 else None
 
 
+def check_product(stage, stmt, name, have, missing_text, differs_text):
+    """The statement holds exactly one subject `name` and its sha256 is `have`; `missing_text` takes the count."""
+    hits = [x for x in stmt["subject"] if x["name"] == name]
+    if len(hits) != 1:
+        refuse(stage, missing_text % len(hits))
+    if hits[0]["digest"].get("sha256") != have:
+        refuse(stage, differs_text)
+
+
 def digest_compare(stage_prev, stmt, d_bytes, d_obj):
     """Compare the given digest list with the record's subjects (provenance) or its product subject (collection)."""
-    subs = typed_subjects(stage_prev, stmt)
+    subs = stmt["subject"]
     if stmt.get("predicateType") == PROV:
         got = {s["name"]: "sha256:" + str(s["digest"].get("sha256")) for s in subs}
         if len(got) != len(subs) or got != d_obj:
@@ -905,12 +898,9 @@ def cmd_bind_items(a):
     have = _sha256_bytes_of(a.items, "build", "items.json")
     with tempfile.TemporaryDirectory() as tmp:
         stmt, _payload, dsse = verify_record(pol, "build", a.record, tmp)
-    hits = [s for s in typed_subjects("build", stmt) if s["name"] == ITEMS_PRODUCT]
-    if len(hits) != 1:
-        refuse("build", "items.json: Build's record holds %d product subjects named file:items.json, exactly one "
-                        "is required" % len(hits))
-    if hits[0]["digest"].get("sha256") != have:
-        refuse("build", "digest: items.json is not the file Build's record holds")
+    check_product("build", stmt, ITEMS_PRODUCT, have,
+                  "items.json: Build's record holds %d product subjects named file:items.json, exactly one is required",
+                  "digest: items.json is not the file Build's record holds")
     print("ok")
 
 
@@ -934,12 +924,9 @@ def cmd_bind_check(a):
     if step != "scanners":
         refuse("build", "the record is the record of step %r, not scanners (a product is bound only to the record of "
                         "the step that made it)" % step)
-    hits = [x for x in typed_subjects("build", stmt) if x["name"] == PRODUCT_PREFIX + a.product]
-    if len(hits) != 1:
-        refuse("build", "%s: the scanners record holds %d product subjects named file:%s, exactly one is required"
-                        % (a.product, len(hits), a.product))
-    if hits[0]["digest"].get("sha256") != have:
-        refuse("build", "digest: %s is not the file the scanners record holds" % a.product)
+    check_product("build", stmt, PRODUCT_PREFIX + a.product, have,
+                  "%s: the scanners record holds %%d product subjects named file:%s, exactly one is required"
+                  % (a.product, a.product), "digest: %s is not the file the scanners record holds" % a.product)
     print("ok")
 
 
@@ -983,7 +970,7 @@ def check_build_record(a):
     with tempfile.TemporaryDirectory() as tmp:
         stmt, payload, dsse = verify_record(pol, "build", a.build_record, tmp)
     digests = parse_digest_bytes(d_bytes)     # the format before the attestation: a hand-made list is refused as one
-    if product_digest(typed_subjects("sign", stmt)) != hashlib.sha256(d_bytes).hexdigest():
+    if product_digest(stmt["subject"]) != hashlib.sha256(d_bytes).hexdigest():
         refuse("sign", "digest list differs from the digests Build attested (its digest does not match the "
                        "record's product subject)")
     return pol, digests, stmt
@@ -1001,13 +988,10 @@ def sbom_byproducts(stmt, items_path):
             raw = f.read()
     except OSError:
         refuse("sign", "the --items file is missing or unreadable: the provenance names the SBOMs listed there")
-    hits = [x for x in typed_subjects("sign", stmt) if x["name"] == ITEMS_PRODUCT]
-    if len(hits) != 1:
-        refuse("sign", "--items: Build's record holds %d product subjects named file:items.json, exactly one is "
-               "required" % len(hits))
-    if hits[0]["digest"].get("sha256") != hashlib.sha256(raw).hexdigest():
-        refuse("sign", "the --items file is not the file Build's record holds (its sha256 differs from the record's "
-               "product subject)")
+    check_product("sign", stmt, ITEMS_PRODUCT, hashlib.sha256(raw).hexdigest(),
+                  "--items: Build's record holds %d product subjects named file:items.json, exactly one is required",
+                  "the --items file is not the file Build's record holds (its sha256 differs from the record's "
+                  "product subject)")
     try:
         items = strict_json(raw)
     except ValueError as ex:
@@ -1840,7 +1824,8 @@ def sr_check_record(stage, rec_dir, name, art_dir, commit, ref):
     """Checks one record directory; returns (step, payload bytes, [data file names])."""
     names, fname, step = _sr_layout(stage, rec_dir, name)
     payload, stmt = _sr_statement(stage, rec_dir, name, fname, step, ref)
-    subs = typed_subjects(stage, stmt)
+    check_subjects(stage, stmt)
+    subs = stmt["subject"]
     commits = [x["name"][len(GIT_COMMIT_PREFIX):] for x in subs if x["name"].startswith(GIT_COMMIT_PREFIX)]
     if commits != [commit]:
         refuse(stage, "commit: the record's git commit %s is not the run's commit %s" % (", ".join(commits)
