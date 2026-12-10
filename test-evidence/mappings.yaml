@@ -751,6 +751,12 @@ mappings:
   - ac: REQ-CHAIN-004-AC13
     evidence:
       - { type: shell-test, ref: "bin/chain-bind-test.sh" }
+  - ac: REQ-CHAIN-004-AC17
+    evidence:
+      - { type: shell-test, ref: "bin/archive-test.sh" }
+  - ac: REQ-CHAIN-004-AC18
+    evidence:
+      - { type: shell-test, ref: "bin/archive-test.sh" }
   - ac: REQ-CHAIN-004-AC20
     evidence:
       - { type: shell-test, ref: "bin/chain-release-metadata-test.sh" }
@@ -1152,6 +1158,7 @@ mappings:
   - ac: REQ-REFRESH-001-AC35
     evidence:
       - { type: shell-test, ref: "bin/refresh-test.sh" }
+      - { type: shell-test, ref: "bin/archive-test.sh" }
   - ac: REQ-REFRESH-001-AC36
     evidence:
       - { type: shell-test, ref: "bin/refresh-test.sh" }
