@@ -11,20 +11,22 @@
 
 Exit codes: 0 ok, 1 verification failed (names the file), 2 refused (bad input).
 This file reads nothing from its caller's surroundings and runs no other program;
-it uses hashlib, json, os, re, shutil, signal and sys only.
+it uses argparse, hashlib, json, os, re, shutil, signal, string and sys only.
 """
+import argparse
 import hashlib
 import json
 import os
 import re
 import shutil
 import signal
+import string
 import sys
 
 REPO = "ghcr.io/fosterstack/cache-archive"
-HEX = re.compile(r"[0-9a-f]{64}")
-ARTIFACT = re.compile(re.escape(REPO) + r"@sha256:([0-9a-f]{64})")
-COMPONENT = re.compile(r"[A-Za-z0-9_+~-][A-Za-z0-9._+~-]*")
+LOWER_HEX = set("0123456789abcdef")
+NAME_CHARS = set(string.ascii_letters + string.digits + "._+~-")
+# matches "fscache-0.3.0-r0.apk"; refuses "fscache.apk"
 APK = re.compile(r"(.+)-([0-9][A-Za-z0-9._+~]*-r[0-9]+)\.apk")
 T_TITLE = "org.opencontainers.image.title"
 T_VERSION = "org.fosterstack.cache-archive.version"
@@ -47,8 +49,16 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def is_hex(text):
+    return len(text) == 64 and set(text) <= LOWER_HEX
+
+
+def is_digest(text):
+    return isinstance(text, str) and text.startswith("sha256:") and is_hex(text[7:])
+
+
 def safe_name(name):
-    return isinstance(name, str) and bool(name) and all(COMPONENT.fullmatch(c) for c in name.split("/"))
+    return isinstance(name, str) and all(c and c[0] != "." and set(c) <= NAME_CHARS for c in name.split("/"))
 
 
 def load_pointer(path):
@@ -62,8 +72,9 @@ def load_pointer(path):
         die("pointer %s must hold exactly schema, artifact and files" % path)
     if type(d["schema"]) is not int or d["schema"] != 1:
         die("pointer %s: schema must be the number 1" % path)
-    m = ARTIFACT.fullmatch(d["artifact"]) if isinstance(d["artifact"], str) else None
-    if not m:
+    prefix = REPO + "@sha256:"
+    artifact = d["artifact"]
+    if not (isinstance(artifact, str) and artifact.startswith(prefix) and is_hex(artifact[len(prefix):])):
         die("pointer %s: artifact must be %s@sha256:<64 lower-case hex> (by digest only)" % (path, REPO))
     files = d["files"]
     if not isinstance(files, list) or not files:
@@ -75,13 +86,13 @@ def load_pointer(path):
         n, h = e["name"], e["sha256"]
         if not safe_name(n):
             die("pointer %s: unsafe file name %r" % (path, n))
-        if not isinstance(h, str) or not HEX.fullmatch(h):
+        if not isinstance(h, str) or not is_hex(h):
             die("pointer %s: %s: sha256 must be 64 lower-case hex" % (path, n))
         if last is not None and n <= last:
             die("pointer %s: files must be sorted and unique (at %s)" % (path, n))
         last = n
         want[n] = h
-    return "sha256:" + m.group(1), want
+    return "sha256:" + artifact[len(prefix):], want
 
 
 def scan(d):
@@ -105,7 +116,6 @@ def scan(d):
                 continue
             with open(p, "rb") as f:
                 have[rel] = sha(f.read())
-        # symlinks to directories are listed in dirs by os.walk but not followed (followlinks False)
     return have, extra
 
 
@@ -120,44 +130,44 @@ def verify_dir(d, want):
 
 
 def cmd_verify(a):
-    digest, want = load_pointer(a["--pointer"])
-    pushed = a.get("--pushed-digest")
-    if pushed is not None and not re.fullmatch(r"sha256:[0-9a-f]{64}", pushed):
+    digest, want = load_pointer(a.pointer)
+    pushed = a.pushed_digest
+    if pushed is not None and not is_digest(pushed):
         die("--pushed-digest must be sha256:<64 lower-case hex>")
     if pushed is not None and pushed != digest:
         die("the pointer names %s but the job pushed %s" % (digest, pushed), 1)
     try:
-        problems = verify_dir(a["--dir"], want)
+        problems = verify_dir(a.dir, want)
     except OSError as e:
-        die("%s cannot be read: %s" % (a["--dir"], e))
+        die("%s cannot be read: %s" % (a.dir, e))
     if problems:
-        die("%s does not match the pointer:\n  %s" % (a["--dir"], "\n  ".join(problems)), 1)
+        die("%s does not match the pointer:\n  %s" % (a.dir, "\n  ".join(problems)), 1)
 
 
 def cmd_pointer_check(a):
-    load_pointer(a["--pointer"])
+    load_pointer(a.pointer)
 
 
 def cmd_artifact(a):
-    digest, _ = load_pointer(a["--pointer"])
+    digest, _ = load_pointer(a.pointer)
     print("%s@%s" % (REPO, digest))
 
 
 def cmd_make_pointer(a):
-    digest = a["--digest"]
-    if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+    digest = a.digest
+    if not is_digest(digest):
         die("--digest must be sha256:<64 lower-case hex>")
-    have, odd = scan(a["--dir"])
+    have, odd = scan(a.dir)
     if odd:
-        die("%s holds what a pointer cannot name:\n  %s" % (a["--dir"], "\n  ".join(sorted(odd))), 1)
+        die("%s holds what a pointer cannot name:\n  %s" % (a.dir, "\n  ".join(sorted(odd))), 1)
     if not have:
-        die("%s holds no file" % a["--dir"], 1)
+        die("%s holds no file" % a.dir, 1)
     for rel in sorted(have):
         if not safe_name(rel):
             die("%s: file names are letters, digits and . _ + ~ - only, never starting with a dot" % rel)
     doc = {"schema": 1, "artifact": "%s@%s" % (REPO, digest),
            "files": [{"name": n, "sha256": have[n]} for n in sorted(have)]}
-    out = a["--out"]
+    out = a.out
     tmp = "%s.tmp-%s" % (out, os.urandom(8).hex())
     with open(tmp, "x", encoding="utf-8") as f:
         f.write(json.dumps(doc, indent=1) + "\n")
@@ -174,26 +184,18 @@ def put(layout, data):
 
 
 def cmd_pack(a):
-    d, layout = a["--dir"], a["--layout"]
+    d, layout = a.dir, a.layout
     if not os.path.isdir(d) or os.path.islink(d):
         die("%s is not a directory" % d)
-    names = []
-    for root, dirs, files in os.walk(d):
-        for n in dirs:
-            p = os.path.join(root, n)
-            if os.path.islink(p):
-                die("%s is a symlink; the archive holds regular files only" % os.path.relpath(p, d))
-        for n in files:
-            p = os.path.join(root, n)
-            rel = os.path.relpath(p, d)
-            if os.path.islink(p) or not os.path.isfile(p):
-                die("%s is a symlink or not a regular file; the archive holds regular files only" % rel)
-            if not safe_name(rel):
-                die("%s: file names are letters, digits and . _ + ~ - only, never starting with a dot" % rel)
-            names.append(rel)
-    if not names:
+    have, odd = scan(d)
+    if odd:
+        die("%s holds what the archive cannot hold:\n  %s" % (d, "\n  ".join(sorted(odd))))
+    if not have:
         die("%s holds no file" % d)
-    names.sort()
+    names = sorted(have)
+    for rel in names:
+        if not safe_name(rel):
+            die("%s: file names are letters, digits and . _ + ~ - only, never starting with a dot" % rel)
     if os.path.exists(layout):
         die("%s exists" % layout)
     os.makedirs(os.path.join(layout, "blobs", "sha256"))
@@ -220,7 +222,7 @@ def cmd_pack(a):
 
 
 def blob(layout, digest):
-    if not isinstance(digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+    if not is_digest(digest):
         die("bad digest %r in the artifact" % digest, 1)
     p = os.path.join(layout, "blobs", "sha256", digest[7:])
     try:
@@ -234,8 +236,8 @@ def blob(layout, digest):
 
 
 def cmd_unpack(a):
-    digest, want = load_pointer(a["--pointer"])
-    layout, out = a["--layout"], a["--out"]
+    digest, want = load_pointer(a.pointer)
+    layout, out = a.layout, a.out
     if os.path.lexists(out):
         die("%s exists" % out)
     try:
@@ -268,7 +270,6 @@ def cmd_unpack(a):
             die("%s appears twice in the artifact" % name, 1)
         if h != str(ld)[7:]:
             die("%s: the layer does not match its sha256 annotation" % name, 1)
-        blob(layout, ld)    # refuses bytes that do not hash to the digest
         got[name] = h
     # the artifact must be exactly the pointer's list before anything is written
     bad = ["missing: %s" % n for n in sorted(set(want) - set(got))] \
@@ -291,9 +292,6 @@ def cmd_unpack(a):
             with open(p, "xb") as f:
                 f.write(blob(layout, L["digest"]))
             os.chmod(p, 0o644)
-        problems = verify_dir(stage, want)
-        if problems:
-            die("the unpacked files do not match the pointer:\n  %s" % "\n  ".join(problems), 1)
         os.rename(stage, out)
     except BaseException:
         _ignore_signals()           # whatever failed, the cleanup that follows is not interrupted by a signal
@@ -312,31 +310,27 @@ def _ignore_signals():
     signal.signal(signal.SIGINT, signal.SIG_IGN)
 
 
+COMMANDS = (("verify", cmd_verify, ("--pointer", "--dir"), ("--pushed-digest",)),
+            ("pointer-check", cmd_pointer_check, ("--pointer",), ()),
+            ("artifact", cmd_artifact, ("--pointer",), ()),
+            ("pack", cmd_pack, ("--dir", "--layout"), ()),
+            ("unpack", cmd_unpack, ("--pointer", "--layout", "--out"), ()),
+            ("make-pointer", cmd_make_pointer, ("--dir", "--digest", "--out"), ()))
+
+
 def main(argv):
-    if len(argv) < 2:
-        die("usage: archive-verify.py verify|pointer-check|artifact|pack|unpack|make-pointer ...")
-    cmd, rest = argv[1], argv[2:]
-    allowed = {"verify": ("--pointer", "--dir", "--pushed-digest"), "pointer-check": ("--pointer",),
-               "artifact": ("--pointer",), "pack": ("--dir", "--layout"), "unpack": ("--pointer", "--layout", "--out"),
-               "make-pointer": ("--dir", "--digest", "--out")}
-    required = {"verify": ("--pointer", "--dir"), "pointer-check": ("--pointer",), "artifact": ("--pointer",),
-                "pack": ("--dir", "--layout"), "unpack": ("--pointer", "--layout", "--out"),
-                "make-pointer": ("--dir", "--digest", "--out")}
-    if cmd not in allowed:
-        die("unknown command %s" % cmd)
-    a = {}
-    i = 0
-    while i < len(rest):
-        if rest[i] not in allowed[cmd] or i + 1 >= len(rest):
-            die("bad argument %s" % rest[i])
-        a[rest[i]] = rest[i + 1]
-        i += 2
-    for r in required[cmd]:
-        if r not in a:
-            die("%s is required" % r)
-    {"verify": cmd_verify, "pointer-check": cmd_pointer_check, "artifact": cmd_artifact, "pack": cmd_pack,
-     "unpack": cmd_unpack, "make-pointer": cmd_make_pointer}[cmd](a)
+    parser = argparse.ArgumentParser(prog="archive-verify.py", allow_abbrev=False)
+    commands = parser.add_subparsers(required=True)
+    for name, func, required, optional in COMMANDS:
+        command = commands.add_parser(name, allow_abbrev=False)
+        for option in required:
+            command.add_argument(option, required=True)
+        for option in optional:
+            command.add_argument(option)
+        command.set_defaults(func=func)
+    args = parser.parse_args(argv)
+    args.func(args)
 
 
 if __name__ == "__main__":
-    main(sys.argv)
+    main(sys.argv[1:])

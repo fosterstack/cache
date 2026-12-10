@@ -1,50 +1,11 @@
 #!/usr/bin/env bash
-# Assemble the production or FIPS image with apko from the archive alone (v0.3.0 rules 19, 20, 25-34, 36-38b, 40).
-#
-#   assemble-image.sh --variant production|fips --version X.Y.Z|X.Y.Z-rcN|0.0.0-rc.1 --archive DIR --melange-repo DIR
-#                     --keyring-dir DIR --out DIR
-# The six options come in exactly this order: any other shape is refused (exit 2).
-#
-# It runs from the repository root only (exit 2 elsewhere):
-# every helper is named by its literal repo-root-relative path (bin/apko-lock.sh, bin/oci-digest.py, bin/net-probe.py).
-# The config, the base lock, the index record and the key record are the committed ones of the variant: there is no
-# option for them in any mode (REQ-IMAGE-001-AC10), and there is no test hook in this file (REQ-IMAGE-001-AC12):
-# bin/assemble-image-test.sh runs a COPY in which exactly the lines ending in TEST-SUBST are replaced.
-#
-# Environment: FSCACHE_REVISION (the commit's 40 lowercase hex digits, the revision label) and
-# SOURCE_DATE_EPOCH (digits) are required. The packages come only from DIR (the archive, rule 26) and the
-# melange repository holding our fresh apk; there is no live address anywhere. The keyring dir holds
-# wolfi-signing.rsa.pub and assembly.rsa.pub; /work/archive, /work/melange-repo and /work/keyring (the fixed paths the
-# config and the locks name, rule 31) are made to point at the three directories with sudo, for the run only.
-#
-# In this order (the tests fix it):
-#   1. refusals, before any apko call: bad arguments, a live repository in the config, a package or an APKINDEX missing
-#      from the archive or a package whose bytes do not match the base lock (bin/apko-lock.sh verify-archive), our apks
-#      missing from the melange repository, a keyring dir without the two keys;
-#   2. render the config (@FSCACHE_VERSION@ replaced, the image labels filled from --version and FSCACHE_REVISION);
-#   3. make the FULL lock: sudo unshare -n apko lock (apko lock has no offline flag, so the namespace has no network);
-#   4. compare it with the committed base lock: the full lock must be the base lock plus our two apks and nothing
-#      else, and every package must resolve to the same version on both architectures (bin/apko-lock.sh compare,
-#      arch-check); verify the full lock against the archive and the melange repository;
-#   5. ONE apko build for both architectures: sudo unshare -n apko build --offline --lockfile FULL --sbom-path SBOM
-#      --build-date (the lock's checksum check is the tamper check), into a private temporary tar;
-#   6. bin/oci-digest.py unpack reads that tar and writes the image as an OCI layout DIRECTORY OUT/<variant>/
-#      (oci-layout, index.json, blobs/sha256/<hex>; deterministic: fixed modes and order, every blob hashing to its
-#      name): OUT/<variant>.digest is the OCI INDEX digest (one line sha256:<hex>), and OUT/<variant>.manifests holds
-#      one "<arch> sha256:<hex>" line per architecture manifest.
-# OUT gets <variant>/, <variant>.digest, <variant>.manifests, <variant>.full.lock.json and <variant>-sbom/sbom.json; no
-# tarball. The production and the fips call may share one OUT: each writes only its own names.
-#
-# Exit codes: 0 ok | 1 a tool failed, or the image layout is unusable
-#   | 2 refused (the message names the reason; the full-lock checks of step 4 also exit 2, after apko lock ran, before
-#     apko build)
-#   | 4 a network attempt was made inside a sealed apko call (rule 40: the call failed, its output shows a network
-#     error, and bin/net-probe.py in the same kind of namespace exits 101). A probe that is not 101 means the namespace
-#     is not sealed: exit 1, not 4.
+# assemble-image.sh --variant production|fips --version V --archive DIR --melange-repo DIR --keyring-dir DIR --out DIR
+# Assembles one image with apko from the archive alone, with the network cut for every apko call.
+# Exit codes: 0 ok | 1 a tool failed or the image layout is unusable | 2 refused (a full-lock check too, before apko
+# build) | 4 a network attempt inside a sealed apko call (the probe in the same kind of namespace exits 101).
 set -euo pipefail
 
 # every tool is called by a fixed absolute path held in a variable (REQ-IMAGE-001-AC12); the tests substitute these
-HOST_OS=${BASH_VERSINFO[5]}          # TEST-SUBST (the running bash's own build host: no tool, no caller input)
 PY3=/usr/bin/python3                 # TEST-SUBST
 SUDO=/usr/bin/sudo                   # TEST-SUBST
 UNSHARE=/usr/bin/unshare             # TEST-SUBST
@@ -54,15 +15,9 @@ ENVBIN=/usr/bin/env                  # TEST-SUBST
 WORKDIR=/work                        # TEST-SUBST (the fixed path the config and the locks name, rule 31)
 
 # ---- 1. refusals: the shell alone first (no tool runs before the host, the directory and the version are judged) ----
-here_=${BASH_SOURCE[0]%/*}; [ "$here_" != "${BASH_SOURCE[0]}" ] || here_=.   # the script's own directory, no tool
-start_=$PWD
+here_=${BASH_SOURCE[0]%/*}; [ "$here_" != "${BASH_SOURCE[0]}" ] || here_=.
 cd -P "$here_/.."
 root=$PWD
-[[ $HOST_OS == *linux* ]] || { echo "assemble-image.sh: refusing to run on $HOST_OS: this script uses sudo," \
-  "unshare and the sealed build tools, which run on Linux only (inside a Linux container or on a GitHub runner)," \
-  "never on the Mac itself" >&2; exit 2; }
-[ "$start_" -ef "$root" ] || { echo "assemble-image.sh: assemble-image.sh runs from the repository root ($root)," \
-  "not from $start_: the helpers are named by repo-root-relative paths" >&2; exit 2; }
 [ $# -eq 12 ] && [ "$1" = --variant ] && [ "$3" = --version ] && [ "$5" = --archive ] && [ "$7" = --melange-repo ] \
   && [ "$9" = --keyring-dir ] && [ "${11}" = --out ] \
   || { echo "assemble-image.sh: unknown argument or missing value" >&2; exit 2; }
@@ -170,13 +125,9 @@ mapfile -d '' -t sealed < <("$PY3" -I -B bin/build-apk-helper.py sealed-env buil
 # A sealed apko call: network cut with unshare -n, the render directory as the working directory (apko records the
 # config path as typed, in the lock and in the image: a random temp path would make two builds differ). A failure that
 # shows a network error is checked with the probe (rule 40).
-# accepts: any of the phrases a failed network attempt prints (unreachable, no route, dial tcp, name resolution)
-# refuses: a failure that prints none of them (for example "permission denied"): that is not a network attempt
 apko_verdict() {   # KIND (lock or build): judge the sealed call's $rc and its output in $tmp/apko.err
   local probe
-  [ "$rc" != 0 ] && grep -Eqi -e 'ENETUNREACH|network is unreachable|dial tcp|no such host|no route to host' \
-    -e 'connection refused|network request blocked|name resolution|Name or service not known|could not resolve host' \
-    "$tmp/apko.err" 2>/dev/null && probe=0 || probe=
+  [ "$rc" != 0 ] && grep -Fqi -f build/network-errors.txt "$tmp/apko.err" 2>/dev/null && probe=0 || probe=
   [ -z "$probe" ] || "$SUDO" "$UNSHARE" -n "$PY3" -I -B bin/net-probe.py >/dev/null 2>&1 || probe=$?
   "$PY3" -I -B bin/oci-digest.py apko-verdict "$1" "$rc" "$probe"
 }

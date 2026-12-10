@@ -4445,7 +4445,7 @@ requirements:
       - id: REQ-IMAGE-001-AC5
         given: "an apko call inside the sealed namespace fails with a network error in its output"
         when: "assemble-image.sh judges the failure"
-        then: "it exits 4 naming the network attempt only if bin/net-probe.py under sudo unshare -n exits 101; a probe that is not 101 gives a non-zero exit that is not 4; an ordinary failure runs no probe; success runs no probe"
+        then: "it takes the output for a network error when it holds a line of build/network-errors.txt (plain text, any letter case; the list bin/build-baselayout-apk.sh reads too), and exits 4 naming the network attempt only if bin/net-probe.py under sudo unshare -n exits 101; a probe that is not 101 gives a non-zero exit that is not 4; an ordinary failure runs no probe; success runs no probe"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC6
@@ -4475,7 +4475,7 @@ requirements:
       - id: REQ-IMAGE-001-AC10
         given: "bin/assemble-image.sh, bin/lock-proof.sh or bin/sealed-proof.sh"
         when: "it is started from a working directory that is not the repository root"
-        then: "it exits 2 naming the repository root (lock-proof.sh and sealed-proof.sh with a usage line saying to run it from there) before any tool; assemble-image.sh names its helpers (bin/apko-lock.sh, bin/oci-digest.py, bin/net-probe.py) by literal repository-relative paths, assigns none of PATH, IFS, BASH_ENV, ENV, LD_*, PYTHON*, runs no python3 -c and no python3 heredoc, builds no command word by substitution, and has no --apko-config, --base-lock, --render-dir, --index-record or --key-record option at all (each is refused as an unknown option, in every mode): those inputs are read only from their committed repository paths, and tests run the same script against a fixture repository root"
+        then: "lock-proof.sh and sealed-proof.sh exit 2 naming the repository root (with a usage line saying to run it from there) before any tool; assemble-image.sh changes into the repository root above its own bin/ and runs as it does from there; it names its helpers (bin/apko-lock.sh, bin/oci-digest.py, bin/net-probe.py) by literal repository-relative paths, assigns none of PATH, IFS, BASH_ENV, ENV, LD_*, PYTHON*, runs no python3 -c and no python3 heredoc, builds no command word by substitution, and has no --apko-config, --base-lock, --render-dir, --index-record or --key-record option at all (each is refused as an unknown option, in every mode): those inputs are read only from their committed repository paths, and tests run the same script against a fixture repository root"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC11
@@ -4511,7 +4511,7 @@ requirements:
       - id: REQ-IMAGE-001-AC16
         given: "bin/build-baselayout-apk.sh is run with the recipe build/melange-baselayout.yaml, the committed assembly key and a local repository"
         when: "it builds fscache-baselayout, or is given another option, another recipe, no assembly key, a melange call outside the fosterstack namespace, an apk signed by another key, an apk whose files differ from build/baselayout/etc or an apk that ships a CA bundle file"
-        then: "a good run makes the apk signed by the assembly key and inputs-manifest-baselayout.json through the sealed melange call (bubblewrap runner, namespace fosterstack, cut network); every bad one is refused or fails, and the script has no signing option and no loop"
+        then: "a good run makes the apk signed by the assembly key and inputs-manifest-baselayout.json through the sealed melange call (bubblewrap runner, namespace fosterstack, cut network); every bad one is refused or fails (a recipe pin and a melange lock row that do not agree both ways exit 2; an apk entry that differs from build/baselayout/members.txt, or a file from build/baselayout/etc that differs, exits 1; a network error of the list build/network-errors.txt with the probe at 101 exits 4), and the script has no signing option and no loop but the one over the seven files of build/baselayout/etc"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC17

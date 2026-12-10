@@ -245,6 +245,7 @@ ALLOW_PATTERNS=(
   # of bin/build-apk.sh, and the closed rule-23 variable list as data.
   '^bin/build-apk-helper\.py$'
   '^build/sealed-env\.json$'
+  '^build/network-errors\.txt$'
   # Archive scripts: push, pull (.sh) and verify (.py).
   '^bin/archive-(push|pull)\.sh$'
   '^bin/archive-verify\.py$'
