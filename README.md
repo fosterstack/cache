@@ -68,7 +68,7 @@ You can check every release yourself, with no account:
 
 Teams that run the free, standalone build cache node for open-source Gradle need a maintained replacement they can drop in. FosterStack Cache is one server that speaks two protocols over the same core:
 
-- **Gradle.** It speaks Gradle's documented [`HttpBuildCache`][gradle-http] protocol: plain `GET` and `PUT` over HTTP, with each entry stored under a hash of its content.
+- **Gradle.** It speaks Gradle's documented [`HttpBuildCache`][gradle-http] protocol: plain `GET` and `PUT` over HTTP.
 - **Maven.** It speaks the remote HTTP mode of the [Apache Maven Build Cache Extension][maven-cache]: `GET`, `PUT` and `HEAD`.
 
 [gradle-http]: https://docs.gradle.org/current/userguide/build_cache.html#sec:build_cache_configure_remote

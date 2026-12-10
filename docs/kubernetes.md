@@ -70,6 +70,7 @@ sealed-secrets or external-secrets, and do not commit it.
 Size it from your cache cap plus about 20%: see [Sizing](docker-deploy.md#sizing).
 
 ```yaml
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -86,6 +87,7 @@ spec:
 ## Deployment
 
 ```yaml
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -227,6 +229,7 @@ The deployment uses no `privileged` mode, no host networking and no `hostPath`. 
 ## Service
 
 ```yaml
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -387,12 +390,13 @@ You can serve HTTPS in either of two ways.
 Put the certificate in a Secret of type `kubernetes.io/tls` and mount it read-only. Both files must be readable by the container's non-root user (UID 65532 in the manifest above). A Secret volume's default file mode is readable:
 
 ```sh
-kubectl -n fscache-ns create secret tls fscache-server-tls --cert=tls.crt --key=tls.key
+kubectl create secret tls fscache-server-tls --cert=tls.crt --key=tls.key
 ```
 
 This is the Deployment above with the TLS entries added: the two variables, `scheme: HTTPS` on both probes (and on a `startupProbe`, if you added one), and the Secret mounted beside the data volume. Apply it in place of the Deployment above:
 
 ```yaml
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -491,7 +495,7 @@ spec:
 
 The certificate must name the host your clients use (for in-cluster runners, the Service's DNS name, such as `fscache.fscache-ns.svc.cluster.local`). A certificate from a private CA must be trusted by the build's JVM. Clients then use an `https://` URL and no longer need `isAllowInsecureProtocol`.
 
-The files are read only at startup. To rotate the certificate, update the Secret and restart the pod (`kubectl -n fscache-ns rollout restart deploy/fscache`). The startup log line shows `tls` as `enabled` or `disabled`.
+The files are read only at startup. To rotate the certificate, update the Secret and restart the pod (`kubectl rollout restart deploy/fscache`). The startup log line shows `tls` as `enabled` or `disabled`.
 
 If clients cannot connect over TLS, check from the client side:
 `openssl s_client -connect HOST:PORT -alpn http/1.1` (shows the certificate
@@ -534,7 +538,5 @@ spec:
             - entries:
                 - keys:
                     publicKeys: |-
-                      -----BEGIN PUBLIC KEY-----
                       (the contents of release.rsa.pub)
-                      -----END PUBLIC KEY-----
 ```

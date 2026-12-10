@@ -72,8 +72,7 @@ the Inspector file carries one rule for each product scope and package that a su
 less that same version, and none for affected, under_investigation or a statement that names no package.
 
 The Google VEX upload is a **preview feature** of Google Cloud
-(`gcloud artifacts vulnerabilities load-vex`); whether our CSAF file loads there is
-tested on the release candidate, not assumed.
+(`gcloud artifacts vulnerabilities load-vex`).
 Google's loader matches the file to the image path you load it for, and applies one image per load, so
 name the digest you run (one of this release's digests, listed in `release-manifest.json`) and your own image path:
 `jq --arg u "$IMAGE" --arg d "$DIGEST" '.product_tree.branches |= map(if (.product.product_identification_helper.purl | startswith("pkg:oci/cache@" + $d + "?")) then .name = $u else . end)' <file> > vex-for-my-image.json`,
@@ -119,8 +118,7 @@ readers that refuse a document stop, so a malformed statement never widens a sup
 
 - `variant=` covers the index and both children of that variant; `arch=` covers the children of that
   architecture in both variants (an index has no one architecture); both together name one child.
-- Prefer scoping a statement by the package it names (a `subcomponents` entry) over scoping it by image: a
-  package-scoped statement is applied by every scanner.
+- Prefer scoping a statement by the package it names (a `subcomponents` entry) over scoping it by image.
 - **Known limit:** Grype's own `--vex` option ignores the `variant=` and `arch=` qualifiers. Our statement
   match reads them. On every change we push, each finding Grype still reports goes through our statement
   match. So at that point, a statement scoped by `variant=` or `arch=` applies to the images it names and to
