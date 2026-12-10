@@ -13,7 +13,7 @@ mkdir release-upload
 # release-assets, which reads no tag: a generated patch tag carries its notes (exit 0), any other tag keeps the
 # fixed evidence text (exit 1), and any other exit fails the step before anything is created or uploaded.
 status=0
-git cat-file tag "$rel" 2>/dev/null | python3 -I -B bin/patch-decide.py tag-notes > release-notes.txt || status=$?
+git cat-file tag "$rel" 2>/dev/null | python3 -I -B bin/tag-notes.py tag-notes > release-notes.txt || status=$?
 case $status in
   0) ;;
   1) printf '%s\n' "Evidence: see docs/verify-release.md for the verification commands of this release." "" \

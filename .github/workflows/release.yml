@@ -286,7 +286,7 @@ jobs:
                 --disable-progress-bar \
                 && aws inspector-scan scan-sbom --sbom "file://${d}/sbom.cdx.json" \
                   --output-format CYCLONE_DX_1_5 > "${d}/scan.json" \
-                && python3 bin/inspector-reuse.py validate "${d}/sbom.cdx.json" "${d}/scan.json" \
+                && python3 bin/inspector-validate.py validate "${d}/sbom.cdx.json" "${d}/scan.json" \
                 || { rm -f "${d}/scan.json"
                      echo "::warning::inspector could not scan ${v}-${arch} (the tally counts it as did not run)"; }
               [ "$arch" = amd64 ] || continue

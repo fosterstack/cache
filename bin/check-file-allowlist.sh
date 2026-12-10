@@ -102,7 +102,7 @@ ALLOW_PATTERNS=(
   '^bin/pull-request-checks-test\.sh$'
   '^bin/inspector-gate\.py$'
   '^bin/inspector-gate-test\.sh$'
-  '^bin/inspector-reuse\.py$'
+  '^bin/inspector-validate\.py$'
   '^bin/inspector-reuse-test\.sh$'
   '^bin/vex-guide-test\.sh$'
   '^bin/grype-scan\.sh$'
@@ -270,7 +270,7 @@ ALLOW_PATTERNS=(
   # REQ-REL-009: CI cuts a patch tag and the one release KMS key signs it: the tag signer, the tag jobs judge and their tests
   '^bin/tag-sign\.py$'
   '^bin/tag-sign-(prepare|kms|test)\.sh$'
-  '^bin/patch-decide\.py$'
+  '^bin/tag-notes\.py$'
   '^bin/chain-tag-jobs-(judge\.py|test\.sh)$'
 
   # The real Gradle project the benchmark builds against.
