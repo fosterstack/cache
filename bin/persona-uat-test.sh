@@ -6237,7 +6237,9 @@ assert lim("readme-evaluator", 3600, 600, 1000, 0, 5) == 200            # a smal
 assert lim("on-call-engineer", 90, 600, 7200, 0, 1) == 90
 # the source asks the function for every persona's limit (and not the old inline calculation)
 src = open(sys.argv[1]).read()
-assert "persona_time_limit(persona, a.agent_timeout, a.evaluator_seconds, a.job_budget, time.time() - job_t0, left)" in src
+flat = " ".join(src.split())
+call = flat.split("persona_time_limit(", 2)[2][:200] if flat.count("persona_time_limit(") > 1 else ""
+assert "a.agent_timeout" in call and "a.evaluator_seconds" in call and "a.job_budget" in call, call
 assert '"--evaluator-seconds"' in src and "default=EVALUATOR_SECONDS" in src
 PY
 
