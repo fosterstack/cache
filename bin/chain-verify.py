@@ -717,19 +717,10 @@ def rekor_body(e):
 
 def check_rekor_entry(pol, e, body, sig, key_der):
     """None when the entry is good, else the reason it is not: the log's signed timestamp verifies against the policy's
-    Rekor key, the entry
-    names that log, and its one signature is this record's signature made by the manifest's KMS key (key_der)."""
-    try:
-        fields = rekor_entry_fields(e)
-    except (ValueError, KeyError, TypeError) as ex:
-        return "rekor entry is malformed (%s)" % ex
+    Rekor key, the entry names that log, and its one signature is this record's signature made by the manifest's KMS
+    key (key_der)."""
     rekor_pem = pol["rekor_public_key"]
-    if not set_is_valid(e, rekor_pem):
-        return "rekor entry: the signed entry timestamp does not verify against the policy's rekor key"
-    rekor_der = public_key_der(rekor_pem)
-    if rekor_der is None or fields["logID"] != hashlib.sha256(rekor_der).hexdigest():
-        return "rekor entry names another log (log id is not the policy's rekor key)"
-    why = check_inclusion(e, rekor_pem)
+    why = rekor_set_check(e, rekor_pem) or check_inclusion(e, rekor_pem)
     if why:
         return why
     signatures = body["spec"].get("signatures") or []
