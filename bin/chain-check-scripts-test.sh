@@ -1253,7 +1253,7 @@ serve() { # serve REF -> rc, out; the fake docker logs what ran
 }
 for ref in "ghcr.io/o/r@sha256:$H64" "localhost/fa-production@sha256:$H64" "ghcr.io/fosterstack/cache:v0.3.0@sha256:$H64" "localhost:5000/team/app-x@sha256:$H64" "fscache:production" "localhost/fa-production:latest" "sha256:${H64:0:63}" "SHA256:$H64" "sha256:$H64 extra" "name@sha256:${H64:0:63}" "-v/x:/y@sha256:$H64" "/@sha256:$H64" "a..b/x@sha256:$H64" "ghcr.io/o/R@sha256:$H64" "ghcr.io/o/r:t:u@sha256:$H64" "sha256:$UP64" "ghcr.io/o/r@sha256:$UP64" "$(printf 'sha256:%s\nfscache:production' "$H64")"; do
   serve "$ref"
-  if [ "$rc" = 2 ] && ! grep -q '^docker tag' "$work/log" && ! grep -q '^docker run' "$work/log" && [[ "$out" == "acceptance-serve: IMAGE_REF must be content-addressed"* ]] && grep -Fq -- "$(printf '%q' "$ref")" <<< "$out"; then ok "AC30 serve refuses '${ref//$'\n'/\\n}' before docker tag or run (exit 2, message names the rule and the ref)"; else bad "AC30 serve took '${ref//$'\n'/\\n}' (rc=$rc): $(head -2 "$work/log" | tr '\n' '|')"; fi
+  if [ "$rc" = 2 ] && ! grep -q '^docker tag' "$work/log" && ! grep -q '^docker run' "$work/log" && [[ "$out" == "acceptance-serve: IMAGE_REF must be content-addressed"* ]] && grep -Fq -- "$(printf '%q' "$ref")" <<< "$out" && [[ "$out" == *"an image ID sha256:<64 hex>"* ]] && [[ "${out//"$(printf '%q' "$ref")"/}" != *name@sha256* ]]; then ok "AC30 serve refuses '${ref//$'\n'/\\n}' before docker tag or run (exit 2, message names the rule and the ref)"; else bad "AC30 serve took '${ref//$'\n'/\\n}' (rc=$rc): $(head -2 "$work/log" | tr '\n' '|')"; fi
 done
 for ref in "sha256:$H64"; do
   serve "$ref"
