@@ -1076,44 +1076,6 @@ def bundle_certificate_why(vm):
     return None
 
 
-def bundle_to_outputs(bun, out_dir, name="provenance", expect_payload=None):
-    """Turn the bundle kms-sign wrote into the two files Release verifies: its DSSE envelope, one signature {keyid, sig}
-    (<name>.json), and the bundle's own Rekor entries, untouched (<name>.rekor.json). The bundle must hold a DSSE
-    envelope and no certificate (a key signed it; nothing here is keyless). With `expect_payload`, the payload it signed
-    must be byte-equal to those bytes."""
-    try:
-        vm = bun["verificationMaterial"]
-        if not isinstance(vm, dict):
-            raise TypeError("verificationMaterial")
-        why = bundle_certificate_why(vm)
-        if why:
-            refuse("sign", why)
-        dsse = bun["dsseEnvelope"]
-        sigs = dsse["signatures"]
-        if not isinstance(sigs, list) or len(sigs) != 1:
-            refuse("sign", "the bundle kms-sign wrote holds %s signatures, not exactly one: a second signature "
-                           "would be "
-                           "dropped unseen" % (len(sigs) if isinstance(sigs, list) else "no list of"))
-        sig = sigs[0]
-        envelope = {"payloadType": dsse["payloadType"], "payload": dsse["payload"],
-                    "signatures": [{"keyid": sig.get("keyid", ""), "sig": sig["sig"]}]}
-        if expect_payload is not None and b64d(dsse["payload"]) != expect_payload:
-            refuse("sign", "the bundle kms-sign wrote signed another payload than the statement handed to it")
-        tlog = vm.get("tlogEntries")
-        if not isinstance(tlog, list) or not tlog:
-            refuse("sign", "the bundle kms-sign wrote has no Rekor entry (verificationMaterial.tlogEntries is "
-                           "missing or "
-                           "empty): Release refuses a signature without one")
-    except (KeyError, IndexError, TypeError, ValueError, AttributeError) as ex:
-        # a malformed bundle is a refusal, never a traceback
-        refuse("sign", "the bundle kms-sign wrote is malformed: envelope field %s (%s)" % (ex, type(ex).__name__))
-    with open(os.path.join(out_dir, name + ".json"), "w") as f:
-        json.dump(envelope, f)
-    with open(os.path.join(out_dir, name + ".rekor.json"), "w") as f:
-        json.dump({"entries": tlog}, f)
-
-
-
 # kms-sign names the algorithm on every call, never "the first one the key lists". The name is written here and
 # nowhere else.
 RELEASE_SIGNING_ALGORITHM = "RSASSA_PKCS1_V1_5_SHA_256"
@@ -1599,6 +1561,7 @@ def kms_dsse_bundle(aws, key_ref, statement_path, bundle_path, signing_config, p
     bundle = {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
         "verificationMaterial": {"publicKey": {"hint": hint}, "tlogEntries": [item]}, "dsseEnvelope": envelope}
     kms_write_files([(bundle_path, (json.dumps(bundle) + "\n").encode())], bundle_path)
+    return envelope, item
 
 
 def cmd_kms_sign(a):
@@ -1656,39 +1619,28 @@ def kms_sign(statement_path, out_record, signing_config, aws, public_key, bundle
     if os.path.lexists(entries):
         refuse("sign",
             "the entries file %s exists: a signed record's entries are never overwritten" % os.path.basename(entries))
-    with open(statement_path, "rb") as f:
-        statement = f.read()
     with tempfile.TemporaryDirectory() as tmp:
-        bundle = bundle_path or os.path.join(tmp, "record.bundle.json")
-        kms_dsse_bundle(aws, RELEASE_KEY_REF, statement_path, bundle, signing_config, public_key, answer)
-        try:
-            with open(bundle, "rb") as f:
-                bun = strict_json(f.read())
-        except (OSError, ValueError):
-            refuse("sign", "the bundle kms-sign wrote is missing or not JSON")
-        bundle_to_outputs(bun, tmp, stem, expect_payload=statement)
-        os.makedirs(out_dir, exist_ok=True)
-        with open(os.path.join(tmp, stem + ".json"), "rb") as f:
-            record_bytes = f.read()
-        with open(os.path.join(tmp, stem + ".rekor.json"), "rb") as f:
-            entries_bytes = f.read()
-        # the entries file first, the record last: the record is the commit point, so a failure leaves no record;
-        # each file is created exclusively, never through a link; what this call made is removed on a later failure
-        made = []
-        try:
-            for path, data in ((entries, entries_bytes), (out_record, record_bytes)):
-                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
-                made.append(path)
-                with os.fdopen(fd, "wb") as f:
-                    f.write(data)
-        except OSError as ex:
-            for path in made:
-                try:
-                    os.unlink(path)
-                except OSError:
-                    pass
-            refuse("sign",
-                "cannot write the record and its entries file (%s): nothing is left behind" % type(ex).__name__)
+        envelope, item = kms_dsse_bundle(aws, RELEASE_KEY_REF, statement_path,
+                                         bundle_path or os.path.join(tmp, "record.bundle.json"), signing_config,
+                                         public_key, answer)
+    record = dict(envelope, signatures=[{"keyid": "", "sig": envelope["signatures"][0]["sig"]}])
+    os.makedirs(out_dir, exist_ok=True)
+    # the entries file first, the record last: the record is the commit point, so a failure leaves no record;
+    # each file is created exclusively, never through a link; what this call made is removed on a later failure
+    made = []
+    try:
+        for path, data in ((entries, {"entries": [item]}), (out_record, record)):
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            made.append(path)
+            with os.fdopen(fd, "w") as f:
+                json.dump(data, f)
+    except OSError as ex:
+        for path in made:
+            try:
+                os.unlink(path)
+            except OSError:
+                pass
+        refuse("sign", "cannot write the record and its entries file (%s): nothing is left behind" % type(ex).__name__)
 
 
 def release_key_ref_check(who):
