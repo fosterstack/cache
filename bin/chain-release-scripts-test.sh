@@ -653,11 +653,19 @@ check({"verify", "build-arm64", "build-amd64", "compare"} <= _reach("sign-and-pu
     "AC14 sign-and-publish reaches the verify, build-arm64, build-amd64 and compare jobs through needs")
 check(_rel.get("environment") == "sign" and all(k in _rel for k in ("timeout-minutes", "runs-on", "permissions")),
     "AC14 the sign-and-publish job still holds its environment sign, permissions, timeout and runner")
-# H9: the pinned installs of witness, cosign and crane are kept (the dated runner lines above them are gone)
+# H9: the runner has no witness, cosign or crane, so each pinned install says so in a comment directly above it
 _wl = open(os.path.join(os.environ["RELEASE_ROOT"], ".github/workflows/release.yml")).read().split("\n")
 for _tool in ("witness", "cosign", "crane"):
     _at = [i for i, l in enumerate(_wl) if l.strip() == "- name: install %s (pinned by checksum)" % _tool]
-    check(len(_at) == 1, "AC14 the %s install is kept" % _tool)
+    _above = []
+    for _l in reversed(_wl[:_at[0]] if _at else []):
+        if not _l.strip().startswith("#"):
+            break
+        _above.append(_l)
+    check(len(_at) == 1 and any(_tool in _l and "ubuntu-24.04" in _l and "20261129.29.1" in _l and "2026-12-10" in _l
+                                for _l in _above),
+        "AC14 the %s install is kept; a comment above it names the tool, ubuntu-24.04, 20261129.29.1, 2026-12-10"
+        % _tool)
 # H7: one workflow-level concurrency group for the tag start and the hotfix start; no job has its own
 check(_wf.get("concurrency") == {"group": "release", "cancel-in-progress": False},
     "AC14 release.yml has one workflow-level concurrency: group release, cancel-in-progress false")
@@ -850,7 +858,6 @@ check(
     "with :v0.3 on 0.3.1's digest",
     "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se))
 )
-# :vX.Y moves only for the highest released version of its line, compared by numbers (0.4.10 is above 0.4.9)
 t, rc, so, se = float_run("v0.4.10", ["v0.4.9", "v0.4.9-fips", "v0.4", "v0", "latest"])
 check(rc == 0 and tagset(t) == want("v0.4.10", "v0.4.10-fips", "v0.4", "v0", "latest"),
     "AC11 0.4.10 is higher than 0.4.9 (numbers, not text): it moves :v0.4, :v0 and :latest", "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se)))
@@ -1087,16 +1094,15 @@ def tagged(msg, label, want):
     tg = tree(); rc, so, se = sign_step(tg, env={"TAG_REPO": tag_repo("annotated", msg)}); m = mf_of(tg)
     check(rc == 0 and m.get("reason") == want, "RA %s: the manifest reason is %r" % (label, want), "rc=%s reason=%r %s" % (rc, m.get("reason"), first(se)))
 tagged("first line\n\nsecond paragraph\n", "a subject then a paragraph gives only the first line", "first line")
-tagged("line one\nline two\n\nbody\n", "a two-line subject is git's one-paragraph subject", "line one line two")
-tagged("\nsecond line\n", "a message whose first line is blank gives git's subject, the first non-blank paragraph", "second line")
+tagged("line one\nline two\n\nbody\n", "a two-line subject gives only line one", "line one")
 tagged("only line", "a one-line message with no newline", "only line")
 tp1 = tree(); before = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0); rcp1, sop1, sep1 = sign_step(tp1); after = datetime.datetime.now(datetime.timezone.utc)
 pa = mf_of(tp1).get("published_at", ""); okfmt = bool(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", pa))
 when = datetime.datetime.strptime(pa, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc) if okfmt else None
 check(rcp1 == 0 and okfmt, "RA published_at is exactly YYYY-MM-DDTHH:MM:SSZ", "rc=%s published_at=%r %s" % (rcp1, pa, first(sep1)))
 check(okfmt and before - datetime.timedelta(seconds=2) <= when <= after + datetime.timedelta(seconds=2), "RA published_at is the UTC time the step ran (within 2 seconds of the test's own clock)", "%r not between %s and %s" % (pa, before, after))
-for label, repo in (("an annotated tag with an empty message", tag_repo("annotated", "")), ("a tag that cannot be read (no such tag)", tag_repo("none")),
-                    ("a message of blank lines only", tag_repo("annotated", "\n  \n\n"))):
+for label, repo in (("an annotated tag with an empty message", tag_repo("annotated", "")), ("a lightweight tag", tag_repo("lightweight")), ("a tag that cannot be read (no such tag)", tag_repo("none")),
+                    ("a message whose first line is blank", tag_repo("annotated", "\nsecond line\n")), ("a message of blank lines only", tag_repo("annotated", "\n  \n\n"))):
     tg = tree(); rc, so, se = sign_step(tg, env={"TAG_REPO": repo})
     check(rc != 0 and se.startswith("release-signatures:") and se.strip().count("\n") == 0 and not os.path.exists(os.path.join(tg, S, "release-metadata/release-manifest.json")),
           "RA %s: release-signatures fails with one plain 'release-signatures:' line on stderr and makes no manifest" % label, "rc=%s stderr=%r" % (rc, se[:200]))

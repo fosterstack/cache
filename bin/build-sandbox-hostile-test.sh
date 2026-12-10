@@ -225,7 +225,6 @@ for m in "no-namespace:s/ --namespace fosterstack//" "no-runner:s/ --runner bubb
   t "AC5" "...and melange never ran ($name)" bash -c "[ ! -s '$work/calls' ]"
 done
 
-# fewer than four sealed entries: the sealed environment could not be made (exit 2), melange never runs
 few_from='< <("$PY3" -I -B bin/build-apk-helper.py sealed-env "$SEALED_ENV")'
 few_to='< <(printf "A=1\\0B=2\\0C=3\\0")'
 mkprobe "$work/probe-few.sh" "s#$(printf '%s' "$few_from" | sed 's/[][\.*^$#]/\\&/g')#$few_to#"

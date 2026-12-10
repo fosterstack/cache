@@ -84,7 +84,6 @@ check("CSAF product status mirrors each OpenVEX status", got == want, got)
 just = {v["cve"]: v["flags"][0]["label"] for v in csaf["vulnerabilities"] if v.get("flags")}
 check("not_affected justifications become CSAF flags with the same label", just == {"CVE-2099-1": "component_not_present",
       "CVE-2099-5": "vulnerable_code_not_in_execute_path"}, just)
-# an affected statement's remediation is the category none_available, with the action statement as its details
 aff = next(v for v in csaf["vulnerabilities"] if v["cve"] == "CVE-2099-3")
 aff_ids = aff["product_status"]["known_affected"]
 check("CSAF an affected statement with an action statement carries one remediation, category none_available, details the action statement, the same product ids",
@@ -337,7 +336,6 @@ for name, text, must in BAD:
     run_gen(text, full)
     check("AC6 a form file already in the output directory is unchanged: " + name,
           sorted(os.listdir(full)) == sorted(FORMS) and all(open(os.path.join(full, f)).read() == "PRE-EXISTING " + f for f in FORMS))
-# a repeated key in the digest file is read as plain JSON reads it: the last copy wins
 for nm, text, keep in (
         ("a repeated top-level key", '{"production": %s, "production": %s, "fips": %s}' % (J(OTHER["production"]), J(P), J(F)), IMAGES),
         ("a repeated top-level key whose first copy is not a digest object", '{"production": "x", "fips": %s, "production": %s}' % (J(F), J(P)), IMAGES),

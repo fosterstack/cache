@@ -1749,7 +1749,7 @@ requirements:
       - id: REQ-REL-009-AC8
         given: "a patch release"
         when: "its notes are generated"
-        then: "they list per fix the CVE, package, old and new version, severity and affected image variants, each VEX statement added or changed, and a no-behavior-change line — or, when docs/next-release-notes.md lists changes judged unable to affect supported clients (each citing the decision that judged it), those changes under Behavior changes; the first line of the notes is `Patch release vX.Y.Z` (the patch's own tag, letters, digits, spaces and dots only, so the release manifest's reason can quote it; a generated heading with a mark or a dash is never written); they are posted on the GitHub release from the notes carried in the generated patch tag's message (any other tag keeps the fixed evidence text) and in the changelog, and name no vendor or model"
+        then: "they list per fix the CVE, package, old and new version, severity and affected image variants, each VEX statement added or changed, and a no-behavior-change line — or, when docs/next-release-notes.md lists changes judged unable to affect supported clients (each citing the decision that judged it), those changes under Behavior changes; the first line of the notes is `Patch release vX.Y.Z` (the patch's own tag, letters, digits, spaces and dots only, so the release manifest's reason can quote it; a generated heading with a mark or a dash is never written); they are posted on the GitHub release from the notes carried in the generated patch tag's message (any other tag keeps the fixed evidence text) and in the changelog"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REL-009-AC9

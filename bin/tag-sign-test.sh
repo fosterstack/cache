@@ -135,7 +135,6 @@ PY
 sed 's/dependency or VEX maintenance only/changed after signing/' "$W/signed" > "$W/tampered"
 verify "$W/tampered" "$W/signer" && bad "git verify-tag accepts a tag whose notes changed after signing" || ok "a tag whose notes changed after signing does not verify"
 verify "$W/signed" "$W/signer-other" && bad "git verify-tag accepts the signature under another key" || ok "the signature does not verify under another RSA key"
-# assemble does not check the signature: git verify-tag does
 rc=0; python3 "$TS" assemble --object "$W/obj" --signature "$W/sig" --signer-file "$W/signer-other" --out "$W/signed-other" > /dev/null 2>&1 || rc=$?
 { [ "$rc" = 0 ] && ! verify "$W/signed-other" "$W/signer-other"; } && ok "a signature under another key's block is assembled and does not verify" || bad "assemble with another key's block -> exit $rc, or it verified"
 # git itself, on notes of other shapes that end in a newline (one line; a blank line last): each prepared, signed and assembled tag verifies

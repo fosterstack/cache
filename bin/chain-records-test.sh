@@ -792,7 +792,6 @@ realmut() {
   local d; d=$(tracked_copy "$1"); sed -i "$2" "$d/bin/release-signatures.sh"; [ "${3:-}" != both ] || sed -i "$2" "$d/bin/tag-sign-kms.sh"
   echo "$d"
 }
-# the calls span lines: the script joins each backslash continuation into one line first
 joined=':a;/\\$/{N;s/\\\n//;ba}'
 d=$(realmut realnoatt "$joined;"'/with-aws-token\.sh kms-sign.*--dsse-statement/d')
 expect_named "mutant on the real release-signatures.sh: the kms-sign --dsse-statement line dropped -> the release manifest row has no producer" "$d" "row for a type nothing produces: https://fosterstack.com/attestations/release-manifest/v1"

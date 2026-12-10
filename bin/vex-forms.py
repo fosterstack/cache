@@ -385,7 +385,8 @@ def _csaf_vulnerability(st, these):
     if note:                                           # Google's loader reads the title too
         v["notes"] = [{"category": "description", "title": "%s: %s" % (_cve(st), st["status"]), "text": note}]
     if st["status"] == "affected" and st.get("action_statement"):
-        v["remediations"] = [{"category": "none_available", "details": st["action_statement"], "product_ids": list(these)}]
+        v["remediations"] = [
+            {"category": "none_available", "details": st["action_statement"], "product_ids": list(these)}]
     return v
 
 
