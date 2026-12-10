@@ -1108,29 +1108,33 @@ def kms_key_file_check(key_file, kms_public_key_b64):
         kms_refuse("the key file %s does not match the KMS key" % key_file)
 
 
-def rekor_entry_check(item, digest_hex, sig, pub_pem):
-    """A1: one tlogEntries item is a Rekor entry for THIS signature: its canonicalized body is a hashedrekord 0.0.1
-    whose data hash is the
-    sha256 of the signed bytes (algorithm sha256), whose signature content is the signature it made and whose
-    public key is the release
-    public key, and it carries a logIndex and an integratedTime. Returns None or the reason it is not."""
+def rekor_entry_why(item, kind, spec_why):
+    """None when the item is a Rekor entry of `kind` 0.0.1 with a logIndex and an integratedTime whose spec
+    `spec_why` accepts, else the reason it is not."""
     why = rekor_item_numbers_why(item)
     if why:
         return why
     try:
         body = strict_json(b64d(item["canonicalizedBody"]))
         spec = body["spec"]
-        if body.get("kind") != "hashedrekord" or body.get("apiVersion") != "0.0.1":
-            return "the Rekor entry is not a hashedrekord 0.0.1"
+        if body.get("kind") != kind or body.get("apiVersion") != "0.0.1":
+            return "the Rekor entry is not a %s 0.0.1 entry (its kind is %s)" % (kind, json.dumps(body.get("kind")))
+        return spec_why(spec)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return "the Rekor entry carries no readable %s body" % kind
+
+
+def rekor_entry_check(item, digest_hex, sig, pub_pem):
+    """None when the item is the Rekor entry of THIS signature over `digest_hex` made with the release key `pub_pem`,
+    else the reason it is not."""
+    def spec_why(spec):
         if spec["data"]["hash"] != {"algorithm": "sha256", "value": digest_hex}:
             return "the Rekor entry names another digest than the signed control stream"
         if base64.b64decode(spec["signature"]["content"], validate=True) != sig:
             return "the Rekor entry names another signature than the one made"
         if not same_key(base64.b64decode(spec["signature"]["publicKey"]["content"], validate=True), pub_pem):
             return "the Rekor entry names another public key than build/keys/release.rsa.pub"
-    except (KeyError, TypeError, ValueError, AttributeError):
-        return "the Rekor entry carries no readable hashedrekord body"
-    return None
+    return rekor_entry_why(item, "hashedrekord", spec_why)
 
 
 # accepts: exactly one PEM public key block ending in a newline; refuses: text around it, a missing final newline
@@ -1365,45 +1369,25 @@ def kms_pubkey_hint(pem_bytes):
     return b64e(hashlib.sha256(public_key_der(pem_bytes)).digest())
 
 
-def kms_rekor_entry(config_path, pub_path, digest_hex, sig, rekor_pem):
-    """Post ONE hashedrekord 0.0.1 entry to the Rekor v1 of the signing config and return it as the one tlogEntries
-    item of a v0.3 bundle. When the log already holds the equivalent entry (409), that entry is
-    fetched and judged by the same checks. The entry must be for THIS signature (rekor_entry_check), signed by the
-    pinned Rekor key and naming that log (rekor_set_check), and IN the log's tree (check_inclusion)."""
-    base, pem_bytes = kms_rekor_config(config_path, pub_path)
-    body = json.dumps({"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": {
-        "data": {"hash": {"algorithm": "sha256", "value": digest_hex}},
-        "signature": {"content": base64.b64encode(sig).decode(),
-            "publicKey": {"content": base64.b64encode(pem_bytes).decode()}}}}).encode()
-    doc, code = kms_rekor_post(base, body)
-    item = kms_rekor_item(doc, code, "hashedrekord")
-    why = rekor_entry_check(item, digest_hex, sig, pem_bytes)
+def kms_rekor_entry(base, rekor_pem, kind, body, entry_why, what):
+    """Post `body` to the pinned Rekor and return the one tlogEntries item of its answer. The answer must be the entry
+    of this `what` (entry_why), signed by the pinned Rekor key and naming that log (rekor_set_check), and IN the log's
+    tree (check_inclusion)."""
+    doc, code = kms_rekor_post(base, json.dumps(body).encode())
+    item = kms_rekor_item(doc, code, kind)
+    why = entry_why(item)
     if why:
-        kms_refuse("Rekor's answer is not the entry of this signature: " + why)
-    why = rekor_set_check(item, rekor_pem)
+        kms_refuse("Rekor's answer is not the entry of this %s: %s" % (what, why))
+    why = rekor_set_check(item, rekor_pem) or check_inclusion(item, rekor_pem)
     if why:
         kms_refuse("Rekor's answer: " + why)
-    why = check_inclusion(item, rekor_pem)
-    if why:
-        kms_refuse("Rekor's answer: " + why)
-    return item, kms_pubkey_hint(pem_bytes)
+    return item
 
 
 def rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes):
-    """The dsse 0.0.1 twin of rekor_entry_check: one tlogEntries item is a Rekor entry for THIS envelope: its
-    canonicalized body is a dsse 0.0.1 whose envelopeHash is the sha256 of the envelope text posted, whose payloadHash
-    is the sha256 of the statement's bytes, whose one signature is the one made and whose verifier is the release
-    public key (base64 of the PEM), and it carries a logIndex and an integratedTime. The body shape is the
-    one Rekor v1.5.3 writes.
-    Returns None or the reason it is not."""
-    why = rekor_item_numbers_why(item)
-    if why:
-        return why
-    try:
-        body = strict_json(b64d(item["canonicalizedBody"]))
-        spec = body["spec"]
-        if body.get("kind") != "dsse" or body.get("apiVersion") != "0.0.1":
-            return "the Rekor entry is not a dsse 0.0.1 entry (its kind is %s)" % json.dumps(body.get("kind"))
+    """None when the item is the dsse Rekor entry of THIS envelope: the hash of the envelope text posted, the hash of
+    the statement's bytes, the one signature made and the release key as verifier; else the reason it is not."""
+    def spec_why(spec):
         if spec["envelopeHash"] != {"algorithm": "sha256", "value": hashlib.sha256(envelope_text.encode()).hexdigest()}:
             return "the Rekor entry names another envelope than the one signed"
         if spec["payloadHash"] != {"algorithm": "sha256", "value": hashlib.sha256(payload).hexdigest()}:
@@ -1413,32 +1397,7 @@ def rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes):
             return "the Rekor entry names another signature than the one made"
         if not same_key(base64.b64decode(sigs[0]["verifier"], validate=True), pem_bytes):
             return "the Rekor entry names another public key (verifier) than build/keys/release.rsa.pub"
-    except (KeyError, TypeError, ValueError, AttributeError):
-        return "the Rekor entry carries no readable dsse body"
-    return None
-
-
-def kms_rekor_dsse_entry(config_path, pub_path, envelope, payload, sig_b64, rekor_pem):
-    """Post ONE dsse 0.0.1 entry (proposedContent.envelope = the envelope JSON text, verifiers = [base64 of the PEM
-    public key]) and return the one tlogEntries item and the hint. The answer is judged like the hashedrekord
-    answer: this envelope and this key (rekor_dsse_entry_check), the signed entry timestamp against the pinned
-    Rekor key, the log named, the inclusion proof."""
-    base, pem_bytes = kms_rekor_config(config_path, pub_path)
-    envelope_text = json.dumps(envelope, sort_keys=True, separators=(",", ":"))
-    body = json.dumps({"apiVersion": "0.0.1", "kind": "dsse", "spec": {"proposedContent": {"envelope": envelope_text,
-        "verifiers": [base64.b64encode(pem_bytes).decode()]}}}).encode()
-    doc, code = kms_rekor_post(base, body)
-    item = kms_rekor_item(doc, code, "dsse")
-    why = rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes)
-    if why:
-        kms_refuse("Rekor's answer is not the entry of this envelope: " + why)
-    why = rekor_set_check(item, rekor_pem)
-    if why:
-        kms_refuse("Rekor's answer: " + why)
-    why = check_inclusion(item, rekor_pem)
-    if why:
-        kms_refuse("Rekor's answer: " + why)
-    return item, kms_pubkey_hint(pem_bytes)
+    return rekor_entry_why(item, "dsse", spec_why)
 
 
 def kms_usage(reason):
@@ -1466,7 +1425,8 @@ def kms_key_setup(aws, key_ref, public_key, signing_config, answer=None):
     key lists RELEASE_SIGNING_ALGORITHM, and --public-key is the KMS key (compared as DER) before anything is signed
     or posted, and the signing config, the key file's PEM and the pinned Rekor key are read. `answer` is the key's
     get-public-key answer when the caller already asked (sign does, before it makes its output folder); without it
-    this asks once. No DescribeKey, no role change. Returns the key id."""
+    this asks once. No DescribeKey, no role change. Returns the key id, the pinned Rekor URL, the key file's PEM
+    bytes and the pinned Rekor key."""
     key_id = kms_key_id(key_ref)
     if key_id is None:
         kms_usage("needs --key-ref awskms:///<key>")
@@ -1492,9 +1452,8 @@ def kms_key_setup(aws, key_ref, public_key, signing_config, answer=None):
     kms_key_file_check(public_key, answer.get("PublicKey"))
     # the reads that can still refuse are made before the KMS Sign call: a refusal after it would leave a signature
     # no entry carries
-    kms_rekor_config(signing_config, public_key)
-    pinned_rekor_pem(signing_config)
-    return key_id
+    base, pem_bytes = kms_rekor_config(signing_config, public_key)
+    return key_id, base, pem_bytes, pinned_rekor_pem(signing_config)
 
 
 def kms_sign_digest(aws, key_id, digest):
@@ -1553,13 +1512,17 @@ def kms_dsse_bundle(aws, key_ref, statement_path, bundle_path, signing_config, p
         kms_refuse("the statement file %s is missing, empty or not one JSON object" % statement_path)
     if os.path.lexists(bundle_path):
         kms_refuse("%s already exists; kms-sign writes only files it makes and removes none of another's" % bundle_path)
-    key_id = kms_key_setup(aws, key_ref, public_key, signing_config, answer)
+    key_id, base, pem_bytes, rekor_pem = kms_key_setup(aws, key_ref, public_key, signing_config, answer)
     sig = kms_sign_digest(aws, key_id, hashlib.sha256(pae(DSSE_STMT, statement)).digest())
     envelope = {"payloadType": DSSE_STMT, "payload": b64e(statement), "signatures": [{"sig": b64e(sig)}]}
-    item, hint = kms_rekor_dsse_entry(signing_config, public_key, envelope, statement, envelope["signatures"][0]["sig"],
-                                      pinned_rekor_pem(signing_config))
+    envelope_text = json.dumps(envelope, sort_keys=True, separators=(",", ":"))
+    body = {"apiVersion": "0.0.1", "kind": "dsse", "spec": {"proposedContent": {"envelope": envelope_text,
+        "verifiers": [base64.b64encode(pem_bytes).decode()]}}}
+    item = kms_rekor_entry(base, rekor_pem, "dsse", body, lambda item: rekor_dsse_entry_check(
+        item, envelope_text, statement, envelope["signatures"][0]["sig"], pem_bytes), "envelope")
     bundle = {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
-        "verificationMaterial": {"publicKey": {"hint": hint}, "tlogEntries": [item]}, "dsseEnvelope": envelope}
+        "verificationMaterial": {"publicKey": {"hint": kms_pubkey_hint(pem_bytes)}, "tlogEntries": [item]},
+        "dsseEnvelope": envelope}
     kms_write_files([(bundle_path, (json.dumps(bundle) + "\n").encode())], bundle_path)
     return envelope, item
 
@@ -1590,11 +1553,16 @@ def cmd_kms_sign(a):
     for pth in (a.out, a.bundle):
         if os.path.lexists(pth):
             kms_refuse("%s already exists; kms-sign writes only files it makes and removes none of another's" % pth)
-    key_id = kms_key_setup(a.aws, a.key_ref, a.public_key, a.signing_config)
+    key_id, base, pem_bytes, rekor_pem = kms_key_setup(a.aws, a.key_ref, a.public_key, a.signing_config)
     sig = kms_sign_digest(a.aws, key_id, bytes.fromhex(a.digest))
-    item, hint = kms_rekor_entry(a.signing_config, a.public_key, a.digest, sig, pinned_rekor_pem(a.signing_config))
+    body = {"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": {
+        "data": {"hash": {"algorithm": "sha256", "value": a.digest}},
+        "signature": {"content": base64.b64encode(sig).decode(),
+            "publicKey": {"content": base64.b64encode(pem_bytes).decode()}}}}
+    item = kms_rekor_entry(base, rekor_pem, "hashedrekord", body,
+                           lambda item: rekor_entry_check(item, a.digest, sig, pem_bytes), "signature")
     bundle = {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
-        "verificationMaterial": {"publicKey": {"hint": hint}, "tlogEntries": [item]},
+        "verificationMaterial": {"publicKey": {"hint": kms_pubkey_hint(pem_bytes)}, "tlogEntries": [item]},
               "messageSignature": {"messageDigest": {"algorithm": "SHA2_256",
                   "digest": base64.b64encode(bytes.fromhex(a.digest)).decode()},
                       "signature": base64.b64encode(sig).decode()}}
