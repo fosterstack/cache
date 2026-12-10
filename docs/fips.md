@@ -2,7 +2,7 @@
 
 FIPS 140-3 validated cryptography, independent of the host you run the FosterStack Cache FIPS container on ([CMVP certificate #5581](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5581)). CMVP is the US and Canadian government program that tests cryptographic modules.
 
-The host does not matter because every key starts from random bits, and the build's Go Cryptographic Module v1.26.0 takes them from its own entropy source, which is validated too ([ESV certificate #E318](https://csrc.nist.gov/projects/cryptographic-module-validation-program/entropy-validations/certificate/318)). It does not depend on your host's kernel for them, so your host needs no FIPS mode.
+The host does not matter because every key starts from random bits, and the build's Go Cryptographic Module v1.26.0 <!-- pinned: upstream -->takes them from its own entropy source, which is validated too ([ESV certificate #E318](https://csrc.nist.gov/projects/cryptographic-module-validation-program/entropy-validations/certificate/318)). It does not depend on your host's kernel for them, so your host needs no FIPS mode.
 
 We build the module unmodified, the way its [Security Policy](https://csrc.nist.gov/CSRC/media/projects/cryptographic-module-validation-program/documents/security-policies/140sp5581.pdf) says to, and the Security Policy lists Linux on x86-64, ARMv8 and ARMv9 as vendor-affirmed operating environments. Our images are Linux on those processors. When the module is operated in approved mode, our images are "FIPS 140-3 Inside, Certificate #5581". The image turns FIPS mode on by default and does not force approved-only use: the module is in approved mode while the calls made use approved services (Security Policy, section 2.4).
 
