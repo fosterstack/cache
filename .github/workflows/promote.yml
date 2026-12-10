@@ -247,9 +247,9 @@ jobs:
           ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/anthropic-identity-token
           PERSONA_UAT_IMAGE: localhost:5000/cache@${{ steps.plan.outputs.digest }}
         run: |
-          python3 bin/persona-uat.py --mode rc --image "$PERSONA_UAT_IMAGE" --repo . --out persona-uat-out \
+          python3 bin/persona-uat.py --image "$PERSONA_UAT_IMAGE" --repo . --out persona-uat-out \
             --tools bin/persona-uat-tools.json --recipient bin/persona-uat-recipient.pem \
-            --agent "python3 bin/persona-uat-agent.py" --allow-listen 5000
+            --agent "python3 bin/persona-uat-agent.py"
 
       - name: run the container-debugging commands of the README and docs/docker-deploy.md against the candidate
         # The docs' commands without -t (the runner has no tty).
