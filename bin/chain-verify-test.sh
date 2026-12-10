@@ -2412,14 +2412,15 @@ rm -rf "$work/sd/norek"; mkdir -p "$work/sd/norek"; cp "$work/sd/ok/provenance.j
 expect_refuse "001-AC5 Sign's own output without its Rekor entries is refused 'rekor' (no shortcut passes the control)" "rekor" verify $(V) --stage sign --record "$work/sd/norek/provenance.json"
 expect_ok "002-AC3 provenance with a matching, correctly signed Rekor entry (inclusion proof and checkpoint too) is accepted" verify $(V) --stage sign $(rec sign_prov)
 for k in idx_edit it_edit set_garbage set_star keyid_nl body_nl body_dupkey body_nan verifier_junk verifier_nl hashedrekord other_payload other_sig other_key no_proof bad_checkpoint idxnum idxplus idxspace idxzero itnum itfloat itplus itzero utf16 nan inf big nbig ent_int ent_str ent_null ent_dict ent_nondict ent_empty; do
-  expect_refuse "002-AC3 verify: a provenance whose Rekor entry file is damaged ($k, see RK_ENTRY and RK_FILE in the fixtures) is refused" "rekor" verify $(V) --stage sign $(rec sign_prov_rk_$k)
+  case $k in set_star|keyid_nl|idx*|it*) w="signed entry timestamp";; *) w="rekor";; esac
+  expect_refuse "002-AC3 verify: a provenance whose Rekor entry file is damaged ($k, see RK_ENTRY and RK_FILE in the fixtures) is refused" "$w" verify $(V) --stage sign $(rec sign_prov_rk_$k)
 done
 for k in a b c; do
   expect_ok "CD verify: the entry cd_ok_$k (canonical decimals: 0, 7, 100, 1000) is accepted" \
     verify $(V) --stage sign $(rec sign_prov_rk_cd_ok_$k)
 done
 for f in idx it pidx psize; do
-  case $f in idx|it) w="rekor entry is malformed";; *) w="rekor entry has no usable inclusion proof";; esac
+  case $f in idx|it) w="the entry has no readable signed entry timestamp";; *) w="rekor entry has no usable inclusion proof";; esac
   for v in lead0 plus space dot empty uni; do
     expect_refuse "CD verify: the entry cd_${f}_$v is refused as not a canonical decimal" "$w" \
       verify $(V) --stage sign $(rec sign_prov_rk_cd_${f}_$v)
@@ -2586,11 +2587,11 @@ h2_ver_two=rekor entry body has no usable public key (verifier)
 h2_ver_lead_sp=rekor entry body has no usable public key (verifier)
 h2_ver_text_before=rekor entry body has no usable public key (verifier)
 h2_ver_text_after=rekor entry body has no usable public key (verifier)
-idx_edit=rekor entry: the signed entry timestamp does not verify against the policy's rekor key
-it_edit=rekor entry: the signed entry timestamp does not verify against the policy's rekor key
-set_garbage=rekor entry: the signed entry timestamp does not verify against the policy's rekor key
-h2_set_otherkey=rekor entry: the signed entry timestamp does not verify against the policy's rekor key
-h2_logid_other=rekor entry names another log (log id is not the policy's rekor key)
+idx_edit=the signed entry timestamp does not verify against the pinned rekor key
+it_edit=the signed entry timestamp does not verify against the pinned rekor key
+set_garbage=the signed entry timestamp does not verify against the pinned rekor key
+h2_set_otherkey=the signed entry timestamp does not verify against the pinned rekor key
+h2_logid_other=the entry names another log than the pinned rekor key
 no_proof=rekor entry has no usable inclusion proof (a signed entry timestamp alone is not enough)
 h2_proof_noroot=rekor entry has no usable inclusion proof (a signed entry timestamp alone is not enough)
 h2_path_bad=rekor entry is not in the tree: its audit path does not lead to the root hash
@@ -2600,7 +2601,7 @@ h2_cp_origin=rekor entry checkpoint names another log or another tree size
 h2_cp_root=rekor entry checkpoint names another root hash than the inclusion proof
 h2_cp_otherkey=rekor entry checkpoint is not signed by the policy's rekor key
 h2_cp_nosig=rekor entry checkpoint is not signed by the policy's rekor key
-idxnum=rekor entry is malformed (logindex 7 is not a canonical decimal string)
+idxnum=the entry has no readable signed entry timestamp
 h2_two_badbad=rekor entry body is for another signature than this record's
 h2_two_badbad2=rekor entry body is for another key than the manifest's release key
 TBL
@@ -2941,14 +2942,14 @@ for kind in dsse dig; do
   done
   KPK="$KDIR/key-missing.pub" KSIGN=no kexp "H2 F4 kms-sign $kind: a missing --public-key file is refused" \
     "$nomatch|key-missing.pub" $kind
-  for n in before after two two_other nonl extranl leadnl spaceeol; do
+  for n in before after two two_other; do
     KPK="$KDIR/key-$n.pub" KSIGN=no kexp \
       "H2 F4 kms-sign $kind: --public-key key-$n is the KMS key but not one bare PEM block: refused" "$noread" $kind
   done
-  for n in crlf wrap32; do
+  for n in crlf wrap32 nonl extranl leadnl spaceeol; do
     rc=0; KPK="$KDIR/key-$n.pub" kms_try $kind || rc=$?
     [ "$rc" = 0 ] && [ -s "$KB" ] \
-      && ok "H2 F4 kms-sign $kind: --public-key key-$n (the KMS key, CRLF or 32-column lines) is accepted" \
+      && ok "H2 F4 kms-sign $kind: --public-key key-$n (the KMS key, another spelling of the one PEM block) is accepted" \
       || bad "H2 F4 kms-sign $kind: --public-key key-$n (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
   done
 done
@@ -3073,7 +3074,7 @@ done
 bcexp "H2 F2 bundle-check: a missing bundle is not readable" "is not readable with its signature and tlogentries" \
   "$KDIR/absent.json"
 # F4 on bundle-check: the key file is read by release_pub_pem alone (the entry's key is compared as DER after it)
-for n in garbage before after two two_other nonl extranl leadnl spaceeol empty private; do
+for n in garbage before after two two_other empty private; do
   bcexp "H2 F4 bundle-check: --public-key key-$n is refused: cannot read the public key" "cannot read the public key" \
     "$good" --public-key "$KDIR/key-$n.pub"
 done
@@ -3081,9 +3082,9 @@ bcexp "H2 F4 bundle-check: a missing --public-key file is refused: cannot read t
   "cannot read the public key" "$good" --public-key "$KDIR/absent.pub"
 bcexp "H2 F4 bundle-check: another key than the entry's is refused" \
   "tlogentries: the rekor entry names another public key" "$good" --public-key "$KDIR/key-other.pub"
-for n in crlf wrap32; do
+for n in crlf wrap32 nonl extranl leadnl spaceeol; do
   rc=0; krun "${BCA[@]}" --bundle "$good" --public-key "$KDIR/key-$n.pub" || rc=$?
-  [ "$rc" = 0 ] && ok "H2 F4 bundle-check: --public-key key-$n (CRLF or 32-column lines) is accepted" \
+  [ "$rc" = 0 ] && ok "H2 F4 bundle-check: --public-key key-$n (another spelling of the one PEM block) is accepted" \
     || bad "H2 F4 bundle-check key-$n (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
 done
 knew() { local l=$1 w=$2 x r rc=0 miss=0; kms_try "$3" || rc=$?

@@ -603,7 +603,10 @@ sig = subprocess.run([os.environ["STUB_OPENSSL"], "pkeyutl", "-sign", "-inkey", 
 if os.environ.get("STUB_FAKEKMS_GARBAGE"): sig = b"x" * 256
 open(opt["--out"], "xb").write(sig)
 if os.environ.get("STUB_FAKEKMS_NOBUNDLE"): sys.exit(0)
-item, hint = cv.kms_rekor_entry(opt["--signing-config"], opt["--public-key"], opt["--digest"], sig, cv.pinned_rekor_pem(opt["--signing-config"]))
+base, pem_bytes = cv.kms_rekor_config(opt["--signing-config"], opt["--public-key"])
+body = {"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": {"data": {"hash": {"algorithm": "sha256", "value": opt["--digest"]}},
+    "signature": {"content": base64.b64encode(sig).decode(), "publicKey": {"content": base64.b64encode(pem_bytes).decode()}}}}
+item = cv.kms_rekor_entry(base, cv.pinned_rekor_pem(opt["--signing-config"]), "hashedrekord", body, lambda item: cv.rekor_entry_check(item, opt["--digest"], sig, pem_bytes), "signature")
 def body_with(change):
     b = json.loads(base64.b64decode(item["canonicalizedBody"])); change(b["spec"]); return base64.b64encode(json.dumps(b).encode()).decode()
 e = os.environ
@@ -786,7 +789,7 @@ python3 - "$work/mutroot1/bin/chain-verify.py" "$work/mutroot2/bin/chain-verify.
 import sys
 a, b = sys.argv[1:3]
 t = open(a).read(); n = t.replace("def rekor_set_check(item, rekor_pem):\n", "def rekor_set_check(item, rekor_pem):\n    return None\n\n\ndef _rekor_set_check_unused(item, rekor_pem):\n", 1); assert n != t; open(a, "w").write(n)
-t = open(b).read(); old = '    why = rekor_entry_check(item, digest_hex, sig, pem_bytes)\n    if why:\n        kms_refuse("Rekor\'s answer is not the entry of this signature: " + why)\n'
+t = open(b).read(); old = '    why = entry_why(item)\n    if why:\n        refuse("kms-sign", "Rekor\'s answer is not the entry of this %s: %s" % (what, why))\n'
 n = t.replace(old, "    pass\n", 1); assert n != t; open(b, "w").write(n)
 P
 KD=$(kdig f3mut1); echo badset >"$work/rekor.mode"; KS_CV="$work/mutroot1/bin/chain-verify.py" ks f3mut1 --out "$work/ks/f3mut1.sig" --bundle "$work/ks/f3mut1.bundle" "${ksfull[@]}"; f3m1=$(rc); echo ok >"$work/rekor.mode"
@@ -808,16 +811,16 @@ ksmut() { # <mutroot> <rekor mode> <name>: a seed signing by the real verifier, 
   local m=$1 mode=$2 n=$3; KD=$(kdig "$n"); rm -f "$work/ks/$n".*; echo "$mode" >"$work/rekor.mode"
   ks "$n-seed" --out "$work/ks/$n-seed.sig" --bundle "$work/ks/$n-seed.bundle" "${ksfull[@]}"; : >"$work/rekor.log"
   KS_CV="$work/$m/bin/chain-verify.py" ks "$n" --out "$work/ks/$n.sig" --bundle "$work/ks/$n.bundle" "${ksfull[@]}"; MR=$(rc); echo ok >"$work/rekor.mode"; }
-mkslice() { # <name>: the copy whose rekor_get_existing GETs the Location text itself (everything between 'rest = None' and 'url = base + pre + rest' replaced by 'url = location')
+mkslice() { # <name>: the copy whose rekor_get_existing GETs the Location text itself (everything between 'rest = None' and the Request built from base + pre + rest replaced by a Request built from the location)
   rm -rf "$work/$1"; mkdir -p "$work/$1/.github"; cp -R "$root/bin" "$work/$1/bin"; cp -R "$root/.github/policy" "$work/$1/.github/policy"
   python3 - "$work/$1/bin/chain-verify.py" <<'P' || return 1
 import sys
 f = sys.argv[1]
 t = open(f).read()
-end = "    url = base + pre + rest\n"
+end = '    request = urllib.request.Request(base + pre + rest, method="GET", headers={"Accept": "application/json"})\n'
 a, b = t.index("    rest = None\n"), t.index(end)
 assert 0 < a < b and t.count(end) == 1
-open(f, "w").write(t[:a] + "    url = location\n" + t[b + len(end):])
+open(f, "w").write(t[:a] + '    request = urllib.request.Request(location, method="GET", headers={"Accept": "application/json"})\n' + t[b + len(end):])
 P
 }
 runmut() { # <name> <rekor mode>: MK=1 when the mutated copy was made (else the case below is red), then the seed-and-retry through it
