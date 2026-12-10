@@ -1635,6 +1635,9 @@ def release_key_algorithm_guard(who, aws):
 
 
 def cmd_key_ref_check(a):
+    if a.algorithm_guard and not a.aws:
+        print("error: --algorithm-guard needs --aws: the aws CLI is named, never looked up by name", file=sys.stderr)
+        sys.exit(2)
     release_key_ref_check("key-ref-check")
     if a.algorithm_guard:
         release_key_algorithm_guard("key-ref-check", a.aws)
@@ -1949,19 +1952,9 @@ def verify_own_output(out_dir, pol, statement, tmpd):
         refuse("sign", "the statement signed is not the statement Sign built (subjects or predicate differ)")
 
 
-class Parser(argparse.ArgumentParser):
-    """key-ref-check names its aws CLI only when it asks the key's algorithms: --algorithm-guard requires --aws."""
-
-    def parse_known_args(self, args=None, namespace=None):
-        ns, rest = super().parse_known_args(args, namespace)
-        if getattr(ns, "algorithm_guard", False) and not ns.aws:
-            self.error("--algorithm-guard needs --aws: the aws CLI is named, never looked up by name")
-        return ns, rest
-
-
 def build_parser():
-    p = Parser(prog="chain-verify.py")
-    sub = p.add_subparsers(dest="cmd", required=True, parser_class=Parser)
+    p = argparse.ArgumentParser(prog="chain-verify.py")
+    sub = p.add_subparsers(dest="cmd", required=True)
     pm = sub.add_parser("policy")
     ps = pm.add_subparsers(dest="sub", required=True)
     m = ps.add_parser("make")
@@ -1969,11 +1962,13 @@ def build_parser():
     m.add_argument("--tag")
     m.add_argument("--ref")
     m.add_argument("--out", required=True)
+    m.set_defaults(func=cmd_policy_make)
     v = sub.add_parser("verify")
     v.add_argument("--policy", required=True)
     v.add_argument("--stage", required=True)
     v.add_argument("--record", required=True)
     v.add_argument("--rekor-entries", dest="rekor_entries")
+    v.set_defaults(func=cmd_verify)
     s = sub.add_parser("sign")
     s.add_argument("--check", action="store_true")
     s.add_argument("--aws", required=True)      # the aws CLI the algorithm guard asks and kms-sign runs
@@ -1985,17 +1980,20 @@ def build_parser():
     which = s.add_mutually_exclusive_group(required=True)
     which.add_argument("--template")
     which.add_argument("--policy")     # a finished policy
+    s.set_defaults(func=cmd_sign)
     sg = sub.add_parser("sign-record")
     sg.add_argument("--payload", required=True)      # the staged statement, signed byte for byte
     sg.add_argument("--out", required=True)          # the record to write; its Rekor entries file is written beside it
     sg.add_argument("--template", required=True)     # the release policy template: the signing config sits beside it
     sg.add_argument("--aws", required=True)          # the aws CLI the algorithm guard asks and kms-sign runs
     sg.add_argument("--public-key", required=True)   # the release public key (PEM) kms-sign compares with the KMS key
+    sg.set_defaults(func=cmd_sign_record)
     # the job's RELEASE_KMS_KEY_REF is the release key's reference; --algorithm-guard asks the key's algorithm list,
     # through the aws CLI that --aws names
     kc = sub.add_parser("key-ref-check")
     kc.add_argument("--algorithm-guard", action="store_true")
     kc.add_argument("--aws")
+    kc.set_defaults(func=cmd_key_ref_check)
     ks = sub.add_parser("kms-sign")
     ks.add_argument("--key-ref", required=True)       # awskms:///<key>
     ks.add_argument("--digest")
@@ -2005,11 +2003,13 @@ def build_parser():
     ks.add_argument("--signing-config", required=True)
     ks.add_argument("--public-key", required=True)
     ks.add_argument("--bundle")
+    ks.set_defaults(func=cmd_kms_sign)
     bk = sub.add_parser("bundle-check")
     bk.add_argument("--bundle", required=True)        # <apk>.bundle written by kms-sign
     bk.add_argument("--digest", required=True)        # the sha256 of the signed bytes, 64 lowercase hex
     bk.add_argument("--public-key", required=True)    # build/keys/release.rsa.pub
     bk.add_argument("--signing-config", required=True)
+    bk.set_defaults(func=cmd_bundle_check)
     sr = sub.add_parser("sign-records")
     sr.add_argument("--stage", required=True, choices=sorted(SR_STEPS))
     sr.add_argument("--template", required=True)
@@ -2017,6 +2017,7 @@ def build_parser():
     sr.add_argument("--out", required=True)
     sr.add_argument("--record-dir", action="append", required=True)
     sr.add_argument("--artifacts-dir")
+    sr.set_defaults(func=cmd_sign_records)
     st = sub.add_parser("stage-start")
     st.add_argument("--stage", required=True)
     st.add_argument("--previous", required=True)
@@ -2025,15 +2026,18 @@ def build_parser():
     st.add_argument("--rekor-entries", dest="rekor_entries")
     st.add_argument("--digests", required=True)
     st.add_argument("--policy", required=True)
+    st.set_defaults(func=cmd_stage_start)
     bi = sub.add_parser("bind-items")
     bi.add_argument("--policy", required=True)
     bi.add_argument("--record", required=True)
     bi.add_argument("--items", required=True)
+    bi.set_defaults(func=cmd_bind_items)
     bc = sub.add_parser("bind-check")
     bc.add_argument("--policy", required=True)
     bc.add_argument("--record", required=True)
     bc.add_argument("--file", required=True)
     bc.add_argument("--product", required=True)
+    bc.set_defaults(func=cmd_bind_check)
     chain_items.add_parsers(sub)
     return p
 
@@ -2041,30 +2045,8 @@ def build_parser():
 def main(argv):
     a = build_parser().parse_args(argv)
     try:
-        if a.cmd == "policy":
-            cmd_policy_make(a)
-        elif a.cmd == "verify":
-            cmd_verify(a)
-        elif a.cmd == "sign":
-            cmd_sign(a)
-        elif a.cmd == "stage-start":
-            cmd_stage_start(a)
-        elif a.cmd == "bind-items":
-            cmd_bind_items(a)
-        elif a.cmd == "bind-check":
-            cmd_bind_check(a)
-        elif a.cmd == "kms-sign":
-            cmd_kms_sign(a)
-        elif a.cmd == "bundle-check":
-            cmd_bundle_check(a)
-        elif a.cmd == "sign-record":
-            cmd_sign_record(a)
-        elif a.cmd == "key-ref-check":
-            cmd_key_ref_check(a)
-        elif a.cmd == "sign-records":
-            cmd_sign_records(a)
-        elif a.cmd in chain_items.COMMANDS:
-            chain_items.COMMANDS[a.cmd](a)
+        command = getattr(a, "func", None) or chain_items.COMMANDS[a.cmd]
+        command(a)
     except Refuse as r:
         print("refused at %s: %s" % (r.stage, r.reason), file=sys.stderr)
         sys.exit(1)
