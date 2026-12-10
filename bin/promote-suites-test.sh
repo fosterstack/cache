@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # proves: REQ-CI-007-AC2, REQ-CI-005-AC2, REQ-CI-005-AC5
-# Promote's one job runs every tracked suite that ci.yml does not run, once, as one step after the four acceptance
-# suites:
-#   - the step is in the job promote, after the gradle, maven, egress and k8s suite steps and after the tool install,
+# Promote's one job runs every tracked suite that ci.yml does not run, once, as one step after the one acceptance
+# step (gradle, maven, egress, k8s in a loop, each once, the first failing suite stops the job):
+#   - the step is in the job promote, after the acceptance step and after the tool install,
 #     is skipped on a start of personas and runs on every other start (its if is exactly
 #     `${{ inputs.start != 'personas' }}`), and has no continue-on-error and no `|| true`;
 #   - its own script, run in a scratch copy of the repository with `bash` shadowed (recorded, not executed), runs
@@ -64,13 +64,11 @@ def judge(tree, fail_on=None):
         return ["promote.yml has jobs %s: Promote is one job named promote" % list(jobs)]
     steps = jobs["promote"].get("steps") or []
     run = lambda s: s.get("run") or ""
-    acc = {}
-    for i, s in enumerate(steps):
-        m = re.search(r"bin/check-acceptance\.sh (\w+)\b", run(s))
-        if m:
-            acc[m.group(1)] = i
-    if sorted(acc) != sorted(ACCEPT):
-        return ["the four acceptance suite steps are %s, not gradle, maven, egress and k8s" % sorted(acc)]
+    acc_ix = [i for i, s in enumerate(steps) if "check-acceptance.sh" in run(s)]
+    if len(acc_ix) != 1:
+        return ["the job promote has %d steps that run bin/check-acceptance.sh, wanted one step for the four suites"
+                % len(acc_ix)]
+    acs = steps[acc_ix[0]]
     suite_ix = [i for i, s in enumerate(steps) if "-test.sh" in run(s)]
     if len(suite_ix) != 1:
         return ["the job promote has %d steps that run the tracked suites, wanted one" % len(suite_ix)]
@@ -80,8 +78,29 @@ def judge(tree, fail_on=None):
     si, ii = suite_ix[0], inst_ix[0]
     ss, ins = steps[si], steps[ii]
     out = []
-    if si < max(acc.values()):
-        out.append("the suites step is before the last acceptance suite step: it is one step after the four suites")
+    if si < acc_ix[0]:
+        out.append("the suites step is before the acceptance step: it is one step after the four suites")
+    first_go = [i for i, s in enumerate(steps) if str(s.get("uses") or "").startswith("actions/setup-go@")]
+    if (first_go and acc_ix[0] > min(first_go)) or acc_ix[0] > ii:
+        out.append("the acceptance step is after setup-go or the tool install: it is before them")
+    if acs.get("if") != COND:
+        out.append("the acceptance step is not skipped on a start of personas: its if is %r, wanted %s"
+                   % (acs.get("if"), COND))
+    if "continue-on-error" in acs or re.search(r"\|\|\s*true\b", run(acs)):
+        out.append("the acceptance step has continue-on-error or `|| true`: a suite that fails must fail the job")
+    ACC_CALL = lambda n: "bin/check-acceptance.sh %s --digests digests.json --images images" % n
+    ascratch = tempfile.mkdtemp(dir=work); arec = os.path.join(ascratch, "rec")
+    rc, o = run_step(acs, ascratch, arec)
+    if rc != 0 or calls(arec) != [ACC_CALL(n) for n in ACCEPT]:
+        out.append("the acceptance step runs %s (rc=%s), wanted the four suites gradle, maven, egress, k8s in that "
+                   "order, once each" % (calls(arec), rc))
+    for n in ACCEPT:
+        arec2 = os.path.join(ascratch, "rec-" + n)
+        rc, o = run_step(acs, ascratch, arec2, {"FAIL_ON": ACC_CALL(n)})
+        want_ran = [ACC_CALL(m) for m in ACCEPT[:ACCEPT.index(n) + 1]]
+        if rc == 0 or calls(arec2) != want_ran:
+            out.append("the acceptance step with %s failing must stop the job at it: rc=%s, ran %s"
+                       % (n, rc, calls(arec2)))
     if ii > si:
         out.append("the tool install step is after the suites step: the suites need the tools")
     for what, s in (("suites", ss), ("tool install", ins)):
@@ -205,6 +224,24 @@ def m_two(n, d):
 def m_afterinstall(n, d):
     if n == "promote.yml":
         s = steps_of(d); i = s.index(suites_step(d)); j = s.index(install_step(d)); s.insert(i, s.pop(j))
+def acc_step(d): return next(s for s in steps_of(d) if "check-acceptance.sh" in (s.get("run") or ""))
+def m_acc_four(n, d):
+    if n == "promote.yml":
+        s = steps_of(d); i = s.index(acc_step(d))
+        s.pop(i)
+        for k, name in enumerate(ACCEPT):
+            s.insert(i + k, {"name": name, "if": COND, "run":
+                             "bash bin/check-acceptance.sh %s --digests digests.json --images images" % name})
+def m_acc_order(n, d):
+    if n == "promote.yml": acc_step(d)["run"] = acc_step(d)["run"].replace("gradle maven", "maven gradle")
+def m_acc_nostop(n, d):
+    if n == "promote.yml":
+        acc_step(d)["run"] = acc_step(d)["run"].replace('bash bin/check-acceptance.sh "$s"', 'bash bin/check-acceptance.sh "$s" ||:')
+def m_acc_nocond(n, d):
+    if n == "promote.yml": del acc_step(d)["if"]
+def m_acc_after(n, d):
+    if n == "promote.yml":
+        s = steps_of(d); a = acc_step(d); s.remove(a); s.insert(s.index(suites_step(d)), a)
 def m_glob(n, d):
     if n == "promote.yml": suites_step(d)["run"] = "set -e\nfor s in bin/*-test.sh; do bash $s; done\n"
 res = [case("real tree", "ok")]
@@ -218,7 +255,7 @@ res.append(case("a suite ci.yml runs is not run again", "ok", mutate=m_ci_runs))
 res.append(case("no skip on personas", "not skipped on a start of personas", m_if))
 res.append(case("continue-on-error", "continue-on-error", m_coe))
 res.append(case("|| true", "|| true", m_true))
-res.append(case("suites before the acceptance suites", "is before the last acceptance suite step", m_first))
+res.append(case("suites before the acceptance suites", "suites step is before the acceptance step", m_first))
 res.append(case("tool install after the suites", "install step is after the suites step", m_afterinstall))
 res.append(case("an extra tool", "wanted exactly grype, cosign and crane", m_tool))
 res.append(case("a tool missing", "wanted exactly grype, cosign and crane", m_notool))
@@ -229,6 +266,11 @@ res.append(case("setup-go not skipped on personas", "setup-go step is not skippe
 res.append(case("a Go put on the path", "puts a Go on the path", m_gopath))
 res.append(case("go installed again", "wanted exactly grype, cosign and crane", m_gotool))
 res.append(case("a second job", "Promote is one job named promote", m_two))
+res.append(case("four acceptance steps", "has 4 steps that run bin/check-acceptance.sh", m_acc_four))
+res.append(case("acceptance suites out of order", "wanted the four suites gradle, maven, egress, k8s in that", m_acc_order))
+res.append(case("acceptance step swallows a failure", "must stop the job", m_acc_nostop))
+res.append(case("acceptance step not skipped on personas", "acceptance step is not skipped", m_acc_nocond))
+res.append(case("acceptance step after the install", "acceptance step is after setup-go or the tool install", m_acc_after))
 res.append(case("a glob that skips the agent tests", "runs the wrong set", m_glob))
 sys.exit(0 if all(res) else 1)
 PY

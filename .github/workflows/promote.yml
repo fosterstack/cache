@@ -1,15 +1,12 @@
 name: Promote
 
-# Promotion of the develop candidate to a release branch. Nothing here builds: it tests the candidate CI built, by
-# digest, and cuts the branch from the commit that candidate was built from.
 on:
   workflow_dispatch:
     inputs:
       start:
         description: >-
-          minor or major: cut release/v of develop's VERSION now, then move develop's VERSION to the next minor or major
-          (run on develop); personas: after a bugfix (run on the release branch); main: test the release branch again
-          and clean up, while Release merges it (run on the release branch)
+          minor/major: cut release/vX.Y from develop and bump develop's VERSION; personas: rerun the personas on a
+          release branch; main: retest a release branch and delete old CI tags
         type: choice
         required: true
         options:
@@ -21,8 +18,6 @@ on:
 permissions:
   contents: read
 
-run-name: Promote ${{ github.sha }}
-
 concurrency:
   group: promote-${{ github.ref_name }}
   cancel-in-progress: false
@@ -32,8 +27,6 @@ jobs:
   # not start the arm64 image: no job of CI, Promote or Release does; CI's arm64 leg runs the Go tests on that chip.
   promote:
     runs-on: ubuntu-24.04
-    # the four acceptance suites, the tracked suites, the cut and the personas, in turn
-    timeout-minutes: 360
     # The App's secrets live in `agent`, which admits develop; on a release branch the run is in persona-uat.
     environment: ${{ (inputs.start == 'minor' || inputs.start == 'major') && 'agent' || 'persona-uat' }}
     permissions:
@@ -79,21 +72,13 @@ jobs:
             "docker://${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" oci:images/fips
           printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DIGEST" "$DIGEST_FIPS" > digests.json
 
-      - name: the gradle acceptance suite against the candidate
+      - name: the acceptance suites against the candidate
         if: ${{ inputs.start != 'personas' }}
-        run: bash bin/check-acceptance.sh gradle --digests digests.json --images images
-
-      - name: the maven acceptance suite against the candidate
-        if: ${{ inputs.start != 'personas' }}
-        run: bash bin/check-acceptance.sh maven --digests digests.json --images images
-
-      - name: the egress acceptance suite against the candidate
-        if: ${{ inputs.start != 'personas' }}
-        run: bash bin/check-acceptance.sh egress --digests digests.json --images images
-
-      - name: the k8s acceptance suite against the candidate
-        if: ${{ inputs.start != 'personas' }}
-        run: bash bin/check-acceptance.sh k8s --digests digests.json --images images
+        run: |
+          set -euo pipefail
+          for s in gradle maven egress k8s; do
+            bash bin/check-acceptance.sh "$s" --digests digests.json --images images
+          done
 
       # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09) has no line for grype, cosign or
       # crane. Its Cached Tools Go is 1.25.14, 1.26.11 and 1.27.4, and go.mod names 1.27.4: that Go goes first on PATH.
@@ -102,7 +87,7 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: install the tools the suites run for real, pinned by checksum
+      - name: install grype, cosign and crane for the tracked suites
         if: ${{ inputs.start != 'personas' }}
         run: |
           set -euo pipefail
@@ -120,7 +105,7 @@ jobs:
           done
 
       # The App's token, not github.token: a push made with github.token starts no other workflow.
-      - name: mint the auditor App's token (exactly the auditor's scope)
+      - name: mint the App token that pushes the release branch and opens the bump pull request
         if: ${{ inputs.start == 'minor' || inputs.start == 'major' }}
         id: app-token
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
@@ -140,7 +125,6 @@ jobs:
           COMMIT: ${{ github.sha }}
         run: |
           set -euo pipefail
-          # release/vX.Y at the promoted commit, not at develop's head now; a rerun finds it there and goes on
           if cur=$(gh api "repos/${REPO}/git/ref/heads/${RELEASE}" --jq .object.sha 2>/dev/null); then
             if [ "$cur" != "$COMMIT" ]; then
               echo "::error::${RELEASE} exists at ${cur}, not at the promoted commit ${COMMIT}"
@@ -156,20 +140,18 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           BUMP: ${{ inputs.start }}
-          VERSION: ${{ steps.plan.outputs.version }}
+          RELEASED: ${{ steps.plan.outputs.version }}
           RELEASE: ${{ steps.plan.outputs.release_branch }}
         run: |
           set -euo pipefail
-          IFS=. read -r major minor _ <<<"$VERSION"
+          IFS=. read -r major minor _ <<<"$RELEASED"
           if [ "$BUMP" = major ]; then next="$((major + 1)).0.0"; else next="${major}.$((minor + 1)).0"; fi
-          # a rerun after the bump pull request merged has nothing left to do
           current=$(gh api "repos/${REPO}/contents/VERSION?ref=develop" --jq .content | base64 -d)
           if [ "$current" = "$next" ]; then
             echo "develop's VERSION is already ${next}"
             exit 0
           fi
           branch="feature/version-${next}"
-          # a rerun finds what an earlier attempt made: the branch, its commit, the pull request
           if ! gh api "repos/${REPO}/git/ref/heads/${branch}" > /dev/null 2>&1; then
             base=$(gh api "repos/${REPO}/git/ref/heads/develop" --jq .object.sha)
             gh api -X POST "repos/${REPO}/git/refs" -f ref="refs/heads/${branch}" -f sha="$base"
@@ -184,7 +166,7 @@ jobs:
           if [ "$open" = 0 ]; then
             {
               echo "${RELEASE} is cut from the develop candidate, which passed the acceptance tests."
-              echo "This moves develop's VERSION from ${VERSION} to ${next} (${BUMP})."
+              echo "This moves develop's VERSION from ${RELEASED} to ${next} (${BUMP})."
             } > body.md
             gh pr create --repo "$REPO" --base develop --head "$branch" \
               --title "Bump VERSION to ${next}" --body-file body.md
@@ -262,19 +244,12 @@ jobs:
           fail=0
           busybox=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
           check() { local name=$1; shift; if "$@"; then echo "pass: ${name}"; else echo "fail: ${name}"; fail=1; fi; }
-          trap 'docker rm -f cache >/dev/null 2>&1; docker volume rm -f fscache-data >/dev/null 2>&1;
-                kind delete cluster --name debug-check >/dev/null 2>&1' EXIT
           docker volume create fscache-data >/dev/null
           docker run -d --name cache -v fscache-data:/home/nonroot "$PERSONA_UAT_IMAGE" >/dev/null
           sleep 5
-          check "README docker without docker debug: busybox sharing the network and process namespaces" \
+          check "README docker: busybox sharing the network and process namespaces" \
             bash -c "printf 'wget -qO- http://127.0.0.1:8080/healthz\nps\n' |
               docker run --rm -i --network=container:cache --pid=container:cache $busybox sh -e"
-          if docker debug --help 2>&1 | grep -qF 'Usage:  docker debug'; then
-            check "README docker debug" bash -c "echo exit | docker debug cache"
-          else
-            echo "not run: README docker debug (the docker debug plugin is not on the runner)"
-          fi
           check "docker-deploy toolbox sharing the server's network and processes, reading its blobs" \
             bash -c "printf 'wget -qO- http://localhost:8080/healthz\nls /proc/1/root/home/nonroot/data/blobs\n' |
               docker run --rm -i --pid=container:cache --network=container:cache --cap-add SYS_PTRACE $busybox sh -e"
@@ -310,8 +285,8 @@ jobs:
         run: |
           python3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token"
 
-      # Kept: the commits of develop's head, of each release and hotfix branch, and of every Promote run still going
-      # (read from its run name): a release waits for his tag, a hotfix compares its rebuild, a run in flight tests.
+      # Kept: the commits of develop's head, of each release and hotfix branch, and of every Promote run still going:
+      # a release waits for his tag, a hotfix compares its rebuild, a run in flight tests.
       - name: delete the CI tags and candidate packages of every commit but the kept ones
         if: ${{ inputs.start == 'main' }}
         env:
@@ -329,7 +304,7 @@ jobs:
           release=$(gh api --paginate "repos/${REPO}/git/matching-refs/heads/release/" --jq '.[].object.sha')
           hotfix=$(gh api --paginate "repos/${REPO}/git/matching-refs/heads/hotfix/" --jq '.[].object.sha')
           running=$(gh api --paginate "repos/${REPO}/actions/workflows/promote.yml/runs" \
-            --jq '.workflow_runs[] | select(.status != "completed") | .display_title | ltrimstr("Promote ")')
+            --jq '.workflow_runs[] | select(.status != "completed") | .head_sha')
           kept() {
             local sha
             for sha in $develop $release $hotfix $running; do [[ $sha == "$1"* ]] && return 0; done

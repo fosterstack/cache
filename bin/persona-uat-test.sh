@@ -2628,7 +2628,7 @@ import importlib.util, sys
 spec = importlib.util.spec_from_file_location("persona_uat_under_test", sys.argv[1])
 m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
 F = "persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: BadRequestError HTTP 400"
-D = "persona-uat-provider-detail: request_id=req_x error_type=invalid_request_error messages=3 chars=1234 max_tokens=16000"
+D = "persona-uat-provider-detail: request_id=req_x error_type=invalid_request_error max_tokens=16000"
 M = "persona-uat-provider-message: "
 B = ": BadRequestError HTTP 400 " + D.partition(": ")[2]
 r = m.provider_reason("%s\n%s\n%sprompt is too long\npersona-uat-provider: BadRequestError: refused\n" % (F, D, M))
@@ -3758,7 +3758,7 @@ CASE="timeout: every persona's reason line is the existing 'timed out after 8s'"
 check test "$(grep -c '^persona-uat: [a-z-]*: reason: timed out after 8s$' "$work/integt/stderr")" -eq 4
 # a model call that raises (the real agent and provider, a fake SDK exception with a status code, then one without): the reason names the class and the status and nothing of the exception's message
 for rz in "RateLimitError:429|the agent failed \\(exit [0-9]+\\): RateLimitError HTTP 429" "APIConnectionError:none|the agent failed \\(exit [0-9]+\\): APIConnectionError HTTP none"; do
-  fz=${rz%%|*}; rx="${rz#*|} request_id=[A-Za-z0-9_-]+ error_type=[A-Za-z_]+ messages=[0-9]+ chars=[0-9]+ max_tokens=[0-9]+"; zd="integr-${fz%%:*}"     # AC4: the provider's detail line follows for any class
+  fz=${rz%%|*}; rx="${rz#*|} request_id=[A-Za-z0-9_-]+ error_type=[A-Za-z_]+ max_tokens=[0-9]+"; zd="integr-${fz%%:*}"     # AC4: the provider's detail line follows for any class
   mkdir -p "$work/$zd"; echo FIXTURE-OIDC-TOKEN >"$work/$zd/token"; : >"$work/$zd/docker.log"; : >"$work/$zd/gh.log"; : >"$work/sdk/sdk.log"; rc=0
   sed "s#__LOG__#$work/$zd/docker.log#" "$work/docker.tmpl" >"$work/$zd/docker"; chmod +x "$work/$zd/docker"; mkhost "$work/$zd"
   ( cd "$root" && env -u PERSONA_UAT_TOKEN_BUDGET -u ANTHROPIC_API_KEY PATH="$work/pybin:$work/$zd/hostbin:$PATH" GITHUB_RUN_ID=4242 \
