@@ -39,8 +39,9 @@ child=$(jq -er --arg a "$arch" '.manifests
 manifest=$(member "$child")
 
 digests=$(jq -er 'select((.layers | type) == "array" and (.layers | length) > 0
-      and all([.config.digest, .layers[].digest][]; type == "string" and startswith("sha256:")))
-    | [.config.digest, .layers[].digest][] | [.] | @tsv' "$stage/$manifest") \
+      and all([.config.digest, .layers[].digest][];
+        type == "string" and startswith("sha256:") and (contains("\n") | not)))
+    | [.config.digest, .layers[].digest][]' "$stage/$manifest") \
   || die "the image $child needs a non-empty layers list of sha256: digests"
 members=()
 mapfile -t digest_list <<< "$digests"

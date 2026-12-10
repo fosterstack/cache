@@ -112,7 +112,7 @@ refused "a layer with an empty digest" "$work/empty-layer-digest" amd64 "list of
 refused "layers that are not a list" "$work/layers-not-a-list" amd64 "layers"
 refused "a blob that is a symlink" "$work/symlink-layer" amd64 "regular file"
 refused "layers that are an object" "$work/layers-an-object" amd64 "layers"
-refused "one layer digest holding two" "$work/two-digests-in-one" amd64 "not a sha256:<64 hex> digest"
+refused "one layer digest holding two" "$work/two-digests-in-one" amd64 "list of sha256: digests"
 bash "$tool" "$work/repeated-layer" amd64 "$work/rep.tar" "$tag" > /dev/null
 [ "$(tar -tf "$work/rep.tar" | wc -l | tr -d ' ')" = 3 ] && ok "a layer listed twice is one member of the tar" \
   || bad "repeated layer members: $(tar -tf "$work/rep.tar" | tr '\n' ' ')"

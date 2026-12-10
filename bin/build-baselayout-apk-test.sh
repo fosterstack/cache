@@ -242,10 +242,8 @@ bl_recipe cpusr 'd["pipeline"][0]["runs"] += "cp build/baselayout/etc/hosts ${{t
 sr "0710" "refuses a cp into a folder other than etc" 'allowed form' "${bbe[@]}" "$bt/bb-cpusr-w.sh" "${bb_args[@]}" --out "$(mo)"
 bl_recipe crsep 'd["pipeline"][0]["runs"] += "mkdir -p ${{targets.destdir}}/x\r\n"'
 sr "0710" "refuses a carriage return at the end of a line" 'chains or expands' "${bbe[@]}" "$bt/bb-crsep-w.sh" "${bb_args[@]}" --out "$(mo)"
-# a copied source that is a link is refused before the recipe is judged (round-4 T1)
 cp -R "$work/bsrc" "$bt/bsrc-link"; rm "$bt/bsrc-link/build/baselayout/etc/services"; ln -s hosts "$bt/bsrc-link/build/baselayout/etc/services"
 sr "0710" "refuses a build/baselayout/etc file that is a symlink" 'not a regular file' "${bbe[@]}" "$BBT" "${bb_args[@]}" --source-dir "$bt/bsrc-link" --out "$(mo)"
-# a recipe that is not valid UTF-8 is a refusal at exit 2, not a traceback (round-2 R4)
 cp "$root/build/melange-baselayout.yaml" "$bt/recipe-utf.yaml"; printf '# \377\n' >>"$bt/recipe-utf.yaml"
 mkcopy "$bt/bb-utf.sh" "$bt/recipe-utf.yaml"; wrapper "$bt/bb-utf-w.sh" "$bt/bb-utf.sh"
 sr "0710" "refuses a recipe with a byte that is not UTF-8 (exit 2, no traceback)" 'cannot read the recipe' "${bbe[@]}" "$bt/bb-utf-w.sh" "${bb_args[@]}" --out "$(mo)"

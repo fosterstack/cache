@@ -238,7 +238,6 @@ idxrec="$work/idx.record"
 printf 'x86_64 sha256:%s\naarch64 sha256:%s\n' "$(shaof "$fx/archive/x86_64/APKINDEX.tar.gz")" "$(shaof "$fx/archive/aarch64/APKINDEX.tar.gz")" >"$idxrec"
 # (setup copied from a section of another PR's file)
 BL="$fx/base.lock.json" FL="$fx/full.lock.json"
-# (setup copied from a section of another PR's file)
 python3 "$work/lib.py" mutate "$FL" "$work/f-sum.json" datasum tzdata
 # (setup copied from a section of another PR's file)
 python3 "$work/lib.py" mutate "$FL" "$work/f-extra.json" extra bash

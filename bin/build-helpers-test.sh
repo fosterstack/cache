@@ -859,7 +859,6 @@ fails "rule 22" "apk-tool: a header whose checksum does not match its bytes is r
 fails "rule 22" "apk-tool: a symlink entry in the data section is refused (a name under it could overwrite usr/bin/fscache)" 'symlink|link' python3 "$AT" digest "$r9/symlink-parent.apk"
 fails "rule 22" "apk-tool: a hard link entry in the data section is refused" 'symlink|link' python3 "$AT" digest "$r9/hardlink.apk"
 
-# gen-recipes: the same path for both recipes would silently drop one
 fails "rule 21" "gen-recipes: --regular and --fips naming the same file is refused" 'same' $GRX python3 "$GR" $GRD --template "$gt" --regular "$work/gr/same.yaml" --fips "$work/gr/same.yaml" --write
 
 # templating is closed (review round 8, Opus B2): the name, conditions and substitutions cannot make the FIPS build behave differently
@@ -940,7 +939,6 @@ gen_with --write; t "rule 21" "...after --write the new pin is in both recipes a
 gdata; printf 'v1.1.0-deadbeef\n' >"$work/gd/fips"; gen_with --write
 t "rule 21" "gen-recipes: the FIPS module file feeds the export line and the proof line of the FIPS recipe only (the generator holds no FIPS constant)" bash -c "grep -q 'export GOFIPS140=v1.1.0\$' '$work/gd/b.yaml' && grep -q -F \"GOFIPS140=v1\\\\.1\\\\.0-deadbeef'\" '$work/gd/b.yaml' && ! grep -q GOFIPS140 '$work/gd/a.yaml' && ! grep -q 'c2097c7c' '$work/gd/b.yaml'"
 t "rule 21" "gen-recipes: no FIPS version or hash constant remains in the generator" bash -c "! grep -n 'c2097c7c\|v1\.0\.0' '$GR'"
-# --emit must write the very text --write commits, so the daily job's files equal the committed ones
 emit_same_as_write() {
   rm -rf "$work/gd/em"; mkdir "$work/gd/em"
   gdata; gen_with --write; gen_with --emit "$work/gd/em" || return 1

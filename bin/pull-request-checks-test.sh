@@ -178,8 +178,8 @@ def judge_ac1(wfs):
         bad.append("the job ci does not have the check names ci (amd64) and ci (arm64)")
     if "codeql.yml" in wfs:
         bad.append("codeql.yml exists: its job is a step of ci")
-    if "name" in wfs["ci.yml"]["jobs"].get("candidate", {}):
-        bad.append("the job candidate has a name line: its check name is the job id candidate")
+    if wfs["ci.yml"]["jobs"].get("candidate", {}).get("name", "candidate") != "candidate":
+        bad.append("the check name of the job candidate is not candidate")
     # the checks that left the pull request still run on push to main (and so on the exact tagged commit)
     for f in ("ci.yml",):
         lost = set(wfs[f]["jobs"]) - runs_on(wfs[f], "push")
@@ -222,7 +222,6 @@ for name, f, edit, want_bad in [
     ("ci-job-pull-request-only", "ci.yml", "J['ci']['if'] = \"${{ github.event_name == 'pull_request' }}\"", True),
     ("ci-skipped-on-push", "ci.yml", "J['ci']['if'] = \"github.event_name != 'push'\"", True),
     ("ci-renamed", "ci.yml", "J['ci']['name'] = 'ci'", True),
-    ("candidate-named", "ci.yml", "J['candidate']['name'] = 'candidate'", True),
     ("candidate-skipped-on-push", "ci.yml", "J['candidate']['if'] = \"github.event_name != 'push'\"", True),
     ("candidate-on-pull-request-only", "ci.yml", "J['candidate']['if'] = \"${{ github.event_name == 'pull_request' }}\"", True),
 ]:

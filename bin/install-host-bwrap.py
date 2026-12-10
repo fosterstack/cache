@@ -182,7 +182,7 @@ def unpack(data, stage, owner, owners, what):
         if m.islnk():
             copy_hard_link(m, stage, dest, owner, owners, what)
         elif m.issym():
-            tarfile.data_filter(m, stage)
+            refuse_outside(m, stage)
             os.makedirs(parent, exist_ok=True)
             os.symlink(m.linkname, dest)
         elif m.isfile():
@@ -193,6 +193,10 @@ def unpack(data, stage, owner, owners, what):
         owners[place] = owner
 
 
+def refuse_outside(m, stage):
+    tarfile.data_filter(m, stage)
+
+
 def copy_hard_link(m, stage, dest, owner, owners, what):
     """The bytes of the regular file this same package already unpacked, in a file of their own."""
     parts = m.linkname.split("/")
@@ -201,7 +205,7 @@ def copy_hard_link(m, stage, dest, owner, owners, what):
     src = os.path.join(stage, m.linkname)
     if owners.get(place_of(stage, m.linkname)) != owner or os.path.islink(src) or not os.path.isfile(src):
         die("%s: the hard link target %s is not a regular file this package already unpacked" % (what, m.linkname))
-    tarfile.data_filter(m, stage)
+    refuse_outside(m, stage)
     os.makedirs(os.path.dirname(dest), exist_ok=True)
     shutil.copyfile(src, dest)
     os.chmod(dest, 0o755 if os.stat(src).st_mode & 0o111 else 0o644)

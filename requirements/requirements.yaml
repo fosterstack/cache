@@ -4385,7 +4385,7 @@ requirements:
       - id: REQ-ARCHIVE-001-AC8
         given: "the three archive tools"
         when: "they are read and run"
-        then: "bin/archive-push.sh is the only one that names a skopeo write (skopeo copy to a docker:// reference); bin/archive-pull.sh and bin/archive.py name none; none names sudo, unshare, melange or apko, a token, a password or a login; the shell scripts read no variable of the caller (the push uses the workflow's own credential, which skopeo finds itself) and a hostile caller environment (a tool or repository variable, PYTHONPATH, PYTHONSTARTUP) changes nothing; STATED RESIDUAL: TMPDIR, which mktemp itself reads for the scratch directory of the push and the pull, and the process environment the script starts in (read-back item 3)"
+        then: "bin/archive-push.sh is the only one that names a skopeo write (skopeo copy to a docker:// reference); bin/archive-pull.sh and bin/archive.py name none; none names sudo, unshare, melange or apko, a token, a password or a login; the shell scripts read no variable of the caller (the push uses the workflow's own credential, which skopeo finds itself) and a hostile caller environment (a tool or repository variable, PYTHONPATH, PYTHONSTARTUP) changes nothing; STATED RESIDUAL: TMPDIR, which mktemp itself reads for the scratch directory of the push and the pull, and the process environment the script starts in"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-ARCHIVE-001-AC9

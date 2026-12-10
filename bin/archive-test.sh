@@ -106,12 +106,10 @@ reset() { rm -rf "${STUB_REG:?}" "$work/o" "$work/e"; : >"$STUB_CALLS"; }
 leftover() { ls "$1".partial.* >/dev/null 2>&1; }
 CP="$work/cp"; mkcopy "$CP"
 P_PUSH="$CP/archive-push.sh" P_PULL="$CP/archive-pull.sh" P_VER="$CP/archive.py"
-# a real pushed artifact and its pointer
 reset; run "$P_PUSH" --dir "$fx"; DIGEST=$(cat "$work/o"); PUSH_RC=$(rc); cp "$STUB_CALLS" "$work/push-calls"
 $LIB pointer "$fx" "$DIGEST" >"$work/ptr.json"
 LAYOUT="$STUB_REG/${DIGEST#sha256:}"; cp -R "$LAYOUT" "$work/layout-keep"
 
-# ===== AC1: push packs one layer per file, with annotations, pushes by digest and prints the digest ====================================
 t AC1 "push exits 0 and prints exactly one line, the artifact digest sha256:<64 hex>" bash -c "test '$PUSH_RC' = 0 && grep -Eq '^sha256:[0-9a-f]{64}\$' '$work/o' && test \"\$(wc -l <'$work/o')\" -eq 1"
 t AC1 "push calls skopeo copy once: --digestfile <file> oci:<layout> docker://<repo>@<digest> (by digest, no tag), and no other skopeo command" bash -c "test \"\$(grep -c '^skopeo ' '$work/push-calls')\" -eq 1 && grep -Eq '^skopeo copy --digestfile [^ ]+ oci:[^ ]+/layout docker://$REPO@$DIGEST\$' '$work/push-calls'"
 t AC1 "the artifact has one layer per regular file, named by relative path, each annotated with name, version and sha256 (the layer's own digest)" python3 - "$work/layout-keep" "$fx" <<'P'
@@ -142,7 +140,6 @@ t AC1 "push is deterministic: the same directory gives the same digest" bash -c 
 cp -R "$fx" "$work/fx2"; touch -t 200001010000 "$work/fx2/keys/wolfi-signing.rsa.pub"; reset; run "$P_PUSH" --dir "$work/fx2"
 t AC1 "push does not depend on file times" bash -c "test \"\$(cat '$work/o')\" = '$DIGEST'"
 
-# ===== AC2: push refuses what it cannot represent, and checks the digest skopeo writes =============================================
 mkfx "$work/fs"; ln -s ../keys/wolfi-signing.rsa.pub "$work/fs/x86_64/APKINDEX.tar.gz"
 reset; run "$P_PUSH" --dir "$work/fs"
 t AC2 "a symlink in the directory is refused (exit 2, names it), skopeo is not called" bash -c "test '$(rc)' = 2 && grep -q APKINDEX.tar.gz '$work/log' && ! test -s '$STUB_CALLS'"
@@ -168,7 +165,6 @@ P
 reset; run "$work/cpf/archive-push.sh" --dir "$fx"
 t AC2 "a skopeo copy that fails: exit 1, nothing on stdout" bash -c "test '$(rc)' = 1 && ! test -s '$work/o'"
 
-# ===== AC3: the pointer ============================================================================================================
 badptr() {   # badptr DESC KEY=JSON...: an edited pointer is refused by verify (exit 2) and by pull (exit 2, skopeo not called, nothing written)
   local d=$1; shift; cp "$work/ptr.json" "$work/p.json"; $LIB edit "$work/p.json" "$@"
   reset; run python3 -I -B "$P_VER" verify --pointer "$work/p.json" --dir "$fx"; local a; a=$(rc)
@@ -206,7 +202,6 @@ t AC3 "make-pointer is deterministic: the same directory and digest give the sam
 t AC3 "make-pointer refuses a digest that is not sha256:<64 hex> (exit 2) and writes nothing" bash -c "rm -f '$work/mp3.json'; ! python3 -I -B '$P_VER' make-pointer --dir '$fx' --digest sha256:XYZ --out '$work/mp3.json' 2>/dev/null; test ! -e '$work/mp3.json'"
 rm -rf "$work/mpd"; cp -R "$fx" "$work/mpd"; ln -s keys "$work/mpd/linkdir"
 t AC3 "make-pointer refuses a directory holding a symlink (exit 1, names it) and writes nothing" bash -c "rm -f '$work/mp4.json'; python3 -I -B '$P_VER' make-pointer --dir '$work/mpd' --digest $D_MP --out '$work/mp4.json' >'$work/mp4.log' 2>&1; test \$? = 1 && grep -q linkdir '$work/mp4.log' && test ! -e '$work/mp4.json'"
-# make-pointer refuses a name safe_name refuses, as pack does (same message, same exit status) and writes no pointer
 mpbad() {   # mpbad LABEL NAME: $fx plus one file NAME; make-pointer and pack must refuse it alike, no pointer written
   local n=$2 d="$work/mpb"; rm -rf "$d" "$work/mpb.json" "$work/mpb.layout"; cp -R "$fx" "$d"
   mkdir -p "$d/$(dirname "$n")"; echo x >"$d/$n"
@@ -233,7 +228,6 @@ reset; run python3 -I -B "$P_VER" verify --pointer "$work/none.json" --dir "$fx"
 t AC3 "a missing pointer file is refused (exit 2)" bash -c "test '$(rc)' = 2"
 t AC3 "the committed build/archive.json, when present, is a valid pointer" bash -c "test ! -e '$root/build/archive.json' || python3 -I -B '$P_VER' pointer-check --pointer '$root/build/archive.json'"
 
-# ===== AC4: pull by digest, only the committed one ==================================================================================
 reset; run "$P_PUSH" --dir "$fx"; : >"$STUB_CALLS"; rm -rf "${work:?}/out1"
 run "$P_PULL" --pointer "$work/ptr.json" --out "$work/out1"
 t AC4 "pull of the committed digest exits 0 and the output directory holds exactly the pointer's files" bash -c "test '$(rc)' = 0 && test \"\$($LIB tree '$work/out1')\" = \"\$($LIB tree '$fx')\""
@@ -255,7 +249,6 @@ t AC4 "--digest that is not sha256:<64 hex> (a tag) is refused (exit 2)" bash -c
 rm -rf "${work:?}/o-empty"; reset; run "$P_PULL" --pointer "$work/ptr.json" --out "$work/o-empty" --digest ""
 t AC4 "an explicit empty --digest is refused (exit 2) before skopeo runs, nothing is written (a supplied value is never treated as omitted)" bash -c "test '$(rc)' = 2 && ! test -e '$work/o-empty' && ! test -s '$STUB_CALLS'"
 
-# ===== AC5: verify: no missing, extra or altered file ===============================================================================
 vrun() { run python3 -I -B "$1/archive.py" verify --pointer "$work/ptr.json" --dir "$2"; }
 det_altered() { rm -rf "${work:?}/d"; cp -R "$fx" "$work/d"; printf 'X' >>"$work/d/x86_64/tzdata-2026b-r0.apk"; vrun "$1" "$work/d"; [ "$(rc)" = 1 ] && grep -q 'x86_64/tzdata-2026b-r0.apk' "$work/log"; }
 det_missing() { rm -rf "${work:?}/d"; cp -R "$fx" "$work/d"; rm "$work/d/keys/wolfi-signing.rsa.pub"; vrun "$1" "$work/d"; [ "$(rc)" = 1 ] && grep -q 'keys/wolfi-signing.rsa.pub' "$work/log"; }
@@ -282,7 +275,6 @@ else
   chmod 644 "$work/d/x86_64/tzdata-2026b-r0.apk"
 fi
 
-# ===== AC6: pull stages, verifies, and leaves nothing half-done ======================================================================
 det_half() {   # 0 when verify refuses a directory holding only some of the files and pull will not write into or over it
   rm -rf "${work:?}/h"; mkdir -p "$work/h/keys"; cp "$fx/keys/wolfi-signing.rsa.pub" "$work/h/keys/"
   vrun "$1" "$work/h"; [ "$(rc)" = 1 ] || return 1
@@ -334,7 +326,6 @@ rm -rf "${work:?}/o-ok"; fresh; run "$P_PULL" --pointer "$work/ptr.json" --out "
 t AC6 "after a good pull the directory verifies against the pointer and no partial directory is left beside it" bash -c "test '$(rc)' = 0 && python3 -I -B '$P_VER' verify --pointer '$work/ptr.json' --dir '$work/o-ok' && ! ls '$work'/o-ok.partial.* >/dev/null 2>&1"
 t AC6 "the pulled files are plain files (no symlink, no executable bit)" bash -c "! find '$work/o-ok' -type l | grep -q . && ! find '$work/o-ok' -type f -perm -u+x | grep -q ."
 
-# ===== AC7: the committed pointer must name the pushed digest =======================================================================
 det_pushed() {   # 0 when verify --pushed-digest refuses a pointer that names another digest, and accepts the matching one
   run python3 -I -B "$1/archive.py" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "$DIGEST"; [ "$(rc)" = 0 ] || return 1
   run python3 -I -B "$1/archive.py" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "$WRONG"; [ "$(rc)" = 1 ] && grep -q "$WRONG" "$work/log"
@@ -345,7 +336,6 @@ t AC7 "--pushed-digest that is not sha256:<64 hex> is refused (exit 2)" bash -c 
 reset; run "$P_PUSH" --dir "$fx"; PUSHED=$(cat "$work/o")
 t AC7 "the digest push printed is the one the pointer names (the flow the refresh job runs)" python3 -I -B "$P_VER" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "$PUSHED"
 
-# ===== AC8: the push is the only writer; the pull runs outside the sealed call; nothing secret ======================================
 t AC8 "archive-pull.sh and archive.py never name a skopeo write (anything but copy from docker:// to oci:)" bash -c "! grep -En 'skopeo +\"?(login|delete|sync|standalone-sign)' '$PULL' '$VER' && grep -q '/usr/bin/skopeo copy \"docker://' '$PULL'"
 t AC8 "archive-push.sh calls skopeo only as copy --digestfile, never crane" bash -c "grep -q '/usr/bin/skopeo copy --digestfile ' '$PUSH' && test \"\$(grep -v '^ *#' '$PUSH' | grep -c '/usr/bin/skopeo')\" -eq \"\$(grep -v '^ *#' '$PUSH' | grep -c '/usr/bin/skopeo copy --digestfile ')\" && ! grep -qi crane '$PUSH' '$PULL'"
 t AC8 "none of the three names sudo, unshare, melange, apko, docker or a network client (the pull runs before and outside the sealed call)" bash -c "! grep -Ewn 'sudo|unshare|melange|apko|docker|ssh|nc' '$PUSH' '$PULL' '$VER' | grep -Ev 'docker://|^[^:]*:[0-9]+:[[:space:]]*#'"
@@ -367,7 +357,6 @@ mkdir -p "$work/evil"; printf 'raise SystemExit("hostile hashlib")\n' >"$work/ev
 reset; run env SKOPEO=/bin/false PY3=/bin/false MKTEMP=/bin/false RM=/bin/false REPO=evil/x PYTHONPATH="$work/evil" PYTHONSTARTUP="$work/evil/hashlib.py" PYTHONOPTIMIZE=1 "$P_PUSH" --dir "$fx"
 t AC8 "a hostile caller environment (SKOPEO, PY3, REPO, PYTHONPATH, PYTHONSTARTUP) does not change the digest push prints" bash -c "test '$(rc)' = 0 && test \"\$(cat '$work/o')\" = '$DIGEST'"
 
-# ===== AC9: tool paths, isolated interpreters, no test hook, the copy differs only on TEST-SUBST lines (NEW, PROPOSED) ======================
 cat >"$work/toolscan.py" <<'PY'
 import re, sys
 # toolscan.py FILE WORD...: fail closed. A shell lexer with quote removal (cr'an'e is the word crane) and a stack for command
@@ -675,7 +664,6 @@ expect AC3 2 schema "verify refuses a pointer with schema 2" verify --pointer "$
 expect AC3 2 schema "unpack refuses a pointer with schema 2" unpack --pointer "$work/q.json" --layout \
   "$work/layout-keep" --out "$work/o-q"
 
-# a pointer's artifact is exactly REPO@sha256:<64 lower-case hex>
 pok "the artifact by digest" "artifact=\"$REPO@sha256:$A64\""
 pref artifact "the artifact with upper-case hex" "artifact=\"$REPO@sha256:$A64U\""
 pref artifact "the artifact with 63 hex digits" "artifact=\"$REPO@sha256:$A63\""
@@ -688,7 +676,6 @@ pref artifact "the artifact with a line end after the digest" "artifact=\"$REPO@
 pref artifact "the artifact that is not a string" 'artifact=5'
 pref artifact "the artifact with a non-hex digit" "artifact=\"$REPO@sha256:${A64%a}g\""
 
-# a file's sha256 is 64 lower-case hex
 pok "a file sha256 of 64 lower-case hex" 'files=[{"name":"a","sha256":"'$A64'"}]'
 pref sha256 "a file sha256 in upper case" 'files=[{"name":"a","sha256":"'$A64U'"}]'
 pref sha256 "a file sha256 of 63 digits" 'files=[{"name":"a","sha256":"'$A63'"}]'
@@ -696,7 +683,6 @@ pref sha256 "a file sha256 of 65 digits" 'files=[{"name":"a","sha256":"'$A65'"}]
 pref sha256 "a file sha256 with a line end" 'files=[{"name":"a","sha256":"'$A64'\n"}]'
 pref sha256 "a file sha256 that is a number" 'files=[{"name":"a","sha256":5}]'
 
-# a file name: parts of letters, digits and . _ + ~ -, none empty, none starting with a dot, never absolute
 pok "names with every allowed character, in subdirectories" \
   'files=[{"name":"-x/~y","sha256":"'$A64'"},{"name":"A9/b_c+d~e-f.g","sha256":"'$A64'"}]'
 nref() { pref "unsafe file name" "the file name $1" 'files=[{"name":"'"$2"'","sha256":"'$A64'"}]'; }
@@ -716,12 +702,10 @@ t AC3 "pointer-check refuses a file name that is not a string" bash -c "cp '$wor
 edit '$work/q.json' 'files=[{\"name\":5,\"sha256\":\"$A64\"}]' && ! python3 -I -B '$VER' pointer-check --pointer \
   '$work/q.json'"
 
-# names are sorted and unique
 pok "names sorted and unique" 'files=[{"name":"a","sha256":"'$A64'"},{"name":"b","sha256":"'$A64'"}]'
 pref "sorted and unique" "names out of order" 'files=[{"name":"b","sha256":"'$A64'"},{"name":"a","sha256":"'$A64'"}]'
 pref "sorted and unique" "a name twice" 'files=[{"name":"a","sha256":"'$A64'"},{"name":"a","sha256":"'$A64'"}]'
 
-# verify, make-pointer
 expect AC7 2 pushed-digest "verify refuses a --pushed-digest that is not sha256:<64 lower-case hex>" \
   verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "sha256:$A64U"
 expect AC5 1 "not a directory" "verify refuses a directory that is not there (exit 1)" verify --pointer \
@@ -1074,7 +1058,6 @@ def good_check(c):
 
 AC17, AC18, AC35 = "REQ-CHAIN-004-AC17", "REQ-CHAIN-004-AC18", "REQ-REFRESH-001-AC35"
 
-# -- installed
 case(AC17,
     "good set: installed (exit 0), the files are in the root, the wrapper is mode 0755 and, through a stand-in loader, "
      "reaches the extracted bwrap", core(), check=good_check)
@@ -1087,7 +1070,6 @@ case(AC17, "a package of architecture noarch is accepted", [
 case(AC17, "a lock with a package the archive holds but the lock lacks takes only the locked ones", core(),
      prep=lambda c: open(c.archive + "/x86_64/other-1.0-r0.apk", "wb").write(b"not an apk"), check=good_check)
 
-# -- exit 2: bad arguments and a bad lock
 def argv(*parts): return lambda c: [x(c) if callable(x) else x for x in parts]
 def A(c): return c.archive
 def Lk(c): return c.lock
@@ -1160,7 +1142,6 @@ case(AC35, "a lock name with .. is refused (exit 2)", core(), rc=2, word="name=v
 case(AC35, "a lock version with .. is refused (exit 2)", core(), rc=2, word="name=version", lock=GOOD_LOCK + "x=1..0\n")
 case(AC35, "a lock that is not there is refused (exit 2)", core(), rc=2, word="lock", prep=lambda c: os.unlink(c.lock))
 
-# -- exit 1: the package files
 case(AC17, "a package file missing from the archive is refused (exit 1)", core(), rc=1, word="not in the archive",
      lock=GOOD_LOCK + "ghost=1.0-r0\n")
 
@@ -1216,7 +1197,6 @@ case(AC17, "a data segment that is not a tar is refused (exit 1)", [core()[0], p
     data_gz=junk)], rc=1,
      word="not a tar")
 
-# -- exit 1: unsafe entries
 for label, entry, word in (
         ("an absolute path", F("/etc/evil"), "unsafe path"),
         ("a .. part", F("usr/../evil"), "unsafe path"),
@@ -1245,7 +1225,6 @@ P2 = pk("two", "1.0-r0", [S("b/c", "../a")])
 case(AC17, "a loop of links is refused (exit 1)", core() + [P1, P2], rc=1, word="loops")
 case(AC17, "a loop of links is refused (exit 1) in the other package order", core() + [P2, P1], rc=1, word="loops")
 
-# -- absolute symlinks: skipped and printed; nothing at, below or above the path
 SK = pk("skip", "1.0-r0", [S("etc/mtab", "/proc/mounts")])
 case(AC17, "an absolute symlink is not created: it is skipped and printed, and the other files of the package are",
     core() + [
@@ -1272,7 +1251,6 @@ case(AC17, "a file below an absolute symlink through a relative link is refused 
     "1.0-r0",
      [S("alias", "etc"), F("alias/mtab/x")])], rc=1, word="mtab")
 
-# -- owners, directories and links
 case(AC17, "one path from two packages is refused (exit 1)", core() + [pk("one", "1.0-r0", [F("usr/share/x", b"1")]),
      pk("two", "1.0-r0", [F("usr/share/x", b"2")])], rc=1, word="usr/share/x")
 case(AC17, "one path twice in one package is refused (exit 1)", extra(F("usr/share/x", b"1"), F("usr/share/x", b"2")),
@@ -1290,7 +1268,6 @@ case(AC17, "a directory entry meeting a real directory of another package is acc
     [D("usr/share")]),
      pk("two", "1.0-r0", [D("usr/share"), F("usr/share/x")])], check=good_check)
 
-# -- no bwrap, no loader, two loaders
 case(AC17, "a set without usr/bin/bwrap is refused (exit 1)", [core()[0]], rc=1, word="bwrap")
 case(AC17, "a set where usr/bin/bwrap is a symlink is refused (exit 1)", [core()[0], pk("bubblewrap", "0.9-r0",
      [F("usr/bin/real", BWRAP, 0o755), S("usr/bin/bwrap", "real")])], rc=1, word="bwrap")
@@ -1306,7 +1283,6 @@ case(AC17, "a loader in lib is found and the wrapper runs it", [pk("glibc", "2.4
          "-x"], capture_output=True, text=True).stdout.strip()
      == "bwrap-standin -x" else "the wrapper did not run")
 
-# -- hard links (AC18)
 def hardlink_check(c):
     a, b = os.lstat(c.root + "/usr/lib/libx.so.1"), os.lstat(c.root + "/usr/lib/libx.so")
     if not stat.S_ISREG(b.st_mode) or b.st_nlink != 1 or a.st_nlink != 1 or a.st_ino == b.st_ino:
@@ -1343,7 +1319,6 @@ case(AC18, "a hard link whose own path is taken is refused (exit 1)", extra(F("u
     H("usr/share/h", "usr/share/f")),
      rc=1, word="usr/share/h")
 
-# -- usr/lib64 -> lib
 LIB64 = pk("baselink", "1.0-r0", [S("usr/lib64", "lib")])
 LIBPKG = pk("libs", "1.0-r0", [F("usr/lib64/libfoo.so", b"foo", 0o755)])
 LIBCHECK = lambda c: ("the file did not land in lib" if open(c.root + "/usr/lib/libfoo.so", "rb").read() != b"foo"
@@ -1359,7 +1334,6 @@ case(AC18, "a file below usr/lib64 is refused (exit 1) when another package plac
      core() + [LIB64, LIBPKG, pk("other", "1.0-r0", [F("usr/lib/libfoo.so",
          b"other")])], rc=1, word="usr/lib/libfoo.so")
 
-# -- modes
 MODES = {"x700": 0o700, "x010": 0o010, "x001": 0o001, "x755": 0o755, "x777": 0o777,
          "p644": 0o644, "p600": 0o600, "p666": 0o666, "p400": 0o400}
 case(AC17, "a file with any execute bit becomes mode 0755 and every other file 0644", extra(*[

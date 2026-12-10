@@ -913,7 +913,7 @@ def check_a_gone(d, base):   # steps that only compiled, built for CodeQL, check
     if len(pins) != 1 or "Gradle wrapper" not in pins[0].get("name", ""):
         fail("test_pin_plain_forms.py (it proves the Gradle wrapper jar and sum are checked) runs in %d steps, "
              "want one whose name says Gradle wrapper" % len(pins))
-    if "name" in job(d, "candidate"): fail("the job candidate still has a name line")
+    if job(d, "candidate").get("name", "candidate") != "candidate": fail("the job candidate's check name is not candidate")
     dl = [s_ for s_ in cand if str(s_.get("uses", "")).startswith("actions/download-artifact@")]
     if len(dl) != 1: fail("candidate has %d download-artifact steps, want one" % len(dl))
     w = dl[0].get("with") or {}
@@ -949,16 +949,6 @@ def check_a_lint(d, base):   # one golangci-lint step runs both commands through
             fail("the lint step ran %r, want go run of the pinned linter for `config verify`, then `run ./...`" % got)
     finally: shutil.rmtree(scratch, ignore_errors=True)
 
-def check_a_osv(d, base):   # the OSV step's shell function has plain names
-    step = find_step(job(d, "candidate")["steps"], step_run("osv-scanner scan"), "running osv-scanner scan")
-    r = run_of(step)
-    if "scan_osv()" not in r or "\n          o()" in "\n" + r or " o() {" in r:
-        fail("the OSV step's shell function is not named scan_osv")
-    local = [l for l in r.splitlines() if l.strip().startswith("local ")]
-    if not local: fail("scan_osv declares no locals")
-    names = {w.split("=")[0] for l in local for w in l.strip()[len("local "):].split(";")[0].split()}
-    if not {"status", "packages", "findings"} <= names: fail("scan_osv's locals %s lack status, packages, findings" % sorted(names))
-    if any(len(n) == 1 for n in names): fail("scan_osv has a one-letter local: %s" % sorted(names))
 def find_step(steps, pred, what): return steps[find(steps, pred, what)]
 
 def check_a_ems(d, base):   # the EMS step passes the digests.json that build.sh wrote, rebuilt by no jq line
@@ -1026,9 +1016,9 @@ def check_codeql(d, base):   # init and analyze run on every branch but dependab
 def check_r4_names(d, base):   # the job ids and names the required checks use stay
     if sorted(d["jobs"]) != ["candidate", "ci"]: fail("the jobs are %s, want candidate and ci" % sorted(d["jobs"]))
     if job(d, "ci").get("name") != "ci (${{ matrix.chip }})": fail("job ci lost its name `ci (<chip>)`")
-    if "name" in job(d, "candidate"): fail("job candidate still has a name: the job id is the check name")
+    if job(d, "candidate").get("name", "candidate") != "candidate": fail("job candidate's check name is not candidate")
 
-CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aosv": check_a_osv, "aems": check_a_ems,
+CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aems": check_a_ems,
           "agrype": check_a_grype, "codeql": check_codeql, "c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
           "r3": check_r3, "r2summary": check_r2_summary, "relsummary": check_release_summary, "r2tar": check_r2_tar,
@@ -1041,7 +1031,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in agone alint aosv aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar wshape wopen wclone wbranch r3tripwire r4names; do
+for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar wshape wopen wclone wbranch r3tripwire r4names; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 

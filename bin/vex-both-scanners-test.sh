@@ -145,7 +145,6 @@ out="$(REAL_GRYPE="$grype" bash "$(gsc "$w/grype-unknown")" "sbom:$w/g-unc.json"
 [ "$rc" -eq 1 ] && grep -q "unknown-uncovered: [1-9][0-9]* packages, [1-9][0-9]* finding" <<<"$out" && grep -q "any severity, UNKNOWN included" <<<"$out" \
   && ok "grype: grype exits 0 with surviving findings (the UNKNOWN path, busybox 1.36.0) blocks, exit 1" || bad "grype: grype exits 0 with surviving findings (rc $rc)" "$out"
 
-# (c) the same finding covered by the VEX passes, because grype leaves it out (see (a)).
 out="$(REAL_GRYPE="$grype" bash "$(gsc "$w/grype-unknown")" "sbom:$w/g-cov.json" unknown-covered 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && grep -q "unknown-covered: [1-9][0-9]* packages, 0 finding" <<<"$out" \
   && ok "grype: the same finding covered by the VEX (busybox 1.37.0) passes, exit 0" || bad "grype: VEX-covered UNKNOWN case (rc $rc)" "$out"
@@ -206,7 +205,6 @@ out="$(bash "$(gsc_vex "$w/grype-aff-fix" "$w/v-notaff.json")" "sbom:$w/g-unc.js
 out="$(bash "$(gsc_vex "$w/grype-aff-fix" "$w/v-fixed.json")" "sbom:$w/g-unc.json" fixed-fix 2>&1)"; rc=$?
 [ "$rc" -eq 0 ] && ok "grype: a fixed statement covers a match that has a fix, exit 0" || bad "grype: fixed statement with a fix (rc $rc)" "$out"
 
-# (d) fail closed: a CycloneDX file whose findings cannot be read is exit 2, never a pass.
 out="$(bash "$(gsc "$w/grype-badvulns")" "sbom:$w/g-unc.json" badvulns 2>&1)"; rc=$?
 [ "$rc" -eq 2 ] && grep -q "the findings in its CycloneDX output cannot be read" <<<"$out" \
   && ok "grype: unreadable findings in the CycloneDX file fail closed, exit 2 (the CycloneDX check, native JSON valid)" || bad "grype: unreadable findings (rc $rc)" "$out"
@@ -374,7 +372,6 @@ for gx in 0 1 2; do
   done
 done
 
-# a package counts only when its purl is pkg: and a non-empty type, a slash, and a non-empty rest
 for purl in 'pkg:' 'pkg:apk' 'pkg:/x' 'pkg:apk/' 'pkg:apk/wolfi/x@1'; do
   fake_grype grype-purl "{\"components\":[{\"type\":\"library\",\"name\":\"x\",\"purl\":\"$purl\"}],\"vulnerabilities\":[]}" "$OKJSON"
   out="$(bash "$(gsc "$w/grype-purl")" "sbom:$w/does-not-matter.json" purl 2>&1)"; rc=$?
