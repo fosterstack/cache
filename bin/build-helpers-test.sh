@@ -1077,6 +1077,11 @@ ib_run melange FAKE_OS=Darwin
 t "rule 16" "install-build-tools: an unsupported operating system exits 2" [ "$ib_rc" = 2 ]
 ib_run bogus
 t "rule 16" "install-build-tools: an unknown tool exits 2" [ "$ib_rc" = 2 ]
+mkdir "$ib/failrm"; printf '#!/bin/sh\nexit 1\n' > "$ib/failrm/rm"; chmod +x "$ib/failrm/rm"
+ib_run melange PATH="$ib/failrm:$ib/bin"
+t "rule 40" "install-build-tools: a good install whose cleanup (rm) fails still exits 0" test "$ib_rc" = 0 -a -x "$ib_dest/melange"
+ib_run melange IB_BOGUS=1 PATH="$ib/failrm:$ib/bin"
+t "rule 40" "install-build-tools: a sha256 mismatch whose cleanup (rm) fails still exits 1" test "$ib_rc" = 1
 ib_out=$(env -i PATH="$ib/bin" bash "$ib/install.sh" melange "$ib/x" extra 2>&1); ib_rc=$?
 t "rule 16" "install-build-tools: a third argument exits 2" [ "$ib_rc" = 2 ]
 

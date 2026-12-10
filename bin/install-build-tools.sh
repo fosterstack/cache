@@ -27,7 +27,7 @@ case $(uname -m) in
 esac
 
 tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
+trap 'rm -rf "$tmp" || true' EXIT
 pinned() { ver=$1; want=$2; file=${tool}_${ver}_linux_${arch}.tar.gz; }
 case $tool-$arch in
   melange-amd64) pinned 0.61.2 9a78ee4bd5bd166b5d358b49249e0e6f25e10efede51cf407262218d8a65d78e

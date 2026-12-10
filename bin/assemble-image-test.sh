@@ -918,11 +918,11 @@ t "rule 40" "assemble: a root-written (unremovable) apko cache in the temp dir d
 run_s env SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" STUB_LOCKED_CACHE=1 STUB_NETATTEMPT=1 "$AI" "${ai_args[@]}" --out "$(mo)"
 t "rule 40" "assemble: ...nor the network-attempt exit 4" test "$(rc)" = 4
 trapok=0
-for f in lock-proof sealed-proof release-sign-apks install-build-tools; do
+for f in lock-proof sealed-proof release-sign-apks; do
   grep -Eq 'local rc=\$\?' "$root/bin/$f.sh" && grep -Eq 'exit \$rc' "$root/bin/$f.sh" \
     || { trapok=1; echo "no status-preserving trap in $f" >&2; }; done
 # one trap string: a list that ends in || true (errexit does not act on it), no exit in it (Oct 30 CI ruling)
-for f in assemble-image build-apk; do
+for f in assemble-image build-apk install-build-tools; do
   { tl=$(grep -E "^trap " "$root/bin/$f.sh") && [ -n "$tl" ] \
     && ! printf '%s\n' "$tl" | grep -Evq "^trap '(\{ [^']*; \}|[^';{}]*) \|\| true' EXIT$" \
     && ! printf '%s\n' "$tl" | grep -Eq '(^|[^A-Za-z_])exit([^A-Za-z_]|$)'; } \
