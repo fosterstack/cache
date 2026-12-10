@@ -28,7 +28,9 @@ FSCACHE_TLS_KEY=/etc/fscache/tls/tls.key
 FSCACHE_TLS_POST_QUANTUM_ONLY=1
 ```
 
-Then restart the server.
+Then recreate the container so it gets the new setting: with Docker Compose,
+run `docker compose up -d`; with `docker run`, remove the container and run it
+again.
 
 The only value that turns it on is `1`. Leave it empty or unset to keep it
 off. The server refuses to start in two cases, with these messages:

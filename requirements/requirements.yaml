@@ -483,7 +483,6 @@ requirements:
     source: [cmd/fscache/main.go loadConfig and logStarting, internal/server/tls.go TLSConfig, internal/server/status.go]
     tier: community
     introduced: v0.4.0
-    origin: owner's yes Dec 9 2026, "it needs to be opt-in."
     confidence: documented
     acceptance_criteria:
       - id: REQ-TLS-002-AC1
