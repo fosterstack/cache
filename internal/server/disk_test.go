@@ -941,8 +941,21 @@ func TestBufferedResponseKeepsStatusHeadersAndBody(t *testing.T) {
 	}
 }
 
+// Counts the goroutines parked in a select inside Sampler.Get, which is the refresh wait. A goroutine blocked on a mutex has another state, so a lock
+// held across the wait would not be counted.
+func scrapesParkedAtRefreshWait(stacks string) int {
+	n := 0
+	for _, g := range strings.Split(stacks, "\n\n") {
+		header, _, _ := strings.Cut(g, "\n")
+		if strings.Contains(header, " [select") && strings.Contains(g, "storesample.(*Sampler).Get(") {
+			n++
+		}
+	}
+	return n
+}
+
 // Scrapes do not queue behind each other while a probe runs: the wait for a refresh happens before the scrape lock. With the probe blocked and no
-// timer able to fire, all 40 scrapes must be inside Sampler.Get at once; if the lock were held during the wait, only one could be. Proved by
+// timer able to fire, all 40 scrapes must be parked at the refresh wait in Sampler.Get at once; if the lock were held during the wait, only one could be. Proved by
 // order of events, with no time bound a slow machine can miss (REQ-OBS-002-AC5).
 func TestConcurrentScrapesDoNotQueueBehindAProbe(t *testing.T) {
 	const scrapes = 40
@@ -967,7 +980,7 @@ func TestConcurrentScrapesDoNotQueueBehindAProbe(t *testing.T) {
 			t.Fatalf("only %d of %d scrapes reached the sampler while the probe was blocked: they queue behind each other", inGet, scrapes)
 		}
 		time.Sleep(time.Millisecond)
-		inGet = strings.Count(string(buf[:runtime.Stack(buf, true)]), "storesample.(*Sampler).Get(")
+		inGet = scrapesParkedAtRefreshWait(string(buf[:runtime.Stack(buf, true)]))
 	}
 	release()
 	wg.Wait()
