@@ -120,7 +120,7 @@ bin/archive-push.sh bin/archive-pull.sh bin/archive-verify.py
 .github/agent/supply-chain/harness-manifest.json
 .github/release-identity.json
 docs/verify-release.md docs/verify-release.cannot-run.json bin/verify-release-guide-test.sh bin/verify-key-page-test.sh
-bin/build-apk-helper.py build/sealed-env.json
+bin/build-apk-helper.py build/sealed-env.json build/network-errors.txt
 bin/layout-archive.sh bin/layout-archive-test.sh
 bin/chain-sandbox-probe.sh bin/build-sandbox-hostile-test.sh
 build/probe/control.yaml.tmpl build/probe/read-record.yaml.tmpl build/probe/write-record.yaml.tmpl
@@ -128,7 +128,7 @@ build/probe/read-keydir.yaml.tmpl build/probe/read-token.yaml.tmpl build/probe/n
 bin/tag-sign.py bin/tag-sign-test.sh bin/chain-tag-jobs-judge.py bin/chain-tag-jobs-test.sh
 bin/tag-sign-prepare.sh bin/tag-sign-kms.sh bin/patch-decide.py
 """.split())
-if len(DECLARED) != 92: errs.append("declared list is not 92 paths: %d" % len(DECLARED))
+if len(DECLARED) != 93: errs.append("declared list is not 93 paths: %d" % len(DECLARED))
 # Every non-comment line outside the array blocks that may mention PATTERNS (stripped), one per real line:
 ALLOWED_MENTIONS = {
     'for pattern in "${ALLOW_PATTERNS[@]}"; do',                         # the allow loop
@@ -699,11 +699,12 @@ runeach fail "feature/x" "apko-lock-check near-miss siblings refused" "bin/apko-
     "bin/apko-lock-checks.py" "bin/Apko-Lock-Check.py"
 runeach fail "feature/x" "the deleted build-version check and its test are refused" \
     "bin/build-version-check.py" "bin/build-version-check-test.sh"
-passfam "feature/x" "REQ-BUILDAPK-001: the build-apk helper and the sealed environment list" "bin/build-apk-helper.py" \
-    "build/sealed-env.json"
+passfam "feature/x" "REQ-BUILDAPK-001: the build-apk helper, the sealed environment list and the network-error list" "bin/build-apk-helper.py" \
+    "build/sealed-env.json" "build/network-errors.txt"
 runeach fail "feature/x" "REQ-BUILDAPK-001: near-miss siblings refused" "bin/build-apk-helper.sh" \
     "bin/build-apk-helpers.py" "bin/Build-Apk-Helper.py" "build/sealed-env.yaml" "build/sealed-env.json.bak" \
-    "build/locks/sealed-env.json" "build/sealed_env.json" "bin/sealed-env.json"
+    "build/locks/sealed-env.json" "build/sealed_env.json" "bin/sealed-env.json" "build/network-errors.md" \
+    "build/other/network-errors.txt"
 passfam "feature/x" "REQ-TEST-001: the suite guard and its test" "bin/suite-guard.sh" "bin/suite-guard-test.sh"
 passfam "feature/x" "version-script test: bin/version-script-test.sh is admitted" "bin/version-script-test.sh"
 runeach fail "feature/x" "REQ-TEST-001: near-miss siblings refused" "bin/suite-guard.py" "bin/suite-guard-run.sh" \
