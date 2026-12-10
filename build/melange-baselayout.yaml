@@ -37,11 +37,11 @@ environment:
       - libbrotlienc1=1.2.1-r4
       - libcom_err=1.47.4-r6
       - libcrypt1-2.44=2.44-r32
-      - libcurl-openssl4=8.23.0-r5
+      - libcurl-openssl4=8.24.0-r0
       - libexpat1=2.11.0-r0
       - libgcc=16.2.0-r5
       - libidn2=2.3.8-r13
-      - libldap-2.7=2.7.2-r1
+      - libldap-2.7=2.7.2-r2
       - libnghttp2-14=1.71.0-r2
       - libpcre2-8-0=10.49-r4
       - libpsl=0.23.3-r5
@@ -53,14 +53,14 @@ environment:
       - ncurses=6.6.20261205-r0
       - nghttp3=1.19.0-r1
       - ngtcp2=1.26.0-r1
-      - openssl-4.0-libcrypto=4.0.4-r0
-      - openssl-4.0-libssl=4.0.4-r0
+      - openssl-4.0-libcrypto=4.0.4-r1
+      - openssl-4.0-libssl=4.0.4-r1
       - openssl-provider-legacy-allowed=4.1.1-r0
       - readline=8.3-r4
       - sqlite-libs=3.55.0-r0
       - wget=1.25.0-r21
       - wolfi-baselayout=20230201-r31
-      - zlib=1.4-r0
+      - zlib=1.4-r1
 pipeline:
   - runs: |
       mkdir -p ${{targets.destdir}}/etc ${{targets.destdir}}/usr/bin ${{targets.destdir}}/usr/lib
