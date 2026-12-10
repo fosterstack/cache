@@ -1239,17 +1239,43 @@ def rekor_open(req):
     return urllib.request.build_opener(NoRedirect).open(req, timeout=60)
 
 
+def rekor_request(request, failed, answered=()):
+    """Send `request` to Rekor: a network error, a 429 or a 5xx is retried on the waits of REKOR_WAITS (1, 2, 4, 8, 16,
+    32 seconds, made by time.sleep looked up at call time); a status in `answered` is returned with no JSON, any other
+    4xx (a 3xx included: no redirect is followed) fails at once, and the last failure is a refusal that starts with
+    `failed`. Returns (the answer's JSON, the status, None); for a status in `answered`, (None, the status, its
+    headers)."""
+    import http.client
+    import urllib.error
+    last = ""
+    for wait in REKOR_WAITS + (None,):
+        try:
+            with rekor_open(request) as resp:
+                code, raw = resp.status, resp.read(1 << 20)
+            return strict_json(raw), code, None
+        except urllib.error.HTTPError as ex:
+            if ex.code in answered:
+                return None, ex.code, ex.headers
+            if ex.code != 429 and ex.code < 500:
+                kms_refuse("%s (%s, status %d)" % (failed, type(ex).__name__, ex.code))
+            last = "status %d" % ex.code
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as ex:
+            last = type(ex).__name__
+        except Exception as ex:   # a JSON failure on an answer is the same refusal: no entry, no signature
+            kms_refuse("%s (%s)" % (failed, type(ex).__name__))
+        if wait is None:
+            kms_refuse("%s after one try and six retries (the last failure: %s)" % (failed, last))
+        time.sleep(wait)
+
+
 def rekor_get_existing(base, location):
     """HTTP 409 on the POST: the equivalent entry is already in the log (a deterministic signature signs the same
     hashedrekord again on a retry). Rekor names it in the Location header as the
     root-relative /api/v1/log/entries/<id> (it builds the header from the request path); the absolute pinned URL
     is taken too. The id is 64 or 80 lowercase hex characters (a plain length and character
     test); anything else refuses, nothing fetched. The GET is ALWAYS built from the pinned base and that id, never
-    from the header's text, and goes through rekor_open (no redirect), and it follows the
-    retry rule of kms_rekor_post (network error, 429, 5xx on the REKOR_WAITS; any other status fails at once).
+    from the header's text, and goes through rekor_request.
     Returns the answer's JSON or refuses."""
-    import http.client
-    import urllib.error
     import urllib.request
     pre = "/api/v1/log/entries/"
     rest = None
@@ -1264,29 +1290,11 @@ def rekor_get_existing(base, location):
     if len(rest) not in (64, 80) or any(c not in "0123456789abcdef" for c in rest):
         kms_refuse("Rekor answered 409 (the entry exists) with a Location that is not an entry id, so it is not "
                    "fetched")
-    url = base + pre + rest
-    last = ""
-    for wait in REKOR_WAITS + (None,):
-        try:
-            with rekor_open(urllib.request.Request(url, method="GET", headers={"Accept": "application/json"})) as resp:
-                code, raw = resp.status, resp.read(1 << 20)
-            doc = strict_json(raw)
-        except urllib.error.HTTPError as ex:
-            if ex.code != 429 and ex.code < 500:
-                kms_refuse("Rekor's existing entry could not be fetched (%s, status %d)" % (type(ex).__name__, ex.code))
-            last = "status %d" % ex.code
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as ex:
-            last = type(ex).__name__
-        except Exception as ex:   # a JSON failure on the answer is a refusal
-            kms_refuse("Rekor's existing entry could not be fetched (%s)" % type(ex).__name__)
-        else:
-            if code != 200:
-                kms_refuse("Rekor's existing entry was answered with status %s" % code)
-            return doc
-        if wait is None:
-            kms_refuse("Rekor's existing entry could not be fetched after one try and six retries (the last "
-                       "failure: %s)" % last)
-        time.sleep(wait)
+    request = urllib.request.Request(base + pre + rest, method="GET", headers={"Accept": "application/json"})
+    doc, code, _ = rekor_request(request, "Rekor's existing entry could not be fetched")
+    if code != 200:
+        kms_refuse("Rekor's existing entry was answered with status %s" % code)
+    return doc
 
 
 def kms_rekor_config(config_path, pub_path):
@@ -1303,35 +1311,15 @@ def kms_rekor_config(config_path, pub_path):
 
 
 def kms_rekor_post(base, body):
-    """The ONE retry rule for every entry kind (hashedrekord and dsse): POST `body` to the pinned Rekor; a network
-    error, a 429 or a 5xx is retried on the waits of REKOR_WAITS (1, 2, 4, 8, 16, 32 seconds, made by
-    time.sleep looked up at call time), HTTP 409 fetches the existing entry (no wait), any other 4xx (a 3xx
-    included: no redirect is followed) fails at once, and the last failure is a refusal that names Rekor.
-    The KMS Sign call is made before this and is never repeated. Returns (the answer's JSON, the status)."""
-    import http.client
-    import urllib.error
+    """POST `body` to the pinned Rekor, whatever the entry kind; HTTP 409 fetches the existing entry. The KMS Sign
+    call is made before this and is never repeated. Returns (the answer's JSON, the status)."""
     import urllib.request
-    last = ""
-    for wait in REKOR_WAITS + (None,):
-        req = urllib.request.Request(base + "/api/v1/log/entries", data=body, method="POST",
-            headers={"Content-Type": "application/json", "Accept": "application/json"})
-        try:
-            with rekor_open(req) as resp:
-                code, raw = resp.status, resp.read(1 << 20)
-            return strict_json(raw), code
-        except urllib.error.HTTPError as ex:
-            if ex.code == 409:
-                return rekor_get_existing(base, (ex.headers.get("Location") if ex.headers is not None else None)), 201
-            if ex.code != 429 and ex.code < 500:
-                kms_refuse("Rekor did not accept the entry (%s, status %d)" % (type(ex).__name__, ex.code))
-            last = "status %d" % ex.code
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as ex:
-            last = type(ex).__name__
-        except Exception as ex:   # a JSON failure on an answer is the same refusal: no entry, no signature
-            kms_refuse("Rekor did not accept the entry (%s)" % type(ex).__name__)
-        if wait is None:
-            kms_refuse("Rekor did not accept the entry after one try and six retries (the last failure: %s)" % last)
-        time.sleep(wait)
+    request = urllib.request.Request(base + "/api/v1/log/entries", data=body, method="POST",
+        headers={"Content-Type": "application/json", "Accept": "application/json"})
+    doc, code, headers = rekor_request(request, "Rekor did not accept the entry", answered=(409,))
+    if code == 409:
+        return rekor_get_existing(base, headers.get("Location") if headers is not None else None), 201
+    return doc, code
 
 
 def kms_rekor_item(doc, code, kind):
