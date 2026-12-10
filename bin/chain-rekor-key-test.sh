@@ -322,18 +322,19 @@ PKCS1 = "RSASSA_PKCS1_V1_5_SHA_256"
 KMSPUB = os.path.join(work, "kms-release.pub"); open(KMSPUB, "w").write(kms_pem)
 
 
-def fake_aws(fb, d, algs, rc=0, sign_rc=0):
+def fake_aws(fb, d, algs, rc=0, sign_rc=0, version="2.39.3"):
     """The aws CLI of KMS: logs its argv to <d>/aws-calls; --version answers; get-public-key answers the key's SigningAlgorithms (in the order the key lists them) and its PublicKey (the DER of the KMS key, base64);
     kms sign answers the fixed signature; rc fails every call but --version, sign_rc fails only kms sign (AccessDeniedException)."""
     os.makedirs(fb, exist_ok=True)
+    ver = "sys.stderr.write('fake aws: --version failed'); sys.exit(1)" if version == "fail" else "print('aws-cli/%s Python/3.13.0 Linux/6 exe/x86_64'); sys.exit(0)" % version
     src = ("#!/usr/bin/env python3\nimport json, sys\na = sys.argv[1:]\nopen(%r, 'a').write(' '.join(a) + '\\n')\n"
-           "if a[:1] == ['--version']:\n    print('aws-cli/2.39.3 Python/3.13.0 Linux/6 exe/x86_64'); sys.exit(0)\n"
+           "if a[:1] == ['--version']:\n    %s\n"
            "if %d:\n    sys.stderr.write('An error occurred (AccessDeniedException)'); sys.exit(%d)\n"
            "if 'get-public-key' in a:\n    q = a[a.index('--query') + 1] if '--query' in a else ''\n"
            "    print(json.dumps({'SigningAlgorithms': %r, 'PublicKey': %r} if 'PublicKey' in q else %r)); sys.exit(0)\n"
            "if a[:2] == ['kms', 'sign']:\n    if %d:\n        sys.stderr.write('An error occurred (AccessDeniedException)'); sys.exit(%d)\n"
            "    print(json.dumps({'SigningAlgorithm': %r, 'Signature': %r})); sys.exit(0)\nsys.exit(3)\n"
-           % (os.path.join(d, "aws-calls"), rc, rc or 255, algs if isinstance(algs, str) else list(algs), b64(kms_der), algs if isinstance(algs, str) else list(algs), sign_rc, sign_rc or 255, PKCS1, b64(sig)))
+           % (os.path.join(d, "aws-calls"), ver, rc, rc or 255, algs if isinstance(algs, str) else list(algs), b64(kms_der), algs if isinstance(algs, str) else list(algs), sign_rc, sign_rc or 255, PKCS1, b64(sig)))
     open(os.path.join(fb, "aws"), "w").write(src); os.chmod(os.path.join(fb, "aws"), 0o755)
 
 
@@ -406,11 +407,14 @@ cv.time.sleep = _sleep
 cv.pinned_rekor_pem = lambda cfg: rekor_pem
 
 
-def ks(label, want, script=(), answer=None, sign_rc=0, algs=(PKCS1,), aws=None, outname="rec/a-collection.json", after=None, public_key=None, gscript=None):
+def n_sign(c): return sum(x.startswith("kms sign") for x in c)
+
+
+def ks(label, want, script=(), answer=None, sign_rc=0, algs=(PKCS1,), aws=None, outname="rec/a-collection.json", after=None, public_key=None, gscript=None, version="2.39.3"):
     """Run the real kms_sign with the fake aws and the fake Rekor; want is None (success) or a word the refusal (its stderr line or its reason) must hold. Returns (calls, posts, slept, out, stderr)."""
     d = os.path.join(work, "ks-" + re.sub(r"[^A-Za-z0-9_]", "_", label)[:40]); fb = os.path.join(d, "fb")
     os.makedirs(os.path.join(d, "rec"), exist_ok=True)
-    fake_aws(fb, d, algs, sign_rc=sign_rc)
+    fake_aws(fb, d, algs, sign_rc=sign_rc, version=version)
     sp, out = os.path.join(d, "statement.json"), os.path.join(d, outname)
     open(sp, "wb").write(STATEMENT)
     RK.update(script=list(script), posts=[], after=after, answer=answer or {}, out=out, gscript=None if gscript is None else list(gscript), gets=[]); SLEPT.clear()
@@ -437,9 +441,13 @@ ent = json.load(open(out[:-len(".json")] + ".rekor.json")) if os.path.exists(out
 (ok if len(env.get("signatures", [])) == 1 and len(ent.get("entries", [])) == 1 and base64.b64decode(env.get("payload", "")) == STATEMENT
  else bad)("kms_sign: the record holds the staged payload and exactly one signature; <record>.rekor.json holds the bundle's entry")
 kinds = [("sign" if c.startswith("kms sign") else "gpk" if "get-public-key" in c else "version" if c.startswith("--version") else c) for c in calls]
-(ok if kinds == ["version", "gpk", "sign"] and "--signing-algorithm " + PKCS1 in calls[2] and "--message-type DIGEST" in calls[2] and len(posts) == 1 else bad)(
-    "kms_sign: the aws CLI is asked for its version, the key (once) and one kms sign naming %s on a DIGEST, and Rekor gets one POST: %s %d" % (PKCS1, kinds, len(posts)))
+(ok if kinds == ["gpk", "sign"] and "--signing-algorithm " + PKCS1 in calls[2] and "--message-type DIGEST" in calls[2] and len(posts) == 1 else bad)(
+    "kms_sign: the aws CLI is asked for the key (once) and one kms sign (never for its version) naming %s on a DIGEST, and Rekor gets one POST: %s %d" % (PKCS1, kinds, len(posts)))
 (ok if slept == [] else bad)("kms_sign: a first try that works waits for nothing")
+for _v in ("fail", "1.0.0", "3.0.0"):
+    calls, posts, slept, out, errtxt = ks("kms_sign: aws version %s still signs" % _v, None, version=_v)
+    (ok if not any(c.startswith("--version") for c in calls) and "pinned" not in errtxt and "aws-cli" not in errtxt and n_sign(calls) == 1 else bad)(
+        "kms_sign: aws --version (%s) is never run and no aws-cli line is printed: %s %r" % (_v, calls, errtxt[:80]))
 ks("kms_sign: a Rekor entry for another payload than the staged one is refused", "payload", answer={"payload_override": b"another statement"})
 ks("kms_sign: a Rekor answer with no entry is refused", "exactly one entry", script=[], answer={"entries": 0})
 ks("kms_sign: a Rekor entry naming another signature than the one made is refused", "signature", answer={"sig_override": b"another signature"})
@@ -452,9 +460,17 @@ ks("kms_sign: the refusal after seven Rekor failures names the last failure", "s
 ks("kms_sign: the refusal says one try and six retries", "one try and six retries", script=[503] * 7)
 calls, posts, slept, out, _ = ks("kms_sign: a network error then an answer succeeds", None, script=["neterr"])
 (ok if slept == [1] and len(posts) == 2 else bad)("kms_sign: a network error is retried after 1 second: %s %d" % (slept, len(posts)))
+calls, posts, slept, out, _ = ks("kms_sign: two 429 answers on the POST then an answer succeeds", None, script=[429, 429])
+(ok if slept == [1, 2] and len(posts) == 3 and n_sign(calls) == 1 else bad)("kms_sign: a 429 on the POST is retried on the waits 1 and 2: %s %d" % (slept, len(posts)))
+calls, posts, slept, out, _ = ks("kms_sign: six 503 answers on the POST and then an answer succeeds on the seventh try", None, script=[503] * 6)
+(ok if slept == [1, 2, 4, 8, 16, 32] and len(posts) == 7 and n_sign(calls) == 1 else bad)("kms_sign: the seventh POST is still made after the waits 1, 2, 4, 8, 16, 32: %s %d" % (slept, len(posts)))
+calls, posts, slept, out, _ = ks("kms_sign: a network error on all seven POSTs is one refusal naming Rekor", "rekor", script=["neterr"] * 7)
+(ok if slept == [1, 2, 4, 8, 16, 32] and len(posts) == 7 and not os.path.exists(out) and n_sign(calls) == 1 else bad)("kms_sign: seven POSTs on a dead network, six waits, no record: %s %d" % (slept, len(posts)))
+for _st in (404, 302):
+    calls, posts, slept, out, _ = ks("kms_sign: a %d on the POST is refused at once, without a wait" % _st, "rekor", script=[_st])
+    (ok if slept == [] and len(posts) == 1 and n_sign(calls) == 1 and not os.path.exists(out) else bad)("kms_sign: the %d on the POST was posted once and waited for nothing: %s %d" % (_st, slept, len(posts)))
 # the GET of the entry a 409 names goes through the SAME retry rule as the POST (network error, 429 and 5xx
 # on the waits 1, 2, 4, 8, 16, 32; any other 4xx and 3xx at once), and KMS Sign stays outside it
-def n_sign(c): return sum(x.startswith("kms sign") for x in c)
 calls, posts, slept, out, _ = ks("kms_sign: POST 409, then the existing entry answers 503 once and then 200, succeeds", None, script=["409"], gscript=[503])
 (ok if slept == [1] and len(posts) == 1 and len(RK["gets"]) == 2 and n_sign(calls) == 1 else bad)(
     "kms_sign: 409 then GET 503 then GET 200: one wait of 1 second, one POST, two GETs of the same entry, KMS asked to sign once: %s %d %d %d" % (slept, len(posts), len(RK["gets"]), n_sign(calls)))
@@ -468,6 +484,12 @@ calls, posts, slept, out, _ = ks("kms_sign: the existing entry unreadable for al
     "kms_sign: one try and six retries on the GET (waits 1, 2, 4, 8, 16, 32), the POST made once, KMS asked once, no record left: %s %d %d" % (slept, len(RK["gets"]), n_sign(calls)))
 calls, posts, slept, out, _ = ks("kms_sign: a 404 on the existing entry is refused at once, without a wait", "rekor", script=["409"], gscript=[404])
 (ok if slept == [] and len(RK["gets"]) == 1 and n_sign(calls) == 1 else bad)("kms_sign: the 404 on the GET was fetched once and waited for nothing: %s %d" % (slept, len(RK["gets"])))
+calls, posts, slept, out, _ = ks("kms_sign: a 302 on the existing entry is refused at once, without a wait", "rekor", script=["409"], gscript=[302])
+(ok if slept == [] and len(RK["gets"]) == 1 and n_sign(calls) == 1 else bad)("kms_sign: the 302 on the GET was fetched once and waited for nothing: %s %d" % (slept, len(RK["gets"])))
+calls, posts, slept, out, _ = ks("kms_sign: six 503 answers on the existing entry and then 200 succeeds on the seventh try", None, script=["409"], gscript=[503] * 6)
+(ok if slept == [1, 2, 4, 8, 16, 32] and len(RK["gets"]) == 7 and n_sign(calls) == 1 else bad)("kms_sign: the seventh GET is still made after the waits 1, 2, 4, 8, 16, 32: %s %d" % (slept, len(RK["gets"])))
+calls, posts, slept, out, _ = ks("kms_sign: a network error on all seven GETs of the existing entry is one refusal naming Rekor", "rekor", script=["409"], gscript=["neterr"] * 7)
+(ok if slept == [1, 2, 4, 8, 16, 32] and len(RK["gets"]) == 7 and not os.path.exists(out) else bad)("kms_sign: seven GETs on a dead network, six waits, no record: %s %d" % (slept, len(RK["gets"])))
 # KA-2 p4 r2 (A2): Rekor writes the verifier back as the canonical PEM of the key it parsed (rekor_canon_pem, as rekor 1.5.3 does), so a --public-key file with another line wrapping (or CRLF-free spelling) of the SAME key is accepted;
 # another KEY in the entry's verifier is still refused (the compare is on the key, not on text)
 REWRAP = os.path.join(work, "kms-release-rewrapped.pub"); body64 = "".join(l for l in kms_pem.splitlines() if not l.startswith("-----"))

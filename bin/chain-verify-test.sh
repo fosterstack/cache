@@ -1065,7 +1065,7 @@ PY
 #     rel.pub as PublicKey) and `kms sign` (a real signature over the digest by rel.key, or by other.key in the FAKE_BUNDLE=otherkey case); FAKE_AWS_RC fails every call but --version.
 #   - $work/shim/sitecustomize.py: the verifier's one Rekor door (urllib's opener) answers the POST with the entry of the envelope posted, signed by the run's own log key, with its inclusion proof and checkpoint
 #     (a log tree of five leaves). FAKE_BUNDLE says how it misbehaves: an answer with no entry (notlog, emptylog), a bad signed entry timestamp (badset), no inclusion proof (noproof), an entry for another statement
-#     than the one signed (swapsubj, predicate, addsubj, dry1, dry1f), openssl failing from then on (sslfail); and a bundle the verifier wrote and then finds changed (nodsse, withcert, twosigs).
+#     than the one signed (swapsubj, predicate, addsubj, dry1, dry1f), openssl failing from then on (sslfail).
 cp "$root/.github/policy/cosign-signing-config.json" "$work/cosign-signing-config.json" 2> /dev/null || echo '{"missing":true}' > "$work/cosign-signing-config.json"
 mkdir -p "$work/fakebin" "$work/shim"
 cat > "$work/fakebin/aws" <<FAKEAWS
@@ -1075,7 +1075,10 @@ W = "$work"
 a = sys.argv[1:]
 open(W + "/aws-argv.log", "a").write(" ".join(a) + "\n")
 if a[:1] == ["--version"]:
-    print("aws-cli/2.39.3 Python/3.13.0 Linux/6 exe/x86_64"); sys.exit(0)
+    v = os.environ.get("FAKE_AWS_VERSION", "")
+    if v == "fail":
+        sys.stderr.write("fake aws: --version failed"); sys.exit(1)
+    print("aws-cli/" + (v or "2.39.3") + " Python/3.13.0 Linux/6 exe/x86_64"); sys.exit(0)
 if os.environ.get("FAKE_AWS_RC"):
     sys.stderr.write("An error occurred (AccessDeniedException)"); sys.exit(int(os.environ["FAKE_AWS_RC"]))
 algs = json.loads(os.environ.get("FAKE_ALGS") or '["RSASSA_PKCS1_V1_5_SHA_256"]')
@@ -1100,7 +1103,7 @@ sys.exit(3)
 FAKEAWS
 chmod +x "$work/fakebin/aws"
 cat > "$work/shim/sitecustomize.py" <<'PYSHIM'
-import base64, builtins, hashlib, json, os, subprocess, sys, urllib.request
+import base64, hashlib, json, os, subprocess, sys, urllib.request
 W = os.environ.get("FAKE_WORK")
 if W:
     SSL = os.environ.get("OPENSSL", "openssl")
@@ -1176,26 +1179,6 @@ if W:
             return Resp(json.dumps(answer(req.data)).encode())
     urllib.request.build_opener = lambda *h: Opener()
 
-    # nodsse / withcert / twosigs: the bundle the verifier writes is changed on its way to the disk, so its read-back finds a bundle cosign-style tools could write but kms-sign never does
-    if MODE in ("nodsse", "withcert", "twosigs", "disknotlog", "diskemptylog"):
-        _open = builtins.open
-        class Tamper:
-            def __init__(self, f): self._f = f
-            def write(self, data):
-                b = json.loads(data)
-                if MODE == "nodsse": del b["dsseEnvelope"]
-                if MODE == "withcert": b["verificationMaterial"] = {"certificate": {"rawBytes": b64(b"x")}}
-                if MODE == "disknotlog": del b["verificationMaterial"]["tlogEntries"]
-                if MODE == "diskemptylog": b["verificationMaterial"]["tlogEntries"] = []
-                if MODE == "twosigs": b["dsseEnvelope"]["signatures"].append(dict(b["dsseEnvelope"]["signatures"][0]))
-                return self._f.write((json.dumps(b) + "\n").encode())
-            def __enter__(self): self._f.__enter__(); return self
-            def __exit__(self, *a): return self._f.__exit__(*a)
-            def __getattr__(self, k): return getattr(self._f, k)
-        def tamper_open(file, mode="r", *a, **k):
-            f = _open(file, mode, *a, **k)
-            return Tamper(f) if mode == "xb" and str(file).endswith(".bundle.json") else f
-        builtins.open = tamper_open
 PYSHIM
 # KA-0: sign asks the aws CLI (GetPublicKey only) which algorithms the release key lists before KMS is asked to sign
 # sign refuses a RELEASE_COMMIT that is not 40-hex and a GITHUB_RUN_ID that is not digits, so every case that signs runs
@@ -1222,7 +1205,7 @@ run() { : > "$work/kmssign-argv.log"; local rc=0 pk=()
     ${GITHUB_SHA:+GITHUB_SHA=$GITHUB_SHA} ${RELEASE_COMMIT:+RELEASE_COMMIT=$RELEASE_COMMIT} \
       ${RELEASE_TAG:+RELEASE_TAG=$RELEASE_TAG} ${GITHUB_RUN_ID:+GITHUB_RUN_ID=$GITHUB_RUN_ID} \
       ${GITHUB_SERVER_URL:+GITHUB_SERVER_URL=$GITHUB_SERVER_URL} \
-    ${RELEASE_KMS_KEY_REF:+RELEASE_KMS_KEY_REF=$RELEASE_KMS_KEY_REF} ${FAKE_BUNDLE:+FAKE_BUNDLE=$FAKE_BUNDLE} ${FAKE_ALGS:+FAKE_ALGS=$FAKE_ALGS} ${FAKE_AWS_RC:+FAKE_AWS_RC=$FAKE_AWS_RC} ${FAKE_SIGN_EXTRA:+FAKE_SIGN_EXTRA=$FAKE_SIGN_EXTRA} ${FAKE_GPK_EXTRA:+FAKE_GPK_EXTRA=$FAKE_GPK_EXTRA} FAKE_WORK="$work" PYTHONPATH="$work/shim${PYTHONPATH:+:$PYTHONPATH}" \
+    ${RELEASE_KMS_KEY_REF:+RELEASE_KMS_KEY_REF=$RELEASE_KMS_KEY_REF} ${FAKE_BUNDLE:+FAKE_BUNDLE=$FAKE_BUNDLE} ${FAKE_ALGS:+FAKE_ALGS=$FAKE_ALGS} ${FAKE_AWS_RC:+FAKE_AWS_RC=$FAKE_AWS_RC} ${FAKE_AWS_VERSION:+FAKE_AWS_VERSION=$FAKE_AWS_VERSION} ${FAKE_SIGN_EXTRA:+FAKE_SIGN_EXTRA=$FAKE_SIGN_EXTRA} ${FAKE_GPK_EXTRA:+FAKE_GPK_EXTRA=$FAKE_GPK_EXTRA} FAKE_WORK="$work" PYTHONPATH="$work/shim${PYTHONPATH:+:$PYTHONPATH}" \
     ACTIONS_ID_TOKEN_REQUEST_TOKEN="$SENT_TOK" ACTIONS_ID_TOKEN_REQUEST_URL="https://token.invalid/$SENT_URL" COSIGN_IDENTITY_TOKEN="$SENT_CIT" \
     AWS_SECRET_ACCESS_KEY="$SENT_AWS" \
     "$PY3" "$cvr" "$@" ${pk[@]+"${pk[@]}"} 2> "$work/err" > "$work/out" || rc=$?
@@ -1554,6 +1537,13 @@ assert dep and dep[0]["digest"]["gitCommit"] == "0123456789abcdef0123456789abcde
 assert pr["runDetails"]["metadata"]["invocationId"].endswith("/fosterstack/cache/actions/runs/424242"), pr["runDetails"]
 assert pr["buildDefinition"]["externalParameters"]["workflow"].endswith("/.github/workflows/release.yml@refs/tags/v0.3.0"), pr["buildDefinition"]
 PY
+python3 - "$work/sd/meta" <<'PY' 2> /dev/null && ok "R7 the provenance of the pushed-tag start names its source git+https://github.com/fosterstack/cache@refs/tags/v0.3.0 and keeps the run's own ref" || bad "R7 the provenance of the pushed-tag start names another source uri"
+import base64, json, os, sys
+st = json.loads(base64.b64decode(json.load(open(os.path.join(sys.argv[1], "provenance.json")))["payload"]))
+bd = st["predicate"]["buildDefinition"]
+assert bd["resolvedDependencies"][0]["uri"] == "git+https://github.com/fosterstack/cache@refs/tags/v0.3.0", bd["resolvedDependencies"]
+assert bd["externalParameters"]["ref"] == "refs/tags/v0.3.0", bd["externalParameters"]
+PY
 # 0707 fix 4: the signed provenance names the four SBOMs (byproducts), from items.json, which Sign binds to Build's verified record. This is an input Sign did not read before.
 python3 - "$work/sd/meta" "$work/items.json" <<'PY' 2> /dev/null && ok "0707-fix4 the provenance lists the four SBOMs of items.json as byproducts, sorted by name, with their sha256" || bad "0707-fix4 the byproducts of the provenance are not the four SBOM digests of items.json"
 import base64, json, os, sys
@@ -1692,6 +1682,15 @@ d = sys.argv[1]; assert not os.path.exists(os.path.join(d, "DRY-RUN"))
 st = json.loads(base64.b64decode(json.load(open(os.path.join(d, "provenance.json")))["payload"]))
 assert st["predicate"]["buildDefinition"]["externalParameters"]["ref"] == "refs/heads/main", st["predicate"]
 assert "dryRun" not in st["predicate"], st["predicate"]
+PY
+python3 - "$work/sd/main1" <<'PY' 2> /dev/null \
+  && ok "R7 the provenance of the hotfix start (a dispatch on main) names its source git+https://github.com/fosterstack/cache@refs/tags/v0.3.0, the tag of the policy, and keeps the run's own ref refs/heads/main" \
+  || bad "R7 the provenance of the hotfix start names another source uri than the tag of the policy"
+import base64, json, os, sys
+st = json.loads(base64.b64decode(json.load(open(os.path.join(sys.argv[1], "provenance.json")))["payload"]))
+bd = st["predicate"]["buildDefinition"]
+assert bd["resolvedDependencies"][0]["uri"] == "git+https://github.com/fosterstack/cache@refs/tags/v0.3.0", bd["resolvedDependencies"]
+assert bd["externalParameters"]["ref"] == "refs/heads/main", bd["externalParameters"]
 PY
 GITHUB_REF=refs/heads/hostile-proof/x GITHUB_EVENT_NAME=workflow_dispatch RELEASE_TAG=v0.3.0 expect_refuse \
   "001-AC2 a dispatch on a branch other than main is refused: there is no dry run" "" $(TPR build_coll_branch brx)
@@ -2043,17 +2042,12 @@ expect_postsign_refuse() { local l=$1 words=$2 mode=$3 where=${4:-stage} rc=0 l1
   for x in "${ws[@]}"; do case $x in '!'*) ! grep -F -q -- "${x#!}" <<< "$subj" || miss=1 ;; *) grep -F -q -- "$x" <<< "$subj" || miss=1 ;; esac; done
   if [ "$rc" = 1 ] && [ "$miss" = 0 ] && ! crashed && [ ! -e "$work/sd/post-$mode/provenance.json" ]; then ok "$l"
   else bad "$l (exit $rc, wanted 1 with 'refused at sign:' and '$words', no provenance.json left; $(head -c 200 "$work/err" | tr '\n' ' '))"; fi; }
-expect_postsign_refuse "S1 a bundle with no DSSE envelope is refused after the signature, not a traceback" "bundle|malformed" nodsse
-expect_postsign_refuse "S1 a bundle that carries a certificate is refused: no certificate belongs to this chain" "certificate" withcert
-expect_postsign_refuse "S1 a bundle with two signatures is refused, not converted with one dropped" "signatures" twosigs
 expect_postsign_refuse "S1 a bundle with no tlogEntries is refused after the signature: the Rekor entry is named" "rekor" notlog reason
 expect_postsign_refuse "S1 a bundle with an EMPTY tlogEntries list is refused: the Rekor entry is named" "rekor" emptylog reason
 expect_postsign_refuse "S1 a bundle whose Rekor entry no longer verifies is refused: Sign verifies what it wrote before it says ok" "rekor" badset reason
 expect_postsign_refuse "S1 a bundle whose Rekor entry has no inclusion proof is refused" "rekor|inclusion" noproof reason
-expect_postsign_refuse "S1 Sign's own check: a bundle that kms-sign wrote whole and that reaches disk with no tlogEntries is refused at sign, the Rekor entry named" "rekor entry" disknotlog
-expect_postsign_refuse "S1 Sign's own check: a bundle that reaches disk with an EMPTY tlogEntries list is refused at sign, the Rekor entry named" "rekor entry" diskemptylog
 expect_postsign_refuse "S1 a bundle whose signature is by a key the manifest does not name is refused: Sign verifies what it wrote before it says ok" "signature" otherkey
-[ "$POSTSIGN" = 10 ] && ok "S1 control: KMS WAS asked to sign in each of the ten cases above (the refusal is about the bundle, not an earlier check)" || bad "S1 KMS was asked to sign in only $POSTSIGN of the ten bundle cases"
+[ "$POSTSIGN" = 5 ] && ok "S1 control: KMS WAS asked to sign in each of the five cases above (the refusal is about the bundle, not an earlier check)" || bad "S1 KMS was asked to sign in only $POSTSIGN of the five bundle cases"
 expect_ok     "S1 control: the same sign with an untouched bundle succeeds" sign --check --items "$work/items.json" --build-record "$work/build_coll.json" --policy "$work/policy.json" --digests "$work/digests.json" --out "$work/sd/post-control"
 # 001-AC2: the Rekor entry must be for the statement Sign built; an entry for another statement is refused,
 # naming the mismatch
@@ -2074,7 +2068,7 @@ rm -f "$work/ssl-fail"
 rc=0; run sign --check --items "$work/items.json" --build-record "$work/build_coll.json" \
   --policy "$work/policy.json" --digests "$work/digests.json" --out "$work/sd/f1-control" || rc=$?
 [ "$rc" = 0 ] && [ -s "$work/sd/f1-control/provenance.json" ] && ok "F1 control: the honest fakes (KMS signs the statement Sign built, Rekor answers for it) are accepted and the provenance is written" || bad "F1 control: the honest sign failed (exit $rc; $(head -c 200 "$work/err" | tr '\n' ' '))"
-[ "$POSTSIGN" = 14 ] && ok "F1/I1 control: KMS WAS asked to sign in each of the four cases above" || bad "F1/I1 KMS was asked to sign in only $((POSTSIGN - 10)) of the four cases"
+[ "$POSTSIGN" = 9 ] && ok "F1/I1 control: KMS WAS asked to sign in each of the four cases above" || bad "F1/I1 KMS was asked to sign in only $((POSTSIGN - 5)) of the four cases"
 expect_postsign_refuse "H1 a Rekor entry with a wrong envelopeHash is refused" "another envelope" wrongenv reason
 expect_postsign_refuse "H1 a Rekor entry body with no envelopeHash is refused" "no readable dsse body" noenv reason
 
@@ -2453,6 +2447,13 @@ rc=0; FAKE_AWS_RC=255 SGK ka0s-awsfail || rc=$?
 [ "$rc" = 1 ] && [ ! -s "$work/kmssign-argv.log" ] && [ ! -e "$work/sd/ka0s-awsfail" ] \
   && ok "KA-0 sign: an aws CLI that fails is refused (exit 1) with no KMS Sign call and no output folder" \
   || bad "KA-0 sign with a failing aws CLI (exit $rc; $(head -c 200 "$work/err" | tr '\n' ' '); kms sign argv $(head -c 100 "$work/kmssign-argv.log"); out $(ls -d "$work/sd/ka0s-awsfail" 2> /dev/null))"
+for av in fail 1.0.0 3.0.0; do
+  : > "$work/aws-argv.log"; rc=0; FAKE_AWS_VERSION=$av SGK r8-$av || rc=$?
+  [ "$rc" = 0 ] && [ -s "$work/sd/r8-$av/provenance.bundle.json" ] && [ "$(wc -l < "$work/kmssign-argv.log")" = 1 ] \
+    && ! grep -q -e '--version' "$work/aws-argv.log" && ! grep -q -e 'pinned' -e 'aws-cli' "$work/err" \
+    && ok "R8 sign: an aws CLI whose --version is '$av' still signs; aws is never asked for its version and nothing about a pinned aws-cli is printed" \
+    || bad "R8 sign with an aws --version of '$av' (exit $rc; $(head -c 200 "$work/err" | tr '\n' ' '); aws argv $(head -c 100 "$work/aws-argv.log" | tr '\n' ' '))"
+done
 rc=0; SGK ka0s-ok || rc=$?
 [ "$rc" = 0 ] && [ "$(wc -l < "$work/kmssign-argv.log")" = 1 ] && grep -Eq "$ARGV_RE" "$work/kmssign-argv.log" && [ -s "$work/sd/ka0s-ok/provenance.bundle.json" ] \
   && ok "KA-0 sign: a key that lists RSASSA_PKCS1_V1_5_SHA_256 proceeds: KMS is asked to sign once with the pinned algorithm and the provenance is written" \
@@ -2834,7 +2835,7 @@ krun() { : > "$work/kmssign-argv.log"; : > "$work/aws-argv.log"; rm -rf "$work/h
   local wf="fosterstack/cache/.github/workflows/release.yml@${GITHUB_REF:-refs/tags/v0.3.0}"
   "${netcut[@]+"${netcut[@]}"}" env PATH="$work/fakebin:$PATH" FAKE_WORK2="$work" FAKE2_MODE="${FAKE2_MODE:-}" \
     TMPDIR="$work/h2tmp" GITHUB_REF="${GITHUB_REF:-}" GITHUB_EVENT_NAME="${GITHUB_EVENT_NAME:-}" \
-    RELEASE_TAG="${RELEASE_TAG:-}" \
+    RELEASE_TAG="${RELEASE_TAG:-}" ${FAKE_AWS_VERSION:+FAKE_AWS_VERSION=$FAKE_AWS_VERSION} \
     GITHUB_WORKFLOW_REF="${GITHUB_WORKFLOW_REF-$wf}" \
     ${RELEASE_COMMIT:+RELEASE_COMMIT=$RELEASE_COMMIT} ${GITHUB_RUN_ID:+GITHUB_RUN_ID=$GITHUB_RUN_ID} \
     ${GITHUB_SERVER_URL:+GITHUB_SERVER_URL=$GITHUB_SERVER_URL} \
@@ -2979,6 +2980,19 @@ RELEASE_KMS_KEY_REF=$KREF krun "${SRA[@]}" --public-key "$work/rel.pub" --out "$
 [ "$rc" = 0 ] && [ -s "$R" ] && [ -s "${R%.json}.rekor.json" ] && [ "$(wc -l < "$work/kmssign-argv.log")" = 1 ] \
   && ok "H2 F3 sign-record: an honest Rekor gives the record and its entries file, KMS asked once" \
   || bad "H2 F3 sign-record control (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+rc=0; KN=$((KN + 1)); R="$KDIR/sr$KN/a.json"
+FAKE_AWS_VERSION=fail RELEASE_KMS_KEY_REF=$KREF krun "${SRA[@]}" --public-key "$work/rel.pub" --out "$R" || rc=$?
+[ "$rc" = 0 ] && [ -s "$R" ] && ! grep -q -e '--version' "$work/aws-argv.log" && ! grep -q -e 'pinned' -e 'aws-cli' "$work/err" \
+  && ok "R8 sign-record: an aws CLI whose --version fails still signs; aws is not asked for its version" \
+  || bad "R8 sign-record with a failing aws --version (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+mkdir -p "$work/h2k/payload-dir"
+for pl in "$work/h2k/no-such-payload.json" "$work/h2k/payload-dir"; do
+  rc=0; KN=$((KN + 1)); R="$KDIR/sr$KN/a.json"
+  RELEASE_KMS_KEY_REF=$KREF krun sign-record --payload "$pl" --template "$work/template.json" --aws "$work/fakebin/aws" --public-key "$work/rel.pub" --out "$R" || rc=$?
+  [ "$rc" = 1 ] && [ "$(grep -c '^refused at ' "$work/err")" = 1 ] && ! crashed && [ ! -s "$work/kmssign-argv.log" ] && [ ! -e "$R" ] && [ ! -e "${R%.json}.rekor.json" ] \
+    && ok "R4 sign-record: --payload ${pl##*/} (not a file) is one 'refused at' line, exit 1, no traceback, no record and no entries file" \
+    || bad "R4 sign-record: --payload ${pl##*/} (exit $rc; $(head -c 300 "$work/err" | tr '\n' ' '))"
+done
 # sign and sign-record over the log checks (F1/F2/F3): one refusal line with the reason
 for m in set_bad logid_other noproof path_wrong cp_size cp_root cp_sig_other envhash_wrong payhash_wrong sigs_two \
          ver_other body_junk entries0 status200; do

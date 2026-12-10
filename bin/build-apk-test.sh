@@ -533,7 +533,7 @@ class H(http.server.BaseHTTPRequestHandler):
         mode = open(mode_f).read().strip() or "ok"
         if mode.startswith(("flaky-", "always-")):   # KA-2 p4 g3: always-<code>: that status every time; flaky-<code>-<n>-<tag>: <n> POSTs get that status (drop: the connection is closed unanswered), then the entry
             kind_, code_ = mode.split("-")[:2]
-            if kind_ == "always": return self.reply(int(code_), {"code": int(code_), "message": "always"})
+            if kind_ == "always": return self.reply(int(code_), {"code": int(code_), "message": "always"}, [("Location", "http://127.0.0.1:%d/api/v1/log/entries" % srv.server_address[1])] if 300 <= int(code_) < 400 else [])
             flaky[mode] = flaky.get(mode, 0) + 1
             if flaky[mode] <= int(mode.split("-")[2]):
                 if code_ == "drop":
@@ -1005,6 +1005,11 @@ for kind in hashedrekord dsse; do
   rfail "KA-2 p4 3e ($kind): 503 on every try -> after the waits 1, 2, 4, 8, 16, 32 (seven POSTs) a refusal that names Rekor, exit 1, no files, KMS Sign called once" $kind always-503 7 1 2 4 8 16 32
   rfail "KA-2 p4 3e ($kind): a 400 answer fails at once: no wait, one POST, a refusal that names Rekor" $kind always-400 1
   rfail "KA-2 p4 3e ($kind): a 403 answer fails at once: no wait, one POST, a refusal that names Rekor" $kind always-403 1
+  rfail "KA-2 p4 3e ($kind): a 404 answer fails at once: no wait, one POST, a refusal that names Rekor" $kind always-404 1
+  rfail "KA-2 p4 3e ($kind): a 302 answer with a Location on the pinned origin fails at once: no redirect is followed, no wait, one POST, a refusal that names Rekor" $kind always-302 1
+  rfail "KA-2 p4 3e ($kind): 429 on every try -> after the waits 1, 2, 4, 8, 16, 32 (seven POSTs) a refusal that names Rekor" $kind always-429 7 1 2 4 8 16 32
+  rfail "KA-2 p4 3e ($kind): a dropped connection on every try -> after the waits 1, 2, 4, 8, 16, 32 (seven POSTs) a refusal that names Rekor" $kind flaky-drop-99-$kind 7 1 2 4 8 16 32
+  rok "KA-2 p4 3e ($kind): six 503 answers then the entry on the seventh try -> exit 0 after the waits 1, 2, 4, 8, 16, 32" $kind flaky-503-6-$kind 1 2 4 8 16 32
 done
 # ---- KA-2 p4 key compare (ruled 2026-11-03T04:56:20Z, amended 05:07:48Z): kms-sign compares its required --public-key file (the key the Rekor entry carries; there is no --key) and, right after get-public-key and BEFORE the KMS Sign call and any Rekor POST, compares the DER SubjectPublicKeyInfo of the KMS key (the
 # PublicKey of that answer) with the DER of the file (openssl pkey -pubin -outform DER, never the PEM text). A key that differs, is missing or is unreadable is exit 1 with ONE line naming the file and "does not match the KMS key": no Sign, no POST, no
