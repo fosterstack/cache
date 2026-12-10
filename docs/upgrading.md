@@ -20,7 +20,7 @@ Images are published to `ghcr.io/fosterstack/cache` and mirrored, with the same 
 ```sh
 docker pull ghcr.io/fosterstack/cache:vX.Y.Z
 # or, by digest
-docker pull ghcr.io/fosterstack/cache@sha256:<digest>
+docker pull ghcr.io/fosterstack/cache@DIGEST
 ```
 
 Each release lists the digests in `digests.json` on its release page, as `image-production` and `image-fips`.
@@ -37,7 +37,7 @@ One process holds the data directory's index under an exclusive lock, so never r
 2. Stop the old container. On `SIGTERM` or `SIGINT` the server tries to shut down cleanly, waiting up to 10 seconds for requests in flight.
 3. Start the new one with the same data volume and the same `FSCACHE_` settings.
 
-**Kubernetes**: use `replicas: 1` and `strategy: Recreate`, as in the [Kubernetes page](kubernetes.md). The default rolling update starts the new pod before the old one stops, and the two fight over the lock.
+**Kubernetes**: use `replicas: 1` and `strategy.type: Recreate`, as in the [Kubernetes page](kubernetes.md). The default rolling update starts the new pod before the old one stops, and the two fight over the lock.
 
 **Binary**: download the new archive, [verify it](install.md#verify-what-you-downloaded), replace the binary and restart the service.
 

@@ -3,7 +3,7 @@
 ## The one command
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:latest
+docker run -d --name fscache -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:latest
 ```
 
 The `127.0.0.1:` prefix keeps the port on this machine. A bare `-p 8080:8080` publishes to every interface, which on a cloud host gives anyone an unauthenticated cache you can write to. For a shared cache, use the compose example below, which turns on Basic Auth and TLS.
@@ -35,7 +35,7 @@ The image has no shell, so you cannot `docker exec` into it. To look inside, see
 ```sh
 docker volume create fscache-data
 docker run --rm -v fscache-data:/data busybox chown 65532:65532 /data
-docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/data \
+docker run -d --name fscache -p 127.0.0.1:8080:8080 -v fscache-data:/data \
   -e FSCACHE_DATA_DIR=/data ghcr.io/fosterstack/cache:latest
 ```
 
@@ -71,6 +71,10 @@ At the larger end, the network matters more than the CPU. Put the server in the 
 ## A slightly more real deployment (docker-compose)
 
 This is the shape for a shared cache. It listens on every interface so CI runners can reach it, so it needs a credential: a cache that anyone can write to can feed bytes into your builds. It also serves HTTPS, because over plain HTTP anyone on the network path can read the password and then write to your cache. Replace `vX.Y.Z` with the version you run.
+
+```sh
+sudo chown 65532:65532 /etc/fscache/tls/tls.crt /etc/fscache/tls/tls.key
+```
 
 ```yaml
 services:
