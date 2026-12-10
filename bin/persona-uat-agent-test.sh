@@ -5,7 +5,7 @@
 # owner's token budget (counted across ALL calls, never calling the model again once reached: a runaway stop, not a
 # suggestion); every shell action runs in the digest-pinned shell image with exactly one mount (the sandbox of public
 # docs), no privilege, no inherited credentials, so the only thing the sandbox holds is the public docs (the instructions forbid source; host
-# networking is accepted, so nothing here ENFORCES it: the driver flags non-doc hosts in the report); a provider that fails or
+# networking is accepted, so nothing here ENFORCES it: the driver reports the hosts its network capture observed); a provider that fails or
 # answers outside the protocol fails the agent (the driver then counts that persona as blocking); the owner's model
 # reaches the provider and no model name is written in the agent or its output.
 # Contracts the tests pin:
@@ -23,7 +23,7 @@
 #       model types stays AFTER the image. An unknown tool name (not an entry, a digest reference, a different case, a service entry such as
 #       kind/jenkins/gitlab-runner) is refused: never executed, the model is told, the persona carries on. A bad tools file fails the agent.
 #   (3) the answer carries `commands`: what the persona ran (shell: the command; other tools: the tool name and its args joined by spaces), in
-#       order, executed actions only (a refused one was never run); the driver derives the report's outside-hosts line from it.
+#       order, executed actions only (a refused one was never run).
 #   (4) the agent no longer decides whether the endpoint was contacted: that is the driver's metrics proof; no `reached` finding here.
 #   persona-uat-provider.py: the real provider, over the Anthropic Python SDK (faked here on PYTHONPATH).
 set -euo pipefail
@@ -683,6 +683,44 @@ check python3 - "$work/toolflags2/fd.log" "$work/toolflags2/sandbox" "$SHL" <<'P
 import json, sys
 a = [json.loads(l) for l in open(sys.argv[1])][0]["argv"]
 assert a[:13] == ["run", "--rm", "--network", "container:persona-uat-0a1b2c3d-holder", "--label", "persona-uat=11111111-2222-3333-4444-555555555555", "-v", sys.argv[2] + ":/work", "-w", "/work", sys.argv[3], "sh", "-c"] and len(a) == 14, a
+PY
+agent hostspell1 '[{"usage":{"tokens":10},"action":{"type":"shell","command":"--net=host -p 0.0.0.0:80:80 --privileged --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock -v /var/run/docker.sock:/var/run/docker.sock"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]'
+CASE="fence 1 (more spellings, command): --net=host, -p 0.0.0.0:80:80, --privileged and a docker.sock mount typed by the model stay inside the sh -c argument: the docker argv is the fixed fourteen tokens and the typed text is its last token"
+check python3 - "$work/hostspell1/fd.log" "$work/hostspell1/sandbox" "$SHL" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+assert len(rows) == 1
+a = rows[0]["argv"]
+assert a[:13] == ["run", "--rm", "--network", "container:persona-uat-0a1b2c3d-holder", "--label", "persona-uat=11111111-2222-3333-4444-555555555555", "-v", sys.argv[2] + ":/work", "-w", "/work", sys.argv[3], "sh", "-c"] and len(a) == 14, a
+assert a[13] == "--net=host -p 0.0.0.0:80:80 --privileged --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock -v /var/run/docker.sock:/var/run/docker.sock", a
+assert not [x for x in a[:13] if x == "host" or x.endswith("=host") or "docker.sock" in x or "0.0.0.0" in x or x == "--privileged"], a
+PY
+agent hostspell2 '[{"usage":{"tokens":10},"action":{"type":"shell","tool":"cosign","args":["--net=host","-p","0.0.0.0:80:80","--privileged","--mount","type=bind,src=/var/run/docker.sock,dst=/s","-v","/var/run/docker.sock:/var/run/docker.sock"]}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]'
+CASE="fence 1 (more spellings, args): the same words typed as a tool's args are the image's own arguments: the options before the cosign digest are the fixed ten tokens and the typed words follow it verbatim"
+check python3 - "$work/hostspell2/fd.log" "$work/hostspell2/sandbox" "$CSG" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+assert len(rows) == 1
+a = rows[0]["argv"]
+assert a[:11] == ["run", "--rm", "--network", "container:persona-uat-0a1b2c3d-holder", "--label", "persona-uat=11111111-2222-3333-4444-555555555555", "-v", sys.argv[2] + ":/work", "-w", "/work", sys.argv[3]], a
+assert a[11:] == ["--net=host", "-p", "0.0.0.0:80:80", "--privileged", "--mount", "type=bind,src=/var/run/docker.sock,dst=/s", "-v", "/var/run/docker.sock:/var/run/docker.sock"], a
+PY
+CASE="no environment variable, mount or file that carries a job credential is in the fixed part of any docker call of the agent (before the image): no ANTHROPIC, TOKEN, AWS_, GITHUB, ACTIONS or SECRET name, one -v of the sandbox only"
+check python3 - "$work" <<'PY'
+import glob, json, re, sys
+n = 0
+for path in glob.glob(sys.argv[1] + "/*/fd.log"):
+    for l in open(path):
+        a = json.loads(l)["argv"]
+        img = next((i for i, x in enumerate(a) if "@sha256:" in x), None)
+        if img is None or a[:2] != ["run", "--rm"]:
+            continue
+        n += 1
+        fixed = a[:img]
+        words = [x for i, x in enumerate(fixed) if fixed[i - 1] != "-v"]
+        assert not re.search(r"ANTHROPIC|TOKEN|AWS_|GITHUB|ACTIONS|SECRET|identity|--env", " ".join(words), re.I), (path, fixed)
+        assert fixed.count("-v") == 1 and "-e" not in fixed and fixed[fixed.index("-v") + 1].endswith(":/work"), (path, fixed)
+assert n >= 8, n
 PY
 CASE="every tool action's docker call runs with the allowlisted environment only (PATH, HOME, docker client settings): no model or job credential, for every tool"
 check python3 - "$work/tool-cosign/fd.log" "$work/tool-kubectl/fd.log" "$work/tool-gradle/fd.log" "$work/tool-maven/fd.log" "$work/toolflags/fd.log" <<'PY'
@@ -1878,7 +1916,7 @@ CASE="docker exit 125: the agent's stderr has exactly one 'persona-uat-agent: ' 
 check test "$(grep -c '^persona-uat-agent: ' "$work/e2e-forge/err")" -eq 1 -a "$(grep -c '^persona-uat-provider-' "$work/e2e-forge/err")" -eq 0 -a -s "$work/e2e-forge/reason"
 check none_match 'forged|Forged' "$work/e2e-forge/reason"
 
-# R3 (documentation, expected to pass already): the on-call-engineer's first model request is valid by the Messages API's documented rules, built as the job builds it, and has the structure of the readme-evaluator's
+# R3 (documentation, expected to pass already): the on-call-engineer's first model request is valid by the Messages API's documented rules, and has the structure of the readme-evaluator's
 mkdir -p "$work/r3"
 python3 - "$root/bin/persona-uat.py" "$agent" "$provider" >"$work/r3/out" 2>&1 <<'PY' || true
 import importlib.util, json, re, sys
@@ -1889,8 +1927,9 @@ tools = {"kind": {"endpoint": "https://kind:6443", "kubeconfig": "kubeconfig", "
 def request(instr):
     req = {"persona": "x", "instructions": instr, "docs_dir": "/d", "endpoint": "http://127.0.0.1:18080", "image": "ghcr.io/fosterstack/cache:rc", "model": "M", "token_budget": 1000, "tools": tools}
     return {"system": ag.system_prompt(req), "messages": [{"role": "user", "content": ag.first_message(req)}], "tools": [pv.TOOL], "tool_choice": pv.TOOL_CHOICE, "max_tokens": pv.MAX_TOKENS}
-oncall = request(drv.RC_ON_CALL % "ghcr.io/fosterstack/cache:rc" + " " + drv.CLASSIFY)
-readme = request(drv.INSTRUCTIONS["readme-evaluator"] + " " + drv.CLASSIFY)
+CLASSIFY = "Test the product in three cases, in this order. Report each finding as a break with its case (1, 2 or 3), or as info. Report nothing you did not observe."
+oncall = request("You are an on-call engineer in a test. Install release v1.2.3, upgrade to ghcr.io/fosterstack/cache:rc, roll back to v1.2.3 and read the logs. " + CLASSIFY)
+readme = request(drv.INSTRUCTIONS["readme-evaluator"] + " " + CLASSIFY)
 def text_ok(s):
     assert isinstance(s, str) and s.strip(), s
     assert "\x00" not in s and not re.search("[\ud800-\udfff]", s)
@@ -1933,7 +1972,7 @@ assert [m["role"] for m in oncall["messages"]] == [m["role"] for m in readme["me
 assert set(oncall) == set(readme)
 print("same-structure")
 PY
-CASE="on-call request (R3): the on-call-engineer's first request, built as the job builds it (RC_ON_CALL + CLASSIFY, kind tool), is valid by the Messages API rules: system and one user message are non-empty UTF-8 text, the tool name and schema are valid, tool_choice is auto, max_tokens is a positive integer"
+CASE="on-call request (R3): the on-call-engineer's first request (an on-call text and a classification text, kind tool), is valid by the Messages API rules: system and one user message are non-empty UTF-8 text, the tool name and schema are valid, tool_choice is auto, max_tokens is a positive integer"
 check grep -qx valid "$work/r3/out"
 CASE="on-call request (R3): it has the same tools, tool_choice, max_tokens and message roles as the readme-evaluator's request, differing only in the system and message text"
 check grep -qx same-structure "$work/r3/out"
