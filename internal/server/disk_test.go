@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -114,13 +115,18 @@ type obsOpt func(*Config)
 func newObsEnv(t *testing.T, opts ...obsOpt) *obsEnv { return newObsEnvBudget(t, time.Second, opts...) }
 
 func newObsEnvBudget(t *testing.T, budget time.Duration, opts ...obsOpt) *obsEnv {
+	return newObsEnvSampler(t, storesample.Options{WaitBudget: budget}, opts...)
+}
+
+func newObsEnvSampler(t *testing.T, so storesample.Options, opts ...obsOpt) *obsEnv {
 	t.Helper()
 	disk := &srvDisk{avail: 5 << 30}
 	clock := &atomic.Int64{}
 	clock.Store(1_000_000)
 	var buf bytes.Buffer
 	log := slog.New(slog.NewTextHandler(&buf, nil))
-	smp := storesample.New(t.TempDir(), disk.deps(clock), storesample.Options{Log: log, WaitBudget: budget})
+	so.Log = log
+	smp := storesample.New(t.TempDir(), disk.deps(clock), so)
 	smp.Start()
 	fs := &faultStore{Store: newTestCache(t)}
 	reg := prometheus.NewRegistry()
@@ -935,23 +941,34 @@ func TestBufferedResponseKeepsStatusHeadersAndBody(t *testing.T) {
 	}
 }
 
-// Scrapes do not queue behind each other while a probe runs: the wait for a refresh happens before the scrape lock, so 40 concurrent scrapes during a
-// blocked probe take about one budget in total, not 40 budgets (REQ-OBS-002-AC5: a scrape never waits more than a few milliseconds for the disk).
+// Scrapes do not queue behind each other while a probe runs: the wait for a refresh happens before the scrape lock. With the probe blocked and no
+// timer able to fire, all 40 scrapes must be inside Sampler.Get at once; if the lock were held during the wait, only one could be. Proved by
+// order of events, with no time bound a slow machine can miss (REQ-OBS-002-AC5).
 func TestConcurrentScrapesDoNotQueueBehindAProbe(t *testing.T) {
-	e := newObsEnvBudget(t, 25*time.Millisecond)
+	const scrapes = 40
+	e := newObsEnvSampler(t, storesample.Options{WaitBudget: time.Hour, ProbeLimit: time.Hour})
 	block := make(chan struct{})
+	var unblock sync.Once
+	release := func() { unblock.Do(func() { close(block) }) }
+	t.Cleanup(release)
 	e.disk.set(func(d *srvDisk) { d.block = block })
 	e.advance(6) // the sample expired: the next reader starts a probe that blocks
-	start := time.Now()
 	var wg sync.WaitGroup
-	for i := 0; i < 40; i++ {
+	for i := 0; i < scrapes; i++ {
 		wg.Add(1)
 		go func() { defer wg.Done(); e.metrics(t) }()
 	}
-	wg.Wait()
-	elapsed := time.Since(start)
-	close(block)
-	if elapsed > 500*time.Millisecond { // serial waits would be about 40 x 25 ms = 1 s
-		t.Fatalf("40 concurrent scrapes took %v while the probe was blocked: they queue behind each other", elapsed)
+	buf := make([]byte, 8<<20)
+	deadline := time.Now().Add(60 * time.Second) // reached only when the scrapes queue
+	for inGet := 0; inGet < scrapes; {
+		if time.Now().After(deadline) {
+			release()
+			wg.Wait()
+			t.Fatalf("only %d of %d scrapes reached the sampler while the probe was blocked: they queue behind each other", inGet, scrapes)
+		}
+		time.Sleep(time.Millisecond)
+		inGet = strings.Count(string(buf[:runtime.Stack(buf, true)]), "storesample.(*Sampler).Get(")
 	}
+	release()
+	wg.Wait()
 }
