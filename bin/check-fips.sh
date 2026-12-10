@@ -2,7 +2,7 @@
 # bin/check-fips.sh --digests FILE --images DIR --out DIR
 # The FIPS start check (v0.3.0 rule 72; REQ-CHAIN-006-AC6). For each candidate image (the OCI layout directories DIR/production and DIR/fips) it loads (as a tar made of the layout) the
 # image, starts it, reads /statusz and removes the container (always, also on failure). The -fips image must report fips140 true with
-# the whole note of the documented mapping (module version v1.0.0 and its certificate line), the boolean and the note together; the production image must
+# the whole note of the documented mapping (module version v1.26.0 and its certificate line), the boolean and the note together; the production image must
 # report fips140 false with the note off. Anything else, or a status
 # that cannot be read, fails naming the image. Writes OUT/fips-result.json with what each image reported: the booleans and the module
 # version only. The certificate number is a documented mapping, not something a binary reports, so it is never written here.
@@ -44,9 +44,9 @@ cleanup() { rm -rf "$tmp"; for v in production fips; do docker rm -f "fscache-ch
 trap cleanup EXIT
 
 # The -fips image's note is compared WHOLE and together with its boolean (round 1 F5): the note the validated build reports is the documented mapping of
-# module version v1.0.0 to its certificate line, so a longer version (v1.0.01), another suffix (v1.0.0-other), a note without the certificate line or
+# module version v1.26.0 to its certificate line, so a longer version (v1.26.01), another suffix (v1.26.0-other), a note without the certificate line or
 # a contradiction between the boolean and the note is not the validated-module posture. The production image is exactly: false and the note off.
-FIPS_NOTE="active (Go validated module v1.0.0, CMVP cert #5247)"
+FIPS_NOTE="active (Go validated module v1.26.0, CMVP cert #5581)"
 arch=$(uname -m); arch=${arch/x86_64/amd64}; arch=${arch/aarch64/arm64}   # the chip's linux child is the image this runner can run
 failed=0
 results="[]"
@@ -75,12 +75,12 @@ for v in production fips; do
   fips=$(jq -r '.fips140' <<< "$status"); note=$(jq -r '.fips140_note // ""' <<< "$status")
   module=null
   # the note is compared as the JSON string itself (a shell variable would drop a trailing newline of the note)
-  jq -e --arg n "$FIPS_NOTE" '.fips140 == true and .fips140_note == $n' <<< "$status" > /dev/null 2>&1 && module='"v1.0.0"'
+  jq -e --arg n "$FIPS_NOTE" '.fips140 == true and .fips140_note == $n' <<< "$status" > /dev/null 2>&1 && module='"v1.26.0"'
   jq -e '.fips140 == false and .fips140_note == "off"' <<< "$status" > /dev/null 2>&1 && prod_ok=1 || prod_ok=0
   case "$v" in
     fips)
       if [ "$fips" != true ] || [ "$module" = null ]; then
-        echo "check-fips: fips: the -fips image must report the FIPS mode active with the validated module v1.0.0; it reports fips140=$fips, note: $note" >&2
+        echo "check-fips: fips: the -fips image must report the FIPS mode active with the validated module v1.26.0; it reports fips140=$fips, note: $note" >&2
         failed=1
       fi ;;
     production)
@@ -150,4 +150,4 @@ for v in production fips; do
 done
 jq -n --argjson i "$results" --argjson t "$tls" '{images: ($i | map(. + ($t[.name] // {})))}' > "$out/fips-result.json"
 [ "$failed" = 0 ] || exit 1
-echo "check-fips: the -fips image runs the validated module v1.0.0 and the production image reports FIPS off"
+echo "check-fips: the -fips image runs the validated module v1.26.0 and the production image reports FIPS off"

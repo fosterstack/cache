@@ -40,7 +40,7 @@ jobs:
         with:
           fetch-depth: 0
       # Runner lists read 2026-12-09, Cached Tools, Go 1.25.14, 1.26.11, 1.27.4: ubuntu-24.04
-      # image 20261129.29.1 and ubuntu-24.04-arm image 20261129.199.1. go.mod names 1.27.4.
+      # image 20261129.29.1 and ubuntu-24.04-arm image 20261129.199.1. go.mod names 1.27.5, which they lack: setup-go fetches it.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -90,9 +90,9 @@ jobs:
           overwrite: true   # a re-run of this run id uploads the same name again
 
       - name: build the -fips variant (same env as the released binary)
-        run: CGO_ENABLED=0 GOFIPS140=v1.0.0 go build -o /tmp/fscache-fips ./cmd/fscache
+        run: CGO_ENABLED=0 GOFIPS140=v1.26.0 go build -o /tmp/fscache-fips ./cmd/fscache
       - name: full test suite, validated module, approved algorithms only
-        run: GOFIPS140=v1.0.0 GODEBUG=fips140=only go test -race -shuffle=on ./...
+        run: GOFIPS140=v1.26.0 GODEBUG=fips140=only go test -race -shuffle=on ./...
 
       - name: allowlist branch-scoping regressions
         run: bash bin/check-file-allowlist-test.sh

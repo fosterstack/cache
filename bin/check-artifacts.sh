@@ -158,9 +158,9 @@ passed REQ-FIPS-001-AC1 "fscache-fips"
 
 # REQ-FIPS-002-AC1 and REQ-FIPS-001-AC2: each posture tells the truth, and the forced-standard build is not the
 # validated-module build
-# each posture is exactly its boolean and its note (the -fips note is the documented mapping of v1.0.0 to its
+# each posture is exactly its boolean and its note (the -fips note is the documented mapping of v1.26.0 to its
 # certificate line; the version is compared whole)
-[ "$note_fips" = "true|active (Go validated module v1.0.0, CMVP cert #5247)|end" ] ||
+[ "$note_fips" = "true|active (Go validated module v1.26.0, CMVP cert #5581)|end" ] ||
   fail "fips build posture is '$note_fips', want the validated-module line, exactly, with fips140 true"
 [ "$note_std" = "false|off|end" ] ||
   fail "standard build reports '$note_std', want fips140 false and the note off, exactly"

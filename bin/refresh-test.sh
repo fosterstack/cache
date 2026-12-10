@@ -311,13 +311,13 @@ for f in need:
 # a file that carries the literal and is neither named nor a fixture, a generated file, a test of something else or a record is a file the body would have to name
 exempt = ('build/', 'docs/quality/', 'requirements/', 'test-evidence/', 'audits/')
 exempt_files = {'bin/build-apk.sh', 'bin/melange-apko-lib.sh', 'bin/check-version-literals.sh', 'bin/build-apk-test.sh', 'bin/build-helpers-test.sh', 'bin/chain-check-scripts-test.sh',
-                'bin/refresh-test.sh', 'internal/server/tls_test.go',
+                'bin/refresh-test.sh', 'internal/server/tls_test.go', '.github/agent/tests/ci-workflow-test.sh',
                 '.vex/fosterstack-cache.openvex.json'}
 for f in subprocess.run(['git', '-C', root, 'ls-files'], capture_output=True, text=True).stdout.split():
     if f in need or f in exempt_files or f.startswith(exempt):
         continue
     try:
-        if re.search(r'GOFIPS140=v1\.0\.0|CMVP cert #5247|c2097c7c', open(root + '/' + f, errors='replace').read()):
+        if re.search(r'GOFIPS140=v1\.(0|26)\.0|CMVP cert #(5247|5581)|c2097c7c|cd900eea', open(root + '/' + f, errors='replace').read()):
             bad.append(f + ' carries the module or certificate and is neither named in the body nor an exempt fixture')
     except OSError:
         pass
@@ -383,8 +383,8 @@ Go's certified file)" \
 fhash() { bash "$work/bhash.sh"; }
 echo "v0.9.0-deadbeef" >"$gr/lib/fips140/certified.txt"; fr; h=$(fhash)
 run_f "$gr"
-t "rule 73" "fips-module: a certified.txt older than the recipe's module is refused (exit 2, names certified.txt), recipe unchanged, no PR" bash -c "test \"\$(cat '$work/rc')\" = 2 && grep -q 'certified.txt' '$work/log' && ! grep -q '^archive-push.sh ' '$CALLS'"
-t "rule 73" "fips-module: ...recipe bytes unchanged after the older-module refusal" test "$(fhash)" = "$h"
+t "rule 73" "fips-module: a certified.txt older than the recipe's module is not an error: exit 0, no PR" bash -c "test \"\$(cat '$work/rc')\" = 0 && ! grep -q '^archive-push.sh ' '$CALLS' && ! test -e '$work/summary.md'"
+t "rule 73" "fips-module: ...recipe bytes unchanged after an older certified.txt" test "$(fhash)" = "$h"
 rm -f "$gr/lib/fips140/certified.txt"; fr; h=$(fhash); run_f "$gr"
 t "rule 73" "fips-module: recipe unchanged after a missing certified.txt" test "$(fhash)" = "$h"
 : >"$gr/lib/fips140/certified.txt"; fr; h=$(fhash); run_f "$gr"
@@ -437,10 +437,36 @@ t "rule 44" "refresh: a new package that only the FIPS lock resolves is archived
 # key changed (rule 46): not a single git command either (no branch, no commit, no push)
 mkrepo; run_r env STUB_LIVE_KEY="$work/rotated.pub" STUB_LOCK="$fx/live-same.lock.json" STUB_LOCK_FIPS="$fx/live-same.lock.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$fx/live" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
 t "rule 46" "refresh: after a key change there is no git and no gh call at all" bash -c "test \"\$(cat '$work/rc')\" = 3 && ! grep -Eq '^(git|gh) ' '$CALLS'"
+fl() { fr; printf '%s\n' "$1" >"$work/rp3/build/locks/fips-module.txt"
+  python3 "$root/bin/gen-recipes.py" --template "$work/rp3/build/melange.yaml.tmpl" --regular "$work/rp3/build/melange.yaml" --fips "$work/rp3/build/melange-fips.yaml" --baselayout-template "$work/rp3/build/melange-baselayout.yaml.tmpl" --baselayout "$work/rp3/build/melange-baselayout.yaml" --melange-lock "$work/rp3/build/locks/melange.lock" --fips-module "$work/rp3/build/locks/fips-module.txt" --write; }
+lock_kept() { bash -c "test \"\$(cat '$work/rc')\" = 0 && ! grep -q '^archive-push.sh ' '$CALLS' && ! test -e '$work/summary.md' && test \"\$(bash '$work/bhash.sh')\" = '$h' && grep -q '$1' '$work/log' && grep -q '$2' '$work/log'"; }
+echo "v1.0.0-c2097c7c" >"$gr/lib/fips140/certified.txt"; fl "v1.26.0-cd900eea"; h=$(fhash); run_f "$gr"
+t "rule 73" "fips-module: a lock newer than Go's certified.txt is kept: exit 0, lock and recipes unchanged, no PR, one line naming both modules" lock_kept 'v1\.26\.0-cd900eea' 'v1\.0\.0-c2097c7c'
+t "rule 73" "fips-module: ...the lock file still holds the newer module" grep -qx 'v1.26.0-cd900eea' "$work/rp3/build/locks/fips-module.txt"
+echo "v1.9.0-0123abcd" >"$gr/lib/fips140/certified.txt"; fl "v1.26.0-cd900eea"; h=$(fhash); run_f "$gr"
+t "rule 73" "fips-module: 1.26.0 is newer than 1.9.0 (numbers, not text): the lock is kept, exit 0, no PR" lock_kept 'v1\.26\.0-cd900eea' 'v1\.9\.0-0123abcd'
+echo "v1.26.0-cd900eea" >"$gr/lib/fips140/certified.txt"; fl "v1.9.0-0123abcd"; run_f "$gr"
+t "rule 73" "fips-module: a lock older than certified.txt (1.9.0 against 1.26.0) moves forward: lock and recipe hold the new module, a summary is left" bash -c "test \"\$(cat '$work/rc')\" = 0 && grep -qx 'v1.26.0-cd900eea' '$work/rp3/build/locks/fips-module.txt' && grep -qF 'GOFIPS140=v1\\.26\\.0-cd900eea' '$work/rp3/build/melange-fips.yaml' && test -s '$work/summary.md'"
+echo "v1.26.0-deadbeef" >"$gr/lib/fips140/certified.txt"; fl "v1.26.0-cd900eea"; h=$(fhash); run_f "$gr"
+t "rule 73" "fips-module: the same version with another hash (1.26.0) is refused (exit 2), nothing changed" bash -c "test \"\$(cat '$work/rc')\" = 2 && grep -qi 'same version' '$work/log' && test \"\$(bash '$work/bhash.sh')\" = '$h'"
+echo "v1.26.0-cd900eea" >"$gr/lib/fips140/certified.txt"
+for bad in "v1.26.0" "v1.26.0-CD900EEA" "v1.26-cd900eea"; do
+  fl "v1.26.0-cd900eea"; printf '%s\n' "$bad" >"$work/rp3/build/locks/fips-module.txt"; h=$(fhash); run_f "$gr"
+  t "rule 73" "fips-module: a lock holding '$bad' is refused, no traceback, nothing changed" bash -c "test \"\$(cat '$work/rc')\" != 0 && ! grep -q Traceback '$work/log' && test \"\$(bash '$work/bhash.sh')\" = '$h'"
+done
+printf 'v1.26.0-cd900eea\nv1.27.0-aaaaaaaa\n' >"$work/lock2"
+fl "v1.26.0-cd900eea"; cp "$work/lock2" "$work/rp3/build/locks/fips-module.txt"; h=$(fhash); run_f "$gr"
+t "rule 73" "fips-module: a lock of two lines is refused, no traceback, nothing changed" bash -c "test \"\$(cat '$work/rc')\" != 0 && ! grep -q Traceback '$work/log' && test \"\$(bash '$work/bhash.sh')\" = '$h'"
+echo "v1.0.0-c2097c7c" >"$gr/lib/fips140/certified.txt"; echo "v1.30.0-aaaaaaaa" >"$gr/lib/fips140/inprocess.txt"
+fl "v1.26.0-cd900eea"; h=$(fhash); run_f "$gr"
+t "rule 73" "fips-module: an inprocess.txt naming a still newer module changes nothing: the newer lock is kept" lock_kept 'v1\.26\.0-cd900eea' 'v1\.0\.0-c2097c7c'
+fl "v1.0.0-c2097c7c"; echo "v1.26.0-cd900eea" >"$gr/lib/fips140/inprocess.txt"; h=$(fhash); run_f "$gr"
+t "rule 73" "fips-module: only inprocess.txt names a newer module than certified.txt: up to date, lock and recipes unchanged, no PR" bash -c "test \"\$(cat '$work/rc')\" = 0 && ! grep -q '^archive-push.sh ' '$CALLS' && ! test -e '$work/summary.md' && grep -Eqi 'up to date' '$work/log' && test \"\$(bash '$work/bhash.sh')\" = '$h'"
+rm -f "$gr/lib/fips140/inprocess.txt"
 # AC11/AC12: the refusals are exit 2 exactly, never a traceback, whatever the certified.txt holds
-for c in missing empty unreadable older nonutf8; do
+for c in missing empty unreadable nonutf8; do
   rm -f "$gr/lib/fips140/certified.txt"
-  case $c in empty) : >"$gr/lib/fips140/certified.txt";; unreadable) echo "not-a-module" >"$gr/lib/fips140/certified.txt";; older) echo "v0.9.0-deadbeef" >"$gr/lib/fips140/certified.txt";; nonutf8) printf '\377\n' >"$gr/lib/fips140/certified.txt";; esac
+  case $c in empty) : >"$gr/lib/fips140/certified.txt";; unreadable) echo "not-a-module" >"$gr/lib/fips140/certified.txt";; nonutf8) printf '\377\n' >"$gr/lib/fips140/certified.txt";; esac
   fr; run_f "$gr"
   t "rule 73" "fips-module ($c certified.txt): exit exactly 2, the file is named, no traceback" bash -c "test \"\$(cat '$work/rc')\" = 2 && grep -q 'certified.txt' '$work/log' && ! grep -q Traceback '$work/log'"
 done

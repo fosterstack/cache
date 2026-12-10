@@ -28,7 +28,7 @@ jobs:
         run: git clone --depth 1 --branch develop "https://github.com/$GITHUB_REPOSITORY" .
 
       # the FIPS module check reads the Go that go.mod names; the runner's default go is 1.26.11, go.mod names
-      # 1.27.4, which the runner keeps in Cached Tools (lists read 2026-12-09)
+      # 1.27.5, which the runner lacks in Cached Tools (1.27.4 is there; lists read 2026-12-09): setup-go fetches it
       - name: use the Go that go.mod names
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:

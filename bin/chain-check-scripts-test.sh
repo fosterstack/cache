@@ -203,12 +203,12 @@ exit 0
 EOF
 cp "$work/dockerload.py" "$fake/"; chmod +x "$fake/docker" "$fake/curl" "$fake/openssl"
 st() { mkdir -p "$work/fakedir"; printf '%s\n' "$2" > "$work/fakedir/status-$1.json"; }
-GOODF='{"fips140":true,"fips140_note":"active (Go validated module v1.0.0, CMVP cert #5247)"}'
+GOODF='{"fips140":true,"fips140_note":"active (Go validated module v1.26.0, CMVP cert #5581)"}'
 GOODP='{"fips140":false,"fips140_note":"off"}'
 FIPS=(check-fips.sh --digests digests.json --images images --out out)
 resetf() { rm -rf "$work/fakedir"; mkdir -p "$work/fakedir"; st production "$GOODP"; st fips "$GOODF"; rm -f "$fx/out/fips-result.json"; }
-resetf; want_ok "AC6 fips active with the validated module v1.0.0 and production off: exit 0" "${FIPS[@]}"
-if [ -f "$fx/out/fips-result.json" ] && jq -e '(.images | length) == 2' "$fx/out/fips-result.json" > /dev/null 2>&1 && ! grep -q 5247 "$fx/out/fips-result.json"; then ok "AC6 the result lists both images and does not report the certificate number (it is a documented mapping, not something a binary reports)"; else bad "AC6 fips-result.json shape, or it reports the certificate number"; fi
+resetf; want_ok "AC6 fips active with the validated module v1.26.0 and production off: exit 0" "${FIPS[@]}"
+if [ -f "$fx/out/fips-result.json" ] && jq -e '(.images | length) == 2' "$fx/out/fips-result.json" > /dev/null 2>&1 && ! grep -q 5581 "$fx/out/fips-result.json"; then ok "AC6 the result lists both images and does not report the certificate number (it is a documented mapping, not something a binary reports)"; else bad "AC6 fips-result.json shape, or it reports the certificate number"; fi
 if [ "$(grep -c '^docker run' "$work/log" 2> /dev/null || echo 0)" = 4 ] && [ -f "$work/fakedir/removed" ] && [ "$(wc -l < "$work/fakedir/removed")" -ge 2 ]; then ok "AC6 both candidate images were started twice (status, then the AC19 TLS start) and the containers removed"; else bad "AC6 each candidate must be started (docker run) twice and removed"; fi
 # ---- REQ-SUP-001-AC39: docker load gets the layout's named members only (the three Check scripts that load a candidate) --------------------
 orphan=$(printf orphan | python3 -c 'import hashlib,sys;print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())')
@@ -300,9 +300,13 @@ resetf; st fips '{"fips140":false,"fips140_note":"off"}'
 want_fail "AC6 the -fips image reporting off fails naming fips" fips "${FIPS[@]}"
 resetf; st fips '{"fips140":true,"fips140_note":"active (fips140 mode forced at runtime; not the validated-module build)"}'
 want_fail "AC6 fips mode forced at runtime without the validated module fails" validated "${FIPS[@]}"
-resetf; st fips '{"fips140":true,"fips140_note":"active (Go module v1.26.0; certificate status not asserted)"}'
-want_fail "AC6 another module version than v1.0.0 fails" v1.0.0 "${FIPS[@]}"
-resetf; st production '{"fips140":true,"fips140_note":"active (Go validated module v1.0.0, CMVP cert #5247)"}'
+resetf; st fips '{"fips140":true,"fips140_note":"active (Go module v1.27.0; certificate status not asserted)"}'
+want_fail "AC6 another module version than the validated v1.26.0 fails" v1.26.0 "${FIPS[@]}"
+resetf; st fips '{"fips140":true,"fips140_note":"active (Go validated module v1.0.0, CMVP cert #5247)"}'
+want_fail "AC6 an image still reporting the old note (cert #5247) fails, printing what the validated image must report and what it reports" "validated module v1.26.0; it reports fips140=true, note: active (Go validated module v1.0.0, CMVP cert #5247)" "${FIPS[@]}"
+resetf; st fips '{"fips140":true,"fips140_note":"active (Go module v1.0.0-c2097c7c; certificate status not asserted)"}'
+want_fail "AC6 a binary built with the old module (no certificate asserted) fails, printing what it reports" "validated module v1.26.0; it reports fips140=true, note: active (Go module v1.0.0-c2097c7c; certificate status not asserted)" "${FIPS[@]}"
+resetf; st production '{"fips140":true,"fips140_note":"active (Go validated module v1.26.0, CMVP cert #5581)"}'
 want_fail "AC6 the production image reporting the FIPS mode active fails naming production" production "${FIPS[@]}"
 resetf; rm -f "$work/fakedir/status-fips.json"
 want_fail "AC6 a status that cannot be read fails naming the image (no silent pass)" fips "${FIPS[@]}"
@@ -312,29 +316,29 @@ resetf; touch "$work/fakedir/run-fails"
 want_fail "AC6 an image that does not start fails" start "${FIPS[@]}"
 resetf; rm -f "$work/fakedir/removed"; st fips '{"fips140":false,"fips140_note":"off"}'; run "${FIPS[@]}"
 if [ "$rc" = 1 ] && [ -f "$work/fakedir/removed" ]; then ok "AC6 the containers are removed even when the check fails"; else bad "AC6 cleanup after a failure (rc=$rc, removed file present: $([ -f "$work/fakedir/removed" ] && echo yes || echo no))"; fi
-resetf; st fips '{"fips140_note":"active (Go validated module v1.0.0, CMVP cert #5247)"}'
+resetf; st fips '{"fips140_note":"active (Go validated module v1.26.0, CMVP cert #5581)"}'
 want_fail "AC6 a status without the fips140 field fails" fips "${FIPS[@]}"
-# the note is compared whole, with the boolean, for both postures; "v1.0.01" is not v1.0.0
-for bad_note in "active (Go validated module v1.0.01, CMVP cert #5247)" "active (Go validated module v1.0.0-other, CMVP cert #5247)" "active (Go validated module v1.0.0)" \
-                "active (Go validated module v1.0.0, CMVP cert #5247) and more" "active (Go validated module v1.0.0, CMVP cert #5248)" "off (validated module v1.0.0 linked, mode disabled at runtime)"; do
+# the note is compared whole, with the boolean, for both postures; "v1.26.01" is not v1.26.0
+for bad_note in "active (Go validated module v1.26.01, CMVP cert #5581)" "active (Go validated module v1.26.0-other, CMVP cert #5581)" "active (Go validated module v1.26.0)" \
+                "active (Go validated module v1.26.0, CMVP cert #5581) and more" "active (Go validated module v1.26.0, CMVP cert #5582)" "off (validated module v1.26.0 linked, mode disabled at runtime)"; do
   resetf; st fips "$(jq -nc --arg n "$bad_note" '{fips140: true, fips140_note: $n}')"
   want_fail "AC6 F5 a -fips note that is not exactly the validated-module line fails naming fips: $bad_note" fips "${FIPS[@]}"
 done
 # a trailing newline in a note is part of the note (command substitution must not drop it)
-resetf; st fips "$(jq -nc '{fips140: true, fips140_note: "active (Go validated module v1.0.0, CMVP cert #5247)\n"}')"
+resetf; st fips "$(jq -nc '{fips140: true, fips140_note: "active (Go validated module v1.26.0, CMVP cert #5581)\n"}')"
 want_fail "AC6 the exact -fips note plus a trailing newline fails naming fips" fips "${FIPS[@]}"
 resetf; st production "$(jq -nc '{fips140: false, fips140_note: "off\n"}')"
 want_fail "AC6 the production note off plus a trailing newline fails naming production" production "${FIPS[@]}"
-resetf; st fips '{"fips140":false,"fips140_note":"active (Go validated module v1.0.0, CMVP cert #5247)"}'
+resetf; st fips '{"fips140":false,"fips140_note":"active (Go validated module v1.26.0, CMVP cert #5581)"}'
 want_fail "AC6 F5 the exact -fips note with fips140 false (a contradictory status) fails naming fips" fips "${FIPS[@]}"
-resetf; st production '{"fips140":false,"fips140_note":"active (Go validated module v1.0.0, CMVP cert #5247)"}'
+resetf; st production '{"fips140":false,"fips140_note":"active (Go validated module v1.26.0, CMVP cert #5581)"}'
 want_fail "AC6 F5 production reporting fips140 false but an active validated-module note (contradictory) fails naming production" production "${FIPS[@]}"
 resetf; st production '{"fips140":true,"fips140_note":"off"}'
 want_fail "AC6 F5 production reporting fips140 true with the note off (contradictory) fails naming production" production "${FIPS[@]}"
-resetf; st production '{"fips140":false,"fips140_note":"off (validated module v1.0.0 linked, mode disabled at runtime)"}'
+resetf; st production '{"fips140":false,"fips140_note":"off (validated module v1.26.0 linked, mode disabled at runtime)"}'
 want_fail "AC6 F5 production whose note is not exactly off (the validated module is linked: crossed variants) fails naming production" production "${FIPS[@]}"
-resetf; st fips '{"fips140":true,"fips140_note":"active (Go validated module v1.0.0, CMVP cert #5247)"}'; rm -f "$fx/out/fips-result.json"; run "${FIPS[@]}"
-if [ "$rc" = 0 ] && jq -e '[.images[] | select(.name == "fips")][0] | .fips140 == true and .validated_module == "v1.0.0"' "$fx/out/fips-result.json" > /dev/null 2>&1 && ! grep -q 5247 "$fx/out/fips-result.json"; then ok "AC6 F5 the exact line passes and the result names the module version and no certificate number"; else bad "AC6 F5 exact -fips line -> rc=$rc: ${out:0:140}"; fi
+resetf; st fips '{"fips140":true,"fips140_note":"active (Go validated module v1.26.0, CMVP cert #5581)"}'; rm -f "$fx/out/fips-result.json"; run "${FIPS[@]}"
+if [ "$rc" = 0 ] && jq -e '[.images[] | select(.name == "fips")][0] | .fips140 == true and .validated_module == "v1.26.0"' "$fx/out/fips-result.json" > /dev/null 2>&1 && ! grep -q 5581 "$fx/out/fips-result.json"; then ok "AC6 F5 the exact line passes and the result names the module version and no certificate number"; else bad "AC6 F5 exact -fips line -> rc=$rc: ${out:0:140}"; fi
 # the candidate image is the one Build recorded, checked before it is loaded or started
 for v in fips production; do
   resetf; rm -rf "$work/keep-$v"; cp -R "$fx/images/$v" "$work/keep-$v"; rm -rf "$fx/images/$v"; python3 "$work/mkoci.py" "$fx/images/$v" other > /dev/null
@@ -404,7 +408,7 @@ rm -f "$fx/out/fips-result.json" "$fake/openssl"
 # run on the arm64 leg of the check matrix; only the amd64 halves run here.
 # The "binaries" are small real HTTP servers (python3) so the script's curl calls are real; GOFIPS140 is read from a fake `go version -m`.
 fa="$work/fa"; mkdir -p "$fa/bin" "$fa/images" "$fa/out" "$fa/real" "$fa/build/locks"
-printf 'v1.0.0-c2097c7c\n' > "$fa/build/locks/fips-module.txt"   # the module id the check reads, as the tree has it
+printf 'v1.26.0-cd900eea\n' > "$fa/build/locks/fips-module.txt"   # the module id the check reads, as the tree has it
 cat > "$fa/server.py" <<'PYS'
 import http.server, json, os, sys
 store = {}
@@ -419,7 +423,7 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path == "/statusz":
             forced = "fips140=on" in os.environ.get("GODEBUG", "")
             if name.endswith("fips") or kind == "fips":
-                note = os.environ.get("FAKE_FIPS_NOTE", "active (Go validated module v1.0.0, CMVP cert #5247)"); on = os.environ.get("FAKE_FIPS_BOOL", "true") == "true"
+                note = os.environ.get("FAKE_FIPS_NOTE", "active (Go validated module v1.26.0, CMVP cert #5581)"); on = os.environ.get("FAKE_FIPS_BOOL", "true") == "true"
             elif forced:
                 note = os.environ.get("FAKE_FORCED_NOTE", "active (fips140 mode forced at runtime; not the validated-module build)"); on = os.environ.get("FAKE_FORCED_BOOL", "true") == "true"
             else:
@@ -468,7 +472,7 @@ echo "go $*" >> "$FAKE_LOG"
 [ "$1 $2" = "version -m" ] || exit 2
 echo "$3: go1.26.0"; echo "	build	CGO_ENABLED=0"
 case "$(basename "$3")" in
-  fscache-fips) v=${FAKE_GOFIPS_FIPS-v1.0.0-c2097c7c}; [ -z "$v" ] || echo "	build	GOFIPS140=$v"
+  fscache-fips) v=${FAKE_GOFIPS_FIPS-v1.26.0-cd900eea}; [ -z "$v" ] || echo "	build	GOFIPS140=$v"
     [ -z "${FAKE_GOFIPS_FIPS_RAW:-}" ] || printf '%s\n' "$FAKE_GOFIPS_FIPS_RAW";;
   fscache) [ -z "${FAKE_GOFIPS_STD:-}" ] || echo "	build	GOFIPS140=${FAKE_GOFIPS_STD}"
     [ -z "${FAKE_GOFIPS_STD_RAW:-}" ] || printf '%s\n' "$FAKE_GOFIPS_STD_RAW";;
@@ -514,7 +518,7 @@ aok() { local l=$1; shift; arun "$@"; if [ "$rc" = 0 ]; then ok "$l"; else bad "
 afail() { local l=$1 w=$2; shift 2; arun "$@"; if [ "$rc" = 1 ] && grep -Fqi -- "$w" <<< "$out"; then ok "$l (caught: ${out:0:70})"; else bad "$l -> rc=$rc, wanted exit 1 naming '$w': ${out:0:200}"; fi; }
 aok "ART the amd64 binaries execute, the postures are truthful, the images have no shell and serve: exit 0" -- "${ART[@]}"
 if [ -f "$fa/out/artifacts-result.json" ] && jq -e '.production.digest and .fips.digest and ([.checks[].ac] | index("REQ-FIPS-002-AC1")) != null and all(.checks[]; .result == "pass")' "$fa/out/artifacts-result.json" > /dev/null 2>&1; then ok "ART the result names both candidate digests and every AC it asserted"; else bad "ART artifacts-result.json missing or incomplete"; fi
-if ! grep -q 5247 "$fa/out/artifacts-result.json" 2> /dev/null; then ok "ART the result does not repeat the certificate number (documented mapping only)"; else bad "ART the certificate number is in the result"; fi
+if ! grep -q 5581 "$fa/out/artifacts-result.json" 2> /dev/null; then ok "ART the result does not repeat the certificate number (documented mapping only)"; else bad "ART the certificate number is in the result"; fi
 # the check picks free ports for its servers and waits for them to die (REQ-PLAT-001-AC1): suites running side by side, or a server left on the old fixed ports 19101-19103, never answer for the binary under test
 mkarch "$fa/dist"
 arun FAKE_TERM_DELAY=2 -- "${ART[@]}"
@@ -621,10 +625,10 @@ afail "AC17 the arm64 -fips archive missing fails naming it" archive-fips-linux-
 mkarch "$fa/dist"
 afail "FIPS-001-AC1 the fips binary embeds no module selection fails" GOFIPS140 FAKE_GOFIPS_FIPS= -- "${ART[@]}"
 # the module id is read from build/locks/fips-module.txt, not written in the script
-printf 'v1.0.0-aaaaaaaa\n' > "$fa/build/locks/fips-module.txt"
-aok "FIPS-001-AC1 the id the tree pins (fips-module.txt) is the one the binary must embed" FAKE_GOFIPS_FIPS=v1.0.0-aaaaaaaa -- "${ART[@]}"
+printf 'v1.26.0-aaaaaaaa\n' > "$fa/build/locks/fips-module.txt"
+aok "FIPS-001-AC1 the id the tree pins (fips-module.txt) is the one the binary must embed" FAKE_GOFIPS_FIPS=v1.26.0-aaaaaaaa -- "${ART[@]}"
 afail "FIPS-001-AC1 a binary embedding another id than fips-module.txt names fails" GOFIPS140 -- "${ART[@]}"
-printf 'v1.0.0-c2097c7c\n' > "$fa/build/locks/fips-module.txt"
+printf 'v1.26.0-cd900eea\n' > "$fa/build/locks/fips-module.txt"
 arun -- "${ART[@]}"
 diff "$root/bin/check-artifacts.sh" "$fa/bin/check-artifacts.sh" > "$work/ca-diff" || true; subst_lines=$(grep -c '^>' "$work/ca-diff" || true)
 CA="$root/bin/check-artifacts.sh"
@@ -638,53 +642,55 @@ else
   bad "FIPS-001-AC1 build-info reads did not run through GO_TOOL, or the script sets PATH or runs a bare go: \
 $(grep '^go ' "$work/log" | head -2)"
 fi
-afail "FIPS-001-AC1 the fips binary embedding the version alone (v1.0.0) fails" GOFIPS140 FAKE_GOFIPS_FIPS=v1.0.0 -- "${ART[@]}"
-afail "FIPS-001-AC1 the fips binary embedding a longer id (v1.0.0-c2097c7c9) fails" GOFIPS140 FAKE_GOFIPS_FIPS=v1.0.0-c2097c7c9 -- "${ART[@]}"
-afail "FIPS-001-AC1 another module version than v1.0.0 fails" v1.0.0 FAKE_GOFIPS_FIPS=v1.26.0 -- "${ART[@]}"
-afail "FIPS-001-AC1 the standard binary embedding a selection (crossed variants) fails" crossed FAKE_GOFIPS_STD=v1.0.0 -- "${ART[@]}"
+afail "FIPS-001-AC1 the fips binary embedding the version alone (v1.26.0) fails" GOFIPS140 FAKE_GOFIPS_FIPS=v1.26.0 -- "${ART[@]}"
+afail "FIPS-001-AC1 the fips binary embedding a longer id (v1.26.0-cd900eea9) fails" GOFIPS140 FAKE_GOFIPS_FIPS=v1.26.0-cd900eea9 -- "${ART[@]}"
+afail "FIPS-001-AC1 a fips binary built with the old module (v1.0.0-c2097c7c) fails naming the id the tree pins" "does not embed GOFIPS140=v1.26.0-cd900eea" FAKE_GOFIPS_FIPS=v1.0.0-c2097c7c -- "${ART[@]}"
+afail "FIPS-002-AC1 an image still reporting the old note (cert #5247) fails, printing the posture it reports" "fips build posture is 'true|active (Go validated module v1.0.0, CMVP cert #5247)|end', want the validated-module line, exactly, with fips140 true" FAKE_FIPS_NOTE='active (Go validated module v1.0.0, CMVP cert #5247)' -- "${ART[@]}"
+afail "FIPS-002-AC1 a binary built with the old module reports it without a certificate and fails, printing the posture it reports" "fips build posture is 'true|active (Go module v1.0.0-c2097c7c; certificate status not asserted)|end', want the validated-module line, exactly, with fips140 true" FAKE_FIPS_NOTE='active (Go module v1.0.0-c2097c7c; certificate status not asserted)' -- "${ART[@]}"
+afail "FIPS-001-AC1 the standard binary embedding a selection (crossed variants) fails" crossed FAKE_GOFIPS_STD=v1.26.0 -- "${ART[@]}"
 # the id is one whole line of the -fips build info, matched as a fixed string: not shorter, longer, recased, a
 # pattern, or on another line
-afail "FIPS-001-AC1 the fips binary embedding a shorter id (v1.0.0-c2097c7) fails" GOFIPS140 \
-  FAKE_GOFIPS_FIPS=v1.0.0-c2097c7 -- "${ART[@]}"
-afail "FIPS-001-AC1 the fips binary embedding the id in another case (v1.0.0-C2097C7C) fails" GOFIPS140 \
-  FAKE_GOFIPS_FIPS=v1.0.0-C2097C7C -- "${ART[@]}"
+afail "FIPS-001-AC1 the fips binary embedding a shorter id (v1.26.0-cd900ee) fails" GOFIPS140 \
+  FAKE_GOFIPS_FIPS=v1.26.0-cd900ee -- "${ART[@]}"
+afail "FIPS-001-AC1 the fips binary embedding the id in another case (v1.26.0-CD900EEA) fails" GOFIPS140 \
+  FAKE_GOFIPS_FIPS=v1.26.0-CD900EEA -- "${ART[@]}"
 afail "FIPS-001-AC1 the fips binary embedding an empty id (GOFIPS140=) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
   "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\tGOFIPS140=')" -- "${ART[@]}"
-afail "FIPS-001-AC1 a dot in the id is not a wildcard (v1.0x0-c2097c7c is not v1.0.0-c2097c7c)" GOFIPS140 \
-  FAKE_GOFIPS_FIPS=v1.0x0-c2097c7c -- "${ART[@]}"
+afail "FIPS-001-AC1 a dot in the id is not a wildcard (v1.26x0-cd900eea is not v1.26.0-cd900eea)" GOFIPS140 \
+  FAKE_GOFIPS_FIPS=v1.26x0-cd900eea -- "${ART[@]}"
 afail "FIPS-001-AC1 the id inside another build line (a prefix before the id) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
-  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\t-X=GOFIPS140=v1.0.0-c2097c7c')" -- "${ART[@]}"
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\t-X=GOFIPS140=v1.26.0-cd900eea')" -- "${ART[@]}"
 afail "FIPS-001-AC1 text after the id on the build line (GOFIPS140=<id> more) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
-  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\tGOFIPS140=v1.0.0-c2097c7c more')" -- "${ART[@]}"
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\tGOFIPS140=v1.26.0-cd900eea more')" -- "${ART[@]}"
 afail "FIPS-001-AC1 the id on a line that is not a build line (a dep line) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
-  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tdep\tGOFIPS140=v1.0.0-c2097c7c')" -- "${ART[@]}"
-printf 'v1.0.0-.*\n' > "$fa/build/locks/fips-module.txt"
-afail "FIPS-001-AC1 a lock id that is a pattern (v1.0.0-.*) is matched as text" GOFIPS140 -- "${ART[@]}"
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tdep\tGOFIPS140=v1.26.0-cd900eea')" -- "${ART[@]}"
+printf 'v1.26.0-.*\n' > "$fa/build/locks/fips-module.txt"
+afail "FIPS-001-AC1 a lock id that is a pattern (v1.26.0-.*) is matched as text" GOFIPS140 -- "${ART[@]}"
 printf '\n' > "$fa/build/locks/fips-module.txt"
 afail "FIPS-001-AC1 an empty id in the lock does not match a binary that embeds an id" GOFIPS140 -- "${ART[@]}"
 : > "$fa/build/locks/fips-module.txt"
 afail "FIPS-001-AC1 a lock file with no content does not match a binary that embeds an id" GOFIPS140 -- "${ART[@]}"
-printf 'v1.0.0-c2097c7c\n' > "$fa/build/locks/fips-module.txt"
+printf 'v1.26.0-cd900eea\n' > "$fa/build/locks/fips-module.txt"
 afail "FIPS-001-AC1 the standard binary with an empty GOFIPS140= selection (no id at all) is crossed variants" crossed \
   "FAKE_GOFIPS_STD_RAW=$(printf '\tbuild\tGOFIPS140=')" -- "${ART[@]}"
 afail "FIPS-001-AC1 the standard binary with GOFIPS140= anywhere in its build info is crossed variants" crossed \
   "FAKE_GOFIPS_STD_RAW=$(printf '\tbuild\t-X=GOFIPS140=off')" -- "${ART[@]}"
 afail "FIPS-002-AC1 the fips binary reporting off fails" "fips build" FAKE_FIPS_NOTE=off -- "${ART[@]}"
-# every posture is compared whole and together with its boolean; "v1.0.01" is not v1.0.0
-afail "FIPS-002-AC1 F5 a -fips note with the module version v1.0.01 (a prefix match accepted it) fails" "fips build" FAKE_FIPS_NOTE='active (Go validated module v1.0.01, CMVP cert #5247)' -- "${ART[@]}"
-afail "FIPS-002-AC1 F5 a -fips note with the module v1.0.0-other fails" "fips build" FAKE_FIPS_NOTE='active (Go validated module v1.0.0-other, CMVP cert #5247)' -- "${ART[@]}"
-afail "FIPS-002-AC1 F5 a -fips note without the certificate line fails" "fips build" FAKE_FIPS_NOTE='active (Go validated module v1.0.0)' -- "${ART[@]}"
+# every posture is compared whole and together with its boolean; "v1.26.01" is not v1.26.0
+afail "FIPS-002-AC1 F5 a -fips note with the module version v1.26.01 (a prefix match accepted it) fails" "fips build" FAKE_FIPS_NOTE='active (Go validated module v1.26.01, CMVP cert #5581)' -- "${ART[@]}"
+afail "FIPS-002-AC1 F5 a -fips note with the module v1.26.0-other fails" "fips build" FAKE_FIPS_NOTE='active (Go validated module v1.26.0-other, CMVP cert #5581)' -- "${ART[@]}"
+afail "FIPS-002-AC1 F5 a -fips note without the certificate line fails" "fips build" FAKE_FIPS_NOTE='active (Go validated module v1.26.0)' -- "${ART[@]}"
 afail "FIPS-002-AC1 F5 the exact -fips note with fips140 false (a contradictory status) fails" "fips build" FAKE_FIPS_BOOL=false -- "${ART[@]}"
 afail "FIPS-002-AC1 F5 the standard build with the note off but fips140 true (contradictory) fails" "standard" FAKE_STD_BOOL=true -- "${ART[@]}"
-afail "FIPS-002-AC1 F5 the standard build whose note is not exactly off fails" "standard" FAKE_STD_NOTE='off (validated module v1.0.0 linked, mode disabled at runtime)' -- "${ART[@]}"
+afail "FIPS-002-AC1 F5 the standard build whose note is not exactly off fails" "standard" FAKE_STD_NOTE='off (validated module v1.26.0 linked, mode disabled at runtime)' -- "${ART[@]}"
 afail "FIPS-002-AC1 F5 the forced build reporting fips140 false with the forced note (contradictory) fails" "forced" FAKE_FORCED_BOOL=false -- "${ART[@]}"
 afail "FIPS-002-AC1 F5 the forced build whose note only starts like the forced line fails" "forced" FAKE_FORCED_NOTE='active (fips140 mode forced at runtime; not the validated-module build) and more' -- "${ART[@]}"
 afail "FIPS-002-AC1 the -fips note plus a trailing newline fails" "fips build" \
-  FAKE_FIPS_NOTE=$'active (Go validated module v1.0.0, CMVP cert #5247)\n' -- "${ART[@]}"
+  FAKE_FIPS_NOTE=$'active (Go validated module v1.26.0, CMVP cert #5581)\n' -- "${ART[@]}"
 afail "FIPS-002-AC1 the standard note off plus a trailing newline fails" "standard" \
   FAKE_STD_NOTE=$'off\n' -- "${ART[@]}"
 afail "FIPS-002-AC1 the standard default reporting active fails" "standard" FAKE_STD_NOTE='active (x)' -- "${ART[@]}"
-afail "FIPS-001-AC2 the forced-standard build claiming the validated module fails" "forced" FAKE_FORCED_NOTE='active (Go validated module v1.0.0, CMVP cert #5247)' -- "${ART[@]}"
+afail "FIPS-001-AC2 the forced-standard build claiming the validated module fails" "forced" FAKE_FORCED_NOTE='active (Go validated module v1.26.0, CMVP cert #5581)' -- "${ART[@]}"
 afail "FIPS-002-AC1 the forced-standard build reporting off (not its true state) fails" "forced" FAKE_FORCED_NOTE=off -- "${ART[@]}"
 for nsrc in 1 2 125 128; do
   arun FAKE_NOSHELL_RC=$nsrc -- "${ART[@]}"
@@ -1479,12 +1485,12 @@ if [ "$rc" = 0 ] &&
    [ "$(grep -c "^goenv GOOS=unset GOARCH=unset CGO_ENABLED=unset $gvenv_ GOFIPS140=unset\$" "$work/gvlog")" = 1 ] &&
    [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=unset\$" \
      "$work/gvlog")" = 2 ] &&
-   [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=v1.0.0\$" \
+   [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=v1.26.0\$" \
      "$work/gvlog")" = 2 ] &&
    [ "$(grep -c 'GOARCH=arm64' "$work/gvlog")" = 2 ]; then
   ok "G no Go setting of the caller (GOOS, GOARCH, CGO_ENABLED, GOAMD64, GOPATH, GOCACHE, GOMODCACHE, \
 GOENV, GOFIPS140) reaches the scan, persisted Go configuration is off (GOENV=off), \
-and GOFIPS140=v1.0.0 is set on exactly the two FIPS runs"
+and GOFIPS140=v1.26.0 is set on exactly the two FIPS runs"
 else bad "G the caller's platform or cache settings reached the scan: $(grep '^goenv' "$work/gvlog" | head -1) rc=$rc"; fi
 gvrun GV_OUT=called -- "${GVARGS[@]}"
 if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'GO-2099-0002' <<< "$out" && [ -f "$gvt/out/govulncheck.json" ]; then ok "G a finding that reaches a called symbol fails the scan, naming the advisory, and the file is still written"

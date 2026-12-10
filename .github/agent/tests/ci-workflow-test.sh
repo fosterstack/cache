@@ -892,11 +892,28 @@ def check_r4_names(d, base):   # the job ids and names the required checks use s
     if job(d, "ci").get("name") != "ci (${{ matrix.chip }})": fail("job ci lost its name `ci (<chip>)`")
     if job(d, "candidate").get("name") != "candidate": fail("job candidate lost its name")
 
+GO_TARBALLS = {"go1.27.5.linux-amd64.tar.gz": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91",
+               "go1.27.5.linux-arm64.tar.gz": "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"}
+def check_fips_module(d, base):
+    if open(base + "/build/locks/fips-module.txt").read() != "v1.26.0-cd900eea\n": fail("the lock is not exactly v1.26.0-cd900eea")
+    if not re.search(r"^go 1\.27\.5$", open(base + "/go.mod").read(), re.M): fail("go.mod does not say go 1.27.5")
+    for name in ("melange.yaml", "melange-fips.yaml", "melange.yaml.tmpl"):
+        text = open(base + "/build/" + name).read()
+        got = dict(re.findall(r"uri: https://go\.dev/dl/(\S+)\n\s+expected-sha256: (\w+)", text))
+        if got != GO_TARBALLS: fail("%s fetches %s, want %s" % (name, got, GO_TARBALLS))
+    fips = open(base + "/build/melange-fips.yaml").read()
+    if not re.search(r"^ +export GOFIPS140=v1\.26\.0$", fips, re.M): fail("melange-fips.yaml does not export GOFIPS140=v1.26.0")
+    if "grep -Eqx '.build.GOFIPS140=v1\\.26\\.0-cd900eea'" not in fips: fail("melange-fips.yaml does not prove v1.26.0-cd900eea")
+    runs = [run_of(s) for s in job(d, "ci").get("steps") or [] if "GOFIPS140=" in run_of(s)]
+    if len(runs) != 2 or not all(re.search(r"GOFIPS140=v1\.26\.0 ", r) for r in runs):
+        fail("the fips140-only job must build and test with GOFIPS140=v1.26.0, got %s" % runs)
+
 CHECKS = {"c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
           "r3": check_r3, "r2summary": check_r2_summary, "relsummary": check_release_summary, "r2tar": check_r2_tar,
           "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wclone": check_wolfi_clone,
-          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names}
+          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
+          "fipsmodule": check_fips_module}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
     CHECKS[name](load(base), base)
@@ -904,7 +921,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar wshape wopen wclone wbranch r3tripwire r4names; do
+for c in c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar wshape wopen wclone wbranch r3tripwire r4names fipsmodule; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 
