@@ -69,6 +69,8 @@ buildCache {
 **3. Check that it works.** Run the build twice:
 
 ```sh
+rm -rf ~/.gradle/caches/build-cache-1
+./gradlew --stop
 ./gradlew clean build --build-cache
 rm -rf ~/.gradle/caches/build-cache-1
 ./gradlew --stop

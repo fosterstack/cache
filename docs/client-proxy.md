@@ -64,7 +64,7 @@ covers the cache:
 
 `<protocol>` is the one in the cache URL (`https` for `https://...`). Leave out `<username>` and `<password>` if the proxy does not ask for a login.
 To go straight to the cache, keep the `<proxy>` and list the cache's host
-name in `<nonProxyHosts>`, as above. The cache login is a separate `<server>`
+name in `<nonProxyHosts>`. The cache login is a separate `<server>`
 entry, described in [Maven setup](maven.md).
 
 ## Check it
