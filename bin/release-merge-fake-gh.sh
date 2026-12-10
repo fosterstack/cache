@@ -3,7 +3,7 @@
 # It knows only these api calls and exits 99 on anything else; every call is logged to $FAKE_GH_LOG:
 #   POST repos/$GITHUB_REPOSITORY/git/commits       fields message, tree, parents[]; no author or committer
 #   PATCH repos/$GITHUB_REPOSITORY/git/refs/heads/B  fields sha, force=false
-#   GET  repos/$GITHUB_REPOSITORY/commits/SHA/check-runs   both ci runs green
+#   GET  repos/$GITHUB_REPOSITORY/commits/SHA/check-runs   both ci runs and candidate green
 # Env: FAKE_GH_ORIGIN (the bare origin it acts on), FAKE_GH_GNUPGHOME and FAKE_GH_KEY (the key standing in for
 # GitHub's web-flow key), FAKE_GH_UNVERIFIED=1 (commit is unsigned, answer says not verified),
 # FAKE_GH_PROTECTED="branch ..." (a PATCH of these refs is refused).
@@ -65,8 +65,9 @@ case "$method $path" in
     og update-ref "refs/heads/$branch" "$sha" "$old"
     answer "{\"ref\":\"refs/heads/$branch\",\"object\":{\"sha\":\"$sha\"}}" ;;
   "GET $repo/commits/"*"/check-runs")
-    answer '{"total_count":2,"check_runs":[
+    answer '{"total_count":3,"check_runs":[
       {"name":"ci (amd64)","status":"completed","conclusion":"success"},
-      {"name":"ci (arm64)","status":"completed","conclusion":"success"}]}' ;;
+      {"name":"ci (arm64)","status":"completed","conclusion":"success"},
+      {"name":"candidate","status":"completed","conclusion":"success"}]}' ;;
   *) die "unexpected call: $method $path" ;;
 esac

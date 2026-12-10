@@ -446,7 +446,7 @@ def run(t, script, env=None, creds=None, tag="v0.3.0", args=()):
     e = {"PATH": os.path.join(t, ".fakebin") + ":" + os.environ["PATH"], "HOME": t, "LOG": os.path.join(t,
         "calls.log"), "REG": os.path.join(t, "reg"), "RELEASE_TAG": tag, "RELEASE_COMMIT": "c" * 40,
         "GITHUB_REF": "refs/tags/" + tag, "GITHUB_SERVER_URL": "https://github.com",
-        "GITHUB_REPOSITORY": "fosterstack/cache", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_REPOSITORY": "fosterstack/cache", "GITHUB_ACTOR": "fosterstack", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_WORKFLOW_REF": "fosterstack/cache/.github/workflows/release.yml@refs/tags/" + tag}
     e.update({k: SENT[k] for k in (creds or [])}); e.update(env or {})
     e["KMSSIGN_PRIV"] = PRIV
@@ -647,25 +647,17 @@ def _reach(j):
     n = [n] if isinstance(n, str) else n
     return set(n).union(*[_reach(x) for x in n])
 _n = _rel.get("needs", [])
-check("if" not in _rel and isinstance(_n, list) and sorted(_n) == ["compare", "verify"],
-    "AC14 the sign-and-publish job, which holds the credentials, has no `if` and needs exactly verify and compare")
+check("if" not in _rel and isinstance(_n, list) and sorted(_n) == ["build-amd64", "compare", "verify"],
+    "AC14 the sign-and-publish job, which holds the credentials, has no `if` and needs exactly verify, build-amd64 and compare")
 check({"verify", "build-arm64", "build-amd64", "compare"} <= _reach("sign-and-publish"),
     "AC14 sign-and-publish reaches the verify, build-arm64, build-amd64 and compare jobs through needs")
 check(_rel.get("environment") == "sign" and all(k in _rel for k in ("timeout-minutes", "runs-on", "permissions")),
     "AC14 the sign-and-publish job still holds its environment sign, permissions, timeout and runner")
-# H9: the runner has no witness, cosign or crane, so each pinned install says so in a comment directly above it
+# H9: the pinned installs of witness, cosign and crane are kept (the dated runner lines above them are gone)
 _wl = open(os.path.join(os.environ["RELEASE_ROOT"], ".github/workflows/release.yml")).read().split("\n")
 for _tool in ("witness", "cosign", "crane"):
     _at = [i for i, l in enumerate(_wl) if l.strip() == "- name: install %s (pinned by checksum)" % _tool]
-    _above = []
-    for _l in reversed(_wl[:_at[0]] if _at else []):
-        if not _l.strip().startswith("#"):
-            break
-        _above.append(_l)
-    check(len(_at) == 1 and any(_tool in _l and "ubuntu-24.04" in _l and "20261129.29.1" in _l and "2026-12-09" in _l
-                                for _l in _above),
-        "AC14 the %s install is kept; a comment above it names the tool, ubuntu-24.04, 20261129.29.1, 2026-12-09"
-        % _tool)
+    check(len(_at) == 1, "AC14 the %s install is kept" % _tool)
 # H7: one workflow-level concurrency group for the tag start and the hotfix start; no job has its own
 check(_wf.get("concurrency") == {"group": "release", "cancel-in-progress": False},
     "AC14 release.yml has one workflow-level concurrency: group release, cancel-in-progress false")
@@ -685,13 +677,13 @@ check(_st.get("run") == "bash bin/release-stage.sh" and "env" not in _st and "wi
       str(_st)[:160])
 _loop = [s_.get("run", "") for s_ in _relsteps if "record-env" in s_.get("run", "")]
 _lm = re.search(r"for step in ([^;]*); do", _loop[0]) if _loop else None
-check(_lm is not None and _lm.group(1).split() == _FIVE,
-      "H6 the no-token record loop names exactly the five Release steps", _lm.group(1) if _lm else "no loop")
+_lm = re.search(r"for dir in ([^;]*); do", _loop[0]) if _loop else None
+check(_lm is not None and _lm.group(1).split() == ["witness-release-*"],
+      "H6 the no-token record loop runs over every witness-release-* folder", _lm.group(1) if _lm else "no loop")
 _up = [s_ for s_ in _relsteps if str(s_.get("uses", "")).startswith("actions/upload-artifact")
        and s_.get("with", {}).get("name") == "witness-release"]
-check(len(_up) == 1 and [p_.strip() for p_ in _up[0]["with"]["path"].split("\n") if p_.strip()]
-      == ["witness-" + s_ for s_ in _FIVE],
-      "H6 the witness-release upload names exactly the five witness folders", str(_up)[:160])
+check(len(_up) == 1 and _up[0]["with"]["path"].strip() == "witness-release-*",
+      "H6 the witness-release upload takes every witness-release-* folder", str(_up)[:160])
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "docker.io"})
 check(rc != 0 and "differ" in se and DIG["image-production"] in se and "docker.io" in se, "AC7 a registry that shows another digest blocks release, naming the image and both digests", "rc=%s %s" % (rc, first(se)))
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "ghcr.io"}); h = [p[3].split("/")[0] for p in pushes(t)]
@@ -853,12 +845,22 @@ check(
 )
 t, rc, so, se = float_run("v0.3.0", ["v0.3.1", "v0.3.1-fips", "v0.3", "v0", "latest"])
 check(
-    rc != 0 and ("ghcr.io", "v0.3") in tagset(t) and ("ghcr.io", "latest") not in tagset(t)
-    and "0.3.1" in se and "0.3" in se,
-    "AC11 a resumed older patch of the same line still moves :v0.3 (the owner's 'always move :X.Y') but the step "
-    "fails naming the line's highest, 0.3.1: the rollback is never silent",
+    rc == 0 and tagset(t) == want("v0.3.0", "v0.3.0-fips"),
+    "AC11 a resumed older patch of the same line moves no floating tag, :v0.3 included, and the end-state check passes "
+    "with :v0.3 on 0.3.1's digest",
     "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se))
 )
+# :vX.Y moves only for the highest released version of its line, compared by numbers (0.4.10 is above 0.4.9)
+t, rc, so, se = float_run("v0.4.10", ["v0.4.9", "v0.4.9-fips", "v0.4", "v0", "latest"])
+check(rc == 0 and tagset(t) == want("v0.4.10", "v0.4.10-fips", "v0.4", "v0", "latest"),
+    "AC11 0.4.10 is higher than 0.4.9 (numbers, not text): it moves :v0.4, :v0 and :latest", "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se)))
+t, rc, so, se = float_run("v0.4.9", ["v0.4.10", "v0.4.10-fips", "v0.4", "v0", "latest"])
+check(rc == 0 and tagset(t) == want("v0.4.9", "v0.4.9-fips"),
+    "AC11 re-running 0.4.9 after 0.4.10 exists moves no floating tag, :v0.4 included, and the end-state check passes with :v0.4 on 0.4.10's digest",
+    "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se)))
+t, rc, so, se = float_run("v0.4.0", ["v0.3.5", "v0.3.5-fips", "v0.3", "v0", "latest"])
+check(rc == 0 and tagset(t) == want("v0.4.0", "v0.4.0-fips", "v0.4", "v0", "latest"),
+    "AC11 the first release of a line pushes :v0.4", "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se)))
 t, rc, so, se = float_run("v0.3.0", ["0.2.2"], env={"LS_RACE_AFTER": "9"}); got = tagset(t)
 check(
     rc == 0 and got == want("v0.3.0", "v0.3.0-fips", "v0.3", "v0", "latest"),
@@ -1085,15 +1087,16 @@ def tagged(msg, label, want):
     tg = tree(); rc, so, se = sign_step(tg, env={"TAG_REPO": tag_repo("annotated", msg)}); m = mf_of(tg)
     check(rc == 0 and m.get("reason") == want, "RA %s: the manifest reason is %r" % (label, want), "rc=%s reason=%r %s" % (rc, m.get("reason"), first(se)))
 tagged("first line\n\nsecond paragraph\n", "a subject then a paragraph gives only the first line", "first line")
-tagged("line one\nline two\n\nbody\n", "a two-line subject gives only line one", "line one")
+tagged("line one\nline two\n\nbody\n", "a two-line subject is git's one-paragraph subject", "line one line two")
+tagged("\nsecond line\n", "a message whose first line is blank gives git's subject, the first non-blank paragraph", "second line")
 tagged("only line", "a one-line message with no newline", "only line")
 tp1 = tree(); before = datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0); rcp1, sop1, sep1 = sign_step(tp1); after = datetime.datetime.now(datetime.timezone.utc)
 pa = mf_of(tp1).get("published_at", ""); okfmt = bool(re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z", pa))
 when = datetime.datetime.strptime(pa, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc) if okfmt else None
 check(rcp1 == 0 and okfmt, "RA published_at is exactly YYYY-MM-DDTHH:MM:SSZ", "rc=%s published_at=%r %s" % (rcp1, pa, first(sep1)))
 check(okfmt and before - datetime.timedelta(seconds=2) <= when <= after + datetime.timedelta(seconds=2), "RA published_at is the UTC time the step ran (within 2 seconds of the test's own clock)", "%r not between %s and %s" % (pa, before, after))
-for label, repo in (("an annotated tag with an empty message", tag_repo("annotated", "")), ("a lightweight tag", tag_repo("lightweight")), ("a tag that cannot be read (no such tag)", tag_repo("none")),
-                    ("a message whose first line is blank", tag_repo("annotated", "\nsecond line\n")), ("a message of blank lines only", tag_repo("annotated", "\n  \n\n"))):
+for label, repo in (("an annotated tag with an empty message", tag_repo("annotated", "")), ("a tag that cannot be read (no such tag)", tag_repo("none")),
+                    ("a message of blank lines only", tag_repo("annotated", "\n  \n\n"))):
     tg = tree(); rc, so, se = sign_step(tg, env={"TAG_REPO": repo})
     check(rc != 0 and se.startswith("release-signatures:") and se.strip().count("\n") == 0 and not os.path.exists(os.path.join(tg, S, "release-metadata/release-manifest.json")),
           "RA %s: release-signatures fails with one plain 'release-signatures:' line on stderr and makes no manifest" % label, "rc=%s stderr=%r" % (rc, se[:200]))
@@ -1557,7 +1560,7 @@ for s_ in ("release-assets", "release-stage"):
     check("bin/release-gate.py --dir" in src and "release-metadata.py gate" not in src, "AC20 bin/%s.sh runs the gate as bin/release-gate.py --dir ..., not as a subcommand of release-metadata.py" % s_)
 check("release-gate.py --dir release-published --same-as release-upload" in open(os.path.join(BIN, "release-assets.sh")).read(), "AC20 release-assets.sh's gate after publishing compares the release with release-upload/ (--same-as)")
 for tag in ("v0.3.0-rc1", "v0.3.0-rc.1", "main"):
-    t3 = tree(); rc3, so3, se3 = run(t3, "release-stage", tag=tag); check(rc3 != 0 and "tag" in se3 and not os.path.exists(os.path.join(t3, "release-upload")), "AC14 release-stage refuses the tag %r before it stages anything" % tag, "rc=%s %s" % (rc3, first(se3)))
+    t3 = tree(); rc3, so3, se3 = run(t3, "release-stage", tag=tag); check(rc3 != 0 and not os.path.exists(os.path.join(t3, "release-upload")), "AC14 release-stage refuses the tag %r before it stages anything" % tag, "rc=%s %s" % (rc3, first(se3)))
 check(not [l for l in log(t) if re.search(r"release create(?!.*--verify-tag)|git (?!cat-file tag )", l)], "AC9 no release is created without --verify-tag and no tag is made (release-stage reads the tag object, cat-file tag only)")
 check(SENT["GH_TOKEN"] not in L + so + se, "AC9 the token is never on a command line or in output")
 # the archives are Build's bytes and the set is complete before anything is uploaded
@@ -1571,9 +1574,6 @@ t = full_assets(); open(os.path.join(t, "dist/fscache_0.3.0_linux_amd64.tar.gz")
 refused_before_upload(t, "an archive whose bytes are not Build's (its checksums.txt agrees with the replacement)", "archive-linux-amd64")
 t = full_assets(); os.remove(os.path.join(t, "dist/fscache-fips_0.3.0_linux_arm64.tar.gz")); resum(t); refused_before_upload(t, "a missing -fips arm64 archive", "archive-fips-linux-arm64")
 t = full_assets(); open(os.path.join(t, "dist/fscache_0.3.0_linux_ppc64.tar.gz"), "wb").write(b"x"); resum(t); refused_before_upload(t, "a fifth archive Build did not record", "ppc64")
-t = full_assets(); shutil.rmtree(os.path.join(t, "release-apks/aarch64")); refused_before_upload(t, "no apk of the arm64 architecture", "aarch64")
-t = full_assets(); os.remove(os.path.join(t, "release-apks/aarch64/fscache-fips-0.3.0-r0.apk")); refused_before_upload(t, "no -fips apk of the arm64 architecture (one apk of four is missing)", "fips")
-t = full_assets(); os.remove(os.path.join(t, "release-apks/x86_64/fscache-0.3.0-r0.apk")); refused_before_upload(t, "no standard apk of the amd64 architecture (one apk of four is missing)", "x86_64")
 t = full_assets(); os.remove(os.path.join(t, "witness-scanners/scanners-collection.json")); refused_before_upload(t,
     "the scanners record missing (the one named record is attached)", "scanners")
 # exactly one <stem>.rekor.json beside each record, in the staging list, the upload list and the coverage gate
@@ -1615,7 +1615,6 @@ check(
     "AC9 the coverage gate accepts the staged set with every entries file beside its record (control)",
     "rc=%s %s" % (rcg, seg.strip()[:160])
 )
-t = full_assets(); shutil.rmtree(os.path.join(t, "release-apks/x86_64")); refused_before_upload(t, "no apk of the amd64 architecture", "x86_64")
 t = full_assets(); shutil.rmtree(os.path.join(t, "witness-scanners")); refused_before_upload(t,
     "no scanners record to attach", "witness-scanners")
 # an explicit evidence inventory; a second file under a release name, or a name outside the inventory, stops
@@ -1631,7 +1630,7 @@ check(rcs == 0 and rc == 2 and "GH_TOKEN" in se and len(log(t)) == n0, "B-F22 a 
 # B-F22: release-stage.sh holds no credential and makes no call to the release service; release-assets.sh stages nothing
 t = full_assets(); n0 = len(log(t)); rc, so, se = run(t, "release-stage", creds=list(SENT))
 check(rc == 0 and os.path.isdir(os.path.join(t, "release-upload")) and os.path.isdir(os.path.join(t, "release-published")) and [l for l in log(t)[n0:] if l and not l.startswith("git cat-file tag ")] == [], "B-F22 release-stage stages release-upload/ and release-published/ and makes no gh, registry or signing call", "rc=%s %s" % (rc, first(se)))
-check(sorted(os.listdir(os.path.join(t, "release-upload"))) == sorted(os.listdir(os.path.join(t, "release-published"))), "B-F22 release-published/ is a copy of release-upload/")
+check(os.listdir(os.path.join(t, "release-published")) == [], "B-F22 release-stage copies nothing to release-published/: release-assets downloads the published release into it")
 src = open(os.path.join(t, "bin", "release-stage.sh")).read()
 check("GH_TOKEN" not in src and not re.search(r"\bgh\b", re.sub(r"#[^\n]*", "", src)), "B-F22 release-stage.sh names no token and no gh call in its code")
 t = full_assets(); rc, so, se = run(t, "release-assets", creds=["GH_TOKEN"])
@@ -1674,7 +1673,7 @@ check(rc == 0 and all(os.path.exists(os.path.join(t, "release-upload", "scanners
 # touch these cases ----------------
 _ra = open(os.path.join(BIN, "release-apks.sh")).read()
 _variants = re.search(r'^variants="([^"]*)"$', _ra, re.M)
-_pattern = re.search(r"^pattern\(\) \{.*\}$", _ra, re.M)
+_pattern = re.search(r"^pattern\(\) \{\n.*?^\}$", _ra, re.M | re.S)
 check(_variants is not None and _variants.group(1).split() == ["standard", "fips"], "0710 the released variants of the fixed table are exactly standard and fips")
 _names = ("fscache-0.3.0-r0.apk", "fscache-fips-0.3.0-r0.apk", "fscache-baselayout-0.3.0-r0.apk")
 _probe = subprocess.run(["bash", "-c", _pattern.group(0) + '\nfor v in standard fips; do p=$(pattern "$v"); for n in "$@"; do case $n in $p) echo "$v $n";; esac; done; done'

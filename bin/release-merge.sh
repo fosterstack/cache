@@ -1,14 +1,7 @@
 #!/usr/bin/env bash
-# Release, merge job: one merge commit into TARGET, made by GitHub, so it is signed and release-tag-verify.sh takes it.
-#   bin/release-merge.sh TARGET SOURCE_COMMIT incoming|keep MESSAGE
-# Run in a clone with remote origin; needs gh, GH_TOKEN and GITHUB_REPOSITORY.
-# The commit has TARGET's tip as first parent and SOURCE_COMMIT as second. After every merge VERSION
-# comes from one side: the source (incoming, the release into main) or the target's own (keep, main
-# into develop). Any other conflict, a commit GitHub does not sign and a refused update exit 1 with
-# the target unmoved. A target that already holds the source is left alone (exit 0), so a run can be
-# started again.
-# The merge is made in a scratch tree and pushed to a temporary branch (no protection rule matches
-# its name) so GitHub has the tree; the API then makes the commit that is kept.
+# bin/release-merge.sh TARGET SOURCE_COMMIT incoming|keep MESSAGE: in a clone with origin; needs gh, GH_TOKEN and
+# GITHUB_REPOSITORY. One merge commit made by GitHub, so it is signed. VERSION comes from the source (incoming) or the
+# target (keep); any other conflict exits 1 with the target unmoved.
 set -euo pipefail
 die() { echo "release-merge: $*" >&2; exit 1; }
 [ $# = 4 ] || die "usage: release-merge.sh TARGET SOURCE_COMMIT incoming|keep MESSAGE"
