@@ -394,7 +394,7 @@ imc "rule 15" "manifest assertion: the apk environment alone holding the first p
 imc "rule 15" "manifest assertion: an empty manifest fails" fail empty
 imc "rule 15" "manifest assertion: a repeated key whose first copy holds the first pin with 0 appended fails (a later copy must not win)" fail repeated-key
 # post-build checks of the stamp and the FIPS record
-sf "rule 24" "a binary that says (devel) is refused before hand-off" 'says \(devel\)' env SOURCE_DATE_EPOCH=$SDE \
+sf "rule 24" "a binary that says (devel) is refused before hand-off" "main module version is '\(devel\)'" env SOURCE_DATE_EPOCH=$SDE \
   FAKE_UNAME=x86_64 STUB_BUILDINFO="$fx/sbom/devel.txt" "$BA" "${ba_args[@]}" --out "$(mo)"
 sf "rule 24" "a binary built from a dirty tree (vcs.modified=true) is refused" 'modified|dirty' env SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$fx/sbom/dirty.txt" "$BA" "${ba_args[@]}" --out "$(mo)"
 # the EXIT trap cannot change the refusal's status: a cleanup (rm) that fails still leaves exit 1 (Oct 30 CI ruling)
@@ -2608,9 +2608,9 @@ STEPS = [
     ("proxy", {}, {"all_proxy": "x"}, None, PROXY % "all_proxy"),
     ("repo", dict(repo=None), {}, None, NOREPO),
     ("keyring", dict(keyring=T + "/nokey"), {}, None, "--keyring file not found: %s/nokey" % T),
-    ("go-archive", dict(go_archive=None), {}, None, "--go-archive DIR is required"),
     ("melange-lock", dict(melange_lock=T + "/nolock"), {}, None, "--melange-lock file not found: %s/nolock" % T),
     ("out", dict(out=None), {}, None, "--out DIR is required"),
+    ("go-archive", dict(go_archive=None), {}, None, "--go-archive DIR is required"),
     ("vendor", dict(source_dir=bare), {}, None, "%s/vendor is missing: the build uses only vendored Go code" % bare),
     ("git", dict(source_dir=nogit), {}, None, "%s has no .git: the binary's stamp would say (devel)" % nogit),
 ]
@@ -2841,13 +2841,14 @@ buildinfo("a stamped, clean binary", BI, "0.3.0")
 buildinfo("a module line with a hash field", BI.replace("v0.3.0\n", "v0.3.0\th1:abc=\n"), "0.3.0")
 buildinfo("a release candidate", BI.replace("v0.3.0", "v0.3.0-rc1"), "0.3.0-rc1")
 buildinfo("the snapshot version", BI.replace("v0.3.0", "v0.0.0-rc.1"), "0.0.0-rc.1")
-DEVEL = "the binary says (devel): the source was not stamped"
-buildinfo("(devel) as the module version", BI.replace("v0.3.0", "(devel)"), "0.3.0", 1, DEVEL)
-buildinfo("(devel) on any other line", BI + "\tdep\tx\t(devel)\n", "0.3.0", 1, DEVEL)
-buildinfo("vcs.modified=true", BI.replace("modified=false", "modified=true"), "0.3.0", 1,
-          "the binary was built from a modified (dirty) tree (vcs.modified=true)")
-buildinfo("(devel) is judged before vcs.modified", BI.replace("v0.3.0", "(devel)").replace("false", "true"),
-          "0.3.0", 1, DEVEL)
+MODMSG = ("the binary's build lines must hold vcs.modified=false exactly once: a clean tree is recorded, "
+          "not assumed")
+buildinfo("(devel) as the module version", BI.replace("v0.3.0", "(devel)"), "0.3.0", 1, MAINVER % ("(devel)", "0.3.0"))
+buildinfo("(devel) on a dep line of a stamped, clean binary", BI + "\tdep\tx\t(devel)\n", "0.3.0")
+buildinfo("(devel) on a later mod line of a stamped, clean binary", BI + "\tmod\tx\t(devel)\n", "0.3.0")
+buildinfo("vcs.modified=true", BI.replace("modified=false", "modified=true"), "0.3.0", 1, MODMSG)
+buildinfo("vcs.modified is judged before the main module version",
+          BI.replace("v0.3.0", "(devel)").replace("false", "true"), "0.3.0", 1, MODMSG)
 buildinfo("another module version", BI.replace("v0.3.0", "v0.3.1"), "0.3.0", 1, MAINVER % ("v0.3.1", "0.3.0"))
 buildinfo("a pseudo-version", BI.replace("v0.3.0", "v0.3.1-0.20260101000000-abcdef123456"), "0.3.0", 1,
           MAINVER % ("v0.3.1-0.20260101000000-abcdef123456", "0.3.0"))
