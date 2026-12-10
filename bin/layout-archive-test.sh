@@ -24,6 +24,15 @@ kids = []
 for arch in ("amd64", "arm64"):
     config = blob(json.dumps({"architecture": arch, "os": "linux"}).encode())
     layers = [{"digest": layer}]
+    config_digest = config
+    if variant == "upper-config" and arch == "amd64":
+        config_digest = "sha256:" + config[7:].upper()
+    bad_digest = {"newline-digest": layer + "\n", "space-digest": layer + " ", "upper-digest": "sha256:" + layer[7:].upper(),
+                  "short-digest": layer[:-1], "long-digest": layer + "0", "number-digest": 7}
+    if variant in bad_digest and arch == "amd64":
+        layers = [{"digest": bad_digest[variant]}]
+    if variant == "empty-layers" and arch == "amd64":
+        layers = []
     if variant == "traversal-layer" and arch == "amd64":
         layers = [{"digest": "sha256:../../../etc/passwd"}]
     if variant == "empty-layer-digest" and arch == "amd64":
@@ -36,9 +45,9 @@ for arch in ("amd64", "arm64"):
         layers = [{"digest": layer + "\n" + layer}]
     if variant == "repeated-layer" and arch == "amd64":
         layers = [{"digest": layer}, {"digest": layer}]
-    manifest = json.dumps({"schemaVersion": 2, "config": {"digest": config}, "layers": layers}).encode()
+    manifest = json.dumps({"schemaVersion": 2, "config": {"digest": config_digest}, "layers": layers}).encode()
     kids.append({"digest": blob(manifest), "platform": {"os": "linux", "architecture": arch}})
-    open(root + "-" + arch, "w").write("child %s config %s" % (kids[-1]["digest"], config))
+    open(root + "-" + arch, "w").write(config)
 if variant == "two-children":
     kids.append(dict(kids[0]))
 index = blob(json.dumps({"schemaVersion": 2, "manifests": kids}).encode())
@@ -62,7 +71,7 @@ PY
 python3 "$work/mk.py" "$work/layout" ok
 
 tag=ghcr.io/fosterstack/cache:cand-production-amd64
-out=$(bash "$tool" "$work/layout" amd64 "$work/amd64.tar" "$tag")
+bash "$tool" "$work/layout" amd64 "$work/amd64.tar" "$tag" > "$work/stdout"
 members=$(tar -tf "$work/amd64.tar" | tr '\n' ' ')
 first="$(tar -tf "$work/amd64.tar" | head -1)"
 [ "$first" = manifest.json ] && ok "manifest.json comes first" || bad "manifest.json first"
@@ -72,8 +81,9 @@ tar -xOf "$work/amd64.tar" manifest.json > "$work/m.json"
 [ "$(jq -r '.[0].RepoTags[0]' "$work/m.json")" = "$tag" ] && ok "the image name is the tag given" || bad "RepoTags"
 config=$(jq -r '.[0].Config' "$work/m.json")
 want=$(cat "$work/layout-amd64")
-[ "$out" = "$want" ] && ok "the child and config digests are printed" || bad "output: $out, wanted $want"
-[ "sha256:${config#blobs/sha256/}" = "${want##* }" ] && ok "the config is the amd64 child's own" || bad "config $config"
+printf '%s\n' "$want" | cmp -s - "$work/stdout" && ok "exactly the config digest is printed" \
+  || bad "output: $(cat "$work/stdout"), wanted $want"
+[ "sha256:${config#blobs/sha256/}" = "$want" ] && ok "the config is the amd64 child's own" || bad "config $config"
 n="$(tar -tf "$work/amd64.tar" | grep -c '^manifest.json$')"
 [ "$n" = 1 ] \
   && ok "the layout's stray root manifest.json is not in the tar" || bad "stray manifest.json"
@@ -88,26 +98,35 @@ refused() {  # <label> <layout dir> <arch> [text the message must hold]: exit 1,
   else ok "$1 is refused"; fi
 }
 refused "an architecture the index does not hold" "$work/layout" s390x
-for v in two-children traversal-layer two-roots wrong-bytes bad-index-digest empty-layer-digest layers-not-a-list \
+for v in newline-digest space-digest upper-digest short-digest long-digest number-digest empty-layers upper-config \
+  two-children traversal-layer two-roots wrong-bytes bad-index-digest empty-layer-digest layers-not-a-list \
   symlink-layer layers-an-object two-digests-in-one repeated-layer; do
   python3 "$work/mk.py" "$work/$v" "$v"
 done
 refused "two children for one architecture" "$work/two-children" amd64 "single linux"
-refused "a layer digest that is not sha256:<64 hex>" "$work/traversal-layer" amd64 "must be sha256"
+refused "a layer digest that is not sha256:<64 hex>" "$work/traversal-layer" amd64 "not a sha256:<64 hex> digest"
 refused "an index.json with two roots" "$work/two-roots" amd64 "exactly one"
 refused "a blob whose bytes are not its digest" "$work/wrong-bytes" amd64 "does not match"
 refused "an index digest that is not sha256:<64 hex>" "$work/bad-index-digest" amd64 "not a sha256"
-refused "a layer with an empty digest" "$work/empty-layer-digest" amd64 "must be sha256"
+refused "a layer with an empty digest" "$work/empty-layer-digest" amd64 "list of sha256: digests"
 refused "layers that are not a list" "$work/layers-not-a-list" amd64 "layers"
 refused "a blob that is a symlink" "$work/symlink-layer" amd64 "regular file"
 refused "layers that are an object" "$work/layers-an-object" amd64 "layers"
-refused "one layer digest holding two" "$work/two-digests-in-one" amd64 "must be sha256"
+refused "one layer digest holding two" "$work/two-digests-in-one" amd64 "list of sha256: digests"
 bash "$tool" "$work/repeated-layer" amd64 "$work/rep.tar" "$tag" > /dev/null
 [ "$(tar -tf "$work/rep.tar" | wc -l | tr -d ' ')" = 3 ] && ok "a layer listed twice is one member of the tar" \
   || bad "repeated layer members: $(tar -tf "$work/rep.tar" | tr '\n' ' ')"
 tar -xOf "$work/rep.tar" manifest.json | jq -e '.[0].Layers | length == 2' > /dev/null \
   && ok "and stays listed twice in the manifest" || bad "repeated layer manifest"
 rm -rf "$work/rep"; mkdir "$work/rep"; tar -xf "$work/rep.tar" -C "$work/rep" && ok "the tar extracts" || bad "extract"
+refused "a digest with a newline" "$work/newline-digest" amd64
+refused "a digest with a space" "$work/space-digest" amd64
+refused "a digest with an upper-case hex letter" "$work/upper-digest" amd64
+refused "a digest of 63 characters" "$work/short-digest" amd64
+refused "a digest of 65 characters" "$work/long-digest" amd64
+refused "a layer digest that is not a string" "$work/number-digest" amd64
+refused "an empty layers list" "$work/empty-layers" amd64
+refused "a config digest with an upper-case hex letter" "$work/upper-config" amd64
 refused "a layout with no index" "$work/missing" amd64
 
 echo "layout-archive: $pass passed, $failn failed"

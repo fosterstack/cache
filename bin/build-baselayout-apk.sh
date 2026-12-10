@@ -1,41 +1,12 @@
 #!/usr/bin/env bash
-# Build the fscache-baselayout apk with melange, sealed from the network
-# (0710; v0.3.0 rules 11-17, 19, 22, 23, 38a, 40).
-#
-#   build-baselayout-apk.sh --arch x86_64|aarch64 --version X.Y.Z|X.Y.Z-rcN|0.0.0-rc.1 --source-dir DIR --repo DIR
-#                           --keyring FILE --melange-lock FILE --out DIR [--render-dir DIR] [--apk-cache-dir DIR]
-#
-# The sibling of the apk driver for the one package that holds only files. The recipe is
-# build/melange-baselayout.yaml (fixed: there is no --recipe option); it builds no Go, so there is no --variant and
-# no --go-archive. The sealed call is the same: the helper bin/build-apk-helper.py judges the array before it runs
-# (sealed-call: the bubblewrap runner, --namespace fosterstack, the cut network namespace, the closed environment of
-# build/sealed-env.json).
-#
-# This file is straight-line text: no case, loop, function or subshell. Every decision is a subcommand of
-# bin/build-apk-helper.py, which prints the refusal and sets the exit status. Run it from the repository root.
-#
-# Environment: SOURCE_DATE_EPOCH (digits) is required: the commit time of the tagged commit, which the stage script
-# gets from the apk driver's --print-source-date-epoch. Refused: RELEASE_KMS_KEY_REF defined, GOPROXY other than
-# off, HTTP(S)_PROXY / ALL_PROXY defined. There is no --signing-key: the apk is signed with the committed, non-secret
-# assembly key build/keys/assembly.rsa and nothing else. The package is assembled into the images only, never released.
-#
-# In this order:
-#   1. refusals, before any build tool runs (exit 2): the options, the environment, the inputs, the assembly key, a
-#      recipe that is not the base-layout package, a recipe and a melange lock that disagree;
-#   2. render the recipe (@VERSION@ replaced);
-#   3. sudo env -i <sealed items> unshare -n melange build ... --runner bubblewrap --namespace fosterstack;
-#   4. checks of the apk: signed by assembly.rsa.pub, each file equal to its source under build/baselayout/etc, and its
-#      entries (names, types, modes) equal to build/baselayout/members.txt, compared as sorted lists;
-#   5. writes OUT/<arch>/fscache-baselayout-<version>-r0.apk (+ APKINDEX.tar.gz, from melange) and
-#      OUT/inputs-manifest-baselayout.json (bin/apk-tool.py).
-#
-# Exit codes: 0 ok | 1 the build or a post-build check failed | 2 refused (no build tool was run)
-#   | 4 a network attempt was made inside the sealed melange call (rule 40, as the apk driver).
+# build-baselayout-apk.sh --arch x86_64|aarch64 --version V --source-dir DIR --repo DIR --keyring FILE
+#                         --melange-lock FILE --out DIR [--render-dir DIR] [--apk-cache-dir DIR]
+# Builds the fscache-baselayout apk with melange, with the network cut; run it from the repository root.
+# Exit codes: 0 ok | 1 the build or a check of the apk failed | 2 refused before any build tool ran | 4 a network
+# attempt inside the sealed melange call.
 set -euo pipefail
 
-# Fixed locations: a production call never resolves python3, sudo, unshare or melange through the caller's search
-# path. There is no test hook in this file: bin/build-baselayout-apk-test.sh runs a COPY in which exactly the lines
-# ending in TEST-SUBST are replaced, and checks that the copy differs from this file in no other line.
+# fixed locations: nothing is resolved through the caller's search path; the tests replace the TEST-SUBST lines
 PY3=/usr/bin/python3            # TEST-SUBST
 SUDO=/usr/bin/sudo              # TEST-SUBST
 UNSHARE=/usr/bin/unshare        # TEST-SUBST
@@ -78,13 +49,9 @@ trap 'rm -rf "$tmp" 2>/dev/null || "$SUDO" rm -rf "$tmp" >/dev/null 2>&1 || true
 "$PY3" -I -B bin/build-apk-helper.py baselayout-source "$src"
 "$PY3" -I -B bin/build-apk-helper.py baselayout-facts "$recipe" "$tmp/recipe.facts"
 pkg=$(sed -n 's/^name=//p' "$tmp/recipe.facts")
-sed -n 's/^pin=//p' "$tmp/recipe.facts" >"$tmp/pins"
-missing=$(grep -Fxv -f "$mlock" "$tmp/pins" | head -n 1 || true)
-[ -z "$missing" ] || { echo "build-baselayout-apk.sh: the recipe pins $missing but the melange lock $mlock does not" \
-  "have it; the recipe and the lock must agree" >&2; exit 2; }
-extra=$(grep -v '^$' "$mlock" | grep -Fxv -f "$tmp/pins" || true)
-[ -z "$extra" ] || { echo "build-baselayout-apk.sh: the melange lock $mlock has lines the recipe does not pin" \
-  "($(printf '%s' "$extra" | head -n 3 | tr '\n' ' ')): the recipe and the lock must agree both ways" >&2; exit 2; }
+sed -n 's/^pin=//p' "$tmp/recipe.facts" | LC_ALL=C sort >"$tmp/pins"
+sed '/^$/d' "$mlock" | LC_ALL=C sort | diff "$tmp/pins" - >&2 \
+  || { echo "build-baselayout-apk.sh: the recipe pins (<) and the melange lock $mlock (>) must agree" >&2; exit 2; }
 
 # ---- 2. render ----
 rdir=${render:-$tmp/render}; mkdir -p "$rdir"
@@ -115,8 +82,7 @@ cd "$rdir"
 cd "$root_"
 cat "$tmp/melange.err" >&2
 probe=
-[ "$rc" != 0 ] && grep -Eqi -e 'ENETUNREACH|network is unreachable|dial tcp|no such host|name resolution' \
-  -e 'Name or service not known|could not resolve host' "$tmp/melange.err" 2>/dev/null && probe=0 || probe=
+[ "$rc" != 0 ] && grep -Fqi -f build/network-errors.txt "$tmp/melange.err" 2>/dev/null && probe=0 || probe=
 [ -z "$probe" ] || "$SUDO" "$UNSHARE" -n "$PY3" -I -B bin/net-probe.py >/dev/null 2>&1 || probe=$?
 "$PY3" -I -B bin/build-apk-helper.py melange-verdict "$rc" "$probe"
 
@@ -131,35 +97,16 @@ signer=$("$PY3" -I -B bin/apk-tool.py signer "$apk") \
 "$PY3" -I -B bin/apk-tool.py verify "$apk" build/keys/assembly.rsa.pub >/dev/null \
   || { echo "build-baselayout-apk.sh: the signature of $apk does not verify against the committed" \
     "build/keys/assembly.rsa.pub: the apk is not signed with the assembly key" >&2; exit 1; }
-"$PY3" -I -B bin/apk-tool.py cat "$apk" etc/group | cmp -s - "$src/build/baselayout/etc/group" \
-  || { echo "build-baselayout-apk.sh: etc/group in $apk differs from build/baselayout/etc/group" >&2; exit 1; }
-"$PY3" -I -B bin/apk-tool.py cat "$apk" etc/hosts | cmp -s - "$src/build/baselayout/etc/hosts" \
-  || { echo "build-baselayout-apk.sh: etc/hosts in $apk differs from build/baselayout/etc/hosts" >&2; exit 1; }
-"$PY3" -I -B bin/apk-tool.py cat "$apk" etc/nsswitch.conf | cmp -s - "$src/build/baselayout/etc/nsswitch.conf" \
-  || { echo "build-baselayout-apk.sh: etc/nsswitch.conf in $apk differs from the source" \
-    "build/baselayout/etc/nsswitch.conf" >&2; exit 1; }
-"$PY3" -I -B bin/apk-tool.py cat "$apk" etc/os-release | cmp -s - "$src/build/baselayout/etc/os-release" \
-  || { echo "build-baselayout-apk.sh: etc/os-release in $apk differs from the source" \
-    "build/baselayout/etc/os-release" >&2; exit 1; }
-"$PY3" -I -B bin/apk-tool.py cat "$apk" etc/passwd | cmp -s - "$src/build/baselayout/etc/passwd" \
-  || { echo "build-baselayout-apk.sh: etc/passwd in $apk differs from build/baselayout/etc/passwd" >&2; exit 1; }
-"$PY3" -I -B bin/apk-tool.py cat "$apk" etc/protocols | cmp -s - "$src/build/baselayout/etc/protocols" \
-  || { echo "build-baselayout-apk.sh: etc/protocols in $apk differs from build/baselayout/etc/protocols" >&2; exit 1; }
-"$PY3" -I -B bin/apk-tool.py cat "$apk" etc/services | cmp -s - "$src/build/baselayout/etc/services" \
-  || { echo "build-baselayout-apk.sh: etc/services in $apk differs from build/baselayout/etc/services" >&2; exit 1; }
+for f in group hosts nsswitch.conf os-release passwd protocols services; do
+  "$PY3" -I -B bin/apk-tool.py cat "$apk" etc/$f | cmp -s - "$src/build/baselayout/etc/$f" \
+    || { echo "build-baselayout-apk.sh: etc/$f in $apk differs from build/baselayout/etc/$f" >&2; exit 1; }
+done
 "$PY3" -I -B bin/apk-tool.py members "$apk" >"$tmp/members.raw" \
   || { echo "build-baselayout-apk.sh: cannot list the entries of $apk" >&2; exit 1; }
 LC_ALL=C sort "$tmp/members.raw" >"$tmp/members"
 sed "s/@VERSION@/$apkver/g" "$src/build/baselayout/members.txt" | LC_ALL=C sort >"$tmp/members.want"
-if ! cmp -s "$tmp/members" "$tmp/members.want"; then
-  first=$(grep -m1 -Fxv -f "$tmp/members.want" "$tmp/members" || true)
-  if [ -z "$first" ]; then
-    first=$(grep -m1 -Fxv -f "$tmp/members" "$tmp/members.want" || true)
-  fi
-  echo "build-baselayout-apk.sh: the entries of $apk differ from build/baselayout/members.txt," \
-    "first at: ${first:-a repeated line}" >&2
-  exit 1
-fi
+diff "$tmp/members.want" "$tmp/members" >&2 \
+  || { echo "build-baselayout-apk.sh: the entries of $apk (>) differ from build/baselayout/members.txt (<)" >&2; exit 1; }
 
 # ---- 5. the inputs manifest ----
 "$PY3" -I -B bin/apk-tool.py inputs-manifest --apk "$apk" --melange-lock "$mlock" \
