@@ -126,7 +126,7 @@ case_ release-persona-job bad "the promote job of promote.yml is the only person
 case_ release-persona-env bad "is in the environment persona-uat" release.yml "d['jobs']['uat'] = {'runs-on': 'ubuntu-24.04', 'environment': 'persona-uat', 'steps': []}"
 case_ ci-runs-the-driver  bad "runs the persona driver" ci.yml "d['jobs']['uat'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat.py --publish'}]}"
 # the exception is that one job and no wider
-PERSONA_STEP="{'name': 'p', 'if': \"\${{ vars.PERSONA_UAT_ENABLED == 'true' }}\", 'run': 'python3 bin/persona-uat.py --mode rc'}"
+PERSONA_STEP="{'name': 'p', 'if': \"\${{ vars.PERSONA_UAT_ENABLED == 'true' }}\", 'run': 'python3 bin/persona-uat.py'}"
 case_ promote-second-persona-job bad "the promote job of promote.yml is the only persona job" \
   promote.yml \
   "d['jobs']['personas2'] = {'runs-on': 'ubuntu-24.04', 'steps': [$PERSONA_STEP]}"
@@ -141,7 +141,7 @@ case_ promote-matrix-leg-job bad "Promote is one job named promote" \
   "d['jobs']['acceptance'] = {'runs-on': '\${{ matrix.runner }}', 'steps': [{'run': 'true'}]}"
 case_ promote-acceptance-driver bad "runs the persona driver" \
   promote.yml \
-  "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat.py --mode rc'}]}"
+  "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat.py'}]}"
 case_ promote-agent-driver bad "runs the persona driver" \
   promote.yml \
   "d['jobs']['extra'] = {'runs-on': 'ubuntu-24.04', 'steps': [{'run': 'python3 bin/persona-uat-agent.py'}]}"
@@ -152,7 +152,7 @@ case_ promote-persona-env bad "promote.yml job promote is in the environment 'pe
   "d['jobs']['promote']['environment'] = 'persona-uat'"
 case_ promote-env-changed bad "not the exact expression" promote.yml \
   "d['jobs']['promote']['environment'] = '\${{ inputs.start == \\'minor\\' && \\'agent\\' || \\'persona-uat\\' }}'"
-case_ promote-persona-step-no-gate bad "has a persona step without the gate" promote.yml "d['jobs']['promote']['steps'].append({'name': 'ungated', 'run': 'python3 bin/persona-uat.py --mode rc'})"
+case_ promote-persona-step-no-gate bad "has a persona step without the gate" promote.yml "d['jobs']['promote']['steps'].append({'name': 'ungated', 'run': 'python3 bin/persona-uat.py'})"
 case_ promote-persona-step-wrong-gate bad "has a persona step without the gate" promote.yml "d['jobs']['promote']['steps'].append({'name': 'wronggate', 'if': '\${{ always() }}', 'run': 'python3 bin/persona-uat-agent.py'})"
 case_ promote-calls bad "promote.yml job promote calls another workflow" promote.yml "d['jobs']['promote']['uses'] = './.github/workflows/release.yml'"
 case_ promote-signing-key bad "promote.yml job promote names the release signing key's role" promote.yml "d['jobs']['promote'].setdefault('env', {})['RELEASE_KMS_KEY_REF'] = 'x'"
