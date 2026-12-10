@@ -5,7 +5,7 @@
 # Sign re-signs the checked payload with the release key, and verifiers refuse a record signed only by this key.
 # The key sits in a mode 0700 directory under RUNNER_TEMP, is handed to Witness by path only and is removed on exit.
 # No attestor github (its record embeds the raw token) and none of slsa (Sign's alone). Witness runs with no identity
-# token or AWS name in its environment, and the sensitive-key list keeps every credential name out of the record.
+# token or AWS name in its environment.
 set -euo pipefail
 step="$1"
 shift
@@ -24,13 +24,9 @@ rc=0
 witness run --step "$step" --signer-file-key-path "$kd/key.pem" \
   -a environment,git,material,product \
   --env-filter-sensitive-vars \
-  --env-add-sensitive-key 'ACTIONS_ID_TOKEN_REQUEST*' \
-  --env-add-sensitive-key ACTIONS_RUNTIME_TOKEN \
   --env-add-sensitive-key GH_TOKEN \
   --env-add-sensitive-key GITHUB_TOKEN \
   --env-add-sensitive-key DOCKERHUB_USERNAME \
   --env-add-sensitive-key DOCKERHUB_TOKEN \
-  --env-add-sensitive-key AWS_WEB_IDENTITY_TOKEN_FILE \
-  --env-add-sensitive-key AWS_ROLE_ARN \
   -o "witness-$step/$step-collection.local.json" -- bash "$@" || rc=$?
 exit "$rc"

@@ -100,10 +100,11 @@ def judge_calls(base):
                 if re.search(r"\.github/workflows/release\.ya?ml", r): bad.append("%s job %s calls %s; no workflow calls release.yml" % (fn, jn, r))
     return bad
 
-RC_VEX = "release-commit/.vex/fosterstack-cache.openvex.json"
+VEX_FILE = "$RUNNER_TEMP/openvex.json"
+VEX_SHOW = 'git show "$RELEASE_COMMIT:.vex/fosterstack-cache.openvex.json" > "%s"' % VEX_FILE
 CHECKOUT = "actions/checkout@"
 def judge_compare(base):
-    """The job compare: the workflow's own tree and the verified commit side by side; the gate reads its OpenVEX."""
+    """The job compare: one checkout of the workflow's own tree with its whole history; the gate reads the verified commit's OpenVEX by git show."""
     try: d = yload(open(base + "/.github/workflows/release.yml").read())
     except Exception as ex: return ["release.yml cannot be judged (%s)" % ex]
     jobs, bad = d.get("jobs") or {}, []
@@ -113,16 +114,11 @@ def judge_compare(base):
         bad.append("compare does not need verify: %s" % needs)
     steps = [s for s in (job.get("steps") or []) if isinstance(s, dict)]
     checkouts = [s for s in steps if str(s.get("uses", "")).startswith(CHECKOUT)]
-    own = [c for c in checkouts if not (c.get("with") or {}).get("path") and not (c.get("with") or {}).get("ref")]
-    other = [c for c in checkouts if (c.get("with") or {}).get("path") == "release-commit"]
-    if len(own) != 1: bad.append("compare has %d checkouts of the workflow's own tree, not one" % len(own))
-    if len(other) != 1: bad.append("compare has %d checkouts into release-commit, not one" % len(other))
-    for c in other:
+    if len(checkouts) != 1: bad.append("compare has %d checkouts, not one" % len(checkouts))
+    for c in checkouts:
         w = c.get("with") or {}
-        if w.get("ref") != "${{ needs.verify.outputs.commit }}":
-            bad.append("the release-commit checkout has no ref of the verified commit: %s" % w.get("ref"))
-        if str(w.get("persist-credentials")).lower() != "false":
-            bad.append("the release-commit checkout keeps credentials")
+        if w.get("path") or w.get("ref"): bad.append("the compare checkout is not of the workflow's own tree")
+        if str(w.get("fetch-depth")) != "0": bad.append("the compare checkout has no full history (fetch-depth 0)")
     shas = {str(c.get("uses")) for j in jobs.values() for c in (j.get("steps") or [])
             if str(c.get("uses", "")).startswith(CHECKOUT)}
     if len(shas) != 1: bad.append("the checkouts of release.yml are not all one pinned sha: %s" % sorted(shas))
@@ -130,20 +126,18 @@ def judge_compare(base):
     if len(gates) != 1: bad.append("compare has %d gate steps, not one" % len(gates))
     for g in gates:
         run = str(g.get("run"))
-        toks = run.split()
+        toks = run.replace('"', " ").split()
         if "python3 bin/panel.py tally" not in run:
             bad.append("the gate program is not bin/panel.py of the workflow's own tree")
-        if toks.count("--vex") != 1 or toks[toks.index("--vex") + 1:][:1] != [RC_VEX]:
-            bad.append("the gate --vex is not %s" % RC_VEX)
+        if toks.count("--vex") != 1 or toks[toks.index("--vex") + 1:][:1] != [VEX_FILE]:
+            bad.append("the gate --vex is not %s" % VEX_FILE)
+        if VEX_SHOW not in run:
+            bad.append("the gate does not write the verified commit's OpenVEX with git show")
         if ".github/policy/scanners.json" not in run:
             bad.append("the gate does not read the scanners list of the workflow's own tree")
     for s in steps:
-        for t in str(s.get("run", "")).replace('"', " ").replace("'", " ").split():
-            if t.startswith("release-commit") and t != RC_VEX:
-                bad.append("a compare step uses %s from release-commit/" % t)
-        if "release-commit" in str(s.get("working-directory", "")) \
-                or str(s.get("uses", "")).startswith("./release-commit"):
-            bad.append("a compare step runs from release-commit/")
+        if "release-commit" in str(s.get("run", "")) or "release-commit" in str(s.get("working-directory", "")):
+            bad.append("a compare step uses release-commit/")
     return bad
 
 JUDGES = {"compare": judge_compare, "signers": judge_signers, "id-token": judge_id_token, "calls": judge_calls}
@@ -186,9 +180,6 @@ def edit_compare(fn):
         fn(doc["jobs"]["compare"])
         open(p, "w").write(yaml.safe_dump(doc, sort_keys=False, width=100000))
     return go
-def drop_rc_checkout(job):
-    job["steps"] = [s for s in job["steps"] if (s.get("with") or {}).get("path") != "release-commit"]
-def rc_checkout(job): return [s for s in job["steps"] if (s.get("with") or {}).get("path") == "release-commit"][0]
 def gate(job): return [s for s in job["steps"] if "panel.py tally" in str(s.get("run", ""))][0]
 def gate_sub(old, new): return lambda job: gate(job).update(run=gate(job)["run"].replace(old, new))
 def newfile(rel, text):
@@ -227,25 +218,26 @@ case("calls", "a step references release.yml by repository path and digest", add
 case("calls", "a workflow calls a stage-*.yml file", add(".github/workflows/ci.yml", "\n  caller:\n    uses: ./.github/workflows/stage-sign.yml\n"), "stage-*.yml")
 # compare: the gate uses the verified commit's OpenVEX; the program and the scanners list stay the workflow's own
 case("compare", "the real tree: compare gate uses the verified commit's OpenVEX, the rest stays on the workflow's tree")
-case("compare", "the second checkout missing", edit_compare(drop_rc_checkout), "checkouts into release-commit")
-case("compare", "the release-commit checkout without the commit ref",
-     edit_compare(lambda j: rc_checkout(j)["with"].pop("ref")), "no ref of the verified commit")
-case("compare", "the release-commit checkout keeps credentials",
-     edit_compare(lambda j: rc_checkout(j)["with"].update({"persist-credentials": "true"})), "keeps credentials")
-case("compare", "the release-commit checkout on another pinned sha",
-     edit_compare(lambda j: rc_checkout(j).update(uses=CHECKOUT + "b" * 40 + " # v7")), "not all one pinned sha")
+case("compare", "a second checkout of the commit",
+     edit_compare(lambda j: j["steps"].insert(1, dict(j["steps"][0], **{"with": {"ref": "x", "fetch-depth": 0}}))), "checkouts, not one")
+case("compare", "the checkout without the whole history",
+     edit_compare(lambda j: j["steps"][0]["with"].pop("fetch-depth")), "no full history")
+case("compare", "the checkout on another pinned sha",
+     edit_compare(lambda j: j["steps"][0].update(uses=CHECKOUT + "b" * 40 + " # v7")), "not all one pinned sha")
 case("compare", "the gate --vex reads .vex of the workflow's tree",
-     edit_compare(gate_sub(" release-commit/.vex/", " .vex/")), "--vex is not")
+     edit_compare(gate_sub('--vex "$RUNNER_TEMP/openvex.json"', "--vex .vex/fosterstack-cache.openvex.json")), "--vex is not")
+case("compare", "the OpenVEX is read of another ref than the verified commit",
+     edit_compare(gate_sub('git show "$RELEASE_COMMIT:', 'git show "HEAD:')), "with git show")
 case("compare", "the gate program path points into release-commit",
      edit_compare(gate_sub("python3 bin/panel.py", "python3 release-commit/bin/panel.py")), "gate program")
 case("compare", "the scanners list is read from release-commit",
      edit_compare(gate_sub(" .github/policy/scanners.json", " release-commit/.github/policy/scanners.json")),
-     "from release-commit/")
+     "uses release-commit/")
 case("compare", "a compare step runs a script of release-commit",
-     edit_compare(lambda j: j["steps"].append({"run": "bash release-commit/bin/x.sh"})), "from release-commit/")
+     edit_compare(lambda j: j["steps"].append({"run": "bash release-commit/bin/x.sh"})), "uses release-commit/")
 case("compare", "a compare step works in release-commit",
      edit_compare(lambda j: j["steps"].append({"run": "true", "working-directory": "release-commit"})),
-     "runs from release-commit/")
+     "uses release-commit/")
 case("compare", "verify missing from the needs of compare",
      edit_compare(lambda j: j.update(needs=["assemble"])), "does not need verify")
 PY

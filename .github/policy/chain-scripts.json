@@ -283,7 +283,7 @@
       "reads_env": []
     },
     {
-      "path": "bin/patch-decide.py",
+      "path": "bin/tag-notes.py",
       "tools": [],
       "runs": [],
       "signs": false,
@@ -1122,7 +1122,7 @@
         "python3"
       ],
       "runs": [
-        "bin/patch-decide.py",
+        "bin/tag-notes.py",
         "bin/release-gate.py",
         "bin/release-metadata.py"
       ],

@@ -506,13 +506,13 @@ runeach fail "REQ-REL-009: tag signer near-miss siblings refused" \
   "bin/chain-tag-jobs-judge.sh" "bin/chain-tag-jobs-test.py" "bin/patch-tag-texts-test.py" \
   "bin/patch-tag-texts-test.sh"
 passfam "REQ-REL-009: the sign-tag step scripts and the patch decision script" \
-  "bin/tag-sign-prepare.sh" "bin/tag-sign-kms.sh" "bin/patch-decide.py"
+  "bin/tag-sign-prepare.sh" "bin/tag-sign-kms.sh" "bin/tag-notes.py"
 runeach fail \
   "REQ-REL-009: near-miss siblings of the sign-tag step scripts and the patch decision script refused" \
   "bin/tag-sign-prepare.py" "bin/tag-sign-kms.py" "bin/tag-sign-other.sh" \
-  "bin/tag-sign-prepare.sh.bak" "bin/Tag-Sign-Kms.sh" "bin/patch-decide.sh" \
-  "bin/patch-decide-test.py" "bin/patch-decide-test.sh" "bin/patch-decide.py.bak" \
-  "bin/patch-decides.py" "bin/sub/patch-decide.py" "bin/patch-decide-other-test.sh"
+  "bin/tag-sign-prepare.sh.bak" "bin/Tag-Sign-Kms.sh" "bin/tag-notes.sh" \
+  "bin/tag-notes-test.py" "bin/tag-notes-test.sh" "bin/tag-notes.py.bak" \
+  "bin/tag-notess.py" "bin/sub/tag-notes.py" "bin/tag-notes-other-test.sh"
 
 # the hotfix merge flow (v0.4): the release-merge scripts with their tests, the VERSION file and the tag signer's key
 passfam "v0.4: the release tag, candidate and merge scripts and their tests" \

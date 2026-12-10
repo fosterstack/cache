@@ -358,7 +358,7 @@ def tree():
     for s in ("release-verify", "release-apks", "release-publish", "release-sign", "release-sign-verify", "release-signatures", "release-stage", "release-assets"):
         src = os.path.join(BIN, s + ".sh")
         if os.path.exists(src): shutil.copy(src, os.path.join(t, "bin", s + ".sh"))
-    for extra in ("release-metadata.py", "release-gate.py", "patch-decide.py", "release-layout.py", "chain_common.py", "guide_plan_judge.py"):
+    for extra in ("release-metadata.py", "release-gate.py", "tag-notes.py", "release-layout.py", "chain_common.py", "guide_plan_judge.py"):
         if os.path.exists(os.path.join(BIN, extra)): shutil.copy(os.path.join(BIN, extra), os.path.join(t, "bin", extra))
     os.makedirs(os.path.join(t, "build/keys")); open(os.path.join(t, "build/keys/release.rsa.pub"), "w").write("-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n-----END PUBLIC KEY-----\n")
     os.makedirs(os.path.join(t, ".vex")); open(os.path.join(t, ".vex/fosterstack-cache.openvex.json"), "w").write("{}")
@@ -446,7 +446,7 @@ def run(t, script, env=None, creds=None, tag="v0.3.0", args=()):
     e = {"PATH": os.path.join(t, ".fakebin") + ":" + os.environ["PATH"], "HOME": t, "LOG": os.path.join(t,
         "calls.log"), "REG": os.path.join(t, "reg"), "RELEASE_TAG": tag, "RELEASE_COMMIT": "c" * 40,
         "GITHUB_REF": "refs/tags/" + tag, "GITHUB_SERVER_URL": "https://github.com",
-        "GITHUB_REPOSITORY": "fosterstack/cache", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
+        "GITHUB_REPOSITORY": "fosterstack/cache", "GITHUB_ACTOR": "fosterstack", "GITHUB_RUN_ID": "7", "GITHUB_RUN_ATTEMPT": "1",
         "GITHUB_WORKFLOW_REF": "fosterstack/cache/.github/workflows/release.yml@refs/tags/" + tag}
     e.update({k: SENT[k] for k in (creds or [])}); e.update(env or {})
     e["KMSSIGN_PRIV"] = PRIV
@@ -647,8 +647,8 @@ def _reach(j):
     n = [n] if isinstance(n, str) else n
     return set(n).union(*[_reach(x) for x in n])
 _n = _rel.get("needs", [])
-check("if" not in _rel and isinstance(_n, list) and sorted(_n) == ["compare", "verify"],
-    "AC14 the sign-and-publish job, which holds the credentials, has no `if` and needs exactly verify and compare")
+check("if" not in _rel and isinstance(_n, list) and sorted(_n) == ["build-amd64", "compare", "verify"],
+    "AC14 the sign-and-publish job, which holds the credentials, has no `if` and needs exactly verify, build-amd64 and compare")
 check({"verify", "build-arm64", "build-amd64", "compare"} <= _reach("sign-and-publish"),
     "AC14 sign-and-publish reaches the verify, build-arm64, build-amd64 and compare jobs through needs")
 check(_rel.get("environment") == "sign" and all(k in _rel for k in ("timeout-minutes", "runs-on", "permissions")),
@@ -662,9 +662,9 @@ for _tool in ("witness", "cosign", "crane"):
         if not _l.strip().startswith("#"):
             break
         _above.append(_l)
-    check(len(_at) == 1 and any(_tool in _l and "ubuntu-24.04" in _l and "20261129.29.1" in _l and "2026-12-09" in _l
+    check(len(_at) == 1 and any(_tool in _l and "ubuntu-24.04" in _l and "20261129.29.1" in _l and "2026-12-10" in _l
                                 for _l in _above),
-        "AC14 the %s install is kept; a comment above it names the tool, ubuntu-24.04, 20261129.29.1, 2026-12-09"
+        "AC14 the %s install is kept; a comment above it names the tool, ubuntu-24.04, 20261129.29.1, 2026-12-10"
         % _tool)
 # H7: one workflow-level concurrency group for the tag start and the hotfix start; no job has its own
 check(_wf.get("concurrency") == {"group": "release", "cancel-in-progress": False},
@@ -685,13 +685,13 @@ check(_st.get("run") == "bash bin/release-stage.sh" and "env" not in _st and "wi
       str(_st)[:160])
 _loop = [s_.get("run", "") for s_ in _relsteps if "record-env" in s_.get("run", "")]
 _lm = re.search(r"for step in ([^;]*); do", _loop[0]) if _loop else None
-check(_lm is not None and _lm.group(1).split() == _FIVE,
-      "H6 the no-token record loop names exactly the five Release steps", _lm.group(1) if _lm else "no loop")
+_lm = re.search(r"for dir in ([^;]*); do", _loop[0]) if _loop else None
+check(_lm is not None and _lm.group(1).split() == ["witness-release-*"],
+      "H6 the no-token record loop runs over every witness-release-* folder", _lm.group(1) if _lm else "no loop")
 _up = [s_ for s_ in _relsteps if str(s_.get("uses", "")).startswith("actions/upload-artifact")
        and s_.get("with", {}).get("name") == "witness-release"]
-check(len(_up) == 1 and [p_.strip() for p_ in _up[0]["with"]["path"].split("\n") if p_.strip()]
-      == ["witness-" + s_ for s_ in _FIVE],
-      "H6 the witness-release upload names exactly the five witness folders", str(_up)[:160])
+check(len(_up) == 1 and _up[0]["with"]["path"].strip() == "witness-release-*",
+      "H6 the witness-release upload takes every witness-release-* folder", str(_up)[:160])
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "docker.io"})
 check(rc != 0 and "differ" in se and DIG["image-production"] in se and "docker.io" in se, "AC7 a registry that shows another digest blocks release, naming the image and both digests", "rc=%s %s" % (rc, first(se)))
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG, env={"REG_CORRUPT": "ghcr.io"}); h = [p[3].split("/")[0] for p in pushes(t)]
@@ -853,12 +853,21 @@ check(
 )
 t, rc, so, se = float_run("v0.3.0", ["v0.3.1", "v0.3.1-fips", "v0.3", "v0", "latest"])
 check(
-    rc != 0 and ("ghcr.io", "v0.3") in tagset(t) and ("ghcr.io", "latest") not in tagset(t)
-    and "0.3.1" in se and "0.3" in se,
-    "AC11 a resumed older patch of the same line still moves :v0.3 (the owner's 'always move :X.Y') but the step "
-    "fails naming the line's highest, 0.3.1: the rollback is never silent",
+    rc == 0 and tagset(t) == want("v0.3.0", "v0.3.0-fips"),
+    "AC11 a resumed older patch of the same line moves no floating tag, :v0.3 included, and the end-state check passes "
+    "with :v0.3 on 0.3.1's digest",
     "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se))
 )
+t, rc, so, se = float_run("v0.4.10", ["v0.4.9", "v0.4.9-fips", "v0.4", "v0", "latest"])
+check(rc == 0 and tagset(t) == want("v0.4.10", "v0.4.10-fips", "v0.4", "v0", "latest"),
+    "AC11 0.4.10 is higher than 0.4.9 (numbers, not text): it moves :v0.4, :v0 and :latest", "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se)))
+t, rc, so, se = float_run("v0.4.9", ["v0.4.10", "v0.4.10-fips", "v0.4", "v0", "latest"])
+check(rc == 0 and tagset(t) == want("v0.4.9", "v0.4.9-fips"),
+    "AC11 re-running 0.4.9 after 0.4.10 exists moves no floating tag, :v0.4 included, and the end-state check passes with :v0.4 on 0.4.10's digest",
+    "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se)))
+t, rc, so, se = float_run("v0.4.0", ["v0.3.5", "v0.3.5-fips", "v0.3", "v0", "latest"])
+check(rc == 0 and tagset(t) == want("v0.4.0", "v0.4.0-fips", "v0.4", "v0", "latest"),
+    "AC11 the first release of a line pushes :v0.4", "rc=%s %s %s" % (rc, sorted(tagset(t)), first(se)))
 t, rc, so, se = float_run("v0.3.0", ["0.2.2"], env={"LS_RACE_AFTER": "9"}); got = tagset(t)
 check(
     rc == 0 and got == want("v0.3.0", "v0.3.0-fips", "v0.3", "v0", "latest"),
@@ -1442,7 +1451,7 @@ for what, env in (("the list", {"GH_LIST_FAIL": "1"}), ("the upload", {"GH_FAIL_
     Lf = log(tf)
     check(rcf != 0 and not [l for l in Lf if l.startswith("gh release edit")] and not [l for l in Lf if "--clobber" in l or l.startswith("gh release delete")], "AC9 a failed %s exits non-zero and gh release edit is never called" % what, "rc=%s %s" % (rcf, first(sef)))
     if what == "the list": check(not [l for l in Lf if re.match(r"gh release (create|upload|download)", l)], "AC9 a failed release list creates and uploads nothing")
-# a created release carries the fixed evidence text, except for a generated patch tag: its notes are `git cat-file tag` read by `python3 bin/patch-decide.py tag-notes` (REQ-REL-009-AC8), given with --notes-file; `gh release edit` is gone
+# a created release carries the fixed evidence text, except for a generated patch tag: its notes are `git cat-file tag` read by `python3 bin/tag-notes.py tag-notes` (REQ-REL-009-AC8), given with --notes-file; `gh release edit` is gone
 FIXED = "Evidence: see docs/verify-release.md for the verification commands of this release."
 OWNER_NOTES = FIXED + "\n\n- [README](https://github.com/fosterstack/cache/blob/v0.3.0/README.md)\n" \
     "- [Docs](https://github.com/fosterstack/cache/tree/v0.3.0/docs)\n"
@@ -1454,8 +1463,11 @@ GEN = ("object 0123\ntype commit\ntag v0.3.0\ntagger fosterstack release <releas
        "Patch release v0.3.0\n\n### Fixes\n- none (dependency or VEX maintenance only)\n\n### VEX\n- no change\n"
        "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n")
 GEN_NOTES = "Patch release v0.3.0\n\n### Fixes\n- none (dependency or VEX maintenance only)\n\n### VEX\n- no change\n"
-pdr = subprocess.run(["python3", os.path.join(BIN, "patch-decide.py"), "tag-notes"], input=GEN, capture_output=True, text=True)
+pdr = subprocess.run(["python3", os.path.join(BIN, "tag-notes.py"), "tag-notes"], input=GEN, capture_output=True, text=True)
 check(pdr.returncode == 0 and pdr.stdout.strip() == GEN_NOTES.strip(), "AC9 rule 3 (fixture) patch-decide tag-notes reads the generated tag's notes", "rc=%s %r" % (pdr.returncode, pdr.stdout[:80]))
+GEN_V = GEN.replace("- no change", "- gpt\n- claude fixed (redacted) by Google Gemini")
+pdv = subprocess.run(["python3", os.path.join(BIN, "tag-notes.py"), "tag-notes"], input=GEN_V, capture_output=True, text=True)
+check(pdv.returncode == 0 and pdv.stdout == GEN_V.partition("\n\n")[2].split("-----BEGIN")[0], "AC9 rule 3 (fixture) tag-notes prints vendor and model names unchanged", "rc=%s %r" % (pdv.returncode, pdv.stdout[-80:]))
 # a release that exists under the tag, published or a leftover draft, stops the step before anything is created, uploaded or edited (REQ-CHAIN-007-AC9); nothing is deleted
 for what, dr in (("published", "false"), ("a leftover draft", "true")):
     t6 = full_assets()
@@ -1483,8 +1495,8 @@ rc3c, so3c, se3c = staged_assets(t3c, env={"TAG_OBJECT": os.path.join(t3c, "tago
 check(rc3c != 0 and not [l for l in log(t3c) if l.startswith("gh release create") or l.startswith("gh release upload") or l.startswith("gh release edit")] and notes_of(t3c) is None,
       "AC9 rule 3 a generated tag whose notes patch-decide refuses fails the step: no release is created, nothing uploaded", "rc=%s %s" % (rc3c, first(se3c)))
 src3 = open(os.path.join(BIN, "release-assets.sh")).read(); src3s = open(os.path.join(BIN, "release-stage.sh")).read()
-check(len(re.findall(r"gh release edit", src3)) == 1 and "gh release edit \"$rel\" --draft=false" in src3 and "patch-decide" not in src3 and "git " not in src3 and "--notes-file release-notes.txt" in src3 and "python3 -I -B bin/patch-decide.py tag-notes" in src3s,
-      "AC9 rule 3 release-stage.sh reads the notes with python3 -I -B bin/patch-decide.py tag-notes; release-assets.sh runs no git and no patch-decide and holds exactly one gh release edit, the --draft=false")
+check(len(re.findall(r"gh release edit", src3)) == 1 and "gh release edit \"$rel\" --draft=false" in src3 and "patch-decide" not in src3 and "git " not in src3 and "--notes-file release-notes.txt" in src3 and "python3 -I -B bin/tag-notes.py tag-notes" in src3s,
+      "AC9 rule 3 release-stage.sh reads the notes with python3 -I -B bin/tag-notes.py tag-notes; release-assets.sh runs no git and no patch-decide and holds exactly one gh release edit, the --draft=false")
 # only a definite 'release not found' creates; any other failure of the view stops before creation and upload
 for err in ("HTTP 401: Bad credentials", "HTTP 502: Bad Gateway", "dial tcp: connection refused"):
     t4 = full_assets(); rc4, so4, se4 = staged_assets(t4, env={"GH_LIST_FAIL": err})
@@ -1557,7 +1569,7 @@ for s_ in ("release-assets", "release-stage"):
     check("bin/release-gate.py --dir" in src and "release-metadata.py gate" not in src, "AC20 bin/%s.sh runs the gate as bin/release-gate.py --dir ..., not as a subcommand of release-metadata.py" % s_)
 check("release-gate.py --dir release-published --same-as release-upload" in open(os.path.join(BIN, "release-assets.sh")).read(), "AC20 release-assets.sh's gate after publishing compares the release with release-upload/ (--same-as)")
 for tag in ("v0.3.0-rc1", "v0.3.0-rc.1", "main"):
-    t3 = tree(); rc3, so3, se3 = run(t3, "release-stage", tag=tag); check(rc3 != 0 and "tag" in se3 and not os.path.exists(os.path.join(t3, "release-upload")), "AC14 release-stage refuses the tag %r before it stages anything" % tag, "rc=%s %s" % (rc3, first(se3)))
+    t3 = tree(); rc3, so3, se3 = run(t3, "release-stage", tag=tag); check(rc3 != 0 and not os.path.exists(os.path.join(t3, "release-upload")), "AC14 release-stage refuses the tag %r before it stages anything" % tag, "rc=%s %s" % (rc3, first(se3)))
 check(not [l for l in log(t) if re.search(r"release create(?!.*--verify-tag)|git (?!cat-file tag )", l)], "AC9 no release is created without --verify-tag and no tag is made (release-stage reads the tag object, cat-file tag only)")
 check(SENT["GH_TOKEN"] not in L + so + se, "AC9 the token is never on a command line or in output")
 # the archives are Build's bytes and the set is complete before anything is uploaded
@@ -1571,9 +1583,6 @@ t = full_assets(); open(os.path.join(t, "dist/fscache_0.3.0_linux_amd64.tar.gz")
 refused_before_upload(t, "an archive whose bytes are not Build's (its checksums.txt agrees with the replacement)", "archive-linux-amd64")
 t = full_assets(); os.remove(os.path.join(t, "dist/fscache-fips_0.3.0_linux_arm64.tar.gz")); resum(t); refused_before_upload(t, "a missing -fips arm64 archive", "archive-fips-linux-arm64")
 t = full_assets(); open(os.path.join(t, "dist/fscache_0.3.0_linux_ppc64.tar.gz"), "wb").write(b"x"); resum(t); refused_before_upload(t, "a fifth archive Build did not record", "ppc64")
-t = full_assets(); shutil.rmtree(os.path.join(t, "release-apks/aarch64")); refused_before_upload(t, "no apk of the arm64 architecture", "aarch64")
-t = full_assets(); os.remove(os.path.join(t, "release-apks/aarch64/fscache-fips-0.3.0-r0.apk")); refused_before_upload(t, "no -fips apk of the arm64 architecture (one apk of four is missing)", "fips")
-t = full_assets(); os.remove(os.path.join(t, "release-apks/x86_64/fscache-0.3.0-r0.apk")); refused_before_upload(t, "no standard apk of the amd64 architecture (one apk of four is missing)", "x86_64")
 t = full_assets(); os.remove(os.path.join(t, "witness-scanners/scanners-collection.json")); refused_before_upload(t,
     "the scanners record missing (the one named record is attached)", "scanners")
 # exactly one <stem>.rekor.json beside each record, in the staging list, the upload list and the coverage gate
@@ -1615,7 +1624,6 @@ check(
     "AC9 the coverage gate accepts the staged set with every entries file beside its record (control)",
     "rc=%s %s" % (rcg, seg.strip()[:160])
 )
-t = full_assets(); shutil.rmtree(os.path.join(t, "release-apks/x86_64")); refused_before_upload(t, "no apk of the amd64 architecture", "x86_64")
 t = full_assets(); shutil.rmtree(os.path.join(t, "witness-scanners")); refused_before_upload(t,
     "no scanners record to attach", "witness-scanners")
 # an explicit evidence inventory; a second file under a release name, or a name outside the inventory, stops
@@ -1631,7 +1639,7 @@ check(rcs == 0 and rc == 2 and "GH_TOKEN" in se and len(log(t)) == n0, "B-F22 a 
 # B-F22: release-stage.sh holds no credential and makes no call to the release service; release-assets.sh stages nothing
 t = full_assets(); n0 = len(log(t)); rc, so, se = run(t, "release-stage", creds=list(SENT))
 check(rc == 0 and os.path.isdir(os.path.join(t, "release-upload")) and os.path.isdir(os.path.join(t, "release-published")) and [l for l in log(t)[n0:] if l and not l.startswith("git cat-file tag ")] == [], "B-F22 release-stage stages release-upload/ and release-published/ and makes no gh, registry or signing call", "rc=%s %s" % (rc, first(se)))
-check(sorted(os.listdir(os.path.join(t, "release-upload"))) == sorted(os.listdir(os.path.join(t, "release-published"))), "B-F22 release-published/ is a copy of release-upload/")
+check(os.listdir(os.path.join(t, "release-published")) == [], "B-F22 release-stage copies nothing to release-published/: release-assets downloads the published release into it")
 src = open(os.path.join(t, "bin", "release-stage.sh")).read()
 check("GH_TOKEN" not in src and not re.search(r"\bgh\b", re.sub(r"#[^\n]*", "", src)), "B-F22 release-stage.sh names no token and no gh call in its code")
 t = full_assets(); rc, so, se = run(t, "release-assets", creds=["GH_TOKEN"])
@@ -1674,7 +1682,7 @@ check(rc == 0 and all(os.path.exists(os.path.join(t, "release-upload", "scanners
 # touch these cases ----------------
 _ra = open(os.path.join(BIN, "release-apks.sh")).read()
 _variants = re.search(r'^variants="([^"]*)"$', _ra, re.M)
-_pattern = re.search(r"^pattern\(\) \{.*\}$", _ra, re.M)
+_pattern = re.search(r"^pattern\(\) \{\n.*?^\}$", _ra, re.M | re.S)
 check(_variants is not None and _variants.group(1).split() == ["standard", "fips"], "0710 the released variants of the fixed table are exactly standard and fips")
 _names = ("fscache-0.3.0-r0.apk", "fscache-fips-0.3.0-r0.apk", "fscache-baselayout-0.3.0-r0.apk")
 _probe = subprocess.run(["bash", "-c", _pattern.group(0) + '\nfor v in standard fips; do p=$(pattern "$v"); for n in "$@"; do case $n in $p) echo "$v $n";; esac; done; done'

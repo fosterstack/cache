@@ -144,7 +144,7 @@ checkruns() { # checkruns SHA "name status conclusion"...
     | {name: (.[0:-2] | join(" ")), status: .[-2], conclusion: (if .[-1]=="null" then null else .[-1] end)}]}
     | .total_count=(.check_runs|length)' > "$FIX/checkruns-$sha.json"
 }
-green() { checkruns "$1" "ci (amd64) completed success" "ci (arm64) completed success" "lint completed success"; }
+green() { checkruns "$1" "ci (amd64) completed success" "ci (arm64) completed success" "candidate completed success" "lint completed success"; }
 candidate_tag() { echo "$1-g${2:0:12}"; }
 candidates() { # candidates VERSION SHA: both candidate tags in the private registry
   local t; t=$(candidate_tag "$1" "$2")

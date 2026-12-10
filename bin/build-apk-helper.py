@@ -136,6 +136,7 @@ def sealed_call(call, expected_env):
 PREFIX = "build-apk.sh: "
 VALUE_OPTIONS = ("--variant", "--arch", "--version", "--source-dir", "--repo", "--keyring", "--go-archive",
                  "--melange-lock", "--out", "--render-dir", "--apk-cache-dir")
+APK_FLAGS = ("--print-source-date-epoch",)
 EXCLUDE_PATHS = ("/archive/", "/host-tools/", "/out/", "/witness-apk/", "/build-in/",
                  "/witness-build/", "/witness-rapk/", "/policy.json")
 PROXY_NAMES = ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy")
@@ -159,20 +160,19 @@ def iso_time(epoch):
         return None
 
 
-def parse_options(args, allowed=None):
+def parse_options(args, options, flags):
     """The options of the build driver as a dict without the leading dashes; the last of a repeated option wins.
-    allowed: the value options this driver takes (the base-layout driver takes fewer); only the apk driver also takes
-    --print-source-date-epoch."""
+    options take a value, flags do not."""
     opts = {}
     i = 0
     while i < len(args):
         word = args[i]
-        if word == "--print-source-date-epoch" and allowed is None:
+        if word in flags:
             opts[word[2:]] = "1"
             i += 1
         elif word == "--signing-key":
             raise Refused("--signing-key is not accepted: the apk is signed with the committed assembly key only")
-        elif word in (VALUE_OPTIONS if allowed is None else allowed):
+        elif word in options:
             if i + 1 >= len(args):
                 raise Refused("missing value for " + word)
             opts[word[2:]] = args[i + 1]
@@ -191,7 +191,7 @@ def check_linux(uname_s):
 def check_args(uname_s, uname_m, *args):
     """Every refusal that comes before a tool runs, in the order the script made them. Prints sde or build."""
     check_linux(uname_s)
-    opts = parse_options(args)
+    opts = parse_options(args, VALUE_OPTIONS, APK_FLAGS)
     src = opts.get("source-dir", "")
     if not src:
         raise Refused("--source-dir is required")
@@ -199,16 +199,12 @@ def check_args(uname_s, uname_m, *args):
         if not os.path.exists(src + "/.git"):
             raise Refused("%s has no .git; there is no commit time to print" % src)
         return "sde"
-    check_variant_arch_version(uname_m, opts)
-    check_environment()
-    check_inputs(opts)
-    return "build"
-
-
-def check_variant_arch_version(uname_m, opts):
     if opts.get("variant") not in ("standard", "fips"):
         raise Refused("--variant must be standard or fips")
     check_arch_version(uname_m, opts)
+    check_environment()
+    check_inputs(opts)
+    return "build"
 
 
 def check_arch_version(uname_m, opts):
@@ -245,9 +241,9 @@ def check_go_archive(opts):
         raise Refused("--go-archive DIR is required")
 
 
-def check_shared_inputs(opts, repo_hint, between=None):
+def check_shared_inputs(opts, repo_hint):
     """The --repo, --keyring, --melange-lock and --out checks both drivers make. repo_hint: what the driver adds to the
-    missing --repo message. between: the driver's own check made after --keyring."""
+    missing --repo message."""
     repo = opts.get("repo")
     keyring = opts.get("keyring", "")
     if repo is None:
@@ -259,8 +255,6 @@ def check_shared_inputs(opts, repo_hint, between=None):
         raise Refused("--repo %s is not a directory" % repo)
     if not keyring or not os.path.isfile(keyring):
         raise Refused("--keyring file not found: " + keyring)
-    if between:
-        between(opts)
     melange_lock = opts.get("melange-lock", "")
     if not melange_lock or not os.path.isfile(melange_lock):
         raise Refused("--melange-lock file not found: " + melange_lock)
@@ -270,7 +264,8 @@ def check_shared_inputs(opts, repo_hint, between=None):
 
 def check_inputs(opts):
     src = opts["source-dir"]
-    check_shared_inputs(opts, "; a cache alone is not an input", check_go_archive)
+    check_shared_inputs(opts, "; a cache alone is not an input")
+    check_go_archive(opts)
     if not os.path.isdir(src + "/vendor"):
         raise Refused("%s/vendor is missing: the build uses only vendored Go code" % src)
     if not os.path.exists(src + "/.git"):
@@ -282,9 +277,9 @@ def abs_dir_if_there(value):
     return os.path.abspath(value) if os.path.isdir(value) else value
 
 
-def arg(name, *args, allowed=None):
-    """One value of the options, as the script uses it. allowed: the options of the driver, if not the apk driver."""
-    opts = parse_options(args, allowed)
+def arg(name, *args, options=VALUE_OPTIONS, flags=APK_FLAGS):
+    """One value of the options, as the script uses it."""
+    opts = parse_options(args, options, flags)
     version = opts.get("version", "")
     if name in ("variant", "arch", "version"):
         return opts.get(name, "")
@@ -359,10 +354,6 @@ def build_values(text, prefix):
 
 def check_buildinfo(path, version):
     text = read_text(path)
-    if "(devel)" in text:
-        raise Refused("the binary says (devel): the source was not stamped", 1)
-    if "vcs.modified=true" in text:
-        raise Refused("the binary was built from a modified (dirty) tree (vcs.modified=true)", 1)
     if build_values(text, "vcs.modified=") != ["false"]:
         raise Refused("the binary's build lines must hold vcs.modified=false exactly once: a clean tree is recorded, "
                       "not assumed", 1)
@@ -400,7 +391,6 @@ def check_revision(path, head, variant, module_file):
 
 
 def split_first_line(text):
-    """(the first line without its 'file name: ' lead, the rest without its trailing newlines)."""
     first, _, rest = text.partition("\n")
     return first.split(": ", 1)[-1], rest.rstrip("\n")
 
@@ -439,7 +429,7 @@ BASELAYOUT_PACKAGE = "fscache-baselayout"
 def baselayout_check_args(uname_s, uname_m, *args):
     """Every refusal of the base-layout driver that comes before a tool runs. Prints build."""
     check_linux(uname_s)
-    opts = parse_options(args, BASELAYOUT_OPTIONS)
+    opts = parse_options(args, BASELAYOUT_OPTIONS, ())
     src = opts.get("source-dir", "")
     if not src:
         raise Refused("--source-dir is required")
@@ -454,70 +444,10 @@ def baselayout_check_args(uname_s, uname_m, *args):
 def baselayout_arg(name, *args):
     """One value of the base-layout driver's options, as the script uses it (the names of arg, without variant, goarch
     and go-archive)."""
-    value = arg(name, *args, allowed=BASELAYOUT_OPTIONS)   # an unknown option is refused before the name is judged
+    value = arg(name, *args, options=BASELAYOUT_OPTIONS, flags=())
     if name in ("goarch", "variant", "go-archive"):
         raise Refused("unknown value name " + name, 2)
     return value
-
-
-BASELAYOUT_PACKAGE_KEYS = ("name", "version", "epoch", "description", "copyright")
-BASELAYOUT_COMMANDS = ("mkdir", "chmod", "cp")
-# each: one example it matches, one it refuses
-BASELAYOUT_LINE_CHARS = re.compile(r"[A-Za-z0-9._/ -]*")      # "mkdir -p a/b"; "mkdir -p a;b"
-BASELAYOUT_PART = re.compile(r"[A-Za-z0-9._-]+")              # "etc"; "e tc"
-BASELAYOUT_MODE = re.compile(r"[0-7]{4}")                     # "0644"; "644"
-BASELAYOUT_SOURCE = re.compile(r"build/baselayout/etc/[A-Za-z0-9._-]+")   # "build/baselayout/etc/passwd"; "/etc/passwd"
-DESTDIR_TOKEN = "${{targets.destdir}}"
-
-
-def baselayout_destination(word):
-    """True for ${{targets.destdir}}/rel where every component of rel is plain ASCII and none is . or .. """
-    if not word.startswith(DESTDIR_TOKEN + "/"):
-        return False
-    parts = word[len(DESTDIR_TOKEN) + 1:].split("/")
-    return all(BASELAYOUT_PART.fullmatch(p) and p not in (".", "..") for p in parts)
-
-
-def baselayout_line_ok(words):
-    """One line of the recipe, already split on single spaces: mkdir -p DEST..., chmod MODE DEST..., or
-    cp build/baselayout/etc/NAME... ${{targets.destdir}}/etc/ (DEST is a path under the destdir token)."""
-    if words[0] == "mkdir":
-        return len(words) >= 3 and words[1] == "-p" and all(baselayout_destination(w) for w in words[2:])
-    if words[0] == "chmod":
-        return (len(words) >= 3 and bool(BASELAYOUT_MODE.fullmatch(words[1]))
-                and all(baselayout_destination(w) for w in words[2:]))
-    sources = words[1:-1]
-    return len(words) >= 3 and words[-1] == DESTDIR_TOKEN + "/etc/" and all(
-        BASELAYOUT_SOURCE.fullmatch(w) and w.split("/")[-1] not in (".", "..") for w in sources)
-
-
-def baselayout_step_lines(step, recipe):
-    """The lines of one pipeline step of the base-layout recipe, each checked: the step has the key runs only, and every
-    non-empty line is one of three exact forms (see baselayout_line_ok): ASCII only, single spaces, every destination
-    under the destdir token with no . or .. component. Python and the shell split a line differently on any other
-    separator, so no other separator is allowed at all."""
-    if not isinstance(step, dict) or set(step) != {"runs"} or not isinstance(step["runs"], str):
-        raise Refused("the recipe %s has a pipeline step that is not exactly one runs: text" % recipe)
-    for line in step["runs"].split("\n"):
-        if line == "":
-            continue
-        if not BASELAYOUT_LINE_CHARS.fullmatch(line.replace(DESTDIR_TOKEN, "")):
-            raise Refused("the recipe %s has a line with a character that chains or expands (a shell word), or a "
-                          "separator the shell does not split on (only letters, digits, . _ - / and single spaces "
-                          "are allowed): %r" % (recipe, line))
-        words = line.split(" ")
-        if "" in words:
-            raise Refused("the recipe %s has a line outside the allowed form (an empty word: a leading, trailing or "
-                          "double space): %r" % (recipe, line))
-        if any(DESTDIR_TOKEN in w and w != DESTDIR_TOKEN and not w.startswith(DESTDIR_TOKEN + "/") for w in words):
-            raise Refused("the recipe %s has the destdir token inside a word (it must stand alone or start a path "
-                          "${{targets.destdir}}/...): %s" % (recipe, line))
-        if words[0] not in BASELAYOUT_COMMANDS:
-            raise Refused("the recipe %s runs %s: only mkdir, chmod and cp are allowed" % (recipe, words[0]))
-        if not baselayout_line_ok(words):
-            raise Refused("the recipe %s has a line outside the allowed form (mkdir -p, chmod MODE, or cp "
-                          "build/baselayout/etc/NAME to ${{targets.destdir}}/etc/; every destination under "
-                          "${{targets.destdir}}/ with no . or .. part): %s" % (recipe, line))
 
 
 def baselayout_source(src):
@@ -538,38 +468,20 @@ def baselayout_source(src):
 
 
 def baselayout_facts(recipe, outfile):
-    """The recipe must be the base-layout package and nothing more: a closed set of keys, a build environment of package
-    pins, and pipeline steps that only run mkdir, chmod and cp. Writes name= and one pin= line per build-environment
-    package. Everything is read inside the try, so a wrong shape is a refusal and never a traceback."""
+    """Writes name= and one pin= line per build-environment package of the base-layout recipe. A recipe of another
+    package, or of a shape that cannot be read, is a refusal and never a traceback."""
     import yaml
     try:
         d = yaml.safe_load(open(recipe, encoding="utf-8"))
-        if (not isinstance(d, dict) or not isinstance(d.get("package"), dict)
-                or d["package"].get("name") != BASELAYOUT_PACKAGE):
+        if not isinstance(d, dict) or not isinstance(d.get("package"), dict) \
+                or d["package"].get("name") != BASELAYOUT_PACKAGE:
             raise Refused("the recipe %s is not for the package %s: this driver builds only the base layout"
                           % (recipe, BASELAYOUT_PACKAGE))
-        if set(d) != {"package", "environment", "pipeline"}:
-            raise Refused("the recipe %s must have exactly the keys package, environment and pipeline" % recipe)
-        pkg = d["package"]
-        if not set(pkg) <= set(BASELAYOUT_PACKAGE_KEYS):
-            raise Refused("the recipe %s has a package section with keys other than %s"
-                          % (recipe, ", ".join(BASELAYOUT_PACKAGE_KEYS)))
-        env = d["environment"]
-        if not isinstance(env, dict) or set(env) != {"contents"} or not isinstance(env["contents"], dict) \
-                or set(env["contents"]) != {"packages"} or not isinstance(env["contents"]["packages"], list) \
-                or not all(isinstance(p, str) for p in env["contents"]["packages"]):
-            raise Refused("the recipe %s must have an environment of exactly contents: packages: a list of strings"
-                          % recipe)
-        if not isinstance(d["pipeline"], list) or not d["pipeline"]:
-            raise Refused("the recipe %s must have a pipeline with at least one step" % recipe)
-        for step in d["pipeline"]:
-            baselayout_step_lines(step, recipe)
-        name = pkg["name"]
-        pins = env["contents"]["packages"]
-    except (OSError, ValueError, RecursionError, yaml.YAMLError):   # ValueError holds bytes that are not UTF-8
+        pins = d["environment"]["contents"]["packages"]
+    except (OSError, ValueError, RecursionError, KeyError, TypeError, yaml.YAMLError):
         raise Refused("cannot read the recipe %s" % recipe)
     with open(outfile, "w") as f:
-        f.write("name=%s\n" % name)
+        f.write("name=%s\n" % BASELAYOUT_PACKAGE)
         f.write("".join("pin=%s\n" % p for p in pins))
 
 

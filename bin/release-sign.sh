@@ -15,7 +15,6 @@ bash bin/release-sign-verify.sh
 prod=$(jq -r '."image-production" // empty' witness-build/digests.json)
 fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
 scratch=$(mktemp -d)
-[ -n "$scratch" ] && [ -d "$scratch" ] || { echo "release-sign: no scratch directory" >&2; exit 1; }
 trap 'rm -rf "$scratch"' EXIT
 # the blobs signed earlier in this job, checked by bin/release-sign-verify.sh: placed where release-stage reads them
 mkdir -p release-evidence release-metadata
@@ -32,11 +31,9 @@ for b in production.sbom.json fips.sbom.json fscache-modules.spdx.json fscache-m
 cp "$signed/release-evidence/release-policy.bundle" release-evidence/
 # The logins live in a private DOCKER_CONFIG of this step, removed when it ends.
 DOCKER_CONFIG=$(mktemp -d)
-[ -n "$DOCKER_CONFIG" ] && [ -d "$DOCKER_CONFIG" ] || { echo \
-    "release-sign: no private credential directory: refusing to log in" >&2; exit 1; }
 export DOCKER_CONFIG
 trap 'rm -rf "$DOCKER_CONFIG" "$scratch"' EXIT
-cosign login ghcr.io -u "${GITHUB_ACTOR:-fosterstack}" --password-stdin <<< "$GH_TOKEN"
+cosign login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
 cosign login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin <<< "$DOCKERHUB_TOKEN"
 for host in ghcr.io docker.io; do
   for pair in "production:$prod" "fips:$fips"; do

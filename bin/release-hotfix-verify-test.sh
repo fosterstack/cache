@@ -289,7 +289,12 @@ checks_case "ci (amd64) failed" "ci (amd64)" "ci (amd64) completed failure" "ci 
 checks_case "ci (arm64) was cancelled" "ci (arm64)" "ci (amd64) completed success" "ci (arm64) completed cancelled"
 checks_case "ci (arm64) was skipped" "ci (arm64)" "ci (amd64) completed success" "ci (arm64) completed skipped"
 checks_case "other checks of the tip do not matter" ok \
-  "ci (amd64) completed success" "ci (arm64) completed success" "lint completed failure"
+  "ci (amd64) completed success" "ci (arm64) completed success" "candidate completed success" "lint completed failure"
+checks_case "candidate is missing" "candidate" "ci (amd64) completed success" "ci (arm64) completed success"
+checks_case "candidate is skipped" "candidate" "ci (amd64) completed success" "ci (arm64) completed success" \
+  "candidate completed skipped"
+checks_case "candidate failed" "candidate" "ci (amd64) completed success" "ci (arm64) completed success" \
+  "candidate completed failure"
 # green on an earlier commit of the branch only: the checks must be those of the latest commit
 hot_standard checks-earlier-only
 rm -f "$FIX/checkruns-$tip.json"

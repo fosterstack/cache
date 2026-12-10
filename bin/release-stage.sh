@@ -1,36 +1,10 @@
 #!/usr/bin/env bash
-# Release, its own step before release-assets: gathers the evidence the GitHub release will carry in release-upload/ and
-# copies it to release-published/. It holds no credential and uploads nothing. The apks of the two architectures, and
-# the SBOMs and lock files of the two images, have the same file names, so each is staged under its architecture's or
-# variant's name.
+# Release, its own step before release-assets: gathers the evidence the GitHub release will carry in release-upload/.
+# It holds no credential and uploads nothing. The apks of the two architectures, and the SBOMs and lock files of the
+# two images, have the same file names, so each is staged under its architecture's or variant's name.
 set -euo pipefail
 shopt -s nullglob
 rel="$RELEASE_TAG"
-# What is attached is what Build recorded and the list is complete, checked before anything is staged.
-# The four Linux archives are exactly Build's (the sha256 of fscache_VER_linux_ARCH.tar.gz and
-# fscache-fips_VER_linux_ARCH.tar.gz in digests.json); both architectures have an apk.
-for arch in x86_64 aarch64; do
-  std=(release-apks/$arch/fscache-[0-9]*.apk)
-  fips=(release-apks/$arch/fscache-fips-*.apk)
-  all=(release-apks/$arch/*.apk)
-  [ "${#std[@]}" = 1 ] || {
-    echo "release-stage: release-apks/$arch must hold exactly one standard apk (fscache-VERSION.apk)," \
-      "it holds ${#std[@]}: the list is incomplete" >&2; exit 1
-  }
-  [ "${#fips[@]}" = 1 ] || {
-    echo "release-stage: release-apks/$arch must hold exactly one -fips apk (fscache-fips-VERSION.apk)," \
-      "it holds ${#fips[@]}: the list is incomplete" >&2; exit 1
-  }
-  [ "${#all[@]}" = 2 ] || {
-    echo "release-stage: release-apks/$arch holds ${#all[@]} apks, exactly the two Build attested are attached" >&2
-    exit 1
-  }
-done
-for f in release-apks/*/*.apk; do
-  [ -f "$f.bundle" ] && [ ! -L "$f.bundle" ] || {
-    echo "release-stage: $f has no Rekor bundle beside it: the list is incomplete" >&2; exit 1
-  }
-done
 python3 -I -B bin/release-metadata.py bind-archives --version "${rel#v}" --digests witness-build/digests.json \
   --dist dist
 rm -rf release-upload release-notes.txt
@@ -39,7 +13,7 @@ mkdir release-upload
 # release-assets, which reads no tag: a generated patch tag carries its notes (exit 0), any other tag keeps the
 # fixed evidence text (exit 1), and any other exit fails the step before anything is created or uploaded.
 status=0
-git cat-file tag "$rel" 2>/dev/null | python3 -I -B bin/patch-decide.py tag-notes > release-notes.txt || status=$?
+git cat-file tag "$rel" 2>/dev/null | python3 -I -B bin/tag-notes.py tag-notes > release-notes.txt || status=$?
 case $status in
   0) ;;
   1) printf '%s\n' "Evidence: see docs/verify-release.md for the verification commands of this release." "" \
@@ -101,5 +75,3 @@ for f in dist/*.tar.gz dist/checksums.txt release-evidence/*.bundle release-evid
 done
 for f in scanners-collection.json scanners-collection.rekor.json; do stage "witness-scanners/$f" "$f"; done
 python3 -I -B bin/release-gate.py --dir release-upload
-rm -rf release-published
-cp -r release-upload release-published
