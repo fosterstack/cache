@@ -1063,8 +1063,6 @@ def bundle_certificate_why(vm):
 # kms-sign names the algorithm on every call, never "the first one the key lists". The name is written here and
 # nowhere else.
 RELEASE_SIGNING_ALGORITHM = "RSASSA_PKCS1_V1_5_SHA_256"
-# the aws CLI major: the callers hand kms-sign the runner's own aws CLI; this is the only version check
-AWS_CLI_MAJOR = "2"
 
 
 def kms_refuse(reason, who="kms-sign"):
@@ -1393,8 +1391,8 @@ def kms_public_key(aws, key_id, who="kms-sign"):
 
 
 def kms_key_setup(aws, key_ref, public_key, signing_config, answer=None):
-    """Every KMS signing call starts here: the key reference is awskms:///<key>, the aws CLI is the pinned major, the
-    key lists RELEASE_SIGNING_ALGORITHM, and --public-key is the KMS key (compared as DER) before anything is signed
+    """Every KMS signing call starts here: the key reference is awskms:///<key>, the key lists
+    RELEASE_SIGNING_ALGORITHM, and --public-key is the KMS key (compared as DER) before anything is signed
     or posted, and the signing config, the key file's PEM and the pinned Rekor key are read. `answer` is the key's
     get-public-key answer when the caller already asked (sign does, before it makes its output folder); without it
     this asks once. No DescribeKey, no role change. Returns the key id, the pinned Rekor URL, the key file's PEM
@@ -1402,17 +1400,6 @@ def kms_key_setup(aws, key_ref, public_key, signing_config, answer=None):
     key_id = kms_key_id(key_ref)
     if key_id is None:
         kms_usage("needs --key-ref awskms:///<key>")
-    try:
-        vr = subprocess.run([aws, "--version"], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
-    except (OSError, subprocess.SubprocessError):
-        kms_refuse("aws is not runnable at %s" % aws)
-    # accepts: aws-cli/2.15.0 Python/3.11; refuses: aws-cli/2.x, an aws-cli/٢.15.0 with non-ASCII digits
-    vm = re.match(r"aws-cli/([0-9]+)\.([0-9]+)\.([0-9]+)", (vr.stdout + vr.stderr).strip())
-    if vr.returncode != 0 or not vm or vm.group(1) != AWS_CLI_MAJOR:
-        kms_refuse("the aws CLI at %s is %r: version %s.x is pinned"
-                   % (aws, (vr.stdout + vr.stderr).strip()[:60], AWS_CLI_MAJOR))
-    print("kms-sign: aws-cli %s.%s.%s (major %s pinned)" % (vm.group(1), vm.group(2), vm.group(3), AWS_CLI_MAJOR),
-          file=sys.stderr)
     if answer is None:
         answer = kms_public_key(aws, key_id)
     algs = answer["SigningAlgorithms"]
