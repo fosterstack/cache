@@ -84,7 +84,7 @@ case "$suite" in
     fresh_output; GITHUB_OUTPUT="$tmp/output" CANDIDATE_LOCAL=fscache-candidate:accept bash bin/acceptance-k8s.sh ||
       fail "the k8s suite script failed against $d"; collect ;;
 esac
-want=1; [ "$suite" != maven ] || want=2
+want=1; [ "$suite" != maven ] || want=4
 jq -s -e --argjson n "$want" \
   'length == $n and all(.[]; type == "array" and length > 0 and all(.[]; .result == "pass"))' \
   "$tmp/results" > /dev/null 2>&1 ||
