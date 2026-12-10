@@ -1041,6 +1041,7 @@ def parse_args():
     ap = argparse.ArgumentParser()
     ap.add_argument("--image", required=True)
     ap.add_argument("--repo", required=True)
+    ap.add_argument("--previous", default="")
     ap.add_argument("--out", required=True)
     ap.add_argument("--tools", required=True)
     ap.add_argument("--docker", default="docker")
@@ -1104,16 +1105,10 @@ TD = "teardown failed: window not attributable"
 STATE = {}  # what the last-resort handler needs to write the reports: filled by Run as soon as it is known
 
 
-def previous_release(repo):
-    """the newest release tag of the repository, vX.Y.Z"""
-    try:
-        tags = host_run(["git", "-C", repo, "tag", "--list", "--sort=-v:refname"]).stdout.split()
-    except OSError:
-        tags = []
-    for tag in tags:
-        if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):          # matches v1.4.7, refuses v1.5.0-rc1
-            return tag
-    raise Refuse("--repo holds no release tag vX.Y.Z (the previous release)")
+def previous_release(tag):
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):          # matches v1.4.7, refuses v1.5.0-rc1
+        raise Refuse("--previous is not a release tag vX.Y.Z (the latest published release)")
+    return tag
 
 
 def _identity_lock(path):
@@ -1622,7 +1617,7 @@ def _main():
     a = parse_args()
     try:
         model, budget, tools = configure(a)
-        previous = previous_release(os.path.abspath(a.repo))
+        previous = previous_release(a.previous)
     except Refuse as e:
         log("refused: %s" % e)
         return 2

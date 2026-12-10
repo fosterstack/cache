@@ -23,7 +23,8 @@ case "$suite:$what" in
 esac
 [ -n "${IMAGE_REF:-}" ] || { echo "acceptance-serve: IMAGE_REF is unset" >&2; exit 2; }
 hex=${IMAGE_REF#sha256:}
-if [ "$hex" = "$IMAGE_REF" ] || [ "${#hex}" -ne 64 ] || [ "$(printf %s "$hex" | tr -cd 0123456789abcdef | wc -c)" -ne 64 ]; then
+if [ "$hex" = "$IMAGE_REF" ] || [ "${#hex}" -ne 64 ] ||
+  [ "$(printf %s "$hex" | tr -cd 0123456789abcdef | wc -c)" -ne 64 ]; then
   printf 'acceptance-serve: IMAGE_REF must be content-addressed' >&2
   printf ' (an image ID sha256:<64 hex>), got: %q\n' "$IMAGE_REF" >&2
   exit 2

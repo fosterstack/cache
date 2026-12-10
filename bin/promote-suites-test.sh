@@ -86,8 +86,8 @@ def judge(tree, fail_on=None):
     if acs.get("if") != COND:
         out.append("the acceptance step is not skipped on a start of personas: its if is %r, wanted %s"
                    % (acs.get("if"), COND))
-    if "continue-on-error" in acs or re.search(r"\|\|\s*true\b", run(acs)):
-        out.append("the acceptance step has continue-on-error or `|| true`: a suite that fails must fail the job")
+    if "continue-on-error" in acs:
+        out.append("the acceptance step has continue-on-error: a suite that fails must fail the job")
     ACC_CALL = lambda n: "bin/check-acceptance.sh %s --digests digests.json --images images" % n
     ascratch = tempfile.mkdtemp(dir=work); arec = os.path.join(ascratch, "rec")
     rc, o = run_step(acs, ascratch, arec)

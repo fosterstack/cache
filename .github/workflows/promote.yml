@@ -228,8 +228,10 @@ jobs:
           ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
           ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/anthropic-identity-token
           PERSONA_UAT_IMAGE: localhost:5000/cache@${{ steps.plan.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           python3 bin/persona-uat.py --image "$PERSONA_UAT_IMAGE" --repo . --out persona-uat-out \
+            --previous "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" \
             --tools bin/persona-uat-tools.json --recipient bin/persona-uat-recipient.pem \
             --agent "python3 bin/persona-uat-agent.py"
 

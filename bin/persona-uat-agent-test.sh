@@ -1755,7 +1755,6 @@ CASE="replay (R4): a failure with such messages in the request does not crash, a
 check test "$rc" -eq 1 -a ! -s "$work/tu-size/out" -a "$(grep -c . "$work/tu-size/err")" -eq 3
 check grep -qE '^persona-uat-provider-detail: request_id=none error_type=none max_tokens=[0-9]+$' "$work/tu-size/err"
 
-# R6: one create() call per request, never a second attempt: no pause, no attempt line, the SDK's own retries (max_retries) are the only retry
 SDK_TEXT="$ACT" provm rt-ok "$R1"
 SDK_RAISE=InternalServerError:503 SDK_REQ_ID=req_a-1 SDK_TEXT="$ACT" provm rt-once "$R1"$'\n'"$R3"
 CASE="no second attempt: a 503 from create() is tried ONCE (one failed attempt, no successful create), exit 1, nothing on stdout, no second request served"
@@ -1897,7 +1896,6 @@ CASE="docker exit 125: the agent's stderr has exactly one 'persona-uat-agent: ' 
 check test "$(grep -c '^persona-uat-agent: ' "$work/e2e-forge/err")" -eq 1 -a "$(grep -c '^persona-uat-provider-' "$work/e2e-forge/err")" -eq 0 -a -s "$work/e2e-forge/reason"
 check none_match 'forged|Forged' "$work/e2e-forge/reason"
 
-# R3 (documentation, expected to pass already): the on-call-engineer's first model request is valid by the Messages API's documented rules, and has the structure of the readme-evaluator's
 mkdir -p "$work/r3"
 python3 - "$root/bin/persona-uat.py" "$agent" "$provider" >"$work/r3/out" 2>&1 <<'PY' || true
 import importlib.util, json, re, sys

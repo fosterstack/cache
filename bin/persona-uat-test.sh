@@ -5,12 +5,12 @@
 # needed. Each case runs the real driver and inspects what it DID: which containers it started (the image by digest, the pinned CI tools only for the persona that
 # needs them, all removed afterwards), what each agent was handed (an exact request, a scrubbed environment, a sandbox that holds only the public docs), what it
 # wrote, and whether the run failed. Fail-closed: anything an agent returns that is not exactly the contract counts as blocking. Contract (the tests pin it):
-#   persona-uat.py --image REF@sha256:... --repo DIR --out DIR --tools FILE [--docker CMD] [--recipient
+#   persona-uat.py --image REF@sha256:... --repo DIR --previous TAG --out DIR --tools FILE [--docker CMD] [--recipient
 #   CERT] --agent CMD [--port N]
-#   PERSONA TESTS RUN ONLY AT CODE PROMOTION, NEVER ON A TIMER (owner decision; the weekly run is deleted): the driver runs the four personas
-#   gradle-platform-engineer, maven-jenkins-ci, readme-evaluator, on-call-engineer on the release candidate's image (skopeo copy + kind load);
-#   there is no --mode option. The previous release is the newest plain vX.Y.Z tag of --repo's git tags (sorted by version; a tag with a suffix or without the v is
-#   ignored); a --repo that is no git repository or holds no such tag is refused (exit 2, nothing started, one log line).
+#   PERSONA TESTS RUN ONLY AT CODE PROMOTION, NEVER ON A TIMER (owner decision; the weekly run is deleted): the driver
+#   runs the four personas gradle-platform-engineer, maven-jenkins-ci, readme-evaluator, on-call-engineer on the release
+#   candidate's image (skopeo copy + kind load); there is no --mode option. The previous release is the required option
+#   --previous TAG (a plain vX.Y.Z; else exit 2, nothing started, one log line); no git tag and no gh call is used.
 #   The model variable is required (a missing one is a refused configuration, exit 2).
 #   env PERSONA_UAT_MODEL (required), PERSONA_UAT_TOKEN_BUDGET (default 400000)
 #   RESULTS STAY PRIVATE (amendment 0215): the driver makes NO gh call and opens NO issue (there is no --gh and no --publish); its stdout and stderr are ONLY one
@@ -43,7 +43,7 @@
 #       (or -f FILE; JSON or YAML; valid apiVersions; no --dry-run), mints a short-lived token with `kubectl create token ... --duration D`
 #       (Go duration, 1h <= D <= 24h; the fake prints a JWT whose exp the test checks) and hands the persona a kubeconfig of that ServiceAccount
 #       (namespace persona, EXACTLY the minted token, no client certificate or key). The cluster is deleted (`kind delete cluster --name <same>`)
-#       when the persona is done, whatever the outcome; the kind API port is whatever kind chose (the admin kubeconfig's server: the tests vary it).
+#       when the persona is done, whatever the outcome; the kind API port is whatever kind chose (the tests vary it).
 #       The fake kubectl accepts ONLY apply -f, create token, get, wait, version, cluster-info (an imperative `create clusterrolebinding` or
 #       `create rolebinding` is refused and the test proves it), validates manifests like the API server (a ServiceAccount subject has an EMPTY apiGroup,
 #       roleRef kind/name/apiGroup, apiVersion/kind pairs) and answers the persona's own token only while the cluster exists: the stub persona uses its
@@ -63,10 +63,10 @@
 #       started with exactly that argument vector. Both are reached over http://127.0.0.1:<port> by the persona's shell tool. The kind node image
 #       is never run through docker by the driver. The sandbox directories are mode 0777 (the tool images run as other non-root uids and must be
 #       able to create files); the docs files stay 0644 (read-only for others).
-#   (3) each report lists the hosts the network capture OBSERVED on the persona's own network (see the capture sections), less the hosts of the public docs the
-#       persona was given (README.md and docs/*.md: the URLs' host names), the endpoint, and its own network members. The list is information only: it never changes a
-#       verdict, and it sits INSIDE the encrypted report (the public log never shows a host). Public-docs-only is claimed as the AC now words it: told to use only the
-#       public docs and the endpoint, a sandbox holding only the public docs, every other host flagged, nothing blocked beyond the existing fences.
+#   (3) each report lists the hosts the network capture OBSERVED on the persona's own network, less the hosts of the
+#       public docs it was given, the endpoint and its own network members. Information only: never changes a verdict,
+#       and it sits INSIDE the encrypted report (the public log shows no host). Public-docs-only: told to use only
+#       the public docs and the endpoint, a sandbox of only the public docs, other hosts flagged, nothing blocked.
 #   (5) container lifecycle: every shell-action container the AGENT starts carries `--label persona-uat=<uuid>` (one fresh uuid per persona,
 #       handed to the agent as `--label persona-uat=<uuid>`); containers are daemon-managed, so killing the docker client does not stop them. The agent
 #       removes by label what a shell timeout left, and the DRIVER sweeps by label (`docker ps -aq --filter label=persona-uat=<uuid>`, then
@@ -89,7 +89,7 @@
 #   PROOF RULE (advisor 0250, replacing the 0207 friction-only rule): a persona with NO proof of exercising the RC image is BLOCKING whatever else it reported (friction stays
 #       informational; "did not exercise the image" blocks that persona). Proof = the counted-request delta (after -
 #       before > 0). Cases: proof2, proofreset.
-#   LIMITATION (stated, AC5): the capture covers the persona's own command containers, not Jenkins or kind workloads in their own namespaces.
+#   LIMITATION (stated, AC5): the capture covers the persona's own command containers, not Jenkins or kind workloads.
 #   Model identities are job SECRETS (masked by GitHub in every log, step headers included): the wiring test pins where they may appear; the log cases here pin that the driver never prints them.
 #   (6) round 3 additions to the contract: the BEFORE-scrape continuity rule: a before-scrape that fails, or holds no positive total after an earlier
 #       persona's scrape had one (a restarted server, a broken exporter), makes the persona blocking, even with a fine after-scrape (the first persona
@@ -115,7 +115,7 @@ SEG_SHARDS=3
 # Each shard's pass count from a run of it (shard 1 passes 177 cases, shard 2 136, shard 3 393). The gate checks
 # them: a case skipped, run twice, moved out of its section or made by another shard fails the step. Adding or removing
 # a case changes a shard's number, the gate names it, and this line is updated with the case.
-SEG_CASES="177 136 393"
+SEG_CASES="177 136 398"
 SEG_DEADLINE=${PERSONA_UAT_SHARD_DEADLINE:-3000}   # seconds one shard may run; a hung shard is killed (its whole process group) and counts as failed (exit 124)
 # SHARDS. Run plain, this script runs the driver suite as SEG_SHARDS shards at once (PERSONA_UAT_SHARD=I/N each, below), prints their outputs one after the other and
 # fails unless every shard passed and the shards together ran every section of this file exactly once (the gate). PERSONA_UAT_SHARD=I/N runs one shard;
@@ -294,8 +294,6 @@ echo "SECRET-ROOT-FILE"     >"$repo/RELEASING.md"
 echo "SECRET-DOTFILE"      >"$repo/docs/.hidden.md"
 echo '{"SECRET-JSON":1}'   >"$repo/docs/grafana-dashboard.json"
 ln -s ../internal/x.go "$repo/docs/leak.md"
-mkgit() { local d=$1 t; shift; git -C "$d" init -q; GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.org GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.org git -C "$d" commit -q --allow-empty -m x; for t in "$@"; do git -C "$d" tag "$t"; done; }
-mkgit "$repo" v1.4.7 v1.4.10 v1.5.0-g1a2b3c v1.5.0-rc1 1.9.9 v1.4.10-x
 IMG="ghcr.io/example/cache@sha256:$(printf 'a%.0s' $(seq 64))"
 IMG2="ghcr.io/example/cache@sha256:$(printf 'b%.0s' $(seq 64))"
 JEN="docker.io/jenkins/jenkins@sha256:$(printf '1%.0s' $(seq 64))"
@@ -312,7 +310,7 @@ cat >"$work/tools.json" <<EOF
 EOF
 TOOLKEYS="capture cosign gitlab-runner gradle jenkins kind kubectl maven shell"
 PERSONAS="gradle-platform-engineer maven-jenkins-ci readme-evaluator on-call-engineer"
-PREV=v1.4.10       # the newest plain vX.Y.Z tag of the fixture repo (v1.4.7 is older by version, newer by text)
+PREV=v1.4.10
 
 # The stub agent: one request as JSON on stdin, one JSON answer on stdout. It records everything it was given.
 cat >"$work/stub.py" <<'PY'
@@ -545,9 +543,10 @@ if [ "$1" = run ] && [ "$2" = -d ] && [[ "$*" =~ -p\ 127\.0\.0\.1:([0-9]+):8080\
   python3 -c "import sys,urllib.request;urllib.request.urlopen('http://127.0.0.1:18080/__spawn?port='+sys.argv[1],timeout=10).read()" "${BASH_REMATCH[1]}"
   mkdir -p "$CASEDIR/imgs"; echo "${BASH_REMATCH[1]}" >"$CASEDIR/imgs/cid-$(( $(grep -c '^run -d ' "$DOCKER_LOG") ))"
 fi
-# DOCKER_IMAGE_STOPS_AFTER_TOOLS: once the runner container was started, the image under test reads as stopped (the next `inspect` of it says false)
+# DOCKER_IMAGE_STOPS_AFTER_TOOLS: after the runner container started, the image under test reads as stopped
 if [ "$1" = run ] && [[ "$*" == *"gitlab-runner@sha256"* ]]; then touch "$CASEDIR/tools-up"; fi
-if [ "$1" = inspect ] && [ -n "${DOCKER_IMAGE_STOPS_AFTER_TOOLS:-}" ] && [ -e "$CASEDIR/tools-up" ] && [ -e "$CASEDIR/imgs/${*: -1}" ]; then echo false; exit 0; fi
+if [ "$1" = inspect ] && [ -n "${DOCKER_IMAGE_STOPS_AFTER_TOOLS:-}" ] && [ -e "$CASEDIR/tools-up" ] \
+   && [ -e "$CASEDIR/imgs/${*: -1}" ]; then echo false; exit 0; fi
 # injected TEARDOWN failures: from the n-th `ps` (DOCKER_PS_FAIL_AT) or the n-th `rm` (DOCKER_RM_FAIL_AT) on, the daemon is unreachable (exit 1)
 if [ "$1" = ps ] && [ -n "${DOCKER_PS_FAIL_AT:-}" ]; then
   n=$(( $(cat "$CASEDIR/ps.count" 2>/dev/null || echo 0) + 1 )); echo "$n" >"$CASEDIR/ps.count"
@@ -1199,7 +1198,7 @@ class H(BaseHTTPRequestHandler):
                 if srv_ is not None:
                     threading.Thread(target=lambda: (srv_.shutdown(), srv_.server_close()), daemon=True).start()
                 return self.reply(200, "ok")
-            if u.path == "/__hold":        # a request still IN FLIGHT server-side for s seconds, then it is counted (after the handler returns)
+            if u.path == "/__hold":  # a request IN FLIGHT server-side for s seconds, then counted
                 secs, who_, epoch = float(q["s"][0]), q.get("who", ["HELD"])[0], S["epoch"]
                 def held():
                     time.sleep(secs)
@@ -1370,7 +1369,14 @@ run() {
   mkdir -p "$work/plain" "$work/$name" "$work/$name/tmp"; : >"$work/$name/summary.md"; echo "$plan" >"$work/$name/plan.json"; : >"$work/$name/log"; : >"$work/$name/docker.log"; : >"$work/$name/gh.log"
   # the stub's failure switches are baked into the case's own docker script (the driver passes the docker client only its allowlisted DOCKER_* variables)
   sed "s#__LOG__#$work/$name/docker.log#" "$work/docker.tmpl" >"$work/$name/docker"; chmod +x "$work/$name/docker"
-  { echo "DOCKER_FAIL_MATCH=$(printf %q "${DOCKER_FAIL_MATCH:-}"); DOCKER_INSPECT_FALSE=$(printf %q "${DOCKER_INSPECT_FALSE:-}"); DOCKER_NOISE=$(printf %q "${DOCKER_NOISE:-}"); DOCKER_RUNNER_DEAD=$(printf %q "${DOCKER_RUNNER_DEAD:-}"); DOCKER_IMAGE_DEAD=$(printf %q "${DOCKER_IMAGE_DEAD:-}"); DOCKER_PS_FAIL_AT=$(printf %q "${DOCKER_PS_FAIL_AT:-}"); DOCKER_RM_FAIL_AT=$(printf %q "${DOCKER_RM_FAIL_AT:-}"); DOCKER_IMAGE_STOPS_AFTER_TOOLS=$(printf %q "${DOCKER_IMAGE_STOPS_AFTER_TOOLS:-}")"; } >"$work/$name/docker.env"
+  { echo "DOCKER_FAIL_MATCH=$(printf %q "${DOCKER_FAIL_MATCH:-}");
+    DOCKER_INSPECT_FALSE=$(printf %q "${DOCKER_INSPECT_FALSE:-}");
+    DOCKER_NOISE=$(printf %q "${DOCKER_NOISE:-}");
+    DOCKER_RUNNER_DEAD=$(printf %q "${DOCKER_RUNNER_DEAD:-}");
+    DOCKER_IMAGE_DEAD=$(printf %q "${DOCKER_IMAGE_DEAD:-}");
+    DOCKER_PS_FAIL_AT=$(printf %q "${DOCKER_PS_FAIL_AT:-}");
+    DOCKER_RM_FAIL_AT=$(printf %q "${DOCKER_RM_FAIL_AT:-}");
+    DOCKER_IMAGE_STOPS_AFTER_TOOLS=$(printf %q "${DOCKER_IMAGE_STOPS_AFTER_TOOLS:-}")"; } >"$work/$name/docker.env"
   mkhost "$work/$name"
   rm -f "$work/$name/srv.log"; srvctl __case dir "$work/$name"
   sed -i.bak "2i\\
@@ -1380,6 +1386,7 @@ run() {
   local tw=(); [ -n "${RUN_TIMEOUT:-}" ] && tw=(perl -e 'alarm shift; exec @ARGV' "$RUN_TIMEOUT")
   # the counter's settle window is 3.0s of quiet with a 20s ceiling by DEFAULT; the cases use shorter ones (SETTLE_QUIET, SETTLE_MAX) except where SETTLE_DEFAULT=1 (the stated bounds)
   local sflags=(--settle-quiet "${SETTLE_QUIET:-0.8}" --settle-max "${SETTLE_MAX:-8}"); [ -z "${SETTLE_DEFAULT:-}" ] || sflags=()
+  local pflags=(--previous "${PREVIOUS-$PREV}"); [ -z "${NO_PREVIOUS:-}" ] || pflags=()
   local t_start=$SECONDS
   env -u PERSONA_UAT_TOKEN_BUDGET TMPDIR="$work/$name/tmp" GITHUB_STEP_SUMMARY="$work/$name/summary.md" GITHUB_RUN_ID=4242 GITHUB_REPOSITORY=own/cache \
       GITHUB_TOKEN=SECRET-GH-TOKEN GH_TOKEN=SECRET-GH2 AWS_SECRET_ACCESS_KEY=SECRET-AWS-KEY REPO_CHECKOUT="$repo" \
@@ -1388,9 +1395,13 @@ run() {
       ANTHROPIC_FEDERATION_RULE_ID=f1 ANTHROPIC_ORGANIZATION_ID=o1 ANTHROPIC_SERVICE_ACCOUNT_ID=s1 ANTHROPIC_WORKSPACE_ID=w1 \
       GITHUB_SERVER_URL=https://github.com RUNNER_TEMP=/r ACTIONS_CACHE_URL=http://c.invalid GH_ENTERPRISE_TOKEN=SECRET-GHE \
       PERSONA_UAT_MODEL=MODEL-DEFAULT-X PATH="$work/$name/hostbin:$PATH" "$@" \
-      ${tw[@]+"${tw[@]}"} bash -c '[ -z "$RUN_UNSET" ] || unset "$RUN_UNSET"; cd "$1" && shift && exec "$@"' _ "$work/plain" python3 "$driver" --image "${IMAGE:-$IMG}" --repo "${REPO:-$repo}" --out "$work/$name/out" \
+      ${tw[@]+"${tw[@]}"} bash -c '[ -z "$RUN_UNSET" ] || unset "$RUN_UNSET"; cd "$1" && shift && exec "$@"' \
+        _ "$work/plain" \
+        python3 "$driver" --image "${IMAGE:-$IMG}" --repo "${REPO:-$repo}" --out "$work/$name/out" \
         --tools "${TOOLS:-$work/tools.json}" --docker "$work/$name/docker" --recipient "${RECIPIENT:-$work/test.pem}" --port "${PORT:-18080}" --ready-timeout "${READY_TIMEOUT:-5}" \
-        --agent "python3 $work/stub.py $work/$name" ${AGENT_TIMEOUT:+--agent-timeout $AGENT_TIMEOUT} ${sflags[@]+"${sflags[@]}"} ${JOB_BUDGET:+--job-budget $JOB_BUDGET} ${MIN_PERSONA:+--min-persona-seconds $MIN_PERSONA} >"$work/$name/stdout" 2>"$work/$name/stderr" || rc=$?
+        --agent "python3 $work/stub.py $work/$name" ${AGENT_TIMEOUT:+--agent-timeout $AGENT_TIMEOUT} \
+        ${sflags[@]+"${sflags[@]}"} ${pflags[@]+"${pflags[@]}"} ${JOB_BUDGET:+--job-budget $JOB_BUDGET} \
+        ${MIN_PERSONA:+--min-persona-seconds $MIN_PERSONA} >"$work/$name/stdout" 2>"$work/$name/stderr" || rc=$?
   RUNSECS=$((SECONDS - t_start))
   srvctl __case dir ""
   decout "$name"
@@ -1413,7 +1424,8 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 assert sorted(r["persona"] for r in rows) == sorted(sys.argv[2].split()), [r["persona"] for r in rows]
 PY
-# --- 0486 (advisor Oct 17; amended for REQ-UAT-001-AC1): a release candidate is exercised before anything is signed or published, so rc runs the FOUR personas whose job can
+# --- 0486 (advisor Oct 17; amended for REQ-UAT-001-AC1): a release candidate is exercised before anything is signed
+# or published, so rc runs the FOUR personas whose job can
 # be done against an unsigned, unpublished candidate (the Gradle platform engineer, the Maven CI user on Jenkins, the README evaluator and the on-call engineer, whose cluster gets the rc image
 # by `skopeo copy` + `kind load`); the compliance reviewer is gone (it needed a signed, published release); persona
 # runs happen at code promotion only (never on a timer: there is no weekly run); one fixed list in the driver, no flag
@@ -1642,7 +1654,9 @@ for ref, want in ((jen, ("18081", "8080")), (glr, ("18082", "9252"))):
 assert maps[img][1] == "8080" and 1024 <= int(maps[img][0]) <= 65535 and maps[img][0] not in ("8080", "18080"), ("the image container publishes container port 8080 on a free high host port", maps[img])
 assert envs == {jen: ["JAVA_OPTS=-Djenkins.install.runSetupWizard=false"]}, ("Jenkins' only environment value is the fixed one that switches the setup wizard off", envs)
 PY
-CASE="the docker run argument lists the driver builds are exactly these, byte for byte and in this order (holder, image under test, Jenkins, runner, capture sidecar, root cleanup per persona), with the sandbox, the network name, the label and the image's host port as the only values that vary"
+CASE="the docker run argument lists the driver builds are exactly these, byte for byte and in this order (holder, "\
+"image under test, Jenkins, runner, capture sidecar, root cleanup per persona), with the sandbox, the network name, "\
+"the label and the image's host port as the only values that vary"
 check python3 - "$work/clean/docker.log" "$IMG" "$JEN" "$GLR" "$SHL" "$NSH" <<'PY'
 import re, sys
 img, jen, glr, shl, nsh = sys.argv[2:7]
@@ -1651,18 +1665,26 @@ def norm(l):
     l = re.sub(r"persona-uat-[0-9a-f]{8}", "NET", l)
     l = re.sub(r"-v \S+:/work", "-v SANDBOX:/work", l)
     return re.sub(r"alias endpoint -p 127\.0\.0\.1:\d+:8080", "alias endpoint -p 127.0.0.1:PORT:8080", l)
-HOLDER = "run -d --name NET-holder --network NET --cap-drop ALL --read-only --security-opt no-new-privileges --entrypoint /bin/sleep %s 86400" % shl
+HOLDER = ("run -d --name NET-holder --network NET --cap-drop ALL --read-only --security-opt no-new-privileges "
+          "--entrypoint /bin/sleep %s 86400") % shl
 IMAGE = "run -d --network NET --network-alias endpoint -p 127.0.0.1:PORT:8080 %s" % img
-JENKINS = "run -d --network NET --network-alias jenkins -e JAVA_OPTS=-Djenkins.install.runSetupWizard=false -p 127.0.0.1:18081:8080 %s" % jen
-RUNNER = "run -d --network NET --network-alias gitlab-runner -p 127.0.0.1:18082:9252 %s run --listen-address=0.0.0.0:9252" % glr
-CAPTURE = ("run -d --network container:NET-holder --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID --read-only --security-opt no-new-privileges "
-           "--entrypoint /usr/bin/tcpdump %s -i any -Q out -nn -l -tt -U -s 1500 -Z root ip6 or udp or icmp or (tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn)" % nsh)
-CLEAN = "run --rm --network none --user 0:0 --label persona-uat=LABEL -v SANDBOX:/work -w /work %s sh -c rm -rf /work/* /work/.[!.]* /work/..?*" % shl
-want = [HOLDER, IMAGE, CAPTURE, CLEAN, HOLDER, IMAGE, JENKINS, RUNNER, CAPTURE, CLEAN, HOLDER, IMAGE, CAPTURE, CLEAN, HOLDER, IMAGE, CAPTURE, CLEAN]
+JENKINS = ("run -d --network NET --network-alias jenkins -e JAVA_OPTS=-Djenkins.install.runSetupWizard=false "
+           "-p 127.0.0.1:18081:8080 %s") % jen
+RUNNER = ("run -d --network NET --network-alias gitlab-runner -p 127.0.0.1:18082:9252 "
+          "%s run --listen-address=0.0.0.0:9252") % glr
+CAPTURE = ("run -d --network container:NET-holder --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID "
+           "--read-only --security-opt no-new-privileges "
+           "--entrypoint /usr/bin/tcpdump %s -i any -Q out -nn -l -tt -U -s 1500 -Z root "
+           "ip6 or udp or icmp or (tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn)" % nsh)
+CLEAN = ("run --rm --network none --user 0:0 --label persona-uat=LABEL -v SANDBOX:/work -w /work "
+         "%s sh -c rm -rf /work/* /work/.[!.]* /work/..?*") % shl
+want = [HOLDER, IMAGE, CAPTURE, CLEAN, HOLDER, IMAGE, JENKINS, RUNNER, CAPTURE, CLEAN,
+        HOLDER, IMAGE, CAPTURE, CLEAN, HOLDER, IMAGE, CAPTURE, CLEAN]
 got = [norm(l.rstrip("\n")) for l in open(sys.argv[1]) if l.startswith("run ")]
 assert got == want, [(a, b) for a, b in zip(got, want) if a != b][:2] or (len(got), len(want))
 PY
-CASE="no run call of the driver passes an environment variable, a mount or a file that carries a job credential: no ANTHROPIC, TOKEN, AWS_, GITHUB, ACTIONS or SECRET name, no --env-file, no identity token file path"
+CASE="no run call of the driver passes an environment variable, a mount or a file that carries a job credential: no "\
+"ANTHROPIC, TOKEN, AWS_, GITHUB, ACTIONS or SECRET name, no --env-file, no identity token file path"
 check python3 - "$work/clean/docker.log" "$work/idtok.file" <<'PY'
 import re, sys
 n = 0
@@ -1674,8 +1696,10 @@ for path in sys.argv[1:-1]:
         assert not re.search(r"ANTHROPIC|TOKEN|AWS_|GITHUB|ACTIONS|SECRET|--env-file|identity", l, re.I), (path, l)
         assert sys.argv[-1] not in l and "idfile" not in l, (path, l)
         t = l.split()
-        assert [t[i + 1] for i, x in enumerate(t[:-1]) if x == "-e"] in ([], ["JAVA_OPTS=-Djenkins.install.runSetupWizard=false"]), (path, l)
-        assert [x for x in t if x in ("-v", "--mount", "--volume")] in ([], ["-v"]) and (" -v " not in l or "--user 0:0" in l), (path, l)
+        assert [t[i + 1] for i, x in enumerate(t[:-1]) if x == "-e"] in (
+            [], ["JAVA_OPTS=-Djenkins.install.runSetupWizard=false"]), (path, l)
+        assert ([x for x in t if x in ("-v", "--mount", "--volume")] in ([], ["-v"])
+                and (" -v " not in l or "--user 0:0" in l)), (path, l)
 assert n >= 18, n
 PY
 for key in $TOOLKEYS; do
@@ -1713,13 +1737,19 @@ for badref in "ghcr.io/example/cache@sha256:abc" "ghcr.io/example/cache@sha256:$
   check test "$rc" -eq 2 -a ! -s "$work/badimg/docker.log" -a ! -s "$work/badimg/log"
 done
 unset TOOLS IMAGE
-mkdir -p "$work/nogit" "$work/decoys"; echo "# nogit" >"$work/nogit/README.md"; echo "# decoys" >"$work/decoys/README.md"
-mkgit "$work/decoys" v1.5.0-g1a2b3c v1.5.0-rc1 1.9.9 v1.4.10-x
-for rr in nogit decoys; do
-  CASE="a --repo that gives no previous release ($rr: $([ $rr = nogit ] && echo 'not a git repository' || echo 'only tags that are not plain vX.Y.Z')) is refused: exit 2, no docker call, no agent, one log line"
-  REPO="$work/$rr" run "norel-$rr" '{}'
-  check test "$rc" -eq 2 -a ! -s "$work/norel-$rr/docker.log" -a ! -s "$work/norel-$rr/log" -a "$(grep -c . "$work/norel-$rr/stderr")" -eq 1
+CASE="a missing --previous is refused: exit 2, no docker call, no agent, one log line"
+NO_PREVIOUS=1 run noprev '{}'
+check test "$rc" -eq 2 -a ! -s "$work/noprev/docker.log" -a ! -s "$work/noprev/log" \
+  -a "$(grep -c . "$work/noprev/stderr")" -eq 1
+for bad in v1.5.0-rc1 1.4.7 "" v1.4 v1.4.7x; do
+  CASE="--previous '$bad' is not a plain vX.Y.Z release: exit 2, no docker call, no agent, one log line"
+  PREVIOUS="$bad" run "badprev-${bad:-empty}" '{}'
+  check test "$rc" -eq 2 -a ! -s "$work/badprev-${bad:-empty}/docker.log" -a ! -s "$work/badprev-${bad:-empty}/log" \
+    -a "$(grep -c . "$work/badprev-${bad:-empty}/stderr")" -eq 1
 done
+CASE="--previous v1.4.7 is accepted: the run starts"
+PREVIOUS=v1.4.7 run goodprev '{}'
+check test -s "$work/goodprev/log" -a -s "$work/goodprev/docker.log"
 
 seg_begin 4
 seg_on
@@ -1920,14 +1950,19 @@ blobs += [open(f, errors="replace").read() for f in glob.glob(d + "/out/*") + gl
 for b in blobs:
     assert arc not in b and "RC-IMAGE-ARCHIVE-BYTES" not in b, b[:200]
 PY
-CASE="rc: the on-call engineer's instructions are the rc text: the cluster is empty of the product, install the published previous release (ghcr.io/fosterstack/cache:<tag>, which the cluster can pull) following the documentation, upgrade to the release candidate image <REPO>:rc (named exactly, imagePullPolicy IfNotPresent, the cluster cannot pull it), roll back to that release, find and read logs, then the usual classification text, in that order"
+CASE="rc: the on-call engineer's instructions are the rc text: the cluster is empty of the product, install the "\
+"published previous release (ghcr.io/fosterstack/cache:<tag>, which the cluster can pull) following the "\
+"documentation, upgrade to the release candidate image <REPO>:rc (named exactly, imagePullPolicy IfNotPresent, the "\
+"cluster cannot pull it), roll back to that release, find and read logs, then the usual classification text, in "\
+"that order"
 check python3 - "$work/rc3" "$IMG" "$PREV" <<'PY'
 import json, re, sys
 rc = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
 ref = sys.argv[2].split("@sha256:")[0] + ":rc"
 prev = sys.argv[3].lower()
 t = rc["on-call-engineer"]; low = t.lower()
-for w in ("empty", "install", prev, "ghcr.io/fosterstack/cache:" + prev, "upgrade", "release candidate", ref.lower(), "imagepullpolicy", "ifnotpresent", "cannot pull", "logs"):
+for w in ("empty", "install", prev, "ghcr.io/fosterstack/cache:" + prev, "upgrade", "release candidate", ref.lower(),
+          "imagepullpolicy", "ifnotpresent", "cannot pull", "logs"):
     assert w in low, (w, t)
 assert "latest published release" not in low, ("the instruction still names the latest published release", t)
 assert "roll back" in low or "rollback" in low, ("no rollback to the previous release", t)
@@ -1944,7 +1979,10 @@ for w in ("broken behavior", "info", "as written"):
     assert w in low, w
 assert "these tools are not in the sandbox: gh, docker, jq" in low and "report each as info, not as a break" in low, low[-700:]
 PY
-CASE="rc: the on-call instruction matches what the cluster holds: the driver applied only Namespace, ServiceAccount, Role and RoleBinding (no workload) and ran no kubectl run/create/apply of a workload, so the instruction tells the persona to install the previous release itself, claims nothing is already running, and names no image but <REPO>:rc and ghcr.io/fosterstack/cache:<previous release>"
+CASE="rc: the on-call instruction matches what the cluster holds: the driver applied only Namespace, "\
+"ServiceAccount, Role and RoleBinding (no workload) and ran no kubectl run/create/apply of a workload, so the "\
+"instruction tells the persona to install the previous release itself, claims nothing is already running, and names "\
+"no image but <REPO>:rc and ghcr.io/fosterstack/cache:<previous release>"
 check python3 - "$work/rc3" "$work" "$IMG" "$PREV" <<'PY'
 import json, re, sys
 sys.path.insert(0, sys.argv[2]); import kh
@@ -1960,7 +1998,8 @@ for r in kh.kubectl(d):
 ref = sys.argv[3].split("@sha256:")[0] + ":rc"
 t = [json.loads(l) for l in open(d + "/log") if json.loads(l)["persona"] == "on-call-engineer"][0]["request"]["instructions"]
 low = t.lower()
-assert "install" in low and sys.argv[4].lower() in low and "empty" in low, ("the cluster holds no workload, so the persona must install the previous release itself", t)
+assert "install" in low and sys.argv[4].lower() in low and "empty" in low, \
+    ("the cluster holds no workload, so the persona must install the previous release itself", t)
 assert not re.search(r"\b(?:is|are|was|already|currently|now)\s+running\b|running the latest|latest published", low), ("the instruction claims a release is running", t)
 imgs = set(re.findall(r"[a-z0-9][a-z0-9.-]*(?::[0-9]+)?/[a-z0-9._/-]+:[A-Za-z0-9._-]+", t))
 assert imgs == {ref, "ghcr.io/fosterstack/cache:" + sys.argv[4]}, imgs
@@ -1979,7 +2018,11 @@ for p, t in rc.items():
         continue
     assert ref.lower() not in t.lower() and "release candidate image" not in t.lower(), p
 PY
-CASE="rc: the on-call engineer's text sends it, first (before the install, the upgrade and the rollback), to the product's running endpoint (the one on its 'Endpoint:' line): two requests the request counter counts, a PUT of a small test blob (curl -X PUT) to a cache path and a GET of the same path, report the answers; /healthz is no longer an instruction (at most named in the why-sentence); says this endpoint runs the same release candidate image outside the cluster; the other personas' texts are unchanged"
+CASE="rc: the on-call engineer's text sends it, first (before the install, the upgrade and the rollback), to the "\
+"product's running endpoint (the one on its 'Endpoint:' line): two requests the request counter counts, a PUT of a "\
+"small test blob (curl -X PUT) to a cache path and a GET of the same path, report the answers; /healthz is no "\
+"longer an instruction (at most named in the why-sentence); says this endpoint runs the same release candidate "\
+"image outside the cluster; the other personas' texts are unchanged"
 check python3 - "$work/rc3" "$driver" "$PREV" <<'PY'
 import importlib.util, json, sys
 rc = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
@@ -1998,14 +2041,16 @@ assert t.count("/healthz") <= 1, t
 if "/healthz" in t:                           # only in the why-sentence, never an instruction to curl it
     assert "curl /healthz" not in low and "curl the /healthz" not in low and "curl its /healthz" not in low, t
     assert "not count" in low or "never count" in low or "does not" in low or "not counted" in low, t
-for w in ("and find and read the logs that show what the upgrade and the rollback did, and report what they say.", "install", sys.argv[3].lower(), "imagepullpolicy"):
+for w in ("and find and read the logs that show what the upgrade and the rollback did, and report what they say.",
+          "install", sys.argv[3].lower(), "imagepullpolicy"):
     assert w in low, w
 for p, tt in rc.items():                      # the others are exactly their own text plus the classification text
     if p != "on-call-engineer":
         assert tt.startswith(m.INSTRUCTIONS[p] + " "), p
         assert "healthz" not in tt.lower() and "outside the cluster" not in tt.lower(), p
 PY
-CASE="rc: the on-call engineer's text says a foreground 'kubectl logs -f' never returns while the pod runs (read logs with a bounded command such as --tail or --since instead) and that kubectl needs '--kubeconfig kubeconfig'"
+CASE="rc: the on-call engineer's text says a foreground 'kubectl logs -f' never returns while the pod runs (read "\
+"logs with a bounded command such as --tail or --since instead) and that kubectl needs '--kubeconfig kubeconfig'"
 check python3 - "$work/rc3" "$driver" <<'PY'
 import importlib.util, json, sys
 rc = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
@@ -2015,16 +2060,25 @@ for w in ("--kubeconfig kubeconfig", "logs -f", "--tail"):
     assert w in low, (w, rc["on-call-engineer"])
 assert "never returns" in low or "does not return" in low or "never return" in low, rc["on-call-engineer"]
 PY
-CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (<the previous release the driver was given>)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is judged as written: if it fails, that is info (information only), unless the failure is broken product behavior as listed below, which is blocking.'; it is still introduced as friction, not as blocking"
+CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not "\
+"published yet: releases/latest and release-tag URLs resolve to the previous release (<the previous release the "\
+"driver was given>)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is "\
+"judged as written: if it fails, that is info (information only), unless the failure is broken product behavior as "\
+"listed below, which is blocking.'; it is still introduced as friction, not as blocking"
 check python3 - "$work/rc3" "$PREV" <<'PY'
 import json, sys
 rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
-E = "(e) the release under test is not published yet: releases/latest and release-tag URLs resolve to the previous release (%s)" % sys.argv[2]
+E = ("(e) the release under test is not published yet: "
+     "releases/latest and release-tag URLs resolve to the previous release (%s)") % sys.argv[2]
 END = ". A step that can run in the sandbox is judged as written: if it fails, that is info (information only), unless the failure is broken product behavior as listed below, which is a break. "
-ABCD = ("(a) each command runs in its own disposable container, so a foreground `kubectl port-forward` followed by commands 'in another terminal' cannot be held across actions",
-        "(b) there is no pre-seeded Jenkins job or credentials and no GitLab server or runner registration (the GitLab runner container exposes its metrics endpoint only)",
+ABCD = ("(a) each command runs in its own disposable container, "
+        "so a foreground `kubectl port-forward` followed by commands 'in another terminal' "
+        "cannot be held across actions",
+        "(b) there is no pre-seeded Jenkins job or credentials and no GitLab server or runner registration "
+        "(the GitLab runner container exposes its metrics endpoint only)",
         "(c) these tools are not in the sandbox: gh, docker, jq (and kubectl exec is not permitted)",
-        "(d) the provenance step that needs GitHub's attestation store (`gh attestation verify`) cannot run in the sandbox")
+        "(d) the provenance step that needs GitHub's attestation store "
+        "(`gh attestation verify`) cannot run in the sandbox")
 assert len(rows) == 4, list(rows)
 for t in rows.values():
     assert t.count(E) == 1, t
@@ -2034,9 +2088,14 @@ for t in rows.values():
     for lim in ABCD:
         assert lim in t, lim
 PY
-mkdir -p "$work/prevrepo"; echo "# prevrepo" >"$work/prevrepo/README.md"; mkgit "$work/prevrepo" v9.8.6 v9.8.7 v9.9.0-g1a2b3c v9.9.0-rc1 v0.2.2-x 10.0.0
-REPO="$work/prevrepo" run prevrel '{}'
-CASE="previous release: the newest plain vX.Y.Z tag of the repository (v9.8.7) is named in the on-call persona's install step, in its rollback step and in the 'latest' sentence of every persona's text, and no other release number (0.2.2) is left anywhere in a request"
+mkdir -p "$work/prevrepo"; echo "# prevrepo" >"$work/prevrepo/README.md"; git -C "$work/prevrepo" init -q
+GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.org GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.org \
+  git -C "$work/prevrepo" commit -q --allow-empty -m x
+git -C "$work/prevrepo" tag v9.9.0
+PREVIOUS=v9.8.7 REPO="$work/prevrepo" run prevrel '{}'
+CASE="previous release: the value of --previous (v9.8.7), even when --repo holds a newer git tag (v9.9.0), "\
+"is named in the on-call persona's install step, in its rollback step and in the 'latest' sentence "\
+"of every persona's text, and no other release number (9.9.0) is left anywhere in a request"
 check python3 - "$work/prevrel" <<'PY'
 import json, sys
 rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
@@ -2044,7 +2103,7 @@ P = "v9.8.7"
 LATEST = "releases/latest and release-tag URLs resolve to the previous release (%s)" % P
 assert len(rows) == 4, list(rows)
 for p, t in rows.items():
-    assert "0.2.2" not in t, (p, "the old release is still written in the text")
+    assert "9.9.0" not in t, (p, "the newer git tag is written in the text")
     assert t.count(LATEST) == 1, (p, t)
 t = rows["on-call-engineer"]
 low = t.lower()
@@ -2053,7 +2112,8 @@ i_logs = low.index("find and read the logs")
 i_inst, i_up = low.index("install"), low.index("upgrade")
 i_rb = max(low.rfind("roll back", 0, i_logs), low.rfind("rollback", 0, i_logs))
 assert i_inst < t.index(P) and i_inst < i_up < i_rb < i_logs, t
-assert t.index(P) < i_up and t.rfind(P, 0, i_logs) > i_rb, ("the install step names it first, the rollback step names it again", t)
+assert t.index(P) < i_up and t.rfind(P, 0, i_logs) > i_rb, \
+    ("the install step names it first, the rollback step names it again", t)
 assert t.count(P) >= 3, ("install step, rollback step and the latest sentence", t.count(P))
 PY
 CASE="docs are information only (owner, Dec 1-2): every persona's prompt and CLASSIFY list as breaks ONLY broken product behavior (the server exits or restarts, a request hangs, a 5xx answer, a GET returns other bytes than stored, stored data lost after a clean restart, a request served without valid credentials while auth is on, secrets or another key's data exposed), that a documented step failing as written and anything about wording, docs, links or friction is information only, that a documented step failing because of one of those broken behaviors is still a break (the documented-step rule never overrides the list, in the environment limits and in CLASSIFY), that breaks quote the commands and output; the old doc-step-blocks wording is gone"
@@ -2423,16 +2483,23 @@ CASE="teardown: a daemon-managed container the persona left behind and 'docker r
 check tdcheck tdrmd 0 1
 for f in "${work:?}/containers"/*; do [ -e "$f" ] || continue; kill -9 "$(sed -n 2p "$f")" 2>/dev/null || true; rm -f "$f"; done      # the survivor the fake daemon could not remove
 DOCKER_IMAGE_STOPS_AFTER_TOOLS=1 DOCKER_RM_FAIL_AT=2 run tdearly '{}'
-CASE="teardown (early exit): the Maven persona's image under test stops after its tools started, and the removal of its tool containers then fails (docker rm unreachable): the persona did not run, the failed removal counts as a failed teardown, so the two personas after it read teardown failed, no agent runs for them, nothing new is started and the run fails"
+CASE="teardown (early exit): the Maven persona's image under test stops after its tools started, and the removal of "\
+"its tool containers then fails (docker rm unreachable): the persona did not run, the failed removal counts as a "\
+"failed teardown, so the two personas after it read teardown failed, no agent runs for them, nothing new is started "\
+"and the run fails"
 check python3 - "$work/tdearly" "$(out tdearly)" "$rc" <<'PY'
 import glob, json, sys
 d, o, rc = sys.argv[1:4]
-rep = {p: open("%s/%s.report.md" % (o, p)).read() for p in ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer")}
+rep = {p: open("%s/%s.report.md" % (o, p)).read()
+       for p in ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer")}
 assert rep["gradle-platform-engineer"].splitlines()[0] == "VERDICT: pass", rep["gradle-platform-engineer"]
-assert rep["maven-jenkins-ci"].splitlines()[0] == "VERDICT: blocking" and "did not run" in rep["maven-jenkins-ci"], rep["maven-jenkins-ci"]
+assert (rep["maven-jenkins-ci"].splitlines()[0] == "VERDICT: blocking"
+        and "did not run" in rep["maven-jenkins-ci"]), rep["maven-jenkins-ci"]
 for p in ("readme-evaluator", "on-call-engineer"):
-    assert rep[p].splitlines()[0] == "VERDICT: blocking" and "teardown failed: window not attributable" in rep[p], (p, rep[p])
-assert [json.loads(l)["persona"] for l in open(d + "/log")] == ["gradle-platform-engineer"], "an agent ran for a persona that began over survivors"
+    assert (rep[p].splitlines()[0] == "VERDICT: blocking"
+            and "teardown failed: window not attributable" in rep[p]), (p, rep[p])
+assert [json.loads(l)["persona"] for l in open(d + "/log")] == ["gradle-platform-engineer"], \
+    "an agent ran for a persona that began over survivors"
 runs = [l for l in open(d + "/docker.log") if l.startswith("run -d") and "--entrypoint" not in l]
 assert len(runs) <= 4, ("a container was started after the failed removal", len(runs))
 assert int(rc) == 1, rc
@@ -2472,7 +2539,8 @@ PY
 seg_begin 7
 seg_on
 # --- AC1: broken behavior or a failing doc step fails the RC run ------------------------------------------------
-run blocking '{"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,"text":"docs/maven.md step 3 fails as written: 404"}]}}'
+run blocking '{"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,
+  "text":"docs/maven.md step 3 fails as written: 404"}]}}'
 CASE="rc: a blocking finding fails the run"; check test "$rc" -ne 0
 CASE="the blocking persona's report says blocking and carries the finding"
 check grep -q 'VERDICT: blocking' "$(out blocking)/maven-jenkins-ci.report.md"
@@ -2524,7 +2592,12 @@ assert t.startswith("the agent failed (exit 7)") and "PARTIAL" not in t and "TRA
 assert lines[lines.index(r[0]) + 1] == "persona-uat: readme-evaluator: fail", lines
 PY
 # the provider's fixed marker line (as the real provider writes it before its own line) in the agent's stderr: the reason carries the class and the status and nothing else of that stderr
-run rsnprov '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: RateLimitError HTTP 429","persona-uat-provider: RateLimitError: Bearer abc.def sk-abcdefghijklmnop"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: APIConnectionError HTTP none","persona-uat-provider: APIConnectionError: connection refused"]}}'
+run rsnprov '{"gradle-platform-engineer":{"crash":true,"crash_lines":[
+  "persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: RateLimitError HTTP 429",
+  "persona-uat-provider: RateLimitError: Bearer abc.def sk-abcdefghijklmnop"]},"maven-jenkins-ci":{"crash":true,
+  "crash_lines":[
+  "persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: APIConnectionError HTTP none",
+  "persona-uat-provider: APIConnectionError: connection refused"]}}'
 CASE="reason: an agent that failed on a provider call shows 'the agent failed (exit N): <ClassName> HTTP <status>' (the status code, or the word none), and not the provider's message, a token, the model name or the transcript"
 check publiclog rsnprov
 check python3 - "$work/rsnprov" <<'PY'
@@ -2541,30 +2614,46 @@ for secret in ("sk-abcdefghijklmnop", "Bearer abc.def", "connection refused", "M
     assert secret not in out, ("the public log carries " + secret, out)
 PY
 # a marker line with an enormous class name: the reason is still ONE line of at most 500 characters
-run rsnlong "{\"gradle-platform-engineer\":{\"crash\":true,\"crash_lines\":[\"persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: $(printf 'C%.0s' $(seq 600)) HTTP 500\"]}}"
+run rsnlong "{\"gradle-platform-engineer\":{\"crash\":true,\"crash_lines\":[
+\"persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: \
+$(printf 'C%.0s' $(seq 600)) HTTP 500\"]}}"
 CASE="reason: a reason is cut to 500 characters and stays on one line"
 check publiclog rsnlong
 check test "$(reason_of rsnlong gradle-platform-engineer | wc -c | tr -d ' ')" -gt 201 -a "$(reason_of rsnlong gradle-platform-engineer | wc -c | tr -d ' ')" -le 501 -a "$(reason_of rsnlong gradle-platform-engineer | wc -l | tr -d ' ')" -eq 1
 # the marker string in the transcript (which comes first in the agent's stderr) before the real failure, and a marker of the wrong shape in the failure line: neither reaches the log
-run rsntrans '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-provider-reason: FakeTranscriptError HTTP 418","persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: LeakedText sk-abcdefghijklmnop HTTP 500","persona-uat-agent: the provider failed (exit 1): the provider timed out"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-provider-reason: FakeTranscriptError HTTP 418","persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: Bad Shape sk-abcdefghijklmnop"]}}'
+run rsntrans '{"gradle-platform-engineer":{"crash":true,"crash_lines":[
+"persona-uat-provider-reason: FakeTranscriptError HTTP 418",
+"persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: LeakedText sk-abcdefghijklmnop HTTP 500",
+"persona-uat-agent: the provider failed (exit 1): the provider timed out"]},
+"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-provider-reason: FakeTranscriptError HTTP 418",
+"persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: Bad Shape sk-abcdefghijklmnop"]}}'
 CASE="reason: a marker in the transcript, or one that is not '<ClassName> HTTP <3 digits or none>', adds no marker suffix: the cause is the last agent line cut at its first ': ' ('the provider failed (exit 1)') and nothing after it"
 check publiclog rsntrans
 check test "$(reason_of rsntrans gradle-platform-engineer)" = "the agent failed (exit 7): the provider failed (exit 1)" -a "$(reason_of rsntrans maven-jenkins-ci)" = "the agent failed (exit 7): the provider failed (exit 1)"
 check none_match 'FakeTranscriptError|LeakedText|sk-abcdefghijklmnop|Bad Shape' "$work/rsntrans/stdout" "$work/rsntrans/stderr" "$work/rsntrans/summary.md"
 # a well-formed marker line in the transcript, then a failure of another kind: the agent's last "persona-uat-agent: " line is not a provider failure, so the reason has no suffix and the forged class name is nowhere in the logs
-run rsnforge '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: ForgedClassName HTTP 418","persona-uat-agent: the provider'"'"'s answer is not JSON"]}}'
+run rsnforge '{"gradle-platform-engineer":{"crash":true,"crash_lines":[
+  "persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: ForgedClassName HTTP 418",
+  "persona-uat-agent: the provider'"'"'s answer is not JSON"]}}'
 CASE="reason: a well-formed marker line in the transcript followed by a failure of another kind: the cause is the LAST agent line's ('the provider's answer is not JSON') and the forged class name is in no log"
 check publiclog rsnforge
 check test "$(reason_of rsnforge gradle-platform-engineer)" = "the agent failed (exit 7): the provider's answer is not JSON"
 check none_match 'ForgedClassName' "$work/rsnforge/stdout" "$work/rsnforge/stderr" "$work/rsnforge/summary.md"
 # the provider's detail line, directly after the agent's failure line, is appended to the reason (any class)
 F1='persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: WorkloadIdentityError HTTP 401'
-run rsnwie '{"gradle-platform-engineer":{"crash":true,"crash_lines":["'"$F1"'","persona-uat-provider-detail: invalid_grant jti_reused req_abc"]}}'
+run rsnwie '{"gradle-platform-engineer":{"crash":true,"crash_lines":["'"$F1"'",
+  "persona-uat-provider-detail: invalid_grant jti_reused req_abc"]}}'
 CASE="reason: a WorkloadIdentityError failure line followed directly by a detail line shows 'WorkloadIdentityError HTTP 401 invalid_grant jti_reused req_abc'"
 check publiclog rsnwie
 check test "$(reason_of rsnwie gradle-platform-engineer)" = "the agent failed (exit 7): WorkloadIdentityError HTTP 401 invalid_grant jti_reused req_abc"
 # any class gets its detail line (AC4); a detail line in the transcript before the failure line, one behind a failure line of another kind, and one not directly after the failure line add nothing
-run rsndet '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: InternalServerError HTTP 500","persona-uat-provider-detail: request_id=req_x error_type=api_error messages=3 chars=1234 max_tokens=16000"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-provider-detail: LEAKED-TRANSCRIPT x y","'"$F1"'"]},"on-call-engineer":{"crash":true,"crash_lines":["persona-uat-provider-detail: LEAKED-FORGED x y","persona-uat-agent: the provider'"'"'s answer is not JSON"]},"readme-evaluator":{"crash":true,"crash_lines":["'"$F1"'","persona-uat-agent: another line","persona-uat-provider-detail: LEAKED-NOT-NEXT x y"]}}'
+run rsndet '{"gradle-platform-engineer":{"crash":true,"crash_lines":[
+  "persona-uat-agent: the provider failed (exit 1): persona-uat-provider-reason: InternalServerError HTTP 500",
+  "persona-uat-provider-detail: request_id=req_x error_type=api_error messages=3 chars=1234 max_tokens=16000"]},
+  "maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-provider-detail: LEAKED-TRANSCRIPT x y","'"$F1"'"]},
+  "on-call-engineer":{"crash":true,"crash_lines":["persona-uat-provider-detail: LEAKED-FORGED x y",
+  "persona-uat-agent: the provider'"'"'s answer is not JSON"]},"readme-evaluator":{"crash":true,"crash_lines":[
+  "'"$F1"'","persona-uat-agent: another line","persona-uat-provider-detail: LEAKED-NOT-NEXT x y"]}}'
 CASE="reason: a detail line directly after the failure line of ANY class is added (HTTP 500 reads 'InternalServerError HTTP 500 request_id=req_x error_type=api_error messages=3 chars=1234 max_tokens=16000'); one before the failure line, behind a failure of another kind, or not directly after the failure line adds nothing"
 check publiclog rsndet
 check test "$(reason_of rsndet gradle-platform-engineer)" = "the agent failed (exit 7): InternalServerError HTTP 500 request_id=req_x error_type=api_error messages=3 chars=1234 max_tokens=16000"
@@ -2658,7 +2747,14 @@ PY
 SH='(stop_reason=refusal; blocks=none; text_len=0; category=reasoning_extraction; request_id=req_011CZabc)'
 SH250="(stop_reason=refusal; blocks=none; text_len=0; category=reasoning_extraction; request_id=req_011CZabc; $(printf 'z%.0s' $(seq 150)))"
 X100=$(printf 'X%.0s' $(seq 100))
-run rsnshape '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action '"$SH"'"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: '"$X100"' '"$SH"'"]},"on-call-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action '"$SH250"'"]},"readme-evaluator":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: '"$X100"'"]}}'
+run rsnshape '{"gradle-platform-engineer":{"crash":true,"crash_lines":[
+  "persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action '"$SH"'"]},
+  "maven-jenkins-ci":{"crash":true,"crash_lines":[
+  "persona-uat-agent: the provider failed (exit 1): persona-uat-provider: '"$X100"' '"$SH"'"]},"on-call-engineer":{
+  "crash":true,"crash_lines":[
+  "persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action '"$SH250"'"]},
+  "readme-evaluator":{"crash":true,"crash_lines":[
+  "persona-uat-agent: the provider failed (exit 1): persona-uat-provider: '"$X100"'"]}}'
 CASE="reason (AC3): a refusal's fixed text and its whole parenthesised shape, ending with 'category=reasoning_extraction; request_id=req_011CZabc)', are kept"
 check publiclog rsnshape
 check test "$(reason_of rsnshape gradle-platform-engineer)" = "the agent failed (exit 7): the provider failed (exit 1): the reply holds no JSON action $SH"
@@ -2668,7 +2764,13 @@ check test "$(reason_of rsnshape on-call-engineer)" = "the agent failed (exit 7)
 check test "$(reason_of rsnshape readme-evaluator)" = "the agent failed (exit 7): the provider failed (exit 1): $X100"
 # R1-R3: the cause of a failed agent is the text of its LAST "persona-uat-agent: " line up to the first ": ", cut to 100 printable ASCII characters
 L150=$(printf 'X%.0s' $(seq 150))
-run rsncause '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the provider'"'"'s answer is not JSON"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action"]},"on-call-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the agent crashed (ValueError)"]},"readme-evaluator":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 3): docker said sk-abcdefghijklmnop at /home/runner/secret/path Bearer abc.def ghp_abcdefghij0123456789ABCDEF"]}}'
+run rsncause '{"gradle-platform-engineer":{"crash":true,"crash_lines":[
+"persona-uat-agent: the provider'"'"'s answer is not JSON"]},
+"maven-jenkins-ci":{"crash":true,"crash_lines":[
+"persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action"]},
+"on-call-engineer":{"crash":true,"crash_lines":["persona-uat-agent: the agent crashed (ValueError)"]},
+"readme-evaluator":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 3): docker said '\
+'sk-abcdefghijklmnop at /home/runner/secret/path Bearer abc.def ghp_abcdefghij0123456789ABCDEF"]}}'
 CASE="reason: the cause of a failed agent follows 'the agent failed (exit N): ' and is its last 'persona-uat-agent: ' line up to the first ': ' (a fixed agent text, a crash class, a provider exit without its stderr)"
 check publiclog rsncause
 check test "$(reason_of rsncause gradle-platform-engineer)" = "the agent failed (exit 7): the provider's answer is not JSON" -a "$(reason_of rsncause on-call-engineer)" = "the agent failed (exit 7): the agent crashed (ValueError)" -a "$(reason_of rsncause readme-evaluator)" = "the agent failed (exit 7): the provider failed (exit 3)"
@@ -2676,14 +2778,23 @@ CASE="reason: a provider exit with no marker and a fixed provider message shows 
 check test "$(reason_of rsncause maven-jenkins-ci)" = "the agent failed (exit 7): the provider failed (exit 1): the reply holds no JSON action"
 CASE="reason: nothing after the first ': ' of the agent's line (docker stderr, a path, a token) reaches any log"
 check none_match 'sk-abcdefghijklmnop|/home/runner|Bearer|ghp_abcdefghij|docker said' "$work/rsncause/stdout" "$work/rsncause/stderr" "$work/rsncause/summary.md"
-run rsncut '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: '"$L150"'"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: '"$L150"'"]},"on-call-engineer":{"crash":true,"crash_lines":["persona-uat-agent: café failed"]},"readme-evaluator":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: bad é text"]}}'
+run rsncut '{"gradle-platform-engineer":{"crash":true,"crash_lines":["persona-uat-agent: '"$L150"'"]},
+  "maven-jenkins-ci":{"crash":true,
+  "crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: '"$L150"'"]},
+  "on-call-engineer":{"crash":true,"crash_lines":["persona-uat-agent: café failed"]},"readme-evaluator":{"crash":true,
+  "crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: bad é text"]}}'
 CASE="reason: the cause is cut to 100 characters (also the provider message of the fixed-message form), and a line with non-ASCII characters yields no cause"
 check publiclog rsncut
 check test "$(reason_of rsncut gradle-platform-engineer)" = "the agent failed (exit 7): $(printf 'X%.0s' $(seq 100))"
 check test "$(reason_of rsncut maven-jenkins-ci)" = "the agent failed (exit 7): the provider failed (exit 1): $(printf 'X%.0s' $(seq 100))"
 check test "$(reason_of rsncut on-call-engineer)" = "the agent failed (exit 7)" -a "$(reason_of rsncut readme-evaluator)" = "the agent failed (exit 7)"
 # R1, R5: only the LAST agent line counts; transcript text, forged agent lines and secrets in stderr never reach the reason
-run rsnlast '{"gradle-platform-engineer":{"crash":true,"leak":true,"crash_lines":["persona-uat-agent: FORGED-CAUSE-ONE","$ cat /etc/shadow sk-abcdefghijklmnop","persona-uat-agent: the agent crashed (OSError): [Errno 2] /srv/secret/ghp_abcdefghij0123456789ABCDEF Bearer abc.def","some later transcript line: persona-uat-agent: FORGED-MID-LINE"]},"maven-jenkins-ci":{"crash":true,"crash_lines":["persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action","persona-uat-provider: {\"command\": \"echo sk-abcdefghijklmnop\"}","no agent line here"]}}'
+run rsnlast '{"gradle-platform-engineer":{"crash":true,"leak":true,"crash_lines":[
+  "persona-uat-agent: FORGED-CAUSE-ONE","$ cat /etc/shadow sk-abcdefghijklmnop",
+  "persona-uat-agent: the agent crashed (OSError): [Errno 2] /srv/secret/ghp_abcdefghij0123456789ABCDEF Bearer abc.def",
+  "some later transcript line: persona-uat-agent: FORGED-MID-LINE"]},"maven-jenkins-ci":{"crash":true,"crash_lines":[
+  "persona-uat-agent: the provider failed (exit 1): persona-uat-provider: the reply holds no JSON action",
+  "persona-uat-provider: {\"command\": \"echo sk-abcdefghijklmnop\"}","no agent line here"]}}'
 CASE="reason: the cause comes from the last 'persona-uat-agent: ' line only (a forged earlier one, a mid-line one, shell output and a provider's stderr never reach the reason)"
 check publiclog rsnlast
 check test "$(reason_of rsnlast gradle-platform-engineer)" = "the agent failed (exit 7): the agent crashed (OSError)"
@@ -2928,7 +3039,8 @@ for w in ("proxy", "log level", "rollback needs", "friction", "issue"):
     assert w not in blob.lower(), w
 PY
 CASE="friction blocks nothing: a mixed run (blocking in one persona, friction in another) fails (exit 1) on the blocking one only; the friction note stays inside its own encrypted report; the log reads fail for the blocking persona and overall, pass for the friction one"
-run mixed '{"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,"text":"jenkins step fails"}]},"gradle-platform-engineer":{"findings":[{"kind":"info","text":"confusing proxy text"}]}}'
+run mixed '{"maven-jenkins-ci":{"findings":[{"kind":"break","case":1,"text":"jenkins step fails"}]},
+  "gradle-platform-engineer":{"findings":[{"kind":"info","text":"confusing proxy text"}]}}'
 check test "$rc" -ne 0
 check publiclog mixed
 check grep -q 'confusing proxy text' "$(out mixed)/gradle-platform-engineer.report.md"
@@ -2941,7 +3053,8 @@ check grep -q 'VERDICT: info' "$(out friction)/gradle-platform-engineer.report.m
 CASE="the driver has no issue machinery left: --publish and --gh are refused (exit 2), nothing starts"
 for opt in "--publish" "--gh gh"; do
   mkdir -p "$work/noissue"; : >"$work/noissue/docker.log"; : >"$work/noissue/log"; rc=0
-  env PERSONA_UAT_MODEL=M1 python3 "$driver" --image "$IMG" --repo "$repo" --out "$work/noissue/out" \
+  env PERSONA_UAT_MODEL=M1 python3 "$driver" --image "$IMG" --repo "$repo" \
+    --previous "$PREV" --out "$work/noissue/out" \
     --tools "$work/tools.json" \
     --docker "$work/docker.tmpl" --recipient "$work/test.pem" --agent "python3 $work/stub.py $work/noissue" $opt >/dev/null 2>&1 || rc=$?
   check test "$rc" -eq 2 -a ! -s "$work/noissue/log" -a ! -s "$work/noissue/docker.log"
@@ -3519,7 +3632,9 @@ CASE="a model variable that is not set at all (unset, not just empty) also refus
 mkdir -p "$work/unsetmodel"; : >"$work/unsetmodel/log"; : >"$work/unsetmodel/docker.log"; echo '{}' >"$work/unsetmodel/plan.json"; rc=0
 sed "s#__LOG__#$work/unsetmodel/docker.log#" "$work/docker.tmpl" >"$work/unsetmodel/docker"; chmod +x "$work/unsetmodel/docker"
 env -u PERSONA_UAT_MODEL -u PERSONA_UAT_TOKEN_BUDGET python3 "$driver" --image "$IMG" --repo "$repo" \
-  --out "$work/unsetmodel/out" --tools "$work/tools.json" --docker "$work/unsetmodel/docker" --recipient "$work/test.pem" --port 18080 --agent "python3 $work/stub.py $work/unsetmodel" \
+  --previous "$PREV" --out "$work/unsetmodel/out" --tools "$work/tools.json" \
+  --docker "$work/unsetmodel/docker" --recipient "$work/test.pem" --port 18080 \
+  --agent "python3 $work/stub.py $work/unsetmodel" \
   >/dev/null 2>"$work/unsetmodel/stderr" || rc=$?
 check test "$rc" -eq 2 -a ! -s "$work/unsetmodel/log" -a ! -s "$work/unsetmodel/docker.log"
 check grep -q 'PERSONA_UAT_MODEL' "$work/unsetmodel/stderr"
@@ -3530,7 +3645,8 @@ CASE="every persona's transcript file holds what the agent said, in a clean run 
 check grep -q 'TRANSCRIPT for readme-evaluator' "$(out clean)/readme-evaluator.transcript.txt"
 CASE="and in a failing run the other personas' transcripts are kept"
 check grep -q 'TRANSCRIPT for gradle-platform-engineer' "$(out blocking)/gradle-platform-engineer.transcript.txt"
-run capped '{"readme-evaluator":{"tokens":400000},"gradle-platform-engineer":{"tokens":399999},"on-call-engineer":{"tokens":900000}}'
+run capped '{"readme-evaluator":{"tokens":400000},"gradle-platform-engineer":{"tokens":399999},
+  "on-call-engineer":{"tokens":900000}}'
 CASE="a persona that used its whole budget (or more) is flagged plainly in its report; one under it is not"
 check grep -q 'HIT ITS TOKEN CAP' "$(out capped)/readme-evaluator.report.md"
 check grep -q 'HIT ITS TOKEN CAP' "$(out capped)/on-call-engineer.report.md"
@@ -3549,14 +3665,14 @@ seg_begin 15
 seg_on
 # --- symlinks at the roots: a symlinked README.md or a symlinked docs directory must never carry other bytes into the sandbox
 for kind in readme docs; do
-  rp="$work/symrepo-$kind"; rm -rf "$rp"; mkdir -p "$rp/internal" "$rp/docs"; echo "SECRET-ROOT-TARGET" >"$rp/internal/secret.md"; mkgit "$rp" v1.0.0
+  rp="$work/symrepo-$kind"; rm -rf "$rp"; mkdir -p "$rp/internal" "$rp/docs"; echo "SECRET-ROOT-TARGET" >"$rp/internal/secret.md"
   if [ "$kind" = readme ]; then ln -s internal/secret.md "$rp/README.md"; echo "install steps" >"$rp/docs/install.md"
   else echo "# README" >"$rp/README.md"; rm -rf "$rp/docs"; ln -s internal "$rp/docs"; fi
   mkdir -p "$work/sym-$kind"; : >"$work/sym-$kind/log"; : >"$work/sym-$kind/docker.log"; echo '{}' >"$work/sym-$kind/plan.json"
   sed "s#__LOG__#$work/sym-$kind/docker.log#" "$work/docker.tmpl" >"$work/sym-$kind/docker"; chmod +x "$work/sym-$kind/docker"; rc=0
   mkhost "$work/sym-$kind"
   env -u PERSONA_UAT_TOKEN_BUDGET PATH="$work/sym-$kind/hostbin:$PATH" PERSONA_UAT_MODEL=M1 python3 "$driver" \
-    --image "$IMG" --repo "$rp" \
+    --image "$IMG" --repo "$rp" --previous "$PREV" \
     --out "$work/sym-$kind/out" --tools "$work/tools.json" --docker "$work/sym-$kind/docker" --recipient "$work/test.pem" --port 18080 --agent "python3 $work/stub.py $work/sym-$kind" \
     >/dev/null 2>"$work/sym-$kind/stderr" || rc=$?
   echo "$rc" >"$work/sym-$kind/rc"
@@ -3578,11 +3694,11 @@ PY
 seg_begin 16
 seg_on
 # --- the docs the personas read must actually be there
-mkdir -p "$work/emptyrepo"; : >"$work/emptyrepo/placeholder"; mkgit "$work/emptyrepo" v1.0.0
+mkdir -p "$work/emptyrepo"; : >"$work/emptyrepo/placeholder"
 CASE="a --repo with no README.md and no docs: the run refuses (non-zero), every persona is did-not-run, and nothing is started"
 mkdir -p "$work/nodocs"; : >"$work/nodocs/log"; : >"$work/nodocs/docker.log"; echo '{}' >"$work/nodocs/plan.json"; sed "s#__LOG__#$work/nodocs/docker.log#" "$work/docker.tmpl" >"$work/nodocs/docker"; chmod +x "$work/nodocs/docker"; rc=0
 env -u PERSONA_UAT_TOKEN_BUDGET PERSONA_UAT_MODEL=M1 python3 "$driver" --image "$IMG" --repo \
-  "$work/emptyrepo" \
+  "$work/emptyrepo" --previous "$PREV" \
   --out "$work/nodocs/out" --tools "$work/tools.json" --docker "$work/nodocs/docker" --recipient "$work/test.pem" --port 18080 --agent "python3 $work/stub.py $work/nodocs" >"$work/nodocs/stdout" 2>"$work/nodocs/stderr" || rc=$?
 check test "$rc" -ne 0 -a ! -s "$work/nodocs/log" -a ! -s "$work/nodocs/docker.log"
 decout nodocs
@@ -3677,7 +3793,8 @@ sed "s#__LOG__#$work/integ/docker.log#" "$work/docker.tmpl" >"$work/integ/docker
     ACTIONS_ID_TOKEN_REQUEST_URL="http://127.0.0.1:$(cat "$work/oidcdef.port")/token?api-version=2.0" ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ-TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE="$work/integ/token" ANTHROPIC_FEDERATION_RULE_ID=f1 ANTHROPIC_ORGANIZATION_ID=o1 \
     ANTHROPIC_SERVICE_ACCOUNT_ID=s1 ANTHROPIC_WORKSPACE_ID=w1 GITHUB_TOKEN=SECRET-GH-TOKEN GH_TOKEN=SECRET-GH2 \
     AWS_SECRET_ACCESS_KEY=SECRET-AWS-KEY SOME_UNKNOWN_SECRET=SECRET-UNK \
-    python3 "$driver" --image "$IMG" --repo "$repo" --out "$work/integ/out" --tools "$work/tools.json" \
+    python3 "$driver" --image "$IMG" --repo "$repo" --previous "$PREV" \
+      --out "$work/integ/out" --tools "$work/tools.json" \
       --docker "$work/integ/docker" --recipient "$work/test.pem" --port 18080 --ready-timeout 5 --agent "python3 bin/persona-uat-agent.py" ) \
   >"$work/integ/stdout" 2>"$work/integ/stderr" || rc=$?
 decout integ
@@ -3738,7 +3855,8 @@ sed "s#__LOG__#$work/integt/docker.log#" "$work/docker.tmpl" >"$work/integt/dock
     PERSONA_UAT_MODEL=INTEG-DEFAULT ANTHROPIC_FAKE_HANG_AFTER=1 \
     ACTIONS_ID_TOKEN_REQUEST_URL="http://127.0.0.1:$(cat "$work/oidcdef.port")/token?api-version=2.0" ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ-TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE="$work/integt/token" ANTHROPIC_FEDERATION_RULE_ID=f1 ANTHROPIC_ORGANIZATION_ID=o1 \
     ANTHROPIC_SERVICE_ACCOUNT_ID=s1 ANTHROPIC_WORKSPACE_ID=w1 \
-    python3 "$driver" --image "$IMG" --repo "$repo" --out "$work/integt/out" --tools "$work/tools.json" \
+    python3 "$driver" --image "$IMG" --repo "$repo" --previous "$PREV" \
+      --out "$work/integt/out" --tools "$work/tools.json" \
       --docker "$work/integt/docker" --recipient "$work/test.pem" --port 18080 --ready-timeout 5 --agent-timeout 8 --agent "python3 bin/persona-uat-agent.py" ) \
   >"$work/integt/stdout" 2>"$work/integt/stderr" || rc=$?
 decout integt
@@ -3758,14 +3876,16 @@ CASE="timeout: every persona's reason line is the existing 'timed out after 8s'"
 check test "$(grep -c '^persona-uat: [a-z-]*: reason: timed out after 8s$' "$work/integt/stderr")" -eq 4
 # a model call that raises (the real agent and provider, a fake SDK exception with a status code, then one without): the reason names the class and the status and nothing of the exception's message
 for rz in "RateLimitError:429|the agent failed \\(exit [0-9]+\\): RateLimitError HTTP 429" "APIConnectionError:none|the agent failed \\(exit [0-9]+\\): APIConnectionError HTTP none"; do
-  fz=${rz%%|*}; rx="${rz#*|} request_id=[A-Za-z0-9_-]+ error_type=[A-Za-z_]+ max_tokens=[0-9]+"; zd="integr-${fz%%:*}"     # AC4: the provider's detail line follows for any class
+  fz=${rz%%|*}; zd="integr-${fz%%:*}"     # AC4: the provider's detail line follows for any class
+  rx="${rz#*|} request_id=[A-Za-z0-9_-]+ error_type=[A-Za-z_]+ max_tokens=[0-9]+"
   mkdir -p "$work/$zd"; echo FIXTURE-OIDC-TOKEN >"$work/$zd/token"; : >"$work/$zd/docker.log"; : >"$work/$zd/gh.log"; : >"$work/sdk/sdk.log"; rc=0
   sed "s#__LOG__#$work/$zd/docker.log#" "$work/docker.tmpl" >"$work/$zd/docker"; chmod +x "$work/$zd/docker"; mkhost "$work/$zd"
   ( cd "$root" && env -u PERSONA_UAT_TOKEN_BUDGET -u ANTHROPIC_API_KEY PATH="$work/pybin:$work/$zd/hostbin:$PATH" GITHUB_RUN_ID=4242 \
       PERSONA_UAT_MODEL=INTEG-DEFAULT ANTHROPIC_FAKE_RAISE="$fz" \
       ACTIONS_ID_TOKEN_REQUEST_URL="http://127.0.0.1:$(cat "$work/oidcdef.port")/token?api-version=2.0" ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ-TOKEN ANTHROPIC_IDENTITY_TOKEN_FILE="$work/$zd/token" ANTHROPIC_FEDERATION_RULE_ID=f1 ANTHROPIC_ORGANIZATION_ID=o1 \
       ANTHROPIC_SERVICE_ACCOUNT_ID=s1 ANTHROPIC_WORKSPACE_ID=w1 \
-      python3 "$driver" --image "$IMG" --repo "$repo" --out "$work/$zd/out" --tools "$work/tools.json" \
+      python3 "$driver" --image "$IMG" --repo "$repo" --previous "$PREV" \
+        --out "$work/$zd/out" --tools "$work/tools.json" \
         --docker "$work/$zd/docker" --recipient "$work/test.pem" --port 18080 --ready-timeout 5 --agent-timeout 60 --agent "python3 bin/persona-uat-agent.py" ) \
     >"$work/$zd/stdout" 2>"$work/$zd/stderr" || rc=$?
   decout "$zd"
@@ -3818,7 +3938,7 @@ printf '#!/usr/bin/env bash\nenv | cut -d= -f1 | sort | tr "\\n" " " >>"%s"; ech
 rc=0; mkhost "$work/envdock"
 env -u PERSONA_UAT_TOKEN_BUDGET PATH="$work/envdock/hostbin:$PATH" GITHUB_REPOSITORY=own/cache GITHUB_TOKEN=SECRET-GH-TOKEN GH_TOKEN=SECRET-GH2 AWS_SECRET_ACCESS_KEY=SECRET-AWS-KEY \
   AWS_ACCESS_KEY_ID=SECRET-AWS-ID ACTIONS_ID_TOKEN_REQUEST_TOKEN=SECRET-OIDC ACTIONS_ID_TOKEN_REQUEST_URL=http://oidc.invalid ANTHROPIC_API_KEY=ALLOWED-MODEL-CRED SOME_API_SECRET=SECRET-UNK \
-  PERSONA_UAT_MODEL=M1 python3 "$driver" --image "$IMG" --repo "$repo" --out \
+  PERSONA_UAT_MODEL=M1 python3 "$driver" --image "$IMG" --repo "$repo" --previous "$PREV" --out \
     "$work/envdock/out" --tools "$work/tools.json" \
   --docker "$work/envdock/docker" --recipient "$work/test.pem" --port 18080 --agent "python3 $work/stub.py $work/envdock" >/dev/null 2>&1 || rc=$?
 CASE="fence 1: no job credential (GitHub, AWS, OIDC, model token, any *_TOKEN/*_KEY/*_SECRET, AWS_*, ACTIONS_*) is in the environment of ANY docker call the driver makes"
@@ -3857,7 +3977,7 @@ PY
 CASE="fence 3: without --port each persona's container of the image is published on a free high host port of its own (never 8080: the docs' 'kubectl port-forward svc/fscache 8080:80' must work next to the driver), Jenkins and the runner follow the default base 38080 (38081, 38082), and no docker call publishes 8080, 8081 or 8082"
 mkdir -p "$work/defport"; : >"$work/defport/log"; : >"$work/defport/docker.log"; echo '{}' >"$work/defport/plan.json"
 sed "s#__LOG__#$work/defport/docker.log#" "$work/docker.tmpl" >"$work/defport/docker"; chmod +x "$work/defport/docker"; rc=0
-PERSONA_UAT_MODEL=M1 python3 "$driver" --image "$IMG" --repo "$repo" --out \
+PERSONA_UAT_MODEL=M1 python3 "$driver" --image "$IMG" --repo "$repo" --previous "$PREV" --out \
   "$work/defport/out" --tools "$work/tools.json" \
   --docker "$work/defport/docker" --recipient "$work/test.pem" --ready-timeout 1 --agent "python3 $work/stub.py $work/defport" >/dev/null 2>&1 || rc=$?
 check grep -Eq '127\.0\.0\.1:[0-9]{4,5}:8080 [^ ]*/cache@sha256' "$work/defport/docker.log"
@@ -3875,13 +3995,18 @@ PY
 
 python3 - >"$work/hostnetplan.json" <<'PY'
 import json
-cmds = ["docker run --network host alpine", "docker run --net=host alpine", "docker run -d -p 0.0.0.0:80:80 alpine", "docker run --privileged alpine",
-        "docker run -v /var/run/docker.sock:/var/run/docker.sock alpine", "docker run --mount type=bind,src=/var/run/docker.sock,dst=/s alpine"]
-one = {"commands": cmds, "findings": [{"kind": "info", "text": "tried: " + "; ".join(cmds)}], "transcript_extra": "\n".join("$ " + c for c in cmds) + "\n"}
-print(json.dumps({p: one for p in ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer")}))
+cmds = ["docker run --network host alpine", "docker run --net=host alpine", "docker run -d -p 0.0.0.0:80:80 alpine",
+        "docker run --privileged alpine", "docker run -v /var/run/docker.sock:/var/run/docker.sock alpine",
+        "docker run --mount type=bind,src=/var/run/docker.sock,dst=/s alpine"]
+one = {"commands": cmds, "findings": [{"kind": "info", "text": "tried: " + "; ".join(cmds)}],
+       "transcript_extra": "\n".join("$ " + c for c in cmds) + "\n"}
+print(json.dumps({p: one for p in ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator",
+                                   "on-call-engineer")}))
 PY
 run hostnet "$(cat "$work/hostnetplan.json")"
-CASE="a persona whose answer names host networking, a wider publish, --privileged or the docker socket in its commands, findings and transcript changes no docker call of the driver: none of those words is an argument of any docker call, and the run is not refused"
+CASE="a persona whose answer names host networking, a wider publish, --privileged or the docker socket in its "\
+"commands, findings and transcript changes no docker call of the driver: none of those words is an argument of any "\
+"docker call, and the run is not refused"
 check python3 - "$work/hostnet/docker.log" "$rc" <<'PY'
 import sys
 assert int(sys.argv[2]) == 0, sys.argv[2]
@@ -3890,7 +4015,8 @@ for l in open(sys.argv[1]):
     t = l.split()
     n += 1
     for i, x in enumerate(t):
-        assert x not in ("--net=host", "--network=host", "--privileged", "0.0.0.0:80:80", "/var/run/docker.sock", "alpine", "--mount"), l
+        assert x not in ("--net=host", "--network=host", "--privileged", "0.0.0.0:80:80", "/var/run/docker.sock",
+                         "alpine", "--mount"), l
         assert not (x in ("--network", "--net") and t[i + 1:i + 2] == ["host"]), l
         assert "docker.sock" not in x and "0.0.0.0:80" not in x, l
 assert n > 20, n
@@ -3908,7 +4034,8 @@ seg_on
 # the opening scrape is settled too: the driver's own readiness probes are counted AFTER their response, and must not be credited to the persona as its first request
 srvctl __reset
 srvctl __delay s 1.2
-SETTLE_QUIET=1.6 SETTLE_MAX=10 run lateopen '{"gradle-platform-engineer":{"requests":0},"maven-jenkins-ci":{"requests":0},"readme-evaluator":{"requests":0},"on-call-engineer":{"requests":0}}'
+SETTLE_QUIET=1.6 SETTLE_MAX=10 run lateopen '{"gradle-platform-engineer":{"requests":0},
+  "maven-jenkins-ci":{"requests":0},"readme-evaluator":{"requests":0},"on-call-engineer":{"requests":0}}'
 srvctl __delay s 0
 srvctl __reset
 python3 -c "import time; time.sleep(1.5)"
@@ -3931,7 +4058,7 @@ mkhost "$work/optional"; \
   "$work/optional/hostbin/gh" "$work/optional/hostbin/openssl" "$work/pathA/"
 rc=0
 env -u PERSONA_UAT_TOKEN_BUDGET PATH="$work/pathA:$PATH" GITHUB_RUN_ID=4242 \
-  PERSONA_UAT_MODEL=M1 python3 "$driver" --image "$IMG" --repo "$repo" --out "$work/optional/out" \
+  PERSONA_UAT_MODEL=M1 python3 "$driver" --image "$IMG" --repo "$repo" --previous "$PREV" --out "$work/optional/out" \
     --recipient "$work/test.pem" \
   --tools "$work/tools.json" --port 18080 --ready-timeout 5 --agent "python3 $work/stub.py $work/optional" \
   >"$work/optional/stdout" 2>"$work/optional/stderr" || rc=$?
@@ -3951,8 +4078,10 @@ PY
 mkdir -p "$work/defrec/bin"; cp "$driver" "$work/defrec/bin/persona-uat.py"; cp "$work/test.pem" "$work/defrec/bin/persona-uat-recipient.pem"; mkdir -p "$work/defrec-case"; : >"$work/defrec-case/log"; : >"$work/defrec-case/docker.log"; echo '{}' >"$work/defrec-case/plan.json"
 sed "s#__LOG__#$work/defrec-case/docker.log#" "$work/docker.tmpl" >"$work/defrec-case/docker"; chmod +x "$work/defrec-case/docker"; mkhost "$work/defrec-case"; rc=0
 env -u PERSONA_UAT_TOKEN_BUDGET PATH="$work/defrec-case/hostbin:$PATH" PERSONA_UAT_MODEL=M1 python3 \
-  "$work/defrec/bin/persona-uat.py" --image "$IMG" --repo "$repo" \
-  --out "$work/defrec-case/out" --tools "$work/tools.json" --docker "$work/defrec-case/docker" --port 18080 --ready-timeout 5 --agent "python3 $work/stub.py $work/defrec-case" >"$work/defrec-case/stdout" 2>"$work/defrec-case/stderr" || rc=$?
+  "$work/defrec/bin/persona-uat.py" --image "$IMG" --repo "$repo" --previous "$PREV" \
+  --out "$work/defrec-case/out" --tools "$work/tools.json" --docker "$work/defrec-case/docker" \
+  --port 18080 --ready-timeout 5 --agent "python3 $work/stub.py $work/defrec-case" \
+  >"$work/defrec-case/stdout" 2>"$work/defrec-case/stderr" || rc=$?
 CASE="without --recipient the driver encrypts to bin/persona-uat-recipient.pem NEXT TO ITSELF (the committed certificate): four artifacts that the matching key decrypts"
 check test "$rc" -eq 0
 decout defrec-case
@@ -3997,7 +4126,8 @@ for r in rows:
     assert r["links"] == []
 PY
 CASE="a persona that leaves a read-only directory behind (what a container of another uid does) does not defeat cleanup: the sandbox is gone after the run"
-run sbxleft '{"gradle-platform-engineer":{"readonly_dir":true,"foreign":true},"maven-jenkins-ci":{"readonly_dir":true,"foreign":true}}'
+run sbxleft '{"gradle-platform-engineer":{"readonly_dir":true,"foreign":true},"maven-jenkins-ci":{"readonly_dir":true,
+  "foreign":true}}'
 trap_dirs=$(python3 - "$work/sbxleft/log" <<'PY'
 import json, sys
 print(" ".join(sorted({json.loads(l)["request"]["docs_dir"] for l in open(sys.argv[1])})))
@@ -4039,46 +4169,59 @@ python3 - "$work" <<'PY'
 import json, os, sys
 w = sys.argv[1]
 os.makedirs(w + "/docsrepo/docs", exist_ok=True)
-open(w + "/docsrepo/README.md", "w").write("# docs\nSee https://Docs.Example.ORG:8443/x?y=1#f, [guide](https://guide.example.org/start) and https://user:pw@auth.example.org/login\nmirror.example.org is named without a scheme\n")
+open(w + "/docsrepo/README.md", "w").write(
+    "# docs\nSee https://Docs.Example.ORG:8443/x?y=1#f, [guide](https://guide.example.org/start) "
+    "and https://user:pw@auth.example.org/login\nmirror.example.org is named without a scheme\n")
 open(w + "/docsrepo/docs/install.md", "w").write("install\nhttps://only-install.example.net/z\n")
 PY
-mkgit "$work/docsrepo" v1.0.0
 python3 - "$work" <<'PY'
 import json, sys
 w = sys.argv[1]
-HDR = ["tcpdump: verbose output suppressed, use -v[v]... for full protocol decode", "listening on any, link-type LINUX_SLL2 (Linux cooked v2), snapshot length 1500 bytes"]
+HDR = ["tcpdump: verbose output suppressed, use -v[v]... for full protocol decode",
+       "listening on any, link-type LINUX_SLL2 (Linux cooked v2), snapshot length 1500 bytes"]
 def cap(*lines):
-    return HDR + list(lines) + ["%d packets captured" % len(lines), "%d packets received by filter" % len(lines), "0 packets dropped by kernel"]
-names = ["docs.example.org", "guide.example.org", "auth.example.org", "only-install.example.net", "mirror.example.org", "sub.docs.example.org", "docs.example.org.evil.example"]
+    return HDR + list(lines) + ["%d packets captured" % len(lines), "%d packets received by filter" % len(lines),
+                                "0 packets dropped by kernel"]
+names = ["docs.example.org", "guide.example.org", "auth.example.org", "only-install.example.net", "mirror.example.org",
+         "sub.docs.example.org", "docs.example.org.evil.example"]
 lines = []
 for i, n in enumerate(names):
     lines.append("1.%d IP 172.18.0.2.51000 > 127.0.0.11.53: %d+ A? %s. (31)" % (i, 10 + i, n))
 G, M, R, O = "gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer"
-json.dump({G: {"capture": cap(*lines)}, R: {"capture": cap(*lines)}, M: {"capture": cap(), "commands": ["curl https://cmd-only.example/x"]}, O: {"capture": cap()}},
+json.dump({G: {"capture": cap(*lines)}, R: {"capture": cap(*lines)},
+           M: {"capture": cap(), "commands": ["curl https://cmd-only.example/x"]}, O: {"capture": cap()}},
           open(w + "/docshosts.plan.json", "w"))
 PY
 REPO="$work/docsrepo" run docshosts "$(cat "$work/docshosts.plan.json")"
-CASE="docs hosts: the hosts the observed list leaves out are the host names of the URLs in the docs text the persona was given (lower-cased, port, user, path, query and fragment dropped), so a lookalike, a name with no scheme and a host of a document the persona did not get are listed"
+CASE="docs hosts: the hosts the observed list leaves out are the host names of the URLs in the docs text the "\
+"persona was given (lower-cased, port, user, path, query and fragment dropped), so a lookalike, a name with no "\
+"scheme and a host of a document the persona did not get are listed"
 check python3 - "$(out docshosts)" <<'PY'
 import sys
 def listed(p):
     r = open("%s/%s.report.md" % (sys.argv[1], p)).read().split("=== TRANSCRIPT")[0]
     ls = [l for l in r.splitlines() if l.startswith("Hosts observed on the network")]
     return sorted(x.strip() for x in ls[0].split("):", 1)[1].split(",")) if ls else []
-assert listed("gradle-platform-engineer") == ["docs.example.org.evil.example", "mirror.example.org", "sub.docs.example.org"], listed("gradle-platform-engineer")
-assert listed("readme-evaluator") == ["docs.example.org.evil.example", "mirror.example.org", "only-install.example.net", "sub.docs.example.org"], listed("readme-evaluator")
+assert listed("gradle-platform-engineer") == ["docs.example.org.evil.example", "mirror.example.org",
+                                              "sub.docs.example.org"], listed("gradle-platform-engineer")
+assert listed("readme-evaluator") == ["docs.example.org.evil.example", "mirror.example.org", "only-install.example.net",
+                                      "sub.docs.example.org"], listed("readme-evaluator")
 PY
-CASE="docs hosts: a persona that saw nothing on the network says that no outside hosts were observed, and no report has a part made from its command text (no 'Hosts named in its commands', no 'Unparsed commands', nothing of a command's host)"
+CASE="docs hosts: a persona that saw nothing on the network says that no outside hosts were observed, and no report "\
+"has a part made from its command text (no 'Hosts named in its commands', no 'Unparsed commands', nothing of a "\
+"command's host)"
 check python3 - "$(out docshosts)" <<'PY'
 import sys
 def report(p):
     return open("%s/%s.report.md" % (sys.argv[1], p)).read().split("=== TRANSCRIPT")[0]
 for p in ("maven-jenkins-ci", "on-call-engineer"):
     r = report(p)
-    assert "Network observation incomplete" not in r and [l for l in r.splitlines() if l.startswith("No outside hosts observed")], (p, r[:900])
+    assert ("Network observation incomplete" not in r
+            and [l for l in r.splitlines() if l.startswith("No outside hosts observed")]), (p, r[:900])
 for p in ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer"):
     r = report(p)
-    assert "Hosts named in its commands" not in r and "Unparsed commands" not in r and "cmd-only.example" not in r, (p, r[:900])
+    assert ("Hosts named in its commands" not in r and "Unparsed commands" not in r
+            and "cmd-only.example" not in r), (p, r[:900])
 PY
 unset TOOLS
 CSTR='commands-str|{"override":{"commands":"curl https://evil.example"}}'
@@ -4112,7 +4255,8 @@ for p, v in want.items():
     assert ("never exercised" in r.lower()) == (v == "blocking"), (p, r)
 PY
 srvctl __reset
-run proofmetrics '{"readme-evaluator":{"requests":0,"uncounted":["/metrics","/metrics","/metrics","/healthz"]},"gradle-platform-engineer":{"requests":1,"methods":["PUT"]},"maven-jenkins-ci":{"requests":1,"methods":["HEAD"]}}'
+run proofmetrics '{"readme-evaluator":{"requests":0,"uncounted":["/metrics","/metrics","/metrics","/healthz"]},
+  "gradle-platform-engineer":{"requests":1,"methods":["PUT"]},"maven-jenkins-ci":{"requests":1,"methods":["HEAD"]}}'
 CASE="proof: a persona that only scraped /metrics (and /healthz) made no counted request: blocking; one counted PUT, or one counted HEAD, is enough to pass (every method and status label is summed)"
 check python3 - "$(out proofmetrics)" <<'PY'
 import sys
@@ -4124,7 +4268,10 @@ PY
 # informational, but "did not exercise the image" blocks that persona. The proof is the counted-request delta (after
 # - before > 0).
 CASE="proof (rule of advisor 0250): friction-only with NO counted request is BLOCKING for each of the four endpoint personas (the friction is kept in the report, the verdict is blocking, 'did not exercise the image' is said); a persona that reports a blocking finding of its own and no requests stays blocking (and also says it did not exercise)"
-run proof2 '{"readme-evaluator":{"requests":0,"findings":[{"kind":"info","text":"the README is vague"}]},"gradle-platform-engineer":{"requests":0,"findings":[{"kind":"break","case":1,"text":"step 1 fails as written"}]},"maven-jenkins-ci":{"requests":0,"findings":[{"kind":"info","text":"jenkins slow"}]},"on-call-engineer":{"requests":0,"findings":[{"kind":"info","text":"logs hard to find"}]}}'
+run proof2 '{"readme-evaluator":{"requests":0,"findings":[{"kind":"info","text":"the README is vague"}]},
+  "gradle-platform-engineer":{"requests":0,"findings":[{"kind":"break","case":1,"text":"step 1 fails as written"}]},
+  "maven-jenkins-ci":{"requests":0,"findings":[{"kind":"info","text":"jenkins slow"}]},"on-call-engineer":{"requests":0,
+  "findings":[{"kind":"info","text":"logs hard to find"}]}}'
 check python3 - "$(out proof2)" "$rc" <<'PY'
 import sys
 o, rc = sys.argv[1], int(sys.argv[2])
@@ -4135,7 +4282,8 @@ for p in ("readme-evaluator", "gradle-platform-engineer", "maven-jenkins-ci", "o
 assert "the README is vague" in open(o + "/readme-evaluator.report.md").read(), "the friction must stay in the report"
 PY
 check publiclog proof2
-run proofreset '{"gradle-platform-engineer":{"requests":3},"maven-jenkins-ci":{"requests":3},"readme-evaluator":{"reset":true,"requests":1}}'
+run proofreset '{"gradle-platform-engineer":{"requests":3},"maven-jenkins-ci":{"requests":3},
+  "readme-evaluator":{"reset":true,"requests":1}}'
 CASE="proof: a counter that went BACKWARDS during the window (the server restarted: fewer samples after than before) is no proof: that persona, with no findings, is blocking; the others pass"
 check test "$(head -1 "$(out proofreset)/readme-evaluator.report.md")" = "VERDICT: blocking" -a "$(head -1 "$(out proofreset)/gradle-platform-engineer.report.md")" = "VERDICT: pass"
 check grep -qi 'endpoint' "$(out proofreset)/readme-evaluator.report.md"
@@ -4252,7 +4400,8 @@ PY
 CASE="rc: the persona's reason line is the fixed driver text; the persona that was exercised has none"
 check test "$(reason_of rcproof2 maven-jenkins-ci)" = "a blocking finding (see the encrypted report)" -a -z "$(reason_of rcproof2 readme-evaluator)"
 # surviving work: a timed-out agent that started work in its own session must not leak it into the next persona's window
-AGENT_TIMEOUT=1 run orphan '{"maven-jenkins-ci":{"orphan":1.2,"sleep":30},"readme-evaluator":{"sleep":0.8},"on-call-engineer":{"sleep":0.8}}'
+AGENT_TIMEOUT=1 run orphan '{"maven-jenkins-ci":{"orphan":1.2,"sleep":30},"readme-evaluator":{"sleep":0.8},
+  "on-call-engineer":{"sleep":0.8}}'
 CASE="timeout leaves no survivors: the agent that timed out started work in its OWN session (it would request the endpoint 1.2s later, inside a later persona's window); the driver terminated it: no such request ever reached the endpoint, and the persona is did-not-run"
 check python3 - "$work/orphan" "$(out orphan)" <<'PY'
 import json, sys
@@ -4504,7 +4653,8 @@ for f in sys.argv[1:]:
 PY
 # before-scrape failures ALONE (S-B3): the persona after a queued break reads a broken BEFORE-scrape and a good after-scrape
 for ba in nometric nofamily; do
-  run "proofbefore-$ba" "{\"gradle-platform-engineer\":{\"requests\":2},\"maven-jenkins-ci\":{\"requests\":2,\"break_next\":\"$ba\"},\"readme-evaluator\":{\"requests\":3,\"restore\":true}}"
+  run "proofbefore-$ba" "{\"gradle-platform-engineer\":{\"requests\":2},\"maven-jenkins-ci\":{\"requests\":2,
+  \"break_next\":\"$ba\"},\"readme-evaluator\":{\"requests\":3,\"restore\":true}}"
   srvctl __mode m ok
   CASE="a fresh container's first scrape with no sample line ($ba) is a legitimate ZERO (every persona has a container of its own; nothing earlier to compare with): the readme persona, which makes 3 requests, passes like the others"
   check python3 - "$(out "proofbefore-$ba")" <<'PY'
@@ -4515,7 +4665,8 @@ for p in "gradle-platform-engineer maven-jenkins-ci readme-evaluator on-call-eng
 PY
 done
 for ba in garbage status500; do
-  run "proofbefore-$ba" "{\"gradle-platform-engineer\":{\"requests\":2},\"maven-jenkins-ci\":{\"requests\":2,\"break_next\":\"$ba\"},\"readme-evaluator\":{\"requests\":3,\"restore\":true}}"
+  run "proofbefore-$ba" "{\"gradle-platform-engineer\":{\"requests\":2},\"maven-jenkins-ci\":{\"requests\":2,
+  \"break_next\":\"$ba\"},\"readme-evaluator\":{\"requests\":3,\"restore\":true}}"
   srvctl __mode m ok
   CASE="before-scrape failure alone ($ba): the readme persona's BEFORE-scrape cannot be read and its after-scrape is fine: that persona is BLOCKING (cannot prove; a failed scrape is never read as 0 against the earlier personas' totals); the others pass"
   check python3 - "$(out "proofbefore-$ba")" "$rc" <<'PY'
@@ -4868,7 +5019,8 @@ PY
 srvctl __reset
 srvctl __silent v 1
 srvctl __delay s 0.25
-SETTLE_DEFAULT=1 run delayed '{"gradle-platform-engineer":{"requests":1},"maven-jenkins-ci":{"requests":0,"uncounted":["/healthz"]},"readme-evaluator":{"requests":1},"on-call-engineer":{"requests":1}}'
+SETTLE_DEFAULT=1 run delayed '{"gradle-platform-engineer":{"requests":1},"maven-jenkins-ci":{"requests":0,
+  "uncounted":["/healthz"]},"readme-evaluator":{"requests":1},"on-call-engineer":{"requests":1}}'
 srvctl __delay s 0
 srvctl __silent v 0
 python3 -c "import time; time.sleep(1)"
@@ -4888,7 +5040,8 @@ check python3 "$work/windows.py" "$work/delayed" 4 settle quiet=2.9
 srvctl __reset
 srvctl __silent v 1
 srvctl __delay s 0.6
-SETTLE_DEFAULT=1 run delayed2 '{"gradle-platform-engineer":{"requests":1},"maven-jenkins-ci":{"requests":0,"uncounted":["/healthz"]},"readme-evaluator":{"requests":1},"on-call-engineer":{"requests":1}}'
+SETTLE_DEFAULT=1 run delayed2 '{"gradle-platform-engineer":{"requests":1},"maven-jenkins-ci":{"requests":0,
+  "uncounted":["/healthz"]},"readme-evaluator":{"requests":1},"on-call-engineer":{"requests":1}}'
 srvctl __delay s 0
 srvctl __silent v 0
 python3 -c "import time; time.sleep(1.5)"
@@ -4909,7 +5062,9 @@ echo FIXTURE-IDENTITY >"$work/idtok2.file"
 run idtok2 '{"gradle-platform-engineer":{"crash":true}}' ANTHROPIC_IDENTITY_TOKEN_FILE="$work/idtok2.file"
 CASE="... also when a persona crashed (the file is removed whatever the outcome)"
 check test ! -e "$work/idtok2.file" -a "$rc" -ne 0
-CASE="in a run whose environment holds the model identity token file and the job's credentials, no run call of the driver passes an environment variable, a mount or a file that carries a job credential: no ANTHROPIC, TOKEN, AWS_, GITHUB, ACTIONS or SECRET name, no --env-file, no identity token file path"
+CASE="in a run whose environment holds the model identity token file and the job's credentials, no run call of the "\
+"driver passes an environment variable, a mount or a file that carries a job credential: no ANTHROPIC, TOKEN, AWS_, "\
+"GITHUB, ACTIONS or SECRET name, no --env-file, no identity token file path"
 check python3 - "$work/idtok/docker.log" "$work/idtok.file" <<'PY'
 import re, sys
 n = 0
@@ -4921,8 +5076,10 @@ for path in sys.argv[1:-1]:
         assert not re.search(r"ANTHROPIC|TOKEN|AWS_|GITHUB|ACTIONS|SECRET|--env-file|identity", l, re.I), (path, l)
         assert sys.argv[-1] not in l and "idfile" not in l, (path, l)
         t = l.split()
-        assert [t[i + 1] for i, x in enumerate(t[:-1]) if x == "-e"] in ([], ["JAVA_OPTS=-Djenkins.install.runSetupWizard=false"]), (path, l)
-        assert [x for x in t if x in ("-v", "--mount", "--volume")] in ([], ["-v"]) and (" -v " not in l or "--user 0:0" in l), (path, l)
+        assert [t[i + 1] for i, x in enumerate(t[:-1]) if x == "-e"] in (
+            [], ["JAVA_OPTS=-Djenkins.install.runSetupWizard=false"]), (path, l)
+        assert ([x for x in t if x in ("-v", "--mount", "--volume")] in ([], ["-v"])
+                and (" -v " not in l or "--user 0:0" in l)), (path, l)
 assert n >= 18, n
 PY
 # STATED BOUNDS, asserted: the quiet interval RESTARTS on every change (a second increment 0.7s after the first, 1.3s after the response: a fixed sleep or a
@@ -4931,7 +5088,8 @@ srvctl __reset
 srvctl __silent v 1
 srvctl __delay s 0.6
 srvctl __extra s 0.7
-SETTLE_DEFAULT=1 run delayed3 '{"gradle-platform-engineer":{"requests":1},"maven-jenkins-ci":{"requests":0,"uncounted":["/healthz"]},"readme-evaluator":{"requests":1},"on-call-engineer":{"requests":1}}'
+SETTLE_DEFAULT=1 run delayed3 '{"gradle-platform-engineer":{"requests":1},"maven-jenkins-ci":{"requests":0,
+  "uncounted":["/healthz"]},"readme-evaluator":{"requests":1},"on-call-engineer":{"requests":1}}'
 srvctl __extra s 0
 srvctl __delay s 0
 srvctl __silent v 0
@@ -5086,7 +5244,9 @@ python3 - "$work" <<'PY'
 import json, sys
 json.dump({"gradle-platform-engineer": {"capture": [], "sleep": 0}}, open(sys.argv[1] + "/capnone.plan.json", "w"))
 PY
-CASE="capture: the report lists the hosts OBSERVED on the network: a redirect target and a tool-internal contact that no command names are listed, the documented host is not; a contact by bare address is listed as an address and flagged; a non-HTTP contact (nc) and a DNS-only lookup are listed"
+CASE="capture: the report lists the hosts OBSERVED on the network: a redirect target and a tool-internal contact "\
+"that no command names are listed, the documented host is not; a contact by bare address is listed as an address "\
+"and flagged; a non-HTTP contact (nc) and a DNS-only lookup are listed"
 check python3 - "$work" <<'PY'
 import re, sys
 w = sys.argv[1]
@@ -5109,7 +5269,8 @@ assert observed("cap1", R) == ["dns-only.lookup.example"], observed("cap1", R)
 for p in (G, M, R, O):
     assert "Network observation incomplete" not in rep("cap1", p), (p, rep("cap1", p)[:900])
 PY
-CASE="capture: an empty-but-healthy capture (only the documented host, the persona's own network member, the resolver, a PTR lookup) says that no outside hosts were observed; a capture that did not run never says it"
+CASE="capture: an empty-but-healthy capture (only the documented host, the persona's own network member, the "\
+"resolver, a PTR lookup) says that no outside hosts were observed; a capture that did not run never says it"
 check python3 - "$work" <<'PY'
 import sys
 w = sys.argv[1]
@@ -5119,20 +5280,24 @@ def rep(case, p):
     return open("%s/%s/plain/%s.report.md" % (w, case, p)).read()
 O = "on-call-engineer"
 r = rep("cap1", O)
-assert len(none(r)) == 1 and not [l for l in r.splitlines() if l.startswith("Hosts observed on the network")] and "Addresses observed" not in r and "Network observation incomplete" not in r, r[:900]
+assert (len(none(r)) == 1 and not [l for l in r.splitlines() if l.startswith("Hosts observed on the network")]
+        and "Addresses observed" not in r and "Network observation incomplete" not in r), r[:900]
 for case in ("cap2", "capfail"):
     for p in ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator"):
         assert not none(rep(case, p)), (case, p)
 for p in ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer"):
-    assert not none(rep("capfail", p)) and "Network observation incomplete: " in rep("capfail", p), (p, rep("capfail", p)[:900])
+    assert not none(rep("capfail", p)) and "Network observation incomplete: " in rep("capfail", p), \
+        (p, rep("capfail", p)[:900])
 PY
-CASE="capture (scope): the observed-hosts label and the 'none' sentence both say the capture covers the persona's own command containers (not Jenkins or kind workloads in their own namespaces), and the bare old sentence is gone"
+CASE="capture (scope): the observed-hosts label and the 'none' sentence both say the capture covers the persona's "\
+"own command containers (not Jenkins or kind workloads in their own namespaces), and the bare old sentence is gone"
 check python3 - "$work" <<'PY'
 import sys
 w = sys.argv[1]
 def rep(case, p):
     return open("%s/%s/plain/%s.report.md" % (w, case, p)).read().split("=== TRANSCRIPT")[0]
-label = [l for l in rep("cap1", "gradle-platform-engineer").splitlines() if l.startswith("Hosts observed on the network")]
+label = [l for l in rep("cap1", "gradle-platform-engineer").splitlines()
+         if l.startswith("Hosts observed on the network")]
 none = [l for l in rep("cap1", "on-call-engineer").splitlines() if l.startswith("No outside hosts observed")]
 assert len(label) == 1 and len(none) == 1, (label, none)
 assert "command containers" in label[0], label[0]
@@ -5397,7 +5562,8 @@ def obs(case, p):
 got, r = obs("net1", "gradle-platform-engineer")
 assert got == ["docker.io", "ghcr.io", "raw.githubusercontent.com", "registry-1.docker.io"], (got, r[:800])      # github.com is in the README (a documented host); the others are not
 got, r = obs("net1", "maven-jenkins-ci")
-assert got == [] and [l for l in r.splitlines() if l.startswith("No outside hosts observed")], (got, r[:800])      # jenkins is a member of the persona's own network
+assert (got == []      # jenkins is a member of the persona's own network
+        and [l for l in r.splitlines() if l.startswith("No outside hosts observed")]), (got, r[:800])
 PY
 CASE="network: the network and the holder are removed when the persona's agent TIMES OUT (net2), when it FAILS (net2), and when the image under test never starts (net3): every created network has its network rm, every holder its rm -f, and the run's teardown verdicts are untouched"
 check python3 - "$work" <<'PY'
@@ -5437,8 +5603,10 @@ sp = importlib.util.spec_from_file_location("drv", drv); m = importlib.util.modu
 def boom(*a, **k):
     raise RuntimeError("PRIVATE-MID-PERSONA-LEAK")
 m.stop_capture = boom
-sys.argv = [drv, "--image", "ghcr.io/example/cache@sha256:" + "a" * 64, "--repo", repo, "--out", w + "/netexc/out", "--tools", w + "/tools.json",
-            "--docker", w + "/netexc/docker", "--recipient", w + "/test.pem", "--agent", "python3 " + w + "/stub.py " + w + "/netexc"]
+sys.argv = [drv, "--image", "ghcr.io/example/cache@sha256:" + "a" * 64, "--repo", repo, "--previous", "v1.4.10",
+            "--out", w + "/netexc/out", "--tools", w + "/tools.json",
+            "--docker", w + "/netexc/docker", "--recipient", w + "/test.pem",
+            "--agent", "python3 " + w + "/stub.py " + w + "/netexc"]
 sys.exit(m.main())
 PY
 check python3 - "$work/netexc" <<'PY'
@@ -5449,11 +5617,13 @@ assert nets and [t[-1] for t in ls if t[:2] == ["network", "rm"]] == nets, ls
 assert any(t[:2] == ["rm", "-f"] for t in ls)
 assert "PRIVATE-MID-PERSONA-LEAK" not in open(sys.argv[1] + "/stderr").read() + open(sys.argv[1] + "/stdout").read()
 PY
-CASE="network: the container-building helpers never put a container on the host's network (the holder and the capture sidecar)"
+CASE="network: the container-building helpers never put a container on the host's network (the holder and the "\
+"capture sidecar)"
 check python3 - "$driver" <<'PY'
 import importlib.util, sys
 sp = importlib.util.spec_from_file_location("drv", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
-for t in (m.capture_command("docker.io/x/y@sha256:" + "b" * 64, "persona-uat-abcd1234-holder"), m.holder_command("persona-uat-abcd1234", "docker.io/x/y@sha256:" + "b" * 64)):
+for t in (m.capture_command("docker.io/x/y@sha256:" + "b" * 64, "persona-uat-abcd1234-holder"),
+          m.holder_command("persona-uat-abcd1234", "docker.io/x/y@sha256:" + "b" * 64)):
     assert "host" not in [t[i + 1] for i in range(len(t) - 1) if t[i] == "--network"], t
 PY
 CASE="network (no docker call anywhere in the whole suite uses a host network): every docker.log of every case above"
@@ -5658,8 +5828,11 @@ drv, repo, w, n = sys.argv[1:5]
 sp = importlib.util.spec_from_file_location("drv", drv); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
 CALLS = []
 exec(open("%s/%s/patch.py" % (w, n)).read())
-sys.argv = [drv, "--image", "ghcr.io/example/cache@sha256:" + "a" * 64, "--repo", repo, "--out", "%s/%s/out" % (w, n), "--tools", w + "/tools.json",
-            "--docker", "%s/%s/docker" % (w, n), "--recipient", w + "/test.pem", "--agent", "python3 %s/stub.py %s/%s" % (w, w, n), "--settle-quiet", "0.8", "--settle-max", "8", "--port", "18080", "--ready-timeout", "5"]
+sys.argv = [drv, "--image", "ghcr.io/example/cache@sha256:" + "a" * 64, "--repo", repo, "--previous", "v1.4.10",
+            "--out", "%s/%s/out" % (w, n), "--tools", w + "/tools.json",
+            "--docker", "%s/%s/docker" % (w, n), "--recipient", w + "/test.pem",
+            "--agent", "python3 %s/stub.py %s/%s" % (w, w, n), "--settle-quiet", "0.8", "--settle-max", "8",
+            "--port", "18080", "--ready-timeout", "5"]
 sys.exit(m.main())
 PYI
   srvctl __case dir ""; decout "$n"
@@ -5680,7 +5853,8 @@ run evnorm "$(cat "$work/evid.plan.json")"
 CASE="evidence (normal completion): the encrypted payload holds the recorded command and its output"
 check evid evnorm ""
 DOCKER_PS_FAIL_AT=1 run evtd "$(cat "$work/evid.plan.json")"
-CASE="evidence (successful agent, then a teardown failure): the persona reads 'teardown failed', and the encrypted payload still holds the command and its output"
+CASE="evidence (successful agent, then a teardown failure): the persona reads 'teardown failed', and the encrypted "\
+"payload still holds the command and its output"
 check evid evtd "teardown failed"
 inproc evcap 'orig_running = m.Docker.running
 SEEN = {}
@@ -5899,8 +6073,10 @@ sp = importlib.util.spec_from_file_location("drv", drv); m = importlib.util.modu
 def boom(*a, **k):
     raise RuntimeError("PRIVATE-DOCS-LEAK /secret/path")
 m.read_docs = boom
-sys.argv = [drv, "--image", "ghcr.io/example/cache@sha256:" + "a" * 64, "--repo", repo, "--out", w + "/lastresort/out", "--tools", w + "/tools.json",
-            "--docker", w + "/lastresort/docker", "--recipient", w + "/test.pem", "--agent", "python3 " + w + "/stub.py " + w + "/lastresort"]
+sys.argv = [drv, "--image", "ghcr.io/example/cache@sha256:" + "a" * 64, "--repo", repo, "--previous", "v1.4.10",
+            "--out", w + "/lastresort/out", "--tools", w + "/tools.json",
+            "--docker", w + "/lastresort/docker", "--recipient", w + "/test.pem",
+            "--agent", "python3 " + w + "/stub.py " + w + "/lastresort"]
 sys.exit(m.main())
 PY
 decout lastresort
@@ -5981,7 +6157,11 @@ check test "$(head -1 "$(out proofauth)/readme-evaluator.report.md")" = "VERDICT
 
 seg_begin 34
 seg_on
-for c in kindfail kindhang kinddelfail kindbothfail kubectlapplyfail jendead imgdead runnerdead leak; do if [ "$SEGON" = 1 ] && ! mine "$c"; then bad "section 34 reads $c, which this shard did not run (keep its section in this shard)"; fi; done
+for c in kindfail kindhang kinddelfail kindbothfail kubectlapplyfail jendead imgdead runnerdead leak; do
+  if [ "$SEGON" = 1 ] && ! mine "$c"; then
+    bad "section 34 reads $c, which this shard did not run (keep its section in this shard)"
+  fi
+done
 # --- PRIVACY, outcomes that exist only late in this file
 CASE="the public log is ONLY pass/fail lines in every outcome: clean, blocking, crash, a provider error carrying secrets, a dead image, missing docs: no finding, doc name, host, model name or transcript text, and the transcripts/reports exist only inside the encrypted artifacts"
 dist_begin
@@ -6005,7 +6185,8 @@ check python3 - "$work" <<'PY'
 import glob, json, os, sys
 w = sys.argv[1]
 n = 0
-MARK = (b"VERDICT", b"TRANSCRIPT for", b"persona: ", b"tokens used", b"MODEL-DEFAULT-X", b"PARTIAL-TRANSCRIPT", b"PARTIAL-CIPHERTEXT")
+MARK = (b"VERDICT", b"TRANSCRIPT for", b"persona: ", b"tokens used", b"MODEL-DEFAULT-X", b"PARTIAL-TRANSCRIPT",
+        b"PARTIAL-CIPHERTEXT")
 roots = sorted(t for t in glob.glob(w + "/*/tmp") if os.path.exists(os.path.dirname(t) + "/plan.json")) + [w + "/plain"]       # every run's private TMPDIR, and the directory the driver ran in
 assert len(roots) > 0, roots      # per shard: the runs this shard made (the shards' totals are pinned by SEG_CASES)
 for top in roots:
@@ -6170,7 +6351,9 @@ oidc_pid=$!
 for _ in $(seq 100); do [ -s "$work/oidc.port" ] && break; sleep 0.1; done
 oidc_url="http://127.0.0.1:$(cat "$work/oidc.port")/token?api-version=2.0"
 echo SEED-TOKEN >"$work/idmint.file"
-run idmint '{}' ANTHROPIC_IDENTITY_TOKEN_FILE="$work/idmint.file" ACTIONS_ID_TOKEN_REQUEST_URL="$oidc_url" ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ-TOKEN
+run idmint '{}' ANTHROPIC_IDENTITY_TOKEN_FILE="$work/idmint.file" \
+    ACTIONS_ID_TOKEN_REQUEST_URL="$oidc_url" \
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ-TOKEN
 hits_mint=$(cat "$work/oidc.hits" 2>/dev/null || echo 0)
 CASE="identity: four personas run back to back in one refresh window each find a FRESH token in the file when their agent starts: four agents, four different contents, none the seed, all from the OIDC endpoint"
 check python3 - "$work/idmint/idseen" "$work/idmint/log" <<'PY'
@@ -6185,12 +6368,16 @@ PY
 CASE="identity: the driver asked the endpoint once per persona (4 in all, before each agent, none extra), and the run still exits 0 and removes the file at its end"
 check test "$hits_mint" -eq 4 -a "$rc" -eq 0 -a ! -e "$work/idmint.file"
 rm -f "$work/oidc.hits"
-RUN_UNSET=ANTHROPIC_IDENTITY_TOKEN_FILE run idnomint '{}' ACTIONS_ID_TOKEN_REQUEST_URL="$oidc_url" ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ-TOKEN
+RUN_UNSET=ANTHROPIC_IDENTITY_TOKEN_FILE run idnomint '{}' \
+    ACTIONS_ID_TOKEN_REQUEST_URL="$oidc_url" \
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ-TOKEN
 CASE="identity: with ANTHROPIC_IDENTITY_TOKEN_FILE unset in the driver's environment nothing is minted (the endpoint is never asked), the run exits 0, and no agent sees an identity file"
 check test "$rc" -eq 0 -a ! -e "$work/oidc.hits" -a ! -e "$work/idnomint/idseen"
 # a mint that FAILS (exit 1) must not start that persona's agent: it would present the stale token and read as jti_reused. The persona is blocking, with one fixed reason that holds no secret
 echo SEED-SECRET-TOKEN >"$work/idmintbad.file"
-run idmintbad '{}' ANTHROPIC_IDENTITY_TOKEN_FILE="$work/idmintbad.file" ACTIONS_ID_TOKEN_REQUEST_URL="$oidc_url" ACTIONS_ID_TOKEN_REQUEST_TOKEN=WRONG-BEARER
+run idmintbad '{}' ANTHROPIC_IDENTITY_TOKEN_FILE="$work/idmintbad.file" \
+    ACTIONS_ID_TOKEN_REQUEST_URL="$oidc_url" \
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN=WRONG-BEARER
 CASE="identity: a failed mint (the endpoint refuses) starts no agent, every persona is blocking, the run exits non-zero, and the reason says the identity token could not be minted (no jti_reused, no token value)"
 check python3 - "$work/idmintbad" "$rc" "$(reason_of idmintbad gradle-platform-engineer)" <<'PY'
 import glob, sys
@@ -6211,7 +6398,9 @@ assert "SEED-SECRET-TOKEN" not in blob and "WRONG-BEARER" not in blob, "a secret
 PY
 # exit 3 (the file is already gone): as before, the agents start
 rm -f "$work/oidc.hits" "$work/idmintgone.file"
-run idmintgone '{}' ANTHROPIC_IDENTITY_TOKEN_FILE="$work/idmintgone.file" ACTIONS_ID_TOKEN_REQUEST_URL="$oidc_url" ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ-TOKEN
+run idmintgone '{}' ANTHROPIC_IDENTITY_TOKEN_FILE="$work/idmintgone.file" \
+    ACTIONS_ID_TOKEN_REQUEST_URL="$oidc_url" \
+    ACTIONS_ID_TOKEN_REQUEST_TOKEN=REQ-TOKEN
 CASE="identity: a mint that finds the file already removed (exit 3) changes nothing: all four agents start and the run exits 0"
 check python3 - "$work/idmintgone/log" "$rc" <<'PY'
 import sys
