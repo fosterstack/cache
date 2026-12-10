@@ -1505,7 +1505,7 @@ requirements:
       pipeline rather than passing silently; main's latest candidate shall be
       rescanned daily; and the Go toolchain shall be kept on its latest patch
       by an automated bump.
-    source: [.github/workflows/scan.yml, bin/inspector-gate.py, bin/inspector-reuse.py, .github/policy/required-checks.json, .github/workflows/main-candidate-rescan.yml, .github/workflows/wolfi-refresh.yml, bin/rescan-statement.py]
+    source: [.github/workflows/scan.yml, bin/inspector-gate.py, bin/inspector-validate.py, .github/policy/required-checks.json, .github/workflows/main-candidate-rescan.yml, .github/workflows/wolfi-refresh.yml, bin/rescan-statement.py]
     tier: community
     introduced: v0.2.1
     origin: audit-2026-09-15; v0.2.0 release-pipeline scan failure
@@ -1729,7 +1729,7 @@ requirements:
     deprecated_reason: >-
       The automatic patch release from main (decide, sign-tag, cut, patch-notes) is gone from release.yml with v0.4
       piece 8 (REQ-REL-017); the hotfix flow (piece 9) replaces it. The patch decider's criteria AC1, AC2, AC3, AC4,
-      AC11, AC14 and AC15 and its suite were deleted Dec 8 2026; bin/patch-decide.py is cut to its tag-notes use
+      AC11, AC14 and AC15 and its suite were deleted Dec 8 2026; bin/tag-notes.py is cut to its tag-notes use
       in bin/release-stage.sh, the decider code is gone.
     notes: >
       The ids of the deleted criteria are not reused. AC8 is held for the tag-notes reader by bin/tag-sign-test.sh.

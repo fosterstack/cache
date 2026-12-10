@@ -102,9 +102,9 @@ def main(argv):
             cmd_validate(args)
             return 0
         except Exception as e:
-            print("inspector-reuse validate: %s" % e, file=sys.stderr)
+            print("inspector-validate: %s" % e, file=sys.stderr)
             return 1
-    print("usage: inspector-reuse.py validate SBOM FILE", file=sys.stderr)
+    print("usage: inspector-validate.py validate SBOM FILE", file=sys.stderr)
     return 2
 
 

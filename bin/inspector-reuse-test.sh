@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-004-AC8
 # Amazon Inspector results (REQ-REL-004-AC8). Offline; bash on macOS and Linux.
-#   bin/inspector-reuse.py has one mode, `validate SBOM FILE`: exit 0 only if FILE is the ScanSbom envelope for the
+#   bin/inspector-validate.py has one mode, `validate SBOM FILE`: exit 0 only if FILE is the ScanSbom envelope for the
 #   inventory of SBOM, and nothing is written. The release compare job (which scans) calls only `validate`.
 #   The modes key, decide and store are gone: they are usage errors now.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-prog="$root/bin/inspector-reuse.py"
+prog="$root/bin/inspector-validate.py"
 w=$(mktemp -d); trap 'rm -rf "$w"' EXIT
 pass=0 failn=0
 ok()   { pass=$((pass+1)); echo "PASS $1"; }
@@ -497,7 +497,7 @@ for args in "validate" "validate $w/a.json" "validate $w/a.json $w/f.json extra"
   [ "$rc" = 2 ] && ok "'$args' (wrong argument count): usage, exit 2" || bad "'$args' -> exit $rc, wanted 2"
 done
 for name in cmd_decide cmd_store stored_path fsync_dir DATE_RE KEY_RE _readers_consume _load_sibling; do
-  grep -q "$name" "$prog" && bad "inspector-reuse.py still holds $name" || ok "inspector-reuse.py holds no $name"
+  grep -q "$name" "$prog" && bad "inspector-validate.py still holds $name" || ok "inspector-validate.py holds no $name"
 done
 grep -Eq 'def check_answer\([^)]*sbom_path' "$prog" && bad "check_answer still takes an sbom_path" || ok "check_answer takes no sbom_path"
 

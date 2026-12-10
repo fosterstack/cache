@@ -24,7 +24,7 @@
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 TS="${TAG_SIGN:-$root/bin/tag-sign.py}"
-PD="${TAG_NOTES:-$root/bin/patch-decide.py}"
+PD="${TAG_NOTES:-$root/bin/tag-notes.py}"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 pass=0 failn=0
 ok()  { pass=$((pass + 1)); echo "ok   $1"; }

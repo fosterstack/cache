@@ -85,5 +85,5 @@ def main():
 
 if __name__ == "__main__":
     if sys.argv[1:] != ["tag-notes"]:
-        sys.exit("usage: patch-decide.py tag-notes < git-cat-file-tag-output")
+        sys.exit("usage: tag-notes.py tag-notes < git-cat-file-tag-output")
     sys.exit(main())
