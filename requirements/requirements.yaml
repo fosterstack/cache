@@ -3050,7 +3050,7 @@ requirements:
       - id: REQ-CHAIN-004-AC16
         given: "the Build and Rebuild jobs of release.yml (build-apk, build-assemble, rebuild-apk, rebuild-assemble): each of the four builds from archive/, and the committed pointer build/archive.json names the archive by digest"
         when: "a stage job runs"
-        then: "right after the build tool that job installs (melange in an apk job, apko in an assemble job) and before any download or Witness step, it pulls the archive with bin/archive-pull.sh --pointer build/archive.json --out archive, which copies it with the runner's own skopeo, a step of a name and a run and nothing else (no env, no if, no continue-on-error, no digest of its own, no other directory or pointer), so the build runs only after a pull that exited 0 and verified every file against the committed record, and a failed pull or a missing pointer stops the job with no fallback to Wolfi or any other source; both files the step runs (bin/archive-pull.sh, bin/archive-verify.py) are rows of .github/policy/chain-scripts.json; the workflow edit adds no new workflow file and every action stays a commit digest"
+        then: "right after the build tool that job installs (melange in an apk job, apko in an assemble job) and before any download or Witness step, it pulls the archive with bin/archive-pull.sh --pointer build/archive.json --out archive, which copies it with the runner's own skopeo, a step of a name and a run and nothing else (no env, no if, no continue-on-error, no digest of its own, no other directory or pointer), so the build runs only after a pull that exited 0 and verified every file against the committed record, and a failed pull or a missing pointer stops the job with no fallback to Wolfi or any other source; both files the step runs (bin/archive-pull.sh, bin/archive.py) are rows of .github/policy/chain-scripts.json; the workflow edit adds no new workflow file and every action stays a commit digest"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-004-AC17
@@ -4322,7 +4322,7 @@ requirements:
     title: The archive is pushed, pulled and checked by digest, with no way around the pointer
     statement: >
       The archive of apk packages, package indexes and the Wolfi key file shall be stored as one OCI artifact in GHCR under a digest, by one script that only the refresh job calls (the only writer). Build, Rebuild and the refresh job shall pull it by exactly the digest committed in build/archive.json, before and outside the sealed build, into a staging directory, and refuse any digest or any file hash that differs from the pointer; no fallback to the live internet.
-    source: [bin/archive-push.sh, bin/archive-pull.sh, bin/archive-verify.py, build/archive.json]
+    source: [bin/archive-push.sh, bin/archive-pull.sh, bin/archive.py, build/archive.json]
     tier: community
     introduced: v0.3.0
     origin: v0.3.0 decisions of Oct 9 2026, and the Oct 9 ruling (option A) on archive tooling
@@ -4354,7 +4354,7 @@ requirements:
         status: approved
       - id: REQ-ARCHIVE-001-AC3
         given: "build/archive.json, the pointer to the archive"
-        when: "it is read by bin/archive-verify.py or bin/archive-pull.sh"
+        when: "it is read by bin/archive.py or bin/archive-pull.sh"
         then: "it must hold exactly schema (the number 1), artifact (ghcr.io/fosterstack/cache-archive@sha256:<64 lower-case hex>, by digest only) and files (a non-empty list of {name, sha256}, sorted and unique, each name a safe relative path, each sha256 64 lower-case hex) and nothing else, and is refused (exit 2) otherwise; it changes only through the refresh job's pull requests"
         verification: { method: unit, release_blocking: false }
         status: approved
@@ -4366,7 +4366,7 @@ requirements:
         status: approved
       - id: REQ-ARCHIVE-001-AC5
         given: "a directory and a pointer"
-        when: "bin/archive-verify.py verify --pointer FILE --dir DIR runs"
+        when: "bin/archive.py verify --pointer FILE --dir DIR runs"
         then: "it exits 0 only when the directory holds exactly the listed files with the listed sha256, and exits 1 naming each missing, extra or altered file, an extra directory, or a symlink"
         verification: { method: unit, release_blocking: false }
         status: approved
@@ -4378,18 +4378,18 @@ requirements:
         status: approved
       - id: REQ-ARCHIVE-001-AC7
         given: "the digest the refresh job's push printed and the pointer the job commits"
-        when: "bin/archive-verify.py verify --pointer FILE --dir DIR --pushed-digest sha256:<hex> runs"
+        when: "bin/archive.py verify --pointer FILE --dir DIR --pushed-digest sha256:<hex> runs"
         then: "it exits 1 naming both digests when the pointer's artifact does not name the pushed digest, and 0 when it does; a --pushed-digest that is not sha256:<64 hex> is refused (exit 2)"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-ARCHIVE-001-AC8
         given: "the three archive tools"
         when: "they are read and run"
-        then: "bin/archive-push.sh is the only one that names a skopeo write (skopeo copy to a docker:// reference); bin/archive-pull.sh and bin/archive-verify.py name none; none names sudo, unshare, melange or apko, a token, a password or a login; the shell scripts read no variable of the caller (the push uses the workflow's own credential, which skopeo finds itself) and a hostile caller environment (a tool or repository variable, PYTHONPATH, PYTHONSTARTUP) changes nothing; STATED RESIDUAL: TMPDIR, which mktemp itself reads for the scratch directory of the push and the pull, and the process environment the script starts in (read-back item 3)"
+        then: "bin/archive-push.sh is the only one that names a skopeo write (skopeo copy to a docker:// reference); bin/archive-pull.sh and bin/archive.py name none; none names sudo, unshare, melange or apko, a token, a password or a login; the shell scripts read no variable of the caller (the push uses the workflow's own credential, which skopeo finds itself) and a hostile caller environment (a tool or repository variable, PYTHONPATH, PYTHONSTARTUP) changes nothing; STATED RESIDUAL: TMPDIR, which mktemp itself reads for the scratch directory of the push and the pull, and the process environment the script starts in (read-back item 3)"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-ARCHIVE-001-AC9
-        given: "bin/archive-push.sh, bin/archive-pull.sh and bin/archive-verify.py"
+        given: "bin/archive-push.sh, bin/archive-pull.sh and bin/archive.py"
         when: "they are read and run"
         then: "the shell scripts name skopeo, python3, mktemp and rm by their literal fixed absolute path at every call, no program being named by a variable (never through the caller's search path, also not inside nested substitutions or quoted words), every python3 runs as python3 -I -B, there is no test hook (no test-mode variable), and bin/archive-test.sh runs a copy that differs from each file ONLY in occurrences of those four fixed paths, each replaced one for one by the dispatcher of that tool, any other byte difference failing the test (same form as REQ-BUILDAPK-001-AC3 and REQ-REFRESH-001-AC23)"
         verification: { method: unit, release_blocking: false }
@@ -4445,7 +4445,7 @@ requirements:
       - id: REQ-IMAGE-001-AC5
         given: "an apko call inside the sealed namespace fails with a network error in its output"
         when: "assemble-image.sh judges the failure"
-        then: "it exits 4 naming the network attempt only if bin/net-probe.py under sudo unshare -n exits 101; a probe that is not 101 gives a non-zero exit that is not 4; an ordinary failure runs no probe; success runs no probe"
+        then: "it takes the output for a network error when it holds a line of build/network-errors.txt (plain text, any letter case; the list bin/build-baselayout-apk.sh reads too), and exits 4 naming the network attempt only if bin/net-probe.py under sudo unshare -n exits 101; a probe that is not 101 gives a non-zero exit that is not 4; an ordinary failure runs no probe; success runs no probe"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC6
@@ -4475,7 +4475,7 @@ requirements:
       - id: REQ-IMAGE-001-AC10
         given: "bin/assemble-image.sh, bin/lock-proof.sh or bin/sealed-proof.sh"
         when: "it is started from a working directory that is not the repository root"
-        then: "it exits 2 naming the repository root (lock-proof.sh and sealed-proof.sh with a usage line saying to run it from there) before any tool; assemble-image.sh names its helpers (bin/apko-lock.sh, bin/oci-digest.py, bin/net-probe.py) by literal repository-relative paths, assigns none of PATH, IFS, BASH_ENV, ENV, LD_*, PYTHON*, runs no python3 -c and no python3 heredoc, builds no command word by substitution, and has no --apko-config, --base-lock, --render-dir, --index-record or --key-record option at all (each is refused as an unknown option, in every mode): those inputs are read only from their committed repository paths, and tests run the same script against a fixture repository root"
+        then: "lock-proof.sh and sealed-proof.sh exit 2 naming the repository root (with a usage line saying to run it from there) before any tool; assemble-image.sh changes into the repository root above its own bin/ and runs as it does from there; it names its helpers (bin/apko-lock.sh, bin/oci-digest.py, bin/net-probe.py) by literal repository-relative paths, assigns none of PATH, IFS, BASH_ENV, ENV, LD_*, PYTHON*, runs no python3 -c and no python3 heredoc, builds no command word by substitution, and has no --apko-config, --base-lock, --render-dir, --index-record or --key-record option at all (each is refused as an unknown option, in every mode): those inputs are read only from their committed repository paths, and tests run the same script against a fixture repository root"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC11
@@ -4511,7 +4511,7 @@ requirements:
       - id: REQ-IMAGE-001-AC16
         given: "bin/build-baselayout-apk.sh is run with the recipe build/melange-baselayout.yaml, the committed assembly key and a local repository"
         when: "it builds fscache-baselayout, or is given another option, another recipe, no assembly key, a melange call outside the fosterstack namespace, an apk signed by another key, an apk whose files differ from build/baselayout/etc or an apk that ships a CA bundle file"
-        then: "a good run makes the apk signed by the assembly key and inputs-manifest-baselayout.json through the sealed melange call (bubblewrap runner, namespace fosterstack, cut network); every bad one is refused or fails, and the script has no signing option and no loop"
+        then: "a good run makes the apk signed by the assembly key and inputs-manifest-baselayout.json through the sealed melange call (bubblewrap runner, namespace fosterstack, cut network); every bad one is refused or fails (a recipe pin and a melange lock row that do not agree both ways exit 2; an apk entry that differs from build/baselayout/members.txt, or a file from build/baselayout/etc that differs, exits 1; a network error of the list build/network-errors.txt with the probe at 101 exits 4), and the script has no signing option and no loop but the one over the seven files of build/baselayout/etc"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC17

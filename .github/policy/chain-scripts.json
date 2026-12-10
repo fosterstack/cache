@@ -18,7 +18,7 @@
         "trap"
       ],
       "runs": [
-        "bin/archive-verify.py"
+        "bin/archive.py"
       ],
       "signs": false,
       "reason": "the stage's archive pull: fetches the archive by the digest committed in build/archive.json with the runner's skopeo into a new directory and checks every file against the pointer (REQ-CHAIN-004-AC16); nothing is pulled by tag and there is no fallback source",
@@ -31,7 +31,7 @@
       ]
     },
     {
-      "path": "bin/archive-verify.py",
+      "path": "bin/archive.py",
       "tools": [
         "at",
         "command"

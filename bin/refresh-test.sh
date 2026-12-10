@@ -70,7 +70,7 @@ for d, over in (("rfcopy", {}), ("rfcopy-nossl", {"/usr/bin/openssl": "/nonexist
                      lambda m, n=paths[path], o=over, pth=path: o.get(pth, work + "/tools/" + n), out)
     open(sdst + "/refresh.py", "w").write(out)
     # the helpers sit in bin/ in the repository; the copy also holds them beside the program, so either place works
-    for h in ("apk-tool.py", "apko-lock.sh", "archive-verify.py"):
+    for h in ("apk-tool.py", "apko-lock.sh", "archive.py"):
         for dst in (bdst, sdst):
             shutil.copy(root + "/bin/" + h, dst + "/" + h)
     for dst in (bdst, sdst):
@@ -87,7 +87,7 @@ while [ $# -gt 0 ]; do case $1 in --pointer) ptr=$2; shift 2;; --out) out=$2; sh
 [ -z "${STUB_PULL_FAIL:-}" ] || { echo "stub archive-pull: the pull failed" >&2; exit 1; }
 [ -d "$ARCHIVE_REG" ] || { echo "stub archive-pull: the registry holds no archive" >&2; exit 1; }
 cp -a "$ARCHIVE_REG" "$out" && echo "$out" >"$CALLS.pullout" || exit 1
-# a file the pull leaves unreadable (permission denied): archive-verify must stop the run with its own exit 2
+# a file the pull leaves unreadable (permission denied): archive must stop the run with its own exit 2
 [ -z "${STUB_PULL_UNREADABLE:-}" ] || chmod 000 "$out/$STUB_PULL_UNREADABLE"
 S
 cat >"$rfd/$c_/bin/archive-push.sh" <<'S'
@@ -102,7 +102,7 @@ chmod +x "$rfd/$c_/bin/archive-pull.sh" "$rfd/$c_/bin/archive-push.sh"
 done
 RFPY="$rfd/rfcopy/.github/scripts/refresh.py"
 RF="$rfd/rfcopy/.github/scripts/refresh.sh"; RFN="$rfd/rfcopy-nossl/.github/scripts/refresh.sh"
-AV="$rfd/rfcopy/bin/archive-verify.py"
+AV="$rfd/rfcopy/bin/archive.py"
 # the repository's pointer file as main holds it: it names the archive $work/ar holds now, so the run finds the archive
 # matching it; without that archive (the registry is empty) it is a pointer to a one-file archive the stub cannot serve
 mkptr_static() {
@@ -789,7 +789,7 @@ import re, sys
 sh, py = (open(p).read() for p in sys.argv[1:3])
 code = "\n".join(l for f in (sh, py) for l in f.split("\n") if not l.lstrip().startswith("#"))
 assert "bin/archive-pull.sh" in sh and "bin/archive-push.sh" in sh
-assert "archive-verify.py" in sh + py and "make-pointer" in sh + py
+assert "archive.py" in sh + py and "make-pointer" in sh + py
 for word in ("GH_TOKEN", "GITHUB_TOKEN", "x-access-token", "AUDITOR_APP", "pr list"):
     assert word not in code, word
 assert not re.search(r"subprocess\.\w+\(\s*\[\s*\"(?:/usr/bin/)?(?:git|gh)\"", py), "refresh.py runs git or gh"
@@ -1872,7 +1872,7 @@ t "AC43" "R1: the archive is pulled by the committed pointer of the repository (
 t "AC43" "R1: the archive is stored with bin/archive-push.sh --dir DIR, a directory outside the repository" \
   bash -c "grep -q '^archive-push.sh --dir ' '$CALLS' && out=\$(cat '$CALLS.pushdir') \
     && case \$out in '$work/rp'/*|'$work/ar') exit 1;; esac"
-t "AC43" "R1: build/archive.json then names the stored digest and the archive's files (archive-verify.py verify passes \
+t "AC43" "R1: build/archive.json then names the stored digest and the archive's files (archive.py verify passes \
 on the stored archive)" \
   python3 "$AV" verify --pointer "$work/rp/build/archive.json" --dir "$work/ar" --pushed-digest "$DIGEST_X"
 t "AC43" "R4: the changed lock files and the pointer are left in the working tree, uncommitted (no .git was touched, \
