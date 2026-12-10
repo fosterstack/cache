@@ -305,7 +305,7 @@ gohex=$(python3 -c "import hashlib;print(hashlib.sha256(open('$fx/archive/go/go1
 sd "rule 12" "the cache dir held sha256:<hex of the amd64 tarball> when melange ran" "^ENV CACHE=.*sha256:$gohex" "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"
 sd "rule 15" "melange gets the archive repository (--repository-append) and the Wolfi key (--keyring-append)" "^melange build .*--repository-append $fx/envrepo .*--keyring-append $kr|^melange build .*--keyring-append $kr .*--repository-append $fx/envrepo" "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"   # pkg/cli/build.go:69-70
 sd "rule 22" "melange signs with the committed assembly key" '^melange build .*--signing-key [^ ]*build/keys/assembly\.rsa( |$)' "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"   # pkg/cli/build.go:55
-sn "rule 17" "melange is never given any other signing key" '--signing-key [^ ]*(release|signing\.rsa|melange\.rsa)' "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"
+sn "rule 17" "melange is never given any other signing key" '--signing-key ([^ ]*/)?[^ /]*(release|signing\.rsa|melange\.rsa)[^ /]*( |$)' "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"
 sd "rule 31" "melange gets --build-date from SOURCE_DATE_EPOCH ($SDE)" "^melange build .*--build-date $ISO" "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"   # build.go:47; SOURCE_DATE_EPOCH wins, build.go:279
 sd "rule 31" "melange also sees SOURCE_DATE_EPOCH in its environment after sudo's env reset" "^ENV SDE=$SDE" "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"
 sd "rule 31" "second SOURCE_DATE_EPOCH value (0) gives --build-date 1970-01-01T00:00:00Z" '^melange build .*--build-date 1970-01-01T00:00:00Z' env SOURCE_DATE_EPOCH=0 FAKE_UNAME=x86_64 "$BA" "${ba_args[@]}" --out "$(mo)"
