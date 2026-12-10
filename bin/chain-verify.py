@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The plain verifier of the v0.3.0 release chain (rules 52, 53, 53b, 57 verify side, 58, 63, 67).
+"""The plain verifier of the v0.3.0 release chain.
 
 Subcommands: policy make, verify, stage-start, bind-items, bind-check, sign (--check), sign-record, sign-records,
 kms-sign (a signature through the aws CLI and one Rekor entry), bundle-check, key-ref-check, and the items commands
@@ -12,11 +12,6 @@ No network is used (except kms-sign, which calls the aws CLI and posts one Rekor
 key manifest and the Rekor entries (the signed entry timestamp, the
 inclusion proof and the checkpoint) are verified from files only, with the openssl binary (the fixed path OPENSSL in the
 common helper module). Tokens in the environment are never read, printed or stored here.
-
-Modelled on: in-toto-witness cmd/verify.go:116-163,211 (a verifier's refusal is its exit code and message),
-options/sign.go:36 (policy payloadType), docs/tutorials/artifact-policy.md:58-70 (collection predicate type, product
-subject name `.../product/v0.1/file:<name>`);
-in-toto-attestation spec/v1/statement.md:11,19 (_type, subject, predicateType), spec/predicates/provenance.md:3.
 """
 import argparse
 import base64
@@ -103,12 +98,10 @@ def manifest_date(m, field, required):
 
 
 def check_manifest(keys_dir, window=True):
-    """The release key manifest, checked before anything else is read (handoff 0713 P1): the offline root key's
-    signature over the exact
+    """The release key manifest, checked before anything else is read: the offline root key's signature over the exact
     bytes of the manifest file, then the closed field list, the key (RSA-4096) and its key_id, and the window against
-    the clock of this run.
-    No time inside a record is trusted (ruling R3), so a revoked_at at or before now refuses the manifest. Returns
-    {key_id, public_key}. With window=False only the revocation is judged, not the validity window: the current
+    the clock of this run. No time inside a record is trusted, so a revoked_at at or before now refuses the manifest.
+    Returns {key_id, public_key}. With window=False only the revocation is judged, not the validity window: the current
     manifest of a key that has long expired still says whether it was revoked."""
     root_p, man_p, sig_p = (os.path.join(keys_dir, n) for n in MANIFEST_FILES)
     root_raw = read_manifest_file(root_p, "root key file")
@@ -207,12 +200,9 @@ def manifest_key(m):
 
 def rekor_pin(trust_path, rekor_path):
     """The Rekor log's public key (PEM text), taken from rekor.pub only when sigstore-trust.json pins it: the sha256 of
-    the key's DER must be
-    the file's rekor_sha256. This is only a drift check, not an authorization: a hash edited in the same pull request
-    authorizes nothing, the
-    boundary is review of these files. rekor_sha256 records the refresh from Sigstore's TUF root. It is the only
-    Sigstore material the
-    key-signed chain trusts (ratify B: Rekor kept, Fulcio and the TSA gone)."""
+    the key's DER must be the file's rekor_sha256. This is only a drift check, not an authorization: a hash edited in
+    the same pull request authorizes nothing, the boundary is review of these files. rekor_sha256 records the refresh
+    from Sigstore's TUF root. It is the only Sigstore material the key-signed chain trusts."""
     trust = load_json(trust_path, "trust file")
     try:
         with open(rekor_path) as f:
@@ -265,9 +255,8 @@ def pae(t, body):
 
 def envelope_shape(dsse):
     """Every envelope field has its JSON type: payloadType and payload strings, signatures a list of objects that hold a
-    string sig and
-    an optional string keyid and nothing else (a certificate, intermediates or timestamps field is an old-form record).
-    Returns the first wrong field or None."""
+    string sig and an optional string keyid and nothing else (a certificate, intermediates or timestamps field is an
+    old-form record). Returns the first wrong field or None."""
     if not isinstance(dsse, dict):
         return "the envelope is not an object"
     for k in ("payloadType", "payload"):
@@ -336,9 +325,8 @@ def release_key_pem(stage, pol):
 
 def check_signature(stage, pol, ptype, payload, sig, tmp):
     """The record's one signature is the release key's RSASSA-PKCS1-v1_5 SHA-256 signature (RSA-4096) over the DSSE
-    PAE. A record signed by
-    another key, by the
-    building job's throwaway key, or by nobody ends here (ruling F2: one refusal, the same words)."""
+    PAE. A record signed by another key, by the building job's throwaway key, or by nobody ends here: one refusal, the
+    same words."""
     for n, data in (("release.pub", release_key_pem(stage, pol).encode()), ("pae.bin", pae(ptype, payload)),
                     ("sig.bin", sig)):
         with open(os.path.join(tmp, n), "wb") as f:
@@ -359,9 +347,8 @@ TYPE_URI = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:\S+")
 
 
 def _type_uri(v):
-    """A SLSA v1 TypeURI: a string with a scheme, a colon and a non-empty remainder, and no whitespace, control,
-    format, separator or
-    other invisible character anywhere (Unicode categories Z* and C*: NBSP, U+200B and the rest)."""
+    """A SLSA v1 TypeURI: a string with a scheme, a colon and a non-empty remainder, and no whitespace, control, format,
+    separator or other invisible character anywhere (Unicode categories Z* and C*: NBSP, U+200B and the rest)."""
     return (isinstance(v, str) and TYPE_URI.fullmatch(v) is not None
             and not any(unicodedata.category(c)[0] in "ZC" for c in v))
 
@@ -386,13 +373,10 @@ def is_sha256_digest(v):
 
 
 def check_subjects(stage, stmt):
-    """REQ-CHAIN-001-AC4: every signed in-toto statement, provenance or Witness collection, has a
-    subject list that is a
-    non-empty list of objects, each with a non-empty string name and a non-empty digest object whose algorithm
-    names are non-empty
-    lowercase strings and whose values are strings; a sha1/sha256/sha384/sha512 value is lowercase hex of its
-    length. Checked when the
-    record type is judged, before anything reads a subject."""
+    """REQ-CHAIN-001-AC4: every signed in-toto statement, provenance or Witness collection, has a subject list that is a
+    non-empty list of objects, each with a non-empty string name and a non-empty digest object whose algorithm names are
+    non-empty lowercase strings and whose values are strings; a sha1/sha256/sha384/sha512 value is lowercase hex of its
+    length. Checked when the record type is judged, before anything reads a subject."""
     subs = stmt.get("subject")
     if not isinstance(subs, list) or not subs:
         refuse(stage, "the record's subjects are malformed (the subject list is missing, empty or not a list)")
@@ -414,15 +398,11 @@ def check_subjects(stage, stmt):
 
 
 def check_slsa_v1(stage, predicate):
-    """REQ-CHAIN-001-AC4: the provenance is a standard SLSA v1
-    record
-    (https://slsa.dev/spec/v1.0/provenance) and every field of it has its type. Required: buildDefinition
-    {buildType: TypeURI,
-    externalParameters: object} and runDetails {builder {id: TypeURI}}. When present: internalParameters an object;
-    resolvedDependencies and byproducts lists of objects (a dependency's uri a string, its digest an object of
-    string values);
-    builder.version an object of strings; metadata an object whose invocationId, startedOn and finishedOn are
-    strings."""
+    """REQ-CHAIN-001-AC4: the provenance is a standard SLSA v1 record (https://slsa.dev/spec/v1.0/provenance) and every
+    field of it has its type. Required: buildDefinition {buildType: TypeURI, externalParameters: object} and runDetails
+    {builder {id: TypeURI}}. When present: internalParameters an object; resolvedDependencies and byproducts lists of
+    objects (a dependency's uri a string, its digest an object of string values); builder.version an object of strings;
+    metadata an object whose invocationId, startedOn and finishedOn are strings."""
     def bad(what):
         refuse(stage, "predicate: the provenance %s (not a SLSA v1 record)" % what)
     if not isinstance(predicate, dict):
@@ -536,7 +516,7 @@ def collection_ref(stage, pol, stmt):
 
 def verify_record(pol, stage, rec_path, tmp, rekor_path=None):
     """Verify one stage's DSSE record against the policy: the envelope, the release key's signature, the record type
-    bound to the stage, and the Rekor entry of that signature (ratify B: every signature by the release key has one,
+    bound to the stage, and the Rekor entry of that signature (every signature by the release key has one,
     and Release refuses a signature without it). The entries file is `rekor_path`, else the file beside the record
     (see rekor_entries_path). No time inside a record is trusted.
     Returns (statement-or-policy-dict, payload, envelope)."""
@@ -655,9 +635,8 @@ def merkle_inclusion_ok(index, size, leaf, hashes, root):
 
 def check_inclusion(e, rekor_pem):
     """None when the entry is IN the log's tree, else the reason it is not: the leaf hash of the canonical body takes
-    the audit path to the
-    root hash at the tree size, and the checkpoint (a signed note) is signed by the policy's Rekor key and names that
-    same size and root."""
+    the audit path to the root hash at the tree size, and the checkpoint (a signed note) is signed by the policy's
+    Rekor key and names that same size and root."""
     try:
         proof = e["inclusionProof"]
         index, size = canonical_int(proof, "logIndex"), canonical_int(proof, "treeSize")
@@ -728,7 +707,6 @@ def check_rekor_entry(pol, e, body, sig, key_der):
         return "rekor entry body is for another signature than this record's"
     try:
         verifier_pem = b64d(signatures[0]["verifier"]).decode()
-        # one key block, nothing around it
         verifier_der = public_key_der(verifier_pem) if ONE_PUBLIC_KEY_PEM.fullmatch(verifier_pem) else None
     except Exception:
         verifier_der = None
@@ -809,11 +787,9 @@ def digest_compare(stage_prev, stmt, d_bytes, d_obj):
 
 
 def parse_digest_bytes(raw, stage="sign"):
-    """The digest list from the bytes that were read ONCE, or raise Refuse(stage, 'format ...'): the hash Build
-    attested and the
-    subjects of the provenance are then made from the same bytes, never from two reads of a file that could change
-    in between.
-    Sign and stage-start use this one check (REQ-CHAIN-001-AC2, 003-AC1)."""
+    """The digest list from the bytes that were read ONCE, or raise Refuse(stage, 'format ...'): the hash Build attested
+    and the subjects of the provenance are then made from the same bytes, never from two reads of a file that could
+    change in between. Sign and stage-start use this one check (REQ-CHAIN-001-AC2, 003-AC1)."""
     try:
         obj = strict_json(raw)
     except ValueError as ex:
@@ -831,9 +807,8 @@ def parse_digest_bytes(raw, stage="sign"):
 
 def rekor_entries_path(record, given):
     """The Rekor entries file of a record: the one named, else <record>.rekor.json beside it (Release lays them out so:
-    provenance.json and
-    provenance.rekor.json). Whether this record needs one is verify_record's decision; a file that is not there is a
-    refusal there."""
+    provenance.json and provenance.rekor.json). Whether this record needs one is verify_record's decision; a file that
+    is not there is a refusal there."""
     if given:
         return given
     base = record[:-len(".json")] if record.endswith(".json") else record
@@ -928,7 +903,7 @@ def is_release_tag(tag):
 
 
 def make_policy_from_template(tpl_path):
-    """Release's policy: the run's own ref and the tag it releases (RELEASE_TAG). The run is the owner's tag pushed, or
+    """Release's policy: the run's own ref and the tag it releases (RELEASE_TAG). The run is the pushed release tag, or
     the dispatch of a hotfix start on main, whose tag is made later in the same run."""
     ref = os.environ.get("GITHUB_REF", "")
     ev = os.environ.get("GITHUB_EVENT_NAME", "")
@@ -942,9 +917,8 @@ def make_policy_from_template(tpl_path):
 
 def check_build_record(a):
     """What Sign must establish before it signs anything: Build's record is genuine, the digest list is the one Build
-    attested,
-    and the list has the right format. Returns (policy, digest-object, the verified statement of Build's record).
-    Signs nothing and calls no tool."""
+    attested, and the list has the right format. Returns (policy, digest-object, the verified statement of Build's
+    record). Signs nothing and calls no tool."""
     # two clearly named inputs: --template makes the per-tag policy here (the production Sign job), --policy is a
     # finished one; exactly one is given
     pol = make_policy_from_template(a.template) if a.template else load_json(a.policy, "policy")
@@ -1061,11 +1035,10 @@ def kms_refuse(reason, who="kms-sign"):
 
 
 def kms_key_file_check(key_file, kms_public_key_b64):
-    """The KA-2 key compare, in one place for every caller: the DER SubjectPublicKeyInfo of the file named by
-    --public-key (read by `openssl pkey -pubin -outform DER`, never compared as PEM text) must be the DER the KMS
-    answered
-    for the key (get-public-key's PublicKey, base64). A file that differs, is missing or is not a readable public
-    key is one refusal line naming the file; it is made before the KMS Sign call and any Rekor POST."""
+    """The key compare, in one place for every caller: the DER SubjectPublicKeyInfo of the file named by --public-key
+    (read by `openssl pkey -pubin -outform DER`, never compared as PEM text) must be the DER the KMS answered for the
+    key (get-public-key's PublicKey, base64). A file that differs, is missing or is not a readable public key is one
+    refusal line naming the file; it is made before the KMS Sign call and any Rekor POST."""
     try:
         want = base64.b64decode(kms_public_key_b64, validate=True)
     except (ValueError, TypeError):
@@ -1163,9 +1136,8 @@ def bundle_check(a):
 
 
 def rekor_set_check(item, rekor_pem):
-    """The log's signed entry timestamp over this entry verifies against the pinned Rekor key and the entry names
-    that log (the same two checks
-    check_rekor_entry makes for a record's entry). None or the reason it does not."""
+    """The log's signed entry timestamp over this entry verifies against the pinned Rekor key and the entry names that
+    log (the same two checks check_rekor_entry makes for a record's entry). None or the reason it does not."""
     try:
         if not set_is_valid(item, rekor_pem):
             return "the signed entry timestamp does not verify against the pinned Rekor key"
@@ -1562,7 +1534,7 @@ def kms_sign(statement_path, out_record, signing_config, aws, public_key, bundle
 
 
 def release_key_ref_check(who):
-    """The one place the job's key reference is checked (W2): RELEASE_KMS_KEY_REF must be the verifier's own key, byte
+    """The one place the job's key reference is checked: RELEASE_KMS_KEY_REF must be the verifier's own key, byte
     for byte (exit 2). Called before any tool is run, through `key-ref-check` by the release signing scripts."""
     got = os.environ.get("RELEASE_KMS_KEY_REF")
     if got != RELEASE_KEY_REF:
@@ -1572,8 +1544,8 @@ def release_key_ref_check(who):
 
 
 def release_key_algorithm_guard(who, aws):
-    """The KA-0 guard: the release key must list RELEASE_SIGNING_ALGORITHM (exit 2); only get-public-key is asked, and a
-    failing or missing aws CLI refuses (exit 1). `sign` reaches kms-sign with the constant key and never reads
+    """The algorithm guard: the release key must list RELEASE_SIGNING_ALGORITHM (exit 2); only get-public-key is asked,
+    and a failing or missing aws CLI refuses (exit 1). `sign` reaches kms-sign with the constant key and never reads
     RELEASE_KMS_KEY_REF, so it calls this guard alone. Returns the key's get-public-key answer."""
     answer = kms_public_key(aws, RELEASE_KEY_REF[len("awskms:///"):], who)
     algs = answer["SigningAlgorithms"]
@@ -1607,10 +1579,9 @@ OWN_FILES = ("provenance.bundle.json", "provenance.json", "provenance.rekor.json
 
 
 def require_fresh_out(out):
-    """--out must not exist yet, as a file, a folder or a symlink (REQ-CHAIN-001-AC2): Sign
-    creates it and removes
-    only what it created, so a refusal can never delete `.`, an existing folder, or a symlink's target. A usage
-    error, before anything runs."""
+    """--out must not exist yet, as a file, a folder or a symlink (REQ-CHAIN-001-AC2): Sign creates it and removes only
+    what it created, so a refusal can never delete `.`, an existing folder, or a symlink's target. A usage error, before
+    anything runs."""
     if os.path.lexists(out):
         print("error: --out %s already exists; sign writes into a folder it creates itself" % out, file=sys.stderr)
         sys.exit(2)
@@ -1693,7 +1664,6 @@ ATTESTOR_URI = re.compile(r"https://witness\.dev/attestations/([a-z-]+)/v0\.1")
 
 
 def sr_record_name(rec_dir):
-    """The name of a record directory: its own name."""
     return rec_dir.rstrip("/").split("/")[-1]
 
 
@@ -1874,10 +1844,9 @@ def cmd_sign_records(a):
 
 
 def same_json(a, b):
-    """Equal JSON values of the SAME types: Python's == says true == 1 == 1.0, which would let a
-    signed
-    `"dryRun": 1` pass for the `true` Sign built; here bool, int and float are three types and each container is
-    compared item by item."""
+    """Equal JSON values of the SAME types: Python's == says true == 1 == 1.0, which would let a signed `"dryRun": 1`
+    pass for the `true` Sign built; here bool, int and float are three types and each container is compared item by
+    item."""
     if type(a) is not type(b):
         return False
     if isinstance(a, dict):
@@ -1889,10 +1858,8 @@ def same_json(a, b):
 
 def verify_own_output(out_dir, pol, statement, tmpd):
     """Verify what the one signing function wrote as stage sign exactly as Release will, and require that the payload
-    kms-sign signed
-    IS the statement Sign built, before Sign says ok (REQ-CHAIN-001-AC2, 002-AC1, 002-AC3): Sign never reports
-    success for
-    provenance Release would refuse, nor for a statement it did not make."""
+    kms-sign signed IS the statement Sign built, before Sign says ok (REQ-CHAIN-001-AC2, 002-AC1, 002-AC3): Sign never
+    reports success for provenance Release would refuse, nor for a statement it did not make."""
     vdir = os.path.join(tmpd, "verify-own-output")
     os.makedirs(vdir)
     signed, _payload, _dsse = verify_record(pol, "sign", os.path.join(out_dir, "provenance.json"), vdir,
@@ -1922,7 +1889,7 @@ def build_parser():
     v.set_defaults(func=cmd_verify)
     s = sub.add_parser("sign")
     s.add_argument("--check", action="store_true")
-    s.add_argument("--aws", required=True)      # the aws CLI the algorithm guard asks and kms-sign runs
+    s.add_argument("--aws", required=True)
     s.add_argument("--public-key", required=True)
     s.add_argument("--out", required=True)
     s.add_argument("--items", required=True)    # the items.json Build's record holds (the SBOM byproducts)
@@ -1936,7 +1903,7 @@ def build_parser():
     sg.add_argument("--payload", required=True)      # the staged statement, signed byte for byte
     sg.add_argument("--out", required=True)          # the record to write; its Rekor entries file is written beside it
     sg.add_argument("--template", required=True)     # the release policy template: the signing config sits beside it
-    sg.add_argument("--aws", required=True)          # the aws CLI the algorithm guard asks and kms-sign runs
+    sg.add_argument("--aws", required=True)
     sg.add_argument("--public-key", required=True)   # the release public key (PEM) kms-sign compares with the KMS key
     sg.set_defaults(func=cmd_sign_record)
     # the job's RELEASE_KMS_KEY_REF is the release key's reference; --algorithm-guard asks the key's algorithm list,
@@ -1946,19 +1913,19 @@ def build_parser():
     kc.add_argument("--aws")
     kc.set_defaults(func=cmd_key_ref_check)
     ks = sub.add_parser("kms-sign")
-    ks.add_argument("--key-ref", required=True)       # awskms:///<key>
+    ks.add_argument("--key-ref", required=True)
     ks.add_argument("--digest")
     ks.add_argument("--out")                          # the raw signature, created exclusively (the digest kind)
     ks.add_argument("--dsse-statement")
-    ks.add_argument("--aws", required=True)           # the aws CLI at its fixed path (the caller's fixed location)
+    ks.add_argument("--aws", required=True)
     ks.add_argument("--signing-config", required=True)
     ks.add_argument("--public-key", required=True)
     ks.add_argument("--bundle")
     ks.set_defaults(func=cmd_kms_sign)
     bk = sub.add_parser("bundle-check")
-    bk.add_argument("--bundle", required=True)        # <apk>.bundle written by kms-sign
+    bk.add_argument("--bundle", required=True)
     bk.add_argument("--digest", required=True)        # the sha256 of the signed bytes, 64 lowercase hex
-    bk.add_argument("--public-key", required=True)    # build/keys/release.rsa.pub
+    bk.add_argument("--public-key", required=True)
     bk.add_argument("--signing-config", required=True)
     bk.set_defaults(func=cmd_bundle_check)
     sr = sub.add_parser("sign-records")
