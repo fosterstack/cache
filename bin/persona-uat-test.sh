@@ -1424,11 +1424,10 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1])]
 assert sorted(r["persona"] for r in rows) == sorted(sys.argv[2].split()), [r["persona"] for r in rows]
 PY
-# --- 0486 (advisor Oct 17; amended for REQ-UAT-001-AC1): a release candidate is exercised before anything is signed
-# or published, so rc runs the FOUR personas whose job can
-# be done against an unsigned, unpublished candidate (the Gradle platform engineer, the Maven CI user on Jenkins, the README evaluator and the on-call engineer, whose cluster gets the rc image
-# by `skopeo copy` + `kind load`); the compliance reviewer is gone (it needed a signed, published release); persona
-# runs happen at code promotion only (never on a timer: there is no weekly run); one fixed list in the driver, no flag
+# --- 0486 (advisor Oct 17; amended for REQ-UAT-001-AC1): rc runs the FOUR personas whose job can be done against an
+# unsigned, unpublished candidate (Gradle, Maven on Jenkins, README, on-call, whose cluster gets the rc image by
+# `skopeo copy` + `kind load`); the compliance reviewer is gone (it needed a signed, published release); persona runs
+# happen at code promotion only (never on a timer: there is no weekly run); one fixed list in the driver, no flag
 run rc3 '{}'
 CASE="rc exits 0 with four personas"; check test "$rc" -eq 0
 CASE="rc ran exactly gradle-platform-engineer, maven-jenkins-ci, readme-evaluator and on-call-engineer, once each"
@@ -2061,7 +2060,7 @@ for w in ("--kubeconfig kubeconfig", "logs -f", "--tail"):
 assert "never returns" in low or "does not return" in low or "never return" in low, rc["on-call-engineer"]
 PY
 CASE="environment limits: every persona's text carries a fifth limit, exactly '(e) the release under test is not "\
-"published yet: releases/latest and release-tag URLs resolve to the previous release (<the previous release the "\
+"published yet: releases/latest resolves to the previous release (<the previous release the "\
 "driver was given>)', after (a)-(d) (unchanged) and before the closing 'A step that can run in the sandbox is "\
 "judged as written: if it fails, that is info (information only), unless the failure is broken product behavior as "\
 "listed below, which is blocking.'; it is still introduced as friction, not as blocking"
@@ -2069,8 +2068,10 @@ check python3 - "$work/rc3" "$PREV" <<'PY'
 import json, sys
 rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
 E = ("(e) the release under test is not published yet: "
-     "releases/latest and release-tag URLs resolve to the previous release (%s)") % sys.argv[2]
-END = ". A step that can run in the sandbox is judged as written: if it fails, that is info (information only), unless the failure is broken product behavior as listed below, which is a break. "
+     "releases/latest resolves to the previous release (%s)") % sys.argv[2]
+END = (". A step that can run in the sandbox is judged as written: "
+       "if it fails, that is info (information only), "
+       "unless the failure is broken product behavior as listed below, which is a break. ")
 ABCD = ("(a) each command runs in its own disposable container, "
         "so a foreground `kubectl port-forward` followed by commands 'in another terminal' "
         "cannot be held across actions",
@@ -2100,7 +2101,7 @@ check python3 - "$work/prevrel" <<'PY'
 import json, sys
 rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1] + "/log")}
 P = "v9.8.7"
-LATEST = "releases/latest and release-tag URLs resolve to the previous release (%s)" % P
+LATEST = "releases/latest resolves to the previous release (%s)" % P
 assert len(rows) == 4, list(rows)
 for p, t in rows.items():
     assert "9.9.0" not in t, (p, "the newer git tag is written in the text")

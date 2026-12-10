@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The persona UAT driver (REQ-UAT-001).
 
-  persona-uat.py --image REF@sha256:... --repo DIR --out DIR --tools FILE [--docker CMD] [--recipient CERT]
-                 --agent CMD [--port N] [--ready-timeout S] [--agent-timeout S]
+  persona-uat.py --image REF@sha256:... --repo DIR --out DIR --tools FILE --previous TAG [--docker CMD]
+                 [--recipient CERT] --agent CMD [--port N] [--ready-timeout S] [--agent-timeout S]
   env PERSONA_UAT_MODEL (required), PERSONA_UAT_TOKEN_BUDGET (default 400000)
 
 Exit status: 0 clean (info and a case 3 break never fail), 1 a persona with a case 1 or 2 break or a failed
@@ -110,7 +110,7 @@ LIMITS = (
     "the provenance step that needs GitHub's attestation store (`gh attestation verify`) cannot run in the sandbox",
 )
 LIMIT_LATEST = ("the release under test is not published yet: "
-                "releases/latest and release-tag URLs resolve to the previous release ({})")
+                "releases/latest resolves to the previous release ({})")
 
 
 def env_limits(previous):
