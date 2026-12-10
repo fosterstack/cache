@@ -1030,10 +1030,6 @@ def bundle_certificate_why(vm):
 RELEASE_SIGNING_ALGORITHM = "RSASSA_PKCS1_V1_5_SHA_256"
 
 
-def kms_refuse(reason, who="kms-sign"):
-    raise Refuse(who, reason)
-
-
 def kms_key_file_check(key_file, kms_public_key_b64):
     """The key compare, in one place for every caller: the DER SubjectPublicKeyInfo of the file named by --public-key
     (read by `openssl pkey -pubin -outform DER`, never compared as PEM text) must be the DER the KMS answered for the
@@ -1044,14 +1040,14 @@ def kms_key_file_check(key_file, kms_public_key_b64):
     except (ValueError, TypeError):
         want = b""
     if not want:
-        kms_refuse("get-public-key did not answer with the key's PublicKey (base64)")
+        refuse("kms-sign", "get-public-key did not answer with the key's PublicKey (base64)")
     try:
         with open(key_file) as f:
             got = public_key_der(f.read())
     except (OSError, ValueError):
         got = None
     if got != want:
-        kms_refuse("the key file %s does not match the KMS key" % key_file)
+        refuse("kms-sign", "the key file %s does not match the KMS key" % key_file)
 
 
 def rekor_entry_why(item, kind, spec_why):
@@ -1114,21 +1110,21 @@ def bundle_check(a):
         entries = doc["verificationMaterial"]["tlogEntries"]
         sig = base64.b64decode(doc["messageSignature"]["signature"], validate=True)
     except (OSError, ValueError, KeyError, TypeError):
-        kms_refuse("the bundle %s is not readable with its signature and tlogEntries" % a.bundle, who)
+        refuse(who, "the bundle %s is not readable with its signature and tlogEntries" % a.bundle)
     if pem is None:
-        kms_refuse("cannot read the public key %s" % a.public_key, who)
+        refuse(who, "cannot read the public key %s" % a.public_key)
     why = bundle_certificate_why(doc["verificationMaterial"])
     if why:
-        kms_refuse(why, who)
+        refuse(who, why)
     if not (isinstance(entries, list) and len(entries) == 1):
-        kms_refuse("the bundle does not hold exactly one tlogEntries item (Rekor entry)", who)
+        refuse(who, "the bundle does not hold exactly one tlogEntries item (Rekor entry)")
     why = rekor_entry_check(entries[0], a.digest, sig, pem)
     if why:
-        kms_refuse("tlogEntries: " + why, who)
+        refuse(who, "tlogEntries: " + why)
     rekor_pem = pinned_rekor_pem(a.signing_config)
     why = rekor_set_check(entries[0], rekor_pem) or check_inclusion(entries[0], rekor_pem)
     if why:
-        kms_refuse("tlogEntries: " + why, who)
+        refuse(who, "tlogEntries: " + why)
 
 
 def rekor_set_check(item, rekor_pem):
@@ -1156,7 +1152,7 @@ def kms_aws(aws, argv, who="kms-sign"):
     try:
         r = subprocess.run([aws] + argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
     except (OSError, subprocess.SubprocessError) as ex:
-        kms_refuse("cannot run the aws CLI %s (%s)" % (aws, type(ex).__name__), who)
+        refuse(who, "cannot run the aws CLI %s (%s)" % (aws, type(ex).__name__))
     if r.returncode != 0:
         # never the stderr text: an AccessDenied message names the assumed-role ARN (the error code is enough)
         text, code = (r.stderr or "") + (r.stdout or ""), ""
@@ -1165,7 +1161,7 @@ def kms_aws(aws, argv, who="kms-sign"):
             c = text[k + len("An error occurred ("):].split(")", 1)[0]
             if 0 < len(c) <= 64 and all(ch.isalnum() or ch in "_.-" for ch in c):
                 code = ", error " + c
-        kms_refuse("aws %s failed (exit %d%s)" % (" ".join(argv[:2]), r.returncode, code), who)
+        refuse(who, "aws %s failed (exit %d%s)" % (" ".join(argv[:2]), r.returncode, code))
     return r.stdout
 
 
@@ -1198,14 +1194,14 @@ def rekor_request(request, failed, answered=()):
             if ex.code in answered:
                 return None, ex.code, ex.headers
             if ex.code != 429 and ex.code < 500:
-                kms_refuse("%s (%s, status %d)" % (failed, type(ex).__name__, ex.code))
+                refuse("kms-sign", "%s (%s, status %d)" % (failed, type(ex).__name__, ex.code))
             last = "status %d" % ex.code
         except (urllib.error.URLError, OSError, http.client.HTTPException) as ex:
             last = type(ex).__name__
         except Exception as ex:   # a JSON failure on an answer is the same refusal: no entry, no signature
-            kms_refuse("%s (%s)" % (failed, type(ex).__name__))
+            refuse("kms-sign", "%s (%s)" % (failed, type(ex).__name__))
         if wait is None:
-            kms_refuse("%s after one try and six retries (the last failure: %s)" % (failed, last))
+            refuse("kms-sign", "%s after one try and six retries (the last failure: %s)" % (failed, last))
         time.sleep(wait)
 
 
@@ -1226,15 +1222,15 @@ def rekor_get_existing(base, location):
         elif location.startswith(pre):
             rest = location[len(pre):]
     if rest is None:
-        kms_refuse("Rekor answered 409 (the entry exists) with no Location under the pinned Rekor's entries, so it "
-                   "is not fetched")
+        refuse("kms-sign", "Rekor answered 409 (the entry exists) with no Location under the pinned Rekor's entries, "
+                           "so it is not fetched")
     if len(rest) not in (64, 80) or any(c not in "0123456789abcdef" for c in rest):
-        kms_refuse("Rekor answered 409 (the entry exists) with a Location that is not an entry id, so it is not "
-                   "fetched")
+        refuse("kms-sign", "Rekor answered 409 (the entry exists) with a Location that is not an entry id, so it is "
+                           "not fetched")
     request = urllib.request.Request(base + pre + rest, method="GET", headers={"Accept": "application/json"})
     doc, code, _ = rekor_request(request, "Rekor's existing entry could not be fetched")
     if code != 200:
-        kms_refuse("Rekor's existing entry was answered with status %s" % code)
+        refuse("kms-sign", "Rekor's existing entry was answered with status %s" % code)
     return doc
 
 
@@ -1247,7 +1243,8 @@ def kms_rekor_config(config_path, pub_path):
     except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
         base = None
     if base is None or pem_bytes is None:
-        kms_refuse("cannot read the Rekor URL of the signing config %s or the public key %s" % (config_path, pub_path))
+        refuse("kms-sign", "cannot read the Rekor URL of the signing config %s or the public key %s"
+                           % (config_path, pub_path))
     return base, pem_bytes
 
 
@@ -1267,8 +1264,8 @@ def kms_rekor_item(doc, code, kind):
     """The one tlogEntries item of a v0.3 bundle from Rekor's answer to a POST (or to the GET of the existing entry):
     exactly one entry, status 201, with its signed entry timestamp."""
     if code != 201 or not isinstance(doc, dict) or len(doc) != 1:
-        kms_refuse("Rekor answered with %s entries and status %s: exactly one entry is required" % (len(doc)
-            if isinstance(doc, dict) else "no", code))
+        refuse("kms-sign", "Rekor answered with %s entries and status %s: exactly one entry is required" % (len(doc)
+                    if isinstance(doc, dict) else "no", code))
     try:
         e = next(iter(doc.values()))
         v = e["verification"]
@@ -1283,7 +1280,7 @@ def kms_rekor_item(doc, code, kind):
                                       "hashes": [base64.b64encode(bytes.fromhex(h)).decode() for h in ip["hashes"]],
                                           "checkpoint": {"envelope": ip["checkpoint"]}}
     except (KeyError, TypeError, ValueError, AttributeError):
-        kms_refuse("Rekor's answer is not a %s entry with its signed entry timestamp" % kind)
+        refuse("kms-sign", "Rekor's answer is not a %s entry with its signed entry timestamp" % kind)
     return item
 
 
@@ -1306,10 +1303,10 @@ def kms_rekor_entry(base, rekor_pem, kind, body, entry_why, what):
     item = kms_rekor_item(doc, code, kind)
     why = entry_why(item)
     if why:
-        kms_refuse("Rekor's answer is not the entry of this %s: %s" % (what, why))
+        refuse("kms-sign", "Rekor's answer is not the entry of this %s: %s" % (what, why))
     why = rekor_set_check(item, rekor_pem) or check_inclusion(item, rekor_pem)
     if why:
-        kms_refuse("Rekor's answer: " + why)
+        refuse("kms-sign", "Rekor's answer: " + why)
     return item
 
 
@@ -1345,7 +1342,7 @@ def kms_public_key(aws, key_id, who="kms-sign"):
     except (ValueError, KeyError, TypeError):
         listed = False
     if not listed:
-        kms_refuse("the release key %s: get-public-key did not answer with a list of SigningAlgorithms" % key_id, who)
+        refuse(who, "the release key %s: get-public-key did not answer with a list of SigningAlgorithms" % key_id)
     return answer
 
 
@@ -1363,8 +1360,8 @@ def kms_key_setup(aws, key_ref, public_key, signing_config, answer=None):
         answer = kms_public_key(aws, key_id)
     algs = answer["SigningAlgorithms"]
     if RELEASE_SIGNING_ALGORITHM not in algs:
-        kms_refuse("the release key %s does not support %s (it lists: %s); the release key must be RSA with usage "
-                   "SIGN_VERIFY" % (key_ref, RELEASE_SIGNING_ALGORITHM, ", ".join(algs)))
+        refuse("kms-sign", "the release key %s does not support %s (it lists: %s); the release key must be RSA with "
+                           "usage SIGN_VERIFY" % (key_ref, RELEASE_SIGNING_ALGORITHM, ", ".join(algs)))
     # --public-key (the file the Rekor entry carries) must be the KMS key, checked before the KMS Sign call and the
     # Rekor POST: a refusal leaves no signature, no entry and no bundle
     kms_key_file_check(public_key, answer.get("PublicKey"))
@@ -1388,15 +1385,16 @@ def kms_sign_digest(aws, key_id, digest):
         ans = strict_json(out)
         got_alg, sig64 = ans["SigningAlgorithm"], ans["Signature"]
     except (ValueError, KeyError, TypeError):
-        kms_refuse("aws kms sign answered with no SigningAlgorithm and Signature")
+        refuse("kms-sign", "aws kms sign answered with no SigningAlgorithm and Signature")
     if got_alg != RELEASE_SIGNING_ALGORITHM:
-        kms_refuse("aws kms sign answered with SigningAlgorithm %s, not %s" % (got_alg, RELEASE_SIGNING_ALGORITHM))
+        refuse("kms-sign", "aws kms sign answered with SigningAlgorithm %s, not %s"
+                           % (got_alg, RELEASE_SIGNING_ALGORITHM))
     try:
         sig = base64.b64decode(sig64, validate=True)
     except (ValueError, TypeError):
         sig = b""
     if not sig:
-        kms_refuse("aws kms sign answered with a Signature that is not base64")
+        refuse("kms-sign", "aws kms sign answered with a Signature that is not base64")
     return sig
 
 
@@ -1412,7 +1410,7 @@ def kms_write_files(files, what):
         for pth in made:
             if os.path.isfile(pth) and not os.path.islink(pth):
                 os.unlink(pth)
-        kms_refuse("cannot write %s (%s)" % (what, type(ex).__name__))
+        refuse("kms-sign", "cannot write %s (%s)" % (what, type(ex).__name__))
 
 
 def kms_dsse_bundle(aws, key_ref, statement_path, bundle_path, signing_config, public_key, answer=None):
@@ -1427,9 +1425,10 @@ def kms_dsse_bundle(aws, key_ref, statement_path, bundle_path, signing_config, p
     except (OSError, ValueError):
         is_object = False
     if not is_object:
-        kms_refuse("the statement file %s is missing, empty or not one JSON object" % statement_path)
+        refuse("kms-sign", "the statement file %s is missing, empty or not one JSON object" % statement_path)
     if os.path.lexists(bundle_path):
-        kms_refuse("%s already exists; kms-sign writes only files it makes and removes none of another's" % bundle_path)
+        refuse("kms-sign", "%s already exists; kms-sign writes only files it makes and removes none of another's"
+                           % bundle_path)
     key_id, base, pem_bytes, rekor_pem = kms_key_setup(aws, key_ref, public_key, signing_config, answer)
     sig = kms_sign_digest(aws, key_id, hashlib.sha256(pae(DSSE_STMT, statement)).digest())
     envelope = {"payloadType": DSSE_STMT, "payload": b64e(statement), "signatures": [{"sig": b64e(sig)}]}
@@ -1470,7 +1469,8 @@ def cmd_kms_sign(a):
         kms_usage("needs --key-ref awskms:///<key> and --digest 64 lowercase hex")
     for pth in (a.out, a.bundle):
         if os.path.lexists(pth):
-            kms_refuse("%s already exists; kms-sign writes only files it makes and removes none of another's" % pth)
+            refuse("kms-sign", "%s already exists; kms-sign writes only files it makes and removes none of another's"
+                               % pth)
     key_id, base, pem_bytes, rekor_pem = kms_key_setup(a.aws, a.key_ref, a.public_key, a.signing_config)
     sig = kms_sign_digest(a.aws, key_id, bytes.fromhex(a.digest))
     body = {"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": {
