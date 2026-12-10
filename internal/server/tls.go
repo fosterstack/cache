@@ -13,10 +13,17 @@ import "crypto/tls"
 // offered, so a client offering only h2 fails ALPN negotiation. Together
 // with the HTTP/1-only Protocols set in NewHTTPServer, ServeTLS does not
 // add h2 back.
-func TLSConfig(cert tls.Certificate) *tls.Config {
-	return &tls.Config{
+func TLSConfig(cert tls.Certificate, postQuantumOnly bool) *tls.Config {
+	cfg := &tls.Config{
 		MinVersion:   tls.VersionTLS12,
 		Certificates: []tls.Certificate{cert},
 		NextProtos:   []string{"http/1.1"},
 	}
+	if postQuantumOnly {
+		cfg.MinVersion = tls.VersionTLS13
+		cfg.CurvePreferences = []tls.CurveID{
+			tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.SecP384r1MLKEM1024,
+		}
+	}
+	return cfg
 }

@@ -58,7 +58,8 @@ type Store interface {
 
 // Config configures New.
 type Config struct {
-	Cache Store
+	Cache           Store
+	PostQuantumOnly bool
 	// Sampler is the one shared store sample (writable, free bytes) that
 	// /metrics and /statusz both read (REQ-OBS-002, REQ-OBS-003). Nil leaves
 	// the disk gauges at 0 and /statusz reporting not writable.
