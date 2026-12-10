@@ -358,7 +358,7 @@ def tree():
     for s in ("release-verify", "release-apks", "release-publish", "release-sign", "release-sign-verify", "release-signatures", "release-stage", "release-assets"):
         src = os.path.join(BIN, s + ".sh")
         if os.path.exists(src): shutil.copy(src, os.path.join(t, "bin", s + ".sh"))
-    for extra in ("release-metadata.py", "release-gate.py", "patch-decide.py", "release-layout.py", "chain_common.py", "guide_plan_judge.py"):
+    for extra in ("release-metadata.py", "release-gate.py", "tag-notes.py", "release-layout.py", "chain_common.py", "guide_plan_judge.py"):
         if os.path.exists(os.path.join(BIN, extra)): shutil.copy(os.path.join(BIN, extra), os.path.join(t, "bin", extra))
     os.makedirs(os.path.join(t, "build/keys")); open(os.path.join(t, "build/keys/release.rsa.pub"), "w").write("-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE\n-----END PUBLIC KEY-----\n")
     os.makedirs(os.path.join(t, ".vex")); open(os.path.join(t, ".vex/fosterstack-cache.openvex.json"), "w").write("{}")
@@ -1445,7 +1445,7 @@ for what, env in (("the list", {"GH_LIST_FAIL": "1"}), ("the upload", {"GH_FAIL_
     Lf = log(tf)
     check(rcf != 0 and not [l for l in Lf if l.startswith("gh release edit")] and not [l for l in Lf if "--clobber" in l or l.startswith("gh release delete")], "AC9 a failed %s exits non-zero and gh release edit is never called" % what, "rc=%s %s" % (rcf, first(sef)))
     if what == "the list": check(not [l for l in Lf if re.match(r"gh release (create|upload|download)", l)], "AC9 a failed release list creates and uploads nothing")
-# a created release carries the fixed evidence text, except for a generated patch tag: its notes are `git cat-file tag` read by `python3 bin/patch-decide.py tag-notes` (REQ-REL-009-AC8), given with --notes-file; `gh release edit` is gone
+# a created release carries the fixed evidence text, except for a generated patch tag: its notes are `git cat-file tag` read by `python3 bin/tag-notes.py tag-notes` (REQ-REL-009-AC8), given with --notes-file; `gh release edit` is gone
 FIXED = "Evidence: see docs/verify-release.md for the verification commands of this release."
 OWNER_NOTES = FIXED + "\n\n- [README](https://github.com/fosterstack/cache/blob/v0.3.0/README.md)\n" \
     "- [Docs](https://github.com/fosterstack/cache/tree/v0.3.0/docs)\n"
@@ -1457,8 +1457,11 @@ GEN = ("object 0123\ntype commit\ntag v0.3.0\ntagger fosterstack release <releas
        "Patch release v0.3.0\n\n### Fixes\n- none (dependency or VEX maintenance only)\n\n### VEX\n- no change\n"
        "-----BEGIN SSH SIGNATURE-----\nU1NIU0lH\n-----END SSH SIGNATURE-----\n")
 GEN_NOTES = "Patch release v0.3.0\n\n### Fixes\n- none (dependency or VEX maintenance only)\n\n### VEX\n- no change\n"
-pdr = subprocess.run(["python3", os.path.join(BIN, "patch-decide.py"), "tag-notes"], input=GEN, capture_output=True, text=True)
+pdr = subprocess.run(["python3", os.path.join(BIN, "tag-notes.py"), "tag-notes"], input=GEN, capture_output=True, text=True)
 check(pdr.returncode == 0 and pdr.stdout.strip() == GEN_NOTES.strip(), "AC9 rule 3 (fixture) patch-decide tag-notes reads the generated tag's notes", "rc=%s %r" % (pdr.returncode, pdr.stdout[:80]))
+GEN_V = GEN.replace("- no change", "- gpt\n- claude fixed (redacted) by Google Gemini")
+pdv = subprocess.run(["python3", os.path.join(BIN, "tag-notes.py"), "tag-notes"], input=GEN_V, capture_output=True, text=True)
+check(pdv.returncode == 0 and pdv.stdout == GEN_V.partition("\n\n")[2].split("-----BEGIN")[0], "AC9 rule 3 (fixture) tag-notes prints vendor and model names unchanged", "rc=%s %r" % (pdv.returncode, pdv.stdout[-80:]))
 # a release that exists under the tag, published or a leftover draft, stops the step before anything is created, uploaded or edited (REQ-CHAIN-007-AC9); nothing is deleted
 for what, dr in (("published", "false"), ("a leftover draft", "true")):
     t6 = full_assets()
@@ -1486,8 +1489,8 @@ rc3c, so3c, se3c = staged_assets(t3c, env={"TAG_OBJECT": os.path.join(t3c, "tago
 check(rc3c != 0 and not [l for l in log(t3c) if l.startswith("gh release create") or l.startswith("gh release upload") or l.startswith("gh release edit")] and notes_of(t3c) is None,
       "AC9 rule 3 a generated tag whose notes patch-decide refuses fails the step: no release is created, nothing uploaded", "rc=%s %s" % (rc3c, first(se3c)))
 src3 = open(os.path.join(BIN, "release-assets.sh")).read(); src3s = open(os.path.join(BIN, "release-stage.sh")).read()
-check(len(re.findall(r"gh release edit", src3)) == 1 and "gh release edit \"$rel\" --draft=false" in src3 and "patch-decide" not in src3 and "git " not in src3 and "--notes-file release-notes.txt" in src3 and "python3 -I -B bin/patch-decide.py tag-notes" in src3s,
-      "AC9 rule 3 release-stage.sh reads the notes with python3 -I -B bin/patch-decide.py tag-notes; release-assets.sh runs no git and no patch-decide and holds exactly one gh release edit, the --draft=false")
+check(len(re.findall(r"gh release edit", src3)) == 1 and "gh release edit \"$rel\" --draft=false" in src3 and "patch-decide" not in src3 and "git " not in src3 and "--notes-file release-notes.txt" in src3 and "python3 -I -B bin/tag-notes.py tag-notes" in src3s,
+      "AC9 rule 3 release-stage.sh reads the notes with python3 -I -B bin/tag-notes.py tag-notes; release-assets.sh runs no git and no patch-decide and holds exactly one gh release edit, the --draft=false")
 # only a definite 'release not found' creates; any other failure of the view stops before creation and upload
 for err in ("HTTP 401: Bad credentials", "HTTP 502: Bad Gateway", "dial tcp: connection refused"):
     t4 = full_assets(); rc4, so4, se4 = staged_assets(t4, env={"GH_LIST_FAIL": err})

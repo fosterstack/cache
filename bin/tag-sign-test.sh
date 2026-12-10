@@ -20,10 +20,11 @@
 #       --signature is the raw RSA signature bytes (what kms-sign writes as --out); --signer-file is a one-line allowed-signers file
 #       (.github/policy/release_tag_signer: `PRINCIPAL ssh-rsa KEY`) whose key goes into the signature block. Writes to --out the --object bytes
 #       followed by one `-----BEGIN SSH SIGNATURE-----` block (sig algorithm rsa-sha2-256, namespace git): the signed tag object, ready for
-#       `git hash-object -t tag -w`. No ssh-rsa key in the file, or an empty signature: exit non-zero, nothing written.
+#       `git hash-object -t tag -w`. No ssh-rsa key in the file: exit non-zero, nothing written. The signature is not checked here.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 TS="${TAG_SIGN:-$root/bin/tag-sign.py}"
+PD="${TAG_NOTES:-$root/bin/tag-notes.py}"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 pass=0 failn=0
 ok()  { pass=$((pass + 1)); echo "ok   $1"; }
@@ -134,8 +135,9 @@ PY
 sed 's/dependency or VEX maintenance only/changed after signing/' "$W/signed" > "$W/tampered"
 verify "$W/tampered" "$W/signer" && bad "git verify-tag accepts a tag whose notes changed after signing" || ok "a tag whose notes changed after signing does not verify"
 verify "$W/signed" "$W/signer-other" && bad "git verify-tag accepts the signature under another key" || ok "the signature does not verify under another RSA key"
+# assemble does not check the signature: git verify-tag does
 rc=0; python3 "$TS" assemble --object "$W/obj" --signature "$W/sig" --signer-file "$W/signer-other" --out "$W/signed-other" > /dev/null 2>&1 || rc=$?
-if [ "$rc" = 0 ]; then verify "$W/signed-other" "$W/signer-other" && bad "a signature made by one key verifies under another's key block" || ok "a signature assembled with another key's block does not verify"; else ok "assemble refuses a signature that does not match the key (exit $rc)"; fi
+{ [ "$rc" = 0 ] && ! verify "$W/signed-other" "$W/signer-other"; } && ok "a signature under another key's block is assembled and does not verify" || bad "assemble with another key's block -> exit $rc, or it verified"
 # git itself, on notes of other shapes that end in a newline (one line; a blank line last): each prepared, signed and assembled tag verifies
 for n in $'one line\n' $'first\n\nlast paragraph\n\n'; do
   printf '%s' "$n" > "$W/notes-e.md"; rm -f "$W/oe" "$W/de" "$W/se" "$W/ge"
@@ -147,8 +149,8 @@ done
 rm -f "$W/oe" "$W/de"; rc=0; prep v0.3.1 "" "$W/notes-nonl.md" "" "" "$W/oe" "$W/de" > /dev/null 2>&1 || rc=$?
 { [ "$rc" != 0 ] && [ ! -e "$W/oe" ]; } && ok "unterminated notes give no object for assemble (prepare exits $rc with nothing written)" || bad "unterminated notes: prepare exit $rc, object $([ -e "$W/oe" ] && echo written || echo none)"
 # assemble refusals
-printf 'release@fosterstack ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA==\n' > "$W/signer-ed"; : > "$W/empty"
-for c in "signer-ed:sig" "signer:empty" "nosuch:sig" "signer:nosuch"; do
+printf 'release@fosterstack ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA==\n' > "$W/signer-ed"
+for c in "signer-ed:sig" "nosuch:sig" "signer:nosuch"; do
   rm -f "$W/o4"; rc=0
   python3 "$TS" assemble --object "$W/obj" --signature "$W/${c#*:}" --signer-file "$W/${c%%:*}" --out "$W/o4" > /dev/null 2>&1 || rc=$?
   [ "$rc" != 0 ] && [ ! -e "$W/o4" ] && ok "assemble refuses (signer file $(echo "${c%%:*}"), signature $(echo "${c#*:}")) and writes nothing" || bad "assemble accepted signer=${c%%:*} signature=${c#*:} (exit $rc)"
@@ -156,10 +158,10 @@ done
 # ---- the notes are read back from the signed tag (REQ-REL-009-AC8; R4): patch-decide tag-notes ----
 verify "$W/signed" "$W/signer" > /dev/null 2>&1 || true
 git -C "$W/repo" cat-file tag v0.3.1 > "$W/raw"
-rc=0; python3 "$root/bin/patch-decide.py" tag-notes < "$W/raw" > "$W/n1.out" 2> "$W/n1.err" || rc=$?
+rc=0; python3 "$PD" tag-notes < "$W/raw" > "$W/n1.out" 2> "$W/n1.err" || rc=$?
 { [ "$rc" = 0 ] && [ "$(cat "$W/n1.out")" = "${NOTES_TXT%$'\n'}" ]; } && ok "patch-decide tag-notes reads the notes of the KMS-signed generated tag (heading, fixes, VEX), the signature dropped" || bad "patch-decide tag-notes -> exit $rc: $(head -c 200 "$W/n1.err") out: $(head -c 100 "$W/n1.out")"
 sed 's/^tagger .*/tagger Someone <s@example.com> 1700000000 +0000/' "$W/raw" > "$W/raw-other"
-rc=0; python3 "$root/bin/patch-decide.py" tag-notes < "$W/raw-other" > "$W/n3.out" 2> /dev/null || rc=$?
+rc=0; python3 "$PD" tag-notes < "$W/raw-other" > "$W/n3.out" 2> /dev/null || rc=$?
 { [ "$rc" = 1 ] && [ ! -s "$W/n3.out" ]; } && ok "patch-decide tag-notes: the same tag under another tagger carries no notes (exit 1)" || bad "patch-decide tag-notes with another tagger -> exit $rc"
 # a refused form in the notes is refused (exit 2, the line named) even though the tag is genuinely signed: the notes are checked when they are read
 printf '%s' "${NOTES_TXT/no change/-----BEGIN x}" > "$W/notes-bad.md"
@@ -168,7 +170,7 @@ if [ -s "$W/obj-bad" ]; then
   kms_sign "$W/digest-bad" "$W/sig-bad"; python3 "$TS" assemble --object "$W/obj-bad" --signature "$W/sig-bad" --signer-file "$W/signer" --out "$W/signed-bad" > /dev/null 2>&1 || true
   id=$(git -C "$W/repo" hash-object -t tag -w "$W/signed-bad" 2> /dev/null || echo none)
   if [ "$id" != none ]; then
-    git -C "$W/repo" cat-file tag "$id" > "$W/raw-bad"; rc=0; python3 "$root/bin/patch-decide.py" tag-notes < "$W/raw-bad" > /dev/null 2> "$W/n5.err" || rc=$?
+    git -C "$W/repo" cat-file tag "$id" > "$W/raw-bad"; rc=0; python3 "$PD" tag-notes < "$W/raw-bad" > /dev/null 2> "$W/n5.err" || rc=$?
     { [ "$rc" = 2 ] && grep -q 'tag message:' "$W/n5.err"; } && ok "patch-decide tag-notes refuses a '-----BEGIN ' in the notes of a signed generated tag (exit 2, the line named)" || bad "tag-notes on a notes line holding BEGIN -> exit $rc: $(head -c 150 "$W/n5.err")"
   else bad "the tag with a BEGIN line in its notes could not be stored"; fi
 else bad "prepare wrote no object for the notes holding a BEGIN line (the notes are decide's to check, not prepare's)"; fi
@@ -177,37 +179,31 @@ pd_notes() { # NOTES (after the heading line) -> exit code in $pd_rc, stdout in 
   printf 'tagger fosterstack release <release@users.noreply.github.com> 1 +0000\n\n' >> "$W/pd.raw"
   printf 'Patch release v0.3.1\n%s' "$1" >> "$W/pd.raw"
   printf -- '-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n' >> "$W/pd.raw"
-  pd_rc=0; python3 "$root/bin/patch-decide.py" tag-notes < "$W/pd.raw" > "$W/pd.out" 2> "$W/pd.err" || pd_rc=$?
+  pd_rc=0; python3 "$PD" tag-notes < "$W/pd.raw" > "$W/pd.out" 2> "$W/pd.err" || pd_rc=$?
   pd_out=$(cat "$W/pd.out"; echo x); pd_out=${pd_out%x}; pd_err=$(cat "$W/pd.err")
 }
 pd_notes $'- fixed a plain bug\n'
 { [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\n- fixed a plain bug\n' ]; } \
   && ok "patch-decide tag-notes prints a free-text line without the marker unchanged" \
   || bad "tag-notes on a plain line -> exit $pd_rc: $pd_out $pd_err"
-pd_notes $'- fixed a Gemini bug\n'
-{ [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\n- fixed a \\(redacted\\) bug\n' ]; } \
-  && ok "patch-decide tag-notes escapes every punctuation mark of a line that holds the marker (the bullet stays one)" \
-  || bad "tag-notes on a line naming a model -> exit $pd_rc: $pd_out $pd_err"
-pd_notes $'plain text\n\nGemini says so.\n'
-{ [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\nplain text\n\n\\(redacted\\) says so\\.\n' ]; } \
-  && ok "patch-decide tag-notes escapes a marker line after a blank line (it starts a block)" \
-  || bad "tag-notes on a marker line after a blank line -> exit $pd_rc: $pd_out $pd_err"
-pd_notes $'### Fixes\nGemini says so.\n'
-{ [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\n### Fixes\n\\(redacted\\) says so\\.\n' ]; } \
-  && ok "patch-decide tag-notes escapes a marker line right after a heading" \
-  || bad "tag-notes on a marker line after a heading -> exit $pd_rc: $pd_out $pd_err"
-pd_notes $'plain text\nGemini says so.\n'
-{ [ "$pd_rc" = 2 ] && [ -z "$pd_out" ] && grep -q 'tag message:3: .*continues the line above' <<< "$pd_err"; } \
-  && ok "patch-decide tag-notes refuses a marker line that continues the line above it (exit 2, the line named, no notes)" \
-  || bad "tag-notes on a continued marker line -> exit $pd_rc: $pd_out $pd_err"
-pd_notes $'- Claude fixed it\n- Gemini fixed it\n'
-{ [ "$pd_rc" = 2 ] && [ -z "$pd_out" ] && grep -q 'two entries publish the same line' <<< "$pd_err"; } \
-  && ok "patch-decide tag-notes refuses two bullets that publish one line once cleaned (exit 2)" \
-  || bad "tag-notes on two bullets publishing one line -> exit $pd_rc: $pd_out $pd_err"
-pd_notes $'### Fixes\n- a\n### VEX\n- a\n'
-{ [ "$pd_rc" = 2 ] && grep -q 'two entries publish the same line' <<< "$pd_err"; } \
-  && ok "patch-decide tag-notes: a '### ' heading does not start a new release block (the same bullet under two is refused)" \
-  || bad "tag-notes on one bullet under two ### headings -> exit $pd_rc: $pd_out $pd_err"
+pd_same() { # NAME NOTES: the notes come out exactly as they went in, exit 0
+  pd_notes "$2"
+  { [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\n'"$2" ]; } && ok "patch-decide tag-notes prints unchanged: $1" \
+    || bad "tag-notes $1 -> exit $pd_rc: $pd_out $pd_err"
+}
+pd_same "a line naming a model" $'- fixed a Gemini bug\n'
+pd_same "two bullets naming two models" $'- gpt\n- claude\n'
+pd_same "a vendor and a company name after a blank line" $'plain text\n\nGoogle Gemini says so.\n'
+pd_same "a line holding the text (redacted)" $'- fixed (redacted) here\n'
+pd_same "a (redacted) line that continues the line above it" $'plain text\n(redacted) says so.\n'
+pd_same "the same bullet under two headings" $'### Fixes\n- a\n### VEX\n- a\n'
+pd_same "the same bullet twice" $'- a\n- a\n'
+for f in $'- see <b>x</b>\n' $'[a]: http://x\n' $'- a &amp; b\n' $'- -----BEGIN x\n'; do
+  pd_notes "$f"
+  { [ "$pd_rc" = 2 ] && [ -z "$pd_out" ] && grep -q 'tag message:2:' <<< "$pd_err"; } \
+    && ok "patch-decide tag-notes still refuses $(printf '%s' "$f" | head -c 20) (exit 2, the line named)" \
+    || bad "tag-notes on $f -> exit $pd_rc: $pd_out $pd_err"
+done
 # ---- bin/tag-sign-prepare.sh TAG COMMIT: the first step of the signing job, in a scratch tree as the job lays it out
 # ----
 # The time is the clock's (read back from the object, between the two reads of `date`), the notes are 'Patch release
@@ -216,7 +212,7 @@ pd_notes $'### Fixes\n- a\n### VEX\n- a\n'
 # is
 # written otherwise.
 S="$W/job"; mkdir -p "$S/bin"
-cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$root/bin/patch-decide.py" "$S/bin/"
+cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$PD" "$S/bin/"
 t0=$(date -u +%s)
 rc=0; (cd "$S" && env -u GITHUB_SHA bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/job-prep.out" 2>&1 || rc=$?
 t1=$(date -u +%s)
@@ -252,7 +248,7 @@ notes_case "holds a Fixes and VEX entry with one '- none' as it is" \
   $'## v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n' $'Patch release v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n'
 notes_case "prints one entry only, so the same bullet under another version's heading is never a repetition" \
   $'## v0.3.1\n- same\n## v0.3.0\n- same\n' $'Patch release v0.3.1\n- same\n'
-# an entry the notes reader refuses (an HTML entity; two bullets of one block publishing one line) stops the release
+# an entry the notes reader refuses (an HTML entity, a link reference definition) stops the release
 refused_case() { # NAME CHANGELOG-TEXT
   rm -rf "$S/tag-work"; printf '%s' "$2" > "$S/CHANGELOG.md"; rc=0
   (cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/rf.out" 2>&1 || rc=$?
@@ -261,8 +257,10 @@ refused_case() { # NAME CHANGELOG-TEXT
   else bad "bin/tag-sign-prepare.sh $1 -> exit $rc: $(head -c 200 "$W/rf.out")"; fi
 }
 refused_case "stops on an entry with an HTML entity, naming CHANGELOG.md" $'## v0.3.1\n- fix &amp; more\n'
-refused_case "stops on an entry listing '- none' under both headings, naming CHANGELOG.md" \
-  $'## v0.3.1\n### Fixes\n- none\n### VEX\n- none\n'
+refused_case "stops on an entry holding a link reference definition, naming CHANGELOG.md" $'## v0.3.1\n[a]: http://x\n'
+rm -rf "$S/tag-work"; printf '## v0.3.1\n### Fixes\n- none\n### VEX\n- none\n' > "$S/CHANGELOG.md"; rc=0
+(cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/rf.out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && ok "bin/tag-sign-prepare.sh accepts '- none' under both headings" || bad "'- none' twice -> exit $rc: $(head -c 200 "$W/rf.out")"
 # the entry reaches the tag object's body
 rm -rf "$S/tag-work"; printf '## v0.3.1\n- body line\n' > "$S/CHANGELOG.md"
 (cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > /dev/null 2>&1 || true

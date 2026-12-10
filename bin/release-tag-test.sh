@@ -186,6 +186,7 @@ push_refused "push: an annotated tag with no signature" v1.1.1
 
 new_case push-other-key; sign "$R/clone" v1.1.1 other; before=""; run push v1.1.1 "$COMMIT"
 push_refused "push: a tag signed by a key release_tag_signer does not list" v1.1.1
+grep -qxF "release-tag: v1.1.1 is not signed by the release key" "$R/err" && ok "push: the other key is named a wrong signer" || bad "push other key: stderr $(head -c 200 "$R/err")"
 
 new_case push-refused; sign "$R/clone" v1.1.1; touch "$R/refuse"; before=""; run push v1.1.1 "$COMMIT"
 if [ "$rc" = 1 ] && grep -qxF "release-tag: origin refused the tag" "$R/err" && [ -z "$(origin_ref v1.1.1)" ]; then

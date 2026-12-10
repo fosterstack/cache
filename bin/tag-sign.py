@@ -10,20 +10,10 @@ import argparse, base64, hashlib, os, re, struct, sys
 
 PATCH = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.[1-9][0-9]*")
 COMMIT = re.compile(r"[0-9a-f]{40}")
-SHA256_INFO = bytes.fromhex("3031300d060960864801650304020105000420")     # DER prefix of a SHA-256 DigestInfo
 
 
 def s(b):
     return struct.pack(">I", len(b)) + b
-
-
-def fields(b):
-    out, o = [], 0
-    while o < len(b):
-        n = struct.unpack(">I", b[o:o + 4])[0]
-        out.append(b[o + 4:o + 4 + n])
-        o += 4 + n
-    return out
 
 
 def signed_data(obj):
@@ -47,7 +37,8 @@ def prepare(a):
         notes = fh.read()
     if not notes.endswith(b"\n"):
         sys.exit("tag-sign: the notes must end with a newline, or Git cannot locate the signature after them")
-    obj = ("object %s\ntype commit\ntag %s\ntagger %s %d +0000\n\n" % (a.commit, a.tag, a.tagger, a.time)).encode() + notes
+    head = "object %s\ntype commit\ntag %s\ntagger %s %d +0000\n\n" % (a.commit, a.tag, a.tagger, a.time)
+    obj = head.encode() + notes
     write(a.object, obj)
     write(a.digest, (hashlib.sha256(signed_data(obj)).hexdigest() + "\n").encode())
 
@@ -58,22 +49,17 @@ def rsa_key(path):
     if len(parts) < 3 or parts[1] != "ssh-rsa":
         sys.exit("tag-sign: %s holds no ssh-rsa key" % path)
     blob = base64.b64decode(parts[2])
-    kind, e, n = fields(blob)
-    return blob, int.from_bytes(e, "big"), int.from_bytes(n, "big")
+    return blob
 
 
 def assemble(a):
-    blob, e, n = rsa_key(a.signer_file)
+    blob = rsa_key(a.signer_file)
     with open(a.object, "rb") as fh:
         obj = fh.read()
     with open(a.signature, "rb") as fh:
         sig = fh.read()
-    k = (n.bit_length() + 7) // 8
-    want = b"\x00\x01" + b"\xff" * (k - 3 - len(SHA256_INFO) - 32) + b"\x00" + SHA256_INFO \
-        + hashlib.sha256(signed_data(obj)).digest()
-    if len(sig) != k or pow(int.from_bytes(sig, "big"), e, n).to_bytes(k, "big") != want:
-        sys.exit("tag-sign: the signature is not the key's signature of this tag")
-    body = b"SSHSIG" + struct.pack(">I", 1) + s(blob) + s(b"git") + s(b"") + s(b"sha256") + s(s(b"rsa-sha2-256") + s(sig))
+    body = (b"SSHSIG" + struct.pack(">I", 1) + s(blob) + s(b"git") + s(b"") + s(b"sha256")
+            + s(s(b"rsa-sha2-256") + s(sig)))
     b64 = base64.b64encode(body).decode()
     lines = [b64[i:i + 70] for i in range(0, len(b64), 70)]
     block = "-----BEGIN SSH SIGNATURE-----\n" + "\n".join(lines) + "\n-----END SSH SIGNATURE-----\n"

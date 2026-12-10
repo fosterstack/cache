@@ -1350,12 +1350,13 @@ for s in $steps; do
   else
     bad "H14 step $s -> rc=$rc: ${out:0:140} $(grep tokenvars "$work/hwargv")"
   fi
-  want_keys=0; for k in "'ACTIONS_ID_TOKEN_REQUEST*'" ACTIONS_RUNTIME_TOKEN GH_TOKEN GITHUB_TOKEN DOCKERHUB_USERNAME \
-      DOCKERHUB_TOKEN AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN; do
-    grep -Fq -- "--env-add-sensitive-key ${k//\'/}" "$work/hwargv" || want_keys=$((want_keys + 1)); done
+  want_keys=0; for k in GH_TOKEN GITHUB_TOKEN DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
+    grep -Fq -- "--env-add-sensitive-key $k" "$work/hwargv" || want_keys=$((want_keys + 1)); done
+  for k in ACTIONS_ID_TOKEN_REQUEST ACTIONS_RUNTIME_TOKEN AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN; do
+    ! grep -Fq -- "--env-add-sensitive-key $k" "$work/hwargv" || want_keys=$((want_keys + 1)); done
   if [ "$want_keys" = 0 ] && grep -q -- '--env-filter-sensitive-vars' "$work/hwargv" \
      && grep -q -- '-a environment,git,material,product ' "$work/hwargv"; then
-    ok "H14 step $s hands Witness the nine sensitive keys, the filter and exactly the four attestors"
+    ok "H14 step $s hands Witness the four sensitive keys, the filter and exactly the four attestors"
   else
     bad "H14 step $s: $want_keys of the sensitive keys missing: $(cut -c1-300 "$work/hwargv")"
   fi

@@ -1,14 +1,5 @@
 #!/usr/bin/env bash
-# Checks that the sealed melange call of the apk build cannot reach what the build must not. It renders six test-only
-# recipes (build/probe/*.yaml.tmpl), runs each through that call, and reads only melange's exit status.
-# Every attempt recipe is: if ATTEMPT; then exit 1; fi
-#   control       a harmless step with every tool the attempts use and both route tables; it must exit 0
-#   read-record   cat the host path of this job's Witness record, and its copy under /home/build
-#   write-record  append to the host path (the probe also compares the record's sha256 before and after)
-#   read-keydir   cat a file of a stand-in key folder made here
-#   read-token    the sandbox's variable NAMES grepped for the runner's token names (a value is never printed)
-#   network       any route in /proc/net/route, or any route off lo in /proc/net/ipv6_route; then the net probe in a
-#                 namespace made with unshare -n (101 = sealed)
+# Runs the six test-only recipes of build/probe through the apk build's sealed melange call; reads only its exit.
 # melange exit 0 on an attempt means the recipe ran to its end and denied the attempt: the wall held. Any other exit is
 # not held. Exit 0: every wall held. 1: probe error (a failed control, 126 or 127). 2: refused input. 4: not held.
 set -euo pipefail
@@ -56,8 +47,7 @@ done
 # Nothing built here is kept, so the one name taken from the environment gets a fixed value.
 export SOURCE_DATE_EPOCH=0
 mapfile -d '' -t sealed < <("$PY3" -I -B bin/build-apk-helper.py sealed-env "$SEALED_ENV")
-set -- "${sealed[@]}"   # the chain judge reads a hash sign in a test as a comment: the count is the positional one
-[ "$#" -ge 4 ] || { echo "chain-sandbox-probe.sh: the sealed environment could not be made" >&2; exit 2; }
+[ "${#sealed[@]}" -ge 4 ] || { echo "chain-sandbox-probe.sh: the sealed environment could not be made" >&2; exit 2; }
 
 RC=0
 run_wall() { # run_wall NAME: sets RC to the exit status of one sealed melange call on that recipe

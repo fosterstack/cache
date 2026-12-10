@@ -630,7 +630,7 @@ No artifact shall be published with a known CVE at any severity unless a publish
 
 A newly disclosed vulnerability shall be caught before release, not on tag day: the full scanner set shall run as a required check on every pull request, every push to main, every tag and nightly on main; scanner installers shall be pinned by checksum so a scanner that cannot run fails the pipeline rather than passing silently; main's latest candidate shall be rescanned daily; and the Go toolchain shall be kept on its latest patch by an automated bump.
 
-*Introduced v0.2.1 · tier community · confidence implementation-only · source: .github/workflows/scan.yml; bin/inspector-gate.py; bin/inspector-reuse.py; .github/policy/required-checks.json; .github/workflows/main-candidate-rescan.yml; .github/workflows/wolfi-refresh.yml; bin/rescan-statement.py*
+*Introduced v0.2.1 · tier community · confidence implementation-only · source: .github/workflows/scan.yml; bin/inspector-gate.py; bin/inspector-validate.py; .github/policy/required-checks.json; .github/workflows/main-candidate-rescan.yml; .github/workflows/wolfi-refresh.yml; bin/rescan-statement.py*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -708,7 +708,7 @@ The repository's workflows shall be limited to a fixed list of files, 5 (AC1 fix
 
 ### REQ-REL-009 — Automatic patch releases (DEPRECATED)
 
-> **Deprecated:** The automatic patch release from main (decide, sign-tag, cut, patch-notes) is gone from release.yml with v0.4 piece 8 (REQ-REL-017); the hotfix flow (piece 9) replaces it. The patch decider's criteria AC1, AC2, AC3, AC4, AC11, AC14 and AC15 and its suite were deleted Dec 8 2026; bin/patch-decide.py is cut to its tag-notes use in bin/release-stage.sh, the decider code is gone.
+> **Deprecated:** The automatic patch release from main (decide, sign-tag, cut, patch-notes) is gone from release.yml with v0.4 piece 8 (REQ-REL-017); the hotfix flow (piece 9) replaces it. The patch decider's criteria AC1, AC2, AC3, AC4, AC11, AC14 and AC15 and its suite were deleted Dec 8 2026; bin/tag-notes.py is cut to its tag-notes use in bin/release-stage.sh, the decider code is gone.
 
 Fix-only changes on main shall be released automatically as vX.Y.(Z+1): cut at once for a critical or high fix, otherwise at most once a day, tagged only by the one release KMS key, through the Sign stage, on a patch tag; never by a keyless identity, and never unsigned, run through the full release chain, with generated notes, VEX updated, floating tags moved by the maintainer's rule, and a failed stage abandoned without retry. Minor and major releases stay the maintainer's.
 
