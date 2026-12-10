@@ -248,7 +248,7 @@ ALLOW_PATTERNS=(
   '^build/network-errors\.txt$'
   # Archive scripts: push, pull (.sh) and verify (.py).
   '^bin/archive-(push|pull)\.sh$'
-  '^bin/archive-verify\.py$'
+  '^bin/archive\.py$'
   # Secret-scanning configuration (paths-ignore for the committed non-secret assembly key).
   # NOTE: only the PATH is gated here, not the file's content. The PR that adds .github/secret_scanning.yml must pin
   # its content (an exact-content test) and add it to the guarded list.

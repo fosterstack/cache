@@ -115,7 +115,7 @@ bin/melange-apko-lib.sh
 bin/build-helpers-test.sh bin/refresh-test.sh bin/create-hotfix-test.sh bin/build-apk-test.sh bin/assemble-image-test.sh
 bin/archive-test.sh
 bin/oci-digest.py bin/net-probe.py bin/apko-lock-check.py
-bin/archive-push.sh bin/archive-pull.sh bin/archive-verify.py
+bin/archive-push.sh bin/archive-pull.sh bin/archive.py
 .github/secret_scanning.yml
 .github/agent/supply-chain/harness-manifest.json
 .github/release-identity.json
@@ -715,10 +715,10 @@ runeach fail "feature/x" "the deleted one-suite runner and its near-miss sibling
   "bin/run-ci-suite.pyc" "bin/run-ci-suite-other.py" \
   "bin/Run-Ci-Suite.py" "bin/run-ci-suite-test.sh"
 passfam "feature/x" "v030: the archive scripts and their test" "bin/archive-push.sh" "bin/archive-pull.sh" \
-    "bin/archive-verify.py" "bin/archive-test.sh"
+    "bin/archive.py" "bin/archive-test.sh"
 passfam "feature/x" "v030: the secret-scanning config" ".github/secret_scanning.yml"
 runeach fail "feature/x" "v030: near-miss siblings refused" "bin/melange-apko-test.sh" "bin/archive-push.py" \
-    "bin/archive-verify.sh" "bin/archive-pull.py" "bin/archive-test.py" "bin/oci-digest.sh" "bin/net-probe.sh" \
+    "bin/archive.sh" "bin/archive-pull.py" "bin/archive-test.py" "bin/oci-digest.sh" "bin/net-probe.sh" \
     "bin/build-helpers.sh" "bin/archive-list.sh" ".github/secret_scanning.yaml" ".github/secret-scanning.yml" \
     ".github/Secret_Scanning.yml" "secret_scanning.yml"
 passfam "feature/x" "REQ-REL-009: .github/release-identity.json" ".github/release-identity.json"

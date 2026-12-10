@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
 # proves: REQ-ARCHIVE-001-AC1, REQ-ARCHIVE-001-AC2, REQ-ARCHIVE-001-AC3, REQ-ARCHIVE-001-AC4, REQ-ARCHIVE-001-AC5, REQ-ARCHIVE-001-AC6, REQ-ARCHIVE-001-AC7, REQ-ARCHIVE-001-AC8, REQ-ARCHIVE-001-AC9, REQ-CHAIN-004-AC17, REQ-CHAIN-004-AC18, REQ-REFRESH-001-AC35
-# Tests of the archive tooling: bin/archive-push.sh, bin/archive-pull.sh, bin/archive-verify.py (REQ-ARCHIVE-001; rules 26, 27, 29, 30, 38a, 38b, 44).
+# Tests of the archive tooling: bin/archive-push.sh, bin/archive-pull.sh, bin/archive.py (REQ-ARCHIVE-001; rules 26, 27, 29, 30, 38a, 38b, 44).
 # Offline: skopeo is a stub that serves a directory registry and records its argv; nothing here touches a network. The production scripts
 # name every tool by its literal fixed path at the call; the suite runs a COPY in which each occurrence of one of the four fixed paths is replaced, one
 # for one, by a dispatcher, and checks that the copy differs from the production file in nothing else. The scripts run from the repository root.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-cd "$root" || exit 1   # the scripts name their helper as bin/archive-verify.py: they run from the repository root, as in production
+cd "$root" || exit 1   # the scripts name their helper as bin/archive.py: they run from the repository root, as in production
 work=$(mktemp -d) && [ -d "$work" ] || { echo "archive-test: cannot create a scratch directory" >&2; exit 1; }; trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "${work:?}"' EXIT
 pass=0 failn=0
 ok()  { pass=$((pass+1)); }
 bad() { failn=$((failn+1)); echo "FAIL [$1] $2"; true; }
 t() { local ac=$1 d=$2; shift 2; if "$@" >"$work/out" 2>&1; then ok; else bad "$ac" "$d"; fi; }
-CHECKER=bin/archive-verify.py INSTALLER=bin/install-host-bwrap.py
+CHECKER=bin/archive.py INSTALLER=bin/install-host-bwrap.py
 PUSH="$root/bin/archive-push.sh" PULL="$root/bin/archive-pull.sh" VER="$root/$CHECKER" INSTALL="$root/$INSTALLER"
 REPO=ghcr.io/fosterstack/cache-archive
 export STUB_CALLS="$work/calls" STUB_REG="$work/reg"; : >"$STUB_CALLS"
@@ -52,7 +52,7 @@ mkcopy() {   # mkcopy DIR [FILE OLD NEW]: a copy of the three production files w
 import os, re, sys
 src, dst, tools, mfile, old, new = sys.argv[1:7]
 paths = {"/usr/bin/python3": "python3", "/usr/bin/skopeo": "skopeo", "/usr/bin/mktemp": "mktemp", "/bin/rm": "rm"}
-for f in ("archive-push.sh", "archive-pull.sh", "archive-verify.py"):
+for f in ("archive-push.sh", "archive-pull.sh", "archive.py"):
     s = open(src + "/" + f).read()
     for path, n in paths.items():
         s = re.sub(r"(?<![\w./-])%s(?![\w.-])" % re.escape(path), lambda m, n=n: tools + "/" + n, s)
@@ -105,7 +105,7 @@ run() { "$@" >"$work/o" 2>"$work/e"; echo $? >"$work/rc"; cat "$work/o" "$work/e
 reset() { rm -rf "${STUB_REG:?}" "$work/o" "$work/e"; : >"$STUB_CALLS"; }
 leftover() { ls "$1".partial.* >/dev/null 2>&1; }
 CP="$work/cp"; mkcopy "$CP"
-P_PUSH="$CP/archive-push.sh" P_PULL="$CP/archive-pull.sh" P_VER="$CP/archive-verify.py"
+P_PUSH="$CP/archive-push.sh" P_PULL="$CP/archive-pull.sh" P_VER="$CP/archive.py"
 # a real pushed artifact and its pointer
 reset; run "$P_PUSH" --dir "$fx"; DIGEST=$(cat "$work/o"); PUSH_RC=$(rc); cp "$STUB_CALLS" "$work/push-calls"
 $LIB pointer "$fx" "$DIGEST" >"$work/ptr.json"
@@ -256,7 +256,7 @@ rm -rf "${work:?}/o-empty"; reset; run "$P_PULL" --pointer "$work/ptr.json" --ou
 t AC4 "an explicit empty --digest is refused (exit 2) before skopeo runs, nothing is written (a supplied value is never treated as omitted)" bash -c "test '$(rc)' = 2 && ! test -e '$work/o-empty' && ! test -s '$STUB_CALLS'"
 
 # ===== AC5: verify: no missing, extra or altered file ===============================================================================
-vrun() { run python3 -I -B "$1/archive-verify.py" verify --pointer "$work/ptr.json" --dir "$2"; }
+vrun() { run python3 -I -B "$1/archive.py" verify --pointer "$work/ptr.json" --dir "$2"; }
 det_altered() { rm -rf "${work:?}/d"; cp -R "$fx" "$work/d"; printf 'X' >>"$work/d/x86_64/tzdata-2026b-r0.apk"; vrun "$1" "$work/d"; [ "$(rc)" = 1 ] && grep -q 'x86_64/tzdata-2026b-r0.apk' "$work/log"; }
 det_missing() { rm -rf "${work:?}/d"; cp -R "$fx" "$work/d"; rm "$work/d/keys/wolfi-signing.rsa.pub"; vrun "$1" "$work/d"; [ "$(rc)" = 1 ] && grep -q 'keys/wolfi-signing.rsa.pub' "$work/log"; }
 det_extra() { rm -rf "${work:?}/d"; cp -R "$fx" "$work/d"; printf 'x' >"$work/d/x86_64/evil-1.0-r0.apk"; vrun "$1" "$work/d"; [ "$(rc)" = 1 ] && grep -q 'x86_64/evil-1.0-r0.apk' "$work/log"; }
@@ -336,8 +336,8 @@ t AC6 "the pulled files are plain files (no symlink, no executable bit)" bash -c
 
 # ===== AC7: the committed pointer must name the pushed digest =======================================================================
 det_pushed() {   # 0 when verify --pushed-digest refuses a pointer that names another digest, and accepts the matching one
-  run python3 -I -B "$1/archive-verify.py" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "$DIGEST"; [ "$(rc)" = 0 ] || return 1
-  run python3 -I -B "$1/archive-verify.py" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "$WRONG"; [ "$(rc)" = 1 ] && grep -q "$WRONG" "$work/log"
+  run python3 -I -B "$1/archive.py" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "$DIGEST"; [ "$(rc)" = 0 ] || return 1
+  run python3 -I -B "$1/archive.py" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "$WRONG"; [ "$(rc)" = 1 ] && grep -q "$WRONG" "$work/log"
 }
 t AC7 "verify --pushed-digest: a pointer naming the pushed digest passes; a pointer naming another digest is refused (exit 1) naming it" det_pushed "$CP"
 run python3 -I -B "$P_VER" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "latest"
@@ -346,7 +346,7 @@ reset; run "$P_PUSH" --dir "$fx"; PUSHED=$(cat "$work/o")
 t AC7 "the digest push printed is the one the pointer names (the flow the refresh job runs)" python3 -I -B "$P_VER" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "$PUSHED"
 
 # ===== AC8: the push is the only writer; the pull runs outside the sealed call; nothing secret ======================================
-t AC8 "archive-pull.sh and archive-verify.py never name a skopeo write (anything but copy from docker:// to oci:)" bash -c "! grep -En 'skopeo +\"?(login|delete|sync|standalone-sign)' '$PULL' '$VER' && grep -q '/usr/bin/skopeo copy \"docker://' '$PULL'"
+t AC8 "archive-pull.sh and archive.py never name a skopeo write (anything but copy from docker:// to oci:)" bash -c "! grep -En 'skopeo +\"?(login|delete|sync|standalone-sign)' '$PULL' '$VER' && grep -q '/usr/bin/skopeo copy \"docker://' '$PULL'"
 t AC8 "archive-push.sh calls skopeo only as copy --digestfile, never crane" bash -c "grep -q '/usr/bin/skopeo copy --digestfile ' '$PUSH' && test \"\$(grep -v '^ *#' '$PUSH' | grep -c '/usr/bin/skopeo')\" -eq \"\$(grep -v '^ *#' '$PUSH' | grep -c '/usr/bin/skopeo copy --digestfile ')\" && ! grep -qi crane '$PUSH' '$PULL'"
 t AC8 "none of the three names sudo, unshare, melange, apko, docker or a network client (the pull runs before and outside the sealed call)" bash -c "! grep -Ewn 'sudo|unshare|melange|apko|docker|ssh|nc' '$PUSH' '$PULL' '$VER' | grep -Ev 'docker://|^[^:]*:[0-9]+:[[:space:]]*#'"
 t AC8 "none of the three names a token, password, secret, login or credential variable (the push uses the workflow's own credential, which skopeo finds itself)" bash -c "! grep -Eiwn 'token|password|secret|login|GITHUB_TOKEN|GH_TOKEN|DOCKER_CONFIG|insecure' '$PUSH' '$PULL' '$VER' | grep -Ev '^[^:]*:[0-9]+:[[:space:]]*#'"
@@ -362,7 +362,7 @@ for p in sys.argv[1:]:
 sys.exit("variables of the caller read: %r" % sorted(set(bad)) if bad else 0)
 PY
 t AC8 "the shell scripts read no variable they do not set themselves (BASH_SOURCE aside)" python3 "$work/vars.py" "$PUSH" "$PULL"
-t AC8 "archive-verify.py reads no environment variable" bash -c "! grep -En 'environ|getenv' '$VER'"
+t AC8 "archive.py reads no environment variable" bash -c "! grep -En 'environ|getenv' '$VER'"
 mkdir -p "$work/evil"; printf 'raise SystemExit("hostile hashlib")\n' >"$work/evil/hashlib.py"
 reset; run env SKOPEO=/bin/false PY3=/bin/false MKTEMP=/bin/false RM=/bin/false REPO=evil/x PYTHONPATH="$work/evil" PYTHONSTARTUP="$work/evil/hashlib.py" PYTHONOPTIMIZE=1 "$P_PUSH" --dir "$fx"
 t AC8 "a hostile caller environment (SKOPEO, PY3, REPO, PYTHONPATH, PYTHONSTARTUP) does not change the digest push prints" bash -c "test '$(rc)' = 0 && test \"\$(cat '$work/o')\" = '$DIGEST'"
@@ -434,10 +434,10 @@ for p in sys.argv[1:]:
             n += 1; assert re.match(r"\s+-I\s+-B\b", m.group(1)), (p, ln)
 assert n >= 3, n
 P
-t AC9 "archive-verify.py runs no subprocess and opens no socket (hashlib, json, os, re, shutil, signal, sys only)" \
+t AC9 "archive.py runs no subprocess and opens no socket (hashlib, json, os, re, shutil, signal, sys only)" \
     bash -c "! grep -Eq '^ *(import|from) +(subprocess|socket|urllib|http|ssl|tempfile|ctypes|requests)' '$VER' \
 && grep -Eq '^import' '$VER'"
-t AC9 "archive-verify.py has no subprocess, os.system, os.popen, os.exec* or os.spawn* text" \
+t AC9 "archive.py has no subprocess, os.system, os.popen, os.exec* or os.spawn* text" \
     bash -c "! grep -Eq 'subprocess|os\.(system|popen|exec|spawn)' '$VER'"
 t AC9 "no test hook: neither script mentions a test mode or a TEST_ or ARCHIVE_ variable" bash -c "! grep -v TEST-SUBST '$PUSH' '$PULL' '$VER' | grep -En 'TEST_MODE|FSCACHE_TEST|ARCHIVE_[A-Z]+|TEST_[A-Z]+'"
 t AC9 "the copy the suite runs differs from each production file ONLY in occurrences of the four fixed paths, each replaced one for one by the dispatcher of that tool (any other byte difference fails)" python3 - "$root/bin" "$CP" "$work/tools" <<'P'
@@ -445,19 +445,19 @@ import re, sys
 paths = {"python3": "/usr/bin/python3", "skopeo": "/usr/bin/skopeo", "mktemp": "/usr/bin/mktemp", "rm": "/bin/rm"}
 pa = re.compile(r"(?<![\w./-])(%s)(?![\w.-])" % "|".join(re.escape(p) for p in paths.values()))
 pb = re.compile(r"(?<![\w./-])%s/(%s)(?![\w.-])" % (re.escape(sys.argv[3]), "|".join(paths)))
-for f in ("archive-push.sh", "archive-pull.sh", "archive-verify.py"):
+for f in ("archive-push.sh", "archive-pull.sh", "archive.py"):
     a = open(sys.argv[1] + "/" + f).read(); b = open(sys.argv[2] + "/" + f).read()
     fa = pa.findall(a); fb = pb.findall(b)
     assert [paths[n] for n in fb] == fa, (f, fa, fb)
     assert pb.sub(lambda m: paths[m.group(1)], b) == a, f
 P
-t AC9 "each shell script names its helper by the literal path bin/archive-verify.py (run from the repository root): no variable, no substitution, no directory lookup" python3 - "$PUSH" "$PULL" <<'P'
+t AC9 "each shell script names its helper by the literal path bin/archive.py (run from the repository root): no variable, no substitution, no directory lookup" python3 - "$PUSH" "$PULL" <<'P'
 import re, sys
 for p in sys.argv[1:]:
     s = open(p).read()
     assert "VERIFY" not in s and "$(cd" not in s and "BASH_SOURCE" not in s, p
-    rows = [r for r in s.split("\n") if "archive-verify.py" in r and not r.lstrip().startswith("#")]
-    assert rows and all("bin/archive-verify.py" in r and "/usr/bin/python3 -I -B bin/archive-verify.py" in r for r in rows), (p, rows)
+    rows = [r for r in s.split("\n") if "archive.py" in r and not r.lstrip().startswith("#")]
+    assert rows and all("bin/archive.py" in r and "/usr/bin/python3 -I -B bin/archive.py" in r for r in rows), (p, rows)
 P
 t AC9 "the shell scripts set -euo pipefail" bash -c "grep -q '^set -euo pipefail' '$PUSH' && grep -q '^set -euo pipefail' '$PULL'"
 
@@ -466,7 +466,7 @@ mkfx "$work/fc"
 for a in x86_64 aarch64; do cp "$work/fc/$a/index/"APKINDEX-*.tar.gz "$work/fc/$a/APKINDEX.tar.gz"; done
 reset; run "$P_PUSH" --dir "$work/fc"; cdig=$(cat "$work/o"); cpush=$(rc)
 $LIB pointer "$work/fc" "$cdig" >"$work/cptr.json"; rm -rf "${work:?}/o-c"; : >"$STUB_CALLS"; run "$P_PULL" --pointer "$work/cptr.json" --out "$work/o-c"; cpull=$(rc)
-run python3 -I -B "$CP/archive-verify.py" verify --pointer "$work/cptr.json" --dir "$work/o-c"; cver=$(rc)
+run python3 -I -B "$CP/archive.py" verify --pointer "$work/cptr.json" --dir "$work/o-c"; cver=$(rc)
 t AC1 "a directory holding the pointer copy and its index file (the same sha256 under two names) pushes, pulls and verifies (exit 0 each), byte for byte" bash -c "test '$cpush' = 0 && test '$cpull' = 0 && test '$cver' = 0 && test \"\$($LIB tree '$work/o-c')\" = \"\$($LIB tree '$work/fc')\" && cmp '$work/o-c/x86_64/APKINDEX.tar.gz' '$work/o-c/x86_64/index/APKINDEX-1111111111111111111111111111111111111111111111111111111111111111.tar.gz' && test -z \"\$(find '$work/o-c' -type l)\" && test \"\$(grep -c '\"sha256\": \"$(shasum -a 256 "$work/fc/x86_64/APKINDEX.tar.gz" | cut -d' ' -f1)\"' '$work/cptr.json')\" = 2"
 fresh
 # ---- mutants: every check the ACs name is removed in turn, and the suite's detectors must notice ------------------------------------
@@ -478,12 +478,12 @@ mut() {   # mut NAME FILE OLD NEW DETECTOR: the mutated copy differs from the or
 }
 mut push-digest-unchecked archive-push.sh '|| die "skopeo wrote another' '|| true "skopeo wrote another' det_push_digest
 mut wrong-digest-accepted archive-pull.sh '[ "$want" != "$have" ]' 'false' det_wrong_digest
-mut altered-unchecked archive-verify.py 'altered = sorted(n for n in want if n in have and have[n] != want[n])' 'altered = []' det_altered
-mut missing-unchecked archive-verify.py 'missing = sorted(set(want) - set(have))' 'missing = []' det_missing
-mut extra-unchecked archive-verify.py 'extra = sorted(set(have) - set(want))' 'extra = []' det_extra
+mut altered-unchecked archive.py 'altered = sorted(n for n in want if n in have and have[n] != want[n])' 'altered = []' det_altered
+mut missing-unchecked archive.py 'missing = sorted(set(want) - set(have))' 'missing = []' det_missing
+mut extra-unchecked archive.py 'extra = sorted(set(have) - set(want))' 'extra = []' det_extra
 mut half-pull-overwrites archive-pull.sh '[ ! -e "$out" ] && [ ! -L "$out" ]' 'true' det_half
-mut half-pull-missing archive-verify.py 'missing = sorted(set(want) - set(have))' 'missing = []' det_half
-mut pushed-digest-unchecked archive-verify.py 'if pushed is not None and pushed != digest:' 'if False:' det_pushed
+mut half-pull-missing archive.py 'missing = sorted(set(want) - set(have))' 'missing = []' det_half
+mut pushed-digest-unchecked archive.py 'if pushed is not None and pushed != digest:' 'if False:' det_pushed
 for spec in "m-skopeo|archive-push.sh|$work/tools/skopeo copy --digestfile|skopeo copy --digestfile" \
             "m-skopeo-q|archive-pull.sh|$work/tools/skopeo copy \"docker|sko'pe'o copy \"docker" \
             "m-mktemp|archive-pull.sh|$work/tools/mktemp -d|mktemp -d" \
@@ -494,7 +494,7 @@ for spec in "m-skopeo|archive-push.sh|$work/tools/skopeo copy --digestfile|skope
   if cmp -s "$work/mt-$n/$f" "$CP/$f"; then bad AC9 "tool mutant $n equals the original"; continue; fi
   if python3 "$work/toolscan.py" "$work/mt-$n/$f" $TOOLS >/dev/null 2>&1; then bad AC9 "the tool-path scan misses the mutant $n"; else ok; fi
 done
-mkcopy "$work/mt-py" archive-pull.sh "$work/tools/python3 -I -B bin/archive-verify.py unpack" "$work/tools/python3 bin/archive-verify.py unpack"
+mkcopy "$work/mt-py" archive-pull.sh "$work/tools/python3 -I -B bin/archive.py unpack" "$work/tools/python3 bin/archive.py unpack"
 t AC9 "the -I -B assertion bites: a python3 call without them is found" bash -c "grep -v '^ *#' '$work/mt-py/archive-pull.sh' | grep -Eq 'tools/python3 +[^-]'"
 
 # ---- round 1 of the second review: strict syntax (fullmatch) and extraction cleanup -----------------------------------------------

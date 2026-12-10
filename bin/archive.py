@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """The archive tools' checker and packer (REQ-ARCHIVE-001; rules 26, 27, 29, 30, 44).
 
-  archive-verify.py verify --pointer FILE --dir DIR [--pushed-digest sha256:HEX]
-  archive-verify.py pointer-check --pointer FILE
-  archive-verify.py artifact --pointer FILE        print the artifact the pointer names
-  archive-verify.py pack --dir DIR --layout DIR    write an OCI layout; print REPO@sha256:<manifest digest>
-  archive-verify.py unpack --pointer FILE --layout DIR --out DIR
-  archive-verify.py make-pointer --dir DIR --digest sha256:HEX --out FILE
+  archive.py verify --pointer FILE --dir DIR [--pushed-digest sha256:HEX]
+  archive.py pointer-check --pointer FILE
+  archive.py artifact --pointer FILE        print the artifact the pointer names
+  archive.py pack --dir DIR --layout DIR    write an OCI layout; print REPO@sha256:<manifest digest>
+  archive.py unpack --pointer FILE --layout DIR --out DIR
+  archive.py make-pointer --dir DIR --digest sha256:HEX --out FILE
                                                  write the pointer naming that artifact and DIR's files
 
 Exit codes: 0 ok, 1 verification failed (names the file), 2 refused (bad input).
@@ -37,7 +37,7 @@ M_FILE = "application/vnd.fosterstack.cache-archive.file.v1"
 
 
 def die(msg, rc=2):
-    sys.stderr.write("archive-verify.py: %s\n" % msg)
+    sys.stderr.write("archive.py: %s\n" % msg)
     sys.exit(rc)
 
 
@@ -319,7 +319,7 @@ COMMANDS = (("verify", cmd_verify, ("--pointer", "--dir"), ("--pushed-digest",))
 
 
 def main(argv):
-    parser = argparse.ArgumentParser(prog="archive-verify.py", allow_abbrev=False)
+    parser = argparse.ArgumentParser(prog="archive.py", allow_abbrev=False)
     commands = parser.add_subparsers(required=True)
     for name, func, required, optional in COMMANDS:
         command = commands.add_parser(name, allow_abbrev=False)

@@ -28,7 +28,7 @@ tmp=$(/usr/bin/mktemp -d)
 cleanup() { /bin/rm -rf "$tmp"; }
 trap cleanup EXIT
 
-ref=$(/usr/bin/python3 -I -B bin/archive-verify.py pack --dir "$dir" --layout "$tmp/layout") || exit $?
+ref=$(/usr/bin/python3 -I -B bin/archive.py pack --dir "$dir" --layout "$tmp/layout") || exit $?
 digest=${ref#*@}
 
 /usr/bin/skopeo copy --digestfile "$tmp/digest" "oci:$tmp/layout" "docker://$ref" >&2 \
