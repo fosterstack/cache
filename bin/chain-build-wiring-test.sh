@@ -297,7 +297,7 @@ chmod +x "$rp/fake/skopeo"
 DF="sha256:$(printf 'wrong manifest' | sha256sum | cut -d' ' -f1)"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "cosign $*" >> "$FAKE_LOG.cosign"' 'exit 0' > "$rp/fake/cosign"; chmod +x "$rp/fake/cosign"
 rc=0; out=$(cd "$rp" && PATH="$rp/fake:$PATH" FAKE_LOG="$rp/log" FAKE_STATE="$rp/pushed" WRONG="$DF" \
-  DOCKERHUB_USERNAME=u DOCKERHUB_TOKEN=t GH_TOKEN=g RELEASE_TAG=v1.2.3 bash bin/release-publish.sh 2>&1) || rc=$?
+  DOCKERHUB_USERNAME=u DOCKERHUB_TOKEN=t GH_TOKEN=g GITHUB_ACTOR=fosterstack RELEASE_TAG=v1.2.3 bash bin/release-publish.sh 2>&1) || rc=$?
 # the log line of a copy is `copy --all --preserve-digests docker://ghcr.io/fosterstack/cache-candidates@sha256:...
 # docker://ghcr.io/fosterstack/cache:v1.2.3`; grep -c exits 1 at 0
 pushes=$(grep -c '^copy --all --preserve-digests docker://ghcr.io/fosterstack/cache-candidates@' "$rp/log" || true)

@@ -73,6 +73,16 @@ KMS_WORD = re.compile(r"(?<![\w-])kms-sign(?![\w-])")
 WRAPPER = "bin/with-aws-token.sh"
 WRAPPER_CASE = ('case "${1:-}" in sign-record|sign|kms-sign) ;; *) echo "with-aws-token: the first argument must be '
                 'sign-record, sign or kms-sign" >&2; exit 2 ;; esac')
+def in_single_quote(text):
+    """True when text ends inside a single-quoted word (single quotes inside double quotes and after a backslash do not open one)."""
+    single = double = esc = False
+    for ch in text:
+        if esc: esc = False
+        elif single: single = ch != "'"
+        elif ch == "\\": esc = True
+        elif ch == '"': double = not double
+        elif ch == "'" and not double: single = True
+    return single
 def code_lines(text):
     """(physical line number, one-blank-between-words text) of each logical line; a comment line joins nothing."""
     out, cur, start = [], "", 0
@@ -83,6 +93,7 @@ def code_lines(text):
         start = start if cur else n
         cur += line
         if (len(line) - len(line.rstrip("\\"))) % 2: cur = cur[:-1]; continue
+        if in_single_quote(cur): cur += " "; continue      # a jq program broken over lines is one logical line
         out.append((start, " ".join(cur.split()))); cur = ""
     return out + ([(start, " ".join(cur.split()))] if cur else [])
 def bare(text):
@@ -781,9 +792,11 @@ realmut() {
   local d; d=$(tracked_copy "$1"); sed -i "$2" "$d/bin/release-signatures.sh"; [ "${3:-}" != both ] || sed -i "$2" "$d/bin/tag-sign-kms.sh"
   echo "$d"
 }
-d=$(realmut realnoatt '/with-aws-token\.sh kms-sign.*--dsse-statement/d')
+# the calls span lines: the script joins each backslash continuation into one line first
+joined=':a;/\\$/{N;s/\\\n//;ba}'
+d=$(realmut realnoatt "$joined;"'/with-aws-token\.sh kms-sign.*--dsse-statement/d')
 expect_named "mutant on the real release-signatures.sh: the kms-sign --dsse-statement line dropped -> the release manifest row has no producer" "$d" "row for a type nothing produces: https://fosterstack.com/attestations/release-manifest/v1"
-d=$(realmut realnosig '/with-aws-token\.sh kms-sign.*--digest/d' both)
+d=$(realmut realnosig "$joined;"'/with-aws-token\.sh kms-sign.*--digest/d' both)
 expect_named "mutant on the real release-signatures.sh and tag-sign-kms.sh (its two producers): the kms-sign --digest lines dropped -> the cosign signature row has no producer" "$d" "row for a type nothing produces: urn:cosign:signature"
 # r10 cases: ruling rows 1-3
 d=$(mk r10env); ka2 "$d" <<'EOF'; ka2rows "$d"
