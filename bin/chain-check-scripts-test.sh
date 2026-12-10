@@ -1749,13 +1749,13 @@ if [ -n "$ca_set_" ] && [ -n "$ca_mk_" ] && [ "$ca_set_" -le $((ca_mk_ + 7)) ] &
 else
   bad "check-acceptance.sh: cleanup is not defined and trapped right after the tmp dir (mktemp line ${ca_mk_:-none}, trap line ${ca_set_:-none})"
 fi
-ca_main_=$(grep -v '^[[:space:]]*#' "$ca_" | grep -cE 'GITHUB_OUTPUT="\$tmp/output"[^|]*bash bin/acceptance-(gradle|maven)\.sh' || true)
-ca_plain_=$(grep -cE 'bash bin/acceptance-(gradle|maven)\.sh \|\| fail "the (gradle|maven) suite script failed against \$d"' "$ca_" || true)
+ca_main_=$(grep -v '^[[:space:]]*#' "$ca_" | grep -cE 'GITHUB_OUTPUT="\$tmp/output"[^|]*bash bin/acceptance-gradle\.sh' || true)
+ca_plain_=$(grep -cE 'bash bin/acceptance-gradle\.sh \|\| fail "the gradle suite script failed against \$d"' "$ca_" || true)
 ca_out_=$(grep -v '^[[:space:]]*#' "$ca_" | grep -c 'GITHUB_OUTPUT=' || true)
-if [ "$ca_main_" = 0 ] && [ "$ca_plain_" = 2 ] && [ "$ca_out_" = 4 ]; then
-  ok "check-acceptance.sh: the gradle and maven main scripts run plainly; results come from the 4 capped, egress and k8s runs"
+if [ "$ca_main_" = 0 ] && [ "$ca_plain_" = 1 ] && [ "$ca_out_" = 5 ]; then
+  ok "check-acceptance.sh: the gradle main script runs plainly; results come from the maven main, 2 capped, egress and k8s runs"
 else
-  bad "check-acceptance.sh: $ca_main_ main scripts with GITHUB_OUTPUT, $ca_plain_ plain runs (wanted 2), $ca_out_ GITHUB_OUTPUT= (wanted 4)"
+  bad "check-acceptance.sh: $ca_main_ main scripts with GITHUB_OUTPUT, $ca_plain_ plain runs (wanted 1), $ca_out_ GITHUB_OUTPUT= (wanted 5)"
 fi
 ca_cm_=$(tail -n +2 "$ca_" | grep -cE '^[[:space:]]*#' || true)   # the shebang line is not a comment
 if [ "$ca_cm_" -le 9 ]; then ok "check-acceptance.sh: at most 9 comment-only lines ($ca_cm_)"; else bad "check-acceptance.sh: $ca_cm_ comment-only lines, wanted at most 9"; fi

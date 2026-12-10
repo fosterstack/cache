@@ -71,7 +71,8 @@ case "$suite" in
       sed "s|<version>[0-9.]*</version>|<version>$v</version>|" "$tmp/extensions.xml" \
         > bench/maven-sample/.mvn/extensions.xml
       IMAGE_REF="$ref" bash bin/acceptance-serve.sh maven main
-      bash bin/acceptance-maven.sh || fail "the maven suite script failed against $d"
+      fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-maven.sh ||
+        fail "the maven suite script failed against $d"; collect
       IMAGE_REF="$ref" bash bin/acceptance-serve.sh maven capped
       fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-maven-capped.sh ||
         fail "the maven-capped suite script failed against $d"; collect
