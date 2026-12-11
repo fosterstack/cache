@@ -66,6 +66,7 @@ jobs:
         run: |
           set -euo pipefail
           creds="${GITHUB_ACTOR}:${GH_TOKEN}"
+          mkdir images
           skopeo copy --all --preserve-digests --src-creds "$creds" \
             "docker://${CANDIDATE%:*}@${DIGEST}" oci:images/production
           skopeo copy --all --preserve-digests --src-creds "$creds" \
