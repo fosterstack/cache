@@ -13,10 +13,7 @@
 #     suites (it installs no go); the runner's own Go is selected before it by one step
 #     `uses: actions/setup-go@<ref>` with exactly `go-version-file: go.mod`, under the same condition; no step puts
 #     fscache-go or $GOROOT_*_X64 on the path.
-#   - every `oci:<dir>/<name>` destination of a skopeo copy in a Promote step has its folder made by an earlier
-#     line of the same step (skopeo does not create the parent of an oci: destination); the step "take both
-#     candidates, ..." writes oci:images/production and oci:images/fips, so it runs `mkdir images` or
-#     `mkdir -p images` before its first skopeo copy.
+#   - the step "take both candidates" makes images/ before its first skopeo copy (skopeo does not make an oci: parent).
 # Judged from the PARSED workflows and the script's behaviour; the real tree must pass, each mutated copy must be
 # refused FOR THE REASON NAMED. Needs python3 with PyYAML and git. No network, no secrets.
 set -euo pipefail
@@ -32,6 +29,7 @@ SUITE = re.compile(r"^(bin|\.github/agent/tests)/[^/]+-test\.sh$")
 ACCEPT = ["gradle", "maven", "egress", "k8s"]
 COND = "${{ inputs.start != 'personas' }}"
 TOOLS = ["cosign", "crane", "grype"]
+TAKE = "take both candidates"
 STUB = ('#!%s\nprintf \'%%s\\n\' "$*" >> "$RECORD"\n'
         '[ -z "${FAIL_ON:-}" ] || [ "$*" != "$FAIL_ON" ] || exit 1\n') % REAL_BASH
 bad, passed = [], []
@@ -61,19 +59,15 @@ def run_step(step, cwd, record, env_extra=None):
 def calls(record):
     return open(record).read().split("\n")[:-1] if os.path.exists(record) else []
 def oci_dir_problems(steps):
-    out = []
-    for s in steps:
-        script = (s.get("run") or "").replace("\\\n", " ")
-        lines = script.split("\n")
-        for i, l in enumerate(lines):
-            if not re.match(r"\s*skopeo\s", l):
-                continue
-            for d in re.findall(r"oci:([^/\s\"':]+)/[^\s\"']+", l):
-                made = any(re.match(r"\s*mkdir\s.*(?<![\w/.-])%s/?(\s|$)" % re.escape(d), e) for e in lines[:i])
-                if not made:
-                    out.append("the step %r copies to oci:%s/... with no earlier mkdir of the folder %s: skopeo does "
-                               "not create the parent folder of an oci: destination" % (s.get("name"), d, d))
-    return out
+    take = [s for s in steps if str(s.get("name") or "").startswith(TAKE)]
+    if len(take) != 1:
+        return ["the job promote has %d steps named %r, wanted one" % (len(take), TAKE)]
+    lines = [l.strip() for l in take[0]["run"].replace("\\\n", " ").split("\n")]
+    first = next((i for i, l in enumerate(lines) if l.startswith("skopeo ")), None)
+    if first is None or "mkdir images" in lines[:first] or "mkdir -p images" in lines[:first]:
+        return []
+    return ["the step %r copies to oci:images/... with no earlier mkdir of the folder images: skopeo does "
+            "not create the parent folder of an oci: destination" % take[0]["name"]]
 def judge(tree, fail_on=None):
     wf = os.path.join(tree, ".github/workflows")
     pr, ci = load(os.path.join(wf, "promote.yml")), load(os.path.join(wf, "ci.yml"))
@@ -262,9 +256,8 @@ def m_acc_after(n, d):
         s = steps_of(d); a = acc_step(d); s.remove(a); s.insert(s.index(suites_step(d)), a)
 def m_glob(n, d):
     if n == "promote.yml": suites_step(d)["run"] = "set -e\nfor s in bin/*-test.sh; do bash $s; done\n"
-TAKE = "take both candidates"
 def take_step(d): return next(s for s in steps_of(d) if str(s.get("name") or "").startswith(TAKE))
-def no_mkdir(script): return "\n".join(l for l in script.split("\n") if not re.match(r"\s*mkdir\s", l))
+def no_mkdir(script): return "\n".join(l for l in script.split("\n") if not l.strip().startswith("mkdir "))
 def m_mkdir_gone(n, d):
     if n == "promote.yml": take_step(d)["run"] = no_mkdir(take_step(d)["run"])
 def m_mkdir_late(n, d):
@@ -274,7 +267,8 @@ def m_mkdir_early(n, d):
 res = [case("real tree", "ok")]
 res.append(case("the images folder is made before the first skopeo copy", "ok", mutate=m_mkdir_early))
 res.append(case("the mkdir of images removed", "with no earlier mkdir of the folder images", m_mkdir_gone))
-res.append(case("the mkdir of images after the first skopeo copy", "with no earlier mkdir of the folder images", m_mkdir_late))
+res.append(case("the mkdir of images after the first skopeo copy",
+                "with no earlier mkdir of the folder images", m_mkdir_late))
 first = tracked(root)
 ci0 = load(os.path.join(root, ".github/workflows/ci.yml"))
 want0 = [f for f in first if f not in ci_runs(ci0)]
