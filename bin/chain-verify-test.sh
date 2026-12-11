@@ -1102,6 +1102,8 @@ if a[:2] == ["kms", "sign"]:
 sys.exit(3)
 FAKEAWS
 chmod +x "$work/fakebin/aws"
+# made by the test user: under sudo unshare the fake aws runs as root and would own it, so cases could not truncate it
+: > "$work/aws-argv.log"
 cat > "$work/shim/sitecustomize.py" <<'PYSHIM'
 import base64, hashlib, json, os, subprocess, sys, urllib.request
 W = os.environ.get("FAKE_WORK")
