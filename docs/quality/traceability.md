@@ -118,14 +118,14 @@ The server shall be configured solely by environment variables: FSCACHE_ADDR (de
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
-| REQ-CFG-001-AC1 | Given a server started with no environment variables set; when it starts; then it listens on :8080, stores under ./data, applies no size cap, caps bodies at 1 GiB, and disables auth | unit | yes | approved | 1 item(s) |
+| REQ-CFG-001-AC1 | Given a server started with only FSCACHE_USERNAME and FSCACHE_PASSWORD set; when it starts; then it listens on :8080, stores under ./data, applies no size cap, caps bodies at 1 GiB, and sets the anonymous level to none | unit | yes | approved | 1 item(s) |
 | REQ-CFG-001-AC2 | Given a server started with every variable set to a custom valid value; when it starts; then each value is honored, observably (listen address, data location, cap behavior, auth behavior) | component | yes | approved | 1 item(s) |
 
 ### REQ-CFG-002 — Credentials are both-or-neither
 
 The server shall refuse to start when exactly one of FSCACHE_USERNAME and FSCACHE_PASSWORD is set, with an error naming both variables. It shall refuse to start when FSCACHE_ANONYMOUS_LEVEL is set to anything but none, read or readwrite, with an error naming the variable, the value and the three allowed values; an empty value counts as unset, and unset means none.
 
-*Introduced v0.1.0 · tier community · confidence documented · source: README.md configuration table "required together"; cmd/fscache/main.go run; the owner's decision of 2026-12-01 (server login)*
+*Introduced v0.1.0 · tier community · confidence documented · source: README.md configuration table "required together"; cmd/fscache/main.go run*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -252,7 +252,7 @@ In addition to the read-write credential pair, the server shall support an optio
 
 The setting FSCACHE_ANONYMOUS_LEVEL (none, read or readwrite; default none) shall say what a request with no login may do, as Build Cache Node's anonymousLevel does. At none every request needs a login. At read, GET and HEAD of the cache need none, and every other method needs the read-write login. At readwrite the cache needs no login for any method; the methods the cache does not serve are answered 405 as without a level. A login that is presented and wrong is refused with 401 at every level once a login is configured; a login presented to a server with none configured is ignored. A valid login is judged by its pair at every level (read-write passes, read-only reads and is refused with 403 for writes). /statusz and the landing page need the login at none and read and are open at readwrite. /healthz and /metrics are open at every level (REQ-AUTH-003).
 
-*Introduced v0.4.0 · tier community · confidence documented · source: the owner's decision of 2026-12-01 (server login); docs.develocity.ai Build Cache Node cache access control*
+*Introduced v0.4.0 · tier community · confidence documented · source: README.md configuration table "FSCACHE_ANONYMOUS_LEVEL"; docs.develocity.ai Build Cache Node cache access control*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -266,7 +266,7 @@ The setting FSCACHE_ANONYMOUS_LEVEL (none, read or readwrite; default none) shal
 
 At level readwrite the server shall log one warning at every start, saying that anyone who can reach the server can read and overwrite the cache. At level read with no login configured it shall log one line at every start saying that uploads are refused because no login is set. At none, and at read with a login, it shall log neither. The startup line shall carry the level in an anonymous field.
 
-*Introduced v0.4.0 · tier community · confidence documented · source: the owner's decision of 2026-12-01 (server login); the advisor's answers of 2026-12-07*
+*Introduced v0.4.0 · tier community · confidence documented · source: docs/logging.md; cmd/fscache/main.go run*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -277,7 +277,7 @@ At level readwrite the server shall log one warning at every start, saying that 
 
 The server shall refuse to start at level none (the default) when FSCACHE_USERNAME and FSCACHE_PASSWORD are not set, exiting non-zero with a message that names the two variables and the setting FSCACHE_ANONYMOUS_LEVEL, and that offers only changes that make the next start work: setting the login, or setting the level to read or readwrite. Nothing listens and nothing is created under the data directory.
 
-*Introduced v0.4.0 · tier community · confidence documented · source: the owner's decision of 2026-12-01 (server login); No login set means the server won't start.*
+*Introduced v0.4.0 · tier community · confidence documented · source: README.md configuration table "FSCACHE_USERNAME / FSCACHE_PASSWORD"; cmd/fscache/main.go run*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|

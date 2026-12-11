@@ -1651,7 +1651,9 @@ assert sorted(set(seen)) == sorted(allowed) and seen.count(img) == 4, seen
 for ref, want in ((jen, ("18081", "8080")), (glr, ("18082", "9252"))):
     assert maps.get(ref) == want, ("this container must publish exactly its endpoint's port", ref, maps.get(ref), want)
 assert maps[img][1] == "8080" and 1024 <= int(maps[img][0]) <= 65535 and maps[img][0] not in ("8080", "18080"), ("the image container publishes container port 8080 on a free high host port", maps[img])
-assert envs == {jen: ["JAVA_OPTS=-Djenkins.install.runSetupWizard=false"], img: ["FSCACHE_ANONYMOUS_LEVEL=readwrite"] * 4}, ("the only environment values are the fixed ones: Jenkins' setup wizard off, the image's open level", envs)
+assert envs == {jen: ["JAVA_OPTS=-Djenkins.install.runSetupWizard=false"],
+                img: ["FSCACHE_ANONYMOUS_LEVEL=readwrite"] * 4}, (
+    "the only environment values are the fixed ones: Jenkins' setup wizard off, the image's open level", envs)
 PY
 CASE="the docker run argument lists the driver builds are exactly these, byte for byte and in this order (holder, "\
 "image under test, Jenkins, runner, capture sidecar, root cleanup per persona), with the sandbox, the network name, "\
@@ -1663,10 +1665,12 @@ def norm(l):
     l = re.sub(r"persona-uat=[0-9a-f-]{36}", "persona-uat=LABEL", l)
     l = re.sub(r"persona-uat-[0-9a-f]{8}", "NET", l)
     l = re.sub(r"-v \S+:/work", "-v SANDBOX:/work", l)
-    return re.sub(r"alias endpoint -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127\.0\.0\.1:\d+:8080", "alias endpoint -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1:PORT:8080", l)
+    return re.sub(r"alias endpoint -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127\.0\.0\.1:\d+:8080",
+                  "alias endpoint -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1:PORT:8080", l)
 HOLDER = ("run -d --name NET-holder --network NET --cap-drop ALL --read-only --security-opt no-new-privileges "
           "--entrypoint /bin/sleep %s 86400") % shl
-IMAGE = "run -d --network NET --network-alias endpoint -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1:PORT:8080 %s" % img
+IMAGE = ("run -d --network NET --network-alias endpoint -e FSCACHE_ANONYMOUS_LEVEL=readwrite "
+         "-p 127.0.0.1:PORT:8080 %s") % img
 JENKINS = ("run -d --network NET --network-alias jenkins -e JAVA_OPTS=-Djenkins.install.runSetupWizard=false "
            "-p 127.0.0.1:18081:8080 %s") % jen
 RUNNER = ("run -d --network NET --network-alias gitlab-runner -p 127.0.0.1:18082:9252 "
@@ -3923,7 +3927,9 @@ for path in sys.argv[1:3]:
                 k0 = opts.index("--network"); assert re.fullmatch(r"persona-uat-[0-9a-f]{8}", opts[k0 + 1]), l; del opts[k0:k0 + 2]
             while "--network-alias" in opts:
                 k0 = opts.index("--network-alias"); del opts[k0:k0 + 2]
-            bad = [o for k, o in enumerate(opts) if forbidden.match(o) and not (o == "-e" and (opts[k + 1] == "FSCACHE_ANONYMOUS_LEVEL=readwrite" or t[-1] == jen and opts[k + 1] == "JAVA_OPTS=-Djenkins.install.runSetupWizard=false"))]
+            bad = [o for k, o in enumerate(opts) if forbidden.match(o) and not (o == "-e" and (
+                opts[k + 1] == "FSCACHE_ANONYMOUS_LEVEL=readwrite"
+                or t[-1] == jen and opts[k + 1] == "JAVA_OPTS=-Djenkins.install.runSetupWizard=false"))]
             assert not bad, ("a driver-built container carries a forbidden option", bad, l)
             assert not any(":/" in o and o.count(":") == 1 and not o.startswith("127.0.0.1") for o in opts), ("a host mount", l)
         else:

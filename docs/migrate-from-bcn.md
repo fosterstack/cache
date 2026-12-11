@@ -58,7 +58,12 @@ The volume mounts at `/home/nonroot`, not `/data`; the
 [Docker page](docker-deploy.md#the-one-command) says why.
 
 Without Docker, [install the Linux binary](install.md) and run it under systemd.
-We publish Linux archives only, for amd64 and arm64.
+We publish Linux archives only, for amd64 and arm64. Its password is in
+`/etc/fscache/login.env`; export it in the shell you run Gradle from:
+
+```sh
+export "$(sudo grep '^FSCACHE_PASSWORD=' /etc/fscache/login.env)"
+```
 
 **2. Change the URL in your Gradle config.** Wherever `settings.gradle(.kts)`
 points at your Build Cache Node, change the URL, and give it the login. The

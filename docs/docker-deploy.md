@@ -18,12 +18,12 @@ Use `:latest` for a first look. For anything real, pin a version: see [upgrading
 ### Verify it is working
 
 No Gradle project required. The cache protocol is a plain `GET`/`PUT` on the
-request path, so `curl` exercises the whole round trip:
+request path, so `curl` exercises the whole round trip. It asks for your password:
 
 ```sh
 curl -s localhost:8080/healthz                                   # -> ok
-curl -s -w '%{http_code}\n' -u gradle:change-me -X PUT --data-binary 'hello' localhost:8080/testkey123   # -> 201
-curl -s -u gradle:change-me localhost:8080/testkey123            # -> hello
+curl -s -w '%{http_code}\n' -u gradle -X PUT --data-binary 'hello' localhost:8080/testkey123   # -> 201
+curl -s -u gradle localhost:8080/testkey123                      # -> hello
 docker volume inspect fscache-data                               # where the data lives
 ```
 

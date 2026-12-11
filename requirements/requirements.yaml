@@ -245,9 +245,9 @@ requirements:
       requirements-first).
     acceptance_criteria:
       - id: REQ-CFG-001-AC1
-        given: a server started with no environment variables set
+        given: a server started with only FSCACHE_USERNAME and FSCACHE_PASSWORD set
         when: it starts
-        then: it listens on :8080, stores under ./data, applies no size cap, caps bodies at 1 GiB, and disables auth
+        then: it listens on :8080, stores under ./data, applies no size cap, caps bodies at 1 GiB, and sets the anonymous level to none
         verification: { method: unit, release_blocking: true }
         status: approved
       - id: REQ-CFG-001-AC2
@@ -266,7 +266,7 @@ requirements:
       but none, read or readwrite, with an error naming the variable, the
       value and the three allowed values; an empty value counts as unset,
       and unset means none.
-    source: [README.md configuration table "required together", cmd/fscache/main.go run, the owner's decision of 2026-12-01 (server login)]
+    source: [README.md configuration table "required together", cmd/fscache/main.go run]
     tier: community
     introduced: v0.1.0
     confidence: documented
@@ -621,10 +621,9 @@ requirements:
       refused with 403 for writes). /statusz and the landing page need the
       login at none and read and are open at readwrite. /healthz and
       /metrics are open at every level (REQ-AUTH-003).
-    source: [the owner's decision of 2026-12-01 (server login), docs.develocity.ai Build Cache Node cache access control]
+    source: [README.md configuration table "FSCACHE_ANONYMOUS_LEVEL", docs.develocity.ai Build Cache Node cache access control]
     tier: community
     introduced: v0.4.0
-    origin: the owner's decision of 2026-12-01; the advisor's answers of 2026-12-07
     confidence: documented
     acceptance_criteria:
       - id: REQ-AUTH-006-AC1
@@ -667,10 +666,9 @@ requirements:
       line at every start saying that uploads are refused because no login
       is set. At none, and at read with a login, it shall log neither. The
       startup line shall carry the level in an anonymous field.
-    source: [the owner's decision of 2026-12-01 (server login), the advisor's answers of 2026-12-07]
+    source: [docs/logging.md, cmd/fscache/main.go run]
     tier: community
     introduced: v0.4.0
-    origin: the owner's decision of 2026-12-01
     confidence: documented
     acceptance_criteria:
       - id: REQ-AUTH-007-AC1
@@ -696,10 +694,9 @@ requirements:
       next start work: setting the login, or setting the level to read or
       readwrite. Nothing listens and nothing is created under the data
       directory.
-    source: [the owner's decision of 2026-12-01 (server login), "No login set means the server won't start."]
+    source: [README.md configuration table "FSCACHE_USERNAME / FSCACHE_PASSWORD", cmd/fscache/main.go run]
     tier: community
     introduced: v0.4.0
-    origin: the owner's decision of 2026-12-01
     confidence: documented
     acceptance_criteria:
       - id: REQ-AUTH-008-AC1
