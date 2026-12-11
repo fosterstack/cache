@@ -689,9 +689,39 @@ def go_pins():
     return pins
 
 
+def go_ahead():
+    """{file: sha256} of the linux tarballs of the newest stable release of go.mod's Go line, from go.dev's own list."""
+    for ln in open(repo + "/go.mod"):
+        without_comment = ln.split("//")[0]
+        words = without_comment.split()
+        if words[:1] == ["go"] and len(words) == 2:
+            line = ".".join(words[1].split(".")[:2])
+            break
+    else:
+        fail("go.mod has no go directive, so the Go line to archive is unknown; refusing", 2)
+    listing = tmp + "/go-releases.json"
+    download(GO_URL + "?mode=json&include=all", listing, 33554432, 120, "go.dev's list of Go releases")
+    try:
+        releases = json.load(open(listing))
+        release = next(r for r in releases if r["stable"] and (r["version"] + ".").startswith("go%s." % line))
+        ahead = {f["filename"]: f["sha256"] for f in release["files"]
+                 if f["os"] == "linux" and f["arch"] in ("amd64", "arm64") and f["kind"] == "archive"}
+    except StopIteration:
+        fail("go.dev's list has no stable release of Go %s, the line go.mod names" % line, 1)
+    except (ValueError, KeyError, TypeError) as e_:
+        fail("go.dev's list of Go releases cannot be read: %r" % e_, 1)
+    if len(ahead) != 2 or not all(GO_FILE.fullmatch(f) and is_sha256(h) for f, h in ahead.items()):
+        fail("go.dev lists %s without one valid linux amd64 and one linux arm64 tarball; refusing" % release["version"],
+             1)
+    return ahead
+
+
 def check_go():
-    """The Go tarballs in the archive are the pinned ones. Returns the pins and the files the archive lacks."""
+    """The Go tarballs in the archive are the pinned ones and the newest of go.mod's line, as go.dev lists them.
+    Returns the pins and the files the archive lacks."""
     pins = go_pins()
+    for f, sha in go_ahead().items():
+        pins.setdefault(f, sha)
     go_dir = archive + "/go"
     if os.path.lexists(go_dir) and (os.path.islink(go_dir) or not os.path.isdir(go_dir)):
         fail("%s is a symlink or not a directory; the archive's Go directory must be a real directory (nothing was "
@@ -702,7 +732,7 @@ def check_go():
         if not os.path.lexists(dest):
             missing.append(f)
         elif os.path.islink(dest) or not os.path.isfile(dest) or sha256_file(dest) != sha:
-            fail("go/%s is in the archive but does not have the sha256 its recipe pins (%s): delete that file and run "
+            fail("go/%s is in the archive but does not have the sha256 pinned for it (%s): delete that file and run "
                  "again, or find out how it got damaged" % (f, sha), 1)
     return pins, missing
 
@@ -778,7 +808,7 @@ def plan_go(go_pin, go_missing):
         print("refresh.sh: fetching the Go toolchain " + f)
         download(GO_URL + f, part, 268435456, 900, "a Go toolchain from go.dev")
         if sha256_file(part) != go_pin[f]:
-            fail("checksum mismatch: %s fetched from go.dev does not have the sha256 its recipe pins (%s); nothing was "
+            fail("checksum mismatch: %s fetched from go.dev does not have the sha256 pinned for it (%s); nothing was "
                  "stored" % (f, go_pin[f]), 1)
         keep_go.append((part, "%s/go/%s" % (archive, f), f))
     return keep_go
@@ -894,7 +924,8 @@ def write_archive(keep, keep_go, index_parts):
 
 
 def report_text(changed, notes, keep, keep_go, index_parts, ahead):
-    lines = (["- archived go/%s (the Go toolchain a recipe pins, checked against that pin)" % f for _, _, f in keep_go]
+    lines = (["- archived go/%s (a Go toolchain, checked against its recipe pin or go.dev's list)" % f
+              for _, _, f in keep_go]
              + ["- archived %s-%s.apk (%s)" % (n, v, a) for _, _, n, v, a in keep]
              + ["- stored the live signed package index (%s) as index/APKINDEX-%s.tar.gz" % (a, index_parts[a][1])
                 for a in ARCHS])
@@ -927,7 +958,7 @@ def main():
     for n in notes:
         print("note: " + n)
     if go_missing:
-        notes.append("the archive gains the Go toolchain tarball(s) the recipes pin: %s" % ", ".join(go_missing))
+        notes.append("the archive gains the Go toolchain tarball(s): %s" % ", ".join(go_missing))
         changed.append(POINTER_PATH)   # the commit step writes the pointer once the archive is stored
     if not changed and os.path.exists(RECORD_PATH) and not ahead:
         if keep:   # archived packages that were missing are put back; the archive is not in git

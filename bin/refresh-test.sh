@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-REFRESH-001-AC1, REQ-REFRESH-001-AC2, REQ-REFRESH-001-AC3, REQ-REFRESH-001-AC4, REQ-REFRESH-001-AC6, REQ-REFRESH-001-AC7, REQ-REFRESH-001-AC8, REQ-REFRESH-001-AC10, REQ-REFRESH-001-AC11, REQ-REFRESH-001-AC12, REQ-REFRESH-001-AC13, REQ-REFRESH-001-AC14, REQ-REFRESH-001-AC16, REQ-REFRESH-001-AC17, REQ-REFRESH-001-AC18, REQ-REFRESH-001-AC19, REQ-REFRESH-001-AC20, REQ-REFRESH-001-AC21, REQ-REFRESH-001-AC22, REQ-REFRESH-001-AC23, REQ-REFRESH-001-AC30
 # proves: REQ-REFRESH-001-AC32, REQ-REFRESH-001-AC33, REQ-REFRESH-001-AC35, REQ-REFRESH-001-AC36
-# proves: REQ-REFRESH-001-AC37, REQ-REFRESH-001-AC38, REQ-REFRESH-001-AC43
+# proves: REQ-REFRESH-001-AC37, REQ-REFRESH-001-AC38, REQ-REFRESH-001-AC43, REQ-REFRESH-001-AC46
 # Tests of the daily input refresh script .github/scripts/refresh.sh (v0.4; it replaced .github/scripts/refresh.sh). The script rewrites
 # the locks in git and stores the packages in the archive; it never runs git or gh, never branches, commits, pushes or opens a pull
 # request (the Wolfi refresh workflow does that).
@@ -178,8 +178,48 @@ P
 mkdir -p "$fx/repo/build/locks"; printf 'wolfi-signing.rsa.pub sha256:%s\n' "$(shasum -a 256 "$fx/archive/keys/wolfi-signing.rsa.pub" | cut -d' ' -f1)" >"$fx/repo/build/locks/archive-keys.sha256"
 # REQ-REFRESH-001-AC35: the packages the Build jobs run ON the runner (data file) and the committed lock of their resolution; the fixture holds the same closure as melange.lock
 printf 'packages:\n  - busybox\n  - ca-certificates-bundle\n' >"$fx/repo/build/host-tools.yaml"; cp "$fx/melange.lock" "$fx/repo/build/locks/host-tools.lock"
+printf 'module example.com/fixture\n\ngo 1.27.5\n' >"$fx/repo/go.mod"   # REQ-REFRESH-001-AC46: the Go line
+cat >"$work/golist.py" <<'P'
+# golist.py OUT DLDIR FXGO SPEC...: writes go.dev's list (newest first) and the tarballs it describes into DLDIR
+# SPEC = go<version>[:flag,...]; flags: u unstable, noarm64, noamd64 (no such linux archive), badsha (wrong list sha256)
+import hashlib, json, os, shutil, sys
+out, dl, fxgo = sys.argv[1:4]
+os.makedirs(dl, exist_ok=True)
+releases = []
+
+
+def listed(filename, os_name, arch, version, sha256, kind):
+    return {"filename": filename, "os": os_name, "arch": arch, "version": version, "sha256": sha256, "kind": kind}
+
+
+for spec in sys.argv[4:]:
+    version, _, flag_text = spec.partition(":")
+    flags = flag_text.split(",")
+    files = []
+    for arch in ("amd64", "arm64"):
+        if "no" + arch in flags:
+            continue
+        name = "%s.linux-%s.tar.gz" % (version, arch)
+        if version == "go1.27.2":
+            shutil.copy("%s/go1.27.2.linux-%s.tar.gz" % (fxgo, arch), dl + "/" + name)
+        else:
+            open(dl + "/" + name, "wb").write(("fake-%s-%s" % (version, arch)).encode())
+        sha256 = hashlib.sha256(open(dl + "/" + name, "rb").read()).hexdigest()
+        if "badsha" in flags:
+            sha256 = "0" * 64
+        files.append(listed(name, "linux", arch, version, sha256, "archive"))
+    files.append(listed(version + ".src.tar.gz", "", "", version, "1" * 64, "source"))
+    files.append(listed(version + ".windows-amd64.zip", "windows", "amd64", version, "2" * 64, "archive"))
+    files.append(listed(version + ".linux-armv6l.tar.gz", "linux", "armv6l", version, "3" * 64, "archive"))
+    releases.append({"version": version, "stable": "u" not in flags, "files": files})
+json.dump(releases, open(out, "w"))
+P
 mkrepo() { rm -rf "$work/rp"; mkdir -p "$work/rp"; cp -R "$fx/repo/." "$work/rp/"; rm -rf "$work/ar"; cp -R "$fx/archive" "$work/ar"; for a in x86_64 aarch64; do cp -n "$fx/envrepo/$a/"*.apk "$work/ar/$a/"; done   # melange's build tools are archived too
   printf 'x86_64 sha256:%s\naarch64 sha256:%s\n' "$(shasum -a 256 "$fx/archive/x86_64/APKINDEX.tar.gz" | cut -d' ' -f1)" "$(shasum -a 256 "$fx/archive/aarch64/APKINDEX.tar.gz" | cut -d' ' -f1)" >"$work/rp/build/locks/archive-index.sha256"; mkptr_static; }   # the record names the index the archive holds now
+# go.dev's list unless a test says otherwise: the newest stable 1.27 release is the one the recipes pin (go1.27.2)
+python3 "$work/golist.py" "$fx/golist.json" "$work/golist-dl" "$fx/archive/go" \
+  go1.28rc1:u go1.27.3rc1:u go1.27.2 go1.26.9 go1.27.1
+export STUB_GOLIST="$fx/golist.json"
 rfe=(env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$fx/live-same.lock.json" STUB_LOCK_FIPS="$fx/live-same.lock.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$fx/live")
 RUNNER=run_r
 GHPATHS="python3 '$work/changed.py' '$work/rp.before' '$work/rp'"   # (the header holds the real definition)
@@ -1615,9 +1655,17 @@ rm -rf "$work/go-bad"; mkdir -p "$work/go-bad/dl"; for f in $gofiles; do printf 
 gorepo; gorun "$work/go-bad"
 t "AC33" "Go archive: a fetched tarball whose sha256 differs from the recipe's pin stops the job (exit 1, names the file and the checksum), nothing stored" bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -qi 'sha256' '$work/log' && grep -q 'go1.27.2' '$work/log' && ! test -d '$work/ar/go'"
 mkrepo; for f in $gofiles; do printf 'damaged' >"$work/ar/go/$f"; done; gorun "$gofx"
-t "AC33" "Go archive: an archived tarball whose sha256 is not the pin stops the job (exit 1), names the file and says to delete it, and nothing is fetched" bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'go1.27.2' '$work/log' && grep -qi 'delete' '$work/log' && ! grep -q 'go.dev/dl' '$CALLS'"
+t "AC33" \
+  "Go archive: an archived tarball whose sha256 is not the pin stops the job (exit 1), names the file and says to \
+delete it, and no tarball is fetched" \
+  bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'go1.27.2' '$work/log' && grep -qi 'delete' '$work/log' && \
+    ! grep -q 'go.dev/dl/go' '$CALLS'"
 mkrepo; gtree_before=$(treehash "$work/ar" "$work/rp"); gorun "$gofx"; gtree_after=$(treehash "$work/ar" "$work/rp")
-t "AC33" "Go archive: with every pinned tarball archived and correct, nothing is fetched from go.dev and no pull request is opened (exit 0)" bash -c "test \"\$(cat '$work/rc')\" = 0 && ! grep -q 'go.dev/dl' '$CALLS' && ! grep -q '^archive-push.sh ' '$CALLS'"
+t "AC33" \
+  "Go archive: with every pinned tarball archived and correct, nothing but the list is fetched from go.dev and no \
+pull request is opened (exit 0)" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && ! grep -q 'go.dev/dl/go' '$CALLS' && \
+    ! grep -q '^archive-push.sh ' '$CALLS'"
 t "AC33" "Go archive: the archive and the repository are byte for byte unchanged after a run that has nothing to add" test "$gtree_before" = "$gtree_after"
 mkrepo; printf 'older' >"$work/ar/go/go1.26.0.linux-amd64.tar.gz"; gorun "$gofx"
 t "AC33" "Go archive: an older Go tarball that no recipe pins any more is kept, untouched" bash -c "test \"\$(cat '$work/rc')\" = 0 && test \"\$(cat '$work/ar/go/go1.26.0.linux-amd64.tar.gz')\" = older"
@@ -1636,7 +1684,10 @@ s2 = re.sub(r"expected-sha256: [0-9a-f]{64}", "expected-sha256: nothex", s, coun
 open(p, "w").write(s2)
 P
 ); gorun "$gofx"
-t "AC33" "Go archive: a recipe whose Go fetch has no valid sha256 pin stops the job (exit 2, names the recipe), nothing fetched" bash -c "test \"\$(cat '$work/rc')\" = 2 && grep -q 'melange.yaml' '$work/log' && ! grep -q 'go.dev/dl' '$CALLS'"
+t "AC33" \
+  "Go archive: a recipe whose Go fetch has no valid sha256 pin stops the job (exit 2, names the recipe), no tarball \
+fetched" \
+  bash -c "test \"\$(cat '$work/rc')\" = 2 && grep -q 'melange.yaml' '$work/log' && ! grep -q 'go.dev/dl/go' '$CALLS'"
 gorepo; ( cd "$work/rp" && python3 - <<'P'
 import re
 p = "build/melange-fips.yaml"; s = open(p).read()
@@ -1644,9 +1695,164 @@ s2 = re.sub(r"expected-sha256: [0-9a-f]{64}", "expected-sha256: " + "a" * 64, s,
 open(p, "w").write(s2)
 P
 ); gorun "$gofx"
-t "AC33" "Go archive: the two recipes pinning the same file with two different sha256 values stop the job (exit 1, names the file), nothing fetched" bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'go1.27.2' '$work/log' && ! grep -q 'go.dev/dl' '$CALLS'"
+t "AC33" \
+  "Go archive: the two recipes pinning the same file with two different sha256 values stop the job (exit 1, names the \
+file), no tarball fetched" \
+  bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'go1.27.2' '$work/log' && ! grep -q 'go.dev/dl/go' '$CALLS'"
 gorepo; ln -s "$work/no-such-go-target" "$work/ar/go"; gorun "$gofx"
 t "AC33" "Go archive: a go entry that is a symlink stops the job (exit 1)" bash -c "test \"\$(cat '$work/rc')\" = 1"
+# ---- REQ-REFRESH-001-AC46: the Go of go.mod's line is archived ahead of need, from go.dev's list of releases ----
+# The newest stable release of go.mod's line (1.27 for go 1.27.5) is archived under go/ even when no recipe pins it.
+gl() {
+  local n=$1; shift
+  rm -rf "$work/gl-$n"; mkdir -p "$work/gl-$n"
+  python3 "$work/golist.py" "$work/gl-$n/list.json" "$work/gl-$n/dl" "$fx/archive/go" "$@"
+  for a_ in x86_64 aarch64; do mkdir -p "$work/gl-$n/$a_"; cp "$fx/live/$a_/APKINDEX.tar.gz" "$work/gl-$n/$a_/"; done
+}   # the run also fetches and checks the live index
+glrun() {   # glrun NAME [LIST]: a run served case NAME's tarballs and, as go.dev's list, LIST (default: the case's own)
+  run_r env STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$fx/live-same.lock.json" \
+    STUB_LOCK_FIPS="$fx/live-same.lock.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$work/gl-$1" \
+    STUB_GOLIST="${2:-$work/gl-$1/list.json}" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+}
+N3a=go1.27.3.linux-amd64.tar.gz; N3b=go1.27.3.linux-arm64.tar.gz
+gl a go1.28.0 go1.27.4rc1:u go1.26.9 go1.27.3 go1.27.2 go1.27.1
+gorepo; glrun a
+a_same=1; for f_ in $N3a $N3b; do cmp -s "$work/ar/go/$f_" "$work/gl-a/dl/$f_" || a_same=0; done
+t "AC46" \
+  "Go ahead: the newest stable 1.27 release, pinned by no recipe and not archived, is fetched and stored under go/ \
+for both chips, byte for byte (exit 0)" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && test $a_same = 1"
+t "AC46" \
+  "Go ahead: both tarballs are fetched from go.dev by file name, once the list is read" \
+  bash -c "grep -q 'go.dev/dl/?mode=json&include=all' '$CALLS' && grep -q 'go.dev/dl/$N3a' '$CALLS' && \
+    grep -q 'go.dev/dl/$N3b' '$CALLS'"
+t "AC46" \
+  "Go ahead: build/archive.json moves and the stored archive verifies against it" \
+  bash -c "$GHPATHS | grep -q '^build/archive.json\$' && \
+    python3 '$AV' verify --pointer '$work/rp/build/archive.json' --dir '$work/ar' --pushed-digest '$DIGEST_X'"
+t "AC46" \
+  "Go ahead: the pull request summary lists both new tarballs" \
+  bash -c "grep -q '$N3a' '$work/summary.md' && grep -q '$N3b' '$work/summary.md'"
+t "AC46" \
+  "Go ahead: a recipe-pinned tarball (go1.27.2) is still archived beside them" \
+  bash -c "test -f '$work/ar/go/go1.27.2.linux-amd64.tar.gz' && test -f '$work/ar/go/go1.27.2.linux-arm64.tar.gz'"
+t "AC46" \
+  "Go ahead: an unstable release (rc) of the line, ahead in the list, is not chosen, fetched or stored" \
+  bash -c "! ls '$work/ar/go' | grep -q 'rc' && ! grep -q 'go1.27.4rc1' '$CALLS'"
+t "AC46" \
+  "Go ahead: a release of another line (1.28, 1.26) is not chosen, fetched or stored" \
+  bash -c "! ls '$work/ar/go' | grep -Eq 'go1\.(28|26)' && ! grep -Eq 'go.dev/dl/go1\.(28|26)' '$CALLS'"
+t "AC46" \
+  "Go ahead: an older release of the line that nothing pins (go1.27.1) is not fetched or stored" \
+  bash -c "! ls '$work/ar/go' | grep -q 'go1.27.1' && ! grep -q 'go.dev/dl/go1.27.1' '$CALLS'"
+t "AC46" \
+  "Go ahead: only the linux amd64 and arm64 archives are stored (no source, windows or armv6l file)" \
+  bash -c "test \"\$(ls '$work/ar/go' | wc -l | tr -d ' ')\" = 4"
+# go.mod names the line
+gorepo; printf 'module example.com/fixture\n\ngo 1.26.4\n' >"$work/rp/go.mod"; glrun a
+t "AC46" \
+  "Go ahead: the line is go.mod's: for go 1.26.4 the newest stable 1.26 release is archived and 1.27.3 is not" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && test -f '$work/ar/go/go1.26.9.linux-amd64.tar.gz' && \
+    test -f '$work/ar/go/go1.26.9.linux-arm64.tar.gz' && ! test -e '$work/ar/go/$N3a'"
+mkrepo; gorepo; printf 'module example.com/fixture\n\ngo 1.27.5 // note\n' >"$work/rp/go.mod"; glrun a
+t "AC46" \
+  "Go ahead: a trailing // comment on the go directive is ignored: for go 1.27.5 // note the newest stable 1.27 \
+release is archived (exit 0)" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && test -f '$work/ar/go/$N3a' && test -f '$work/ar/go/$N3b'"
+# already archived and equal: not fetched again
+mkrepo
+cp "$work/gl-a/dl/$N3a" "$work/gl-a/dl/$N3b" "$work/ar/go/"
+printf 'older' >"$work/ar/go/go1.26.0.linux-amd64.tar.gz"
+mkptr_static
+b_before=$(treehash "$work/ar" "$work/rp")
+glrun a
+b_after=$(treehash "$work/ar" "$work/rp")
+t "AC46" \
+  "Go ahead: with every tarball already archived and equal, only the list is fetched from go.dev and nothing is \
+stored (exit 0)" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && grep -q 'go.dev/dl/?mode=json' '$CALLS' && \
+    ! grep -q 'go.dev/dl/go' '$CALLS' && ! grep -q '^archive-push.sh ' '$CALLS'"
+t "AC46" \
+  "Go ahead: the archive and the repository are byte for byte unchanged after that run, an older tarball no longer \
+needed included" \
+  test "$b_before" = "$b_after"
+# archived but damaged
+mkrepo
+cp "$work/gl-a/dl/$N3a" "$work/gl-a/dl/$N3b" "$work/ar/go/"
+printf 'damaged' >"$work/ar/go/$N3b"
+c_before=$(treehash "$work/ar" "$work/rp")
+glrun a
+c_after=$(treehash "$work/ar" "$work/rp")
+t "AC46" \
+  "Go ahead: an archived tarball whose sha256 is not the list's stops the job (exit 1), names the file, says to \
+delete it" \
+  bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q '$N3b' '$work/log' && grep -qi 'delete' '$work/log'"
+t "AC46" \
+  "Go ahead: ...and nothing is fetched from go.dev but the list, and nothing is changed" \
+  bash -c "! grep -q 'go.dev/dl/go' '$CALLS' && test $c_before = $c_after"
+# a tarball that does not match the list
+gl d go1.27.3:badsha go1.27.2
+gorepo
+d_before=$(treehash "$work/ar" "$work/rp")
+glrun d
+d_after=$(treehash "$work/ar" "$work/rp")
+t "AC46" \
+  "Go ahead: a fetched tarball whose sha256 differs from the list's stops the job (exit 1, names the file and \
+sha256), nothing stored" \
+  bash -c "test \"\$(cat '$work/rc')\" = 1 && grep -q 'go1.27.3' '$work/log' && grep -qi 'sha256' '$work/log' && \
+    ! test -d '$work/ar/go' && ! grep -q '^archive-push.sh ' '$CALLS' && test $d_before = $d_after"
+# the list
+gorepo
+e_before=$(treehash "$work/ar" "$work/rp")
+glrun a "$work/no-such-list.json"
+e_after=$(treehash "$work/ar" "$work/rp")
+t "AC46" \
+  "Go ahead: a list that is not served stops the job (non-zero), nothing stored, nothing changed" \
+  bash -c "test \"\$(cat '$work/rc')\" != 0 && ! test -d '$work/ar/go' && ! grep -q '^archive-push.sh ' '$CALLS' && \
+    test $e_before = $e_after"
+printf 'not json{' >"$work/gl-bad1.json"
+printf '{"version":"go1.27.3","stable":true}' >"$work/gl-bad2.json"
+printf '[]' >"$work/gl-bad3.json"
+for n_ in 1 2 3; do gorepo; glrun a "$work/gl-bad$n_.json"
+  t "AC46" \
+    "Go ahead: a list that cannot be read as releases (case $n_: not JSON, an object, an empty array) stops the job \
+(non-zero), nothing stored" \
+    bash -c "test \"\$(cat '$work/rc')\" != 0 && ! test -d '$work/ar/go' && ! grep -q '^archive-push.sh ' '$CALLS'"
+done
+gl g go1.28rc1:u go1.27.3rc1:u go1.26.9 go1.27.2:u; gorepo; glrun g
+t "AC46" \
+  "Go ahead: a line with no stable release in the list (only rc and other lines) stops the job (exit 1 or 2), names \
+the line, nothing stored" \
+  bash -c "test \"\$(cat '$work/rc')\" -ge 1 && test \"\$(cat '$work/rc')\" -le 2 && grep -q '1.27' '$work/log' && \
+    ! test -d '$work/ar/go' && ! grep -q '^archive-push.sh ' '$CALLS'"
+for miss_ in noarm64 noamd64; do gl h-$miss_ go1.27.3:$miss_ go1.27.2; gorepo; glrun h-$miss_
+  t "AC46" \
+    "Go ahead: a newest release without a linux ${miss_#no} archive ($miss_) stops the job (exit 1 or 2) naming it, \
+with no fall back to an older release, nothing stored" \
+    bash -c "test \"\$(cat '$work/rc')\" -ge 1 && test \"\$(cat '$work/rc')\" -le 2 && \
+      grep -q 'go1.27.3' '$work/log' && ! test -d '$work/ar/go' && ! grep -q '^archive-push.sh ' '$CALLS'"
+done
+gorepo
+printf 'module example.com/fixture\n' >"$work/rp/go.mod"
+g_before=$(treehash "$work/ar" "$work/rp")
+glrun a
+g_after=$(treehash "$work/ar" "$work/rp")
+t "AC46" \
+  "Go ahead: a go.mod without a go directive stops the job (exit 2), nothing fetched but at most the list, nothing \
+stored" \
+  bash -c "test \"\$(cat '$work/rc')\" = 2 && grep -q 'go.mod' '$work/log' && ! grep -q 'go.dev/dl/go' '$CALLS' && \
+    ! test -d '$work/ar/go' && test $g_before = $g_after"
+# the list is fetched with the same curl form as the tarballs
+gorepo; : >"$work/pylog"; : >"$work/curllog"
+run_r env PATH="$work/pyshim:$stubs2:$stubs:$PATH" PYLOG="$work/pylog" CURLLOG="$work/curllog" \
+  STUB_LIVE_KEY="$fx/archive/keys/wolfi-signing.rsa.pub" STUB_LOCK="$fx/live-same.lock.json" \
+  STUB_LOCK_FIPS="$fx/live-same.lock.json" STUB_LOCK_MEL="$fx/live-mel.lock.json" STUB_CURL_DIR="$work/gl-a" \
+  STUB_GOLIST="$work/gl-a/list.json" "$RF" --repo-dir "$work/rp" --summary "$work/summary.md"
+t "AC46" \
+  "Go ahead: refresh.py fetches the list over HTTPS only, size- and time-capped, to TMP, like every other download" \
+  bash -c "grep -Eq \
+    '^python3 $CURLFL [0-9]+ --max-time [0-9]+ $CURLTL [^ ]+ https://go\.dev/dl/\?mode=json&include=all\$' \
+    '$work/curllog'"
 # ---- round 1 of the second review (both seats named these; the fixes are tests-first) ----------------------------------------------------------
 # AC21: locks that disagree ONLY in the package identity checksum or the signature checksum are refused like a data-checksum disagreement
 for fld in identity signature; do

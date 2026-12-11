@@ -555,7 +555,7 @@ ogmut refresh-apko-destination wolfi-refresh.yml refresh "$RC" 's = s.replace("'
 # the changed-gate
 GT='${{ steps.refresh.outputs.changed == \x27true\x27 }}'
 MINT='        uses: actions/create-github-app-token'
-OPR='      - name: open the pull request into the branch the run was started on\n'
+OPR='      - name: open the pull request into develop\n'
 OPEN='${{ steps.open.outputs.number == \x27\x27 }}'
 ogmut gate-mint-no-cond wolfi-refresh.yml refresh "$RC" \
   's = s.replace("        if: '"$GT"'\n'"$MINT"'", "'"$MINT"'", 1)'
