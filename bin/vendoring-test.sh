@@ -432,7 +432,7 @@ mutate extra-action 's = s.replace(
   1)'
 mutate setup-go-check-latest 's = s.replace("          go-version-file: go.mod\n",
   "          go-version-file: go.mod\n          check-latest: true\n", 1)'
-mutate setup-go-version 's = s.replace("          go-version-file: go.mod\n", "          go-version: 1.27.4\n", 1)'
+mutate setup-go-version 's = s.replace("          go-version-file: go.mod\n", "          go-version: 1.27.5\n", 1)'
 mutate go-on-path 's = s.replace("      - name: go mod verify\n",
   "      - name: path\n        run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
   "      - name: go mod verify\n", 1)'
@@ -528,7 +528,7 @@ PY
 GVF='          go-version-file: go.mod\n'
 ogmut release-check-latest release.yml build-arm64 "" \
   's = s.replace("'"$GVF"'", "'"$GVF"'          check-latest: true\n", 1)'
-ogmut release-go-version release.yml build-arm64 "" 's = s.replace("'"$GVF"'", "          go-version: 1.27.4\n", 1)'
+ogmut release-go-version release.yml build-arm64 "" 's = s.replace("'"$GVF"'", "          go-version: 1.27.5\n", 1)'
 ogmut release-go-path release.yml build-arm64 "" 's = s.replace("      - name: install melange (pinned by checksum)\n",
   "      - run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
   "      - name: install melange (pinned by checksum)\n", 1)'
@@ -555,7 +555,7 @@ ogmut refresh-apko-destination wolfi-refresh.yml refresh "$RC" 's = s.replace("'
 # the changed-gate
 GT='${{ steps.refresh.outputs.changed == \x27true\x27 }}'
 MINT='        uses: actions/create-github-app-token'
-OPR='      - name: open the pull request into develop\n'
+OPR='      - name: open the pull request into the branch the run was started on\n'
 OPEN='${{ steps.open.outputs.number == \x27\x27 }}'
 ogmut gate-mint-no-cond wolfi-refresh.yml refresh "$RC" \
   's = s.replace("        if: '"$GT"'\n'"$MINT"'", "'"$MINT"'", 1)'
