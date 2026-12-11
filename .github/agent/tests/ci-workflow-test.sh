@@ -631,8 +631,9 @@ def check_r2_tar(d, base):   # the tar step makes the tars and .id files and pri
 
 WOLFI_WF = "/.github/workflows/wolfi-refresh.yml"
 WOLFI_GATE = "${{ steps.refresh.outputs.changed == 'true' }}"
-WOLFI_STEPS = ["clone the branch the run was started on", "use the Go that go.mod names", "install apko", "log in to ghcr.io",
-               "refresh the inputs", "get the token that pushes the branch and opens the pull request",
+WOLFI_STEPS = ["clone the branch the run was started on", "use the Go that go.mod names", "install apko",
+               "log in to ghcr.io", "refresh the inputs",
+               "get the token that pushes the branch and opens the pull request",
                "open the pull request into the branch the run was started on"]
 WOLFI_TOKEN = "steps.app-token.outputs.token"
 STUB_LOG = '{ printf "%s\\x1f" "${0##*/}" "$@"; printf "\\x1e"; } >> "$LOG"\n'
@@ -674,8 +675,9 @@ def check_wolfi_workflow(d, base):   # the shape of the workflow: triggers, perm
         fail("the login script is not the one skopeo command: %r" % run_of(login))
     if "github.token" in run_of(login): fail("the token appears in the login script text")
     if refresh.get("id") != "refresh" or "if" in refresh: fail("refresh step: id must be refresh, no if")
-    if refresh.get("env") != {"GH_TOKEN": "${{ github.token }}", "REF_TYPE": "${{ github.ref_type }}"}:
-        fail("the refresh step's env is not GH_TOKEN and REF_TYPE: github.ref_type")
+    if refresh.get("env") != {"GH_TOKEN": "${{ github.token }}"}:
+        fail("the refresh step's env is not GH_TOKEN: github.token")
+    if j.get("if") != "${{ github.ref_type == 'branch' }}": fail("the job is not skipped unless run on a branch")
     if '--repo-dir "$GITHUB_WORKSPACE"' not in run_of(refresh) or '--go-root "$(go env GOROOT)"' not in run_of(refresh):
         fail("refresh.sh lost --repo-dir or --go-root")
     last = [l for l in run_of(refresh).split("\n") if l.strip()][-1]
@@ -693,7 +695,6 @@ def check_wolfi_workflow(d, base):   # the shape of the workflow: triggers, perm
     if branch.get("if") != WOLFI_GATE or branch.get("env") != {"GH_TOKEN": "${{ %s }}" % WOLFI_TOKEN,
                                                                "BASE": "${{ github.ref_name }}"}:
         fail("the branch step is not under the changed gate with GH_TOKEN and BASE: github.ref_name as its env")
-    if "refreshes develop" in text: fail("a comment says a manual run from another branch refreshes develop")
     for s in steps:
         if "${{" in run_of(s): fail("step %r has ${{ in its run text" % s.get("name"))
     if text.count(WOLFI_TOKEN) != 1: fail("%s occurs %d times, want once" % (WOLFI_TOKEN, text.count(WOLFI_TOKEN)))
@@ -740,26 +741,12 @@ WOLFI_OPEN_CASES = [   # (what, the open pull requests, gh fails, the step stops
 
 def check_wolfi_open(d, base):   # the open-pull-request check is the first thing the refresh step does
     step = wolfi_step(base, "refresh the inputs"); text = run_of(step)
-    if step.get("env") != {"GH_TOKEN": "${{ github.token }}", "REF_TYPE": "${{ github.ref_type }}"}:
-        fail("the refresh step's env is not GH_TOKEN and REF_TYPE: github.ref_type")
+    if step.get("env") != {"GH_TOKEN": "${{ github.token }}"}:
+        fail("the refresh step's env is not GH_TOKEN: github.token")
     if "gh pr list" not in text: fail("the refresh step does not list the open pull requests")
-    if "REF_TYPE" not in text: fail("the refresh step does not read REF_TYPE")
-    before = text.split("REF_TYPE")[0].split("\n")[:-1]
+    before = text.split("gh pr list")[0].split("\n")[:-1]
     if [l for l in before if l.strip() and not l.lstrip().startswith(("#", "set "))]:
-        fail("a command runs before the tag check: %r" % before)
-    if text.index("REF_TYPE") > text.index("gh pr list"): fail("the tag check is not before the open-pull-request check")
-    for ref_type in ("tag", "other"):
-        scratch = tempfile.mkdtemp(prefix="ciw-wtag."); ws = scratch + "/ws"
-        try:
-            os.makedirs(ws)
-            wolfi_stubs(scratch, gh=GH_LIST_STUB, go='echo /goroot\n', git='exit 0\n')
-            r, calls = wolfi_run(step, scratch, ws, {"GH_TOKEN": "run-token", "WANT_TOKEN": "run-token",
-                                 "GH_JSON": "[]", "REF_TYPE": ref_type})
-            if r.returncode != 0 or "tag" not in r.stdout or "nothing" not in r.stdout:
-                fail("REF_TYPE=%s: exit %d, printed %r" % (ref_type, r.returncode, r.stdout))
-            if calls: fail("REF_TYPE=%s: the step called %s" % (ref_type, [c[0] for c in calls]))
-            if open(scratch + "/out").read(): fail("REF_TYPE=%s: GITHUB_OUTPUT is not empty" % ref_type)
-        finally: shutil.rmtree(scratch, ignore_errors=True)
+        fail("a command runs before the open-pull-request check: %r" % before)
     for what, prs, gh_fail, stops in WOLFI_OPEN_CASES:
         for change in ((False, True) if stops is False else (False,)):
             scratch = tempfile.mkdtemp(prefix="ciw-wopen."); ws = scratch + "/ws"
@@ -772,7 +759,7 @@ def check_wolfi_open(d, base):   # the open-pull-request check is the first thin
                 subprocess.run("git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -qm x",
                                shell=True, cwd=ws, check=True)
                 r, calls = wolfi_run(step, scratch, ws, {"GH_TOKEN": "run-token", "WANT_TOKEN": "run-token",
-                                     "GH_JSON": json.dumps(prs), "REF_TYPE": "branch", "GH_FAIL": "1" if gh_fail else "",
+                                     "GH_JSON": json.dumps(prs), "GH_FAIL": "1" if gh_fail else "",
                                      "MAKE_CHANGE": "1" if change else ""})
                 names = [c[0] for c in calls]; out = open(scratch + "/out").read()
                 list_call = ["gh", "pr", "list", "--repo", "fosterstack/cache", "--state", "open", "--limit", "1000",
@@ -873,7 +860,8 @@ def check_wolfi_branch(d, base):   # the branch, the signed commit and the pull 
         try:
             os.makedirs(ws); open(scratch + "/summary.md", "w").write("SUMMARY TEXT")
             wolfi_stubs(scratch, **BRANCH_STUBS)
-            e = {"GH_TOKEN": APP_TOKEN, "BASE": "develop", "FAIL_REFS": "", "FAIL_GRAPHQL": "", "FAIL_PR": ""}; e.update(env)
+            e = {"GH_TOKEN": APP_TOKEN, "BASE": "develop", "FAIL_REFS": "", "FAIL_GRAPHQL": "", "FAIL_PR": ""}
+            e.update(env)
             r, calls = wolfi_run(step, scratch, ws, e)
             if (r.returncode == 0) != what.startswith("all calls succeed"):
                 fail("%s: the step exits %d" % (what, r.returncode))

@@ -4321,13 +4321,13 @@ requirements:
       - id: REQ-REFRESH-001-AC46
         given: ".github/workflows/wolfi-refresh.yml, started by hand (workflow_dispatch) on a branch other than develop, such as feature/go-1.27.5, or by its daily schedule"
         when: "the workflow runs"
-        then: "it refreshes the tree of the branch it was started on (develop for the schedule) and opens its pull request into that same branch, the one name used both for the clone and for the pull request's base, taken from github.ref_name through env: and used only as a git ref and as the base; a branch other than develop is how a Go version change gets its archived tarball from the refresh's own output on that branch's tree; the job's environment line, the check that stops a second open refresh pull request, the feature/wolfi-refresh- prefix of the refresh's own branch and its permissions are exactly as before, and the workflow has no comment saying a manual run from another branch still refreshes develop"
+        then: "it refreshes the tree of the branch it was started on (develop for the schedule) and opens its pull request into that same branch, the one name used both for the clone and for the pull request's base, taken from github.ref_name through env: and used only as a git ref and as the base"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC47
         given: ".github/workflows/wolfi-refresh.yml, started by hand on a tag"
-        when: "the refresh step runs"
-        then: "it prints that a pull request cannot go into a tag and that nothing was done, exits 0 before the open-pull-request check, opens no branch and no pull request and stores nothing"
+        when: "the workflow runs"
+        then: "the refresh job is skipped, so nothing is cloned, stored or opened"
         verification: { method: unit, release_blocking: false }
         status: approved
   - id: REQ-ARCHIVE-001

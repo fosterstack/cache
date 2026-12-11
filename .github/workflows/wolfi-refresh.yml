@@ -1,7 +1,7 @@
 name: Wolfi refresh
 
 # The daily refresh of the build inputs (REQ-REFRESH-001): newer base packages and build tools go to the package
-# archive after a signature and checksum check, and a pull request into the branch the run was started on (develop for the daily run) moves the locks. It never merges.
+# archive after a signature and checksum check; a pull request into the run's branch moves the locks. It never merges.
 on:
   schedule:
     - cron: '23 6 * * *'    # daily
@@ -16,6 +16,7 @@ concurrency:
 
 jobs:
   refresh:
+    if: ${{ github.ref_type == 'branch' }}
     runs-on: ubuntu-latest
     environment: agent
     permissions:
@@ -28,8 +29,8 @@ jobs:
           REF: ${{ github.ref_name }}
         run: git clone --depth 1 --branch "$REF" "https://github.com/$GITHUB_REPOSITORY" .
 
-      # the FIPS module check reads the Go that go.mod names; the runner's default go is 1.26.11 and its Cached Tools
-      # hold 1.25.14, 1.26.11 and 1.27.4, not the 1.27.5 go.mod names, so setup-go downloads it (list read 2026-12-11)
+      # the FIPS module check reads the Go that go.mod names (1.27.5); the runner's default go is 1.26.11 and its
+      # Cached Tools hold 1.25.14, 1.26.11 and 1.27.4, so setup-go downloads 1.27.5 (lists read 2026-12-11)
       - name: use the Go that go.mod names
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -49,10 +50,8 @@ jobs:
         id: refresh
         env:
           GH_TOKEN: ${{ github.token }}
-          REF_TYPE: ${{ github.ref_type }}
         run: |
           set -euo pipefail
-          [ "$REF_TYPE" = branch ] || { echo "a pull request cannot go into a tag: nothing done"; exit 0; }
           open=$(gh pr list --repo "$GITHUB_REPOSITORY" --state open --limit 1000 \
             --json headRefName,isCrossRepository \
             --jq '[.[] | select((.isCrossRepository | not)

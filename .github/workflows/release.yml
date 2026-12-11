@@ -76,7 +76,7 @@ jobs:
       # ubuntu-24.04-arm image 20261129.199.1 lists no Witness (the runner image's published list, read 2026-12-10)
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
-      # ubuntu-24.04-arm image 20261129.199.1 lists Go 1.25.14, 1.26.11 and 1.27.4 under Cached Tools, not go.mod's 1.27.5, which setup-go downloads (list read 2026-12-11)
+      # ubuntu-24.04-arm image 20261129.199.1: Cached Tools Go 1.25.14, 1.26.11, 1.27.4, no 1.27.5 (read 2026-12-11)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -117,7 +117,7 @@ jobs:
       # ubuntu-24.04 image 20261129.29.1 lists no Witness (the runner image's published list, read 2026-12-10)
       - name: install Witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness
-      # ubuntu-24.04 image 20261129.29.1 lists Go 1.25.14, 1.26.11 and 1.27.4 under Cached Tools, not go.mod's 1.27.5, which setup-go downloads (list read 2026-12-11)
+      # ubuntu-24.04 image 20261129.29.1: Cached Tools Go 1.25.14, 1.26.11, 1.27.4, no 1.27.5 (read 2026-12-11)
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
