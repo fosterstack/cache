@@ -80,8 +80,8 @@ jobs:
             bash bin/check-acceptance.sh "$s" --digests digests.json --images images
           done
 
-      # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09) has no line for grype, cosign or
-      # crane. Its Cached Tools Go is 1.25.14, 1.26.11 and 1.27.4, and go.mod names 1.27.4: that Go goes first on PATH.
+      # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-11) has no line for grype, cosign or
+      # crane. Cached Tools Go 1.25.14, 1.26.11, 1.27.4, not go.mod's 1.27.5, which setup-go downloads first on PATH.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ inputs.start != 'personas' }}
         with:

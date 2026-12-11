@@ -212,7 +212,7 @@ def m_nosetupgo(n, d):
 def m_checklatest(n, d):
     if n == "promote.yml": setup_go(d)["with"]["check-latest"] = True
 def m_goversion(n, d):
-    if n == "promote.yml": setup_go(d)["with"] = {"go-version": "1.27.4"}
+    if n == "promote.yml": setup_go(d)["with"] = {"go-version": "1.27.5"}
 def m_gonocond(n, d):
     if n == "promote.yml": del setup_go(d)["if"]
 def m_gopath(n, d):

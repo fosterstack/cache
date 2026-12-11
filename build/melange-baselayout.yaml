@@ -53,13 +53,14 @@ environment:
       - ncurses=6.6.20261205-r0
       - nghttp3=1.19.0-r1
       - ngtcp2=1.26.0-r1
-      - openssl-4.0-libcrypto=4.0.4-r1
-      - openssl-4.0-libssl=4.0.4-r1
+      - openssl-4.0-libcrypto=4.0.4-r2
+      - openssl-4.0-libssl=4.0.4-r2
       - openssl-provider-legacy-allowed=4.1.1-r0
       - readline=8.3-r4
       - sqlite-libs=3.55.0-r0
       - wget=1.25.0-r21
       - wolfi-baselayout=20230201-r31
+      - wolfi-openssl-cbom=1-r0
       - zlib=1.4-r1
 pipeline:
   - runs: |

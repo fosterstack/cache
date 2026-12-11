@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # Runner lists read 2026-12-09: the default Go is 1.26.x and the cached 1.27.4, which go.mod names, is selected.
+      # amd64 20261129.29.1 lists cached Go to 1.27.4; arm 20261129.199.1 has no list, its 2026-12-11 log fetched 1.27.5
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -265,7 +265,7 @@ jobs:
       - name: the -fips image refuses a TLS 1.2 handshake without EMS
         run: bash bin/check-fips.sh --images out --digests digests.json --out "$RUNNER_TEMP/fips-check"
       # bin/check-artifacts.sh needs docker, jq and a Go for `go version -m`, which the
-      # runner has: ubuntu-24.04 image 20261129.29.1, read 2026-12-09, lists Docker 28.0.4, jq 1.7 and, under Cached
+      # runner has: ubuntu-24.04 image 20261129.29.1, read 2026-12-11, lists Docker 28.0.4, jq 1.7 and, under Cached
       # Tools, Go: 1.25.14, 1.26.11, 1.27.4. The script sets GOTOOLCHAIN=local, so go.mod's go line fetches no other
       # Go. It installs nothing, and the one setup-go of this file stays in the ci job.
       - name: the binaries run and the images hold no shell
