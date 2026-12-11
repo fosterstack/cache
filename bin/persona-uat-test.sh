@@ -112,10 +112,10 @@
 #       The gradle/maven entrypoint models are the FAKE's (program first; the exact exit status and text of a real digest's failure cannot be checked offline).
 set -euo pipefail
 SEG_SHARDS=3
-# Each shard's pass count from a run of it (shard 1 passes 177 cases, shard 2 136, shard 3 393). The gate checks
+# Each shard's pass count from a run of it. The gate checks
 # them: a case skipped, run twice, moved out of its section or made by another shard fails the step. Adding or removing
 # a case changes a shard's number, the gate names it, and this line is updated with the case.
-SEG_CASES="177 136 398"
+SEG_CASES="194 136 398"
 SEG_DEADLINE=${PERSONA_UAT_SHARD_DEADLINE:-3000}   # seconds one shard may run; a hung shard is killed (its whole process group) and counts as failed (exit 124)
 # SHARDS. Run plain, this script runs the driver suite as SEG_SHARDS shards at once (PERSONA_UAT_SHARD=I/N each, below), prints their outputs one after the other and
 # fails unless every shard passed and the shards together ran every section of this file exactly once (the gate). PERSONA_UAT_SHARD=I/N runs one shard;
@@ -731,6 +731,10 @@ cat >"$work/kind.tmpl" <<'PY'
 import json, os, socket, struct, sys, time
 D = "__DIR__"
 cfg = json.load(open(D + "/host.cfg"))
+# fail modes of LOAD_FAIL (value other than "1"): stderr text per mode, and a stdout line the driver must never use
+FAILS = {"multi": "FIRST-LINE-NOT-WANTED\n  LAST-LINE-WANTED: connection refused  \n\n",
+         "long": "short\n" + "x" * 300 + "\n",
+         "nonascii": "FIRST\nlast line caf\u00e9\n", "empty": ""}
 a = sys.argv[1:]
 def opt(n):
     return a[a.index(n) + 1] if n in a and a.index(n) + 1 < len(a) else None
@@ -764,6 +768,8 @@ if cfg.get("kind_hang") and a[:2] == ["create", "cluster"]:
 if a[:2] == ["load", "image-archive"]:
     if cfg.get("load_hang"):
         time.sleep(90)
+    if cfg.get("load_fail") in FAILS:
+        sys.stdout.write("STDOUT-ONLY-MARKER\n"); sys.stderr.buffer.write(FAILS[cfg["load_fail"]].encode()); sys.exit(1)
     if cfg.get("load_fail"):
         sys.stderr.write("ERROR: failed to load image: command \"docker exec --privileged -i kind-control-plane ctr images import %s\" failed\n" % a[2]); sys.exit(1)
     sys.exit(0)
@@ -795,10 +801,15 @@ cat >"$work/skopeo.tmpl" <<'PY'
 # The recording `skopeo` of the job's PATH: `skopeo copy [--src-tls-verify=false] docker://REF
 # docker-archive:ARCHIVE:REPO:rc` writes the archive file (so `kind load` can find it) and logs the call (argv,
 # instant, whether the cluster was up, the archive's directory mode) to host.log; skopeo_fail (prints the registry
-# reference and the archive path on stdout and stderr, as the real one does) and skopeo_hang are switched by host.cfg.
+# reference and the archive path on stdout and stderr, as the real one does; a FAILS mode name prints that stderr
+# text and a different stdout line) and skopeo_hang are switched by host.cfg.
 import json, os, sys, time
 D = "__DIR__"
 cfg = json.load(open(D + "/host.cfg"))
+# fail modes (host.cfg value other than "1"): stderr text per mode, and a stdout line the driver must never use
+FAILS = {"multi": "FIRST-LINE-NOT-WANTED\n  LAST-LINE-WANTED: connection refused  \n\n",
+         "long": "short\n" + "x" * 300 + "\n",
+         "nonascii": "FIRST\nlast line caf\u00e9\n", "empty": ""}
 a = sys.argv[1:]
 opts = [x for x in a[1:] if x.startswith("-")]
 pos = [x for x in a[1:] if not x.startswith("-")]
@@ -812,6 +823,8 @@ if ok:
 open(D + "/host.log", "a").write(json.dumps(row) + "\n")
 if cfg.get("skopeo_hang"):
     time.sleep(90)
+if cfg.get("skopeo_fail") in FAILS:
+    sys.stdout.write("STDOUT-ONLY-MARKER\n"); sys.stderr.buffer.write(FAILS[cfg["skopeo_fail"]].encode()); sys.exit(1)
 if cfg.get("skopeo_fail"):
     t = "FATA[0000] initializing source %s: connection refused (writing %s)\n" % (pos[0] if ok else a, a[-1])
     sys.stdout.write(t); sys.stderr.write(t); sys.exit(1)
@@ -4651,6 +4664,27 @@ import sys
 sys.path.insert(0, sys.argv[2]); import kh
 assert len(kh.skopeo(sys.argv[1])) == 1 and kh.loads(sys.argv[1]) == []
 PY
+X200=$(printf 'x%.0s' $(seq 200))
+rc_reason_case() {
+  local tool=$1 mode=$2 line=$3 text want
+  if [ "$tool" = skopeo ]; then SKOPEO_FAIL=$mode run rcreason$tool$mode '{}'; text="skopeo copy of the image failed"
+  else LOAD_FAIL=$mode run rcreason$tool$mode '{}'; text="kind load of the image failed"; fi
+  want="a tool container did not start or answer ($text${line:+: $line})"
+  CASE="rc reason ($tool, $mode): the on-call reason is exactly '$want'"
+  check test "$(reason_of rcreason$tool$mode on-call-engineer)" = "$want"
+  CASE="rc reason ($tool, $mode): the public log keeps its shape (one reason line of at most 500 characters)"
+  check publiclog rcreason$tool$mode "$RCP"
+}
+for tool in skopeo kind; do
+  rc_reason_case $tool multi "LAST-LINE-WANTED: connection refused"
+  rc_reason_case $tool long "$X200"
+  rc_reason_case $tool nonascii ""
+  rc_reason_case $tool empty ""
+done
+CASE="rc reason (rcskopeohang, rcloadhang): a timeout keeps its own reason text"
+timeout_reason="a tool container did not start or answer (loading the image into the cluster timed out)"
+check test "$(reason_of rcskopeohang on-call-engineer)" = "$timeout_reason" \
+  -a "$(reason_of rcloadhang on-call-engineer)" = "$timeout_reason"
 CASE="rc (rcskopeohang, rcloadhang): a hung 'skopeo copy' or 'kind load' is bounded (the fakes hang 90s, \
 past the 60s run timeout): the run ends in under 45s"
 check python3 - "$work/rcskopeohang/runsecs" "$work/rcloadhang/runsecs" <<'PY'

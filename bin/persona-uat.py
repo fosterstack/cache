@@ -836,6 +836,12 @@ def absolutize(tokens):
     return out
 
 
+def stderr_suffix(err):
+    lines = [l.strip() for l in err.split("\n") if l.strip()]
+    line = lines[-1][:200] if lines else ""
+    return ": " + line if line.isascii() and line.isprintable() and line else ""
+
+
 def host_run(argv, stdin=None, timeout=300):
     return subprocess.run(argv, input=stdin, capture_output=True, text=True, timeout=timeout, env=clean_env())
 
@@ -875,12 +881,13 @@ class Cluster:
         """the node cannot reach the runner's loopback registry: skopeo copy of ref to an archive, kind load of it
         (the node then holds it under ref)"""
         arch = os.path.join(self.dir, "rc-image.tar")
+        copy = ["skopeo", "copy", "--src-tls-verify=false", "docker://" + ref, "docker-archive:%s:%s" % (arch, ref)]
+        load = ["kind", "load", "image-archive", arch, "--name", KIND_NAME]
         try:
-            copy = ["skopeo", "copy", "--src-tls-verify=false", "docker://" + ref, "docker-archive:%s:%s" % (arch, ref)]
-            if host_run(copy, timeout=timeout).returncode != 0:
-                raise RuntimeError("skopeo copy of the image failed")
-            if host_run(["kind", "load", "image-archive", arch, "--name", KIND_NAME], timeout=timeout).returncode != 0:
-                raise RuntimeError("kind load of the image failed")
+            for argv, what in ((copy, "skopeo copy of the image failed"), (load, "kind load of the image failed")):
+                p = host_run(argv, timeout=timeout)
+                if p.returncode != 0:
+                    raise RuntimeError(what + stderr_suffix(p.stderr))
         except subprocess.TimeoutExpired:
             raise RuntimeError("loading the image into the cluster timed out")
 
