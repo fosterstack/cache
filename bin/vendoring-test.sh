@@ -373,9 +373,14 @@ if not all(re.fullmatch(r"[A-Za-z0-9._/-]+@[0-9a-f]{40}", u.split(" ")[0]) for u
 co = steps[0]
 if not co.get("uses", "").startswith("actions/checkout@") or (co.get("with") or {}) != {"fetch-depth": "0"}: fail("the first step is the one checkout and sets only fetch-depth: 0 (the whole history; no ref, repository, path, token)")
 import json
-blob = json.dumps(job) + json.dumps(d.get("env")) + json.dumps(d.get("defaults"))
+gv = [s for s in steps if "bin/check-govulncheck.py" in s.get("run", "")]
+for s in steps:
+    if "continue-on-error" in s and not (s in gv and s["continue-on-error"] == "true"):
+        fail("continue-on-error on a step other than the govulncheck step, or not true: " + str(s.get("name")))
+bare = dict(job, steps=[{k: v for k, v in s.items() if k != "continue-on-error"} if s in gv else s for s in steps])
+blob = json.dumps(bare) + json.dumps(d.get("env")) + json.dumps(d.get("defaults"))
 if re.search(r"GOSUMDB|GONOSUMDB|GONOSUMCHECK|GOPRIVATE|GOINSECURE|GOFLAGS|GOPROXY|-insecure|-mod=mod", blob): fail("a Go environment setting or opt-out in the test job or the workflow env")
-if "continue-on-error" in blob or "continue-on-error" in str(d.get("defaults")): fail("continue-on-error in the test job")
+if "continue-on-error" in blob: fail("continue-on-error in the test job outside the govulncheck step")
 PY
 t AC3 "ci.yml ci job: hosted runner, go mod verify, bin/vendor-check.sh, then the provenance check, "\
 "each once and in order, no condition, no opt-out, digest pins, history fetched" \
@@ -403,6 +408,7 @@ mutate provenance-before-check 's = s.replace("        run: bash bin/vendor-chec
           python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum\n\
           --provenance dependency-provenance.json\n      - name: p\n        run: bash bin/vendor-check.sh\n", 1)'
 mutate or-true 's = s.replace("run: bash bin/vendor-check.sh\n", "run: bash bin/vendor-check.sh || true\n", 1)'
+mutate coe-vendor-step 's = s.replace("run: bash bin/vendor-check.sh\n", "run: bash bin/vendor-check.sh\n        continue-on-error: true\n", 1)'
 mutate echo-only 's = s.replace("run: bash bin/vendor-check.sh\n", "run: echo bin/vendor-check.sh\n", 1)'
 mutate coe-expression 's = s.replace(
   "  ci:\n    name: ci (${{ matrix.chip }})\n",

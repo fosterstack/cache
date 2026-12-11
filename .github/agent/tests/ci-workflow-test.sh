@@ -1019,12 +1019,42 @@ def check_r4_names(d, base):   # the job ids and names the required checks use s
     if job(d, "ci").get("name") != "ci (${{ matrix.chip }})": fail("job ci lost its name `ci (<chip>)`")
     if job(d, "candidate").get("name", "candidate") != "candidate": fail("job candidate's check name is not candidate")
 
+GV_SCRIPT = "bin/check-govulncheck.py"
+def check_gv_reports(d, base):   # CI reports govulncheck findings without failing the job; it blocks a release alone
+    steps = job(d, "ci")["steps"]
+    gv = [s for s in steps if GV_SCRIPT in run_of(s)]
+    if len(gv) != 1: fail("%d steps of job ci run %s, want one" % (len(gv), GV_SCRIPT))
+    s = gv[0]
+    if s.get("continue-on-error") is not True: fail("the govulncheck step of job ci does not carry continue-on-error: true")
+    if s.get("if") != "matrix.chip == 'amd64'": fail("the govulncheck step does not run on the amd64 leg alone: %r" % s.get("if"))
+    if run_of(s).strip() != 'python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"':
+        fail("the govulncheck step runs a different command: %r" % run_of(s))
+    if not all(w in s.get("name", "") for w in ("does not block", "release")):
+        fail("the govulncheck step's name does not say it does not block and where it does: %r" % s.get("name"))
+    inst = find_step(steps, step_run("install-scanner.sh govulncheck"), "installing govulncheck")
+    if "continue-on-error" in inst: fail("the install govulncheck step carries continue-on-error")
+    others = [s_.get("name") for j in d["jobs"].values() for s_ in j.get("steps") or []
+              if s_ is not s and "continue-on-error" in s_]
+    if others: fail("steps other than govulncheck carry continue-on-error: %s" % others)
+
+def check_gv_blocks_release(d, base):   # Release's govulncheck still fails the build
+    w = yaml.safe_load(open(base + "/.github/workflows/release.yml").read())
+    n = 0
+    for jn, j in w["jobs"].items():
+        if "continue-on-error" in j: fail("release.yml job %s carries continue-on-error" % jn)
+        for s in j.get("steps") or []:
+            if GV_SCRIPT in run_of(s):
+                n += 1
+                if "continue-on-error" in s: fail("release.yml step %r carries continue-on-error" % s.get("name"))
+    if n == 0: fail("release.yml runs %s in no step" % GV_SCRIPT)
+
 CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aems": check_a_ems,
           "agrype": check_a_grype, "codeql": check_codeql, "c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
           "r3": check_r3, "r2summary": check_r2_summary, "relsummary": check_release_summary, "r2tar": check_r2_tar,
           "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wclone": check_wolfi_clone,
-          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names}
+          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
+          "gvreports": check_gv_reports, "gvrelease": check_gv_blocks_release}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
     CHECKS[name](load(base), base)
@@ -1032,7 +1062,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar wshape wopen wclone wbranch r3tripwire r4names; do
+for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar wshape wopen wclone wbranch r3tripwire r4names gvreports gvrelease; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 

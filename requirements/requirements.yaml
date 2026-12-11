@@ -1514,7 +1514,7 @@ requirements:
       - id: REQ-REL-004-AC1
         given: any push that builds a candidate (every branch but main)
         when: the candidate job of CI scans the candidate's images
-        then: "The candidate job runs Grype and OSV-Scanner, and no cloud sign-in. Both scan all four image children; Grype also scans every archive, and OSV-Scanner the Go modules. Each scanner reports its package count; zero packages fails. Both block at any severity, and a scanner that cannot run fails the scan. The published VEX document is the only exception for both: Grype applies it natively, and the job applies it to OSV-Scanner's findings with bin/check-osv-vex.py, since OSV-Scanner does not read VEX. A test proves that a VEX-covered finding is suppressed for both scanners and an uncovered one blocks. Go modules are also scanned by govulncheck."
+        then: "The candidate job runs Grype and OSV-Scanner, and no cloud sign-in. Both scan all four image children; Grype also scans every archive, and OSV-Scanner the Go modules. Each scanner reports its package count; zero packages fails. Both block at any severity, and a scanner that cannot run fails the scan. The published VEX document is the only exception for both: Grype applies it natively, and the job applies it to OSV-Scanner's findings with bin/check-osv-vex.py, since OSV-Scanner does not read VEX. A test proves that a VEX-covered finding is suppressed for both scanners and an uncovered one blocks. Go modules are also scanned by govulncheck, on the amd64 leg of the ci job: its result shows on the run and does not fail the job (the step is named for that), because a scan does not block development; the release's own run of the same scan blocks."
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-004-AC2
@@ -3841,7 +3841,7 @@ requirements:
       - id: REQ-VEND-001-AC3
         given: "the job of ci.yml that runs the vendor steps (the matrix job named ci, on both chips) and a pull request opened or updated by anyone, Dependabot included"
         when: "it runs"
-        then: "it runs on a GitHub-hosted runner, runs go mod verify, bin/vendor-check.sh and the provenance check (AC4), sets no sumdb opt-out (GOSUMDB=off, GONOSUMDB, GOFLAGS=-insecure, GOPRIVATE, -mod=mod), has no actor, author or branch condition that skips it, and fails a Dependabot bump that leaves vendor/ or dependency-provenance.json stale"
+        then: "it runs on a GitHub-hosted runner, runs go mod verify, bin/vendor-check.sh and the provenance check (AC4), sets no sumdb opt-out (GOSUMDB=off, GONOSUMDB, GOFLAGS=-insecure, GOPRIVATE, -mod=mod), has no actor, author or branch condition that skips it, and fails a Dependabot bump that leaves vendor/ or dependency-provenance.json stale; no step of the job has continue-on-error except the govulncheck step (REQ-REL-004-AC1)"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-VEND-001-AC4
