@@ -14,11 +14,7 @@ Moving off Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](do
 
 ## Which branch to read
 
-This repository opens on the `develop` branch, which holds unreleased work. Its code and its documentation, this README included, may describe things that are in no release yet, and they may change without notice.
-
-Use the tag of the release you run instead, or of the latest release if you are starting out: that tag holds the code and the documentation that match it. Find that release on the [releases page](https://github.com/fosterstack/cache/releases), then pick its tag from the branch menu above the file list, under **Tags**.
-
-`develop` is our default branch because all our work lands there first. GitHub sends its automatic dependency updates to the default branch, and we want those to land with the rest of our work.
+Use the tag of the release you run, or of the latest release if you are starting out: that tag holds the code and the documentation that match it. Find that release on the [releases page](https://github.com/fosterstack/cache/releases), then pick its tag from the branch menu above the file list, under **Tags**.
 
 ## Quickstart (Docker)
 
