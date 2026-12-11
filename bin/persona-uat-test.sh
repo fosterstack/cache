@@ -813,7 +813,8 @@ FAILS = {"multi": "FIRST-LINE-NOT-WANTED\n  LAST-LINE-WANTED: connection refused
 a = sys.argv[1:]
 opts = [x for x in a[1:] if x.startswith("-")]
 pos = [x for x in a[1:] if not x.startswith("-")]
-ok = (a[:1] == ["copy"] and a[1:1 + len(opts)] == opts and set(opts) <= {"--src-tls-verify=false", "--src-no-creds"} and len(pos) == 2
+ok = (a[:1] == ["copy"] and a[1:1 + len(opts)] == opts
+      and set(opts) <= {"--src-tls-verify=false", "--src-no-creds"} and len(pos) == 2
       and pos[0].startswith("docker://") and pos[1].startswith("docker-archive:") and pos[1].endswith(":rc"))
 row = {"tool": "skopeo", "t": time.time(), "argv": a, "env": sorted(os.environ), "cwd": os.getcwd(),
        "alive": os.path.exists(D + "/alive")}
@@ -829,8 +830,8 @@ if cfg.get("skopeo_fail"):
     t = "FATA[0000] initializing source %s: connection refused (writing %s)\n" % (pos[0] if ok else a, a[-1])
     sys.stdout.write(t); sys.stderr.write(t); sys.exit(1)
 if not ok:
-    sys.stderr.write("skopeo: only `copy [--src-tls-verify=false] [--src-no-creds] docker://REF docker-archive:ARCHIVE:REPO:rc`"
-                     " is modelled\n"); sys.exit(2)
+    sys.stderr.write("skopeo: only `copy [--src-tls-verify=false] [--src-no-creds]"
+                     " docker://REF docker-archive:ARCHIVE:REPO:rc` is modelled\n"); sys.exit(2)
 open(row["archive"], "w").write("RC-IMAGE-ARCHIVE-BYTES")
 sys.exit(0)
 PY
@@ -1927,8 +1928,8 @@ arc = cr[0]["archive"]
 av = cr[0]["argv"]
 # the rc registry is the runner's own loopback one and needs no credentials; without the flag skopeo reads an
 # auth.json it may be unable to read (the driver cleans XDG_RUNTIME_DIR)
-assert av[0] == "copy" and sorted(av[1:3]) == ["--src-no-creds", "--src-tls-verify=false"], av
-assert av[3:] == ["docker://" + repo + ":rc", "docker-archive:" + arc + ":" + repo + ":rc"], av
+assert av == ["copy", "--src-no-creds", "--src-tls-verify=false", "docker://" + repo + ":rc",
+              "docker-archive:" + arc + ":" + repo + ":rc"], av
 assert ld[0]["argv"] == ["load", "image-archive", arc, "--name", name], ld[0]["argv"]
 assert arc.startswith("/"), arc
 rows = kh.allrows(d)
