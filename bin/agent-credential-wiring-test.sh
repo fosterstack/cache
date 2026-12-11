@@ -231,9 +231,11 @@ case_ r6-write-all          bad new_job promote.yml "    permissions: write-all\
 case_ r6-dockerhub-token    bad new_job promote.yml "$(sec DOCKERHUB_TOKEN)"
 # promote.yml's job personas (persona-uat environment, read-only token) holds none of the table's credentials
 case_ r1-personas-agent     bad yaml_edit promote.yml "d['jobs']['personas']['environment'] = 'agent'"
-case_ r1-personas-app       bad yaml_edit promote.yml "d['jobs']['personas']['steps'].append({'run': 'true', 'env': {'K': '\${{ secrets.AUDITOR_APP_ID }}'}})"
+case_ r1-personas-app       bad yaml_edit promote.yml \
+  "d['jobs']['personas']['steps'].append({'run': 'true', 'env': {'K': '\${{ secrets.AUDITOR_APP_ID }}'}})"
 case_ r6-personas-write     bad yaml_edit promote.yml "d['jobs']['personas']['permissions']['packages'] = 'write'"
-case_ r6-personas-dockerhub bad yaml_edit promote.yml "d['jobs']['personas']['steps'].append({'run': 'true', 'env': {'K': '\${{ secrets.DOCKERHUB_TOKEN }}'}})"
+case_ r6-personas-dockerhub bad yaml_edit promote.yml \
+  "d['jobs']['personas']['steps'].append({'run': 'true', 'env': {'K': '\${{ secrets.DOCKERHUB_TOKEN }}'}})"
 case_ r6-sign-elsewhere     bad new_job promote.yml "    environment: sign\n$STEP"
 case_ r6-sign-expression    bad new_job promote.yml "    environment: \${{ 'sign' }}\n$STEP"
 

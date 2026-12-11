@@ -1805,7 +1805,8 @@ d = yaml.safe_load(text)
 job = d["jobs"]["promote"]
 steps = job["steps"]
 bad = []
-if list(d["jobs"]) != ["promote", "personas"]: bad.append("the jobs are %s, wanted promote and personas" % list(d["jobs"]))
+if list(d["jobs"]) != ["promote", "personas"]:
+    bad.append("the jobs are %s, wanted promote and personas" % list(d["jobs"]))
 psteps = (d["jobs"].get("personas") or {}).get("steps") or []
 if "timeout-minutes" in job: bad.append("the job has timeout-minutes")
 if "run-name" in d: bad.append("the workflow has a run-name")

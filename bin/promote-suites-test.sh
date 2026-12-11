@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-CI-007-AC2, REQ-CI-005-AC2, REQ-CI-005-AC5
-# Promote's first job, promote, runs every tracked suite that ci.yml does not run, once, as one step after the one acceptance
+# Promote's job promote runs every tracked suite that ci.yml does not run, once, as one step after the one acceptance
 # step (gradle, maven, egress, k8s in a loop, each once, the first failing suite stops the job):
 #   - the step is in the job promote, after the acceptance step and after the tool install,
 #     is skipped on a start of personas and runs on every other start (its if is exactly
@@ -74,7 +74,8 @@ def judge(tree, fail_on=None):
     jobs = pr.get("jobs") or {}
     if list(jobs) != ["promote", "personas"]:
         return ["promote.yml has jobs %s: Promote is two jobs, promote and personas" % list(jobs)]
-    if re.search(r"check-acceptance\.sh|-test\.sh|install-scanner\.sh|actions/setup-go@", str(jobs["personas"])):
+    suite_words = ("check-acceptance.sh", "-test.sh", "install-scanner.sh", "actions/setup-go@")
+    if any(w in str(jobs["personas"]) for w in suite_words):
         return ["the job personas runs acceptance, suites or tool installs: those are the job promote's"]
     steps = jobs["promote"].get("steps") or []
     run = lambda s: s.get("run") or ""
