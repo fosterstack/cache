@@ -679,6 +679,7 @@ out= url=
 while [ $# -gt 0 ]; do case $1 in -o|--output|-[a-zA-Z]*o) out=$2; shift 2;; -*) shift;; *) url=$1; shift;; esac; done
 b=${url##*/}; rest=${url%/*}; a=${rest##*/}
 if [ "$b" = wolfi-signing.rsa.pub ] && [ -n "${STUB_LIVE_KEY:-}" ]; then src=$STUB_LIVE_KEY
+elif [ "$url" = "https://go.dev/dl/?mode=json&include=all" ]; then src=${STUB_GOLIST:-/nonexistent}; [ -f "$src" ] || { echo "stub curl: 22 $url" >&2; exit 22; }   # go.dev's list of releases
 elif [ -n "${STUB_CURL_DIR:-}" ] && [ -f "$STUB_CURL_DIR/$a/$b" ]; then src=$STUB_CURL_DIR/$a/$b
 elif [ -n "${STUB_CURL_BOGUS:-}" ]; then [ -n "$out" ] && printf bogus >"$out" || printf bogus; exit 0
 else echo "stub curl: 22 $url" >&2; exit 22; fi
