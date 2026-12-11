@@ -39,7 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # Runner lists read 2026-12-11: default Go 1.26.x; Cached Tools 1.25.14, 1.26.11, 1.27.4, not go.mod's 1.27.5
+      # amd64 20261129.29.1 lists cached Go to 1.27.4; arm 20261129.199.1 has no list, its 2026-12-11 log fetched 1.27.5
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
