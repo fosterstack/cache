@@ -25,7 +25,7 @@ docker pull ghcr.io/fosterstack/cache@DIGEST
 
 Each release lists the digests in `digests.json` on its release page, as `image-production` and `image-fips`.
 
-To see which version a running server is, read `version` in `GET /statusz` or in the startup log line. `/statusz` needs credentials when authentication is on.
+To see which version a running server is, read `version` in `GET /statusz` or in the startup log line. `/statusz` needs the login unless `FSCACHE_ANONYMOUS_LEVEL` is `readwrite`.
 
 ## Move to another version
 
@@ -42,6 +42,22 @@ One process holds the data directory's index under an exclusive lock, so never r
 **Binary**: download the new archive, [verify it](install.md#verify-what-you-downloaded), replace the binary and restart the service.
 
 If the old server did not exit cleanly, the new one reconciles the store before it serves. [Kubernetes](kubernetes.md#startup-and-reconcile) shows how to give it time. If the new server logs `fscache: unclean shutdown detected`, the old one did not stop cleanly; see [logging](logging.md).
+
+## A server that has no login
+
+Earlier versions ran with no login by default: anyone who could reach the port could read and write the cache. Now a server with no `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` does not start. The container exits with code 1 and its log shows:
+
+```text
+{"level":"ERROR","msg":"fscache: fatal","error":"no login is set: set FSCACHE_USERNAME and FSCACHE_PASSWORD, or set FSCACHE_ANONYMOUS_LEVEL to read (downloads open) or readwrite (everything open)"}
+```
+
+Before you upgrade such a server, choose one:
+
+- **Set a login** (what we recommend): set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`, and give the same login to your build tools ([Gradle](gradle.md), [Maven](maven.md)).
+- **Keep downloads open**: set `FSCACHE_ANONYMOUS_LEVEL=read`. Uploads then need the login; with no login set, nobody can upload. Turn uploads off in every client that has no login (`isPush = false` in Gradle, `saveToRemote="false"` in Maven).
+- **Keep everything open, as before**: set `FSCACHE_ANONYMOUS_LEVEL=readwrite`. The server logs a warning at every start.
+
+A server that already sets a login needs no change.
 
 ## Go back
 

@@ -2,11 +2,11 @@
 
 These read-only paths tell you the server is up and what state it is in.
 
-| Path | Answers | Credentials when authentication is on |
+| Path | Answers | Needs the login |
 |---|---|---|
-| `GET /` | An HTML landing page (200). | Required. |
-| `GET /statusz` | The status page for a browser, or JSON for anything else. | Required. |
-| `GET /healthz` | `ok` (200). | Not required. |
+| `GET /` | An HTML landing page (200). | Yes, unless `FSCACHE_ANONYMOUS_LEVEL` is `readwrite`. |
+| `GET /statusz` | The status page for a browser, or JSON for anything else. | Yes, unless `FSCACHE_ANONYMOUS_LEVEL` is `readwrite`. |
+| `GET /healthz` | `ok` (200). | No. |
 
 `/metrics` (Prometheus format) is also open. All of these paths are read-only: any method other than `GET` or `HEAD` gets 405, and they never shadow a cache key ([server responses](server-responses.md)).
 
@@ -24,4 +24,4 @@ The JSON has these fields: `version`, `revision` and `build_modified` (only when
 curl -s localhost:8080/statusz
 ```
 
-With authentication on, add `-u USER:PASSWORD`.
+Add the login with `-u USER:PASSWORD`.

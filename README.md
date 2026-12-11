@@ -22,21 +22,27 @@ Use the tag of the release you run instead, or of the latest release if you are 
 
 ## Quickstart (Docker)
 
-For a first look, run `:latest`:
+For a first look, run `:latest`. Put a password of your own in place of `change-me`:
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest
+docker run -d -p 127.0.0.1:8080:8080 \
+  -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD=change-me \
+  ghcr.io/fosterstack/cache:latest
 curl localhost:8080/healthz   # -> ok
 ```
+
+Your build tools send this login with every request. The server does not start without a login. To try it on your own machine with no login at all, replace the two `-e` settings with `-e FSCACHE_ANONYMOUS_LEVEL=readwrite`; anyone who can reach the port can then read and write the cache.
 
 For anything more, pin a version instead of `:latest`:
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:vX.Y.Z
+docker run -d -p 127.0.0.1:8080:8080 \
+  -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD=change-me \
+  ghcr.io/fosterstack/cache:vX.Y.Z
 curl localhost:8080/healthz   # -> ok
 ```
 
-The port is open to this machine only. To serve other machines, turn on Basic Auth first: see [One-command Docker deploy](docs/docker-deploy.md).
+The port is open to this machine only. To serve other machines, turn on HTTPS first, so the password does not cross the network in the clear: see [One-command Docker deploy](docs/docker-deploy.md).
 
 Replace `vX.Y.Z` with a version number. The badge above shows the current version. To pin by digest, see [Upgrading and pinning](docs/upgrading.md).
 
@@ -76,7 +82,7 @@ Teams that run the free, standalone build cache node for open-source Gradle need
 
 ## What you get, and what you don't yet
 
-- **The cache server.** It stores blobs on the filesystem under their content hash, indexes them in a `bbolt` database, and evicts the least recently used entries when it reaches its size cap. Basic Auth is optional. Prometheus metrics are at `/metrics` and a health check is at `/healthz`.
+- **The cache server.** It stores blobs on the filesystem under their content hash, indexes them in a `bbolt` database, and evicts the least recently used entries when it reaches its size cap. Clients log in with HTTP Basic Auth. Prometheus metrics are at `/metrics` and a health check is at `/healthz`.
 - **Signed images and archives.** Production and `-fips` container images on GHCR, plus Linux binaries and a signed checksums file.
 - **Deployment guides.** [Install](docs/install.md) (binaries and systemd), [Docker](docs/docker-deploy.md), [Kubernetes](docs/kubernetes.md), [Gradle](docs/gradle.md), [Maven](docs/maven.md) and [disconnected networks](docs/offline-install.md).
 
@@ -137,11 +143,13 @@ If you use Docker Desktop, `docker debug <container>` opens a shell in an attach
 
 ## Build and run from source
 
+Put a password of your own in place of `change-me`. This server listens on this machine only:
+
 ```sh
 git clone https://github.com/fosterstack/cache.git
 cd cache
 CGO_ENABLED=0 go build -o fscache ./cmd/fscache
-./fscache
+FSCACHE_ADDR=127.0.0.1:8080 FSCACHE_USERNAME=gradle FSCACHE_PASSWORD=change-me ./fscache
 ```
 
 You configure the server with environment variables; it has no flags.
@@ -151,7 +159,8 @@ You configure the server with environment variables; it has no flags.
 | `FSCACHE_ADDR` | `:8080` | Listen address |
 | `FSCACHE_DATA_DIR` | `./data` | Where blobs and the metadata index live |
 | `FSCACHE_MAX_BYTES` | `0` (unbounded) | Size cap; oldest-unused entries evicted first |
-| `FSCACHE_USERNAME` / `FSCACHE_PASSWORD` | unset (auth disabled) | HTTP Basic Auth, required together |
+| `FSCACHE_USERNAME` / `FSCACHE_PASSWORD` | unset | The login (HTTP Basic Auth), required together. With no login and `FSCACHE_ANONYMOUS_LEVEL` at `none`, the server does not start |
+| `FSCACHE_ANONYMOUS_LEVEL` | `none` | What a request with no login may do. `none`: nothing. `read`: download entries; uploads, `/statusz` and the landing page need the login. `readwrite`: everything, and the server logs a warning at every start. Any other value stops the start |
 | `FSCACHE_RO_USERNAME` / `FSCACHE_RO_PASSWORD` | unset | Optional read-only pair: `GET`/`HEAD` only, writes get 403. Requires the read-write pair; usernames must differ |
 | `FSCACHE_MAX_BODY_BYTES` | `1073741824` (1 GiB) | Max accepted blob size per `PUT` |
 | `FSCACHE_MAX_CONCURRENT_UPLOADS` | `32` (`0` disables the bound) | Max `PUT`s in flight; the request past the limit gets `429` with `Retry-After` and stores nothing |

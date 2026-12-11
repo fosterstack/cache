@@ -16,13 +16,13 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 
 | Metric | Value |
 |---|---|
-| Active requirements | 97 |
-| Acceptance criteria | 463 |
-| Release-blocking ACs | 168 |
-| ACs with mapped evidence | 374 |
-| Release-blocking ACs with mapped evidence | 142 |
+| Active requirements | 100 |
+| Acceptance criteria | 473 |
+| Release-blocking ACs | 178 |
+| ACs with mapped evidence | 384 |
+| Release-blocking ACs with mapped evidence | 152 |
 | Confidence: claimed-unverified | 1 |
-| Confidence: documented | 50 |
+| Confidence: documented | 53 |
 | Confidence: implementation-only | 46 |
 
 ## Cache protocol
@@ -118,18 +118,19 @@ The server shall be configured solely by environment variables: FSCACHE_ADDR (de
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
-| REQ-CFG-001-AC1 | Given a server started with no environment variables set; when it starts; then it listens on :8080, stores under ./data, applies no size cap, caps bodies at 1 GiB, and disables auth | unit | yes | approved | 1 item(s) |
+| REQ-CFG-001-AC1 | Given a server started with only FSCACHE_USERNAME and FSCACHE_PASSWORD set; when it starts; then it listens on :8080, stores under ./data, applies no size cap, caps bodies at 1 GiB, and sets the anonymous level to none | unit | yes | approved | 1 item(s) |
 | REQ-CFG-001-AC2 | Given a server started with every variable set to a custom valid value; when it starts; then each value is honored, observably (listen address, data location, cap behavior, auth behavior) | component | yes | approved | 1 item(s) |
 
 ### REQ-CFG-002 — Credentials are both-or-neither
 
-The server shall refuse to start when exactly one of FSCACHE_USERNAME and FSCACHE_PASSWORD is set, with an error naming both variables.
+The server shall refuse to start when exactly one of FSCACHE_USERNAME and FSCACHE_PASSWORD is set, with an error naming both variables. It shall refuse to start when FSCACHE_ANONYMOUS_LEVEL is set to anything but none, read or readwrite, with an error naming the variable, the value and the three allowed values; an empty value counts as unset, and unset means none.
 
 *Introduced v0.1.0 · tier community · confidence documented · source: README.md configuration table "required together"; cmd/fscache/main.go run*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
 | REQ-CFG-002-AC1 | Given an environment with only FSCACHE_USERNAME set; when the server starts; then it exits non-zero with a message naming both variables, and the same holds for password-only | unit | yes | approved | 2 item(s) |
+| REQ-CFG-002-AC2 | Given an environment with FSCACHE_ANONYMOUS_LEVEL set to a value other than none, read or readwrite (including a different letter case and a misspelling), and one with it set to each of the three allowed values, to the empty string, and unset; when the configuration is loaded; then each wrong value fails with a message naming FSCACHE_ANONYMOUS_LEVEL, the value and the three allowed values; the three allowed values load as themselves, and the empty string and unset load as none | unit | yes | approved | 1 item(s) |
 
 ### REQ-CFG-003 — Invalid configuration fails startup
 
@@ -195,14 +196,14 @@ When both FSCACHE_TLS_CERT and FSCACHE_TLS_KEY name a PEM certificate file and i
 
 ### REQ-AUTH-001 — Basic Auth on the cache surface
 
-When credentials are configured, the server shall require HTTP Basic Auth on every cache request and on the status surfaces, answering unauthenticated or wrong-credential requests with 401 and a WWW-Authenticate header, and never storing or serving data for them.
+When credentials are configured, the server shall require HTTP Basic Auth on every cache request and on the status surfaces (except for what the anonymous access level opens, REQ-AUTH-006), answering unauthenticated or wrong-credential requests with 401 and a WWW-Authenticate header, and never storing or serving data for them.
 
 *Introduced v0.1.0 · tier community · confidence documented · source: README.md; docs/gradle.md §2; docs/kubernetes.md; internal/server/server.go withAuth*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
-| REQ-AUTH-001-AC1 | Given a server with credentials configured; when requests arrive with no credentials, wrong credentials, and correct credentials; then the first two receive 401 with WWW-Authenticate and cause no store change; the third succeeds | http-integration | yes | approved | 1 item(s) |
-| REQ-AUTH-001-AC2 | Given a server with credentials configured; when /statusz and the root landing page are requested without credentials; then both return 401; with credentials both return 200 | http-integration |  | approved | 1 item(s) |
+| REQ-AUTH-001-AC1 | Given a server at level none with credentials configured; when requests arrive with no credentials, wrong credentials, and correct credentials; then the first two receive 401 with WWW-Authenticate and cause no store change; the third succeeds | http-integration | yes | approved | 1 item(s) |
+| REQ-AUTH-001-AC2 | Given a server at level none or read with credentials configured; when /statusz and the root landing page are requested without credentials; then both return 401; with credentials both return 200 | http-integration |  | approved | 1 item(s) |
 
 ### REQ-AUTH-002 — Constant-time credential comparison
 
@@ -216,23 +217,23 @@ The server shall compare presented credentials in constant time, with both usern
 
 ### REQ-AUTH-003 — Probes and scrapers stay open
 
-/healthz and /metrics shall remain reachable without credentials even when authentication is enabled.
+/healthz and /metrics shall remain reachable without credentials at every anonymous access level, even when authentication is enabled.
 
 *Introduced v0.1.0 · tier community · confidence documented · source: docs/gradle.md §6; docs/kubernetes.md; internal/server/server.go New*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
-| REQ-AUTH-003-AC1 | Given a server with credentials configured; when /healthz and /metrics are requested without credentials; then both return 200 | http-integration | yes | approved | 1 item(s) |
+| REQ-AUTH-003-AC1 | Given a server with credentials configured, at each of the levels none, read and readwrite; when /healthz and /metrics are requested without credentials; then both return 200 | http-integration | yes | approved | 2 item(s) |
 
-### REQ-AUTH-004 — Credentials tolerated by a no-auth server
+### REQ-AUTH-004 — Credentials tolerated by a server with no login
 
-A server with authentication disabled shall accept requests that carry an Authorization header, ignoring the header, so one client configuration works against test and production instances.
+A server with no login configured (possible at level read or readwrite) shall accept requests that carry an Authorization header, ignoring the header, so one client configuration works against test and production instances.
 
 *Introduced v0.1.0 · tier community · confidence documented · source: docs/gradle.md §2 "Point it at your server"*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
-| REQ-AUTH-004-AC1 | Given a server with no credentials configured; when a client PUTs and GETs with a Basic Auth header present; then the round trip succeeds exactly as without the header | http-integration |  | approved | 1 item(s) |
+| REQ-AUTH-004-AC1 | Given a server at level readwrite with no credentials configured; when a client PUTs and GETs with a Basic Auth header present; then the round trip succeeds exactly as without the header | http-integration |  | approved | 1 item(s) |
 
 ### REQ-AUTH-005 — Read-only credentials
 
@@ -246,6 +247,42 @@ In addition to the read-write credential pair, the server shall support an optio
 | REQ-AUTH-005-AC2 | Given a server with both credential pairs configured; when requests arrive with wrong credentials and with valid read-only credentials; then wrong credentials receive 401 with WWW-Authenticate; valid read-only credentials never receive 401, and their 403 carries no WWW-Authenticate - the identity was accepted, the verb was refused | http-integration | yes | approved | 2 item(s) |
 | REQ-AUTH-005-AC3 | Given environments with an incomplete read-only pair, a read-only pair without the read-write pair, and a read-only username equal to the read-write username; when the server starts; then each start fails non-zero with a message naming the offending variables; a complete, distinct configuration starts | unit | yes | approved | 2 item(s) |
 | REQ-AUTH-005-AC4 | Given the auth implementation with two credential pairs; when it is inspected; then every credential comparison uses crypto/subtle.ConstantTimeCompare and all comparisons are evaluated with no short-circuit that leaks which pair matched | inspection |  | approved | 1 item(s) |
+
+### REQ-AUTH-006 — Anonymous access level
+
+The setting FSCACHE_ANONYMOUS_LEVEL (none, read or readwrite; default none) shall say what a request with no login may do, as Build Cache Node's anonymousLevel does. At none every request needs a login. At read, GET and HEAD of the cache need none, and every other method needs the read-write login. At readwrite the cache needs no login for any method; the methods the cache does not serve are answered 405 as without a level. A login that is presented and wrong is refused with 401 at every level once a login is configured; a login presented to a server with none configured is ignored. A valid login is judged by its pair at every level (read-write passes, read-only reads and is refused with 403 for writes). /statusz and the landing page need the login at none and read and are open at readwrite. /healthz and /metrics are open at every level (REQ-AUTH-003).
+
+*Introduced v0.4.0 · tier community · confidence documented · source: README.md configuration table "FSCACHE_ANONYMOUS_LEVEL"; docs.develocity.ai Build Cache Node cache access control*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-AUTH-006-AC1 | Given a server at level none with the read-write and read-only pairs configured and a stored key; when GET, HEAD, PUT, DELETE, POST and OPTIONS arrive with no login, with a wrong login, with the read-write pair and with the read-only pair; then no login and a wrong login receive 401 with WWW-Authenticate and change nothing; the read-write pair is served as without a level; the read-only pair is served for GET and HEAD and receives 403 for the other methods | http-integration | yes | approved | 1 item(s) |
+| REQ-AUTH-006-AC2 | Given a server at level read with the read-write and read-only pairs configured and a stored key; when GET, HEAD, PUT, DELETE, POST and OPTIONS arrive with no login, with a wrong login, with the read-write pair and with the read-only pair; then GET and HEAD with no login are served; PUT, DELETE, POST and OPTIONS with no login receive 401 with WWW-Authenticate and change nothing; a wrong login receives 401 for every method; the read-write pair stores with PUT; the read-only pair is served for GET and HEAD and receives 403 for the other methods | http-integration | yes | approved | 1 item(s) |
+| REQ-AUTH-006-AC3 | Given a server at level readwrite with the read-write and read-only pairs configured and a stored key; when GET, HEAD, PUT, DELETE, POST and OPTIONS arrive with no login, with a wrong login, with the read-write pair and with the read-only pair; then GET, HEAD and PUT with no login are served and the PUT stores; DELETE, POST and OPTIONS with no login receive 405 with an Allow header; a wrong login receives 401 for every method; the read-write pair is served as without a level; the read-only pair is served for GET and HEAD and receives 403 for the other methods | http-integration | yes | approved | 1 item(s) |
+| REQ-AUTH-006-AC4 | Given servers at each of the levels none, read and readwrite with the read-write pair configured; when /statusz and the landing page are requested with no login and with the read-write pair; then at none and read the request with no login receives 401 and the one with the pair receives 200; at readwrite both receive 200 | http-integration | yes | approved | 1 item(s) |
+| REQ-AUTH-006-AC5 | Given a server at level read, and one at level readwrite, each with no login configured; when GET, HEAD and PUT arrive with no login, and with a Basic Auth header; then at read GET and HEAD are served with or without the header and PUT receives 401 and stores nothing; at readwrite all three are served with or without the header | http-integration | yes | approved | 1 item(s) |
+
+### REQ-AUTH-007 — Open access is announced at every start
+
+At level readwrite the server shall log one warning at every start, saying that anyone who can reach the server can read and overwrite the cache. At level read with no login configured it shall log one line at every start saying that uploads are refused because no login is set. At none, and at read with a login, it shall log neither. The startup line shall carry the level in an anonymous field.
+
+*Introduced v0.4.0 · tier community · confidence documented · source: docs/logging.md*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-AUTH-007-AC1 | Given the server started twice in a row at level readwrite, with and without a login; when its log is read; then each start has exactly one warning line, and the startup line of each start carries anonymous=readwrite | unit | yes | approved | 1 item(s) |
+| REQ-AUTH-007-AC2 | Given the server started at level read with no login, at level read with a login, and at level none with a login; when its log is read; then the first logs exactly one line saying uploads are refused because no login is set, and the other two log no warning and no such line | unit | yes | approved | 1 item(s) |
+
+### REQ-AUTH-008 — No login at level none refuses to start
+
+The server shall refuse to start at level none (the default) when FSCACHE_USERNAME and FSCACHE_PASSWORD are not set, exiting non-zero with a message that names the two variables and the setting FSCACHE_ANONYMOUS_LEVEL, and that offers only changes that make the next start work: setting the login, or setting the level to read or readwrite. Nothing listens and nothing is created under the data directory.
+
+*Introduced v0.4.0 · tier community · confidence documented · source: README.md configuration table "FSCACHE_USERNAME / FSCACHE_PASSWORD"*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-AUTH-008-AC1 | Given an environment with no login and FSCACHE_ANONYMOUS_LEVEL unset, empty, or none, and one with a login, and ones at level read and readwrite with no login; when the configuration is loaded; then the first three fail with a message naming FSCACHE_USERNAME, FSCACHE_PASSWORD and FSCACHE_ANONYMOUS_LEVEL; the others load | unit | yes | approved | 1 item(s) |
+| REQ-AUTH-008-AC2 | Given the server started with no login and no level, on a data directory that does not exist; when it starts; then it returns the error, listens on nothing and the data directory still does not exist | unit | yes | approved | 1 item(s) |
 
 ## HTTP
 

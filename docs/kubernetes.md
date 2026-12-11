@@ -129,7 +129,7 @@ spec:
             - name: FSCACHE_MAX_BYTES
               value: "42949672960"   # 40 GiB, under the 50Gi PVC above
             # Credentials come from the fscache-auth Secret below. Both keys
-            # must be set or neither; the server refuses to start with one.
+            # must be set; the server refuses to start with one or neither.
             - name: FSCACHE_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -442,7 +442,7 @@ spec:
             - name: FSCACHE_MAX_BYTES
               value: "42949672960"   # 40 GiB, under the 50Gi PVC above
             # Credentials come from the fscache-auth Secret below. Both keys
-            # must be set or neither; the server refuses to start with one.
+            # must be set; the server refuses to start with one or neither.
             - name: FSCACHE_USERNAME
               valueFrom:
                 secretKeyRef:
