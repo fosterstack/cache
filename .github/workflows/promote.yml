@@ -23,8 +23,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  # One job on ubuntu-24.04 (the owner's word, Dec 8 2026): the steps share one workspace and hand nothing over. It does
-  # not start the arm64 image: no job of CI, Promote or Release does; CI's arm64 leg runs the Go tests on that chip.
+  # Two jobs because the environments differ: agent holds the App's secrets, persona-uat holds the model's.
   promote:
     runs-on: ubuntu-24.04
     # The App's secrets live in `agent`, which admits develop; on a release branch the run is in persona-uat.
@@ -34,11 +33,9 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    services:
-      registry:
-        image: registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
-        ports:
-          - 127.0.0.1:5000:5000
+    outputs:
+      candidate: ${{ steps.plan.outputs.candidate }}
+      digest: ${{ steps.plan.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -173,123 +170,6 @@ jobs:
               --title "Bump VERSION to ${next}" --body-file body.md
           fi
 
-      - name: put the candidate, by its digest, in the registry on this runner
-        id: copy
-        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
-        env:
-          CANDIDATE: ${{ steps.plan.outputs.candidate }}
-          DIGEST: ${{ steps.plan.outputs.digest }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" --dest-tls-verify=false \
-            "docker://${CANDIDATE%:*}@${DIGEST}" docker://localhost:5000/cache:rc
-
-      # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09) lists Pip 24.0 and no Python
-      # package: the provider SDK in bin/persona-uat-requirements.txt (anthropic and its dependencies) is not there.
-      - name: install the provider SDK (hash-pinned)
-        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
-        run: |
-          python3 -m pip install --quiet --break-system-packages --require-hashes --only-binary=:all: \
-            -r bin/persona-uat-requirements.txt
-
-      - name: mint the federated identity token for the model provider
-        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
-        run: |
-          set -euo pipefail
-          f="${RUNNER_TEMP}/anthropic-identity-token"
-          install -m 600 /dev/null "$f"
-          python3 bin/persona-uat.py --mint-identity "$f"
-          echo "::add-mask::$(cat "$f")"
-
-      - name: keep the identity token fresh for the whole job (a detached refresher)
-        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
-        # The assertion lives about five minutes and the job up to six hours; a timer inside a step dies with its step,
-        # so a detached process re-mints into the same file until the last step removes it.
-        run: |
-          set -euo pipefail
-          f="${RUNNER_TEMP}/anthropic-identity-token"
-          nohup bash -c '
-            f="$1"; every="$2"
-            while [ -e "$f" ] && sleep "$every"; do
-              [ -e "$f" ] || break
-              python3 bin/persona-uat.py --mint-identity "$f"
-            done
-          ' identity-refresher "$f" 60 </dev/null >/dev/null 2>&1 &
-          disown
-
-      - name: run the four release-candidate personas against the candidate on the local registry
-        if: ${{ inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
-        env:
-          PERSONA_UAT_MODEL: ${{ secrets.PERSONA_UAT_MODEL }}
-          PERSONA_UAT_TOKEN_BUDGET: ${{ vars.PERSONA_UAT_TOKEN_BUDGET }}
-          ANTHROPIC_FEDERATION_RULE_ID: ${{ secrets.ANTHROPIC_FEDERATION_RULE_ID }}
-          ANTHROPIC_ORGANIZATION_ID: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
-          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ secrets.ANTHROPIC_SERVICE_ACCOUNT_ID }}
-          ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
-          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/anthropic-identity-token
-          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ steps.plan.outputs.digest }}
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          python3 bin/persona-uat.py --image "$PERSONA_UAT_IMAGE" --repo . --out persona-uat-out \
-            --previous "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" \
-            --tools bin/persona-uat-tools.json --recipient bin/persona-uat-recipient.pem \
-            --agent "python3 bin/persona-uat-agent.py"
-
-      - name: run the container-debugging commands of the README and docs/docker-deploy.md against the candidate
-        # The docs' commands without -t (the runner has no tty).
-        if: ${{ !cancelled() && steps.copy.outcome == 'success' && inputs.start != 'main'
-          && vars.PERSONA_UAT_ENABLED == 'true' }}
-        env:
-          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ steps.plan.outputs.digest }}
-        run: |
-          set -uo pipefail
-          fail=0
-          busybox=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-          check() { local name=$1; shift; if "$@"; then echo "pass: ${name}"; else echo "fail: ${name}"; fail=1; fi; }
-          docker volume create fscache-data >/dev/null
-          docker run -d --name cache -e FSCACHE_ANONYMOUS_LEVEL=readwrite -v fscache-data:/home/nonroot \
-            "$PERSONA_UAT_IMAGE" >/dev/null
-          sleep 5
-          check "README docker: busybox sharing the network and process namespaces" \
-            bash -c "printf 'wget -qO- http://127.0.0.1:8080/healthz\nps\n' |
-              docker run --rm -i --network=container:cache --pid=container:cache $busybox sh -e"
-          check "docker-deploy toolbox sharing the server's network and processes, reading its blobs" \
-            bash -c "printf 'wget -qO- http://localhost:8080/healthz\nls /proc/1/root/home/nonroot/data/blobs\n' |
-              docker run --rm -i --pid=container:cache --network=container:cache --cap-add SYS_PTRACE $busybox sh -e"
-          check "docker-deploy blob volume, read-only" \
-            docker run --rm -i -v fscache-data:/data:ro "$busybox" sh -c 'du -sh /data; ls -la /data/data/blobs'
-          skopeo copy --src-tls-verify=false docker://localhost:5000/cache:rc \
-            docker-archive:rc-image.tar:localhost:5000/cache:rc
-          kind create cluster --name debug-check --image "$(jq -er .kind bin/persona-uat-tools.json)"
-          kind load image-archive rc-image.tar --name debug-check
-          timeout 60 bash -c 'until kubectl get serviceaccount default >/dev/null 2>&1; do sleep 1; done'
-          kubectl run cache --image="${PERSONA_UAT_IMAGE%@*}:rc" --image-pull-policy=IfNotPresent \
-            --env=FSCACHE_ANONYMOUS_LEVEL=readwrite
-          kubectl wait --for=condition=Ready pod/cache --timeout=120s
-          check "README kubectl debug" \
-            bash -c "{ sleep 10; printf 'wget -qO- http://127.0.0.1:8080/healthz && echo HEALTHZ_OK\nps\n'
-              sleep 20; } |
-              kubectl debug -i cache --image=$busybox --target=cache -- sh -e | tee /dev/stderr | grep -q HEALTHZ_OK"
-          check "docker-deploy kubectl debug, reading the server's blobs" \
-            bash -c "{ sleep 10; printf 'ls /proc/1/root/home/nonroot/data/blobs && echo BLOBS_OK\n'; sleep 5; } |
-              kubectl debug -i cache --image=$busybox --target=cache -- sh -e | tee /dev/stderr | grep -q BLOBS_OK"
-          exit "$fail"
-
-      - name: upload the encrypted reports and transcripts
-        if: ${{ always() && steps.copy.outcome == 'success' && inputs.start != 'main'
-          && vars.PERSONA_UAT_ENABLED == 'true' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: persona-uat-encrypted
-          path: persona-uat-out/*.cms
-          if-no-files-found: error
-
-      - name: delete the identity token file
-        if: ${{ always() && inputs.start != 'main' && vars.PERSONA_UAT_ENABLED == 'true' }}
-        run: |
-          python3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token"
-
       # Kept: the commits of develop's head, of each release and hotfix branch, and of every Promote run still going:
       # a release waits for his tag, a hotfix compares its rebuild, a run in flight tests.
       - name: delete the CI tags and candidate packages of every commit but the kept ones
@@ -347,3 +227,139 @@ jobs:
           for t in $tags; do
             if goes "$t"; then gh api -X DELETE "repos/${REPO}/git/refs/tags/${t}"; fi
           done
+
+  personas:
+    needs: promote
+    if: ${{ inputs.start != 'main' }}
+    runs-on: ubuntu-24.04
+    environment: persona-uat
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    services:
+      registry:
+        image: registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+        ports:
+          - 127.0.0.1:5000:5000
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: put the candidate, by its digest, in the registry on this runner
+        id: copy
+        if: ${{ vars.PERSONA_UAT_ENABLED == 'true' }}
+        env:
+          CANDIDATE: ${{ needs.promote.outputs.candidate }}
+          DIGEST: ${{ needs.promote.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" --dest-tls-verify=false \
+            "docker://${CANDIDATE%:*}@${DIGEST}" docker://localhost:5000/cache:rc
+
+      # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09) lists Pip 24.0 and no Python
+      # package: the provider SDK in bin/persona-uat-requirements.txt (anthropic and its dependencies) is not there.
+      - name: install the provider SDK (hash-pinned)
+        if: ${{ vars.PERSONA_UAT_ENABLED == 'true' }}
+        run: |
+          python3 -m pip install --quiet --break-system-packages --require-hashes --only-binary=:all: \
+            -r bin/persona-uat-requirements.txt
+
+      - name: mint the federated identity token for the model provider
+        if: ${{ vars.PERSONA_UAT_ENABLED == 'true' }}
+        run: |
+          set -euo pipefail
+          f="${RUNNER_TEMP}/anthropic-identity-token"
+          install -m 600 /dev/null "$f"
+          python3 bin/persona-uat.py --mint-identity "$f"
+          echo "::add-mask::$(cat "$f")"
+
+      - name: keep the identity token fresh for the whole job (a detached refresher)
+        if: ${{ vars.PERSONA_UAT_ENABLED == 'true' }}
+        # The assertion lives about five minutes and the job up to six hours; a timer inside a step dies with its step,
+        # so a detached process re-mints into the same file until the last step removes it.
+        run: |
+          set -euo pipefail
+          f="${RUNNER_TEMP}/anthropic-identity-token"
+          nohup bash -c '
+            f="$1"; every="$2"
+            while [ -e "$f" ] && sleep "$every"; do
+              [ -e "$f" ] || break
+              python3 bin/persona-uat.py --mint-identity "$f"
+            done
+          ' identity-refresher "$f" 60 </dev/null >/dev/null 2>&1 &
+          disown
+
+      - name: run the four release-candidate personas against the candidate on the local registry
+        if: ${{ vars.PERSONA_UAT_ENABLED == 'true' }}
+        env:
+          PERSONA_UAT_MODEL: ${{ secrets.PERSONA_UAT_MODEL }}
+          PERSONA_UAT_TOKEN_BUDGET: ${{ vars.PERSONA_UAT_TOKEN_BUDGET }}
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ secrets.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
+          ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ secrets.ANTHROPIC_SERVICE_ACCOUNT_ID }}
+          ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
+          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/anthropic-identity-token
+          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.promote.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 bin/persona-uat.py --image "$PERSONA_UAT_IMAGE" --repo . --out persona-uat-out \
+            --previous "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" \
+            --tools bin/persona-uat-tools.json --recipient bin/persona-uat-recipient.pem \
+            --agent "python3 bin/persona-uat-agent.py"
+
+      - name: run the container-debugging commands of the README and docs/docker-deploy.md against the candidate
+        # The docs' commands without -t (the runner has no tty).
+        if: ${{ !cancelled() && steps.copy.outcome == 'success' && vars.PERSONA_UAT_ENABLED == 'true' }}
+        env:
+          PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.promote.outputs.digest }}
+        run: |
+          set -uo pipefail
+          fail=0
+          busybox=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+          check() { local name=$1; shift; if "$@"; then echo "pass: ${name}"; else echo "fail: ${name}"; fail=1; fi; }
+          docker volume create fscache-data >/dev/null
+          docker run -d --name cache -e FSCACHE_ANONYMOUS_LEVEL=readwrite -v fscache-data:/home/nonroot \
+            "$PERSONA_UAT_IMAGE" >/dev/null
+          sleep 5
+          check "README docker: busybox sharing the network and process namespaces" \
+            bash -c "printf 'wget -qO- http://127.0.0.1:8080/healthz\nps\n' |
+              docker run --rm -i --network=container:cache --pid=container:cache $busybox sh -e"
+          check "docker-deploy toolbox sharing the server's network and processes, reading its blobs" \
+            bash -c "printf 'wget -qO- http://localhost:8080/healthz\nls /proc/1/root/home/nonroot/data/blobs\n' |
+              docker run --rm -i --pid=container:cache --network=container:cache --cap-add SYS_PTRACE $busybox sh -e"
+          check "docker-deploy blob volume, read-only" \
+            docker run --rm -i -v fscache-data:/data:ro "$busybox" sh -c 'du -sh /data; ls -la /data/data/blobs'
+          skopeo copy --src-tls-verify=false docker://localhost:5000/cache:rc \
+            docker-archive:rc-image.tar:localhost:5000/cache:rc
+          kind create cluster --name debug-check --image "$(jq -er .kind bin/persona-uat-tools.json)"
+          kind load image-archive rc-image.tar --name debug-check
+          timeout 60 bash -c 'until kubectl get serviceaccount default >/dev/null 2>&1; do sleep 1; done'
+          kubectl run cache --image="${PERSONA_UAT_IMAGE%@*}:rc" --image-pull-policy=IfNotPresent \
+            --env=FSCACHE_ANONYMOUS_LEVEL=readwrite
+          kubectl wait --for=condition=Ready pod/cache --timeout=120s
+          check "README kubectl debug" \
+            bash -c "{ sleep 10; printf 'wget -qO- http://127.0.0.1:8080/healthz && echo HEALTHZ_OK\nps\n'
+              sleep 20; } |
+              kubectl debug -i cache --image=$busybox --target=cache -- sh -e | tee /dev/stderr | grep -q HEALTHZ_OK"
+          check "docker-deploy kubectl debug, reading the server's blobs" \
+            bash -c "{ sleep 10; printf 'ls /proc/1/root/home/nonroot/data/blobs && echo BLOBS_OK\n'; sleep 5; } |
+              kubectl debug -i cache --image=$busybox --target=cache -- sh -e | tee /dev/stderr | grep -q BLOBS_OK"
+          exit "$fail"
+
+      - name: upload the encrypted reports and transcripts
+        if: ${{ always() && steps.copy.outcome == 'success' && vars.PERSONA_UAT_ENABLED == 'true' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: persona-uat-encrypted
+          path: persona-uat-out/*.cms
+          if-no-files-found: error
+
+      - name: delete the identity token file
+        if: ${{ always() && vars.PERSONA_UAT_ENABLED == 'true' }}
+        run: |
+          python3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token"
