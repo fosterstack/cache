@@ -143,11 +143,13 @@ If you use Docker Desktop, `docker debug <container>` opens a shell in an attach
 
 ## Build and run from source
 
+Put a password of your own in place of `change-me`. This server listens on this machine only:
+
 ```sh
 git clone https://github.com/fosterstack/cache.git
 cd cache
 CGO_ENABLED=0 go build -o fscache ./cmd/fscache
-FSCACHE_USERNAME=gradle FSCACHE_PASSWORD=change-me ./fscache
+FSCACHE_ADDR=127.0.0.1:8080 FSCACHE_USERNAME=gradle FSCACHE_PASSWORD=change-me ./fscache
 ```
 
 You configure the server with environment variables; it has no flags.
