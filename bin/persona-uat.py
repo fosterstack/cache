@@ -881,7 +881,7 @@ class Cluster:
         """the node cannot reach the runner's loopback registry: skopeo copy of ref to an archive, kind load of it
         (the node then holds it under ref)"""
         arch = os.path.join(self.dir, "rc-image.tar")
-        copy = ["skopeo", "copy", "--src-tls-verify=false", "docker://" + ref, "docker-archive:%s:%s" % (arch, ref)]
+        copy = ["skopeo", "copy", "--src-no-creds", "--src-tls-verify=false", "docker://" + ref, "docker-archive:%s:%s" % (arch, ref)]
         load = ["kind", "load", "image-archive", arch, "--name", KIND_NAME]
         try:
             for argv, what in ((copy, "skopeo copy of the image failed"), (load, "kind load of the image failed")):
