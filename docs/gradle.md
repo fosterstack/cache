@@ -84,13 +84,17 @@ refused too; see the local-only quickstart below):
 >         url = uri("http://203.0.113.10:8080/")
 >         isAllowInsecureProtocol = true
 >         isPush = true
+>         credentials {
+>             username = "gradle"
+>             password = System.getenv("FSCACHE_PASSWORD")
+>         }
 >     }
 > }
 > ```
 >
-> - A cache without a login on a public address is writable by anyone who finds
->   the port, and a stranger can then put wrong outputs into your builds. Test
->   and tear it down.
+> - Over plain HTTP anyone on the network path can read the password, and with
+>   it put wrong outputs into your builds. Use a throwaway password, test, and
+>   tear the server down.
 > - Spring sample projects such as `spring-petclinic` fail any build that
 >   contains an `http://` URL, including this one, through their `nohttp`
 >   checkstyle rule. Use TLS, or disable the `checkstyleNohttp` task for the
@@ -185,8 +189,13 @@ local feature and has no effect on the remote cache.
 
 ## Local-only quickstart
 
+Start the server with a password of your own, and run Gradle from the same
+shell so it reads the same `FSCACHE_PASSWORD`:
+
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest
+export FSCACHE_PASSWORD=change-me
+docker run -d -p 127.0.0.1:8080:8080 \
+  -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD ghcr.io/fosterstack/cache:latest
 ```
 
 ```kotlin
@@ -194,6 +203,10 @@ docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest
 buildCache {
     remote<HttpBuildCache> {
         url = uri("http://127.0.0.1:8080/")
+        credentials {
+            username = "gradle"
+            password = System.getenv("FSCACHE_PASSWORD")
+        }
         isPush = true
     }
 }

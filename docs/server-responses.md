@@ -35,13 +35,19 @@ A request that breaks a rule gets **400 `invalid key`**, with no redirect, and n
 
 ## Authentication
 
-When `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` are set:
+The login is `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`. `FSCACHE_ANONYMOUS_LEVEL` sets what a request with no login may do:
+
+| Level | A request with no login may |
+|---|---|
+| `none` (the default) | Do nothing. Every request needs the login. |
+| `read` | `GET` and `HEAD` cache entries. Uploads, `/statusz` and the landing page need the login. |
+| `readwrite` | Do everything. |
 
 | Status | When |
 |---|---|
-| 401 with `WWW-Authenticate: Basic realm="fosterstack-cache"` | The request has no credentials or the wrong ones. |
+| 401 with `WWW-Authenticate: Basic realm="fosterstack-cache"` | The request needs the login and has none, or it sends a wrong one. |
 | 403 `read-only credentials` | The credentials are the read-only pair (`FSCACHE_RO_USERNAME`, `FSCACHE_RO_PASSWORD`) and the request is not a `GET` or `HEAD`. There is no `WWW-Authenticate` header, because sending the same credentials again cannot help. |
 
-`/healthz` and `/metrics` stay open without credentials, for probes and scrapers. The cache paths, `/statusz` and the landing page at `/` require them. A server with no credentials set accepts requests that carry an `Authorization` header and ignores it.
+`/healthz` and `/metrics` stay open without credentials, for probes and scrapers. A server with no login set accepts requests that carry an `Authorization` header and ignores it.
 
 Where to set these variables: [Docker](docker-deploy.md#configuration), [Kubernetes](kubernetes.md), [Gradle](gradle.md), [Maven](maven.md).

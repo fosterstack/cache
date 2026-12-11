@@ -20,7 +20,8 @@ Once the server is listening, it writes `fscache: starting` with these fields:
 | `addr` | The address actually bound (with `:0` it shows the real port). |
 | `data_dir` | The data directory. |
 | `max_bytes` | `FSCACHE_MAX_BYTES` as a number (`0` means no cap). |
-| `auth` | `enabled` or `disabled`. |
+| `auth` | `enabled` when a login is set, `disabled` when none is. |
+| `anonymous` | `FSCACHE_ANONYMOUS_LEVEL`: `none`, `read` or `readwrite`. |
 | `tls` | `enabled` or `disabled`. |
 | `fips140` | `off`, or `off (…)` when the validated module is linked but the mode is off, or `active (…)` with a short note when FIPS 140 mode is on. |
 
@@ -29,6 +30,8 @@ Once the server is listening, it writes `fscache: starting` with these fields:
 | Message | Level | When | Fields |
 |---|---|---|---|
 | `fscache: unknown environment variable ignored` | warn | A variable starting with `FSCACHE_` that the server does not know. One line per distinct name. The value is never logged. | `name`, and `did_you_mean` when a known name is close |
+| `fscache: anonymous read-write access is on: anyone who can reach this server can read and overwrite the cache` | warn | At every start when `FSCACHE_ANONYMOUS_LEVEL` is `readwrite`. | none |
+| `fscache: uploads are refused: FSCACHE_ANONYMOUS_LEVEL is read and no login is set` | info | At start when the level is `read` and no login is set, so nobody can upload. | none |
 | `fscache: unclean shutdown detected, reconciling stores before serving` | warn | The previous run did not shut down cleanly. | none |
 | `fscache: reconciled` | info | The reconcile after an unclean shutdown is done. | `duration`, `adopted_blobs`, `dropped_records`, `removed_temp_files` |
 | `cache: reconciliation complete` | info | The same reconcile, logged by the cache. | `adopted_blobs`, `dropped_records`, `removed_temp_files` |

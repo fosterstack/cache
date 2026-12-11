@@ -26,8 +26,8 @@ different problem, and it is the subject of the next section.
 Anything that can write to the cache can change what later builds use as task
 outputs, so treat it as part of your supply chain.
 
-- Turn on Basic Auth (`FSCACHE_USERNAME` and `FSCACHE_PASSWORD`) anywhere
-  untrusted parties could reach the port.
+- The server needs a login (`FSCACHE_USERNAME` and `FSCACHE_PASSWORD`) by
+  default. Keep it on anywhere untrusted parties could reach the port.
 - Share that read-write login only with CI and developers you already trust to
   change your code.
 - Give everyone else the read-only login (`FSCACHE_RO_USERNAME` and
@@ -37,16 +37,23 @@ outputs, so treat it as part of your supply chain.
 not a permission, and any client with the read-write login can still write. The
 server has at most these two logins and does not identify individual writers.
 
+Build Cache Node's `anonymousLevel` is `FSCACHE_ANONYMOUS_LEVEL` here, with the
+same values (`none`, `read`, `readwrite`) and the same default, `none`. To keep
+the access your node gave builds with no login, set the same value.
+
 ## Step by step
 
 **1. Start FosterStack Cache.**
 
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:latest
+export FSCACHE_PASSWORD=change-me
+docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot \
+  -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD ghcr.io/fosterstack/cache:latest
 ```
 
-This listens on this machine only. For a server your team or CI shares, use the
-Basic Auth example in [One-command Docker deploy](docker-deploy.md#a-slightly-more-real-deployment-docker-compose).
+Put a password of your own in place of `change-me`, and run Gradle from the
+same shell, so it reads the same `FSCACHE_PASSWORD`. This listens on this
+machine only. For a server your team or CI shares, use the HTTPS example in [One-command Docker deploy](docker-deploy.md#a-slightly-more-real-deployment-docker-compose).
 The volume mounts at `/home/nonroot`, not `/data`; the
 [Docker page](docker-deploy.md#the-one-command) says why.
 
@@ -54,14 +61,19 @@ Without Docker, [install the Linux binary](install.md) and run it under systemd.
 We publish Linux archives only, for amd64 and arm64.
 
 **2. Change the URL in your Gradle config.** Wherever `settings.gradle(.kts)`
-points at your Build Cache Node, change only the URL. The protocol is the same
-`HttpBuildCache`; [Gradle setup](gradle.md) has the full configuration.
+points at your Build Cache Node, change the URL, and give it the login. The
+protocol is the same `HttpBuildCache`; [Gradle setup](gradle.md) has the full
+configuration.
 
 ```kotlin
 buildCache {
     remote<HttpBuildCache> {
         url = uri("http://127.0.0.1:8080/")
         isPush = true
+        credentials {
+            username = "gradle"
+            password = System.getenv("FSCACHE_PASSWORD")
+        }
     }
 }
 ```
@@ -98,8 +110,8 @@ deployment files in your repository, and nobody who finds the port can change
 it. In its place:
 
 - **`/statusz`** shows version, uptime, cache size against its cap, entry count
-  and hit and miss counts, in a browser or as JSON. It asks for the login when
-  the server has one.
+  and hit and miss counts, in a browser or as JSON. It asks for the login unless
+  `FSCACHE_ANONYMOUS_LEVEL` is `readwrite`.
 - **`/metrics`** serves Prometheus metrics. This repository includes a
   [Grafana dashboard](grafana-dashboard.json).
 - **Purging** means recreating the storage: `docker compose down -v && docker

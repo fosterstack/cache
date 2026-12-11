@@ -3,10 +3,13 @@
 ## The one command
 
 ```sh
-docker run -d --name fscache -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:latest
+docker run -d --name fscache -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot \
+  -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD=change-me ghcr.io/fosterstack/cache:latest
 ```
 
-The `127.0.0.1:` prefix keeps the port on this machine. A bare `-p 8080:8080` publishes to every interface, which on a cloud host gives anyone an unauthenticated cache you can write to. For a shared cache, use the compose example below, which turns on Basic Auth and TLS.
+Put a password of your own in place of `change-me`. The server does not start without a login.
+
+The `127.0.0.1:` prefix keeps the port on this machine. A bare `-p 8080:8080` publishes to every interface, and over plain HTTP anyone on the network path can read the password. For a shared cache, use the compose example below, which also turns on TLS.
 
 This gives you a working cache with a named volume that survives restarts. Point your build tool at it: [Gradle setup](gradle.md) or [Maven setup](maven.md).
 
@@ -19,8 +22,8 @@ request path, so `curl` exercises the whole round trip:
 
 ```sh
 curl -s localhost:8080/healthz                                   # -> ok
-curl -s -w '%{http_code}\n' -X PUT --data-binary 'hello' localhost:8080/testkey123   # -> 201
-curl -s localhost:8080/testkey123                                # -> hello
+curl -s -w '%{http_code}\n' -u gradle:change-me -X PUT --data-binary 'hello' localhost:8080/testkey123   # -> 201
+curl -s -u gradle:change-me localhost:8080/testkey123            # -> hello
 docker volume inspect fscache-data                               # where the data lives
 ```
 
@@ -36,7 +39,8 @@ The image has no shell, so you cannot `docker exec` into it. To look inside, see
 docker volume create fscache-data
 docker run --rm -v fscache-data:/data busybox chown 65532:65532 /data
 docker run -d --name fscache -p 127.0.0.1:8080:8080 -v fscache-data:/data \
-  -e FSCACHE_DATA_DIR=/data ghcr.io/fosterstack/cache:latest
+  -e FSCACHE_DATA_DIR=/data -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD=change-me \
+  ghcr.io/fosterstack/cache:latest
 ```
 
 What the server writes to its log, including the startup line: [logging](logging.md).
@@ -146,8 +150,8 @@ There is no settings page and no way to change configuration while the server ru
 
 Basic Auth is a client credential. It lives in every CI runner and every developer's `gradle.properties`, and it answers "may you read and write cache entries", not "may you reconfigure this server".
 
-`/statusz` and the browser landing page sit behind Basic Auth when it is
-enabled. `/healthz` and `/metrics` stay open, so liveness probes and Prometheus
+`/statusz` and the browser landing page sit behind the login unless
+`FSCACHE_ANONYMOUS_LEVEL` is `readwrite`. `/healthz` and `/metrics` stay open, so liveness probes and Prometheus
 scrapers need no credentials.
 
 What the landing page and `/statusz` show: [status page](status-page.md).
