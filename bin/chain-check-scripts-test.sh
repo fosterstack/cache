@@ -1805,6 +1805,8 @@ d = yaml.safe_load(text)
 job = d["jobs"]["promote"]
 steps = job["steps"]
 bad = []
+if list(d["jobs"]) != ["promote", "personas"]: bad.append("the jobs are %s, wanted promote and personas" % list(d["jobs"]))
+psteps = (d["jobs"].get("personas") or {}).get("steps") or []
 if "timeout-minutes" in job: bad.append("the job has timeout-minutes")
 if "run-name" in d: bad.append("the workflow has a run-name")
 want = ("minor/major: cut release/vX.Y from develop and bump develop's VERSION; "
@@ -1828,7 +1830,7 @@ if "VERSION" in bump["env"] or bump["env"].get("RELEASED") != "${{ steps.plan.ou
     bad.append("the bump step env is %r, wanted RELEASED and no VERSION" % sorted(bump["env"]))
 if "$VERSION" in bump["run"] or "${VERSION}" in bump["run"] or "from ${RELEASED} to ${next}" not in bump["run"]:
     bad.append("the bump step still reads VERSION or lost 'from <old> to <next>'")
-for s in steps:
+for s in steps + psteps:
     r = s.get("run") or ""
     if re.search(r"set\s+-\S*x|set\s+-o\s+xtrace|xtrace", r): bad.append("step %r traces (set -x)" % s.get("name"))
     for line in r.splitlines():
@@ -1837,7 +1839,10 @@ for s in steps:
     for k, v in (s.get("env") or {}).items():
         if "steps.app-token.outputs.token" in str(v) and k != "GH_TOKEN":
             bad.append("step %r puts the App token in %s" % (s.get("name"), k))
-rm = next(s for s in steps if "--remove-identity" in (s.get("run") or ""))
+if any("--remove-identity" in (s.get("run") or "") for s in steps):
+    bad.append("the job promote has the identity removal step: it is the job personas'")
+rm = next((s for s in psteps if "--remove-identity" in (s.get("run") or "")), None)
+if rm is None: bad.append("the job personas has no identity removal step"); rm = {}
 if not str(rm.get("if", "")).replace("${{", "").strip().startswith("always()"):
     bad.append("the identity removal step's if does not begin with always(): %r" % rm.get("if"))
 comments = sum(1 for l in text.splitlines() if l.strip().startswith("#"))

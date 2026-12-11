@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-CI-007-AC2, REQ-CI-005-AC2, REQ-CI-005-AC5
-# Promote's one job runs every tracked suite that ci.yml does not run, once, as one step after the one acceptance
+# Promote's first job, promote, runs every tracked suite that ci.yml does not run, once, as one step after the one acceptance
 # step (gradle, maven, egress, k8s in a loop, each once, the first failing suite stops the job):
 #   - the step is in the job promote, after the acceptance step and after the tool install,
 #     is skipped on a start of personas and runs on every other start (its if is exactly
@@ -72,8 +72,10 @@ def judge(tree, fail_on=None):
     wf = os.path.join(tree, ".github/workflows")
     pr, ci = load(os.path.join(wf, "promote.yml")), load(os.path.join(wf, "ci.yml"))
     jobs = pr.get("jobs") or {}
-    if list(jobs) != ["promote"]:
-        return ["promote.yml has jobs %s: Promote is one job named promote" % list(jobs)]
+    if list(jobs) != ["promote", "personas"]:
+        return ["promote.yml has jobs %s: Promote is two jobs, promote and personas" % list(jobs)]
+    if re.search(r"check-acceptance\.sh|-test\.sh|install-scanner\.sh|actions/setup-go@", str(jobs["personas"])):
+        return ["the job personas runs acceptance, suites or tool installs: those are the job promote's"]
     steps = jobs["promote"].get("steps") or []
     run = lambda s: s.get("run") or ""
     acc_ix = [i for i, s in enumerate(steps) if "check-acceptance.sh" in run(s)]
@@ -233,6 +235,10 @@ def m_gotool(n, d):
     if n == "promote.yml": install_step(d)["run"] += "\nbash bin/install-scanner.sh go\n"
 def m_two(n, d):
     if n == "promote.yml": d["jobs"]["acceptance"] = {"runs-on": "ubuntu-24.04", "steps": [{"run": "true"}]}
+def m_nopersonas(n, d):
+    if n == "promote.yml": del d["jobs"]["personas"]
+def m_personas_suites(n, d):
+    if n == "promote.yml": d["jobs"]["personas"]["steps"].append({"run": "bash bin/check-acceptance.sh gradle"})
 def m_afterinstall(n, d):
     if n == "promote.yml":
         s = steps_of(d); i = s.index(suites_step(d)); j = s.index(install_step(d)); s.insert(i, s.pop(j))
@@ -289,7 +295,9 @@ res.append(case("setup-go with go-version", "exactly go-version-file: go.mod", m
 res.append(case("setup-go not skipped on personas", "setup-go step is not skipped", m_gonocond))
 res.append(case("a Go put on the path", "puts a Go on the path", m_gopath))
 res.append(case("go installed again", "wanted exactly grype, cosign and crane", m_gotool))
-res.append(case("a second job", "Promote is one job named promote", m_two))
+res.append(case("a third job", "Promote is two jobs", m_two))
+res.append(case("the personas job dropped", "Promote is two jobs", m_nopersonas))
+res.append(case("the personas job runs the suites", "those are the job promote's", m_personas_suites))
 res.append(case("four acceptance steps", "has 4 steps that run bin/check-acceptance.sh", m_acc_four))
 res.append(case("acceptance suites out of order", "wanted the four suites gradle, maven, egress, k8s in that", m_acc_order))
 res.append(case("acceptance step swallows a failure", "must stop the job", m_acc_nostop))
