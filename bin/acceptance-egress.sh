@@ -177,6 +177,7 @@ start_candidate() {
     --security-opt apparmor=unconfined \
     -v "$TRACE_BIN":/trace:ro \
     -v "$TRACE_OUT":/out \
+    -e FSCACHE_ANONYMOUS_LEVEL=readwrite \
     --entrypoint /trace/strace \
     localhost/fscache-egress-candidate \
     -f -e trace=network -yy -qq -o "/out/${label}.strace" "$CANDIDATE_ENTRYPOINT" >/dev/null

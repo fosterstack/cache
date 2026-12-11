@@ -55,6 +55,7 @@ mappings:
   - ac: REQ-AUTH-003-AC1
     evidence:
       - { type: go-test, ref: "internal/server:TestMetricsAndHealthzStayOpenWhenAuthEnabled" }
+      - { type: go-test, ref: "internal/server:TestAnonymousLevelProbesStayOpen" }
   - ac: REQ-EVICT-001-AC1
     evidence:
       - { type: go-test, ref: "internal/cache:TestEvictionKeepsUnderCapAndKeepsNewest" }
@@ -200,6 +201,36 @@ mappings:
       - { type: go-test, ref: "internal/server:TestTLSOffersOnlyHTTP11" }
       - { type: go-test, ref: "internal/server:TestTLSListenerHasPlainListenerBounds" }
       - { type: go-test, ref: "cmd/fscache:TestTLSServeOffersOnlyHTTP11" }
+  - ac: REQ-CFG-002-AC2
+    evidence:
+      - { type: go-test, ref: "cmd/fscache:TestAnonymousLevelValues" }
+  - ac: REQ-AUTH-006-AC1
+    evidence:
+      - { type: go-test, ref: "internal/server:TestAnonymousLevelRequests" }
+  - ac: REQ-AUTH-006-AC2
+    evidence:
+      - { type: go-test, ref: "internal/server:TestAnonymousLevelRequests" }
+  - ac: REQ-AUTH-006-AC3
+    evidence:
+      - { type: go-test, ref: "internal/server:TestAnonymousLevelRequests" }
+  - ac: REQ-AUTH-006-AC4
+    evidence:
+      - { type: go-test, ref: "internal/server:TestAnonymousLevelStatusSurfaces" }
+  - ac: REQ-AUTH-006-AC5
+    evidence:
+      - { type: go-test, ref: "internal/server:TestAnonymousLevelWithNoLoginIgnoresHeader" }
+  - ac: REQ-AUTH-007-AC1
+    evidence:
+      - { type: go-test, ref: "cmd/fscache:TestReadWriteWarnsAtEveryStart" }
+  - ac: REQ-AUTH-007-AC2
+    evidence:
+      - { type: go-test, ref: "cmd/fscache:TestReadAndNoneLogLines" }
+  - ac: REQ-AUTH-008-AC1
+    evidence:
+      - { type: go-test, ref: "cmd/fscache:TestNoLoginNeedsALevel" }
+  - ac: REQ-AUTH-008-AC2
+    evidence:
+      - { type: go-test, ref: "cmd/fscache:TestServeWithNoLoginAndNoLevelCreatesNothing" }
   - ac: REQ-AUTH-005-AC1
     evidence:
       - { type: go-test, ref: "internal/server:TestReadOnlyCredentialsReadButNeverWrite" }

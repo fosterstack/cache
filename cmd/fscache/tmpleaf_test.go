@@ -17,7 +17,7 @@ import (
 // reconciliation; only the stray files in the store's temporary directory
 // are removed.
 func TestServeUncleanStartKeepsTmpLeafKeys(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)

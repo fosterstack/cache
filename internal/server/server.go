@@ -33,11 +33,17 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-// Credentials, if both fields are non-empty, requires HTTP Basic Auth on
-// every request (matching Maven settings.xml server basic-auth
-// conventions; Gradle's HttpBuildCache also supports basic auth via
-// credentials{} block). Empty Credentials disables auth — the open,
-// self-hosted-on-a-trusted-network default.
+// The anonymous access levels (REQ-AUTH-006): what a request with no login
+// may do. They are Build Cache Node's anonymousLevel values.
+const (
+	LevelNone      = "none"
+	LevelRead      = "read"
+	LevelReadWrite = "readwrite"
+)
+
+// Credentials is a Basic Auth pair (matching Maven settings.xml server
+// basic-auth conventions; Gradle's HttpBuildCache also supports basic auth
+// via credentials{} block). An empty pair is no login.
 type Credentials struct {
 	Username string
 	Password string
@@ -72,6 +78,8 @@ type Config struct {
 	Registry prometheus.Gatherer
 	Log      *slog.Logger
 	Auth     Credentials
+	// AnonymousLevel is one of the Level constants; empty means none.
+	AnonymousLevel string
 	// ROAuth is the optional read-only credential pair (REQ-AUTH-005):
 	// valid for GET and HEAD, refused with 403 for writes.
 	ROAuth Credentials
@@ -151,14 +159,19 @@ func New(cfg Config) http.Handler {
 	// the client credential — which already lives in every CI runner — is
 	// a fine gate for looking. /healthz and /metrics stay open, matching
 	// what liveness probes and Prometheus scrapers expect.
-	mux.Handle("GET /statusz", withAuth(cfg.Auth, cfg.ROAuth, http.HandlerFunc(status.handleStatus)))
+	statusAnonymous := func(string) bool { return cfg.AnonymousLevel == LevelReadWrite }
+	mux.Handle("GET /statusz", withAuth(cfg.Auth, cfg.ROAuth, statusAnonymous, http.HandlerFunc(status.handleStatus)))
 
 	// Exact-match "/{$}" so ONLY the bare root reaches the landing page.
 	// Go's ServeMux gives the longest pattern precedence, so every real
 	// cache key still routes to the cache handler below.
-	mux.Handle("GET /{$}", withAuth(cfg.Auth, cfg.ROAuth, withMetrics(cfg.Metrics, http.HandlerFunc(status.handleRoot))))
+	mux.Handle("GET /{$}", withAuth(cfg.Auth, cfg.ROAuth, statusAnonymous, withMetrics(cfg.Metrics, http.HandlerFunc(status.handleRoot))))
 
-	cacheHandler := withAuth(cfg.Auth, cfg.ROAuth, withMetrics(cfg.Metrics, withUploadBound(cfg, cacheEndpoint(cfg))))
+	cacheAnonymous := func(method string) bool {
+		return cfg.AnonymousLevel == LevelReadWrite ||
+			cfg.AnonymousLevel == LevelRead && (method == http.MethodGet || method == http.MethodHead)
+	}
+	cacheHandler := withAuth(cfg.Auth, cfg.ROAuth, cacheAnonymous, withMetrics(cfg.Metrics, withUploadBound(cfg, cacheEndpoint(cfg))))
 	mux.Handle("/", cacheHandler)
 
 	// The mux alone is not enough for two contracts (REQ-PROTO-003,
@@ -305,7 +318,10 @@ func digestEqual(a, b []byte) bool {
 	return subtle.ConstantTimeCompare(a, b) == 1
 }
 
-// withAuth wraps h with HTTP Basic Auth when Credentials are configured.
+// withAuth wraps h with HTTP Basic Auth. A request with no login passes only
+// where anonymous says its method may (the level, REQ-AUTH-006); a login that
+// is presented and wrong is refused with 401, unless no login is configured
+// at all, when the header is ignored (REQ-AUTH-004).
 // Presented and configured credentials are compared as fixed-size digests
 // in constant time: ConstantTimeCompare never sees inputs of differing
 // length, so its early return cannot reveal the configured credential's
@@ -318,24 +334,26 @@ func digestEqual(a, b []byte) bool {
 // verb was refused, so re-presenting the same credentials cannot help.
 // All four comparisons are evaluated on every request; nothing
 // short-circuits on which pair matched.
-func withAuth(creds, ro Credentials, next http.Handler) http.Handler {
-	if !creds.enabled() {
-		return next
-	}
+func withAuth(creds, ro Credentials, anonymous func(method string) bool, next http.Handler) http.Handler {
 	hasher := newCredHasher()
 	rw, roD := digestsOf(hasher, creds), digestsOf(hasher, ro)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		user, pass, ok := r.BasicAuth()
+		user, pass, _ := r.BasicAuth()
 		pu, pp := hasher.digest(user), hasher.digest(pass)
 		rwUserOK := digestEqual(pu, rw.user)
 		rwPassOK := digestEqual(pp, rw.pass)
 		roUserOK := digestEqual(pu, roD.user)
 		roPassOK := digestEqual(pp, roD.pass)
-		isRW := rwUserOK && rwPassOK
+		isRW := creds.enabled() && rwUserOK && rwPassOK
 		isRO := ro.enabled() && roUserOK && roPassOK
-		if !ok || (!isRW && !isRO) {
-			w.Header().Set("WWW-Authenticate", `Basic realm="fosterstack-cache"`)
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		if !isRW && !isRO {
+			wrongLogin := creds.enabled() && r.Header.Get("Authorization") != ""
+			if wrongLogin || !anonymous(r.Method) {
+				w.Header().Set("WWW-Authenticate", `Basic realm="fosterstack-cache"`)
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			next.ServeHTTP(w, r)
 			return
 		}
 		if !isRW && r.Method != http.MethodGet && r.Method != http.MethodHead {
