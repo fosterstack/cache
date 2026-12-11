@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "artifact": "ghcr.io/fosterstack/cache-archive@sha256:8d353f1e858b72dde09456e41a204258e64d9bfb6211bfe80c67516c28996b2e",
+ "artifact": "ghcr.io/fosterstack/cache-archive@sha256:2d003798110bd5678444b92114a1ac395af9c2b179eeef11bf2e82c2afbe06df",
  "files": [
   {
    "name": "aarch64/APKINDEX.tar.gz",
-   "sha256": "fd52fb332f66f02683eb6319316a5fee82f6dc6bf5606e6acb30404281e33b12"
+   "sha256": "499196e2e2b6ecc37a2139bdb05adca69da12a044eeedca0e3ae6f3b55af799a"
   },
   {
    "name": "aarch64/bubblewrap-0.13.1-r0.apk",
@@ -285,6 +285,10 @@
   {
    "name": "aarch64/index/APKINDEX-3b6664f782adffeb4652076e331a71959edc9561b4bd7141a77c4d8cb3080235.tar.gz",
    "sha256": "3b6664f782adffeb4652076e331a71959edc9561b4bd7141a77c4d8cb3080235"
+  },
+  {
+   "name": "aarch64/index/APKINDEX-499196e2e2b6ecc37a2139bdb05adca69da12a044eeedca0e3ae6f3b55af799a.tar.gz",
+   "sha256": "499196e2e2b6ecc37a2139bdb05adca69da12a044eeedca0e3ae6f3b55af799a"
   },
   {
    "name": "aarch64/index/APKINDEX-4d5d417448765a726a1da3b6a308ef1ae6de82065aadb118a585b4230811b57b.tar.gz",
@@ -927,6 +931,10 @@
    "sha256": "e371eadf844bcfca6e3b9ef6afe9e753661f9c41ef04f95752a80ffb204c3d73"
   },
   {
+   "name": "aarch64/openssl-4.0-libcrypto-4.0.4-r2.apk",
+   "sha256": "44ac1af2a94ce8d1c1175a37fa212be9b83cdeac93fa66ead4f12a1743e624af"
+  },
+  {
    "name": "aarch64/openssl-4.0-libssl-4.0.3-r5.apk",
    "sha256": "ef4b3673bfb271b1683d52726f63901cd34b8fedb4cbd7f65fe42350dcf6a954"
   },
@@ -949,6 +957,10 @@
   {
    "name": "aarch64/openssl-4.0-libssl-4.0.4-r1.apk",
    "sha256": "b9a5dd064d059e624857741b4585bb23518bde6d704da3475d1069423879ddf3"
+  },
+  {
+   "name": "aarch64/openssl-4.0-libssl-4.0.4-r2.apk",
+   "sha256": "3cd228e59cd6b42c8e48131b80b2b930f88b749ae6173ce31212f30f362453c1"
   },
   {
    "name": "aarch64/openssl-provider-legacy-allowed-4.0.3-r0.apk",
@@ -1027,6 +1039,10 @@
    "sha256": "c0952e61400170d6e9925d70be7d3c5161b266ac942818a992f71d94078c8571"
   },
   {
+   "name": "aarch64/wolfi-openssl-cbom-1-r0.apk",
+   "sha256": "f8c708bf850c0ee90f6c4a3e72af35d80ad2620c358c202d4fc6635859907f30"
+  },
+  {
    "name": "aarch64/zlib-1.3.2.1_rc20260917-r0.apk",
    "sha256": "df6608a8fdb51af911941670c4c50988f42edb443860f3812eb19551d7fa2d47"
   },
@@ -1071,12 +1087,20 @@
    "sha256": "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"
   },
   {
+   "name": "go/go1.27.5.linux-amd64.tar.gz",
+   "sha256": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+  },
+  {
+   "name": "go/go1.27.5.linux-arm64.tar.gz",
+   "sha256": "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
+  },
+  {
    "name": "keys/wolfi-signing.rsa.pub",
    "sha256": "f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc"
   },
   {
    "name": "x86_64/APKINDEX.tar.gz",
-   "sha256": "9ec45776bb467a789f185b1e7d290d22fa425bfff4a31faf63c7c4da892fae3c"
+   "sha256": "5404ae943532247c1f79987102b3d84f9917a13c6c3e2714ffeb02c36bd5f6d5"
   },
   {
    "name": "x86_64/agetty-2.42.4-r3.apk",
@@ -1481,6 +1505,10 @@
   {
    "name": "x86_64/index/APKINDEX-4f6e11427ca301977079c324903b8239014ec1ca7a982613a878304e790154ba.tar.gz",
    "sha256": "4f6e11427ca301977079c324903b8239014ec1ca7a982613a878304e790154ba"
+  },
+  {
+   "name": "x86_64/index/APKINDEX-5404ae943532247c1f79987102b3d84f9917a13c6c3e2714ffeb02c36bd5f6d5.tar.gz",
+   "sha256": "5404ae943532247c1f79987102b3d84f9917a13c6c3e2714ffeb02c36bd5f6d5"
   },
   {
    "name": "x86_64/index/APKINDEX-7cc39c65816d02657e04efad3f5e752aab9aacd639c9cd409aa5a146fcc8d999.tar.gz",
@@ -2403,6 +2431,10 @@
    "sha256": "422989cc0a9c761175f9733d01d57b2183e2824c4a8c366b6c591dfc04c5d6dd"
   },
   {
+   "name": "x86_64/openssl-4.0-libcrypto-4.0.4-r2.apk",
+   "sha256": "a4c18bd5dafe6c4ac6bb2ef338b2945800da3a6c92122130204c259e2ce94b5f"
+  },
+  {
    "name": "x86_64/openssl-4.0-libssl-4.0.3-r5.apk",
    "sha256": "a4cced48135d5750cbc0238c8c7341ea8927ab33b5c657558b63cf3bc8214015"
   },
@@ -2425,6 +2457,10 @@
   {
    "name": "x86_64/openssl-4.0-libssl-4.0.4-r1.apk",
    "sha256": "be631ef5b5d2af678b9bfd21a1bd6650ca776afa7c693adfc4ea35f0016568cb"
+  },
+  {
+   "name": "x86_64/openssl-4.0-libssl-4.0.4-r2.apk",
+   "sha256": "c96f197a30278aa24b6c03ee11c09439e96046d09039ae653e93ecbdd5bc6df5"
   },
   {
    "name": "x86_64/openssl-provider-legacy-allowed-4.0.3-r0.apk",
@@ -2693,6 +2729,10 @@
   {
    "name": "x86_64/wolfi-baselayout-20230201-r31.apk",
    "sha256": "fd26a08c81e3aa25b95540ef12e1418e5d60efaa561ceee378e840eb52d980f6"
+  },
+  {
+   "name": "x86_64/wolfi-openssl-cbom-1-r0.apk",
+   "sha256": "805282ad70818669ca05f67ba12b3cde880025a940e6b3a07c43cfd20092c172"
   },
   {
    "name": "x86_64/xfsprogs-7.3.0-r1.apk",
