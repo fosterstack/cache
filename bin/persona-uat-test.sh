@@ -112,7 +112,7 @@
 #       The gradle/maven entrypoint models are the FAKE's (program first; the exact exit status and text of a real digest's failure cannot be checked offline).
 set -euo pipefail
 SEG_SHARDS=3
-# Each shard's pass count from a run of it (shard 1 passes 194 cases, shard 2 136, shard 3 393). The gate checks
+# Each shard's pass count from a run of it. The gate checks
 # them: a case skipped, run twice, moved out of its section or made by another shard fails the step. Adding or removing
 # a case changes a shard's number, the gate names it, and this line is updated with the case.
 SEG_CASES="194 136 398"
@@ -732,7 +732,8 @@ import json, os, socket, struct, sys, time
 D = "__DIR__"
 cfg = json.load(open(D + "/host.cfg"))
 # fail modes of LOAD_FAIL (value other than "1"): stderr text per mode, and a stdout line the driver must never use
-FAILS = {"multi": "FIRST-LINE-NOT-WANTED\n  LAST-LINE-WANTED: connection refused  \n\n", "long": "short\n" + "x" * 300 + "\n",
+FAILS = {"multi": "FIRST-LINE-NOT-WANTED\n  LAST-LINE-WANTED: connection refused  \n\n",
+         "long": "short\n" + "x" * 300 + "\n",
          "nonascii": "FIRST\nlast line caf\u00e9\n", "empty": ""}
 a = sys.argv[1:]
 def opt(n):
@@ -800,12 +801,14 @@ cat >"$work/skopeo.tmpl" <<'PY'
 # The recording `skopeo` of the job's PATH: `skopeo copy [--src-tls-verify=false] docker://REF
 # docker-archive:ARCHIVE:REPO:rc` writes the archive file (so `kind load` can find it) and logs the call (argv,
 # instant, whether the cluster was up, the archive's directory mode) to host.log; skopeo_fail (prints the registry
-# reference and the archive path on stdout and stderr, as the real one does; a FAILS mode name prints that stderr text and a different stdout line) and skopeo_hang are switched by host.cfg.
+# reference and the archive path on stdout and stderr, as the real one does; a FAILS mode name prints that stderr
+# text and a different stdout line) and skopeo_hang are switched by host.cfg.
 import json, os, sys, time
 D = "__DIR__"
 cfg = json.load(open(D + "/host.cfg"))
 # fail modes (host.cfg value other than "1"): stderr text per mode, and a stdout line the driver must never use
-FAILS = {"multi": "FIRST-LINE-NOT-WANTED\n  LAST-LINE-WANTED: connection refused  \n\n", "long": "short\n" + "x" * 300 + "\n",
+FAILS = {"multi": "FIRST-LINE-NOT-WANTED\n  LAST-LINE-WANTED: connection refused  \n\n",
+         "long": "short\n" + "x" * 300 + "\n",
          "nonascii": "FIRST\nlast line caf\u00e9\n", "empty": ""}
 a = sys.argv[1:]
 opts = [x for x in a[1:] if x.startswith("-")]
@@ -4661,23 +4664,27 @@ import sys
 sys.path.insert(0, sys.argv[2]); import kh
 assert len(kh.skopeo(sys.argv[1])) == 1 and kh.loads(sys.argv[1]) == []
 PY
-# rc mode: the reason of a failed load names the LAST non-empty line of the tool's stderr, stripped, cut to 200 characters, as `<tool text>: <line>`:
-# `skopeo copy of the image failed: <L>`, `kind load of the image failed: <L>`. Only stderr counts (the fakes print a different stdout line, never to appear);
-# of several stderr lines only the last appears; a last line that is not printable ASCII, or an empty stderr, leaves the bare text with no suffix. A timeout keeps
-# its own text. The reason stays one line of at most 500 characters right before the fail line (publiclog).
 X200=$(printf 'x%.0s' $(seq 200))
-for spec in skopeo:multi:"LAST-LINE-WANTED: connection refused" skopeo:long:"$X200" skopeo:nonascii: skopeo:empty: \
-            kind:multi:"LAST-LINE-WANTED: connection refused" kind:long:"$X200" kind:nonascii: kind:empty:; do
-  tool=${spec%%:*}; rest=${spec#*:}; mode=${rest%%:*}; line=${rest#*:}
+rc_reason_case() {
+  local tool=$1 mode=$2 line=$3 text want
   if [ "$tool" = skopeo ]; then SKOPEO_FAIL=$mode run rcreason$tool$mode '{}'; text="skopeo copy of the image failed"
   else LOAD_FAIL=$mode run rcreason$tool$mode '{}'; text="kind load of the image failed"; fi
   want="a tool container did not start or answer ($text${line:+: $line})"
   CASE="rc reason ($tool, $mode): the on-call reason is exactly '$want'"
   check test "$(reason_of rcreason$tool$mode on-call-engineer)" = "$want"
-  CASE="rc reason ($tool, $mode): the public log keeps its shape (one reason line of at most 500 characters right before the fail line)"; check publiclog rcreason$tool$mode "$RCP"
+  CASE="rc reason ($tool, $mode): the public log keeps its shape (one reason line of at most 500 characters)"
+  check publiclog rcreason$tool$mode "$RCP"
+}
+for tool in skopeo kind; do
+  rc_reason_case $tool multi "LAST-LINE-WANTED: connection refused"
+  rc_reason_case $tool long "$X200"
+  rc_reason_case $tool nonascii ""
+  rc_reason_case $tool empty ""
 done
 CASE="rc reason (rcskopeohang, rcloadhang): a timeout keeps its own reason text"
-check test "$(reason_of rcskopeohang on-call-engineer)" = "a tool container did not start or answer (loading the image into the cluster timed out)" -a "$(reason_of rcloadhang on-call-engineer)" = "a tool container did not start or answer (loading the image into the cluster timed out)"
+timeout_reason="a tool container did not start or answer (loading the image into the cluster timed out)"
+check test "$(reason_of rcskopeohang on-call-engineer)" = "$timeout_reason" \
+  -a "$(reason_of rcloadhang on-call-engineer)" = "$timeout_reason"
 CASE="rc (rcskopeohang, rcloadhang): a hung 'skopeo copy' or 'kind load' is bounded (the fakes hang 90s, \
 past the 60s run timeout): the run ends in under 45s"
 check python3 - "$work/rcskopeohang/runsecs" "$work/rcloadhang/runsecs" <<'PY'

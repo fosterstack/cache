@@ -836,9 +836,7 @@ def absolutize(tokens):
     return out
 
 
-def last_line(err):
-    """": <line>" from the LAST non-empty line of a tool's stderr, 200 characters at most, or "" when it is not
-    printable ASCII"""
+def stderr_suffix(err):
     lines = [l.strip() for l in err.split("\n") if l.strip()]
     line = lines[-1][:200] if lines else ""
     return ": " + line if line.isascii() and line.isprintable() and line else ""
@@ -889,7 +887,7 @@ class Cluster:
             for argv, what in ((copy, "skopeo copy of the image failed"), (load, "kind load of the image failed")):
                 p = host_run(argv, timeout=timeout)
                 if p.returncode != 0:
-                    raise RuntimeError(what + last_line(p.stderr))
+                    raise RuntimeError(what + stderr_suffix(p.stderr))
         except subprocess.TimeoutExpired:
             raise RuntimeError("loading the image into the cluster timed out")
 
