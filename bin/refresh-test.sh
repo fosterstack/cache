@@ -1754,6 +1754,11 @@ t "AC46" \
   "Go ahead: the line is go.mod's: for go 1.26.4 the newest stable 1.26 release is archived and 1.27.3 is not" \
   bash -c "test \"\$(cat '$work/rc')\" = 0 && test -f '$work/ar/go/go1.26.9.linux-amd64.tar.gz' && \
     test -f '$work/ar/go/go1.26.9.linux-arm64.tar.gz' && ! test -e '$work/ar/go/$N3a'"
+mkrepo; gorepo; printf 'module example.com/fixture\n\ngo 1.27.5 // note\n' >"$work/rp/go.mod"; glrun a
+t "AC46" \
+  "Go ahead: a trailing // comment on the go directive is ignored: for go 1.27.5 // note the newest stable 1.27 \
+release is archived (exit 0)" \
+  bash -c "test \"\$(cat '$work/rc')\" = 0 && test -f '$work/ar/go/$N3a' && test -f '$work/ar/go/$N3b'"
 # already archived and equal: not fetched again
 mkrepo
 cp "$work/gl-a/dl/$N3a" "$work/gl-a/dl/$N3b" "$work/ar/go/"

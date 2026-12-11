@@ -692,7 +692,8 @@ def go_pins():
 def go_ahead():
     """{file: sha256} of the linux tarballs of the newest stable release of go.mod's Go line, from go.dev's own list."""
     for ln in open(repo + "/go.mod"):
-        words = ln.split()
+        without_comment = ln.split("//")[0]
+        words = without_comment.split()
         if words[:1] == ["go"] and len(words) == 2:
             line = ".".join(words[1].split(".")[:2])
             break
