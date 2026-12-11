@@ -1205,6 +1205,12 @@ mappings:
   - ac: REQ-REFRESH-001-AC45
     evidence:
       - { type: shell-test, ref: "bin/create-hotfix-test.sh" }
+  - ac: REQ-REFRESH-001-AC46
+    evidence:
+      - { type: shell-test, ref: ".github/agent/tests/ci-workflow-test.sh" }
+  - ac: REQ-REFRESH-001-AC47
+    evidence:
+      - { type: shell-test, ref: ".github/agent/tests/ci-workflow-test.sh" }
   - ac: REQ-ARCHIVE-001-AC1
     evidence:
       - { type: shell-test, ref: "bin/archive-test.sh" }

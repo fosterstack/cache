@@ -3,6 +3,7 @@
 # concurrency expressions, the candidate's OSV and tag steps, build.sh's refusals, the two
 # test stages (which packages each runs, with which profile) and the two coverage gates.
 # It exists because a workflow that merely looks right can still lose a run, miss a package or pass a red gate.
+# proves: REQ-REFRESH-001-AC46, REQ-REFRESH-001-AC47
 # Needs bash and python3 with PyYAML.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../../.." && pwd)
