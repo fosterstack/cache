@@ -1033,9 +1033,34 @@ def check_gv_reports(d, base):   # CI reports govulncheck findings without faili
         fail("the govulncheck step's name does not say it does not block and where it does: %r" % s.get("name"))
     inst = find_step(steps, step_run("install-scanner.sh govulncheck"), "installing govulncheck")
     if "continue-on-error" in inst: fail("the install govulncheck step carries continue-on-error")
+    allowed = [s] + [s_ for s_ in job(d, "candidate")["steps"] if s_.get("name", "").startswith(SCAN_NAMES)]
     others = [s_.get("name") for j in d["jobs"].values() for s_ in j.get("steps") or []
-              if s_ is not s and "continue-on-error" in s_]
-    if others: fail("steps other than govulncheck carry continue-on-error: %s" % others)
+              if all(s_ is not a for a in allowed) and "continue-on-error" in s_]
+    if others: fail("steps other than govulncheck and the two scans carry continue-on-error: %s" % others)
+
+# the candidate's scans report and do not fail the job; the steps after them run whatever they find
+SCAN_NAMES = ("Grype scan every image tar and every release archive",
+              "OSV-Scanner every image tar and the Go modules")
+AFTER_SCANS = ("the -fips image refuses a TLS 1.2 handshake without EMS",
+               "the binaries run and the images hold no shell",
+               "push the candidate images to the private package", "create the candidate's git tag")
+def check_cand_scans(d, base):
+    steps = job(d, "candidate")["steps"]
+    for prefix in SCAN_NAMES:
+        found = [s_ for s_ in steps if s_.get("name", "").startswith(prefix)]
+        if len(found) != 1: fail("%d candidate steps are named %r..., want one" % (len(found), prefix))
+        s_ = found[0]
+        if s_.get("continue-on-error") is not True: fail("the step %r does not carry continue-on-error: true" % prefix)
+        if "does not block" not in s_["name"]: fail("the step name does not say it does not block: %r" % s_["name"])
+    osv = [s_ for s_ in steps if s_.get("name", "").startswith(SCAN_NAMES[1])][0]
+    if "if" in osv: fail("the OSV-Scanner step still has an if: %r" % osv["if"])
+    if "steps.grype" in yaml.safe_dump(d): fail("ci.yml still refers to steps.grype")
+    for name in AFTER_SCANS:
+        s_ = find_step(steps, lambda x, n=name: x.get("name") == n, "named %r" % name)
+        if "continue-on-error" in s_: fail("the step %r carries continue-on-error" % name)
+        left = str(s_.get("if", "")).replace("!startsWith(github.ref_name, 'dependabot/')", "")
+        if "steps." in left or "failure" in left or "success" in left:
+            fail("the step %r has an if that looks at the scans: %r" % (name, s_["if"]))
 
 def check_gv_blocks_release(d, base):   # Release's govulncheck still fails the build
     w = yaml.safe_load(open(base + "/.github/workflows/release.yml").read())
@@ -1054,7 +1079,7 @@ CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aems": check_a_ems,
           "r3": check_r3, "r2summary": check_r2_summary, "relsummary": check_release_summary, "r2tar": check_r2_tar,
           "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wclone": check_wolfi_clone,
           "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
-          "gvreports": check_gv_reports, "gvrelease": check_gv_blocks_release}
+          "gvreports": check_gv_reports, "candscans": check_cand_scans, "gvrelease": check_gv_blocks_release}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
     CHECKS[name](load(base), base)
@@ -1062,7 +1087,8 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar wshape wopen wclone wbranch r3tripwire r4names gvreports gvrelease; do
+for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar \
+         wshape wopen wclone wbranch r3tripwire r4names gvreports candscans gvrelease; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 
