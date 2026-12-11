@@ -42,6 +42,7 @@ KIND_NODE = KIND_NAME + "-control-plane"
 KIND_SERVER = "https://%s:6443" % KIND_NODE  # the persona reaches the kind API server by the node's name
 PERSONA_NS = "persona"
 JENKINS_ENV = "JAVA_OPTS=-Djenkins.install.runSetupWizard=false"
+ENDPOINT_ENV = "FSCACHE_ANONYMOUS_LEVEL=readwrite"
 URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>)\]]+")  # matches https://a.org/x, refuses a.org/x
 METRIC = "fscache_http_requests_total"
 DEFAULT_BUDGET = 400000
@@ -1493,7 +1494,7 @@ class Run:
         self.started.append(holder_cid)
         if not docker.running(holder_cid):
             raise RuntimeError("the persona's network holder is not running")
-        p.ep_cid = docker.start(self.a.image, (p.img_port, 8080), net=p.net, alias="endpoint")
+        p.ep_cid = docker.start(self.a.image, (p.img_port, 8080), env=ENDPOINT_ENV, net=p.net, alias="endpoint")
         p.image_cids.append(p.ep_cid)
         self.started.append(p.ep_cid)
         wait_ready(docker, p.ep_cid, "http://127.0.0.1:%d" % p.img_port, self.a.ready_timeout)

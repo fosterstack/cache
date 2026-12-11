@@ -130,7 +130,7 @@ func newObsEnvSampler(t *testing.T, so storesample.Options, opts ...obsOpt) *obs
 	smp.Start()
 	fs := &faultStore{Store: newTestCache(t)}
 	reg := prometheus.NewRegistry()
-	cfg := Config{Cache: fs, Metrics: metrics.New(reg), Registry: reg, Log: log, MaxBodyBytes: 1 << 20, Sampler: smp}
+	cfg := Config{AnonymousLevel: LevelReadWrite, Cache: fs, Metrics: metrics.New(reg), Registry: reg, Log: log, MaxBodyBytes: 1 << 20, Sampler: smp}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -565,7 +565,7 @@ func TestProbeFileIsNotAKeyNotCountedAndSweptAtStartup(t *testing.T) {
 	}, storesample.Options{})
 	smp.Start()
 	reg := prometheus.NewRegistry()
-	h := New(Config{Cache: c, Metrics: metrics.New(reg), Registry: reg, Sampler: smp})
+	h := New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: metrics.New(reg), Registry: reg, Sampler: smp})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 	if leftName == "" || !strings.HasPrefix(leftName, ".tmp-") {
@@ -631,7 +631,7 @@ func TestGaugesSeededAtStartupHealthyAndBroken(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(New(Config{Cache: c, Metrics: metrics.New(reg), Registry: reg, Sampler: smp}))
+	srv := httptest.NewServer(New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: metrics.New(reg), Registry: reg, Sampler: smp}))
 	defer srv.Close()
 	resp, _ := http.Get(srv.URL + "/metrics")
 	b, _ := io.ReadAll(resp.Body)
@@ -774,7 +774,7 @@ func TestStatuszHTMLShowsDataDirRow(t *testing.T) {
 }
 
 func TestAuthSurfaceUnchangedWithDiskSignals(t *testing.T) {
-	e := newObsEnv(t, func(c *Config) { c.Auth = Credentials{Username: "u", Password: "p"} })
+	e := newObsEnv(t, func(c *Config) { c.Auth, c.AnonymousLevel = Credentials{Username: "u", Password: "p"}, LevelNone })
 	if code, _ := e.get(t, "/statusz"); code != 401 {
 		t.Errorf("/statusz without credentials = %d; want 401", code)
 	}
@@ -830,7 +830,7 @@ func TestPutOfProbeLikeKeysLeavesTheProbeFileAlone(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(New(Config{Cache: c, Metrics: metrics.New(reg), Registry: reg}))
+	srv := httptest.NewServer(New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: metrics.New(reg), Registry: reg}))
 	defer srv.Close()
 	for _, key := range []string{".tmp-x", name, "a/" + name} {
 		req, _ := http.NewRequest(http.MethodPut, srv.URL+"/"+key, strings.NewReader("blob-"+key))

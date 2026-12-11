@@ -82,7 +82,7 @@ func gaugeValue(t *testing.T, g prometheus.Gauge) float64 {
 // makes withMetrics a passthrough, nil Registry defaults to the global
 // gatherer, and requests still get real answers.
 func TestNewWithNilMetricsRegistryAndLog(t *testing.T) {
-	h := New(Config{Cache: newTestCache(t)})
+	h := New(Config{AnonymousLevel: LevelReadWrite, Cache: newTestCache(t)})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 

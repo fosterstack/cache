@@ -78,7 +78,7 @@ var badAddrs = []string{"8080", "localhost", ":99999", ":abc", "a:b:c", "256.256
 func TestBadAddressRefusedAndDataDirNotCreated(t *testing.T) {
 	for _, addr := range badAddrs {
 		t.Run(addr, func(t *testing.T) {
-			clearEnv(t)
+			openEnv(t)
 			freshRegistry(t)
 			dir := filepath.Join(t.TempDir(), "never-created")
 			t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -100,7 +100,7 @@ func TestBadAddressRefusedAndDataDirNotCreated(t *testing.T) {
 // REQ-CFG-004-AC2: with an existing data directory, a refused start leaves
 // every file and directory exactly as found, and writes no marker.
 func TestBadAddressLeavesExistingDataDirIdentical(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := seedExistingDataDir(t)
 	before := snapshotTree(t, dir)
@@ -130,7 +130,7 @@ func TestInvalidConfigDoesNotCreateDataDir(t *testing.T) {
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
-			clearEnv(t)
+			openEnv(t)
 			freshRegistry(t)
 			dir := filepath.Join(t.TempDir(), "never-created")
 			t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -164,7 +164,7 @@ func TestTakenPortRefusedAndDataDirUnchanged(t *testing.T) {
 	addr := held.Addr().String()
 
 	t.Run("nonexistent", func(t *testing.T) {
-		clearEnv(t)
+		openEnv(t)
 		freshRegistry(t)
 		dir := filepath.Join(t.TempDir(), "never-created")
 		t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -178,7 +178,7 @@ func TestTakenPortRefusedAndDataDirUnchanged(t *testing.T) {
 		}
 	})
 	t.Run("existing", func(t *testing.T) {
-		clearEnv(t)
+		openEnv(t)
 		freshRegistry(t)
 		dir := seedExistingDataDir(t)
 		before := snapshotTree(t, dir)
@@ -196,7 +196,7 @@ func TestTakenPortRefusedAndDataDirUnchanged(t *testing.T) {
 // The listener is released when startup fails after the bind (a store
 // cannot open), so a failed start does not hold the port.
 func TestListenerReleasedWhenStoreOpenFails(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "blobs"), []byte("x"), 0o600); err != nil {
@@ -218,7 +218,7 @@ func TestListenerReleasedWhenStoreOpenFails(t *testing.T) {
 // A Serve failure after the bind surfaces as a serve error rather than
 // blocking forever (the branch ListenAndServe used to exercise).
 func TestServeFailureAfterBindIsReturned(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -233,7 +233,7 @@ func TestServeFailureAfterBindIsReturned(t *testing.T) {
 // Backlog R4: the startup line reports the address actually bound, so
 // FSCACHE_ADDR=127.0.0.1:0 shows the real port, not ":0".
 func TestStartupLineReportsBoundAddress(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -299,7 +299,7 @@ func (sl *servedListener) requireClosed(t *testing.T) {
 }
 
 func TestServeWaitsForServingGoroutineOnShutdown(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -317,7 +317,7 @@ func TestServeWaitsForServingGoroutineOnShutdown(t *testing.T) {
 // goroutine reaped before serve returns, so no listener or goroutine is
 // left behind.
 func TestServeWaitsForServingGoroutineWhenShutdownFails(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")

@@ -29,7 +29,7 @@ func TestGaugesEndAtTheStoreTotalsWhenUploadsOverlap(t *testing.T) {
 	_ = h
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
-	srv := httptest.NewServer(New(Config{Cache: c, Metrics: m, Registry: reg, MaxBodyBytes: 1 << 20}))
+	srv := httptest.NewServer(New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: m, Registry: reg, MaxBodyBytes: 1 << 20}))
 	defer srv.Close()
 
 	entered := make(chan struct{})
@@ -100,7 +100,7 @@ func TestPutDoesNotRefreshGaugesScrapeDoes(t *testing.T) {
 	_, c := newTestHandlerWithStore(t, Credentials{})
 	cs := &countingStore{Store: c}
 	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(New(Config{Cache: cs, Metrics: metrics.New(reg), Registry: reg, MaxBodyBytes: 1 << 20}))
+	srv := httptest.NewServer(New(Config{AnonymousLevel: LevelReadWrite, Cache: cs, Metrics: metrics.New(reg), Registry: reg, MaxBodyBytes: 1 << 20}))
 	defer srv.Close()
 	cs.totals.Store(0) // New seeded the gauges once
 	cs.counts.Store(0)
@@ -128,7 +128,7 @@ func newCountingServer(t *testing.T) (*httptest.Server, *countingStore) {
 	_, c := newTestHandlerWithStore(t, Credentials{})
 	cs := &countingStore{Store: c}
 	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(New(Config{Cache: cs, Metrics: metrics.New(reg), Registry: reg, MaxBodyBytes: 1 << 20}))
+	srv := httptest.NewServer(New(Config{AnonymousLevel: LevelReadWrite, Cache: cs, Metrics: metrics.New(reg), Registry: reg, MaxBodyBytes: 1 << 20}))
 	t.Cleanup(srv.Close)
 	return srv, cs
 }
