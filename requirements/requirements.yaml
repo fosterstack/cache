@@ -666,7 +666,7 @@ requirements:
       line at every start saying that uploads are refused because no login
       is set. At none, and at read with a login, it shall log neither. The
       startup line shall carry the level in an anonymous field.
-    source: [docs/logging.md, cmd/fscache/main.go run]
+    source: [docs/logging.md]
     tier: community
     introduced: v0.4.0
     confidence: documented
@@ -694,7 +694,7 @@ requirements:
       next start work: setting the login, or setting the level to read or
       readwrite. Nothing listens and nothing is created under the data
       directory.
-    source: [README.md configuration table "FSCACHE_USERNAME / FSCACHE_PASSWORD", cmd/fscache/main.go run]
+    source: [README.md configuration table "FSCACHE_USERNAME / FSCACHE_PASSWORD"]
     tier: community
     introduced: v0.4.0
     confidence: documented

@@ -266,7 +266,7 @@ The setting FSCACHE_ANONYMOUS_LEVEL (none, read or readwrite; default none) shal
 
 At level readwrite the server shall log one warning at every start, saying that anyone who can reach the server can read and overwrite the cache. At level read with no login configured it shall log one line at every start saying that uploads are refused because no login is set. At none, and at read with a login, it shall log neither. The startup line shall carry the level in an anonymous field.
 
-*Introduced v0.4.0 · tier community · confidence documented · source: docs/logging.md; cmd/fscache/main.go run*
+*Introduced v0.4.0 · tier community · confidence documented · source: docs/logging.md*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -277,7 +277,7 @@ At level readwrite the server shall log one warning at every start, saying that 
 
 The server shall refuse to start at level none (the default) when FSCACHE_USERNAME and FSCACHE_PASSWORD are not set, exiting non-zero with a message that names the two variables and the setting FSCACHE_ANONYMOUS_LEVEL, and that offers only changes that make the next start work: setting the login, or setting the level to read or readwrite. Nothing listens and nothing is created under the data directory.
 
-*Introduced v0.4.0 · tier community · confidence documented · source: README.md configuration table "FSCACHE_USERNAME / FSCACHE_PASSWORD"; cmd/fscache/main.go run*
+*Introduced v0.4.0 · tier community · confidence documented · source: README.md configuration table "FSCACHE_USERNAME / FSCACHE_PASSWORD"*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
