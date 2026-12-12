@@ -16,13 +16,13 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 
 | Metric | Value |
 |---|---|
-| Active requirements | 100 |
-| Acceptance criteria | 472 |
+| Active requirements | 101 |
+| Acceptance criteria | 478 |
 | Release-blocking ACs | 178 |
-| ACs with mapped evidence | 385 |
+| ACs with mapped evidence | 391 |
 | Release-blocking ACs with mapped evidence | 152 |
 | Confidence: claimed-unverified | 1 |
-| Confidence: documented | 53 |
+| Confidence: documented | 54 |
 | Confidence: implementation-only | 46 |
 
 ## Cache protocol
@@ -191,6 +191,21 @@ When both FSCACHE_TLS_CERT and FSCACHE_TLS_KEY name a PEM certificate file and i
 | REQ-TLS-001-AC7 | Given README.md, docs/kubernetes.md, docs/docker-deploy.md, docs/gradle.md; when they are read; then the README configuration table lists both variables, "required together", default unset. kubernetes.md no longer says "no certificate handling of its own" and shows both options (TLS in front, or the certificate in a Secret mounted read-only, with probes using scheme HTTPS). Each page says the files are read at startup only, so a rotation needs a restart | unit |  | approved | 2 item(s) |
 | REQ-TLS-001-AC8 | Given a starting server; when the startup log record ("fscache: starting") is emitted; then it carries tls = enabled or disabled beside auth and fips140. Other records (an unknown-variable warning, a reconcile warning) may come before it. This extends REQ-OBS-004-AC1, whose field list is additive ("contains") | component |  | approved | 1 item(s) |
 | REQ-TLS-001-AC9 | Given a server started with TLS; when a client offers only h2 by ALPN, and a client offers h2 and http/1.1; then no h2 connection is made; the first gets a failed ALPN negotiation (no h2), the second negotiates http/1.1, and requests behave as on the plain listener (the same header size bound, body limit and upload concurrency bound) | http-integration | yes | approved | 3 item(s) |
+
+### REQ-TLS-002 — Opt-in post-quantum key exchange only
+
+FSCACHE_TLS_POST_QUANTUM_ONLY is empty by default, and with it empty nothing changes for any client. When it is 1, the TLS listener shall accept TLS 1.3 only, and key exchange only by the hybrid groups X25519MLKEM768, SecP256r1MLKEM768 and SecP384r1MLKEM1024, in the production and the -fips image by the same code. A client that offers none of those groups, or offers only TLS 1.2, fails the handshake with Go's own alert and no message of ours. Any other non-empty value, and the value 1 without FSCACHE_TLS_CERT and FSCACHE_TLS_KEY, stop the server before it starts, with one plain message that names the variable. The startup line and the status page say whether it is on, in the words "post-quantum key exchange only".
+
+*Introduced v0.4.0 · tier community · confidence documented · source: cmd/fscache/main.go loadConfig and logStarting; internal/server/tls.go TLSConfig; internal/server/status.go*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-TLS-002-AC1 | Given the setting empty, and a TLS server with a P-256 certificate; when a client with Go's default groups connects, then a client offering only X25519 and P-256, then a client whose highest version is TLS 1.2; then all three complete a handshake; the connection's CurveID of the first is a hybrid group, and the second and third are not | unit |  | approved | 1 item(s) |
+| REQ-TLS-002-AC2 | Given the setting on, and a TLS server with a P-256 certificate; when a client with Go's default groups connects, then a client offering only X25519 and P-256, then a client whose highest version is TLS 1.2; then the first completes at TLS 1.3 with the CurveID X25519MLKEM768; the other two fail the handshake with a TLS alert from the server; and a client offering each of the other two hybrid groups alone completes with that group | unit |  | approved | 3 item(s) |
+| REQ-TLS-002-AC3 | Given the setting on, and a client that has completed one TLS 1.3 handshake and holds its session ticket; when it resumes the session, and a client offering only X25519 tries to resume the same ticket; then the first resumes at TLS 1.3 with a hybrid group; the second fails the handshake | unit |  | approved | 1 item(s) |
+| REQ-TLS-002-AC4 | Given the setting set to 1 with no certificate and no key, and the setting set to a value other than 1 or empty; when the server starts; then it exits non-zero before it creates or writes anything under FSCACHE_DATA_DIR; the first message names FSCACHE_TLS_POST_QUANTUM_ONLY and the two TLS variables, the second names the variable and the value and says 1 turns it on | unit |  | approved | 3 item(s) |
+| REQ-TLS-002-AC5 | Given a server started with the setting on, and one with it empty; when the startup record and /statusz (JSON and page) are read; then the startup record and the status carry tls_key_exchange = "post-quantum key exchange only" when on and "default" when off, and the page has a row "TLS key exchange" with the same text; FSCACHE_TLS_POST_QUANTUM_ONLY raises no unknown-variable warning | unit |  | approved | 4 item(s) |
+| REQ-TLS-002-AC6 | Given the -fips build under GODEBUG=fips140=only; when the cases of AC1 to AC3 run; then they give the same results, or the test run reports the exact error | unit |  | approved | 5 item(s) |
 
 ## Authentication
 

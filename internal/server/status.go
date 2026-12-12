@@ -26,13 +26,14 @@ import (
 // There is no settings editor and no purge button; purging is documented
 // as wiping the volume and restarting, which is declarative and auditable.
 type Status struct {
-	Version       string  `json:"version"`
-	Revision      string  `json:"revision,omitempty"`
-	Modified      bool    `json:"build_modified,omitempty"`
-	FIPS140       bool    `json:"fips140"`
-	FIPS140Note   string  `json:"fips140_note"`
-	UptimeSeconds float64 `json:"uptime_seconds"`
-	Uptime        string  `json:"uptime"`
+	Version        string  `json:"version"`
+	Revision       string  `json:"revision,omitempty"`
+	Modified       bool    `json:"build_modified,omitempty"`
+	FIPS140        bool    `json:"fips140"`
+	FIPS140Note    string  `json:"fips140_note"`
+	TLSKeyExchange string  `json:"tls_key_exchange"`
+	UptimeSeconds  float64 `json:"uptime_seconds"`
+	Uptime         string  `json:"uptime"`
 
 	StoreBytes   int64 `json:"store_bytes"`
 	MaxBytes     int64 `json:"max_bytes"`
@@ -65,20 +66,28 @@ func counterValue(c prometheus.Counter) float64 {
 	return m.GetCounter().GetValue()
 }
 
+func TLSKeyExchange(postQuantumOnly bool) string {
+	if postQuantumOnly {
+		return "post-quantum key exchange only"
+	}
+	return "default"
+}
+
 func (s *statusSource) snapshot() Status {
 	bi := buildinfo.Read()
 	up := time.Since(s.started)
 
 	st := Status{
-		Version:       bi.Version,
-		Revision:      bi.Revision,
-		Modified:      bi.Modified,
-		FIPS140:       bi.FIPS140,
-		FIPS140Note:   bi.FIPSNote(),
-		UptimeSeconds: up.Seconds(),
-		Uptime:        up.Round(time.Second).String(),
-		MaxBytes:      s.cfg.MaxBytes,
-		AuthEnabled:   s.cfg.Auth.enabled(),
+		Version:        bi.Version,
+		Revision:       bi.Revision,
+		Modified:       bi.Modified,
+		FIPS140:        bi.FIPS140,
+		FIPS140Note:    bi.FIPSNote(),
+		TLSKeyExchange: TLSKeyExchange(s.cfg.PostQuantumOnly),
+		UptimeSeconds:  up.Seconds(),
+		Uptime:         up.Round(time.Second).String(),
+		MaxBytes:       s.cfg.MaxBytes,
+		AuthEnabled:    s.cfg.Auth.enabled(),
 	}
 
 	st.PutErrors = map[string]float64{}
@@ -211,6 +220,7 @@ var statusTmpl = template.Must(template.New("status").Parse(pageHead + `
   <tr><th>Version</th><td>{{.Version}}{{if .Modified}} <span class="warn">(modified tree)</span>{{end}}</td></tr>
   {{if .Revision}}<tr><th>Commit</th><td class="mono">{{.Revision}}</td></tr>{{end}}
   <tr><th>FIPS 140-3</th><td>{{if .FIPS140}}<span class="ok">{{.FIPS140Note}}</span>{{else}}{{.FIPS140Note}}{{end}}</td></tr>
+  <tr><th>TLS key exchange</th><td>{{.TLSKeyExchange}}</td></tr>
   <tr><th>Uptime</th><td>{{.Uptime}}</td></tr>
   <tr><th>Cache size</th><td>{{.StoreHuman}} of {{.MaxHuman}}{{if .UsedPct}} ({{.UsedPct}}){{end}}</td></tr>
   <tr><th>Entries</th><td>{{.StoreEntries}}</td></tr>
@@ -233,6 +243,7 @@ point your build at this address; there is nothing to click here.</p>
 <table>
   <tr><th>Version</th><td>{{.Version}}</td></tr>
   <tr><th>FIPS 140-3</th><td>{{if .FIPS140}}<span class="ok">{{.FIPS140Note}}</span>{{else}}{{.FIPS140Note}}{{end}}</td></tr>
+  <tr><th>TLS key exchange</th><td>{{.TLSKeyExchange}}</td></tr>
   <tr><th>Uptime</th><td>{{.Uptime}}</td></tr>
 </table>
 <p class="sub">

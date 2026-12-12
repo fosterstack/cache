@@ -161,6 +161,7 @@ You configure the server with environment variables; it has no flags.
 | `FSCACHE_MAX_BODY_BYTES` | `1073741824` (1 GiB) | Max accepted blob size per `PUT` |
 | `FSCACHE_MAX_CONCURRENT_UPLOADS` | `32` (`0` disables the bound) | Max `PUT`s in flight; the request past the limit gets `429` with `Retry-After` and stores nothing |
 | `FSCACHE_TLS_CERT` / `FSCACHE_TLS_KEY` | unset (plain HTTP) | PEM certificate file (it may hold the chain) and its private key file, required together. When both are set the server serves HTTPS only, on `FSCACHE_ADDR`, with TLS 1.2 as the minimum version; HTTP/2 is not offered. Each file may be at most 1 MiB. The files are read only at startup: replace them, then restart |
+| `FSCACHE_TLS_POST_QUANTUM_ONLY` | unset (off) | `1` accepts only TLS 1.3 connections that use a hybrid post-quantum key exchange; needs `FSCACHE_TLS_CERT` / `FSCACHE_TLS_KEY`. See [Post-quantum key exchange only](docs/post-quantum.md) |
 
 The server ignores a variable that starts with `FSCACHE_` and isn't in this table. It logs one `WARN` line naming the variable (never its value), with a `did_you_mean` hint if the name is close to a real one, and starts anyway.
 
@@ -177,7 +178,7 @@ To report a vulnerability or read our security policies, see [SECURITY.md](SECUR
 - [Gradle setup](docs/gradle.md) · [Maven setup](docs/maven.md) · [Behind a company proxy](docs/client-proxy.md)
 - [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md)
 - [Install](docs/install.md) · [Docker](docs/docker-deploy.md) · [Kubernetes](docs/kubernetes.md) · [Disconnected networks](docs/offline-install.md) · [Upgrading](docs/upgrading.md)
-- [Verify a release](docs/verify-release.md) · [Using our VEX](docs/using-our-vex.md) · [FIPS 140-3](docs/fips.md) · [Scanning FosterStack in your compliance pipeline](docs/scanning.md)
+- [Verify a release](docs/verify-release.md) · [Using our VEX](docs/using-our-vex.md) · [FIPS 140-3](docs/fips.md) · [Post-quantum key exchange only](docs/post-quantum.md) · [Scanning FosterStack in your compliance pipeline](docs/scanning.md)
 - [What each requirement promises and the evidence for it](docs/quality/traceability.md)
 - [Patch releases](docs/patch-releases.md)
 - [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)
