@@ -201,6 +201,7 @@ def release_dir():
     # the entries file Sign keeps beside the record
     open(a + "/build-collection.rekor.json", "w").write("{}")
     for n in ("provenance.json", "provenance.rekor.json", "provenance.bundle.json"): open(os.path.join(a, n), "w").write("{}")      # Sign's three files (REQ-CHAIN-007-AC9, AC19)
+    open(a + "/signatures.rekor.json", "w").write("{}")      # the entries no other asset carries (REQ-CHAIN-007-AC23)
     return a
 def gate(label, mutate, word=None):
     a = release_dir(); mutate(a); rc, so, se = rungate("--dir", a)
