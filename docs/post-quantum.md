@@ -20,13 +20,18 @@ The setting works the same in the standard image and the `-fips` image
 ## Turn it on
 
 The setting needs HTTPS, so set it next to the certificate and key
-([HTTPS with Docker](docker-deploy.md#a-slightly-more-real-deployment-docker-compose)):
+([HTTPS with Docker](docker-deploy.md#a-slightly-more-real-deployment-docker-compose)).
+With Docker Compose, add it to the service's `environment` block:
 
-```sh
-FSCACHE_TLS_CERT=/etc/fscache/tls/tls.crt
-FSCACHE_TLS_KEY=/etc/fscache/tls/tls.key
-FSCACHE_TLS_POST_QUANTUM_ONLY=1
+```yaml
+    environment:
+      FSCACHE_TLS_CERT: /etc/fscache/tls/tls.crt
+      FSCACHE_TLS_KEY: /etc/fscache/tls/tls.key
+      FSCACHE_TLS_POST_QUANTUM_ONLY: "1"
 ```
+
+With `docker run`, add `-e FSCACHE_TLS_POST_QUANTUM_ONLY=1` next to the
+`-e` options for the certificate and key.
 
 Then recreate the container so it gets the new setting: with Docker Compose,
 run `docker compose up -d`; with `docker run`, remove the container and run it
