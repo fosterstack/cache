@@ -4312,7 +4312,7 @@ requirements:
       - id: REQ-REFRESH-001-AC12
         given: "lib/fips140/certified.txt is missing, empty, holds more than one module line, holds a value that is not vMAJOR.MINOR.PATCH-<8 hex>, names a module older than the lock, or names the same version with a different hash"
         when: "refresh.sh runs with --go-root"
-        then: "it fails closed (exit 2), naming the file, and changes nothing, except that a module older than the lock is kept: exit 0, no PR, and one line names both modules"
+        then: "it fails closed (exit 2), naming the file, and changes nothing, except that the lock is kept: exit 0, no PR, and one line names both modules"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC13
