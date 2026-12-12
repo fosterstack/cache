@@ -13,13 +13,13 @@ Releases carry Linux archives only. There is no macOS or Windows binary.
 | `linux/amd64` | `fscache_X.Y.Z_linux_amd64.tar.gz` | The usual CI runner |
 | `linux/arm64` | `fscache_X.Y.Z_linux_arm64.tar.gz` | AWS Graviton, Ampere, Raspberry Pi 4/5 |
 
-The FIPS build comes in the same two platforms as `fscache-fips_X.Y.Z_linux_amd64.tar.gz` and `fscache-fips_X.Y.Z_linux_arm64.tar.gz`. It is the same source, built with `GOFIPS140=v1.0.0` <!-- pinned: upstream -->, which selects Go's FIPS 140-3 validated cryptographic module (CMVP certificate #5247).
+The FIPS build comes in the same two platforms as `fscache-fips_X.Y.Z_linux_amd64.tar.gz` and `fscache-fips_X.Y.Z_linux_arm64.tar.gz`. It is the same source, built with `GOFIPS140=v1.26.0` <!-- pinned: upstream -->, which selects Go's FIPS 140-3 validated cryptographic module (CMVP certificate #5581).
 
 The FIPS build reports itself at startup, so you can see it rather than take it
 on trust:
 
 ```json
-{"msg":"fscache: starting","fips140":"active (Go validated module ..., CMVP cert #5247)", ...}
+{"msg":"fscache: starting","fips140":"active (Go validated module ..., CMVP cert #5581)", ...}
 ```
 
 Standard builds report `"fips140":"off"`.

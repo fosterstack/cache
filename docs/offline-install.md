@@ -159,10 +159,10 @@ Put a password of your own in place of `change-me`. The port is open to this mac
 
 ## FIPS build note
 
-The `-fips` variant is the same source as the standard build, built with Go's FIPS 140-3 cryptographic module (the `GOFIPS140=v1.0.0` <!-- pinned: upstream -->build setting). Everything above applies to it. It is built for `linux/amd64` and `linux/arm64` and is a free download like every other artifact.
+The `-fips` variant is the same source as the standard build, built with Go's FIPS 140-3 cryptographic module (the `GOFIPS140=v1.26.0` <!-- pinned: upstream -->build setting). Everything above applies to it. It is built for `linux/amd64` and `linux/arm64` and is a free download like every other artifact.
 
 It announces itself at startup, which helps in an air gap where you cannot check a registry afterward:
 
 ```json
-{"msg":"fscache: starting","fips140":"active (Go validated module ..., CMVP cert #5247)", ...}
+{"msg":"fscache: starting","fips140":"active (Go validated module ..., CMVP cert #5581)", ...}
 ```

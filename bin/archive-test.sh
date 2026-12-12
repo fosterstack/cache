@@ -31,7 +31,8 @@ case "$1" in
     hex=${d#sha256:}; mkdir -p "$STUB_REG"; rm -rf "${STUB_REG:?}/${hex:?}"; cp -R "${3#oci:}" "$STUB_REG/$hex"
     echo "Copying blob sha256:0 (skopeo prints progress on stdout)"
     printf '%s' "${STUB_PUSH_PRINT:-$d}" >"$2";;
-  docker://*)   # pull: copy docker://<repo>@<digest> oci:<layout>
+  --retry-times|docker://*)   # pull: copy [--retry-times N] docker://<repo>@<digest> oci:<layout>
+    [ "$1" = --retry-times ] && shift 2
     [ "${2#oci:}" != "$2" ] || exit 64
     hex=${1#*@sha256:}
     [ -d "$STUB_REG/$hex" ] || { echo "manifest unknown" >&2; exit 1; }
@@ -231,7 +232,8 @@ t AC3 "the committed build/archive.json, when present, is a valid pointer" bash 
 reset; run "$P_PUSH" --dir "$fx"; : >"$STUB_CALLS"; rm -rf "${work:?}/out1"
 run "$P_PULL" --pointer "$work/ptr.json" --out "$work/out1"
 t AC4 "pull of the committed digest exits 0 and the output directory holds exactly the pointer's files" bash -c "test '$(rc)' = 0 && test \"\$($LIB tree '$work/out1')\" = \"\$($LIB tree '$fx')\""
-t AC4 "pull calls skopeo once: skopeo copy docker://<repo>@<committed digest> oci:<tmp>/layout (by digest, never a tag), and no other skopeo command" bash -c "test \"\$(grep -c '^skopeo ' '$STUB_CALLS')\" -eq 1 && grep -Eq '^skopeo copy docker://$REPO@$DIGEST oci:[^ ]+/layout\$' '$STUB_CALLS'"
+t AC4 "pull calls skopeo once: skopeo copy --retry-times 3 docker://<repo>@<committed digest> oci:<tmp>/layout (by digest, never a tag), and no other skopeo command" bash -c "test \"\$(grep -c '^skopeo ' '$STUB_CALLS')\" -eq 1 && grep -Eq '^skopeo copy --retry-times 3 docker://$REPO@$DIGEST oci:[^ ]+/layout\$' '$STUB_CALLS'"
+t AC4 "the pull's skopeo call carries --retry-times 3 and no other option (no other flag, no retry delay, no count but 3)" bash -c "test \"\$(grep -c '^skopeo ' '$STUB_CALLS')\" -eq 1 && test \"\$(grep '^skopeo ' '$STUB_CALLS' | grep -o ' --*[A-Za-z][-A-Za-z]*' | tr -d '\\n')\" = ' --retry-times' && grep -Eq '^skopeo copy --retry-times 3 docker://' '$STUB_CALLS' && grep -v '^ *#' '$PULL' | grep -q '/usr/bin/skopeo copy --retry-times 3 \"docker://' && test \"\$(grep -v '^ *#' '$PULL' | grep -c -- '--retry-delay\\|--retry-times [^3]')\" -eq 0"
 rm -rf "${work:?}/out1"; reset; run "$P_PUSH" --dir "$fx"; : >"$STUB_CALLS"
 run "$P_PULL" --pointer "$work/ptr.json" --out "$work/out1" --digest "$DIGEST"
 t AC4 "--digest equal to the committed one is accepted" bash -c "test '$(rc)' = 0"
@@ -336,7 +338,7 @@ t AC7 "--pushed-digest that is not sha256:<64 hex> is refused (exit 2)" bash -c 
 reset; run "$P_PUSH" --dir "$fx"; PUSHED=$(cat "$work/o")
 t AC7 "the digest push printed is the one the pointer names (the flow the refresh job runs)" python3 -I -B "$P_VER" verify --pointer "$work/ptr.json" --dir "$fx" --pushed-digest "$PUSHED"
 
-t AC8 "archive-pull.sh and archive.py never name a skopeo write (anything but copy from docker:// to oci:)" bash -c "! grep -En 'skopeo +\"?(login|delete|sync|standalone-sign)' '$PULL' '$VER' && grep -q '/usr/bin/skopeo copy \"docker://' '$PULL'"
+t AC8 "archive-pull.sh and archive.py never name a skopeo write (anything but copy from docker:// to oci:)" bash -c "! grep -En 'skopeo +\"?(login|delete|sync|standalone-sign)' '$PULL' '$VER' && grep -q '/usr/bin/skopeo copy --retry-times 3 \"docker://' '$PULL'"
 t AC8 "archive-push.sh calls skopeo only as copy --digestfile, never crane" bash -c "grep -q '/usr/bin/skopeo copy --digestfile ' '$PUSH' && test \"\$(grep -v '^ *#' '$PUSH' | grep -c '/usr/bin/skopeo')\" -eq \"\$(grep -v '^ *#' '$PUSH' | grep -c '/usr/bin/skopeo copy --digestfile ')\" && ! grep -qi crane '$PUSH' '$PULL'"
 t AC8 "none of the three names sudo, unshare, melange, apko, docker or a network client (the pull runs before and outside the sealed call)" bash -c "! grep -Ewn 'sudo|unshare|melange|apko|docker|ssh|nc' '$PUSH' '$PULL' '$VER' | grep -Ev 'docker://|^[^:]*:[0-9]+:[[:space:]]*#'"
 t AC8 "none of the three names a token, password, secret, login or credential variable (the push uses the workflow's own credential, which skopeo finds itself)" bash -c "! grep -Eiwn 'token|password|secret|login|GITHUB_TOKEN|GH_TOKEN|DOCKER_CONFIG|insecure' '$PUSH' '$PULL' '$VER' | grep -Ev '^[^:]*:[0-9]+:[[:space:]]*#'"
@@ -474,10 +476,10 @@ mut half-pull-overwrites archive-pull.sh '[ ! -e "$out" ] && [ ! -L "$out" ]' 't
 mut half-pull-missing archive.py 'missing = sorted(set(want) - set(have))' 'missing = []' det_half
 mut pushed-digest-unchecked archive.py 'if pushed is not None and pushed != digest:' 'if False:' det_pushed
 for spec in "m-skopeo|archive-push.sh|$work/tools/skopeo copy --digestfile|skopeo copy --digestfile" \
-            "m-skopeo-q|archive-pull.sh|$work/tools/skopeo copy \"docker|sko'pe'o copy \"docker" \
+            "m-skopeo-q|archive-pull.sh|$work/tools/skopeo copy --retry-times 3 \"docker|sko'pe'o copy --retry-times 3 \"docker" \
             "m-mktemp|archive-pull.sh|$work/tools/mktemp -d|mktemp -d" \
             "m-rm|archive-push.sh|$work/tools/rm -rf \"\$tmp\"|rm -rf \"\$tmp\"" \
-            "m-nest|archive-pull.sh|$work/tools/skopeo copy \"docker|\"\$(true \$(printf x); skopeo copy)\" \"docker"; do
+            "m-nest|archive-pull.sh|$work/tools/skopeo copy --retry-times 3 \"docker|\"\$(true \$(printf x); skopeo copy)\" --retry-times 3 \"docker"; do
   IFS='|' read -r n f old new <<<"$spec"
   if ! mkcopy "$work/mt-$n" "$f" "$old" "$new" 2>"$work/mkerr"; then bad AC9 "tool mutant $n: $(tail -1 "$work/mkerr")"; continue; fi
   if cmp -s "$work/mt-$n/$f" "$CP/$f"; then bad AC9 "tool mutant $n equals the original"; continue; fi

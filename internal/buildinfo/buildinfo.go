@@ -61,10 +61,10 @@ func Read() Info {
 }
 
 // validatedModule reports whether the binary links the validated module. The
-// toolchain records it as "v1.0.0", optionally with a build hash
-// ("v1.0.0-c2097c7c"), so the version prefix is what counts.
+// toolchain records it as "v1.26.0", optionally with a build hash
+// ("v1.26.0-cd900eea"), so the version prefix is what counts.
 func (i Info) validatedModule() bool {
-	return i.FIPSModule == "v1.0.0" || strings.HasPrefix(i.FIPSModule, "v1.0.0-")
+	return i.FIPSModule == "v1.26.0" || strings.HasPrefix(i.FIPSModule, "v1.26.0-")
 }
 
 // FIPSNote renders the FIPS posture for the startup log and the status page.
@@ -74,13 +74,13 @@ func (i Info) validatedModule() bool {
 func (i Info) FIPSNote() string {
 	switch {
 	case i.FIPS140 && i.validatedModule():
-		return "active (Go validated module v1.0.0, CMVP cert #5247)"
+		return "active (Go validated module v1.26.0, CMVP cert #5581)"
 	case i.FIPS140 && i.FIPSModule == "":
 		return "active (fips140 mode forced at runtime; not the validated-module build)"
 	case i.FIPS140:
 		return "active (Go module " + i.FIPSModule + "; certificate status not asserted)"
 	case i.validatedModule():
-		return "off (validated module v1.0.0 linked, mode disabled at runtime)"
+		return "off (validated module v1.26.0 linked, mode disabled at runtime)"
 	default:
 		return "off"
 	}

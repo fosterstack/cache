@@ -85,7 +85,7 @@ jobs:
           overwrite: true   # a re-run of this run id uploads the same name again
 
       - name: full test suite, validated module, approved algorithms only
-        run: GOFIPS140=v1.0.0 GODEBUG=fips140=only go test -race -shuffle=on ./...
+        run: GOFIPS140=v1.26.0 GODEBUG=fips140=only go test -race -shuffle=on ./...
 
       - name: allowlist branch-scoping regressions
         run: bash bin/check-file-allowlist-test.sh
