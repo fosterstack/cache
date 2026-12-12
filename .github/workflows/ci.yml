@@ -280,8 +280,8 @@ jobs:
           set -euo pipefail
           version=$(bash .github/scripts/version.sh)
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
-          skopeo copy --all "oci:out/production" "docker://${PACKAGE}:${version}"
-          skopeo copy --all "oci:out/fips" "docker://${PACKAGE}:${version}-fips"
+          skopeo copy --all --preserve-digests "oci:out/production" "docker://${PACKAGE}:${version}"
+          skopeo copy --all --preserve-digests "oci:out/fips" "docker://${PACKAGE}:${version}-fips"
       # By the API, not a git push: a push is refused when develop has moved on and changed a workflow file.
       - name: create the candidate's git tag
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
