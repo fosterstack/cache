@@ -492,7 +492,7 @@ requirements:
       whether it is on, in the words "post-quantum key exchange only".
     source: [cmd/fscache/main.go loadConfig and logStarting, internal/server/tls.go TLSConfig, internal/server/status.go]
     tier: community
-    introduced: v0.4.0
+    introduced: v0.5.0
     confidence: documented
     acceptance_criteria:
       - id: REQ-TLS-002-AC1
@@ -4298,7 +4298,7 @@ requirements:
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC10
-        given: "Go's lib/fips140/certified.txt names the module the FIPS recipe already builds (GOFIPS140 proof value)"
+        given: "Go's lib/fips140/certified.txt names the module the FIPS recipe already builds (GOFIPS140 proof value), or an older one"
         when: "refresh.sh runs with --go-root"
         then: "it says the build is up to date and exits 0 with no pull request"
         verification: { method: unit, release_blocking: false }
@@ -4310,9 +4310,9 @@ requirements:
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC12
-        given: "lib/fips140/certified.txt is missing, empty, holds more than one module line, holds a value that is not vMAJOR.MINOR.PATCH-<8 hex>, names a module older than the lock, or names the same version with a different hash"
+        given: "lib/fips140/certified.txt is missing, empty, holds more than one module line, holds a value that is not vMAJOR.MINOR.PATCH-<8 hex>, or names the same version with a different hash"
         when: "refresh.sh runs with --go-root"
-        then: "it fails closed (exit 2), naming the file, and changes nothing, except that the lock is kept: exit 0, no PR, and one line names both modules"
+        then: "it fails closed (exit 2), naming the file, and changes nothing"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC13
