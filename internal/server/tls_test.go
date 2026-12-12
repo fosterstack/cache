@@ -79,7 +79,7 @@ func startTLSServer(t *testing.T, h http.Handler, cert tls.Certificate) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := NewHTTPServer(ln.Addr().String(), h, TLSConfig(cert))
+	srv := NewHTTPServer(ln.Addr().String(), h, TLSConfig(cert, false))
 	done := make(chan error, 1)
 	go func() { done <- srv.ServeTLS(ln, "", "") }()
 	t.Cleanup(func() {
@@ -237,7 +237,7 @@ const (
 
 // proves: REQ-TLS-001-AC2 — TLS 1.0, TLS 1.1, RSA key exchange and 3DES are refused; MinVersion is TLS 1.2, set explicitly, with Go's default suites
 func TestTLSRefusesOldVersionsAndWeakSuites(t *testing.T) {
-	cfg := TLSConfig(newTestCert(t, "cfg", false))
+	cfg := TLSConfig(newTestCert(t, "cfg", false), false)
 	if cfg.MinVersion != tls.VersionTLS12 {
 		t.Fatalf("MinVersion = %#x, want TLS 1.2 set explicitly", cfg.MinVersion)
 	}
@@ -339,7 +339,7 @@ func TestTLSFIPSModeNarrowsSuites(t *testing.T) {
 // proves: REQ-TLS-001-AC9 — with TLS on only HTTP/1.1 is negotiated: an h2-only ALPN offer fails, an h2 + http/1.1 offer gets http/1.1
 func TestTLSOffersOnlyHTTP11(t *testing.T) {
 	cert := newTestCert(t, "alpn", false)
-	cfg := TLSConfig(cert)
+	cfg := TLSConfig(cert, false)
 	if len(cfg.NextProtos) != 1 || cfg.NextProtos[0] != "http/1.1" {
 		t.Fatalf("NextProtos = %v, want [http/1.1]", cfg.NextProtos)
 	}
@@ -459,7 +459,7 @@ func TestTLSListenerHasPlainListenerBounds(t *testing.T) {
 		{name: "tls", tls: true, cert: cert, client: tlsClient},
 	}
 
-	plainSrv, tlsSrv := NewHTTPServer(":0", http.NewServeMux(), nil), NewHTTPServer(":0", http.NewServeMux(), TLSConfig(cert))
+	plainSrv, tlsSrv := NewHTTPServer(":0", http.NewServeMux(), nil), NewHTTPServer(":0", http.NewServeMux(), TLSConfig(cert, false))
 	if plainSrv.ReadHeaderTimeout != tlsSrv.ReadHeaderTimeout || plainSrv.ReadTimeout != tlsSrv.ReadTimeout ||
 		plainSrv.WriteTimeout != tlsSrv.WriteTimeout || plainSrv.IdleTimeout != tlsSrv.IdleTimeout ||
 		plainSrv.MaxHeaderBytes != tlsSrv.MaxHeaderBytes {

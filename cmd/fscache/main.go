@@ -45,6 +45,7 @@ type config struct {
 	maxConcurrentUploads int64
 	tlsCert              string
 	tlsKey               string
+	tlsPostQuantumOnly   bool
 	anonymousLevel       string
 }
 
@@ -106,6 +107,18 @@ func loadConfig() (config, error) {
 	if cfg.tlsKey != "" && cfg.tlsCert == "" {
 		return cfg, fmt.Errorf("FSCACHE_TLS_KEY=%q is set without FSCACHE_TLS_CERT: "+
 			"set both (HTTPS) or neither (plain HTTP)", cfg.tlsKey)
+	}
+	switch os.Getenv("FSCACHE_TLS_POST_QUANTUM_ONLY") {
+	case "":
+	case "1":
+		if cfg.tlsCert == "" {
+			return cfg, errors.New("FSCACHE_TLS_POST_QUANTUM_ONLY=1 needs HTTPS: " +
+				"set FSCACHE_TLS_CERT and FSCACHE_TLS_KEY for post-quantum key exchange only, or leave it empty")
+		}
+		cfg.tlsPostQuantumOnly = true
+	default:
+		return cfg, fmt.Errorf("FSCACHE_TLS_POST_QUANTUM_ONLY=%q is not valid: "+
+			"set it to 1 for post-quantum key exchange only, or leave it empty", os.Getenv("FSCACHE_TLS_POST_QUANTUM_ONLY"))
 	}
 	return cfg, nil
 }
@@ -253,6 +266,7 @@ var knownEnv = []string{
 	"FSCACHE_RO_PASSWORD",
 	"FSCACHE_TLS_CERT",
 	"FSCACHE_TLS_KEY",
+	"FSCACHE_TLS_POST_QUANTUM_ONLY",
 }
 
 // warnUnknownEnv logs one warning per environment variable that starts
@@ -465,6 +479,7 @@ func logStarting(log *slog.Logger, ln net.Listener, cfg config, tlsOn bool) {
 		"anonymous", cfg.anonymousLevel,
 		"tls", enabledOrDisabled(tlsOn),
 		"fips140", bi.FIPSNote(),
+		"tls_key_exchange", server.TLSKeyExchange(cfg.tlsPostQuantumOnly),
 	)
 }
 
@@ -492,7 +507,7 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 		if err != nil {
 			return err
 		}
-		tlsCfg = server.TLSConfig(cert)
+		tlsCfg = server.TLSConfig(cert, cfg.tlsPostQuantumOnly)
 	}
 	warnUnknownEnv(log, os.Environ())
 
@@ -590,6 +605,7 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 		Log:                  log,
 		Auth:                 server.Credentials{Username: cfg.username, Password: cfg.password},
 		ROAuth:               server.Credentials{Username: cfg.roUsername, Password: cfg.roPassword},
+		PostQuantumOnly:      cfg.tlsPostQuantumOnly,
 		AnonymousLevel:       cfg.anonymousLevel,
 		MaxBodyBytes:         cfg.maxBodyBytes,
 		MaxBytes:             cfg.maxBytes,

@@ -201,6 +201,35 @@ mappings:
       - { type: go-test, ref: "internal/server:TestTLSOffersOnlyHTTP11" }
       - { type: go-test, ref: "internal/server:TestTLSListenerHasPlainListenerBounds" }
       - { type: go-test, ref: "cmd/fscache:TestTLSServeOffersOnlyHTTP11" }
+  - ac: REQ-TLS-002-AC1
+    evidence:
+      - { type: go-test, ref: "internal/server:TestPostQuantumOffChangesNothingForAnyClient" }
+  - ac: REQ-TLS-002-AC2
+    evidence:
+      - { type: go-test, ref: "internal/server:TestPostQuantumOnAcceptsDefaultClientAndRefusesOthers" }
+      - { type: go-test, ref: "internal/server:TestPostQuantumOnEachHybridGroupAloneAndPureMLKEMRefused" }
+      - { type: go-test, ref: "internal/server:TestHybridGroupConstantsExistInThisGo" }
+  - ac: REQ-TLS-002-AC3
+    evidence:
+      - { type: go-test, ref: "internal/server:TestPostQuantumOnResumptionKeepsTheRules" }
+  - ac: REQ-TLS-002-AC4
+    evidence:
+      - { type: go-test, ref: "cmd/fscache:TestPostQuantumInvalidValueRefused" }
+      - { type: go-test, ref: "cmd/fscache:TestPostQuantumWithoutTLSRefused" }
+      - { type: go-test, ref: "cmd/fscache:TestPostQuantumAcceptedValues" }
+  - ac: REQ-TLS-002-AC5
+    evidence:
+      - { type: go-test, ref: "cmd/fscache:TestStartupRecordCarriesTLSKeyExchange" }
+      - { type: go-test, ref: "cmd/fscache:TestPostQuantumNameIsKnown" }
+      - { type: go-test, ref: "internal/server:TestStatusJSONSaysTLSKeyExchange" }
+      - { type: go-test, ref: "internal/server:TestStatusPageHasTLSKeyExchangeRow" }
+  - ac: REQ-TLS-002-AC6
+    evidence:
+      - { type: go-test, ref: "internal/server:TestPostQuantumOffChangesNothingForAnyClient" }
+      - { type: go-test, ref: "internal/server:TestPostQuantumOnAcceptsDefaultClientAndRefusesOthers" }
+      - { type: go-test, ref: "internal/server:TestPostQuantumOnEachHybridGroupAloneAndPureMLKEMRefused" }
+      - { type: go-test, ref: "internal/server:TestHybridGroupConstantsExistInThisGo" }
+      - { type: go-test, ref: "internal/server:TestPostQuantumOnResumptionKeepsTheRules" }
   - ac: REQ-CFG-002-AC2
     evidence:
       - { type: go-test, ref: "cmd/fscache:TestAnonymousLevelValues" }
