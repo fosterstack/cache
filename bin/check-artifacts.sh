@@ -126,7 +126,8 @@ last_output() { tail -n 3 "$1" | tr '\n' ' '; }
 # answers fails the check with its last output.
 start_server() {
   local log="$tmp/log-$1" pid
-  FSCACHE_ADDR=127.0.0.1:0 FSCACHE_DATA_DIR="$tmp/data-$1" GODEBUG="${4:-}" "$2" > "$log" 2>&1 &
+  FSCACHE_ADDR=127.0.0.1:0 FSCACHE_ANONYMOUS_LEVEL=readwrite FSCACHE_DATA_DIR="$tmp/data-$1" GODEBUG="${4:-}" \
+    "$2" > "$log" 2>&1 &
   pid=$!
   pids+=("$pid")
   port=$(bound_port "$pid" "$log") && healthy "$port" "$pid" ||
@@ -164,10 +165,6 @@ passed REQ-FIPS-001-AC1 "fscache-fips"
   fail "fips build posture is '$note_fips', want the validated-module line, exactly, with fips140 true"
 [ "$note_std" = "false|off|end" ] ||
   fail "standard build reports '$note_std', want fips140 false and the note off, exactly"
-case "$note_forced" in
-  *"validated module"*|*cert*)
-    fail "forced-standard build claims the validated module or a certificate: '$note_forced'" ;;
-esac
 [ "$note_forced" = "true|active (fips140 mode forced at runtime; not the validated-module build)|end" ] ||
   fail "forced-standard posture is '$note_forced', want the mode-forced line, exactly, with fips140 true"
 passed REQ-FIPS-002-AC1 "fscache-fips, fscache, fscache with GODEBUG=fips140=on"
@@ -202,7 +199,8 @@ for v in production fips; do
       -p 127.0.0.1::8080 localhost/fscache-fips-image > /dev/null || fail "the $v image did not start"
     auth=acc:accpw
   else
-    docker run --pull=never -d --name "$name" -p 127.0.0.1::8080 localhost/fscache-production-image > /dev/null ||
+    docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
+      localhost/fscache-production-image > /dev/null ||
       fail "the $v image did not start"
     auth=""
   fi

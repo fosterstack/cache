@@ -262,7 +262,14 @@ checks_case "ci (arm64) was skipped" "ci (arm64)" "ci (amd64) completed success"
 checks_case "a check named like ci (amd64) is not ci (amd64)" "ci (amd64)" \
   "ci (amd64) extra completed success" "ci (arm64) completed success"
 checks_case "other checks of the commit do not matter (only the two ci runs are asked for)" ok \
-  "ci (amd64) completed success" "ci (arm64) completed success" "lint completed failure"
+  "ci (amd64) completed success" "ci (arm64) completed success" "candidate completed success" "lint completed failure"
+checks_case "candidate is missing" "candidate" "ci (amd64) completed success" "ci (arm64) completed success"
+checks_case "candidate is skipped" "candidate" "ci (amd64) completed success" "ci (arm64) completed success" \
+  "candidate completed skipped"
+checks_case "candidate failed" "candidate" "ci (amd64) completed success" "ci (arm64) completed success" \
+  "candidate completed failure"
+checks_case "candidate is not completed (in_progress)" "candidate" "ci (amd64) completed success" \
+  "ci (arm64) completed success" "candidate in_progress null"
 
 # ---- AC8: the candidates in the private registry ----
 cand_case() { # cand_case NAME TAGSUFFIX "ERR text"|absent   (the refusal must name the candidate tag with its suffix)

@@ -60,11 +60,11 @@ environment:
       - libbrotlienc1=1.2.1-r4
       - libcom_err=1.47.4-r6
       - libcrypt1-2.44=2.44-r32
-      - libcurl-openssl4=8.23.0-r5
+      - libcurl-openssl4=8.24.0-r0
       - libexpat1=2.11.0-r0
       - libgcc=16.2.0-r5
       - libidn2=2.3.8-r13
-      - libldap-2.7=2.7.2-r1
+      - libldap-2.7=2.7.2-r2
       - libnghttp2-14=1.71.0-r2
       - libpcre2-8-0=10.49-r4
       - libpsl=0.23.3-r5
@@ -76,14 +76,15 @@ environment:
       - ncurses=6.6.20261205-r0
       - nghttp3=1.19.0-r1
       - ngtcp2=1.26.0-r1
-      - openssl-4.0-libcrypto=4.0.4-r0
-      - openssl-4.0-libssl=4.0.4-r0
+      - openssl-4.0-libcrypto=4.0.4-r2
+      - openssl-4.0-libssl=4.0.4-r2
       - openssl-provider-legacy-allowed=4.1.1-r0
       - readline=8.3-r4
       - sqlite-libs=3.55.0-r0
       - wget=1.25.0-r21
       - wolfi-baselayout=20230201-r31
-      - zlib=1.4-r0
+      - wolfi-openssl-cbom=1-r0
+      - zlib=1.4-r1
   environment:
     GOTOOLCHAIN: local
     GOFLAGS: -mod=vendor
@@ -94,15 +95,15 @@ pipeline:
   - uses: fetch
     if: ${{build.arch}} == 'x86_64'
     with:
-      uri: https://go.dev/dl/go1.27.4.linux-amd64.tar.gz
-      expected-sha256: 7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+      uri: https://go.dev/dl/go1.27.5.linux-amd64.tar.gz
+      expected-sha256: 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
       directory: /usr/local/go
       delete: true
   - uses: fetch
     if: ${{build.arch}} == 'aarch64'
     with:
-      uri: https://go.dev/dl/go1.27.4.linux-arm64.tar.gz
-      expected-sha256: 3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92
+      uri: https://go.dev/dl/go1.27.5.linux-arm64.tar.gz
+      expected-sha256: 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
       directory: /usr/local/go
       delete: true
   - runs: |

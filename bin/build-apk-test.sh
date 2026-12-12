@@ -305,7 +305,7 @@ gohex=$(python3 -c "import hashlib;print(hashlib.sha256(open('$fx/archive/go/go1
 sd "rule 12" "the cache dir held sha256:<hex of the amd64 tarball> when melange ran" "^ENV CACHE=.*sha256:$gohex" "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"
 sd "rule 15" "melange gets the archive repository (--repository-append) and the Wolfi key (--keyring-append)" "^melange build .*--repository-append $fx/envrepo .*--keyring-append $kr|^melange build .*--keyring-append $kr .*--repository-append $fx/envrepo" "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"   # pkg/cli/build.go:69-70
 sd "rule 22" "melange signs with the committed assembly key" '^melange build .*--signing-key [^ ]*build/keys/assembly\.rsa( |$)' "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"   # pkg/cli/build.go:55
-sn "rule 17" "melange is never given any other signing key" '--signing-key [^ ]*(release|signing\.rsa|melange\.rsa)' "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"
+sn "rule 17" "melange is never given any other signing key" '--signing-key ([^ ]*/)?[^ /]*(release|signing\.rsa|melange\.rsa)[^ /]*( |$)' "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"
 sd "rule 31" "melange gets --build-date from SOURCE_DATE_EPOCH ($SDE)" "^melange build .*--build-date $ISO" "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"   # build.go:47; SOURCE_DATE_EPOCH wins, build.go:279
 sd "rule 31" "melange also sees SOURCE_DATE_EPOCH in its environment after sudo's env reset" "^ENV SDE=$SDE" "${bae[@]}" "$BA" "${ba_args[@]}" --out "$(mo)"
 sd "rule 31" "second SOURCE_DATE_EPOCH value (0) gives --build-date 1970-01-01T00:00:00Z" '^melange build .*--build-date 1970-01-01T00:00:00Z' env SOURCE_DATE_EPOCH=0 FAKE_UNAME=x86_64 "$BA" "${ba_args[@]}" --out "$(mo)"
@@ -394,7 +394,7 @@ imc "rule 15" "manifest assertion: the apk environment alone holding the first p
 imc "rule 15" "manifest assertion: an empty manifest fails" fail empty
 imc "rule 15" "manifest assertion: a repeated key whose first copy holds the first pin with 0 appended fails (a later copy must not win)" fail repeated-key
 # post-build checks of the stamp and the FIPS record
-sf "rule 24" "a binary that says (devel) is refused before hand-off" 'says \(devel\)' env SOURCE_DATE_EPOCH=$SDE \
+sf "rule 24" "a binary that says (devel) is refused before hand-off" "main module version is '\(devel\)'" env SOURCE_DATE_EPOCH=$SDE \
   FAKE_UNAME=x86_64 STUB_BUILDINFO="$fx/sbom/devel.txt" "$BA" "${ba_args[@]}" --out "$(mo)"
 sf "rule 24" "a binary built from a dirty tree (vcs.modified=true) is refused" 'modified|dirty' env SOURCE_DATE_EPOCH=$SDE FAKE_UNAME=x86_64 STUB_BUILDINFO="$fx/sbom/dirty.txt" "$BA" "${ba_args[@]}" --out "$(mo)"
 # the EXIT trap cannot change the refusal's status: a cleanup (rm) that fails still leaves exit 1 (Oct 30 CI ruling)
@@ -533,7 +533,7 @@ class H(http.server.BaseHTTPRequestHandler):
         mode = open(mode_f).read().strip() or "ok"
         if mode.startswith(("flaky-", "always-")):   # KA-2 p4 g3: always-<code>: that status every time; flaky-<code>-<n>-<tag>: <n> POSTs get that status (drop: the connection is closed unanswered), then the entry
             kind_, code_ = mode.split("-")[:2]
-            if kind_ == "always": return self.reply(int(code_), {"code": int(code_), "message": "always"})
+            if kind_ == "always": return self.reply(int(code_), {"code": int(code_), "message": "always"}, [("Location", "http://127.0.0.1:%d/api/v1/log/entries" % srv.server_address[1])] if 300 <= int(code_) < 400 else [])
             flaky[mode] = flaky.get(mode, 0) + 1
             if flaky[mode] <= int(mode.split("-")[2]):
                 if code_ == "drop":
@@ -603,7 +603,10 @@ sig = subprocess.run([os.environ["STUB_OPENSSL"], "pkeyutl", "-sign", "-inkey", 
 if os.environ.get("STUB_FAKEKMS_GARBAGE"): sig = b"x" * 256
 open(opt["--out"], "xb").write(sig)
 if os.environ.get("STUB_FAKEKMS_NOBUNDLE"): sys.exit(0)
-item, hint = cv.kms_rekor_entry(opt["--signing-config"], opt["--public-key"], opt["--digest"], sig, cv.pinned_rekor_pem(opt["--signing-config"]))
+base, pem_bytes = cv.kms_rekor_config(opt["--signing-config"], opt["--public-key"])
+body = {"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": {"data": {"hash": {"algorithm": "sha256", "value": opt["--digest"]}},
+    "signature": {"content": base64.b64encode(sig).decode(), "publicKey": {"content": base64.b64encode(pem_bytes).decode()}}}}
+item = cv.kms_rekor_entry(base, cv.pinned_rekor_pem(opt["--signing-config"]), "hashedrekord", body, lambda item: cv.rekor_entry_check(item, opt["--digest"], sig, pem_bytes), "signature")
 def body_with(change):
     b = json.loads(base64.b64decode(item["canonicalizedBody"])); change(b["spec"]); return base64.b64encode(json.dumps(b).encode()).decode()
 e = os.environ
@@ -786,7 +789,7 @@ python3 - "$work/mutroot1/bin/chain-verify.py" "$work/mutroot2/bin/chain-verify.
 import sys
 a, b = sys.argv[1:3]
 t = open(a).read(); n = t.replace("def rekor_set_check(item, rekor_pem):\n", "def rekor_set_check(item, rekor_pem):\n    return None\n\n\ndef _rekor_set_check_unused(item, rekor_pem):\n", 1); assert n != t; open(a, "w").write(n)
-t = open(b).read(); old = '    why = rekor_entry_check(item, digest_hex, sig, pem_bytes)\n    if why:\n        kms_refuse("Rekor\'s answer is not the entry of this signature: " + why)\n'
+t = open(b).read(); old = '    why = entry_why(item)\n    if why:\n        refuse("kms-sign", "Rekor\'s answer is not the entry of this %s: %s" % (what, why))\n'
 n = t.replace(old, "    pass\n", 1); assert n != t; open(b, "w").write(n)
 P
 KD=$(kdig f3mut1); echo badset >"$work/rekor.mode"; KS_CV="$work/mutroot1/bin/chain-verify.py" ks f3mut1 --out "$work/ks/f3mut1.sig" --bundle "$work/ks/f3mut1.bundle" "${ksfull[@]}"; f3m1=$(rc); echo ok >"$work/rekor.mode"
@@ -808,16 +811,16 @@ ksmut() { # <mutroot> <rekor mode> <name>: a seed signing by the real verifier, 
   local m=$1 mode=$2 n=$3; KD=$(kdig "$n"); rm -f "$work/ks/$n".*; echo "$mode" >"$work/rekor.mode"
   ks "$n-seed" --out "$work/ks/$n-seed.sig" --bundle "$work/ks/$n-seed.bundle" "${ksfull[@]}"; : >"$work/rekor.log"
   KS_CV="$work/$m/bin/chain-verify.py" ks "$n" --out "$work/ks/$n.sig" --bundle "$work/ks/$n.bundle" "${ksfull[@]}"; MR=$(rc); echo ok >"$work/rekor.mode"; }
-mkslice() { # <name>: the copy whose rekor_get_existing GETs the Location text itself (everything between 'rest = None' and 'url = base + pre + rest' replaced by 'url = location')
+mkslice() { # <name>: the copy whose rekor_get_existing GETs the Location text itself (everything between 'rest = None' and the Request built from base + pre + rest replaced by a Request built from the location)
   rm -rf "$work/$1"; mkdir -p "$work/$1/.github"; cp -R "$root/bin" "$work/$1/bin"; cp -R "$root/.github/policy" "$work/$1/.github/policy"
   python3 - "$work/$1/bin/chain-verify.py" <<'P' || return 1
 import sys
 f = sys.argv[1]
 t = open(f).read()
-end = "    url = base + pre + rest\n"
+end = '    request = urllib.request.Request(base + pre + rest, method="GET", headers={"Accept": "application/json"})\n'
 a, b = t.index("    rest = None\n"), t.index(end)
 assert 0 < a < b and t.count(end) == 1
-open(f, "w").write(t[:a] + "    url = location\n" + t[b + len(end):])
+open(f, "w").write(t[:a] + '    request = urllib.request.Request(location, method="GET", headers={"Accept": "application/json"})\n' + t[b + len(end):])
 P
 }
 runmut() { # <name> <rekor mode>: MK=1 when the mutated copy was made (else the case below is red), then the seed-and-retry through it
@@ -1005,6 +1008,11 @@ for kind in hashedrekord dsse; do
   rfail "KA-2 p4 3e ($kind): 503 on every try -> after the waits 1, 2, 4, 8, 16, 32 (seven POSTs) a refusal that names Rekor, exit 1, no files, KMS Sign called once" $kind always-503 7 1 2 4 8 16 32
   rfail "KA-2 p4 3e ($kind): a 400 answer fails at once: no wait, one POST, a refusal that names Rekor" $kind always-400 1
   rfail "KA-2 p4 3e ($kind): a 403 answer fails at once: no wait, one POST, a refusal that names Rekor" $kind always-403 1
+  rfail "KA-2 p4 3e ($kind): a 404 answer fails at once: no wait, one POST, a refusal that names Rekor" $kind always-404 1
+  rfail "KA-2 p4 3e ($kind): a 302 answer with a Location on the pinned origin fails at once: no redirect is followed, no wait, one POST, a refusal that names Rekor" $kind always-302 1
+  rfail "KA-2 p4 3e ($kind): 429 on every try -> after the waits 1, 2, 4, 8, 16, 32 (seven POSTs) a refusal that names Rekor" $kind always-429 7 1 2 4 8 16 32
+  rfail "KA-2 p4 3e ($kind): a dropped connection on every try -> after the waits 1, 2, 4, 8, 16, 32 (seven POSTs) a refusal that names Rekor" $kind flaky-drop-99-$kind 7 1 2 4 8 16 32
+  rok "KA-2 p4 3e ($kind): six 503 answers then the entry on the seventh try -> exit 0 after the waits 1, 2, 4, 8, 16, 32" $kind flaky-503-6-$kind 1 2 4 8 16 32
 done
 # ---- KA-2 p4 key compare (ruled 2026-11-03T04:56:20Z, amended 05:07:48Z): kms-sign compares its required --public-key file (the key the Rekor entry carries; there is no --key) and, right after get-public-key and BEFORE the KMS Sign call and any Rekor POST, compares the DER SubjectPublicKeyInfo of the KMS key (the
 # PublicKey of that answer) with the DER of the file (openssl pkey -pubin -outform DER, never the PEM text). A key that differs, is missing or is unreadable is exit 1 with ONE line naming the file and "does not match the KMS key": no Sign, no POST, no
@@ -2608,9 +2616,9 @@ STEPS = [
     ("proxy", {}, {"all_proxy": "x"}, None, PROXY % "all_proxy"),
     ("repo", dict(repo=None), {}, None, NOREPO),
     ("keyring", dict(keyring=T + "/nokey"), {}, None, "--keyring file not found: %s/nokey" % T),
-    ("go-archive", dict(go_archive=None), {}, None, "--go-archive DIR is required"),
     ("melange-lock", dict(melange_lock=T + "/nolock"), {}, None, "--melange-lock file not found: %s/nolock" % T),
     ("out", dict(out=None), {}, None, "--out DIR is required"),
+    ("go-archive", dict(go_archive=None), {}, None, "--go-archive DIR is required"),
     ("vendor", dict(source_dir=bare), {}, None, "%s/vendor is missing: the build uses only vendored Go code" % bare),
     ("git", dict(source_dir=nogit), {}, None, "%s has no .git: the binary's stamp would say (devel)" % nogit),
 ]
@@ -2841,13 +2849,14 @@ buildinfo("a stamped, clean binary", BI, "0.3.0")
 buildinfo("a module line with a hash field", BI.replace("v0.3.0\n", "v0.3.0\th1:abc=\n"), "0.3.0")
 buildinfo("a release candidate", BI.replace("v0.3.0", "v0.3.0-rc1"), "0.3.0-rc1")
 buildinfo("the snapshot version", BI.replace("v0.3.0", "v0.0.0-rc.1"), "0.0.0-rc.1")
-DEVEL = "the binary says (devel): the source was not stamped"
-buildinfo("(devel) as the module version", BI.replace("v0.3.0", "(devel)"), "0.3.0", 1, DEVEL)
-buildinfo("(devel) on any other line", BI + "\tdep\tx\t(devel)\n", "0.3.0", 1, DEVEL)
-buildinfo("vcs.modified=true", BI.replace("modified=false", "modified=true"), "0.3.0", 1,
-          "the binary was built from a modified (dirty) tree (vcs.modified=true)")
-buildinfo("(devel) is judged before vcs.modified", BI.replace("v0.3.0", "(devel)").replace("false", "true"),
-          "0.3.0", 1, DEVEL)
+MODMSG = ("the binary's build lines must hold vcs.modified=false exactly once: a clean tree is recorded, "
+          "not assumed")
+buildinfo("(devel) as the module version", BI.replace("v0.3.0", "(devel)"), "0.3.0", 1, MAINVER % ("(devel)", "0.3.0"))
+buildinfo("(devel) on a dep line of a stamped, clean binary", BI + "\tdep\tx\t(devel)\n", "0.3.0")
+buildinfo("(devel) on a later mod line of a stamped, clean binary", BI + "\tmod\tx\t(devel)\n", "0.3.0")
+buildinfo("vcs.modified=true", BI.replace("modified=false", "modified=true"), "0.3.0", 1, MODMSG)
+buildinfo("vcs.modified is judged before the main module version",
+          BI.replace("v0.3.0", "(devel)").replace("false", "true"), "0.3.0", 1, MODMSG)
 buildinfo("another module version", BI.replace("v0.3.0", "v0.3.1"), "0.3.0", 1, MAINVER % ("v0.3.1", "0.3.0"))
 buildinfo("a pseudo-version", BI.replace("v0.3.0", "v0.3.1-0.20260101000000-abcdef123456"), "0.3.0", 1,
           MAINVER % ("v0.3.1-0.20260101000000-abcdef123456", "0.3.0"))

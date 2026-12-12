@@ -33,7 +33,7 @@ func newTestHandlerWithStore(t *testing.T, auth Credentials) (http.Handler, *cac
 	})
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
-	return New(Config{Cache: c, Metrics: m, Registry: reg, Auth: auth, MaxBodyBytes: 1 << 20}), c
+	return New(Config{Cache: c, Metrics: m, Registry: reg, Auth: auth, AnonymousLevel: levelFor(auth), MaxBodyBytes: 1 << 20}), c
 }
 
 // noRedirectClient never follows redirects, so a 3xx is observed directly.

@@ -1,0 +1,10 @@
+ENETUNREACH
+network is unreachable
+dial tcp
+no such host
+no route to host
+connection refused
+network request blocked
+name resolution
+Name or service not known
+could not resolve host

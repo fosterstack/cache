@@ -22,15 +22,13 @@ def usage():
 
 
 def pinned_env():
-    """(the environment of the tool, the search path it gets)."""
     # why: no Go setting of the caller (GOOS, GOFLAGS, GOENV...) may change what is scanned
     keep = ("HOME", "TMPDIR", "LANG", "LC_ALL", "TERM", "USER", "SSL_CERT_FILE", "SSL_CERT_DIR")
     tool_env = {k: v for k, v in os.environ.items() if k in keep and v}
     tool_env.update({"GOFLAGS": "-mod=vendor", "GOTOOLCHAIN": "local", "GOPROXY": "off", "GOWORK": "off",
                      "GOENV": "off", "GOPACKAGESDRIVER": "off"})
-    search = os.environ.get("PATH", "")
-    tool_env["PATH"] = search
-    return tool_env, search
+    tool_env["PATH"] = os.environ.get("PATH", "")
+    return tool_env
 
 
 def messages(raw):
@@ -92,9 +90,9 @@ def recipe_facts():
     return pkg_a, cgo_a, fips_b
 
 
-def refuse_ignore(tool_env, search):
+def refuse_ignore(tool_env):
     """A go.mod `ignore` directive hides packages from `./...`: refuse it, naming the paths."""
-    gocmd = shutil.which("go", path=search)
+    gocmd = shutil.which("go", path=tool_env["PATH"])
     if not gocmd:
         fail("Go is not on the search path: go.mod cannot be read for an ignore directive, so nothing is "
              "scanned")
@@ -158,8 +156,8 @@ def main(argv):
     if listed != ["govulncheck"]:
         fail('%s does not list exactly ["govulncheck"] as source_scanners: no other source scanner runs and none is '
              'skipped' % lst)
-    tool_env, search = pinned_env()
-    tool = shutil.which("govulncheck", path=search)
+    tool_env = pinned_env()
+    tool = shutil.which("govulncheck", path=tool_env["PATH"])
     if not tool:
         fail("govulncheck is listed but not installed (the pinned installer builds it from tools/govulncheck)")
     if not os.path.isfile("go.mod"):
@@ -170,7 +168,7 @@ def main(argv):
     dest = os.path.join(out, "govulncheck.json")
     if os.path.lexists(dest):
         fail("%s exists already: a result file is never overwritten" % dest)
-    refuse_ignore(tool_env, search)
+    refuse_ignore(tool_env)
     pkg, cgo, gofips = recipe_facts()
     ver = subprocess.run([tool, "-version"], env=tool_env, capture_output=True, text=True)
     version = next((l[len("Scanner: "):] for l in ver.stdout.splitlines() if l.startswith("Scanner: ")), "")

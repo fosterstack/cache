@@ -6,7 +6,7 @@
  "github.com/prometheus/client_model@v0.6.3": "Apache-2.0",
  "github.com/prometheus/common@v0.72.0": "Apache-2.0",
  "github.com/prometheus/procfs@v0.22.0": "Apache-2.0",
- "go.etcd.io/bbolt@v1.5.0": "MIT",
+ "go.etcd.io/bbolt@v1.5.1": "MIT",
  "golang.org/x/sys@v0.48.0": "BSD-3-Clause",
  "google.golang.org/protobuf@v1.36.12": "BSD-3-Clause"
 }

@@ -209,15 +209,8 @@ done
 [ -n "$method" ] || { [ "$post" = 1 ] && method=POST || method=GET; }
 echo "$method $path | $ARGS_ALL" >> "$GH_LOG"
 if [ "$method" = POST ]; then
-  case "$GH_MODE" in
-    ok) echo '{"ref": "refs/tags/x"}'; exit 0 ;;
-    same|other)
-      echo '{"message": "Reference already exists", "status": "422"}'
-      echo "gh: Reference already exists (HTTP 422)" >&2; exit 1 ;;
-    *)
-      echo '{"message": "Resource not accessible by integration", "status": "403"}'
-      echo "gh: Resource not accessible by integration (HTTP 403)" >&2; exit 1 ;;
-  esac
+  [ "$GH_MODE" != ok ] || { echo '{"ref": "refs/tags/x"}'; exit 0; }
+  echo "gh: $GH_ERR (HTTP 422)" >&2; exit 1
 fi
 case "$path" in
   */git/ref/heads/*)
@@ -253,7 +246,7 @@ def tag_runner(base, step, cand):   # go(mode) runs the tag step against the sta
     def go(mode):
         log = base + "/log"; open(log, "w").close()
         env = {"PATH": bindir + ":" + os.environ.get("PATH", "/usr/bin:/bin"), "HOME": base, "GH_LOG": log,
-               "GH_MODE": mode, "GH_VER": TAG_VER, "GITHUB_ACTIONS": "true",
+               "GH_MODE": mode, "GH_VER": TAG_VER, "GH_ERR": TAG_ERR, "GITHUB_ACTIONS": "true",
                "GITHUB_REPOSITORY": "fosterstack/cache", "GITHUB_SHA": TAG_SHA,
                "GITHUB_REF_NAME": "feature/x", "GITHUB_WORKSPACE": repo}
         for k, v in list((cand.get("env") or {}).items()) + list((step.get("env") or {}).items()):
@@ -263,45 +256,49 @@ def tag_runner(base, step, cand):   # go(mode) runs the tag step against the sta
         return r.returncode, [l for l in open(log).read().splitlines() if l.strip()], (r.stdout + r.stderr)[-600:]
     return go
 
+TAG_ERR = "zz-refused-for-reasons-zz"   # the create's error text: no case depends on its wording
 def tag_behaviour(step, cand):
-    """Run the tag step against a stand-in `gh` in a scratch repository whose HEAD is not $GITHUB_SHA: a working POST
-    passes; "already exists" passes only at the run's commit; another refusal passes only when the branch moved on."""
+    """Run the tag step against a stand-in `gh` in a scratch repository whose HEAD is not $GITHUB_SHA. Only a create is
+    ever sent: a working create passes; a refused one passes when the tag is already at the run's commit, or when the
+    tag is missing and the branch moved past the run's commit; any other refusal fails with the create's error text."""
     base = tempfile.mkdtemp(prefix="ciw-tag.")
     try:
         go = tag_runner(base, step, cand)
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=base + "/repo", capture_output=True, text=True,
                               check=True).stdout.strip()
         rc, log, out = go("ok")
-        if rc != 0: fail("the tag step fails when the POST works (exit %d): %s" % (rc, out.strip()[:160]))
+        if rc != 0: fail("the tag step fails when the create works (exit %d): %s" % (rc, out.strip()[:160]))
         posts = [l for l in log if l.startswith("POST ")]
-        if len(posts) != 1: fail("the tag step sent %d POST requests, want one: %s" % (len(posts), log))
+        if len(posts) != 1: fail("the tag step sent %d create requests, want one: %s" % (len(posts), log))
         want = "repos/fosterstack/cache/git/refs"
-        if posts[0].split(" ")[1] != want: fail("the tag POST went to %r, want %s" % (posts[0].split(" ")[1], want))
+        if posts[0].split(" ")[1] != want: fail("the tag create went to %r, want %s" % (posts[0].split(" ")[1], want))
         if not re.search(r"refs/tags/%s(?![\w.-])" % re.escape(TAG_VER), posts[0]) or "refs/tags/v" in posts[0]:
-            fail("the tag POST does not name refs/tags/%s (no leading v): %s" % (TAG_VER, posts[0]))
-        if TAG_SHA not in posts[0]: fail("the tag POST does not send the run's sha $GITHUB_SHA: %s" % posts[0])
-        if head in posts[0]: fail("the tag POST sends HEAD of the checkout, not the run's commit: %s" % posts[0])
-        rc, log, out = go("same")
-        if rc != 0:
-            fail("the tag step fails when the ref already exists at the run's commit (exit %d): %s"
-                 % (rc, out.strip()[:160]))
-        rc, log, out = go("other")
-        if rc == 0: fail("the tag step passes when the ref already exists at another commit")
-        rc, log, out = go("refused")   # refused (403) and the branch tip is still the run's commit
-        if rc == 0:
-            fail("the tag step passes when the POST is refused for another reason (403) and the branch tip is "
-                 "still $GITHUB_SHA")
-        rc, log, out = go("unreadable")   # refused (403) and the tip cannot be read
-        if rc == 0: fail("the tag step passes when the POST is refused (403) and the branch tip cannot be read")
-        rc, log, out = go("moved")   # refused (403) and the branch moved past the run's commit: superseded
-        if rc != 0:
-            fail("the tag step fails when the POST is refused (403) and the branch tip is no longer $GITHUB_SHA "
-                 "(exit %d): %s" % (rc, out.strip()[:160]))
+            fail("the tag create does not name refs/tags/%s (no leading v): %s" % (TAG_VER, posts[0]))
+        if TAG_SHA not in posts[0]: fail("the tag create does not send the run's sha $GITHUB_SHA: %s" % posts[0])
+        if head in posts[0]: fail("the tag create sends HEAD of the checkout, not the run's commit: %s" % posts[0])
+        for mode, want_ok, what in (
+                ("same", True, "the create is refused and the tag exists at the run's commit"),
+                ("other", False, "the create is refused, the tag exists at another commit and the branch tip is still "
+                                 "$GITHUB_SHA"),
+                ("refused", False, "the create is refused, the tag is missing and the branch tip is still $GITHUB_SHA"),
+                ("unreadable", False, "the create is refused, the tag is missing and the branch tip cannot be read"),
+                ("moved", True, "the create is refused, the tag is missing and the branch moved past $GITHUB_SHA")):
+            rc, log, out = go(mode)
+            if (rc == 0) != want_ok:
+                fail("the tag step %s when %s (exit %d): %s"
+                     % ("fails" if want_ok else "passes", what, rc, out.strip()[:160]))
+            if any(not l.startswith(("GET ", "POST ")) for l in log):
+                fail("with %s the tag step sent a request that is neither a read nor a create: %s" % (what, log))
+            if sum(l.startswith("POST ") for l in log) != 1:
+                fail("with %s the tag step did not send exactly one create: %s" % (what, log))
+            if not want_ok and TAG_ERR not in out:
+                fail("with %s the tag step does not print the create's error text: %s" % (what, out.strip()))
+        rc, log, out = go("moved")
         if not any(l.startswith("GET repos/fosterstack/cache/git/ref/heads/feature/x ") for l in log):
             fail("the tag step did not read the tip of the branch (repos/<repo>/git/ref/heads/$GITHUB_REF_NAME): %s"
                  % log)
-        if "::notice::" not in out or TAG_VER not in out or TAG_SHA not in out or "not accessible" not in out:
-            fail("the tag step's notice does not name the tag, the commit and the refusal: %s" % out.strip())
+        if "::notice::" not in out or TAG_VER not in out or TAG_SHA not in out:
+            fail("the tag step's notice does not name the tag and the commit: %s" % out.strip())
     finally: shutil.rmtree(base, ignore_errors=True)
 
 def unwrap(s):
@@ -326,7 +323,7 @@ def step_run(*needles): return lambda s: bool(run_of(s)) and all(n in run_of(s) 
 REFS = [("develop", True), ("main", True), ("release/v0.4", True), ("hotfix/x", True), ("feature/x", False),
         ("bugfix/x", False), ("dependabot/x", False)]
 def gh_eval(expr, ctx):
-    """GitHub's expression subset the concurrency block needs: github.ref, github.ref_name, github.run_id, string
+    """GitHub's expression subset the concurrency block and the step conditions need: github.*, matrix.*, string
     literals, startsWith, && || ! == != and parentheses (&& and || give the operand, as GitHub's do)."""
     py, pos, expr = [], 0, expr.strip()
     tok = re.compile(r"\s*('[^']*'|[A-Za-z_][\w.]*|&&|\|\||!=|==|!|\(|\)|,)")
@@ -339,8 +336,8 @@ def gh_eval(expr, ctx):
         elif w == "!": py.append(" not ")
         elif w in ("!=", "==", "(", ")", ","): py.append(w)
         elif w.startswith("'"): py.append(repr(w[1:-1]))
-        elif w.startswith("github."):
-            k = w[len("github."):]
+        elif w.startswith(("github.", "matrix.")):
+            k = w[len("github."):] if w.startswith("github.") else w
             if k not in ctx: raise ValueError("the evaluator does not know %s" % w)
             py.append(repr(ctx[k]))
         elif w == "startsWith": py.append("startsWith")
@@ -436,7 +433,8 @@ case "${args[0]:-}" in
   list)
     "$REAL_GO" "$@"
     if [ "$*" = "list ./..." ]; then echo "$NEW_PKG"; fi ;;
-  test) echo "$*" >> "$GO_LOG" ;;
+  test) echo "$*" >> "$GO_LOG"
+    for a in "$@"; do case $a in -coverprofile=*) cp "$PROF_SRC/${a##*/}" "${a#-coverprofile=}" ;; esac; done ;;
   *) "$REAL_GO" "$@" ;;
 esac
 """
@@ -459,11 +457,14 @@ def prod_pkgs(modpath, args):   # the package arguments of a recorded `go test` 
 
 def run_stages(d, base, scratch, real_go, newpkg):   # every coverprofile step runs under the stand-in go: its calls
     j = job(d, "ci"); log = scratch + "/calls"; open(log, "w").close()
+    os.makedirs(scratch + "/src")
+    for n in PROFILES: open("%s/src/%s.out" % (scratch, n), "w").write(profile(n, True))
     # every step that writes a coverprofile runs (the tools/requirements run may be a step of its own)
     for s in j.get("steps") or []:
         if "-coverprofile=/tmp/" not in run_of(s): continue
         env = step_env(base, d, j, s, scratch, {"PATH": scratch + "/bin:" + os.environ.get("PATH", ""),
-                       "REAL_GO": real_go, "GO_LOG": log, "NEW_PKG": newpkg})
+                       "REAL_GO": real_go, "GO_LOG": log, "NEW_PKG": newpkg,
+                       "PROF_SRC": scratch + "/src"})
         r = subprocess.run(bash_of(s) + [run_of(s).replace("/tmp/", scratch + "/")], cwd=base, env=env,
                            capture_output=True, text=True, timeout=120)
         if r.returncode != 0:
@@ -524,45 +525,52 @@ def report(name, is_good):
     cov, unc = PROFILES[name]
     return "%d/%d statements covered" % (cov, cov + (0 if is_good else unc))
 
-GATE_RUNS = {"unit coverage floor": ['bash bin/coverage-gate.sh /tmp/unit.out "unit tests, root module"',
-                                     'bash bin/coverage-gate.sh /tmp/req.out "unit tests, tools/requirements module"'],
-             "integration coverage floor": ['bash bin/coverage-gate.sh /tmp/integration.out "integration tests"']}
-def check_gates(d, base):   # each coverage gate step is exactly its gate commands, RUN against synthetic profiles
+GATES = {"unit": 'bash bin/coverage-gate.sh /tmp/unit.out "unit tests, root module"',
+         "req": 'bash bin/coverage-gate.sh /tmp/req.out "unit tests, tools/requirements module"',
+         "integration": 'bash bin/coverage-gate.sh /tmp/integration.out "integration tests"'}
+def check_gates(d, base):   # each coverage gate is the last line of the step that writes its profile, RUN against profiles
     j = job(d, "ci"); steps = j.get("steps") or []
-    idx = {n: find(steps, lambda s, n=n: s.get("name") == n, "named %r" % n) for n in GATE_RUNS}
-    for n, want in GATE_RUNS.items():
-        got = [l.strip() for l in run_of(steps[idx[n]]).strip().splitlines()]
-        if got != want: fail("the step %r runs %r, want exactly %r" % (n, got, want))
+    for s_ in steps:
+        if s_.get("name") in ("unit coverage floor", "integration coverage floor"):
+            fail("the step %r is still a step of its own: its gate belongs in the step that writes the profile"
+                 % s_.get("name"))
+    idx = {n: find(steps, lambda s, n=n: "-coverprofile=/tmp/%s.out" % n in run_of(s),
+                   "writing -coverprofile=/tmp/%s.out" % n) for n in GATES}
+    if len({run_of(steps[i]) for i in idx.values()}) != len(GATES): fail("two profiles are written by one step")
+    calls = [i for i, s_ in enumerate(steps) if "coverage-gate.sh" in run_of(s_)]
+    if sorted(calls) != sorted(idx.values()):
+        fail("coverage-gate.sh runs in steps %s, want exactly the three steps that write a profile %s"
+             % (calls, sorted(idx.values())))
+    for n, want in GATES.items():
+        lines = [l.strip() for l in run_of(steps[idx[n]]).strip().splitlines()]
+        if lines.count(want) != 1 or lines[-1] != want:
+            fail("the step %r does not end with exactly one %r" % (steps[idx[n]].get("name"), want))
+    real_go = shutil.which("go")
+    if not real_go: fail("no go in PATH")
     scratch = tempfile.mkdtemp(prefix="ciw-gates.")
     try:
-        repo = scratch + "/repo"; os.makedirs(repo)
-        os.symlink(base + "/bin", repo + "/bin")
-        def run(step, state):   # state: {profile name: is_good}; the other profiles are bad files
-            for n in PROFILES: open("%s/%s.out" % (scratch, n), "w").write(profile(n, state[n]))
-            r = subprocess.run(bash_of(step) + [run_of(step).replace("/tmp/", scratch + "/")], cwd=repo,
-                               env=step_env(base, d, j, step, scratch, {}), capture_output=True, text=True,
-                               timeout=60)
-            return r.returncode, r.stdout + r.stderr
-        for name, owned in (("unit coverage floor", ("unit", "req")), ("integration coverage floor", ("integration",))):
-            others = [n for n in PROFILES if n not in owned]
-            for bits in range(2 ** len(owned)):
-                good = {n: bool(bits >> k & 1) for k, n in enumerate(owned)}
-                for other_good in (True, False):
-                    state = dict(good, **{n: other_good for n in others})
-                    rc, out = run(steps[idx[name]], state)
-                    desc = "%s with %s, other stage %s" % (name, good, "good" if other_good else "bad")
-                    if (rc == 0) != all(good.values()):
-                        fail("the %s: exit %d, want %s" % (desc, rc, "green" if all(good.values()) else "red"))
-                    ran = []
-                    for n in owned:   # the step stops at the first gate that fails: later gates do not run
-                        ran.append(n)
-                        if not good[n]: break
-                    for n in ran:
-                        if report(n, good[n]) not in out:
-                            fail("the %s: the report of %s (%s) is not printed" % (desc, n, report(n, good[n])))
-                    for n in others:
-                        if report(n, True) in out or report(n, False) in out:
-                            fail("the %s: the gate read the other stage's profile %s" % (desc, n))
+        os.makedirs(scratch + "/bin"); os.makedirs(scratch + "/src")
+        open(scratch + "/bin/go", "w").write(GO_STUB); os.chmod(scratch + "/bin/go", 0o755)
+        for n in GATES:
+            for is_good in (True, False):
+                step = steps[idx[n]]
+                for m in PROFILES: open("%s/src/%s.out" % (scratch, m), "w").write(profile(m, m != n or is_good))
+                env = step_env(base, d, j, step, scratch, {"PATH": scratch + "/bin:" + os.environ.get("PATH", ""),
+                               "REAL_GO": real_go, "GO_LOG": scratch + "/calls", "PROF_SRC": scratch + "/src",
+                               "NEW_PKG": "x"})
+                open(scratch + "/calls", "w").close()
+                r = subprocess.run(bash_of(step) + [run_of(step).replace("/tmp/", scratch + "/")], cwd=base, env=env,
+                                   capture_output=True, text=True, timeout=120)
+                out = r.stdout + r.stderr
+                if (r.returncode == 0) != is_good:
+                    fail("the step %r with a %s profile: exit %d, want %s"
+                         % (step.get("name"), "good" if is_good else "bad", r.returncode,
+                            "green" if is_good else "red"))
+                if report(n, is_good) not in out:
+                    fail("the step %r does not print the gate's report %s" % (step.get("name"), report(n, is_good)))
+                for m in PROFILES:
+                    if m != n and (report(m, True) in out or report(m, False) in out):
+                        fail("the step %r read the profile of %s" % (step.get("name"), m))
     finally: shutil.rmtree(scratch, ignore_errors=True)
 
 def check_uploads(d, base):   # every upload-artifact step sets overwrite: true, so a re-run of a leg can upload again
@@ -576,12 +584,12 @@ def check_uploads(d, base):   # every upload-artifact step sets overwrite: true,
                      "its first attempt uploaded)" % (s.get("name"), jn))
     if n != 2: fail("ci.yml has %d upload-artifact steps, want the two (coverage-profiles and apk)" % n)
 
-def check_r3(d, base):   # candidate's needs: ci already skips it when ci is skipped
+def check_r3(d, base):   # the trigger job's if is the first commit of the push; candidate's needs: ci skips it with ci
     c, ci = job(d, "candidate"), job(d, "ci")
-    if "join(github.event.commits" in str(c.get("if", "")): fail("candidate's if repeats the join(...) test of job ci")
+    if "commits" in str(c.get("if", "")): fail("candidate's if repeats the commits test of job ci")
     if "github.ref_name != 'main'" not in str(c.get("if", "")): fail("candidate's if lost github.ref_name != 'main'")
-    if "join(github.event.commits.*.id, '') != ''" not in str(ci.get("if", "")):
-        fail("job ci lost its join(github.event.commits.*.id, '') != '' test")
+    if unwrap(ci.get("if", "")) != "github.event.commits[0]":
+        fail("job ci's if is %r, want github.event.commits[0]" % ci.get("if"))
 
 def check_r2_summary(d, base):   # no step of the four workflows, and not bin/grype-scan.sh, writes to the run summary
     for f in ("ci.yml", "promote.yml", "scorecard.yml", "wolfi-refresh.yml"):
@@ -607,7 +615,7 @@ def check_r2_tar(d, base):   # the tar step makes the tars and .id files and pri
     try:
         os.makedirs(scratch + "/repo/bin")
         open(scratch + "/repo/bin/layout-archive.sh", "w").write(
-            '#!/bin/bash\n: > "$3"\necho "sha256:$2 $4"\n')
+            '#!/bin/bash\n: > "$3"\necho "sha256:$2"\n')
         os.chmod(scratch + "/repo/bin/layout-archive.sh", 0o755)
         r = subprocess.run(bash_of(step) + [run_of(step).replace("/tmp/", scratch + "/")], cwd=scratch + "/repo",
                            env=step_env(base, c, c, step, scratch, {}), capture_output=True, text=True, timeout=60)
@@ -617,7 +625,7 @@ def check_r2_tar(d, base):   # the tar step makes the tars and .id files and pri
             for a in ("amd64", "arm64"):
                 t = "%s/arc/cand-%s-%s" % (scratch, v, a)
                 if not os.path.exists(t + ".tar"): fail("the tar step made no %s.tar" % os.path.basename(t))
-                if not open(t + ".id").read().startswith("sha256:%s " % a):
+                if open(t + ".id").read() != "sha256:%s\n" % a:
                     fail("the .id file of %s is not the layout script's output" % os.path.basename(t))
     finally: shutil.rmtree(scratch, ignore_errors=True)
 
@@ -887,16 +895,188 @@ def check_r3_tripwire(d, base):   # the golang-jwt tripwire step and every word 
     for w in ("golang-jwt", "CVE-2024-51744"):
         if w in text: fail("ci.yml still names %s" % w)
 
+def all_steps(d): return [(jn, s_) for jn, j in d["jobs"].items() for s_ in j.get("steps") or []]
+def named(steps, name): return [s_ for s_ in steps if s_.get("name") == name]
+
+def check_a_gone(d, base):   # steps that only compiled, built for CodeQL, checked pins' form or gated apart are gone
+    ci, cand = job(d, "ci")["steps"], job(d, "candidate")["steps"]
+    for jn, s_ in all_steps(d):
+        r = run_of(s_)
+        if "go build" in r and "go test" not in r: fail("the step %r only compiles: %s" % (s_.get("name"), r.strip()))
+        if "fscache-fips" in r: fail("the step %r still names the -fips build output" % s_.get("name"))
+        if "autobuild" in str(s_.get("uses", "")) or "autobuild" in str(s_.get("name", "")):
+            fail("the step %r is an autobuild" % s_.get("name"))
+        if "grype db update" in r: fail("the step %r still runs grype db update" % s_.get("name"))
+    find(ci, step_run("GOFIPS140=", "GODEBUG=fips140=only", "go test"), "running the FIPS test run")
+    if named(ci, "every pin uses a plain form"): fail("the step `every pin uses a plain form` is still there")
+    pins = [s_ for s_ in ci if "test_pin_plain_forms.py" in run_of(s_)]
+    if len(pins) != 1 or "Gradle wrapper" not in pins[0].get("name", ""):
+        fail("test_pin_plain_forms.py (it proves the Gradle wrapper jar and sum are checked) runs in %d steps, "
+             "want one whose name says Gradle wrapper" % len(pins))
+    if job(d, "candidate").get("name", "candidate") != "candidate":
+        fail("the job candidate's check name is not candidate")
+    dl = [s_ for s_ in cand if str(s_.get("uses", "")).startswith("actions/download-artifact@")]
+    if len(dl) != 1: fail("candidate has %d download-artifact steps, want one" % len(dl))
+    w = dl[0].get("with") or {}
+    if w.get("pattern") != "apk-*" or w.get("merge-multiple") is not True:
+        fail("the download-artifact step has pattern %r and merge-multiple %r, want apk-* and true"
+             % (w.get("pattern"), w.get("merge-multiple")))
+    allinst = [s_ for s_ in cand if "install-scanner.sh" in run_of(s_)]
+    inst = [s_ for s_ in allinst
+            if "install-scanner.sh crane" not in run_of(s_)]   # the push step installs crane for itself
+    if len(inst) != 1: fail("%d candidate steps run install-scanner.sh, want one for both scanners" % len(inst))
+    if [s_.get("name") for s_ in allinst if s_ not in inst] != ["push the candidate images to the private package"]:
+        fail("the only other candidate step that installs a tool is the push step, with crane")
+    lines = [l.strip() for l in run_of(inst[0]).strip().splitlines()]
+    if lines != ["bash bin/install-scanner.sh grype", "bash bin/install-scanner.sh osv-scanner"]:
+        fail("the scanner step runs %r, want the grype line and the osv-scanner line" % lines)
+
+def check_a_lint(d, base):   # one golangci-lint step runs both commands through go run; no install step, no PATH line
+    ci = job(d, "ci")["steps"]
+    for s_ in ci:
+        r = run_of(s_)
+        if "go install" in r or "PATH" in r: fail("the step %r installs a tool or sets PATH: %s" % (s_.get("name"), r))
+    lint = [s_ for s_ in ci if "golangci" in run_of(s_)]
+    if len(lint) != 1: fail("%d steps run golangci-lint, want one" % len(lint))
+    step = lint[0]
+    scratch = tempfile.mkdtemp(prefix="ciw-lint.")
+    try:
+        os.makedirs(scratch + "/bin")
+        open(scratch + "/bin/go", "w").write('#!/bin/bash\necho "$*" >> "$GO_LOG"\n'); os.chmod(scratch + "/bin/go", 0o755)
+        env = step_env(base, d, job(d, "ci"), step, scratch, {"PATH": scratch + "/bin:/usr/bin:/bin",
+                                                              "GO_LOG": scratch + "/calls"})
+        r = subprocess.run(bash_of(step) + [run_of(step)], cwd=scratch, env=env, capture_output=True, text=True,
+                           timeout=60)
+        if r.returncode != 0: fail("the lint step fails under a stand-in go: %s" % (r.stdout + r.stderr)[-160:])
+        pkg = "github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0"
+        got = open(scratch + "/calls").read().splitlines()
+        if got != ["run %s config verify" % pkg, "run %s run ./..." % pkg]:
+            fail("the lint step ran %r, want go run of the pinned linter for `config verify`, then `run ./...`" % got)
+    finally: shutil.rmtree(scratch, ignore_errors=True)
+
+def find_step(steps, pred, what): return steps[find(steps, pred, what)]
+
+def check_a_ems(d, base):   # the EMS step passes the digests.json that build.sh wrote, rebuilt by no jq line
+    c = job(d, "candidate")
+    step = find_step(c["steps"], step_run("check-fips.sh"), "running check-fips.sh")
+    if "jq" in run_of(step) or "RUNNER_TEMP/digests.json" in run_of(step):
+        fail("the EMS step still rebuilds digests.json: %s" % run_of(step).strip())
+    scratch = tempfile.mkdtemp(prefix="ciw-ems.")
+    try:
+        os.makedirs(scratch + "/repo/bin"); os.makedirs(scratch + "/rt")
+        open(scratch + "/repo/bin/check-fips.sh", "w").write('#!/bin/bash\necho "$*" > "$ARGS_LOG"\n')
+        env = step_env(base, c, c, step, scratch, {"ARGS_LOG": scratch + "/args", "RUNNER_TEMP": scratch + "/rt",
+                                                   "PATH": "/usr/bin:/bin"})
+        r = subprocess.run(bash_of(step) + [run_of(step)], cwd=scratch + "/repo", env=env, capture_output=True,
+                           text=True, timeout=60)
+        if r.returncode != 0: fail("the EMS step fails: %s" % (r.stdout + r.stderr)[-160:])
+        args = open(scratch + "/args").read().split()
+        if args[args.index("--digests") + 1:][:1] != ["digests.json"]:
+            fail("the EMS step gives check-fips.sh %r, want --digests digests.json" % args)
+    finally: shutil.rmtree(scratch, ignore_errors=True)
+
+def check_a_grype(d, base):   # the Grype step reads each image id from its .id file, which holds the digest alone
+    c = job(d, "candidate")
+    step = find_step(c["steps"], step_run("grype-scan.sh"), "running grype-scan.sh")
+    if "awk" in run_of(step): fail("the Grype step still uses awk on the .id file")
+    scratch = tempfile.mkdtemp(prefix="ciw-grype.")
+    try:
+        os.makedirs(scratch + "/repo/bin"); os.makedirs(scratch + "/repo/dist"); os.makedirs(scratch + "/arc")
+        os.makedirs(scratch + "/bin")
+        open(scratch + "/repo/dist/a.tar.gz", "w").close()
+        for v in ("production", "fips"):
+            for a in ("amd64", "arm64"):
+                open("%s/arc/cand-%s-%s.id" % (scratch, v, a), "w").write("sha256:%s%s\n" % (v[:1], a))
+        open(scratch + "/repo/bin/grype-scan.sh", "w").write('#!/bin/bash\necho "$1 ${EXPECT_IMAGE_ID-unset}" >> "$GS_LOG"\n')
+        os.chmod(scratch + "/repo/bin/grype-scan.sh", 0o755)
+        open(scratch + "/bin/grype", "w").write('#!/bin/bash\necho "grype $*" >> "$GS_LOG"\n')
+        os.chmod(scratch + "/bin/grype", 0o755)
+        text = run_of(step).replace("/tmp/", scratch + "/")
+        env = step_env(base, c, c, step, scratch, {"GS_LOG": scratch + "/calls", "PATH": scratch + "/bin:/usr/bin:/bin"})
+        r = subprocess.run(bash_of(step) + [text], cwd=scratch + "/repo", env=env, capture_output=True, text=True,
+                           timeout=60)
+        if r.returncode != 0: fail("the Grype step fails: %s" % (r.stdout + r.stderr)[-160:])
+        got = open(scratch + "/calls").read().splitlines()
+        if any(l.startswith("grype ") for l in got): fail("the Grype step runs grype itself: %s" % got)
+        for v in ("production", "fips"):
+            for a in ("amd64", "arm64"):
+                want = "docker-archive:%s/arc/cand-%s-%s.tar sha256:%s%s" % (scratch, v, a, v[:1], a)
+                if want not in got: fail("the Grype step did not scan %r with the id from its .id file: %s" % (want, got))
+        if not any(l.startswith("file:dist/a.tar.gz ") for l in got): fail("the Grype step did not scan dist/*.tar.gz")
+    finally: shutil.rmtree(scratch, ignore_errors=True)
+
+CODEQL_REFS = [("dependabot/x", False), ("develop", True), ("release/v0.4", True), ("feature/y", True)]
+def check_codeql(d, base):   # init and analyze run on every branch but dependabot/*, evaluated for each kind of ref
+    steps = job(d, "ci")["steps"]
+    for what in ("init", "analyze"):
+        step = find_step(steps, lambda s_: str(s_.get("uses", "")).startswith("github/codeql-action/%s@" % what),
+                         "using github/codeql-action/%s" % what)
+        for ref, runs in CODEQL_REFS:
+            ctx = {"ref_name": ref, "ref": "refs/heads/" + ref, "matrix.chip": "amd64"}
+            got = bool(gh_eval(unwrap(step["if"]), ctx)) if "if" in step else True
+            if got != runs:
+                fail("CodeQL %s %s on %s, want %s" % (what, "runs" if got else "is skipped", ref,
+                                                      "to run" if runs else "to be skipped"))
+
 def check_r4_names(d, base):   # the job ids and names the required checks use stay
     if sorted(d["jobs"]) != ["candidate", "ci"]: fail("the jobs are %s, want candidate and ci" % sorted(d["jobs"]))
     if job(d, "ci").get("name") != "ci (${{ matrix.chip }})": fail("job ci lost its name `ci (<chip>)`")
-    if job(d, "candidate").get("name") != "candidate": fail("job candidate lost its name")
+    if job(d, "candidate").get("name", "candidate") != "candidate": fail("job candidate's check name is not candidate")
 
-CHECKS = {"c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
+def wf_step(base, wf, jobid, name):   # the one step of that name in a job of another workflow file
+    d = yaml.safe_load(open(base + "/.github/workflows/" + wf).read())
+    got = [s_ for s_ in job(d, jobid).get("steps") or [] if s_.get("name") == name]
+    if len(got) != 1: fail("%s job %s has %d steps named %r, want 1" % (wf, jobid, len(got), name))
+    return got[0]
+def run_lines(s_): return [l.strip() for l in run_of(s_).split("\n") if l.strip() and not l.strip().startswith("#")]
+
+def check_crane_candidate_push(d, base):   # the candidate images are pushed to the private package with crane
+    push = "push the candidate images to the private package"
+    lines = run_lines(find_step(job(d, "candidate")["steps"], lambda s_: s_.get("name") == push, "named " + push))
+    want = ['bash bin/install-scanner.sh crane',
+            'crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"',
+            'crane push out/production "${PACKAGE}:${version}"', 'crane push out/fips "${PACKAGE}:${version}-fips"']
+    for w in want:
+        if w not in lines: fail("the candidate push step has no line %r: %s" % (w, lines))
+    if [l for l in lines if "skopeo" in l]: fail("the candidate push step still uses skopeo: %s" % lines)
+    if not (lines.index(want[0]) < lines.index(want[1]) < lines.index(want[2]) < lines.index(want[3])):
+        fail("the candidate push lines are out of order (install, login, push production, push fips): %s" % lines)
+
+def check_crane_release_compare(d, base):   # the compare step logs in with crane under DOCKER_CONFIG, then compares
+    name = "the release images are the candidate, and are in the candidate registry by their digest"
+    st = wf_step(base, "release.yml", "compare", name)
+    lines = run_lines(st)
+    want = ['export DOCKER_CONFIG="$RUNNER_TEMP/candidate-docker"', 'bash bin/install-scanner.sh crane',
+            'crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"']
+    for w in want:
+        if w not in lines: fail("the release compare step has no line %r: %s" % (w, lines))
+    if not lines[-1].startswith("bash bin/release-candidate-compare.sh "):
+        fail("the compare script is not the last line: %s" % lines)
+    if not (lines.index(want[0]) < lines.index(want[1]) < lines.index(want[2]) < len(lines) - 1):
+        fail("the release compare lines are out of order (DOCKER_CONFIG, install, login, compare): %s" % lines)
+    if "REGISTRY_AUTH_FILE" in run_of(st) or "skopeo" in "\n".join(lines):
+        fail("the release compare step still sets REGISTRY_AUTH_FILE or calls skopeo")
+
+def check_crane_persona_copy(d, base):   # the persona job copies the candidate to its local registry with crane
+    st = wf_step(base, "promote.yml", "personas", "put the candidate, by its digest, in the registry on this runner")
+    lines = run_lines(st)
+    want = ['bash bin/install-scanner.sh crane',
+            'crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"',
+            'crane copy "${CANDIDATE%:*}@${DIGEST}" localhost:5000/cache:rc']
+    for w in want:
+        if w not in lines: fail("the persona copy step has no line %r: %s" % (w, lines))
+    if [l for l in lines if "skopeo" in l]: fail("the persona copy step still uses skopeo: %s" % lines)
+    if not (lines.index(want[0]) < lines.index(want[1]) < lines.index(want[2])):
+        fail("the persona copy lines are out of order: %s" % lines)
+
+CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aems": check_a_ems, "agrype": check_a_grype,
+          "codeql": check_codeql, "c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
           "r3": check_r3, "r2summary": check_r2_summary, "relsummary": check_release_summary, "r2tar": check_r2_tar,
           "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wclone": check_wolfi_clone,
-          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names}
+          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
+          "cranepush": check_crane_candidate_push, "cranecompare": check_crane_release_compare,
+          "cranepersona": check_crane_persona_copy}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
     CHECKS[name](load(base), base)
@@ -904,7 +1084,8 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar wshape wopen wclone wbranch r3tripwire r4names; do
+for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar \
+  wshape wopen wclone wbranch r3tripwire r4names cranepush cranecompare cranepersona; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 

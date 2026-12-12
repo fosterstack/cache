@@ -198,7 +198,7 @@ func TestHybridGroupConstantsExistInThisGo(t *testing.T) {
 func statusServerURL(t *testing.T, postQuantumOnly bool) string {
 	t.Helper()
 	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(New(Config{Cache: newTestCache(t), Metrics: metrics.New(reg), Registry: reg, PostQuantumOnly: postQuantumOnly}))
+	srv := httptest.NewServer(New(Config{Cache: newTestCache(t), Metrics: metrics.New(reg), Registry: reg, PostQuantumOnly: postQuantumOnly, AnonymousLevel: LevelReadWrite}))
 	t.Cleanup(srv.Close)
 	return srv.URL
 }

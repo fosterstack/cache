@@ -11,7 +11,7 @@ JAR = os.path.join(ROOT, "bench/gradle-sample/gradle/wrapper/gradle-wrapper.jar"
 # new value with the sum Gradle publishes and with the zip itself.
 EXPECTED_SUM = "acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a"
 JAR_REL = "bench/gradle-sample/gradle/wrapper/gradle-wrapper.jar"
-JAR_SUM_REL = ".github/policy/gradle-wrapper-jar-sha256.txt"   # sha256sum format, read by the two Gradle acceptance scripts (REQ-SUP-001-AC43)
+JAR_SUM_REL = ".github/policy/gradle-wrapper-jar-sha256.txt"   # sha256sum format, read by the Gradle acceptance script (REQ-SUP-001-AC43)
 JAR_SUM_FILE = os.path.join(ROOT, JAR_SUM_REL)
 
 
@@ -95,18 +95,19 @@ class GradleWrapperJarOnline(unittest.TestCase):
         self.assertEqual(expected_jar_sum(), published)
 
 
-SCRIPTS = ("bin/acceptance-gradle.sh", "bin/acceptance-gradle-capped.sh")
-SYSTEM_TEMP = os.sep + "tmp"   # the directory the two scripts hardcode
+SCRIPTS = ("bin/acceptance-gradle.sh",)
+SYSTEM_TEMP = os.sep + "tmp"   # the directory the script hardcodes
 
 
 class AcceptanceScriptsCheckTheJar(unittest.TestCase):
-    """Each script verifies the wrapper jar against the committed sum before its first ./gradlew, and refuses (exit 1) otherwise."""
+    """The script verifies the wrapper jar against the committed sum before its first ./gradlew, and refuses (exit 1) otherwise."""
 
     def tree(self, script, jar_bytes=None, sum_text=None, drop_sum=False):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d, True)
         wrap = os.path.join(d, "bench/gradle-sample/gradle/wrapper")
-        shutil.copytree(os.path.join(ROOT, "bench/gradle-sample"), os.path.join(d, "bench/gradle-sample"))   # the capped script copies the whole sample
+        os.makedirs(wrap)
+        shutil.copy(JAR, wrap)
         os.makedirs(os.path.join(d, "bin"))
         # The scripts name their scratch files under the system temp directory by absolute name. The copy under test points those names into
         # the fixture, so a run never touches (or inherits from) the machine's real temp directory.

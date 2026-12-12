@@ -143,12 +143,13 @@ Follow [Install](install.md#install) from the `tar xzf` step, since you already 
 ```sh
 # Docker
 docker load -i fscache-X.Y.Z.tar
-docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:vX.Y.Z
+docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot \
+  -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD=change-me ghcr.io/fosterstack/cache:vX.Y.Z
 
 # containerd/nerdctl or podman: same idea, their own `load` equivalent
 ```
 
-The port is open to this machine only. To serve other machines, set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`. [One-command Docker deploy](docker-deploy.md) explains the volume path and the compose form.
+Put a password of your own in place of `change-me`. The port is open to this machine only. To serve other machines, turn on HTTPS first. [One-command Docker deploy](docker-deploy.md) explains the volume path and the compose form.
 
 ## Ongoing operation without connectivity
 

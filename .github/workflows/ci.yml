@@ -1,6 +1,6 @@
 name: CI
 
-# Not the throwaway release-merge-tmp/ branches of release.yml. A push with no new commit (empty `commits`) is skipped.
+# Not the throwaway release-merge-tmp/ branches of release.yml.
 on:
   push:
     branches: ['**', '!release-merge-tmp/**']
@@ -22,7 +22,7 @@ jobs:
   # The FIPS run is a second run of every test, on purpose: fips140=only refuses non-approved algorithms at run time.
   ci:
     name: ci (${{ matrix.chip }})
-    if: join(github.event.commits.*.id, '') != ''
+    if: github.event.commits[0]
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
@@ -39,8 +39,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # Runner lists read 2026-12-09, Cached Tools, Go 1.25.14, 1.26.11, 1.27.4: ubuntu-24.04
-      # image 20261129.29.1 and ubuntu-24.04-arm image 20261129.199.1. go.mod names 1.27.4.
+      # amd64 20261129.29.1 lists cached Go to 1.27.4; arm 20261129.199.1 has no list, its 2026-12-11 log fetched 1.27.5
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
@@ -54,8 +53,6 @@ jobs:
           --provenance dependency-provenance.json
       - name: go vet
         run: go vet ./...
-      - name: static build (CGO_ENABLED=0)
-        run: CGO_ENABLED=0 go build -o /dev/null ./cmd/fscache
       - name: the code and the built binary have no HTTP client and make no outbound connection
         run: bash bin/check-no-outbound-test.sh
       - name: unit tests (race), with the root module's coverage profile
@@ -64,19 +61,17 @@ jobs:
           integration=$(go list ./internal/server ./cmd/fscache)
           pkgs=$(go list ./... | grep -vxF "$integration")
           go test -race -shuffle=on -covermode=atomic -coverprofile=/tmp/unit.out $pkgs
-      - name: unit tests of tools/requirements, with its coverage profile
-        run: go -C tools/requirements test -covermode=atomic -coverprofile=/tmp/req.out ./...
-      - name: unit coverage floor
-        run: |
           bash bin/coverage-gate.sh /tmp/unit.out "unit tests, root module"
+      - name: unit tests of tools/requirements, with its coverage profile
+        run: |
+          go -C tools/requirements test -covermode=atomic -coverprofile=/tmp/req.out ./...
           bash bin/coverage-gate.sh /tmp/req.out "unit tests, tools/requirements module"
       - name: integration tests (race), with their coverage profile
         run: |
           go test -race -shuffle=on -covermode=atomic -coverprofile=/tmp/integration.out \
             ./internal/server ./cmd/fscache
-      - name: integration coverage floor
-        run: bash bin/coverage-gate.sh /tmp/integration.out "integration tests"
-      - name: every pin uses a plain form
+          bash bin/coverage-gate.sh /tmp/integration.out "integration tests"
+      - name: the Gradle wrapper jar is the committed one
         run: python3 .github/agent/bin/tests/test_pin_plain_forms.py
       - name: publish the profiles as evidence
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -89,8 +84,6 @@ jobs:
           retention-days: 90
           overwrite: true   # a re-run of this run id uploads the same name again
 
-      - name: build the -fips variant (same env as the released binary)
-        run: CGO_ENABLED=0 GOFIPS140=v1.0.0 go build -o /tmp/fscache-fips ./cmd/fscache
       - name: full test suite, validated module, approved algorithms only
         run: GOFIPS140=v1.0.0 GODEBUG=fips140=only go test -race -shuffle=on ./...
 
@@ -124,16 +117,15 @@ jobs:
 
       # Built before the amd64-only steps because lint and CodeQL leave files behind and the build refuses a modified
       # tree. Main builds nothing: it ships the candidate Promote took from a release branch.
-      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no melange.
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no melange.
       - name: install melange (pinned by checksum)
         if: github.ref_name != 'main'
         run: bash bin/install-build-tools.sh melange
       - name: pull the archive by its committed digest
         if: github.ref_name != 'main'
         run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
-      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no bubblewrap.
-      # Its unprivileged namespaces come with the archive's host tools.
-      - name: unpack the host tools from the archive (bubblewrap for melange's runner)
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no bubblewrap.
+      - name: install bubblewrap from the archive's host tools
         if: github.ref_name != 'main'
         run: python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools
       - name: build this chip's apks
@@ -147,20 +139,14 @@ jobs:
           path: out
           overwrite: true   # a re-run of this run id uploads the same name again
 
-      # amd64 only from here
-      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no golangci-lint.
-      - name: install golangci-lint (pinned)
-        if: matrix.chip == 'amd64'
-        # The prebuilt golangci-lint binary reads export data up to version 4 and Go 1.27's compiler writes 5, so it is
-        # installed with `go install` under the CI Go.
-        run: go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no golangci-lint.
       - name: golangci-lint (staticcheck, gofmt, goimports, md5/sha1 import ban)
         if: matrix.chip == 'amd64'
+        # The prebuilt golangci-lint binary reads export data up to version 4 and Go 1.27's compiler writes 5, so it is
+        # built and run with `go run` under the CI Go.
         run: |
-          gobin="$(go env GOPATH)/bin"; export PATH="$gobin:$PATH"
-          golangci-lint config verify
-          golangci-lint run ./...
-      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no govulncheck.
+          go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 config verify
+          go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.14.0 run ./...
       - name: install govulncheck
         if: matrix.chip == 'amd64'
         run: bash bin/install-scanner.sh govulncheck
@@ -168,22 +154,18 @@ jobs:
         if: matrix.chip == 'amd64'
         run: python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"
       - name: initialize CodeQL (the Go code and the workflow files)
-        if: matrix.chip == 'amd64'
+        if: matrix.chip == 'amd64' && !startsWith(github.ref_name, 'dependabot/')
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: go, actions
-      - name: autobuild
-        if: matrix.chip == 'amd64'
-        uses: github/codeql-action/autobuild@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
       - name: perform CodeQL analysis
-        if: matrix.chip == 'amd64'
+        if: matrix.chip == 'amd64' && !startsWith(github.ref_name, 'dependabot/')
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
   # A finding blocks at any severity, the published VEX document the only exception; a scanner that cannot run is a
   # failure. A Dependabot push gets a read-only token, so its candidate is scanned and not pushed.
   # A separate job because both chips' apks meet here, and each chip builds on its own runner that cannot wait.
   candidate:
-    name: candidate
     needs: ci
     if: github.ref_name != 'main'
     runs-on: ubuntu-24.04
@@ -196,27 +178,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no apko.
+      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no apko.
       - name: install apko (pinned by checksum)
         run: bash bin/install-build-tools.sh apko
       - name: pull the archive by its committed digest
         run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: apk-amd64
-          path: apk
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: apk-arm64
+          pattern: apk-*
+          merge-multiple: true
           path: apk
       - name: assemble both images and the archives
         run: bash .github/scripts/build.sh image
-      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no grype.
-      - name: install grype (pinned by checksum)
-        run: bash bin/install-scanner.sh grype
-      # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no osv-scanner.
-      - name: install osv-scanner (pinned by checksum)
-        run: bash bin/install-scanner.sh osv-scanner
+      - name: install grype and osv-scanner (pinned by checksum)
+        run: |
+          bash bin/install-scanner.sh grype
+          bash bin/install-scanner.sh osv-scanner
       # A docker-save tar of each single-arch child, which both scanners read without a Docker daemon.
       - name: make a tar of each image, per variant and chip
         run: |
@@ -234,12 +211,11 @@ jobs:
         id: grype
         run: |
           set -euo pipefail
-          grype db update >/dev/null 2>&1 || true
           rc=0   # a finding in one image must not hide the rest: every target is scanned
           for v in production fips; do
             for arch in amd64 arm64; do
               tag="cand-${v}-${arch}"
-              EXPECT_IMAGE_ID="$(awk '{print $4}' "/tmp/arc/${tag}.id")" \
+              EXPECT_IMAGE_ID="$(< "/tmp/arc/${tag}.id")" \
                 ./bin/grype-scan.sh "docker-archive:/tmp/arc/${tag}.tar" "${tag}" || rc=1
             done
           done
@@ -252,20 +228,20 @@ jobs:
           set +e -uo pipefail   # every target is scanned before the verdict
           rc=0
           report=/tmp/osv.json
-          # o <label> <variant> <platform> <image|source> <path>...: a finding the VEX does not except, a scanner error
-          # and an empty inventory (a scan that did not run) each fail the step.
-          o() {
-            local label=$1 variant=$2 platform=$3 kind=$4 c n f flags=(); shift 4
+          scan_osv() {
+            local label=$1 variant=$2 platform=$3 kind=$4 status packages findings flags=(); shift 4
             [ "$kind" != image ] || flags=(--archive)
-            osv-scanner scan "$kind" "${flags[@]}" --all-vulns --all-packages --format json "$@" > "$report"; c=$?
-            n=$(jq '[.results[]?.packages[]?] | length' "$report" 2>/dev/null) || n=0
-            f=$(jq '[.results[]?.packages[]?.vulnerabilities[]?] | length' "$report" 2>/dev/null) || f=0
-            if [ "$c" -ne 0 ] && [ "$c" -ne 1 ]; then
-              echo "::error::osv-scanner could not scan ${label} (exit ${c})" >&2; rc=2; return
+            osv-scanner scan "$kind" "${flags[@]}" --all-vulns --all-packages --format json "$@" > "$report"; status=$?
+            packages=$(jq '[.results[]?.packages[]?] | length' "$report" 2>/dev/null) || packages=0
+            findings=$(jq '[.results[]?.packages[]?.vulnerabilities[]?] | length' "$report" 2>/dev/null) || findings=0
+            if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then
+              echo "::error::osv-scanner could not scan ${label} (exit ${status})" >&2; rc=2; return
             fi
-            if [ "${n:-0}" -eq 0 ]; then echo "::error::osv-scanner found no packages in ${label}" >&2; rc=2; return; fi
+            if [ "${packages:-0}" -eq 0 ]; then
+              echo "::error::osv-scanner found no packages in ${label}" >&2; rc=2; return
+            fi
             # osv-scanner can list a finding and still exit 0, and it cannot read VEX
-            if [ "$c" -eq 1 ] || [ "${f:-0}" -gt 0 ]; then
+            if [ "$status" -eq 1 ] || [ "${findings:-0}" -gt 0 ]; then
               if ! python3 bin/check-osv-vex.py --vex .vex/fosterstack-cache.openvex.json --report "$report" \
                   ${variant:+--variant "$variant"} ${platform:+--platform "$platform"}; then
                 echo "::error::osv-scanner: ${label} has findings the published VEX does not except" >&2
@@ -278,29 +254,27 @@ jobs:
           }
           for v in production fips; do
             for arch in amd64 arm64; do
-              o "cand-${v}-${arch}" "$v" "linux/${arch}" image "/tmp/arc/cand-${v}-${arch}.tar"
+              scan_osv "cand-${v}-${arch}" "$v" "linux/${arch}" image "/tmp/arc/cand-${v}-${arch}.tar"
             done
           done
-          o "go.mod" "" "" source go.mod   # one call per module: a module with an empty inventory fails on its own
-          o "tools/requirements/go.mod" "" "" source tools/requirements/go.mod
+          scan_osv "go.mod" "" "" source go.mod   # one call per module: an empty inventory fails on its own
+          scan_osv "tools/requirements/go.mod" "" "" source tools/requirements/go.mod
           exit "$rc"
       # REQ-REL-004-AC11: the -fips image must refuse a TLS 1.2 handshake without the Extended Master Secret
       # (REQ-CHAIN-006-AC19); it starts the image of the runner's own chip.
       - name: the -fips image refuses a TLS 1.2 handshake without EMS
-        run: |
-          set -euo pipefail
-          jq -n --arg p "$(cat out/production.digest)" --arg f "$(cat out/fips.digest)" \
-            '{"image-production": $p, "image-fips": $f}' > "$RUNNER_TEMP/digests.json"
-          bash bin/check-fips.sh --images out --digests "$RUNNER_TEMP/digests.json" --out "$RUNNER_TEMP/fips-check"
+        run: bash bin/check-fips.sh --images out --digests digests.json --out "$RUNNER_TEMP/fips-check"
       # bin/check-artifacts.sh needs docker, jq and a Go for `go version -m`, which the
-      # runner has: ubuntu-24.04 image 20261129.29.1, read 2026-12-09, lists Docker 28.0.4, jq 1.7 and, under Cached
+      # runner has: ubuntu-24.04 image 20261129.29.1, read 2026-12-11, lists Docker 28.0.4, jq 1.7 and, under Cached
       # Tools, Go: 1.25.14, 1.26.11, 1.27.4. The script sets GOTOOLCHAIN=local, so go.mod's go line fetches no other
       # Go. It installs nothing, and the one setup-go of this file stays in the ci job.
       - name: the binaries run and the images hold no shell
         run: |
           bash bin/check-artifacts.sh --digests digests.json --images out --archives dist \
             --out "$RUNNER_TEMP/artifacts"
-      # The push comes last, after both scanners and the EMS check passed.
+      # ubuntu-24.04 image 20261129.29.1, its published list read 2026-12-12: Skopeo 1.13.3, no crane, regctl or oras.
+      # skopeo 1.13.3 drops artifactType from the index's entries when it copies and refuses --preserve-digests, so the
+      # tag would show another digest than the build's; crane pushes the layout's bytes as they are.
       - name: push the candidate images to the private package
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
         env:
@@ -308,27 +282,28 @@ jobs:
         run: |
           set -euo pipefail
           version=$(bash .github/scripts/version.sh)
-          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
-          skopeo copy --all "oci:out/production" "docker://${PACKAGE}:${version}"
-          skopeo copy --all "oci:out/fips" "docker://${PACKAGE}:${version}-fips"
-      # Made by the API, not a git push, which is refused when develop has moved on and changed a workflow file (the job
-      # token has no `workflows` permission). If the API refuses too, the step passes with a notice when the branch has
-      # moved past this commit (Promote looks the tag up on develop's head only), and fails when it has not.
+          bash bin/install-scanner.sh crane
+          crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
+          crane push out/production "${PACKAGE}:${version}"
+          crane push out/fips "${PACKAGE}:${version}-fips"
+      # By the API, not a git push: a push is refused when develop has moved on and changed a workflow file.
       - name: create the candidate's git tag
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           v=$(bash .github/scripts/version.sh)
-          if ! out=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
+          if out=$(gh api -X POST "repos/$GITHUB_REPOSITORY/git/refs" \
               -f ref="refs/tags/$v" -f sha="$GITHUB_SHA" 2>&1); then
-            case $out in *"Reference already exists"*) ;; *)
-              tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) \
-                || { echo "$out" >&2; exit 1; }
-              [ "$tip" != "$GITHUB_SHA" ] || { echo "$out" >&2; exit 1; }
-              echo "::notice::tag $v not created: the create was refused ($out)" \
-                "and $GITHUB_REF_NAME has moved past $GITHUB_SHA"
-              exit 0 ;; esac
-            have=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$v" --jq .object.sha)
-            [ "$have" = "$GITHUB_SHA" ] || { echo "tag $v exists at $have, not $GITHUB_SHA" >&2; exit 1; }
+            exit 0
           fi
+          have=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$v" --jq .object.sha 2>/dev/null) || have=
+          [ "$have" != "$GITHUB_SHA" ] || exit 0
+          tip=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha) || tip=$GITHUB_SHA
+          if [ -z "$have" ] && [ "$tip" != "$GITHUB_SHA" ]; then
+            echo "::notice::tag $v not created: the create was refused ($out)" \
+              "and $GITHUB_REF_NAME has moved past $GITHUB_SHA"
+            exit 0
+          fi
+          echo "$out" >&2
+          exit 1

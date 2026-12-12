@@ -38,11 +38,16 @@ d["closed"].update({k: v for k, v in os.environ.items() if k.startswith(("STUB_"
 json.dump(d, open(sys.argv[1], "w"))
 PY
 AI_PROD="$AI"
+net_phrases=("ENETUNREACH" "network is unreachable" "dial tcp" "no such host" "no route to host" "connection refused"
+  "network request blocked" "name resolution" "Name or service not known" "could not resolve host")
+printf '%s\n' "${net_phrases[@]}" >"$work/network-errors.fixture"
 air="$work/air"; rm -rf "$air"; mkdir -p "$air/bin"
 for f in "$root"/bin/*; do [ "$(basename "$f")" = assemble-image.sh ] || ln -s "$f" "$air/bin/$(basename "$f")"; done
-python3 "$work/mkcopy.py" "$AI_PROD" "$air/bin/assemble-image.sh" \
-  'HOST_OS=${TEST_HOST_OS:-linux-gnu}' 'PY3=${TEST_PY3:-'"$(command -v python3)"'}' 'SUDO=${TEST_SUDO:-'"$stubs"'/sudo}' 'UNSHARE=${TEST_UNSHARE:-'"$stubs"'/unshare}' \
-  'APKO=${TEST_APKO:-'"$stubs"'/apko}' 'BASHBIN='"$(command -v bash)" 'ENVBIN='"$(command -v env)" 'WORKDIR=${TEST_WORKDIR:-/work}' \
+ai_subst=('PY3=${TEST_PY3:-'"$(command -v python3)"'}' 'SUDO=${TEST_SUDO:-'"$stubs"'/sudo}'
+  'UNSHARE=${TEST_UNSHARE:-'"$stubs"'/unshare}' 'APKO=${TEST_APKO:-'"$stubs"'/apko}' 'BASHBIN='"$(command -v bash)"
+  'ENVBIN='"$(command -v env)" 'WORKDIR=${TEST_WORKDIR:-/work}')
+if grep -Fq 'HOST_OS=' "$AI_PROD"; then ai_subst+=('HOST_OS=${TEST_HOST_OS:-linux-gnu}'); fi
+python3 "$work/mkcopy.py" "$AI_PROD" "$air/bin/assemble-image.sh" "${ai_subst[@]}" \
   || { echo "FIXTURE SETUP FAILED: assemble-image copy"; exit 1; }
 chmod +x "$air/bin/assemble-image.sh"
 cat >"$work/ai.sh" <<WRAP
@@ -65,8 +70,9 @@ while [ \$# -gt 0 ]; do
   esac
 done
 [ -z "\${ASSEMBLE_WORK_DIR:-}" ] || export TEST_WORKDIR="\$ASSEMBLE_WORK_DIR"
-[ -z "\${FAKE_OS:-}" ] || export TEST_HOST_OS="\$(printf %s "\$FAKE_OS" | tr A-Z a-z)"
 rm -rf "\$air/build"; cp -RP "\$root/build" "\$air/build"
+[ -e "\$air/build/network-errors.txt" ] || cp "$work/network-errors.fixture" "\$air/build/network-errors.txt"
+[ -z "\${NETERR_LIST:-}" ] || printf '%s\n' "\$NETERR_LIST" >"\$air/build/network-errors.txt"
 # the stubs find CALLS, STUB_* and the test's PATH in the sealed environment, as in the build-apk proofs' data file
 "$(command -v python3)" "$work/sealedtest.py" "\$air/build/sealed-env.json"
 [ -z "\${BREAK_SEALED:-}" ] || printf '{' >"\$air/build/sealed-env.json"   # a file the sealed-env helper cannot read
@@ -76,7 +82,7 @@ case "\$variant" in fips) cf=apko-fips.yaml; lk=apko-fips.base.lock.json;; *) cf
 [ \$have_bl = 1 ] && put "\$bl" "\$air/build/locks/\$lk"
 [ \$have_ir = 1 ] && put "\$ir" "\$air/build/locks/archive-index.sha256"
 [ \$have_kr = 1 ] && put "\$kr" "\$air/build/locks/archive-keys.sha256"
-cd "\$air" && exec "$(command -v bash)" bin/assemble-image.sh "\${args[@]}"
+cd "\${AI_CWD:-\$air}" && exec "$(command -v bash)" "\${AI_SCRIPT:-bin/assemble-image.sh}" "\${args[@]}"
 WRAP
 chmod +x "$work/ai.sh"; AI="$work/ai.sh"
 export ImageOS=ubuntu24 ImageVersion=20261004.327.1   # sealed-proof refuses to run without the runner image (rule 42); tests that need it unset say so
@@ -232,7 +238,6 @@ idxrec="$work/idx.record"
 printf 'x86_64 sha256:%s\naarch64 sha256:%s\n' "$(shaof "$fx/archive/x86_64/APKINDEX.tar.gz")" "$(shaof "$fx/archive/aarch64/APKINDEX.tar.gz")" >"$idxrec"
 # (setup copied from a section of another PR's file)
 BL="$fx/base.lock.json" FL="$fx/full.lock.json"
-# (setup copied from a section of another PR's file)
 python3 "$work/lib.py" mutate "$FL" "$work/f-sum.json" datasum tzdata
 # (setup copied from a section of another PR's file)
 python3 "$work/lib.py" mutate "$FL" "$work/f-extra.json" extra bash
@@ -255,7 +260,7 @@ sx() { local ac=$1 d=$2 m=$3; shift 3; $RUNNER "$@"; local r; r=$(rc); if [ "$r"
 t "rule 11" "the drivers never call docker build, buildx or goreleaser" bash -c "test -f '$BA' && test -f '$AI_PROD' && ! grep -Eq 'docker +(buildx|build)|goreleaser' '$BA' '$AI_PROD'"
 t "rule 11" "the drivers never use qemu or emulation (each arch builds natively)" bash -c "test -f '$BA' && test -f '$AI_PROD' && ! grep -Eqi 'qemu|binfmt|--platform' '$BA' '$AI_PROD'"
 # ===== host guard (owner, Oct 9): no real privileged tool is reachable on a non-Linux host ============================================
-for drv in "$BA" "$AI" "$SP" "$LP"; do
+for drv in "$BA" "$SP" "$LP"; do
   [ -f "$drv" ] || { bad "host guard" "$(basename "$drv") exists"; continue; }
   run_s env FAKE_OS=Darwin SOURCE_DATE_EPOCH=$SDE "$drv" --variant standard --arch x86_64 --version 0.3.0
   if [ "$(rc)" = 2 ] && grep -Eqi 'Linux' "$work/log" && ! grep -Eq '^(sudo|sysctl|unshare|melange|apko) ' "$CALLS"; then ok; else bad "host guard" "$(basename "$drv") exits 2 naming Linux, before any sudo/sysctl/unshare/melange/apko call, on a non-Linux host (exit $(rc))"; fi
@@ -759,10 +764,9 @@ stage_run() { # STAGE TEXT [PROBE_RC]: apko fails at STAGE printing TEXT; the pr
   run_s env SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" TEST_APKO="$work/apko-stage" STUB_STAGE="$1" STUB_STAGE_TEXT="$2" \
     ${3:+STUB_PROBE_RC=$3} "$AI" "${ai_args[@]}" --out "$(mo)"; }
 for stage in lock build; do
-  for txt in "dial tcp 192.0.2.1:443: network is unreachable" "no such host" "Name or service not known" \
-             "could not resolve host: packages.wolfi.dev"; do
-    stage_run $stage "$txt"
-    t "rule 40" "apko $stage says '$txt': exit 4 naming the network attempt" \
+  for p in "${net_phrases[@]}"; do
+    stage_run $stage "Get https://packages.wolfi.dev/os: $p (retrying)"
+    t "rule 40" "apko $stage says '$p' inside a line: exit 4 naming the network attempt" \
       bash -c "[ \"\$(cat '$work/rc')\" = 4 ] && grep -q 'network attempt' '$work/log'"
   done
   stage_run $stage "open /tmp/x: permission denied"
@@ -773,6 +777,25 @@ for stage in lock build; do
   t "rule 40" "apko $stage shows a network error but the probe gets out: exit 1, the seal is blamed" \
     bash -c "[ \"\$(cat '$work/rc')\" = 1 ] && grep -q 'not sealed' '$work/log'"
 done
+net_is() { # net_is WANT-EXIT KEYWORD: the last stage_run ended so and its output holds KEYWORD
+  [ "$(cat "$work/rc")" = "$1" ] && grep -q -- "$2" "$work/log"; }
+for p in "${net_phrases[@]}"; do
+  for txt in "${p^^}" "${p,,}"; do
+    stage_run lock "$txt"
+    t "rule 40" "apko lock says '$txt' (any case): exit 4 naming the network attempt" net_is 4 'network attempt'
+  done
+done
+NETERR_LIST="zzz custom phrase" stage_run lock "oops ZZZ Custom Phrase here"
+t "rule 40" "the phrases come from build/network-errors.txt: one put there is a network error" \
+  net_is 4 'network attempt'
+NETERR_LIST="zzz custom phrase" stage_run lock "no such host"
+t "rule 40" "...and a phrase left out of the file is not one: exit 1" net_is 1 'apko lock failed'
+NETERR_LIST="x.y" stage_run lock "saw x.y here"
+t "rule 40" "the phrases are plain text: 'x.y' in the file matches x.y" net_is 4 'network attempt'
+NETERR_LIST="x.y" stage_run lock "saw xzy here"
+t "rule 40" "...and not xzy: exit 1" net_is 1 'apko lock failed'
+stage_run build "connection refused" 1
+t "rule 40" "apko build shows a network error but the probe says 1: exit 1, the seal is blamed" net_is 1 'not sealed'
 # the lock stage stops the run before the build stage; the build stage runs only after a lock that passed
 stage_run lock "no such host"
 t "rule 40" "a refused apko lock never reaches apko build" bash -c "! grep -q '^apko build ' '$CALLS'"
@@ -918,11 +941,11 @@ t "rule 40" "assemble: a root-written (unremovable) apko cache in the temp dir d
 run_s env SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" STUB_LOCKED_CACHE=1 STUB_NETATTEMPT=1 "$AI" "${ai_args[@]}" --out "$(mo)"
 t "rule 40" "assemble: ...nor the network-attempt exit 4" test "$(rc)" = 4
 trapok=0
-for f in lock-proof sealed-proof release-sign-apks install-build-tools; do
+for f in lock-proof sealed-proof release-sign-apks; do
   grep -Eq 'local rc=\$\?' "$root/bin/$f.sh" && grep -Eq 'exit \$rc' "$root/bin/$f.sh" \
     || { trapok=1; echo "no status-preserving trap in $f" >&2; }; done
 # one trap string: a list that ends in || true (errexit does not act on it), no exit in it (Oct 30 CI ruling)
-for f in assemble-image build-apk; do
+for f in assemble-image build-apk install-build-tools; do
   { tl=$(grep -E "^trap " "$root/bin/$f.sh") && [ -n "$tl" ] \
     && ! printf '%s\n' "$tl" | grep -Evq "^trap '(\{ [^']*; \}|[^';{}]*) \|\| true' EXIT$" \
     && ! printf '%s\n' "$tl" | grep -Eq '(^|[^A-Za-z_])exit([^A-Za-z_]|$)'; } \
@@ -1473,15 +1496,42 @@ done
 o=$(mo); run_s "${aie[@]}" "$AI" "${ai_args[@]}" --out "$o"; run_s "${aie[@]}" "$AI" "${aif_args[@]}" --out "$o"
 t "chain" "the fips call into the same --out leaves the production result untouched (both layouts, digests and SBOMs are there)" bash -c "test -d '$o/production' && test -d '$o/fips' && test -s '$o/production.digest' && test -s '$o/fips.digest' && test -s '$o/production-sbom/sbom.json' && test -s '$o/fips-sbom/sbom.json' && ! cmp -s '$o/production.digest' '$o/fips.digest'"
 # structure: what the release chain's script judge can list (advisor 0393 item 8 / handoff: no PATH or IFS assignment, no python3 -c or python3 - heredoc, no variable-path interpreter call, literal repo-root paths)
+nogrep "chain" "assemble-image.sh has no HOST_OS line (it no longer refuses a Mac)" 'HOST_OS' "$AI_PROD"
+nogrep "chain" "assemble-image.sh no longer says it runs on Linux only" 'Linux only' "$AI_PROD"
 t "chain" "assemble-image.sh has a shebang and mode 100755 in git" bash -c "head -n 1 '$AI_PROD' | grep -Fxq '#!/usr/bin/env bash' && git -C '$root' ls-files -s bin/assemble-image.sh | grep -q '^100755'"
 nogrep "chain" "assemble-image.sh never assigns PATH, IFS, BASH_ENV or ENV (the judge never waives an assignment)" '(^|[^A-Za-z_$])(export +)?(PATH|IFS|BASH_ENV|ENV|LD_[A-Z_]+|PYTHON[A-Z_]*)=' "$AI_PROD"
 nogrep "chain" "assemble-image.sh has no python3 -c and no python3 - heredoc (helper code lives in a committed, listed file)" 'python3? +-c |python3? +-( |$)|<<.?PY' "$AI_PROD"
 nogrep "chain" "assemble-image.sh calls no interpreter, script or tool through a variable path: no \$here/ or \$root/ command words, no \"\$lk\", no \$(...) command word" '\$here/|\$\{here\}|\$root/|"\$lk"|^ *\$\(|command -v' "$AI_PROD"
 t "chain" "assemble-image.sh names its helpers by literal repo-root-relative paths (bin/apko-lock.sh, bin/oci-digest.py, bin/net-probe.py)" bash -c "grep -Eq 'BASHBIN. bin/apko-lock[.]sh' '$AI_PROD' && grep -Fq -- ' -I -B bin/oci-digest.py' '$AI_PROD' && grep -Fq -- ' -I -B bin/net-probe.py' '$AI_PROD'"
-# run from anywhere but the repository root: exit 2 naming the root, before any tool
-mkdir -p "$work/elsewhere"; : >"$CALLS"
-( cd "$work/elsewhere" && PATH="$stubs:$PATH" CALLS="$CALLS" STUB_LIB="$work/lib.py" SOURCE_DATE_EPOCH=$SDE STUB_LOCK="$FL" bash "$air/bin/assemble-image.sh" "${ai_args[@]}" --out "$work/elsewhere/o" >"$work/log" 2>&1 </dev/null; echo $? >"$work/rc" )
-if [ "$(rc)" = 2 ] && grep -Eqi 'repository root' "$work/log" && ! toolrun; then ok; else bad "chain" "assemble-image.sh run from another working directory exits 2 naming the repository root, before any tool (exit $(rc))"; fi
+# the script finds the repository root by itself: whatever the directory it is run from and however its path is spelled,
+# the run is the run from the root (same exit code, same last line, same output tree); relative options are the root's
+relroot() { python3 -c 'import os,sys;print(os.path.relpath(sys.argv[1], sys.argv[2]))' "$1" "$air"; }
+from_root_out=$(mo); run_s "${aie[@]}" "$AI" "${ai_args[@]}" --out "$from_root_out"
+from_root_rc=$(rc); from_root_last=$(tail -n 1 "$work/log")
+same_as_root() { # OUT: the last run ended as the run from the root did
+  [ "$(rc)" = "$from_root_rc" ] && [ "$(tail -n 1 "$work/log")" = "$from_root_last" ] \
+    && diff -r "$from_root_out" "$1" >/dev/null; }
+t "AC7" "the run from the root that the other runs are compared with succeeds" test "$from_root_rc" = 0
+mkdir -p "$work/elsewhere"
+for form in "$work/elsewhere:$air/bin/assemble-image.sh" "$air:bin/assemble-image.sh" "$air:./bin/assemble-image.sh" \
+            "$air/bin:assemble-image.sh" "$air/bin:./assemble-image.sh" "$work:air/bin/assemble-image.sh" \
+            "$work/elsewhere:../air/bin/assemble-image.sh"; do
+  o=$(mo); run_s "${aie[@]}" AI_CWD="${form%%:*}" AI_SCRIPT="${form#*:}" "$AI" "${ai_args[@]}" --out "$o"
+  t "AC7" "assemble-image.sh started as '${form#*:}' from ${form%%:*} runs as it does from the root" same_as_root "$o"
+done
+rel_args=(--variant production --version 0.3.0 --archive "$(relroot "$fx/archive")"
+  --melange-repo "$(relroot "$fx/melrepo")" --keyring-dir "$(relroot "$fx/keyring")"
+  --apko-config "$fx/apko.yaml" --base-lock "$BL"
+  --index-record "$idxrec" --key-record "$keyrec")
+o=$work/rel-from-elsewhere; rm -rf "$o"
+run_s "${aie[@]}" AI_CWD="$work/elsewhere" AI_SCRIPT="$air/bin/assemble-image.sh" "$AI" \
+  "${rel_args[@]}" --out "$(relroot "$o")"
+t "AC7" "assemble-image.sh run from another directory with paths relative to the root runs as from the root" \
+  same_as_root "$o"
+fixed12 version=v0.3.0
+sr "AC7" "a bad argument from another directory is refused for itself (exit 2, no tool)" 'version' "${aie[@]}" \
+  AI_CWD="$work/elsewhere" AI_SCRIPT="$air/bin/assemble-image.sh" "$AI" "${w12[@]}"
+t "AC7" "...and the refusal says nothing about the repository root" bash -c "! grep -qi 'repository root' '$work/log'"
 # the chain never passes the test hooks: they are refused outside test mode, exit 2, before any tool
 for hook in "--apko-config $fx/apko.yaml" "--base-lock $BL" "--render-dir $work/rd-x" "--index-record $idxrec" "--key-record $keyrec" "--lockfile $FL" "--build-date 2026-01-01T00:00:00Z" "--arch x86_64"; do
   # shellcheck disable=SC2086
@@ -1552,12 +1602,14 @@ lpr=$(mo); run_s "${aie[@]}" "$LP" --out "$lpr" --archive "$fx/archive" "${lp_ar
 t "chain" "lock-proof.sh runs from the repository root and its positive control passes" test "$(rc)" = 0
 spr=$(mo); run_s "${spe[@]}" "$SP" --out "$spr" --probe 'test -z "${FAKE_SEALED:-}"' "${sp_common[@]}"
 t "chain" "sealed-proof.sh runs from the repository root and passes" test "$(rc)" = 0
-# the script's own directory is read without dirname (a data-form case split, REQ-IMAGE-001-AC7 file-list scan): both spellings of its path name the same root
-air_real=$(cd "$air" && pwd -P)
+# the script's own directory is read without dirname (REQ-IMAGE-001-AC7 file-list scan): both spellings find the root
 hr_slash=$(cd "$air" && env -i PATH="$PATH" bash ./bin/assemble-image.sh 2>&1 || true)
-hr_bare=$(cd "$air/bin" && env -i PATH="$PATH" bash assemble-image.sh 2>&1 || true)
+hr_bare=$(cd "$air/bin" && env -i PATH="$PATH" bash assemble-image.sh 2>&1; echo "exit=$?")
 t "AC7" "assemble-image.sh invoked as ./bin/assemble-image.sh from the root finds the root (no refusal about the working directory)" bash -c '! printf %s "$1" | grep -q "runs from the repository root"' _ "$hr_slash"
-t "AC7" "assemble-image.sh invoked with no slash in its path (from bin/) takes its directory as . and names the real root, never /" bash -c 'printf %s "$1" | grep -qF "repository root ($2)" && ! printf %s "$1" | grep -qF "repository root (/)"' _ "$hr_bare" "$air_real"
+has() { printf %s "$1" | grep -qF -- "$2"; }   # has TEXT PHRASE
+bare_refused_for_arguments() { has "$1" "unknown argument" && has "$1" "exit=2" && ! has "$1" "repository root"; }
+t "AC7" "assemble-image.sh invoked with no slash (from bin/) is refused for its arguments (exit 2), not its directory" \
+  bare_refused_for_arguments "$hr_bare"
 t "chain" "the test runs from the repository root (the harness changes into it, as the chain runs everything)" test "$(pwd -P)" = "$(cd "$root" && pwd -P)"
 
 # ===== optional: the release chain's own binder over both variants' output (set CHAIN_BINDER_DIR to a directory holding the chain's
@@ -1620,7 +1672,7 @@ t "AC12" "every TEST-SUBST line of the five scripts is ONE plain assignment of a
 import re, sys
 root, air = sys.argv[1:3]
 ALLOWED = {
-    "assemble-image.sh": {"HOST_OS", "PY3", "SUDO", "UNSHARE", "BASHBIN", "APKO", "ENVBIN", "WORKDIR"},
+    "assemble-image.sh": {"PY3", "SUDO", "UNSHARE", "BASHBIN", "APKO", "ENVBIN", "WORKDIR"},
     "lock-proof.sh": {"HOST_OS", "PY3", "SUDO", "BASHBIN"},
     "sealed-proof.sh": {"HOST_OS", "PY3", "SUDO", "UNSHARE", "BASHBIN"},
     "apko-lock.sh": {"PY3"},
@@ -1704,11 +1756,19 @@ gm_ any '"[[ $version =~ ^.*$ ]] \\"' v0.4.0-g00000000000a
 t "AC9" "a mutant whose regex is ^.*$ (anything) lets v0.4.0-g00000000000a past the guard (a tripwire tool is called)" test -s "$work/trip.log"
 gm_ lead 'line.replace("^(0|[1-9][0-9]*)", "^([0-9]+)", 1)' 04.4.0
 t "AC9" "a mutant that allows a leading zero in X lets 04.4.0 past the guard" test -s "$work/trip.log"
-for sc in assemble-image lock-proof sealed-proof; do
+early "$air/bin/assemble-image.sh" "$work" --variant production --version v0.3.0 \
+  --archive /x --melange-repo /x --keyring-dir /x --out /x
+early_refused_for_version() {
+  local log="$work/early.log"
+  [ "$(cat "$work/early.rc")" = 2 ] && grep -q 'v0.3.0' "$log" && ! grep -qi 'repository root' "$log" \
+    && ! grep -qi 'not found' "$log" && [ ! -s "$work/trip.log" ]; }
+t "AC10" "assemble-image.sh run from another directory is refused for its version (exit 2) before ANY tool" \
+  early_refused_for_version
+for sc in lock-proof sealed-proof; do
   early "$air/bin/$sc.sh" "$work" --variant production
   t "AC10" "$sc.sh run from another working directory is refused (exit 2, names the repository root) before ANY tool (no external command found, no fixed-path tool called)" bash -c "test \"\$(cat '$work/early.rc')\" = 2 && grep -qi 'repository root' '$work/early.log' && ! grep -qi 'not found' '$work/early.log' && test ! -s '$work/trip.log'"
 done
-for sc in assemble-image lock-proof sealed-proof; do
+for sc in lock-proof sealed-proof; do
   : >"$work/trip.log"
   ( cd "$air" && env -i PATH="$nopath" HOME="$work" TEST_HOST_OS=darwin24 "${trip_env[@]}" "$bash_abs" "$air/bin/$sc.sh" --variant production ) >"$work/early.log" 2>&1 </dev/null; echo $? >"$work/early.rc"
   t "AC12" "$sc.sh on a non-Linux host is refused (exit 2, names Linux) before ANY tool (no external command found, no fixed-path tool called)" bash -c "test \"\$(cat '$work/early.rc')\" = 2 && grep -qi 'linux' '$work/early.log' && ! grep -qi 'not found' '$work/early.log' && test ! -s '$work/trip.log'"
@@ -2293,11 +2353,11 @@ poison_out=$(mo)
 run_s "${aie[@]}" "${poison_env[@]}" "$AI" "${ai_args[@]}" --out "$poison_out"
 t "AC12" "every variable the assembler assigns, set to a hostile value in the environment ($(wc -w <"$work/poison.names") names), leaves the result unchanged: exit 0 and the same image digest as the control run" bash -c "test \"\$(cat '$work/rc')\" = 0 && test \"\$(cat '$poison_out/production.digest')\" = '$ref_out'"
 # round 7 (seat B): the substituted production assignments have EXACTLY these values (a copy replaces them, so a wrong shipped value would otherwise vanish)
-t "AC12" "the TEST-SUBST lines of the five production scripts hold exactly the intended tool locations, /work and the shell's own host fact (an exact table, so a changed constant is a changed test)" python3 - "$root" <<'P'
+t "AC12" "the TEST-SUBST lines of the five production scripts hold exactly the intended tool locations, /work and (lock-proof, sealed-proof only) the host fact (an exact table, so a changed constant is a changed test)" python3 - "$root" <<'P'
 import re, sys
 root = sys.argv[1]
 EXPECT = {
-    "assemble-image.sh": {"HOST_OS": "${BASH_VERSINFO[5]}", "PY3": "/usr/bin/python3", "SUDO": "/usr/bin/sudo", "UNSHARE": "/usr/bin/unshare", "BASHBIN": "/bin/bash",
+    "assemble-image.sh": {"PY3": "/usr/bin/python3", "SUDO": "/usr/bin/sudo", "UNSHARE": "/usr/bin/unshare", "BASHBIN": "/bin/bash",
                           "APKO": "/usr/local/bin/apko", "ENVBIN": "/usr/bin/env", "WORKDIR": "/work"},
     "lock-proof.sh": {"HOST_OS": "${BASH_VERSINFO[5]}", "PY3": "/usr/bin/python3", "SUDO": "/usr/bin/sudo", "BASHBIN": "/bin/bash"},
     "sealed-proof.sh": {"HOST_OS": "${BASH_VERSINFO[5]}", "PY3": "/usr/bin/python3", "SUDO": "/usr/bin/sudo", "UNSHARE": "/usr/bin/unshare", "BASHBIN": "/bin/bash"},

@@ -245,9 +245,9 @@ requirements:
       requirements-first).
     acceptance_criteria:
       - id: REQ-CFG-001-AC1
-        given: a server started with no environment variables set
+        given: a server started with only FSCACHE_USERNAME and FSCACHE_PASSWORD set
         when: it starts
-        then: it listens on :8080, stores under ./data, applies no size cap, caps bodies at 1 GiB, and disables auth
+        then: it listens on :8080, stores under ./data, applies no size cap, caps bodies at 1 GiB, and sets the anonymous level to none
         verification: { method: unit, release_blocking: true }
         status: approved
       - id: REQ-CFG-001-AC2
@@ -261,7 +261,11 @@ requirements:
     title: Credentials are both-or-neither
     statement: >
       The server shall refuse to start when exactly one of FSCACHE_USERNAME
-      and FSCACHE_PASSWORD is set, with an error naming both variables.
+      and FSCACHE_PASSWORD is set, with an error naming both variables. It
+      shall refuse to start when FSCACHE_ANONYMOUS_LEVEL is set to anything
+      but none, read or readwrite, with an error naming the variable, the
+      value and the three allowed values; an empty value counts as unset,
+      and unset means none.
     source: [README.md configuration table "required together", cmd/fscache/main.go run]
     tier: community
     introduced: v0.1.0
@@ -271,6 +275,12 @@ requirements:
         given: an environment with only FSCACHE_USERNAME set
         when: the server starts
         then: it exits non-zero with a message naming both variables, and the same holds for password-only
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-CFG-002-AC2
+        given: an environment with FSCACHE_ANONYMOUS_LEVEL set to a value other than none, read or readwrite (including a different letter case and a misspelling), and one with it set to each of the three allowed values, to the empty string, and unset
+        when: the configuration is loaded
+        then: each wrong value fails with a message naming FSCACHE_ANONYMOUS_LEVEL, the value and the three allowed values; the three allowed values load as themselves, and the empty string and unset load as none
         verification: { method: unit, release_blocking: true }
         status: approved
 
@@ -528,7 +538,8 @@ requirements:
     title: Basic Auth on the cache surface
     statement: >
       When credentials are configured, the server shall require HTTP Basic
-      Auth on every cache request and on the status surfaces, answering
+      Auth on every cache request and on the status surfaces (except for
+      what the anonymous access level opens, REQ-AUTH-006), answering
       unauthenticated or wrong-credential requests with 401 and a
       WWW-Authenticate header, and never storing or serving data for them.
     source: [README.md, docs/gradle.md §2, docs/kubernetes.md, internal/server/server.go withAuth]
@@ -537,13 +548,13 @@ requirements:
     confidence: documented
     acceptance_criteria:
       - id: REQ-AUTH-001-AC1
-        given: a server with credentials configured
+        given: a server at level none with credentials configured
         when: requests arrive with no credentials, wrong credentials, and correct credentials
         then: the first two receive 401 with WWW-Authenticate and cause no store change; the third succeeds
         verification: { method: http-integration, release_blocking: true }
         status: approved
       - id: REQ-AUTH-001-AC2
-        given: a server with credentials configured
+        given: a server at level none or read with credentials configured
         when: /statusz and the root landing page are requested without credentials
         then: both return 401; with credentials both return 200
         verification: { method: http-integration, release_blocking: false }
@@ -569,33 +580,34 @@ requirements:
   - id: REQ-AUTH-003
     title: Probes and scrapers stay open
     statement: >
-      /healthz and /metrics shall remain reachable without credentials even
-      when authentication is enabled.
+      /healthz and /metrics shall remain reachable without credentials at
+      every anonymous access level, even when authentication is enabled.
     source: [docs/gradle.md §6, docs/kubernetes.md, internal/server/server.go New]
     tier: community
     introduced: v0.1.0
     confidence: documented
     acceptance_criteria:
       - id: REQ-AUTH-003-AC1
-        given: a server with credentials configured
+        given: a server with credentials configured, at each of the levels none, read and readwrite
         when: /healthz and /metrics are requested without credentials
         then: both return 200
         verification: { method: http-integration, release_blocking: true }
         status: approved
 
   - id: REQ-AUTH-004
-    title: Credentials tolerated by a no-auth server
+    title: Credentials tolerated by a server with no login
     statement: >
-      A server with authentication disabled shall accept requests that carry
-      an Authorization header, ignoring the header, so one client
-      configuration works against test and production instances.
+      A server with no login configured (possible at level read or
+      readwrite) shall accept requests that carry an Authorization header,
+      ignoring the header, so one client configuration works against test
+      and production instances.
     source: [docs/gradle.md §2 "Point it at your server"]
     tier: community
     introduced: v0.1.0
     confidence: documented
     acceptance_criteria:
       - id: REQ-AUTH-004-AC1
-        given: a server with no credentials configured
+        given: a server at level readwrite with no credentials configured
         when: a client PUTs and GETs with a Basic Auth header present
         then: the round trip succeeds exactly as without the header
         verification: { method: http-integration, release_blocking: false }
@@ -643,6 +655,113 @@ requirements:
         when: it is inspected
         then: every credential comparison uses crypto/subtle.ConstantTimeCompare and all comparisons are evaluated with no short-circuit that leaks which pair matched
         verification: { method: inspection, release_blocking: false }
+        status: approved
+
+  - id: REQ-AUTH-006
+    title: Anonymous access level
+    statement: >
+      The setting FSCACHE_ANONYMOUS_LEVEL (none, read or readwrite; default
+      none) shall say what a request with no login may do, as Build Cache
+      Node's anonymousLevel does. At none every request needs a login. At
+      read, GET and HEAD of the cache need none, and every other method
+      needs the read-write login. At readwrite the cache needs no login for
+      any method; the methods the cache does not serve are answered 405 as
+      without a level. A login that is presented and wrong is refused with
+      401 at every level once a login is configured; a login presented to a
+      server with none configured is ignored. A valid login is judged by
+      its pair at every level (read-write passes, read-only reads and is
+      refused with 403 for writes). /statusz and the landing page need the
+      login at none and read and are open at readwrite. /healthz and
+      /metrics are open at every level (REQ-AUTH-003).
+    source: [README.md configuration table "FSCACHE_ANONYMOUS_LEVEL", docs.develocity.ai Build Cache Node cache access control]
+    tier: community
+    introduced: v0.4.0
+    confidence: documented
+    acceptance_criteria:
+      - id: REQ-AUTH-006-AC1
+        given: a server at level none with the read-write and read-only pairs configured and a stored key
+        when: GET, HEAD, PUT, DELETE, POST and OPTIONS arrive with no login, with a wrong login, with the read-write pair and with the read-only pair
+        then: no login and a wrong login receive 401 with WWW-Authenticate and change nothing; the read-write pair is served as without a level; the read-only pair is served for GET and HEAD and receives 403 for the other methods
+        verification: { method: http-integration, release_blocking: true }
+        status: approved
+      - id: REQ-AUTH-006-AC2
+        given: a server at level read with the read-write and read-only pairs configured and a stored key
+        when: GET, HEAD, PUT, DELETE, POST and OPTIONS arrive with no login, with a wrong login, with the read-write pair and with the read-only pair
+        then: GET and HEAD with no login are served; PUT, DELETE, POST and OPTIONS with no login receive 401 with WWW-Authenticate and change nothing; a wrong login receives 401 for every method; the read-write pair stores with PUT; the read-only pair is served for GET and HEAD and receives 403 for the other methods
+        verification: { method: http-integration, release_blocking: true }
+        status: approved
+      - id: REQ-AUTH-006-AC3
+        given: a server at level readwrite with the read-write and read-only pairs configured and a stored key
+        when: GET, HEAD, PUT, DELETE, POST and OPTIONS arrive with no login, with a wrong login, with the read-write pair and with the read-only pair
+        then: GET, HEAD and PUT with no login are served and the PUT stores; DELETE, POST and OPTIONS with no login receive 405 with an Allow header; a wrong login receives 401 for every method; the read-write pair is served as without a level; the read-only pair is served for GET and HEAD and receives 403 for the other methods
+        verification: { method: http-integration, release_blocking: true }
+        status: approved
+      - id: REQ-AUTH-006-AC4
+        given: servers at each of the levels none, read and readwrite with the read-write pair configured
+        when: /statusz and the landing page are requested with no login and with the read-write pair
+        then: at none and read the request with no login receives 401 and the one with the pair receives 200; at readwrite both receive 200
+        verification: { method: http-integration, release_blocking: true }
+        status: approved
+      - id: REQ-AUTH-006-AC5
+        given: a server at level read, and one at level readwrite, each with no login configured
+        when: GET, HEAD and PUT arrive with no login, and with a Basic Auth header
+        then: at read GET and HEAD are served with or without the header and PUT receives 401 and stores nothing; at readwrite all three are served with or without the header
+        verification: { method: http-integration, release_blocking: true }
+        status: approved
+
+  - id: REQ-AUTH-007
+    title: Open access is announced at every start
+    statement: >
+      At level readwrite the server shall log one warning at every start,
+      saying that anyone who can reach the server can read and overwrite
+      the cache. At level read with no login configured it shall log one
+      line at every start saying that uploads are refused because no login
+      is set. At none, and at read with a login, it shall log neither. The
+      startup line shall carry the level in an anonymous field.
+    source: [docs/logging.md]
+    tier: community
+    introduced: v0.4.0
+    confidence: documented
+    acceptance_criteria:
+      - id: REQ-AUTH-007-AC1
+        given: the server started twice in a row at level readwrite, with and without a login
+        when: its log is read
+        then: each start has exactly one warning line, and the startup line of each start carries anonymous=readwrite
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-AUTH-007-AC2
+        given: the server started at level read with no login, at level read with a login, and at level none with a login
+        when: its log is read
+        then: the first logs exactly one line saying uploads are refused because no login is set, and the other two log no warning and no such line
+        verification: { method: unit, release_blocking: true }
+        status: approved
+
+  - id: REQ-AUTH-008
+    title: No login at level none refuses to start
+    statement: >
+      The server shall refuse to start at level none (the default) when
+      FSCACHE_USERNAME and FSCACHE_PASSWORD are not set, exiting non-zero
+      with a message that names the two variables and the setting
+      FSCACHE_ANONYMOUS_LEVEL, and that offers only changes that make the
+      next start work: setting the login, or setting the level to read or
+      readwrite. Nothing listens and nothing is created under the data
+      directory.
+    source: [README.md configuration table "FSCACHE_USERNAME / FSCACHE_PASSWORD"]
+    tier: community
+    introduced: v0.4.0
+    confidence: documented
+    acceptance_criteria:
+      - id: REQ-AUTH-008-AC1
+        given: an environment with no login and FSCACHE_ANONYMOUS_LEVEL unset, empty, or none, and one with a login, and ones at level read and readwrite with no login
+        when: the configuration is loaded
+        then: the first three fail with a message naming FSCACHE_USERNAME, FSCACHE_PASSWORD and FSCACHE_ANONYMOUS_LEVEL; the others load
+        verification: { method: unit, release_blocking: true }
+        status: approved
+      - id: REQ-AUTH-008-AC2
+        given: the server started with no login and no level, on a data directory that does not exist
+        when: it starts
+        then: it returns the error, listens on nothing and the data directory still does not exist
+        verification: { method: unit, release_blocking: true }
         status: approved
 
   - id: REQ-HTTP-001
@@ -1557,7 +1676,7 @@ requirements:
       pipeline rather than passing silently; main's latest candidate shall be
       rescanned daily; and the Go toolchain shall be kept on its latest patch
       by an automated bump.
-    source: [.github/workflows/scan.yml, bin/inspector-gate.py, bin/inspector-reuse.py, .github/policy/required-checks.json, .github/workflows/main-candidate-rescan.yml, .github/workflows/wolfi-refresh.yml, bin/rescan-statement.py]
+    source: [.github/workflows/scan.yml, bin/inspector-gate.py, bin/inspector-validate.py, .github/policy/required-checks.json, .github/workflows/main-candidate-rescan.yml, .github/workflows/wolfi-refresh.yml, bin/rescan-statement.py]
     tier: community
     introduced: v0.2.1
     origin: audit-2026-09-15; v0.2.0 release-pipeline scan failure
@@ -1781,7 +1900,7 @@ requirements:
     deprecated_reason: >-
       The automatic patch release from main (decide, sign-tag, cut, patch-notes) is gone from release.yml with v0.4
       piece 8 (REQ-REL-017); the hotfix flow (piece 9) replaces it. The patch decider's criteria AC1, AC2, AC3, AC4,
-      AC11, AC14 and AC15 and its suite were deleted Dec 8 2026; bin/patch-decide.py is cut to its tag-notes use
+      AC11, AC14 and AC15 and its suite were deleted Dec 8 2026; bin/tag-notes.py is cut to its tag-notes use
       in bin/release-stage.sh, the decider code is gone.
     notes: >
       The ids of the deleted criteria are not reused. AC8 is held for the tag-notes reader by bin/tag-sign-test.sh.
@@ -1801,7 +1920,7 @@ requirements:
       - id: REQ-REL-009-AC8
         given: "a patch release"
         when: "its notes are generated"
-        then: "they list per fix the CVE, package, old and new version, severity and affected image variants, each VEX statement added or changed, and a no-behavior-change line — or, when docs/next-release-notes.md lists changes judged unable to affect supported clients (each citing the decision that judged it), those changes under Behavior changes; the first line of the notes is `Patch release vX.Y.Z` (the patch's own tag, letters, digits, spaces and dots only, so the release manifest's reason can quote it; a generated heading with a mark or a dash is never written); they are posted on the GitHub release from the notes carried in the generated patch tag's message (any other tag keeps the fixed evidence text) and in the changelog, and name no vendor or model"
+        then: "they list per fix the CVE, package, old and new version, severity and affected image variants, each VEX statement added or changed, and a no-behavior-change line — or, when docs/next-release-notes.md lists changes judged unable to affect supported clients (each citing the decision that judged it), those changes under Behavior changes; the first line of the notes is `Patch release vX.Y.Z` (the patch's own tag, letters, digits, spaces and dots only, so the release manifest's reason can quote it; a generated heading with a mark or a dash is never written); they are posted on the GitHub release from the notes carried in the generated patch tag's message (any other tag keeps the fixed evidence text) and in the changelog"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REL-009-AC9
@@ -2581,14 +2700,14 @@ requirements:
         status: approved
       - id: REQ-SUP-001-AC42
         given: "bin/acceptance-serve.sh started with an IMAGE_REF, and bin/check-acceptance.sh, which loads Build's production candidate and starts it through that script"
-        when: "the IMAGE_REF is not content-addressed: not exactly name@sha256:<64 lowercase hex> (name = [host[:port]/]path[/path]...[:tag]) and not exactly an image ID sha256:<64 lowercase hex> as one whole string (a tag only, an upper-case or short digest, trailing text, a second line, a leading option character)"
+        when: "the IMAGE_REF is not exactly an image ID sha256:<64 lowercase hex> as one whole string (a name, a tag, name@sha256:<64 hex>, an upper-case or short digest, trailing text, a second line, a leading option character)"
         then: "serve refuses it with exit 2 and a message naming the ref, before docker run; serve tags only the image's inspected ID to its fixed local name, checks that name still resolves to exactly that ID right before docker run (a re-tag is refused) and runs that name; check-acceptance.sh turns the tag that docker load printed into the loaded image's ID (docker image inspect) and hands serve that ID, never the tag; this is the plain form for an image: pinned by digest"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-SUP-001-AC43
-        given: "bin/acceptance-gradle.sh and bin/acceptance-gradle-capped.sh, which run the sample project's ./gradlew"
-        when: "either starts"
-        then: "before any ./gradlew it checks gradle-wrapper.jar against the committed .github/policy/gradle-wrapper-jar-sha256.txt (sha256sum -c) and refuses with exit 1, naming the jar, when the jar differs, the expected file is missing, is not exactly one line naming the jar, or is for another jar; no gradlew runs behind a refusal (the owner's plain form for a tool download: exact version and checksum)"
+        given: "bin/acceptance-gradle.sh, which runs the sample project's ./gradlew (bin/check-acceptance.sh runs it before bin/acceptance-gradle-capped.sh and stops the run when it fails)"
+        when: "it starts"
+        then: "before any ./gradlew it checks gradle-wrapper.jar against the committed .github/policy/gradle-wrapper-jar-sha256.txt (sha256sum -c) and refuses with exit 1, naming the jar, when the jar differs, the expected file is missing, is not exactly one line naming the jar, or is for another jar; no gradlew runs behind a refusal (the plain form for a tool download: exact version and checksum)"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-SUP-001-AC39
@@ -2618,8 +2737,8 @@ requirements:
     acceptance_criteria:
       - id: REQ-UAT-001-AC1
         given: a start of Promote of minor or major whose cut steps passed, or a start of personas (a bugfix gave the release branch a new candidate), and the repository variable PERSONA_UAT_ENABLED set to true
-        when: the persona steps of the promote job of promote.yml run on the promoted candidate
-        then: "the personas that can be exercised against an unsigned, unpublished candidate (a Gradle platform engineer setting up for the first time, a Maven CI user on Jenkins, an evaluator with only the README and ten minutes, and an on-call engineer who upgrades from the latest published release to the candidate image, loaded into the persona's kind cluster, and rolls back) exercise the candidate image by digest, each told to break-test the product in the three cases of AC7, each writes one UAT report, and a break in case 1 or 2 fails the promote job (AC8); the image is copied by the digest the plan script found into a registry bound to localhost on the runner (a digest-pinned registry service; nothing is pushed anywhere else), the digest the personas receive is the digest the plan script found, the persona steps use the run token only to read the private registry (the job's token also holds packages write, for the cleanup step); the personas keep their federated model-provider identity token, no stored key; and the only public trace of a persona run is a pass or fail line per persona and overall; no compliance reviewer runs in this job, and it runs in rc mode: the four personas named, and no other"
+        when: the persona steps of the personas job of promote.yml run on the promoted candidate
+        then: "the personas that can be exercised against an unsigned, unpublished candidate (a Gradle platform engineer setting up for the first time, a Maven CI user on Jenkins, an evaluator with only the README and ten minutes, and an on-call engineer who upgrades from the latest published release to the candidate image, loaded into the persona's kind cluster, and rolls back) exercise the candidate image by digest, each told to break-test the product in the three cases of AC7, each writes one UAT report, and a break in case 1 or 2 fails the personas job (AC8); the image is copied by the digest the plan script found into a registry bound to localhost on the runner (a digest-pinned registry service; nothing is pushed anywhere else), the digest the personas receive is the digest the plan script found, the persona steps use the run token only to read the private registry (the personas job's token holds packages read, never write); the personas keep their federated model-provider identity token, no stored key; and the only public trace of a persona run is a pass or fail line per persona and overall; no compliance reviewer runs in that job, and it runs the four personas named, and no other"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-UAT-001-AC3
@@ -2644,7 +2763,7 @@ requirements:
       - id: REQ-UAT-001-AC6
         given: "the workflow files"
         when: "the persona jobs are read"
-        then: "the promote job of promote.yml (REQ-PROMOTE-001-AC6), whose persona steps test the promoted candidate, is the only job with persona steps in any workflow file: it is in the environment agent and its persona steps hold the identity token for the persona federation only, never the release signing key's role, and runs the four personas of AC1 in rc mode on the promoted candidate, keeping the steps, the gate and the private reports of AC1 and AC3 unchanged; the jobs that may reach the environment agent, the auditor App's secrets or the token action are exactly the ones bin/agent-credential-wiring-test.sh lists, and bin/wolfi-refresh-wiring-test.sh lists the same ones: auditor.yml audit, panel-probe and vendor-records (the records sweep moved there from the removed dependabot-reviewer.yml, with the same power: a token with contents write on this repository, on the default branch, on a schedule only), wolfi-refresh.yml refresh, main-candidate-rescan.yml panel-scout and panel-google, release.yml merge and cut (cut pushes the hotfix start's tag, REQ-REL-018-AC3) and compare (it scans in the environment agent because the Google scan reaches the cloud only through that environment, docs/ratify/2026-10-02-scanner-panel-rules.md rule 2 and docs/ratify/2026-12-06-scanners-by-stage.md; REQ-REL-017-AC18), and promote.yml promote; any other job is refused"
+        then: "the personas job of promote.yml (REQ-PROMOTE-001-AC6), whose persona steps test the promoted candidate, is the only job with persona steps in any workflow file: it is in the environment persona-uat and its persona steps hold the identity token for the persona federation only, never the release signing key's role, and runs the four personas of AC1 on the promoted candidate, keeping the steps, the gate and the private reports of AC1 and AC3 unchanged; the jobs that may reach the environment agent, the auditor App's secrets or the token action are exactly the ones bin/agent-credential-wiring-test.sh lists, and bin/wolfi-refresh-wiring-test.sh lists the same ones: auditor.yml audit, panel-probe and vendor-records (a token with contents write on this repository, on the default branch, on a schedule only), wolfi-refresh.yml refresh, main-candidate-rescan.yml panel-scout and panel-google, release.yml merge and cut (cut pushes the hotfix start's tag, REQ-REL-018-AC3) and compare (it scans in the environment agent because the Google scan reaches the cloud only through that environment; REQ-REL-017-AC18), and promote.yml promote; any other job is refused"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       # Source: the owner, Dec 1 2026 22:19Z: "all personas execute like this 1. execute the product along the happy path the end user will take that you are personifying - do the things your end user will do on a day to day basis. 2. do things one end user (you are personifying) out of thousands may do one time a year or one time ever. will and edge use case, something our end users will actually try break the application? 3. do things no end user would probably ever do and see if the app breaks. ... 1 is 100% blocking. 2. is probably blocking. 3. maybe not blocking."
@@ -2657,7 +2776,7 @@ requirements:
       - id: REQ-UAT-001-AC8
         given: "the findings of a persona"
         when: "its verdict is made"
-        then: "a break in case 1 or 2 makes the persona blocking and fails the promote job; a break in case 3 is reported in the encrypted report and blocks nothing; info never blocks; a persona that did not run, a driver error, and a report that could not be encrypted stay blocking; the encrypted report names the case of each break"
+        then: "a break in case 1 or 2 makes the persona blocking and fails the personas job; a break in case 3 is reported in the encrypted report and blocks nothing; info never blocks; a persona that did not run, a driver error, and a report that could not be encrypted stay blocking; the encrypted report names the case of each break"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
   # Source: owner's v0.4 plan, pieces 6 and 7 (docs/ratify/2026-12-03-cicd-gitflow-v04.md, 2026-12-04-cicd-v04-workflows.md: Promote).
@@ -2686,37 +2805,37 @@ requirements:
       - id: REQ-PROMOTE-001-AC3
         given: "a start of minor, major or main"
         when: "the acceptance steps of the promote job run"
-        then: "the job is on one chip only, the runner ubuntu-24.04 (amd64), with no matrix and no job output, and the arm64 image is started by none of its steps; after the checkout and bin/promote-plan.sh it copies each of the two candidates by skopeo from the digest the script found (never from the tag, which can move), with all its architectures, into its own OCI layout directory (production and fips), writing the digests file that names their digests as image-production and image-fips, which is what bin/check-bind.py requires, and running the four suites of bin/check-acceptance.sh (gradle, maven, egress, k8s) on them, each as a step in turn; they do not run on a personas start; no step builds the image or runs a performance test"
+        then: "the job is on one chip only, the runner ubuntu-24.04 (amd64), with no matrix and the two job outputs candidate and digest, which the personas job reads, and the arm64 image is started by none of its steps; after the checkout and bin/promote-plan.sh it copies each of the two candidates by skopeo from the digest the script found (never from the tag, which can move), with all its architectures, into its own OCI layout directory (production and fips), writing the digests file that names their digests as image-production and image-fips, which is what bin/check-bind.py requires, and running the four suites of bin/check-acceptance.sh (gradle, maven, egress, k8s) on them, in turn, in one step; they do not run on a personas start; no step builds the image or runs a performance test"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC4
         given: "every acceptance step and the tracked suites passed"
         when: "the promote job runs on a start of minor or major"
-        then: "its cut steps run only on those starts, after the acceptance steps and the tracked suites and before the persona steps; they create the branch release/vX.Y at the promoted commit (the commit the candidate was built from, not develop's head now), and fails when that branch exists at any other commit (a rerun after a partial failure finds it at the promoted commit and goes on); it then opens one pull request into develop, from a feature/ branch, whose one commit changes VERSION to the next minor (start minor: x.y+1.0) or the next major (start major: x+1.0.0), made through the GitHub API so GitHub signs it, with a title and a body of at most 10 lines (a rerun that finds the feature/ branch or the pull request already there does not fail and creates no second one; a rerun after that pull request has merged, when develop's VERSION already holds the next version, stops at the bump with success and creates and changes nothing); it merges nothing and turns on no auto-merge; the branch, the commit and the pull request are made with the token of the GitHub App this repository already uses for its own automated pull requests (minted by actions/create-github-app-token pinned to a commit, with contents write and pull requests write only), never the workflow's own token, so that the pull request's head starts the required checks"
+        then: "its cut steps run only on those starts, after the acceptance steps and the tracked suites and before the personas job; they create the branch release/vX.Y at the promoted commit (the commit the candidate was built from, not develop's head now), and fails when that branch exists at any other commit (a rerun after a partial failure finds it at the promoted commit and goes on); it then opens one pull request into develop, from a feature/ branch, whose one commit changes VERSION to the next minor (start minor: x.y+1.0) or the next major (start major: x+1.0.0), made through the GitHub API so GitHub signs it, with a title and a body of at most 10 lines (a rerun that finds the feature/ branch or the pull request already there does not fail and creates no second one; a rerun after that pull request has merged, when develop's VERSION already holds the next version, stops at the bump with success and creates and changes nothing); it merges nothing and turns on no auto-merge; the branch, the commit and the pull request are made with the token of the GitHub App this repository already uses for its own automated pull requests (minted by actions/create-github-app-token pinned to a commit, with contents write and pull requests write only), never the workflow's own token, so that the pull request's head starts the required checks"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC6
         given: "a start of minor or major whose cut steps passed, or a start of personas"
-        when: "the persona steps of the promote job run"
-        then: "they run only when the repository variable PERSONA_UAT_ENABLED is exactly true, in the job's environment agent, on ubuntu-24.04 (the one chip they run on); they copy the candidate from the private registry with skopeo, from the digest bin/promote-plan.sh found (never from the tag), into a registry:2 service pinned by digest on the runner's loopback, so the bytes it tests are the planned ones, and runs bin/persona-uat.py in rc mode against it with the model secrets, the token budget variable and the federated identity token exactly as the release-branch personas of REQ-UAT-001-AC1 do; they use no crane, rebuild nothing, and upload only the encrypted reports; they use the commit the run was started on and its CI candidate"
+        when: "the persona steps of the personas job run"
+        then: "they run only when the repository variable PERSONA_UAT_ENABLED is exactly true, in the environment persona-uat, in the job personas that needs the job promote, on ubuntu-24.04 (the one chip they run on), on every start but main; they copy the candidate from the private registry with skopeo, from the digest bin/promote-plan.sh found in the job promote and handed over as its output (never from the tag), into a registry:2 service pinned by digest on the runner's loopback, so the bytes it tests are the planned ones, and runs bin/persona-uat.py against it with the model secrets, the token budget variable and the federated identity token exactly as the release-branch personas of REQ-UAT-001-AC1 do; they use no crane, rebuild nothing, and upload only the encrypted reports; they use the commit the run was started on and its CI candidate"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC7
         given: "the file .github/workflows/promote.yml"
         when: "every job and step is read"
-        then: "the workflow has one job, promote, on ubuntu-24.04, whose comment line says why it is one job and that it does not start the arm64 image; the workflow's own permissions are contents read only and each job states its own, the promote job holds id-token write, no step downloads or installs a tool but the one that runs bin/install-scanner.sh (grype, cosign, crane) for the tracked suites, the Go the suites need comes from the runner by one actions/setup-go step with go-version-file go.mod (no check-latest, go-version or other key), no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and the concurrency group is named for the branch the run was started on and never cancels a running run"
+        then: "the workflow has two jobs, promote then personas, both on ubuntu-24.04, with one comment line saying why they are two (their environments differ) and no arm64 image started by either; the workflow's own permissions are contents read only and each job states its own, the promote job holds id-token write and the personas job contents read, packages read and id-token write, the Go the suites need comes from the runner by one actions/setup-go step with go-version-file go.mod (no check-latest, go-version or other key), no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and the concurrency group is named for the branch the run was started on and never cancels a running run"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC8
-        given: "a start of main, run on a release branch whose personas are green (the box checks that before it starts it)"
-        when: "the promote job runs"
-        then: "its acceptance steps and tracked suites run (REQ-PROMOTE-001-AC3) on the candidate of that release branch's commit, and neither its cut steps nor its persona steps run; a start of personas runs no acceptance (a start of minor or major ran it before the cut)"
+        given: "a start of main, run on a release branch whose personas are green"
+        when: "the jobs run"
+        then: "the promote job's acceptance steps and tracked suites run (REQ-PROMOTE-001-AC3) on the candidate of that release branch's commit, its cut steps do not run, and the personas job does not run; a start of personas runs no acceptance (a start of minor or major ran it before the cut)"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC9
         given: "a start of main whose acceptance steps and tracked suites passed"
         when: "the cleanup step of the promote job runs"
-        then: "it deletes every git tag of the form X.Y.Z-g<hash> (no v) whose commit is not the latest commit of develop, of a release/ branch or of a hotfix/ branch, nor the commit of a Promote run that has not completed (the commit its run name carries, which is the one that run promotes, not the head of the CI run behind it), whether or not the tag is behind the promoted commit (feature branches' tags go too), and deletes the candidate package versions in ghcr.io/fosterstack/cache-candidates whose tags are all such deleted tags or their -fips forms, together with the untagged per-platform versions that those versions' image indexes name and no kept index names (a platform version two commits share stays), chosen from the package's own list, so that a rerun after a failed package delete, with the tags already gone, deletes what is left; it leaves the owner's v tags and the tags of the kept commits with their candidates, and a version that carries any other tag; it needs no checkout of its own; it runs on no other start and after the steps before it passed; a rerun with nothing left to delete passes; it is a step of the promote job (no job or workflow of its own), whose permissions are actions read, contents write, packages write and id-token write"
+        then: "it deletes every git tag of the form X.Y.Z-g<hash> (no v) whose commit is not the latest commit of develop, of a release/ branch or of a hotfix/ branch, nor the commit of a Promote run that has not completed (the run's head commit, which is the one that run promotes, not the head of the CI run behind it), whether or not the tag is behind the promoted commit (feature branches' tags go too), and deletes the candidate package versions in ghcr.io/fosterstack/cache-candidates whose tags are all such deleted tags or their -fips forms, together with the untagged per-platform versions that those versions' image indexes name and no kept index names (a platform version two commits share stays), chosen from the package's own list, so that a rerun after a failed package delete, with the tags already gone, deletes what is left; it leaves the owner's v tags and the tags of the kept commits with their candidates, and a version that carries any other tag; it needs no checkout of its own; it runs on no other start and after the steps before it passed; a rerun with nothing left to delete passes; it is a step of the promote job (no job or workflow of its own), whose permissions are actions read, contents write, packages write and id-token write"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
   - id: REQ-CHAIN-001
@@ -3102,7 +3221,7 @@ requirements:
       - id: REQ-CHAIN-004-AC16
         given: "the Build and Rebuild jobs of release.yml (build-apk, build-assemble, rebuild-apk, rebuild-assemble): each of the four builds from archive/, and the committed pointer build/archive.json names the archive by digest"
         when: "a stage job runs"
-        then: "right after the build tool that job installs (melange in an apk job, apko in an assemble job) and before any download or Witness step, it pulls the archive with bin/archive-pull.sh --pointer build/archive.json --out archive, which copies it with the runner's own skopeo, a step of a name and a run and nothing else (no env, no if, no continue-on-error, no digest of its own, no other directory or pointer), so the build runs only after a pull that exited 0 and verified every file against the committed record, and a failed pull or a missing pointer stops the job with no fallback to Wolfi or any other source; both files the step runs (bin/archive-pull.sh, bin/archive-verify.py) are rows of .github/policy/chain-scripts.json; the workflow edit adds no new workflow file and every action stays a commit digest"
+        then: "right after the build tool that job installs (melange in an apk job, apko in an assemble job) and before any download or Witness step, it pulls the archive with bin/archive-pull.sh --pointer build/archive.json --out archive, which copies it with the runner's own skopeo, a step of a name and a run and nothing else (no env, no if, no continue-on-error, no digest of its own, no other directory or pointer), so the build runs only after a pull that exited 0 and verified every file against the committed record, and a failed pull or a missing pointer stops the job with no fallback to Wolfi or any other source; both files the step runs (bin/archive-pull.sh, bin/archive.py) are rows of .github/policy/chain-scripts.json; the workflow edit adds no new workflow file and every action stays a commit digest"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-004-AC17
@@ -3208,7 +3327,7 @@ requirements:
       The second review that AC3 requires is enforced outside this repository, by the private review tooling, before merge. No pull-request job of this repository judges a review record or reads a substitute. That the main branch ruleset REQUIRES the checks is not checkable from the repository and is an inspection item for the repository settings.
       AC1 exemptions in the layout check beyond the AC text: .github/dependabot.yml and .githooks/pre-commit (read as allowlist entries), plus mappings.yaml and unmapped.yaml (Oct 2). The coverage gate's exclusion list (coverage-exclusions.txt in the auditor directory) is not in the AC2 text, so "100% coverage" is read as zero uncovered eligible statements.
     deprecated: true
-    deprecated_reason: "The old daily auditor left cache on Dec 7 2026 (owner: \"even if we didn't I want it deleted from cache now\"); its directory, coverage gate and layout check are deleted from develop. The daily scan and its judge now live in cache-internal."
+    deprecated_reason: "The old daily auditor's directory, coverage gate and layout check are deleted."
     acceptance_criteria:
       - id: REQ-AUD-018-AC1
         given: "any tracked file in the repository"
@@ -3688,7 +3807,7 @@ requirements:
       - id: REQ-CHAIN-007-AC10
         given: "the release scripts and the witnessed helper"
         when: "chain-scripts.json and the scripts are read"
-        then: "each is listed with exactly the tools it uses (release-verify: python3 only; release-apks: bash, jq and python3; release-publish: bash, skopeo, jq, python3 and trap; release-sign: bash, cosign, crane, skopeo, git, jq, python3, sha256sum and trap; release-sign-verify: jq, python3, sha256sum and trap; release-assets: gh, git and python3; release-postverify: python3), signs false for release-verify, release-publish, release-assets and release-postverify and other, with a reason, for release-apks and release-sign, no script starts another script except through the list, no script prints a credential, and a run with credential sentinels in the environment shows none of them in any output or file"
+        then: "each is listed with exactly the tools it uses (release-verify: python3 only; release-apks: bash, jq and python3; release-publish: bash, crane, skopeo, jq, python3 and trap; release-sign: bash, cosign, crane, skopeo, git, jq, python3, sha256sum and trap; release-sign-verify: jq, python3, sha256sum and trap; release-assets: gh, git and python3; release-postverify: python3), signs false for release-verify, release-publish, release-assets and release-postverify and other, with a reason, for release-apks and release-sign, no script starts another script except through the list, no script prints a credential, and a run with credential sentinels in the environment shows none of them in any output or file"
         verification: { method: unit, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-007-AC11
@@ -4035,7 +4154,7 @@ requirements:
       - id: REQ-BUILDAPK-001-AC1
         given: "the two committed recipes build/melange.yaml and build/melange-fips.yaml"
         when: "they are read"
-        then: "each builds ./cmd/fscache from the vendored source with -trimpath and no Dockerfile, takes Go 1.27.4 from go.dev through one sha256-pinned fetch step per architecture with GOTOOLCHAIN=local, GOFLAGS=-mod=vendor, GOPROXY=off and CGO_ENABLED=0, uses only local repositories and name=version pins for its build environment, writes go version -m to usr/share/fscache/buildinfo.txt, stamps the tree and refuses a (devel) or modified binary; only the FIPS recipe sets GOFIPS140 to the version of the module build/locks/fips-module.txt names (v1.0.0 today) and proves the binary records GOFIPS140=<that module's id> (v1.0.0-c2097c7c today); bin/gen-recipes.py --check passes"
+        then: "each builds ./cmd/fscache from the vendored source with -trimpath and no Dockerfile, takes Go 1.27.5 from go.dev through one sha256-pinned fetch step per architecture with GOTOOLCHAIN=local, GOFLAGS=-mod=vendor, GOPROXY=off and CGO_ENABLED=0, uses only local repositories and name=version pins for its build environment, writes go version -m to usr/share/fscache/buildinfo.txt, stamps the tree and refuses a (devel) or modified binary; only the FIPS recipe sets GOFIPS140 to the version of the module build/locks/fips-module.txt names (v1.0.0 today) and proves the binary records GOFIPS140=<that module's id> (v1.0.0-c2097c7c today); bin/gen-recipes.py --check passes"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-BUILDAPK-001-AC2
@@ -4370,11 +4489,17 @@ requirements:
         then: "it makes the worktree DIR on the new branch hotfix/NAME from the main commit it has just fetched, even in a clone that holds no other branch and has no or an old origin/main (never from the caller's HEAD), writes x.y.z+1 to DIR/VERSION and runs refresh.sh on it, making no commit and no push; a NAME that is not lower-case letters, digits and hyphens, an existing DIR, or a VERSION in that main commit that is missing or is not x.y.z refuses (exit 2) and makes nothing; a refresh.sh that fails fails the script with the same exit code and removes the worktree and the branch"
         verification: { method: unit, release_blocking: false }
         status: approved
+      - id: REQ-REFRESH-001-AC46
+        given: "go.mod, whose go directive names a Go line (1.27 for go 1.27.5), the archive, and go.dev's own list of releases (https://go.dev/dl/?mode=json&include=all, newest first)"
+        when: "refresh.sh runs"
+        then: "it archives under go/ the linux amd64 and arm64 tarballs of the newest stable release of that line the list names, even when no recipe pins it yet, each stored only after its sha256 equals the one the list gives, and build/archive.json is rewritten like AC33 so the one refresh pull request carries them and a Go bump to that release finds them archived; a tarball of it that is already archived must equal the list's sha256 (otherwise the job stops, exit 1, naming the file and saying to delete it) and is not fetched again; a file the recipes pin is checked against the recipe's pin as AC33 says, and when the archive already holds every tarball nothing changes and go.dev's list is the only thing fetched; a list that cannot be fetched or read, a sha256 that differs from the list's, a line with no stable release in the list, a release of the line with no linux amd64 or arm64 tarball, and a go.mod without a go directive stop the job (exit 1 or 2) with nothing stored"
+        verification: { method: unit, release_blocking: false }
+        status: approved
   - id: REQ-ARCHIVE-001
     title: The archive is pushed, pulled and checked by digest, with no way around the pointer
     statement: >
       The archive of apk packages, package indexes and the Wolfi key file shall be stored as one OCI artifact in GHCR under a digest, by one script that only the refresh job calls (the only writer). Build, Rebuild and the refresh job shall pull it by exactly the digest committed in build/archive.json, before and outside the sealed build, into a staging directory, and refuse any digest or any file hash that differs from the pointer; no fallback to the live internet.
-    source: [bin/archive-push.sh, bin/archive-pull.sh, bin/archive-verify.py, build/archive.json]
+    source: [bin/archive-push.sh, bin/archive-pull.sh, bin/archive.py, build/archive.json]
     tier: community
     introduced: v0.3.0
     origin: v0.3.0 decisions of Oct 9 2026, and the Oct 9 ruling (option A) on archive tooling
@@ -4406,7 +4531,7 @@ requirements:
         status: approved
       - id: REQ-ARCHIVE-001-AC3
         given: "build/archive.json, the pointer to the archive"
-        when: "it is read by bin/archive-verify.py or bin/archive-pull.sh"
+        when: "it is read by bin/archive.py or bin/archive-pull.sh"
         then: "it must hold exactly schema (the number 1), artifact (ghcr.io/fosterstack/cache-archive@sha256:<64 lower-case hex>, by digest only) and files (a non-empty list of {name, sha256}, sorted and unique, each name a safe relative path, each sha256 64 lower-case hex) and nothing else, and is refused (exit 2) otherwise; it changes only through the refresh job's pull requests"
         verification: { method: unit, release_blocking: false }
         status: approved
@@ -4418,7 +4543,7 @@ requirements:
         status: approved
       - id: REQ-ARCHIVE-001-AC5
         given: "a directory and a pointer"
-        when: "bin/archive-verify.py verify --pointer FILE --dir DIR runs"
+        when: "bin/archive.py verify --pointer FILE --dir DIR runs"
         then: "it exits 0 only when the directory holds exactly the listed files with the listed sha256, and exits 1 naming each missing, extra or altered file, an extra directory, or a symlink"
         verification: { method: unit, release_blocking: false }
         status: approved
@@ -4430,18 +4555,18 @@ requirements:
         status: approved
       - id: REQ-ARCHIVE-001-AC7
         given: "the digest the refresh job's push printed and the pointer the job commits"
-        when: "bin/archive-verify.py verify --pointer FILE --dir DIR --pushed-digest sha256:<hex> runs"
+        when: "bin/archive.py verify --pointer FILE --dir DIR --pushed-digest sha256:<hex> runs"
         then: "it exits 1 naming both digests when the pointer's artifact does not name the pushed digest, and 0 when it does; a --pushed-digest that is not sha256:<64 hex> is refused (exit 2)"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-ARCHIVE-001-AC8
         given: "the three archive tools"
         when: "they are read and run"
-        then: "bin/archive-push.sh is the only one that names a skopeo write (skopeo copy to a docker:// reference); bin/archive-pull.sh and bin/archive-verify.py name none; none names sudo, unshare, melange or apko, a token, a password or a login; the shell scripts read no variable of the caller (the push uses the workflow's own credential, which skopeo finds itself) and a hostile caller environment (a tool or repository variable, PYTHONPATH, PYTHONSTARTUP) changes nothing; STATED RESIDUAL: TMPDIR, which mktemp itself reads for the scratch directory of the push and the pull, and the process environment the script starts in (read-back item 3)"
+        then: "bin/archive-push.sh is the only one that names a skopeo write (skopeo copy to a docker:// reference); bin/archive-pull.sh and bin/archive.py name none; none names sudo, unshare, melange or apko, a token, a password or a login; the shell scripts read no variable of the caller (the push uses the workflow's own credential, which skopeo finds itself) and a hostile caller environment (a tool or repository variable, PYTHONPATH, PYTHONSTARTUP) changes nothing; STATED RESIDUAL: TMPDIR, which mktemp itself reads for the scratch directory of the push and the pull, and the process environment the script starts in"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-ARCHIVE-001-AC9
-        given: "bin/archive-push.sh, bin/archive-pull.sh and bin/archive-verify.py"
+        given: "bin/archive-push.sh, bin/archive-pull.sh and bin/archive.py"
         when: "they are read and run"
         then: "the shell scripts name skopeo, python3, mktemp and rm by their literal fixed absolute path at every call, no program being named by a variable (never through the caller's search path, also not inside nested substitutions or quoted words), every python3 runs as python3 -I -B, there is no test hook (no test-mode variable), and bin/archive-test.sh runs a copy that differs from each file ONLY in occurrences of those four fixed paths, each replaced one for one by the dispatcher of that tool, any other byte difference failing the test (same form as REQ-BUILDAPK-001-AC3 and REQ-REFRESH-001-AC23)"
         verification: { method: unit, release_blocking: false }
@@ -4497,7 +4622,7 @@ requirements:
       - id: REQ-IMAGE-001-AC5
         given: "an apko call inside the sealed namespace fails with a network error in its output"
         when: "assemble-image.sh judges the failure"
-        then: "it exits 4 naming the network attempt only if bin/net-probe.py under sudo unshare -n exits 101; a probe that is not 101 gives a non-zero exit that is not 4; an ordinary failure runs no probe; success runs no probe"
+        then: "it takes the output for a network error when it holds a line of build/network-errors.txt (plain text, any letter case; the list bin/build-baselayout-apk.sh reads too), and exits 4 naming the network attempt only if bin/net-probe.py under sudo unshare -n exits 101; a probe that is not 101 gives a non-zero exit that is not 4; an ordinary failure runs no probe; success runs no probe"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC6
@@ -4527,7 +4652,7 @@ requirements:
       - id: REQ-IMAGE-001-AC10
         given: "bin/assemble-image.sh, bin/lock-proof.sh or bin/sealed-proof.sh"
         when: "it is started from a working directory that is not the repository root"
-        then: "it exits 2 naming the repository root (lock-proof.sh and sealed-proof.sh with a usage line saying to run it from there) before any tool; assemble-image.sh names its helpers (bin/apko-lock.sh, bin/oci-digest.py, bin/net-probe.py) by literal repository-relative paths, assigns none of PATH, IFS, BASH_ENV, ENV, LD_*, PYTHON*, runs no python3 -c and no python3 heredoc, builds no command word by substitution, and has no --apko-config, --base-lock, --render-dir, --index-record or --key-record option at all (each is refused as an unknown option, in every mode): those inputs are read only from their committed repository paths, and tests run the same script against a fixture repository root"
+        then: "lock-proof.sh and sealed-proof.sh exit 2 naming the repository root (with a usage line saying to run it from there) before any tool; assemble-image.sh changes into the repository root above its own bin/ and runs as it does from there; it names its helpers (bin/apko-lock.sh, bin/oci-digest.py, bin/net-probe.py) by literal repository-relative paths, assigns none of PATH, IFS, BASH_ENV, ENV, LD_*, PYTHON*, runs no python3 -c and no python3 heredoc, builds no command word by substitution, and has no --apko-config, --base-lock, --render-dir, --index-record or --key-record option at all (each is refused as an unknown option, in every mode): those inputs are read only from their committed repository paths, and tests run the same script against a fixture repository root"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC11
@@ -4563,7 +4688,7 @@ requirements:
       - id: REQ-IMAGE-001-AC16
         given: "bin/build-baselayout-apk.sh is run with the recipe build/melange-baselayout.yaml, the committed assembly key and a local repository"
         when: "it builds fscache-baselayout, or is given another option, another recipe, no assembly key, a melange call outside the fosterstack namespace, an apk signed by another key, an apk whose files differ from build/baselayout/etc or an apk that ships a CA bundle file"
-        then: "a good run makes the apk signed by the assembly key and inputs-manifest-baselayout.json through the sealed melange call (bubblewrap runner, namespace fosterstack, cut network); every bad one is refused or fails, and the script has no signing option and no loop"
+        then: "a good run makes the apk signed by the assembly key and inputs-manifest-baselayout.json through the sealed melange call (bubblewrap runner, namespace fosterstack, cut network); every bad one is refused or fails (a recipe pin and a melange lock row that do not agree both ways exit 2; an apk entry that differs from build/baselayout/members.txt, or a file from build/baselayout/etc that differs, exits 1; a network error of the list build/network-errors.txt with the probe at 101 exits 4), and the script has no signing option and no loop but the one over the seven files of build/baselayout/etc"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-IMAGE-001-AC17

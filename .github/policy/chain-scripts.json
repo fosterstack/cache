@@ -18,7 +18,7 @@
         "trap"
       ],
       "runs": [
-        "bin/archive-verify.py"
+        "bin/archive.py"
       ],
       "signs": false,
       "reason": "the stage's archive pull: fetches the archive by the digest committed in build/archive.json with the runner's skopeo into a new directory and checks every file against the pointer (REQ-CHAIN-004-AC16); nothing is pulled by tag and there is no fallback source",
@@ -31,7 +31,7 @@
       ]
     },
     {
-      "path": "bin/archive-verify.py",
+      "path": "bin/archive.py",
       "tools": [
         "at",
         "command"
@@ -283,7 +283,7 @@
       "reads_env": []
     },
     {
-      "path": "bin/patch-decide.py",
+      "path": "bin/tag-notes.py",
       "tools": [],
       "runs": [],
       "signs": false,
@@ -719,7 +719,7 @@
         },
         {
           "rule": "deny",
-          "line": "  docker run --pull=never -d --name \"fscache-cand-${label}\" --net \"container:fscache-net-${label}\" --cap-add=SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v \"$TRACE_BIN\":/trace:ro -v \"$TRACE_OUT\":/out --entrypoint /trace/strace localhost/fscache-egress-candidate -f -e trace=network -yy -qq -o \"/out/${label}.strace\" \"$CANDIDATE_ENTRYPOINT\" >/dev/null",
+          "line": "  docker run --pull=never -d --name \"fscache-cand-${label}\" --net \"container:fscache-net-${label}\" --cap-add=SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v \"$TRACE_BIN\":/trace:ro -v \"$TRACE_OUT\":/out -e FSCACHE_ANONYMOUS_LEVEL=readwrite --entrypoint /trace/strace localhost/fscache-egress-candidate -f -e trace=network -yy -qq -o \"/out/${label}.strace\" \"$CANDIDATE_ENTRYPOINT\" >/dev/null",
           "count": 1,
           "why": "docker runs the static strace as the entrypoint of the candidate or of a libc-less proof image (REQ-PRIV-001-AC1, REQ-CHAIN-006-AC5)"
         },
@@ -1039,6 +1039,7 @@
       "path": "bin/release-publish.sh",
       "tools": [
         "bash",
+        "crane",
         "skopeo",
         "jq",
         "python3",
@@ -1122,7 +1123,7 @@
         "python3"
       ],
       "runs": [
-        "bin/patch-decide.py",
+        "bin/tag-notes.py",
         "bin/release-gate.py",
         "bin/release-metadata.py"
       ],

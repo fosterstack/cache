@@ -1,7 +1,7 @@
 # Gradle setup
 
 FosterStack Cache implements Gradle's documented [`HttpBuildCache`][gradle-http]
-protocol: a plain `GET` and `PUT` of content-addressed entries over HTTP. The
+protocol: a plain `GET` and `PUT` over HTTP. The
 settings below are standard Gradle, pointed at your own server.
 
 [gradle-http]: https://docs.gradle.org/current/userguide/build_cache.html
@@ -84,13 +84,17 @@ refused too; see the local-only quickstart below):
 >         url = uri("http://203.0.113.10:8080/")
 >         isAllowInsecureProtocol = true
 >         isPush = true
+>         credentials {
+>             username = "gradle"
+>             password = System.getenv("FSCACHE_PASSWORD")
+>         }
 >     }
 > }
 > ```
 >
-> - A cache without a login on a public address is writable by anyone who finds
->   the port, and a stranger can then put wrong outputs into your builds. Test
->   and tear it down.
+> - Over plain HTTP anyone on the network path can read the password, and with
+>   it put wrong outputs into your builds. Use a throwaway password, test, and
+>   tear the server down.
 > - Spring sample projects such as `spring-petclinic` fail any build that
 >   contains an `http://` URL, including this one, through their `nohttp`
 >   checkstyle rule. Use TLS, or disable the `checkstyleNohttp` task for the
@@ -144,7 +148,7 @@ notice. What the server answers to each request, and why: [server responses](ser
 
 ## 6. Check that it is used
 
-Run the build twice with `./gradlew build --build-cache`. On the second run, look
+Run the build twice with `./gradlew clean build --build-cache`. On the second run, look
 for `FROM-CACHE` next to tasks and the `X from cache` line in the summary. Not
 every task can be cached, so a low count is not necessarily a failure.
 
@@ -155,7 +159,7 @@ first:
 ```sh
 rm -rf ~/.gradle/caches/build-cache-1
 ./gradlew --stop
-./gradlew build --build-cache -i
+./gradlew clean build --build-cache -i
 ```
 
 Or set `buildCache { local { isEnabled = false } }` for the test.
@@ -177,7 +181,7 @@ not stored:
 
 ```sh
 curl -s -o /dev/null -w '%{http_code}\n' -u gradle:wrong-password \
-  http://cache.example.com:8080/some-key
+  http://cache.example.com:8080/some-key    # must print 401
 ```
 
 Gradle may suggest enabling the "configuration cache". That is a different,
@@ -185,8 +189,13 @@ local feature and has no effect on the remote cache.
 
 ## Local-only quickstart
 
+Start the server with a password of your own, and run Gradle from the same
+shell so it reads the same `FSCACHE_PASSWORD`:
+
 ```sh
-docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest
+export FSCACHE_PASSWORD=change-me
+docker run -d -p 127.0.0.1:8080:8080 \
+  -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD ghcr.io/fosterstack/cache:latest
 ```
 
 ```kotlin
@@ -194,6 +203,10 @@ docker run -d -p 127.0.0.1:8080:8080 ghcr.io/fosterstack/cache:latest
 buildCache {
     remote<HttpBuildCache> {
         url = uri("http://127.0.0.1:8080/")
+        credentials {
+            username = "gradle"
+            password = System.getenv("FSCACHE_PASSWORD")
+        }
         isPush = true
     }
 }
