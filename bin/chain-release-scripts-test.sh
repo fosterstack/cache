@@ -1491,7 +1491,10 @@ for what, dr in (("published", "false"), ("a leftover draft", "true")):
     check(rc6 == 1 and "release-assets:" in se6 and "v0.3.0" in se6 and not [l for l in L6 if re.match(r"gh release (create|upload|edit|delete|download)", l)] and notes_of(t6) is None,
           "AC9 a release under the tag (%s) is refused, naming the tag: nothing is created, uploaded, edited or deleted" % what, "rc=%s %s" % (rc6, first(se6)))
 # a created release for a generated patch tag gets patch-decide's notes through --notes-file, the tag object read with git cat-file tag
-t3 = full_assets(); open(os.path.join(t3, "tagobj"), "w").write(GEN)
+def tag_bundle(t):      # tag-work/tag.bundle with one Rekor entry: a hotfix run holds it (REQ-CHAIN-007-AC23)
+    os.makedirs(os.path.join(t, "tag-work"), exist_ok=True)
+    json.dump({"verificationMaterial": {"tlogEntries": [{"logIndex": "200"}]}}, open(os.path.join(t, "tag-work/tag.bundle"), "w"))
+t3 = full_assets(); open(os.path.join(t3, "tagobj"), "w").write(GEN); tag_bundle(t3)
 rc3, so3, se3 = staged_assets(t3, env={"TAG_OBJECT": os.path.join(t3, "tagobj")})
 C3 = [l for l in log(t3) if l.startswith("gh release create")]
 check(rc3 == 0 and len(C3) == 1 and " --notes-file " in C3[0] and " --notes " not in C3[0] and " --verify-tag" in C3[0] and notes_of(t3) is not None and notes_of(t3).strip() == GEN_NOTES.strip() and "git cat-file tag v0.3.0" in log(t3) and len([l for l in log(t3) if l.startswith("gh release edit")]) == 1,
@@ -1505,7 +1508,7 @@ for what, obj in (("another tagger's message", GEN.replace("fosterstack release 
           and notes_of(t3b) == OWNER_NOTES and len([l for l in log(t3b) if l.startswith("gh release edit")]) == 1,
           "AC9 rule 3 a tag object with %s keeps the fixed text" % what, "rc=%s %r %s" % (rc3b, notes_of(t3b), first(se3b)))
 # a generated tag whose notes hold a refused form (a signature-shaped line, REQ-REL-009-AC14): tag-notes exits 2, the step fails, nothing is created or uploaded
-t3c = full_assets(); open(os.path.join(t3c, "tagobj"), "w").write(GEN.replace("### VEX", "-----BEGIN SIGNED MESSAGE-----\n### VEX"))
+t3c = full_assets(); open(os.path.join(t3c, "tagobj"), "w").write(GEN.replace("### VEX", "-----BEGIN SIGNED MESSAGE-----\n### VEX")); tag_bundle(t3c)
 rc3c, so3c, se3c = staged_assets(t3c, env={"TAG_OBJECT": os.path.join(t3c, "tagobj")})
 check(rc3c != 0 and not [l for l in log(t3c) if l.startswith("gh release create") or l.startswith("gh release upload") or l.startswith("gh release edit")] and notes_of(t3c) is None,
       "AC9 rule 3 a generated tag whose notes patch-decide refuses fails the step: no release is created, nothing uploaded", "rc=%s %s" % (rc3c, first(se3c)))
@@ -1645,11 +1648,14 @@ def tl_item(n): return {"logIndex": str(n), "integratedTime": str(1760000000 + n
 def set_bundle(t, rel, n):      # a bundle whose verificationMaterial.tlogEntries holds n entries (a list of the given items when n is a list)
     pth = os.path.join(t, rel); os.makedirs(os.path.dirname(pth), exist_ok=True)
     json.dump({"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "verificationMaterial": {"tlogEntries": [tl_item(i) for i in n]}}, open(pth, "w"))
-def sig_tree(hotfix=False):
+def sig_tree(hotfix=False, bundle=True):      # hotfix: the release tag is a generated patch tag (TAG_OBJECT, see sig_env)
     t = full_assets()
     for i, rel in enumerate(IMGB): set_bundle(t, rel, [100 + i])
-    if hotfix: set_bundle(t, "tag-work/tag.bundle", [200])
+    if hotfix:
+        open(os.path.join(t, "tagobj"), "w").write(GEN)
+        if bundle: set_bundle(t, "tag-work/tag.bundle", [200])
     return t
+def sig_env(t, hotfix): return {"TAG_OBJECT": os.path.join(t, "tagobj")} if hotfix else None
 SIGWANT = {str(100 + i) for i in range(8)} | {"7001", "7002"}
 def sig_entries(t):
     pth = os.path.join(t, "release-upload/signatures.rekor.json")
@@ -1664,13 +1670,13 @@ check(d is not None and any(("release-upload/signatures.rekor.json ") in (l + " 
       "REQ-CHAIN-007-AC23 signatures.rekor.json is in the upload list of release-assets.sh", "rc=%s" % rc)
 rcg_ = subprocess.run(["python3", "-I", "-B", "bin/release-gate.py", "--dir", "release-upload"], cwd=t, capture_output=True, text=True)
 check(rcg_.returncode == 0 and d is not None, "REQ-CHAIN-007-AC23 the gate passes on the staged directory with signatures.rekor.json in it", "rc=%s %s" % (rcg_.returncode, rcg_.stderr.strip()[:160]))
-t = sig_tree(hotfix=True); rc, so, se = staged_assets(t); d = sig_entries(t)
+t = sig_tree(hotfix=True); rc, so, se = staged_assets(t, env=sig_env(t, True)); d = sig_entries(t)
 check(rc == 0 and d is not None and sorted(e["logIndex"] for e in d["entries"]) == sorted(SIGWANT | {"200"}) and len(d["entries"]) == 11,
       "REQ-CHAIN-007-AC23 a hotfix run (tag-work/tag.bundle present) adds the tag's entry: 11 entries", "rc=%s %s" % (rc, first(se)))
 t = sig_tree(); rc, so, se = staged_assets(t); d = sig_entries(t)
 check(rc == 0 and d is not None and "200" not in {e["logIndex"] for e in d["entries"]}, "REQ-CHAIN-007-AC23 without tag-work/tag.bundle there is no tag entry", "rc=%s %s" % (rc, first(se)))
-def sig_refused(t, what, named):
-    rc, so, se = run(t, "release-stage")
+def sig_refused(t, what, named, hotfix=False):
+    rc, so, se = run(t, "release-stage", env=sig_env(t, hotfix))
     check(rc != 0 and named in se and "release-gate" not in se and not os.path.exists(os.path.join(t, "release-upload/signatures.rekor.json")) and not any(l.startswith("gh") for l in log(t)),
           "REQ-CHAIN-007-AC23 %s stops the step before the gate or any upload, naming %s" % (what, named), "rc=%s %s" % (rc, first(se)))
 for rel in IMGB:
@@ -1684,8 +1690,15 @@ for wr in ("ubuntu-24.04", "ubuntu-24.04-arm"):
     t = sig_tree(); os.remove(os.path.join(t, rel)); sig_refused(t, "a missing apk Witness entries file", rel)
     t = sig_tree(); open(os.path.join(t, rel), "w").write("{"); sig_refused(t, "an apk Witness entries file that is not JSON", rel)
     t = sig_tree(); open(os.path.join(t, rel), "w").write("{}"); sig_refused(t, "an apk Witness entries file with no entries list", rel)
-t = sig_tree(hotfix=True); set_bundle(t, "tag-work/tag.bundle", []); sig_refused(t, "a hotfix tag bundle with no entry", "tag-work/tag.bundle")
-t = sig_tree(hotfix=True); set_bundle(t, "tag-work/tag.bundle", [1, 2]); sig_refused(t, "a hotfix tag bundle with two entries", "tag-work/tag.bundle")
+t = sig_tree(hotfix=True); set_bundle(t, "tag-work/tag.bundle", []); sig_refused(t, "a hotfix tag bundle with no entry", "tag-work/tag.bundle", True)
+t = sig_tree(hotfix=True); set_bundle(t, "tag-work/tag.bundle", [1, 2]); sig_refused(t, "a hotfix tag bundle with two entries", "tag-work/tag.bundle", True)
+t = sig_tree(hotfix=True, bundle=False); sig_refused(t, "a generated patch tag with no tag-work/tag.bundle (a retry after the tag was pushed)", "tag-work/tag.bundle", True)
+t = sig_tree(hotfix=True); rc, so, se = staged_assets(t, env=sig_env(t, True)); d = sig_entries(t)
+check(rc == 0 and d is not None and len(d["entries"]) == 11 and tl_item(200) in d["entries"], "REQ-CHAIN-007-AC23 a generated patch tag with tag-work/tag.bundle carries the tag's entry as it is", "rc=%s %s" % (rc, first(se)))
+t = sig_tree(); rc, so, se = staged_assets(t); d = sig_entries(t)
+check(rc == 0 and d is not None and len(d["entries"]) == 10 and not os.path.exists(os.path.join(t, "tag-work/tag.bundle")), "REQ-CHAIN-007-AC23 an owner's tag without tag-work/tag.bundle is fine: 10 entries", "rc=%s %s" % (rc, first(se)))
+t = sig_tree(); set_bundle(t, "tag-work/tag.bundle", [200]); rc, so, se = staged_assets(t); d = sig_entries(t)
+check(rc == 0 and d is not None and len(d["entries"]) == 11, "REQ-CHAIN-007-AC23 an owner's tag with a tag-work/tag.bundle still carries its entry: 11 entries", "rc=%s %s" % (rc, first(se)))
 t = sig_tree(); shutil.rmtree(os.path.join(t, "signed")); sig_refused(t, "no signed/ directory (no apk Witness entries at all)", "witness-apk")
 t = sig_tree(); rc, so, se = staged_assets(t); p_ = os.path.join(t, "release-upload/signatures.rekor.json")
 open(p_, "w").write('{"entries":[]}' if not os.path.exists(p_) else open(p_).read())

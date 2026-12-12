@@ -12,10 +12,10 @@ mkdir release-upload
 # The notes of the GitHub release, written outside release-upload/ (the gate refuses a stray file there) for
 # release-assets, which reads no tag: a generated patch tag carries its notes (exit 0), any other tag keeps the
 # fixed evidence text (exit 1), and any other exit fails the step before anything is created or uploaded.
-status=0
+status=0 hotfix_tag=0
 git cat-file tag "$rel" 2>/dev/null | python3 -I -B bin/tag-notes.py tag-notes > release-notes.txt || status=$?
 case $status in
-  0) ;;
+  0) hotfix_tag=1 ;;
   1) printf '%s\n' "Evidence: see docs/verify-release.md for the verification commands of this release." "" \
        "- [README](https://github.com/fosterstack/cache/blob/$rel/README.md)" \
        "- [Docs](https://github.com/fosterstack/cache/tree/$rel/docs)" > release-notes.txt ;;
@@ -93,6 +93,10 @@ for f in "${apk_records[@]}"; do
   jq -e '.entries | select(type == "array" and length > 0)' "$f" > /dev/null 2>&1 ||
     { echo "release-stage: $f is missing or has no Rekor entries" >&2; exit 1; }
 done
+# a generated patch tag was signed in this run or an earlier try of it; a retry has no bundle, and the entry is not lost silently
+if [ "$hotfix_tag" = 1 ] && [ ! -e tag-work/tag.bundle ]; then
+  echo "release-stage: tag-work/tag.bundle is missing: the hotfix tag's Rekor entry cannot be carried" >&2; exit 1
+fi
 if [ -e tag-work/tag.bundle ]; then
   jq -e '.verificationMaterial.tlogEntries | select(type == "array" and length == 1)' tag-work/tag.bundle \
     > /dev/null 2>&1 || { echo "release-stage: tag-work/tag.bundle has not exactly one Rekor entry" >&2; exit 1; }
