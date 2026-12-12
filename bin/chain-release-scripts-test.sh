@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-CHAIN-007-AC22, REQ-CHAIN-008-AC1, REQ-CHAIN-008-AC2, REQ-CHAIN-008-AC3, REQ-CHAIN-008-AC4, REQ-CHAIN-008-AC5, REQ-CHAIN-007-AC4, REQ-CHAIN-007-AC5, REQ-CHAIN-007-AC6, REQ-CHAIN-007-AC7, REQ-CHAIN-007-AC8, REQ-CHAIN-007-AC9, REQ-CHAIN-007-AC10, REQ-CHAIN-007-AC14, REQ-CHAIN-007-AC17, REQ-CHAIN-007-AC20, REQ-CHAIN-007-AC21, REQ-CHAIN-005-AC4, REQ-REL-017-AC10, REQ-REL-017-AC12
+# proves: REQ-CHAIN-007-AC22, REQ-CHAIN-007-AC23, REQ-CHAIN-008-AC1, REQ-CHAIN-008-AC2, REQ-CHAIN-008-AC3, REQ-CHAIN-008-AC4, REQ-CHAIN-008-AC5, REQ-CHAIN-007-AC4, REQ-CHAIN-007-AC5, REQ-CHAIN-007-AC6, REQ-CHAIN-007-AC7, REQ-CHAIN-007-AC8, REQ-CHAIN-007-AC9, REQ-CHAIN-007-AC10, REQ-CHAIN-007-AC14, REQ-CHAIN-007-AC17, REQ-CHAIN-007-AC20, REQ-CHAIN-007-AC21, REQ-CHAIN-005-AC4, REQ-REL-017-AC10, REQ-REL-017-AC12
 #
 # Behaviour of the release scripts. Every script is run in a throw-away tree with FAKE tools first on PATH
 # (skopeo over a directory "registry", cosign, gh, melange, and fakes of bin/chain-verify.py, bin/apk-tool.py and
@@ -1402,6 +1402,8 @@ def full_base():
     arcs = (("fscache_0.3.0_linux_amd64.tar.gz", b"archive-linux-amd64"), ("fscache_0.3.0_linux_arm64.tar.gz", b"archive-linux-arm64"),
             ("fscache-fips_0.3.0_linux_amd64.tar.gz", b"archive-fips-linux-amd64"), ("fscache-fips_0.3.0_linux_arm64.tar.gz", b"archive-fips-linux-arm64"))
     for n, c in arcs: open(os.path.join(t, "dist", n), "wb").write(c)
+    for wr in ("ubuntu-24.04", "ubuntu-24.04-arm"):      # the apk Witness records' entries files the sign-and-publish job downloaded (REQ-CHAIN-007-AC23)
+        os.makedirs(os.path.join(t, "signed/witness-apk-" + wr)); open(os.path.join(t, "signed/witness-apk-%s/apk-collection.rekor.json" % wr), "w").write('{"entries":[{"logIndex":"%s"}]}' % ("7001" if wr == "ubuntu-24.04" else "7002"))
     os.makedirs(os.path.join(t, ".github/policy"), exist_ok=True)      # the committed manifest and its signature (REQ-CHAIN-008-AC2): bytes release-assets.sh must attach as they are
     for n in ("release-key-manifest.json", "release-key-manifest.sig"): open(os.path.join(t, ".github/policy", n), "w").write("committed " + n + "\n")
     return t
@@ -1637,6 +1639,60 @@ check(
     "AC9 the coverage gate accepts the staged set with every entries file beside its record (control)",
     "rc=%s %s" % (rcg, seg.strip()[:160])
 )
+# REQ-CHAIN-007-AC23: signatures.rekor.json holds the Rekor entry of every signature no other release asset carries
+IMGB = ["release-signed/images/%s/%s%s.bundle" % (h, v, k) for h in ("ghcr.io", "docker.io") for v in ("production", "fips") for k in ("", ".attestation")]
+def tl_item(n): return {"logIndex": str(n), "integratedTime": str(1760000000 + n), "logId": {"keyId": "a2V5" + str(n)}, "canonicalizedBody": "e30="}
+def set_bundle(t, rel, n):      # a bundle whose verificationMaterial.tlogEntries holds n entries (a list of the given items when n is a list)
+    pth = os.path.join(t, rel); os.makedirs(os.path.dirname(pth), exist_ok=True)
+    json.dump({"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json", "verificationMaterial": {"tlogEntries": [tl_item(i) for i in n]}}, open(pth, "w"))
+def sig_tree(hotfix=False):
+    t = full_assets()
+    for i, rel in enumerate(IMGB): set_bundle(t, rel, [100 + i])
+    if hotfix: set_bundle(t, "tag-work/tag.bundle", [200])
+    return t
+SIGWANT = {str(100 + i) for i in range(8)} | {"7001", "7002"}
+def sig_entries(t):
+    pth = os.path.join(t, "release-upload/signatures.rekor.json")
+    if not os.path.isfile(pth): return None
+    d = json.load(open(pth)); return d if sorted(d) == ["entries"] and isinstance(d["entries"], list) else None
+t = sig_tree(); rc, so, se = staged_assets(t); d = sig_entries(t)
+check(rc == 0 and d is not None and sorted(e["logIndex"] for e in d["entries"]) == sorted(SIGWANT) and len(d["entries"]) == 10,
+      "REQ-CHAIN-007-AC23 the stage writes release-upload/signatures.rekor.json, {\"entries\": [...]}, with exactly the 10 entries: 8 image bundles and 2 apk Witness records", "rc=%s %s %s" % (rc, first(se), None if d is None else [e.get("logIndex") for e in d["entries"]]))
+check(d is not None and all(e == tl_item(int(e["logIndex"])) for e in d["entries"] if int(e["logIndex"]) < 200),
+      "REQ-CHAIN-007-AC23 each image entry is the bundle's tlogEntries item as it is (protobuf JSON, logId.keyId and integratedTime kept)")
+check(d is not None and any(("release-upload/signatures.rekor.json ") in (l + " ") for l in log(t)) and rc == 0,
+      "REQ-CHAIN-007-AC23 signatures.rekor.json is in the upload list of release-assets.sh", "rc=%s" % rc)
+rcg_ = subprocess.run(["python3", "-I", "-B", "bin/release-gate.py", "--dir", "release-upload"], cwd=t, capture_output=True, text=True)
+check(rcg_.returncode == 0 and d is not None, "REQ-CHAIN-007-AC23 the gate passes on the staged directory with signatures.rekor.json in it", "rc=%s %s" % (rcg_.returncode, rcg_.stderr.strip()[:160]))
+t = sig_tree(hotfix=True); rc, so, se = staged_assets(t); d = sig_entries(t)
+check(rc == 0 and d is not None and sorted(e["logIndex"] for e in d["entries"]) == sorted(SIGWANT | {"200"}) and len(d["entries"]) == 11,
+      "REQ-CHAIN-007-AC23 a hotfix run (tag-work/tag.bundle present) adds the tag's entry: 11 entries", "rc=%s %s" % (rc, first(se)))
+t = sig_tree(); rc, so, se = staged_assets(t); d = sig_entries(t)
+check(rc == 0 and d is not None and "200" not in {e["logIndex"] for e in d["entries"]}, "REQ-CHAIN-007-AC23 without tag-work/tag.bundle there is no tag entry", "rc=%s %s" % (rc, first(se)))
+def sig_refused(t, what, named):
+    rc, so, se = run(t, "release-stage")
+    check(rc != 0 and named in se and "release-gate" not in se and not os.path.exists(os.path.join(t, "release-upload/signatures.rekor.json")) and not any(l.startswith("gh") for l in log(t)),
+          "REQ-CHAIN-007-AC23 %s stops the step before the gate or any upload, naming %s" % (what, named), "rc=%s %s" % (rc, first(se)))
+for rel in IMGB:
+    t = sig_tree(); os.remove(os.path.join(t, rel)); sig_refused(t, "a missing image bundle", rel)
+    t = sig_tree(); set_bundle(t, rel, []); sig_refused(t, "an image bundle with no entry", rel)
+    t = sig_tree(); set_bundle(t, rel, [1, 2]); sig_refused(t, "an image bundle with two entries", rel)
+t = sig_tree(); open(os.path.join(t, IMGB[0]), "w").write("not json"); sig_refused(t, "an image bundle that is not JSON", IMGB[0])
+t = sig_tree(); os.chmod(os.path.join(t, IMGB[3]), 0); sig_refused(t, "an unreadable image bundle", IMGB[3]) if os.getuid() != 0 else None
+for wr in ("ubuntu-24.04", "ubuntu-24.04-arm"):
+    rel = "signed/witness-apk-%s/apk-collection.rekor.json" % wr
+    t = sig_tree(); os.remove(os.path.join(t, rel)); sig_refused(t, "a missing apk Witness entries file", rel)
+    t = sig_tree(); open(os.path.join(t, rel), "w").write("{"); sig_refused(t, "an apk Witness entries file that is not JSON", rel)
+    t = sig_tree(); open(os.path.join(t, rel), "w").write("{}"); sig_refused(t, "an apk Witness entries file with no entries list", rel)
+t = sig_tree(hotfix=True); set_bundle(t, "tag-work/tag.bundle", []); sig_refused(t, "a hotfix tag bundle with no entry", "tag-work/tag.bundle")
+t = sig_tree(hotfix=True); set_bundle(t, "tag-work/tag.bundle", [1, 2]); sig_refused(t, "a hotfix tag bundle with two entries", "tag-work/tag.bundle")
+t = sig_tree(); shutil.rmtree(os.path.join(t, "signed")); sig_refused(t, "no signed/ directory (no apk Witness entries at all)", "witness-apk")
+t = sig_tree(); rc, so, se = staged_assets(t); p_ = os.path.join(t, "release-upload/signatures.rekor.json")
+open(p_, "w").write('{"entries":[]}' if not os.path.exists(p_) else open(p_).read())
+rcg_ = subprocess.run(["python3", "-I", "-B", "bin/release-gate.py", "--dir", "release-upload"], cwd=t, capture_output=True, text=True)
+check(rcg_.returncode == 0 and "covered by nothing" not in rcg_.stderr, "REQ-CHAIN-007-AC23 the gate accepts signatures.rekor.json by its name (no 'covered by nothing')", "rc=%s %s" % (rcg_.returncode, rcg_.stderr.strip()[:160]))
+t = sig_tree(); rcg, seg = gate_of(t, lambda d: os.remove(os.path.join(d, "signatures.rekor.json")))
+check(rcg != 0 and "signatures.rekor.json" in seg and "is missing" in seg, "REQ-CHAIN-007-AC23 the gate refuses a release directory without signatures.rekor.json, naming it", "rc=%s %s" % (rcg, seg.strip()[:160]))
 t = full_assets(); shutil.rmtree(os.path.join(t, "witness-scanners")); refused_before_upload(t,
     "no scanners record to attach", "witness-scanners")
 # an explicit evidence inventory; a second file under a release name, or a name outside the inventory, stops

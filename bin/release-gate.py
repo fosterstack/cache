@@ -68,6 +68,8 @@ def same_as(a):
 KEY_MANIFEST = ("release-key-manifest.json", "release-key-manifest.sig")
 # Sign's three files: the record the Sign stage signed; the bundle carries its signature (AC9, REQ-CHAIN-007-AC19)
 PROVENANCE = ("provenance.json", "provenance.rekor.json", "provenance.bundle.json")
+# the Rekor entries of the signatures no other asset carries, read by the Rekor watcher
+SIGNATURE_ENTRIES = "signatures.rekor.json"
 # Build's products of its signed record
 BUILD_FILES = ("digests.json", "items.json")
 
@@ -93,7 +95,7 @@ def gate(a):
     for need in ("checksums.txt", "checksums.txt.bundle", "release-files.sha256", "release-files.sha256.bundle"):
         if need not in have:
             refuse("%s is missing (a release is not published without it)" % need)
-    for need in PROVENANCE:
+    for need in PROVENANCE + (SIGNATURE_ENTRIES,):
         if need not in have:
             refuse("%s is missing (Sign's provenance is part of every release)" % need)
     covered = set()
@@ -140,7 +142,7 @@ def gate(a):
             if signed_by(n) not in have:
                 refuse("%s signs %s, which is not an asset" % (n, signed_by(n)))
             continue
-        known = BUILD_FILES + PROVENANCE + KEY_MANIFEST
+        known = BUILD_FILES + PROVENANCE + KEY_MANIFEST + (SIGNATURE_ENTRIES,)
         if bundle_of(n) in have or n.endswith((".apk", "-collection.json")) or n in known:
             continue
         refuse("%s is covered by nothing: not in checksums.txt, not in release-files.sha256, and no bundle signs it"

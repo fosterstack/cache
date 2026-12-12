@@ -3876,6 +3876,12 @@ requirements:
         then: "the release job pushes, attaches and uploads nothing that the release key did not sign: on a final tag the job sign-check runs bin/release-signatures.sh, which makes every signature of the release with the release key and its own Rekor entry and hands them over as the artifact release-signed (for each registry host and image variant the simple-signing payload with its bundle and the manifest attestation bundle, a bundle beside each blob the release carries, and the signature of each apk's control stream); the release job downloads that artifact and bin/release-sign.sh checks every file against build/keys/release.rsa.pub and its bundle's one Rekor entry (bin/chain-verify.py bundle-check, offline) before its first registry login, so a missing signature, a signature that does not verify, a bundle with no Rekor entry, or an entry that is not that signature's stops the step and names the file, and nothing is pushed without a log entry"
         verification: { method: unit, release_blocking: true }
         status: approved
+      - id: REQ-CHAIN-007-AC23
+        given: "bin/release-stage.sh and bin/release-gate.py, after a Release run signed with the release key"
+        when: "release-stage.sh gathers the release assets"
+        then: "it writes release-upload/signatures.rekor.json, {\"entries\": [...]} in the shape of provenance.rekor.json, holding the Rekor entry of every signature the sign-and-publish job made that no other release asset carries: the one tlogEntries item of each bundle in release-signed/images/<host>/ (<variant>.bundle and <variant>.attestation.bundle, for ghcr.io and docker.io and both variants, eight in all), the entries of each signed/witness-apk-*/apk-collection.rekor.json (the apk Witness records, which are signed but not attached), and the entry of tag-work/tag.bundle when it exists (a hotfix run signed its tag). A listed source that is missing, unreadable or without exactly one entry stops the step before anything is uploaded, naming it. release-gate.py accepts signatures.rekor.json by its name and refuses a release that lacks it, so every Rekor entry a Release run makes is in a *.rekor.json or *.bundle asset, which is what the Rekor watcher reads."
+        verification: { method: unit, release_blocking: true }
+        status: approved
   - id: REQ-CHAIN-008
     title: The release key manifest is published with every release and checked before any release signature
     statement: >
