@@ -1834,6 +1834,45 @@ for key in ("image-production", "image-fips"):
         t = tree(); set_digest(t, key, v); rc, so, se = sign_step(t)
         check(rc == 1 and se.strip() == "release-signatures: an attested image digest is missing or malformed",
             "AC8 digest check: release-signatures refuses %s with %s" % (key, what), "rc=%s %s" % (rc, first(se)))
+# REQ-CHAIN-007-AC23: a retry of a hotfix run finds the tag on origin, so tag-work/tag.bundle (the Rekor bundle of the tag's signature) is absent on the fresh runner: the find-or-make step stops before anything is pushed
+_hf = [s_ for s_ in _relsteps if s_.get("name") == "find or make the hotfix tag"]
+_hfrun = _hf[0].get("run", "") if len(_hf) == 1 else ""
+check(len(_hf) == 1 and "release-tag.sh find" in _hfrun and "have=true" in _hfrun and "tag-work/tag.bundle" in _hfrun
+      and "exit" in _hfrun.split("have=true", 1)[-1].split("have=false")[0 if _hfrun.find("have=true") > _hfrun.find("have=false") else -1] if len(_hf) == 1 else False,
+      "REQ-CHAIN-007-AC23 the step `find or make the hotfix tag` handles have=true by failing with tag-work/tag.bundle in its message", _hfrun[:200])
+check(len(_relsteps) == 28 and len(_jobs) == 6 and _hf and _relnames.count("find or make the hotfix tag") == 1,
+      "REQ-CHAIN-007-AC23 the stop adds no step and no job: sign-and-publish keeps its 28 steps, release.yml its 6 jobs", "steps=%d jobs=%d" % (len(_relsteps), len(_jobs)))
+_ord = [_relnames.index(n_) for n_ in ("find or make the hotfix tag",) if n_ in _relnames]
+check(_ord and all(_ord[0] < i for i, n_ in enumerate(_relnames) if "release-signatures" in n_ or n_.startswith("release-publish") or n_.startswith("release-sign ") or "sign the release files" in n_),
+      "REQ-CHAIN-007-AC23 the find-or-make step runs before release-signatures, release-publish and release-sign")
+def _hf_run(have):
+    d_ = tempfile.mkdtemp(prefix="hf-")
+    os.makedirs(d_ + "/bin"); os.makedirs(d_ + "/fakebin"); os.makedirs(d_ + "/tag-work")
+    def w(path, body):
+        open(path, "w").write(body); os.chmod(path, 0o755)
+    w(d_ + "/bin/release-tag.sh", "#!/usr/bin/env bash\necho \"release-tag $*\" >> \"$LOG\"\necho have=%s\n" % have)
+    for n_ in ("tag-sign-prepare.sh", "tag-sign-kms.sh"):
+        w(d_ + "/bin/" + n_, "#!/usr/bin/env bash\necho \"%s $*\" >> \"$LOG\"\n" % n_)
+    w(d_ + "/bin/tag-sign.py", "echo \"tag-sign.py $*\" >> \"$LOG\"\n")
+    w(d_ + "/fakebin/python3", "#!/usr/bin/env bash\necho \"python3 $*\" >> \"$LOG\"\n")
+    w(d_ + "/fakebin/git", "#!/usr/bin/env bash\necho \"git $*\" >> \"$LOG\"\n[ \"$1\" = hash-object ] && echo deadbeef\nexit 0\n")
+    os.makedirs(d_ + "/.github/policy")
+    env = dict(os.environ, LOG=d_ + "/log", RELEASE_TAG="v0.3.1", RELEASE_COMMIT="a" * 40, PATH=d_ + "/fakebin:" + os.environ["PATH"])
+    r = subprocess.run(["bash", "-c", _hfrun], cwd=d_, env=env, capture_output=True, text=True)
+    lg = open(d_ + "/log").read().split("\n") if os.path.exists(d_ + "/log") else []
+    return r.returncode, r.stderr + r.stdout, lg
+if _hfrun:
+    rc, msg, lg = _hf_run("true")
+    check(rc != 0 and "tag-work/tag.bundle" in msg,
+          "REQ-CHAIN-007-AC23 when the tag is already on origin (have=true) the step exits non-zero, its message naming tag-work/tag.bundle", "rc=%s %s" % (rc, msg.strip()[:160]))
+    check(not [l for l in lg if l.startswith(("tag-sign-prepare", "tag-sign-kms", "git update-ref"))],
+          "REQ-CHAIN-007-AC23 with have=true the step signs nothing and writes no ref")
+    rc, msg, lg = _hf_run("false")
+    check(rc == 0 and [l.split()[0] for l in lg if l.startswith(("tag-sign-prepare", "tag-sign-kms"))] == ["tag-sign-prepare.sh", "tag-sign-kms.sh"]
+          and any(l.startswith("python3 -I bin/tag-sign.py assemble") for l in lg) and any(l.startswith("git update-ref refs/tags/v0.3.1") for l in lg),
+          "REQ-CHAIN-007-AC23 with have=false the step signs, assembles and sets the ref as today and exits 0", "rc=%s %s %s" % (rc, msg.strip()[:100], lg))
+else:
+    check(False, "REQ-CHAIN-007-AC23 the step `find or make the hotfix tag` exists once, so its behaviour can be run")
 print("pass=%d fail=%d" % (passn, failn))
 sys.exit(1 if failn else 0)
 PY

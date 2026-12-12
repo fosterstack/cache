@@ -435,6 +435,10 @@ jobs:
             python3 -I bin/tag-sign.py assemble --object tag-work/tag.object --signature tag-work/tag.sig \
               --signer-file .github/policy/release_tag_signer --out tag-work/tag.signed
             git update-ref "refs/tags/$RELEASE_TAG" "$(git hash-object -t tag -w tag-work/tag.signed)"
+          else
+            # have=true: an earlier try signed and pushed this tag, and its Rekor bundle died with that runner
+            echo "the hotfix tag is already pushed and tag-work/tag.bundle, its Rekor entry, is gone: stopping before anything is published" >&2
+            exit 1
           fi
       - name: sign the release files, the image payloads and the apks
         run: bash bin/release-signatures.sh
