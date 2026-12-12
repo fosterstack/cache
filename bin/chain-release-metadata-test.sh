@@ -367,8 +367,11 @@ check("bind-archives" not in t21 and "bin/release-metadata.py checksums" in t21 
 # the texts, comments and the reason say what the scripts do
 t10 = ac("REQ-CHAIN-007", 10)["then"]
 seg = lambda n: t10.split(n + ": ")[1].split(";")[0] if (n + ": ") in t10 else ""
-check(all(w in seg("release-sign") for w in ("bash", "cosign", "crane", "skopeo", "git", "jq", "python3", "sha256sum", "trap")) and "skopeo" in seg("release-publish") and "crane" not in seg("release-publish") and "sha256sum" not in seg("release-publish"),
-      "text: REQ-CHAIN-007-AC10 lists crane and skopeo for release-sign, and skopeo without crane or sha256sum for release-publish")
+release_sign_tools = ("bash", "cosign", "crane", "skopeo", "git", "jq", "python3", "sha256sum", "trap")
+check(all(w in seg("release-sign") for w in release_sign_tools)
+      and all(w in seg("release-publish") for w in ("crane", "skopeo")) and "sha256sum" not in seg("release-publish"),
+      "text: REQ-CHAIN-007-AC10 lists crane and skopeo for release-sign, and crane and skopeo without sha256sum "
+      "for release-publish")
 CS = {r["path"]: r for r in json.load(open(os.path.join(BIN, "..", ".github", "policy", "chain-scripts.json")))["scripts"]}
 check("--rebuild-dir" not in open(os.path.join(BIN, "melange-apko-lib.sh")).read(), "text: melange-apko-lib.sh no longer shows release-sign-apks.sh with --rebuild-dir")
 check("TODO (PR 2" not in open(os.path.join(BIN, "release-verify.sh")).read(), "text: release-verify.sh has no TODO for the rc tag grammar it already accepts")

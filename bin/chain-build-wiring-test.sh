@@ -286,9 +286,11 @@ else bad "AC2 witness-sign-staged.sh: exit $rc, sign calls: $(cat "$wss/log" 2> 
 rp="$work/rp"; mkdir -p "$rp/bin" "$rp/witness-build" "$rp/fake"
 cp "$root/bin/release-publish.sh" "$rp/bin/"; : > "$rp/bin/release-sign-verify.sh"
 printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DA" "$DB" > "$rp/witness-build/digests.json"
-# the registry knows no tag until the first copy; after it every tag answers with the same wrong manifest (whose sha256 is $DF)
+# the registry knows no tag until the first crane copy; after it every tag answers with the same wrong manifest ($DF)
 printf '%s\n' '#!/usr/bin/env bash' 'echo "$*" >> "$FAKE_LOG"' \
-  'case "$1" in login) cat > /dev/null ;; copy) : > "$FAKE_STATE" ;;' \
+  'case "$1" in auth) cat > /dev/null ;; copy) : > "$FAKE_STATE" ;; esac' > "$rp/fake/crane"
+chmod +x "$rp/fake/crane"
+printf '%s\n' '#!/usr/bin/env bash' 'case "$1" in' \
   '  inspect) if [ -e "$FAKE_STATE" ]; then printf "wrong manifest"; else echo "manifest unknown" >&2; exit 1; fi ;;' \
   '  manifest-digest) echo "sha256:$(sha256sum < "$2" | cut -d" " -f1)" ;;' \
   '  list-tags) echo "name unknown" >&2; exit 1 ;; esac' \
@@ -298,9 +300,9 @@ DF="sha256:$(printf 'wrong manifest' | sha256sum | cut -d' ' -f1)"
 printf '%s\n' '#!/usr/bin/env bash' 'echo "cosign $*" >> "$FAKE_LOG.cosign"' 'exit 0' > "$rp/fake/cosign"; chmod +x "$rp/fake/cosign"
 rc=0; out=$(cd "$rp" && PATH="$rp/fake:$PATH" FAKE_LOG="$rp/log" FAKE_STATE="$rp/pushed" WRONG="$DF" \
   DOCKERHUB_USERNAME=u DOCKERHUB_TOKEN=t GH_TOKEN=g GITHUB_ACTOR=fosterstack RELEASE_TAG=v1.2.3 bash bin/release-publish.sh 2>&1) || rc=$?
-# the log line of a copy is `copy --all --preserve-digests docker://ghcr.io/fosterstack/cache-candidates@sha256:...
-# docker://ghcr.io/fosterstack/cache:v1.2.3`; grep -c exits 1 at 0
-pushes=$(grep -c '^copy --all --preserve-digests docker://ghcr.io/fosterstack/cache-candidates@' "$rp/log" || true)
+# the log line of a copy is `copy ghcr.io/fosterstack/cache-candidates@sha256:... ghcr.io/fosterstack/cache:v1.2.3`;
+# grep -c exits 1 at 0
+pushes=$(grep -c '^copy ghcr.io/fosterstack/cache-candidates@' "$rp/log" || true)
 if [ "$rc" = 1 ] \
    && grep -Fq "ghcr.io/fosterstack/cache:v1.2.3 differs: the registry shows $DF, Build attested $DA" <<< "$out" \
    && [ "$pushes" = 1 ]; then
