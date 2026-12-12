@@ -921,8 +921,11 @@ def check_a_gone(d, base):   # steps that only compiled, built for CodeQL, check
     if w.get("pattern") != "apk-*" or w.get("merge-multiple") is not True:
         fail("the download-artifact step has pattern %r and merge-multiple %r, want apk-* and true"
              % (w.get("pattern"), w.get("merge-multiple")))
-    inst = [s_ for s_ in cand if "install-scanner.sh" in run_of(s_)]
+    allinst = [s_ for s_ in cand if "install-scanner.sh" in run_of(s_)]
+    inst = [s_ for s_ in allinst if "install-scanner.sh crane" not in run_of(s_)]   # the push step installs crane for itself
     if len(inst) != 1: fail("%d candidate steps run install-scanner.sh, want one for both scanners" % len(inst))
+    if [s_.get("name") for s_ in allinst if s_ not in inst] != ["push the candidate images to the private package"]:
+        fail("the only other candidate step that installs a tool is the push step, with crane")
     lines = [l.strip() for l in run_of(inst[0]).strip().splitlines()]
     if lines != ["bash bin/install-scanner.sh grype", "bash bin/install-scanner.sh osv-scanner"]:
         fail("the scanner step runs %r, want the grype line and the osv-scanner line" % lines)
@@ -1019,12 +1022,56 @@ def check_r4_names(d, base):   # the job ids and names the required checks use s
     if job(d, "ci").get("name") != "ci (${{ matrix.chip }})": fail("job ci lost its name `ci (<chip>)`")
     if job(d, "candidate").get("name", "candidate") != "candidate": fail("job candidate's check name is not candidate")
 
+def wf_step(base, wf, jobid, name):   # the one step of that name in a job of another workflow file
+    d = yaml.safe_load(open(base + "/.github/workflows/" + wf).read())
+    got = [s_ for s_ in job(d, jobid).get("steps") or [] if s_.get("name") == name]
+    if len(got) != 1: fail("%s job %s has %d steps named %r, want 1" % (wf, jobid, len(got), name))
+    return got[0]
+def run_lines(s_): return [l.strip() for l in run_of(s_).split("\n") if l.strip() and not l.strip().startswith("#")]
+
+def check_crane_candidate_push(d, base):   # the candidate images are pushed to the private package with crane, no skopeo
+    lines = run_lines(find_step(job(d, "candidate")["steps"], lambda s_: s_.get("name") == "push the candidate images to the private package", "named the candidate push"))
+    want = ['bash bin/install-scanner.sh crane',
+            'crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"',
+            'crane push out/production "${PACKAGE}:${version}"', 'crane push out/fips "${PACKAGE}:${version}-fips"']
+    for w in want:
+        if w not in lines: fail("the candidate push step has no line %r: %s" % (w, lines))
+    if [l for l in lines if "skopeo" in l]: fail("the candidate push step still uses skopeo: %s" % lines)
+    if not (lines.index(want[0]) < lines.index(want[1]) < lines.index(want[2]) < lines.index(want[3])):
+        fail("the candidate push lines are out of order (install, login, push production, push fips): %s" % lines)
+
+def check_crane_release_compare(d, base):   # the compare step logs in with crane under DOCKER_CONFIG, then compares
+    name = "the release images are the candidate, and are in the candidate registry by their digest"
+    st = wf_step(base, "release.yml", "compare", name)
+    lines = run_lines(st)
+    want = ['export DOCKER_CONFIG="$RUNNER_TEMP/candidate-docker"', 'bash bin/install-scanner.sh crane',
+            'crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"']
+    for w in want:
+        if w not in lines: fail("the release compare step has no line %r: %s" % (w, lines))
+    if not lines[-1].startswith("bash bin/release-candidate-compare.sh "): fail("the compare script is not the last line: %s" % lines)
+    if not (lines.index(want[0]) < lines.index(want[1]) < lines.index(want[2]) < len(lines) - 1):
+        fail("the release compare lines are out of order (DOCKER_CONFIG, install, login, compare): %s" % lines)
+    if "REGISTRY_AUTH_FILE" in run_of(st) or "skopeo" in "\n".join(lines): fail("the release compare step still sets REGISTRY_AUTH_FILE or calls skopeo")
+
+def check_crane_persona_copy(d, base):   # the persona job copies the candidate to its local registry with crane
+    st = wf_step(base, "promote.yml", "personas", "put the candidate, by its digest, in the registry on this runner")
+    lines = run_lines(st)
+    want = ['bash bin/install-scanner.sh crane',
+            'crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"',
+            'crane copy "${CANDIDATE%:*}@${DIGEST}" localhost:5000/cache:rc']
+    for w in want:
+        if w not in lines: fail("the persona copy step has no line %r: %s" % (w, lines))
+    if [l for l in lines if "skopeo" in l]: fail("the persona copy step still uses skopeo: %s" % lines)
+    if not (lines.index(want[0]) < lines.index(want[1]) < lines.index(want[2])): fail("the persona copy lines are out of order: %s" % lines)
+
 CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aems": check_a_ems,
           "agrype": check_a_grype, "codeql": check_codeql, "c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
           "r3": check_r3, "r2summary": check_r2_summary, "relsummary": check_release_summary, "r2tar": check_r2_tar,
           "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wclone": check_wolfi_clone,
-          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names}
+          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
+          "cranepush": check_crane_candidate_push, "cranecompare": check_crane_release_compare,
+          "cranepersona": check_crane_persona_copy}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
     CHECKS[name](load(base), base)
@@ -1032,7 +1079,7 @@ def check(name, base):
 if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
-for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar wshape wopen wclone wbranch r3tripwire r4names; do
+for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar wshape wopen wclone wbranch r3tripwire r4names cranepush cranecompare cranepersona; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 

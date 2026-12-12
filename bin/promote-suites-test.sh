@@ -75,7 +75,9 @@ def judge(tree, fail_on=None):
     if list(jobs) != ["promote", "personas"]:
         return ["promote.yml has jobs %s: Promote is two jobs, promote and personas" % list(jobs)]
     suite_words = ("check-acceptance.sh", "-test.sh", "install-scanner.sh", "actions/setup-go@")
-    if any(w in str(jobs["personas"]) for w in suite_words):
+    # the one tool the personas job installs is crane, for its own copy of the candidate; nothing else
+    personas_text = str(jobs["personas"]).replace("bash bin/install-scanner.sh crane", "")
+    if any(w in personas_text for w in suite_words):
         return ["the job personas runs acceptance, suites or tool installs: those are the job promote's"]
     steps = jobs["promote"].get("steps") or []
     run = lambda s: s.get("run") or ""
@@ -240,6 +242,10 @@ def m_nopersonas(n, d):
     if n == "promote.yml": del d["jobs"]["personas"]
 def m_personas_suites(n, d):
     if n == "promote.yml": d["jobs"]["personas"]["steps"].append({"run": "bash bin/check-acceptance.sh gradle"})
+def m_personas_tool(n, d):
+    if n == "promote.yml": d["jobs"]["personas"]["steps"].append({"run": "bash bin/install-scanner.sh grype"})
+def m_personas_crane(n, d):
+    if n == "promote.yml": d["jobs"]["personas"]["steps"].append({"run": "bash bin/install-scanner.sh crane"})
 def m_afterinstall(n, d):
     if n == "promote.yml":
         s = steps_of(d); i = s.index(suites_step(d)); j = s.index(install_step(d)); s.insert(i, s.pop(j))
@@ -299,6 +305,8 @@ res.append(case("go installed again", "wanted exactly grype, cosign and crane", 
 res.append(case("a third job", "Promote is two jobs", m_two))
 res.append(case("the personas job dropped", "Promote is two jobs", m_nopersonas))
 res.append(case("the personas job runs the suites", "those are the job promote's", m_personas_suites))
+res.append(case("the personas job installs another tool", "those are the job promote's", m_personas_tool))
+res.append(case("the personas job installs crane for its own copy", "ok", m_personas_crane))
 res.append(case("four acceptance steps", "has 4 steps that run bin/check-acceptance.sh", m_acc_four))
 res.append(case("acceptance suites out of order", "wanted the four suites gradle, maven, egress, k8s in that", m_acc_order))
 res.append(case("acceptance step swallows a failure", "must stop the job", m_acc_nostop))

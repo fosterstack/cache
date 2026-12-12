@@ -272,6 +272,9 @@ jobs:
         run: |
           bash bin/check-artifacts.sh --digests digests.json --images out --archives dist \
             --out "$RUNNER_TEMP/artifacts"
+      # ubuntu-24.04 image 20261129.29.1, its published list read 2026-12-12: Skopeo 1.13.3, no crane, regctl or oras.
+      # skopeo 1.13.3 drops artifactType from the index's entries when it copies and refuses --preserve-digests, so the
+      # tag would show another digest than the build's; crane pushes the layout's bytes as they are.
       - name: push the candidate images to the private package
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
         env:
@@ -279,9 +282,10 @@ jobs:
         run: |
           set -euo pipefail
           version=$(bash .github/scripts/version.sh)
-          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
-          skopeo copy --all --preserve-digests "oci:out/production" "docker://${PACKAGE}:${version}"
-          skopeo copy --all --preserve-digests "oci:out/fips" "docker://${PACKAGE}:${version}-fips"
+          bash bin/install-scanner.sh crane
+          crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
+          crane push out/production "${PACKAGE}:${version}"
+          crane push out/fips "${PACKAGE}:${version}-fips"
       # By the API, not a git push: a push is refused when develop has moved on and changed a workflow file.
       - name: create the candidate's git tag
         if: ${{ !startsWith(github.ref_name, 'dependabot/') }}

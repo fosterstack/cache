@@ -249,6 +249,8 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # ubuntu-24.04 image 20261129.29.1, its published list read 2026-12-12: Skopeo 1.13.3, no crane. skopeo 1.13.3 cannot
+      # copy the built index unchanged (it drops artifactType from the entries), so crane copies it.
       - name: put the candidate, by its digest, in the registry on this runner
         id: copy
         if: ${{ vars.PERSONA_UAT_ENABLED == 'true' }}
@@ -258,8 +260,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" --dest-tls-verify=false \
-            "docker://${CANDIDATE%:*}@${DIGEST}" docker://localhost:5000/cache:rc
+          bash bin/install-scanner.sh crane
+          crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          crane copy "${CANDIDATE%:*}@${DIGEST}" localhost:5000/cache:rc
 
       # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09) lists Pip 24.0 and no Python
       # package: the provider SDK in bin/persona-uat-requirements.txt (anthropic and its dependencies) is not there.

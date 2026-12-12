@@ -237,13 +237,17 @@ jobs:
         with:
           name: images
           path: images
+      # ubuntu-24.04 image 20261129.29.1, its published list read 2026-12-12: Skopeo 1.13.3, no crane. skopeo 1.13.3 cannot
+      # copy the built index unchanged (it drops artifactType from the entries), so crane pushes the layouts.
       - name: the release images are the candidate, and are in the candidate registry by their digest
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          export REGISTRY_AUTH_FILE="$RUNNER_TEMP/candidate-auth.json"
-          skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
+          # crane and skopeo both read the login from this folder
+          export DOCKER_CONFIG="$RUNNER_TEMP/candidate-docker"
+          bash bin/install-scanner.sh crane
+          crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
           bash bin/release-candidate-compare.sh candidate/candidate.json witness-build/digests.json images
       # ubuntu-24.04 image 20261129.29.1 lists neither docker-scout nor inspector-sbomgen (list read 2026-12-10)
       - name: install docker-scout and inspector-sbomgen (pinned by checksum)
