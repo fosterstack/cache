@@ -227,7 +227,7 @@ The list this command reads also holds one more entry per platform, our VEX atte
 | Tag | What it is |
 |---|---|
 | `vX.Y.Z` | The production image. Deploy this one. |
-| `vX.Y.Z-fips` | The same source built with `GOFIPS140=v1.0.0` <!-- pinned: upstream -->, Go's FIPS 140-3 validated module. See [FIPS 140-3](fips.md). It has its exact tag only. |
+| `vX.Y.Z-fips` | The same source built with `GOFIPS140=v1.26.0` <!-- pinned: upstream -->, Go's FIPS 140-3 validated module. See [FIPS 140-3](fips.md). It has its exact tag only. |
 | `vX.Y` | Floating: moves to each new release of that line. |
 | `vX` and `latest` | Floating: move only when the release is the highest released version. |
 

@@ -310,8 +310,8 @@ func TestTLSFloorHoldsUnderTLS10ServerGODEBUG(t *testing.T) {
 // The narrowing is Go's FIPS mode, not our config: outside FIPS mode the
 // same ChaCha20 hello is accepted, which the test asserts so it is never
 // vacuous in the ordinary jobs. It runs in FIPS mode in ci.yml's
-// fips140-only job (GOFIPS140=v1.0.0 GODEBUG=fips140=only), and locally
-// with GOFIPS140=v1.0.0 alone (the -fips build's default runtime mode).
+// fips140-only job (GOFIPS140=v1.26.0 GODEBUG=fips140=only), and locally
+// with GOFIPS140=v1.26.0 alone (the -fips build's default runtime mode).
 func TestTLSFIPSModeNarrowsSuites(t *testing.T) {
 	cert := newTestCert(t, "fips", false)
 	addr := startTLSServer(t, newTestHandler(t, Credentials{}), cert)

@@ -1458,7 +1458,7 @@ requirements:
     title: Validated-module FIPS build
     statement: >
       The -fips build shall link Go's CMVP-validated FIPS 140-3
-      cryptographic module (certificate #5247), selected at build time by
+      cryptographic module (certificate #5581), selected at build time by
       GOFIPS140. Enabled mode alone is not this requirement: a standard
       build can enable FIPS mode at runtime (GODEBUG=fips140=on) without
       containing the frozen validated module, so evidence must establish
@@ -3643,7 +3643,7 @@ requirements:
       - id: REQ-CHAIN-006-AC6
         given: "the production and the -fips candidate images"
         when: "bin/check-fips.sh starts each and reads /statusz"
-        then: "the -fips image reports the FIPS mode active with the validated module at version v1.0.0 and the production image reports it off; an image that reports the opposite, active without the validated module, any other module version (the version is compared whole: v1.0.0 and nothing that merely starts with it), or no readable status fails the script naming the image, and the -fips image's note must be exactly the note of the documented mapping, \"active (Go validated module v1.0.0, CMVP cert #5247)\", so the script asserts the exact module identity and that certificate line together; the certificate number is otherwise stated only in the documented mapping and never in the script's own result file"
+        then: "the -fips image reports the FIPS mode active with the validated module at version v1.26.0 and the production image reports it off; an image that reports the opposite, active without the validated module, any other module version (the version is compared whole: v1.26.0 and nothing that merely starts with it), or no readable status fails the script naming the image, and the -fips image's note must be exactly the note of the documented mapping, \"active (Go validated module v1.26.0, CMVP cert #5581)\", so the script asserts the exact module identity and that certificate line together; the certificate number is otherwise stated only in the documented mapping and never in the script's own result file"
         verification: { method: acceptance-container, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-006-AC7
@@ -3697,7 +3697,7 @@ requirements:
       - id: REQ-CHAIN-006-AC16
         given: "the four Linux archives and the production and -fips candidate images"
         when: "bin/check-artifacts.sh runs"
-        then: "the linux/amd64 fscache and fscache-fips binaries of the archives each start, answer /healthz and round-trip a key; fscache-fips embeds GOFIPS140=v1.0.0 in its build info and fscache embeds no GOFIPS140 selection; the -fips build reports the validated module v1.0.0 active, the standard build reports off, and the standard build with GODEBUG=fips140=on reports a mode-forced state and never claims the validated module or a certificate; the production and the -fips image run no shell at /busybox/sh, /busybox/ash, /bin/sh, /bin/ash, /bin/bash, /bin/dash, /usr/bin/sh, /usr/bin/bash or /sbin/sh; each image archive carries a linux/amd64 and a linux/arm64 platform entry and the loaded image serves cache traffic; any other result fails the script naming the check; the result file names both candidate digests and the ACs asserted (REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1) and never the certificate number"
+        then: "the linux/amd64 fscache and fscache-fips binaries of the archives each start, answer /healthz and round-trip a key; fscache-fips embeds GOFIPS140=v1.26.0 in its build info and fscache embeds no GOFIPS140 selection; the -fips build reports the validated module active, the standard build reports off, and the standard build with GODEBUG=fips140=on reports a mode-forced state and never claims the validated module or a certificate; the production and the -fips image run no shell at /busybox/sh, /busybox/ash, /bin/sh, /bin/ash, /bin/bash, /bin/dash, /usr/bin/sh, /usr/bin/bash or /sbin/sh; each image archive carries a linux/amd64 and a linux/arm64 platform entry and the loaded image serves cache traffic; any other result fails the script naming the check; the result file names both candidate digests and the ACs asserted (REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1) and never the certificate number"
         verification: { method: unit, release_blocking: true }
         status: approved
       - id: REQ-CHAIN-006-AC17
@@ -4154,7 +4154,7 @@ requirements:
       - id: REQ-BUILDAPK-001-AC1
         given: "the two committed recipes build/melange.yaml and build/melange-fips.yaml"
         when: "they are read"
-        then: "each builds ./cmd/fscache from the vendored source with -trimpath and no Dockerfile, takes Go 1.27.5 from go.dev through one sha256-pinned fetch step per architecture with GOTOOLCHAIN=local, GOFLAGS=-mod=vendor, GOPROXY=off and CGO_ENABLED=0, uses only local repositories and name=version pins for its build environment, writes go version -m to usr/share/fscache/buildinfo.txt, stamps the tree and refuses a (devel) or modified binary; only the FIPS recipe sets GOFIPS140 to the version of the module build/locks/fips-module.txt names (v1.0.0 today) and proves the binary records GOFIPS140=<that module's id> (v1.0.0-c2097c7c today); bin/gen-recipes.py --check passes"
+        then: "each builds ./cmd/fscache from the vendored source with -trimpath and no Dockerfile, takes Go 1.27.5 from go.dev through one sha256-pinned fetch step per architecture with GOTOOLCHAIN=local, GOFLAGS=-mod=vendor, GOPROXY=off and CGO_ENABLED=0, uses only local repositories and name=version pins for its build environment, writes go version -m to usr/share/fscache/buildinfo.txt, stamps the tree and refuses a (devel) or modified binary; only the FIPS recipe sets GOFIPS140 to the version of the module build/locks/fips-module.txt names (v1.26.0 today) and proves the binary records GOFIPS140=<that module's id> (v1.26.0-cd900eea today); bin/gen-recipes.py --check passes"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-BUILDAPK-001-AC2
@@ -4172,7 +4172,7 @@ requirements:
       - id: REQ-BUILDAPK-001-AC4
         given: "a finished build"
         when: "the apk is checked"
-        then: "it is accepted only if its signature verifies against the committed build/keys/assembly.rsa.pub (the signature bytes are verified: a signature member's name alone is no signature, and the .PKGINFO datahash the signature covers must equal the sha256 of the data stream) and names assembly.rsa.pub, if its binary says neither (devel) nor vcs.modified=true, if its main module version is exactly v<version> (a pseudo-version or another tag is refused) and its vcs.revision is the source's HEAD (a missing or foreign revision is refused), if the fips variant records exactly one GOFIPS140 value and it is the module build/locks/fips-module.txt names (v1.0.0-c2097c7c today; the file is read as one line vMAJOR.MINOR.PATCH-<8 lower-case hex> and a plain newline, and a missing, symlinked or malformed file is refused), and the standard variant records none, if the buildinfo.txt in the apk equals go version -m of the packaged binary (checked when a Go toolchain is on PATH; otherwise the run says it is not verified), and if bin/go-module-sbom.py accepts the module list; it then writes the apk (version X.Y.Z, X.Y.Z_rcN for X.Y.Z-rcN, or 0.0.0_rc1 for the snapshot version) with an index, fscache-modules.spdx.json and inputs-manifest.json, and two builds of the same inputs give the same bytes"
+        then: "it is accepted only if its signature verifies against the committed build/keys/assembly.rsa.pub (the signature bytes are verified: a signature member's name alone is no signature, and the .PKGINFO datahash the signature covers must equal the sha256 of the data stream) and names assembly.rsa.pub, if its binary says neither (devel) nor vcs.modified=true, if its main module version is exactly v<version> (a pseudo-version or another tag is refused) and its vcs.revision is the source's HEAD (a missing or foreign revision is refused), if the fips variant records exactly one GOFIPS140 value and it is the module build/locks/fips-module.txt names (v1.26.0-cd900eea today; the file is read as one line vMAJOR.MINOR.PATCH-<8 lower-case hex> and a plain newline, and a missing, symlinked or malformed file is refused), and the standard variant records none, if the buildinfo.txt in the apk equals go version -m of the packaged binary (checked when a Go toolchain is on PATH; otherwise the run says it is not verified), and if bin/go-module-sbom.py accepts the module list; it then writes the apk (version X.Y.Z, X.Y.Z_rcN for X.Y.Z-rcN, or 0.0.0_rc1 for the snapshot version) with an index, fscache-modules.spdx.json and inputs-manifest.json, and two builds of the same inputs give the same bytes"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-BUILDAPK-001-AC5
@@ -4310,9 +4310,9 @@ requirements:
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC12
-        given: "lib/fips140/certified.txt is missing, empty, holds more than one module line, holds a value that is not vMAJOR.MINOR.PATCH-<8 hex>, names a module older than the one the recipe builds, or names the same version with a different hash"
+        given: "lib/fips140/certified.txt is missing, empty, holds more than one module line, holds a value that is not vMAJOR.MINOR.PATCH-<8 hex>, names a module older than the lock, or names the same version with a different hash"
         when: "refresh.sh runs with --go-root"
-        then: "it fails closed (exit 2), naming the file, and changes nothing"
+        then: "it fails closed (exit 2), naming the file, and changes nothing, except that the lock is kept: exit 0, no PR, and one line names both modules"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC13

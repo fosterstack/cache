@@ -109,7 +109,7 @@ There are no macOS or Windows binaries, because this is a server that runs next 
 
 Both images hold only the `fscache` binary and the few packages it needs (base layout, time zone data). There is no base image, no CA certificate bundle, no shell to exec into and no package manager. There is no debug image. The server can't verify any outside certificate; it serves HTTPS from the certificate and key you give it. To troubleshoot, attach a second container ([below](#debugging-a-running-container)). More in [the image tags](docs/docker-deploy.md#platforms-and-multi-arch-images).
 
-The `-fips` build uses the Go Cryptographic Module, validated under CMVP certificate #5247. CMVP is the US and Canadian government program that tests cryptographic modules. Our base operating system, Wolfi, is not a platform the certificate names, so how far the validation reaches on our images is a question [docs/fips.md](docs/fips.md) answers in full.
+The `-fips` build uses the Go Cryptographic Module, validated under CMVP certificate #5581. CMVP is the US and Canadian government program that tests cryptographic modules. Our base operating system, Wolfi, is not a platform the certificate names, so how far the validation reaches on our images is a question [docs/fips.md](docs/fips.md) answers in full.
 
 ## Debugging a running container
 

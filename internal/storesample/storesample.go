@@ -10,12 +10,12 @@
 package storesample
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"log/slog"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -284,9 +284,7 @@ var errProbeLimit = errors.New("the writability probe took longer than its limit
 // data directory. The sync is deliberate: without it a full disk can accept
 // the byte into the page cache and report writable.
 func (s *Sampler) probe() error {
-	var b [8]byte
-	_, _ = rand.Read(b[:]) // never fails (crypto/rand panics instead)
-	path := filepath.Join(s.dir, probePrefix+hex.EncodeToString(b[:]))
+	path := filepath.Join(s.dir, probePrefix+strconv.FormatUint(rand.Uint64(), 16))
 	f, err := s.d.OpenProbe(path)
 	if err != nil {
 		return err // a failed open establishes no ownership of the path: nothing is removed
