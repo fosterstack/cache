@@ -2,8 +2,8 @@
 # Release, third witnessed step: publishes the exact image bytes Build made, by digest from the candidate registry to
 # ghcr.io, then to the Docker Hub mirror, and reads each registry back: every digest must equal the attested one.
 # Credentials go by standard input only. A version tag that already shows another digest is refused before any push.
-# The images get vX.Y.Z and vX.Y.Z-fips, and the floating tags: vX.Y every time, vX and latest only when this is the
-# highest released version.
+# The images get vX.Y.Z and vX.Y.Z-fips, and the floating tags: vX.Y when this is the highest released version of its
+# line, vX and latest only when this is the highest released version.
 set -euo pipefail
 for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN GH_TOKEN; do
   if [ -z "${!name:-}" ]; then echo "release-publish: $name is unset" >&2; exit 2; fi
@@ -20,11 +20,9 @@ is_digest "$fips" || { echo "release-publish: the attested image-fips digest is 
 # Every signature made earlier in this job must verify before any login or push (bin/release-sign-verify.sh exits 1).
 bash bin/release-sign-verify.sh
 
-# The logins live in a private auth file of this step, removed when it ends, not in skopeo's shared one.
+# The logins live in a private folder of this step, removed when it ends: crane writes them, skopeo reads them.
 private=$(mktemp -d)
-[ -n "$private" ] && [ -d "$private" ] || { echo \
-    "release-publish: no private credential directory: refusing to log in" >&2; exit 1; }
-export REGISTRY_AUTH_FILE="$private/auth.json"
+export DOCKER_CONFIG="$private"
 trap 'rm -rf "$private"' EXIT
 digest_of() {
   local err
@@ -33,8 +31,8 @@ digest_of() {
   elif [[ "$err" == *"manifest unknown"* || "$err" == *"name unknown"* ]]; then echo none
   else echo "release-publish: cannot read $1: $err" >&2; return 1; fi
 }
-skopeo login ghcr.io -u "${GITHUB_ACTOR:-fosterstack}" --password-stdin <<< "$GH_TOKEN"
-skopeo login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin <<< "$DOCKERHUB_TOKEN"
+crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+crane auth login docker.io -u "$DOCKERHUB_USERNAME" --password-stdin <<< "$DOCKERHUB_TOKEN"
 
 # The highest released version, as x.y.z: ghcr.io's X.Y.Z and vX.Y.Z tags with this version counted as released
 # (highest_now), or only those of one X.Y line (highest_now X.Y.). It is read again right before the floating tags are
@@ -83,10 +81,10 @@ verify_end_state() {
   return $bad
 }
 highest_now > /dev/null || exit 1       # an unreadable tag list stops the release before any push
-plan=("production:v$ver" "fips:v$ver-fips" "production:v${ver%.*}")
+plan=("production:v$ver" "fips:v$ver-fips")
 
 for host in ghcr.io docker.io; do
-  for entry in "${plan[@]:0:2}"; do
+  for entry in "${plan[@]}"; do
     ref="$host/$repo:${entry#*:}"
     want="$prod"; [ "${entry%%:*}" = fips ] && want="$fips"
     have=$(digest_of "$ref")
@@ -101,21 +99,23 @@ for host in ghcr.io docker.io; do
   for entry in "${plan[@]}"; do
     ref="$host/$repo:${entry#*:}"
     want="$prod"; [ "${entry%%:*}" = fips ] && want="$fips"
-    skopeo copy --all --preserve-digests "docker://$candidates@$want" "docker://$ref"
+    crane copy "$candidates@$want" "$ref"
     got=$(digest_of "$ref")
     if [ "$got" != "$want" ]; then echo \
         "release-publish: $ref differs: the registry shows $got, Build attested $want" >&2; exit 1; fi
   done
   # decided again now, not from the reading made before the exact tags were pushed
   if ! highest=$(highest_now); then exit 1; fi
-  if [ "$highest" = "$ver" ]; then
-    for fl in "v${ver%%.*}" latest; do
-      ref="$host/$repo:$fl"
-      skopeo copy --all --preserve-digests "docker://$candidates@$prod" "docker://$ref"
-      got=$(digest_of "$ref")
-      if [ "$got" != "$prod" ]; then echo \
-          "release-publish: $ref differs: the registry shows $got, Build attested $prod" >&2; exit 1; fi
-    done
-  fi
+  if ! line_highest=$(highest_now "${ver%.*}."); then exit 1; fi
+  floating=()
+  [ "$line_highest" = "$ver" ] && floating+=("v${ver%.*}")
+  [ "$highest" = "$ver" ] && floating+=("v${ver%%.*}" latest)
+  for fl in "${floating[@]}"; do
+    ref="$host/$repo:$fl"
+    crane copy "$candidates@$prod" "$ref"
+    got=$(digest_of "$ref")
+    if [ "$got" != "$prod" ]; then echo \
+        "release-publish: $ref differs: the registry shows $got, Build attested $prod" >&2; exit 1; fi
+  done
 done
 verify_end_state || exit 1

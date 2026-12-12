@@ -265,7 +265,7 @@ func TestStatuszAgreesWithMetricsAfterRestart(t *testing.T) {
 
 	// "Restart": new registry, new metrics, same on-disk store, no upload.
 	reg := prometheus.NewRegistry()
-	h := New(Config{Cache: c, Metrics: metrics.New(reg), Registry: reg, MaxBodyBytes: 1 << 20})
+	h := New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: metrics.New(reg), Registry: reg, MaxBodyBytes: 1 << 20})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 

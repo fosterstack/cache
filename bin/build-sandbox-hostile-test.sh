@@ -225,6 +225,25 @@ for m in "no-namespace:s/ --namespace fosterstack//" "no-runner:s/ --runner bubb
   t "AC5" "...and melange never ran ($name)" bash -c "[ ! -s '$work/calls' ]"
 done
 
+few_from='< <("$PY3" -I -B bin/build-apk-helper.py sealed-env "$SEALED_ENV")'
+few_to='< <(printf "A=1\\0B=2\\0C=3\\0")'
+mkprobe "$work/probe-few.sh" "s#$(printf '%s' "$few_from" | sed 's/[][\.*^$#]/\\&/g')#$few_to#"
+setrc 0
+exits "AC5" "three sealed entries are refused (exit 2)" 2 runprobe "$work/probe-few.sh"
+t "AC5" "...naming the sealed environment, and melange never ran" \
+  bash -c "grep -q 'sealed environment could not be made' '$work/o' && [ ! -s '$work/calls' ]"
+t "AC5" "the count is the array's own, with no comment on the line" \
+  grep -Fq '[ "${#sealed[@]}" -ge 4 ] || {' "$PROBE"
+t "AC5" "no positional-parameter trick is left for the count" bash -c "! grep -q 'set -- \"\${sealed' '$PROBE'"
+t "AC5" "the chain judge reads the count line as code, not as a comment" python3 -I - "$root" "$PROBE" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("cts", sys.argv[1] + "/bin/chain-test-signers.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+code, errs = m.strip_lines(open(sys.argv[2]).read().split("\n"))
+assert not errs, errs
+assert any(l.startswith('[ "${#sealed[@]}" -ge 4 ]') for l in code), "line not kept as code"
+PY
+
 # nothing left behind (also what a root-run melange leaves), nothing signed, no secret printed
 setrc 0; ls -R "$co" > "$work/co-before"; runprobe "$work/probe.sh" > "$work/transcript" 2>&1; echo $? > "$work/rc.last"
 t "AC5" "a run that leaves an unwritable folder under --out-dir still exits 0" grep -qx 0 "$work/rc.last"

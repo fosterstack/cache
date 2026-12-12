@@ -342,7 +342,7 @@ if job.get("runs-on") != "${{ matrix.runner }}": fail("runs-on " + str(job.get("
 runners = sorted(i.get("runner") for i in job.get("strategy", {}).get("matrix", {}).get("include", []))
 if runners != ["ubuntu-24.04", "ubuntu-24.04-arm"]: fail("the matrix runners are not the two GitHub-hosted ubuntu labels: " + str(runners))
 if set(job) - {"name", "if", "runs-on", "strategy", "permissions", "steps"}: fail("job keys beyond name, if, runs-on, strategy, permissions, steps: " + str(sorted(job)))
-if "if" in job and job["if"] != "join(github.event.commits.*.id, '') != ''": fail("the job condition is not the one that skips a push with no new commit: " + job["if"])
+if "if" in job and job["if"] != "github.event.commits[0]": fail("the job condition is not the one that skips a push with no new commit: " + job["if"])
 steps = job.get("steps", [])
 want = ["go mod verify", "bash bin/vendor-check.sh", "python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json"]
 at = []
@@ -407,7 +407,7 @@ mutate echo-only 's = s.replace("run: bash bin/vendor-check.sh\n", "run: echo bi
 mutate coe-expression 's = s.replace(
   "  ci:\n    name: ci (${{ matrix.chip }})\n",
   "  ci:\n    name: ci (${{ matrix.chip }})\n    continue-on-error: ${{ true }}\n", 1)'
-mutate job-if 's = s.replace("    if: join(github.event.commits.*.id, \x27\x27) != \x27\x27\n", "    if: github.actor != \x27dependabot[bot]\x27\n", 1)'
+mutate job-if 's = s.replace("    if: github.event.commits[0]\n", "    if: github.actor != \x27dependabot[bot]\x27\n", 1)'
 mutate step-if-always 's = s.replace("      - name: vendor/ is what go mod vendor regenerates\n", "      - name: vendor/ is what go mod vendor regenerates\n        if: ${{ !cancelled() && false }}\n", 1)'
 mutate job-env-goflags 's = s.replace(
   "  ci:\n    name: ci (${{ matrix.chip }})\n",
@@ -432,7 +432,7 @@ mutate extra-action 's = s.replace(
   1)'
 mutate setup-go-check-latest 's = s.replace("          go-version-file: go.mod\n",
   "          go-version-file: go.mod\n          check-latest: true\n", 1)'
-mutate setup-go-version 's = s.replace("          go-version-file: go.mod\n", "          go-version: 1.27.4\n", 1)'
+mutate setup-go-version 's = s.replace("          go-version-file: go.mod\n", "          go-version: 1.27.5\n", 1)'
 mutate go-on-path 's = s.replace("      - name: go mod verify\n",
   "      - name: path\n        run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
   "      - name: go mod verify\n", 1)'
@@ -528,7 +528,7 @@ PY
 GVF='          go-version-file: go.mod\n'
 ogmut release-check-latest release.yml build-arm64 "" \
   's = s.replace("'"$GVF"'", "'"$GVF"'          check-latest: true\n", 1)'
-ogmut release-go-version release.yml build-arm64 "" 's = s.replace("'"$GVF"'", "          go-version: 1.27.4\n", 1)'
+ogmut release-go-version release.yml build-arm64 "" 's = s.replace("'"$GVF"'", "          go-version: 1.27.5\n", 1)'
 ogmut release-go-path release.yml build-arm64 "" 's = s.replace("      - name: install melange (pinned by checksum)\n",
   "      - run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
   "      - name: install melange (pinned by checksum)\n", 1)'

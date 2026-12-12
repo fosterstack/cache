@@ -102,13 +102,13 @@ fi
 store=1
 if [ -e "$repo/build/archive.json" ]; then
   store=
-  /usr/bin/python3 -I -B "$here/../../bin/archive-verify.py" verify \
+  /usr/bin/python3 -I -B "$here/../../bin/archive.py" verify \
     --pointer "$repo/build/archive.json" --dir "$archive" \
     || { rc=$?; [ "$rc" = 1 ] || exit "$rc"; store=1; }
 fi
 if [ -n "$store" ]; then
   digest=$("$here/../../bin/archive-push.sh" --dir "$archive") || exit $?
-  /usr/bin/python3 -I -B "$here/../../bin/archive-verify.py" make-pointer \
+  /usr/bin/python3 -I -B "$here/../../bin/archive.py" make-pointer \
     --dir "$archive" --digest "$digest" --out "$repo/build/archive.json" \
     || die "the pointer for $digest could not be made" 1
   echo "the archive changed and was stored at $digest"

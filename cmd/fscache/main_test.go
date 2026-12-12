@@ -15,9 +15,18 @@ func clearEnv(t *testing.T) {
 	}
 }
 
-// REQ-CFG-001-AC1: bare environment yields the documented defaults.
+// openEnv is a clean environment whose server needs no login.
+func openEnv(t *testing.T) {
+	t.Helper()
+	clearEnv(t)
+	t.Setenv("FSCACHE_ANONYMOUS_LEVEL", "readwrite")
+}
+
+// REQ-CFG-001-AC1: an environment with only the login yields the documented defaults.
 func TestDefaultsWithNoEnvironment(t *testing.T) {
 	clearEnv(t)
+	t.Setenv("FSCACHE_USERNAME", "u")
+	t.Setenv("FSCACHE_PASSWORD", "p")
 	cfg, err := loadConfig()
 	if err != nil {
 		t.Fatalf("loadConfig with empty env: %v", err)
@@ -34,8 +43,11 @@ func TestDefaultsWithNoEnvironment(t *testing.T) {
 	if cfg.maxBodyBytes != 1<<30 {
 		t.Errorf("maxBodyBytes = %d, want 1 GiB", cfg.maxBodyBytes)
 	}
-	if cfg.username != "" || cfg.password != "" {
-		t.Error("credentials should default to unset")
+	if cfg.anonymousLevel != "none" {
+		t.Errorf("anonymousLevel = %q, want none", cfg.anonymousLevel)
+	}
+	if cfg.roUsername != "" || cfg.roPassword != "" {
+		t.Error("read-only credentials should default to unset")
 	}
 }
 
@@ -117,7 +129,7 @@ func TestInvalidNumericConfigurationFailsStartup(t *testing.T) {
 // "unlimited" for the body cap — fail-closed must not break the documented
 // defaults' semantics.
 func TestZeroRemainsValid(t *testing.T) {
-	clearEnv(t)
+	openEnv(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "0")
 	t.Setenv("FSCACHE_MAX_BODY_BYTES", "0")
 	if _, err := loadConfig(); err != nil {

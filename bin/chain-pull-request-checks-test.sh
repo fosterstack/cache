@@ -101,14 +101,15 @@ res("codeql.yml" not in wf, "AC1: codeql.yml is gone (its job is a step of ci)")
 
 # the job candidate keeps its check name, runs on push, and is skipped for a push with no new commit
 cand = wf["ci.yml"]["jobs"]["candidate"]
-res(cand.get("name") == "candidate", "AC1: ci.yml candidate has the check name candidate (%r)" % cand.get("name"))
+cand_name = cand.get("name", "candidate")
+res(cand_name == "candidate", "AC1: ci.yml candidate's check name is candidate (%r)" % cand_name)
 res(cond("ci.yml", "candidate") == "github.ref_name != 'main'",
     "AC1: ci.yml candidate has the job-level if that skips main alone (%r)" % cond("ci.yml", "candidate"))
 res(runs_on(cand.get("if"), "push") and "push" in triggers(wf["ci.yml"]) and (not runs_on(cand.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"])), "AC1: ci.yml candidate runs on push and not on pull_request")
 
 # ---- jobs that run on push to main only: their job-level if is the one string, so they cannot run on a pull request
 cij = wf["ci.yml"]["jobs"]["ci"]
-res(cond("ci.yml", "ci") == "join(github.event.commits.*.id, '') != ''",
+res(cond("ci.yml", "ci") == "github.event.commits[0]",
     "AC1: ci.yml ci has the job-level if that skips a push with no new commit (%r)" % cond("ci.yml", "ci"))
 res(cij.get("name") == "ci (${{ matrix.chip }})", "AC1: ci.yml ci has the check name ci (${{ matrix.chip }}) (%r)" % cij.get("name"))
 res(not runs_on(cij.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"]), "AC1: ci.yml ci does not run on pull_request or merge_group")

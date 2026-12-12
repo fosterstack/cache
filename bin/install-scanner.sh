@@ -73,7 +73,7 @@ verify() { # file
 
 case "$TOOL" in
   grype)
-    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no grype
+    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no grype
     url="${GRYPE_BASE}/v${GRYPE_VER}/grype_${GRYPE_VER}_${A_GRYPE}.tar.gz"
     curl -fsSL -o "$tmp/g.tgz" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/g.tgz"
@@ -82,7 +82,7 @@ case "$TOOL" in
     "${DEST}/grype" version >/dev/null || pipeline_fail "grype does not run after install"
     ;;
   osv-scanner)
-    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no osv-scanner
+    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no osv-scanner
     url="${OSV_BASE}/v${OSV_VER}/${A_OSV}"
     curl -fsSL -o "$tmp/osv-scanner" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/osv-scanner"
@@ -90,7 +90,7 @@ case "$TOOL" in
     "${DEST}/osv-scanner" --version >/dev/null || pipeline_fail "osv-scanner does not run after install"
     ;;
   inspector-sbomgen)
-    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no inspector-sbomgen
+    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no inspector-sbomgen
     url="${SBOMGEN_BASE}/${SBOMGEN_VER}/linux/${A_SBOMGEN}/inspector-sbomgen.zip"
     curl -fsSL -o "$tmp/s.zip" "$url" || pipeline_fail "download failed: $url"
     verify "$tmp/s.zip"
@@ -101,7 +101,7 @@ case "$TOOL" in
     "${DEST}/inspector-sbomgen" --version >/dev/null || pipeline_fail "inspector-sbomgen does not run after install"
     ;;
   docker-scout)
-    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no docker-scout
+    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no docker-scout
     # a Docker CLI plugin: installed as DEST/docker-scout; the caller links it into ~/.docker/cli-plugins
     url="${SCOUT_BASE}/v${SCOUT_VER}/docker-scout_${SCOUT_VER}_${A_SCOUT}.tar.gz"
     curl -fsSL -o "$tmp/d.tgz" "$url" || pipeline_fail "download failed: $url"
@@ -112,7 +112,7 @@ case "$TOOL" in
       pipeline_fail "docker-scout does not run after install"
     ;;
   cosign)
-    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no cosign
+    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no cosign
     case "$arch" in
       x86_64|amd64) curl -fsSL -o "$tmp/cosign" \
         "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64" ||
@@ -126,7 +126,7 @@ case "$TOOL" in
     "${DEST}/cosign" version >/dev/null || pipeline_fail "cosign does not run after install"
     ;;
   witness)
-    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no witness
+    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no witness
     case "$arch" in
       x86_64|amd64) curl -fsSL -o "$tmp/w.tgz" \
         "https://github.com/in-toto/witness/releases/download/v0.12.0/witness_0.12.0_linux_amd64.tar.gz" ||
@@ -141,7 +141,7 @@ case "$TOOL" in
     "${DEST}/witness" version >/dev/null || pipeline_fail "the installed witness binary does not start"
     ;;
   govulncheck)
-    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no govulncheck
+    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no govulncheck
     # the Go on PATH builds it in a closed environment:
     # read-only modules (go.sum is the pin), a local toolchain, no cgo, no workspace, fresh caches, one proxy
     [ -f tools/govulncheck/go.mod ] || pipeline_fail "tools/govulncheck/go.mod is missing: it holds the govulncheck pin"
@@ -164,7 +164,7 @@ case "$TOOL" in
     install -m 0755 "$tmp/govulncheck" "${DEST}/govulncheck" || pipeline_fail "install failed for govulncheck"
     ;;
   crane)
-    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261129.199.1): no crane
+    # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no crane
     case "$arch" in
       x86_64|amd64) curl -fsSL -o "$tmp/c.tgz" \
     https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz ||

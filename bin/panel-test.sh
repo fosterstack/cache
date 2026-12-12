@@ -56,10 +56,29 @@ def tree(spec=None, skip=()):
                 continue
             WRITE[s](os.path.join(root, s, img), BASE, (spec or {}).get((s, img), []))
     return root
-def dirs_of(root):             # the direct tree is <root>/<scanner>/<image>; a skipped scanner's folder is simply not there
-    return {s_: os.path.join(root, s_) for s_ in P.EXPECTED}
+import shutil, subprocess
+def as_artifacts(root):
+    """the tree() layout (<scanner>/<image>) as the download lays it out: <in>/panel-<scanner>/<scanner>/<image>"""
+    out = tempfile.mkdtemp()
+    for s in P.EXPECTED:
+        if os.path.isdir(os.path.join(root, s)):
+            shutil.copytree(os.path.join(root, s), os.path.join(out, "panel-" + s, s))
+    os.makedirs(os.path.join(out, "panel-scout", "scout-diag"), exist_ok=True)      # what the scout job really uploads beside its results
+    open(os.path.join(out, "panel-scout", "scout-diag", "report.json"), "w").write("{}")
+    return out
+def cli(args):
+    p_ = subprocess.run([sys.executable, P.__file__] + args, capture_output=True, text=True)
+    return p_.returncode, p_.stdout + p_.stderr
+def run_dl(dl, vexf=VEX, gate=None, out=None):
+    """the tally command on a downloaded layout: (exit code, its output, the verdict it wrote)"""
+    out = out or tempfile.mkdtemp()
+    rc_, o_ = cli(["tally", "--in", dl, "--vex", vexf] + (["--gate", ",".join(gate)] if gate else []) + ["--out", out])
+    vp = os.path.join(out, "verdict.json")
+    return rc_, o_, (json.load(open(vp)) if os.path.exists(vp) else {})
+def T(root, vexf=VEX, gate=None):
+    return run_dl(as_artifacts(root), vexf, gate)[2]
 def judge(root):
-    return P.tally(root, P.load_vex(VEX), dirs_of(root))
+    return T(root)
 
 # --- rule 1 shape the judge expects (the workflow wiring test checks the jobs)
 check("the expected set: Grype, Scout, Inspector on all four images (production and fips, each on both architectures); Google on the two amd64 images only",
@@ -122,7 +141,7 @@ inspector_one(os.path.join(r, "inspector", "production-amd64"),
               {"ratings": [{"severity": "high"}], "references": [{"id": "GHSA-aaaa-bbbb-cccc"}],
                "properties": [{"name": "amazon:inspector:sbom_scanner:fixed_version:c1", "value": "1.37.1"}]})
 inspector_one(os.path.join(r, "inspector", "fips-amd64"), {})
-v = P.tally(r, P.load_vex(VEX), dirs_of(r))
+v = T(r, VEX)
 by_img = {c["image"]: c for c in v["vex_covered"] if c["scanner"] == "inspector" and c["id"] == "CVE-2025-60876"}
 rich, bare = by_img.get("production-amd64", {}), by_img.get("fips-amd64", {})
 check("req13-ac7-covered-keeps-scanner-data: a hidden sighting carries its scanner's severity, fixed version and aliases",
@@ -138,7 +157,7 @@ json.dump({"@context": "x", "statements": [{"vulnerability": {"name": "CVE-2099-
                   "subcomponents": [{"@id": "pkg:deb/debian/tzdata@2026%63?arch=all"}]}]}]}, open(vexf, "w"))   # %63 = c
 row = ("CVE-2099-0009", "tzdata", "2026c")
 r = tree({(s_, img): [row] for s_ in ("inspector", "google") for img in ("production-amd64", "fips-amd64")})
-v = P.tally(r, P.load_vex(vexf), dirs_of(r))
+v = T(r, vexf)
 check("a per-image statement filters only its own image (Codex r2 B2) and matches the decoded version (r2 R9)",
       [f["image"] for f in v["findings"]] == ["fips-amd64"] and [c["image"] for c in v["vex_covered"]] == ["production-amd64", "production-amd64"],
       ([f["image"] for f in v["findings"]], v["vex_covered"]))
@@ -166,7 +185,7 @@ def scoped_vex(product, name):
 def covered_images(product, name):
     r = tree({(s_, img): [row] for s_ in ("inspector", "google") for img in ("production-amd64", "fips-amd64", "production-arm64", "fips-arm64")
               if s_ == "inspector" or img.endswith("amd64")})
-    v = P.tally(r, P.load_vex(scoped_vex(product, name)), dirs_of(r))
+    v = T(r, scoped_vex(product, name))
     return sorted({c["image"] for c in v["vex_covered"]})
 check("a well-formed variant+arch scope covers its image only", covered_images(R + "&variant=production&arch=amd64", "ok.json") == ["production-amd64"],
       covered_images(R + "&variant=production&arch=amd64", "ok.json"))
@@ -188,7 +207,7 @@ def id_images(at, purl, name):
         "products": [{"@id": at, "identifiers": {"purl": purl}, "subcomponents": [{"@id": "pkg:generic/tzdata@2026c"}]}]}]}, open(f, "w"))
     r = tree({(s_, img): [row] for s_ in ("inspector", "google") for img in ("production-amd64", "fips-amd64", "production-arm64", "fips-arm64")
               if s_ == "inspector" or img.endswith("amd64")})
-    return len({c["image"] for c in P.tally(r, P.load_vex(f), dirs_of(r))["vex_covered"]})
+    return len({c["image"] for c in T(r, f)["vex_covered"]})
 check("an empty @id beside an identifiers.purl of our image covers nothing (the @id that is present is the id, as the rescan reads it)", id_images("", R, "e1.json") == 0)
 check("a null @id beside an identifiers.purl is that purl", id_images(None, R, "e2.json") == 4)
 
@@ -203,7 +222,7 @@ def lw_images(statuses, name):
     json.dump({"@context": "x", "statements": sts}, open(f, "w"))
     r = tree({(s_, img): [row] for s_ in ("inspector", "google") for img in ("production-amd64", "fips-amd64", "production-arm64", "fips-arm64")
               if s_ == "inspector" or img.endswith("amd64")})
-    return len({c["image"] for c in P.tally(r, P.load_vex(f), dirs_of(r))["vex_covered"]})
+    return len({c["image"] for c in T(r, f)["vex_covered"]})
 check("latest wins: not_affected alone covers every image", lw_images([("not_affected", None)], "lw0.json") == 4)
 check("latest wins: a later affected retracts the earlier not_affected, and as the winner covers findings that have no fixed version (every image)", lw_images([("not_affected", None), ("affected", None)], "lw1.json") == 4)
 check("latest wins: affected then not_affected covers", lw_images([("affected", None), ("not_affected", None)], "lw2.json") == 4)
@@ -230,7 +249,7 @@ def fx_covered(statuses, fixed, scanner="inspector"):
         pi = {"affectedPackage": "tzdata", "affectedVersion": {"fullName": "2026c"}}
         if fixed: pi.update(fixedVersion={"fullName": fixed}, fixAvailable=True)
         W(d, "vulns.json", [{"noteName": "projects/goog-vulnz/notes/CVE-2099-0009", "vulnerability": {"shortDescription": "CVE-2099-0009", "packageIssue": [pi]}}])
-    v = P.tally(r, P.load_vex(f), dirs_of(r))
+    v = T(r, f)
     return sorted(c["id"] for c in v["vex_covered"] if c["scanner"] == scanner), sorted(x["id"] for x in v["findings"] if scanner in x["seen_by"])
 AFF, NOT, FIX = [("affected", None)], [("not_affected", None)], [("fixed", None)]
 for sc in ("inspector", "google"):
@@ -252,7 +271,7 @@ def covered_by(products, name):
     r = tree({(s_, img): [row] for s_ in ("inspector", "google") for img in ("production-amd64", "fips-amd64", "production-arm64", "fips-arm64")
               if s_ == "inspector" or img.endswith("amd64")})
     sub = [{"@id": "pkg:generic/tzdata@2026c"}]
-    v = P.tally(r, P.load_vex(vex_with_products([dict(p_, subcomponents=sub) for p_ in products], name)), dirs_of(r))
+    v = T(r, vex_with_products([dict(p_, subcomponents=sub) for p_ in products], name))
     return sorted({c["image"] for c in v["vex_covered"]})
 CAND = "pkg:oci/cache-candidates?repository_url=ghcr.io/fosterstack/cache-candidates"
 got = covered_by([{"identifiers": {"purl": R}}], "p1a.json")
@@ -280,7 +299,7 @@ def go_covered(scanner, pkg, version, purl):
     f = os.path.join(tempfile.mkdtemp(), "go.json")
     json.dump({"@context": "x", "statements": [{"vulnerability": {"name": "CVE-2099-0027"}, "status": "not_affected",
         "products": [{"@id": R + "&variant=production&arch=amd64", "subcomponents": [{"@id": purl}]}]}]}, open(f, "w"))
-    v = P.tally(root, P.load_vex(f), {scanner: os.path.join(root, scanner)})
+    v = T(root, f)
     return [c["id"] for c in v["vex_covered"]], [x["id"] for x in v["findings"]]
 STD = "pkg:golang/stdlib@1.27.2"
 check("AC1 a Google stdlib go1.27.2 finding is covered by the stdlib@1.27.2 statement",
@@ -305,14 +324,14 @@ def purl_covered(finding_purl, name, version, stmt_purl):
     f = os.path.join(tempfile.mkdtemp(), "go.json")
     json.dump({"@context": "x", "statements": [{"vulnerability": {"name": "CVE-2099-0027"}, "status": "not_affected",
         "products": [{"@id": R + "&variant=production&arch=amd64", "subcomponents": [{"@id": stmt_purl}]}]}]}, open(f, "w"))
-    v = P.tally(root, P.load_vex(f), {"inspector": os.path.join(root, "inspector")})
+    v = T(root, f)
     return bool(v["vex_covered"]) and not v["findings"]
 for what, fp, ver, sp, want in (
         ("R1 a golang stdlib finding at go1.27.2 is covered by the stdlib@1.27.2 statement", "pkg:golang/stdlib@go1.27.2", "go1.27.2", STD, True),
         ("R1 a golang stdlib finding at go1.27.3 is not covered by the stdlib@1.27.2 statement", "pkg:golang/stdlib@go1.27.3", "go1.27.3", STD, False),
         ("R1 a generic stdlib finding at go1.27.2 is NOT covered by a generic stdlib@1.27.2 statement", "pkg:generic/stdlib@go1.27.2", "go1.27.2", "pkg:generic/stdlib@1.27.2", False),
         ("R1 a generic stdlib finding at go1.27.2 is covered by a generic stdlib@go1.27.2 statement (exact)", "pkg:generic/stdlib@go1.27.2", "go1.27.2", "pkg:generic/stdlib@go1.27.2", True),
-        ("R1 a generic stdlib finding at go1.27.2 whose purl the verdict refuses (a repeated qualifier) keeps its identity: NOT covered by a generic stdlib@1.27.2 statement", "pkg:generic/stdlib@go1.27.2?a=1&a=2", "go1.27.2", "pkg:generic/stdlib@1.27.2", False),
+        ("R1 a generic stdlib finding at go1.27.2 with a repeated qualifier keeps its identity: NOT covered by a generic stdlib@1.27.2 statement", "pkg:generic/stdlib@go1.27.2?a=1&a=2", "go1.27.2", "pkg:generic/stdlib@1.27.2", False),
         ("R1 a generic stdlib finding at 1.27.2 is covered by a generic stdlib@1.27.2 statement", "pkg:generic/stdlib@1.27.2", "1.27.2", "pkg:generic/stdlib@1.27.2", True)):
     check(what, purl_covered(fp, "stdlib", ver, sp) == want, purl_covered(fp, "stdlib", ver, sp))
 # a golang statement covers only a golang finding, and a golang finding only a golang statement
@@ -363,15 +382,16 @@ W(d, "result.cdx.json", {"bomFormat": "CycloneDX", "components": [
 v = judge(r); lib2 = [f for f in v["findings"] if f["id"] == "CVE-2023-4911"][0]
 check("a scanner that names one finding with two package URLs keeps the first in its details; the finding lists both",
       lib2["details"]["grype"].get("purl") == "pkg:deb/debian/libc-bin@2.36-9?arch=amd64" and len(lib2["purls"]) == 2, (lib2["details"], lib2["purls"]))
-# a scanner's package URL the verdict's grammar refuses is dropped (the finding still counts), so the tally never writes a verdict the auditor cannot read
+# the tally refuses no package URL: an odd one is kept in the finding and in the scanner's details, and the finding counts
 r = tree(); d = os.path.join(r, "grype", "fips-amd64")
+ODD = "pkg:deb/debian/openssl@3.0.1?arch=&arch=x"
 W(d, "result.cdx.json", {"bomFormat": "CycloneDX", "components": [
-    {"bom-ref": "a", "name": "openssl", "version": "3.0.1", "purl": "pkg:deb/debian/openssl@3.0.1?arch="}],
+    {"bom-ref": "a", "name": "openssl", "version": "3.0.1", "purl": ODD}],
     "vulnerabilities": [{"id": "CVE-2099-0777", "affects": [{"ref": "a"}]}]})
-v = judge(r); bad = [f for f in v["findings"] if f["id"] == "CVE-2099-0777"][0]
-check("a package URL outside the grammar is dropped from the finding and from the scanner's details; the finding is still reported",
-      "purl" not in bad["details"]["grype"] and bad["purls"] == [] and bad["seen_by"] == ["grype"], (bad["details"], bad["purls"]))
-BADPURL_ROOT = r
+v = judge(r); odd = [f for f in v["findings"] if f["id"] == "CVE-2099-0777"][0]
+check("an odd package URL is kept in the finding and in the scanner's details; the finding is reported",
+      odd["details"]["grype"].get("purl") == ODD and odd["purls"] == [ODD] and odd["seen_by"] == ["grype"], (odd["details"], odd["purls"]))
+check("the purl grammar is gone from the panel", not hasattr(P, "purl_ok") and not hasattr(P, "_PURL_RE"), "")
 r = tree({("scout", "fips-arm64"): [("CVE-2099-0002", "tzdata", "2026c")]}); v = judge(r)
 f = v["findings"][0]
 check("a unique finding never reaches the issue; it is listed for the auditor, and alone does not fail the run",
@@ -471,6 +491,27 @@ check("Grype: a missing, null or unknown severity (and an EPSS rating without on
       ex["CVE-2099-0111"] == {}, ex["CVE-2099-0111"])
 check("Grype: the KEV marker is exactly 'Listed in CISA KEV' from source 'CISA KEV Catalog' (Grype v0.118.0's emitter, read from its source); 'Not listed in CISA KEV' or another source is not a marker (its rating then counts as a rating)",
       ex["CVE-2099-0112"] == {"severity": "critical"} and ex["CVE-2099-0113"] == {"severity": "critical"}, (ex["CVE-2099-0112"], ex["CVE-2099-0113"]))
+# one vulnerability affecting two components: severity and KEV are the vulnerability's, so each component's finding carries both
+two_c = [{"bom-ref": "r0", "name": "tzdata", "version": "2026c", "purl": "pkg:generic/tzdata@2026c"},
+         {"bom-ref": "r1", "name": "busybox", "version": "1.37.0", "purl": "pkg:generic/busybox@1.37.0"}]
+two_v = dict(kevv, id="CVE-2099-0120", affects=[{"ref": "r0"}, {"ref": "r1"}])
+put(gd, "result.cdx.json", {"bomFormat": "CycloneDX", "components": two_c, "vulnerabilities": [two_v]})
+rows2 = {t[1]: t[4] for t in P.read_grype(gd)[1]}
+check("Grype: a vulnerability affecting two components gives each its severity and the KEV marker",
+      rows2 == {"tzdata": {"severity": "high", "known_exploited": True}, "busybox": {"severity": "high", "known_exploited": True}}, rows2)
+put(idir, "sbom.cdx.json", {"bomFormat": "CycloneDX", "components": two_c})
+two_i = {"id": "CVE-2099-0121", "ratings": [{"severity": "low"}], "affects": [{"ref": "r0"}, {"ref": "r1"}],
+         "properties": [{"name": "amazon:inspector:sbom_scanner:fixed_version:r1", "value": "1.37.1"},
+                        {"name": "amazon:inspector:sbom_scanner:cisa_kev_date_added", "value": "2026-01-01"}]}
+put(idir, "scan.json", {"sbom": {"bomFormat": "CycloneDX", "components": two_c, "vulnerabilities": [two_i]}})
+rows2 = {t[1]: t[4] for t in P.read_inspector(idir)[1]}
+check("Inspector: a vulnerability affecting two components: the fix is each component's own, severity and KEV are shared",
+      rows2 == {"tzdata": {"severity": "low", "known_exploited": True},
+                "busybox": {"severity": "low", "known_exploited": True, "fixed_version": "1.37.1"}}, rows2)
+kev_r = {"source": {"name": "CISA KEV Catalog"}, "method": "other", "justification": "Listed in CISA KEV"}
+check("one module-level _is_kev(rating) names the Grype KEV marker",
+      getattr(P, "_is_kev", None) is not None and P._is_kev(kev_r) is True
+      and P._is_kev(dict(kev_r, justification="Not listed in CISA KEV")) is False and P._is_kev({"severity": "high"}) is False, "")
 inspv = {"id": "CVE-2099-0106", "ratings": [{"severity": "high"}], "affects": [{"ref": "r0"}],
          "properties": [{"name": "amazon:inspector:sbom_scanner:fixed_version:r0", "value": "2026d"},
                         {"name": "amazon:inspector:sbom_scanner:fixed_version:other", "value": "9.9"},
@@ -618,92 +659,35 @@ check("a scanner that reports the same finding twice keeps the HIGHEST severity 
       a_["severity"] == b_["severity"] == "critical" and a_["aliases"] == b_["aliases"] == ["GHSA-1111-2222-3333", "GHSA-4444-5555-6666"] or sorted(a_["aliases"]) == sorted(b_["aliases"]) == ["GHSA-1111-2222-3333", "GHSA-4444-5555-6666"] and a_["severity"] == b_["severity"] == "critical", (a_, b_))
 check("every verdict finding has details for exactly its seen_by scanners", all(sorted(x["details"]) == sorted(x["seen_by"]) for x in v["findings"]), "")
 
-# --- one folder per scanner artifact (the Witness adversarial pass): the rescan's panel job downloads panel-<scanner> artifacts WITHOUT merging, so each lands in <in>/panel-<scanner>/<scanner>/<image>/;
-# the tally refuses a layout where one artifact holds another scanner's output, a second copy of an artifact, an artifact from an unexpected job, or a stray file
-import shutil, subprocess
-def as_artifacts(root, extra=None):
-    """the tree() layout (<scanner>/<image>) as the download lays it out: <in>/panel-<scanner>/<scanner>/<image>"""
-    out = tempfile.mkdtemp()
-    for s in P.EXPECTED:
-        if os.path.isdir(os.path.join(root, s)):
-            shutil.copytree(os.path.join(root, s), os.path.join(out, "panel-" + s, s))
-    os.makedirs(os.path.join(out, "panel-scout", "scout-diag"), exist_ok=True)      # what the scout job really uploads beside its results
-    open(os.path.join(out, "panel-scout", "scout-diag", "report.json"), "w").write("{}")
-    return out
-def layout_error(d):
-    try:
-        P.scanner_dirs(d)
-        return ""
-    except P.LayoutError as e:
-        return str(e)
-def tally_cli(d):
-    o = tempfile.mkdtemp()
-    p = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(P.__file__)), "panel.py"), "tally", "--in", d, "--vex", VEX, "--out", o], capture_output=True, text=True)
-    return p.returncode, p.stdout + p.stderr
+# --- one folder per scanner artifact: the rescan's panel job downloads panel-<scanner> artifacts WITHOUT merging, so each lands in
+# <in>/panel-<scanner>/<scanner>/<image>/; only that folder is read, a scanner without one did not run, and nothing else is judged
 good = as_artifacts(tree())
-check("artifact layout: the normal download (one panel-<scanner> folder each) is accepted", layout_error(good) == "", layout_error(good))
-# rc-5a D1 round 2 (first look): a Scout step that fails on every image removes every image directory (so no partial report counts as ran); the artifact then holds
-# only scout-diag. That is a scanner with no results, which the tally calls did-not-run; it is not a layout refusal (a refusal would discard the other scanners' results too)
+rc, out, vd = run_dl(good)
+check("artifact layout: the tally command reads the download layout (exit 0 on a clean day)", rc == 0 and vd.get("findings") == [], "exit %s %s" % (rc, out[-200:]))
+check("artifact layout: the tally of the downloaded layout equals the tally of the direct tree", vd == judge(tree()))
+# a Scout step that fails on every image leaves its artifact holding only scout-diag: Scout did not run, the other scanners' results are kept
 nores = as_artifacts(tree(skip={("scout", "production-amd64"), ("scout", "production-arm64"), ("scout", "fips-amd64"), ("scout", "fips-arm64")}))
 os.makedirs(os.path.join(nores, "panel-scout"), exist_ok=True)
-check("artifact layout: a Scout artifact that holds only scout-diag (every image failed) is accepted as a scanner with no results", layout_error(nores) == "", layout_error(nores))
-check("artifact layout: and Scout is then absent from the scanner folders", "scout" not in P.scanner_dirs(nores), sorted(P.scanner_dirs(nores)))
-# a diagnostics entry that is a link or a plain file is still a layout refusal (the diag-only exemption checks every entry)
-for kind in ("symlink", "file"):
-    bad_ = as_artifacts(tree(skip={("scout", "production-amd64"), ("scout", "production-arm64"), ("scout", "fips-amd64"), ("scout", "fips-arm64")}))
-    shutil.rmtree(os.path.join(bad_, "panel-scout", "scout-diag"))
-    if kind == "symlink":
-        os.symlink(os.path.join(bad_, "panel-grype"), os.path.join(bad_, "panel-scout", "scout-diag"))
-    else:
-        open(os.path.join(bad_, "panel-scout", "scout-diag"), "w").write("x")
-    check("artifact layout: a diag-only Scout artifact whose scout-diag is a %s is refused" % kind, "scout-diag" in layout_error(bad_), layout_error(bad_))
-rc_, o_ = tally_cli(nores)
-check("artifact layout: the tally still runs and records Scout as did not run on all four images (the other scanners' results are kept)", rc_ == 2 and "scout" in o_ and "Traceback" not in o_, (rc_, o_[:200]))
-dirs = P.scanner_dirs(good)
-check("artifact layout: the tally of the downloaded layout equals the tally of the direct tree",
-      json.dumps(P.tally(good, P.load_vex(VEX), dirs), sort_keys=True) == json.dumps(judge(tree()), sort_keys=True))
-rc, out = tally_cli(good)
-check("artifact layout: the tally command reads the download layout (exit 0 on a clean day)", rc == 0, "exit %s %s" % (rc, out[-200:]))
+rc_, o_, vn = run_dl(nores)
+check("artifact layout: Scout with only scout-diag is recorded as did not run on all four images, the others' results kept",
+      rc_ == 2 and "Traceback" not in o_ and all("scout" in st["did_not_run"] and "grype" in st["ran"] for st in vn["images"].values()), (rc_, o_[:200]))
 miss = as_artifacts(tree()); shutil.rmtree(os.path.join(miss, "panel-google"))
-check("artifact layout: a scanner whose artifact is missing is not a layout refusal (the tally calls it did-not-run)", layout_error(miss) == "")
-vm = P.tally(miss, P.load_vex(VEX), P.scanner_dirs(miss))
-check("artifact layout: with the google artifact missing the tally records google as did-not-run on its images and exits 2", "google" in vm["images"]["production-amd64"]["did_not_run"] and vm["exit"] == 2, str(vm["images"]["production-amd64"]))
-mix = as_artifacts(tree()); shutil.copytree(os.path.join(mix, "panel-scout", "scout"), os.path.join(mix, "panel-grype", "scout"))
-e = layout_error(mix)
-check("artifact layout: panel-grype that also holds scout's output is refused, naming the folder and the other scanner", "panel-grype" in e and "scout" in e, e)
-rc, out = tally_cli(mix)
-check("artifact layout: the tally command refuses it with exit 2 and an ::error:: line, never a clean result", rc == 2 and "::error::" in out, "exit %s %s" % (rc, out[-200:]))
-twice = as_artifacts(tree()); shutil.copytree(os.path.join(twice, "panel-grype"), os.path.join(twice, "panel-grype-2"))
-e = layout_error(twice)
-check("artifact layout: a second copy of an artifact named for scanner A (panel-grype-2) is refused", "panel-grype-2" in e, e)
-evil = as_artifacts(tree()); shutil.copytree(os.path.join(evil, "panel-grype"), os.path.join(evil, "panel-evil"))
-e = layout_error(evil)
-check("artifact layout: an artifact from an unexpected job (panel-evil) is refused", "panel-evil" in e, e)
-wrongname = as_artifacts(tree()); os.rename(os.path.join(wrongname, "panel-scout", "scout"), os.path.join(wrongname, "panel-scout", "grype"))
-e = layout_error(wrongname)
-check("artifact layout: panel-scout holding a folder named grype (a scanner's output under another scanner's artifact) is refused", "panel-scout" in e and "grype" in e, e)
-stray = as_artifacts(tree()); open(os.path.join(stray, "panel-grype", "note.txt"), "w").write("x")
-e = layout_error(stray)
-check("artifact layout: a stray file inside an artifact folder is refused", "note.txt" in e, e)
-strayf = as_artifacts(tree()); open(os.path.join(strayf, "panel-evidence"), "w").write("x")
-e = layout_error(strayf)
-check("artifact layout: a plain file beside the artifact folders is refused", "panel-evidence" in e, e)
-lnk = as_artifacts(tree()); shutil.rmtree(os.path.join(lnk, "panel-google")); os.symlink(os.path.join(lnk, "panel-grype"), os.path.join(lnk, "panel-google"))
-e = layout_error(lnk)
-check("artifact layout: a symlinked artifact folder is refused", "panel-google" in e, e)
-
-lk = as_artifacts(tree()); shutil.rmtree(os.path.join(lk, "panel-scout", "scout")); os.symlink(os.path.join(lk, "panel-grype", "grype"), os.path.join(lk, "panel-scout", "scout"))
-e = layout_error(lk)
-check("artifact layout: panel-scout/scout that is a link is refused", "panel-scout/scout" in e, e)
-fl = as_artifacts(tree()); shutil.rmtree(os.path.join(fl, "panel-google", "google")); open(os.path.join(fl, "panel-google", "google"), "w").write("x")
-e = layout_error(fl)
-check("artifact layout: panel-google/google that is a plain file is refused", "panel-google/google" in e, e)
-dl = as_artifacts(tree()); shutil.rmtree(os.path.join(dl, "panel-scout", "scout-diag")); os.symlink(os.path.join(dl, "panel-grype"), os.path.join(dl, "panel-scout", "scout-diag"))
-e = layout_error(dl)
-check("artifact layout: scout-diag that is a link is refused", "scout-diag" in e, e)
-nd = as_artifacts(tree()); shutil.copytree(os.path.join(nd, "panel-scout", "scout-diag"), os.path.join(nd, "panel-grype", "scout-diag"))
-e = layout_error(nd)
-check("artifact layout: scout's diagnostics folder inside panel-grype is refused (only scout's own artifact may carry it)", "panel-grype" in e and "scout-diag" in e, e)
+rc_, o_, vm = run_dl(miss)
+check("artifact layout: with the google artifact missing the tally records google as did-not-run on its images and exits 2",
+      "google" in vm["images"]["production-amd64"]["did_not_run"] and rc_ == 2, str(vm.get("images", {}).get("production-amd64")))
+gone = as_artifacts(tree()); shutil.rmtree(os.path.join(gone, "panel-scout", "scout"))
+rc_, o_, vg = run_dl(gone)
+check("artifact layout: an artifact folder without its scanner's folder is did not run, never a crash",
+      rc_ == 2 and all("scout" in vg["images"][i]["did_not_run"] for i in P.EXPECTED["scout"]) and "Traceback" not in o_, (rc_, o_[:200]))
+def ignored(label, mutate):
+    d = as_artifacts(tree()); mutate(d)
+    rc_, o_, v_ = run_dl(d)
+    check("artifact layout: %s is not read and is no failure (exit 0, same tally)" % label, rc_ == 0 and v_ == vd, (rc_, o_[-200:]))
+ignored("a second copy of an artifact (panel-grype-2)", lambda d: shutil.copytree(os.path.join(d, "panel-grype"), os.path.join(d, "panel-grype-2")))
+ignored("an artifact of an unexpected job (panel-evil)", lambda d: shutil.copytree(os.path.join(d, "panel-grype"), os.path.join(d, "panel-evil")))
+ignored("another scanner's output inside panel-grype", lambda d: shutil.copytree(os.path.join(d, "panel-scout", "scout"), os.path.join(d, "panel-grype", "scout")))
+ignored("a stray file inside an artifact folder", lambda d: open(os.path.join(d, "panel-grype", "note.txt"), "w").write("x"))
+ignored("a plain file beside the artifact folders", lambda d: open(os.path.join(d, "panel-evidence"), "w").write("x"))
 # --- load_vex decodes the subcomponent ids from a copy, once, before the image loop
 enc = os.path.join(tempfile.mkdtemp(), "enc.json")
 doc = {"@context": "x", "statements": [{"vulnerability": {"name": "CVE-2099-0010"}, "status": "not_affected",
@@ -714,16 +698,8 @@ idx = P.load_vex(enc)
 check("two images reading one statement see identical ids", len({repr(x) for x in idx.values()}) == 1, [repr(x)[:80] for x in idx.values()])
 check("%252B is decoded once: it ends as %2B, never as +", all("2026%2Bx" in repr(x) and "2026+x" not in repr(x) for x in idx.values()), [repr(x)[:80] for x in idx.values()])
 check("the loaded document is left as it was read", doc["statements"][0]["products"][0]["subcomponents"][0]["@id"] == "pkg:generic/tzdata@2026%252Bx")
-# --- the scan dirs are explicit: a scanner with no dir did not run, whatever the root holds
-r = tree(); dirs = {s_: os.path.join(r, s_) for s_ in P.EXPECTED if s_ != "google"}
-v = P.tally(r, P.load_vex(VEX), dirs)
-check("a scanner missing from the dirs is marked did-not-run on its images, not caught as a crash",
-      all("google" in v["images"][i]["did_not_run"] for i in P.EXPECTED["google"]) and v["exit"] == 2, str(v["images"]["production-amd64"]))
 # --- input errors exit 2; any other crash is not rc 1 ("findings to report")
 good_ = as_artifacts(tree())
-def cli(args):
-    p_ = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(P.__file__)), "panel.py")] + args, capture_output=True, text=True)
-    return p_.returncode, p_.stdout + p_.stderr
 bad_vex = os.path.join(tempfile.mkdtemp(), "bad.json"); open(bad_vex, "w").write("{not json")
 for name, extra in (("a missing VEX file", ["--vex", "/nonexistent/vex.json"]), ("a VEX file that is not JSON", ["--vex", bad_vex]),
                     ("a VEX file with no statements list", ["--vex", enc.replace("enc.json", "none.json")])):
@@ -855,20 +831,30 @@ rc_, o_ = gate_cli(skip=("grype", ("scout", "production-arm64")))
 check("AC19: --gate: a scanner that did not run exits 2 and prints no finding line",
       rc_ == 2 and "::error::CVE" not in o_, (rc_, o_[-200:]))
 
-# --- the API: `expected` alone makes the gate (tally has no gate parameter), the verdict keeps its keys, summary takes
-# the flag
-import inspect
-check("tally(root, vexidx, dirs, expected=None) has no gate parameter",
-      list(inspect.signature(P.tally).parameters) == ["root", "vexidx", "dirs", "expected"], inspect.signature(P.tally))
+# --- issue.md is always written: the report of this run, empty when nothing is reported, never the one of an earlier run left in --out
+seen2 = {("grype", "production-amd64"): [("CVE-2099-0001", "tzdata", "2026c")],
+         ("inspector", "production-amd64"): [("CVE-2099-0001", "tzdata", "2026c")]}
+shared = tempfile.mkdtemp()
+rc_, o_, _ = run_dl(as_artifacts(tree(seen2)), out=shared)
+iss1 = open(os.path.join(shared, "issue.md")).read() if os.path.exists(os.path.join(shared, "issue.md")) else None
+check("issue.md describes a finding seen by two scanners", rc_ == 1 and iss1 is not None and "CVE-2099-0001" in iss1, (rc_, iss1))
+rc_, o_, _ = run_dl(as_artifacts(tree()), out=shared)
+iss2 = open(os.path.join(shared, "issue.md")).read() if os.path.exists(os.path.join(shared, "issue.md")) else None
+check("a clean second run into the same --out leaves an empty issue.md, not the first run's report", rc_ == 0 and iss2 == "", (rc_, iss2))
+fresh = tempfile.mkdtemp()
+rc_, o_, _ = run_dl(as_artifacts(tree()), out=fresh)
+check("a clean run writes an empty issue.md", rc_ == 0 and os.path.exists(os.path.join(fresh, "issue.md"))
+      and open(os.path.join(fresh, "issue.md")).read() == "", rc_)
+# --- the gate is `--gate`, the verdict keeps its keys, summary takes the flag
 gated_ = {s_: P.EXPECTED[s_] for s_ in ("inspector", "scout", "google")}
-r = tree(one, skip=("grype",)); v = P.tally(r, P.load_vex(VEX), dirs_of(r), gated_)
-check("an `expected` map is the gate: a unique finding blocks (exit 1)",
+r = tree(one, skip=("grype",)); v = T(r, VEX, gate=list(gated_))
+check("a gate list is the gate: a unique finding blocks (exit 1)",
       v["exit"] == 1 and len(v["findings"]) == 1, v["exit"])
-r = tree(one); v_all = P.tally(r, P.load_vex(VEX), dirs_of(r), P.EXPECTED)
-check("an `expected` map that is the whole panel is the gate as well: the unique finding blocks",
+r = tree(one); v_all = T(r, VEX, gate=list(P.EXPECTED))
+check("a gate list naming the whole panel is the gate as well: the unique finding blocks",
       v_all["exit"] == 1, v_all["exit"])
-v_day = P.tally(r, P.load_vex(VEX), dirs_of(r))
-check("no `expected` is the daily run: the unique finding is only listed (exit 0)",
+v_day = T(r, VEX)
+check("no gate is the daily run: the unique finding is only listed (exit 0)",
       v_day["exit"] == 0 and len(v_day["unique"]) == 1,
       v_day["exit"])
 keys_ = {"images", "not_counted", "scanner_failures", "findings", "unique", "vex_covered", "issue", "exit"}

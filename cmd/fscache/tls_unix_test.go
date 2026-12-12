@@ -35,7 +35,7 @@ func TestTLSPathMustBeRegularFile(t *testing.T) {
 	for _, bad := range []struct{ name, path string }{{"FIFO", fifo}, {"FIFO behind a symlink", fifoLink}, {"directory", subdir}, {"device", os.DevNull}} {
 		for _, side := range []string{C, K} {
 			t.Run(bad.name+" at "+side, func(t *testing.T) {
-				clearEnv(t)
+				openEnv(t)
 				freshRegistry(t)
 				dataDir := filepath.Join(t.TempDir(), "never-created")
 				t.Setenv("FSCACHE_DATA_DIR", dataDir)

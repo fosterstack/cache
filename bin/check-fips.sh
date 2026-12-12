@@ -57,7 +57,13 @@ for v in production fips; do
   ref=$(sed -n 's/^Loaded image: //p; s/^Loaded image ID: //p' <<< "$loaded" | tail -1)
   [ -n "$ref" ] || { echo "check-fips: $v: docker load named no image" >&2; failed=1; continue; }
   docker tag "$ref" "localhost/fscache-$v-image"   # a fixed local name per image, run with --pull=never: no variable image for pin-age to refuse
-  if [ "$v" = fips ]; then docker run --pull=never -d --name "$name" -p 127.0.0.1::8080 localhost/fscache-fips-image > /dev/null; else docker run --pull=never -d --name "$name" -p 127.0.0.1::8080 localhost/fscache-production-image > /dev/null; fi || {
+  if [ "$v" = fips ]; then
+    docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
+      localhost/fscache-fips-image > /dev/null
+  else
+    docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
+      localhost/fscache-production-image > /dev/null
+  fi || {
     echo "check-fips: $v: the image did not start" >&2; failed=1; continue
   }
   port=$(docker port "$name" 8080/tcp | sed -n '1s/.*://p')
@@ -121,7 +127,15 @@ trace_ok() {
 tls="{}"
 for v in production fips; do
   name="fscache-check-$v-tls"
-  if [ "$v" = fips ]; then docker run --pull=never -d --name "$name" -p 127.0.0.1::8080 -v "$tmp/tls:/tls:ro" -e FSCACHE_TLS_CERT=/tls/cert.pem -e FSCACHE_TLS_KEY=/tls/key.pem localhost/fscache-fips-image > /dev/null; else docker run --pull=never -d --name "$name" -p 127.0.0.1::8080 -v "$tmp/tls:/tls:ro" -e FSCACHE_TLS_CERT=/tls/cert.pem -e FSCACHE_TLS_KEY=/tls/key.pem localhost/fscache-production-image > /dev/null; fi || {
+  if [ "$v" = fips ]; then
+    docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
+      -v "$tmp/tls:/tls:ro" -e FSCACHE_TLS_CERT=/tls/cert.pem -e FSCACHE_TLS_KEY=/tls/key.pem \
+      localhost/fscache-fips-image > /dev/null
+  else
+    docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
+      -v "$tmp/tls:/tls:ro" -e FSCACHE_TLS_CERT=/tls/cert.pem -e FSCACHE_TLS_KEY=/tls/key.pem \
+      localhost/fscache-production-image > /dev/null
+  fi || {
     echo "check-fips: $v: the image did not start with TLS" >&2; failed=1; continue
   }
   port=$(docker port "$name" 8080/tcp | sed -n '1s/.*://p')

@@ -34,7 +34,7 @@ if [ -n "$have_digest" ]; then
   esac
 fi
 
-art=$(/usr/bin/python3 -I -B bin/archive-verify.py artifact --pointer "$pointer") || exit $?
+art=$(/usr/bin/python3 -I -B bin/archive.py artifact --pointer "$pointer") || exit $?
 have=${art#*@}
 if [ -n "$want" ] && [ "$want" != "$have" ]; then
   die "the digest $want is not the one committed in $pointer ($have): refusing" 2
@@ -47,4 +47,4 @@ cleanup() { /bin/rm -rf "$tmp"; }
 trap cleanup EXIT
 
 /usr/bin/skopeo copy "docker://$art" "oci:$tmp/layout" || die "skopeo copy of $art failed" 1
-/usr/bin/python3 -I -B bin/archive-verify.py unpack --pointer "$pointer" --layout "$tmp/layout" --out "$out" || exit $?
+/usr/bin/python3 -I -B bin/archive.py unpack --pointer "$pointer" --layout "$tmp/layout" --out "$out" || exit $?

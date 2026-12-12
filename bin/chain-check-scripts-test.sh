@@ -743,6 +743,7 @@ afail "FIPS-002-AC1 the standard note off plus a trailing newline fails" "standa
 afail "FIPS-002-AC1 the standard default reporting active fails" "standard" FAKE_STD_NOTE='active (x)' -- "${ART[@]}"
 afail "FIPS-001-AC2 the forced-standard build claiming the validated module fails" "forced" \
   FAKE_FORCED_NOTE='active (Go validated module v1.26.0, CMVP cert #5581)' -- "${ART[@]}"
+afail "FIPS-001-AC2 the forced-standard build claiming a certificate fails" "forced" FAKE_FORCED_NOTE='active (fips140 mode forced at runtime; cert #5247)' -- "${ART[@]}"
 afail "FIPS-002-AC1 the forced-standard build reporting off (not its true state) fails" "forced" FAKE_FORCED_NOTE=off -- "${ART[@]}"
 for nsrc in 1 2 125 128; do
   arun FAKE_NOSHELL_RC=$nsrc -- "${ART[@]}"
@@ -1206,6 +1207,7 @@ want_rc "AC5 no suite name is a named refusal (exit 2)" 2 check-acceptance.sh --
 want_rc "AC5 --out is an unknown argument now: refused (exit 2)" 2 \
   check-acceptance.sh gradle --digests digests.json --images images --out out
 want_rc "AC5 a missing image directory is a named refusal (exit 2)" 2 check-acceptance.sh gradle --digests digests.json --images /nonexistent
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/acceptance-serve.sh"
 rm -rf "$work/keep-p"; cp -R "$fx/images/production" "$work/keep-p"; rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" other > /dev/null
 want_fail "AC5 F1 a valid OCI layout that is not Build's production image (digests.json intact) is refused naming the image before the suite or docker" image-production check-acceptance.sh gradle --digests digests.json --images images
 if ! grep -q '^docker' "$work/log"; then ok "AC5 F1 nothing was loaded behind the refused production layout"; else bad "AC5 F1 docker ran: $(head -2 "$work/log" | tr '\n' '|')"; fi
@@ -1259,8 +1261,29 @@ for failing in gradle gradle-capped; do
   want_fail "AC5 the $failing suite script exits non-zero: the script fails naming it" \
     "$failing suite script failed" check-acceptance.sh gradle --digests digests.json --images images
 done
-# a suite script is a plain command: the caller's standard input reaches it, it is not redirected
-# (maven is not run: its branch deletes /tmp/mvn-* and rewrites bench/maven-sample, which a stub must not touch)
+mkdir -p "$fx/bench/maven-sample/.mvn"
+printf '<extension><version>1.2.0</version></extension>\n' > "$fx/bench/maven-sample/.mvn/extensions.xml"
+printf '%s\n' '#!/bin/bash' \
+  'for a in "$@"; do' \
+  '  case "$a" in /tmp/mvn-*|/tmp/m2-*|/tmp/m-cold*|/tmp/m-warm*) exit 0 ;; esac' \
+  'done' \
+  'exec /bin/rm "$@"' > "$fake/rm"
+chmod +x "$fake/rm"
+cat > "$fx/bin/acceptance-maven.sh" <<'EOM'
+#!/usr/bin/env bash
+printf '%s%s\n' 'results=[{"ac":"REQ-MAVEN-001-AC1","result":"pass"},' \
+  '{"ac":"REQ-MAVEN-001-AC2","result":"pass"}]' >> "$GITHUB_OUTPUT"
+EOM
+cat > "$fx/bin/acceptance-maven-capped.sh" <<'EOM'
+#!/usr/bin/env bash
+echo 'results=[{"ac":"REQ-EVICT-002-AC4","result":"pass"}]' >> "$GITHUB_OUTPUT"
+EOM
+want_ok "AC5 the maven suite's four results lines (two versions, main then capped) pass" \
+  check-acceptance.sh maven --digests digests.json --images images
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/acceptance-maven.sh"
+want_fail "AC5 a maven main script that writes no results line leaves two lines: the script fails" \
+  "no passing assertion" check-acceptance.sh maven --digests digests.json --images images
+rm -f "$fx/bin/acceptance-maven.sh" "$fx/bin/acceptance-maven-capped.sh" "$fake/rm"; rm -rf "$fx/bench"
 # each stub script takes one line of the caller's input and records it
 READ_LINE='IFS= read -r line; printf "%s\n" "$line" > "$FAKE_DIR/stdin-seen-$(basename "$0")"'
 printf 'caller-line-1\ncaller-line-2\n' > "$work/stdin-in"; mkdir -p "$work/fakedir"
@@ -1292,11 +1315,39 @@ H64=$(printf '%064d' 7); UP64=$(printf 'A%.0s' $(seq 1 64))
 serve() { # serve REF -> rc, out; the fake docker logs what ran
   : > "$work/log"; rc=0; out=$(cd "$srv" && PATH="$fake:$PATH" FAKE_LOG="$work/log" FAKE_DIR="$srv/fakedir" IMAGE_REF="$1" bash bin/acceptance-serve.sh gradle main 2>&1) || rc=$?
 }
-for ref in "fscache:production" "localhost/fa-production:latest" "sha256:${H64:0:63}" "SHA256:$H64" "sha256:$H64 extra" "name@sha256:${H64:0:63}" "-v/x:/y@sha256:$H64" "/@sha256:$H64" "a..b/x@sha256:$H64" "ghcr.io/o/R@sha256:$H64" "ghcr.io/o/r:t:u@sha256:$H64" "sha256:$UP64" "ghcr.io/o/r@sha256:$UP64" "$(printf 'sha256:%s\nfscache:production' "$H64")"; do
+for ref in \
+  "ghcr.io/o/r@sha256:$H64" \
+  "localhost/fa-production@sha256:$H64" \
+  "ghcr.io/fosterstack/cache:v0.3.0@sha256:$H64" \
+  "localhost:5000/team/app-x@sha256:$H64" \
+  "fscache:production" \
+  "localhost/fa-production:latest" \
+  "sha256:${H64:0:63}" \
+  "SHA256:$H64" \
+  "sha256:$H64 extra" \
+  "name@sha256:${H64:0:63}" \
+  "-v/x:/y@sha256:$H64" \
+  "/@sha256:$H64" \
+  "a..b/x@sha256:$H64" \
+  "ghcr.io/o/R@sha256:$H64" \
+  "ghcr.io/o/r:t:u@sha256:$H64" \
+  "sha256:$UP64" \
+  "ghcr.io/o/r@sha256:$UP64" \
+  "$(printf 'sha256:%s\nfscache:production' "$H64")"; do
   serve "$ref"
-  if [ "$rc" = 2 ] && ! grep -q '^docker tag' "$work/log" && ! grep -q '^docker run' "$work/log" && grep -Fq 'content-addressed' <<< "$out" && grep -Fq 'got: ' <<< "$out"; then ok "AC30 serve refuses '${ref//$'\n'/\\n}' before docker tag or run (exit 2, message names the rule and the ref)"; else bad "AC30 serve took '${ref//$'\n'/\\n}' (rc=$rc): $(head -2 "$work/log" | tr '\n' '|')"; fi
+  if [ "$rc" = 2 ] \
+    && ! grep -q '^docker tag' "$work/log" \
+    && ! grep -q '^docker run' "$work/log" \
+    && [[ "$out" == "acceptance-serve: IMAGE_REF must be content-addressed"* ]] \
+    && grep -Fq -- "$(printf '%q' "$ref")" <<< "$out" \
+    && [[ "$out" == *"an image ID sha256:<64 hex>"* ]] \
+    && [[ "${out//"$(printf '%q' "$ref")"/}" != *name@sha256* ]]; then
+    ok "AC30 serve refuses '${ref//$'\n'/\\n}' before docker tag or run (exit 2, message names the rule and the ref)"
+  else
+    bad "AC30 serve took '${ref//$'\n'/\\n}' (rc=$rc): $(head -2 "$work/log" | tr '\n' '|')"
+  fi
 done
-for ref in "sha256:$H64" "localhost/fa-production@sha256:$H64" "ghcr.io/fosterstack/cache:v0.3.0@sha256:$H64" "localhost:5000/team/app-x@sha256:$H64"; do
+for ref in "sha256:$H64"; do
   serve "$ref"
   if [ "$rc" = 0 ] && grep -Eq "^docker tag sha256:$H64 localhost/fscache-serve-candidate( |$)" "$work/log" && grep -Eq '^docker run .* localhost/fscache-serve-candidate( |$)' "$work/log" && ! awk -v r="$ref" 'index($0, "docker run ") == 1 && index($0, r) { found = 1 } END { exit !found }' "$work/log"; then ok "AC30 serve starts the content-addressed image $ref: its inspected ID is tagged to the fixed local name and that name is run"; else bad "AC30 serve did not start $ref (rc=$rc): $(head -3 "$work/log" | tr '\n' '|') $out"; fi
 done
@@ -1407,12 +1458,13 @@ for s in $steps; do
   else
     bad "H14 step $s -> rc=$rc: ${out:0:140} $(grep tokenvars "$work/hwargv")"
   fi
-  want_keys=0; for k in "'ACTIONS_ID_TOKEN_REQUEST*'" ACTIONS_RUNTIME_TOKEN GH_TOKEN GITHUB_TOKEN DOCKERHUB_USERNAME \
-      DOCKERHUB_TOKEN AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN; do
-    grep -Fq -- "--env-add-sensitive-key ${k//\'/}" "$work/hwargv" || want_keys=$((want_keys + 1)); done
+  want_keys=0; for k in GH_TOKEN GITHUB_TOKEN DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
+    grep -Fq -- "--env-add-sensitive-key $k" "$work/hwargv" || want_keys=$((want_keys + 1)); done
+  for k in ACTIONS_ID_TOKEN_REQUEST ACTIONS_RUNTIME_TOKEN AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN; do
+    ! grep -Fq -- "--env-add-sensitive-key $k" "$work/hwargv" || want_keys=$((want_keys + 1)); done
   if [ "$want_keys" = 0 ] && grep -q -- '--env-filter-sensitive-vars' "$work/hwargv" \
      && grep -q -- '-a environment,git,material,product ' "$work/hwargv"; then
-    ok "H14 step $s hands Witness the nine sensitive keys, the filter and exactly the four attestors"
+    ok "H14 step $s hands Witness the four sensitive keys, the filter and exactly the four attestors"
   else
     bad "H14 step $s: $want_keys of the sensitive keys missing: $(cut -c1-300 "$work/hwargv")"
   fi
@@ -1774,5 +1826,93 @@ if grep -qF "ls $bl_ && echo BLOBS_OK" "$pf_" \
 else
   bad "promote.yml: kubectl debug check does not require the blob listing to pass or still runs true"
 fi
+ca_="$root/bin/check-acceptance.sh"
+ca_traps_=$(grep -cE '^[[:space:]]*trap ' "$ca_" || true)
+if [ "$ca_traps_" = 1 ] && grep -qE '^trap cleanup EXIT$' "$ca_"; then
+  ok "check-acceptance.sh: exactly one trap, trap cleanup EXIT"
+else
+  bad "check-acceptance.sh: $ca_traps_ trap lines, wanted exactly one: trap cleanup EXIT"
+fi
+ca_set_=$(grep -nE '^trap cleanup EXIT$' "$ca_" | cut -d: -f1)
+ca_mk_=$(grep -nE '^tmp=\$\(mktemp -d\)$' "$ca_" | cut -d: -f1)
+if [ -n "$ca_set_" ] && [ -n "$ca_mk_" ] && [ "$ca_set_" -le $((ca_mk_ + 7)) ] && [ "$ca_set_" -gt "$ca_mk_" ] \
+  && sed -n "$ca_mk_,${ca_set_}p" "$ca_" | grep -qF 'cleanup() {'; then
+  ok "check-acceptance.sh: cleanup is defined and trapped right after the tmp dir is made"
+else
+  bad "check-acceptance.sh: cleanup is not trapped right after the tmp dir (lines ${ca_mk_:-none}, ${ca_set_:-none})"
+fi
+ca_gradle_='bash bin/acceptance-gradle\.sh'
+ca_main_=$(grep -v '^[[:space:]]*#' "$ca_" | grep -cE 'GITHUB_OUTPUT="\$tmp/output"[^|]*'"$ca_gradle_" || true)
+ca_plain_=$(grep -cE "$ca_gradle_"' \|\| fail "the gradle suite script failed against \$d"' "$ca_" || true)
+ca_out_=$(grep -v '^[[:space:]]*#' "$ca_" | grep -c 'GITHUB_OUTPUT=' || true)
+if [ "$ca_main_" = 0 ] && [ "$ca_plain_" = 1 ] && [ "$ca_out_" = 5 ]; then
+  ok "check-acceptance.sh: gradle main runs plainly; results come from maven main, 2 capped, egress and k8s runs"
+else
+  bad "check-acceptance.sh: $ca_main_ gradle main outputs, $ca_plain_ plain (wanted 1), $ca_out_ outputs (wanted 5)"
+fi
+ca_cm_=$(tail -n +2 "$ca_" | grep -cE '^[[:space:]]*#' || true)   # the shebang line is not a comment
+if [ "$ca_cm_" -le 9 ]; then
+  ok "check-acceptance.sh: at most 9 comment-only lines ($ca_cm_)"
+else
+  bad "check-acceptance.sh: $ca_cm_ comment-only lines, wanted at most 9"
+fi
+if python3 - "$pf_" > "$work/promote-yml.out" 2>&1 <<'PY'
+import re, sys, yaml
+text = open(sys.argv[1]).read()
+d = yaml.safe_load(text)
+job = d["jobs"]["promote"]
+steps = job["steps"]
+bad = []
+if list(d["jobs"]) != ["promote", "personas"]:
+    bad.append("the jobs are %s, wanted promote and personas" % list(d["jobs"]))
+psteps = (d["jobs"].get("personas") or {}).get("steps") or []
+if "timeout-minutes" in job: bad.append("the job has timeout-minutes")
+if "run-name" in d: bad.append("the workflow has a run-name")
+want = ("minor/major: cut release/vX.Y from develop and bump develop's VERSION; "
+        "personas: rerun the personas on a release branch; "
+        "main: retest a release branch and delete old CI tags")
+triggers = d[True] if True in d else d["on"]
+got = triggers["workflow_dispatch"]["inputs"]["start"]["description"]
+if " ".join(got.split()) != want: bad.append("the start description is %r" % got)
+byid = {s.get("id"): s for s in steps if s.get("id")}
+want_name = "mint the App token that pushes the release branch and opens the bump pull request"
+if byid.get("app-token", {}).get("name") != want_name:
+    bad.append("the app-token step is named %r" % byid.get("app-token", {}).get("name"))
+clean = next(s for s in steps if "delete the CI tags" in (s.get("name") or ""))["run"]
+if ".head_sha" not in clean or "display_title" in clean or "ltrimstr(\"Promote \")" in clean:
+    bad.append("the cleanup step does not read .head_sha alone for the runs in flight")
+if re.search(r"\(read from its run name\)", text): bad.append("a comment still says (read from its run name)")
+if re.search(r"^\s*trap\b", text, re.M) or "docker debug" in text or "not run: README docker debug" in text:
+    bad.append("promote.yml still has a trap or docker debug")
+bump = next(s for s in steps if "bumps develop's VERSION" in (s.get("name") or ""))
+if "VERSION" in bump["env"] or bump["env"].get("RELEASED") != "${{ steps.plan.outputs.version }}":
+    bad.append("the bump step env is %r, wanted RELEASED and no VERSION" % sorted(bump["env"]))
+if "$VERSION" in bump["run"] or "${VERSION}" in bump["run"] or "from ${RELEASED} to ${next}" not in bump["run"]:
+    bad.append("the bump step still reads VERSION or lost 'from <old> to <next>'")
+for s in steps + psteps:
+    r = s.get("run") or ""
+    if re.search(r"set\s+-\S*x|set\s+-o\s+xtrace|xtrace", r): bad.append("step %r traces (set -x)" % s.get("name"))
+    for line in r.splitlines():
+        if re.search(r"\becho\b|\bprintf\b", line) and re.search(r"GH_TOKEN|steps\.app-token|\.outputs\.token", line):
+            bad.append("step %r prints a token: %s" % (s.get("name"), line.strip()))
+    for k, v in (s.get("env") or {}).items():
+        if "steps.app-token.outputs.token" in str(v) and k != "GH_TOKEN":
+            bad.append("step %r puts the App token in %s" % (s.get("name"), k))
+if any("--remove-identity" in (s.get("run") or "") for s in steps):
+    bad.append("the job promote has the identity removal step: it is the job personas'")
+rm = next((s for s in psteps if "--remove-identity" in (s.get("run") or "")), None)
+if rm is None: bad.append("the job personas has no identity removal step"); rm = {}
+if not str(rm.get("if", "")).replace("${{", "").strip().startswith("always()"):
+    bad.append("the identity removal step's if does not begin with always(): %r" % rm.get("if"))
+comments = sum(1 for l in text.splitlines() if l.strip().startswith("#"))
+if comments > 23: bad.append("%d comment-only lines, wanted at most 23" % comments)
+for c in ("the four acceptance suites", "release/vX.Y at the promoted commit",
+          "a rerun after the bump", "a rerun finds what"):
+    if c in text: bad.append("a deleted comment is still there: %s" % c)
+if text.startswith("name: Promote\n\n# Promotion of the develop"): bad.append("the intro comment is still there")
+print("\n".join(bad)); sys.exit(1 if bad else 0)
+PY
+then ok "promote.yml: no timeout-minutes or run-name, head_sha, no trap, RELEASED, exact words, no token leak"
+else bad "promote.yml: $(tr '\n' '|' < "$work/promote-yml.out")"; fi
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

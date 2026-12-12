@@ -266,7 +266,7 @@ func allBadPairCases(t *testing.T) []badPairCase {
 func TestTLSBadPairRefusedAndDataDirNotCreated(t *testing.T) {
 	for _, c := range allBadPairCases(t) {
 		t.Run(c.name, func(t *testing.T) {
-			clearEnv(t)
+			openEnv(t)
 			freshRegistry(t)
 			dir := filepath.Join(t.TempDir(), "never-created")
 			t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -303,7 +303,7 @@ func TestTLSBadPairRefusedAndDataDirNotCreated(t *testing.T) {
 func TestTLSBadPairLeavesExistingDataDirIdentical(t *testing.T) {
 	for _, c := range allBadPairCases(t) {
 		t.Run(c.name, func(t *testing.T) {
-			clearEnv(t)
+			openEnv(t)
 			freshRegistry(t)
 			dir := seedExistingDataDir(t)
 			before := snapshotTree(t, dir)
@@ -407,7 +407,7 @@ func TestTLSKeyNeverAppearsInOutput(t *testing.T) {
 	p := writePair(t, dir, "valid", "MARKER-KEY-c41d0e")
 
 	t.Run("valid start", func(t *testing.T) {
-		clearEnv(t)
+		openEnv(t)
 		freshRegistry(t)
 		t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 		t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -470,7 +470,7 @@ func TestTLSKeyNeverAppearsInOutput(t *testing.T) {
 	})
 
 	t.Run("handshake errors stay out of an INFO-level log and stderr", func(t *testing.T) {
-		clearEnv(t)
+		openEnv(t)
 		freshRegistry(t)
 		t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 		t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -496,7 +496,7 @@ func TestTLSKeyNeverAppearsInOutput(t *testing.T) {
 
 	t.Run("start refused for a mismatch", func(t *testing.T) {
 		other := writePair(t, dir, "other", "MARKER-OTHER-9e2b77")
-		clearEnv(t)
+		openEnv(t)
 		freshRegistry(t)
 		t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 		t.Setenv("FSCACHE_ADDR", freePort(t))
@@ -530,7 +530,7 @@ func TestTLSKeyParserPanicIsContained(t *testing.T) {
 	}
 	defer func() { x509KeyPair = orig }()
 
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	dataDir := filepath.Join(t.TempDir(), "never-created")
 	t.Setenv("FSCACHE_DATA_DIR", dataDir)
@@ -563,7 +563,7 @@ func TestTLSCertificateReadOnceAtStartup(t *testing.T) {
 	old := writePair(t, dir, "live", "MARKER-OLD-1b2c3d")
 	replDir := t.TempDir()
 	repl := writePair(t, replDir, "live", "MARKER-NEW-4e5f6a")
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -632,7 +632,7 @@ func TestStartupLineCarriesTLSState(t *testing.T) {
 		{"enabled", map[string]string{"FSCACHE_TLS_CERT": p.certPath, "FSCACHE_TLS_KEY": p.keyPath}},
 	} {
 		t.Run(tc.want, func(t *testing.T) {
-			clearEnv(t)
+			openEnv(t)
 			freshRegistry(t)
 			t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 			t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -724,7 +724,7 @@ func TestTLSKeyEncodingsAccepted(t *testing.T) {
 // proves: REQ-TLS-001-AC9 — the server as started by serve negotiates only HTTP/1.1: an h2-only ALPN offer fails, h2 + http/1.1 gets http/1.1
 func TestTLSServeOffersOnlyHTTP11(t *testing.T) {
 	p := writePair(t, t.TempDir(), "alpn", "MARKER-ALPN-77aa01")
-	clearEnv(t)
+	openEnv(t)
 	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -795,7 +795,7 @@ func TestTLSFileSizeCap(t *testing.T) {
 		{"key over the cap", map[string]string{"FSCACHE_TLS_CERT": p.certPath, "FSCACHE_TLS_KEY": keyOver}, []string{"FSCACHE_TLS_KEY", keyOver, "1048576"}, []string{keyOver, p.certPath}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			clearEnv(t)
+			openEnv(t)
 			freshRegistry(t)
 			dataDir := filepath.Join(t.TempDir(), "never-created")
 			t.Setenv("FSCACHE_DATA_DIR", dataDir)
@@ -833,7 +833,7 @@ func TestTLSRefusalTextIsFixed(t *testing.T) {
 		{"malformed key", a.certPath, badKey, fmt.Sprintf("FSCACHE_TLS_KEY=%q: the private key does not parse", badKey)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			clearEnv(t)
+			openEnv(t)
 			freshRegistry(t)
 			t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 			t.Setenv("FSCACHE_ADDR", freePort(t))

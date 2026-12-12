@@ -1,9 +1,7 @@
 #!/usr/bin/env bash
 # bin/acceptance-gradle.sh: the Gradle remote-cache suite (REQ-GRADLE-001-AC1..AC4). The server is already listening
 # on localhost:18095.
-# Each step_NN is the `run:` body of a former workflow step. It runs in its own subshell, as a GitHub run step does
-# (errexit and pipefail, no -u), so its cd and variables stay inside it and the first failing step stops the suite.
-set -eo pipefail
+set -euo pipefail
 # the wrapper jar is the reviewed one before anything runs it (REQ-SUP-001-AC32): the expected file is one line, for the
 # jar, and the jar matches it
 policy=.github/policy/gradle-wrapper-jar-sha256.txt
@@ -14,13 +12,8 @@ if [ "$(grep -c '' "$policy")" != 1 ] || [ "$(sed 's/^[0-9a-f]*//' "$policy")" !
   exit 1
 fi
 
-# --info so Gradle logs each task's cache key: the assertions below
-# verify the EXACT key of every expected task on the server, which
-# is environment-independent — a fresh runner also uploads Gradle's
-# Kotlin-DSL script-compilation entries, so a raw PUT count is not a
-# stable expectation (found empirically: 6 task entries + 9 script
-# entries on CI vs 6 total on a warmed-up machine).
-step_06() (
+# --info makes Gradle log each task's cache key, which check_cold_keys reads
+cold_build() (
 cd bench/gradle-sample
 ./gradlew build --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon --console=plain --info 2>&1 \
   | tee /tmp/cold.log | { grep -E '> Task|BUILD' || true; }
@@ -30,11 +23,10 @@ cd bench/gradle-sample
 # entry is on the server — verified key by key with HEAD (which does
 # not perturb the hit/miss counters) — and nothing was served from
 # an empty cache.
-step_07() (
-set -euo pipefail
+check_cold_keys() (
 : > /tmp/task-keys.txt
 while read -r task; do
-  key=$(grep -F "Build cache key for task '${task}' is " /tmp/cold.log | awk '{print $NF}' | head -1)
+  key=$(awk -v t="Build cache key for task '${task}' is " 'index($0, t) {print $NF; exit}' /tmp/cold.log)
   if [ -z "${key}" ]; then
     echo "::error::no cache key logged for expected task ${task} — did it execute as cacheable?" >&2; exit 1
   fi
@@ -53,18 +45,18 @@ hits=$(awk '/^fscache_cache_hits_total/ {print $2}' /tmp/metrics-cold.txt)
 
 # REQ-GRADLE-001-AC3: snapshot the compiled outputs so the warm
 # build's restored bytes can be proven identical, not assumed.
-step_08() (
+record_cold_outputs() (
 cd bench/gradle-sample
 find . -path '*/build/classes/*' -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/cold-outputs.sha256
 wc -l < /tmp/cold-outputs.sha256
 )
 
-step_09() (
+clear_build_dirs() (
 cd bench/gradle-sample
 find . -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +
 )
 
-step_10() (
+warm_build() (
 cd bench/gradle-sample
 ./gradlew build --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon --console=plain \
   | tee /tmp/gradle-second-build.log
@@ -74,8 +66,7 @@ cd bench/gradle-sample
 # — not "at least one". An unexpected miss in this list fails; a task
 # appearing that is not in the list fails too, because it means the
 # sample changed and the expectation file must change with it.
-step_11() (
-set -euo pipefail
+check_from_cache_list() (
 grep 'FROM-CACHE' /tmp/gradle-second-build.log \
   | sed 's/^> Task //; s/ FROM-CACHE.*//' | sort > /tmp/actual-from-cache.txt
 sort bench/gradle-sample/expected-from-cache.txt > /tmp/expected-from-cache.txt
@@ -92,8 +83,7 @@ fi
 # SERVER — at least one hit per expected task (script-compilation
 # entries also hit, so >= not ==), and the warm build uploaded
 # NOTHING new (restored outputs must not re-upload).
-step_12() (
-set -euo pipefail
+check_warm_server_counters() (
 expected=$(wc -l < bench/gradle-sample/expected-from-cache.txt | tr -d ' ')
 cold_puts=$(awk '/^fscache_http_requests_total\{method="PUT",status="201"\}/ {print $2}' /tmp/metrics-cold.txt)
 curl -s localhost:18095/metrics > /tmp/metrics-warm.txt
@@ -113,9 +103,8 @@ echo "warm: hits=${hits:-0} (>= ${expected} required);" \
 
 # REQ-GRADLE-001-AC3: restored outputs are byte-identical to what the
 # cold build produced.
-step_13() (
+check_identical_outputs() (
 cd bench/gradle-sample
-set -euo pipefail
 find . -path '*/build/classes/*' -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/warm-outputs.sha256
 if ! diff -u /tmp/cold-outputs.sha256 /tmp/warm-outputs.sha256; then
   echo "::error::restored outputs differ from the cold build's — the cache returned different bytes" >&2
@@ -127,8 +116,7 @@ echo "outputs byte-identical across cold and restored builds"
 # REQ-GRADLE-001-AC4: a remote-cache error Gradle shrugged off is a
 # failure here. Silent degradation is the failure mode this whole
 # workflow exists to catch.
-step_14() (
-set -euo pipefail
+check_no_ignored_errors() (
 if grep -Ei 'Could not (load|store) entry|remote build cache.*(error|unavailable|disabled)' \
   /tmp/gradle-second-build.log; then
   echo "::error::the warm build logged remote-cache errors that Gradle treated as non-fatal" >&2
@@ -137,12 +125,12 @@ fi
 echo "no ignored remote-cache errors in the warm build log"
 )
 
-step_06
-step_07
-step_08
-step_09
-step_10
-step_11
-step_12
-step_13
-step_14
+cold_build
+check_cold_keys
+record_cold_outputs
+clear_build_dirs
+warm_build
+check_from_cache_list
+check_warm_server_counters
+check_identical_outputs
+check_no_ignored_errors

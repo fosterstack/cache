@@ -29,6 +29,11 @@ cfg="$tmp/empty.yaml"; : > "$cfg"   # stays empty: the one config grype reads (g
 
 grype "$target" -c "$cfg" --fail-on negligible --vex "$vex" -o table \
   -o "cyclonedx-json=${cdx}" -o "json=${js}"; rc=$?
+if ! jq -e . "$js" >/dev/null 2>&1; then
+  echo "::error::grype ${label}: its JSON output is not one complete JSON document;" \
+    "nothing is judged behind a result that cannot be read" >&2
+  exit 2
+fi
 # grype's --vex does not drop an `affected` statement's matches: findings that all have a VEX partner
 # (affected while no fix is reported) are clean.
 partnered=0
@@ -38,7 +43,7 @@ fi
 # EXPECT_IMAGE_ID (optional): the config digest of the image the caller built the scanned tar from
 # (bin/layout-archive.sh). A tar's image ID is its config
 # digest, so grype's report must name it: the image scanned is then the one we ship, not another tar in its place.
-if [ -n "${EXPECT_IMAGE_ID:-}" ] && jq -e . "$js" >/dev/null 2>&1; then
+if [ -n "${EXPECT_IMAGE_ID:-}" ]; then
   got=$(jq -r '.source.target.imageID // empty' "$js" 2>/dev/null) || got=""
   if [ "$got" != "$EXPECT_IMAGE_ID" ]; then
     echo "::error::grype ${label}: image ID '${got:-none}', expected '${EXPECT_IMAGE_ID}': not the image we ship" >&2
@@ -49,9 +54,9 @@ fi
 if jq -e . "$cdx" >/dev/null 2>&1; then
   # packages are the components that carry a package URL (pkg:deb/debian/glibc@2.36); grype also lists every file it
   # catalogued as a component (946 of 965 on a real image), and a file-only inventory is not a scan that ran (row 53)
-  is_package='(.purl | type) == "string" and (.purl | startswith("pkg:"))'
-  has_name='(.purl[4:] | index("/")) as $i | $i != null and $i > 0 and $i < (.purl | length) - 5'
-  n=$(jq -e "[.components[]? | select(($is_package) and ($has_name))] | length" "$cdx" 2>/dev/null) || n=0
+  is_package='.purl | type == "string" and startswith("pkg:")
+    and (.[4:] | split("/") | (.[0] | length) > 0 and (.[1:] | join("/") | length) > 0)'
+  n=$(jq -e "[.components[]? | select($is_package)] | length" "$cdx" 2>/dev/null) || n=0
   f=$(jq -e 'if .vulnerabilities == null then 0
     elif (.vulnerabilities | type) == "array" then (.vulnerabilities | length)
     else error("vulnerabilities is not a list") end' "$cdx" 2>/dev/null) || f="?"
@@ -71,11 +76,6 @@ if [ "$rc" -eq 0 ]; then
   # Grype leaves VEX-covered findings out of both files, so these counts never hold one. Unreadable findings exit 2.
   if [ "$f" = "?" ]; then
     echo "::error::grype ${label}: the findings in its CycloneDX output cannot be read;" \
-      "nothing is judged behind a result that cannot be read" >&2
-    exit 2
-  fi
-  if ! jq -e . "$js" >/dev/null 2>&1; then
-    echo "::error::grype ${label}: its JSON output is not one complete JSON document;" \
       "nothing is judged behind a result that cannot be read" >&2
     exit 2
   fi

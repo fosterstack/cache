@@ -30,11 +30,11 @@ scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 for variant in production fips; do
   digest=$(read_digest "$1" "$variant")
-  if ! skopeo copy --all --preserve-digests "oci:$3/$variant" "docker://$registry@$digest"; then
+  if ! crane push "$3/$variant" "$registry@$digest"; then
     fail "cannot push $variant to the candidate registry"
     continue
   fi
-  # skopeo 1.13.3 sends the top manifest to the digest in the destination name without comparing them: read it back.
+  # read the pushed manifest back from the registry and hash it: the digest in the name is not trusted alone.
   skopeo inspect --raw "docker://$registry@$digest" > "$scratch/manifest" ||
     { fail "cannot read $variant back"; continue; }
   back=$(skopeo manifest-digest "$scratch/manifest")

@@ -37,7 +37,7 @@ func newTestHandlerWithUploadLimit(t *testing.T, limit int) http.Handler {
 	})
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
-	return New(Config{Cache: c, Metrics: m, Registry: reg, MaxBodyBytes: 1 << 20, MaxConcurrentUploads: limit})
+	return New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: m, Registry: reg, MaxBodyBytes: 1 << 20, MaxConcurrentUploads: limit})
 }
 
 func newTestHandlerWithMaxBody(t *testing.T, auth Credentials, maxBody int64) http.Handler {
@@ -58,7 +58,7 @@ func newTestHandlerWithMaxBody(t *testing.T, auth Credentials, maxBody int64) ht
 	})
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
-	return New(Config{Cache: c, Metrics: m, Registry: reg, Auth: auth, MaxBodyBytes: maxBody})
+	return New(Config{Cache: c, Metrics: m, Registry: reg, Auth: auth, AnonymousLevel: levelFor(auth), MaxBodyBytes: maxBody})
 }
 
 // mustReq builds a request and fails the test on error.
@@ -318,7 +318,7 @@ func newTestHandlerWithRO(t *testing.T, auth, ro Credentials) http.Handler {
 	})
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
-	return New(Config{Cache: c, Metrics: m, Registry: reg, Auth: auth, ROAuth: ro, MaxBodyBytes: 1 << 20})
+	return New(Config{Cache: c, Metrics: m, Registry: reg, Auth: auth, AnonymousLevel: levelFor(auth), ROAuth: ro, MaxBodyBytes: 1 << 20})
 }
 
 // REQ-AUTH-005-AC1: read-only credentials read exactly like read-write
@@ -439,7 +439,7 @@ func newTestHandlerWithCap(t *testing.T, capBytes, maxBody int64) http.Handler {
 	})
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
-	return New(Config{Cache: c, Metrics: m, Registry: reg, MaxBytes: capBytes, MaxBodyBytes: maxBody})
+	return New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: m, Registry: reg, MaxBytes: capBytes, MaxBodyBytes: maxBody})
 }
 
 // REQ-EVICT-002-AC1: an entry larger than the whole cache cap is 413
@@ -513,4 +513,13 @@ func TestBodyLimitRejectionCarriesNoRejectHeader(t *testing.T) {
 	if got := resp.Header.Get("X-FSCache-Reject"); got != "" {
 		t.Fatalf("body-limit 413 carries X-FSCache-Reject %q; the two rejections must stay distinguishable", got)
 	}
+}
+
+// levelFor is the level of a test server: closed when it has a login, open
+// when the test needs a server with none.
+func levelFor(auth Credentials) string {
+	if auth.enabled() {
+		return LevelNone
+	}
+	return LevelReadWrite
 }

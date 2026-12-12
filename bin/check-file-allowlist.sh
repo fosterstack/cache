@@ -90,6 +90,7 @@ ALLOW_PATTERNS=(
   '^bin/panel\.py$'
   '^bin/acceptance-maven-413-test\.sh$'
   '^bin/acceptance-gradle-test\.sh$'
+  '^bin/acceptance-scripts-test\.sh$'
   '^bin/acceptance-k8s-manifests-test\.sh$'
   '^bin/panel-test\.sh$'
   '^bin/persona-uat(-agent|-provider)?\.py$'
@@ -102,7 +103,7 @@ ALLOW_PATTERNS=(
   '^bin/pull-request-checks-test\.sh$'
   '^bin/inspector-gate\.py$'
   '^bin/inspector-gate-test\.sh$'
-  '^bin/inspector-reuse\.py$'
+  '^bin/inspector-validate\.py$'
   '^bin/inspector-reuse-test\.sh$'
   '^bin/vex-guide-test\.sh$'
   '^bin/grype-scan\.sh$'
@@ -245,9 +246,10 @@ ALLOW_PATTERNS=(
   # of bin/build-apk.sh, and the closed rule-23 variable list as data.
   '^bin/build-apk-helper\.py$'
   '^build/sealed-env\.json$'
+  '^build/network-errors\.txt$'
   # Archive scripts: push, pull (.sh) and verify (.py).
   '^bin/archive-(push|pull)\.sh$'
-  '^bin/archive-verify\.py$'
+  '^bin/archive\.py$'
   # Secret-scanning configuration (paths-ignore for the committed non-secret assembly key).
   # NOTE: only the PATH is gated here, not the file's content. The PR that adds .github/secret_scanning.yml must pin
   # its content (an exact-content test) and add it to the guarded list.
@@ -269,7 +271,7 @@ ALLOW_PATTERNS=(
   # REQ-REL-009: CI cuts a patch tag and the one release KMS key signs it: the tag signer, the tag jobs judge and their tests
   '^bin/tag-sign\.py$'
   '^bin/tag-sign-(prepare|kms|test)\.sh$'
-  '^bin/patch-decide\.py$'
+  '^bin/tag-notes\.py$'
   '^bin/chain-tag-jobs-(judge\.py|test\.sh)$'
 
   # The real Gradle project the benchmark builds against.

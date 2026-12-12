@@ -45,6 +45,7 @@ type config struct {
 	maxConcurrentUploads int64
 	tlsCert              string
 	tlsKey               string
+	anonymousLevel       string
 }
 
 func loadConfig() (config, error) {
@@ -72,6 +73,10 @@ func loadConfig() (config, error) {
 		maxConcurrentUploads: maxUploads,
 		tlsCert:              os.Getenv("FSCACHE_TLS_CERT"),
 		tlsKey:               os.Getenv("FSCACHE_TLS_KEY"),
+		anonymousLevel:       envOr("FSCACHE_ANONYMOUS_LEVEL", server.LevelNone),
+	}
+	if !slices.Contains([]string{server.LevelNone, server.LevelRead, server.LevelReadWrite}, cfg.anonymousLevel) {
+		return cfg, fmt.Errorf("FSCACHE_ANONYMOUS_LEVEL=%q is not a level: set none, read or readwrite", cfg.anonymousLevel)
 	}
 	if (cfg.username == "") != (cfg.password == "") {
 		return cfg, errors.New("FSCACHE_USERNAME and FSCACHE_PASSWORD must both be set or both be empty")
@@ -89,6 +94,10 @@ func loadConfig() (config, error) {
 			return cfg, errors.New("FSCACHE_RO_USERNAME must differ from FSCACHE_USERNAME: " +
 				"identical usernames make the credential tier ambiguous")
 		}
+	}
+	if cfg.anonymousLevel == server.LevelNone && cfg.username == "" {
+		return cfg, errors.New("no login is set: set FSCACHE_USERNAME and FSCACHE_PASSWORD, " +
+			"or set FSCACHE_ANONYMOUS_LEVEL to read (downloads open) or readwrite (everything open)")
 	}
 	if cfg.tlsCert != "" && cfg.tlsKey == "" {
 		return cfg, fmt.Errorf("FSCACHE_TLS_CERT=%q is set without FSCACHE_TLS_KEY: "+
@@ -232,6 +241,7 @@ func parsesAsPrivateKey(der []byte) bool {
 // loadConfig reads and against the README configuration table, so a new
 // variable cannot be added to one and forgotten in the other.
 var knownEnv = []string{
+	"FSCACHE_ANONYMOUS_LEVEL",
 	"FSCACHE_ADDR",
 	"FSCACHE_DATA_DIR",
 	"FSCACHE_MAX_BYTES",
@@ -452,6 +462,7 @@ func logStarting(log *slog.Logger, ln net.Listener, cfg config, tlsOn bool) {
 		"data_dir", cfg.dataDir,
 		"max_bytes", cfg.maxBytes,
 		"auth", enabledOrDisabled(cfg.username != ""),
+		"anonymous", cfg.anonymousLevel,
 		"tls", enabledOrDisabled(tlsOn),
 		"fips140", bi.FIPSNote(),
 	)
@@ -579,6 +590,7 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 		Log:                  log,
 		Auth:                 server.Credentials{Username: cfg.username, Password: cfg.password},
 		ROAuth:               server.Credentials{Username: cfg.roUsername, Password: cfg.roPassword},
+		AnonymousLevel:       cfg.anonymousLevel,
 		MaxBodyBytes:         cfg.maxBodyBytes,
 		MaxBytes:             cfg.maxBytes,
 		MaxConcurrentUploads: int(cfg.maxConcurrentUploads),
@@ -593,6 +605,12 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 	httpServer.ErrorLog = server.NewErrorLog(log.Handler())
 
 	logStarting(log, ln, cfg, tlsCfg != nil)
+	switch {
+	case cfg.anonymousLevel == server.LevelReadWrite:
+		log.Warn("fscache: anonymous read-write access is on: anyone who can reach this server can read and overwrite the cache")
+	case cfg.anonymousLevel == server.LevelRead && cfg.username == "":
+		log.Info("fscache: uploads are refused: FSCACHE_ANONYMOUS_LEVEL is read and no login is set")
+	}
 
 	errCh := make(chan error, 1)
 	served = true // Serve owns and closes the listener from here on

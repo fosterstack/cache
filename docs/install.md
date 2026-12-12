@@ -62,11 +62,12 @@ curl -fsSLO "https://github.com/fosterstack/cache/releases/download/v${VERSION}/
 tar xzf "${BIN}_${VERSION}_${PLATFORM}.tar.gz"
 sudo install -m 0755 "${BIN}" "/usr/local/bin/${BIN}"
 
-FSCACHE_ADDR=127.0.0.1:8080 "${BIN}" &       # listens on this machine only
+# listens on this machine only; put a password of your own in place of change-me
+FSCACHE_ADDR=127.0.0.1:8080 FSCACHE_USERNAME=gradle FSCACHE_PASSWORD=change-me "${BIN}" &
 curl -fsS localhost:8080/healthz             # -> ok
 ```
 
-To serve other machines, set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` first: see [docker-deploy.md](docker-deploy.md).
+The server does not start without a login. To serve other machines, turn on HTTPS first: see [docker-deploy.md](docker-deploy.md).
 
 `BIN` carries through this section and the next. The systemd unit names its binary itself, so for the FIPS build you edit its `ExecStart`.
 
@@ -112,6 +113,8 @@ ExecStart=/usr/local/bin/fscache
 Environment=FSCACHE_ADDR=127.0.0.1:8080
 Environment=FSCACHE_DATA_DIR=/var/lib/fscache
 Environment=FSCACHE_MAX_BYTES=53687091200
+# the login: FSCACHE_USERNAME and FSCACHE_PASSWORD, in a file only root can read
+EnvironmentFile=/etc/fscache/login.env
 DynamicUser=yes
 StateDirectory=fscache
 Restart=on-failure
@@ -123,9 +126,12 @@ ProtectHome=yes
 WantedBy=multi-user.target
 ```
 
-Save as `/etc/systemd/system/fscache.service`, then:
+Save as `/etc/systemd/system/fscache.service`. Write the login file, then start the service:
 
 ```sh
+sudo mkdir -p /etc/fscache
+sudo sh -c 'umask 077; printf "FSCACHE_USERNAME=gradle\nFSCACHE_PASSWORD=%s\n" "$(openssl rand -hex 24)" > /etc/fscache/login.env'
+sudo cat /etc/fscache/login.env   # the login your build tools need
 pkill -x 'fscache(-fips)?'
 sudo systemctl daemon-reload
 sudo systemctl enable --now fscache
