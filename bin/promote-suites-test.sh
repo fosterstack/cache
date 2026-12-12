@@ -9,7 +9,7 @@
 #     exactly the tracked *-test.sh files directly under bin/ and .github/agent/tests/ minus those ci.yml runs as
 #     `run: bash PATH`,
 #     each once; a suite that fails stops the loop and is named by its ::error:: line; no ::group::, no run summary;
-#   - the tool-install step installs exactly grype, cosign and crane through bin/install-scanner.sh, before the
+#   - the tool-install step installs exactly grype and cosign through bin/install-scanner.sh, before the
 #     suites (it installs no go); the runner's own Go is selected before it by one step
 #     `uses: actions/setup-go@<ref>` with exactly `go-version-file: go.mod`, under the same condition; no step puts
 #     fscache-go or $GOROOT_*_X64 on the path.
@@ -28,7 +28,7 @@ REAL_BASH = subprocess.check_output(["bash", "-c", "command -v bash"], text=True
 SUITE = re.compile(r"^(bin|\.github/agent/tests)/[^/]+-test\.sh$")
 ACCEPT = ["gradle", "maven", "egress", "k8s"]
 COND = "${{ inputs.start != 'personas' }}"
-TOOLS = ["cosign", "crane", "grype"]
+TOOLS = ["cosign", "grype"]
 TAKE = "take both candidates"
 STUB = ('#!%s\nprintf \'%%s\\n\' "$*" >> "$RECORD"\n'
         '[ -z "${FAIL_ON:-}" ] || [ "$*" != "$FAIL_ON" ] || exit 1\n') % REAL_BASH
@@ -139,7 +139,7 @@ def judge(tree, fail_on=None):
     rc, o = run_step(ins, scratch, rec)
     got = sorted(c.split("bin/install-scanner.sh ")[1] for c in calls(rec) if c.startswith("bin/install-scanner.sh "))
     if rc != 0 or len(calls(rec)) != len(got) or got != TOOLS:
-        out.append("the tool install step installs %s (rc=%s), wanted exactly grype, cosign and crane once each"
+        out.append("the tool install step installs %s (rc=%s), wanted exactly grype and cosign once each"
                    % (got, rc))
     sg = [s for s in steps if str(s.get("uses") or "").startswith("actions/setup-go@")]
     if len(sg) != 1 or steps.index(sg[0]) > si or steps.index(sg[0]) > ii:
@@ -229,7 +229,7 @@ def m_first(n, d):
 def m_tool(n, d):
     if n == "promote.yml": install_step(d)["run"] += "\nbash bin/install-scanner.sh osv-scanner\n"
 def m_notool(n, d):
-    if n == "promote.yml": install_step(d)["run"] = install_step(d)["run"].replace(" crane", "")
+    if n == "promote.yml": install_step(d)["run"] = install_step(d)["run"].replace(" cosign", "")
 def setup_go(d): return next(s for s in steps_of(d) if str(s.get("uses") or "").startswith("actions/setup-go@"))
 def m_nosetupgo(n, d):
     if n == "promote.yml": steps_of(d).remove(setup_go(d))
@@ -305,14 +305,14 @@ res.append(case("continue-on-error", "continue-on-error", m_coe))
 res.append(case("|| true", "|| true", m_true))
 res.append(case("suites before the acceptance suites", "suites step is before the acceptance step", m_first))
 res.append(case("tool install after the suites", "install step is after the suites step", m_afterinstall))
-res.append(case("an extra tool", "wanted exactly grype, cosign and crane", m_tool))
-res.append(case("a tool missing", "wanted exactly grype, cosign and crane", m_notool))
+res.append(case("an extra tool", "wanted exactly grype and cosign", m_tool))
+res.append(case("a tool missing", "wanted exactly grype and cosign", m_notool))
 res.append(case("setup-go missing", "wanted one before the tool install", m_nosetupgo))
 res.append(case("setup-go with check-latest", "exactly go-version-file: go.mod", m_checklatest))
 res.append(case("setup-go with go-version", "exactly go-version-file: go.mod", m_goversion))
 res.append(case("setup-go not skipped on personas", "setup-go step is not skipped", m_gonocond))
 res.append(case("a Go put on the path", "puts a Go on the path", m_gopath))
-res.append(case("go installed again", "wanted exactly grype, cosign and crane", m_gotool))
+res.append(case("go installed again", "wanted exactly grype and cosign", m_gotool))
 res.append(case("a third job", "Promote is two jobs", m_two))
 res.append(case("the personas job dropped", "Promote is two jobs", m_nopersonas))
 res.append(case("the personas job runs the suites", "those are the job promote's", m_personas_suites))

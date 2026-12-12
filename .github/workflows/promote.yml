@@ -77,20 +77,19 @@ jobs:
             bash bin/check-acceptance.sh "$s" --digests digests.json --images images
           done
 
-      # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-11) has no line for grype, cosign or
-      # crane. Cached Tools Go 1.25.14, 1.26.11, 1.27.4, not go.mod's 1.27.5, which setup-go downloads first on PATH.
+      # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-11) has no line for grype or cosign.
+      # Cached Tools Go 1.25.14, 1.26.11, 1.27.4, not go.mod's 1.27.5, which setup-go downloads first on PATH.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ inputs.start != 'personas' }}
         with:
           go-version-file: go.mod
 
-      - name: install grype, cosign and crane for the tracked suites
+      - name: install grype and cosign for the tracked suites
         if: ${{ inputs.start != 'personas' }}
         run: |
           set -euo pipefail
           bash bin/install-scanner.sh grype
           bash bin/install-scanner.sh cosign
-          bash bin/install-scanner.sh crane
 
       - name: the tracked suites that ci.yml does not run, in turn; the first that fails stops the job
         if: ${{ inputs.start != 'personas' }}

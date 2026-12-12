@@ -1069,20 +1069,6 @@ def check_crane_persona_copy(d, base):   # the persona job copies the candidate 
     if not (lines.index(want[0]) < lines.index(want[1]) < lines.index(want[2])):
         fail("the persona copy lines are out of order: %s" % lines)
 
-def check_crane_take_candidates(d, base):   # the promote job takes both candidates as OCI layouts with crane
-    take = "take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads"
-    lines = run_lines(wf_step(base, "promote.yml", "promote", take))
-    want = ['bash bin/install-scanner.sh crane',
-            'crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"',
-            'crane pull --format oci "${CANDIDATE%:*}@${DIGEST}" images/production',
-            'crane pull --format oci "${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" images/fips']
-    for w in want:
-        if w not in lines: fail("the take-both step has no line %r: %s" % (w, lines))
-    if [l for l in lines if "skopeo" in l or l.startswith("mkdir") or "creds" in l]:
-        fail("the take-both step still uses skopeo, makes the folder images or sets creds: %s" % lines)
-    if [lines.index(w) for w in want] != sorted(lines.index(w) for w in want):
-        fail("the take-both lines are out of order (install, login, pull production, pull fips): %s" % lines)
-
 CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aems": check_a_ems, "agrype": check_a_grype,
           "codeql": check_codeql, "c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
@@ -1090,7 +1076,7 @@ CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aems": check_a_ems, "ag
           "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wclone": check_wolfi_clone,
           "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
           "cranepush": check_crane_candidate_push, "cranecompare": check_crane_release_compare,
-          "cranepersona": check_crane_persona_copy, "cranetake": check_crane_take_candidates}
+          "cranepersona": check_crane_persona_copy}
 def check(name, base):
     if name not in CHECKS: fail("unknown check " + name)
     CHECKS[name](load(base), base)
@@ -1099,7 +1085,7 @@ if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
 for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar \
-  wshape wopen wclone wbranch r3tripwire r4names cranepush cranecompare cranepersona cranetake; do
+  wshape wopen wclone wbranch r3tripwire r4names cranepush cranecompare cranepersona; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 

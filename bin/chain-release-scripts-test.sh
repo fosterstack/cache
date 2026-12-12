@@ -896,8 +896,7 @@ def signed_released(tag="v0.3.0", env=None):
 def login_gone(t, what):
     shared = [os.path.join(t, ".docker"), os.path.join(t, ".config/containers")]
     used = []
-    for f in ("calls.log.dockercfg",):
-        pth = os.path.join(t, f); used += open(pth).read().split() if os.path.exists(pth) else []
+    pth = os.path.join(t, "calls.log.dockercfg"); used += open(pth).read().split() if os.path.exists(pth) else []
     check(
         bool(used) and not [u for u in used if any(u == x or u.startswith(x + "/") for x in shared)] and not any(os.path.exists(x) for x in shared),
         "AC10 %s: the login is not in the runner's shared ~/.docker or ~/.config/containers" % what,
