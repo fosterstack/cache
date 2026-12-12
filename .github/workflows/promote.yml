@@ -52,6 +52,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash bin/promote-plan.sh
 
+      # ubuntu-24.04 image 20261129.29.1, read 2026-12-12: Skopeo 1.13.3, no crane; skopeo drops artifactType
       - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
         if: ${{ inputs.start != 'personas' }}
         env:
@@ -62,12 +63,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          creds="${GITHUB_ACTOR}:${GH_TOKEN}"
-          mkdir images
-          skopeo copy --all --preserve-digests --src-creds "$creds" \
-            "docker://${CANDIDATE%:*}@${DIGEST}" oci:images/production
-          skopeo copy --all --preserve-digests --src-creds "$creds" \
-            "docker://${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" oci:images/fips
+          bash bin/install-scanner.sh crane
+          crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          crane pull --format oci "${CANDIDATE%:*}@${DIGEST}" images/production
+          crane pull --format oci "${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" images/fips
           printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DIGEST" "$DIGEST_FIPS" > digests.json
 
       - name: the acceptance suites against the candidate
@@ -78,20 +77,19 @@ jobs:
             bash bin/check-acceptance.sh "$s" --digests digests.json --images images
           done
 
-      # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-11) has no line for grype, cosign or
-      # crane. Cached Tools Go 1.25.14, 1.26.11, 1.27.4, not go.mod's 1.27.5, which setup-go downloads first on PATH.
+      # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-11) has no line for grype or cosign.
+      # Cached Tools Go 1.25.14, 1.26.11, 1.27.4, not go.mod's 1.27.5, which setup-go downloads first on PATH.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: ${{ inputs.start != 'personas' }}
         with:
           go-version-file: go.mod
 
-      - name: install grype, cosign and crane for the tracked suites
+      - name: install grype and cosign for the tracked suites
         if: ${{ inputs.start != 'personas' }}
         run: |
           set -euo pipefail
           bash bin/install-scanner.sh grype
           bash bin/install-scanner.sh cosign
-          bash bin/install-scanner.sh crane
 
       - name: the tracked suites that ci.yml does not run, in turn; the first that fails stops the job
         if: ${{ inputs.start != 'personas' }}
@@ -249,6 +247,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      # ubuntu-24.04 image 20261129.29.1, read 2026-12-12: Skopeo 1.13.3, no crane; skopeo drops artifactType
       - name: put the candidate, by its digest, in the registry on this runner
         id: copy
         if: ${{ vars.PERSONA_UAT_ENABLED == 'true' }}
@@ -258,8 +257,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          skopeo copy --all --preserve-digests --src-creds "${GITHUB_ACTOR}:${GH_TOKEN}" --dest-tls-verify=false \
-            "docker://${CANDIDATE%:*}@${DIGEST}" docker://localhost:5000/cache:rc
+          bash bin/install-scanner.sh crane
+          crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
+          crane copy "${CANDIDATE%:*}@${DIGEST}" localhost:5000/cache:rc
 
       # Runner image ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09) lists Pip 24.0 and no Python
       # package: the provider SDK in bin/persona-uat-requirements.txt (anthropic and its dependencies) is not there.

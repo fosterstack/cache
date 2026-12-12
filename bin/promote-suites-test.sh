@@ -9,11 +9,11 @@
 #     exactly the tracked *-test.sh files directly under bin/ and .github/agent/tests/ minus those ci.yml runs as
 #     `run: bash PATH`,
 #     each once; a suite that fails stops the loop and is named by its ::error:: line; no ::group::, no run summary;
-#   - the tool-install step installs exactly grype, cosign and crane through bin/install-scanner.sh, before the
+#   - the tool-install step installs exactly grype and cosign through bin/install-scanner.sh, before the
 #     suites (it installs no go); the runner's own Go is selected before it by one step
 #     `uses: actions/setup-go@<ref>` with exactly `go-version-file: go.mod`, under the same condition; no step puts
 #     fscache-go or $GOROOT_*_X64 on the path.
-#   - the step "take both candidates" makes images/ before its first skopeo copy (skopeo does not make an oci: parent).
+#   - the step "take both candidates" installs crane, logs in and runs `crane pull --format oci` on each digest.
 # Judged from the PARSED workflows and the script's behaviour; the real tree must pass, each mutated copy must be
 # refused FOR THE REASON NAMED. Needs python3 with PyYAML and git. No network, no secrets.
 set -euo pipefail
@@ -28,7 +28,7 @@ REAL_BASH = subprocess.check_output(["bash", "-c", "command -v bash"], text=True
 SUITE = re.compile(r"^(bin|\.github/agent/tests)/[^/]+-test\.sh$")
 ACCEPT = ["gradle", "maven", "egress", "k8s"]
 COND = "${{ inputs.start != 'personas' }}"
-TOOLS = ["cosign", "crane", "grype"]
+TOOLS = ["cosign", "grype"]
 TAKE = "take both candidates"
 STUB = ('#!%s\nprintf \'%%s\\n\' "$*" >> "$RECORD"\n'
         '[ -z "${FAIL_ON:-}" ] || [ "$*" != "$FAIL_ON" ] || exit 1\n') % REAL_BASH
@@ -58,16 +58,23 @@ def run_step(step, cwd, record, env_extra=None):
     return p.returncode, p.stdout + p.stderr
 def calls(record):
     return open(record).read().split("\n")[:-1] if os.path.exists(record) else []
+def is_take(s): return str(s.get("name") or "").startswith(TAKE)
 def oci_dir_problems(steps):
     take = [s for s in steps if str(s.get("name") or "").startswith(TAKE)]
     if len(take) != 1:
         return ["the job promote has %d steps named %r, wanted one" % (len(take), TAKE)]
     lines = [l.strip() for l in take[0]["run"].replace("\\\n", " ").split("\n")]
-    first = next((i for i, l in enumerate(lines) if l.startswith("skopeo ")), None)
-    if first is None or "mkdir images" in lines[:first] or "mkdir -p images" in lines[:first]:
-        return []
-    return ["the step %r copies to oci:images/... with no earlier mkdir of the folder images: skopeo does "
-            "not create the parent folder of an oci: destination" % take[0]["name"]]
+    want = ["bash bin/install-scanner.sh crane",
+            'crane auth login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"',
+            'crane pull --format oci "${CANDIDATE%:*}@${DIGEST}" images/production',
+            'crane pull --format oci "${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" images/fips']
+    pos = [lines.index(w) if w in lines else -1 for w in want]
+    if -1 in pos or pos != sorted(pos):
+        return ["the step %r does not run, in this order, the lines %s" % (take[0]["name"], want)]
+    if "skopeo" in "\n".join(lines) or "mkdir" in "\n".join(lines) or "creds" in "\n".join(lines):
+        return ["the step %r uses skopeo, makes the folder images or sets a creds variable: crane does it all"
+                % take[0]["name"]]
+    return []
 def judge(tree, fail_on=None):
     wf = os.path.join(tree, ".github/workflows")
     pr, ci = load(os.path.join(wf, "promote.yml")), load(os.path.join(wf, "ci.yml"))
@@ -75,7 +82,8 @@ def judge(tree, fail_on=None):
     if list(jobs) != ["promote", "personas"]:
         return ["promote.yml has jobs %s: Promote is two jobs, promote and personas" % list(jobs)]
     suite_words = ("check-acceptance.sh", "-test.sh", "install-scanner.sh", "actions/setup-go@")
-    if any(w in str(jobs["personas"]) for w in suite_words):
+    personas_text = str(jobs["personas"]).replace("bash bin/install-scanner.sh crane", "")
+    if any(w in personas_text for w in suite_words):
         return ["the job personas runs acceptance, suites or tool installs: those are the job promote's"]
     steps = jobs["promote"].get("steps") or []
     run = lambda s: s.get("run") or ""
@@ -87,7 +95,7 @@ def judge(tree, fail_on=None):
     suite_ix = [i for i, s in enumerate(steps) if "-test.sh" in run(s)]
     if len(suite_ix) != 1:
         return ["the job promote has %d steps that run the tracked suites, wanted one" % len(suite_ix)]
-    inst_ix = [i for i, s in enumerate(steps) if "install-scanner.sh" in run(s)]
+    inst_ix = [i for i, s in enumerate(steps) if "install-scanner.sh" in run(s) and not is_take(s)]
     if len(inst_ix) != 1:
         return ["the job promote has %d steps that run bin/install-scanner.sh, wanted one" % len(inst_ix)]
     si, ii = suite_ix[0], inst_ix[0]
@@ -131,7 +139,7 @@ def judge(tree, fail_on=None):
     rc, o = run_step(ins, scratch, rec)
     got = sorted(c.split("bin/install-scanner.sh ")[1] for c in calls(rec) if c.startswith("bin/install-scanner.sh "))
     if rc != 0 or len(calls(rec)) != len(got) or got != TOOLS:
-        out.append("the tool install step installs %s (rc=%s), wanted exactly grype, cosign and crane once each"
+        out.append("the tool install step installs %s (rc=%s), wanted exactly grype and cosign once each"
                    % (got, rc))
     sg = [s for s in steps if str(s.get("uses") or "").startswith("actions/setup-go@")]
     if len(sg) != 1 or steps.index(sg[0]) > si or steps.index(sg[0]) > ii:
@@ -204,7 +212,8 @@ def case(name, want, mutate=None, fail_on=None, files_extra=()):
     return ok
 def steps_of(d): return d["jobs"]["promote"]["steps"]
 def suites_step(d): return next(s for s in steps_of(d) if "-test.sh" in (s.get("run") or ""))
-def install_step(d): return next(s for s in steps_of(d) if "install-scanner.sh" in (s.get("run") or ""))
+def install_step(d):
+    return next(s for s in steps_of(d) if "install-scanner.sh" in (s.get("run") or "") and not is_take(s))
 def m_if(n, d):
     if n == "promote.yml": del suites_step(d)["if"]
 def m_coe(n, d):
@@ -220,7 +229,7 @@ def m_first(n, d):
 def m_tool(n, d):
     if n == "promote.yml": install_step(d)["run"] += "\nbash bin/install-scanner.sh osv-scanner\n"
 def m_notool(n, d):
-    if n == "promote.yml": install_step(d)["run"] = install_step(d)["run"].replace(" crane", "")
+    if n == "promote.yml": install_step(d)["run"] = install_step(d)["run"].replace(" cosign", "")
 def setup_go(d): return next(s for s in steps_of(d) if str(s.get("uses") or "").startswith("actions/setup-go@"))
 def m_nosetupgo(n, d):
     if n == "promote.yml": steps_of(d).remove(setup_go(d))
@@ -240,6 +249,10 @@ def m_nopersonas(n, d):
     if n == "promote.yml": del d["jobs"]["personas"]
 def m_personas_suites(n, d):
     if n == "promote.yml": d["jobs"]["personas"]["steps"].append({"run": "bash bin/check-acceptance.sh gradle"})
+def m_personas_tool(n, d):
+    if n == "promote.yml": d["jobs"]["personas"]["steps"].append({"run": "bash bin/install-scanner.sh grype"})
+def m_personas_crane(n, d):
+    if n == "promote.yml": d["jobs"]["personas"]["steps"].append({"run": "bash bin/install-scanner.sh crane"})
 def m_afterinstall(n, d):
     if n == "promote.yml":
         s = steps_of(d); i = s.index(suites_step(d)); j = s.index(install_step(d)); s.insert(i, s.pop(j))
@@ -264,18 +277,22 @@ def m_acc_after(n, d):
 def m_glob(n, d):
     if n == "promote.yml": suites_step(d)["run"] = "set -e\nfor s in bin/*-test.sh; do bash $s; done\n"
 def take_step(d): return next(s for s in steps_of(d) if str(s.get("name") or "").startswith(TAKE))
-def no_mkdir(script): return "\n".join(l for l in script.split("\n") if not l.strip().startswith("mkdir "))
-def m_mkdir_gone(n, d):
-    if n == "promote.yml": take_step(d)["run"] = no_mkdir(take_step(d)["run"])
-def m_mkdir_late(n, d):
-    if n == "promote.yml": take_step(d)["run"] = no_mkdir(take_step(d)["run"]).rstrip("\n") + "\nmkdir -p images\n"
-def m_mkdir_early(n, d):
-    if n == "promote.yml": take_step(d)["run"] = "mkdir -p images\n" + no_mkdir(take_step(d)["run"])
+def m_take_skopeo(n, d):
+    if n == "promote.yml":
+        take_step(d)["run"] = take_step(d)["run"] + "\nskopeo copy --all a b\n"
+def m_take_mkdir(n, d):
+    if n == "promote.yml": take_step(d)["run"] = "mkdir images\n" + take_step(d)["run"]
+def m_take_nologin(n, d):
+    if n == "promote.yml":
+        take_step(d)["run"] = "\n".join(l for l in take_step(d)["run"].split("\n") if "crane auth login" not in l)
+def m_take_noinstall(n, d):
+    if n == "promote.yml":
+        take_step(d)["run"] = "\n".join(l for l in take_step(d)["run"].split("\n") if "install-scanner.sh" not in l)
 res = [case("real tree", "ok")]
-res.append(case("the images folder is made before the first skopeo copy", "ok", mutate=m_mkdir_early))
-res.append(case("the mkdir of images removed", "with no earlier mkdir of the folder images", m_mkdir_gone))
-res.append(case("the mkdir of images after the first skopeo copy",
-                "with no earlier mkdir of the folder images", m_mkdir_late))
+res.append(case("a skopeo copy in the take step", "uses skopeo, makes the folder images", m_take_skopeo))
+res.append(case("a mkdir of images in the take step", "uses skopeo, makes the folder images", m_take_mkdir))
+res.append(case("the crane login removed", "does not run, in this order, the lines", m_take_nologin))
+res.append(case("the crane install removed", "does not run, in this order, the lines", m_take_noinstall))
 first = tracked(root)
 ci0 = load(os.path.join(root, ".github/workflows/ci.yml"))
 want0 = [f for f in first if f not in ci_runs(ci0)]
@@ -288,17 +305,19 @@ res.append(case("continue-on-error", "continue-on-error", m_coe))
 res.append(case("|| true", "|| true", m_true))
 res.append(case("suites before the acceptance suites", "suites step is before the acceptance step", m_first))
 res.append(case("tool install after the suites", "install step is after the suites step", m_afterinstall))
-res.append(case("an extra tool", "wanted exactly grype, cosign and crane", m_tool))
-res.append(case("a tool missing", "wanted exactly grype, cosign and crane", m_notool))
+res.append(case("an extra tool", "wanted exactly grype and cosign", m_tool))
+res.append(case("a tool missing", "wanted exactly grype and cosign", m_notool))
 res.append(case("setup-go missing", "wanted one before the tool install", m_nosetupgo))
 res.append(case("setup-go with check-latest", "exactly go-version-file: go.mod", m_checklatest))
 res.append(case("setup-go with go-version", "exactly go-version-file: go.mod", m_goversion))
 res.append(case("setup-go not skipped on personas", "setup-go step is not skipped", m_gonocond))
 res.append(case("a Go put on the path", "puts a Go on the path", m_gopath))
-res.append(case("go installed again", "wanted exactly grype, cosign and crane", m_gotool))
+res.append(case("go installed again", "wanted exactly grype and cosign", m_gotool))
 res.append(case("a third job", "Promote is two jobs", m_two))
 res.append(case("the personas job dropped", "Promote is two jobs", m_nopersonas))
 res.append(case("the personas job runs the suites", "those are the job promote's", m_personas_suites))
+res.append(case("the personas job installs another tool", "those are the job promote's", m_personas_tool))
+res.append(case("the personas job installs crane for its own copy", "ok", m_personas_crane))
 res.append(case("four acceptance steps", "has 4 steps that run bin/check-acceptance.sh", m_acc_four))
 res.append(case("acceptance suites out of order", "wanted the four suites gradle, maven, egress, k8s in that", m_acc_order))
 res.append(case("acceptance step swallows a failure", "must stop the job", m_acc_nostop))
