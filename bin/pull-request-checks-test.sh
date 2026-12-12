@@ -1,16 +1,13 @@
 #!/usr/bin/env bash
 # proves: REQ-REL-016-AC1, REQ-REL-016-AC2, REQ-REL-016-AC3
-# Pull requests run six checks; the rest run on push to main (owner, Nov 17 2026). Read from the PARSED workflow files:
+# No job runs on the pull_request event at all (no workflow handles Dependabot any more); ci.yml (the job ci per chip, and the job candidate that scans and pushes) runs on every push, and a pull request is checked by the push run of its latest commit (v0.4;
+# before it, six checks ran on the pull request itself, owner Nov 17 2026). Read from the PARSED workflow files:
 #   AC1  the jobs that run on the pull_request event (a workflow's `on:` keys and each job's `if` and `needs` decide) are
-#        test, lint, govulncheck, analyze (go), fips140-only and scan, the jobs scan needs, and the job of the
-#        untouched workflow (dependabot-auto-merge.yml); every other job of ci.yml and scan.yml
-#        still runs on push to main (scan's report-failure runs on a schedule); the suites and acceptance.yml are called or run
-#        only by full-suite.yml, which has no pull_request or push trigger; supply-chain.yml has no job on a pull request or a push.
-#   AC2  supply-chain.yml (the daily audit) has no push, pull_request, pull_request_target or workflow_run trigger: the
-#        pin-age pull-request scan was deleted. The chain has no dependency-review job.
-#   AC3  required-checks.json scopes requirements to push and lists each of the six.
-# On the chain: scan needs build, the scanner and the inspector; marker-gate is its own
-# pull-request job outside the six (marker-gate has no push run).
+#        none (no workflow other than ci.yml runs on pull requests, and ci.yml runs on push alone; scan.yml is gone); every job of ci.yml
+#        runs on push.
+#   AC2  The pin-age pull-request scan was deleted. The chain has no dependency-review job.
+#   AC3  required-checks.json lists ci (amd64), ci (arm64) and candidate, each scoped to push, and none of the six old contexts, nor scan or reproducibility.
+# (marker-gate, the old pull-request job of ci.yml, is deleted.)
 # The real files must pass and each mutated copy must be caught.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -160,49 +157,39 @@ def closure(w, jid):
     return seen
 
 
-SIX = {"ci.yml:test", "ci.yml:lint", "ci.yml:govulncheck", "ci.yml:fips140-only", "codeql.yml:analyze", "scan.yml:scan"}
-SIX_NAMES = {"test", "lint", "govulncheck", "analyze (go)", "fips140-only", "scan"}
-UNTOUCHED = {"dependabot-auto-merge.yml:auto-merge"}
-# the chain's own pull-request job, outside the six (a later change removes them); marker-gate has no push run
-CHAIN_PR = {"ci.yml:marker-gate"}
+SIX = set()   # no check is left on a pull request itself: the push run of its latest commit satisfies it
+SIX_NAMES = set()
+CI_NAMES = {"ci (amd64)", "ci (arm64)", "candidate"}   # the checks of ci.yml: the job ci, one per chip, and the job candidate
+UNTOUCHED = set()   # dependabot-auto-merge.yml is deleted: Dependabot pull requests are lane work, no workflow runs on pull_request
+CHAIN_PR = set()
 
 
 def judge_ac1(wfs):
     bad = []
-    scan = wfs["scan.yml"]
-    wanted = SIX | {f"scan.yml:{n}" for n in closure(scan, "scan")} | UNTOUCHED
-    if wanted - SIX - UNTOUCHED != {"scan.yml:build", "scan.yml:scanner", "scan.yml:inspector"}:
-        bad.append("scan no longer needs exactly build, the scanner and the inspector: %s" % sorted(wanted))
-    wanted |= CHAIN_PR
+    if "scan.yml" in wfs:
+        bad.append("scan.yml exists: its jobs are in ci.yml")
+    wanted = SIX | UNTOUCHED | CHAIN_PR
     got = pr_jobs(wfs)
     if got - wanted:
         bad.append("jobs that run on a pull request and should not: %s" % sorted(got - wanted))
     if wanted - got:
         bad.append("jobs that no longer run on a pull request: %s" % sorted(wanted - got))
-    names = {(wfs[f]["jobs"][j].get("name") or j) for f, j in (x.split(":") for x in SIX)}
-    if names != SIX_NAMES:
-        bad.append("the six jobs' check names are not %s: %s" % (sorted(SIX_NAMES), sorted(names)))
+    if wfs["ci.yml"]["jobs"]["ci"].get("name") != "ci (${{ matrix.chip }})":
+        bad.append("the job ci does not have the check names ci (amd64) and ci (arm64)")
+    if "codeql.yml" in wfs:
+        bad.append("codeql.yml exists: its job is a step of ci")
+    if wfs["ci.yml"]["jobs"]["candidate"].get("name", "candidate") != "candidate":
+        bad.append("the check name of the job candidate is not candidate")
     # the checks that left the pull request still run on push to main (and so on the exact tagged commit)
-    for f in ("ci.yml", "scan.yml"):   # acceptance.yml is called by another workflow only (REQ-REL-014-AC1), so it has no push run
-        lost = set(wfs[f]["jobs"]) - runs_on(wfs[f], "push") - {"marker-gate"} - ({"report-failure"} if f == "scan.yml" else set())
+    for f in ("ci.yml",):
+        lost = set(wfs[f]["jobs"]) - runs_on(wfs[f], "push")
         if lost:
             bad.append("%s jobs that no longer run on push to main: %s" % (f, sorted(lost)))
-    fs = events_of(wfs["full-suite.yml"])
-    if fs & {"push", "pull_request"}:
-        bad.append("full-suite.yml has a push or pull_request trigger: %s" % sorted(fs))
-    if events_of(wfs["acceptance.yml"]) != {"workflow_call"}:
-        bad.append("acceptance.yml is not callable alone: %s" % sorted(events_of(wfs["acceptance.yml"])))
     return bad
 
 
 def judge_ac2(wfs):
     bad = []
-    sc = wfs["supply-chain.yml"]
-    for ev in ("push", "pull_request", "pull_request_target", "workflow_run"):
-        if ev in events_of(sc):
-            bad.append("supply-chain.yml still has the %s trigger" % ev)
-    if "pin-age" in (sc.get("jobs") or {}):
-        bad.append("supply-chain.yml still has the pin-age job")
     if "dependency-review" in wfs["ci.yml"]["jobs"]:       # the chain has no such job (the base never had it)
         bad.append("ci.yml has a dependency-review job: this test reads none")
     return bad
@@ -229,33 +216,27 @@ for cond, ev, want in [(None, "pull_request", True), ("${{ github.event_name != 
 
 # AC1
 bad = judge_ac1(real)
-check("AC1 the real workflows: the pull_request job list is the six, scan's needs and the two untouched workflows", not bad, "; ".join(bad))
+check("AC1 the real workflows: the pull_request job list is empty (no workflow runs on a pull request)", not bad, "; ".join(bad))
 for name, f, edit, want_bad in [
-    ("allowlist-on-pull-request", "ci.yml", "J['allowlist'].pop('if', None)", True),
-    ("test-skipped-on-pull-request", "ci.yml", "J['test']['if'] = \"github.event_name != 'pull_request'\"", True),
-    ("requirements-unconditional", "ci.yml", "J['requirements'].pop('if', None)", True),
-    ("requirements-pull-request-only", "ci.yml", "J['requirements']['if'] = \"${{ github.event_name == 'pull_request' }}\"", True),
-    ("reproducibility-on-pull-request", "scan.yml", "J['reproducibility'].pop('if', None)", True),
-    ("full-suite-on-pull-request", "full-suite.yml", "d['on']['pull_request'] = ''", True),
-    ("full-suite-on-push", "full-suite.yml", "d['on']['push'] = {'branches': ['main']}", True),
-    ("acceptance-on-push", "acceptance.yml", "d['on']['push'] = {'branches': ['main']}", True),
-    ("acceptance-on-pull-request", "acceptance.yml", "d['on']['pull_request'] = ''", True),
-    ("codeql-off-pull-request", "codeql.yml", "d['on'].pop('pull_request')", True),
-    ("supply-chain-on-pull-request", "supply-chain.yml", "d['on']['pull_request'] = {}; J['daily-audit'].pop('if')", True),
-    ("scan-off-pull-request", "scan.yml", "d['on'].pop('pull_request')", True),
-    ("scan-dropped-from-push", "scan.yml", "d['on'].pop('push')", True),
+    ("ci-on-pull-request", "ci.yml", "d['on']['pull_request'] = ''", True),
+    ("ci-job-pull-request-only", "ci.yml", "J['ci']['if'] = \"${{ github.event_name == 'pull_request' }}\"", True),
+    ("ci-skipped-on-push", "ci.yml", "J['ci']['if'] = \"github.event_name != 'push'\"", True),
+    ("ci-renamed", "ci.yml", "J['ci']['name'] = 'ci'", True),
+    ("candidate-skipped-on-push", "ci.yml", "J['candidate']['if'] = \"github.event_name != 'push'\"", True),
+    ("candidate-on-pull-request-only", "ci.yml", "J['candidate']['if'] = \"${{ github.event_name == 'pull_request' }}\"", True),
 ]:
     got = judge_ac1(mutated(f, edit))
     check("AC1 mutant %s is caught" % name, bool(got) == want_bad, got)
 
+d = os.path.join(work, "wf-scan-back"); shutil.copytree(WF, d)
+open(os.path.join(d, "scan.yml"), "w").write("on:\n  pull_request:\njobs:\n  scan:\n    runs-on: ubuntu-24.04\n    steps: []\n")
+check("AC1 mutant a scan.yml that is back is caught", bool(judge_ac1(workflows(d))), "accepted")
+
 # AC2
 bad = judge_ac2(real)
-check("AC2 the real workflows: supply-chain.yml has no pull-request or push trigger and ci.yml has no dependency-review job", not bad, "; ".join(bad))
+check("AC2 the real workflows: ci.yml has no dependency-review job", not bad, "; ".join(bad))
 for name, f, edit in [
-    ("pull-request-trigger-back", "supply-chain.yml", "d['on']['pull_request'] = {}"),
-    ("push-trigger-back", "supply-chain.yml", "d['on']['push'] = {'branches': ['main']}"),
-    ("pin-age-job-back", "supply-chain.yml", "J['pin-age'] = J['daily-audit']"),
-    ("dependency-review-job-added", "ci.yml", "J['dependency-review'] = J['lint']"),
+    ("dependency-review-job-added", "ci.yml", "J['dependency-review'] = J['ci']"),
 ]:
     got = judge_ac2(mutated(f, edit))
     check("AC2 mutant %s is caught" % name, bool(got), got)
@@ -263,12 +244,14 @@ for name, f, edit in [
 # AC3: the policy file
 POL = os.path.join(root, ".github/policy")
 req = json.load(open(os.path.join(POL, "required-checks.json")))["required_checks"]
-for ctx in ("requirements",):
+for ctx in ("ci (amd64)", "ci (arm64)", "candidate"):
     ents = [c for c in req if c["context"] == ctx]
     check("AC3 %s is listed once, scope push, Actions app" % ctx, ents == [{"context": ctx, "integration_id": 15368, "scope": "push"}], ents)
 
 listed = {c["context"] for c in req}
-check("AC3 each of the six has its check name on required-checks.json", SIX_NAMES <= listed, sorted(SIX_NAMES - listed))
+check("AC3 both ci checks and candidate are on required-checks.json, and nothing else", listed == CI_NAMES, sorted(listed ^ CI_NAMES))
+OLD = {"test", "lint", "govulncheck", "analyze (go)", "fips140-only", "allowlist", "requirements", "go-exact-pins", "scan", "reproducibility"}
+check("AC3 none of the old contexts is on required-checks.json", not (OLD & listed), sorted(OLD & listed))
 
 print("pull-request-checks: %d passed, %d failed" % (passed, failed))
 sys.exit(1 if failed else 0)

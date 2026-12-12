@@ -56,10 +56,10 @@ bad, produced = [], {}
 # Matches `"$out/apks/$a/$(basename "$f").bundle"`; refuses `'a""b'` and `"a b"`.
 WORD = r'"(?:[\w$/.{}-]|\$\(basename "\$f"\))+"'
 # A new call form fails here until its form is added: that is the design.
-# Matches `bash bin/with-aws-token.sh kms-sign --aws "$x" ... --digest "$d" --out "$o" --bundle "$b"`
+# Matches `bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws (the runner's own aws, bare or as one quoted word) ... --digest "$d" --out "$o" --bundle "$b"`
 # (or --dsse-statement "$s" in place of --digest/--out);
 # refuses `sh -c '...'`, a quoted script path, a trailing comment and `--dsse-statement=FILE`.
-KMS_CALL = re.compile(r"bash bin/with-aws-token\.sh kms-sign --aws W --key-ref W --signing-config W --public-key W (?:"
+KMS_CALL = re.compile(r"bash bin/with-aws-token\.sh kms-sign --aws (?:W|/usr/local/bin/aws) --key-ref W --signing-config W --public-key W (?:"
                       r"(?P<digest>--digest W --out W)|--dsse-statement (?P<file>W)) --bundle W".replace("W", WORD))
 # The options before the one program are a closed list: -c -j -n -r (alone or joined, as -cj),
 # and --arg, --slurpfile, --argjson each with NAME VALUE.
@@ -73,6 +73,16 @@ KMS_WORD = re.compile(r"(?<![\w-])kms-sign(?![\w-])")
 WRAPPER = "bin/with-aws-token.sh"
 WRAPPER_CASE = ('case "${1:-}" in sign-record|sign|kms-sign) ;; *) echo "with-aws-token: the first argument must be '
                 'sign-record, sign or kms-sign" >&2; exit 2 ;; esac')
+def in_single_quote(text):
+    """True when text ends inside a single-quoted word (single quotes inside double quotes and after a backslash do not open one)."""
+    single = double = esc = False
+    for ch in text:
+        if esc: esc = False
+        elif single: single = ch != "'"
+        elif ch == "\\": esc = True
+        elif ch == '"': double = not double
+        elif ch == "'" and not double: single = True
+    return single
 def code_lines(text):
     """(physical line number, one-blank-between-words text) of each logical line; a comment line joins nothing."""
     out, cur, start = [], "", 0
@@ -83,6 +93,7 @@ def code_lines(text):
         start = start if cur else n
         cur += line
         if (len(line) - len(line.rstrip("\\"))) % 2: cur = cur[:-1]; continue
+        if in_single_quote(cur): cur += " "; continue      # a jq program broken over lines is one logical line
         out.append((start, " ".join(cur.split()))); cur = ""
     return out + ([(start, " ".join(cur.split()))] if cur else [])
 def bare(text):
@@ -445,7 +456,7 @@ expect ok "an UNLISTED script is not scanned here (a stage file cannot run it: c
 # and one with --dsse-statement the single literal predicateType the script names; anything else fails closed
 # kmssign DIR [sign] [attest] [TYPE...]: DIR/bin/ks.sh with the named kms-sign calls, listed; each TYPE is a predicateType
 # literal of a jq line (default the release manifest's)
-KMS='bash bin/with-aws-token.sh kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub"'
+KMS='bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" --signing-config "$cfg" --public-key "$pub"'
 kmssign() {
   local d=$1 sg=${2:-} at=${3:-} k; mkdir -p "$d/bin"; shift $(($# < 3 ? $# : 3))
   { printf '#!/usr/bin/env bash\nsign_file() {\n'
@@ -472,7 +483,7 @@ d=$(mk kmstwo); kmssign "$d" sign attest "$REL_MANIFEST" https://example.com/oth
 expect_named "KA-2 mutant: two jq lines writing the statement file fail closed" "$d" \
   "kms-sign --dsse-statement file without exactly one jq writer line"
 # KA-2 one-form scan of kms-sign lines in a listed script (pasted after the helpers)
-P='bash bin/with-aws-token.sh kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --key-ref "$RELEASE_KMS_KEY_REF"'
+P='bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF"'
 P="$P"' --signing-config "$cfg" --public-key "$pub"'
 RM=https://fosterstack.com/attestations/release-manifest/v1
 # ka2 DIR: stdin (with @P@ for the real prefix) becomes DIR/bin/ks.sh, listed
@@ -550,7 +561,7 @@ expect_named "KA-2 a writer > '\$st' is not the writer of \"\$st\": no writer" \
 
 d=$(mk ka2qpath); ka2 "$d" <<'EOF'
 #!/usr/bin/env bash
-bash "bin/with-aws-token.sh" kms-sign --aws "$RUNNER_TEMP/aws-cli/aws" --digest "$dg" --out "$o" --bundle "$2"
+bash "bin/with-aws-token.sh" kms-sign --aws /usr/local/bin/aws --digest "$dg" --out "$o" --bundle "$2"
 EOF
 expect_named "KA-2 a call through a quoted script path fails" \
   "$d" "bin/ks.sh: line 2: kms-sign in a form the scan does not read"
@@ -781,9 +792,10 @@ realmut() {
   local d; d=$(tracked_copy "$1"); sed -i "$2" "$d/bin/release-signatures.sh"; [ "${3:-}" != both ] || sed -i "$2" "$d/bin/tag-sign-kms.sh"
   echo "$d"
 }
-d=$(realmut realnoatt '/with-aws-token\.sh kms-sign.*--dsse-statement/d')
+joined=':a;/\\$/{N;s/\\\n//;ba}'
+d=$(realmut realnoatt "$joined;"'/with-aws-token\.sh kms-sign.*--dsse-statement/d')
 expect_named "mutant on the real release-signatures.sh: the kms-sign --dsse-statement line dropped -> the release manifest row has no producer" "$d" "row for a type nothing produces: https://fosterstack.com/attestations/release-manifest/v1"
-d=$(realmut realnosig '/with-aws-token\.sh kms-sign.*--digest/d' both)
+d=$(realmut realnosig "$joined;"'/with-aws-token\.sh kms-sign.*--digest/d' both)
 expect_named "mutant on the real release-signatures.sh and tag-sign-kms.sh (its two producers): the kms-sign --digest lines dropped -> the cosign signature row has no producer" "$d" "row for a type nothing produces: urn:cosign:signature"
 # r10 cases: ruling rows 1-3
 d=$(mk r10env); ka2 "$d" <<'EOF'; ka2rows "$d"

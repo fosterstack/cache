@@ -8,7 +8,7 @@ The server is one static binary with no runtime dependencies and makes no outbou
 
 ### Copy-paste: the whole set, on the connected machine
 
-This puts what you need in the current directory. Set `BIN` once.
+This puts what you need in the current directory. Set `BIN` once, and set `PLATFORM` to `linux_arm64` on an arm64 machine.
 
 ```sh
 VERSION=$(curl -fsSL https://api.github.com/repos/fosterstack/cache/releases/latest \
@@ -47,8 +47,12 @@ From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z
 - The archive for your platform: see the [supported platforms table](install.md#supported-platforms) for the file name, for example `fscache_X.Y.Z_linux_amd64.tar.gz`, or `fscache-fips_X.Y.Z_linux_amd64.tar.gz` for the FIPS build.
 - `checksums.txt` and `checksums.txt.bundle` (the signature over the checksums file).
 - The files that let you check all of this again on the disconnected side, with our public key alone. [Verify again inside the gap](#verify-again-inside-the-gap) uses them:
-  - `release.rsa.pub`, the release key (made by step 1 above).
-  - `release-key-root.pub`, the root key that vouches for the release key, and `release-key-manifest.json` with `release-key-manifest.sig`, which carry the release key. `digests.json` lists each image's digest, for step 3 inside the gap. Fetch them on the connected machine:
+  - `release.rsa.pub`, the release key (downloaded by step 1 above).
+  - `release-key-root.pub`, the root key. It vouches for the release key.
+  - `release-key-manifest.json` and `release-key-manifest.sig`. They carry the release key, signed by the root key.
+  - `digests.json`. It lists each image's digest, for step 3 inside the gap.
+
+  Fetch these four files on the connected machine:
 
     ```sh
     curl -fsSLO "https://raw.githubusercontent.com/fosterstack/cache/v${VERSION}/.github/policy/release-key-root.pub"
@@ -61,9 +65,9 @@ From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z
 - To run the container instead of the binary, the image with its signatures. Save it on the connected machine, with `cosign` available:
 
   ```sh
-  cosign save --dir fscache-X.Y.Z-signed ghcr.io/fosterstack/cache:X.Y.Z
+  cosign save --dir fscache-X.Y.Z-signed ghcr.io/fosterstack/cache:vX.Y.Z
   # or, with the FIPS variant:
-  cosign save --dir fscache-X.Y.Z-fips-signed ghcr.io/fosterstack/cache:X.Y.Z-fips
+  cosign save --dir fscache-X.Y.Z-fips-signed ghcr.io/fosterstack/cache:vX.Y.Z-fips
   ```
 
   Carry the whole directory. It holds the image for both `linux/amd64` and `linux/arm64`, and the signature that lets you check the image inside the gap. You also need a container registry inside the gap to load it into; any registry will do.
@@ -72,15 +76,15 @@ From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z
 
   ```sh
   # On the connected machine, with docker/skopeo/crane available:
-  crane pull ghcr.io/fosterstack/cache:X.Y.Z fscache-X.Y.Z.tar
+  crane pull ghcr.io/fosterstack/cache:vX.Y.Z fscache-X.Y.Z.tar
   # or, with the FIPS variant:
-  crane pull ghcr.io/fosterstack/cache:X.Y.Z-fips fscache-X.Y.Z-fips.tar
+  crane pull ghcr.io/fosterstack/cache:vX.Y.Z-fips fscache-X.Y.Z-fips.tar
   ```
 
   Images cover `linux/amd64` and `linux/arm64`. `crane pull` takes the one for the machine you run it on, so pull on a host with the destination architecture, or pass `--platform`:
 
   ```sh
-  crane pull --platform linux/arm64 ghcr.io/fosterstack/cache:X.Y.Z fscache-X.Y.Z-arm64.tar
+  crane pull --platform linux/arm64 ghcr.io/fosterstack/cache:vX.Y.Z fscache-X.Y.Z-arm64.tar
   ```
 
   With a registry in reach the right image is selected for you. Across a gap, you choose it.
@@ -106,7 +110,7 @@ cosign verify-blob --key release-key-root.pub --signature release-key-manifest.s
 jq -r .public_key release-key-manifest.json > release.rsa.pub
 ```
 
-Run the second command only if the first prints `Verified OK` and this machine's clock is within `valid_from` and `valid_to` (optional) in `release-key-manifest.json`.
+Run the second command only if the first prints `Verified OK`. Then check the dates in `release-key-manifest.json` (`jq '{valid_from, valid_to}' release-key-manifest.json` prints them). This machine's clock must be at or after `valid_from` and before `valid_to`. A manifest with no `valid_to` has no end date.
 
 ### 2. Check the binary archive
 
@@ -128,7 +132,7 @@ cosign verify --key release.rsa.pub --insecure-ignore-tlog 127.0.0.1:5000/fscach
 
 A good result lists the image's digest: compare it with `image-production` (or `image-fips`) in the carried `digests.json`. A wrong key or a changed image fails with `no matching signatures`.
 
-Run the container from your registry in place of the tarball in the next sections.
+To run the container from your registry, use the `docker run` command of [Install: container tarball](#install-container-tarball) below. Skip its `docker load`, and use your registry's image name (here `127.0.0.1:5000/fscache:X.Y.Z`) in place of `ghcr.io/fosterstack/cache:vX.Y.Z`.
 
 ## Install: bare binary
 
@@ -139,12 +143,13 @@ Follow [Install](install.md#install) from the `tar xzf` step, since you already 
 ```sh
 # Docker
 docker load -i fscache-X.Y.Z.tar
-docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot ghcr.io/fosterstack/cache:X.Y.Z
+docker run -d -p 127.0.0.1:8080:8080 -v fscache-data:/home/nonroot \
+  -e FSCACHE_USERNAME=gradle -e FSCACHE_PASSWORD=change-me ghcr.io/fosterstack/cache:vX.Y.Z
 
 # containerd/nerdctl or podman: same idea, their own `load` equivalent
 ```
 
-The port is open to this machine only. To serve other machines, set `FSCACHE_USERNAME` and `FSCACHE_PASSWORD`. [One-command Docker deploy](docker-deploy.md) explains the volume path and the compose form.
+Put a password of your own in place of `change-me`. The port is open to this machine only. To serve other machines, turn on HTTPS first. [One-command Docker deploy](docker-deploy.md) explains the volume path and the compose form.
 
 ## Ongoing operation without connectivity
 
@@ -154,7 +159,7 @@ The port is open to this machine only. To serve other machines, set `FSCACHE_USE
 
 ## FIPS build note
 
-The `-fips` variant (`GOFIPS140=v1.0.0` <!-- pinned: upstream -->) is the same source as the standard build, and everything above applies to it. It is built for `linux/amd64` and `linux/arm64` and is a free download like every other artifact.
+The `-fips` variant is the same source as the standard build, built with Go's FIPS 140-3 cryptographic module (the `GOFIPS140=v1.0.0` <!-- pinned: upstream -->build setting). Everything above applies to it. It is built for `linux/amd64` and `linux/arm64` and is a free download like every other artifact.
 
 It announces itself at startup, which helps in an air gap where you cannot check a registry afterward:
 

@@ -1,53 +1,28 @@
 name: Scorecard
 
-# baseline PULL-PUSH-REQ-4: posture assessment tooling, public badge on
-# README (checklist item 5).
 on:
-  branch_protection_rule:
   schedule:
     - cron: '23 4 * * 2'
 
+# Scorecard's Token-Permissions check reads this top-level block.
 permissions: read-all
 
 jobs:
   analysis:
-    name: Scorecard analysis
     runs-on: ubuntu-latest
     permissions:
       security-events: write
       id-token: write
-      contents: read
-      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      # Row 78 (Sep 30); amended Oct 3 (0117/0140): the composite action's own action.yaml ran a mutable
-      # tag (docker://...:v2.4.4) — a commit pin on the wrapper does not fix that. Invoked directly by digest
-      # instead. A bare `docker://` step carries NO action.yaml schema, so GitHub maps only the `with:` keys given
-      # here to INPUT_<NAME> — it does NOT apply the composite wrapper's declared input DEFAULTS (Sonnet #164 r2/r3:
-      # traced into the pinned binary's own source three separate times). Every default the composite's action.yaml
-      # declares for an input this step uses is supplied explicitly here instead, byte-for-byte the same value:
-      # repo_token (else Validate() calls log.Fatal on an empty GITHUB_AUTH_TOKEN), internal_default_token (else,
-      # since publish_results: true and none of this job's triggers is pull_request, signing.New() fails the same
-      # way one step later) and internal_publish_base_url (else publish silently no-ops after ~14s of retries, with
-      # only a warning annotation). Prove the README badge still publishes after merge; revert to the composite
-      # action and outbox the trade-off if it does not.
-      - uses: docker://ghcr.io/ossf/scorecard-action@sha256:ae5104dd3cc28466ebeb11144354be4cac4b7ff829654f9fab89021d71c46670 # v2.4.4
+      - uses: ossf/scorecard-action@23f22cd43608bae7a1f1fa2603d7314dee9538a5 # v2.6.0
         with:
           results_file: results.sarif
           results_format: sarif
           publish_results: true
-          repo_token: ${{ github.token }}
-          internal_default_token: ${{ github.token }}
-          internal_publish_base_url: https://api.scorecard.dev
-
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: SARIF file
-          path: results.sarif
-          retention-days: 5
 
       - uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:

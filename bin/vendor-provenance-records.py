@@ -19,8 +19,8 @@ import subprocess
 import sys
 import tempfile
 
-# the build's own toolchain at its fixed install path (checksum-pinned by the scanner installer), never a go found by name
-GO_TOOL = "/usr/local/bin/fscache-go/bin/go"  # TEST-SUBST
+# the job's Go (actions/setup-go), found on PATH
+GO_TOOL = shutil.which("go")  # TEST-SUBST
 LOG = "sum.golang.org"
 H1 = re.compile(r"h1:[A-Za-z0-9+/]{43}=")
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -55,6 +55,8 @@ def run_go(modules, scratch):
         os.makedirs(os.path.join(scratch, d))
     with open(os.path.join(work, "go.mod"), "w", encoding="utf-8") as fh:
         fh.write("module scratch.invalid/records\n\ngo 1.24\n")
+    if GO_TOOL is None:
+        refuse("cannot run the Go toolchain: none on PATH")
     args = [GO_TOOL, "mod", "download", "-json"] + ["%s@%s" % m for m in modules]
     try:
         r = subprocess.run(args, cwd=work, env=go_env(scratch), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)

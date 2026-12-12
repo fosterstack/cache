@@ -4,8 +4,10 @@
 # The Release step's referrer (bin/release-sign.sh): the release manifest attestation Sign made is a Sigstore bundle that
 # carries its Rekor entry; the step writes it as the layer of an OCI referrer manifest, pushes that by digest and runs the
 # customer guide's own `cosign verify-attestation`. This suite runs the step's two functions (write_referrer_layout,
-# attach_manifest) for real, with the pinned cosign 3.1.3 and crane 0.22.1 on PATH, against a local `crane registry serve`
-# (no network). Rekor is a stub: the bundle's entry is signed by a test log key that a test trusted root holds; the only
+# attach_manifest) for real, with the pinned cosign 3.1.3 and crane 0.22.1 on PATH (crane serves the local registry and
+# builds the test images, and the step pushes the referrer with `crane push`), against a local `crane registry serve`
+# (no network).
+# Rekor is a stub: the bundle's entry is signed by a test log key that a test trusted root holds; the only
 # change to the guide's command is --trusted-root, added by a wrapper named cosign. With no cosign or crane on PATH it
 # prints SKIP and exits 0, but under GITHUB_ACTIONS=true it fails.
 set -u

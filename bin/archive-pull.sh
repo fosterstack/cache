@@ -1,15 +1,13 @@
 #!/usr/bin/env bash
-# Pull the archive from GHCR by the digest committed in build/archive.json, into a new directory (REQ-ARCHIVE-001; rules 26, 27, 30, 44).
+# Pull the archive from GHCR by the digest committed in build/archive.json, into a new directory.
 #
 #   archive-pull.sh --pointer build/archive.json --out DIR [--digest sha256:<hex>]
 #
-# Runs before and outside the sealed call; melange and apko later see only the local directory (rules 38a, 38b). Nothing is pulled by tag,
-# nothing falls back to another source. The files are staged beside DIR, checked against the pointer, and renamed to DIR only when
-# every check passed: a failed or interrupted pull leaves nothing at DIR. An existing DIR is refused.
-# Exit codes: 0 ok, 1 the artifact or a file did not match, 2 refused (bad input, a digest other than the committed one).
+# Nothing is pulled by tag. The files are staged beside DIR and renamed to DIR only when every check passed.
+# An existing DIR is refused.
+# Exit codes: 0 ok, 1 the artifact or a file did not match, 2 refused (bad input, a digest other than the committed
+# one).
 set -euo pipefail
-
-# ---- fixed locations (REQ-ARCHIVE-001-AC9), see archive-push.sh
 
 SELF=archive-pull.sh
 die() { echo "$SELF: $1" >&2; exit "${2:-2}"; }
@@ -36,9 +34,11 @@ if [ -n "$have_digest" ]; then
   esac
 fi
 
-art=$(/usr/bin/python3 -I -B bin/archive-verify.py artifact --pointer "$pointer") || exit $?
+art=$(/usr/bin/python3 -I -B bin/archive.py artifact --pointer "$pointer") || exit $?
 have=${art#*@}
-if [ -n "$want" ] && [ "$want" != "$have" ]; then die "the digest $want is not the one committed in $pointer ($have): refusing" 2; fi
+if [ -n "$want" ] && [ "$want" != "$have" ]; then
+  die "the digest $want is not the one committed in $pointer ($have): refusing" 2
+fi
 
 [ ! -e "$out" ] && [ ! -L "$out" ] || die "$out exists; the archive is pulled into a new directory"
 
@@ -46,5 +46,5 @@ tmp=$(/usr/bin/mktemp -d "$out.partial.XXXXXX")
 cleanup() { /bin/rm -rf "$tmp"; }
 trap cleanup EXIT
 
-/usr/local/bin/crane pull --format oci "$art" "$tmp/layout" || die "crane pull of $art failed" 1
-/usr/bin/python3 -I -B bin/archive-verify.py unpack --pointer "$pointer" --layout "$tmp/layout" --out "$out" || exit $?
+/usr/bin/skopeo copy "docker://$art" "oci:$tmp/layout" || die "skopeo copy of $art failed" 1
+/usr/bin/python3 -I -B bin/archive.py unpack --pointer "$pointer" --layout "$tmp/layout" --out "$out" || exit $?

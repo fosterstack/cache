@@ -6,16 +6,17 @@
 #  Witness sign step, no step env, cosign in one job), REQ-CHAIN-007-AC9 (what is attached: no entries files). REQ-CHAIN-004-AC10 (Sign signs keyless with the Sigstore timestamp) was already made false by the
 #  KMS signing of the base and is named here for the same reason.)
 # Tests for how Sign's helpers sign with the release KMS key (handoff 0713, rows P2 and P9) and for the Release helper that does not (S2, R1, R3):
-#   bin/witnessed.sh STEP SCRIPT...      Release's six steps: `witness run` with a throwaway ed25519 key made under RUNNER_TEMP, nothing else. The Release job holds no KMS role, no key, no AWS name and no identity
-#                                        token: no token fetch, no `signers` list, no sign-record tail; the record is witness-DIR/STEP-collection.local.json (DIR: the step without a leading snapshot-). Its text is judged exactly by
-#                                        bin/chain-test-shape.py (`python3 -I -B bin/chain-test-shape.py helper bin/witnessed.sh` prints ok); here it is run against doubles.
+#   bin/witnessed.sh STEP SCRIPT...      The nine steps (apk, build, scanners and Release's six): `witness run` with a throwaway ed25519 key made under RUNNER_TEMP, nothing else. The Release job holds no KMS role, no key, no AWS name and no identity
+#                                        token: no token fetch, no `signers` list, no sign-record tail; the record is witness-DIR/STEP-collection.local.json (DIR: the step without a leading snapshot-). Here it is run against doubles.
 #   bin/witness-sign-staged.sh STAGED SIGNED   Sign's step for Build's, Rebuild's and Check's records: the one signing function (sign-record, through bin/with-aws-token.sh)
 # Offline: `witness`, the token endpoint helper (bin/loopback-get.sh, which only Sign's wrapper uses) and the verifier (which holds the signing function, `sign-record`) are doubles made here;
 # nothing reaches AWS, KMS, a network or a public log (the signing function itself is tested in bin/chain-rekor-key-test.sh with a fake cosign).
 # What it proves for bin/witnessed.sh, by running the real helper against the doubles (the doubles record what they were given):
-#   - for every one of the six steps, with none of AWS_ROLE_ARN, AWS_REGION, RELEASE_KMS_KEY_REF or ACTIONS_ID_TOKEN_REQUEST_* in the environment: Witness runs with a throwaway ed25519 key file of mode 0600 in a directory
+#   - for every one of the nine steps, with none of AWS_ROLE_ARN, AWS_REGION, RELEASE_KMS_KEY_REF or ACTIONS_ID_TOKEN_REQUEST_* in the environment: Witness runs with a throwaway ed25519 key file of mode 0600 in a directory
 #     of mode 0700 under RUNNER_TEMP (never the KMS key, no Fulcio, timestamp or certificate flag), attestors environment,git,material,product, the wrapped command the plain `bash SCRIPT`, from the repository root; the
-#     key directory is gone when the helper ends; no identity token is fetched and no signing call is made; neither Witness nor the wrapped script sees an AWS_, RELEASE_, request or SIGSTORE name
+#     key directory is gone when the helper ends; no identity token is fetched and no signing call is made; neither
+#     Witness nor the wrapped script sees an AWS_, RELEASE_ (but the run's RELEASE_TAG and RELEASE_COMMIT), request or
+#     SIGSTORE name
 #   - with those names set anyway Witness still sees no request variable, no role and no token file, no token is fetched; a failing Witness keeps its exit status and leaves nothing; an unknown step exits 2; a job with no RUNNER_TEMP stops before Witness runs
 #   - the helper's text names no signers list, sign-record, kms-sign, with-aws-token, loopback helper, RELEASE_* name, audience or old record name
 #   bin/with-aws-token.sh (Sign's one token fetch, of its provenance signature and of each staged record): a fresh token, mode 0600 in a 0700 directory under RUNNER_TEMP, for one call only,
@@ -60,7 +61,8 @@ set -u
   echo "ROLE ${AWS_ROLE_ARN-UNSET}"
   echo "TOKFILE ${AWS_WEB_IDENTITY_TOKEN_FILE-UNSET}"
   echo "REQ ${ACTIONS_ID_TOKEN_REQUEST_TOKEN-UNSET}|${ACTIONS_ID_TOKEN_REQUEST_URL-UNSET}|${ACTIONS_RUNTIME_TOKEN-UNSET}"
-  echo "NAMES $(env | grep -E '^(AWS_|RELEASE_)' | cut -d= -f1 | sort | tr '\n' ' ')"
+  echo "NAMES $(env | grep -E '^(AWS_|RELEASE_)' | grep -vE '^RELEASE_(TAG|COMMIT)=' \
+    | cut -d= -f1 | sort | tr '\n' ' ')"
   if [ -n "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ]; then
     echo "TOKEXISTS $([ -f "$AWS_WEB_IDENTITY_TOKEN_FILE" ] && echo yes || echo no)"
     echo "TOKMODE $(stat -c %a "$AWS_WEB_IDENTITY_TOKEN_FILE" 2> /dev/null || echo none)"
@@ -170,7 +172,8 @@ if a[:1] == ["sign-record"]:
 '''
 
 FAKE_INNER = r'''#!/usr/bin/env bash
-env | grep -E '^(AWS_|ACTIONS_ID_TOKEN|ACTIONS_RUNTIME|SIGSTORE|RELEASE_)' | sort >> "$LOG/inner.log"
+env | grep -E '^(AWS_|ACTIONS_ID_TOKEN|ACTIONS_RUNTIME|SIGSTORE|RELEASE_)' \
+  | grep -vE '^RELEASE_(TAG|COMMIT)=' | sort >> "$LOG/inner.log"
 t="${AWS_WEB_IDENTITY_TOKEN_FILE-${RELEASE_TOKEN_FILE-}}"
 if [ -n "$t" ]; then
   echo "TOKEXISTS $([ -f "$t" ] && echo yes || echo no)" >> "$LOG/inner.log"
@@ -211,7 +214,7 @@ def env_of(t, log, runner, fakebin, extra=None, drop=()):
     e = {"PATH": fakebin + ":" + os.environ["PATH"], "HOME": t, "LOG": log, "RUNNER_TEMP": runner, "GITHUB_ENV": os.path.join(log, "github_env"),
          "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "REQTOK", "ACTIONS_ID_TOKEN_REQUEST_URL": "https://token.example/idtoken?api-version=2.0",
          "ACTIONS_RUNTIME_TOKEN": "RT", "ACTIONS_RUNTIME_URL": "https://rt.example/", "AWS_ROLE_ARN": ROLE, "AWS_REGION": "us-east-1", "RELEASE_KMS_KEY_REF": KEY,
-         "GH_TOKEN": "x", "GITHUB_ACTIONS": "true"}
+         "GH_TOKEN": "x", "GITHUB_ACTIONS": "true", "RELEASE_TAG": "v0.3.0"}
     e.update(extra or {})
     for k in drop:
         e.pop(k, None)
@@ -231,7 +234,8 @@ def lines(log, name, key):
     return [l.split(" ", 1)[1] if " " in l else "" for l in read(os.path.join(log, name)).splitlines() if l.split(" ", 1)[0] == key]
 
 
-STEPS = ("release-verify", "release-apks", "release-publish", "release-sign", "release-assets", "release-postverify")
+STEPS = ("apk", "build", "scanners",
+         "release-verify", "release-apks", "release-publish", "release-sign", "release-assets")
 IDENTITY = ("AWS_ROLE_ARN", "AWS_REGION", "RELEASE_KMS_KEY_REF", "ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL", "ACTIONS_RUNTIME_TOKEN", "ACTIONS_RUNTIME_URL")
 
 
@@ -247,7 +251,7 @@ def run_witnessed(text, step="release-verify", extra=None, drop=(), identity=Fal
     return t, repo, log, runner, r
 
 
-def problems_witnessed(text, shape=True):
+def problems_witnessed(text):
     """Everything wrong with a witnessed.sh (R3): Witness signs with a throwaway ed25519 key made under RUNNER_TEMP; no identity token, no signers, no KMS tail; the record is witness-DIR/STEP-collection.local.json"""
     bad = []
     for stp in STEPS:
@@ -290,6 +294,9 @@ def problems_witnessed(text, shape=True):
         for k in ("--env-filter-sensitive-vars", "--env-add-sensitive-key GH_TOKEN", "--env-add-sensitive-key GITHUB_TOKEN", "--env-add-sensitive-key DOCKERHUB_USERNAME", "--env-add-sensitive-key DOCKERHUB_TOKEN"):
             if k not in argv:
                 bad.append("%s: %s is not given to Witness (the record would hold Release's credentials)" % (stp, k))
+        for k in ("ACTIONS_ID_TOKEN_REQUEST*", "ACTIONS_RUNTIME_TOKEN", "AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN"):
+            if "--env-add-sensitive-key %s" % k in argv:
+                bad.append("%s: %s is listed as sensitive though it is unset before Witness runs" % (stp, k))
         if read(os.path.join(log, "github_env")):
             bad.append("%s: something was written to GITHUB_ENV" % stp)
         shutil.rmtree(t, ignore_errors=True)
@@ -313,26 +320,26 @@ def problems_witnessed(text, shape=True):
     t5, repo5, log5, runner5, r5 = run_witnessed(text, "release-nonsense")
     if r5.returncode != 2 or os.path.exists(os.path.join(log5, "witness.log")):
         bad.append("an unknown step does not exit 2 before Witness runs")
+    if "witnessed: unknown step release-nonsense" not in r5.stderr:
+        bad.append("an unknown step does not say `witnessed: unknown step STEP` on stderr: %r" % r5.stderr[:120])
+    for odd in ("snapshot-release-verify", "witnessed-local", "rebuild", "release-postverify"):
+        t6, repo6, log6, runner6, r6 = run_witnessed(text, odd)
+        if r6.returncode != 2 or os.path.exists(os.path.join(log6, "witness.log")):
+            bad.append("the step %s is not refused with exit 2 before Witness runs (exit %d)" % (odd, r6.returncode))
+        shutil.rmtree(t6, ignore_errors=True)
     # the text: R3 says what is not in the helper
     code = "\n".join(l for l in text.split("\n") if not l.lstrip().startswith("#"))
     for pat in (r"\bsigners\b", r"sign-record", r"kms-sign", r"with-aws-token", r"loopback", r"RELEASE_ROLE_ARN", r"RELEASE_TOKEN_FILE", r"RELEASE_KMS_KEY_REF", r"AWS_REGION", r"audience", r"-collection\.json", r"\bjq\b", r"\bcurl\b"):
         if re.search(pat, code):
             bad.append("witnessed.sh still names %s" % pat)
-    if shape:
-        tf = tempfile.mkdtemp()
-        open(os.path.join(tf, "w.sh"), "w").write(text)
-        rs = subprocess.run([sys.executable, "-I", "-B", os.path.join(root, "bin", "chain-test-shape.py"), "helper", os.path.join(tf, "w.sh")], capture_output=True, text=True, cwd=root)
-        shutil.rmtree(tf, ignore_errors=True)
-        if rs.stdout.strip() != "ok":
-            bad.append("bin/chain-test-shape.py helper does not print ok: %s" % (rs.stdout + rs.stderr).strip()[:200])
-    for d in (t3, t4, t5):
+    for d in (t3, t4, t5, t6):
         shutil.rmtree(d, ignore_errors=True)
     return bad
 
 
 src = open(os.path.join(root, "bin", "witnessed.sh")).read()
 b = problems_witnessed(src)
-check("witnessed.sh: Witness signs with a throwaway ed25519 key under RUNNER_TEMP, no identity token, no KMS, record at witness-DIR/STEP-collection.local.json, cleaned up, shape ok", not b, "; ".join(b))
+check("witnessed.sh: Witness signs with a throwaway ed25519 key under RUNNER_TEMP, no identity token, no KMS, record at witness-DIR/STEP-collection.local.json, cleaned up", not b, "; ".join(b))
 
 
 def mutant(label, fn):
@@ -340,7 +347,7 @@ def mutant(label, fn):
     if text == src:
         check("mutant (%s) changed nothing: the mutation is wrong" % label, False)
         return
-    bad = problems_witnessed(text, shape=False)
+    bad = problems_witnessed(text)
     check("witnessed.sh mutant caught: %s" % label, bool(bad), "caught nothing")
 
 
@@ -353,10 +360,22 @@ mutant("the github attestor added", lambda s: s.replace("environment,git,materia
 mutant("the identity request variables left in Witness's environment", lambda s: re.sub(r'^unset ACTIONS_ID_TOKEN_REQUEST_TOKEN.*\n', "", s, flags=re.M))
 mutant("an identity token fetched before Witness", lambda s: s.replace("rc=0\n", "rc=0\nsh bin/loopback-get.sh -sSf https://token.example/ > /dev/null\n", 1))
 mutant("the role handed to the wrapped script", lambda s: s.replace('-- bash "$@"', '-- env RELEASE_ROLE_ARN=x bash "$@"'))
-mutant("a KMS tail signs the record", lambda s: s.replace('rm -rf "$kd"\n', 'bash bin/with-aws-token.sh sign-record --payload x\nrm -rf "$kd"\n', 1))
+mutant("a KMS tail signs the record",
+       lambda s: s.replace('exit "$rc"', 'bash bin/with-aws-token.sh sign-record --payload x\nexit "$rc"'))
 mutant("an ed25519 key replaced by an RSA key", lambda s: s.replace("-algorithm ed25519", "-algorithm RSA"))
 mutant("GH_TOKEN not a sensitive key", lambda s: s.replace("  --env-add-sensitive-key GH_TOKEN \\\n", ""))
-mutant("an unknown step goes on", lambda s: re.sub(r'  \*\) echo "witnessed: unknown step \$step" >&2; exit 2 ;; esac', "  *) : ;; esac", s))
+mutant("an unknown step goes on", lambda s: re.sub(r'echo "witnessed: unknown step \$step" >&2; exit 2', ":", s))
+
+check("bin/witnessed-local.sh does not exist", not os.path.exists(os.path.join(root, "bin", "witnessed-local.sh")))
+for rel in (".github/workflows/release.yml", ".github/policy/chain-scripts.json"):
+    check("%s does not name witnessed-local" % rel, "witnessed-local" not in open(os.path.join(root, rel)).read())
+_calls = re.findall(r"bin/witnessed[-a-z]*\.sh", open(os.path.join(root, ".github/workflows/release.yml")).read())
+check("release.yml calls only bin/witnessed.sh, for the apk, build and scanners steps too",
+      bool(_calls) and set(_calls) == {"bin/witnessed.sh"}, repr(set(_calls)))
+_release_yml = open(os.path.join(root, ".github/workflows/release.yml")).read()
+_steps = set(re.findall(r"bash bin/witnessed\.sh ([a-z-]+) ", _release_yml))
+check("release.yml runs the apk, build and scanners steps through bin/witnessed.sh",
+      {"apk", "build", "scanners"} <= _steps, repr(_steps))
 
 # release-sign-apks.sh and release-sign.sh no longer map RELEASE_ROLE_ARN / RELEASE_TOKEN_FILE (R3): the Release job has no role and no token file
 for nm in ("release-sign-apks.sh", "release-sign.sh", "release-apks.sh", "release-publish.sh"):
@@ -392,8 +411,8 @@ def problems_staged(text, wrapper=None):
         bad.append("exit %d: %s" % (r.returncode, r.stderr.strip()[:160]))
     if os.path.exists(os.path.join(log, "witness.log")):
         bad.append("Witness is run: Sign signs through the one signing function only")
-    want_sr = "sign-record --payload %s --out %s --template .github/policy/release-policy.template.json --aws %s/aws-cli/aws --public-key build/keys/release.rsa.pub" % (
-        os.path.join(repo, "staged/witness-build/build-collection.payload"), os.path.join(repo, "signed/witness-build/build-collection.json"), runner)     # KA-2 p4 g3: with-aws-token.sh adds the last two options
+    want_sr = "sign-record --payload %s --out %s --template .github/policy/release-policy.template.json --aws aws --public-key build/keys/release.rsa.pub" % (
+        os.path.join(repo, "staged/witness-build/build-collection.payload"), os.path.join(repo, "signed/witness-build/build-collection.json"))     # R9: the runner's own aws on PATH; KA-2 p4 g3: with-aws-token.sh adds the last two options
     if want_sr not in read(os.path.join(log, "cv.log")).splitlines():
         bad.append("the staged payload is not signed by sign-record as pinned: %r" % read(os.path.join(log, "cv.log"))[:300])
     argv = want_sr
@@ -424,10 +443,12 @@ def problems_staged(text, wrapper=None):
     shutil.rmtree(t, ignore_errors=True)
     # T1: two records, two fresh tokens, each fetched just before its own sign-record call
     t8, repo8, log8, runner8, fakebin8 = staged_tree(text, wrapper)
-    os.makedirs(os.path.join(repo8, "staged", "witness-rebuild")); open(os.path.join(repo8, "staged", "witness-rebuild", "rebuild-collection.payload"), "w").write("payload2")
+    os.makedirs(os.path.join(repo8, "staged", "witness-scanners")); open(os.path.join(repo8, "staged",
+        "witness-scanners", "scanners-collection.payload"), "w").write("payload2")
     open(os.path.join(repo8, "staged", "plan.txt"), "w").write("%s\t%s\n%s\t%s\n" % (
         os.path.join(repo8, "staged/witness-build/build-collection.payload"), os.path.join(repo8, "signed/witness-build/build-collection.json"),
-        os.path.join(repo8, "staged/witness-rebuild/rebuild-collection.payload"), os.path.join(repo8, "signed/witness-rebuild/rebuild-collection.json")))
+        os.path.join(repo8, "staged/witness-scanners/scanners-collection.payload"), os.path.join(repo8,
+            "signed/witness-scanners/scanners-collection.json")))
     e8 = env_of(t8, log8, runner8, fakebin8, {"GITHUB_REF": "refs/tags/v0.3.0"})
     r8 = subprocess.run(["bash", "bin/witness-sign-staged.sh", os.path.join(repo8, "staged"), os.path.join(repo8, "signed")], cwd=repo8, env=e8, capture_output=True, text=True, timeout=60)
     if read(os.path.join(log8, "seq")).split() != ["loop", "sign-record", "loop", "sign-record"]:
@@ -446,7 +467,11 @@ def problems_staged(text, wrapper=None):
         bad.append("a record whose signing failed is still checked")
     shutil.rmtree(t2, ignore_errors=True)
     # refusals before any token is asked for
-    for label, extra, drop in (("no role", {}, ("AWS_ROLE_ARN",)), ("no key reference", {}, ("RELEASE_KMS_KEY_REF",)), ("a failed fetch", {"FAKE_FETCH_FAIL": "1"}, ()), ("a null token", {"FAKE_TOKEN": "null"}, ())):
+    for label, extra, drop in (("no role", {}, ("AWS_ROLE_ARN",)),
+                               ("no region", {}, ("AWS_REGION",)),
+                               ("no key reference", {}, ("RELEASE_KMS_KEY_REF",)),
+                               ("a failed fetch", {"FAKE_FETCH_FAIL": "1"}, ()),
+                               ("a null token", {"FAKE_TOKEN": "null"}, ())):
         t3, repo3, log3, runner3, fakebin3 = staged_tree(text, wrapper)
         open(os.path.join(repo3, "staged", "plan.txt"), "w").write("%s\t%s\n" % (os.path.join(repo3, "staged/witness-build/build-collection.payload"), os.path.join(repo3, "signed/witness-build/build-collection.json")))
         e3 = env_of(t3, log3, runner3, fakebin3, dict({"GITHUB_REF": "refs/tags/v0.3.0"}, **extra), drop)
@@ -455,7 +480,20 @@ def problems_staged(text, wrapper=None):
             bad.append("%s: the helper went on" % label)
         if os.listdir(runner3):
             bad.append("%s: a token directory is left behind" % label)
+        if drop and ("with-aws-token: %s is missing" % drop[0] not in r3.stderr or os.path.exists(os.path.join(log3, "loop.log"))):
+            bad.append("%s: not stopped by with-aws-token before a token is fetched: %r" % (label, r3.stderr[:160]))
         shutil.rmtree(t3, ignore_errors=True)
+    for label, setup in (("no plan.txt", lambda p: os.remove(p)), ("an empty plan", lambda p: open(p, "w").close()),
+                         ("a plan that is a symlink", lambda p: (os.remove(p), os.symlink("/dev/null", p)))):
+        t7, repo7, log7, runner7, fakebin7 = staged_tree(text, wrapper)
+        setup(os.path.join(repo7, "staged", "plan.txt"))
+        e7 = env_of(t7, log7, runner7, fakebin7, {"GITHUB_REF": "refs/tags/v0.3.0"})
+        r7 = subprocess.run(["bash", "bin/witness-sign-staged.sh",
+                             os.path.join(repo7, "staged"), os.path.join(repo7, "signed")],
+                            cwd=repo7, env=e7, capture_output=True, text=True, timeout=60)
+        if r7.returncode != 1 or any(os.path.exists(os.path.join(log7, n)) for n in ("loop.log", "signrec.env")):
+            bad.append("%s: the helper does not exit 1 before any token request (exit %d)" % (label, r7.returncode))
+        shutil.rmtree(t7, ignore_errors=True)
     return bad
 
 
@@ -482,8 +520,11 @@ def mutant2(label, fn, on_wrapper=False):
 mutant2("audience sigstore", lambda s: s.replace("audience=sts.amazonaws.com", "audience=sigstore"), True)
 mutant2("Witness used again to sign", lambda s: s.replace("bash bin/with-aws-token.sh sign-record --payload", "witness sign -f"))
 mutant2("the staged payload not signed", lambda s: s.replace("sign-record", "verify"))
-mutant2("the signing step runs under another template", lambda s: s.replace("release-policy.template.json", "other.json", 1) if "sign-record" in s.split("release-policy.template.json")[0].split("\n")[-1] else s.replace("--out \"$final\" --template .github/policy/release-policy.template.json", "--out \"$final\" --template other.json"))
-mutant2("the sign-record call without the token script (no token per record)", lambda s: s.replace("bash bin/with-aws-token.sh sign-record", "python3 -I -B bin/chain-verify.py sign-record"))
+mutant2("the signing step runs under another template",
+        lambda s: s.replace("    --template .github/policy/release-policy.template.json\n  python3",
+                            "    --template other.json\n  python3"))
+mutant2("the sign-record call without the token script (no token per record)",
+        lambda s: s.replace("bash bin/with-aws-token.sh sign-record", "python3 -I -B bin/chain-verify.py sign-record"))
 mutant2("no cleanup of the token directory", lambda s: re.sub(r"^trap .*\n", "", s, flags=re.M).replace('rm -rf "$td"\n', ""), True)
 mutant2("the signed record not checked", lambda s: re.sub(r"^  python3 -I -B bin/chain-verify.py verify .*\n", "", s, flags=re.M))
 mutant2("the token directory inside the repository", lambda s: s.replace('"${RUNNER_TEMP:?}/witness-aws.XXXXXX"', '"./witness-aws.XXXXXX"'), True)
@@ -529,7 +570,16 @@ def problems_wrapper(text):
         bad.append("the token is in the output")
     if read(os.path.join(log, "github_env")):
         bad.append("something was written to GITHUB_ENV")
+    if not read(os.path.join(log, "cv.log")).rstrip("\n").endswith(" --aws aws --public-key build/keys/release.rsa.pub"):
+        bad.append("sign-record does not end with --aws aws --public-key build/keys/release.rsa.pub")
     shutil.rmtree(t, ignore_errors=True)
+    for sub in ("sign-record", "sign"):
+        tc, repoc, logc, runnerc, rc_ = run_wrapper(text, args=(sub,) + (WARGS[1:] if sub == "sign-record" else ()) + ("--aws", "mine", "--public-key", "mine.pub"))
+        if rc_.returncode != 0 or not read(os.path.join(logc, "cv.log")).rstrip("\n").endswith(
+                " --aws aws --public-key build/keys/release.rsa.pub"):
+            bad.append("%s with --aws and --public-key from the caller is refused or loses the wrapper's own (exit %d): %r"
+                       % (sub, rc_.returncode, rc_.stderr[:100]))
+        shutil.rmtree(tc, ignore_errors=True)
     # B3 (#822 round 3): the provenance signature of Sign is `with-aws-token.sh sign --check ...`: the same token, in the same private file, for that call too
     t9, repo9, log9, runner9, r9 = run_wrapper(text, args=("sign", "--check", "--signer", "cosign"))
     sp = read(os.path.join(log9, "signprov.tok")).splitlines()
@@ -561,6 +611,9 @@ def problems_wrapper(text):
             bad.append("%s: the call ran or the wrapper did not fail (exit %d)" % (label, r3.returncode))
         if label != "no RUNNER_TEMP" and os.listdir(runner3):
             bad.append("%s: a token directory is left behind" % label)
+        if drop and drop[0] != "RUNNER_TEMP" and ("with-aws-token: %s is missing" % drop[0] not in r3.stderr
+                                                  or os.path.exists(os.path.join(log3, "loop.log"))):
+            bad.append("%s: no 'with-aws-token: NAME is missing' before a token is fetched: %r" % (label, r3.stderr[:160]))
         shutil.rmtree(t3, ignore_errors=True)
     for label, args in (("no subcommand", ()), ("another subcommand (verify)", ("verify", "--record", "r.json")), ("a program instead of a subcommand", ("bash", "-c", "true"))):
         t4, repo4, log4, runner4, r4 = run_wrapper(text, args=args)

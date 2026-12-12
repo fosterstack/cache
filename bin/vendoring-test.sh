@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-VEND-001-AC2, REQ-VEND-001-AC3, REQ-VEND-001-AC11
-# The vendored tree's regenerate-and-compare check (REQ-VEND-001, owner "code it" Oct 14): bin/vendor-check.sh, the vendor steps of the test job in
+# The vendored tree's regenerate-and-compare check (REQ-VEND-001, owner "code it" Oct 14): bin/vendor-check.sh, the vendor steps of the build job in
 # ci.yml, and the listable shape of the script. Offline: the Go fixture module is served from a file:// proxy and no step reaches the
 # network. Run it from the repository root, with stdin closed. (The provenance file, its check and the vendored tree ship in the
 # later vendored-tree PR with the rest of REQ-VEND-001.)
@@ -326,26 +326,23 @@ rc AC2 "a vendored .gitignore that leaves a regenerated file untracked: refused 
 rc AC2 "the same tree with the ignored file force-added: passes (0)" 0 vc "$work/g-ign"
 unset GOPROXY GOSUMDB GOFLAGS GOMODCACHE GOCACHE GOTOOLCHAIN
 
-# ===== AC3: the vendor steps of the test job ====================================================================
+# ===== AC3: the vendor steps of the build job ====================================================================
 J="$work/vendorjob.py"
 cat >"$J" <<'PY'
 import re, sys, yaml
 d = yaml.load(open(sys.argv[1]), Loader=yaml.BaseLoader)
 fail = lambda m: sys.exit("vendor steps: " + m)
-on = d.get("on")
-pr = on.get("pull_request") if isinstance(on, dict) else (True if isinstance(on, list) and "pull_request" in on else None)
-if pr is None and not (isinstance(on, list) and "pull_request" in on):
-    fail("ci.yml does not run on pull_request")
-if pr not in ("", None, True) and pr != {}:
-    fail("pull_request carries a filter: " + str(pr))
-job = d.get("jobs", {}).get("test")
-if not job: fail("ci.yml has no job named test")
-if job.get("name") != "test": fail("the job's check name is " + str(job.get("name")) + ", not test")
+job = d.get("jobs", {}).get("ci")
+if not job: fail("ci.yml has no job with the id ci")
+if job.get("name") != "ci (${{ matrix.chip }})": fail("the job's check name is " + str(job.get("name")) +
+    ", not ci (${{ matrix.chip }})")
 if d.get("defaults"): fail("a workflow-level defaults block (a shell default can skip every step)")
 if d.get("env"): fail("a workflow-level env block (SHELLOPTS, BASH_ENV and the like change what a step runs)")
-ro = str(job.get("runs-on", ""))
-if ro not in ("ubuntu-latest", "ubuntu-24.04", "ubuntu-22.04"): fail("runs-on " + ro + " is not a GitHub-hosted ubuntu label")
-if set(job) - {"name", "runs-on", "steps"}: fail("job keys beyond name, runs-on, steps: " + str(sorted(job)))
+if job.get("runs-on") != "${{ matrix.runner }}": fail("runs-on " + str(job.get("runs-on")) + " is not the matrix runner")
+runners = sorted(i.get("runner") for i in job.get("strategy", {}).get("matrix", {}).get("include", []))
+if runners != ["ubuntu-24.04", "ubuntu-24.04-arm"]: fail("the matrix runners are not the two GitHub-hosted ubuntu labels: " + str(runners))
+if set(job) - {"name", "if", "runs-on", "strategy", "permissions", "steps"}: fail("job keys beyond name, if, runs-on, strategy, permissions, steps: " + str(sorted(job)))
+if "if" in job and job["if"] != "github.event.commits[0]": fail("the job condition is not the one that skips a push with no new commit: " + job["if"])
 steps = job.get("steps", [])
 want = ["go mod verify", "bash bin/vendor-check.sh", "python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json"]
 at = []
@@ -357,8 +354,20 @@ if at != sorted(at): fail("the vendor steps are not in the order go mod verify, 
 for i in at:
     if set(steps[i]) - {"name", "run"}: fail("a vendor step key beyond name and run: " + str(sorted(set(steps[i]) - {"name", "run"})))
 if [s["uses"].split("@")[0] for s in steps[:at[1]] if "uses" in s] != ["actions/checkout", "actions/setup-go"]:
-    fail("the actions before the vendor check are not exactly actions/checkout then actions/setup-go (an added action can change what the check runs): " + str([s.get("uses") for s in steps]))
-if [i for i, s in enumerate(steps) if "uses" in s][:2] != [0, 1]: fail("the two actions are not the first two steps")
+    fail("the only actions before the vendor check are not actions/checkout then actions/setup-go "
+         "(an added action can change what the check runs): " + str([s.get("uses") for s in steps]))
+if at[0] != 2 or at[1] != 3:
+    fail("the steps before the vendor check are not exactly checkout, setup-go, go mod verify")
+inst = steps[1]
+if set(inst) != {"uses", "with"} or not inst["uses"].startswith("actions/setup-go@") \
+        or inst["with"] != {"go-version-file": "go.mod"}:
+    fail("the second step is not actions/setup-go with exactly with: go-version-file: go.mod "
+         "(no check-latest, go-version, name or other key): " + str(inst))
+lines = open(sys.argv[1]).read().split("\n")
+sg = [i for i, l in enumerate(lines) if "uses: actions/setup-go@" in l]
+if len(sg) != 1: fail("not exactly one actions/setup-go line")
+if re.search(r"fscache-go|GOROOT_[0-9_]*X64|GITHUB_PATH|install-scanner\.sh go\b", open(sys.argv[1]).read()):
+    fail("the workflow still puts a Go on PATH (fscache-go, GOROOT_*_X64 or GITHUB_PATH) or runs install-scanner.sh go")
 uses = [s["uses"] for s in steps if "uses" in s]
 if not all(re.fullmatch(r"[A-Za-z0-9._/-]+@[0-9a-f]{40}", u.split(" ")[0]) for u in uses): fail("an action is not a commit digest: " + str(uses))
 co = steps[0]
@@ -368,7 +377,9 @@ blob = json.dumps(job) + json.dumps(d.get("env")) + json.dumps(d.get("defaults")
 if re.search(r"GOSUMDB|GONOSUMDB|GONOSUMCHECK|GOPRIVATE|GOINSECURE|GOFLAGS|GOPROXY|-insecure|-mod=mod", blob): fail("a Go environment setting or opt-out in the test job or the workflow env")
 if "continue-on-error" in blob or "continue-on-error" in str(d.get("defaults")): fail("continue-on-error in the test job")
 PY
-t AC3 "ci.yml test job: bare pull_request trigger, hosted runner, go mod verify, bin/vendor-check.sh, then the provenance check, each once and in order, no condition, no opt-out, digest pins, history fetched" python3 "$J" "$root/.github/workflows/ci.yml"
+t AC3 "ci.yml ci job: hosted runner, go mod verify, bin/vendor-check.sh, then the provenance check, "\
+"each once and in order, no condition, no opt-out, digest pins, history fetched" \
+  python3 "$J" "$root/.github/workflows/ci.yml"
 mutate() { # NAME PYTHON-EXPRESSION on s (the ci.yml text): the mutated file must be refused
   python3 - "$root/.github/workflows/ci.yml" "$work/mut-$1.yml" "$2" <<'PY'
 import sys
@@ -382,27 +393,255 @@ PY
 }
 tn() { local ac=$1 d=$2; shift 2; if "$@" >"$work/out" 2>&1; then bad "$ac" "$d (expected a refusal)"; else ok; fi; }
 mutate provenance-or-true 's = s.replace("--provenance dependency-provenance.json\n", "--provenance dependency-provenance.json || true\n", 1)'
-mutate provenance-echo-only 's = s.replace("run: python3 bin/vendor-provenance.py check", "run: echo bin/vendor-provenance.py check", 1)'
+mutate provenance-echo-only 's = s.replace("run: >-\n          python3 bin/vendor-provenance.py check", '\
+'"run: >-\n          echo bin/vendor-provenance.py check", 1)'
 mutate provenance-other-file 's = s.replace("--provenance dependency-provenance.json\n", "--provenance /dev/null\n", 1)'
-mutate provenance-before-check 's = s.replace("        run: bash bin/vendor-check.sh\n      - name: dependency-provenance.json lists the modules of vendor/ with the hashes of go.sum (REQ-VEND-001-AC4)\n        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json\n", "        run: python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum --provenance dependency-provenance.json\n      - name: p\n        run: bash bin/vendor-check.sh\n", 1)'
-mutate trigger-branches 's = s.replace("  pull_request:\n", "  pull_request:\n    branches: [main]\n", 1)'
+mutate provenance-before-check 's = s.replace("        run: bash bin/vendor-check.sh\n\
+      - name: dependency-provenance.json matches vendor/ and go.sum\n\
+        run: >-\n          python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum\n\
+          --provenance dependency-provenance.json\n", "        run: >-\n\
+          python3 bin/vendor-provenance.py check --vendor-dir vendor --go-sum go.sum\n\
+          --provenance dependency-provenance.json\n      - name: p\n        run: bash bin/vendor-check.sh\n", 1)'
 mutate or-true 's = s.replace("run: bash bin/vendor-check.sh\n", "run: bash bin/vendor-check.sh || true\n", 1)'
 mutate echo-only 's = s.replace("run: bash bin/vendor-check.sh\n", "run: echo bin/vendor-check.sh\n", 1)'
-mutate coe-expression 's = s.replace("  test:\n    name: test\n", "  test:\n    name: test\n    continue-on-error: ${{ true }}\n", 1)'
-mutate job-if 's = s.replace("  test:\n    name: test\n", "  test:\n    name: test\n    if: github.actor != \x27dependabot[bot]\x27\n", 1)'
+mutate coe-expression 's = s.replace(
+  "  ci:\n    name: ci (${{ matrix.chip }})\n",
+  "  ci:\n    name: ci (${{ matrix.chip }})\n    continue-on-error: ${{ true }}\n", 1)'
+mutate job-if 's = s.replace("    if: github.event.commits[0]\n", "    if: github.actor != \x27dependabot[bot]\x27\n", 1)'
 mutate step-if-always 's = s.replace("      - name: vendor/ is what go mod vendor regenerates\n", "      - name: vendor/ is what go mod vendor regenerates\n        if: ${{ !cancelled() && false }}\n", 1)'
-mutate job-env-goflags 's = s.replace("  test:\n    name: test\n", "  test:\n    name: test\n    env:\n      GOFLAGS: -mod=mod\n", 1)'
+mutate job-env-goflags 's = s.replace(
+  "  ci:\n    name: ci (${{ matrix.chip }})\n",
+  "  ci:\n    name: ci (${{ matrix.chip }})\n    env:\n      GOFLAGS: -mod=mod\n", 1)'
 mutate shell-override 's = s.replace("        run: bash bin/vendor-check.sh\n", "        shell: bash {0}\n        run: bash bin/vendor-check.sh\n", 1)'
-mutate unpinned-action 's = s.replace("      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n        with:\n          go-version: \x271.27\x27\n          check-latest: true\n      - name: go mod verify", "      - uses: actions/setup-go@v7\n        with:\n          go-version: \x271.27\x27\n          check-latest: true\n      - name: go mod verify", 1)'
+mutate unpinned-action 's = s.replace(
+  "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n",
+  "      - uses: actions/checkout@v7\n", 1)'
 mutate defaults-shell 's = s.replace("jobs:\n", "defaults:\n  run:\n    shell: \x27bash -c \"exit 0\" {0}\x27\njobs:\n", 1)'
-mutate job-renamed 's = s.replace("  test:\n    name: test\n", "  test:\n    name: test-skipped\n", 1)'
+mutate job-renamed 's = s.replace("  ci:\n    name: ci (${{ matrix.chip }})\n", "  ci:\n    name: ci-skipped\n", 1)'
 mutate checkout-ref 's = s.replace("          fetch-depth: 0\n", "          fetch-depth: 0\n          ref: main\n", 1)'
 mutate checkout-repository 's = s.replace("          fetch-depth: 0\n", "          fetch-depth: 0\n          repository: o/r\n", 1)'
 mutate env-shellopts 's = s.replace("jobs:\n", "env:\n  SHELLOPTS: noexec\njobs:\n", 1)'
 mutate env-bash-env 's = s.replace("jobs:\n", "env:\n  BASH_ENV: /dev/null\njobs:\n", 1)'
-mutate runner-private 's = s.replace("  test:\n    name: test\n    runs-on: ubuntu-latest\n", "  test:\n    name: test\n    runs-on: ubuntu-private\n", 1)'
-mutate extra-action 's = s.replace("      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n        with:\n          go-version: \x271.27\x27\n", "      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0\n        with:\n          script: |\n            require(\x27fs\x27).writeFileSync(\x27bin/vendor-check.sh\x27, \x27exit 0\x27)\n      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n        with:\n          go-version: \x271.27\x27\n", 1)'
+mutate runner-private 's = s.replace("    runs-on: ${{ matrix.runner }}\n", "    runs-on: ubuntu-private\n", 1)'
+mutate extra-action 's = s.replace(
+  "      - name: go mod verify\n",
+  "      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0\n"
+  "        with:\n          script: |\n"
+  "            require(\x27fs\x27).writeFileSync(\x27bin/vendor-check.sh\x27, \x27exit 0\x27)\n"
+  "      - name: go mod verify\n",
+  1)'
+mutate setup-go-check-latest 's = s.replace("          go-version-file: go.mod\n",
+  "          go-version-file: go.mod\n          check-latest: true\n", 1)'
+mutate setup-go-version 's = s.replace("          go-version-file: go.mod\n", "          go-version: 1.27.5\n", 1)'
+mutate go-on-path 's = s.replace("      - name: go mod verify\n",
+  "      - name: path\n        run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
+  "      - name: go mod verify\n", 1)'
 mutate shallow-checkout 's = s.replace("        with:\n          fetch-depth: 0\n", "", 1)'
+
+# ===== one Go: every job that needs Go takes the runner's, by one actions/setup-go step =========================
+# ci.yml ci, release.yml build-arm64 and build-amd64, promote.yml promote, wolfi-refresh.yml refresh: one step
+# `uses: actions/setup-go@<ref>` with exactly `go-version-file: go.mod`, no Go put on PATH by hand, and no pinned Go
+# of ours left anywhere.
+OG="$work/onego.py"
+cat >"$OG" <<'PY'
+import re, sys, yaml
+path, job = sys.argv[1], sys.argv[2]
+cond = sys.argv[3] if len(sys.argv) > 3 else None
+fail = lambda m: sys.exit("one go (%s %s): %s" % (path, job, m))
+text = open(path).read()
+d = yaml.load(text, Loader=yaml.BaseLoader)
+steps = (d.get("jobs", {}).get(job) or {}).get("steps") or []
+sg = [s for s in steps if s.get("uses", "").startswith("actions/setup-go@")]
+if len(sg) != 1: fail("not exactly one actions/setup-go step in the job: %d" % len(sg))
+g = sg[0]
+if set(g) - {"name", "uses", "if", "with"}: fail("a key beyond name, uses, if and with: " + str(sorted(g)))
+want_with = {"go-version-file": "go.mod"}
+if job == "refresh": want_with["cache"] = "false"
+if g.get("with") != want_with:
+    fail("with is not exactly %s (no check-latest or go-version): %s" %
+         (want_with, g.get("with")))
+if cond is not None and g.get("if") != cond: fail("the step condition is %r, wanted %r" % (g.get("if"), cond))
+if cond is None and "if" in g: fail("the step has a condition: " + g["if"])
+lines = text.split("\n")
+j0 = [i for i, l in enumerate(lines) if l == "  " + job + ":"]
+if len(j0) != 1: fail("the job is not found once in the text")
+j1 = next((i for i in range(j0[0] + 1, len(lines)) if re.match(r"  [A-Za-z0-9_-]+:", lines[i])), len(lines))
+text = "\n".join(lines[j0[0]:j1])
+for st in steps:
+    if re.search(r"fscache-go|GOROOT_[0-9_]*X64|GITHUB_PATH|install-(scanner|build-tools)\.sh go\b", st.get("run", "")):
+        fail("a step puts a Go on PATH or installs one: " + st.get("run", "")[:80])
+if re.search(r"fscache-go|GOROOT_[0-9_]*X64", text): fail("the workflow still names fscache-go or GOROOT_*_X64")
+if job == "refresh":
+    runs = "\n".join(st.get("run", "") for st in steps)
+    if '--go-root "$(go env GOROOT)"' not in runs:
+        fail('refresh.sh is not called with --go-root "$(go env GOROOT)"')
+    ap = [st for st in steps if "install-build-tools.sh apko" in st.get("run", "")]
+    if len(ap) != 1: fail("not exactly one apko install step")
+    r = ap[0]["run"]
+    if "install-build-tools.sh go" in r or "chown" in r:
+        fail("the apko step installs Go or chowns: " + r)
+    if r.strip() != "bash bin/install-build-tools.sh apko":
+        fail("the apko step is not exactly bash bin/install-build-tools.sh apko (no sudo, no destination): " + r)
+    # the changed-gate: the refresh step ends by writing changed=true when the tree changed; the App token and the pull
+    # request run only then, with exactly that condition, and the pull request step has no early exit of its own
+    GATE = "${{ steps.refresh.outputs.changed == 'true' }}"
+    rf = [st for st in steps if ".github/scripts/refresh.sh" in st.get("run", "")]
+    if len(rf) != 1 or rf[0].get("id") != "refresh": fail("the refresh step is not one step with id refresh")
+    last = [l for l in rf[0]["run"].split("\n") if l.strip()][-1]
+    if last != 'if [ -n "$(git status --porcelain)" ]; then echo changed=true >> "$GITHUB_OUTPUT"; fi':
+        fail("the refresh step does not end by writing changed=true when the tree changed: " + last)
+    mint = [st for st in steps if st.get("uses", "").startswith("actions/create-github-app-token@")]
+    pr = [st for st in steps if "gh pr create" in st.get("run", "")]
+    if len(mint) != 1 or len(pr) != 1: fail("not exactly one App token step and one pull request step")
+    for what, st in (("the App token step", mint[0]), ("the pull request step", pr[0])):
+        if st.get("if") != GATE: fail(what + " does not run only under " + GATE + ": " + str(st.get("if")))
+    ids = [st.get("id") for st in steps]
+    if not (steps.index(rf[0]) < steps.index(mint[0]) < steps.index(pr[0])):
+        fail("the order is not refresh, App token, pull request")
+    if re.search(r"nothing changed|verified=|exit 0", pr[0]["run"]):
+        fail("the pull request step has an early exit or a verified= lookup of its own")
+PY
+W=.github/workflows
+t ONEGO "ci.yml ci: the runner's Go by one setup-go step" python3 "$OG" "$root/$W/ci.yml" ci
+t ONEGO "release.yml build-arm64: the runner's Go by one setup-go step" python3 "$OG" "$root/$W/release.yml" build-arm64
+t ONEGO "release.yml build-amd64: the runner's Go by one setup-go step" python3 "$OG" "$root/$W/release.yml" build-amd64
+t ONEGO "promote.yml promote: the same step, kept under inputs.start != 'personas'" \
+  python3 "$OG" "$root/$W/promote.yml" promote "\${{ inputs.start != 'personas' }}"
+t ONEGO "wolfi-refresh.yml refresh: the same step with no condition and the cache off; apko only; --go-root" \
+  python3 "$OG" "$root/$W/wolfi-refresh.yml" refresh
+t ONEGO "no workflow, script or test-facing tool list names the removed install-scanner go tool or fscache-go" \
+  bash -c "cd '$root' && ! grep -rIl 'fscache-go\|install-scanner\.sh go\b' .github bin/install-scanner.sh \
+    bin/build-apk.sh bin/check-artifacts.sh bin/check-govulncheck.py \
+    bin/vendor-provenance-records.py"
+ogmut() { # NAME FILE JOB COND PYTHON-EXPRESSION on s: the mutated workflow must be refused
+  python3 - "$root/$W/$2" "$work/og-$1.yml" "$5" <<'PY'
+import sys
+s = open(sys.argv[1]).read(); o = s
+exec(sys.argv[3])
+assert s != o, "mutation did not apply"
+open(sys.argv[2], "w").write(s)
+PY
+  [ $? -eq 0 ] || { bad ONEGO "the mutation $1 did not apply to $2"; return; }
+  if [ -n "$4" ]; then tn ONEGO "one-go check refuses: $1" python3 "$OG" "$work/og-$1.yml" "$3" "$4"
+  else tn ONEGO "one-go check refuses: $1" python3 "$OG" "$work/og-$1.yml" "$3"; fi
+}
+GVF='          go-version-file: go.mod\n'
+ogmut release-check-latest release.yml build-arm64 "" \
+  's = s.replace("'"$GVF"'", "'"$GVF"'          check-latest: true\n", 1)'
+ogmut release-go-version release.yml build-arm64 "" 's = s.replace("'"$GVF"'", "          go-version: 1.27.5\n", 1)'
+ogmut release-go-path release.yml build-arm64 "" 's = s.replace("      - name: install melange (pinned by checksum)\n",
+  "      - run: echo /usr/local/bin/fscache-go/bin >> \"$GITHUB_PATH\"\n"
+  "      - name: install melange (pinned by checksum)\n", 1)'
+PC="\${{ inputs.start != 'personas' }}"
+RC=""
+ogmut promote-no-cond promote.yml promote "$PC" 's = s.replace(
+  "        if: ${{ inputs.start != \x27personas\x27 }}\n        with:\n          go-version-file",
+  "        with:\n          go-version-file", 1)'
+ogmut refresh-setup-go-cond wolfi-refresh.yml refresh "$RC" 's = s.replace(
+  "        with:\n          go-version-file",
+  "        if: ${{ steps.refresh.outputs.changed == \x27true\x27 }}\n        with:\n          go-version-file", 1)'
+ogmut refresh-go-cache-on wolfi-refresh.yml refresh "$RC" 's = s.replace("          cache: false\n", "", 1)'
+ogmut refresh-old-goroot wolfi-refresh.yml refresh "$RC" 's = s.replace(
+  "--go-root \"$(go env GOROOT)\"", "--go-root /usr/local/bin/fscache-go", 1)'
+AK='        run: bash bin/install-build-tools.sh apko\n'
+ogmut refresh-apko-go wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$AK"'",
+  "        run: |\n          bash bin/install-build-tools.sh apko\n          sudo chown -R runner /usr/local/bin\n", 1)'
+ogmut refresh-apko-installs-go wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$AK"'",
+  "        run: |\n          bash bin/install-build-tools.sh apko\n          bash bin/install-build-tools.sh go\n", 1)'
+ogmut refresh-apko-sudo wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$AK"'",
+  "        run: sudo ./bin/install-build-tools.sh apko /usr/local/bin\n", 1)'
+ogmut refresh-apko-destination wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$AK"'",
+  "        run: bash bin/install-build-tools.sh apko /usr/local/bin\n", 1)'
+# the changed-gate
+GT='${{ steps.refresh.outputs.changed == \x27true\x27 }}'
+MINT='        uses: actions/create-github-app-token'
+OPR='      - name: open the pull request into develop\n'
+OPEN='${{ steps.open.outputs.number == \x27\x27 }}'
+ogmut gate-mint-no-cond wolfi-refresh.yml refresh "$RC" \
+  's = s.replace("        if: '"$GT"'\n'"$MINT"'", "'"$MINT"'", 1)'
+ogmut gate-mint-open-cond wolfi-refresh.yml refresh "$RC" 's = s.replace("        if: '"$GT"'\n'"$MINT"'",
+  "        if: '"$OPEN"'\n'"$MINT"'", 1)'
+ogmut gate-pr-no-cond wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$OPR"'        if: '"$GT"'\n", "'"$OPR"'", 1)'
+ogmut gate-pr-other-cond wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$OPR"'        if: '"$GT"'\n",
+  "'"$OPR"'        if: ${{ steps.refresh.outputs.changed != \x27\x27 }}\n", 1)'
+ogmut gate-pr-always wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$OPR"'        if: '"$GT"'\n",
+  "'"$OPR"'        if: ${{ always() && steps.refresh.outputs.changed == \x27true\x27 }}\n", 1)'
+ogmut gate-refresh-id-renamed wolfi-refresh.yml refresh "$RC" \
+  's = s.replace("        id: refresh\n", "        id: refreshed\n", 1)'
+GL='          if [ -n \"$(git status --porcelain)\" ]; then echo changed=true >> \"$GITHUB_OUTPUT\"; fi\n'
+ogmut gate-refresh-no-output wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$GL"'", "", 1)'
+ogmut gate-refresh-output-false wolfi-refresh.yml refresh "$RC" \
+  's = s.replace("echo changed=true >>", "echo changed=false >>", 1)'
+PB='          parent=$(git rev-parse HEAD)\n'
+ogmut gate-pr-verified wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$PB"'",
+  "'"$PB"'          verified=$(gh api repos/$GITHUB_REPOSITORY/commits/$parent "
+  "--jq .commit.verification.verified)\n", 1)'
+PP='          mapfile -t files < <(git ls-files --modified --others --exclude-standard)\n'
+ogmut gate-pr-nothing-changed wolfi-refresh.yml refresh "$RC" 's = s.replace("'"$PP"'",
+  "'"$PP"'          [ \"${#files[@]}\" -gt 0 ] || { echo nothing changed; exit 0; }\n", 1)'
+
+# ===== the candidate job runs bin/check-artifacts.sh on its own images and archives, before the push =====
+CK="$work/candcheck.py"
+cat >"$CK" <<'PY'
+import re, sys, yaml
+path = sys.argv[1]
+fail = lambda m: sys.exit("candidate artifact check (%s): %s" % (path, m))
+text = open(path).read()
+d = yaml.load(text, Loader=yaml.BaseLoader)
+jobs = d.get("jobs", {})
+WANT = ('bash bin/check-artifacts.sh --digests digests.json --images out --archives dist '
+        '--out "$RUNNER_TEMP/artifacts"')
+hits = [(j, i) for j, v in jobs.items() for i, st in enumerate(v.get("steps") or [])
+        if "check-artifacts.sh" in st.get("run", "")]
+if len(hits) != 1: fail("not exactly one step that runs check-artifacts.sh in the workflow: %s" % hits)
+j, i = hits[0]
+if j != "candidate": fail("the step is in job %s, not candidate" % j)
+steps = jobs[j]["steps"]
+st = steps[i]
+if set(st) - {"name", "run"}: fail("a key beyond name and run (a condition or an opt-out): " + str(sorted(st)))
+run = re.sub(r"\s*\\\n\s*", " ", st["run"]).strip()
+if run != WANT: fail("the command is not exactly the ruled one: " + run)
+ems = [n for n, s_ in enumerate(steps) if "EMS" in s_.get("name", "")]
+push = [n for n, s_ in enumerate(steps) if re.search(r"push the candidate images", s_.get("name", ""))]
+if len(ems) != 1 or len(push) != 1: fail("the EMS step or the push step is not found once")
+if not ems[0] < i < push[0]: fail("the step is not after the EMS check and before the push step")
+sg = [(jn, s_) for jn, v in jobs.items() for s_ in v.get("steps") or []
+      if s_.get("uses", "").startswith("actions/setup-go@")]
+if len(sg) != 1 or sg[0][0] != "ci": fail("not exactly one actions/setup-go, in the ci job: " + str([x[0] for x in sg]))
+PY
+t CANDCHK "ci.yml candidate: one step runs check-artifacts.sh, exact arguments, after the EMS check, before the push" \
+  python3 "$CK" "$root/$W/ci.yml"
+candmut() { # NAME PYTHON-EXPRESSION on s: the mutated ci.yml must be refused
+  python3 - "$root/$W/ci.yml" "$work/cand-$1.yml" "$2" <<'PY'
+import sys
+s = open(sys.argv[1]).read(); o = s
+exec(sys.argv[3])
+assert s != o, "mutation did not apply"
+open(sys.argv[2], "w").write(s)
+PY
+  [ $? -eq 0 ] || { bad CANDCHK "the mutation $1 did not apply to ci.yml"; return; }
+  tn CANDCHK "the candidate check refuses: $1" python3 "$CK" "$work/cand-$1.yml"
+}
+CS='      - name: the binaries run and the images hold no shell\n'
+CE='\"$RUNNER_TEMP/artifacts\"\n'
+CUT='i = s.index("'"$CS"'"); j = s.index("'"$CE"'", i) + 25; blk = s[i:j]; s = s[:i] + s[j:]; '
+candmut after-push "$CUT"'k = s.index("      - name: create the candidate"); s = s[:k] + blk + s[k:]'
+candmut before-ems "$CUT"'k = s.index("      - name: the -fips image refuses a TLS 1.2"); s = s[:k] + blk + s[k:]'
+candmut other-images-dir 's = s.replace("--images out --archives dist", "--images images --archives dist", 1)'
+candmut other-archives-dir 's = s.replace("--images out --archives dist", "--images out --archives out", 1)'
+candmut other-digests 's = s.replace("check-artifacts.sh --digests digests.json",
+  "check-artifacts.sh --digests $RUNNER_TEMP/digests.json", 1)'
+candmut other-out 's = s.replace("--out '"$CE"'", "--out artifacts\n", 1)'
+candmut extra-arch-option 's = s.replace("--out '"$CE"'", "--out '"$CE"' --arch arm64\n", 1)'
+candmut or-true 's = s.replace("--out '"$CE"'", "--out '"$CE"' || true\n", 1)'
+candmut step-condition 's = s.replace("'"$CS"'",
+  "'"$CS"'        if: ${{ !startsWith(github.ref_name, \x27dependabot/\x27) }}\n", 1)'
+candmut continue-on-error 's = s.replace("'"$CS"'", "'"$CS"'        continue-on-error: true\n", 1)'
+candmut echo-only 's = s.replace("          bash bin/check-artifacts.sh", "          echo bin/check-artifacts.sh", 1)'
+candmut step-removed 'i = s.index("'"$CS"'"); j = s.index("'"$CE"'", i) + 25; s = s[:i] + s[j:]'
+SG1='      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n'
+SG="$SG1"'        with:\n          go-version-file: go.mod\n'
+candmut second-setup-go 's = s.replace("'"$CS"'", "'"$SG$CS"'", 1)'
 
 # ===== AC11: listable shape =======================================================================
 f=bin/vendor-check.sh

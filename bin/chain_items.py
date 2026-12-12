@@ -1,14 +1,13 @@
-"""The Build and Rebuild subcommands of the chain verifier that deal with the files a stage produces (v0.3.0 rules 54, 58, 59;
-REQ-CHAIN-004-AC3, AC8, AC9; REQ-CHAIN-005-AC1, AC3):
+"""The subcommands of the chain verifier that deal with the files Build produces (v0.3.0 rules 54, 58, 59;
+REQ-CHAIN-004-AC3, AC8, AC9):
 
   bind             every file of a downloaded artifact directory is the product the verified Witness record holds for it
   items-apk        one native apk job's items fragment (the apk, its binary, the SBOM and the index digests)
-  items-merge      both fragments plus the images and archives become items.json (Rebuild's comparison) and digests.json (Sign's input)
-  rebuild-compare  Build's items.json against Rebuild's, item by item, bound to the hash Build's record holds for it
+  items-merge      both fragments plus the images and archives become items.json and digests.json (Sign's input)
   record-env       a Witness record holds no token variable and no token value
 
 None of them checks a signature: the `verify` or `stage-start` line that runs right before in the stage script does that. They are
-tested against the REAL code by the bind and rebuild test suites, and the layout of the items is documented in
+tested against the REAL code by the bind test suite, and the layout of the items is documented in
 the test harness (PROPOSED/UNVERIFIED; cache's apk tool and image assembly script fix the apk digest and the image digest).
 A refusal is `refused at <stage>: <cause>: <names>` on stderr and exit 1; a usage problem is `usage: ...` and exit 2.
 """
@@ -24,7 +23,8 @@ from chain_common import b64d, refuse, strict_json
 PRODUCT = "https://witness.dev/attestations/product/v0.1/file:"
 HERE = os.path.dirname(os.path.abspath(__file__))
 APK_TOOL = os.path.join(HERE, "..", "bin/apk-tool.py")
-ITEM_LIST = os.path.join(HERE, "..", ".github", "policy", "rebuild-items.json")     # the committed list of the 32 items
+# the committed list of the 32 items (the file's name is from the rebuild it served)
+ITEM_LIST = os.path.join(HERE, "..", ".github", "policy", "rebuild-items.json")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 ARCHES = {"x86_64": "amd64", "aarch64": "arm64"}            # the apk architecture name -> the image and archive name
 IMAGES = {"production": "standard", "fips": "fips"}         # image -> apk variant
@@ -38,7 +38,8 @@ TOKEN_NAMES = ("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "ACTIONS_ID_TOKEN_REQUEST_URL",
 # certificate, signature or timestamp is looked at, and both early protection against honest confusion and lookalikes: the security boundary is the Build Config URI
 # pin of check_identity (the calling workflow must be release.yml at the tag).
 SNAPSHOT_NAME = re.compile(r"snapshot-[a-z0-9_-]*")                    # exactly this is "a snapshot record"
-RELEASE_NAMES = {"build": ("apk", "build"), "rebuild": ("rapk", "rebuild"), "check": ("scanners", "acceptance", "runtime"), "release": ("release-verify", "release-publish")}      # the collection names a stage reads; other stages' records are not collections
+# the collection names a stage reads; other stages' records are not collections
+RELEASE_NAMES = {"build": ("apk", "build", "scanners"), "release": ("release-verify", "release-publish")}
 SNAPSHOT_VERSION_FILE = re.compile(r"fscache(-fips)?[-_]0\.0\.0[_-]")           # fscache-0.0.0_rc1-r0.apk, fscache_0.0.0-rc.1_linux_amd64.tar.gz; not 10.0.0 or 0.10.0
 
 
@@ -138,7 +139,7 @@ def hidden_paths(root):
 
 
 # ---- bind -------------------------------------------------------------------------------------------------------------------------
-BIND_STAGE = {"apk": "build", "rapk": "rebuild", "snapshot-apk": "build", "snapshot-rapk": "rebuild"}     # --step -> the stage whose record it is
+BIND_STAGE = {"apk": "build"}     # --step -> the stage whose record it is
 
 
 def cmd_bind(a):
@@ -393,93 +394,6 @@ def cmd_items_merge(a):
             json.dump(digests_of(items), f, sort_keys=True, separators=(",", ":"))
 
 
-# ---- rebuild-compare --------------------------------------------------------------------------------------------------------------
-def load_items(path, what):
-    try:
-        with open(path, "rb") as f:
-            raw = f.read()
-    except OSError:
-        usage("%s is not a readable file" % path)
-    try:
-        return raw, strict_json(raw)
-    except ValueError:
-        return raw, "format"        # not JSON, or a repeated key: a format refusal, decided after the verdict is written
-
-
-def status_of(name, expected, actual):
-    if name not in expected:
-        return "missing-expected"
-    if name not in actual:
-        return "missing-actual"
-    return "same" if expected[name] == actual[name] else "differs"
-
-
-def compare_problem(subjects, raw_expected, expected, actual, rows, both_ok):
-    """The first thing wrong with the comparison as `<cause>: <names>`, or None when every listed item is present and identical."""
-    hashes = product_hashes(subjects or []).get("items.json", [])
-    if subjects is None or hashes != [hashlib.sha256(raw_expected).hexdigest()]:
-        return "digest: items.json is not the file Build's record holds"
-    if not both_ok:
-        return "format: the items are not a JSON object with no repeated key"
-    bad = sorted({n for side in (expected, actual) for n, v in side.items() if not (isinstance(v, str) and DIGEST.fullmatch(v))})
-    if bad:
-        return "format: " + " ".join(bad)
-    for kind in ("unexpected", "missing-expected", "missing-actual", "differs"):
-        named = [r["name"] for r in rows if r["status"] == kind]
-        if named:
-            return "%s: %s" % ("missing" if kind.startswith("missing") else kind, " ".join(named))
-    return None
-
-
-def snapshot_verdict(rows, identical):
-    """witness-rebuild/snapshot-verdict.json (agreed with cache-3f, approved by the advisor): the two image index digests of both builds, and every item that is
-    not the same. The verdict is differs if ANY item differs (an SBOM alone is enough), a missing image digest is null."""
-    by_name = {r["name"]: r for r in rows}
-    images = []
-    for image in ("production", "fips"):
-        row = by_name.get("image-" + image, {})
-        images.append({"image": image, "build_digest": row.get("expected"), "rebuild_digest": row.get("actual"), "equal": row.get("status") == "same"})
-    return {"verdict": "identical" if identical else "differs", "images": images,
-            "items_differing": sorted(r["name"] for r in rows if r["status"] != "same")}
-
-
-def check_compare_record_name(name, snapshot):
-    """Build's record for rebuild-compare is named build; with --snapshot it is named snapshot-build and nothing else (REQ-CHAIN-005-AC7)."""
-    if snapshot:
-        if name != "snapshot-build":
-            refuse("rebuild", "step: %s" % (name,))
-        return
-    if isinstance(name, str) and SNAPSHOT_NAME.fullmatch(name):
-        refuse("rebuild", "snapshot record")
-    if name != "build":
-        refuse("rebuild", "collection name %r is not build (Build's record)" % (name,))
-
-
-def cmd_rebuild_compare(a):
-    name, subjects = read_collection(a.build_record)
-    check_compare_record_name(name, a.snapshot)
-    raw_expected, expected = load_items(a.expected, "--expected")
-    _, actual = load_items(a.actual, "--actual")
-    listed = committed_items()
-    both_ok = isinstance(expected, dict) and isinstance(actual, dict)
-    rows = []
-    if both_ok:
-        for item in sorted(set(listed) | set(expected) | set(actual)):
-            row = {"name": item, "expected": expected.get(item), "actual": actual.get(item), "status": status_of(item, expected, actual)}
-            if item not in listed:
-                row["status"] = "unexpected"
-            rows.append(row)
-    problem = compare_problem(subjects, raw_expected, expected, actual, rows, both_ok)
-    os.makedirs(os.path.dirname(os.path.abspath(a.out)), exist_ok=True)
-    verdict = snapshot_verdict(rows, problem is None) if a.snapshot else {"equal": problem is None, "items": rows}
-    with open(a.out, "w") as f:
-        json.dump(verdict, f, sort_keys=True, indent=1)
-        f.write("\n")
-    if problem:
-        refuse("rebuild", problem)
-    print("ok")
-
-
 # ---- record-env -------------------------------------------------------------------------------------------------------------------
 ENV_ATTESTOR = "https://witness.dev/attestations/environment/v0.1"
 
@@ -562,13 +476,8 @@ def add_parsers(sub):
     for name in ("images", "archives", "version", "archive", "items"):
         m.add_argument("--" + name, required=True)
     m.add_argument("--digests")
-    c = sub.add_parser("rebuild-compare")
-    for name in ("build-record", "expected", "actual", "out"):
-        c.add_argument("--" + name, required=True)
-    c.add_argument("--snapshot", action="store_true")
     e = sub.add_parser("record-env")
     e.add_argument("--record", required=True)
 
 
-COMMANDS = {"bind": cmd_bind, "items-apk": cmd_items_apk, "items-merge": cmd_items_merge, "rebuild-compare": cmd_rebuild_compare,
-            "record-env": cmd_record_env}
+COMMANDS = {"bind": cmd_bind, "items-apk": cmd_items_apk, "items-merge": cmd_items_merge, "record-env": cmd_record_env}

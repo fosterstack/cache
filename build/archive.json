@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "artifact": "ghcr.io/fosterstack/cache-archive@sha256:de44fcf4d3f91575afea3368f0deb68cf06b6491cb2ad36842285fff2d1a9807",
+ "artifact": "ghcr.io/fosterstack/cache-archive@sha256:2d003798110bd5678444b92114a1ac395af9c2b179eeef11bf2e82c2afbe06df",
  "files": [
   {
    "name": "aarch64/APKINDEX.tar.gz",
-   "sha256": "3b6664f782adffeb4652076e331a71959edc9561b4bd7141a77c4d8cb3080235"
+   "sha256": "499196e2e2b6ecc37a2139bdb05adca69da12a044eeedca0e3ae6f3b55af799a"
   },
   {
    "name": "aarch64/bubblewrap-0.13.1-r0.apk",
@@ -13,6 +13,10 @@
   {
    "name": "aarch64/bubblewrap-0.13.1-r1.apk",
    "sha256": "bef64aac2b8de74e59c394a899282e7f2c14904580502a8285d11af469fd569b"
+  },
+  {
+   "name": "aarch64/bubblewrap-0.13.1-r2.apk",
+   "sha256": "82d3b31b5dded5f1f8e2230f7b72ee37d85ac54ad5135acbfafc996b2e3eecdf"
   },
   {
    "name": "aarch64/busybox-1.38.0-r3.apk",
@@ -37,6 +41,10 @@
   {
    "name": "aarch64/ca-certificates-bundle-20261020-r1.apk",
    "sha256": "f3ca8f43057063936a502f55bd78a25639303331e01179519b077f531373ee9f"
+  },
+  {
+   "name": "aarch64/ca-certificates-bundle-20261118-r0.apk",
+   "sha256": "d129bda3abea78dcd7d7b3fa7bc9a1873539a6493a55eb58baea07d49e6a4ab5"
   },
   {
    "name": "aarch64/cyrus-sasl-heimdal-libs-2.1.28-r58.apk",
@@ -91,6 +99,10 @@
    "sha256": "5a260166caec59fcda61024599741a911c93bbebf90ab2017af4c33058597ce9"
   },
   {
+   "name": "aarch64/git-2.56.1-r4.apk",
+   "sha256": "181804985d1a70c154219e1050f1cd77f93c88fbf772a45e03953452501cf1de"
+  },
+  {
    "name": "aarch64/glibc-2.44-2.44-r13.apk",
    "sha256": "6865d26533f91cab47797f4485aa966d7d6937b8be9754045080d9230ef661dd"
   },
@@ -139,6 +151,10 @@
    "sha256": "013d479d3d3885c83edf9e2e2c08392d631c3a3f414be1c53764cefc8aff0608"
   },
   {
+   "name": "aarch64/glibc-2.44-2.44-r32.apk",
+   "sha256": "cb1e689461137600149e4c0527693ef0ea8ddc3f73c5fb93ca032643df925b80"
+  },
+  {
    "name": "aarch64/glibc-2.44-2.44-r8.apk",
    "sha256": "596770ccfb1da12b33f99ae32a6f8df2758f3f45b65f4a4dbc008b226831f755"
   },
@@ -157,6 +173,10 @@
   {
    "name": "aarch64/glibc-2.44-iconv-common-2.44-r31.apk",
    "sha256": "87234ec3c519773bd50aa3d3260e642195981e5db43de4da362962a8b604bc28"
+  },
+  {
+   "name": "aarch64/glibc-2.44-iconv-common-2.44-r32.apk",
+   "sha256": "33e2381f8fce063ca6cb53be03aa96a92ecf2dc396e5a1f303faf30fa0fed65c"
   },
   {
    "name": "aarch64/glibc-2.44-locale-posix-2.44-r13.apk",
@@ -205,6 +225,10 @@
   {
    "name": "aarch64/glibc-2.44-locale-posix-2.44-r31.apk",
    "sha256": "d868f545d6d8110fa4171d8ada0c7bf11029c80c6d4975776bc631e46ad14d30"
+  },
+  {
+   "name": "aarch64/glibc-2.44-locale-posix-2.44-r32.apk",
+   "sha256": "3c9e4206317d2a99aac145faad13d0a7f2c99515e0e8cdc4e70946bde62cdfcb"
   },
   {
    "name": "aarch64/glibc-2.44-locale-posix-2.44-r8.apk",
@@ -263,6 +287,10 @@
    "sha256": "3b6664f782adffeb4652076e331a71959edc9561b4bd7141a77c4d8cb3080235"
   },
   {
+   "name": "aarch64/index/APKINDEX-499196e2e2b6ecc37a2139bdb05adca69da12a044eeedca0e3ae6f3b55af799a.tar.gz",
+   "sha256": "499196e2e2b6ecc37a2139bdb05adca69da12a044eeedca0e3ae6f3b55af799a"
+  },
+  {
    "name": "aarch64/index/APKINDEX-4d5d417448765a726a1da3b6a308ef1ae6de82065aadb118a585b4230811b57b.tar.gz",
    "sha256": "4d5d417448765a726a1da3b6a308ef1ae6de82065aadb118a585b4230811b57b"
   },
@@ -277,6 +305,10 @@
   {
    "name": "aarch64/index/APKINDEX-8ba6bad2b572d5d1f8ac20384483f10db0042dc635b1c37f5a122122c5671488.tar.gz",
    "sha256": "8ba6bad2b572d5d1f8ac20384483f10db0042dc635b1c37f5a122122c5671488"
+  },
+  {
+   "name": "aarch64/index/APKINDEX-8cc1fef1699b838810932e0c22e66d4b14e24386c860bdb0c64cc8fa134611a7.tar.gz",
+   "sha256": "8cc1fef1699b838810932e0c22e66d4b14e24386c860bdb0c64cc8fa134611a7"
   },
   {
    "name": "aarch64/index/APKINDEX-bda4517180fc27a76467e183fb99fb41d134c335f66b17479d1457416ab7adb8.tar.gz",
@@ -305,6 +337,10 @@
   {
    "name": "aarch64/index/APKINDEX-ea74c9beef2b3fc2477c043d5a9ba18cca9bdfc1404e8a65671d3c64d5d7cc1f.tar.gz",
    "sha256": "ea74c9beef2b3fc2477c043d5a9ba18cca9bdfc1404e8a65671d3c64d5d7cc1f"
+  },
+  {
+   "name": "aarch64/index/APKINDEX-fd52fb332f66f02683eb6319316a5fee82f6dc6bf5606e6acb30404281e33b12.tar.gz",
+   "sha256": "fd52fb332f66f02683eb6319316a5fee82f6dc6bf5606e6acb30404281e33b12"
   },
   {
    "name": "aarch64/keyutils-libs-1.6.3-r40.apk",
@@ -385,6 +421,10 @@
   {
    "name": "aarch64/ld-linux-2.44-2.44-r31.apk",
    "sha256": "8e54db0379704e74e7b77deb806925c2d3f4b75cbb8972913e8f5f2b98c5fc35"
+  },
+  {
+   "name": "aarch64/ld-linux-2.44-2.44-r32.apk",
+   "sha256": "066f773b754d4fa806397b534ecef884250248e0d7c44db4729487e03384f4f0"
   },
   {
    "name": "aarch64/ld-linux-2.44-2.44-r8.apk",
@@ -539,6 +579,10 @@
    "sha256": "022c9f9abfac79eddef952129d1198cd1b3ed2ddbd34dc4d9e175bec544acc7a"
   },
   {
+   "name": "aarch64/libcrypt1-2.44-2.44-r32.apk",
+   "sha256": "cecc1248757981c9c2c750c61f27c84790dae17aee135c02e35e7b03af13a844"
+  },
+  {
    "name": "aarch64/libcrypt1-2.44-2.44-r8.apk",
    "sha256": "2b97c6d01bd90161ccd72f35c32cd6b34c2d08eeb5a1567f7b3157b7b7bbfe75"
   },
@@ -569,6 +613,14 @@
   {
    "name": "aarch64/libcurl-openssl4-8.23.0-r4.apk",
    "sha256": "a980ea281618bb1263eaee714ea7052c6ea9f6fb7b2f801edecc398865090682"
+  },
+  {
+   "name": "aarch64/libcurl-openssl4-8.23.0-r5.apk",
+   "sha256": "e2b066ede352de6748ddd91364c04226816982ece2014c41bed2a00cc468976c"
+  },
+  {
+   "name": "aarch64/libcurl-openssl4-8.24.0-r0.apk",
+   "sha256": "b285eaad85311bf1e671c0ca044618c810d2cd48bb99b3dfab30fb3c34f04336"
   },
   {
    "name": "aarch64/libexpat1-2.10.0-r1.apk",
@@ -631,6 +683,10 @@
    "sha256": "8afe15f85cb334a50b2bf6650d5fb1c41e70137c39d78821098e6cfd880b7341"
   },
   {
+   "name": "aarch64/libldap-2.7-2.7.2-r2.apk",
+   "sha256": "140a4c4c73d58b90a7e16fad839dde4a8f6bf9d98ba1c427d40cbb0be1f5a502"
+  },
+  {
    "name": "aarch64/libnghttp2-14-1.70.0-r5.apk",
    "sha256": "d0ebbc3852de729da57ec5874416b1426bb834aeb26bc2a8edc99df259f6b97b"
   },
@@ -683,12 +739,20 @@
    "sha256": "3ef2a79c9f80b6b4828081d32eedfb745e692ea3ad2bec9a212e16d04a4d62d2"
   },
   {
+   "name": "aarch64/libselinux-3.12-r0.apk",
+   "sha256": "e3b8ab29ffa88bd99aaf41f077fae8d0b3de375d4cb1137abd460ad0a0d6c7ec"
+  },
+  {
    "name": "aarch64/libsepol-3.11-r3.apk",
    "sha256": "d44df089fbd2260bba1ecc62e6cff0fa7f22382a86718fdb3f79e0f9086a92ae"
   },
   {
    "name": "aarch64/libsepol-3.11-r4.apk",
    "sha256": "36d015d5666bb06aaac1fabf30a643ecd17678d3e0e7ad0d87c1dbf3b09705a3"
+  },
+  {
+   "name": "aarch64/libsepol-3.12-r0.apk",
+   "sha256": "066cec38c6f93bb2b7fa32e04dda0eaf1417519687350634ad070c98a8a728db"
   },
   {
    "name": "aarch64/libunistring-1.4.2-r3.apk",
@@ -743,6 +807,10 @@
    "sha256": "1003165dccdb40bc9424f25fd89600f27ace3eae56bfd35d02bf49f804efc57c"
   },
   {
+   "name": "aarch64/linux-pam-1.7.4-r0.apk",
+   "sha256": "a8d0a760dcc645243f48f04df86e605b7cf7cd87636ab1a93ae949a880fbb039"
+  },
+  {
    "name": "aarch64/lmdb-0.9.35-r3.apk",
    "sha256": "432f63f05d411d4439ec3cef2353c0d5a41500fd817fed7f4da6a3fa9492ca0b"
   },
@@ -779,6 +847,10 @@
    "sha256": "22ad4e6f1a909fb2cab9bbff0060176f4f9d4d31e6e095c248d222b31424539a"
   },
   {
+   "name": "aarch64/ncurses-6.6.20261205-r0.apk",
+   "sha256": "6a6383d9f8ef82887092adc7d8fc4ef4a0468aefed5da9bd9002fbe7a67420c0"
+  },
+  {
    "name": "aarch64/ncurses-terminfo-base-6.6.20260926-r0.apk",
    "sha256": "6f997824b8e74044ad691c1983ec6efea4a08d383f1c1d2496c626009a21b7cc"
   },
@@ -805,6 +877,10 @@
   {
    "name": "aarch64/ncurses-terminfo-base-6.6.20261121-r0.apk",
    "sha256": "630c1de2da893c644b67d9cec58805c2d516f5a515211a760151c40cc8e230d2"
+  },
+  {
+   "name": "aarch64/ncurses-terminfo-base-6.6.20261205-r0.apk",
+   "sha256": "ae91503bdad7943b161e119f34ad50caeaa63e3d854417e28c0559c1773a06f6"
   },
   {
    "name": "aarch64/nghttp3-1.18.0-r1.apk",
@@ -847,6 +923,18 @@
    "sha256": "8a509f24f834724ea1927d5a37cd6e8fba5d7c98d0ea8fdea7689b27852e05fc"
   },
   {
+   "name": "aarch64/openssl-4.0-libcrypto-4.0.4-r0.apk",
+   "sha256": "b88db2d6781d7910c06e5f326607b23add34ba26078a79c63f4241a0410b3642"
+  },
+  {
+   "name": "aarch64/openssl-4.0-libcrypto-4.0.4-r1.apk",
+   "sha256": "e371eadf844bcfca6e3b9ef6afe9e753661f9c41ef04f95752a80ffb204c3d73"
+  },
+  {
+   "name": "aarch64/openssl-4.0-libcrypto-4.0.4-r2.apk",
+   "sha256": "44ac1af2a94ce8d1c1175a37fa212be9b83cdeac93fa66ead4f12a1743e624af"
+  },
+  {
    "name": "aarch64/openssl-4.0-libssl-4.0.3-r5.apk",
    "sha256": "ef4b3673bfb271b1683d52726f63901cd34b8fedb4cbd7f65fe42350dcf6a954"
   },
@@ -863,6 +951,18 @@
    "sha256": "0dd48c2a58466c6787d0df2ff2254623c8f470faa6d986975a4c123ef04c6a9c"
   },
   {
+   "name": "aarch64/openssl-4.0-libssl-4.0.4-r0.apk",
+   "sha256": "bb183cc600fcade1f6a9fb4d8b18e7634774c076cd46eb9553a0028aba5db39c"
+  },
+  {
+   "name": "aarch64/openssl-4.0-libssl-4.0.4-r1.apk",
+   "sha256": "b9a5dd064d059e624857741b4585bb23518bde6d704da3475d1069423879ddf3"
+  },
+  {
+   "name": "aarch64/openssl-4.0-libssl-4.0.4-r2.apk",
+   "sha256": "3cd228e59cd6b42c8e48131b80b2b930f88b749ae6173ce31212f30f362453c1"
+  },
+  {
    "name": "aarch64/openssl-provider-legacy-allowed-4.0.3-r0.apk",
    "sha256": "90e13f6f037bce4a7f303ef0533d0e215c2828661e14ddbc67c64361d00f3b15"
   },
@@ -877,6 +977,10 @@
   {
    "name": "aarch64/openssl-provider-legacy-allowed-4.1.0-r1.apk",
    "sha256": "93a715d39ebdf956b8ca59b465f2ff0a737b7fa8ca26ce34133f1a96e23b6367"
+  },
+  {
+   "name": "aarch64/openssl-provider-legacy-allowed-4.1.1-r0.apk",
+   "sha256": "d1771b429c795f3eb23d7671cb97c46721cc298c9e7c8470c0570e32eca9f01d"
   },
   {
    "name": "aarch64/readline-8.3-r3.apk",
@@ -901,6 +1005,10 @@
   {
    "name": "aarch64/sqlite-libs-3.54.1-r1.apk",
    "sha256": "ab907fd27bb8d92f84d2d891f0422a3dddf0b087d3f485052fc8f002da790c8f"
+  },
+  {
+   "name": "aarch64/sqlite-libs-3.55.0-r0.apk",
+   "sha256": "1fb860ad5ecab9212a8ea07a76222d240f7c09b790f21c4f57f6bae8fa3c00f1"
   },
   {
    "name": "aarch64/tzdata-2026e-r0.apk",
@@ -931,6 +1039,10 @@
    "sha256": "c0952e61400170d6e9925d70be7d3c5161b266ac942818a992f71d94078c8571"
   },
   {
+   "name": "aarch64/wolfi-openssl-cbom-1-r0.apk",
+   "sha256": "f8c708bf850c0ee90f6c4a3e72af35d80ad2620c358c202d4fc6635859907f30"
+  },
+  {
    "name": "aarch64/zlib-1.3.2.1_rc20260917-r0.apk",
    "sha256": "df6608a8fdb51af911941670c4c50988f42edb443860f3812eb19551d7fa2d47"
   },
@@ -945,6 +1057,10 @@
   {
    "name": "aarch64/zlib-1.4-r0.apk",
    "sha256": "cad25b56bcebf6cf589bef9d1149d8f29a72ebc9f23f7fe3b86f195c83d7d95e"
+  },
+  {
+   "name": "aarch64/zlib-1.4-r1.apk",
+   "sha256": "b6bd83aed59cbef50f550b48b9eb4be9de8069f9f8a018aeb33efcf8d0ae883e"
   },
   {
    "name": "go/go1.27.2.linux-amd64.tar.gz",
@@ -971,16 +1087,28 @@
    "sha256": "3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92"
   },
   {
+   "name": "go/go1.27.5.linux-amd64.tar.gz",
+   "sha256": "174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91"
+  },
+  {
+   "name": "go/go1.27.5.linux-arm64.tar.gz",
+   "sha256": "6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb"
+  },
+  {
    "name": "keys/wolfi-signing.rsa.pub",
    "sha256": "f0031424cf46f7db780ce63a45f0fd6aa6f85f601e6bb3b7a91fe3d4d5b7d2cc"
   },
   {
    "name": "x86_64/APKINDEX.tar.gz",
-   "sha256": "dc06ce1d8f5b128cd2ba57b0f823e9ca578cfa8caa26d92d230e923517ed20da"
+   "sha256": "5404ae943532247c1f79987102b3d84f9917a13c6c3e2714ffeb02c36bd5f6d5"
   },
   {
    "name": "x86_64/agetty-2.42.4-r3.apk",
    "sha256": "55ddf4e4902b8217568555d6c9f531fa5ccc82a2be6c638ad32869685dff2a54"
+  },
+  {
+   "name": "x86_64/agetty-2.42.4-r4.apk",
+   "sha256": "f43887a2f7543701d6511bab81c1d0788f7092fcae120e5ecd1db7c317ed61a0"
   },
   {
    "name": "x86_64/attr-2.6.0-r6.apk",
@@ -993,6 +1121,10 @@
   {
    "name": "x86_64/bubblewrap-0.13.1-r1.apk",
    "sha256": "0fb7ed38fde30238a2e3de10b1573e4fd605b183a46d6a5664b2906d9abf025a"
+  },
+  {
+   "name": "x86_64/bubblewrap-0.13.1-r2.apk",
+   "sha256": "418b810519a2f562a83a00e5e380ad92040c92cbcd69fc50a72865dc26a1768c"
   },
   {
    "name": "x86_64/busybox-1.38.0-r3.apk",
@@ -1011,6 +1143,10 @@
    "sha256": "e5e8f6cf1d2ad9d1014c24d0ac676ece0cbde373eb15616aa6854f9d1e50a2c3"
   },
   {
+   "name": "x86_64/ca-certificates-20261118-r0.apk",
+   "sha256": "6f8b361877a069e91deff9f56b0160fa9439e4066f6b4bfc5bef25895d7a5363"
+  },
+  {
    "name": "x86_64/ca-certificates-bundle-20260909-r2.apk",
    "sha256": "aa18190f42bd94e0a1cf4a4c44aa464ee95229a340fc5e851956e8ac0f906d77"
   },
@@ -1027,6 +1163,10 @@
    "sha256": "6d73f3949c5f9b417e9314784b8ebc0501c9ea6bf6265d668ba588825603899d"
   },
   {
+   "name": "x86_64/ca-certificates-bundle-20261118-r0.apk",
+   "sha256": "9f80b04ce76b30f83b890ed1d45700eaf1c236e046dddcee7df9d4d17806d7da"
+  },
+  {
    "name": "x86_64/cryptsetup-2.8.8-r4.apk",
    "sha256": "97de3f5f4cbc80a28e8799f357aa935619698d5a24896bd4dc502a083f1df6b5"
   },
@@ -1037,6 +1177,10 @@
   {
    "name": "x86_64/curl-8.23.0-r4.apk",
    "sha256": "302038da6672d50a7612585ed825019438a4fd98028921903788e7879906342a"
+  },
+  {
+   "name": "x86_64/curl-8.23.0-r5.apk",
+   "sha256": "be581cfbb135ceeed1434e7fb5b17b441ffff3f95e5063de4d77dda8ae9ec9b2"
   },
   {
    "name": "x86_64/cyrus-sasl-heimdal-libs-2.1.28-r58.apk",
@@ -1059,12 +1203,24 @@
    "sha256": "9e46c402a18627c85e837ad64ad640d9f657ad9440b409a6218d1e30d815b396"
   },
   {
+   "name": "x86_64/dbus-1.16.4-r2.apk",
+   "sha256": "361187a9ffda6559738893e520116db4a99c5e771dde687ae3919442ec5e2d0a"
+  },
+  {
    "name": "x86_64/dbus-libs-1.16.4-r0.apk",
    "sha256": "05a82a50ec1679560cd959bb22a3006d616eaad0d7dcd95124f9c0b3bc396656"
   },
   {
+   "name": "x86_64/dbus-libs-1.16.4-r2.apk",
+   "sha256": "8904ac78ea734f341a4b8b81fb824e29dfc7904c7985312d39fd4ba6e7b74fd7"
+  },
+  {
    "name": "x86_64/device-mapper-libs-2.03.44-r2.apk",
    "sha256": "ea5338462bfa23baf1cac712ad0720103822188aa9da03eea5a84223fe4ab57f"
+  },
+  {
+   "name": "x86_64/device-mapper-libs-2.03.44-r3.apk",
+   "sha256": "904a1de08d8e41ecf6a28f40666e75250105367349e41343ee14478c4c71c272"
   },
   {
    "name": "x86_64/e2fsprogs-libs-1.47.4-r6.apk",
@@ -1073,6 +1229,10 @@
   {
    "name": "x86_64/fstrim-2.42.4-r3.apk",
    "sha256": "335d4fd91085683ee003501ccfe7ce8f73c1ef85b955ae45973fde6e9425c31b"
+  },
+  {
+   "name": "x86_64/fstrim-2.42.4-r4.apk",
+   "sha256": "11573d8125e7248e0e126d7b8bf0f2f2cec7f9770a4be991be6dd6b73a6bed96"
   },
   {
    "name": "x86_64/gdbm-1.26-r10.apk",
@@ -1117,6 +1277,10 @@
   {
    "name": "x86_64/git-2.56.1-r3.apk",
    "sha256": "6b1b88d81c2b9043e289f04f1c76bac9cac29f305e3d5725e901ebc930e963cc"
+  },
+  {
+   "name": "x86_64/git-2.56.1-r4.apk",
+   "sha256": "3624eb2dad4661c81803c12a053ad7f8fdca1ae9ecf87a3248bc04603125c285"
   },
   {
    "name": "x86_64/glib-2.90.1-r2.apk",
@@ -1179,6 +1343,10 @@
    "sha256": "3390030a66c79859dea16e7f1dd2d3e9b396615a52840bc01e6838658747b31f"
   },
   {
+   "name": "x86_64/glibc-2.44-2.44-r32.apk",
+   "sha256": "5e7baf27670f73151b621c203a3e2ff1c0839d41dc3df4d70fec7565c412be70"
+  },
+  {
    "name": "x86_64/glibc-2.44-2.44-r8.apk",
    "sha256": "e38603061dbeea4a647b2d46d454c954e8af89a495f9b2c07b51b590995a7da0"
   },
@@ -1197,6 +1365,10 @@
   {
    "name": "x86_64/glibc-2.44-iconv-common-2.44-r31.apk",
    "sha256": "b6ca2e6f1880b6d46106337f902af595f6db6f2dd608de025899c7ad67d3f071"
+  },
+  {
+   "name": "x86_64/glibc-2.44-iconv-common-2.44-r32.apk",
+   "sha256": "9ab324b0d09783775ced1b2708813e950e631b4d829f7fd8d913521baa877375"
   },
   {
    "name": "x86_64/glibc-2.44-locale-posix-2.44-r13.apk",
@@ -1247,6 +1419,10 @@
    "sha256": "e3630f103ce10fd4d5780f40bf07702fa1f2f6266fe1fd2684eb906286f7fd43"
   },
   {
+   "name": "x86_64/glibc-2.44-locale-posix-2.44-r32.apk",
+   "sha256": "9760fe394e7167ecff2913930aa93942d9b22dc1b723338ef4f1c27a44eba5ec"
+  },
+  {
    "name": "x86_64/glibc-2.44-locale-posix-2.44-r8.apk",
    "sha256": "fb171f1e6f2ab314b5964e5b1ba5dbabf42ace912744e02c206f7d4bff32b284"
   },
@@ -1285,6 +1461,10 @@
   {
    "name": "x86_64/gnutls-3.8.14-r1.apk",
    "sha256": "8460b022d0c4a3e1ec9bedc6115e0769c2b17e511ef51ad8136fe8d6a7b21d32"
+  },
+  {
+   "name": "x86_64/gnutls-3.8.14-r2.apk",
+   "sha256": "d3fded857b6144e97efc02e20ccebd2ad154eefed5e9ca52002e42000b2ff741"
   },
   {
    "name": "x86_64/heimdal-libs-7.8.0-r53.apk",
@@ -1327,6 +1507,14 @@
    "sha256": "4f6e11427ca301977079c324903b8239014ec1ca7a982613a878304e790154ba"
   },
   {
+   "name": "x86_64/index/APKINDEX-5404ae943532247c1f79987102b3d84f9917a13c6c3e2714ffeb02c36bd5f6d5.tar.gz",
+   "sha256": "5404ae943532247c1f79987102b3d84f9917a13c6c3e2714ffeb02c36bd5f6d5"
+  },
+  {
+   "name": "x86_64/index/APKINDEX-7cc39c65816d02657e04efad3f5e752aab9aacd639c9cd409aa5a146fcc8d999.tar.gz",
+   "sha256": "7cc39c65816d02657e04efad3f5e752aab9aacd639c9cd409aa5a146fcc8d999"
+  },
+  {
    "name": "x86_64/index/APKINDEX-8101986a163bddd8ba2c67f21d282f3b5bc5430acef8b302bab30e769a3c6c8c.tar.gz",
    "sha256": "8101986a163bddd8ba2c67f21d282f3b5bc5430acef8b302bab30e769a3c6c8c"
   },
@@ -1337,6 +1525,10 @@
   {
    "name": "x86_64/index/APKINDEX-9b27ab69add838665af44c9aa304a0dd910af90f2cd9e191e52e0b585a3ce2fd.tar.gz",
    "sha256": "9b27ab69add838665af44c9aa304a0dd910af90f2cd9e191e52e0b585a3ce2fd"
+  },
+  {
+   "name": "x86_64/index/APKINDEX-9ec45776bb467a789f185b1e7d290d22fa425bfff4a31faf63c7c4da892fae3c.tar.gz",
+   "sha256": "9ec45776bb467a789f185b1e7d290d22fa425bfff4a31faf63c7c4da892fae3c"
   },
   {
    "name": "x86_64/index/APKINDEX-ad73c988fc2040e191d4e9a88df311318932f996cf6d875635f6b6de05e1fe90.tar.gz",
@@ -1393,6 +1585,10 @@
   {
    "name": "x86_64/json-c-0.19-r3.apk",
    "sha256": "7842a40ef23b4a00529c436c6bda0d7896ebb8f5f0131b29545bdfac4afbf1f6"
+  },
+  {
+   "name": "x86_64/json-c-0.19-r4.apk",
+   "sha256": "be710ac83b1e4aed0b299d87e8dfa2532714591c150f1c1d30a606c5a1c35db7"
   },
   {
    "name": "x86_64/kbd-2.10.0-r5.apk",
@@ -1495,6 +1691,10 @@
    "sha256": "90424d90739387dd43075459c61872a80540430af91345fa32c39fcaa037d594"
   },
   {
+   "name": "x86_64/ld-linux-2.44-2.44-r32.apk",
+   "sha256": "3dda101e1bc6cfda6e54455f778a52776fe78edb9665ceed6e709f302e9a7915"
+  },
+  {
    "name": "x86_64/ld-linux-2.44-2.44-r8.apk",
    "sha256": "e0c7e3b457c86a7d672a339a166ee13959356ac8a5b19ab4af5a771fee6c699f"
   },
@@ -1523,8 +1723,16 @@
    "sha256": "a7545fb2c486108d596c2a15b18a328e4a6877332af8714adee7a51d7e546466"
   },
   {
+   "name": "x86_64/libaudit-4.2.2-r1.apk",
+   "sha256": "a6e93c20a552129ff9d6b17d16b284a9a70494073dac9d29b9560ea340bc60aa"
+  },
+  {
    "name": "x86_64/libblkid-2.42.4-r3.apk",
    "sha256": "01b69aff3bddb4532b4474e7a1143a7638b5d6d3abf97ddd41ff434e98c03c6c"
+  },
+  {
+   "name": "x86_64/libblkid-2.42.4-r4.apk",
+   "sha256": "19e060bd4b682f3ed2f1b6e80116f52de5a25c5ee6b0d654b14ca46349bf4996"
   },
   {
    "name": "x86_64/libbpf-1.8.0-r1.apk",
@@ -1619,6 +1827,10 @@
    "sha256": "ee0163b468cdb333c4d791111fd193b574acdc8127fbe2acd91754da741024ec"
   },
   {
+   "name": "x86_64/libcap-ng-1.0-r0.apk",
+   "sha256": "91b8c03eeda0ae8b16dca97c6d0c0f4a842f892b5d7bfcb8ed8bec4622c62019"
+  },
+  {
    "name": "x86_64/libcom_err-1.47.4-r2.apk",
    "sha256": "23ca8006254dad6eaee4feb1b29f12d042f6214ea95c7fad9865d1c7c24ac1f9"
   },
@@ -1683,6 +1895,10 @@
    "sha256": "3a8d165cd809c1fdd66d95455a8cd8506b4f42e5fe13106fe089a31cca547851"
   },
   {
+   "name": "x86_64/libcrypt1-2.44-2.44-r32.apk",
+   "sha256": "860797e69393ebd37ddbcdeb713f0df789925bb08254934e934838ad5324d717"
+  },
+  {
    "name": "x86_64/libcrypt1-2.44-2.44-r8.apk",
    "sha256": "553ebdf51c301926dcb62e43396a550a5bfa8f7f5ce0544d59efc91356149695"
   },
@@ -1715,6 +1931,14 @@
    "sha256": "ea0011dae1e48f6e3380a7bc2b5d1357597497d4147ac59d1852412ddf76ade2"
   },
   {
+   "name": "x86_64/libcurl-openssl4-8.23.0-r5.apk",
+   "sha256": "2ad6c471520edfdc545bb64a7129cca8b3d4cae20b00727884d84850bf0bc350"
+  },
+  {
+   "name": "x86_64/libcurl-openssl4-8.24.0-r0.apk",
+   "sha256": "319f9dccfe0425dce677cb5bf5f78939d15d0211dfaa6f6c08af4804e5304575"
+  },
+  {
    "name": "x86_64/libelf-0.197-r1.apk",
    "sha256": "3eaa961789f6d096bd18a9d19b8fcfe748638598f522e3d7158e107e7d05391b"
   },
@@ -1735,12 +1959,20 @@
    "sha256": "683139a027ab87c173115e336dda2eabc0fcf6020da978ca114fc7c1e4e317ea"
   },
   {
+   "name": "x86_64/libfdisk-2.42.4-r4.apk",
+   "sha256": "bc32929c59137587491032b3e2337485e523a47b9a04f3c6b61975b22ff7248d"
+  },
+  {
    "name": "x86_64/libffi-3.8.1-r0.apk",
    "sha256": "ffb7085afac6adc11e379770c2acaabcf94474784afe0a4cd89300e02ec3c920"
   },
   {
    "name": "x86_64/libffi-3.8.2-r0.apk",
    "sha256": "24b76cedb922407fd838d6f3a05fc25eb4fc13e06a9822693c2d5085860c91b9"
+  },
+  {
+   "name": "x86_64/libffi-3.8.3-r0.apk",
+   "sha256": "4ad562ba5b9dbcd7b4305a0a38283004d4ab82d6c6b1d9691c13c835793b7b60"
   },
   {
    "name": "x86_64/libgcc-16.2.0-r1.apk",
@@ -1795,6 +2027,10 @@
    "sha256": "2c141cc36f2beb9a6fe6d2b3bf880c5437c6453e50ef353a0c67a705b45d9b9e"
   },
   {
+   "name": "x86_64/libldap-2.7-2.7.2-r2.apk",
+   "sha256": "3ef58b9556f0a843a0388b921ca9605c8e089d88c0f0387f1459a39351cfa3d9"
+  },
+  {
    "name": "x86_64/liblz4-1-1.11.1-r0.apk",
    "sha256": "8029c1c66060790d7ea71d0e60338797cdd1262ed116d46583902c95c5168af9"
   },
@@ -1805,6 +2041,10 @@
   {
    "name": "x86_64/libmount-2.42.4-r3.apk",
    "sha256": "d0825e3604e68666d96ae207944528dad0a0acc658b0e1d64685fc1810605dca"
+  },
+  {
+   "name": "x86_64/libmount-2.42.4-r4.apk",
+   "sha256": "63a7a756ceecd039fa37bc6f384cf41077500b82d4664075388366ca5cc335c3"
   },
   {
    "name": "x86_64/libnftnl-1.3.2-r4.apk",
@@ -1867,6 +2107,10 @@
    "sha256": "474598864e61d4ef76b9ccd7e2a5a72211335b1f5dc0e67ef15057d6f2b2c1f0"
   },
   {
+   "name": "x86_64/libselinux-3.12-r0.apk",
+   "sha256": "2265d5d9c860c70e448eba83e0af7408929378115c4e40df8ece4470e0b26822"
+  },
+  {
    "name": "x86_64/libsepol-3.11-r3.apk",
    "sha256": "c26adbc3db13e06f5d9850269a72acc3c53e077411634faf2a84ae7cd18685b0"
   },
@@ -1875,12 +2119,24 @@
    "sha256": "d1d993520c98545ed314bd3de6bf76313aa75b59ffd03e866bcdce3f18735f32"
   },
   {
+   "name": "x86_64/libsepol-3.12-r0.apk",
+   "sha256": "b83be1e3d7b2672078c12b98717478650cee3ee9e47ef6468c4b0a99ea9106ce"
+  },
+  {
    "name": "x86_64/libslirp-4.9.7-r3.apk",
    "sha256": "331fe2b10262eb9054bc27d9ea5728557503144ea5b05bb8f92b0df13c05ca1f"
   },
   {
+   "name": "x86_64/libslirp-4.9.8-r0.apk",
+   "sha256": "da9285e47f699c16fde2c35faf1a7c985321719ebe599b54565de117d9a21296"
+  },
+  {
    "name": "x86_64/libsmartcols-2.42.4-r3.apk",
    "sha256": "32226f749bf7a586e57153c13fe51b8b4a061ef9c6764afe8f9f4e225b046e51"
+  },
+  {
+   "name": "x86_64/libsmartcols-2.42.4-r4.apk",
+   "sha256": "9a4ac0e0925ac4ae253a322db1edb4175480325326618a15aadfdc992f4c6072"
   },
   {
    "name": "x86_64/libssh-0.12.2-r4.apk",
@@ -1895,12 +2151,24 @@
    "sha256": "cff3f4564a22272a41104a42d59f478b1c298755c717f4745bc645d547077d4e"
   },
   {
+   "name": "x86_64/libsystemd-262.2-r3.apk",
+   "sha256": "2986467779f9d8f6c0726a841e81c5fda9e85a1e69eb65aa004968431448799c"
+  },
+  {
    "name": "x86_64/libsystemd-compression-libs-262.2-r2.apk",
    "sha256": "7e4863a93331316a77ac1af69ae2767a55dd965b6e6870f481e149140f4cc241"
   },
   {
+   "name": "x86_64/libsystemd-compression-libs-262.2-r3.apk",
+   "sha256": "a35cc935c8191924dd8ff579d681ff905baaf633c3090282725c673f511e4756"
+  },
+  {
    "name": "x86_64/libsystemd-shared-262.2-r2.apk",
    "sha256": "1db18e5d2839a5e913923f4a84b523417b2f272777db4acae68bdaa33dc32757"
+  },
+  {
+   "name": "x86_64/libsystemd-shared-262.2-r3.apk",
+   "sha256": "b349a22258d4442c4525077aef65b6e12040acecaa1b4d32b1e9f285a11d9b4f"
   },
   {
    "name": "x86_64/libtasn1-4.21.0-r10.apk",
@@ -1933,6 +2201,10 @@
   {
    "name": "x86_64/libuuid-2.42.4-r3.apk",
    "sha256": "2b1a0908bb9f934d7ac9aff1ef3ac390896b3a3e134c77379a4f5a7648a5fade"
+  },
+  {
+   "name": "x86_64/libuuid-2.42.4-r4.apk",
+   "sha256": "56e5fcabcfcfc837a1abd3ab4ed4de6bf95c663244b91720640de2ac9933a06f"
   },
   {
    "name": "x86_64/libverto-0.3.2-r11.apk",
@@ -1979,6 +2251,10 @@
    "sha256": "a74fd8d5a408f997abe0ffa9ebf03c40599fc36ceaf40f9351a3b5873176d452"
   },
   {
+   "name": "x86_64/linux-pam-1.7.4-r0.apk",
+   "sha256": "64a41ba7e2a0d6a6a2eab901e418c1eadc12651813f5149709d50f2908b8923b"
+  },
+  {
    "name": "x86_64/linux-virt-6.18.64-r0.apk",
    "sha256": "cdcff66a46c4c512accff5c569efa2ae44e6006d97286c0dd44775ea1d54901b"
   },
@@ -2001,6 +2277,10 @@
   {
    "name": "x86_64/mount-2.42.4-r3.apk",
    "sha256": "ecfdc463f9c9c99648dc0dd78636a551331b1d20b686456347f2af42f9b1ec8e"
+  },
+  {
+   "name": "x86_64/mount-2.42.4-r4.apk",
+   "sha256": "95689a61c4ee09c8e231e978da9bfd930c1a5f68c560ff35d7c7d948228cb080"
   },
   {
    "name": "x86_64/ncurses-6.6.20260926-r0.apk",
@@ -2031,6 +2311,10 @@
    "sha256": "ba9e16c229f11ec094860a017943581d9a5640c5eecdbc1de3e81dba591a5bc3"
   },
   {
+   "name": "x86_64/ncurses-6.6.20261205-r0.apk",
+   "sha256": "465b5968626c08ad2146f64448deb5774b7dcdd3747f7ebc1a50832a559dc904"
+  },
+  {
    "name": "x86_64/ncurses-terminfo-base-6.6.20260926-r0.apk",
    "sha256": "c919467024005ce07c442d5fffc4d1789f5cca7afb8d78d091f928b6226c43d9"
   },
@@ -2057,6 +2341,10 @@
   {
    "name": "x86_64/ncurses-terminfo-base-6.6.20261121-r0.apk",
    "sha256": "321ecca4bc8150b0b87d5f55c5b2dc42971bf9f29a61c7912b64237b7d14b3ea"
+  },
+  {
+   "name": "x86_64/ncurses-terminfo-base-6.6.20261205-r0.apk",
+   "sha256": "3fc7777dbcf3468d19e13911ca8289376e733adfe9b3a7574348fc00ed930f98"
   },
   {
    "name": "x86_64/nettle-3.10.2-r2.apk",
@@ -2089,6 +2377,10 @@
   {
    "name": "x86_64/nsenter-2.42.4-r3.apk",
    "sha256": "f1785a771e302b4ae4276c26a8095ec22a6ef6821ba044758a03f366b7b0a75f"
+  },
+  {
+   "name": "x86_64/nsenter-2.42.4-r4.apk",
+   "sha256": "ceaf092b30424d957bb2bfaaa7523b18d79362d401aa8cf86419b2a1cbac0dec"
   },
   {
    "name": "x86_64/numactl-2.0.19-r7.apk",
@@ -2131,6 +2423,18 @@
    "sha256": "d10eb0f17414cf586f7681baa3a15b942e09e3cf570f5de2a6799650671e067c"
   },
   {
+   "name": "x86_64/openssl-4.0-libcrypto-4.0.4-r0.apk",
+   "sha256": "d4d0f7abdd5856c6d91b1fa8d2c662748c352af30b86d5f83128be470bf75710"
+  },
+  {
+   "name": "x86_64/openssl-4.0-libcrypto-4.0.4-r1.apk",
+   "sha256": "422989cc0a9c761175f9733d01d57b2183e2824c4a8c366b6c591dfc04c5d6dd"
+  },
+  {
+   "name": "x86_64/openssl-4.0-libcrypto-4.0.4-r2.apk",
+   "sha256": "a4c18bd5dafe6c4ac6bb2ef338b2945800da3a6c92122130204c259e2ce94b5f"
+  },
+  {
    "name": "x86_64/openssl-4.0-libssl-4.0.3-r5.apk",
    "sha256": "a4cced48135d5750cbc0238c8c7341ea8927ab33b5c657558b63cf3bc8214015"
   },
@@ -2147,6 +2451,18 @@
    "sha256": "47d1e6276be28279a15e45882ce4262330ef7a80d8f0294b89ba47330fc01c7b"
   },
   {
+   "name": "x86_64/openssl-4.0-libssl-4.0.4-r0.apk",
+   "sha256": "e124b713a4718d77ae9716c182837bb105bf96360c0e62222fd1284599bbc7ab"
+  },
+  {
+   "name": "x86_64/openssl-4.0-libssl-4.0.4-r1.apk",
+   "sha256": "be631ef5b5d2af678b9bfd21a1bd6650ca776afa7c693adfc4ea35f0016568cb"
+  },
+  {
+   "name": "x86_64/openssl-4.0-libssl-4.0.4-r2.apk",
+   "sha256": "c96f197a30278aa24b6c03ee11c09439e96046d09039ae653e93ecbdd5bc6df5"
+  },
+  {
    "name": "x86_64/openssl-provider-legacy-allowed-4.0.3-r0.apk",
    "sha256": "d74ddfea4eb70a147279e80ef91e56569d319796edf31d29615ce9251d860982"
   },
@@ -2161,6 +2477,10 @@
   {
    "name": "x86_64/openssl-provider-legacy-allowed-4.1.0-r1.apk",
    "sha256": "31a08aac592d1d2f1a847dcc0c06345423d9e793d399da15cff06b03fa1bd66a"
+  },
+  {
+   "name": "x86_64/openssl-provider-legacy-allowed-4.1.1-r0.apk",
+   "sha256": "c9571518ee9967317509ea673aeb4d7107c3fe47244837b604a88fad42cb0e89"
   },
   {
    "name": "x86_64/p11-kit-0.26.6-r0.apk",
@@ -2255,8 +2575,16 @@
    "sha256": "e4f602ec12e670f5baa7edbbfba162ca7f447fca3470bf44e56ed09650592f65"
   },
   {
+   "name": "x86_64/runuser-2.42.4-r4.apk",
+   "sha256": "d12343a93e70c9f219965d1d39adef4af0bbf2796243426f8634fca949bc6db1"
+  },
+  {
    "name": "x86_64/setarch-2.42.4-r3.apk",
    "sha256": "e7363cc5427839afee2116aad380bc4d40b7d77de3eaee327e68b269d3ec798a"
+  },
+  {
+   "name": "x86_64/setarch-2.42.4-r4.apk",
+   "sha256": "86e6425b3c31f2849aa5b3f23b18602fc8706bc140ec90d76d3431c98eebc491"
   },
   {
    "name": "x86_64/sqlite-libs-3.53.4-r2.apk",
@@ -2275,28 +2603,56 @@
    "sha256": "1806fd2216e2b999a9f70bce7fb947978c01a11951c8ed2bc1762341e057e32f"
   },
   {
+   "name": "x86_64/sqlite-libs-3.55.0-r0.apk",
+   "sha256": "85ca4d50b085b857b3aa7329624c728ce8b4d46d8c97c60486c1175b1d9713d5"
+  },
+  {
    "name": "x86_64/systemd-262.2-r2.apk",
    "sha256": "0a32e1cb1d6317eba5eac70c278c890ad941a352e0d7aa71d86f6d7d129a572a"
+  },
+  {
+   "name": "x86_64/systemd-262.2-r3.apk",
+   "sha256": "abed8f2f4606e64bad1a1e2f49d63285b28f1dd658097a5caec1e16d26e48b97"
   },
   {
    "name": "x86_64/systemd-boot-262.2-r2.apk",
    "sha256": "600fcfea2fed8399cb9184a99f99cded56b1db85509fa3348793dbb66c919008"
   },
   {
+   "name": "x86_64/systemd-boot-262.2-r3.apk",
+   "sha256": "05734b60c731a42a8f54c6aa2afc4e1e99b7782374e5f802e0a1dd0bd81136d2"
+  },
+  {
    "name": "x86_64/systemd-default-network-262.2-r2.apk",
    "sha256": "b08d86395c863d9ebaa130cac68363165415635ec3463f89642327f15c3d7810"
+  },
+  {
+   "name": "x86_64/systemd-default-network-262.2-r3.apk",
+   "sha256": "ae5c13e92c3b97e7c53677a9a0a5f8b4faceebb81cd39fca31a6137d05f49180"
   },
   {
    "name": "x86_64/systemd-init-262.2-r2.apk",
    "sha256": "ce1c07cf1c100fc389836ba6ce932f5d240d9c156d7f995a91909b8b9a711a75"
   },
   {
+   "name": "x86_64/systemd-init-262.2-r3.apk",
+   "sha256": "2a968b65503d984c438be10d431ce2dcad7fea4a2dbca949b844ab5863045b31"
+  },
+  {
    "name": "x86_64/systemd-systemctl-262.2-r2.apk",
    "sha256": "ccb93c4962c06cc4565e9a048fbc2f5b9a2555250d64f2703bf23d0f2314158e"
   },
   {
+   "name": "x86_64/systemd-systemctl-262.2-r3.apk",
+   "sha256": "0f27fdce183e6f3d529475c9000114b0c3095cb2f8218719c80ffa2c9f72b346"
+  },
+  {
    "name": "x86_64/systemd-timesyncd-262.2-r2.apk",
    "sha256": "0dfc1e7deaf99adffe27deaadadf63c7a76da173624ab44fa53d02c3f66f5336"
+  },
+  {
+   "name": "x86_64/systemd-timesyncd-262.2-r3.apk",
+   "sha256": "1830c4f3a7bad482d0ca745534d9a3e4cf7e954657c212f2aae1c9a0544e747d"
   },
   {
    "name": "x86_64/tzdata-2026e-r0.apk",
@@ -2315,24 +2671,48 @@
    "sha256": "bc65b47384ff96f18fdc279cb4564caf89d126d532d315d8354f33fdc0a384ff"
   },
   {
+   "name": "x86_64/udev-262.2-r3.apk",
+   "sha256": "1fd1a7cc0295ee1d2ef6f847b447851f2ade57198fb151f9080e0fb530f8e2cf"
+  },
+  {
    "name": "x86_64/umount-2.42.4-r3.apk",
    "sha256": "52f080f3f5c884924febf737ac77d615aa9b998e19e81c765ad8a08593e393ea"
+  },
+  {
+   "name": "x86_64/umount-2.42.4-r4.apk",
+   "sha256": "e3145bae78acae334fdfaccd9bb1a1f18c6c1521a4bb1137cd8031cf40fe37ed"
   },
   {
    "name": "x86_64/util-linux-2.42.4-r3.apk",
    "sha256": "0f706be2840cdee1051feb6df41c371115d9f6d1eae43657be8d95987fc82962"
   },
   {
+   "name": "x86_64/util-linux-2.42.4-r4.apk",
+   "sha256": "3b70fc42efe7ed1126455fa341ced3a87553476e4c9ac92a67e9321b071d91c6"
+  },
+  {
    "name": "x86_64/util-linux-login-2.42.4-r3.apk",
    "sha256": "120c88ed629bc4096d83e7d9275b1972f588b3ac8e65f697ea8f4bff32a3f8a6"
+  },
+  {
+   "name": "x86_64/util-linux-login-2.42.4-r4.apk",
+   "sha256": "dddac4110ce02f8c71cfc841cc5731028d1de8be12fb3be118cf40aef80c8947"
   },
   {
    "name": "x86_64/util-linux-misc-2.42.4-r3.apk",
    "sha256": "33896102bc6bb979d83c62cbd931bf4cab5e449cee0b9b50f8d0179b29b31b56"
   },
   {
+   "name": "x86_64/util-linux-misc-2.42.4-r4.apk",
+   "sha256": "3ede843470a98d2114a06af5e6c21a81897fb6d09705a4333470a2a7fe23db1b"
+  },
+  {
    "name": "x86_64/util-linux-su-2.42.4-r3.apk",
    "sha256": "3cb137a9d8768ae365c06e075675a48165aa7d9582715f3d8b24dab4a22247e6"
+  },
+  {
+   "name": "x86_64/util-linux-su-2.42.4-r4.apk",
+   "sha256": "3a712542d8ba12ccfe2e6618b48206b86fbf554af5a83811d8433b5f075be6c6"
   },
   {
    "name": "x86_64/wget-1.25.0-r20.apk",
@@ -2351,6 +2731,10 @@
    "sha256": "fd26a08c81e3aa25b95540ef12e1418e5d60efaa561ceee378e840eb52d980f6"
   },
   {
+   "name": "x86_64/wolfi-openssl-cbom-1-r0.apk",
+   "sha256": "805282ad70818669ca05f67ba12b3cde880025a940e6b3a07c43cfd20092c172"
+  },
+  {
    "name": "x86_64/xfsprogs-7.3.0-r1.apk",
    "sha256": "da1ea391044038248709868482a3f03dcdbedebe49bdb073d3dcdcf147335d7c"
   },
@@ -2361,6 +2745,10 @@
   {
    "name": "x86_64/xz-5.8.4-r2.apk",
    "sha256": "265b4074852554fc6a29925591dc4a1075432fc74031363ba586ed35df537f01"
+  },
+  {
+   "name": "x86_64/xz-5.8.5-r0.apk",
+   "sha256": "7ae9672ae2caa32d598d34dfa637b0bb8ba90f0bb699ccf967c27ba396ba5e07"
   },
   {
    "name": "x86_64/zlib-1.3.2.1_rc20260917-r0.apk",
@@ -2377,6 +2765,10 @@
   {
    "name": "x86_64/zlib-1.4-r0.apk",
    "sha256": "5bd161e20936b8d0e0ce9152ff53da656227ca32447ceb2e13ee7f4d779e6e9d"
+  },
+  {
+   "name": "x86_64/zlib-1.4-r1.apk",
+   "sha256": "92bbadcb9a65f2a959209bb6369ed17a9619db787152a01e15a43add04f351fd"
   },
   {
    "name": "x86_64/zstd-1.5.7-r15.apk",

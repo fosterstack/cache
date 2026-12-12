@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 sut="$here/acceptance-k8s-manifests.py"
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/docs"
-PH=ghcr.io/fosterstack/cache:X.Y.Z
+PH=ghcr.io/fosterstack/cache:vX.Y.Z
 CAND=cand:local
 pass=0; fail=0
 # doc <deployment yaml line(s)> <service yaml line(s)>: the four documented headings, each with one yaml block

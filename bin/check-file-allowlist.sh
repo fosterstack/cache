@@ -22,7 +22,7 @@ ALLOW_PATTERNS=(
   '^go\.(mod|sum)$'
 
   # Repo-root documentation and policy.
-  '^(README|SECURITY|CONTRIBUTING)\.md$'
+  '^(README|SECURITY|CONTRIBUTING|CHANGELOG)\.md$'
   '^LICENSE$'
 
   # Published documentation, plus the Grafana dashboard operators import.
@@ -61,10 +61,7 @@ ALLOW_PATTERNS=(
   # The suite guard (REQ-TEST-001): the guard and its test.
   '^bin/suite-guard(-test)?\.sh$'
 
-  # The runner of one suite of the suites matrix (ci.yml, job suites) and its test.
-  '^bin/run-ci-suite(\.py|-test\.sh)$'
-  '^bin/(chain-signing-trust|ci-suites-matrix|persona-uat-file|release-workflow-wiring)-test\.sh$'
-  '^test-evidence/dependabot-reviewer/[A-Za-z0-9._-]+\.json$'
+  '^bin/(chain-signing-trust|persona-uat-file)-test\.sh$'
   '^docs/quality/[A-Za-z0-9._-]+\.md$'
   '^docs/quality/releases/[A-Za-z0-9._-]+\.md$'
   '^tools/requirements/[A-Za-z0-9._-]+\.go$'
@@ -74,74 +71,49 @@ ALLOW_PATTERNS=(
   '^\.githooks/pre-commit$'
   '^bin/check-file-allowlist\.sh$'
   '^bin/check-file-allowlist-test\.sh$'
-  # The audit record (REQ-REL-012): the writer, its request/prepare/judge steps and their test.
-  '^bin/audit-record(\.py|-(judge|prepare|request|test)\.sh)$'
   '^bin/vex-forms\.py$'
   '^bin/vex-forms-test\.sh$'
   '^bin/vex-index\.py$'
   '^bin/vex-index-test\.sh$'
   '^bin/release-layout\.py$'
   '^bin/fips-image-posture\.py$'
-  '^bin/branch-sweep\.py$'
-  '^bin/branch_sweep_test\.py$'
-  '^bin/branch-sweep-test\.sh$'
-  '^bin/scan-no-workflow-call-test\.sh$'
-  '^bin/job-isolation-test\.sh$'
-  '^bin/local-prune\.sh$'
-  '^\.github/branch-keep\.json$'
   '^bin/check-version-literals\.sh$'
   '^bin/coverage-gate\.sh$'
-  '^bin/check-workflow-permissions\.py$'
   '^bin/rescan-statement\.py$'
   '^bin/rescan-statement-test\.sh$'
-  '^bin/rescan-current-only-test\.sh$'
+  '^bin/version-script-test\.sh$'
   '^bin/analyze-egress-trace\.py$'
   '^bin/analyze-egress-trace-test\.sh$'
   '^bin/install-scanner\.sh$'
   '^bin/install-scanner-test\.sh$'
-  '^bin/dependabot-reviewer\.py$'
-  '^bin/dependabot-reviewer-version\.sh$'
-  '^bin/dependabot-reviewer-test\.sh$'
-  '^bin/dependabot-screen\.sh$'
-  '^bin/dependency-lanes-test\.sh$'
+  '^bin/dependabot-gone-test\.sh$'
   '^bin/panel\.py$'
-  '^bin/scout-selfcheck\.py$'
   '^bin/acceptance-maven-413-test\.sh$'
   '^bin/acceptance-gradle-test\.sh$'
+  '^bin/acceptance-scripts-test\.sh$'
   '^bin/acceptance-k8s-manifests-test\.sh$'
   '^bin/panel-test\.sh$'
-  '^bin/panel-wiring-test\.sh$'
   '^bin/persona-uat(-agent|-provider)?\.py$'
-  '^bin/persona-uat(-wiring|-agent|-decrypt)?-test\.sh$'
+  '^bin/persona-uat(-agent|-decrypt)?-test\.sh$'
   '^bin/persona-uat-decrypt\.sh$'
   '^bin/persona-uat-recipient\.pem$'
   '^bin/persona-uat-tools\.json$'
   '^bin/persona-uat-requirements\.txt$'
-  '^\.github/agent/supply-chain/pin-(inventory|age-check|audit)\.py$'
-  '^\.github/supply-chain-exceptions\.json$'
-  '^bin/workflow-consolidation-test\.sh$'
-  '^bin/go-freshness-wiring-test\.sh$'
+  '^bin/agent-credential-wiring-test\.sh$'
   '^bin/pull-request-checks-test\.sh$'
-  '^bin/dependabot-reviewer-gather-test\.sh$'
   '^bin/inspector-gate\.py$'
   '^bin/inspector-gate-test\.sh$'
-  '^bin/inspector-reuse\.py$'
+  '^bin/inspector-validate\.py$'
   '^bin/inspector-reuse-test\.sh$'
   '^bin/vex-guide-test\.sh$'
-  '^bin/vex-live-test\.py$'
-  '^bin/vex-live-run\.sh$'
-  '^bin/vex-live-test-test\.sh$'
   '^bin/grype-scan\.sh$'
   '^bin/vex-both-scanners-test\.sh$'
   '^bin/vex-scope-test\.sh$'
-  '^bin/go-bump-open-pr\.sh$'
-  # The v0.3.0 release chain, Sign boundary (PR 1): the verifier, its tests, the hostile dry-run step and the signer table the
-  # tests share; the Sigstore PUBLIC trust material the release policy pins (exact names: a private key never matches); results/
-  # holds the dry run's per-attempt rows (.gitkeep only, the rows come from the run)
+  # The v0.3.0 release chain, Sign boundary (PR 1): the verifier, its tests and the signer table the
+  # tests share; the Sigstore PUBLIC trust material the release policy pins (exact names: a private key never matches)
   '^bin/chain-verify\.py$'
-  '^bin/chain_(common|hostile)\.py$'
-  '^bin/chain-hostile-step\.sh$'
-  '^bin/chain-(verify|hostile|records|sign-wiring|manifest|rekor-key|trust-files|no-keyless-tag)-test\.sh$'
+  '^bin/chain_common\.py$'
+  '^bin/chain-(verify|records|sign-wiring|manifest|rekor-key|trust-files|no-keyless-tag)-test\.sh$'
   '^bin/chain-test-signers\.(py|json)$'
   '^\.github/policy/cosign-signing-config\.json$'
   '^\.github/policy/rekor\.pub$'
@@ -149,106 +121,53 @@ ALLOW_PATTERNS=(
   '^\.github/policy/release-key-root\.pub$'
   '^\.github/policy/release-key-manifest\.sig$'
   '^test-evidence/witness-real/(build|apk|scanners)-collection\.real\.txt$'
-  '^results/\.gitkeep$'
   # The v0.3.0 release chain, Build and Rebuild (PR 2): the Witness wrapper, the per-job stage scripts and their snapshot variants, the version
   # script, the items and archive helpers, and the
   # suites with their two test helpers
   '^bin/witnessed\.sh$'
   '^bin/install-scanner-test-lib\.sh$'
-  '^bin/witnessed-local\.sh$'
   '^bin/witness-sign-staged\.sh$'
   '^bin/witness-kms-test\.sh$'
-  '^bin/rebuild-records-digests\.sh$'
-  '^bin/build-stage-(apk|assemble|rebuild-apk|snapshot-apk|snapshot-rebuild-apk|refuse-mode)\.sh$'
-  '^bin/build-(archives|version-check)\.py$'
-  '^bin/release-version(-test)?\.sh$'
-  '^bin/build-version-check-test\.sh$'
+  '^bin/build-archives\.py$'
   '^bin/chain_items\.py$'
-  '^bin/chain-(sign-wiring|check-scripts)-fixtures\.txt$'
-  '^bin/chain-(bind|build-wiring|install-witness|pull-request-checks|rebuild|snapshot)-test\.sh$'
+  '^bin/chain-check-scripts-fixtures\.txt$'
+  '^bin/chain-(bind|build-wiring|install-witness|pull-request-checks)-test\.sh$'
   '^bin/chain-(test-(harness|shape)|known-red)\.py$'
   '^test-evidence/known-red\.json$'
   # The v0.3.0 release chain, Check (PR 3): the check scripts and their two helpers, the shared acceptance suites (and the two helpers of the Kubernetes
   # suite), and the Check suites with their shape judge
   '^bin/loopback-get\.sh$'
   '^bin/loopback-get-test\.sh$'
-  '^bin/check-(scan|fips|artifacts|acceptance|guide|phase)\.sh$'
-  '^bin/(un)?pack-govulncheck\.sh$'
-  '^bin/check-records-digests\.sh$'
+  '^bin/check-(scan|fips|artifacts|acceptance|guide)\.sh$'
   '^bin/check-(guide-plan|osv-db|image-platforms|bind|osv-vex)\.py$'
   '^bin/guide-judge-test\.sh$'
   '^bin/guide_plan_judge\.py$'
   '^bin/acceptance-(gradle|gradle-capped|maven|maven-capped|egress|k8s|serve)\.sh$'
   '^bin/acceptance-k8s-(manifests|smoke)\.py$'
-  '^bin/chain-check-(scripts|wiring)-test\.sh$'
-  '^bin/chain-check-shape\.py$'
+  '^bin/chain-check-scripts-test\.sh$'
   # Check's source scan of the product module (ruling G, Oct 12): the script, and the committed tool module whose go.sum pins govulncheck (tools/govulncheck).
   '^bin/check-govulncheck\.py$'
   '^tools/govulncheck/go\.(mod|sum)$'
   # The rc-proof marker helper (REQ-CHAIN-001-AC6): the one definition of the chain-file set.
   '^bin/chain-bytes-sha\.py$'
-  # The marker-only pull request gate (REQ-CHAIN-001-AC6, slice 4b-6): the script and its suite.
-  '^bin/marker-(pr-gate\.py|gate-test\.sh)$'
   # Release (PR 4): the six Witness-step scripts and the post-publish planner, the crane pin test, and the Release wiring and script tests with their judge.
-  '^bin/release-(verify|apks|compare|publish|sign|signatures|stage|assets|postverify)\.sh$'
-  '^bin/release-(postverify|metadata|layout|compare|gate)\.py$'
-  '^bin/chain-(install-crane|release-scripts|release-wiring|release-metadata|tag-grammar)-test\.sh$'
-  '^bin/chain-release-shape\.py$'
+  '^bin/release-(verify|apks|publish|sign|signatures|stage|assets)\.sh$'
+  '^bin/release-(tag-verify|candidate-compare|merge|merge-hotfix|tag)(-test)?\.sh$'
+  '^bin/release-verify-test-lib\.sh$'
+  '^bin/release-merge-fake-gh\.sh$'
+  '^VERSION$'
+  '^\.github/policy/release_tag_signer$'
+  '^bin/release-(metadata|layout|gate)\.py$'
+  '^bin/chain-(install-crane|release-scripts|release-metadata|tag-grammar)-test\.sh$'
   '^bin/release-sign-verify\.sh$'
   '^bin/release-referrer-verify-test\.sh$'
-  # The auditor implementation now lands (Round 8): sealed command scripts, the
-  # shared library, and their parser unit tests, plus the parser-test runner.
-  '^\.github/agent/bin/auditor-[a-z0-9-]+\.py$'
-  '^\.github/agent/bin/check-action-pins\.py$'
-  # The review gate in the merge queue (REQ-DEP-005-AC3): the judge of a queue's temporary branch
-  # (its test is under tests/).
-  '^\.github/agent/bin/queue-gate-judge\.sh$'
-  '^\.github/agent/bin/auditorlib/[A-Za-z0-9._-]+\.py$'
-  # the published OpenVEX schema the writer validates against (production data, beside its code)
-  '^\.github/agent/bin/auditorlib/openvex-schema\.json$'
-  '^\.github/agent/bin/tests/[A-Za-z0-9._-]+\.py$'
-  # REQ-AUD-18 AC1: the auditor's suites (matrix, mutants, parser runner, govulncheck fixture
-  # materializer) and its requirements matrix live under .github/agent/ with the code.
+  # The one Python test left under .github/agent/bin (the Gradle wrapper pins, REQ-SUP-001), and the suites under .github/agent/tests.
+  '^\.github/agent/bin/tests/test_pin_plain_forms\.py$'
   '^\.github/agent/tests/[A-Za-z0-9._-]+\.(sh|py)$'
-  # REQ-SUP-001: recorded publisher signatures (public Sigstore data: certificates, signatures, log entries) for the pin-age tests; JSON files in this one folder.
-  '^\.github/agent/tests/fixtures/image-publishers/[A-Za-z0-9._-]+\.json$'
-  # REQ-AUD-18 AC2: the hash-pinned coverage tool and the reasoned exclusion ranges.
-  '^\.github/agent/coverage-requirements\.txt$'
-  # the report lint's hash-pinned, test-only renderer (GitHub's cmark-gfm)
-  '^\.github/agent/test-requirements\.txt$'
-  '^\.github/agent/coverage-exclusions\.txt$'
-  '^\.github/agent/docs/[A-Za-z0-9._-]+\.md$'
-  # The model's versioned standing instructions (REQ-AUD-16 AC2): public, names no vendor or
-  # model, changed only through reviewed PRs. Loaded by auditor-adjudicator-client.py.
-  '^\.github/agent/prompts/[A-Za-z0-9._-]+\.md$'
-  # The production known-defect log the auditor reads (Round 11): trusted
-  # dispositions authored only through the audit-lane PR review; starts empty.
-  '^\.github/agent/known-defect-log\.json$'
-  # The hash-pinned adjudicator SDK requirements (anthropic + transitive tree), installed
-  # with --require-hashes on real/schedule runs; bumped by the pip ecosystem in dependabot.yml.
-  '^\.github/agent/adjudicator-requirements\.txt$'
-  # pip itself, pinned and hash-checked for CI (REQ-SUP-001-AC13); one requirement, bumped by the pip
-  # ecosystem in dependabot.yml.
-  '^\.github/agent/pip-requirements\.txt$'
 
-  # Daily CVE auditor — matrix-first TEST FIXTURES backing
-  # docs/cve-auditor-matrix.md and tests/auditor-matrix-test.sh (both under .github/agent/): real
-  # captured scanner output, native-schema samples, and canned test doubles
-  # (no secrets, no private-side content).
-  '^\.github/agent/fixtures/README\.md$'
+  # Test inputs under .github/agent/fixtures: recorded advisory JSON, and the tiny Go modules that produced the real
+  # govulncheck fixtures.
   '^\.github/agent/fixtures/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.json$'
-  # Test doubles and the test-owned YAML reader (Python); the tiny Go modules that
-  # produced the real govulncheck fixtures. All test inputs, never auditor code.
-  '^\.github/agent/fixtures/adjudicator/[A-Za-z0-9._-]+\.py$'
-  '^\.github/agent/fixtures/testlib/[A-Za-z0-9._-]+\.py$'
-  # Vendored pure-Python PyYAML (with its LICENSE) — the test-owned YAML reader.
-  '^\.github/agent/fixtures/testlib/pyyaml/[A-Za-z0-9._-]+\.py$'
-  '^\.github/agent/fixtures/testlib/pyyaml/LICENSE$'
-  '^\.github/agent/fixtures/testlib/workflows/[A-Za-z0-9._-]+\.ya?ml$'
-  # the scanner panel's seat probe: one committed synthetic evidence bundle (no real finding or data)
-  '^\.github/agent/fixtures/panel/probe-bundle\.txt$'
-  # The reviewers' adversarial stand-ins, checked in as mutation-harness inputs.
-  '^\.github/agent/fixtures/mutants/[A-Za-z0-9._-]+\.py$'
   # The fixture modules are stored ENTIRELY as .fixture files — go.mod.fixture / go.sum.fixture
   # AND the sources as *.go.fixture — and materialized into a throwaway temp module at test time
   # (.github/agent/tests/govulncheck-fixtures-test.sh). Storing go.mod/go.sum would re-index the deliberate
@@ -294,11 +213,6 @@ ALLOW_PATTERNS=(
   # The host tools (REQ-REFRESH-001-AC35): the data file naming the packages the Build jobs run on the runner, and the lock of their resolution.
   '^build/host-tools\.yaml$'
   '^build/locks/host-tools\.lock$'
-  # The VM build inputs (REQ-REFRESH-001-AC39 to AC41): the two package lists, their locks,
-  # the kernel lock and the kernel package key.
-  '^build/vm-(host|guest)\.yaml$'
-  '^build/locks/vm-(host|guest|kernel)\.lock$'
-  '^build/vm-keys/kernel-key-6165ee59\.rsa\.pub$'
   # The archive's pinned keyring digest and package-index record (build/locks/archive-keys.sha256, archive-index.sha256).
   '^build/locks/archive-keys\.sha256$'
   '^build/locks/archive-index\.sha256$'
@@ -311,16 +225,19 @@ ALLOW_PATTERNS=(
   '^build/keys/assembly\.rsa(\.pub)?$'
   '^build/keys/release\.rsa\.pub$'
   # Build-chain scripts: build-apk, assemble-image, apko-lock, install-build-tools, release-sign-apks,
-  # sealed-proof, lock-proof, refresh-inputs (.sh); apk-tool, gen-recipes, go-module-sbom, refresh-inputs (.py).
-  '^bin/(build-apk|assemble-image|apko-lock|install-build-tools|release-sign-apks|sealed-proof|lock-proof|refresh-inputs)\.sh$'
+  # sealed-proof, lock-proof (.sh); apk-tool, gen-recipes, go-module-sbom (.py).
+  '^bin/(build-apk|assemble-image|apko-lock|install-build-tools|release-sign-apks|sealed-proof|lock-proof)\.sh$'
+  # The daily Wolfi refresh scripts and the hotfix helper its workflow calls (.github/scripts/).
+  '^\.github/scripts/(refresh|create-hotfix)\.sh$'
+  '^\.github/scripts/refresh\.py$'
   # The wrapper that hands the release role and its token file to a release step as AWS variables.
   '^bin/with-aws-token\.sh$'
-  '^bin/(apk-tool|gen-recipes|go-module-sbom|install-host-bwrap|refresh-inputs)\.py$'
+  '^bin/(apk-tool|gen-recipes|go-module-sbom|install-host-bwrap)\.py$'
   # The shared test library and the split build-chain tests.
   '^bin/melange-apko-lib\.sh$'
-  '^bin/(build-helpers|refresh-inputs|build-apk|assemble-image|archive)-test\.sh$'
+  '^bin/(build-helpers|refresh|create-hotfix|build-apk|assemble-image|archive)-test\.sh$'
   # OCI digest and network-probe tools.
-  '^bin/(oci-digest|net-probe)\.py$'
+  '^bin/(oci-digest|net-probe|apko-lock-check)\.py$'
   # The sandbox wall probe of the dry run (sandboxed-build rules 3, 5, 6): the probe, its offline test and its six test-only recipe templates.
   '^bin/chain-sandbox-probe\.sh$'
   '^bin/build-sandbox-hostile-test\.sh$'
@@ -329,9 +246,10 @@ ALLOW_PATTERNS=(
   # of bin/build-apk.sh, and the closed rule-23 variable list as data.
   '^bin/build-apk-helper\.py$'
   '^build/sealed-env\.json$'
+  '^build/network-errors\.txt$'
   # Archive scripts: push, pull (.sh) and verify (.py).
   '^bin/archive-(push|pull)\.sh$'
-  '^bin/archive-verify\.py$'
+  '^bin/archive\.py$'
   # Secret-scanning configuration (paths-ignore for the committed non-secret assembly key).
   # NOTE: only the PATH is gated here, not the file's content. The PR that adds .github/secret_scanning.yml must pin
   # its content (an exact-content test) and add it to the guarded list.
@@ -350,15 +268,11 @@ ALLOW_PATTERNS=(
   # The release key page (docs/verify-key.md) is judged by bin/verify-key-page-test.sh, REQ-CHAIN-008.
   '^bin/verify-key-page-test\.sh$'
   '^bin/layout-archive(-test)?\.sh$'
-  # The suite that judges the full suite's wiring, REQ-CI-001.
-  '^bin/full-suite-wiring-test\.sh$'
   # REQ-REL-009: CI cuts a patch tag and the one release KMS key signs it: the tag signer, the tag jobs judge and their tests
   '^bin/tag-sign\.py$'
   '^bin/tag-sign-(prepare|kms|test)\.sh$'
-  '^bin/patch-decide\.py$'
-  '^bin/patch-decide-test\.sh$'
+  '^bin/tag-notes\.py$'
   '^bin/chain-tag-jobs-(judge\.py|test\.sh)$'
-  '^bin/patch-tag-texts-test\.sh$'
 
   # The real Gradle project the benchmark builds against.
   '^bench/gradle-sample/gradlew(\.bat)?$'
@@ -375,113 +289,6 @@ ALLOW_PATTERNS=(
   '^build/keys/retired/[0-9]{4}-[0-9]{2}-[0-9]{2}/release\.rsa\.pub$'
 )
 
-# Daily CVE auditor SUPPRESSION OUTPUTS — the .auditor/accepted-items.json inventory the
-# release-authorization gate reads (REQ-AUD-11), and the other .auditor files below. These are generated, never
-# hand-authored, and delivered ONLY through the auditor's own PR lane
-# (auditor/<date>-<sha> branches; see _deliver_suppression_pr in
-# .github/agent/bin/auditor-run.py). They must be allowed to LIVE on main so
-# the next scan suppresses and the release gate can read the inventory — but
-# their INTRODUCTION/CHANGE is scoped to the auditor/ branch prefix, so an
-# ordinary feature PR cannot add or edit a suppression to slip past a scanner.
-# The scoping is enforced by the head branch of the change: a pull_request from
-# a non-auditor branch that touches these paths is blocked; the auditor lane and
-# the merged state on main are allowed. (VEX itself already lives in .vex/ above,
-# published for anyone auditing an artifact; it is the only suppression a scanner reads.)
-SUPPRESSION_PATTERNS=(
-  '^\.auditor/accepted-items\.json$'
-  # REQ-AUD-16: the generated knowledge document (AC3) and the model's merge-gated proposals
-  # (AC4), carried in the auditor's own suppression PR. Like the inventory, they are generated,
-  # delivered only through the auditor lane, and reviewed before merge.
-  '^\.auditor/knowledge\.md$'
-  '^\.auditor/proposals/[A-Za-z0-9._-]+\.json$'
-  # the scanner panel's memory of its judgments, debates, scores and primary seat (rules 9, 13, 14), delivered only
-  # through the auditor lane's auditor/panel branch
-  '^\.auditor/panel-state\.json$'
-)
-# Resolve the branch under check: the PR HEAD (source) branch on pull_request,
-# else the pushed ref, else the local branch (pre-commit hook). Empty resolves
-# to a non-auditor branch, i.e. suppression paths stay blocked by default.
-# GITHUB_HEAD_REF is only the head branch NAME, and a fork can name its branch anything, so:
-#   pull_request event (GITHUB_HEAD_REF set): the auditor lane only if the branch is auditor/* AND the
-#     head repository is this repository (GITHUB_HEAD_REPO == GITHUB_REPOSITORY; either missing =>
-#     not the same repo, fail closed). A PR head named `main` is never special.
-#   otherwise (push, or the pre-commit hook): auditor/* or main by the pushed ref / local branch.
-_suppression_free=1
-if [ -n "${GITHUB_HEAD_REF:-}" ]; then
-  case "$GITHUB_HEAD_REF" in
-    auditor/*)
-      if [ -n "${GITHUB_REPOSITORY:-}" ] && [ "${GITHUB_HEAD_REPO:-}" = "$GITHUB_REPOSITORY" ]; then
-        _suppression_free=0
-      fi ;;
-  esac
-else
-  _branch="${GITHUB_REF_NAME:-}"
-  [ -n "$_branch" ] || _branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || true)"
-  case "$_branch" in
-    auditor/*|main) _suppression_free=0 ;;
-  esac
-fi
-if [ "$_suppression_free" -eq 0 ]; then
-  ALLOW_PATTERNS+=("${SUPPRESSION_PATTERNS[@]}")
-fi
-
-# Any other branch (feature PRs, bots, the pre-commit hook on a local branch) may CONTAIN a
-# suppression file but may not ADD or CHANGE one: a suppression path passes only if it exists at the
-# merge base with the base branch and is identical there (content and mode, via the index, which is
-# what a commit would record and what CI's checkout equals). Base = $GITHUB_BASE_REF, else main.
-# Anything that cannot be resolved (missing ref, shallow clone, no merge base) is NOT allowed.
-_base_name="${GITHUB_BASE_REF:-main}"
-_merge_base=""      # resolved lazily, once, only if a suppression path shows up
-_merge_base_tried=0
-_merge_base_err=""
-# ALLOWLIST_HEAD_REV=<full hex commit sha>: judge that commit instead of the checkout (HEAD and the index);
-# for a caller that only has the change as git objects. Set but not a resolvable commit => not allowed.
-_rev="${ALLOWLIST_HEAD_REV:-}"
-_head_rev=HEAD
-_resolve_merge_base() {
-  _merge_base_tried=1
-  if [ -n "$_rev" ]; then
-    if ! [[ "$_rev" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || ! git rev-parse --verify --quiet "$_rev^{commit}" >/dev/null 2>&1; then
-      _merge_base_err="ALLOWLIST_HEAD_REV is not a commit here"; return 1
-    fi
-    _head_rev="$_rev"
-  fi
-  if ! [[ "$_base_name" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ ]] || [[ "$_base_name" == *..* ]]; then
-    _merge_base_err="base ref name '$_base_name' is not usable"; return 1
-  fi
-  local ref="refs/remotes/origin/$_base_name"
-  if ! git rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1; then
-    _merge_base_err="base ref origin/$_base_name does not exist here (shallow or partial fetch?)"; return 1
-  fi
-  # --all: a criss-cross history has several merge bases and the file must be unchanged against EVERY one
-  if ! _merge_base="$(git merge-base --all "$_head_rev" "$ref" 2>/dev/null)" || [ -z "$_merge_base" ]; then
-    _merge_base=""; _merge_base_err="no merge base between $_head_rev and origin/$_base_name (shallow clone?)"; return 1
-  fi
-}
-# 0 only when $1 is present at the merge base and the index holds identical content and mode.
-_suppression_unchanged() {
-  [ "$_merge_base_tried" -eq 1 ] || _resolve_merge_base || true
-  [ -n "$_merge_base" ] || return 1
-  local mb
-  if [ -n "$_rev" ]; then
-    git cat-file -e "$_rev:$1" 2>/dev/null || return 1
-  else
-    git ls-files --error-unmatch -- "$1" >/dev/null 2>&1 || return 1
-  fi
-  while IFS= read -r mb; do
-    [ -n "$mb" ] || continue
-    git cat-file -e "$mb:$1" 2>/dev/null || return 1
-    if [ -n "$_rev" ]; then
-      git diff --quiet "$mb" "$_rev" -- "$1" 2>/dev/null || return 1
-    else
-      git diff --cached --quiet "$mb" -- "$1" 2>/dev/null || return 1
-    fi
-  done <<< "$_merge_base"
-  return 0
-}
-
-# the script's own git pathspecs are literal paths, never globs or magic
-export GIT_LITERAL_PATHSPECS=1
 
 # ALLOWLIST_NUL=1: the list on stdin is NUL-delimited (git ls-tree -z), so a path with a newline is one path
 _delim=$'\n'
@@ -497,14 +304,6 @@ while IFS= read -r -d "$_delim" path || [ -n "$path" ]; do
       break
     fi
   done
-  if [ "$ok" -eq 0 ] && [ "$_suppression_free" -eq 1 ]; then
-    for pattern in "${SUPPRESSION_PATTERNS[@]}"; do
-      if [[ "$path" =~ $pattern ]] && _suppression_unchanged "$path"; then
-        ok=1
-        break
-      fi
-    done
-  fi
   if [ "$ok" -eq 0 ]; then
     blocked+=("$path")
   fi
@@ -515,11 +314,6 @@ if [ "${#blocked[@]}" -gt 0 ]; then
   for f in "${blocked[@]}"; do
     echo "  $f" >&2
   done
-  if [ -n "$_merge_base_err" ]; then
-    echo "" >&2
-    echo "suppression paths on this branch are allowed only if unchanged since the merge base;" >&2
-    echo "could not establish that: $_merge_base_err (failing closed)." >&2
-  fi
   echo "" >&2
   echo "fosterstack/cache is a PUBLIC repo. If a file genuinely belongs here," >&2
   echo "add a pattern to ALLOW_PATTERNS in bin/check-file-allowlist.sh." >&2

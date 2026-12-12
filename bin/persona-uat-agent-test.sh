@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# proves: REQ-UAT-001-AC1, REQ-UAT-001-AC2, REQ-UAT-001-AC4, REQ-UAT-001-AC5
+# proves: REQ-UAT-001-AC1, REQ-UAT-001-AC4, REQ-UAT-001-AC5, REQ-UAT-001-AC7, REQ-UAT-001-AC8
 # The persona agent (bin/persona-uat-agent.py) and its model provider (bin/persona-uat-provider.py), proved with a FAKE
 # provider and a fake `docker` that really runs the shell action inside the directory it was given: the loop stops at the
 # owner's token budget (counted across ALL calls, never calling the model again once reached: a runaway stop, not a
 # suggestion); every shell action runs in the digest-pinned shell image with exactly one mount (the sandbox of public
 # docs), no privilege, no inherited credentials, so the only thing the sandbox holds is the public docs (the instructions forbid source; host
-# networking is accepted, so nothing here ENFORCES it: the driver flags non-doc hosts in the report); a provider that fails or
+# networking is accepted, so nothing here ENFORCES it: the driver reports the hosts its network capture observed); a provider that fails or
 # answers outside the protocol fails the agent (the driver then counts that persona as blocking); the owner's model
 # reaches the provider and no model name is written in the agent or its output.
 # Contracts the tests pin:
@@ -23,7 +23,7 @@
 #       model types stays AFTER the image. An unknown tool name (not an entry, a digest reference, a different case, a service entry such as
 #       kind/jenkins/gitlab-runner) is refused: never executed, the model is told, the persona carries on. A bad tools file fails the agent.
 #   (3) the answer carries `commands`: what the persona ran (shell: the command; other tools: the tool name and its args joined by spaces), in
-#       order, executed actions only (a refused one was never run); the driver derives the report's outside-hosts line from it.
+#       order, executed actions only (a refused one was never run).
 #   (4) the agent no longer decides whether the endpoint was contacted: that is the driver's metrics proof; no `reached` finding here.
 #   persona-uat-provider.py: the real provider, over the Anthropic Python SDK (faked here on PYTHONPATH).
 set -euo pipefail
@@ -205,7 +205,7 @@ check python3 - "$work/cap/out.json" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
 assert a["tokens"] == 1600, a
-assert any(f["kind"] == "blocking" and "did not finish within its budget" in f["text"] for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "did not finish within its budget" in f["text"] for f in a["findings"]), a
 assert a["transcript"].count("$ echo step") == 3, a["transcript"]
 PY
 CASE="the forced call is a request to FINISH: its last message names the token budget and asks for a finish action with the findings so far, and it is the only such message"
@@ -261,12 +261,12 @@ a = json.load(open(sys.argv[1]))
 assert a["transcript"].count("$ echo step") == 2, a["transcript"]
 PY
 BUDGET=1000 agent capfin '[{"usage":{"tokens":400},"action":{"type":"shell","command":"echo step"}},{"usage":{"tokens":400},"action":{"type":"shell","command":"echo step"}},
-               {"usage":{"tokens":400},"action":{"type":"shell","command":"echo step"}},{"usage":{"tokens":100},"action":{"type":"finish","findings":[{"kind":"blocking","text":"step 2 fails as written (seen at step 2)"}]}}]'
+               {"usage":{"tokens":400},"action":{"type":"shell","command":"echo step"}},{"usage":{"tokens":100},"action":{"type":"finish","findings":[{"kind":"break","case":1,"text":"step 2 fails as written (seen at step 2)"}]}}]'
 CASE="a model that DOES finish when forced keeps what it observed: its findings are returned as they are (no extra 'did not finish' finding), the forced call's tokens are counted (1300), and the transcript marks the forced finish"
 check python3 - "$work/capfin/out.json" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert a["findings"] == [{"kind": "blocking", "text": "step 2 fails as written (seen at step 2)"}], a
+assert a["findings"] == [{"kind":"break","case":1,"text": "step 2 fails as written (seen at step 2)"}], a
 assert a["tokens"] == 1300, a
 assert "forced" in a["transcript"].lower() and "[finish]" in a["transcript"], a["transcript"]
 PY
@@ -276,7 +276,7 @@ CASE="a provider that FAILS on the forced call does not crash the agent (rc 0, a
 check python3 - "$work/capfail/out.json" "$work/capfail/err.txt" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert any(f["kind"] == "blocking" and "did not finish within its budget" in f["text"] for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "did not finish within its budget" in f["text"] for f in a["findings"]), a
 assert a["tokens"] == 1200 and a["transcript"].count("$ echo step") == 3, a
 PY
 CASE="the forced finish call that fails is the 4th call of the SAME provider process, which is then gone"
@@ -293,14 +293,14 @@ CASE="a persona stopped by the step limit did NOT finish: that is a blocking fin
 check python3 - "$work/steplimit/out.json" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert any(f["kind"] == "blocking" and "did not finish" in f["text"].lower() for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "did not finish" in f["text"].lower() for f in a["findings"]), a
 PY
 agent noaction '[{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]'
 CASE="a persona that finishes without running a single shell action exercised nothing: blocking, never a pass"
 check python3 - "$work/noaction/out.json" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert any(f["kind"] == "blocking" and "without running" in f["text"].lower() for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "without running" in f["text"].lower() for f in a["findings"]), a
 PY
 agent actions '[{"usage":{"tokens":1},"action":{"type":"shell","command":"exit 3"}},{"usage":{"tokens":1},"action":{"type":"shell","command":"echo ok"}},{"usage":{"tokens":1},"action":{"type":"shell","tool":"nosuchtool","args":["x"]}},{"usage":{"tokens":1},"action":{"type":"shell","tool":"cosign","args":["version"]}},{"usage":{"tokens":1},"action":{"type":"finish","findings":[]}}]'
 CASE="the answer's actions record WHAT was executed, in order: the TOOL, the argv and the exit status (shell: sh -c <command>; a tool: its args); a refused action is not among them; commands stay the display labels"
@@ -311,124 +311,11 @@ assert a["commands"] == ["exit 3", "echo ok", "cosign version"], a
 assert a["actions"] == [{"tool": "shell", "argv": ["sh", "-c", "exit 3"], "exit": 3}, {"tool": "shell", "argv": ["sh", "-c", "echo ok"], "exit": 0}, {"tool": "cosign", "argv": ["version"], "exit": 0}], a
 assert "exits" not in a, a
 PY
-# --- the compliance reviewer's PROOF identifies the operation actually executed (advisor 0250, step 8 round 2): a recorded action whose TOOL is cosign, whose first
-# argument (the subcommand) is `verify` (the only cosign verification docs/verify-release.md documents for an image; `verify-blob` checks a file, `gh attestation verify`
-# is not a cosign command), that names the RC image by its DIGEST as an argument, and exited 0. Words in echo, a comment, a quoted string or a shell action are no proof.
-RC="ghcr.io/example/cache@sha256:$(printf 'c%.0s' $(seq 64))"
-OTHER="ghcr.io/example/cache@sha256:$(printf 'd%.0s' $(seq 64))"
-cat >"$work/proof.py" <<'PY'
-import importlib.util, json, os, sys
-sp = importlib.util.spec_from_file_location("driver", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
-a = json.load(open(sys.argv[2]))
-print("PROOF" if m.verified_digest(a, sys.argv[3], key_ok=len(sys.argv) > 4) else "NOPROOF")
-PY
 driver_py="$root/bin/persona-uat.py"
-# key_ok is true (the reviewer'"'"'s release.rsa.pub equals build/keys/release.rsa.pub: bin/persona-uat-test.sh cmpk22-24) only for
-# the three release-key proof cases; every other case is judged with key_ok false
-verdict() {
-  local k=(); case "$1" in px-key-release|px-key-release-eq|px-key-release-after) k=(key_ok) ;; esac
-  python3 "$work/proof.py" "$driver_py" "$work/$1/out.json" "$RC" ${k[@]+"${k[@]}"}
-}
-ISS="https://token.actions.githubusercontent.com"
-IDRE="^https://github.com/example/cache/.github/workflows/stage-promote.yml@refs/tags/v1.0.0$"
-IDF='"--certificate-identity-regexp='"$IDRE"'","--certificate-oidc-issuer='"$ISS"'"'
-PROOFCASES=(
- 'px-echo|{"type":"shell","command":"echo verify '"$RC"'"}|NOPROOF'
- 'px-comment|{"type":"shell","command":"true # sbom '"$RC"'"}|NOPROOF'
- 'px-shellcosign|{"type":"shell","command":"cosign verify '"$RC"'"}|NOPROOF'
- 'px-quoted|{"type":"shell","command":"sh -c \"cosign verify '"$RC"'\""}|NOPROOF'
- 'px-shelltoolcosign|{"type":"shell","tool":"shell","command":"cosign verify-attestation '"$RC"'"}|NOPROOF'
- 'px-version|{"type":"shell","tool":"cosign","args":["version","'"$RC"'"]}|NOPROOF'
- 'px-otherdigest|{"type":"shell","tool":"cosign","args":["verify","'"$OTHER"'"]}|NOPROOF'
- 'px-flagvalue|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity=x@sha256:'"$(printf 'c%.0s' $(seq 64))"'","ghcr.io/example/cache:1.0"]}|NOPROOF'
- 'px-verifyblob|{"type":"shell","tool":"cosign","args":["verify-blob","'"$RC"'"]}|NOPROOF'
- 'px-tagonly|{"type":"shell","tool":"cosign","args":["verify","ghcr.io/example/cache:1.0"]}|NOPROOF'
- 'px-kubectlverify|{"type":"shell","tool":"kubectl","args":["verify","'"$RC"'"]}|NOPROOF'
- 'px-help|{"type":"shell","tool":"cosign","args":["verify","--help","'"$RC"'"]}|NOPROOF'
- 'px-h|{"type":"shell","tool":"cosign","args":["verify","-h","'"$RC"'"]}|NOPROOF'
- 'px-version2|{"type":"shell","tool":"cosign","args":["verify","--version","'"$RC"'"]}|NOPROOF'
- 'px-helpafter|{"type":"shell","tool":"cosign","args":["verify","'"$RC"'","--help"]}|NOPROOF'
- 'px-helpfirst|{"type":"shell","tool":"cosign","args":["--help","verify","'"$RC"'"]}|NOPROOF'
- 'px-flagvalue-sep|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity","'"$RC"'","ghcr.io/example/cache:1.0"]}|NOPROOF'
- 'px-flagvalue-other|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity=x","'"$OTHER"'"]}|NOPROOF'
- 'px-twopositionals|{"type":"shell","tool":"cosign","args":["verify","'"$OTHER"'","'"$RC"'"]}|NOPROOF'
- 'px-unknownflag|{"type":"shell","tool":"cosign","args":["verify","--mystery","'"$RC"'"]}|NOPROOF'
- 'px-att-notype|{"type":"shell","tool":"cosign","args":["verify-attestation","'"$RC"'"]}|NOPROOF'
- 'px-att-help|{"type":"shell","tool":"cosign","args":["verify-attestation","--type","slsaprovenance","-h","'"$RC"'"]}|NOPROOF'
- 'px-good|{"type":"shell","tool":"cosign","args":["verify",'"$IDF"',"'"$RC"'"]}|PROOF'
- 'px-good-exact|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity=https://github.com/example/cache/.github/workflows/stage-promote.yml@refs/tags/v1.0.0","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|PROOF'
- 'px-good-sep|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp","^https://github\\.com/example/cache/\\.github/workflows/stage-promote\\.yml@refs/tags/v1\\.0\\.0$","--certificate-oidc-issuer","'"$ISS"'","'"$RC"'"]}|PROOF'
- 'px-good-output|{"type":"shell","tool":"cosign","args":["verify",'"$IDF"',"-o","json","'"$RC"'"]}|PROOF'
- 'px-otherrepo-samedigest|{"type":"shell","tool":"cosign","args":["verify",'"$IDF"',"registry.example/other/repo@sha256:'"$(printf 'c%.0s' $(seq 64))"'"]}|NOPROOF'
- 'px-evilrepo-samedigest|{"type":"shell","tool":"cosign","args":["verify",'"$IDF"',"ghcr.io/evil/cache@sha256:'"$(printf 'c%.0s' $(seq 64))"'"]}|NOPROOF'
- 'px-key|{"type":"shell","tool":"cosign","args":["verify","--key","cosign.pub",'"$IDF"',"'"$RC"'"]}|NOPROOF'
- 'px-key-only|{"type":"shell","tool":"cosign","args":["verify","--key=cosign.pub","'"$RC"'"]}|NOPROOF'
- 'px-att-only|{"type":"shell","tool":"cosign","args":["verify-attestation","--type","slsaprovenance",'"$IDF"',"'"$RC"'"]}|NOPROOF'
- 'px-att-good-flags|{"type":"shell","tool":"cosign","args":["verify-attestation",'"$IDF"',"'"$RC"'"]}|NOPROOF'
- 'px-att-typeeq|{"type":"shell","tool":"cosign","args":["verify-attestation","--type=spdxjson","'"$RC"'"]}|NOPROOF'
- 'px-noid|{"type":"shell","tool":"cosign","args":["verify","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|NOPROOF'
- 'px-noissuer|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp='"$IDRE"'","'"$RC"'"]}|NOPROOF'
- 'px-wrongid-workflow|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp=^https://github.com/example/cache/.github/workflows/release.yml@refs/tags/v1.0.0$","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|NOPROOF'
- 'px-wrongid-repo|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp=^https://github.com/evil/cache/.github/workflows/stage-promote.yml@refs/tags/v1.0.0$","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|NOPROOF'
- 'px-id-alternation|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp=^https://github.com/example/cache/.github/workflows/stage-promote.yml@refs/tags/v1.0.0$|.*","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|NOPROOF'
- 'px-id-tag-wild|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp=^https://github.com/example/cache/.github/workflows/stage-promote.yml@refs/tags/v.*","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|NOPROOF'
- 'px-id-tag-plus|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp=^https://github.com/example/cache/.github/workflows/stage-promote.yml@refs/tags/v1.0.0.+","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|NOPROOF'
- 'px-id-tag-class|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp=^https://github.com/example/cache/.github/workflows/stage-promote.yml@refs/tags/v1.0.[0-9]","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|NOPROOF'
- 'px-id-tag-empty|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp=^https://github.com/example/cache/.github/workflows/stage-promote.yml@refs/tags/v$","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|NOPROOF'
- 'px-id-tag-group|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp=^https://github.com/example/cache/.github/workflows/stage-promote.yml@refs/tags/v1.0.0(x)?$","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|NOPROOF'
- 'px-id-wild|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp=.*","--certificate-oidc-issuer='"$ISS"'","'"$RC"'"]}|NOPROOF'
- 'px-id-two-one-bad|{"type":"shell","tool":"cosign","args":["verify",'"$IDF"',"--certificate-identity=https://github.com/evil/x/.github/workflows/y.yml@refs/heads/main","'"$RC"'"]}|NOPROOF'
- 'px-badissuer|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp='"$IDRE"'","--certificate-oidc-issuer=https://evil.example","'"$RC"'"]}|NOPROOF'
- 'px-issuer-regexp|{"type":"shell","tool":"cosign","args":["verify","--certificate-identity-regexp='"$IDRE"'","--certificate-oidc-issuer-regexp=.*","'"$RC"'"]}|NOPROOF'
- 'px-offline|{"type":"shell","tool":"cosign","args":["verify","--offline",'"$IDF"',"'"$RC"'"]}|NOPROOF'
- 'px-insecure-tlog|{"type":"shell","tool":"cosign","args":["verify","--insecure-ignore-tlog",'"$IDF"',"'"$RC"'"]}|NOPROOF'
- 'px-given-cert|{"type":"shell","tool":"cosign","args":["verify","--certificate","cert.pem",'"$IDF"',"'"$RC"'"]}|NOPROOF'
- 'px-good-but-unknownflag|{"type":"shell","tool":"cosign","args":["verify","--mystery",'"$IDF"',"'"$RC"'"]}|NOPROOF'
- 'px-good-plus-help|{"type":"shell","tool":"cosign","args":["verify",'"$IDF"',"--help=true","'"$RC"'"]}|NOPROOF'
- 'px-help-true|{"type":"shell","tool":"cosign","args":["verify","--help=true","'"$RC"'"]}|NOPROOF'
- 'px-help-false|{"type":"shell","tool":"cosign","args":["verify","--help=false","'"$RC"'"]}|NOPROOF'
- 'px-help-after-true|{"type":"shell","tool":"cosign","args":["verify","'"$RC"'","--help=true"]}|NOPROOF'
- 'px-onedash-help|{"type":"shell","tool":"cosign","args":["verify","-help","'"$RC"'"]}|NOPROOF'
- 'px-abbrev-hel|{"type":"shell","tool":"cosign","args":["verify","--hel","'"$RC"'"]}|NOPROOF'
- 'px-abbrev-he|{"type":"shell","tool":"cosign","args":["verify","--he","'"$RC"'"]}|NOPROOF'
- 'px-abbrev-h|{"type":"shell","tool":"cosign","args":["verify","--h","'"$RC"'"]}|NOPROOF'
- 'px-help-upper|{"type":"shell","tool":"cosign","args":["verify","--HELP=1","'"$RC"'"]}|NOPROOF'
- 'px-version-true|{"type":"shell","tool":"cosign","args":["verify","--version=true","'"$RC"'"]}|NOPROOF'
- 'px-onedash-version|{"type":"shell","tool":"cosign","args":["verify","-version","'"$RC"'"]}|NOPROOF'
- 'px-abbrev-ver|{"type":"shell","tool":"cosign","args":["verify","--ver","'"$RC"'"]}|NOPROOF'
- 'px-cluster-h|{"type":"shell","tool":"cosign","args":["verify","-dh","'"$RC"'"]}|NOPROOF'
- 'px-att-help-true|{"type":"shell","tool":"cosign","args":["verify-attestation","--type","slsaprovenance","--help=true","'"$RC"'"]}|NOPROOF'
- 'px-key-release|{"type":"shell","tool":"cosign","args":["verify","--key","release.rsa.pub","'"$RC"'"]}|PROOF'
- 'px-key-release-eq|{"type":"shell","tool":"cosign","args":["verify","--key=release.rsa.pub","'"$RC"'"]}|PROOF'
- 'px-key-release-after|{"type":"shell","tool":"cosign","args":["verify","'"$RC"'","--key","release.rsa.pub"]}|PROOF'
- 'px-key-other-file|{"type":"shell","tool":"cosign","args":["verify","--key","cosign.pub","'"$RC"'"]}|NOPROOF'
- 'px-key-release-dotslash|{"type":"shell","tool":"cosign","args":["verify","--key","./release.rsa.pub","'"$RC"'"]}|NOPROOF'
- 'px-key-release-abs|{"type":"shell","tool":"cosign","args":["verify","--key","/tmp/release.rsa.pub","'"$RC"'"]}|NOPROOF'
- 'px-key-release-suffix|{"type":"shell","tool":"cosign","args":["verify","--key","release.rsa.pub.evil","'"$RC"'"]}|NOPROOF'
- 'px-key-release-kms|{"type":"shell","tool":"cosign","args":["verify","--key","awskms:///alias/fosterstack-release-signing","'"$RC"'"]}|NOPROOF'
- 'px-key-release-insecure|{"type":"shell","tool":"cosign","args":["verify","--key","release.rsa.pub","--insecure-ignore-tlog","'"$RC"'"]}|NOPROOF'
- 'px-key-release-offline|{"type":"shell","tool":"cosign","args":["verify","--key","release.rsa.pub","--offline","'"$RC"'"]}|NOPROOF'
- 'px-key-release-identity|{"type":"shell","tool":"cosign","args":["verify","--key","release.rsa.pub",'"$IDF"',"'"$RC"'"]}|NOPROOF'
- 'px-key-release-twice|{"type":"shell","tool":"cosign","args":["verify","--key","release.rsa.pub","--key","other.pub","'"$RC"'"]}|NOPROOF'
- 'px-key-release-otherdigest|{"type":"shell","tool":"cosign","args":["verify","--key","release.rsa.pub","'"$OTHER"'"]}|NOPROOF'
-)
-for pc in "${PROOFCASES[@]}"; do
-  name=${pc%%|*}; rest=${pc#*|}; act=${rest%|*}; want=${rest##*|}
-  agent "$name" "[{\"usage\":{\"tokens\":1},\"action\":$act},{\"usage\":{\"tokens\":1},\"action\":{\"type\":\"finish\",\"findings\":[]}}]"
-  CASE="compliance proof via the REAL agent loop ($name): the driver's predicate reads $want (the tool field, the subcommand and the digest argument decide, never keywords in text)"
-  check test "$(verdict "$name")" = "$want"
-done
-CASE="compliance proof: a verification action that FAILED (cosign exit 1) is no proof, whatever it names"
-python3 - "$work" <<'PY'
-import json, sys
-a = {"commands": ["cosign verify x"], "actions": [{"tool": "cosign", "argv": ["verify", "ghcr.io/example/cache@sha256:" + "c" * 64], "exit": 1}], "findings": [], "tokens": 1, "transcript": ""}
-json.dump(a, open(sys.argv[1] + "/failedproof.json", "w"))
-PY
-check test "$(python3 "$work/proof.py" "$driver_py" "$work/failedproof.json" "$RC")" = "NOPROOF"
 # --- the transcript is STREAMED to a file after every action (step 8 round 1, Codex B5): a timeout kill keeps the completed actions ------------------------
 # --transcript-file PATH (the driver passes a private file OUTSIDE the sandbox, so no shell action can read or delete it): every executed action is appended,
 # scrubbed, and flushed and fsynced before the next model call.
-agent tfile '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo first-action-output"}},{"usage":{"tokens":10},"action":{"type":"shell","command":"echo second-action"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[{"kind":"friction","text":"f"}]}}]' --transcript-file "$work/tfile.log"
+agent tfile '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo first-action-output"}},{"usage":{"tokens":10},"action":{"type":"shell","command":"echo second-action"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[{"kind":"info","text":"f"}]}}]' --transcript-file "$work/tfile.log"
 CASE="the transcript file holds every executed action and its output, scrubbed, and equals the answer's transcript when the run ends normally"
 check python3 - "$work/tfile.log" "$work/tfile/out.json" <<'PY'
 import json, sys
@@ -543,7 +430,7 @@ check test "$rc" -ne 0 -a ! -s "$work/jbad/out.json"
 
 # --- the loop works: actions run, their output goes back, a finish ends it ----------------------------------------
 agent finish '[{"usage":{"tokens":300},"action":{"type":"shell","command":"echo $((6*7)) > made.txt; cat made.txt"}},
-               {"usage":{"tokens":250},"action":{"type":"finish","findings":[{"kind":"friction","text":"first step unclear"},{"kind":"blocking","text":"step 2 fails as written"}]}}]'
+               {"usage":{"tokens":250},"action":{"type":"finish","findings":[{"kind":"info","text":"first step unclear"},{"kind":"break","case":1,"text":"step 2 fails as written"}]}}]'
 CASE="the shell action ran (its file exists in the sandbox), its output went back to the model, and the finish ended the run"
 check test "$rc" -eq 0 -a "$(calls finish)" -eq 2 -a -s "$work/finish/sandbox/made.txt"
 check python3 - "$work/finish/fp.log" "$work/finish/out.json" <<'PY'
@@ -555,7 +442,7 @@ import re
 standalone_42 = lambda text: re.search(r"(?<![0-9])42(?![0-9])", text) is not None
 assert not standalone_42(first_cmd) and standalone_42(json.dumps(calls[1]["req"]["messages"])), "the action's COMPUTED output never reached the model"
 a = json.load(open(sys.argv[2]))
-assert a["findings"] == [{"kind": "friction", "text": "first step unclear"}, {"kind": "blocking", "text": "step 2 fails as written"}], a
+assert a["findings"] == [{"kind":"info","text": "first step unclear"}, {"kind":"break","case":1,"text": "step 2 fails as written"}], a
 assert a["tokens"] == 550, a
 assert a["commands"] == ["echo $((6*7)) > made.txt; cat made.txt"] and a["actions"] == [{"tool": "shell", "argv": ["sh", "-c", "echo $((6*7)) > made.txt; cat made.txt"], "exit": 0}], ("every executed action has its tool, argv and exit status, in order", a)
 assert standalone_42(a["transcript"]) and "step 2 fails" in a["transcript"], a
@@ -565,7 +452,10 @@ check python3 - "$work/finish/fp.log" <<'PY'
 import json, sys
 r = json.loads(open(sys.argv[1]).readline())["req"]
 s = (r["system"] + json.dumps(r["messages"])).lower()
-assert "only the public documentation" in s and "do not clone" in s and "source" in s, s
+assert "do not clone" in s and "source" in s, s
+assert "only the public documentation" not in s and "step by step" not in s, s
+assert "follow the documentation as written" not in s, s
+assert "reference" in s, s
 PY
 CASE="the first model call carries the persona's instructions and the endpoint"
 check python3 - "$work/finish/fp.log" <<'PY'
@@ -576,7 +466,7 @@ assert "evaluator with only the README" in s and "http://127.0.0.1:18080" in s, 
 PY
 
 # --- a FAILING documented step: its exit status and stderr (not merged into stdout) reach the model, and the model's finding is driven by them
-agent failcmd '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo before; echo oops-on-stderr >&2; exit 3"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[{"kind":"blocking","text":"step failed"}]}}]'
+agent failcmd '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo before; echo oops-on-stderr >&2; exit 3"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[{"kind":"break","case":1,"text":"step failed"}]}}]'
 CASE="a command that fails: the model receives its exit status (3), its stdout AND its stderr, labelled, in the next request"
 check python3 - "$work/failcmd/fp.log" <<'PY'
 import json, sys
@@ -620,7 +510,7 @@ CASE="a persona that reports its own findings keeps them, endpoint contact or no
 check python3 - "$work/finish/out.json" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert a["findings"] == [{"kind": "friction", "text": "first step unclear"}, {"kind": "blocking", "text": "step 2 fails as written"}], a
+assert a["findings"] == [{"kind":"info","text": "first step unclear"}, {"kind":"break","case":1,"text": "step 2 fails as written"}], a
 PY
 
 # --- AC5 (and AC4): the shell is a pinned, unprivileged container that can see ONLY the sandbox -------------------
@@ -794,6 +684,44 @@ import json, sys
 a = [json.loads(l) for l in open(sys.argv[1])][0]["argv"]
 assert a[:13] == ["run", "--rm", "--network", "container:persona-uat-0a1b2c3d-holder", "--label", "persona-uat=11111111-2222-3333-4444-555555555555", "-v", sys.argv[2] + ":/work", "-w", "/work", sys.argv[3], "sh", "-c"] and len(a) == 14, a
 PY
+agent hostspell1 '[{"usage":{"tokens":10},"action":{"type":"shell","command":"--net=host -p 0.0.0.0:80:80 --privileged --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock -v /var/run/docker.sock:/var/run/docker.sock"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]'
+CASE="fence 1 (more spellings, command): --net=host, -p 0.0.0.0:80:80, --privileged and a docker.sock mount typed by the model stay inside the sh -c argument: the docker argv is the fixed fourteen tokens and the typed text is its last token"
+check python3 - "$work/hostspell1/fd.log" "$work/hostspell1/sandbox" "$SHL" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+assert len(rows) == 1
+a = rows[0]["argv"]
+assert a[:13] == ["run", "--rm", "--network", "container:persona-uat-0a1b2c3d-holder", "--label", "persona-uat=11111111-2222-3333-4444-555555555555", "-v", sys.argv[2] + ":/work", "-w", "/work", sys.argv[3], "sh", "-c"] and len(a) == 14, a
+assert a[13] == "--net=host -p 0.0.0.0:80:80 --privileged --mount type=bind,src=/var/run/docker.sock,dst=/var/run/docker.sock -v /var/run/docker.sock:/var/run/docker.sock", a
+assert not [x for x in a[:13] if x == "host" or x.endswith("=host") or "docker.sock" in x or "0.0.0.0" in x or x == "--privileged"], a
+PY
+agent hostspell2 '[{"usage":{"tokens":10},"action":{"type":"shell","tool":"cosign","args":["--net=host","-p","0.0.0.0:80:80","--privileged","--mount","type=bind,src=/var/run/docker.sock,dst=/s","-v","/var/run/docker.sock:/var/run/docker.sock"]}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]'
+CASE="fence 1 (more spellings, args): the same words typed as a tool's args are the image's own arguments: the options before the cosign digest are the fixed ten tokens and the typed words follow it verbatim"
+check python3 - "$work/hostspell2/fd.log" "$work/hostspell2/sandbox" "$CSG" <<'PY'
+import json, sys
+rows = [json.loads(l) for l in open(sys.argv[1])]
+assert len(rows) == 1
+a = rows[0]["argv"]
+assert a[:11] == ["run", "--rm", "--network", "container:persona-uat-0a1b2c3d-holder", "--label", "persona-uat=11111111-2222-3333-4444-555555555555", "-v", sys.argv[2] + ":/work", "-w", "/work", sys.argv[3]], a
+assert a[11:] == ["--net=host", "-p", "0.0.0.0:80:80", "--privileged", "--mount", "type=bind,src=/var/run/docker.sock,dst=/s", "-v", "/var/run/docker.sock:/var/run/docker.sock"], a
+PY
+CASE="no environment variable, mount or file that carries a job credential is in the fixed part of any docker call of the agent (before the image): no ANTHROPIC, TOKEN, AWS_, GITHUB, ACTIONS or SECRET name, one -v of the sandbox only"
+check python3 - "$work" <<'PY'
+import glob, json, re, sys
+n = 0
+for path in glob.glob(sys.argv[1] + "/*/fd.log"):
+    for l in open(path):
+        a = json.loads(l)["argv"]
+        img = next((i for i, x in enumerate(a) if "@sha256:" in x), None)
+        if img is None or a[:2] != ["run", "--rm"]:
+            continue
+        n += 1
+        fixed = a[:img]
+        words = [x for i, x in enumerate(fixed) if fixed[i - 1] != "-v"]
+        assert not re.search(r"ANTHROPIC|TOKEN|AWS_|GITHUB|ACTIONS|SECRET|identity|--env", " ".join(words), re.I), (path, fixed)
+        assert fixed.count("-v") == 1 and "-e" not in fixed and fixed[fixed.index("-v") + 1].endswith(":/work"), (path, fixed)
+assert n >= 8, n
+PY
 CASE="every tool action's docker call runs with the allowlisted environment only (PATH, HOME, docker client settings): no model or job credential, for every tool"
 check python3 - "$work/tool-cosign/fd.log" "$work/tool-kubectl/fd.log" "$work/tool-gradle/fd.log" "$work/tool-maven/fd.log" "$work/toolflags/fd.log" <<'PY'
 import json, sys
@@ -817,7 +745,7 @@ assert len(calls) == 2, len(calls)
 told = calls[1]["req"]["messages"][-1]["content"].lower()
 assert re.search(r"refus|unknown|not allowed|not an allowed|no such tool|not a known", told), told
 a = json.load(open(d + "/out.json"))
-assert any(f["kind"] == "blocking" and "without running" in f["text"].lower() for f in a["findings"]), a
+assert any(f["kind"] == "break" and f["case"] == 1 and "without running" in f["text"].lower() for f in a["findings"]), a
 assert a["commands"] == [], ("a refused action is not a command the persona ran", a["commands"])
 PY
 done
@@ -832,25 +760,7 @@ a = json.load(open(d + "/out.json"))
 assert a["findings"] == [], a
 assert len(a["commands"]) == 1 and "gradle" in a["commands"][0] and "--version" in a["commands"][0], a["commands"]
 PY
-# the ambiguous shapes: a hard failure of the agent or a refusal, but NEVER an execution
-n=0
-for act in '{"type":"shell","tool":"","args":["x"]}' '{"type":"shell","tool":null,"args":["x"]}' '{"type":"shell","tool":5,"args":["x"]}' '{"type":"shell","tool":["shell"],"command":"id"}' \
-           '{"type":"shell","tool":"cosign","command":"cosign version"}' '{"type":"shell","tool":"cosign"}' '{"type":"shell","tool":"kubectl","args":"get pods"}' \
-           '{"type":"shell","tool":"kubectl","args":["get",5]}' '{"type":"shell","tool":"kubectl","args":["get"],"command":"id"}' '{"type":"shell","tool":"shell","args":["id"]}' \
-           '{"type":"shell","tool":"shell","command":"id","args":["id"]}' '{"type":"shell","command":"id","args":["id"]}' '{"type":"shell","args":["id"]}'; do
-  n=$((n+1)); agent "shape$n" "[{\"usage\":{\"tokens\":10},\"action\":$act},{\"usage\":{\"tokens\":10},\"action\":{\"type\":\"finish\",\"findings\":[]}}]"
-  CASE="a malformed tool action ($act) is never executed: the agent fails closed or refuses it and tells the model"
-  check python3 - "$work/shape$n" "$rc" <<'PY'
-import json, re, sys
-d, rc = sys.argv[1], int(sys.argv[2])
-assert open(d + "/fd.log").read() == "", "a malformed action reached docker"
-if rc == 0:
-    calls = [json.loads(l) for l in open(d + "/fp.log")]
-    assert len(calls) == 2 and re.search(r"refus|unknown|not allowed|invalid|malformed|outside|must", calls[1]["req"]["messages"][-1]["content"].lower()), calls
-else:
-    assert open(d + "/out.json").read() == ""
-PY
-done
+# the shape of a shell action is the provider's check_action alone (its tests: 'provider (delta 2) fails closed on a malformed tool action'); the agent has no second check
 # the tools file: a bad one fails the agent before the model is called
 printf '%s' 'not json' >"$work/tools-badjson.json"
 python3 - "$work/tools.json" "$work" <<'PY'
@@ -926,6 +836,31 @@ for lab in "NONE" "persona-uat=" "persona-uat=x" "other=11111111-2222-3333-4444-
   CASE="the agent refuses a missing or malformed --label ('$lab'): non-zero, no answer, nothing started (an unlabelled container could outlive its persona unseen)"
   check test "$rc" -ne 0 -a ! -s "$work/nolabel$n/out.json" -a ! -s "$work/nolabel$n/fd.log" -a ! -s "$work/nolabel$n/fp.log"
 done
+# the same checks refuse a trailing newline and uppercase hex; each accepted form is the default of the helper
+for lab in "persona-uat=0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f"$'\n' "persona-uat=0A1B2C3D-0A1B-0A1B-0A1B-0A1B2C3D4E5F"; do
+  n=$((n+1)); LABELARG="$lab" agent "nolabel$n" '[{"usage":{"tokens":1},"action":{"type":"shell","command":"echo hi"}},{"usage":{"tokens":1},"action":{"type":"finish","findings":[]}}]'
+  CASE="the agent refuses the label '${lab//$'\n'/<nl>}': non-zero, no answer, nothing started"
+  check test "$rc" -ne 0 -a ! -s "$work/nolabel$n/out.json" -a ! -s "$work/nolabel$n/fd.log"
+done
+LABELARG="persona-uat=0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f" agent labok '[{"usage":{"tokens":1},"action":{"type":"shell","command":"echo hi"}},{"usage":{"tokens":1},"action":{"type":"finish","findings":[]}}]'
+CASE="the agent accepts a label persona-uat=<uuid, lowercase hex 8-4-4-4-12>: exit 0, one container"
+check test "$rc" -eq 0 -a "$(grep -c . "$work/labok/fd.log")" -eq 1
+NET=$'container:persona-uat-0a1b2c3d-holder\n' agent netnl '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo ran > ran.txt"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]'
+CASE="--network with a trailing newline is refused: non-zero, nothing on stdout, no container"
+check test "$rc" -ne 0 -a ! -s "$work/netnl/out.json" -a ! -s "$work/netnl/fd.log"
+python3 - "$work/tools.json" "$work" <<'PY'
+import json, sys
+t = json.load(open(sys.argv[1])); w = sys.argv[2]
+name, digest = t["cosign"].split("@sha256:")
+for k, v in (("upper", name + "@sha256:" + "A" + digest[1:]), ("space", "co sign@sha256:" + digest),
+             ("nl", name + "@sha256:" + digest + "\n"), ("nodigest", name + "@sha256")):
+    d = dict(t); d["cosign"] = v; json.dump(d, open(w + "/tools-" + k + ".json", "w"))
+PY
+for k in upper space nl nodigest; do
+  TOOLSFILE="$work/tools-$k.json" agent "badtools2-$k" '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo hi"}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]'
+  CASE="a tools map value with $k in its digest reference is refused: non-zero, no answer, nothing run"
+  check test "$rc" -ne 0 -a ! -s "$work/badtools2-$k/out.json" -a ! -s "$work/badtools2-$k/fd.log"
+done
 CASE="a normal run makes only 'run' calls to docker (cleanup by label is for what a TIMEOUT left, never an extra call per action)"
 check python3 - "$work/finish/fd.log" "$work/tool-cosign/fd.log" <<'PY'
 import json, sys
@@ -991,10 +926,13 @@ assert "curlfile" in m and m.count("built") >= 2 and "exit status: 0" in m, m
 assert "no such file" not in m
 PY
 # --- fail closed: a provider that fails or leaves the protocol fails the AGENT ---------------------------------
-for c in 'crash|[{"exit":9}]' 'not-json|[{"raw":"nope"}]' 'unknown-action|[{"usage":{"tokens":1},"action":{"type":"rm-rf","command":"x"}}]' \
+for c in 'crash|[{"exit":9}]' 'not-json|[{"raw":"nope"}]' \
          'no-usage|[{"action":{"type":"finish","findings":[]}}]' 'neg-usage|[{"usage":{"tokens":-5},"action":{"type":"finish","findings":[]}}]' \
-         'bad-finding|[{"usage":{"tokens":1},"action":{"type":"finish","findings":[{"kind":"meh","text":"x"}]}}]' \
-         'shell-no-command|[{"usage":{"tokens":1},"action":{"type":"shell"}}]'; do
+         'str-usage|[{"usage":{"tokens":"many"},"action":{"type":"finish","findings":[]}}]' \
+         'bool-usage|[{"usage":{"tokens":true},"action":{"type":"finish","findings":[]}}]' \
+         'float-usage|[{"usage":{"tokens":1.5},"action":{"type":"finish","findings":[]}}]' \
+         'no-action|[{"usage":{"tokens":1}}]' 'action-list|[{"usage":{"tokens":1},"action":[1]}]' \
+         'action-null|[{"usage":{"tokens":1},"action":null}]' 'action-str|[{"usage":{"tokens":1},"action":"finish"}]'; do
   name=${c%%|*}; plan=${c#*|}
   agent "fc-$name" "$plan"
   CASE="fail closed ($name): the agent exits non-zero and prints no answer the driver could mistake for a pass"
@@ -1003,6 +941,20 @@ for c in 'crash|[{"exit":9}]' 'not-json|[{"raw":"nope"}]' 'unknown-action|[{"usa
   check test "$(calls "fc-$name")" -eq 1 -a "$(starts "fc-$name")" -eq 1
   check nothing_left "fc-$name"
 done
+
+# the provider's stderr goes into the failure text in its own order: a line that looks like an old attempt line stays where it was written
+agent provorder '[{"exit":1,"stderr":"persona-uat-provider-attempt: request_id=req_x status=503\npersona-uat-provider-reason: InternalServerError HTTP 503\npersona-uat-provider: InternalServerError: x"}]'
+CASE="a failing provider's stderr lines keep their own order in the agent's failure text (no line is moved to the end)"
+check python3 - "$work/provorder" <<'PY'
+import sys
+e = open(sys.argv[1] + "/err.txt").read()
+i, j = e.index("persona-uat-provider-attempt: "), e.index("persona-uat-provider-reason: ")
+assert i < j, e
+PY
+CASE="agent source: no ATTEMPT, ok_finding, valid_findings or unbounded_follow"
+check test "$(grep -cE 'ATTEMPT|ok_finding|valid_findings|unbounded_follow' "$agent")" -eq 0
+CASE="agent and provider source: no line is longer than 120 characters"
+check test "$(awk 'length > 120' "$agent" "$provider" | wc -l | tr -d ' ')" -eq 0
 
 # --- R4: an uncaught exception in the agent's main: its last stderr line names the class only, the exit is 1 and stdout is empty --------------------------------
 # an unbalanced quote in --docker (the later flag wins over the helper's own) makes shlex.split raise ValueError, a class the agent does not catch itself
@@ -1154,12 +1106,12 @@ import json, sys
 a = json.load(open(sys.argv[1]))
 assert a == {"usage": {"tokens": 150}, "action": {"type": "shell", "command": "ls"}}, a
 PY
-prov p-fin 'Here you go: {"action":"finish","findings":[{"kind":"friction","text":"slow"}]} thanks' "$REQ"
+prov p-fin 'Here you go: {"action":"finish","findings":[{"kind":"info","text":"slow"}]} thanks' "$REQ"
 CASE="provider: finds the JSON object inside prose and maps a finish reply to findings"
 check python3 - "$work/p-fin/out" <<'PY'
 import json, sys
 a = json.load(open(sys.argv[1]))
-assert a["action"] == {"type": "finish", "findings": [{"kind": "friction", "text": "slow"}]}, a
+assert a["action"] == {"type": "finish", "findings": [{"kind":"info","text": "slow"}]}, a
 PY
 for bad in 'no json at all' '{"action":"shell"}' '{"action":"explode","command":"x"}' '{"action":"finish","findings":"nope"}'; do
   prov "p-bad" "$bad" "$REQ"
@@ -1205,7 +1157,7 @@ kinds() { python3 -c 'import json,sys; print(" ".join(list(json.loads(l))[0] for
 R1='{"model":"MODEL-ONE","system":"sys one","messages":[{"role":"user","content":"first"}]}'
 R2='{"model":"MODEL-TWO","system":"sys two","messages":[{"role":"user","content":"first"},{"role":"assistant","content":"x"},{"role":"user","content":"second"}]}'
 R3='{"model":"MODEL-THREE","system":"sys three","messages":[{"role":"user","content":"third"}]}'
-SDK_TEXTS='["{\"action\":\"shell\",\"command\":\"ls\"}","chatter {\"action\":\"finish\",\"findings\":[{\"kind\":\"friction\",\"text\":\"slow\"}]} chatter","{\"action\":\"shell\",\"tool\":\"cosign\",\"args\":[\"version\"]}"]' SDK_IN=7 SDK_OUT=3 \
+SDK_TEXTS='["{\"action\":\"shell\",\"command\":\"ls\"}","chatter {\"action\":\"finish\",\"findings\":[{\"kind\":\"info\",\"text\":\"slow\"}]} chatter","{\"action\":\"shell\",\"tool\":\"cosign\",\"args\":[\"version\"]}"]' SDK_IN=7 SDK_OUT=3 \
   provm pm-three "$R1"$'\n'"$R2"$'\n'"$R3"
 CASE="persistent provider: three request lines get exactly three answer lines, in order, each parsed and counted as today (7 + 3 tokens), and end of input exits 0"
 check python3 - "$work/pm-three/out" "$work/pm-three/err" "$rc" <<'PY'
@@ -1213,7 +1165,7 @@ import json, sys
 rows = [json.loads(l) for l in open(sys.argv[1]).read().split("\n") if l]
 assert open(sys.argv[1]).read().endswith("\n") and len(rows) == 3, rows
 assert rows[0] == {"usage": {"tokens": 10}, "action": {"type": "shell", "command": "ls"}}, rows
-assert rows[1] == {"usage": {"tokens": 10}, "action": {"type": "finish", "findings": [{"kind": "friction", "text": "slow"}]}}, rows
+assert rows[1] == {"usage": {"tokens": 10}, "action": {"type": "finish", "findings": [{"kind":"info","text": "slow"}]}}, rows
 assert rows[2] == {"usage": {"tokens": 10}, "action": {"type": "shell", "tool": "cosign", "args": ["version"]}}, rows
 assert sys.argv[3] == "0" and open(sys.argv[2]).read() == ""
 PY
@@ -1292,8 +1244,8 @@ SDK_RAISE_AT=1 SDK_RAISE=RateLimitError:429 SDK_TEXT='{"action":"shell","command
 CASE="persistent provider: an SDK error on request 2 writes the fixed reason line first, then the provider's own line (today's two lines, the exception's message nowhere in the marker), nothing on stdout for it, exit 1, no third request served, one client in all"
 check test "$rc" -eq 1 -a "$(wc -l <"$work/pm-sdkerr/out" | tr -d ' ')" -eq 1 -a "$(grep -c '"create"' "$work/pm-sdkerr/sdk.log")" -eq 1 -a "$(grep -c '"init"' "$work/pm-sdkerr/sdk.log")" -eq 1
 check test "$(sed -n 1p "$work/pm-sdkerr/err")" = "persona-uat-provider-reason: RateLimitError HTTP 429"
-CASE="persistent provider (AC1): the detail line of a failure on request 2 counts the request being sent (3 messages, sys two + first + x + second = 19 chars), then the provider's own line; three lines in all"
-check test "$(sed -n 2p "$work/pm-sdkerr/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none messages=3 chars=19 max_tokens=N"
+CASE="persistent provider (AC1): the detail line of a failure on request 2 holds the request id, error type and max_tokens (no sizes), then the provider's own line; three lines in all"
+check test "$(sed -n 2p "$work/pm-sdkerr/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none max_tokens=N"
 check test "$(sed -n 3p "$work/pm-sdkerr/err" | cut -c1-21)" = "persona-uat-provider:"
 check test "$(grep -c . "$work/pm-sdkerr/err")" -eq 3
 SDK_RAISE_AT=1 SDK_RAISE=WorkloadIdentityError:401 SDK_ERR=invalid_grant SDK_ERR_DESC=jti_reused SDK_REQ_ID=req_abc SDK_TEXT='{"action":"shell","command":"ls"}' provm pm-wie "$R1"$'\n'"$R2"
@@ -1306,24 +1258,23 @@ check test "$(sed -n 3p "$work/pm-wie/err" | cut -c1-21)" = "persona-uat-provide
 # own `persona-uat-provider: ...` line; exit 1, nothing on stdout; the exception's message (a token-looking string) is never in the marker line
 for rz in RateLimitError:429 APIConnectionError:none InternalServerError:503; do
   nm="p-raise-${rz%%:*}"; mkdir -p "$work/$nm"; : >"$work/$nm/sdk.log"; rc=0
-  PERSONA_UAT_RETRY_PAUSE=0 SDK_RAISE="$rz" SDK_TEXT=x SDK_LOG="$work/$nm/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
+  SDK_RAISE="$rz" SDK_TEXT=x SDK_LOG="$work/$nm/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
     python3 "$provider" <<<'{"model":"M","system":"s","messages":[{"role":"user","content":"a"}]}' >"$work/$nm/out" 2>"$work/$nm/err" || rc=$?
   CASE="provider: an SDK call that raises ${rz%%:*} (status ${rz#*:}) writes the fixed reason line first, then its own line; exit 1 and nothing on stdout"
   want="persona-uat-provider-reason: ${rz%%:*} HTTP ${rz#*:}"
-  off=0; att=1; [ "${rz#*:}" = 503 ] && { off=2; att=2; }      # a 5xx is tried twice: one attempt line per failed attempt come first
-  check test "$rc" -eq 1 -a ! -s "$work/$nm/out" -a "$(sed -n "$((off+1))p" "$work/$nm/err")" = "$want"
-  check test "$(sed -n "$((off+3))p" "$work/$nm/err" | cut -c1-21)" = "persona-uat-provider:"
-  CASE="provider: ${rz%%:*} is tried $att time(s) (a 5xx once more after the pause, any other error never again)"
-  check test "$(grep -c '"attempt"' "$work/$nm/sdk.log")" -eq "$att" -a "$(grep -c '^persona-uat-provider-attempt: ' "$work/$nm/err")" -eq "$((att == 2 ? 2 : 0))"
+  check test "$rc" -eq 1 -a ! -s "$work/$nm/out" -a "$(sed -n 1p "$work/$nm/err")" = "$want"
+  check test "$(sed -n 3p "$work/$nm/err" | cut -c1-21)" = "persona-uat-provider:"
+  CASE="provider: ${rz%%:*} is tried once, whatever its status: one create call, no attempt line, no second try"
+  check test "$(grep -c '"attempt"' "$work/$nm/sdk.log")" -eq 1 -a "$(grep -c '^persona-uat-provider-attempt: ' "$work/$nm/err")" -eq 0
   CASE="provider: the marker line of ${rz%%:*} holds only the class name and the status, never the exception's message"
   check test "$(head -1 "$work/$nm/err" | grep -cE 'sk-abcdefghijklmnop|Bearer abc')" -eq 0
 done
 # WorkloadIdentityError (R1): ONE extra stderr line `persona-uat-provider-detail: <error> <error_description> <request_id>` between the reason line and the provider's own line; nothing else of the exception
 rawl() { # <case> <CLASS:STATUS> [env assignments...]; the fake SDK raises; sets rc; stderr in $work/<case>/err
   local nm=$1 rz=$2; shift 2; mkdir -p "$work/$nm"; : >"$work/$nm/sdk.log"; rc=0
-  env PERSONA_UAT_RETRY_PAUSE=0 "$@" SDK_RAISE="$rz" SDK_TEXT=x SDK_LOG="$work/$nm/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
+  env "$@" SDK_RAISE="$rz" SDK_TEXT=x SDK_LOG="$work/$nm/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
     python3 "$provider" <<<'{"model":"M","system":"s","messages":[{"role":"user","content":"a"}]}' >"$work/$nm/out" 2>"$work/$nm/err" || rc=$?
-  cp "$work/$nm/err" "$work/$nm/err.raw"; grep -v '^persona-uat-provider-attempt: ' "$work/$nm/err.raw" >"$work/$nm/err" || true      # err.raw: every line, for the absence checks; err: a 5xx's attempt lines are checked in their own cases
+  cp "$work/$nm/err" "$work/$nm/err.raw"      # err.raw: every line, for the absence checks
 }
 rawl p-wie WorkloadIdentityError:401 SDK_ERR=invalid_grant SDK_ERR_DESC=jti_reused SDK_REQ_ID=req_abc
 CASE="provider: a WorkloadIdentityError writes the reason line, then exactly 'persona-uat-provider-detail: <error> <error_description> <request_id>', then its own line; exit 1, nothing on stdout"
@@ -1351,21 +1302,21 @@ check test "$(grep -c '^persona-uat-provider-detail: ' "$work/p-wie-ws/err")" -e
 for rz in RateLimitError:429 APIConnectionError:none InternalServerError:503; do
   nm="p-detail-${rz%%:*}"
   rawl "$nm" "$rz" SDK_ERR=invalid_grant SDK_ERR_DESC=jti_reused SDK_REQ_ID=req_abc
-  CASE="provider (AC1): ${rz%%:*} gets the new detail line 'request_id=<id> error_type=<word> messages=<N> chars=<M> max_tokens=<K>' (not the identity-federation form), then the provider's own line"
+  CASE="provider (AC1): ${rz%%:*} gets the new detail line 'request_id=<id> error_type=<word> max_tokens=<K>' (not the identity-federation form), then the provider's own line"
   check test "$rc" -eq 1 -a ! -s "$work/$nm/out"
   check test "$(sed -n 1p "$work/$nm/err")" = "persona-uat-provider-reason: ${rz%%:*} HTTP ${rz#*:}"
-  check test "$(sed -n 2p "$work/$nm/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_abc error_type=none messages=1 chars=2 max_tokens=N"
+  check test "$(sed -n 2p "$work/$nm/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_abc error_type=none max_tokens=N"
   check test "$(sed -n 3p "$work/$nm/err" | cut -c1-21)" = "persona-uat-provider:"
   check test "$(grep -c '^persona-uat-provider-detail: ' "$work/$nm/err")" -eq 1
 done
 rawl p-lookalike WorkloadIdentityErrors:401 SDK_ERR=invalid_grant SDK_ERR_DESC=jti_reused SDK_REQ_ID=req_abc
 CASE="provider (AC1): a class whose name only starts with WorkloadIdentityError gets the new detail line, not the identity form"
-check test "$(sed -n 2p "$work/p-lookalike/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_abc error_type=none messages=1 chars=2 max_tokens=N"
+check test "$(sed -n 2p "$work/p-lookalike/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_abc error_type=none max_tokens=N"
 # AC1 details: the live HTTP 500 case, the error body's type, the request-id and error-type rules, the max_tokens value, the request's size, no content
 rawl p-d500 InternalServerError:500 SDK_REQ_ID=req_011CZ-x_9 'SDK_BODY={"type":"error","error":{"type":"api_error","message":"SECRET-BODY-MESSAGE"}}'
-CASE="provider (AC1): an HTTP 500 with a request id and an error body gives 'request_id=req_011CZ-x_9 error_type=api_error messages=1 chars=2', once, never the body's message"
+CASE="provider (AC1): an HTTP 500 with a request id and an error body gives 'request_id=req_011CZ-x_9 error_type=api_error', once, never the body's message"
 check test "$(sed -n 1p "$work/p-d500/err")" = "persona-uat-provider-reason: InternalServerError HTTP 500"
-check test "$(sed -n 2p "$work/p-d500/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_011CZ-x_9 error_type=api_error messages=1 chars=2 max_tokens=N"
+check test "$(sed -n 2p "$work/p-d500/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_011CZ-x_9 error_type=api_error max_tokens=N"
 check test "$(grep -c 'SECRET-BODY-MESSAGE' "$work/p-d500/err.raw")" -eq 0
 check test "$(grep -c '^persona-uat-provider-detail: ' "$work/p-d500/err")" -eq 1
 CASE="provider (AC1): max_tokens in the detail line is the MAX_TOKENS value the request carries"
@@ -1374,7 +1325,7 @@ check test "$(sed -n 2p "$work/p-d500/err" | sed 's/.* max_tokens=//')" = "$mt"
 for bid in 'has space' 'semi;colon' 'a.b' "$(printf 'a%.0s' $(seq 65))"; do
   rawl p-d-badid InternalServerError:500 "SDK_REQ_ID=$bid"
   CASE="provider (AC1): a request id with a character outside letters, digits, _ and -, or longer than 64, is written as none (id '$(printf %.12s "$bid")')"
-  check test "$(sed -n 2p "$work/p-d-badid/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none messages=1 chars=2 max_tokens=N"
+  check test "$(sed -n 2p "$work/p-d-badid/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none max_tokens=N"
 done
 rawl p-d-id64 InternalServerError:500 "SDK_REQ_ID=$(printf 'a%.0s' $(seq 64))"
 CASE="provider (AC1): a request id of exactly 64 allowed characters is kept"
@@ -1438,7 +1389,7 @@ check test "$(nmsg p-msg-wie)" -eq 0 -a "$(grep -c 'SECRET-BODY-MESSAGE' "$work/
 check test "$(sed -n 2p "$work/p-msg-wie/err")" = "persona-uat-provider-detail: invalid_grant jti_reused req_abc"
 # the message line holds the body's message only: no request content, no key, nothing of the exception's own text
 mkdir -p "$work/p-msg-content"; : >"$work/p-msg-content/sdk.log"; rc=0
-env PERSONA_UAT_RETRY_PAUSE=0 SDK_RAISE=BadRequestError:400 "SDK_BODY=$(mbody 'bad thing')" SDK_TEXT=x SDK_LOG="$work/p-msg-content/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
+env SDK_RAISE=BadRequestError:400 "SDK_BODY=$(mbody 'bad thing')" SDK_TEXT=x SDK_LOG="$work/p-msg-content/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
   python3 "$provider" <<<'{"model":"M","system":"SYSMARK-12","messages":[{"role":"user","content":"USERMARK-1234"}]}' >"$work/p-msg-content/out" 2>"$work/p-msg-content/err" || rc=$?
 CASE="provider (R1): the message line holds the body's message only, and no request content, key or exception text is anywhere on stderr"
 check test "$rc" -eq 1 -a "$(sed -n 3p "$work/p-msg-content/err")" = "persona-uat-provider-message: bad thing"
@@ -1446,17 +1397,17 @@ check test "$(sed -n 1,3p "$work/p-msg-content/err" | grep -c 'SYSMARK\|USERMARK
 check test "$(grep -c 'SYSMARK\|USERMARK\|SECRET-MODEL-KEY' "$work/p-msg-content/err")" -eq 0
 # the content of the system prompt and the messages never reaches the detail line (only counts)
 mkdir -p "$work/p-dcontent"; : >"$work/p-dcontent/sdk.log"; rc=0
-PERSONA_UAT_RETRY_PAUSE=0 SDK_RAISE=InternalServerError:500 SDK_TEXT=x SDK_LOG="$work/p-dcontent/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
+SDK_RAISE=InternalServerError:500 SDK_TEXT=x SDK_LOG="$work/p-dcontent/sdk.log" PYTHONPATH="$work/sdk" ANTHROPIC_API_KEY=SECRET-MODEL-KEY \
   python3 "$provider" <<<'{"model":"M","system":"SYSMARK-12","messages":[{"role":"user","content":"USERMARK-1234"},{"role":"assistant","content":"ASSTMARK-5"}]}' >"$work/p-dcontent/out" 2>"$work/p-dcontent/err" || rc=$?
-cp "$work/p-dcontent/err" "$work/p-dcontent/err.raw"; grep -v '^persona-uat-provider-attempt: ' "$work/p-dcontent/err.raw" >"$work/p-dcontent/err" || true
-CASE="provider (AC1): the detail line counts messages and the characters of system plus all contents (2 messages, 10 + 13 + 10 = 33) and holds none of that content anywhere on stderr"
+cp "$work/p-dcontent/err" "$work/p-dcontent/err.raw"
+CASE="provider (AC1): the detail line holds no message count and no character count, and none of the request content is anywhere on stderr"
 check test "$rc" -eq 1
-check test "$(sed -n 2p "$work/p-dcontent/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none messages=2 chars=33 max_tokens=N"
+check test "$(sed -n 2p "$work/p-dcontent/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none max_tokens=N"
 check test "$(grep -c 'SYSMARK\|USERMARK\|ASSTMARK' "$work/p-dcontent/err.raw")" -eq 0
-# a failure before any request was sent (client construction refused): messages=0 chars=0
-CASE="provider (AC1): a failure while building the client (before any request was sent) writes the detail line with messages=0 chars=0, and no content"
+# a failure before any request was sent (client construction refused): the same detail form
+CASE="provider (AC1): a failure while building the client (before any request was sent) writes the same detail line (request_id, error_type, max_tokens), and no content"
 check test "$(sed -n 1p "$work/p-stale/err")" = "persona-uat-provider-reason: RuntimeError HTTP none"
-check test "$(sed -n 2p "$work/p-stale/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none messages=0 chars=0 max_tokens=N"
+check test "$(sed -n 2p "$work/p-stale/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=none error_type=none max_tokens=N"
 check test "$(grep -c '^persona-uat-provider-detail: ' "$work/p-stale/err")" -eq 1
 # the agent keeps the provider's marker line in its own failure line, which is where the driver reads it
 agent provmarker '[{"exit":1,"stderr":"persona-uat-provider-reason: RateLimitError HTTP 429\npersona-uat-provider: RateLimitError: rejected"}]'
@@ -1499,7 +1450,7 @@ assert "[truncated: " in e and len(e) < 6000, len(e)
 PY
 # the model is shown its earlier turns in the protocol's own form ({"action": ...}): a {"type": ...} turn invites a reply the provider cannot parse
 agent replay '[{"usage":{"tokens":10},"action":{"type":"shell","command":"echo hi"}},{"usage":{"tokens":10},"action":{"type":"shell","tool":"docker","args":["ps"]}},{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]'
-CASE="the replayed assistant turns use the protocol's {action: ...} form, and the provider accepts each as it stands"
+CASE="the replayed assistant turns use the protocol's {action: ...} form"
 check python3 - "$work/replay" "$provider" <<'PY'
 import json, sys
 d, prov = sys.argv[1:]
@@ -1507,9 +1458,6 @@ m = [json.loads(l)["req"]["messages"] for l in open(d + "/fp.log")][2]
 assert [x["role"] for x in m] == ["user", "assistant", "user", "assistant", "user"], m
 assert json.loads(m[1]["content"]) == {"action": "shell", "command": "echo hi"}, m[1]
 assert json.loads(m[3]["content"]) == {"action": "shell", "tool": "docker", "args": ["ps"]}, m[3]
-ns = {}
-exec(open(prov).read().split("def main")[0], ns)
-assert ns["parse_action"](m[1]["content"]) == {"type": "shell", "command": "echo hi"}
 PY
 
 # --- one corrective call when a reply holds no JSON action (R1-R5) ----------------------------------------------
@@ -1568,11 +1516,11 @@ assert [x["role"] for x in m] == ["user", "user"], m
 SDK_TEXT="$ACT" provm cr-ok "$R1"
 CASE="corrective call: a reply that holds an action is answered with ONE call, none corrective"
 check test "$rc" -eq 0 -a "$(grep -c '"create"' "$work/cr-ok/sdk.log")" -eq 1
-CASE="SDK client: built with max_retries of at least 5 (the SDK retries 5xx and overloaded; the provider has no retry loop of its own)"
+CASE="SDK client: built with max_retries of 6 (the SDK retries 5xx and overloaded; the provider has no retry loop of its own)"
 check python3 - "$work/cr-ok/sdk.log" <<'PY'
 import json, sys
 i = [json.loads(l) for l in open(sys.argv[1]) if '"init"' in l]
-assert len(i) == 1 and isinstance(i[0]["max_retries"], int) and i[0]["max_retries"] >= 5, i
+assert len(i) == 1 and i[0]["max_retries"] == 6, i
 PY
 SDK_RAISE=BadRequestError:400 SDK_TEXT="$ACT" provm cr-4xx "$R1"
 CASE="SDK client: a 4xx raised by create() still fails closed with no call logged, nothing on stdout, and no second attempt"
@@ -1599,8 +1547,9 @@ assert sorted(s["properties"]["action"]["enum"]) == ["finish", "shell"], s
 assert s["properties"]["tool"]["type"] == "string" and s["properties"]["command"]["type"] == "string", s
 assert s["properties"]["args"]["type"] == "array" and s["properties"]["args"]["items"]["type"] == "string", s
 f = s["properties"]["findings"]
-assert f["type"] == "array" and f["items"]["type"] == "object", f
-assert sorted(f["items"]["properties"]["kind"]["enum"]) == ["blocking", "friction"] and f["items"]["properties"]["text"]["type"] == "string", f
+assert f["type"] == "array" and (f["items"].get("type") == "object" or "oneOf" in f["items"] or "anyOf" in f["items"]), f
+dump = json.dumps(f)
+assert "break" in dump and "info" in dump and "case" in dump and "blocking" not in dump and "friction" not in dump, f
 '
 CASE="act tool (R1): tool_choice is auto with parallel tool use disabled (never forced), no thinking parameter, the system string and model unchanged"
 check creates tu-ok '
@@ -1623,12 +1572,16 @@ assert a["assistant"] == [{"type": "thinking", "thinking": "", "signature": "SIG
     {"type": "tool_use", "id": "toolu_01A-b_c", "name": "act", "input": {"action": "shell", "command": "ls"}}], a
 assert a["tool_use_id"] == "toolu_01A-b_c" and sorted(a) == ["action", "assistant", "tool_use_id", "usage"], a
 PY
-SDK_REPLIES="$(rep "$(reply "$(printf '{"type":"tool_use","id":"toolu_2","name":"act","input":{"action":"finish","findings":[{"kind":"friction","text":"slow"}]}}')")" "$(reply "$(printf '{"type":"tool_use","id":"toolu_3","name":"act","input":{"action":"shell","tool":"cosign","args":["version"]}}')")")" provm tu-two "$R1"$'\n'"$R3"
+tu2='{"type":"tool_use","id":"toolu_2","name":"act",'
+tu2+='"input":{"action":"finish","findings":[{"kind":"info","text":"slow"}]}}'
+tu3='{"type":"tool_use","id":"toolu_3","name":"act",'
+tu3+='"input":{"action":"shell","tool":"cosign","args":["version"]}}'
+SDK_REPLIES="$(rep "$(reply "$tu2")" "$(reply "$tu3")")" provm tu-two "$R1"$'\n'"$R3"
 CASE="tool-use reply (R2): finish and tool-shell inputs are validated and normalised as a text action is, one answer line per request"
 check python3 - "$work/tu-two/out" <<'PY'
 import json, sys
 r = [json.loads(l) for l in open(sys.argv[1])]
-assert r[0]["action"] == {"type": "finish", "findings": [{"kind": "friction", "text": "slow"}]} and r[0]["tool_use_id"] == "toolu_2", r
+assert r[0]["action"] == {"type": "finish", "findings": [{"kind":"info","text": "slow"}]} and r[0]["tool_use_id"] == "toolu_2", r
 assert r[1]["action"] == {"type": "shell", "tool": "cosign", "args": ["version"]} and r[1]["tool_use_id"] == "toolu_3", r
 PY
 SDK_REPLIES="$(rep "$(reply "$TU" max_tokens)")" provm tu-trunc "$R1"
@@ -1645,7 +1598,7 @@ PY
 for bad in 'othername|{"type":"tool_use","id":"t1","name":"other","input":{"action":"shell","command":"ls"}}|persona-uat-provider: ' \
            'nocmd|{"type":"tool_use","id":"t1","name":"act","input":{"action":"shell"}}|persona-uat-provider: a shell action needs a non-empty command and no args' \
            'badaction|{"type":"tool_use","id":"t1","name":"act","input":{"action":"dance"}}|persona-uat-provider: unknown action' \
-           'badfinding|{"type":"tool_use","id":"t1","name":"act","input":{"action":"finish","findings":[{"kind":"x","text":"y"}]}}|persona-uat-provider: a finding is not exactly {kind: blocking|friction, text: non-empty string}'; do
+           'badfinding|{"type":"tool_use","id":"t1","name":"act","input":{"action":"finish","findings":[{"kind":"x","text":"y"}]}}|persona-uat-provider: a finding is not'; do
   IFS='|' read -r nm blk want <<<"$bad"
   one="$(reply "$TXP,$blk")"      # an invalid act input is corrected twice (see below): the model repeats the same call, and the third fails closed
   SDK_REPLIES="$(rep "$one" "$one" "$one")" provm "tu-bad-$nm" "$R1"
@@ -1719,7 +1672,7 @@ check test "$rc" -eq 0 -a "$(wc -l <"$work/ac-line2/out" | tr -d ' ')" -eq 2
 for bad in 'noargs-shell|{"action":"shell"}|a shell action needs a non-empty command and no args' \
            'nofind|{"action":"finish"}|' \
            'unknown|{"action":"dance"}|unknown action' \
-           'badfinding|{"action":"finish","findings":[{"kind":"x","text":"y"}]}|a finding is not exactly {kind: blocking|friction, text: non-empty string}' \
+           'badfinding|{"action":"finish","findings":[{"kind":"x","text":"y"}]}|a finding is not' \
            'notobj|"shell"|'; do
   IFS='|' read -r nm inp want <<<"$bad"
   blk="{\"type\":\"tool_use\",\"id\":\"toolu_x\",\"name\":\"act\",\"input\":$inp}"
@@ -1738,20 +1691,21 @@ check grep -q '^persona-uat-provider: the reply holds no JSON action' "$work/ac-
 CASE="act schema (R5): the input_schema sent to the SDK is exact, down to required and additionalProperties false at top level and in a finding"
 check creates ac-one '
 s = c[0]["tools"][0]["input_schema"]
+brk = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["break"]},
+       "case": {"type": "integer", "enum": [1, 2, 3]}, "text": {"type": "string"}},
+       "required": ["kind", "case", "text"], "additionalProperties": False}
+info = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["info"]}, "text": {"type": "string"}},
+        "required": ["kind", "text"], "additionalProperties": False}
 want = {"type": "object",
-  "properties": {"action": {"type": "string", "enum": ["shell", "finish"]}, "tool": {"type": "string"}, "command": {"type": "string"},
-                 "args": {"type": "array", "items": {"type": "string"}},
-                 "findings": {"type": "array", "items": {"type": "object", "properties": {"kind": {"type": "string", "enum": ["blocking", "friction"]}, "text": {"type": "string"}},
-                                                         "required": ["kind", "text"], "additionalProperties": False}}},
+  "properties": {"action": {"type": "string", "enum": ["shell", "finish"]}, "tool": {"type": "string"},
+                 "command": {"type": "string"}, "args": {"type": "array", "items": {"type": "string"}},
+                 "findings": {"type": "array", "items": {"oneOf": [brk, info]}}},
   "required": ["action"], "additionalProperties": False}
 def strip(x):      # descriptions are free text; everything else is exact
     if isinstance(x, dict): return {k: strip(v) for k, v in x.items() if k != "description"}
     if isinstance(x, list): return [strip(v) for v in x]
     return x
-got = strip(s)
-assert got["additionalProperties"] is False and got["required"] == ["action"], got
-assert got["properties"]["findings"]["items"]["additionalProperties"] is False and got["properties"]["findings"]["items"]["required"] == ["kind", "text"], got
-assert got == want, got
+assert strip(s) == want, s
 '
 # R3: no tool call
 SDK_TEXTS="$(cr_texts 'let me think about it' "$ACT")" provm tu-corr "$R1"
@@ -1797,47 +1751,34 @@ m = c[0]["messages"]
 assert m[0] == {"role": "user", "content": "first"} and m[3] == {"role": "assistant", "content": "plain"} and m[4] == {"role": "user", "content": "plain user"}, m
 '
 SDK_RAISE=RateLimitError:429 SDK_TEXT=x provm tu-size "$RP"
-CASE="replay (R4): the failure detail line counts such messages (5) without crashing, and still writes reason, detail and the provider's own line"
+CASE="replay (R4): a failure with such messages in the request does not crash, and still writes reason, detail and the provider's own line"
 check test "$rc" -eq 1 -a ! -s "$work/tu-size/out" -a "$(grep -c . "$work/tu-size/err")" -eq 3
-check grep -qE '^persona-uat-provider-detail: request_id=none error_type=none messages=5 chars=[0-9]+ max_tokens=[0-9]+$' "$work/tu-size/err"
+check grep -qE '^persona-uat-provider-detail: request_id=none error_type=none max_tokens=[0-9]+$' "$work/tu-size/err"
 
-# R6: a 5xx from create() is retried once after PERSONA_UAT_RETRY_PAUSE seconds; every failed attempt writes one attempt line (the id as safe_id, never a reply text or token)
-ATT='persona-uat-provider-attempt: request_id=req_a-1 status=503'
-SDK_RAISE=InternalServerError:503 SDK_RAISE_TIMES=1 SDK_REQ_ID=req_a-1 SDK_IN=7 SDK_OUT=3 PERSONA_UAT_RETRY_PAUSE=0 SDK_TEXT="$ACT" provm rt-once "$R1"
-CASE="5xx retry (R6): a 503 then a success gives the normal answer, tokens of the successful call only (10), exit 0"
-check python3 - "$work/rt-once/out" "$rc" <<'PY'
-import json, sys
-assert sys.argv[2] == "0" and json.loads(open(sys.argv[1]).read()) == {"usage": {"tokens": 10}, "action": {"type": "shell", "command": "ls"}}
-PY
-CASE="5xx retry (R6): the failed attempt writes exactly one attempt line (and nothing else on stderr); two attempts, one successful create"
-check test "$(cat "$work/rt-once/err")" = "$ATT" -a "$(grep -c '"attempt"' "$work/rt-once/sdk.log")" -eq 1 -a "$(grep -c '"create"' "$work/rt-once/sdk.log")" -eq 1
-SDK_RAISE=InternalServerError:500 SDK_REQ_ID=req_a-1 PERSONA_UAT_RETRY_PAUSE=0 SDK_TEXT="$ACT" provm rt-twice "$R1"$'\n'"$R3"
-CASE="5xx retry (R6): a 5xx that fails again fails as today: reason, detail and own line after two attempt lines, exit 1, nothing on stdout, no second request served"
-check test "$rc" -eq 1 -a ! -s "$work/rt-twice/out" -a "$(grep -c '"attempt"' "$work/rt-twice/sdk.log")" -eq 2 -a "$(grep -c . "$work/rt-twice/err")" -eq 5
-check test "$(sed -n 1p "$work/rt-twice/err")" = "persona-uat-provider-attempt: request_id=req_a-1 status=500" -a "$(sed -n 2p "$work/rt-twice/err")" = "persona-uat-provider-attempt: request_id=req_a-1 status=500"
-check test "$(sed -n 3p "$work/rt-twice/err")" = "persona-uat-provider-reason: InternalServerError HTTP 500" -a "$(sed -n 4p "$work/rt-twice/err" | cut -c1-31)" = "persona-uat-provider-detail: re"
-check test "$(sed -n 5p "$work/rt-twice/err" | cut -c1-21)" = "persona-uat-provider:"
-CASE="5xx retry (R6): no secret-looking text of the exception is printed in any attempt line"
-check test "$(grep -c '^persona-uat-provider-attempt: ' "$work/rt-twice/err")" -eq 2 -a "$(grep '^persona-uat-provider-attempt: ' "$work/rt-twice/err" | grep -cE 'sk-abcdefghijklmnop|Bearer abc|SECRET')" -eq 0
-for bid in 'has space' 'a.b'; do
-  SDK_RAISE=InternalServerError:502 SDK_RAISE_TIMES=1 SDK_REQ_ID="$bid" PERSONA_UAT_RETRY_PAUSE=0 SDK_TEXT="$ACT" provm rt-badid "$R1"
-  CASE="5xx retry (R6): an attempt line writes request_id=none for an id outside letters, digits, _ and - (id '$bid'), with the status 502"
-  check test "$(cat "$work/rt-badid/err")" = "persona-uat-provider-attempt: request_id=none status=502"
-done
-t0=$(date +%s%N); SDK_RAISE=InternalServerError:503 SDK_RAISE_TIMES=1 PERSONA_UAT_RETRY_PAUSE=1 SDK_TEXT="$ACT" provm rt-pause "$R1"; t1=$(date +%s%N)
-CASE="5xx retry (R6): the retry waits PERSONA_UAT_RETRY_PAUSE seconds (1 s here) before the second attempt"
-check test $(( (t1 - t0) / 1000000 )) -ge 950 -a "$rc" -eq 0
-for rz in RateLimitError:429 APIConnectionError:none WorkloadIdentityError:401 BadRequestError:400; do
-  SDK_RAISE=$rz PERSONA_UAT_RETRY_PAUSE=0 SDK_TEXT="$ACT" provm "rt-no-${rz%%:*}" "$R1"
-  CASE="5xx retry (R6): ${rz%%:*} (status ${rz#*:}) is NOT retried: exactly one attempt, exit 1, nothing on stdout"
+SDK_TEXT="$ACT" provm rt-ok "$R1"
+SDK_RAISE=InternalServerError:503 SDK_REQ_ID=req_a-1 SDK_TEXT="$ACT" provm rt-once "$R1"$'\n'"$R3"
+CASE="no second attempt: a 503 from create() is tried ONCE (one failed attempt, no successful create), exit 1, nothing on stdout, no second request served"
+check test "$rc" -eq 1 -a ! -s "$work/rt-once/out" -a "$(grep -c '"attempt"' "$work/rt-once/sdk.log")" -eq 1 -a "$(grep -c '"create"' "$work/rt-once/sdk.log")" -eq 0
+CASE="no second attempt: stderr is exactly the reason, the detail line (request_id, error_type, max_tokens) and the provider's own line, and no attempt line"
+check test "$(grep -c . "$work/rt-once/err")" -eq 3 -a "$(grep -c '^persona-uat-provider-attempt: ' "$work/rt-once/err")" -eq 0
+check test "$(sed -n 1p "$work/rt-once/err")" = "persona-uat-provider-reason: InternalServerError HTTP 503"
+check test "$(sed -n 2p "$work/rt-once/err" | sed 's/ max_tokens=[0-9]*$/ max_tokens=N/')" = "persona-uat-provider-detail: request_id=req_a-1 error_type=none max_tokens=N"
+check test "$(sed -n 3p "$work/rt-once/err" | cut -c1-21)" = "persona-uat-provider:"
+for rz in RateLimitError:429 APIConnectionError:none WorkloadIdentityError:401 BadRequestError:400 InternalServerError:500; do
+  SDK_RAISE=$rz SDK_TEXT="$ACT" provm "rt-no-${rz%%:*}" "$R1"
+  CASE="no second attempt: ${rz%%:*} (status ${rz#*:}) is tried exactly once, exit 1, nothing on stdout"
   check test "$rc" -eq 1 -a ! -s "$work/rt-no-${rz%%:*}/out" -a "$(grep -c '"attempt"' "$work/rt-no-${rz%%:*}/sdk.log")" -eq 1
 done
-SDK_RAISE_AT=1 SDK_RAISE=InternalServerError:503 SDK_RAISE_TIMES=1 SDK_REQ_ID=req_a-1 PERSONA_UAT_RETRY_PAUSE=0 SDK_TEXTS="$(cr_texts 'let me think about it' "$ACT")" SDK_IN=7 SDK_OUT=3 provm rt-corr "$R1"
-CASE="5xx retry (R6): the corrective call is retried after a 5xx too: answer is the action, tokens of the two successful calls (20), one attempt line"
-check python3 - "$work/rt-corr/out" "$rc" "$work/rt-corr/err" <<'PY'
+SDK_RAISE_AT=1 SDK_RAISE=InternalServerError:503 SDK_TEXTS="$(cr_texts 'let me think about it' "$ACT")" provm rt-corr "$R1"
+CASE="no second attempt: a 503 on the corrective call is not retried either: exit 1, nothing on stdout"
+check test "$rc" -eq 1 -a ! -s "$work/rt-corr/out" -a "$(grep -c '"attempt"' "$work/rt-corr/sdk.log")" -eq 1
+CASE="provider source: no RETRY_PAUSE, no sleep, no attempt line, no parse_action, no SENT and no size()"
+check test "$(grep -cE 'RETRY_PAUSE|time\.sleep|persona-uat-provider-attempt|parse_action|\bSENT\b|def size' "$provider")" -eq 0
+CASE="SDK client: built with max_retries 6, the SDK's own retry of a 5xx, an overloaded answer, a timeout or a 429"
+check python3 - "$work/rt-ok/sdk.log" <<'PY'
 import json, sys
-assert sys.argv[2] == "0" and json.loads(open(sys.argv[1]).read()) == {"usage": {"tokens": 20}, "action": {"type": "shell", "command": "ls"}}
-assert open(sys.argv[3]).read() == "persona-uat-provider-attempt: request_id=req_a-1 status=503\n"
+i = [json.loads(l) for l in open(sys.argv[1]) if '"init"' in l]
+assert len(i) == 1 and i[0]["max_retries"] == 6, i
 PY
 
 # R5: the agent replays the provider's blocks and answers with the tool result
@@ -1892,37 +1833,14 @@ assert re.search(r"\bact\b", s) and "act tool" in s.replace("`", "") or "`act`" 
 assert "exactly one JSON object" not in s and "JSON object and nothing else" not in s, s
 PY
 
-# an unbounded `kubectl logs -f` never returns while the pod runs: refused without a container, the model is told how to bound it
+# a `kubectl logs -f` is run like any other command (the shell timeout bounds it); the agent has no follow refusal
 fplan() { printf '[{"usage":{"tokens":10},"action":%s},{"usage":{"tokens":10},"action":{"type":"finish","findings":[]}}]' "$1"; }
 i=0
 for act in \
   '{"type":"shell","tool":"kubectl","args":["logs","-f","deploy/x"]}' \
   '{"type":"shell","tool":"kubectl","args":["logs","deploy/x","--follow"]}' \
-  '{"type":"shell","tool":"kubectl","args":["logs","--follow=true","deploy/x","--kubeconfig","kubeconfig"]}' \
-  '{"type":"shell","tool":"kubectl","args":["logs","-f","--tail=20","deploy/x"]}' \
-  '{"type":"shell","tool":"kubectl","args":["logs","-fn","default","deploy/x"]}' \
   '{"type":"shell","command":"kubectl logs -f deploy/x --kubeconfig kubeconfig"}' \
-  '{"type":"shell","command":"kubectl --kubeconfig kubeconfig logs deploy/x --follow"}' \
   '{"type":"shell","command":"echo start; kubectl logs deploy/x -f | head"}' \
-  '{"type":"shell","command":"echo hi; kubectl logs --follow deploy/x"}' \
-  '{"type":"shell","command":"kubectl apply -f x && kubectl logs -f deploy/x"}'; do
-  i=$((i+1)); agent "follow$i" "$(fplan "$act")"
-  CASE="unbounded follow $act: refused without running a container, the model is told 'refused: ' with 'kubectl logs -f' and '--tail', the action runs nothing and the persona cannot finish clean"
-  check python3 - "$work/follow$i" <<'PY'
-import json, sys
-d = sys.argv[1]
-assert open(d + "/fd.log").read() == "", "a follow reached docker"
-calls = [json.loads(l) for l in open(d + "/fp.log")]
-assert len(calls) == 2, len(calls)
-told = calls[1]["req"]["messages"][-1]["content"]
-assert told.startswith("refused: ") and "\n" not in told.strip() and "kubectl logs -f" in told and "--tail" in told, told
-a = json.load(open(d + "/out.json"))
-assert a["commands"] == [], a["commands"]
-assert any(f["kind"] == "blocking" and "without running" in f["text"].lower() for f in a["findings"]), a
-PY
-done
-i=0
-for act in \
   '{"type":"shell","tool":"kubectl","args":["logs","--tail=50","deploy/x"]}' \
   '{"type":"shell","tool":"kubectl","args":["logs","--since=10m","deploy/x"]}' \
   '{"type":"shell","tool":"kubectl","args":["logs","deploy/x","--tail","20","--kubeconfig","kubeconfig"]}' \
@@ -1934,7 +1852,7 @@ for act in \
   '{"type":"shell","command":"curl -fsS http://h; kubectl logs --tail=5 deploy/x"}' \
   '{"type":"shell","command":"kubectl logs --follow=false deploy/x"}'; do
   i=$((i+1)); agent "bounded$i" "$(fplan "$act")"
-  CASE="bounded logs $act: NOT refused, exactly one container runs and the persona may finish clean"
+  CASE="logs $act (with or without a follow flag): NOT refused, exactly one container runs and the persona may finish clean"
   check python3 - "$work/bounded$i" <<'PY'
 import json, sys
 d = sys.argv[1]
@@ -1951,7 +1869,7 @@ done
 e2e() {
   local name=$1 dk=$2; shift 2; local d="$work/$name"; mkdir -p "$d/sandbox"; : >"$d/sdk.log"; : >"$d/fd.log"
   sed "s#__LOG__#$d/fd.log#" "$work/docker.tmpl" >"$d/docker"; chmod +x "$d/docker"; [ -z "$dk" ] || cp "$dk" "$d/docker"
-  { echo '#!/bin/sh'; printf 'exec env'; printf ' %q' PERSONA_UAT_RETRY_PAUSE=0 "SDK_LOG=$d/sdk.log" "PYTHONPATH=$work/sdk" ANTHROPIC_API_KEY=K "SDK_TEXT=$ACT" SDK_REQ_ID=req_e2e "$@"; printf ' python3 %q\n' "$provider"; } >"$d/prov.sh"
+  { echo '#!/bin/sh'; printf 'exec env'; printf ' %q' "SDK_LOG=$d/sdk.log" "PYTHONPATH=$work/sdk" ANTHROPIC_API_KEY=K "SDK_TEXT=$ACT" SDK_REQ_ID=req_e2e "$@"; printf ' python3 %q\n' "$provider"; } >"$d/prov.sh"
   python3 - "$driver_py" "$agent" "$d" "$LABEL" "$work/tools.json" <<'PY2'
 import importlib.util, sys
 sp = importlib.util.spec_from_file_location("drv", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
@@ -1962,14 +1880,10 @@ open(d + "/reason", "w").write(why or "")
 open(d + "/err", "w").write(tr.prefix if tr else "")
 PY2
 }
-FIN='request_id=req_e2e error_type=[^ ]+ messages=[0-9]+ chars=[0-9]+ max_tokens=[0-9]+'
+FIN='request_id=req_e2e error_type=[^ ]+ max_tokens=[0-9]+'
 e2e e2e-503 "" SDK_RAISE=InternalServerError:503
-CASE="public reason after a 5xx retry: two failed attempts (two attempt lines) still give the final failure's class, status and detail in the driver's reason"
+CASE="public reason after a 5xx: the failure's class, status and detail are in the driver's reason"
 check grep -qE "^the agent failed \(exit [0-9]+\): InternalServerError HTTP 503 $FIN\$" "$work/e2e-503/reason"
-e2e e2e-503-late "" SDK_RAISE=InternalServerError:503 SDK_RAISE_ON=1,3,4
-CASE="public reason after a recovered 5xx earlier in the persona (call 1: 503 then success; call 2: 503 twice): the reason is the FINAL failure's class, status and detail"
-check grep -qE "^the agent failed \(exit [0-9]+\): InternalServerError HTTP 503 $FIN\$" "$work/e2e-503-late/reason"
-check test "$(grep -c '^persona-uat-provider-attempt: ' "$work/e2e-503-late/err")" -eq 3
 
 # docker exit 125 on a shell action: its stderr goes into the failure text on ONE line, so no line of it can pass for the agent's or the provider's own
 cat >"$work/docker-forge" <<'SH'
@@ -1982,7 +1896,6 @@ CASE="docker exit 125: the agent's stderr has exactly one 'persona-uat-agent: ' 
 check test "$(grep -c '^persona-uat-agent: ' "$work/e2e-forge/err")" -eq 1 -a "$(grep -c '^persona-uat-provider-' "$work/e2e-forge/err")" -eq 0 -a -s "$work/e2e-forge/reason"
 check none_match 'forged|Forged' "$work/e2e-forge/reason"
 
-# R3 (documentation, expected to pass already): the on-call-engineer's first model request is valid by the Messages API's documented rules, built as the job builds it, and has the structure of the readme-evaluator's
 mkdir -p "$work/r3"
 python3 - "$root/bin/persona-uat.py" "$agent" "$provider" >"$work/r3/out" 2>&1 <<'PY' || true
 import importlib.util, json, re, sys
@@ -1993,16 +1906,23 @@ tools = {"kind": {"endpoint": "https://kind:6443", "kubeconfig": "kubeconfig", "
 def request(instr):
     req = {"persona": "x", "instructions": instr, "docs_dir": "/d", "endpoint": "http://127.0.0.1:18080", "image": "ghcr.io/fosterstack/cache:rc", "model": "M", "token_budget": 1000, "tools": tools}
     return {"system": ag.system_prompt(req), "messages": [{"role": "user", "content": ag.first_message(req)}], "tools": [pv.TOOL], "tool_choice": pv.TOOL_CHOICE, "max_tokens": pv.MAX_TOKENS}
-oncall = request(drv.RC_ON_CALL % "ghcr.io/fosterstack/cache:rc" + " " + drv.CLASSIFY)
-readme = request(drv.INSTRUCTIONS["readme-evaluator"] + " " + drv.CLASSIFY)
+CLASSIFY = "Test the product in three cases, in this order. Report each finding as a break with its case (1, 2 or 3), or as info. Report nothing you did not observe."
+oncall = request("You are an on-call engineer in a test. Install release v1.2.3, upgrade to ghcr.io/fosterstack/cache:rc, roll back to v1.2.3 and read the logs. " + CLASSIFY)
+readme = request(drv.INSTRUCTIONS["readme-evaluator"] + " " + CLASSIFY)
 def text_ok(s):
     assert isinstance(s, str) and s.strip(), s
     assert "\x00" not in s and not re.search("[\ud800-\udfff]", s)
     s.encode("utf-8")
 def schema_ok(s):
+    for alt in ("oneOf", "anyOf"):          # a finding is a break or info: the coder may write either as alternatives
+        if isinstance(s, dict) and alt in s:
+            assert isinstance(s[alt], list) and s[alt], s
+            for a in s[alt]:
+                schema_ok(a)
+            return
     assert isinstance(s, dict) and s.get("type") in ("string", "number", "integer", "boolean", "array", "object", "null"), s
     if "enum" in s:
-        assert isinstance(s["enum"], list) and s["enum"] and all(isinstance(e, str) for e in s["enum"]), s
+        assert isinstance(s["enum"], list) and s["enum"] and all(isinstance(e, (str, int)) for e in s["enum"]), s
     if s["type"] == "array" and "items" in s:
         schema_ok(s["items"])
     if s["type"] == "object":
@@ -2031,10 +1951,102 @@ assert [m["role"] for m in oncall["messages"]] == [m["role"] for m in readme["me
 assert set(oncall) == set(readme)
 print("same-structure")
 PY
-CASE="on-call request (R3): the on-call-engineer's first request, built as the job builds it (RC_ON_CALL + CLASSIFY, kind tool), is valid by the Messages API rules: system and one user message are non-empty UTF-8 text, the tool name and schema are valid, tool_choice is auto, max_tokens is a positive integer"
+CASE="on-call request (R3): the on-call-engineer's first request (an on-call text and a classification text, kind tool), is valid by the Messages API rules: system and one user message are non-empty UTF-8 text, the tool name and schema are valid, tool_choice is auto, max_tokens is a positive integer"
 check grep -qx valid "$work/r3/out"
 CASE="on-call request (R3): it has the same tools, tool_choice, max_tokens and message roles as the readme-evaluator's request, differing only in the system and message text"
 check grep -qx same-structure "$work/r3/out"
+
+# --- AC7/AC8: a finding is exactly a break with its case (an int 1, 2 or 3) or info; the old kinds are invalid
+# one list for the layers: the provider text path and its tool-call path (finding()) refuse a bad finding; the agent passes findings through
+RUN1='{"usage":{"tokens":10},"action":{"type":"shell","command":"echo hi"}}'
+FIN() { printf '[%s,{"usage":{"tokens":10},"action":{"type":"finish","findings":[%s]}}]' "$RUN1" "$1"; }
+GOODF='break1|{"kind":"break","case":1,"text":"PUT returned 500"}
+break2|{"kind":"break","case":2,"text":"restart lost the blob"}
+break3|{"kind":"break","case":3,"text":"a 5xx on a 40 MB key"}
+info|{"kind":"info","text":"the docs link is dead"}'
+BADF='old-blocking|{"kind":"blocking","text":"x"}
+old-friction|{"kind":"friction","text":"x"}
+break-nocase|{"kind":"break","text":"x"}
+case0|{"kind":"break","case":0,"text":"x"}
+case4|{"kind":"break","case":4,"text":"x"}
+case-str|{"kind":"break","case":"1","text":"x"}
+case-bool|{"kind":"break","case":true,"text":"x"}
+case-float|{"kind":"break","case":1.5,"text":"x"}
+break-emptytext|{"kind":"break","case":1,"text":""}
+info-case|{"kind":"info","case":1,"text":"x"}
+info-empty|{"kind":"info","text":""}
+info-notstr|{"kind":"info","text":5}
+extra-key|{"kind":"break","case":1,"text":"x","more":1}
+no-kind|{"case":1,"text":"x"}
+info-notext|{"kind":"info"}'
+while IFS='|' read -r nm fj; do
+  agent "kf-$nm" "$(FIN "$fj")"
+  CASE="finding kinds (agent): $nm is a valid finding: the agent exits 0 and passes it through unchanged"
+  check python3 - "$work/kf-$nm/out.json" "$fj" "$rc" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+assert sys.argv[3] == "0" and a["findings"] == [json.loads(sys.argv[2])], a
+PY
+  prov "kp-$nm" "{\"action\":\"finish\",\"findings\":[$fj]}" "$REQ"
+  CASE="finding kinds (provider text path): $nm is a valid finding, answered unchanged"
+  check python3 - "$work/kp-$nm/out" "$fj" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+assert a["action"] == {"type": "finish", "findings": [json.loads(sys.argv[2])]}, a
+PY
+  blk="{\"type\":\"tool_use\",\"id\":\"toolu_g\",\"name\":\"act\",\"input\":{\"action\":\"finish\",\"findings\":[$fj]}}"
+  SDK_REPLIES="$(rep "$(reply "$blk")")" provm "kgt-$nm" "$R1"
+  CASE="finding kinds (provider tool-call path): $nm is a valid finding, answered unchanged"
+  check python3 - "$work/kgt-$nm/out" "$fj" "$rc" <<'PY'
+import json, sys
+a = json.loads(open(sys.argv[1]).readline())
+assert sys.argv[3] == "0" and a["action"] == {"type": "finish", "findings": [json.loads(sys.argv[2])]}, a
+PY
+done <<<"$GOODF"
+while IFS='|' read -r nm fj; do
+  agent "kfb-$nm" "$(FIN "$fj")"
+  CASE="finding kinds (agent): $nm is not a valid finding, but the agent does not check findings (the provider's check_action is the one check): it exits 0 and passes the finding through"
+  check python3 - "$work/kfb-$nm/out.json" "$fj" "$rc" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+assert sys.argv[3] == "0" and a["findings"] == [json.loads(sys.argv[2])], a
+PY
+  prov "kpb-$nm" "{\"action\":\"finish\",\"findings\":[$fj]}" "$REQ"
+  CASE="finding kinds (provider text path): $nm fails closed with 'a finding is not' (non-zero, nothing on stdout)"
+  check test "$rc" -ne 0 -a ! -s "$work/kpb-$nm/out"
+  check grep -q 'a finding is not' "$work/kpb-$nm/err"
+  blk="{\"type\":\"tool_use\",\"id\":\"toolu_f\",\"name\":\"act\",\"input\":{\"action\":\"finish\",\"findings\":[$fj]}}"
+  one="$(reply "$blk")"
+  SDK_REPLIES="$(rep "$one" "$one" "$one")" provm "kpt-$nm" "$R1"
+  CASE="finding kinds (provider tool-call path): $nm fails closed with 'a finding is not' after the corrections"
+  check test "$rc" -eq 1 -a ! -s "$work/kpt-$nm/out"
+  check grep -q 'a finding is not' "$work/kpt-$nm/err"
+done <<<"$BADF"
+CASE="finding kinds (agent): a break of each case and an info together are all kept, in order"
+agent kf-mix "$(FIN '{"kind":"break","case":3,"text":"c3"},{"kind":"info","text":"i"},'\
+'{"kind":"break","case":2,"text":"c2"},{"kind":"break","case":1,"text":"c1"}')"
+check python3 - "$work/kf-mix/out.json" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+got = [(f["kind"], f.get("case")) for f in a["findings"]]
+assert got == [("break", 3), ("info", None), ("break", 2), ("break", 1)], a
+PY
+CASE="agent prompt (AC5, AC7): the docs are a reference, not the test; the finish example is break+case or info"
+check python3 - "$work/finish/fp.log" <<'PY'
+import json, sys
+r = json.loads(open(sys.argv[1]).readline())["req"]
+sysp = r["system"]
+low = sysp.lower()
+assert "reference" in low, sysp
+assert "follow the documentation as written" not in low and "use only the public documentation" not in low, sysp
+assert "only the public documentation" not in low and "step by step" not in low, sysp
+assert "blocking" not in low and "friction" not in low, sysp
+assert '"kind": "break"' in sysp or '"kind":"break"' in sysp, sysp
+assert '"case"' in sysp and "1|2|3" in sysp.replace(" ", ""), sysp
+assert '"kind": "info"' in sysp or '"kind":"info"' in sysp, sysp
+assert '"action": "finish"' in sysp and '"findings"' in sysp, sysp
+assert "do not clone" in low, sysp         # the fences stay: no repository, no source
+PY
 
 echo "persona-uat-agent: $pass passed, $failn failed"
 test "$failn" -eq 0

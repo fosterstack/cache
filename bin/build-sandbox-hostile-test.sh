@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # proves: REQ-CHAIN-001-AC5
-# Offline half of the sandbox wall probe (sandboxed-build rules 3, 5 and 6; sibling of bin/chain-hostile-test.sh, the
-# static half of the hostile Build step). bin/chain-sandbox-probe.sh renders six test-only recipes
+# Offline half of the sandbox wall probe (sandboxed-build rules 3, 5 and 6).
+# bin/chain-sandbox-probe.sh renders six test-only recipes
 # (build/probe/*.yaml.tmpl), runs each through the same sealed melange call as the apk build and judges by melange's
 # exit status alone: every attempt recipe is `if <attempt>; then exit 1; fi`, so a wall is held only when melange
 # exits 0. Here melange, unshare and sudo are stubs and the probe runs as a COPY in which exactly the lines ending in
@@ -224,6 +224,25 @@ for m in "no-namespace:s/ --namespace fosterstack//" "no-runner:s/ --runner bubb
   exits "AC5" "sealed-call mutant $name is refused before melange runs (exit 2)" 2 runprobe "$work/probe-$name.sh"
   t "AC5" "...and melange never ran ($name)" bash -c "[ ! -s '$work/calls' ]"
 done
+
+few_from='< <("$PY3" -I -B bin/build-apk-helper.py sealed-env "$SEALED_ENV")'
+few_to='< <(printf "A=1\\0B=2\\0C=3\\0")'
+mkprobe "$work/probe-few.sh" "s#$(printf '%s' "$few_from" | sed 's/[][\.*^$#]/\\&/g')#$few_to#"
+setrc 0
+exits "AC5" "three sealed entries are refused (exit 2)" 2 runprobe "$work/probe-few.sh"
+t "AC5" "...naming the sealed environment, and melange never ran" \
+  bash -c "grep -q 'sealed environment could not be made' '$work/o' && [ ! -s '$work/calls' ]"
+t "AC5" "the count is the array's own, with no comment on the line" \
+  grep -Fq '[ "${#sealed[@]}" -ge 4 ] || {' "$PROBE"
+t "AC5" "no positional-parameter trick is left for the count" bash -c "! grep -q 'set -- \"\${sealed' '$PROBE'"
+t "AC5" "the chain judge reads the count line as code, not as a comment" python3 -I - "$root" "$PROBE" <<'PY'
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("cts", sys.argv[1] + "/bin/chain-test-signers.py")
+m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+code, errs = m.strip_lines(open(sys.argv[2]).read().split("\n"))
+assert not errs, errs
+assert any(l.startswith('[ "${#sealed[@]}" -ge 4 ]') for l in code), "line not kept as code"
+PY
 
 # nothing left behind (also what a root-run melange leaves), nothing signed, no secret printed
 setrc 0; ls -R "$co" > "$work/co-before"; runprobe "$work/probe.sh" > "$work/transcript" 2>&1; echo $? > "$work/rc.last"

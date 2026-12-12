@@ -1,43 +1,51 @@
 #!/usr/bin/env python3
-"""Unpack the host tools (bubblewrap and what it needs) from the pulled archive (REQ-CHAIN-004-AC17; rules 15 and 38a).
+"""Unpack the host tools (bubblewrap and what it needs) from the pulled archive (REQ-CHAIN-004-AC17; rules 15, 38a).
 
-  install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools [--bin /usr/local/bin] [--arch x86_64|aarch64]
+  install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock --root host-tools
+                        [--bin /usr/local/bin] [--arch x86_64|aarch64]
 
-melange's bubblewrap runner needs bwrap on the machine, and the hosted images do not ship it. It comes from the
-archive like every other build tool, never from a package manager: the packages the committed lock names (name=version
-rows, REQ-REFRESH-001-AC35) are read for this machine's architecture from archive/<arch>/<name>-<version>.apk, which the
-pull step before this one has already checked against the committed pointer. Each is checked once more here: the file
-is there, and its control segment names the lock's name and version and this architecture. The sha256 of its data
-segment must equal the datahash the control segment records (REQ-CHAIN-004-AC17); the pointer already fixes the file's
-bytes, so that last check proves nothing beyond the pull. The packages are unpacked into the NEW directory --root, and a
-small wrapper --bin/bwrap runs the extracted loader with --library-path over the extracted libraries and the extracted
-usr/bin/bwrap (the glibc of the archive, not the runner's).
+melange's bubblewrap runner needs bwrap on the machine. The hosted images do not ship it: the software lists of
+actions/runner-images Ubuntu2404-Readme.md (image 20261129.29.1) and of the ubuntu-24.04-arm image have no bubblewrap
+(both read 2026-12-09). It comes from the archive like every other build tool, never from a package manager: the
+packages the committed lock names (name=version rows, REQ-REFRESH-001-AC35) are read for this machine's architecture
+from archive/<arch>/<name>-<version>.apk, which the pull step before this one has already checked against the
+committed pointer. Each is checked once more here: the file is there, its control segment names the lock's name and
+version and this architecture, and the sha256 of its data segment equals the datahash the control segment records
+(REQ-CHAIN-004-AC17). The packages are unpacked into the NEW directory --root, and a small wrapper --bin/bwrap runs
+the extracted loader with --library-path over the extracted libraries and the extracted usr/bin/bwrap (the glibc of
+the archive, not the runner's).
 
-Nothing is fetched, no other program is started and nothing needs a privilege: the apk is read as data (gzip and the archive format as a library). Everything is
-checked and unpacked in a staging directory beside --root and renamed to --root only when every check passed; a refusal leaves nothing at --root and
-no wrapper. An existing --root is refused untouched.
-A hard link is copied, never linked, and only when its target is a regular file the same package already
-unpacked (REQ-CHAIN-004-AC18). A symlink directory such as usr/lib64 -> lib lets another package place files
-below it (they land in lib) while no file path has two owners.
-Exit codes: 0 done | 1 a file is missing, does not match its record or is unsafe, the loader or bwrap is missing (nothing written) | 2 refused: bad
-arguments, a lock that is empty or not closed, an unsupported architecture, an existing --root.
+Nothing is fetched, no other program is started and nothing needs a privilege: the apk is read as data. Everything is
+checked and unpacked in a staging directory beside --root and renamed to --root only when every check passed; a
+refusal leaves nothing at --root and no wrapper. An existing --root is refused untouched.
+A hard link is copied, never linked, and only when its target is a regular file the same package already unpacked
+(REQ-CHAIN-004-AC18). A symlink directory such as usr/lib64 -> lib lets another package place files below it (they
+land in lib) while no file path has two owners.
+Exit codes: 0 done | 1 a file is missing, does not match its record or is unsafe, the loader or bwrap is missing
+(nothing written) | 2 refused: bad arguments, a lock that is empty or not closed, an unsupported architecture, an
+existing --root.
 """
 import gzip
 import hashlib
 import io
 import os
-import re
 import shutil
+import string
 import sys
 import tarfile
 import zlib
 
 ARCHS = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "aarch64"}
-NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
-VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*")
-SAFE_PATH = re.compile(r"[A-Za-z0-9_./+-]+")
-INFLATE_CAP = 1 << 30   # 1 GiB for all the segments of one package, as in apk-tool.py
-USAGE = "usage: install-host-bwrap.py --archive DIR --lock FILE --root DIR [--bin DIR] [--arch x86_64|aarch64]"
+ALNUM = set(string.ascii_letters + string.digits)
+LOWER_HEX = set("0123456789abcdef")
+INFLATE_CAP = 1 << 30   # 1 GiB for all the segments of one package
+SKIPPED = "an absolute link that was not created"
+USAGE = ("usage: install-host-bwrap.py --archive DIR --lock FILE --root DIR [--bin DIR] "
+         "[--arch x86_64|aarch64]")
+
+
+def plain(text, extra):
+    return bool(text) and text[0] in ALNUM and set(text) <= ALNUM | set(extra)
 
 
 def die(msg, code=1):
@@ -57,7 +65,7 @@ def read_lock(path):
     rows, seen = [], set()
     for row in text.split("\n")[:-1]:
         name, eq, ver = row.partition("=")
-        if not eq or not NAME.fullmatch(name) or not VERSION.fullmatch(ver) or ".." in name or ".." in ver:
+        if not eq or not plain(name, "._+-") or not plain(ver, "._+~-") or ".." in name or ".." in ver:
             die("the host tools lock %s has a row that is not name=version: %r" % (path, row), 2)
         if name in seen:
             die("the host tools lock %s names %s twice" % (path, name), 2)
@@ -67,7 +75,7 @@ def read_lock(path):
 
 
 def members(raw, what):
-    """Split an apk into its gzip members (signature, control, data; the signature is optional): the raw bytes of each and what it decompresses to."""
+    """Split an apk into its gzip members (the signature is optional): the raw bytes of each and what it inflates to."""
     out, rest, budget = [], raw, INFLATE_CAP
     while rest:
         d = zlib.decompressobj(31)
@@ -84,7 +92,8 @@ def members(raw, what):
         out.append((rest[:used], data))
         rest = d.unused_data
     if len(out) not in (2, 3):
-        die("%s is not an apk: %d gzip members, expected a control and a data segment (and perhaps a signature first)" % (what, len(out)))
+        die("%s is not an apk: %d gzip members, expected a control and a data segment (and perhaps a signature)"
+            % (what, len(out)))
     return out
 
 
@@ -105,85 +114,34 @@ def pkginfo(ctl, what):
     return info
 
 
-def inside(root_parts_target):
-    depth = 0
-    for p in root_parts_target:
-        if p in ("", "."):
-            continue
-        if p == "..":
-            depth -= 1
-            if depth < 0:
-                return False
-        else:
-            depth += 1
-    return True
-
-
-SKIPPED = set()   # the paths of absolute links that were not created
-
-
-def real_dir_parts(stage, parts, what):
-    """The directory parts of an entry with every relative symlink followed (usr/lib64/x is usr/lib/x
-    when lib64 -> lib). A link that leaves the staging directory, an absolute link, a link that was not
-    created, or a loop is refused."""
-    done, pending, hops = [], list(parts), 0
-    while pending:
-        part = pending.pop(0)
-        if part in ("", "."):
-            continue
-        if part == "..":
-            if not done:
-                die("%s: a symlink leads above the staging directory" % what)
-            done.pop()
-            continue
-        done.append(part)
-        if "/".join(done) in SKIPPED:
-            die("%s: %s is an absolute symlink that was not created" % (what, "/".join(done)))
-        if os.path.islink(os.path.join(stage, *done)):
-            hops += 1
-            target = os.readlink(os.path.join(stage, *done))
-            if hops > 40 or target.startswith("/"):
-                die("%s: the symlink %s loops or is absolute" % (what, "/".join(done)))
-            done.pop()
-            pending = target.split("/") + pending
-    return done
-
-
-def hard_link_source(stage, target, owner, owners, what):
-    """The file a hard link copies: a regular file this same package already placed, named by a plain relative path."""
-    parts = target.split("/")
-    if not target or "\0" in target or target.startswith("/") or any(p in ("", ".", "..") for p in parts):
-        die("%s: the hard link target %r is not a plain relative path" % (what, target))
-    tnorm = "/".join(real_dir_parts(stage, parts[:-1], what) + parts[-1:])
-    src = os.path.join(stage, tnorm)
-    if owners.get(tnorm) != owner or os.path.islink(src) or not os.path.isfile(src):
-        die("%s: the hard link target %s is not a regular file this package already unpacked" % (what, tnorm))
-    return src
-
-
-def check_place(stage, norm, what, kind):
-    """Nothing is written through a symlink or over something that is not what the entry is: every directory above the entry must be a real directory inside the
-    staging directory (never a symlink an earlier entry made), and the entry's own place must be free (a directory entry may meet a real directory)."""
-    cur = stage
-    for part in norm.split("/")[:-1]:
-        cur = os.path.join(cur, part)
-        if os.path.islink(cur) or (os.path.lexists(cur) and not os.path.isdir(cur)):
-            die("%s: %s is written below %s, which is a symlink or a file, not a directory" % (what, norm, os.path.relpath(cur, stage)))
-    check_skipped(norm, what, kind)
+def place_of(stage, norm):
+    """Where an entry lands once the symlinks of its directory are followed (usr/lib64/x is usr/lib/x)."""
     dest = os.path.join(stage, norm)
-    if os.path.lexists(dest) and not (kind == "dir" and os.path.isdir(dest) and not os.path.islink(dest)):
-        die("%s: the place of %s is already taken" % (what, norm))
+    return os.path.join(os.path.realpath(os.path.dirname(dest)), os.path.basename(dest))
 
 
-def check_skipped(norm, what, kind):
-    """Nothing is placed at, below or above the path of an absolute symlink that was not created."""
-    for i in range(1, len(norm.split("/"))):
-        if "/".join(norm.split("/")[:i]) in SKIPPED:
-            die("%s: %s is written below an absolute symlink that was not created" % (what, norm))
-    if norm in SKIPPED:
-        die("%s: %s is the path of an absolute symlink that was not created" % (what, norm))
-    if kind != "dir" and any(sk.startswith(norm + "/") for sk in SKIPPED):
-        die("%s: %s is not a directory but an absolute symlink that was not created lies below it" % (what, norm))
+def meets_skipped(owners, place, is_dir):
+    """Nothing is placed at or below the path of a link that was not created, nor over it unless it is a directory."""
+    return any(v == SKIPPED and (place == k or place.startswith(k + "/") or (not is_dir and k.startswith(place + "/")))
+               for k, v in owners.items())
+
+
+def check_links(stage):
+    """Every symlink of the finished tree stays inside it however the other links are chained, and none loops."""
+    root = os.path.realpath(stage)
+    for dirpath, dirs, files in os.walk(stage):
+        for n in dirs + files:
+            p = os.path.join(dirpath, n)
+            if os.path.islink(p):
+                try:
+                    os.stat(p)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    die("the symlink %s loops" % os.path.relpath(p, stage))
+                if os.path.commonpath([root, os.path.realpath(p)]) != root:
+                    die("the symlink %s leaves the directory once the other links are followed"
+                        % os.path.relpath(p, stage))
 
 
 def unpack(data, stage, owner, owners, what):
@@ -193,90 +151,64 @@ def unpack(data, stage, owner, owners, what):
     except tarfile.TarError as e:
         die("%s: the data segment is not a tar archive (%s)" % (what, e))
     for m in infos:
-        name = m.name
-        parts = name.split("/")
-        if name.startswith("/") or ".." in parts or not name or "\0" in name:
-            die("%s: unsafe path %r in the data segment" % (what, name))
+        parts = m.name.split("/")
+        if m.name.startswith("/") or ".." in parts or not m.name or "\0" in m.name:
+            die("%s: unsafe path %r in the data segment" % (what, m.name))
         norm = "/".join(p for p in parts if p not in ("", "."))
         if not norm:
             continue
-        if m.isfile() or m.islnk():   # only files pass through a symlinked directory; the rest keep their path
-            check_skipped(norm, what, "other")
-            names = norm.split("/")
-            norm = "/".join(real_dir_parts(stage, names[:-1], what) + names[-1:])
         dest = os.path.join(stage, norm)
-        check_place(stage, norm, what, "dir" if m.isdir() else "other")
+        place = place_of(stage, norm)
+        if meets_skipped(owners, place, m.isdir()):
+            die("%s: %s lies on or above the path of an absolute symlink that was not created" % (what, norm))
         if m.isdir():
-            os.makedirs(dest, exist_ok=True)
+            if os.path.islink(dest) or (os.path.lexists(dest) and not os.path.isdir(dest)):
+                die("%s: the place of %s is already taken" % (what, norm))
+            t.extract(m, stage, filter="data")
             continue
-        if norm in owners:
-            die("%s: the path %s is also in %s" % (what, norm, owners[norm]))
-        if m.issym():
-            target = m.linkname
-            if not target or "\0" in target:
-                die("%s: the symlink %s has an empty target" % (what, norm))
-            if target.startswith("/"):
-                # an ABSOLUTE link is never created (wolfi-baselayout's etc/mtab -> /proc/mounts): it would be resolved on the host by whatever reads the root later (the
-                # extracted loader looks up libraries and the wrapper runs usr/bin/bwrap through it). The path stays held by the package that named it, and nothing is placed below it.
-                print("install-host-bwrap.py: skipped absolute link %s -> %s (%s)" % (norm, target, what))
-                SKIPPED.add(norm)
-                owners[norm] = owner
-                continue
-            if not inside(norm.split("/")[:-1] + target.split("/")):
-                die("%s: the symlink %s leaves the directory (target %r)" % (what, norm, target))
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            os.symlink(target, dest)
+        if place in owners:
+            shown = os.path.relpath(place, os.path.realpath(stage))
+            die("%s: the path %s is also in %s" % (what, shown, owners[place]))
+        parent = os.path.dirname(dest)
+        if os.path.lexists(dest) or (os.path.lexists(parent) and not os.path.isdir(parent)):
+            die("%s: the place of %s is already taken" % (what, norm))
+        if m.issym() and not m.linkname:
+            die("%s: the symlink %s has an empty target" % (what, norm))
+        if m.issym() and m.linkname.startswith("/"):
+            # resolved on the host, not in the unpacked tree, by whatever reads it later
+            print("install-host-bwrap.py: skipped absolute link %s -> %s (%s)" % (norm, m.linkname, what))
+            owners[place] = SKIPPED
+            continue
+        if m.islnk():
+            copy_hard_link(m, stage, dest, owner, owners, what)
+        elif m.issym():
+            refuse_outside(m, stage)
+            os.makedirs(parent, exist_ok=True)
+            os.symlink(m.linkname, dest)
         elif m.isfile():
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            src = t.extractfile(m)
-            with open(dest, "wb") as out:
-                out.write(src.read())
+            t.extract(m, stage, filter="data")
             os.chmod(dest, 0o755 if m.mode & 0o111 else 0o644)
-        elif m.islnk():
-            src = hard_link_source(stage, m.linkname, owner, owners, what)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with open(src, "rb") as f, open(dest, "wb") as out:
-                out.write(f.read())
-            os.chmod(dest, 0o755 if os.stat(src).st_mode & 0o111 else 0o644)
         else:
             die("%s: %s is a device, a fifo or another kind of entry that is not unpacked" % (what, norm))
-        owners[norm] = owner
+        owners[place] = owner
 
 
-def escapes(stage, rel):
-    """Walk the symlink `rel` of the staging tree component by component, following the other links as they are met, and answer whether the walk ever goes above the
-    staging root (even if it would come back in under the staging name: the directory is renamed afterwards, so that way back no longer exists) or loops."""
-    stack = rel.split("/")[:-1]
-    pending = os.readlink(os.path.join(stage, rel)).split("/")
-    hops = 0
-    while pending:
-        part = pending.pop(0)
-        if part in ("", "."):
-            continue
-        if part == "..":
-            if not stack:
-                return True
-            stack.pop()
-            continue
-        full = os.path.join(stage, *(stack + [part]))
-        if os.path.islink(full):
-            hops += 1
-            target = os.readlink(full)
-            if hops > 40 or target.startswith("/"):
-                return True
-            pending = target.split("/") + pending
-            continue
-        stack.append(part)
-    return False
+def refuse_outside(m, stage):
+    tarfile.data_filter(m, stage)
 
 
-def check_links(stage):
-    """Every symlink of the finished staging tree stays inside the root however the other symlinks are chained, in whatever order the packages named them."""
-    for dirpath, dirs, files in os.walk(stage):
-        for n in dirs + files:
-            p = os.path.join(dirpath, n)
-            if os.path.islink(p) and escapes(stage, os.path.relpath(p, stage)):
-                die("the symlink %s leaves the directory once the other links are followed" % os.path.relpath(p, stage))
+def copy_hard_link(m, stage, dest, owner, owners, what):
+    """The bytes of the regular file this same package already unpacked, in a file of their own."""
+    parts = m.linkname.split("/")
+    if m.linkname.startswith("/") or any(p in ("", ".", "..") for p in parts) or "\0" in m.linkname:
+        die("%s: the hard link target %r is not a plain relative path" % (what, m.linkname))
+    src = os.path.join(stage, m.linkname)
+    if owners.get(place_of(stage, m.linkname)) != owner or os.path.islink(src) or not os.path.isfile(src):
+        die("%s: the hard link target %s is not a regular file this package already unpacked" % (what, m.linkname))
+    refuse_outside(m, stage)
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    shutil.copyfile(src, dest)
+    os.chmod(dest, 0o755 if os.stat(src).st_mode & 0o111 else 0o644)
 
 
 def loader_of(root):
@@ -286,7 +218,9 @@ def loader_of(root):
         if os.path.isdir(full) and not os.path.islink(full):
             for f in sorted(os.listdir(full)):
                 p = os.path.join(full, f)
-                if re.fullmatch(r"ld-linux-[A-Za-z0-9._-]+\.so\.[0-9]+", f) and os.path.isfile(p) and not os.path.islink(p):
+                stem, _, number = f.rpartition(".so.")
+                if (stem.startswith("ld-linux-") and set(stem) <= ALNUM | set("._-") and number.isdigit()
+                        and os.path.isfile(p) and not os.path.islink(p)):
                     found.append(p)
     return found
 
@@ -310,7 +244,7 @@ def main(argv):
         die("unsupported architecture %r (x86_64 or aarch64)" % (args.get("--arch") or os.uname().machine), 2)
     binary = args.get("--bin", "/usr/local/bin")
     root = os.path.abspath(args["--root"])
-    if not SAFE_PATH.fullmatch(root):
+    if not (root and set(root) <= ALNUM | set("_./+-")):
         die("the directory %s has characters the wrapper does not quote" % root, 2)
     if os.path.lexists(root):
         die("%s exists: the host tools are unpacked into a new directory" % root, 2)
@@ -326,11 +260,12 @@ def main(argv):
         parts = members(raw, what)
         info = pkginfo(parts[-2][1], what)
         if info.get("pkgname") != name or info.get("pkgver") != ver:
-            die("%s: its control segment names %s-%s, the lock row is %s-%s" % (what, info.get("pkgname"), info.get("pkgver"), name, ver))
+            die("%s: its control segment names %s-%s, the lock row is %s-%s"
+                % (what, info.get("pkgname"), info.get("pkgver"), name, ver))
         if info.get("arch") not in (arch, "noarch"):
             die("%s: its control segment says architecture %s" % (what, info.get("arch")))
         want = info.get("datahash", "")
-        if not re.fullmatch(r"[0-9a-f]{64}", want) or hashlib.sha256(parts[-1][0]).hexdigest() != want:
+        if len(want) != 64 or not set(want) <= LOWER_HEX or hashlib.sha256(parts[-1][0]).hexdigest() != want:
             die("%s: the sha256 of its data segment is not the datahash its control segment records" % what)
         plan.append((name, ver, what, parts[-1][1]))
 
@@ -347,7 +282,8 @@ def main(argv):
             die("the unpacked packages hold no usr/bin/bwrap")
         loaders = loader_of(stage)
         if len(loaders) != 1:
-            die("the unpacked packages hold %d dynamic loaders (usr/lib or lib, ld-linux-*.so.N), expected exactly one" % len(loaders))
+            die("the unpacked packages hold %d dynamic loaders (usr/lib or lib, ld-linux-*.so.N), expected exactly one"
+                % len(loaders))
         loader = os.path.relpath(loaders[0], stage)
         os.rename(stage, root)
     except BaseException as e:
@@ -355,7 +291,8 @@ def main(argv):
         if isinstance(e, SystemExit):
             raise
         die("cannot unpack the host tools (%s: %s); nothing was written" % (type(e).__name__, e))
-    wrapper = '#!/bin/sh\nexec %s/%s --library-path %s/usr/lib:%s/lib %s/usr/bin/bwrap "$@"\n' % (root, loader, root, root, root)
+    wrapper = ('#!/bin/sh\nexec %s/%s --library-path %s/usr/lib:%s/lib %s/usr/bin/bwrap "$@"\n'
+               % (root, loader, root, root, root))
     tmp = os.path.join(binary, ".bwrap.%d" % os.getpid())
     try:
         os.makedirs(binary, exist_ok=True)
@@ -370,7 +307,8 @@ def main(argv):
         except OSError:
             pass
         die("cannot write the wrapper in %s: %s" % (binary, e))
-    print("installed bubblewrap and %d package(s) from the archive (%s) into %s; wrapper %s/bwrap" % (len(plan), arch, root, binary))
+    print("installed bubblewrap and %d package(s) from the archive (%s) into %s; wrapper %s/bwrap"
+          % (len(plan), arch, root, binary))
 
 
 if __name__ == "__main__":

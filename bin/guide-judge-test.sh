@@ -1,18 +1,68 @@
 #!/usr/bin/env bash
 # proves: REQ-CHAIN-006-AC7, REQ-CHAIN-007-AC14 — Check and Release judge a guide command with ONE judge module
-# (bin/guide_plan_judge.py, imported by bin/check-guide-plan.py and bin/release-postverify.py): the same plan gets
-# the same verdict from both scripts. Black box: a one-command plan in, accept or refuse out. Check reads the plan
-# as a guide plus its cannot-run list; Release reads the list alone and stops at its first step after the judge
-# ("release-published/ is not a directory"), so reaching that step is its accept.
-# Rule 79 (Oct 10): a command whose subject is a FILE and that Check cannot run is run by Release's postverify on the
-# staged copy (release-published/), never listed: the cannot-run list keeps image-reference commands only. Release
-# reads the guide (docs/verify-release.md, as Check does) as well as the list.
+# (bin/guide_plan_judge.py, imported by bin/check-guide-plan.py). Black box: a one-command plan in, accept or
+# refuse out. Check reads the plan as a guide plus its cannot-run list.
+# Rule 79 (Oct 10): the cannot-run list keeps image-reference commands only; a command whose subject is a FILE
+# is never listed.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d -t guide-judge.XXXXXX); trap 'rm -rf "$work"' EXIT
 pass=0; failn=0
 ok()  { pass=$((pass+1)); echo "PASS $1"; }
 bad() { failn=$((failn+1)); echo "FAIL $1 -> $2"; }
+# The cannot-run list's judge (REQ-CHAIN-006-AC7): the list is JSON rows {command, reason}, each a command the shared
+# judge accepts and that names an image reference, and each is in the guide. Written to a file in the scratch folder;
+# the tests below run it in a scratch tree.
+cat > "$work/guidelist.py" <<'PY'
+import json, os, re, sys
+sys.path.insert(0, os.environ["GUIDE_JUDGE_BIN"])
+import guide_plan_judge
+
+
+def guidelist(guide):
+    """REQ-CHAIN-006-AC7, rule 79 (amended Oct 10): the guide exists and its cannot-run list (GUIDE minus .md, plus
+    .cannot-run.json) is the one exact-text list Release's post-publish step reads: JSON, rows exactly
+    {command, reason}, no duplicate, each command in the guide and accepted by the shared judge. A valid list
+    satisfies AC7 (the listed commands run right after publishing)."""
+    if not os.path.exists(guide):
+        return ["the customer guide %s does not exist (rule 79 cannot be satisfied without it)" % guide]
+    lp = guide[:-3] + ".cannot-run.json" if guide.endswith(".md") else guide + ".cannot-run.json"
+    if not os.path.exists(lp):
+        return []
+    try:
+        rows = json.load(open(lp))
+    except ValueError as e:
+        return ["the cannot-run list %s is not JSON: %s" % (lp, e)]
+    if not isinstance(rows, list):
+        return ["the cannot-run list %s is not a list" % lp]
+    text = open(guide).read().replace("\\\n", " ")
+    text = re.sub(r"[ \t]+", " ", text)
+    bad, seen = [], set()
+    for r in rows:
+        if not (isinstance(r, dict) and set(r) == {"command", "reason"} and isinstance(r["command"], str) and isinstance(r["reason"], str)
+                and r["command"].strip() and r["reason"].strip()):
+            bad.append("a cannot-run entry must be exactly {command, reason}, both non-empty (a reason is required): %r" % (r,))
+            continue
+        c = r["command"]
+        if c in seen:
+            bad.append("the cannot-run list names `%s` twice" % c)
+        seen.add(c)
+        segs, _, why = guide_plan_judge.judge(c)
+        if why:
+            bad.append("the cannot-run entry `%s` is refused by the shared judge: %s" % (c, why))
+        elif not guide_plan_judge.image_subject(segs):
+            bad.append("the cannot-run entry `%s` is not an image-reference command: a file command is run by "
+                       "postverify before publishing, never listed" % c)
+        if re.sub(r"[ \t]+", " ", c) not in text:
+            bad.append("the cannot-run entry `%s` is not in the guide" % c)
+    return bad
+
+
+bad = guidelist(sys.argv[1])
+print("; ".join(bad) or "ok")
+sys.exit(1 if bad else 0)
+PY
+export GUIDE_JUDGE_BIN="$root/bin"
 A=$(printf 'a%.0s' $(seq 64))
 
 # tree: a scratch tree with the real bin/ and policy files and the plan's one command listed (listed=0: not listed)
@@ -43,26 +93,17 @@ check_says() {
   printf '%s' "$out" > "$work/last"
   case $out in *Traceback*) echo crash;; *) [ $rc = 0 ] && echo accept || echo refuse;; esac
 }
-release_says() {
-  local t=$1 tag=${2:-v0.3.0} out rc=0
-  out=$(cd "$t" && GITHUB_REF_NAME=$tag GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
-  case $out in *Traceback*) echo crash;; *"is not a directory"*) echo accept;; *) echo refuse;; esac
-}
 # both NAME WANT COMMAND [listed]: each script, same plan, must say WANT
 both() {
   local name=$1 want=$2 t v
   t=$(tree "$3" "${4:-1}"); v=$(check_says "$t")
   [ "$v" = "$want" ] && ok "check-guide-plan: $name ($want)" || bad "check-guide-plan: $name" "wanted $want, got $v"
-  if [ "${4:-1}" = 1 ]; then
-    v=$(release_says "$t")
-    [ "$v" = "$want" ] && ok "release-postverify: $name ($want)" || bad "release-postverify: $name" "wanted $want, got $v"
-  fi
 }
 K="--key release.rsa.pub"
 B="--bundle b.json"
 
 # the shared module is imported by both scripts (name assumed: bin/guide_plan_judge.py)
-for s in check-guide-plan release-postverify; do
+for s in check-guide-plan; do
   grep -q 'guide_plan_judge' "$root/bin/$s.py" && ok "$s names the shared judge guide_plan_judge" \
     || bad "$s names the shared judge guide_plan_judge" "not found"
 done
@@ -131,13 +172,6 @@ for pair in "v0.3.0:accept" "$NL:refuse" "v0.3.0-rc1:accept" "v0.3.0-rc.1:refuse
   [ "$v" = "$want" ] && ok "check-guide-plan: <TAG> value ${tag@Q} ($want)" \
     || bad "check-guide-plan: <TAG> value ${tag@Q}" "wanted $want, got $v"
 done
-t=$(tree "cosign verify <IMAGE_REF> $K")
-for tag in "$NL" "v0.3.0-rc.1"; do
-  v=$(release_says "$t" "$tag")
-  [ "$v" = refuse ] && ok "release-postverify: tag ${tag@Q} (refuse)" || bad "release-postverify: tag ${tag@Q}" "got $v"
-done
-v=$(release_says "$t" v0.3.0); [ "$v" = accept ] && ok "release-postverify: tag v0.3.0 (accept)" \
-  || bad "release-postverify: tag v0.3.0" "got $v"
 
 # ---- rule 79: a file-subject command is run by postverify before publishing, an image reference needs the list ----
 # setlist TREE COMMAND...: the cannot-run list of the tree holds exactly these commands
@@ -212,7 +246,7 @@ t=$(NOROOTKEY=1 tree "$KC" 0); rm -f "$t/build/keys/release.rsa.pub"; v=$(check_
 [ "$v" = refuse ] && [[ $(cat "$work/last") == *release.rsa.pub* ]] && ok "ROW3 no release.rsa.pub in build/keys/ fails naming it" \
   || bad "ROW3 no release.rsa.pub in build/keys/" "got $v: $(head -c 160 "$work/last")"
 # the four SBOM and lock commands exist only after publish: placed in postverify, accepted by Check without their files, and not in cannot-run
-GL="bin/chain-check-shape.py guidelist docs/verify-release.md"
+GL="$work/guidelist.py docs/verify-release.md"
 SB="cosign verify-blob $K --bundle production.sbom.json.bundle production.sbom.json"
 SF="cosign verify-blob $K --bundle fips.sbom.json.bundle fips.sbom.json"
 LP="cosign verify-blob $K --bundle production.full.lock.json.bundle production.full.lock.json"
@@ -259,7 +293,7 @@ v=$(check_says "$t"); [ "$v" = accept ] && ok "check-guide-plan: listed image co
   || bad "check-guide-plan: mixed guide rows" "wanted one null row (image) and one run row (file)"
 
 # the list keeps image-reference commands only: a file-subject entry is refused, naming the entry (Check and guidelist)
-GL="bin/chain-check-shape.py guidelist docs/verify-release.md"
+GL="$work/guidelist.py docs/verify-release.md"
 VB="cosign verify-blob --key release.rsa.pub --bundle x.bundle x"
 for c in "$VB" "cosign verify-blob-attestation --key release.rsa.pub --bundle x.bundle --check-claims=false" \
          "jq -e '.ok' x.bundle"; do
@@ -300,33 +334,6 @@ rc=0; g=$(cd "$root" && python3 -I $GL 2>&1) || rc=$?
 [ "$rc" = 0 ] && ok "guidelist: the real list is accepted" || bad "guidelist: the real list" "rc=$rc: ${g:0:200}"
 jq -e 'length > 0 and all(.[]; .command | test("<IMAGE_REF(_FIPS)?>"))' "$root/docs/verify-release.cannot-run.json" > /dev/null \
   && ok "the real list holds only image-reference commands" || bad "the real list holds only image-reference commands" "a file command is listed"
-
-# release-postverify reads the guide too (docs/verify-release.md in the cwd, beside the list; no new argument) and
-# runs EVERY file-subject command of it in the staged copy: a file such a command names that release-published/
-# does not hold fails the run (exit 1), naming the file. The list is empty in these cases: the guide alone decides.
-for pair in "cosign verify-blob $K $B absent.txt:absent.txt" "cosign verify-blob $K --bundle absent.bundle other.txt:absent.bundle" \
-            "jq -e '.ok' absent.json:absent.json"; do
-  cmd=${pair%:*}; file=${pair##*:}
-  t=$(tree "$cmd" 0); mkdir "$t/release-published"; : > "$t/release-published/other.txt"
-  rc=0; out=$(cd "$t" && GITHUB_REF_NAME=v0.3.0 GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
-  [ "$rc" = 1 ] && [[ $out == *"$file"* ]] && [[ $out != *Traceback* ]] \
-    && ok "release-postverify: a guide file absent from release-published/ fails naming it: $file" \
-    || bad "release-postverify: absent file $file" "rc=$rc: ${out:0:200}"
-done
-# ROW 3 (5): the four SBOM/lock commands run in postverify from the folder of published assets; a missing operand fails the run (non-zero exit) naming it
-for miss in production.sbom.json.bundle production.sbom.json fips.sbom.json.bundle fips.sbom.json production.full.lock.json.bundle production.full.lock.json fips.full.lock.json.bundle fips.full.lock.json; do
-  t=$(tree "$SB" 0); printf '%s\n' '```sh' "$SF" "$LP" "$LF" '```' >> "$t/docs/verify-release.md"
-  mkdir "$t/release-published"; for x in production.sbom.json production.sbom.json.bundle fips.sbom.json fips.sbom.json.bundle production.full.lock.json production.full.lock.json.bundle fips.full.lock.json fips.full.lock.json.bundle; do : > "$t/release-published/$x"; done
-  rm -f "$t/release-published/$miss"
-  rc=0; out=$(cd "$t" && GITHUB_REF_NAME=v0.3.0 GITHUB_REPOSITORY=fosterstack/cache python3 -I bin/release-postverify.py 2>&1) || rc=$?
-  [ "$rc" != 0 ] && [[ $out == *"$miss"* ]] && [[ $out != *Traceback* ]] \
-    && ok "ROW3 release-postverify: the SBOM/lock commands fail the run on a missing operand, naming it: $miss" \
-    || bad "ROW3 release-postverify: missing $miss must fail the run naming it" "rc=$rc: ${out:0:200}"
-done
-# an image-only guide with an image-only list behaves as before: it reaches the staged-copy step
-t=$(tree "cosign verify <IMAGE_REF> $K" 1); v=$(release_says "$t")
-[ "$v" = accept ] && ok "release-postverify: an image-only guide with an image-only list is judged as before (accept)" \
-  || bad "release-postverify: image-only guide and list" "got $v"
 
 echo "guide-judge-test: $pass passed, $failn failed"
 [ "$failn" = 0 ]

@@ -1,5 +1,5 @@
 """The one judge of a customer-guide command (REQ-CHAIN-006-AC7, REQ-CHAIN-007-AC20), imported by
-bin/check-guide-plan.py (Check) and bin/release-postverify.py (Release), so both give a command the same verdict.
+bin/check-guide-plan.py (Check).
 
 A command is a pipe of the cosign verify forms and jq. It is read as bash reads it, without a shell: shell syntax
 that bash would expand or run after this check is refused, and so is an operator character that is quoted or

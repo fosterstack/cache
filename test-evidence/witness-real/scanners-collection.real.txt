@@ -1,4 +1,4 @@
-# A collection record written by the pinned Witness 0.12.0 (bin/witnessed-local.sh, step scanners, GITHUB_REF refs/tags/v0.3.0, a clean environment), throwaway key,
+# A collection record written by the pinned Witness 0.12.0 (bin/witnessed.sh, step scanners, GITHUB_REF refs/tags/v0.3.0, a clean environment), throwaway key,
 # nothing trusts the signature. The working tree holds witness-build/digests.json, so the material attestor names it in its attestation body, and the record's subjects
 # hold no material subject (Witness 0.12.0 writes none). The DSSE envelope is {payload, payloadType, signatures:[{keyid, sig}]} as one JSON object; the payload
 # (base64) is wrapped at 76 columns so no line is long. The tests rebuild the envelope: join the payload lines, strip the newlines.

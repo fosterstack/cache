@@ -7,12 +7,6 @@
   "sign": {
    "workflow": ".github/workflows/release.yml"
   },
-  "rebuild": {
-   "workflow": ".github/workflows/release.yml"
-  },
-  "check": {
-   "workflow": ".github/workflows/release.yml"
-  },
   "release": {
    "workflow": ".github/workflows/release.yml"
   }

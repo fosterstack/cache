@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-009-AC5, REQ-REL-009-AC8
-# bin/tag-sign.py: the two offline halves of signing a patch tag with the one release KMS key (the sign-tag job of release.yml runs
-# `prepare` (bin/tag-sign-prepare.sh), then the KMS call (bin/tag-sign-kms.sh, which has bin/with-aws-token.sh kms-sign sign the digest), then `assemble`). No AWS, no network: the KMS call is stood in
-# for here by `openssl pkeyutl` with a fixture RSA key made at test time (RSASSA-PKCS1-v1_5 over the 32-byte sha256 digest, as KMS signs a
-# DIGEST with RSASSA_PKCS1_V1_5_SHA_256). The oracle is git itself: the assembled tag is verified with `git verify-tag` against a one-line
+# proves: REQ-REL-009-AC5, REQ-REL-009-AC8, REQ-REL-009-AC13, REQ-REL-018-AC8, REQ-REL-018-AC14
+# bin/tag-sign.py: the two offline halves of signing a patch tag with the one release KMS key (the signing job of
+# release.yml,
+# the hotfix start of REQ-REL-018). bin/tag-sign-prepare.sh TAG COMMIT runs `prepare` (its time is the clock's, its
+# notes are
+# 'Patch release TAG'), then the KMS call (one line of the workflow step), then `assemble`.
+# No AWS, no network: the KMS call is stood in for here by `openssl pkeyutl` with a fixture RSA key made at test time
+# (RSASSA-PKCS1-v1_5 over the 32-byte sha256 digest, as KMS signs a DIGEST with RSASSA_PKCS1_V1_5_SHA_256). The oracle
+# is git itself: the assembled tag is verified with `git verify-tag` against a one-line
 # allowed-signers file, the check a verifier makes.
 #
 # THE CLI THIS TEST ASSUMES (bin/tag-sign.py; the one file this test needs the implementation to add; TAG_SIGN=path overrides the script):
@@ -16,10 +20,11 @@
 #       --signature is the raw RSA signature bytes (what kms-sign writes as --out); --signer-file is a one-line allowed-signers file
 #       (.github/policy/release_tag_signer: `PRINCIPAL ssh-rsa KEY`) whose key goes into the signature block. Writes to --out the --object bytes
 #       followed by one `-----BEGIN SSH SIGNATURE-----` block (sig algorithm rsa-sha2-256, namespace git): the signed tag object, ready for
-#       `git hash-object -t tag -w`. No ssh-rsa key in the file, or an empty signature: exit non-zero, nothing written.
+#       `git hash-object -t tag -w`. No ssh-rsa key in the file: exit non-zero, nothing written. The signature is not checked here.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 TS="${TAG_SIGN:-$root/bin/tag-sign.py}"
+PD="${TAG_NOTES:-$root/bin/tag-notes.py}"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 pass=0 failn=0
 ok()  { pass=$((pass + 1)); echo "ok   $1"; }
@@ -131,7 +136,7 @@ sed 's/dependency or VEX maintenance only/changed after signing/' "$W/signed" > 
 verify "$W/tampered" "$W/signer" && bad "git verify-tag accepts a tag whose notes changed after signing" || ok "a tag whose notes changed after signing does not verify"
 verify "$W/signed" "$W/signer-other" && bad "git verify-tag accepts the signature under another key" || ok "the signature does not verify under another RSA key"
 rc=0; python3 "$TS" assemble --object "$W/obj" --signature "$W/sig" --signer-file "$W/signer-other" --out "$W/signed-other" > /dev/null 2>&1 || rc=$?
-if [ "$rc" = 0 ]; then verify "$W/signed-other" "$W/signer-other" && bad "a signature made by one key verifies under another's key block" || ok "a signature assembled with another key's block does not verify"; else ok "assemble refuses a signature that does not match the key (exit $rc)"; fi
+{ [ "$rc" = 0 ] && ! verify "$W/signed-other" "$W/signer-other"; } && ok "a signature under another key's block is assembled and does not verify" || bad "assemble with another key's block -> exit $rc, or it verified"
 # git itself, on notes of other shapes that end in a newline (one line; a blank line last): each prepared, signed and assembled tag verifies
 for n in $'one line\n' $'first\n\nlast paragraph\n\n'; do
   printf '%s' "$n" > "$W/notes-e.md"; rm -f "$W/oe" "$W/de" "$W/se" "$W/ge"
@@ -143,8 +148,8 @@ done
 rm -f "$W/oe" "$W/de"; rc=0; prep v0.3.1 "" "$W/notes-nonl.md" "" "" "$W/oe" "$W/de" > /dev/null 2>&1 || rc=$?
 { [ "$rc" != 0 ] && [ ! -e "$W/oe" ]; } && ok "unterminated notes give no object for assemble (prepare exits $rc with nothing written)" || bad "unterminated notes: prepare exit $rc, object $([ -e "$W/oe" ] && echo written || echo none)"
 # assemble refusals
-printf 'release@fosterstack ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA==\n' > "$W/signer-ed"; : > "$W/empty"
-for c in "signer-ed:sig" "signer:empty" "nosuch:sig" "signer:nosuch"; do
+printf 'release@fosterstack ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA==\n' > "$W/signer-ed"
+for c in "signer-ed:sig" "nosuch:sig" "signer:nosuch"; do
   rm -f "$W/o4"; rc=0
   python3 "$TS" assemble --object "$W/obj" --signature "$W/${c#*:}" --signer-file "$W/${c%%:*}" --out "$W/o4" > /dev/null 2>&1 || rc=$?
   [ "$rc" != 0 ] && [ ! -e "$W/o4" ] && ok "assemble refuses (signer file $(echo "${c%%:*}"), signature $(echo "${c#*:}")) and writes nothing" || bad "assemble accepted signer=${c%%:*} signature=${c#*:} (exit $rc)"
@@ -152,10 +157,10 @@ done
 # ---- the notes are read back from the signed tag (REQ-REL-009-AC8; R4): patch-decide tag-notes ----
 verify "$W/signed" "$W/signer" > /dev/null 2>&1 || true
 git -C "$W/repo" cat-file tag v0.3.1 > "$W/raw"
-rc=0; python3 "$root/bin/patch-decide.py" tag-notes < "$W/raw" > "$W/n1.out" 2> "$W/n1.err" || rc=$?
+rc=0; python3 "$PD" tag-notes < "$W/raw" > "$W/n1.out" 2> "$W/n1.err" || rc=$?
 { [ "$rc" = 0 ] && [ "$(cat "$W/n1.out")" = "${NOTES_TXT%$'\n'}" ]; } && ok "patch-decide tag-notes reads the notes of the KMS-signed generated tag (heading, fixes, VEX), the signature dropped" || bad "patch-decide tag-notes -> exit $rc: $(head -c 200 "$W/n1.err") out: $(head -c 100 "$W/n1.out")"
 sed 's/^tagger .*/tagger Someone <s@example.com> 1700000000 +0000/' "$W/raw" > "$W/raw-other"
-rc=0; python3 "$root/bin/patch-decide.py" tag-notes < "$W/raw-other" > "$W/n3.out" 2> /dev/null || rc=$?
+rc=0; python3 "$PD" tag-notes < "$W/raw-other" > "$W/n3.out" 2> /dev/null || rc=$?
 { [ "$rc" = 1 ] && [ ! -s "$W/n3.out" ]; } && ok "patch-decide tag-notes: the same tag under another tagger carries no notes (exit 1)" || bad "patch-decide tag-notes with another tagger -> exit $rc"
 # a refused form in the notes is refused (exit 2, the line named) even though the tag is genuinely signed: the notes are checked when they are read
 printf '%s' "${NOTES_TXT/no change/-----BEGIN x}" > "$W/notes-bad.md"
@@ -164,29 +169,175 @@ if [ -s "$W/obj-bad" ]; then
   kms_sign "$W/digest-bad" "$W/sig-bad"; python3 "$TS" assemble --object "$W/obj-bad" --signature "$W/sig-bad" --signer-file "$W/signer" --out "$W/signed-bad" > /dev/null 2>&1 || true
   id=$(git -C "$W/repo" hash-object -t tag -w "$W/signed-bad" 2> /dev/null || echo none)
   if [ "$id" != none ]; then
-    git -C "$W/repo" cat-file tag "$id" > "$W/raw-bad"; rc=0; python3 "$root/bin/patch-decide.py" tag-notes < "$W/raw-bad" > /dev/null 2> "$W/n5.err" || rc=$?
+    git -C "$W/repo" cat-file tag "$id" > "$W/raw-bad"; rc=0; python3 "$PD" tag-notes < "$W/raw-bad" > /dev/null 2> "$W/n5.err" || rc=$?
     { [ "$rc" = 2 ] && grep -q 'tag message:' "$W/n5.err"; } && ok "patch-decide tag-notes refuses a '-----BEGIN ' in the notes of a signed generated tag (exit 2, the line named)" || bad "tag-notes on a notes line holding BEGIN -> exit $rc: $(head -c 150 "$W/n5.err")"
   else bad "the tag with a BEGIN line in its notes could not be stored"; fi
 else bad "prepare wrote no object for the notes holding a BEGIN line (the notes are decide's to check, not prepare's)"; fi
-# ---- the two scripts the sign-tag job runs around it (bin/tag-sign-prepare.sh, bin/tag-sign-kms.sh), in a scratch tree laid out as the job lays it out ----
-S="$W/job"; mkdir -p "$S/bin" "$S/tag-request"
-cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$root/bin/tag-sign-kms.sh" "$S/bin/"
-printf 'v0.3.1' > "$S/tag-request/tag"; printf '1700000000\n' > "$S/tag-request/time"; cp "$W/notes.md" "$S/tag-request/notes.md"
-rc=0; (cd "$S" && GITHUB_SHA="$SHA" bash bin/tag-sign-prepare.sh) > "$W/job-prep.out" 2>&1 || rc=$?
-prep v0.3.1 "$SHA" "$W/notes.md" "$TAGGER" 1700000000 "$W/ref.obj" "$W/ref.digest" > /dev/null 2>&1 || true
-{ [ "$rc" = 0 ] && cmp -s "$S/tag-work/tag.object" "$W/ref.obj" && cmp -s "$S/tag-work/tag.digest" "$W/ref.digest"; } && ok "bin/tag-sign-prepare.sh makes tag-work/tag.object and tag-work/tag.digest from the tag request, the commit of the run and the fixed release tagger" || bad "tag-sign-prepare.sh -> exit $rc: $(head -c 200 "$W/job-prep.out")"
-mkdir -p "$S/stub"; cat > "$S/bin/with-aws-token.sh" <<'STUB'
-#!/usr/bin/env bash
-printf '%s\n' "$@" > stub-args.txt
-STUB
-rc=0; (cd "$S" && RUNNER_TEMP="$S/rt" RELEASE_KMS_KEY_REF='awskms:///alias/fosterstack-release-signing' bash bin/tag-sign-kms.sh) > "$W/job-kms.out" 2>&1 || rc=$?
-python3 -I - "$S/stub-args.txt" "$(cat "$S/tag-work/tag.digest")" "$rc" <<'PY' && ok "bin/tag-sign-kms.sh makes exactly one call, bin/with-aws-token.sh kms-sign, with the release key reference, the digest of tag-work/tag.digest and tag-work/tag.sig as the output" || bad "tag-sign-kms.sh did not call the signer as the job needs it (exit $rc): $(head -c 300 "$W/job-kms.out")"
-import sys
-a = open(sys.argv[1]).read().split("\n")[:-1]
-assert sys.argv[3] == "0", sys.argv[3]
-assert a[0] == "kms-sign", a
-opt = {a[i]: a[i + 1] for i in range(1, len(a) - 1, 2)}
-assert opt["--key-ref"] == "awskms:///alias/fosterstack-release-signing" and opt["--digest"] == sys.argv[2] and opt["--out"] == "tag-work/tag.sig", opt
+pd_notes() { # NOTES (after the heading line) -> exit code in $pd_rc, stdout in $pd_out, stderr in $pd_err
+  printf 'object %s\ntype commit\ntag v0.3.1\n' "$(printf '%040d' 0)" > "$W/pd.raw"
+  printf 'tagger fosterstack release <release@users.noreply.github.com> 1 +0000\n\n' >> "$W/pd.raw"
+  printf 'Patch release v0.3.1\n%s' "$1" >> "$W/pd.raw"
+  printf -- '-----BEGIN SSH SIGNATURE-----\nAAAA\n-----END SSH SIGNATURE-----\n' >> "$W/pd.raw"
+  pd_rc=0; python3 "$PD" tag-notes < "$W/pd.raw" > "$W/pd.out" 2> "$W/pd.err" || pd_rc=$?
+  pd_out=$(cat "$W/pd.out"; echo x); pd_out=${pd_out%x}; pd_err=$(cat "$W/pd.err")
+}
+pd_notes $'- fixed a plain bug\n'
+{ [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\n- fixed a plain bug\n' ]; } \
+  && ok "patch-decide tag-notes prints a free-text line without the marker unchanged" \
+  || bad "tag-notes on a plain line -> exit $pd_rc: $pd_out $pd_err"
+pd_same() { # NAME NOTES: the notes come out exactly as they went in, exit 0
+  pd_notes "$2"
+  { [ "$pd_rc" = 0 ] && [ "$pd_out" = $'Patch release v0.3.1\n'"$2" ]; } && ok "patch-decide tag-notes prints unchanged: $1" \
+    || bad "tag-notes $1 -> exit $pd_rc: $pd_out $pd_err"
+}
+pd_same "a line naming a model" $'- fixed a Gemini bug\n'
+pd_same "two bullets naming two models" $'- gpt\n- claude\n'
+pd_same "a vendor and a company name after a blank line" $'plain text\n\nGoogle Gemini says so.\n'
+pd_same "a line holding the text (redacted)" $'- fixed (redacted) here\n'
+pd_same "a (redacted) line that continues the line above it" $'plain text\n(redacted) says so.\n'
+pd_same "the same bullet under two headings" $'### Fixes\n- a\n### VEX\n- a\n'
+pd_same "the same bullet twice" $'- a\n- a\n'
+for f in $'- see <b>x</b>\n' $'[a]: http://x\n' $'- a &amp; b\n' $'- -----BEGIN x\n'; do
+  pd_notes "$f"
+  { [ "$pd_rc" = 2 ] && [ -z "$pd_out" ] && grep -q 'tag message:2:' <<< "$pd_err"; } \
+    && ok "patch-decide tag-notes still refuses $(printf '%s' "$f" | head -c 20) (exit 2, the line named)" \
+    || bad "tag-notes on $f -> exit $pd_rc: $pd_out $pd_err"
+done
+# ---- bin/tag-sign-prepare.sh TAG COMMIT: the first step of the signing job, in a scratch tree as the job lays it out
+# ----
+# The time is the clock's (read back from the object, between the two reads of `date`), the notes are 'Patch release
+# TAG',
+# the tagger the fixed release identity; only a patch tag vX.Y.Z (Z >= 1) and a 40-hex commit are accepted, and nothing
+# is
+# written otherwise.
+S="$W/job"; mkdir -p "$S/bin"
+cp "$TS" "$S/bin/tag-sign.py"; cp "$root/bin/tag-sign-prepare.sh" "$PD" "$S/bin/"
+t0=$(date -u +%s)
+rc=0; (cd "$S" && env -u GITHUB_SHA bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/job-prep.out" 2>&1 || rc=$?
+t1=$(date -u +%s)
+when=$(sed -n 's/^tagger .* \([0-9]*\) +0000$/\1/p' "$S/tag-work/tag.object" 2> /dev/null || true)
+printf 'Patch release v0.3.1\n' > "$W/job-notes.md"
+prep v0.3.1 "$SHA" "$W/job-notes.md" "$TAGGER" "${when:-0}" "$W/ref.obj" "$W/ref.digest" > /dev/null 2>&1 || true
+if [ "$rc" = 0 ] && [ -n "$when" ] && [ "$when" -ge "$t0" ] && [ "$when" -le "$t1" ] \
+  && cmp -s "$S/tag-work/tag.object" "$W/ref.obj" && cmp -s "$S/tag-work/tag.digest" "$W/ref.digest"; then
+  ok "bin/tag-sign-prepare.sh TAG COMMIT makes the object and the digest (clock time, 'Patch release TAG')"
+else
+  bad "prepare.sh v0.3.1 COMMIT -> exit $rc, time '${when:-none}' not in [$t0,$t1] or differs"
+fi
+if [ ! -e "$S/tag-request" ]; then ok "bin/tag-sign-prepare.sh needs and makes no tag-request directory"
+else bad "bin/tag-sign-prepare.sh made a tag-request directory"; fi
+# ---- REQ-REL-009-AC13: the notes are 'Patch release TAG' and the CHANGELOG.md entry of TAG, no other version's ----
+notes_case() { # NAME CHANGELOG-TEXT-or-"-" EXPECTED-NOTES
+  rm -rf "$S/tag-work" "$S/CHANGELOG.md"; [ "$2" = - ] || printf '%s' "$2" > "$S/CHANGELOG.md"
+  rc=0; (cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/nc.out" 2>&1 || rc=$?
+  if [ "$rc" = 0 ] && [ "$(cat "$S/tag-work/notes.md"; echo x)" = "$3x" ] \
+    && grep -qxF 'Patch release v0.3.1' "$S/tag-work/tag.object"; then ok "notes.md $1"
+  else bad "notes.md $1 -> exit $rc, got: $(head -c 200 "$S/tag-work/notes.md" 2> /dev/null)"; fi
+}
+notes_case "holds the heading and the entry of v0.3.1 only, the entry's own heading not repeated" \
+  $'# Changelog\n## v0.3.2\n- later\n## v0.3.1\n- fixed a\n- fixed b\n## v0.3.0\n- first\n' \
+  $'Patch release v0.3.1\n- fixed a\n- fixed b\n'
+notes_case "is the heading only when the changelog has an entry of another version only" \
+  $'# Changelog\n\n## v0.3.2\n\n- later\n' $'Patch release v0.3.1\n'
+notes_case "is the heading only without a CHANGELOG.md" - $'Patch release v0.3.1\n'
+notes_case "takes the last entry of the file, with no heading after it" \
+  $'## v0.3.0\n\n- first\n\n## v0.3.1\n- last one\n' $'Patch release v0.3.1\n- last one\n'
+notes_case "keeps a non-ASCII arrow in the entry" $'## v0.3.1\n- a \u2192 b\n' $'Patch release v0.3.1\n- a \u2192 b\n'
+notes_case "holds a Fixes and VEX entry with one '- none' as it is" \
+  $'## v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n' $'Patch release v0.3.1\n### Fixes\n- fixed a\n### VEX\n- none\n'
+notes_case "prints one entry only, so the same bullet under another version's heading is never a repetition" \
+  $'## v0.3.1\n- same\n## v0.3.0\n- same\n' $'Patch release v0.3.1\n- same\n'
+# an entry the notes reader refuses (an HTML entity, a link reference definition) stops the release
+refused_case() { # NAME CHANGELOG-TEXT
+  rm -rf "$S/tag-work"; printf '%s' "$2" > "$S/CHANGELOG.md"; rc=0
+  (cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/rf.out" 2>&1 || rc=$?
+  if [ "$rc" != 0 ] && grep -q 'CHANGELOG.md' "$W/rf.out"; then
+    ok "bin/tag-sign-prepare.sh $1"
+  else bad "bin/tag-sign-prepare.sh $1 -> exit $rc: $(head -c 200 "$W/rf.out")"; fi
+}
+refused_case "stops on an entry with an HTML entity, naming CHANGELOG.md" $'## v0.3.1\n- fix &amp; more\n'
+refused_case "stops on an entry holding a link reference definition, naming CHANGELOG.md" $'## v0.3.1\n[a]: http://x\n'
+rm -rf "$S/tag-work"; printf '## v0.3.1\n### Fixes\n- none\n### VEX\n- none\n' > "$S/CHANGELOG.md"; rc=0
+(cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > "$W/rf.out" 2>&1 || rc=$?
+[ "$rc" = 0 ] && ok "bin/tag-sign-prepare.sh accepts '- none' under both headings" || bad "'- none' twice -> exit $rc: $(head -c 200 "$W/rf.out")"
+# the entry reaches the tag object's body
+rm -rf "$S/tag-work"; printf '## v0.3.1\n- body line\n' > "$S/CHANGELOG.md"
+(cd "$S" && bash bin/tag-sign-prepare.sh v0.3.1 "$SHA") > /dev/null 2>&1 || true
+grep -qxF -- '- body line' "$S/tag-work/tag.object" 2> /dev/null \
+  && ok "the CHANGELOG entry is in the body of tag.object" \
+  || bad "the CHANGELOG entry of v0.3.1 is not in tag.object"
+rm -f "$S/CHANGELOG.md"
+for args in "v0.3.0 $SHA" "0.3.1 $SHA" "v0.3 $SHA" "v0.3.1-rc1 $SHA" "v0.3.1 ${SHA:0:12}" "v0.3.1" "" \
+  "v0.3.1 $SHA extra"; do
+  rm -rf "$S/tag-work"; rc=0
+  # shellcheck disable=SC2086 # the words are plain names without spaces
+  (cd "$S" && bash bin/tag-sign-prepare.sh $args) > "$W/job-bad.out" 2>&1 || rc=$?
+  if [ "$rc" != 0 ] && [ ! -e "$S/tag-work/tag.object" ] && [ ! -e "$S/tag-work/tag.digest" ]; then
+    ok "bin/tag-sign-prepare.sh '${args:0:20}...' is refused and writes nothing"
+  else bad "bin/tag-sign-prepare.sh '$args' -> exit $rc, object $(ls "$S/tag-work" 2> /dev/null | tr '\n' ' ')"; fi
+done
+# ---- REQ-REL-018-AC14: the real release_tag_signer is the signed manifest's key, on one line, under a CI identity ----
+# The files are the repository's own: .github/policy/release-key-manifest.json (the offline root's signature covers it, checked by bin/chain-verify.py's check_manifest), release_tag_signer.
+# The ssh-rsa line is derived from the manifest's public_key and the file must be exactly `release@fosterstack-ci ssh-rsa KEY` and a newline. Two copies prove the comparison can fail.
+cat > "$W/ac14.py" <<'PY'
+import importlib.util, json, os, re, subprocess, sys, tempfile
+root, work = sys.argv[1:3]
+policy = os.path.join(root, ".github/policy")
+PRINCIPAL = "release@fosterstack-ci"
+spec = importlib.util.spec_from_file_location("chain_verify", os.path.join(root, "bin/chain-verify.py"))
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+mod.check_manifest(policy, window=False)                  # the manifest is the one the offline root key signed (it raises, or exits, if not)
+manifest = json.load(open(os.path.join(policy, "release-key-manifest.json")))
+pem = os.path.join(work, "manifest-key.pem")
+open(pem, "w").write(manifest["public_key"])
+derived = subprocess.run(["ssh-keygen", "-i", "-m", "PKCS8", "-f", pem], capture_output=True, text=True, check=True).stdout.strip()
+parts = derived.split(" ")
+assert len(parts) == 2 and parts[0] == "ssh-rsa", derived
+key = parts[1]
+def problems(path):
+    """why a signer file is not the line of the manifest's key under the CI identity (empty list: it is)"""
+    raw = open(path, "rb").read()
+    out = []
+    if not raw.endswith(b"\n") or raw.count(b"\n") != 1:
+        out.append("not exactly one line ending in a newline")
+    f = raw.decode("utf-8", "replace").rstrip("\n").split(" ")
+    if len(f) != 3:
+        out.append("not exactly the three fields PRINCIPAL ssh-rsa KEY (a comment or a missing field): %r" % f[:2])
+        return out
+    if not re.fullmatch(r"[a-z0-9][a-z0-9@._-]*", f[0]):
+        out.append("the principal %r is not of the form [a-z0-9][a-z0-9@._-]*" % f[0])
+    if f[0] != PRINCIPAL:
+        out.append("the principal is %r, a CI identity %s is wanted, never a person's name or address" % (f[0], PRINCIPAL))
+    if f[1] != "ssh-rsa":
+        out.append("the key type is %r, not ssh-rsa" % f[1])
+    if f[2] != key:
+        out.append("the key is not the public key of the signed manifest")
+    return out
+real = os.path.join(policy, "release_tag_signer")
+if not os.path.isfile(real):
+    print("FAIL the file .github/policy/release_tag_signer does not exist"); sys.exit(1)
+got = problems(real)
+if got:
+    print("FAIL .github/policy/release_tag_signer: " + "; ".join(got)); sys.exit(1)
+# the comparison can fail: another RSA key, another principal, a comment, two lines
+other = subprocess.run(["ssh-keygen", "-q", "-t", "rsa", "-b", "3072", "-N", "", "-f", os.path.join(work, "ac14-other")], capture_output=True, check=True)
+other_key = open(os.path.join(work, "ac14-other.pub")).read().split(" ")[1]
+for name, text, want in (
+        ("another RSA key", "%s ssh-rsa %s\n" % (PRINCIPAL, other_key), "not the public key of the signed manifest"),
+        ("another principal", "someone@example.com ssh-rsa %s\n" % key, "a CI identity"),
+        ("a person's name as the principal", "jane.doe@example.com ssh-rsa %s\n" % key, "a CI identity"),
+        ("a comment field", "%s ssh-rsa %s release key\n" % (PRINCIPAL, key), "three fields"),
+        ("no trailing newline", "%s ssh-rsa %s" % (PRINCIPAL, key), "one line ending in a newline"),
+        ("two lines", "%s ssh-rsa %s\n%s ssh-rsa %s\n" % (PRINCIPAL, key, PRINCIPAL, key), "one line ending in a newline")):
+    cp = os.path.join(work, "ac14-copy")
+    open(cp, "w").write(text)
+    why = problems(cp)
+    if not any(want in w for w in why):
+        print("FAIL a copy with %s is not refused for %r: %s" % (name, want, why)); sys.exit(1)
+print("ok")
 PY
+rc=0; python3 -I "$W/ac14.py" "$root" "$W" > "$W/ac14.out" 2>&1 || rc=$?
+{ [ "$rc" = 0 ] && [ "$(cat "$W/ac14.out")" = ok ]; } && ok "AC14 .github/policy/release_tag_signer is one line 'release@fosterstack-ci ssh-rsa KEY' with exactly the key of the root-signed manifest (and the same comparison refuses another key, another principal, a comment, two lines)" || bad "AC14 release_tag_signer (exit $rc): $(head -c 400 "$W/ac14.out")"
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

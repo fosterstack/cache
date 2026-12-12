@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# proves: REQ-SUP-001-AC42, REQ-SUP-001-AC39, REQ-CHAIN-006-AC19, REQ-CHAIN-006-AC18, REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC16, REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1, REQ-CHAIN-006-AC15, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC4, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC6, REQ-CHAIN-006-AC7, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12
-# Behaviour of the Check scripts (bin/check-*.sh, bin/witnessed-local.sh). Each runs in a throw-away tree with
-# fake tools first on PATH (grype, osv-scanner, docker, the download stub, cosign, witness, ...), so the scripts carry no
+# proves: REQ-REL-017-AC12, REQ-SUP-001-AC42, REQ-SUP-001-AC39, REQ-CHAIN-006-AC19, REQ-CHAIN-006-AC18, REQ-CHAIN-006-AC17, REQ-CHAIN-006-AC16, REQ-PLAT-001-AC1, REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1, REQ-FIPS-001-AC2, REQ-FIPS-002-AC1, REQ-CHAIN-006-AC3, REQ-CHAIN-006-AC4, REQ-CHAIN-006-AC5, REQ-CHAIN-006-AC6, REQ-CHAIN-006-AC7, REQ-CHAIN-006-AC9, REQ-CHAIN-006-AC11, REQ-CHAIN-006-AC12
+# Behaviour of the Check scripts (bin/check-*.sh, bin/witnessed.sh). Each runs in a throw-away tree with
+# fake tools first on PATH (docker, the download stub, cosign, witness, ...), so the scripts carry no
 # test-only code path. No network, no Docker, no keys.
 # Needs bash, jq, python3.
 set -euo pipefail
@@ -12,14 +12,7 @@ command -v jq > /dev/null || { echo "FAIL jq is required"; exit 1; }
 ok()  { pass=$((pass + 1)); echo "ok   $1"; }
 bad() { failn=$((failn + 1)); echo "FAIL $1"; }
 skip() { if [ "${CI:-}" = true ] || [ "${GITHUB_ACTIONS:-}" = true ]; then bad "$1: skipped in CI, where Go must exist"; else ok "$1"; fi; }
-# AC15: the scan's `now`, given by a fake `date` first on PATH
-FAKE_NOW=$(jq -n '"2026-10-10T00:00:00Z" | fromdateiso8601'); export FAKE_NOW
-GDB_SUM=972de542534d3461cc3c3849a37a3f917b823de3b9c367e289db0d163519b42b
-GDB_FROM="https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.9_2026-10-09T00:33:02Z_1790058641.tar.zst?checksum=sha256%3A$GDB_SUM"
-export FAKE_DB_FROM="$GDB_FROM" FAKE_DB_BUILT=2026-10-09T06:30:41Z FAKE_DB_RC=0
 export COPYFILE_DISABLE=1   # macOS bsdtar would add AppleDouble ._ members for extended attributes; the archive member lists are asserted exactly
-export FAKE_OSV_DB_RC=0 FAKE_OSV_ZIP=ok FAKE_OSV_MODIFIED=2026-10-09T20:00:00Z FAKE_OSV_ECOS="Go Debian:12"
-export FAKE_OSV_EXPORT_MODIFIED="Fri, 09 Oct 2026 20:00:00 GMT" FAKE_OSV_EXPORT_RC=0 FAKE_OSV_EXPORT_HEADERS=ok
 # REAL OCI image layouts : an index of linux/amd64 and linux/arm64 child manifests, each with a config blob
 # and a layer blob, every blob under the name of its sha256; the digest Build records is the index blob's.
 # SEED makes two layouts valid and different. LIE_ARCH makes every config say another architecture than the
@@ -76,31 +69,6 @@ names["index"] = idx.split(":")[1]
 with open(root.rstrip("/") + ".map", "w") as f: json.dump(names, f)   # blob file names by role, next to the layout (not inside it)
 print(idx)
 PYM
-# What osv-scanner 2.6.0 `scan image --archive FILE` needs of FILE: a docker-save style tar,
-# i.e. a manifest.json naming the config and the layer files that are members of the tar. A bare OCI layout tar fails with
-# "file manifest.json not found in tar". The fake reads the archive the same way, refuses the same way, and logs what it was given.
-cat > "$work/osvarc.py" <<'PYA'
-import json, sys, tarfile
-path = sys.argv[1]
-def norm(n): return n[2:] if n.startswith("./") else n   # ONE leading "./" (not a character strip: ".x" stays ".x")
-try:
-    t = tarfile.open(path)
-    ms = [m for m in t.getmembers() if norm(m.name) != ""]
-    names = [norm(m.name) for m in ms]
-    firsts = [m for m in ms if norm(m.name) == "manifest.json"]   # the real reader takes the FIRST member of that name
-    if not firsts:
-        print('failed to load image from tarball with path "%s": file manifest.json not found in tar' % path, file=sys.stderr); sys.exit(2)
-    man = json.load(t.extractfile(firsts[0]))
-    if not isinstance(man, list) or len(man) != 1: print("manifest.json is not a one-image list", file=sys.stderr); sys.exit(2)
-    e = man[0]
-    need = [e["Config"]] + list(e["Layers"])
-    miss = [n for n in need if n not in names]
-    if miss: print("manifest.json names members the tar lacks: %s" % miss, file=sys.stderr); sys.exit(2)
-    print("osv-archive config=%s layers=%s" % (e["Config"].split("/")[-1], ",".join(l.split("/")[-1] for l in e["Layers"])))
-    print("osv-members " + ",".join(n for n in names if not n.endswith("/")))
-except (OSError, ValueError, KeyError, TypeError, tarfile.TarError) as ex:
-    print("osv-archive unreadable: %s" % ex, file=sys.stderr); sys.exit(2)
-PYA
 # What the Docker engine on the runner (classic image store) needs of `docker load -i FILE`: a docker-save style tar, the same shape osv-scanner reads
 # (manifest.json first-needed, naming a Config and Layers that are members). A bare OCI layout tar fails with
 # "open .../docker-import-N/blobs/json: no such file or directory". The fake refuses the same way; what it was given is kept as FILE's member list
@@ -156,139 +124,6 @@ mkdig "$fx"
 mkdir -p "$fx/tools/requirements"; printf 'module example.com/a\n' > "$fx/go.mod"; printf 'module example.com/b\n' > "$fx/tools/requirements/go.mod"
 printf '{"scanners":["grype","osv-scanner"],"pr_gate":["grype","inspector"]}\n' > "$fx/.github/policy/scanners.json"
 fake="$work/fake"; mkdir -p "$fake"
-cat > "$work/childdigest.py" <<'PYC'
-import json, os, sys, tarfile
-# the fake grype's imageID and tag: a docker archive's image ID is its config digest (the real grype reports it so), its tag the first RepoTags entry of the archive's
-# manifest.json (FAKE_GRYPE_MD=mismatch|missing break the ID). Prints the ID, then the tag.
-mode = os.environ.get("FAKE_GRYPE_MD", "")
-with tarfile.open(sys.argv[1]) as t:
-    man = json.load(t.extractfile("manifest.json"))[0]
-tag = (man.get("RepoTags") or [""])[0]
-if mode == "missing":
-    print(""); print(tag); sys.exit(0)
-if mode == "mismatch":
-    print("sha256:" + "0" * 64); print(tag); sys.exit(0)
-print("sha256:" + man["Config"].split("/")[-1]); print(tag)
-PYC
-cat > "$work/osvout.py" <<'PYO2'
-import json, os, sys
-# osv-scanner 2.6.0 --format json --all-packages: results[].packages[] of {package, vulnerabilities[{id, aliases}], groups}; FAKE_OSV_VULNS (a JSON list of
-# {"pkg": "name@version", "id": ..., "aliases": [...]}) puts those vulnerabilities on the first packages
-n, eco = int(sys.argv[1]), sys.argv[2]
-vulns = json.loads(os.environ.get("FAKE_OSV_VULNS") or "[]")
-if os.environ.get("FAKE_OSV_ECO_ONLY") and os.environ["FAKE_OSV_ECO_ONLY"] != eco:
-    vulns = []                       # this finding belongs to the other ecosystem's scan only
-ignored = os.environ.get("FAKE_OSV_IGNORE", "").split()
-vulns = [v for v in vulns if v["id"] not in ignored]    # an osv-scanner.toml [[IgnoredVulns]] drops the report entries it lists (probed on 2.6.0)
-pk = []
-for i in range(n):
-    name, ver, vs = "p%d" % i, "1", []
-    if i < len(vulns):
-        name, ver = vulns[i]["pkg"].rsplit("@", 1)
-        vs = [{"id": vulns[i]["id"], "aliases": vulns[i].get("aliases", [])}]
-    pk.append({"package": {"name": name, "version": ver, "ecosystem": eco}, "vulnerabilities": vs, "groups": []})
-print(json.dumps({"results": [{"source": {"path": "/x", "type": "os"}, "packages": pk}]} if n else {"results": []}))
-PYO2
-mkfake() { # mkfake NAME EXIT PACKAGES  -> a scanner that logs its argv and prints its real output shape with PACKAGES packages
-  cat > "$fake/$1" <<EOF
-#!/usr/bin/env bash
-echo "$1 \$*" >> "\$FAKE_LOG"
-case "\${1:-}" in --version|version) echo "$1 9.9.9"; exit 0;; esac
-if [ "$1" = grype ]; then
-  echo "grype-dbdir \${GRYPE_DB_CACHE_DIR:-unset}" >> "\$FAKE_LOG"
-  gcfg=""; gprev2=""
-  for ga in "\$@"; do [ "\$gprev2" != -c ] || gcfg=\$ga; gprev2=\$ga; done
-  if [ -z "\$gcfg" ]; then echo "grype-config none" >> "\$FAKE_LOG"; elif [ -f "\$gcfg" ] && [ ! -s "\$gcfg" ]; then echo "grype-config empty" >> "\$FAKE_LOG"; else echo "grype-config other" >> "\$FAKE_LOG"; fi
-fi
-[ "\${1:-} \${2:-}" != "db update" ] || exit "\$FAKE_DB_RC"
-n=$3; name=$1
-for a in "\$@"; do case "\$a" in cyclonedx-json=*) python3 -c 'import json,os,sys; json.dump({"bomFormat":"CycloneDX","specVersion":"1.6","components":[{"type":"library","name":"p%d" % i,"version":"1","purl":(7 if os.environ.get("FAKE_GRYPE_BADPURL") else os.environ["FAKE_GRYPE_STRPURL"] if os.environ.get("FAKE_GRYPE_STRPURL") else "pkg:generic/p%d@1" % i)} for i in range(0 if os.environ.get("FAKE_GRYPE_FILES_ONLY") else int(sys.argv[2]))] + [{"type":"file","name":"/usr/lib/f%d" % i} for i in range(int(os.environ.get("FAKE_GRYPE_FILES") or 0))]}, open(sys.argv[1],"w"))' "\${a#cyclonedx-json=}" "\$n";; esac; done
-if [ "\$name" = osv-scanner ]; then
-  case " \$* " in *" --offline-vulnerabilities "*) ;; *) echo "online scan refused by the fake: no --offline-vulnerabilities" >&2; exit 99;; esac
-  ocfg=""; oprev=""
-  for oa in "\$@"; do [ "\$oprev" != --config ] || ocfg=\$oa; oprev=\$oa; done
-  if [ -z "\$ocfg" ]; then echo "osv-config none" >> "\$FAKE_LOG"; elif [ -f "\$ocfg" ] && [ ! -s "\$ocfg" ]; then echo "osv-config empty" >> "\$FAKE_LOG"; else echo "osv-config other" >> "\$FAKE_LOG"; fi
-  if [ -z "\$ocfg" ]; then   # real osv-scanner 2.6.0 (probed): with no --config it reads osv-scanner.toml BESIDE the scanned go.mod and drops the ids it lists; with --config only that file
-    ot=\$(dirname "\${@: -1}")/osv-scanner.toml
-    if [ -f "\$ot" ]; then FAKE_OSV_IGNORE=\$(sed -n 's/^id = "\(.*\)"\$/\1/p' "\$ot" | tr '\n' ' '); export FAKE_OSV_IGNORE; fi
-  fi
-  case " \$* " in *" scan image "*) python3 "$work/osvarc.py" "\${@: -1}" >> "\$FAKE_LOG" || exit 2;; esac
-  case " \$* " in *" --download-offline-databases "*)
-    c=\${OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY:?}
-    echo "osvcache-before \$(find "\$c" -type f | wc -l | tr -d ' ')" >> "\$FAKE_LOG"
-    [ "\$FAKE_OSV_DB_RC" = 0 ] || exit "\$FAKE_OSV_DB_RC"
-    [ "\$FAKE_OSV_ZIP" = none ] || python3 - "\$c" "\$FAKE_OSV_ZIP" "\$FAKE_OSV_MODIFIED" \${FAKE_OSV_ZIP_DIRS:-\$FAKE_OSV_ECOS} <<'PZ'
-import json, os, sys, zipfile
-c, mode, newest = sys.argv[1:4]
-for eco in sys.argv[4:]:
-    os.makedirs(os.path.join(c, eco), exist_ok=True)
-    p = os.path.join(c, eco, "all.zip")
-    if mode == "broken":
-        open(p, "w").write("not a zip"); continue
-    with zipfile.ZipFile(p, "w") as z:
-        if mode == "empty":
-            continue
-        for i, m in (("1", "2026-01-01T00:00:00Z"), ("2", newest)):
-            rec = {"id": "%s-%s" % (eco.split(":")[0].upper(), i)}
-            if mode != "nomodified":
-                rec["modified"] = m
-            z.writestr(rec["id"] + ".json", json.dumps(rec))
-PZ
-  ;; esac
-fi
-if [ "\$name" = grype ]; then
-  gpath=""; gplat=""; gprev=""
-  for ga in "\$@"; do case "\$ga" in docker-archive:*) gpath=\${ga#docker-archive:};; esac; [ "\$gprev" != --platform ] || gplat=\$ga; gprev=\$ga; done
-  FAKE_MD=""; if [ -n "\$gpath" ]; then gout=\$(python3 "$work/childdigest.py" "\$gpath"); FAKE_MD=\$(printf '%s\n' "\$gout" | sed -n 1p); echo "grype-tag \$(printf '%s\n' "\$gout" | sed -n 2p)" >> "\$FAKE_LOG"; fi; export FAKE_MD
-  case "\$(printf '%s\n' "\${gout:-}" | sed -n 2p)" in *-arm64) export FAKE_GRYPE_MATCHES="\${FAKE_GRYPE_ARM64_MATCHES-\${FAKE_GRYPE_MATCHES:-[]}}";; esac
-  python3 -c 'import json,os; st={"schemaVersion":"v6.1.9","from":os.environ["FAKE_DB_FROM"],"built":os.environ["FAKE_DB_BUILT"],"path":"/.cache/grype/db/6/vulnerability.db","valid":True}; st={k:v for k,v in st.items() if v != ""}; print(json.dumps({**({"ignoredMatches":json.loads(os.environ["FAKE_GRYPE_IGNORED"])} if "FAKE_GRYPE_IGNORED" in os.environ else {}),"matches":json.loads(os.environ.get("FAKE_GRYPE_MATCHES","[]")),"source":{"type":"image","target":({"imageID":os.environ["FAKE_MD"]} if os.environ.get("FAKE_MD") else {})},"descriptor":{"name":"grype","version":"9.9.9","db":{"status":st,"providers":{}}}}))'
-else
-  eco=Debian:12; case " \$* " in *go.mod*) eco=Go;; esac
-  if [ -n "\${FAKE_OSV_GARBAGE:-}" ]; then echo "this is not json"; elif [ -n "\${FAKE_OSV_REPORT:-}" ]; then printf '%s\n' "\$FAKE_OSV_REPORT"; else python3 "$work/osvout.py" "\$n" "\$eco"; fi
-fi
-if [ "\$name" = osv-scanner ] && [ -n "\${FAKE_OSV_RC:-}" ]; then exit "\$FAKE_OSV_RC"; fi
-if [ "\$name" = osv-scanner ] && [ -n "\${FAKE_OSV_ECO_ONLY:-}" ] && [ "\$eco" != "\$FAKE_OSV_ECO_ONLY" ]; then exit 0; fi
-exit $2
-EOF
-  chmod +x "$fake/$1"
-}
-mkfake grype 0 120; mkfake osv-scanner 0 80; mkfake trivy 0 5
-# the fake clock prints FAKE_NOW; once the fake curl has logged a --head call (the log is emptied per run) and FAKE_NOW_AFTER_HEAD is set, that later value
-cat > "$fake/date" <<'EOF'
-#!/usr/bin/env bash
-if [ "$*" = "+%s" ]; then
-  if [ -n "${FAKE_NOW_AFTER_HEAD:-}" ] && grep -q '^curl .*--head' "$FAKE_LOG" 2>/dev/null; then echo "$FAKE_NOW_AFTER_HEAD"; else echo "$FAKE_NOW"; fi
-  exit 0
-fi
-exec /bin/date "$@"
-EOF
-chmod +x "$fake/date"
-# AC15: a fake curl for OSV's all-ecosystems export. Logs `curl ARGS`; with --head and the export URL it prints the response headers (also to the file of -D/--dump-header/-o/--output).
-# FAKE_OSV_EXPORT_MODIFIED = the Last-Modified value (default 4 h before FAKE_NOW), FAKE_OSV_EXPORT_RC = exit code,
-# FAKE_OSV_EXPORT_HEADERS = ok | none (no last-modified line) | garbage (an unparsable one)
-cat > "$fake/curl" <<'EOF'
-#!/usr/bin/env bash
-echo "curl $*" >> "$FAKE_LOG"
-[ "${FAKE_OSV_EXPORT_RC:-0}" = 0 ] || exit "$FAKE_OSV_EXPORT_RC"
-head=0; url=""; dest=""; prev=""
-for a in "$@"; do
-  case "$a" in --head|-I) head=1;; https://osv-vulnerabilities.storage.googleapis.com/all.zip) url=$a;; esac
-  case "$prev" in -D|--dump-header|-o|--output) dest=$a;; esac
-  prev=$a
-done
-[ "$head" = 1 ] && [ -n "$url" ] || exit 0
-h=$(printf 'HTTP/2 200\r\n'
-    case "${FAKE_OSV_EXPORT_HEADERS:-ok}" in
-      none) ;;
-      garbage) printf 'last-modified: not a date at all\r\n';;
-      *) printf 'last-modified: %s\r\n' "${FAKE_OSV_EXPORT_MODIFIED:-Fri, 09 Oct 2026 20:00:00 GMT}";;
-    esac
-    printf 'content-length: 1\r\n\r\n')
-printf '%s\n' "$h"
-case "$dest" in ""|-) ;; *) printf '%s\n' "$h" > "$dest";; esac
-exit 0
-EOF
-chmod +x "$fake/curl"
 run() { # run SCRIPT ARGS...  -> sets rc, out; runs in the fake tree with the fakes first on PATH
   local s=$1; shift; : > "$work/log"; rc=0
   out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" FAKE_DIR="$work/fakedir" bash "bin/$s" "$@") 2>&1) || rc=$?
@@ -300,488 +135,10 @@ want_fail() { # want_fail LABEL WORD SCRIPT ARGS...  (a NAMED failure: exit 1 an
   if [ "$rc" = 1 ] && grep -Fqi -- "$w" <<< "$out"; then ok "$l (caught: ${out:0:70})"; else bad "$l -> rc=$rc, wanted exit 1 naming '$w': ${out:0:140}"; fi; }
 want_rc() { # want_rc LABEL RC SCRIPT ARGS...
   local l=$1 r=$2; shift 2; run "$@"; if [ "$rc" = "$r" ]; then ok "$l"; else bad "$l -> rc=$rc, wanted $r: ${out:0:140}"; fi; }
-SCAN=(check-scan.sh --scanners .github/policy/scanners.json --digests digests.json --images images --archives dist --out out)
-# ---- REQ-CHAIN-006-AC4: check-scan.sh ---------------------------------------------------------------------------------------
-# one definition of the image archive : check-scan.sh runs bin/layout-archive.sh and defines no
-# archive or child lookup of its own
-scan="$root/bin/check-scan.sh"
-if ! grep -Fq 'osv_archive()' "$scan" && ! grep -Fq 'child_digest()' "$scan" \
-  && grep -Fq 'bin/layout-archive.sh' "$scan"; then
-  ok "AC4 check-scan.sh builds every image archive with bin/layout-archive.sh, defining no osv_archive or child_digest"
-else
-  bad "AC4 check-scan.sh still defines its own osv_archive or child_digest, or does not run bin/layout-archive.sh"
-fi
-want_ok "AC4 both listed scanners clean with packages: exit 0" "${SCAN[@]}"
-if [ -f "$fx/out/scan-results.json" ] && jq -e '.listed == 2 and .ran == 2 and (.scanners | length == 2) and all(.scanners[]; .verdict == "pass" and (.version | length > 0))' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC4 results: listed 2, ran 2, every scanner pass with a version"; else bad "AC4 results file shape (listed/ran/scanners/version)"; fi
-if [ -f "$fx/out/scan-results.json" ] && jq -e --argjson want "$(jq -s '[.[] | .amd64.manifest, .arm64.manifest | "sha256:" + .] | sort' "$fx/images/production.map" "$fx/images/fips.map")" '[.scanners[].subjects[] | select(.name | test("^(production|fips)/linux/"))] | (map(.digest) | unique | sort) == $want' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC4 every image subject carries a child manifest digest of the layout Build recorded (not a tag, not a tarball hash)"; else bad "AC4 subject digests are not the candidate digests"; fi
-if [ -f "$fx/out/scan-results.json" ] && jq -e 'all(.scanners[].subjects[]; .packages > 0)' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC4 every subject reports a package count above zero"; else bad "AC4 package counts missing or zero in the results"; fi
-if grep -q '^trivy' "$work/log" 2>/dev/null || ! grep -q '^grype' "$work/log" 2>/dev/null; then bad "AC4 only listed scanners ran (trivy is on PATH and must not run; grype must)"; else ok "AC4 only the listed scanners ran (a trivy on PATH did not)"; fi
-if grep -E '^grype .*dist/' "$work/log" > /dev/null 2>&1 && ! grep -E '^osv-scanner .*dist/' "$work/log" > /dev/null 2>&1; then ok "AC4 the release archives are scanned by grype and only by grype (scanners.json comment, row 45)"; else bad "AC4 archives: grype must scan dist/*.tar.gz and osv-scanner must not"; fi
-if grep -E '^osv-scanner .*scan source .*go\.mod' "$work/log" > /dev/null 2>&1 && grep -E '^osv-scanner .*tools/requirements/go\.mod' "$work/log" > /dev/null 2>&1 && ! grep -E '^grype .*go\.mod' "$work/log" > /dev/null 2>&1 \
-   && jq -e --arg a "sha256:$(python3 -c 'import hashlib,sys;print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$fx/go.mod")" '[.scanners[] | select(.name == "osv-scanner") | .subjects[] | select(.name == "go.mod") | .digest] == [$a]' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC4 osv-scanner also scans the Go modules (go.mod, tools/requirements/go.mod), named by their sha256; grype does not (Q6: coverage kept)"; else bad "AC4 the Go-module target: osv-scanner must scan go.mod and tools/requirements/go.mod and name them by sha256"; fi
-if grep -E '^grype .*-o json .*-o cyclonedx-json=' "$work/log" > /dev/null 2>&1 && grep -E '^osv-scanner .*--format json .*--all-packages' "$work/log" > /dev/null 2>&1; then ok "AC4 the counts come from each tool's own machine output (grype JSON + CycloneDX SBOM, osv-scanner JSON with every package)"; else bad "AC4 the scanners are not asked for their JSON / SBOM output"; fi
-# ---- REQ-PLAT-001-AC1 (Linux only): the archive set is exactly the four Linux archives -------
-# "exactly the four Linux archives (fscache and fscache-fips, amd64 and arm64), no darwin or windows archive exists": the scanners phase refuses any other
-# set before it scans, so a fifth archive, a darwin or windows file of any kind, a missing one and a doubled platform all fail.
-FOUR=(fscache_0.3.0_linux_amd64.tar.gz fscache_0.3.0_linux_arm64.tar.gz fscache-fips_0.3.0_linux_amd64.tar.gz fscache-fips_0.3.0_linux_arm64.tar.gz)
-mkdist() { rm -f "$fx"/dist/*; for f in "$@"; do printf 'archive %s\n' "$f" > "$fx/dist/$f"; done; mkdig "$fx"; }
-mkdist "${FOUR[@]}"; want_ok "PLAT-001-AC1 exactly the four Linux archives: the scan runs" "${SCAN[@]}"
-mkdist "${FOUR[@]}" fscache_0.3.0_linux_riscv64.tar.gz; want_fail "PLAT-001-AC1 a fifth Linux archive fails" "four Linux archives" "${SCAN[@]}"
-mkdist "${FOUR[@]}" fscache_0.3.0_darwin_arm64.tar.gz; want_fail "PLAT-001-AC1 a darwin archive fails" darwin "${SCAN[@]}"
-mkdist "${FOUR[@]}" fscache_0.3.0_windows_amd64.zip; want_fail "PLAT-001-AC1 a windows archive of any kind fails" windows "${SCAN[@]}"
-mkdist "${FOUR[@]}" fscache_0.3.0_Darwin_amd64.zip; want_fail "PLAT-001-AC1 a darwin file in any case fails" darwin "${SCAN[@]}"
-mkdist "${FOUR[@]:0:3}"; want_fail "PLAT-001-AC1 a missing archive fails" "no archive" "${SCAN[@]}"
-mkdist "${FOUR[@]:0:3}" fscache-fips_0.4.0_linux_arm64.tar.gz; want_fail "PLAT-001-AC1 four files that are not the four archives of one version fail" "version" "${SCAN[@]}"
 # the platform lines of the documents (factual lines only): the README table lists no darwin or windows binary, the next release's notes say so once with the container-image pointer
 docs_root="$(cd "$(dirname "$0")/.." && pwd)"
 if ! grep -E '^\| (FIPS binaries|Binaries) .*(darwin|windows)' "$docs_root/README.md" > /dev/null 2>&1; then ok "PLAT-001-AC1 the README binary table lists no darwin or windows platform"; else bad "PLAT-001-AC1 the README binary table lists no darwin or windows platform"; fi
 if [ ! -f "$docs_root/docs/next-release-notes.md" ] || [ "$(grep -c 'No macOS or Windows binaries are shipped; use the container image' "$docs_root/docs/next-release-notes.md")" = 1 ]; then ok "PLAT-001-AC1 the next release's notes carry the Linux-only line once (or the release flow has moved it to the changelog)"; else bad "PLAT-001-AC1 the next release's notes carry the Linux-only line once (or the release flow has moved it to the changelog)"; fi
-mkdist "${FOUR[@]}"
-# grype's own exit codes (probed on the pinned v0.118.0 with --fail-on negligible): 0 no findings, 2 findings at or above the threshold, 1 a runtime error
-# (an input it cannot resolve) and any other number the same: it did not run. osv-scanner reads differently (1 = findings, below).
-mkfake grype 2 120
-want_fail "AC4 a scanner reports findings (grype exit 2): the script fails with the findings message" "does not except" "${SCAN[@]}"
-for grc in 1 3; do
-  mkfake grype "$grc" 120
-  want_fail "AC4 grype exit $grc is a scan that did not run: the script fails with the could-not-run message" "could not run" "${SCAN[@]}"
-  if grep -Fq "does not except" <<< "$out"; then bad "AC4 grype exit $grc is not read as findings: the output must not say the VEX does not except them: ${out:0:140}"; else ok "AC4 grype exit $grc is not read as findings (no findings message)"; fi
-  if grep -Fq "(exit $grc)" <<< "$out"; then ok "AC4 grype exit $grc: the message names the exit code"; else bad "AC4 grype exit $grc: the could-not-run message names (exit $grc): ${out:0:140}"; fi
-done
-# REQ-REL-004-AC1 (owner rule, register rows 18 and 38: block at any severity, the published VEX the only exception): grype's own --fail-on negligible does not fail
-# on a finding of UNKNOWN severity, so the script judges grype's JSON result: any match that survived the VEX fails, whatever its severity, and a result with no
-# readable matches list is a scan that did not run.
-mkfake grype 0 120; mkfake osv-scanner 0 80
-GM='[{"vulnerability":{"id":"CVE-2099-0001","severity":"Unknown"},"artifact":{"name":"x","version":"1"}}]'
-FAKE_GRYPE_MATCHES="$GM" want_fail "AC4 a grype finding of UNKNOWN severity (exit 0, --fail-on negligible does not fire) fails: no VEX statement covers it" "does not except" "${SCAN[@]}"
-GM='[{"vulnerability":{"id":"CVE-2099-0002","severity":"Negligible"},"artifact":{"name":"x","version":"1"}}]'
-FAKE_GRYPE_MATCHES="$GM" want_fail "AC4 a grype finding of NEGLIGIBLE severity that exits 0 also fails" "does not except" "${SCAN[@]}"
-FAKE_GRYPE_MATCHES='"not a list"' want_fail "AC4 a grype result whose matches is not a list is a scan that did not run" "matches" "${SCAN[@]}"
-FAKE_GRYPE_MATCHES='[]' want_ok "AC4 grype with no match left after the VEX passes" "${SCAN[@]}"
-# The owner's rule (a CVE with a VEX partner does not block; an `affected` statement is a partner only while no fix is available): grype's own --vex does not suppress
-# `affected`, so grype exits 2 and lists the match. After grype the script runs bin/inspector-gate.py's grype mode on grype's JSON: a result where every surviving match is covered
-# (affected and no fixed version, or not_affected/fixed) is clean, a match with a fix or with no statement still blocks.
-vexone() { # status [cve]: the published VEX is one unscoped statement for the cache image repository
-  printf '{"@context":"https://openvex.dev/ns/v0.2.0","@id":"https://fosterstack.com/vex/cache/openvex","author":"FosterStack LLC","version":1,"statements":[{"vulnerability":{"name":"%s"},"status":"%s","products":[{"@id":"pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"}]}]}\n' "${2:-CVE-2099-0050}" "$1" > "$fx/.vex/fosterstack-cache.openvex.json"
-}
-gmatch() { # id fix-versions-json
-  printf '{"vulnerability":{"id":"%s","severity":"Medium","fix":{"versions":%s,"state":"unknown"}},"artifact":{"name":"x","version":"1"}}' "$1" "$2"
-}
-M_NOFIX="[$(gmatch CVE-2099-0050 '[]')]"; M_FIX="[$(gmatch CVE-2099-0050 '["2"]')]"; M_MIX="[$(gmatch CVE-2099-0050 '[]'),$(gmatch CVE-2099-0051 '[]')]"
-mkfake grype 2 120; mkfake osv-scanner 0 80
-vexone affected
-FAKE_GRYPE_MATCHES="$M_NOFIX" want_ok "AC4 an affected statement covers a grype match with no fixed version (grype exit 2): the scan is clean" "${SCAN[@]}"
-if jq -e '[.scanners[] | select(.name == "grype") | .subjects[]] | length > 0 and all(.[]; .verdict == "pass")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC4 every grype subject carries the verdict pass when its only match is covered by an affected statement with no fix"; else bad "AC4 grype subject verdicts with an affected-no-fix match: $(jq -c '[.scanners[] | select(.name == "grype") | .subjects[] | .verdict]' "$fx/out/scan-results.json" 2>&1 | head -c 200)"; fi
-FAKE_GRYPE_MATCHES="$M_FIX" want_fail "AC4 an affected statement does not cover a grype match that has a fixed version: the scan fails" "does not except" "${SCAN[@]}"
-FAKE_GRYPE_MATCHES="$M_MIX" want_fail "AC4 one match covered by an affected statement and one with no statement: the scan fails" "does not except" "${SCAN[@]}"
-vexone affected CVE-2099-0077
-FAKE_GRYPE_MATCHES="$M_NOFIX" want_fail "AC4 an affected statement for another CVE covers nothing: the scan fails" "does not except" "${SCAN[@]}"
-vexone under_investigation
-FAKE_GRYPE_MATCHES="$M_NOFIX" want_fail "AC4 an under_investigation statement is no partner: the scan fails" "does not except" "${SCAN[@]}"
-vexone not_affected
-FAKE_GRYPE_MATCHES="$M_FIX" want_ok "AC4 a not_affected statement covers a grype match whether or not a fix exists" "${SCAN[@]}"
-vexone fixed
-FAKE_GRYPE_MATCHES="$M_FIX" want_ok "AC4 a fixed statement covers a grype match that has a fix" "${SCAN[@]}"
-vexone affected
-mkfake grype 0 120
-FAKE_GRYPE_MATCHES="$M_NOFIX" want_ok "AC4 an affected statement covers the surviving match when grype itself exits 0 (UNKNOWN severity)" "${SCAN[@]}"
-FAKE_GRYPE_MATCHES="$M_FIX" want_fail "AC4 an affected statement does not cover a surviving match with a fix when grype exits 0" "does not except" "${SCAN[@]}"
-mkfake grype 1 120
-FAKE_GRYPE_MATCHES="$M_NOFIX" want_fail "AC4 grype exit 1 (a runtime error) is never made clean by an affected statement" "could not run" "${SCAN[@]}"
-cp "$root/test-evidence/vex-scope/busybox.openvex.json" "$fx/.vex/fosterstack-cache.openvex.json"; mkfake grype 0 120
-# "The VEX is the only exception" (register rows 18 and 38), as in cache#580 for the PR gate: grype runs with an EMPTY config file (no repo, home or XDG config), a GRYPE_* setting
-# other than GRYPE_DB_CACHE_DIR and GRYPE_DB_AUTO_UPDATE stops the pass, and everything grype left out (ignoredMatches) must come from a VEX rule (namespace vex and a vex-status
-# of not_affected or fixed). Real grype 0.118.0 behaviour of these shapes was probed for cache#580.
-want_ok "AC4 c grype with no ignored match passes and was run with an empty config on every call" "${SCAN[@]}"
-nc_=$(grep -c '^grype-config empty$' "$work/log" || true); nb_=$(grep -c -E '^grype-config (none|other)$' "$work/log" || true); ng_=$(grep -c -E '^grype (docker-archive:|file:|db update)' "$work/log" || true)
-if [ "$nb_" = 0 ] && [ "$nc_" = "$ng_" ] && [ "$ng_" -gt 0 ]; then ok "AC4 c every grype call ($ng_: the database update, images and archives) got -c with an empty file"; else bad "AC4 c grype config: $nc_ empty, $nb_ other or none, of $ng_ calls"; fi
-IG='{"vulnerability":{"id":"CVE-2099-0100"},"artifact":{"name":"pkgx","version":"1"}'
-FAKE_GRYPE_IGNORED='[]' want_ok "AC4 c ignoredMatches empty passes" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED='null' want_ok "AC4 c ignoredMatches null passes" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED="[$IG,\"appliedIgnoreRules\":[{\"namespace\":\"vex\",\"vex-status\":\"not_affected\"}]},$IG,\"appliedIgnoreRules\":[{\"namespace\":\"vex\",\"vex-status\":\"fixed\"}]}]" want_ok "AC4 c ignored matches that are all VEX rules (not_affected, fixed) pass" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED="[$IG,\"appliedIgnoreRules\":[{\"namespace\":\"\",\"fix-state\":\"unknown\"}]}]" want_fail "AC4 c a finding hidden by a config or environment ignore (not a VEX rule) fails and names it" "CVE-2099-0100" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED="[$IG,\"appliedIgnoreRules\":[{\"namespace\":\"vex\",\"vex-status\":123}]}]" want_fail "AC4 c a vex-status that is a number fails" "other than the published VEX" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED="[$IG,\"appliedIgnoreRules\":[{\"namespace\":\"vex\",\"vex-status\":\"under_investigation\"}]}]" want_fail "AC4 c a vex-status that is not not_affected or fixed fails" "other than the published VEX" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED="[$IG,\"appliedIgnoreRules\":{\"namespace\":\"vex\",\"vex-status\":\"fixed\"}}]" want_fail "AC4 c appliedIgnoreRules that is an object, not an array, fails" "other than the published VEX" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED="[$IG,\"appliedIgnoreRules\":[]}]" want_fail "AC4 c an ignored match with an empty rule list fails" "other than the published VEX" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED="[$IG}]" want_fail "AC4 c an ignored match with no rule list fails" "other than the published VEX" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED="[$IG,\"appliedIgnoreRules\":[{\"vex-status\":\"fixed\"}]}]" want_fail "AC4 c a rule with no namespace fails" "other than the published VEX" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED="[$IG,\"appliedIgnoreRules\":[{\"namespace\":\"vex\",\"vex-status\":\"fixed\"},{\"namespace\":\"\",\"fix-state\":\"unknown\"}]}]" want_fail "AC4 c a VEX rule plus a config rule fails" "other than the published VEX" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED='["a string entry"]' want_fail "AC4 c a scalar ignored entry fails" "a malformed entry" "${SCAN[@]}"
-FAKE_GRYPE_IGNORED='"not a list"' want_fail "AC4 c ignoredMatches that is not a list is a scan that did not run" "ignoredMatches" "${SCAN[@]}"
-GRYPE_ONLY_FIXED=true want_rc "AC4 c a GRYPE_ONLY_FIXED setting stops the pass (exit 2)" 2 "${SCAN[@]}"
-if grep -Fq 'GRYPE_ONLY_FIXED' <<< "$out" && ! grep -Fq 'true' <<< "$out"; then ok "AC4 c the refused variable is named and its value is not printed"; else bad "AC4 c refused variable output: ${out:0:140}"; fi
-GRYPE_DB_VALIDATE_AGE=false want_rc "AC4 c a GRYPE_DB_VALIDATE_AGE setting stops the pass (exit 2)" 2 "${SCAN[@]}"
-GRYPE_DB_AUTO_UPDATE=false GRYPE_DB_CACHE_DIR="$work/dbcache" want_ok "AC4 c GRYPE_DB_AUTO_UPDATE and GRYPE_DB_CACHE_DIR are allowed" "${SCAN[@]}"
-# The same rule for osv-scanner (the owner: "Our published OpenVEX file is the only exception, for all four scanners"): it reads an osv-scanner.toml beside the scanned go.mod and drops the
-# vulnerabilities it lists from its report, where check-osv-vex.py never sees them. Probed on osv-scanner 2.6.0: with `--config <empty file>` the toml beside go.mod no longer applies; a toml
-# only in the working directory is not read for a source scan either way. Archive mode (`scan image --archive`) is NOT probed: --config is passed there too (harmless if it is ignored).
-want_ok "AC4 d osv-scanner clean: every osv-scanner scan call got --config with an empty file" "${SCAN[@]}"
-no_=$(grep -c '^osv-scanner scan ' "$work/log" || true); oe_=$(grep -c '^osv-config empty$' "$work/log" || true); ob_=$(grep -c -E '^osv-config (none|other)$' "$work/log" || true)
-if [ "$ob_" = 0 ] && [ "$oe_" = "$no_" ] && [ "$no_" -gt 0 ]; then ok "AC4 d all $no_ osv-scanner scan calls (Go modules and image archives) got --config with an empty file"; else bad "AC4 d osv-scanner config: $oe_ empty, $ob_ other or none, of $no_ scan calls"; fi
-mkfake osv-scanner 1 80
-PAIR='[{"pkg": "busybox@1.37.0", "id": "CVE-2025-60876"}, {"pkg": "libssl3@3.0.0", "id": "CVE-2025-99999"}]'
-for t_ in "$fx/osv-scanner.toml" "$fx/tools/requirements/osv-scanner.toml"; do printf '[[IgnoredVulns]]\nid = "CVE-2025-99999"\nreason = "x"\n' > "$t_"; done
-FAKE_OSV_ECO_ONLY=Go FAKE_OSV_VULNS="$PAIR" want_fail "AC4 d an osv-scanner.toml beside each go.mod that ignores the uncovered one of two findings does not hide it (the other is excepted by the VEX)" "found vulnerabilities" "${SCAN[@]}"
-rm -f "$fx/osv-scanner.toml" "$fx/tools/requirements/osv-scanner.toml"
-FAKE_OSV_ECO_ONLY=Go FAKE_OSV_VULNS="$PAIR" want_fail "AC4 d with no toml the same pair fails (the baseline of the two cases above)" "found vulnerabilities" "${SCAN[@]}"
-mkfake osv-scanner 0 80
-OSV_SCANNER_CONFIG_FILE=x.toml want_rc "AC4 d an OSV_SCANNER_* setting other than the cache directory stops the pass (exit 2)" 2 "${SCAN[@]}"
-if grep -Fq 'OSV_SCANNER_CONFIG_FILE' <<< "$out" && ! grep -Fq 'x.toml' <<< "$out"; then ok "AC4 d the refused OSV_SCANNER_* variable is named and its value is not printed"; else bad "AC4 d refused osv variable output: ${out:0:140}"; fi
-OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$work/osvdb-ext" want_rc "AC4 d even OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY is refused (exit 2): the database directory is always a fresh one inside the script's own temporary directory (a symlink to a populated directory passed the emptiness check)" 2 "${SCAN[@]}"
-if grep -Fq 'OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY' <<< "$out" && ! grep -Fq 'osvdb-ext' <<< "$out"; then ok "AC4 d the refused cache-directory variable is named and its value is not printed"; else bad "AC4 d refused cache variable output: ${out:0:140}"; fi
-# exit 0 does not mean an empty report: osv-scanner can list findings and still exit 0 (findings it classes as unimportant or, with call analysis, uncalled). The report is judged at ANY exit code.
-mkfake osv-scanner 0 80
-FAKE_OSV_RC=0 FAKE_OSV_VULNS='[{"pkg": "libssl3@3.0.0", "id": "CVE-2025-99999"}]' want_fail "AC4 e osv-scanner exits 0 with an uncovered finding in its report: the scan fails" "found vulnerabilities" "${SCAN[@]}"
-FAKE_OSV_RC=0 FAKE_OSV_ECO_ONLY="Debian:12" FAKE_OSV_VULNS='[{"pkg": "busybox@1.37.0", "id": "CVE-2025-60876"}]' want_ok "AC4 e osv-scanner exits 0 with a finding the published VEX excepts: the scan passes" "${SCAN[@]}"
-FAKE_OSV_RC=0 FAKE_OSV_GARBAGE=1 want_fail "AC4 e osv-scanner exits 0 with a report that cannot be read: the scan did not run" "could not run" "${SCAN[@]}"
-FAKE_OSV_RC=0 want_ok "AC4 e osv-scanner exits 0 with an empty report: the scan passes" "${SCAN[@]}"
-for sh_ in 'vulnerabilities is null|{"results":[{"packages":[{"package":{"name":"p","version":"1","ecosystem":"Go"},"vulnerabilities":null}]}]}' 'vulnerabilities is a string|{"results":[{"packages":[{"package":{"name":"p","version":"1","ecosystem":"Go"},"vulnerabilities":"x"}]}]}' 'results is not a list|{"results":"x"}' 'packages is not a list|{"results":[{"packages":"x"}]}' 'packages is null beside a result with packages|{"results":[{"packages":null},{"packages":[{"package":{"name":"p","version":"1","ecosystem":"Go"}}]}]}' 'packages is false|{"results":[{"packages":false},{"packages":[{"package":{"name":"p","version":"1","ecosystem":"Go"}}]}]}' 'results is null|{"results":null}' 'a result that is not an object|{"results":["x"]}' 'a null result beside a good one|{"results":[null,{"packages":[{"package":{"name":"p","version":"1","ecosystem":"Go"}}]}]}' 'a null package entry beside a good one|{"results":[{"packages":[null,{"package":{"name":"p","version":"1","ecosystem":"Go"}}]}]}' 'the report itself is a list|[]'; do
-  FAKE_OSV_RC=0 FAKE_OSV_REPORT="${sh_#*|}" want_fail "AC4 e a report that is valid JSON but malformed (${sh_%%|*}) is a scan that did not run, never a clean pass" "could not run" "${SCAN[@]}"
-done
-want_ok "AC4 e osv-scanner clean" "${SCAN[@]}"
-na_=$(grep -c '^osv-scanner scan ' "$work/log" || true); nf_=$(grep -c -E '^osv-scanner scan .* --all-vulns ' "$work/log" || true)
-if [ "$nf_" = "$na_" ] && [ "$na_" -gt 0 ]; then ok "AC4 e all $na_ osv-scanner scan calls pass --all-vulns (unimportant and uncalled findings are shown, never dropped by the scanner)"; else bad "AC4 e osv-scanner flags: $nf_ of $na_ scan calls carry --all-vulns"; fi
-mkfake grype 0 120; mkfake osv-scanner 1 80
-want_fail "AC4 the second scanner reports findings: the script fails naming it" osv-scanner "${SCAN[@]}"
-mkfake osv-scanner 0 80; mkfake grype 0 0
-want_fail "AC4 zero packages scanned fails (REQ-REL-004-AC1)" packages "${SCAN[@]}"
-mkfake grype 0 120
-FAKE_GRYPE_FILES_ONLY=1 FAKE_GRYPE_FILES=946 want_fail "AC4 rc-5a C: a grype inventory of files only (no component carries a package URL) is zero packages and fails (REQ-REL-004-AC1)" packages "${SCAN[@]}"
-FAKE_GRYPE_BADPURL=1 want_fail "AC4 rc-5a C: components whose purl is a number are not packages: zero packages fails (REQ-REL-004-AC1)" packages "${SCAN[@]}"
-FAKE_GRYPE_STRPURL=not-a-purl want_fail "AC4 purl gate: components whose purl is a string that is not a package URL (not-a-purl) are not packages: zero packages fails (REQ-REL-004-AC1)" packages "${SCAN[@]}"
-FAKE_GRYPE_STRPURL=pkg: want_fail "AC4 purl gate: a purl that is only the scheme (pkg:) names no package: zero packages fails (REQ-REL-004-AC1)" packages "${SCAN[@]}"
-FAKE_GRYPE_FILES=946 want_ok "AC4 rc-5a C: files beside 120 packages do not change the count or the verdict" "${SCAN[@]}"
-mkfake grype 0 120; mkfake osv-scanner 2 80
-want_fail "AC4 a scanner that could not run (exit 2) fails: nothing is judged behind a scanner that did not run" osv-scanner "${SCAN[@]}"
-mkfake osv-scanner 0 80
-mv "$fake/osv-scanner" "$fake/osv-scanner.off"
-want_fail "AC4 a listed scanner that is not installed fails naming it" osv-scanner "${SCAN[@]}"
-mv "$fake/osv-scanner.off" "$fake/osv-scanner"
-printf '{"scanners":["grype","osv-scanner","extra-scanner"]}\n' > "$fx/.github/policy/scanners.json"
-want_fail "AC4 a third listed scanner with no tool fails: ran must equal listed" extra-scanner "${SCAN[@]}"
-printf '{"scanners":[]}\n' > "$fx/.github/policy/scanners.json"
-want_fail "AC4 an empty scanner list fails (a vacuous pass is not a pass)" listed "${SCAN[@]}"
-printf '{"scanners":["grype","osv-scanner"]}\n' > "$fx/.github/policy/scanners.json"
-cp "$fx/digests.json" "$work/dig.bak"; printf '{"image-production":"%s"}\n' "$D1" > "$fx/digests.json"
-want_fail "AC4 a digest list without the fips image fails" fips "${SCAN[@]}"
-cp "$work/dig.bak" "$fx/digests.json"; mv "$fx/images/fips" "$fx/images/fips.off"
-want_fail "AC4 a missing image layout directory fails naming it" fips "${SCAN[@]}"
-mv "$fx/images/fips.off" "$fx/images/fips"
-rm -rf "$fx/images/fips"; : > "$fx/images/fips.tar"
-want_fail "AC4 a docker-save style tarball where the OCI layout directory belongs is refused" layout "${SCAN[@]}"
-rm -f "$fx/images/fips.tar"; mkdir -p "$fx/images/fips"; printf '{"schemaVersion":2,"manifests":[]}' > "$fx/images/fips/index.json"
-want_fail "AC4 an image directory without oci-layout is not a layout and is refused" layout "${SCAN[@]}"
-rm -rf "$fx/images/fips"; python3 "$work/mkoci.py" "$fx/images/fips" fips > /dev/null
-want_ok "AC4 grype scans each image child from a docker archive of it and osv-scanner a tar made of it" "${SCAN[@]}"
-if grep -Eq '^grype docker-archive:[^ ]*grype-(production|fips)-linux-(amd64|arm64)\.tar ' "$work/log" && ! grep -q '^grype oci-dir:' "$work/log" && ! grep -q 'oci-archive' "$work/log" && grep -Eq '^osv-scanner scan image --config [^ ]+ --all-vulns --archive .*\.tar$' "$work/log" 2> /dev/null; then ok "AC4 the scanner argv carries an archive made of the layout, for grype and for osv (never oci-dir: grype applies no VEX to a layout without an image name)"; else bad "AC4 layout argv: $(grep -E '^(grype|osv)' "$work/log" | head -4 | cut -c1-160 | tr '\n' '|')"; fi
-# ---- chain-v030 review S1 (REQ-CHAIN-006-AC4): grype scans each platform child of the multi-platform index, both required --------------
-# grype on the index with no platform scans only the runner's own platform (linux/amd64): the arm64 child's packages were never scanned while the
-# verdict was recorded for the index digest. Each variant is scanned once per child, each from a docker archive of that child alone named
-# ghcr.io/fosterstack/cache:cand-<variant>-<arch> (rc-5a I: the name the VEX statements match), each child's own manifest digest is recorded, and an index that lacks either child fails.
-mkfake grype 0 120; mkfake osv-scanner 0 80; : > "$work/log"
-want_ok "AC4 S1 the layouts with both children pass" "${SCAN[@]}"
-for v in production fips; do for a in amd64 arm64; do
-  if grep -Eq "^grype docker-archive:[^ ]*grype-$v-linux-$a\.tar " "$work/log"; then ok "AC4 S1 grype scanned the $v image's linux/$a child explicitly"; else bad "AC4 S1 no grype call on the archive of the $v image's linux/$a child"; fi
-  if grep -Fxq "grype-tag ghcr.io/fosterstack/cache:cand-$v-$a" "$work/log"; then ok "AC4 I the archive of the $v image's linux/$a child carries the name ghcr.io/fosterstack/cache:cand-$v-$a (the VEX statements apply to it)"; else bad "AC4 I the $v/$a archive carries no cand-$v-$a name: $(grep '^grype-tag' "$work/log" | tr '\n' ' ')"; fi
-done; done
-# REQ-CHAIN-006-AC8 + AC4 (rc-5a I): a check script names no registry, so the repository of the archive name comes from the published VEX itself (the one cache image product
-# pkg:oci/cache?repository_url=REPO); a VEX that names none, or two different ones, cannot be judged: exit 2, nothing scanned under an invented name (AC4: cannot judge = red).
-vexrepo() { # vexrepo PRODUCT... -> a VEX document whose one statement has exactly these products
-  python3 - "$fx/.vex/fosterstack-cache.openvex.json" "$@" <<'PYR'
-import json, sys
-d = json.load(open(sys.argv[1]))
-st = d["statements"][0]; st["products"] = [json.loads(x) if x[:1] in "{\"" else {"@id": x} for x in sys.argv[2:]]; d["statements"] = [st]
-json.dump(d, open(sys.argv[1], "w"))
-PYR
-}
-cp "$work/log" "$work/log.keep"; rm -rf "$work/out.keep"; cp -R "$fx/out" "$work/out.keep"; cp "$fx/.vex/fosterstack-cache.openvex.json" "$work/vex.keep"
-vexrepo "pkg:oci/cache?repository_url=registry.example/team/cache&arch=amd64" "pkg:oci/cache-candidates?repository_url=ghcr.io/fosterstack/cache-candidates"
-mkfake grype 0 120; mkfake osv-scanner 0 80; : > "$work/log"
-want_ok "AC4 I the repository comes from the VEX: a VEX naming registry.example/team/cache is scanned under that name" "${SCAN[@]}"
-if grep -Fxq "grype-tag registry.example/team/cache:cand-production-amd64" "$work/log" && ! grep -q '^grype-tag ghcr.io' "$work/log"; then ok "AC4 I the archive name carries the VEX's repository (its qualifiers dropped), not a fixed one"; else bad "AC4 I the archive name is not the VEX's repository: $(grep '^grype-tag' "$work/log" | tr '\n' ' ')"; fi
-vexrepo "pkg:oci/cache-candidates?repository_url=ghcr.io/fosterstack/cache-candidates"; : > "$work/log"
-want_fail "AC4 I a VEX that names no cache image repository cannot be judged: the script fails" "names no single cache image repository" "${SCAN[@]}"
-if ! grep -q '^grype-tag' "$work/log"; then ok "AC4 I a VEX with no cache image repository scans nothing under an image name"; else bad "AC4 I no-repository VEX scanned: $(grep '^grype-tag' "$work/log" | tr '\n' ' ')"; fi
-vexrepo "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache" "pkg:oci/cache?repository_url=ghcr.io/other/cache"; : > "$work/log"
-want_fail "AC4 I a VEX that names two different cache image repositories cannot be judged: the script fails" "names no single cache image repository" "${SCAN[@]}"
-if ! grep -q '^grype-tag' "$work/log"; then ok "AC4 I two repositories scan nothing under an image name"; else bad "AC4 I two-repository VEX scanned: $(grep '^grype-tag' "$work/log" | tr '\n' ' ')"; fi
-cp "$work/vex.keep" "$fx/.vex/fosterstack-cache.openvex.json"; mkfake grype 0 120; mkfake osv-scanner 0 80; vexrepo "pkg:oci/cache?arch=amd64&repository_url=registry.example/team/cache#frag"; : > "$work/log"
-want_ok "AC4 I a qualifier before repository_url and a fragment after it still name the repository" "${SCAN[@]}"
-if grep -Fxq "grype-tag registry.example/team/cache:cand-fips-arm64" "$work/log"; then ok "AC4 I the repository is read whatever the qualifier order"; else bad "AC4 I qualifier order: $(grep '^grype-tag' "$work/log" | tr '\n' ' ')"; fi
-vexrepo "pkg:oci/cache?repository_url=registry.example:5000/team/cache#repository_url=note"; : > "$work/log"
-want_ok "AC4 I a repository_url written inside the fragment is not a second parameter, and a registry port is read" "${SCAN[@]}"
-if grep -Fxq "grype-tag registry.example:5000/team/cache:cand-fips-arm64" "$work/log"; then ok "AC4 I the registry port stays in the repository"; else bad "AC4 I port: $(grep '^grype-tag' "$work/log" | tr '\n' ' ')"; fi
-vexrepo "pkg:oci/cache@sha256:$(printf 'a%.0s' $(seq 64))?repository_url=registry.example/team/cache"; : > "$work/log"
-want_ok "AC4 I the digest form of the cache image product names the repository too" "${SCAN[@]}"
-# every identifier of a product counts (grype's reader takes @id and identifiers.* alike), and a cache identifier in any form the check cannot read is not guessed at
-while IFS='|' read -r label p1 p2; do
-  vexrepo "$p1" ${p2:+"$p2"}; : > "$work/log"
-  want_fail "AC4 I $label cannot be judged: the script fails" "names no single cache image repository" "${SCAN[@]}"
-  if ! grep -q '^grype-tag' "$work/log"; then ok "AC4 I $label scans nothing under an image name"; else bad "AC4 I $label scanned: $(grep '^grype-tag' "$work/log" | tr '\n' ' ')"; fi
-done <<'CASES'
-a second repository only in identifiers.purl|{"@id":"pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache","identifiers":{"purl":"pkg:oci/cache?repository_url=ghcr.io/other/cache"}}|
-a second repository after the qualifier arch|pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache|pkg:oci/cache?arch=amd64&repository_url=ghcr.io/other/cache
-a duplicate repository_url|pkg:oci/cache?repository_url=ghcr.io/a/cache&repository_url=ghcr.io/a/cache|
-an empty repository_url|pkg:oci/cache?repository_url=|
-a trailing slash in the repository|pkg:oci/cache?repository_url=registry.example/team/|
-an empty path segment in the repository|pkg:oci/cache?repository_url=registry.example//team/cache|
-a port with no number|pkg:oci/cache?repository_url=registry.example:/team/cache|
-a repository with no path|pkg:oci/cache?repository_url=registry.example|
-a newline after the repository|{"@id":"pkg:oci/cache?repository_url=registry.example/team/cache\n"}|
-a percent-encoded repository|pkg:oci/cache?repository_url=ghcr.io%2Ffosterstack%2Fcache|
-a path after the image name|pkg:oci/cache/extra?repository_url=ghcr.io/fosterstack/cache|
-a product that is not an object|"pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"|
-CASES
-cp "$work/vex.keep" "$fx/.vex/fosterstack-cache.openvex.json"; mkfake grype 0 120; mkfake osv-scanner 0 80
-cp "$work/log.keep" "$work/log"; rm -rf "$fx/out"; cp -R "$work/out.keep" "$fx/out"
-bare_=$(grep -cE '^grype oci-dir:' "$work/log" || true)   # a count, not a pipe into grep -q (pipefail + SIGPIPE)
-if [ "$bare_" != 0 ]; then bad "AC4 S1 a grype image scan read the layout directly (no image name, so no VEX applies)"; else ok "AC4 S1 no grype image scan reads the layout directly"; fi
-for v in production fips; do for a in amd64 arm64; do
-  cd_=$(jq -r ".$a.manifest" "$fx/images/$v.map")
-  if jq -e --arg n "$v/linux/$a" --arg d "sha256:$cd_" '.scanners[] | select(.name == "grype") | .subjects | map(select(.name == $n and .digest == $d and .packages > 0 and .verdict == "pass")) | length == 1' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC4 S1 the results record the $v linux/$a child by its own manifest digest"; else bad "AC4 S1 no grype subject $v/linux/$a with digest sha256:$cd_"; fi
-done; done
-# ---- chain-v030 review (Opus on cache#550): osv-scanner reads a docker-save archive, not a tar of the OCI layout (REQ-CHAIN-006-AC4) ----
-# Each variant is scanned once per platform child, from an archive whose manifest.json names that child's config and layers, so the real tool can read it
-# and the packages it counts are the child's own.
-for v in production fips; do for a in amd64 arm64; do
-  cfg=$(jq -r ".$a.config" "$fx/images/$v.map"); lay=$(jq -r ".$a.layer" "$fx/images/$v.map")
-  if grep -qx "osv-archive config=$cfg layers=$lay" "$work/log"; then ok "AC4 osv the $v image's linux/$a child is scanned from an archive naming its own config and layer"; else bad "AC4 osv no archive naming the $v linux/$a child's config $cfg and layer $lay reached osv-scanner"; fi
-  cd_=$(jq -r ".$a.manifest" "$fx/images/$v.map")
-  if jq -e --arg n "$v/linux/$a" --arg d "sha256:$cd_" '.scanners[] | select(.name == "osv-scanner") | .subjects | map(select(.name == $n and .digest == $d and .packages > 0 and .verdict == "pass")) | length == 1' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC4 osv the results record the $v linux/$a child by its own manifest digest"; else bad "AC4 osv the results lack the $v linux/$a child by its manifest digest"; fi
-done; done
-# the archive holds ONLY the generated manifest.json, then this child's config and layer blobs, in that order (ruling on cache#558, all four reviewers)
-for v in production fips; do for a in amd64 arm64; do
-  cfg=$(jq -r ".$a.config" "$fx/images/$v.map"); lay=$(jq -r ".$a.layer" "$fx/images/$v.map")
-  if grep -qx "osv-members manifest.json,blobs/sha256/$cfg,blobs/sha256/$lay" "$work/log"; then ok "AC4 osv the $v linux/$a archive's members are exactly manifest.json, its config and its layer, in that order"; else bad "AC4 osv the $v linux/$a archive holds other members than the generated manifest.json and the child's own config and layer (want manifest.json,$cfg,$lay; log: $(grep -h osv-members "$work/log" | head -2 | cut -c1-200))"; fi
-done; done
-# a stray root manifest.json (check-bind accepts extra top-level files of the layout) naming the OTHER child, and a fake.tar, must not replace the generated manifest.json:
-# the real reader takes the FIRST manifest.json of the tar, so the archive is built from the explicit member list only (ruling on cache#558)
-acfg=$(jq -r .amd64.config "$fx/images/production.map"); alay=$(jq -r .amd64.layer "$fx/images/production.map"); rcfg=$(jq -r .arm64.config "$fx/images/production.map"); rlay=$(jq -r .arm64.layer "$fx/images/production.map")
-printf '[{"Config":"blobs/sha256/%s","RepoTags":null,"Layers":["blobs/sha256/%s"]}]' "$rcfg" "$rlay" > "$fx/images/production/manifest.json"; printf 'a layer of somebody else' > "$fx/images/production/fake.tar"
-: > "$work/log"; want_ok "AC4 osv a stray root manifest.json naming the other child, and a fake.tar, in the layout: the scan still passes" "${SCAN[@]}"
-if [ "$(grep -cx "osv-archive config=$acfg layers=$alay" "$work/log")" = 1 ] && [ "$(grep -c "osv-archive config=$rcfg " "$work/log")" = 1 ] && ! grep -q 'fake.tar' "$work/log"; then ok "AC4 osv the production amd64 archive still names its own config and layer (the stray manifest.json is not in any archive, neither is fake.tar)"; else bad "AC4 osv a stray root manifest.json or a fake.tar reached an archive: $(grep -E 'osv-archive|osv-members' "$work/log" | head -4 | cut -c1-200)"; fi
-rm -f "$fx/images/production/manifest.json" "$fx/images/production/fake.tar"
-# a child whose manifest lists no layer (or a digest that is not sha256:<64 hex>) yields no archive: the leg fails closed, it never scans an empty image
-cp -R "$fx/images/fips" "$work/keep-fips-e"; cp "$fx/images/fips.map" "$work/keep-fips-e.map"; cp "$fx/digests.json" "$work/dig.e"
-rm -rf "$fx/images/fips"; EMPTY_LAYERS=1 python3 "$work/mkoci.py" "$fx/images/fips" fips > /dev/null; mkdig "$fx"
-: > "$work/log"; want_fail "AC4 osv a child manifest with no layer: the archive is not made and the scan fails" "archive of" "${SCAN[@]}"
-rm -rf "$fx/images/fips"; mv "$work/keep-fips-e" "$fx/images/fips"; mv "$work/keep-fips-e.map" "$fx/images/fips.map"; cp "$work/dig.e" "$fx/digests.json"
-: > "$work/log"; want_ok "AC4 osv the layouts are intact again after the stray and empty-layer cases" "${SCAN[@]}"
-GA='[{"vulnerability":{"id":"CVE-2099-0777","severity":"High"},"artifact":{"name":"arm-only","version":"1"}}]'
-FAKE_GRYPE_ARM64_MATCHES="$GA" FAKE_GRYPE_MATCHES='[]' want_fail "AC4 S1 a vulnerability only in the arm64 child blocks the scan" "does not except" "${SCAN[@]}"
-FAKE_GRYPE_ARM64_MATCHES='[]' FAKE_GRYPE_MATCHES="$GA" want_fail "AC4 S1 a vulnerability only in the amd64 child still blocks" "does not except" "${SCAN[@]}"
-keepp="$work/keep-prod"; rm -rf "$keepp"; cp -R "$fx/images/production" "$keepp"; cp "$fx/images/production.map" "$work/keep-prod.map"; cp "$fx/digests.json" "$work/dig.s1"
-rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 an index with no linux/arm64 child fails naming the platform" "linux/arm64" "${SCAN[@]}"
-rm -rf "$fx/images/production"; cp -R "$keepp" "$fx/images/production"; cp "$work/keep-prod.map" "$fx/images/production.map"; cp "$work/dig.s1" "$fx/digests.json"
-want_ok "AC4 S1 both children again: the scan passes" "${SCAN[@]}"
-# S1 rulings (cache#550): the index holds exactly one linux/amd64 and one linux/arm64 image descriptor, another real platform fails and is named,
-# the attestation (unknown/unknown) is allowed; and grype's own report of the manifest it scanned must equal the child digest recorded.
-keepq="$work/keep-prod2"; rm -rf "$keepq"; cp -R "$fx/images/production" "$keepq"; cp "$fx/images/production.map" "$work/keep-prod2.map"; cp "$fx/digests.json" "$work/dig.s1b"
-restore_prod() { rm -rf "$fx/images/production"; cp -R "$keepq" "$fx/images/production"; cp "$work/keep-prod2.map" "$fx/images/production.map"; cp "$work/dig.s1b" "$fx/digests.json"; }
-rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 linux/s390x > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 an index with amd64, arm64 and s390x fails naming linux/s390x" "linux/s390x" "${SCAN[@]}"
-rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-want_ok "AC4 S1 an index with amd64, arm64 and an unknown/unknown attestation passes" "${SCAN[@]}"
-rm -rf "$fx/images/production"; NO_ATT_ANNOTATION=1 python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 an unknown/unknown descriptor that is not buildkit's (no vnd.docker.reference annotations) fails naming it" "unknown/unknown" "${SCAN[@]}"
-rm -rf "$fx/images/production"; ATT_DIGEST_OTHER=1 python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 an unknown/unknown descriptor whose reference digest is none of the two children fails" "unknown/unknown" "${SCAN[@]}"
-rm -rf "$fx/images/production"; ATT_ODD=array-digest python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 an unknown/unknown descriptor whose reference digest is a list holding a child digest fails" "unknown/unknown" "${SCAN[@]}"
-rm -rf "$fx/images/production"; ATT_ODD=plain-image python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 an ordinary image manifest carrying the reference annotations as unknown/unknown is not exempt (its own manifest is not a provenance manifest)" "provenance manifest" "${SCAN[@]}"
-rm -rf "$fx/images/production"; ATT_ODD=case-variant-keys python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 an index descriptor with keys that differ only in case (Platform next to platform) is refused" "differ only in case" "${SCAN[@]}"
-rm -rf "$fx/images/production"; ATT_ODD=unicode-key python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 an index descriptor with a key outside printable ASCII (a case-folding twin of os) is refused" "outside printable ASCII" "${SCAN[@]}"
-rm -rf "$fx/images/production"; ATT_ODD=two-values python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 a provenance manifest blob holding two JSON values (an image, then a JSON-only manifest) is not exempt" "provenance manifest" "${SCAN[@]}"
-rm -rf "$fx/images/production"; ATT_ODD=annotations-list python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown linux/s390x > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 an unreadable annotations value does not hide a later linux/s390x descriptor" "linux/s390x" "${SCAN[@]}"
-restore_prod
-# the lines other_platforms() reads are taken byte for byte (cache#575 first look, all four reviewers): trailing whitespace on a provenance descriptor's digest, or on a platform string, must not be trimmed away
-rm -rf "$fx/images/production"; ATT_DIGEST_PAD=" " python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 a provenance descriptor whose digest has a trailing space is refused, not trimmed into a valid one" "provenance manifest" "${SCAN[@]}"
-restore_prod
-rm -rf "$fx/images/production"; ATT_DIGEST_PAD=$'\t' python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 unknown/unknown > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 a provenance descriptor whose digest has a trailing tab is refused, not trimmed into a valid one" "provenance manifest" "${SCAN[@]}"
-restore_prod
-rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" production linux/amd64 linux/arm64 "linux/amd64 " > /dev/null; mkdig "$fx"
-want_fail "AC4 S1 a platform string with a trailing space is named as it is, not as the real child" "(linux/amd64 )" "${SCAN[@]}"
-restore_prod
-FAKE_GRYPE_MD=mismatch want_fail "AC4 S1 grype reporting another image than the child recorded fails" "names image ID" "${SCAN[@]}"
-FAKE_GRYPE_MD=missing want_fail "AC4 S1 grype reporting no image ID fails" "names image ID" "${SCAN[@]}"
-want_ok "AC4 S1 grype reporting each child's own digest passes" "${SCAN[@]}"
-# ---- the bytes Check reads are the bytes Build recorded -------------------------------------------------------------
-# the layouts and archives Check downloads must be bound to digests.json before any scan, load or run (an index.json that
-# merely exists is no binding): the layout is re-derived from the digest (index, child manifests, every blob re-hashed) and each archive re-hashed.
-nothing_ran() { ! grep -Eq '^(grype|osv-scanner) (oci-dir|docker-archive|scan|file)|^docker (load|run)' "$work/log"; }
-keep="$work/keep-fips"; rm -rf "$keep"; cp -R "$fx/images/fips" "$keep"; cp "$fx/images/fips.map" "$work/keep-fips.map"   # (the .map written by mkoci.py names the blobs by role)
-rm -rf "$fx/images/fips"; python3 "$work/mkoci.py" "$fx/images/fips" other > /dev/null
-want_fail "AC4 F1 a valid OCI layout that is not the image Build recorded (digests.json intact) is refused naming the image" image-fips "${SCAN[@]}"
-if nothing_ran; then ok "AC4 F1 nothing was scanned behind the refused layout"; else bad "AC4 F1 a scanner ran on a layout that is not Build's: $(grep -E '^(grype|osv)' "$work/log" | head -2 | cut -c1-100 | tr '\n' '|')"; fi
-rm -rf "$fx/images/fips"; cp -R "$keep" "$fx/images/fips"
-printf 'tampered\n' > "$fx/images/fips/blobs/sha256/$(jq -r .arm64.layer "$work/keep-fips.map")"
-want_fail "AC4 F1 a layer blob that no longer hashes to its name (every manifest and index blob intact) is refused" image-fips "${SCAN[@]}"
-rm -rf "$fx/images/fips"; cp -R "$keep" "$fx/images/fips"
-rm -f "$fx/images/fips/blobs/sha256/$(jq -r .arm64.manifest "$work/keep-fips.map")"
-want_fail "AC4 F1 a child manifest blob that is missing from the layout is refused" image-fips "${SCAN[@]}"
-rm -rf "$fx/images/fips"; cp -R "$keep" "$fx/images/fips"
-rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" other > /dev/null
-want_fail "AC4 F1 the production layout replaced by another valid one is refused naming the image" image-production "${SCAN[@]}"
-rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" production > /dev/null
-want_ok "AC4 F1 the layouts and archives Build recorded still pass the scan" "${SCAN[@]}"
-printf 'another archive\n' > "$fx/dist/fscache_0.3.0_linux_amd64.tar.gz"
-want_fail "AC4 F1 an archive that is not the one Build recorded (digests.json intact) is refused naming the file" fscache_0.3.0_linux_amd64.tar.gz "${SCAN[@]}"
-if nothing_ran; then ok "AC4 F1 no archive was scanned behind the refused one"; else bad "AC4 F1 a scanner ran on an archive that is not Build's"; fi
-mkdist "${FOUR[@]}"
-cp "$fx/digests.json" "$work/dig.f1"; python3 - "$fx/digests.json" <<'PYX'
-import json, sys
-d = json.load(open(sys.argv[1])); d.pop("archive-fips-linux-arm64"); json.dump(d, open(sys.argv[1], "w"))
-PYX
-want_fail "AC4 F1 a digest list without the digest of an archive that is scanned is refused naming it" archive-fips-linux-arm64 "${SCAN[@]}"
-cp "$work/dig.f1" "$fx/digests.json"
-# ---- osv-scanner's findings are held to the published VEX, as the rescan holds them (grype reads it itself) ----
-# The decision is the rescan filter's: a not_affected or fixed statement whose vulnerability name or alias equals one of the finding's ids, whose product
-# is this image repository (scoped to nothing or to the variant) or the Go product, and whose subcomponents (when it names any) include the finding's
-# package at its version. Every finding must be covered; one that is not, an unreadable VEX or a failure with nothing parseable to cover fails.
-VBUSY='[{"pkg": "busybox@1.37.0", "id": "CVE-2025-60876"}]'
-mkfake grype 0 120; mkfake osv-scanner 1 80
-FAKE_OSV_ECO_ONLY="Debian:12" FAKE_OSV_VULNS="$VBUSY" want_ok "AC4 F3 osv-scanner exit 1 on a finding the published VEX excepts (CVE-2025-60876 on busybox 1.37.0) passes" "${SCAN[@]}"
-if jq -e '[.scanners[] | select(.name == "osv-scanner") | .subjects[] | select(.name | test("^production/linux/"))] | length == 2 and all(.[]; .verdict == "pass" and .vex_suppressed == 1)' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC4 F3 the result says how many findings the VEX excepted on the subject"; else bad "AC4 F3 vex_suppressed missing from the osv subject: $(jq -c '[.scanners[] | select(.name == "osv-scanner") | .subjects[0]]' "$fx/out/scan-results.json" 2>&1 | cut -c1-200)"; fi
-FAKE_OSV_VULNS='[{"pkg": "github.com/golang-jwt/jwt/v4@v4.5.0", "id": "GHSA-29wx-vh33-7x7r", "aliases": ["CVE-2024-51744", "GO-2024-3250"]}]' \
-  want_ok "AC4 F3 a finding whose id differs from the statement's name but whose alias equals it is excepted (the OSV id is the GHSA, the VEX names the CVE)" "${SCAN[@]}"
-FAKE_OSV_VULNS='[{"pkg": "busybox@1.36.0", "id": "CVE-2025-60876"}]' want_fail "AC4 F3 the same CVE on another version of the package than the statement's subcomponent is not excepted" osv-scanner "${SCAN[@]}"
-FAKE_OSV_VULNS='[{"pkg": "libssl3@3.0.0", "id": "CVE-2025-99999"}]' want_fail "AC4 F3 a finding no statement names is not excepted" osv-scanner "${SCAN[@]}"
-FAKE_OSV_VULNS='[{"pkg": "busybox@1.37.0", "id": "CVE-2025-60876"}, {"pkg": "libssl3@3.0.0", "id": "CVE-2025-99999"}]' want_fail "AC4 F3 one excepted and one uncovered finding: the uncovered one fails the scan" osv-scanner "${SCAN[@]}"
-printf '{"statements": "not a list"}\n' > "$fx/.vex/fosterstack-cache.openvex.json"
-FAKE_OSV_VULNS="$VBUSY" want_fail "AC4 F3 an unreadable VEX document excepts nothing (fail closed)" osv-scanner "${SCAN[@]}"
-cp "$root/test-evidence/vex-scope/busybox.openvex.json" "$fx/.vex/fosterstack-cache.openvex.json"
-# a statement scoped to ONE architecture excepts the finding on that platform child only: osv-scanner scans each child, and the child's platform reaches the matcher
-archvex() { python3 - "$root/test-evidence/vex-scope/busybox.openvex.json" "$fx/.vex/fosterstack-cache.openvex.json" "$@" <<'PYV'
-import copy, json, sys
-d = json.load(open(sys.argv[1])); base = "pkg:oci/cache?repository_url=ghcr.io/fosterstack/cache"
-prod = d["statements"][1]["products"][0]; assert prod["@id"] == base
-out = []
-for a in sys.argv[3:]:
-    q = copy.deepcopy(prod); q["@id"] = base + "&arch=" + a; q["identifiers"] = {"purl": q["@id"]}; out.append(q)
-d["statements"][1]["products"] = out + d["statements"][1]["products"][1:]
-json.dump(d, open(sys.argv[2], "w"))
-PYV
-}
-archvex amd64
-FAKE_OSV_VULNS="$VBUSY" want_fail "AC4 F3 a statement scoped to arch amd64 does not except the same finding on the arm64 child" linux/arm64 "${SCAN[@]}"
-if jq -e '[.scanners[] | select(.name == "osv-scanner") | .subjects[] | select(.name | test("^production/linux/"))] | map({(.name): .verdict}) | add | .["production/linux/amd64"] == "pass" and .["production/linux/arm64"] == "fail"' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC4 F3 the amd64-scoped statement excepts the finding on the amd64 child and not on the arm64 child"; else bad "AC4 F3 per-arch verdicts wrong: $(jq -c '[.scanners[] | select(.name == "osv-scanner") | .subjects[] | {name, verdict}]' "$fx/out/scan-results.json" 2>&1 | head -c 300)"; fi
-archvex amd64 arm64
-FAKE_OSV_VULNS="$VBUSY" want_fail "AC4 F3 statements scoped to each architecture do not except the finding on the go.mod sources (no platform)" go.mod "${SCAN[@]}"
-if jq -e '[.scanners[] | select(.name == "osv-scanner") | .subjects[] | select(.name | test("^(production|fips)/linux/"))] | length == 4 and all(.[]; .verdict == "pass" and .vex_suppressed == 1)' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC4 F3 one statement scoped to each architecture excepts the finding on both platform children of each image"; else bad "AC4 F3 per-arch verdicts wrong: $(jq -c '[.scanners[] | select(.name == "osv-scanner") | .subjects[] | {name, verdict}]' "$fx/out/scan-results.json" 2>&1 | head -c 300)"; fi
-for badplat in amd64 odd/amd64 linux/arm64/v8 linux/ windows/amd64; do
-  pout=$(python3 "$root/bin/check-osv-vex.py" --vex "$root/test-evidence/vex-scope/busybox.openvex.json" --report /dev/null --platform "$badplat" 2>&1) && prc=0 || prc=$?
-  if [ "$prc" = 1 ] && grep -Fq -- "platform" <<< "$pout" && grep -Fq -- "$badplat" <<< "$pout"; then ok "AC4 F3 check-osv-vex.py refuses the platform '$badplat' (only linux/amd64, linux/arm64 or none) naming it"; else bad "AC4 F3 check-osv-vex.py accepted or mis-reported platform '$badplat': rc=$prc ${pout:0:140}"; fi
-done
-cp "$root/test-evidence/vex-scope/busybox.openvex.json" "$fx/.vex/fosterstack-cache.openvex.json"
-mkfake osv-scanner 0 80
-# ---- REQ-CHAIN-006-AC15: fresh vulnerability databases from the scanner's own host --------------------------------------------
-printf '{"scanners":["grype"]}\n' > "$fx/.github/policy/scanners.json"; rm -f "$fx/out/scan-results.json"
-want_ok "AC15 a fresh grype database (built 17.5 h before now) from grype.anchore.io: the scan proceeds" "${SCAN[@]}"
-if [ -f "$fx/out/scan-results.json" ] && jq -e --arg u "$GDB_FROM" --arg s "sha256:$GDB_SUM" '.scanners[0] | .db_source_url == $u and .db_built_or_published == "2026-10-09T06:30:41Z" and .db_digest == $s and .db_source_basis == "observed"' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 the results carry grype's database source URL (basis: observed), build date and digest"; else bad "AC15 db fields in scan-results.json: $(jq -c '.scanners[0] | {db_source_url, db_built_or_published, db_digest}' "$fx/out/scan-results.json" 2>&1 | cut -c1-160)"; fi
-u=$(grep -n '^grype db update' "$work/log" | head -1 | cut -d: -f1 || true); s=$(grep -n '^grype .*\(docker-archive\|oci-dir\|file\):' "$work/log" | head -1 | cut -d: -f1 || true)
-if [ -n "$u" ] && [ -n "$s" ] && [ "$u" -lt "$s" ]; then ok "AC15 the database is fetched fresh (grype db update) before the first scan"; else bad "AC15 db update (line ${u:-none}) must come before the first scan (line ${s:-none})"; fi
-FAKE_DB_BUILT=2026-10-07T00:00:00Z want_fail "AC15 a database built 72 h before now fails closed" "older than 48 hours" "${SCAN[@]}"
-# the clock is the runner's. A CHECK_SCAN_NOW in the environment (an older `now` makes any database fresh) is
-# refused, never read.
-OLD=$(jq -n '"2026-10-07T00:00:00Z" | fromdateiso8601')
-CHECK_SCAN_NOW=$OLD FAKE_DB_BUILT=2026-10-07T00:00:00Z want_fail "AC15 F4 an inherited CHECK_SCAN_NOW does not make a 72 h old database fresh: the variable is refused" CHECK_SCAN_NOW "${SCAN[@]}"
-CHECK_SCAN_NOW=$OLD want_fail "AC15 F4 an inherited CHECK_SCAN_NOW is refused even beside a fresh database (no silent use of a variable the stage cannot set)" CHECK_SCAN_NOW "${SCAN[@]}"
-FAKE_NOW=$(jq -n '"2026-10-12T00:00:00Z" | fromdateiso8601') want_fail "AC15 F4 the runner's clock decides: a database built 2026-10-09 is stale on 2026-10-12" "older than 48 hours" "${SCAN[@]}"
-rm -f "$fx/out/scan-results.json"; FAKE_DB_RC=1 run "${SCAN[@]}"
-if [ "$rc" = 1 ] && grep -Fq "could not fetch" <<< "$out" && ! grep -q '^grype .*archive' "$work/log" && ! jq -e 'any(.scanners[]?; .verdict == "pass")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 a database that cannot be fetched fails closed: nothing is scanned and nothing is recorded as clean"; else bad "AC15 fetch failure -> rc=$rc: ${out:0:140}"; fi
-FAKE_DB_FROM="https://mirror.example.com/databases/v6/db.tar.zst?checksum=sha256%3A$GDB_SUM" want_fail "AC15 a database from a host that is not grype's own fails closed" "own database host" "${SCAN[@]}"
-FAKE_DB_BUILT="" want_fail "AC15 a database status without a build date fails closed" "date" "${SCAN[@]}"
-FAKE_DB_BUILT=2026-10-11T00:00:00Z want_fail "AC15 a grype database built a day after now fails closed" "future" "${SCAN[@]}"
-# an inherited GRYPE_DB_CACHE_DIR (a planted database) is not used: every grype call gets one directory under the script's own temp dir
-st=$(mktemp -d "$work/st.XXXXXX"); GRYPE_DB_CACHE_DIR="$work/planted" TMPDIR="$st" want_ok "AC15 a grype database directory in the environment does not stop the scan" "${SCAN[@]}"
-dbdirs=$(grep '^grype-dbdir ' "$work/log" | sort -u)
-if awk -v d="grype-dbdir $st/" '{n++; if (index($0, d) != 1) bad=1} END{exit !(n > 0 && !bad)}' <<< "$dbdirs"; then ok "AC15 GRYPE_DB_CACHE_DIR is not inherited: every grype call uses a directory under the script's tmp"; else bad "AC15 grype was given [$(tr '\n' ' ' <<< "$dbdirs")], wanted one directory under $st"; fi
-FAKE_DB_FROM="https://grype.anchore.io/databases/v6/vulnerability-db_v6.1.9.tar.zst" want_fail "AC15 a database status without a digest fails closed" "digest" "${SCAN[@]}"
-printf '{"scanners":["osv-scanner"]}\n' > "$fx/.github/policy/scanners.json"; rm -f "$fx/out/scan-results.json"
-want_ok "AC15 osv-scanner with fresh offline databases (newest record modified 4 h before now): the scan proceeds" "${SCAN[@]}"
-O=https://osv-vulnerabilities.storage.googleapis.com
-if [ -f "$fx/out/scan-results.json" ] && jq -e --arg o "$O" '[.scanners[] | select(.name == "osv-scanner") | .databases[]] | (map(.ecosystem) | sort) == ["Debian:12", "Go"]
-     and all(.[]; .db_source_url == ($o + "/" + .ecosystem + "/all.zip") and .db_source_basis == "documented" and .db_newest_record_modified == "2026-10-09T20:00:00Z"
-            and (has("db_built_or_published") | not) and (.db_digest | test("^sha256:[0-9a-f]{64}$")))' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 the osv results carry, per ecosystem zip, its documented source URL (basis: documented), its newest record modified (labelled as such, not a build date) and its sha256"; else bad "AC15 osv databases: $(jq -c '[.scanners[] | select(.name == "osv-scanner") | .databases]' "$fx/out/scan-results.json" 2>&1 | cut -c1-200)"; fi
-if grep -q '^osvcache-before 0$' "$work/log" && grep -E '^osv-scanner .*--offline-vulnerabilities .*--download-offline-databases' "$work/log" > /dev/null; then ok "AC15 osv-scanner downloads its databases fresh into an empty cache, in offline mode"; else bad "AC15 osv cache not empty at the first download, or not offline mode: $(grep -E '^osv' "$work/log" | head -2 | tr '\n' ' ' | cut -c1-200)"; fi
-if jq -e '[.scanners[] | select(.name == "osv-scanner")] | length == 1 and (.[0] | ([keys[] | select(startswith("db_"))] | length == 0) and (.databases | length > 0))' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 the osv result entry has no scanner-level db_* keys (its databases are listed in a non-empty databases list)"; else bad "AC15 osv entry keys: $(jq -c '[.scanners[] | select(.name == "osv-scanner") | keys]' "$fx/out/scan-results.json" 2>&1 | cut -c1-160)"; fi
-pre="$work/precache"; mkdir -p "$pre/Go"; : > "$pre/Go/all.zip"
-OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY="$pre" want_rc "AC15 a pre-set osv cache directory (here a populated one) is refused before anything runs (the databases must be downloaded fresh in this job)" 2 "${SCAN[@]}"
-# the export's Last-Modified (OSV's all-ecosystems export, fetched once per run with a HEAD request), not the newest record's age, says whether OSV refreshed
-rm -f "$fx/out/scan-results.json"; FAKE_OSV_MODIFIED=2026-10-07T00:00:00Z want_ok "AC15 a fresh export (4 h before now) with a newest record 72 h old passes: a quiet weekend does not make a freshly downloaded database stale" "${SCAN[@]}"
-if [ -f "$fx/out/scan-results.json" ] && jq -e '[.scanners[] | select(.name == "osv-scanner") | .databases[]] | length > 0 and all(.[]; .db_export_modified == "2026-10-09T20:00:00Z" and .db_newest_record_modified == "2026-10-07T00:00:00Z")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 each osv database entry carries db_export_modified (the export's Last-Modified, UTC) beside db_newest_record_modified"; else bad "AC15 db_export_modified: $(jq -c '[.scanners[] | select(.name == "osv-scanner") | .databases]' "$fx/out/scan-results.json" 2>&1 | cut -c1-200)"; fi
-FAKE_OSV_EXPORT_MODIFIED="Wed, 07 Oct 2026 00:00:00 GMT" want_fail "AC15 an osv export last modified 72 h before now fails closed (not refreshed)" "older than 48 hours" "${SCAN[@]}"
-if grep -Fqi export <<< "$out"; then ok "AC15 the stale-export message names the export"; else bad "AC15 stale-export message lacks 'export': ${out:0:140}"; fi
-FAKE_OSV_EXPORT_MODIFIED="Wed, 07 Oct 2026 00:00:00 GMT" FAKE_OSV_MODIFIED=2026-10-09T23:00:00Z want_fail "AC15 a stale export (72 h) fails even when the newest record is fresh" "older than 48 hours" "${SCAN[@]}"
-FAKE_OSV_EXPORT_MODIFIED="Sun, 11 Oct 2026 00:00:00 GMT" want_fail "AC15 an osv export last modified a day after now fails closed" "future" "${SCAN[@]}"
-# the HEAD runs after the scans: an export OSV publishes during them is dated after the scan-start clock, and is judged by the clock read after the HEAD
-FAKE_NOW_AFTER_HEAD=$((FAKE_NOW + 3600)) FAKE_OSV_EXPORT_MODIFIED="Sat, 10 Oct 2026 00:20:00 GMT" want_ok "AC15 an osv export published 20 min after the scan started, before the clock read after the HEAD, passes" "${SCAN[@]}"
-if grep -Fqi future <<< "$out"; then bad "AC15 an export published during the scans was called future: ${out:0:140}"; else ok "AC15 an export published during the scans is not reported as in the future"; fi
-FAKE_NOW_AFTER_HEAD=$((FAKE_NOW + 3600)) FAKE_OSV_EXPORT_MODIFIED="Sat, 10 Oct 2026 02:00:00 GMT" want_fail "AC15 an osv export dated after the clock read after the HEAD still fails closed" "future" "${SCAN[@]}"
-rm -f "$fx/out/scan-results.json"; FAKE_OSV_EXPORT_HEADERS=none want_fail "AC15 export headers without Last-Modified fail closed" "Last-Modified" "${SCAN[@]}"
-FAKE_OSV_EXPORT_HEADERS=garbage want_fail "AC15 an unparsable export Last-Modified fails closed" "Last-Modified" "${SCAN[@]}"
-rm -f "$fx/out/scan-results.json"; FAKE_OSV_EXPORT_RC=22 run "${SCAN[@]}"
-if [ "$rc" = 1 ] && ! jq -e 'any(.scanners[]?; .verdict == "pass")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 a curl that exits 22 for the export headers fails closed and nothing is recorded as clean"; else bad "AC15 export curl exit 22 -> rc=$rc: ${out:0:140}"; fi
-run "${SCAN[@]}"
-nh=$(grep -c '^curl .*--head' "$work/log" || true); nu=$(grep -c '^curl .*https://osv-vulnerabilities.storage.googleapis.com/all.zip' "$work/log" || true); nc=$(grep -c '^curl ' "$work/log" || true)
-if [ "$rc" = 0 ] && [ "$nh" = 1 ] && [ "$nu" = 1 ] && [ "$nc" = 1 ] && grep -q -- '--max-time 60' "$work/log"; then ok "AC15 the export headers are fetched once per run: one curl --head --max-time 60 of $O/all.zip"; else bad "AC15 curl calls: rc=$rc head=$nh url=$nu total=$nc: $(grep '^curl' "$work/log" | head -3 | tr '\n' ' ' | cut -c1-200)"; fi
-printf '{"scanners":["grype"]}\n' > "$fx/.github/policy/scanners.json"; run "${SCAN[@]}"
-if [ "$rc" = 0 ] && ! grep -q '^curl' "$work/log"; then ok "AC15 a run without osv-scanner among the scanners makes no curl call"; else bad "AC15 grype-only run -> rc=$rc, curl lines: $(grep -c '^curl' "$work/log")"; fi
-printf '{"scanners":["osv-scanner"]}\n' > "$fx/.github/policy/scanners.json"
-FAKE_OSV_MODIFIED=2026-10-11T00:00:00Z want_fail "AC15 an osv database whose newest record is modified a day after now fails closed" "future" "${SCAN[@]}"
-FAKE_OSV_ZIP=none want_fail "AC15 no osv database zip in the cache after the run fails closed" "no osv database" "${SCAN[@]}"
-FAKE_OSV_ZIP=empty want_fail "AC15 an osv database zip without records fails closed" "no record" "${SCAN[@]}"
-FAKE_OSV_ZIP=nomodified want_fail "AC15 an osv database whose records carry no modified date fails closed" "modified" "${SCAN[@]}"
-FAKE_OSV_ZIP=broken want_fail "AC15 an unreadable osv database zip fails closed" "unreadable" "${SCAN[@]}"
-FAKE_OSV_ECOS="Go Debian:12 PyPI" want_fail "AC15 an osv database for an ecosystem the scan does not target fails closed" "not one the scan targets" "${SCAN[@]}"
-FAKE_OSV_ZIP_DIRS="Go Debian" want_ok "AC15 rc-5a E: a reported Debian:12 is covered by the zip directory of its family (Debian/all.zip): the family match is used" "${SCAN[@]}"
-FAKE_OSV_ZIP_DIRS="Go Debian Debian:11" want_fail "AC15 rc-5a E: a stray zip for another release (Debian:11) beside the covering Debian zip is still refused as not a target" "not one the scan targets" "${SCAN[@]}"
-FAKE_OSV_ZIP_DIRS="Go Debian:11" want_fail "AC15 rc-5a E: a zip for another release of the family (Debian:11) does not cover a reported Debian:12" "no osv database zip for" "${SCAN[@]}"
-FAKE_OSV_ECOS="Go" want_fail "AC15 rc-5a E: a reported ecosystem (Debian:12) with no osv database zip fails closed, even when another ecosystem has one" "no osv database zip for" "${SCAN[@]}"
-# check-osv-db.py on its own: a future date is refused, and records that mix a time zone and none give a named error, not a traceback
-od="$work/osvdb"; mkdir -p "$od/cache/Go"; printf 'Go\n' > "$od/ecos"
-HDR="$od/headers"; hdr() { printf 'HTTP/2 200\r\nlast-modified: %s\r\ncontent-length: 1\r\n\r\n' "$1" > "$HDR"; }; hdr "Fri, 09 Oct 2026 20:00:00 GMT"
-osvdb() { # osvdb MODIFIED... : a zip of one record per date; runs the check at FAKE_NOW with a 48 h limit and the header file $HDR (fresh by default)
-  python3 - "$od/cache/Go/all.zip" "$@" <<'PYZ'
-import json, sys, zipfile
-with zipfile.ZipFile(sys.argv[1], "w") as z:
-    for i, m in enumerate(sys.argv[2:]):
-        z.writestr("GO-%d.json" % i, json.dumps({"id": "GO-%d" % i, "modified": m}))
-PYZ
-  rc=0; out=$(python3 -I "$root/bin/check-osv-db.py" "$od/cache" "$od/ecos" "$FAKE_NOW" 172800 "$HDR" 2>&1) || rc=$?
-}
-osvdb 2026-10-09T20:00:00Z 2026-10-09T21:00:00Z
-if [ "$rc" = 0 ]; then ok "AC15 check-osv-db accepts fresh records that all carry a time zone"; else bad "AC15 check-osv-db on fresh records -> rc=$rc: ${out:0:140}"; fi
-osvdb 2026-10-09T20:00:00Z 2026-10-11T00:00:00Z
-if [ "$rc" = 1 ] && grep -Fqi future <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a record modified in the future"; else bad "AC15 check-osv-db future date -> rc=$rc: ${out:0:140}"; fi
-osvdb 2026-10-09T20:00:00Z 2026-10-09T21:00:00
-if [ "$rc" = 1 ] && grep -Eqi 'time ?zone|offset|naive' <<< "$out" && ! grep -q 'Traceback\|TypeError' <<< "$out"; then ok "AC15 check-osv-db names mixed time-zone and naive dates instead of raising TypeError"; else bad "AC15 check-osv-db mixed dates -> rc=$rc: ${out:0:160}"; fi
-osvdb 2026-10-06T00:00:00Z 2026-10-07T00:00:00Z
-if [ "$rc" = 0 ]; then ok "AC15 check-osv-db accepts a fresh export header with a newest record 3 days old"; else bad "AC15 check-osv-db fresh header, old records -> rc=$rc: ${out:0:140}"; fi
-hdr "Wed, 07 Oct 2026 00:00:00 GMT"; osvdb 2026-10-09T23:00:00Z
-if [ "$rc" = 1 ] && grep -Fq 'older than 48 hours' <<< "$out" && grep -Fqi export <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a 3-day-old export header"; else bad "AC15 check-osv-db stale header -> rc=$rc: ${out:0:140}"; fi
-hdr "Sun, 11 Oct 2026 00:00:00 GMT"; osvdb 2026-10-09T23:00:00Z
-if [ "$rc" = 1 ] && grep -Fqi future <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses an export header dated in the future"; else bad "AC15 check-osv-db future header -> rc=$rc: ${out:0:140}"; fi
-printf 'HTTP/2 200\r\ncontent-length: 1\r\n\r\n' > "$HDR"; osvdb 2026-10-09T23:00:00Z
-if [ "$rc" = 1 ] && grep -Fq 'Last-Modified' <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a header file without Last-Modified"; else bad "AC15 check-osv-db no Last-Modified -> rc=$rc: ${out:0:140}"; fi
-hdr "garbled, not a date"; osvdb 2026-10-09T23:00:00Z
-if [ "$rc" = 1 ] && grep -Fq 'Last-Modified' <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a garbled Last-Modified"; else bad "AC15 check-osv-db garbled header -> rc=$rc: ${out:0:140}"; fi
-HDR="$od/no-such-header"; osvdb 2026-10-09T23:00:00Z
-if [ "$rc" = 1 ] && grep -Fq 'Last-Modified' <<< "$out" && ! grep -q Traceback <<< "$out"; then ok "AC15 check-osv-db refuses a missing header file without a traceback"; else bad "AC15 check-osv-db missing header file -> rc=$rc: ${out:0:140}"; fi
-HDR="$od/headers"; hdr "Fri, 09 Oct 2026 20:00:00 GMT"
-osvdb 2026-10-09T20:00:00Z 2026-10-11T00:00:00Z
-if [ "$rc" = 1 ] && grep -Fqi future <<< "$out"; then ok "AC15 check-osv-db still refuses a newest record in the future beside a fresh export"; else bad "AC15 check-osv-db future record, fresh header -> rc=$rc: ${out:0:140}"; fi
-rm -f "$fx/out/scan-results.json"; FAKE_OSV_DB_RC=3 run "${SCAN[@]}"
-if [ "$rc" = 1 ] && grep -Fq "osv-scanner could not run" <<< "$out" && ! jq -e 'any(.scanners[]?; .verdict == "pass")' "$fx/out/scan-results.json" > /dev/null 2>&1; then ok "AC15 an osv database download failure (non-zero exit) fails closed and nothing is recorded as clean"; else bad "AC15 osv download failure -> rc=$rc: ${out:0:140}"; fi
-printf '{"scanners":["grype","osv-scanner"]}\n' > "$fx/.github/policy/scanners.json"
 # ---- REQ-CHAIN-006-AC6: check-fips.sh -----------------------------------------------------------------------------------------
 cat > "$fake/docker" <<'EOF'
 #!/usr/bin/env bash
@@ -896,7 +253,6 @@ for v in production fips; do
   if loaded_only "$work/fakedir/members-$v" "$fx/images/$v" "$harch"; then ok "AC33 check-fips hands docker load a docker-save tar of the $v layout's linux/$harch child: manifest.json, its config and its layers only"; else bad "AC33 check-fips handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-$v" 2> /dev/null | cut -c1-200)"; fi
   if loaded_tag "$work/fakedir/tag-$v" "fscache:$v"; then ok "AC33 check-fips tags the $v archive fscache:$v"; else bad "AC33 check-fips tagged the $v archive [$(cat "$work/fakedir/tag-$v" 2> /dev/null)]"; fi
 done
-if ! grep -Fq -- '--members-out' "$fx/bin/check-fips.sh"; then ok "AC33 check-fips no longer asks the bind for a member list"; else bad "AC33 check-fips still passes --members-out"; fi
 unplant_stray "$fx/images/production"; unplant_stray "$fx/images/fips"
 # check-bind.py itself: the member list it writes, no list for a layout it refuses, a refusal when the list cannot be written, and an index that names more than the two children
 bind() { (cd "$fx" && python3 bin/check-bind.py --digests digests.json --images images "$@" 2>&1); }
@@ -1112,8 +468,10 @@ echo "go $*" >> "$FAKE_LOG"
 [ "$1 $2" = "version -m" ] || exit 2
 echo "$3: go1.26.0"; echo "	build	CGO_ENABLED=0"
 case "$(basename "$3")" in
-  fscache-fips) v=${FAKE_GOFIPS_FIPS-v1.0.0-c2097c7c}; [ -z "$v" ] || echo "	build	GOFIPS140=$v";;
-  fscache) [ -z "${FAKE_GOFIPS_STD:-}" ] || echo "	build	GOFIPS140=${FAKE_GOFIPS_STD}";;
+  fscache-fips) v=${FAKE_GOFIPS_FIPS-v1.0.0-c2097c7c}; [ -z "$v" ] || echo "	build	GOFIPS140=$v"
+    [ -z "${FAKE_GOFIPS_FIPS_RAW:-}" ] || printf '%s\n' "$FAKE_GOFIPS_FIPS_RAW";;
+  fscache) [ -z "${FAKE_GOFIPS_STD:-}" ] || echo "	build	GOFIPS140=${FAKE_GOFIPS_STD}"
+    [ -z "${FAKE_GOFIPS_STD_RAW:-}" ] || printf '%s\n' "$FAKE_GOFIPS_STD_RAW";;
 esac
 exit 0
 GOEOF
@@ -1179,11 +537,23 @@ for v in production fips; do
   if loaded_tag "$work/fakedir/tag-$v" "fscache:$v"; then ok "AC33 check-artifacts tags the $v archive fscache:$v"; else bad "AC33 check-artifacts tagged the $v archive [$(cat "$work/fakedir/tag-$v" 2> /dev/null)]"; fi
 done
 unplant_stray "$fa/images/production"; unplant_stray "$fa/images/fips"
-# a layout without the requested chip's linux child fails the script and nothing is loaded (the --arch argument picks the child; arm64 here)
+# the image archive must carry both platforms: a layout without its linux/amd64 child fails the script and loads nothing
 rm -rf "$work/keep-fa2" "$work/keep-fa2.map" "$work/dig.fa2"; cp -R "$fa/images/fips" "$work/keep-fa2"; cp "$fa/images/fips.map" "$work/keep-fa2.map"; cp "$fa/digests.json" "$work/dig.fa2"
+rm -rf "$fa/images/fips"; python3 "$work/mkoci.py" "$fa/images/fips" fips linux/arm64 > /dev/null; mkdig "$fa"
+arun -- "${ART[@]}"
+if [ "$rc" = 1 ] && grep -Fq fips <<< "$out" && grep -Fq linux/amd64 <<< "$out" \
+  && ! grep -q '^docker load' "$work/log"; then
+  ok "AC33 check-artifacts on a -fips layout with no linux/amd64 child fails naming fips and linux/amd64, loads nothing"
+else
+  bad "AC33 without the amd64 child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"
+fi
 rm -rf "$fa/images/fips"; python3 "$work/mkoci.py" "$fa/images/fips" fips linux/amd64 > /dev/null; mkdig "$fa"
-arun -- "${ART[@]}" --arch arm64
-if [ "$rc" = 1 ] && grep -Fq fips <<< "$out" && ! grep -q '^docker load' "$work/log"; then ok "AC33 check-artifacts --arch arm64 on a -fips layout with no linux/arm64 child fails naming fips and loads nothing"; else bad "AC33 check-artifacts without the arm64 child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"; fi
+afail "AC33 check-artifacts on a -fips layout with no linux/arm64 child fails naming it" linux/arm64 -- "${ART[@]}"
+if ! grep -q '^docker load' "$work/log"; then
+  ok "AC33 nothing was loaded behind the layout with no linux/arm64 child"
+else
+  bad "AC33 docker load ran behind the layout with no linux/arm64 child"
+fi
 rm -rf "$fa/images/fips"; cp -R "$work/keep-fa2" "$fa/images/fips"; cp "$work/keep-fa2.map" "$fa/images/fips.map"; cp "$work/dig.fa2" "$fa/digests.json"
 # the bind comes first: an archive that is not the recorded one is refused by it, and nothing was extracted or run
 mkarch "$fa/dist"; printf 'not a gzip\n' > "$fa/dist/fscache_0.3.0_linux_amd64.tar.gz"
@@ -1216,17 +586,23 @@ if [ "$rc" = 0 ] && [ "$addrs" = " 3 127.0.0.1:0;" ]; then
 else
   bad "PLAT-001-AC1 the servers were given [$addrs] (rc=$rc): ${out:0:160}"
 fi
-# REQ-CHAIN-006-AC17: the same checks for the linux/arm64 binaries and images, run by the arm64 leg of the check matrix (bin/check-phase.sh passes --arch from uname -m)
+# REQ-CHAIN-006-AC17: check-artifacts is amd64 only: it has no --arch option, whatever the value, and runs nothing then
 mkarch "$fa/dist"
-aok "AC17 --arch arm64: the arm64 binaries execute, the postures are truthful, the images have no shell and serve: exit 0" -- "${ART[@]}" --arch arm64
-if loaded_only "$work/fakedir/members-production" "$fa/images/production" arm64 && loaded_only "$work/fakedir/members-fips" "$fa/images/fips" arm64; then ok "AC33 check-artifacts --arch arm64 hands docker load the linux/arm64 child of each layout"; else bad "AC33 the arm64 run's tars [$MO_WHY]"; fi
-if grep -Fq -- '--platform linux/arm64' "$work/log" && [ -f "$fa/out/artifacts-result-arm64.json" ] && jq -e '.arch == "arm64" and .production.digest and .fips.digest' "$fa/out/artifacts-result-arm64.json" > /dev/null 2>&1; then ok "AC17 the arm64 images run with --platform linux/arm64 and the result names the arch and the same candidate digests"; else bad "AC17 arm64 run: no --platform linux/arm64, or artifacts-result-arm64.json incomplete"; fi
-# the arm64 run above: the same start code, the same port 0 (a second flake died waiting on the arm64 -fips server)
-addrs=$(servers_given)
-if [ "$addrs" = " 3 127.0.0.1:0;" ]; then
-  ok "AC17 the arm64 run also starts its three servers on 127.0.0.1:0"
+for av in arm64 amd64 riscv64; do
+  arun -- "${ART[@]}" --arch "$av"
+  if [ "$rc" = 2 ] && grep -Fqi usage <<< "$out" && ! grep -Eq '^(docker|go) ' "$work/log" \
+    && ! ls "$work"/fakedir/pid-* > /dev/null 2>&1; then
+    ok "AC17 --arch $av is a usage error (exit 2): nothing was loaded, started or read"
+  else
+    bad "AC17 --arch $av -> rc=$rc: ${out:0:120}"
+  fi
+done
+arun -- "${ART[@]}"
+if [ "$rc" = 0 ] && [ -f "$fa/out/artifacts-result.json" ] && ! ls "$fa"/out/artifacts-result-*.json > /dev/null 2>&1 \
+  && jq -e '.production.digest and .fips.digest' "$fa/out/artifacts-result.json" > /dev/null 2>&1; then
+  ok "AC17 the run writes out/artifacts-result.json only (no per-arch result file)"
 else
-  bad "AC17 the arm64 servers were given [$addrs]"
+  bad "AC17 result files: $(ls "$fa/out" | tr '\n' ' ')"
 fi
 arun -- "${ART[@]}"; if ! grep -Fq -- '--platform' "$work/log"; then ok "AC17 the default (amd64) run passes no --platform"; else bad "AC17 the amd64 run passed --platform"; fi
 # the images and archives are the ones Build recorded, bound before anything is loaded or executed
@@ -1241,12 +617,7 @@ afail "ART F1 an archive that is not the one Build recorded (a runnable binary, 
 if ! grep -Eq '^docker (load|run)' "$work/log" && ! ls "$work"/fakedir/srv-* > /dev/null 2>&1; then ok "ART F1 the foreign archive's binary was not executed"; else bad "ART F1 something ran behind the refused archive"; fi
 mkarch "$fa/dist"
 mkarch "$fa/dist"; rm "$fa/dist/fscache-fips_0.3.0_linux_arm64.tar.gz"
-afail "AC17 --arch arm64 with the arm64 -fips archive missing fails naming it" archive-fips-linux-arm64 -- "${ART[@]}" --arch arm64
-mkarch "$fa/dist"
-arun -- "${ART[@]}" --arch riscv64; if [ "$rc" = 2 ] && grep -Fq arch <<< "$out"; then ok "AC17 an architecture other than amd64 and arm64 is a usage error (exit 2)"; else bad "AC17 --arch riscv64 -> rc=$rc: ${out:0:120}"; fi
-mkarch "$fa/dist"
-afail "AC17 --arch arm64: the fips binary reporting off fails" "fips build" FAKE_FIPS_NOTE=off -- "${ART[@]}" --arch arm64
-mkarch "$fa/dist"
+afail "AC17 the arm64 -fips archive missing fails naming it" archive-fips-linux-arm64 -- "${ART[@]}"
 mkarch "$fa/dist"
 afail "FIPS-001-AC1 the fips binary embeds no module selection fails" GOFIPS140 FAKE_GOFIPS_FIPS= -- "${ART[@]}"
 # the module id is read from build/locks/fips-module.txt, not written in the script
@@ -1256,11 +627,48 @@ afail "FIPS-001-AC1 a binary embedding another id than fips-module.txt names fai
 printf 'v1.0.0-c2097c7c\n' > "$fa/build/locks/fips-module.txt"
 arun -- "${ART[@]}"
 diff "$root/bin/check-artifacts.sh" "$fa/bin/check-artifacts.sh" > "$work/ca-diff" || true; subst_lines=$(grep -c '^>' "$work/ca-diff" || true)
-if [ "$rc" = 0 ] && grep -Eq '^go version -m .*/fscache-fips$' "$work/log" && grep -Eq '^go version -m .*/fscache$' "$work/log" && [ "$subst_lines" = 1 ] && grep -Eq '^GO_TOOL=/usr/local/bin/fscache-go/bin/go +# TEST-SUBST' "$root/bin/check-artifacts.sh" && ! grep -Eq '(^|[^A-Za-z_])PATH=|export +PATH|(^|[^A-Za-z_./"$])go +version' "$root/bin/check-artifacts.sh"; then ok "FIPS-001-AC1 the build info of both binaries is read by GO_TOOL (the pinned Go at its absolute path), the script sets no PATH and runs no bare go"; else bad "FIPS-001-AC1 build-info reads did not run through GO_TOOL, or the script sets PATH or runs a bare go: $(grep '^go ' "$work/log" | head -2)"; fi
+CA="$root/bin/check-artifacts.sh"
+if [ "$rc" = 0 ] && grep -Eq '^go version -m .*/fscache-fips$' "$work/log" \
+  && grep -Eq '^go version -m .*/fscache$' "$work/log" && [ "$subst_lines" = 1 ] \
+  && grep -Eq '^GO_TOOL=go +# TEST-SUBST' "$CA" && ! grep -q 'fscache-go' "$CA" \
+  && ! grep -Eq '(^|[^A-Za-z_])PATH=|export +PATH|(^|[^A-Za-z_./"$])go +version' "$CA"; then
+  ok "FIPS-001-AC1 the build info of both binaries is read by GO_TOOL (the Go on PATH, set up by actions/setup-go), \
+the script sets no PATH and runs no bare go"
+else
+  bad "FIPS-001-AC1 build-info reads did not run through GO_TOOL, or the script sets PATH or runs a bare go: \
+$(grep '^go ' "$work/log" | head -2)"
+fi
 afail "FIPS-001-AC1 the fips binary embedding the version alone (v1.0.0) fails" GOFIPS140 FAKE_GOFIPS_FIPS=v1.0.0 -- "${ART[@]}"
 afail "FIPS-001-AC1 the fips binary embedding a longer id (v1.0.0-c2097c7c9) fails" GOFIPS140 FAKE_GOFIPS_FIPS=v1.0.0-c2097c7c9 -- "${ART[@]}"
 afail "FIPS-001-AC1 another module version than v1.0.0 fails" v1.0.0 FAKE_GOFIPS_FIPS=v1.26.0 -- "${ART[@]}"
 afail "FIPS-001-AC1 the standard binary embedding a selection (crossed variants) fails" crossed FAKE_GOFIPS_STD=v1.0.0 -- "${ART[@]}"
+# the id is one whole line of the -fips build info, matched as a fixed string: not shorter, longer, recased, a
+# pattern, or on another line
+afail "FIPS-001-AC1 the fips binary embedding a shorter id (v1.0.0-c2097c7) fails" GOFIPS140 \
+  FAKE_GOFIPS_FIPS=v1.0.0-c2097c7 -- "${ART[@]}"
+afail "FIPS-001-AC1 the fips binary embedding the id in another case (v1.0.0-C2097C7C) fails" GOFIPS140 \
+  FAKE_GOFIPS_FIPS=v1.0.0-C2097C7C -- "${ART[@]}"
+afail "FIPS-001-AC1 the fips binary embedding an empty id (GOFIPS140=) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\tGOFIPS140=')" -- "${ART[@]}"
+afail "FIPS-001-AC1 a dot in the id is not a wildcard (v1.0x0-c2097c7c is not v1.0.0-c2097c7c)" GOFIPS140 \
+  FAKE_GOFIPS_FIPS=v1.0x0-c2097c7c -- "${ART[@]}"
+afail "FIPS-001-AC1 the id inside another build line (a prefix before the id) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\t-X=GOFIPS140=v1.0.0-c2097c7c')" -- "${ART[@]}"
+afail "FIPS-001-AC1 text after the id on the build line (GOFIPS140=<id> more) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tbuild\tGOFIPS140=v1.0.0-c2097c7c more')" -- "${ART[@]}"
+afail "FIPS-001-AC1 the id on a line that is not a build line (a dep line) fails" GOFIPS140 FAKE_GOFIPS_FIPS= \
+  "FAKE_GOFIPS_FIPS_RAW=$(printf '\tdep\tGOFIPS140=v1.0.0-c2097c7c')" -- "${ART[@]}"
+printf 'v1.0.0-.*\n' > "$fa/build/locks/fips-module.txt"
+afail "FIPS-001-AC1 a lock id that is a pattern (v1.0.0-.*) is matched as text" GOFIPS140 -- "${ART[@]}"
+printf '\n' > "$fa/build/locks/fips-module.txt"
+afail "FIPS-001-AC1 an empty id in the lock does not match a binary that embeds an id" GOFIPS140 -- "${ART[@]}"
+: > "$fa/build/locks/fips-module.txt"
+afail "FIPS-001-AC1 a lock file with no content does not match a binary that embeds an id" GOFIPS140 -- "${ART[@]}"
+printf 'v1.0.0-c2097c7c\n' > "$fa/build/locks/fips-module.txt"
+afail "FIPS-001-AC1 the standard binary with an empty GOFIPS140= selection (no id at all) is crossed variants" crossed \
+  "FAKE_GOFIPS_STD_RAW=$(printf '\tbuild\tGOFIPS140=')" -- "${ART[@]}"
+afail "FIPS-001-AC1 the standard binary with GOFIPS140= anywhere in its build info is crossed variants" crossed \
+  "FAKE_GOFIPS_STD_RAW=$(printf '\tbuild\t-X=GOFIPS140=off')" -- "${ART[@]}"
 afail "FIPS-002-AC1 the fips binary reporting off fails" "fips build" FAKE_FIPS_NOTE=off -- "${ART[@]}"
 # every posture is compared whole and together with its boolean; "v1.0.01" is not v1.0.0
 afail "FIPS-002-AC1 F5 a -fips note with the module version v1.0.01 (a prefix match accepted it) fails" "fips build" FAKE_FIPS_NOTE='active (Go validated module v1.0.01, CMVP cert #5247)' -- "${ART[@]}"
@@ -1277,6 +685,7 @@ afail "FIPS-002-AC1 the standard note off plus a trailing newline fails" "standa
   FAKE_STD_NOTE=$'off\n' -- "${ART[@]}"
 afail "FIPS-002-AC1 the standard default reporting active fails" "standard" FAKE_STD_NOTE='active (x)' -- "${ART[@]}"
 afail "FIPS-001-AC2 the forced-standard build claiming the validated module fails" "forced" FAKE_FORCED_NOTE='active (Go validated module v1.0.0, CMVP cert #5247)' -- "${ART[@]}"
+afail "FIPS-001-AC2 the forced-standard build claiming a certificate fails" "forced" FAKE_FORCED_NOTE='active (fips140 mode forced at runtime; cert #5247)' -- "${ART[@]}"
 afail "FIPS-002-AC1 the forced-standard build reporting off (not its true state) fails" "forced" FAKE_FORCED_NOTE=off -- "${ART[@]}"
 for nsrc in 1 2 125 128; do
   arun FAKE_NOSHELL_RC=$nsrc -- "${ART[@]}"
@@ -1286,11 +695,46 @@ aok "PLAT-003-AC1 docker exit 126 (found, not executable) means no shell" FAKE_N
 afail "PLAT-003-AC1 a shell at /bin/sh in the production image fails naming production" production FAKE_SHELL="production:/bin/sh" -- "${ART[@]}"
 afail "PLAT-003-AC1 a shell at /busybox/sh in the -fips image fails naming fips" fips FAKE_SHELL="fips:/busybox/sh" -- "${ART[@]}"
 afail "PLAT-003-AC1 a shell at another path (/usr/bin/bash) fails" shell FAKE_SHELL="production:/usr/bin/bash" -- "${ART[@]}"
+# the probe: each of the nine literal paths, once per image variant, with exactly the ruled docker run
+SHPATHS="/busybox/sh /busybox/ash /bin/sh /bin/ash /bin/bash /bin/dash /usr/bin/sh /usr/bin/bash /sbin/sh"
+arun -- "${ART[@]}"
+probe_ok=1
+for v in production fips; do for sp in $SHPATHS; do
+  pl_="docker run --pull=never --rm --entrypoint $sp localhost/fscache-$v-image -c true "
+  [ "$(grep -cFx "$pl_" "$work/log")" = 1 ] || probe_ok=0
+done; done
+[ "$(grep -c '^docker run --pull=never --rm --entrypoint ' "$work/log")" = 18 ] || probe_ok=0
+if [ "$rc" = 0 ] && [ "$probe_ok" = 1 ]; then
+  ok "PLAT-003-AC1 the shell probe runs the ruled docker run once for each of the nine paths and each variant"
+else
+  bad "PLAT-003-AC1 the probe lines are not the ruled 18: rc=$rc, $(grep -c '^docker run --pull=never' "$work/log")"
+fi
+for v in production fips; do for sp in $SHPATHS; do
+  afail "PLAT-003-AC1 a shell at $sp in the $v image fails naming the path" "has a shell at $sp" \
+    FAKE_SHELL="$v:$sp" -- "${ART[@]}"
+done; done
+for nsrc in 137 255; do
+  arun FAKE_NOSHELL_RC=$nsrc -- "${ART[@]}"
+  if [ "$rc" = 1 ] && grep -Fq "exit $nsrc" <<< "$out"; then
+    ok "PLAT-003-AC1 a docker run that exits $nsrc is not 'no shell': the check fails naming the exit"
+  else
+    bad "PLAT-003-AC1 docker exit $nsrc: rc=$rc ${out:0:100}"
+  fi
+done
 mv "$fa/images/fips" "$work/fips.keep"; cp -R "$fa/images/fips-amd64only" "$fa/images/fips"; mkdig "$fa"
 afail "PLAT-002-AC1 an image archive without the linux/arm64 platform entry fails naming it" linux/arm64 -- "${ART[@]}"
 rm -rf "$fa/images/fips"; mv "$work/fips.keep" "$fa/images/fips"; mkdig "$fa"
 cp "$fa/digests.json" "$work/dig.keep"; printf '{"image-production":"%s"}\n' "$D1" > "$fa/digests.json"
 afail "ART a digest list without the -fips image digest fails" image-fips -- "${ART[@]}"
+# a digest is sha256: and 64 lower-case hex digits: 63 digits or an upper-case digit is refused by the list check
+for dv in production fips; do
+  dd=$(jq -r --arg k "image-$dv" '.[$k]' "$work/dig.keep")
+  for bad_d in "${dd:0:${#dd}-1}" "${dd:0:7}$(printf '%s' "${dd:7}" | tr a-f A-F)" "${dd}0"; do
+    jq --arg k "image-$dv" --arg d "$bad_d" '.[$k] = $d' "$work/dig.keep" > "$fa/digests.json"
+    afail "ART the digest list with image-$dv '${bad_d:0:12}...${bad_d: -4}' (63 or 65 digits, upper case) is refused" \
+      "no image-$dv digest" -- "${ART[@]}"
+  done
+done
 cp "$work/dig.keep" "$fa/digests.json"
 mv "$fa/images/production" "$fa/images/production.off"
 afail "ART a missing production image fails naming it" production -- "${ART[@]}"
@@ -1340,7 +784,7 @@ printf 'key\n' > "$fx/release.rsa.pub"; mkdir -p "$fx/build/keys"; cp "$fx/relea
 REPO=registry.example/fosterstack/cache
 grun() { # grun SCRIPT ARGS...  like run, with the candidate's environment of a release run
   : > "$work/log"; rc=0
-  out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" CANDIDATE_REPOSITORY="$REPO" GITHUB_REF_NAME=v0.3.0 \
+  out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" CANDIDATE_REPOSITORY="$REPO" RELEASE_TAG=v0.3.0 \
           GITHUB_REPOSITORY=fosterstack/cache GITHUB_REF=refs/tags/v0.3.0 bash "bin/$1" "${@:2}") 2>&1) || rc=$?
 }
 gwant_ok() { local l=$1; grun "${GUIDE[@]}"; if [ "$rc" = 0 ]; then ok "$l"; else bad "$l -> rc=$rc: ${out:0:160}"; fi; }
@@ -1691,7 +1135,7 @@ for c in "jq -n '.a' checksums.txt.bundle" "jq -e --rawfile k checksums.txt '.' 
 done
 # <TAG> must fullmatch vX.Y.Z or vX.Y.Z-rcN (read from bin/release-version.sh, whose output loses a trailing newline: that refusal is guide-judge-test's)
 tagrun() { local t=$1; : > "$work/log"; rc=0
-  out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" CANDIDATE_REPOSITORY="$REPO" GITHUB_REF_NAME="$t" \
+  out=$( (cd "$fx" && PATH="$fake:$PATH" FAKE_LOG="$work/log" CANDIDATE_REPOSITORY="$REPO" RELEASE_TAG="$t" \
           GITHUB_REPOSITORY=fosterstack/cache GITHUB_REF="refs/tags/$t" bash "bin/${GUIDE[0]}" "${GUIDE[@]:1}") 2>&1) || rc=$?; }
 g "$(blk "$L1")"
 for t in v0.3.0 v10.20.30 v0.3.0-rc1 v0.3.0-rc12; do tagrun "$t"; if [ "$rc" = 0 ]; then ok "AC7 judge: <TAG> $t is accepted"; else bad "AC7 judge: <TAG> $t -> rc=$rc: ${out:0:160}"; fi; done
@@ -1700,11 +1144,14 @@ for t in v0.3.0-rc.1 0.3.0 v0.3 v0.3.0-rc v0.3.0-beta1 v0.3.0-rc1-fips 'v0.3.0 x
 done
 # ---- REQ-CHAIN-006-AC5: the interface, and a failing or empty suite (suite scripts are stubs in the
 # throw-away tree) ----
-want_rc "AC5 an unknown suite name is a named refusal (exit 2)" 2 check-acceptance.sh nosuch --digests digests.json --images images --out out
-want_rc "AC5 no suite name is a named refusal (exit 2)" 2 check-acceptance.sh --digests digests.json --images images --out out
-want_rc "AC5 a missing image directory is a named refusal (exit 2)" 2 check-acceptance.sh gradle --digests digests.json --images /nonexistent --out out
+want_rc "AC5 an unknown suite name is a named refusal (exit 2)" 2 check-acceptance.sh nosuch --digests digests.json --images images
+want_rc "AC5 no suite name is a named refusal (exit 2)" 2 check-acceptance.sh --digests digests.json --images images
+want_rc "AC5 --out is an unknown argument now: refused (exit 2)" 2 \
+  check-acceptance.sh gradle --digests digests.json --images images --out out
+want_rc "AC5 a missing image directory is a named refusal (exit 2)" 2 check-acceptance.sh gradle --digests digests.json --images /nonexistent
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/acceptance-serve.sh"
 rm -rf "$work/keep-p"; cp -R "$fx/images/production" "$work/keep-p"; rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" other > /dev/null
-want_fail "AC5 F1 a valid OCI layout that is not Build's production image (digests.json intact) is refused naming the image before the suite or docker" image-production check-acceptance.sh gradle --digests digests.json --images images --out out
+want_fail "AC5 F1 a valid OCI layout that is not Build's production image (digests.json intact) is refused naming the image before the suite or docker" image-production check-acceptance.sh gradle --digests digests.json --images images
 if ! grep -q '^docker' "$work/log"; then ok "AC5 F1 nothing was loaded behind the refused production layout"; else bad "AC5 F1 docker ran: $(head -2 "$work/log" | tr '\n' '|')"; fi
 rm -rf "$fx/images/production"; cp -R "$work/keep-p" "$fx/images/production"
 # a suite script that fails, or reports no passing assertion, fails the script; one that passes names the
@@ -1713,44 +1160,33 @@ printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/acceptance-serve.sh"
 for suite in egress k8s; do
   # stub BODY: the suite script, in the throw-away tree only
   stub() { printf '#!/usr/bin/env bash\n%s\n' "$1" > "$fx/bin/acceptance-$suite.sh"; }
-  rm -f "$fx/out/acceptance-$suite.json"
   stub 'echo "the suite broke" >&2; exit 3'
   want_fail "AC5 the $suite suite script exits non-zero: the script fails naming the suite" \
     "$suite suite script failed" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
+    --digests digests.json --images images
   stub 'echo "results=[{\"ac\":\"AC5\",\"result\":\"pass\"}]" >> "$GITHUB_OUTPUT"; exit 3'
   want_fail "AC5 the $suite suite script exits non-zero after reporting a pass: the script still fails" \
     "$suite suite script failed" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
+    --digests digests.json --images images
   stub 'exit 0'
   want_fail "AC5 the $suite suite exits 0 with no results line: ran no test, the script fails" \
     "no passing assertion" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
+    --digests digests.json --images images
   stub 'echo "results=[]" >> "$GITHUB_OUTPUT"'
   want_fail "AC5 the $suite suite reports an empty results array: ran no test, the script fails" \
     "no passing assertion" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
+    --digests digests.json --images images
   stub 'echo "results=[{\"ac\":\"AC5\",\"result\":\"pass\"},{\"ac\":\"AC6\",\"result\":\"fail\"}]" >> "$GITHUB_OUTPUT"'
   want_fail "AC5 the $suite suite reports one failed assertion beside a pass: the script fails" \
     "no passing assertion" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
+    --digests digests.json --images images
   stub 'echo "results=[{\"ac\":\"AC5\"}]" >> "$GITHUB_OUTPUT"'
   want_fail "AC5 the $suite suite reports an assertion with no result: the script fails" \
     "no passing assertion" check-acceptance.sh $suite \
-    --digests digests.json --images images --out out
-  if [ ! -e "$fx/out/acceptance-$suite.json" ]; then
-    ok "AC5 no $suite results file is written for a failed suite"
-  else
-    bad "AC5 a $suite results file exists after failed suites"
-  fi
+    --digests digests.json --images images
   stub 'echo "results=[{\"ac\":\"AC5\",\"result\":\"pass\"}]" >> "$GITHUB_OUTPUT"'
   want_ok "AC5 the $suite suite reports a passing assertion: the script passes" \
-    check-acceptance.sh $suite --digests digests.json --images images --out out
-  if [ "$(jq -r '.suite + " " + .candidate' "$fx/out/acceptance-$suite.json" 2> /dev/null)" = "$suite $D1" ]; then
-    ok "AC5 acceptance-$suite.json names the candidate digest"
-  else
-    bad "AC5 acceptance-$suite.json: $(cat "$fx/out/acceptance-$suite.json" 2> /dev/null)"
-  fi
+    check-acceptance.sh $suite --digests digests.json --images images
   rm -f "$fx/bin/acceptance-$suite.sh"
 done
 # gradle runs two suite scripts (main, capped): a failure of either fails the script even after it reported a pass
@@ -1764,17 +1200,32 @@ for failing in gradle gradle-capped; do
   else
     printf '#!/usr/bin/env bash\n%s; exit 3\n' "$PASS_LINE" > "$fx/bin/acceptance-gradle-capped.sh"
   fi
-  rm -f "$fx/out/acceptance-gradle.json"
   want_fail "AC5 the $failing suite script exits non-zero: the script fails naming it" \
-    "$failing suite script failed" check-acceptance.sh gradle --digests digests.json --images images --out out
-  if [ ! -e "$fx/out/acceptance-gradle.json" ]; then
-    ok "AC5 no gradle results file is written when the $failing script failed"
-  else
-    bad "AC5 a gradle results file exists after the $failing script failed"
-  fi
+    "$failing suite script failed" check-acceptance.sh gradle --digests digests.json --images images
 done
-# a suite script is a plain command: the caller's standard input reaches it, it is not redirected
-# (maven is not run: its branch deletes /tmp/mvn-* and rewrites bench/maven-sample, which a stub must not touch)
+mkdir -p "$fx/bench/maven-sample/.mvn"
+printf '<extension><version>1.2.0</version></extension>\n' > "$fx/bench/maven-sample/.mvn/extensions.xml"
+printf '%s\n' '#!/bin/bash' \
+  'for a in "$@"; do' \
+  '  case "$a" in /tmp/mvn-*|/tmp/m2-*|/tmp/m-cold*|/tmp/m-warm*) exit 0 ;; esac' \
+  'done' \
+  'exec /bin/rm "$@"' > "$fake/rm"
+chmod +x "$fake/rm"
+cat > "$fx/bin/acceptance-maven.sh" <<'EOM'
+#!/usr/bin/env bash
+printf '%s%s\n' 'results=[{"ac":"REQ-MAVEN-001-AC1","result":"pass"},' \
+  '{"ac":"REQ-MAVEN-001-AC2","result":"pass"}]' >> "$GITHUB_OUTPUT"
+EOM
+cat > "$fx/bin/acceptance-maven-capped.sh" <<'EOM'
+#!/usr/bin/env bash
+echo 'results=[{"ac":"REQ-EVICT-002-AC4","result":"pass"}]' >> "$GITHUB_OUTPUT"
+EOM
+want_ok "AC5 the maven suite's four results lines (two versions, main then capped) pass" \
+  check-acceptance.sh maven --digests digests.json --images images
+printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/acceptance-maven.sh"
+want_fail "AC5 a maven main script that writes no results line leaves two lines: the script fails" \
+  "no passing assertion" check-acceptance.sh maven --digests digests.json --images images
+rm -f "$fx/bin/acceptance-maven.sh" "$fx/bin/acceptance-maven-capped.sh" "$fake/rm"; rm -rf "$fx/bench"
 # each stub script takes one line of the caller's input and records it
 READ_LINE='IFS= read -r line; printf "%s\n" "$line" > "$FAKE_DIR/stdin-seen-$(basename "$0")"'
 printf 'caller-line-1\ncaller-line-2\n' > "$work/stdin-in"; mkdir -p "$work/fakedir"
@@ -1788,7 +1239,7 @@ for suite in gradle egress k8s; do
     printf '#!/usr/bin/env bash\n%s\n%s\n' "$READ_LINE" "$PASS_LINE" > "$fx/bin/acceptance-$suite.sh"
     want_seen="acceptance-$suite.sh:caller-line-1 "
   fi
-  run check-acceptance.sh $suite --digests digests.json --images images --out out < "$work/stdin-in"
+  run check-acceptance.sh $suite --digests digests.json --images images < "$work/stdin-in"
   seen=$(cd "$work/fakedir" && for f in stdin-seen-*; do
     if [ -e "$f" ]; then echo "${f#stdin-seen-}:$(cat "$f")"; fi
   done | tr '\n' ' ')
@@ -1806,11 +1257,39 @@ H64=$(printf '%064d' 7); UP64=$(printf 'A%.0s' $(seq 1 64))
 serve() { # serve REF -> rc, out; the fake docker logs what ran
   : > "$work/log"; rc=0; out=$(cd "$srv" && PATH="$fake:$PATH" FAKE_LOG="$work/log" FAKE_DIR="$srv/fakedir" IMAGE_REF="$1" bash bin/acceptance-serve.sh gradle main 2>&1) || rc=$?
 }
-for ref in "fscache:production" "localhost/fa-production:latest" "sha256:${H64:0:63}" "SHA256:$H64" "sha256:$H64 extra" "name@sha256:${H64:0:63}" "-v/x:/y@sha256:$H64" "/@sha256:$H64" "a..b/x@sha256:$H64" "ghcr.io/o/R@sha256:$H64" "ghcr.io/o/r:t:u@sha256:$H64" "sha256:$UP64" "ghcr.io/o/r@sha256:$UP64" "$(printf 'sha256:%s\nfscache:production' "$H64")"; do
+for ref in \
+  "ghcr.io/o/r@sha256:$H64" \
+  "localhost/fa-production@sha256:$H64" \
+  "ghcr.io/fosterstack/cache:v0.3.0@sha256:$H64" \
+  "localhost:5000/team/app-x@sha256:$H64" \
+  "fscache:production" \
+  "localhost/fa-production:latest" \
+  "sha256:${H64:0:63}" \
+  "SHA256:$H64" \
+  "sha256:$H64 extra" \
+  "name@sha256:${H64:0:63}" \
+  "-v/x:/y@sha256:$H64" \
+  "/@sha256:$H64" \
+  "a..b/x@sha256:$H64" \
+  "ghcr.io/o/R@sha256:$H64" \
+  "ghcr.io/o/r:t:u@sha256:$H64" \
+  "sha256:$UP64" \
+  "ghcr.io/o/r@sha256:$UP64" \
+  "$(printf 'sha256:%s\nfscache:production' "$H64")"; do
   serve "$ref"
-  if [ "$rc" = 2 ] && ! grep -q '^docker tag' "$work/log" && ! grep -q '^docker run' "$work/log" && grep -Fq 'content-addressed' <<< "$out" && grep -Fq 'got: ' <<< "$out"; then ok "AC30 serve refuses '${ref//$'\n'/\\n}' before docker tag or run (exit 2, message names the rule and the ref)"; else bad "AC30 serve took '${ref//$'\n'/\\n}' (rc=$rc): $(head -2 "$work/log" | tr '\n' '|')"; fi
+  if [ "$rc" = 2 ] \
+    && ! grep -q '^docker tag' "$work/log" \
+    && ! grep -q '^docker run' "$work/log" \
+    && [[ "$out" == "acceptance-serve: IMAGE_REF must be content-addressed"* ]] \
+    && grep -Fq -- "$(printf '%q' "$ref")" <<< "$out" \
+    && [[ "$out" == *"an image ID sha256:<64 hex>"* ]] \
+    && [[ "${out//"$(printf '%q' "$ref")"/}" != *name@sha256* ]]; then
+    ok "AC30 serve refuses '${ref//$'\n'/\\n}' before docker tag or run (exit 2, message names the rule and the ref)"
+  else
+    bad "AC30 serve took '${ref//$'\n'/\\n}' (rc=$rc): $(head -2 "$work/log" | tr '\n' '|')"
+  fi
 done
-for ref in "sha256:$H64" "localhost/fa-production@sha256:$H64" "ghcr.io/fosterstack/cache:v0.3.0@sha256:$H64" "localhost:5000/team/app-x@sha256:$H64"; do
+for ref in "sha256:$H64"; do
   serve "$ref"
   if [ "$rc" = 0 ] && grep -Eq "^docker tag sha256:$H64 localhost/fscache-serve-candidate( |$)" "$work/log" && grep -Eq '^docker run .* localhost/fscache-serve-candidate( |$)' "$work/log" && ! awk -v r="$ref" 'index($0, "docker run ") == 1 && index($0, r) { found = 1 } END { exit !found }' "$work/log"; then ok "AC30 serve starts the content-addressed image $ref: its inspected ID is tagged to the fixed local name and that name is run"; else bad "AC30 serve did not start $ref (rc=$rc): $(head -3 "$work/log" | tr '\n' '|') $out"; fi
 done
@@ -1829,7 +1308,7 @@ for sc in acceptance-serve acceptance-gradle acceptance-gradle-capped; do
     *) printf '#!/usr/bin/env bash\necho "results=[{\\"ac\\":\\"AC30\\",\\"result\\":\\"pass\\"}]" >> "${GITHUB_OUTPUT:-/dev/null}"\n' > "$fx/bin/$sc.sh";;
   esac
 done
-mkdir -p "$work/fakedir"; rm -f "$work/fakedir/serve-refs"; run check-acceptance.sh gradle --digests digests.json --images images --out out
+mkdir -p "$work/fakedir"; rm -f "$work/fakedir/serve-refs"; run check-acceptance.sh gradle --digests digests.json --images images
 if [ "$rc" = 0 ]; then ok "AC30 check-acceptance finishes (rc=0) with the serve stub and valid results lines"; else bad "AC30 check-acceptance rc=$rc: ${out:0:200}"; fi
 if [ -s "$work/fakedir/serve-refs" ] && [ "$(sort -u "$work/fakedir/serve-refs")" = "sha256:$H64" ]; then ok "AC30 check-acceptance passes serve the inspected image ID, never the tag docker load printed"; else bad "AC30 serve got: $(sort -u "$work/fakedir/serve-refs" 2> /dev/null | tr '\n' '|') (rc=$rc) $out"; fi
 if grep -Fq 'docker image inspect --format {{.Id}} fscache:production' "$work/log"; then ok "AC30 the ID comes from docker image inspect of the very name docker load printed (fscache:production)"; else bad "AC30 no docker image inspect --format ran: $(grep -c '^docker' "$work/log") docker calls"; fi
@@ -1838,20 +1317,20 @@ rm -f "$fx/bin/acceptance-serve.sh" "$fx/bin/acceptance-gradle.sh" "$fx/bin/acce
 for sc in acceptance-serve acceptance-gradle; do printf '#!/usr/bin/env bash\nexit 0\n' > "$fx/bin/$sc.sh"; done
 printf '#!/usr/bin/env bash\necho "results=[{\\"ac\\":\\"AC33\\",\\"result\\":\\"pass\\"}]" >> "${GITHUB_OUTPUT:-/dev/null}"\n' > "$fx/bin/acceptance-gradle-capped.sh"
 plant_stray "$fx/images/production"; rm -rf "$work/fakedir"; mkdir -p "$work/fakedir"
-run check-acceptance.sh gradle --digests digests.json --images images --out out
+run check-acceptance.sh gradle --digests digests.json --images images
 if [ "$rc" = 0 ] && loaded_only "$work/fakedir/members-production" "$fx/images/production" "$harch"; then ok "AC33 check-acceptance hands docker load a docker-save tar of the production layout's linux/$harch child: manifest.json, its config and its layers only (a stray manifest.json, fake.tar and unreferenced blob stay out)"; else bad "AC33 check-acceptance rc=$rc handed docker load [$MO_WHY]: $(tr '\n' ' ' < "$work/fakedir/members-production" 2> /dev/null | cut -c1-200) $out"; fi
 if loaded_tag "$work/fakedir/tag-production" "fscache:production"; then ok "AC33 check-acceptance tags the archive fscache:production"; else bad "AC33 check-acceptance tagged the archive [$(cat "$work/fakedir/tag-production" 2> /dev/null)]"; fi
-if ! grep -Fq -- '--members-out' "$fx/bin/check-acceptance.sh"; then ok "AC33 check-acceptance no longer asks the bind for a member list"; else bad "AC33 check-acceptance still passes --members-out"; fi
 unplant_stray "$fx/images/production"
 # a production layout without the host chip's child: the script fails and nothing is loaded
 rm -rf "$work/keep-pr" "$work/keep-pr.map" "$work/dig.pr"; cp -R "$fx/images/production" "$work/keep-pr"; cp "$fx/images/production.map" "$work/keep-pr.map"; cp "$fx/digests.json" "$work/dig.pr"
 rm -rf "$fx/images/production"; python3 "$work/mkoci.py" "$fx/images/production" production "linux/$oarch" > /dev/null; mkdig "$fx"; : > "$work/log"
-run check-acceptance.sh gradle --digests digests.json --images images --out out
+run check-acceptance.sh gradle --digests digests.json --images images
 if [ "$rc" = 1 ] && ! grep -q '^docker load' "$work/log"; then ok "AC33 check-acceptance on a production layout with no linux/$harch child fails and loads nothing"; else bad "AC33 check-acceptance without the host child rc=$rc, docker load ran $(grep -c '^docker load' "$work/log") times: ${out:0:140}"; fi
 rm -rf "$fx/images/production"; cp -R "$work/keep-pr" "$fx/images/production"; cp "$work/keep-pr.map" "$fx/images/production.map"; cp "$work/dig.pr" "$fx/digests.json"; rm -f "$fx/bin/acceptance-serve.sh" "$fx/bin/acceptance-gradle.sh" "$fx/bin/acceptance-gradle-capped.sh"
-# ---- REQ-CHAIN-006-AC11 (rule 68, amended): the helper bin/witnessed-local.sh (Check's four steps hold no identity token; REQ-REL-011-AC1) -------------------------------------------
+# ---- REQ-CHAIN-006-AC11 (rule 68, amended): the helper bin/witnessed.sh (its building steps hold no identity
+# token) -------------------------------------------
 hw="$work/hw"; mkdir -p "$hw/bin" "$hw/fakebin" "$hw/tmp"
-cp "$root/bin/witnessed-local.sh" "$hw/bin/" 2> /dev/null || true
+cp "$root/bin/witnessed.sh" "$hw/bin/" 2> /dev/null || true
 printf '#!/usr/bin/env bash\necho "step $*" >> "$HW_LOG"\n[ -z "${STEP_FAIL:-}" ] || exit 1\n' > "$hw/bin/step.sh"
 cat > "$hw/fakebin/timeout" <<'EOF'
 #!/usr/bin/env bash
@@ -1877,7 +1356,9 @@ chmod +x "$hw/fakebin/"*
 hrun() { # hrun [VAR=val...] -- STEP SCRIPT ARGS...  (runs in the helper tree, fakes first on PATH)
   local env=(); while [ "$1" != -- ]; do env+=("$1"); shift; done; shift; rc=0
   out=$( (cd "$hw" && env "${env[@]}" PATH="$hw/fakebin:$PATH" HW_LOG="$work/hwlog" HW_ARGV="$work/hwargv" RUNNER_TEMP="$hw/tmp" \
-          ACTIONS_ID_TOKEN_REQUEST_TOKEN=t ACTIONS_ID_TOKEN_REQUEST_URL="https://x/?a=b" ACTIONS_RUNTIME_TOKEN=rt ACTIONS_RUNTIME_URL="https://x/rt" AWS_WEB_IDENTITY_TOKEN_FILE=st AWS_ROLE_ARN=ar bash bin/witnessed-local.sh "$@") 2>&1) || rc=$?
+          ACTIONS_ID_TOKEN_REQUEST_TOKEN=t ACTIONS_ID_TOKEN_REQUEST_URL="https://x/?a=b" \
+          ACTIONS_RUNTIME_TOKEN=rt ACTIONS_RUNTIME_URL="https://x/rt" AWS_WEB_IDENTITY_TOKEN_FILE=st AWS_ROLE_ARN=ar \
+          bash bin/witnessed.sh "$@") 2>&1) || rc=$?
 }
 reset_h() { rm -rf "$hw"/witness-*; : > "$work/hwlog"; : > "$work/hwargv"; }
 reset_h; hrun X=1 -- scanners bin/step.sh scanners
@@ -1889,115 +1370,67 @@ if [ "$wcmd" = "bash bin/step.sh scanners" ] && ! grep -q '^timeout' "$work/hwlo
 if grep -q -- '--step scanners' "$work/hwargv" && grep -q -- '-o witness-scanners/scanners-collection.local.json' "$work/hwargv" && grep -q -- '--signer-file-key-path' "$work/hwargv" \
    && grep -q -- '--env-filter-sensitive-vars' "$work/hwargv" && ! grep -Eq -- '-a [a-z,-]*(github|slsa)' "$work/hwargv" && ! grep -q -- 'fulcio' "$work/hwargv"; then ok "AC9 the helper gives Witness the step name, the local record path, the throwaway key and the environment filter, and never the github or slsa attestor or a Fulcio signer"; else bad "AC9 witness argv: $(cat "$work/hwargv" | cut -c1-200)"; fi
 if [ "$h_ok" = 1 ] && grep -qx 'tokenvars=\[\]' "$work/hwargv"; then ok "AC9 the identity-token request variables never reach Witness (the helper unsets them; Check holds no token)"; else bad "AC9 an identity-token variable reached Witness: $(grep tokenvars "$work/hwargv")"; fi
-reset_h; hrun STEP_FAIL=1 -- acceptance bin/step.sh acceptance
-if [ "$h_ok" = 1 ] && [ "$rc" != 0 ] && [ ! -e "$hw/witness-acceptance/acceptance-collection.local.json" ]; then ok "AC11 a failing script makes the helper fail and leaves no record"; else bad "AC11 a failing script must fail with no record: rc=$rc"; fi
+reset_h; hrun STEP_FAIL=1 -- scanners bin/step.sh scanners
+if [ "$h_ok" = 1 ] && [ "$rc" != 0 ] && [ ! -e "$hw/witness-scanners/scanners-collection.local.json" ]; then
+  ok "AC11 a failing script makes the helper fail and leaves no record"
+else
+  bad "AC11 a failing script must fail with no record: rc=$rc"
+fi
 reset_h; hrun X=1 -- '../x' bin/step.sh a
 if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ]; then ok "AC11 a step name that is not a plain lower-case word is refused (exit 2) before anything runs"; else bad "AC11 bad step name -> rc=$rc, log: $(cat "$work/hwlog")"; fi
 reset_h; hrun X=1 -- extra bin/step.sh extra
-if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then ok "AC11 a fourth step outside the closed list (extra) is refused (exit 2) before anything runs"; else bad "AC11 unknown step extra -> rc=$rc"; fi
-reset_h; hrun X=1 -- arm64 bin/step.sh arm64
-if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then ok "AC11 there is no arm64 step in the closed list (exit 2) before anything runs"; else bad "AC11 step arm64 -> rc=$rc"; fi
-reset_h; for s in scanners acceptance runtime; do hrun X=1 -- "$s" bin/step.sh "$s"; done
+if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then
+  ok "AC11 a step outside the closed list (extra) is refused (exit 2) before anything runs"
+else
+  bad "AC11 unknown step extra -> rc=$rc"
+fi
+for gone in acceptance runtime arm64 rebuild rapk; do
+  reset_h; hrun X=1 -- "$gone" bin/step.sh "$gone"
+  if [ "$h_ok" = 1 ] && [ "$rc" = 2 ] && [ ! -s "$work/hwlog" ] && [ ! -s "$work/hwargv" ]; then
+    ok "AC11 there is no $gone step in the closed list (exit 2) before anything runs"
+  else
+    bad "AC11 step $gone -> rc=$rc"
+  fi
+done
+steps="apk build scanners release-verify release-apks release-publish release-sign release-assets"
+for s in $steps; do
+  reset_h; hrun X=1 -- "$s" bin/step.sh "$s"
+  if [ "$rc" = 0 ] && [ -f "$hw/witness-$s/$s-collection.local.json" ] && grep -qx 'tokenvars=\[\]' "$work/hwargv"; then
+    ok "H14 step $s runs through bin/witnessed.sh with no token variable in Witness's environment"
+  else
+    bad "H14 step $s -> rc=$rc: ${out:0:140} $(grep tokenvars "$work/hwargv")"
+  fi
+  want_keys=0; for k in GH_TOKEN GITHUB_TOKEN DOCKERHUB_USERNAME DOCKERHUB_TOKEN; do
+    grep -Fq -- "--env-add-sensitive-key $k" "$work/hwargv" || want_keys=$((want_keys + 1)); done
+  for k in ACTIONS_ID_TOKEN_REQUEST ACTIONS_RUNTIME_TOKEN AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN; do
+    ! grep -Fq -- "--env-add-sensitive-key $k" "$work/hwargv" || want_keys=$((want_keys + 1)); done
+  if [ "$want_keys" = 0 ] && grep -q -- '--env-filter-sensitive-vars' "$work/hwargv" \
+     && grep -q -- '-a environment,git,material,product ' "$work/hwargv"; then
+    ok "H14 step $s hands Witness the four sensitive keys, the filter and exactly the four attestors"
+  else
+    bad "H14 step $s: $want_keys of the sensitive keys missing: $(cut -c1-300 "$work/hwargv")"
+  fi
+done
+reset_h; hrun X=1 -- release-nonsense bin/step.sh x
+if [ "$rc" = 2 ] && grep -q 'witnessed: unknown step release-nonsense' <<< "$out" && [ ! -s "$work/hwargv" ]; then
+  ok "H14 an unknown step says 'witnessed: unknown step STEP', exits 2 and never starts Witness"
+else
+  bad "H14 unknown step message -> rc=$rc: ${out:0:140}"
+fi
+reset_h; for s in apk build scanners; do hrun X=1 -- "$s" bin/step.sh "$s"; done
 got=$(cd "$hw" && find . -path './witness-*' -type f | sed 's|^\./||' | sort | tr '\n' ' ')
-if [ "$got" = "witness-acceptance/acceptance-collection.local.json witness-runtime/runtime-collection.local.json witness-scanners/scanners-collection.local.json " ]; then ok "AC12 the three steps are accepted and leave exactly three records, one per step (the next stage verifies the list)"; else bad "AC12 the records: $got"; fi
-# ---- REQ-CHAIN-006-AC1 / AC3 / AC11 / AC17: bin/check-phase.sh PHASE, Check's one script for both chips (only the phase's checks) ----
-# The chip comes from `uname -m` inside the script (a stub uname is first on PATH here), never from an argument.
-dp="$work/dp"; mkdir -p "$dp/bin"; cp "$root/bin/check-phase.sh" "$dp/bin/" 2> /dev/null || true
-for s in check-scan check-fips check-artifacts check-acceptance check-guide; do printf '#!/usr/bin/env bash\necho "%s $*" >> "$DP_LOG"\n[ "${CHECK_FAIL:-}" != %s ] || exit 1\n' "$s" "$s" > "$dp/bin/$s.sh"; done
-cat > "$dp/bin/python3" <<'EOF'
-#!/usr/bin/env bash
-[ "$1 $2" = "-I -B" ] || { echo "python3 not isolated: $*" >> "$DP_LOG"; exit 3; }
-script=$3; shift 3
-[ "$script" = bin/check-govulncheck.py ] || { echo "python3 ran another script: $script" >> "$DP_LOG"; exit 3; }
-echo "check-govulncheck $*" >> "$DP_LOG"; [ "${CHECK_FAIL:-}" != check-govulncheck ] || exit 1
-EOF
-printf '#!/usr/bin/env bash\n[ "$*" = "-m" ] || exit 64\necho "${UNAME_M:-x86_64}"\n' > "$dp/bin/uname"
-chmod +x "$dp/bin/python3" "$dp/bin/uname"
-mkdir -p "$dp/witness-build"; : > "$dp/witness-build/digests.json"
-drun() { rc=0; : > "$work/dplog"; out=$( (cd "$dp" && PATH="$dp/bin:$PATH" DP_LOG="$work/dplog" UNAME_M="${UNAME_M:-x86_64}" GITHUB_REF_NAME=v0.3.0 bash bin/check-phase.sh "$@") 2>&1) || rc=$?; }   # a release run always has its tag (Q5)
-checks_of() { grep -E '^check-' "$work/dplog" | cut -d' ' -f"$1" | tr '\n' ' '; }
-drun scanners; d_ok=0; [ "$rc" = 0 ] && grep -q '^check-scan' "$work/dplog" && d_ok=1
-drun nosuch
-if [ "$d_ok" = 1 ] && [ "$rc" = 2 ] && grep -Fq 'unknown phase: nosuch' <<< "$out" && ! grep -q '^check-' "$work/dplog"; then ok "AC3 an unknown phase is refused (exit 2) naming it, and no check runs"; else bad "AC3 unknown phase -> rc=$rc: ${out:0:100}"; fi
-drun arm64
-if [ "$d_ok" = 1 ] && [ "$rc" = 2 ] && ! grep -q '^check-' "$work/dplog"; then ok "AC1 there is no arm64 phase: the chip is not a phase (exit 2, no check runs)"; else bad "AC1 phase arm64 -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
-drun scanners
-if [ "$rc" = 0 ] && [ "$(checks_of 1)" = "check-scan check-govulncheck " ]; then ok "AC3 phase scanners on amd64: the scan and the source scan"; else bad "AC3 phase scanners ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-CHECK_FAIL=check-scan drun scanners
-if [ "$rc" != 0 ] && ! grep -q '^check-govulncheck' "$work/dplog"; then ok "AC3 a failing scan fails the scanners phase and the source scan does not run after it"; else bad "AC3 failing check-scan -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
-CHECK_FAIL=check-govulncheck drun scanners
-if [ "$rc" != 0 ]; then ok "AC3 a failing source scan fails the scanners phase"; else bad "AC3 failing check-govulncheck -> rc=$rc"; fi
-CHECK_FAIL=check-fips drun runtime
-if [ "$rc" != 0 ] && ! grep -Eq '^check-(artifacts|guide)' "$work/dplog"; then ok "AC3 a failing check fails the runtime phase and no later check runs"; else bad "AC3 failing check-fips -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
-CHECK_FAIL=check-acceptance drun acceptance
-if [ "$rc" != 0 ]; then ok "AC3 a failing suite fails the acceptance phase"; else bad "AC3 failing check-acceptance -> rc=$rc"; fi
-UNAME_M=aarch64 drun scanners
-if [ "$rc" = 0 ] && [ "$(checks_of 1)" = "check-scan " ] && ! grep -q '^check-govulncheck' "$work/dplog"; then ok "AC1 phase scanners on arm64: the scan, no source scan (govulncheck runs on the amd64 chip only)"; else bad "AC1 phase scanners on arm64 ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-drun acceptance
-if [ "$rc" = 0 ] && [ "$(checks_of 1,2)" = "check-acceptance gradle check-acceptance maven " ]; then ok "AC3 phase acceptance: gradle, then maven, nothing else"; else bad "AC3 phase acceptance ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-UNAME_M=aarch64 drun acceptance
-if [ "$rc" = 0 ] && [ "$(checks_of 1,2)" = "check-acceptance gradle check-acceptance maven " ]; then ok "AC1 phase acceptance on arm64 runs the same two suites"; else bad "AC1 phase acceptance on arm64 ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-drun runtime
-if [ "$rc" = 0 ] && [ "$(checks_of 1,2)" = "check-acceptance egress check-acceptance k8s check-fips --digests check-artifacts --arch check-guide --guide " ]; then ok "AC3 phase runtime: egress, k8s, fips, artifacts, guide, in that order"; else bad "AC3 phase runtime ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-if grep -q '^check-artifacts --arch amd64 --digests witness-build/digests.json ' "$work/dplog"; then ok "AC17 phase runtime on x86_64: the artifact checks are told --arch amd64"; else bad "AC17 x86_64 artifact line: $(grep '^check-artifacts' "$work/dplog")"; fi
-UNAME_M=aarch64 drun runtime
-if [ "$rc" = 0 ] && [ "$(checks_of 1,2)" = "check-acceptance egress check-acceptance k8s check-fips --digests check-artifacts --arch check-guide --guide " ] && grep -q '^check-artifacts --arch arm64 --digests witness-build/digests.json ' "$work/dplog" && ! grep -q -- '--arch amd64' "$work/dplog"; then ok "AC17 phase runtime on aarch64: the same checks, the artifact checks told --arch arm64"; else bad "AC17 aarch64 runtime ran: $(tr '\n' ' ' < "$work/dplog")"; fi
-for u in riscv64 x86 armv7l; do
-  UNAME_M="$u" drun runtime
-  if [ "$rc" != 0 ] && ! grep -q '^check-' "$work/dplog"; then ok "AC1 a chip other than x86_64 and aarch64 ('$u') stops the script and no check runs"; else bad "AC1 chip '$u' -> rc=$rc, log: $(tr '\n' ' ' < "$work/dplog")"; fi
-done
-if ! grep -q 'provenance' "$root/bin/check-phase.sh"; then ok "AC17 the script never names Sign's provenance"; else bad "AC17 a mention of Sign's provenance in bin/check-phase.sh"; fi
-for gone in check-stage.sh check-phase-scanners.sh check-phase-acceptance.sh check-phase-runtime.sh check-phase-arm64.sh; do
-  if [ ! -e "$root/bin/$gone" ]; then ok "AC1 bin/$gone is gone (bin/check-phase.sh is the one script)"; else bad "AC1 bin/$gone still exists"; fi
-done
-# ---- REQ-REL-011-AC1: bin/check-records-digests.sh RUNNER DIR... (a Check job's list of its records, keyed <runner>/<folder>) ----
-crd="$work/crd"; mkdir -p "$crd/witness-scanners" "$crd/witness-runtime"
-printf 'scanners record\n' > "$crd/witness-scanners/scanners-collection.json"; printf 'rekor entry\n' > "$crd/witness-scanners/scanners-collection.rekor.json"; printf 'runtime record\n' > "$crd/witness-runtime/runtime-collection.json"
-# crd_run RUNNER DIR...: the script gets RUNNER, the out file o.json, then the folders; $out is the file's text, $so what it printed on stdout
-crd_run() {
-  local a=(); rm -f "$crd/o.json"; [ "$#" = 0 ] || a=("$1" o.json "${@:2}")
-  rc=0; so=$( (cd "$crd" && bash "$root/bin/check-records-digests.sh" ${a[@]+"${a[@]}"}) 2> "$work/crderr") || rc=$?
-  out=$(cat "$crd/o.json" 2> /dev/null || true)
-}
-crd_run ubuntu-24.04 witness-scanners witness-runtime
-want=$(jq -S -c -n --arg a "sha256:$(sha256sum "$crd/witness-scanners/scanners-collection.json" | cut -d' ' -f1)" --arg b "sha256:$(sha256sum "$crd/witness-scanners/scanners-collection.rekor.json" | cut -d' ' -f1)" --arg c "sha256:$(sha256sum "$crd/witness-runtime/runtime-collection.json" | cut -d' ' -f1)" '{"ubuntu-24.04/witness-scanners": {"scanners-collection.json": $a, "scanners-collection.rekor.json": $b}, "ubuntu-24.04/witness-runtime": {"runtime-collection.json": $c}}')
-if [ "$rc" = 0 ] && [ "$out" = "$want" ]; then ok "REL-011-AC1 the list is one key-sorted JSON object keyed <runner>/<folder>, each file with its sha256"; else bad "REL-011-AC1 check-records-digests ubuntu-24.04 -> rc=$rc: ${out:0:200}"; fi
-crd_run ubuntu-24.04-arm witness-scanners witness-runtime
-if [ "$rc" = 0 ] && [ "$(jq -c 'keys' <<< "$out")" = '["ubuntu-24.04-arm/witness-runtime","ubuntu-24.04-arm/witness-scanners"]' ] && [ "$(jq -c '[.[][]] | length' <<< "$out")" = 3 ]; then ok "REL-011-AC1 the arm runner's list is keyed ubuntu-24.04-arm/<folder>"; else bad "REL-011-AC1 check-records-digests ubuntu-24.04-arm -> rc=$rc: ${out:0:200}"; fi
-crd_run ubuntu-24.04 witness-scanners witness-runtime; a=$out; crd_run ubuntu-24.04-arm witness-scanners witness-runtime; b=$out
-if [ "$(jq -n -c --argjson a "$a" --argjson b "$b" '($a + $b) | length')" = 4 ] && [ "$(jq -c -n --argjson a "$a" --argjson b "$b" '$a * $b | [.[][]] | length')" = 6 ]; then ok "REL-011-AC1 the two chips' lists never collide (the same folders under two runner keys)"; else bad "REL-011-AC1 the two lists collide"; fi
-for r in arm64 ubuntu-latest ubuntu-22.04 macos-14 ubuntu-24.04-arm64 ""; do
-  crd_run "$r" witness-scanners
-  if [ "$rc" = 2 ] && [ -z "$out$so" ]; then ok "REL-011-AC1 an unknown runner ('$r') exits 2 and prints nothing"; else bad "REL-011-AC1 runner '$r' -> rc=$rc, out: ${out:0:100}"; fi
-done
-crd_run ubuntu-24.04
-if [ "$rc" = 2 ] && [ -z "$out$so" ]; then ok "REL-011-AC1 a runner, the out file and no folder exits 2"; else bad "REL-011-AC1 runner only -> rc=$rc: ${out:0:100}"; fi
-(cd "$crd" && rm -f o.json && bash "$root/bin/check-records-digests.sh" ubuntu-24.04 o.json witness-scanners witness-runtime > "$work/crdso" 2> /dev/null) || true
-if [ ! -s "$work/crdso" ] && [ -s "$crd/o.json" ]; then ok "REL-011-AC1 the list goes to the out file and nothing is printed on stdout"; else bad "REL-011-AC1 stdout: $(head -c 100 "$work/crdso")"; fi
-(cd "$crd" && printf 'old' > o.json && bash "$root/bin/check-records-digests.sh" ubuntu-24.04 o.json witness-scanners witness-runtime) || true
-if [ "$(jq -c 'length' "$crd/o.json" 2> /dev/null)" = 2 ]; then ok "REL-011-AC1 an existing out file is overwritten"; else bad "REL-011-AC1 out file not overwritten"; fi
-crd_run
-if [ "$rc" = 2 ] && [ -z "$out$so" ]; then ok "REL-011-AC1 no argument exits 2"; else bad "REL-011-AC1 no argument -> rc=$rc: ${out:0:100}"; fi
-mkdir -p "$crd/witness-empty"; crd_run ubuntu-24.04 witness-scanners witness-empty
-if [ "$rc" = 1 ] && [ -z "$so" ]; then ok "REL-011-AC1 a record folder with no file fails (a missing record is not a smaller list)"; else bad "REL-011-AC1 empty folder -> rc=$rc: ${out:0:100}"; fi
-crd_run ubuntu-24.04 witness-scanners witness-missing
-if [ "$rc" = 1 ] && [ -z "$so" ] && grep -q "not a plain folder" "$work/crderr"; then ok "REL-011-AC1 a record folder that is not there fails"; else bad "REL-011-AC1 missing folder -> rc=$rc: ${out:0:100}"; fi
-ln -s witness-runtime "$crd/witness-link"; crd_run ubuntu-24.04 witness-link
-if [ "$rc" = 1 ] && grep -q "not a plain folder" "$work/crderr"; then ok "REL-011-AC1 a symlinked record folder fails"; else bad "REL-011-AC1 symlinked folder -> rc=$rc"; fi
-rm -f "$crd/witness-link"; mkdir -p "$crd/witness-sub/inner"; crd_run ubuntu-24.04 witness-sub
-if [ "$rc" = 1 ] && grep -q "not a regular file" "$work/crderr"; then ok "REL-011-AC1 a folder holding a folder (not a regular file) fails"; else bad "REL-011-AC1 inner folder -> rc=$rc"; fi
-# ---- bin/check-records-digests.sh: the list of the records a Check job made (REQ-REL-011-AC1) ----------------------------------
-crd="$work/crd"; mkdir -p "$crd/witness-a" "$crd/witness-empty" "$crd/witness-link"; printf 'x\n' > "$crd/witness-a/a.json"; ln -s a.json "$crd/witness-link/l.json"
-crun() { rc=0; rm -f "$crd/o.json"; msg=$( (cd "$crd" && bash "$root/bin/check-records-digests.sh" ubuntu-24.04 o.json "$@") 2>&1) || rc=$?; out=$(cat "$crd/o.json" 2> /dev/null || true); }
-crun witness-a; want=$(printf 'x\n' | sha256sum | cut -d' ' -f1)
-if [ "$rc" = 0 ] && [ "$out" = "{\"ubuntu-24.04/witness-a\":{\"a.json\":\"sha256:$want\"}}" ]; then ok "REL-011-AC1 a folder is listed by its runner and name with the sha256 of each file"; else bad "REL-011-AC1 records list -> rc=$rc: ${out:0:140}"; fi
-for c in empty link missing; do
-  crun witness-$c
-  if [ "$rc" = 1 ] && grep -Fq "witness-$c" <<< "$msg"; then ok "REL-011-AC1 the list refuses a bad folder ($c), naming it"; else bad "REL-011-AC1 records list of a $c folder -> rc=$rc: ${msg:0:140}"; fi
-done
+want="witness-apk/apk-collection.local.json witness-build/build-collection.local.json \
+witness-scanners/scanners-collection.local.json "
+if [ "$got" = "$want" ]; then
+  ok "AC12 the three steps are accepted and leave exactly three records, one per step \
+(the next stage verifies the list)"
+else
+  bad "AC12 the records: $got"
+fi
 # ---- bin/check-govulncheck.py, the source scan of the product module, whose output Release reads
 # from Check's record -----------------------
-# `govulncheck -json ./...` runs once in the scanners step with the pinned Go (the fixed path /usr/local/bin/fscache-go/bin first on PATH, GOTOOLCHAIN=local,
+# `govulncheck -json ./...` runs once in the scanners step with the Go on the caller's PATH (set up by
+# actions/setup-go; no Go directory is put in front of it), GOTOOLCHAIN=local,
 # GOFLAGS=-mod=vendor and GOPROXY=off, so the scan reads the exact bytes the build uses; never a flag or toolchain of the caller's environment); the raw stream is written byte for byte to OUT/govulncheck.json, which the Witness
 # record of the step carries as a product. Exit 0 only when the tool ran (a config message of scanner govulncheck, database https://vuln.go.dev) and no finding
 # reaches a called symbol (a trace whose first frame has a function); the file is written in every case that ran.
@@ -2018,6 +1451,7 @@ cat > "$gvt/fake/govulncheck" <<'EOF'
 [ ! -f "$(dirname "$0")/env" ] || . "$(dirname "$0")/env"
 echo "govulncheck $*" >> "$GV_LOG"
 echo "env GOFLAGS=${GOFLAGS:-} GOTOOLCHAIN=${GOTOOLCHAIN:-} GOPROXY=${GOPROXY:-} PATH1=${PATH%%:*}" >> "$GV_LOG"
+echo "path $PATH" >> "$GV_LOG"
 echo "pkgdriver GOPACKAGESDRIVER=${GOPACKAGESDRIVER-unset}" >> "$GV_LOG"
 echo "goenv GOOS=${GOOS-unset} GOARCH=${GOARCH-unset} CGO_ENABLED=${CGO_ENABLED-unset} GOAMD64=${GOAMD64-unset} GOPATH=${GOPATH-unset} GOCACHE=${GOCACHE-unset} GOMODCACHE=${GOMODCACHE-unset} GOENV=${GOENV-unset} GOFIPS140=${GOFIPS140-unset}" >> "$GV_LOG"
 case "$1" in -version) printf 'Go: go1.27.2\nScanner: govulncheck@v1.7.0\nDB: https://vuln.go.dev\nDB updated: 2026-10-10 00:00:00 +0000 UTC\n'; exit 0 ;; esac
@@ -2061,14 +1495,30 @@ gvrun() { # gvrun [ENV=V ...] -- ARGS... : runs the script in the throw-away tre
   out=$( (cd "$gvt" && env "${envs[@]}" PATH="$gvt/fake:$PATH" python3 -I -B bin/check-govulncheck.py "$@") 2>&1) || rc=$?; }
 GVARGS=(--scanners .github/policy/scanners.json --out out)
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
-if [ "$rc" = 0 ] && [ -f "$gvt/out/govulncheck.json" ] && [ "$(grep -c '^govulncheck -json ./\.\.\.$' "$work/gvlog")" = 2 ] && [ "$(grep -c '^govulncheck -json ./cmd/fscache$' "$work/gvlog")" = 4 ] && [ "$(grep -c '^govulncheck ' "$work/gvlog")" = 7 ]; then ok "G a clean source scan: exit 0, the stream is written to OUT/govulncheck.json, and the tool ran six times (./... and the shipped main on amd64 and arm64, then the shipped main on both with the FIPS build) after the version query"
+if [ "$rc" = 0 ] &&
+   [ -f "$gvt/out/govulncheck.json" ] &&
+   [ "$(grep -c '^govulncheck -json ./\.\.\.$' "$work/gvlog")" = 2 ] &&
+   [ "$(grep -c '^govulncheck -json ./cmd/fscache$' "$work/gvlog")" = 2 ] &&
+   [ "$(grep -c '^govulncheck ' "$work/gvlog")" = 5 ]; then
+  ok "G a clean source scan: exit 0, the stream is written to OUT/govulncheck.json, and the tool ran four \
+times (./... on amd64 and arm64, then the shipped main with the FIPS build on both) after the version query"
 else bad "G a clean source scan -> rc=$rc $out | $(tr '\n' '|' < "$work/gvlog" | cut -c1-200)"; fi
 ( cd "$gvt/fake" && : > env && GV_LOG=/dev/null GV_OUT=clean ./govulncheck -json ./... > "$work/gv-expected.bin" ) 2> /dev/null
 if [ -f "$gvt/out/govulncheck.json" ] && cmp -s "$gvt/out/govulncheck.json" "$work/gv-expected.bin" && [ -s "$work/gv-expected.bin" ] \
    && [ "$(wc -l < "$gvt/out/govulncheck.json" | tr -d ' ')" = 2 ]; then ok "G the file is the tool's own output, byte for byte (the whole stream, whitespace included; two lines: config, progress)"
 else bad "G the written file is not the tool's output"; fi
-if grep -q 'GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off ' "$work/gvlog" && grep -q 'PATH1=/usr/local/bin/fscache-go/bin$' "$work/gvlog"; then ok "G the scan runs with GOFLAGS=-mod=vendor, GOPROXY=off, GOTOOLCHAIN=local and the pinned Go first on PATH"
+if grep -q 'GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off ' "$work/gvlog" \
+   && grep -qxF "path $gvt/fake:$PATH" "$work/gvlog"; then
+  ok "G the scan runs with GOFLAGS=-mod=vendor, GOPROXY=off, GOTOOLCHAIN=local and the caller's PATH unchanged \
+(no Go directory in front)"
 else bad "G the scan environment is not the pinned one: $(grep '^env' "$work/gvlog" | head -1)"; fi
+mkdir -p "$gvt/nogo"; ln -sf "$gvt/fake/govulncheck" "$gvt/nogo/govulncheck"; rc=0; : > "$work/gvlog"; rm -rf "$gvt/out"
+out=$( (cd "$gvt" && env PATH="$gvt/nogo" "$(command -v python3)" -I -B bin/check-govulncheck.py "${GVARGS[@]}") 2>&1) \
+  || rc=$?
+if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'Go is not on the search path' <<< "$out" \
+   && ! grep -q '^govulncheck ' "$work/gvlog"; then
+  ok "G no Go on the caller's PATH fails, saying Go is not on the search path, before any scan"
+else bad "G a PATH without Go -> rc=$rc $out"; fi
 gvrun GOFLAGS=-toolexec=/tmp/evil GOTOOLCHAIN=auto GOPROXY=https://evil.example GV_OUT=clean -- "${GVARGS[@]}"
 if [ "$rc" = 0 ] && grep -q 'GOFLAGS=-mod=vendor GOTOOLCHAIN=local GOPROXY=off ' "$work/gvlog" && ! grep -q 'evil' "$work/gvlog"; then ok "G a GOFLAGS, GOTOOLCHAIN or GOPROXY of the caller's environment never reaches the scan"
 else bad "G the caller's Go environment reached the scan: $(grep '^env' "$work/gvlog" | head -1) rc=$rc"; fi
@@ -2076,7 +1526,17 @@ gvrun GOPACKAGESDRIVER=/tmp/evil-driver GV_OUT=clean -- "${GVARGS[@]}"
 if [ "$rc" = 0 ] && grep -q '^pkgdriver GOPACKAGESDRIVER=off$' "$work/gvlog"; then ok "G the scan sets GOPACKAGESDRIVER=off (no external package driver is searched for on PATH or taken from the caller's environment)"; else bad "G the package-driver setting is not off: $(grep '^pkgdriver' "$work/gvlog" | head -1) rc=$rc"; fi
 gvrun GOOS=windows GOARCH=arm64 CGO_ENABLED=0 GOAMD64=v4 GOPATH=/tmp/evil-path GOCACHE=/tmp/evil-cache GOMODCACHE=/tmp/evil-mod GOENV=/tmp/evil-env GOFIPS140=evil GV_OUT=clean -- "${GVARGS[@]}"
 gvenv_='GOAMD64=unset GOPATH=unset GOCACHE=unset GOMODCACHE=unset GOENV=off'
-if [ "$rc" = 0 ] && [ "$(grep -c '^goenv ' "$work/gvlog")" = 7 ] && [ "$(grep -c "^goenv GOOS=unset GOARCH=unset CGO_ENABLED=unset $gvenv_ GOFIPS140=unset\$" "$work/gvlog")" = 1 ] && [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=unset\$" "$work/gvlog")" = 4 ] && [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=v1.0.0\$" "$work/gvlog")" = 2 ] && [ "$(grep -c 'GOARCH=arm64' "$work/gvlog")" = 3 ]; then ok "G no Go setting of the caller (GOOS, GOARCH, CGO_ENABLED, GOAMD64, GOPATH, GOCACHE, GOMODCACHE, GOENV, GOFIPS140) reaches the scan, persisted Go configuration is off (GOENV=off), and GOFIPS140=v1.0.0 is set on exactly the two FIPS runs"
+if [ "$rc" = 0 ] &&
+   [ "$(grep -c '^goenv ' "$work/gvlog")" = 5 ] &&
+   [ "$(grep -c "^goenv GOOS=unset GOARCH=unset CGO_ENABLED=unset $gvenv_ GOFIPS140=unset\$" "$work/gvlog")" = 1 ] &&
+   [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=unset\$" \
+     "$work/gvlog")" = 2 ] &&
+   [ "$(grep -c -E "^goenv GOOS=linux GOARCH=(amd64|arm64) CGO_ENABLED=0 $gvenv_ GOFIPS140=v1.0.0\$" \
+     "$work/gvlog")" = 2 ] &&
+   [ "$(grep -c 'GOARCH=arm64' "$work/gvlog")" = 2 ]; then
+  ok "G no Go setting of the caller (GOOS, GOARCH, CGO_ENABLED, GOAMD64, GOPATH, GOCACHE, GOMODCACHE, \
+GOENV, GOFIPS140) reaches the scan, persisted Go configuration is off (GOENV=off), \
+and GOFIPS140=v1.0.0 is set on exactly the two FIPS runs"
 else bad "G the caller's platform or cache settings reached the scan: $(grep '^goenv' "$work/gvlog" | head -1) rc=$rc"; fi
 gvrun GV_OUT=called -- "${GVARGS[@]}"
 if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'GO-2099-0002' <<< "$out" && [ -f "$gvt/out/govulncheck.json" ]; then ok "G a finding that reaches a called symbol fails the scan, naming the advisory, and the file is still written"
@@ -2093,7 +1553,13 @@ gvrun GV_IGNORE=./cmd GV_OUT=clean -- "${GVARGS[@]}"
 if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'ignore' <<< "$out" && grep -q './cmd' <<< "$out" && ! grep -q '^govulncheck ' "$work/gvlog" && [ ! -e "$gvt/out/govulncheck.json" ]; then ok "G a go.mod ignore directive fails before any scan, naming the ignored path"
 else bad "G a go.mod ignore directive -> rc=$rc $out"; fi
 gvrun GV_OUT=clean GV_OUT_EXPLICIT=called -- "${GVARGS[@]}"
-if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'GO-2099-0002' <<< "$out" && grep -q 'cmd/fscache' <<< "$out"; then ok "G a called advisory found only by the explicit scan of the shipped main package fails (the decoy-main case), naming the package"
+if [ "$rc" != 0 ] &&
+   [ "$rc" != 127 ] &&
+   grep -q 'GO-2099-0002' <<< "$out" &&
+   grep -q 'cmd/fscache' <<< "$out" &&
+   grep -q 'FIPS' <<< "$out"; then
+  ok "G a called advisory found only by the FIPS scan of the shipped main package fails (the decoy-main \
+case), naming the package and FIPS"
 else bad "G the explicit-path scan finding was not judged: rc=$rc $out"; fi
 gvrun GV_OUT=clean GV_OUT_ARM64=called -- "${GVARGS[@]}"
 if [ "$rc" != 0 ] && [ "$rc" != 127 ] && grep -q 'GO-2099-0002' <<< "$out" && grep -q 'arm64' <<< "$out"; then ok "G a called advisory that only the linux/arm64 scan finds fails, naming arm64"
@@ -2118,18 +1584,52 @@ done
 # the template's other lines are gen-recipes.py --check's to guard: a changed one does not stop the scan, which reads only the build line and CGO_ENABLED
 sed -i.bak "s#^  - runs: mkdir -p /usr/local/#  - runs: mkdir -p /usr/local/x#" "$gvt/build/melange.yaml"; rm -f "$gvt"/build/*.bak
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
-if [ "$rc" = 0 ] && [ "$(grep -c '^govulncheck -json ' "$work/gvlog")" = 6 ]; then ok "G a changed template line in a recipe does not stop the scan (six runs): only the build line is read"; else bad "G a changed template line was refused: rc=$rc $out"; fi
+if [ "$rc" = 0 ] &&
+   [ "$(grep -c '^govulncheck -json ' "$work/gvlog")" = 4 ]; then
+  ok "G a changed template line in a recipe does not stop the scan (four runs): only the build line is read"
+else bad "G a changed template line was refused: rc=$rc $out"; fi
 gv_recipes
 # a package-pin bump (the refresh rewrites the `- pkg=ver` lines) still scans
 gv_recipes; sed -i.bak 's#^      - busybox=[^ ]*#      - busybox=1.39.0-r1#' "$gvt/build/melange.yaml" "$gvt/build/melange-fips.yaml"; rm -f "$gvt"/build/*.bak
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
-if [ "$rc" = 0 ] && grep -q 'busybox=1.39.0-r1' "$gvt/build/melange.yaml" && [ "$(grep -c '^govulncheck -json ' "$work/gvlog")" = 6 ]; then ok "G a package-pin bump in the recipes still scans (six runs)"; else bad "G a package-pin bump was refused or the scan did not run: rc=$rc $out"; fi
+if [ "$rc" = 0 ] &&
+   grep -q 'busybox=1.39.0-r1' "$gvt/build/melange.yaml" &&
+   [ "$(grep -c '^govulncheck -json ' "$work/gvlog")" = 4 ]; then
+  ok "G a package-pin bump in the recipes still scans (four runs)"
+else bad "G a package-pin bump was refused or the scan did not run: rc=$rc $out"; fi
 gv_recipes
 # the package and CGO_ENABLED come from the recipes, never hard-coded: another path and CGO "1" reach the scan's target and environment
 gv_recipes 1; sed -i.bak 's#fscache ./cmd/fscache$#fscache ./cmd/other#' "$gvt/build/melange.yaml" "$gvt/build/melange-fips.yaml"; rm -f "$gvt"/build/*.bak
 gvrun GV_OUT=clean -- "${GVARGS[@]}"
-if [ "$rc" = 0 ] && [ "$(grep -c '^govulncheck -json ./cmd/other$' "$work/gvlog")" = 4 ] && ! grep -q 'cmd/fscache' "$work/gvlog" && [ "$(grep -c 'CGO_ENABLED=1' "$work/gvlog")" = 6 ]; then ok "G the shipped package and CGO_ENABLED are the recipes' own (./cmd/other and \"1\" reach all six runs)"; else bad "G package/CGO were not taken from the recipes: rc=$rc $out | $(grep -c 'CGO_ENABLED=1' "$work/gvlog")"; fi
+if [ "$rc" = 0 ] &&
+   [ "$(grep -c '^govulncheck -json ./cmd/other$' "$work/gvlog")" = 2 ] &&
+   ! grep -q 'cmd/fscache' "$work/gvlog" &&
+   [ "$(grep -c 'CGO_ENABLED=1' "$work/gvlog")" = 4 ]; then
+  ok "G the shipped package and CGO_ENABLED are the recipes' own (./cmd/other and \"1\" reach all four \
+runs)"
+else bad "G package/CGO were not taken from the recipes: rc=$rc $out | $(grep -c 'CGO_ENABLED=1' "$work/gvlog")"; fi
 gv_recipes
+# GOFIPS140 of the FIPS runs is the -fips recipe's own `export GOFIPS140=` line, not a literal in the script
+# shows: a recipe with GOFIPS140=v1.1.0 gives it to the two FIPS runs, and none to the two ./... runs
+gvfips="$gvt/build/melange-fips.yaml"
+sed -i.bak 's#^      export GOFIPS140=.*#      export GOFIPS140=v1.1.0#' "$gvfips"; rm -f "$gvt"/build/*.bak
+gvrun GV_OUT=clean -- "${GVARGS[@]}"
+gvf=$(grep '^goenv ' "$work/gvlog" | sed -e 's/.*GOFIPS140=//' | sort | tr '\n' ' ')
+if [ "$rc" = 0 ] && [ "$gvf" = "unset unset unset v1.1.0 v1.1.0 " ]; then
+  ok "G the FIPS runs get the recipe's GOFIPS140 (v1.1.0), the ./... runs none"
+else bad "G GOFIPS140 was not the recipe's: rc=$rc [$gvf] $out"; fi
+gv_recipes
+# shows: a fips recipe whose GOFIPS140 is absent, empty or odd is refused, naming GOFIPS140, before any scan
+for rc_ in 'absent|/export GOFIPS140=/d' 'empty|s#^      export GOFIPS140=.*#      export GOFIPS140=#' \
+  'odd|s#^      export GOFIPS140=.*#      export GOFIPS140=v1;x#'; do
+  sed -i.bak "${rc_#*|}" "$gvfips"; rm -f "$gvt"/build/*.bak
+  gvrun GV_OUT=clean -- "${GVARGS[@]}"
+  if [ "$rc" != 0 ] && [ "$rc" != 127 ] && ! grep -q '^govulncheck -json' "$work/gvlog" \
+     && grep -q 'GOFIPS140' <<< "$out"; then
+    ok "G a fips recipe with a ${rc_%%|*} GOFIPS140 is refused before any scan"
+  else bad "G GOFIPS140 ${rc_%%|*} accepted or not named: rc=$rc $out"; fi
+  gv_recipes
+done
 # the real shape of `go mod edit -json` (this machine's Go writes it): a decoy `ignore` is read from the real field, and a module without one passes
 mkdir -p "$work/realmod" && printf 'module example.com/a\n\ngo 1.27\n\nignore ./decoy\n' > "$work/realmod/go.mod"
 if ( cd "$work/realmod" && GOFLAGS= GOTOOLCHAIN=local go mod edit -json > "$work/real-ignore.json" ) 2> /dev/null && grep -q '"Ignore"' "$work/real-ignore.json"; then
@@ -2146,6 +1646,22 @@ for nj in '[]' 'null' '"x"' '5'; do
   printf '%s\n' "$nj" > "$work/nonobj.json"
   gvrun GV_GO_JSON="$work/nonobj.json" GV_OUT=clean -- "${GVARGS[@]}"
   if [ "$rc" != 0 ] && [ "$rc" != 127 ] && ! grep -q '^govulncheck ' "$work/gvlog" && [ ! -e "$gvt/out/govulncheck.json" ]; then ok "G go mod edit -json printing $nj (not an object) is refused before any scan (REQ-CHAIN-006-AC18)"; else bad "G non-object go mod JSON $nj accepted: rc=$rc $out"; fi
+done
+# any non-empty go.mod Ignore is refused before any scan and printed as it is: a list of objects, of strings, a scalar
+gvign() { printf '{"Module":{"Path":"example.com/a"},"Go":"1.27","Ignore":%s}\n' "$1" > "$work/ign.json"
+  gvrun GV_GO_JSON="$work/ign.json" GV_OUT=clean -- "${GVARGS[@]}"; }
+for ij in '[{"Path":"./cmd"},{"Path":"./decoy"}]|./cmd' '["./plain"]|./plain' \
+    '"./scalar"|./scalar' '{"Path":"./obj"}|./obj'; do
+  gvign "${ij%%|*}"
+  if [ "$rc" = 1 ] && grep -q 'ignore directive' <<< "$out" && grep -qF -- "${ij##*|}" <<< "$out" \
+     && ! grep -q '^govulncheck ' "$work/gvlog" && [ ! -e "$gvt/out/govulncheck.json" ]; then
+    ok "G go.mod Ignore ${ij%%|*} is refused before any scan and printed"
+  else bad "G Ignore ${ij%%|*}: rc=$rc $out"; fi
+done
+for ij in '[]' 'null'; do
+  gvign "$ij"
+  if [ "$rc" = 0 ]; then ok "G go.mod Ignore $ij (empty) does not stop the scan"
+  else bad "G Ignore $ij: rc=$rc $out"; fi
 done
 gvrun GV_RC=3 GV_OUT=clean -- "${GVARGS[@]}"
 if [ "$rc" != 0 ] && [ "$rc" != 127 ]; then ok "G a tool exit other than 0 fails (it could not run: nothing is clean behind it)"; else bad "G a failing tool was accepted"; fi
@@ -2195,8 +1711,150 @@ if [ -n "$ce_" ] && grep -q "go build -trimpath -o \${{targets.destdir}}${ce_} "
 # the tracer target is assigned ONCE and the strace command line really ends with it: a literal path in the
 # strace launch line, or a second assignment after the first, would leave the value above checked but not used
 if [ "$(grep -c '^CANDIDATE_ENTRYPOINT=' "$root/bin/acceptance-egress.sh")" = 1 ]; then ok "acceptance-egress.sh: CANDIDATE_ENTRYPOINT is assigned exactly once"; else bad "acceptance-egress.sh: CANDIDATE_ENTRYPOINT is assigned $(grep -c '^CANDIDATE_ENTRYPOINT=' "$root/bin/acceptance-egress.sh") times (the first one is the one checked, the last one is the one used)"; fi
-cl_=$(grep -- '--entrypoint /trace/strace' "$root/bin/acceptance-egress.sh" | grep -- 'fscache-cand-')
-n_cl_=$(printf '%s\n' "$cl_" | grep -c . || true)
-if [ "$n_cl_" = 1 ] && grep -Eq '"\$CANDIDATE_ENTRYPOINT"( >/dev/null)?[[:space:]]*$' <<< "$cl_"; then ok "acceptance-egress.sh: the one candidate strace launch line (--entrypoint /trace/strace) ends with \"\$CANDIDATE_ENTRYPOINT\""; else bad "acceptance-egress.sh: the candidate strace launch is not one line ending with \"\$CANDIDATE_ENTRYPOINT\""; fi
+# the candidate launch is one multi-line `docker run` (one option per line): take the command (from a line holding
+# `docker run` through its first line without a trailing backslash) that holds --entrypoint /trace/strace
+# (the backslash pattern matches `  -f \`, it refuses `  -f`)
+cl_=$(awk '
+  index($0, "docker run") { cmd = ""; on = 1 }
+  on { cmd = cmd $0 "\n" }
+  on && $0 !~ /\\[[:space:]]*$/ {
+    if (index(cmd, "--entrypoint /trace/strace")) printf "%s---\n", cmd
+    on = 0
+  }' "$root/bin/acceptance-egress.sh")
+n_cl_=$(grep -c '^---$' <<< "$cl_" || true)
+last_cl_=$(grep -v '^---$' <<< "$cl_" | sed 's/[[:space:]]*\\$//' | grep . | tail -1 || true)
+if [ "$n_cl_" = 1 ] && grep -Eq '"\$CANDIDATE_ENTRYPOINT"( >/dev/null)?[[:space:]]*$' <<< "$last_cl_" \
+  && ! grep -Fq -- "$ce_" <<< "$cl_"; then
+  ok "acceptance-egress.sh: the one candidate strace docker run ends with \"\$CANDIDATE_ENTRYPOINT\", no literal path"
+else
+  bad "acceptance-egress.sh: strace launch ($n_cl_ found) lacks \"\$CANDIDATE_ENTRYPOINT\" \
+    or holds the path: ${last_cl_:0:60}"
+fi
+# acceptance-gradle-capped.sh asserts only REQ-EVICT-002-AC3: every results line it writes names that AC alone
+gc_="$root/bin/acceptance-gradle-capped.sh"
+gc_n_=$(grep -v '^[[:space:]]*#' "$gc_" | grep -c 'GITHUB_OUTPUT' || true)
+gc_acs_=$(grep -oF '"ac":' "$gc_" | wc -l)
+if [ "$gc_n_" = 1 ] && [ "$gc_acs_" = 1 ] && grep -qF '"ac":"REQ-EVICT-002-AC3"' "$gc_"; then
+  ok "acceptance-gradle-capped.sh: one results line, asserting only REQ-EVICT-002-AC3"
+else
+  bad "acceptance-gradle-capped.sh: $gc_n_ GITHUB_OUTPUT writes, $gc_acs_ \"ac\" keys"
+fi
+# promote.yml wiring of the persona-uat and container-debugging steps
+pf_="$root/.github/workflows/promote.yml"
+# the second awk pattern matches `  run: |`, it refuses `  # note`
+rm_=$(awk '
+  index($0, "- name: delete the identity token file") { on = 1; next }
+  on && index($0, "      - name:") == 1 { exit }
+  on && /^ *[a-z]/ { print }' "$pf_" | grep -v '^ *if:' | sed 's/^ *//')
+if [ "$rm_" = $'run: |\npython3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token"' ]; then
+  ok "promote.yml: the identity cleanup step runs only persona-uat.py --remove-identity"
+else
+  bad "promote.yml: identity cleanup step is: ${rm_//$'\n'/|}"
+fi
+bl_=/proc/1/root/home/nonroot/data/blobs
+if grep -q 'docker run --rm -i --pid=container:cache --network=container:cache --cap-add SYS_PTRACE' "$pf_" \
+  && [ "$(grep -cF "$bl_" "$pf_")" -ge 2 ]; then
+  ok "promote.yml: the docker-deploy toolbox check uses --cap-add SYS_PTRACE and lists the blobs, as does kubectl debug"
+else
+  bad "promote.yml: toolbox/kubectl debug blob listing missing"
+fi
+# the kubectl debug check must fail when ls fails: ls feeds a BLOBS_OK marker that grep -q requires
+if grep -qF "ls $bl_ && echo BLOBS_OK" "$pf_" \
+  && grep -qF 'kubectl debug -i cache --image=$busybox --target=cache -- sh -e' "$pf_" \
+  && grep -qF 'grep -q BLOBS_OK' "$pf_" \
+  && ! grep -qF -- '--target=cache -- ls' "$pf_" \
+  && ! grep -qF -- '--target=cache -- true' "$pf_"; then
+  ok "promote.yml: the docker-deploy kubectl debug check fails when the blob listing fails, not true"
+else
+  bad "promote.yml: kubectl debug check does not require the blob listing to pass or still runs true"
+fi
+ca_="$root/bin/check-acceptance.sh"
+ca_traps_=$(grep -cE '^[[:space:]]*trap ' "$ca_" || true)
+if [ "$ca_traps_" = 1 ] && grep -qE '^trap cleanup EXIT$' "$ca_"; then
+  ok "check-acceptance.sh: exactly one trap, trap cleanup EXIT"
+else
+  bad "check-acceptance.sh: $ca_traps_ trap lines, wanted exactly one: trap cleanup EXIT"
+fi
+ca_set_=$(grep -nE '^trap cleanup EXIT$' "$ca_" | cut -d: -f1)
+ca_mk_=$(grep -nE '^tmp=\$\(mktemp -d\)$' "$ca_" | cut -d: -f1)
+if [ -n "$ca_set_" ] && [ -n "$ca_mk_" ] && [ "$ca_set_" -le $((ca_mk_ + 7)) ] && [ "$ca_set_" -gt "$ca_mk_" ] \
+  && sed -n "$ca_mk_,${ca_set_}p" "$ca_" | grep -qF 'cleanup() {'; then
+  ok "check-acceptance.sh: cleanup is defined and trapped right after the tmp dir is made"
+else
+  bad "check-acceptance.sh: cleanup is not trapped right after the tmp dir (lines ${ca_mk_:-none}, ${ca_set_:-none})"
+fi
+ca_gradle_='bash bin/acceptance-gradle\.sh'
+ca_main_=$(grep -v '^[[:space:]]*#' "$ca_" | grep -cE 'GITHUB_OUTPUT="\$tmp/output"[^|]*'"$ca_gradle_" || true)
+ca_plain_=$(grep -cE "$ca_gradle_"' \|\| fail "the gradle suite script failed against \$d"' "$ca_" || true)
+ca_out_=$(grep -v '^[[:space:]]*#' "$ca_" | grep -c 'GITHUB_OUTPUT=' || true)
+if [ "$ca_main_" = 0 ] && [ "$ca_plain_" = 1 ] && [ "$ca_out_" = 5 ]; then
+  ok "check-acceptance.sh: gradle main runs plainly; results come from maven main, 2 capped, egress and k8s runs"
+else
+  bad "check-acceptance.sh: $ca_main_ gradle main outputs, $ca_plain_ plain (wanted 1), $ca_out_ outputs (wanted 5)"
+fi
+ca_cm_=$(tail -n +2 "$ca_" | grep -cE '^[[:space:]]*#' || true)   # the shebang line is not a comment
+if [ "$ca_cm_" -le 9 ]; then
+  ok "check-acceptance.sh: at most 9 comment-only lines ($ca_cm_)"
+else
+  bad "check-acceptance.sh: $ca_cm_ comment-only lines, wanted at most 9"
+fi
+if python3 - "$pf_" > "$work/promote-yml.out" 2>&1 <<'PY'
+import re, sys, yaml
+text = open(sys.argv[1]).read()
+d = yaml.safe_load(text)
+job = d["jobs"]["promote"]
+steps = job["steps"]
+bad = []
+if list(d["jobs"]) != ["promote", "personas"]:
+    bad.append("the jobs are %s, wanted promote and personas" % list(d["jobs"]))
+psteps = (d["jobs"].get("personas") or {}).get("steps") or []
+if "timeout-minutes" in job: bad.append("the job has timeout-minutes")
+if "run-name" in d: bad.append("the workflow has a run-name")
+want = ("minor/major: cut release/vX.Y from develop and bump develop's VERSION; "
+        "personas: rerun the personas on a release branch; "
+        "main: retest a release branch and delete old CI tags")
+triggers = d[True] if True in d else d["on"]
+got = triggers["workflow_dispatch"]["inputs"]["start"]["description"]
+if " ".join(got.split()) != want: bad.append("the start description is %r" % got)
+byid = {s.get("id"): s for s in steps if s.get("id")}
+want_name = "mint the App token that pushes the release branch and opens the bump pull request"
+if byid.get("app-token", {}).get("name") != want_name:
+    bad.append("the app-token step is named %r" % byid.get("app-token", {}).get("name"))
+clean = next(s for s in steps if "delete the CI tags" in (s.get("name") or ""))["run"]
+if ".head_sha" not in clean or "display_title" in clean or "ltrimstr(\"Promote \")" in clean:
+    bad.append("the cleanup step does not read .head_sha alone for the runs in flight")
+if re.search(r"\(read from its run name\)", text): bad.append("a comment still says (read from its run name)")
+if re.search(r"^\s*trap\b", text, re.M) or "docker debug" in text or "not run: README docker debug" in text:
+    bad.append("promote.yml still has a trap or docker debug")
+bump = next(s for s in steps if "bumps develop's VERSION" in (s.get("name") or ""))
+if "VERSION" in bump["env"] or bump["env"].get("RELEASED") != "${{ steps.plan.outputs.version }}":
+    bad.append("the bump step env is %r, wanted RELEASED and no VERSION" % sorted(bump["env"]))
+if "$VERSION" in bump["run"] or "${VERSION}" in bump["run"] or "from ${RELEASED} to ${next}" not in bump["run"]:
+    bad.append("the bump step still reads VERSION or lost 'from <old> to <next>'")
+for s in steps + psteps:
+    r = s.get("run") or ""
+    if re.search(r"set\s+-\S*x|set\s+-o\s+xtrace|xtrace", r): bad.append("step %r traces (set -x)" % s.get("name"))
+    for line in r.splitlines():
+        if re.search(r"\becho\b|\bprintf\b", line) and re.search(r"GH_TOKEN|steps\.app-token|\.outputs\.token", line):
+            bad.append("step %r prints a token: %s" % (s.get("name"), line.strip()))
+    for k, v in (s.get("env") or {}).items():
+        if "steps.app-token.outputs.token" in str(v) and k != "GH_TOKEN":
+            bad.append("step %r puts the App token in %s" % (s.get("name"), k))
+if any("--remove-identity" in (s.get("run") or "") for s in steps):
+    bad.append("the job promote has the identity removal step: it is the job personas'")
+rm = next((s for s in psteps if "--remove-identity" in (s.get("run") or "")), None)
+if rm is None: bad.append("the job personas has no identity removal step"); rm = {}
+if not str(rm.get("if", "")).replace("${{", "").strip().startswith("always()"):
+    bad.append("the identity removal step's if does not begin with always(): %r" % rm.get("if"))
+comments = sum(1 for l in text.splitlines() if l.strip().startswith("#"))
+if comments > 23: bad.append("%d comment-only lines, wanted at most 23" % comments)
+for c in ("the four acceptance suites", "release/vX.Y at the promoted commit",
+          "a rerun after the bump", "a rerun finds what"):
+    if c in text: bad.append("a deleted comment is still there: %s" % c)
+if text.startswith("name: Promote\n\n# Promotion of the develop"): bad.append("the intro comment is still there")
+print("\n".join(bad)); sys.exit(1 if bad else 0)
+PY
+then ok "promote.yml: no timeout-minutes or run-name, head_sha, no trap, RELEASED, exact words, no token leak"
+else bad "promote.yml: $(tr '\n' '|' < "$work/promote-yml.out")"; fi
 echo "pass=$pass fail=$failn"
 [ "$failn" = 0 ]

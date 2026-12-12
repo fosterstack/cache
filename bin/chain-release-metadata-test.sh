@@ -314,16 +314,14 @@ check("and the command run as plain `bash SCRIPT ARGS` (GitHub's default job tim
 n4, n7 = REQS["REQ-CHAIN-004"]["notes"], REQS["REQ-CHAIN-007"]["notes"]
 check("Every command run under Witness is plain `bash SCRIPT ARGS`; GitHub's default job time limit bounds a hung command" in n4 and "timeout -k 20 540" not in n4 and "timeout 540" not in n4
       and "with the command run as plain `bash SCRIPT ARGS` inside it" in n7 and "timeout -k 20 540" not in n7 and "timeout 540" not in n7
-      and "Release has six such steps (release-verify, release-apks, release-publish, release-sign, release-assets, release-postverify)" in n7 and "Release has five such steps" not in n7,
-      "text: the REQ-CHAIN-004 and REQ-CHAIN-007 notes say plain bash SCRIPT ARGS, no timeout 540, and six Release steps (E item B)")
+      and "Release has five such steps (release-verify, release-apks, release-publish, release-sign, release-assets)" in n7 and "Release has six such steps" not in n7,
+      "text: the REQ-CHAIN-004 and REQ-CHAIN-007 notes say plain bash SCRIPT ARGS, no timeout 540, and five Release steps (E item B)")
 t1 = ac("REQ-CHAIN-007", 1)["then"]
 check("nothing else in a step except an `env` block of exactly the credential names AC2 gives" in t1,
       "text: REQ-CHAIN-007-AC1 says the witnessed steps carry only an env block of the credentials AC2 names")
 check("the release notes are posted here only from the notes carried in the generated patch tag's message (REQ-REL-009-AC8; the changelog is the patch-notes job's)" in t7 and "release notes are not posted here" not in t7,
       "text: REQ-CHAIN-007-AC9 agrees with REQ-REL-009-AC8 "
       "(the notes are posted by release-assets from the generated tag's message)")
-check("release-files.sha256 with its bundle and the four metadata files (AC19), Sign's provenance (provenance.json, provenance.rekor.json, provenance.bundle.json, as named files of the release) and the Witness records of Build, Rebuild and Check to the release" in t7,
-      "text: REQ-CHAIN-007-AC9 attaches Sign's three provenance files")
 # ---- REQ-CHAIN-007-AC21: checksums writes dist/checksums.txt from the four archives Build recorded
 ARCS = (("archive-fips-linux-amd64", "fscache-fips_0.3.0_linux_amd64.tar.gz"), ("archive-fips-linux-arm64", "fscache-fips_0.3.0_linux_arm64.tar.gz"),
         ("archive-linux-amd64", "fscache_0.3.0_linux_amd64.tar.gz"), ("archive-linux-arm64", "fscache_0.3.0_linux_arm64.tar.gz"))
@@ -367,32 +365,51 @@ t21 = ac("REQ-CHAIN-007", 21)["then"]
 check("bind-archives" not in t21 and "bin/release-metadata.py checksums" in t21 and "no test creates the file it signs" in t21,
       "text: REQ-CHAIN-007-AC21 names only the checksums command (it makes the archive check itself) and says no test creates the signed file")
 # the texts, comments and the reason say what the scripts do
-t6, t10 = ac("REQ-CHAIN-007", 6)["then"], ac("REQ-CHAIN-007", 10)["then"]
-check("--rebuild-dir" not in t6 and "compares Build's and Rebuild's" not in t6 and "release-sign-apks.sh --build-dir B` with the key reference from RELEASE_KMS_KEY_REF" in t6 and "--key K" not in t6 and "release-compare.sh" in t6,
-      "text: REQ-CHAIN-007-AC6 runs release-sign-apks.sh with --build-dir and the key reference from RELEASE_KMS_KEY_REF; the comparison is release-compare.sh's")
-check("release-sign: bash, cosign, crane, git, jq, python3, sha256sum and trap;" in t10, "text: REQ-CHAIN-007-AC10 lists bash, cosign, crane, git, sha256sum and trap among release-sign's tools")
-b7 = ac("REQ-BUILDAPK-001", 7)["then"]
-check("Build and Rebuild apk" not in b7 and "PROPOSED" not in b7 and "counterpart in Rebuild" not in b7 and "same control AND data sections" not in b7 and "--rebuild-dir" in b7 and "unknown argument" in b7 and "release-compare.sh" in b7,
-      "text: REQ-BUILDAPK-001-AC7 signs Build's apks only; a --rebuild-dir is an unknown argument; the comparison is release-compare.sh's")
+t10 = ac("REQ-CHAIN-007", 10)["then"]
+seg = lambda n: t10.split(n + ": ")[1].split(";")[0] if (n + ": ") in t10 else ""
+release_sign_tools = ("bash", "cosign", "crane", "skopeo", "git", "jq", "python3", "sha256sum", "trap")
+check(all(w in seg("release-sign") for w in release_sign_tools)
+      and all(w in seg("release-publish") for w in ("crane", "skopeo")) and "sha256sum" not in seg("release-publish"),
+      "text: REQ-CHAIN-007-AC10 lists crane and skopeo for release-sign, and crane and skopeo without sha256sum "
+      "for release-publish")
 CS = {r["path"]: r for r in json.load(open(os.path.join(BIN, "..", ".github", "policy", "chain-scripts.json")))["scripts"]}
-check("Build/Rebuild comparison" not in CS["bin/release-apks.sh"]["reason"] and "release-compare" in CS["bin/release-apks.sh"]["reason"],
-      "text: chain-scripts.json's release-apks reason does not claim the Build/Rebuild comparison and names release-compare.sh")
 check("--rebuild-dir" not in open(os.path.join(BIN, "melange-apko-lib.sh")).read(), "text: melange-apko-lib.sh no longer shows release-sign-apks.sh with --rebuild-dir")
 check("TODO (PR 2" not in open(os.path.join(BIN, "release-verify.sh")).read(), "text: release-verify.sh has no TODO for the rc tag grammar it already accepts")
 check("docs/apk-signing-key.md" not in open(os.path.join(BIN, "..", "build", "keys", "release.rsa.pub")).read(), "text: release.rsa.pub does not point at a document that does not exist")
-# ---- the policy file of Sign's release step (G1, G2): release-signatures.sh makes policy.json itself, because a stage file's run lines cannot read GITHUB_REF_NAME ----------
+# ---- the policy file of Sign's release step (G1, G2): release-signatures.sh makes policy.json itself ----------
 POLICY_MAKE = ('python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json '
-               '--tag "$GITHUB_REF_NAME" --out policy.json')
-SIGS = [l.strip() for l in open(os.path.join(BIN, "release-signatures.sh")).read().split("\n") if l.strip() and not l.strip().startswith("#")]
+               '--tag "$RELEASE_TAG" --ref "$GITHUB_REF" --out policy.json')
+def logical_lines(name):
+    """The script's commands: a command wrapped with a trailing backslash is one line; comments are left out."""
+    out, cur = [], ""
+    for l in open(os.path.join(BIN, name)).read().split("\n"):
+        l = l.strip()
+        if not cur and (not l or l.startswith("#")):
+            continue
+        cur = (cur + " " + l[:-1].strip()).strip() if l.endswith("\\") else (cur + " " + l).strip()
+        if not l.endswith("\\"):
+            out.append(cur)
+            cur = ""
+    return out
+SIGS = logical_lines("release-signatures.sh")
 def line_of(part): return next((i for i, l in enumerate(SIGS) if part in l), None)
-check(SIGS.count(POLICY_MAKE) == 1 and sum("policy make" in l for l in SIGS) == 1,
-      "G1 release-signatures.sh runs exactly once, as one whole line, the policy make command of release-verify.sh (no `|| true`, no other spelling)")
+check(SIGS.count(POLICY_MAKE) == 1 and sum("policy make" in l for l in SIGS) == 1
+      and logical_lines("release-verify.sh").count(POLICY_MAKE) == 1,
+      "G1 release-signatures.sh runs exactly once, as one whole command, the policy make command of release-verify.sh "
+      "(no `|| true`, no other spelling)")
 at_key, at_make, at_sign = line_of("chain-verify.py key-ref-check"), line_of("policy make"), line_of("sign_file ")
 check(None not in (at_key, at_make, at_sign) and at_key < at_make < at_sign,
       "G1 the policy make line comes after the key-reference check and before anything is signed", str((at_key, at_make, at_sign)))
 row = CS["bin/release-signatures.sh"]
 check(row["tools"] == ["bash", "git", "jq", "python3", "sha256sum", "trap"] and row["runs"] == ["bin/chain-verify.py", "bin/release-metadata.py", "bin/vendor-provenance.py", "bin/vex-forms.py", "bin/apk-tool.py", "bin/with-aws-token.sh"],
       "G2 the chain-scripts.json row of release-signatures.sh keeps its tools and runs (chain-verify.py is already in runs): only the script changes", "%s %s" % (row["tools"], row["runs"]))
+# apko-lock-check.py starts its helper by the literal path callers use from the repository root; its policy row says so
+ALC = CS["bin/apko-lock-check.py"]; alc_src = open(os.path.join(BIN, "apko-lock-check.py")).read()
+check("bin/oci-digest.py" in ALC["runs"] and all(r in alc_src for r in ALC["runs"]),
+      "G2 the chain-scripts.json row of apko-lock-check.py lists in runs the helper its source calls by that path",
+      str(ALC["runs"]))
+check('"bin/oci-digest.py"' in alc_src and "__file__" not in alc_src,
+      "G2 apko-lock-check.py names oci-digest.py by the literal bin/oci-digest.py, with no path built from __file__")
 print("pass=%d fail=%d" % (passn, failn))
 sys.exit(1 if failn else 0)
 PY

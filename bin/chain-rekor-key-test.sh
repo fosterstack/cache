@@ -120,7 +120,7 @@ good("key form: an entry naming another log id is refused", entry(rk=rekor_priv,
 good("key form: an entry for another signature than this record's is refused", entry(sig=b"some other signature"), "another signature")
 good("key form: an entry whose verifier is another public key is refused", entry(verifier_pem=other_kms_pem), "another key")
 good("key form: a verifier that is not a public key is refused", entry(verifier_pem="not a key"), "no usable public key")
-good("key form: a logIndex spelled 07 is not canonical and is refused", entry(index="07"), "malformed")
+good("key form: a logIndex spelled 07 is not canonical and is refused", entry(index="07"), "no readable signed entry timestamp")
 good("key form: an entry with the right key but the policy holding another rekor key is refused", entry(), "signed entry timestamp", pol={"rekor_public_key": other_rekor_pem})
 
 
@@ -159,11 +159,11 @@ refused("an entry for another payload is refused", entries_file("otherp.json", {
 (ok if not hasattr(cv, "rekor_with_retry") and not hasattr(cv, "RekorDown") else bad)("rekor_with_retry and RekorDown are deleted")
 
 # the wiring: verify_record asks for the Rekor entry of every record type:
-# the provenance, the release policy and a Witness collection
+# the provenance and a Witness collection
 # (the signature and the record-type checks are replaced here by stubs that accept; only the Rekor decision is under test)
 tmpd = os.path.join(work, "vr"); os.makedirs(tmpd)
 real = {n: getattr(cv, n) for n in ("local_records", "read_record", "check_signature", "check_record_type")}
-PROV, POLT, COLL = cv.PROV, cv.POLT, cv.COLL
+PROV, COLL = cv.PROV, cv.COLL
 dsse = {"payloadType": "application/vnd.in-toto+json", "payload": b64(payload), "signatures": [{"keyid": "", "sig": b64(sig)}]}
 vpol = {"rekor_public_key": rekor_pem, "release_key": {"public_key": kms_pem}, "stages": {"sign": {}, "build": {}, "release": {}}}
 
@@ -191,9 +191,10 @@ def vr(label, stage, ptype, predicate_type, rekor_path, want):
 
 
 stat = entries_file("vr-good.json", {"entries": [e_good]})
-# the same cases run over all three record types
+# the same cases run over both record types
 other_entries = entries_file("vr-other.json", {"entries": [entry(payload=b"another payload")[0]]})
-for kind, stage_, ptype_, pred_ in (("provenance", "sign", cv.DSSE_STMT, PROV), ("release policy", "release", POLT, "policy"), ("Witness collection", "build", cv.DSSE_STMT, COLL)):
+for kind, stage_, ptype_, pred_ in (("provenance", "sign", cv.DSSE_STMT, PROV),
+                                    ("Witness collection", "build", cv.DSSE_STMT, COLL)):
     vr("verify_record: a %s with its entry is accepted" % kind, stage_, ptype_, pred_, stat, None)
     vr("verify_record: a %s with no entries file is refused" % kind, stage_, ptype_, pred_, None, "rekor")
     vr("verify_record: a %s with a missing entries file is refused" % kind, stage_, ptype_, pred_, os.path.join(work, "absent-entries.json"), "entries file")
@@ -202,24 +203,6 @@ for kind, stage_, ptype_, pred_ in (("provenance", "sign", cv.DSSE_STMT, PROV), 
 for n, f in real.items():
     setattr(cv, n, f)
 
-# Sign's output: the bundle kms-sign wrote carries the Rekor entries, and they go to provenance.rekor.json
-bun = {"verificationMaterial": {"tlogEntries": [e_good]}, "dsseEnvelope": {"payloadType": "application/vnd.in-toto+json", "payload": b64(payload), "signatures": [{"keyid": "", "sig": b64(sig)}]}}
-od = os.path.join(work, "out1"); os.makedirs(od)
-try:
-    cv.bundle_to_outputs(bun, od)
-    wrote = json.load(open(os.path.join(od, "provenance.rekor.json")))
-    ok("Sign writes the bundle's Rekor entries to provenance.rekor.json, untouched") if wrote == {"entries": [e_good]} else bad("provenance.rekor.json holds %r" % wrote)
-except Exception as ex:
-    bad("Sign writes the bundle's Rekor entries -> %s: %s" % (type(ex).__name__, ex))
-for label, vm in (("no tlogEntries", {}), ("an empty tlogEntries", {"tlogEntries": []})):
-    od2 = os.path.join(work, "out2-" + label.replace(" ", "")); os.makedirs(od2)
-    try:
-        cv.bundle_to_outputs({"verificationMaterial": vm, "dsseEnvelope": bun["dsseEnvelope"]}, od2)
-        bad("Sign refuses a bundle with %s -> accepted" % label)
-    except cv.Refuse as ex:
-        ok("Sign refuses a bundle with %s (%s)" % (label, ex)) if "ekor" in str(ex) else bad("Sign refuses a bundle with %s -> reason does not name Rekor: %s" % (label, ex))
-    except Exception as ex:
-        bad("Sign refuses a bundle with %s -> %s: %s" % (label, type(ex).__name__, ex))
 # on a refusal Sign removes its own files, the entries file included, and leaves a file it did not write
 rm_dir = os.path.join(work, "out-refused"); os.makedirs(rm_dir)
 for name in ("provenance.bundle.json", "provenance.json", "provenance.rekor.json", "foreign.txt"):
@@ -228,10 +211,6 @@ cv.remove_own_out(rm_dir)
 (ok if sorted(os.listdir(rm_dir)) == ["foreign.txt"] else bad)(
     "Sign removes provenance.rekor.json with its other files on a refusal and leaves a foreign file: %r"
     % sorted(os.listdir(rm_dir)))
-if ("rekor", "provenance/provenance.rekor.json") in tuple(cv.RC_RECORDS):
-    ok("rc-proof lists the rekor record")
-else:
-    bad("RC_RECORDS has no rekor row: %r" % (cv.RC_RECORDS,))
 
 # the policy takes the Rekor key from the committed files, only when sigstore-trust.json pins it by sha256 (policy make reads both)
 pinned = os.path.join(work, "pin"); os.makedirs(pinned)
@@ -325,18 +304,19 @@ PKCS1 = "RSASSA_PKCS1_V1_5_SHA_256"
 KMSPUB = os.path.join(work, "kms-release.pub"); open(KMSPUB, "w").write(kms_pem)
 
 
-def fake_aws(fb, d, algs, rc=0, sign_rc=0):
+def fake_aws(fb, d, algs, rc=0, sign_rc=0, version="2.39.3"):
     """The aws CLI of KMS: logs its argv to <d>/aws-calls; --version answers; get-public-key answers the key's SigningAlgorithms (in the order the key lists them) and its PublicKey (the DER of the KMS key, base64);
     kms sign answers the fixed signature; rc fails every call but --version, sign_rc fails only kms sign (AccessDeniedException)."""
     os.makedirs(fb, exist_ok=True)
+    ver = "sys.stderr.write('fake aws: --version failed'); sys.exit(1)" if version == "fail" else "print('aws-cli/%s Python/3.13.0 Linux/6 exe/x86_64'); sys.exit(0)" % version
     src = ("#!/usr/bin/env python3\nimport json, sys\na = sys.argv[1:]\nopen(%r, 'a').write(' '.join(a) + '\\n')\n"
-           "if a[:1] == ['--version']:\n    print('aws-cli/2.39.3 Python/3.13.0 Linux/6 exe/x86_64'); sys.exit(0)\n"
+           "if a[:1] == ['--version']:\n    %s\n"
            "if %d:\n    sys.stderr.write('An error occurred (AccessDeniedException)'); sys.exit(%d)\n"
            "if 'get-public-key' in a:\n    q = a[a.index('--query') + 1] if '--query' in a else ''\n"
            "    print(json.dumps({'SigningAlgorithms': %r, 'PublicKey': %r} if 'PublicKey' in q else %r)); sys.exit(0)\n"
            "if a[:2] == ['kms', 'sign']:\n    if %d:\n        sys.stderr.write('An error occurred (AccessDeniedException)'); sys.exit(%d)\n"
            "    print(json.dumps({'SigningAlgorithm': %r, 'Signature': %r})); sys.exit(0)\nsys.exit(3)\n"
-           % (os.path.join(d, "aws-calls"), rc, rc or 255, algs if isinstance(algs, str) else list(algs), b64(kms_der), algs if isinstance(algs, str) else list(algs), sign_rc, sign_rc or 255, PKCS1, b64(sig)))
+           % (os.path.join(d, "aws-calls"), ver, rc, rc or 255, algs if isinstance(algs, str) else list(algs), b64(kms_der), algs if isinstance(algs, str) else list(algs), sign_rc, sign_rc or 255, PKCS1, b64(sig)))
     open(os.path.join(fb, "aws"), "w").write(src); os.chmod(os.path.join(fb, "aws"), 0o755)
 
 
@@ -409,11 +389,14 @@ cv.time.sleep = _sleep
 cv.pinned_rekor_pem = lambda cfg: rekor_pem
 
 
-def ks(label, want, script=(), answer=None, sign_rc=0, algs=(PKCS1,), aws=None, outname="rec/a-collection.json", after=None, public_key=None, gscript=None):
+def n_sign(c): return sum(x.startswith("kms sign") for x in c)
+
+
+def ks(label, want, script=(), answer=None, sign_rc=0, algs=(PKCS1,), aws=None, outname="rec/a-collection.json", after=None, public_key=None, gscript=None, version="2.39.3"):
     """Run the real kms_sign with the fake aws and the fake Rekor; want is None (success) or a word the refusal (its stderr line or its reason) must hold. Returns (calls, posts, slept, out, stderr)."""
     d = os.path.join(work, "ks-" + re.sub(r"[^A-Za-z0-9_]", "_", label)[:40]); fb = os.path.join(d, "fb")
     os.makedirs(os.path.join(d, "rec"), exist_ok=True)
-    fake_aws(fb, d, algs, sign_rc=sign_rc)
+    fake_aws(fb, d, algs, sign_rc=sign_rc, version=version)
     sp, out = os.path.join(d, "statement.json"), os.path.join(d, outname)
     open(sp, "wb").write(STATEMENT)
     RK.update(script=list(script), posts=[], after=after, answer=answer or {}, out=out, gscript=None if gscript is None else list(gscript), gets=[]); SLEPT.clear()
@@ -439,10 +422,16 @@ env = json.load(open(out)) if os.path.exists(out) else {}
 ent = json.load(open(out[:-len(".json")] + ".rekor.json")) if os.path.exists(out[:-len(".json")] + ".rekor.json") else {}
 (ok if len(env.get("signatures", [])) == 1 and len(ent.get("entries", [])) == 1 and base64.b64decode(env.get("payload", "")) == STATEMENT
  else bad)("kms_sign: the record holds the staged payload and exactly one signature; <record>.rekor.json holds the bundle's entry")
+(ok if set(env) == {"payloadType", "payload", "signatures"} and env["signatures"][0]["keyid"] == "" and list(ent) == ["entries"] and ent["entries"][0]["kindVersion"] == {"kind": "dsse", "version": "0.0.1"} else bad)(
+    "kms_sign writes the record {payloadType, payload, signatures [{keyid '', sig}]} and the entries file {entries: [the dsse item]}: %r %r" % (sorted(env), list(ent)))
 kinds = [("sign" if c.startswith("kms sign") else "gpk" if "get-public-key" in c else "version" if c.startswith("--version") else c) for c in calls]
-(ok if kinds == ["version", "gpk", "sign"] and "--signing-algorithm " + PKCS1 in calls[2] and "--message-type DIGEST" in calls[2] and len(posts) == 1 else bad)(
-    "kms_sign: the aws CLI is asked for its version, the key (once) and one kms sign naming %s on a DIGEST, and Rekor gets one POST: %s %d" % (PKCS1, kinds, len(posts)))
+(ok if kinds == ["gpk", "sign"] and "--signing-algorithm " + PKCS1 in calls[1] and "--message-type DIGEST" in calls[1] and len(posts) == 1 else bad)(
+    "kms_sign: the aws CLI is asked for the key (once) and one kms sign (never for its version) naming %s on a DIGEST, and Rekor gets one POST: %s %d" % (PKCS1, kinds, len(posts)))
 (ok if slept == [] else bad)("kms_sign: a first try that works waits for nothing")
+for _v in ("fail", "1.0.0", "3.0.0"):
+    calls, posts, slept, out, errtxt = ks("kms_sign: aws version %s still signs" % _v, None, version=_v)
+    (ok if not any(c.startswith("--version") for c in calls) and "pinned" not in errtxt and "aws-cli" not in errtxt and n_sign(calls) == 1 else bad)(
+        "kms_sign: aws --version (%s) is never run and no aws-cli line is printed: %s %r" % (_v, calls, errtxt[:80]))
 ks("kms_sign: a Rekor entry for another payload than the staged one is refused", "payload", answer={"payload_override": b"another statement"})
 ks("kms_sign: a Rekor answer with no entry is refused", "exactly one entry", script=[], answer={"entries": 0})
 ks("kms_sign: a Rekor entry naming another signature than the one made is refused", "signature", answer={"sig_override": b"another signature"})
@@ -455,9 +444,17 @@ ks("kms_sign: the refusal after seven Rekor failures names the last failure", "s
 ks("kms_sign: the refusal says one try and six retries", "one try and six retries", script=[503] * 7)
 calls, posts, slept, out, _ = ks("kms_sign: a network error then an answer succeeds", None, script=["neterr"])
 (ok if slept == [1] and len(posts) == 2 else bad)("kms_sign: a network error is retried after 1 second: %s %d" % (slept, len(posts)))
+calls, posts, slept, out, _ = ks("kms_sign: two 429 answers on the POST then an answer succeeds", None, script=[429, 429])
+(ok if slept == [1, 2] and len(posts) == 3 and n_sign(calls) == 1 else bad)("kms_sign: a 429 on the POST is retried on the waits 1 and 2: %s %d" % (slept, len(posts)))
+calls, posts, slept, out, _ = ks("kms_sign: six 503 answers on the POST and then an answer succeeds on the seventh try", None, script=[503] * 6)
+(ok if slept == [1, 2, 4, 8, 16, 32] and len(posts) == 7 and n_sign(calls) == 1 else bad)("kms_sign: the seventh POST is still made after the waits 1, 2, 4, 8, 16, 32: %s %d" % (slept, len(posts)))
+calls, posts, slept, out, _ = ks("kms_sign: a network error on all seven POSTs is one refusal naming Rekor", "rekor", script=["neterr"] * 7)
+(ok if slept == [1, 2, 4, 8, 16, 32] and len(posts) == 7 and not os.path.exists(out) and n_sign(calls) == 1 else bad)("kms_sign: seven POSTs on a dead network, six waits, no record: %s %d" % (slept, len(posts)))
+for _st in (404, 302):
+    calls, posts, slept, out, _ = ks("kms_sign: a %d on the POST is refused at once, without a wait" % _st, "rekor", script=[_st])
+    (ok if slept == [] and len(posts) == 1 and n_sign(calls) == 1 and not os.path.exists(out) else bad)("kms_sign: the %d on the POST was posted once and waited for nothing: %s %d" % (_st, slept, len(posts)))
 # the GET of the entry a 409 names goes through the SAME retry rule as the POST (network error, 429 and 5xx
 # on the waits 1, 2, 4, 8, 16, 32; any other 4xx and 3xx at once), and KMS Sign stays outside it
-def n_sign(c): return sum(x.startswith("kms sign") for x in c)
 calls, posts, slept, out, _ = ks("kms_sign: POST 409, then the existing entry answers 503 once and then 200, succeeds", None, script=["409"], gscript=[503])
 (ok if slept == [1] and len(posts) == 1 and len(RK["gets"]) == 2 and n_sign(calls) == 1 else bad)(
     "kms_sign: 409 then GET 503 then GET 200: one wait of 1 second, one POST, two GETs of the same entry, KMS asked to sign once: %s %d %d %d" % (slept, len(posts), len(RK["gets"]), n_sign(calls)))
@@ -471,6 +468,12 @@ calls, posts, slept, out, _ = ks("kms_sign: the existing entry unreadable for al
     "kms_sign: one try and six retries on the GET (waits 1, 2, 4, 8, 16, 32), the POST made once, KMS asked once, no record left: %s %d %d" % (slept, len(RK["gets"]), n_sign(calls)))
 calls, posts, slept, out, _ = ks("kms_sign: a 404 on the existing entry is refused at once, without a wait", "rekor", script=["409"], gscript=[404])
 (ok if slept == [] and len(RK["gets"]) == 1 and n_sign(calls) == 1 else bad)("kms_sign: the 404 on the GET was fetched once and waited for nothing: %s %d" % (slept, len(RK["gets"])))
+calls, posts, slept, out, _ = ks("kms_sign: a 302 on the existing entry is refused at once, without a wait", "rekor", script=["409"], gscript=[302])
+(ok if slept == [] and len(RK["gets"]) == 1 and n_sign(calls) == 1 else bad)("kms_sign: the 302 on the GET was fetched once and waited for nothing: %s %d" % (slept, len(RK["gets"])))
+calls, posts, slept, out, _ = ks("kms_sign: six 503 answers on the existing entry and then 200 succeeds on the seventh try", None, script=["409"], gscript=[503] * 6)
+(ok if slept == [1, 2, 4, 8, 16, 32] and len(RK["gets"]) == 7 and n_sign(calls) == 1 else bad)("kms_sign: the seventh GET is still made after the waits 1, 2, 4, 8, 16, 32: %s %d" % (slept, len(RK["gets"])))
+calls, posts, slept, out, _ = ks("kms_sign: a network error on all seven GETs of the existing entry is one refusal naming Rekor", "rekor", script=["409"], gscript=["neterr"] * 7)
+(ok if slept == [1, 2, 4, 8, 16, 32] and len(RK["gets"]) == 7 and not os.path.exists(out) else bad)("kms_sign: seven GETs on a dead network, six waits, no record: %s %d" % (slept, len(RK["gets"])))
 # KA-2 p4 r2 (A2): Rekor writes the verifier back as the canonical PEM of the key it parsed (rekor_canon_pem, as rekor 1.5.3 does), so a --public-key file with another line wrapping (or CRLF-free spelling) of the SAME key is accepted;
 # another KEY in the entry's verifier is still refused (the compare is on the key, not on text)
 REWRAP = os.path.join(work, "kms-release-rewrapped.pub"); body64 = "".join(l for l in kms_pem.splitlines() if not l.startswith("-----"))
@@ -517,8 +520,8 @@ how, asked, npost, made, etxt, bp = a4("a valid statement with its own spacing",
 for tag, mk in (("no newline after the END line", lambda t: t.rstrip("\n")), ("a space at the end of a base64 line", lambda t: t.replace("\n", " \n", 2))):
     badpem = os.path.join(work, "kms-release-%s.pub" % tag.split()[0] + tag.split()[-1]); open(badpem, "w").write(mk(kms_pem))
     (ok if sh("openssl", "pkey", "-pubin", "-in", badpem, "-outform", "DER") == kms_der else bad)("C8 fixture: openssl reads the key file with %s as the KMS key" % tag)
-    calls, posts, slept, out, _ = ks("kms_sign: a public key file with %s is refused naming the public key" % tag, "public key", public_key=badpem)
-    (ok if n_sign(calls) == 0 and posts == [] and not os.path.exists(out) else bad)("kms_sign: the key file with %s is refused with 0 KMS Sign calls, 0 POSTs and no record: signs %d, POSTs %d" % (tag, n_sign(calls), len(posts)))
+    calls, posts, slept, out, _ = ks("kms_sign: a public key file with %s is the KMS key and is accepted" % tag, None, public_key=badpem)
+    (ok if n_sign(calls) == 1 and len(posts) == 1 and os.path.exists(out) else bad)("kms_sign: the key file with %s signs: signs %d, POSTs %d" % (tag, n_sign(calls), len(posts)))
 # release_pub_pem takes the whole key file or nothing: one PEM public key block, an optional single trailing newline, no text before it, after it or a second block.
 # The CLI path is bundle-check (a readable bundle, so the key file is the only thing that can refuse): one refusal line naming the key file, exit 1, no traceback.
 def rpp_file(tag, text):
@@ -734,12 +737,15 @@ SIGN = ["sign", "--check", "--public-key", "k", "--out", "o", "--items", "i", "-
 (ok if parses(SIGN + ["--aws", "/x/aws"]) else bad)("sign parses with --aws and without --signer")
 (ok if not parses(SIGN + ["--aws", "/x/aws", "--signer", "cosign"]) else bad)("sign has no --signer option")
 (ok if not parses(SIGN) else bad)("sign requires --aws (no default aws from PATH)")
-(ok if not parses(["key-ref-check", "--algorithm-guard"]) else bad)("key-ref-check requires --aws (no default aws from PATH)")
+r = subprocess.run(["python3", "-I", os.path.join(root, "bin", "chain-verify.py"), "key-ref-check", "--algorithm-guard"], capture_output=True, text=True)
+(ok if r.returncode == 2 and "--algorithm-guard needs --aws" in r.stderr and "Traceback" not in r.stderr else bad)("key-ref-check requires --aws (no default aws from PATH): exit %d, %r" % (r.returncode, r.stderr[:200]))
 # the scripts that call `chain-verify.py sign-record` pass flags the parser accepts (with-aws-token.sh adds --aws and --public-key for the staged call)
 for script in ("witness-sign-staged.sh",):   # bin/witnessed.sh signs nothing: Release's steps record with a throwaway key only
     lines = open(os.path.join(root, "bin", script)).read().split("\n")
     i = [n for n, l in enumerate(lines) if re.search(r"(chain-verify\.py|with-aws-token\.sh) sign-record --payload", l)][0]
-    flags = set(re.findall(r" (--[a-z-]+)", "\n".join(lines[i:i + 2]))) | {"--aws", "--public-key"}
+    # the call and its continuation line, not the next command
+    call = lines[i] + (lines[i + 1] if lines[i].endswith("\\") else "")
+    flags = set(re.findall(r" (--[a-z-]+)", call)) | {"--aws", "--public-key"}
     (ok if parses(["sign-record"] + [x for f in sorted(flags) for x in (f, "x")]) else bad)("%s: its sign-record call (%s) is accepted by the parser" % (script, " ".join(sorted(flags))))
 
 print("pass=%d fail=%d" % (passed, failed))

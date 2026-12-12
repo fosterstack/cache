@@ -1,9 +1,10 @@
 # Deploying on Kubernetes
 
 This page gives you plain manifests: a Secret, a PersistentVolumeClaim, a
-Deployment and a Service. Copy the four blocks below into one file and run
-`kubectl apply -f` on it. We test them as written against each release image
-in a test cluster.
+Deployment and a Service. Copy the four blocks below into one file, replace
+`vX.Y.Z` in the Deployment with the version you run, and run `kubectl apply -f`
+on it. We test these manifests as written in a test cluster before every
+`vX.Y.0` release.
 
 ## Read this before you scale
 
@@ -24,7 +25,7 @@ cache and run slower. Nothing breaks. To move to a new version, see
 
 ## Sizing
 
-[Sizing](docker-deploy.md#sizing) gives the numbers as machines. The Deployment
+The [sizing table](docker-deploy.md#sizing) of the Docker guide gives the CPU, memory and disk to plan for. The Deployment
 below turns them into pod resources:
 
 ```yaml
@@ -69,6 +70,7 @@ sealed-secrets or external-secrets, and do not commit it.
 Size it from your cache cap plus about 20%: see [Sizing](docker-deploy.md#sizing).
 
 ```yaml
+---
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -85,6 +87,7 @@ spec:
 ## Deployment
 
 ```yaml
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -116,7 +119,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fscache
-          image: ghcr.io/fosterstack/cache:X.Y.Z
+          image: ghcr.io/fosterstack/cache:vX.Y.Z
           ports:
             - name: http
               containerPort: 8080
@@ -126,7 +129,7 @@ spec:
             - name: FSCACHE_MAX_BYTES
               value: "42949672960"   # 40 GiB, under the 50Gi PVC above
             # Credentials come from the fscache-auth Secret below. Both keys
-            # must be set or neither; the server refuses to start with one.
+            # must be set; the server refuses to start with one or neither.
             - name: FSCACHE_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -188,7 +191,7 @@ The server has no readiness signal for disk trouble, so a pod with a bad disk st
 
 ### Startup and reconcile
 
-After an unclean shutdown the server reconciles its stores before it serves. The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends, so the kubelet kills it about 30 seconds later, and the next start begins the reconcile from the beginning. The result is `CrashLoopBackOff`.
+After an unclean shutdown, the server first repairs its index against the cache files on disk (the reconcile), and only then serves. The port is open during that time, but `/healthz` does not answer. On a large store the reconcile can outlast the liveness probe above, which restarts the container after roughly 30 seconds. The server ignores SIGTERM until the reconcile ends, so the kubelet kills it about 30 seconds later, and the next start begins the reconcile from the beginning. The result is `CrashLoopBackOff`.
 
 Add a startup probe, which holds the other two probes off until it first succeeds:
 
@@ -226,6 +229,7 @@ The deployment uses no `privileged` mode, no host networking and no `hostPath`. 
 ## Service
 
 ```yaml
+---
 apiVersion: v1
 kind: Service
 metadata:
@@ -269,7 +273,7 @@ matters — Gradle appends the cache key directly to the URL.
 
 Gradle requires `isAllowInsecureProtocol = true` for any `http://` URL except the loopback address `127.0.0.1`, cluster-internal URLs included. Here the traffic stays inside the cluster network. If you want TLS on this hop anyway, see [TLS](#tls-in-front-or-in-the-server).
 
-**Give the runner the credentials too.** Without the same Secret in its environment, the server answers 401 and Gradle turns the remote cache off for that build (see [gradle.md](gradle.md#5-credentials-that-stop-working-on-monday)):
+**Give the runner the credentials too.** Without the same Secret in its environment, the server answers 401 and Gradle turns the remote cache off for that build (see the [Gradle guide](gradle.md#5-credentials-that-stop-working-on-monday)):
 
 ```yaml
 # In your runner pod spec / ARC RunnerScaleSet template
@@ -290,6 +294,14 @@ spec:
 ```
 
 Use `secretKeyRef` as shown. An `envFrom` shortcut would create variables named `username` and `password`, not the `FSCACHE_USERNAME` and `FSCACHE_PASSWORD` that `settings.gradle.kts` reads, and the server would answer 401.
+
+A pod can read a Secret only in its own namespace. If your runners run in a different namespace from the cache, create a Secret there with the same name, username and password. Replace `runners-ns` with your runners' namespace, and `gradle` and `CHANGE-ME` with the username and password in the server's Secret:
+
+```sh
+kubectl -n runners-ns create secret generic fscache-auth --from-literal=username='gradle' --from-literal=password='CHANGE-ME'
+```
+
+When you change the password, change it in both Secrets. Then restart the cache and your runners, because a pod reads these values only when it starts.
 
 ## Reaching it from outside the cluster
 
@@ -378,12 +390,13 @@ You can serve HTTPS in either of two ways.
 Put the certificate in a Secret of type `kubernetes.io/tls` and mount it read-only. Both files must be readable by the container's non-root user (UID 65532 in the manifest above). A Secret volume's default file mode is readable:
 
 ```sh
-kubectl -n fscache-ns create secret tls fscache-server-tls --cert=tls.crt --key=tls.key
+kubectl create secret tls fscache-server-tls --cert=tls.crt --key=tls.key
 ```
 
 This is the Deployment above with the TLS entries added: the two variables, `scheme: HTTPS` on both probes (and on a `startupProbe`, if you added one), and the Secret mounted beside the data volume. Apply it in place of the Deployment above:
 
 ```yaml
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -415,7 +428,7 @@ spec:
           type: RuntimeDefault
       containers:
         - name: fscache
-          image: ghcr.io/fosterstack/cache:X.Y.Z
+          image: ghcr.io/fosterstack/cache:vX.Y.Z
           ports:
             - name: http
               containerPort: 8080
@@ -429,7 +442,7 @@ spec:
             - name: FSCACHE_MAX_BYTES
               value: "42949672960"   # 40 GiB, under the 50Gi PVC above
             # Credentials come from the fscache-auth Secret below. Both keys
-            # must be set or neither; the server refuses to start with one.
+            # must be set; the server refuses to start with one or neither.
             - name: FSCACHE_USERNAME
               valueFrom:
                 secretKeyRef:
@@ -482,7 +495,7 @@ spec:
 
 The certificate must name the host your clients use (for in-cluster runners, the Service's DNS name, such as `fscache.fscache-ns.svc.cluster.local`). A certificate from a private CA must be trusted by the build's JVM. Clients then use an `https://` URL and no longer need `isAllowInsecureProtocol`.
 
-The files are read only at startup. To rotate the certificate, update the Secret and restart the pod (`kubectl -n fscache-ns rollout restart deploy/fscache`). The startup log line shows `tls` as `enabled` or `disabled`.
+The files are read only at startup. To rotate the certificate, update the Secret and restart the pod (`kubectl rollout restart deploy/fscache`). The startup log line shows `tls` as `enabled` or `disabled`.
 
 If clients cannot connect over TLS, check from the client side:
 `openssl s_client -connect HOST:PORT -alpn http/1.1` (shows the certificate
@@ -501,7 +514,7 @@ The four manifests reference each other by name, so apply them together as writt
 
 To check the image is the one we signed before it goes into a cluster, see [Verify a release](verify-release.md).
 
-To make your cluster require our signature at admission, start from this Kyverno policy (Kyverno is a policy engine for Kubernetes). Put the contents of `release.rsa.pub` in the key.
+To make your cluster require our signature at admission, start from this Kyverno policy (Kyverno is a policy engine for Kubernetes). Put the contents of [`release.rsa.pub`](verify-key.md) in the key.
 
 ```yaml
 apiVersion: kyverno.io/v1
@@ -525,7 +538,5 @@ spec:
             - entries:
                 - keys:
                     publicKeys: |-
-                      -----BEGIN PUBLIC KEY-----
                       (the contents of release.rsa.pub)
-                      -----END PUBLIC KEY-----
 ```

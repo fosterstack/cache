@@ -23,7 +23,7 @@ export VERIFY_ONE="${VERIFY_ONE:-docs/verify-release.md}"
 export INSTALL_DOC="${INSTALL_DOC:-docs/install.md}" OFFLINE_DOC="${OFFLINE_DOC:-docs/offline-install.md}" VEX_DOC="${VEX_DOC:-docs/using-our-vex.md}"
 export VERIFY_RELEASE_DOC="${VERIFY_RELEASE_DOC:-docs/verify-release.md}" VERIFY_CANNOT_RUN="${VERIFY_CANNOT_RUN:-docs/verify-release.cannot-run.json}"
 export MAVEN_SAMPLE="${MAVEN_SAMPLE:-bench/maven-sample/.mvn/maven-build-cache-config.xml}"
-export ACCEPTANCE="${ACCEPTANCE:-bin/acceptance-maven.sh}"   # the Maven suite, moved unchanged from acceptance.yml (REQ-CHAIN-006-AC5, Q7)
+export ACCEPTANCE="${ACCEPTANCE:-bin/acceptance-maven.sh}"   # the Maven suite, moved unchanged from the old acceptance workflow (REQ-CHAIN-006-AC5, Q7)
 
 check() {  # prints one "ok:"/"FAIL:" line per assertion; exit code = number of failures
 python3 - <<'PY'
@@ -172,7 +172,8 @@ ok(all(c in rel_cmds for c in cnr_cos), "%s: every cosign command of the cannot-
 # verify-key.md; no other such line; and the fenced text of each file is the text it had before the pointer (a hash), so no command changed.
 import hashlib
 POINTER = re.compile(r"\]\((?:\./|docs/)?verify-key\.md(#[^)]*)?\)")
-for var, steps, digest in (("INSTALL_DOC", 1, "8e8aa53ae04d171c"), ("OFFLINE_DOC", 1, "10ee8ad9fbdc02a5"), ("VEX_DOC", 1, "78465f536ebd9e2d")):
+for var, steps, digest in (("INSTALL_DOC", 1, "ca3623fb3e9bca4b"), ("OFFLINE_DOC", 1, "7a5105466080bc56"),
+                           ("VEX_DOC", 1, "5f631d643043a450")):
     path = os.environ[var]
     text = open(path).read()
     lines = text.split("\n")
@@ -237,7 +238,7 @@ full = re.search(r"(?ms)^### The full list\n(.*?)(?=^#{1,3} |\Z)", off)
 fl = full.group(1) if full else ""
 for f in ("release.rsa.pub", "release-key-root.pub", "release-key-manifest.json", "release-key-manifest.sig", "checksums.txt.bundle"):
     ok(f in fl, "the full list names %s" % f)
-ok(len(re.findall(r"(?m)^\s*cosign save --dir \S+ ghcr\.io/fosterstack/cache:X\.Y\.Z$", fl)) == 1 and len(re.findall(r"(?m)^\s*cosign save --dir \S+ ghcr\.io/fosterstack/cache:X\.Y\.Z-fips$", fl)) == 1,
+ok(len(re.findall(r"(?m)^\s*cosign save --dir \S+ ghcr\.io/fosterstack/cache:vX\.Y\.Z$", fl)) == 1 and len(re.findall(r"(?m)^\s*cosign save --dir \S+ ghcr\.io/fosterstack/cache:vX\.Y\.Z-fips$", fl)) == 1,
    "the full list has a cosign save --dir command for the production and for the -fips image")
 ok("digests.json" in fl and re.search(r'(?m)^\s*curl -fsSLO "\$\{BASE\}/digests\.json"$', fl) is not None, "the full list names digests.json and holds the fenced line curl -fsSLO \"${BASE}/digests.json\"")
 step3 = re.search(r"(?ms)^### 3\. Check the container image\n(.*?)(?=^#{1,3} |\Z)", gap)

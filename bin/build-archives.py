@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Build's Linux archives (REQ-PLAT-001): the four tar.gz files Release publishes, made from the melange repo's apks.
 
-  build-archives.py --melange-repo DIR --version V --out DIR      (V is the tag minus the leading v; SOURCE_DATE_EPOCH is read from the environment)
+  build-archives.py --melange-repo DIR --version V --out DIR
+      (V is the tag minus the leading v; SOURCE_DATE_EPOCH is read from the environment)
 
 DIR/x86_64/ and DIR/aarch64/ each hold the standard apk fscache-<ver>-r0.apk and the fips apk fscache-fips-<ver>-r0.apk
-(<ver> is V with -rc written _rc). For each variant and
-architecture the binary is read with `python3 bin/apk-tool.py cat APK usr/bin/fscache` and written to OUT under the archive names of the release:
+(<ver> is V with -rc written _rc). For each variant and architecture the binary is read with
+`python3 bin/apk-tool.py cat APK usr/bin/fscache` and written to OUT under the archive names of the release:
   fscache_<V>_linux_<amd64|arm64>.tar.gz       holds one file, fscache       (standard)
   fscache-fips_<V>_linux_<amd64|arm64>.tar.gz  holds one file, fscache-fips  (fips)
-Layout choice (deterministic): the archive holds only the binary, at the top level, mode 0755, uid/gid 0, no user/group name, mtime =
-SOURCE_DATE_EPOCH (0 if unset), ustar format; gzip level 9 with a zero timestamp and no file name. Same apks give the same bytes.
+Layout choice (deterministic): the archive holds only the binary, at the top level, mode 0755, uid/gid 0, no
+user/group name, mtime = SOURCE_DATE_EPOCH (0 if unset), ustar format; gzip level 9 with a zero timestamp and no
+file name. Same apks give the same bytes.
 """
 import argparse
 import gzip
@@ -21,8 +23,7 @@ import sys
 import tarfile
 
 ARCHES = (("x86_64", "amd64"), ("aarch64", "arm64"))
-VARIANTS = (("standard", "fscache"), ("fips", "fscache-fips"))
-# X.Y.Z, X.Y.Z-rcN, or the snapshot 0.0.0-rc.1
+# matches "0.3.0-rc1" and "0.0.0-rc.1"; refuses "0.3" and "v0.3.0"
 VERSION = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-rc[1-9][0-9]*)?|0\.0\.0-rc\.1")
 
 
@@ -65,10 +66,7 @@ def main(argv):
     p.add_argument("--melange-repo", required=True)
     p.add_argument("--version", required=True)
     p.add_argument("--out", required=True)
-    try:
-        args = p.parse_args(argv)
-    except SystemExit as e:
-        return 2 if e.code else 0
+    args = p.parse_args(argv)
     if not VERSION.fullmatch(args.version):
         refuse("version %r is not X.Y.Z, X.Y.Z-rcN or 0.0.0-rc.1" % args.version)
     # the apk spelling: 0.3.0-rc1 and 0.0.0-rc.1 are 0.3.0_rc1 and 0.0.0_rc1
@@ -77,7 +75,7 @@ def main(argv):
     if not sde.isdigit():
         refuse("SOURCE_DATE_EPOCH %r is not digits" % sde)
     os.makedirs(args.out, exist_ok=True)
-    for _variant, binary_name in VARIANTS:
+    for binary_name in ("fscache", "fscache-fips"):
         for arch, goarch in ARCHES:
             binary = read_binary(find_apk(args.melange_repo, arch, "%s-%s-r0.apk" % (binary_name, apk_version)))
             path = os.path.join(args.out, "%s_%s_linux_%s.tar.gz" % (binary_name, args.version, goarch))

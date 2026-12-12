@@ -17,7 +17,7 @@ import (
 func TestMethodLabelIsBounded(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
-	h := New(Config{Cache: newTestCache(t), Metrics: m, Registry: reg})
+	h := New(Config{AnonymousLevel: LevelReadWrite, Cache: newTestCache(t), Metrics: m, Registry: reg})
 
 	for i := 0; i < 500; i++ {
 		req := httptest.NewRequest("X"+strconv.Itoa(i), "/some/key", nil)

@@ -56,7 +56,7 @@ is ever stored.
 Replace `https://cache.example.com` with your server's URL, with no trailing
 slash: the extension adds its own `/`, so a trailing slash shows up as `//`.
 
-## 3. Credentials (if Basic Auth is enabled on your server)
+## 3. Credentials
 
 In `~/.m2/settings.xml` (or your CI system's equivalent), matching the
 `id` you chose above:
@@ -73,10 +73,10 @@ In `~/.m2/settings.xml` (or your CI system's equivalent), matching the
 </settings>
 ```
 
-The `<server>` `id` must match the `<remote id="...">` from step 2. If
-your server has no login (`FSCACHE_USERNAME` and `FSCACHE_PASSWORD` unset, the
-default), skip this step. Use plain `http://` only on a network you trust,
-because the login is sent with every request.
+The `<server>` `id` must match the `<remote id="...">` from step 2. The
+username and password are the server's `FSCACHE_USERNAME` and
+`FSCACHE_PASSWORD`. Use plain `http://` only on a network you trust, because
+the login is sent with every request.
 
 Behind a company proxy? See [Gradle and Maven behind a company proxy](client-proxy.md).
 

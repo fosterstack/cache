@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Dependabot is lane work like any feature: its pull requests target develop (cache's default branch) and no
+# workflow handles them. So: dependabot-auto-merge.yml and dependabot-reviewer.yml are gone, with the screen script
+# only they used. The records sweep went with the old auditor (Dec 7 2026); .github/dependabot.yml keeps exactly its
+# five update entries, names no target-branch but develop and no longer claims a deleted workflow; no workflow file
+# names either deleted workflow. The reviewer program, its version script and its prompt are gone with them.
+set -uo pipefail
+cd "$(dirname "$0")/.."
+# the agent folder's name is split so this file does not refer to that folder (the layout check)
+ag=".github/ag""ent"
+pass=0; fail=0
+ok() { echo "ok:   $1"; pass=$((pass+1)); }
+no() { echo "FAIL: $1"; fail=$((fail+1)); }
+
+for f in .github/workflows/dependabot-auto-merge.yml .github/workflows/dependabot-reviewer.yml \
+    bin/dependabot-screen.sh bin/dependabot-reviewer.py bin/dependabot-reviewer-version.sh \
+    .github/policy/dependabot-reviewer-prompt.txt; do
+  if [ -e "$f" ]; then no "$f still exists"; else ok "$f is gone"; fi
+done
+
+names='dependabot-reviewer|dependabot-auto-merge'
+if grep -rIlE "$names" .github/workflows | grep . >/dev/null; then
+  no "a workflow file names $names: $(grep -rIlE "$names" .github/workflows | tr '\n' ' ')"
+else ok "no workflow file names $names"; fi
+
+if out=$(python3 - "$ag" <<'PY' 2>&1
+import sys, yaml
+text = open(".github/dependabot.yml").read()
+d = yaml.safe_load(text)
+bad = []
+got = sorted((u.get("package-ecosystem"), u.get("directory")) for u in d.get("updates", []))
+want = sorted([("github-actions", "/"), ("gomod", "/"), ("gomod", "/tools/requirements"),
+               ("gomod", "/tools/govulncheck")])
+if got != want:
+    bad.append("update entries are %s, want %s" % (got, want))
+for u in d.get("updates", []):
+    if u.get("target-branch", "develop") != "develop":
+        bad.append("%s %s targets %s, not develop" % (u.get("package-ecosystem"), u.get("directory"),
+                                                      u["target-branch"]))
+for l in text.splitlines():
+    if "dependabot-auto-merge" in l or "dependabot-reviewer" in l:
+        bad.append("a comment names a deleted workflow: " + l.strip())
+print("; ".join(bad) or "ok")
+sys.exit(1 if bad else 0)
+PY
+); then ok "dependabot.yml: the five update entries, target-branch only develop, no claim of a deleted workflow"
+else no "dependabot.yml: $out"; fi
+
+# the policy and record files no longer point at a deleted file
+if grep -q 'dependabot-reviewer\.yml' .github/policy/chain-scripts.json; then
+  no "chain-scripts.json still lists .github/workflows/dependabot-reviewer.yml"
+else ok "chain-scripts.json does not list the deleted workflow"; fi
+for f in requirements/requirements.yaml docs/quality/traceability.md; do
+  if grep -E '^[[:space:]]*(source:|\*Introduced.*source:)' "$f" \
+      | grep -E 'dependabot-(auto-merge|reviewer)\.yml' >/dev/null; then
+    no "$f names a deleted workflow as a requirement's source: retire the requirement as retired ones are"
+  else ok "$f names no deleted workflow as a source"; fi
+done
+lists="test-evidence/mappings.yaml bin/check-file-allowlist.sh"
+gone='dependabot-screen|dependabot-auto-merge\.yml|dependabot-reviewer\.yml'
+if grep -qE "$gone" $lists; then
+  no "a list still names a deleted file: $(grep -lE "$gone" $lists | tr '\n' ' ')"
+else ok "no list (mappings, allowlist) names a deleted file"
+fi
+
+echo "----"
+echo "dependabot-gone: ${pass} passed, ${fail} failed"
+[ "$fail" -eq 0 ]

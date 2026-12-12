@@ -39,5 +39,201 @@ unmapped:
     reason: "the pin-wiring judge (.github/agent/tests/pin-wiring-test.sh) that held it was deleted by the release audit ruling of Nov 12; no check holds this criterion now"
   - ac: REQ-REL-013-AC4
     reason: "the pin-wiring judge (.github/agent/tests/pin-wiring-test.sh) that held it was deleted by the release audit ruling of Nov 12; no check holds this criterion now"
-  - ac: REQ-SUP-001-AC13
-    reason: "Pins are a markdown rule; reviewers and the release audit check them (docs/ratify/2026-11-19-pins-markdown-no-checker.md:5)."
+  - ac: REQ-REL-004-AC5
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-001-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-001-AC2
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-001-AC3
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-002-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-004-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-007-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC10
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC2
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC3
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC4
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC5
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC6
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC7
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC8
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-008-AC9
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-009-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-009-AC2
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-009-AC3
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-013-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-013-AC3
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-013-AC4
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-014-AC1
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-014-AC2
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-014-AC3
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-014-AC4
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-009-AC4
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-SCAN-013-AC2
+    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+  - ac: REQ-AUD-018-AC1
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-AUD-018-AC2
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-AUD-018-AC3
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-AUD-019-AC1
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-AUD-019-AC2
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-AUD-019-AC3
+    reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
+  - ac: REQ-VEND-001-AC16
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-VEND-001-AC17
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-VEND-001-AC18
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-VEND-001-AC19
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-VEND-001-AC20
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-VEND-001-AC21
+    reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
+  - ac: REQ-REL-004-AC12
+    reason: "left cache on Dec 7 2026: its subject, the daily rescan workflow, is deleted; the rule lives on in cache-internal's README, not in this repository"
+  - ac: REQ-REL-004-AC13
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-007-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-008-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-008-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-010-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-010-AC4
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC3
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC4
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC6
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC7
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC8
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-PROMOTE-001-AC9
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-001-AC7
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-002-AC4
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-004-AC11
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-005-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-005-AC5
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-005-AC6
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-004-AC14
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-004-AC16
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-004-AC19
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-006-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-006-AC8
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-006-AC10
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-006-AC13
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-006-AC14
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-007-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-007-AC3
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-007-AC11
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-007-AC13
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-007-AC18
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC5
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC15
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC24
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC25
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC26
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC27
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC28
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC29
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC31
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC34
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REFRESH-001-AC44
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-005-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CI-005-AC7
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC11
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC17
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-017-AC18
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-018-AC1
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-018-AC2
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-018-AC3
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-REL-004-AC11
+    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
+  - ac: REQ-CHAIN-005-AC3
+    reason: "the suite that held it (bin/chain-rebuild-test.sh) was deleted and the verifier has no rebuild-compare; no check holds this criterion now"
+  - ac: REQ-CHAIN-004-AC15
+    reason: "the suite that held it (bin/chain-snapshot-test.sh) was deleted; no check holds this criterion now"
+  - ac: REQ-REL-018-AC10
+    reason: "no test declares it: the hotfix start suite no longer reads the jobs verify and merge; no check holds this criterion now"

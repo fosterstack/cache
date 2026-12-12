@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # The harness the build and image tests share: build-apk-test.sh, build-baselayout-apk-test.sh, build-helpers-test.sh,
-# assemble-image-test.sh and refresh-inputs-test.sh source it and then run their own cases.
+# assemble-image-test.sh and refresh-test.sh source it and then run their own cases.
 #
 # The suites run offline. The tools the scripts call are stubs first on PATH that record their arguments in $CALLS, so a
 # case can assert the flags and the order of the calls without network, docker, sudo or a real melange.
@@ -18,8 +18,8 @@ t() { local ac=$1 d=$2; shift 2; if "$@" >"$work/out" 2>&1; then ok; else bad "$
 BA="$root/bin/build-apk.sh" AI="$root/bin/assemble-image.sh" LK="$root/bin/apko-lock.sh" AT="$root/bin/apk-tool.py"
 GR="$root/bin/gen-recipes.py" GS="$root/bin/go-module-sbom.py" IT="$root/bin/install-build-tools.sh"
 OD="$root/bin/oci-digest.py" NP="$root/bin/net-probe.py"
-RS="$root/bin/release-sign-apks.sh" SP="$root/bin/sealed-proof.sh" LP="$root/bin/lock-proof.sh" RF="$root/bin/refresh-inputs.sh"
-WF="$root/.github/workflows/go-freshness.yml"
+RS="$root/bin/release-sign-apks.sh" SP="$root/bin/sealed-proof.sh" LP="$root/bin/lock-proof.sh" RF="$root/.github/scripts/refresh.sh"
+WF="$root/.github/workflows/wolfi-refresh.yml"
 SDE=1789952380 ISO=2026-09-21T00:59:40Z
 CALLS="$work/calls"; : >"$CALLS"
 fx="$work/fx"; stubs="$work/stubs"; stubs2="$work/stubs2"; mkdir -p "$stubs" "$stubs2"
@@ -409,7 +409,7 @@ mode, path = sys.argv[1], sys.argv[2]
 arg = sys.argv[3] if len(sys.argv) > 3 else ""
 root = os.environ.get("ROOT", ".")
 def text(): return open(path).read()
-def load(): return yaml.safe_load(open(path))
+def load(): return yaml.safe_load(re.sub(r"(?m)^(\s+[A-Za-z0-9_.-]+:\s+)(@FSCACHE_[A-Z_]+@)\s*$", r'\1"\2"', text()))   # the committed apko configs hold plain @FSCACHE_..@ label values, which are not YAML
 def pk(c): return [str(p) for p in (c.get("contents") or {}).get("packages", [])]
 def names(c): return {p.split("=")[0] for p in pk(c)}
 def pipe(d): return "\n".join(str(s.get("runs", "")) for s in d.get("pipeline", []))
@@ -539,13 +539,9 @@ elif mode == "dependabot":
 elif mode == "wf":
     d = load(); on = d.get(True) or d.get("on"); jobs = d["jobs"]; j = jobs[arg]; blob = json.dumps(j)
     if arg == "refresh":
-        assert "bin/refresh-inputs.sh refresh" in blob and "23 6 * * *" in str(j.get("if", "")), "daily job"
+        assert ".github/scripts/refresh.sh" in blob and "23 6 * * *" in [s["cron"] for s in on["schedule"]], "daily job"
         assert not re.search(r"pr merge|--admin|auto-merge|--auto|--no-verify|skip ci", blob, re.I)
         assert not re.search(r"git push[^\"]*\bmain\b", blob)
-    else:
-        assert "bin/refresh-inputs.sh fips-module" in blob
-        crons = [s["cron"] for s in on["schedule"] if s["cron"].split()[4] != "*"]
-        assert crons and any(c in str(j.get("if", "")) for c in crons), "weekly schedule"
     for st in j.get("steps", []):
         if "uses" in st: assert re.search(r"@[0-9a-f]{40}$", st["uses"]), "action not pinned by digest: " + st["uses"]
 elif mode == "doc-key":
@@ -664,7 +660,8 @@ exit $?; fi
 echo "ENV SDE=${SOURCE_DATE_EPOCH-unset}" >>"$CALLS"
 if [ -n "${STUB_LOCKED_CACHE:-}" ] && [ -n "${cachedir:-}" ]; then mkdir -p "$cachedir/x/y" && : >"$cachedir/x/y/f" && chmod 500 "$cachedir/x/y" "$cachedir/x"; fi   # a cache written by "root": the invoking user cannot remove it
 [ "$sub" = lock ] || [ "$sub" = build ] && { [ -f "$cfg" ] || { echo "stub apko: config $cfg not found from $PWD" >&2; exit 1; }; }
-if grep -Eq 'https?://' "$cfg" 2>/dev/null; then echo "stub apko: network is unreachable" >&2; exit 1; fi
+# a live address anywhere but in the image labels counts as a network attempt (annotations: url and source are web addresses, not repositories)
+if awk '/^annotations:/ {skip=1; next} skip && /^[^ #]/ {skip=0} !skip' "$cfg" 2>/dev/null | grep -Eq 'https?://'; then echo "stub apko: network is unreachable" >&2; exit 1; fi
 case $sub in
   lock) case "$cfg $out" in *host-tools*) s=${STUB_LOCK_HOST:-${STUB_LOCK_MEL:-}}; cp "$cfg" "$CALLS.hostcfg";; *melange*) s=${STUB_LOCK_MEL:-};; *fips*) s=${STUB_LOCK_FIPS:-};; *) s=${STUB_LOCK:-};; esac
         [ -n "$out" ] && [ -f "$s" ] || { echo "stub apko lock: nothing to write" >&2; exit 1; }; cp "$s" "$out";;
@@ -682,6 +679,8 @@ out= url=
 while [ $# -gt 0 ]; do case $1 in -o|--output|-[a-zA-Z]*o) out=$2; shift 2;; -*) shift;; *) url=$1; shift;; esac; done
 b=${url##*/}; rest=${url%/*}; a=${rest##*/}
 if [ "$b" = wolfi-signing.rsa.pub ] && [ -n "${STUB_LIVE_KEY:-}" ]; then src=$STUB_LIVE_KEY
+elif [ "$url" = "https://go.dev/dl/?mode=json&include=all" ]; then   # go.dev's list of releases
+  src=${STUB_GOLIST:-/nonexistent}; [ -f "$src" ] || { echo "stub curl: 22 $url" >&2; exit 22; }
 elif [ -n "${STUB_CURL_DIR:-}" ] && [ -f "$STUB_CURL_DIR/$a/$b" ]; then src=$STUB_CURL_DIR/$a/$b
 elif [ -n "${STUB_CURL_BOGUS:-}" ]; then [ -n "$out" ] && printf bogus >"$out" || printf bogus; exit 0
 else echo "stub curl: 22 $url" >&2; exit 22; fi

@@ -193,13 +193,5 @@ done
 # R3: bin/witnessed.sh (the Release helper) fetches no identity token any more: it names neither the fetch program nor the helper, nor the token endpoint
 n=$(grep -v '^[[:space:]]*#' "$root/bin/witnessed.sh" | grep -Ec "\b$STUBNAME\b|loopback-get|ACTIONS_ID_TOKEN_REQUEST_(URL|TOKEN)=|audience=" || true)
 if [ "$n" = 0 ]; then ok "bin/witnessed.sh fetches no token (no fetch program, no loopback helper, no token request)"; else bad "bin/witnessed.sh still fetches a token ($n lines)"; fi
-for f in chain-hostile-step.sh; do
-  n=$(grep -v '^[[:space:]]*#' "$root/bin/$f" | grep -c "\b$STUBNAME\b" || true)
-  lim=0
-  # the hostile step keeps one fixture string that spells a malicious step name
-  [ "$f" = chain-hostile-step.sh ] && lim=1
-  if [ "$n" -le "$lim" ]; then ok "bin/$f has no fetch program of its own ($n)"; else bad "bin/$f still names the fetch program $n time(s)"; fi
-  grep -q 'sh bin/loopback-get.sh ' "$root/bin/$f" && ok "bin/$f calls the helper" || bad "bin/$f does not call the helper"
-done
 echo "loopback-get: $pass passed, $failn failed"
 [ "$failn" = 0 ]

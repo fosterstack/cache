@@ -7,12 +7,12 @@
   },
   {
    "type": "https://witness.testifysec.com/attestation-collection/v0.1",
-   "claim": "what each Build, Rebuild, Check and Release step did and produced (apk, build, rapk, rebuild; scanners, acceptance, runtime: the scan, suite, FIPS and guide results for the exact candidate digests; release-verify to release-postverify: what Release verified, signed, published and attached), Build, Rebuild and Check records are made under a throwaway key and re-signed by Sign (stage-sign.yml) with the release key, signed with the KMS key and its Rekor entry is recorded beside each (the verify job's release-verify record is local and unsigned: it runs under the throwaway key), and the release job's own records, release-verify's included, are signed with the KMS key and their Rekor entries are recorded; the next stage verifies each, and a customer can read Release's own as extra evidence",
+   "claim": "what each Build and Release step did and produced (apk, build, scanners: the build of each chip's apks, of the images and archives, and the dated govulncheck scan; release-verify to release-assets: what Release verified, signed, published and attached). The Build records are made under a throwaway key in the build jobs and re-signed by the signing job with the release key, signed with the KMS key and its Rekor entry is recorded beside each; the release steps' own records are made under a throwaway key in the signing job and are extra evidence a customer can read, not signed again; the next stage verifies each Build record",
    "consumer": "release"
   },
   {
    "type": "urn:cosign:signature",
-   "claim": "a signature on the public images in both registries and on the release files (SBOMs, lock files, dependency evidence, checksums and the release policy), each with a Rekor entry, and the dry run's forged material signed to prove it is refused",
+   "claim": "a signature on the public images in both registries and on the release files (SBOMs, lock files, dependency evidence, checksums and the release policy), each with a Rekor entry",
    "consumer": "customer"
   },
   {
