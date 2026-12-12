@@ -237,8 +237,8 @@ jobs:
         with:
           name: images
           path: images
-      # ubuntu-24.04 image 20261129.29.1, its published list read 2026-12-12: Skopeo 1.13.3, no crane. skopeo 1.13.3 cannot
-      # copy the built index unchanged (it drops artifactType from the entries), so crane pushes the layouts.
+      # ubuntu-24.04 image 20261129.29.1, published list read 2026-12-12: Skopeo 1.13.3, no crane.
+      # skopeo 1.13.3 drops artifactType from the index's entries, so only crane pushes it unchanged.
       - name: the release images are the candidate, and are in the candidate registry by their digest
         env:
           REGISTRY_TOKEN: ${{ github.token }}

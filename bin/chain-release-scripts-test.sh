@@ -47,28 +47,7 @@ FAKES = {
  "skopeo": r'''#!/usr/bin/env bash
 echo "skopeo $*" >> "$LOG"
 cmd=$1; shift
-# the registry logins a push can use: the step's private REGISTRY_AUTH_FILE, or the DOCKER_CONFIG that cosign login filled (skopeo reads both)
-logged() { { [ -n "${REGISTRY_AUTH_FILE:-}" ] && grep -qs "login $1" "$REGISTRY_AUTH_FILE"; } || grep -qs "login $1" "${DOCKER_CONFIG:-$HOME/.docker}/config.json" || grep -qs "login $1" "$HOME/.config/containers/auth.json"; }
 case "$cmd" in
-  login) host=; stdin=0
-         while [ $# -gt 0 ]; do case "$1" in -u|--username) shift 2;; -u?*|--username=*) shift;; --password-stdin) stdin=1; shift;; -*) echo "skopeo: login flag $1 is not allowed here" >&2; exit 1;; *) host=$1; shift;; esac; done
-         [ "$stdin" = 1 ] && [ -n "$host" ] || { echo "skopeo: login needs a host and --password-stdin" >&2; exit 1; }
-         [ -n "$(cat)" ] || { echo "skopeo: empty password" >&2; exit 1; }
-         if [ -n "${REGISTRY_AUTH_FILE:-}" ]; then f=$REGISTRY_AUTH_FILE; else f="$HOME/.config/containers/auth.json"; mkdir -p "$(dirname "$f")"; fi
-         echo "login $host" >> "$f" || exit 1; echo "$f" >> "$LOG.authfile" ;;
-  copy) src=; dst=; all=0; pd=0
-        while [ $# -gt 0 ]; do case "$1" in --all) all=1;; --preserve-digests) pd=1;; -*) echo "skopeo: copy flag $1 is not modelled" >&2; exit 2;; oci:*|docker://*) if [ -z "$src" ]; then src=$1; else dst=$1; fi;; esac; shift; done
-        [ "$all" = 1 ] && [ "$pd" = 1 ] || { echo "skopeo: copy without --all --preserve-digests" >&2; exit 2; }
-        [ "${src#docker://}" != "$src" ] && [ "${dst#docker://}" != "$dst" ] || { echo "skopeo: copy here is from "
-            "docker:// to docker:// only" >&2; exit 2; }
-        sref=${src#docker://}; ref=${dst#docker://}; host=${ref%%/*}
-        logged "$host" || { echo "UNAUTHORIZED $host" >&2; exit 1; }
-        # the candidate registry keeps each manifest under its digest:
-        # REG/ghcr.io/fosterstack/cache-candidates/sha256:<hex>
-        [[ "$sref" == *@sha256:* ]] || { echo "skopeo: the source must be named by digest" >&2; exit 2; }
-        sp="$REG/${sref/@//}"; [ -f "$sp" ] || { echo "skopeo: $sref: manifest unknown" >&2; exit 1; }
-        p="$REG/${ref/://}"; mkdir -p "$(dirname "$p")"
-        if [ "${REG_CORRUPT:-}" = "$host" ]; then printf corrupt > "$p"; else cp "$sp" "$p"; fi ;;
   inspect) [ "$1" = --raw ] || { echo "skopeo: inspect here is --raw only" >&2; exit 2; }
            ref=${2#docker://}
            [ -z "${INSPECT_FAIL_ON:-}" ] || case "$ref" in *"$INSPECT_FAIL_ON"*) echo "unauthorized: authentication required" >&2; exit 1;; esac
@@ -100,9 +79,33 @@ case "$cmd" in
 esac''',
  "crane": r'''#!/usr/bin/env bash
 echo "crane $*" >> "$LOG"
-[ "${1:-}" = push ] && [ $# -eq 3 ] || { echo "crane: only push LAYOUT-DIR REF@DIGEST is modelled here" >&2; exit 2; }
+# the registry logins: the private DOCKER_CONFIG of the step, or the one cosign login filled
+logged() { grep -qs "login $1" "${DOCKER_CONFIG:-$HOME/.docker}/config.json"; }
+case "${1:-}" in
+  auth) [ "${2:-}" = login ] || { echo "crane: only auth login is modelled here" >&2; exit 2; }
+        shift 2; host=; stdin=0
+        while [ $# -gt 0 ]; do case "$1" in -u|--username) shift 2;; --password-stdin) stdin=1; shift;;
+          -*) echo "crane: login flag $1 is not allowed here" >&2; exit 1;; *) host=$1; shift;; esac; done
+        [ "$stdin" = 1 ] && [ -n "$host" ] || { echo "crane: login needs a host and --password-stdin" >&2; exit 1; }
+        [ -n "$(cat)" ] || { echo "crane: empty password" >&2; exit 1; }
+        d="${DOCKER_CONFIG:-$HOME/.docker}"; mkdir -p "$d"
+        echo "login $host" >> "$d/config.json" || exit 1; echo "$d" >> "$LOG.dockercfg"
+        exit 0 ;;
+  copy) [ $# -eq 3 ] || { echo "crane: copy takes SRC DST only here" >&2; exit 2; }
+        sref=$2; ref=$3; host=${ref%%/*}
+        logged "$host" || { echo "UNAUTHORIZED $host" >&2; exit 1; }
+        # the candidate registry keeps each manifest under its digest:
+        # REG/ghcr.io/fosterstack/cache-candidates/sha256:<hex>
+        [[ "$sref" == *@sha256:* ]] || { echo "crane: the source must be named by digest" >&2; exit 2; }
+        sp="$REG/${sref/@//}"; [ -f "$sp" ] || { echo "crane: $sref: manifest unknown" >&2; exit 1; }
+        p="$REG/${ref/://}"; mkdir -p "$(dirname "$p")"
+        if [ "${REG_CORRUPT:-}" = "$host" ]; then printf corrupt > "$p"; else cp "$sp" "$p"; fi
+        exit 0 ;;
+  push) [ $# -eq 3 ] || { echo "crane: push takes LAYOUT-DIR REF@DIGEST only here" >&2; exit 2; } ;;
+  *) echo "crane: only auth login, copy and push LAYOUT-DIR REF@DIGEST are modelled here" >&2; exit 2 ;;
+esac
 dir=$2; ref=$3; host=${ref%%/*}
-{ { [ -n "${REGISTRY_AUTH_FILE:-}" ] && grep -qs "login $host" "$REGISTRY_AUTH_FILE"; } || grep -qs "login $host" "${DOCKER_CONFIG:-$HOME/.docker}/config.json" || grep -qs "login $host" "$HOME/.config/containers/auth.json"; } || { echo "UNAUTHORIZED $host" >&2; exit 1; }
+logged "$host" || { echo "UNAUTHORIZED $host" >&2; exit 1; }
 [ -d "$dir" ] && [ -f "$dir/oci-layout" ] && [ -f "$dir/index.json" ] || { echo "crane: $dir is not an OCI image layout directory" >&2; exit 1; }
 [[ "$ref" == *@sha256:* ]] || { echo "crane: the push must be to REF@DIGEST" >&2; exit 2; }
 md=$(jq -r '.manifests[0].digest' "$dir/index.json")
@@ -598,10 +601,9 @@ check(rc != 0 and "exactly one" in se, "AC6 two standard apks in one architectur
 REG = ["DOCKERHUB_USERNAME", "DOCKERHUB_TOKEN", "GH_TOKEN"]
 CAND = "ghcr.io/fosterstack/cache-candidates"      # where compare pushed the built images, by digest
 def pushes(t):
-    """each `skopeo copy` as [skopeo, copy, source ref, target ref], both without the docker:// prefix"""
-    return [[w[0], w[1], w[-2][len("docker://"):],
-        w[-1][len("docker://"):]] for w in (l.split(" ") for l in log(t) if l.startswith("skopeo copy"))]
-def from_layout(t): return [l for l in log(t) if re.match(r"skopeo copy (--\S+ )*oci:", l)]
+    """each `crane copy` as [crane, copy, source ref, target ref]"""
+    return [[w[0], w[1], w[-2], w[-1]] for w in (l.split(" ") for l in log(t) if l.startswith("crane copy"))]
+def from_layout(t): return [l for l in log(t) if l.startswith("skopeo copy")]
 def manifest_of(t, v): return open(os.path.join(t, "images", v, "blobs/sha256", DIG["image-" + v].split(":")[1]), "rb").read()
 def mdig_of(b): return "sha256:" + hashlib.sha256(b).hexdigest()
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG); P = pushes(t)
@@ -612,10 +614,9 @@ check(need <= got, "AC7 both variants are pushed to ghcr.io and the Docker Hub m
 SRC_OF = {"v0.3.0": DIG["image-production"], "v0.3.0-fips": DIG["image-fips"], "v0.3": DIG["image-production"],
     "v0": DIG["image-production"], "latest": DIG["image-production"]}
 check(bool(P) and all(p[2] == CAND + "@" + SRC_OF[p[3].split(":")[1]] for p in P) and not from_layout(t)
-      and all(l.startswith("skopeo copy --all --preserve-digests docker://" + CAND + "@sha256:")
-              for l in log(t) if l.startswith("skopeo copy")),
+      and all(l.startswith("crane copy " + CAND + "@sha256:") for l in log(t) if l.startswith("crane copy")),
       "AC7 the bytes pushed are the ones compare pushed to the candidate registry, copied by digest with "
-      "`skopeo copy --all --preserve-digests docker://<candidates>@<digest> docker://<ref>`: "
+      "`crane copy <candidates>@<digest> <ref>`: "
       "nothing is pulled from a layout or rebuilt")
 check(bool(P) and P[0][3].startswith("ghcr.io/"), "AC7 ghcr.io comes first")
 check(bool(P) and all(os.path.exists(os.path.join(t, "reg", p[3].replace(":", "/",
@@ -623,8 +624,12 @@ check(bool(P) and all(os.path.exists(os.path.join(t, "reg", p[3].replace(":", "/
     1)), "rb").read()) == SRC_OF[p[3].split(":")[1]] for p in P),
     "AC7 the registry shows the attested index digest for every tag pushed")
 check(any(l.startswith("skopeo inspect --raw docker://docker.io/") for l in log(t)) and any(l.startswith("skopeo inspect --raw docker://ghcr.io/") for l in log(t)), "AC7 each registry is read back (skopeo inspect --raw)")
-LG = [l for l in log(t) if l.startswith("skopeo login")]
-check(len(LG) == 2 and all(re.fullmatch(r"skopeo login (ghcr\.io|docker\.io) (-u|--username) \S+ --password-stdin", l) for l in LG) and [l.split(" ")[2] for l in LG] == ["ghcr.io", "docker.io"], "R6 the logins are `skopeo login ghcr.io` and `skopeo login docker.io` with the password on standard input, never as an argument", str(LG))
+LG = [l for l in log(t) if l.startswith("crane auth login")]
+check(len(LG) == 2
+      and all(re.fullmatch(r"crane auth login (ghcr\.io|docker\.io) (-u|--username) \S+ --password-stdin", l)
+                           for l in LG) and [l.split(" ")[3] for l in LG] == ["ghcr.io", "docker.io"],
+      "R6 the logins are `crane auth login ghcr.io` and `crane auth login docker.io` with the password on standard "
+      "input, never as an argument", str(LG))
 check(SENT["DOCKERHUB_TOKEN"] not in "\n".join(log(t)) + so + se and SENT["GH_TOKEN"] not in "\n".join(log(t)) + so + se, "AC7 the credentials go in by standard input, never on a command line or in output")
 # REQ-CHAIN-004-AC20 / REQ-CHAIN-007-AC14: the three scripts that hold credentials judge no tag
 for s in ("release-sign", "release-publish", "release-assets"):
@@ -708,7 +713,7 @@ for key in ("image-production", "image-fips"):
         "witness-build/digests.json"))); dj[key] = "sha256:" + "c" * 63
     json.dump(dj, open(os.path.join(t, "witness-build/digests.json"), "w"))
     rc, so, se = run(t, "release-publish", creds=REG)
-    check(rc != 0 and key in se and not pushes(t) and not [l for l in log(t) if l.startswith("skopeo login")],
+    check(rc != 0 and key in se and not pushes(t) and not [l for l in log(t) if l.startswith("crane auth login")],
         "AC7 a malformed attested %s digest is refused before any login or push, naming it" % key, "rc=%s %s" % (rc,
         first(se)))
 t = stree(); dj = json.load(open(os.path.join(t, "witness-build/digests.json"))); del dj["image-fips"]; json.dump(dj,
@@ -796,9 +801,8 @@ t, rc, so, se = float_run("v0.3.0", ["0.2.2"], env={"LS_FAIL": "1"})
 check(rc != 0 and not pushes(t) and "ghcr.io" in se and "list" in se.lower(), "AC11 a tag list that cannot be read stops the release before any push (it never guesses that this is the highest)", "rc=%s %s" % (rc, first(se)))
 t, rc, so, se = float_run("v0.3.0", ["0.2.2"], env={"REG_CORRUPT": "docker.io"})
 check(rc != 0 and "differ" in se and "docker.io" in se, "AC11 a floating tag is read back like an exact one (a mirror that shows another digest blocks the release)", "rc=%s %s" % (rc, first(se)))
-t, rc, so, se = float_run("v0.3.0", ["0.2.2"]); L = [l for l in log(t) if l.startswith("skopeo copy")]
-check(L and all(re.search(r" docker://" + CAND + "@sha256:[0-9a-f]{64} docker://",
-    l) for l in L) and not from_layout(t),
+t, rc, so, se = float_run("v0.3.0", ["0.2.2"]); L = [l for l in log(t) if l.startswith("crane copy")]
+check(L and all(re.fullmatch(r"crane copy " + CAND + "@sha256:[0-9a-f]{64} \\S+", l) for l in L) and not from_layout(t),
     "AC11 floating tags are copied by digest from the same candidate images as the exact tags, "
     "nothing is retagged from a registry")
 # ---- a higher release published between the first listing and the floating pushes: :0 and :latest are not
@@ -892,7 +896,7 @@ def signed_released(tag="v0.3.0", env=None):
 def login_gone(t, what):
     shared = [os.path.join(t, ".docker"), os.path.join(t, ".config/containers")]
     used = []
-    for f in ("calls.log.dockercfg", "calls.log.authfile"):
+    for f in ("calls.log.dockercfg",):
         pth = os.path.join(t, f); used += open(pth).read().split() if os.path.exists(pth) else []
     check(
         bool(used) and not [u for u in used if any(u == x or u.startswith(x + "/") for x in shared)] and not any(os.path.exists(x) for x in shared),
@@ -911,7 +915,10 @@ t, rc, so, se = signed_released(); login_gone(t, "release-sign")
 for s_ in ("release-publish", "release-sign"):
     t = stree() if s_ == "release-publish" else tree(); run(t, "release-signatures") if s_ == "release-sign" else None; fb = os.path.join(t, ".fakebin"); open(os.path.join(fb, "mktemp"), "w").write("#!/usr/bin/env bash\nexit 1\n"); os.chmod(os.path.join(fb, "mktemp"), 0o755)
     rc, so, se = run(t, s_, creds=REG)
-    check(rc != 0 and not [l for l in log(t) if l.startswith(("skopeo login", "skopeo copy", "cosign login", "cosign sign"))], "AC10 F2b %s: a failed mktemp stops the step before any login or push" % s_, "rc=%s %s" % (rc, first(se)))
+    check(rc != 0
+          and not [l for l in log(t)
+                   if l.startswith(("crane auth login", "crane copy", "cosign login", "cosign sign"))],
+          "AC10 F2b %s: a failed mktemp stops the step before any login or push" % s_, "rc=%s %s" % (rc, first(se)))
 # ---- AC8 (S2 design): Sign's bin/release-signatures.sh makes and KMS-signs everything; Release's bin/release-sign.sh holds no key, checks every signature and pushes ----------------
 # R1: only the Sign job reaches the release key. Sign: one `bash bin/with-aws-token.sh kms-sign ...` per signature (the fake records each call and signs with a throw-away key);
 # Release: bundle-check + openssl of every signature, then cosign login / attach / verify. The fakes model chain-verify.py bundle-check as "exactly one Rekor entry, and the digest is this file's".
@@ -1342,8 +1349,12 @@ for h in HOSTS:
                 refused_first(script, t, "the %s/%s payload (signed, bundle true) names %s" % (h, v, what), "images/%s/%s.payload" % (h, v))
 # a good Sign tree: release-publish checks all 15 first (11 blobs, 4 image payloads), then logs in and publishes as before
 t = stree(); rc, so, se = run(t, "release-publish", creds=REG); lg = log(t); P = pushes(t)
-bc = [i for i, l in enumerate(lg) if l.startswith("chain-verify bundle-check")]; cr = [i for i, l in enumerate(lg) if l.startswith("skopeo")]; lo = [i for i, l in enumerate(lg) if l.startswith("skopeo login")]
-check(rc == 0 and len(bc) == 15 and len(lo) == 2 and cr and bc[-1] < cr[0], "AC7 row 2 release-publish: all 15 bundle-checks come before the first skopeo call, login or copy", "rc=%s checks=%d first-skopeo=%s last-check=%s %s" % (rc, len(bc), cr[:1], bc[-1:], first(se)))
+bc = [i for i, l in enumerate(lg) if l.startswith("chain-verify bundle-check")]
+cr = [i for i, l in enumerate(lg) if l.startswith(("skopeo", "crane"))]
+lo = [i for i, l in enumerate(lg) if l.startswith("crane auth login")]
+check(rc == 0 and len(bc) == 15 and len(lo) == 2 and cr and bc[-1] < cr[0],
+      "AC7 row 2 release-publish: all 15 bundle-checks come before the first skopeo or crane call, login or copy",
+      "rc=%s checks=%d first-registry-call=%s last-check=%s %s" % (rc, len(bc), cr[:1], bc[-1:], first(se)))
 check(len(bc) == 15 and all(" --bundle release-signed/" in lg[i] and re.search(r" --digest [0-9a-f]{64}( |$)", lg[i]) and "--public-key build/keys/release.rsa.pub" in lg[i] and "--signing-config .github/policy/cosign-signing-config.json" in lg[i] for i in bc), "AC7 row 2 release-publish: each bundle-check names the blob's bundle, its sha256, the public key and the signing config", str([lg[i] for i in bc][:1]))
 check({(p[3].split("/")[0], p[3].split(":")[1]) for p in P} >= {(h, x) for h in HOSTS for x in ("v0.3.0",
     "v0.3.0-fips")} and not [l for l in lg if l.startswith("cosign")],
@@ -1357,7 +1368,10 @@ check(not [l for l in lg if l.startswith(("cosign", "crane", "skopeo", "gh ", "a
 LAST[0] = 0
 RV = "bash bin/release-sign-verify.sh"
 pl = code_lines("release-publish.sh"); vi = next((i for i, l in enumerate(pl) if RV in l), None)
-check(vi is not None and all(vi < i for i, l in enumerate(pl) if re.search(r"skopeo (login|copy)", l)) and not [l for l in pl if "crane" in l], "AC7 row 2 release-publish.sh runs `%s` before its first skopeo login or copy in its own text, and names no crane" % RV)
+check(vi is not None and all(vi < i for i, l in enumerate(pl) if re.search(r"crane (auth login|copy)", l))
+      and not [l for l in pl if "skopeo copy" in l or "skopeo login" in l],
+      "AC7 row 2 release-publish.sh runs `%s` before its first crane login or copy in its own text, "
+      "and names no skopeo copy or login" % RV)
 sl = code_lines("release-sign.sh"); vi = next((i for i, l in enumerate(sl) if RV in l), None)
 check(vi is not None and all(vi < i for i, l in enumerate(sl) if re.search(r"(?<![\w-])(cp|mkdir|cosign login|cosign attach)\b", l)), "AC8 row 2 release-sign.sh runs `%s` before it copies, makes or places anything and before cosign login" % RV)
 check(not [l for l in sl if "bundle-check" in l or "check_signed" in l], "AC8 row 2 release-sign.sh holds no bundle check of its own any more: it calls bin/release-sign-verify.sh instead of checking inline")
@@ -1747,7 +1761,7 @@ for key in ("image-production", "image-fips"):
     for what, v in DIGEST_CASES:
         t = stree(); set_digest(t, key, v); rc, so, se = run(t, "release-publish", creds=REG)
         check(rc == 1 and se.strip() == "release-publish: the attested %s digest is missing or malformed" % key
-            and not [l for l in log(t) if l.startswith("skopeo login")],
+            and not [l for l in log(t) if l.startswith("crane auth login")],
             "AC7 digest check: release-publish refuses %s with %s" % (key, what), "rc=%s %s" % (rc, first(se)))
         t = tree(); set_digest(t, key, v); rc, so, se = sign_step(t)
         check(rc == 1 and se.strip() == "release-signatures: an attested image digest is missing or malformed",

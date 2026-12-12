@@ -6,8 +6,8 @@
 # both digests
 # equal the candidate's; then each layout (IMAGES_DIR/production and IMAGES_DIR/fips) is pushed by digest, with no tag,
 # and read back.
-# Exit 1 and the stderr lines of the notes otherwise. `crane` (push) and `skopeo` (inspect, manifest-digest) are fakes first on PATH that log its calls and keeps the
-# "registry" in
+# Exit 1 and the stderr lines of the notes otherwise. `crane` (push) and `skopeo` (inspect, manifest-digest) are
+# fakes first on PATH that log their calls and keep the "registry" in
 # a folder. Each refusal is proved for the reason named. Needs jq.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -104,7 +104,7 @@ differs() {
   local want="release-candidate-compare: $2 differs: build $3, candidate $4"
   run
   if [ "$rc" = 1 ] && [ "$(cat "$work/err")" = "$want" ] && nothing_pushed; then ok "$1"
-  else bad "$1: exit $rc, stderr '$(head -c 300 "$work/err")', wanted exit 1 and '$want' and no crane or skopeo call"; fi
+  else bad "$1: exit $rc, stderr '$(head -c 300 "$work/err")', wanted exit 1, '$want', no crane or skopeo call"; fi
 }
 # refused NAME WORD...: exit 1, a first stderr line that starts with the tool's name and holds every WORD, nothing
 # pushed
