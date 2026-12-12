@@ -74,4 +74,32 @@ for f in dist/*.tar.gz dist/checksums.txt release-evidence/*.bundle release-evid
   stage "$f" "${f##*/}"
 done
 for f in scanners-collection.json scanners-collection.rekor.json; do stage "witness-scanners/$f" "$f"; done
+# The Rekor entries of the signatures no asset carries (the images' signatures and attestations, the apk Witness
+# records, a hotfix tag), written as one entries file, which the Rekor watcher reads beside provenance.rekor.json.
+entry_files=()
+for host in ghcr.io docker.io; do
+  for v in production fips; do
+    for b in "$v.bundle" "$v.attestation.bundle"; do
+      f="release-signed/images/$host/$b"
+      jq -e '.verificationMaterial.tlogEntries | select(type == "array" and length == 1)' "$f" > /dev/null 2>&1 ||
+        { echo "release-stage: $f is missing or has not exactly one Rekor entry" >&2; exit 1; }
+      entry_files+=("$f")
+    done
+  done
+done
+apk_records=(signed/witness-apk-ubuntu-24.04/apk-collection.rekor.json
+  signed/witness-apk-ubuntu-24.04-arm/apk-collection.rekor.json)
+for f in "${apk_records[@]}"; do
+  jq -e '.entries | select(type == "array" and length > 0)' "$f" > /dev/null 2>&1 ||
+    { echo "release-stage: $f is missing or has no Rekor entries" >&2; exit 1; }
+done
+if [ -e tag-work/tag.bundle ]; then
+  jq -e '.verificationMaterial.tlogEntries | select(type == "array" and length == 1)' tag-work/tag.bundle \
+    > /dev/null 2>&1 || { echo "release-stage: tag-work/tag.bundle has not exactly one Rekor entry" >&2; exit 1; }
+  entry_files+=(tag-work/tag.bundle)
+fi
+{
+  for f in "${entry_files[@]}"; do jq -c '.verificationMaterial.tlogEntries[]' "$f"; done
+  for f in "${apk_records[@]}"; do jq -c '.entries[]' "$f"; done
+} | jq -cs '{entries: .}' > release-upload/signatures.rekor.json
 python3 -I -B bin/release-gate.py --dir release-upload

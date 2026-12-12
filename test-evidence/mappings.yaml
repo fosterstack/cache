@@ -1039,6 +1039,9 @@ mappings:
   - ac: REQ-CHAIN-007-AC22
     evidence:
       - { type: shell-test, ref: "bin/chain-release-scripts-test.sh" }
+  - ac: REQ-CHAIN-007-AC23
+    evidence:
+      - { type: shell-test, ref: "bin/chain-release-scripts-test.sh" }
   - ac: REQ-CHAIN-008-AC1
     evidence:
       - { type: shell-test, ref: "bin/chain-manifest-test.sh" }
