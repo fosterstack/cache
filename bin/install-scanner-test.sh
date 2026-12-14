@@ -149,6 +149,14 @@ if [ -n "$names" ] && [ -z "$missing" ]; then
   echo "ok: every accepted scanner name has an arm in the second dispatch"; pass=$((pass+1))
 else echo "FAIL: accepted names with no arm in the second dispatch: ${missing:-none read}"; fail=$((fail+1)); fi
 
+# 6. cosign is pinned at v3.1.6: both download URLs name it, with the pinned sums.
+cv=$(grep -c 'sigstore/cosign/releases/download/v3\.1\.6/cosign-linux-\(amd\|arm\)64"' "$sut" || true)
+if [ "$cv" = 2 ] && ! grep -q 'sigstore/cosign/releases/download/v3\.1\.[0-5]/' "$sut" \
+   && grep -q 'cosign:x86_64|cosign:amd64) SUM=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6' "$sut" \
+   && grep -q 'cosign:aarch64|cosign:arm64) SUM=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334' "$sut"; then
+  echo "ok: cosign is pinned at v3.1.6 in both URLs, with the pinned sha256 sums"; pass=$((pass+1))
+else echo "FAIL: cosign is not pinned at v3.1.6 in both URLs with the pinned sums"; fail=$((fail+1)); fi
+
 echo "----"
 echo "install-scanner: ${pass} passed, ${fail} failed"
 [ "$fail" -eq 0 ]

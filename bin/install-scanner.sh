@@ -45,8 +45,8 @@ case "${TOOL}:${arch}" in
     SUM=c0ee096fe6e25123b8420bdd09a14d0dbd15333c017825c6cc815ce68e465d0d ;;
   docker-scout:x86_64|docker-scout:amd64) SUM=47daa9ac442816316c65389f516b847146bb9f45e8d6afdcbb9ce835c4e138bd ;;
   docker-scout:aarch64|docker-scout:arm64) SUM=34282a50d6787eec46e44a377a1ed9e70342adf078135cca8617c9199852725c ;;
-  cosign:x86_64|cosign:amd64) SUM=4629c757b7618056f8ddd7e2625ae9fdd94c0372a65049520bc7d9df9efc7f71 ;;
-  cosign:aarch64|cosign:arm64) SUM=c5d324e091826b0d7a78eb16fef316450b4eb9aaec045611c08ba06f5e73220a ;;
+  cosign:x86_64|cosign:amd64) SUM=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
+  cosign:aarch64|cosign:arm64) SUM=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
   witness:x86_64|witness:amd64) SUM=543d05898731fe5b9c176443ec596a0242bd27f0b327d73aff60f6f7398b7dd0 ;;
   witness:aarch64|witness:arm64) SUM=3043bba438276c4c2b1afff7deb97cf1c0301c77515a4b1cff15549b378d2aaf ;;
   crane:x86_64|crane:amd64) SUM=0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0 ;;
@@ -115,10 +115,10 @@ case "$TOOL" in
     # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no cosign
     case "$arch" in
       x86_64|amd64) curl -fsSL -o "$tmp/cosign" \
-        "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-amd64" ||
+        "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-amd64" ||
         pipeline_fail "download failed: cosign" ;;
       *) curl -fsSL -o "$tmp/cosign" \
-        "https://github.com/sigstore/cosign/releases/download/v3.1.3/cosign-linux-arm64" ||
+        "https://github.com/sigstore/cosign/releases/download/v3.1.6/cosign-linux-arm64" ||
         pipeline_fail "download failed: cosign" ;;
     esac
     verify "$tmp/cosign"
@@ -159,7 +159,8 @@ case "$TOOL" in
       pipeline_fail "go list could not read the golang.org/x/vuln version in tools/govulncheck/go.mod"
     gorun build -trimpath -o "$tmp/govulncheck" golang.org/x/vuln/cmd/govulncheck ||
       pipeline_fail "go build of govulncheck ${pin} failed"
-    "$tmp/govulncheck" -version 2>/dev/null | grep -qx "Scanner: govulncheck@${pin}" ||
+    reported=$("$tmp/govulncheck" -version 2>/dev/null) || pipeline_fail "the built govulncheck does not run"
+    grep -qx "Scanner: govulncheck@${pin}" <<< "$reported" ||
       pipeline_fail "the built govulncheck does not report version ${pin} (the module's pin)"
     install -m 0755 "$tmp/govulncheck" "${DEST}/govulncheck" || pipeline_fail "install failed for govulncheck"
     ;;
