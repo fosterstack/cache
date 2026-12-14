@@ -13,7 +13,7 @@ umask 077
 req_tok=$ACTIONS_ID_TOKEN_REQUEST_TOKEN req_url=$ACTIONS_ID_TOKEN_REQUEST_URL
 unset ACTIONS_ID_TOKEN_REQUEST_TOKEN ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_RUNTIME_TOKEN ACTIONS_RUNTIME_URL
 python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json \
-  --tag "$RELEASE_TAG" --ref "$GITHUB_REF" --out policy.json
+  --tag "$RELEASE_TAG" --ref "$RELEASE_REF" --out policy.json
 while IFS=$'\t' read -r payload final <&3 || [ -n "$payload" ]; do
   dir=$(dirname "$payload")
   name=$(basename "$dir")

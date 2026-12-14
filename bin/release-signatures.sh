@@ -10,7 +10,7 @@
 #   apks/<arch>/<apk>.kms.sig, <apk>.bundle                 the signature of each apk's control stream
 # Exit codes: 0 all signed | 1 a signing step or an input check failed | 2 refused: an unset name.
 set -euo pipefail
-for name in RELEASE_KMS_KEY_REF RUNNER_TEMP RELEASE_TAG RELEASE_COMMIT GITHUB_REF GITHUB_SERVER_URL GITHUB_REPOSITORY \
+for name in RELEASE_KMS_KEY_REF RUNNER_TEMP RELEASE_TAG RELEASE_COMMIT RELEASE_REF GITHUB_SERVER_URL GITHUB_REPOSITORY \
   GITHUB_RUN_ID GITHUB_RUN_ATTEMPT GITHUB_WORKFLOW_REF; do
   printenv "$name" > /dev/null || { echo "release-signatures: $name is unset" >&2; exit 2; }
 done
@@ -19,7 +19,7 @@ done
 python3 -I -B bin/chain-verify.py key-ref-check || exit $?
 # the release policy of this tag, made as release-verify makes it for Release: signed below, checked by Release
 python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json \
-  --tag "$RELEASE_TAG" --ref "$GITHUB_REF" --out policy.json
+  --tag "$RELEASE_TAG" --ref "$RELEASE_REF" --out policy.json
 repo="fosterstack/cache"
 cfg=.github/policy/cosign-signing-config.json
 pub=build/keys/release.rsa.pub

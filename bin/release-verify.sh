@@ -12,7 +12,7 @@ for f in release-key-manifest.json release-key-manifest.sig release-key-root.pub
   }
 done
 python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json \
-  --tag "$RELEASE_TAG" --ref "$GITHUB_REF" --out policy.json
+  --tag "$RELEASE_TAG" --ref "$RELEASE_REF" --out policy.json
 python3 -I -B bin/chain-verify.py stage-start --stage release --previous build \
   --record witness-build/build-collection.json --digests witness-build/digests.json --policy policy.json
 python3 -I -B bin/chain-verify.py bind-items --policy policy.json \
