@@ -133,9 +133,9 @@ case "$1" in
         echo "${GV_LIST_OUT-$GV_PIN}" ;;
   build) [ -z "${GV_BUILD_RC:-}" ] || { echo "build failed" >&2; exit "$GV_BUILD_RC"; }
          while [ $# -gt 0 ]; do [ "$1" = -o ] && o=$2; shift; done
-         # one write for the three lines (cat, not printf, which writes each line alone): the installer's `-version | grep -qx` under pipefail
-         # fails when grep has left before the last line is written
-         printf '#!/usr/bin/env bash\n[ "$1" = -version ] && cat <<EOT\nGo: go1.27.2\nScanner: govulncheck@%s\nDB: https://vuln.go.dev\nEOT\n' "${GV_REPORTS:-$GV_PIN}" > "$o"; chmod +x "$o" ;;
+         # one write per line, a pause after the Scanner line: the installer's `-version | grep -qx` under pipefail fails when grep
+         # has left before a later line is written, so the later lines must arrive after grep has exited
+         printf '#!/usr/bin/env bash\nif [ "$1" = -version ]; then\nprintf "Go: go1.27.2\\n"\nprintf "Scanner: govulncheck@%s\\n"\nsleep 0.2\nprintf "DB: https://vuln.go.dev\\n"\nsleep 0.2\nprintf "Extra: more\\n"\nfi\n' "${GV_REPORTS:-$GV_PIN}" > "$o"; chmod +x "$o" ;;
 esac
 EOF
 chmod +x "$gv/gobin/go"

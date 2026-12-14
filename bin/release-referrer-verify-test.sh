@@ -4,7 +4,7 @@
 # The Release step's referrer (bin/release-sign.sh): the release manifest attestation Sign made is a Sigstore bundle that
 # carries its Rekor entry; the step writes it as the layer of an OCI referrer manifest, pushes that by digest and runs the
 # customer guide's own `cosign verify-attestation`. This suite runs the step's two functions (write_referrer_layout,
-# attach_manifest) for real, with the pinned cosign 3.1.3 and crane 0.22.1 on PATH (crane serves the local registry and
+# attach_manifest) for real, with the pinned cosign 3.1.6 and crane 0.22.1 on PATH (crane serves the local registry and
 # builds the test images, and the step pushes the referrer with `crane push`), against a local `crane registry serve`
 # (no network).
 # Rekor is a stub: the bundle's entry is signed by a test log key that a test trusted root holds; the only
@@ -18,7 +18,7 @@ ok() { echo "ok:   $1"; pass=$((pass+1)); }
 bad() { echo "FAIL: $1"; fail=$((fail+1)); }
 if ! command -v cosign > /dev/null 2>&1 || ! command -v crane > /dev/null 2>&1; then
   if [ "${GITHUB_ACTIONS:-}" = true ]; then echo "FAIL: the pinned cosign and crane are not installed"; echo "pass=0 fail=1"; exit 1; fi
-  echo "SKIP: cosign and crane are not on PATH (the pinned cosign 3.1.3 and crane 0.22.1 are needed)"; echo "pass=0 fail=0"; exit 0
+  echo "SKIP: cosign and crane are not on PATH (the pinned cosign 3.1.6 and crane 0.22.1 are needed)"; echo "pass=0 fail=0"; exit 0
 fi
 real_cosign="$(command -v cosign)"
 work="$(mktemp -d)"
@@ -160,7 +160,7 @@ mkimage() {
 guide() { cosign verify-attestation --key "$pub" --type "$type_url" "$1"; }
 
 # 6
-if cosign version 2>&1 | grep -q 'GitVersion:[[:space:]]*v3\.1\.3\b'; then ok "the cosign this test runs is v3.1.3"; else bad "the cosign on PATH is not v3.1.3: $(cosign version 2>&1 | grep GitVersion)"; fi
+if cosign version 2>&1 | grep -q 'GitVersion:[[:space:]]*v3\.1\.6\b'; then ok "the cosign this test runs is v3.1.6"; else bad "the cosign on PATH is not v3.1.6: $(cosign version 2>&1 | grep GitVersion)"; fi
 
 # 1 and 2: the good bundle
 if mkimage 1; then
