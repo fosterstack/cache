@@ -34,7 +34,7 @@ jobs:
             runner: ubuntu-24.04-arm
     permissions:
       contents: read
-      security-events: write   # CodeQL's upload, which a Dependabot push's read-only token cannot make
+      security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -154,16 +154,16 @@ jobs:
         if: matrix.chip == 'amd64'
         run: python3 -I -B bin/check-govulncheck.py --scanners .github/policy/scanners.json --out "$RUNNER_TEMP/gv"
       - name: initialize CodeQL (the Go code and the workflow files)
-        if: matrix.chip == 'amd64' && !startsWith(github.ref_name, 'dependabot/')
+        if: matrix.chip == 'amd64'
         uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: go, actions
       - name: perform CodeQL analysis
-        if: matrix.chip == 'amd64' && !startsWith(github.ref_name, 'dependabot/')
+        if: matrix.chip == 'amd64'
         uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
   # A finding blocks at any severity, the published VEX document the only exception; a scanner that cannot run is a
-  # failure. A Dependabot push gets a read-only token, so its candidate is scanned and not pushed.
+  # failure.
   # A separate job because both chips' apks meet here, and each chip builds on its own runner that cannot wait.
   candidate:
     needs: ci
@@ -276,7 +276,6 @@ jobs:
       # skopeo 1.13.3 drops artifactType from the index's entries when it copies and refuses --preserve-digests, so the
       # tag would show another digest than the build's; crane pushes the layout's bytes as they are.
       - name: push the candidate images to the private package
-        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: |
@@ -288,7 +287,6 @@ jobs:
           crane push out/fips "${PACKAGE}:${version}-fips"
       # By the API, not a git push: a push is refused when develop has moved on and changed a workflow file.
       - name: create the candidate's git tag
-        if: ${{ !startsWith(github.ref_name, 'dependabot/') }}
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

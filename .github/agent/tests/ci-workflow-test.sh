@@ -1005,8 +1005,8 @@ def check_a_grype(d, base):   # the Grype step reads each image id from its .id 
         if not any(l.startswith("file:dist/a.tar.gz ") for l in got): fail("the Grype step did not scan dist/*.tar.gz")
     finally: shutil.rmtree(scratch, ignore_errors=True)
 
-CODEQL_REFS = [("dependabot/x", False), ("develop", True), ("release/v0.4", True), ("feature/y", True)]
-def check_codeql(d, base):   # init and analyze run on every branch but dependabot/*, evaluated for each kind of ref
+CODEQL_REFS = [("dependabot/x", True), ("develop", True), ("release/v0.4", True), ("feature/y", True)]
+def check_codeql(d, base):   # init and analyze run on every branch, dependabot/* included, evaluated for each kind of ref
     steps = job(d, "ci")["steps"]
     for what in ("init", "analyze"):
         step = find_step(steps, lambda s_: str(s_.get("uses", "")).startswith("github/codeql-action/%s@" % what),
@@ -1017,6 +1017,20 @@ def check_codeql(d, base):   # init and analyze run on every branch but dependab
             if got != runs:
                 fail("CodeQL %s %s on %s, want %s" % (what, "runs" if got else "is skipped", ref,
                                                       "to run" if runs else "to be skipped"))
+
+def check_no_dependabot(d, base):   # nothing in ci.yml treats or names a dependabot/* branch: no condition, no comment
+    for what in ("init", "analyze"):
+        step = find_step(job(d, "ci")["steps"], lambda s_: str(s_.get("uses", "")).startswith("github/codeql-action/%s@" % what),
+                         "using github/codeql-action/%s" % what)
+        if unwrap(step.get("if", "")) != "matrix.chip == 'amd64'":
+            fail("CodeQL %s's if is %r, want only matrix.chip == 'amd64'" % (what, step.get("if")))
+    c = job(d, "candidate")
+    if unwrap(c.get("if", "")) != "github.ref_name != 'main'": fail("candidate's if is %r, want github.ref_name != 'main'" % c.get("if"))
+    for n in ("push the candidate images to the private package", "create the candidate's git tag"):
+        st = find_step(c["steps"], lambda s_, n=n: s_.get("name") == n, "named " + n)
+        if "if" in st: fail("the step %r has an if: %r" % (n, st["if"]))
+    if "dependabot" in open(base + "/.github/workflows/ci.yml").read().lower():
+        fail("ci.yml names dependabot (a condition or a comment)")
 
 def check_r4_names(d, base):   # the job ids and names the required checks use stay
     if sorted(d["jobs"]) != ["candidate", "ci"]: fail("the jobs are %s, want candidate and ci" % sorted(d["jobs"]))
@@ -1074,7 +1088,7 @@ CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aems": check_a_ems, "ag
           "gates": check_gates, "uploads": check_uploads,
           "r3": check_r3, "r2summary": check_r2_summary, "relsummary": check_release_summary, "r2tar": check_r2_tar,
           "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wclone": check_wolfi_clone,
-          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
+          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names, "nodependabot": check_no_dependabot,
           "cranepush": check_crane_candidate_push, "cranecompare": check_crane_release_compare,
           "cranepersona": check_crane_persona_copy}
 def check(name, base):
@@ -1085,7 +1099,7 @@ if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
 for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar \
-  wshape wopen wclone wbranch r3tripwire r4names cranepush cranecompare cranepersona; do
+  wshape wopen wclone wbranch r3tripwire r4names nodependabot cranepush cranecompare cranepersona; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
 
