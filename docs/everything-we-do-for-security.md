@@ -85,7 +85,7 @@ a vulnerability.
   scan and in the daily scan below. The release is not signed
   if a scanner could not run, or if it found something our VEX statements do not
   cover ([scanning.md](scanning.md#proof-that-we-ran-every-scanner)).
-- **A daily scan.** Every day, all five scanners scan the images of our latest
+- **[A daily scan.](https://fosterstack.com/cve-audit/)** Every day, all five scanners scan the images of our latest
   release again. We check each finding against our code. The fix, or a VEX statement
   that says why our image is not affected, ships in a patch release
   ([how we scan our images](scanning.md)).
