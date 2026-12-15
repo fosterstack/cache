@@ -289,10 +289,9 @@ jobs:
           app-id: ${{ secrets.AUDITOR_APP_ID }}
           private-key: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}
           repositories: cache
-          permission-contents: write
           permission-pull-requests: write
 
-      - name: open the pull request from the release branch into main, and turn on its auto-merge
+      - name: open the pull request from the release branch into main
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
@@ -309,7 +308,6 @@ jobs:
             gh pr create --repo "$REPO" --base main --head "$RELEASE" \
               --title "Release ${RELEASE#release/}" --body-file body.md
           fi
-          gh pr merge "$RELEASE" --repo "$REPO" --auto --merge
 
       # Kept: the commits of develop's head, of each release and hotfix branch, and of every Promote run still going:
       # a release waits for his tag, a hotfix compares its rebuild, a run in flight tests.
