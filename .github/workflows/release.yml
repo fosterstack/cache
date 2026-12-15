@@ -321,8 +321,7 @@ jobs:
           path: /tmp/panel-out/
           if-no-files-found: warn
 
-  # Its own job: it is the check main's rule waits for. GitHub counts a skipped job as a passed check, and a job whose
-  # needs failed is skipped, so this one runs always and fails unless every job before it succeeded.
+  # Its own job: main's rule waits on this check and a skipped job passes, so it always runs and fails unless all pass.
   release:
     needs: [verify, build-arm64, build-amd64, compare]
     if: ${{ always() && github.actor != 'fosterstack-release-merge[bot]' }}
