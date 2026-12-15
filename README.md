@@ -6,7 +6,7 @@ We build tools that help you secure your build pipeline. It made sense to start 
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/fosterstack/cache/badge)](https://scorecard.dev/viewer/?uri=github.com/fosterstack/cache)
 [![Latest release](https://img.shields.io/github/v/release/fosterstack/cache?sort=semver)](https://github.com/fosterstack/cache/releases/latest)
 
-FosterStack Cache is a self-hosted, drop-in remote build cache for **Gradle**. It also works with **Maven**, through the Apache Maven Build Cache Extension.
+[FosterStack](https://www.fosterstack.com) Cache is a self-hosted, drop-in remote build cache for **Gradle**. It also works with **Maven**, through the Apache Maven Build Cache Extension.
 
 It ships as a single static binary or a minimal container image, and it is MIT-licensed. It is built to run inside a secured boundary; see [Security and privacy](#security-and-privacy).
 
