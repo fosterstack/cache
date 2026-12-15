@@ -20,6 +20,9 @@ a vulnerability.
 - **Updates are read first.** A person or an AI agent reads every dependency update against
   its release notes and against how we use the dependency, and fixes anything it breaks.
   The update merges only after the full checks pass.
+- **A watch on the news.** Every six hours an AI agent reads security news for reports
+  of a compromised version of any action, tool or Go module we pin. A match opens an issue
+  for us to act on.
 - **Code scanning.** `govulncheck` (the Go project's vulnerability checker) and
   CodeQL (GitHub's tool that reads source code for security bugs) run on every push to
   every branch, so every pull request is scanned too. CodeQL scans our Go code and our workflow
@@ -85,7 +88,7 @@ a vulnerability.
   scan and in the daily scan below. The release is not signed
   if a scanner could not run, or if it found something our VEX statements do not
   cover ([scanning.md](scanning.md#proof-that-we-ran-every-scanner)).
-- **A daily scan.** Every day, all five scanners scan the images of our latest
+- **[A daily scan.](https://fosterstack.com/cve-audit/)** Every day, all five scanners scan the images of our latest
   release again. We check each finding against our code. The fix, or a VEX statement
   that says why our image is not affected, ships in a patch release
   ([how we scan our images](scanning.md)).
@@ -103,7 +106,10 @@ a vulnerability.
 - **Release tags are signed and protected.** Release tags are signed, and a repository rule stops anyone moving or deleting a published tag ([the repository's rules](https://github.com/fosterstack/cache/rules)).
 - **Signed provenance and an SBOM.** Each release carries build provenance (a signed
   record of the commit and the CI run that built it) and a software bill of materials
-  (SBOM, the list of what is in an image) for each image.
+  (SBOM, the list of what is in an image) for each image. The tool that assembles the
+  image writes the SBOM as it builds, so the list comes from the build itself, not from a
+  scan of the finished image. [SLSA's blog](https://slsa.dev/blog/2022/05/slsa-sbom)
+  explains why that matters.
 - **VEX with every release.** `fosterstack-cache.openvex.json` ships with each
   release ([using our VEX statements](using-our-vex.md)).
 - **Every stage is verified before anything is published.** Before it is given any credential for the image registries, the publishing job verifies the signed record of every earlier stage, in order. After publishing, it downloads the published images and checks their digests ([publish.yml](../.github/workflows/publish.yml#L177)).
