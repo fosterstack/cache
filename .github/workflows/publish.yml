@@ -72,6 +72,9 @@ jobs:
             echo "RELEASE_REF=$ref"
             echo "HOTFIX=$hotfix"
           } | tee -a "$GITHUB_ENV" >> "$GITHUB_OUTPUT"
+      # the files signed below are the ones of the commit Release built, as the manifest names it
+      - name: check out the release commit
+        run: git checkout -q --detach "$RELEASE_COMMIT"
       # ubuntu-24.04 image 20261129.29.1 lists no witness (the runner image's published list, read 2026-12-10)
       - name: install witness (pinned by checksum)
         run: bash bin/install-scanner.sh witness

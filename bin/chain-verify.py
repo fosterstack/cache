@@ -486,6 +486,11 @@ def check_record_type(stage, pol, ptype, payload):
         if workflow != want:
             refuse(stage, "ref: the calling workflow inside the provenance (%s) is not %s"
                    % (json.dumps(workflow), want))
+        # every release is signed by the same workflow on main, so the tag is bound here: the source the provenance names
+        source = "git+https://github.com/%s@refs/tags/%s" % (pol.get("repository"), pol.get("tag"))
+        uris = [d.get("uri") for d in predicate["buildDefinition"].get("resolvedDependencies", [])]
+        if source not in uris:
+            refuse(stage, "ref: the provenance's source (%s) does not name %s" % (json.dumps(uris), source))
         return stmt
     if pt == COLL:
         if stage not in WITNESS_STAGES:

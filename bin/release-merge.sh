@@ -38,6 +38,8 @@ merge_main_into() (
   ' EXIT
   git worktree add -q --detach "$scratch/tree" "$tip"
   cd "$scratch/tree"
+  export GIT_AUTHOR_NAME=release-merge GIT_AUTHOR_EMAIL=release-merge@localhost
+  export GIT_COMMITTER_NAME=release-merge GIT_COMMITTER_EMAIL=release-merge@localhost
   if ! git merge -q --no-ff --no-commit "$main" > /dev/null 2>&1; then
     conflicts=$(git diff --name-only --diff-filter=U)
     [ "$conflicts" = VERSION ] || die "main does not merge into $target: $(tr '\n' ' ' <<< "$conflicts")"
@@ -45,8 +47,7 @@ merge_main_into() (
   git checkout -q "$tip" -- VERSION
   tree=$(git write-tree)
   # a vehicle commit only: it carries the tree to GitHub, which makes the commit that is kept
-  vehicle=$(git -c user.name=release-merge -c user.email=release-merge@localhost \
-    commit-tree "$tree" -p "$tip" -p "$main" -m "$message")
+  vehicle=$(git commit-tree "$tree" -p "$tip" -p "$main" -m "$message")
   tmp_branch=release-merge-tmp/$vehicle
   git push -q origin "$vehicle:refs/heads/$tmp_branch" || { tmp_branch=""; die "origin refused the temporary branch"; }
   api=repos/$GITHUB_REPOSITORY
