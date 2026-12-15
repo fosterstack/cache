@@ -20,8 +20,8 @@ them are in this repository's history.
 ## How a release is built
 
 A release is built only by the workflow [release.yml](../.github/workflows/release.yml). It starts in one of two ways.
-Either we push a signed version tag, or we start a [patch release](patch-releases.md); then the workflow makes that
-release's version tag and signs it. Each job runs on a fresh
+Either we push a signed version tag, or we start a [patch release](patch-releases.md); then
+[publish.yml](../.github/workflows/publish.yml#L20) makes that release's version tag and signs it. Each job runs on a fresh
 GitHub-hosted runner and asks only for the permissions it needs.
 
 | Stage | Jobs | What it does |
@@ -30,7 +30,7 @@ GitHub-hosted runner and asks only for the permissions it needs.
 | Build | `build-arm64`, `build-amd64` | Builds our software packages on a runner of each chip, amd64 and arm64. The amd64 job then builds the production and `-fips` images and the program's download archives. It lists the digest (SHA-256 checksum) of everything it made. It also runs govulncheck (the Go project's vulnerability checker) on our Go code. Neither job holds a stored secret or can reach the release key. |
 | Compare | `compare` | Checks that the images Build made are the candidate images, bit for bit. Then Amazon Inspector, Docker Scout and Google Artifact Analysis scan them. This job signs in to those scanners but cannot reach the release key, the key that signs our releases. |
 | Sign and publish | `sign and publish` ([publish.yml](../.github/workflows/publish.yml#L20)) | The only job that can reach the release key. It first checks Build's records (what each build step read and made) against the files Build made, and signs the records. It then signs the provenance (the record of the commit and the run that built the release), each release file and a patch release's tag. It checks all of that before it publishes. It publishes the images under the digests we tested. |
-| Merge | `merge` | Merges the released commit into our main branch. It cannot reach the release key. |
+| Merge | `back-merge` ([publish.yml](../.github/workflows/publish.yml#L220)) | The release's pull request merges into our main branch, and that merge starts publish.yml. After `sign and publish`, this job merges main back into our other branches. It cannot reach the release key. |
 
 Before a minor or major release, the candidate images run our Gradle, Maven and Kubernetes tests, and a test that the
 server makes no outbound connection ([promote.yml](../.github/workflows/promote.yml)). A patch release gets
