@@ -16,7 +16,8 @@ WOLFI=https://packages.wolfi.dev/os
 SELF=refresh.sh
 here=$(cd "${0%/*}" && pwd)
 
-# Every tool is called by its fixed path, so the caller's PATH cannot change what runs.
+# Every tool is called by its fixed path, so the caller's PATH cannot change what runs; bin/refresh-test.sh runs a
+# copy of this file with those paths swapped for test doubles.
 die() { echo "$SELF: $1" >&2; exit "${2:-2}"; }
 fetch() {   # fetch URL OUT MAXSIZE MAXTIME
   /usr/bin/curl -q -fsSL -g --max-filesize "$3" --max-time "$4" --proto =https --tlsv1.2 -o "$2" "$1"

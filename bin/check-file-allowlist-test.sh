@@ -431,6 +431,12 @@ runeach fail "REQ-UAT-001: near-miss siblings refused" "bin/persona-uat.sh" "bin
     "bin/persona-uat-provider-test.sh" "bin/persona-uat-agent.sh" "bin/persona-uat-decrypt.py" \
     "bin/persona-uat-recipient.key" "bin/persona-uat-recipient.pem.bak" "bin/persona-uat-tools.yaml" \
     "bin/persona-uat-requirements.in" "bin/Persona-UAT.py" "bin/persona-uat-agent-wiring-test.sh"
+# REQ-UAT-001 must be defined where the six bin/persona-uat* patterns are admitted
+for ac in "" -AC1 -AC3 -AC4 -AC5; do
+  if grep -q "^ *- id: REQ-UAT-001$ac\$" requirements/requirements.yaml; then gp \
+      "REQ-UAT-001$ac is defined in requirements/requirements.yaml"
+  else gf "REQ-UAT-001$ac is defined in requirements/requirements.yaml" "missing"; fi
+done
 
 passfam "REQ-SUP-001: the Gradle wrapper pins test" ".github/agent/bin/tests/test_pin_plain_forms.py"
 runeach fail "REQ-SUP-001: pin-plain-forms test near-miss refused" \

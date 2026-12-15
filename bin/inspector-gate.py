@@ -33,7 +33,7 @@
 #        inspector-gate.py grype <label> <grype.json> <openvex.json>
 #   The grype mode: exit 0 when grype's JSON has matches and every one has a VEX partner (grype's own --vex
 #   leaves the `affected` ones in), 1 when one has none, 2 when the input cannot be read.
-# Pure python3 + json, no network.
+# Pure python3 + json, no network — exercised by bin/inspector-gate-test.sh.
 import json
 import re
 import datetime

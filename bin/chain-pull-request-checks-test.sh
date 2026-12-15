@@ -1,0 +1,148 @@
+#!/usr/bin/env bash
+# proves: REQ-REL-014-AC1, REQ-REL-014-AC2, REQ-REL-014-AC3
+# No workflow runs on pull requests (dependabot-auto-merge.yml is deleted; scan.yml is gone); ci.yml (the job ci,
+# checks ci (amd64) and ci (arm64); and the job candidate, check candidate, which needs ci) runs on
+# push to every
+# branch only, so a pull request is checked by the push run of its latest commit (v0.4); every other job runs on push to main or in the release chain (REQ-REL-014-AC1).
+# required-checks.json has no pin-age entry (AC2) and no acceptance entry, and every check it scopes to push is produced by a
+# job that runs on push (AC3). Reads the committed workflows and required-checks.json.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+out=$(python3 -I - "$root" <<'PY'
+import glob, json, os, sys
+import yaml
+root = sys.argv[1]
+wf = {os.path.basename(f): yaml.safe_load(open(f)) for f in glob.glob(root + "/.github/workflows/*.yml")}
+results = []
+def res(ok, label): results.append(("ok: " if ok else "FAIL: ") + label)
+
+def triggers(d):
+    on = d.get(True) if True in d else d.get("on")
+    if isinstance(on, str): return {on: None}
+    if isinstance(on, list): return {e: None for e in on}
+    return on or {}
+
+# An `if` is judged for one event name. Only comparisons of github.event_name are decided; every other atom (always(),
+# !cancelled(), a field of the event) may be true, so the job may run. Parentheses are respected at the top level.
+def split_top(expr, op):
+    parts, depth, cur, i = [], 0, "", 0
+    while i < len(expr):
+        c = expr[i]
+        depth += (c == "(") - (c == ")")
+        if depth == 0 and expr.startswith(op, i):
+            parts.append(cur); cur = ""; i += len(op); continue
+        cur += c; i += 1
+    return parts + [cur]
+def wrapped(s):   # the first "(" closes at the very end
+    depth = 0
+    for i, c in enumerate(s):
+        depth += (c == "(") - (c == ")")
+        if depth == 0 and i < len(s) - 1: return False
+    return True
+def runs_on(cond, event):
+    if cond is None: return True
+    s = str(cond).strip()
+    if s.startswith("${{") and s.endswith("}}"): s = s[3:-2].strip()
+    return judge(s, event)
+def judge(s, event):
+    s = s.strip()
+    while s.startswith("(") and s.endswith(")") and wrapped(s):
+        s = s[1:-1].strip()
+    ors = split_top(s, "||")
+    if len(ors) > 1: return any(judge(p, event) for p in ors)
+    ands = split_top(s, "&&")
+    if len(ands) > 1: return all(judge(p, event) for p in ands)
+    for op in ("==", "!="):
+        pre = "github.event_name " + op + " '"
+        if s.startswith(pre) and s.endswith("'"):
+            return (s[len(pre):-1] == event) == (op == "==")
+    return True
+
+
+res(runs_on("github.event_name == 'push'", "pull_request") is False
+    and runs_on("github.event_name == 'push'", "push") is True
+    and runs_on("${{ always() && github.event_name == 'push' }}", "merge_group") is False
+    and runs_on("github.event_name != 'pull_request' && github.event_name != 'merge_group'", "merge_group") is False
+    and runs_on("github.event_name != 'pull_request' && github.event_name != 'merge_group'", "push") is True
+    and runs_on("${{ always() }}", "pull_request") is True
+    and runs_on("github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'", "pull_request") is False
+    and runs_on("github.event_name == 'pull_request'", "merge_group") is False
+    and runs_on("github.event_name == 'schedule' || (github.event_name == 'dispatch' && inputs.x == '')", "pull_request") is False
+    and runs_on("(github.event_name == 'push') || always()", "pull_request") is True,
+    "the condition reader decides event-name conditions and lets every other condition run (fixture)")
+
+
+PR_EVENTS = ("pull_request", "merge_group", "pull_request_target")
+def jobs_on(event):
+    got = set()
+    for f, d in wf.items():
+        if event not in triggers(d): continue
+        for k, jb in (d.get("jobs") or {}).items():
+            if runs_on((jb or {}).get("if"), event): got.add(f + ":" + k)
+    return got
+def cond(f, j):   # a job's condition without a ${{ }} wrapper
+    c = ((wf[f].get("jobs") or {}).get(j) or {}).get("if")
+    if c is None: return None
+    c = str(c).strip()
+    return c[3:-2].strip() if c.startswith("${{") and c.endswith("}}") else c
+
+# ---- REQ-REL-014-AC1: what runs on a pull request
+OTHER = set()   # dependabot-auto-merge.yml is deleted: no workflow other than ci.yml (push alone) is on a pull request
+ALLOWED = OTHER   # no scan job on a pull request any more: the candidate job of ci.yml runs on push
+on_pr = set().union(*(jobs_on(e) for e in PR_EVENTS))
+res(on_pr == ALLOWED, "AC1: the jobs that run on pull_request, merge_group or pull_request_target are exactly the allowed ones "
+    "(extra: %s; missing: %s)" % (sorted(on_pr - ALLOWED), sorted(ALLOWED - on_pr)))
+res(not (on_pr - ALLOWED), "AC1: no other job runs on a pull request or the merge queue (%s)" % sorted(on_pr - ALLOWED)[:12])
+res("scan.yml" not in wf, "AC1: scan.yml is gone (its jobs are in ci.yml)")
+res(set(triggers(wf["ci.yml"])) == {"push"}, "AC1: ci.yml triggers on push alone (%s)" % sorted(triggers(wf["ci.yml"])))
+res(list(wf["ci.yml"]["jobs"]) == ["ci", "candidate"],
+    "AC1: ci.yml has exactly the jobs ci and candidate (%s)" % sorted(wf["ci.yml"]["jobs"]))
+res("codeql.yml" not in wf, "AC1: codeql.yml is gone (its job is a step of ci)")
+
+# the job candidate keeps its check name, runs on push, and is skipped for a push with no new commit
+cand = wf["ci.yml"]["jobs"]["candidate"]
+cand_name = cand.get("name", "candidate")
+res(cand_name == "candidate", "AC1: ci.yml candidate's check name is candidate (%r)" % cand_name)
+res(cond("ci.yml", "candidate") == "github.ref_name != 'main'",
+    "AC1: ci.yml candidate has the job-level if that skips main alone (%r)" % cond("ci.yml", "candidate"))
+res(runs_on(cand.get("if"), "push") and "push" in triggers(wf["ci.yml"]) and (not runs_on(cand.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"])), "AC1: ci.yml candidate runs on push and not on pull_request")
+
+# ---- jobs that run on push to main only: their job-level if is the one string, so they cannot run on a pull request
+cij = wf["ci.yml"]["jobs"]["ci"]
+res(cond("ci.yml", "ci") == "github.event.commits[0]",
+    "AC1: ci.yml ci has the job-level if that skips a push with no new commit (%r)" % cond("ci.yml", "ci"))
+res(cij.get("name") == "ci (${{ matrix.chip }})", "AC1: ci.yml ci has the check name ci (${{ matrix.chip }}) (%r)" % cij.get("name"))
+res(not runs_on(cij.get("if"), "pull_request") or "pull_request" not in triggers(wf["ci.yml"]), "AC1: ci.yml ci does not run on pull_request or merge_group")
+res(runs_on(cij.get("if"), "push") and "push" in triggers(wf["ci.yml"]), "AC1: ci.yml ci runs on push")
+res(cand.get("needs") == "ci", "AC1: ci.yml candidate needs ci, as a plain string (%r)" % cand.get("needs"))
+
+# ---- REQ-REL-014-AC2: the list of required checks
+checks = json.load(open(root + "/.github/policy/required-checks.json"))["required_checks"]
+scopes = {c["context"]: c["scope"] for c in checks}
+res(len(scopes) == len(checks), "AC2: required-checks.json names no context twice")
+res("pin-age" not in scopes, "AC2: required-checks.json has no pin-age entry")
+
+# ---- REQ-REL-014-AC3: a push-scoped check is produced by a job that runs on push; acceptance is no entry
+res("acceptance" not in scopes, "AC3: required-checks.json has no acceptance entry")
+WANT = {"ci (amd64)": "push", "ci (arm64)": "push", "candidate": "push"}
+res(scopes == WANT, "AC3: required-checks.json holds exactly the three remaining contexts with their scopes (diff: %s)"
+    % sorted(k for k in set(scopes) | set(WANT) if scopes.get(k) != WANT.get(k)))
+res("allowlist-chain" not in scopes, "AC3: required-checks.json has no allowlist-chain entry")
+on_push = jobs_on("push")
+produced = {}
+for key in on_push:
+    f, j = key.split(":")
+    nm = wf[f]["jobs"][j].get("name", j)
+    for chip in (["amd64", "arm64"] if "${{ matrix.chip }}" in nm else [None]):   # a matrix name is one check per leg
+        produced.setdefault(nm.replace("${{ matrix.chip }}", chip) if chip else nm, []).append(key)
+for ctx, scope in sorted(scopes.items()):
+    if scope == "push":
+        res(ctx in produced, "AC3: the push-scoped check %s is produced by a job that runs on push (%s)" % (ctx, produced.get(ctx)))
+print("\n".join(results))
+PY
+)
+echo "$out"
+pass=$(printf '%s\n' "$out" | grep -c '^ok: ')
+failn=$(printf '%s\n' "$out" | grep -vc '^ok: ')
+echo "chain-pull-request-checks: $pass passed, $failn failed"
+[ "$failn" -eq 0 ]

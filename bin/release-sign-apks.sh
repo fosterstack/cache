@@ -29,7 +29,9 @@ die() { echo "release-sign-apks.sh: $1" >&2; exit "${2:-2}"; }
 # names its helpers.
 [ -f bin/release-sign-apks.sh ] && [ -f bin/apk-tool.py ] ||
   die "run bin/release-sign-apks.sh from the repository root (bin/apk-tool.py is named by its repo-relative path)"
-# Fixed locations, no test hook in this file.
+# Fixed locations, no test hook in this file: bin/build-apk-test.sh runs a COPY in which exactly the lines ending
+# in TEST-SUBST are replaced and checks that the copy differs from this file in no other line
+# (REQ-BUILDAPK-001-AC7, AC8).
 PY3=/usr/bin/python3            # TEST-SUBST
 OPENSSL=/usr/bin/openssl        # TEST-SUBST
 SIGNING_CONFIG=$PWD/.github/policy/cosign-signing-config.json   # TEST-SUBST

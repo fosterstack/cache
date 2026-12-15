@@ -1,0 +1,135 @@
+#!/usr/bin/env bash
+# proves: REQ-CHAIN-004-AC20, REQ-CHAIN-007-AC14
+#
+# The release tag grammar of the scripts that read a release tag: vX.Y.Z, no leading zero in any number, full match only (no trailing
+# newline, no prefix). release-metadata.py holds it; chain-verify.py policy make
+# takes a --tag as given (only a snapshot version v0.0.0 is refused); a --ref is refs/tags/<non-empty>, or, with a
+# --tag, refs/tags/<that tag> or refs/heads/main.
+#
+# Every case runs in a scratch folder made with mktemp -d (files are copied in, never linked); nothing is written into the tree under
+# test.
+# Needs: bash, python3 with PyYAML, openssl 3.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+S=$(mktemp -d -t chain-tag-grammar.XXXXXX)
+trap '[ -d "$S" ] && rm -rf -- "$S"' EXIT
+pass=0; failn=0
+ok()  { pass=$((pass+1)); echo "ok   $1"; }
+bad() { failn=$((failn+1)); echo "FAIL $1${2:+ -> $2}"; }
+check() { # check NAME STATUS [WHY]: STATUS 0 is a pass
+  if [ "$2" = 0 ]; then ok "$1"; else bad "$1" "${3:-}"; fi
+}
+REALPY=$(command -v python3)
+NL=$'\n'
+
+
+# ------------------------------------------------------------------ C. chain-verify.py: policy make --tag / --ref (no grammar here: the tag is judged before, in release-verify.sh)
+K=$S/keys; mkdir -p "$K"
+(
+  cd "$K" || exit 1
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out root.key 2> /dev/null
+  openssl pkey -in root.key -pubout -out release-key-root.pub
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:4096 -out rel.key 2> /dev/null
+  openssl pkey -in rel.key -pubout -out rel.pub
+  openssl genpkey -algorithm EC -pkeyopt ec_paramgen_curve:P-256 -out rekor.key 2> /dev/null
+  openssl pkey -in rekor.key -pubout -out rekor.pub
+  rdig=$(openssl pkey -pubin -in rekor.pub -outform DER | sha256sum | cut -d' ' -f1)
+  kid=$(openssl pkey -pubin -in rel.pub -outform DER | sha256sum | cut -d' ' -f1)
+  "$REALPY" - "$kid" "$rdig" <<'PY'
+import json, sys
+kid, rdig = sys.argv[1:3]
+json.dump({"public_key": open("rel.pub").read(), "key_id": kid, "valid_from": "2020-01-01T00:00:00Z"}, open("release-key-manifest.json", "w"), sort_keys=True, indent=1)
+open("release-key-manifest.json", "a").write("\n")
+json.dump({"_note": "throwaway", "rekor_sha256": rdig}, open("sigstore-trust.json", "w"))
+json.dump({"repository": "owner/repo", "stages": ["build", "sign", "rebuild", "check", "release"]}, open("template.json", "w"))
+PY
+  openssl dgst -sha256 -sign root.key -out manifest.sig.bin release-key-manifest.json
+  base64 -w0 manifest.sig.bin > release-key-manifest.sig; echo >> release-key-manifest.sig
+) > "$S/keys.log" 2>&1
+mkdir -p "$S/cv/bin"; cp "$root/bin/chain-verify.py" "$root/bin/chain_common.py" "$root/bin/chain_items.py" "$S/cv/bin/"
+for f in "$root"/bin/*; do [ -f "$f" ] && { [ -e "$S/cv/bin/${f##*/}" ] || cp "$f" "$S/cv/bin/"; }; done
+mkdir -p "$S/cv/.github/policy"; cp "$root"/.github/policy/* "$S/cv/.github/policy/"
+cvrun() { # cvrun ARGS...: chain-verify.py in the scratch copy; sets RC, ERR
+  RC=0; rm -f "$S/cv/policy.json"
+  (cd "$S/cv" && "$REALPY" bin/chain-verify.py "$@" > "$S/cv/out" 2> "$S/cv/err") || RC=$?
+  ERR=$(head -c 300 "$S/cv/err" | tr '\n' ' ')
+}
+polcase() { # polcase WORD VALUE (--tag | --ref): refused or made
+  local how=$1 t=$2 val
+  if [ "$how" = tag ]; then val=(--tag "$t"); else val=(--ref "refs/tags/$t"); fi
+  cvrun policy make --template "$K/template.json" "${val[@]}" --out "$S/cv/policy.json"
+}
+cv_refuse() { [ "$RC" = 1 ] && [ ! -e "$S/cv/policy.json" ] && grep -q 'refused at policy' "$S/cv/err"; }
+polref() { cvrun policy make --template "$K/template.json" --ref "$1" --out "$S/cv/policy.json"; }
+cv_made() { # cv_made TAG wet: policy.json exists and holds that tag, and no dry_run
+  [ "$RC" = 0 ] && [ -s "$S/cv/policy.json" ] && "$REALPY" - "$S/cv/policy.json" "$1" "$2" <<'PY'
+import json, sys
+p = json.load(open(sys.argv[1]))
+sys.exit(0 if p["tag"] == sys.argv[2] and bool(p.get("dry_run")) == (sys.argv[3] == "dry") else 1)
+PY
+}
+# the grammar is not judged here: a tag is taken as given, well formed or not
+for how in tag ref; do
+  for t in v1.2.3 v1.2.3-rc1 v01.2.3 v1.2.3-rc0 v1.2.3-rc.1 v1.02.3 v1.2.3-rc01 not-a-tag; do
+    polcase "$how" "$t"; cv_made "$t" wet && ok "chain-verify policy make --$how takes $t as given (it judges no grammar)" || bad "chain-verify policy make --$how takes $t as given" "exit $RC: $ERR"
+  done
+  # what is still refused: a snapshot version, whose policy can never exist (REQ-CHAIN-004-AC15)
+  for t in v0.0.0 v0.0.0-rc1 v0.0.0-snapshot; do
+    polcase "$how" "$t"; cv_refuse && ok "chain-verify policy make --$how refuses the snapshot version $t" || bad "chain-verify policy make --$how refuses the snapshot version $t" "exit $RC: $ERR"
+  done
+done
+# --ref alone: refs/tags/<non-empty>; a branch has no tag to take, so it is refused (there is no dry run any more)
+for r in refs/heads/main refs/heads/feature/x; do
+  polref "$r"; cv_refuse \
+    && ok "chain-verify policy make --ref $r alone is refused at policy (no tag, no dry run)" \
+    || bad "chain-verify policy make --ref $r alone is refused at policy" "exit $RC: $ERR"
+done
+# --tag with --ref: the run's own ref is the pushed tag or, for a hotfix start, main
+polboth() { cvrun policy make --template "$K/template.json" --tag "$1" --ref "$2" --out "$S/cv/policy.json"; }
+polboth v1.2.3 refs/tags/v1.2.3; cv_made v1.2.3 wet \
+    && ok "chain-verify policy make --tag v1.2.3 --ref refs/tags/v1.2.3 is made" \
+    || bad "chain-verify policy make --tag with its own tag ref" "exit $RC: $ERR"
+polboth v1.2.3 refs/heads/main; cv_made v1.2.3 wet \
+    && ok "chain-verify policy make --tag v1.2.3 --ref refs/heads/main (a hotfix start) is made for that tag" \
+    || bad "chain-verify policy make --tag with main" "exit $RC: $ERR"
+for r in refs/heads/dev refs/tags/v1.2.4 refs/heads/main2 v1.2.3; do
+  polboth v1.2.3 "$r"; cv_refuse \
+    && ok "chain-verify policy make --tag v1.2.3 --ref $r is refused at policy" \
+    || bad "chain-verify policy make --tag v1.2.3 --ref $r is refused at policy" "exit $RC: $ERR"
+done
+for r in refs/tags/ refs/heads/ refs/heads refs/tags refs/pull/1/merge v1.2.3 main "" refs/notes/v1.2.3 x/refs/tags/v1.2.3; do
+  polref "$r"; cv_refuse && ok "chain-verify policy make --ref $(printf %q "$r") is refused at policy" || bad "chain-verify policy make --ref $(printf %q "$r") is refused at policy" "exit $RC: $ERR"
+done
+
+
+# ------------------------------------------------------------------ D. release-metadata.py baseline (the highest requirements/releases file at or below the tag)
+mkdir -p "$S/rm/bin" "$S/rm/requirements/releases"; cp "$root/bin/release-metadata.py" "$S/rm/bin/"
+for f in "$root"/bin/*.py; do [ -e "$S/rm/bin/${f##*/}" ] || cp "$f" "$S/rm/bin/"; done
+for v in v0.2.0 v0.2.1 v1.2.0 v1.3.0; do : > "$S/rm/requirements/releases/$v.yaml"; done
+rmcase() { # rmcase TAG; sets RC, ERR; stdout is the version on acceptance
+  RC=0
+  (cd "$S/rm" && "$REALPY" bin/release-metadata.py baseline --tag "$1" > out 2> err) || RC=$?
+  ERR=$(head -c 300 "$S/rm/err" | tr '\n' ' ')
+}
+for pair in "v1.2.3 v1.2.0" "v1.2.0 v1.2.0" "v0.2.5 v0.2.1" "v9.0.0 v1.3.0"; do
+  set -- $pair; rmcase "$1"
+  [ "$RC" = 0 ] && [ "$(cat "$S/rm/out")" = "$2" ] && ok "release-metadata baseline for tag $1 is $2" || bad "release-metadata baseline for tag $1 is $2" "exit $RC: $ERR"
+done
+rmcase v0.1.0
+[ "$RC" != 0 ] && [ ! -s "$S/rm/out" ] && ok "release-metadata baseline for a tag below every baseline prints nothing" || bad "release-metadata baseline for a tag below every baseline prints nothing" "exit $RC"
+
+# manifest and list take --version vX.Y.Z; checksums takes X.Y.Z: a version the grammar refuses never gets as far as reading a file
+for sub in manifest list checksums; do
+  v=v01.2.3; [ "$sub" = checksums ] && v=01.2.3
+  RC=0
+  case $sub in
+    manifest) args=(--digests d --images-dir i --items it --modules-dir m --vex-dir v --baseline-version v1.2.0 --repo-root r --version "$v" --commit 0123456789abcdef0123456789abcdef01234567 --ci-url u --workflow w --published-at 2026-11-04T12:00:00Z --reason r --out o) ;;
+    list) args=(--version "$v" --dir "$S/rm/nodir" --out "$S/rm/o") ;;
+    checksums) args=(--version "$v" --digests "$S/rm/nodigests" --dist "$S/rm/nodist" --out "$S/rm/o") ;;
+  esac
+  (cd "$S/rm" && "$REALPY" bin/release-metadata.py "$sub" "${args[@]}" > out 2> err) || RC=$?
+  [ "$RC" = 1 ] && ! grep -qE 'nodir|nodigests|nodist|No such file|is not a file|cannot read|cannot open|missing' "$S/rm/err" && ok "release-metadata $sub refuses version $v before reading any file" || bad "release-metadata $sub refuses version $v before reading any file" "exit $RC: $(head -c 200 "$S/rm/err" | tr '\n' ' ')"
+done
+
+echo "pass=$pass fail=$failn"
+[ "$failn" = 0 ]
