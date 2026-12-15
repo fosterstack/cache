@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # bin/promote-plan.sh: names the candidate CI built for the commit Promote runs on, and writes it to $GITHUB_OUTPUT.
-# Env: START (minor | major | personas | main), REF (the ref Promote was started on), COMMIT, GITHUB_ACTOR, GH_TOKEN;
+# Env: START (minor | major | bugfix), REF (the ref Promote was started on), COMMIT, GITHUB_ACTOR, GH_TOKEN;
 # run in a checkout of COMMIT with its tags. Output: version, release_branch, candidate, digest, candidate_fips, digest_fips.
-# A develop-to-release start (minor, major) runs on develop; a personas or main start runs on a release branch.
+# A minor or major start runs on develop; a bugfix start runs on a release branch.
 set -euo pipefail
 case "$START" in
   minor|major) [ "$REF" = refs/heads/develop ] || { echo "::error::a promotion starts from develop, not from ${REF}"; exit 1; } ;;
-  personas|main) [[ "$REF" == refs/heads/release/* ]] || { echo "::error::the ${START} start runs on a release branch, not on ${REF}"; exit 1; } ;;
-  *) echo "::error::the start is minor, major, personas or main, not ${START}"; exit 1 ;;
+  bugfix) [[ "$REF" == refs/heads/release/* ]] || { echo "::error::a bugfix start runs on a release branch, not on ${REF}"; exit 1; } ;;
+  *) echo "::error::the start is minor, major or bugfix, not ${START}"; exit 1 ;;
 esac
 version=$(cat VERSION)
 tags=$(git tag --points-at "$COMMIT" --list "${version}-g*")
