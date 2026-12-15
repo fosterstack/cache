@@ -1319,6 +1319,22 @@ requirements:
 
   # ── Platforms and artifacts ───────────────────────────────────────────
 
+  - id: REQ-PLAT-003
+    title: Shell-lessness per variant
+    statement: >
+      The production and -fips images shall contain no shell.
+    source: [README.md "Image variants", docs/docker-deploy.md, release.yml shell assertions]
+    tier: community
+    introduced: v0.1.0
+    confidence: documented
+    acceptance_criteria:
+      - id: REQ-PLAT-003-AC1
+        given: the two release images (production and -fips)
+        when: shell presence is probed in each
+        then: production and -fips run no shell at any path
+        verification: { method: acceptance-release-artifact, release_blocking: true }
+        status: approved
+
   - id: REQ-PLAT-004
     title: Nonroot container execution
     statement: >
@@ -1396,6 +1412,33 @@ requirements:
         status: approved
 
   # ── FIPS ──────────────────────────────────────────────────────────────
+
+  - id: REQ-FIPS-001
+    title: Validated-module FIPS build
+    statement: >
+      The -fips build shall link Go's CMVP-validated FIPS 140-3
+      cryptographic module (certificate #5581), selected at build time by
+      GOFIPS140. Enabled mode alone is not this requirement: a standard
+      build can enable FIPS mode at runtime (GODEBUG=fips140=on) without
+      containing the frozen validated module, so evidence must establish
+      the module identity, not just the mode.
+    source: [README.md "Image variants", docs/install.md FIPS section]
+    tier: community
+    introduced: v0.1.0
+    confidence: documented
+    acceptance_criteria:
+      - id: REQ-FIPS-001-AC1
+        given: the released fscache-fips artifact, in a supported environment
+        when: its FIPS operating mode and the exact Go Cryptographic Module version selected into the artifact are both examined
+        then: the mode is active AND the module version is the specific frozen version that maps, by a documented mapping, to the certificate this requirement names; reporting enabled mode without establishing that module version does not satisfy this criterion
+        verification: { method: acceptance-release-artifact, release_blocking: true }
+        status: approved
+      - id: REQ-FIPS-001-AC2
+        given: a binary built WITHOUT the validated module selected, running with FIPS mode enabled at runtime (GODEBUG=fips140=on)
+        when: the same evidence check runs against it
+        then: it does NOT pass — the check distinguishes the validated-module build from a merely mode-enabled build
+        verification: { method: acceptance-release-artifact, release_blocking: true }
+        status: approved
 
   - id: REQ-FIPS-002
     title: FIPS posture observable and truthful at runtime
@@ -1908,6 +1951,48 @@ requirements:
         then: >-
           it refuses a carriage return, a next-line (U+0085), a line separator (U+2028) or a paragraph separator (U+2029) anywhere in ci.yml, because YAML ends a line at each of them and the judge does not;
           on the landing path too it requires the top-level keys to be byte for byte those of the landing commit's own ci.yml, with only the checkout's digest and version comment free
+        verification: { method: ci-workflow, release_blocking: false }
+        status: approved
+
+  - id: REQ-REL-016
+    title: Pull requests run six checks; the rest run on push to main
+    statement: >
+      On a pull request into main or a release branch only these checks shall run: test, lint, govulncheck, analyze (go),
+      fips140-only and scan (with the jobs scan needs). Every other check shall run on push to main, on a schedule or in the
+      release chain, so the patch release's ready step reads each of them on the exact tagged commit. The gosec and dependency-review
+      jobs are deleted. The pin-age scan of pull requests is deleted; the daily pin audit is the supply-chain check.
+    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml, .github/policy/required-checks.json]
+    tier: community
+    introduced: v0.3.0
+    origin: the owner's ruling on pull-request checks (Nov 17 2026, "only keep the ones that actually have meaning for CI")
+    confidence: implementation-only
+    acceptance_criteria:
+      - id: REQ-REL-016-AC2
+        given: the workflows under .github/workflows on main
+        when: the jobs of ci.yml are listed
+        then: there is no gosec job and no dependency-review job
+        verification: { method: ci-workflow, release_blocking: false }
+        status: approved
+
+  - id: REQ-REL-014
+    title: Pull requests run six checks; the rest run on push to main
+    statement: >
+      On a pull request into a release branch (chain-v030 today) only these checks shall run: test, lint, govulncheck,
+      analyze (go), fips140-only and scan (with the jobs scan needs). Every other check shall run on push to main, on a
+      schedule or in the release chain, so the patch release's ready step reads each of them on the exact tagged commit. The pin-age
+      scan of pull requests is deleted; the daily pin audit is the supply-chain check. One check holds a security test
+      that no release step runs, marker-gate (it verifies the release candidate run a marker pull request names), so it
+      stays on pull requests until a ruling moves it.
+    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/workflows/codeql.yml, .github/policy/required-checks.json]
+    tier: community
+    introduced: v0.3.0
+    origin: the owner's ruling on pull-request checks (Nov 17 2026, "only keep the ones that actually have meaning for CI")
+    confidence: implementation-only
+    acceptance_criteria:
+      - id: REQ-REL-014-AC2
+        given: the list .github/policy/required-checks.json on chain-v030
+        when: it is read
+        then: the list has no pin-age entry
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 

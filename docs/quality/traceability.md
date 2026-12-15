@@ -16,14 +16,14 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 
 | Metric | Value |
 |---|---|
-| Active requirements | 83 |
-| Acceptance criteria | 227 |
-| Release-blocking ACs | 85 |
-| ACs with mapped evidence | 143 |
-| Release-blocking ACs with mapped evidence | 60 |
+| Active requirements | 87 |
+| Acceptance criteria | 232 |
+| Release-blocking ACs | 88 |
+| ACs with mapped evidence | 148 |
+| Release-blocking ACs with mapped evidence | 63 |
 | Confidence: claimed-unverified | 1 |
-| Confidence: documented | 50 |
-| Confidence: implementation-only | 32 |
+| Confidence: documented | 52 |
+| Confidence: implementation-only | 34 |
 
 ## Cache protocol
 
@@ -507,6 +507,16 @@ The server shall make no outbound network connections — no telemetry, no updat
 
 ## Platforms and artifacts
 
+### REQ-PLAT-003 — Shell-lessness per variant
+
+The production and -fips images shall contain no shell.
+
+*Introduced v0.1.0 · tier community · confidence documented · source: README.md "Image variants"; docs/docker-deploy.md; release.yml shell assertions*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-PLAT-003-AC1 | Given the two release images (production and -fips); when shell presence is probed in each; then production and -fips run no shell at any path | acceptance-release-artifact | yes | approved | 1 item(s) |
+
 ### REQ-PLAT-004 — Nonroot container execution
 
 The container images shall run as the nonroot user (uid 65532) with the server's default data path resolving under that user's home.
@@ -550,6 +560,17 @@ The manifest set and smoke commands published in docs/kubernetes.md shall work e
 | REQ-DEPLOY-003-AC1 | Given a fresh Kubernetes cluster and the release-candidate image; when the documented manifests are applied verbatim and the documented smoke commands run through a port-forward; then the pod becomes Ready; healthz and metrics answer without credentials; the authenticated PUT/GET round-trips; the unauthenticated cache request returns 401; and a pod using the documented runner env block sees FSCACHE_USERNAME and FSCACHE_PASSWORD populated | acceptance-release-artifact | yes | approved | 1 item(s) |
 
 ## FIPS 140-3
+
+### REQ-FIPS-001 — Validated-module FIPS build
+
+The -fips build shall link Go's CMVP-validated FIPS 140-3 cryptographic module (certificate #5581), selected at build time by GOFIPS140. Enabled mode alone is not this requirement: a standard build can enable FIPS mode at runtime (GODEBUG=fips140=on) without containing the frozen validated module, so evidence must establish the module identity, not just the mode.
+
+*Introduced v0.1.0 · tier community · confidence documented · source: README.md "Image variants"; docs/install.md FIPS section*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-FIPS-001-AC1 | Given the released fscache-fips artifact, in a supported environment; when its FIPS operating mode and the exact Go Cryptographic Module version selected into the artifact are both examined; then the mode is active AND the module version is the specific frozen version that maps, by a documented mapping, to the certificate this requirement names; reporting enabled mode without establishing that module version does not satisfy this criterion | acceptance-release-artifact | yes | approved | 1 item(s) |
+| REQ-FIPS-001-AC2 | Given a binary built WITHOUT the validated module selected, running with FIPS mode enabled at runtime (GODEBUG=fips140=on); when the same evidence check runs against it; then it does NOT pass — the check distinguishes the validated-module build from a merely mode-enabled build | acceptance-release-artifact | yes | approved | 1 item(s) |
 
 ### REQ-FIPS-002 — FIPS posture observable and truthful at runtime
 
@@ -770,6 +791,26 @@ The patch release's ready step shall require the checks of required-checks.json.
 |---|---|---|---|---|---|
 | REQ-REL-013-AC3 | Given a head whose workflows are judged by the pin-wiring judge; when it judges the head; then it refuses any job other than the one that produces a reserved name when that job carries the name; the reserved names are allowlist and allowlist-chain, each by job id, by literal name and by a name with an expression in it | ci-workflow |  | approved | none mapped |
 | REQ-REL-013-AC4 | Given a head whose ci.yml the pin-wiring judge reads as bytes; when it judges the head; then it refuses a carriage return, a next-line (U+0085), a line separator (U+2028) or a paragraph separator (U+2029) anywhere in ci.yml, because YAML ends a line at each of them and the judge does not; on the landing path too it requires the top-level keys to be byte for byte those of the landing commit's own ci.yml, with only the checkout's digest and version comment free | ci-workflow |  | approved | none mapped |
+
+### REQ-REL-016 — Pull requests run six checks; the rest run on push to main
+
+On a pull request into main or a release branch only these checks shall run: test, lint, govulncheck, analyze (go), fips140-only and scan (with the jobs scan needs). Every other check shall run on push to main, on a schedule or in the release chain, so the patch release's ready step reads each of them on the exact tagged commit. The gosec and dependency-review jobs are deleted. The pin-age scan of pull requests is deleted; the daily pin audit is the supply-chain check.
+
+*Introduced v0.3.0 · tier community · confidence implementation-only · source: .github/workflows/ci.yml; .github/workflows/scan.yml; .github/workflows/codeql.yml; .github/policy/required-checks.json*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-REL-016-AC2 | Given the workflows under .github/workflows on main; when the jobs of ci.yml are listed; then there is no gosec job and no dependency-review job | ci-workflow |  | approved | 1 item(s) |
+
+### REQ-REL-014 — Pull requests run six checks; the rest run on push to main
+
+On a pull request into a release branch (chain-v030 today) only these checks shall run: test, lint, govulncheck, analyze (go), fips140-only and scan (with the jobs scan needs). Every other check shall run on push to main, on a schedule or in the release chain, so the patch release's ready step reads each of them on the exact tagged commit. The pin-age scan of pull requests is deleted; the daily pin audit is the supply-chain check. One check holds a security test that no release step runs, marker-gate (it verifies the release candidate run a marker pull request names), so it stays on pull requests until a ruling moves it.
+
+*Introduced v0.3.0 · tier community · confidence implementation-only · source: .github/workflows/ci.yml; .github/workflows/scan.yml; .github/workflows/codeql.yml; .github/policy/required-checks.json*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-REL-014-AC2 | Given the list .github/policy/required-checks.json on chain-v030; when it is read; then the list has no pin-age entry | ci-workflow |  | approved | 1 item(s) |
 
 ## SCAN
 

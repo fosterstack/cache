@@ -440,12 +440,21 @@ mappings:
   - ac: REQ-DEPLOY-002-AC1
     evidence:
       - { type: go-test, ref: "internal/cache:TestSecondOpenOnSameMetadataStoreDoesNotProceed" }
+  - ac: REQ-PLAT-003-AC1
+    evidence:
+      - { type: workflow-job, ref: ".github/workflows/ci.yml (job candidate, step 'the binaries run and the images hold no shell': bin/check-artifacts.sh) on the exact candidate images: each of production and -fips is loaded and nine shell paths are run as its entrypoint (/busybox/sh, /busybox/ash, /bin/sh, /bin/ash, /bin/bash, /bin/dash, /usr/bin/sh, /usr/bin/bash, /sbin/sh); each must exit 126 or 127, anything else fails the job" }
   - ac: REQ-FIPS-002-AC1
     evidence:
       - { type: go-test, ref: "internal/buildinfo:TestFIPSNoteIsTruthfulPerModeAndModule" }
   - ac: REQ-PRIV-001-AC1
     evidence:
       - { type: workflow-job, ref: ".github/workflows/stage-verify.yml: the runtime step runs bin/acceptance-egress.sh (bin/check-acceptance.sh egress), the old egress stage body unchanged" }
+  - ac: REQ-FIPS-001-AC1
+    evidence:
+      - { type: workflow-job, ref: ".github/workflows/ci.yml (job candidate, step 'the binaries run and the images hold no shell': bin/check-artifacts.sh) on the candidate fscache-fips binary of the release archives: go version -m must show GOFIPS140 equal to build/locks/fips-module.txt (the standard binary must show none), and /statusz must report fips140 true with the note 'active (Go validated module v1.26.0, CMVP cert #5581)', exactly" }
+  - ac: REQ-FIPS-001-AC2
+    evidence:
+      - { type: workflow-job, ref: ".github/workflows/ci.yml (job candidate, step 'the binaries run and the images hold no shell': bin/check-artifacts.sh) the standard fscache binary started with GODEBUG=fips140=on: it carries no GOFIPS140 selection and /statusz must report 'active (fips140 mode forced at runtime; not the validated-module build)', exactly, never the validated-module line" }
   - ac: REQ-REL-004-AC1
     evidence:
       - { type: workflow-job, ref: ".github/workflows/scan.yml: the required aggregation job 'scan' needs every scanner leg (Grype over the image children and archives; Amazon Inspector over the image children from an SBOM made on the runner) on pull_request, push to main and v* tags, blocking at any severity with the published VEX as the only exception; govulncheck runs in ci.yml over the root module (row 73)" }
@@ -518,6 +527,12 @@ mappings:
   - ac: REQ-SCAN-007-AC2
     evidence:
       - { type: inspection, ref: ".github/policy/scanner-profiles.json changes only through a pull request into main, which every required check gates; the auditor proposes entries only through its own PR lane, and a day that proposes one never auto-merges" }
+  - ac: REQ-REL-016-AC2
+    evidence:
+      - { type: workflow-job, ref: ".github/workflows/ci.yml (job ci, step 'this workflow file has the shape CI expects': .github/agent/tests/ci-workflow-test.sh) check r4names: the jobs of ci.yml are exactly ci and candidate" }
+  - ac: REQ-REL-014-AC2
+    evidence:
+      - { type: workflow-job, ref: ".github/workflows/ci.yml (job ci, step 'no waiting period for new versions, and no job holds actions write': .github/agent/tests/release-age-gone-test.sh) case d: .github/policy/required-checks.json names no context pin-age" }
   - ac: REQ-SCAN-010-AC4
     evidence:
       - { type: inspection, ref: ".vex/README.md section \"The same statements, three ways\": the Google VEX upload is a preview feature" }
