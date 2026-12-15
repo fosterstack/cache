@@ -14,7 +14,8 @@ You run an image we built, so you need to know it holds only what we meant to sh
 - **No network during the build.** The package build and the image assembly run with the network cut off. They use only pinned inputs, and every package is checked against a hash we recorded.
 - **Built twice.** We also build each image twice, each time on a fresh build machine. The two builds must have the same digest (the sha256 fingerprint that names one build of an image) before the image ships.
 - **Signed and logged.** One release key, held in AWS KMS (Amazon's key storage service), signs every image, package, record and release file. Only the job that signs and publishes the release can use it. Every signature has an entry in Rekor, a public log of signatures.
-- **Provenance and an SBOM.** Each release carries signed build provenance, a record of the commit and the CI run that built it, and an SBOM (the list of what is in an image) for each image.
+- **Provenance and an SBOM.** Each release carries signed build provenance, a record of the commit and the CI run that built it, and an SBOM (the list of what is in an image) for each image. The tool that assembles the image writes the SBOM as it builds, so the list comes from the build itself, not from a scan of the finished image. [SLSA's blog](https://slsa.dev/blog/2022/05/slsa-sbom) explains why that matters.
+- **A watch on the news.** Every six hours an AI agent reads security news for reports of a compromised version of any action, tool or Go module we pin. A match opens an issue for us to act on.
 
 [Everything we do for security](docs/everything-we-do-for-security.md) lists the rest, with a link to the file that does each.
 
