@@ -198,10 +198,8 @@ jobs:
             out/*.full.lock.json
             out/*-sbom
 
-  # Its own job: the build cannot reach this check and the scanners' sign-ins stay out of the KMS key's job. Its name is
-  # the check main's rule waits for.
+  # Its own job: the build cannot reach this check and the scanners' sign-ins stay out of the KMS key's job.
   compare:
-    name: release
     needs: [verify, build-amd64]
     runs-on: ubuntu-24.04
     environment: agent
@@ -322,3 +320,15 @@ jobs:
           name: scan-verdict
           path: /tmp/panel-out/
           if-no-files-found: warn
+
+  # Its own job: it is the check main's rule waits for. GitHub counts a skipped job as a passed check, and a job whose
+  # needs failed is skipped, so this one runs always and fails unless every job before it succeeded.
+  release:
+    needs: [verify, build-arm64, build-amd64, compare]
+    if: ${{ always() && github.actor != 'fosterstack-release-merge[bot]' }}
+    runs-on: ubuntu-24.04
+    permissions: {}
+    env:
+      RESULTS: ${{ join(needs.*.result, ' ') }}
+    steps:
+      - run: '[ "$RESULTS" = "success success success success" ]'
