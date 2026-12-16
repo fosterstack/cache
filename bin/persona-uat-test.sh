@@ -115,7 +115,7 @@ SEG_SHARDS=3
 # Each shard's pass count from a run of it. The gate checks
 # them: a case skipped, run twice, moved out of its section or made by another shard fails the step. Adding or removing
 # a case changes a shard's number, the gate names it, and this line is updated with the case.
-SEG_CASES="194 136 398"
+SEG_CASES="194 149 398"
 SEG_DEADLINE=${PERSONA_UAT_SHARD_DEADLINE:-3000}   # seconds one shard may run; a hung shard is killed (its whole process group) and counts as failed (exit 124)
 # SHARDS. Run plain, this script runs the driver suite as SEG_SHARDS shards at once (PERSONA_UAT_SHARD=I/N each, below), prints their outputs one after the other and
 # fails unless every shard passed and the shards together ran every section of this file exactly once (the gate). PERSONA_UAT_SHARD=I/N runs one shard;
@@ -3767,10 +3767,10 @@ class _Msg:
         self.content = [type("B", (), {"type": "text", "text": text})()]
         self.usage = type("U", (), {"input_tokens": 120, "output_tokens": 30})()
 # each persona's own role sentence (the shared environment limits name Jenkins and GitLab for everyone)
-ROLE_WORDS = (("gradle", ("you are a first-time user, a gradle platform engineer",)),
-              ("maven", ("you are a maven user whose builds run in ci",)),
-              ("readme", ("you are an evaluator who has only the readme",)),
-              ("oncall", ("you are an on-call engineer",)))
+ROLE_WORDS = (("gradle", ("new release: a gradle platform engineer",)),
+              ("maven", ("new release: a maven user whose builds run in ci",)),
+              ("readme", ("new release: an evaluator who has only the readme",)),
+              ("oncall", ("new release: an on-call engineer",)))
 
 class Anthropic:
     def __init__(self, *a, **k):
@@ -6476,6 +6476,179 @@ flat = " ".join(src.split())
 call = flat.split("persona_time_limit(", 2)[2][:200] if flat.count("persona_time_limit(") > 1 else ""
 assert "a.agent_timeout" in call and "a.evaluator_seconds" in call and "a.job_budget" in call, call
 assert '"--evaluator-seconds"' in src and "default=EVALUATOR_SECONDS" in src
+PY
+
+# --- depth: role text, the three cases with their minimums, and the "tried" lines -----------------------------------------------------------------
+TRIED30=$(python3 -c 'import json; print(json.dumps([{"kind":"tried","case":1+i%3,"text":"tried thing %d" % i} for i in range(30)]))')
+run depth "{\"gradle-platform-engineer\":{\"findings\":[{\"kind\":\"tried\",\"case\":3,\"text\":\"g3 full disk\"},{\"kind\":\"tried\",\"case\":1,\"text\":\"g1 build through the cache\"},{\"kind\":\"tried\",\"case\":2,\"text\":\"g2 proxy with a password\"},{\"kind\":\"tried\",\"case\":1,\"text\":\"g1b second build\"}]},\"readme-evaluator\":{\"findings\":$TRIED30},\"on-call-engineer\":{\"findings\":[{\"kind\":\"info\",\"text\":\"an info line\"},{\"kind\":\"tried\",\"case\":1,\"text\":\"o1 probe\"}]}}"
+CASE="tried lines: a run whose personas report tried lines (alone, 30 of them, or beside an info) exits 0"; check test "$rc" -eq 0
+CASE="role text: every persona's instructions start with exactly the audit status sentence, then its own role"
+check python3 - "$work/depth/log" "$PREV" <<'PY'
+import json, sys
+rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1])}
+S = ("This release has already passed a release audit: reviewers read the code; they did not run it. Your job is to find "
+     "the bugs the audit missed, by actually running the application. You are a first-time user running UAT on our new release: ")
+assert len(rows) == 4, list(rows)
+for p, t in rows.items():
+    assert t.startswith(S), (p, t[:300])
+    assert t.count("This release has already passed a release audit") == 1, p
+PY
+CASE="role text: the gradle role continues exactly with its role sentence"
+check python3 - "$work/depth/log" <<'PY'
+import json, sys
+t = [json.loads(l)["request"]["instructions"] for l in open(sys.argv[1]) if json.loads(l)["persona"] == "gradle-platform-engineer"][0]
+S = ("This release has already passed a release audit: reviewers read the code; they did not run it. Your job is to find "
+     "the bugs the audit missed, by actually running the application. You are a first-time user running UAT on our new release: ")
+R = ("a Gradle platform engineer setting up this cache. Install it, point a Gradle build at it, and configure the proxy "
+     "settings your company needs. Did it work as expected?")
+assert t.startswith(S + R), t[:500]
+PY
+CASE="role text: no persona is told to follow the documentation or to judge it (Following the documentation, Judge whether a newcomer, using only what is written)"
+check python3 - "$work/depth/log" "$driver" <<'PY'
+import importlib.util, json, sys
+rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1])}
+sp = importlib.util.spec_from_file_location("drv", sys.argv[2]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+texts = dict(rows); texts.update({p: m.INSTRUCTIONS[p] for p in m.INSTRUCTIONS}); texts["rc-template"] = m.RC_ON_CALL
+for p, t in texts.items():
+    low = " ".join(t.lower().split())
+    for w in ("following the documentation", "judge whether", "newcomer", "using only what is written", "could finish"):
+        assert w not in low, (p, w)
+PY
+CASE="role text: each persona names its own happy path (gradle install, build, proxy; maven from a Jenkins job with the container and limits sentence; evaluator README only, ten minutes; on-call probe, install previous, upgrade, rollback, logs)"
+check python3 - "$work/depth/log" "$PREV" <<'PY'
+import json, sys
+rows = {json.loads(l)["persona"]: " ".join(json.loads(l)["request"]["instructions"].split()) for l in open(sys.argv[1])}
+prev = sys.argv[2]
+g = rows["gradle-platform-engineer"]
+for w in ("Install it", "point a Gradle build at it", "configure the proxy settings your company needs"):
+    assert w in g, w
+mv = rows["maven-jenkins-ci"]
+for w in ("Maven", "from a Jenkins job", "using the Jenkins container you are given; a GitLab runner container is given too (see the environment limits: do not try to run a GitLab job, report what a customer could not do here as info)"):
+    assert w in mv, w
+ev = rows["readme-evaluator"]
+for w in ("only the README", "ten minutes", "Do not open any other document."):
+    assert w in ev, w
+oc = rows["on-call-engineer"]
+low = oc.lower()
+for w in ("--kubeconfig kubeconfig", "imagepullpolicy ifnotpresent", "kubectl logs --tail=200 deploy/fscache", "never with -f",
+          "the endpoint's request counter counts these two, and does not count /healthz",
+          "install release " + prev, "an upgrade from it to the release candidate image", "a rollback to " + prev,
+          "and find and read the logs that show what the upgrade and the rollback did, and report what they say."):
+    assert w in low, w
+assert low.index("put") < low.index("get") < low.index("install release") < low.index("upgrade") < low.index("rollback") < low.index("read the logs"), oc
+PY
+CASE="role text: the four roles are different from each other (the text before the cases differs for every persona)"
+check python3 - "$work/depth/log" <<'PY'
+import json, re
+import sys
+rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1])}
+roles = {}
+for p, t in rows.items():
+    i = re.search(r"Test the product in three cases", t)
+    assert i, p
+    roles[p] = t[:i.start()]
+assert len(set(roles.values())) == 4, roles
+for a in roles:
+    for b in roles:
+        if a < b:
+            sa = {s.strip() for s in roles[a].split(".")} - {""}
+            sb = {s.strip() for s in roles[b].split(".")} - {""}
+            shared = sa & sb
+            assert len(shared) <= 2, (a, b, shared)   # only the status sentences may be shared
+PY
+CASE="cases text: case 1 is one or more happy paths finished first; case 2 only when case 1 had no break, at least ten different edge uses; case 3 only when case 2 had no break, at least ten different break attempts (wrong configs, odd clients, restarts mid-upload, full disks); in order 1, 2, 3"
+check python3 - "$work/depth/log" <<'PY'
+import json, re, sys
+rows = {json.loads(l)["persona"]: json.loads(l)["request"]["instructions"] for l in open(sys.argv[1])}
+for p, t in rows.items():
+    low = " ".join(t.lower().split())
+    p1, p2, p3 = (low.index("case %d:" % n) for n in (1, 2, 3))
+    assert p1 < p2 < p3, p
+    c1, c2, c3 = low[p1:p2], low[p2:p3], low[p3:]
+    for w in ("one or more happy paths", "day-to-day", "first"):
+        assert w in c1, (p, w, c1)
+    for w in ("only when case 1 had no break", "at least ten different edge uses", "out of thousands"):
+        assert w in c2, (p, w, c2)
+    for w in ("only when case 2 had no break", "at least ten different break attempts", "wrong configs", "odd clients",
+              "restarts mid-upload", "full disks", "would probably ever do"):
+        assert w in c3, (p, w, c3)
+    assert "only when" not in c1, p
+PY
+CASE="cases text: the reference sentence stays, a break still carries its case, info stays information, and the cases name tried lines"
+check python3 - "$work/depth/log" <<'PY'
+import json, sys
+for l in open(sys.argv[1]):
+    r = json.loads(l)
+    low = " ".join(r["request"]["instructions"].lower().split())
+    assert "the documentation is a reference you may read, not the test." in low, r["persona"]
+    assert "report each finding as a break with its case (1, 2 or 3), or as info" in low, r["persona"]
+    assert "tried" in low, r["persona"]
+PY
+CASE="finding validation (driver): a tried finding with case 1, 2 or 3 and exactly kind, case, text is accepted unchanged; one without a valid case, with extra keys or a blank text is refused"
+check python3 - "$driver" <<'PY'
+import importlib.util, json, sys
+sp = importlib.util.spec_from_file_location("drv", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+def ans(f):
+    return json.dumps({"findings": f, "tokens": 1, "transcript": "t"})
+good = [{"kind": "tried", "case": c, "text": "t"} for c in (1, 2, 3)]
+assert m.validate_answer(ans(good))["findings"] == good
+mixed = good + [{"kind": "break", "case": 2, "text": "b"}, {"kind": "info", "text": "i"}]
+assert m.validate_answer(ans(mixed))["findings"] == mixed
+bad = [{"kind": "tried", "text": "t"}, {"kind": "tried", "case": 0, "text": "t"}, {"kind": "tried", "case": 4, "text": "t"},
+       {"kind": "tried", "case": "1", "text": "t"}, {"kind": "tried", "case": True, "text": "t"},
+       {"kind": "tried", "case": 1.0, "text": "t"}, {"kind": "tried", "case": 1}, {"kind": "tried", "case": 1, "text": " "},
+       {"kind": "tried", "case": 1, "text": 5}, {"kind": "tried", "case": 1, "text": "t", "x": 1}]
+for b in bad:
+    try:
+        m.validate_answer(ans([b]))
+    except ValueError as e:
+        assert str(e).startswith("a finding is not"), (b, str(e))
+    else:
+        raise AssertionError(("accepted", b))
+PY
+CASE="report_text (driver unit): a section 'Tried in case N:' per case in order 1, 2, 3, one '- text' line each, only when it has lines; tried lines never turn a pass into anything else"
+check python3 - "$driver" <<'PY'
+import importlib.util, sys
+sp = importlib.util.spec_from_file_location("drv", sys.argv[1]); m = importlib.util.module_from_spec(sp); sp.loader.exec_module(m)
+fs = [{"kind": "tried", "case": 3, "text": "t3"}, {"kind": "tried", "case": 1, "text": " t1 "}, {"kind": "tried", "case": 1, "text": "t1b"},
+      {"kind": "info", "text": "i"}, {"kind": "tried", "case": 2, "text": "t2"}, {"kind": "break", "case": 3, "text": "c3"}]
+t = m.report_text("readme-evaluator", "reported", fs, 10, False)
+assert "Tried in case 1:\n- t1\n- t1b" in t, t
+assert "Tried in case 2:\n- t2" in t and "Tried in case 3:\n- t3" in t, t
+assert t.index("Tried in case 1:") < t.index("Tried in case 2:") < t.index("Tried in case 3:"), t
+assert "Info (information only):\n- i" in t and "- t1" not in t.split("Info (information only):")[1], t
+t = m.report_text("readme-evaluator", "pass", [{"kind": "tried", "case": 2, "text": "only"}], 10, False)
+assert t.startswith("VERDICT: pass\n") and "Tried in case 2:\n- only" in t, t
+assert "Tried in case 1:" not in t and "Tried in case 3:" not in t and "Breaks in case" not in t and "Info (information only)" not in t, t
+PY
+CASE="tried lines in a run: only tried lines is verdict pass, a persona with 30 tried lines has the same verdict as one with none, a tried line beside an info is verdict info"
+check python3 - "$(out depth)" <<'PY'
+import sys
+d = sys.argv[1]
+first = lambda p: open("%s/%s.report.md" % (d, p)).read().splitlines()[0]
+assert first("gradle-platform-engineer") == "VERDICT: pass", first("gradle-platform-engineer")
+assert first("readme-evaluator") == "VERDICT: pass", first("readme-evaluator")
+assert first("maven-jenkins-ci") == "VERDICT: pass", first("maven-jenkins-ci")      # no findings at all: the same verdict
+assert first("on-call-engineer") == "VERDICT: info", first("on-call-engineer")
+r = open(d + "/readme-evaluator.report.md").read()
+assert r.count("- tried thing ") == 30, r
+PY
+CASE="tried lines in a run: the report of a persona lists them per case in the order 1, 2, 3, each as '- <text>', in the order given"
+check python3 - "$(out depth)" <<'PY'
+import sys
+r = open(sys.argv[1] + "/gradle-platform-engineer.report.md").read()
+assert "Tried in case 1:\n- g1 build through the cache\n- g1b second build" in r, r
+assert "Tried in case 2:\n- g2 proxy with a password" in r and "Tried in case 3:\n- g3 full disk" in r, r
+assert r.index("Tried in case 1:") < r.index("Tried in case 2:") < r.index("Tried in case 3:"), r
+PY
+run depthb '{"gradle-platform-engineer":{"findings":[{"kind":"tried","case":1,"text":"a"},{"kind":"break","case":2,"text":"restart lost the blob"}]},"maven-jenkins-ci":{"findings":[{"kind":"tried","case":3,"text":"b"},{"kind":"break","case":3,"text":"5xx on a huge key"}]}}'
+CASE="tried lines never hide a break: with tried lines the verdicts stay blocking (break in case 2) and reported (break in case 3), and the run fails"
+check python3 - "$(out depthb)" "$rc" <<'PY'
+import sys
+d = sys.argv[1]
+first = lambda p: open("%s/%s.report.md" % (d, p)).read().splitlines()[0]
+assert first("gradle-platform-engineer") == "VERDICT: blocking" and first("maven-jenkins-ci") == "VERDICT: reported", d
+assert sys.argv[2] != "0"
 PY
 
 set -euo pipefail; driver="$DRIVER_REAL"

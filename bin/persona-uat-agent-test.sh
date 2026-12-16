@@ -1691,7 +1691,7 @@ check grep -q '^persona-uat-provider: the reply holds no JSON action' "$work/ac-
 CASE="act schema (R5): the input_schema sent to the SDK is exact, down to required and additionalProperties false at top level and in a finding"
 check creates ac-one '
 s = c[0]["tools"][0]["input_schema"]
-brk = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["break"]},
+brk = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["break", "tried"]},
        "case": {"type": "integer", "enum": [1, 2, 3]}, "text": {"type": "string"}},
        "required": ["kind", "case", "text"], "additionalProperties": False}
 info = {"type": "object", "properties": {"kind": {"type": "string", "enum": ["info"]}, "text": {"type": "string"}},
@@ -1963,7 +1963,10 @@ FIN() { printf '[%s,{"usage":{"tokens":10},"action":{"type":"finish","findings":
 GOODF='break1|{"kind":"break","case":1,"text":"PUT returned 500"}
 break2|{"kind":"break","case":2,"text":"restart lost the blob"}
 break3|{"kind":"break","case":3,"text":"a 5xx on a 40 MB key"}
-info|{"kind":"info","text":"the docs link is dead"}'
+info|{"kind":"info","text":"the docs link is dead"}
+tried1|{"kind":"tried","case":1,"text":"built through the cache"}
+tried2|{"kind":"tried","case":2,"text":"a 0 byte blob"}
+tried3|{"kind":"tried","case":3,"text":"restart mid-upload"}'
 BADF='old-blocking|{"kind":"blocking","text":"x"}
 old-friction|{"kind":"friction","text":"x"}
 break-nocase|{"kind":"break","text":"x"}
@@ -1978,7 +1981,15 @@ info-empty|{"kind":"info","text":""}
 info-notstr|{"kind":"info","text":5}
 extra-key|{"kind":"break","case":1,"text":"x","more":1}
 no-kind|{"case":1,"text":"x"}
-info-notext|{"kind":"info"}'
+info-notext|{"kind":"info"}
+tried-nocase|{"kind":"tried","text":"x"}
+tried-case0|{"kind":"tried","case":0,"text":"x"}
+tried-case4|{"kind":"tried","case":4,"text":"x"}
+tried-case-str|{"kind":"tried","case":"1","text":"x"}
+tried-case-bool|{"kind":"tried","case":true,"text":"x"}
+tried-emptytext|{"kind":"tried","case":1,"text":""}
+tried-extra-key|{"kind":"tried","case":1,"text":"x","more":1}
+tried-notext|{"kind":"tried","case":1}'
 while IFS='|' read -r nm fj; do
   agent "kf-$nm" "$(FIN "$fj")"
   CASE="finding kinds (agent): $nm is a valid finding: the agent exits 0 and passes it through unchanged"
@@ -2031,6 +2042,15 @@ a = json.load(open(sys.argv[1]))
 got = [(f["kind"], f.get("case")) for f in a["findings"]]
 assert got == [("break", 3), ("info", None), ("break", 2), ("break", 1)], a
 PY
+CASE="finding kinds (agent): tried lines of every case between breaks and info are passed through unchanged, in order"
+agent kf-tried "$(FIN '{"kind":"tried","case":2,"text":"t2"},{"kind":"break","case":3,"text":"c3"},{"kind":"tried","case":1,"text":"t1"},'\
+'{"kind":"info","text":"i"},{"kind":"tried","case":3,"text":"t3"}')"
+check python3 - "$work/kf-tried/out.json" <<'PY'
+import json, sys
+a = json.load(open(sys.argv[1]))
+assert a["findings"] == [{"kind":"tried","case":2,"text":"t2"}, {"kind":"break","case":3,"text":"c3"}, {"kind":"tried","case":1,"text":"t1"},
+                         {"kind":"info","text":"i"}, {"kind":"tried","case":3,"text":"t3"}], a
+PY
 CASE="agent prompt (AC5, AC7): the docs are a reference, not the test; the finish example is break+case or info"
 check python3 - "$work/finish/fp.log" <<'PY'
 import json, sys
@@ -2046,6 +2066,14 @@ assert '"case"' in sysp and "1|2|3" in sysp.replace(" ", ""), sysp
 assert '"kind": "info"' in sysp or '"kind":"info"' in sysp, sysp
 assert '"action": "finish"' in sysp and '"findings"' in sysp, sysp
 assert "do not clone" in low, sysp         # the fences stay: no repository, no source
+PY
+CASE="agent prompt: the finish text documents the tried finding and asks for one tried line per thing done in each case"
+check python3 - "$work/finish/fp.log" <<'PY'
+import json, sys
+sysp = json.loads(open(sys.argv[1]).readline())["req"]["system"]
+flat = " ".join(sysp.split())
+assert '{"kind": "tried", "case": 1|2|3, "text": "..."}' in flat, sysp
+assert "one tried line per thing you did in each case" in flat, sysp
 PY
 
 echo "persona-uat-agent: $pass passed, $failn failed"
