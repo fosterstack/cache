@@ -2,8 +2,8 @@
 """One persona's agent loop (REQ-UAT-001-AC1, AC4, AC5).
 
 stdin : the driver's request JSON {persona, instructions, docs_dir, endpoint, image, model, token_budget, tools}
-stdout: {"findings": [{"kind": "break", "case": 1|2|3, "text": str} | {"kind": "info", "text": str}], "tokens": N,
-         "transcript": str, "commands": [str], "actions": [{"tool", "argv", "exit"}]}
+stdout: {"findings": [{"kind": "break"|"tried", "case": 1|2|3, "text": str} | {"kind": "info", "text": str}],
+         "tokens": N, "transcript": str, "commands": [str], "actions": [{"tool", "argv", "exit"}]}
 exit  : non-zero with NOTHING on stdout when the persona could not run (a provider that fails or leaves the protocol,
         a docker that cannot start): the driver then counts that persona as blocking, never as a pass.
 """
@@ -268,7 +268,9 @@ def system_prompt(req):
         "For gradle and maven the FIRST element of args is the program (\"gradle\", \"mvn\"); "
         "for cosign and kubectl it is the subcommand. ",
         "When you are done: {\"action\": \"finish\", \"findings\": [{\"kind\": \"break\", \"case\": 1|2|3, "
-        "\"text\": \"...\"} or {\"kind\": \"info\", \"text\": \"...\"}]}.",
+        "\"text\": \"...\"} or {\"kind\": \"info\", \"text\": \"...\"} or "
+        "{\"kind\": \"tried\", \"case\": 1|2|3, \"text\": \"...\"}]}. "
+        "Add one tried line per thing you did in each case, so what you tried can be read.",
         "Each command's result comes back with its exit status, stdout and stderr. "
         "Report only what you observed, quoting the failing step.",
         "",

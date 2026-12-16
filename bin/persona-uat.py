@@ -65,26 +65,27 @@ MODEL_ENV_PREFIX = "ANTHROPIC_"
 # docs a customer can read: README.md and the TOP-LEVEL docs/*.md; unreleased notes are not public yet
 DOCS_EXCLUDE = ("next-release-notes.md",)
 
+STATUS = ("This release has already passed a release audit: reviewers read the code; they did not run it. "
+          "Your job is to find the bugs the audit missed, by actually running the application. "
+          "You are a first-time user running UAT on our new release: ")
 INSTRUCTIONS = {
-    "gradle-platform-engineer": (
-        "You are a first-time user, a Gradle platform engineer setting up this cache. Following the documentation, "
-        "install it, "
-        "point a Gradle build at it, and configure the proxy settings your company needs. Judge whether a newcomer "
-        "could finish "
-        "using only what is written."),
-    "maven-jenkins-ci": (
-        "You are a Maven user whose builds run in CI on Jenkins and on a GitLab runner. Following the documentation, "
-        "wire a Maven "
-        "build to this cache from a Jenkins job, using the Jenkins container you are given; a GitLab runner container "
+    "gradle-platform-engineer": STATUS + (
+        "a Gradle platform engineer setting up this cache. Install it, point a Gradle build at it, and configure the "
+        "proxy settings your company needs. Did it work as expected?"),
+    "maven-jenkins-ci": STATUS + (
+        "a Maven user whose builds run in CI on Jenkins and on a GitLab runner. Wire a Maven "
+        "build to the cache running on your Endpoint: line from a Jenkins job, using the Jenkins container you are "
+        "given; a GitLab runner container "
         "is given too (see the environment "
         "limits: do not try to run a GitLab job, report what a customer could not do here as info)."),
-    "readme-evaluator": (
-        "You are an evaluator who has only the README and ten minutes. Decide, from the README alone, what the product "
-        "is, and try "
-        "to get a working result within ten minutes. Do not open any other document."),
+    "readme-evaluator": STATUS + (
+        "an evaluator who has only the README and ten minutes. Decide, from the README alone, what the product "
+        "is, then get a working result within ten minutes against the cache running on your Endpoint: line: store and "
+        "fetch an object. "
+        "Do not open any other document."),
 }
-RC_ON_CALL = (
-    "You are an on-call engineer in the middle of an incident, the operator of our own product, in a test: the "
+RC_ON_CALL = STATUS + (
+    "an on-call engineer in the middle of an incident, the operator of our own product, in a test: the "
     "Kubernetes cluster you are given is built for this test. "
     "First, before anything else, make two requests to the product's running endpoint (the one on your Endpoint: "
     "line): a PUT of a small test blob (`curl -X PUT --data hello <endpoint>/probe/first`) and a GET of the same path, "
@@ -92,7 +93,7 @@ RC_ON_CALL = (
     "(the endpoint's request counter counts these two, and does not count /healthz). "
     "That endpoint runs the same release candidate image as the one you are given below, outside the cluster. "
     "The cluster (its kubeconfig is in your working directory) is empty: it runs no "
-    "release of this product. Following the documentation, install release {previous} (the image "
+    "release of this product. Install release {previous} (the image "
     "ghcr.io/fosterstack/cache:{previous}, which the cluster can pull), "
     "then perform an upgrade from it to the release candidate image {ref}, which is already in the "
     "cluster's node (use exactly that reference with imagePullPolicy IfNotPresent: the cluster cannot pull it), then a "
@@ -132,13 +133,17 @@ CLASSIFY_TAIL = (
 # The three cases and their verdicts: the owner, Dec 1 2026 (REQ-UAT-001-AC7, AC8).
 CASES = (
     " Test the product in three cases, in this order. "
-    "Case 1: your day-to-day happy path: execute the product along the happy path your end user will take, "
-    "doing the things your end user does on a day to day basis. "
-    "Case 2: do things one end user out of thousands may do one time a year or one time ever: "
-    "an edge use case something our end users will actually try. Does it break the application? "
-    "Case 3: do things no end user would probably ever do, and see if the app breaks. "
+    "Case 1: your day-to-day happy path, finished first: execute the product along one or more happy paths your end "
+    "user will take, doing the things your end user does on a day to day basis. "
+    "Case 2: only when case 1 had no break, do at least ten different edge uses, things one end user out of "
+    "thousands may do one time a year or one time ever, that our end users will actually try. Does it break the "
+    "application? "
+    "Case 3: only when case 2 had no break, make at least ten different break attempts, things you would expect "
+    "may break the application and no end user would probably ever do, such as wrong configs, odd clients, "
+    "restarts mid-upload and full disks. "
     "The documentation is a reference you may read, not the test. "
-    "Report each finding as a break with its case (1, 2 or 3), or as info. ")
+    "Report each finding as a break with its case (1, 2 or 3), or as info; "
+    "also report one line for each thing you tried, as tried with its case. ")
 
 
 def classify(previous):
@@ -607,7 +612,7 @@ def validate_answer(text):
     for f in fs:
         if (not isinstance(f, dict) or not isinstance(f.get("text"), str) or not f["text"].strip()
                 or not ((f.get("kind") == "info" and sorted(f) == ["kind", "text"])
-                        or (f.get("kind") == "break" and sorted(f) == ["case", "kind", "text"]
+                        or (f.get("kind") in ("break", "tried") and sorted(f) == ["case", "kind", "text"]
                             and type(f["case"]) is int and f["case"] in (1, 2, 3)))):
             raise ValueError("a finding is not a break with its case or info")
     return a
@@ -1033,7 +1038,8 @@ def report_text(persona, verdict, findings, tokens, capped, did_not_run=None, ob
         lines += ["This persona did not run: %s." % did_not_run, ""]
     for kind, case, title in (("break", 1, "Breaks in case 1 (blocking)"), ("break", 2, "Breaks in case 2 (blocking)"),
                               ("break", 3, "Breaks in case 3 (reported, not blocking)"),
-                              ("info", None, "Info (information only)")):
+                              ("tried", 1, "Tried in case 1"), ("tried", 2, "Tried in case 2"),
+                              ("tried", 3, "Tried in case 3"), ("info", None, "Info (information only)")):
         fs = [f["text"] for f in findings if f["kind"] == kind and f.get("case") == case]
         if fs:
             lines.append(title + ":")
@@ -1383,7 +1389,8 @@ class Run:
                     "(its request counter did not move during this persona's run)"))
             capped = tokens >= self.budget
             verdict = ("blocking" if any(f["kind"] == "break" and f["case"] in (1, 2) for f in findings) else
-                       "reported" if any(f["kind"] == "break" for f in findings) else "info" if findings else "pass")
+                       "reported" if any(f["kind"] == "break" for f in findings) else
+                       "info" if any(f["kind"] == "info" for f in findings) else "pass")
             text = report_text(persona, verdict, findings, tokens, capped,
                                observed=self.observed_for(persona), limits=self.limits)
         else:       # fail closed: whatever is not exactly the contract is a blocking persona that did not run
