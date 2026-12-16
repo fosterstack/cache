@@ -1,11 +1,10 @@
 #!/usr/bin/env bash
-# bin/release-tag-verify.sh vX.Y.Z | --hotfix hotfix/NAME, in a clone with the tags and origin's branches.
+# bin/release-tag-verify.sh vX.Y.Z | hotfix-start-NAME-<12 hex>, the name of the tag that started the run, in a clone with the tags and origin's branches.
 # Writes ./candidate.json, or exits 1 with "release-tag-verify: <what>". Needs gh, skopeo and GITHUB_REPOSITORY.
 set -euo pipefail
 die() { echo "release-tag-verify: $*" >&2; exit 1; }
 is_digest() { local hex=${1#sha256:}; [[ $1 == "sha256:$hex" && ${#hex} -eq 64 && $hex != *[!0123456789abcdef]* ]]; }
-{ [ $# = 1 ] && [ "$1" != --hotfix ]; } || { [ $# = 2 ] && [ "$1" = --hotfix ]; } ||
-  die "usage: release-tag-verify.sh vX.Y.Z | --hotfix hotfix/NAME"
+[ $# = 1 ] || die "usage: release-tag-verify.sh vX.Y.Z | hotfix-start-NAME-<12 hex>"
 registry=ghcr.io/fosterstack/cache-candidates
 
 scratch=$(mktemp -d)
@@ -77,8 +76,14 @@ check_commit() {
     '{tag: $tag, commit: $commit, version: $version, production: $production, fips: $fips}' > candidate.json
 }
 
-if [ "$1" = --hotfix ]; then
-  hotfix_facts "$2"
+if [[ "$1" == hotfix-start-* ]]; then
+  # accepts: hotfix-start-cve-1.2-0123456789ab; refuses: no or short or upper-case hex, a NAME with a slash
+  [[ "$1" =~ ^hotfix-start-([A-Za-z0-9][A-Za-z0-9._-]*)-([0-9a-f]{12})$ ]] || die "$1 is not hotfix-start-NAME-<12 hex>"
+  name=${BASH_REMATCH[1]} sha12=${BASH_REMATCH[2]}
+  hotfix_facts "hotfix/$name"
+  [ "$(git rev-parse --verify -q "refs/tags/$1^{commit}" || true)" = "$commit" ] ||
+    die "$1 is not on the newest commit of origin/$branch"
+  [ "${commit:0:12}" = "$sha12" ] || die "the 12 hex of $1 are not the first 12 of the commit $commit"
   # a tag an earlier failed run left is the retry's: the signing job reuses it. One that names another commit, or has
   # a published release, is refused.
   if [ -n "$(git rev-parse --verify -q "refs/tags/$tag" || true)" ]; then

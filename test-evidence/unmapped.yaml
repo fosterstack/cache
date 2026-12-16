@@ -205,8 +205,6 @@ unmapped:
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-CI-005-AC1
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-REL-017-AC1
-    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-017-AC2
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-017-AC11
@@ -214,8 +212,6 @@ unmapped:
   - ac: REQ-REL-017-AC17
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-017-AC18
-    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-REL-018-AC1
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-018-AC2
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"

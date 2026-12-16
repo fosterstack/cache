@@ -50,17 +50,19 @@ jobs:
           set -euo pipefail
           commit=$(git rev-parse HEAD^2)
           run=$(gh run list --workflow release.yml --commit "$commit" --status success --limit 1 \
-            --json databaseId,event,headBranch --jq '.[0] // empty')
+            --json databaseId,headBranch --jq '.[0] // empty')
           [ -n "$run" ] || { echo "no successful Release run for $commit" >&2; exit 1; }
           id=$(jq -r .databaseId <<< "$run")
           branch=$(jq -r .headBranch <<< "$run")
-          if [ "$(jq -r .event <<< "$run")" = push ]; then
-            ref=refs/tags/$branch
+          # the run's branch is the name of the tag that started it
+          if [[ "$branch" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             hotfix=
+          elif [[ "$branch" =~ ^hotfix-start-([A-Za-z0-9][A-Za-z0-9._-]*)-[0-9a-f]{12}$ ]]; then
+            hotfix=hotfix/${BASH_REMATCH[1]}
           else
-            ref=refs/heads/$branch
-            hotfix=$branch
+            echo "no release or hotfix start is named $branch" >&2; exit 1
           fi
+          ref=refs/tags/$branch
           gh run download "$id" --name candidate --dir "$RUNNER_TEMP/candidate"
           jq -e --arg commit "$commit" '.commit == $commit' "$RUNNER_TEMP/candidate/candidate.json" > /dev/null
           tag=$(jq -r .tag "$RUNNER_TEMP/candidate/candidate.json")

@@ -105,16 +105,12 @@ then ok "V2 version.sh: every branch kind, main, no branch, and every bad VERSIO
 else bad "V2 version.sh: $(echo "$out" | head -8 | tr '\n' '|')"
 fi
 
-# the two starts of Release build the commit a tag or a dispatch names: the version is VERSION's, whatever the ref's
-# name says
+# Release's start is a pushed tag, the owner's vX.Y.Z or a hotfix start tag: the version is VERSION's, whatever the
+# tag's name says. A dispatch is no start: it follows the branch rules like any other event.
 v2start() { # SCRIPT: one line per failed check
   local s=$1 h r start
-  # each start is a list of env words: a pushed tag, and a dispatch (a hotfix start is a dispatch whose ref name is
-  # main)
   local starts=("GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v9.9.9" "GITHUB_REF_TYPE=tag GITHUB_REF_NAME=main"
-    "GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_NAME=main"
-    "GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_NAME=feature/x"
-    "GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_NAME=release/v9.9")
+    "GITHUB_REF_TYPE=tag GITHUB_REF_NAME=hotfix-start-x-0123456789ab")
   for start in "${starts[@]}"; do
     for b in develop main feature/x; do
       mkrepo "$d" "$b" '1.2.3\n'
@@ -129,6 +125,14 @@ v2start() { # SCRIPT: one line per failed check
     mkrepo "$d" develop NONE
     run "$s" "$d" $start && echo "$start with no VERSION: exit 0, printed '$(cat "$work/out")'"
   done
+  # a dispatch is no start: on main it refuses, on a feature branch it prints the branch's version
+  mkrepo "$d" main '1.2.3\n'
+  run "$s" "$d" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_NAME=main \
+    && echo "dispatch on main: exit 0, printed '$(cat "$work/out")'"
+  grep -q 'main never builds' "$work/err" || echo "dispatch on main: the message is not 'main never builds'"
+  mkrepo "$d" feature/x '1.2.3\n'; h=$(git -C "$d" rev-parse --short=12 HEAD)
+  run "$s" "$d" GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_NAME=feature/x || echo "dispatch on feature/x: exited $?"
+  [ "$(cat "$work/out")" = "0.0.0-g$h" ] || echo "dispatch on feature/x: printed '$(cat "$work/out")', want 0.0.0-g$h"
   # a plain push event on main still refuses, and a push of a branch is unchanged
   mkrepo "$d" main '1.2.3\n'
   run "$s" "$d" GITHUB_EVENT_NAME=push GITHUB_REF_TYPE=branch GITHUB_REF_NAME=main \
@@ -140,7 +144,7 @@ v2start() { # SCRIPT: one line per failed check
 }
 out=$(v2start "$script" 2>&1 || true)
 if [ -z "$out" ]
-then ok "V2 version.sh: a tag start or a dispatch start prints VERSION alone, never the ref name; pushes are unchanged"
+then ok "V2 version.sh: a tag start prints VERSION alone, a dispatch follows the branch rules, pushes are unchanged"
 else bad "V2 version.sh starts: $(echo "$out" | head -8 | tr '\n' '|')"
 fi
 
