@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# Release, sign and publish job: the annotated tag of a hotfix start, made and signed by this run with the release key.
+# Publish: the annotated tag of a hotfix, made and signed by the sign job with the release key, pushed by back-merge.
 #   bin/release-tag.sh find TAG COMMIT   prints have=true when origin already holds the tag (an earlier try of this
 #                                        run made it), have=false when it does not
-#   bin/release-tag.sh push TAG COMMIT   pushes the local tag with the job's token (GH_TOKEN), unless origin holds it
+#   bin/release-tag.sh push TAG COMMIT   pushes the local tag with the job's token (GH_TOKEN) or the clone's own
+#                                        credential, unless origin holds it
 # Run in a clone with remote origin. The tag must be an annotated tag object of COMMIT, named TAG, that verifies
 # against .github/policy/release_tag_signer (the release key's public half); anything else exits 1 with one line
-# "release-tag: <what>" and pushes nothing. A tag pushed with the job's token starts no workflow run.
+# "release-tag: <what>" and pushes nothing. A tag pushed by the back-merge app starts Release, which does nothing for it.
 set -euo pipefail
 die() { echo "release-tag: $*" >&2; exit 1; }
 [ $# = 3 ] && { [ "$1" = find ] || [ "$1" = push ]; } || die "usage: release-tag.sh find|push TAG COMMIT"
