@@ -4,6 +4,9 @@ With `FSCACHE_TLS_POST_QUANTUM_ONLY=1`, the server accepts only TLS 1.3
 connections that use a hybrid post-quantum key exchange. Every other
 connection is refused. The setting is off unless you turn it on.
 
+The setting works the same in the standard image and the `-fips` image
+([FIPS 140-3](fips.md)).
+
 The key exchange is the step at the start of a TLS connection where the client
 and the server agree on the keys that encrypt it. A hybrid key exchange
 combines ML-KEM, a post-quantum algorithm, with a classical elliptic-curve one,
@@ -13,9 +16,6 @@ computer exists.
 
 With the setting on, the server accepts these three hybrid key exchanges and
 nothing else: `X25519MLKEM768`, `SecP256r1MLKEM768` and `SecP384r1MLKEM1024`.
-
-The setting works the same in the standard image and the `-fips` image
-([FIPS 140-3](fips.md)).
 
 ## Turn it on
 
