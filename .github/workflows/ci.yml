@@ -1,6 +1,6 @@
 name: CI
 
-# Not the throwaway release-merge-tmp/ branches of release.yml.
+# Not the throwaway release-merge-tmp/ branches of publish.yml.
 on:
   push:
     branches: ['**', '!release-merge-tmp/**']
