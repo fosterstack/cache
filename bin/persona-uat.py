@@ -70,8 +70,8 @@ STATUS = ("This release has already passed a release audit: reviewers read the c
           "You are a first-time user running UAT on our new release: ")
 INSTRUCTIONS = {
     "gradle-platform-engineer": STATUS + (
-        "a Gradle platform engineer setting up this cache. Install it, point a Gradle build at it, and configure the "
-        "proxy settings your company needs. Did it work as expected?"),
+        "a Gradle platform engineer setting up this cache. Point a Gradle build at the cache running on your "
+        "Endpoint: line and configure the proxy settings your company needs. Did it work as expected?"),
     "maven-jenkins-ci": STATUS + (
         "a Maven user whose builds run in CI on Jenkins and on a GitLab runner. Wire a Maven "
         "build to the cache running on your Endpoint: line from a Jenkins job, using the Jenkins container you are "
