@@ -6,7 +6,7 @@ We build tools that help you secure your build pipeline. It made sense to start 
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/fosterstack/cache/badge)](https://scorecard.dev/viewer/?uri=github.com/fosterstack/cache)
 [![Latest release](https://img.shields.io/github/v/release/fosterstack/cache?sort=semver)](https://github.com/fosterstack/cache/releases/latest)
 
-FosterStack Cache is a self-hosted, drop-in remote build cache for **Gradle**. It also works with **Maven**, through the Apache Maven Build Cache Extension.
+[FosterStack](https://www.fosterstack.com) Cache is a self-hosted, drop-in remote build cache for **Gradle**. It also works with **Maven**, through the Apache Maven Build Cache Extension.
 
 It ships as a single static binary or a minimal container image, and it is MIT-licensed. It is built to run inside a secured boundary; see [Security and privacy](#security-and-privacy).
 
@@ -86,7 +86,7 @@ Teams that run the free, standalone build cache node for open-source Gradle need
 
 - **A track record.** Nobody outside our own testing runs this in a real build pipeline yet.
 - **A Helm chart.** On Kubernetes you apply the plain manifests in [docs/kubernetes.md](docs/kubernetes.md).
-- **The paid tiers.** Single sign-on, high-availability replication and compliance support are described but not sold, and none of them is built. Everything in this repository is the free MIT core ([`LICENSE`](LICENSE)). We hold nothing back from the free tier for security: the SBOMs (lists of what is inside each image), provenance, signatures, VEX statements (our statements on whether a known vulnerability affects an image) and the FIPS 140-3 module certificate number are public with every release.
+- **The paid tiers.** Single sign-on, high-availability replication and compliance support are described but not sold, and none of them is built. Everything in this repository is the free MIT core ([`LICENSE`](LICENSE)). We hold nothing back from the free tier for security: the SBOMs (lists of what is inside each image), provenance, signatures, VEX statements (our statements on whether a known vulnerability affects an image) and the FIPS 140-3 module certificate number are public with every release. The FIPS image is free today. When our paid plans open, new FIPS images will be part of the Compliance plan. The FIPS images already published stay available to pull; like any older release, they are not updated.
 
 We track the roadmap in this repository's issues, where you can also argue with it. There are no published dates.
 
@@ -109,7 +109,7 @@ There are no macOS or Windows binaries, because this is a server that runs next 
 
 Both images hold only the `fscache` binary and the few packages it needs (base layout, time zone data). There is no base image, no CA certificate bundle, no shell to exec into and no package manager. There is no debug image. The server can't verify any outside certificate; it serves HTTPS from the certificate and key you give it. To troubleshoot, attach a second container ([below](#debugging-a-running-container)). More in [the image tags](docs/docker-deploy.md#platforms-and-multi-arch-images).
 
-The `-fips` build uses the Go Cryptographic Module, validated under CMVP certificate #5247. CMVP is the US and Canadian government program that tests cryptographic modules. Our base operating system, Wolfi, is not a platform the certificate names, so how far the validation reaches on our images is a question [docs/fips.md](docs/fips.md) answers in full.
+The `-fips` build uses the Go Cryptographic Module, validated under CMVP certificate #5581. CMVP is the US and Canadian government program that tests cryptographic modules. Our base operating system, Wolfi, is not a platform the certificate names, so how far the validation reaches on our images is a question [docs/fips.md](docs/fips.md) answers in full.
 
 ## Debugging a running container
 
@@ -161,6 +161,7 @@ You configure the server with environment variables; it has no flags.
 | `FSCACHE_MAX_BODY_BYTES` | `1073741824` (1 GiB) | Max accepted blob size per `PUT` |
 | `FSCACHE_MAX_CONCURRENT_UPLOADS` | `32` (`0` disables the bound) | Max `PUT`s in flight; the request past the limit gets `429` with `Retry-After` and stores nothing |
 | `FSCACHE_TLS_CERT` / `FSCACHE_TLS_KEY` | unset (plain HTTP) | PEM certificate file (it may hold the chain) and its private key file, required together. When both are set the server serves HTTPS only, on `FSCACHE_ADDR`, with TLS 1.2 as the minimum version; HTTP/2 is not offered. Each file may be at most 1 MiB. The files are read only at startup: replace them, then restart |
+| `FSCACHE_TLS_POST_QUANTUM_ONLY` | unset (off) | `1` accepts only TLS 1.3 connections that use a hybrid post-quantum key exchange; needs `FSCACHE_TLS_CERT` / `FSCACHE_TLS_KEY`. See [Post-quantum key exchange only](docs/post-quantum.md) |
 
 The server ignores a variable that starts with `FSCACHE_` and isn't in this table. It logs one `WARN` line naming the variable (never its value), with a `did_you_mean` hint if the name is close to a real one, and starts anyway.
 
@@ -177,7 +178,7 @@ To report a vulnerability or read our security policies, see [SECURITY.md](SECUR
 - [Gradle setup](docs/gradle.md) · [Maven setup](docs/maven.md) · [Behind a company proxy](docs/client-proxy.md)
 - [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md)
 - [Install](docs/install.md) · [Docker](docs/docker-deploy.md) · [Kubernetes](docs/kubernetes.md) · [Disconnected networks](docs/offline-install.md) · [Upgrading](docs/upgrading.md)
-- [Verify a release](docs/verify-release.md) · [Using our VEX](docs/using-our-vex.md) · [FIPS 140-3](docs/fips.md) · [Scanning FosterStack in your compliance pipeline](docs/scanning.md)
+- [Verify a release](docs/verify-release.md) · [Using our VEX](docs/using-our-vex.md) · [FIPS 140-3](docs/fips.md) · [Post-quantum key exchange only](docs/post-quantum.md) · [Scanning FosterStack in your compliance pipeline](docs/scanning.md)
 - [What each requirement promises and the evidence for it](docs/quality/traceability.md)
 - [Patch releases](docs/patch-releases.md)
 - [Security policy](SECURITY.md) · [Contributing](CONTRIBUTING.md)

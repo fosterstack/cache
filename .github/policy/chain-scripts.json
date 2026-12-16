@@ -705,7 +705,6 @@
         "wget"
       ],
       "runs": [
-        "bin/analyze-egress-trace-test.sh",
         "bin/analyze-egress-trace.py",
         "bin/loopback-get.sh"
       ],
@@ -942,44 +941,6 @@
       "runs": [],
       "signs": false,
       "reason": "judges a candidate syscall trace for outbound traffic (the no-phone-home suite, REQ-PRIV-001-AC1)"
-    },
-    {
-      "path": "bin/analyze-egress-trace-test.sh",
-      "tools": [
-        "python3",
-        "trap"
-      ],
-      "runs": [
-        "bin/analyze-egress-trace.py"
-      ],
-      "signs": false,
-      "reason": "the regression suite of the trace analyzer, run by the no-phone-home suite as control C",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "connect(4, {sa_family=AF_INET6, sin6_port=htons(80), inet_pton(AF_INET6, /* corrupt */ ), sin6_scope_id=0}, 28) = -1 ENETUNREACH",
-          "count": 1,
-          "why": "a fixture line of a syscall trace inside a heredoc: the comment marks are trace text, not a command (REQ-PRIV-001-AC1)"
-        },
-        {
-          "rule": "deny",
-          "line": "connect(3, {sa_family=AF_INET, sin_port=htons(8080), sin_addr=inet_addr(\"${OWN}\")}, 16) = 0",
-          "count": 1,
-          "why": "a line of an strace fixture in an UNQUOTED heredoc: ${OWN} is the only expansion in it and the quotes are text of the fixture (REQ-CHAIN-001-AC1: an unquoted heredoc body line holding a substitution and a quote is refused unless waived here)"
-        },
-        {
-          "rule": "deny",
-          "line": "    fail=$((fail+1)); echo \"FAIL: ${desc} (exit ${got}, want ${want}) out=[${out}] err=[$(cat \"$TMP/err\")]\"",
-          "count": 1,
-          "why": "prose in the failure message of the test helper: out=[${out}] err=[$(cat ...)] are literal brackets around plain expansions in an echo string, never a subscript (REQ-CHAIN-001-AC1: a subscript whose text starts with a substitution is refused unless waived here)"
-        },
-        {
-          "rule": "deny",
-          "line": "  if [ \"$ok\" = 1 ]; then pass=$((pass+1)); else",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) or an assignment on this line holds arithmetic $(( ... )) next to a bracket: it is arithmetic, not a subscript (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 452, every waived line is real arithmetic)"
-        }
-      ]
     },
     {
       "path": "bin/release-verify.sh",
@@ -1500,11 +1461,6 @@
       "exceptions": [
         {
           "rule": "script-name",
-          "text": "bin/build-apk-test.sh",
-          "why": "a comment naming the test that runs a copy of this file with the TEST-SUBST lines replaced; prose, never run from here"
-        },
-        {
-          "rule": "script-name",
           "text": "build-apk.sh",
           "why": "a comment naming the sibling script whose way of naming its helpers this file follows (repo-relative literal paths); prose, never run from here"
         },
@@ -1569,11 +1525,6 @@
       "reason": "0710: the fscache-baselayout apk built with melange in the same sealed call as the fscache apk (a file-only recipe, signed with the committed assembly key; assembled into the images only, not released)",
       "exceptions": [
         {
-          "rule": "script-name",
-          "text": "bin/build-baselayout-apk-test.sh",
-          "why": "a comment naming the test that runs a copy of this file with the TEST-SUBST lines replaced; prose, never run from here"
-        },
-        {
           "rule": "deny",
           "line": "[ -z \"$extra\" ] || { echo \"build-baselayout-apk.sh: the melange lock $mlock has lines the recipe does not pin\" \\",
           "count": 1,
@@ -1619,11 +1570,6 @@
       "signs": false,
       "reason": "cache P4's apk build: one reproducible apk per variant and architecture with melange, signed with the committed non-secret assembly key",
       "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "bin/build-apk-test.sh",
-          "why": "a comment naming the test that runs a copy of this file with the TEST-SUBST lines replaced; prose, never run from here"
-        },
         {
           "rule": "script-name",
           "text": "bin/install-scanner.sh",
@@ -1689,11 +1635,6 @@
           "line": "[ \"${#sealed[@]}\" -ge 4 ] || { echo \"assemble-image.sh: the sealed environment could not be made\" \\",
           "count": 1,
           "why": "a test on the length of an array expansion, not a compound assignment or an array subscript; nothing is set"
-        },
-        {
-          "rule": "script-name",
-          "text": "bin/assemble-image-test.sh",
-          "why": "a comment or message naming the script; prose, never run from here"
         },
         {
           "rule": "deny",

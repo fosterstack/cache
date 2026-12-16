@@ -273,7 +273,10 @@ def fips_module(goroot, modfile, tmp):
     newest = certified_module(cert)
     cur = current_module(modfile)
     if module_version(cur) > module_version(newest):
-        fail("%s names %s, older than the %s the FIPS build uses; refusing to move backward" % (cert, newest, cur), 2)
+        print("up to date: the FIPS build uses %s, ahead of Go's certified module %s; the lock is kept, no pull request"
+              % (cur, newest))
+        open(tmp + "/new", "w").write("")
+        sys.exit(0)
     if module_version(cur) == module_version(newest) and cur != newest:
         fail("%s names %s, the SAME version as the %s the FIPS build uses with a different hash; refusing, a human "
              "must look" % (cert, newest, cur), 2)

@@ -5,6 +5,7 @@
 #
 # Nothing is pulled by tag. The files are staged beside DIR and renamed to DIR only when every check passed.
 # An existing DIR is refused.
+# GHCR sometimes drops a blob read (EOF), so skopeo retries the copy 3 times; the digest stays the committed one.
 # Exit codes: 0 ok, 1 the artifact or a file did not match, 2 refused (bad input, a digest other than the committed
 # one).
 set -euo pipefail
@@ -46,5 +47,5 @@ tmp=$(/usr/bin/mktemp -d "$out.partial.XXXXXX")
 cleanup() { /bin/rm -rf "$tmp"; }
 trap cleanup EXIT
 
-/usr/bin/skopeo copy "docker://$art" "oci:$tmp/layout" || die "skopeo copy of $art failed" 1
+/usr/bin/skopeo copy --retry-times 3 "docker://$art" "oci:$tmp/layout" || die "skopeo copy of $art failed" 1
 /usr/bin/python3 -I -B bin/archive.py unpack --pointer "$pointer" --layout "$tmp/layout" --out "$out" || exit $?

@@ -33,7 +33,7 @@ func TestFIPSNoteMatchesRuntimeState(t *testing.T) {
 			t.Errorf("FIPSNote() = %q, want it to start with %q under a FIPS build", note, "active")
 		}
 		// The certificate number is what an assessor is looking for.
-		if !strings.Contains(note, "5247") {
+		if !strings.Contains(note, "5581") {
 			t.Errorf("FIPSNote() = %q, want it to name the CMVP certificate", note)
 		}
 	} else if note != "off" {
@@ -54,8 +54,28 @@ func TestFIPSNoteIsTruthfulPerModeAndModule(t *testing.T) {
 	}{
 		{
 			name: "validated build, mode on",
+			info: Info{FIPS140: true, FIPSModule: "v1.26.0-cd900eea"},
+			want: "active (Go validated module v1.26.0, CMVP cert #5581)",
+		},
+		{
+			name: "validated build with the bare module version, mode on",
+			info: Info{FIPS140: true, FIPSModule: "v1.26.0"},
+			want: "active (Go validated module v1.26.0, CMVP cert #5581)",
+		},
+		{
+			name: "old module never claims the certificate, mode on",
 			info: Info{FIPS140: true, FIPSModule: "v1.0.0-c2097c7c"},
-			want: "active (Go validated module v1.0.0, CMVP cert #5247)",
+			want: "active (Go module v1.0.0-c2097c7c; certificate status not asserted)",
+		},
+		{
+			name: "old module, mode off",
+			info: Info{FIPS140: false, FIPSModule: "v1.0.0-c2097c7c"},
+			want: "off",
+		},
+		{
+			name: "near-miss module version never claims the certificate",
+			info: Info{FIPS140: true, FIPSModule: "v1.26.01"},
+			want: "active (Go module v1.26.01; certificate status not asserted)",
 		},
 		{
 			name: "standard build, mode forced at runtime",
@@ -64,8 +84,8 @@ func TestFIPSNoteIsTruthfulPerModeAndModule(t *testing.T) {
 		},
 		{
 			name: "validated module linked, mode disabled",
-			info: Info{FIPS140: false, FIPSModule: "v1.0.0-c2097c7c"},
-			want: "off (validated module v1.0.0 linked, mode disabled at runtime)",
+			info: Info{FIPS140: false, FIPSModule: "v1.26.0-cd900eea"},
+			want: "off (validated module v1.26.0 linked, mode disabled at runtime)",
 		},
 		{
 			name: "standard build, mode off",
@@ -139,7 +159,7 @@ func TestReadParsesVersionAndSettings(t *testing.T) {
 		bi.Settings = []debug.BuildSetting{
 			{Key: "vcs.revision", Value: "deadbeefcafe"},
 			{Key: "vcs.modified", Value: "true"},
-			{Key: "GOFIPS140", Value: "v1.0.0-c2097c7c"},
+			{Key: "GOFIPS140", Value: "v1.26.0-cd900eea"},
 			{Key: "CGO_ENABLED", Value: "0"}, // unrelated keys are ignored
 		}
 		return bi, true
@@ -155,8 +175,8 @@ func TestReadParsesVersionAndSettings(t *testing.T) {
 	if !got.Modified {
 		t.Error("Modified = false, want true for vcs.modified=true")
 	}
-	if got.FIPSModule != "v1.0.0-c2097c7c" {
-		t.Errorf("FIPSModule = %q, want v1.0.0-c2097c7c", got.FIPSModule)
+	if got.FIPSModule != "v1.26.0-cd900eea" {
+		t.Errorf("FIPSModule = %q, want v1.26.0-cd900eea", got.FIPSModule)
 	}
 }
 
