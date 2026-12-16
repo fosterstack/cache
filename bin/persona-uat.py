@@ -73,13 +73,15 @@ INSTRUCTIONS = {
         "a Gradle platform engineer setting up this cache. Install it, point a Gradle build at it, and configure the "
         "proxy settings your company needs. Did it work as expected?"),
     "maven-jenkins-ci": STATUS + (
-        "a Maven user whose builds run in CI on Jenkins and on a GitLab runner. Install the cache, then wire a Maven "
-        "build to it from a Jenkins job, using the Jenkins container you are given; a GitLab runner container "
+        "a Maven user whose builds run in CI on Jenkins and on a GitLab runner. Wire a Maven "
+        "build to the cache running on your Endpoint: line from a Jenkins job, using the Jenkins container you are "
+        "given; a GitLab runner container "
         "is given too (see the environment "
         "limits: do not try to run a GitLab job, report what a customer could not do here as info)."),
     "readme-evaluator": STATUS + (
         "an evaluator who has only the README and ten minutes. Decide, from the README alone, what the product "
-        "is, then get a working result within ten minutes: start it and store and fetch an object. "
+        "is, then get a working result within ten minutes against the cache running on your Endpoint: line: store and "
+        "fetch an object. "
         "Do not open any other document."),
 }
 RC_ON_CALL = STATUS + (
