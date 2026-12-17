@@ -253,7 +253,7 @@
       "tools": [],
       "runs": [],
       "signs": false,
-      "reason": "the one reader of an unsigned patch tag's notes (REQ-REL-018-AC17): its one command, tag-notes, prints the tag's message, else exits 1 for a signed tag or no tag, and refuses a message with a form Markdown could hide text in; release-stage.sh (no credential) writes that output to the notes file that release-assets.sh posts on the GitHub release",
+      "reason": "the one reader of an unsigned patch tag's notes (REQ-REL-018-AC17): its one command, tag-notes, prints the tag's message, else exits 1 for a signed tag or no tag, and refuses a message with a form Markdown could hide text in; release-tag-verify.sh refuses an unsigned patch tag unless this command exits 0 and the first line is not blank, so Publish never meets a tag without notes; release-stage.sh (no credential) writes that output to the notes file that release-assets.sh posts on the GitHub release",
       "reads_env": [],
       "exceptions": [],
       "env_mentions": []

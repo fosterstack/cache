@@ -182,9 +182,17 @@ grep -qF "docker://ghcr.io/fosterstack/cache-candidates:1.1.1-g$hex-fips" "$FIX/
 hotfix_repo lightweight; lt; publish; run_verify v1.1.1
 refused "AC13 a lightweight tag on the newest commit of hotfix/x, all green" "annotated|lightweight|tag object"
 hotfix_repo signed-other; tag_signed v1.1.1 other; publish; run_verify v1.1.1
-accepted "AC14 a tag signed by a key that is not in allowed_signers" v1.1.1 1.1.1 "$tip"
+refused "AC14 a tag signed by a key that is not in allowed_signers carries no notes tag-notes accepts" "signed|notes|message|tag"
 hotfix_repo signed-lane; tag_signed v1.1.1 lane; publish; run_verify v1.1.1
-accepted "AC14 a tag signed by a commit-only signer" v1.1.1 1.1.1 "$tip"
+refused "AC14 a tag signed by a commit-only signer is no hotfix tag either" "signed|notes|message|tag"
+# an unsigned tag whose message tag-notes.py cannot turn into release notes (verbatim: git must not tidy the blank line away)
+atm() { "${S[@]}" -c tag.gpgsign=false tag -a --cleanup=verbatim -F "$1" v1.1.1 "$tip"; }   # atm MESSAGE-FILE
+hotfix_repo msg-empty; : > "$work/m"; atm "$work/m"; publish; run_verify v1.1.1
+refused "AC14 an annotated unsigned tag with an empty message" "message|notes|empty|blank"
+hotfix_repo msg-blank-first; printf '\n%s\n' "text after a blank first line" > "$work/m"; atm "$work/m"; publish; run_verify v1.1.1
+refused "AC14 an annotated unsigned tag whose message starts with a blank line" "message|notes|empty|blank|first"
+hotfix_repo msg-autolink; printf '%s\n' "Patch release v1.1.1" "" "<https://example.invalid/x>" > "$work/m"; atm "$work/m"; publish; run_verify v1.1.1
+refused "AC14 an annotated unsigned tag whose message holds an autolink tag-notes.py refuses" "message|notes|markdown|line"
 hotfix_repo owner-on-hotfix; tag_signed v1.1.1; publish; run_verify v1.1.1
 refused "AC14 the owner's signed tag takes the owner's path: a hotfix tip is no tip of a release branch" release/v1.1
 

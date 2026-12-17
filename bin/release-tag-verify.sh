@@ -84,6 +84,10 @@ else
   [[ "v$main_version" =~ $rx ]] || die "main's VERSION is not x.y.z"
   [ "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" = "$line" ] && [ "$patch" -gt "${BASH_REMATCH[3]}" ] ||
     die "$tag is not a patch tag above main's $main_version"
+  # tag-notes.py exits 1 for a signed tag or an empty message, 2 for a refused form; Publish needs a first line
+  message=$(git cat-file tag "refs/tags/$tag" | python3 -I -B "$(dirname "$0")/tag-notes.py" tag-notes 2> /dev/null) ||
+    die "$tag is signed by no listed key, or its message is empty or holds a form the notes refuse"
+  [[ "${message%%$'\n'*}" =~ [^[:space:]] ]] || die "the first line of the message of $tag is blank"
 fi
 [ "$(git show "$commit:VERSION" 2> /dev/null || true)" = "$version" ] ||
   die "the version of $tag is not the VERSION file at $commit"
