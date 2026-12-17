@@ -156,7 +156,6 @@ ALLOW_PATTERNS=(
   '^bin/release-verify-test-lib\.sh$'
   '^bin/release-merge-fake-gh\.sh$'
   '^VERSION$'
-  '^\.github/policy/release_tag_signer$'
   '^bin/release-(metadata|layout|gate)\.py$'
   '^bin/chain-(install-crane|release-scripts|release-metadata|tag-grammar)-test\.sh$'
   '^bin/release-sign-verify\.sh$'
@@ -269,8 +268,6 @@ ALLOW_PATTERNS=(
   '^bin/verify-key-page-test\.sh$'
   '^bin/layout-archive(-test)?\.sh$'
   # REQ-REL-009: CI cuts a patch tag and the one release KMS key signs it: the tag signer, the tag jobs judge and their tests
-  '^bin/tag-sign\.py$'
-  '^bin/tag-sign-(prepare|kms|test)\.sh$'
   '^bin/tag-notes\.py$'
   '^bin/chain-tag-jobs-(judge\.py|test\.sh)$'
 
