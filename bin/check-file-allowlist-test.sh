@@ -492,30 +492,24 @@ runeach fail "REQ-CHAIN-007: sign-verify and referrer-verify-test near-misses re
 
 
 
-passfam "REQ-REL-009: the patch tag signer, the tag jobs judge and their tests" \
-  "bin/tag-sign.py" "bin/tag-sign-test.sh" "bin/chain-tag-jobs-judge.py" \
-  "bin/chain-tag-jobs-test.sh"
-runeach fail "REQ-REL-009: tag signer near-miss siblings refused" \
-  "bin/tag-sign.sh" "bin/tag-sign-test.py" "bin/tag-sign.py.bak" \
+passfam "REQ-REL-009: the tag jobs judge and its test" \
+  "bin/chain-tag-jobs-judge.py" "bin/chain-tag-jobs-test.sh"
+runeach fail "REQ-REL-009: tag jobs judge near-miss siblings refused" \
   "bin/chain-tag-jobs-judge.sh" "bin/chain-tag-jobs-test.py" "bin/patch-tag-texts-test.py" \
   "bin/patch-tag-texts-test.sh"
-passfam "REQ-REL-009: the sign-tag step scripts and the patch decision script" \
-  "bin/tag-sign-prepare.sh" "bin/tag-sign-kms.sh" "bin/tag-notes.py"
-runeach fail \
-  "REQ-REL-009: near-miss siblings of the sign-tag step scripts and the patch decision script refused" \
-  "bin/tag-sign-prepare.py" "bin/tag-sign-kms.py" "bin/tag-sign-other.sh" \
-  "bin/tag-sign-prepare.sh.bak" "bin/Tag-Sign-Kms.sh" "bin/tag-notes.sh" \
+passfam "REQ-REL-009: the patch notes script" "bin/tag-notes.py"
+runeach fail "REQ-REL-009: near-miss siblings of the patch notes script refused" \
+  "bin/tag-notes.sh" \
   "bin/tag-notes-test.py" "bin/tag-notes-test.sh" "bin/tag-notes.py.bak" \
   "bin/tag-notess.py" "bin/sub/tag-notes.py" "bin/tag-notes-other-test.sh"
 
-# the hotfix merge flow (v0.4): the release-merge scripts with their tests, the VERSION file and the tag signer's key
+# the hotfix merge flow (v0.4): the release-merge scripts with their tests, and the VERSION file
 passfam "v0.4: the release tag, candidate and merge scripts and their tests" \
   "bin/release-tag-verify.sh" "bin/release-candidate-compare.sh" "bin/release-merge.sh" "bin/release-merge-hotfix.sh" \
-  "bin/release-tag.sh" "bin/release-tag-verify-test.sh" "bin/release-candidate-compare-test.sh" \
+  "bin/release-tag-verify-test.sh" "bin/release-candidate-compare-test.sh" \
   "bin/release-merge-test.sh" "bin/release-merge-hotfix-test.sh" "bin/release-tag-test.sh" \
   "bin/release-verify-test-lib.sh"
 passfam "v0.4: the VERSION file at the repo root" "VERSION"
-passfam "v0.4: the release tag signer's public key" ".github/policy/release_tag_signer"
 # .gitattributes is deleted from the repository (VERSION merges in the merge script) and must not come back
 runeach fail "v0.4: .gitattributes is not admitted" ".gitattributes"
 runeach fail "v0.4: VERSION in a subfolder is refused" "x/VERSION" "bin/VERSION" "build/VERSION"

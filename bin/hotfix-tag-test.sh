@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-017-AC1, REQ-REL-018-AC1, REQ-REL-018-AC13, REQ-REL-018-AC14, REQ-REL-018-AC15, REQ-REL-018-AC16
-# The hotfix start is a pushed tag hotfix-start-NAME-HEX12 (REQ-REL-018). Five parts:
-#  A bin/release-tag-verify.sh NAME: the hotfix start, and the owner's vX.Y.Z unchanged (real throwaway origin, signed
-#    commits, fake gh and skopeo on PATH; nothing touches the network).
+# proves: REQ-REL-017-AC1, REQ-REL-018-AC1, REQ-REL-018-AC3, REQ-REL-018-AC13, REQ-REL-018-AC14, REQ-REL-018-AC15, REQ-REL-018-AC16
+# A hotfix is released by a pushed tag vX.Y.Z that nobody signed (REQ-REL-018); the owner's signed tag is unchanged.
+#  A bin/release-tag-verify.sh TAG: the unsigned hotfix tag (b) and the owner's signed tag (a), then the commit checks
+#    (real throwaway origin, signed commits, fake gh and skopeo on PATH; nothing touches the network).
 #  B bin/chain-verify.py policy make: which ref a patch tag accepts.
 #  C the step of publish.yml that finds the Release run: run for real against a stub gh.
-#  D the triggers of release.yml and the verify step, as parsed YAML.
+#  D the workflow text as parsed YAML, the removed files, and no text of the old start anywhere.
+#  E version.sh: a tag is the start, a dispatch is not.
 # Every refusal of A is exit 1, exactly one stderr line "release-tag-verify: ...", and no candidate.json.
 # Needs git, gpg, ssh-keygen, jq, python3 with yaml.
 set -uo pipefail
@@ -36,8 +37,7 @@ mkdir "$work/fakebin"
 cat > "$work/fakebin/gh" <<'FAKE'
 #!/usr/bin/env bash
 # `gh api repos/$GITHUB_REPOSITORY/commits/<sha>/check-runs` answers from $FIX/checkruns-<sha>.json (and applies
-# --jq); `gh api .../releases/tags/<tag>` exits 0 when $FIX/published-<tag> exists, else 404; $FIX/lookup-502 makes
-# the lookup fail with HTTP 502. Anything else exits 99.
+# --jq). Anything else exits 99.
 echo "gh $*" >> "$FIX/calls.log"
 [ "${1:-}" = api ] || { echo "fake gh: only api is faked: $*" >&2; exit 99; }
 shift
@@ -51,12 +51,6 @@ while [ $# -gt 0 ]; do
   esac
 done
 raw=${path#/}; path=${path%%\?*}
-case "$raw" in
-  "repos/$GITHUB_REPOSITORY/releases/tags/"*)
-    [ -f "$FIX/lookup-502" ] && { echo "gh: Bad Gateway (HTTP 502)" >&2; exit 1; }
-    [ -f "$FIX/published-${raw##*/}" ] && { echo '{"tag_name": "published"}'; exit 0; }
-    echo '{"message": "Not Found"}'; echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
-esac
 sha=$(sed -n "s#^repos/$GITHUB_REPOSITORY/commits/\([0-9a-f]\{40\}\)/check-runs\$#\1#p" <<< "${path#/}")
 [ -n "$sha" ] || { echo "fake gh: unexpected api path: $path" >&2; exit 99; }
 f="$FIX/checkruns-$sha.json"; [ -f "$f" ] || f="$FIX/checkruns-none.json"
@@ -159,93 +153,99 @@ accepted() {
   else bad "$1: candidate.json is not exact: $(cat "$R/clone/candidate.json" 2> /dev/null)"; fi
 }
 
-# ---- A. release-tag-verify.sh, the hotfix start ----
-# hotfix_repo ID [NAME [VERSION]]: the branch hotfix/NAME from main with one owner-signed commit that sets VERSION
-# (default 1.1.1); a commit whose first 12 hex hold a letter (so that an upper-case form differs); all green; the seed
-# stays on the branch at its tip; nothing tagged or pushed
-hotfix_repo() {
-  new_repo "$1"; hname=${2:-x}; hver=${3:-1.1.1}
-  "${S[@]}" checkout -q -b "hotfix/$hname"
+
+# ---- A. release-tag-verify.sh, the unsigned hotfix tag (b) ----
+# branch_repo ID BRANCH [VERSION]: BRANCH from main with one owner-signed commit that sets VERSION (default 1.1.1); a
+# commit whose first 12 hex hold a letter; all green; the seed stays on the branch at its tip; nothing tagged or pushed
+branch_repo() {
+  new_repo "$1"; hver=${3:-1.1.1}
+  "${S[@]}" checkout -q -b "$2"
   echo "$hver" > "$R/seed/VERSION"; cm good "the fix"
   while ! [[ $("${S[@]}" rev-parse HEAD | cut -c1-12) =~ [a-f] ]]; do cm good "again"; done
   settle_tip
 }
+hotfix_repo() { branch_repo "$1" "hotfix/${2:-x}" "${3:-}"; }   # hotfix_repo ID [NAME [VERSION]]
 settle_tip() { tip=$("${S[@]}" rev-parse HEAD); hex=${tip:0:12}; green "$tip"; candidates "$hver" "$tip"; }
-start() { "${S[@]}" tag "hotfix-start-$hname-${1:-$hex}" "${2:-$tip}"; }   # the lightweight start tag
-vtag() { echo "v${hver}"; }
+lt() { "${S[@]}" tag "${1:-v$hver}" "${2:-$tip}"; }   # a lightweight tag, by default v$hver on the tip
 
-hotfix_repo good; start; publish; run_verify "hotfix-start-x-$hex"
-accepted "AC14 a hotfix start on the newest commit of hotfix/x, all green" "v1.1.1" 1.1.1 "$tip"
+hotfix_repo good; lt; publish; run_verify v1.1.1
+accepted "AC14 a lightweight tag on the newest commit of hotfix/x, all green" v1.1.1 1.1.1 "$tip"
 grep -qF "commits/$tip/check-runs" "$FIX/calls.log" && ok "AC14 gh was asked for the check runs of the tagged commit" ||
   bad "AC14 gh was not asked for the check runs of $tip"
 grep -qF "docker://ghcr.io/fosterstack/cache-candidates:1.1.1-g$hex-fips" "$FIX/calls.log" &&
   ok "AC14 skopeo was asked for the fips candidate of the commit" || bad "AC14 skopeo was not asked for the fips candidate"
 
+# every kind of tag that is not the owner's signed one
+hotfix_repo annotated; "${S[@]}" -c tag.gpgsign=false tag -a -m fix v1.1.1; publish; run_verify v1.1.1
+accepted "AC14 an annotated tag with no signature" v1.1.1 1.1.1 "$tip"
+hotfix_repo signed-other; tag_signed v1.1.1 other; publish; run_verify v1.1.1
+accepted "AC14 a tag signed by a key that is not in allowed_signers" v1.1.1 1.1.1 "$tip"
+hotfix_repo signed-lane; tag_signed v1.1.1 lane; publish; run_verify v1.1.1
+accepted "AC14 a tag signed by a commit-only signer" v1.1.1 1.1.1 "$tip"
+hotfix_repo owner-on-hotfix; tag_signed v1.1.1; publish; run_verify v1.1.1
+refused "AC14 the owner's signed tag takes the owner's path: a hotfix tip is no tip of a release branch" release/v1.1
+
+# the patch number: greater than main's, same X.Y
+hotfix_repo z2 x 1.1.2; lt; publish; run_verify v1.1.2; accepted "AC14 Z is main's plus two" v1.1.2 1.1.2 "$tip"
+hotfix_repo z5 x 1.1.5; lt; publish; run_verify v1.1.5; accepted "AC14 Z is main's plus five" v1.1.5 1.1.5 "$tip"
+for v in 1.1.0 1.2.0 2.0.0 1.0.5; do
+  hotfix_repo "z-$v" x "$v"; lt; publish; run_verify "v$v"; refused "AC14 the tag v$v with main at 1.1.0" "version|patch|greater|main"
+done
+hotfix_repo vermis x 1.1.2; lt v1.1.1; publish; run_verify v1.1.1; refused "AC14 VERSION at the commit is not the tag's" version
+hotfix_repo vermis2 x 1.1.1; lt v1.1.2; publish; run_verify v1.1.2; refused "AC14 VERSION at the commit is lower than the tag's" version
+
+# (d) a tag a failed run left just stays: the next patch number is accepted beside it
+hotfix_repo leftover; lt v1.1.1; echo 1.1.2 > "$R/seed/VERSION"; cm good "second try"; hver=1.1.2; settle_tip; lt v1.1.2
+publish; run_verify v1.1.2
+accepted "AC14 v1.1.2 on a new commit beside an older lane tag v1.1.1 on the previous commit" v1.1.2 1.1.2 "$tip"
+run_verify v1.1.1; refused "AC14 the older tag v1.1.1 is no longer on the tip of its branch" "newest|latest|branch|commit"
+
 # one fixture, many names: every tag below points at the newest commit of hotfix/x
+names=("v" "v1" "v1.2" "v1.2.3-rc1" "v1.1.1-rc1" "01.2.3" "1.1.1" "v1.1.1.1" "v1.1.1+x" "foo" "hotfix-start-x-HEX"
+  "hotfix-start-x" "hotfix-start-x-HEXzzz" "Hotfix-start-x-HEX")
 hotfix_repo names
-for n in "v" "v1" "hotfix-start-x" "hotfix-start-x-" "hotfix-start-x-${hex:0:11}" "hotfix-start-x-${hex}0" \
-  "hotfix-start-x-${hex^^}" "hotfix-start-x-zzzzzzzzzzzz" "hotfix-start-x-${hex}-extra" "hotfix-start-ghost-$hex" \
-  "hotfix-start--$hex" "hotfix-start-x-000000000000" "foo" "hotfix-x-$hex" "Hotfix-start-x-$hex"; do
-  "${S[@]}" tag "$n" "$tip" 2> /dev/null
-done
-start; publish
-for n in "v" "v1" "hotfix-start-x" "hotfix-start-x-" "hotfix-start-x-${hex:0:11}" "hotfix-start-x-${hex}0" \
-  "hotfix-start-x-${hex^^}" "hotfix-start-x-zzzzzzzzzzzz" "hotfix-start-x-${hex}-extra" "hotfix-start-ghost-$hex" \
-  "hotfix-start--$hex" "hotfix-start-x-000000000000" "foo" "hotfix-x-$hex" "Hotfix-start-x-$hex"; do
-  run_verify "$n"; refused "AC13 the name $n"
-done
-run_verify "hotfix-start-x-$hex"; accepted "AC13 control: the exact name on the same fixture" v1.1.1 1.1.1 "$tip"
+for n in "${names[@]}"; do lt "${n//HEX/$hex}" 2> /dev/null; done
+publish
+for n in "${names[@]}"; do run_verify "${n//HEX/$hex}"; refused "AC13 the name $n"; done
+lt v1.1.1; publish; run_verify v1.1.1; accepted "AC13 control: the exact name on the same fixture" v1.1.1 1.1.1 "$tip"
 run_verify --hotfix hotfix/x; refused "AC13 the --hotfix form is gone" usage
-run_verify "hotfix-start-x-$hex" extra; refused "AC13 two arguments are a usage refusal" usage
+run_verify v1.1.1 extra; refused "AC13 two arguments are a usage refusal" usage
 run_verify; refused "AC13 no argument is a usage refusal" usage
 
-# NAME with a slash: the branch hotfix/a/b exists, the tag names it with the slash
-hotfix_repo slash a/b; start; publish; run_verify "hotfix-start-a/b-$hex"; refused "AC13 a NAME with a slash"
-hotfix_repo dots a.b_c-1.2; start; publish; run_verify "hotfix-start-a.b_c-1.2-$hex"
-accepted "AC13 a NAME of letters, digits, dot, underscore and dash" v1.1.1 1.1.1 "$tip"
-
-# the branch moved on since the tag
-hotfix_repo moved; start; old=$tip; cm good "a later commit"; settle_tip; publish
-run_verify "hotfix-start-x-${old:0:12}"; refused "AC14 the branch has moved on since the tag" "newest|latest|branch|commit"
-hotfix_repo moved2; start; cm good "a later commit"; settle_tip; publish
-run_verify "hotfix-start-x-${tip:0:12}"; refused "AC14 the name holds the branch's newest commit but the tag is on an older one" "newest|latest|branch|commit"
-hotfix_repo hexdiffers; start 000000000000; publish; run_verify "hotfix-start-x-000000000000"
-refused "AC14 the 12 hex differ from the tagged commit" "hex|commit|name"
-
-# the checks of the hotfix branch that exist today, now reached by the start
-hotfix_repo v-wrong x 1.1.2; start; publish; run_verify "hotfix-start-x-$hex"; refused "AC14 VERSION is main's patch plus two" version
-hotfix_repo v-same x 1.1.0; start; publish; run_verify "hotfix-start-x-$hex"; refused "AC14 VERSION equals main's" version
-hotfix_repo v-minor x 1.2.0; start; publish; run_verify "hotfix-start-x-$hex"; refused "AC14 VERSION raises the minor, not the patch" version
-hotfix_repo main-moved; "${S[@]}" checkout -q main; cm none "main moves on"; "${S[@]}" checkout -q hotfix/x
-start; publish; run_verify "hotfix-start-x-$hex"; refused "AC14 the branch does not hold main's tip" main
-for who in none other; do
-  hotfix_repo "unsigned-$who"; cm "$who" "a commit nobody allowed"; cm good "a good one on top"; settle_tip; start; publish
-  run_verify "hotfix-start-x-$hex"; refused "AC14 one commit since main is ($who) signed by no allowed signer" signed
+# the branch: the tag's commit must be the newest commit of exactly one hotfix branch
+hotfix_repo slash a/b; lt; publish; run_verify v1.1.1; refused "AC14 hotfix/a/b is no hotfix branch" "branch|hotfix"
+hotfix_repo dots a.b_c-1.2; lt; publish; run_verify v1.1.1
+accepted "AC14 a NAME of letters, digits, dot, underscore and dash" v1.1.1 1.1.1 "$tip"
+hotfix_repo two-branches; "${S[@]}" branch hotfix/y; lt; publish; run_verify v1.1.1
+refused "AC14 two hotfix branches at the same tip" "branch|hotfix|one"
+hotfix_repo moved; lt; old=$tip; cm good "a later commit"; settle_tip; publish
+run_verify v1.1.1; refused "AC14 the branch has moved on since the tag" "newest|latest|branch|commit"
+for b in release/v1.1 feature/y other; do
+  branch_repo "on-$b" "$b"; lt; publish; run_verify v1.1.1; refused "AC14 the tip of $b is no hotfix branch" "branch|hotfix"
 done
-hotfix_repo okwho; cm lane "a lane commit"; cm webflow "a web-flow commit"; settle_tip; start; publish
-run_verify "hotfix-start-x-$hex"; accepted "AC14 lane (commit_signers.txt) and web-flow signed commits are accepted" v1.1.1 1.1.1 "$tip"
+hotfix_repo on-main; lt v1.1.1 main; publish; run_verify v1.1.1; refused "AC14 a tag on main's own tip" "branch|hotfix|version"
+hotfix_repo main-moved; "${S[@]}" checkout -q main; cm none "main moves on"; "${S[@]}" checkout -q hotfix/x
+lt; publish; run_verify v1.1.1; refused "AC14 the branch does not hold main's tip" main
+
+# the commit checks, for both paths
+for who in none other; do
+  hotfix_repo "unsigned-$who"; cm "$who" "a commit nobody allowed"; cm good "a good one on top"; settle_tip; lt; publish
+  run_verify v1.1.1; refused "AC14 one commit since main is ($who) signed by no allowed signer" signed
+done
+hotfix_repo okwho; cm lane "a lane commit"; cm webflow "a web-flow commit"; settle_tip; lt; publish
+run_verify v1.1.1; accepted "AC14 lane (commit_signers.txt) and web-flow signed commits are accepted" v1.1.1 1.1.1 "$tip"
 for miss in "ci (amd64)" "ci (arm64)" candidate; do
   hotfix_repo "miss-$miss"
   lines=(); for c in "ci (amd64)" "ci (arm64)" candidate; do [ "$c" = "$miss" ] || lines+=("$c completed success"); done
-  checkruns "$tip" "${lines[@]}"; start; publish; run_verify "hotfix-start-x-$hex"
+  checkruns "$tip" "${lines[@]}"; lt; publish; run_verify v1.1.1
   refused "AC14 the check run $miss is missing" "check run"
 done
 hotfix_repo failed-check; checkruns "$tip" "ci (amd64) completed success" "ci (arm64) completed failure" "candidate completed success"
-start; publish; run_verify "hotfix-start-x-$hex"; refused "AC14 ci (arm64) failed" "check run"
+lt; publish; run_verify v1.1.1; refused "AC14 ci (arm64) failed" "check run"
 for suffix in "" "-fips"; do
-  hotfix_repo "nocand$suffix"; rm -f "$FIX/registry/$(candidate_tag 1.1.1 "$tip")$suffix"; start; publish
-  run_verify "hotfix-start-x-$hex"; refused "AC14 the candidate$suffix digest is missing" candidate
+  hotfix_repo "nocand$suffix"; rm -f "$FIX/registry/$(candidate_tag 1.1.1 "$tip")$suffix"; lt; publish
+  run_verify v1.1.1; refused "AC14 the candidate$suffix digest is missing" candidate
 done
-
-# a retry tag vX.Y.Z+1 an earlier run left
-hotfix_repo retry-same; "${S[@]}" tag v1.1.1 "$tip"; start; publish; run_verify "hotfix-start-x-$hex"
-accepted "AC14 a retry tag naming the same commit is reused" v1.1.1 1.1.1 "$tip"
-hotfix_repo retry-other; "${S[@]}" tag v1.1.1 main; start; publish; run_verify "hotfix-start-x-$hex"
-refused "AC14 a retry tag naming another commit" "another|tag"
-hotfix_repo retry-published; "${S[@]}" tag v1.1.1 "$tip"; touch "$FIX/published-v1.1.1"; start; publish
-run_verify "hotfix-start-x-$hex"; refused "AC14 a retry tag with a published release" published
-hotfix_repo retry-502; "${S[@]}" tag v1.1.1 "$tip"; touch "$FIX/lookup-502"; start; publish
-run_verify "hotfix-start-x-$hex"; refused "AC14 a retry tag whose release cannot be read" "release|read"
 
 # ---- A2. the owner's tag vX.Y.Z, unchanged ----
 release_repo() { # release_repo ID: release/v1.2 from main, two signed commits, all green, nothing tagged
@@ -255,11 +255,11 @@ release_repo() { # release_repo ID: release/v1.2 from main, two signed commits, 
 }
 release_repo own-ok; tag_signed v1.2.0; publish; run_verify v1.2.0
 accepted "AC13 the owner's tag signed by an allowed signer on the tip of release/v1.2" v1.2.0 1.2.0 "$tip"
-release_repo own-light; "${S[@]}" tag v1.2.0; publish; run_verify v1.2.0; refused "AC13 owner: a lightweight tag" annotated
+release_repo own-light; "${S[@]}" tag v1.2.0; publish; run_verify v1.2.0; refused "AC13 owner: a lightweight tag on a release tip" "branch|hotfix|version|main"
 release_repo own-unsigned; "${S[@]}" -c tag.gpgsign=false tag -a -m release v1.2.0; publish; run_verify v1.2.0
-refused "AC13 owner: an annotated tag with no signature" signed
-release_repo own-other; tag_signed v1.2.0 other; publish; run_verify v1.2.0; refused "AC13 owner: a tag signed by an unlisted key" signed
-release_repo own-lane; tag_signed v1.2.0 lane; publish; run_verify v1.2.0; refused "AC13 owner: a tag signed by a commit-only signer" signed
+refused "AC13 owner: an annotated tag with no signature on a release tip" "branch|hotfix|version|main"
+release_repo own-other; tag_signed v1.2.0 other; publish; run_verify v1.2.0
+refused "AC13 owner: a tag signed by an unlisted key on a release tip" "branch|hotfix|version|main"
 release_repo own-later; tag_signed v1.2.0; cm good "a later commit"; l=$("${S[@]}" rev-parse HEAD); green "$l"; candidates 1.2.0 "$l"
 publish; run_verify v1.2.0; refused "AC13 owner: not the tip of release/v1.2" release/v1.2
 release_repo own-ver; tag_signed v1.2.1; publish; run_verify v1.2.1; refused "AC13 owner: the tag's version differs from VERSION" version
@@ -268,6 +268,7 @@ for n in v1.2 1.2.0 v1.2.0-rc.1 v1.2.0.1; do
 done
 
 # ---- B. chain-verify.py policy make ----
+old="hotfix""-start"   # the old start's name, split so that no file names it whole
 tpl="$root/.github/policy/release-policy.template.json"
 pm() { # pm [ARG...]: policy make into $work/pol.json; rc and $work/pm.err
   rm -f "$work/pol.json"; pmrc=0
@@ -284,19 +285,15 @@ pm_refuse() { # pm_refuse NAME ARG...
   else bad "$name: rc=$pmrc, stderr: $(head -c 200 "$work/pm.err")"; fi
 }
 pm_accept "AC15 policy make: the patch tag with its own tag ref" refs/tags/v1.2.3 --tag v1.2.3 --ref refs/tags/v1.2.3
-pm_accept "AC15 policy make: the patch tag with a hotfix start ref" refs/tags/hotfix-start-x-0123456789ab \
-  --tag v1.2.3 --ref refs/tags/hotfix-start-x-0123456789ab
-pm_accept "AC15 policy make: a hotfix start ref of any NAME after the prefix" refs/tags/hotfix-start-anything \
-  --tag v1.2.3 --ref refs/tags/hotfix-start-anything
+pm_refuse "AC15 policy make: the patch tag with a lane's old start ref" --tag v1.2.3 --ref "refs/tags/$old-x-0123456789ab"
 pm_refuse "AC15 policy make: the patch tag with a hotfix branch ref" --tag v1.2.3 --ref refs/heads/hotfix/x
 pm_refuse "AC15 policy make: the patch tag with a plain branch ref" --tag v1.2.3 --ref refs/heads/main
 pm_refuse "AC15 policy make: the patch tag with another tag's ref" --tag v1.2.3 --ref refs/tags/foo
 pm_refuse "AC15 policy make: the patch tag with another version's tag ref" --tag v1.2.3 --ref refs/tags/v1.2.4
-pm_refuse "AC15 policy make: the patch tag with a ref that only looks like the prefix" --tag v1.2.3 --ref refs/tags/xhotfix-start-x
 pm_accept "AC15 policy make: tag alone is unchanged" refs/tags/v1.2.3 --tag v1.2.3
 pm_accept "AC15 policy make: a tag ref alone is unchanged" refs/tags/v1.2.3 --ref refs/tags/v1.2.3
 pm_refuse "AC15 policy make: a branch ref alone is unchanged" --ref refs/heads/main
-pm_refuse "AC15 policy make: a snapshot version is unchanged" --tag v0.0.0 --ref refs/tags/hotfix-start-x-0123456789ab
+pm_refuse "AC15 policy make: a snapshot version is unchanged" --tag v0.0.0 --ref refs/tags/v0.0.0
 
 # ---- C. the step of publish.yml that finds the Release run ----
 step_run() { # step_run FILE JOB-OR-"" STEPNAME OUT: the run text of the one step of that name
@@ -337,29 +334,25 @@ FAKE
         CAND_JSON="{\"tag\":\"$3\",\"commit\":\"${4:-$tagged}\"}" bash "$work/find.sh" ) > /dev/null 2> "$work/ferr" || frc=$?
   }
   envval() { sed -n "s/^$1=//p" "$work/fenv" | head -1; }
-  find_ok() { # find_ok NAME RUNJSON CANDTAG WANTREF WANTHOTFIX
+  find_ok() { # find_ok NAME RUNJSON CANDTAG
     find_case "$1" "$2" "$3"
-    if [ "$frc" = 0 ] && [ "$(envval RELEASE_REF)" = "$4" ] && [ "$(envval HOTFIX)" = "$5" ] && [ "$(envval RELEASE_TAG)" = "$3" ] \
-      && [ "$(envval RELEASE_RUN)" = 42 ] && [ "$(envval RELEASE_COMMIT)" = "$tagged" ]; then
-      ok "$1 -> RELEASE_REF=$4 HOTFIX=$5"
-    else bad "$1: rc=$frc REF='$(envval RELEASE_REF)' HOTFIX='$(envval HOTFIX)' TAG='$(envval RELEASE_TAG)' (want $4, '$5', $3): $(head -c 200 "$work/ferr")"; fi
+    if [ "$frc" = 0 ] && [ "$(envval RELEASE_REF)" = "refs/tags/$3" ] && [ "$(envval RELEASE_TAG)" = "$3" ] \
+      && [ "$(envval RELEASE_RUN)" = 42 ] && [ "$(envval RELEASE_COMMIT)" = "$tagged" ] \
+      && ! grep -qi hotfix "$work/fenv" "$work/fout"; then
+      ok "$1 -> RELEASE_REF=refs/tags/$3, no HOTFIX line"
+    else bad "$1: rc=$frc REF='$(envval RELEASE_REF)' TAG='$(envval RELEASE_TAG)' (want refs/tags/$3), env: $(tr '\n' ' ' < "$work/fenv" | head -c 200): $(head -c 200 "$work/ferr")"; fi
   }
   find_refused() { # find_refused NAME RUNJSON CANDTAG [COMMIT]
     find_case "$1" "$2" "$3" "${4:-}"
     if [ "$frc" != 0 ] && [ ! -s "$work/fenv" ] && [ ! -s "$work/fout" ]; then ok "$1 -> refused, nothing written"
     else bad "$1: rc=$frc, env '$(head -c 100 "$work/fenv")', output '$(head -c 100 "$work/fout")'"; fi
   }
-  find_ok "AC16 a run of tag v1.2.3 (no event in the answer)" '{"databaseId":42,"headBranch":"v1.2.3"}' v1.2.3 refs/tags/v1.2.3 ""
-  find_ok "AC16 a run of tag v1.2.3 whose event says push" '{"databaseId":42,"headBranch":"v1.2.3","event":"push"}' v1.2.3 refs/tags/v1.2.3 ""
+  find_ok "AC16 a run of tag v1.2.3 (no event in the answer)" '{"databaseId":42,"headBranch":"v1.2.3"}' v1.2.3
+  find_ok "AC16 a run of tag v1.2.3 whose event says push" '{"databaseId":42,"headBranch":"v1.2.3","event":"push"}' v1.2.3
   find_ok "AC16 a run of tag v1.2.3 whose event says workflow_dispatch: the event is ignored" \
-    '{"databaseId":42,"headBranch":"v1.2.3","event":"workflow_dispatch"}' v1.2.3 refs/tags/v1.2.3 ""
-  find_ok "AC16 a hotfix start run (no event in the answer)" '{"databaseId":42,"headBranch":"hotfix-start-fix-1-0123456789ab"}' \
-    v1.1.1 refs/tags/hotfix-start-fix-1-0123456789ab hotfix/fix-1
-  find_ok "AC16 a hotfix start run whose event says push: the event is ignored" \
-    '{"databaseId":42,"headBranch":"hotfix-start-cve.2_b-0123456789ab","event":"push"}' v1.1.1 \
-    refs/tags/hotfix-start-cve.2_b-0123456789ab hotfix/cve.2_b
-  for n in foo hotfix/x main v1.2 v1.2.3-rc1 hotfix-start-x hotfix-start-x-0123456789A hotfix-start-x-0123456789abc \
-    hotfix-start-a/b-0123456789ab hotfix-start--0123456789ab; do
+    '{"databaseId":42,"headBranch":"v1.2.3","event":"workflow_dispatch"}' v1.2.3
+  find_ok "AC16 a run of a hotfix tag v1.1.2" '{"databaseId":42,"headBranch":"v1.1.2","event":"push"}' v1.1.2
+  for n in foo hotfix/x main v1.2 v1.2.3-rc1 hotfix-start-x hotfix-start-x-0123456789ab hotfix-start-fix-1-0123456789ab; do
     find_refused "AC16 a run named $n is refused" "{\"databaseId\":42,\"headBranch\":\"$n\",\"event\":\"push\"}" v1.2.3
   done
   find_refused "AC16 the candidate's tag is no vX.Y.Z" '{"databaseId":42,"headBranch":"v1.2.3"}' v1.2
@@ -370,16 +363,18 @@ FAKE
   [ "$frc" != 0 ] && ok "AC16 no successful Release run is refused" || bad "AC16 no run found: exit 0"
 fi
 
-# ---- D. the workflow text ----
+# ---- D. the workflow text, the removed files, and the old start's name ----
 python3 -I - "$root" <<'PY' > "$work/wf.out" 2>&1
-import re, sys, yaml
+import json, os, re, sys, yaml
 root = sys.argv[1]
 rel = yaml.safe_load(open(root + "/.github/workflows/release.yml"))
 pub = yaml.safe_load(open(root + "/.github/workflows/publish.yml"))
 def out(ok, msg): print(("ok   " if ok else "FAIL ") + msg)
 on = rel.get("on", rel.get(True))
-out(on == {"push": {"tags": ["v*.*.*", "hotfix-start-*"]}},
-    "AC1 release.yml starts on exactly the push of tags v*.*.* and hotfix-start-* (on: %r)" % (on,))
+out(on == {"push": {"tags": ["v*.*.*"]}},
+    "AC1 release.yml starts on exactly the push of tags v*.*.*, no other trigger (on: %r)" % (on,))
+iff = {n: j["if"] for n, j in rel["jobs"].items() if "release-merge" in str(j.get("if", ""))}
+out(not iff, "AC1 no job of release.yml has an if that tests the release-merge app (%r)" % iff)
 verify = rel["jobs"]["verify"]
 steps = [s for s in verify["steps"] if s.get("id") == "release"]
 out(len(steps) == 1, "AC13 the verify job has one step with id release")
@@ -389,23 +384,43 @@ out('bash bin/release-tag-verify.sh "$GITHUB_REF_NAME"' in code, "AC13 verify pa
 bad = [w for w in ("workflow_dispatch", "GITHUB_EVENT_NAME", "--hotfix", "BRANCH", "github.event") if w in run]
 out(not bad, "AC13 the verify step has no event test, no --hotfix and no BRANCH (found %r)" % bad)
 out("BRANCH" not in (steps[0].get("env") or {}) if steps else False, "AC13 the verify step sets no BRANCH env")
-find = [s for j in pub["jobs"].values() for s in j.get("steps", [])
-        if s.get("name") == "find the Release run that compared the merged commit"]
+allsteps = [(n, s) for n, j in pub["jobs"].items() for s in j.get("steps", [])]
+gone = ("tag-sign-prepare.sh", "tag-sign-kms.sh", "tag-sign.py", "release-tag.sh", "release_tag_signer", "hotfix-tag.object")
+hit = [(n, s.get("name")) for n, s in allsteps if any(w in json.dumps(s) for w in gone)]
+out(not hit, "AC16 no step of publish.yml uses the old tag signing (found %r)" % hit)
+outs = [(n, k) for n, j in pub["jobs"].items() for k in (j.get("outputs") or {}) if k == "hotfix"]
+out(not outs, "AC16 no job of publish.yml has an output named hotfix (%r)" % outs)
+bm = [s for n, j in pub["jobs"].items() if n == "back-merge" for s in j.get("steps", [])]
+push = [s.get("name") for s in bm if re.search(r"git\s+push\b.*(\btag\b|refs/tags|\$RELEASE_TAG|\bv\d)", s.get("run", ""))
+        or "push" in (s.get("name") or "").lower() and "tag" in (s.get("name") or "").lower()]
+out(bm and not push, "AC16 the back-merge job has steps and none pushes a tag (%r)" % push)
+find = [s for _, s in allsteps if s.get("name") == "find the Release run that compared the merged commit"]
 out(len(find) == 1, "AC16 publish.yml has one find step")
 frun = [l for l in (find[0].get("run", "") if find else "").splitlines() if not l.strip().startswith("#")]
 hit = [l for l in frun if re.search(r"\bevent\b", l)]
 out(not hit, "AC16 the find step never reads the event (lines: %r)" % hit)
+out(not any("HOTFIX" in l for l in frun), "AC16 the find step writes no HOTFIX line")
+fetch = [s for _, s in allsteps if s.get("name") == "fetch the release tag"]
+out(len(fetch) == 1 and "if" not in fetch[0], "AC16 the step 'fetch the release tag' runs for every Publish (no if)")
+for f in ("bin/tag-sign-prepare.sh", "bin/tag-sign-kms.sh", "bin/tag-sign.py", "bin/release-tag.sh", ".github/policy/release_tag_signer"):
+    out(not os.path.exists(root + "/" + f), "AC16 %s is gone" % f)
+cs = open(root + "/.github/policy/chain-scripts.json").read()
+left = [w for w in ("tag-sign-prepare.sh", "tag-sign-kms.sh", "tag-sign.py", "release-tag.sh", "release_tag_signer") if w in cs]
+out(not left, "AC16 chain-scripts.json lists none of the removed files (%r)" % left)
 PY
 cat "$work/wf.out"
 pass=$((pass + $(grep -c '^ok' "$work/wf.out")))
 failn=$((failn + $(grep -c '^FAIL' "$work/wf.out")))
 grep -q '^Traceback' "$work/wf.out" && { bad "D the workflow text check did not run"; }
+# the old start's name is nowhere in the code the release runs (this file names it by splitting the word)
+left=$(cd "$root" && grep -rlF "$old" bin .github/workflows .github/scripts .github/policy 2> /dev/null | grep -vF "bin/hotfix-tag-test.sh")
+[ -z "$left" ] && ok "AC16 no file under bin, workflows, scripts or policy names the old start" || bad "AC16 the old start's name is still in: $(echo $left)"
 
 # ---- E. version.sh: a tag is the start, a dispatch is not ----
 vr="$work/versionrepo"; git init -q -b feature/x "$vr"; echo 4.5.6 > "$vr/VERSION"; echo a > "$vr/a"
 git -C "$vr" add -A; git -C "$vr" commit -q -m one; vh=$(git -C "$vr" rev-parse --short=12 HEAD)
 vs() { ( cd "$vr" && env -u GITHUB_REF_NAME -u GITHUB_REF_TYPE -u GITHUB_EVENT_NAME "$@" bash "$root/.github/scripts/version.sh" 2> /dev/null ); }
-for n in hotfix-start-x-0123456789ab foo main v9.9.9; do
+for n in v1.1.2 foo main v9.9.9; do
   [ "$(vs GITHUB_REF_TYPE=tag GITHUB_REF_NAME=$n)" = 4.5.6 ] && ok "AC15 version.sh: the tag $n prints VERSION alone" ||
     bad "AC15 version.sh: the tag $n does not print VERSION alone"
 done
@@ -414,5 +429,5 @@ done
 vs GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_NAME=main > /dev/null && bad "AC15 version.sh: a dispatch on main prints a version" ||
   ok "AC15 version.sh: a dispatch on main is refused"
 
-echo "hotfix-start: $pass passed, $failn failed"
+echo "hotfix-tag: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

@@ -1,21 +1,18 @@
 name: Release
 
-# Starts: the owner's signed tag vX.Y.Z, or a lane's tag hotfix-start-NAME-<12 hex> on a hotfix/NAME branch. It holds no key and no app; Publish signs
-# what this run compared.
+# Starts: a pushed tag vX.Y.Z, the owner's signed tag or a lane's unsigned patch tag on a hotfix branch. It holds no key
+# and no app; Publish signs what this run compared.
 
 on:
   push:
     tags:
       - "v*.*.*"
-      - "hotfix-start-*"
 
 permissions: {}
 
 jobs:
-  # Its own job: it holds the registry read token no build job may have. Publish's back-merge job pushes the patch tag
-  # of a hotfix, and that push starts this workflow again: that run does nothing.
+  # Its own job: it holds the registry read token no build job may have.
   verify:
-    if: ${{ github.actor != 'fosterstack-release-merge[bot]' }}
     runs-on: ubuntu-24.04
     outputs:
       commit: ${{ steps.release.outputs.commit }}
@@ -319,7 +316,7 @@ jobs:
   # Its own job: main's rule waits on this check and a skipped job passes, so it always runs and fails unless all pass.
   release:
     needs: [verify, build-arm64, build-amd64, compare]
-    if: ${{ always() && github.actor != 'fosterstack-release-merge[bot]' }}
+    if: ${{ always() }}
     runs-on: ubuntu-24.04
     permissions: {}
     env:

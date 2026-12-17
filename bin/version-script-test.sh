@@ -105,12 +105,12 @@ then ok "V2 version.sh: every branch kind, main, no branch, and every bad VERSIO
 else bad "V2 version.sh: $(echo "$out" | head -8 | tr '\n' '|')"
 fi
 
-# Release's start is a pushed tag, the owner's vX.Y.Z or a hotfix start tag: the version is VERSION's, whatever the
+# Release's start is a pushed tag, a vX.Y.Z tag: the version is VERSION's, whatever the
 # tag's name says. A dispatch is no start: it follows the branch rules like any other event.
 v2start() { # SCRIPT: one line per failed check
   local s=$1 h r start
   local starts=("GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v9.9.9" "GITHUB_REF_TYPE=tag GITHUB_REF_NAME=main"
-    "GITHUB_REF_TYPE=tag GITHUB_REF_NAME=hotfix-start-x-0123456789ab")
+    "GITHUB_REF_TYPE=tag GITHUB_REF_NAME=v1.1.2")
   for start in "${starts[@]}"; do
     for b in develop main feature/x; do
       mkrepo "$d" "$b" '1.2.3\n'

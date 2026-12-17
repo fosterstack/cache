@@ -231,9 +231,8 @@ def policy_make(template, tag, ref):
     if name == "v0.0.0" or name.startswith("v0.0.0-"):
         refuse("policy", "snapshot version")
     if tag and ref:
-        # a hotfix start is the lane's tag hotfix-start-...: the run's ref is that tag's, the tag is the one Publish makes
-        if ref != "refs/tags/" + tag and not ref.startswith("refs/tags/hotfix-start-"):
-            refuse("policy", "ref %r is neither refs/tags/%s nor a hotfix start tag" % (ref, tag))
+        if ref != "refs/tags/" + tag:
+            refuse("policy", "ref %r is not refs/tags/%s" % (ref, tag))
     elif tag:
         ref, tag = "refs/tags/" + tag, tag
     elif (ref or "").startswith("refs/tags/") and len(ref) > len("refs/tags/"):
