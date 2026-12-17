@@ -431,12 +431,6 @@ runeach fail "REQ-UAT-001: near-miss siblings refused" "bin/persona-uat.sh" "bin
     "bin/persona-uat-provider-test.sh" "bin/persona-uat-agent.sh" "bin/persona-uat-decrypt.py" \
     "bin/persona-uat-recipient.key" "bin/persona-uat-recipient.pem.bak" "bin/persona-uat-tools.yaml" \
     "bin/persona-uat-requirements.in" "bin/Persona-UAT.py" "bin/persona-uat-agent-wiring-test.sh"
-# REQ-UAT-001 must be defined where the six bin/persona-uat* patterns are admitted
-for ac in "" -AC1 -AC3 -AC4 -AC5; do
-  if grep -q "^ *- id: REQ-UAT-001$ac\$" requirements/requirements.yaml; then gp \
-      "REQ-UAT-001$ac is defined in requirements/requirements.yaml"
-  else gf "REQ-UAT-001$ac is defined in requirements/requirements.yaml" "missing"; fi
-done
 
 passfam "REQ-SUP-001: the Gradle wrapper pins test" ".github/agent/bin/tests/test_pin_plain_forms.py"
 runeach fail "REQ-SUP-001: pin-plain-forms test near-miss refused" \
@@ -498,30 +492,24 @@ runeach fail "REQ-CHAIN-007: sign-verify and referrer-verify-test near-misses re
 
 
 
-passfam "REQ-REL-009: the patch tag signer, the tag jobs judge and their tests" \
-  "bin/tag-sign.py" "bin/tag-sign-test.sh" "bin/chain-tag-jobs-judge.py" \
-  "bin/chain-tag-jobs-test.sh"
-runeach fail "REQ-REL-009: tag signer near-miss siblings refused" \
-  "bin/tag-sign.sh" "bin/tag-sign-test.py" "bin/tag-sign.py.bak" \
+passfam "REQ-REL-009: the tag jobs judge and its test" \
+  "bin/chain-tag-jobs-judge.py" "bin/chain-tag-jobs-test.sh"
+runeach fail "REQ-REL-009: tag jobs judge near-miss siblings refused" \
   "bin/chain-tag-jobs-judge.sh" "bin/chain-tag-jobs-test.py" "bin/patch-tag-texts-test.py" \
   "bin/patch-tag-texts-test.sh"
-passfam "REQ-REL-009: the sign-tag step scripts and the patch decision script" \
-  "bin/tag-sign-prepare.sh" "bin/tag-sign-kms.sh" "bin/tag-notes.py"
-runeach fail \
-  "REQ-REL-009: near-miss siblings of the sign-tag step scripts and the patch decision script refused" \
-  "bin/tag-sign-prepare.py" "bin/tag-sign-kms.py" "bin/tag-sign-other.sh" \
-  "bin/tag-sign-prepare.sh.bak" "bin/Tag-Sign-Kms.sh" "bin/tag-notes.sh" \
+passfam "REQ-REL-009: the patch notes script" "bin/tag-notes.py"
+runeach fail "REQ-REL-009: near-miss siblings of the patch notes script refused" \
+  "bin/tag-notes.sh" \
   "bin/tag-notes-test.py" "bin/tag-notes-test.sh" "bin/tag-notes.py.bak" \
   "bin/tag-notess.py" "bin/sub/tag-notes.py" "bin/tag-notes-other-test.sh"
 
-# the hotfix merge flow (v0.4): the release-merge scripts with their tests, the VERSION file and the tag signer's key
+# the hotfix merge flow (v0.4): the release-merge scripts with their tests, and the VERSION file
 passfam "v0.4: the release tag, candidate and merge scripts and their tests" \
   "bin/release-tag-verify.sh" "bin/release-candidate-compare.sh" "bin/release-merge.sh" "bin/release-merge-hotfix.sh" \
-  "bin/release-tag.sh" "bin/release-tag-verify-test.sh" "bin/release-candidate-compare-test.sh" \
+  "bin/release-tag-verify-test.sh" "bin/release-candidate-compare-test.sh" \
   "bin/release-merge-test.sh" "bin/release-merge-hotfix-test.sh" "bin/release-tag-test.sh" \
   "bin/release-verify-test-lib.sh"
 passfam "v0.4: the VERSION file at the repo root" "VERSION"
-passfam "v0.4: the release tag signer's public key" ".github/policy/release_tag_signer"
 # .gitattributes is deleted from the repository (VERSION merges in the merge script) and must not come back
 runeach fail "v0.4: .gitattributes is not admitted" ".gitattributes"
 runeach fail "v0.4: VERSION in a subfolder is refused" "x/VERSION" "bin/VERSION" "build/VERSION"

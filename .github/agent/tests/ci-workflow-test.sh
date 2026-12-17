@@ -631,9 +631,9 @@ def check_r2_tar(d, base):   # the tar step makes the tars and .id files and pri
 
 WOLFI_WF = "/.github/workflows/wolfi-refresh.yml"
 WOLFI_GATE = "${{ steps.refresh.outputs.changed == 'true' }}"
-WOLFI_STEPS = ["clone develop", "use the Go that go.mod names", "install apko", "log in to ghcr.io",
+WOLFI_STEPS = ["clone main", "use the Go that go.mod names", "install apko", "log in to ghcr.io",
                "refresh the inputs", "get the token that pushes the branch and opens the pull request",
-               "open the pull request into develop"]
+               "open the pull request into main"]
 WOLFI_TOKEN = "steps.app-token.outputs.token"
 STUB_LOG = '{ printf "%s\\x1f" "${0##*/}" "$@"; printf "\\x1e"; } >> "$LOG"\n'
 
@@ -648,8 +648,8 @@ def check_wolfi_workflow(d, base):   # the shape of the workflow: triggers, perm
     on = w.get(True, w.get("on"))
     if "workflow_dispatch" not in on or on["workflow_dispatch"] is not None:
         fail("workflow_dispatch is not written bare")
-    if on.get("schedule") != [{"cron": "23 6 * * *"}] or set(on) != {"schedule", "workflow_dispatch"}:
-        fail("the triggers are not the daily cron and workflow_dispatch: %s" % on)
+    if on.get("schedule") != [{"cron": "23 6 * * 1"}] or set(on) != {"schedule", "workflow_dispatch"}:
+        fail("the triggers are not the Monday cron and workflow_dispatch: %s" % on)
     if w["permissions"] != {"contents": "read"}: fail("the workflow-level permissions are not contents: read")
     if w["concurrency"] != {"group": "wolfi-refresh"}: fail("the concurrency block is not just group: wolfi-refresh")
     if list(w["jobs"]) != ["refresh"] or "name" in j: fail("the job id is not refresh, or the job has a name")
@@ -716,7 +716,7 @@ def wolfi_run(step, scratch, cwd, extra):   # runs the step as Actions does; ret
 
 OPEN_MSG = "a refresh pull request is still open: nothing done\n"
 def pr(n, head, cross=False): return {"number": n, "headRefName": head, "isCrossRepository": cross}
-OWN = "feature/wolfi-refresh-2026-12-08-010203"
+OWN = "hotfix/wolfi-refresh-2026-12-08-010203"
 GH_LIST_STUB = ('[ "${GH_TOKEN:-}" = "$WANT_TOKEN" ] || exit 9\n'
                 '[ -z "${GH_FAIL:-}" ] || { echo "gh: HTTP 502" >&2; exit 1; }\n'
                 'f=; p=; for a in "$@"; do [ "$p" = --jq ] && f=$a; p=$a; done\n'
@@ -725,9 +725,10 @@ WOLFI_OPEN_CASES = [   # (what, the open pull requests, gh fails, the step stops
     ("an open refresh pull request of this repository", [pr(7, OWN)], False, True),
     ("an own refresh pull request among a fork's and another branch's",
      [pr(3, OWN, True), pr(4, "feature/x"), pr(7, OWN)], False, True),
-    ("a fork's pull request from a feature/wolfi-refresh- branch", [pr(3, OWN, True)], False, False),
-    ("pull requests from other branches, one with the name in the middle",
-     [pr(4, "feature/x"), pr(5, "hotfix/wolfi-refresh-x"), pr(6, "wolfi-refresh-x")], False, False),
+    ("a fork's pull request from a hotfix/wolfi-refresh- branch", [pr(3, OWN, True)], False, False),
+    ("pull requests from other branches, the old feature/ name among them, one with the name in the middle",
+     [pr(4, "feature/x"), pr(5, "feature/wolfi-refresh-x"), pr(6, "wolfi-refresh-x"),
+      pr(8, "release/hotfix/wolfi-refresh-x")], False, False),
     ("no open pull request", [], False, False),
     ("a list that cannot be read", [], True, None)]
 
@@ -775,28 +776,29 @@ def check_wolfi_open(d, base):   # the open-pull-request check is the first thin
                     if out != ("changed=true\n" if change else ""): fail("%s: GITHUB_OUTPUT is %r" % (what, out))
             finally: shutil.rmtree(scratch, ignore_errors=True)
 
-def check_wolfi_clone(d, base):   # the first step takes develop by a plain shallow clone, with no credential
-    step = wolfi_step(base, "clone develop"); text = run_of(step)
-    if wolfi_job(base)["steps"][0].get("name") != "clone develop": fail("the clone is not the first step")
+def check_wolfi_clone(d, base):   # the first step takes main by a plain shallow clone, with no credential
+    step = wolfi_step(base, "clone main"); text = run_of(step)
+    if wolfi_job(base)["steps"][0].get("name") != "clone main": fail("the clone is not the first step")
     for w in ("token", "TOKEN", "extraheader", "credential", "Authorization"):
         if w in text: fail("the clone script names %r" % w)
     git = shutil.which("git")
-    for ok_, name in ((True, "a repository with develop"), (False, "a repository that cannot be cloned")):
+    for ok_, name in ((True, "a repository with main and develop"), (False, "a repository that cannot be cloned")):
         scratch = tempfile.mkdtemp(prefix="ciw-wclone."); ws = scratch + "/ws"; bare = scratch + "/bare.git"
         try:
             os.makedirs(ws)
             run = lambda c, cwd: subprocess.run(c, shell=True, cwd=cwd, check=True, capture_output=True)
             if ok_:
                 run("git init -q --bare -b main %s && git init -q -b main src" % bare, scratch)
-                run("git config user.name t && git config user.email t@t && echo m > main.txt && git add . "
-                    "&& git commit -qm m && git checkout -q -b develop && echo 1 > dev.txt && git add . "
-                    "&& git commit -qm d1 && echo 2 > dev.txt && git commit -qam d2 "
-                    "&& git push -q %s main develop" % bare, scratch + "/src")
+                # each branch has a file the other lacks, so a clone of develop cannot pass for main
+                run("git config user.name t && git config user.email t@t && echo 1 > main.txt && git add . "
+                    "&& git commit -qm m1 && echo 2 > main.txt && git commit -qam m2 "
+                    "&& git checkout -q --orphan develop && git rm -qrf . && echo d > dev.txt && git add . "
+                    "&& git commit -qm d && git push -q %s main develop" % bare, scratch + "/src")
             wolfi_stubs(scratch, git='if [ "$1" = clone ]; then a=(); '
                         'for x in "$@"; do [ "$x" = "https://github.com/$GITHUB_REPOSITORY" ] && x=file://$BARE; '
                         'a+=("$x"); done; exec %s "${a[@]}"; fi\nexec %s "$@"\n' % (git, git))
             r, calls = wolfi_run(step, scratch, ws, {"BARE": bare})
-            if calls[0] != ["git", "clone", "--depth", "1", "--branch", "develop",
+            if calls[0] != ["git", "clone", "--depth", "1", "--branch", "main",
                             "https://github.com/fosterstack/cache", "."]:
                 fail("%s: the clone call is %s" % (name, calls[:1]))
             if not ok_:
@@ -804,8 +806,9 @@ def check_wolfi_clone(d, base):   # the first step takes develop by a plain shal
                 continue
             if r.returncode != 0: fail("%s: the clone step fails: %s" % (name, (r.stdout + r.stderr)[-160:]))
             q = lambda c: subprocess.run(c, shell=True, cwd=ws, capture_output=True, text=True).stdout.strip()
-            if not os.path.exists(ws + "/dev.txt") or q("git rev-parse --abbrev-ref HEAD") != "develop":
-                fail("%s: the working tree is not develop" % name)
+            if not os.path.exists(ws + "/main.txt") or os.path.exists(ws + "/dev.txt") \
+                    or q("git rev-parse --abbrev-ref HEAD") != "main":
+                fail("%s: the working tree is not main" % name)
             if q("git rev-list --count HEAD") != "1" or q("git rev-parse --is-shallow-repository") != "true":
                 fail("%s: the clone is not shallow" % name)
         finally: shutil.rmtree(scratch, ignore_errors=True)
@@ -814,22 +817,27 @@ PARENT = "0123456789abcdef0123456789abcdef01234567"
 APP_TOKEN = "app-token-value-9f3a"
 BRANCH_STUBS = dict(
     gh='[ "${GH_TOKEN:-}" = "' + APP_TOKEN + '" ] || exit 9\ncase "$*" in\n'
-       '  "api repos/fosterstack/cache/git/refs -f ref=refs/heads/"*) [ -z "$FAIL_REFS" ] || exit 1;;\n'
+       # VERSION as the branch is created: the bump must come first
+       '  "api repos/fosterstack/cache/git/refs -f ref=refs/heads/"*) cp VERSION "$RUNNER_TEMP/version-at-refs"\n'
+       '    [ -z "$FAIL_REFS" ] || exit 1;;\n'
        '  "api graphql --input "*) [ -z "$FAIL_GRAPHQL" ] || exit 1;;\n'
-       '  "api -X DELETE repos/fosterstack/cache/git/refs/heads/feature/wolfi-refresh-"*) ;;\n'
+       '  "api -X DELETE repos/fosterstack/cache/git/refs/heads/hotfix/wolfi-refresh-"*) ;;\n'
        '  "pr create "*) [ -z "$FAIL_PR" ] || exit 1; echo https://github.com/fosterstack/cache/pull/9;;\n'
        '  *) exit 3;;\nesac\n',
-    git='case "$1" in rev-parse) echo ' + PARENT + ';; ls-files) printf "%s\\n" build/a.lock build/b.yaml;; esac\n',
+    # ls-files is git's own, on a work tree where the refresh changed two files: VERSION is listed only if bumped;
+    # ls-remote prints the tag lines the case wrote to $RUNNER_TEMP/tags, or fails as a network error would
+    git='case "$1" in rev-parse) echo ' + PARENT + ';; ls-files) exec ' + shutil.which("git") + ' "$@";;\n'
+        '  ls-remote) [ -z "$FAIL_LS_REMOTE" ] || exit 128; cat "$RUNNER_TEMP/tags";; esac\n',
     python3='[ "$4" != commit-input ] || echo "{}" > "$7"\n')
 
-def check_wolfi_branch(d, base):   # the branch, the signed commit and the pull request, through the API
-    step = wolfi_step(base, "open the pull request into develop"); text = run_of(step)
-    for w in ("set -euo pipefail", "parent=$(git rev-parse HEAD)", "feature/wolfi-refresh-$(date -u +%Y-%m-%d-%H%M%S)",
+def check_wolfi_branch(d, base):   # VERSION's patch bump, the branch, the signed commit and the pull request
+    step = wolfi_step(base, "open the pull request into main"); text = run_of(step)
+    for w in ("set -euo pipefail", "parent=$(git rev-parse HEAD)", "hotfix/wolfi-refresh-$(date -u +%Y-%m-%d-%H%M%S)",
               "mapfile -t files < <(git ls-files --modified --others --exclude-standard)",
               'gh api "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/heads/$branch" -f sha="$parent"',
               "trap 'gh api -X DELETE \"repos/$GITHUB_REPOSITORY/git/refs/heads/$branch\" > /dev/null' ERR",
               "gh api graphql --input", "python3 -I -B .github/scripts/refresh.py commit-input",
-              'gh pr create --repo "$GITHUB_REPOSITORY" --base develop --head "$branch"',
+              'gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$branch"',
               '--body-file "$RUNNER_TEMP/summary.md"'):
         if w not in text: fail("the branch step lacks %r" % w)
     for w in ("gh auth", "git push", "set -x", "GH_TOKEN", "app-token", "base=", "ref=heads/"):
@@ -838,19 +846,48 @@ def check_wolfi_branch(d, base):   # the branch, the signed commit and the pull 
     if text.index("trap '") < text.index('git/refs" -f ref='): fail("the trap is installed before the branch exists")
     commit_call = text.split("commit-input")[1].split("gh api graphql")[0]
     if '"$parent"' not in commit_call: fail("commit-input is not given $parent")
-    for what, env, calls_want in (
-            ("all calls succeed", {}, ["refs", "commit", "graphql", "pr"]),
-            ("the commit call fails", {"FAIL_GRAPHQL": "1"}, ["refs", "commit", "graphql", "delete"]),
-            ("the pull request call fails", {"FAIL_PR": "1"}, ["refs", "commit", "graphql", "pr", "delete"]),
-            ("the branch cannot be created", {"FAIL_REFS": "1"}, ["refs"])):
+    def tag(t): return PARENT + "\trefs/tags/" + t + "\n"
+    ALL = ["refs", "commit", "graphql", "pr"]
+    for what, version, tags, env, calls_want, want in (   # want: VERSION after the step, None if never bumped
+            ("all calls succeed", "0.5.0", [], {}, ALL, "0.5.1"),
+            ("the commit call fails", "0.5.0", [], {"FAIL_GRAPHQL": "1"}, ["refs", "commit", "graphql", "delete"],
+             "0.5.1"),
+            ("the pull request call fails", "0.5.0", [], {"FAIL_PR": "1"},
+             ["refs", "commit", "graphql", "pr", "delete"], "0.5.1"),
+            ("the branch cannot be created", "0.5.0", [], {"FAIL_REFS": "1"}, ["refs"], "0.5.1"),
+            ("tags left by failed releases above main's patch", "0.5.0", ["v0.5.1", "v0.5.2"], {}, ALL, "0.5.3"),
+            ("tags all at or below main's patch", "0.5.4", ["v0.5.1", "v0.5.2", "v0.5.3", "v0.5.4"], {}, ALL, "0.5.5"),
+            ("tags of other lines and a non-numeric one are ignored", "0.5.0",
+             ["v0.5.1", "v0.5.7-rc1", "v0.6.9", "v1.5.9"], {}, ALL, "0.5.2"),
+            ("patch numbers compare as numbers", "0.5.0", ["v0.5.9", "v0.5.10", "v0.5.2"], {}, ALL, "0.5.11"),
+            ("the tags cannot be read", "0.5.0", ["v0.5.1"], {"FAIL_LS_REMOTE": "1"}, [], None)):
+        succeed = calls_want == ALL
         scratch = tempfile.mkdtemp(prefix="ciw-wbranch."); ws = scratch + "/ws"
         try:
-            os.makedirs(ws); open(scratch + "/summary.md", "w").write("SUMMARY TEXT")
+            os.makedirs(ws + "/build"); open(scratch + "/summary.md", "w").write("SUMMARY TEXT")
+            open(scratch + "/tags", "w").write("".join(tag(t) for t in tags))
+            open(ws + "/VERSION", "w").write(version + "\n"); open(ws + "/build/a.lock", "w").write("old\n")
+            subprocess.run("git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -qm x",
+                           shell=True, cwd=ws, check=True)
+            open(ws + "/build/a.lock", "w").write("new\n"); open(ws + "/build/b.yaml", "w").write("new\n")
             wolfi_stubs(scratch, **BRANCH_STUBS)
-            e = {"GH_TOKEN": APP_TOKEN, "FAIL_REFS": "", "FAIL_GRAPHQL": "", "FAIL_PR": ""}; e.update(env)
+            e = {"GH_TOKEN": APP_TOKEN, "FAIL_REFS": "", "FAIL_GRAPHQL": "", "FAIL_PR": "", "FAIL_LS_REMOTE": ""}
+            e.update(env)
             r, calls = wolfi_run(step, scratch, ws, e)
-            if (r.returncode == 0) != (what == "all calls succeed"):
+            if (r.returncode == 0) != succeed:
                 fail("%s: the step exits %d" % (what, r.returncode))
+            x, y = version.split(".")[:2]
+            ls = [c for c in calls if c[:2] == ["git", "ls-remote"]]
+            if ls != [["git", "ls-remote", "--tags", "--refs", "origin", "v%s.%s.*" % (x, y)]]:
+                fail("%s: the ls-remote calls are %s" % (what, ls))
+            seen = scratch + "/version-at-refs"
+            if want is None:
+                if os.path.exists(seen): fail("%s: a branch was created after the tags could not be read" % what)
+            else:
+                if open(ws + "/VERSION").read() != want + "\n":
+                    fail("%s: VERSION reads %r, want %r" % (what, open(ws + "/VERSION").read(), want + "\n"))
+                if not os.path.exists(seen) or open(seen).read() != want + "\n":
+                    fail("%s: VERSION was not bumped to %s before the branch was created" % (what, want))
             if APP_TOKEN in open(scratch + "/log").read() or APP_TOKEN in r.stdout + r.stderr:
                 fail("%s: the token is in an argument or in the output" % what)
             got, branch = [], None
@@ -860,16 +897,16 @@ def check_wolfi_branch(d, base):   # the branch, the signed commit and the pull 
                     if c != ["gh", "api", "repos/fosterstack/cache/git/refs", "-f", "ref=refs/heads/" + branch,
                              "-f", "sha=" + PARENT]:
                         fail("%s: the refs call is %s" % (what, c))
-                    stamp = branch[len("feature/wolfi-refresh-"):]
+                    stamp = branch[len("hotfix/wolfi-refresh-"):]
                     shape = "".join("9" if ch.isdigit() else ch for ch in stamp)
-                    if not branch.startswith("feature/wolfi-refresh-") or shape != "9999-99-99-999999":
+                    if not branch.startswith("hotfix/wolfi-refresh-") or shape != "9999-99-99-999999":
                         fail("branch name %r" % branch)
                     got.append("refs")
                 elif c[0] == "python3":
                     got.append("commit")
                     if c[1:5] != ["-I", "-B", ".github/scripts/refresh.py", "commit-input"] \
                             or c[6] != "fosterstack/cache" or c[8] != branch or c[9] != PARENT \
-                            or c[11] != "SUMMARY TEXT" or c[12:] != ["build/a.lock", "build/b.yaml"]:
+                            or c[11] != "SUMMARY TEXT" or sorted(c[12:]) != ["VERSION", "build/a.lock", "build/b.yaml"]:
                         fail("%s: commit-input is called with %s" % (what, c[1:]))
                     graphql_in = c[7]
                 elif c[:3] == ["gh", "api", "graphql"]:
@@ -882,11 +919,11 @@ def check_wolfi_branch(d, base):   # the branch, the signed commit and the pull 
                         fail("%s: the delete call is %s" % (what, c))
                 elif c[:3] == ["gh", "pr", "create"]:
                     got.append("pr")
-                    if c[3:] != ["--repo", "fosterstack/cache", "--base", "develop", "--head", branch, "--title", c[10],
+                    if c[3:] != ["--repo", "fosterstack/cache", "--base", "main", "--head", branch, "--title", c[10],
                                  "--body-file", scratch + "/summary.md"]: fail("%s: the pr call is %s" % (what, c))
                 elif c[0] != "git": fail("%s: an unexpected call %s" % (what, c))
             if got != calls_want: fail("%s: the calls are %s, want %s" % (what, got, calls_want))
-            if any(c[0] == "git" and c[1] not in ("rev-parse", "ls-files") for c in calls):
+            if any(c[0] == "git" and c[1] not in ("rev-parse", "ls-files", "ls-remote") for c in calls):
                 fail("%s: an unexpected git call" % what)
         finally: shutil.rmtree(scratch, ignore_errors=True)
 

@@ -38,8 +38,7 @@
 set -euo pipefail
 
 # Fixed locations (REQ-BUILDAPK-001-AC3): a production call never resolves python3, git, sudo, unshare or melange
-# through the caller's search path. There is no test hook in this file: bin/build-apk-test.sh runs a COPY in which
-# exactly the lines ending in TEST-SUBST are replaced, and checks that the copy differs from this file in no other line.
+# through the caller's search path. There is no test hook in this file.
 PY3=/usr/bin/python3            # TEST-SUBST
 GIT=/usr/bin/git                # TEST-SUBST
 SUDO=/usr/bin/sudo              # TEST-SUBST

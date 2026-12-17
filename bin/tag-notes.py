@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""The notes of a generated patch tag (REQ-REL-009-AC8, AC14): `git cat-file tag` on stdin, the notes on stdout.
-Exit 1: not a generated patch tag (an owner's release keeps the fixed release text). Exit 2: its notes hold a form
-Markdown could hide text in, the line named, nothing written."""
+"""The notes of an unsigned patch tag (REQ-REL-018-AC17): `git cat-file tag` on stdin, its message on stdout.
+Exit 1: a signed tag or no tag (a minor or major release keeps the fixed release text). Exit 2: the message holds a
+form Markdown could hide text in, the line named, nothing written."""
 import re, sys
 
 
@@ -25,8 +25,6 @@ def _refused_form(line):
         return "the shape of a link reference definition"
     if CHARREF.search(line):
         return "a character reference"
-    if SIG_DELIM in line:
-        return "the signature delimiter '-----BEGIN '"
     return None
 
 
@@ -38,35 +36,12 @@ def _refuse_text(text, name):
 
 
 
-# the first line is the reason the release manifest quotes, so it stays inside plain characters:
-# "Patch release v0.3.1" matches; "## v0.3.1 - patch release" does not
-PATCH_HEAD = re.compile(r"^Patch release (v\d+\.\d+\.\d+)$")
-
-RELEASE_TAGGER = "fosterstack release <release@users.noreply.github.com>"
-
-
-
 def tag_notes(raw):
-    """The notes a generated patch tag carries (`git cat-file tag` output), or None for any other tag. The heading
-    must name the tag itself; the signature block is dropped. A refused form on any line raises ValueError naming
-    the line of the tag message."""
+    """The message of an unsigned annotated tag (`git cat-file tag` output), or None for a signed tag or no tag. A
+    refused form on any line raises ValueError naming the line of the tag message."""
     head, _, body = raw.partition("\n\n")
-    tag = next((ln[4:] for ln in head.splitlines() if ln.startswith("tag ")), None)
-    tagger = next((ln[7:] for ln in head.splitlines() if ln.startswith("tagger ")), "")
-    cut = body.rfind(SIG_DELIM)
-    if cut < 0:
+    if not head.startswith("object ") or SIG_DELIM in body or not body.strip():
         return None
-    body, sig = body[:cut], body[cut + len(SIG_DELIM):]
-    # only the release workflow's own tag: its tagger, and the release key's SSH signature (an x509 or PGP block
-    # is no generated tag)
-    if not tagger.startswith(RELEASE_TAGGER + " ") or not sig.startswith("SSH SIGNATURE-----"):
-        return None
-    # the generated heading ends in LF and nothing else: any other line break after it is refused
-    head_, lf_, _ = body.partition("\n")
-    m = PATCH_HEAD.fullmatch(head_) if lf_ else None
-    if not (m and m.group(1) == tag):
-        return None
-    # a '-----BEGIN ' left in the notes (a second block, or a delimiter in a note line) is refused, never read
     _refuse_text(body, "tag message")
     return body
 

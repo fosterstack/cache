@@ -56,6 +56,10 @@ chain_items = load_sibling("chain_items")
 PROV = "https://slsa.dev/provenance/v1"
 COLL = "https://witness.testifysec.com/attestation-collection/v0.1"
 DSSE_STMT = "application/vnd.in-toto+json"
+# the workflow that signs and its ref: Publish runs on main, whatever ref Release ran on
+PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
+BUILD_WORKFLOW = ".github/workflows/release.yml"
+PUBLISH_REF = "refs/heads/main"
 STMT_TYPES = ("https://in-toto.io/Statement/v0.1", "https://in-toto.io/Statement/v1")
 PRODUCT = "https://witness.dev/attestations/product/v0.1/file:digests.json"
 STAGES = ("build", "sign", "release")
@@ -228,9 +232,8 @@ def policy_make(template, tag, ref):
     if name == "v0.0.0" or name.startswith("v0.0.0-"):
         refuse("policy", "snapshot version")
     if tag and ref:
-        # a hotfix start is a dispatch on main: the run's ref is main's, the tag is the one Release makes
-        if ref not in ("refs/tags/" + tag, "refs/heads/main"):
-            refuse("policy", "ref %r is neither refs/tags/%s nor refs/heads/main" % (ref, tag))
+        if ref != "refs/tags/" + tag:
+            refuse("policy", "ref %r is not refs/tags/%s" % (ref, tag))
     elif tag:
         ref, tag = "refs/tags/" + tag, tag
     elif (ref or "").startswith("refs/tags/") and len(ref) > len("refs/tags/"):
@@ -473,16 +476,21 @@ def check_record_type(stage, pol, ptype, payload):
         check_slsa_v1(stage, predicate)
         params = predicate["buildDefinition"]["externalParameters"]
         found = params.get("ref")
-        if found != pol.get("ref"):
-            refuse(stage, "ref: the ref inside the provenance (%s) is not the policy's ref %s"
-                   % (json.dumps(found), pol.get("ref")))
-        # the provenance names the ref twice (the run's ref and the calling workflow's `file@ref`); a branch run must
-        # not pass as the tag by either one
+        if found != PUBLISH_REF:
+            refuse(stage, "ref: the ref inside the provenance (%s) is not %s"
+                   % (json.dumps(found), PUBLISH_REF))
+        # the provenance names the ref twice (the run's ref and the calling workflow's `file@ref`); a run of another
+        # branch must not pass as Publish by either one
         workflow = params.get("workflow")
-        want = "https://github.com/%s/.github/workflows/release.yml@%s" % (pol.get("repository"), pol.get("ref"))
+        want = "https://github.com/%s/%s@%s" % (pol.get("repository"), PUBLISH_WORKFLOW, PUBLISH_REF)
         if workflow != want:
             refuse(stage, "ref: the calling workflow inside the provenance (%s) is not %s"
                    % (json.dumps(workflow), want))
+        # every release is signed by the same workflow on main, so the tag is bound here: the source the provenance names
+        source = "git+https://github.com/%s@refs/tags/%s" % (pol.get("repository"), pol.get("tag"))
+        uris = [d.get("uri") for d in predicate["buildDefinition"].get("resolvedDependencies", [])]
+        if source not in uris:
+            refuse(stage, "ref: the provenance's source (%s) does not name %s" % (json.dumps(uris), source))
         return stmt
     if pt == COLL:
         if stage not in WITNESS_STAGES:
@@ -903,16 +911,12 @@ def is_release_tag(tag):
 
 
 def make_policy_from_template(tpl_path):
-    """Release's policy: the run's own ref and the tag it releases (RELEASE_TAG). The run is the pushed release tag, or
-    the dispatch of a hotfix start on main, whose tag is made later in the same run."""
-    ref = os.environ.get("GITHUB_REF", "")
-    ev = os.environ.get("GITHUB_EVENT_NAME", "")
+    """The policy of the release Publish signs: the tag (RELEASE_TAG) and the ref of the Release run that built it
+    (RELEASE_REF), which is the pushed release tag: a signed release tag, or a hotfix's patch tag."""
     tag = os.environ.get("RELEASE_TAG", "")
     if not is_release_tag(tag):
         refuse("sign", "RELEASE_TAG %r is not a release tag vX.Y.Z" % tag)
-    if not ((ev == "push" and ref == "refs/tags/" + tag) or (ev == "workflow_dispatch" and ref == "refs/heads/main")):
-        refuse("sign", "GITHUB_REF %r (event %r) is neither the pushed tag %s nor a dispatch on main" % (ref, ev, tag))
-    return policy_make(tpl_path, tag, ref)
+    return policy_make(tpl_path, tag, os.environ.get("RELEASE_REF", ""))
 
 
 def check_build_record(a):
@@ -985,32 +989,34 @@ def kms_key_id(key_ref):
 
 
 def provenance_statement(pol, obj, byproducts):
-    """The SLSA v1 provenance Sign signs: what was built (the digests), from which commit and run (GitHub's own
-    variables)."""
-    repo, ref = pol["repository"], pol.get("ref", "")
+    """The SLSA v1 provenance Sign signs: what was built (the digests), from which commit, and the Release run and
+    workflow that built it (Publish only signs)."""
+    repo = pol["repository"]
     site = "https://github.com/" + repo
-    run_url = "%s/%s/actions/runs/%s" % (os.environ.get("GITHUB_SERVER_URL", "https://github.com"), repo,
-        os.environ.get("GITHUB_RUN_ID", "0"))
+    build_run = os.environ.get("RELEASE_RUN", "")
+    if not (build_run.isascii() and build_run.isdigit()):
+        refuse("sign", "RELEASE_RUN %s is not the id of the Release run that built the images" % json.dumps(build_run))
+    run_url = "%s/%s/actions/runs/%s" % (os.environ.get("GITHUB_SERVER_URL", "https://github.com"), repo, build_run)
+    builder = "%s/%s@%s" % (site, BUILD_WORKFLOW, os.environ.get("RELEASE_REF", ""))
     commit = os.environ.get("RELEASE_COMMIT", "")
-    # the calling workflow is the one GitHub names for this run, and it must be release.yml at the policy's ref: Sign
-    # writes what it was told, never a constant, so another workflow (or release.yml at another ref) cannot produce a
-    # provenance that passes
+    # the calling workflow is the one GitHub names for this run, and it must be publish.yml on main: another workflow
+    # (or publish.yml of another ref) cannot produce a provenance that passes
     caller = os.environ.get("GITHUB_WORKFLOW_REF", "")
-    if caller != "%s/.github/workflows/release.yml@%s" % (repo, ref):
-        refuse("sign", "workflow: GITHUB_WORKFLOW_REF (%s) is not %s/.github/workflows/release.yml@%s"
-                       % (json.dumps(caller), repo, ref))
+    if caller != "%s/%s@%s" % (repo, PUBLISH_WORKFLOW, PUBLISH_REF):
+        refuse("sign", "workflow: GITHUB_WORKFLOW_REF (%s) is not %s/%s@%s"
+                       % (json.dumps(caller), repo, PUBLISH_WORKFLOW, PUBLISH_REF))
     statement = {
         "_type": "https://in-toto.io/Statement/v1", "predicateType": PROV,
         "subject": [{"name": k, "digest": {"sha256": v.split(":", 1)[1]}} for k, v in sorted(obj.items())],
         "predicate": {
             "buildDefinition": {
                 "buildType": "https://github.com/%s/release-chain/v0.3.0" % repo,
-                "externalParameters": {"ref": ref, "workflow": "https://github.com/" + caller},
+                "externalParameters": {"ref": PUBLISH_REF, "workflow": "https://github.com/" + caller},
                 "internalParameters": {},
                 "resolvedDependencies": [{"uri": "git+https://github.com/%s@refs/tags/%s" % (repo, pol["tag"]),
                     "digest": {"gitCommit": commit}}],
             },
-            "runDetails": {"builder": {"id": "%s/.github/workflows/release.yml@%s" % (site, ref)},
+            "runDetails": {"builder": {"id": builder},
                            "metadata": {"invocationId": run_url}, "byproducts": byproducts},
         },
     }
@@ -1609,13 +1615,11 @@ def cmd_sign(a):
         refuse("sign", "sign requires --check: the check comes before the signature")
     require_fresh_out(a.out)
     pol, obj, build_stmt = check_build_record(a)
-    # RELEASE_COMMIT and GITHUB_RUN_ID are written into the signed provenance, so Sign refuses (before KMS is asked and
-    # before an output folder is made) a commit that is not 40 lowercase hex and a run id that is not a number,
-    # rather than signing the defaults "" and "0"
+    # RELEASE_COMMIT is written into the signed provenance, so Sign refuses (before KMS is asked and before an output
+    # folder is made) a commit that is not 40 lowercase hex, rather than signing the default ""; provenance_statement
+    # refuses a RELEASE_RUN that is not a number the same way
     if not is_hex(os.environ.get("RELEASE_COMMIT", ""), 40):
         refuse("sign", "provenance: RELEASE_COMMIT is not a 40-hex commit")
-    if not is_digits(os.environ.get("GITHUB_RUN_ID", "")):
-        refuse("sign", "provenance: GITHUB_RUN_ID is not a run number (digits)")
     byproducts = sbom_byproducts(build_stmt, a.items)       # before KMS is asked and before an output folder is made
     signing_config = os.path.join(os.path.dirname(os.path.abspath(a.template or a.policy)),
         "cosign-signing-config.json")
@@ -1751,13 +1755,13 @@ def _sr_statement(stage, rec_dir, name, fname, step, ref):
     if extra or missing or len(kinds) != len(set(kinds)):
         refuse(stage, "attestors: exactly %s are allowed (beyond: %s; missing: %s; a repeated attestor is refused "
                       "too)" % (", ".join(SR_ATTESTORS), " ".join(extra) or "none", " ".join(missing) or "none"))
-    # the KMS key never signs a collection of another ref: the environment attestor's GITHUB_REF is Sign's own
+    # the KMS key never signs a collection of another ref: the environment attestor's GITHUB_REF is the Release run's
     for att in atts:
         if ATTESTOR_URI.fullmatch(att["type"]).group(1) == "environment":
             ev = att.get("attestation")
             found = environment_ref(ev)
             if not isinstance(found, str) or found != ref:
-                refuse(stage, "ref: the ref inside %s/%s (%s) is not Sign's ref %s"
+                refuse(stage, "ref: the ref inside %s/%s (%s) is not the Release run's ref %s"
                               % (name, fname, json.dumps(found), ref))
     return payload, stmt
 
@@ -1814,7 +1818,7 @@ def cmd_sign_records(a):
             refuse(stage, "record: %r is not a distinct plain record directory" % rec_dir)
         seen.add(name)
         step, payload, data = sr_check_record(stage, rec_dir, name, a.artifacts_dir, commit,
-                                              os.environ.get("GITHUB_REF", ""))
+                                              os.environ.get("RELEASE_REF", ""))
         plan.append((rec_dir, name, step, payload, data))
     make_out(a.out)
     try:

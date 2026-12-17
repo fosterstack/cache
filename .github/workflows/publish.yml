@@ -1,0 +1,227 @@
+name: Publish
+
+# Starts: a push to main, which changes only when an approved release or hotfix pull request merges. It builds nothing:
+# it signs and publishes the image the Release run compared for the merged commit, then back-merges.
+
+on:
+  push:
+    branches:
+      - main
+
+permissions: {}
+
+# One run at a time: release-publish decides :vX and :latest from the registry's tag list.
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+jobs:
+  # Its own job: the only one that holds the release key, and it holds no app.
+  sign-and-publish:
+    name: sign and publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    environment: sign
+    permissions:
+      actions: read     # Release's artifacts
+      contents: read
+      id-token: write   # the identity the KMS federation trusts
+      packages: write   # the public registry on ghcr.io; the candidate registry is read
+    outputs:
+      tag: ${{ steps.release.outputs.RELEASE_TAG }}
+    env:
+      AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing
+      AWS_REGION: us-east-1
+      RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2   # the merge commit and both its parents
+          persist-credentials: false
+      # the merge's second parent is the commit Release ran on: the release branch's tip, or the hotfix's
+      - name: find the Release run that compared the merged commit
+        id: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD^2)
+          run=$(gh run list --workflow release.yml --commit "$commit" --status success --limit 1 \
+            --json databaseId,headBranch --jq '.[0] // empty')
+          [ -n "$run" ] || { echo "no successful Release run for $commit" >&2; exit 1; }
+          id=$(jq -r .databaseId <<< "$run")
+          # the run's branch is the name of the tag that started it
+          tag_name=$(jq -r .headBranch <<< "$run")
+          [[ "$tag_name" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "no release tag is named $tag_name" >&2; exit 1; }
+          gh run download "$id" --name candidate --dir "$RUNNER_TEMP/candidate"
+          jq -e --arg commit "$commit" '.commit == $commit' "$RUNNER_TEMP/candidate/candidate.json" > /dev/null
+          tag=$(jq -r .tag "$RUNNER_TEMP/candidate/candidate.json")
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          {
+            echo "RELEASE_RUN=$id"
+            echo "RELEASE_COMMIT=$commit"
+            echo "RELEASE_TAG=$tag"
+            echo "RELEASE_REF=refs/tags/$tag_name"
+          } | tee -a "$GITHUB_ENV" >> "$GITHUB_OUTPUT"
+      # the files signed below are the ones of the commit Release built, as the manifest names it
+      - name: check out the release commit
+        run: git checkout -q --detach "$RELEASE_COMMIT"
+      # ubuntu-24.04 image 20261129.29.1 lists no witness (the runner image's published list, read 2026-12-10)
+      - name: install witness (pinned by checksum)
+        run: bash bin/install-scanner.sh witness
+      # ubuntu-24.04 image 20261129.29.1 lists no cosign (the runner image's published list, read 2026-12-10)
+      - name: install cosign (pinned by checksum)
+        run: bash bin/install-scanner.sh cosign
+      # ubuntu-24.04 image 20261129.29.1 lists no crane; its skopeo 1.13.3 keeps no referrers tag (list read 2026-12-10)
+      - name: install crane (pinned by checksum)
+        run: bash bin/install-scanner.sh crane
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ env.RELEASE_RUN }}
+          github-token: ${{ github.token }}
+          pattern: witness-*
+          path: local
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ env.RELEASE_RUN }}
+          github-token: ${{ github.token }}
+          name: digests
+          path: local/witness-build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ env.RELEASE_RUN }}
+          github-token: ${{ github.token }}
+          name: items
+          path: local/witness-build
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ env.RELEASE_RUN }}
+          github-token: ${{ github.token }}
+          name: image-evidence
+          path: artifacts/witness-build/out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ env.RELEASE_RUN }}
+          github-token: ${{ github.token }}
+          name: dist
+          path: artifacts/witness-build/dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ env.RELEASE_RUN }}
+          github-token: ${{ github.token }}
+          name: apk-ubuntu-24.04
+          path: artifacts/witness-apk-ubuntu-24.04/out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ env.RELEASE_RUN }}
+          github-token: ${{ github.token }}
+          name: apk-ubuntu-24.04-arm
+          path: artifacts/witness-apk-ubuntu-24.04-arm/out
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          run-id: ${{ env.RELEASE_RUN }}
+          github-token: ${{ github.token }}
+          name: check-results
+          path: artifacts/witness-scanners/check-results
+      - name: check Build's records against the artifacts, then sign them
+        run: |
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -I -B bin/chain-verify.py sign-records --stage build \
+            --template .github/policy/release-policy.template.json --digests local/witness-build/digests.json \
+            --artifacts-dir artifacts --out staged --record-dir local/witness-build \
+            --record-dir local/witness-apk-ubuntu-24.04 --record-dir local/witness-apk-ubuntu-24.04-arm \
+            --record-dir local/witness-scanners
+      - name: sign the staged records and check each signed one
+        run: bash bin/witness-sign-staged.sh staged signed
+      - name: check Build's record and the digests, then sign the provenance
+        run: |
+          bash bin/with-aws-token.sh sign --check --digests local/witness-build/digests.json \
+            --items local/witness-build/items.json --build-record signed/witness-build/build-collection.json \
+            --template .github/policy/release-policy.template.json --out provenance
+      - name: put what was checked where the release steps read it
+        run: |
+          set -euo pipefail
+          mv signed/witness-build signed/witness-scanners .
+          mv artifacts/witness-build/dist dist
+          mv artifacts/witness-build/out images
+          mkdir apks
+          mv artifacts/witness-apk-ubuntu-24.04/out apks/ubuntu-24.04
+          mv artifacts/witness-apk-ubuntu-24.04-arm/out apks/ubuntu-24.04-arm
+          mv artifacts/witness-scanners/check-results check-results
+      - name: fetch the release tag
+        run: git fetch --depth=1 origin "+refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+      - name: sign the release files, the image payloads and the apks
+        run: bash bin/release-signatures.sh
+      - name: release-verify under Witness
+        run: bash bin/witnessed.sh release-verify bin/release-verify.sh
+      - name: release-apks under Witness
+        run: bash bin/witnessed.sh release-apks bin/release-apks.sh
+      - name: release-publish under Witness
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash bin/witnessed.sh release-publish bin/release-publish.sh
+      - name: release-sign under Witness
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+        run: bash bin/witnessed.sh release-sign bin/release-sign.sh
+      - name: stage the files the release carries (no credential)
+        run: bash bin/release-stage.sh
+      - name: check no Witness record of this job holds a token
+        run: |
+          set -euo pipefail
+          for dir in witness-release-*; do
+            step=${dir#witness-}
+            python3 -I bin/chain-verify.py record-env --record "$dir/$step-collection.local.json"
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: witness-release
+          path: witness-release-*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-files
+          path: |
+            release-upload
+            release-notes.txt
+          if-no-files-found: error
+
+  # Its own job: it holds the back-merge app's key, which may skip the rules of develop and the release branches. After
+  # a failure this job alone is re-run, because a re-run of sign-and-publish would publish again.
+  back-merge:
+    needs: sign-and-publish
+    runs-on: ubuntu-24.04
+    environment: back-merge
+    permissions:
+      contents: read
+    env:
+      RELEASE_TAG: ${{ needs.sign-and-publish.outputs.tag }}
+    steps:
+      - name: mint the back-merge App's token (contents and workflows on cache only)
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.BACK_MERGE_APP_ID }}
+          private-key: ${{ secrets.BACK_MERGE_APP_PRIVATE_KEY }}
+          repositories: cache
+          permission-contents: write
+          permission-workflows: write
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-files
+      - name: publish the GitHub release page
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: bash bin/release-assets.sh
+      - name: merge main into develop and into the release branches above the tag
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: bash bin/release-merge.sh "$RELEASE_TAG"

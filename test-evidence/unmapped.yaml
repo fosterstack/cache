@@ -25,8 +25,6 @@ unmapped:
 
   - ac: REQ-REL-010-AC6
     reason: "a live check: Docker Scout scans an attested index by tag and by exact digest with our author and applies our VEX. On main it is proven by the daily rescan's Scout self-check on an attested fixture and its scan of the four attested candidates; on our real published image it can run only after the first release with the attestation children exists, and the customer guide's Scout claim waits for that"
-# The -debug clauses of REQ-PLAT-002-AC1 and REQ-PLAT-003-AC1 have no subject - owner Oct 9: drop debug; AC text is in the owner wording batch.
-# They cannot be listed above: the validator refuses a residual that is also mapped, and both ACs are mapped for production and -fips (Check, PR 3).
   - ac: REQ-GUIDE-001-AC8
     reason: "manual acceptance not done yet: the owner's cold reading, the second reader on a clean machine, and pipeline's AC7 run executing every command against a candidate; recorded as manual evidence in mappings.yaml when each is done"
   - ac: REQ-DEP-005-AC1
@@ -149,8 +147,6 @@ unmapped:
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-PROMOTE-001-AC9
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-CHAIN-001-AC7
-    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-CHAIN-002-AC4
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-CHAIN-004-AC11
@@ -172,8 +168,6 @@ unmapped:
   - ac: REQ-CHAIN-006-AC8
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-CHAIN-006-AC10
-    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-CHAIN-006-AC13
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-CHAIN-006-AC14
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
@@ -211,10 +205,6 @@ unmapped:
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-CI-005-AC1
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-CI-005-AC7
-    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-REL-017-AC1
-    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-017-AC2
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-017-AC11
@@ -223,11 +213,7 @@ unmapped:
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-017-AC18
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-REL-018-AC1
-    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-018-AC2
-    reason: "the owner's ruling of Dec 7 2026: the shape suites go"
-  - ac: REQ-REL-018-AC3
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-REL-004-AC11
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"

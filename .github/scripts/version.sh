@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prints the version a build of this commit gets. x.y.z is the VERSION file.
-#   Release's two starts (a pushed tag, or a dispatch of the hotfix start): x.y.z of the commit being built,
+#   Release's start (a pushed tag, the owner's or a lane's patch tag): x.y.z of the commit being built,
 #     never read from the tag's name.
 #   a push to develop, release/* or hotfix/*: x.y.z-g<hash>, the candidate's name.
 #   a push to any other branch: 0.0.0-g<hash>.
@@ -14,7 +14,7 @@ version_file() {
     { echo "version.sh: VERSION is not one line of x.y.z" >&2; exit 1; }
   echo "$version"
 }
-if [ "${GITHUB_REF_TYPE:-}" = tag ] || [ "${GITHUB_EVENT_NAME:-}" = workflow_dispatch ]; then
+if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
   version=$(version_file)
   echo "$version"
   exit

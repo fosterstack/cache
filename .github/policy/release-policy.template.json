@@ -5,10 +5,10 @@
    "workflow": ".github/workflows/release.yml"
   },
   "sign": {
-   "workflow": ".github/workflows/release.yml"
+   "workflow": ".github/workflows/publish.yml"
   },
   "release": {
-   "workflow": ".github/workflows/release.yml"
+   "workflow": ".github/workflows/publish.yml"
   }
  }
 }
