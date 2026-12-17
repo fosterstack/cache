@@ -824,8 +824,10 @@ BRANCH_STUBS = dict(
        '  "api -X DELETE repos/fosterstack/cache/git/refs/heads/hotfix/wolfi-refresh-"*) ;;\n'
        '  "pr create "*) [ -z "$FAIL_PR" ] || exit 1; echo https://github.com/fosterstack/cache/pull/9;;\n'
        '  *) exit 3;;\nesac\n',
-    # ls-files is git's own, on a work tree where the refresh changed two files: VERSION is listed only if bumped
-    git='case "$1" in rev-parse) echo ' + PARENT + ';; ls-files) exec ' + shutil.which("git") + ' "$@";; esac\n',
+    # ls-files is git's own, on a work tree where the refresh changed two files: VERSION is listed only if bumped;
+    # ls-remote prints the tag lines the case wrote to $RUNNER_TEMP/tags, or fails as a network error would
+    git='case "$1" in rev-parse) echo ' + PARENT + ';; ls-files) exec ' + shutil.which("git") + ' "$@";;\n'
+        '  ls-remote) [ -z "$FAIL_LS_REMOTE" ] || exit 128; cat "$RUNNER_TEMP/tags";; esac\n',
     python3='[ "$4" != commit-input ] || echo "{}" > "$7"\n')
 
 def check_wolfi_branch(d, base):   # VERSION's patch bump, the branch, the signed commit and the pull request
@@ -844,28 +846,48 @@ def check_wolfi_branch(d, base):   # VERSION's patch bump, the branch, the signe
     if text.index("trap '") < text.index('git/refs" -f ref='): fail("the trap is installed before the branch exists")
     commit_call = text.split("commit-input")[1].split("gh api graphql")[0]
     if '"$parent"' not in commit_call: fail("commit-input is not given $parent")
-    for what, env, calls_want in (
-            ("all calls succeed", {}, ["refs", "commit", "graphql", "pr"]),
-            ("the commit call fails", {"FAIL_GRAPHQL": "1"}, ["refs", "commit", "graphql", "delete"]),
-            ("the pull request call fails", {"FAIL_PR": "1"}, ["refs", "commit", "graphql", "pr", "delete"]),
-            ("the branch cannot be created", {"FAIL_REFS": "1"}, ["refs"])):
+    def tag(t): return PARENT + "\trefs/tags/" + t + "\n"
+    ALL = ["refs", "commit", "graphql", "pr"]
+    for what, version, tags, env, calls_want, want in (   # want: VERSION after the step, None if never bumped
+            ("all calls succeed", "0.5.0", [], {}, ALL, "0.5.1"),
+            ("the commit call fails", "0.5.0", [], {"FAIL_GRAPHQL": "1"}, ["refs", "commit", "graphql", "delete"],
+             "0.5.1"),
+            ("the pull request call fails", "0.5.0", [], {"FAIL_PR": "1"},
+             ["refs", "commit", "graphql", "pr", "delete"], "0.5.1"),
+            ("the branch cannot be created", "0.5.0", [], {"FAIL_REFS": "1"}, ["refs"], "0.5.1"),
+            ("tags left by failed releases above main's patch", "0.5.0", ["v0.5.1", "v0.5.2"], {}, ALL, "0.5.3"),
+            ("tags all at or below main's patch", "0.5.4", ["v0.5.1", "v0.5.2", "v0.5.3", "v0.5.4"], {}, ALL, "0.5.5"),
+            ("tags of other lines and a non-numeric one are ignored", "0.5.0",
+             ["v0.5.1", "v0.5.7-rc1", "v0.6.9", "v1.5.9"], {}, ALL, "0.5.2"),
+            ("patch numbers compare as numbers", "0.5.0", ["v0.5.9", "v0.5.10", "v0.5.2"], {}, ALL, "0.5.11"),
+            ("the tags cannot be read", "0.5.0", ["v0.5.1"], {"FAIL_LS_REMOTE": "1"}, [], None)):
+        succeed = calls_want == ALL
         scratch = tempfile.mkdtemp(prefix="ciw-wbranch."); ws = scratch + "/ws"
         try:
             os.makedirs(ws + "/build"); open(scratch + "/summary.md", "w").write("SUMMARY TEXT")
-            open(ws + "/VERSION", "w").write("0.5.0\n"); open(ws + "/build/a.lock", "w").write("old\n")
+            open(scratch + "/tags", "w").write("".join(tag(t) for t in tags))
+            open(ws + "/VERSION", "w").write(version + "\n"); open(ws + "/build/a.lock", "w").write("old\n")
             subprocess.run("git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -qm x",
                            shell=True, cwd=ws, check=True)
             open(ws + "/build/a.lock", "w").write("new\n"); open(ws + "/build/b.yaml", "w").write("new\n")
             wolfi_stubs(scratch, **BRANCH_STUBS)
-            e = {"GH_TOKEN": APP_TOKEN, "FAIL_REFS": "", "FAIL_GRAPHQL": "", "FAIL_PR": ""}; e.update(env)
+            e = {"GH_TOKEN": APP_TOKEN, "FAIL_REFS": "", "FAIL_GRAPHQL": "", "FAIL_PR": "", "FAIL_LS_REMOTE": ""}
+            e.update(env)
             r, calls = wolfi_run(step, scratch, ws, e)
-            if (r.returncode == 0) != (what == "all calls succeed"):
+            if (r.returncode == 0) != succeed:
                 fail("%s: the step exits %d" % (what, r.returncode))
-            if open(ws + "/VERSION").read() != "0.5.1\n":
-                fail("%s: VERSION reads %r, want '0.5.1\\n'" % (what, open(ws + "/VERSION").read()))
+            x, y = version.split(".")[:2]
+            ls = [c for c in calls if c[:2] == ["git", "ls-remote"]]
+            if ls != [["git", "ls-remote", "--tags", "--refs", "origin", "v%s.%s.*" % (x, y)]]:
+                fail("%s: the ls-remote calls are %s" % (what, ls))
             seen = scratch + "/version-at-refs"
-            if not os.path.exists(seen) or open(seen).read() != "0.5.1\n":
-                fail("%s: VERSION was not bumped before the branch was created" % what)
+            if want is None:
+                if os.path.exists(seen): fail("%s: a branch was created after the tags could not be read" % what)
+            else:
+                if open(ws + "/VERSION").read() != want + "\n":
+                    fail("%s: VERSION reads %r, want %r" % (what, open(ws + "/VERSION").read(), want + "\n"))
+                if not os.path.exists(seen) or open(seen).read() != want + "\n":
+                    fail("%s: VERSION was not bumped to %s before the branch was created" % (what, want))
             if APP_TOKEN in open(scratch + "/log").read() or APP_TOKEN in r.stdout + r.stderr:
                 fail("%s: the token is in an argument or in the output" % what)
             got, branch = [], None
@@ -901,7 +923,7 @@ def check_wolfi_branch(d, base):   # VERSION's patch bump, the branch, the signe
                                  "--body-file", scratch + "/summary.md"]: fail("%s: the pr call is %s" % (what, c))
                 elif c[0] != "git": fail("%s: an unexpected call %s" % (what, c))
             if got != calls_want: fail("%s: the calls are %s, want %s" % (what, got, calls_want))
-            if any(c[0] == "git" and c[1] not in ("rev-parse", "ls-files") for c in calls):
+            if any(c[0] == "git" and c[1] not in ("rev-parse", "ls-files", "ls-remote") for c in calls):
                 fail("%s: an unexpected git call" % what)
         finally: shutil.rmtree(scratch, ignore_errors=True)
 
