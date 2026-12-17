@@ -12,10 +12,6 @@ It ships as a single static binary or a minimal container image, and it is MIT-l
 
 Moving off Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
 
-## Which branch to read
-
-Use the tag of the release you run, or of the latest release if you are starting out: that tag holds the code and the documentation that match it. Find that release on the [releases page](https://github.com/fosterstack/cache/releases), then pick its tag from the branch menu above the file list, under **Tags**.
-
 ## Quickstart (Docker)
 
 For a first look, run `:latest`. Put a password of your own in place of `change-me`:
