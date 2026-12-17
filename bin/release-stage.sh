@@ -10,7 +10,7 @@ python3 -I -B bin/release-metadata.py bind-archives --version "${rel#v}" --diges
 rm -rf release-upload release-notes.txt
 mkdir release-upload
 # The notes of the GitHub release, written outside release-upload/ (the gate refuses a stray file there) for
-# release-assets, which reads no tag: a generated patch tag carries its notes (exit 0), any other tag keeps the
+# release-assets, which reads no tag: an unsigned patch tag's message is its notes (exit 0), a signed tag keeps the
 # fixed evidence text (exit 1), and any other exit fails the step before anything is created or uploaded.
 status=0
 git cat-file tag "$rel" 2>/dev/null | python3 -I -B bin/tag-notes.py tag-notes > release-notes.txt || status=$?

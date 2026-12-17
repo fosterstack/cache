@@ -249,45 +249,11 @@
       ]
     },
     {
-      "path": "bin/tag-sign.py",
-      "tools": [
-        "git"
-      ],
-      "runs": [],
-      "signs": false,
-      "reason": "the offline halves of signing a hotfix release's tag (REQ-REL-018-AC3): prepare writes the unsigned tag object and the digest the release KMS key signs, assemble checks the returned RSA signature against the release key's public line and puts it into the object as one SSH SIGNATURE block; it holds no key, calls no tool and signs nothing itself (release.yml's sign-tag runs the KMS call between the two); `git` is only the namespace string of the SSH signature"
-    },
-    {
-      "path": "bin/tag-sign-prepare.sh",
-      "tools": [
-        "bash",
-        "python3"
-      ],
-      "runs": [
-        "bin/tag-sign.py"
-      ],
-      "signs": false,
-      "reason": "sign-tag's first step (REQ-REL-018-AC8): tag-sign.py prepare writes the tag object the tag request asks for (its commit comes from the request) and the digest the release key signs",
-      "reads_env": []
-    },
-    {
-      "path": "bin/tag-sign-kms.sh",
-      "tools": [
-        "bash"
-      ],
-      "runs": [
-        "bin/with-aws-token.sh"
-      ],
-      "signs": "other",
-      "reason": "sign-tag's one signing call (REQ-REL-018-AC3): bin/with-aws-token.sh kms-sign has the release key sign the digest tag-sign.py prepare wrote, as the detached signature tag-sign.py assemble puts into the tag object",
-      "reads_env": []
-    },
-    {
       "path": "bin/tag-notes.py",
       "tools": [],
       "runs": [],
       "signs": false,
-      "reason": "the one reader of a generated patch tag's notes (REQ-REL-009-AC8, AC14): its one command, tag-notes, prints the notes the tag carries, else exits 1, and refuses a notes text with a signature block; release-stage.sh (no credential) writes that output to the notes file that release-assets.sh posts on the GitHub release",
+      "reason": "the one reader of an unsigned patch tag's notes (REQ-REL-018-AC17): its one command, tag-notes, prints the tag's message, else exits 1 for a signed tag or no tag, and refuses a message with a form Markdown could hide text in; release-tag-verify.sh refuses an unsigned patch tag unless this command exits 0 and the first line is not blank, so Publish never meets a tag without notes; release-stage.sh (no credential) writes that output to the notes file that release-assets.sh posts on the GitHub release",
       "reads_env": [],
       "exceptions": [],
       "env_mentions": []
