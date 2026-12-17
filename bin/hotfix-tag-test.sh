@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-017-AC1, REQ-REL-018-AC1, REQ-REL-018-AC3, REQ-REL-018-AC13, REQ-REL-018-AC14, REQ-REL-018-AC15, REQ-REL-018-AC16
+# proves: REQ-REL-017-AC1, REQ-REL-018-AC1, REQ-REL-018-AC3, REQ-REL-018-AC13, REQ-REL-018-AC14, REQ-REL-018-AC15, REQ-REL-018-AC16, REQ-REL-018-AC17
 # A hotfix is released by a pushed tag vX.Y.Z that nobody signed (REQ-REL-018); the owner's signed tag is unchanged.
 #  A bin/release-tag-verify.sh TAG: the unsigned hotfix tag (b) and the owner's signed tag (a), then the commit checks
 #    (real throwaway origin, signed commits, fake gh and skopeo on PATH; nothing touches the network).
@@ -7,6 +7,7 @@
 #  C the step of publish.yml that finds the Release run: run for real against a stub gh.
 #  D the workflow text as parsed YAML, the removed files, and no text of the old start anywhere.
 #  E version.sh: a tag is the start, a dispatch is not.
+#  F bin/tag-notes.py tag-notes: the release notes from `git cat-file tag` of an unsigned annotated tag.
 # Every refusal of A is exit 1, exactly one stderr line "release-tag-verify: ...", and no candidate.json.
 # Needs git, gpg, ssh-keygen, jq, python3 with yaml.
 set -uo pipefail
@@ -167,17 +168,19 @@ branch_repo() {
 hotfix_repo() { branch_repo "$1" "hotfix/${2:-x}" "${3:-}"; }   # hotfix_repo ID [NAME [VERSION]]
 settle_tip() { tip=$("${S[@]}" rev-parse HEAD); hex=${tip:0:12}; green "$tip"; candidates "$hver" "$tip"; }
 lt() { "${S[@]}" tag "${1:-v$hver}" "${2:-$tip}"; }   # a lightweight tag, by default v$hver on the tip
+# an annotated tag nobody signed, the form a patch release needs (its message becomes the release notes)
+at() { "${S[@]}" -c tag.gpgsign=false tag -a -m "Patch release ${1:-v$hver}" "${1:-v$hver}" "${2:-$tip}"; }
 
-hotfix_repo good; lt; publish; run_verify v1.1.1
-accepted "AC14 a lightweight tag on the newest commit of hotfix/x, all green" v1.1.1 1.1.1 "$tip"
+hotfix_repo good; at; publish; run_verify v1.1.1
+accepted "AC14 an annotated unsigned tag on the newest commit of hotfix/x, all green" v1.1.1 1.1.1 "$tip"
 grep -qF "commits/$tip/check-runs" "$FIX/calls.log" && ok "AC14 gh was asked for the check runs of the tagged commit" ||
   bad "AC14 gh was not asked for the check runs of $tip"
 grep -qF "docker://ghcr.io/fosterstack/cache-candidates:1.1.1-g$hex-fips" "$FIX/calls.log" &&
   ok "AC14 skopeo was asked for the fips candidate of the commit" || bad "AC14 skopeo was not asked for the fips candidate"
 
 # every kind of tag that is not the owner's signed one
-hotfix_repo annotated; "${S[@]}" -c tag.gpgsign=false tag -a -m fix v1.1.1; publish; run_verify v1.1.1
-accepted "AC14 an annotated tag with no signature" v1.1.1 1.1.1 "$tip"
+hotfix_repo lightweight; lt; publish; run_verify v1.1.1
+refused "AC13 a lightweight tag on the newest commit of hotfix/x, all green" "annotated|lightweight|tag object"
 hotfix_repo signed-other; tag_signed v1.1.1 other; publish; run_verify v1.1.1
 accepted "AC14 a tag signed by a key that is not in allowed_signers" v1.1.1 1.1.1 "$tip"
 hotfix_repo signed-lane; tag_signed v1.1.1 lane; publish; run_verify v1.1.1
@@ -186,16 +189,16 @@ hotfix_repo owner-on-hotfix; tag_signed v1.1.1; publish; run_verify v1.1.1
 refused "AC14 the owner's signed tag takes the owner's path: a hotfix tip is no tip of a release branch" release/v1.1
 
 # the patch number: greater than main's, same X.Y
-hotfix_repo z2 x 1.1.2; lt; publish; run_verify v1.1.2; accepted "AC14 Z is main's plus two" v1.1.2 1.1.2 "$tip"
-hotfix_repo z5 x 1.1.5; lt; publish; run_verify v1.1.5; accepted "AC14 Z is main's plus five" v1.1.5 1.1.5 "$tip"
+hotfix_repo z2 x 1.1.2; at; publish; run_verify v1.1.2; accepted "AC14 Z is main's plus two" v1.1.2 1.1.2 "$tip"
+hotfix_repo z5 x 1.1.5; at; publish; run_verify v1.1.5; accepted "AC14 Z is main's plus five" v1.1.5 1.1.5 "$tip"
 for v in 1.1.0 1.2.0 2.0.0 1.0.5; do
-  hotfix_repo "z-$v" x "$v"; lt; publish; run_verify "v$v"; refused "AC14 the tag v$v with main at 1.1.0" "version|patch|greater|main"
+  hotfix_repo "z-$v" x "$v"; at; publish; run_verify "v$v"; refused "AC14 the tag v$v with main at 1.1.0" "version|patch|greater|main"
 done
-hotfix_repo vermis x 1.1.2; lt v1.1.1; publish; run_verify v1.1.1; refused "AC14 VERSION at the commit is not the tag's" version
-hotfix_repo vermis2 x 1.1.1; lt v1.1.2; publish; run_verify v1.1.2; refused "AC14 VERSION at the commit is lower than the tag's" version
+hotfix_repo vermis x 1.1.2; at v1.1.1; publish; run_verify v1.1.1; refused "AC14 VERSION at the commit is not the tag's" version
+hotfix_repo vermis2 x 1.1.1; at v1.1.2; publish; run_verify v1.1.2; refused "AC14 VERSION at the commit is lower than the tag's" version
 
 # (d) a tag a failed run left just stays: the next patch number is accepted beside it
-hotfix_repo leftover; lt v1.1.1; echo 1.1.2 > "$R/seed/VERSION"; cm good "second try"; hver=1.1.2; settle_tip; lt v1.1.2
+hotfix_repo leftover; at v1.1.1; echo 1.1.2 > "$R/seed/VERSION"; cm good "second try"; hver=1.1.2; settle_tip; at v1.1.2
 publish; run_verify v1.1.2
 accepted "AC14 v1.1.2 on a new commit beside an older lane tag v1.1.1 on the previous commit" v1.1.2 1.1.2 "$tip"
 run_verify v1.1.1; refused "AC14 the older tag v1.1.1 is no longer on the tip of its branch" "newest|latest|branch|commit"
@@ -204,46 +207,46 @@ run_verify v1.1.1; refused "AC14 the older tag v1.1.1 is no longer on the tip of
 names=("v" "v1" "v1.2" "v1.2.3-rc1" "v1.1.1-rc1" "01.2.3" "1.1.1" "v1.1.1.1" "v1.1.1+x" "foo" "hotfix-start-x-HEX"
   "hotfix-start-x" "hotfix-start-x-HEXzzz" "Hotfix-start-x-HEX")
 hotfix_repo names
-for n in "${names[@]}"; do lt "${n//HEX/$hex}" 2> /dev/null; done
+for n in "${names[@]}"; do at "${n//HEX/$hex}" 2> /dev/null; done
 publish
 for n in "${names[@]}"; do run_verify "${n//HEX/$hex}"; refused "AC13 the name $n"; done
-lt v1.1.1; publish; run_verify v1.1.1; accepted "AC13 control: the exact name on the same fixture" v1.1.1 1.1.1 "$tip"
+at v1.1.1; publish; run_verify v1.1.1; accepted "AC13 control: the exact name on the same fixture" v1.1.1 1.1.1 "$tip"
 run_verify --hotfix hotfix/x; refused "AC13 the --hotfix form is gone" usage
 run_verify v1.1.1 extra; refused "AC13 two arguments are a usage refusal" usage
 run_verify; refused "AC13 no argument is a usage refusal" usage
 
 # the branch: the tag's commit must be the newest commit of exactly one hotfix branch
-hotfix_repo slash a/b; lt; publish; run_verify v1.1.1; refused "AC14 hotfix/a/b is no hotfix branch" "branch|hotfix"
-hotfix_repo dots a.b_c-1.2; lt; publish; run_verify v1.1.1
+hotfix_repo slash a/b; at; publish; run_verify v1.1.1; refused "AC14 hotfix/a/b is no hotfix branch" "branch|hotfix"
+hotfix_repo dots a.b_c-1.2; at; publish; run_verify v1.1.1
 accepted "AC14 a NAME of letters, digits, dot, underscore and dash" v1.1.1 1.1.1 "$tip"
-hotfix_repo two-branches; "${S[@]}" branch hotfix/y; lt; publish; run_verify v1.1.1
+hotfix_repo two-branches; "${S[@]}" branch hotfix/y; at; publish; run_verify v1.1.1
 refused "AC14 two hotfix branches at the same tip" "branch|hotfix|one"
-hotfix_repo moved; lt; old=$tip; cm good "a later commit"; settle_tip; publish
+hotfix_repo moved; at; old=$tip; cm good "a later commit"; settle_tip; publish
 run_verify v1.1.1; refused "AC14 the branch has moved on since the tag" "newest|latest|branch|commit"
 for b in release/v1.1 feature/y other; do
-  branch_repo "on-$b" "$b"; lt; publish; run_verify v1.1.1; refused "AC14 the tip of $b is no hotfix branch" "branch|hotfix"
+  branch_repo "on-$b" "$b"; at; publish; run_verify v1.1.1; refused "AC14 the tip of $b is no hotfix branch" "branch|hotfix"
 done
-hotfix_repo on-main; lt v1.1.1 main; publish; run_verify v1.1.1; refused "AC14 a tag on main's own tip" "branch|hotfix|version"
+hotfix_repo on-main; at v1.1.1 main; publish; run_verify v1.1.1; refused "AC14 a tag on main's own tip" "branch|hotfix|version"
 hotfix_repo main-moved; "${S[@]}" checkout -q main; cm none "main moves on"; "${S[@]}" checkout -q hotfix/x
-lt; publish; run_verify v1.1.1; refused "AC14 the branch does not hold main's tip" main
+at; publish; run_verify v1.1.1; refused "AC14 the branch does not hold main's tip" main
 
 # the commit checks, for both paths
 for who in none other; do
-  hotfix_repo "unsigned-$who"; cm "$who" "a commit nobody allowed"; cm good "a good one on top"; settle_tip; lt; publish
+  hotfix_repo "unsigned-$who"; cm "$who" "a commit nobody allowed"; cm good "a good one on top"; settle_tip; at; publish
   run_verify v1.1.1; refused "AC14 one commit since main is ($who) signed by no allowed signer" signed
 done
-hotfix_repo okwho; cm lane "a lane commit"; cm webflow "a web-flow commit"; settle_tip; lt; publish
+hotfix_repo okwho; cm lane "a lane commit"; cm webflow "a web-flow commit"; settle_tip; at; publish
 run_verify v1.1.1; accepted "AC14 lane (commit_signers.txt) and web-flow signed commits are accepted" v1.1.1 1.1.1 "$tip"
 for miss in "ci (amd64)" "ci (arm64)" candidate; do
   hotfix_repo "miss-$miss"
   lines=(); for c in "ci (amd64)" "ci (arm64)" candidate; do [ "$c" = "$miss" ] || lines+=("$c completed success"); done
-  checkruns "$tip" "${lines[@]}"; lt; publish; run_verify v1.1.1
+  checkruns "$tip" "${lines[@]}"; at; publish; run_verify v1.1.1
   refused "AC14 the check run $miss is missing" "check run"
 done
 hotfix_repo failed-check; checkruns "$tip" "ci (amd64) completed success" "ci (arm64) completed failure" "candidate completed success"
-lt; publish; run_verify v1.1.1; refused "AC14 ci (arm64) failed" "check run"
+at; publish; run_verify v1.1.1; refused "AC14 ci (arm64) failed" "check run"
 for suffix in "" "-fips"; do
-  hotfix_repo "nocand$suffix"; rm -f "$FIX/registry/$(candidate_tag 1.1.1 "$tip")$suffix"; lt; publish
+  hotfix_repo "nocand$suffix"; rm -f "$FIX/registry/$(candidate_tag 1.1.1 "$tip")$suffix"; at; publish
   run_verify v1.1.1; refused "AC14 the candidate$suffix digest is missing" candidate
 done
 
@@ -255,7 +258,7 @@ release_repo() { # release_repo ID: release/v1.2 from main, two signed commits, 
 }
 release_repo own-ok; tag_signed v1.2.0; publish; run_verify v1.2.0
 accepted "AC13 the owner's tag signed by an allowed signer on the tip of release/v1.2" v1.2.0 1.2.0 "$tip"
-release_repo own-light; "${S[@]}" tag v1.2.0; publish; run_verify v1.2.0; refused "AC13 owner: a lightweight tag on a release tip" "branch|hotfix|version|main"
+release_repo own-light; "${S[@]}" tag v1.2.0; publish; run_verify v1.2.0; refused "AC13 owner: a lightweight tag on a release tip" "branch|hotfix|version|main|annotated|lightweight"
 release_repo own-unsigned; "${S[@]}" -c tag.gpgsign=false tag -a -m release v1.2.0; publish; run_verify v1.2.0
 refused "AC13 owner: an annotated tag with no signature on a release tip" "branch|hotfix|version|main"
 release_repo own-other; tag_signed v1.2.0 other; publish; run_verify v1.2.0
@@ -428,6 +431,36 @@ done
   ok "AC15 version.sh: a dispatch on feature/x follows the branch rules" || bad "AC15 version.sh: a dispatch is still a start"
 vs GITHUB_EVENT_NAME=workflow_dispatch GITHUB_REF_NAME=main > /dev/null && bad "AC15 version.sh: a dispatch on main prints a version" ||
   ok "AC15 version.sh: a dispatch on main is refused"
+
+# ---- F. tag-notes.py tag-notes: the notes of a patch release are its tag's message ----
+nr="$work/notesrepo"; git init -q -b main "$nr"; echo a > "$nr/a"; git -C "$nr" add -A; git -C "$nr" commit -q -m one
+N=(git -C "$nr")
+notes() { # notes NAME TAG: `git cat-file tag TAG` (empty when it is no tag object) into tag-notes; nrc, $work/n.out, $work/n.err
+  ( "${N[@]}" cat-file tag "$2" 2> /dev/null || true ) > "$work/n.in"
+  nrc=0; python3 -I -B "$root/bin/tag-notes.py" tag-notes < "$work/n.in" > "$work/n.out" 2> "$work/n.err" || nrc=$?
+}
+mtag() { "${N[@]}" -c tag.gpgsign=false tag -a --cleanup=verbatim -F "$2" "$1"; }   # mtag TAG MESSAGE-FILE
+printf '%s\n' "Patch release v1.1.1" "" "This patch changes only build tooling: the base image packages were refreshed." \
+  "" "- no change to what the image runs" "  an indented line, kept as written" > "$work/msg-ok"
+mtag v1.1.1 "$work/msg-ok"; notes ok v1.1.1
+if [ "$nrc" = 0 ] && cmp -s "$work/n.out" "$work/msg-ok"; then ok "AC17 an unsigned annotated tag: its message comes out exactly"
+else bad "AC17 unsigned annotated tag: rc=$nrc, stdout: $(head -c 300 "$work/n.out"), stderr: $(head -c 200 "$work/n.err")"; fi
+notes_none() { # notes_none NAME: exit 1, nothing on stdout
+  if [ "$nrc" = 1 ] && [ ! -s "$work/n.out" ]; then ok "$1 -> exit 1, nothing printed"
+  else bad "$1: rc=$nrc, stdout: $(head -c 200 "$work/n.out")"; fi
+}
+"${N[@]}" -c gpg.format=ssh -c "user.signingkey=$work/keys/good" tag -s -m "release v1.2.0" v1.2.0
+notes signed v1.2.0; notes_none "AC17 an ssh-signed tag"
+"${N[@]}" tag v1.1.2; notes light v1.1.2
+[ -s "$work/n.in" ] && bad "AC17 the lightweight tag gave cat-file output" || notes_none "AC17 a lightweight tag (empty stdin)"
+for form in '<img src=x>' '[a]: http://x' 'see &#105;t'; do
+  printf '%s\n' "Patch release v1.1.3" "" "$form" > "$work/msg-bad"; "${N[@]}" tag -d v1.1.3 > /dev/null 2>&1
+  mtag v1.1.3 "$work/msg-bad"; notes bad v1.1.3
+  # the stderr line names the line: by its text or by its number (3)
+  if [ "$nrc" = 2 ] && [ ! -s "$work/n.out" ] && [ "$(wc -l < "$work/n.err")" = 1 ] \
+    && { grep -qF -- "$form" "$work/n.err" || grep -q '3' "$work/n.err"; }; then ok "AC17 the line '$form' -> refused, exit 2"
+  else bad "AC17 the line '$form': rc=$nrc, stdout: $(head -c 200 "$work/n.out"), stderr: $(head -c 200 "$work/n.err")"; fi
+done
 
 echo "hotfix-tag: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]
