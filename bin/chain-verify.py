@@ -58,6 +58,7 @@ COLL = "https://witness.testifysec.com/attestation-collection/v0.1"
 DSSE_STMT = "application/vnd.in-toto+json"
 # the workflow that signs and its ref: Publish runs on main, whatever ref Release ran on
 PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
+BUILD_WORKFLOW = ".github/workflows/release.yml"
 PUBLISH_REF = "refs/heads/main"
 STMT_TYPES = ("https://in-toto.io/Statement/v0.1", "https://in-toto.io/Statement/v1")
 PRODUCT = "https://witness.dev/attestations/product/v0.1/file:digests.json"
@@ -911,7 +912,7 @@ def is_release_tag(tag):
 
 def make_policy_from_template(tpl_path):
     """The policy of the release Publish signs: the tag (RELEASE_TAG) and the ref of the Release run that built it
-    (RELEASE_REF), which is the pushed release tag, or the hotfix branch whose patch tag Publish makes."""
+    (RELEASE_REF), which is the pushed release tag: a signed release tag, or a hotfix's patch tag."""
     tag = os.environ.get("RELEASE_TAG", "")
     if not is_release_tag(tag):
         refuse("sign", "RELEASE_TAG %r is not a release tag vX.Y.Z" % tag)
@@ -988,12 +989,15 @@ def kms_key_id(key_ref):
 
 
 def provenance_statement(pol, obj, byproducts):
-    """The SLSA v1 provenance Sign signs: what was built (the digests), from which commit and run (GitHub's own
-    variables)."""
+    """The SLSA v1 provenance Sign signs: what was built (the digests), from which commit, and the Release run and
+    workflow that built it (Publish only signs)."""
     repo = pol["repository"]
     site = "https://github.com/" + repo
-    run_url = "%s/%s/actions/runs/%s" % (os.environ.get("GITHUB_SERVER_URL", "https://github.com"), repo,
-        os.environ.get("GITHUB_RUN_ID", "0"))
+    build_run = os.environ.get("RELEASE_RUN", "")
+    if not (build_run.isascii() and build_run.isdigit()):
+        refuse("sign", "RELEASE_RUN %s is not the id of the Release run that built the images" % json.dumps(build_run))
+    run_url = "%s/%s/actions/runs/%s" % (os.environ.get("GITHUB_SERVER_URL", "https://github.com"), repo, build_run)
+    builder = "%s/%s@%s" % (site, BUILD_WORKFLOW, os.environ.get("RELEASE_REF", ""))
     commit = os.environ.get("RELEASE_COMMIT", "")
     # the calling workflow is the one GitHub names for this run, and it must be publish.yml on main: another workflow
     # (or publish.yml of another ref) cannot produce a provenance that passes
@@ -1012,7 +1016,7 @@ def provenance_statement(pol, obj, byproducts):
                 "resolvedDependencies": [{"uri": "git+https://github.com/%s@refs/tags/%s" % (repo, pol["tag"]),
                     "digest": {"gitCommit": commit}}],
             },
-            "runDetails": {"builder": {"id": "%s/%s@%s" % (site, PUBLISH_WORKFLOW, PUBLISH_REF)},
+            "runDetails": {"builder": {"id": builder},
                            "metadata": {"invocationId": run_url}, "byproducts": byproducts},
         },
     }
@@ -1611,13 +1615,11 @@ def cmd_sign(a):
         refuse("sign", "sign requires --check: the check comes before the signature")
     require_fresh_out(a.out)
     pol, obj, build_stmt = check_build_record(a)
-    # RELEASE_COMMIT and GITHUB_RUN_ID are written into the signed provenance, so Sign refuses (before KMS is asked and
-    # before an output folder is made) a commit that is not 40 lowercase hex and a run id that is not a number,
-    # rather than signing the defaults "" and "0"
+    # RELEASE_COMMIT is written into the signed provenance, so Sign refuses (before KMS is asked and before an output
+    # folder is made) a commit that is not 40 lowercase hex, rather than signing the default ""; provenance_statement
+    # refuses a RELEASE_RUN that is not a number the same way
     if not is_hex(os.environ.get("RELEASE_COMMIT", ""), 40):
         refuse("sign", "provenance: RELEASE_COMMIT is not a 40-hex commit")
-    if not is_digits(os.environ.get("GITHUB_RUN_ID", "")):
-        refuse("sign", "provenance: GITHUB_RUN_ID is not a run number (digits)")
     byproducts = sbom_byproducts(build_stmt, a.items)       # before KMS is asked and before an output folder is made
     signing_config = os.path.join(os.path.dirname(os.path.abspath(a.template or a.policy)),
         "cosign-signing-config.json")

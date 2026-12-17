@@ -2998,7 +2998,7 @@ requirements:
   - id: REQ-REFRESH-001
     title: Image inputs and the certified FIPS module are kept fresh by jobs that only open pull requests
     statement: >
-      Once a day a job shall re-make the image lock files and re-resolve melange's build tools against live Wolfi; if anything changed it archives the new packages by digest, updates the locks and opens a pull request into develop, never pushing to develop or main and never merging it; otherwise it does nothing. This job is the only updater of image recipes, apk packages and lock files. If Wolfi's signing key changed the job stops, opens no pull request and flags it for a human. If an old upstream version disappears the job notes it and does not fail. New Wolfi packages get no waiting period; signature and checksum checks and archiving still apply. The job's pull request goes through all normal checks and the rebuild-from-archive test. In the same daily run it shall also read Go's own certified-module file and, when a newer Go Cryptographic Module is certified, open a pull request that moves the FIPS build to it. The archive's package index shall be kept as the original Wolfi-signed file, versioned by its sha256, verified against the archived key, and an existing file under a digest name must hash to that name or the run fails closed.
+      Once a week a job shall re-make the image lock files and re-resolve melange's build tools against live Wolfi; if anything changed it archives the new packages by digest, updates the locks, raises the patch number of VERSION and opens a hotfix pull request into main, never pushing to develop or main and never merging it; otherwise it does nothing. This job is the only updater of image recipes, apk packages and lock files. If Wolfi's signing key changed the job stops, opens no pull request and flags it for a human. If an old upstream version disappears the job notes it and does not fail. New Wolfi packages get no waiting period; signature and checksum checks and archiving still apply. The job's pull request goes through all normal checks and the rebuild-from-archive test. In the same weekly run it shall also read Go's own certified-module file and, when a newer Go Cryptographic Module is certified, open a pull request that moves the FIPS build to it. The archive's package index shall be kept as the original Wolfi-signed file, versioned by its sha256, verified against the archived key, and an existing file under a digest name must hash to that name or the run fails closed.
     source: [.github/scripts/refresh.sh, .github/scripts/refresh.py, .github/scripts/create-hotfix.sh,
       build/host-tools.yaml, build/locks/host-tools.lock, .github/workflows/wolfi-refresh.yml, .github/dependabot.yml]
     tier: community
@@ -3029,32 +3029,32 @@ requirements:
       locks and the signed index. AC22 plain pointer: a legacy plain pointer is checked to be a SIGNED index before
       any early exit (also when it equals the record). AC22 legacy state: a plain APKINDEX.tar.gz that is the recorded
       index and is a signed index, with no versioned index/APKINDEX-<sha256> file yet, is accepted and is kept under
-      its own digest by the first run that changes the index. The daily job edits only DATA files (the locks,
+      its own digest by the first run that changes the index. The weekly job edits only DATA files (the locks,
       build/locks/fips-module.txt) and asks bin/gen-recipes.py what the recipes become; it never edits the recipe
       template.
     acceptance_criteria:
       - id: REQ-REFRESH-001-AC5
         given: "the refresh found changes"
         when: "the Wolfi refresh workflow finishes"
-        then: "it pushes a branch named feature/wolfi-refresh-<UTC date and time> (never develop or main) and opens one pull request into develop; it never merges, never uses --admin or auto-merge, never names a merge type, never skips a hook or CI, and the pull request says it goes through all normal checks and the rebuild-from-archive test"
+        then: "it pushes a branch named hotfix/wolfi-refresh-<UTC date and time> (never develop or main) and opens one pull request into main; it never merges, never uses --admin or auto-merge, never names a merge type, never skips a hook or CI, and the pull request says it goes through all normal checks and the rebuild-from-archive test"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC15
         given: "a refresh that found changes, while a pull request opened by an earlier refresh is still open, or while the list of open pull requests cannot be read"
         when: "the Wolfi refresh workflow runs"
-        then: "with an earlier refresh pull request (a head branch of this repository, starting feature/wolfi-refresh-) open it runs nothing further, pushes nothing, stores nothing, says so in the job summary with that pull request's number, and succeeds; if the list cannot be read the job fails"
+        then: "with an earlier refresh pull request (a head branch of this repository, starting hotfix/wolfi-refresh-) open it runs nothing further, pushes nothing, stores nothing, says so in the job summary with that pull request's number, and succeeds; if the list cannot be read the job fails"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC24
         given: "the repository's workflows"
-        when: "the daily refresh workflow exists"
+        when: "the weekly refresh workflow exists"
         then: "it is the one workflow .github/workflows/wolfi-refresh.yml with one job named refresh, and .github/workflows/go-freshness.yml has no refresh job"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC25
         given: ".github/workflows/wolfi-refresh.yml"
-        when: "it runs on its daily schedule or by workflow_dispatch"
-        then: "the refresh job runs once per run, on no other trigger (never on a pull_request), checks out develop by name, and runs one at a time"
+        when: "it runs on its weekly schedule or by workflow_dispatch"
+        then: "the refresh job runs once per run, on no other trigger (never on a pull_request), checks out main by name, and runs one at a time"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC26
@@ -3078,7 +3078,7 @@ requirements:
       - id: REQ-REFRESH-001-AC29
         given: "the refresh job found any update"
         when: "it finishes"
-        then: "it opens a pull request into develop on its own feature/wolfi-refresh-<UTC date and time> branch that moves the build to the new versions; the job never merges or approves it, never pushes to develop, main or any branch not starting feature/wolfi-refresh-, and opens nothing and pushes nothing when nothing changed; with a refresh pull request already open it opens no second"
+        then: "it opens a pull request into main on its own hotfix/wolfi-refresh-<UTC date and time> branch that moves the build to the new versions and raises the patch number of VERSION by one; the job never merges or approves it, never pushes to develop, main or any branch not starting hotfix/wolfi-refresh-, and opens nothing and pushes nothing when nothing changed; with a refresh pull request already open it opens no second"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC31
@@ -3088,15 +3088,15 @@ requirements:
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC34
-        given: "a pull request that the Wolfi refresh workflow opens, and a develop whose ruleset requires signed commits"
+        given: "a pull request that the Wolfi refresh workflow opens, and a main whose ruleset requires signed commits"
         when: "the pull request is opened"
-        then: "the branch is created at the commit the job started from (nothing new to sign), the one commit with the changed files is made through the API (createCommitOnBranch, which GitHub signs for the job's App token; refresh.py commit-input builds the request and refuses a path that is not a regular file of the repository) with exactly the working tree's bytes, and the API is asked whether that commit is verified; only then is the pull request created; a commit the API does not report as verified, or an API call that fails, deletes the pushed branch, opens no pull request and fails the job; nothing is committed or pushed to develop or main, and no git commit is made"
+        then: "the branch is created at the commit the job started from (nothing new to sign), the one commit with the changed files is made through the API (createCommitOnBranch, which GitHub signs for the job's App token; refresh.py commit-input builds the request and refuses a path that is not a regular file of the repository) with exactly the working tree's bytes; only then is the pull request created; an API call that fails deletes the pushed branch, opens no pull request and fails the job; nothing is committed or pushed to develop or main, and no git commit is made"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC44
         given: ".github/workflows/wolfi-refresh.yml"
         when: "the workflow runs"
-        then: "it takes the repository by a plain shallow git clone of develop (no checkout action), installs apko only through bin/install-build-tools.sh, gets Go from the runner by actions/setup-go with go-version-file go.mod and the cache off, and an open pull request from a branch of this repository, on a feature/wolfi-refresh- branch, stops it with success before anything is stored; otherwise it runs refresh.sh once with --go-root \"$(go env GOROOT)\" and --summary, and, when files changed, creates feature/wolfi-refresh-<UTC date and time from date -u, to the second, so a rerun on the same day never meets a branch an earlier run left> through the API (the git refs endpoint, no git push) at the commit the clone is at, one signed commit through the API and a pull request into develop whose body is the summary; it never merges, never arms auto-merge and never names a merge type; a failed commit or pull request deletes the branch and fails the job"
+        then: "it takes the repository by a plain shallow git clone of main (no checkout action), installs apko only through bin/install-build-tools.sh, gets Go from the runner by actions/setup-go with go-version-file go.mod and the cache off, and an open pull request from a branch of this repository, on a hotfix/wolfi-refresh- branch, stops it with success before anything is stored; otherwise it runs refresh.sh once with --go-root \"$(go env GOROOT)\" and --summary, and, when files changed, sets the patch number of VERSION to one above the higher of its own and the highest vX.Y.<patch> tag of its X.Y in the repository (git ls-remote, so a tag a failed release left behind is never reused) and creates hotfix/wolfi-refresh-<UTC date and time from date -u, to the second, so a rerun on the same day never meets a branch an earlier run left> through the API (the git refs endpoint, no git push) at the commit the clone is at, one signed commit through the API and a pull request into main whose body is the summary; it never merges, never arms auto-merge and never names a merge type; a failed commit or pull request deletes the branch and fails the job"
         verification: { method: unit, release_blocking: false }
         status: approved
   - id: REQ-IMAGE-001
