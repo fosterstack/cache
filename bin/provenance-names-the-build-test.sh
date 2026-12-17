@@ -60,8 +60,8 @@ def run_details(**env):
 rel = "https://github.com/%s/.github/workflows/release.yml@" % REPO
 check("R1 builder.id names Release at a tag",
       run_details().get("builder", {}).get("id"), rel + "refs/tags/v0.5.0")
-check("R1 builder.id names Release at a hotfix branch",
-      run_details(RELEASE_REF="refs/heads/hotfix/x").get("builder", {}).get("id"), rel + "refs/heads/hotfix/x")
+check("R1 builder.id names Release at a hotfix's patch tag",
+      run_details(RELEASE_REF="refs/tags/v0.5.1").get("builder", {}).get("id"), rel + "refs/tags/v0.5.1")
 check("R2 invocationId is the Release run, not Publish's",
       run_details().get("metadata", {}).get("invocationId"), "https://github.com/%s/actions/runs/222" % REPO)
 check("R2 invocationId follows GITHUB_SERVER_URL",

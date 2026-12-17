@@ -112,6 +112,8 @@ jobs:
         run: bash bin/version-script-test.sh
       - name: the hotfix patch tag, the release tag check and the Publish find step
         run: bash bin/hotfix-tag-test.sh
+      - name: the provenance names the Release run that built the images
+        run: bash bin/provenance-names-the-build-test.sh
       - name: this workflow file has the shape CI expects
         run: bash .github/agent/tests/ci-workflow-test.sh
       - name: the rescan statement script

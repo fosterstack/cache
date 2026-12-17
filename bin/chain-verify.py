@@ -912,7 +912,7 @@ def is_release_tag(tag):
 
 def make_policy_from_template(tpl_path):
     """The policy of the release Publish signs: the tag (RELEASE_TAG) and the ref of the Release run that built it
-    (RELEASE_REF), which is the pushed release tag, or the hotfix branch whose patch tag Publish makes."""
+    (RELEASE_REF), which is the pushed release tag: a signed release tag, or a hotfix's patch tag."""
     tag = os.environ.get("RELEASE_TAG", "")
     if not is_release_tag(tag):
         refuse("sign", "RELEASE_TAG %r is not a release tag vX.Y.Z" % tag)
@@ -1615,13 +1615,11 @@ def cmd_sign(a):
         refuse("sign", "sign requires --check: the check comes before the signature")
     require_fresh_out(a.out)
     pol, obj, build_stmt = check_build_record(a)
-    # RELEASE_COMMIT and GITHUB_RUN_ID are written into the signed provenance, so Sign refuses (before KMS is asked and
-    # before an output folder is made) a commit that is not 40 lowercase hex and a run id that is not a number,
-    # rather than signing the defaults "" and "0"
+    # RELEASE_COMMIT is written into the signed provenance, so Sign refuses (before KMS is asked and before an output
+    # folder is made) a commit that is not 40 lowercase hex, rather than signing the default ""; provenance_statement
+    # refuses a RELEASE_RUN that is not a number the same way
     if not is_hex(os.environ.get("RELEASE_COMMIT", ""), 40):
         refuse("sign", "provenance: RELEASE_COMMIT is not a 40-hex commit")
-    if not is_digits(os.environ.get("GITHUB_RUN_ID", "")):
-        refuse("sign", "provenance: GITHUB_RUN_ID is not a run number (digits)")
     byproducts = sbom_byproducts(build_stmt, a.items)       # before KMS is asked and before an output folder is made
     signing_config = os.path.join(os.path.dirname(os.path.abspath(a.template or a.policy)),
         "cosign-signing-config.json")
