@@ -61,7 +61,7 @@ ALLOW_PATTERNS=(
   # The suite guard (REQ-TEST-001): the guard and its test.
   '^bin/suite-guard(-test)?\.sh$'
 
-  '^bin/(chain-signing-trust|persona-uat-file|provenance-names-the-build)-test\.sh$'
+  '^bin/(chain-signing-trust|persona-uat-file|provenance-names-the-build|release-records-rekor-entries)-test\.sh$'
   '^docs/quality/[A-Za-z0-9._-]+\.md$'
   '^docs/quality/releases/[A-Za-z0-9._-]+\.md$'
   '^tools/requirements/[A-Za-z0-9._-]+\.go$'

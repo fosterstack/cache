@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Release, its own step before release-assets: gathers the evidence the GitHub release will carry in release-upload/.
-# It holds no credential and uploads nothing. The apks of the two architectures, and the SBOMs and lock files of the
-# two images, have the same file names, so each is staged under its architecture's or variant's name.
+# It holds no credential and uploads nothing. The apks and the apk records of the two architectures, and the SBOMs, lock
+# files and signatures of the two images, have the same file names, so each is staged under its architecture's,
+# variant's or registry's name. Every file of this job that holds a Rekor entry is staged, so the release records each
+# entry made with the release key.
 set -euo pipefail
 shopt -s nullglob
 rel="$RELEASE_TAG"
@@ -74,4 +76,18 @@ for f in dist/*.tar.gz dist/checksums.txt release-evidence/*.bundle release-evid
   stage "$f" "${f##*/}"
 done
 for f in scanners-collection.json scanners-collection.rekor.json; do stage "witness-scanners/$f" "$f"; done
+# the apk legs' records, as this job signed them
+for leg in ubuntu-24.04:amd64 ubuntu-24.04-arm:arm64; do
+  dir="signed/witness-apk-${leg%%:*}"
+  only "$dir" apk-collection.json apk-collection.rekor.json
+  for f in apk-collection.json apk-collection.rekor.json; do stage "$dir/$f" "${leg#*:}-$f"; done
+done
+# release-sign put these on the registries; the release carries them too
+for host in ghcr.io docker.io; do
+  for v in production fips; do
+    stage "release-signed/images/$host/$v.payload" "$host-$v.payload.json"
+    stage "release-signed/images/$host/$v.bundle" "$host-$v.payload.json.bundle"
+    stage "release-signed/images/$host/$v.attestation.bundle" "$host-$v.attestation.bundle"
+  done
+done
 python3 -I -B bin/release-gate.py --dir release-upload

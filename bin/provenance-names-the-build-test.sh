@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: the provenance names the Release run that built the image, not the Publish run that signs it
+# proves: REQ-REL-017-AC20
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export LC_ALL=C

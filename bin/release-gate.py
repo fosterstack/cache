@@ -70,13 +70,17 @@ KEY_MANIFEST = ("release-key-manifest.json", "release-key-manifest.sig")
 PROVENANCE = ("provenance.json", "provenance.rekor.json", "provenance.bundle.json")
 # Build's products of its signed record
 BUILD_FILES = ("digests.json", "items.json")
+# the release manifest attestation of each published image: a DSSE bundle, so the statement it signs is inside it
+IMAGE_ATTESTATIONS = ("ghcr.io-production.attestation.bundle", "ghcr.io-fips.attestation.bundle",
+                      "docker.io-production.attestation.bundle", "docker.io-fips.attestation.bundle")
 
 
 def gate(a):
     """GATE (REQ-CHAIN-007-AC13): the directory holds checksums.txt with its bundle and release-files.sha256 with its
     bundle, and the four metadata files; checksums.txt lists existing files with their hashes; release-files.sha256
     lists exactly the four metadata files with theirs; and every asset is covered: it is in checksums.txt or in
-    release-files.sha256, or it is a bundle whose signed file is an asset, or it has its own bundle, or it is an apk
+    release-files.sha256, or it is a bundle whose signed file is an asset, or one of the four image attestation bundles
+    (each carries the statement it signs), or it has its own bundle, or it is an apk
     (signed by the release key inside the file), a Witness record (`*-collection.json`, a signed envelope the stages
     verified, with exactly one `*-collection.rekor.json` entries file beside it and none without its record) or Build's
     digests.json or items.json (products of Build's signed record) or Sign's provenance.json,
@@ -135,6 +139,8 @@ def gate(a):
         if n in covered:
             continue
         if n.endswith("-collection.rekor.json"):
+            continue
+        if n in IMAGE_ATTESTATIONS:
             continue
         if n.endswith(".bundle"):
             if signed_by(n) not in have:
