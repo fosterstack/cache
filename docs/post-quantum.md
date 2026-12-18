@@ -58,16 +58,19 @@ TLS 1.3. These do so by default:
 
 - **Go 1.24 and later** offer `X25519MLKEM768`; Go 1.26 adds the other two
   ([Go `crypto/tls`](https://pkg.go.dev/crypto/tls#Config)).
-- **Java 27 and later** offer `X25519MLKEM768`
-  ([JEP 527](https://openjdk.org/jeps/527)). If you set the
-  `jdk.tls.namedGroups` system property, keep `X25519MLKEM768` in it.
+- **Java 25.0.5 and later 25 updates, and Java 27 and later,** offer <!-- pinned: upstream -->
+  `X25519MLKEM768` ([JEP 527](https://openjdk.org/jeps/527);
+  [Java 25.0.5 notes](https://www.oracle.com/java/technologies/javase/25-0-5-relnotes.html)). <!-- pinned: upstream -->
+  If you set the `jdk.tls.namedGroups` system property, keep
+  `X25519MLKEM768` in it.
 - **OpenSSL 3.5 and later** offer `X25519MLKEM768`, and so do programs that
   use OpenSSL with its default settings
   ([OpenSSL 3.5 notes](https://openssl-library.org/news/openssl-3.5-notes/)).
 
-Gradle and Maven connect from the Java that runs them. **If that Java is 26 or
-older, the build can't reach the cache with the setting on.** Run Gradle or
-Maven on Java 27 or later first, then turn the setting on.
+Gradle and Maven connect from the Java that runs them. **If that Java is 26,
+25 before 25.0.5, or older, the build can't reach the cache with the setting <!-- pinned: upstream -->
+on.** Run Gradle or Maven on a Java 25 update from 25.0.5 on, or on Java 27 or <!-- pinned: upstream -->
+later, first, then turn the setting on.
 
 A client that can't connect fails during the TLS handshake. The server logs
 nothing for it.
@@ -78,8 +81,9 @@ The status page (`/statusz`) has a **TLS key exchange** row that reads
 `post-quantum key exchange only` when the setting is on, and `default` when it
 is off. Asked by a program such as `curl` instead of a browser, `/statusz`
 answers in JSON, with the same text in its `tls_key_exchange` field
-([the status page](status-page.md)). The server's startup log line has the
-same field.
+([the status page](status-page.md)). With the setting on, use a `curl` built on
+OpenSSL 3.5 or later; `curl -V` shows its OpenSSL version. The server's startup
+log line has the same field.
 
 To see what a connection uses, run this with OpenSSL 3.5 or later, using your
 cache's host and port:
