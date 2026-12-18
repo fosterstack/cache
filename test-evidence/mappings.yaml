@@ -344,9 +344,11 @@ mappings:
       - { type: go-test, ref: "cmd/fscache:TestNegativeMessageWording" }
   - ac: REQ-GRADLE-001-AC1
     evidence:
+      - { type: shell-test, ref: "bin/acceptance-gradle-test.sh" }
       - { type: workflow-job, ref: ".github/workflows/promote.yml (job promote, the gradle suite step: bin/acceptance-gradle.sh) step 'assert the exact expected tasks were restored from cache' vs bench/gradle-sample/expected-from-cache.txt (list measured empirically 2026-09-11)" }
   - ac: REQ-GRADLE-001-AC2
     evidence:
+      - { type: shell-test, ref: "bin/acceptance-gradle-test.sh" }
       - { type: workflow-job, ref: ".github/workflows/promote.yml (job promote, the gradle suite step: bin/acceptance-gradle.sh) steps 'assert the cold build populated the cache' + 'assert the warm build hit the server' (exact-count /metrics assertions)" }
   - ac: REQ-GRADLE-001-AC3
     evidence:
@@ -708,3 +710,21 @@ mappings:
   - ac: REQ-UAT-001-AC6
     evidence:
       - { type: workflow-job, ref: ".github/workflows/promote.yml (job personas) step 'run the five release-candidate personas against the candidate on the local registry'" }
+  - ac: REQ-ANDROID-001-AC1
+    evidence:
+      - { type: shell-test, ref: "bin/acceptance-gradle-test.sh" }
+      - { type: workflow-job, ref: ".github/workflows/promote.yml (job promote, step 'the five acceptance suites against the candidate': bin/check-acceptance.sh android, which runs bin/acceptance-gradle.sh on bench/android-sample)" }
+  - ac: REQ-ANDROID-001-AC2
+    evidence:
+      - { type: shell-test, ref: "bin/acceptance-gradle-test.sh" }
+      - { type: workflow-job, ref: ".github/workflows/promote.yml (job promote, step 'the five acceptance suites against the candidate': bin/check-acceptance.sh android, which runs bin/acceptance-gradle.sh on bench/android-sample)" }
+  - ac: REQ-ANDROID-001-AC3
+    evidence:
+      - { type: workflow-job, ref: ".github/workflows/promote.yml (job promote, step 'the five acceptance suites against the candidate': bin/check-acceptance.sh android, which runs bin/acceptance-gradle.sh on bench/android-sample)" }
+  - ac: REQ-ANDROID-001-AC4
+    evidence:
+      - { type: workflow-job, ref: ".github/workflows/promote.yml (job promote, step 'the five acceptance suites against the candidate': bin/check-acceptance.sh android, which runs bin/acceptance-gradle.sh on bench/android-sample)" }
+  - ac: REQ-ANDROID-001-AC5
+    evidence:
+      - { type: shell-test, ref: "bin/acceptance-gradle-test.sh" }
+      - { type: workflow-job, ref: ".github/workflows/promote.yml (job promote, step 'the five acceptance suites against the candidate': bin/check-acceptance.sh android, which runs bin/acceptance-gradle.sh on bench/android-sample)" }

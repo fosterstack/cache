@@ -17,10 +17,10 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 | Metric | Value |
 |---|---|
 | Active requirements | 89 |
-| Acceptance criteria | 249 |
-| Release-blocking ACs | 98 |
-| ACs with mapped evidence | 164 |
-| Release-blocking ACs with mapped evidence | 73 |
+| Acceptance criteria | 250 |
+| Release-blocking ACs | 99 |
+| ACs with mapped evidence | 169 |
+| Release-blocking ACs with mapped evidence | 77 |
 | Confidence: claimed-unverified | 1 |
 | Confidence: documented | 53 |
 | Confidence: implementation-only | 35 |
@@ -604,8 +604,8 @@ A real multi-module Gradle build configured per docs/gradle.md, with its local b
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
-| REQ-GRADLE-001-AC1 | Given the sample project, an empty cache, and the checked-in list of expected cacheable tasks; when a cold build then a from-scratch second build run against the server; then the second build restores EXACTLY the expected task set FROM-CACHE - an unexpected miss fails, and an unlisted restored task fails too | acceptance-gradle | yes | approved | 1 item(s) |
-| REQ-GRADLE-001-AC2 | Given the same two builds; when the server's /metrics are read after each; then the cold build shows one upload per expected task and zero hits; the warm build shows one server-side hit per expected task and no further uploads | acceptance-gradle | yes | approved | 1 item(s) |
+| REQ-GRADLE-001-AC1 | Given the sample project, an empty cache, and the checked-in list of expected cacheable tasks; when a cold build then a from-scratch second build run against the server; then the second build restores EXACTLY the expected task set FROM-CACHE - an unexpected miss fails, and an unlisted restored task fails too | acceptance-gradle | yes | approved | 2 item(s) |
+| REQ-GRADLE-001-AC2 | Given the same two builds; when the server's /metrics are read after each; then the cold build shows one upload per expected task and zero hits; the warm build shows one server-side hit per expected task and no further uploads | acceptance-gradle | yes | approved | 2 item(s) |
 | REQ-GRADLE-001-AC3 | Given the compiled outputs of the cold build, checksummed; when the warm build restores from the cache; then every restored output is byte-identical to the cold build's | acceptance-gradle | yes | approved | 1 item(s) |
 | REQ-GRADLE-001-AC4 | Given the warm build's log; when it is scanned for remote-cache errors Gradle treats as non-fatal; then none are present - a silently degraded remote is a failure of this workflow, not a pass | acceptance-gradle | yes | approved | 1 item(s) |
 
@@ -619,10 +619,11 @@ A real multi-module Android project (Kotlin DSL, a pinned Android Gradle Plugin 
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
-| REQ-ANDROID-001-AC1 | Given the Android sample project, an empty cache, and the checked-in list of expected cacheable tasks; when a cold build then a from-scratch second build run against the server; then the second build restores EXACTLY the expected task set FROM-CACHE - an unexpected miss fails, and an unlisted restored task fails too | acceptance-gradle | yes | approved | none mapped |
-| REQ-ANDROID-001-AC2 | Given the same two builds; when the server's /metrics are read after each; then the cold build shows zero hits and every expected task's own entry on the server; the warm build shows at least one server-side hit per expected task and no further uploads | acceptance-gradle | yes | approved | none mapped |
-| REQ-ANDROID-001-AC3 | Given the warm build's log; when it is scanned for remote-cache errors Gradle treats as non-fatal; then none are present | acceptance-gradle | yes | approved | none mapped |
-| REQ-ANDROID-001-AC4 | Given Promote's acceptance step on the ubuntu-24.04 runner; when the suite runs; then it is the fifth suite of bin/check-acceptance.sh (android), run in the same step as gradle, maven, egress and k8s, in no new job or workflow; it builds with the runner's own Android SDK (ANDROID_HOME) and installs no SDK component; the wrapper jar is checked against its committed checksum before any ./gradlew runs, and the wrapper's distribution is pinned to an exact version with its sha256 | ci-workflow |  | approved | none mapped |
+| REQ-ANDROID-001-AC1 | Given the Android sample project, an empty cache, and the checked-in list of expected cacheable tasks; when a cold build then a from-scratch second build run against the server; then the second build restores EXACTLY the expected task set FROM-CACHE - an unexpected miss fails, and an unlisted restored task fails too | acceptance-gradle | yes | approved | 2 item(s) |
+| REQ-ANDROID-001-AC2 | Given the same two builds; when the server's /metrics are read after each; then after the cold build every expected task's own entry is on the server and the server's hits equal the tasks the cold build itself took FROM-CACHE (an empty cache serves only what the same build stored, such as a task whose inputs are the same in two modules); the warm build shows at least one server-side hit per expected task and no further uploads | acceptance-gradle | yes | approved | 2 item(s) |
+| REQ-ANDROID-001-AC3 | Given the compiled classes of the cold build, checksummed; when the warm build restores from the cache; then every restored class file is byte-identical to the cold build's | acceptance-gradle | yes | approved | 1 item(s) |
+| REQ-ANDROID-001-AC4 | Given the warm build's log; when it is scanned for remote-cache errors Gradle treats as non-fatal; then none are present | acceptance-gradle | yes | approved | 1 item(s) |
+| REQ-ANDROID-001-AC5 | Given Promote's acceptance step on the ubuntu-24.04 runner; when the suite runs; then it is the fifth suite of bin/check-acceptance.sh (android), run in the same step as gradle, maven, egress and k8s, in no new job or workflow; it is bin/acceptance-gradle.sh with SAMPLE=bench/android-sample and TASK=assembleDebug, through the Gradle sample's wrapper (its jar checked against .github/policy/gradle-wrapper-jar-sha256.txt before any build, its distribution pinned with its sha256), against the server bin/acceptance-serve.sh gradle main starts; it builds with the runner's own Android SDK (ANDROID_HOME; a runner without one fails the suite) and installs no SDK component; the Android Gradle Plugin is pinned to one version, and every artifact the build downloads is checked against bench/android-sample/gradle/verification-metadata.xml (Gradle's dependency verification, sha256) | ci-workflow |  | approved | 2 item(s) |
 
 ## Maven
 

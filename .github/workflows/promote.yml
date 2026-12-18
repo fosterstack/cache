@@ -66,10 +66,13 @@ jobs:
           crane pull --format oci "${CANDIDATE_FIPS%:*}@${DIGEST_FIPS}" images/fips
           printf '{"image-production": "%s", "image-fips": "%s"}\n' "$DIGEST" "$DIGEST_FIPS" > digests.json
 
-      - name: the four acceptance suites against the candidate
+      # android builds with the runner's own SDK, installing nothing: ubuntu-24.04 image 20261129.29.1 (its published
+      # list, read 2026-12-18) has Build-tools 34.0.0 to 37.0.0, Platforms android-34 to android-37.2,
+      # ANDROID_HOME=/usr/local/lib/android/sdk.
+      - name: the five acceptance suites against the candidate
         run: |
           set -euo pipefail
-          for s in gradle maven egress k8s; do
+          for s in gradle maven egress k8s android; do
             bash bin/check-acceptance.sh "$s" --digests digests.json --images images
           done
 

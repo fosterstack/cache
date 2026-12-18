@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
-# bin/check-acceptance.sh SUITE --digests FILE --images DIR   (SUITE: gradle | maven | egress | k8s)
+# bin/check-acceptance.sh SUITE --digests FILE --images DIR   (SUITE: gradle | maven | egress | k8s | android)
 # Exit 0: the suite passed against the production candidate in DIR/production (an OCI layout bound to FILE).
 # Exit 1: the suite failed, reported no passing assertion, or the layout is not the image FILE names.
 # Exit 2: no suite, an unknown suite, a missing argument, or a missing image directory.
 set -euo pipefail
 usage() {
-  echo "check-acceptance: $*; usage: check-acceptance.sh gradle|maven|egress|k8s --digests FILE --images DIR" >&2
+  echo "check-acceptance: $*; usage: check-acceptance.sh gradle|maven|egress|k8s|android --digests FILE --images DIR" >&2
   exit 2
 }
 fail() { echo "check-acceptance: $*" >&2; exit 1; }
 suite=${1:-}
 case "$suite" in
-  gradle|maven|egress|k8s) shift ;;
+  gradle|maven|egress|k8s|android) shift ;;
   "") usage "no suite named" ;;
   *) usage "unknown suite: $suite" ;;
 esac
@@ -37,7 +37,8 @@ trap cleanup EXIT
 # the image is the one Build recorded, bound to the digest list before anything is loaded or run (REQ-SUP-001-AC39)
 python3 bin/check-bind.py --digests "$digests" --images "$images" || exit 1
 d=$(jq -r '."image-production"' "$digests")
-[ -f "bin/acceptance-$suite.sh" ] || fail "the $suite suite script is not in the tree"
+script=$suite; [ "$suite" != android ] || script=gradle   # the Android suite is the Gradle script on another sample
+[ -f "bin/acceptance-$script.sh" ] || fail "the $suite suite script is not in the tree"
 arch=$(uname -m); arch=${arch/x86_64/amd64}; arch=${arch/aarch64/arm64}   # the linux child this runner can run
 # the engine reads a docker-save tar, not a bare OCI layout: build it from the layout Build recorded
 bash bin/layout-archive.sh "$images/production" "$arch" "$tmp/production.tar" fscache:production > /dev/null ||
@@ -84,6 +85,14 @@ case "$suite" in
     docker tag "$ref" fscache-candidate:accept
     fresh_output; GITHUB_OUTPUT="$tmp/output" CANDIDATE_LOCAL=fscache-candidate:accept bash bin/acceptance-k8s.sh ||
       fail "the k8s suite script failed against $d"; collect ;;
+  android)
+    # the runner's own Android SDK (ANDROID_HOME); its script reports no results line, so its exit status is the verdict
+    [ -d "${ANDROID_HOME:-}" ] || fail "ANDROID_HOME names no Android SDK on this runner"
+    IMAGE_REF="$ref" bash bin/acceptance-serve.sh gradle main
+    SAMPLE=bench/android-sample TASK=assembleDebug bash bin/acceptance-gradle.sh ||
+      fail "the android suite script failed against $d"
+    echo "check-acceptance: the android suite passed against $d"
+    exit 0 ;;
 esac
 want=1; [ "$suite" != maven ] || want=4
 jq -s -e --argjson n "$want" \

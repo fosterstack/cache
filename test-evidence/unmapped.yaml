@@ -223,11 +223,3 @@ unmapped:
     reason: "the suite that held it (bin/chain-snapshot-test.sh) was deleted; no check holds this criterion now"
   - ac: REQ-REL-018-AC10
     reason: "no test declares it: the hotfix start suite no longer reads the jobs verify and merge; no check holds this criterion now"
-  - ac: REQ-ANDROID-001-AC1
-    reason: "the Android suite (bin/acceptance-android.sh) is the next part of the pull request that adds this criterion"
-  - ac: REQ-ANDROID-001-AC2
-    reason: "the Android suite (bin/acceptance-android.sh) is the next part of the pull request that adds this criterion"
-  - ac: REQ-ANDROID-001-AC3
-    reason: "the Android suite (bin/acceptance-android.sh) is the next part of the pull request that adds this criterion"
-  - ac: REQ-ANDROID-001-AC4
-    reason: "the Android suite (bin/acceptance-android.sh) is the next part of the pull request that adds this criterion"

@@ -6,6 +6,8 @@ settings below are standard Gradle, pointed at your own server.
 
 [gradle-http]: https://docs.gradle.org/current/userguide/build_cache.html
 
+Android builds use the same setup: see [Android builds](android.md).
+
 ## 1. Turn the build cache on
 
 The `buildCache` block says where the cache is. It does not turn caching on. Without

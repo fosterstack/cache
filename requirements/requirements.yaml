@@ -1549,19 +1549,25 @@ requirements:
       - id: REQ-ANDROID-001-AC2
         given: the same two builds
         when: the server's /metrics are read after each
-        then: the cold build shows zero hits and every expected task's own entry on the server; the warm build shows at least one server-side hit per expected task and no further uploads
+        then: after the cold build every expected task's own entry is on the server and the server's hits equal the tasks the cold build itself took FROM-CACHE (an empty cache serves only what the same build stored, such as a task whose inputs are the same in two modules); the warm build shows at least one server-side hit per expected task and no further uploads
         verification: { method: acceptance-gradle, release_blocking: true }
         status: approved
       - id: REQ-ANDROID-001-AC3
+        given: the compiled classes of the cold build, checksummed
+        when: the warm build restores from the cache
+        then: every restored class file is byte-identical to the cold build's
+        verification: { method: acceptance-gradle, release_blocking: true }
+        status: approved
+      - id: REQ-ANDROID-001-AC4
         given: the warm build's log
         when: it is scanned for remote-cache errors Gradle treats as non-fatal
         then: none are present
         verification: { method: acceptance-gradle, release_blocking: true }
         status: approved
-      - id: REQ-ANDROID-001-AC4
+      - id: REQ-ANDROID-001-AC5
         given: Promote's acceptance step on the ubuntu-24.04 runner
         when: the suite runs
-        then: it is the fifth suite of bin/check-acceptance.sh (android), run in the same step as gradle, maven, egress and k8s, in no new job or workflow; it builds with the runner's own Android SDK (ANDROID_HOME) and installs no SDK component; the wrapper jar is checked against its committed checksum before any ./gradlew runs, and the wrapper's distribution is pinned to an exact version with its sha256
+        then: it is the fifth suite of bin/check-acceptance.sh (android), run in the same step as gradle, maven, egress and k8s, in no new job or workflow; it is bin/acceptance-gradle.sh with SAMPLE=bench/android-sample and TASK=assembleDebug, through the Gradle sample's wrapper (its jar checked against .github/policy/gradle-wrapper-jar-sha256.txt before any build, its distribution pinned with its sha256), against the server bin/acceptance-serve.sh gradle main starts; it builds with the runner's own Android SDK (ANDROID_HOME; a runner without one fails the suite) and installs no SDK component; the Android Gradle Plugin is pinned to one version, and every artifact the build downloads is checked against bench/android-sample/gradle/verification-metadata.xml (Gradle's dependency verification, sha256)
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 
