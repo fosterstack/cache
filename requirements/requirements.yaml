@@ -1670,16 +1670,15 @@ requirements:
         status: approved
 
   - id: REQ-REL-004
-    title: Continuous scan gate and toolchain freshness
+    title: Continuous scan gate
     statement: >
       A newly disclosed vulnerability shall be caught before release, not on
       tag day: every push that builds a candidate shall scan it with Grype and
       OSV-Scanner, blocking at any severity; scanner installers
       shall be pinned by checksum so a scanner that cannot run fails the
       pipeline rather than passing silently; the published images of the latest
-      release shall be scanned again daily (REQ-SCAN-001); and the Go toolchain shall be kept on its latest patch
-      by an automated bump.
-    source: [.github/workflows/ci.yml, bin/install-scanner.sh, bin/inspector-gate.py, bin/inspector-validate.py, .github/policy/required-checks.json, .github/workflows/wolfi-refresh.yml, bin/rescan-statement.py]
+      release shall be scanned again daily (REQ-SCAN-001).
+    source: [.github/workflows/ci.yml, bin/install-scanner.sh, bin/inspector-gate.py, bin/inspector-validate.py, .github/policy/required-checks.json, bin/rescan-statement.py]
     tier: community
     introduced: v0.2.1
     origin: audit-2026-09-15; v0.2.0 release-pipeline scan failure
@@ -2414,7 +2413,7 @@ requirements:
   - id: REQ-PROMOTE-001
     title: Promotion of the develop candidate to a release branch
     statement: >
-      A promotion shall take the candidate images CI built for one commit, test them without rebuilding them, and have the personas test that same candidate. Started on develop (minor or major), it cuts the release branch release/vX.Y at that commit and opens a pull request that moves develop's VERSION to the next version. Started on a release branch (bugfix), it tests the candidate of that branch's latest commit after a bugfix. Every run then opens the pull request from the release branch into main, unless one is open, and deletes the CI tags and candidate packages of every commit except the latest commit of develop and of each release and hotfix branch, and the commit of every Promote run still going. No step of the promotion builds anything or runs a performance test.
+      A promotion shall take the candidate images CI built for one commit, run the acceptance suites on its production image without rebuilding it, and have the personas test that same candidate. Started on develop (minor or major), it cuts the release branch release/vX.Y at that commit and opens a pull request that moves develop's VERSION to the next version. Started on a release branch (bugfix), it tests the candidate of that branch's latest commit after a bugfix. Every run then opens the pull request from the release branch into main, unless one is open, and deletes the CI tags and candidate packages of every commit except the latest commit of develop and of each release and hotfix branch, and the commit of every Promote run still going. No step of the promotion builds anything or runs a performance test.
     source: [.github/workflows/promote.yml, bin/promote-plan.sh]
     tier: community
     introduced: v0.4.0
@@ -2430,7 +2429,7 @@ requirements:
       - id: REQ-PROMOTE-001-AC3
         given: "a start of minor, major or bugfix"
         when: "the acceptance steps of the promote job run"
-        then: "the job runs on one runner, ubuntu-24.04 (amd64), with no matrix; after the checkout of the commit the run was started on, bin/promote-plan.sh names the candidate by the one CI tag X.Y.Z-g<hash> on that commit (and fails when there is not exactly one, or when either candidate is not in the registry) and reads both candidates' digests from the registry; the job copies each of the two candidates with crane from that digest (never from the tag, which can move) into its own OCI layout directory (production and fips), writes the digests file that names their digests as image-production and image-fips, and runs the five suites of bin/check-acceptance.sh (gradle, maven, egress, k8s, android) on them, in turn, in one step; no step builds the image or runs a performance test"
+        then: "the job runs on one runner, ubuntu-24.04 (amd64), with no matrix; after the checkout of the commit the run was started on, bin/promote-plan.sh names the candidate by the one CI tag X.Y.Z-g<hash> on that commit (and fails when there is not exactly one, or when either candidate is not in the registry) and reads both candidates' digests from the registry; the job copies each of the two candidates with crane from that digest (never from the tag, which can move) into its own OCI layout directory (production and fips), writes the digests file that names their digests as image-production and image-fips, and runs the five suites of bin/check-acceptance.sh (gradle, maven, egress, k8s, android), in turn, in one step; each suite checks both layouts against the digests file and runs on the production image only, for the runner's chip, never on the fips image; no step builds the image or runs a performance test"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC4
