@@ -58,9 +58,9 @@ TLS 1.3. These do so by default:
 
 - **Go 1.24 and later** offer `X25519MLKEM768`; Go 1.26 adds the other two
   ([Go `crypto/tls`](https://pkg.go.dev/crypto/tls#Config)).
-- **Java 25.0.5 and later 25 updates, and Java 27 and later,** offer
+- **Java 25.0.5 and later 25 updates, and Java 27 and later,** offer <!-- pinned: upstream -->
   `X25519MLKEM768` ([JEP 527](https://openjdk.org/jeps/527);
-  [Java 25.0.5 notes](https://www.oracle.com/java/technologies/javase/25-0-5-relnotes.html)).
+  [Java 25.0.5 notes](https://www.oracle.com/java/technologies/javase/25-0-5-relnotes.html)). <!-- pinned: upstream -->
   If you set the `jdk.tls.namedGroups` system property, keep
   `X25519MLKEM768` in it.
 - **OpenSSL 3.5 and later** offer `X25519MLKEM768`, and so do programs that
@@ -68,9 +68,9 @@ TLS 1.3. These do so by default:
   ([OpenSSL 3.5 notes](https://openssl-library.org/news/openssl-3.5-notes/)).
 
 Gradle and Maven connect from the Java that runs them. **If that Java is 26,
-25 before 25.0.5, or older, the build can't reach the cache with the setting
-on.** Run Gradle or Maven on Java 25.0.5 or later, or on Java 27 or later,
-first, then turn the setting on.
+25 before 25.0.5, or older, the build can't reach the cache with the setting <!-- pinned: upstream -->
+on.** Run Gradle or Maven on a Java 25 update from 25.0.5 on, or on Java 27 or <!-- pinned: upstream -->
+later, first, then turn the setting on.
 
 A client that can't connect fails during the TLS handshake. The server logs
 nothing for it.
