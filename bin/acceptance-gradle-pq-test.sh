@@ -142,6 +142,7 @@ cat >"$S/hostbin/gradlew" <<'SH'
 # logs: gradlew|cwd|args|JAVA_TOOL_OPTIONS|JAVA_HOME|state-of-build-dirs
 n=$(grep -c '^gradlew' "$CASE/calls" || true)
 echo "gradlew|$PWD|$*|${JAVA_TOOL_OPTIONS:-}|${JAVA_HOME:-}|mod-build=$([ -d module-a/build ] && echo yes || echo no) gradle-build=$([ -d .gradle/x/build ] && echo yes || echo no)" >>"$CASE/calls"
+if [ "$n" = 0 ]; then echo "stale-build=$([ -d stale-mod/build ] && echo yes || echo no)" >"$CASE/first-build-state"; fi
 mkdir -p module-a/build core/build/classes .gradle/x/build
 if [ "$n" = 0 ]; then mode=${FAIL_COLD:-}; else mode=${FAIL_WARM:-}; fi
 if [ "$mode" = block ]; then
@@ -182,6 +183,7 @@ printf '%s\n' "${STATUSZ_BODY-{\"tls_key_exchange\":\"post-quantum key exchange 
 SH
   chmod +x "$j/bin/"*
   : >"$CASE/gh-out"
+  if [ -n "${PRE:-}" ]; then "$PRE" "$t/bench/gradle-sample"; fi
   RC=0
   (cd "$t" && env JAVA_HOME="$j" PQ_TLS_DIR="$CASE/tls" GITHUB_OUTPUT="$CASE/gh-out" TMPDIR="$CASE/tmp" "$@" \
     PATH="$S/hostbin:$PATH" bash bin/acceptance-gradle-pq.sh >"$CASE/out" 2>"$CASE/err" </dev/null) || RC=$?
@@ -258,6 +260,23 @@ runpq pq_miss WARM_TASKS='> Task :core:compileJava FROM-CACHE\n> Task :module-a:
 runpq pq_sorted WARM_TASKS='> Task :module-c:test FROM-CACHE\n> Task :core:compileJava FROM-CACHE\n> Task :module-a:compileJava FROM-CACHE\n'
 [ "$RC" = 0 ] && ok "pq script: the FROM-CACHE list is compared sorted, so log order does not matter" ||
   bad "pq script: the FROM-CACHE list is compared sorted" "exit $RC: $(errs pq_sorted | tail -2 | tr '\n' ' ')"
+
+# F2: a second build that restores no task at all still compares and fails with ::error::
+runpq pq_none WARM_TASKS=''
+[ "$RC" = 1 ] && grep -q '::error::.*restore\|::error::.*FROM-CACHE\|::error::.*task' "$S/pq_none/err" && ! grep -q '^java|' "$S/pq_none/calls" &&
+  [ ! -s "$S/pq_none/openssl.log" ] && nores pq_none &&
+  ok "pq script: a second build with no FROM-CACHE line exits 1 with ::error:: on stderr, no statusz, no handshake, no result" ||
+  bad "pq script: a second build with no FROM-CACHE line exits 1 with ::error:: on stderr" "exit $RC: $(tail -2 "$S/pq_none/err" | tr '\n' ' ')"
+
+# F1: build directories left by the earlier suite step are removed before the first build, those under .gradle are not
+stale_dirs() { mkdir -p "$1/stale-mod/build" "$1/.gradle/keep/build"; echo old >"$1/stale-mod/build/old.txt"; echo keep >"$1/.gradle/keep/build/keep.txt"; }
+PRE=stale_dirs runpq pq_stale
+[ "$RC" = 0 ] && [ "$(cat "$S/pq_stale/first-build-state")" = "stale-build=no" ] &&
+  ok "pq script: a stale build directory is gone at the first build" ||
+  bad "pq script: a stale build directory is gone at the first build" "exit $RC: $(cat "$S/pq_stale/first-build-state")"
+[ -f "$S/pq_stale/tree/bench/gradle-sample/.gradle/keep/build/keep.txt" ] &&
+  ok "pq script: a build directory under .gradle is left alone before the first build" ||
+  bad "pq script: a build directory under .gradle is left alone before the first build" "removed"
 
 # statusz
 runpq pq_classic STATUSZ_BODY='{"tls_key_exchange":"classical"}'

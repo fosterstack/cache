@@ -19,10 +19,13 @@ build() {
 }
 (
 cd bench/gradle-sample
+# the gradle suite before this one left its outputs: a task that is up to date uploads nothing to this server
+clean_outputs() { find . -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +; }
+clean_outputs
 build --info
-find . -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +
+clean_outputs
 build
-grep 'FROM-CACHE' /tmp/pq-build.log | sed 's/^> Task //; s/ FROM-CACHE.*//' | sort > /tmp/pq-from-cache.txt
+{ grep 'FROM-CACHE' /tmp/pq-build.log || true; } | sed 's/^> Task //; s/ FROM-CACHE.*//' | sort > /tmp/pq-from-cache.txt
 sort expected-from-cache.txt | diff -u - /tmp/pq-from-cache.txt || {
   echo "::error::the second build against the post-quantum server did not restore exactly the expected tasks FROM-CACHE" >&2
   exit 1
