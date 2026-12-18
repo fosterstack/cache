@@ -124,8 +124,11 @@ jobs:
         run: |
           bash bin/persona-uat-test.sh
           bash bin/persona-uat-agent-test.sh
-      - name: the Gradle and Android acceptance suite's wiring, against stand-ins
-        run: bash bin/acceptance-gradle-test.sh
+      - name: the acceptance suites' wiring, Java 25 and the post-quantum check, against stand-ins
+        run: |
+          bash bin/acceptance-gradle-test.sh
+          bash bin/check-acceptance-java-test.sh
+          bash bin/acceptance-gradle-pq-test.sh
 
       # Built before the amd64-only steps because lint and CodeQL leave files behind and the build refuses a modified
       # tree. Main builds nothing: it ships the candidate Promote took from a release branch.

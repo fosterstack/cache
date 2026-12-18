@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-ANDROID-001-AC1, REQ-ANDROID-001-AC2, REQ-ANDROID-001-AC5, REQ-GRADLE-001-AC1, REQ-GRADLE-001-AC2
+# proves: REQ-ANDROID-001-AC1, REQ-ANDROID-001-AC2, REQ-ANDROID-001-AC5, REQ-ANDROID-001-AC6, REQ-GRADLE-001-AC1, REQ-GRADLE-001-AC2
 # bin/acceptance-gradle.sh and bin/check-acceptance.sh with stand-ins: a fake gradlew (logs where and how it was called,
 # prints the expected tasks' cache keys cold and FROM-CACHE lines warm), a fake curl (HEAD answers 200; /metrics reports
 # the hits this case sets), and a scratch tree whose /tmp paths (not the */build/tmp/ glob) are redirected into it.
@@ -149,6 +149,13 @@ runcase warm_fail 0 0 FAIL_WARM=block
   [ "$(grep -c '' "$S/warm_fail/gradle.log")" = 2 ] &&
   ok "failed build: a warm build with a FAILURE: block exits non-zero and prints the block on stderr" ||
   bad "failed build: a warm build with a FAILURE: block exits non-zero and prints the block on stderr" "exit $RC, calls $(grep -c '' "$S/warm_fail/gradle.log")"
+[ "$RC" != 0 ] && ! grep -q 'Run with --stacktrace' "$S/cold_fail/err" && ! grep -q 'BUILD FAILED' "$S/cold_fail/err" &&
+  ok "failed build: the printed block ends at the * Try: line" ||
+  bad "failed build: the printed block ends at the * Try: line" "stderr: $(tr '\n' '|' <"$S/cold_fail/err")"
+runcase warm_tail 0 0 FAIL_WARM=plain
+[ "$RC" != 0 ] && grep -qx 'line 40' "$S/warm_tail/err" && ! grep -qx 'line 10' "$S/warm_tail/err" && [ "$(grep -c '' "$S/warm_tail/gradle.log")" = 2 ] &&
+  ok "failed build: a warm build with no FAILURE: line prints its last 30 lines on stderr" ||
+  bad "failed build: a warm build with no FAILURE: line prints its last 30 lines on stderr" "exit $RC"
 runcase pass_quiet 0 0
 [ "$RC" = 0 ] && ! grep -q 'What went wrong' "$S/pass_quiet/err" &&
   ok "failed build: a passing run prints no failure text" ||

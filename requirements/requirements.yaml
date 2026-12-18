@@ -531,6 +531,12 @@ requirements:
         then: they give the same results, or the test run reports the exact error
         verification: { method: unit, release_blocking: false }
         status: approved
+      - id: REQ-TLS-002-AC7
+        given: "the production candidate started with FSCACHE_TLS_POST_QUANTUM_ONLY=1, a test certificate made for the run, and the runner's Java 25 (25.0.5 or later)"
+        when: "the Gradle suite runs a real Gradle build on that Java with the server as its remote cache over https, then a clean second build, then reads /statusz with that Java, then connects with openssl s_client held to the group X25519"
+        then: "the second build restores exactly the tasks of bench/gradle-sample/expected-from-cache.txt FROM-CACHE; /statusz says tls_key_exchange is \"post-quantum key exchange only\"; the X25519-only handshake is refused (no connection is established); any other result exits non-zero with a ::error:: line, and on a pass the script reports REQ-TLS-002-AC7 as a pass"
+        verification: { method: acceptance-gradle, release_blocking: true }
+        status: approved
 
   # ── Authentication ────────────────────────────────────────────────────
 
@@ -1571,6 +1577,13 @@ requirements:
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 
+      - id: REQ-ANDROID-001-AC6
+        given: bin/acceptance-gradle.sh with a Gradle build that fails, cold or warm (the Android suite and the Gradle suite run the same script)
+        when: the build ends non-zero
+        then: the script exits non-zero and prints on stderr Gradle's own failure text, the lines from "FAILURE:" through "* Try:" when the build log has them and otherwise the last 30 lines of the log, and runs no later build; a build that passes prints no failure text
+        verification: { method: unit, release_blocking: false }
+        status: approved
+
   - id: REQ-MAVEN-001
     title: Maven Build Cache Extension interoperability
     statement: >
@@ -2461,6 +2474,12 @@ requirements:
         when: "the finish job runs"
         then: "it opens the pull request from the release branch into main, with a GitHub App token that has pull requests write only, unless one is already open; then its cleanup step deletes every git tag of the form X.Y.Z-g<hash> (no v) whose commit is not the latest commit of develop, of a release/ branch or of a hotfix/ branch, nor the commit of a Promote run that has not completed (the run's head commit), whether or not the tag is behind the promoted commit (feature branches' tags go too), and deletes the candidate package versions in ghcr.io/fosterstack/cache-candidates whose tags are all such deleted tags or their -fips forms, together with the untagged per-platform versions that those versions' image indexes name and no kept index names (a platform version two commits share stays), chosen from the package's own list, so that a rerun after a failed package delete, with the tags already gone, deletes what is left; it leaves the v tags and the tags of the kept commits with their candidates, and a version that carries any other tag; the job needs no checkout; a rerun with nothing left to delete passes"
         verification: { method: ci-workflow, release_blocking: false }
+        status: approved
+      - id: REQ-PROMOTE-001-AC10
+        given: "bin/check-acceptance.sh, which runs each of the five suites"
+        when: "it starts a suite on a runner that sets JAVA_HOME_25_X64 (whatever JAVA_HOME, JAVA_HOME_21_X64 and the default Java are), and when it starts on a runner that does not set it"
+        then: "with the variable set, the suite scripts run with JAVA_HOME equal to JAVA_HOME_25_X64 and its bin directory first on PATH, never another Java; with it unset or empty, the script exits 1 with a message that names JAVA_HOME_25_X64, before any image is loaded and before any suite runs, and never falls back to the runner's default Java"
+        verification: { method: unit, release_blocking: false }
         status: approved
   - id: REQ-UAT-001
     title: LLM agents, each playing a customer, test the promoted candidate

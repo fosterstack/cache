@@ -27,6 +27,9 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$digests" ] && [ -n "$images" ] || usage "missing argument"
 [ -d "$images" ] || usage "the image directory $images does not exist"
+# The suites run on Java 25, never the runner's default: ubuntu-24.04 image 20261129.29.1 lists 25.0.5+2 as JAVA_HOME_25_X64.
+[ -n "${JAVA_HOME_25_X64:-}" ] || fail "the runner sets no JAVA_HOME_25_X64: the suites run on Java 25"
+export JAVA_HOME="$JAVA_HOME_25_X64" PATH="$JAVA_HOME_25_X64/bin:$PATH"
 tmp=$(mktemp -d)
 cleanup() {
   [ ! -f "$tmp/extensions.xml" ] || cp "$tmp/extensions.xml" bench/maven-sample/.mvn/extensions.xml
@@ -48,8 +51,6 @@ ref=$(sed -n 's/^Loaded image: //p; s/^Loaded image ID: //p' <<< "$loaded" | tai
 [ -n "$ref" ] || fail "docker load named no image for the production candidate"
 # serve takes the image by its ID, never by a tag (REQ-SUP-001-AC42)
 ref=$(docker image inspect --format '{{.Id}}' "$ref") || fail "docker could not inspect the loaded production candidate"
-# The suites need Java 21; the ubuntu-24.04 runner carries one beside its default.
-[ -z "${JAVA_HOME_21_X64:-}" ] || export JAVA_HOME="$JAVA_HOME_21_X64"
 
 fresh_output() { : > "$tmp/output"; }   # each suite script writes its results=JSON line to its own GITHUB_OUTPUT file
 collect() { sed -n 's/^results=//p' "$tmp/output" >> "$tmp/results"; }
@@ -60,7 +61,11 @@ case "$suite" in
     bash bin/acceptance-gradle.sh || fail "the gradle suite script failed against $d"
     IMAGE_REF="$ref" bash bin/acceptance-serve.sh gradle capped
     fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-gradle-capped.sh ||
-      fail "the gradle-capped suite script failed against $d"; collect ;;
+      fail "the gradle-capped suite script failed against $d"; collect
+    export PQ_TLS_DIR="$tmp/tls"; mkdir "$PQ_TLS_DIR"
+    IMAGE_REF="$ref" bash bin/acceptance-serve.sh gradle pq
+    fresh_output; GITHUB_OUTPUT="$tmp/output" bash bin/acceptance-gradle-pq.sh ||
+      fail "the gradle-pq suite script failed against $d"; collect ;;
   maven)
     cp bench/maven-sample/.mvn/extensions.xml "$tmp/extensions.xml"
     export COLD_LOOKUPS=2 COLD_UPLOADS=5 MODULES=2   # the Maven suite's environment
@@ -94,7 +99,7 @@ case "$suite" in
     echo "check-acceptance: the android suite passed against $d"
     exit 0 ;;
 esac
-want=1; [ "$suite" != maven ] || want=4
+want=1; [ "$suite" != maven ] || want=4; [ "$suite" != gradle ] || want=2
 jq -s -e --argjson n "$want" \
   'length == $n and all(.[]; type == "array" and length > 0 and all(.[]; .result == "pass"))' \
   "$tmp/results" > /dev/null 2>&1 ||

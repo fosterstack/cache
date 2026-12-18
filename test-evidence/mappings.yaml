@@ -230,6 +230,11 @@ mappings:
       - { type: go-test, ref: "internal/server:TestPostQuantumOnEachHybridGroupAloneAndPureMLKEMRefused" }
       - { type: go-test, ref: "internal/server:TestHybridGroupConstantsExistInThisGo" }
       - { type: go-test, ref: "internal/server:TestPostQuantumOnResumptionKeepsTheRules" }
+  - ac: REQ-TLS-002-AC7
+    evidence:
+      - { type: shell-test, ref: "bin/acceptance-gradle-pq-test.sh" }
+      - { type: shell-test, ref: "bin/check-acceptance-java-test.sh" }
+      - { type: workflow-job, ref: ".github/workflows/promote.yml (job promote, step 'the five acceptance suites against the candidate': bin/check-acceptance.sh gradle, which runs bin/acceptance-gradle-pq.sh)" }
   - ac: REQ-CFG-002-AC2
     evidence:
       - { type: go-test, ref: "cmd/fscache:TestAnonymousLevelValues" }
@@ -724,7 +729,13 @@ mappings:
   - ac: REQ-ANDROID-001-AC4
     evidence:
       - { type: workflow-job, ref: ".github/workflows/promote.yml (job promote, step 'the five acceptance suites against the candidate': bin/check-acceptance.sh android, which runs bin/acceptance-gradle.sh on bench/android-sample)" }
+  - ac: REQ-ANDROID-001-AC6
+    evidence:
+      - { type: shell-test, ref: "bin/acceptance-gradle-test.sh" }
   - ac: REQ-ANDROID-001-AC5
     evidence:
       - { type: shell-test, ref: "bin/acceptance-gradle-test.sh" }
       - { type: workflow-job, ref: ".github/workflows/promote.yml (job promote, step 'the five acceptance suites against the candidate': bin/check-acceptance.sh android, which runs bin/acceptance-gradle.sh on bench/android-sample)" }
+  - ac: REQ-PROMOTE-001-AC10
+    evidence:
+      - { type: shell-test, ref: "bin/check-acceptance-java-test.sh" }
