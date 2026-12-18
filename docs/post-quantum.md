@@ -81,8 +81,9 @@ The status page (`/statusz`) has a **TLS key exchange** row that reads
 `post-quantum key exchange only` when the setting is on, and `default` when it
 is off. Asked by a program such as `curl` instead of a browser, `/statusz`
 answers in JSON, with the same text in its `tls_key_exchange` field
-([the status page](status-page.md)). The server's startup log line has the
-same field.
+([the status page](status-page.md)). With the setting on, use a `curl` built on
+OpenSSL 3.5 or later; `curl -V` shows its OpenSSL version. The server's startup
+log line has the same field.
 
 To see what a connection uses, run this with OpenSSL 3.5 or later, using your
 cache's host and port:
