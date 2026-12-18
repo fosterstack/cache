@@ -1527,6 +1527,44 @@ requirements:
         verification: { method: acceptance-gradle, release_blocking: true }
         status: approved
 
+  - id: REQ-ANDROID-001
+    title: Android build remote-cache interoperability
+    statement: >
+      A real multi-module Android project (Kotlin DSL, a pinned Android Gradle
+      Plugin and a pinned Gradle wrapper), configured as docs/android.md shows,
+      shall populate the cache on a cold build and restore its cacheable tasks
+      FROM-CACHE on a from-scratch second build, against the promoted candidate.
+    source: [docs/android.md, bench/android-sample, bin/acceptance-android.sh]
+    tier: community
+    introduced: v0.5.5
+    origin: the v0.5.5 plan for Android builds
+    confidence: documented
+    acceptance_criteria:
+      - id: REQ-ANDROID-001-AC1
+        given: the Android sample project, an empty cache, and the checked-in list of expected cacheable tasks
+        when: a cold build then a from-scratch second build run against the server
+        then: the second build restores EXACTLY the expected task set FROM-CACHE - an unexpected miss fails, and an unlisted restored task fails too
+        verification: { method: acceptance-gradle, release_blocking: true }
+        status: approved
+      - id: REQ-ANDROID-001-AC2
+        given: the same two builds
+        when: the server's /metrics are read after each
+        then: the cold build shows zero hits and every expected task's own entry on the server; the warm build shows at least one server-side hit per expected task and no further uploads
+        verification: { method: acceptance-gradle, release_blocking: true }
+        status: approved
+      - id: REQ-ANDROID-001-AC3
+        given: the warm build's log
+        when: it is scanned for remote-cache errors Gradle treats as non-fatal
+        then: none are present
+        verification: { method: acceptance-gradle, release_blocking: true }
+        status: approved
+      - id: REQ-ANDROID-001-AC4
+        given: Promote's acceptance step on the ubuntu-24.04 runner
+        when: the suite runs
+        then: it is the fifth suite of bin/check-acceptance.sh (android), run in the same step as gradle, maven, egress and k8s, in no new job or workflow; it builds with the runner's own Android SDK (ANDROID_HOME) and installs no SDK component; the wrapper jar is checked against its committed checksum before any ./gradlew runs, and the wrapper's distribution is pinned to an exact version with its sha256
+        verification: { method: ci-workflow, release_blocking: false }
+        status: approved
+
   - id: REQ-MAVEN-001
     title: Maven Build Cache Extension interoperability
     statement: >
@@ -2395,7 +2433,7 @@ requirements:
       - id: REQ-PROMOTE-001-AC3
         given: "a start of minor, major or main"
         when: "the acceptance steps of the promote job run"
-        then: "the job is on one chip only, the runner ubuntu-24.04 (amd64), with no matrix and the two job outputs candidate and digest, which the personas job reads, and the arm64 image is started by none of its steps; after the checkout and bin/promote-plan.sh it copies each of the two candidates by skopeo from the digest the script found (never from the tag, which can move), with all its architectures, into its own OCI layout directory (production and fips), writing the digests file that names their digests as image-production and image-fips, which is what bin/check-bind.py requires, and running the four suites of bin/check-acceptance.sh (gradle, maven, egress, k8s) on them, in turn, in one step; they do not run on a personas start; no step builds the image or runs a performance test"
+        then: "the job is on one chip only, the runner ubuntu-24.04 (amd64), with no matrix and the two job outputs candidate and digest, which the personas job reads, and the arm64 image is started by none of its steps; after the checkout and bin/promote-plan.sh it copies each of the two candidates by skopeo from the digest the script found (never from the tag, which can move), with all its architectures, into its own OCI layout directory (production and fips), writing the digests file that names their digests as image-production and image-fips, which is what bin/check-bind.py requires, and running the five suites of bin/check-acceptance.sh (gradle, maven, egress, k8s, android) on them, in turn, in one step; they do not run on a personas start; no step builds the image or runs a performance test"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC4
@@ -2407,7 +2445,7 @@ requirements:
       - id: REQ-PROMOTE-001-AC6
         given: "a start of minor or major whose cut steps passed, or a start of personas"
         when: "the persona steps of the personas job run"
-        then: "they run only when the repository variable PERSONA_UAT_ENABLED is exactly true, in the environment persona-uat, in the job personas that needs the job promote, on ubuntu-24.04 (the one chip they run on), on every start but main; they copy the candidate from the private registry with skopeo, from the digest bin/promote-plan.sh found in the job promote and handed over as its output (never from the tag), into a registry:2 service pinned by digest on the runner's loopback, so the bytes it tests are the planned ones, and runs bin/persona-uat.py against it with the model secrets, the token budget variable and the federated identity token exactly as the release-branch personas of REQ-UAT-001-AC1 do; they use no crane, rebuild nothing, and upload only the encrypted reports; they use the commit the run was started on and its CI candidate"
+        then: "they run only when the repository variable PERSONA_UAT_ENABLED is exactly true, in the environment persona-uat, in the job personas that needs the job promote, on ubuntu-24.04 (the one chip they run on), on every start but main; they copy the candidate from the private registry with skopeo, from the digest bin/promote-plan.sh found in the job promote and handed over as its output (never from the tag), into a registry:2 service pinned by digest on the runner's loopback, so the bytes it tests are the planned ones, and runs bin/persona-uat.py against it with the model secrets and the runner's Android SDK, as REQ-UAT-001 says, passing no token budget; they use no crane, rebuild nothing, and upload only the encrypted reports; they use the commit the run was started on and its CI candidate"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC7
@@ -2426,6 +2464,52 @@ requirements:
         given: "a start of main whose acceptance steps and tracked suites passed"
         when: "the cleanup step of the promote job runs"
         then: "it deletes every git tag of the form X.Y.Z-g<hash> (no v) whose commit is not the latest commit of develop, of a release/ branch or of a hotfix/ branch, nor the commit of a Promote run that has not completed (the run's head commit, which is the one that run promotes, not the head of the CI run behind it), whether or not the tag is behind the promoted commit (feature branches' tags go too), and deletes the candidate package versions in ghcr.io/fosterstack/cache-candidates whose tags are all such deleted tags or their -fips forms, together with the untagged per-platform versions that those versions' image indexes name and no kept index names (a platform version two commits share stays), chosen from the package's own list, so that a rerun after a failed package delete, with the tags already gone, deletes what is left; it leaves the owner's v tags and the tags of the kept commits with their candidates, and a version that carries any other tag; it needs no checkout of its own; it runs on no other start and after the steps before it passed; a rerun with nothing left to delete passes; it is a step of the promote job (no job or workflow of its own), whose permissions are actions read, contents write, packages write and id-token write"
+        verification: { method: ci-workflow, release_blocking: false }
+        status: approved
+  - id: REQ-UAT-001
+    title: LLM agents, each playing a customer, test the promoted candidate
+    statement: >
+      Promote's personas job shall run five LLM agents, each playing a customer (a Gradle platform engineer, a Maven user whose builds run on Jenkins and a GitLab runner, a README evaluator, an on-call engineer and an Android developer), side by side against the promoted candidate; each shall run at least three happy paths, then at least twenty different edge uses, then at least twenty different break attempts; no token count stops an agent, only time does.
+    source: [bin/persona-uat.py, bin/persona-uat-agent.py, .github/workflows/promote.yml]
+    tier: community
+    introduced: v0.5.5
+    origin: the v0.5.5 plan for the testing agents
+    confidence: implementation-only
+    acceptance_criteria:
+      - id: REQ-UAT-001-AC1
+        given: "the driver bin/persona-uat.py"
+        when: "each agent's instructions are built"
+        then: "the agents are gradle-platform-engineer, maven-jenkins-ci, readme-evaluator, on-call-engineer and android-developer; every agent's instructions ask for three cases in this order: case 1, at least three happy paths; case 2, only when case 1 had no break, at least twenty different edge uses; case 3, only when case 2 had no break, at least twenty different break attempts; a break in case 1 or 2 makes the agent blocking, a break in case 3 is reported and does not block"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-UAT-001-AC2
+        given: "a run of the driver"
+        when: "the agents run"
+        then: "all five start side by side, not one after another, each with its own network, its own container of the image under test, its own sandbox, transcript, journal and encrypted report; the driver prints one pass or fail line per agent as it ends and the overall line once every agent has ended; a blocking agent fails the run (exit 1) only after every other agent has ended and been recorded; a driver failure while one agent runs still lets the others end and be recorded, then the run prints `driver error` and fails"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-UAT-001-AC3
+        given: "a run of the driver"
+        when: "an agent's time limit is set and it runs"
+        then: "no token count stops an agent: there is no token budget option, environment variable or request field, no forced finish and no token-cap line in a report, and no limit on the number of model calls; each agent's time limit is its own: --agent-timeout (for readme-evaluator also no more than --evaluator-seconds, ten minutes by default), never more than what is left of --job-budget when its window opens; an agent that cannot be given --min-persona-seconds is blocking and is not started"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-UAT-001-AC4
+        given: "a run where the runner can mint an identity token for the model provider (ACTIONS_ID_TOKEN_REQUEST_URL is set)"
+        when: "an agent starts"
+        then: "the driver mints that agent its own identity token file, mode 0600, outside every sandbox, renews it every 60 seconds while the agent runs and removes it when the agent has ended; the agent's environment names that file alone as ANTHROPIC_IDENTITY_TOKEN_FILE, so no two agents exchange the same token; an agent whose first mint fails is not started and is blocking; with ACTIONS_ID_TOKEN_REQUEST_URL unset nothing is minted and the agent's environment names no token file"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-UAT-001-AC5
+        given: "the android-developer agent"
+        when: "it runs"
+        then: "its instructions tell it to create a real Android project (several modules, Kotlin DSL, the Android Gradle Plugin) and point its Gradle build at the cache on its Endpoint: line; it gets what gradle-platform-engineer gets (every public doc and the same tools) plus the runner's Android SDK: the directory --android-sdk names is mounted read-only at /opt/android-sdk in every command container of that agent, with ANDROID_HOME=/opt/android-sdk; no other agent gets the mount; a --android-sdk that is missing or not a directory refuses the run (exit 2, nothing started)"
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-UAT-001-AC6
+        given: "the personas job of .github/workflows/promote.yml"
+        when: "it runs the driver"
+        then: "it passes --android-sdk the runner's ANDROID_HOME and no token budget, and has no step that mints, renews or removes an identity token file"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
   - id: REQ-CHAIN-002

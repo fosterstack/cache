@@ -181,45 +181,24 @@ jobs:
           python3 -m pip install --quiet --break-system-packages --require-hashes --only-binary=:all: \
             -r bin/persona-uat-requirements.txt
 
-      - name: mint the federated identity token for the model provider
-        run: |
-          set -euo pipefail
-          f="${RUNNER_TEMP}/anthropic-identity-token"
-          install -m 600 /dev/null "$f"
-          python3 bin/persona-uat.py --mint-identity "$f"
-          echo "::add-mask::$(cat "$f")"
-
-      - name: keep the identity token fresh for the whole job (a detached refresher)
-        # The assertion lives about five minutes and the job up to six hours; a timer inside a step dies with its step,
-        # so a detached process re-mints into the same file until the last step removes it.
-        run: |
-          set -euo pipefail
-          f="${RUNNER_TEMP}/anthropic-identity-token"
-          nohup bash -c '
-            f="$1"; every="$2"
-            while [ -e "$f" ] && sleep "$every"; do
-              [ -e "$f" ] || break
-              python3 bin/persona-uat.py --mint-identity "$f"
-            done
-          ' identity-refresher "$f" 60 </dev/null >/dev/null 2>&1 &
-          disown
-
-      - name: run the four release-candidate personas against the candidate on the local registry
+      # The five personas run side by side; the driver mints each its own identity token file from this job's OIDC
+      # token (id-token: write) and renews it while that persona runs.
+      # ubuntu-24.04 image 20261129.29.1 (its published list, read 2026-12-18): Android SDK Command Line Tools 12.0,
+      # Build-tools 34.0.0 to 37.0.0, Platforms android-34 to android-37.2, ANDROID_HOME=/usr/local/lib/android/sdk.
+      - name: run the five release-candidate personas against the candidate on the local registry
         env:
           PERSONA_UAT_MODEL: ${{ secrets.PERSONA_UAT_MODEL }}
-          PERSONA_UAT_TOKEN_BUDGET: ${{ vars.PERSONA_UAT_TOKEN_BUDGET }}
           ANTHROPIC_FEDERATION_RULE_ID: ${{ secrets.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ secrets.ANTHROPIC_ORGANIZATION_ID }}
           ANTHROPIC_SERVICE_ACCOUNT_ID: ${{ secrets.ANTHROPIC_SERVICE_ACCOUNT_ID }}
           ANTHROPIC_WORKSPACE_ID: ${{ secrets.ANTHROPIC_WORKSPACE_ID }}
-          ANTHROPIC_IDENTITY_TOKEN_FILE: ${{ runner.temp }}/anthropic-identity-token
           PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.promote.outputs.digest }}
           GH_TOKEN: ${{ github.token }}
         run: |
           python3 bin/persona-uat.py --image "$PERSONA_UAT_IMAGE" --repo . --out persona-uat-out \
             --previous "$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)" \
             --tools bin/persona-uat-tools.json --recipient bin/persona-uat-recipient.pem \
-            --agent "python3 bin/persona-uat-agent.py"
+            --agent "python3 bin/persona-uat-agent.py" --android-sdk "$ANDROID_HOME"
 
       - name: run the container-debugging commands of the README and docs/docker-deploy.md against the candidate
         # The docs' commands without -t (the runner has no tty).
@@ -267,11 +246,6 @@ jobs:
           name: persona-uat-encrypted
           path: persona-uat-out/*.cms
           if-no-files-found: error
-
-      - name: delete the identity token file
-        if: ${{ always() }}
-        run: |
-          python3 bin/persona-uat.py --remove-identity "${RUNNER_TEMP}/anthropic-identity-token"
 
   finish:
     needs: [promote, personas]
