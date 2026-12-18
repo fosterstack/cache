@@ -15,10 +15,16 @@ if [ "$(grep -c '' "$policy")" != 1 ] || [ "$(sed 's/^[0-9a-f]*//' "$policy")" !
   exit 1
 fi
 
+# a failed build prints Gradle's own failure block (or the log's last lines), so a red run names its cause
+show_failure() {
+if grep -q '^FAILURE:' "$1"; then sed -n '/^FAILURE:/,/^\* Try:/p' "$1"; else tail -n 30 "$1"; fi >&2
+exit 1
+}
+
 # --info makes Gradle log each task's cache key, which check_cold_keys reads
 cold_build() (
 bench/gradle-sample/gradlew -p "$sample" "$task" --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon \
-  --console=plain --info 2>&1 | tee /tmp/cold.log | { grep -E '> Task|BUILD' || true; }
+  --console=plain --info 2>&1 | tee /tmp/cold.log | { grep -E '> Task|BUILD' || true; } || show_failure /tmp/cold.log
 )
 
 # REQ-GRADLE-001-AC2 (cold half): every expected task's OWN cache
@@ -76,7 +82,7 @@ find . -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +
 
 warm_build() (
 bench/gradle-sample/gradlew -p "$sample" "$task" --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon \
-  --console=plain | tee /tmp/gradle-second-build.log
+  --console=plain | tee /tmp/gradle-second-build.log || show_failure /tmp/gradle-second-build.log
 )
 
 # REQ-GRADLE-001-AC1: the EXACT expected task list restored FROM-CACHE

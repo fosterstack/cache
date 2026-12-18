@@ -342,6 +342,7 @@
         "bin/acceptance-serve.sh",
         "bin/acceptance-gradle.sh",
         "bin/acceptance-gradle-capped.sh",
+        "bin/acceptance-gradle-pq.sh",
         "bin/acceptance-maven.sh",
         "bin/acceptance-maven-capped.sh",
         "bin/acceptance-egress.sh",
@@ -359,7 +360,7 @@
         },
         {
           "rule": "deny",
-          "line": "[ -z \"${JAVA_HOME_21_X64:-}\" ] || export JAVA_HOME=\"$JAVA_HOME_21_X64\"",
+          "line": "[ -n \"${JAVA_HOME_25_X64:-}\" ] || fail \"the runner sets no JAVA_HOME_25_X64: the suites run on Java 25\"",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
         }

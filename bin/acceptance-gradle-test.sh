@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-ANDROID-001-AC1, REQ-ANDROID-001-AC2, REQ-ANDROID-001-AC5, REQ-GRADLE-001-AC1, REQ-GRADLE-001-AC2
+# proves: REQ-ANDROID-001-AC1, REQ-ANDROID-001-AC2, REQ-ANDROID-001-AC5, REQ-ANDROID-001-AC6, REQ-GRADLE-001-AC1, REQ-GRADLE-001-AC2
 # bin/acceptance-gradle.sh and bin/check-acceptance.sh with stand-ins: a fake gradlew (logs where and how it was called,
 # prints the expected tasks' cache keys cold and FROM-CACHE lines warm), a fake curl (HEAD answers 200; /metrics reports
 # the hits this case sets), and a scratch tree whose /tmp paths (not the */build/tmp/ glob) are redirected into it.
@@ -23,6 +23,15 @@ echo "$PWD|$0|$*" >>"$CASE/gradle.log"
 dir=.; while [ $# -gt 0 ]; do [ "$1" = -p ] && dir=$2; [ "$1" = --info ] && cold=1; shift; done
 i=0; sfx=""; [ "${cold:-}" = 1 ] || sfx=$WARM_SUFFIX
 for c in $CLASS_DIRS; do [ -n "$c" ] || continue; mkdir -p "$dir/$c"; echo "bytes$sfx" >"$dir/$c/A.class"; done
+if [ "${cold:-}" = 1 ]; then mode=${FAIL_COLD:-}; else mode=${FAIL_WARM:-}; fi
+if [ "$mode" = block ]; then
+  echo "> Task :core:compileJava"
+  printf 'FAILURE: Build failed with an exception.\n\n* What went wrong:\nDependency verification failed for configuration %s\n\n* Try:\n> Run with --stacktrace\n\nBUILD FAILED in 18s\n' "':classpath'"
+  exit 1
+elif [ "$mode" = plain ]; then
+  for n in $(seq 1 40); do echo "line $n"; done
+  exit 1
+fi
 if [ "${cold:-}" = 1 ]; then
   echo cold >"$CASE/phase"
   while read -r t; do
@@ -123,6 +132,34 @@ runcase none 0 0 $AND CLASS_DIRS=
 [ "$RC" != 0 ] && grep -q '::error::' "$S/none/err" &&
   ok "classes: a sample with no class file after the cold build fails with ::error::" ||
   bad "classes: a sample with no class file after the cold build fails with ::error::" "exit $RC"
+
+# a failed Gradle build says why on stderr: the FAILURE: block through "* Try:", else the last 30 lines; no later call
+runcase cold_fail 0 0 FAIL_COLD=block
+[ "$RC" != 0 ] && grep -q 'What went wrong' "$S/cold_fail/err" && grep -q 'Dependency verification failed' "$S/cold_fail/err" &&
+  [ "$(grep -c '' "$S/cold_fail/gradle.log")" = 1 ] &&
+  ok "failed build: a cold build with a FAILURE: block exits non-zero, prints the block on stderr, runs no warm build" ||
+  bad "failed build: a cold build with a FAILURE: block exits non-zero, prints the block on stderr, runs no warm build" "exit $RC, calls $(grep -c '' "$S/cold_fail/gradle.log")"
+runcase cold_tail 0 0 FAIL_COLD=plain
+[ "$RC" != 0 ] && grep -qx 'line 40' "$S/cold_tail/err" && grep -qx 'line 11' "$S/cold_tail/err" && ! grep -qx 'line 10' "$S/cold_tail/err" &&
+  [ "$(grep -c '' "$S/cold_tail/gradle.log")" = 1 ] &&
+  ok "failed build: a cold build with no FAILURE: line prints its last 30 lines on stderr" ||
+  bad "failed build: a cold build with no FAILURE: line prints its last 30 lines on stderr" "exit $RC"
+runcase warm_fail 0 0 FAIL_WARM=block
+[ "$RC" != 0 ] && grep -q 'What went wrong' "$S/warm_fail/err" && grep -q 'Dependency verification failed' "$S/warm_fail/err" &&
+  [ "$(grep -c '' "$S/warm_fail/gradle.log")" = 2 ] &&
+  ok "failed build: a warm build with a FAILURE: block exits non-zero and prints the block on stderr" ||
+  bad "failed build: a warm build with a FAILURE: block exits non-zero and prints the block on stderr" "exit $RC, calls $(grep -c '' "$S/warm_fail/gradle.log")"
+[ "$RC" != 0 ] && ! grep -q 'Run with --stacktrace' "$S/cold_fail/err" && ! grep -q 'BUILD FAILED' "$S/cold_fail/err" &&
+  ok "failed build: the printed block ends at the * Try: line" ||
+  bad "failed build: the printed block ends at the * Try: line" "stderr: $(tr '\n' '|' <"$S/cold_fail/err")"
+runcase warm_tail 0 0 FAIL_WARM=plain
+[ "$RC" != 0 ] && grep -qx 'line 40' "$S/warm_tail/err" && ! grep -qx 'line 10' "$S/warm_tail/err" && [ "$(grep -c '' "$S/warm_tail/gradle.log")" = 2 ] &&
+  ok "failed build: a warm build with no FAILURE: line prints its last 30 lines on stderr" ||
+  bad "failed build: a warm build with no FAILURE: line prints its last 30 lines on stderr" "exit $RC"
+runcase pass_quiet 0 0
+[ "$RC" = 0 ] && ! grep -q 'What went wrong' "$S/pass_quiet/err" &&
+  ok "failed build: a passing run prints no failure text" ||
+  bad "failed build: a passing run prints no failure text" "exit $RC"
 
 cd "$root"
 rc=0; err=$(bash bin/check-acceptance.sh android 2>&1 >/dev/null) || rc=$?
