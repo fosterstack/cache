@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """One persona's agent loop (REQ-UAT-001-AC1, AC4, AC5).
 
-stdin : the driver's request JSON {persona, instructions, docs_dir, endpoint, image, model, token_budget, tools}
+stdin : the driver's request JSON {persona, instructions, docs_dir, endpoint, image, model, tools}
 stdout: {"findings": [{"kind": "break"|"tried", "case": 1|2|3, "text": str} | {"kind": "info", "text": str}],
          "tokens": N, "transcript": str, "commands": [str], "actions": [{"tool", "argv", "exit"}]}
 exit  : non-zero with NOTHING on stdout when the persona could not run (a provider that fails or leaves the protocol,
@@ -163,10 +163,7 @@ def call_provider(provider, model, system, messages, timeout):
 JOURNAL_MAX_BYTES = 16 * 1024 * 1024
 JOURNAL_LINE_MAX = 200000
 TRANSCRIPT_MAX_BYTES = 16 * 1024 * 1024
-RESERVE = 0.15                       # of the token budget: kept for the forced final finish call
-FORCED_FINISH = ("You have reached your token budget and cannot run any more commands. Finish now, "
-                 "by calling the act tool with {\"action\": \"finish\", \"findings\": [...]}, "
-                 "reporting your findings so far (what you observed, quoting the failing step), and nothing else.")
+SDK_MOUNT = "/opt/android-sdk"       # where --android-sdk is mounted, read-only, in every action container
 HOLDER_PREFIX = "container:persona-uat-"
 HOLDER_SUFFIX = "-holder"
 LABEL_PREFIX = "persona-uat="
@@ -206,10 +203,11 @@ def scrub(text, model):
     return text
 
 
-def run_shell(docker, image, sandbox, act, timeout, label=None, network=None):
+def run_shell(docker, image, sandbox, act, timeout, label=None, network=None, sdk=None):
     tail = ["sh", "-c", act["command"]] if "command" in act else list(act["args"])
-    argv = docker + ["run", "--rm", "--network", network, "--label", label, "-v", "%s:/work" % sandbox, "-w", "/work",
-                     image] + tail
+    mount = ["-v", "%s:%s:ro" % (sdk, SDK_MOUNT), "-e", "ANDROID_HOME=" + SDK_MOUNT] if sdk else []
+    argv = docker + ["run", "--rm", "--network", network, "--label", label, "-v", "%s:/work" % sandbox, "-w", "/work"
+                     ] + mount + [image] + tail
     rc, out, err, timed_out = run_bounded(argv, None, timeout, child_env(False))
     if timed_out:
         ids = run_bounded(docker + ["ps", "-aq", "--filter", "label=" + label], None, 30, child_env(False))[1].split()
@@ -309,21 +307,6 @@ class Persona:
     def record(self, rec):
         self.journal.write(json.dumps(rec) + "\n")
 
-    def finish_in_reserve(self, provider, system, messages):
-        """the one forced finish call: -> (tokens, findings, how the persona ended)"""
-        self.note("[token budget reached: one forced finish call, then no more]")
-        messages[-1] = dict(messages[-1], content=messages[-1]["content"] + "\n\n" + FORCED_FINISH)
-        try:
-            tokens, act, _ = call_provider(provider, self.req["model"], system, messages, self.a.provider_timeout)
-        except Fail:
-            tokens, act = 0, None
-        if act is not None and act["type"] == "finish":
-            self.note("[finish] %s" % json.dumps(act["findings"]))
-            return tokens, act["findings"], "finish"
-        self.note("[no finish within the budget]")
-        return tokens, [case1("the persona did not finish within its budget (%d tokens): "
-                              "its findings so far were lost" % self.req["token_budget"])], "budget"
-
     def execute(self, act, turn, messages):
         tool = act.get("tool", "shell")
         label = act["command"] if "command" in act else "%s %s" % (tool, " ".join(act["args"]))
@@ -343,7 +326,7 @@ class Persona:
                           "started_at": started},
                          **({"command_truncated": True, "command_length": len(shown)} if cut else {})))
         text, res, _ = run_shell(self.docker, self.tools[tool], self.req["docs_dir"], act, self.a.shell_timeout,
-                                 self.a.label, self.a.network)
+                                 self.a.label, self.a.network, self.a.android_sdk)
         exit_status = res[0] if res else 124      # a timed-out action has no status of its own: 124, like timeout(1)
         self.actions.append({"tool": tool, "argv": ["sh", "-c", act["command"]] if "command" in act
                              else list(act["args"]), "exit": exit_status})
@@ -355,9 +338,9 @@ class Persona:
         self.note("$ %s\n%s" % (label, text))
         add_turn(messages, act, turn, text)
 
-    def result(self, findings, used, ended):
+    def result(self, findings, used):
         findings = list(findings or [])
-        if ended == "finish" and self.shells == 0:
+        if self.shells == 0:
             findings.append(case1("the persona finished without running a single shell action: nothing was exercised"))
         model = self.req["model"]
         return {"findings": findings, "tokens": used,
@@ -375,7 +358,7 @@ def parse_args():
     ap.add_argument("--provider-cmd")
     ap.add_argument("--shell-timeout", type=int, default=300)
     ap.add_argument("--provider-timeout", type=int, default=600)
-    ap.add_argument("--max-steps", type=int, default=400)
+    ap.add_argument("--android-sdk", help="a directory mounted read-only at %s in every action container" % SDK_MOUNT)
     ap.add_argument("--transcript-file")
     ap.add_argument("--journal-file")
     ap.add_argument("--journal-max-bytes", type=int, default=JOURNAL_MAX_BYTES)
@@ -386,9 +369,8 @@ def parse_args():
 
 def read_request(a):
     req = json.loads(sys.stdin.read())
-    keys = ("persona", "instructions", "docs_dir", "endpoint", "image", "model", "token_budget", "tools")
-    if (not isinstance(req, dict) or [k for k in keys if k not in req] or not isinstance(req["token_budget"], int)
-            or isinstance(req["token_budget"], bool) or req["token_budget"] <= 0 or not isinstance(req["tools"], dict)
+    keys = ("persona", "instructions", "docs_dir", "endpoint", "image", "model", "tools")
+    if (not isinstance(req, dict) or [k for k in keys if k not in req] or not isinstance(req["tools"], dict)
             or not all(isinstance(req[k], str) and req[k] for k in ("instructions", "docs_dir", "endpoint", "model"))):
         raise Fail("the request is not the driver's contract")
     try:
@@ -402,6 +384,10 @@ def read_request(a):
         raise Fail("--network must be container:<the persona's holder container> (a host network is refused)")
     if not is_label(a.label):
         raise Fail("--label is not persona-uat=<uuid>")
+    # docker's -v splits on ':' and ','
+    if a.android_sdk is not None and not (os.path.isabs(a.android_sdk) and os.path.isdir(a.android_sdk)
+                                          and not any(c in a.android_sdk for c in ":,")):
+        raise Fail("--android-sdk is not an absolute directory path without ':' or ','")
     return req, tools
 
 
@@ -417,31 +403,20 @@ def main():
         providers.append(provider)
         system = system_prompt(req)
         messages = [{"role": "user", "content": first_message(req)}]
-        transcript, findings, ended = [], None, "finish"
+        transcript = []
         holder.append(transcript)
         holder.append(req["model"])
         persona = Persona(a, req, tools, transcript)
-        used = steps = 0
-        while True:
-            if used >= req["token_budget"] * (1 - RESERVE):
-                tokens, findings, ended = persona.finish_in_reserve(provider, system, messages)
-                used += tokens
-                break
-            if steps >= a.max_steps:
-                persona.note("[step limit reached]")
-                ended = "steplimit"
-                findings = [case1("the persona did not finish: the step limit (%d model calls) was reached"
-                                  % a.max_steps)]
-                break
+        used = 0
+        while True:  # the driver's time limit is the only stop
             tokens, act, turn = call_provider(provider, req["model"], system, messages, a.provider_timeout)
-            steps += 1
             used += tokens
             if act["type"] == "finish":
                 findings = act["findings"]
                 persona.note("[finish] %s" % json.dumps(findings))
                 break
             persona.execute(act, turn, messages)
-        out = persona.result(findings, used, ended)
+        out = persona.result(findings, used)
     except Fail as e:
         if holder:
             sys.stderr.write(scrub("\n".join(holder[0]), holder[1]) + "\n")

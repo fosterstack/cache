@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
 """The persona UAT driver (REQ-UAT-001).
 
-  persona-uat.py --image REF@sha256:... --repo DIR --out DIR --tools FILE --previous TAG [--docker CMD]
-                 [--recipient CERT] --agent CMD [--port N] [--ready-timeout S] [--agent-timeout S]
-  env PERSONA_UAT_MODEL (required), PERSONA_UAT_TOKEN_BUDGET (default 400000)
+  persona-uat.py --image REF@sha256:... --repo DIR --out DIR --tools FILE --previous TAG --android-sdk DIR
+                 [--docker CMD] [--recipient CERT] --agent CMD [--port N] [--ready-timeout S] [--agent-timeout S]
+  env PERSONA_UAT_MODEL (required)
+
+The personas run side by side, each on its own network against its own container of the image under test.
 
 Exit status: 0 clean (info and a case 3 break never fail), 1 a persona with a case 1 or 2 break or a failed
 encryption, 2 a refused configuration (nothing was started), 3 the public docs are missing.
 """
 import argparse
-import fcntl
 import warnings
 import itertools
 import json
@@ -22,6 +23,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -30,7 +32,8 @@ import base64
 import uuid
 
 warnings.simplefilter("ignore")        # nothing but the fixed lines is ever printed: no interpreter warning either
-RC_PERSONAS = ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer")
+RC_PERSONAS = ("gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer",
+               "android-developer")
 # the tag the personas job of promote.yml pushed the candidate under on the runner's registry; the on-call engineer's
 # cluster holds it under that name
 RC_TAG = "rc"
@@ -45,8 +48,7 @@ JENKINS_ENV = "JAVA_OPTS=-Djenkins.install.runSetupWizard=false"
 ENDPOINT_ENV = "FSCACHE_ANONYMOUS_LEVEL=readwrite"
 URL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://[^\s'\"<>)\]]+")  # matches https://a.org/x, refuses a.org/x
 METRIC = "fscache_http_requests_total"
-DEFAULT_BUDGET = 400000
-JOB_BUDGET = 6600  # seconds: the 120-minute job minus setup and cleanup; agent timeouts are cut from what is left
+JOB_BUDGET = 6600  # seconds: the 120-minute job minus setup and cleanup; no persona's window outlasts it
 EVALUATOR_SECONDS = 600  # "an evaluator with only the README and ten minutes" (AC1): never more
 MIN_PERSONA_SECONDS = 300   # a persona that cannot be given this long is blocking (cannot prove), never run
 TRANSCRIPT_CAP = 16 * 1024 * 1024 + 4096  # the agent's own cap (16 MiB) plus its one cap marker line
@@ -54,6 +56,8 @@ SETTLE_QUIET = 3.0          # seconds of an unchanged request counter before a p
 SETTLE_MAX = 20.0           # the ceiling: a counter that never settles makes the persona blocking
 DEFAULT_PORT = 38080  # never 8080: the docs' `kubectl port-forward svc/fscache 8080:80` must work beside the driver
 TOKEN_MARGIN = 900          # seconds the persona's kubeconfig token outlives --agent-timeout
+IDENTITY_RENEW_SECONDS = 60  # the provider's identity assertion lives about five minutes
+SDK_MOUNT = "/opt/android-sdk"  # where the android developer's command containers see the runner's Android SDK
 # the environment an agent and the docker client get: a shell's settings and the docker client's, never a job
 # credential; the agent also gets the model identity (names starting with the provider's prefix)
 # SHELL_ENV and DOCKER_ENV are duplicated in persona-uat-agent.py (a test asserts they are equal)
@@ -83,6 +87,11 @@ INSTRUCTIONS = {
         "is, then get a working result within ten minutes against the cache running on your Endpoint: line: store and "
         "fetch an object. "
         "Do not open any other document."),
+    "android-developer": STATUS + (
+        "an Android developer setting up this cache. Create a real Android project (an app and a library module, "
+        "Kotlin DSL build scripts, the Android Gradle Plugin) and point its Gradle build at the cache running on your "
+        "Endpoint: line as its remote build cache. The Android SDK is mounted read-only at " + SDK_MOUNT + " in every "
+        "command's container, and ANDROID_HOME points at it. Did it work as expected?"),
 }
 RC_ON_CALL = STATUS + (
     "an on-call engineer in the middle of an incident, the operator of our own product, in a test: the "
@@ -130,15 +139,15 @@ CLASSIFY_TAIL = (
     "and anything about wording, docs, links or friction, is info (information only), "
     "also when everything works but something is confusing, slow or easy to get wrong. Report nothing you did not "
     "observe.")
-# The three cases and their verdicts: the owner, Dec 1 2026 (REQ-UAT-001-AC7, AC8).
+# The three cases and their verdicts (REQ-UAT-001-AC1).
 CASES = (
     " Test the product in three cases, in this order. "
-    "Case 1: your day-to-day happy path, finished first: execute the product along one or more happy paths your end "
-    "user will take, doing the things your end user does on a day to day basis. "
-    "Case 2: only when case 1 had no break, do at least ten different edge uses, things one end user out of "
+    "Case 1: your day-to-day happy paths, finished first: execute the product along at least three happy paths your "
+    "end user will take, each a different one, doing the things your end user does on a day to day basis. "
+    "Case 2: only when case 1 had no break, do at least twenty different edge uses, things one end user out of "
     "thousands may do one time a year or one time ever, that our end users will actually try. Does it break the "
     "application? "
-    "Case 3: only when case 2 had no break, make at least ten different break attempts, things you would expect "
+    "Case 3: only when case 2 had no break, make at least twenty different break attempts, things you would expect "
     "may break the application and no end user would probably ever do, such as wrong configs, odd clients, "
     "restarts mid-upload and full disks. "
     "The documentation is a reference you may read, not the test. "
@@ -804,13 +813,18 @@ def agent_cause(err):
     return ": " + head if head and head.isascii() and head.isprintable() else ""
 
 
-def run_agent(agent_cmd, agent_args, request, sandbox, timeout, tfile=None, jfile=None):
+def run_agent(agent_cmd, agent_args, request, sandbox, timeout, tfile=None, jfile=None, token_file=None):
     """-> (answer or None, transcript (text or a TranscriptFile), failure reason or None). The agent's stderr is kept
     for the encrypted transcript only; the actions it completed
     before a timeout or a failure come from its streamed transcript file. Whatever the agent left running is killed on
-    EVERY exit: its window must end with nothing of it alive."""
+    EVERY exit: its window must end with nothing of it alive. The agent is given token_file, and no other, as its
+    identity token file."""
+    env = clean_env(MODEL_ENV_PREFIX)
+    env.pop("ANTHROPIC_IDENTITY_TOKEN_FILE", None)
+    if token_file:
+        env["ANTHROPIC_IDENTITY_TOKEN_FILE"] = token_file
     p = subprocess.Popen(agent_cmd + agent_args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE, cwd=sandbox, env=clean_env(MODEL_ENV_PREFIX), text=True,
+                         stderr=subprocess.PIPE, cwd=sandbox, env=env, text=True,
                          errors="replace", start_new_session=True)
     try:
         try:
@@ -853,7 +867,6 @@ def host_run(argv, stdin=None, timeout=300):
 
 class Cluster:
     """kind via the job's binary; the admin kubeconfig stays in a private directory of the driver"""
-    leaked = False  # a cluster that failed to delete may exist: later windows are not attributable
 
     def __init__(self, image, timeout=300):
         self.deleted = False
@@ -957,8 +970,6 @@ class Cluster:
         except Exception:
             ok = False
         shutil.rmtree(self.dir, ignore_errors=True)
-        if not ok:
-            Cluster.leaked = True
         return ok
 
 
@@ -1004,12 +1015,12 @@ ADDR_LABEL = "Addresses observed with no DNS name in the capture (flagged):"
 NO_OBSERVED = ("No outside hosts observed from the persona's own command containers "
                "(Jenkins and kind workloads are not seen).")
 COUNTER_GUARANTEE = (
-    "Counter guarantee: this persona ran against its OWN fresh container of the image under test, published on a host "
-    "port of its own, and its request counter "
+    "Counter guarantee: this persona ran against its OWN fresh container of the image under test, on a network of its "
+    "own and published on a host port of its own, and its request counter "
     "was read from that container only, at its start and again at its end, each time once it had been unchanged for 3 "
     "seconds (the closing reading after its processes and "
-    "action containers were removed); the container was removed afterwards, so a request of an earlier persona can "
-    "only land in an earlier, removed container. If a scrape failed or the window could not be closed within 20 "
+    "action containers were removed); the personas run side by side, but another persona's commands run on another "
+    "network and cannot reach this container. If a scrape failed or the window could not be closed within 20 "
     "seconds the persona is blocking (cannot prove). Not "
     "covered: this persona's own request still being served more than 3 seconds after its connection closed (the "
     "server exposes no in-flight gauge), which "
@@ -1021,7 +1032,7 @@ def case1(text):
     return {"kind": "break", "case": 1, "text": text}
 
 
-def report_text(persona, verdict, findings, tokens, capped, did_not_run=None, observed=None, limits=""):
+def report_text(persona, verdict, findings, tokens, did_not_run=None, observed=None, limits=""):
     lines = ["VERDICT: %s" % verdict, "persona: %s" % persona, ""]
     lines += ["Environment limits of this run (reported as info, never as a break): " + limits, COUNTER_GUARANTEE, ""]
     if observed is not None:  # {"names": [...], "addrs": [...], "reason": str or None}
@@ -1047,8 +1058,6 @@ def report_text(persona, verdict, findings, tokens, capped, did_not_run=None, ob
             lines.append("")
     if tokens is not None:
         lines.append("tokens used: %d" % tokens)
-    if capped:
-        lines.append("THIS PERSONA HIT ITS TOKEN CAP: its run may be incomplete.")
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -1063,12 +1072,12 @@ def parse_args():
     recipient = os.path.join(os.path.dirname(os.path.abspath(__file__)), "persona-uat-recipient.pem")
     ap.add_argument("--recipient", default=recipient)
     ap.add_argument("--agent", required=True)
+    ap.add_argument("--android-sdk", required=True, help="the runner's Android SDK, for the android developer")
     ap.add_argument("--port", type=int, default=DEFAULT_PORT)
     ap.add_argument("--ready-timeout", type=int, default=120)
     ap.add_argument("--agent-timeout", type=int, default=3600)
     ap.add_argument("--job-budget", type=float, default=JOB_BUDGET,
-                    help="seconds of the job's time the personas may use in all; each agent timeout is cut from "
-                         "what is left")
+                    help="seconds of the job's time the personas may use; no persona's window outlasts it")
     ap.add_argument("--evaluator-seconds", type=float, default=EVALUATOR_SECONDS,
                     help="the most the readme evaluator persona may use (ten minutes by default)")
     ap.add_argument("--min-persona-seconds", type=float, default=MIN_PERSONA_SECONDS,
@@ -1077,6 +1086,8 @@ def parse_args():
                     help="seconds of an unchanged counter before a window closes")
     ap.add_argument("--settle-max", type=float, default=SETTLE_MAX,
                     help="ceiling for that wait: a counter that never settles blocks the persona")
+    ap.add_argument("--identity-renew-seconds", type=float, default=IDENTITY_RENEW_SECONDS,
+                    help="how often each persona's identity token file is renewed while it runs")
     try:
         return ap.parse_args()
     except SystemExit as e:
@@ -1086,14 +1097,9 @@ def parse_args():
 def configure(a):
     model = os.environ.get("PERSONA_UAT_MODEL")
     if not model:
-        raise Refuse("PERSONA_UAT_MODEL is not set (the owner sets the model; there is no default)")
-    raw = os.environ.get("PERSONA_UAT_TOKEN_BUDGET", "")
-    if raw == "":
-        budget = DEFAULT_BUDGET
-    elif re.fullmatch(r"[0-9]+", raw) and int(raw) > 0:
-        budget = int(raw)
-    else:
-        raise Refuse("PERSONA_UAT_TOKEN_BUDGET must be a positive integer (got %r)" % raw)
+        raise Refuse("PERSONA_UAT_MODEL is not set (there is no default model)")
+    if not os.path.isdir(a.android_sdk):
+        raise Refuse("--android-sdk is not a directory")
     if not DIGEST_REF.match(a.image):
         raise Refuse("--image must be pinned by a full sha256 digest")
     try:
@@ -1113,7 +1119,7 @@ def configure(a):
         raise Refuse("--recipient is not readable")
     if "PRIVATE KEY" in cert or "BEGIN CERTIFICATE" not in cert:
         raise Refuse("--recipient is not a certificate (a private key is never accepted)")
-    return model, budget, tools
+    return model, tools
 
 
 TD = "teardown failed: window not attributable"
@@ -1126,34 +1132,18 @@ def previous_release(tag):
     return tag
 
 
-def _identity_lock(path):
-    """The lock the job's identity token file is renewed and removed under: an exclusive flock on FILE.lock, held until
-    the returned descriptor is closed."""
-    fd = os.open(path + ".lock", os.O_WRONLY | os.O_CREAT, 0o600)
-    fcntl.flock(fd, fcntl.LOCK_EX)
-    return fd
-
-
-def persona_time_limit(persona, agent_timeout, evaluator_seconds, job_budget, elapsed, left):
-    """The seconds one persona may use: its share of what is left of the job's budget over the personas still to run
-    (itself included), never above --agent-timeout, and for the
-    readme evaluator never above --evaluator-seconds either (ten minutes by default)."""
+def persona_time_limit(persona, agent_timeout, evaluator_seconds, job_left):
+    """The seconds one persona may use: --agent-timeout (for the readme evaluator also never above --evaluator-seconds,
+    ten minutes by default), and never more than what is left of the job's budget. The personas run side by side, so
+    the limit is each one's own, not a share."""
     cap = min(agent_timeout, evaluator_seconds) if persona == "readme-evaluator" else agent_timeout
-    return int(min(cap, (job_budget - elapsed) / left))
+    return int(min(cap, job_left))
 
 
-def mint_identity(argv):
-    """persona-uat.py --mint-identity FILE (REQ-UAT-001-AC5): ask the runner's OIDC endpoint for a fresh identity token
-    for the model provider's audience and RENEW FILE with it, mode 0600,
-    atomically, under FILE.lock, and only while FILE still exists. Token fetch from the Actions endpoint; no software is
-    downloaded. Prints nothing. Exit 0 renewed; exit 3 FILE is gone (the job's
-    cleanup ran during the fetch): nothing is written and nothing is left behind; exit 1 any failure (no endpoint
-    variable, a refusal, a stalled request, a value that is empty, "null" or not
-    text), FILE untouched. The job's refresher calls it in a loop (the assertion lives about five minutes, the job up to
-    two hours) and stops on exit 3."""
-    if len(argv) != 1:
-        return 1
-    path = argv[0]
+def mint_identity(path):
+    """Ask the runner's OIDC endpoint for a fresh identity token for the model provider's audience and write it to
+    PATH, mode 0600, atomically. -> False on any failure (no endpoint variable, a refusal, a stalled request, a value
+    that is empty, "null" or not text); PATH is then untouched."""
     tmp = path + ".tmp"
     try:
         url, bearer = os.environ["ACTIONS_ID_TOKEN_REQUEST_URL"], os.environ["ACTIONS_ID_TOKEN_REQUEST_TOKEN"]
@@ -1163,62 +1153,44 @@ def mint_identity(argv):
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             value = json.load(resp)["value"]
         if not isinstance(value, str) or not value or value == "null":
-            return 1
-        lock = _identity_lock(path)
+            return False
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            if not os.path.exists(path):
-                return 3
-            tfd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            try:
-                os.fchmod(tfd, 0o600)
-                os.write(tfd, value.encode())
-            finally:
-                os.close(tfd)
-            os.replace(tmp, path)
-            return 0
+            os.fchmod(fd, 0o600)
+            os.write(fd, value.encode())
         finally:
-            os.close(lock)
+            os.close(fd)
+        os.replace(tmp, path)
+        return True
     except Exception:
         try:
             os.remove(tmp)
         except OSError:
             pass
-        return 1
+        return False
 
 
-def remove_identity(argv):
-    """persona-uat.py --remove-identity FILE: the job's cleanup. Under the same lock as --mint-identity, remove FILE and
-    its temporary file, then the lock file. A missing FILE is fine. Prints nothing."""
-    if len(argv) != 1:
-        return 1
-    path = argv[0]
-    try:
-        lock = _identity_lock(path)
-        try:
-            for x in (path, path + ".tmp"):
-                try:
-                    os.remove(x)
-                except FileNotFoundError:
-                    pass
-        finally:
-            os.close(lock)
-        try:
-            os.remove(path + ".lock")
-        except FileNotFoundError:
-            pass
-        return 0
-    except Exception:
-        return 1
+class Renewer:
+    """renews one persona's identity token file every `every` seconds until stopped: the provider exchanges the file
+    again whenever its access token runs out, and an assertion lives about five minutes"""
+    def __init__(self, path, every):
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self._loop, args=(path, every), daemon=True)
+        self.thread.start()
+
+    def _loop(self, path, every):
+        while not self.stopped.wait(every):
+            mint_identity(path)
+
+    def stop(self):
+        self.stopped.set()
+        self.thread.join()
 
 
 def main():
     """the driver. Nothing but the fixed pass/fail lines (and, if something nobody expected goes wrong, the fixed line
     `driver error`) is ever printed: whatever raises is
     caught here, the encrypted reports of what is known are still written, and the run fails"""
-    if sys.argv[1:2] == ["--mint-identity"]:
-        return mint_identity(sys.argv[2:])
-    if sys.argv[1:2] == ["--remove-identity"]:
-        return remove_identity(sys.argv[2:])
     try:
         return _main()
     except SystemExit:
@@ -1241,10 +1213,10 @@ def last_resort():
         if persona in results:
             continue
         text = report_text(persona, "blocking", [case1("the driver failed before this persona could be recorded "
-                                                        "(driver error)")], None, False,
+                                                        "(driver error)")], None,
                            "the driver failed (driver error)", limits=STATE["limits"])
         ok = encrypt(recipient, persona, out_dir, [text.encode(), b"\n=== TRANSCRIPT ===\ndriver error\n"])
-        results[persona] = {"verdict": "blocking", "findings": [], "tokens": None, "capped": False, "encfail": not ok}
+        results[persona] = {"verdict": "blocking", "findings": [], "tokens": None, "encfail": not ok}
     return finish(results, out_dir) or 1
 
 
@@ -1259,6 +1231,7 @@ class Persona:
         self.sandbox = tempfile.mkdtemp(prefix="persona-uat-")
         self.tdir = tempfile.mkdtemp(prefix="persona-uat-tr-")  # outside the sandbox the shells mount
         self.tfile, self.jfile = os.path.join(self.tdir, "transcript"), os.path.join(self.tdir, "journal")
+        self.token_file = os.path.join(self.tdir, "identity-token")
         self.tool_cids, self.image_cids, self.req_tools = [], [], {}
         self.ep_cid = self.cluster = None
         self.net_made = False
@@ -1278,13 +1251,13 @@ class Persona:
             if self.net_made:
                 ok = docker.network_remove(self.net) and ok  # a network with a member cannot be removed
                 self.net_made = False
-        return ok and not Cluster.leaked
+        return ok
 
 
 class Run:
-    """one run of the driver: the personas it covers, one after the other, and what they leave behind"""
-    def __init__(self, a, model, budget, tools, previous):
-        self.a, self.model, self.budget, self.tools = a, model, budget, tools
+    """one run of the driver: the personas it covers, side by side, and what they leave behind"""
+    def __init__(self, a, model, tools, previous):
+        self.a, self.model, self.tools = a, model, tools
         self.rc_ref = a.image.split("@")[0] + ":" + RC_TAG
         self.on_call = RC_ON_CALL.format(previous=previous, ref=self.rc_ref)
         self.limits = env_limits(previous)
@@ -1299,12 +1272,11 @@ class Run:
         self.out_dir = os.path.abspath(a.out)
         os.makedirs(self.out_dir, exist_ok=True)
         self.secrets = [model] if len(model) >= 4 else []
-        self.results = {}        # persona -> {"verdict", "findings", "tokens", "capped"}
+        self.results = {}        # persona -> {"verdict", "findings", "tokens", "encfail"}
         self.captures = {}       # persona -> the parsed capture {"names", "addrs", "uncorrelated", "members", "reason"}
         STATE.update(out_dir=self.out_dir, recipient=a.recipient, results=self.results, limits=self.limits)
         self.docs = read_docs(os.path.abspath(a.repo))
         self.started, self.sandboxes = [], []
-        self.teardown_failed = False
 
     def docs_hosts(self, persona):
         """the hosts of the URLs in the documents the persona was given (the README alone for the evaluator)"""
@@ -1351,7 +1323,7 @@ class Run:
             self._record(persona, answer, transcript, did_not_run, proven, extra_blocking)
         except Exception:
             text = report_text(persona, "blocking", [case1("the driver failed while recording this "
-                                                            "persona (driver error)")], None, False,
+                                                            "persona (driver error)")], None,
                                "the driver failed while recording (driver error)", limits=self.limits)
             try:        # the evidence collected so far still goes into the encrypted payload
                 ok = self.seal(persona, text, transcript or "")
@@ -1360,8 +1332,7 @@ class Run:
             if not ok:
                 ok = encrypt(self.a.recipient, persona, self.out_dir,
                              [text.encode(), b"\n=== TRANSCRIPT ===\ndriver error\n"])
-            self.results[persona] = {"verdict": "blocking", "findings": [], "tokens": None, "capped": False,
-                                     "encfail": not ok}
+            self.results[persona] = {"verdict": "blocking", "findings": [], "tokens": None, "encfail": not ok}
             self.say_fail(persona, "the driver failed while recording (driver error)")
             sys.stderr.write("persona-uat: %s: fail\n" % persona)
 
@@ -1387,23 +1358,21 @@ class Run:
                 findings.append(case1(
                     "the persona did not exercise the image under test: the endpoint was never exercised "
                     "(its request counter did not move during this persona's run)"))
-            capped = tokens >= self.budget
             verdict = ("blocking" if any(f["kind"] == "break" and f["case"] in (1, 2) for f in findings) else
                        "reported" if any(f["kind"] == "break" for f in findings) else
                        "info" if any(f["kind"] == "info" for f in findings) else "pass")
-            text = report_text(persona, verdict, findings, tokens, capped,
-                               observed=self.observed_for(persona), limits=self.limits)
+            text = report_text(persona, verdict, findings, tokens, observed=self.observed_for(persona),
+                               limits=self.limits)
         else:       # fail closed: whatever is not exactly the contract is a blocking persona that did not run
             findings = [case1("%s did not run: %s" % (persona, did_not_run))]
-            tokens, capped, verdict = None, False, "blocking"
-            text = report_text(persona, verdict, findings, None, False, did_not_run,
+            tokens, verdict = None, "blocking"
+            text = report_text(persona, verdict, findings, None, did_not_run,
                                observed=self.observed_for(persona), limits=self.limits)
         ok = self.seal(persona, text, transcript)
         if not ok:          # no readable fallback: the persona fails closed and nothing plaintext exists
             findings = [case1("the report could not be encrypted")]
             verdict = "blocking"
-        self.results[persona] = {"verdict": verdict, "findings": findings, "tokens": tokens, "capped": capped,
-                                 "encfail": not ok}
+        self.results[persona] = {"verdict": verdict, "findings": findings, "tokens": tokens, "encfail": not ok}
         if verdict == "blocking":
             self.say_fail(persona, did_not_run if not answer else "a blocking finding (see the encrypted report)")
         sys.stderr.write("persona-uat: %s: %s\n" % (persona, "fail" if verdict == "blocking" else "pass"))
@@ -1419,9 +1388,20 @@ class Run:
                 self.all_did_not_run("the public README.md is missing")
                 finish(self.results, self.out_dir)
                 return 3
-            for persona in RC_PERSONAS:
-                if persona not in self.results:
+            errors = []
+
+            def one(persona):  # a thread's exception would print a traceback: it is raised here once all have ended
+                try:
                     self.run_persona(persona)
+                except BaseException as e:
+                    errors.append(e)
+            threads = [threading.Thread(target=one, args=(q,)) for q in RC_PERSONAS if q not in self.results]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            if errors:
+                raise errors[0]
         finally:
             self.clear_away()
         return finish(self.results, self.out_dir)
@@ -1435,38 +1415,25 @@ class Run:
                 except OSError:
                     pass
             shutil.rmtree(sandbox, ignore_errors=True)
-        token_file = os.environ.get("ANTHROPIC_IDENTITY_TOKEN_FILE")  # nothing of it outlives this run
-        if token_file:
-            try:
-                os.remove(token_file)
-            except OSError:
-                pass
+
+    def time_limit(self, persona):
+        a = self.a
+        return persona_time_limit(persona, a.agent_timeout, a.evaluator_seconds,
+                                  a.job_budget - (time.time() - self.job_t0))
 
     def run_persona(self, persona):
-        a = self.a
-        if self.teardown_failed:  # a survivor may still send traffic: no later window is attributable
-            self.record(persona, None, "did not run: %s\n" % TD, "%s (an earlier teardown failed)" % TD)
-            return
-        left = len([q for q in RC_PERSONAS if q not in self.results])
-        timeout = persona_time_limit(persona, a.agent_timeout, a.evaluator_seconds, a.job_budget,
-                                     time.time() - self.job_t0, left)
-        if timeout < min(a.min_persona_seconds, a.agent_timeout):  # a short --agent-timeout is the caller's choice
-            why = ("cannot prove: the job's time budget left no time for this persona (%d seconds each, %d needed)"
-                   % (max(timeout, 0), a.min_persona_seconds))
-            self.record(persona, None, "did not run: %s\n" % why, why)
-            return
         p = Persona(persona)
         self.sandboxes.append(p.sandbox)
         try:
-            token_seconds = min(86400, max(3600, timeout + TOKEN_MARGIN))  # the kubeconfig token outlives the window
+            # the kubeconfig token outlives the window
+            token_seconds = min(86400, max(3600, self.time_limit(persona) + TOKEN_MARGIN))
             if self.bring_up(p, token_seconds):
-                self.run_window(p, timeout)
+                self.run_window(p)
         except BaseException:
             self.abort(p)
             raise
         finally:
-            if not p.teardown(self.docker, image=True):
-                self.teardown_failed = True
+            p.teardown(self.docker, image=True)
             shutil.rmtree(p.tdir, ignore_errors=True)
 
     def bring_up(self, p, token_seconds):
@@ -1487,7 +1454,6 @@ class Run:
             except Exception as e:
                 reason = "%s did not start or answer (%s)" % (what, e)
                 if not p.teardown(self.docker, image=True):
-                    self.teardown_failed = True
                     reason += "; " + TD
                 self.record(p.name, None, "did not run: %s\n" % reason, reason)
                 return False
@@ -1539,18 +1505,26 @@ class Run:
                 open_modes(p.sandbox)
                 p.req_tools[tool] = {"endpoint": KIND_SERVER, "kubeconfig": "kubeconfig", "namespace": PERSONA_NS}
 
-    def run_window(self, p, timeout):
+    def run_window(self, p):
         a, docker, tools = self.a, self.docker, self.tools
+        timeout = self.time_limit(p.name)
+        if timeout < min(a.min_persona_seconds, a.agent_timeout):  # a short --agent-timeout is the caller's choice
+            why = ("cannot prove: the job's time budget left no time for this persona (%d seconds, %d needed)"
+                   % (max(timeout, 0), a.min_persona_seconds))
+            self.record(p.name, None, "did not run: %s\n" % why, why)
+            return
         instructions = self.on_call if p.name == "on-call-engineer" else INSTRUCTIONS[p.name]
         request = {
             "docs_dir": p.sandbox, "endpoint": "http://endpoint:8080", "image": a.image,
             "instructions": instructions + " " + self.classify,
             "model": self.model,
-            "persona": p.name, "token_budget": self.budget, "tools": p.req_tools,
+            "persona": p.name, "tools": p.req_tools,
         }
         docker_cmd = " ".join(shlex.quote(t) for t in self.docker_cmd)
         args = ["--docker", docker_cmd, "--tools", os.path.abspath(a.tools), "--label", p.label,
                 "--network", "container:" + p.holder, "--transcript-file", p.tfile, "--journal-file", p.jfile]
+        if p.name == "android-developer":
+            args += ["--android-sdk", os.path.abspath(a.android_sdk)]
         ep = "http://127.0.0.1:%d" % p.img_port
         # the sidecar listens before the persona's first command and the opening scrape, so the driver's own docker
         # work stays outside the persona's window
@@ -1561,15 +1535,20 @@ class Run:
         before = settled(ep, a.settle_quiet, a.settle_max)  # settled too: probes count after their response
         if before is UNSETTLED:
             before = None
-        token_file = os.environ.get("ANTHROPIC_IDENTITY_TOKEN_FILE")
-        # the provider refuses a second exchange of a token, so each persona mints its own; after a failed mint (exit 1)
-        # the persona would start on the last persona's token and fail as jti_reused
-        if token_file and mint_identity([token_file]) == 1:
+        # the provider refuses a second exchange of a token, and the personas run side by side: each persona has a
+        # token file of its own
+        token_file = p.token_file if "ACTIONS_ID_TOKEN_REQUEST_URL" in os.environ else None
+        if token_file and not mint_identity(token_file):
             p.answer, p.transcript = None, ""
             why = "the identity token could not be minted for this persona, so its agent was not started"
         else:
-            p.answer, p.transcript, why = run_agent(self.agent_cmd, args, request, p.sandbox, timeout,
-                                                    p.tfile, p.jfile)
+            renewer = Renewer(token_file, a.identity_renew_seconds) if token_file else None
+            try:
+                p.answer, p.transcript, why = run_agent(self.agent_cmd, args, request, p.sandbox, timeout,
+                                                        p.tfile, p.jfile, token_file)
+            finally:
+                if renewer:
+                    renewer.stop()
         # the window is closed BEHIND everything of this persona: its action containers are swept first, then the
         # sidecar is stopped (so its log holds all of it), then its tool containers and cluster are removed, and only
         # then is the counter read, once it has been unchanged for the quiet interval
@@ -1591,7 +1570,6 @@ class Run:
             cannot = None
         answer = p.answer
         if not (swept and tools_gone and cleaned):
-            self.teardown_failed = True
             transcript = p.transcript if answer is None else answer["transcript"]
             self.record(p.name, None, transcript or "", TD if answer is not None else TD + "; " + why)
         elif cannot and answer is not None:
@@ -1632,12 +1610,12 @@ class Run:
 def _main():
     a = parse_args()
     try:
-        model, budget, tools = configure(a)
+        model, tools = configure(a)
         previous = previous_release(a.previous)
     except Refuse as e:
         log("refused: %s" % e)
         return 2
-    return Run(a, model, budget, tools, previous).go()
+    return Run(a, model, tools, previous).go()
 
 
 def finish(results, out_dir=None):

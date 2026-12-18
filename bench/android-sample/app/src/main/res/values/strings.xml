@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Cache bench</string>
+    <string name="total">Total: %1$s</string>
+</resources>

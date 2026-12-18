@@ -120,6 +120,12 @@ jobs:
         run: bash .github/agent/tests/ci-workflow-test.sh
       - name: the rescan statement script
         run: bash bin/rescan-statement-test.sh
+      - name: the testing agents' driver and agent loop, against stand-ins
+        run: |
+          bash bin/persona-uat-test.sh
+          bash bin/persona-uat-agent-test.sh
+      - name: the Gradle and Android acceptance suite's wiring, against stand-ins
+        run: bash bin/acceptance-gradle-test.sh
 
       # Built before the amd64-only steps because lint and CodeQL leave files behind and the build refuses a modified
       # tree. Main builds nothing: it ships the candidate Promote took from a release branch.

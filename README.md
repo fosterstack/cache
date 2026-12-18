@@ -6,7 +6,7 @@ We build tools that help you secure your build pipeline. It made sense to start 
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/fosterstack/cache/badge)](https://scorecard.dev/viewer/?uri=github.com/fosterstack/cache)
 [![Latest release](https://img.shields.io/github/v/release/fosterstack/cache?sort=semver)](https://github.com/fosterstack/cache/releases/latest)
 
-[FosterStack](https://www.fosterstack.com) Cache is a self-hosted, drop-in remote build cache for **Gradle**. It also works with **Maven**, through the Apache Maven Build Cache Extension.
+[FosterStack](https://www.fosterstack.com) Cache is a self-hosted, drop-in remote build cache for **Gradle**. It also works with **Maven**, through the Apache Maven Build Cache Extension, and with **Android** builds, which use Gradle.
 
 It ships as a single static binary or a minimal container image, and it is MIT-licensed. It is built to run inside a secured boundary; see [Security and privacy](#security-and-privacy).
 
@@ -171,7 +171,7 @@ To report a vulnerability or read our security policies, see [SECURITY.md](SECUR
 
 ## Documentation
 
-- [Gradle setup](docs/gradle.md) · [Maven setup](docs/maven.md) · [Behind a company proxy](docs/client-proxy.md)
+- [Gradle setup](docs/gradle.md) · [Android builds](docs/android.md) · [Maven setup](docs/maven.md) · [Behind a company proxy](docs/client-proxy.md)
 - [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md)
 - [Install](docs/install.md) · [Docker](docs/docker-deploy.md) · [Kubernetes](docs/kubernetes.md) · [Disconnected networks](docs/offline-install.md) · [Upgrading](docs/upgrading.md)
 - [Verify a release](docs/verify-release.md) · [Using our VEX](docs/using-our-vex.md) · [FIPS 140-3](docs/fips.md) · [Post-quantum key exchange only](docs/post-quantum.md) · [Scanning FosterStack in your compliance pipeline](docs/scanning.md)
