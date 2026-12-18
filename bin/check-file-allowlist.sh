@@ -90,7 +90,7 @@ ALLOW_PATTERNS=(
   '^bin/panel\.py$'
   '^bin/acceptance-maven-413-test\.sh$'
   '^bin/acceptance-gradle-test\.sh$'
-  '^bin/acceptance-gradle-pq(-test)?\.sh$'
+  '^bin/acceptance-(gradle-pq|err-trap)(-test)?\.sh$'
   '^bin/acceptance-gradle-statusz\.java$'
   '^bin/check-acceptance-java-test\.sh$'
   '^bin/acceptance-scripts-test\.sh$'

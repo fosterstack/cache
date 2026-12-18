@@ -3,6 +3,7 @@
 # localhost:18098 with Basic Auth, and the extension version is already pinned in
 # bench/maven-sample/.mvn/extensions.xml; COLD_LOOKUPS, COLD_UPLOADS and MODULES come from bin/check-acceptance.sh.
 set -euo pipefail
+source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
 
 write_settings() (
 mkdir -p /tmp/m2-good /tmp/m2-bad

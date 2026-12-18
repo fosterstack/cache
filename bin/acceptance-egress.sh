@@ -10,6 +10,7 @@
 # tcpdump, strace and the in-netns dig, nc and ping come from the netshoot image: they run inside the candidate's
 # network namespace.
 set -euo pipefail
+source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
 LGROOT=$PWD
 # the loopback helper, fed on stdin to the client inside the shared network namespace (REQ-SUP-001-AC24)
 lgin() { (cd "$LGROOT" && "$@" < bin/loopback-get.sh); }

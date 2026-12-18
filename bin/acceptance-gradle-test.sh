@@ -51,7 +51,7 @@ runcase() {
   local n=$1; export COLD_HITS=$2 COLD_FC=$3 WARM_HITS=1000 WARM_SUFFIX= CLASS_DIRS=m/build/classes/java/main; shift 3
   export CASE="$S/$n"; local t="$CASE/tree"
   mkdir -p "$t/bin" "$t/.github/policy" "$t/bench/gradle-sample/gradle/wrapper" "$t/bench/android-sample" "$CASE/tmp"
-  sed -E "s#(^|[ \"'>=(])/tmp/#\1$CASE/tmp/#g" "$root/bin/acceptance-gradle.sh" >"$t/bin/acceptance-gradle.sh"
+  sed -E "s#(^|[ \"'>=(])/tmp/#\1$CASE/tmp/#g" "$root/bin/acceptance-gradle.sh" >"$t/bin/acceptance-gradle.sh"; cp "$root/bin/acceptance-err-trap.sh" "$t/bin/"
   cp "$root/.github/policy/gradle-wrapper-jar-sha256.txt" "$t/.github/policy/"
   cp "$root/bench/gradle-sample/gradle/wrapper/gradle-wrapper.jar" "$t/bench/gradle-sample/gradle/wrapper/"
   printf ':core:compileJava\n:module-a:compileJava\n:module-b:compileJava\n' >"$t/bench/gradle-sample/expected-from-cache.txt"

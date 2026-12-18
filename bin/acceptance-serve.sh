@@ -5,6 +5,7 @@
 # suite container. Used by the Check acceptance wrapper (REQ-CHAIN-006-AC5). The Maven password below is the suite's
 # fixture credential, the one its settings.xml step writes; it protects nothing.
 set -euo pipefail
+source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
 LGROOT=$PWD
 # every request to the cache under test goes through the loopback helper (REQ-SUP-001-AC24)
 lg() { (cd "$LGROOT" && sh bin/loopback-get.sh "$@"); }

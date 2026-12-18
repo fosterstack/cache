@@ -47,7 +47,7 @@ serve() { # NAME [VAR=VALUE...] -> runs `acceptance-serve.sh gradle pq` (env -i 
   local n=$1; shift
   export CASE="$S/$n" FAKE_ID=$ID; local t="$CASE/tree"
   mkdir -p "$t/bin" "$CASE/tls"; : >"$CASE/docker.log"; : >"$CASE/openssl.log"
-  cp "$root/bin/acceptance-serve.sh" "$t/bin/"; echo 'exit 0' >"$t/bin/loopback-get.sh"
+  cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-err-trap.sh" "$t/bin/"; echo 'exit 0' >"$t/bin/loopback-get.sh"
   RC=0
   (cd "$t" && env "$@" IMAGE_REF=$ID PATH="$S/hostbin:$PATH" bash bin/acceptance-serve.sh gradle pq \
     >"$CASE/out" 2>"$CASE/err" </dev/null) || RC=$?
@@ -98,7 +98,7 @@ PY
   rm -rf -- "$S/pq_keep"; mkdir -p "$S/pq_keep/tls"; echo OLDCERT >"$S/pq_keep/tls/cert.pem"; echo OLDKEY >"$S/pq_keep/tls/key.pem"
   # placed before the run, so the case is set up by hand
   export CASE="$S/pq_keep" FAKE_ID=$ID; mkdir -p "$CASE/tree/bin"; : >"$CASE/docker.log"; : >"$CASE/openssl.log"
-  cp "$root/bin/acceptance-serve.sh" "$CASE/tree/bin/"; echo 'exit 0' >"$CASE/tree/bin/loopback-get.sh"
+  cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-err-trap.sh" "$CASE/tree/bin/"; echo 'exit 0' >"$CASE/tree/bin/loopback-get.sh"
   RC=0; (cd "$CASE/tree" && env PQ_TLS_DIR="$CASE/tls" IMAGE_REF=$ID PATH="$S/hostbin:$PATH" bash bin/acceptance-serve.sh gradle pq >/dev/null 2>&1 </dev/null) || RC=$?
   [ "$RC" = 0 ] && [ "$(cat "$CASE/tls/cert.pem")" = OLDCERT ] && [ "$(cat "$CASE/tls/key.pem")" = OLDKEY ] && [ ! -s "$CASE/openssl.log" ] &&
     ok "gradle pq: existing cert.pem and key.pem are not overwritten (openssl not run)" ||
@@ -130,7 +130,7 @@ fi
 
 # stop removes fscache-pq too
 export CASE="$S/stop" FAKE_ID=$ID; mkdir -p "$CASE/tree/bin"; : >"$CASE/docker.log"
-cp "$root/bin/acceptance-serve.sh" "$CASE/tree/bin/"; echo 'exit 0' >"$CASE/tree/bin/loopback-get.sh"
+cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-err-trap.sh" "$CASE/tree/bin/"; echo 'exit 0' >"$CASE/tree/bin/loopback-get.sh"
 RC=0; (cd "$CASE/tree" && env PATH="$S/hostbin:$PATH" bash bin/acceptance-serve.sh gradle stop >/dev/null 2>&1 </dev/null) || RC=$?
 [ "$RC" = 0 ] && grep -q '^docker rm -f .*fscache-pq' "$CASE/docker.log" &&
   ok "gradle stop: removes fscache-pq as well" || bad "gradle stop: removes fscache-pq as well" "exit $RC: $(cat "$CASE/docker.log")"
@@ -162,6 +162,8 @@ echo "BUILD SUCCESSFUL"
 SH
 chmod +x "$S/hostbin/gradlew"
 
+# the shared file the script sources (the error trap), if the script sources one: it is copied into each stand-in tree
+shared=$(sed -nE 's/^(source|\.) +.*[/"]([A-Za-z0-9_.-]+\.sh)"?.*$/\2/p' "$root/bin/acceptance-gradle-pq.sh" | head -1)
 runpq() { # NAME [VAR=VALUE...]
   local n=$1; shift
   export CASE="$S/$n"; local t="$CASE/tree" j="$CASE/jdk"
@@ -170,6 +172,7 @@ runpq() { # NAME [VAR=VALUE...]
   sed -E "s#(^|[ \"'>=(])/tmp/#\1$CASE/tmp/#g" "$root/bin/acceptance-gradle-pq.sh" >"$t/bin/acceptance-gradle-pq.sh"; : >"$t/bin/acceptance-gradle-statusz.java"
   printf ':core:compileJava\n:module-a:compileJava\n:module-c:test\n' >"$t/bench/gradle-sample/expected-from-cache.txt"
   cp "$S/hostbin/gradlew" "$t/bench/gradle-sample/gradlew"
+  if [ -n "$shared" ] && [ -f "$root/bin/$shared" ]; then cp "$root/bin/$shared" "$t/bin/$shared"; fi
   echo CACERTS-FAKE >"$j/lib/security/cacerts"; echo PEM-FAKE >"$CASE/tls/cert.pem"
   cat >"$j/bin/keytool" <<'SH'
 #!/usr/bin/env bash
@@ -306,4 +309,44 @@ echo 'earlier=1' >"$S/pq_append/gh-out"
 [ "$(cat "$S/pq_append/gh-out")" = 'earlier=1
 results=[{"ac":"REQ-TLS-002-AC7","result":"pass"}]' ] && ok "pq script: the results line is appended to GITHUB_OUTPUT" ||
   bad "pq script: the results line is appended to GITHUB_OUTPUT" "$(cat "$S/pq_append/gh-out")"
+
+############################ a read-only cacerts, a keytool failure that shows, the trap ############################
+# a keytool that, like the real one, cannot save a keystore its user may not write: it looks at the mode bits, because
+# root passes -w on anything. FAIL_KEYTOOL=silent exits 1 with no message; FAIL_KEYTOOL=loud prints an error on stdout and exits 1.
+strict_keytool() { # SAMPLE_DIR: the case's jdk is two levels up from the tree's bench/gradle-sample
+  local j="$1/../../../jdk"
+  cat >"$j/bin/keytool" <<'SH'
+#!/usr/bin/env bash
+ks=""; prev=""; for a in "$@"; do [ "$prev" = -keystore ] && ks=$a; prev=$a; done
+echo "keytool|$*|ks=$ks|content=$(head -c 12 "$ks" 2>/dev/null)" >>"$CASE/calls"
+[ "${FAIL_KEYTOOL:-}" = silent ] && exit 1
+if [ "${FAIL_KEYTOOL:-}" = loud ]; then echo "keytool error: java.io.IOException: boom for the test"; exit 1; fi
+if [ -n "$ks" ] && [ -e "$ks" ] && [ "$(( 8#$(stat -c %a "$ks") & 128 ))" = 0 ]; then
+  echo "keytool error: java.io.FileNotFoundException: $ks (Permission denied)"; exit 1
+fi
+SH
+  chmod +x "$j/bin/keytool"
+}
+readonly_cacerts() { strict_keytool "$1"; chmod 0444 "$1/../../../jdk/lib/security/cacerts"; }
+
+PRE=readonly_cacerts runpq pq_ro
+[ "$RC" = 0 ] && [ -s "$S/pq_ro/gh-out" ] &&
+  ok "pq script: a read-only (0444) cacerts still gives a trust store keytool can write, the run exits 0" ||
+  bad "pq script: a read-only (0444) cacerts still gives a trust store keytool can write, the run exits 0" "exit $RC: $(errs pq_ro | tail -3 | tr '\n' ' ')"
+
+PRE=strict_keytool runpq pq_loud FAIL_KEYTOOL=loud
+[ "$RC" != 0 ] && errs pq_loud | grep -q 'keytool error: java.io.IOException: boom for the test' &&
+  ok "pq script: a keytool error line on stdout reaches the output (stdout and stderr together)" ||
+  bad "pq script: a keytool error line on stdout reaches the output (stdout and stderr together)" "exit $RC: $(errs pq_loud | tail -3 | tr '\n' ' ')"
+
+PRE=strict_keytool runpq pq_trap FAIL_KEYTOOL=silent
+kline=$(grep -n 'bin/keytool' "$root/bin/acceptance-gradle-pq.sh" | head -1 | cut -d: -f1)
+if [ -z "$shared" ]; then
+  bad "pq script: a silently failing command is named on stderr by an ::error:: line" "the script sources no shared trap file yet (no source or . line), the fix does not exist"
+else
+  ln=$(grep '^::error::' "$S/pq_trap/err" | grep 'acceptance-gradle-pq\.sh' | grep -E "(^|[^0-9])$kline([^0-9]|\$)" | grep 'keytool' | head -1 || true)
+  [ "$RC" != 0 ] && [ -n "$ln" ] &&
+    ok "pq script: a silent keytool failure gives an ::error:: line with the script name, line $kline and the command text" ||
+    bad "pq script: a silent keytool failure gives an ::error:: line with the script name, line $kline and the command text" "exit $RC: $(cat "$S/pq_trap/err" | tail -3 | tr '\n' '|')"
+fi
 exit $((fails > 0))

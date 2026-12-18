@@ -3,11 +3,13 @@
 # on https://localhost:18097 with post-quantum key exchange only, certificate $PQ_TLS_DIR/cert.pem (bin/acceptance-serve.sh gradle pq).
 # A Gradle build on the runner's Java 25 (JAVA_HOME) uses it as its remote cache; the build, /statusz and the refusal are checked.
 set -euo pipefail
+source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
 url=https://localhost:18097
 store=$(mktemp -d)/trust.p12
 trap 'rm -rf "$(dirname "$store")"' EXIT
-cp "$JAVA_HOME/lib/security/cacerts" "$store"
-"$JAVA_HOME/bin/keytool" -importcert -noprompt -alias fscache-pq -file "$PQ_TLS_DIR/cert.pem" -keystore "$store" -storepass changeit > /dev/null
+# the runner's cacerts is read-only: cp would keep that mode and keytool could not save the store
+install -m 600 "$JAVA_HOME/lib/security/cacerts" "$store"
+"$JAVA_HOME/bin/keytool" -importcert -noprompt -alias fscache-pq -file "$PQ_TLS_DIR/cert.pem" -keystore "$store" -storepass changeit
 export JAVA_TOOL_OPTIONS="-Djavax.net.ssl.trustStore=$store -Djavax.net.ssl.trustStorePassword=changeit"
 
 build() {
