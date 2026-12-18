@@ -27,12 +27,23 @@ buildCache {
 }
 ```
 
+Set `FSCACHE_PASSWORD` wherever the build starts: your shell, your CI job, or Android Studio. If it is missing, the
+build still succeeds, but without the cache.
+
 This is the same block as in [Gradle setup](gradle.md), which explains each line, how to try the cache without
 HTTPS, and how to let only CI write to it.
 
 ## 2. Check that it is used
 
-Build, clean, then build again. On the second build, tasks served by the cache say `FROM-CACHE`:
+Build, clean, then build again:
+
+```sh
+./gradlew assembleDebug
+./gradlew clean
+./gradlew assembleDebug
+```
+
+On the second build, tasks served by the cache say `FROM-CACHE`:
 
 ```text
 > Task :app:compileDebugKotlin FROM-CACHE
