@@ -23,10 +23,11 @@ bench/gradle-sample/gradlew -p "$sample" "$task" --build-cache -PcacheUrl=http:/
 
 # REQ-GRADLE-001-AC2 (cold half): every expected task's OWN cache
 # entry is on the server — verified key by key with HEAD (which does
-# not perturb the hit/miss counters) — and the empty cache served
-# nothing but what the same build stored: a task whose inputs are
-# the same in two modules (Android's javaPreCompileDebug) is taken
-# FROM-CACHE once the first module stored it.
+# not perturb the hit/miss counters) — and nothing was served from
+# an empty cache. The Android sample's cold build (REQ-ANDROID-001-AC2)
+# may take a task FROM-CACHE that an earlier module of the same build
+# stored (its javaPreCompileDebug has the same inputs in every module):
+# its hits must equal those FROM-CACHE lines.
 check_cold_keys() (
 : > /tmp/task-keys.txt
 while read -r task; do
@@ -44,9 +45,10 @@ while read -r task; do
 done < "$sample/expected-from-cache.txt"
 curl -s localhost:18095/metrics > /tmp/metrics-cold.txt
 hits=$(awk '/^fscache_cache_hits_total/ {print $2}' /tmp/metrics-cold.txt)
-reused=$(grep -c '^> Task .* FROM-CACHE$' /tmp/cold.log || true)
+reused=0
+[ "$sample" = bench/gradle-sample ] || reused=$(grep -c '^> Task .* FROM-CACHE$' /tmp/cold.log || true)
 [ "${hits:-0}" -eq "$reused" ] || {
-  echo "::error::cold build had ${hits:-0} hits against an empty cache but took ${reused} tasks from it" >&2
+  echo "::error::cold build had ${hits:-0} hits against an empty cache; ${reused} allowed" >&2
   exit 1
 }
 )
@@ -55,14 +57,16 @@ reused=$(grep -c '^> Task .* FROM-CACHE$' /tmp/cold.log || true)
 # build's restored bytes can be proven identical, not assumed.
 record_cold_outputs() (
 cd "$sample"
-compiled_classes | xargs -0 sha256sum > /tmp/cold-outputs.sha256
+compiled_classes > /tmp/cold-classes
+[ -s /tmp/cold-classes ] || { echo "::error::the cold build left no compiled class to compare" >&2; exit 1; }
+xargs -0 sha256sum < /tmp/cold-classes > /tmp/cold-outputs.sha256
 wc -l < /tmp/cold-outputs.sha256
 )
 
-# what javac and kotlinc wrote, sorted
+# what javac and kotlinc wrote, sorted; built_in_kotlinc is the Android Gradle Plugin's own Kotlin compile
 compiled_classes() {
-find . \( -path '*/build/classes/*' -o -path '*/build/intermediates/javac/*' -o -path '*/build/tmp/kotlin-classes/*' \) \
-  -type f -print0 | sort -z
+find . \( -path '*/build/classes/*' -o -path '*/build/intermediates/javac/*' -o -path '*/build/tmp/kotlin-classes/*' \
+  -o -path '*/build/intermediates/built_in_kotlinc/*' \) -type f -print0 | sort -z
 }
 
 clear_build_dirs() (
@@ -99,8 +103,10 @@ fi
 check_warm_server_counters() (
 expected=$(wc -l < "$sample/expected-from-cache.txt" | tr -d ' ')
 cold_puts=$(awk '/^fscache_http_requests_total\{method="PUT",status="201"\}/ {print $2}' /tmp/metrics-cold.txt)
+cold_hits=$(awk '/^fscache_cache_hits_total/ {print $2}' /tmp/metrics-cold.txt)
 curl -s localhost:18095/metrics > /tmp/metrics-warm.txt
-hits=$(awk '/^fscache_cache_hits_total/ {print $2}' /tmp/metrics-warm.txt)
+# the counter is cumulative: the warm build's own hits are what it added
+hits=$(( $(awk '/^fscache_cache_hits_total/ {print $2}' /tmp/metrics-warm.txt) - ${cold_hits:-0} ))
 warm_puts=$(awk '/^fscache_http_requests_total\{method="PUT",status="201"\}/ {print $2}' /tmp/metrics-warm.txt)
 echo "warm: hits=${hits:-0} (>= ${expected} required);" \
   "PUTs cold=${cold_puts:-0} warm-cumulative=${warm_puts:-0} (must be equal)"

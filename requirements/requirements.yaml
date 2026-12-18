@@ -1534,7 +1534,7 @@ requirements:
       Plugin and a pinned Gradle wrapper), configured as docs/android.md shows,
       shall populate the cache on a cold build and restore its cacheable tasks
       FROM-CACHE on a from-scratch second build, against the promoted candidate.
-    source: [docs/android.md, bench/android-sample, bin/acceptance-android.sh]
+    source: [docs/android.md, bench/android-sample, bin/acceptance-gradle.sh (SAMPLE=bench/android-sample, TASK=assembleDebug)]
     tier: community
     introduced: v0.5.5
     origin: the v0.5.5 plan for Android builds

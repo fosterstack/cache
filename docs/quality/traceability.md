@@ -615,7 +615,7 @@ A real multi-module Gradle build configured per docs/gradle.md, with its local b
 
 A real multi-module Android project (Kotlin DSL, a pinned Android Gradle Plugin and a pinned Gradle wrapper), configured as docs/android.md shows, shall populate the cache on a cold build and restore its cacheable tasks FROM-CACHE on a from-scratch second build, against the promoted candidate.
 
-*Introduced v0.5.5 · tier community · confidence documented · source: docs/android.md; bench/android-sample; bin/acceptance-android.sh*
+*Introduced v0.5.5 · tier community · confidence documented · source: docs/android.md; bench/android-sample; bin/acceptance-gradle.sh (SAMPLE=bench/android-sample; TASK=assembleDebug)*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
