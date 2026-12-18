@@ -1673,13 +1673,13 @@ requirements:
     title: Continuous scan gate and toolchain freshness
     statement: >
       A newly disclosed vulnerability shall be caught before release, not on
-      tag day: the full scanner set shall run as a required check on every
-      pull request, every push to main, every tag and nightly on main; scanner installers
+      tag day: every push that builds a candidate shall scan it with Grype and
+      OSV-Scanner, blocking at any severity; scanner installers
       shall be pinned by checksum so a scanner that cannot run fails the
-      pipeline rather than passing silently; main's latest candidate shall be
-      rescanned daily; and the Go toolchain shall be kept on its latest patch
+      pipeline rather than passing silently; the published images of the latest
+      release shall be scanned again daily (REQ-SCAN-001); and the Go toolchain shall be kept on its latest patch
       by an automated bump.
-    source: [.github/workflows/scan.yml, bin/inspector-gate.py, bin/inspector-validate.py, .github/policy/required-checks.json, .github/workflows/main-candidate-rescan.yml, .github/workflows/wolfi-refresh.yml, bin/rescan-statement.py]
+    source: [.github/workflows/ci.yml, bin/install-scanner.sh, bin/inspector-gate.py, bin/inspector-validate.py, .github/policy/required-checks.json, .github/workflows/wolfi-refresh.yml, bin/rescan-statement.py]
     tier: community
     introduced: v0.2.1
     origin: audit-2026-09-15; v0.2.0 release-pipeline scan failure
@@ -1689,12 +1689,6 @@ requirements:
         given: any push that builds a candidate (every branch but main)
         when: the candidate job of CI scans the candidate's images
         then: "The candidate job runs Grype and OSV-Scanner, and no cloud sign-in. Both scan all four image children; Grype also scans every archive, and OSV-Scanner the Go modules. Each scanner reports its package count; zero packages fails. Both block at any severity, and a scanner that cannot run fails the scan. The published VEX document is the only exception for both: Grype applies it natively, and the job applies it to OSV-Scanner's findings with bin/check-osv-vex.py, since OSV-Scanner does not read VEX. Go modules are also scanned by govulncheck."
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-004-AC5
-        given: "the published releases"
-        when: "the daily rescan enumerates what to scan"
-        then: "it enumerates exactly the current release (the latest published, non-draft, non-prerelease release by semantic version) and no superseded one; a release that stops being current is no longer scanned; the issues of superseded releases are not reopened or created"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-REL-004-AC6
@@ -1721,12 +1715,6 @@ requirements:
         when: "the candidate job reaches the step before the push"
         then: "that step runs bin/check-fips.sh, unchanged, on the run's own images (--images out, and a digest list made from out/production.digest and out/fips.digest), with the tools already on the runner and no new action or download, so the -fips image's refusal of a TLS 1.2 handshake without the Extended Master Secret (REQ-CHAIN-006-AC19) is proven on every push; the step has no `if` and no `continue-on-error`, it comes after both scanners and before the push to the private package, and when it fails the candidate job fails, so `candidate` is red and nothing is pushed"
         verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-REL-004-AC12
-        given: ".github/workflows/main-candidate-rescan.yml"
-        when: "the permissions of its jobs are read"
-        then: "no job and no top level of it grants any `actions:` permission, read or write (no job it calls, release.yml and promote.yml included, asks for one)"
-        verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REL-004-AC13
         given: "ci.yml's candidate job"
@@ -1819,11 +1807,8 @@ requirements:
   - id: REQ-DEP-005
     title: No workflow runs on the merge queue's event
     statement: >
-      No workflow of this repository shall take the merge_group event: a pull request is merged on its own head, with the checks the pull request ran, and
-      the slow checks moved out of main's required list on Nov 12 2026 run with the full suite at promotion, not per pull request. The earlier
-      rule (every required check also runs in the merge queue) was kept by checks this change deleted: nothing checks the merge queue's behaviour per
-      pull request, and the part that is a property of the workflow files is checked by the full suite at promotion once that change lands.
-    source: [.github/workflows/ci.yml, .github/workflows/scan.yml, .github/policy/required-checks.json]
+      No workflow of this repository shall take the merge_group event: a pull request is merged on its own head, with the checks the pull request ran.
+    source: [.github/workflows/ci.yml, .github/policy/required-checks.json]
     tier: community
     introduced: v0.3.0
     origin: 'owner RATIFIED Oct 22 2026, ops/docs/ratify/2026-10-22-merge-queue-checks.md (the rule this text replaces; its landing-marker exception went with it); the full suite moves to promotion by owner RATIFIED Nov 10 2026, ops/docs/ratify/2026-11-10-full-suite-at-promotion.md rules 1-2; the owner trimmed main''s required checks by hand on Nov 12 2026 (ops handoff brief ratify-2026-11-12-cache-required-checks-trimmed-by-hand.md)'
@@ -1832,13 +1817,7 @@ requirements:
       - id: REQ-DEP-005-AC1
         given: any workflow file in .github/workflows
         when: its triggers are read
-        then: "none names the merge_group event, so no check runs on a merge queue's commit; the supply-chain wiring test fails on one (\"there is no merge queue\"). Nothing checks this per pull request; the full suite at promotion runs that test once the change of the Nov 10 ruling lands"
-        verification: { method: ci-workflow, release_blocking: false }
-        status: approved
-      - id: REQ-DEP-005-AC2
-        given: a check that reads the pull request (dependency review)
-        when: it runs
-        then: "it reads the pull request's own base and head commits and fails, never passes, when either is empty or the difference cannot be read; no step reads a queue commit, because no merge_group event reaches it. Nothing checks the queue half per pull request"
+        then: "none names the merge_group event, so no check runs on a merge queue's commit; no test checks this"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
 
@@ -2010,6 +1989,8 @@ requirements:
     introduced: v0.3.0
     origin: the owner's ruling on pull-request checks (Nov 17 2026, "only keep the ones that actually have meaning for CI")
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "Replaced: a pull request now runs the CI workflow, whose jobs are ci (amd64), ci (arm64) and candidate (CodeQL runs in ci); the separate scan and CodeQL workflows this described are gone."
     acceptance_criteria:
       - id: REQ-REL-016-AC2
         given: the workflows under .github/workflows on main
@@ -2032,6 +2013,8 @@ requirements:
     introduced: v0.3.0
     origin: the owner's ruling on pull-request checks (Nov 17 2026, "only keep the ones that actually have meaning for CI")
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "Replaced: a pull request now runs the CI workflow, whose jobs are ci (amd64), ci (arm64) and candidate (CodeQL runs in ci); the separate scan and CodeQL workflows this described are gone."
     acceptance_criteria:
       - id: REQ-REL-014-AC2
         given: the list .github/policy/required-checks.json on chain-v030
@@ -2041,32 +2024,32 @@ requirements:
         status: approved
 
   - id: REQ-SCAN-001
-    title: The four-scanner panel on the daily rescan
+    title: Five scanners in the daily scan
     statement: >
-      The daily main-candidate rescan shall use four scanners: Grype, Docker Scout and Amazon Inspector on all four images, and Google Artifact Analysis on the two variants on linux/amd64 only; Trivy and Snyk shall not be run by it.
-    source: [.github/workflows/main-candidate-rescan.yml]
+      Once a day, the published images of our latest release shall be scanned again by five scanners: Grype, OSV-Scanner, Docker Scout and Amazon Inspector on all four images, and Google Artifact Analysis on the two linux/amd64 images. The code that runs this scan is kept in a private repository; https://fosterstack.com/cve-audit/ describes how it works.
+    source: [https://fosterstack.com/cve-audit/]
     tier: community
     introduced: v0.3.0
     origin: scanner-panel design item 1 of Oct 2 2026
-    confidence: implementation-only
+    confidence: documented
     acceptance_criteria:
       - id: REQ-SCAN-001-AC1
-        given: "the daily main-candidate rescan"
+        given: "the daily scan"
         when: "it runs"
-        then: "Grype, Docker Scout and Amazon Inspector each scan all four images (production and fips, each on linux/amd64 and linux/arm64); the set is fixed in the workflow, not computed at build time"
-        verification: { method: ci-workflow, release_blocking: false }
+        then: "Grype, OSV-Scanner, Docker Scout and Amazon Inspector each scan all four images of the latest release (production and fips, each on linux/amd64 and linux/arm64), pulled by digest"
+        verification: { method: inspection, release_blocking: false }
         status: approved
       - id: REQ-SCAN-001-AC2
-        given: "the daily main-candidate rescan"
+        given: "the daily scan"
         when: "it runs"
-        then: "Google Artifact Analysis scans the two variants (production and fips) on linux/amd64 only, never arm64"
-        verification: { method: ci-workflow, release_blocking: false }
+        then: "Google Artifact Analysis scans the two linux/amd64 images (production and fips) only, never arm64"
+        verification: { method: inspection, release_blocking: false }
         status: approved
       - id: REQ-SCAN-001-AC3
-        given: "the daily main-candidate rescan"
+        given: "the daily scan"
         when: "it runs"
-        then: "Trivy and Snyk are not run by its scanner panel"
-        verification: { method: ci-workflow, release_blocking: false }
+        then: "it runs these five scanners and no other"
+        verification: { method: inspection, release_blocking: false }
         status: approved
 
   - id: REQ-SCAN-002
@@ -2078,6 +2061,8 @@ requirements:
     introduced: v0.3.0
     origin: scanner-panel decision of Oct 2 2026
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "The daily scan moved to a private repository, so this repository no longer shows it; https://fosterstack.com/cve-audit/ describes how it works today."
     acceptance_criteria:
       - id: REQ-SCAN-002-AC1
         given: "the rescan's Google job"
@@ -2095,6 +2080,8 @@ requirements:
     introduced: v0.3.0
     origin: scanner-panel decision of Oct 2 2026
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "The daily scan moved to a private repository, so this repository no longer shows it; https://fosterstack.com/cve-audit/ describes how it works today."
     acceptance_criteria:
       - id: REQ-SCAN-004-AC1
         given: "the four panel scanners"
@@ -2111,6 +2098,8 @@ requirements:
     introduced: v0.3.0
     origin: scanner-panel decision of Oct 2 2026
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "The daily scan moved to a private repository, so this repository no longer shows it; https://fosterstack.com/cve-audit/ describes how it works today."
     acceptance_criteria:
       - id: REQ-SCAN-007-AC1
         given: "the scanner profiles file"
@@ -2135,7 +2124,7 @@ requirements:
     origin: scanner-panel design item 8 of Oct 2 2026
     confidence: implementation-only
     deprecated: true
-    deprecated_reason: "The daily panel's judging left cache on Dec 7 2026 with the old auditor; the rule lives on as README R1-R10 of cache-internal, which judges it."
+    deprecated_reason: "The daily scan moved to a private repository, so this repository no longer shows it; https://fosterstack.com/cve-audit/ describes how it works today."
     acceptance_criteria:
       - id: REQ-SCAN-008-AC1
         given: "a unique finding that matches a recorded behavior in that scanner's profile"
@@ -2209,6 +2198,8 @@ requirements:
     introduced: v0.3.0
     origin: scanner-panel decision of Oct 2 2026
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "The daily scan moved to a private repository, so this repository no longer shows it; https://fosterstack.com/cve-audit/ describes how it works today."
     acceptance_criteria:
       - id: REQ-SCAN-009-AC1
         given: "a unique finding judged false with evidence from the image"
@@ -2281,7 +2272,7 @@ requirements:
     origin: scanner-panel decision of Oct 2 2026
     confidence: implementation-only
     deprecated: true
-    deprecated_reason: "The daily panel's debate scoring left cache on Dec 7 2026 with the old auditor; the rule lives on in cache-internal's README, which judges it."
+    deprecated_reason: "The daily scan moved to a private repository, so this repository no longer shows it; https://fosterstack.com/cve-audit/ describes how it works today."
     acceptance_criteria:
       - id: REQ-SCAN-013-AC1
         given: "a debate"
@@ -2320,7 +2311,7 @@ requirements:
     origin: scanner-panel decision of Oct 2 2026
     confidence: implementation-only
     deprecated: true
-    deprecated_reason: "The daily panel's primary seat left cache on Dec 7 2026 with the old auditor; the rule lives on in cache-internal's README, which judges it."
+    deprecated_reason: "The daily scan moved to a private repository, so this repository no longer shows it; https://fosterstack.com/cve-audit/ describes how it works today."
     acceptance_criteria:
       - id: REQ-SCAN-014-AC1
         given: "the two vendors' scores"
@@ -2423,8 +2414,8 @@ requirements:
   - id: REQ-PROMOTE-001
     title: Promotion of the develop candidate to a release branch
     statement: >
-      A promotion shall take the candidate container built on develop, test it without rebuilding it, cut the release branch from the commit that candidate was built from, and have the personas test that same candidate; when a bugfix gives the release branch a new candidate, it shall test that candidate with the personas, and at the release to main it shall run the acceptance tests and the tracked suites on that candidate once its personas are green, and once every gate has passed it shall delete the CI tags and candidate packages, except those of the latest commit of develop and of each release and hotfix branch and of every Promote run still going; no step of the promotion builds anything or runs a performance test.
-    source: [.github/workflows/promote.yml]
+      A promotion shall take the candidate images CI built for one commit, test them without rebuilding them, and have the personas test that same candidate. Started on develop (minor or major), it cuts the release branch release/vX.Y at that commit and opens a pull request that moves develop's VERSION to the next version. Started on a release branch (bugfix), it tests the candidate of that branch's latest commit after a bugfix. Every run then opens the pull request from the release branch into main, unless one is open, and deletes the CI tags and candidate packages of every commit except the latest commit of develop and of each release and hotfix branch, and the commit of every Promote run still going. No step of the promotion builds anything or runs a performance test.
+    source: [.github/workflows/promote.yml, bin/promote-plan.sh]
     tier: community
     introduced: v0.4.0
     origin: owner's v0.4 plan (Dec 3 and Dec 4 2026)
@@ -2433,43 +2424,43 @@ requirements:
       - id: REQ-PROMOTE-001-AC1
         given: "the file .github/workflows/promote.yml"
         when: "its triggers are read"
-        then: "the only trigger is workflow_dispatch, with one required choice input named start whose options are exactly minor, major, personas and main (minor or major: develop to release; personas: the personas again after a bugfix; main: release to main), described in the file's header; there is no workflow_run, schedule, push or pull_request trigger; bin/promote-plan.sh fails a minor or major start whose ref is not develop, a personas or main start whose ref is not a release/ branch, and any other value of start"
+        then: "the only trigger is workflow_dispatch, with one required choice input named start whose options are exactly minor, major and bugfix (minor or major: on develop, cut release/vX.Y and bump develop's VERSION; bugfix: on a release branch, test the candidate of its latest commit), described in the input; there is no workflow_run, schedule, push or pull_request trigger; bin/promote-plan.sh fails a minor or major start whose ref is not develop, a bugfix start whose ref is not a release/ branch, and any other value of start"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC3
-        given: "a start of minor, major or main"
+        given: "a start of minor, major or bugfix"
         when: "the acceptance steps of the promote job run"
-        then: "the job is on one chip only, the runner ubuntu-24.04 (amd64), with no matrix and the two job outputs candidate and digest, which the personas job reads, and the arm64 image is started by none of its steps; after the checkout and bin/promote-plan.sh it copies each of the two candidates by skopeo from the digest the script found (never from the tag, which can move), with all its architectures, into its own OCI layout directory (production and fips), writing the digests file that names their digests as image-production and image-fips, which is what bin/check-bind.py requires, and running the five suites of bin/check-acceptance.sh (gradle, maven, egress, k8s, android) on them, in turn, in one step; they do not run on a personas start; no step builds the image or runs a performance test"
+        then: "the job runs on one runner, ubuntu-24.04 (amd64), with no matrix; after the checkout of the commit the run was started on, bin/promote-plan.sh names the candidate by the one CI tag X.Y.Z-g<hash> on that commit (and fails when there is not exactly one, or when either candidate is not in the registry) and reads both candidates' digests from the registry; the job copies each of the two candidates with crane from that digest (never from the tag, which can move) into its own OCI layout directory (production and fips), writes the digests file that names their digests as image-production and image-fips, and runs the five suites of bin/check-acceptance.sh (gradle, maven, egress, k8s, android) on them, in turn, in one step; no step builds the image or runs a performance test"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC4
-        given: "every acceptance step and the tracked suites passed"
-        when: "the promote job runs on a start of minor or major"
-        then: "its cut steps run only on those starts, after the acceptance steps and the tracked suites and before the personas job; they create the branch release/vX.Y at the promoted commit (the commit the candidate was built from, not develop's head now), and fails when that branch exists at any other commit (a rerun after a partial failure finds it at the promoted commit and goes on); it then opens one pull request into develop, from a feature/ branch, whose one commit changes VERSION to the next minor (start minor: x.y+1.0) or the next major (start major: x+1.0.0), made through the GitHub API so GitHub signs it, with a title and a body of at most 10 lines (a rerun that finds the feature/ branch or the pull request already there does not fail and creates no second one; a rerun after that pull request has merged, when develop's VERSION already holds the next version, stops at the bump with success and creates and changes nothing); it merges nothing and turns on no auto-merge; the branch, the commit and the pull request are made with the token of the GitHub App this repository already uses for its own automated pull requests (minted by actions/create-github-app-token pinned to a commit, with contents write and pull requests write only), never the workflow's own token, so that the pull request's head starts the required checks"
+        given: "a start of minor or major whose acceptance steps passed"
+        when: "the cut steps of the promote job run"
+        then: "they run only on those starts, after the acceptance steps and before the personas job; they create the branch release/vX.Y at the commit the run was started on (the commit the candidate was built from), and fail when that branch exists at any other commit (a rerun after a partial failure finds it at that commit and goes on); they then open one pull request into develop, from the branch feature/version-<next>, whose commit changes VERSION to the next minor (start minor: x.y+1.0) or the next major (start major: x+1.0.0), made through the GitHub API (a rerun that finds the branch or the pull request already there creates no second one; when develop's VERSION already holds the next version, the step stops with success and creates and changes nothing); they merge nothing and turn on no auto-merge; the branch, the commit and the pull request are made with a GitHub App token (minted by actions/create-github-app-token pinned to a commit, with contents write and pull requests write only), never the workflow's own token, so that the pull request's head starts the required checks"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC6
-        given: "a start of minor or major whose cut steps passed, or a start of personas"
-        when: "the persona steps of the personas job run"
-        then: "they run only when the repository variable PERSONA_UAT_ENABLED is exactly true, in the environment persona-uat, in the job personas that needs the job promote, on ubuntu-24.04 (the one chip they run on), on every start but main; they copy the candidate from the private registry with skopeo, from the digest bin/promote-plan.sh found in the job promote and handed over as its output (never from the tag), into a registry:2 service pinned by digest on the runner's loopback, so the bytes it tests are the planned ones, and runs bin/persona-uat.py against it with the model secrets and the runner's Android SDK, as REQ-UAT-001 says, passing no token budget; they use no crane, rebuild nothing, and upload only the encrypted reports; they use the commit the run was started on and its CI candidate"
+        given: "a start of minor, major or bugfix whose promote job passed"
+        when: "the personas job runs"
+        then: "it runs in the environment persona-uat, needs the job promote, and runs on ubuntu-24.04; it copies the candidate with crane from the digest bin/promote-plan.sh found in the job promote and handed over as its output (never from the tag) into a registry:3 service pinned by digest on the runner's loopback, so the bytes it tests are the planned ones; it installs the provider SDK from bin/persona-uat-requirements.txt by hash and runs bin/persona-uat.py against the candidate with the model secrets and the runner's Android SDK, as REQ-UAT-001 says, passing no token budget; it runs the container-debugging commands of the README and docs/docker-deploy.md against the candidate, with Docker and with a kind cluster; it rebuilds nothing and uploads only the encrypted reports"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC7
         given: "the file .github/workflows/promote.yml"
         when: "every job and step is read"
-        then: "the workflow has two jobs, promote then personas, both on ubuntu-24.04, with one comment line saying why they are two (their environments differ) and no arm64 image started by either; the workflow's own permissions are contents read only and each job states its own, the promote job holds id-token write and the personas job contents read, packages read and id-token write, the Go the suites need comes from the runner by one actions/setup-go step with go-version-file go.mod (no check-latest, go-version or other key), no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and the concurrency group is named for the branch the run was started on and never cancels a running run"
+        then: "the workflow has three jobs, promote, personas (needs promote) and finish (needs promote and personas), all on ubuntu-24.04, with one comment line saying why they are three (their environments differ: promote and finish run in agent, personas in persona-uat); the workflow's own permissions are contents read only and each job states its own: promote contents read and packages read, personas contents read, packages read and id-token write, finish actions read, contents write and packages write; no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and the concurrency group is named for the branch the run was started on and never cancels a running run"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC8
-        given: "a start of main, run on a release branch whose personas are green"
+        given: "a start of bugfix, run on a release branch"
         when: "the jobs run"
-        then: "the promote job's acceptance steps and tracked suites run (REQ-PROMOTE-001-AC3) on the candidate of that release branch's commit, its cut steps do not run, and the personas job does not run; a start of personas runs no acceptance (a start of minor or major ran it before the cut)"
+        then: "the promote job's acceptance steps (REQ-PROMOTE-001-AC3) run on the candidate of that release branch's latest commit, its cut steps do not run, and the personas job and then the finish job run"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC9
-        given: "a start of main whose acceptance steps and tracked suites passed"
-        when: "the cleanup step of the promote job runs"
-        then: "it deletes every git tag of the form X.Y.Z-g<hash> (no v) whose commit is not the latest commit of develop, of a release/ branch or of a hotfix/ branch, nor the commit of a Promote run that has not completed (the run's head commit, which is the one that run promotes, not the head of the CI run behind it), whether or not the tag is behind the promoted commit (feature branches' tags go too), and deletes the candidate package versions in ghcr.io/fosterstack/cache-candidates whose tags are all such deleted tags or their -fips forms, together with the untagged per-platform versions that those versions' image indexes name and no kept index names (a platform version two commits share stays), chosen from the package's own list, so that a rerun after a failed package delete, with the tags already gone, deletes what is left; it leaves the owner's v tags and the tags of the kept commits with their candidates, and a version that carries any other tag; it needs no checkout of its own; it runs on no other start and after the steps before it passed; a rerun with nothing left to delete passes; it is a step of the promote job (no job or workflow of its own), whose permissions are actions read, contents write, packages write and id-token write"
+        given: "a start of minor, major or bugfix whose promote and personas jobs passed"
+        when: "the finish job runs"
+        then: "it opens the pull request from the release branch into main, with a GitHub App token that has pull requests write only, unless one is already open; then its cleanup step deletes every git tag of the form X.Y.Z-g<hash> (no v) whose commit is not the latest commit of develop, of a release/ branch or of a hotfix/ branch, nor the commit of a Promote run that has not completed (the run's head commit), whether or not the tag is behind the promoted commit (feature branches' tags go too), and deletes the candidate package versions in ghcr.io/fosterstack/cache-candidates whose tags are all such deleted tags or their -fips forms, together with the untagged per-platform versions that those versions' image indexes name and no kept index names (a platform version two commits share stays), chosen from the package's own list, so that a rerun after a failed package delete, with the tags already gone, deletes what is left; it leaves the v tags and the tags of the kept commits with their candidates, and a version that carries any other tag; the job needs no checkout; a rerun with nothing left to delete passes"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
   - id: REQ-UAT-001
@@ -2555,6 +2546,8 @@ requirements:
     introduced: v0.3.0
     origin: v0.3.0 decisions of Oct 9 2026 (Build and Rebuild); snapshot mode (AC12 to AC14) and its callers accepted Oct 9; the AC13 closed-name extension and the strike of the clause that said bind has no snapshot-rapk step accepted Oct 9; the AC7 always-upload clause and the GITHUB_ACTIONS guard sentence confirmed Oct 10
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "Replaced: the release no longer builds in these stages. Release builds the image again and stops unless it matches, bit for bit, the candidate that CI built and Promote tested (REQ-REL-017)."
     notes: >
       Design decisions. (a) The Witness github attestor is dropped because its record embeds the raw OIDC token; a record is trusted only through the
       release key's signature. (b) Each stage is one workflow file with one identity; Build is an apk matrix job over the two native runners plus one
@@ -2692,6 +2685,8 @@ requirements:
     introduced: v0.3.0
     origin: v0.3.0 decisions of Oct 9 2026
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "Replaced: the separate Rebuild stage is gone. Release builds the image again and stops unless it matches, bit for bit, the candidate that CI built and Promote tested (REQ-REL-017)."
     notes: >
       Release publishes Build's bytes and never Rebuild's, so Rebuild's only output is its verdict. The compared items
       follow cache's interface note: per-architecture apk (apk-tool.py digest), local index, modules SBOM, inputs
@@ -2861,6 +2856,8 @@ requirements:
     introduced: v0.3.0
     origin: v0.3.0 decisions of Oct 9 2026 (Check), accepted Oct 9
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "Replaced: the separate Check stage is gone. Promote runs the acceptance suites on the candidate (REQ-PROMOTE-001), and Release scans the image it built with the release scanners (REQ-REL-017)."
     notes: >
       Check is one job with a matrix over the two chips (ubuntu-24.04 and ubuntu-24.04-arm); on each chip it runs its three steps (scanners,
       acceptance, runtime) under bin/witnessed.sh as plain `bash SCRIPT ARGS`, with no timeout wrapper; GitHub's default job time limit bounds a
@@ -2978,8 +2975,8 @@ requirements:
   - id: REQ-CHAIN-008
     title: The release key manifest is published with every release and checked before any release signature
     statement: >
-      Every release shall publish the signed key manifest (release-key-manifest.json and release-key-manifest.sig) as release assets, and Check after a publish shall verify that manifest against the committed offline root public key, with the one verifier of REQ-CHAIN-002-AC2, before they use the release key to verify anything else.
-    source: [bin/release-postverify.py, bin/release-assets.sh, bin/chain-verify.py, .github/policy/release-key-root.pub, docs/verify-key.md, docs/verify-release.md]
+      Every release shall publish the signed key manifest (release-key-manifest.json and release-key-manifest.sig) as release assets, and Publish shall verify that manifest against the committed offline root public key, with the one verifier of REQ-CHAIN-002-AC2, before it uses the release key to verify anything else.
+    source: [.github/workflows/publish.yml, bin/release-verify.sh, bin/release-stage.sh, bin/chain-verify.py, .github/policy/release-key-root.pub, docs/verify-key.md, docs/verify-release.md]
     tier: community
     introduced: v0.3.0
     origin: the signing-key decision of Oct 28 2026 (one offline root key signs one small manifest of the release key and its validity window; the manifest is published with every release and verified before the artifact signature in Rebuild, Check and the customer guide; a new manifest only on rotation or revocation); the first step, and the guide step (AC7 to AC9), Nov 7 2026. Proposed, not yet reviewed.
@@ -3321,7 +3318,7 @@ requirements:
       no longer rebuilds a second time to compare, no longer re-runs scanners, acceptance or runtime checks (CI and Promote ran them on the same
       candidate), and no longer decides an automatic patch from main (the hotfix flow replaces that: v0.4 piece 9, REQ-REL-018).
       Assumptions about the candidate step (v0.4 piece 5, another lane) are in the notes; they are the one place to change when that step differs.
-    source: ["docs/ratify/2026-12-03-cicd-gitflow-v04.md (piece 8, Decided 1, 2)", "docs/ratify/2026-12-04-cicd-v04-workflows.md (Release)", ".github/workflows/release.yml"]
+    source: [.github/workflows/release.yml]
     tier: community
     introduced: v0.4.0
     origin: the owner's v0.4 order, Dec 3 and Dec 4 2026 ("Release on your tag")
@@ -3394,7 +3391,7 @@ requirements:
       A branch hotfix/NAME, made from main, is released without a maintainer's signature once its fix has been proved. The start of that release is the annotated tag vX.Y.Z that a maintainer pushes, unsigned, on the newest commit of hotfix/NAME once the pull request into main has passed its full review and the proof has passed on that commit's candidate. That tag is the release's tag; nothing makes a second one. Its message is the release notes: it says what the patch changes, and a patch that changes only build tooling says so. Release takes the tag in one of two ways. A tag signed by a key that origin/main's allowed_signers lists is the maintainers' signed tag: it is checked as REQ-REL-017 says. Any other tag is accepted only when all hold: it is an annotated tag; its commit is the latest commit of exactly one origin hotfix/* branch; that branch holds origin/main's tip; its X.Y equal the X.Y of main's VERSION and its Z is greater than main's Z; and the VERSION file at its commit equals X.Y.Z. Every other tag that is not signed by such a key stops the run, so a minor or major version reaches production only on the maintainers' signed tag. The first job, verify, holds no key, no secret and no write, and then checks, for both kinds of tag, that every commit since main is signed by an allowed signer, that CI's three check runs passed on the commit, and that the candidate CI built for it is in the private registry. Then the images are built and compared with that candidate, and sign-and-publish (environment sign, the release KMS key) signs and publishes as for a signed tag; it makes, signs and pushes no tag. A tag a failed run left stays; a fix that needs a new commit takes the next patch number. A release that came from a hotfix branch is merged into main, then main into develop and into the release branch that is still open
       (the one whose tip main does not hold yet), as merge commits; a VERSION that both sides changed is taken from the source for main and kept from the target for the others, any
       other conflict turns the run red and merges nothing further. A hotfix whose run failed opens one issue and is started again by a new tag. This replaces the automatic patch release from main.
-    source: ["docs/ratify/2026-12-03-cicd-gitflow-v04.md (piece 9)", "docs/ratify/2026-12-04-cicd-v04-workflows.md (Release: two ways to start, merge)", "docs/ratify/2026-11-29-gitflow-branching.md (rule 4)", ".github/workflows/release.yml"]
+    source: [.github/workflows/release.yml]
     tier: community
     introduced: v0.4.0
     origin: the owner's v0.4 order, Dec 3 and Dec 4 2026 ("Hotfix flow", "no human")
