@@ -703,13 +703,11 @@ Every outside action and every outside download that a workflow or a script uses
 
 ### REQ-REL-006 — Frozen release baselines stay fixed (DEPRECATED)
 
-> **Deprecated:** retired by the owner, 2026-12-19: only the latest release is supported
+> **Deprecated:** Only the latest release is supported.
 
 A frozen release baseline shall be fixed at a named commit, and the freeze check shall compare it with the requirements file as of that commit, never with main's current file; editing the requirements on main shall never turn a frozen baseline red; a frozen baseline shall change only by a release-manager-approved amendment, applied as a new fixed commit.
 
 *Introduced v0.3.0 · tier community · confidence implementation-only · source: tools/requirements/main.go; requirements/releases/; .github/workflows/ci.yml; .github/workflows/release.yml*
-
-> The freeze and verify-freeze commands, their tests and the baselines in requirements/releases/ are gone; the ids of the retired criteria AC1 and AC2 are not reused.
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|

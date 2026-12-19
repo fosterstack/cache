@@ -1766,10 +1766,7 @@ requirements:
     origin: decided Sep 30 2026
     confidence: implementation-only
     deprecated: true
-    deprecated_reason: "retired by the owner, 2026-12-19: only the latest release is supported"
-    notes: >
-      The freeze and verify-freeze commands, their tests and the baselines in requirements/releases/ are gone; the ids
-      of the retired criteria AC1 and AC2 are not reused.
+    deprecated_reason: "Only the latest release is supported."
     acceptance_criteria:
       - id: REQ-REL-006-AC3
         given: a frozen release baseline
