@@ -66,6 +66,9 @@ jobs:
         run: |
           go -C tools/requirements test -covermode=atomic -coverprofile=/tmp/req.out ./...
           bash bin/coverage-gate.sh /tmp/req.out "unit tests, tools/requirements module"
+      - name: every promise in requirements.yaml maps to a test
+        if: matrix.chip == 'amd64'
+        run: go -C tools/requirements run . check
       - name: integration tests (race), with their coverage profile
         run: |
           go test -race -shuffle=on -covermode=atomic -coverprofile=/tmp/integration.out \
