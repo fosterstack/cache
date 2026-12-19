@@ -43,7 +43,7 @@ entrypoint:
   command: /usr/bin/fscache
 # apko sets SSL_CERT_FILE to a CA bundle path unless the config sets it; the image has no CA bundle, so it is empty
 environment:
-  SSL_CERT_FILE: ""
+  SSL_CERT_FILE:
 archs:
   - x86_64
   - aarch64

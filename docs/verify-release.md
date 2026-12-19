@@ -62,6 +62,6 @@ cosign verify-blob --key release.rsa.pub --bundle fips.full.lock.json.bundle fip
 
 To check a file with no network access, add --insecure-ignore-tlog to a cosign verify-blob command. This skips the Rekor entry. The full steps for a disconnected network, with the files to carry across, are in [Verify again inside the gap](offline-install.md#verify-again-inside-the-gap).
 
-Each apk package carries its signature inside it. To check one, run `apk verify --keys-dir <folder> <apk file>` with `release.rsa.pub` alone in that folder; it prints `OK`. The signature covers the package's header, which holds a hash of its files, so `cosign verify-blob` on the whole apk fails. The apk's `.bundle` holds that signature's Rekor entry.
+The release page also carries our apk packages, each signed inside. To check one with the `apk` tool, put `release.rsa.pub` in a folder under that exact name and run `apk verify --keys-dir <folder> <apk file>`, which prints `OK`. The signature covers the package's header, which holds a hash of its files, so `cosign verify-blob` on the whole apk fails.
 
 Witness records are signed with the same key. They are extra evidence, outside these steps.

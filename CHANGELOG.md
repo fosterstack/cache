@@ -26,8 +26,8 @@ Fixes:
   `production-amd64.sbom.json`, `production-arm64.sbom.json`, `fips-amd64.sbom.json` and `fips-arm64.sbom.json`,
   each signed with a `.bundle`. They replace `production.sbom.json` and `fips.sbom.json`, which named the two chip
   images but no package. If a script of yours verifies those two files, change it to the new names.
-- The images set `SSL_CERT_FILE` to a certificate file they do not contain. It is now empty. The images hold no
-  certificate bundle, as before.
+- The images set the variable `SSL_CERT_FILE` to a certificate file they do not contain. The variable is now empty.
+  The images hold no certificate bundle, as before.
 - Docs: [Verify a release](docs/verify-release.md) checks the new SBOMs, says how to check an apk package's
   signature, and says why an apk's digest differs from the file's `sha256sum`.
   [Controls](docs/controls.md) lists the packages from the new SBOMs.
