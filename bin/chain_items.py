@@ -23,7 +23,7 @@ from chain_common import b64d, refuse, strict_json
 PRODUCT = "https://witness.dev/attestations/product/v0.1/file:"
 HERE = os.path.dirname(os.path.abspath(__file__))
 APK_TOOL = os.path.join(HERE, "..", "bin/apk-tool.py")
-# the committed list of the 32 items (the file's name is from the rebuild it served)
+# the committed list of the 34 items (the file's name is from the rebuild it served)
 ITEM_LIST = os.path.join(HERE, "..", ".github", "policy", "rebuild-items.json")
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 ARCHES = {"x86_64": "amd64", "aarch64": "arm64"}            # the apk architecture name -> the image and archive name
@@ -336,7 +336,9 @@ def image_items(images_dir):
         for arch, digest in seen.items():
             items["image-%s-manifest-%s" % (image, arch)] = digest
         items["lock-" + image] = "sha256:" + hashlib.sha256(read_bytes(images_dir, image + ".full.lock.json")).hexdigest()
-        items["sbom-" + image] = "sha256:" + hashlib.sha256(read_bytes(images_dir, image + "-sbom/sbom.json")).hexdigest()
+        for arch in ARCHES.values():
+            sbom = read_bytes(images_dir, "%s-sbom/%s.spdx.json" % (image, arch))
+            items["sbom-%s-%s" % (image, arch)] = "sha256:" + hashlib.sha256(sbom).hexdigest()
     return items
 
 

@@ -599,23 +599,6 @@ def apko_verdict(kind, rc, probe):
         "the seal first" % probe, 1)
 
 
-def pick_sbom(folder):
-    """apko's one SBOM, or the multi-architecture index SBOM when it wrote one per architecture too; anything else is
-    refused."""
-    names = sorted(n for n in os.listdir(folder) if not n.startswith("."))
-    index = folder + "/sbom-index.spdx.json"
-    if len(names) == 1:
-        chosen = folder + "/" + names[0]
-    elif os.path.isfile(index):
-        chosen = index
-    else:
-        chosen = ""
-    if not chosen or not os.path.isfile(chosen):
-        raise Refused("apko wrote %d SBOM files and none is the image index SBOM (sbom-index.spdx.json); "
-                      "cannot choose the one image SBOM" % len(names), 1)
-    return chosen
-
-
 VICTIM_CHARS = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._+-")
 
 
@@ -651,7 +634,6 @@ DECISIONS = {
     "prepare-render": (prepare_render, 2, 2),
     "check-out": (check_out, 2, 2),
     "apko-verdict": (apko_verdict, 3, 3),
-    "pick-sbom": (pick_sbom, 1, 1),
 }
 
 

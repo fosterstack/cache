@@ -53,9 +53,8 @@ for f in release-apks/*/*.apk; do
   stage "$f.bundle" "$short-${f##*/}.bundle"   # the apk's Rekor bundle sits beside it (Oct 29 rule 1)
 done
 for v in production fips; do
-  for kind in "$v.full.lock.json:images/$v.full.lock.json" "$v.sbom.json:images/$v-sbom/sbom.json"; do
-    stage "${kind#*:}" "${kind%%:*}"
-  done
+  stage "images/$v.full.lock.json" "$v.full.lock.json"
+  for a in amd64 arm64; do stage "images/$v-sbom/$a.spdx.json" "$v-$a.sbom.json"; done
 done
 for f in fscache-modules.spdx.json fscache-modules-fips.spdx.json; do stage "apks/ubuntu-24.04/$f" "$f"; done
 only witness-build build-collection.json build-collection.rekor.json digests.json items.json

@@ -5,6 +5,7 @@ adds no features ([more about patch releases](docs/patch-releases.md)).
 
 Each patch release has its own section here, headed by its version number (vX.Y.Z). The same text is that release's
 notes on this repository's GitHub Releases page.
+A release whose notes there link to its README and docs instead has no section here.
 
 For each fix, the section gives:
 
@@ -16,3 +17,21 @@ For each fix, the section gives:
 The section also lists each VEX statement we added or changed. A VEX statement is our published note on whether a
 vulnerability your scanner reports affects our images ([how to use them](docs/using-our-vex.md)). Last, it says that
 nothing else behaves differently from the release before it.
+
+## v0.5.6 <!-- pinned: historical -->
+
+Fixes:
+
+- Each image now has an SBOM (software bill of materials) for each chip that lists every package in it:
+  `production-amd64.sbom.json`, `production-arm64.sbom.json`, `fips-amd64.sbom.json` and `fips-arm64.sbom.json`,
+  each signed with a `.bundle`. They replace `production.sbom.json` and `fips.sbom.json`, which named the two chip
+  images but no package. If a script of yours verifies those two files, change it to the new names.
+- The images set `SSL_CERT_FILE` to a certificate file they do not contain. It is now empty. The images hold no
+  certificate bundle, as before.
+- Docs: [Verify a release](docs/verify-release.md) checks the new SBOMs, says how to check an apk package's
+  signature, and says why an apk's digest differs from the file's `sha256sum`.
+  [Controls](docs/controls.md) lists the packages from the new SBOMs.
+  [Installing on disconnected networks](docs/offline-install.md) says where to get `cosign` and `jq`, and that the
+  health check needs an HTTP client.
+
+No VEX statement was added or changed. Nothing else behaves differently from the release before it.

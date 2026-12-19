@@ -948,7 +948,8 @@ def check_build_record(a):
 # The SBOMs the signed provenance names: their sha256 come from the file --items names, which Sign binds to Build's
 # verified record exactly as Release binds items.json (ITEMS_PRODUCT). A missing, unbound or malformed one is a refusal,
 # never a provenance without them.
-SBOM_ITEMS = ("modules-sbom-fips", "modules-sbom-standard", "sbom-fips", "sbom-production")   # the byproducts' order
+SBOM_ITEMS = ("modules-sbom-fips", "modules-sbom-standard", "sbom-fips-amd64", "sbom-fips-arm64", "sbom-production-amd64",
+              "sbom-production-arm64")   # the byproducts' order
 
 
 def sbom_byproducts(stmt, items_path):
