@@ -166,8 +166,8 @@ apko_verdict build
 "$PY3" -I -B bin/oci-digest.py unpack "$tmp/$variant.tar" "$out/$variant" "$out/$variant.digest" \
   "$out/$variant.manifests" \
   || { echo "assemble-image.sh: the image layout is unusable (see above)" >&2; exit 1; }
-# the chain's table has ONE image SBOM per variant, <variant>-sbom/sbom.json: pick-sbom names it or refuses
-sbomsrc=$("$PY3" -I -B bin/oci-digest.py pick-sbom "$tmp/sbom")
+# one SBOM per chip, the one that lists the image's packages; apko's index SBOM lists none and is not kept
 mkdir -p "$out/$variant-sbom"
-cp "$sbomsrc" "$out/$variant-sbom/sbom.json"
+cp "$tmp/sbom/sbom-x86_64.spdx.json" "$out/$variant-sbom/amd64.spdx.json"
+cp "$tmp/sbom/sbom-aarch64.spdx.json" "$out/$variant-sbom/arm64.spdx.json"
 echo "assembled $variant $version: $(cat "$out/$variant.digest")"
