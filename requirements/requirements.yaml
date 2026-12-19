@@ -1765,19 +1765,12 @@ requirements:
     introduced: v0.3.0
     origin: decided Sep 30 2026
     confidence: implementation-only
+    deprecated: true
+    deprecated_reason: "retired by the owner, 2026-12-19: only the latest release is supported"
+    notes: >
+      The freeze and verify-freeze commands, their tests and the baselines in requirements/releases/ are gone; the ids
+      of the retired criteria AC1 and AC2 are not reused.
     acceptance_criteria:
-      - id: REQ-REL-006-AC1
-        given: a frozen release baseline
-        when: the freeze check runs
-        then: the baseline names the commit it is fixed at, and it is compared with the requirements file as of that commit; a baseline that names no commit, names a commit that cannot be read, or does not match the file at that commit fails. For v0.2.1 that commit is 326c459.
-        verification: { method: unit, release_blocking: false }
-        status: approved
-      - id: REQ-REL-006-AC2
-        given: a requirement or AC added or edited on main after a version is frozen
-        when: the freeze check runs for that version
-        then: it passes and the frozen baseline is unchanged; the new requirement or AC is introduced in the next version and appears when that version is frozen
-        verification: { method: unit, release_blocking: false }
-        status: approved
       - id: REQ-REL-006-AC3
         given: a frozen release baseline
         when: it is changed

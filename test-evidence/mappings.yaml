@@ -486,21 +486,6 @@ mappings:
   - ac: REQ-REL-015-AC1
     evidence:
       - { type: inspection, ref: "Removed from v0.3 with the letter (owner, Dec 2 2026): nothing is built or tested." }
-  - ac: REQ-REL-006-AC1
-    evidence:
-      - { type: go-test, ref: "tools/requirements:TestFreezeRecordsItsFixedCommit" }
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeRejectsABaselineWithoutFixedCommit" }
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeRejectsAnUnreadableFixedCommit" }
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeRejectsTheWrongFixedCommit" }
-      - { type: go-test, ref: "tools/requirements:TestFreezeFailsWithoutACommit" }
-      - { type: go-test, ref: "tools/requirements:TestTheRealV021BaselineIsFixedAt326c459" }
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeRejectsATagObjectAsFixedCommit" }
-      - { type: workflow-job, ref: ".github/workflows/ci.yml:requirements (verify-freeze v0.2.1, fixed at 326c459)" }
-  - ac: REQ-REL-006-AC2
-    evidence:
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeIgnoresMainAfterTheFixedCommit" }
-      - { type: go-test, ref: "tools/requirements:TestVerifyFreezeIgnoresTheWorkingTree" }
-      - { type: go-test, ref: "tools/requirements:TestTheNextVersionCarriesTheNewAC" }
   - ac: REQ-REL-006-AC3
     evidence:
       - { type: inspection, ref: "Inspected Sep 30 (git log v0.2.1..HEAD -- requirements/releases/v0.2.1.yaml, where v0.2.1 is the release tag, commit 0bfc498): since the release tag the baseline changed only in 326c459 (#139, re-freeze under row 73, ratified Sep 29) and in the row-80 PR (fixed_at, ratified Sep 30); each change is a PR citing its register row" }
