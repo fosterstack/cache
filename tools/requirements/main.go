@@ -5,9 +5,6 @@
 //	go run . generate        write docs/quality/traceability.md
 //	go run . check           validate, require a test for every promise, and fail if
 //	                         the committed page is stale (what CI runs; CI never commits)
-//	go run . freeze <v>      write the release baseline requirements/releases/<v>.yaml
-//	go run . verify-freeze <v>
-//	                         check that baseline against the commit it names
 package main
 
 import (
@@ -25,7 +22,7 @@ const (
 	outFile      = "docs/quality/traceability.md"
 )
 
-const usage = "usage: requirements validate|generate|check|freeze <version>|verify-freeze <version>"
+const usage = "usage: requirements validate|generate|check"
 
 // exit is a variable so tests can call main without ending the test binary.
 var exit = os.Exit
@@ -63,10 +60,6 @@ func runCLI(args []string) (code int) {
 		runGenerate()
 	case "check":
 		runCheck()
-	case "freeze":
-		freeze(args)
-	case "verify-freeze":
-		runVerifyFreeze(args)
 	default:
 		fatal("unknown command %q", args[1])
 	}
@@ -94,17 +87,6 @@ func runCheck() {
 		fatal("%s is STALE relative to the requirements sources — run `go -C tools/requirements run . generate` and commit it (CI never commits generated output itself)", outFile)
 	}
 	fmt.Println("requirements: valid; matrix fresh")
-}
-
-func runVerifyFreeze(args []string) {
-	if len(args) != 3 {
-		fatal("usage: requirements verify-freeze <version>")
-	}
-	fixedAt, err := verifyFreeze(args[2])
-	if err != nil {
-		fatal("frozen baseline inconsistent: %v", err)
-	}
-	fmt.Printf("frozen baseline %s is consistent with %s at %s\n", args[2], reqFile, fixedAt)
 }
 
 // goToRepoRoot makes the paths above work from any directory.

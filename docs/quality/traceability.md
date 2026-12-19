@@ -16,14 +16,14 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 
 | Metric | Value |
 |---|---|
-| Active requirements | 80 |
-| Acceptance criteria | 227 |
+| Active requirements | 79 |
+| Acceptance criteria | 224 |
 | Release-blocking ACs | 88 |
-| ACs with mapped evidence | 169 |
+| ACs with mapped evidence | 166 |
 | Release-blocking ACs with mapped evidence | 78 |
 | Confidence: claimed-unverified | 1 |
 | Confidence: documented | 54 |
-| Confidence: implementation-only | 25 |
+| Confidence: implementation-only | 24 |
 
 ## Cache protocol
 
@@ -701,7 +701,9 @@ Every outside action and every outside download that a workflow or a script uses
 |---|---|---|---|---|---|
 | REQ-REL-005-AC1 | Given any pull request, and the release audit; when a reviewer reads the workflows and scripts; then Every GitHub Action a workflow uses is pinned to a full commit digest with the version in a comment, and every outside download to its sha256; a tag or branch reference, or a download with no checksum, is refused in review. | inspection |  | approved | 1 item(s) |
 
-### REQ-REL-006 — Frozen release baselines stay fixed
+### REQ-REL-006 — Frozen release baselines stay fixed (DEPRECATED)
+
+> **Deprecated:** Only the latest release is supported.
 
 A frozen release baseline shall be fixed at a named commit, and the freeze check shall compare it with the requirements file as of that commit, never with main's current file; editing the requirements on main shall never turn a frozen baseline red; a frozen baseline shall change only by a release-manager-approved amendment, applied as a new fixed commit.
 
@@ -709,8 +711,6 @@ A frozen release baseline shall be fixed at a named commit, and the freeze check
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
-| REQ-REL-006-AC1 | Given a frozen release baseline; when the freeze check runs; then the baseline names the commit it is fixed at, and it is compared with the requirements file as of that commit; a baseline that names no commit, names a commit that cannot be read, or does not match the file at that commit fails. For v0.2.1 that commit is 326c459. | unit |  | approved | 8 item(s) |
-| REQ-REL-006-AC2 | Given a requirement or AC added or edited on main after a version is frozen; when the freeze check runs for that version; then it passes and the frozen baseline is unchanged; the new requirement or AC is introduced in the next version and appears when that version is frozen | unit |  | approved | 3 item(s) |
 | REQ-REL-006-AC3 | Given a frozen release baseline; when it is changed; then the change is a release-manager-approved amendment, applied as a new fixed commit | inspection |  | approved | 1 item(s) |
 
 ### REQ-REL-007 — Every acceptance criterion traces to a test
