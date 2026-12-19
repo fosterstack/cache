@@ -90,6 +90,9 @@ ALLOW_PATTERNS=(
   '^bin/panel\.py$'
   '^bin/acceptance-maven-413-test\.sh$'
   '^bin/acceptance-gradle-test\.sh$'
+  '^bin/acceptance-(gradle-pq|err-trap)(-test)?\.sh$'
+  '^bin/acceptance-gradle-statusz\.java$'
+  '^bin/check-acceptance-java-test\.sh$'
   '^bin/acceptance-scripts-test\.sh$'
   '^bin/acceptance-k8s-manifests-test\.sh$'
   '^bin/panel-test\.sh$'
@@ -276,6 +279,10 @@ ALLOW_PATTERNS=(
   '^bench/gradle-sample/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.(kts|java|properties|jar)$'
   # The acceptance expectation: which tasks the warm build must restore.
   '^bench/gradle-sample/expected-from-cache\.txt$'
+
+  # The real Android project the Android acceptance suite builds, with Gradle's checksums of what it downloads.
+  '^bench/android-sample/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.(kts|kt|xml|properties)$'
+  '^bench/android-sample/expected-from-cache\.txt$'
 
   # The real Maven project the Maven acceptance workflow builds.
   '^bench/maven-sample/(\.mvn/)?([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.(xml|java)$'

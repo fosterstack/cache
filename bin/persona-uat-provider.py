@@ -6,7 +6,7 @@ stdout: one answer per line: {"usage": {"tokens": N}, "action": ACTION}
         a tool call adds "assistant" and "tool_use_id"
         ACTION: {"type": "shell", "command": str} | {"type": "shell", "tool": str, "args": [str]}
                 | {"type": "finish", "findings": [FINDING]}
-        FINDING: {"kind": "break", "case": 1|2|3, "text": str} | {"kind": "info", "text": str}
+        FINDING: {"kind": "break"|"tried", "case": 1|2|3, "text": str} | {"kind": "info", "text": str}
 exit  : non-zero with nothing on stdout when a request fails or a reply is not such an action; stderr says why.
 """
 import json
@@ -26,7 +26,7 @@ TOOL = {
             "command": {"type": "string"},
             "args": {"type": "array", "items": {"type": "string"}},
             "findings": {"type": "array", "items": {"oneOf": [
-                {"type": "object", "properties": {"kind": {"type": "string", "enum": ["break"]},
+                {"type": "object", "properties": {"kind": {"type": "string", "enum": ["break", "tried"]},
                                                   "case": {"type": "integer", "enum": [1, 2, 3]},
                                                   "text": {"type": "string"}},
                  "required": ["kind", "case", "text"], "additionalProperties": False},
@@ -57,7 +57,8 @@ def ok_finding(f):
     if f.get("kind") == "info":
         return sorted(f) == ["kind", "text"]
     c = f.get("case")
-    return f.get("kind") == "break" and sorted(f) == ["case", "kind", "text"] and type(c) is int and c in (1, 2, 3)
+    return (f.get("kind") in ("break", "tried") and sorted(f) == ["case", "kind", "text"]
+            and type(c) is int and c in (1, 2, 3))
 
 
 def finding(f):

@@ -28,73 +28,69 @@ unmapped:
   - ac: REQ-GUIDE-001-AC8
     reason: "manual acceptance not done yet: the owner's cold reading, the second reader on a clean machine, and pipeline's AC7 run executing every command against a candidate; recorded as manual evidence in mappings.yaml when each is done"
   - ac: REQ-DEP-005-AC1
-    reason: "the check it named was deleted by the release audit ruling of Nov 12; the criterion is reworded in the requirements text change to what holds without it, and no test proves it"
-  - ac: REQ-DEP-005-AC2
-    reason: "the check it named was deleted by the release audit ruling of Nov 12; the criterion is reworded in the requirements text change to what holds without it, and no test proves it"
+    reason: "no test reads the workflow triggers for merge_group"
   - ac: REQ-REL-009-AC10
     reason: "the check it named was deleted by the release audit ruling of Nov 12; the criterion is reworded in the requirements text change to what holds without it, and no test proves it"
   - ac: REQ-REL-013-AC3
     reason: "the pin-wiring judge (.github/agent/tests/pin-wiring-test.sh) that held it was deleted by the release audit ruling of Nov 12; no check holds this criterion now"
   - ac: REQ-REL-013-AC4
     reason: "the pin-wiring judge (.github/agent/tests/pin-wiring-test.sh) that held it was deleted by the release audit ruling of Nov 12; no check holds this criterion now"
-  - ac: REQ-REL-004-AC5
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
   - ac: REQ-SCAN-001-AC1
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-001-AC2
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-001-AC3
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-002-AC1
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-004-AC1
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-007-AC1
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-008-AC1
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-008-AC10
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-008-AC2
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-008-AC3
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-008-AC4
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-008-AC5
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-008-AC6
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-008-AC7
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-008-AC8
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-008-AC9
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-009-AC1
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-009-AC2
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-009-AC3
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-013-AC1
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-013-AC3
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-013-AC4
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-014-AC1
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-014-AC2
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-014-AC3
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-014-AC4
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-009-AC4
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-SCAN-013-AC2
-    reason: "left cache on Dec 7 2026; now judged in cache-internal's README (rules R1-R10), not in this repository"
+    reason: "the daily scan moved to a private repository; https://fosterstack.com/cve-audit/ describes it, and no test in this repository can run it"
   - ac: REQ-AUD-018-AC1
     reason: "left cache on Dec 7 2026 with the old auditor; the requirement is deprecated and no test in this repository judges it now"
   - ac: REQ-AUD-018-AC2
@@ -119,8 +115,6 @@ unmapped:
     reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
   - ac: REQ-VEND-001-AC21
     reason: "left cache on Dec 7 2026: the records sweep of the old auditor is gone, and a lane regenerates vendor records by hand (the lane rules, MRG-11); no test judges it now"
-  - ac: REQ-REL-004-AC12
-    reason: "left cache on Dec 7 2026: its subject, the daily rescan workflow, is deleted; the rule lives on in cache-internal's README, not in this repository"
   - ac: REQ-REL-004-AC13
     reason: "the owner's ruling of Dec 7 2026: the shape suites go"
   - ac: REQ-CI-007-AC1

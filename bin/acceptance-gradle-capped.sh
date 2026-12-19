@@ -2,6 +2,7 @@
 # bin/acceptance-gradle-capped.sh: the Gradle capped-server suite (REQ-EVICT-002-AC3). The capped server is already
 # listening on localhost:18096. Its last step writes the AC it asserted to $GITHUB_OUTPUT for bin/check-acceptance.sh.
 set -euo pipefail
+source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
 capped_build() {
   ./gradlew build --build-cache -PcacheUrl=http://localhost:18096/ --no-daemon --console=plain --info 2>&1
 }
