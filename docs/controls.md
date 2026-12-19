@@ -40,6 +40,8 @@ the tests CI runs on every change. The Compare job is what ties the tested image
 Control numbers are from NIST SP 800-53 Rev. 5. In every command, `<IMAGE_REF>`, `<IMAGE_REF_FIPS>` and `<TAG>` are the
 ones defined in [verify-release.md](verify-release.md), which also tells you how to get `release.rsa.pub`.
 
+For the rules of the DISA Container Platform SRG, one by one, see [How FosterStack follows the DISA Container Platform SRG](container-platform-srg.md).
+
 | Control | How the build and images meet it | Evidence: the release file or repository file that shows it | Command you run |
 |---|---|---|---|
 | CM-7 Least functionality | Each image holds only our own base-layout package, time zone data and the `fscache` program: no shell, no package manager, no base image ([apko.yaml](../build/apko.yaml)). | `production.sbom.json` and `fips.sbom.json`, each with its `.bundle`, on every release. | `cosign verify-blob --key release.rsa.pub --bundle production.sbom.json.bundle production.sbom.json`, then `jq -r '.packages[].name' production.sbom.json` lists every package in the image. Not run against a real release. |
