@@ -129,6 +129,7 @@ jobs:
           bash bin/acceptance-gradle-test.sh
           bash bin/check-acceptance-java-test.sh
           bash bin/acceptance-gradle-pq-test.sh
+          bash bin/acceptance-err-trap-test.sh
 
       # Built before the amd64-only steps because lint and CodeQL leave files behind and the build refuses a modified
       # tree. Main builds nothing: it ships the candidate Promote took from a release branch.

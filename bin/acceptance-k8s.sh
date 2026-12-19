@@ -2,6 +2,7 @@
 # bin/acceptance-k8s.sh: the Kubernetes deployment suite (REQ-DEPLOY-003-AC1). CANDIDATE_LOCAL is the candidate's local
 # tag. kind and kubectl come from the runner image (REQ-CHAIN-006-AC14).
 set -euo pipefail
+source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
 export CLIENT_LOCAL=fscache-client:accept
 
 # the cluster, the node image by digest (kind v0.33.0 release notes)

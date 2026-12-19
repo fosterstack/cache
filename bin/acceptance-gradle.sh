@@ -3,6 +3,7 @@
 # on localhost:18095. SAMPLE and TASK pick another project and task for the same wrapper and checks: the Android suite
 # is SAMPLE=bench/android-sample TASK=assembleDebug (REQ-ANDROID-001).
 set -euo pipefail
+source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
 sample=${SAMPLE:-bench/gradle-sample}
 task=${TASK:-build}
 # the wrapper jar is the reviewed one before anything runs it (REQ-SUP-001-AC32): the expected file is one line, for the

@@ -2,6 +2,7 @@
 # bin/acceptance-maven-capped.sh: the Maven capped-server suite (REQ-EVICT-002-AC4). The capped server is already
 # listening on localhost:18099. It writes the AC it asserted to $GITHUB_OUTPUT for bin/check-acceptance.sh.
 set -euo pipefail
+source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
 
 # Keep the full build-cache extension log (INFO level, not -q) so the real app artifact key and its 413 rejection
 # are identifiable.
