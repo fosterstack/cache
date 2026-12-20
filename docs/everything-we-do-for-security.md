@@ -124,7 +124,7 @@ a vulnerability.
   That is why we never sign with short-lived keyless certificates: a keyless signature is
   checked against Sigstore's trust root, which is hard to carry into an air-gapped network,
   while a public key works anywhere.
-- **Release tags are signed and protected.** Release tags are signed, and a repository rule stops anyone moving or deleting a published tag ([the repository's rules](https://github.com/fosterstack/cache/rules)).
+- **Release tags are protected.** Minor and major release tags are signed. Every release tag is protected: a repository rule stops anyone moving or deleting it ([the repository's rules](https://github.com/fosterstack/cache/rules)).
 - **Signed provenance and an SBOM.** Each release carries build provenance (a signed
   record of how it was built) and a software bill of materials (SBOM, the list of what is
   in an image) for each image. Our provenance is in the SLSA Provenance format. It names

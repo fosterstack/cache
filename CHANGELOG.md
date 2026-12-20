@@ -27,7 +27,8 @@ This release changes only documentation and the version number.
   checking a release without a network, what the provenance and the published record hold, how packages are
   checked, encrypted transfers, the tests on every push, the testing agents' break attempts, and two limits:
   the build machine's own setup steps use the network, and we cannot show that GitHub's runners meet a
-  hardened baseline.
+  hardened baseline. It also says plainly which release tags are signed: minor and major release tags are
+  signed, and every release tag is protected from being moved or deleted.
 
 No VEX statement was added or changed. Nothing else behaves differently from the release before it.
 
