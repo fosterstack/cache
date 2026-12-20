@@ -50,7 +50,7 @@ for f in release-apks/*/*.apk; do
     *) echo "release-stage: the apk architecture $arch is not in the table" >&2; exit 1 ;;
   esac
   stage "$f" "$short-${f##*/}"
-  stage "$f.bundle" "$short-${f##*/}.bundle"   # the apk's Rekor bundle sits beside it (Oct 29 rule 1)
+  stage "$f.bundle" "$short-${f##*/}.bundle"   # the apk's Rekor bundle sits beside it
 done
 for v in production fips; do
   stage "images/$v.full.lock.json" "$v.full.lock.json"

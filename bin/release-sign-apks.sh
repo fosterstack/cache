@@ -10,8 +10,7 @@
 # pinned Rekor key), the signature in the bundle is kms.sig, and kms.sig is checked as RSA PKCS#1 v1.5 SHA-256 against the committed build/keys/release.rsa.pub. The apk tool then puts it in
 # front of the unchanged control and data streams as the one .SIGN.RSA256.release.rsa.pub member. The bundle of each signature is kept beside the apk as <apk>.bundle.
 # Nothing a customer trusts is ever signed with the assembly key.
-# Rebuild's apks never reach this job (owner's rule of Oct 21 2026,
-# ops/docs/ratify/2026-10-21-signer-builder-separate-jobs.md: the job that holds the signing role receives no build
+# Rebuild's apks never reach this job (the job that holds the signing role receives no build
 # output but the artifacts it signs). The compare job checks Build's apks against Rebuild's, without a key, and the
 # release job needs that job.
 #
@@ -67,7 +66,7 @@ relpub=$("$OPENSSL" rsa -pubin -in "$KEYS_DIR/release.rsa.pub" -pubout 2>/dev/nu
 asmpub=$("$OPENSSL" rsa -pubin -in "$KEYS_DIR/assembly.rsa.pub" -pubout 2>/dev/null) ||
   die "the committed $KEYS_DIR/assembly.rsa.pub cannot be read"
 [ "$relpub" != "$asmpub" ] ||
-  die "$KEYS_DIR/release.rsa.pub is the assembly public key: nothing a customer trusts is signed with the assembly key (rule 22)"
+  die "$KEYS_DIR/release.rsa.pub is the assembly public key: nothing a customer trusts is signed with the assembly key"
 
 # fail closed on anything but plain files: a symlink anywhere, and an apk that is not a regular file
 link=$(find "$copy" -type l -print -quit)

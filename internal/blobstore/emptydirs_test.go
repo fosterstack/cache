@@ -50,7 +50,7 @@ func mustExist(t *testing.T, p string) {
 	}
 }
 
-// Rule 1 (empty directories): after deleting 50 Maven-shaped keys no directory is left behind.
+// Empty directories: after deleting 50 Maven-shaped keys no directory is left behind.
 func TestDeleteRemovesEmptiedDirectoriesMaven(t *testing.T) {
 	s := newTestStore(t)
 	var keys []string
@@ -72,7 +72,7 @@ func TestDeleteRemovesEmptiedDirectoriesMaven(t *testing.T) {
 	mustExist(t, s.Root())
 }
 
-// Rule 1: the walk up stops at the first directory that is not empty.
+// Empty directories: the walk up stops at the first directory that is not empty.
 func TestDeleteKeepsNonEmptyParent(t *testing.T) {
 	s := newTestStore(t)
 	putString(t, s, "a/b/c/one.jar", "1")
@@ -98,7 +98,7 @@ func TestDeleteKeepsNonEmptyParent(t *testing.T) {
 	mustExist(t, filepath.Join(s.Root(), "+tmp"))
 }
 
-// Rule 1: a key whose blob sits where another key's directory would go is never removed by a Delete of a missing key.
+// Empty directories: a key whose blob sits where another key's directory would go is never removed by a Delete of a missing key.
 func TestDeleteMissingKeyNeverRemovesOtherBlob(t *testing.T) {
 	s := newTestStore(t)
 	putString(t, s, "ab", "payload")
@@ -111,7 +111,7 @@ func TestDeleteMissingKeyNeverRemovesOtherBlob(t *testing.T) {
 	_ = rc.Close()
 }
 
-// Rule 1: deleting a missing key leaves the directories of other keys alone.
+// Empty directories: deleting a missing key leaves the directories of other keys alone.
 func TestDeleteMissingKeyLeavesOtherDirectories(t *testing.T) {
 	s := newTestStore(t)
 	putString(t, s, "x/y/keep.bin", "k")
@@ -125,7 +125,7 @@ func TestDeleteMissingKeyLeavesOtherDirectories(t *testing.T) {
 	mustExist(t, filepath.Join(s.Root(), "x", "y", "ke"))
 }
 
-// Rule 1: removing emptied directories never makes a concurrent Put in the same key directory fail or lose bytes.
+// Empty directories: removing emptied directories never makes a concurrent Put in the same key directory fail or lose bytes.
 func TestDeleteEmptyDirsConcurrentWithPut(t *testing.T) {
 	s := newTestStore(t)
 	const workers, iters = 16, 300
@@ -178,7 +178,7 @@ func TestDeleteEmptyDirsConcurrentWithPut(t *testing.T) {
 	}
 }
 
-// Rule 1: Put succeeds while Delete removes the directories a delete has emptied, for keys sharing parents.
+// Empty directories: Put succeeds while Delete removes the directories a delete has emptied, for keys sharing parents.
 func TestPutSurvivesConcurrentDeleteOfSiblingKeys(t *testing.T) {
 	s := newTestStore(t)
 	const workers, iters = 16, 40

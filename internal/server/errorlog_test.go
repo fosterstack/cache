@@ -8,7 +8,7 @@ import (
 )
 
 // REQ-OBS-006-AC1 (statement: never a client address) for the lines Go's
-// own http.Server writes through ErrorLog; rc-1 ruling, fix 1 (side find).
+// own http.Server writes through ErrorLog.
 func TestErrorLogScrubsPeerAddresses(t *testing.T) {
 	var buf bytes.Buffer
 	h := slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug})

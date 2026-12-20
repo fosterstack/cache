@@ -20,7 +20,7 @@ attempt (ENETUNREACH/EPERM/...) is still a forbidden attempt. Inbound
 server operations (bind/listen/accept/recv*) are not outbound initiation
 and are used only to confirm the trace is a real, usable strace.
 
-KNOWN LIMITATIONS (documented, not claimed fixed; owner-accepted for
+KNOWN LIMITATIONS (documented, not claimed fixed; accepted for
 v0.2.0, tracked to the Chainguard/melange+apko CI rebuild):
   - strace can ABBREVIATE a very large sendmmsg message array with "...",
     in which case destinations past the abbreviation point are not in the

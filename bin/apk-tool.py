@@ -26,10 +26,10 @@ section (.PKGINFO, .melange.yaml) and the data section (the files).
                                           (exit 2 if it is not there)
   apk-tool.py members APK                 one line per entry of the data section, in archive order: <d|f> <mode in octal> <name>
                                           (the same checks as cat run first: a link is refused)
-  apk-tool.py binary-check APK FILE       rule 14: exit 0 if FILE equals usr/bin/fscache in APK, 1 if not (prints both
+  apk-tool.py binary-check APK FILE       exit 0 if FILE equals usr/bin/fscache in APK, 1 if not (prints both
                                           sha256 digests), 2 if APK has no usr/bin/fscache
   apk-tool.py inputs-manifest --apk APK --melange-lock FILE --out FILE
-                                          rule 15: reads the build environment melange embedded in APK (.melange.yaml),
+                                          reads the build environment melange embedded in APK (.melange.yaml),
                                           requires every name=version in it to be in the melange lock, and writes the
                                           manifest (the lock plus the environment read back) as JSON.
                                           exit 0 | 1 a package of the environment is not in the lock (names it) | 2 bad input

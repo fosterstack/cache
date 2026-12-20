@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """The known-red list of the release chain's integration branch (test-evidence/known-red.json).
 
-On chain-v030 a few cases of the chain suites are red on purpose until a later PR or a cache item lands (the old chain jobs of PRs 3 and 4, the cache lane's
+On chain-v030 a few cases of the chain suites are red on purpose until a later PR or a cache item lands (the old chain jobs of PRs 3 and 4, the cache's
 build scripts P4/P5). They are listed here by case and reason, so a red CI run means exactly "the list and the red cases differ", never "red is normal".
 
   judge --suite SUITE --inner-rc N [--list FILE]   stdin is the suite's output: exit 0 only when the set of FAIL cases is EXACTLY the list's entries for SUITE

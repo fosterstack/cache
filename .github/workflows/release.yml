@@ -1,6 +1,6 @@
 name: Release
 
-# Starts: a pushed tag vX.Y.Z, the owner's signed tag or a lane's unsigned patch tag on a hotfix branch. It holds no key
+# Starts: a pushed tag vX.Y.Z, a maintainer's signed tag or an automated unsigned patch tag on a hotfix branch. It holds no key
 # and no app; Publish signs what this run compared.
 
 on:

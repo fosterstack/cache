@@ -12,7 +12,7 @@ UNSHARE=/usr/bin/unshare             # TEST-SUBST
 BASHBIN=/bin/bash                    # TEST-SUBST
 APKO=/usr/local/bin/apko             # TEST-SUBST (the chain installs it there)
 ENVBIN=/usr/bin/env                  # TEST-SUBST
-WORKDIR=/work                        # TEST-SUBST (the fixed path the config and the locks name, rule 31)
+WORKDIR=/work                        # TEST-SUBST (the fixed path the config and the locks name)
 
 # ---- 1. refusals: the shell alone first (no tool runs before the host, the directory and the version are judged) ----
 here_=${BASH_SOURCE[0]%/*}; [ "$here_" != "${BASH_SOURCE[0]}" ] || here_=.
@@ -67,7 +67,7 @@ keyrec=build/locks/archive-keys.sha256
   "cannot tell which keys the keyring directory must hold" >&2; exit 2; }
 "$PY3" -I -B bin/oci-digest.py check-keys "$keyrec" "$keydir" || exit 2
 # the archive's package index must be the one the repository recorded (one "<arch> sha256:<hex>" line per architecture,
-# written by the refresh job), so an old commit never silently resolves against a newer index (rules 31, 47)
+# written by the refresh job), so an old commit never silently resolves against a newer index
 idxrec=build/locks/archive-index.sha256
 [ -f "$idxrec" ] || { echo "assemble-image.sh: the index record $idxrec is missing:" \
   "cannot tell which package index the archive must hold" >&2; exit 2; }
@@ -124,7 +124,7 @@ mapfile -d '' -t sealed < <("$PY3" -I -B bin/build-apk-helper.py sealed-env buil
 # ---- 3. the full lock ----
 # A sealed apko call: network cut with unshare -n, the render directory as the working directory (apko records the
 # config path as typed, in the lock and in the image: a random temp path would make two builds differ). A failure that
-# shows a network error is checked with the probe (rule 40).
+# shows a network error is checked with the probe.
 apko_verdict() {   # KIND (lock or build): judge the sealed call's $rc and its output in $tmp/apko.err
   local probe
   [ "$rc" != 0 ] && grep -Fqi -f build/network-errors.txt "$tmp/apko.err" 2>/dev/null && probe=0 || probe=

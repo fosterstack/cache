@@ -17,7 +17,7 @@ func errorLogOutput(t *testing.T, lines ...string) string {
 	return buf.String()
 }
 
-// Rule 2 (error log levels): a TLS handshake error is DEBUG, so an INFO handler drops it.
+// Error log levels: a TLS handshake error is DEBUG, so an INFO handler drops it.
 func TestErrorLogHandshakeIsDebug(t *testing.T) {
 	out := errorLogOutput(t, "http: TLS handshake error from 203.0.113.5:4411: EOF")
 	if out != "" {
@@ -32,7 +32,7 @@ func TestErrorLogHandshakeIsDebug(t *testing.T) {
 	}
 }
 
-// Rule 2: any other line is ERROR and its socket addresses are still replaced by <addr>.
+// Error log levels: any other line is ERROR and its socket addresses are still replaced by <addr>.
 func TestErrorLogOtherLinesAreError(t *testing.T) {
 	out := errorLogOutput(t,
 		"http: panic serving 203.0.113.5:4411: boom\ngoroutine 7 [running]:\nmain.handler(0x1)\n\t/src/x.go:10 +0x1f",

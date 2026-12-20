@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write the Go module list SBOM (rule 20) from the binary's own embedded module list.
+"""Write the Go module list SBOM from the binary's own embedded module list.
 
 The SBOM lists the modules the binary embeds (`go version -m`). Every embedded path@version
 must be in BOTH vendor/modules.txt and dependency-provenance.json (a subset check, not

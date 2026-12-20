@@ -1,7 +1,7 @@
 # The FosterStack Cache image (apko config); the FIPS image uses the same file with a different apk name.
 #
 # Modelled on: apko's file reference (docs/apko_file.md: contents, accounts, paths, entrypoint, work-dir, archs)
-# and the usual layout of a distroless static image (our own base layout, tzdata and the program; no CA bundle, 0710).
+# and the usual layout of a distroless static image (our own base layout, tzdata and the program; no CA bundle).
 #
 # Rules (v0.3.0): 25 no base image and no extra variants: only the packages named here; 26 packages come only
 # from the archive (/work/archive) and the local package folder melange writes (/work/melange-repo), never a live
@@ -47,7 +47,7 @@ environment:
 archs:
   - x86_64
   - aarch64
-# The image labels, the set docker/metadata-action gives by default without created (docs/ratify/2026-12-03-cicd-gitflow-v04.md);
+# The image labels, the set docker/metadata-action gives by default without created.
 # bin/oci-digest.py render-config fills the values, apko writes them as labels and manifest annotations.
 annotations:
   org.opencontainers.image.title: @FSCACHE_TITLE@

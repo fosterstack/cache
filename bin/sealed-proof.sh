@@ -6,22 +6,22 @@
 #                   --build-args 'build-apk.sh arguments' --assemble-args 'assemble-image.sh arguments'
 #                   [--digests-out FILE] [--expect FILE]
 #
-# The probe is a shell command that exits 0 when it can reach outside and exactly 1 when it cannot (rule 40); any other status is
+# The probe is a shell command that exits 0 when it can reach outside and exactly 1 when it cannot; any other status is
 # inconclusive (a killed or unstartable probe proves nothing). Control: it must succeed in the runner and fail
 # inside `sudo unshare -n`; a probe that fails outside too proves nothing (exit 1 naming "control"), and one that succeeds inside
-# means the seal leaks (exit 1, "reached outside"). Then (rule 39) bin/build-apk.sh and bin/assemble-image.sh run for real
+# means the seal leaks (exit 1, "reached outside"). Then bin/build-apk.sh and bin/assemble-image.sh run for real
 # (--build-args and --assemble-args supply their arguments; this script adds --source-dir, --archive and --out), and their
 # digests are written to --digests-out as "<name> <hex>" lines (the apk's contents digest, the image's OCI index digest and
 # each architecture manifest). With --expect FILE the digests must equal that file's (a second, independent build: the
-# result is reproducible) or the proof fails naming the digest. Rule 41: negatives on throwaway copies. With vendor/ deleted
+# result is reproducible) or the proof fails naming the digest. Negatives on throwaway copies. With vendor/ deleted
 # the build must fail; with one archived package deleted the image assembly must fail; if either succeeds the proof fails
 # (naming "vendor" or "package"). The drivers are the real bin/build-apk.sh and bin/assemble-image.sh, run from the repository root
 # (REQ-IMAGE-001-AC7): there is no way to name another driver and no test hook in this file (AC12). The record names the sha256 of the
 # archive index it used (the committed record build/locks/archive-index.sha256, which the archive is checked against first).
-# OUT/sealed-record.json (rule 42) records how the network was cut, the control result, the runner image version
+# OUT/sealed-record.json records how the network was cut, the control result, the runner image version
 # (ImageOS, ImageVersion), the digests and the negatives.
-# NOTE (rule 41): both negatives are PRE-CHECK refusals (bin/build-apk.sh: vendor/ missing; bin/assemble-image.sh: the archive does not satisfy the base lock). The sealed melange/apko call never runs
-# in either negative: they show the guard exists, not that the seal holds. The seal itself is shown by the probe control (rule 40).
+# NOTE: both negatives are PRE-CHECK refusals (bin/build-apk.sh: vendor/ missing; bin/assemble-image.sh: the archive does not satisfy the base lock). The sealed melange/apko call never runs
+# in either negative: they show the guard exists, not that the seal holds. The seal itself is shown by the probe control.
 # Exit codes: 0 proved | 1 the proof failed | 2 refused (bad arguments).
 set -euo pipefail
 
@@ -73,7 +73,7 @@ datetime.datetime.fromtimestamp(int(sys.argv[1]), datetime.timezone.utc)' "$SOUR
   die "SOURCE_DATE_EPOCH $SOURCE_DATE_EPOCH is not a date" 2
 { [ -n "${ImageOS:-}" ] && [ -n "${ImageVersion:-}" ] && [ "$ImageOS" != unknown ] &&
   [ "$ImageVersion" != unknown ]; } ||
-  die "ImageOS and ImageVersion are not set: the runner image cannot be recorded (rule 42); refusing" 2
+  die "ImageOS and ImageVersion are not set: the runner image cannot be recorded; refusing" 2
 bwords=(); while IFS= read -r -d '' w; do bwords+=("$w"); done < <("$PY3" -I -B -c 'import shlex,sys
 for w in shlex.split(sys.argv[1]): sys.stdout.write(w+"\0")' "$bargs")
 awords=(); while IFS= read -r -d '' w; do awords+=("$w"); done < <("$PY3" -I -B -c 'import shlex,sys
@@ -112,7 +112,7 @@ inside_tmp() {   # called before any rm or write
   esac
 }
 
-# ---- rule 40: the control ----
+# ---- the control ----
 if ! "$BASHBIN" -c "$probe" >/dev/null 2>&1; then
   die "control failed: the probe does not succeed outside the sealed namespace, so a failure inside proves nothing"
 fi
@@ -136,11 +136,11 @@ cp -RP "$archive" "$tmp/arch-nopkg"; inside_tmp "$tmp/arch-nopkg"
 [ -f "$tmp/arch-nopkg/$victim" ] && [ ! -L "$tmp/arch-nopkg/$victim" ] ||
   die "the base lock's first package $victim is not a regular file in the archive"
 inside_tmp "$(dirname "$tmp/arch-nopkg/$victim")"
-# rule 42 (d): the archive must be the one whose package index the repository recorded; the record then names exactly that index
+# The archive must be the one whose package index the repository recorded; the record then names exactly that index
 "$PY3" -I -B bin/oci-digest.py check-index build/locks/archive-index.sha256 "$archive" >/dev/null ||
   die "the archive's package index is not the one recorded in build/locks/archive-index.sha256 (archive index)" 1
 
-# ---- rule 39: the real drivers ----
+# ---- the real drivers ----
 apkdir=$out/apk; imgdir=$out/image
 "$BASHBIN" bin/build-apk.sh "${bwords[@]}" --source-dir "$src" --out "$apkdir" >"$tmp/build.log" 2>&1 || { cat "$tmp/build.log" >&2; die "the sealed build failed"; }
 FSCACHE_REVISION=0000000000000000000000000000000000000000 "$BASHBIN" bin/assemble-image.sh --variant "$variant" --version "$version" --archive "$archive" \
@@ -188,7 +188,7 @@ if [ -n "$digests_out" ]; then
   cp "$tmp/digests.txt" "$digests_out"
 fi
 
-# ---- rule 41: the negatives, on copies ----
+# ---- the negatives, on copies ----
 rm -rf "$tmp/src-copy/vendor"
 if "$BASHBIN" bin/build-apk.sh "${bwords[@]}" --source-dir "$tmp/src-copy" --out "$tmp/neg-build" >"$tmp/neg1.log" 2>&1; then
   die "the build still succeeded with vendor/ deleted: the build is not sealed to its declared inputs (vendor)"
@@ -200,10 +200,10 @@ case $vendor_reason in
   *)
     tail -3 "$tmp/neg1.log" >&2
     m="the build failed with vendor/ deleted, but its own last message is not the 'vendor is missing' refusal"
-    m+=" (got: ${vendor_reason:-none}); an unrelated failure proves nothing about rule 41 (vendor)"
+    m+=" (got: ${vendor_reason:-none}); an unrelated failure proves nothing about the vendor negative"
     die "$m";;
 esac
-# rule 41, build level: one package the build declares (a line of --melange-lock) is deleted from a copy of the repository the build was given
+# Build level: one package the build declares (a line of --melange-lock) is deleted from a copy of the repository the build was given
 # (--repo): the real build must fail and say which package it could not select
 brepo= block= barch=
 for ((i = 0; i + 1 < ${#bwords[@]}; i++)); do
@@ -211,7 +211,7 @@ for ((i = 0; i + 1 < ${#bwords[@]}; i++)); do
 done
 [ -n "$brepo" ] && [ -n "$block" ] && [ -n "$barch" ] ||
   die "--build-args must give --repo, --melange-lock and --arch:"\
-" the proof removes a declared package from the build repository (rule 41)" 2
+" the proof removes a declared package from the build repository" 2
 bpin=$(grep -E '^[A-Za-z0-9][A-Za-z0-9._+-]*=[A-Za-z0-9][A-Za-z0-9._+~-]*$' "$block" | LC_ALL=C sort | head -n 1) || true
 [ -n "$bpin" ] || die "the melange lock $block has no package=version line to remove from the build repository" 2
 bvictim=$barch/${bpin%%=*}-${bpin#*=}.apk
@@ -253,10 +253,10 @@ package_reason=$(grep -E '^(assemble-image|apko-lock)\.sh: ' "$tmp/neg2.log" | g
 if [ -z "$package_reason" ]; then
   tail -3 "$tmp/neg2.log" >&2
   m="the image assembly failed with a package deleted, but its message does not name $(basename "$victim")"
-  die "$m (an unrelated failure proves nothing about rule 41; package)"
+  die "$m (an unrelated failure proves nothing about the package negative)"
 fi
 
-# ---- rule 42: the record ----
+# ---- the record ----
 "$PY3" -I -B - "$out/sealed-record.json" "$tmp/digests.txt" bin/build-apk.sh bin/assemble-image.sh build/locks/archive-index.sha256 "$vendor_reason" "$package_reason" "$build_package_reason" "$barch" "$build_index" <<'PY'
 import hashlib, json, os, sys
 digests = dict(l.split(" ", 1) for l in open(sys.argv[2]).read().splitlines())
