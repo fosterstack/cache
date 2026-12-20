@@ -18,6 +18,20 @@ The section also lists each VEX statement we added or changed. A VEX statement i
 vulnerability your scanner reports affects our images ([how to use them](docs/using-our-vex.md)). Last, it says that
 nothing else behaves differently from the release before it.
 
+## v0.5.8 <!-- pinned: historical -->
+
+This release changes only documentation and the version number.
+
+- Docs: [Verify a release](docs/verify-release.md) now works as written with current cosign. It names the
+  cosign version you need, adds the option that lets cosign 3.1 and later find our image signatures, lists
+  the files to download from the release page, and says where the image digests come from.
+- Docs: [Controls: how our build and images are made and checked](docs/controls.md) uses the same image check,
+  and its `/statusz` command now signs in. Each command on the page was run against a published release.
+- Docs: [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md) no longer names an old version
+  when it says the server is free.
+
+No VEX statement was added or changed. Nothing else behaves differently from the release before it.
+
 ## v0.5.7 <!-- pinned: historical -->
 
 This release changes only documentation and the version number.

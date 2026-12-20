@@ -137,5 +137,5 @@ All of this is in the free MIT-licensed server:
 - A FIPS 140-3 image for regulated environments; [FIPS 140-3](fips.md) says
   what it covers and what it does not.
 
-v0.3 is free. The paid tiers are described, not sold; see
+FosterStack Cache is free. The paid tiers are described, not sold; see
 [what you get, and what you don't yet](../README.md#what-you-get-and-what-you-dont-yet).
