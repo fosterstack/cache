@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-IMAGE-001-AC13
-# Tests for bin/check-no-outbound.py (0710 item 4): fixture trees in a temporary folder, plus the real tree.
+# Tests for bin/check-no-outbound.py: fixture trees in a temporary folder, plus the real tree.
 set -uo pipefail
 cd "$(dirname "$0")/.."
 CHK=bin/check-no-outbound.py

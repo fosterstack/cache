@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The release metadata of Release (REQ-CHAIN-007-AC13; v0.3.0 rules 53, 56, 63, 64, 69; owner Oct 10: v0.3.0 matches CISA secure by design).
+"""The release metadata of Release (REQ-CHAIN-007-AC13).
 
   release-metadata.py images   --digests D --images-dir I --items ITEMS --out F
         the image input of vex-forms, {variant: {index, children}}, made ONLY from Build's verified digest list and Build's

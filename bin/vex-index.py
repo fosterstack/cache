@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""vex-index: derive and check the final image index that carries the release's VEX (REQ-REL-010-AC1: the attestation carries the VEX in the form Docker Scout applies, owner-ratified Oct 24 2026).
+"""vex-index: derive and check the final image index that carries the release's VEX (REQ-REL-010-AC1: the attestation carries the VEX in the form Docker Scout applies).
 
 The final index F is the built index D plus one attestation-manifest child per platform; every child carries the
 release's OpenVEX document, in the form Docker Scout applies (scout_form), as an in-toto statement whose subject is that platform's own digest. F is a pure function

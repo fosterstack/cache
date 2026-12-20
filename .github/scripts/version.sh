@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Prints the version a build of this commit gets. x.y.z is the VERSION file.
-#   Release's start (a pushed tag, the owner's or a lane's patch tag): x.y.z of the commit being built,
+#   Release's start (a pushed tag, a maintainer's signed tag or an automated patch tag): x.y.z of the commit being built,
 #     never read from the tag's name.
 #   a push to develop, release/* or hotfix/*: x.y.z-g<hash>, the candidate's name.
 #   a push to any other branch: 0.0.0-g<hash>.

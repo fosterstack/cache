@@ -10,7 +10,7 @@
 // mapping begins: duplicate IDs, schema violations, requirements without
 // ACs (schema), mapping references to unknown ACs, and stale generated
 // Markdown. Orphan-test detection and evidence-sufficiency checks activate
-// with the mapping step, after the owner approves the baseline.
+// with the mapping step, after the release manager approves the baseline.
 package main
 
 import (
@@ -85,7 +85,7 @@ type File struct {
 }
 
 // Unmapped is test-evidence/unmapped.yaml: acceptance criteria with no test, each a residual with its
-// reason for the owner's decision (REQ-REL-007-AC1). The file is optional; absent means none.
+// reason for the release manager's decision (REQ-REL-007-AC1). The file is optional; absent means none.
 type Unmapped struct {
 	Unmapped []struct {
 		AC     string `yaml:"ac"`
@@ -306,8 +306,8 @@ var yamlMarshal = yaml.Marshal
 // requirements.yaml it froze, and the full set of release-blocking AC
 // IDs (with phase: candidate for pre-promotion checks, publication for
 // checks that can only run against the published release). It is written
-// UNAPPROVED - the owner reviews and flips approved:true; nothing here
-// approves a release on the owner's behalf.
+// UNAPPROVED - the release manager reviews and flips approved:true; nothing here
+// approves a release on the release manager's behalf.
 func freeze(args []string) {
 	if len(args) != 3 {
 		fatal("usage: requirements freeze <version>  (e.g. v0.2.0)")
@@ -755,7 +755,7 @@ func validate(f File, m Mappings) []string {
 		}
 	}
 
-	// 4. Approval-state consistency, exact-state. The owner approval is
+	// 4. Approval-state consistency, exact-state. The release manager's approval is
 	// an all-at-once transition, so under each baseline state there is
 	// exactly ONE acceptable AC status: "approved" when the baseline is
 	// approved, "proposed" when it is not. Anything else — the other
@@ -950,7 +950,7 @@ func shellTestProblem(ref, ac string) string {
 }
 
 // mustTrace fails `check` unless every acceptance criterion has a test mapping or is a residual
-// listed with its reason (REQ-REL-007-AC1); the residuals are printed for the owner.
+// listed with its reason (REQ-REL-007-AC1); the residuals are printed for the release manager.
 func mustTrace(f File, m Mappings) {
 	var u Unmapped
 	if _, err := os.Stat(unmappedFile); err == nil {

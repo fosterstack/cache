@@ -60,7 +60,7 @@ CONTRACTS = {
 }
 
 
-# Rule 4 (ratified scanner-panel rules): the published OpenVEX file is the only exception. A scanner that reads it
+# The published OpenVEX file is the only exception. A scanner that reads it
 # itself (Grype --vex) has already applied it; every other scanner of .github/policy/scanners.json has its findings
 # filtered HERE, against the same document. A scanner in neither list cannot be classified, so it cannot bypass the
 # VEX by omission: `classify` (and the test over scanners.json) fail for it.
@@ -612,7 +612,7 @@ def cmd_statement(args):
         # Enumeration should have failed before this; treat as incomplete.
         op_fail = True
 
-    # Rule 4: for a scanner that cannot read the VEX itself, remove the findings the published VEX covers. An unreadable VEX (missing, not JSON, wrong shape,
+    # For a scanner that cannot read the VEX itself, remove the findings the published VEX covers. An unreadable VEX (missing, not JSON, wrong shape,
     # or no --vex at all) is an operational error, never "no suppression": the findings stay counted and the run is red.
     klass = vex_class(scanner)
     suppressed, vex_error, vex_doc = [], None, None

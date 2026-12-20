@@ -25,7 +25,7 @@ func newLockTestCache(t *testing.T) *Cache {
 	return New(blobs, meta)
 }
 
-// Rule 3 (tryLockKey): when it returns ok, it holds the lock, so a lockKey of the same key waits for the release.
+// tryLockKey: when it returns ok, it holds the lock, so a lockKey of the same key waits for the release.
 func TestTryLockKeyHoldsLock(t *testing.T) {
 	c := newLockTestCache(t)
 	release, ok := c.tryLockKey("k")
@@ -52,7 +52,7 @@ func TestTryLockKeyHoldsLock(t *testing.T) {
 	}
 }
 
-// Rule 3: tryLockKey ok=true means no other caller holds the key; holders never exceeds 1 under contention.
+// tryLockKey: ok=true means no other caller holds the key; holders never exceeds 1 under contention.
 func TestTryLockKeyExcludesLockKey(t *testing.T) {
 	c := newLockTestCache(t)
 	const rounds = 20000

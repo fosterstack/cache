@@ -3,7 +3,7 @@
 version: v0.3.0
 approved: true
 approved_on: 2026-11-23
-# owner approval Nov 23 2026 16:43Z (relayed by the advisor): "yes approved." Baseline for the v0.3.0 release branch.
+# Approved Nov 23 2026 16:43Z. Baseline for the v0.3.0 release branch.
 fixed_at: 684d4e0249885cae154606a051b371527a9b0ce6
 requirements_sha256: 2da816ab7cbda7c9871d2df45766125ef23b430a165e3c310bc796e1a1430c92
 frozen_from: requirements/requirements.yaml

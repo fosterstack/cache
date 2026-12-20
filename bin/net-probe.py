@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tell whether a network namespace is really sealed (v0.3.0 rule 40).
+"""Tell whether a network namespace is really sealed.
 
   net-probe.py
 

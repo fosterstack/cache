@@ -7,7 +7,7 @@
 #
 # fosterstack/cache is PUBLIC. The specific thing this guards against is
 # the private side of the company leaking into it — ops runbooks, sprint
-# state, the brief, credential architecture, the owner's real identity —
+# state, the brief, credential architecture, a person's real identity —
 # which hard_deny forbids but which nothing mechanical was checking on
 # this repo until now. Making the repo private later does not undo a push.
 #
@@ -148,7 +148,7 @@ ALLOW_PATTERNS=(
   '^bin/acceptance-(gradle|gradle-capped|maven|maven-capped|egress|k8s|serve)\.sh$'
   '^bin/acceptance-k8s-(manifests|smoke)\.py$'
   '^bin/chain-check-scripts-test\.sh$'
-  # Check's source scan of the product module (ruling G, Oct 12): the script, and the committed tool module whose go.sum pins govulncheck (tools/govulncheck).
+  # Check's source scan of the product module: the script, and the committed tool module whose go.sum pins govulncheck (tools/govulncheck).
   '^bin/check-govulncheck\.py$'
   '^tools/govulncheck/go\.(mod|sum)$'
   # The rc-proof marker helper (REQ-CHAIN-001-AC6): the one definition of the chain-file set.
@@ -195,7 +195,7 @@ ALLOW_PATTERNS=(
   # melange recipes (build/melange.yaml, build/melange-fips.yaml) and apko image configs
   # (build/apko.yaml, build/apko-fips.yaml).
   '^build/melange(-fips)?\.yaml$'
-  # the base-layout package (0710): its recipe, its test and the files its recipe copies into our own base-layout apk
+  # the base-layout package: its recipe, its test and the files its recipe copies into our own base-layout apk
   '^build/melange-baselayout\.yaml$'
   '^build/melange-baselayout\.yaml\.tmpl$'
   '^build/baselayout/members\.txt$'
@@ -206,7 +206,7 @@ ALLOW_PATTERNS=(
   # The one template both melange recipes are generated from (bin/gen-recipes.py).
   '^build/melange\.yaml\.tmpl$'
   '^build/apko(-fips)?\.yaml$'
-  # The outbound check (0710 item 4): the module's source and its linked binary have no HTTP client and dial nothing.
+  # The outbound check: the module's source and its linked binary have no HTTP client and dial nothing.
   '^bin/check-no-outbound\.py$'
   '^bin/check-no-outbound-test\.sh$'
   # Committed locks: build/locks/apko.base.lock.json, build/locks/apko-fips.base.lock.json, build/locks/melange.lock.
@@ -223,7 +223,7 @@ ALLOW_PATTERNS=(
   # The certified Go Cryptographic Module the FIPS recipe is generated with (build/locks/fips-module.txt): one of the two data files the daily job edits.
   '^build/locks/fips-module\.txt$'
   # Signing keys: build/keys/assembly.rsa and build/keys/assembly.rsa.pub (the committed, non-secret assembly
-  # key pair, rule 22) and build/keys/release.rsa.pub (the release public key).
+  # key pair) and build/keys/release.rsa.pub (the release public key).
   '^build/keys/assembly\.rsa(\.pub)?$'
   '^build/keys/release\.rsa\.pub$'
   # Build-chain scripts: build-apk, assemble-image, apko-lock, install-build-tools, release-sign-apks,

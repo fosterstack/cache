@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The first step of the hotfix flow (docs/ratify/2026-12-03-cicd-gitflow-v04.md, "Hotfixes"):
+# The first step of the hotfix flow (a hotfix branch is cut from main):
 #
 #   create-hotfix.sh NAME DIR
 #

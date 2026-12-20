@@ -14,25 +14,25 @@
 #
 # Environment: SOURCE_DATE_EPOCH (digits) is required. Refused: RELEASE_KMS_KEY_REF defined (a build never holds
 # the release key's reference), GOPROXY other than off, HTTP(S)_PROXY / ALL_PROXY defined. There is no --signing-key:
-# the apk is signed with the committed, non-secret assembly key build/keys/assembly.rsa (rule 22) and nothing else.
+# the apk is signed with the committed, non-secret assembly key build/keys/assembly.rsa and nothing else.
 #
 # In this order (the tests fix it):
 #   1. refusals, before any build tool runs (exit 2, the message names the thing);
 #   2. render the recipe (build/melange.yaml, or build/melange-fips.yaml for --variant fips) with @VERSION@ replaced;
 #   3. pre-seed the Go tarball from the archive into melange's cache dir as sha256:<hex>, after checking its sha256
-#      against the recipe's pin (rule 12), so the recipe's go.dev fetch step finds it offline;
-#   4. sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (rule 62: Ubuntu runners), then
+#      against the recipe's pin, so the recipe's go.dev fetch step finds it offline;
+#   4. sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (Ubuntu runners), then
 #      sudo env -i <sealed items> unshare -n melange build ... --runner bubblewrap: melange runs directly on the VM with
-#      the network cut at the kernel (rule 38a) and with exactly the environment of build/sealed-env.json;
+#      the network cut at the kernel and with exactly the environment of build/sealed-env.json;
 #   5. checks of the apk: signed by assembly.rsa.pub, the binary's go version -m is not (devel) and not modified, and
-#      GOFIPS140= is the module build/locks/fips-module.txt names, recorded exactly in the fips variant (rules 13, 24);
+#      GOFIPS140= is the module build/locks/fips-module.txt names, recorded exactly in the fips variant;
 #   6. writes OUT/<arch>/<pkg>-<version>-r0.apk (+ APKINDEX.tar.gz, from melange), OUT/fscache-modules.spdx.json
-#      (rule 20, bin/go-module-sbom.py) and OUT/inputs-manifest.json (rule 15, bin/apk-tool.py); the fips variant
+#      (bin/go-module-sbom.py) and OUT/inputs-manifest.json (bin/apk-tool.py); the fips variant
 #      writes OUT/fscache-modules-fips.spdx.json and OUT/inputs-manifest-fips.json (both variants share one OUT).
 #
 # Exit codes: 0 ok | 1 the build or a post-build check failed
 #   | 2 refused (the message names the reason; no build tool was run)
-#   | 4 a network attempt was made inside the sealed melange call (rule 40: melange failed, its output shows a network
+#   | 4 a network attempt was made inside the sealed melange call (melange failed, its output shows a network
 #     error, AND bin/net-probe.py run in the same kind of namespace exits 101 = ENETUNREACH). If the probe says the
 #     namespace is not sealed the exit is 1, not 4.
 set -euo pipefail
@@ -98,7 +98,7 @@ gosha=$(sed -n 's/^sha=//p' "$tmp/recipe.facts")
 
 [ -f "$goarch_dir/$gofile" ] \
   || { echo "build-apk.sh: the Go archive $goarch_dir has no $gofile" \
-    "(rule 12: Go comes from the archive)" >&2; exit 2; }
+    "(Go comes from the archive)" >&2; exit 2; }
 [ -x "$SHA256SUM" ] || { echo "build-apk.sh: sha256sum is not installed at $SHA256SUM" >&2; exit 1; }
 # hash the copy that melange will use, so the archive cannot change between the check and the use
 mkdir -p "$tmp/cache"; cp "$goarch_dir/$gofile" "$tmp/cache/go-archive"
@@ -106,7 +106,7 @@ got=$("$SHA256SUM" "$tmp/cache/go-archive" | cut -d' ' -f1)
 [ "$got" = "$gosha" ] \
   || { echo "build-apk.sh: sha256 checksum of $gofile ($got) differs from the recipe's pin ($gosha)" >&2; exit 2; }
 
-# the recipe's pinned build environment must be in the melange lock (rule 15), name for name and version for version
+# the recipe's pinned build environment must be in the melange lock, name for name and version for version
 sed -n 's/^pin=//p' "$tmp/recipe.facts" >"$tmp/pins"
 missing=$(grep -Fxv -f "$mlock" "$tmp/pins" | head -n 1 || true)
 [ -z "$missing" ] || { echo "build-apk.sh: the recipe pins $missing but the melange lock $mlock does not have it;" \
@@ -150,7 +150,7 @@ mapfile -d '' -t sealed < <("$PY3" -I -B bin/build-apk-helper.py sealed-env "$SE
 [ "${#sealed[@]}" -ge 4 ] \
   || { echo "build-apk.sh: the sealed environment could not be made" \
     "(build/sealed-env.json, SOURCE_DATE_EPOCH)" >&2; exit 1; }
-# The call is built ONCE and the pinned helper judges that same array before it runs (sandboxed-build rule 2): a call
+# The call is built ONCE and the pinned helper judges that same array before it runs: a call
 # without the bubblewrap runner, without the cut network namespace or with a loose environment stops here.
 call=("$ENVBIN" -i "${sealed[@]}" "$UNSHARE" -n "$melange_bin" "${margs[@]}")
 why=$("$PY3" -I -B bin/build-apk-helper.py sealed-call --sealed-env "$SEALED_ENV" "${call[@]}" 2>&1) \
@@ -164,7 +164,7 @@ cd "$rdir"
 "$SUDO" "${call[@]}" 2>"$tmp/melange.err" && rc=0 || rc=$?
 cd "$root_"
 cat "$tmp/melange.err" >&2
-# a failed call whose output shows a network error is checked with the probe (rule 40)
+# a failed call whose output shows a network error is checked with the probe
 probe=
 # accepts: any of the phrases a failed network attempt prints (unreachable, dial tcp, no such host, name resolution)
 [ "$rc" != 0 ] && grep -Eqi -e 'ENETUNREACH|network is unreachable|dial tcp|no such host|name resolution' \
@@ -186,7 +186,7 @@ signer=$("$PY3" -I -B bin/apk-tool.py signer "$apk") \
     "the apk is not signed with the assembly key" >&2; exit 1; }
 "$PY3" -I -B bin/apk-tool.py cat "$apk" usr/share/fscache/buildinfo.txt >"$tmp/buildinfo.txt" \
   || { echo "build-apk.sh: $apk has no usr/share/fscache/buildinfo.txt" >&2; exit 1; }
-# rule 24: not (devel), not modified, and the main module carries exactly the version being built
+# Not (devel), not modified, and the main module carries exactly the version being built
 "$PY3" -I -B bin/build-apk-helper.py check-buildinfo "$tmp/buildinfo.txt" "$version"
 headrev=$("$GIT" -C "$src" rev-parse HEAD 2>/dev/null) \
   || { echo "build-apk.sh: cannot read the source HEAD of $src" >&2; exit 1; }

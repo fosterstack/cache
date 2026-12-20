@@ -1,6 +1,6 @@
 # AC-to-evidence mappings (traceability-plan.md §5).
 #
-# Mapping opened 2026-09-11, after owner approval of the baseline. Rules
+# Mapping opened 2026-09-11, after the baseline was approved. Rules
 # applied here, conservatively:
 #
 # - An AC is mapped only to evidence at (or above) its required depth. A
@@ -485,7 +485,7 @@ mappings:
       - { type: red-run, ref: "https://github.com/fosterstack/cache/actions/runs/36721513759" }
   - ac: REQ-REL-015-AC1
     evidence:
-      - { type: inspection, ref: "Removed from v0.3 with the letter (owner, Dec 2 2026): nothing is built or tested." }
+      - { type: inspection, ref: "Removed from v0.3 with the letter (Dec 2 2026): nothing is built or tested." }
   - ac: REQ-REL-006-AC1
     evidence:
       - { type: go-test, ref: "tools/requirements:TestFreezeRecordsItsFixedCommit" }
@@ -503,7 +503,7 @@ mappings:
       - { type: go-test, ref: "tools/requirements:TestTheNextVersionCarriesTheNewAC" }
   - ac: REQ-REL-006-AC3
     evidence:
-      - { type: inspection, ref: "Inspected Sep 30 (git log v0.2.1..HEAD -- requirements/releases/v0.2.1.yaml, where v0.2.1 is the release tag, commit 0bfc498): since the release tag the baseline changed only in 326c459 (#139, re-freeze under row 73, ratified Sep 29) and in the row-80 PR (fixed_at, ratified Sep 30); each change is a PR citing its register row" }
+      - { type: inspection, ref: "Inspected Sep 30 (git log v0.2.1..HEAD -- requirements/releases/v0.2.1.yaml, where v0.2.1 is the release tag, commit 0bfc498): since the release tag the baseline changed only in 326c459 (#139, a re-freeze, approved Sep 29) and in a later PR (fixed_at, approved Sep 30); each change is a PR" }
   - ac: REQ-REL-007-AC1
     evidence:
       - { type: go-test, ref: "tools/requirements:TestCheckFailsForAnACWithNoTest" }
@@ -533,7 +533,7 @@ mappings:
       - { type: go-test, ref: "tools/requirements:TestGoTestExistsChecksTheSignatureTheToolchainDoesNot" }
   - ac: REQ-SCAN-007-AC2
     evidence:
-      - { type: inspection, ref: ".github/policy/scanner-profiles.json changes only through a pull request into main, which every required check gates; the auditor proposes entries only through its own PR lane, and a day that proposes one never auto-merges" }
+      - { type: inspection, ref: ".github/policy/scanner-profiles.json changes only through a pull request into main, which every required check gates; the auditor proposes entries only through its own PR, and a day that proposes one never auto-merges" }
   - ac: REQ-REL-016-AC2
     evidence:
       - { type: workflow-job, ref: ".github/workflows/ci.yml (job ci, step 'this workflow file has the shape CI expects': .github/agent/tests/ci-workflow-test.sh) check r4names: the jobs of ci.yml are exactly ci and candidate" }
@@ -563,14 +563,14 @@ mappings:
   - ac: REQ-SUP-001-AC43
     evidence:
       - { type: shell-test, ref: ".github/agent/bin/tests/test_pin_plain_forms.py" }
-  # VERBATIM RATIFIED TEXT of REQ-AUD-018-AC1 (the auditor matrix page, lines 101-103; owner-ratified in #113 / 731f2d1, Sep 25; AC3 as a check: option C, Sep 27).
+  # VERBATIM TEXT of REQ-AUD-018-AC1 (the auditor matrix page, lines 101-103; approved in #113 / 731f2d1, Sep 25; AC3 as a check: option C, Sep 27).
   # requirements.yaml carries a path-free PARAPHRASE (the layout check forbids the literal path there); this comment is the source sentence:
-  #   All auditor code, prompts, fixtures and tests live under `.github/agent/` and nowhere else; the only auditor-related files outside it are the workflow files (`.github/workflows/`), the allowlist entries, the auditor's generated outputs, and (amendment, owner Oct 2) the two traceability files `test-evidence/mappings.yaml` and `test-evidence/unmapped.yaml`, which name test paths as metadata; and (amendment, owner Oct 3) the patch-release classifier `bin/tag-notes.py` and its test `bin/patch-decide-test.sh`, which name the auditor directory as data and hold no auditor code.
-  # VERBATIM RATIFIED TEXT of REQ-AUD-018-AC2 (the auditor matrix page, lines 101-103; owner-ratified in #113 / 731f2d1, Sep 25; AC3 as a check: option C, Sep 27).
+  #   All auditor code, prompts, fixtures and tests live under `.github/agent/` and nowhere else; the only auditor-related files outside it are the workflow files (`.github/workflows/`), the allowlist entries, the auditor's generated outputs, and (amendment, Oct 2) the two traceability files `test-evidence/mappings.yaml` and `test-evidence/unmapped.yaml`, which name test paths as metadata; and (amendment, Oct 3) the patch-release classifier `bin/tag-notes.py` and its test `bin/patch-decide-test.sh`, which name the auditor directory as data and hold no auditor code.
+  # VERBATIM TEXT of REQ-AUD-018-AC2 (the auditor matrix page, lines 101-103; approved in #113 / 731f2d1, Sep 25; AC3 as a check: option C, Sep 27).
   # requirements.yaml carries a path-free PARAPHRASE (the layout check forbids the literal path there); this comment is the source sentence:
   #   The Python under `.github/agent/` is held to the **100% coverage gate** in CI, the same as the Go.
-  #   (Oct 20: requirements.yaml now reads "except the listed exclusions" under the owner's Oct 13 stale-wording OK; the ratified sentence above is kept as it was.)
-  # VERBATIM RATIFIED TEXT of REQ-AUD-018-AC3 (the auditor matrix page, lines 101-103; owner-ratified in #113 / 731f2d1, Sep 25; AC3 as a check: option C, Sep 27).
+  #   (Oct 20: requirements.yaml now reads "except the listed exclusions" after the Oct 13 stale-wording fix; the sentence above is kept as it was.)
+  # VERBATIM TEXT of REQ-AUD-018-AC3 (the auditor matrix page, lines 101-103; approved in #113 / 731f2d1, Sep 25; AC3 as a check: option C, Sep 27).
   # requirements.yaml carries a path-free PARAPHRASE (the layout check forbids the literal path there); this comment is the source sentence:
   #   Every change under `.github/agent/` clears the **independent second review's stop rule** before merge.
 
@@ -664,7 +664,7 @@ mappings:
       - { type: shell-test, ref: "bin/check-no-outbound-test.sh" }
   - ac: REQ-CI-006-AC1
     evidence:
-      - { type: inspection, ref: "Rule only, not built (owner, Oct 24 2026): the persona suite is not sharded; ops/docs/ratify/2026-10-24-ci-suites-once-and-persona-shard.md item 2." }
+      - { type: inspection, ref: "Not built (Oct 24 2026): the persona suite is not sharded." }
   - ac: REQ-REL-017-AC1
     evidence:
       - { type: shell-test, ref: "bin/hotfix-tag-test.sh" }
