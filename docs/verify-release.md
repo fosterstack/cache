@@ -3,12 +3,13 @@
 Every image and file of a release is signed with the release key.
 Each step checks a signature with the release public key and a Rekor entry, not with a workflow identity.
 
-You need cosign and jq. The steps cover both images: production and -fips.
-Set these once:
+You need jq and cosign 2.6.0 or later. The steps cover both images: production and -fips. <!-- pinned: upstream -->
 
-- `<IMAGE_REF>`: the production image by digest, as repository@sha256:digest. The digest is `image-production` in `digests.json` on the release page.
-- `<IMAGE_REF_FIPS>`: the -fips image by digest. The digest is `image-fips` in the same file.
-- `<TAG>`: the release tag, for example v0.3.0.
+From the release page, download `digests.json`, `provenance.bundle.json` and step 5's four files with their `.bundle` files. Then set these once:
+
+- `<TAG>`: the release tag, in the form vX.Y.Z.
+- `<IMAGE_REF>`: `ghcr.io/fosterstack/cache@` followed by the `image-production` value in `digests.json`, which starts with `sha256:`.
+- `<IMAGE_REF_FIPS>`: the same, with the `image-fips` value.
 
 ## 1. Get the release key
 
@@ -16,22 +17,18 @@ Get `release.rsa.pub` from [Check the release key](verify-key.md).
 
 ## 2. Image signatures
 
-Are these exact images signed with the release key?
-
 ```sh
-# Not run before release: it needs the image in a registry.
-cosign verify --key release.rsa.pub <IMAGE_REF>
-# Not run before release: it needs the image in a registry.
-cosign verify --key release.rsa.pub <IMAGE_REF_FIPS>
+cosign verify --key release.rsa.pub --new-bundle-format=false <IMAGE_REF>
+cosign verify --key release.rsa.pub --new-bundle-format=false <IMAGE_REF_FIPS>
 ```
+
+Our image signatures use cosign's older format. Without `--new-bundle-format=false`, these commands fail on cosign 3.1 and later. Ignore cosign's deprecation warning.
 
 Pull and run the digest you just verified, not a tag.
 
 ## 3. Provenance
 
-Download the files named below from the release page for `<TAG>`.
-
-The provenance records how the images were built. It is signed with the release key.
+The provenance records how the images were built. This command checks its signature; step 4 checks what it says about your images.
 
 ```sh
 cosign verify-blob-attestation --key release.rsa.pub --bundle provenance.bundle.json \
