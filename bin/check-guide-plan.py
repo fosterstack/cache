@@ -48,8 +48,9 @@ TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?")
 KEY = "release.rsa.pub"
 KEY_PATH = "build/keys/" + KEY       # Check takes the release key from the tagged checkout, no new download
 PROVENANCE = "provenance.bundle.json"   # Sign's output: release-apks verifies it before anything is published
-# the four files release-sign makes after publishing: their commands run in postverify, which fails the run on a missing operand
-AFTER_PUBLISH = {"production.sbom.json", "fips.sbom.json", "production.full.lock.json", "fips.full.lock.json"}
+# the files release-sign makes after publishing: their commands run in postverify, which fails the run on a missing operand
+AFTER_PUBLISH = {"production-amd64.sbom.json", "production-arm64.sbom.json", "fips-amd64.sbom.json", "fips-arm64.sbom.json",
+                 "production.full.lock.json", "fips.full.lock.json"}
 
 
 def fill(word):

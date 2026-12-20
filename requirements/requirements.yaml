@@ -3403,6 +3403,12 @@ requirements:
         then: "builder.id is .github/workflows/release.yml at the tag Release ran on and metadata.invocationId is the Release run, not the Publish run that signs it; a missing or malformed Release run id, or a calling workflow other than publish.yml on main, is refused"
         verification: { method: unit, release_blocking: true }
         status: approved
+      - id: REQ-REL-017-AC21
+        given: "an image variant (production, fips) that CI assembles and a release publishes"
+        when: "its SBOMs are kept, signed and published"
+        then: "each variant has one SBOM per chip, the one apko writes for that chip's image (sbom-x86_64.spdx.json, sbom-aarch64.spdx.json), which lists every package of that image: assemble-image.sh keeps them as <variant>-sbom/amd64.spdx.json and <variant>-sbom/arm64.spdx.json and stops when either is missing; items.json names them sbom-<variant>-amd64 and sbom-<variant>-arm64; each is signed with its bundle and Rekor entry and published as <variant>-<amd64|arm64>.sbom.json beside <variant>-<amd64|arm64>.sbom.json.bundle; apko's index SBOM, which lists no package, is not published"
+        verification: { method: unit, release_blocking: true }
+        status: approved
   - id: REQ-REL-018
     title: A passed hotfix is released with no human tag
     statement: >
