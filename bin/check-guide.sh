@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bin/check-guide.sh --guide FILE --digests FILE --images DIR --out DIR
-# Runs every command of the customer guide (rule 78) against the candidate, word for word (v0.3.0 rule 79; REQ-CHAIN-006-AC7).
+# Runs every command of the customer guide against the candidate, word for word (REQ-CHAIN-006-AC7).
 # The guide's format (cache-3f's): every command is a line of a ```sh fenced block (a line ending in a backslash joins the next; lines
 # starting with # are comments; other fenced blocks are prose), unattended, in customer order, at most ten in all. Placeholders are
 # ALL-CAPS in angle brackets, each defined once in a list line before the first fence, as  - `<NAME>`: what it is. Check knows
@@ -14,7 +14,7 @@
 # oci://) needs a registry, which Check does not have (it holds the candidate as a file): it is NEVER run. It, and any other command the
 # check cannot run, must be listed exactly, with its reason, in the cannot-run list beside the guide (GUIDE minus .md, plus
 # .cannot-run.json: [{"command", "reason"}]); a listed command is not run and is recorded as not-run, else the check fails closed.
-# Rule 79 (amended by the owner, Oct 10): a listed command is not run here; Release runs it right after publishing (its post-publish
+# A listed command is not run here; Release runs it right after publishing (its post-publish
 # verification reads the same list) and fails the release run if it fails. So a listed entry is reported as not-run (exit 0) and AC7
 # counts it covered; the list must be exact: a verify form, in the guide, once, with a reason. Writes OUT/guide-results.json.
 set -euo pipefail

@@ -147,7 +147,7 @@ def cmd_bind(a):
         usage("--step must be one of %s" % ", ".join(BIND_STAGE))
     check_relative(a.dir, a.prefix)
     stage = BIND_STAGE[a.step]
-    # The Witness move (owner Oct 22): the building jobs' own records are made with a throwaway key and are untrusted until Sign re-signs them. They are named
+    # The Witness move: the building jobs' own records are made with a throwaway key and are untrusted until Sign re-signs them. They are named
     # *.local.json, and only --local reads one; without --local such a name is refused, and with --local any other name is, so neither form passes as the other.
     if a.local != a.record.endswith(".local.json"):
         refuse(stage, "record: " + ("%s is not a *.local.json (--local binds only the building job's untrusted local record)" % os.path.basename(a.record) if a.local
@@ -224,7 +224,7 @@ def cmd_items_apk(a):
         items["binary-%s-%s" % (variant, arch)] = "sha256:" + hashlib.sha256(apk_output(binary, "cat")).hexdigest()
         items["modules-sbom-" + variant] = read_input("%s/fscache-modules%s.spdx.json" % (parent, suffix))
         items["inputs-manifest-" + variant] = read_input("%s/inputs-manifest%s.json" % (parent, suffix))
-    baselayout = one_apk(out_dir, "baselayout")      # 0710: assembled into the images only; not a release asset, so not in digests.json
+    baselayout = one_apk(out_dir, "baselayout")      # assembled into the images only; not a release asset, so not in digests.json
     digest = apk_tool("digest", baselayout)
     items["apk-baselayout-" + arch] = apk_output(digest, "digest").decode().strip()
     items["inputs-manifest-baselayout"] = read_input("%s/inputs-manifest-baselayout.json" % parent)

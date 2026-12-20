@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-SUP-001-AC41, REQ-SUP-001-AC30, REQ-SUP-001-AC32
-# The owner's ruling of Nov 11 2026 removed the release-age hold: a pull request never waits for a version to age, and the pin scan measures no time. Proved on the
+# The release-age hold is removed: a pull request never waits for a version to age, and the pin scan measures no time. Proved on the
 # tracked files, with nothing run: (c) the tag observer is gone and no tracked
 # file refers to it, (d) Dependabot carries no cooldown and one entry per ecosystem and directory, the pin-age scan is deleted (REQ-REL-014-AC2: no context pin-age), and no workflow holds actions: write.
 set -euo pipefail

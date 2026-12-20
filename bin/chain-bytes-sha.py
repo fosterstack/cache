@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The chain-file set, defined ONCE, and the rc-proof marker's local checks (REQ-CHAIN-001-AC5 and AC6, advisor Oct 12).
+"""The chain-file set, defined ONCE, and the rc-proof marker's local checks (REQ-CHAIN-001-AC5 and AC6).
 
     chain-bytes-sha.py list  --commit REV [--repo DIR]     the manifest: one `<sha256>  <path>` line per chain file, sorted by path
     chain-bytes-sha.py sha   --commit REV [--repo DIR]     sha256 of that manifest (the marker's chain_sha256)

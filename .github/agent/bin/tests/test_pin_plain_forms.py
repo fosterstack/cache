@@ -1,5 +1,5 @@
 # proves: REQ-SUP-001-AC28, REQ-SUP-001-AC40, REQ-SUP-001-AC43
-"""Plain-form pins (owner: tool downloads are an exact version plus a checksum; images are pinned by digest).
+"""Plain-form pins (tool downloads are an exact version plus a checksum; images are pinned by digest).
 AC28: the sample project's Gradle wrapper carries distributionSha256Sum, a lowercase sha256 hex.
 """
 import os, re, shutil, subprocess, tempfile, unittest

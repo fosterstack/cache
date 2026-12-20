@@ -131,8 +131,8 @@ if [ -n "$summary" ] && { [ -n "$changed" ] || [ -n "$fips" ] || [ -n "${stored:
       echo "internal/buildinfo/buildinfo.go and internal/buildinfo/buildinfo_test.go, the GOFIPS140 value of the"
       echo "fips140-only step in .github/workflows/ci.yml, bin/check-govulncheck.py, docs/install.md,"
       echo "docs/offline-install.md and docs/docker-deploy.md. The requirement text that names the certificate"
-      echo "(requirements/requirements.yaml, REQ-FIPS-001) is an owner-ratified rule, so a change to its words goes"
-      echo "to the owner. Search the tree for the current module and certificate number and review every hit."
+      echo "(requirements/requirements.yaml, REQ-FIPS-001) is a promise to customers, so a change to its words is made with care."
+      echo "Search the tree for the current module and certificate number and review every hit."
     fi
   } >"$summary"
 fi

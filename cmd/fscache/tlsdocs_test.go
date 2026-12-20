@@ -11,7 +11,7 @@ import (
 var tlsPages = []string{"../../README.md", "../../docs/kubernetes.md", "../../docs/docker-deploy.md", "../../docs/gradle.md"}
 
 // bannedPhrases are the absolute or programme wordings these pages must not
-// use (the design-rules list, advisor Oct 10), matched in lower case with
+// use (the wording list for these pages), matched in lower case with
 // any run of spaces or hyphens between words.
 var bannedPhrases = []string{"immune", "secure by design", "secure by default", "cisa", "pledge", "certified", "compliant", "guarantee"}
 

@@ -7,7 +7,7 @@ import (
 )
 
 // mustTrace fails `check` unless every AC has a test mapping or is a listed residual with a reason
-// (REQ-REL-007-AC1). The residuals are printed for the owner.
+// (REQ-REL-007-AC1). The residuals are printed for the release manager.
 func mustTrace(f File, m Mappings) {
 	var residuals Unmapped
 	if _, err := os.Stat(unmappedFile); err == nil {

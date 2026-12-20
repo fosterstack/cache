@@ -69,11 +69,11 @@ commit=$(git rev-parse --verify -q "refs/tags/$tag^{commit}" || true)
 
 if [ "$(git cat-file -t "refs/tags/$tag")" = tag ] &&
   git -c "gpg.ssh.allowedSignersFile=$scratch/signers" verify-tag "$tag" > /dev/null 2>&1; then
-  # the owner's tag: the latest commit of the release branch
+  # a maintainer's signed tag: the latest commit of the release branch
   [ "$(git rev-parse --verify -q "refs/remotes/origin/release/v$line" || true)" = "$commit" ] ||
     die "$tag is not on the latest commit of origin/release/v$line"
 else
-  # not the owner's: only a lane's patch tag on the latest commit of one hotfix branch that holds main
+  # not a maintainer's: only an automated patch tag on the latest commit of one hotfix branch that holds main
   # Publish takes the manifest's reason from the tag's message, which a lightweight tag lacks
   [ "$(git cat-file -t "refs/tags/$tag")" = tag ] || die "$tag is not an annotated tag"
   hotfix=$(git for-each-ref --format='%(refname)' --points-at "$commit" "refs/remotes/origin/hotfix/*")

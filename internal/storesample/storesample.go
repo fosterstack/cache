@@ -21,7 +21,7 @@ import (
 	"time"
 )
 
-// Defaults (advisor step 5, 2026-10-09): a five-second sample life and a
+// Defaults: a five-second sample life and a
 // two-second probe limit.
 const (
 	DefaultFresh      = 5 * time.Second

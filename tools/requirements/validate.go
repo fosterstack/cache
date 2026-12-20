@@ -203,7 +203,7 @@ func provenByFile(m Mappings) (shellProves, goProves map[string]map[string]bool)
 	return shellProves, goProves
 }
 
-// checkApproval needs every AC to be "proposed", or "approved" once the owner approved the baseline;
+// checkApproval needs every AC to be "proposed", or "approved" once the release manager approved the baseline;
 // an approved baseline still holds proposed ACs, which wait for his yes. A missing status is a
 // problem, never a default.
 func checkApproval(problems *problemList, f File) {

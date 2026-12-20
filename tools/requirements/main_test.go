@@ -132,7 +132,7 @@ func wantInvalid(t *testing.T, fragment string) {
 	t.Fatalf("failures %v do not mention %q", errs, fragment)
 }
 
-// ── Deprecation (handoff item 3) ─────────────────────────────────────
+// ── Deprecation ─────────────────────────────────────
 
 func TestDeprecatedWithReasonParsesAndRendersLabeled(t *testing.T) {
 	extra := `    deprecated: true
@@ -157,7 +157,7 @@ func TestDeprecatedWithoutReasonFails(t *testing.T) {
 	wantInvalid(t, "deprecated without a deprecated_reason")
 }
 
-// ── Dates (handoff item 4) ───────────────────────────────────────────
+// ── Dates ───────────────────────────────────────────
 
 func TestValidDatesPass(t *testing.T) {
 	fixture(t, minimal("false", "", "2026-09-08", "proposed", ""))
@@ -174,7 +174,7 @@ func TestImpossibleCalendarDateFails(t *testing.T) {
 	wantInvalid(t, "2026-02-30")
 }
 
-// ── Approval invariant, both directions (handoff item 6) ─────────────
+// ── Approval invariant, both directions ─────────────
 
 func TestApprovedBaselineWithProposedACIsValid(t *testing.T) {
 	fixture(t, minimal("true", `"2026-09-11"`, "2026-09-08", "proposed", ""))
@@ -235,7 +235,7 @@ func TestOmittedStatusFailsUnderUnapprovedBaseline(t *testing.T) {
 	wantInvalid(t, "status")
 }
 
-// ── Single YAML document (handoff item 7) ────────────────────────────
+// ── Single YAML document ────────────────────────────
 
 func TestSecondYAMLDocumentFails(t *testing.T) {
 	doc := minimal("false", "", "2026-09-08", "proposed", "") + `---
@@ -245,7 +245,7 @@ sneaky: second document
 	wantInvalid(t, "more than one YAML document")
 }
 
-// ── Generated output (handoff item 9 + determinism) ──────────────────
+// ── Generated output ──────────────────
 
 func TestRenderIsDeterministicAndCarriesCorrectCommand(t *testing.T) {
 	fixture(t, minimal("false", "", "2026-09-08", "proposed", ""))

@@ -3,8 +3,8 @@
 #
 # Version literals in prose and commands rot at the next release. The class
 # this catches has bitten twice: a README "Release pipeline (v0.1.0)" line and
-# an entire RELEASING.md verification section built around one tag. Owner
-# doctrine is that "we need not forget" must resolve to a mechanical check,
+# an entire RELEASING.md verification section built around one tag. The
+# rule is that "we need not forget" must resolve to a mechanical check,
 # never to memory — so this is that check.
 #
 # Write ${VER} (resolved at the top of the section), X.Y.Z as a placeholder, or

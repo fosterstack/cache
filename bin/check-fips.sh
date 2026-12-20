@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bin/check-fips.sh --digests FILE --images DIR --out DIR
-# The FIPS start check (v0.3.0 rule 72; REQ-CHAIN-006-AC6). For each candidate image (the OCI layout directories DIR/production and DIR/fips) it loads (as a tar made of the layout) the
+# The FIPS start check (REQ-CHAIN-006-AC6). For each candidate image (the OCI layout directories DIR/production and DIR/fips) it loads (as a tar made of the layout) the
 # image, starts it, reads /statusz and removes the container (always, also on failure). The -fips image must report fips140 true with
 # the whole note of the documented mapping (module version v1.26.0 and its certificate line), the boolean and the note together; the production image must
 # report fips140 false with the note off. Anything else, or a status
