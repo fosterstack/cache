@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Generate the melange recipes from their templates, and check that the committed ones are exactly that (v0.3.0 rule 21).
+"""Generate the melange recipes from their templates, and check that the committed ones are exactly that.
 
   gen-recipes.py [--template T] [--regular R] [--fips F] [--baselayout-template BT] [--baselayout B] [--melange-lock L]
                  [--fips-module M] (--check | --write | --emit DIR)
 
 Defaults: build/melange.yaml.tmpl, build/melange.yaml, build/melange-fips.yaml, build/melange-baselayout.yaml.tmpl, build/melange-baselayout.yaml,
 build/locks/melange.lock, build/locks/fips-module.txt (relative to the repository root).
-The third recipe (the file-only base layout, 0710) comes from its own template: the only placeholder is @PACKAGES@ (one whole line, the same pins as the other
+The third recipe (the file-only base layout) comes from its own template: the only placeholder is @PACKAGES@ (one whole line, the same pins as the other
 recipes); @VERSION@ is left as written.
 Two DATA files feed the template, and they are the only thing the daily refresh job ever edits: the melange lock (the package pins of the build environment) and the
 FIPS module file (the certified Go Cryptographic Module, vX.Y.Z-<8 hex>). Both have a closed line grammar; anything else

@@ -310,7 +310,7 @@ jobs:
             for sha in $develop $release $hotfix $running; do [[ $sha == "$1"* ]] && return 0; done
             return 1
           }
-          # a CI tag is X.Y.Z-g<start of its commit>, with -fips on the second image; the owner's tags start with v
+          # a CI tag is X.Y.Z-g<start of its commit>, with -fips on the second image; release tags start with v
           goes() {
             local t=${1%-fips}
             case $t in [0-9]*.[0-9]*.[0-9]*-g[0-9a-f]*) ! kept "${t##*-g}" ;; *) return 1 ;; esac

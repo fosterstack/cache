@@ -1,5 +1,5 @@
 {
- "_note": "The action references a release-chain workflow file may name (rule 67): exact owner/repo[/path]@<40 hex> digests, images by sha256 digest, and the repository-local reusable workflows release.yml calls. Release (PR 4) compares the Build workflow file at the tagged commit with this list. Extend it only in the PR that adds the use.",
+ "_note": "The action references a release-chain workflow file may name: exact owner/repo[/path]@<40 hex> digests, images by sha256 digest, and the repository-local reusable workflows release.yml calls. Release (PR 4) compares the Build workflow file at the tagged commit with this list. Extend it only in the PR that adds the use.",
  "actions": [
   "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
   "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333",

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""0710 item 4: the cache has no HTTP client, dials nothing, runs no program and verifies no certificate
+"""The cache has no HTTP client, dials nothing, runs no program and verifies no certificate
 (REQ-IMAGE-001-AC13).
 
   check-no-outbound.py [ROOT]      scan the non-test Go source under ROOT/cmd and ROOT/internal (default: this repo)

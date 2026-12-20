@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # proves: REQ-CHAIN-008-AC9
-# Docs drift guard (REQ-CHAIN-008-AC9 covers only its release key pointer cases; docs drift guard, advisor handoffs 0309 and 0310) the Gradle and Maven snippets documented in docs/ have the
+# Docs drift guard (REQ-CHAIN-008-AC9 covers only its release key pointer cases) the Gradle and Maven snippets documented in docs/ have the
 # same STRUCTURE as the client configuration the acceptance jobs run (not identical text: ids, URLs, the schema version and how uploads
 # are switched on differ), and the Kubernetes reset runs in the right order. It does not run Gradle or Maven.
 # Gradle: the documented local snippet addresses the cache by the loopback address 127.0.0.1 (Gradle refuses plain http for the NAME
@@ -106,7 +106,7 @@ if rb:
         return next((i for i, c in enumerate(cmds) if sub in c), -1)
     i0, i1, i2, i3 = idx("--replicas=0"), idx("delete pvc fscache-data"), idx("kubectl apply"), idx("--replicas=1")
     ok(-1 < i0 < i1 < i2 < i3, "reset order is scale 0, delete the claim, re-apply the claim, scale 1 (positions %s)" % [i0, i1, i2, i3])
-# Verify steps (rule 6 of the simplest-correct-form rules; KA-2 p4 r2 C2): v0.3.0 and later are signed with the release key, so every verify doc holds a fenced `--key release.rsa.pub` step, and a fenced
+# Verify steps: v0.3.0 and later are signed with the release key, so every verify doc holds a fenced `--key release.rsa.pub` step, and a fenced
 # `--certificate-identity` step (exact, never a regexp) is allowed only under a heading or in a paragraph that names the releases before v0.3.0. The docs fold (FU-2) is done: every verify doc is judged alike,
 # KEYLESS_UNTIL_DOCS_FOLD is empty, and an assertion pins it empty.
 fold = os.environ["KEYLESS_UNTIL_DOCS_FOLD"].split()

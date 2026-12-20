@@ -94,7 +94,7 @@ if [ "$rc" -eq 0 ]; then
   fi
   # Everything grype left out must have been left out by the VEX: absent or null is none; otherwise a list whose
   # entries each have a non-empty list of rule objects, every one with namespace "vex" and a vex-status of
-  # not_affected or fixed. Known limit, pending the owner's ruling: grype's own distro exclusions (for example of some
+  # not_affected or fixed. Known limit: grype's own distro exclusions (for example of some
   # Debian findings) drop matches before results are built, so they are not in ignoredMatches and cannot be seen here;
   # the images are assembled from Wolfi packages, where this has no known effect.
   nonvex=$(jq -r '

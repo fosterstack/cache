@@ -1,5 +1,5 @@
 #!/bin/sh
-# proves: REQ-SUP-001-AC24 (advisor reading, Oct 17)
+# proves: REQ-SUP-001-AC24
 # The only way a program of this repository reaches a local or in-cluster address, so the pin-age check can see that no line fetches software:
 #   loopback-get.sh [OPTION...] URL      (curl options from a closed list; exactly one URL)
 # The URL must be http://localhost, http://127.0.0.1 or http://fscache (the in-cluster Service), each with an optional :port and a path that

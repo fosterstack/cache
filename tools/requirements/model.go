@@ -64,7 +64,7 @@ type Mappings struct {
 }
 
 // Unmapped is test-evidence/unmapped.yaml: ACs with no test, each with the reason the
-// owner decides on (REQ-REL-007-AC1). The file is optional.
+// release manager decides on (REQ-REL-007-AC1). The file is optional.
 type Unmapped struct {
 	Unmapped []struct {
 		AC     string `yaml:"ac"`

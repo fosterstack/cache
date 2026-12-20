@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The lock method proof (v0.3.0 rule 36): assembly must FAIL, for the right reason, when the archive or the config is wrong; and it must SUCCEED
+# The lock method proof: assembly must FAIL, for the right reason, when the archive or the config is wrong; and it must SUCCEED
 # on the untouched inputs, otherwise a script that always fails would "prove" everything.
 #
 #   lock-proof.sh --out DIR --archive DIR -- <assemble-image.sh arguments>

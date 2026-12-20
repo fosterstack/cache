@@ -18,6 +18,19 @@ The section also lists each VEX statement we added or changed. A VEX statement i
 vulnerability your scanner reports affects our images ([how to use them](docs/using-our-vex.md)). Last, it says that
 nothing else behaves differently from the release before it.
 
+## v0.5.9 <!-- pinned: historical -->
+
+This release changes only comments and notes in the source files, and the version number. The server and the
+images work exactly as before.
+
+- Source: comments and notes in the build scripts, policy files, tests and requirements list now say what you
+  can check for yourself, and no longer refer to our internal records. Where a requirement named the person who
+  approves releases, it now says "release manager".
+- Docs: [the quality traceability page](docs/quality/traceability.md) is generated from the requirements list,
+  so a few of its lines now read differently.
+
+No VEX statement was added or changed. Nothing else behaves differently from the release before it.
+
 ## v0.5.8 <!-- pinned: historical -->
 
 This release changes only documentation and the version number.
