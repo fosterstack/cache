@@ -4,13 +4,12 @@ Every image and file of a release is signed with the release key.
 Each step checks a signature with the release public key and a Rekor entry, not with a workflow identity.
 
 You need jq and cosign 2.6.0 or later. The steps cover both images: production and -fips. <!-- pinned: upstream -->
-Set these once:
+
+From the release page, download `digests.json`, `provenance.bundle.json` and step 5's four files with their `.bundle` files. Then set these once:
 
 - `<TAG>`: the release tag, in the form vX.Y.Z.
-- `<IMAGE_REF>`: the production image by digest: `ghcr.io/fosterstack/cache@` followed by the `image-production` value in `digests.json`.
+- `<IMAGE_REF>`: `ghcr.io/fosterstack/cache@` followed by the `image-production` value in `digests.json`, which starts with `sha256:`.
 - `<IMAGE_REF_FIPS>`: the same, with the `image-fips` value.
-
-From the release page for `<TAG>`, download `digests.json`, `provenance.bundle.json` and step 5's four files with their `.bundle` files.
 
 ## 1. Get the release key
 
@@ -23,7 +22,7 @@ cosign verify --key release.rsa.pub --new-bundle-format=false <IMAGE_REF>
 cosign verify --key release.rsa.pub --new-bundle-format=false <IMAGE_REF_FIPS>
 ```
 
-Our image signatures use cosign's older format. Without `--new-bundle-format=false`, these commands fail on cosign 3.1 and later. Ignore its deprecation warning.
+Our image signatures use cosign's older format. Without `--new-bundle-format=false`, these commands fail on cosign 3.1 and later. Ignore cosign's deprecation warning.
 
 Pull and run the digest you just verified, not a tag.
 
