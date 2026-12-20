@@ -752,7 +752,7 @@ The repository's workflows shall be limited to a fixed list of files, 5 (AC1 fix
 
 ### REQ-REL-009 — Automatic patch releases (DEPRECATED)
 
-> **Deprecated:** The automatic patch release from main (decide, sign-tag, cut, patch-notes) is gone from release.yml with v0.4 piece 8 (REQ-REL-017); the hotfix flow (piece 9) replaces it. The patch decider's criteria AC1, AC2, AC3, AC4, AC11, AC14 and AC15 and its suite were deleted Dec 8 2026; bin/tag-notes.py is cut to its tag-notes use in bin/release-stage.sh, the decider code is gone.
+> **Deprecated:** The automatic patch release from main (decide, sign-tag, cut, patch-notes) is gone from release.yml (REQ-REL-017); the hotfix flow (REQ-REL-018) replaces it. The patch decider's criteria AC1, AC2, AC3, AC4, AC11, AC14 and AC15 and its suite were deleted Dec 8 2026; bin/tag-notes.py is cut to its tag-notes use in bin/release-stage.sh, the decider code is gone.
 
 Fix-only changes on main shall be released automatically as vX.Y.(Z+1): cut at once for a critical or high fix, otherwise at most once a day, tagged only by the one release KMS key, through the Sign stage, on a patch tag; never by a keyless identity, and never unsigned, run through the full release chain, with generated notes, VEX updated, floating tags moved by the maintainer's rule, and a failed stage abandoned without retry. Minor and major releases stay the maintainer's.
 
@@ -1145,7 +1145,7 @@ The Release stage shall verify every earlier stage's signed record, in a fixed o
 
 *Introduced v0.3.0 · tier community · confidence implementation-only · source: .github/workflows/release.yml; bin/release-verify.sh; bin/release-apks.sh; bin/release-publish.sh; bin/release-sign.sh; bin/release-assets.sh; .github/policy/chain-scripts.json*
 
-> A release candidate verifies exactly like a final release, so the tag rule is vX.Y.Z and vX.Y.Z-rcN and nothing else. The release policy is signed with cosign, keyless, under Release's identity, so it has a Rekor entry a customer can check; Witness records stay extra evidence. Signatures are made in both registries. The proof of the whole chain (REQ-CHAIN-001-AC5) is the signed rc-tag run cut on main, recorded by the marker of REQ-CHAIN-001-AC6; it is not a dry run before a merge. A v* tag is made by hand, not by the chain, and Release creates no tag. THE WITNESS WRAPPING is the one seam shared with the other stages: every Witness step runs through bin/witnessed.sh STEP SCRIPT, except the verify job's release-verify, which runs through bin/witnessed.sh, with the command run as plain `bash SCRIPT ARGS` inside it; the stage file never repeats Witness flags. Release has five such steps (release-verify, release-apks, release-publish, release-sign, release-assets) so that a credential reaches only the step that needs it. The environment named release restricted to v* tags is a repository setting (note only, no test).
+> A release candidate verifies exactly like a final release, so the tag rule is vX.Y.Z and vX.Y.Z-rcN and nothing else. Signatures are made in both registries. The proof of the whole chain (REQ-CHAIN-001-AC5) is the signed rc-tag run cut on main, recorded by the marker of REQ-CHAIN-001-AC6; it is not a dry run before a merge. A v* tag is made by hand, not by the chain, and Release creates no tag. THE WITNESS WRAPPING is the one seam shared with the other stages: every Witness step runs through bin/witnessed.sh STEP SCRIPT, except the verify job's release-verify, which runs through bin/witnessed.sh, with the command run as plain `bash SCRIPT ARGS` inside it; the stage file never repeats Witness flags. Release has five such steps (release-verify, release-apks, release-publish, release-sign, release-assets) so that a credential reaches only the step that needs it. The environment named release restricted to v* tags is a repository setting (note only, no test).
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
@@ -1258,7 +1258,7 @@ The v0.3.0 customer verification guide (docs/verify-release.md) shall be one pag
 
 Every suite, a tracked *-test.sh file under bin/ or the agent tests folder, is run once per release path: by the step of ci.yml that runs it by its path or, when no step does, in Promote's promote job. No file lists the suites: the job reads the tracked files.
 
-*Introduced v0.3.0 · tier community · confidence documented · source: ci-speed read-back of Oct 23; .github/workflows/promote.yml*
+*Introduced v0.3.0 · tier community · confidence documented · source: .github/workflows/promote.yml*
 
 > A step that runs a suite by its path is `bash PATH`. A suite that another suite runs inside itself is not a tracked suite of its own here.
 
