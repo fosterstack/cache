@@ -18,6 +18,19 @@ The section also lists each VEX statement we added or changed. A VEX statement i
 vulnerability your scanner reports affects our images ([how to use them](docs/using-our-vex.md)). Last, it says that
 nothing else behaves differently from the release before it.
 
+## v0.5.7 <!-- pinned: historical -->
+
+This release changes only documentation and the version number.
+
+- Docs: [Everything we do for security](docs/everything-we-do-for-security.md) adds the safeguards it did
+  not list yet: what starts a release and what it checks first, the signing algorithm, the offline root key,
+  checking a release without a network, what the provenance and the published record hold, how packages are
+  checked, encrypted transfers, the tests on every push, the testing agents' break attempts, and two limits:
+  the build machine's own setup steps use the network, and we cannot show that GitHub's runners meet a
+  hardened baseline.
+
+No VEX statement was added or changed. Nothing else behaves differently from the release before it.
+
 ## v0.5.6 <!-- pinned: historical -->
 
 Fixes:
