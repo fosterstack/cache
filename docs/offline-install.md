@@ -39,11 +39,12 @@ To check that this key is the one the release names, follow [Check the release k
 
 **Bring `cosign` too.** It is a single static binary that a fresh air-gapped machine will not have: download it from [sigstore/cosign releases](https://github.com/sigstore/cosign/releases) and carry it across with the rest. Without it, `sha256sum -c` proves only that the archive matches the checksums file you carried in beside it. The signature is what ties that file to us.
 
+**Bring `jq` too**, from [jqlang/jq releases](https://github.com/jqlang/jq/releases): step 1 of [Verify again inside the gap](#verify-again-inside-the-gap) uses it. The health check on the install page uses `curl`. If the disconnected machine has no HTTP client, bring one across with the other files.
+
 ### The full list
 
-From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z`), download:
+Besides `cosign` and `jq`, download these from the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z`):
 
-- `cosign` for your platform.
 - The archive for your platform: see the [supported platforms table](install.md#supported-platforms) for the file name, for example `fscache_X.Y.Z_linux_amd64.tar.gz`, or `fscache-fips_X.Y.Z_linux_amd64.tar.gz` for the FIPS build.
 - `checksums.txt` and `checksums.txt.bundle` (the signature over the checksums file).
 - The files that let you check all of this again on the disconnected side, with our public key alone. [Verify again inside the gap](#verify-again-inside-the-gap) uses them:
@@ -61,7 +62,6 @@ From the release page (`https://github.com/fosterstack/cache/releases/tag/vX.Y.Z
     curl -fsSLO "${BASE}/digests.json"
     ```
 
-  - `jq`, for the same reason as `cosign`: a fresh air-gapped machine may not have it.
 - To run the container instead of the binary, the image with its signatures. Save it on the connected machine, with `cosign` available:
 
   ```sh

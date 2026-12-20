@@ -29,6 +29,8 @@
  "lock-production",
  "modules-sbom-fips",
  "modules-sbom-standard",
- "sbom-fips",
- "sbom-production"
+ "sbom-fips-amd64",
+ "sbom-fips-arm64",
+ "sbom-production-amd64",
+ "sbom-production-arm64"
 ]

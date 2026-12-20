@@ -31,8 +31,9 @@ done
 check_signed "$signed/checksums.txt" "$signed/checksums.txt.bundle"
 check_signed "$signed/release-metadata/release-files.sha256" "$signed/release-metadata/release-files.sha256.bundle"
 # the blobs Release holds from Build: their bundles are Sign's
-check_signed images/production-sbom/sbom.json "$signed/release-evidence/production.sbom.json.bundle"
-check_signed images/fips-sbom/sbom.json "$signed/release-evidence/fips.sbom.json.bundle"
+for v in production fips; do for a in amd64 arm64; do
+  check_signed "images/$v-sbom/$a.spdx.json" "$signed/release-evidence/$v-$a.sbom.json.bundle"
+done; done
 check_signed apks/ubuntu-24.04/fscache-modules.spdx.json "$signed/release-evidence/fscache-modules.spdx.json.bundle"
 check_signed apks/ubuntu-24.04/fscache-modules-fips.spdx.json "$signed/release-evidence/fscache-modules-fips.spdx.json.bundle"
 check_signed images/production.full.lock.json "$signed/release-evidence/production.full.lock.json.bundle"

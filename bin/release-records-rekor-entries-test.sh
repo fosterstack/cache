@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-017-AC19
+# proves: REQ-REL-017-AC19, REQ-REL-017-AC21
 # Publish's sign-and-publish job holds many files with a Rekor entry; bin/release-stage.sh must carry every one of them
 # into release-upload/ byte for byte under a name ending .rekor.json or .bundle (provenance.bundle.json is Sign's own
 # fixed name), name the image files per registry and variant, stop on a missing one, and leave the gate satisfied.
@@ -34,7 +34,7 @@ mkfixture() { # mkfixture DIR
      signed/witness-apk-ubuntu-24.04-arm/apk-collection.json signed/witness-apk-ubuntu-24.04-arm/apk-collection.rekor.json \
      policy.json .github/policy/release-key-manifest.json .github/policy/release-key-manifest.sig \
      apks/ubuntu-24.04/fscache-modules.spdx.json apks/ubuntu-24.04/fscache-modules-fips.spdx.json
-  for v in production fips; do mk images/$v.full.lock.json images/$v-sbom/sbom.json; done
+  for v in production fips; do mk images/$v.full.lock.json images/$v-sbom/amd64.spdx.json images/$v-sbom/arm64.spdx.json; done
   # dist and what release-signatures.sh signed over it
   for a in amd64 arm64; do mk dist/fosterstack-cache_0.5.1_linux_$a.tar.gz dist/fosterstack-cache_0.5.1_darwin_$a.tar.gz; done
   mkdir -p release-signed/release-evidence release-signed/release-metadata
@@ -42,7 +42,8 @@ mkfixture() { # mkfixture DIR
   mk release-signed/checksums.txt.bundle release-signed/release-metadata/release-files.sha256.bundle
   mk release-signed/release-evidence/vendor-evidence.json release-signed/release-evidence/vendor-evidence.json.bundle \
      release-signed/release-evidence/dependency-list.json release-signed/release-evidence/dependency-list.json.bundle
-  for f in production.sbom.json fips.sbom.json fscache-modules.spdx.json fscache-modules-fips.spdx.json \
+  for f in production-amd64.sbom.json production-arm64.sbom.json fips-amd64.sbom.json fips-arm64.sbom.json \
+           fscache-modules.spdx.json fscache-modules-fips.spdx.json \
            production.full.lock.json fips.full.lock.json; do mk "release-signed/release-evidence/$f.bundle"; done
   mk release-signed/release-evidence/release-policy.bundle
   for f in release-manifest.json fosterstack-cache.openvex.json fosterstack-cache-v0.5.1.csaf.json \
@@ -109,6 +110,20 @@ done; done
 check "the apk collections, image payloads, image signatures and attestations are staged under the rule's names" \
   "$([ -z "$bad" ] && echo 0 || echo 1)" "absent or different:$bad"
 
+# 3b: one SBOM per variant and chip, beside its bundle; apko's index SBOM is not published
+bad=""
+for v in production fips; do for a in amd64 arm64; do
+  same "$v-$a.sbom.json" "images/$v-sbom/$a.spdx.json" || bad="$bad $v-$a.sbom.json"
+  same "$v-$a.sbom.json.bundle" "release-signed/release-evidence/$v-$a.sbom.json.bundle" || bad="$bad $v-$a.sbom.json.bundle"
+done; done
+check "each variant's per-chip SBOM and its bundle are staged under the rule's names" \
+  "$([ -z "$bad" ] && echo 0 || echo 1)" "absent or different:$bad"
+bad=""
+for f in production.sbom.json fips.sbom.json production.sbom.json.bundle fips.sbom.json.bundle; do
+  [ ! -e "$up/$f" ] || bad="$bad $f"
+done
+check "no index SBOM is staged" "$([ -z "$bad" ] && echo 0 || echo 1)" "present:$bad"
+
 # 4: the gate accepts the staged directory, run here on its own as well
 grc=0
 if [ -d "$up" ]; then (cd "$tmp/run" && python3 -I -B bin/release-gate.py --dir release-upload > gate.out 2> gate.err) || grc=$?
@@ -128,6 +143,7 @@ refuses "a missing apk collection entries file stops the step" signed/witness-ap
 refuses "a missing image signature bundle stops the step" release-signed/images/ghcr.io/production.bundle
 refuses "a missing release manifest attestation bundle stops the step" \
   release-signed/images/docker.io/fips.attestation.bundle
+refuses "a missing per-chip SBOM stops the step" images/fips-sbom/arm64.spdx.json
 
 # 6: the inventory refuses a stray json file beside an apk collection
 d="$tmp/stray"; r=0
