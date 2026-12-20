@@ -3403,8 +3403,6 @@ requirements:
         then: "builder.id is .github/workflows/release.yml at the tag Release ran on and metadata.invocationId is the Release run, not the Publish run that signs it; a missing or malformed Release run id, or a calling workflow other than publish.yml on main, is refused"
         verification: { method: unit, release_blocking: true }
         status: approved
-      # Source: v0.5.5 compliance reviewer, failures 3 and 4: the published SBOM was apko's index SBOM, which names the
-      # two platform images and no package, so docs/controls.md's package-list commands proved nothing.
       - id: REQ-REL-017-AC21
         given: "an image variant (production, fips) that CI assembles and a release publishes"
         when: "its SBOMs are kept, signed and published"
