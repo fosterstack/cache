@@ -40,7 +40,7 @@ cosign verify-blob-attestation --key release.rsa.pub --bundle provenance.bundle.
 
 ## 4. Digests
 
-The provenance names each image by digest. The first command succeeds only if it names your production image. The second lists every digest, to compare with yours.
+The provenance names each image by digest. The first command succeeds only if it names your production image. The second lists every digest, to compare with yours. An apk package's digest leaves out the signature inside the package, so it differs from the file's `sha256sum`.
 
 ```sh
 jq -e --arg ref '<IMAGE_REF>' '.dsseEnvelope.payload | @base64d | fromjson | .predicateType == "https://slsa.dev/provenance/v1" and any(.subject[]; .name == "image-production" and (.digest.sha256 as $d | $ref | endswith("@sha256:" + $d)))' provenance.bundle.json
@@ -49,11 +49,11 @@ jq -r '.dsseEnvelope.payload | @base64d | fromjson | (.subject[], .predicate.run
 
 ## 5. The SBOM and the inputs
 
-Each SBOM (software bill of materials) lists what is in an image. Each lock lists the packages it was assembled from.
+Each SBOM (software bill of materials) lists every package in one image for one chip. Each lock lists the packages an image was assembled from. For arm64, put `arm64` in place of `amd64`.
 
 ```sh
-cosign verify-blob --key release.rsa.pub --bundle production.sbom.json.bundle production.sbom.json
-cosign verify-blob --key release.rsa.pub --bundle fips.sbom.json.bundle fips.sbom.json
+cosign verify-blob --key release.rsa.pub --bundle production-amd64.sbom.json.bundle production-amd64.sbom.json
+cosign verify-blob --key release.rsa.pub --bundle fips-amd64.sbom.json.bundle fips-amd64.sbom.json
 cosign verify-blob --key release.rsa.pub --bundle production.full.lock.json.bundle production.full.lock.json
 cosign verify-blob --key release.rsa.pub --bundle fips.full.lock.json.bundle fips.full.lock.json
 ```
@@ -61,5 +61,7 @@ cosign verify-blob --key release.rsa.pub --bundle fips.full.lock.json.bundle fip
 ## What else you can do
 
 To check a file with no network access, add --insecure-ignore-tlog to a cosign verify-blob command. This skips the Rekor entry. The full steps for a disconnected network, with the files to carry across, are in [Verify again inside the gap](offline-install.md#verify-again-inside-the-gap).
+
+The release page also carries our apk packages, each signed inside. To check one with the `apk` tool, put `release.rsa.pub` in a folder under that exact name and run `apk verify --keys-dir <folder> <apk file>`, which prints `OK`. The signature covers the package's header, which holds a hash of its files, so `cosign verify-blob` on the whole apk fails.
 
 Witness records are signed with the same key. They are extra evidence, outside these steps.

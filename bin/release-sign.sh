@@ -26,8 +26,8 @@ cp "$signed/checksums.txt.bundle" release-evidence/checksums.txt.bundle
 for f in "$signed"/release-metadata/*.json "$signed"/release-metadata/release-files.sha256; do cp "$f" \
     release-metadata/; done
 cp "$signed/release-metadata/release-files.sha256.bundle" release-evidence/release-files.sha256.bundle
-for b in production.sbom.json fips.sbom.json fscache-modules.spdx.json fscache-modules-fips.spdx.json \
-    production.full.lock.json fips.full.lock.json; do cp "$signed/release-evidence/$b.bundle" release-evidence/; done
+for b in production-amd64.sbom.json production-arm64.sbom.json fips-amd64.sbom.json fips-arm64.sbom.json \
+    fscache-modules.spdx.json fscache-modules-fips.spdx.json production.full.lock.json fips.full.lock.json; do cp "$signed/release-evidence/$b.bundle" release-evidence/; done
 cp "$signed/release-evidence/release-policy.bundle" release-evidence/
 # The logins live in a private DOCKER_CONFIG of this step, removed when it ends.
 DOCKER_CONFIG=$(mktemp -d)

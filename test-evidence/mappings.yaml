@@ -659,6 +659,9 @@ mappings:
   - ac: REQ-REL-017-AC20
     evidence:
       - { type: shell-test, ref: "bin/provenance-names-the-build-test.sh" }
+  - ac: REQ-REL-017-AC21
+    evidence:
+      - { type: shell-test, ref: "bin/release-records-rekor-entries-test.sh" }
   - ac: REQ-REL-018-AC1
     evidence:
       - { type: shell-test, ref: "bin/hotfix-tag-test.sh" }

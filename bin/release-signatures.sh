@@ -102,8 +102,9 @@ for host in ghcr.io docker.io; do
   done
 done
 # the blobs: the SBOMs, lock files and policy are Build's and stay where Release has them; the rest were made above
-sign_file images/production-sbom/sbom.json "$out/release-evidence/production.sbom.json.bundle"
-sign_file images/fips-sbom/sbom.json "$out/release-evidence/fips.sbom.json.bundle"
+for v in production fips; do for a in amd64 arm64; do
+  sign_file "images/$v-sbom/$a.spdx.json" "$out/release-evidence/$v-$a.sbom.json.bundle"
+done; done
 sign_file apks/ubuntu-24.04/fscache-modules.spdx.json "$out/release-evidence/fscache-modules.spdx.json.bundle"
 sign_file apks/ubuntu-24.04/fscache-modules-fips.spdx.json "$out/release-evidence/fscache-modules-fips.spdx.json.bundle"
 sign_file images/production.full.lock.json "$out/release-evidence/production.full.lock.json.bundle"

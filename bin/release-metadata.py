@@ -149,7 +149,9 @@ def image_input(digests, images_dir, items_path):
             key = "image-%s-manifest-%s" % (v, a)
             if items.get(key) != kids["linux/" + a]:
                 refuse("%s: %s is %s, but %s/%s.manifests names %s" % (items_path, key, items.get(key), images_dir, v, kids["linux/" + a]))
-        for key, rel in (("lock-" + v, v + ".full.lock.json"), ("sbom-" + v, os.path.join(v + "-sbom", "sbom.json"))):
+        files = [("lock-" + v, v + ".full.lock.json")]
+        files += [("sbom-%s-%s" % (v, a), os.path.join(v + "-sbom", a + ".spdx.json")) for a in ARCHES]
+        for key, rel in files:
             path = os.path.join(images_dir, rel)
             try:
                 have = "sha256:" + sha256_file(path)
