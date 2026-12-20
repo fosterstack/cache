@@ -203,19 +203,21 @@ func provenByFile(m Mappings) (shellProves, goProves map[string]map[string]bool)
 	return shellProves, goProves
 }
 
-// checkApproval needs every AC to have the one status that fits the baseline: "approved" once the
-// owner approved it, "proposed" before. A missing status is a problem, never a default.
+// checkApproval needs every AC to be "proposed", or "approved" once the owner approved the baseline;
+// an approved baseline still holds proposed ACs, which wait for his yes. A missing status is a
+// problem, never a default.
 func checkApproval(problems *problemList, f File) {
-	want := "proposed"
-	if f.Baseline.Approved {
-		want = "approved"
-	}
 	for _, r := range f.Requirements {
 		for _, ac := range r.ACs {
-			if ac.Status != want {
-				problems.add("AC %s has status %q; every AC must be %q while the baseline approved=%v (an omitted status is not defaulted)",
-					ac.ID, ac.Status, want, f.Baseline.Approved)
+			if ac.Status == "proposed" || (f.Baseline.Approved && ac.Status == "approved") {
+				continue
 			}
+			want := `"proposed"`
+			if f.Baseline.Approved {
+				want = `"proposed" or "approved"`
+			}
+			problems.add("AC %s has status %q; every AC must be %s while the baseline approved=%v (an omitted status is not defaulted)",
+				ac.ID, ac.Status, want, f.Baseline.Approved)
 		}
 	}
 	if f.Baseline.Approved && f.Baseline.ApprovedOn == "" {

@@ -176,9 +176,36 @@ func TestImpossibleCalendarDateFails(t *testing.T) {
 
 // ── Approval invariant, both directions (handoff item 6) ─────────────
 
-func TestApprovedBaselineWithProposedACFails(t *testing.T) {
+func TestApprovedBaselineWithProposedACIsValid(t *testing.T) {
 	fixture(t, minimal("true", `"2026-09-11"`, "2026-09-08", "proposed", ""))
-	wantInvalid(t, `must be "approved"`)
+	wantValid(t)
+}
+
+func TestApprovedBaselineWithMixedApprovedAndProposedACsIsValid(t *testing.T) {
+	doc := minimal("true", `"2026-09-11"`, "2026-09-08", "approved", "") + `      - id: REQ-TEST-001-AC2
+        given: a fixture
+        when: the validator runs again
+        then: the expected verdict is returned again
+        verification: { method: unit, release_blocking: false }
+        status: proposed
+`
+	fixture(t, doc)
+	wantValid(t)
+}
+
+func TestBogusACStatusFailsUnderApprovedBaseline(t *testing.T) {
+	fixture(t, minimal("true", `"2026-09-11"`, "2026-09-08", "bogusstatus", ""))
+	wantInvalid(t, "bogusstatus")
+}
+
+func TestBogusACStatusFailsUnderUnapprovedBaseline(t *testing.T) {
+	fixture(t, minimal("false", "", "2026-09-08", "bogusstatus", ""))
+	wantInvalid(t, "bogusstatus")
+}
+
+func TestApprovedBaselineWithoutApprovedOnStillFails(t *testing.T) {
+	fixture(t, minimal("true", "", "2026-09-08", "proposed", ""))
+	wantInvalid(t, "approved_on")
 }
 
 func TestUnapprovedBaselineWithApprovedACFails(t *testing.T) {
