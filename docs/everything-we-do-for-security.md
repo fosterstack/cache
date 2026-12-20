@@ -130,7 +130,7 @@ a vulnerability.
   in an image) for each image. Our provenance is in the SLSA Provenance format. It names
   what was built by its SHA-256 digest, and names the commit and the release run that built
   it. You check it with cosign and our public key ([verify-release.md](verify-release.md#3-provenance)).
-  The release run it names is found through GitHub's own list of runs.
+  We find the release run it names in GitHub's own list of successful runs.
 - **The full record is published, signed.** Beside the provenance, each release page
   carries the list of packages each image was assembled from, an SBOM for each image and
   for the program's Go modules, and each build step's record of what it read. They stay on
