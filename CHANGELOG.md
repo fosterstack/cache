@@ -23,8 +23,7 @@ nothing else behaves differently from the release before it.
 This release changes only the tool that builds the images, and the version number. The server and the images
 work exactly as before.
 
-- Build: the action that signs the build in to AWS is updated from 6.3.2 to 6.3.3. <!-- pinned: upstream -->
-  The new version can optionally time out a stalled request so it is retried.
+- Build: we updated the AWS sign-in action that the release scans use, from 6.3.2 to 6.3.3. <!-- pinned: upstream -->
 
 No VEX statement was added or changed. Nothing else behaves differently from the release before it.
 
