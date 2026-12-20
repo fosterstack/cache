@@ -1,6 +1,6 @@
 {
   "comment": [
-    "Scanner profiles each scanner's known behaviors, each citing the",
+    "Scanner profiles: each scanner's known behaviors, each citing the",
     "finding and the evidence from the image that proved it. Nothing from vendor claims alone; new entries only",
     "from verified outcomes, through a reviewed PR. kind: sees_alone = this scanner may be the only one to find",
     "packages matching `match` (one audit decides); blind_spot = this scanner does not see them."
