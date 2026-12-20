@@ -23,6 +23,9 @@ a vulnerability.
 - **A watch on the news.** Every six hours an AI agent reads security news for reports
   of a compromised version of any action, tool or Go module we pin. A match opens an issue
   for us to act on.
+- **Tests on every push.** Every push to every branch runs our unit tests and integration tests on
+  both chips (amd64 and arm64), the FIPS-only test run described below, lint and CodeQL. If any of
+  them fails, the change cannot merge and cannot be released ([CI](../.github/workflows/ci.yml)).
 - **Code scanning.** `govulncheck` (the Go project's vulnerability checker) and
   CodeQL (GitHub's tool that reads source code for security bugs) run on every push to
   every branch, so every pull request is scanned too. CodeQL scans our Go code and our workflow
@@ -34,7 +37,11 @@ a vulnerability.
 
 - **Built in CI only.** Our release workflow, [`release.yml`](../.github/workflows/release.yml),
   is the only way a release is made; nothing that ships is built on a person's
-  machine.
+  machine. It starts only from a pushed version tag and takes no inputs, so nothing but the
+  tagged commit decides what it builds.
+- **The release checks its commits before it builds.** Every commit the release adds to
+  `main` must be signed, by a key we list or by GitHub's own key for changes made on its
+  website. CI must have passed on the commit it builds ([release-tag-verify.sh](../bin/release-tag-verify.sh)).
 - **Every build job runs on a fresh GitHub-hosted runner.** No build or release job runs on a machine of ours. No build job holds a stored secret, and none shares a machine with a job that signs or publishes ([release.yml](../.github/workflows/release.yml)).
 - **Built twice, compared.** CI builds the images first, and those are the images we
   test. The release workflow builds them again from the same commit. A job that cannot
@@ -42,16 +49,20 @@ a vulnerability.
   is signed or published.
 - **Three packages per image, no base image.** The production and `-fips` images each hold three packages: our program, a few base system files and time zone data. [apko](https://github.com/chainguard-dev/apko), a tool that builds container images from packages, builds them from scratch, not on top of another image. There is no shell and no package manager ([apko.yaml](../build/apko.yaml), [apko-fips.yaml](../build/apko-fips.yaml)).
 - **No CA certificate bundle.** Neither image carries one, so the server cannot open a verified TLS connection to any outside server. It makes no such connection. It serves HTTPS only with the certificate and key you give it ([SECURITY.md](../SECURITY.md#data-handling)).
-- **Package and image builds run with no network.** The package build and the image assembly each run with the network cut off. They use only pinned inputs: packages from our archive, checked against hashes we recorded; a pinned Go toolchain; and lock files ([build-apk.sh](../bin/build-apk.sh), [assemble-image.sh](../bin/assemble-image.sh)).
+- **Package and image builds run with no network.** The package build and the image assembly each run with the network cut off. They use only pinned inputs: packages from our archive, checked against hashes we recorded; a pinned Go toolchain; and lock files ([build-apk.sh](../bin/build-apk.sh), [assemble-image.sh](../bin/assemble-image.sh)). The steps that set up the build machine, such as installing the pinned build tools, still use the network.
 - **Each package builds in a sandbox.** We build packages with melange, a package build tool. It builds each one inside a bubblewrap sandbox (an isolated space on the build machine) with the network cut off. Witness, a tool that records what each build step read and produced, records the build from outside the sandbox. In every release build, test recipes run in that same sandbox and try to break out: they try to read or change Witness's record, read a folder of keys, find the build machine's access token in their environment, or reach the network. If any attempt gets through, the build stops ([build-apk-helper.py](../bin/build-apk-helper.py), [chain-sandbox-probe.sh](../bin/chain-sandbox-probe.sh), [release.yml](../.github/workflows/release.yml)).
 - **Pinned base packages and tools.** Image packages come from our own archive,
-  named by digest and checked against recorded hashes. Build tools are downloaded at
+  named by digest. Each one is checked against its recorded hash and its signing key before
+  an image is assembled. We check a signing key, not a certificate. Build tools are downloaded at
   an exact version and checked against a checksum before they run.
 - **Pinned Go toolchain.** The build uses the Go version in `go.mod` and refuses to
   download another.
 - **Promoted by digest.** The image we built and tested is the image we publish. The
   release copies it by its digest from our private registry, and we check that the
   published image's digest matches the tested one.
+- **Encrypted transfers.** Every download and every push that leaves a build machine uses
+  HTTPS, with certificate checks on. We do not set the TLS version: it is the default of the
+  tools and of GitHub's runners.
 - **Build records, signed by a stage that builds nothing.** Every build and check step uses [Witness](https://github.com/in-toto/witness) to record its commit, and the digests of its inputs and outputs. The release's signing stage runs none of the build's code. It checks each record against the files it received, then signs the record with the release key ([publish.yml](../.github/workflows/publish.yml#L135), [verify-release.md](verify-release.md)).
 
 ## FIPS
@@ -98,16 +109,33 @@ a vulnerability.
 
 ## Release
 
-- **Signed with one key.** One release key, held in AWS KMS (Amazon's key storage
-  service), signs every image, package, record and release file. Every signature has an
-  entry in Rekor, a public log of signatures. We never sign with short-lived keyless
-  certificates. Only one job can use the key: the job that signs and
-  publishes the release. The build jobs and the scan job cannot ([verify-release.md](verify-release.md)).
-- **Release tags are signed and protected.** Release tags are signed, and a repository rule stops anyone moving or deleting a published tag ([the repository's rules](https://github.com/fosterstack/cache/rules)).
+- **Signed with one key.** One RSA release key, held in AWS KMS (Amazon's key storage
+  service), signs every image, package, record and release file. Every signature uses one
+  algorithm, RSA PKCS #1 v1.5 with SHA-256, and the signing step refuses any other. Every
+  signature has an entry in Rekor, a public log of signatures. Only one job can use the key:
+  the job that signs and publishes the release, which builds nothing and runs in a GitHub
+  environment of its own. The build jobs and the scan job cannot ([verify-release.md](verify-release.md)).
+- **The release key is signed by an offline root key.** A manifest signed by a root key we
+  keep offline names the release key, so you can check the key before you trust it
+  ([check the release key](verify-key.md)).
+- **Checkable without a network.** You can check a release online, with our public key and
+  its Rekor entries. An air-gapped site carries the files across and checks them again inside
+  the gap with our public key alone ([verify again inside the gap](offline-install.md#verify-again-inside-the-gap)).
+  That is why we never sign with short-lived keyless certificates: a keyless signature is
+  checked against Sigstore's trust root, which is hard to carry into an air-gapped network,
+  while a public key works anywhere.
+- **Release tags are protected.** Minor and major release tags are signed. Every release tag is protected: a repository rule stops anyone moving or deleting it ([the repository's rules](https://github.com/fosterstack/cache/rules)).
 - **Signed provenance and an SBOM.** Each release carries build provenance (a signed
-  record of the commit and the CI run that built it) and a software bill of materials
-  (SBOM, the list of what is in an image) for each image. The tool that assembles the
-  image writes the SBOM as it builds, so the list comes from the build itself, not from a
+  record of how it was built) and a software bill of materials (SBOM, the list of what is
+  in an image) for each image. Our provenance is in the SLSA Provenance format. It names
+  what was built by its SHA-256 digest, and names the commit and the release run that built
+  it. You check it with cosign and our public key ([verify-release.md](verify-release.md#3-provenance)).
+  We find the release run it names in GitHub's own list of successful runs.
+- **The full record is published, signed.** Beside the provenance, each release page
+  carries the list of packages each image was assembled from, an SBOM for each image and
+  for the program's Go modules, and each build step's record of what it read. They stay on
+  that page. The tool that assembles the
+  image writes its SBOM as it builds, so the list comes from the build itself, not from a
   scan of the finished image. [SLSA's blog](https://slsa.dev/blog/2022/05/slsa-sbom)
   explains why that matters.
 - **VEX with every release.** `fosterstack-cache.openvex.json` ships with each
@@ -115,7 +143,9 @@ a vulnerability.
 - **Every stage is verified before anything is published.** Before it is given any credential for the image registries, the publishing job verifies the signed record of every earlier stage, in order. After publishing, it downloads the published images and checks their digests ([publish.yml](../.github/workflows/publish.yml#L177)).
 - **Tested as shipped.** Before a minor or major release, the images that will
   ship run the same scenarios our customers do: Gradle, Maven and Kubernetes. A test
-  also shows that the server makes no outbound connections ([promote.yml](../.github/workflows/promote.yml)).
+  also shows that the server makes no outbound connections. AI testing agents then use
+  the running image as our customers would, and try to break it ([promote.yml](../.github/workflows/promote.yml)).
+  We run no dynamic (DAST) scanner; those break attempts are the nearest thing.
   A patch release gets the tests CI runs on every change. The release then checks
   that it ships the tested images.
 - **Our promises, mapped to tests.** One generated page lists each of our requirements, its acceptance criteria and the tests that prove them ([traceability.md](quality/traceability.md)).
@@ -164,3 +194,4 @@ against, any of them.
 
 - Per-build hardware separation (SC-39(1), "Implement hardware separation mechanisms to facilitate process isolation.") is not something GitHub-hosted runners let us show.
 - The release pipeline's own signing tools are not claimed to be FIPS-validated.
+- Hardening the virtual machine itself is GitHub's part. Our builds run on GitHub's hosted runners, and we cannot show whether those machines meet a hardened baseline.
