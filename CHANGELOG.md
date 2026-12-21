@@ -18,6 +18,15 @@ The section also lists each VEX statement we added or changed. A VEX statement i
 vulnerability your scanner reports affects our images ([how to use them](docs/using-our-vex.md)). Last, it says that
 nothing else behaves differently from the release before it.
 
+## v0.5.11 <!-- pinned: historical -->
+
+This release changes only the tool that builds the images, and the version number. The server and the images
+work exactly as before.
+
+- Build: we fixed the weekly update of the packages our images are built from, which stopped on a package name with capital letters.
+
+No VEX statement was added or changed. Nothing else behaves differently from the release before it.
+
 ## v0.5.10 <!-- pinned: historical -->
 
 This release changes only the tool that builds the images, and the version number. The server and the images

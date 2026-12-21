@@ -102,6 +102,9 @@ jobs:
       - name: melange recipes are the generator's output from build/melange.yaml.tmpl (REQ-BUILDTOOLS-001-AC5)
         run: python3 bin/gen-recipes.py --check
 
+      - name: the melange lock takes package names with capital letters
+        run: bash bin/gen-recipes-lock-test.sh
+
       - name: no unmarked version literals in public docs
         run: ./bin/check-version-literals.sh
 
