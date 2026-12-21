@@ -1,0 +1,2 @@
+# GitHub's language bar counts the Go server, not the Python and shell tooling in bin/.
+bin/** linguist-vendored
