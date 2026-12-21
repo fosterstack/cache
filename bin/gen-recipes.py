@@ -44,7 +44,7 @@ ALLOWED_SUBST = ("${{targets.destdir}}", "${{build.arch}}")
 ALLOWED_IF = re.compile(r"    if: \$\{\{build\.arch\}\} == '(x86_64|aarch64)'")
 NAMED = ("NAME", "DESCRIPTION", "PACKAGES", "FIPS_EXPORT", "FIPS_PROOF")
 LITERAL = ("VERSION",)
-LOCK_LINE = re.compile(r"[a-z0-9][a-z0-9._+-]*=[0-9][A-Za-z0-9._+~-]*")
+LOCK_LINE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*=[0-9][A-Za-z0-9._+~-]*")
 FIPS_MODULE = re.compile(r"v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)-[0-9a-f]{8}")
 
 

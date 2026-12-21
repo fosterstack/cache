@@ -82,6 +82,7 @@ ALLOW_PATTERNS=(
   '^bin/rescan-statement\.py$'
   '^bin/rescan-statement-test\.sh$'
   '^bin/version-script-test\.sh$'
+  '^bin/gen-recipes-lock-test\.sh$'
   '^bin/analyze-egress-trace\.py$'
   '^bin/analyze-egress-trace-test\.sh$'
   '^bin/install-scanner\.sh$'
