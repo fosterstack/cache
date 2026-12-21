@@ -13,7 +13,7 @@ DEST="${2:-/usr/local/bin}"
 GRYPE_VER=0.118.0
 OSV_VER=2.6.0
 SBOMGEN_VER=1.16.0
-SCOUT_VER=1.26.0
+SCOUT_VER=1.30.0
 # cosign, witness and crane have no variable: each version is written only in its literal release URLs below, which
 # the pin scan reads.
 
@@ -43,8 +43,8 @@ case "${TOOL}:${arch}" in
     SUM=2aff31bd5f7f426020a5cdda7a58aaebde72e7dae9bc78f687978ad19ef487b4 ;;
   inspector-sbomgen:aarch64|inspector-sbomgen:arm64)
     SUM=c0ee096fe6e25123b8420bdd09a14d0dbd15333c017825c6cc815ce68e465d0d ;;
-  docker-scout:x86_64|docker-scout:amd64) SUM=47daa9ac442816316c65389f516b847146bb9f45e8d6afdcbb9ce835c4e138bd ;;
-  docker-scout:aarch64|docker-scout:arm64) SUM=34282a50d6787eec46e44a377a1ed9e70342adf078135cca8617c9199852725c ;;
+  docker-scout:x86_64|docker-scout:amd64) SUM=bd8d24896d2aa0f9e01d25830ac53cfd416a3254f8fbfce2cb10bcd7a1afe152 ;;
+  docker-scout:aarch64|docker-scout:arm64) SUM=4396c268e310d692e2f1aeb41945e7acbb1829e0ab3d938f0bc9304de70cffaf ;;
   cosign:x86_64|cosign:amd64) SUM=318a99ade4156a0c4113aa983b46c0a0830fa7896a096c63121ee47b610a94c6 ;;
   cosign:aarch64|cosign:arm64) SUM=bbb2ebc765f483cf9fac42da8763dddc2b55b350ee12ea0c44a520a6d6d52334 ;;
   witness:x86_64|witness:amd64) SUM=543d05898731fe5b9c176443ec596a0242bd27f0b327d73aff60f6f7398b7dd0 ;;
