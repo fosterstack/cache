@@ -18,6 +18,15 @@ The section also lists each VEX statement we added or changed. A VEX statement i
 vulnerability your scanner reports affects our images ([how to use them](docs/using-our-vex.md)). Last, it says that
 nothing else behaves differently from the release before it.
 
+## v0.5.15 <!-- pinned: historical -->
+
+This release changes only the tool that builds the images, and the version number. The server and the images
+work exactly as before.
+
+- Build: the release checks now read Docker Scout's SARIF report instead of its GitLab report, which crashes on any image with a finding. <!-- pinned: upstream -->
+
+No VEX statement was added or changed. Nothing else behaves differently from the release before it.
+
 ## v0.5.14 <!-- pinned: historical -->
 
 This release changes only the README, and the version number. The server and the images work exactly as before.
