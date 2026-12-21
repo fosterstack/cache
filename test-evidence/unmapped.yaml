@@ -189,6 +189,8 @@ unmapped:
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-REFRESH-001-AC28
     reason: "the shape suites were removed on Dec 7 2026"
+  - ac: REQ-REFRESH-001-AC29
+    reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-REFRESH-001-AC31
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-REFRESH-001-AC34
