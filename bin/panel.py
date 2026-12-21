@@ -204,22 +204,17 @@ def read_scout(d):
     cves = _load(os.path.join(d, "cves.json"))
     arts = [a for a in sbom.get("artifacts") or []
             if isinstance(a, dict) and a.get("name") and _gate.is_package_url(a.get("purl"))]
-    if not isinstance(cves, dict) or not isinstance(cves.get("vulnerabilities"), list):
-        raise ValueError("Scout's CVE report has no vulnerabilities list")   # incomplete answer = did not run
+    runs = cves.get("runs") if isinstance(cves, dict) else None
+    if not isinstance(runs, list) or not runs or not isinstance(runs[0], dict):
+        raise ValueError("Scout's CVE report is not SARIF")   # incomplete answer = did not run
     out = []
-    for v in cves.get("vulnerabilities") or []:
-        ids = [i.get("value") for i in v.get("identifiers") or [] if i.get("value")]
-        dep = (v.get("location") or {}).get("dependency") or {}
-        name, ver = (dep.get("package") or {}).get("name") or "?", dep.get("version") or ""
-        purl = None
-        if name.startswith("pkg:"):   # Scout's GitLab report puts the package URL in name
-            purl = name
-            name, pver = purl_name_version(purl)
-            ver = ver or pver
-        purl = purl or next((a.get("purl") for a in arts
-                             if a.get("name") == name and a.get("version") == ver and a.get("purl")), None)
-        out.append((ids[0] if ids else "?", name, ver, purl,
-                    _extra(norm_severity(v.get("severity")), None, ids[1:], ids[0] if ids else None)))
+    for rule in (((runs[0].get("tool") or {}).get("driver") or {}).get("rules") or []):
+        props = rule.get("properties") or {}
+        for purl in props.get("purls") or []:
+            name, ver = purl_name_version(purl)
+            out.append((rule.get("id") or "?", name, ver, purl,
+                        _extra(norm_severity(props.get("cvssV3_severity")), props.get("fixed_version"),
+                               (), rule.get("id"))))
     return len(arts), out
 
 

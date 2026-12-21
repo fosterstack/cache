@@ -272,7 +272,7 @@ jobs:
                 || echo "::warning::no tar for ${v}-${arch} (the tally counts it as did not run)"
               d="/tmp/panel/panel-scout/scout/${v}-${arch}"; mkdir -p "$d"
               docker scout sbom --format json --platform "linux/${arch}" "local://${tag}" > "${d}/sbom.json" \
-                && docker scout cves --format gitlab --platform "linux/${arch}" "local://${tag}" > "${d}/cves.json" \
+                && docker scout cves --format sarif --platform "linux/${arch}" "local://${tag}" > "${d}/cves.json" \
                 || { rm -rf "${d}"
                      echo "::warning::docker scout could not scan ${v}-${arch} (the tally counts it as did not run)"; }
               d="/tmp/panel/panel-inspector/inspector/${v}-${arch}"; mkdir -p "$d"
