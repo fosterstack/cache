@@ -210,8 +210,8 @@ def read_scout(d):
     out = []
     for rule in (((runs[0].get("tool") or {}).get("driver") or {}).get("rules") or []):
         props = rule.get("properties") or {}
-        for purl in props.get("purls") or []:
-            name, ver = purl_name_version(purl)
+        for purl in props.get("purls") or [None]:   # a rule with no package stays a row, never dropped
+            name, ver = purl_name_version(purl) if purl else ("?", "")
             out.append((rule.get("id") or "?", name, ver, purl,
                         _extra(norm_severity(props.get("cvssV3_severity")), props.get("fixed_version"),
                                (), rule.get("id"))))
