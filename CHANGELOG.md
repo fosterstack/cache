@@ -20,7 +20,7 @@ nothing else behaves differently from the release before it.
 
 ## v0.5.13 <!-- pinned: historical -->
 
-This release changes only the tool that builds the images, and the version number. The server and the images
+The server and the images
 work exactly as before.
 
 - Build: we updated Docker Scout, one of the scanners the release checks run, from 1.26.0 to 1.30.0. <!-- pinned: upstream -->
