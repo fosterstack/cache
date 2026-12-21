@@ -727,3 +727,6 @@ mappings:
   - ac: REQ-PROMOTE-001-AC10
     evidence:
       - { type: shell-test, ref: "bin/check-acceptance-java-test.sh" }
+  - ac: REQ-REFRESH-001-AC29
+    evidence:
+      - { type: shell-test, ref: "bin/gen-recipes-lock-test.sh" }
