@@ -1,14 +1,14 @@
 # FosterStack Cache
 
-We build tools that help you secure your build pipeline. It made sense to start with the build cache.
+We build tools that help you secure your build pipeline, and make it run faster. We started with the build cache.
 
 [![CI](https://github.com/fosterstack/cache/actions/workflows/ci.yml/badge.svg)](https://github.com/fosterstack/cache/actions/workflows/ci.yml)
 [![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/fosterstack/cache/badge)](https://scorecard.dev/viewer/?uri=github.com/fosterstack/cache)
 [![Latest release](https://img.shields.io/github/v/release/fosterstack/cache?sort=semver)](https://github.com/fosterstack/cache/releases/latest)
 
-[FosterStack](https://www.fosterstack.com) Cache is a self-hosted, drop-in remote build cache for **Gradle**. It also works with **Maven**, through the Apache Maven Build Cache Extension, and with **Android** builds, which use Gradle.
+FosterStack Cache is a self-hosted, drop-in remote build cache for Gradle. Your builds reuse outputs that another build already produced instead of building them again, so they run faster. It also works with Maven, through the Apache Maven Build Cache Extension, and with Android builds, which use Gradle.
 
-It ships as a single static binary or a minimal container image, and it is MIT-licensed. It is built to run inside a secured boundary; see [Security and privacy](#security-and-privacy).
+A build cache feeds what it stores straight into your builds, so it should be one you can trust. FosterStack Cache ships as a single static binary or a minimal container image, it is MIT-licensed, and it is built to run inside a secured boundary; see [Security and privacy](#security-and-privacy).
 
 Moving off Build Cache Node? See [Migrate off Build Cache Node in 30 minutes](docs/migrate-from-bcn.md).
 
