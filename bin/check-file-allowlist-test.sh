@@ -403,6 +403,7 @@ runeach fail "REQ-BUILDAPK-001: near-miss siblings refused" "bin/build-apk-helpe
     "build/other/network-errors.txt"
 passfam "REQ-TEST-001: the suite guard and its test" "bin/suite-guard.sh" "bin/suite-guard-test.sh"
 passfam "version-script test: bin/version-script-test.sh is admitted" "bin/version-script-test.sh"
+passfam "gen-recipes lock test: bin/gen-recipes-lock-test.sh is admitted" "bin/gen-recipes-lock-test.sh"
 runeach fail "REQ-TEST-001: near-miss siblings refused" "bin/suite-guard.py" "bin/suite-guard-run.sh" \
     "bin/suite-guard-run.pyc" "bin/suite-guard-run-other.py" "bin/suite-guard-other.sh" "bin/suite-guard-run-test.sh" \
     "bin/Suite-Guard.sh" "bin/suite-guards.sh"
