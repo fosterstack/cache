@@ -160,6 +160,7 @@ ALLOW_PATTERNS=(
   '^bin/release-verify-test-lib\.sh$'
   '^bin/release-merge-fake-gh\.sh$'
   '^VERSION$'
+  '^bin/docs-only\.sh$'
   '^bin/release-(metadata|layout|gate)\.py$'
   '^bin/chain-(install-crane|release-scripts|release-metadata|tag-grammar)-test\.sh$'
   '^bin/release-sign-verify\.sh$'

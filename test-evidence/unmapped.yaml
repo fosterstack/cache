@@ -189,8 +189,6 @@ unmapped:
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-REFRESH-001-AC28
     reason: "the shape suites were removed on Dec 7 2026"
-  - ac: REQ-REFRESH-001-AC29
-    reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-REFRESH-001-AC31
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-REFRESH-001-AC34
@@ -217,3 +215,7 @@ unmapped:
     reason: "the suite that held it (bin/chain-snapshot-test.sh) was deleted; no check holds this criterion now"
   - ac: REQ-REL-018-AC10
     reason: "no test declares it: the hotfix start suite no longer reads the jobs verify and merge; no check holds this criterion now"
+  - ac: REQ-REL-019-AC2
+    reason: "publish.yml does not yet skip publishing for a docs-only change; no test holds this criterion now"
+  - ac: REQ-REL-019-AC3
+    reason: "publish.yml does not yet merge back a docs-only change; no test holds this criterion now"

@@ -16,13 +16,13 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 
 | Metric | Value |
 |---|---|
-| Active requirements | 80 |
-| Acceptance criteria | 228 |
-| Release-blocking ACs | 89 |
-| ACs with mapped evidence | 170 |
-| Release-blocking ACs with mapped evidence | 79 |
+| Active requirements | 81 |
+| Acceptance criteria | 232 |
+| Release-blocking ACs | 93 |
+| ACs with mapped evidence | 173 |
+| Release-blocking ACs with mapped evidence | 81 |
 | Confidence: claimed-unverified | 1 |
-| Confidence: documented | 54 |
+| Confidence: documented | 55 |
 | Confidence: implementation-only | 25 |
 
 ## Cache protocol
@@ -1219,7 +1219,7 @@ Once a week a job shall re-make the image lock files and re-resolve melange's bu
 | REQ-REFRESH-001-AC26 | Given a refresh run; when the refresh job's steps run; then the Wolfi signing key is checked first by refresh.sh (a change stops everything for a human, before any other step of it); then the package archive is fetched by its recorded fingerprint; then it looks for a newer version of every base package and build tool, downloads each, checks its signature and checksum, adds it to the archive; then it checks whether a newer certified crypto module exists; then it stores the archive back only if something changed | unit |  | approved | none mapped |
 | REQ-REFRESH-001-AC27 | Given the refresh job; when it pulls or stores the archive; then it uses bin/archive-pull.sh by the digest committed in build/archive.json and bin/archive-push.sh, both called from refresh.sh; the store happens only there and only after verification passed, no other workflow calls archive-push.sh, and each tool is called by its fixed path with no test switch | unit |  | approved | none mapped |
 | REQ-REFRESH-001-AC28 | Given the refresh job's permissions block; when the job runs; then the job's own token permissions are contents: read, packages: write for storing the archive in our own registry, and pull-requests: read for the lookup of open pull requests, and nothing else; the branch, commit and pull request are made with the auditor App's token minted as the earlier refresh job minted it, handed to those steps only; no new secret, account, environment or ruleset; the top-level permissions stay contents: read | unit |  | approved | none mapped |
-| REQ-REFRESH-001-AC29 | Given the refresh job found any update; when it finishes; then it opens a pull request into main on its own hotfix/wolfi-refresh-<UTC date and time> branch that moves the build to the new versions and raises the patch number of VERSION by one; the job never merges or approves it, never pushes to develop, main or any branch not starting hotfix/wolfi-refresh-, and opens nothing and pushes nothing when nothing changed; with a refresh pull request already open it opens no second | unit |  | approved | none mapped |
+| REQ-REFRESH-001-AC29 | Given the refresh job found any update; when it finishes; then it opens a pull request into main on its own hotfix/wolfi-refresh-<UTC date and time> branch that moves the build to the new versions and raises the patch number of VERSION by one; the job never merges or approves it, never pushes to develop, main or any branch not starting hotfix/wolfi-refresh-, and opens nothing and pushes nothing when nothing changed; with a refresh pull request already open it opens no second | unit |  | approved | 1 item(s) |
 | REQ-REFRESH-001-AC31 | Given bin/wolfi-refresh-wiring-test.sh; when it runs; then it lists the refresh job as a consumer of the auditor App's credential, requires the jobs of wolfi-refresh.yml to be exactly refresh, requires every action reference in the refresh job to be a commit digest with a tag comment, and fails on a copy that changes any of AC24 to AC30's properties | unit |  | approved | none mapped |
 | REQ-REFRESH-001-AC34 | Given a pull request that the Wolfi refresh workflow opens, and a main whose ruleset requires signed commits; when the pull request is opened; then the branch is created at the commit the job started from (nothing new to sign), the one commit with the changed files is made through the API (createCommitOnBranch, which GitHub signs for the job's App token; refresh.py commit-input builds the request and refuses a path that is not a regular file of the repository) with exactly the working tree's bytes; only then is the pull request created; an API call that fails deletes the pushed branch, opens no pull request and fails the job; nothing is committed or pushed to develop or main, and no git commit is made | unit |  | approved | none mapped |
 | REQ-REFRESH-001-AC44 | Given .github/workflows/wolfi-refresh.yml; when the workflow runs; then it takes the repository by a plain shallow git clone of main (no checkout action), installs apko only through bin/install-build-tools.sh, gets Go from the runner by actions/setup-go with go-version-file go.mod and the cache off, and an open pull request from a branch of this repository, on a hotfix/wolfi-refresh- branch, stops it with success before anything is stored; otherwise it runs refresh.sh once with --go-root "$(go env GOROOT)" and --summary, and, when files changed, sets the patch number of VERSION to one above the higher of its own and the highest vX.Y.<patch> tag of its X.Y in the repository (git ls-remote, so a tag a failed release left behind is never reused) and creates hotfix/wolfi-refresh-<UTC date and time from date -u, to the second, so a rerun on the same day never meets a branch an earlier run left> through the API (the git refs endpoint, no git push) at the commit the clone is at, one signed commit through the API and a pull request into main whose body is the summary; it never merges, never arms auto-merge and never names a merge type; a failed commit or pull request deletes the branch and fails the job | unit |  | approved | none mapped |
@@ -1328,3 +1328,16 @@ A branch hotfix/NAME, made from main, is released without a maintainer's signatu
 | REQ-REL-018-AC15 | Given bin/chain-verify.py policy make and the version script .github/scripts/version.sh; when they are given the run of a tag; then policy make accepts the run's ref only as refs/tags/ followed by the tag, and refuses a branch ref and any other tag ref for it; version.sh prints VERSION alone when GITHUB_REF_TYPE is tag, whatever the tag's name, and has no other start: a workflow_dispatch event does not print VERSION | ci-workflow | yes | approved | 1 item(s) |
 | REQ-REL-018-AC16 | Given the step of publish.yml that finds the Release run of the merged commit; when the Release run of the merged commit is found; then the step takes the run's tag name, never the event: a name matching vX.Y.Z gives RELEASE_REF refs/tags/ followed by that name, any other name is refused and nothing is written; RELEASE_TAG stays the tag of candidate.json | ci-workflow | yes | approved | 1 item(s) |
 | REQ-REL-018-AC17 | Given the tag a release runs on, as `git cat-file tag` prints it; when bin/tag-notes.py tag-notes reads it; then for an unsigned annotated tag it prints the tag's message, every line as written, and exits 0; for a signed tag (its message ends in a signature block) or input that is no tag object it prints nothing and exits 1, so a minor or major release keeps the fixed evidence text; a message line that holds a form Markdown could hide text in (an HTML tag, a link reference definition or a character reference) is refused with exit 2, the line named, and nothing printed | ci-workflow | yes | approved | 1 item(s) |
+
+### REQ-REL-019 — A docs-only change reaches main without a release
+
+A hotfix that changes only README.md, SECURITY.md or files under docs/ shall merge into main without a release and be merged back into develop. A change to any other file shall still need a full release.
+
+*Introduced v0.5.16 · tier community · confidence documented · source: .github/workflows/ci.yml; bin/docs-only.sh*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-REL-019-AC1 | Given a hotfix branch whose change is docs only; when its pull request into main is merged; then A docs-only change merges into main with two approvals and no tag. | ci-workflow | yes | approved | 1 item(s) |
+| REQ-REL-019-AC2 | Given a docs-only change merged into main; when Publish runs; then It publishes no image, version or release page. | ci-workflow | yes | approved | none mapped |
+| REQ-REL-019-AC3 | Given a docs-only change merged into main; when Publish runs; then It's merged back into develop. | ci-workflow | yes | approved | none mapped |
+| REQ-REL-019-AC4 | Given a hotfix branch that changes a file other than README.md, SECURITY.md or one under docs/; when CI runs on it; then If any other file changed, a full release is still required. | ci-workflow | yes | approved | 1 item(s) |
