@@ -24,7 +24,7 @@ Each image holds three packages:
 - `fscache-baselayout`: a few system files (users and groups, `os-release`, `hosts`, `nsswitch.conf`, `protocols`, `services`). It has no shell and no root certificates.
 - `tzdata`: time zone data.
 
-Each release's SBOM (software bill of materials: the list of what is in an image) names the Go libraries built into the program, with their versions. The image's lock file gives the exact versions and hashes of the packages the image was built from. See [verify a release](verify-release.md#5-the-sbom-and-the-inputs) for both.
+Two files on each [release page](https://github.com/fosterstack/cache/releases) name the Go libraries built into the program, with their versions: `fscache-modules.spdx.json` for the production image and `fscache-modules-fips.spdx.json` for the `-fips` image. The image's lock file gives the exact versions and hashes of the packages the image was built from; see [verify a release](verify-release.md#5-the-sbom-and-the-inputs).
 
 Compliance benchmarks are a different matter. A benchmark written for a full Linux distribution, such as a CIS benchmark for Debian or Ubuntu, checks for things a minimal image does not have, such as a shell or a package manager. Read what each rule checks, rather than the overall score.
 
