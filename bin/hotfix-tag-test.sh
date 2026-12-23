@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REL-017-AC1, REQ-REL-018-AC1, REQ-REL-018-AC3, REQ-REL-018-AC13, REQ-REL-018-AC14, REQ-REL-018-AC15, REQ-REL-018-AC16, REQ-REL-018-AC17
+# proves: REQ-REL-017-AC1, REQ-REL-018-AC1, REQ-REL-018-AC3, REQ-REL-018-AC13, REQ-REL-018-AC14, REQ-REL-018-AC15, REQ-REL-018-AC16, REQ-REL-018-AC17, REQ-REL-019-AC1, REQ-REL-019-AC2, REQ-REL-019-AC3, REQ-REL-019-AC4
 # A hotfix is released by a pushed tag vX.Y.Z that nobody signed (REQ-REL-018); the owner's signed tag is unchanged.
 #  A bin/release-tag-verify.sh TAG: the unsigned hotfix tag (b) and the owner's signed tag (a), then the commit checks
 #    (real throwaway origin, signed commits, fake gh and skopeo on PATH; nothing touches the network).
@@ -8,6 +8,9 @@
 #  D the workflow text as parsed YAML, the removed files, and no text of the old start anywhere.
 #  E version.sh: a tag is the start, a dispatch is not.
 #  F bin/tag-notes.py tag-notes: the release notes from `git cat-file tag` of an unsigned annotated tag.
+#  G bin/docs-only.sh RANGE: which changes are docs only (real throwaway repositories).
+#  H the last step of ci.yml's candidate job, which sets the check `release` for a docs-only hotfix (stub gh).
+#  I publish.yml for a docs-only merge: the job that tests the change, which jobs and steps run, the tag merged back.
 # Every refusal of A is exit 1, exactly one stderr line "release-tag-verify: ...", and no candidate.json.
 # Needs git, gpg, ssh-keygen, jq, python3 with yaml.
 set -uo pipefail
@@ -469,6 +472,292 @@ for form in '<img src=x>' '[a]: http://x' 'see &#105;t'; do
     && { grep -qF -- "$form" "$work/n.err" || grep -q '3' "$work/n.err"; }; then ok "AC17 the line '$form' -> refused, exit 2"
   else bad "AC17 the line '$form': rc=$nrc, stdout: $(head -c 200 "$work/n.out"), stderr: $(head -c 200 "$work/n.err")"; fi
 done
+
+# ---- G. bin/docs-only.sh: exit 0 only when every changed path is README.md, SECURITY.md or under docs/ ----
+docs_script="$root/bin/docs-only.sh"
+# docs_repo ID: main holds code, docs and the script; origin/main is there; the branch hotfix/x is checked out
+docs_repo() {
+  D="$work/docs-$1"; git init -q -b main "$D"; G=(git -C "$D")
+  mkdir -p "$D/bin" "$D/docs" "$D/sub"
+  [ -f "$docs_script" ] && cp -p "$docs_script" "$D/bin/"
+  echo readme > "$D/README.md"; echo security > "$D/SECURITY.md"; echo guide > "$D/docs/guide.md"
+  echo 'package main' > "$D/main.go"; echo 'package sub' > "$D/sub/code.go"
+  "${G[@]}" add -A; "${G[@]}" commit -q -m base
+  "${G[@]}" update-ref refs/remotes/origin/main HEAD
+  "${G[@]}" checkout -q -b hotfix/x
+}
+change() { local f; for f in "$@"; do mkdir -p "$(dirname "$D/$f")"; echo more >> "$D/$f"; done; }
+commit_all() { "${G[@]}" add -A; "${G[@]}" commit -q -m change; }
+# docs_case NAME yes|no [RANGE]: run the script at the repository root
+docs_case() {
+  local drc=0
+  [ -f "$docs_script" ] || { bad "$1: bin/docs-only.sh is missing"; return; }
+  ( cd "$D" && bin/docs-only.sh "${3:-origin/main...HEAD}" ) > /dev/null 2>&1 || drc=$?
+  if { [ "$2" = yes ] && [ "$drc" = 0 ]; } || { [ "$2" = no ] && [ "$drc" != 0 ]; }; then ok "$1 -> docs only: $2"
+  else bad "$1: exit $drc, wanted docs only: $2"; fi
+}
+
+n=0
+for f in README.md SECURITY.md docs/guide.md docs/new.md docs/deep/er/page.md "docs/two words.md"; do
+  n=$((n + 1)); docs_repo "yes$n"; change "$f"; commit_all; docs_case "AC1 only $f changed" yes
+done
+docs_repo all; change README.md SECURITY.md docs/guide.md; commit_all; docs_case "AC1 all three kinds together" yes
+for f in main.go sub/README.md sub/SECURITY.md docsx/a.md README.md.sh SECURITY.md.sh sub/docs/a.md docs.md; do
+  n=$((n + 1)); docs_repo "no$n"; change "$f"; commit_all; docs_case "AC4 only $f changed" no
+  change README.md docs/guide.md; commit_all; docs_case "AC4 $f changed beside README.md and docs/" no
+done
+docs_repo early; change main.go; commit_all; change README.md; commit_all
+docs_case "AC4 code in an earlier commit of the branch, docs in the last" no
+docs_repo into; "${G[@]}" mv main.go docs/main.go; commit_all; docs_case "AC4 a code file renamed into docs/" no
+docs_repo outof; "${G[@]}" mv docs/guide.md guide.md; commit_all; docs_case "AC4 a file renamed out of docs/" no
+docs_repo within; "${G[@]}" mv docs/guide.md docs/manual.md; commit_all; docs_case "AC1 a rename within docs/" yes
+docs_repo delcode; "${G[@]}" rm -q main.go; commit_all; docs_case "AC4 a code file deleted" no
+docs_repo deldoc; "${G[@]}" rm -q docs/guide.md; commit_all; docs_case "AC1 a docs file deleted" yes
+docs_repo empty; docs_case "AC4 no file changed" no
+docs_repo badrange; change README.md; commit_all; docs_case "AC4 a range git cannot read" no origin/no-such-branch...HEAD
+# main_moves_on: main gets a code commit after hotfix/x was cut
+main_moves_on() {
+  "${G[@]}" checkout -q main; change main.go; commit_all
+  "${G[@]}" update-ref refs/remotes/origin/main HEAD; "${G[@]}" checkout -q hotfix/x
+}
+docs_repo ahead; change README.md; commit_all; main_moves_on
+docs_case "AC1 main moved on with code after the branch was cut" yes
+
+# ---- H. ci.yml: a docs-only hotfix gets the check release without a release ----
+skip_name="let a docs-only hotfix skip the release"
+python3 -I - "$root/.github/workflows/ci.yml" "$skip_name" <<'PY' > "$work/ci.out" 2>&1
+import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["candidate"]
+def out(ok, msg): print(("ok   " if ok else "FAIL ") + msg)
+last = job["steps"][-1]
+out(last.get("name") == sys.argv[2], "AC1 the last step of candidate is %r (is: %r)" % (sys.argv[2], last.get("name")))
+cond = str(last.get("if", "")).replace("${{", "").replace("}}", "").strip()
+out(cond == "startsWith(github.ref_name, 'hotfix/')",
+    "AC4 it runs on hotfix branches only, and only when all before it passed (if: %r)" % cond)
+out("continue-on-error" not in last, "AC4 its failure is not ignored")
+token = str((last.get("env") or {}).get("GH_TOKEN", "")).replace(" ", "")
+out(token == "${{github.token}}", "AC1 its GH_TOKEN is github.token (%r)" % token)
+out((job.get("permissions") or {}).get("checks") == "write", "AC1 job candidate may write checks")
+PY
+cat "$work/ci.out"
+pass=$((pass + $(grep -c '^ok' "$work/ci.out")))
+failn=$((failn + $(grep -c '^FAIL' "$work/ci.out")))
+grep -q '^Traceback' "$work/ci.out" && bad "H the check of ci.yml did not run"
+
+mkdir "$work/cbin"
+cat > "$work/cbin/gh" <<'FAKE'
+#!/usr/bin/env bash
+# records one `gh api PATH -f KEY=VALUE...` call in $GH_LOG, one line per part; GH_FAIL=1 makes it fail
+echo "call $1" >> "$GH_LOG"
+shift
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -f|-F|--field|--raw-field) echo "field $2" >> "$GH_LOG"; shift 2 ;;
+    -X|--method) [ "$2" = POST ] || echo "method $2" >> "$GH_LOG"; shift 2 ;;
+    -H|--header|-q|--jq) shift 2 ;;
+    --silent) shift ;;
+    *) echo "path ${1#/}" >> "$GH_LOG"; shift ;;
+  esac
+done
+[ "${GH_FAIL:-}" != 1 ]
+FAKE
+chmod +x "$work/cbin/gh"
+
+if ! step_run "$root/.github/workflows/ci.yml" "" "$skip_name" "$work/skip.sh"; then
+  bad "AC1 the step '$skip_name' of ci.yml could not be extracted"
+else
+  run_skip() { # run_skip [GH_FAIL]: the step at the root of $D; src and $work/gh.log
+    : > "$work/gh.log"; src=0
+    ( cd "$D" && PATH="$work/cbin:$PATH" GH_LOG="$work/gh.log" GH_FAIL="${1:-}" GH_TOKEN=test-token-not-real \
+        GITHUB_REPOSITORY=fosterstack/cache GITHUB_REF_NAME=hotfix/x GITHUB_SHA="$(git rev-parse HEAD)" \
+        bash --noprofile --norc -eo pipefail "$work/skip.sh" ) > /dev/null 2> "$work/skip.err" || src=$?
+  }
+  sets_check() { # sets_check NAME: exit 0 and exactly one call, which creates the green check release on HEAD
+    local want
+    run_skip
+    want=$(printf '%s\n' "call api" "path repos/fosterstack/cache/check-runs" "field name=release" \
+      "field head_sha=$("${G[@]}" rev-parse HEAD)" "field status=completed" "field conclusion=success" \
+      "field output[title]=docs only" "field output[summary]=docs only, no release needed" | sort)
+    if [ "$src" = 0 ] && [ "$(sort "$work/gh.log")" = "$want" ]; then ok "$1 -> the check release is set green"
+    else bad "$1: rc=$src, gh: $(tr '\n' ';' < "$work/gh.log"), stderr: $(head -c 200 "$work/skip.err")"; fi
+  }
+  leaves_check() { # leaves_check NAME: exit 0 and no gh call
+    run_skip
+    if [ "$src" = 0 ] && [ ! -s "$work/gh.log" ]; then ok "$1 -> no check is set"
+    else bad "$1: rc=$src, gh: $(tr '\n' ';' < "$work/gh.log"), stderr: $(head -c 200 "$work/skip.err")"; fi
+  }
+  docs_repo step-docs; change README.md SECURITY.md docs/guide.md; commit_all; sets_check "AC1 a docs-only hotfix"
+  run_skip 1; [ "$src" != 0 ] && ok "AC1 a failing gh call fails the step" || bad "AC1 gh failed and the step passed"
+  docs_repo step-ahead; change docs/guide.md; commit_all; main_moves_on; sets_check "AC1 main moved on with code"
+  docs_repo step-mixed; change README.md main.go; commit_all; leaves_check "AC4 docs and code changed"
+  docs_repo step-rename; "${G[@]}" mv main.go docs/main.go; commit_all; leaves_check "AC4 code renamed into docs/"
+  docs_repo step-empty; leaves_check "AC4 nothing changed"
+fi
+
+# ---- I. publish.yml: a docs-only merge publishes nothing and is still merged back ----
+pub_yml="$root/.github/workflows/publish.yml"
+python3 -I - "$pub_yml" <<'PY' > "$work/pub.out" 2>&1
+import json, sys, yaml
+jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
+def out(ok, msg): print(("ok   " if ok else "FAIL ") + msg)
+
+test = jobs.get("docs-only", {})
+sign, back = jobs["sign-and-publish"], jobs["back-merge"]
+steps = test.get("steps", [])
+out(list(jobs)[0] == "docs-only", "AC2 docs-only is the first job (%r)" % list(jobs))
+out(test.get("permissions") == {"contents": "read"}, "AC2 docs-only may only read contents (%r)" % test.get("permissions"))
+out(bool(test) and "environment" not in test and "secrets." not in json.dumps(test),
+    "AC2 docs-only has no environment and no secret")
+out(any(str(s.get("uses", "")).startswith("actions/checkout@") and (s.get("with") or {}).get("fetch-depth") == 2
+        for s in steps), "AC2 docs-only checks out with fetch-depth 2")
+out([s.get("name") for s in steps if s.get("id") == "test"] == ["did only docs change"],
+    "AC2 the step with id test is 'did only docs change'")
+value = str((test.get("outputs") or {}).get("docs-only", "")).replace(" ", "")
+out(value == "${{steps.test.outputs.docs_only}}", "AC2 the job output docs-only is the step's docs_only (%r)" % value)
+
+def needs(job):
+    n = job.get("needs", [])
+    return [n] if isinstance(n, str) else n
+out(needs(sign) == ["docs-only"], "AC2 sign-and-publish needs docs-only (%r)" % needs(sign))
+out(sorted(needs(back)) == ["docs-only", "sign-and-publish"], "AC3 back-merge needs both jobs (%r)" % needs(back))
+
+# A small reading of a GitHub `if`. success is what success() answers: false when a needed job was skipped or failed.
+# GitHub puts success() in front of an `if` that calls no status function.
+def runs(cond, values, success, cancelled=False):
+    text = str(cond).replace("${{", "").replace("}}", "").strip() or "success()"
+    if not any(f + "()" in text for f in ("success", "failure", "always", "cancelled")):
+        text = "success() && (%s)" % text
+    for name in sorted(values, key=len, reverse=True):
+        text = text.replace(name, repr(values[name]))
+    text = text.replace("!=", " <> ").replace("!", " not ").replace("<>", "!=")
+    text = text.replace("&&", " and ").replace("||", " or ")
+    calls = {"success": lambda: success and not cancelled, "failure": lambda: False,
+             "always": lambda: True, "cancelled": lambda: cancelled, "true": True, "false": False}
+    return bool(eval(text.strip(), {"__builtins__": {}}, calls))
+
+def values(first, docs, signed="skipped"):
+    tag = "v1.2.3" if signed == "success" else ""
+    return {"needs.docs-only.result": first, "needs.docs-only.outputs.docs-only": docs,
+            "needs.sign-and-publish.result": signed, "needs.sign-and-publish.outputs.tag": tag, "env.RELEASE_TAG": tag}
+
+cond = str(sign.get("if", ""))
+out(not any(f in cond for f in ("always()", "cancelled()", "failure()")),
+    "AC4 the if of sign-and-publish cannot outlive a failed or cancelled run (%r)" % cond)
+for name, first, docs, cancelled, want in (
+        ("AC4 not docs only", "success", "false", False, True),
+        ("AC2 docs only", "success", "true", False, False),
+        ("AC4 the first job failed with no output", "failure", "", False, False),
+        ("AC4 the first job failed after its output", "failure", "false", False, False),
+        ("AC4 the first job gave no output", "success", "", False, False),
+        ("AC4 the run is cancelled", "success", "false", True, False)):
+    got = runs(cond, values(first, docs), first == "success", cancelled)
+    out(got == want, "%s: sign-and-publish runs: %s" % (name, got))
+
+for name, first, docs, signed, cancelled, want in (
+        ("AC3 docs only, signing skipped", "success", "true", "skipped", False, True),
+        ("AC4 a release, signing succeeded", "success", "false", "success", False, True),
+        ("AC4 signing failed", "success", "false", "failure", False, False),
+        ("AC4 signing was cancelled", "success", "false", "cancelled", False, False),
+        ("AC4 not docs only and signing skipped", "success", "false", "skipped", False, False),
+        ("AC4 the first job failed", "failure", "", "skipped", False, False),
+        ("AC4 the first job failed after saying docs only", "failure", "true", "skipped", False, False),
+        ("AC4 docs only and the run is cancelled", "success", "true", "skipped", True, False),
+        ("AC4 a release and the run is cancelled", "success", "false", "success", True, False)):
+    got = runs(back.get("if", ""), values(first, docs, signed), first == "success" and signed == "success", cancelled)
+    out(got == want, "%s: back-merge runs: %s" % (name, got))
+
+kinds = {}
+for s in back["steps"]:
+    uses, run = str(s.get("uses", "")), str(s.get("run", ""))
+    for kind, hit in (("token", "create-github-app-token@" in uses), ("checkout", "actions/checkout@" in uses),
+                      ("download", "actions/download-artifact@" in uses), ("page", "release-assets.sh" in run),
+                      ("merge", "release-merge.sh" in run)):
+        if hit: kinds[kind] = s
+out(len(kinds) == 5, "AC3 back-merge has its token, checkout, download, page and merge steps (%r)" % sorted(kinds))
+for kind, step in kinds.items():
+    got = runs(step.get("if", ""), values("success", "true"), True)
+    want = kind not in ("download", "page")
+    out(got == want, "%s docs only: the %s step runs: %s" % ("AC3" if want else "AC2", kind, got))
+    got = runs(step.get("if", ""), values("success", "false", "success"), True)
+    out(got, "AC4 a release: the %s step runs: %s" % (kind, got))
+
+out(str((back.get("env") or {}).get("RELEASE_TAG", "")).replace(" ", "") == "${{needs.sign-and-publish.outputs.tag}}",
+    "AC3 back-merge takes RELEASE_TAG from sign-and-publish")
+out(not any("docs-only" in str(s.get("if", "")) for s in sign["steps"]),
+    "AC2 no step of sign-and-publish tests for docs only: the whole job is skipped")
+PY
+cat "$work/pub.out"
+pass=$((pass + $(grep -c '^ok' "$work/pub.out")))
+failn=$((failn + $(grep -c '^FAIL' "$work/pub.out")))
+grep -q '^Traceback' "$work/pub.out" && bad "I the check of publish.yml did not run"
+
+# merged_repo ID: after docs_repo ID and the changes on hotfix/x, merge it into main, as GitHub does
+merged_repo() {
+  "${G[@]}" diff --quiet HEAD || commit_all
+  "${G[@]}" checkout -q main
+  "${G[@]}" merge -q --no-ff hotfix/x -m merged
+}
+# shallow DEPTH: the clone the job's checkout makes; D and G move to it
+shallow() { git clone -q --depth "$1" "file://$D" "$D-clone"; D="$D-clone"; G=(git -C "$D"); }
+
+if ! step_run "$pub_yml" "" "did only docs change" "$work/test.sh" 2> /dev/null; then
+  bad "AC2 the step 'did only docs change' of publish.yml could not be extracted"
+else
+  run_test() { # the step at the root of $D; trc and $work/test.out
+    : > "$work/test.out"; trc=0
+    ( cd "$D" && GITHUB_OUTPUT="$work/test.out" bash -e "$work/test.sh" ) > /dev/null 2> "$work/test.err" || trc=$?
+  }
+  says() { # says NAME true|false
+    run_test
+    if [ "$trc" = 0 ] && [ "$(cat "$work/test.out")" = "docs_only=$2" ]; then ok "$1 -> docs_only=$2"
+    else bad "$1: rc=$trc, output '$(cat "$work/test.out")', stderr: $(head -c 200 "$work/test.err")"; fi
+  }
+  fails() { # fails NAME: the step fails and writes no output
+    run_test
+    if [ "$trc" != 0 ] && [ ! -s "$work/test.out" ]; then ok "$1 -> the step fails, no output"
+    else bad "$1: rc=$trc, output '$(cat "$work/test.out")'"; fi
+  }
+  docs_repo pub-docs; change README.md SECURITY.md docs/guide.md; merged_repo; shallow 2; says "AC2 a docs-only merge" true
+  docs_repo pub-code; change main.go; merged_repo; shallow 2; says "AC4 a code merge" false
+  docs_repo pub-mixed; change main.go; commit_all; change README.md; merged_repo; shallow 2
+  says "AC4 code and docs in one merge" false
+  docs_repo pub-rename; "${G[@]}" mv main.go docs/main.go; merged_repo; shallow 2; says "AC4 code renamed into docs/" false
+  # only what the merge brought to main counts, not what main already had
+  docs_repo pub-ahead; change docs/guide.md; commit_all; main_moves_on; merged_repo; shallow 2
+  says "AC2 main moved on with code before a docs-only merge" true
+  docs_repo pub-range; change README.md; merged_repo; shallow 1; fails "AC4 the previous main is not there"
+  docs_repo pub-noscript; change README.md; merged_repo; rm -f "$D/bin/docs-only.sh"; fails "AC4 bin/docs-only.sh is missing"
+  docs_repo pub-error; change README.md; merged_repo
+  printf '#!/usr/bin/env bash\nexit 2\n' > "$D/bin/docs-only.sh"; fails "AC4 bin/docs-only.sh ends with an error"
+fi
+
+# the merge step: the one step of back-merge that runs release-merge.sh, with a stub in its place
+if ! python3 -I - "$pub_yml" "$work/merge.sh" <<'PY' 2> /dev/null
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["back-merge"]["steps"]
+[run] = [s["run"] for s in steps if "release-merge.sh" in s.get("run", "")]
+open(sys.argv[2], "w").write(run)
+PY
+then
+  bad "AC3 the merge step of publish.yml could not be extracted"
+else
+  docs_repo pub-merge; echo 1.2.3 > "$D/VERSION"; change docs/guide.md; merged_repo
+  printf '#!/usr/bin/env bash\necho "$@" >> "$MERGE_LOG"\n[ "${MERGE_FAIL:-}" != 1 ]\n' > "$D/bin/release-merge.sh"
+  chmod +x "$D/bin/release-merge.sh"
+  run_merge() { # run_merge RELEASE_TAG [MERGE_FAIL]: mrc and $work/merge.log
+    : > "$work/merge.log"; mrc=0
+    ( cd "$D" && RELEASE_TAG="$1" MERGE_FAIL="${2:-}" MERGE_LOG="$work/merge.log" GH_TOKEN=test-token-not-real \
+        bash -e "$work/merge.sh" ) > /dev/null 2> "$work/merge.err" || mrc=$?
+  }
+  merges() { # merges NAME RELEASE_TAG WANTED: release-merge.sh is called once, with WANTED
+    run_merge "$2"
+    if [ "$mrc" = 0 ] && [ "$(cat "$work/merge.log")" = "$3" ]; then ok "$1 -> release-merge.sh $3"
+    else bad "$1: rc=$mrc, called with '$(cat "$work/merge.log")', stderr: $(head -c 200 "$work/merge.err")"; fi
+  }
+  merges "AC3 docs only, no release tag: the tag is v plus VERSION" "" v1.2.3
+  merges "AC4 a release: its own tag is merged back" v9.9.9 v9.9.9
+  run_merge "" 1; [ "$mrc" != 0 ] && ok "AC3 a failing merge fails the step" || bad "AC3 release-merge.sh failed and the step passed"
+fi
 
 echo "hotfix-tag: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

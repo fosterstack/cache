@@ -16,13 +16,13 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 
 | Metric | Value |
 |---|---|
-| Active requirements | 79 |
-| Acceptance criteria | 225 |
-| Release-blocking ACs | 89 |
-| ACs with mapped evidence | 167 |
-| Release-blocking ACs with mapped evidence | 79 |
+| Active requirements | 80 |
+| Acceptance criteria | 229 |
+| Release-blocking ACs | 93 |
+| ACs with mapped evidence | 171 |
+| Release-blocking ACs with mapped evidence | 83 |
 | Confidence: claimed-unverified | 1 |
-| Confidence: documented | 54 |
+| Confidence: documented | 55 |
 | Confidence: implementation-only | 24 |
 
 ## Cache protocol
@@ -1328,3 +1328,16 @@ A branch hotfix/NAME, made from main, is released without a maintainer's signatu
 | REQ-REL-018-AC15 | Given bin/chain-verify.py policy make and the version script .github/scripts/version.sh; when they are given the run of a tag; then policy make accepts the run's ref only as refs/tags/ followed by the tag, and refuses a branch ref and any other tag ref for it; version.sh prints VERSION alone when GITHUB_REF_TYPE is tag, whatever the tag's name, and has no other start: a workflow_dispatch event does not print VERSION | ci-workflow | yes | approved | 1 item(s) |
 | REQ-REL-018-AC16 | Given the step of publish.yml that finds the Release run of the merged commit; when the Release run of the merged commit is found; then the step takes the run's tag name, never the event: a name matching vX.Y.Z gives RELEASE_REF refs/tags/ followed by that name, any other name is refused and nothing is written; RELEASE_TAG stays the tag of candidate.json | ci-workflow | yes | approved | 1 item(s) |
 | REQ-REL-018-AC17 | Given the tag a release runs on, as `git cat-file tag` prints it; when bin/tag-notes.py tag-notes reads it; then for an unsigned annotated tag it prints the tag's message, every line as written, and exits 0; for a signed tag (its message ends in a signature block) or input that is no tag object it prints nothing and exits 1, so a minor or major release keeps the fixed evidence text; a message line that holds a form Markdown could hide text in (an HTML tag, a link reference definition or a character reference) is refused with exit 2, the line named, and nothing printed | ci-workflow | yes | approved | 1 item(s) |
+
+### REQ-REL-019 — A docs-only change reaches main without a release
+
+A hotfix that changes only README.md, SECURITY.md or files under docs/ shall merge into main without a release and be merged back into develop. A change to any other file shall still need a full release.
+
+*Introduced v0.5.16 · tier community · confidence documented · source: .github/workflows/ci.yml; .github/workflows/publish.yml; bin/docs-only.sh*
+
+| AC | Given / When / Then | Verification | Blocking | Status | Evidence |
+|---|---|---|---|---|---|
+| REQ-REL-019-AC1 | Given a hotfix branch whose change is docs only; when its pull request into main is merged; then A docs-only change merges into main with two approvals and no tag. | ci-workflow | yes | approved | 1 item(s) |
+| REQ-REL-019-AC2 | Given a docs-only change merged into main; when Publish runs; then It publishes no image, version or release page. | ci-workflow | yes | approved | 1 item(s) |
+| REQ-REL-019-AC3 | Given a docs-only change merged into main; when Publish runs; then It's merged back into develop. | ci-workflow | yes | approved | 1 item(s) |
+| REQ-REL-019-AC4 | Given a hotfix branch that changes a file other than README.md, SECURITY.md or one under docs/; when CI runs on it; then If any other file changed, a full release is still required. | ci-workflow | yes | approved | 1 item(s) |
