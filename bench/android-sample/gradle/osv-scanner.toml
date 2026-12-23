@@ -1,0 +1,35 @@
+[[IgnoredVulns]]
+id = "GHSA-xxph-c9ww-hj94"
+reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images."
+
+[[IgnoredVulns]]
+id = "GHSA-j288-q9x7-2f5v"
+reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images."
+
+[[IgnoredVulns]]
+id = "GHSA-7r82-7xv7-xcpj"
+reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images."
+
+[[IgnoredVulns]]
+id = "GHSA-3677-xxcr-wjqv"
+reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images."
+
+[[IgnoredVulns]]
+id = "GHSA-wg6q-6289-32hp"
+reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images."
+
+[[IgnoredVulns]]
+id = "GHSA-9pwp-9qqc-pr26"
+reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images."
+
+[[IgnoredVulns]]
+id = "GHSA-qp49-qgx5-5m26"
+reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images."
+
+[[IgnoredVulns]]
+id = "GHSA-2363-cqg2-863c"
+reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images."
+
+[[IgnoredVulns]]
+id = "GHSA-r937-wjx7-w2jp"
+reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images."

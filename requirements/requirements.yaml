@@ -3470,3 +3470,39 @@ requirements:
         then: "for an unsigned annotated tag it prints the tag's message, every line as written, and exits 0; for a signed tag (its message ends in a signature block) or input that is no tag object it prints nothing and exits 1, so a minor or major release keeps the fixed evidence text; a message line that holds a form Markdown could hide text in (an HTML tag, a link reference definition or a character reference) is refused with exit 2, the line named, and nothing printed"
         verification: { method: ci-workflow, release_blocking: true }
         status: approved
+
+  - id: REQ-REL-019
+    title: A docs-only change reaches main without a release
+    statement: >
+      A hotfix that changes only README.md, SECURITY.md or files under docs/ shall merge into main without a release
+      and be merged back into develop. A change to any other file shall still need a full release.
+    source: [.github/workflows/ci.yml, .github/workflows/publish.yml, bin/docs-only.sh]
+    tier: community
+    introduced: v0.5.16
+    origin: approved 2026-12-23
+    confidence: documented
+    acceptance_criteria:
+      - id: REQ-REL-019-AC1
+        given: "a hotfix branch whose change is docs only"
+        when: "its pull request into main is merged"
+        then: "A docs-only change merges into main with two approvals and no tag."
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-019-AC2
+        given: "a docs-only change merged into main"
+        when: "Publish runs"
+        then: "It publishes no image, version or release page."
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-019-AC3
+        given: "a docs-only change merged into main"
+        when: "Publish runs"
+        then: "It's merged back into develop."
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved
+      - id: REQ-REL-019-AC4
+        given: "a hotfix branch that changes a file other than README.md, SECURITY.md or one under docs/"
+        when: "CI runs on it"
+        then: "If any other file changed, a full release is still required."
+        verification: { method: ci-workflow, release_blocking: true }
+        status: approved

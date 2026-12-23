@@ -742,3 +742,15 @@ mappings:
   - ac: REQ-PROMOTE-001-AC10
     evidence:
       - { type: shell-test, ref: "bin/check-acceptance-java-test.sh" }
+  - ac: REQ-REL-019-AC1
+    evidence:
+      - { type: shell-test, ref: "bin/hotfix-tag-test.sh" }
+  - ac: REQ-REL-019-AC4
+    evidence:
+      - { type: shell-test, ref: "bin/hotfix-tag-test.sh" }
+  - ac: REQ-REL-019-AC2
+    evidence:
+      - { type: shell-test, ref: "bin/hotfix-tag-test.sh" }
+  - ac: REQ-REL-019-AC3
+    evidence:
+      - { type: shell-test, ref: "bin/hotfix-tag-test.sh" }
