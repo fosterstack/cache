@@ -3476,7 +3476,7 @@ requirements:
     statement: >
       A hotfix that changes only README.md, SECURITY.md or files under docs/ shall merge into main without a release
       and be merged back into develop. A change to any other file shall still need a full release.
-    source: [.github/workflows/ci.yml, bin/docs-only.sh]
+    source: [.github/workflows/ci.yml, .github/workflows/publish.yml, bin/docs-only.sh]
     tier: community
     introduced: v0.5.16
     origin: approved 2026-12-23

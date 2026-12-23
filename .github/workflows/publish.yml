@@ -1,7 +1,8 @@
 name: Publish
 
 # Starts: a push to main, which changes only when an approved release or hotfix pull request merges. It builds nothing:
-# it signs and publishes the image the Release run compared for the merged commit, then back-merges.
+# it signs and publishes the image the Release run compared for the merged commit, then back-merges. A change to docs
+# alone has no Release run: it is only back-merged.
 
 on:
   push:
@@ -16,9 +17,36 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Its own job: for a change to docs alone the signing job must not start.
+  docs-only:
+    name: docs only
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      docs-only: ${{ steps.test.outputs.docs_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2   # the merge commit and the main it was merged into
+          persist-credentials: false
+      # exit 1 is the script's "not docs only"; any other failure stops the run
+      - name: did only docs change
+        id: test
+        run: |
+          rc=0
+          bash bin/docs-only.sh HEAD^1..HEAD || rc=$?
+          case $rc in
+            0) echo docs_only=true ;;
+            1) echo docs_only=false ;;
+            *) exit "$rc" ;;
+          esac >> "$GITHUB_OUTPUT"
+
   # Its own job: the only one that holds the release key, and it holds no app.
   sign-and-publish:
     name: sign and publish
+    needs: docs-only
+    if: needs.docs-only.outputs.docs-only == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     environment: sign
@@ -193,7 +221,11 @@ jobs:
   # Its own job: it holds the back-merge app's key, which may skip the rules of develop and the release branches. After
   # a failure this job alone is re-run, because a re-run of sign-and-publish would publish again.
   back-merge:
-    needs: sign-and-publish
+    needs: [docs-only, sign-and-publish]
+    # !cancelled() lets it run when the signing job was skipped for a change to docs alone
+    if: >-
+      !cancelled() && (needs.sign-and-publish.result == 'success'
+      || needs.docs-only.result == 'success' && needs.docs-only.outputs.docs-only == 'true')
     runs-on: ubuntu-24.04
     environment: back-merge
     permissions:
@@ -214,14 +246,17 @@ jobs:
         with:
           token: ${{ steps.app-token.outputs.token }}
           fetch-depth: 0
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - if: needs.docs-only.outputs.docs-only != 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-files
       - name: publish the GitHub release page
+        if: needs.docs-only.outputs.docs-only != 'true'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: bash bin/release-assets.sh
       - name: merge main into develop and into the release branches above the tag
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: bash bin/release-merge.sh "$RELEASE_TAG"
+        # a change to docs alone has no new tag: main's VERSION names the release it follows
+        run: bash bin/release-merge.sh "${RELEASE_TAG:-v$(cat VERSION)}"

@@ -19,8 +19,8 @@ Sep 8, 2026, acceptance criteria are written before implementation.
 | Active requirements | 81 |
 | Acceptance criteria | 232 |
 | Release-blocking ACs | 93 |
-| ACs with mapped evidence | 173 |
-| Release-blocking ACs with mapped evidence | 81 |
+| ACs with mapped evidence | 175 |
+| Release-blocking ACs with mapped evidence | 83 |
 | Confidence: claimed-unverified | 1 |
 | Confidence: documented | 55 |
 | Confidence: implementation-only | 25 |
@@ -1333,11 +1333,11 @@ A branch hotfix/NAME, made from main, is released without a maintainer's signatu
 
 A hotfix that changes only README.md, SECURITY.md or files under docs/ shall merge into main without a release and be merged back into develop. A change to any other file shall still need a full release.
 
-*Introduced v0.5.16 · tier community · confidence documented · source: .github/workflows/ci.yml; bin/docs-only.sh*
+*Introduced v0.5.16 · tier community · confidence documented · source: .github/workflows/ci.yml; .github/workflows/publish.yml; bin/docs-only.sh*
 
 | AC | Given / When / Then | Verification | Blocking | Status | Evidence |
 |---|---|---|---|---|---|
 | REQ-REL-019-AC1 | Given a hotfix branch whose change is docs only; when its pull request into main is merged; then A docs-only change merges into main with two approvals and no tag. | ci-workflow | yes | approved | 1 item(s) |
-| REQ-REL-019-AC2 | Given a docs-only change merged into main; when Publish runs; then It publishes no image, version or release page. | ci-workflow | yes | approved | none mapped |
-| REQ-REL-019-AC3 | Given a docs-only change merged into main; when Publish runs; then It's merged back into develop. | ci-workflow | yes | approved | none mapped |
+| REQ-REL-019-AC2 | Given a docs-only change merged into main; when Publish runs; then It publishes no image, version or release page. | ci-workflow | yes | approved | 1 item(s) |
+| REQ-REL-019-AC3 | Given a docs-only change merged into main; when Publish runs; then It's merged back into develop. | ci-workflow | yes | approved | 1 item(s) |
 | REQ-REL-019-AC4 | Given a hotfix branch that changes a file other than README.md, SECURITY.md or one under docs/; when CI runs on it; then If any other file changed, a full release is still required. | ci-workflow | yes | approved | 1 item(s) |

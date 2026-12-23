@@ -751,3 +751,9 @@ mappings:
   - ac: REQ-REFRESH-001-AC29
     evidence:
       - { type: shell-test, ref: "bin/gen-recipes-lock-test.sh" }
+  - ac: REQ-REL-019-AC2
+    evidence:
+      - { type: shell-test, ref: "bin/hotfix-tag-test.sh" }
+  - ac: REQ-REL-019-AC3
+    evidence:
+      - { type: shell-test, ref: "bin/hotfix-tag-test.sh" }

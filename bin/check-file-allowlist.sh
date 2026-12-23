@@ -285,6 +285,7 @@ ALLOW_PATTERNS=(
   # The real Android project the Android acceptance suite builds, with Gradle's checksums of what it downloads.
   '^bench/android-sample/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.(kts|kt|xml|properties)$'
   '^bench/android-sample/expected-from-cache\.txt$'
+  '^bench/android-sample/gradle/osv-scanner\.toml$'
 
   # The real Maven project the Maven acceptance workflow builds.
   '^bench/maven-sample/(\.mvn/)?([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.(xml|java)$'
