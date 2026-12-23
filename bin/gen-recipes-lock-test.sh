@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# proves: REQ-REFRESH-001-AC29
 # bin/gen-recipes.py reads the melange lock: a Wolfi package name may hold capital letters (PQC-MLDSA); what is no
 # package name, and a name listed twice, is still refused. GEN_RECIPES names another copy of the script to try.
 set -uo pipefail
