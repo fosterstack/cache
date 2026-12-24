@@ -74,7 +74,7 @@ Teams that run the free, standalone build cache node for open-source Gradle need
 
 ## What you get, and what you don't yet
 
-- **The cache server.** It stores blobs on the filesystem under their content hash, indexes them in a `bbolt` database, and evicts the least recently used entries when it reaches its size cap. Clients log in with HTTP Basic Auth. Prometheus metrics are at `/metrics` and a health check is at `/healthz`.
+- **The cache server.** It stores entries on the filesystem under the keys your build tool sends, indexes them in a `bbolt` database, and evicts the least recently used entries when it reaches its size cap. Clients log in with HTTP Basic Auth. Prometheus metrics are at `/metrics` and a health check is at `/healthz`.
 - **Signed images and archives.** Production and `-fips` container images on GHCR, plus Linux binaries and a signed checksums file.
 - **Deployment guides.** [Install](docs/install.md) (binaries and systemd), [Docker](docs/docker-deploy.md), [Kubernetes](docs/kubernetes.md), [Gradle](docs/gradle.md), [Maven](docs/maven.md) and [disconnected networks](docs/offline-install.md).
 
