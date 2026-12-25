@@ -80,7 +80,6 @@ Teams that run the free, standalone build cache node for open-source Gradle need
 
 **Not yet:**
 
-- **A track record.** Nobody outside our own testing runs this in a real build pipeline yet.
 - **A Helm chart.** On Kubernetes you apply the plain manifests in [docs/kubernetes.md](docs/kubernetes.md).
 - **The paid tiers.** Single sign-on, high-availability replication and compliance support are described but not sold, and none of them is built. Everything in this repository is the free MIT core ([`LICENSE`](LICENSE)). We hold nothing back from the free tier for security: the SBOMs (lists of what is inside each image), provenance, signatures, VEX statements (our statements on whether a known vulnerability affects an image) and the FIPS 140-3 module certificate number are public with every release. The FIPS image is free.
 
