@@ -76,16 +76,18 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
-          # a hotfix raises the patch number, so its pull request ships as its own patch release; a tag a failed
-          # release left stays and keeps its number, so the new number goes above every tag of main's X.Y too
-          IFS=. read -r major minor patch < VERSION
-          tags=$(git ls-remote --tags --refs origin "v$major.$minor.*")
-          while read -r _ ref; do
-            tagged=${ref#"refs/tags/v$major.$minor."}
-            case $tagged in ''|*[!0-9]*) continue ;; esac
-            [ "$tagged" -le "$patch" ] || patch=$tagged
-          done <<< "$tags"
-          echo "$major.$minor.$((patch + 1))" > VERSION
+          # a release raises the patch number; a tag a failed release left stays and keeps its number, so the new
+          # number goes above every tag of main's X.Y too
+          if ! bash bin/nothing-to-release.sh HEAD; then
+            IFS=. read -r major minor patch < VERSION
+            tags=$(git ls-remote --tags --refs origin "v$major.$minor.*")
+            while read -r _ ref; do
+              tagged=${ref#"refs/tags/v$major.$minor."}
+              case $tagged in ''|*[!0-9]*) continue ;; esac
+              [ "$tagged" -le "$patch" ] || patch=$tagged
+            done <<< "$tags"
+            echo "$major.$minor.$((patch + 1))" > VERSION
+          fi
           mapfile -t files < <(git ls-files --modified --others --exclude-standard)
           # a rerun the same day must not meet the branch of a closed pull request
           branch="hotfix/wolfi-refresh-$(date -u +%Y-%m-%d-%H%M%S)"
