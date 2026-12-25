@@ -194,7 +194,7 @@ jobs:
     permissions:
       contents: write    # the candidate's git tag
       packages: write    # the private candidate package
-      checks: write      # the release check of a docs-only hotfix
+      checks: write      # the release check of a hotfix that needs no release
     env:
       PACKAGE: ghcr.io/fosterstack/cache-candidates
     steps:
@@ -330,14 +330,14 @@ jobs:
           fi
           echo "$out" >&2
           exit 1
-      # A docs-only hotfix has nothing to release, so this run reports the required check itself.
-      - name: let a docs-only hotfix skip the release
+      # A change that customers do not get has nothing to release, so this run reports the required check itself.
+      - name: let a change that needs no release skip it
         if: startsWith(github.ref_name, 'hotfix/')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if bash bin/docs-only.sh origin/main...HEAD; then
+          if bash bin/nothing-to-release.sh origin/main...HEAD; then
             gh api "repos/$GITHUB_REPOSITORY/check-runs" -f name=release -f head_sha="$GITHUB_SHA" \
               -f status=completed -f conclusion=success \
-              -f 'output[title]=docs only' -f 'output[summary]=docs only, no release needed'
+              -f 'output[title]=no release needed' -f 'output[summary]=nothing customers get changed'
           fi
