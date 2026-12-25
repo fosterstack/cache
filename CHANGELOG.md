@@ -18,6 +18,23 @@ The section also lists each VEX statement we added or changed. A VEX statement i
 vulnerability your scanner reports affects our images ([how to use them](docs/using-our-vex.md)). Last, it says that
 nothing else behaves differently from the release before it.
 
+## v0.5.17 <!-- pinned: historical -->
+
+This release changes only our build and release tooling, and the version number. The server and the images work exactly as before, so you don't need to upgrade for it.
+
+- Build: we updated some of the packages our build tools run on. None of them is in the images.
+- Build: we updated the GitHub action that signs in to Google Cloud for the release scans, from 3.0.0 to 3.1.0. <!-- pinned: upstream -->
+- Build: we updated the GitHub action that gives our workflows short-lived GitHub access, from 3.4.0 to 3.5.0. <!-- pinned: upstream -->
+
+No VEX statement was added or changed. Nothing else behaves differently from the release before it.
+
+## v0.5.16 <!-- pinned: historical -->
+
+This release changes only our build and release tooling, some documentation, and the version number. The server and the images work exactly as before, so you don't need to upgrade for it.
+
+- Build: a fix to our documentation can now go out without a new release.
+- Docs: on two security pages, we corrected links to the workflow file that signs and publishes each release.
+
 ## v0.5.15 <!-- pinned: historical -->
 
 This release changes only the tool that builds the images, and the version number. The server and the images
