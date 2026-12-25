@@ -519,7 +519,7 @@ for f in README.md SECURITY.md CONTRIBUTING.md CHANGELOG.md docs/new.md docs/dee
   bin/coverage-gate.sh bin/docs-only.sh bin/grype-scan.sh bin/guide_plan_judge.py bin/inspector-gate.py \
   bin/install-scanner.sh bin/layout-archive.sh bin/lock-proof.sh bin/loopback-get.sh bin/nothing-to-release.sh \
   bin/panel.py bin/promote-plan.sh bin/rescan-statement.py bin/sealed-proof.sh bin/suite-guard.sh bin/tag-notes.py \
-  bin/vex-forms.py bin/vendor-check.sh bin/vendor-provenance.py bin/vendor-provenance-records.py \
+  bin/vendor-check.sh bin/vendor-provenance.py bin/vendor-provenance-records.py \
   bin/with-aws-token.sh bin/witness-step.sh; do
   n=$((n + 1)); change_repo "yes$n"; change "$f"; commit_all; no_release "AC1 only $f changed"
 done
@@ -532,7 +532,7 @@ for f in main.go sub/README.md sub/SECURITY.md docsx/a.md README.md.sh docs.md s
   bin/build-apk.sh bin/build-apk-helper.py bin/build-baselayout-apk.sh bin/build-archives.py bin/assemble-image.sh \
   bin/apk-tool.py bin/apko-lock.sh bin/apko-lock-check.py bin/archive-pull.sh bin/archive.py bin/gen-recipes.py \
   bin/go-module-sbom.py bin/install-build-tools.sh bin/install-host-bwrap.py bin/net-probe.py bin/oci-digest.py \
-  bin/vex-index.py bin/new-tool.sh; do
+  bin/vex-index.py bin/vex-forms.py bin/new-tool.sh; do
   n=$((n + 1)); change_repo "no$n"; change "$f"; commit_all; release "AC4 only $f changed" "$f"
   change README.md docs/guide.md; commit_all; release "AC4 $f changed beside README.md and docs/" "$f"
 done
