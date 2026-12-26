@@ -56,6 +56,11 @@ kubectl exec fscache-runner -- sh -c '
   [ -n "$FSCACHE_PASSWORD" ] || { echo "FSCACHE_PASSWORD is empty or unset in the runner pod" >&2; exit 1; }'
 )
 
+wait_for_cluster_dns() (
+kubectl exec fscache-runner -- timeout 90 sh -c 'until getent hosts fscache >/dev/null; do sleep 1; done' \
+  || { echo "cluster DNS did not answer for the name fscache within 90 seconds" >&2; exit 1; }
+)
+
 check_runner_roundtrip() (
 # Use ONLY the credentials the documented env block injected (never
 # read out-of-band from the Secret) against the cluster-internal
@@ -94,6 +99,7 @@ write_runner_pod
 load_client_image
 start_runner_pod
 check_runner_env
+wait_for_cluster_dns
 check_runner_roundtrip
 check_documented_smoke
 echo 'results=[{"ac":"REQ-DEPLOY-003-AC1","result":"pass"}]' >> "$GITHUB_OUTPUT"
