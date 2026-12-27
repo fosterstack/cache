@@ -282,6 +282,20 @@ for n in v1.2 1.2.0 v1.2.0-rc.1 v1.2.0.1; do
   release_repo "own-name-$n"; tag_signed "$n"; publish; run_verify "$n"; refused "AC13 owner: the name $n"
 done
 
+mkdir "$work/nolist"
+printf '%s\n' '#!/usr/bin/env bash' \
+  'for a in "$@"; do [ "$a" != rev-list ] || { echo "fatal: the listing failed" >&2; exit 128; }; done' \
+  "exec $(command -v git) \"\$@\"" > "$work/nolist/git"
+chmod +x "$work/nolist/git"
+hotfix_repo nolist; at; publish; run_verify v1.1.1
+accepted "AC14 control: the hotfix tag passes while git can list the commits" v1.1.1 1.1.1 "$tip"
+PATH="$work/nolist:$PATH" run_verify v1.1.1
+refused "AC14 git rev-list fails under the hotfix tag: no commit was checked"
+release_repo own-nolist; tag_signed v1.2.0; publish; run_verify v1.2.0
+accepted "AC13 control: the owner's tag passes while git can list the commits" v1.2.0 1.2.0 "$tip"
+PATH="$work/nolist:$PATH" run_verify v1.2.0
+refused "AC13 owner: git rev-list fails: no commit was checked"
+
 # ---- B. chain-verify.py policy make ----
 old="hotfix""-start"   # the old start's name, split so that no file names it whole
 tpl="$root/.github/policy/release-policy.template.json"
@@ -386,7 +400,7 @@ FAKE
 fi
 
 # ---- D. the workflow text, the removed files, and the old start's name ----
-python3 -I - "$root" <<'PY' > "$work/wf.out" 2>&1
+python3 -I - "$root" <<'PY' > "$work/wf.out" 2>&1 || bad "D the workflow text check did not run"
 import json, os, re, sys, yaml
 root = sys.argv[1]
 rel = yaml.safe_load(open(root + "/.github/workflows/release.yml"))
@@ -433,7 +447,6 @@ PY
 cat "$work/wf.out"
 pass=$((pass + $(grep -c '^ok' "$work/wf.out")))
 failn=$((failn + $(grep -c '^FAIL' "$work/wf.out")))
-grep -q '^Traceback' "$work/wf.out" && { bad "D the workflow text check did not run"; }
 # the old start's name is nowhere in the code the release runs (this file names it by splitting the word)
 left=$(cd "$root" && grep -rlF "$old" bin .github/workflows .github/scripts .github/policy 2> /dev/null | grep -vF "bin/hotfix-tag-test.sh")
 [ -z "$left" ] && ok "AC16 no file under bin, workflows, scripts or policy names the old start" || bad "AC16 the old start's name is still in: $(echo $left)"
@@ -568,10 +581,14 @@ main_moves_on() {
 }
 change_repo ahead; change README.md; commit_all; main_moves_on
 no_release "AC1 main moved on with code after the branch was cut"
+change_repo utf-doc; change "docs/über.md"; commit_all; no_release "AC1 only docs/über.md changed"
+change_repo utf-code; change "cmd/server/über.go"; commit_all
+release "AC4 only cmd/server/über.go changed" "cmd/server/über.go"
 
 # ---- H. ci.yml: a hotfix that needs no release gets the check release without one ----
 skip_name="let a change that needs no release skip it"
-python3 -I - "$root/.github/workflows/ci.yml" "$skip_name" <<'PY' > "$work/ci.out" 2>&1
+python3 -I - "$root/.github/workflows/ci.yml" "$skip_name" \
+  <<'PY' > "$work/ci.out" 2>&1 || bad "H the check of ci.yml did not run"
 import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["candidate"]
 def out(ok, msg): print(("ok   " if ok else "FAIL ") + msg)
@@ -588,7 +605,6 @@ PY
 cat "$work/ci.out"
 pass=$((pass + $(grep -c '^ok' "$work/ci.out")))
 failn=$((failn + $(grep -c '^FAIL' "$work/ci.out")))
-grep -q '^Traceback' "$work/ci.out" && bad "H the check of ci.yml did not run"
 
 mkdir "$work/cbin"
 cat > "$work/cbin/gh" <<'FAKE'
@@ -645,7 +661,7 @@ fi
 
 # ---- I. publish.yml: a merge that needs no release publishes nothing and is still merged back ----
 pub_yml="$root/.github/workflows/publish.yml"
-python3 -I - "$pub_yml" <<'PY' > "$work/pub.out" 2>&1
+python3 -I - "$pub_yml" <<'PY' > "$work/pub.out" 2>&1 || bad "I the check of publish.yml did not run"
 import json, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 def out(ok, msg): print(("ok   " if ok else "FAIL ") + msg)
@@ -739,7 +755,6 @@ PY
 cat "$work/pub.out"
 pass=$((pass + $(grep -c '^ok' "$work/pub.out")))
 failn=$((failn + $(grep -c '^FAIL' "$work/pub.out")))
-grep -q '^Traceback' "$work/pub.out" && bad "I the check of publish.yml did not run"
 
 # merged_repo ID: after change_repo ID and the changes on hotfix/x, merge it into main, as GitHub does
 merged_repo() {
