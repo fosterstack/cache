@@ -290,15 +290,14 @@ func TestDefaultProbeIsATemporaryFileRemovedByItsOwnName(t *testing.T) {
 	var removed []string
 	s := New(dir, Deps{Remove: func(name string) error {
 		removed = append(removed, name)
-		return os.Remove(name) // fails, and the sample reads not writable, unless this is the file's own name
+		return os.Remove(name) // fails, and so does the probe, unless this is the file's own name
 	}}, Options{})
-	s.Start()
+	if err := s.probe(); err != nil {
+		t.Fatalf("the probe file could not be removed by the name given: %v", err)
+	}
 	if len(removed) != 1 || filepath.Dir(removed[0]) != dir ||
 		!strings.HasPrefix(filepath.Base(removed[0]), ".tmp-probe-") {
 		t.Fatalf("removed %v; want one %s/.tmp-probe-*", removed, dir)
-	}
-	if !s.Get().Writable {
-		t.Fatal("the probe file could not be removed by the name given")
 	}
 }
 

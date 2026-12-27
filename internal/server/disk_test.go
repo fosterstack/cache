@@ -553,16 +553,10 @@ func TestProbeFileIsNotAKeyNotCountedAndSweptAtStartup(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close() })
 	leftName := ""
 	smp := storesample.New(dir, storesample.Deps{
-		OpenProbe: func(dir string) (storesample.ProbeFile, error) {
-			f, err := os.CreateTemp(dir, ".tmp-probe-*")
-			if err != nil {
-				return nil, err
-			}
-			leftName = filepath.Base(f.Name())
-			_ = f.Close()
-			return nil, syscall.ENOSPC // the probe fails midway and leaves the file behind
+		Remove: func(name string) error {
+			leftName = filepath.Base(name)
+			return syscall.ENOSPC // the probe fails and leaves the file behind
 		},
-		Remove: func(string) error { return nil }, // the failed probe cannot clean up
 	}, storesample.Options{})
 	smp.Start()
 	reg := prometheus.NewRegistry()

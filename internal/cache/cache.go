@@ -59,8 +59,8 @@ type Cache struct {
 
 	// evictMu serializes eviction passes. Without it concurrent Puts each read
 	// a stale total and select the same LRU candidates, repeating the candidate
-	// selection and lookups for one real eviction. Only the evict-and-recheck
-	// loop is serialized, not the blob write.
+	// selection and lookups for one real eviction. The index record and the
+	// eviction pass are serialized, not the blob write.
 	evictMu sync.Mutex
 
 	// keyMu guards keys, the per-key locks that order a key's blob replace and
@@ -275,23 +275,15 @@ func (c *Cache) Put(ctx context.Context, key string, r io.Reader) (int64, error)
 	if c.maxBytes > 0 {
 		r = &capReader{r: r, limit: c.maxBytes}
 	}
-	n, err := c.putLocked(key, r)
+	releaseKey := sync.OnceFunc(c.lockKey(key))
+	defer releaseKey()
+	n, err := c.blobs.Put(key, r)
 	if err != nil {
 		return 0, err
 	}
 	if c.maxBytes > 0 {
-		c.evictToFit(key)
-	}
-	return n, nil
-}
-
-// putLocked is the replace-and-record step of Put under the key's lock; the
-// deferred unlock releases it on every return, a panicking reader included.
-func (c *Cache) putLocked(key string, r io.Reader) (int64, error) {
-	defer c.lockKey(key)()
-	n, err := c.blobs.Put(key, r)
-	if err != nil {
-		return 0, err
+		c.evictMu.Lock()
+		defer c.evictMu.Unlock()
 	}
 	if err := c.meta.Record(key, n); err != nil {
 		// REQ-STORE-004: a cache that says "stored" has stored it. An unindexed
@@ -305,6 +297,10 @@ func (c *Cache) putLocked(key string, r io.Reader) (int64, error) {
 				"key", key, "record_error", err, "delete_error", delErr)
 		}
 		return 0, fmt.Errorf("cache: metadata record for %q failed, entry not stored: %w", key, err)
+	}
+	releaseKey()
+	if c.maxBytes > 0 {
+		c.evictToFit(key)
 	}
 	return n, nil
 }
@@ -333,12 +329,9 @@ func (c *Cache) Stat(key string) (int64, error) {
 const maxFailedEvictionBatches = 3
 
 // evictToFit removes least-recently-used entries until the recorded total is at
-// or under maxBytes, or nothing is left to evict. It takes evictMu itself, so
-// callers must hold no other lock on c.
+// or under maxBytes, or nothing is left to evict. Callers must hold evictMu
+// and no other lock on c.
 func (c *Cache) evictToFit(keep string) {
-	c.evictMu.Lock()
-	defer c.evictMu.Unlock()
-
 	total, err := c.meta.TotalSize()
 	if err != nil {
 		c.log.Error("cache: eviction: total size lookup failed", "error", err)

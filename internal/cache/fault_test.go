@@ -16,7 +16,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -402,15 +401,12 @@ type keyFirst struct {
 
 func (k keyFirst) LeastRecentlyUsed(n int) ([]metadata.Entry, error) {
 	entries, err := k.metaStore.LeastRecentlyUsed(n)
-	slices.SortStableFunc(entries, func(a, b metadata.Entry) int {
-		switch k.key {
-		case a.Key:
-			return -1
-		case b.Key:
-			return 1
+	for i, e := range entries {
+		if e.Key == k.key {
+			entries[0], entries[i] = entries[i], entries[0]
+			break
 		}
-		return 0
-	})
+	}
 	return entries, err
 }
 

@@ -10,9 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/fosterstack/cache/internal/blobstore"
-	"github.com/fosterstack/cache/internal/metadata"
 )
 
 func newTestCache(t *testing.T, opts ...Option) *Cache {
@@ -24,14 +21,7 @@ func newTestCache(t *testing.T, opts ...Option) *Cache {
 func newTestCacheDir(t *testing.T, opts ...Option) (*Cache, string) {
 	t.Helper()
 	dir := t.TempDir()
-	blobs, err := blobstore.New(dir)
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
+	blobs, meta := openTestStores(t, dir, filepath.Join(t.TempDir(), "meta.db"))
 	c := New(blobs, meta, opts...)
 	t.Cleanup(func() {
 		if err := c.Close(); err != nil {
