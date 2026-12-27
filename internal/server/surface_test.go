@@ -6,14 +6,14 @@ import (
 	"testing"
 )
 
-// REQ-PROTO-002-AC1: a nested path round-trips over HTTP as one key, and
-// the bytes are not visible under any other path.
+// REQ-PROTO-002-AC1
 func TestNestedKeyRoundTripOverHTTP(t *testing.T) {
 	h := newTestHandler(t, Credentials{})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	if r := doReq(t, mustReq(t, http.MethodPut, srv.URL+"/a/nested/key", "nested-bytes")); r.StatusCode != http.StatusCreated {
+	put := mustReq(t, http.MethodPut, srv.URL+"/a/nested/key", "nested-bytes")
+	if r := doReq(t, put); r.StatusCode != http.StatusCreated {
 		t.Fatalf("PUT nested: %d", r.StatusCode)
 	}
 	r := doReq(t, mustReq(t, http.MethodGet, srv.URL+"/a/nested/key", ""))

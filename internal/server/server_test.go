@@ -3,15 +3,10 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/fosterstack/cache/internal/blobstore"
 	"github.com/fosterstack/cache/internal/cache"
-	"github.com/fosterstack/cache/internal/metadata"
-	"github.com/fosterstack/cache/internal/metrics"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 func newTestHandler(t *testing.T, auth Credentials) http.Handler {
@@ -19,46 +14,9 @@ func newTestHandler(t *testing.T, auth Credentials) http.Handler {
 	return newTestHandlerWithMaxBody(t, auth, 1<<20)
 }
 
-func newTestHandlerWithUploadLimit(t *testing.T, limit int) http.Handler {
-	t.Helper()
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
-	c := cache.New(blobs, meta)
-	t.Cleanup(func() {
-		if err := c.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-	reg := prometheus.NewRegistry()
-	m := metrics.New(reg)
-	return New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: m, Registry: reg, MaxBodyBytes: 1 << 20, MaxConcurrentUploads: limit})
-}
-
 func newTestHandlerWithMaxBody(t *testing.T, auth Credentials, maxBody int64) http.Handler {
 	t.Helper()
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
-	c := cache.New(blobs, meta)
-	t.Cleanup(func() {
-		if err := c.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-	reg := prometheus.NewRegistry()
-	m := metrics.New(reg)
-	return New(Config{Cache: c, Metrics: m, Registry: reg, Auth: auth, AnonymousLevel: levelFor(auth), MaxBodyBytes: maxBody})
+	return newTestServer(t, Config{Auth: auth, AnonymousLevel: levelFor(auth), MaxBodyBytes: maxBody})
 }
 
 // mustReq builds a request and fails the test on error.
@@ -71,9 +29,7 @@ func mustReq(t *testing.T, method, url, body string) *http.Request {
 	return req
 }
 
-// doReq sends req, fails the test on transport error, and registers the
-// response body to be closed at test cleanup — so every call site gets a
-// checked Close without repeating the boilerplate.
+// doReq sends req and closes the response body at cleanup.
 func doReq(t *testing.T, req *http.Request) *http.Response {
 	t.Helper()
 	resp, err := http.DefaultClient.Do(req)
@@ -102,10 +58,8 @@ func TestPutThenGetRoundTrip(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("GET status = %d, want 200", resp.StatusCode)
 	}
-	buf := make([]byte, 5)
-	n, _ := resp.Body.Read(buf)
-	if string(buf[:n]) != "hello" {
-		t.Fatalf("body = %q, want hello", buf[:n])
+	if got := readAll(t, resp.Body); got != "hello" {
+		t.Fatalf("body = %q, want hello", got)
 	}
 }
 
@@ -175,8 +129,6 @@ func TestAuthDisabledWhenCredentialsEmpty(t *testing.T) {
 	defer srv.Close()
 
 	resp := doReq(t, mustReq(t, http.MethodGet, srv.URL+"/anything", ""))
-	// No auth configured: request reaches the cache handler and gets a
-	// normal 404 for a missing key, never a 401.
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404 (auth should be a no-op)", resp.StatusCode)
 	}
@@ -187,15 +139,9 @@ func TestInvalidKeyReturns400(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	resp := doReq(t, mustReq(t, http.MethodPut, srv.URL+"/..%2f..%2fetc%2fpasswd", "x"))
-	if resp.StatusCode != http.StatusBadRequest && resp.StatusCode != http.StatusNotFound {
-		// Go's net/http cleans ".." out of the URL path before the handler
-		// ever sees it (net/url path cleaning), so this may resolve to a
-		// different, still-invalid path rather than reach our validator
-		// directly. Either a 400 from our validator or the mux's own
-		// not-found handling for a cleaned/redirected path is acceptable;
-		// what must never happen is a 200/201.
-		t.Fatalf("status = %d, want 400 or 404", resp.StatusCode)
+	resp := doReqNoRedirect(t, mustReq(t, http.MethodPut, srv.URL+"/..%2f..%2fetc%2fpasswd", "x"))
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
 	}
 }
 
@@ -229,19 +175,12 @@ func TestMetricsEndpointExposesFscacheMetrics(t *testing.T) {
 	doReq(t, mustReq(t, http.MethodPut, srv.URL+"/k", "v"))
 	doReq(t, mustReq(t, http.MethodGet, srv.URL+"/k", ""))
 
-	resp := doReq(t, mustReq(t, http.MethodGet, srv.URL+"/metrics", ""))
-	buf := make([]byte, 64<<10)
-	n, _ := resp.Body.Read(buf)
-	body := string(buf[:n])
+	body := scrape(t, srv.URL)
 	if !strings.Contains(body, "fscache_http_requests_total") {
 		t.Fatalf("metrics output missing fscache_http_requests_total:\n%s", body)
 	}
 }
 
-// TestPutOverMaxBodyBytesReturns413 exercises the MaxBodyBytes cap end to
-// end, over real HTTP. Previously this fixture existed (newTestHandler set
-// MaxBodyBytes) but no test ever actually sent an oversized body, so the
-// 413 path was unverified despite looking covered.
 func TestPutOverMaxBodyBytesReturns413(t *testing.T) {
 	const limit = 16
 	h := newTestHandlerWithMaxBody(t, Credentials{}, limit)
@@ -275,11 +214,8 @@ func TestPutAtExactlyMaxBodyBytesSucceeds(t *testing.T) {
 	}
 }
 
-// TestMetricsReportsStoreBytesAndEntries is a regression test for an audit
-// finding: fscache_store_bytes and fscache_store_entries were registered
-// but never Set(), so they permanently reported 0 regardless of actual
-// cache contents.
 func TestMetricsReportsStoreBytesAndEntries(t *testing.T) {
+	setGaugesMaxAge(t, 0)
 	h := newTestHandler(t, Credentials{})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
@@ -287,38 +223,18 @@ func TestMetricsReportsStoreBytesAndEntries(t *testing.T) {
 	doReq(t, mustReq(t, http.MethodPut, srv.URL+"/a", "12345"))
 	doReq(t, mustReq(t, http.MethodPut, srv.URL+"/b", "67"))
 
-	resp := doReq(t, mustReq(t, http.MethodGet, srv.URL+"/metrics", ""))
-	buf := make([]byte, 64<<10)
-	n, _ := resp.Body.Read(buf)
-	body := string(buf[:n])
-
-	if !strings.Contains(body, "fscache_store_bytes 7") {
+	body := scrape(t, srv.URL)
+	if mval(body, "fscache_store_bytes") != "7" {
 		t.Fatalf("expected fscache_store_bytes 7 (5+2 bytes across 2 entries), got:\n%s", body)
 	}
-	if !strings.Contains(body, "fscache_store_entries 2") {
+	if mval(body, "fscache_store_entries") != "2" {
 		t.Fatalf("expected fscache_store_entries 2, got:\n%s", body)
 	}
 }
 
 func newTestHandlerWithRO(t *testing.T, auth, ro Credentials) http.Handler {
 	t.Helper()
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
-	c := cache.New(blobs, meta)
-	t.Cleanup(func() {
-		if err := c.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-	reg := prometheus.NewRegistry()
-	m := metrics.New(reg)
-	return New(Config{Cache: c, Metrics: m, Registry: reg, Auth: auth, AnonymousLevel: levelFor(auth), ROAuth: ro, MaxBodyBytes: 1 << 20})
+	return newTestServer(t, Config{Auth: auth, AnonymousLevel: levelFor(auth), ROAuth: ro, MaxBodyBytes: 1 << 20})
 }
 
 // REQ-AUTH-005-AC1: read-only credentials read exactly like read-write
@@ -337,7 +253,6 @@ func TestReadOnlyCredentialsReadButNeverWrite(t *testing.T) {
 		t.Fatalf("read-write PUT status = %d, want 201", resp.StatusCode)
 	}
 
-	// Read-only GET and HEAD succeed identically to read-write.
 	req = mustReq(t, http.MethodGet, srv.URL+"/k", "")
 	req.SetBasicAuth(ro.Username, ro.Password)
 	if resp := doReq(t, req); resp.StatusCode != http.StatusOK {
@@ -373,7 +288,6 @@ func TestReadOnlyCredentialsReadButNeverWrite(t *testing.T) {
 		t.Fatalf("GET after refused DELETE = %d, want 200", resp.StatusCode)
 	}
 
-	// The read-write pair still writes.
 	req = mustReq(t, http.MethodPut, srv.URL+"/k3", "v3")
 	req.SetBasicAuth(rw.Username, rw.Password)
 	if resp := doReq(t, req); resp.StatusCode != http.StatusCreated {
@@ -417,29 +331,18 @@ func TestReadOnlyCredentialsAuthSemantics(t *testing.T) {
 		t.Fatalf("read-only PUT status = %d, want 403", resp.StatusCode)
 	}
 	if resp.Header.Get("WWW-Authenticate") != "" {
-		t.Fatal("403 carries WWW-Authenticate - retrying with the same valid credentials cannot help")
+		t.Fatal("403 carries WWW-Authenticate, but retrying with the same valid credentials cannot help")
 	}
 }
 
 func newTestHandlerWithCap(t *testing.T, capBytes, maxBody int64) http.Handler {
 	t.Helper()
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
-	c := cache.New(blobs, meta, cache.WithMaxBytes(capBytes))
-	t.Cleanup(func() {
-		if err := c.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
+	return newTestServer(t, Config{
+		Cache:          newTestCache(t, cache.WithMaxBytes(capBytes)),
+		AnonymousLevel: LevelReadWrite,
+		MaxBytes:       capBytes,
+		MaxBodyBytes:   maxBody,
 	})
-	reg := prometheus.NewRegistry()
-	m := metrics.New(reg)
-	return New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: m, Registry: reg, MaxBytes: capBytes, MaxBodyBytes: maxBody})
 }
 
 // REQ-EVICT-002-AC1: an entry larger than the whole cache cap is 413
@@ -472,19 +375,14 @@ func TestOversizedEntryRejectedNotChurned(t *testing.T) {
 	}
 }
 
-// REQ-EVICT-002-AC1, streaming half: a chunked upload with no declared
-// length must be rejected the moment it exceeds the cap, with the same
-// header - a lying or absent Content-Length cannot smuggle an oversized
-// entry into the store.
+// REQ-EVICT-002-AC1, streaming half: a chunked upload with no declared length is rejected the
+// moment it exceeds the cap, with the same header.
 func TestOversizedChunkedEntryRejected(t *testing.T) {
 	h := newTestHandlerWithCap(t, 1024, 1<<20)
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	req, err := http.NewRequest(http.MethodPut, srv.URL+"/chunky", strings.NewReader(strings.Repeat("c", 4096)))
-	if err != nil {
-		t.Fatalf("NewRequest: %v", err)
-	}
+	req := mustReq(t, http.MethodPut, srv.URL+"/chunky", strings.Repeat("c", 4096))
 	req.ContentLength = -1 // force chunked transfer encoding
 	resp := doReq(t, req)
 	if resp.StatusCode != http.StatusRequestEntityTooLarge {
@@ -511,7 +409,7 @@ func TestBodyLimitRejectionCarriesNoRejectHeader(t *testing.T) {
 		t.Fatalf("over-body-limit PUT status = %d, want 413", resp.StatusCode)
 	}
 	if got := resp.Header.Get("X-FSCache-Reject"); got != "" {
-		t.Fatalf("body-limit 413 carries X-FSCache-Reject %q; the two rejections must stay distinguishable", got)
+		t.Fatalf("body-limit 413 carries X-FSCache-Reject %q, want none", got)
 	}
 }
 

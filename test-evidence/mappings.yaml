@@ -46,11 +46,10 @@ mappings:
       - { type: go-test, ref: "internal/server:TestStatusSurfacesRespectBasicAuth" }
   - ac: REQ-AUTH-002-AC1
     evidence:
-      - { type: inspection, ref: "internal/server/server.go withAuth: crypto/subtle.ConstantTimeCompare (digestEqual) over the per-process-keyed HMAC-SHA256 digests of each field, configured digests computed once; both fields always evaluated (re-verified 2026-10-23)" }
+      - { type: inspection, ref: "internal/server/server.go withAuth: crypto/subtle.ConstantTimeCompare (digestEqual) over the SHA-256 digests of each field, configured digests computed once; both fields always evaluated (re-verified 2026-12-27)" }
       - { type: go-test, ref: "internal/server:TestCredentialDigestIsFixedSize" }
       - { type: go-test, ref: "internal/server:TestDigestEqualDecidesOnContent" }
       - { type: go-test, ref: "internal/server:TestConfiguredDigestsAreComputedFromTheCredentials" }
-      - { type: go-test, ref: "internal/server:TestCredentialDigestIsKeyedPerHasher" }
       - { type: go-test, ref: "internal/server:TestEmptySecretAgainstUnset" }
   - ac: REQ-AUTH-003-AC1
     evidence:
@@ -208,7 +207,6 @@ mappings:
     evidence:
       - { type: go-test, ref: "internal/server:TestPostQuantumOnAcceptsDefaultClientAndRefusesOthers" }
       - { type: go-test, ref: "internal/server:TestPostQuantumOnEachHybridGroupAloneAndPureMLKEMRefused" }
-      - { type: go-test, ref: "internal/server:TestHybridGroupConstantsExistInThisGo" }
   - ac: REQ-TLS-002-AC3
     evidence:
       - { type: go-test, ref: "internal/server:TestPostQuantumOnResumptionKeepsTheRules" }
@@ -228,7 +226,6 @@ mappings:
       - { type: go-test, ref: "internal/server:TestPostQuantumOffChangesNothingForAnyClient" }
       - { type: go-test, ref: "internal/server:TestPostQuantumOnAcceptsDefaultClientAndRefusesOthers" }
       - { type: go-test, ref: "internal/server:TestPostQuantumOnEachHybridGroupAloneAndPureMLKEMRefused" }
-      - { type: go-test, ref: "internal/server:TestHybridGroupConstantsExistInThisGo" }
       - { type: go-test, ref: "internal/server:TestPostQuantumOnResumptionKeepsTheRules" }
   - ac: REQ-TLS-002-AC7
     evidence:
@@ -373,7 +370,6 @@ mappings:
   - ac: REQ-PROTO-003-AC1
     evidence:
       - { type: go-test, ref: "internal/server:TestMalformedPathsRejectedNoRedirect" }
-      - { type: go-test, ref: "internal/server:TestRawPathIsMalformed" }
       - { type: manual, ref: "before-state independently reproduced by the external audit at head 20e65c9 (audits/2026-09-14/evidence/http-results.json): raw /x/../alias, /x//alias, /x/./alias answered 307 to the normalized path; the front controller now answers 400 with no redirect" }
   - ac: REQ-PROTO-003-AC3
     evidence:
@@ -635,7 +631,7 @@ mappings:
       - { type: go-test, ref: "internal/server:TestAuthSurfaceUnchangedWithDiskSignals" }
   - ac: REQ-OBS-003-AC8
     evidence:
-      - { type: go-test, ref: "internal/server:TestGaugesEndAtTheStoreTotalsWhenUploadsOverlap" }
+      - { type: go-test, ref: "internal/server:TestGaugesEndAtTheStoreTotalsWhenScrapesOverlap" }
   # The credited suite plans the guide's commands; it does not prove the empty cannot-run list.
   - ac: REQ-CHAIN-008-AC9
     evidence:

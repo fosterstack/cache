@@ -4,17 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"io"
 	"net/http/httptest"
-	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/fosterstack/cache/internal/blobstore"
-	"github.com/fosterstack/cache/internal/cache"
-	"github.com/fosterstack/cache/internal/metadata"
-	"github.com/fosterstack/cache/internal/metrics"
-	"github.com/prometheus/client_golang/prometheus"
+	"github.com/fosterstack/cache/internal/buildinfo"
 )
 
 // readAll drains a response body and fails the test on error.
@@ -49,6 +46,7 @@ func decodeStatus(t *testing.T, base string, auth *Credentials) Status {
 }
 
 func TestStatuszReportsCacheStateAsJSON(t *testing.T) {
+	setGaugesMaxAge(t, 0)
 	h := newTestHandler(t, Credentials{})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
@@ -93,9 +91,7 @@ func TestStatuszReportsCacheStateAsJSON(t *testing.T) {
 	}
 }
 
-// The status page must agree with /metrics, because it claims to show the
-// same counters. Reading them from two places that could drift is exactly
-// the failure this guards.
+// The status page claims to show the same counters as /metrics.
 func TestStatuszAgreesWithMetrics(t *testing.T) {
 	h := newTestHandler(t, Credentials{})
 	srv := httptest.NewServer(h)
@@ -111,16 +107,9 @@ func TestStatuszAgreesWithMetrics(t *testing.T) {
 	resp := doReq(t, mustReq(t, "GET", srv.URL+"/metrics", ""))
 	body := readAll(t, resp.Body)
 
-	for _, tc := range []struct {
-		line string
-		got  float64
-	}{
-		{"fscache_cache_hits_total 2", st.CacheHits},
-		{"fscache_cache_misses_total 1", st.CacheMisses},
-	} {
-		if !strings.Contains(body, tc.line) {
-			t.Errorf("/metrics missing %q", tc.line)
-		}
+	hits, misses := mval(body, "fscache_cache_hits_total"), mval(body, "fscache_cache_misses_total")
+	if hits != "2" || misses != "1" {
+		t.Errorf("/metrics hits/misses = %q/%q, want 2/1", hits, misses)
 	}
 	if st.CacheHits != 2 || st.CacheMisses != 1 {
 		t.Errorf("statusz hits/misses = %v/%v, want 2/1", st.CacheHits, st.CacheMisses)
@@ -145,8 +134,7 @@ func TestStatuszServesHTMLToBrowsers(t *testing.T) {
 			t.Errorf("HTML status page missing %q", want)
 		}
 	}
-	// The page is read-only on purpose (#8b/#8d): no form, no button, no
-	// state-changing method anywhere in it.
+	// The page is read-only: no form, no button, no state-changing method anywhere in it.
 	for _, forbidden := range []string{"<form", "<button", "method=\"post\"", "purge"} {
 		if strings.Contains(strings.ToLower(body), forbidden) {
 			t.Errorf("status page contains %q; it must expose no admin surface", forbidden)
@@ -154,9 +142,6 @@ func TestStatuszServesHTMLToBrowsers(t *testing.T) {
 	}
 }
 
-// The bare root used to return 400 "invalid key" — the cache handler reads
-// the path as the key and an empty key is invalid — so a browser pointed at
-// a perfectly healthy server got an error page.
 func TestRootServesLandingPageNot400(t *testing.T) {
 	h := newTestHandler(t, Credentials{})
 	srv := httptest.NewServer(h)
@@ -168,6 +153,48 @@ func TestRootServesLandingPageNot400(t *testing.T) {
 	}
 	if !strings.Contains(readAll(t, resp.Body), "/statusz") {
 		t.Error("landing page does not link to /statusz")
+	}
+}
+
+func TestLandingPageReadsNoStoreAndNoDisk(t *testing.T) {
+	setGaugesMaxAge(t, 0)
+	cs := &countingStore{}
+	began := time.Now()
+	e := newObsEnv(t, func(c *Config) {
+		cs.Store = c.Cache
+		c.Cache = cs
+		c.PostQuantumOnly = true
+	})
+	cs.totals.Store(0)
+	cs.counts.Store(0)
+	probes, stats := e.disk.probes.Load(), e.disk.statfs.Load()
+	e.advance(60)
+
+	code, page := e.get(t, "/")
+	if code != 200 {
+		t.Fatalf("GET /: status = %d, want 200", code)
+	}
+	if a, b := cs.totals.Load(), cs.counts.Load(); a != 0 || b != 0 {
+		t.Errorf("GET / made %d TotalSize and %d EntryCount calls, want 0 and 0", a, b)
+	}
+	if p, s := e.disk.probes.Load(), e.disk.statfs.Load(); p != probes || s != stats {
+		t.Errorf("GET / sampled the disk: probes %d->%d, statfs %d->%d", probes, p, stats, s)
+	}
+	bi := buildinfo.Read()
+	for _, want := range []string{
+		"<th>Version</th><td>" + template.HTMLEscapeString(bi.Version) + "</td>",
+		"<th>FIPS 140-3</th>", template.HTMLEscapeString(bi.FIPSNote()),
+		"<th>TLS key exchange</th><td>post-quantum key exchange only</td>",
+		`href="/statusz"`, `href="/metrics"`, `href="/healthz"`, `href="https://github.com/fosterstack/cache"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("landing page lacks %q:\n%s", want, page)
+		}
+	}
+	_, rest, _ := strings.Cut(page, "<th>Uptime</th><td>")
+	cell, _, _ := strings.Cut(rest, "</td>")
+	if up, err := time.ParseDuration(cell); err != nil || up > time.Since(began).Round(time.Second) {
+		t.Errorf("landing page uptime = %q, want a duration no longer than this test has run", cell)
 	}
 }
 
@@ -189,10 +216,7 @@ func TestRootLandingDoesNotShadowCacheKeys(t *testing.T) {
 		t.Errorf("GET /realkey returned %q, want the stored bytes", got)
 	}
 
-	// A PUT to the root is a write to a reserved endpoint: 405 with the
-	// read-only Allow set, not a landing page and not a cache entry
-	// (REQ-PROTO-007-AC1). The reserved-path contract is exercised in
-	// full by TestReservedPathsRefuseWritesAndStoreNothing.
+	// REQ-PROTO-007-AC1
 	resp = doReq(t, mustReq(t, "PUT", srv.URL+"/", "x"))
 	if resp.StatusCode != 405 {
 		t.Errorf("PUT /: status = %d, want 405 (reserved endpoint)", resp.StatusCode)
@@ -202,9 +226,7 @@ func TestRootLandingDoesNotShadowCacheKeys(t *testing.T) {
 	}
 }
 
-// #8d: the status surfaces are read-only, so the client credential is an
-// acceptable gate for looking — but they must not be readable without it
-// when auth is on.
+// The status pages are read-only, so the client credential gates them when auth is on.
 func TestStatusSurfacesRespectBasicAuth(t *testing.T) {
 	creds := Credentials{Username: "u", Password: "p"}
 	h := newTestHandler(t, creds)
@@ -247,16 +269,7 @@ func TestMetricsAndHealthzStayOpenWhenAuthEnabled(t *testing.T) {
 // any upload, /metrics and /statusz must agree exactly on store bytes and
 // entries, and both must show the real, non-zero values.
 func TestStatuszAgreesWithMetricsAfterRestart(t *testing.T) {
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
-	c := cache.New(blobs, meta)
-	t.Cleanup(func() { _ = c.Close() })
+	c := newTestCache(t)
 	for _, k := range []string{"alpha", "beta"} {
 		if _, err := c.Put(context.Background(), k, strings.NewReader("payload")); err != nil {
 			t.Fatalf("seed Put %s: %v", k, err)
@@ -264,8 +277,7 @@ func TestStatuszAgreesWithMetricsAfterRestart(t *testing.T) {
 	}
 
 	// "Restart": new registry, new metrics, same on-disk store, no upload.
-	reg := prometheus.NewRegistry()
-	h := New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: metrics.New(reg), Registry: reg, MaxBodyBytes: 1 << 20})
+	h := newTestServer(t, Config{Cache: c, AnonymousLevel: LevelReadWrite, MaxBodyBytes: 1 << 20})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 

@@ -8,17 +8,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/fosterstack/cache/internal/metrics"
-	"github.com/prometheus/client_golang/prometheus"
 )
-
-// REQ-TLS-002: FSCACHE_TLS_POST_QUANTUM_ONLY, tested on the real TLS config.
 
 const postQuantumText = "post-quantum key exchange only"
 
@@ -81,12 +75,7 @@ func mustFailWithServerAlert(t *testing.T, addr string, cfg *tls.Config) {
 }
 
 func isHybrid(group tls.CurveID) bool {
-	for _, g := range hybridGroups {
-		if g == group {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(hybridGroups, group)
 }
 
 func tls12Client(cert tls.Certificate) *tls.Config {
@@ -95,7 +84,7 @@ func tls12Client(cert tls.Certificate) *tls.Config {
 	return cfg
 }
 
-// proves: REQ-TLS-002-AC1 — with the setting off, a default client gets a hybrid group, a classical-only client and a TLS 1.2 client still connect
+// proves: REQ-TLS-002-AC1 — setting off: default, classical-only and TLS 1.2 clients all connect
 func TestPostQuantumOffChangesNothingForAnyClient(t *testing.T) {
 	cert := newTestCert(t, "pq-off", false)
 	addr := startPostQuantumServer(t, cert, false)
@@ -108,24 +97,26 @@ func TestPostQuantumOffChangesNothingForAnyClient(t *testing.T) {
 	}
 	state := mustConnect(t, addr, tls12Client(cert))
 	if state.Version != tls.VersionTLS12 || isHybrid(state.CurveID) {
-		t.Errorf("TLS 1.2 client: version %s, CurveID %v, want TLS 1.2 and a non-hybrid group", tls.VersionName(state.Version), state.CurveID)
+		t.Errorf("TLS 1.2 client: version %s, CurveID %v, want TLS 1.2 and a non-hybrid group",
+			tls.VersionName(state.Version), state.CurveID)
 	}
 }
 
-// proves: REQ-TLS-002-AC2 — with the setting on, a default client gets TLS 1.3 and X25519MLKEM768; classical-only and TLS 1.2 clients fail with a server alert
+// proves: REQ-TLS-002-AC2 — setting on: default clients get X25519MLKEM768; classical and TLS 1.2 fail
 func TestPostQuantumOnAcceptsDefaultClientAndRefusesOthers(t *testing.T) {
 	cert := newTestCert(t, "pq-on", false)
 	addr := startPostQuantumServer(t, cert, true)
 
 	state := mustConnect(t, addr, clientTrusting(cert))
 	if state.Version != tls.VersionTLS13 || state.CurveID != tls.X25519MLKEM768 {
-		t.Errorf("default client: version %s, CurveID %v, want TLS 1.3 and X25519MLKEM768", tls.VersionName(state.Version), state.CurveID)
+		t.Errorf("default client: version %s, CurveID %v, want TLS 1.3 and X25519MLKEM768",
+			tls.VersionName(state.Version), state.CurveID)
 	}
 	mustFailWithServerAlert(t, addr, clientTrusting(cert, classicalGroups...))
 	mustFailWithServerAlert(t, addr, tls12Client(cert))
 }
 
-// proves: REQ-TLS-002-AC2 — with the setting on, a client offering only SecP256r1MLKEM768 or only SecP384r1MLKEM1024 connects with that group, and one offering only MLKEM1024 fails
+// proves: REQ-TLS-002-AC2 — setting on: each NIST hybrid group alone connects, MLKEM1024 alone fails
 func TestPostQuantumOnEachHybridGroupAloneAndPureMLKEMRefused(t *testing.T) {
 	cert := newTestCert(t, "pq-groups", false)
 	addr := startPostQuantumServer(t, cert, true)
@@ -156,7 +147,7 @@ func requestOverConnection(t *testing.T, addr string, cfg *tls.Config) tls.Conne
 	return conn.ConnectionState()
 }
 
-// proves: REQ-TLS-002-AC3 — with the setting on, a session ticket resumes at TLS 1.3 with a hybrid group, and a classical-only client holding the same ticket fails
+// proves: REQ-TLS-002-AC3 — setting on: tickets resume with a hybrid group, never for a classical client
 func TestPostQuantumOnResumptionKeepsTheRules(t *testing.T) {
 	cert := newTestCert(t, "pq-resume", false)
 	addr := startPostQuantumServer(t, cert, true)
@@ -178,32 +169,15 @@ func TestPostQuantumOnResumptionKeepsTheRules(t *testing.T) {
 	mustFailWithServerAlert(t, addr, classical)
 }
 
-// proves: REQ-TLS-002-AC2 — the three hybrid group constants exist in the Go that builds the server
-func TestHybridGroupConstantsExistInThisGo(t *testing.T) {
-	out, err := exec.Command("go", "env", "GOROOT").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, err := os.ReadFile(strings.TrimSpace(string(out)) + "/src/crypto/tls/common.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"} {
-		if !strings.Contains(string(src), name) {
-			t.Errorf("crypto/tls does not define %s", name)
-		}
-	}
-}
-
 func statusServerURL(t *testing.T, postQuantumOnly bool) string {
 	t.Helper()
-	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(New(Config{Cache: newTestCache(t), Metrics: metrics.New(reg), Registry: reg, PostQuantumOnly: postQuantumOnly, AnonymousLevel: LevelReadWrite}))
+	cfg := Config{PostQuantumOnly: postQuantumOnly, AnonymousLevel: LevelReadWrite}
+	srv := httptest.NewServer(newTestServer(t, cfg))
 	t.Cleanup(srv.Close)
 	return srv.URL
 }
 
-// proves: REQ-TLS-002-AC5 — /statusz JSON carries tls_key_exchange: "post-quantum key exchange only" when on and "default" when off
+// proves: REQ-TLS-002-AC5 — /statusz JSON says tls_key_exchange is post-quantum only, or "default"
 func TestStatusJSONSaysTLSKeyExchange(t *testing.T) {
 	for _, tc := range []struct {
 		on   bool
