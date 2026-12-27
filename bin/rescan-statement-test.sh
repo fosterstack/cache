@@ -768,9 +768,9 @@ NET=golang.org/x/net
 EV_A='[{"introduced":"0"},{"fixed":"0.2.0"}]'
 EV_B='[{"introduced":"0"}]'
 EV_C='[{"introduced":"0"},{"last_affected":"0.1.0"}]'
-sec_case() { # number status advisory-json want-verdict want-has want-count want-suppressed want-check-exit
+sec_case() { # number status advisory-json want-verdict want-has want-count want-suppressed want-check-exit [report]
   local rep rc=0 line
-  rep=$(jq -c --argjson a "$3" '.results[0].packages[0].vulnerabilities[0].affected=$a' <<<"$OSV_FIND")
+  rep=$(jq -c --argjson a "$3" '.results[0].packages[0].vulnerabilities[0].affected=$a' <<<"${9:-$OSV_FIND}")
   vexdoc "$D/v/sec.json" "[$(vex_statement CVE-2024-9999 '[]' "$2" "[$PROD_REPO]")]"
   run_with_vex osv-scanner 1 "$rep" "$D/v/sec.json"
   expect "security fix $1: statement" "$4" "$5" "$6" "$7"
@@ -788,6 +788,12 @@ sec_case 5 affected "[$(sec_adv $NET "$EV_B" "$EV_A")]" findings true 1 0 1
 sec_case 6 affected "[$(sec_adv $NET "$EV_B"),$(sec_adv $NET "$EV_A")]" findings true 1 0 1
 sec_case 7 not_affected "[$(sec_adv $NET "$EV_A")]" clean false 0 1 0
 sec_case 8 fixed "[$(sec_adv $NET "$EV_A")]" clean false 0 1 0
+EV_D='[{"introduced":"0"},{"fixed":"1.27.3"}]'
+sec_case 9 affected "[$(sec_adv stdlib "$EV_D")]" findings true 1 0 1 "$(osv_noeco go1.27.2)"
+sec_case 10 affected "[$(sec_adv stdlib "$EV_B" "$EV_D")]" findings true 1 0 1 "$(osv_noeco 1.27.2)"
+sec_case 11 affected "[$(sec_adv stdlib "$EV_B")]" clean false 0 1 0 "$(osv_noeco go1.27.2)"
+sec_case 12 affected "[$(sec_adv stdlib "$EV_D")]" findings true 1 0 1 "$(osv_std go1.27.2)"
+sec_case 13 not_affected "[$(sec_adv stdlib "$EV_D")]" clean false 0 1 0 "$(osv_noeco go1.27.2)"
 
 mf=$D/nr1; : >"$mf"; child "$mf" 1 linux/amd64 1 "$OSV_CLEAN"; child "$mf" 2 linux/arm64 1 "$OSV_FIND"
 assert_stmt "osv: findings exit with nothing readable beside an uncovered finding is an error" osv-scanner "$mf" \

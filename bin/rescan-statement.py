@@ -285,7 +285,7 @@ def err(msg):
 
 
 # --------------------------------------------------------------------------
-# B04d — per-child finding normalization (OS + application).
+# per-child finding normalization (OS + application).
 # --------------------------------------------------------------------------
 
 def _shape_ok(scanner, report):
@@ -375,10 +375,14 @@ def _osv_finding(v, pkg, src, platform):
 
 def _fixed_versions(v, package):
     """The versions the advisory gives as fixes of this package (not commit hashes); None when it gives none."""
-    def key(named):
-        return named.get("name"), str(named.get("ecosystem")).split(":")[0]
+    def purl_type(named):
+        typ = _osv_type(named.get("ecosystem"), named.get("name"))
+        return typ and typ.split(":")[0]
+    name, typ = package.get("name"), purl_type(package)
     fixed = [event["fixed"]
-             for affected in v.get("affected") or [] if key(affected.get("package") or {}) == key(package)
+             for affected in v.get("affected") or []
+             for other in [affected.get("package") or {}]
+             if other.get("name") == name and typ in (None, purl_type(other))
              for span in affected.get("ranges") or [] if span.get("type") != "GIT"
              for event in span.get("events") or [] if "fixed" in event]
     return fixed or None
@@ -411,7 +415,7 @@ def _merge_raw(scanner, valid_reports):
 
 
 # --------------------------------------------------------------------------
-# B04d + B04e — statement assembly and classification.
+# statement assembly and classification.
 # --------------------------------------------------------------------------
 
 # the scanners whose workflow step records each child's package count (the ones scanners.json lists)
@@ -423,8 +427,9 @@ def _read_children(path):
         return [json.loads(line) for line in fh if line.strip()]
 
 
-def _read_report(path):
-    if not path or not os.path.exists(path) or os.path.getsize(path) == 0:
+def _read_json(path):
+    """The parsed file, or None when none is named or it cannot be read as JSON."""
+    if not path:
         return None
     try:
         with open(path) as fh:
@@ -442,10 +447,10 @@ def _harvest(scanner, children):
         code = child.get("exit")   # no exit code (absent or null) is not a clean exit: it never completed
         if platform:
             platforms.append(platform)
-        report = _read_report(child.get("report"))
+        report = _read_json(child.get("report"))
         completed = (isinstance(code, int) and not isinstance(code, bool)
                      and (code in contract["clean"] or code in contract["finding"]))
-        # no findings are taken from a scan the scanner says it could not finish (B04e)
+        # no findings are taken from a scan the scanner says it could not finish
         if not completed or report is None or not _shape_ok(scanner, report):
             incomplete = True
             continue
@@ -495,16 +500,11 @@ def _apply_vex(args, findings):
     return kept, suppressed, used, error
 
 
-def _verdict(scanner, children, incomplete, findings, suppressed):
-    """An incomplete run is "error" also when it found a real CVE, which is still reported (B04e)."""
+def _verdict(incomplete, findings):
+    """An incomplete run is "error" also when it found a real CVE, which is still reported."""
     if incomplete:
         return "error"
-    if findings:
-        return "findings"
-    clean = CONTRACTS[scanner]["clean"]
-    if suppressed or (children and all(c.get("exit") in clean for c in children)):
-        return "clean"
-    return "error"
+    return "findings" if findings else "clean"
 
 
 def _vex_evidence(args, filtered, error, used):
@@ -531,16 +531,6 @@ def _scanner_meta(path):
         return dict(line.rstrip("\n").split("=", 1) for line in fh if "=" in line)
 
 
-def _scope_limitation(path):
-    if not path or not os.path.exists(path):
-        return None
-    try:
-        with open(path) as fh:
-            return json.load(fh)
-    except (json.JSONDecodeError, OSError):
-        return None
-
-
 def cmd_statement(args):
     scanner = args.scanner
     if scanner not in CONTRACTS:
@@ -560,7 +550,7 @@ def cmd_statement(args):
     suppressed, used, vex_error = [], set(), None
     if filtered:
         findings, suppressed, used, vex_error = _apply_vex(args, findings)
-    outcome = _verdict(scanner, children, incomplete or vex_error is not None, findings, suppressed)
+    outcome = _verdict(incomplete or vex_error is not None, findings)
 
     with open(args.raw_out, "w") as fh:
         json.dump(_merge_raw(scanner, reports), fh)
@@ -578,7 +568,7 @@ def cmd_statement(args):
         "scanner_version": meta.get("version", "unknown"),
         "scanner_database": meta.get("db", "unknown"),
         "scanned_platforms": platforms,
-        "coverage_scope_limitation": _scope_limitation(args.scope_file),
+        "coverage_scope_limitation": _read_json(args.scope_file),
         "policy": "block at any severity; the published VEX document is the only exception",
         "verdict": outcome,
         "findings": findings,

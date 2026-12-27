@@ -177,11 +177,9 @@ def _package_key(sid):
 
 
 def superseded(statements, package_key=lambda sub: _package_key(sub.get("@id"))):
-    """{(statement index, product index)} that a LATER statement for the same vulnerability, product and subcomponent set replaces: the latest statement of such a
-    pair is the current one, whatever its status, so a later `affected` retracts an earlier `not_affected`. The vulnerability is the whole alias class (a statement
-    that names CVE and GHSA ids links them for the whole document); the product and the packages are compared by what the readers match on (_product_key,
-    package_key), not by spelling. 'Later' is one total order per pair: by timestamp when EVERY statement of the pair carries a readable one (equal times: document
-    order), else by document order for the whole pair."""
+    """{(statement index, product index)} that a LATER statement replaces: one for the same vulnerability (the whole
+    alias class), product and packages (by package_key). The latest of them stands, whatever its status. 'Later' is by
+    timestamp when every one of them carries a readable one (equal times: document order), else by document order."""
     parent = {}
     def alias_root(x):
         while parent.setdefault(x, x) != x:
