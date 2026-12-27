@@ -110,7 +110,7 @@ class AcceptanceScriptsCheckTheJar(unittest.TestCase):
         os.makedirs(os.path.join(d, "bin"))
         os.makedirs(os.path.join(d, "scratch"))
         shutil.copy(os.path.join(ROOT, script), os.path.join(d, script))
-        shutil.copy(os.path.join(ROOT, "bin/acceptance-common.sh"), os.path.join(d, "bin"))   # the file every acceptance script sources
+        shutil.copy(os.path.join(ROOT, "bin/acceptance-common.sh"), os.path.join(d, "bin"))
         os.makedirs(os.path.join(d, ".github/policy"))
         shutil.copy(JAR_SUM_FILE, os.path.join(d, JAR_SUM_REL))
         if drop_sum:
@@ -141,7 +141,11 @@ class AcceptanceScriptsCheckTheJar(unittest.TestCase):
 
     def run_script(self, script, **kw):
         d, log, shim = self.tree(script, **kw)
-        env = {"PATH": shim + os.pathsep + os.environ.get("PATH", ""), "GITHUB_OUTPUT": os.path.join(d, "out"), "TMPDIR": os.path.join(d, "scratch"), "SCRATCH": os.path.join(d, "scratch")}
+        scratch = os.path.join(d, "scratch")
+        env = {"PATH": shim + os.pathsep + os.environ.get("PATH", ""),
+               "GITHUB_OUTPUT": os.path.join(d, "out"),
+               "TMPDIR": scratch,
+               "SCRATCH": scratch}
         r = subprocess.run(["bash", script], cwd=d, env=env, capture_output=True, text=True, timeout=120)
         return r, (os.path.exists(log) and open(log).read() or "")
 

@@ -32,8 +32,7 @@ get_static_strace() {
   tar -xf "$src.tar.xz" -C "$SCRATCH"
   (cd "$src" && ./configure --disable-mpers LDFLAGS="-static -pthread" >/dev/null && make -j"$(nproc)" >/dev/null) ||
     fail "static strace build failed - failing closed"
-  cp "$src/src/strace" "$TRACE_BIN/strace"
-  chmod 0755 "$TRACE_BIN/strace"
+  install -m 0755 "$src/src/strace" "$TRACE_BIN/strace"
   echo "static tracer ready"
 }
 
