@@ -17,13 +17,9 @@ import (
 
 var bucketName = []byte("entries")
 
-// now and openDB are seams for tests: a clock that can predate the epoch
-// (encode's negative-timestamp check is otherwise unreachable), and an open
-// that succeeds on a database that then rejects writes.
-var (
-	now    = time.Now
-	openDB = bbolt.Open
-)
+// openDB is a seam for tests: an open that succeeds on a database that then
+// rejects writes.
+var openDB = bbolt.Open
 
 // Entry is a snapshot of one key's bookkeeping record.
 type Entry struct {
@@ -62,21 +58,15 @@ func (s *Store) Close() error { return s.db.Close() }
 const recordLen = 16
 
 // record is the fixed-width on-disk value: 8 bytes size, 8 bytes unix nano
-// last-access, both stored as the bit pattern of a non-negative int64.
-// encode/decode bounds-check explicitly rather than trusting the int64/
-// uint64 conversion, so a corrupt or crafted record is rejected instead of
-// silently wrapping into a negative size or a bogus timestamp.
+// last-access. A corrupt size above int64 is rejected rather than wrapped into
+// a negative one.
 func encode(size int64, lastAccess time.Time) ([]byte, error) {
 	if size < 0 {
 		return nil, fmt.Errorf("metadata: negative size %d", size)
 	}
-	nanos := lastAccess.UnixNano()
-	if nanos < 0 {
-		return nil, fmt.Errorf("metadata: negative timestamp %d", nanos)
-	}
 	buf := make([]byte, recordLen)
-	binary.BigEndian.PutUint64(buf[0:8], uint64(size))   // #nosec G115 -- size validated >= 0 above
-	binary.BigEndian.PutUint64(buf[8:16], uint64(nanos)) // #nosec G115 -- nanos validated >= 0 above
+	binary.BigEndian.PutUint64(buf[0:8], uint64(size))
+	binary.BigEndian.PutUint64(buf[8:16], uint64(lastAccess.UnixNano()))
 	return buf, nil
 }
 
@@ -85,37 +75,29 @@ func decode(key string, buf []byte) (Entry, error) {
 		return Entry{}, fmt.Errorf("metadata: corrupt record for key %q: %d bytes, want %d", key, len(buf), recordLen)
 	}
 	rawSize := binary.BigEndian.Uint64(buf[0:8])
-	rawNanos := binary.BigEndian.Uint64(buf[8:16])
-	if rawSize > math.MaxInt64 || rawNanos > math.MaxInt64 {
-		return Entry{}, fmt.Errorf("metadata: corrupt record for key %q: value exceeds int64 range", key)
+	if rawSize > math.MaxInt64 {
+		return Entry{}, fmt.Errorf("metadata: corrupt record for key %q: size exceeds int64 range", key)
 	}
 	return Entry{
 		Key:        key,
-		Size:       int64(rawSize),                // #nosec G115 -- bounds-checked above
-		LastAccess: time.Unix(0, int64(rawNanos)), // #nosec G115 -- bounds-checked above
+		Size:       int64(rawSize),
+		LastAccess: time.Unix(0, int64(binary.BigEndian.Uint64(buf[8:16]))),
 	}, nil
 }
 
-func decodeSize(buf []byte) (int64, error) {
-	if len(buf) != recordLen {
-		return 0, fmt.Errorf("metadata: corrupt record: %d bytes, want %d", len(buf), recordLen)
+func put(b *bbolt.Bucket, key string, size int64) error {
+	val, err := encode(size, time.Now())
+	if err != nil {
+		return err
 	}
-	rawSize := binary.BigEndian.Uint64(buf[0:8])
-	if rawSize > math.MaxInt64 {
-		return 0, fmt.Errorf("metadata: corrupt record: size exceeds int64 range")
-	}
-	return int64(rawSize), nil // #nosec G115 -- bounds-checked above
+	return b.Put([]byte(key), val)
 }
 
 // Record upserts a key's size and sets last-access to now. Call this on
 // every successful Put.
 func (s *Store) Record(key string, size int64) error {
-	val, err := encode(size, now())
-	if err != nil {
-		return err
-	}
 	return s.db.Update(func(tx *bbolt.Tx) error {
-		return tx.Bucket(bucketName).Put([]byte(key), val)
+		return put(tx.Bucket(bucketName), key, size)
 	})
 }
 
@@ -149,15 +131,11 @@ func (s *Store) Touch(key string) error {
 		if existing == nil {
 			return nil
 		}
-		size, err := decodeSize(existing)
+		e, err := decode(key, existing)
 		if err != nil {
 			return err
 		}
-		val, err := encode(size, now())
-		if err != nil {
-			return err
-		}
-		return b.Put([]byte(key), val)
+		return put(b, key, e.Size)
 	})
 }
 
@@ -173,28 +151,25 @@ func (s *Store) TotalSize() (int64, error) {
 	var total int64
 	err := s.db.View(func(tx *bbolt.Tx) error {
 		return tx.Bucket(bucketName).ForEach(func(k, v []byte) error {
-			size, err := decodeSize(v)
+			e, err := decode(string(k), v)
 			if err != nil {
 				return err
 			}
-			total += size
+			total += e.Size
 			return nil
 		})
 	})
 	return total, err
 }
 
-// LeastRecentlyUsed returns up to n entries with the oldest last-access
-// time, oldest first — candidates for eviction.
-func (s *Store) LeastRecentlyUsed(n int) ([]Entry, error) {
+// LeastRecentlyUsed returns every entry, oldest last access first: the
+// candidates for eviction.
+func (s *Store) LeastRecentlyUsed() ([]Entry, error) {
 	all, err := s.All()
 	if err != nil {
 		return nil, err
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].LastAccess.Before(all[j].LastAccess) })
-	if n < len(all) {
-		all = all[:n]
-	}
 	return all, nil
 }
 

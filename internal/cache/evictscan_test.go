@@ -17,9 +17,9 @@ type lruCounter struct {
 	calls atomic.Int64
 }
 
-func (l *lruCounter) LeastRecentlyUsed(n int) ([]metadata.Entry, error) {
+func (l *lruCounter) LeastRecentlyUsed() ([]metadata.Entry, error) {
 	l.calls.Add(1)
-	return l.metaStore.LeastRecentlyUsed(n)
+	return l.metaStore.LeastRecentlyUsed()
 }
 
 // fillOrdered puts n one-byte entries k000.. in order, uncapped, so their

@@ -25,7 +25,7 @@ func putRaw(t *testing.T, s *Store, val []byte) {
 }
 
 // corruptRecord returns a full-width record whose size field exceeds
-// math.MaxInt64, which decode and decodeSize must reject.
+// math.MaxInt64, which decode must reject.
 func corruptRecord() []byte {
 	buf := make([]byte, 16)
 	binary.BigEndian.PutUint64(buf[0:8], math.MaxUint64)
@@ -90,12 +90,6 @@ func TestEncodeRejectsNegativeSize(t *testing.T) {
 	}
 }
 
-func TestEncodeRejectsPreEpochTimestamp(t *testing.T) {
-	if _, err := encode(1, time.Unix(0, -1)); err == nil {
-		t.Fatal("encode with pre-epoch timestamp: want error, got nil")
-	}
-}
-
 func TestEncodeDecodeRoundTrip(t *testing.T) {
 	when := time.Unix(0, 1_700_000_000_123_456_789)
 	buf, err := encode(42, when)
@@ -120,18 +114,18 @@ func TestDecodeRejectsOutOfRangeSize(t *testing.T) {
 	}
 }
 
-func TestDecodeRejectsOutOfRangeTimestamp(t *testing.T) {
-	buf := make([]byte, 16)
-	binary.BigEndian.PutUint64(buf[0:8], 1)
-	binary.BigEndian.PutUint64(buf[8:16], math.MaxUint64)
-	if _, err := decode("k", buf); err == nil {
-		t.Fatal("decode with out-of-range timestamp: want error, got nil")
+func TestTimestampRangeIsNotChecked(t *testing.T) {
+	beforeEpoch, err := encode(1, time.Unix(0, -1))
+	if err != nil {
+		t.Fatalf("encode with a time before 1970: %v", err)
 	}
-}
-
-func TestDecodeSizeRejectsOutOfRangeSize(t *testing.T) {
-	if _, err := decodeSize(corruptRecord()); err == nil {
-		t.Fatal("decodeSize with out-of-range size: want error, got nil")
+	aboveInt64 := make([]byte, 16)
+	binary.BigEndian.PutUint64(aboveInt64[0:8], 1)
+	binary.BigEndian.PutUint64(aboveInt64[8:16], math.MaxUint64)
+	for name, buf := range map[string][]byte{"before 1970": beforeEpoch, "above int64": aboveInt64} {
+		if e, err := decode("k", buf); err != nil || e.Size != 1 {
+			t.Errorf("decode of a timestamp %s = %+v, %v; want size 1 and no error", name, e, err)
+		}
 	}
 }
 
@@ -157,21 +151,6 @@ func TestTouchSurfacesCorruptRecord(t *testing.T) {
 	}
 }
 
-func TestTouchSurfacesEncodeFailure(t *testing.T) {
-	s := newTestStore(t)
-	mustRecord(t, s, "a", 1)
-
-	// A clock that predates the Unix epoch makes encode reject the new
-	// timestamp inside Touch.
-	orig := now
-	now = func() time.Time { return time.Unix(0, -1) }
-	t.Cleanup(func() { now = orig })
-
-	if err := s.Touch("a"); err == nil {
-		t.Fatal("Touch with pre-epoch clock: want error, got nil")
-	}
-}
-
 func TestTotalSizeEmpty(t *testing.T) {
 	s := newTestStore(t)
 	total, err := s.TotalSize()
@@ -194,7 +173,7 @@ func TestTotalSizeSurfacesCorruptRecord(t *testing.T) {
 
 func TestLeastRecentlyUsedEmpty(t *testing.T) {
 	s := newTestStore(t)
-	lru, err := s.LeastRecentlyUsed(5)
+	lru, err := s.LeastRecentlyUsed()
 	if err != nil {
 		t.Fatalf("LeastRecentlyUsed: %v", err)
 	}
@@ -207,7 +186,7 @@ func TestLeastRecentlyUsedSurfacesCorruptRecord(t *testing.T) {
 	s := newTestStore(t)
 	mustRecord(t, s, "good", 10)
 	putRaw(t, s, corruptRecord())
-	if _, err := s.LeastRecentlyUsed(5); err == nil {
+	if _, err := s.LeastRecentlyUsed(); err == nil {
 		t.Fatal("LeastRecentlyUsed with corrupt record: want error, got nil")
 	}
 }

@@ -10,7 +10,6 @@ package cache
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"io"
 	"log/slog"
@@ -21,7 +20,6 @@ import (
 	"time"
 
 	"github.com/fosterstack/cache/internal/metadata"
-	"go.etcd.io/bbolt"
 )
 
 // captureLogger returns a logger whose output the test can assert on —
@@ -58,6 +56,7 @@ type faultMeta struct {
 	recordErr error
 	deleteErr error
 	closeErr  error
+	lruErr    error
 }
 
 func (f *faultMeta) Record(key string, size int64) error {
@@ -79,6 +78,13 @@ func (f *faultMeta) Close() error {
 		return f.closeErr
 	}
 	return f.metaStore.Close()
+}
+
+func (f *faultMeta) LeastRecentlyUsed() ([]metadata.Entry, error) {
+	if f.lruErr != nil {
+		return nil, f.lruErr
+	}
+	return f.metaStore.LeastRecentlyUsed()
 }
 
 // WithLogger must route the cache's diagnostics to the supplied logger,
@@ -399,8 +405,8 @@ type keyFirst struct {
 	key string
 }
 
-func (k keyFirst) LeastRecentlyUsed(n int) ([]metadata.Entry, error) {
-	entries, err := k.metaStore.LeastRecentlyUsed(n)
+func (k keyFirst) LeastRecentlyUsed() ([]metadata.Entry, error) {
+	entries, err := k.metaStore.LeastRecentlyUsed()
 	for i, e := range entries {
 		if e.Key == k.key {
 			entries[0], entries[i] = entries[i], entries[0]
@@ -425,38 +431,14 @@ func TestPutNeverEvictsTheEntryItJustStored(t *testing.T) {
 }
 
 // A failed LRU-candidate lookup must abort the eviction pass with a log.
-// The injection is a genuinely corrupt metadata record: its size field
-// decodes (so TotalSize succeeds and eviction starts) but its timestamp
-// is out of int64 range (so LeastRecentlyUsed's full decode fails).
 func TestEvictToFitLogsLRULookupFailure(t *testing.T) {
-	metaPath := filepath.Join(t.TempDir(), "meta.db")
-	db, err := bbolt.Open(metaPath, 0o600, nil)
-	if err != nil {
-		t.Fatalf("bbolt.Open: %v", err)
-	}
-	err = db.Update(func(tx *bbolt.Tx) error {
-		b, err := tx.CreateBucketIfNotExists([]byte("entries"))
-		if err != nil {
-			return err
-		}
-		val := make([]byte, 16)
-		binary.BigEndian.PutUint64(val[0:8], 10)          // valid size: TotalSize works
-		binary.BigEndian.PutUint64(val[8:16], ^uint64(0)) // timestamp > MaxInt64: decode fails
-		return b.Put([]byte("corrupt/key"), val)
-	})
-	if err != nil {
-		t.Fatalf("seed corrupt record: %v", err)
-	}
-	if err := db.Close(); err != nil {
-		t.Fatalf("bbolt Close: %v", err)
-	}
-
-	blobs, meta := openTestStores(t, t.TempDir(), metaPath)
 	logger, buf := captureLogger()
-	c := New(blobs, meta, WithMaxBytes(5), WithLogger(logger))
-	defer func() { _ = c.Close() }()
+	c := newTestCache(t, WithLogger(logger))
+	put(t, c, "a", "0123456789")
+	c.maxBytes = 5
+	c.meta = &faultMeta{metaStore: c.meta, lruErr: errors.New("lookup failed")} // the injection
 
-	c.evictToFit("") // total 10 > cap 5, then LRU decode fails
+	c.evictToFit("")
 	if !strings.Contains(buf.String(), "LRU lookup failed") {
 		t.Errorf("expected the LRU lookup failure to be logged; log output:\n%s", buf.String())
 	}
