@@ -1274,7 +1274,7 @@ func TestServeTakesTheFirstSampleBeforeReady(t *testing.T) {
 	}
 	openEnv(t)
 	dir := t.TempDir()
-	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Join(dir, "blobs", "+tmp"), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Chmod(filepath.Join(dir, "blobs"), 0o500); err != nil {

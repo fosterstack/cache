@@ -12,11 +12,7 @@ import (
 	"go.etcd.io/bbolt"
 )
 
-// putRaw writes raw bytes directly into the entries bucket, bypassing encode,
-// to simulate an on-disk corrupt record.
-// putRaw injects raw bytes under a fixed key so decode-path tests can
-// surface a malformed record. The key is constant on purpose - callers
-// only need one corrupt entry present.
+// putRaw writes raw bytes under the fixed key "bad", bypassing encode.
 func putRaw(t *testing.T, s *Store, val []byte) {
 	t.Helper()
 	const key = "bad"
@@ -256,7 +252,7 @@ func TestAllSurfacesCorruptRecord(t *testing.T) {
 	}
 }
 
-// REQ-STORE-001-AC2: Lookup reads one record, so eviction can revalidate the entry it selected after taking the key's lock.
+// REQ-STORE-001-AC2: Lookup reads one record, so eviction can revalidate its selection under the key's lock.
 func TestLookupFoundMissingAndCorrupt(t *testing.T) {
 	s := newTestStore(t)
 	if err := s.Record("k", 42); err != nil {

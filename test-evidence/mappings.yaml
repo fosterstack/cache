@@ -388,11 +388,11 @@ mappings:
       - { type: go-test, ref: "internal/blobstore:TestWalkKeepsTmpLeafKeysAndReportsOnlyTempDirFiles" }
       - { type: go-test, ref: "internal/blobstore:TestWalkLeavesEarlierVersionShardFilesAlone" }
       - { type: go-test, ref: "internal/blobstore:TestInterruptedWriteLeavesNoKeyVisible" }
+      - { type: go-test, ref: "internal/blobstore:TestTemporaryFileNameIsRandomText" }
       - { type: go-test, ref: "internal/blobstore:TestRelPathUnchangedForOtherKeys" }
       - { type: go-test, ref: "internal/cache:TestReconcileKeepsTmpLeafKeys" }
       - { type: go-test, ref: "internal/server:TestTmpLeafKeysOverHTTP" }
       - { type: go-test, ref: "cmd/fscache:TestServeUncleanStartKeepsTmpLeafKeys" }
-      - { type: go-test, ref: "internal/blobstore:TestWalkVisitsKeysInCaseFoldedShardDirs" }
       - { type: go-test, ref: "internal/blobstore:TestWalkVisitsAFileItsKeysPathOpens" }
       - { type: go-test, ref: "internal/blobstore:TestWalkSkipsACopyAwayFromItsKeysPath" }
   - ac: REQ-PROTO-003-AC5
@@ -402,7 +402,7 @@ mappings:
       - { type: go-test, ref: "internal/blobstore:TestSymlinkAtAKeysPathIsNotFound" }
       - { type: go-test, ref: "internal/blobstore:TestFifoAtAKeysPathIsNotFoundAndDoesNotBlock" }
       - { type: go-test, ref: "internal/blobstore:TestGetWhenTheBlobVanishesBeforeItIsOpened" }
-      - { type: go-test, ref: "internal/blobstore:TestGetWhenTheOpenedFileIsNotTheCheckedOne" }
+      - { type: go-test, ref: "internal/blobstore:TestGetWhenTheOpenedFileIsNotRegular" }
       - { type: go-test, ref: "internal/blobstore:TestGetSurfacesAnOpenFailureOfARegularFile" }
       - { type: go-test, ref: "internal/server:TestNeverStoredKeyOnADirectoryPathIs404" }
       - { type: go-test, ref: "internal/blobstore:TestWalkSkipsAKeyWhosePathIsASymlink" }

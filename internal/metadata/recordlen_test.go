@@ -2,10 +2,9 @@ package metadata
 
 import "testing"
 
-// Metadata record length (rc-1 review): the on-disk value is exactly 16 bytes.
-// A value of any other length is corruption and is rejected with the existing
-// corrupt-record error, never indexed past its end (a panic inside a bbolt
-// View would crash the server on every start).
+// The on-disk record is exactly 16 bytes. Any other length is rejected, never
+// indexed past its end: a panic inside a bbolt View would crash the server on
+// every start.
 
 var badLengths = map[string][]byte{
 	"nil":         nil,

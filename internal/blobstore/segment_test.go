@@ -1,26 +1,29 @@
 package blobstore
 
 import (
-	"regexp"
 	"strings"
 	"testing"
 )
 
-// segmentOracle is the grammar of a safe path segment as it was first written
-// (a regular expression). TestSegmentOK holds the hand-written check to it.
-var segmentOracle = regexp.MustCompile(`^[A-Za-z0-9._-]{1,255}$`)
+const segmentChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-"
 
 func TestSegmentOK(t *testing.T) {
-	cases := []string{"", "a", "..", ".", "a-b_c.D9", "+tmp", "a b", "a/b", "a\n", "\na", "a\x00", "é", "日本", "aéb"}
-	for b := 0; b < 256; b++ {
-		cases = append(cases, string([]byte{byte(b)}), "a"+string([]byte{byte(b)}), string([]byte{byte(b)})+"a")
+	cases := map[string]bool{
+		"": false, "a": true, ".": true, "..": true, "a-b_c.D9": true, "+tmp": false,
+		"a b": false, "a/b": false, "a\n": false, "\na": false, "a\x00": false,
+		"é": false, "日本": false, "aéb": false,
+		strings.Repeat("a", 254): true, strings.Repeat("a", 255): true,
+		strings.Repeat("a", 256): false, strings.Repeat("a", 257): false,
+		strings.Repeat("a", 253) + "\n": false, strings.Repeat("a", 254) + "\n": false,
 	}
-	for _, n := range []int{254, 255, 256, 257} {
-		cases = append(cases, strings.Repeat("a", n), strings.Repeat("a", n-1)+"\n")
+	for b := range 256 {
+		one := string([]byte{byte(b)})
+		allowed := strings.IndexByte(segmentChars, byte(b)) >= 0
+		cases[one], cases["a"+one], cases[one+"a"] = allowed, allowed, allowed
 	}
-	for _, c := range cases {
-		if got, want := segmentOK(c), segmentOracle.MatchString(c); got != want {
-			t.Errorf("segmentOK(%q) = %v, the grammar says %v", c, got, want)
+	for seg, want := range cases {
+		if got := segmentOK(seg); got != want {
+			t.Errorf("segmentOK(%q) = %v, want %v", seg, got, want)
 		}
 	}
 }
