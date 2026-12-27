@@ -278,9 +278,6 @@ func markerPresent(path string) (bool, error) {
 }
 
 func writeMarker(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
-		return err
-	}
 	return os.WriteFile(path, []byte("removed on clean shutdown; presence at startup triggers reconciliation\n"), 0o600)
 }
 
@@ -426,8 +423,8 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 	})
 }
 
-// The marker (REQ-STORE-005) is handled only after the index is open: opening it takes
-// the lock that keeps a second process off the stores.
+// The marker (REQ-STORE-005) is written and removed only while the index is open: opening it
+// takes the lock that keeps a second process off the stores, so a new one writes its own after.
 func withStores(cfg config, log *slog.Logger, m *metrics.Metrics, use func(*cache.Cache) error) error {
 	blobs, err := blobstore.New(filepath.Join(cfg.dataDir, "blobs"))
 	if err != nil {
@@ -458,16 +455,20 @@ func withStores(cfg config, log *slog.Logger, m *metrics.Metrics, use func(*cach
 	// record (REQ-STORE-005-AC5).
 	keepMarker := true
 	defer func() {
+		if !keepMarker {
+			if err := clearMarkerFn(marker); err != nil {
+				log.Error("fscache: shutdown marker not cleared; next start will reconcile", "error", err)
+			}
+		}
 		if err := cacheClose(c); err != nil {
 			log.Error("fscache: store close failed; unclean marker kept", "error", err)
+			if err := writeMarker(marker); err != nil {
+				log.Error("fscache: unclean marker not written again", "error", err)
+			}
 			return
 		}
 		if keepMarker {
 			log.Warn("fscache: unclean marker kept, next start reconciles")
-			return
-		}
-		if err := clearMarkerFn(marker); err != nil {
-			log.Error("fscache: shutdown marker not cleared; next start will reconcile", "error", err)
 		}
 	}()
 

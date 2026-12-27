@@ -191,18 +191,29 @@ func TestServeGracefulShutdown(t *testing.T) {
 	}
 }
 
-// A marker present at startup triggers reconciliation before serving.
-func TestServeReconcilesOnUncleanMarker(t *testing.T) {
+func TestServeShutdownLeavesTheNextProcessMarker(t *testing.T) {
 	openEnv(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
-	if err := writeMarker(uncleanMarkerPath(dir)); err != nil {
-		t.Fatalf("seed marker: %v", err)
+	orig := cacheClose
+	var released bool
+	cacheClose = func(c *cache.Cache) error {
+		if err := orig(c); err != nil {
+			return err
+		}
+		released = true
+		return writeMarker(uncleanMarkerPath(dir))
 	}
+	defer func() { cacheClose = orig }()
+
 	if err := serveOnce(t, quietLogger(), nil); err != nil {
-		t.Fatalf("serve with reconcile returned %v", err)
+		t.Fatalf("serve returned %v, want nil on graceful shutdown", err)
 	}
+	if !released {
+		t.Fatal("serve never closed the stores")
+	}
+	checkMarker(t, dir, true, "after the old server returned: it removed the new process's marker")
 }
 
 func TestServeOverlappingStartKeepsMarker(t *testing.T) {
@@ -317,17 +328,6 @@ func TestMarkerPresentStatError(t *testing.T) {
 	_, err := markerPresent(filepath.Join(notDir, "marker"))
 	if err == nil {
 		t.Fatal("markerPresent returned nil error for a non-directory parent")
-	}
-}
-
-func TestWriteMarkerMkdirError(t *testing.T) {
-	dir := t.TempDir()
-	notDir := filepath.Join(dir, "afile")
-	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
-		t.Fatalf("write: %v", err)
-	}
-	if err := writeMarker(filepath.Join(notDir, "sub", "marker")); err == nil {
-		t.Fatal("writeMarker returned nil for an impossible directory")
 	}
 }
 
@@ -521,6 +521,37 @@ func TestServeCloseErrorKeepsMarker(t *testing.T) {
 	}
 	if present, _ := markerPresent(uncleanMarkerPath(dir)); !present {
 		t.Error("marker was cleared despite a Close failure")
+	}
+}
+
+func TestServeCloseErrorWithMarkerNotWrittenAgainIsLogged(t *testing.T) {
+	openEnv(t)
+	dir := t.TempDir()
+	t.Setenv("FSCACHE_DATA_DIR", dir)
+	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
+	orig := cacheClose
+	cacheClose = func(c *cache.Cache) error {
+		if err := orig(c); err != nil {
+			return err
+		}
+		if err := os.Mkdir(uncleanMarkerPath(dir), 0o750); err != nil {
+			return err
+		}
+		return errTestClose
+	}
+	defer func() { cacheClose = orig }()
+
+	var logs syncBuffer
+	if err := serveOnce(t, slog.New(slog.NewJSONHandler(&logs, nil)), nil); err != nil {
+		t.Fatalf("serve returned %v; the Close error is logged, not returned", err)
+	}
+	closed := recordsWithMsg(t, logs.String(), "fscache: store close failed; unclean marker kept")
+	if len(closed) != 1 || closed[0].Error != errTestClose.Error() {
+		t.Errorf("close failure records = %+v, want one carrying %q", closed, errTestClose)
+	}
+	rewrite := recordsWithMsg(t, logs.String(), "fscache: unclean marker not written again")
+	if len(rewrite) != 1 || !strings.Contains(rewrite[0].Error, uncleanMarkerPath(dir)) {
+		t.Errorf("marker write records = %+v, want one naming the marker", rewrite)
 	}
 }
 

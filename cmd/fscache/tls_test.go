@@ -21,6 +21,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -802,44 +803,31 @@ func TestTLSFileSizeCap(t *testing.T) {
 // proves: REQ-TLS-001-AC3, REQ-TLS-001-AC4 — the refusal is fixed wording with names
 // and paths only, no parser error text
 func TestTLSRefusalTextIsFixed(t *testing.T) {
-	dir := t.TempDir()
-	a := writePair(t, dir, "fixed-a", "MARKER-FIXA-6c6c6c")
-	b := writePair(t, dir, "fixed-b", "MARKER-FIXB-7d7d7d")
-	badKey := filepath.Join(dir, "malformed.key")
-	keyBlock := &pem.Block{Type: "PRIVATE KEY", Bytes: []byte{0x30, 0x03, 0x02, 0x01, 0x00}}
-	if err := os.WriteFile(badKey, pem.EncodeToMemory(keyBlock), 0o600); err != nil {
-		t.Fatal(err)
+	unusable := []string{
+		"certificate and key from different pairs",
+		"certificate file is not PEM",
+		"key file is not PEM",
+		"certificate file holds a key, not a certificate",
+		"key file holds a certificate, not a key",
+		"certificate block does not parse",
+		"key block does not parse",
 	}
-	notPEM := filepath.Join(dir, "not-pem.txt")
-	if err := os.WriteFile(notPEM, []byte("this is not PEM\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	badCert := filepath.Join(dir, "malformed.crt")
-	badBlock := &pem.Block{Type: "CERTIFICATE", Bytes: []byte{0x30, 0x03, 0x02, 0x01, 0x00}}
-	if err := os.WriteFile(badCert, pem.EncodeToMemory(badBlock), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct{ name, cert, key string }{
-		{"mismatched pair", a.certPath, b.keyPath},
-		{"certificate file is not PEM", notPEM, a.keyPath},
-		{"key file is not PEM", a.certPath, notPEM},
-		{"no certificate block", a.keyPath, a.keyPath},
-		{"no key block", a.certPath, a.certPath},
-		{"malformed certificate", badCert, a.keyPath},
-		{"malformed key", a.certPath, badKey},
-	} {
+	ran := 0
+	for _, c := range badPairCases(t) {
+		if !slices.Contains(unusable, c.name) {
+			continue
+		}
+		ran++
 		t.Run(c.name, func(t *testing.T) {
-			openEnv(t)
-			t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
-			t.Setenv("FSCACHE_ADDR", freePort(t))
-			t.Setenv("FSCACHE_TLS_CERT", c.cert)
-			t.Setenv("FSCACHE_TLS_KEY", c.key)
-			want := fmt.Sprintf(notUsablePair, c.cert, c.key)
-			err := serve(context.Background(), quietLogger(), nil)
-			if err == nil || err.Error() != want {
-				t.Fatalf("startup error = %v\nwant exactly  %s", err, want)
+			cert, key := c.env["FSCACHE_TLS_CERT"], c.env["FSCACHE_TLS_KEY"]
+			want := fmt.Sprintf(notUsablePair, cert, key)
+			if _, err := loadKeyPair(cert, key); err == nil || err.Error() != want {
+				t.Fatalf("error = %v\nwant exactly  %s", err, want)
 			}
 		})
+	}
+	if ran != len(unusable) {
+		t.Fatalf("badPairCases holds %d of the %d unusable pairs named here", ran, len(unusable))
 	}
 }
 

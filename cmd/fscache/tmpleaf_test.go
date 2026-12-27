@@ -4,7 +4,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/fosterstack/cache/internal/blobstore"
@@ -19,29 +18,7 @@ func TestServeUncleanStartKeepsTmpLeafKeys(t *testing.T) {
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	blobDir := filepath.Join(dir, "blobs")
 	keys := []string{".tmp-x", "a/b/.tmp-y", ".tmp-0123456789abcdef0123456789abcdef"}
-
-	seed, err := blobstore.New(blobDir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, k := range keys {
-		if _, err := seed.Put(k, strings.NewReader("body:"+k)); err != nil {
-			t.Fatalf("seed %s: %v", k, err)
-		}
-	}
-	if err := seed.Close(); err != nil {
-		t.Fatal(err)
-	}
-	stray := filepath.Join(blobDir, "+tmp", ".tmp-cafecafecafecafecafecafecafecafe")
-	if err := os.MkdirAll(filepath.Dir(stray), 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(stray, []byte("interrupted"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := writeMarker(uncleanMarkerPath(dir)); err != nil { // the process before did not exit cleanly
-		t.Fatalf("seed marker: %v", err)
-	}
+	stray := seedCrashedStore(t, dir, keys)
 
 	if err := serveOnce(t, quietLogger(), nil); err != nil {
 		t.Fatalf("serve with reconcile returned %v", err)
@@ -63,7 +40,7 @@ func TestServeUncleanStartKeepsTmpLeafKeys(t *testing.T) {
 		}
 		b, _ := io.ReadAll(rc)
 		_ = rc.Close()
-		if string(b) != "body:"+k {
+		if string(b) != "bytes of "+k {
 			t.Errorf("Get %s = %q", k, b)
 		}
 	}
