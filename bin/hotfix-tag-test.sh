@@ -837,7 +837,8 @@ hf_repo() {
 }
 hf() {
   rc=0
-  ( cd "$R/clone" && PATH="${1:+$1:}$PATH" bash "$work/tools/create-hotfix.sh" x "$R/wt" ) > "$R/out" 2> "$R/err" || rc=$?
+  ( cd "$R/clone" && PATH="${1:+$1:}$PATH" bash "$work/tools/create-hotfix.sh" x "$R/wt" ) \
+    > "$R/out" 2> "$R/err" || rc=$?
 }
 hf_makes() {
   if [ "$rc" = 0 ] && [ "$(cat "$R/wt/VERSION")" = "$2" ] && [ "$(cat "$R/out")" = "$R/wt"$'\n'"$2" ]

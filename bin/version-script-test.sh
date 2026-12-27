@@ -161,7 +161,9 @@ nextpatch() {
     [ ! -s "$work/out" ] || echo "$1: wrote to stdout"
   }
   is 1.2.4
-  for r in v1.2.9 v1.2.10 v1.2.2 v1.2.30-rc1 v1.3.40 v11.2.50; do git -C "$work/next" push -q origin "HEAD:refs/tags/$r"; done
+  for r in v1.2.9 v1.2.10 v1.2.2 v1.2.30-rc1 v1.3.40 v11.2.50; do
+    git -C "$work/next" push -q origin "HEAD:refs/tags/$r"
+  done
   is 1.2.11
   printf '1.2.20\n' > "$work/next/VERSION"; is 1.2.21
   for v in '' '1.2.3' '1.2.3\n\n' 'v1.2.3\n' '1.2\n' '01.2.3\n'; do
