@@ -50,9 +50,10 @@ passfam() {
 # every ALLOW_PATTERNS entry is anchored at both ends (parsed from the script itself)
 # the awk tests each entry: it accepts '^a\.sh$' and prints UNANCHORED for 'a\.sh$' (no ^)
 anch="$(awk '/^ALLOW_PATTERNS=\(/{f=1;next} f&&/^\)/{f=0} f&&/^ *\x27/{n++; if ($0 !~ /^ *\x27\^/ || $0 !~ /\$\x27( '\
-'+#.*)?$/) print "UNANCHORED: " $0} END{print "count=" n}' bin/check-file-allowlist.sh)"
-case "$anch" in *UNANCHORED*) gf "every pattern is anchored with ^ and \$" "$anch";; *) gp \
+'+#.*)?$/) print "UNANCHORED: " $0} END{print "count=" n+0}' bin/check-file-allowlist.sh)"
+case "$anch" in *UNANCHORED*|count=0) gf "every pattern is anchored with ^ and \$" "$anch";; *) gp \
     "every allowlist pattern starts with ^ and ends with \$ ($anch)";; esac
+ALLOWLIST_NUL=1 judge pass "every tracked file of this repository is admitted" < <(git ls-files -z)
 # Scanner ignore files are blocked on every branch (the published OpenVEX is the only exception).
 run fail ".snyk is blocked"            ".snyk"
 run fail "osv-scanner.toml is blocked" "osv-scanner.toml"
@@ -508,8 +509,15 @@ runeach fail "REQ-REL-009: near-miss siblings of the patch notes script refused"
 passfam "v0.4: the release tag, candidate and merge scripts and their tests" \
   "bin/release-tag-verify.sh" "bin/release-candidate-compare.sh" "bin/release-merge.sh" "bin/release-merge-hotfix.sh" \
   "bin/release-tag-verify-test.sh" "bin/release-candidate-compare-test.sh" \
-  "bin/release-merge-test.sh" "bin/release-merge-hotfix-test.sh" "bin/release-tag-test.sh" \
+  "bin/release-merge-test.sh" "bin/release-merge-hotfix-test.sh" \
   "bin/release-verify-test-lib.sh"
+runeach fail "v0.4: the removed tag test is no longer admitted" "bin/release-tag-test.sh"
+passfam "the hotfix tag test, the promote planner and the build and version scripts" \
+  "bin/hotfix-tag-test.sh" "bin/promote-plan.sh" ".github/scripts/build.sh" ".github/scripts/version.sh"
+runeach fail "their neighbours are refused" \
+  "bin/hotfix-tag.sh" "bin/hotfix-test.sh" "bin/promote-plan-test.sh" "bin/promote-plan.py" "bin/promote.sh" \
+  ".github/scripts/build-test.sh" ".github/scripts/build.py" ".github/scripts/version-test.sh" \
+  ".github/scripts/versions.sh" "bin/build.sh" "bin/version.sh" ".github/build.sh"
 passfam "v0.4: the VERSION file at the repo root" "VERSION"
 # .gitattributes is deleted from the repository (VERSION merges in the merge script) and must not come back
 runeach fail "v0.4: .gitattributes is not admitted" ".gitattributes"
