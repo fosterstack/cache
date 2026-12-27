@@ -143,8 +143,13 @@ func TestPutStagesItsTemporaryFileInTheTempDir(t *testing.T) {
 	if _, err := s.Put("a/b/.tmp-y", r); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
-	if len(r.tempSeen) != 1 || !strings.HasPrefix(r.tempSeen[0], ".tmp-") {
-		t.Errorf("temporary directory during the write = %v, want one .tmp- file", r.tempSeen)
+	if len(r.tempSeen) != 1 {
+		t.Fatalf("temporary directory during the write = %v, want one file", r.tempSeen)
+	}
+	const base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
+	text, found := strings.CutPrefix(r.tempSeen[0], ".tmp-")
+	if !found || len(text) < 26 || strings.Trim(text, base32Alphabet) != "" {
+		t.Errorf("temporary file name = %q, want .tmp- and at least 26 base32 characters", r.tempSeen[0])
 	}
 	if len(r.shardSaw) != 0 {
 		t.Errorf("shard directory during the write = %v, want empty", r.shardSaw)
@@ -157,22 +162,6 @@ func TestPutStagesItsTemporaryFileInTheTempDir(t *testing.T) {
 	}
 	if _, err := s.root.Stat("a/b/.t/.tmp-y"); err != nil {
 		t.Errorf("blob not at its path: %v", err)
-	}
-}
-
-func TestTemporaryFileNameIsRandomText(t *testing.T) {
-	const base32Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567"
-	s := newTestStore(t)
-	r := &stagingReader{t: t, s: s, shardDir: "ab", payload: []byte("payload")}
-	if _, err := s.Put("abc", r); err != nil {
-		t.Fatalf("Put: %v", err)
-	}
-	if len(r.tempSeen) != 1 {
-		t.Fatalf("temporary directory during the write = %v, want one file", r.tempSeen)
-	}
-	text, found := strings.CutPrefix(r.tempSeen[0], ".tmp-")
-	if !found || len(text) < 26 || strings.Trim(text, base32Alphabet) != "" {
-		t.Errorf("temporary file name = %q, want .tmp- and at least 26 base32 characters", r.tempSeen[0])
 	}
 }
 
@@ -192,8 +181,8 @@ func TestTempDirHasTheStoreDirectoryMode(t *testing.T) {
 	}
 }
 
-// REQ-PROTO-003-AC4: a write whose temporary directory cannot be created
-// fails and stores nothing.
+// REQ-PROTO-003-AC4: a write with a file where the temporary directory
+// belongs fails and stores nothing.
 func TestPutFailsWhenTempDirIsAFile(t *testing.T) {
 	s := newTestStore(t)
 	tempDir := filepath.Join(s.root.Name(), storeTempDir)
@@ -204,8 +193,8 @@ func TestPutFailsWhenTempDirIsAFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err := s.Put("abc", strings.NewReader("payload"))
-	if err == nil || !strings.Contains(err.Error(), "create temp dir") {
-		t.Fatalf("Put with a file at the temporary directory: err = %v, want create temp dir failure", err)
+	if err == nil || !strings.Contains(err.Error(), "create temp file") {
+		t.Fatalf("Put with a file at the temporary directory: err = %v, want create temp file failure", err)
 	}
 	if _, statErr := s.Stat("abc"); !errors.Is(statErr, ErrNotFound) {
 		t.Fatalf("blob must not exist after failed Put, Stat err = %v", statErr)
@@ -311,12 +300,6 @@ func TestWalkLeavesEarlierVersionShardFilesAlone(t *testing.T) {
 // removal instead of visiting it as a blob.
 func TestInterruptedWriteLeavesNoKeyVisible(t *testing.T) {
 	s := newTestStore(t)
-	if _, err := s.Put("seed", strings.NewReader("x")); err != nil { // creates the temporary directory
-		t.Fatal(err)
-	}
-	if err := s.Delete("seed"); err != nil {
-		t.Fatal(err)
-	}
 	partial := filepath.Join(s.root.Name(), storeTempDir, generatedShape)
 	if err := os.WriteFile(partial, []byte("trunc"), 0o600); err != nil {
 		t.Fatal(err)

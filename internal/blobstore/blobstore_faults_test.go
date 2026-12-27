@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"io/fs"
-	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,9 +95,6 @@ func TestPutFailsWhenTheTempFileCannotBeCreated(t *testing.T) {
 	skipIfRoot(t)
 	s := newTestStore(t)
 	tempDir := filepath.Join(s.root.Name(), storeTempDir)
-	if err := os.MkdirAll(tempDir, 0o750); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Chmod(tempDir, 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -383,9 +379,6 @@ func TestWalkFailsOnUnreadableTempDir(t *testing.T) {
 	skipIfRoot(t)
 	s := newTestStore(t)
 	locked := filepath.Join(s.root.Name(), storeTempDir)
-	if err := os.MkdirAll(locked, 0o750); err != nil {
-		t.Fatal(err)
-	}
 	if err := os.Chmod(locked, 0o000); err != nil {
 		t.Fatal(err)
 	}
@@ -393,25 +386,6 @@ func TestWalkFailsOnUnreadableTempDir(t *testing.T) {
 	_, err := s.Walk(func(string, int64) error { return nil })
 	if !errors.Is(err, fs.ErrPermission) {
 		t.Fatalf("Walk over unreadable temporary directory: err = %v, want %v", err, fs.ErrPermission)
-	}
-}
-
-func TestWalkDoesNotDescendWhereNoBlobCanBe(t *testing.T) {
-	skipIfRoot(t)
-	s := newTestStore(t)
-	put(t, s, "abc", "payload")
-	for _, rel := range []string{"not a key!", "ab/not a key!", storeTempDir + "/inner"} {
-		locked := filepath.Join(s.root.Name(), rel)
-		if err := os.MkdirAll(locked, 0o750); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.Chmod(locked, 0o000); err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = os.Chmod(locked, 0o750) })
-	}
-	if got := walkKeys(t, s); !maps.Equal(got, map[string]int64{"abc": 7}) {
-		t.Fatalf("Walk keys = %v, want map[abc:7]", got)
 	}
 }
 

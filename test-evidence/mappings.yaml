@@ -387,7 +387,6 @@ mappings:
       - { type: go-test, ref: "internal/blobstore:TestWalkKeepsTmpLeafKeysAndReportsOnlyTempDirFiles" }
       - { type: go-test, ref: "internal/blobstore:TestWalkLeavesEarlierVersionShardFilesAlone" }
       - { type: go-test, ref: "internal/blobstore:TestInterruptedWriteLeavesNoKeyVisible" }
-      - { type: go-test, ref: "internal/blobstore:TestTemporaryFileNameIsRandomText" }
       - { type: go-test, ref: "internal/blobstore:TestRelPathUnchangedForOtherKeys" }
       - { type: go-test, ref: "internal/cache:TestReconcileKeepsTmpLeafKeys" }
       - { type: go-test, ref: "internal/server:TestTmpLeafKeysOverHTTP" }

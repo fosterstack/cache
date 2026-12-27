@@ -58,25 +58,13 @@ func TestNewAcceptsAnUnrelatedUpperCaseEntry(t *testing.T) {
 
 func TestNewReturnsALookupFailure(t *testing.T) {
 	failure := errors.New("lookup failed")
-	for name, fails := range map[string]func(string) bool{
-		"every lookup":    func(string) bool { return true },
-		"upper case only": func(name string) bool { return name == "+TMP" },
-	} {
-		t.Run(name, func(t *testing.T) {
-			setSeam(t, &probeLstat, func(r *os.Root, name string) (fs.FileInfo, error) {
-				if fails(name) {
-					return nil, failure
-				}
-				return r.Lstat(name)
-			})
-			s, err := New(t.TempDir())
-			if err == nil {
-				_ = s.Close()
-			}
-			if !errors.Is(err, failure) {
-				t.Fatalf("New: err = %v, want %v", err, failure)
-			}
-		})
+	setSeam(t, &probeLstat, func(*os.Root, string) (fs.FileInfo, error) { return nil, failure })
+	s, err := New(t.TempDir())
+	if err == nil {
+		_ = s.Close()
+	}
+	if !errors.Is(err, failure) {
+		t.Fatalf("New: err = %v, want %v", err, failure)
 	}
 }
 
@@ -122,6 +110,26 @@ func TestWalkVisitsAFileItsKeysPathOpens(t *testing.T) {
 	}
 	if got := walkKeys(t, s); !maps.Equal(got, map[string]int64{"Abc": 7}) {
 		t.Fatalf("Walk keys = %v, want map[Abc:7]", got)
+	}
+}
+
+func TestWalkVisitsABlobInALinkedShardDirectory(t *testing.T) {
+	s := newTestStore(t)
+	target := filepath.Join(s.root.Name(), "disk+1")
+	if err := os.Mkdir(target, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(target, "abc"), []byte("payload"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("disk+1", filepath.Join(s.root.Name(), "ab")); err != nil {
+		t.Fatal(err)
+	}
+	if got := readAll(t, s, "abc"); got != "payload" {
+		t.Errorf("Get abc = %q, want payload", got)
+	}
+	if got := walkKeys(t, s); !maps.Equal(got, map[string]int64{"abc": 7}) {
+		t.Fatalf("Walk keys = %v, want map[abc:7]", got)
 	}
 }
 

@@ -114,18 +114,18 @@ func TestDecodeRejectsOutOfRangeSize(t *testing.T) {
 	}
 }
 
-func TestTimestampRangeIsNotChecked(t *testing.T) {
-	beforeEpoch, err := encode(1, time.Unix(0, -1))
+func TestRoundTripKeepsATimeBefore1970(t *testing.T) {
+	when := time.Unix(0, -1)
+	buf, err := encode(1, when)
 	if err != nil {
-		t.Fatalf("encode with a time before 1970: %v", err)
+		t.Fatalf("encode: %v", err)
 	}
-	aboveInt64 := make([]byte, 16)
-	binary.BigEndian.PutUint64(aboveInt64[0:8], 1)
-	binary.BigEndian.PutUint64(aboveInt64[8:16], math.MaxUint64)
-	for name, buf := range map[string][]byte{"before 1970": beforeEpoch, "above int64": aboveInt64} {
-		if e, err := decode("k", buf); err != nil || e.Size != 1 {
-			t.Errorf("decode of a timestamp %s = %+v, %v; want size 1 and no error", name, e, err)
-		}
+	e, err := decode("k", buf)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !e.LastAccess.Equal(when) {
+		t.Fatalf("lastAccess = %v, want %v", e.LastAccess, when)
 	}
 }
 

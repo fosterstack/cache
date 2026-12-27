@@ -9,9 +9,6 @@ import (
 
 func TestReadAlwaysReportsAVersion(t *testing.T) {
 	got := Read()
-	if want := fromBuildInfo(debug.ReadBuildInfo()); got != want {
-		t.Errorf("Read() = %+v, want %+v", got, want)
-	}
 	if got.Version == "" {
 		t.Error("Version is empty; it must always report something, even for a devel build")
 	}

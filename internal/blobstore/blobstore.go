@@ -174,10 +174,6 @@ func (s *Store) Put(key string, r io.Reader) (int64, error) {
 	}
 	dir := path.Dir(dest)
 
-	if err := s.root.MkdirAll(tempDirName, dirPerm); err != nil {
-		return 0, fmt.Errorf("blobstore: create temp dir: %w", err)
-	}
-
 	tmpRel := path.Join(tempDirName, ".tmp-"+rand.Text())
 
 	tmp, err := s.root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, filePerm)
@@ -326,7 +322,7 @@ func (s *Store) Walk(fn func(key string, size int64) error) (staleTemp []string,
 		case err != nil:
 			return fmt.Errorf("blobstore: walk %q: %w", rel, err)
 		case entry.IsDir():
-			return skipUnlessItCanHoldFiles(rel)
+			return nil
 		case isStaleTemp(rel, entry):
 			staleTemp = append(staleTemp, rel)
 			return nil
@@ -338,16 +334,6 @@ func (s *Store) Walk(fn func(key string, size int64) error) (staleTemp []string,
 		return fn(key, size)
 	})
 	return staleTemp, err
-}
-
-func skipUnlessItCanHoldFiles(dir string) error {
-	switch {
-	case dir == "." || dir == tempDirName:
-		return nil
-	case path.Dir(dir) == tempDirName || !segmentOK(path.Base(dir)):
-		return fs.SkipDir
-	}
-	return nil
 }
 
 func isStaleTemp(rel string, entry fs.DirEntry) bool {
