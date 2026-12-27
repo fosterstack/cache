@@ -18,7 +18,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/fosterstack/cache/internal/metadata"
 	"go.etcd.io/bbolt"
 )
 
@@ -181,8 +183,8 @@ func TestReconcileReportsDropFailure(t *testing.T) {
 // A stale temp file from an interrupted write must be removed and
 // counted.
 func TestReconcileRemovesStaleTempFile(t *testing.T) {
-	c := newTestCache(t)
-	tmpPath := filepath.Join(c.blobs.Root(), ".tmp-deadbeef")
+	c, root := newTestCacheDir(t)
+	tmpPath := filepath.Join(root, ".tmp-deadbeef")
 	if err := os.WriteFile(tmpPath, []byte("partial"), 0o600); err != nil {
 		t.Fatalf("seed temp file: %v", err)
 	}
@@ -206,11 +208,11 @@ func TestReconcileLogsUnremovableStaleTempFile(t *testing.T) {
 		t.Skip("running as root: directory permissions don't block root, so this reproduction doesn't apply")
 	}
 	logger, buf := captureLogger()
-	c := newTestCache(t, WithLogger(logger))
+	c, root := newTestCacheDir(t, WithLogger(logger))
 
 	// A temp file inside a read-only directory: the walk can list it
 	// (r-x) but removal needs write permission on the parent.
-	dir := filepath.Join(c.blobs.Root(), "+tmp") // the store's temporary directory (REQ-PROTO-003-AC4)
+	dir := filepath.Join(root, "+tmp") // the store's temporary directory (REQ-PROTO-003-AC4)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
@@ -341,29 +343,84 @@ func TestEvictToFitLogsTotalSizeFailure(t *testing.T) {
 		t.Fatalf("closing metadata store: %v", err)
 	}
 
-	c.evictToFit(context.Background())
+	c.evictToFit("")
 	if !strings.Contains(buf.String(), "total size lookup failed") {
 		t.Errorf("expected the total-size failure to be logged; log output:\n%s", buf.String())
 	}
 }
 
-// A cancelled request context must stop the eviction loop before it
-// deletes anything on that pass.
-func TestEvictToFitStopsOnCancelledContext(t *testing.T) {
-	c := newTestCache(t) // unbounded, so Puts don't evict during setup
-	ctx := context.Background()
-	for _, k := range []string{"a", "b"} {
-		if _, err := c.Put(ctx, k, strings.NewReader("0123456789")); err != nil {
-			t.Fatalf("Put(%s): %v", k, err)
+// cancellingReader cancels the request while its body is being read.
+type cancellingReader struct {
+	io.Reader
+	cancel context.CancelFunc
+}
+
+func (r cancellingReader) Read(p []byte) (int, error) {
+	r.cancel()
+	return r.Reader.Read(p)
+}
+
+// REQ-EVICT-001-AC1
+func TestPutEvictsToTheCapWhenTheRequestIsCancelled(t *testing.T) {
+	for name, request := range map[string]func() (context.Context, io.Reader){
+		"before the Put": func() (context.Context, io.Reader) {
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			return ctx, strings.NewReader("0123456789")
+		},
+		"during the Put": func() (context.Context, io.Reader) {
+			ctx, cancel := context.WithCancel(context.Background())
+			return ctx, cancellingReader{strings.NewReader("0123456789"), cancel}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTestCache(t, WithMaxBytes(15))
+			put(t, c, "a", "0123456789")
+			ctx, body := request()
+			if _, err := c.Put(ctx, "b", body); err != nil {
+				t.Fatalf("Put: %v", err)
+			}
+			if total, err := c.TotalSize(); err != nil || total > 15 {
+				t.Errorf("TotalSize = %d (err %v), want <= 15", total, err)
+			}
+			if _, err := c.Stat("a"); !errors.Is(err, ErrNotFound) {
+				t.Errorf("Stat a = %v, want ErrNotFound", err)
+			}
+			if _, err := c.Stat("b"); err != nil {
+				t.Errorf("Stat b: %v", err)
+			}
+		})
+	}
+}
+
+// keyFirst lists one key as the least recently used, as a clock step or a timestamp tie can.
+type keyFirst struct {
+	metaStore
+	key string
+}
+
+func (k keyFirst) LeastRecentlyUsed(n int) ([]metadata.Entry, error) {
+	entries, err := k.metaStore.LeastRecentlyUsed(n)
+	for i, e := range entries {
+		if e.Key == k.key {
+			entries[0], entries[i] = entries[i], entries[0]
+			break
 		}
 	}
-	c.maxBytes = 5 // now over cap, eviction has real work to refuse
-	cancelled, cancel := context.WithCancel(context.Background())
-	cancel()
+	return entries, err
+}
 
-	c.evictToFit(cancelled)
-	if n, err := c.EntryCount(); err != nil || n != 2 {
-		t.Errorf("EntryCount = %d (err %v), want 2 — a cancelled context must not evict", n, err)
+// REQ-EVICT-001-AC1
+func TestPutNeverEvictsTheEntryItJustStored(t *testing.T) {
+	c := newTestCache(t, WithMaxBytes(15))
+	put(t, c, "a", "0123456789")
+	c.meta = keyFirst{metaStore: c.meta, key: "b"}
+	put(t, c, "b", "0123456789")
+	if _, err := c.Stat("b"); err != nil {
+		t.Errorf("the entry just stored was evicted: %v", err)
+	}
+	if _, err := c.Stat("a"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Stat a = %v, want ErrNotFound", err)
 	}
 }
 
@@ -399,7 +456,7 @@ func TestEvictToFitLogsLRULookupFailure(t *testing.T) {
 	c := New(blobs, meta, WithMaxBytes(5), WithLogger(logger))
 	defer func() { _ = c.Close() }()
 
-	c.evictToFit(context.Background()) // total 10 > cap 5, then LRU decode fails
+	c.evictToFit("") // total 10 > cap 5, then LRU decode fails
 	if !strings.Contains(buf.String(), "LRU lookup failed") {
 		t.Errorf("expected the LRU lookup failure to be logged; log output:\n%s", buf.String())
 	}
@@ -420,34 +477,28 @@ func TestEvictToFitReturnsWhenNothingLeftToEvict(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.evictToFit(context.Background())
+		c.evictToFit("")
 	}()
 	select {
 	case <-done:
-	case <-timeAfter(5000):
+	case <-time.After(5 * time.Second):
 		t.Fatal("evictToFit did not return with nothing left to evict — infinite loop")
 	}
 }
 
-// When every candidate in every batch fails to evict, evictToFit must
-// give up after maxFailedEvictionBatches and say so. Unlike
-// TestEvictionGivesUpAfterRepeatedFailures (where the triggering Put's
-// own fresh shard directory stays deletable, so eviction of the trigger
-// itself makes progress), here every shard is locked and evictToFit is
-// driven directly, so no batch can progress at all.
+// When no batch can make progress, evictToFit gives up after maxFailedEvictionBatches and says so.
 func TestEvictToFitGivesUpWhenNoBatchProgresses(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("running as root: directory permissions don't block root, so this reproduction doesn't apply")
 	}
 	logger, buf := captureLogger()
-	c := newTestCache(t, WithLogger(logger)) // unbounded during setup
+	c, root := newTestCacheDir(t, WithLogger(logger)) // unbounded during setup
 	ctx := context.Background()
 	if _, err := c.Put(ctx, "onlykey", strings.NewReader("0123456789")); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
 
 	// Lock every shard subdirectory so deleting the entry fails.
-	root := c.blobs.Root()
 	var lockedDirs []string
 	if err := filepath.WalkDir(root, func(path string, d os.DirEntry, err error) error {
 		if err != nil {
@@ -476,11 +527,11 @@ func TestEvictToFitGivesUpWhenNoBatchProgresses(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c.evictToFit(ctx)
+		c.evictToFit("")
 	}()
 	select {
 	case <-done:
-	case <-timeAfter(5000):
+	case <-time.After(5 * time.Second):
 		t.Fatal("evictToFit did not give up within 5s — looks like an infinite retry loop")
 	}
 	if !strings.Contains(buf.String(), "giving up after repeated failures") {
@@ -503,7 +554,7 @@ func TestEvictOneReportsMetadataDeleteFailure(t *testing.T) {
 	if lerr != nil || !ok {
 		t.Fatalf("Lookup: %+v %v %v", entry, ok, lerr)
 	}
-	c.meta = &faultMeta{metaStore: c.meta, deleteErr: errors.New("delete failed")} // the injection: metadata Delete now fails
+	c.meta = &faultMeta{metaStore: c.meta, deleteErr: errors.New("delete failed")} // the injection
 
 	err := c.evictOne(entry)
 	if err == nil {
