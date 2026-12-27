@@ -8,8 +8,7 @@
 # fosterstack/cache is PUBLIC. The specific thing this guards against is
 # the private side of the company leaking into it — ops runbooks, sprint
 # state, internal notes, credential architecture, a person's real identity.
-# Only a path that matches a pattern below passes, so a new kind of file is
-# stopped here. Making the repo private later does not undo a push.
+# Making the repo private later does not undo a push.
 #
 # Reads file paths, one per line, on stdin. Exits 1 (with the offending
 # paths listed) if any path doesn't match an allowed pattern.
