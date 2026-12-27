@@ -50,6 +50,7 @@ type srvFile struct{ d *srvDisk }
 func (f srvFile) Write(p []byte) (int, error) { return len(p), nil }
 func (f srvFile) Sync() error                 { f.d.mu.Lock(); defer f.d.mu.Unlock(); return f.d.syncErr }
 func (f srvFile) Close() error                { return nil }
+func (f srvFile) Name() string                { return "" }
 
 func (d *srvDisk) deps(now *atomic.Int64) storesample.Deps {
 	return storesample.Deps{
@@ -589,17 +590,11 @@ func TestProbeFileIsNotAKeyNotCountedAndSweptAtStartup(t *testing.T) {
 	c, blobs := newTestCacheAt(t, dir)
 	leftName := ""
 	smp := storesample.New(dir, storesample.Deps{
-		OpenProbe: func(path string) (storesample.ProbeFile, error) {
-			leftName = filepath.Base(path)
-			f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-			if err != nil {
-				return nil, err
-			}
-			_ = f.Close()
-			return nil, syscall.ENOSPC // the probe fails midway and leaves the file behind
+		Remove: func(name string) error {
+			leftName = filepath.Base(name)
+			return syscall.ENOSPC // the probe fails and leaves the file behind
 		},
-		Remove: func(string) error { return nil }, // the failed probe cannot clean up
-	}, storesample.Options{})
+	}, storesample.Options{ProbeLimit: time.Minute})
 	smp.Start()
 	reg := prometheus.NewRegistry()
 	h := New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: metrics.New(reg), Registry: reg, Sampler: smp})

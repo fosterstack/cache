@@ -2,7 +2,7 @@
 # bin/nothing-to-release.sh RANGE: exit 0 when the change RANGE (as git diff takes it) touches only files that
 # change nothing a customer gets. A file not named here needs a release. An empty change does not count.
 set -euo pipefail
-files=$(git diff --name-only --no-renames "$1")
+files=$(git -c core.quotePath=false diff --name-only --no-renames "$1")
 [ -n "$files" ] || exit 1
 while IFS= read -r file; do
   case $file in

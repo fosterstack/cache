@@ -6,7 +6,7 @@
 set -euo pipefail
 profile="$1"; label="$2"
 excl=.github/policy/coverage-exclusions.txt
-prefixes=$(grep -vE '^\s*(#|$)' "$excl" 2>/dev/null | awk '{print $1}' || true)
+prefixes=$(awk 'NF && $1 !~ /^#/ {print $1}' "$excl" 2>/dev/null || true)
 awk -v label="$label" -v prefixes="$prefixes" '
   NR==1 { next }                       # mode line
   {

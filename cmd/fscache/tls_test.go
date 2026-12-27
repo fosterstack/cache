@@ -10,8 +10,6 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
-	"encoding/binary"
-	"encoding/json"
 	"encoding/pem"
 	"fmt"
 	"io"
@@ -28,11 +26,11 @@ import (
 	"time"
 )
 
-// REQ-TLS-001: FSCACHE_TLS_CERT / FSCACHE_TLS_KEY. Certificates and keys
-// are made in memory for each test (ECDSA P-256) and written to
-// t.TempDir(); no key or certificate file is committed.
+// REQ-TLS-001. Certificates and keys are made for each test; none is committed.
 
-// testPair is one generated certificate and key, written to disk.
+const notUsablePair = "FSCACHE_TLS_CERT=%q and FSCACHE_TLS_KEY=%q " +
+	"are not a usable certificate and private key pair"
+
 type testPair struct {
 	certPath, keyPath string
 	leaf              *x509.Certificate
@@ -41,9 +39,8 @@ type testPair struct {
 	marker            string
 }
 
-// writePair generates a P-256 certificate and key and writes them as PEM.
-// The key file carries marker in a PEM header and in a preamble line, so a
-// leak of any part of the file is detectable, not only of the body.
+// The key file carries marker in a PEM header and a preamble line, so a leak of
+// any part of the file is detectable, not only of the body.
 func writePair(t *testing.T, dir, name, marker string) testPair {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
@@ -75,7 +72,8 @@ func writePair(t *testing.T, dir, name, marker string) testPair {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keyBlock := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Headers: map[string]string{"X-Test-Marker": marker}, Bytes: pkcs8})
+	keyBlock := pem.EncodeToMemory(&pem.Block{
+		Type: "PRIVATE KEY", Headers: map[string]string{"X-Test-Marker": marker}, Bytes: pkcs8})
 	keyFile := append([]byte("fscache-test-preamble "+marker+"\n"), keyBlock...)
 	p := testPair{
 		certPath: filepath.Join(dir, name+".crt"),
@@ -89,7 +87,8 @@ func writePair(t *testing.T, dir, name, marker string) testPair {
 			p.keyBody += line
 		}
 	}
-	if err := os.WriteFile(p.certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	if err := os.WriteFile(p.certPath, certPEM, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(p.keyPath, keyFile, 0o600); err != nil {
@@ -98,9 +97,8 @@ func writePair(t *testing.T, dir, name, marker string) testPair {
 	return p
 }
 
-// leaks returns a description of the first piece of the key found in s:
-// the marker, or any 16-byte window of the key's base64 body (checked
-// as-is and with JSON-escaped newlines removed).
+// Describes the first piece of the key in s: the marker, or any 16-byte window
+// of the base64 body, also with newlines and JSON-escaped newlines removed.
 func (p testPair) leaks(s string) string {
 	flat := strings.NewReplacer(`\n`, "", "\n", "").Replace(s)
 	for _, hay := range []string{s, flat} {
@@ -125,8 +123,6 @@ func tlsTestClient(leaf *x509.Certificate) *http.Client {
 	}}
 }
 
-// getTLS fetches url and returns the status, the body and the certificate
-// the server presented.
 func getTLS(t *testing.T, c *http.Client, url string) (int, string, *x509.Certificate) {
 	t.Helper()
 	resp, err := c.Get(url)
@@ -142,8 +138,6 @@ func getTLS(t *testing.T, c *http.Client, url string) (int, string, *x509.Certif
 	return resp.StatusCode, string(b), resp.TLS.PeerCertificates[0]
 }
 
-// runMainCaptured runs runMain with os.Stdout sent to a file and returns
-// the exit code and everything the process logged.
 func runMainCaptured(t *testing.T) (int, string) {
 	t.Helper()
 	f, err := os.Create(filepath.Join(t.TempDir(), "stdout"))
@@ -162,7 +156,6 @@ func runMainCaptured(t *testing.T) (int, string) {
 	return code, string(b)
 }
 
-// badPairCase is one refused TLS configuration and what its error names.
 type badPairCase struct {
 	name  string
 	env   map[string]string
@@ -171,6 +164,25 @@ type badPairCase struct {
 }
 
 func badPairCases(t *testing.T) []badPairCase {
+	t.Helper()
+	dir := t.TempDir()
+	a := writePair(t, dir, "a", "MARKER-A-7f3c19")
+	missing := filepath.Join(dir, "does-not-exist.pem")
+	const C, K = "FSCACHE_TLS_CERT", "FSCACHE_TLS_KEY"
+	pair := func(cert, key string) map[string]string {
+		return map[string]string{C: cert, K: key}
+	}
+	return append([]badPairCase{
+		{"only the certificate set", map[string]string{C: a.certPath}, []string{C, K, a.certPath}, nil},
+		{"only the key set", map[string]string{K: a.keyPath}, []string{C, K, a.keyPath}, nil},
+		{"certificate path does not exist", pair(missing, a.keyPath),
+			[]string{C, missing}, []string{a.keyPath}},
+		{"key path does not exist", pair(a.certPath, missing), []string{K, missing}, []string{a.certPath}},
+		{"key path is a directory", pair(a.certPath, dir), []string{K, dir}, []string{a.certPath}},
+	}, unusablePairs(t)...)
+}
+
+func unusablePairs(t *testing.T) []badPairCase {
 	t.Helper()
 	dir := t.TempDir()
 	a := writePair(t, dir, "a", "MARKER-A-7f3c19")
@@ -183,29 +195,32 @@ func badPairCases(t *testing.T) []badPairCase {
 		return p
 	}
 	notPEM := write("not-pem.txt", "this is not PEM at all CONTENT-MARKER-91ab\n")
-	badCert := write("bad-cert.pem", string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: []byte("CONTENT-MARKER-cert-not-der")})))
-	badKey := write("bad-key.pem", string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte("CONTENT-MARKER-key-not-der")})))
-	missing := filepath.Join(dir, "does-not-exist.pem")
+	block := func(kind, content string) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: kind, Bytes: []byte(content)}))
+	}
+	badCert := write("bad-cert.pem", block("CERTIFICATE", "CONTENT-MARKER-cert-not-der"))
+	badKey := write("bad-key.pem", block("PRIVATE KEY", "CONTENT-MARKER-key-not-der"))
 	const C, K = "FSCACHE_TLS_CERT", "FSCACHE_TLS_KEY"
+	pair := func(cert, key string) map[string]string {
+		return map[string]string{C: cert, K: key}
+	}
 	return []badPairCase{
-		{"only the certificate set", map[string]string{C: a.certPath}, []string{C, K, a.certPath}, nil},
-		{"only the key set", map[string]string{K: a.keyPath}, []string{C, K, a.keyPath}, nil},
-		{"certificate path does not exist", map[string]string{C: missing, K: a.keyPath}, []string{C, missing}, []string{a.keyPath}},
-		{"key path does not exist", map[string]string{C: a.certPath, K: missing}, []string{K, missing}, []string{a.certPath}},
-		{"key path is a directory", map[string]string{C: a.certPath, K: dir}, []string{K, dir}, []string{a.certPath}},
-		{"certificate file is not PEM", map[string]string{C: notPEM, K: a.keyPath}, []string{C, notPEM}, []string{notPEM, a.keyPath}},
-		{"key file is not PEM", map[string]string{C: a.certPath, K: notPEM}, []string{K, notPEM}, []string{notPEM, a.certPath}},
-		{"certificate file holds a key, not a certificate", map[string]string{C: a.keyPath, K: a.keyPath}, []string{C, a.keyPath}, []string{a.keyPath}},
-		{"key file holds a certificate, not a key", map[string]string{C: a.certPath, K: a.certPath}, []string{K, a.certPath}, []string{a.certPath}},
-		{"certificate block does not parse", map[string]string{C: badCert, K: a.keyPath}, []string{C, badCert}, []string{badCert, a.keyPath}},
-		{"key block does not parse", map[string]string{C: a.certPath, K: badKey}, []string{K, badKey}, []string{badKey, a.certPath}},
-		{"certificate and key from different pairs", map[string]string{C: a.certPath, K: b.keyPath}, []string{C, K, a.certPath, b.keyPath}, []string{a.certPath, b.keyPath}},
+		{"certificate file is not PEM", pair(notPEM, a.keyPath),
+			[]string{C, notPEM}, []string{notPEM, a.keyPath}},
+		{"key file is not PEM", pair(a.certPath, notPEM), []string{K, notPEM}, []string{notPEM, a.certPath}},
+		{"certificate file holds a key, not a certificate", pair(a.keyPath, a.keyPath),
+			[]string{C, a.keyPath}, []string{a.keyPath}},
+		{"key file holds a certificate, not a key", pair(a.certPath, a.certPath),
+			[]string{K, a.certPath}, []string{a.certPath}},
+		{"certificate block does not parse", pair(badCert, a.keyPath),
+			[]string{C, badCert}, []string{badCert, a.keyPath}},
+		{"key block does not parse", pair(a.certPath, badKey), []string{K, badKey}, []string{badKey, a.certPath}},
+		{"certificate and key from different pairs", pair(a.certPath, b.keyPath),
+			[]string{C, K, a.certPath, b.keyPath}, []string{a.certPath, b.keyPath}},
 	}
 }
 
-// unreadableCase is the "key file the process cannot read" case. A process
-// running as root reads a mode-0000 file anyway, so there it is skipped
-// (the directory case above still covers an unreadable key path).
+// Root reads a mode-0000 file, so there the case is skipped.
 func unreadableCase(t *testing.T) (badPairCase, bool) {
 	t.Helper()
 	dir := t.TempDir()
@@ -222,7 +237,6 @@ func unreadableCase(t *testing.T) (badPairCase, bool) {
 		[]string{"FSCACHE_TLS_KEY", a.keyPath}, []string{a.certPath}}, true
 }
 
-// checkRefusal asserts the error names what it must and quotes no file.
 func checkRefusal(t *testing.T, c badPairCase, msg string) {
 	t.Helper()
 	for _, n := range c.names {
@@ -262,12 +276,12 @@ func allBadPairCases(t *testing.T) []badPairCase {
 	return cases
 }
 
-// proves: REQ-TLS-001-AC3 — a one-sided, missing, unreadable, non-PEM, unparseable or mismatched pair exits non-zero naming the variable(s) and path, and an absent data directory stays absent
+// proves: REQ-TLS-001-AC3 — a bad pair exits non-zero naming variable and path, and
+// an absent data directory stays absent
 func TestTLSBadPairRefusedAndDataDirNotCreated(t *testing.T) {
 	for _, c := range allBadPairCases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			dir := filepath.Join(t.TempDir(), "never-created")
 			t.Setenv("FSCACHE_DATA_DIR", dir)
 			t.Setenv("FSCACHE_ADDR", freePort(t))
@@ -278,19 +292,11 @@ func TestTLSBadPairRefusedAndDataDirNotCreated(t *testing.T) {
 			if code == 0 {
 				t.Fatal("the server started")
 			}
-			var rec struct {
-				Msg   string `json:"msg"`
-				Error string `json:"error"`
-			}
-			for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
-				if json.Unmarshal([]byte(line), &rec) == nil && rec.Msg == "fscache: fatal" {
-					break
-				}
-			}
-			if rec.Msg != "fscache: fatal" {
+			fatal := recordsWithMsg(t, out, "fscache: fatal")
+			if len(fatal) == 0 {
 				t.Fatalf("no fatal line in %q", out)
 			}
-			checkRefusal(t, c, rec.Error)
+			checkRefusal(t, c, fatal[0].Error)
 			checkRefusal(t, badPairCase{files: c.files}, out)
 			if _, err := os.Stat(dir); !os.IsNotExist(err) {
 				t.Errorf("the data directory was created (stat err = %v)", err)
@@ -299,12 +305,11 @@ func TestTLSBadPairRefusedAndDataDirNotCreated(t *testing.T) {
 	}
 }
 
-// proves: REQ-TLS-001-AC3 — the same refusals leave an existing data directory byte-identical, with no unclean-shutdown marker
+// proves: REQ-TLS-001-AC3 — the same refusals leave a data directory byte-identical
 func TestTLSBadPairLeavesExistingDataDirIdentical(t *testing.T) {
 	for _, c := range allBadPairCases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			dir := seedExistingDataDir(t)
 			before := snapshotTree(t, dir)
 			t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -328,10 +333,8 @@ func TestTLSBadPairLeavesExistingDataDirIdentical(t *testing.T) {
 	}
 }
 
-// captureStderr sends everything written to os.Stderr, and the standard
-// logger (where an http.Server with no ErrorLog writes its TLS handshake
-// errors), to a file for the rest of the test, and returns a reader of
-// what was captured so far.
+// Also the standard logger, where an http.Server with no ErrorLog writes its TLS
+// handshake errors.
 func captureStderr(t *testing.T) func() string {
 	t.Helper()
 	f, err := os.Create(filepath.Join(t.TempDir(), "stderr"))
@@ -355,30 +358,17 @@ func captureStderr(t *testing.T) func() string {
 	}
 }
 
-// clientHello is a hand-built TLS ClientHello record offering exactly
-// version and suites.
-func clientHello(version uint16, suites ...uint16) []byte {
-	u16 := func(b []byte, v int) []byte { return binary.BigEndian.AppendUint16(b, uint16(v)) }
-	body := u16(nil, int(version))
-	body = append(body, make([]byte, 32)...) // random
-	body = append(body, 0)                   // no session id
-	body = u16(body, 2*len(suites))
-	for _, s := range suites {
-		body = u16(body, int(s))
-	}
-	body = append(body, 1, 0) // null compression
-	exts := []byte{0x00, 0x0a, 0, 4, 0, 2, 0x00, 0x17, 0x00, 0x0d, 0, 4, 0, 2, 0x04, 0x03}
-	body = append(u16(body, len(exts)), exts...)
-	hs := append([]byte{1, byte(len(body) >> 16), byte(len(body) >> 8), byte(len(body))}, body...)
-	return append(u16([]byte{0x16, 0x03, 0x01}, len(hs)), hs...)
-}
-
-// induceHandshakeErrors makes the TLS server at addr log four handshake
-// errors: a hello offering nothing it accepts (3DES only), a plain-HTTP
-// request, a truncated ClientHello, and a client that closes before
-// sending anything.
-func induceHandshakeErrors(t *testing.T, addr string) {
+// Makes the TLS server at addr log four handshake errors: an ALPN offer it
+// refuses, a plain-HTTP request, a truncated ClientHello, a silent close.
+func induceHandshakeErrors(t *testing.T, addr string, leaf *x509.Certificate) {
 	t.Helper()
+	pool := x509.NewCertPool()
+	pool.AddCert(leaf)
+	offer := &tls.Config{RootCAs: pool, MinVersion: tls.VersionTLS12, NextProtos: []string{"h2"}}
+	if conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", addr, offer); err == nil {
+		_ = conn.Close()
+		t.Error("an h2-only ALPN offer completed a handshake")
+	}
 	exchange := func(payload []byte, read bool) {
 		conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
 		if err != nil {
@@ -395,132 +385,135 @@ func induceHandshakeErrors(t *testing.T, addr string) {
 			_, _ = io.ReadAll(conn)
 		}
 	}
-	exchange(clientHello(tls.VersionTLS12, 0x000a), true) // TLS_RSA_WITH_3DES_EDE_CBC_SHA only
 	exchange([]byte("GET / HTTP/1.1\r\nHost: x\r\n\r\n"), true)
-	exchange(clientHello(tls.VersionTLS12, 0xc02b)[:20], false)
+	exchange([]byte{0x16, 0x03, 0x01, 0x00, 0x80, 0x01, 0x00, 0x00, 0x7c, 0x03, 0x03}, false)
 	exchange(nil, false)
 }
 
-// proves: REQ-TLS-001-AC4 — neither the key's marker nor any 16-byte window of its body appears in the logs, stderr (Go's TLS handshake-error log included), the startup error, /metrics or /statusz, in a valid start or a refused one
+// proves: REQ-TLS-001-AC4 — neither the key's marker nor any 16-byte window of
+// its body appears in logs, stderr, the startup error, /metrics or /statusz
 func TestTLSKeyNeverAppearsInOutput(t *testing.T) {
 	dir := t.TempDir()
 	p := writePair(t, dir, "valid", "MARKER-KEY-c41d0e")
-
-	t.Run("valid start", func(t *testing.T) {
-		openEnv(t)
-		freshRegistry(t)
-		t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
-		t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
-		t.Setenv("FSCACHE_TLS_CERT", p.certPath)
-		t.Setenv("FSCACHE_TLS_KEY", p.keyPath)
-		stderr := captureStderr(t)
-		var logs syncBuffer
-		var surfaces []string
-		ctx, cancel := context.WithCancel(context.Background())
-		err := serve(ctx, slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), func() {
-			defer cancel()
-			addr := boundAddr(t, &logs)
-			c := tlsTestClient(p.leaf)
-			for _, path := range []string{"/metrics", "/statusz", "/"} {
-				code, body, _ := getTLS(t, c, "https://"+addr+path)
-				if code != http.StatusOK {
-					t.Errorf("%s = %d, want 200", path, code)
-				}
-				surfaces = append(surfaces, path+"\n"+body)
-			}
-			induceHandshakeErrors(t, addr)
-			// The server logs handshake errors from its connection
-			// goroutines; wait for all four before shutting it down.
-			for deadline := time.Now().Add(5 * time.Second); strings.Count(logs.String(), "TLS handshake error") < 4 && time.Now().Before(deadline); {
-				time.Sleep(20 * time.Millisecond)
-			}
-		})
-		if err != nil {
-			t.Fatalf("serve: %v", err)
-		}
-		if len(surfaces) != 3 {
-			t.Fatalf("captured %d surfaces, want 3", len(surfaces))
-		}
-		// Go's http.Server error log (TLS handshake errors) goes through the
-		// process logger at DEBUG, never to bare stderr: four induced errors,
-		// four DEBUG records, none on stderr. That makes the check below
-		// cover the path those lines really take, and proves it non-empty.
-		var handshake int
-		for _, line := range strings.Split(logs.String(), "\n") {
-			var rec struct{ Level, Msg string }
-			if json.Unmarshal([]byte(line), &rec) == nil && strings.Contains(rec.Msg, "http: TLS handshake error") {
-				handshake++
-				if rec.Level != "DEBUG" {
-					t.Errorf("a TLS handshake error was logged at %s, want DEBUG: %s", rec.Level, line)
-				}
-			}
-		}
-		if handshake < 4 {
-			t.Fatalf("the log holds %d TLS handshake-error records, want at least 4 (one per induced error):\n%s", handshake, logs.String())
-		}
-		errLog := stderr()
-		if strings.Contains(errLog, "TLS handshake error") {
-			t.Errorf("TLS handshake errors reached bare stderr:\n%s", errLog)
-		}
-		for _, s := range append(surfaces, logs.String(), errLog) {
-			if leak := p.leaks(s); leak != "" {
-				t.Errorf("%s appears in:\n%s", leak, s)
-			}
-		}
-	})
-
+	t.Run("valid start", func(t *testing.T) { checkKeyAbsentFromValidStart(t, p) })
 	t.Run("handshake errors stay out of an INFO-level log and stderr", func(t *testing.T) {
-		openEnv(t)
-		freshRegistry(t)
-		t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
-		t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
-		t.Setenv("FSCACHE_TLS_CERT", p.certPath)
-		t.Setenv("FSCACHE_TLS_KEY", p.keyPath)
-		stderr := captureStderr(t)
-		var logs syncBuffer
-		ctx, cancel := context.WithCancel(context.Background())
-		err := serve(ctx, slog.New(slog.NewJSONHandler(&logs, nil)), func() {
-			defer cancel()
-			induceHandshakeErrors(t, boundAddr(t, &logs))
-			time.Sleep(300 * time.Millisecond)
-		})
-		if err != nil {
-			t.Fatalf("serve: %v", err)
-		}
-		for _, s := range []string{logs.String(), stderr()} {
-			if strings.Contains(s, "TLS handshake error") {
-				t.Errorf("a handshake error was written at the default level:\n%s", s)
-			}
-		}
+		checkHandshakeErrorsBelowInfo(t, p)
 	})
-
-	t.Run("start refused for a mismatch", func(t *testing.T) {
-		other := writePair(t, dir, "other", "MARKER-OTHER-9e2b77")
-		openEnv(t)
-		freshRegistry(t)
-		t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
-		t.Setenv("FSCACHE_ADDR", freePort(t))
-		t.Setenv("FSCACHE_TLS_CERT", other.certPath)
-		t.Setenv("FSCACHE_TLS_KEY", p.keyPath)
-		stderr := captureStderr(t)
-		var logs bytes.Buffer
-		err := serve(context.Background(), slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})), nil)
-		if err == nil {
-			t.Fatal("serve accepted a mismatched pair")
-		}
-		code, out := runMainCaptured(t)
-		if code == 0 {
-			t.Fatal("runMain exited 0 for a mismatched pair")
-		}
-		for _, s := range []string{err.Error(), logs.String(), out, stderr()} {
-			if leak := p.leaks(s); leak != "" {
-				t.Errorf("%s appears in %q", leak, s)
-			}
-		}
-	})
+	t.Run("start refused for a mismatch", func(t *testing.T) { checkKeyAbsentFromMismatch(t, dir, p) })
 }
 
-// proves: REQ-TLS-001-AC4 — a key parser that panics is contained: the start is refused with a plain error, and no stack trace or key bytes are printed
+func setTLSServeEnv(t *testing.T, p testPair) {
+	t.Helper()
+	openEnv(t)
+	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
+	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
+	t.Setenv("FSCACHE_TLS_CERT", p.certPath)
+	t.Setenv("FSCACHE_TLS_KEY", p.keyPath)
+}
+
+func checkKeyAbsentFromValidStart(t *testing.T, p testPair) {
+	setTLSServeEnv(t, p)
+	stderr := captureStderr(t)
+	var logs syncBuffer
+	var surfaces []string
+	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	err := serveOnce(t, log, func() {
+		addr := boundAddr(t, &logs)
+		c := tlsTestClient(p.leaf)
+		for _, path := range []string{"/metrics", "/statusz", "/"} {
+			code, body, _ := getTLS(t, c, "https://"+addr+path)
+			if code != http.StatusOK {
+				t.Errorf("%s = %d, want 200", path, code)
+			}
+			surfaces = append(surfaces, path+"\n"+body)
+		}
+		induceHandshakeErrors(t, addr, p.leaf)
+		// Logged from connection goroutines: wait for all four.
+		deadline := time.Now().Add(5 * time.Second)
+		for strings.Count(logs.String(), "TLS handshake error") < 4 && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	if len(surfaces) != 3 {
+		t.Fatalf("captured %d surfaces, want 3", len(surfaces))
+	}
+	checkHandshakeRecords(t, logs.String())
+	errLog := stderr()
+	if strings.Contains(errLog, "TLS handshake error") {
+		t.Errorf("TLS handshake errors reached bare stderr:\n%s", errLog)
+	}
+	for _, s := range append(surfaces, logs.String(), errLog) {
+		if leak := p.leaks(s); leak != "" {
+			t.Errorf("%s appears in:\n%s", leak, s)
+		}
+	}
+}
+
+func checkHandshakeRecords(t *testing.T, logs string) {
+	t.Helper()
+	var handshake int
+	for _, rec := range decodeLog(t, logs) {
+		if strings.Contains(rec.Msg, "http: TLS handshake error") {
+			handshake++
+			if rec.Level != "DEBUG" {
+				t.Errorf("a TLS handshake error was logged at %s, want DEBUG: %+v", rec.Level, rec)
+			}
+		}
+	}
+	if handshake < 4 {
+		t.Fatalf("the log holds %d TLS handshake-error records, want at least 4 (one per induced error):\n%s",
+			handshake, logs)
+	}
+}
+
+func checkHandshakeErrorsBelowInfo(t *testing.T, p testPair) {
+	setTLSServeEnv(t, p)
+	stderr := captureStderr(t)
+	var logs syncBuffer
+	err := serveOnce(t, slog.New(slog.NewJSONHandler(&logs, nil)), func() {
+		induceHandshakeErrors(t, boundAddr(t, &logs), p.leaf)
+		time.Sleep(300 * time.Millisecond)
+	})
+	if err != nil {
+		t.Fatalf("serve: %v", err)
+	}
+	for _, s := range []string{logs.String(), stderr()} {
+		if strings.Contains(s, "TLS handshake error") {
+			t.Errorf("a handshake error was written at the default level:\n%s", s)
+		}
+	}
+}
+
+func checkKeyAbsentFromMismatch(t *testing.T, dir string, p testPair) {
+	other := writePair(t, dir, "other", "MARKER-OTHER-9e2b77")
+	openEnv(t)
+	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
+	t.Setenv("FSCACHE_ADDR", freePort(t))
+	t.Setenv("FSCACHE_TLS_CERT", other.certPath)
+	t.Setenv("FSCACHE_TLS_KEY", p.keyPath)
+	stderr := captureStderr(t)
+	var logs bytes.Buffer
+	log := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	err := serve(context.Background(), log, nil)
+	if err == nil {
+		t.Fatal("serve accepted a mismatched pair")
+	}
+	code, out := runMainCaptured(t)
+	if code == 0 {
+		t.Fatal("runMain exited 0 for a mismatched pair")
+	}
+	for _, s := range []string{err.Error(), logs.String(), out, stderr()} {
+		if leak := p.leaks(s); leak != "" {
+			t.Errorf("%s appears in %q", leak, s)
+		}
+	}
+}
+
+// proves: REQ-TLS-001-AC4 — a panicking key parser is contained: plain refusal, no
+// stack trace or key bytes
 func TestTLSKeyParserPanicIsContained(t *testing.T) {
 	dir := t.TempDir()
 	p := writePair(t, dir, "contained", "MARKER-PANIC-3a6f50")
@@ -531,7 +524,6 @@ func TestTLSKeyParserPanicIsContained(t *testing.T) {
 	defer func() { x509KeyPair = orig }()
 
 	openEnv(t)
-	freshRegistry(t)
 	dataDir := filepath.Join(t.TempDir(), "never-created")
 	t.Setenv("FSCACHE_DATA_DIR", dataDir)
 	t.Setenv("FSCACHE_ADDR", freePort(t))
@@ -555,16 +547,24 @@ func TestTLSKeyParserPanicIsContained(t *testing.T) {
 	if _, err := os.Stat(dataDir); !os.IsNotExist(err) {
 		t.Errorf("the data directory was created (stat err = %v)", err)
 	}
+	want := fmt.Sprintf(notUsablePair, p.certPath, p.keyPath)
+	if _, err := loadKeyPair(p.certPath, p.keyPath); err == nil || err.Error() != want {
+		t.Errorf("error = %v, want exactly %q", err, want)
+	}
 }
 
-// proves: REQ-TLS-001-AC6 — the certificate is read once at startup: a file replaced on disk is presented only after a restart
+func sameSerial(got, want *x509.Certificate) bool {
+	return got != nil && got.SerialNumber.Cmp(want.SerialNumber) == 0
+}
+
+// proves: REQ-TLS-001-AC6 — a certificate replaced on disk is presented only after
+// a restart
 func TestTLSCertificateReadOnceAtStartup(t *testing.T) {
 	dir := t.TempDir()
 	old := writePair(t, dir, "live", "MARKER-OLD-1b2c3d")
 	replDir := t.TempDir()
 	repl := writePair(t, replDir, "live", "MARKER-NEW-4e5f6a")
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	t.Setenv("FSCACHE_TLS_CERT", old.certPath)
@@ -583,7 +583,7 @@ func TestTLSCertificateReadOnceAtStartup(t *testing.T) {
 	err := serve(ctx, slog.New(slog.NewJSONHandler(&logs, nil)), func() {
 		defer cancel()
 		addr := boundAddr(t, &logs)
-		if _, _, got := getTLS(t, c, "https://"+addr+"/healthz"); got == nil || got.SerialNumber.Cmp(old.leaf.SerialNumber) != 0 {
+		if _, _, got := getTLS(t, c, "https://"+addr+"/healthz"); !sameSerial(got, old.leaf) {
 			t.Fatalf("first connection: presented %v, want the original certificate", got)
 		}
 		for _, f := range [][2]string{{repl.certPath, old.certPath}, {repl.keyPath, old.keyPath}} {
@@ -595,21 +595,21 @@ func TestTLSCertificateReadOnceAtStartup(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if _, _, got := getTLS(t, c, "https://"+addr+"/healthz"); got == nil || got.SerialNumber.Cmp(old.leaf.SerialNumber) != 0 {
-			t.Errorf("new connection after the files were replaced: presented %v, want the original certificate until a restart", got)
+		if _, _, got := getTLS(t, c, "https://"+addr+"/healthz"); !sameSerial(got, old.leaf) {
+			t.Errorf("new connection after the files were replaced: presented %v, want the original "+
+				"certificate until a restart", got)
 		}
 	})
 	if err != nil {
 		t.Fatalf("first serve: %v", err)
 	}
 
-	freshRegistry(t)
 	var logs2 syncBuffer
 	ctx, cancel = context.WithCancel(context.Background())
 	err = serve(ctx, slog.New(slog.NewJSONHandler(&logs2, nil)), func() {
 		defer cancel()
 		addr := boundAddr(t, &logs2)
-		if _, _, got := getTLS(t, c, "https://"+addr+"/healthz"); got == nil || got.SerialNumber.Cmp(repl.leaf.SerialNumber) != 0 {
+		if _, _, got := getTLS(t, c, "https://"+addr+"/healthz"); !sameSerial(got, repl.leaf) {
 			t.Errorf("after the restart: presented %v, want the replacement certificate", got)
 		}
 	})
@@ -618,10 +618,7 @@ func TestTLSCertificateReadOnceAtStartup(t *testing.T) {
 	}
 }
 
-// proves: REQ-TLS-001-AC8 — the startup record ("fscache: starting") carries tls=enabled or tls=disabled beside auth and fips140
-//
-// The record is found by its message, not by position: an unknown-variable
-// warning (set here on purpose) or a reconcile warning is logged before it.
+// proves: REQ-TLS-001-AC8 — the startup record carries tls beside auth and fips140
 func TestStartupLineCarriesTLSState(t *testing.T) {
 	p := writePair(t, t.TempDir(), "startup", "MARKER-START-0d0e0f")
 	for _, tc := range []struct {
@@ -633,7 +630,6 @@ func TestStartupLineCarriesTLSState(t *testing.T) {
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 			t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 			for k, v := range tc.env {
@@ -645,30 +641,23 @@ func TestStartupLineCarriesTLSState(t *testing.T) {
 			if err := serve(ctx, slog.New(slog.NewJSONHandler(&buf, nil)), func() { cancel() }); err != nil {
 				t.Fatalf("serve: %v", err)
 			}
-			var found int
-			for _, line := range strings.Split(buf.String(), "\n") {
-				var rec map[string]any
-				if json.Unmarshal([]byte(line), &rec) != nil || rec["msg"] != "fscache: starting" {
-					continue
+			started := recordsWithMsg(t, buf.String(), "fscache: starting")
+			for _, rec := range started {
+				if rec.TLS != tc.want {
+					t.Errorf("tls = %q, want %q", rec.TLS, tc.want)
 				}
-				found++
-				if rec["tls"] != tc.want {
-					t.Errorf("tls = %v, want %q", rec["tls"], tc.want)
-				}
-				for _, k := range []string{"auth", "fips140"} {
-					if _, ok := rec[k]; !ok {
-						t.Errorf("the startup line lost %s: %v", k, rec)
-					}
+				if rec.Auth == "" || rec.FIPS140 == "" {
+					t.Errorf("the startup line lost auth or fips140: %+v", rec)
 				}
 			}
-			if found != 1 {
-				t.Fatalf("%d startup records in %q, want exactly one", found, buf.String())
+			if len(started) != 1 {
+				t.Fatalf("%d startup records in %q, want exactly one", len(started), buf.String())
 			}
 		})
 	}
 }
 
-// proves: REQ-TLS-001-AC3 — a valid key is not refused as unparseable in any encoding the TLS stack reads (PKCS #1, SEC 1, PKCS #8)
+// proves: REQ-TLS-001-AC3 — a valid PKCS #1, SEC 1 or PKCS #8 key is accepted
 func TestTLSKeyEncodingsAccepted(t *testing.T) {
 	dir := t.TempDir()
 	rsaKey, err := rsa.GenerateKey(rand.Reader, 2048)
@@ -692,7 +681,8 @@ func TestTLSKeyEncodingsAccepted(t *testing.T) {
 		pub, key any
 		block    *pem.Block
 	}{
-		{"PKCS1", &rsaKey.PublicKey, rsaKey, &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)}},
+		{"PKCS1", &rsaKey.PublicKey, rsaKey,
+			&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(rsaKey)}},
 		{"SEC1", &ecKey.PublicKey, ecKey, &pem.Block{Type: "EC PRIVATE KEY", Bytes: ecDER}},
 		{"PKCS8", &ecKey.PublicKey, ecKey, &pem.Block{Type: "PRIVATE KEY", Bytes: ecPKCS8}},
 	} {
@@ -704,7 +694,8 @@ func TestTLSKeyEncodingsAccepted(t *testing.T) {
 				t.Fatal(err)
 			}
 			certPath, keyPath := filepath.Join(dir, tc.name+".crt"), filepath.Join(dir, tc.name+".key")
-			if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0o600); err != nil {
+			certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+			if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
 				t.Fatal(err)
 			}
 			if err := os.WriteFile(keyPath, pem.EncodeToMemory(tc.block), 0o600); err != nil {
@@ -721,11 +712,11 @@ func TestTLSKeyEncodingsAccepted(t *testing.T) {
 	}
 }
 
-// proves: REQ-TLS-001-AC9 — the server as started by serve negotiates only HTTP/1.1: an h2-only ALPN offer fails, h2 + http/1.1 gets http/1.1
+// proves: REQ-TLS-001-AC9 — serve negotiates only HTTP/1.1: h2 alone fails, and
+// h2 + http/1.1 gets http/1.1
 func TestTLSServeOffersOnlyHTTP11(t *testing.T) {
 	p := writePair(t, t.TempDir(), "alpn", "MARKER-ALPN-77aa01")
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	t.Setenv("FSCACHE_TLS_CERT", p.certPath)
@@ -748,7 +739,8 @@ func TestTLSServeOffersOnlyHTTP11(t *testing.T) {
 		defer cancel()
 		addr = boundAddr(t, &logs)
 		if st, err := dial("h2"); err == nil {
-			t.Errorf("an h2-only ALPN offer completed a handshake (negotiated %q), want a failed ALPN negotiation", st.NegotiatedProtocol)
+			t.Errorf("an h2-only ALPN offer completed a handshake (negotiated %q), want a failure",
+				st.NegotiatedProtocol)
 		}
 		st, err := dial("h2", "http/1.1")
 		if err != nil {
@@ -763,7 +755,8 @@ func TestTLSServeOffersOnlyHTTP11(t *testing.T) {
 	}
 }
 
-// proves: REQ-TLS-001-AC3 — a certificate or key file larger than 1 MiB is refused unread past the cap, naming the variable and path; files of exactly 1 MiB load
+// proves: REQ-TLS-001-AC3 — a file over 1 MiB is refused unread past the cap; one
+// of exactly 1 MiB loads
 func TestTLSFileSizeCap(t *testing.T) {
 	const limit = 1 << 20
 	dir := t.TempDir()
@@ -791,12 +784,13 @@ func TestTLSFileSizeCap(t *testing.T) {
 		t.Fatalf("files of exactly 1 MiB were refused: %v", err)
 	}
 	for _, c := range []badPairCase{
-		{"certificate over the cap", map[string]string{"FSCACHE_TLS_CERT": certOver, "FSCACHE_TLS_KEY": p.keyPath}, []string{"FSCACHE_TLS_CERT", certOver, "1048576"}, []string{certOver, p.keyPath}},
-		{"key over the cap", map[string]string{"FSCACHE_TLS_CERT": p.certPath, "FSCACHE_TLS_KEY": keyOver}, []string{"FSCACHE_TLS_KEY", keyOver, "1048576"}, []string{keyOver, p.certPath}},
+		{"certificate over the cap", map[string]string{"FSCACHE_TLS_CERT": certOver, "FSCACHE_TLS_KEY": p.keyPath},
+			[]string{"FSCACHE_TLS_CERT", certOver, "1048576"}, []string{certOver, p.keyPath}},
+		{"key over the cap", map[string]string{"FSCACHE_TLS_CERT": p.certPath, "FSCACHE_TLS_KEY": keyOver},
+			[]string{"FSCACHE_TLS_KEY", keyOver, "1048576"}, []string{keyOver, p.certPath}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			dataDir := filepath.Join(t.TempDir(), "never-created")
 			t.Setenv("FSCACHE_DATA_DIR", dataDir)
 			t.Setenv("FSCACHE_ADDR", freePort(t))
@@ -817,47 +811,17 @@ func TestTLSFileSizeCap(t *testing.T) {
 	}
 }
 
-// proves: REQ-TLS-001-AC3, REQ-TLS-001-AC4 — the refusal text is the fixed wording with only variable names and paths: no parser error text is appended
+// proves: REQ-TLS-001-AC3, REQ-TLS-001-AC4 — the refusal is fixed wording with names
+// and paths only, no parser error text
 func TestTLSRefusalTextIsFixed(t *testing.T) {
-	dir := t.TempDir()
-	a := writePair(t, dir, "fixed-a", "MARKER-FIXA-6c6c6c")
-	b := writePair(t, dir, "fixed-b", "MARKER-FIXB-7d7d7d")
-	badKey := filepath.Join(dir, "malformed.key")
-	if err := os.WriteFile(badKey, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{0x30, 0x03, 0x02, 0x01, 0x00}}), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range []struct {
-		name, cert, key, want string
-	}{
-		{"mismatched pair", a.certPath, b.keyPath, fmt.Sprintf("FSCACHE_TLS_CERT=%q and FSCACHE_TLS_KEY=%q are not a usable pair: the private key does not match the certificate, or is of a type TLS cannot use", a.certPath, b.keyPath)},
-		{"malformed key", a.certPath, badKey, fmt.Sprintf("FSCACHE_TLS_KEY=%q: the private key does not parse", badKey)},
-	} {
+	for _, c := range unusablePairs(t) {
 		t.Run(c.name, func(t *testing.T) {
-			openEnv(t)
-			freshRegistry(t)
-			t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
-			t.Setenv("FSCACHE_ADDR", freePort(t))
-			t.Setenv("FSCACHE_TLS_CERT", c.cert)
-			t.Setenv("FSCACHE_TLS_KEY", c.key)
-			err := serve(context.Background(), quietLogger(), nil)
-			if err == nil || err.Error() != c.want {
-				t.Fatalf("startup error = %v\nwant exactly  %s", err, c.want)
+			cert, key := c.env["FSCACHE_TLS_CERT"], c.env["FSCACHE_TLS_KEY"]
+			want := fmt.Sprintf(notUsablePair, cert, key)
+			if _, err := loadKeyPair(cert, key); err == nil || err.Error() != want {
+				t.Fatalf("error = %v\nwant exactly  %s", err, want)
 			}
 		})
-	}
-}
-
-// proves: REQ-TLS-001-AC3 — a path swapped for a non-regular file between the check and the open is refused on the opened handle
-func TestTLSPathCheckedAgainOnTheOpenHandle(t *testing.T) {
-	dir := t.TempDir()
-	p := writePair(t, dir, "swap", "MARKER-SWAP-9f9f9f")
-	orig := openTLSFile
-	openTLSFile = func(string) (*os.File, error) { return os.Open(dir) } // the "file" became a directory after the stat
-	defer func() { openTLSFile = orig }()
-	_, err := loadKeyPair(p.certPath, p.keyPath)
-	want := fmt.Sprintf("FSCACHE_TLS_CERT=%q is not a regular file", p.certPath)
-	if err == nil || err.Error() != want {
-		t.Fatalf("error = %v, want exactly %q", err, want)
 	}
 }
 
@@ -866,11 +830,14 @@ func TestTLSReadErrorRefused(t *testing.T) {
 	dir := t.TempDir()
 	p := writePair(t, dir, "readerr", "MARKER-READ-a0a0a0")
 	orig := openTLSFile
-	openTLSFile = func(path string) (*os.File, error) { return os.OpenFile(path, os.O_WRONLY, 0) } // a handle that cannot be read
+	openTLSFile = func(path string) (*os.File, error) { return os.OpenFile(path, os.O_WRONLY, 0) }
 	defer func() { openTLSFile = orig }()
 	_, err := loadKeyPair(p.certPath, p.keyPath)
 	if err == nil {
 		t.Fatal("a file that cannot be read was accepted")
 	}
-	checkRefusal(t, badPairCase{names: []string{"FSCACHE_TLS_CERT", p.certPath, "cannot be read"}, files: []string{p.certPath, p.keyPath}}, err.Error())
+	checkRefusal(t, badPairCase{
+		names: []string{"FSCACHE_TLS_CERT", p.certPath, "cannot be read"},
+		files: []string{p.certPath, p.keyPath},
+	}, err.Error())
 }

@@ -1,45 +1,16 @@
 #!/usr/bin/env python3
-# The PR gate's Amazon Inspector verdict for one scanned image (scan.yml,
-# decision row 57). inspector-sbomgen writes a CycloneDX SBOM of the image;
-# inspector-scan:ScanSbom returns that SBOM annotated with vulnerabilities.
-# This reads both and decides, the same way the grype leg does:
-#
-#   * the package count is the SBOM's components that carry a package URL (row 53: zero packages =
-#     the scanner did not run, which is red — never a clean pass);
-#   * every vulnerability blocks at ANY severity, except one with a VEX partner in the
-#     published OpenVEX document (.vex/): a statement with status not_affected or fixed, or
-#     affected while the scanner reports no fixed version. Inspector has no VEX input, so
-#     the document is applied here, and for grype's leg by the `grype` mode below.
-#
-# A VEX statement covers a finding when its vulnerability name (or an alias)
-# is the finding's id AND one of the statement's products is this repo's
-# image or Go module; if the product lists subcomponents, the affected
-# package's name@version must be one of them (purl type and qualifiers
-# ignored — the generator may call busybox pkg:generic or pkg:apk; a
-# namespaced name such as a Go module path must match in full).
-#
-# Image scope (REQ-REL-004-AC1): a product with variant= and/or arch= qualifiers covers only the image whose label ends in
-# <variant>-<arch> (production|fips, amd64|arm64) and agrees on every qualifier it carries; a product with neither covers every
-# image. A scoped product never covers an image whose identity the label does not give, and a repeated qualifier is ambiguous: no cover.
-#
-# ScanSbom answers {"sbom": <CycloneDX document>}; the document is unwrapped
-# here, and a response that is neither that envelope nor a CycloneDX
-# document is "did not run" — never read as zero findings.
-#
-# Exit 0 = clean, 1 = findings, 2 = did not run (zero packages or unreadable
-# input). The summary line always carries the counts.
-#
-# Usage: inspector-gate.py <label> <sbom.json> <findings.json> <openvex.json>
-#        inspector-gate.py grype <label> <grype.json> <openvex.json>
-#   The grype mode: exit 0 when grype's JSON has matches and every one has a VEX partner (grype's own --vex
-#   leaves the `affected` ones in), 1 when one has none, 2 when the input cannot be read.
-# Pure python3 + json, no network.
-import json
-import re
+# Usage: inspector-gate.py <label> <grype.json> <cyclonedx.json> <openvex.json> <grype-exit-status>
+#   the verdict of bin/grype-scan.sh on one target.
+# Exit: grype's own status; 0 when every match has a VEX partner; 1 when a finding survives the VEX or something other
+#   than the VEX hid one; 2 when the scan did not run or an output cannot be read.
 import datetime
+import json
+import os
+import re
 import sys
 import urllib.parse
 
+# matches "pkg:golang/github.com/fosterstack/cache@v1"; refuses "pkg:golang/github.com/fosterstack/cachex"
 OUR_PRODUCTS = re.compile(
     r"^pkg:(oci/cache\?repository_url=ghcr\.io/fosterstack/cache"
     r"|oci/cache-candidates\?repository_url=ghcr\.io/fosterstack/cache-candidates"
@@ -48,7 +19,8 @@ SUPPRESSING = {"not_affected", "fixed"}
 PARTNERS = SUPPRESSING | {"affected"}   # affected is a partner only while no fix is reported
 
 
-def is_package_url(purl):   # pkg:deb/debian/glibc@2.36 is one; "not-a-purl", "pkg:" and "pkg:/" are not: a type, a slash, then a name
+def is_package_url(purl):
+    """pkg:deb/debian/glibc@2.36 is one; "not-a-purl", "pkg:" and "pkg:/" are not: a type, a slash, then a name"""
     if not isinstance(purl, str) or not purl.startswith("pkg:"):
         return False
     slash = purl.find("/", 4)
@@ -79,8 +51,15 @@ def stdlib_version(typ, name, ver):
 
 
 def types_cover(ftyp, styps):
-    """Go names collide across ecosystems (a bare stdlib), other names do not: when either side is golang the types must be equal; generic, apk and deb stay interchangeable. No finding type: any."""
+    """Go names collide across ecosystems (a bare stdlib), other names do not: when either side is golang the types must
+    be equal; generic, apk and deb stay interchangeable. No finding type: any."""
     return ftyp is None or any(t == ftyp or (t != "golang" and ftyp != "golang") for t in styps)
+
+
+def is_module_path(name):
+    """a Go module path: its first segment is a host name"""
+    host, slash, _ = name.partition("/")
+    return bool(slash) and "." in host
 
 
 def same_pkg(a, b):
@@ -92,49 +71,46 @@ def same_pkg(a, b):
         return False
     if an == bn:
         return True
-    if any("/" in n and "." in n.split("/", 1)[0] for n in (an, bn)):
-        return False                    # a Go module path (host-like first segment) must match in full, never by its last segment
+    if is_module_path(an) or is_module_path(bn):
+        return False
     if "/" in an and "/" in bn:
         return False
     return an.rsplit("/", 1)[-1] == bn.rsplit("/", 1)[-1]
 
 
-IMAGE = re.compile(r"cand-(production|fips)-(amd64|arm64)")   # the tag scan.yml loads every image under: cand-<variant>-<arch>, nothing before or after
 VARIANTS = ("production", "fips")
 ARCHES = ("amd64", "arm64")
+# the tags CI scans every image under: cand-<variant>-<arch>, nothing before or after
+IMAGES = {f"cand-{v}-{a}": {"variant": v, "arch": a} for v in VARIANTS for a in ARCHES}
 
 
 def image_identity(label):
-    m = IMAGE.fullmatch(label or "")
-    return {"variant": m.group(1), "arch": m.group(2)} if m else {}
+    return IMAGES.get(label, {})
 
 
 def scope_of(product_id):
-    """{'variant': .., 'arch': ..} the product names (only those present), read in the rescan statement's grammar: the query is split raw on '&' (no
-    percent-decoding), every part is key=value with a non-blank value, the keys are only repository_url, variant and arch, in lower case, each once, variant
-    is production or fips and arch is amd64 or arm64. Anything else is None: that product covers nothing (the finding blocks), the rest of the document is
-    unaffected."""
+    """{'variant': .., 'arch': ..} the product names (only those present), read in the rescan statement's grammar: the
+    query is split raw on '&' (no percent-decoding), every part is key=value with a non-blank value, the keys are only
+    repository_url, variant and arch, in lower case, each once, variant is production or fips and arch is amd64 or
+    arm64. Anything else is None: that product covers nothing (the finding blocks), the rest of the document is
+    unaffected. The Go product is unversioned with no qualifier; a trailing newline, which OUR_PRODUCTS's $ lets
+    through, is refused here, so the gate only ever blocks more. Only the published repository is the gate's own: it
+    scans ghcr.io/fosterstack/cache images, so a statement naming only the candidates repository covers none of them
+    (bin/rescan-statement.py::_vex_match and bin/panel.py::_covers agree; REQ-REL-004-AC1)."""
     base, q, query = product_id.partition("?")
     if base.startswith("pkg:golang/"):
-        return {} if product_id == "pkg:golang/github.com/fosterstack/cache" else None   # the Go product: unversioned, no qualifier (a pinned one never applies). A trailing newline (which OUR_PRODUCTS's $ lets through) is refused here, and the rescan refuses the document (the exact product only): the gate only ever blocks more, never suppresses more.
-    # only this gate's own repository: the images it scans are ghcr.io/fosterstack/cache:cand-<variant>-<arch>, so a statement that names only the
-    # candidates repository covers none of them (bin/rescan-statement.py::_vex_match and bin/panel.py::_covers agree; REQ-REL-004-AC1)
+        return {} if product_id == "pkg:golang/github.com/fosterstack/cache" else None
     repo = {"pkg:oci/cache": "ghcr.io/fosterstack/cache"}.get(base)
     if repo is None or not q:
         return None
-    scope, seen = {}, set()
+    allowed = {"repository_url": (repo,), "variant": VARIANTS, "arch": ARCHES}
+    scope = {}
     for part in query.split("&"):
-        k, eq, v = part.partition("=")
-        if not eq or not v or k not in ("repository_url", "variant", "arch") or k in seen:
+        key, _, value = part.partition("=")
+        if key in scope or value not in allowed.get(key, ()):
             return None
-        seen.add(k)
-        if k == "repository_url" and v != repo:
-            return None
-        if k == "variant" and v not in VARIANTS or k == "arch" and v not in ARCHES:
-            return None
-        if k != "repository_url":
-            scope[k] = v
-    return scope if "repository_url" in seen else None
+        scope[key] = value
+    return scope if scope.pop("repository_url", None) else None
 
 
 def in_scope(scope, image):
@@ -147,80 +123,103 @@ def load(path):
 
 
 def _stamp(value):
-    """A statement's timestamp as an aware datetime, or None when it is missing or unreadable (ISO 8601; a trailing Z is UTC; no offset is read as UTC)."""
+    """A statement's timestamp as an aware datetime, or None when it is missing or unreadable (ISO 8601; a trailing Z is
+    UTC; no offset is read as UTC)."""
     if not isinstance(value, str):
         return None
+    text = value.strip()
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
     try:
-        d = datetime.datetime.fromisoformat(value.strip()[:-1] + "+00:00" if value.strip().endswith("Z") else value.strip())
+        d = datetime.datetime.fromisoformat(text)
     except ValueError:
         return None
     return d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)
 
 
+def product_id(product):
+    """an @id that is present (even "") is the id, as the rescan reads it; only a missing or null one falls back"""
+    pid = product.get("@id")
+    return pid if pid is not None else (product.get("identifiers") or {}).get("purl") or ""
+
+
 def _product_key(pid):
-    """What the readers match a product on, not how it is spelled: the scope (variant, architecture; the query's order and nothing else decides nothing) of this
-    gate's own image or of the exact Go product; any other string (a product the readers drop or refuse) is compared as written."""
+    """What the readers match a product on, not how it is spelled: the scope (variant, architecture; the query's order
+    decides nothing) of this gate's own image or of the exact Go product; any other string (a product the readers drop
+    or refuse) is compared as written."""
     sc = scope_of(pid) if isinstance(pid, str) else None
     if sc is None:
         return ("raw", pid)
-    return ("fosterstack-module",) if pid.startswith("pkg:golang/") else ("oci", sc.get("variant"), sc.get("arch"))
+    if pid.startswith("pkg:golang/"):
+        return ("fosterstack-module",)
+    return ("oci", sc.get("variant"), sc.get("arch"))
 
 
 def _package_key(sid):
-    """A subcomponent the way the matchers see it, widened on purpose: percent-decoded, case-folded, the purl type and any namespace ignored (the last path segment),
-    with its version. Treating two spellings as one package only ever retracts MORE (a fail-closed direction)."""
-    s = urllib.parse.unquote(str(sid)).split("?", 1)[0].split("#", 1)[0]
-    s = s[4:].split("/", 1)[-1] if s.startswith("pkg:") else s
-    name, _, ver = s.rpartition("@") if "@" in s else (s, "", "")
-    name = name.rsplit("/", 1)[-1].lower()
+    """A subcomponent as the matchers see it, widened on purpose: percent-decoded and case-folded, the purl type
+    ignored, a Go module path in full and any other name without its namespace, with its version. Treating two spellings
+    as one package only ever retracts MORE (a fail-closed direction)."""
+    name, ver = name_version(urllib.parse.unquote(str(sid)))
+    if not is_module_path(name):
+        name = name.rsplit("/", 1)[-1]
     return (name, stdlib_version("golang", name, ver))
 
 
-def superseded(statements):
-    """{(statement index, product index)} that a LATER statement for the same vulnerability, product and subcomponent set replaces: the latest statement of such a
-    pair is the current one, whatever its status, so a later `affected` retracts an earlier `not_affected`. The vulnerability is the whole alias class (a statement
-    that names CVE and GHSA ids links them for the whole document); the product and the packages are compared by what the readers match on (_product_key,
-    _package_key), not by spelling. 'Later' is one total order per pair: by timestamp when EVERY statement of the pair carries a readable one (equal times: document
-    order), else by document order for the whole pair."""
+def _vulnerability_ids(statement):
+    v = (statement.get("vulnerability") or {}) if isinstance(statement, dict) else {}
+    return [x for x in [v.get("name"), *(v.get("aliases") or [])] if isinstance(x, str) and x]
+
+
+def _alias_classes(statements):
+    """one id per statement (None when it names none), standing for its whole alias class: a statement that names a CVE
+    and a GHSA id links them for the whole document"""
     parent = {}
-    def alias_root(x):
+
+    def root(x):
         while parent.setdefault(x, x) != x:
-            parent[x] = parent[parent[x]]; x = parent[x]
+            parent[x] = parent[parent[x]]
+            x = parent[x]
         return x
-    named = []
-    for st in statements:
-        v = (st.get("vulnerability") or {}) if isinstance(st, dict) else {}
-        ids = [x for x in ([v.get("name")] + list(v.get("aliases") or [])) if isinstance(x, str) and x]
-        named.append(ids)
-        for x in ids[1:]:
-            parent[alias_root(x)] = alias_root(ids[0])
+
+    named = [_vulnerability_ids(st) for st in statements]
+    for ids in named:
+        for other in ids[1:]:
+            parent[root(other)] = root(ids[0])
+    return [root(ids[0]) if ids else None for ids in named]
+
+
+def _by_target(statements, package_key):
+    """{(alias class, product, subcomponents): [(statement index, product index, timestamp)]}"""
     groups = {}
-    for i, st in enumerate(statements):
-        if not isinstance(st, dict) or not named[i]:
+    for i, (st, vulnerability) in enumerate(zip(statements, _alias_classes(statements))):
+        if vulnerability is None:
             continue
         for pi, p in enumerate(st.get("products") or []):
             if not isinstance(p, dict):
                 continue
-            at = p.get("@id")
-            pid = at if at is not None else (p.get("identifiers") or {}).get("purl") or ""
-            subs = frozenset(_package_key(s.get("@id")) for s in p.get("subcomponents") or [] if isinstance(s, dict))
-            groups.setdefault((alias_root(named[i][0]), _product_key(pid), subs), []).append((i, pi, _stamp(st.get("timestamp"))))
+            subs = frozenset(package_key(s) for s in p.get("subcomponents") or [] if isinstance(s, dict))
+            key = (vulnerability, _product_key(product_id(p)), subs)
+            groups.setdefault(key, []).append((i, pi, _stamp(st.get("timestamp"))))
+    return groups
+
+
+def superseded(statements, package_key=lambda sub: _package_key(sub.get("@id"))):
+    """{(statement index, product index)} that a LATER statement replaces: one for the same vulnerability (the whole
+    alias class), product and packages (by package_key). The latest of them stands, whatever its status. 'Later' is by
+    timestamp when every one of them carries a readable one (equal times: document order), else by document order."""
     dead = set()
-    for entries in groups.values():
-        if len({e[0] for e in entries}) < 2:
-            continue
-        timed = all(e[2] is not None for e in entries)
-        order = sorted(entries, key=(lambda e: (e[2], e[0], e[1])) if timed else (lambda e: (e[0], e[1])))
-        winner = order[-1]
-        for e in entries:
-            if e[0] != winner[0]:
-                dead.add((e[0], e[1]))
+    for entries in _by_target(statements, package_key).values():
+        latest = entries[-1]
+        if all(stamp is not None for _, _, stamp in entries):
+            latest = max(entries, key=lambda e: (e[2], e[0], e[1]))
+        winner = latest[0]
+        dead.update((i, pi) for i, pi, _ in entries if i != winner)
     return dead
 
 
 def vex_index(doc):
-    """vulnerability id → list of (subcomponent (name, ver) set, product scope); an empty set
-    means the statement covers every package of our product. `affected` statements are kept apart, under ("affected", id)."""
+    """vulnerability id → list of (subcomponent (name, ver) set, product scope); an empty set means the statement covers
+    every package of our product. `affected` statements are kept apart, under ("affected", id)."""
     idx = {}
     dead = superseded(doc.get("statements") or [])
     for si, st in enumerate(doc.get("statements") or []):
@@ -229,13 +228,13 @@ def vex_index(doc):
         v = st.get("vulnerability") or {}
         ids = {v.get("name")} | set(v.get("aliases") or [])
         for pi, p in enumerate(st.get("products") or []):
-            if (si, pi) in dead:       # a later statement of the same vulnerability, product and subcomponents replaces this one
+            if (si, pi) in dead:
                 continue
-            pid = p.get("@id") if p.get("@id") is not None else (p.get("identifiers") or {}).get("purl") or ""   # an @id that is present (even "") is the id, as the rescan reads it; only a missing or null one falls back
+            pid = product_id(p)
             if not isinstance(pid, str) or not OUR_PRODUCTS.match(pid):
                 continue
             scope = scope_of(pid)
-            if scope is None:          # not this gate's repository, or a scope the grammar rejects: it covers nothing, with or without an image (covered(.., image=None) trusts the index)
+            if scope is None:   # left out of the index, not only out of scope: covered(.., image=None) trusts the index
                 continue
             subs = {}   # (name, version) -> the purl types it was written with
             for s in p.get("subcomponents") or []:
@@ -249,10 +248,12 @@ def vex_index(doc):
 
 
 def covered(idx, vid, pkg, image=None, typ=None, fixed=None):
-    """image = the scanned image's identity (image_identity(label)); None means the caller has already filtered the statements to
-    this image (the panel's tally does, per image), so the scope is not applied a second time.
-    typ = the finding's purl type: when it or a subcomponent's is golang, a subcomponent of another type never covers it. None: the finding has no type.
-    fixed = the fixed version the scanner reports, if any: an `affected` statement does not cover a finding that has a fix."""
+    """image = the scanned image's identity (image_identity(label)); None means the caller has already filtered the
+    statements to this image (the panel's tally does, per image), so the scope is not applied a second time.
+    typ = the finding's purl type: when it or a subcomponent's is golang, a subcomponent of another type never covers
+    it. None: the finding has no type.
+    fixed = the fixed version the scanner reports, if any: an `affected` statement does not cover a finding that has a
+    fix."""
     if typ is not None:
         pkg = (pkg[0], stdlib_version(typ, *pkg))
     for subs, scope in idx.get(vid, []) + ([] if fixed else idx.get(("affected", vid), [])):
@@ -263,87 +264,115 @@ def covered(idx, vid, pkg, image=None, typ=None, fixed=None):
     return False
 
 
-def grype_main(label, grype_p, vex_p):
+def all_partnered(matches, label, vex_path):
+    """True when there is a match and each has a VEX partner: grype's own --vex leaves the `affected` ones in"""
     try:
-        matches = load(grype_p)["matches"]
-        idx = vex_index(load(vex_p))
-        if not isinstance(matches, list):
-            raise ValueError("matches is not a list")
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        print(f"::error::grype {label}: could not read its output ({e}) — did not run, not a clean pass")
-        return 2
-    image = image_identity(label)
-    blocking = []
-    for m in matches:
-        vuln, art = m.get("vulnerability") or {}, m.get("artifact") or {}
-        ids = [vuln.get("id")] + [r.get("id") for r in m.get("relatedVulnerabilities") or []]
-        pkg = ((art.get("name") or "?").lower(), art.get("version") or "")
-        typ = package_type(art.get("purl") or "", pkg[0])
-        fixed = (vuln.get("fix") or {}).get("versions")
-        if not any(covered(idx, i, pkg, image, typ, fixed) for i in ids if i):
-            blocking.append(f"{vuln.get('id') or '?'} {pkg[0]}@{pkg[1]}")
-    print(f"grype {label}: {len(matches)} match(es), {len(matches) - len(blocking)} covered by the published VEX")
-    if not matches:
-        print(f"::error::grype {label}: no match to cover")
-    for r in blocking:
-        print(f"::error::grype {label}: {r}")
-    return 1 if blocking or not matches else 0
+        idx = vex_index(load(vex_path))
+        image = image_identity(label)
+        for m in matches:
+            vuln, art = m.get("vulnerability") or {}, m.get("artifact") or {}
+            ids = [vuln.get("id")] + [r.get("id") for r in m.get("relatedVulnerabilities") or []]
+            pkg = ((art.get("name") or "?").lower(), art.get("version") or "")
+            typ = package_type(art.get("purl") or "", pkg[0])
+            fixed = (vuln.get("fix") or {}).get("versions")
+            if not any(covered(idx, i, pkg, image, typ, fixed) for i in ids if i):
+                return False
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+    return bool(matches)
 
 
-def main(argv):
-    if len(argv) == 5 and argv[1] == "grype":
-        return grype_main(*argv[2:])
-    if len(argv) != 5:
-        print("usage: inspector-gate.py <label> <sbom.json> <findings.json> <openvex.json>", file=sys.stderr)
-        return 2
-    label, sbom_p, find_p, vex_p = argv[1:]
+def inventory(cyclonedx_path):
+    """(packages, findings; None when unreadable). Packages are the components that carry a package URL: grype also
+    lists every file it catalogued as a component, and a file-only inventory is not a scan that ran (row 53)"""
     try:
-        sbom, findings, vex = load(sbom_p), load(find_p), load(vex_p)
-    except (OSError, ValueError) as e:
-        print(f"::error::inspector {label}: could not read its output ({e}) — did not run, not a clean pass")
+        doc = load(cyclonedx_path)
+        packages = sum(is_package_url(c.get("purl")) for c in doc.get("components") or [])
+    except (OSError, ValueError, TypeError, AttributeError):
+        return 0, None
+    findings = doc.get("vulnerabilities")
+    if findings is None:
+        return packages, 0
+    return packages, len(findings) if isinstance(findings, list) else None
+
+
+def hidden_without_vex(ignored):
+    """the ignoredMatches entries that something other than a VEX rule hid. Known limit: grype's own distro exclusions
+    (for example of some Debian findings) drop matches before results are built, so they are not listed and cannot be
+    seen here; the images are assembled from Wolfi packages, where this has no known effect."""
+    hidden = []
+    for m in ignored:
+        if not isinstance(m, dict):
+            hidden.append("a malformed entry")
+            continue
+        rules = m.get("appliedIgnoreRules")
+        from_vex = isinstance(rules, list) and rules and all(
+            isinstance(r, dict) and r.get("namespace") == "vex" and r.get("vex-status") in ("not_affected", "fixed")
+            for r in rules)
+        if not from_vex:
+            vuln, art = m.get("vulnerability") or {}, m.get("artifact") or {}
+            hidden.append(f"{vuln.get('id') or '?'} {art.get('name') or '?'}@{art.get('version') or '?'}")
+    return hidden
+
+
+def verdict(label, grype_path, cyclonedx_path, vex_path, status):
+    def refuse(code, why):
+        print(f"::error::grype {label}: {why}", file=sys.stderr)
+        return code
+
+    unreadable = "nothing is judged behind a result that cannot be read"
+    try:
+        report = load(grype_path)
+    except (OSError, ValueError):
+        report = None
+    if not isinstance(report, dict):
+        return refuse(2, f"its JSON output is not one complete JSON document; {unreadable}")
+    matches = report.get("matches")
+    partnered = status in (0, 2) and isinstance(matches, list) and all_partnered(matches, label, vex_path)
+    if partnered:
+        status = 0
+    # a tar's image ID is its config digest: the image scanned is then the one we ship, not another tar in its place
+    expected = os.environ.get("EXPECT_IMAGE_ID")
+    if expected:
+        try:
+            image_id = report["source"]["target"]["imageID"]
+        except (KeyError, TypeError):
+            image_id = None
+        if image_id != expected:
+            return refuse(2, f"image ID '{image_id or 'none'}', expected '{expected}': not the image we ship")
+    packages, findings = inventory(cyclonedx_path)
+    shown = "?" if findings is None else findings
+    print(f"grype {label}: {packages} packages, {shown} finding(s)", flush=True)
+    if not packages:
+        print(f"::error::grype inventoried 0 packages in {label} — did not run (row 53), not a clean pass",
+              file=sys.stderr)
         return 2
-    if isinstance(findings, dict) and isinstance(findings.get("sbom"), dict):
-        findings = findings["sbom"]
-    if not isinstance(findings, dict) or findings.get("bomFormat") != "CycloneDX":
-        print(f"::error::inspector {label}: the ScanSbom response is not a CycloneDX document "
-              '(expected {"sbom": {"bomFormat": "CycloneDX", ...}}) — did not run, not a clean pass')
-        return 2
-    comps = [c for c in sbom.get("components") or [] if isinstance(c, dict)]
-    # packages are the components that carry a package URL (pkg:deb/debian/glibc@2.36), not any string (the grype gate and the panel count the same way; files and an
-    # operating-system component are not packages): none = the scanner looked at nothing (row 53)
-    n_pkg = sum(1 for c in comps if is_package_url(c.get("purl")))
-    if not n_pkg:
-        print(f"::error::inspector {label}: 0 packages inventoried — did not run (row 53), not a clean pass")
-        return 2
-    by_ref = {}
-    for c in comps + [c for c in findings.get("components") or [] if isinstance(c, dict)]:
-        if c.get("bom-ref"):
-            by_ref[c["bom-ref"]] = c
-    idx = vex_index(vex)
-    image = image_identity(label)
-    blocking, suppressed = [], []
-    for v in findings.get("vulnerabilities") or []:
-        vid = v.get("id") or "?"
-        sev = ",".join(sorted({(r.get("severity") or "unknown") for r in v.get("ratings") or []})) or "unknown"
-        props = {p.get("name"): p.get("value") for p in v.get("properties") or [] if isinstance(p, dict)}
-        for a in v.get("affects") or [{"ref": ""}]:
-            c = by_ref.get(a.get("ref"), {})
-            purl = c.get("purl") or ""
-            pkg = name_version(purl)
-            if not pkg[0]:
-                pkg = ((c.get("name") or "?").lower(), c.get("version") or "")
-            row = f"{vid} {pkg[0]}@{pkg[1]} ({sev})"
-            fixed = props.get(f"amazon:inspector:sbom_scanner:fixed_version:{a.get('ref')}")
-            is_covered = covered(idx, vid, pkg, image, package_type(purl, pkg[0]), fixed)
-            (suppressed if is_covered else blocking).append(row)
-    print(f"inspector {label}: {n_pkg} packages, {len(blocking)} finding(s), "
-          f"{len(suppressed)} covered by the published VEX")
-    for r in suppressed:
-        print(f"  vex: {r}")
-    for r in blocking:
-        print(f"::error::inspector {label}: {r}")
-    return 1 if blocking else 0
+    if status:
+        return status
+    # --fail-on negligible does not fire on UNKNOWN severity, so what survived --vex is judged here
+    if findings is None:
+        return refuse(2, f"the findings in its CycloneDX output cannot be read; {unreadable}")
+    if not isinstance(matches, list):
+        return refuse(2, f"its JSON output has no readable matches list; {unreadable}")
+    if not partnered and (findings or matches):
+        return refuse(1, f"{findings} finding(s) in the CycloneDX output and {len(matches)} in the matches list, "
+                         "of any severity, UNKNOWN included, that the VEX document does not except")
+    ignored = report.get("ignoredMatches")
+    try:
+        if ignored is not None and not isinstance(ignored, list):
+            raise TypeError
+        hidden = hidden_without_vex(ignored or [])
+    except (TypeError, AttributeError):
+        return refuse(2, f"its JSON output has no readable ignoredMatches list; {unreadable}")
+    if hidden:
+        return refuse(1, "finding(s) hidden by something other than the published VEX document (not a VEX rule): "
+                         + ", ".join(hidden))
+    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    if len(sys.argv) != 6:
+        print("usage: inspector-gate.py <label> <grype.json> <cyclonedx.json> <openvex.json> <grype-exit-status>",
+              file=sys.stderr)
+        sys.exit(2)
+    sys.exit(verdict(*sys.argv[1:5], int(sys.argv[5])))
