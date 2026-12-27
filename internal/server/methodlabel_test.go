@@ -11,9 +11,8 @@ import (
 	dto "github.com/prometheus/client_model/go"
 )
 
-// REQ-OBS-002-AC12: the method label is bounded, so a client sending
-// arbitrary method tokens cannot grow the series set for the life of the
-// process (release-candidate review, server area).
+// REQ-OBS-002-AC12: the method label is bounded, so a client sending arbitrary method tokens cannot
+// grow the series set for the life of the process.
 func TestMethodLabelIsBounded(t *testing.T) {
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
