@@ -557,7 +557,7 @@ func TestProbeFileIsNotAKeyNotCountedAndSweptAtStartup(t *testing.T) {
 			leftName = filepath.Base(name)
 			return syscall.ENOSPC // the probe fails and leaves the file behind
 		},
-	}, storesample.Options{})
+	}, storesample.Options{ProbeLimit: time.Minute})
 	smp.Start()
 	reg := prometheus.NewRegistry()
 	h := New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: metrics.New(reg), Registry: reg, Sampler: smp})

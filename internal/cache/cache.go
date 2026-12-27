@@ -279,6 +279,12 @@ func (c *Cache) Put(ctx context.Context, key string, r io.Reader) (int64, error)
 	defer releaseKey()
 	n, err := c.blobs.Put(key, r)
 	if err != nil {
+		if c.maxBytes > 0 {
+			releaseKey()
+			c.evictMu.Lock()
+			defer c.evictMu.Unlock()
+			c.evictToFit("")
+		}
 		return 0, err
 	}
 	if c.maxBytes > 0 {

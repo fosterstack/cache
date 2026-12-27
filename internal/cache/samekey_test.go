@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"github.com/fosterstack/cache/internal/metadata"
@@ -375,5 +376,33 @@ func TestPutKeepsItsEntryWhenNothingElseCanBeEvicted(t *testing.T) {
 	}
 	if total, err := c.TotalSize(); err != nil || total != 120 {
 		t.Errorf("TotalSize = %d, %v; want 120 (over the cap: nothing else can be evicted)", total, err)
+	}
+}
+
+func TestFailedOverwriteStillEvictsWhatItsHeldKeyKeptOverTheCap(t *testing.T) {
+	c := newTestCache(t, WithMaxBytes(100))
+	ctx := context.Background()
+	put(t, c, "old", strings.Repeat("a", 60))
+	slow := &blockingReader{started: make(chan struct{}), release: make(chan struct{})}
+	writeFailed := errors.New("upload failed")
+	slowDone := make(chan error, 1)
+	go func() {
+		_, err := c.Put(ctx, "old", io.MultiReader(slow, iotest.ErrReader(writeFailed)))
+		slowDone <- err
+	}()
+	<-slow.started
+	put(t, c, "new", strings.Repeat("c", 60))
+	close(slow.release)
+	if err := <-slowDone; !errors.Is(err, writeFailed) {
+		t.Fatalf("failed overwrite: Put err = %v, want the write's error", err)
+	}
+	if n, err := c.Stat("new"); err != nil || n != 60 {
+		t.Errorf("Stat new = %d, %v; want 60", n, err)
+	}
+	if _, err := c.Stat("old"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Stat old = %v, want ErrNotFound", err)
+	}
+	if total, err := c.TotalSize(); err != nil || total > 100 {
+		t.Errorf("TotalSize = %d, %v; want at most the 100-byte cap", total, err)
 	}
 }
