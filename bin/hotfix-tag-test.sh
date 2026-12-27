@@ -175,12 +175,19 @@ lt() { "${S[@]}" tag "${1:-v$hver}" "${2:-$tip}"; }   # a lightweight tag, by de
 # an annotated tag nobody signed, the form a patch release needs (its message becomes the release notes)
 at() { "${S[@]}" -c tag.gpgsign=false tag -a -m "Patch release ${1:-v$hver}" "${1:-v$hver}" "${2:-$tip}"; }
 
+mkdir "$work/nolist"
+printf '%s\n' '#!/usr/bin/env bash' \
+  'for a in "$@"; do [ "$a" != rev-list ] || { echo "fatal: the listing failed" >&2; exit 128; }; done' \
+  "exec $(command -v git) \"\$@\"" > "$work/nolist/git"
+chmod +x "$work/nolist/git"
 hotfix_repo good; at; publish; run_verify v1.1.1
 accepted "AC14 an annotated unsigned tag on the newest commit of hotfix/x, all green" v1.1.1 1.1.1 "$tip"
 grep -qF "commits/$tip/check-runs" "$FIX/calls.log" && ok "AC14 gh was asked for the check runs of the tagged commit" ||
   bad "AC14 gh was not asked for the check runs of $tip"
 grep -qF "docker://ghcr.io/fosterstack/cache-candidates:1.1.1-g$hex-fips" "$FIX/calls.log" &&
   ok "AC14 skopeo was asked for the fips candidate of the commit" || bad "AC14 skopeo was not asked for the fips candidate"
+PATH="$work/nolist:$PATH" run_verify v1.1.1
+refused "AC14 git rev-list fails under the hotfix tag: no commit was checked"
 
 # every kind of tag that is not the owner's signed one
 hotfix_repo lightweight; lt; publish; run_verify v1.1.1
@@ -270,6 +277,8 @@ release_repo() { # release_repo ID: release/v1.2 from main, two signed commits, 
 }
 release_repo own-ok; tag_signed v1.2.0; publish; run_verify v1.2.0
 accepted "AC13 the owner's tag signed by an allowed signer on the tip of release/v1.2" v1.2.0 1.2.0 "$tip"
+PATH="$work/nolist:$PATH" run_verify v1.2.0
+refused "AC13 owner: git rev-list fails: no commit was checked"
 release_repo own-light; "${S[@]}" tag v1.2.0; publish; run_verify v1.2.0; refused "AC13 owner: a lightweight tag on a release tip" "branch|hotfix|version|main|annotated|lightweight"
 release_repo own-unsigned; "${S[@]}" -c tag.gpgsign=false tag -a -m release v1.2.0; publish; run_verify v1.2.0
 refused "AC13 owner: an annotated tag with no signature on a release tip" "branch|hotfix|version|main"
@@ -386,7 +395,7 @@ FAKE
 fi
 
 # ---- D. the workflow text, the removed files, and the old start's name ----
-python3 -I - "$root" <<'PY' > "$work/wf.out" 2>&1
+python3 -I - "$root" <<'PY' > "$work/wf.out" 2>&1 || bad "D the workflow text check did not run"
 import json, os, re, sys, yaml
 root = sys.argv[1]
 rel = yaml.safe_load(open(root + "/.github/workflows/release.yml"))
@@ -433,7 +442,6 @@ PY
 cat "$work/wf.out"
 pass=$((pass + $(grep -c '^ok' "$work/wf.out")))
 failn=$((failn + $(grep -c '^FAIL' "$work/wf.out")))
-grep -q '^Traceback' "$work/wf.out" && { bad "D the workflow text check did not run"; }
 # the old start's name is nowhere in the code the release runs (this file names it by splitting the word)
 left=$(cd "$root" && grep -rlF "$old" bin .github/workflows .github/scripts .github/policy 2> /dev/null | grep -vF "bin/hotfix-tag-test.sh")
 [ -z "$left" ] && ok "AC16 no file under bin, workflows, scripts or policy names the old start" || bad "AC16 the old start's name is still in: $(echo $left)"
@@ -515,6 +523,7 @@ release() { # release NAME PATH: exit 1 and the line that names PATH
 
 n=0
 for f in README.md SECURITY.md CONTRIBUTING.md CHANGELOG.md docs/new.md docs/deep/er/page.md "docs/two words.md" \
+  docs/über.md \
   bench/run.sh requirements/requirements.yaml test-evidence/mappings.yaml tools/govulncheck/go.mod \
   build/probe/probe.go .githooks/pre-commit .gitignore .golangci.yml .grype.yaml .github/workflows/ci.yml \
   .github/agent/tests/ci-workflow-test.sh .github/dependabot.yml .github/PULL_REQUEST_TEMPLATE.md \
@@ -539,7 +548,7 @@ for f in main.go sub/README.md sub/SECURITY.md docsx/a.md README.md.sh docs.md s
   bin/build-apk.sh bin/build-apk-helper.py bin/build-baselayout-apk.sh bin/build-archives.py bin/assemble-image.sh \
   bin/apk-tool.py bin/apko-lock.sh bin/apko-lock-check.py bin/archive-pull.sh bin/archive.py bin/gen-recipes.py \
   bin/go-module-sbom.py bin/install-build-tools.sh bin/install-host-bwrap.py bin/net-probe.py bin/oci-digest.py \
-  bin/vex-index.py bin/vex-forms.py bin/new-tool.sh; do
+  bin/vex-index.py bin/vex-forms.py bin/new-tool.sh cmd/server/über.go; do
   n=$((n + 1)); change_repo "no$n"; change "$f"; commit_all; release "AC4 only $f changed" "$f"
   change README.md docs/guide.md; commit_all; release "AC4 $f changed beside README.md and docs/" "$f"
 done
@@ -571,7 +580,8 @@ no_release "AC1 main moved on with code after the branch was cut"
 
 # ---- H. ci.yml: a hotfix that needs no release gets the check release without one ----
 skip_name="let a change that needs no release skip it"
-python3 -I - "$root/.github/workflows/ci.yml" "$skip_name" <<'PY' > "$work/ci.out" 2>&1
+python3 -I - "$root/.github/workflows/ci.yml" "$skip_name" \
+  <<'PY' > "$work/ci.out" 2>&1 || bad "H the check of ci.yml did not run"
 import sys, yaml
 job = yaml.safe_load(open(sys.argv[1]))["jobs"]["candidate"]
 def out(ok, msg): print(("ok   " if ok else "FAIL ") + msg)
@@ -588,7 +598,6 @@ PY
 cat "$work/ci.out"
 pass=$((pass + $(grep -c '^ok' "$work/ci.out")))
 failn=$((failn + $(grep -c '^FAIL' "$work/ci.out")))
-grep -q '^Traceback' "$work/ci.out" && bad "H the check of ci.yml did not run"
 
 mkdir "$work/cbin"
 cat > "$work/cbin/gh" <<'FAKE'
@@ -645,7 +654,7 @@ fi
 
 # ---- I. publish.yml: a merge that needs no release publishes nothing and is still merged back ----
 pub_yml="$root/.github/workflows/publish.yml"
-python3 -I - "$pub_yml" <<'PY' > "$work/pub.out" 2>&1
+python3 -I - "$pub_yml" <<'PY' > "$work/pub.out" 2>&1 || bad "I the check of publish.yml did not run"
 import json, sys, yaml
 jobs = yaml.safe_load(open(sys.argv[1]))["jobs"]
 def out(ok, msg): print(("ok   " if ok else "FAIL ") + msg)
@@ -739,7 +748,6 @@ PY
 cat "$work/pub.out"
 pass=$((pass + $(grep -c '^ok' "$work/pub.out")))
 failn=$((failn + $(grep -c '^FAIL' "$work/pub.out")))
-grep -q '^Traceback' "$work/pub.out" && bad "I the check of publish.yml did not run"
 
 # merged_repo ID: after change_repo ID and the changes on hotfix/x, merge it into main, as GitHub does
 merged_repo() {
