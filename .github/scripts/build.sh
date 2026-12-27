@@ -15,6 +15,8 @@ set -euo pipefail
 # version.sh is only the candidate's registry tag and git tag (ci.yml)
 version=$(bash .github/scripts/version.sh)
 version=${version%%-g*}
+. bin/apk-common.sh
+apkver=$(apk_version "$version")
 SOURCE_DATE_EPOCH=$(./bin/build-apk.sh --print-source-date-epoch --source-dir .)
 export SOURCE_DATE_EPOCH
 case $1 in
@@ -46,7 +48,8 @@ case $1 in
       python3 -I bin/vex-index.py sidecar --layout "out/$variant" --vex .vex/fosterstack-cache.openvex.json \
         --digest-file "out/$variant.digest"
     done
-    python3 -I bin/build-archives.py --melange-repo melange-repo --version "$version" --out dist
+    python3 -I bin/build-archives.py --melange-repo melange-repo --version "$version" \
+      --apk-version "$apkver" --out dist
     python3 -I bin/chain-verify.py items-merge --fragment apk/items-apk-x86_64.json \
       --fragment apk/items-apk-aarch64.json --images out --archives dist --version "$version" --archive archive \
       --digests digests.json --items items.json ;;

@@ -65,6 +65,8 @@ jobs:
         with:
           fetch-depth: 2   # the merge commit and both its parents
           persist-credentials: false
+      - name: skopeo is on the runner image
+        run: command -v skopeo
       # the merge's second parent is the commit Release ran on: the release branch's tip, or the hotfix's
       - name: find the Release run that compared the merged commit
         id: release

@@ -546,7 +546,8 @@ for f in main.go sub/README.md sub/SECURITY.md docsx/a.md README.md.sh docs.md s
   build/locks/archive-keys.sha256 build/melange.yaml.tmpl build/melange-fips.yaml.tmpl build/sealed-env.json \
   build/network-errors.txt .github/policy/a.rego .github/scripts/build.sh .github/scripts/version.sh \
   bin/build-apk.sh bin/build-apk-helper.py bin/build-baselayout-apk.sh bin/build-archives.py bin/assemble-image.sh \
-  bin/apk-tool.py bin/apko-lock.sh bin/apko-lock-check.py bin/archive-pull.sh bin/archive.py bin/gen-recipes.py \
+  bin/apk-common.sh bin/apk_sections.py bin/apk-tool.py bin/apko-lock-check.py bin/archive-pull.sh bin/archive.py \
+  bin/gen-recipes.py \
   bin/go-module-sbom.py bin/install-build-tools.sh bin/install-host-bwrap.py bin/net-probe.py bin/oci-digest.py \
   bin/vex-index.py bin/vex-forms.py bin/new-tool.sh cmd/server/über.go; do
   n=$((n + 1)); change_repo "no$n"; change "$f"; commit_all; release "AC4 only $f changed" "$f"

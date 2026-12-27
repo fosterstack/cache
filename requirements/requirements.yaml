@@ -3094,8 +3094,7 @@ requirements:
       wolfi-refresh.yml (v0.4: it replaced the refresh job of go-freshness.yml). It opens its pull request with the auditor App's token,
       so bin/wolfi-refresh-wiring-test.sh lists it as a credential consumer; the token's reach (a
       refresh/ branch and a pull request) was checked against the repository rulesets and the agent environment's
-      branch policy (ruleset 21172637 targets only the default branch). Rebuilding the archive index and the check
-      that a new lock verifies against the archive (bin/apko-lock.sh) belong to the apko pull request. Known
+      branch policy (ruleset 21172637 targets only the default branch). Known
       residuals: with an open refresh PR and the pointer ahead, the pointer is accepted if it hashes to its own name
       (direction and signature are checked only on the next reconcile run); a forwarded-value echo in error messages
       is not escaped. Round-8 residuals: the fips-module recipe is left modified if the push or the pull request

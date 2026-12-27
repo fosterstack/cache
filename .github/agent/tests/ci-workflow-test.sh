@@ -632,7 +632,8 @@ def check_r2_tar(d, base):   # the tar step makes the tars and .id files and pri
 
 WOLFI_WF = "/.github/workflows/wolfi-refresh.yml"
 WOLFI_GATE = "${{ steps.refresh.outputs.changed == 'true' }}"
-WOLFI_STEPS = ["clone main", "use the Go that go.mod names", "install apko", "log in to ghcr.io",
+WOLFI_STEPS = ["clone main", "skopeo is on the runner image", "use the Go that go.mod names", "install apko",
+               "log in to ghcr.io",
                "refresh the inputs", "get the token that pushes the branch and opens the pull request",
                "open the pull request into main"]
 WOLFI_TOKEN = "steps.app-token.outputs.token"
@@ -661,8 +662,10 @@ def check_wolfi_workflow(d, base):   # the shape of the workflow: triggers, perm
     if "actions/checkout" in text: fail("the workflow still uses actions/checkout")
     if "steps.open" in text or "id: open" in text or "number=" in text:
         fail("the open-pull-request step or its output is still there")
-    clone, go, apko, login, refresh, mint, branch = steps
+    clone, skopeo, go, apko, login, refresh, mint, branch = steps
     if "uses" in clone or "if" in clone or "env" in clone: fail("the clone step is not a plain run step")
+    if set(skopeo) != {"name", "run"} or run_of(skopeo).strip() != "command -v skopeo":
+        fail("the skopeo step is not the plain `command -v skopeo` run step: %s" % skopeo)
     if go["uses"].split("@")[0] != "actions/setup-go" or "if" in go or set(go) != {"name", "uses", "with"}:
         fail("the setup-go step is not named, unconditional and made of name, uses and with alone")
     if go["with"] != {"go-version-file": "go.mod", "cache": False}: fail("setup-go with: %s" % go["with"])

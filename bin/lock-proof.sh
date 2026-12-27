@@ -171,10 +171,10 @@ expect() { # <name> <archive> <temp config or -> <reason regex>
   run "$name" "$2" "$([ "$3" = - ] || echo "$3")"
   [ "$rc" != 0 ] || die "case $name did not fail: the assembly accepted a bad input" 1
   [ "$rc" = 2 ] || die "case $name failed with exit $rc, not the named refusal exit 2 (the exit code must say it was a refusal)" 1
-  grep -E '^(assemble-image|apko-lock)\.sh: ' "$tmp/$name.log" | grep -Eqi -- "$4" ||
+  grep -E '^(assemble-image\.sh|apko-lock-check\.py): ' "$tmp/$name.log" | grep -Eqi -- "$4" ||
     die "case $name was refused (exit 2) but not for its own reason: no message matches /$4/;"\
 " got: $(tail -1 "$tmp/$name.log")" 1
-  results+=("$name|$(grep -E '^(assemble-image|apko-lock)\.sh: ' "$tmp/$name.log" | grep -Ei -m1 -- "$4" | cut -c1-400)")
+  results+=("$name|$(grep -E '^(assemble-image\.sh|apko-lock-check\.py): ' "$tmp/$name.log" | grep -Ei -m1 -- "$4" | cut -c1-400)")
 }
 
 expect missing-package "$tmp/a-missing-package" - "$vre.* is not in the archive"

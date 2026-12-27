@@ -185,11 +185,11 @@ ALLOW_FILES=(
   'build/keys/assembly.rsa.pub'
   'build/keys/assembly.rsa'
   'build/keys/release.rsa.pub'
-  # Build-chain scripts: build-apk, assemble-image, apko-lock, install-build-tools, release-sign-apks,
-  # sealed-proof, lock-proof (.sh); apk-tool, gen-recipes, go-module-sbom (.py).
+  # Build-chain scripts: apk-common, build-apk, assemble-image, install-build-tools, release-sign-apks,
+  # sealed-proof, lock-proof (.sh); apk-tool, apk_sections, gen-recipes, go-module-sbom (.py).
+  'bin/apk-common.sh'
   'bin/build-apk.sh'
   'bin/assemble-image.sh'
-  'bin/apko-lock.sh'
   'bin/install-build-tools.sh'
   'bin/release-sign-apks.sh'
   'bin/sealed-proof.sh'
@@ -203,6 +203,7 @@ ALLOW_FILES=(
   # The wrapper that hands the release role and its token file to a release step as AWS variables.
   'bin/with-aws-token.sh'
   'bin/apk-tool.py'
+  'bin/apk_sections.py'
   'bin/gen-recipes.py'
   'bin/go-module-sbom.py'
   'bin/install-host-bwrap.py'

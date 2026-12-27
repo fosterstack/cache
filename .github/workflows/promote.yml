@@ -40,6 +40,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: skopeo is on the runner image
+        run: command -v skopeo
 
       - name: name the candidate CI built for this commit
         id: plan
@@ -48,7 +50,8 @@ jobs:
           REF: ${{ github.ref }}
           COMMIT: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
-        run: bash bin/promote-plan.sh
+        run: |
+          bash bin/promote-plan.sh
 
       # ubuntu-24.04 image 20261129.29.1, read 2026-12-12: Skopeo 1.13.3, no crane; skopeo drops artifactType
       - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
@@ -163,6 +166,8 @@ jobs:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
+      - name: skopeo is on the runner image
+        run: command -v skopeo
 
       # ubuntu-24.04 image 20261129.29.1, read 2026-12-12: Skopeo 1.13.3, no crane; skopeo drops artifactType
       - name: put the candidate, by its digest, in the registry on this runner
@@ -267,6 +272,8 @@ jobs:
           private-key: ${{ secrets.AUDITOR_APP_PRIVATE_KEY }}
           repositories: cache
           permission-pull-requests: write
+      - name: skopeo is on the runner image
+        run: command -v skopeo
 
       - name: open the pull request from the release branch into main
         env:
