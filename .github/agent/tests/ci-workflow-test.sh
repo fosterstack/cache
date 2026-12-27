@@ -827,7 +827,8 @@ BRANCH_STUBS = dict(
        '  *) exit 3;;\nesac\n',
     # ls-files and diff are git's own, on a work tree the refresh changed: VERSION is listed only if bumped;
     # ls-remote prints the tag lines the case wrote to $RUNNER_TEMP/tags, or fails as a network error would
-    git='case "$1" in rev-parse) echo ' + PARENT + ';; ls-files|diff) exec ' + shutil.which("git") + ' "$@";;\n'
+    git='case "$1" in rev-parse) echo ' + PARENT + ';; ls-files) exec ' + shutil.which("git") + ' "$@";;\n'
+        '  -c) [ "$2 $3" = "core.quotePath=false diff" ] || exit 3; exec ' + shutil.which("git") + ' "$@";;\n'
         '  ls-remote) [ -z "$FAIL_LS_REMOTE" ] || exit 128; cat "$RUNNER_TEMP/tags";; esac\n',
     python3='[ "$4" != commit-input ] || echo "{}" > "$7"\n')
 
@@ -934,7 +935,8 @@ def check_wolfi_branch(d, base):   # VERSION's patch bump when a release is need
                                  "--body-file", scratch + "/summary.md"]: fail("%s: the pr call is %s" % (what, c))
                 elif c[0] != "git": fail("%s: an unexpected call %s" % (what, c))
             if got != calls_want: fail("%s: the calls are %s, want %s" % (what, got, calls_want))
-            if any(c[0] == "git" and c[1] not in ("rev-parse", "ls-files", "ls-remote", "diff") for c in calls):
+            if any(c[0] == "git" and c[1] not in ("rev-parse", "ls-files", "ls-remote")
+                   and c[1:4] != ["-c", "core.quotePath=false", "diff"] for c in calls):
                 fail("%s: an unexpected git call" % what)
         finally: shutil.rmtree(scratch, ignore_errors=True)
 

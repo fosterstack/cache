@@ -1,20 +1,8 @@
 #!/usr/bin/env bash
 # bin/check-artifacts.sh --digests FILE --images DIR --archives DIR --out DIR
-# The release-artifact checks on the exact candidates, run by the candidate job of .github/workflows/ci.yml before the
-# candidate is pushed, and so on every build that reaches it.
-#   REQ-PLAT-001-AC1  each linux/amd64 binary (fscache, fscache-fips) of the archives executes: it starts, answers
-#                     /healthz and round-trips a key
-#   REQ-FIPS-001-AC1  fscache-fips embeds the module selection GOFIPS140=<id of build/locks/fips-module.txt> in its
-#                     build info and fscache embeds none
-#   REQ-FIPS-002-AC1  three runtime postures read from /statusz: the -fips build names the validated module, the
-#                     standard build is off, and the standard build with GODEBUG=fips140=on reports its true state
-#                     and never claims the validated module or a certificate
-#   REQ-FIPS-001-AC2  that forced-standard build is not a validated-module build: the module check of AC1 rejects it
-#   REQ-PLAT-003-AC1  the production and the -fips image run no shell at any probed path
-#   REQ-PLAT-002-AC1  the production and the -fips image archives carry both linux/amd64 and linux/arm64, and the
-#                     image serves cache traffic here
-# Writes OUT/artifacts-result.json naming both candidate digests and every AC asserted. The certificate number is
-# never written.
+# The release-artifact checks on the exact candidates, run by CI before the candidate is pushed: REQ-PLAT-001-AC1,
+# REQ-PLAT-002-AC1, REQ-PLAT-003-AC1, REQ-FIPS-001-AC1 and AC2, REQ-FIPS-002-AC1. Writes OUT/artifacts-result.json
+# naming both candidate digests and the criteria asserted; the certificate number is never written.
 set -euo pipefail
 # an OCI layout directory has oci-layout and an index.json; a docker-save tarball or any other directory is refused
 is_layout() { [ -d "$1" ] && [ -f "$1/oci-layout" ] && [ -f "$1/index.json" ]; }

@@ -24,8 +24,10 @@ check_commit() {
   mkdir -m 700 "$scratch/gnupg"
   GNUPGHOME="$scratch/gnupg" gpg --batch --quiet --import "$scratch/web-flow.gpg" 2> /dev/null ||
     die "the pinned web-flow key does not import"
-  local sha runs name out
-  for sha in $(git rev-list "origin/main..$commit"); do
+  local sha commits runs name out
+  commits=$(git rev-list "origin/main..$commit" 2> /dev/null) ||
+    die "cannot list the commits origin/main..$commit"
+  for sha in $commits; do
     GNUPGHOME="$scratch/gnupg" git -c "gpg.ssh.allowedSignersFile=$scratch/all-signers" \
       verify-commit "$sha" > /dev/null 2>&1 \
       || die "commit $sha is not signed by an allowed or commit signer or by GitHub's web-flow key"
