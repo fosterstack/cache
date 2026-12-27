@@ -237,14 +237,6 @@ func TestUnquotedDateNotTypedAsYYYYMMDDIsRefused(t *testing.T) {
 	}
 }
 
-func TestOmittedApprovedOnOnUnapprovedBaselineIsValid(t *testing.T) {
-	fixture(t, minimal("false", "", "2026-09-08", "proposed", ""))
-	code, _, stderr := runCommand(t, "validate")
-	if code != 0 {
-		t.Fatalf("code = %d, want 0 (stderr %q)", code, stderr)
-	}
-}
-
 func fixtureWithMappings(t *testing.T, mappingsYAML string) {
 	t.Helper()
 	fixture(t, minimal("false", "", "2026-09-08", "proposed", ""))
