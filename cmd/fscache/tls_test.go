@@ -21,7 +21,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -168,6 +167,25 @@ func badPairCases(t *testing.T) []badPairCase {
 	t.Helper()
 	dir := t.TempDir()
 	a := writePair(t, dir, "a", "MARKER-A-7f3c19")
+	missing := filepath.Join(dir, "does-not-exist.pem")
+	const C, K = "FSCACHE_TLS_CERT", "FSCACHE_TLS_KEY"
+	pair := func(cert, key string) map[string]string {
+		return map[string]string{C: cert, K: key}
+	}
+	return append([]badPairCase{
+		{"only the certificate set", map[string]string{C: a.certPath}, []string{C, K, a.certPath}, nil},
+		{"only the key set", map[string]string{K: a.keyPath}, []string{C, K, a.keyPath}, nil},
+		{"certificate path does not exist", pair(missing, a.keyPath),
+			[]string{C, missing}, []string{a.keyPath}},
+		{"key path does not exist", pair(a.certPath, missing), []string{K, missing}, []string{a.certPath}},
+		{"key path is a directory", pair(a.certPath, dir), []string{K, dir}, []string{a.certPath}},
+	}, unusablePairs(t)...)
+}
+
+func unusablePairs(t *testing.T) []badPairCase {
+	t.Helper()
+	dir := t.TempDir()
+	a := writePair(t, dir, "a", "MARKER-A-7f3c19")
 	b := writePair(t, dir, "b", "MARKER-B-2d84e6")
 	write := func(name, content string) string {
 		p := filepath.Join(dir, name)
@@ -182,18 +200,11 @@ func badPairCases(t *testing.T) []badPairCase {
 	}
 	badCert := write("bad-cert.pem", block("CERTIFICATE", "CONTENT-MARKER-cert-not-der"))
 	badKey := write("bad-key.pem", block("PRIVATE KEY", "CONTENT-MARKER-key-not-der"))
-	missing := filepath.Join(dir, "does-not-exist.pem")
 	const C, K = "FSCACHE_TLS_CERT", "FSCACHE_TLS_KEY"
 	pair := func(cert, key string) map[string]string {
 		return map[string]string{C: cert, K: key}
 	}
 	return []badPairCase{
-		{"only the certificate set", map[string]string{C: a.certPath}, []string{C, K, a.certPath}, nil},
-		{"only the key set", map[string]string{K: a.keyPath}, []string{C, K, a.keyPath}, nil},
-		{"certificate path does not exist", pair(missing, a.keyPath),
-			[]string{C, missing}, []string{a.keyPath}},
-		{"key path does not exist", pair(a.certPath, missing), []string{K, missing}, []string{a.certPath}},
-		{"key path is a directory", pair(a.certPath, dir), []string{K, dir}, []string{a.certPath}},
 		{"certificate file is not PEM", pair(notPEM, a.keyPath),
 			[]string{C, notPEM}, []string{notPEM, a.keyPath}},
 		{"key file is not PEM", pair(a.certPath, notPEM), []string{K, notPEM}, []string{notPEM, a.certPath}},
@@ -803,21 +814,7 @@ func TestTLSFileSizeCap(t *testing.T) {
 // proves: REQ-TLS-001-AC3, REQ-TLS-001-AC4 — the refusal is fixed wording with names
 // and paths only, no parser error text
 func TestTLSRefusalTextIsFixed(t *testing.T) {
-	unusable := []string{
-		"certificate and key from different pairs",
-		"certificate file is not PEM",
-		"key file is not PEM",
-		"certificate file holds a key, not a certificate",
-		"key file holds a certificate, not a key",
-		"certificate block does not parse",
-		"key block does not parse",
-	}
-	ran := 0
-	for _, c := range badPairCases(t) {
-		if !slices.Contains(unusable, c.name) {
-			continue
-		}
-		ran++
+	for _, c := range unusablePairs(t) {
 		t.Run(c.name, func(t *testing.T) {
 			cert, key := c.env["FSCACHE_TLS_CERT"], c.env["FSCACHE_TLS_KEY"]
 			want := fmt.Sprintf(notUsablePair, cert, key)
@@ -825,9 +822,6 @@ func TestTLSRefusalTextIsFixed(t *testing.T) {
 				t.Fatalf("error = %v\nwant exactly  %s", err, want)
 			}
 		})
-	}
-	if ran != len(unusable) {
-		t.Fatalf("badPairCases holds %d of the %d unusable pairs named here", ran, len(unusable))
 	}
 }
 

@@ -461,10 +461,11 @@ func withStores(cfg config, log *slog.Logger, m *metrics.Metrics, use func(*cach
 			}
 		}
 		if err := cacheClose(c); err != nil {
-			log.Error("fscache: store close failed; unclean marker kept", "error", err)
-			if err := writeMarker(marker); err != nil {
-				log.Error("fscache: unclean marker not written again", "error", err)
+			if writeErr := writeMarker(marker); writeErr != nil {
+				log.Error("fscache: store close failed; unclean marker not written again", "error", errors.Join(err, writeErr))
+				return
 			}
+			log.Error("fscache: store close failed; unclean marker kept", "error", err)
 			return
 		}
 		if keepMarker {

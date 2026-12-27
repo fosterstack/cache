@@ -516,11 +516,16 @@ func TestServeCloseErrorKeepsMarker(t *testing.T) {
 	cacheClose = func(c *cache.Cache) error { _ = orig(c); return errTestClose }
 	defer func() { cacheClose = orig }()
 
-	if err := serveOnce(t, quietLogger(), nil); err != nil {
+	var logs syncBuffer
+	if err := serveOnce(t, slog.New(slog.NewJSONHandler(&logs, nil)), nil); err != nil {
 		t.Fatalf("serve returned %v; the Close error is logged, not returned", err)
 	}
 	if present, _ := markerPresent(uncleanMarkerPath(dir)); !present {
 		t.Error("marker was cleared despite a Close failure")
+	}
+	kept := recordsWithMsg(t, logs.String(), "fscache: store close failed; unclean marker kept")
+	if len(kept) != 1 || kept[0].Level != "ERROR" || kept[0].Error != errTestClose.Error() {
+		t.Errorf("marker kept records = %+v, want one error carrying %q", kept, errTestClose)
 	}
 }
 
@@ -545,13 +550,20 @@ func TestServeCloseErrorWithMarkerNotWrittenAgainIsLogged(t *testing.T) {
 	if err := serveOnce(t, slog.New(slog.NewJSONHandler(&logs, nil)), nil); err != nil {
 		t.Fatalf("serve returned %v; the Close error is logged, not returned", err)
 	}
-	closed := recordsWithMsg(t, logs.String(), "fscache: store close failed; unclean marker kept")
-	if len(closed) != 1 || closed[0].Error != errTestClose.Error() {
-		t.Errorf("close failure records = %+v, want one carrying %q", closed, errTestClose)
+	var failures []logRecord
+	for _, r := range decodeLog(t, logs.String()) {
+		if strings.Contains(r.Msg, "marker kept") {
+			t.Errorf("the log claims the marker was kept: %+v", r)
+		}
+		if r.Level == "ERROR" {
+			failures = append(failures, r)
+		}
 	}
-	rewrite := recordsWithMsg(t, logs.String(), "fscache: unclean marker not written again")
-	if len(rewrite) != 1 || !strings.Contains(rewrite[0].Error, uncleanMarkerPath(dir)) {
-		t.Errorf("marker write records = %+v, want one naming the marker", rewrite)
+	if len(failures) != 1 || failures[0].Msg != "fscache: store close failed; unclean marker not written again" ||
+		!strings.Contains(failures[0].Error, errTestClose.Error()) ||
+		!strings.Contains(failures[0].Error, uncleanMarkerPath(dir)) {
+		t.Errorf("error records = %+v, want one saying the marker was not written again, "+
+			"carrying %q and the write error", failures, errTestClose)
 	}
 }
 
