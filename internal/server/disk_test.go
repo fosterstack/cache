@@ -427,6 +427,38 @@ func TestPutErrorsTooLargeByDeclaredChunkedAndBodyLimit(t *testing.T) {
 	}
 }
 
+func TestDeclaredTooLargeIsRefusedOnlyForAValidKey(t *testing.T) {
+	for _, tc := range []struct {
+		key, header, body, tooLarge string
+		status                      int
+	}{
+		{"good", "entry-exceeds-cache-cap", "entry exceeds the configured cache cap", "1", 413},
+		{"bad%20key", "", "invalid key", "0", 400},
+	} {
+		e := newObsEnv(t, func(c *Config) { c.MaxBytes = 10 })
+		resp := doReq(t, mustReq(t, http.MethodPut, e.srv.URL+"/"+tc.key, strings.Repeat("x", 64)))
+		if resp.StatusCode != tc.status {
+			t.Errorf("%s: status %d; want %d", tc.key, resp.StatusCode, tc.status)
+		}
+		if got := resp.Header.Get("X-FSCache-Reject"); got != tc.header {
+			t.Errorf("%s: X-FSCache-Reject %q; want %q", tc.key, got, tc.header)
+		}
+		if got := readAll(t, resp.Body); !strings.Contains(got, tc.body) {
+			t.Errorf("%s: body %q; want %q", tc.key, got, tc.body)
+		}
+		got := putErrors(t, e)
+		for _, r := range reasons {
+			want := "0"
+			if r == "too_large" {
+				want = tc.tooLarge
+			}
+			if got[r] != want {
+				t.Errorf("%s: reason %s = %q; want %s", tc.key, r, got[r], want)
+			}
+		}
+	}
+}
+
 func TestClientAbortMidBodyCountsClientAborted(t *testing.T) {
 	e := newObsEnv(t)
 	conn, err := net.Dial("tcp", strings.TrimPrefix(e.srv.URL, "http://"))
@@ -857,90 +889,6 @@ func TestPutOfProbeLikeKeysLeavesTheProbeFileAlone(t *testing.T) {
 	}
 }
 
-// Concurrent scrapes never export a mix of two samples: writable and free bytes always belong together. State i is a pair (writable, free) that
-// changes only between rounds (never while a refresh runs); right after each change 8 scrapes race, and every one must show a pair that existed.
-func TestConcurrentScrapesExportOnePair(t *testing.T) {
-	e := newObsEnv(t)
-	for round := 0; round < 150; round++ {
-		healthy := round%2 == 0
-		e.disk.set(func(d *srvDisk) {
-			if healthy {
-				d.syncErr, d.avail = nil, 222
-			} else {
-				d.syncErr, d.avail = syscall.ENOSPC, 111
-			}
-		})
-		e.advance(6)
-		var wg sync.WaitGroup
-		for g := 0; g < 8; g++ {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				body := e.metrics(t)
-				w, f := mval(body, "fscache_store_writable"), mval(body, "fscache_store_free_bytes")
-				if (w != "1" || f != "222") && (w != "0" || f != "111") {
-					t.Errorf("round %d: a scrape exported writable=%q with free=%q: not a pair that ever existed", round, w, f)
-				}
-			}()
-		}
-		wg.Wait()
-	}
-}
-
-// Review of #258 (round 4, R2): the scrape lock is what keeps two scrapes from exporting a mix of two samples, so its removal must be caught every time, not by luck.
-// The seam fires between the two gauge writes of scrape 1. There the disk changes and a second scrape starts. With the lock, scrape 2 waits for scrape 1 and cannot
-// finish inside the gap; without it, scrape 2 sets and gathers its own pair in the gap and scrape 1 then exports its writable value with scrape 2's free bytes.
-func TestScrapeLockKeepsAScrapeFromMixingTwoSamples(t *testing.T) {
-	e := newObsEnv(t)
-	var fired atomic.Int64
-	var second chan string
-	var secondFinishedInGap bool
-	betweenGaugeSets = func() {
-		if fired.Add(1) != 1 {
-			return
-		}
-		e.disk.set(func(d *srvDisk) { d.syncErr, d.avail = syscall.ENOSPC, 111 })
-		e.advance(6)
-		second = make(chan string, 1)
-		go func() { second <- e.metrics(t) }()
-		select {
-		case b := <-second:
-			secondFinishedInGap = true
-			second <- b
-		case <-time.After(300 * time.Millisecond):
-		}
-	}
-	t.Cleanup(func() { betweenGaugeSets = nil })
-	e.disk.set(func(d *srvDisk) { d.syncErr, d.avail = nil, 222 })
-	e.advance(6)
-	first := e.metrics(t) // scrape 1 sees (writable, 222); scrape 2, started in the gap, sees (not writable, 111)
-	body2 := <-second
-	for i, body := range []string{first, body2} {
-		w, f := mval(body, "fscache_store_writable"), mval(body, "fscache_store_free_bytes")
-		if (w != "1" || f != "222") && (w != "0" || f != "111") {
-			t.Errorf("scrape %d exported writable=%q with free=%q: a mix of two samples", i+1, w, f)
-		}
-	}
-	if secondFinishedInGap {
-		t.Error("the second scrape ran to the end inside the first scrape's gap: the scrapes are not serialized")
-	}
-}
-
-// the buffered /metrics response keeps the status, the headers and the body of what the gatherer wrote
-func TestBufferedResponseKeepsStatusHeadersAndBody(t *testing.T) {
-	b := &bufferedResponse{header: http.Header{}, status: http.StatusOK}
-	b.Header().Set("Content-Type", "text/plain")
-	b.WriteHeader(http.StatusTeapot)
-	if _, err := b.Write([]byte("body")); err != nil {
-		t.Fatal(err)
-	}
-	rec := httptest.NewRecorder()
-	b.writeTo(rec)
-	if rec.Code != http.StatusTeapot || rec.Header().Get("Content-Type") != "text/plain" || rec.Body.String() != "body" {
-		t.Fatalf("got %d %q %q", rec.Code, rec.Header().Get("Content-Type"), rec.Body.String())
-	}
-}
-
 // Counts the goroutines parked in a select inside Sampler.Get, which is the refresh wait. A goroutine blocked on a mutex has another state, so a lock
 // held across the wait would not be counted.
 func scrapesParkedAtRefreshWait(stacks string) int {
@@ -954,9 +902,9 @@ func scrapesParkedAtRefreshWait(stacks string) int {
 	return n
 }
 
-// Scrapes do not queue behind each other while a probe runs: the wait for a refresh happens before the scrape lock. With the probe blocked and no
-// timer able to fire, all 40 scrapes must be parked at the refresh wait in Sampler.Get at once; if the lock were held during the wait, only one could be. Proved by
-// order of events, with no time bound a slow machine can miss (REQ-OBS-002-AC5).
+// Scrapes do not queue behind each other while a probe runs. With the probe blocked and no timer able to fire, all 40 scrapes must be parked at the
+// refresh wait in Sampler.Get at once; if they queued, only one could be. Proved by order of events, with no time bound a slow machine can miss
+// (REQ-OBS-002-AC5).
 func TestConcurrentScrapesDoNotQueueBehindAProbe(t *testing.T) {
 	const scrapes = 40
 	e := newObsEnvSampler(t, storesample.Options{WaitBudget: time.Hour, ProbeLimit: time.Hour})

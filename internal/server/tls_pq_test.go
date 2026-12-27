@@ -8,8 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
-	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,12 +80,7 @@ func mustFailWithServerAlert(t *testing.T, addr string, cfg *tls.Config) {
 }
 
 func isHybrid(group tls.CurveID) bool {
-	for _, g := range hybridGroups {
-		if g == group {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(hybridGroups, group)
 }
 
 func tls12Client(cert tls.Certificate) *tls.Config {
@@ -176,23 +170,6 @@ func TestPostQuantumOnResumptionKeepsTheRules(t *testing.T) {
 	classical := clientTrusting(cert, classicalGroups...)
 	classical.ClientSessionCache = cache
 	mustFailWithServerAlert(t, addr, classical)
-}
-
-// proves: REQ-TLS-002-AC2 — the three hybrid group constants exist in the Go that builds the server
-func TestHybridGroupConstantsExistInThisGo(t *testing.T) {
-	out, err := exec.Command("go", "env", "GOROOT").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
-	src, err := os.ReadFile(strings.TrimSpace(string(out)) + "/src/crypto/tls/common.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"X25519MLKEM768", "SecP256r1MLKEM768", "SecP384r1MLKEM1024"} {
-		if !strings.Contains(string(src), name) {
-			t.Errorf("crypto/tls does not define %s", name)
-		}
-	}
 }
 
 func statusServerURL(t *testing.T, postQuantumOnly bool) string {

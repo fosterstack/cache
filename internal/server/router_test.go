@@ -1,6 +1,9 @@
 package server
 
 import (
+	"bufio"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -76,14 +79,25 @@ func TestMalformedPathsRejectedNoRedirect(t *testing.T) {
 		"/x/%2e%2e/alias",
 		"/x/%2e/alias",
 		"/x/%2f/alias",
+		"/trailing/",
+		"/x%2F%2Falias",
+		"/x%2F..%2Falias",
+		"/x%2F.%2Falias",
+		"/alias%2F",
 	} {
-		req := mustReq(t, http.MethodPut, srv.URL+raw, "payload")
-		resp := doReqNoRedirect(t, req)
-		if resp.StatusCode != http.StatusBadRequest {
-			t.Errorf("PUT %s: status = %d, want 400 (no redirect)", raw, resp.StatusCode)
+		for _, method := range []string{http.MethodPut, http.MethodGet} {
+			resp := doReqNoRedirect(t, mustReq(t, method, srv.URL+raw, "payload"))
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("%s %s: status = %d, want 400 (no redirect)", method, raw, resp.StatusCode)
+			}
+			if loc := resp.Header.Get("Location"); loc != "" {
+				t.Errorf("%s %s: got redirect to %q; malformed paths must not redirect", method, raw, loc)
+			}
 		}
-		if loc := resp.Header.Get("Location"); loc != "" {
-			t.Errorf("PUT %s: got redirect to %q; malformed paths must not redirect", raw, loc)
+	}
+	for _, method := range []string{http.MethodPut, http.MethodGet} {
+		if got := rawStatus(t, srv, method, "/x/%zz/y"); got != http.StatusBadRequest {
+			t.Errorf("%s /x/%%zz/y: status = %d, want 400", method, got)
 		}
 	}
 	if n := mustEntryCount(t, c); n != 0 {
@@ -148,27 +162,37 @@ func TestReservedPathsRefuseWritesUnderAuth(t *testing.T) {
 	}
 }
 
-// rawPathIsMalformed is unexported; unit-test its branches directly,
-// including the ones the front controller cannot route to (the bare root
-// is handled as a reserved path before this is called, and an undecodable
-// escape rarely survives an HTTP client).
-func TestRawPathIsMalformed(t *testing.T) {
-	cases := []struct {
-		path string
-		want bool
-	}{
-		{"/", false},            // bare root: handled as reserved, not here
-		{"/valid/key-1", false}, // ordinary multi-segment key
-		{"/x/../y", true},       // literal ..
-		{"/x/./y", true},        // literal .
-		{"/x//y", true},         // empty segment
-		{"/x/%2e%2e/y", true},   // encoded ..
-		{"/trailing/", true},    // trailing slash -> empty segment
-		{"/x/%zz/y", true},      // undecodable percent-escape
+func rawStatus(t *testing.T, srv *httptest.Server, method, path string) int {
+	t.Helper()
+	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		if got := rawPathIsMalformed(tc.path); got != tc.want {
-			t.Errorf("rawPathIsMalformed(%q) = %v, want %v", tc.path, got, tc.want)
-		}
+	defer func() { _ = conn.Close() }()
+	if _, err := io.WriteString(conn, method+" "+path+" HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestEncodedSlashBetweenGoodSegmentsIsTheKey(t *testing.T) {
+	h, c := newTestHandlerWithStore(t, Credentials{})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+
+	if resp := doReqNoRedirect(t, mustReq(t, http.MethodPut, srv.URL+"/a%2Fb", "payload")); resp.StatusCode != http.StatusCreated {
+		t.Fatalf("PUT /a%%2Fb: status = %d, want 201", resp.StatusCode)
+	}
+	resp := doReqNoRedirect(t, mustReq(t, http.MethodGet, srv.URL+"/a/b", ""))
+	if resp.StatusCode != http.StatusOK || readAll(t, resp.Body) != "payload" {
+		t.Errorf("GET /a/b: status = %d, want 200 with the bytes stored as /a%%2Fb", resp.StatusCode)
+	}
+	if n := mustEntryCount(t, c); n != 1 {
+		t.Errorf("store holds %d entries, want 1", n)
 	}
 }

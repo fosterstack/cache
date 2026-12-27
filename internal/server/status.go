@@ -73,11 +73,11 @@ func TLSKeyExchange(postQuantumOnly bool) string {
 	return "default"
 }
 
-func (s *statusSource) snapshot() Status {
+func (s *statusSource) identity() Status {
 	bi := buildinfo.Read()
 	up := time.Since(s.started)
 
-	st := Status{
+	return Status{
 		Version:        bi.Version,
 		Revision:       bi.Revision,
 		Modified:       bi.Modified,
@@ -86,9 +86,13 @@ func (s *statusSource) snapshot() Status {
 		TLSKeyExchange: TLSKeyExchange(s.cfg.PostQuantumOnly),
 		UptimeSeconds:  up.Seconds(),
 		Uptime:         up.Round(time.Second).String(),
-		MaxBytes:       s.cfg.MaxBytes,
-		AuthEnabled:    s.cfg.Auth.enabled(),
 	}
+}
+
+func (s *statusSource) snapshot() Status {
+	st := s.identity()
+	st.MaxBytes = s.cfg.MaxBytes
+	st.AuthEnabled = s.cfg.Auth.enabled()
 
 	st.PutErrors = map[string]float64{}
 	for _, r := range metrics.PutErrorReasons {
@@ -98,14 +102,7 @@ func (s *statusSource) snapshot() Status {
 		smp := s.cfg.Sampler.Get()
 		st.StoreWritable, st.StoreFreeBytes = smp.Writable, smp.FreeBytes
 	}
-	if s.cfg.Cache != nil {
-		if total, err := s.cfg.Cache.TotalSize(); err == nil {
-			st.StoreBytes = total
-		}
-		if n, err := s.cfg.Cache.EntryCount(); err == nil {
-			st.StoreEntries = n
-		}
-	}
+	st.StoreBytes, st.StoreEntries = s.totals.read()
 	if m := s.cfg.Metrics; m != nil {
 		st.CacheHits = counterValue(m.CacheHitsTotal)
 		st.CacheMisses = counterValue(m.CacheMissTotal)
@@ -124,6 +121,7 @@ func (s *statusSource) snapshot() Status {
 type statusSource struct {
 	cfg     Config
 	started time.Time
+	totals  storeTotals
 }
 
 // wantsHTML reports whether the caller looks like a browser. curl and
@@ -155,7 +153,7 @@ func (s *statusSource) handleStatus(w http.ResponseWriter, r *http.Request) {
 // a non-empty key.
 func (s *statusSource) handleRoot(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	if err := landingTmpl.Execute(w, s.snapshot().view()); err != nil {
+	if err := landingTmpl.Execute(w, s.identity()); err != nil {
 		s.cfg.Log.Error("server: landing template", "error", loggableErr(err))
 	}
 }

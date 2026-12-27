@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/fosterstack/cache/internal/blobstore"
@@ -69,54 +68,47 @@ var levelCallers = map[string]*Credentials{
 	"ro":      &levelRO,
 }
 
-// Codes per method, in the order of levelMethods: S is served (200, or 201 for
-// PUT), the others are the status. The read-only pair is judged by its pair
-// at every level.
+// Codes per method, in the order of levelMethods; 200 and 201 are served. The
+// read-only pair is judged by its pair at every level.
 var levelMethods = []string{"GET", "HEAD", "PUT", "DELETE", "POST", "OPTIONS"}
 
 var requestTable = []struct {
 	level, caller string
-	want          string
+	want          [6]int
 }{
 	// REQ-AUTH-006-AC1
-	{LevelNone, "nologin", "401 401 401 401 401 401"},
-	{LevelNone, "wrong", "401 401 401 401 401 401"},
-	{LevelNone, "rw", "S S S 405 405 405"},
-	{LevelNone, "ro", "S S 403 403 403 403"},
-	{"", "nologin", "401 401 401 401 401 401"},
+	{LevelNone, "nologin", [6]int{401, 401, 401, 401, 401, 401}},
+	{LevelNone, "wrong", [6]int{401, 401, 401, 401, 401, 401}},
+	{LevelNone, "rw", [6]int{200, 200, 201, 405, 405, 405}},
+	{LevelNone, "ro", [6]int{200, 200, 403, 403, 403, 403}},
+	{"", "nologin", [6]int{401, 401, 401, 401, 401, 401}},
 	// REQ-AUTH-006-AC2
-	{LevelRead, "nologin", "S S 401 401 401 401"},
-	{LevelRead, "wrong", "401 401 401 401 401 401"},
-	{LevelRead, "rw", "S S S 405 405 405"},
-	{LevelRead, "ro", "S S 403 403 403 403"},
+	{LevelRead, "nologin", [6]int{200, 200, 401, 401, 401, 401}},
+	{LevelRead, "wrong", [6]int{401, 401, 401, 401, 401, 401}},
+	{LevelRead, "rw", [6]int{200, 200, 201, 405, 405, 405}},
+	{LevelRead, "ro", [6]int{200, 200, 403, 403, 403, 403}},
 	// REQ-AUTH-006-AC3
-	{LevelReadWrite, "nologin", "S S S 405 405 405"},
-	{LevelReadWrite, "wrong", "401 401 401 401 401 401"},
-	{LevelReadWrite, "rw", "S S S 405 405 405"},
-	{LevelReadWrite, "ro", "S S 403 403 403 403"},
+	{LevelReadWrite, "nologin", [6]int{200, 200, 201, 405, 405, 405}},
+	{LevelReadWrite, "wrong", [6]int{401, 401, 401, 401, 401, 401}},
+	{LevelReadWrite, "rw", [6]int{200, 200, 201, 405, 405, 405}},
+	{LevelReadWrite, "ro", [6]int{200, 200, 403, 403, 403, 403}},
 }
 
 func TestAnonymousLevelRequests(t *testing.T) {
 	for _, row := range requestTable {
 		for i, method := range levelMethods {
-			code := strings.Fields(row.want)[i]
+			code := row.want[i]
 			t.Run(row.level+"/"+row.caller+"/"+method, func(t *testing.T) {
 				h := newLevelHandler(t, levelRW, levelRO, row.level)
 				rec := levelSend(t, h, method, "/stored", "new", levelCallers[row.caller])
-				served := code == "S"
-				if served {
-					code = "200"
-					if method == "PUT" {
-						code = "201"
-					}
+				served := code == http.StatusOK || code == http.StatusCreated
+				if got := rec.Code; got != code {
+					t.Fatalf("status = %d, want %d", got, code)
 				}
-				if got := rec.Code; got != levelAtoi(t, code) {
-					t.Fatalf("status = %d, want %s", got, code)
+				if got := rec.Header().Get("WWW-Authenticate") != ""; got != (code == http.StatusUnauthorized) {
+					t.Errorf("WWW-Authenticate present = %v, want %v", got, code == http.StatusUnauthorized)
 				}
-				if got := rec.Header().Get("WWW-Authenticate") != ""; got != (code == "401") {
-					t.Errorf("WWW-Authenticate present = %v, want %v", got, code == "401")
-				}
-				if got := rec.Header().Get("Allow") != ""; code == "405" && !got {
+				if got := rec.Header().Get("Allow") != ""; code == http.StatusMethodNotAllowed && !got {
 					t.Error("405 without an Allow header")
 				}
 				wantBody := "old"
@@ -129,15 +121,6 @@ func TestAnonymousLevelRequests(t *testing.T) {
 			})
 		}
 	}
-}
-
-func levelAtoi(t *testing.T, s string) int {
-	t.Helper()
-	n := 0
-	for _, r := range s {
-		n = n*10 + int(r-'0')
-	}
-	return n
 }
 
 // REQ-AUTH-006-AC4

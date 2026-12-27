@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html/template"
 	"io"
 	"net/http/httptest"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/fosterstack/cache/internal/blobstore"
+	"github.com/fosterstack/cache/internal/buildinfo"
 	"github.com/fosterstack/cache/internal/cache"
 	"github.com/fosterstack/cache/internal/metadata"
 	"github.com/fosterstack/cache/internal/metrics"
@@ -49,6 +51,7 @@ func decodeStatus(t *testing.T, base string, auth *Credentials) Status {
 }
 
 func TestStatuszReportsCacheStateAsJSON(t *testing.T) {
+	setGaugesMaxAge(t, 0)
 	h := newTestHandler(t, Credentials{})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
@@ -168,6 +171,43 @@ func TestRootServesLandingPageNot400(t *testing.T) {
 	}
 	if !strings.Contains(readAll(t, resp.Body), "/statusz") {
 		t.Error("landing page does not link to /statusz")
+	}
+}
+
+func TestLandingPageReadsNoStoreAndNoDisk(t *testing.T) {
+	setGaugesMaxAge(t, 0)
+	cs := &countingStore{}
+	e := newObsEnv(t, func(c *Config) {
+		cs.Store = c.Cache
+		c.Cache = cs
+		c.PostQuantumOnly = true
+	})
+	cs.totals.Store(0)
+	cs.counts.Store(0)
+	probes, stats := e.disk.probes.Load(), e.disk.statfs.Load()
+	e.advance(60)
+
+	code, page := e.get(t, "/")
+	if code != 200 {
+		t.Fatalf("GET /: status = %d, want 200", code)
+	}
+	if a, b := cs.totals.Load(), cs.counts.Load(); a != 0 || b != 0 {
+		t.Errorf("GET / made %d TotalSize and %d EntryCount calls, want 0 and 0", a, b)
+	}
+	if p, s := e.disk.probes.Load(), e.disk.statfs.Load(); p != probes || s != stats {
+		t.Errorf("GET / sampled the disk: probes %d->%d, statfs %d->%d", probes, p, stats, s)
+	}
+	bi := buildinfo.Read()
+	for _, want := range []string{
+		"<th>Version</th><td>" + template.HTMLEscapeString(bi.Version) + "</td>",
+		"<th>FIPS 140-3</th>", template.HTMLEscapeString(bi.FIPSNote()),
+		"<th>TLS key exchange</th><td>post-quantum key exchange only</td>",
+		"<th>Uptime</th><td>0s</td>",
+		`href="/statusz"`, `href="/metrics"`, `href="/healthz"`, `href="https://github.com/fosterstack/cache"`,
+	} {
+		if !strings.Contains(page, want) {
+			t.Errorf("landing page lacks %q:\n%s", want, page)
+		}
 	}
 }
 

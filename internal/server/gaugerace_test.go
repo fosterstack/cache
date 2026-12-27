@@ -97,6 +97,7 @@ func (s *countingStore) EntryCount() (int, error) {
 // Rule: a PUT does not read TotalSize or EntryCount; a scrape shows the
 // stored totals.
 func TestPutDoesNotRefreshGaugesScrapeDoes(t *testing.T) {
+	setGaugesMaxAge(t, 0)
 	_, c := newTestHandlerWithStore(t, Credentials{})
 	cs := &countingStore{Store: c}
 	reg := prometheus.NewRegistry()
@@ -197,6 +198,46 @@ func TestScrapeReusesGaugesWithinMaxAge(t *testing.T) {
 	if text := scrape(t, srv.URL); !strings.Contains(text, "fscache_store_entries 2\n") {
 		t.Errorf("scrape with gaugesMaxAge 0 lacks fscache_store_entries 2:\n%s", text)
 	}
+}
+
+func setGaugesMaxAge(t *testing.T, age time.Duration) {
+	t.Helper()
+	prev := gaugesMaxAge
+	gaugesMaxAge = age
+	t.Cleanup(func() { gaugesMaxAge = prev })
+}
+
+func TestStatuszAndMetricsShareOneStoreReading(t *testing.T) {
+	setGaugesMaxAge(t, time.Hour)
+	srv, cs := newCountingServer(t)
+	check := func(when string, reads int64, entries int, bytes int64) {
+		t.Helper()
+		st := decodeStatus(t, srv.URL, nil)
+		if st.StoreEntries != entries || st.StoreBytes != bytes {
+			t.Errorf("%s: /statusz = %d entries, %d bytes; want %d, %d", when, st.StoreEntries, st.StoreBytes, entries, bytes)
+		}
+		text := scrape(t, srv.URL)
+		if mval(text, "fscache_store_entries") != fmt.Sprint(entries) || mval(text, "fscache_store_bytes") != fmt.Sprint(bytes) {
+			t.Errorf("%s: /metrics lacks %d entries, %d bytes:\n%s", when, entries, bytes, text)
+		}
+		if a, b := cs.totals.Load(), cs.counts.Load(); a != reads || b != reads {
+			t.Errorf("%s: %d TotalSize and %d EntryCount calls, want %d each", when, a, b, reads)
+		}
+	}
+	check("first requests after New", 1, 0, 0)
+	put(t, srv.URL, "a", "xx")
+	check("after a PUT, within the age", 1, 0, 0)
+
+	gaugesMaxAge = 0
+	decodeStatus(t, srv.URL, nil)
+	gaugesMaxAge = time.Hour
+	check("after /statusz refreshed", 2, 1, 2)
+
+	put(t, srv.URL, "b", "yyy")
+	gaugesMaxAge = 0
+	scrape(t, srv.URL)
+	gaugesMaxAge = time.Hour
+	check("after a scrape refreshed", 3, 2, 5)
 }
 
 func scrape(t *testing.T, base string) string {

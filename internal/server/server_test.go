@@ -280,6 +280,7 @@ func TestPutAtExactlyMaxBodyBytesSucceeds(t *testing.T) {
 // but never Set(), so they permanently reported 0 regardless of actual
 // cache contents.
 func TestMetricsReportsStoreBytesAndEntries(t *testing.T) {
+	setGaugesMaxAge(t, 0)
 	h := newTestHandler(t, Credentials{})
 	srv := httptest.NewServer(h)
 	defer srv.Close()
