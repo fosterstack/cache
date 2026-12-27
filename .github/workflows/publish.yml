@@ -15,6 +15,7 @@ permissions: {}
 concurrency:
   group: publish
   cancel-in-progress: false
+  queue: max
 
 jobs:
   # Its own job: for a change that customers do not get the signing job must not start.

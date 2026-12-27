@@ -881,6 +881,8 @@ def check_wolfi_branch(d, base):   # VERSION's patch bump when a release is need
             for f in (image_lock, tool_lock, recipe): open(ws + "/" + f, "w").write("old\n")
             if not os.path.exists(base + "/bin/nothing-to-release.sh"): fail("bin/nothing-to-release.sh is missing")
             shutil.copy(base + "/bin/nothing-to-release.sh", ws + "/bin/")
+            os.makedirs(ws + "/.github/scripts")
+            shutil.copy(base + "/.github/scripts/version.sh", ws + "/.github/scripts/")
             subprocess.run("git init -q . && git add -A && git -c user.name=t -c user.email=t@t commit -qm x",
                            shell=True, cwd=ws, check=True)
             for f in changed: open(ws + "/" + f, "w").write("new\n")

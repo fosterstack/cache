@@ -401,6 +401,8 @@ root = sys.argv[1]
 rel = yaml.safe_load(open(root + "/.github/workflows/release.yml"))
 pub = yaml.safe_load(open(root + "/.github/workflows/publish.yml"))
 def out(ok, msg): print(("ok   " if ok else "FAIL ") + msg)
+want = {"group": "publish", "cancel-in-progress": False, "queue": "max"}
+out(pub.get("concurrency") == want, "publish.yml queues every run behind the running one (%r)" % pub.get("concurrency"))
 on = rel.get("on", rel.get(True))
 out(on == {"push": {"tags": ["v*.*.*"]}},
     "AC1 release.yml starts on exactly the push of tags v*.*.*, no other trigger (on: %r)" % (on,))
@@ -823,6 +825,38 @@ else
   merges "AC4 a release: its own tag is merged back" v9.9.9 v9.9.9
   run_merge "" 1; [ "$mrc" != 0 ] && ok "AC3 a failing merge fails the step" || bad "AC3 release-merge.sh failed and the step passed"
 fi
+
+mkdir "$work/tools" "$work/nols"
+cp "$root/.github/scripts/create-hotfix.sh" "$root/.github/scripts/version.sh" "$work/tools/"
+printf '#!/bin/sh\nexit 0\n' > "$work/tools/refresh.sh"
+printf '#!/bin/sh\n[ "$1" != ls-remote ] || exit 128\nexec %s "$@"\n' "$(command -v git)" > "$work/nols/git"
+chmod +x "$work/tools/refresh.sh" "$work/nols/git"
+hf_repo() {
+  new_repo "$1"
+  printf -- "$2" > "$R/seed/VERSION"; "${S[@]}" commit -q -am version --allow-empty; "${S[@]}" push -q origin main
+  git clone -q "$R/origin.git" "$R/clone"
+}
+hf() {
+  rc=0
+  ( cd "$R/clone" && PATH="${1:+$1:}$PATH" bash "$work/tools/create-hotfix.sh" x "$R/wt" ) \
+    > "$R/out" 2> "$R/err" || rc=$?
+}
+hf_makes() {
+  if [ "$rc" = 0 ] && [ "$(cat "$R/wt/VERSION")" = "$2" ] && [ "$(cat "$R/out")" = "$R/wt"$'\n'"$2" ]
+  then ok "$1"; else bad "$1: rc=$rc, wanted $2, printed '$(tr '\n' ' ' < "$R/out")' $(head -c 200 "$R/err")"; fi
+}
+hf_refuses() {
+  if [ "$rc" != 0 ] && { [ -z "$2" ] || [ "$rc" = "$2" ]; } && [ ! -e "$R/wt" ] &&
+     ! git -C "$R/clone" rev-parse -q --verify refs/heads/hotfix/x > /dev/null
+  then ok "$1"; else bad "$1: rc=$rc, or the worktree or the branch is left"; fi
+}
+hf_repo hf-none '1.1.0\n'; hf; hf_makes "create-hotfix: no tag, main's patch plus one" 1.1.1
+hf_repo hf-left '1.1.0\n'
+for t in v1.1.1 v1.1.2 v1.1.7-rc1 v1.2.9 v2.1.9; do "${S[@]}" tag "$t"; done
+"${S[@]}" push -q origin --tags; hf; hf_makes "create-hotfix: the number is above a left-over tag" 1.1.3
+hf_repo hf-bad '1.1\n'; hf; hf_refuses "create-hotfix: a bad VERSION on main exits 2 and leaves nothing" 2
+hf_repo hf-two '1.1.0\n\n'; hf; hf_refuses "create-hotfix: a second VERSION line exits 2 and leaves nothing" 2
+hf_repo hf-nols '1.1.0\n'; hf "$work/nols"; hf_refuses "create-hotfix: unreadable tags fail and leave nothing" ""
 
 echo "hotfix-tag: $pass passed, $failn failed"
 [ "$failn" -eq 0 ]

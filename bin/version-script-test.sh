@@ -148,5 +148,36 @@ then ok "V2 version.sh: a tag start prints VERSION alone, a dispatch follows the
 else bad "V2 version.sh starts: $(echo "$out" | head -8 | tr '\n' '|')"
 fi
 
+nextpatch() {
+  local s=$1 o=$work/origin.git r v
+  git init -q --bare "$o"
+  mkrepo "$work/next" develop '1.2.3\n'; git -C "$work/next" remote add origin "$o"
+  is() {
+    ( cd "$work/next" && bash "$s" next-patch > "$work/out" 2> "$work/err" ) || echo "$1: exited $?"
+    [ "$(cat "$work/out")" = "$1" ] || echo "printed '$(cat "$work/out")', want $1"
+  }
+  refuses() {
+    ( cd "$work/next" && bash "$s" next-patch > "$work/out" 2> "$work/err" ) && echo "$1: exit 0"
+    [ ! -s "$work/out" ] || echo "$1: wrote to stdout"
+  }
+  is 1.2.4
+  for r in v1.2.9 v1.2.10 v1.2.2 v1.2.30-rc1 v1.3.40 v11.2.50; do
+    git -C "$work/next" push -q origin "HEAD:refs/tags/$r"
+  done
+  is 1.2.11
+  printf '1.2.20\n' > "$work/next/VERSION"; is 1.2.21
+  for v in '' '1.2.3' '1.2.3\n\n' 'v1.2.3\n' '1.2\n' '01.2.3\n'; do
+    printf -- "$v" > "$work/next/VERSION"; refuses "VERSION '$v'"
+  done
+  rm "$work/next/VERSION"; refuses "no VERSION"
+  printf '1.2.3\n' > "$work/next/VERSION"; git -C "$work/next" remote set-url origin "$work/gone.git"
+  refuses "unreadable tags"
+}
+out=$(nextpatch "$script" 2>&1 || true)
+if [ -z "$out" ]
+then ok "V3 version.sh next-patch: above VERSION and every tag of its x.y; refuses a bad VERSION and unreadable tags"
+else bad "V3 version.sh next-patch: $(echo "$out" | head -8 | tr '\n' '|')"
+fi
+
 echo "version-script: $pass passed, $failn failed"
 [ "$failn" = 0 ]

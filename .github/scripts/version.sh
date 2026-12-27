@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prints the version a build of this commit gets. x.y.z is the VERSION file.
+# Prints the version a build of this commit gets, or for next-patch the next patch release. x.y.z is the VERSION file.
 #   Release's start (a pushed tag, a maintainer's signed tag or an automated patch tag): x.y.z of the commit being built,
 #     never read from the tag's name.
 #   a push to develop, release/* or hotfix/*: x.y.z-g<hash>, the candidate's name.
@@ -14,6 +14,18 @@ version_file() {
     { echo "version.sh: VERSION is not one line of x.y.z" >&2; exit 1; }
   echo "$version"
 }
+if [ "${1:-}" = next-patch ]; then
+  version=$(version_file)
+  IFS=. read -r major minor patch <<< "$version"
+  tags=$(git ls-remote --tags --refs origin "v$major.$minor.*")
+  while read -r _ ref; do
+    tagged=${ref#"refs/tags/v$major.$minor."}
+    case $tagged in ''|*[!0-9]*) continue ;; esac
+    [ "$tagged" -le "$patch" ] || patch=$tagged
+  done <<< "$tags"
+  echo "$major.$minor.$((patch + 1))"
+  exit
+fi
 if [ "${GITHUB_REF_TYPE:-}" = tag ]; then
   version=$(version_file)
   echo "$version"
