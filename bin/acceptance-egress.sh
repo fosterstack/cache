@@ -6,14 +6,14 @@
 #
 # Runner ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09): lists gcc 4:13.2.0-7ubuntu1,
 # make 4.3-4.1build2, xz-utils, wget, file, dnsutils, netcat and iputils-ping; it has no line for strace, tcpdump,
-# tshark or libc6-dev (the static libc). So the static strace is built in the Alpine builder below, and tshark,
+# tshark or libc6-dev (the static libc). So the static strace is built in the gcc image below, and tshark,
 # tcpdump, strace and the in-netns dig, nc and ping come from the netshoot image: they run inside the candidate's
 # network namespace.
 set -euo pipefail
 source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
 
 NETSHOOT=nicolaka/netshoot:v0.13@sha256:a20c2531bf35436ed3766cd6cfe89d352b050ccc4d7005ce6400adf97503da1b
-ALPINE=alpine:3.20@sha256:d9e853e87e55526f6b2917df91a2115c36dd7c696a35be12163d44e6e2a4b6bc
+GCC=gcc:14.3.0-bookworm@sha256:5e927c284bf55a7dc796262e311a0703344f62f41f5621eb56843111b1d37e15
 STRACE_VER=6.9
 # SHA256 of https://github.com/strace/strace/releases/download/v${STRACE_VER}/strace-${STRACE_VER}.tar.xz; its sha512
 # equals Alpine 3.20's strace-6.9 sha512
@@ -28,8 +28,7 @@ get_static_strace() {
   rm -rf "$TRACE_BIN" "$TRACE_OUT"
   mkdir -p "$TRACE_BIN" "$TRACE_OUT"
   chmod 0777 "$TRACE_OUT"
-  docker run --rm -v "$TRACE_BIN":/out -e V="$STRACE_VER" -e SUM="$STRACE_SHA256" "$ALPINE" sh -euc '
-    apk add --no-cache build-base=0.5-r3 linux-headers=6.6-r0 >/dev/null
+  docker run --rm -v "$TRACE_BIN":/out -e V="$STRACE_VER" -e SUM="$STRACE_SHA256" "$GCC" sh -euc '
     cd /tmp
     wget -q -O "strace-${V}.tar.xz" "https://github.com/strace/strace/releases/download/v${V}/strace-${V}.tar.xz"
     echo "${SUM}  strace-${V}.tar.xz" | sha256sum -c -

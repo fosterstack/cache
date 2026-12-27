@@ -279,6 +279,7 @@ ALLOW_PATTERNS=(
   '^bench/gradle-sample/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.(kts|java|properties|jar)$'
   # The acceptance expectation: which tasks the warm build must restore.
   '^bench/gradle-sample/expected-from-cache\.txt$'
+  '^bench/gradle-sample/gradle/verification-metadata\.xml$'
 
   # The real Android project the Android acceptance suite builds, with Gradle's checksums of what it downloads.
   '^bench/android-sample/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.(kts|kt|xml|properties)$'
@@ -287,6 +288,8 @@ ALLOW_PATTERNS=(
 
   # The real Maven project the Maven acceptance workflow builds.
   '^bench/maven-sample/(\.mvn/)?([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.(xml|java)$'
+  '^bench/maven-sample/\.mvn/maven\.config$'
+  '^bench/maven-sample/\.mvn/checksums/checksums-central-[0-9a-f]{40}\.sha256$'
 
   # A retired release key's public half, under the day it was retired, kept so the apks it signed stay verifiable
   # (SECURITY.md); never deleted. Matches build/keys/retired/2027-11-01/release.rsa.pub; refuses
