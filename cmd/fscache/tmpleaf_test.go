@@ -1,21 +1,17 @@
 package main
 
 import (
-	"context"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/fosterstack/cache/internal/blobstore"
 )
 
-// REQ-PROTO-003-AC4: keys whose leaf starts with ".tmp-", stored before an
-// unclean shutdown, are still there and readable after the startup
-// reconciliation; only the stray files in the store's temporary directory
-// are removed.
+// REQ-PROTO-003-AC4: ".tmp-" keys survive the startup reconciliation; only the
+// strays in the store's temporary directory are removed.
 func TestServeUncleanStartKeepsTmpLeafKeys(t *testing.T) {
 	openEnv(t)
 	dir := t.TempDir()
@@ -47,16 +43,8 @@ func TestServeUncleanStartKeepsTmpLeafKeys(t *testing.T) {
 		t.Fatalf("seed marker: %v", err)
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	errc := make(chan error, 1)
-	go func() { errc <- serve(ctx, quietLogger(), func() { cancel() }) }()
-	select {
-	case err := <-errc:
-		if err != nil {
-			t.Fatalf("serve with reconcile returned %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("serve did not shut down")
+	if err := serveOnce(t, quietLogger(), nil); err != nil {
+		t.Fatalf("serve with reconcile returned %v", err)
 	}
 
 	if _, err := os.Stat(stray); !os.IsNotExist(err) {

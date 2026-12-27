@@ -21,9 +21,7 @@ import (
 // REQ-CFG-004: configuration is validated, and the listen address bound,
 // before anything under FSCACHE_DATA_DIR is created, opened or written.
 
-// snapshotTree records every path under dir with its mode, size, content
-// hash and modification time, so "byte-identical" is a comparison, not a
-// hope.
+// Modes, sizes, hashes and mtimes, so "byte-identical" is a comparison.
 func snapshotTree(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -53,9 +51,7 @@ func snapshotTree(t *testing.T, dir string) map[string]string {
 	return out
 }
 
-// seedExistingDataDir builds a data directory the way a previous run
-// would have left it after a clean shutdown: blobs, an index file, and no
-// marker.
+// A data directory as a clean shutdown leaves it: no marker.
 func seedExistingDataDir(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -188,8 +184,7 @@ func TestTakenPortRefusedAndDataDirUnchanged(t *testing.T) {
 	})
 }
 
-// The listener is released when startup fails after the bind (a store
-// cannot open), so a failed start does not hold the port.
+// A start that fails after the bind does not hold the port.
 func TestListenerReleasedWhenStoreOpenFails(t *testing.T) {
 	openEnv(t)
 	dir := t.TempDir()
@@ -209,8 +204,6 @@ func TestListenerReleasedWhenStoreOpenFails(t *testing.T) {
 	_ = ln.Close()
 }
 
-// A Serve failure after the bind surfaces as a serve error rather than
-// blocking forever (the branch ListenAndServe used to exercise).
 func TestServeFailureAfterBindIsReturned(t *testing.T) {
 	openEnv(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
@@ -223,8 +216,7 @@ func TestServeFailureAfterBindIsReturned(t *testing.T) {
 	}
 }
 
-// Backlog R4: the startup line reports the address actually bound, so
-// FSCACHE_ADDR=127.0.0.1:0 shows the real port, not ":0".
+// FSCACHE_ADDR=127.0.0.1:0 logs the real port, not ":0".
 func TestStartupLineReportsBoundAddress(t *testing.T) {
 	openEnv(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
@@ -242,16 +234,9 @@ func TestStartupLineReportsBoundAddress(t *testing.T) {
 	}
 }
 
-// Race fix (review round 3): serve must not return while its serving
-// goroutine is still running, or a test that swaps the package-level seam
-// next (httpServe, httpShutdown) races with that goroutine's read of it.
-// Run the suite as CI does and under shuffle to catch this class:
-//
-//	go test -race -shuffle=on -count=20 ./cmd/fscache
-//
-// The wrapper delays the "exited" flag after the real Serve returns, so a
-// serve() that does not wait for the goroutine returns first and fails.
-// It also keeps the listener Serve was given, to check its release.
+// serve must not return while its serving goroutine runs, or a test that swaps
+// a seam next races with it. The wrapper delays the "exited" flag past the real
+// Serve's return, so a serve that does not wait fails.
 func trackServeExit(t *testing.T) *servedListener {
 	t.Helper()
 	sl := &servedListener{}
@@ -267,14 +252,12 @@ func trackServeExit(t *testing.T) *servedListener {
 	return sl
 }
 
-// servedListener is read only after serve returns, which is after the
-// serving goroutine that wrote ln has been reaped.
+// ln is read only after serve returns, so after the goroutine that wrote it.
 type servedListener struct {
 	exited atomic.Bool
 	ln     net.Listener
 }
 
-// requireClosed fails unless the listener serve was given is closed.
 func (sl *servedListener) requireClosed(t *testing.T) {
 	t.Helper()
 	tcp, ok := sl.ln.(*net.TCPListener)
@@ -304,9 +287,6 @@ func TestServeWaitsForServingGoroutineOnShutdown(t *testing.T) {
 	}
 }
 
-// The same when Shutdown itself fails: the server is closed and the
-// goroutine reaped before serve returns, so no listener or goroutine is
-// left behind.
 func TestServeWaitsForServingGoroutineWhenShutdownFails(t *testing.T) {
 	openEnv(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())

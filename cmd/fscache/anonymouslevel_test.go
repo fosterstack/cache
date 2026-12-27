@@ -2,13 +2,11 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 // REQ-CFG-002-AC2
@@ -110,13 +108,6 @@ func TestServeWithNoLoginAndNoLevelCreatesNothing(t *testing.T) {
 	}
 }
 
-type logRecord struct {
-	Level     string `json:"level"`
-	Msg       string `json:"msg"`
-	Anonymous string `json:"anonymous"`
-}
-
-// startOnce runs serve to its ready point and returns its log records.
 func startOnce(t *testing.T, level string, withLogin bool) []logRecord {
 	t.Helper()
 	clearEnv(t)
@@ -129,25 +120,10 @@ func startOnce(t *testing.T, level string, withLogin bool) []logRecord {
 	}
 	var buf strings.Builder
 	log := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	ctx, cancel := context.WithCancel(context.Background())
-	errc := make(chan error, 1)
-	go func() { errc <- serve(ctx, log, cancel) }()
-	select {
-	case err := <-errc:
-		if err != nil {
-			t.Fatalf("serve: %v", err)
-		}
-	case <-time.After(10 * time.Second):
-		t.Fatal("serve did not shut down within 10s")
+	if err := serveOnce(t, log, nil); err != nil {
+		t.Fatalf("serve: %v", err)
 	}
-	var recs []logRecord
-	for _, line := range strings.Split(buf.String(), "\n") {
-		var r logRecord
-		if json.Unmarshal([]byte(line), &r) == nil {
-			recs = append(recs, r)
-		}
-	}
-	return recs
+	return decodeLog(t, buf.String())
 }
 
 func countRecords(recs []logRecord, keep func(logRecord) bool) int {

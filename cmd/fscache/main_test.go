@@ -8,8 +8,7 @@ import (
 	"testing"
 )
 
-// Table-driven config tests (REQ-CFG-001, REQ-CFG-002, REQ-CFG-003).
-// t.Setenv scopes each variable to the test and restores it afterward.
+// REQ-CFG-001, REQ-CFG-002, REQ-CFG-003.
 
 func clearEnv(t *testing.T) {
 	t.Helper()
@@ -95,10 +94,8 @@ func TestOneCredentialAloneFails(t *testing.T) {
 	}
 }
 
-// REQ-CFG-003-AC1: invalid numeric configuration fails startup with the
-// variable and value named — never a silent default. The trailing-garbage
-// case is the audit's exact scenario: a human-units typo ("20GiB") must
-// stop the server, not unbound the cache.
+// REQ-CFG-003-AC1: never a silent default: a units typo ("20GiB") must stop the
+// server, not unbound the cache.
 func TestInvalidNumericConfigurationFailsStartup(t *testing.T) {
 	cases := []struct{ name, value string }{
 		{"unparseable", "definitely-not-a-number"},
@@ -128,9 +125,7 @@ func TestInvalidNumericConfigurationFailsStartup(t *testing.T) {
 	}
 }
 
-// Zero stays valid: it is the documented "unbounded" for the cache cap and
-// "unlimited" for the body cap — fail-closed must not break the documented
-// defaults' semantics.
+// Zero is the documented "unbounded" and "unlimited".
 func TestZeroRemainsValid(t *testing.T) {
 	openEnv(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "0")
@@ -140,9 +135,7 @@ func TestZeroRemainsValid(t *testing.T) {
 	}
 }
 
-// REQ-STORE-005-AC3, the marker half: present after write, absent after
-// clear, detection distinguishes the two, and clearing an absent marker
-// is not an error (idempotent clean shutdown).
+// REQ-STORE-005-AC3; clearing an absent marker is not an error.
 func TestUncleanShutdownMarkerLifecycle(t *testing.T) {
 	dir := t.TempDir()
 	m := uncleanMarkerPath(dir)
@@ -168,9 +161,7 @@ func TestUncleanShutdownMarkerLifecycle(t *testing.T) {
 	}
 }
 
-// REQ-AUTH-005-AC3: the read-only pair is fail-closed configuration -
-// incomplete, unanchored (no read-write pair), or ambiguous (same
-// username) must stop the server before it serves anything.
+// REQ-AUTH-005-AC3
 func TestLoadConfigReadOnlyCredentials(t *testing.T) {
 	clearEnv(t)
 
@@ -180,13 +171,15 @@ func TestLoadConfigReadOnlyCredentials(t *testing.T) {
 		wantErr string
 	}{
 		{
-			name:    "ro username without ro password",
-			env:     map[string]string{"FSCACHE_USERNAME": "ci", "FSCACHE_PASSWORD": "pw", "FSCACHE_RO_USERNAME": "dev"},
+			name: "ro username without ro password",
+			env: map[string]string{
+				"FSCACHE_USERNAME": "ci", "FSCACHE_PASSWORD": "pw", "FSCACHE_RO_USERNAME": "dev"},
 			wantErr: "FSCACHE_RO_USERNAME",
 		},
 		{
-			name:    "ro password without ro username",
-			env:     map[string]string{"FSCACHE_USERNAME": "ci", "FSCACHE_PASSWORD": "pw", "FSCACHE_RO_PASSWORD": "rpw"},
+			name: "ro password without ro username",
+			env: map[string]string{
+				"FSCACHE_USERNAME": "ci", "FSCACHE_PASSWORD": "pw", "FSCACHE_RO_PASSWORD": "rpw"},
 			wantErr: "FSCACHE_RO_USERNAME",
 		},
 		{
@@ -195,8 +188,10 @@ func TestLoadConfigReadOnlyCredentials(t *testing.T) {
 			wantErr: "FSCACHE_USERNAME",
 		},
 		{
-			name:    "ro username equals read-write username",
-			env:     map[string]string{"FSCACHE_USERNAME": "ci", "FSCACHE_PASSWORD": "pw", "FSCACHE_RO_USERNAME": "ci", "FSCACHE_RO_PASSWORD": "rpw"},
+			name: "ro username equals read-write username",
+			env: map[string]string{
+				"FSCACHE_USERNAME": "ci", "FSCACHE_PASSWORD": "pw",
+				"FSCACHE_RO_USERNAME": "ci", "FSCACHE_RO_PASSWORD": "rpw"},
 			wantErr: "differ",
 		},
 	}
@@ -216,7 +211,6 @@ func TestLoadConfigReadOnlyCredentials(t *testing.T) {
 		})
 	}
 
-	// A complete, distinct configuration starts and carries both pairs.
 	clearEnv(t)
 	t.Setenv("FSCACHE_USERNAME", "ci")
 	t.Setenv("FSCACHE_PASSWORD", "pw")
@@ -231,10 +225,8 @@ func TestLoadConfigReadOnlyCredentials(t *testing.T) {
 	}
 }
 
-// REQ-HTTP-002-AC2 (fail-closed per REQ-CFG-003): an invalid
-// FSCACHE_MAX_CONCURRENT_UPLOADS fails startup with the variable and the
-// value named, and the message describes the setting truthfully - it is
-// a count of uploads, not a byte count (backlog item 17a).
+// REQ-HTTP-002-AC2 (fail-closed per REQ-CFG-003); the message must call it a
+// count of uploads, not of bytes.
 func TestInvalidUploadBoundFailsStartupNamingCount(t *testing.T) {
 	for _, value := range []string{"lots", "-1", "4x", "1.5", "92233720368547758080"} {
 		t.Run(value, func(t *testing.T) {
@@ -255,7 +247,6 @@ func TestInvalidUploadBoundFailsStartupNamingCount(t *testing.T) {
 	}
 }
 
-// The byte-size variables keep their byte-count wording.
 func TestByteVariablesKeepByteCountWording(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "20GiB")
@@ -264,7 +255,6 @@ func TestByteVariablesKeepByteCountWording(t *testing.T) {
 	}
 }
 
-// Backlog R7: the negative-number message reads as a sentence.
 func TestNegativeMessageWording(t *testing.T) {
 	cases := map[string]string{
 		"FSCACHE_MAX_CONCURRENT_UPLOADS": "upload count",
