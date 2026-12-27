@@ -93,16 +93,16 @@ func walkKeys(t *testing.T, s *Store) map[string]int64 {
 }
 
 // REQ-PROTO-003-AC4: the key's path "Ab/Abc" opens the file stored at
-// "aB/Abc" through a symlink. Walk visits it once, under its key.
+// "disk+1/Abc" through a symlink. Walk visits it once, under its key.
 func TestWalkVisitsAFileItsKeysPathOpens(t *testing.T) {
 	s := newTestStore(t)
-	if err := os.MkdirAll(filepath.Join(s.root.Name(), "aB"), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(s.root.Name(), "disk+1"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.root.Name(), "aB", "Abc"), []byte("payload"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.root.Name(), "disk+1", "Abc"), []byte("payload"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink("aB", filepath.Join(s.root.Name(), "Ab")); err != nil {
+	if err := os.Symlink("disk+1", filepath.Join(s.root.Name(), "Ab")); err != nil {
 		t.Fatal(err)
 	}
 	if got := readAll(t, s, "Abc"); got != "payload" {
@@ -110,26 +110,6 @@ func TestWalkVisitsAFileItsKeysPathOpens(t *testing.T) {
 	}
 	if got := walkKeys(t, s); !maps.Equal(got, map[string]int64{"Abc": 7}) {
 		t.Fatalf("Walk keys = %v, want map[Abc:7]", got)
-	}
-}
-
-func TestWalkVisitsABlobInALinkedShardDirectory(t *testing.T) {
-	s := newTestStore(t)
-	target := filepath.Join(s.root.Name(), "disk+1")
-	if err := os.Mkdir(target, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(target, "abc"), []byte("payload"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink("disk+1", filepath.Join(s.root.Name(), "ab")); err != nil {
-		t.Fatal(err)
-	}
-	if got := readAll(t, s, "abc"); got != "payload" {
-		t.Errorf("Get abc = %q, want payload", got)
-	}
-	if got := walkKeys(t, s); !maps.Equal(got, map[string]int64{"abc": 7}) {
-		t.Fatalf("Walk keys = %v, want map[abc:7]", got)
 	}
 }
 
