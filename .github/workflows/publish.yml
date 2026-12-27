@@ -60,7 +60,6 @@ jobs:
     env:
       AWS_ROLE_ARN: arn:aws:iam::821302803867:role/fosterstack-cache-release-signing
       AWS_REGION: us-east-1
-      RELEASE_KMS_KEY_REF: awskms:///alias/fosterstack-release-signing
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -155,8 +154,8 @@ jobs:
       - name: check Build's records against the artifacts, then sign them
         run: |
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
-            python3 -I -B bin/chain-verify.py sign-records --stage build \
-            --template .github/policy/release-policy.template.json --digests local/witness-build/digests.json \
+            python3 -I -B bin/chain-verify.py sign-records \
+            --template .github/policy/release-policy.template.json \
             --artifacts-dir artifacts --out staged --record-dir local/witness-build \
             --record-dir local/witness-apk-ubuntu-24.04 --record-dir local/witness-apk-ubuntu-24.04-arm \
             --record-dir local/witness-scanners
@@ -164,7 +163,7 @@ jobs:
         run: bash bin/witness-sign-staged.sh staged signed
       - name: check Build's record and the digests, then sign the provenance
         run: |
-          bash bin/with-aws-token.sh sign --check --digests local/witness-build/digests.json \
+          bash bin/with-aws-token.sh sign --digests local/witness-build/digests.json \
             --items local/witness-build/items.json --build-record signed/witness-build/build-collection.json \
             --template .github/policy/release-policy.template.json --out provenance
       - name: put what was checked where the release steps read it

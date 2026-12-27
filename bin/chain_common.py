@@ -1,7 +1,6 @@
-"""Small helpers shared by the verifier and the dry run's judges: the refusal, base64, the openssl call, strict JSON and
-the clock. No policy lives here."""
+"""Small helpers shared by the verifier and the dry run's judges: the refusal, base64 and strict JSON.
+No policy lives here."""
 import base64
-import datetime as dt
 import json
 
 OPENSSL = "/usr/bin/openssl"  # TEST-SUBST
@@ -30,13 +29,6 @@ def b64d(s):
 
 def b64e(b):
     return base64.b64encode(b).decode()
-
-
-def ssl_done(r):
-    """The finished openssl run r (started by the caller, program OPENSSL); a non-zero exit raises."""
-    if r.returncode:
-        raise RuntimeError("openssl %s failed: %s" % (" ".join(r.args[1:3]), r.stderr.decode(errors="replace")[:200]))
-    return r
 
 
 def no_duplicate_keys(pairs):

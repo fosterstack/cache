@@ -305,9 +305,16 @@ pm_refuse "AC15 policy make: the patch tag with a hotfix branch ref" --tag v1.2.
 pm_refuse "AC15 policy make: the patch tag with a plain branch ref" --tag v1.2.3 --ref refs/heads/main
 pm_refuse "AC15 policy make: the patch tag with another tag's ref" --tag v1.2.3 --ref refs/tags/foo
 pm_refuse "AC15 policy make: the patch tag with another version's tag ref" --tag v1.2.3 --ref refs/tags/v1.2.4
-pm_accept "AC15 policy make: tag alone is unchanged" refs/tags/v1.2.3 --tag v1.2.3
-pm_accept "AC15 policy make: a tag ref alone is unchanged" refs/tags/v1.2.3 --ref refs/tags/v1.2.3
-pm_refuse "AC15 policy make: a branch ref alone is unchanged" --ref refs/heads/main
+pm_missing() {
+  local name=$1; shift; pm "$@"
+  if [ "$pmrc" != 0 ] && [ ! -e "$work/pol.json" ] && grep -q 'required' "$work/pm.err"; then
+    ok "$name -> refused, no policy"
+  else bad "$name: rc=$pmrc, stderr: $(head -c 200 "$work/pm.err")"; fi
+}
+pm_missing "AC15 policy make: a tag alone" --tag v1.2.3
+pm_missing "AC15 policy make: a tag ref alone" --ref refs/tags/v1.2.3
+pm_refuse "AC15 policy make: an empty tag with the bare tag prefix" --tag "" --ref refs/tags/
+pm_missing "AC15 policy make: a branch ref alone" --ref refs/heads/main
 pm_refuse "AC15 policy make: a snapshot version is unchanged" --tag v0.0.0 --ref refs/tags/v0.0.0
 
 # ---- C. the step of publish.yml that finds the Release run ----
@@ -517,7 +524,7 @@ for f in README.md SECURITY.md CONTRIBUTING.md CHANGELOG.md docs/new.md docs/dee
   build/melange-fips.yaml bin/hotfix-tag-test.sh bin/acceptance-k8s.sh bin/check-fips.sh bin/persona-uat-agent.py \
   bin/release-merge.sh bin/analyze-egress-trace.py bin/archive-push.sh bin/chain-verify.py bin/chain_common.py \
   bin/coverage-gate.sh bin/docs-only.sh bin/grype-scan.sh bin/guide_plan_judge.py bin/inspector-gate.py \
-  bin/install-scanner.sh bin/layout-archive.sh bin/lock-proof.sh bin/loopback-get.sh bin/nothing-to-release.sh \
+  bin/install-scanner.sh bin/layout-archive.sh bin/lock-proof.sh bin/nothing-to-release.sh \
   bin/panel.py bin/promote-plan.sh bin/rescan-statement.py bin/sealed-proof.sh bin/suite-guard.sh bin/tag-notes.py \
   bin/vendor-check.sh bin/vendor-provenance.py bin/vendor-provenance-records.py \
   bin/with-aws-token.sh bin/witness-step.sh; do

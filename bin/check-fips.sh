@@ -9,8 +9,6 @@
 # Then (REQ-CHAIN-006-AC19) each image is started again with TLS on a throwaway certificate and takes two TLS 1.2 handshakes, with and without the
 # EMS extension (RFC 7627): the -fips image must refuse the one without, the production image must accept both. The outcomes are written beside the status fields.
 set -euo pipefail
-LGROOT=$PWD
-lg() { (cd "$LGROOT" && sh bin/loopback-get.sh "$@"); }   # every request to the cache under test goes through the loopback helper (REQ-SUP-001-AC24)
 # an OCI layout directory (PR 2's interface, PROPOSED): oci-layout and an index.json; a docker-save tarball or any other directory is refused
 is_layout() { [ -d "$1" ] && [ -f "$1/oci-layout" ] && [ -f "$1/index.json" ]; }
 usage() { echo "usage: check-fips.sh --digests FILE --images DIR --out DIR" >&2; exit 2; }
@@ -37,8 +35,7 @@ done
 mkdir -p "$out"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT   # no docker has run yet: the container cleanup below is installed once the bind has passed
-# Round 1 F1: the images are the ones Build recorded, bound to digests.json before anything is loaded or started; the bind also lists the files of each
-# layout docker may be given (REQ-SUP-001-AC39)
+# Round 1 F1: the images are the ones Build recorded, bound to digests.json before any load or start (REQ-SUP-001-AC39)
 python3 bin/check-bind.py --digests "$digests" --images "$images" || exit 1
 cleanup() { rm -rf "$tmp"; for v in production fips; do docker rm -f "fscache-check-$v" "fscache-check-$v-tls" > /dev/null 2>&1 || true; done; }
 trap cleanup EXIT
@@ -69,7 +66,7 @@ for v in production fips; do
   port=$(docker port "$name" 8080/tcp | sed -n '1s/.*://p')
   status=""
   for _ in $(seq 20); do
-    if status=$(lg -sf --max-time 5 "http://127.0.0.1:${port}/statusz"); then break; fi
+    if status=$(curl -sf --max-time 5 "http://127.0.0.1:${port}/statusz"); then break; fi
     status=""; sleep 0.5
   done
   if [ -z "$status" ]; then

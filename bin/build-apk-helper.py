@@ -226,9 +226,6 @@ def check_environment():
     epoch = os.environ.get("SOURCE_DATE_EPOCH", "")
     if iso_time(epoch) is None:
         raise Refused("SOURCE_DATE_EPOCH %s is not a date (the commit time in seconds: at most 12 digits)" % epoch)
-    if os.environ.get("RELEASE_KMS_KEY_REF"):
-        raise Refused("the release signing key must not be in a build's environment (RELEASE_KMS_KEY_REF is "
-            "defined)")
     if os.environ.get("GOPROXY", "off") != "off":
         raise Refused("GOPROXY must be off or unset (its value is not printed: it can carry a credential)")
     for name in PROXY_NAMES:

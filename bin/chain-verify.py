@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """The plain verifier of the v0.3.0 release chain.
 
-Subcommands: policy make, verify, stage-start, bind-items, bind-check, sign (--check), sign-record, sign-records,
-kms-sign (a signature through the aws CLI and one Rekor entry), bundle-check, key-ref-check, and the items commands
+Subcommands: policy make, verify, stage-start, bind-items, bind-check, sign, sign-record, sign-records,
+kms-sign (a signature through the aws CLI and one Rekor entry), bundle-check, and the items commands
 of chain_items.
 The CLI contract is the header of the verify test.
 
@@ -28,30 +28,10 @@ import sys
 import tempfile
 import time
 
-import types
-
-
-def load_sibling(name):
-    """Load the helper module <name> from this directory, never through sys.path and never from a bytecode cache:
-    its bytes are compiled and run, so a __pycache__ entry cannot stand in for the file. The module is registered
-    under its name first, so the other helper's `from chain_common import` gets this same copy."""
-    if name in sys.modules:
-        return sys.modules[name]
-    here = os.path.dirname(os.path.abspath(__file__))
-    with open(os.path.join(here, name + os.extsep + "py"), "rb") as f:
-        src = f.read()
-    mod = types.ModuleType(name)
-    mod.__file__ = os.path.join(here, name + os.extsep + "py")
-    sys.modules[name] = mod
-    exec(compile(src, mod.__file__, "exec"), mod.__dict__)
-    return mod
-
-
-_common = load_sibling("chain_common")
-Refuse, b64d, b64e, load_json, refuse, strict_json = (
-    _common.Refuse, _common.b64d, _common.b64e, _common.load_json, _common.refuse, _common.strict_json)
-OPENSSL = _common.OPENSSL
-chain_items = load_sibling("chain_items")
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import chain_items                      # noqa: E402
+from chain_common import OPENSSL, Refuse, b64d, b64e, load_json, refuse, strict_json  # noqa: E402
 
 PROV = "https://slsa.dev/provenance/v1"
 COLL = "https://witness.testifysec.com/attestation-collection/v0.1"
@@ -101,12 +81,11 @@ def manifest_date(m, field, required):
         refuse("manifest", "%s is not a date written YYYY-mm-ddTHH:MM:SSZ" % field)
 
 
-def check_manifest(keys_dir, window=True):
+def check_manifest(keys_dir):
     """The release key manifest, checked before anything else is read: the offline root key's signature over the exact
     bytes of the manifest file, then the closed field list, the key (RSA-4096) and its key_id, and the window against
     the clock of this run. No time inside a record is trusted, so a revoked_at at or before now refuses the manifest.
-    Returns {key_id, public_key}. With window=False only the revocation is judged, not the validity window: the current
-    manifest of a key that has long expired still says whether it was revoked."""
+    Returns {key_id, public_key}."""
     root_p, man_p, sig_p = (os.path.join(keys_dir, n) for n in MANIFEST_FILES)
     root_raw = read_manifest_file(root_p, "root key file")
     body = read_manifest_file(man_p, "manifest file")
@@ -135,9 +114,9 @@ def check_manifest(keys_dir, window=True):
     now = dt.datetime.now(dt.timezone.utc)
     start = manifest_date(m, "valid_from", True)
     end, revoked = manifest_date(m, "valid_to", False), manifest_date(m, "revoked_at", False)
-    if window and now < start:
+    if now < start:
         refuse("manifest", "the key is not yet valid (valid_from %s)" % m["valid_from"])
-    if window and end is not None and now >= end:
+    if end is not None and now >= end:
         refuse("manifest", "the key has expired (valid_to %s)" % m["valid_to"])
     if revoked is not None and now >= revoked:
         refuse("manifest", "the key was revoked (revoked_at %s)" % m["revoked_at"])
@@ -228,18 +207,10 @@ def policy_make(template, tag, ref):
     key = check_manifest(pol_dir)
     tpl = load_json(template, "template")
     rekor_text = rekor_pin(os.path.join(pol_dir, "sigstore-trust.json"), os.path.join(pol_dir, "rekor.pub"))
-    name = (tag or ref or "").removeprefix("refs/tags/")
-    if name == "v0.0.0" or name.startswith("v0.0.0-"):
+    if tag == "v0.0.0" or tag.startswith("v0.0.0-"):
         refuse("policy", "snapshot version")
-    if tag and ref:
-        if ref != "refs/tags/" + tag:
-            refuse("policy", "ref %r is not refs/tags/%s" % (ref, tag))
-    elif tag:
-        ref, tag = "refs/tags/" + tag, tag
-    elif (ref or "").startswith("refs/tags/") and len(ref) > len("refs/tags/"):
-        ref, tag = ref, ref[len("refs/tags/"):]
-    else:
-        refuse("policy", "ref %r is not a tag ref" % ref)
+    if not tag or ref != "refs/tags/" + tag:
+        refuse("policy", "ref %r is not refs/tags/%s" % (ref, tag))
     pol = {"tag": tag, "ref": ref, "repository": tpl["repository"], "release_key": key,
            "rekor_public_key": rekor_text, "stages": tpl["stages"]}
     return pol
@@ -978,15 +949,7 @@ def sbom_byproducts(stmt, items_path):
 
 
 # the KMS key, named by its alias and never by an ARN, a token or a file
-RELEASE_KEY_REF = "awskms:///alias/fosterstack-release-signing"
-
-
-def kms_key_id(key_ref):
-    """The key id of awskms:///<id>, or None (accepts: awskms:///alias/x; refuses: awskms:///, awskms:///a b,
-    kms:///x)."""
-    key_id = key_ref[len("awskms:///"):]
-    ok = key_ref.startswith("awskms:///") and key_id.isascii() and key_id != ""
-    return key_id if ok and all(c.isalnum() or c in ":/_.-" for c in key_id) else None
+RELEASE_KEY_ID = "alias/fosterstack-release-signing"
 
 
 def provenance_statement(pol, obj, byproducts):
@@ -1338,54 +1301,52 @@ def kms_usage(reason):
     sys.exit(2)
 
 
-def kms_public_key(aws, key_id, who="kms-sign"):
+def kms_public_key(aws, who="kms-sign"):
     """The one get-public-key call of a signing run: {SigningAlgorithms: [str], PublicKey: base64}, or a refusal."""
     query = "{SigningAlgorithms:SigningAlgorithms,PublicKey:PublicKey}"
     try:
-        answer = strict_json(kms_aws(aws, ["kms", "get-public-key", "--key-id", key_id, "--query", query,
+        answer = strict_json(kms_aws(aws, ["kms", "get-public-key", "--key-id", RELEASE_KEY_ID, "--query", query,
                                            "--output", "json"], who))
         algs = answer["SigningAlgorithms"]
         listed = isinstance(algs, list) and all(isinstance(x, str) for x in algs)
     except (ValueError, KeyError, TypeError):
         listed = False
     if not listed:
-        refuse(who, "the release key %s: get-public-key did not answer with a list of SigningAlgorithms" % key_id)
+        refuse(who, "the release key %s: get-public-key did not answer with a list of SigningAlgorithms"
+                    % RELEASE_KEY_ID)
     return answer
 
 
-def kms_key_setup(aws, key_ref, public_key, signing_config, answer=None):
-    """Every KMS signing call starts here: the key reference is awskms:///<key>, the key lists
+def kms_key_setup(aws, public_key, signing_config, answer=None):
+    """Every KMS signing call starts here: the key lists
     RELEASE_SIGNING_ALGORITHM, and --public-key is the KMS key (compared as DER) before anything is signed
     or posted, and the signing config, the key file's PEM and the pinned Rekor key are read. `answer` is the key's
     get-public-key answer when the caller already asked (sign does, before it makes its output folder); without it
-    this asks once. No DescribeKey, no role change. Returns the key id, the pinned Rekor URL, the key file's PEM
+    this asks once. No DescribeKey, no role change. Returns the pinned Rekor URL, the key file's PEM
     bytes and the pinned Rekor key."""
-    key_id = kms_key_id(key_ref)
-    if key_id is None:
-        kms_usage("needs --key-ref awskms:///<key>")
     if answer is None:
-        answer = kms_public_key(aws, key_id)
+        answer = kms_public_key(aws)
     algs = answer["SigningAlgorithms"]
     if RELEASE_SIGNING_ALGORITHM not in algs:
         refuse("kms-sign", "the release key %s does not support %s (it lists: %s); the release key must be RSA with "
-                           "usage SIGN_VERIFY" % (key_ref, RELEASE_SIGNING_ALGORITHM, ", ".join(algs)))
+                           "usage SIGN_VERIFY" % (RELEASE_KEY_ID, RELEASE_SIGNING_ALGORITHM, ", ".join(algs)))
     # --public-key (the file the Rekor entry carries) must be the KMS key, checked before the KMS Sign call and the
     # Rekor POST: a refusal leaves no signature, no entry and no bundle
     kms_key_file_check(public_key, answer.get("PublicKey"))
     # the reads that can still refuse are made before the KMS Sign call: a refusal after it would leave a signature
     # no entry carries
     base, pem_bytes = kms_rekor_config(signing_config, public_key)
-    return key_id, base, pem_bytes, pinned_rekor_pem(signing_config)
+    return base, pem_bytes, pinned_rekor_pem(signing_config)
 
 
-def kms_sign_digest(aws, key_id, digest):
+def kms_sign_digest(aws, digest):
     """The one KMS Sign call: the 32-byte sha256 `digest`, RELEASE_SIGNING_ALGORITHM named, DIGEST message type.
     Returns the signature bytes. Never repeated for a Rekor failure."""
     with tempfile.TemporaryDirectory() as td:
         msg = os.path.join(td, "digest.bin")
         with open(msg, "wb") as f:
             f.write(digest)
-        out = kms_aws(aws, ["kms", "sign", "--key-id", key_id, "--message", "fileb://" + msg, "--message-type",
+        out = kms_aws(aws, ["kms", "sign", "--key-id", RELEASE_KEY_ID, "--message", "fileb://" + msg, "--message-type",
             "DIGEST",
                             "--signing-algorithm", RELEASE_SIGNING_ALGORITHM, "--output", "json"])
     try:
@@ -1420,7 +1381,7 @@ def kms_write_files(files, what):
         refuse("kms-sign", "cannot write %s (%s)" % (what, type(ex).__name__))
 
 
-def kms_dsse_bundle(aws, key_ref, statement_path, bundle_path, signing_config, public_key, answer=None):
+def kms_dsse_bundle(aws, statement_path, bundle_path, signing_config, public_key, answer=None):
     """The DSSE kind of kms-sign: the statement file's bytes are the payload, verbatim (the file must hold one JSON
     object); the envelope is {payloadType application/vnd.in-toto+json, payload (base64), signatures [{sig}]}; KMS
     signs sha256 of the PAE once; ONE dsse 0.0.1 entry is posted and its answer judged; the v0.3 bundle
@@ -1436,8 +1397,8 @@ def kms_dsse_bundle(aws, key_ref, statement_path, bundle_path, signing_config, p
     if os.path.lexists(bundle_path):
         refuse("kms-sign", "%s already exists; kms-sign writes only files it makes and removes none of another's"
                            % bundle_path)
-    key_id, base, pem_bytes, rekor_pem = kms_key_setup(aws, key_ref, public_key, signing_config, answer)
-    sig = kms_sign_digest(aws, key_id, hashlib.sha256(pae(DSSE_STMT, statement)).digest())
+    base, pem_bytes, rekor_pem = kms_key_setup(aws, public_key, signing_config, answer)
+    sig = kms_sign_digest(aws, hashlib.sha256(pae(DSSE_STMT, statement)).digest())
     envelope = {"payloadType": DSSE_STMT, "payload": b64e(statement), "signatures": [{"sig": b64e(sig)}]}
     envelope_text = json.dumps(envelope, sort_keys=True, separators=(",", ":"))
     body = {"apiVersion": "0.0.1", "kind": "dsse", "spec": {"proposedContent": {"envelope": envelope_text,
@@ -1465,21 +1426,19 @@ def cmd_kms_sign(a):
                 kms_usage("--dsse-statement takes no %s" % opt)
         if a.bundle is None:
             kms_usage("--dsse-statement needs --bundle")
-        if kms_key_id(a.key_ref) is None:
-            kms_usage("needs --key-ref awskms:///<key>")
-        kms_dsse_bundle(a.aws, a.key_ref, a.dsse_statement, a.bundle, a.signing_config, a.public_key)
+        kms_dsse_bundle(a.aws, a.dsse_statement, a.bundle, a.signing_config, a.public_key)
         return
     for opt, val in (("--digest", a.digest), ("--out", a.out), ("--bundle", a.bundle)):
         if val is None:
             kms_usage("needs %s (or --dsse-statement FILE with --bundle)" % opt)
-    if kms_key_id(a.key_ref) is None or not is_hex(a.digest, 64):
-        kms_usage("needs --key-ref awskms:///<key> and --digest 64 lowercase hex")
+    if not is_hex(a.digest, 64):
+        kms_usage("needs --digest 64 lowercase hex")
     for pth in (a.out, a.bundle):
         if os.path.lexists(pth):
             refuse("kms-sign", "%s already exists; kms-sign writes only files it makes and removes none of another's"
                                % pth)
-    key_id, base, pem_bytes, rekor_pem = kms_key_setup(a.aws, a.key_ref, a.public_key, a.signing_config)
-    sig = kms_sign_digest(a.aws, key_id, bytes.fromhex(a.digest))
+    base, pem_bytes, rekor_pem = kms_key_setup(a.aws, a.public_key, a.signing_config)
+    sig = kms_sign_digest(a.aws, bytes.fromhex(a.digest))
     body = {"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": {
         "data": {"hash": {"algorithm": "sha256", "value": a.digest}},
         "signature": {"content": base64.b64encode(sig).decode(),
@@ -1496,7 +1455,7 @@ def cmd_kms_sign(a):
 
 def kms_sign(statement_path, out_record, signing_config, aws, public_key, bundle_path=None, answer=None):
     """The one signing function of the release chain: sign the statement in `statement_path` with the release key held
-    in AWS KMS through the DSSE kind of kms-sign (the aws CLI `aws`, the release key reference constant), keep its
+    in AWS KMS through the DSSE kind of kms-sign (the aws CLI `aws`, the release key constant), keep its
     Rekor entry, and write `out_record` (a DSSE envelope with exactly one signature) and the entries file beside it
     (<out_record minus .json>.rekor.json). Any exit of kms-sign (it has printed its one line), a bundle that signed
     another payload than the staged one, or a bundle with no Rekor entry is a refusal here, and no record is left.
@@ -1513,7 +1472,7 @@ def kms_sign(statement_path, out_record, signing_config, aws, public_key, bundle
         refuse("sign",
             "the entries file %s exists: a signed record's entries are never overwritten" % os.path.basename(entries))
     with tempfile.TemporaryDirectory() as tmp:
-        envelope, item = kms_dsse_bundle(aws, RELEASE_KEY_REF, statement_path,
+        envelope, item = kms_dsse_bundle(aws, statement_path,
                                          bundle_path or os.path.join(tmp, "record.bundle.json"), signing_config,
                                          public_key, answer)
     record = dict(envelope, signatures=[{"keyid": "", "sig": envelope["signatures"][0]["sig"]}])
@@ -1536,21 +1495,10 @@ def kms_sign(statement_path, out_record, signing_config, aws, public_key, bundle
         refuse("sign", "cannot write the record and its entries file (%s): nothing is left behind" % type(ex).__name__)
 
 
-def release_key_ref_check(who):
-    """The one place the job's key reference is checked: RELEASE_KMS_KEY_REF must be the verifier's own key, byte
-    for byte (exit 2). Called before any tool is run, through `key-ref-check` by the release signing scripts."""
-    got = os.environ.get("RELEASE_KMS_KEY_REF")
-    if got != RELEASE_KEY_REF:
-        print("error: %s needs RELEASE_KMS_KEY_REF set to %s (got %s): not a KMS key reference of the release key"
-              % (who, RELEASE_KEY_REF, json.dumps(got)), file=sys.stderr)
-        sys.exit(2)
-
-
 def release_key_algorithm_guard(who, aws):
     """The algorithm guard: the release key must list RELEASE_SIGNING_ALGORITHM (exit 2); only get-public-key is asked,
-    and a failing or missing aws CLI refuses (exit 1). `sign` reaches kms-sign with the constant key and never reads
-    RELEASE_KMS_KEY_REF, so it calls this guard alone. Returns the key's get-public-key answer."""
-    answer = kms_public_key(aws, RELEASE_KEY_REF[len("awskms:///"):], who)
+    and a failing or missing aws CLI refuses (exit 1). Returns the key's get-public-key answer."""
+    answer = kms_public_key(aws, who)
     algs = answer["SigningAlgorithms"]
     if RELEASE_SIGNING_ALGORITHM not in algs:
         print("%s: refused: the release key does not support %s (it lists: %s)"
@@ -1559,19 +1507,9 @@ def release_key_algorithm_guard(who, aws):
     return answer
 
 
-def cmd_key_ref_check(a):
-    if a.algorithm_guard and not a.aws:
-        print("error: --algorithm-guard needs --aws: the aws CLI is named, never looked up by name", file=sys.stderr)
-        sys.exit(2)
-    release_key_ref_check("key-ref-check")
-    if a.algorithm_guard:
-        release_key_algorithm_guard("key-ref-check", a.aws)
-
-
 def cmd_sign_record(a):
     """Sign one staged Witness payload with the release key (the one signing function), write the record and its
     entries."""
-    release_key_ref_check("sign-record")
     answer = release_key_algorithm_guard("sign-record", a.aws)
     signing_config = os.path.join(os.path.dirname(os.path.abspath(a.template)), "cosign-signing-config.json")
     kms_sign(a.payload, a.out, signing_config, a.aws, a.public_key, answer=answer)
@@ -1612,8 +1550,6 @@ def remove_own_out(out):
 
 
 def cmd_sign(a):
-    if not a.check:
-        refuse("sign", "sign requires --check: the check comes before the signature")
     require_fresh_out(a.out)
     pol, obj, build_stmt = check_build_record(a)
     # RELEASE_COMMIT is written into the signed provenance, so Sign refuses (before KMS is asked and before an output
@@ -1636,7 +1572,7 @@ def cmd_sign(a):
         try:
             kms_sign(sp, os.path.join(os.path.abspath(a.out), "provenance.json"), signing_config, a.aws, a.public_key,
                      bundle_path=bundle, answer=answer)
-            verify_own_output(a.out, pol, statement, tmpd)
+            verify_own_output(a.out, pol, sp, tmpd)
         except Refuse as bad:
             remove_own_out(a.out)   # a failed sign leaves no provenance behind (001-AC2)
             refuse("sign", bad.reason)
@@ -1651,7 +1587,6 @@ def cmd_sign(a):
 # The building jobs record under Witness with a throwaway key inside their jobs, so those records are untrusted. This
 # step checks them before Sign re-signs the payloads with the release key: it signs nothing, calls no tool and reads no
 # token. A shell step of the Sign job signs each staged payload and `verify` checks the result.
-SR_STEPS = {"build": ("apk", "build", "scanners")}
 SR_DATA = ("digests.json", "items.json")
 SR_REQUIRED = {"build": ("digests.json", "items.json"), "scanners": ("check-results/govulncheck.json",)}
 # the two OCI layouts never reach Sign: they are bound by digest, when compare pushes them to the registry and reads
@@ -1706,7 +1641,6 @@ def sr_received(stage, rec_dir, art_dir, name):
 
 def _sr_layout(stage, rec_dir, name):
     """The record folder's files: exactly one record, of a step of the stage, and only data files beside it."""
-    steps = SR_STEPS[stage]
     names = sorted(os.listdir(rec_dir))
     locals_ = [n for n in names if n.endswith(".local.json")]
     if len(locals_) != 1:
@@ -1714,9 +1648,9 @@ def _sr_layout(stage, rec_dir, name):
     fname = locals_[0]
     if fname.startswith("snapshot-"):
         refuse(stage, "snapshot record: %s/%s is a snapshot step's file name" % (name, fname))
-    if fname not in {s + "-collection.local.json" for s in steps}:
+    if fname not in {s + "-collection.local.json" for s in chain_items.RELEASE_NAMES["build"]}:
         refuse(stage, "step: %s/%s is not a record of the %s stage (%s-collection.local.json)" % (name, fname, stage,
-            " or ".join(steps)))
+            " or ".join(chain_items.RELEASE_NAMES["build"])))
     step = fname[:-len("-collection.local.json")]
     for n in names:
         if n != fname and n not in SR_DATA:
@@ -1803,13 +1737,12 @@ def sr_check_record(stage, rec_dir, name, art_dir, commit, ref):
 
 
 def cmd_sign_records(a):
-    stage = a.stage
+    stage = "build"
     require_fresh_out(a.out)
-    make_policy_from_template(a.template)                       # the same policy gate as `sign --check`
+    make_policy_from_template(a.template)                       # the same policy gate as `sign`
     commit = os.environ.get("RELEASE_COMMIT", "")
     if not is_hex(commit, 40):
         refuse(stage, "commit: RELEASE_COMMIT is not a 40-hex commit")
-    _sha256_bytes_of(a.digests, stage, "--digests")             # the file must be readable
     seen, plan = set(), []
     for rec_dir in a.record_dir:
         name = sr_record_name(rec_dir)
@@ -1842,31 +1775,17 @@ def cmd_sign_records(a):
     print("\n".join(lines))
 
 
-def same_json(a, b):
-    """Equal JSON values of the SAME types: Python's == says true == 1 == 1.0, which would let a signed `"dryRun": 1`
-    pass for the `true` Sign built; here bool, int and float are three types and each container is compared item by
-    item."""
-    if type(a) is not type(b):
-        return False
-    if isinstance(a, dict):
-        return a.keys() == b.keys() and all(same_json(a[k], b[k]) for k in a)
-    if isinstance(a, list):
-        return len(a) == len(b) and all(same_json(x, y) for x, y in zip(a, b))
-    return a == b
-
-
-def verify_own_output(out_dir, pol, statement, tmpd):
+def verify_own_output(out_dir, pol, statement_path, tmpd):
     """Verify what the one signing function wrote as stage sign exactly as Release will, and require that the payload
     kms-sign signed IS the statement Sign built, before Sign says ok (REQ-CHAIN-001-AC2, 002-AC1, 002-AC3): Sign never
     reports success for provenance Release would refuse, nor for a statement it did not make."""
     vdir = os.path.join(tmpd, "verify-own-output")
     os.makedirs(vdir)
-    signed, _payload, _dsse = verify_record(pol, "sign", os.path.join(out_dir, "provenance.json"), vdir,
+    _signed, payload, _dsse = verify_record(pol, "sign", os.path.join(out_dir, "provenance.json"), vdir,
                                             rekor_path=os.path.join(out_dir, "provenance.rekor.json"))
-    # compared as parsed JSON, not as bytes: what matters is what the statement says, not its key order or spacing;
-    # the parse is strict (no duplicate key, no NaN)
-    if not same_json(signed, statement):
-        refuse("sign", "the statement signed is not the statement Sign built (subjects or predicate differ)")
+    with open(statement_path, "rb") as f:
+        if payload != f.read():
+            refuse("sign", "the statement signed is not the statement Sign built (subjects or predicate differ)")
 
 
 def build_parser():
@@ -1876,8 +1795,8 @@ def build_parser():
     ps = pm.add_subparsers(dest="sub", required=True)
     m = ps.add_parser("make")
     m.add_argument("--template", required=True)
-    m.add_argument("--tag")
-    m.add_argument("--ref")
+    m.add_argument("--tag", required=True)
+    m.add_argument("--ref", required=True)
     m.add_argument("--out", required=True)
     m.set_defaults(func=cmd_policy_make)
     v = sub.add_parser("verify")
@@ -1887,7 +1806,6 @@ def build_parser():
     v.add_argument("--rekor-entries", dest="rekor_entries")
     v.set_defaults(func=cmd_verify)
     s = sub.add_parser("sign")
-    s.add_argument("--check", action="store_true")
     s.add_argument("--aws", required=True)
     s.add_argument("--public-key", required=True)
     s.add_argument("--out", required=True)
@@ -1905,14 +1823,7 @@ def build_parser():
     sg.add_argument("--aws", required=True)
     sg.add_argument("--public-key", required=True)   # the release public key (PEM) kms-sign compares with the KMS key
     sg.set_defaults(func=cmd_sign_record)
-    # the job's RELEASE_KMS_KEY_REF is the release key's reference; --algorithm-guard asks the key's algorithm list,
-    # through the aws CLI that --aws names
-    kc = sub.add_parser("key-ref-check")
-    kc.add_argument("--algorithm-guard", action="store_true")
-    kc.add_argument("--aws")
-    kc.set_defaults(func=cmd_key_ref_check)
     ks = sub.add_parser("kms-sign")
-    ks.add_argument("--key-ref", required=True)
     ks.add_argument("--digest")
     ks.add_argument("--out")                          # the raw signature, created exclusively (the digest kind)
     ks.add_argument("--dsse-statement")
@@ -1928,9 +1839,7 @@ def build_parser():
     bk.add_argument("--signing-config", required=True)
     bk.set_defaults(func=cmd_bundle_check)
     sr = sub.add_parser("sign-records")
-    sr.add_argument("--stage", required=True, choices=sorted(SR_STEPS))
     sr.add_argument("--template", required=True)
-    sr.add_argument("--digests", required=True)
     sr.add_argument("--out", required=True)
     sr.add_argument("--record-dir", action="append", required=True)
     sr.add_argument("--artifacts-dir")

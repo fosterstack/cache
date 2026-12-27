@@ -51,7 +51,7 @@ for host in ghcr.io docker.io; do
         "$b" > "$scratch/rekor.json"
     cosign attach signature --payload "$p" --signature "$scratch/image.sig" \
       --rekor-response "$scratch/rekor.json" "$ref"
-    cosign verify --key "$pub" "$ref" > /dev/null || { echo \
+    cosign verify --key "$pub" --new-bundle-format=false "$ref" > /dev/null || { echo \
         "release-sign: cosign verify --key does not pass on the signature attached to $ref" >&2; exit 1; }
   done
 done
@@ -101,8 +101,10 @@ for host in ghcr.io docker.io; do
         | $s.subject[0].digest.sha256 == $d and $s.predicate == $m[0]' \
         "$att" > /dev/null || { echo "release-sign: $att is not the attestation of release-manifest.json for $ref" \
         >&2; exit 1; }
-    skopeo inspect --raw "docker://$ref" > "$scratch/$host-$v.subject"
-    write_referrer_layout "$att" "$scratch/$host-$v.subject" "$d" "$scratch/$host-$v.layout"
+    if [ "$host" = ghcr.io ]; then
+      skopeo inspect --raw "docker://$ref" > "$scratch/$v.subject"
+    fi
+    write_referrer_layout "$att" "$scratch/$v.subject" "$d" "$scratch/$host-$v.layout"
     if [ "$host" = ghcr.io ]; then
       attach_manifest "$scratch/$host-$v.layout" "$ref" ||
         { echo "release-sign: the manifest referrer on $ref does not verify" >&2; exit 1; }
