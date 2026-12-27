@@ -770,49 +770,6 @@ def kill_group(p):
         pass
 
 
-def provider_reason(err):
-    """": <ClassName> HTTP <3 digits or none>" from the provider's failure, or "". The agent's stderr starts with the
-    transcript, so only its LAST line that begins "persona-uat-agent: "
-    is read (the agent's own failure line, written after the transcript; bin/persona-uat-provider.py begins the
-    provider's output with the marker); a line of another shape adds nothing."""
-    all_lines = err.split("\n")
-    lines = [l for l in all_lines if l.startswith("persona-uat-agent: ")]
-    if not lines or not lines[-1].startswith("persona-uat-agent: the provider failed (exit "):
-        return ""
-    line = lines[-1]
-    parts = line.partition("): persona-uat-provider-reason: ")[2].split(" ")
-    if (len(parts) == 3 and parts[0].isascii() and parts[0].isidentifier() and parts[1] == "HTTP"
-            and (parts[2] == "none" or (parts[2].isascii() and parts[2].isdigit() and len(parts[2]) == 3))):
-        rest = all_lines[len(all_lines) - all_lines[::-1].index(line):][:1]
-        if rest and rest[0].startswith("persona-uat-provider-detail: "):
-            after = all_lines[len(all_lines) - all_lines[::-1].index(line) + 1:][:1]
-            said = ""
-            if after and after[0].startswith("persona-uat-provider-message: "):
-                said = " message=" + after[0].partition(": ")[2][:200]
-            return ": " + " ".join(parts) + " " + rest[0].partition(": ")[2][:200] + said
-        return ": " + " ".join(parts)
-    return ""
-
-
-def agent_cause(err):
-    """": <cause>" from the agent's LAST "persona-uat-agent: " stderr line (written after the transcript, so transcript
-    text cannot forge it), or "". The cause is that line's text up to its
-    first ": " (what follows can hold docker stderr, a path or an exception message), 100 printable ASCII characters at
-    most. A provider's own fixed-message exit
-    ("the provider failed (exit N): persona-uat-provider: <msg>") also gives its msg, cut the same way."""
-    lines = [l for l in err.split("\n") if l.startswith("persona-uat-agent: ")]
-    if not lines:
-        return ""
-    text = lines[-1][len("persona-uat-agent: "):]
-    head, _, rest = text.partition(": ")
-    head = head[:100]
-    if head.startswith("the provider failed (exit ") and rest.startswith("persona-uat-provider: "):
-        msg = rest[len("persona-uat-provider: "):]
-        fixed, paren, shape = msg.partition(" (")  # the shape in parentheses is what tells
-        head += ": " + (fixed[:60] + paren + shape[:300] if paren else msg[:100])
-    return ": " + head if head and head.isascii() and head.isprintable() else ""
-
-
 def run_agent(agent_cmd, agent_args, request, sandbox, timeout, tfile=None, jfile=None, token_file=None):
     """-> (answer or None, transcript (text or a TranscriptFile), failure reason or None). The agent's stderr is kept
     for the encrypted transcript only; the actions it completed
@@ -838,7 +795,6 @@ def run_agent(agent_cmd, agent_args, request, sandbox, timeout, tfile=None, jfil
         kill_group(p)          # on EVERY exit, whatever communicate() raised
     if p.returncode != 0:
         why = "the agent failed (exit %d)" % p.returncode
-        why += provider_reason(err) or agent_cause(err)
         return None, TranscriptFile("agent failed (exit %d)\n%s\n" % (p.returncode, err[-200000:]), tfile, jfile), why
     try:
         return validate_answer(out), None, None
