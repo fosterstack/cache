@@ -7,11 +7,10 @@ import (
 	"strings"
 )
 
-// render returns the text of docs/quality/traceability.md.
 func render(f File, m Mappings) string {
 	evidenceCount := map[string]int{}
 	for _, mapping := range m.Mappings {
-		evidenceCount[mapping.AC] = len(mapping.Evidence)
+		evidenceCount[mapping.AC] += len(mapping.Evidence)
 	}
 
 	var b strings.Builder
@@ -49,9 +48,9 @@ func renderIntro(line lineWriter, f File) {
 		line("Baseline extracted from `%s` on %s; approved on %s.",
 			f.Baseline.ExtractedFrom, f.Baseline.ExtractedOn, f.Baseline.ApprovedOn)
 	} else {
-		line("Baseline extracted from `%s` on %s. **Review of the baseline is", f.Baseline.ExtractedFrom, f.Baseline.ExtractedOn)
-		line("pending; every acceptance criterion below is `proposed`, and no test")
-		line("mapping happens until the baseline is approved.**")
+		line("Baseline extracted from `%s` on %s. **Review of the baseline is",
+			f.Baseline.ExtractedFrom, f.Baseline.ExtractedOn)
+		line("pending; every acceptance criterion below is `proposed`.**")
 	}
 	line("")
 	line("The baseline was extracted from the documentation and implementation at the")
@@ -60,7 +59,6 @@ func renderIntro(line lineWriter, f File) {
 	line("")
 }
 
-// renderCounts writes the metrics table. Deprecated requirements are not counted.
 func renderCounts(line lineWriter, f File, evidenceCount map[string]int) {
 	requirements, acs, blocking, mapped, blockingMapped := 0, 0, 0, 0, 0
 	byConfidence := map[string]int{}
@@ -138,9 +136,12 @@ func oneLine(s string) string {
 	return strings.TrimSpace(strings.ReplaceAll(s, "\n", " "))
 }
 
-// tableCell makes text safe inside a Markdown table cell.
 func tableCell(s string) string {
-	return strings.ReplaceAll(strings.TrimSpace(s), "|", "\\|")
+	parts := strings.Split(oneLine(s), "`")
+	for i := 0; i < len(parts); i += 2 {
+		parts[i] = strings.ReplaceAll(parts[i], "<", "&lt;")
+	}
+	return strings.ReplaceAll(strings.Join(parts, "`"), "|", "\\|")
 }
 
 var groupTitles = map[string]string{
@@ -151,7 +152,6 @@ var groupTitles = map[string]string{
 	"REL": "Release evidence", "LIC": "Licensing",
 }
 
-// groupTitle is the heading for a requirement ID group; an unknown group is its own heading.
 func groupTitle(group string) string {
 	if title, ok := groupTitles[group]; ok {
 		return title

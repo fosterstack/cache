@@ -46,7 +46,7 @@ func goTestExists(dir, name string) bool {
 }
 
 func isPlainRelativeDir(dir string) bool {
-	return dir == filepath.Clean(dir) && !filepath.IsAbs(dir) && dir != ".." && !strings.HasPrefix(dir, "../")
+	return dir == filepath.Clean(dir) && filepath.IsLocal(dir)
 }
 
 // keepCommon returns the names in both sets. A nil first set means "no run yet", so it gives the second.
