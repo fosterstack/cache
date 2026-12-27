@@ -135,7 +135,8 @@ def cmd_bind(a):
     # The Witness move: the building jobs' own records are made with a throwaway key and are untrusted until Sign re-signs them. They are named
     # *.local.json, and bind reads no other name.
     if not a.record.endswith(".local.json"):
-        refuse(stage, "record: %s is not a *.local.json (bind reads only the building job's untrusted local record)" % os.path.basename(a.record))
+        refuse(stage, "record: %s is not a *.local.json (bind reads only the building job's untrusted local record)"
+               % os.path.basename(a.record))
     name, subjects = read_collection(a.record)
     if name is None:
         refuse(stage, "record: not a DSSE envelope of a Witness collection")

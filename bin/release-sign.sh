@@ -101,7 +101,9 @@ for host in ghcr.io docker.io; do
         | $s.subject[0].digest.sha256 == $d and $s.predicate == $m[0]' \
         "$att" > /dev/null || { echo "release-sign: $att is not the attestation of release-manifest.json for $ref" \
         >&2; exit 1; }
-    [ "$host" != ghcr.io ] || skopeo inspect --raw "docker://$ref" > "$scratch/$v.subject"
+    if [ "$host" = ghcr.io ]; then
+      skopeo inspect --raw "docker://$ref" > "$scratch/$v.subject"
+    fi
     write_referrer_layout "$att" "$scratch/$v.subject" "$d" "$scratch/$host-$v.layout"
     if [ "$host" = ghcr.io ]; then
       attach_manifest "$scratch/$host-$v.layout" "$ref" ||

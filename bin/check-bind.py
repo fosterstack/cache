@@ -1,4 +1,5 @@
-"""bin/check-bind.py --digests FILE --images DIR [--archives DIR]: Check reads the bytes Build recorded (REQ-CHAIN-006-AC4, AC5, AC6; PR 3 round 1 F1).
+"""bin/check-bind.py --digests FILE --images DIR [--archives DIR]: Check reads the bytes Build recorded
+(REQ-CHAIN-006-AC4, AC5, AC6; PR 3 round 1 F1).
 
 What Check DOWNLOADS beside digests.json is not the record: an image directory that
 merely holds oci-layout and index.json, or an archive that merely has the right name, may be anything. Before any scan, load or run, this file
@@ -57,8 +58,8 @@ def bind_layout(images, variant, digest):
         if sha256_path(e.path) != e.name:
             fail("%s: the blob %s does not hash to its name (the layout is not the digest Build recorded)" % (key, e.name))
         names.add(e.name)
-    # REQ-SUP-001-AC39: a descriptor beyond the two linux children (buildkit's provenance manifest, say) is judged by the scan, not here; the layout must hold its
-    # manifest blob and that manifest's config and layers (the blobs the index points to)
+    # REQ-SUP-001-AC39: the scan judges a descriptor beyond the two linux children; the layout must hold its manifest
+    # blob, config and layers
     try:
         with open(os.path.join(blobs, digest.split(":", 1)[1]), "rb") as f:
             listed = json.loads(f.read())["manifests"]

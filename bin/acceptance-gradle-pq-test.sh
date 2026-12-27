@@ -41,7 +41,6 @@ for a in "$@"; do
 done
 exit 0
 SH
-printf '#!/bin/sh\nexit 0\n' >"$S/hostbin/curl"
 chmod +x "$S/hostbin/"*
 
 serve() { # NAME [VAR=VALUE...] -> runs `acceptance-serve.sh gradle pq` (env -i style for PQ_TLS_DIR)

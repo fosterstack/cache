@@ -1,5 +1,5 @@
-"""Small helpers shared by the verifier and the dry run's judges: the refusal, base64, the openssl call, strict JSON and
-the clock. No policy lives here."""
+"""Small helpers shared by the verifier and the dry run's judges: the refusal, base64 and strict JSON.
+No policy lives here."""
 import base64
 import json
 

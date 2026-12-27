@@ -307,7 +307,8 @@ pm_refuse "AC15 policy make: the patch tag with another tag's ref" --tag v1.2.3 
 pm_refuse "AC15 policy make: the patch tag with another version's tag ref" --tag v1.2.3 --ref refs/tags/v1.2.4
 pm_missing() {
   local name=$1; shift; pm "$@"
-  if [ "$pmrc" != 0 ] && [ ! -e "$work/pol.json" ] && grep -q 'required' "$work/pm.err"; then ok "$name -> refused, no policy"
+  if [ "$pmrc" != 0 ] && [ ! -e "$work/pol.json" ] && grep -q 'required' "$work/pm.err"; then
+    ok "$name -> refused, no policy"
   else bad "$name: rc=$pmrc, stderr: $(head -c 200 "$work/pm.err")"; fi
 }
 pm_missing "AC15 policy make: a tag alone" --tag v1.2.3

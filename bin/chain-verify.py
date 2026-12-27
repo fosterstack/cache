@@ -1301,18 +1301,19 @@ def kms_usage(reason):
     sys.exit(2)
 
 
-def kms_public_key(aws, key_id, who="kms-sign"):
+def kms_public_key(aws, who="kms-sign"):
     """The one get-public-key call of a signing run: {SigningAlgorithms: [str], PublicKey: base64}, or a refusal."""
     query = "{SigningAlgorithms:SigningAlgorithms,PublicKey:PublicKey}"
     try:
-        answer = strict_json(kms_aws(aws, ["kms", "get-public-key", "--key-id", key_id, "--query", query,
+        answer = strict_json(kms_aws(aws, ["kms", "get-public-key", "--key-id", RELEASE_KEY_ID, "--query", query,
                                            "--output", "json"], who))
         algs = answer["SigningAlgorithms"]
         listed = isinstance(algs, list) and all(isinstance(x, str) for x in algs)
     except (ValueError, KeyError, TypeError):
         listed = False
     if not listed:
-        refuse(who, "the release key %s: get-public-key did not answer with a list of SigningAlgorithms" % key_id)
+        refuse(who, "the release key %s: get-public-key did not answer with a list of SigningAlgorithms"
+                    % RELEASE_KEY_ID)
     return answer
 
 
@@ -1324,7 +1325,7 @@ def kms_key_setup(aws, public_key, signing_config, answer=None):
     this asks once. No DescribeKey, no role change. Returns the pinned Rekor URL, the key file's PEM
     bytes and the pinned Rekor key."""
     if answer is None:
-        answer = kms_public_key(aws, RELEASE_KEY_ID)
+        answer = kms_public_key(aws)
     algs = answer["SigningAlgorithms"]
     if RELEASE_SIGNING_ALGORITHM not in algs:
         refuse("kms-sign", "the release key %s does not support %s (it lists: %s); the release key must be RSA with "
@@ -1497,7 +1498,7 @@ def kms_sign(statement_path, out_record, signing_config, aws, public_key, bundle
 def release_key_algorithm_guard(who, aws):
     """The algorithm guard: the release key must list RELEASE_SIGNING_ALGORITHM (exit 2); only get-public-key is asked,
     and a failing or missing aws CLI refuses (exit 1). Returns the key's get-public-key answer."""
-    answer = kms_public_key(aws, RELEASE_KEY_ID, who)
+    answer = kms_public_key(aws, who)
     algs = answer["SigningAlgorithms"]
     if RELEASE_SIGNING_ALGORITHM not in algs:
         print("%s: refused: the release key does not support %s (it lists: %s)"
@@ -1586,7 +1587,6 @@ def cmd_sign(a):
 # The building jobs record under Witness with a throwaway key inside their jobs, so those records are untrusted. This
 # step checks them before Sign re-signs the payloads with the release key: it signs nothing, calls no tool and reads no
 # token. A shell step of the Sign job signs each staged payload and `verify` checks the result.
-SR_STEPS = ("apk", "build", "scanners")
 SR_DATA = ("digests.json", "items.json")
 SR_REQUIRED = {"build": ("digests.json", "items.json"), "scanners": ("check-results/govulncheck.json",)}
 # the two OCI layouts never reach Sign: they are bound by digest, when compare pushes them to the registry and reads
@@ -1648,9 +1648,9 @@ def _sr_layout(stage, rec_dir, name):
     fname = locals_[0]
     if fname.startswith("snapshot-"):
         refuse(stage, "snapshot record: %s/%s is a snapshot step's file name" % (name, fname))
-    if fname not in {s + "-collection.local.json" for s in SR_STEPS}:
+    if fname not in {s + "-collection.local.json" for s in chain_items.RELEASE_NAMES["build"]}:
         refuse(stage, "step: %s/%s is not a record of the %s stage (%s-collection.local.json)" % (name, fname, stage,
-            " or ".join(SR_STEPS)))
+            " or ".join(chain_items.RELEASE_NAMES["build"])))
     step = fname[:-len("-collection.local.json")]
     for n in names:
         if n != fname and n not in SR_DATA:
