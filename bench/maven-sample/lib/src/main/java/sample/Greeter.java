@@ -1,6 +1,5 @@
 package sample;
 
-/** The leaf module: something real to compile and depend on. */
 public final class Greeter {
     private Greeter() {}
 

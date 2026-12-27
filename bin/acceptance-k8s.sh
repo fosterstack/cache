@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # bin/acceptance-k8s.sh: the Kubernetes deployment suite (REQ-DEPLOY-003-AC1). CANDIDATE_LOCAL is the candidate's local
-# tag. kind and kubectl come from the runner image (REQ-CHAIN-006-AC14).
+# tag. kind, kubectl and yq come from the runner image (REQ-CHAIN-006-AC14).
 set -euo pipefail
-source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
+source "${BASH_SOURCE[0]%/*}/acceptance-common.sh"
 export CLIENT_LOCAL=fscache-client:accept
 
 # the cluster, the node image by digest (kind v0.33.0 release notes)
@@ -18,10 +18,13 @@ kind load docker-image "$CANDIDATE_LOCAL" --name fscache-accept
 
 write_manifests() (
 python3 bin/acceptance-k8s-manifests.py
+yq -i '(select(.kind == "Deployment").spec.template.spec.containers[0])
+  |= (.image = strenv(CANDIDATE_LOCAL) | .imagePullPolicy = "Never")' "$SCRATCH"/fscache-k8s.yaml
+cat "$SCRATCH"/fscache-k8s.yaml
 )
 
 apply_manifests() (
-kubectl apply -f /tmp/fscache-k8s.yaml
+kubectl apply -f "$SCRATCH"/fscache-k8s.yaml
 kubectl rollout status deploy/fscache --timeout=180s \
   || {
     kubectl describe pods -l app.kubernetes.io/name=fscache
@@ -31,17 +34,32 @@ kubectl rollout status deploy/fscache --timeout=180s \
 )
 
 write_runner_pod() (
-python3 bin/acceptance-k8s-smoke.py
+cat > "$SCRATCH"/runner-pod.yaml <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fscache-runner
+  labels:
+    app.kubernetes.io/name: fscache-runner
+spec:
+  restartPolicy: Never
+  containers:
+    - name: runner
+      image: $CLIENT_LOCAL
+      imagePullPolicy: Never
+      command: ["sleep", "3600"]
+YAML
+yq -i ".spec.containers[0].env = load(\"$SCRATCH/runner-spec.yaml\").spec.containers[0].env" "$SCRATCH"/runner-pod.yaml
+cat "$SCRATCH"/runner-pod.yaml
 )
 
 load_client_image() (
-client=curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
-docker pull -q "$client" && docker tag "$client" "$CLIENT_LOCAL"
+docker pull -q "$NETSHOOT" && docker tag "$NETSHOOT" "$CLIENT_LOCAL"
 kind load docker-image "$CLIENT_LOCAL" --name fscache-accept
 )
 
 start_runner_pod() (
-kubectl apply -f /tmp/runner-pod.yaml
+kubectl apply -f "$SCRATCH"/runner-pod.yaml
 kubectl wait --for=condition=Ready pod/fscache-runner --timeout=90s \
   || { kubectl describe pod fscache-runner; exit 1; }
 )
@@ -75,14 +93,7 @@ got=$(kubectl exec fscache-runner -- sh -c \
 )
 
 check_documented_smoke() (
-# Run the documented port-forward verbatim (backgrounded for CI),
-# then the documented smoke commands with their doc-declared
-# expected results.
-bash /tmp/pf-forward >/tmp/pf.log 2>&1 &   # the documented command, written by the step above
-pf=$!
-trap 'kill "$pf" 2>/dev/null || true' EXIT
-for _ in $(seq 1 30); do grep -q "Forwarding from" /tmp/pf.log && break; sleep 1; done
-bash /tmp/smoke-assert
+python3 bin/acceptance-k8s-smoke.py
 echo "REQ-DEPLOY-003-AC1: manifests + runner env block + smoke commands from docs/kubernetes.md pass"
 )
 

@@ -11,7 +11,7 @@
       <url>http://localhost:0/overridden-per-run</url>
     </remote>
     <!-- The local cache directory is pointed somewhere disposable by the
-         workflow (-Dmaven.build.cache.location), and wiped between the
+         suite (-Dmaven.build.cache.location), and wiped between the
          cold and warm builds so a warm hit is REMOTE evidence. -->
   </configuration>
 </cache>

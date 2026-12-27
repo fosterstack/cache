@@ -59,7 +59,7 @@ ALLOW_FILES=(
   'bin/acceptance-gradle-pq-test.sh'
   'bin/acceptance-gradle-pq.sh'
   'bin/acceptance-err-trap-test.sh'
-  'bin/acceptance-err-trap.sh'
+  'bin/acceptance-common.sh'
   'bin/acceptance-gradle-statusz.java'
   'bin/check-acceptance-java-test.sh'
   'bin/persona-uat-agent.py'
@@ -237,6 +237,9 @@ ALLOW_FILES=(
   'bench/gradle-sample/gradlew'
   # The acceptance expectation: which tasks the warm build must restore.
   'bench/gradle-sample/expected-from-cache.txt'
+  'bench/gradle-sample/gradle/verification-metadata.xml'
+  'bench/maven-sample/.mvn/maven.config'
+  'bench/maven-sample/.mvn/checksums/checksums-central-8fac3ebd6edbaca3c794783fa38088af0aa128e7.sha256'
   'bench/android-sample/expected-from-cache.txt'
   'bench/android-sample/gradle/osv-scanner.toml'
 )

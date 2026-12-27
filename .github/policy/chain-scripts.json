@@ -341,20 +341,7 @@
         "bin/layout-archive.sh"
       ],
       "signs": false,
-      "reason": "Check's acceptance wrapper: runs one shared suite script against the loaded production candidate (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "bin/acceptance-$suite.sh",
-          "why": "the existence test of the suite script the wrapper is about to run (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ -n \"${JAVA_HOME_25_X64:-}\" ] || fail \"the runner sets no JAVA_HOME_25_X64: the suites run on Java 25\"",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        }
-      ]
+      "reason": "Check's acceptance wrapper: runs one shared suite script against the loaded production candidate (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/check-guide.sh",
@@ -415,89 +402,7 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "the Gradle acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "if [ \"$(grep -c '' \"$policy\")\" != 1 ] || [ \"$(sed 's/^[0-9a-f]*//' \"$policy\")\" != \"  $jar\" ] ||",
-          "count": 1,
-          "why": "the wrapper-jar check: a test on the output of a substitution, not a compound assignment or an array subscript (REQ-SUP-001-AC32)"
-        },
-        {
-          "rule": "script-name",
-          "text": "./gradlew build --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon --console=plain --info 2>&1",
-          "why": "the sample project's own Gradle wrapper (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "launcher",
-          "text": "xargs -0 sha256sum > /tmp/cold-outputs.sha256",
-          "why": "hashes the compiled outputs for the cold-versus-warm byte comparison (REQ-GRADLE-001-AC3, REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "script-name",
-          "text": "./gradlew build --build-cache -PcacheUrl=http://localhost:18095/ --no-daemon --console=plain",
-          "why": "the sample project's own Gradle wrapper (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "launcher",
-          "text": "xargs -0 sha256sum > /tmp/warm-outputs.sha256",
-          "why": "hashes the compiled outputs for the cold-versus-warm byte comparison (REQ-GRADLE-001-AC3, REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "find . -path '*/build/classes/*' -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/cold-outputs.sha256",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "find . -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "find . -path '*/build/classes/*' -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/warm-outputs.sha256",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "  if [ -z \"${key}\" ]; then",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"${code}\" = \"200\" ] || { echo \"::error::entry for ${task} (key ${key}) not on the server (HEAD=${code})\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${hits:-0}\" -eq 0 ] || { echo \"::error::cold build had ${hits} hits against an empty cache\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${hits:-0}\" -ge \"${expected}\" ] || { echo \"::error::server saw ${hits:-0} hits, expected at least ${expected}\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${warm_puts:-0}\" -eq \"${cold_puts:-0}\" ] || { echo \"::error::the warm build uploaded new entries - restored outputs must not re-upload\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test); the message text had an em dash, replaced by a hyphen because a waived line must be printable ASCII"
-        },
-        {
-          "rule": "deny",
-          "line": "echo \"warm: hits=${hits:-0} (>= ${expected} required); PUTs cold=${cold_puts:-0} warm-cumulative=${warm_puts:-0} (must be equal)\"",
-          "count": 1,
-          "why": "an echo, die message or fixture line holding = ... ( ... ${ } as plain text: it is a message, not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454, every waived line is message or fixture text)"
-        }
-      ]
+      "reason": "the Gradle acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/acceptance-gradle-capped.sh",
@@ -511,110 +416,7 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "the Gradle capped-size acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "./gradlew build --build-cache -PcacheUrl=http://localhost:18096/ --no-daemon --console=plain --info 2>&1",
-          "why": "the sample project's own Gradle wrapper (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "if [ \"$(grep -c '' \"$policy\")\" != 1 ] || [ \"$(sed 's/^[0-9a-f]*//' \"$policy\")\" != \"  $jar\" ] ||",
-          "count": 1,
-          "why": "the wrapper-jar check: a test on the output of a substitution, not a compound assignment or an array subscript (REQ-SUP-001-AC32)"
-        },
-        {
-          "rule": "deny",
-          "line": "  find \"/tmp/gradle-capped-${copy}\" -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "find /tmp/gradle-recovery -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ -n \"${core_key}\" ] || { echo \"::error::no cache key logged for :core:compileJava in the cold build\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${code}\" = \"200\" ] || { echo \"::error:::core:compileJava (key ${core_key}), uploaded before the 413, must be on the server: HEAD=${code}\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ -n \"${a_key}\" ] || { echo \"::error::no cache key logged for the oversized task :module-a:compileJava\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${rej_key}\" = \"${a_key}\" ] || { echo \"::error::the 413'd entry (${rej_key:-none}) is not :module-a:compileJava's key (${a_key})\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${code}\" = \"404\" ] || { echo \"::error::the oversized :module-a:compileJava key ${a_key} must be absent (rejected, not stored): HEAD=${code}\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ -n \"${k}\" ] || continue",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"${code}\" = \"404\" ] || { echo \"::error::${t} (key ${k}) ran after the 413 but is on the server (HEAD=${code}) - remote caching should have been disabled\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${post_found}\" -eq 1 ] || { echo \"::error::no post-413 cacheable task key found in the cold log to verify\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${put413:-0}\" -ge 1 ] || { echo \"::error::no PUT was rejected 413 - the oversized output did not exercise the cap\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"${put201:-0}\" -ge 1 ] || { echo \"::error::no PUT was stored - a small output before the 413 must still cache\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"$code\" = \"404\" ] || { echo \"::error::rejected entry is retrievable (${code}) - it was stored\" >&2; exit 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "echo \"capped server (after cold build): 201s=${put201:-0} 413s=${put413:-0}\"",
-          "count": 1,
-          "why": "a comment, echo or case line holding ( ... ${ } as plain text: it is a message or a pattern, not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454, every waived line is comment, message or case-pattern text)"
-        },
-        {
-          "rule": "deny",
-          "line": "      printf '  public static final String D%d = \"%s\";\\n' \"$i\" \\",
-          "count": 1,
-          "why": "a line the data-opener default deny cannot read as code: a comment, a message, a nested substitution (live code in double quotes around single-quoted text), a generated-source printf or a shell continuation holding quoted text with $( or backticks; it is not a compound assignment to a builtin (REQ-CHAIN-001-AC1; reviewed line-bound waiver in PR 454 round 9, every waived line is comment, message or ordinary nested-substitution code)"
-        }
-      ]
+      "reason": "the Gradle capped-size acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/acceptance-maven.sh",
@@ -666,86 +468,7 @@
         "bin/analyze-egress-trace.py"
       ],
       "signs": false,
-      "reason": "the no-phone-home (egress) acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "./configure --disable-mpers LDFLAGS=\"-static -pthread\" >/dev/null",
-          "why": "builds the static strace inside a pinned container from a checksum-verified source tarball, as the old egress stage did (REQ-PRIV-001-AC1, REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "  docker run --pull=never -d --name \"fscache-cand-${label}\" --net \"container:fscache-net-${label}\" --cap-add=SYS_PTRACE --security-opt seccomp=unconfined --security-opt apparmor=unconfined -v \"$TRACE_BIN\":/trace:ro -v \"$TRACE_OUT\":/out -e FSCACHE_ANONYMOUS_LEVEL=readwrite --entrypoint /trace/strace localhost/fscache-egress-candidate -f -e trace=network -yy -qq -o \"/out/${label}.strace\" \"$CANDIDATE_ENTRYPOINT\" >/dev/null",
-          "count": 1,
-          "why": "docker runs the static strace as the entrypoint of the candidate or of a libc-less proof image (REQ-PRIV-001-AC1, REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "    make -j\"$(nproc)\" >/dev/null",
-          "count": 1,
-          "why": "builds the static strace inside a pinned container, as the old egress stage did (REQ-PRIV-001-AC1, REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "  ' || fail \"static strace build failed (checksum mismatch or build error) - failing closed\"",
-          "count": 1,
-          "why": "closes the multi-line sh -c program that builds the static strace inside the pinned container (then fails closed) (REQ-CHAIN-001-AC1: a line that closes a multi-line quote or substitution is refused unless waived here)"
-        },
-        {
-          "rule": "deny",
-          "line": "    }' \"/tmp/${label}.outraw\" > \"/tmp/${label}.ext\"",
-          "count": 1,
-          "why": "closes the multi-line awk program that filters the raw trace (its operands are the raw and ext files) (REQ-CHAIN-001-AC1: a line that closes a multi-line quote or substitution is refused unless waived here)"
-        },
-        {
-          "rule": "deny",
-          "line": "  echo \"${label}: allowed_exact={127.0.0.1, ::1, ${OWN_IP} (self)${OWN_IP6:+, ${OWN_IP6} (self6)}} packet[dns=${dns} non_allowed_outbound=${ext}] syscall[dns=${sdns} non_allowed_attempts=${sext}]\"",
-          "count": 1,
-          "why": "prose inside an echo string: packet[dns=${dns} ...] and syscall[...] are literal text with plain parameter expansions, never evaluated as a subscript (REQ-CHAIN-001-AC1: a subscript NAME[ ... holding a substitution is refused unless waived here)"
-        },
-        {
-          "rule": "deny",
-          "line": "  if [ \"$rc\" -ne 0 ] && [ \"$(cat \"/tmp/${label}.sys.dnscount\")\" = \"0\" ] && [ \"$(cat \"/tmp/${label}.sys.extcount\")\" = \"0\" ]; then",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  if [ \"$(cat \"/tmp/${label}.sys.usable\")\" != \"ok\" ]; then",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ -n \"$STRACE_SHA256\" ] || fail \"STRACE_SHA256 is not pinned; refusing to build the syscall tracer from unverified source (fail closed). Pin the published checksum of strace-${STRACE_VER}.tar.xz.\"",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ -n \"$own6\" ] && allowed=\"${allowed} ${own6}\"",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ -s \"$pcap\" ] || { echo \"::error::${label}: capture ${pcap} missing or empty (monitor failure)\" >&2; return 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$total\" -gt 0 ] || { echo \"::error::${label}: capture contained zero packets (monitor blind)\" >&2; return 1; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$(docker network inspect -f '{{.Internal}}' \"$n\")\" = true ] \\",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution: it is a test, not a subscript (the line is one command of the denied-network check)"
-        }
-      ]
+      "reason": "the no-phone-home (egress) acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/acceptance-k8s.sh",
@@ -770,19 +493,7 @@
         "bin/acceptance-k8s-smoke.py"
       ],
       "signs": false,
-      "reason": "the Kubernetes acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5, AC14)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "bash /tmp/pf-forward >/tmp/pf.log 2>&1",
-          "why": "the documented port-forward command that the previous step extracted from docs/kubernetes.md (REQ-DEPLOY-003-AC1)"
-        },
-        {
-          "rule": "script-name",
-          "text": "bash /tmp/smoke-assert",
-          "why": "the documented smoke commands that the previous step extracted from docs/kubernetes.md (REQ-DEPLOY-003-AC1)"
-        }
-      ]
+      "reason": "the Kubernetes acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5, AC14)"
     },
     {
       "path": "bin/acceptance-serve.sh",
@@ -794,15 +505,7 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "starts the candidate image under test (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "[ -n \"${IMAGE_REF:-}\" ] || { echo \"acceptance-serve: IMAGE_REF is unset\" >&2; exit 2; }",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        }
-      ]
+      "reason": "starts the candidate image under test (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/check-guide-plan.py",
@@ -852,7 +555,7 @@
         "bin/acceptance-k8s.sh"
       ],
       "signs": false,
-      "reason": "step 3 of the Kubernetes suite: extracts the documented manifests of docs/kubernetes.md (REQ-CHAIN-006-AC5)"
+      "reason": "step 3 of the Kubernetes suite: extracts the documented manifests and runner pod spec of docs/kubernetes.md (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/acceptance-k8s-smoke.py",
@@ -869,21 +572,7 @@
         "bin/acceptance-k8s.sh"
       ],
       "signs": false,
-      "reason": "step 5 of the Kubernetes suite: extracts the documented runner env block and smoke commands (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "open(\"/tmp/pf-forward\", \"w\").write(\"#!/usr/bin/env bash\\n\" + pf_cmd + \"\\n\")",
-          "count": 1,
-          "why": "the shebang line of a script the documented commands are written into under /tmp, which the suite then runs (REQ-DEPLOY-003-AC1)"
-        },
-        {
-          "rule": "deny",
-          "line": "lines = [\"#!/usr/bin/env bash\", \"set -euo pipefail\"]",
-          "count": 1,
-          "why": "the shebang line of a script the documented commands are written into under /tmp, which the suite then runs (REQ-DEPLOY-003-AC1)"
-        }
-      ]
+      "reason": "step 5 of the Kubernetes suite: runs the documented port-forward and smoke commands (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/analyze-egress-trace.py",

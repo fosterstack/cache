@@ -5,13 +5,8 @@
   <modelVersion>4.0.0</modelVersion>
   <groupId>com.fosterstack.bench</groupId>
   <artifactId>maven-sample</artifactId>
-  <version>0.0.1</version>
+  <version>0.0.1-SNAPSHOT</version>
   <packaging>pom</packaging>
-
-  <!-- A small but real multi-module Maven project: an inter-module
-       dependency (app -> lib), actual compilation, a JUnit test. The
-       Maven acceptance workflow builds it against fscache through the
-       Maven Build Cache Extension's remote HTTP mode. -->
 
   <modules>
     <module>lib</module>
@@ -37,6 +32,21 @@
   <build>
     <pluginManagement>
       <plugins>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-compiler-plugin</artifactId>
+          <version>3.16.0</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-jar-plugin</artifactId>
+          <version>3.5.1</version>
+        </plugin>
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-resources-plugin</artifactId>
+          <version>3.5.0</version>
+        </plugin>
         <plugin>
           <groupId>org.apache.maven.plugins</groupId>
           <artifactId>maven-surefire-plugin</artifactId>
