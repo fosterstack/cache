@@ -78,7 +78,8 @@ func TestPutFailsAndRemovesBlobWhenMetadataFails(t *testing.T) {
 	}
 	_, err := c.Put(context.Background(), "doomed/key", strings.NewReader("bytes"))
 	if err == nil {
-		t.Fatal("Put succeeded although the metadata record could not be written — the client was told 'stored' for an entry the index will never see")
+		t.Fatal("Put succeeded although the metadata record could not be written — " +
+			"the client was told 'stored' for an entry the index will never see")
 	}
 	if _, statErr := blobs.Stat("doomed/key"); statErr == nil {
 		t.Error("the blob was left on disk after the failed PUT — an untracked orphan by construction")
@@ -278,11 +279,9 @@ func TestSecondOpenOnSameMetadataStoreDoesNotProceed(t *testing.T) {
 	}()
 	select {
 	case <-opened:
-		t.Fatal("a second open on the same metadata store succeeded while the first held it — single-writer is not being enforced")
-	case <-timeAfter(500):
+		t.Fatal("a second open of the metadata store succeeded while the first held it: single-writer is not enforced")
+	case <-time.After(500 * time.Millisecond):
 		// Blocked on the file lock: exactly right. The goroutine stays
 		// blocked until first.Close in cleanup releases the lock.
 	}
 }
-
-func timeAfter(ms int) <-chan time.Time { return time.After(time.Duration(ms) * time.Millisecond) }

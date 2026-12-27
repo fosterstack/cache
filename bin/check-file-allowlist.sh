@@ -7,9 +7,8 @@
 #
 # fosterstack/cache is PUBLIC. The specific thing this guards against is
 # the private side of the company leaking into it — ops runbooks, sprint
-# state, the brief, credential architecture, a person's real identity —
-# which hard_deny forbids but which nothing mechanical was checking on
-# this repo until now. Making the repo private later does not undo a push.
+# state, internal notes, credential architecture, a person's real identity.
+# Making the repo private later does not undo a push.
 #
 # Reads file paths, one per line, on stdin. Exits 1 (with the offending
 # paths listed) if any path doesn't match an allowed pattern.
@@ -32,8 +31,8 @@ ALLOW_PATTERNS=(
   # Build, lint, scan and release configuration.
   '^\.(gitignore|golangci\.yml|grype\.yaml|ko\.yaml)$'
 
-  # CI/CD. Note these are ALSO gated in autoMode soft_deny — the allowlist
-  # says a workflow file may live here, not that it may change freely.
+  # CI/CD. Only the path is matched: a workflow file may live here, and this
+  # check says nothing about what the file contains.
   '^\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$'
   '^\.github/dependabot\.yml$'
   '^\.github/PULL_REQUEST_TEMPLATE\.md$'

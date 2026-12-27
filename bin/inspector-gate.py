@@ -176,12 +176,10 @@ def _package_key(sid):
     return (name, stdlib_version("golang", name, ver))
 
 
-def superseded(statements):
-    """{(statement index, product index)} that a LATER statement for the same vulnerability, product and subcomponent set replaces: the latest statement of such a
-    pair is the current one, whatever its status, so a later `affected` retracts an earlier `not_affected`. The vulnerability is the whole alias class (a statement
-    that names CVE and GHSA ids links them for the whole document); the product and the packages are compared by what the readers match on (_product_key,
-    _package_key), not by spelling. 'Later' is one total order per pair: by timestamp when EVERY statement of the pair carries a readable one (equal times: document
-    order), else by document order for the whole pair."""
+def superseded(statements, package_key=lambda sub: _package_key(sub.get("@id"))):
+    """{(statement index, product index)} that a LATER statement replaces: one for the same vulnerability (the whole
+    alias class), product and packages (by package_key). The latest of them stands, whatever its status. 'Later' is by
+    timestamp when every one of them carries a readable one (equal times: document order), else by document order."""
     parent = {}
     def alias_root(x):
         while parent.setdefault(x, x) != x:
@@ -203,7 +201,7 @@ def superseded(statements):
                 continue
             at = p.get("@id")
             pid = at if at is not None else (p.get("identifiers") or {}).get("purl") or ""
-            subs = frozenset(_package_key(s.get("@id")) for s in p.get("subcomponents") or [] if isinstance(s, dict))
+            subs = frozenset(package_key(s) for s in p.get("subcomponents") or [] if isinstance(s, dict))
             groups.setdefault((alias_root(named[i][0]), _product_key(pid), subs), []).append((i, pi, _stamp(st.get("timestamp"))))
     dead = set()
     for entries in groups.values():

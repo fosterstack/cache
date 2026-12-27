@@ -124,8 +124,10 @@ jobs:
         run: bash bin/release-records-rekor-entries-test.sh
       - name: this workflow file has the shape CI expects
         run: bash .github/agent/tests/ci-workflow-test.sh
-      - name: the rescan statement script
-        run: bash bin/rescan-statement-test.sh
+      - name: the rescan statement and the VEX forms scripts
+        run: |
+          bash bin/rescan-statement-test.sh
+          bash bin/vex-forms-test.sh
       - name: the testing agents' driver and agent loop, against stand-ins
         run: |
           bash bin/persona-uat-test.sh

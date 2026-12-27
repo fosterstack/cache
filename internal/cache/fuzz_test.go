@@ -9,9 +9,9 @@ import (
 	"testing"
 )
 
-// FuzzCacheOps drives random Put/Get/Stat sequences under a byte cap and checks, after every step, that the recorded total equals the sum of the
-// entries' sizes, never exceeds the cap, and that Get returns the bytes of the last Put. The seed corpus runs in plain `go test`. A final phase of
-// concurrent same-key Puts (the interleaving of pre-rc review finding V2) is timing-dependent and runs only under `go test -fuzz`, so CI never flakes.
+// FuzzCacheOps drives random Put/Get/Stat sequences under a byte cap and checks, after every step, that the recorded
+// total equals the sum of the entries' sizes, never exceeds the cap, and that Get returns the bytes of the last Put.
+// The concurrent same-key Puts at the end are timing-dependent and run only under `go test -fuzz`.
 func FuzzCacheOps(f *testing.F) {
 	f.Add([]byte{0, 0, 10, 0, 1, 20, 1, 0, 0, 2, 1, 0})
 	f.Add([]byte{0, 0, 100, 0, 1, 100, 0, 2, 100, 0, 3, 100, 0, 4, 100, 0, 0, 200})

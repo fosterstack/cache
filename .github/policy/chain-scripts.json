@@ -1199,11 +1199,6 @@
         },
         {
           "rule": "script-name",
-          "text": "bin/rescan-statement-test.sh",
-          "why": "a comment naming the suite that exercises this file; never run from here"
-        },
-        {
-          "rule": "script-name",
           "text": "inspector-gate.py",
           "why": "joins the file name to its own directory to load the PR gate's VEX matcher, which is the listed row bin/inspector-gate.py (one definition of a covered finding)"
         }
