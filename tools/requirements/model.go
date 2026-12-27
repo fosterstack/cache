@@ -37,7 +37,6 @@ type Requirement struct {
 	ACs              []AC     `yaml:"acceptance_criteria"`
 }
 
-// File is requirements/requirements.yaml.
 type File struct {
 	Baseline struct {
 		ExtractedFrom string `yaml:"extracted_from"`
@@ -55,7 +54,6 @@ type Evidence struct {
 	Ref  string `yaml:"ref"`
 }
 
-// Mappings is test-evidence/mappings.yaml: the evidence for each AC.
 type Mappings struct {
 	Mappings []struct {
 		AC       string     `yaml:"ac"`
@@ -96,7 +94,8 @@ func unmarshalStrict(path string, v any) error {
 	}
 	var extra any
 	if err := dec.Decode(&extra); !errors.Is(err, io.EOF) {
-		return fmt.Errorf("parse %s: more than one YAML document in the file — everything after the first document is ignored by tooling and must not exist", path)
+		return fmt.Errorf("parse %s: more than one YAML document in the file — "+
+			"everything after the first document is ignored by tooling and must not exist", path)
 	}
 	return nil
 }

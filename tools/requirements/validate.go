@@ -11,61 +11,54 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// newCompiler is a variable so a test can make AddResource fail, which it cannot on its own.
-var newCompiler = jsonschema.NewCompiler
-
 type problemList []string
+
+func (p problemList) Error() string {
+	return strings.Join(p, "\nrequirements: ")
+}
 
 func (p *problemList) add(format string, a ...any) {
 	*p = append(*p, fmt.Sprintf(format, a...))
 }
 
-// validate returns every problem it finds. A file it cannot read at all stops the run with fatal.
-func validate(f File, m Mappings) []string {
+func validate(f File, m Mappings) error {
 	var problems problemList
-	checkSchema(&problems)
+	if err := checkSchema(&problems); err != nil {
+		return err
+	}
 	knownACs := checkIDs(&problems, f)
 	checkMappings(&problems, m, knownACs)
 	checkTestDeclarations(&problems, m, knownACs)
 	checkApproval(&problems, f)
 	checkDates(&problems, f)
 	checkDeprecations(&problems, f)
-	return problems
+	if len(problems) > 0 {
+		return problems
+	}
+	return nil
 }
 
-// checkSchema holds requirements.yaml to schema.json, so the schema is the contract and not just documentation.
-func checkSchema(problems *problemList) {
-	schemaJSON, err := os.ReadFile(schemaFile)
-	if err != nil {
-		fatal("read %s: %v", schemaFile, err)
-	}
-	schemaDoc, err := jsonschema.UnmarshalJSON(strings.NewReader(string(schemaJSON)))
-	if err != nil {
-		fatal("parse %s: %v", schemaFile, err)
-	}
-	compiler := newCompiler()
+func checkSchema(problems *problemList) error {
+	compiler := jsonschema.NewCompiler()
 	compiler.AssertFormat() // without this, `format: date` is not enforced
-	if err := compiler.AddResource(schemaFile, schemaDoc); err != nil {
-		fatal("schema: %v", err)
-	}
 	schema, err := compiler.Compile(schemaFile)
 	if err != nil {
-		fatal("compile schema: %v", err)
+		return fmt.Errorf("compile schema: %v", err)
 	}
 	raw, err := os.ReadFile(reqFile)
 	if err != nil {
-		fatal("read %s: %v", reqFile, err)
+		return fmt.Errorf("read %s: %v", reqFile, err)
 	}
 	var generic any
 	if err := yaml.Unmarshal(raw, &generic); err != nil {
-		fatal("parse %s: %v", reqFile, err)
+		return fmt.Errorf("parse %s: %v", reqFile, err)
 	}
 	if err := schema.Validate(toJSONTypes(generic)); err != nil {
 		problems.add("schema: %v", err)
 	}
+	return nil
 }
 
-// toJSONTypes turns what the YAML decoder returns into the types the schema library reads.
 func toJSONTypes(v any) any {
 	switch t := v.(type) {
 	case map[string]any:
@@ -88,7 +81,6 @@ func toJSONTypes(v any) any {
 	}
 }
 
-// checkIDs reports repeated IDs and ACs filed under the wrong requirement. It returns every AC ID.
 func checkIDs(problems *problemList, f File) map[string]bool {
 	seenRequirement := map[string]bool{}
 	seenAC := map[string]bool{}
@@ -110,7 +102,6 @@ func checkIDs(problems *problemList, f File) map[string]bool {
 	return seenAC
 }
 
-// checkMappings checks that each mapping names a known AC and that each piece of evidence holds up.
 func checkMappings(problems *problemList, m Mappings, knownACs map[string]bool) {
 	for _, mapping := range m.Mappings {
 		if !knownACs[mapping.AC] {
@@ -179,7 +170,6 @@ func checkTestDeclarations(problems *problemList, m Mappings, knownACs map[strin
 	}
 }
 
-// provenByFile lists the ACs each shell test file is mapped to, and the ACs each Go package directory is mapped to.
 func provenByFile(m Mappings) (shellProves, goProves map[string]map[string]bool) {
 	shellProves = map[string]map[string]bool{}
 	goProves = map[string]map[string]bool{}
@@ -216,7 +206,8 @@ func checkApproval(problems *problemList, f File) {
 			if f.Baseline.Approved {
 				want = `"proposed" or "approved"`
 			}
-			problems.add("AC %s has status %q; every AC must be %s while the baseline approved=%v (an omitted status is not defaulted)",
+			problems.add("AC %s has status %q; every AC must be %s while the baseline approved=%v "+
+				"(an omitted status is not defaulted)",
 				ac.ID, ac.Status, want, f.Baseline.Approved)
 		}
 	}
@@ -226,13 +217,13 @@ func checkApproval(problems *problemList, f File) {
 }
 
 func checkDates(problems *problemList, f File) {
-	if _, err := time.Parse("2006-01-02", f.Baseline.ExtractedOn); err != nil {
+	if _, err := time.Parse(time.DateOnly, f.Baseline.ExtractedOn); err != nil {
 		problems.add("baseline.extracted_on %q is not a valid date: %v", f.Baseline.ExtractedOn, err)
 	}
 	if f.Baseline.ApprovedOn == "" {
 		return
 	}
-	if _, err := time.Parse("2006-01-02", f.Baseline.ApprovedOn); err != nil {
+	if _, err := time.Parse(time.DateOnly, f.Baseline.ApprovedOn); err != nil {
 		problems.add("baseline.approved_on %q is not a valid date: %v", f.Baseline.ApprovedOn, err)
 	}
 }

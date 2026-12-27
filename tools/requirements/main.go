@@ -8,7 +8,9 @@
 package main
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -24,103 +26,101 @@ const (
 
 const usage = "usage: requirements validate|generate|check"
 
-// exit is a variable so tests can call main without ending the test binary.
-var exit = os.Exit
-
 func main() {
-	exit(runCLI(os.Args))
+	os.Exit(runCLI(os.Args, os.Stdout, os.Stderr))
 }
 
-// exitCode is what fatal panics with; runCLI turns it back into the process exit status.
-type exitCode int
-
-func fatal(format string, a ...any) {
-	fmt.Fprintf(os.Stderr, "requirements: "+format+"\n", a...)
-	panic(exitCode(1))
-}
-
-// runCLI runs one command and returns the exit status. It takes the arguments and
-// returns the status, rather than calling os.Exit, so tests can drive it.
-func runCLI(args []string) (code int) {
-	defer func() {
-		if r := recover(); r != nil {
-			code = int(r.(exitCode)) // any other panic is a bug, so this assertion lets it through
-		}
-	}()
-	if len(args) < 2 {
-		fatal(usage)
-	}
-	goToRepoRoot()
-	switch args[1] {
-	case "validate":
-		f, m := mustLoad()
-		mustBeValid(f, m)
-		fmt.Println("requirements: valid")
-	case "generate":
-		runGenerate()
-	case "check":
-		runCheck()
-	default:
-		fatal("unknown command %q", args[1])
+func runCLI(args []string, stdout, stderr io.Writer) int {
+	if err := run(args, stdout); err != nil {
+		fmt.Fprintf(stderr, "requirements: %v\n", err)
+		return 1
 	}
 	return 0
 }
 
-func runGenerate() {
-	f, m := mustLoad()
-	mustBeValid(f, m)
-	if err := os.WriteFile(outFile, []byte(render(f, m)), 0o644); err != nil {
-		fatal("write %s: %v", outFile, err)
+func run(args []string, stdout io.Writer) error {
+	if len(args) < 2 {
+		return errors.New(usage)
 	}
-	fmt.Println("wrote", outFile)
+	if err := goToRepoRoot(); err != nil {
+		return err
+	}
+	switch args[1] {
+	case "validate":
+		if _, _, err := loadValid(); err != nil {
+			return err
+		}
+		fmt.Fprintln(stdout, "requirements: valid")
+		return nil
+	case "generate":
+		return runGenerate(stdout)
+	case "check":
+		return runCheck(stdout)
+	default:
+		return fmt.Errorf("unknown command %q", args[1])
+	}
 }
 
-func runCheck() {
-	f, m := mustLoad()
-	mustBeValid(f, m)
-	mustTrace(f, m)
+func runGenerate(stdout io.Writer) error {
+	f, m, err := loadValid()
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(outFile, []byte(render(f, m)), 0o644); err != nil {
+		return fmt.Errorf("write %s: %v", outFile, err)
+	}
+	fmt.Fprintln(stdout, "wrote", outFile)
+	return nil
+}
+
+func runCheck(stdout io.Writer) error {
+	f, m, err := loadValid()
+	if err != nil {
+		return err
+	}
+	if err := trace(f, m, stdout); err != nil {
+		return err
+	}
 	committed, err := os.ReadFile(outFile)
 	if err != nil {
-		fatal("%s missing — run `go -C tools/requirements run . generate` and commit it", outFile)
+		return fmt.Errorf("%s missing — run `go -C tools/requirements run . generate` and commit it", outFile)
 	}
 	if string(committed) != render(f, m) {
-		fatal("%s is STALE relative to the requirements sources — run `go -C tools/requirements run . generate` and commit it (CI never commits generated output itself)", outFile)
+		return fmt.Errorf("%s is STALE relative to the requirements sources — "+
+			"run `go -C tools/requirements run . generate` and commit it (CI never commits generated output itself)",
+			outFile)
 	}
-	fmt.Println("requirements: valid; matrix fresh")
+	fmt.Fprintln(stdout, "requirements: valid; matrix fresh")
+	return nil
 }
 
 // goToRepoRoot makes the paths above work from any directory.
-func goToRepoRoot() {
+func goToRepoRoot() error {
 	if _, err := os.Stat(reqFile); err == nil {
-		return
+		return nil
 	}
-	if err := os.Chdir(repoRoot()); err != nil {
-		fatal("chdir repo root: %v", err)
+	root, err := repoRoot()
+	if err != nil {
+		return err
 	}
+	if err := os.Chdir(root); err != nil {
+		return fmt.Errorf("chdir repo root: %v", err)
+	}
+	return nil
 }
 
-func repoRoot() string {
+func repoRoot() (string, error) {
 	out, err := exec.Command("git", "rev-parse", "--show-toplevel").Output()
 	if err != nil {
-		fatal("not in a git repository and %s not found", reqFile)
+		return "", fmt.Errorf("not in a git repository and %s not found", reqFile)
 	}
-	return strings.TrimSpace(string(out))
+	return strings.TrimSpace(string(out)), nil
 }
 
-func mustLoad() (File, Mappings) {
+func loadValid() (File, Mappings, error) {
 	f, m, err := load()
 	if err != nil {
-		fatal("%v", err)
+		return f, m, err
 	}
-	return f, m
-}
-
-func mustBeValid(f File, m Mappings) {
-	errs := validate(f, m)
-	for _, e := range errs {
-		fmt.Fprintln(os.Stderr, "requirements:", e)
-	}
-	if len(errs) > 0 {
-		panic(exitCode(1))
-	}
+	return f, m, validate(f, m)
 }

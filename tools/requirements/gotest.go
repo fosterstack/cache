@@ -20,10 +20,10 @@ import (
 // and arm64, each with cgo off and on, and the file must be a test file in all four runs. If `go list`
 // fails or reports any error, the test does not count.
 func goTestExists(dir, name string) bool {
-	if !isPlainRelativeDir(dir) || name == "TestMain" || !isTestName(name) {
+	if !isPlainRelativePath(dir) || name == "TestMain" || !isTestName(name) {
 		return false
 	}
-	if real, err := filepath.EvalSymlinks(dir); err != nil || real != dir {
+	if runsThroughSymlink(dir) {
 		return false
 	}
 	var inEveryBuild map[string]bool
@@ -43,10 +43,6 @@ func goTestExists(dir, name string) bool {
 		}
 	}
 	return false
-}
-
-func isPlainRelativeDir(dir string) bool {
-	return dir == filepath.Clean(dir) && !filepath.IsAbs(dir) && dir != ".." && !strings.HasPrefix(dir, "../")
 }
 
 // keepCommon returns the names in both sets. A nil first set means "no run yet", so it gives the second.
