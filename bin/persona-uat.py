@@ -188,16 +188,16 @@ class TranscriptFile:
 
 
 # --- the network capture sidecar: what the persona's commands actually contacted ---
-# what the sidecar captures, of the packets that LEAVE the namespace: EVERY IPv6 packet (a filter on IPv6 protocol
-# fields cannot see through extension headers such as hop-by-hop or destination options), every UDP packet (DNS
-# included), ICMP, and the first packet (SYN, no ACK) of every TCP connection
-CAPTURE_FILTER = "outbound and (ip6 or udp or icmp or (tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn))"
+# Packets that LEAVE the namespace: EVERY IPv6 packet (a filter on IPv6 protocol fields cannot see through extension
+# headers), every UDP packet (DNS included), ICMP, and the first packet (SYN, no ACK) of every TCP connection. Of the
+# loopback traffic, only the UDP queries to Docker's resolver, which are seen as they arrive.
+RESOLVER_ADDR = "127.0.0.11"  # Docker's embedded DNS, inside every container's namespace on a user-defined network
+CAPTURE_FILTER = ("(outbound and (ip6 or udp or icmp or (tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn))) "
+                  "or (inbound and udp and dst host %s)" % RESOLVER_ADDR)
 CAPTURE_MAX_BYTES = 8 * 1024 * 1024        # the sidecar's log is read up to this; more is reported as truncated
 CAPTURE_READY_SECONDS = 15
 CAPTURE_LOG_SECONDS = 60                   # `docker logs` may take this long to be read
-RESOLVER_ADDR = "127.0.0.11"  # Docker's embedded DNS, inside every container's namespace on a user-defined network
-CAPTURE_SHOWN = ("not ip.addr == %s and (icmp or icmpv6 or not tcp or (tcp.flags.syn == 1 and tcp.flags.ack == 0))"
-                 % RESOLVER_ADDR)
+CAPTURE_SHOWN = "icmp or icmpv6 or not tcp or (tcp.flags.syn == 1 and tcp.flags.ack == 0)"
 CAPTURE_ARGS = ["-i", "any", "-p", "-n", "-l", "-f", CAPTURE_FILTER, "-Y", CAPTURE_SHOWN,
                 "-T", "fields", "-E", "occurrence=f", "-e", "ip.dst", "-e", "ipv6.dst", "-e", "dns.qry.name"]
 # the persona's own network members: its endpoint under test, Jenkins, the runner, the kind node
@@ -227,7 +227,7 @@ def parse_capture(rows, notes, hit_cap):
         dests = [_norm(c) for c in cells[:2] if c]
         if len(dests) != 1:
             bad = bad or row[:60]
-        addrs.update(dests)
+        addrs.update(d for d in dests if d != RESOLVER_ADDR)
         name = cells[2].lower()
         if name and not name.endswith(_ARPA):
             names.add(name)
@@ -834,7 +834,7 @@ OBSERVED_LABEL = (
     "Hosts observed on the network (DNS names and connection destinations seen from the persona's own command "
     "containers while it ran; Jenkins and kind workloads run in namespaces of their own and are not seen; its "
     "public-docs hosts and its own network members are left out):")
-ADDR_LABEL = "Addresses observed with no DNS name in the capture (flagged):"
+ADDR_LABEL = "Addresses observed on the network (flagged):"
 NO_OBSERVED = ("No outside hosts observed from the persona's own command containers "
                "(Jenkins and kind workloads are not seen).")
 COUNTER_GUARANTEE = (
@@ -1334,7 +1334,7 @@ class Run:
         a = self.a
         timeout = self.time_limit(p.name)
         if timeout < a.min_persona_seconds:
-            why = ("cannot prove: the job's time budget left no time for this persona (%d seconds, %d needed)"
+            why = ("cannot prove: this persona's time limit (%d seconds) is shorter than the minimum (%d seconds)"
                    % (max(timeout, 0), a.min_persona_seconds))
             self.record(p.name, None, "did not run: %s\n" % why, why)
             return
@@ -1355,8 +1355,7 @@ class Run:
             self.started.append(p.cap_cid)
 
     def agent_arguments(self, p):
-        docker_cmd = " ".join(shlex.quote(t) for t in self.docker_cmd)
-        args = ["--docker", docker_cmd, "--tools", os.path.abspath(self.a.tools), "--label", p.label,
+        args = ["--docker", shlex.join(self.docker_cmd), "--tools", os.path.abspath(self.a.tools), "--label", p.label,
                 "--network", "container:" + p.holder, "--transcript-file", p.tfile, "--journal-file", p.jfile]
         if p.name == "android-developer":
             args += ["--android-sdk", os.path.abspath(self.a.android_sdk)]

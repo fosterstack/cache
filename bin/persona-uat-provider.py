@@ -67,6 +67,8 @@ def finding(f):
 
 
 def check_action(obj):
+    if not isinstance(obj, dict):
+        raise BadAction("the tool call's input is not an object")
     kind = obj.get("action")
     if kind == "shell":
         tool = obj.get("tool")
@@ -176,12 +178,6 @@ def count_tokens(resp):
     return tokens[0] + tokens[1]
 
 
-def checked_action(call):
-    if not isinstance(call.input, dict):
-        raise BadAction("the tool call's input is not an object")
-    return check_action(call.input)
-
-
 def answer(client, req):
     """-> the one answer line for a request: the model is asked until it calls the act tool with a usable action"""
     messages, total, asked, fixes = req["messages"], 0, False, 0
@@ -201,7 +197,7 @@ def answer(client, req):
         # the agent replays the turn as received, thinking blocks included, with the tool's result
         turn = [b.model_dump(mode="json", exclude_none=True) for b in resp.content]
         try:
-            action = checked_action(call)
+            action = check_action(call.input)
         except BadAction as e:
             if fixes == CORRECTIONS:
                 fail(str(e))

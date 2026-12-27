@@ -98,12 +98,12 @@ def read(path):
     try: return open(S + path).read()
     except OSError: return ""
 def capture(mode):
-    rows = ["127.0.0.11\t\tcdn.observed.test", "127.0.0.11\t\tdocs.example.test",
+    rows = ["127.0.0.11\t\texample.net", "127.0.0.11\t\tcdn.observed.test", "127.0.0.11\t\tdocs.example.test",
             "127.0.0.11\t\t7.113.0.203.in-addr.arpa", "127.0.0.11\t\t7.0.8.b.d.0.ip6.arpa",
             "203.0.113.7\t\t", "\t2001:db8::7\t", "172.18.0.5\t\t"]
     rows += {"shortrow": ["203.0.113.9\tx.test"], "tworow": ["203.0.113.9\t2001:db8::9\t"],
              "noaddr": ["\t\tx.test"]}.get(mode, [])
-    err = [] if mode == "nolisten" else ["Capturing on 'any'"]
+    err = ["Capturing on 'any'"]
     if mode != "nocount": err.append("7 packets captured")
     if mode == "dropped": err.append("2 packets dropped from any")
     if mode != "quiet": print("\n".join(rows), flush=True)
@@ -112,10 +112,12 @@ cid = "c" + uuid.uuid4().hex[:11]
 if a[:2] == ["run", "-d"]:
     j = " ".join(a)
     if "--entrypoint /usr/bin/tshark" in j:
-        net = re.search(r"--network container:(\S+)-holder", j)
-        open(S + "/cap/" + cid, "w").write(net.group(1) if net else "")
-    m = re.search(r"-p 127\.0\.0\.1::(\d+)", j)
-    if m:
+        net = a[a.index("--network") + 1]
+        held = net.startswith("container:") and net.endswith("-holder")
+        open(S + "/cap/" + cid, "w").write(net[len("container:"):-len("-holder")] if held else "")
+    pub = a[a.index("-p") + 1] if "-p" in a else ""
+    cport = pub[len("127.0.0.1::"):] if pub.startswith("127.0.0.1::") else ""
+    if cport.isdigit():
         pf = S + "/ports/" + cid
         p = subprocess.Popen([sys.executable, "__ENDPOINT__", pf], stdin=subprocess.DEVNULL,
                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -125,7 +127,7 @@ if a[:2] == ["run", "-d"]:
             time.sleep(0.05)
         image = next(x for x in a if "@sha256:" in x)
         with open(S + "/published", "a") as fh:
-            fh.write(json.dumps([cid, image, m.group(1)]) + "\n")
+            fh.write(json.dumps([cid, image, cport]) + "\n")
         net = re.search(r"--network (\S+) --network-alias endpoint", j)
         if net:
             open(S + "/names/" + net.group(1), "w").write(read("/ports/" + cid))
@@ -288,7 +290,6 @@ run enc '{"maven-jenkins-ci":{"sleep":2},"android-developer":{"sleep":4},"*":{}}
 run net '{"*":{},"_capture":{"gradle-platform-engineer":"clean","maven-jenkins-ci":"nocount",
   "readme-evaluator":"dropped","on-call-engineer":"shortrow","android-developer":"tworow"}}' --
 run noaddr '{"*":{},"_capture":{"*":"noaddr"}}' --
-run nocap '{"*":{},"_capture":{"*":"nolisten"}}' -- --ready-timeout 3
 # the transcript file: passing, failing and cut off; the scrubbing; answers with a key too many
 run tr '{"gradle-platform-engineer":{"block":true,"big":true,"secrets":true},"maven-jenkins-ci":{"sleep":8},"*":{}}' \
   -- --agent-timeout 3
@@ -296,7 +297,8 @@ run keys '{"gradle-platform-engineer":{"extra":"transcript"},"maven-jenkins-ci":
   "readme-evaluator":{"extra":"actions"},"on-call-engineer":{"extra":"note"},"*":{}}' --
 
 cat >"$work/cases.py" <<'PY'
-import glob, json, os, re, stat, subprocess, sys, tempfile
+import glob, importlib.util, json, os, re, stat, subprocess, sys, tempfile
+sys.dont_write_bytecode = True
 W, ROOT = sys.argv[1:3]
 NAMES = ["gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer", "android-developer"]
 fails = 0
@@ -334,8 +336,8 @@ class R:
         return r["last"] - r["start"]
 base, main, garb, tmo, bud, mn, o5, nosdk, filesdk = (R(n) for n in
     ("base", "main", "garb", "tmo", "bud", "min", "oidc500", "nosdk", "filesdk"))
-noport, short, enc, net, noaddr, nocap, tr, keys = (R(n) for n in
-    ("noport", "short", "enc", "net", "noaddr", "nocap", "tr", "keys"))
+noport, short, enc, net, noaddr, tr, keys = (R(n) for n in
+    ("noport", "short", "enc", "net", "noaddr", "tr", "keys"))
 
 @case("harness: a run writes a decryptable report for gradle, maven, readme and on-call, and their pass/fail lines")
 def _():
@@ -512,7 +514,8 @@ def _():
         assert ["port", cid, port + "/tcp"] in main.dlog, "no docker port for %s %s" % (image, port)
     runs = [c[:next(i for i, x in enumerate(c) if "@sha256:" in x)] for c in main.dlog if c[:2] == ["run", "-d"]]
     maps = [c[i + 1] for c in runs for i, x in enumerate(c) if x == "-p"]
-    assert len(maps) == len(pub) and all(re.fullmatch(r"127\.0\.0\.1::\d+", m) for m in maps), maps
+    bad = [m for m in maps if not (m.startswith("127.0.0.1::") and m[len("127.0.0.1::"):].isdigit())]
+    assert len(maps) == len(pub) and not bad, maps
 @case("AC2: there is no --port option: passing it is a usage error and nothing is started")
 def _():
     assert noport.rc == 2 and not noport.dlog and not noport.rec, (noport.rc, len(noport.dlog))
@@ -521,6 +524,12 @@ def _():
 def _():
     assert not short.rec, "started: %s" % sorted(short.rec)
     assert short.rc == 1 and [short.verdict(n) for n in NAMES] == ["fail"] * 5
+    for n in NAMES:
+        r = short.report(n)
+        assert "2 seconds" in r and "5 seconds" in r and "budget" not in r.lower(), "%s report: %r" % (n, r[:200])
+        said = [l for l in short.err if n in l and "2 seconds" in l and "5 seconds" in l]
+        assert said, "%s: no job log line with both limits: %s" % (n, short.err)
+    assert not [l for l in short.err if "budget" in l.lower()], short.err
 @case("AC2: a report that cannot be encrypted removes only its own .cms; that agent is blocking and the run fails")
 def _():
     assert sorted(enc.rec) == sorted(NAMES), sorted(enc.rec)
@@ -538,18 +547,34 @@ def _():
     for c in caps:
         i = c.index("--entrypoint")
         assert c[i + 1] == "/usr/bin/tshark" and c[i + 2].startswith("n/n@sha256:"), c
-        assert re.fullmatch(r"container:\S+-holder", c[c.index("--network") + 1]), c
+        v = c[c.index("--network") + 1]
+        assert v.startswith("container:") and v.endswith("-holder"), c
     assert len({c[c.index("--network") + 1] for c in caps}) == 5
     assert not any("tcpdump" in x for c in main.dlog for x in c)
+@case("AC2: the capture also admits inbound UDP to Docker's resolver, and no display filter drops it")
+def _():
+    caps = [c for c in main.dlog if c[:2] == ["run", "-d"] and "/usr/bin/tshark" in c]
+    assert len(caps) == 5, len(caps)
+    for c in caps:
+        args = c[c.index("--entrypoint") + 3:]
+        assert "-f" in args and "-Y" in args, args
+        f = args[args.index("-f") + 1]
+        for k in ("outbound", " or ", "udp", "127.0.0.11"):
+            assert k in f, "capture filter lacks %r: %s" % (k, f)
+        y = args[args.index("-Y") + 1].replace(" ", "")
+        for k in ("!=127.", "!(ip.dst==127.", "!(ip.addr==127.", "notip.dst==127.", "notip.addr==127."):
+            assert k not in y, "display filter excludes the resolver: " + args[args.index("-Y") + 1]
 @case("AC2: the report lists the DNS names and addresses of the capture rows, without reverse names, doc hosts "
       "and its own members")
 def _():
     h = head(net, "gradle-platform-engineer")
     assert "Network observation incomplete" not in h, "a clean capture is reported incomplete"
-    assert "cdn.observed.test" in listed(h, "Hosts observed on the network"), h
-    bare = listed(h, "Addresses observed with no DNS name")
+    hosts = listed(h, "Hosts observed on the network")
+    assert "example.net" in hosts and "cdn.observed.test" in hosts, h
+    bare = listed(h, "Addresses observed on the network (flagged):")
+    assert "no DNS name" not in h, h
     assert "203.0.113.7" in bare and "2001:db8::7" in bare, bare
-    for k in ("docs.example.test", "in-addr.arpa", "ip6.arpa", "172.18.0.5"):
+    for k in ("docs.example.test", "in-addr.arpa", "ip6.arpa", "172.18.0.5", "127.0.0.11"):
         assert k not in h, k + " is listed"
     for n in NAMES:
         assert "Network observation incomplete" not in head(base, n), n
@@ -567,7 +592,14 @@ def _():
     for n in NAMES: incomplete(noaddr, n)
 @case("AC2: no `Capturing on` line: network observation incomplete")
 def _():
-    for n in NAMES: incomplete(nocap, n)
+    spec = importlib.util.spec_from_file_location("persona_uat", ROOT + "/bin/persona-uat.py")
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    rows = "127.0.0.11\t\texample.net\n203.0.113.7\t\t\n"
+    heard = driver.parse_capture(rows, "Capturing on 'any'\n2 packets captured\n", False)["reason"]
+    assert heard is None, "with the line: %r" % (heard,)
+    reason = driver.parse_capture(rows, "2 packets captured\n", False)["reason"]
+    assert isinstance(reason, str) and reason, "without the line: %r" % (reason,)
 @case("AC2: the on-call agent's kubeconfig carries the certificate authority `kubectl config view` answered")
 def _():
     kc = main.rec["on-call-engineer"]["kubeconfig"]
@@ -587,8 +619,8 @@ def _():
         assert "STDERR-MARK" not in tr.report(n), "stderr is in the report of " + n
 @case("AC2: the whole transcript file is kept, with no cut")
 def _():
-    got = re.findall(r"line (\d{6}) of the whole transcript", body(tr, "gradle-platform-engineer"))
-    assert got == ["%06d" % i for i in range(60000)], "%d of 60000 lines" % len(got)
+    got = [l for l in body(tr, "gradle-platform-engineer").splitlines() if l.startswith("line ")]
+    assert got == ["line %06d of the whole transcript" % i for i in range(60000)], "%d of 60000 lines" % len(got)
 @case("AC2: the transcript is scrubbed of the model name, JSON web tokens and sk- keys; a sha256 digest survives")
 def _():
     b = body(tr, "gradle-platform-engineer")
@@ -618,7 +650,9 @@ os.chmod(W + "/ghbin/gh", 0o755)
 def _():
     r, tmp = decrypt(main.d + "/out")
     assert r.returncode == 0, "exit %d: %s" % (r.returncode, r.stderr)
-    out = re.search(r"^decrypted into (.+)$", r.stdout, re.M).group(1)
+    said = [l for l in r.stdout.splitlines() if l.startswith("decrypted into ")]
+    assert said, r.stdout
+    out = said[0][len("decrypted into "):]
     assert os.path.dirname(out) == tmp and mode(out) == 0o700, (out, oct(mode(out)))
     for n in NAMES:
         f = "%s/%s.txt" % (out, n)
