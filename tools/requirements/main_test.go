@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func fixture(t *testing.T, requirementsYAML string) string {
+func fixture(t *testing.T, requirementsYAML string) {
 	t.Helper()
 	schema, err := os.ReadFile(filepath.Join("..", "..", "requirements", "schema.json"))
 	if err != nil {
@@ -21,7 +21,6 @@ func fixture(t *testing.T, requirementsYAML string) string {
 	writeFile(t, "requirements/schema.json", string(schema))
 	writeFile(t, "requirements/requirements.yaml", requirementsYAML)
 	writeFile(t, "test-evidence/mappings.yaml", "mappings: []\n")
-	return dir
 }
 
 func minimal(approved, approvedOn, extractedOn, acStatus, extraReqFields string) string {
@@ -214,6 +213,35 @@ func TestRenderIsDeterministicAndCarriesCorrectCommand(t *testing.T) {
 	}
 	if strings.Contains(a, "go run ./tools/requirements") {
 		t.Error("generated output still carries the broken root-module command form")
+	}
+}
+
+func TestUnquotedDateNotTypedAsYYYYMMDDIsRefused(t *testing.T) {
+	for _, value := range []string{"2026-9-8", "2026-09-08T12:00:00Z"} {
+		cases := map[string]string{
+			"baseline.extracted_on": minimal("true", "2026-09-11", value, "approved", ""),
+			"baseline.approved_on":  minimal("true", value, "2026-09-08", "approved", ""),
+		}
+		for field, doc := range cases {
+			t.Run(field+" "+value, func(t *testing.T) {
+				fixture(t, doc)
+				code, _, stderr := runCommand(t, "validate")
+				if code != 1 {
+					t.Fatalf("code = %d, want 1 (stderr %q)", code, stderr)
+				}
+				if !strings.Contains(stderr, field) || !strings.Contains(stderr, value) {
+					t.Fatalf("stderr %q, want mention of %q and %q", stderr, field, value)
+				}
+			})
+		}
+	}
+}
+
+func TestOmittedApprovedOnOnUnapprovedBaselineIsValid(t *testing.T) {
+	fixture(t, minimal("false", "", "2026-09-08", "proposed", ""))
+	code, _, stderr := runCommand(t, "validate")
+	if code != 0 {
+		t.Fatalf("code = %d, want 0 (stderr %q)", code, stderr)
 	}
 }
 

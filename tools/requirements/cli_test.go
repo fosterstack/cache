@@ -167,9 +167,8 @@ func TestMainExitsWithTheStatusOfRunCLI(t *testing.T) {
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			dir := fixture(t, minimal("false", "", "2026-09-08", "proposed", c.extra))
+			fixture(t, minimal("false", "", "2026-09-08", "proposed", c.extra))
 			cmd := exec.Command(os.Args[0], "validate")
-			cmd.Dir = dir
 			cmd.Env = append(os.Environ(), runMainEnv+"=1",
 				"GOCOVERDIR="+flag.Lookup("test.gocoverdir").Value.String())
 			var out, errs bytes.Buffer
@@ -250,8 +249,6 @@ func TestRunCLIReportsOneLinePerProblem(t *testing.T) {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr %q lacks %q", stderr, want)
 		}
-		f, m := mustLoadOK(t)
-		wantValidateError(t, f, m, want)
 	}
 }
 

@@ -186,7 +186,7 @@ func headerLines(file string, content []byte, lines []string) map[int]bool {
 }
 
 func shellTestProblem(ref, ac string) string {
-	if !isTestFile(ref) || filepath.Clean(ref) != ref || !filepath.IsLocal(ref) {
+	if !isTestFile(ref) || !isPlainRelativePath(ref) {
 		return fmt.Sprintf("shell-test %s is not a test file in this repository", ref)
 	}
 	if info, err := os.Lstat(ref); err != nil || !info.Mode().IsRegular() {
@@ -208,6 +208,10 @@ func shellTestProblem(ref, ac string) string {
 		}
 	}
 	return fmt.Sprintf("%s does not declare %s (a `# proves: %s` line)", ref, ac, ac)
+}
+
+func isPlainRelativePath(path string) bool {
+	return path == filepath.Clean(path) && filepath.IsLocal(path)
 }
 
 func runsThroughSymlink(path string) bool {

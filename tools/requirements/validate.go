@@ -30,6 +30,7 @@ func validate(f File, m Mappings) error {
 	checkMappings(&problems, m, knownACs)
 	checkTestDeclarations(&problems, m, knownACs)
 	checkApproval(&problems, f)
+	checkDates(&problems, f)
 	checkDeprecations(&problems, f)
 	if len(problems) > 0 {
 		return problems
@@ -212,6 +213,18 @@ func checkApproval(problems *problemList, f File) {
 	}
 	if f.Baseline.Approved && f.Baseline.ApprovedOn == "" {
 		problems.add("baseline approved without approved_on")
+	}
+}
+
+func checkDates(problems *problemList, f File) {
+	if _, err := time.Parse(time.DateOnly, f.Baseline.ExtractedOn); err != nil {
+		problems.add("baseline.extracted_on %q is not a valid date: %v", f.Baseline.ExtractedOn, err)
+	}
+	if f.Baseline.ApprovedOn == "" {
+		return
+	}
+	if _, err := time.Parse(time.DateOnly, f.Baseline.ApprovedOn); err != nil {
+		problems.add("baseline.approved_on %q is not a valid date: %v", f.Baseline.ApprovedOn, err)
 	}
 }
 
