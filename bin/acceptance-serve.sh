@@ -6,7 +6,7 @@
 # suite container. Used by the Check acceptance wrapper (REQ-CHAIN-006-AC5). The Maven password below is the suite's
 # fixture credential; it protects nothing.
 set -euo pipefail
-source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
+source "${BASH_SOURCE[0]%/*}/acceptance-common.sh"
 suite=${1:-} what=${2:-}
 mounts=()
 case "$suite:$what" in

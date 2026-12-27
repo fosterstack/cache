@@ -16,7 +16,7 @@ check() {
   [ ! -f "$work/$case_name.err" ] || tail -n 3 "$work/$case_name.err"
 }
 not() { ! "$@"; }
-shared=acceptance-err-trap.sh
+shared=acceptance-common.sh
 case_name=none
 source_line="source \"\${BASH_SOURCE[0]%/*}/$shared\""
 
@@ -37,8 +37,7 @@ write_case() {
 line_of() { grep -n "$1" "$work/$case_name.sh" | cut -d: -f1; }
 names_failure() {
   local line=$1 command=$2
-  grep '^::error::' "$work/$case_name.err" | grep -F "$work/$case_name.sh" |
-    grep -E "(^|[^0-9])$line([^0-9]|\$)" | grep -qF "$command"
+  grep -qxF "::error::$work/$case_name.sh:$line: $command" "$work/$case_name.err"
 }
 
 write_case sub 'f() {' '  ( false )' '}' 'f'

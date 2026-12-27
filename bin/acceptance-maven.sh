@@ -3,7 +3,7 @@
 # localhost:18098 with Basic Auth, and the extension version is already pinned in
 # bench/maven-sample/.mvn/extensions.xml; COLD_LOOKUPS, COLD_UPLOADS and MODULES come from bin/check-acceptance.sh.
 set -euo pipefail
-source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
+source "${BASH_SOURCE[0]%/*}/acceptance-common.sh"
 
 write_settings() {
   write_maven_settings "$SCRATCH/settings.xml"
@@ -23,8 +23,8 @@ mvn -B -s "$SCRATCH/settings.xml" verify \
 
 check_cold_counters() (
 curl -s -u mvn:acceptance-secret localhost:18098/metrics > "$SCRATCH"/m-cold.txt
-puts=$(awk '/^fscache_http_requests_total\{method="PUT",status="201"\}/ {print $2}' "$SCRATCH"/m-cold.txt || true)
-gets404=$(awk '/^fscache_http_requests_total\{method="GET",status="404"\}/ {print $2}' "$SCRATCH"/m-cold.txt || true)
+puts=$(counter 'fscache_http_requests_total{method="PUT",status="201"}' "$SCRATCH"/m-cold.txt || true)
+gets404=$(counter 'fscache_http_requests_total{method="GET",status="404"}' "$SCRATCH"/m-cold.txt || true)
 echo "cold: uploads=${puts:-0} lookups-missed=${gets404:-0}"
 test "${puts:-0}" -eq "$COLD_UPLOADS" || {
   echo "::error::cold uploads ${puts:-0}, expected $COLD_UPLOADS" >&2
@@ -63,7 +63,7 @@ restored=$(grep -c 'Found cached build, restoring' "$SCRATCH"/warm.log || true)
 echo "restored modules: ${restored}"
 test "${restored}" -eq "$MODULES" || { echo "::error::${restored} modules restored, expected $MODULES" >&2; exit 1; }
 curl -s -u mvn:acceptance-secret localhost:18098/metrics > "$SCRATCH"/m-warm.txt
-hits=$(awk '/^fscache_cache_hits_total/ {print $2}' "$SCRATCH"/m-warm.txt)
+hits=$(counter fscache_cache_hits_total "$SCRATCH"/m-warm.txt)
 echo "server-side cache hits: ${hits:-0}"
 test "${hits:-0}" -ge "$MODULES" || {
   echo "::error::server saw ${hits:-0} hits; the restore did not come from the remote" >&2
@@ -86,7 +86,7 @@ echo "restored jars byte-identical"
 check_bad_credentials() (
 cd "$SCRATCH/maven-sample"
 before_puts=$(curl -s -u mvn:acceptance-secret localhost:18098/metrics |
-  awk '/^fscache_http_requests_total\{method="PUT",status="201"\}/ {print $2}')
+  counter 'fscache_http_requests_total{method="PUT",status="201"}' -)
 
 rm -rf "$SCRATCH"/mvn-bad lib/target app/target
 mvn -B -s "$SCRATCH/settings-bad.xml" verify \
@@ -109,7 +109,7 @@ grep -qF -e 'status code: 401' -e 'HTTP Status: 401' "$SCRATCH"/none.log \
   || { echo "::error::the server answered no 401 to the missing credentials" >&2; exit 1; }
 
 after_puts=$(curl -s -u mvn:acceptance-secret localhost:18098/metrics |
-  awk '/^fscache_http_requests_total\{method="PUT",status="201"\}/ {print $2}')
+  counter 'fscache_http_requests_total{method="PUT",status="201"}' -)
 echo "stored uploads before=${before_puts} after=${after_puts}"
 test "${after_puts}" -eq "${before_puts}" \
   || { echo "::error::unauthenticated runs stored entries on the server" >&2; exit 1; }

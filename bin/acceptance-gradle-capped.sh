@@ -2,13 +2,12 @@
 # bin/acceptance-gradle-capped.sh: the Gradle capped-server suite (REQ-EVICT-002-AC3). The capped server is already
 # listening on localhost:18096. Its last step writes the AC it asserted to $GITHUB_OUTPUT for bin/check-acceptance.sh.
 set -euo pipefail
-source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
+source "${BASH_SOURCE[0]%/*}/acceptance-common.sh"
 capped_build() {
   ./gradlew build --build-cache -PcacheUrl=http://localhost:18096/ --no-daemon --console=plain --info 2>&1
 }
 
 write_oversized_java() { # target-file, package
-  mkdir -p "$(dirname "$1")"
   {
     echo "package $2;"
     echo "public final class BenchBlob {"
@@ -102,10 +101,8 @@ check_post_413_tasks() (
 
 check_cap_metrics() (
   curl -s localhost:18096/metrics > "$SCRATCH"/capped-metrics.txt
-  put201=$(awk '$1 == "fscache_http_requests_total{method=\"PUT\",status=\"201\"}" {print $2}' \
-    "$SCRATCH"/capped-metrics.txt)
-  put413=$(awk '$1 == "fscache_http_requests_total{method=\"PUT\",status=\"413\"}" {print $2}' \
-    "$SCRATCH"/capped-metrics.txt)
+  put201=$(counter 'fscache_http_requests_total{method="PUT",status="201"}' "$SCRATCH"/capped-metrics.txt)
+  put413=$(counter 'fscache_http_requests_total{method="PUT",status="413"}' "$SCRATCH"/capped-metrics.txt)
   echo "capped server (after cold build): 201s=${put201:-0} 413s=${put413:-0}"
   [ "${put413:-0}" -ge 1 ] || {
     echo "::error::no PUT was rejected 413 - the oversized output did not exercise the cap" >&2
@@ -167,11 +164,10 @@ recovery_build() (
 probe_oversized() (
   # the rejection mechanism probed directly: 413, the header, and the entry is not retrievable
   head -c 65536 /dev/zero | tr '\0' 'y' > "$SCRATCH"/oversized-probe.bin
-  status=$(curl -s -D "$SCRATCH"/oversized-probe.hdr -o /dev/null -w '%{http_code}' -X PUT \
+  answer=$(curl -s -o /dev/null -w '%{http_code} %header{x-fscache-reject}' -X PUT \
     --data-binary @"$SCRATCH"/oversized-probe.bin http://localhost:18096/oversizedprobe)
-  [ "$status" = 413 ] || { echo "::error::oversized probe was not 413" >&2; exit 1; }
-  grep -qiF 'X-FSCache-Reject: entry-exceeds-cache-cap' "$SCRATCH"/oversized-probe.hdr || {
-    echo "::error::413 lacks the X-FSCache-Reject: entry-exceeds-cache-cap header" >&2
+  [ "$answer" = "413 entry-exceeds-cache-cap" ] || {
+    echo "::error::oversized probe: want 413 with X-FSCache-Reject: entry-exceeds-cache-cap, got: $answer" >&2
     exit 1
   }
   code=$(curl -s -o /dev/null -w '%{http_code}' -I http://localhost:18096/oversizedprobe)

@@ -4,15 +4,13 @@
 # a denied connect() emits no packet, so packet evidence and syscall evidence are both needed. The attempt is
 # forbidden, so a call's return status is never read. Missing or unusable evidence fails closed.
 #
-# Runner ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-09): lists gcc 4:13.2.0-7ubuntu1,
-# make 4.3-4.1build2, xz-utils, wget, file, dnsutils, netcat and iputils-ping; it has no line for strace, tcpdump,
-# tshark or libc6-dev (the static libc). So the static strace is built in the gcc image below, and tshark,
-# tcpdump and the in-netns dig, nc and ping come from the netshoot image: they run inside the candidate's
-# network namespace.
+# Runner ubuntu-24.04 20261129.29.1 (its published list, read 2026-12-27): lists gcc 4:13.2.0-7ubuntu1,
+# g++, make 4.3-4.1build2, xz-utils and wget; g++ brings libc6-dev with its libc.a (Ubuntu's package pages, noble,
+# read 2026-12-27), so the static strace is built on the runner. tshark, tcpdump and the in-netns dig, nc and ping
+# come from the netshoot image: they run inside the candidate's network namespace.
 set -euo pipefail
-source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
+source "${BASH_SOURCE[0]%/*}/acceptance-common.sh"
 
-GCC=gcc:14.3.0-bookworm@sha256:5e927c284bf55a7dc796262e311a0703344f62f41f5621eb56843111b1d37e15
 STRACE_VER=6.9
 # SHA256 of https://github.com/strace/strace/releases/download/v${STRACE_VER}/strace-${STRACE_VER}.tar.xz; its sha512
 # equals Alpine 3.20's strace-6.9 sha512
@@ -25,20 +23,17 @@ CANDIDATE_ENTRYPOINT=/usr/bin/fscache
 fail() { echo "::error::$*" >&2; exit 1; }
 
 get_static_strace() {
+  local src="$SCRATCH/strace-$STRACE_VER"
   mkdir -p "$TRACE_BIN" "$TRACE_OUT"
   chmod 0777 "$TRACE_OUT"
-  docker run --rm -v "$TRACE_BIN":/out -e V="$STRACE_VER" -e SUM="$STRACE_SHA256" "$GCC" sh -euc '
-    cd /tmp
-    wget -q -O "strace-${V}.tar.xz" "https://github.com/strace/strace/releases/download/v${V}/strace-${V}.tar.xz"
-    echo "${SUM}  strace-${V}.tar.xz" | sha256sum -c -
-    tar -xf "strace-${V}.tar.xz"
-    cd "strace-${V}"
-    ./configure --disable-mpers LDFLAGS="-static -pthread" >/dev/null
-    make -j"$(nproc)" >/dev/null
-    cp src/strace /out/strace
-    chmod 0755 /out/strace
-  ' || fail "static strace build failed (checksum mismatch or build error) - failing closed"
-  [ -s "$TRACE_BIN/strace" ] || fail "static strace binary not produced - failing closed"
+  wget -q -O "$src.tar.xz" \
+    "https://github.com/strace/strace/releases/download/v${STRACE_VER}/strace-${STRACE_VER}.tar.xz"
+  echo "$STRACE_SHA256  $src.tar.xz" | sha256sum -c - || fail "static strace checksum mismatch - failing closed"
+  tar -xf "$src.tar.xz" -C "$SCRATCH"
+  (cd "$src" && ./configure --disable-mpers LDFLAGS="-static -pthread" >/dev/null && make -j"$(nproc)" >/dev/null) ||
+    fail "static strace build failed - failing closed"
+  cp "$src/src/strace" "$TRACE_BIN/strace"
+  chmod 0755 "$TRACE_BIN/strace"
   echo "static tracer ready"
 }
 
@@ -248,7 +243,9 @@ control_b() {
     fail "control B: a packet for 203.0.113.7 WAS emitted - this control is not demonstrating a packetless denial"
   fi
   local verdict
-  verdict=$(analyze_trace ctldenied || true)
+  if verdict=$(analyze_trace ctldenied); then
+    fail "control B: the analyzer passed a trace that holds a forbidden attempt"
+  fi
   grep -qxF 'OUT connect 203.0.113.7:80' <<< "$verdict" ||
     fail "control B: the analyzer did NOT report the denied-before-packet connect attempt"
   echo "control B: the capture is blind; the analyzer reports: ${verdict}"

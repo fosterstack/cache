@@ -15,6 +15,13 @@ def commands(block):
 
 port_forward_block, smoke_block = section.split("```sh\n")[1:3]
 [port_forward] = commands(port_forward_block)
+
+
+def timed_out(signum, frame):
+    raise SystemExit(f"::error::the documented command forwarded no port within 30 seconds: {port_forward}")
+
+
+signal.signal(signal.SIGALRM, timed_out)
 forward = subprocess.Popen(shlex.split(port_forward), stdout=subprocess.PIPE, text=True)
 try:
     signal.alarm(30)

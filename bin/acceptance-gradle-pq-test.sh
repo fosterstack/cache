@@ -68,7 +68,7 @@ serve() {
   mkdir -p "$tree/bin" "$CASE/tls"
   : >"$CASE/docker.log"
   : >"$CASE/openssl.log"
-  cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-err-trap.sh" "$tree/bin/"
+  cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-common.sh" "$tree/bin/"
   RC=0
   (cd "$tree" && env IMAGE_REF=$ID "$@" PATH="$work/hostbin:$PATH" bash bin/acceptance-serve.sh gradle "$action" \
     >"$CASE/out" 2>"$CASE/err" </dev/null) || RC=$?
@@ -211,7 +211,7 @@ run_pq() {
   mkdir "$CASE/scratch"
   : >"$CASE/calls"
   : >"$CASE/openssl.log"
-  cp "$root/bin/acceptance-gradle-pq.sh" "$root/bin/acceptance-err-trap.sh" "$tree/bin/"
+  cp "$root/bin/acceptance-gradle-pq.sh" "$root/bin/acceptance-common.sh" "$tree/bin/"
   : >"$tree/bin/acceptance-gradle-statusz.java"
   printf ':core:compileJava\n:module-a:compileJava\n:module-c:test\n' \
     >"$tree/bench/gradle-sample/expected-from-cache.txt"
@@ -222,6 +222,11 @@ run_pq() {
 #!/usr/bin/env bash
 store=""; prev=""; for word in "$@"; do [ "$prev" = -keystore ] && store=$word; prev=$word; done
 echo "keytool|$*|ks=$store|content=$(head -c 12 "$store" 2>/dev/null)" >>"$CASE/calls"
+[ "${FAIL_KEYTOOL:-}" = silent ] && exit 1
+if [ "${FAIL_KEYTOOL:-}" = loud ]; then echo "keytool error: java.io.IOException: boom for the test"; exit 1; fi
+if [ -e "$store" ] && [ "$(( 8#$(stat -c %a "$store") & 128 ))" = 0 ]; then
+  echo "keytool error: java.io.FileNotFoundException: $store (Permission denied)"; exit 1
+fi
 SH
   cat >"$jdk/bin/java" <<'SH'
 #!/usr/bin/env bash
@@ -398,34 +403,20 @@ invoke_pq
 check "pq script: the results line is appended to GITHUB_OUTPUT" \
   [ "$(cat "$CASE/gh-out")" = "earlier=1"$'\n'"$result_line" ]
 
-strict_keytool() {
-  cat >"$CASE/jdk/bin/keytool" <<'SH'
-#!/usr/bin/env bash
-store=""; prev=""; for word in "$@"; do [ "$prev" = -keystore ] && store=$word; prev=$word; done
-echo "keytool|$*|ks=$store|content=$(head -c 12 "$store" 2>/dev/null)" >>"$CASE/calls"
-[ "${FAIL_KEYTOOL:-}" = silent ] && exit 1
-if [ "${FAIL_KEYTOOL:-}" = loud ]; then echo "keytool error: java.io.IOException: boom for the test"; exit 1; fi
-if [ -e "$store" ] && [ "$(( 8#$(stat -c %a "$store") & 128 ))" = 0 ]; then
-  echo "keytool error: java.io.FileNotFoundException: $store (Permission denied)"; exit 1
-fi
-SH
-}
-readonly_cacerts() {
-  strict_keytool
-  chmod 0444 "$CASE/jdk/lib/security/cacerts"
-}
+readonly_cacerts() { chmod 0444 "$CASE/jdk/lib/security/cacerts"; }
 PREPARE=readonly_cacerts run_pq pq_ro
 check "pq script: a read-only (0444) cacerts still gives a trust store keytool can write, exit 0" passed
 check "pq script: a read-only cacerts run writes a result" [ -s "$CASE/gh-out" ]
-PREPARE=strict_keytool run_pq pq_loud FAIL_KEYTOOL=loud
+run_pq pq_loud FAIL_KEYTOOL=loud
 check "pq script: a failing keytool exits non-zero" exited_nonzero
 check "pq script: a keytool error line on stdout reaches the output" \
   output_has 'keytool error: java.io.IOException: boom for the test'
-PREPARE=strict_keytool run_pq pq_trap FAIL_KEYTOOL=silent
+run_pq pq_trap FAIL_KEYTOOL=silent
 line=$(grep -n 'bin/keytool' "$root/bin/acceptance-gradle-pq.sh" | head -1 | cut -d: -f1)
 names_keytool() {
-  grep '^::error::' "$CASE/err" | grep 'acceptance-gradle-pq\.sh' | grep -E "(^|[^0-9])$line([^0-9]|\$)" |
-    grep -q keytool
+  local command='"$JAVA_HOME/bin/keytool" -importcert -noprompt -alias fscache-pq -file "$PQ_TLS_DIR/cert.pem"'
+  command+=' -keystore "$store" -storepass changeit'
+  grep -qxF "::error::bin/acceptance-gradle-pq.sh:$line: $command" "$CASE/err"
 }
 check "pq script: a silent keytool failure exits non-zero" exited_nonzero
 check "pq script: it gives an ::error:: line with the script name, line $line and the command text" names_keytool

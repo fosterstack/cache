@@ -2,7 +2,7 @@
 # bin/acceptance-k8s.sh: the Kubernetes deployment suite (REQ-DEPLOY-003-AC1). CANDIDATE_LOCAL is the candidate's local
 # tag. kind, kubectl and yq come from the runner image (REQ-CHAIN-006-AC14).
 set -euo pipefail
-source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
+source "${BASH_SOURCE[0]%/*}/acceptance-common.sh"
 export CLIENT_LOCAL=fscache-client:accept
 
 # the cluster, the node image by digest (kind v0.33.0 release notes)
@@ -18,8 +18,7 @@ kind load docker-image "$CANDIDATE_LOCAL" --name fscache-accept
 
 write_manifests() (
 python3 bin/acceptance-k8s-manifests.py
-yq -i '(select(.kind == "Deployment").spec.template.spec.containers[]
-  | select(.image == "ghcr.io/fosterstack/cache:vX.Y.Z"))
+yq -i '(select(.kind == "Deployment").spec.template.spec.containers[0])
   |= (.image = strenv(CANDIDATE_LOCAL) | .imagePullPolicy = "Never")' "$SCRATCH"/fscache-k8s.yaml
 cat "$SCRATCH"/fscache-k8s.yaml
 )

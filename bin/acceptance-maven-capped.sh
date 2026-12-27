@@ -2,7 +2,7 @@
 # bin/acceptance-maven-capped.sh: the Maven capped-server suite (REQ-EVICT-002-AC4). The capped server is already
 # listening on localhost:18099. It writes the AC it asserted to $GITHUB_OUTPUT for bin/check-acceptance.sh.
 set -euo pipefail
-source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
+source "${BASH_SOURCE[0]%/*}/acceptance-common.sh"
 
 # Keep the full build-cache extension log (INFO level, not -q) so the real app artifact key and its 413 rejection
 # are identifiable.
@@ -93,12 +93,12 @@ check_small_module_restore() (
 
 probe_oversized() (
   head -c 524288 /dev/urandom > "$SCRATCH"/mvn-oversized-probe.bin
-  status=$(curl -s -u mvn:acceptance-secret -D "$SCRATCH"/mvn-oversized-probe.hdr \
-    -o /dev/null -w '%{http_code}' -X PUT \
+  answer=$(curl -s -u mvn:acceptance-secret -o /dev/null -w '%{http_code} %header{x-fscache-reject}' -X PUT \
     --data-binary @"$SCRATCH"/mvn-oversized-probe.bin http://localhost:18099/maven/oversizedprobe)
-  test "$status" = 413 || { echo "::error::oversized probe was not 413" >&2; exit 1; }
-  grep -qiF 'X-FSCache-Reject: entry-exceeds-cache-cap' "$SCRATCH"/mvn-oversized-probe.hdr \
-    || { echo "::error::413 lacks the X-FSCache-Reject: entry-exceeds-cache-cap header" >&2; exit 1; }
+  test "$answer" = "413 entry-exceeds-cache-cap" || {
+    echo "::error::oversized probe: want 413 with X-FSCache-Reject: entry-exceeds-cache-cap, got: $answer" >&2
+    exit 1
+  }
   code=$(curl -s -u mvn:acceptance-secret -o /dev/null -w '%{http_code}' -I http://localhost:18099/maven/oversizedprobe)
   test "$code" = "404" || { echo "::error::rejected entry is retrievable (${code}) - it was stored" >&2; exit 1; }
   echo "REQ-EVICT-002-AC4: identical app key ${app_key} across builds; oversized app upload 413'd and absent from the" \

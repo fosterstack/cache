@@ -59,7 +59,7 @@ ALLOW_FILES=(
   'bin/acceptance-gradle-pq-test.sh'
   'bin/acceptance-gradle-pq.sh'
   'bin/acceptance-err-trap-test.sh'
-  'bin/acceptance-err-trap.sh'
+  'bin/acceptance-common.sh'
   'bin/acceptance-gradle-statusz.java'
   'bin/check-acceptance-java-test.sh'
   'bin/persona-uat-agent.py'
@@ -238,6 +238,7 @@ ALLOW_FILES=(
   'bench/gradle-sample/expected-from-cache.txt'
   'bench/gradle-sample/gradle/verification-metadata.xml'
   'bench/maven-sample/.mvn/maven.config'
+  'bench/maven-sample/.mvn/checksums/checksums-central-8fac3ebd6edbaca3c794783fa38088af0aa128e7.sha256'
   'bench/android-sample/expected-from-cache.txt'
   'bench/android-sample/gradle/osv-scanner.toml'
 )
@@ -298,7 +299,6 @@ ALLOW_PATTERNS=(
 
   # The real Maven project the Maven acceptance workflow builds.
   '^bench/maven-sample/(\.mvn/)?([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\.(xml|java)$'
-  '^bench/maven-sample/\.mvn/checksums/checksums-central-[0-9a-f]{40}\.sha256$'
 
   # A retired release key's public half, under the day it was retired, kept so the apks it signed stay verifiable
   # (SECURITY.md); never deleted. Matches build/keys/retired/2027-11-01/release.rsa.pub; refuses

@@ -3,7 +3,7 @@
 # on localhost:18095. SAMPLE and TASK pick another project and task for the same wrapper and checks: the Android suite
 # is SAMPLE=bench/android-sample TASK=assembleDebug (REQ-ANDROID-001).
 set -euo pipefail
-source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
+source "${BASH_SOURCE[0]%/*}/acceptance-common.sh"
 sample=${SAMPLE:-bench/gradle-sample}
 task=${TASK:-build}
 # the wrapper jar is the reviewed one before anything runs it (REQ-SUP-001-AC43): the expected file is one line, for the
@@ -27,13 +27,11 @@ bench/gradle-sample/gradlew -p "$sample" "$task" --build-cache -PcacheUrl=http:/
 # (REQ-ANDROID-001-AC2) may take a task FROM-CACHE that an earlier module of the same build stored (its
 # javaPreCompileDebug has the same inputs in every module): its hits must equal those FROM-CACHE lines.
 check_cold_keys() (
-: > "$SCRATCH"/task-keys.txt
 while read -r task; do
   key=$(cache_key "$task" "$SCRATCH"/cold.log)
   if [ -z "${key}" ]; then
     echo "::error::no cache key logged for expected task ${task} — did it execute as cacheable?" >&2; exit 1
   fi
-  echo "${task} ${key}" >> "$SCRATCH"/task-keys.txt
   code=$(curl -s -o /dev/null -w '%{http_code}' -I "localhost:18095/${key}")
   [ "${code}" = "200" ] || {
     echo "::error::entry for ${task} (key ${key}) not on the server (HEAD=${code})" >&2
@@ -42,7 +40,7 @@ while read -r task; do
   echo "stored: ${task} -> ${key}"
 done < "$sample/expected-from-cache.txt"
 curl -sf localhost:18095/metrics > "$SCRATCH"/metrics-cold.txt
-hits=$(awk '/^fscache_cache_hits_total/ {print $2}' "$SCRATCH"/metrics-cold.txt)
+hits=$(counter fscache_cache_hits_total "$SCRATCH"/metrics-cold.txt)
 reused=0
 [ "$sample" = bench/gradle-sample ] || reused=$(grep -c '^> Task .* FROM-CACHE$' "$SCRATCH"/cold.log || true)
 [ "$hits" -eq "$reused" ] || {
@@ -87,12 +85,12 @@ fi
 # REQ-GRADLE-001-AC2 (warm half): script-compilation entries also hit, so >= not ==
 check_warm_server_counters() (
 expected=$(wc -l < "$sample/expected-from-cache.txt" | tr -d ' ')
-cold_puts=$(awk '/^fscache_http_requests_total\{method="PUT",status="201"\}/ {print $2}' "$SCRATCH"/metrics-cold.txt)
-cold_hits=$(awk '/^fscache_cache_hits_total/ {print $2}' "$SCRATCH"/metrics-cold.txt)
+cold_puts=$(counter 'fscache_http_requests_total{method="PUT",status="201"}' "$SCRATCH"/metrics-cold.txt)
+cold_hits=$(counter fscache_cache_hits_total "$SCRATCH"/metrics-cold.txt)
 curl -sf localhost:18095/metrics > "$SCRATCH"/metrics-warm.txt
 # the counter is cumulative: the warm build's own hits are what it added
-hits=$(( $(awk '/^fscache_cache_hits_total/ {print $2}' "$SCRATCH"/metrics-warm.txt) - cold_hits ))
-warm_puts=$(awk '/^fscache_http_requests_total\{method="PUT",status="201"\}/ {print $2}' "$SCRATCH"/metrics-warm.txt)
+hits=$(( $(counter fscache_cache_hits_total "$SCRATCH"/metrics-warm.txt) - cold_hits ))
+warm_puts=$(counter 'fscache_http_requests_total{method="PUT",status="201"}' "$SCRATCH"/metrics-warm.txt)
 echo "warm: hits=$hits (>= ${expected} required);" \
   "PUTs cold=$cold_puts warm-cumulative=$warm_puts (must be equal)"
 [ "$hits" -ge "${expected}" ] || {

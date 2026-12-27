@@ -25,25 +25,19 @@ cat >"$work/hostbin/curl" <<'SH'
 for word in "$@"; do [ "$word" = -I ] && { printf 200; exit 0; }; done
 phase=$(cat "$CASE/phase")
 if [ "$phase" = cold ]; then hits=$COLD_HITS; else hits=$WARM_HITS; fi
-fail="" out="" format="" prev="" code=200 status=0 kind=""
+fail="" status=0 kind=""
 for word in "$@"; do
-  case "$prev" in -o|--output|-[!-]*o) out=$word ;; -w|--write-out|-[!-]*w) format=$word ;; esac
   case "$word" in --fail) fail=1 ;; --fail-with-body) fail=body ;; --*) ;; -*f*) fail=1 ;; esac
-  prev=$word
 done
 case "${METRICS_BAD:-}" in "$phase":*|both:*) kind=${METRICS_BAD#*:} ;; esac
 case "$kind" in
   refused) exit 7 ;;
   partial) status=18 ;;
-  status) code=503; [ -z "$fail" ] || status=22; [ "$fail" != 1 ] || exit 22 ;;
+  status) [ -z "$fail" ] || status=22; [ "$fail" != 1 ] || exit 22 ;;
 esac
-body() {
-  [ "$kind" = nohits ] || printf 'fscache_cache_hits_total %s\n' "$hits"
-  printf 'fscache_http_requests_total{method="GET",status="200"} 3\n'
-  [ "$kind" = noput ] || printf 'fscache_http_requests_total{method="PUT",status="201"} 7\n'
-}
-if [ -n "$out" ]; then body >"$out"; else body; fi
-[ -z "$format" ] || printf "${format//'%{http_code}'/$code}"
+[ "$kind" = nohits ] || printf 'fscache_cache_hits_total %s\n' "$hits"
+printf 'fscache_http_requests_total{method="GET",status="200"} 3\n'
+[ "$kind" = noput ] || printf 'fscache_http_requests_total{method="PUT",status="201"} 7\n'
 exit $status
 SH
 cat >"$work/hostbin/gradlew" <<'SH'
@@ -87,7 +81,7 @@ runcase() {
   local tree="$CASE/tree"
   mkdir -p "$tree/bin" "$tree/.github/policy" "$tree/bench/gradle-sample/gradle/wrapper" "$tree/bench/android-sample"
   mkdir "$CASE/scratch"
-  cp "$root/bin/acceptance-gradle.sh" "$root/bin/acceptance-err-trap.sh" "$tree/bin/"
+  cp "$root/bin/acceptance-gradle.sh" "$root/bin/acceptance-common.sh" "$tree/bin/"
   cp "$root/.github/policy/gradle-wrapper-jar-sha256.txt" "$tree/.github/policy/"
   cp "$root/bench/gradle-sample/gradle/wrapper/gradle-wrapper.jar" "$tree/bench/gradle-sample/gradle/wrapper/"
   printf ':core:compileJava\n:module-a:compileJava\n:module-b:compileJava\n' \

@@ -3,7 +3,7 @@
 # listening on https://localhost:18097 with post-quantum key exchange only, certificate $PQ_TLS_DIR/cert.pem
 # (bin/acceptance-serve.sh gradle pq). A Gradle build on the runner's Java 25 (JAVA_HOME) uses it as its remote cache.
 set -euo pipefail
-source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
+source "${BASH_SOURCE[0]%/*}/acceptance-common.sh"
 url=https://localhost:18097
 store="$SCRATCH"/trust.p12
 # the runner's cacerts is read-only: cp would keep that mode and keytool could not save the store

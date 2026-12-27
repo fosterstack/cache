@@ -1,4 +1,4 @@
-# bin/acceptance-err-trap.sh: sourced by every bin/acceptance-*.sh after `set -euo pipefail`; a command that stops it
+# bin/acceptance-common.sh: sourced by every bin/acceptance-*.sh after `set -euo pipefail`; a command that stops it
 # with no message of its own is named in the log (set -E carries the trap into subshells). Shared pieces follow.
 set -E
 trap 'echo "::error::$0:$LINENO: $BASH_COMMAND" >&2' ERR
@@ -26,4 +26,6 @@ word_after() { awk -v p="$1" 'i = index($0, p) {split(substr($0, i + length(p)),
 
 cache_key() { word_after "Build cache key for task '$1' is " "$2"; }
 
-from_cache_tasks() { { grep -F 'FROM-CACHE' "$1" || true; } | sed 's/^> Task //; s/ FROM-CACHE.*//' | sort; }
+from_cache_tasks() { awk '$1 == ">" && $2 == "Task" && $4 == "FROM-CACHE" {print $3}' "$1" | sort; }
+
+counter() { awk -v name="$1" '$1 == name {print $2}' "$2"; }

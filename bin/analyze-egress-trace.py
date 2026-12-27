@@ -27,16 +27,9 @@ NET_SYSCALLS = OUTBOUND + ("socket", "bind", "listen", "accept", "accept4",
                            "recvfrom", "recvmsg", "recvmmsg", "getsockname",
                            "getpeername", "setsockopt", "getsockopt")
 
-# A strace line looks like:  name(args...) = ret
-SYSCALL_RE = re.compile(r'^([a-z_][a-z0-9_]*)\(')
 IPV4_RE = re.compile(r'inet_addr\("([0-9.]+)"\)')  # inet_addr("10.0.0.1"), not inet_addr(addr)
 IPV6_RE = re.compile(r'inet_pton\(AF_INET6,\s*"([0-9A-Fa-f:.]+)"')  # inet_pton(AF_INET6, "fd00::2"), not "fe80::1%eth0"
 PORT_RE = re.compile(r'htons\((\d+)\)')  # htons(53), not htons(PORT)
-
-
-def syscall_name(line):
-    m = SYSCALL_RE.match(line.strip())
-    return m.group(1) if m else None
 
 
 def destinations_in(segment):
@@ -69,8 +62,9 @@ def main():
     saw_net = False
     violations = []
     for line in raw.splitlines():
-        name = syscall_name(line)
-        if name is None:
+        # A strace line looks like:  name(args...) = ret
+        name, paren, _ = line.strip().partition("(")
+        if not paren:
             continue
         if name in NET_SYSCALLS:
             saw_net = True
