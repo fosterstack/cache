@@ -365,7 +365,9 @@ passfam "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.s
     ".github/scripts/refresh.sh" ".github/scripts/create-hotfix.sh"
 passfam "v030: the build-chain Python tools" "bin/apk-tool.py" "bin/gen-recipes.py" \
   "bin/go-module-sbom.py" \
-  "bin/install-host-bwrap.py" ".github/scripts/refresh.py"
+  "bin/install-host-bwrap.py" "bin/apk_sections.py" ".github/scripts/refresh.py"
+runeach fail "v030: apk_sections near-miss siblings refused" "bin/apk-sections.py" "bin/apk_sections.sh" \
+    "bin/apk_section.py" "bin/Apk_sections.py"
 runeach fail "v030: bin/build-apk.py (other extension) refused"   "bin/build-apk.py"
 runeach fail "v030: bin/apk-tool.sh (swapped extension) refused"  "bin/apk-tool.sh"
 runeach fail "v030: bin/Build-apk.sh uppercase refused"           "bin/Build-apk.sh"

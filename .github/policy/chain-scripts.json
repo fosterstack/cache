@@ -48,14 +48,8 @@
       ],
       "runs": [],
       "signs": false,
-      "reason": "the apk jobs' host-tools step: unpacks bubblewrap and what it needs from the archive just pulled (the packages build/locks/host-tools.lock names, checked against the datahash of each apk) into host-tools/ and writes the bwrap wrapper melange's bubblewrap runner calls; no network, no package manager, no sudo, no other program (REQ-CHAIN-004-AC17); the listed tools are words in its messages and comments that the text scan over-reports (the script starts no program: the archive format is read with the Python library)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "apk-tool.py",
-          "why": "a comment naming the script; prose, never run from here"
-        }
-      ]
+      "reason": "the apk jobs' host-tools step: unpacks bubblewrap and what it needs (the packages build/locks/host-tools.lock names) from the archive the pull step verified into host-tools/ and writes the bwrap wrapper melange's bubblewrap runner calls; no network, no package manager, no sudo, no other program (REQ-CHAIN-004-AC17); the listed tools are words in its messages and comments that the text scan over-reports",
+      "exceptions": []
     },
     {
       "path": "bin/chain-verify.py",
@@ -1291,42 +1285,22 @@
         "env",
         "openssl"
       ],
+      "runs": [
+        "bin/apk_sections.py"
+      ],
+      "signs": false,
+      "reason": "the apk reader (digest, signer, verify, control, attach-signature, cat, members, inputs-manifest); reads apk files and a public key, runs no program but openssl for a signature check",
+      "exceptions": []
+    },
+    {
+      "path": "bin/apk_sections.py",
+      "tools": [
+        "tar",
+        "at"
+      ],
       "runs": [],
       "signs": false,
-      "reason": "cache P4's apk reader (the signer, verify, cat, same and inputs-manifest subcommands); reads apk files and a public key, runs no program but openssl for a signature check",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "    \"\"\"Walk every 512-byte header block of a section and refuse anything that Go's archive/tar and Python's tarfile could read differently:",
-          "count": 1,
-          "why": "a docstring naming Go's archive/tar package; prose, never run"
-        },
-        {
-          "rule": "deny",
-          "line": "    refuse(\"openssl is not installed at a fixed location (/usr/bin/openssl)\")",
-          "count": 1,
-          "why": "the refusal message naming the fixed location; prose, never run"
-        },
-        {
-          "rule": "deny",
-          "line": "    if os.access(\"/usr/bin/openssl\", os.X_OK):",
-          "count": 1,
-          "why": "the fixed location the reader looks for openssl at, tested with os.access before any run; never searched on PATH"
-        },
-        {
-          "rule": "deny",
-          "line": "        return \"/usr/bin/openssl\"",
-          "count": 1,
-          "why": "the fixed location the reader runs openssl from; never searched on PATH"
-        }
-      ],
-      "env_mentions": [
-        {
-          "name": "PATH",
-          "text": "stdin=subprocess.DEVNULL, env={\"LC_ALL\": \"C\", \"PATH\": \"/nonexistent\"})",
-          "why": "the child's environment is pinned to LC_ALL=C and PATH=/nonexistent so the openssl it runs (a fixed absolute path) cannot resolve anything through PATH; PATH is written as a literal, never read"
-        }
-      ]
+      "reason": "imported by apk-tool.py and apko-lock-check.py: the gzip streams of an apk and the datahash its control stream records"
     },
     {
       "path": "bin/chain-sandbox-probe.sh",
@@ -1521,20 +1495,7 @@
       ],
       "signs": false,
       "reason": "cache P4's apk build: one reproducible apk per variant and architecture with melange, signed with the committed non-secret assembly key",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "[ \"$gorc\" != 0 ] || gov=$(\"$ENVBIN\" GOTOOLCHAIN=local GOFLAGS= GOENV=off \"$GO_TOOL\" version -m \"$tmp/fscache.bin\" \\",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (the line is one command of the exact-text helper, read at the source in the cache#770 rewrite)"
-        },
-        {
-          "rule": "deny",
-          "line": "  2>\"$tmp/go.err\") || gorc=$?",
-          "count": 1,
-          "why": "the closing physical line of a command substitution that starts on the previous line of this exact-text helper: the whole command is a fixed call, read at the source in the cache#770 rewrite"
-        }
-      ]
+      "exceptions": []
     },
     {
       "path": "bin/assemble-image.sh",
@@ -1554,7 +1515,8 @@
         "bin/apko-lock-check.py",
         "bin/oci-digest.py",
         "bin/net-probe.py",
-        "bin/build-apk-helper.py"
+        "bin/build-apk-helper.py",
+        "bin/apk-common.sh"
       ],
       "signs": false,
       "reason": "cache P5's image assembly: one reproducible image per variant from the archive and the apko locks, sealed from the network",
@@ -1587,7 +1549,8 @@
         "python"
       ],
       "runs": [
-        "bin/oci-digest.py"
+        "bin/oci-digest.py",
+        "bin/apk_sections.py"
       ],
       "signs": false,
       "reason": "the lock-file checks assemble-image.sh runs"

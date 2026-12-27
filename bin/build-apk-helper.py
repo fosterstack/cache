@@ -1,18 +1,12 @@
 #!/usr/bin/env python3
 """The decisions of the apk and image build scripts (bin/build-apk.sh, bin/build-baselayout-apk.sh and
-bin/assemble-image.sh) that are Python.
-
-  build-apk-helper.py recipe-facts RECIPE GOARCH OUTFILE   the toolchain fetch and package pins of a recipe
-  build-apk-helper.py sealed-env DATAFILE                  the closed environment list, NAME=value items ended by NUL
-  build-apk-helper.py DECISION WORD...                     one decision of the build drivers (see DECISIONS below);
-                                                           its answer goes to standard output, a refusal to
-                                                           standard error as "<script name>: <reason>"
+bin/assemble-image.sh) that are Python. A refusal goes to standard error as "<script name>: <reason>".
 
 Exit codes: 0 ok | 1 failed | 2 usage.
 """
+import argparse
 import json
 import os
-import re
 import stat
 import sys
 
@@ -66,20 +60,6 @@ def sealed_env(datafile):
     return 0
 
 
-def read_fips_module(path):
-    """GOFIPS140=<the module id> read from the file, or None when the file or its grammar is refused."""
-    try:
-        raw = open(path, encoding="ascii", newline="").read()   # newline="": a CRLF stays visible to the grammar
-    except (OSError, UnicodeDecodeError):
-        return None
-    num = r"(?:0|[1-9][0-9]*)"
-    # matches "v2.3.4-0a1b2c3d"; refuses "v2.3-0a1b2c3d"
-    grammar = r"v%s\.%s\.%s-[0-9a-f]{8}" % (num, num, num)
-    if not raw.endswith("\n") or raw.count("\n") != 1 or not re.fullmatch(grammar, raw[:-1]):
-        return None
-    return "GOFIPS140=" + raw[:-1]
-
-
 # ---- the decisions of the build driver: each prints its answer, or raises Refused ----
 
 PREFIX = "build-apk.sh: "
@@ -128,85 +108,48 @@ def melange_verdict(rc, probe):
                   "fix the seal first" % probe, 1)
 
 
-def read_text(path):
+def build_info(path):
+    """(the main module's version, the build settings) from the output of `go version -m -json`"""
     try:
-        with open(path, encoding="utf-8", errors="surrogateescape") as f:
-            return f.read()
-    except OSError as e:
-        raise Refused("cannot read %s: %s" % (path, e.strerror), 1)
+        with open(path, encoding="utf-8") as f:
+            info = json.load(f)
+        return info["Main"].get("Version", ""), [(s["Key"], s["Value"]) for s in info["Settings"]]
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        raise Refused("cannot read the build information %s: %s" % (path, e), 1)
 
 
-def build_values(text, prefix):
-    """The values of the 'build' lines of buildinfo.txt (tab-separated: empty, build, KEY=value) that start with
-    PREFIX."""
-    fields = [line.split("\t") for line in text.split("\n")]
-    return [f[2][len(prefix):] for f in fields if len(f) > 2 and f[1] == "build" and f[2].startswith(prefix)]
+def values(settings, key):
+    return [value for name, value in settings if name == key]
 
 
 def check_buildinfo(path, version):
-    text = read_text(path)
-    if build_values(text, "vcs.modified=") != ["false"]:
+    mainver, settings = build_info(path)
+    if values(settings, "vcs.modified") != ["false"]:
         raise Refused("the binary's build lines must hold vcs.modified=false exactly once: a clean tree is recorded, "
                       "not assumed", 1)
-    mainver = ""
-    for f in [line.split("\t") for line in text.split("\n")]:   # the first module line is the main module
-        if len(f) > 1 and f[1] == "mod":
-            mainver = f[3] if len(f) > 3 else ""
-            break
     if mainver != "v" + version:
         raise Refused("the binary's main module version is '%s', not v%s: the build is not stamped with the version "
                       "being built (a tag at the source HEAD is needed)" % (mainver or "none", version), 1)
 
 
 def check_revision(path, head, variant, module_file):
-    text = read_text(path)
-    revisions = build_values(text, "vcs.revision=")
-    binrev = revisions[0] if revisions else ""
-    if not binrev or binrev != head:
+    _, settings = build_info(path)
+    revision = (values(settings, "vcs.revision") + [""])[0]
+    if not revision or revision != head:
         raise Refused("the binary's vcs.revision is '%s', not the source HEAD %s: the binary is not tied to this source"
-                      % (binrev or "none", head), 1)
-    recorded = "\n".join("GOFIPS140=" + v for v in build_values(text, "GOFIPS140="))
+                      % (revision or "none", head), 1)
+    recorded = values(settings, "GOFIPS140")
     if variant != "fips":
         if recorded:
-            raise Refused("the standard binary records GOFIPS140 (%s); only the fips variant may" % recorded, 1)
+            raise Refused("the standard binary records GOFIPS140 (%s); only the fips variant may"
+                          % ", ".join(recorded), 1)
         return
-    # REQ-BUILDAPK-001-AC4: the module is the one build/locks/fips-module.txt names, read with the grammar the daily
-    # refresh reads it with
-    wanted = read_fips_module(module_file)
-    if wanted is None:
-        raise Refused("build/locks/fips-module.txt must hold exactly one line vMAJOR.MINOR.PATCH-<8 hex> and a plain "
-                      "newline; refusing", 1)
-    if recorded != wanted:
-        raise Refused("the fips binary must record exactly one %s (the module build/locks/fips-module.txt names) "
-                      "and nothing else (found: %s)" % (wanted, recorded or "none"), 1)
-
-
-def split_first_line(text):
-    first, _, rest = text.partition("\n")
-    return first.split(": ", 1)[-1], rest.rstrip("\n")
-
-
-def go_verdict(rc, go_out, buildinfo, go_err):
-    """rc: the exit status of go version -m on the packaged binary (127: no Go toolchain found)."""
-    if rc == "127":
-        raise Refused("no Go toolchain found: the buildinfo.txt cross-check against the packaged binary cannot be "
-                      "skipped; the build host must have Go installed", 1)
-    if rc != "0":
-        try:
-            with open(go_err, "rb") as f:
-                said = f.read(120).decode(errors="replace").rstrip("\n")
-        except OSError:
-            said = ""
-        raise Refused("'go version -m' failed on the packaged binary (exit %s: %s); the build information cannot be "
-                      "checked, refusing" % (rc, said), 1)
-    go_first, go_rest = split_first_line(read_text(go_out).rstrip("\n"))
-    info_first, info_rest = split_first_line(read_text(buildinfo))
-    if go_first != info_first:
-        raise Refused("the Go toolchain in buildinfo.txt (%s) differs from the one go version -m reports for the "
-                      "packaged binary (%s)" % (info_first, go_first), 1)
-    if go_rest != info_rest:
-        raise Refused("buildinfo.txt in the apk differs from 'go version -m' of the packaged binary: "
-                      "the recorded build information is not the binary's own", 1)
+    # REQ-BUILDAPK-001-AC4: the module is the one build/locks/fips-module.txt names; newline="" keeps a CR visible
+    with open(module_file, encoding="ascii", newline="") as f:
+        wanted = f.read().removesuffix("\n")
+    if recorded != [wanted]:
+        raise Refused("the fips binary must record exactly one GOFIPS140=%s (the module build/locks/fips-module.txt "
+                      "names) and nothing else (found: %s)" % (wanted, ", ".join(recorded) or "none"), 1)
 
 
 # ---- the base-layout driver ----
@@ -250,25 +193,20 @@ def baselayout_facts(recipe, outfile):
         f.write("".join("pin=%s\n" % p for p in pins))
 
 
-# name -> (function, fewest words, most words); the answer a function returns is printed
+# name -> (function, its arguments); the answer a decision returns is printed
 DECISIONS = {
-    "exclude-file": (exclude_file, 2, 2),
-    "melange-verdict": (melange_verdict, 2, 2),
-    "check-buildinfo": (check_buildinfo, 2, 2),
-    "check-revision": (check_revision, 4, 4),
-    "go-verdict": (go_verdict, 4, 4),
-    "baselayout-source": (baselayout_source, 1, 1),
-    "baselayout-facts": (baselayout_facts, 2, 2),
+    "exclude-file": (exclude_file, ("excl", "exdir")),
+    "melange-verdict": (melange_verdict, ("rc", "probe")),
+    "check-buildinfo": (check_buildinfo, ("path", "version")),
+    "check-revision": (check_revision, ("path", "head", "variant", "module_file")),
+    "baselayout-source": (baselayout_source, ("src",)),
+    "baselayout-facts": (baselayout_facts, ("recipe", "outfile")),
 }
 
 
 def decide(name, words):
-    function, fewest, most = DECISIONS[name]
-    if len(words) < fewest or (most is not None and len(words) > most):
-        print("usage: build-apk-helper.py %s: wrong number of words" % name, file=sys.stderr)
-        return 2
     try:
-        answer = function(*words)
+        answer = DECISIONS[name][0](*words)
     except Refused as e:
         print((BASELAYOUT_PREFIX if name.startswith("baselayout-") else PREFIX) + str(e), file=sys.stderr)
         return e.code
@@ -278,17 +216,19 @@ def decide(name, words):
 
 
 def main(argv):
-    if len(argv) >= 2 and argv[1] in DECISIONS:
-        return decide(argv[1], argv[2:])
-    if len(argv) == 5 and argv[1] == "recipe-facts":
-        return recipe_facts(argv[2], argv[3], argv[4])
-    if len(argv) == 3 and argv[1] == "sealed-env":
-        return sealed_env(argv[2])
-    print("usage: build-apk-helper.py recipe-facts RECIPE GOARCH OUTFILE | sealed-env DATAFILE | "
-          "exclude-file | melange-verdict | check-buildinfo | check-revision | go-verdict",
-        file=sys.stderr)
-    return 2
+    parser = argparse.ArgumentParser(prog="build-apk-helper.py", allow_abbrev=False)
+    commands = parser.add_subparsers(required=True, dest="command")
+    plain = {"recipe-facts": (recipe_facts, ("recipe", "goarch", "outfile")),
+             "sealed-env": (sealed_env, ("datafile",))}
+    for name, (_, arguments) in {**plain, **DECISIONS}.items():
+        command = commands.add_parser(name, allow_abbrev=False)
+        for argument in arguments:
+            command.add_argument(argument)
+    args = vars(parser.parse_args(argv))
+    name = args.pop("command")
+    words = list(args.values())
+    return plain[name][0](*words) if name in plain else decide(name, words)
 
 
 if __name__ == "__main__":
-    sys.exit(main(sys.argv))
+    sys.exit(main(sys.argv[1:]))

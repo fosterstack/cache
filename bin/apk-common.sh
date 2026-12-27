@@ -31,6 +31,13 @@ read_options() {
   done
 }
 
+apk_version() {
+  # accepts: 0.3.0-rc1 (printed in the apk spelling, 0.3.0_rc1); refuses: 0.3.00, v0.3.0
+  [[ $1 =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-rc[1-9][0-9]*)?$ || $1 = 0.0.0-rc.1 ]] || return 1
+  local spelled=${1/-rc/_rc}
+  echo "${spelled/_rc./_rc}"
+}
+
 check_arch_version() {
   local host
   [ "$arch" = x86_64 ] || [ "$arch" = aarch64 ] \
@@ -39,13 +46,9 @@ check_arch_version() {
   case $host in amd64) host=x86_64;; arm64) host=aarch64;; esac
   [ "$arch" = "$host" ] \
     || die "refusing to build $arch on a $host host: each architecture builds natively on its own runner, no emulation"
-  # accepts: 0.3.0-rc1; refuses: 0.3.00, v0.3.0
-  [[ $version =~ ^(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-rc[1-9][0-9]*)?$ \
-    || $version = 0.0.0-rc.1 ]] \
+  apkver=$(apk_version "$version") \
     || die "--version must be X.Y.Z, X.Y.Z-rcN or the snapshot version 0.0.0-rc.1 \
 (numbers without leading zeros; not '$version')"
-  apkver=${version/-rc/_rc}
-  apkver=${apkver/_rc./_rc}
 }
 
 check_environment() {

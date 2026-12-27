@@ -4,16 +4,17 @@
 The image is built from a base lock plus our own apks. These checks make that lock, and the archive it is checked
 against, prove it: a package changed, added, dropped or tampered with is refused before apko builds anything.
 """
+import argparse
 import base64
 import hashlib
-import io
 import json
 import os
 import string
 import subprocess
 import sys
-import tarfile
-import zlib
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import apk_sections                      # noqa: E402
 
 LOCKER = "apko-lock-check.py"   # the name every refusal carries (the tests and the proofs read it)
 ARCH_ERR = 2
@@ -77,22 +78,8 @@ def b64(raw):
     return base64.b64encode(raw).decode()
 
 
-def opts(argv, names):
-    out, i = {}, 0
-    while i < len(argv):
-        if argv[i] in names and i + 1 < len(argv):
-            out[argv[i]] = argv[i + 1]
-            i += 2   # a repeated flag: the last one wins
-        else:
-            die("unknown or incomplete argument: %s" % argv[i], 2)
-    return out
-
-
-def compare(argv):
-    if len(argv) < 2:
-        die("usage: compare BASE FULL --apk NAME[,NAME...]", 2)
-    base_p, full_p, o = argv[0], argv[1], opts(argv[2:], ("--apk",))
-    names = (o.get("--apk") or die("--apk NAME is required", 2)).split(",")
+def compare(a):
+    base_p, full_p, names = a.base, a.full, a.apk.split(",")
     _, bpk = load(base_p)
     _, fpk = load(full_p, allow_dup=names)
     archs = sorted({e["architecture"] for e in bpk})
@@ -130,10 +117,8 @@ def check_our_apk(apk, base_p, bpk, fpk, archs):
         die("the full lock holds our apk %s at more than one version" % apk)
 
 
-def arch_check(argv):
-    if len(argv) != 1:
-        die("usage: arch-check LOCK", 2)
-    _, pk = load(argv[0])
+def arch_check(a):
+    _, pk = load(a.lock)
     archs = {e["architecture"] for e in pk}
     if archs != {"x86_64", "aarch64"}:
         die("the lock must cover exactly the architectures x86_64 and aarch64; it covers %s"
@@ -159,14 +144,6 @@ def byte_range(text):
     if text.startswith("bytes=") and all(s.isascii() and s.isdigit() for s in (lo, hi)):
         return int(lo), int(hi)
     return None
-
-
-def datahash(pkginfo):
-    """the one 'datahash = <64 lowercase hex>' line of a .PKGINFO"""
-    lines = [ln[11:] for ln in pkginfo.split("\n") if ln.startswith("datahash = ")]
-    found = [h for h in lines if len(h) == 64 and set(h) <= set("0123456789abcdef")]
-    ok(len(found) == 1)
-    return found[0]
 
 
 def verify_apk(path, e):
@@ -205,9 +182,7 @@ def verify_apk(path, e):
     control_lo, control_hi = span["control"]
     data_lo, data_hi = span["data"]
     try:
-        control = zlib.decompressobj(31).decompress(raw[control_lo:control_hi + 1], 16 * 1024 * 1024)
-        pk = tarfile.open(fileobj=io.BytesIO(control)).extractfile(".PKGINFO").read().decode()
-        dh = datahash(pk)
+        dh = apk_sections.datahash(raw[control_lo:control_hi + 1])
     except Exception:
         die("%s: the control section has no readable .PKGINFO datahash (exactly one datahash line is required)" % fname)
     if hashlib.sha256(raw[data_lo:data_hi + 1]).hexdigest() != dh:
@@ -224,14 +199,11 @@ def recorded_index(record, archive):
     return dict(line.split("\t") for line in r.stdout.splitlines())
 
 
-def verify_archive(argv):
-    o = opts(argv, ("--lock", "--archive", "--melange-repo", "--index-record"))
-    if "--lock" not in o or "--archive" not in o:
-        die("usage: verify-archive --lock L --archive DIR [--melange-repo DIR] [--index-record REC]", 2)
-    _, pk = load(o["--lock"])
+def verify_archive(a):
+    _, pk = load(a.lock)
     if not pk:
-        die("the lock file %s lists no package; an empty lock proves nothing about the archive" % o["--lock"], 2)
-    repos = [o["--archive"]] + ([o["--melange-repo"]] if "--melange-repo" in o else [])
+        die("the lock file %s lists no package; an empty lock proves nothing about the archive" % a.lock, 2)
+    repos = [a.archive] + ([a.melange_repo] if a.melange_repo else [])
     for r in repos:
         if not os.path.isdir(r):
             die("%s is not a directory (the archive and the melange repository must exist)" % r, 2)
@@ -246,21 +218,35 @@ def verify_archive(argv):
         else:
             die("%s is not in the archive%s (needed by the lock)"
                 % (rel, " or the melange repository" if len(repos) > 1 else ""))
-    recorded = recorded_index(o["--index-record"], o["--archive"]) if "--index-record" in o else {}
-    for r, a in sorted(used):   # the archive's index is the RECORDED one (a moved pointer is not consulted)
-        ix = recorded[a] if (r == o["--archive"] and a in recorded) else os.path.join(r, a, "APKINDEX.tar.gz")
+    recorded = recorded_index(a.index_record, a.archive) if a.index_record else {}
+    for r, arch in sorted(used):   # the archive's index is the RECORDED one (a moved pointer is not consulted)
+        ix = recorded[arch] if (r == a.archive and arch in recorded) else os.path.join(r, arch, "APKINDEX.tar.gz")
         if not os.path.isfile(ix):
-            die("%s/%s/APKINDEX.tar.gz is missing; assembly needs the package index" % (r, a))
+            die("%s/%s/APKINDEX.tar.gz is missing; assembly needs the package index" % (r, arch))
         if os.path.getsize(ix) == 0:
-            die("%s/%s/APKINDEX.tar.gz is empty; assembly needs the package index" % (r, a))
+            die("%s/%s/APKINDEX.tar.gz is empty; assembly needs the package index" % (r, arch))
 
 
 def main(argv):
-    cmds = {"compare": compare, "arch-check": arch_check, "verify-archive": verify_archive}
-    if len(argv) < 1 or argv[0] not in cmds:
-        die("usage: " + LOCKER + " compare|arch-check|verify-archive ...", 2)
+    parser = argparse.ArgumentParser(prog=LOCKER, allow_abbrev=False)
+    commands = parser.add_subparsers(required=True)
+    command = commands.add_parser("compare", allow_abbrev=False)
+    command.add_argument("base")
+    command.add_argument("full")
+    command.add_argument("--apk", required=True)
+    command.set_defaults(func=compare)
+    command = commands.add_parser("arch-check", allow_abbrev=False)
+    command.add_argument("lock")
+    command.set_defaults(func=arch_check)
+    command = commands.add_parser("verify-archive", allow_abbrev=False)
+    command.add_argument("--lock", required=True)
+    command.add_argument("--archive", required=True)
+    command.add_argument("--melange-repo")
+    command.add_argument("--index-record")
+    command.set_defaults(func=verify_archive)
+    args = parser.parse_args(argv)
     try:
-        cmds[argv[0]](argv[1:])
+        args.func(args)
     except (KeyError, TypeError, AttributeError) as exc:
         die("malformed lock entry (missing or mistyped key %s)" % exc, 2)
 

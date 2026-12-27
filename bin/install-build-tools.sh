@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install melange or apko from its pinned release, verified against its sha256 before anything is unpacked.
 #
-#   install-build-tools.sh melange|apko [DEST]      DEST defaults to /usr/local/bin; the tool is installed as DEST/<tool>
+#   install-build-tools.sh melange|apko [DEST]      installs DEST/<tool>; DEST defaults to /usr/local/bin
 #
 # To move a pin, change the version and both sha256 of that tool together, from the release's checksums.txt.
 # Exit codes: 0 installed | 1 download failed or sha256 mismatch (nothing installed) | 2 refused: unknown tool,

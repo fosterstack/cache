@@ -1,36 +1,17 @@
 #!/usr/bin/env bash
-# Build the fscache apk with melange, sealed from the network (v0.3.0 rules 11-17, 19, 20, 23, 24, 38a, 40, 62).
+# Build the fscache apk with melange, with the network cut at the kernel.
 #
 #   build-apk.sh --variant standard|fips --arch x86_64|aarch64 --version X.Y.Z|X.Y.Z-rcN|0.0.0-rc.1 --source-dir DIR
 #                --repo DIR --keyring FILE --go-archive DIR --melange-lock FILE --out DIR
-#   build-apk.sh --print-source-date-epoch --source-dir DIR
-#                (prints the commit time of DIR's HEAD, for SOURCE_DATE_EPOCH)
+#   build-apk.sh --print-source-date-epoch --source-dir DIR     (the commit time of DIR's HEAD)
 #
-# Run it from the repository root: it names its helpers by literal repo-relative paths.
+# Run it from the repository root. SOURCE_DATE_EPOCH (digits) is required; GOPROXY other than off and a defined proxy
+# are refused. The apk is signed with the committed, non-secret assembly key build/keys/assembly.rsa and nothing else.
+# Writes OUT/<arch>/<pkg>-<version>-r0.apk with its APKINDEX.tar.gz, the module SBOM and the inputs manifest; the fips
+# variant's two files end in -fips, so both variants share one OUT.
 #
-# Environment: SOURCE_DATE_EPOCH (digits) is required. Refused:
-# GOPROXY other than off, HTTP(S)_PROXY / ALL_PROXY defined. There is no --signing-key:
-# the apk is signed with the committed, non-secret assembly key build/keys/assembly.rsa and nothing else.
-#
-# In this order (the tests fix it):
-#   1. refusals, before any build tool runs (exit 2, the message names the thing);
-#   2. render the recipe (build/melange.yaml, or build/melange-fips.yaml for --variant fips) with @VERSION@ replaced;
-#   3. pre-seed the Go tarball from the archive into melange's cache dir as sha256:<hex>, after checking its sha256
-#      against the recipe's pin, so the recipe's go.dev fetch step finds it offline;
-#   4. sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 (Ubuntu runners), then
-#      sudo env -i <sealed items> unshare -n melange build ... --runner bubblewrap: melange runs directly on the VM with
-#      the network cut at the kernel and with exactly the environment of build/sealed-env.json;
-#   5. checks of the apk: signed by assembly.rsa.pub, the binary's go version -m is not (devel) and not modified, and
-#      GOFIPS140= is the module build/locks/fips-module.txt names, recorded exactly in the fips variant;
-#   6. writes OUT/<arch>/<pkg>-<version>-r0.apk (+ APKINDEX.tar.gz, from melange), OUT/fscache-modules.spdx.json
-#      (bin/go-module-sbom.py) and OUT/inputs-manifest.json (bin/apk-tool.py); the fips variant
-#      writes OUT/fscache-modules-fips.spdx.json and OUT/inputs-manifest-fips.json (both variants share one OUT).
-#
-# Exit codes: 0 ok | 1 the build or a post-build check failed
-#   | 2 refused (the message names the reason; no build tool was run)
-#   | 4 a network attempt was made inside the sealed melange call (melange failed, its output shows a network
-#     error, AND bin/net-probe.py run in the same kind of namespace exits 101 = ENETUNREACH). If the probe says the
-#     namespace is not sealed the exit is 1, not 4.
+# Exit codes: 0 ok | 1 the build or a check of the apk failed | 2 refused before any build tool ran
+#   | 4 a network attempt inside the sealed melange call (bin/net-probe.py confirms the namespace has no route)
 set -euo pipefail
 
 # Fixed locations (REQ-BUILDAPK-001-AC3): a production call never resolves python3, git, sudo, unshare or melange
@@ -40,7 +21,7 @@ GIT=/usr/bin/git                # TEST-SUBST
 SUDO=/usr/bin/sudo              # TEST-SUBST
 UNSHARE=/usr/bin/unshare        # TEST-SUBST
 MELANGE=/usr/local/bin/melange  # TEST-SUBST (the chain installs it there)
-GO_TOOL=$(command -v go || true)  # TEST-SUBST (the job's Go; none found is verdict 127)
+GO_TOOL=$(command -v go || true)  # TEST-SUBST (the job's Go)
 SHA256SUM=/usr/bin/sha256sum    # TEST-SUBST
 ENVBIN=/usr/bin/env             # TEST-SUBST
 SEALED_ENV=build/sealed-env.json  # TEST-SUBST
@@ -121,25 +102,27 @@ vsfx=; [ "$variant" = fips ] && vsfx=-fips   # standard and fips build into ONE 
 check_signer
 "$PY3" -I -B bin/apk-tool.py cat "$apk" usr/share/fscache/buildinfo.txt >"$tmp/buildinfo.txt" \
   || die "$apk has no usr/share/fscache/buildinfo.txt" 1
+"$PY3" -I -B bin/apk-tool.py cat "$apk" usr/bin/fscache >"$tmp/fscache.bin" \
+  || die "$apk has no usr/bin/fscache" 1
+[ -x "$GO_TOOL" ] || die "no Go toolchain found: the buildinfo.txt cross-check against the packaged binary cannot\
+ be skipped; the build host must have Go installed" 1
+go_version() { "$ENVBIN" GOTOOLCHAIN=local GOFLAGS= GOENV=off "$GO_TOOL" version -m "$@" "$tmp/fscache.bin"; }
+go_version >"$tmp/go.txt" && go_version -json >"$tmp/buildinfo.json" \
+  || die "'go version -m' failed on the packaged binary; the build information cannot be checked, refusing" 1
+# the first line starts with the path of the file that was read
+diff <(sed '1s/^[^:]*: //' "$tmp/go.txt") <(sed '1s/^[^:]*: //' "$tmp/buildinfo.txt") >&2 \
+  || die "buildinfo.txt in the apk differs from 'go version -m' of the packaged binary: the recorded build\
+ information is not the binary's own" 1
 # Not (devel), not modified, and the main module carries exactly the version being built
-"$PY3" -I -B bin/build-apk-helper.py check-buildinfo "$tmp/buildinfo.txt" "$version"
+"$PY3" -I -B bin/build-apk-helper.py check-buildinfo "$tmp/buildinfo.json" "$version"
 headrev=$("$GIT" -C "$src" rev-parse HEAD 2>/dev/null) \
   || die "cannot read the source HEAD of $src" 1
 # the revision is the source's HEAD; the fips variant records exactly the module build/locks/fips-module.txt names (AC4)
-"$PY3" -I -B bin/build-apk-helper.py check-revision "$tmp/buildinfo.txt" "$headrev" "$variant" "$FIPS_MODULE"
-# buildinfo.txt is checked against the packaged binary itself when a Go toolchain is found
-"$PY3" -I -B bin/apk-tool.py cat "$apk" usr/bin/fscache >"$tmp/fscache.bin" \
-  || die "$apk has no usr/bin/fscache" 1
-gorc=127; gov=
-[ ! -x "$GO_TOOL" ] || gorc=0
-[ "$gorc" != 0 ] || gov=$("$ENVBIN" GOTOOLCHAIN=local GOFLAGS= GOENV=off "$GO_TOOL" version -m "$tmp/fscache.bin" \
-  2>"$tmp/go.err") || gorc=$?
-printf '%s\n' "$gov" >"$tmp/go.out"
-"$PY3" -I -B bin/build-apk-helper.py go-verdict "$gorc" "$tmp/go.out" "$tmp/buildinfo.txt" "$tmp/go.err"
+"$PY3" -I -B bin/build-apk-helper.py check-revision "$tmp/buildinfo.json" "$headrev" "$variant" "$FIPS_MODULE"
 
 # ---- 6. the module SBOM and the inputs manifest ----
 "$PY3" -I -B bin/go-module-sbom.py --modules "$src/vendor/modules.txt" --provenance "$src/dependency-provenance.json" \
-  --buildinfo "$tmp/buildinfo.txt" --name "$pkg" --version "$apkver" \
+  --buildinfo "$tmp/buildinfo.json" --name "$pkg" --version "$apkver" \
   --out "$out/fscache-modules$vsfx.spdx.json" \
   || die "the Go module list does not match the binary (see above)" 1
 "$PY3" -I -B bin/apk-tool.py inputs-manifest --apk "$apk" --melange-lock "$mlock" \

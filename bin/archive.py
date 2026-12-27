@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The archive tools' checker and packer (REQ-ARCHIVE-001; rules 26, 27, 29, 30, 44).
+"""The archive tools' checker and packer (REQ-ARCHIVE-001).
 
   archive.py verify --pointer FILE --dir DIR
   archive.py artifact --pointer FILE        print the artifact the pointer names
@@ -9,8 +9,7 @@
                                                  write the pointer naming that artifact and DIR's files
 
 Exit codes: 0 ok, 1 verification failed (names the file), 2 refused (bad input).
-This file reads nothing from its caller's surroundings and runs no other program;
-it uses argparse, hashlib, json, os, re, shutil, signal, string and sys only.
+This file reads nothing from its caller's surroundings and runs no other program.
 """
 import argparse
 import hashlib
