@@ -184,6 +184,8 @@ jobs:
         run: bash bin/witnessed.sh release-verify bin/release-verify.sh
       - name: release-apks under Witness
         run: bash bin/witnessed.sh release-apks bin/release-apks.sh
+      - name: skopeo is on the runner image
+        run: command -v skopeo
       - name: release-publish under Witness
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}

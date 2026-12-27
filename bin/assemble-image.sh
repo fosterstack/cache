@@ -9,7 +9,6 @@ set -euo pipefail
 PY3=/usr/bin/python3                 # TEST-SUBST
 SUDO=/usr/bin/sudo                   # TEST-SUBST
 UNSHARE=/usr/bin/unshare             # TEST-SUBST
-BASHBIN=/bin/bash                    # TEST-SUBST
 APKO=/usr/local/bin/apko             # TEST-SUBST (the chain installs it there)
 ENVBIN=/usr/bin/env                  # TEST-SUBST
 WORKDIR=/work                        # TEST-SUBST (the fixed path the config and the locks name)
@@ -68,8 +67,7 @@ keyrec=build/locks/archive-keys.sha256
 idxrec=build/locks/archive-index.sha256
 [ -f "$idxrec" ] || { echo "assemble-image.sh: the index record $idxrec is missing:" \
   "cannot tell which package index the archive must hold" >&2; exit 2; }
-"$PY3" -I -B bin/oci-digest.py check-index "$idxrec" "$archive" >/dev/null || exit 2
-"$BASHBIN" bin/apko-lock.sh verify-archive --lock "$baselock" --archive "$archive" --index-record "$idxrec" \
+"$PY3" -I -B bin/apko-lock-check.py verify-archive --lock "$baselock" --archive "$archive" --index-record "$idxrec" \
   || { echo "assemble-image.sh: the archive does not satisfy the base lock $baselock (see above)" >&2; exit 2; }
 "$PY3" -I -B bin/oci-digest.py check-melrepo "$melrepo" "$pkg" "$apkver"
 "$PY3" -I -B bin/oci-digest.py check-melrepo "$melrepo" fscache-baselayout "$apkver"
@@ -138,13 +136,13 @@ cat "$tmp/apko.err" >&2
 apko_verdict lock
 
 # ---- 4. the full lock must be the base lock plus our apk ----
-"$BASHBIN" bin/apko-lock.sh compare "$baselock" "$full" --apk "$pkg,fscache-baselayout" \
+"$PY3" -I -B bin/apko-lock-check.py compare "$baselock" "$full" --apk "$pkg,fscache-baselayout" \
   || { echo "assemble-image.sh: the full lock's package entries differ from the base lock (see above);" \
     "not building" >&2; exit 2; }
-"$BASHBIN" bin/apko-lock.sh arch-check "$full" \
+"$PY3" -I -B bin/apko-lock-check.py arch-check "$full" \
   || { echo "assemble-image.sh: the full lock resolves different versions per architecture (see above);" \
     "not building" >&2; exit 2; }
-"$BASHBIN" bin/apko-lock.sh verify-archive --lock "$full" --archive "$archive" --melange-repo "$melrepo" \
+"$PY3" -I -B bin/apko-lock-check.py verify-archive --lock "$full" --archive "$archive" --melange-repo "$melrepo" \
   --index-record "$idxrec" \
   || { echo "assemble-image.sh: the full lock does not verify against the archive and the melange repository" \
     "(see above)" >&2; exit 2; }

@@ -51,14 +51,12 @@ mapfile -d '' -t sealed < <("$PY3" -I -B bin/build-apk-helper.py sealed-env "$SE
 
 RC=0
 run_wall() { # run_wall NAME: sets RC to the exit status of one sealed melange call on that recipe
-  local call why
+  local call
   # melange copies this folder to /home/build. It is empty so the sandbox sees what the real build sees: that runs
   # before Witness writes its record.
   call=("$ENVBIN" -i "${sealed[@]}" "$UNSHARE" -n "$MELANGE" build "probe-$1.yaml" --arch "$arch" --runner bubblewrap
     --namespace fosterstack --keyring-append "$KEYRING" --repository-append "$REPO" --cache-dir "$tmp/cache"
     --source-dir "$tmp/src" --out-dir "$tmp/out-$1")
-  why=$("$PY3" -I -B bin/build-apk-helper.py sealed-call --sealed-env "$SEALED_ENV" "${call[@]}" 2>&1) \
-    || { echo "chain-sandbox-probe.sh: refusing the melange call: $why" >&2; exit 2; }
   RC=0
   (cd "$tmp/recipes" && "$SUDO" "${call[@]}" >"$tmp/$1.log" 2>&1) || RC=$?
 }

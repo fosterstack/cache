@@ -226,9 +226,9 @@ ALLOW_PATTERNS=(
   # key pair) and build/keys/release.rsa.pub (the release public key).
   '^build/keys/assembly\.rsa(\.pub)?$'
   '^build/keys/release\.rsa\.pub$'
-  # Build-chain scripts: build-apk, assemble-image, apko-lock, install-build-tools, release-sign-apks,
+  # Build-chain scripts: apk-common, build-apk, assemble-image, install-build-tools, release-sign-apks,
   # sealed-proof, lock-proof (.sh); apk-tool, gen-recipes, go-module-sbom (.py).
-  '^bin/(build-apk|assemble-image|apko-lock|install-build-tools|release-sign-apks|sealed-proof|lock-proof)\.sh$'
+  '^bin/(apk-common|build-apk|assemble-image|install-build-tools|release-sign-apks|sealed-proof|lock-proof)\.sh$'
   # The daily Wolfi refresh scripts and the hotfix helper its workflow calls (.github/scripts/).
   '^\.github/scripts/(refresh|create-hotfix)\.sh$'
   '^\.github/scripts/refresh\.py$'

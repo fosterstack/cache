@@ -48,7 +48,9 @@ jobs:
           REF: ${{ github.ref }}
           COMMIT: ${{ github.sha }}
           GH_TOKEN: ${{ github.token }}
-        run: bash bin/promote-plan.sh
+        run: |
+          command -v skopeo
+          bash bin/promote-plan.sh
 
       # ubuntu-24.04 image 20261129.29.1, read 2026-12-12: Skopeo 1.13.3, no crane; skopeo drops artifactType
       - name: take both candidates, by their digests, as the layouts bin/check-acceptance.sh reads
@@ -209,6 +211,7 @@ jobs:
         env:
           PERSONA_UAT_IMAGE: localhost:5000/cache@${{ needs.promote.outputs.digest }}
         run: |
+          command -v skopeo
           set -uo pipefail
           fail=0
           busybox=busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
@@ -294,6 +297,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          command -v skopeo
           package=orgs/fosterstack/packages/container/cache-candidates/versions
           registry=ghcr.io/fosterstack/cache-candidates
           tags=$(gh api --paginate "repos/${REPO}/git/matching-refs/tags" --jq '.[].ref | ltrimstr("refs/tags/")')

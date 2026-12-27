@@ -6,8 +6,6 @@ section (.PKGINFO, .melange.yaml) and the data section (the files).
 
   apk-tool.py digest APK                  prints sha256:<hex> of the CONTROL and DATA sections together (the apk's identity; the signature
                                           is excluded, so re-signing never changes it)
-  apk-tool.py same A B                    exit 0 if A and B have the same control AND data sections (signatures ignored, an unsigned
-                                          copy is the same), 1 if not (names B), 2 on an unreadable file
   apk-tool.py signer APK                  prints the signing key's name (<key file name>.rsa.pub) or
                                           "unsigned"
   apk-tool.py verify APK PUBKEY           cryptographically verifies the apk's signature against the public key file PUBKEY (the signature member
@@ -26,8 +24,6 @@ section (.PKGINFO, .melange.yaml) and the data section (the files).
                                           (exit 2 if it is not there)
   apk-tool.py members APK                 one line per entry of the data section, in archive order: <d|f> <mode in octal> <name>
                                           (the same checks as cat run first: a link is refused)
-  apk-tool.py binary-check APK FILE       exit 0 if FILE equals usr/bin/fscache in APK, 1 if not (prints both
-                                          sha256 digests), 2 if APK has no usr/bin/fscache
   apk-tool.py inputs-manifest --apk APK --melange-lock FILE --out FILE
                                           reads the build environment melange embedded in APK (.melange.yaml),
                                           requires every name=version in it to be in the melange lock, and writes the
@@ -250,11 +246,6 @@ def cmd_digest(a):
     print(data_digest(a[0]))
 
 
-def cmd_same(a):
-    if data_digest(a[0]) != data_digest(a[1]):
-        refuse("%s has a different control or data section from %s" % (a[1], a[0]), 1)
-
-
 def _write_new(path, data):
     try:
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -379,19 +370,6 @@ def cmd_members(a):
             print("%s %04o %s" % ("d" if m.isdir() else "f", m.mode, norm(m.name).rstrip("/")))
 
 
-def cmd_binary_check(a):
-    b = member(a[0], "usr/bin/fscache")
-    if b is None:
-        refuse("%s has no usr/bin/fscache" % a[0])
-    try:
-        f = open(a[1], "rb").read()
-    except OSError as e:
-        refuse("cannot read %s: %s" % (a[1], e))
-    if f != b:
-        refuse("%s differs from usr/bin/fscache in %s: sha256 %s vs %s" % (
-            a[1], a[0], hashlib.sha256(f).hexdigest(), hashlib.sha256(b).hexdigest()), 1)
-
-
 def cmd_inputs_manifest(a):
     o = {}
     i = 0
@@ -422,14 +400,14 @@ def cmd_inputs_manifest(a):
         f.write("\n")
 
 
-CMDS = {"digest": (cmd_digest, 1), "same": (cmd_same, 2), "signer": (cmd_signer, 1), "verify": (cmd_verify, 2), "cat": (cmd_cat, 2),
+CMDS = {"digest": (cmd_digest, 1), "signer": (cmd_signer, 1), "verify": (cmd_verify, 2), "cat": (cmd_cat, 2),
         "control": (cmd_control, 2), "attach-signature": (cmd_attach_signature, 3), "members": (cmd_members, 1),
-        "binary-check": (cmd_binary_check, 2), "inputs-manifest": (cmd_inputs_manifest, None)}
+        "inputs-manifest": (cmd_inputs_manifest, None)}
 
 
 def main():
     if len(sys.argv) < 2 or sys.argv[1] not in CMDS:
-        refuse("usage: apk-tool.py digest|same|signer|verify|control|attach-signature|cat|members|binary-check|inputs-manifest ...")
+        refuse("usage: apk-tool.py digest|signer|verify|control|attach-signature|cat|members|inputs-manifest ...")
     fn, n = CMDS[sys.argv[1]]
     args = sys.argv[2:]
     if n is not None and len(args) != n:

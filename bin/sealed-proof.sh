@@ -249,7 +249,7 @@ if FSCACHE_REVISION=0000000000000000000000000000000000000000 "$BASHBIN" bin/asse
   --melange-repo "$melrepo" --keyring-dir "$keydir" --out "$tmp/neg-image" >"$tmp/neg2.log" 2>&1; then
   die "the image assembly still succeeded with an archived package deleted: not sealed to the archive (package)"
 fi
-package_reason=$(grep -E '^(assemble-image|apko-lock)\.sh: ' "$tmp/neg2.log" | grep -F -- "$(basename "$victim")" | tail -n 1 || true)
+package_reason=$(grep -E '^(assemble-image\.sh|apko-lock-check\.py): ' "$tmp/neg2.log" | grep -F -- "$(basename "$victim")" | tail -n 1 || true)
 if [ -z "$package_reason" ]; then
   tail -3 "$tmp/neg2.log" >&2
   m="the image assembly failed with a package deleted, but its message does not name $(basename "$victim")"

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The lock-file checks bin/apko-lock.sh runs for the image build (compare, arch-check, verify-archive, evidence).
+"""The lock-file checks of the image build (compare, arch-check, verify-archive).
 
 The image is built from a base lock plus our own apks. These checks make that lock, and the archive it is checked
 against, prove it: a package changed, added, dropped or tampered with is refused before apko builds anything.
@@ -9,14 +9,13 @@ import hashlib
 import io
 import json
 import os
-import shutil
 import string
 import subprocess
 import sys
 import tarfile
 import zlib
 
-LOCKER = "apko-lock.sh"   # the name every refusal carries (the tests and the proofs read it)
+LOCKER = "apko-lock-check.py"   # the name every refusal carries (the tests and the proofs read it)
 ARCH_ERR = 2
 KINDS = {"sha1": hashlib.sha1, "sha256": hashlib.sha256}   # the checksum kinds a lock section may use
 ALNUM = set(string.ascii_letters + string.digits)
@@ -256,36 +255,10 @@ def verify_archive(argv):
             die("%s/%s/APKINDEX.tar.gz is empty; assembly needs the package index" % (r, a))
 
 
-def evidence(argv):
-    o = opts(argv, ("--lock", "--archive", "--out"))
-    if not all(k in o for k in ("--lock", "--archive", "--out")):
-        die("usage: evidence --lock L --archive DIR --out DIR", 2)
-    _, pk = load(o["--lock"])
-    if not os.path.isdir(o["--archive"]):
-        die("the archive %s is not a directory" % o["--archive"])
-    for e in pk:   # evidence of a release must describe an archive that holds everything the lock needs
-        rel = "%s/%s-%s.apk" % (e["architecture"], e["name"], e["version"])
-        if not os.path.isfile(os.path.join(o["--archive"], rel)):
-            die("%s is in the lock but not in the archive" % rel)
-    os.makedirs(o["--out"], exist_ok=True)
-    shutil.copyfile(o["--lock"], os.path.join(o["--out"], os.path.basename(o["--lock"])))
-    rows = []
-    for root, _, files in os.walk(o["--archive"]):
-        for f in files:
-            p = os.path.join(root, f)
-            rel = os.path.relpath(p, o["--archive"]).replace(os.sep, "/")
-            rows.append((rel, hashlib.sha256(open(p, "rb").read()).hexdigest()))
-    if not rows:
-        die("the archive %s is empty" % o["--archive"])
-    with open(os.path.join(o["--out"], "archive-checksums.txt"), "w") as f:
-        for p, h in sorted(rows, key=lambda r: r[0].encode()):
-            f.write("%s  %s\n" % (h, p))
-
-
 def main(argv):
-    cmds = {"compare": compare, "arch-check": arch_check, "verify-archive": verify_archive, "evidence": evidence}
+    cmds = {"compare": compare, "arch-check": arch_check, "verify-archive": verify_archive}
     if len(argv) < 1 or argv[0] not in cmds:
-        die("usage: " + LOCKER + " compare|arch-check|verify-archive|evidence ...", 2)
+        die("usage: " + LOCKER + " compare|arch-check|verify-archive ...", 2)
     try:
         cmds[argv[0]](argv[1:])
     except (KeyError, TypeError, AttributeError) as exc:

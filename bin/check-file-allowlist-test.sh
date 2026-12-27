@@ -358,8 +358,9 @@ runeach fail "queue gate: the merge queue judge script is no longer admitted, no
   ".github/agent/bin/x/queue-gate-judge.sh" "bin/queue-gate-judge.sh" ".github/agent/queue-gate-judge.sh" \
   ".github/agent/bin/queue-gate-judge-test.sh"
 runeach fail "v030: the removed recipe comparer is no longer admitted" "bin/compare-recipes.py"
+runeach fail "v030: the removed apko lock wrapper is no longer admitted" "bin/apko-lock.sh"
 passfam "v030: the token wrapper of the release steps" "bin/with-aws-token.sh"
-passfam "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.sh" "bin/apko-lock.sh" \
+passfam "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.sh" "bin/apk-common.sh" \
     "bin/install-build-tools.sh" "bin/release-sign-apks.sh" "bin/sealed-proof.sh" "bin/lock-proof.sh" \
     ".github/scripts/refresh.sh" ".github/scripts/create-hotfix.sh"
 passfam "v030: the build-chain Python tools" "bin/apk-tool.py" "bin/gen-recipes.py" \

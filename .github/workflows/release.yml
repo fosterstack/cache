@@ -31,6 +31,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          command -v skopeo
           skopeo login ghcr.io -u "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
           bash bin/release-tag-verify.sh "$GITHUB_REF_NAME"
           echo "commit=$(jq -r .commit candidate.json)" >> "$GITHUB_OUTPUT"
@@ -63,7 +64,9 @@ jobs:
       - name: install melange (pinned by checksum)
         run: bash bin/install-build-tools.sh melange
       - name: pull the archive by its committed digest
-        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
+        run: |
+          command -v skopeo
+          bash bin/archive-pull.sh --pointer build/archive.json --out archive
       - name: unpack the host tools from the archive (bubblewrap for melange's runner)
         run: >-
           python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock
@@ -107,7 +110,9 @@ jobs:
       - name: install apko (pinned by checksum)
         run: bash bin/install-build-tools.sh apko
       - name: pull the archive by its committed digest
-        run: bash bin/archive-pull.sh --pointer build/archive.json --out archive
+        run: |
+          command -v skopeo
+          bash bin/archive-pull.sh --pointer build/archive.json --out archive
       - name: unpack the host tools from the archive (bubblewrap for melange's runner)
         run: >-
           python3 -I bin/install-host-bwrap.py --archive archive --lock build/locks/host-tools.lock
@@ -216,6 +221,8 @@ jobs:
         with:
           name: images
           path: images
+      - name: skopeo is on the runner image
+        run: command -v skopeo
       # ubuntu-24.04 image 20261129.29.1, published list read 2026-12-12: Skopeo 1.13.3, no crane.
       # skopeo 1.13.3 drops artifactType from the index's entries, so only crane pushes it unchanged.
       - name: the release images are the candidate, and are in the candidate registry by their digest

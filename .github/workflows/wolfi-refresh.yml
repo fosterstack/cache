@@ -36,7 +36,9 @@ jobs:
           cache: false
 
       - name: install apko
-        run: bash bin/install-build-tools.sh apko
+        run: |
+          command -v skopeo
+          bash bin/install-build-tools.sh apko
 
       - name: log in to ghcr.io
         env:
