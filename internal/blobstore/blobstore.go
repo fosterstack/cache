@@ -12,7 +12,6 @@ package blobstore
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -67,31 +66,27 @@ const (
 )
 
 // Test seams: each is the plain call it names, replaced by tests to reach error
-// paths a real filesystem cannot produce (crypto/rand.Read never fails; fsync,
-// close, fstat and readdir have no portable fault injection).
+// paths a real filesystem cannot produce (fsync, close and fstat have no
+// portable fault injection).
 var (
-	randRead  = rand.Read
-	fileSync  = (*os.File).Sync
-	fileClose = (*os.File).Close
-	fileStat  = (*os.File).Stat
-	dirClose  = (*os.File).Close
-	// rootOpen opens a regular file for reading without blocking: if something
-	// replaced the checked file with a FIFO in between, the open returns at
-	// once and the same-file check refuses it.
+	fileSync   = (*os.File).Sync
+	fileClose  = (*os.File).Close
+	fileStat   = (*os.File).Stat
+	probeLstat = (*os.Root).Lstat
+	// rootOpen does not block: a FIFO put at the path after the check opens at
+	// once and is refused.
 	rootOpen = func(r *os.Root, name string) (*os.File, error) {
 		return r.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	}
-	readDirAll = func(f *os.File) ([]os.DirEntry, error) { return f.ReadDir(-1) }
-	// On some platforms (e.g. darwin's getattrlistbulk-backed ReadDir) the
-	// entries above carry their stat info eagerly, so DirEntry.Info cannot
-	// fail even for a file deleted mid-walk.
-	dirEntryInfo = os.DirEntry.Info
+	// On some platforms (e.g. darwin's getattrlistbulk-backed ReadDir) directory
+	// entries carry their stat info eagerly, so DirEntry.Info cannot fail even
+	// for a file deleted mid-walk.
+	dirEntryInfo = fs.DirEntry.Info
 )
 
-// Store is a content-addressed blob store rooted at a directory on disk.
+// Store is a blob store rooted at a directory on disk.
 type Store struct {
-	root   *os.Root
-	rootAt string // for diagnostics only; never used to build paths directly
+	root *os.Root
 	// dirMu orders a Put's directory creation and rename (read side) against
 	// Delete's removal of the directories it emptied (write side), so a Put
 	// never renames into a directory removed after it was made.
@@ -107,7 +102,30 @@ func New(dir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("blobstore: open root: %w", err)
 	}
-	return &Store{root: root, rootAt: dir}, nil
+	if err := prepare(root); err != nil {
+		_ = root.Close()
+		return nil, err
+	}
+	return &Store{root: root}, nil
+}
+
+func prepare(root *os.Root) error {
+	if err := root.MkdirAll(tempDirName, dirPerm); err != nil {
+		return fmt.Errorf("blobstore: create temp dir: %w", err)
+	}
+	lower, lowerErr := root.Lstat(tempDirName)
+	upper, upperErr := probeLstat(root, strings.ToUpper(tempDirName))
+	if absent(upperErr) {
+		return nil
+	}
+	if err := errors.Join(lowerErr, upperErr); err != nil {
+		return fmt.Errorf("blobstore: check letter case: %w", err)
+	}
+	if os.SameFile(lower, upper) {
+		return errors.New("blobstore: the data directory's filesystem does not distinguish upper and lower case; " +
+			"use one that does")
+	}
+	return nil
 }
 
 // Close releases the store's root directory handle.
@@ -115,9 +133,6 @@ func (s *Store) Close() error { return s.root.Close() }
 
 // ValidateKey reports whether key is safe to use as a store path.
 func ValidateKey(key string) error {
-	if key == "" {
-		return ErrInvalidKey
-	}
 	segments := strings.Split(key, "/")
 	if len(segments) > maxSegments {
 		return ErrInvalidKey
@@ -139,17 +154,12 @@ func relPath(key string) (string, error) {
 	if err := ValidateKey(key); err != nil {
 		return "", err
 	}
-	segments := strings.Split(key, "/")
-	leaf := segments[len(segments)-1]
-	shard := leaf
-	if len(shard) > 2 {
-		shard = shard[:2]
-	}
+	leaf := path.Base(key)
+	shard := leaf[:min(2, len(leaf))]
 	if shard == ".." {
 		shard = dotLeafShard
 	}
-	parts := append(append([]string{}, segments[:len(segments)-1]...), shard, leaf)
-	return path.Join(parts...), nil
+	return path.Join(path.Dir(key), shard, leaf), nil
 }
 
 // Put stores the bytes read from r under key, atomically: write to a randomly
@@ -164,15 +174,7 @@ func (s *Store) Put(key string, r io.Reader) (int64, error) {
 	}
 	dir := path.Dir(dest)
 
-	if err := s.root.MkdirAll(tempDirName, dirPerm); err != nil {
-		return 0, fmt.Errorf("blobstore: create temp dir: %w", err)
-	}
-
-	tmpName, err := randomTempName()
-	if err != nil {
-		return 0, fmt.Errorf("blobstore: generate temp name: %w", err)
-	}
-	tmpRel := path.Join(tempDirName, tmpName)
+	tmpRel := path.Join(tempDirName, ".tmp-"+rand.Text())
 
 	tmp, err := s.root.OpenFile(tmpRel, os.O_CREATE|os.O_EXCL|os.O_WRONLY, filePerm)
 	if err != nil {
@@ -242,8 +244,7 @@ func (s *Store) Get(key string) (io.ReadCloser, int64, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	before, err := s.regularFile(rel, "open")
-	if err != nil {
+	if _, err := s.regularFile(rel, "open"); err != nil {
 		return nil, 0, err
 	}
 	f, err := rootOpen(s.root, rel)
@@ -258,9 +259,7 @@ func (s *Store) Get(key string) (io.ReadCloser, int64, error) {
 		_ = f.Close()
 		return nil, 0, fmt.Errorf("blobstore: stat: %w", err)
 	}
-	// The path was checked before it was opened: what was opened must be
-	// that same regular file, not something swapped in between.
-	if !info.Mode().IsRegular() || !os.SameFile(before, info) {
+	if !info.Mode().IsRegular() {
 		_ = f.Close()
 		return nil, 0, ErrNotFound
 	}
@@ -289,7 +288,7 @@ func (s *Store) Delete(key string) error {
 	if err != nil {
 		return err
 	}
-	if err := s.root.Remove(rel); err != nil && !os.IsNotExist(err) {
+	if err := s.root.Remove(rel); err != nil && !absent(err) {
 		return fmt.Errorf("blobstore: remove: %w", err)
 	}
 	s.removeEmptyDirs(path.Dir(rel))
@@ -313,102 +312,52 @@ func (s *Store) removeEmptyDirs(dir string) {
 	}
 }
 
-// Root returns the store's root directory path (for diagnostics/tests).
-func (s *Store) Root() string { return s.rootAt }
-
-func randomTempName() (string, error) {
-	var buf [16]byte
-	if _, err := randRead(buf[:]); err != nil {
-		return "", err
-	}
-	return ".tmp-" + hex.EncodeToString(buf[:]), nil
-}
-
-// Walk calls fn for every stored blob with its reconstructed key and
-// on-disk size, and reports (without visiting) stale temporary files left
-// by interrupted writes. It exists for startup reconciliation: blobs are
-// truth, the metadata index is rebuildable, and this is how the truth is
-// enumerated. The on-disk layout is <parent dirs>/<shard>/<leaf>, so a
-// key is the file's path with the shard directory (the leaf's first two
-// characters, or dotLeafShard) removed; a file is a blob only when it is
-// the very file that key's path opens. That is usually the file at exactly
-// the key's path; on a case-insensitive filesystem a shard directory keeps
-// the case of the key that created it, so a blob can lie at a path that
-// differs from its key's path only in case.
-//
-// Stale temporary files are the files in tempDirName and the ".tmp-"
-// files directly at the top of the store; no key's path lies at either
-// place (every key's path has at least two parts). Nothing in a shard
-// directory is ever reported, so a key whose leaf starts with ".tmp-" is
-// a blob like any other (REQ-PROTO-003-AC4), and files earlier versions
-// left next to blobs are left alone.
+// Walk calls fn for every stored blob with its key and on-disk size, and
+// returns (without visiting) the temporary files left by interrupted writes,
+// for startup reconciliation. A file that is not a blob is left alone, files
+// that earlier versions left next to blobs among them.
 func (s *Store) Walk(fn func(key string, size int64) error) (staleTemp []string, err error) {
-	var walk func(rel string) error
-	walk = func(rel string) error {
-		entries, err := s.readDir(rel)
-		if err != nil {
+	err = fs.WalkDir(s.root.FS(), ".", func(rel string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return fmt.Errorf("blobstore: walk %q: %w", rel, err)
+		case entry.IsDir():
+			return nil
+		case isStaleTemp(rel, entry):
+			staleTemp = append(staleTemp, rel)
+			return nil
+		}
+		key, size, ok, err := s.blobAt(rel, entry)
+		if err != nil || !ok {
 			return err
 		}
-		top := rel == "."
-		for _, e := range entries {
-			child := path.Join(rel, e.Name())
-			if top && e.Name() == tempDirName && e.IsDir() {
-				temps, err := s.readDir(child)
-				if err != nil {
-					return err
-				}
-				for _, te := range temps {
-					if !te.IsDir() {
-						staleTemp = append(staleTemp, path.Join(child, te.Name()))
-					}
-				}
-				continue
-			}
-			if e.IsDir() {
-				if err := walk(child); err != nil {
-					return err
-				}
-				continue
-			}
-			if !e.Type().IsRegular() {
-				continue // a symbolic link, FIFO or the like is never a blob (REQ-PROTO-003-AC5)
-			}
-			if top {
-				// A file at the root is not a blob this store wrote; a
-				// .tmp- one is a leftover temporary file.
-				if strings.HasPrefix(e.Name(), ".tmp-") {
-					staleTemp = append(staleTemp, child)
-				}
-				continue
-			}
-			info, err := dirEntryInfo(e)
-			if err != nil {
-				return fmt.Errorf("blobstore: walk stat %q: %w", child, err)
-			}
-			if !info.Mode().IsRegular() {
-				continue // swapped for a link or the like since the listing
-			}
-			// Invert relPath: drop the shard directory (parent of the leaf).
-			parts := strings.Split(child, "/")
-			keyParts := append(append([]string{}, parts[:len(parts)-2]...), parts[len(parts)-1])
-			key := path.Join(keyParts...)
-			want, err := relPath(key)
-			if err != nil {
-				continue // not a shape this store produces; leave it alone
-			}
-			if want != child && !s.opensFile(want, info) {
-				continue // not the file its key's path opens; leave it alone
-			}
-			if err := fn(key, info.Size()); err != nil {
-				return err
-			}
-		}
-		return nil
+		return fn(key, size)
+	})
+	return staleTemp, err
+}
+
+func isStaleTemp(rel string, entry fs.DirEntry) bool {
+	if path.Dir(rel) == tempDirName {
+		return true
 	}
-	if err := walk("."); err != nil {
-		return staleTemp, err
+	return path.Dir(rel) == "." && entry.Type().IsRegular() && strings.HasPrefix(rel, ".tmp-")
+}
+
+func (s *Store) blobAt(rel string, entry fs.DirEntry) (key string, size int64, ok bool, err error) {
+	if path.Dir(rel) == "." || !entry.Type().IsRegular() {
+		return "", 0, false, nil
 	}
-	return staleTemp, nil
+	info, err := dirEntryInfo(entry)
+	if err != nil {
+		return "", 0, false, fmt.Errorf("blobstore: walk stat %q: %w", rel, err)
+	}
+	key = path.Join(path.Dir(path.Dir(rel)), path.Base(rel))
+	want, err := relPath(key)
+	if err != nil {
+		return "", 0, false, nil
+	}
+	ok = info.Mode().IsRegular() && (want == rel || s.opensFile(want, info))
+	return key, info.Size(), ok, nil
 }
 
 // opensFile reports whether rel is the regular file described by info: the
@@ -416,23 +365,6 @@ func (s *Store) Walk(fn func(key string, size int64) error) (staleTemp []string,
 func (s *Store) opensFile(rel string, info fs.FileInfo) bool {
 	target, err := s.regularFile(rel, "stat")
 	return err == nil && os.SameFile(target, info)
-}
-
-// readDir lists the directory rel inside the store root.
-func (s *Store) readDir(rel string) ([]os.DirEntry, error) {
-	f, err := s.root.Open(path.Join(".", rel))
-	if err != nil {
-		return nil, fmt.Errorf("blobstore: walk open %q: %w", rel, err)
-	}
-	entries, err := readDirAll(f)
-	closeErr := dirClose(f)
-	if err != nil {
-		return nil, fmt.Errorf("blobstore: walk read %q: %w", rel, err)
-	}
-	if closeErr != nil {
-		return nil, closeErr
-	}
-	return entries, nil
 }
 
 // RemoveStaleTemp deletes a stale temporary file found by Walk.

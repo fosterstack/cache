@@ -36,8 +36,7 @@ func wantNotFound(t *testing.T, s *Store, key string) {
 
 // Key "ab" lives at ab/ab; storing "ab/ab" makes that path a directory.
 func TestDirectoryAtAKeysPathIsNotFound(t *testing.T) {
-	s, _ := New(t.TempDir())
-	defer func() { _ = s.Close() }()
+	s := newTestStore(t)
 	put(t, s, "ab/ab", "inner")
 	wantNotFound(t, s, "ab")
 	if k := walkKeys(t, s); len(k) != 1 || !has(k, "ab/ab") {
@@ -48,8 +47,7 @@ func TestDirectoryAtAKeysPathIsNotFound(t *testing.T) {
 // The same collision in the other order: a stored blob stays served, and the
 // second key cannot be stored (the known residual); nothing is crossed.
 func TestBlobSurvivesACollidingKey(t *testing.T) {
-	s, _ := New(t.TempDir())
-	defer func() { _ = s.Close() }()
+	s := newTestStore(t)
 	put(t, s, "ab", "first")
 	if _, err := s.Put("ab/ab", strings.NewReader("second")); err == nil {
 		t.Fatal("Put ab/ab beside the blob ab succeeded")
@@ -61,9 +59,8 @@ func TestBlobSurvivesACollidingKey(t *testing.T) {
 }
 
 func TestSymlinkAtAKeysPathIsNotFound(t *testing.T) {
-	dir := t.TempDir()
-	s, _ := New(dir)
-	defer func() { _ = s.Close() }()
+	s := newTestStore(t)
+	dir := s.root.Name()
 	put(t, s, "realkey", "real")
 	if err := os.MkdirAll(filepath.Join(dir, "li"), 0o750); err != nil {
 		t.Fatal(err)
@@ -77,11 +74,9 @@ func TestSymlinkAtAKeysPathIsNotFound(t *testing.T) {
 	}
 }
 
-// The path is checked, then opened: whatever happens in between must not
-// turn into a served blob or a crash.
+// The path is checked, then opened: a blob that vanishes in between is not found.
 func TestGetWhenTheBlobVanishesBeforeItIsOpened(t *testing.T) {
-	s, _ := New(t.TempDir())
-	defer func() { _ = s.Close() }()
+	s := newTestStore(t)
 	put(t, s, "abc", "payload")
 	setSeam(t, &rootOpen, func(r *os.Root, name string) (*os.File, error) {
 		_ = r.Remove(name)
@@ -92,15 +87,10 @@ func TestGetWhenTheBlobVanishesBeforeItIsOpened(t *testing.T) {
 	}
 }
 
-func TestGetWhenTheOpenedFileIsNotTheCheckedOne(t *testing.T) {
-	dir := t.TempDir()
-	s, _ := New(dir)
-	defer func() { _ = s.Close() }()
+func TestGetWhenTheOpenedFileIsNotRegular(t *testing.T) {
+	s := newTestStore(t)
 	put(t, s, "abc", "payload")
-	put(t, s, "other", "something else")
-	setSeam(t, &fileStat, func(*os.File) (os.FileInfo, error) {
-		return os.Stat(filepath.Join(dir, "ot", "other"))
-	})
+	setSeam(t, &fileStat, func(*os.File) (os.FileInfo, error) { return os.Stat(s.root.Name()) })
 	if rc, _, err := s.Get("abc"); !errors.Is(err, ErrNotFound) {
 		if rc != nil {
 			_ = rc.Close()
@@ -109,11 +99,37 @@ func TestGetWhenTheOpenedFileIsNotTheCheckedOne(t *testing.T) {
 	}
 }
 
+func TestGetDuringAnOverwriteServesACompleteBlob(t *testing.T) {
+	t.Run("overwritten before the open", func(t *testing.T) {
+		s := newTestStore(t)
+		put(t, s, "abc", "first")
+		production := rootOpen
+		setSeam(t, &rootOpen, func(r *os.Root, name string) (*os.File, error) {
+			put(t, s, "abc", "second-longer")
+			return production(r, name)
+		})
+		if got := readAll(t, s, "abc"); got != "second-longer" {
+			t.Errorf("Get = %q, want second-longer", got)
+		}
+	})
+	t.Run("overwritten after the open", func(t *testing.T) {
+		s := newTestStore(t)
+		put(t, s, "abc", "first")
+		production := fileStat
+		setSeam(t, &fileStat, func(f *os.File) (os.FileInfo, error) {
+			put(t, s, "abc", "second-longer")
+			return production(f)
+		})
+		if got := readAll(t, s, "abc"); got != "first" {
+			t.Errorf("Get = %q, want first", got)
+		}
+	})
+}
+
 func TestGetSurfacesAnOpenFailureOfARegularFile(t *testing.T) {
 	skipIfRoot(t)
-	dir := t.TempDir()
-	s, _ := New(dir)
-	defer func() { _ = s.Close() }()
+	s := newTestStore(t)
+	dir := s.root.Name()
 	put(t, s, "abc", "payload")
 	blob := filepath.Join(dir, "ab", "abc")
 	if err := os.Chmod(blob, 0); err != nil {
@@ -129,12 +145,8 @@ func TestGetSurfacesAnOpenFailureOfARegularFile(t *testing.T) {
 // key by following that link to another regular file: Get answers 404 for
 // it, so the walk may not report it (the walk reports what Get would serve).
 func TestWalkSkipsAKeyWhosePathIsASymlink(t *testing.T) {
-	dir := t.TempDir()
-	s, err := New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
+	s := newTestStore(t)
+	dir := s.root.Name()
 	if err := os.MkdirAll(filepath.Join(dir, "xy"), 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -156,12 +168,8 @@ func TestWalkSkipsAKeyWhosePathIsASymlink(t *testing.T) {
 // The listing said "regular file"; by the time the walk asks for the entry's
 // description it may be something else: it is not reported.
 func TestWalkSkipsAnEntryThatStoppedBeingRegularAfterTheListing(t *testing.T) {
-	dir := t.TempDir()
-	s, err := New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
+	s := newTestStore(t)
+	dir := s.root.Name()
 	put(t, s, "abc", "payload")
 	setSeam(t, &dirEntryInfo, func(os.DirEntry) (os.FileInfo, error) { return os.Stat(dir) })
 	if k := walkKeys(t, s); has(k, "abc") {

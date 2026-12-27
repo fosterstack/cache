@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"math"
 	"slices"
 	"strings"
 	"sync"
@@ -43,7 +42,7 @@ type metaStore interface {
 	Lookup(key string) (metadata.Entry, bool, error)
 	Delete(key string) error
 	TotalSize() (int64, error)
-	LeastRecentlyUsed(n int) ([]metadata.Entry, error)
+	LeastRecentlyUsed() ([]metadata.Entry, error)
 	Count() (int, error)
 	All() ([]metadata.Entry, error)
 	Close() error
@@ -353,7 +352,7 @@ func (c *Cache) evictToFit(keep string) {
 	for total > c.maxBytes {
 		// One load and sort of the index serves every batch below; loading
 		// per batch repeats a full scan once per 64 entries.
-		candidates, err := c.meta.LeastRecentlyUsed(math.MaxInt)
+		candidates, err := c.meta.LeastRecentlyUsed()
 		if err != nil {
 			c.log.Error("cache: eviction: LRU lookup failed", "error", err)
 			return

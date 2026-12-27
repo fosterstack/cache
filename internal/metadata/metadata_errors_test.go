@@ -12,11 +12,7 @@ import (
 	"go.etcd.io/bbolt"
 )
 
-// putRaw writes raw bytes directly into the entries bucket, bypassing encode,
-// to simulate an on-disk corrupt record.
-// putRaw injects raw bytes under a fixed key so decode-path tests can
-// surface a malformed record. The key is constant on purpose - callers
-// only need one corrupt entry present.
+// putRaw writes raw bytes under the fixed key "bad", bypassing encode.
 func putRaw(t *testing.T, s *Store, val []byte) {
 	t.Helper()
 	const key = "bad"
@@ -29,7 +25,7 @@ func putRaw(t *testing.T, s *Store, val []byte) {
 }
 
 // corruptRecord returns a full-width record whose size field exceeds
-// math.MaxInt64, which decode and decodeSize must reject.
+// math.MaxInt64, which decode must reject.
 func corruptRecord() []byte {
 	buf := make([]byte, 16)
 	binary.BigEndian.PutUint64(buf[0:8], math.MaxUint64)
@@ -94,12 +90,6 @@ func TestEncodeRejectsNegativeSize(t *testing.T) {
 	}
 }
 
-func TestEncodeRejectsPreEpochTimestamp(t *testing.T) {
-	if _, err := encode(1, time.Unix(0, -1)); err == nil {
-		t.Fatal("encode with pre-epoch timestamp: want error, got nil")
-	}
-}
-
 func TestEncodeDecodeRoundTrip(t *testing.T) {
 	when := time.Unix(0, 1_700_000_000_123_456_789)
 	buf, err := encode(42, when)
@@ -124,18 +114,18 @@ func TestDecodeRejectsOutOfRangeSize(t *testing.T) {
 	}
 }
 
-func TestDecodeRejectsOutOfRangeTimestamp(t *testing.T) {
-	buf := make([]byte, 16)
-	binary.BigEndian.PutUint64(buf[0:8], 1)
-	binary.BigEndian.PutUint64(buf[8:16], math.MaxUint64)
-	if _, err := decode("k", buf); err == nil {
-		t.Fatal("decode with out-of-range timestamp: want error, got nil")
+func TestRoundTripKeepsATimeBefore1970(t *testing.T) {
+	when := time.Unix(0, -1)
+	buf, err := encode(1, when)
+	if err != nil {
+		t.Fatalf("encode: %v", err)
 	}
-}
-
-func TestDecodeSizeRejectsOutOfRangeSize(t *testing.T) {
-	if _, err := decodeSize(corruptRecord()); err == nil {
-		t.Fatal("decodeSize with out-of-range size: want error, got nil")
+	e, err := decode("k", buf)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if !e.LastAccess.Equal(when) {
+		t.Fatalf("lastAccess = %v, want %v", e.LastAccess, when)
 	}
 }
 
@@ -161,21 +151,6 @@ func TestTouchSurfacesCorruptRecord(t *testing.T) {
 	}
 }
 
-func TestTouchSurfacesEncodeFailure(t *testing.T) {
-	s := newTestStore(t)
-	mustRecord(t, s, "a", 1)
-
-	// A clock that predates the Unix epoch makes encode reject the new
-	// timestamp inside Touch.
-	orig := now
-	now = func() time.Time { return time.Unix(0, -1) }
-	t.Cleanup(func() { now = orig })
-
-	if err := s.Touch("a"); err == nil {
-		t.Fatal("Touch with pre-epoch clock: want error, got nil")
-	}
-}
-
 func TestTotalSizeEmpty(t *testing.T) {
 	s := newTestStore(t)
 	total, err := s.TotalSize()
@@ -198,7 +173,7 @@ func TestTotalSizeSurfacesCorruptRecord(t *testing.T) {
 
 func TestLeastRecentlyUsedEmpty(t *testing.T) {
 	s := newTestStore(t)
-	lru, err := s.LeastRecentlyUsed(5)
+	lru, err := s.LeastRecentlyUsed()
 	if err != nil {
 		t.Fatalf("LeastRecentlyUsed: %v", err)
 	}
@@ -211,7 +186,7 @@ func TestLeastRecentlyUsedSurfacesCorruptRecord(t *testing.T) {
 	s := newTestStore(t)
 	mustRecord(t, s, "good", 10)
 	putRaw(t, s, corruptRecord())
-	if _, err := s.LeastRecentlyUsed(5); err == nil {
+	if _, err := s.LeastRecentlyUsed(); err == nil {
 		t.Fatal("LeastRecentlyUsed with corrupt record: want error, got nil")
 	}
 }
@@ -256,7 +231,7 @@ func TestAllSurfacesCorruptRecord(t *testing.T) {
 	}
 }
 
-// REQ-STORE-001-AC2: Lookup reads one record, so eviction can revalidate the entry it selected after taking the key's lock.
+// REQ-STORE-001-AC2: Lookup reads one record, so eviction can revalidate its selection under the key's lock.
 func TestLookupFoundMissingAndCorrupt(t *testing.T) {
 	s := newTestStore(t)
 	if err := s.Record("k", 42); err != nil {

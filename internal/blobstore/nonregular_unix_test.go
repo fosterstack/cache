@@ -14,9 +14,8 @@ import (
 // A FIFO at a key's path would block an open; Get and Stat must answer not
 // found without opening it, and the walk must not report it.
 func TestFifoAtAKeysPathIsNotFoundAndDoesNotBlock(t *testing.T) {
-	dir := t.TempDir()
-	s, _ := New(dir)
-	defer func() { _ = s.Close() }()
+	s := newTestStore(t)
+	dir := s.root.Name()
 	put(t, s, "realkey", "real")
 	if err := os.MkdirAll(filepath.Join(dir, "pi"), 0o750); err != nil {
 		t.Fatal(err)
@@ -24,37 +23,51 @@ func TestFifoAtAKeysPathIsNotFoundAndDoesNotBlock(t *testing.T) {
 	if err := syscall.Mkfifo(filepath.Join(dir, "pi", "pipekey"), 0o600); err != nil {
 		t.Skipf("no fifos here: %v", err)
 	}
-	done := make(chan struct{})
+	type answers struct {
+		getErr, statErr, walkErr error
+		walked                   map[string]int64
+	}
+	done := make(chan answers, 1)
 	go func() {
-		defer close(done)
-		wantNotFound(t, s, "pipekey")
-		if k := walkKeys(t, s); has(k, "pipekey") || !has(k, "realkey") {
-			t.Errorf("Walk keys = %v, want realkey and not pipekey", k)
+		got := answers{walked: map[string]int64{}}
+		rc, _, err := s.Get("pipekey")
+		if rc != nil {
+			_ = rc.Close()
 		}
+		got.getErr = err
+		_, got.statErr = s.Stat("pipekey")
+		_, got.walkErr = s.Walk(func(key string, size int64) error {
+			got.walked[key] = size
+			return nil
+		})
+		done <- got
 	}()
 	select {
-	case <-done:
+	case got := <-done:
+		if !errors.Is(got.getErr, ErrNotFound) || !errors.Is(got.statErr, ErrNotFound) {
+			t.Errorf("Get err = %v, Stat err = %v, want ErrNotFound", got.getErr, got.statErr)
+		}
+		if got.walkErr != nil {
+			t.Errorf("Walk: %v", got.walkErr)
+		}
+		if has(got.walked, "pipekey") || !has(got.walked, "realkey") {
+			t.Errorf("Walk keys = %v, want realkey and not pipekey", got.walked)
+		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("Get/Stat/Walk blocked on a FIFO at a key's path")
 	}
 }
 
 // Between the check and the open, something may replace the regular file
-// with a FIFO: the open must not block on it (and the same-file check then
-// refuses it).
+// with a FIFO: the open must not block on it, and it is not served.
 func TestGetDoesNotBlockWhenAFifoReplacesTheBlobBeforeTheOpen(t *testing.T) {
-	s, err := New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = s.Close() }()
+	s := newTestStore(t)
 	put(t, s, "abc", "payload")
 	production := rootOpen
+	var fifoErr error
 	setSeam(t, &rootOpen, func(r *os.Root, name string) (*os.File, error) {
 		_ = r.Remove(name)
-		if err := syscall.Mkfifo(filepath.Join(s.Root(), name), 0o600); err != nil {
-			t.Skipf("no fifos here: %v", err)
-		}
+		fifoErr = syscall.Mkfifo(filepath.Join(s.root.Name(), name), 0o600)
 		return production(r, name)
 	})
 	done := make(chan error, 1)
@@ -67,6 +80,9 @@ func TestGetDoesNotBlockWhenAFifoReplacesTheBlobBeforeTheOpen(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
+		if fifoErr != nil {
+			t.Skipf("no fifos here: %v", fifoErr)
+		}
 		if !errors.Is(err, ErrNotFound) {
 			t.Errorf("Get: err = %v, want ErrNotFound", err)
 		}

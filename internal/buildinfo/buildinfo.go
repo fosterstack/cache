@@ -2,9 +2,8 @@
 // commit it was built from, and whether it links Go's FIPS 140-3 validated
 // cryptographic module.
 //
-// Everything is read from the runtime (debug.ReadBuildInfo), not injected
-// with -X at link time: a link-time value for a variable that does not exist
-// is silently dropped and reads as always empty.
+// It reads debug.ReadBuildInfo, not link-time -X values, which are dropped
+// silently when the variable does not exist.
 package buildinfo
 
 import (
@@ -33,14 +32,13 @@ type Info struct {
 	FIPSModule string
 }
 
-// readBuildInfo is a seam for tests: under `go test` debug.ReadBuildInfo
-// always succeeds with a populated Main, so the failure paths need it replaced.
-var readBuildInfo = debug.ReadBuildInfo
-
 // Read returns the running binary's build information.
 func Read() Info {
+	return fromBuildInfo(debug.ReadBuildInfo())
+}
+
+func fromBuildInfo(bi *debug.BuildInfo, ok bool) Info {
 	info := Info{Version: "unknown", FIPS140: fips140.Enabled()}
-	bi, ok := readBuildInfo()
 	if !ok {
 		return info
 	}

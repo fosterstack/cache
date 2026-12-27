@@ -1,12 +1,8 @@
 package blobstore
 
 // Error-path tests. Wherever possible these construct the real filesystem
-// failure (files where directories are expected, permission-stripped
-// directories, pre-created temp files, malformed shard layouts). The four
-// paths that cannot be reached through a healthy local filesystem
-// (rand.Read, fsync, close-after-fsync, fstat-of-open-file, and
-// readdir/close of an open directory) are exercised through the test
-// seams declared in blobstore.go.
+// failure; fsync, close and fstat of an open file are reached through the
+// test seams declared in blobstore.go.
 
 import (
 	"errors"
@@ -17,10 +13,6 @@ import (
 	"strings"
 	"testing"
 )
-
-// zeroTempName is what randomTempName returns when randRead is overridden
-// to fill the buffer with zeros.
-const zeroTempName = ".tmp-00000000000000000000000000000000"
 
 func skipIfRoot(t *testing.T) {
 	t.Helper()
@@ -90,7 +82,7 @@ func TestValidateKeyRejectsDisallowedCharacters(t *testing.T) {
 func TestPutFailsWhenShardDirIsAFile(t *testing.T) {
 	s := newTestStore(t)
 	// Key "abc" shards to directory "ab"; occupy that name with a file.
-	if err := os.WriteFile(filepath.Join(s.Root(), "ab"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.root.Name(), "ab"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	_, err := s.Put("abc", strings.NewReader("payload"))
@@ -99,56 +91,35 @@ func TestPutFailsWhenShardDirIsAFile(t *testing.T) {
 	}
 }
 
-func TestPutFailsWhenRandomSourceFails(t *testing.T) {
+func TestPutFailsWhenTheTempFileCannotBeCreated(t *testing.T) {
+	skipIfRoot(t)
 	s := newTestStore(t)
-	setSeam(t, &randRead, func([]byte) (int, error) {
-		return 0, errors.New("entropy exhausted")
-	})
-	_, err := s.Put("abc", strings.NewReader("payload"))
-	if err == nil || !strings.Contains(err.Error(), "generate temp name") {
-		t.Fatalf("Put with failing rand: err = %v, want generate temp name failure", err)
-	}
-	if _, statErr := s.Stat("abc"); !errors.Is(statErr, ErrNotFound) {
-		t.Fatalf("blob must not exist after failed Put, Stat err = %v", statErr)
-	}
-}
-
-func TestRandomTempNameErrorPropagates(t *testing.T) {
-	setSeam(t, &randRead, func([]byte) (int, error) {
-		return 0, errors.New("entropy exhausted")
-	})
-	if _, err := randomTempName(); err == nil {
-		t.Fatal("randomTempName with failing rand: want error, got nil")
-	}
-}
-
-func TestPutFailsOnTempFileCollision(t *testing.T) {
-	s := newTestStore(t)
-	// Make the temp name deterministic, then occupy it so O_EXCL trips.
-	setSeam(t, &randRead, func(b []byte) (int, error) {
-		clear(b)
-		return len(b), nil
-	})
-	shard := filepath.Join(s.Root(), storeTempDir) // temporary files live in the temporary directory (REQ-PROTO-003-AC4)
-	if err := os.MkdirAll(shard, 0o750); err != nil {
+	tempDir := filepath.Join(s.root.Name(), storeTempDir)
+	if err := os.Chmod(tempDir, 0o500); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(shard, zeroTempName), []byte("squatter"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	t.Cleanup(func() { _ = os.Chmod(tempDir, 0o750) })
 	_, err := s.Put("abc", strings.NewReader("payload"))
 	if err == nil || !strings.Contains(err.Error(), "create temp file") {
-		t.Fatalf("Put with colliding temp file: err = %v, want create temp file failure", err)
-	}
-	// The squatter belongs to a concurrent writer; a Put that failed to
-	// create its temp file must leave it alone (cleanup is only deferred
-	// after a successful create).
-	got, readErr := os.ReadFile(filepath.Join(shard, zeroTempName))
-	if readErr != nil || string(got) != "squatter" {
-		t.Fatalf("colliding temp file disturbed: content %q, err %v", got, readErr)
+		t.Fatalf("Put into a read-only temporary directory: err = %v, want create temp file failure", err)
 	}
 	if _, statErr := s.Stat("abc"); !errors.Is(statErr, ErrNotFound) {
 		t.Fatalf("blob must not exist after failed Put, Stat err = %v", statErr)
+	}
+}
+
+func TestDeleteSurfacesARemoveFailure(t *testing.T) {
+	skipIfRoot(t)
+	s := newTestStore(t)
+	put(t, s, "abc", "payload")
+	shard := filepath.Join(s.root.Name(), "ab")
+	if err := os.Chmod(shard, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(shard, 0o750) })
+	err := s.Delete("abc")
+	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), "remove") {
+		t.Fatalf("Delete in a read-only shard: err = %v, want remove failure", err)
 	}
 }
 
@@ -201,7 +172,7 @@ func TestPutFailsWhenDestinationIsADirectoryAndCleansUpTemp(t *testing.T) {
 	s := newTestStore(t)
 	// Key "abc" resolves to ab/abc; plant a non-empty directory there so
 	// the final rename cannot succeed.
-	dest := filepath.Join(s.Root(), "ab", "abc")
+	dest := filepath.Join(s.root.Name(), "ab", "abc")
 	if err := os.MkdirAll(dest, 0o750); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +191,7 @@ func TestPutFailsWhenDestinationIsADirectoryAndCleansUpTemp(t *testing.T) {
 // themselves.
 func assertNoTempFiles(t *testing.T, s *Store) {
 	t.Helper()
-	err := filepath.WalkDir(s.Root(), func(p string, d fs.DirEntry, err error) error {
+	err := filepath.WalkDir(s.root.Name(), func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -261,7 +232,7 @@ func TestGetAndStatSurfaceNonNotFoundErrors(t *testing.T) {
 	if _, err := s.Put("abc", strings.NewReader("payload")); err != nil {
 		t.Fatal(err)
 	}
-	shard := filepath.Join(s.Root(), "ab")
+	shard := filepath.Join(s.root.Name(), "ab")
 	if err := os.Chmod(shard, 0o000); err != nil {
 		t.Fatal(err)
 	}
@@ -306,13 +277,13 @@ func TestWalkEnumeratesBlobsAndSkipsForeignEntries(t *testing.T) {
 	// Foreign entries Walk must ignore: a stray file at the store root
 	// (blobs always live inside a shard directory) and a file whose name
 	// can never be a valid key.
-	if err := os.WriteFile(filepath.Join(s.Root(), "stray"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.root.Name(), "stray"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.MkdirAll(filepath.Join(s.Root(), "xx"), 0o750); err != nil {
+	if err := os.MkdirAll(filepath.Join(s.root.Name(), "xx"), 0o750); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(s.Root(), "xx", "not a key!"), []byte("x"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(s.root.Name(), "xx", "not a key!"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -343,7 +314,7 @@ func TestWalkReportsStaleTempAndRemoveStaleTempDeletesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	staleName := ".tmp-cafecafecafecafecafecafecafecafe"
-	stalePath := filepath.Join(s.Root(), storeTempDir, staleName) // REQ-PROTO-003-AC4: the temporary directory
+	stalePath := filepath.Join(s.root.Name(), storeTempDir, staleName) // REQ-PROTO-003-AC4: the temporary directory
 	if err := os.WriteFile(stalePath, []byte("interrupted"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -393,52 +364,28 @@ func TestWalkPropagatesCallbackError(t *testing.T) {
 func TestWalkFailsOnUnreadableSubdirectory(t *testing.T) {
 	skipIfRoot(t)
 	s := newTestStore(t)
-	locked := filepath.Join(s.Root(), "locked")
+	locked := filepath.Join(s.root.Name(), "locked")
 	if err := os.MkdirAll(locked, 0o000); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o750) })
 	_, err := s.Walk(func(string, int64) error { return nil })
-	if err == nil || !strings.Contains(err.Error(), "walk open") {
-		t.Fatalf("Walk over unreadable subdir: err = %v, want walk open failure", err)
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("Walk over unreadable subdir: err = %v, want %v", err, fs.ErrPermission)
 	}
 }
 
 func TestWalkFailsOnUnreadableTempDir(t *testing.T) {
 	skipIfRoot(t)
 	s := newTestStore(t)
-	locked := filepath.Join(s.Root(), storeTempDir)
-	if err := os.MkdirAll(locked, 0o000); err != nil {
+	locked := filepath.Join(s.root.Name(), storeTempDir)
+	if err := os.Chmod(locked, 0o000); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o750) })
 	_, err := s.Walk(func(string, int64) error { return nil })
-	if err == nil || !strings.Contains(err.Error(), "walk open") {
-		t.Fatalf("Walk over unreadable temporary directory: err = %v, want walk open failure", err)
-	}
-}
-
-func TestWalkFailsWhenReadDirFails(t *testing.T) {
-	s := newTestStore(t)
-	setSeam(t, &readDirAll, func(*os.File) ([]os.DirEntry, error) {
-		return nil, errors.New("getdents failed")
-	})
-	_, err := s.Walk(func(string, int64) error { return nil })
-	if err == nil || !strings.Contains(err.Error(), "walk read") {
-		t.Fatalf("Walk with failing readdir: err = %v, want walk read failure", err)
-	}
-}
-
-func TestWalkFailsWhenDirCloseFails(t *testing.T) {
-	s := newTestStore(t)
-	closeFailure := errors.New("close reported deferred error")
-	setSeam(t, &dirClose, func(f *os.File) error {
-		_ = f.Close() // do not leak the descriptor
-		return closeFailure
-	})
-	_, err := s.Walk(func(string, int64) error { return nil })
-	if !errors.Is(err, closeFailure) {
-		t.Fatalf("Walk with failing dir close: err = %v, want %v", err, closeFailure)
+	if !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("Walk over unreadable temporary directory: err = %v, want %v", err, fs.ErrPermission)
 	}
 }
 
@@ -466,8 +413,6 @@ func TestWalkFailsWhenEntryStatFails(t *testing.T) {
 	}
 }
 
-// TestGetReaderStreamsFullBlob guards the seam refactor: fileStat must not
-// change what Get returns for a healthy blob.
 func TestGetReaderStreamsFullBlob(t *testing.T) {
 	s := newTestStore(t)
 	payload := strings.Repeat("cache-bytes/", 1000)
