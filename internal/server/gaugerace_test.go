@@ -38,7 +38,11 @@ func TestGaugesEndAtTheStoreTotalsWhenScrapesOverlap(t *testing.T) {
 		defer close(first)
 		scrape(t, srv.URL)
 	}()
-	<-cs.entered // the first refresh has read one entry of 4 bytes and is held
+	select {
+	case <-cs.entered: // the first refresh has read one entry of 4 bytes and is held
+	case <-first:
+		t.Fatal("the first scrape ended without its store read being held")
+	}
 	put(t, srv.URL, "second", "bbbbbbbb")
 	go func() {
 		defer close(second)

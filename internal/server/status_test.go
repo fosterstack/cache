@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/fosterstack/cache/internal/buildinfo"
 )
@@ -158,6 +159,7 @@ func TestRootServesLandingPageNot400(t *testing.T) {
 func TestLandingPageReadsNoStoreAndNoDisk(t *testing.T) {
 	setGaugesMaxAge(t, 0)
 	cs := &countingStore{}
+	began := time.Now()
 	e := newObsEnv(t, func(c *Config) {
 		cs.Store = c.Cache
 		c.Cache = cs
@@ -183,12 +185,16 @@ func TestLandingPageReadsNoStoreAndNoDisk(t *testing.T) {
 		"<th>Version</th><td>" + template.HTMLEscapeString(bi.Version) + "</td>",
 		"<th>FIPS 140-3</th>", template.HTMLEscapeString(bi.FIPSNote()),
 		"<th>TLS key exchange</th><td>post-quantum key exchange only</td>",
-		"<th>Uptime</th><td>0s</td>",
 		`href="/statusz"`, `href="/metrics"`, `href="/healthz"`, `href="https://github.com/fosterstack/cache"`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("landing page lacks %q:\n%s", want, page)
 		}
+	}
+	_, rest, _ := strings.Cut(page, "<th>Uptime</th><td>")
+	cell, _, _ := strings.Cut(rest, "</td>")
+	if up, err := time.ParseDuration(cell); err != nil || up > time.Since(began).Round(time.Second) {
+		t.Errorf("landing page uptime = %q, want a duration no longer than this test has run", cell)
 	}
 }
 

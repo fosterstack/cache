@@ -1,9 +1,6 @@
 package server
 
 import (
-	"bufio"
-	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -76,7 +73,8 @@ func TestMalformedPathsRejectedNoRedirect(t *testing.T) {
 		}
 	}
 	for _, method := range []string{http.MethodPut, http.MethodGet} {
-		if got := rawStatus(t, srv, method, "/x/%zz/y"); got != http.StatusBadRequest {
+		req := []byte(method + " /x/%zz/y HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+		if got := (listener{name: "plain"}).rawStatus(t, srv.URL, req); got != http.StatusBadRequest {
 			t.Errorf("%s /x/%%zz/y: status = %d, want 400", method, got)
 		}
 	}
@@ -140,25 +138,6 @@ func TestReservedPathsRefuseWritesUnderAuth(t *testing.T) {
 	if n := mustEntryCount(t, c); n != 0 {
 		t.Fatalf("store holds %d entries", n)
 	}
-}
-
-func rawStatus(t *testing.T, srv *httptest.Server, method, path string) int {
-	t.Helper()
-	conn, err := net.Dial("tcp", srv.Listener.Addr().String())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.Close() }()
-	head := method + " " + path + " HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-	if _, err := io.WriteString(conn, head); err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_ = resp.Body.Close()
-	return resp.StatusCode
 }
 
 func TestEncodedSlashBetweenGoodSegmentsIsTheKey(t *testing.T) {

@@ -12,9 +12,6 @@ func TestCredentialDigestIsFixedSize(t *testing.T) {
 	for _, n := range []int{0, 1, 7, 64, 4096} {
 		s := strings.Repeat("x", n)
 		d := digestsOf(Credentials{Username: s, Password: s})
-		if len(d.user) != 32 || len(d.pass) != 32 {
-			t.Errorf("digests of %d bytes are %d and %d long, want 32", n, len(d.user), len(d.pass))
-		}
 		if want := sha256.Sum256([]byte(s)); d.user != want || d.pass != want {
 			t.Errorf("digests of %d bytes are not their SHA-256", n)
 		}
@@ -53,9 +50,6 @@ func TestConfiguredDigestsAreComputedFromTheCredentials(t *testing.T) {
 	}
 	if !digestEqual(a.user, c.user) || digestEqual(a.pass, c.pass) {
 		t.Error("only the changed field's digest may differ")
-	}
-	if len(digestsOf(Credentials{}).user) != 32 {
-		t.Error("an unset pair still digests to 32 bytes")
 	}
 }
 
