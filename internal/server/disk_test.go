@@ -51,6 +51,7 @@ type srvFile struct{ d *srvDisk }
 func (f srvFile) Write(p []byte) (int, error) { return len(p), nil }
 func (f srvFile) Sync() error                 { f.d.mu.Lock(); defer f.d.mu.Unlock(); return f.d.syncErr }
 func (f srvFile) Close() error                { return nil }
+func (f srvFile) Name() string                { return "" }
 
 func (d *srvDisk) deps(now *atomic.Int64) storesample.Deps {
 	return storesample.Deps{
@@ -552,12 +553,12 @@ func TestProbeFileIsNotAKeyNotCountedAndSweptAtStartup(t *testing.T) {
 	t.Cleanup(func() { _ = c.Close() })
 	leftName := ""
 	smp := storesample.New(dir, storesample.Deps{
-		OpenProbe: func(path string) (storesample.ProbeFile, error) {
-			leftName = filepath.Base(path)
-			f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		OpenProbe: func(dir string) (storesample.ProbeFile, error) {
+			f, err := os.CreateTemp(dir, ".tmp-probe-*")
 			if err != nil {
 				return nil, err
 			}
+			leftName = filepath.Base(f.Name())
 			_ = f.Close()
 			return nil, syscall.ENOSPC // the probe fails midway and leaves the file behind
 		},
