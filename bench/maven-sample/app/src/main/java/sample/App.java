@@ -1,6 +1,5 @@
 package sample;
 
-/** Depends on lib, so the module graph has a real edge. */
 public final class App {
     private App() {}
 

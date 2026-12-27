@@ -1,7 +1,19 @@
-# bin/acceptance-err-trap.sh: sourced by every bin/acceptance-*.sh script after `set -euo pipefail`: a command that stops it with no
-# message of its own is named in the run's log (set -E carries the trap into functions and subshells). Shared pieces follow.
+# bin/acceptance-err-trap.sh: sourced by every bin/acceptance-*.sh after `set -euo pipefail`; a command that stops it
+# with no message of its own is named in the log (set -E carries the trap into subshells). Shared pieces follow.
 set -E
 trap 'echo "::error::$0:$LINENO: $BASH_COMMAND" >&2' ERR
+
+NETSHOOT=nicolaka/netshoot:v0.13@sha256:a20c2531bf35436ed3766cd6cfe89d352b050ccc4d7005ce6400adf97503da1b
+
+write_maven_settings() {
+  cat > "$1" <<'XML'
+<settings>
+  <servers>
+    <server><id>fscache</id><username>mvn</username><password>acceptance-secret</password></server>
+  </servers>
+</settings>
+XML
+}
 
 show_failure() {
   if grep -q '^FAILURE:' "$1"; then sed -n '/^FAILURE:/,/^\* Try:/p' "$1"; else tail -n 30 "$1"; fi >&2

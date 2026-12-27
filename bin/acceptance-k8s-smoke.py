@@ -1,5 +1,5 @@
-"""bin/acceptance-k8s-smoke.py: the Kubernetes suite's smoke test (REQ-DEPLOY-003-AC1). Runs the port-forward and then each
-command as docs/kubernetes.md publishes them, and compares each command's output with its `# -> ...` value."""
+"""bin/acceptance-k8s-smoke.py: the Kubernetes suite's smoke test (REQ-DEPLOY-003-AC1). Runs the port-forward and
+then each command as docs/kubernetes.md publishes them, and compares each command's output with its `# -> ...` value."""
 import shlex
 import signal
 import subprocess
@@ -27,7 +27,8 @@ try:
         _, arrow, expected = command.partition("# -> ")
         got = run.stdout.rstrip("\n")
         if arrow and got != expected.split()[0]:
-            raise SystemExit(f"::error::documented smoke command failed: [{command}] got [{got}] want [{expected.split()[0]}]")
+            raise SystemExit(f"::error::documented smoke command failed: [{command}] "
+                             f"got [{got}] want [{expected.split()[0]}]")
         if not arrow and run.returncode != 0:
             raise SystemExit(f"::error::documented smoke command failed: [{command}]")
 finally:

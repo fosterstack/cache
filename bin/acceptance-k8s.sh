@@ -18,13 +18,14 @@ kind load docker-image "$CANDIDATE_LOCAL" --name fscache-accept
 
 write_manifests() (
 python3 bin/acceptance-k8s-manifests.py
-yq -i '(select(.kind == "Deployment").spec.template.spec.containers[] | select(.image == "ghcr.io/fosterstack/cache:vX.Y.Z"))
-  |= (.image = strenv(CANDIDATE_LOCAL) | .imagePullPolicy = "Never")' /tmp/fscache-k8s.yaml
-cat /tmp/fscache-k8s.yaml
+yq -i '(select(.kind == "Deployment").spec.template.spec.containers[]
+  | select(.image == "ghcr.io/fosterstack/cache:vX.Y.Z"))
+  |= (.image = strenv(CANDIDATE_LOCAL) | .imagePullPolicy = "Never")' "$SCRATCH"/fscache-k8s.yaml
+cat "$SCRATCH"/fscache-k8s.yaml
 )
 
 apply_manifests() (
-kubectl apply -f /tmp/fscache-k8s.yaml
+kubectl apply -f "$SCRATCH"/fscache-k8s.yaml
 kubectl rollout status deploy/fscache --timeout=180s \
   || {
     kubectl describe pods -l app.kubernetes.io/name=fscache
@@ -34,7 +35,7 @@ kubectl rollout status deploy/fscache --timeout=180s \
 )
 
 write_runner_pod() (
-cat > /tmp/runner-pod.yaml <<YAML
+cat > "$SCRATCH"/runner-pod.yaml <<YAML
 apiVersion: v1
 kind: Pod
 metadata:
@@ -49,18 +50,17 @@ spec:
       imagePullPolicy: Never
       command: ["sleep", "3600"]
 YAML
-yq -i '.spec.containers[0].env = load("/tmp/runner-spec.yaml").spec.containers[0].env' /tmp/runner-pod.yaml
-cat /tmp/runner-pod.yaml
+yq -i ".spec.containers[0].env = load(\"$SCRATCH/runner-spec.yaml\").spec.containers[0].env" "$SCRATCH"/runner-pod.yaml
+cat "$SCRATCH"/runner-pod.yaml
 )
 
 load_client_image() (
-client=curlimages/curl:8.11.1@sha256:c1fe1679c34d9784c1b0d1e5f62ac0a79fca01fb6377cdd33e90473c6f9f9a69
-docker pull -q "$client" && docker tag "$client" "$CLIENT_LOCAL"
+docker pull -q "$NETSHOOT" && docker tag "$NETSHOOT" "$CLIENT_LOCAL"
 kind load docker-image "$CLIENT_LOCAL" --name fscache-accept
 )
 
 start_runner_pod() (
-kubectl apply -f /tmp/runner-pod.yaml
+kubectl apply -f "$SCRATCH"/runner-pod.yaml
 kubectl wait --for=condition=Ready pod/fscache-runner --timeout=90s \
   || { kubectl describe pod fscache-runner; exit 1; }
 )
