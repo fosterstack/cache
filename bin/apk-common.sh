@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Sourced by bin/build-apk.sh and bin/build-baselayout-apk.sh. The caller sets NAME, the tool paths and tmp.
+# Sourced by the two apk drivers, which set NAME, tool paths and tmp; assemble-image.sh and build.sh use apk_version.
 
 die() { echo "$NAME: $1" >&2; exit "${2:-2}"; }
 helper() { "$PY3" -I -B bin/build-apk-helper.py "$@"; }
@@ -115,12 +115,12 @@ sealed_melange() {
 
 # the signer's name is only a label: the signature itself must verify against the committed public key
 check_signer() {
-  local signer
+  local verified
   [ -f "$apk" ] || die "melange did not produce $apk" 1
-  signer=$("$PY3" -I -B bin/apk-tool.py signer "$apk") || die "cannot read the signer of $apk" 1
-  [ "$signer" = assembly.rsa.pub ] \
-    || die "$apk is signed by '$signer', not assembly.rsa.pub: the assembly key is the only build signer" 1
-  "$PY3" -I -B bin/apk-tool.py verify "$apk" build/keys/assembly.rsa.pub >/dev/null \
+  verified=$("$PY3" -I -B bin/apk-tool.py verify "$apk" build/keys/assembly.rsa.pub) \
     || die "the signature of $apk does not verify against the committed build/keys/assembly.rsa.pub:\
  the apk is not signed with the assembly key" 1
+  [ "$verified" = verified:assembly.rsa.pub ] \
+    || die "$apk is signed by '${verified#verified:}', not assembly.rsa.pub:\
+ the assembly key is the only build signer" 1
 }

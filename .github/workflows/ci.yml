@@ -39,6 +39,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: skopeo is on the runner image
+        run: command -v skopeo
       # amd64 20261129.29.1 lists cached Go to 1.27.4; arm 20261129.199.1 has no list, its 2026-12-11 log fetched 1.27.5
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -146,7 +148,6 @@ jobs:
       - name: pull the archive by its committed digest
         if: github.ref_name != 'main'
         run: |
-          command -v skopeo
           bash bin/archive-pull.sh --pointer build/archive.json --out archive
       # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no bubblewrap.
       - name: install bubblewrap from the archive's host tools
@@ -203,12 +204,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: skopeo is on the runner image
+        run: command -v skopeo
       # runner lists read 2026-12-09 (ubuntu-24.04 20261129.29.1, ubuntu-24.04-arm 20261207.207.1): no apko.
       - name: install apko (pinned by checksum)
         run: bash bin/install-build-tools.sh apko
       - name: pull the archive by its committed digest
         run: |
-          command -v skopeo
           bash bin/archive-pull.sh --pointer build/archive.json --out archive
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

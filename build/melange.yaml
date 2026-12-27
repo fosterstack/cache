@@ -1,7 +1,7 @@
 # The FosterStack Cache package (melange recipe). The standard and FIPS recipes are generated from this template by
-# bin/gen-recipes.py and differ only in the package name, the description, the FIPS setting and its proof. Edit this
-# file, then run bin/gen-recipes.py --write; CI runs bin/gen-recipes.py --check. The package pins and the certified
-# module come from build/locks/melange.lock and build/locks/fips-module.txt.
+# bin/gen-recipes.py and differ only in the package name, the description, the FIPS setting and its proof. Edit
+# build/melange.yaml.tmpl, then run bin/gen-recipes.py --write; CI runs bin/gen-recipes.py --check. The package pins
+# and the certified module come from build/locks/melange.lock and build/locks/fips-module.txt.
 package:
   name: fscache
   version: "@VERSION@"

@@ -40,8 +40,7 @@ read_options "$@"
 [ -n "$src" ] || die "--source-dir is required"
 if [ -n "$sde" ]; then
   [ -e "$src/.git" ] || die "$src has no .git; there is no commit time to print"
-  # accepts: the digits of a commit time, nothing else
-  "$GIT" -C "$src" log -1 --format=%ct 2>/dev/null | grep -E '^[0-9]+$' || die "$src has no git history"
+  "$GIT" -C "$src" log -1 --format=%ct 2>/dev/null || die "$src has no git history"
   exit 0
 fi
 [ "$variant" = standard ] || [ "$variant" = fips ] || die "--variant must be standard or fips"
@@ -114,11 +113,11 @@ diff <(sed '1s/^[^:]*: //' "$tmp/go.txt") <(sed '1s/^[^:]*: //' "$tmp/buildinfo.
   || die "buildinfo.txt in the apk differs from 'go version -m' of the packaged binary: the recorded build\
  information is not the binary's own" 1
 # Not (devel), not modified, and the main module carries exactly the version being built
-"$PY3" -I -B bin/build-apk-helper.py check-buildinfo "$tmp/buildinfo.json" "$version"
 headrev=$("$GIT" -C "$src" rev-parse HEAD 2>/dev/null) \
   || die "cannot read the source HEAD of $src" 1
 # the revision is the source's HEAD; the fips variant records exactly the module build/locks/fips-module.txt names (AC4)
-"$PY3" -I -B bin/build-apk-helper.py check-revision "$tmp/buildinfo.json" "$headrev" "$variant" "$FIPS_MODULE"
+"$PY3" -I -B bin/build-apk-helper.py check-buildinfo "$tmp/buildinfo.json" "$version" "$headrev" "$variant" \
+  "$FIPS_MODULE"
 
 # ---- 6. the module SBOM and the inputs manifest ----
 "$PY3" -I -B bin/go-module-sbom.py --modules "$src/vendor/modules.txt" --provenance "$src/dependency-provenance.json" \

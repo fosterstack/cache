@@ -1,6 +1,6 @@
 # The FosterStack Cache base layout (melange recipe): it replaces Wolfi's wolfi-baselayout in the images, which depends
 # on ca-certificates-bundle, and the images carry no CA bundle. It holds only the files of build/baselayout/, with no
-# shell and no symlink. The recipe is generated: edit this template, then run bin/gen-recipes.py --write.
+# shell and no symlink. Edit build/melange-baselayout.yaml.tmpl, then run bin/gen-recipes.py --write.
 package:
   name: fscache-baselayout
   version: "@VERSION@"

@@ -60,7 +60,7 @@ def sealed_env(datafile):
     return 0
 
 
-# ---- the decisions of the build driver: each prints its answer, or raises Refused ----
+# ---- the decisions of the build driver: each returns nothing, or raises Refused ----
 
 PREFIX = "build-apk.sh: "
 EXCLUDE_PATHS = ("/archive/", "/host-tools/", "/out/", "/witness-apk/", "/build-in/",
@@ -122,7 +122,7 @@ def values(settings, key):
     return [value for name, value in settings if name == key]
 
 
-def check_buildinfo(path, version):
+def check_buildinfo(path, version, head, variant, module_file):
     mainver, settings = build_info(path)
     if values(settings, "vcs.modified") != ["false"]:
         raise Refused("the binary's build lines must hold vcs.modified=false exactly once: a clean tree is recorded, "
@@ -130,10 +130,6 @@ def check_buildinfo(path, version):
     if mainver != "v" + version:
         raise Refused("the binary's main module version is '%s', not v%s: the build is not stamped with the version "
                       "being built (a tag at the source HEAD is needed)" % (mainver or "none", version), 1)
-
-
-def check_revision(path, head, variant, module_file):
-    _, settings = build_info(path)
     revision = (values(settings, "vcs.revision") + [""])[0]
     if not revision or revision != head:
         raise Refused("the binary's vcs.revision is '%s', not the source HEAD %s: the binary is not tied to this source"
@@ -193,41 +189,32 @@ def baselayout_facts(recipe, outfile):
         f.write("".join("pin=%s\n" % p for p in pins))
 
 
-# name -> (function, its arguments); the answer a decision returns is printed
-DECISIONS = {
+# name -> (function, its arguments)
+COMMANDS = {
+    "recipe-facts": (recipe_facts, ("recipe", "goarch", "outfile")),
+    "sealed-env": (sealed_env, ("datafile",)),
     "exclude-file": (exclude_file, ("excl", "exdir")),
     "melange-verdict": (melange_verdict, ("rc", "probe")),
-    "check-buildinfo": (check_buildinfo, ("path", "version")),
-    "check-revision": (check_revision, ("path", "head", "variant", "module_file")),
+    "check-buildinfo": (check_buildinfo, ("path", "version", "head", "variant", "module_file")),
     "baselayout-source": (baselayout_source, ("src",)),
     "baselayout-facts": (baselayout_facts, ("recipe", "outfile")),
 }
 
 
-def decide(name, words):
-    try:
-        answer = DECISIONS[name][0](*words)
-    except Refused as e:
-        print((BASELAYOUT_PREFIX if name.startswith("baselayout-") else PREFIX) + str(e), file=sys.stderr)
-        return e.code
-    if answer is not None:
-        print(answer)
-    return 0
-
-
 def main(argv):
     parser = argparse.ArgumentParser(prog="build-apk-helper.py", allow_abbrev=False)
     commands = parser.add_subparsers(required=True, dest="command")
-    plain = {"recipe-facts": (recipe_facts, ("recipe", "goarch", "outfile")),
-             "sealed-env": (sealed_env, ("datafile",))}
-    for name, (_, arguments) in {**plain, **DECISIONS}.items():
+    for name, (_, arguments) in COMMANDS.items():
         command = commands.add_parser(name, allow_abbrev=False)
         for argument in arguments:
             command.add_argument(argument)
     args = vars(parser.parse_args(argv))
     name = args.pop("command")
-    words = list(args.values())
-    return plain[name][0](*words) if name in plain else decide(name, words)
+    try:
+        return COMMANDS[name][0](**args)
+    except Refused as e:
+        print((BASELAYOUT_PREFIX if name.startswith("baselayout-") else PREFIX) + str(e), file=sys.stderr)
+        return e.code
 
 
 if __name__ == "__main__":
