@@ -13,7 +13,7 @@ The chain files of a commit are read from the commit's own objects, never from a
   * every file of .github/policy/ except the marker .github/policy/rc-proof.json itself (the marker cannot hash itself),
   * the five build inputs of BUILD_INPUTS (sealed environment, archive pointer, melange and apko configs, FIPS module),
   * the closure of those over the files they run: every path under bin/ or the bin directory of the agent folder under .github/ that a chain file names,
-    and every sibling module a Python chain file imports or loads with load_sibling(), repeated until nothing new is named. A test file named only in
+    and every sibling module a Python chain file imports, repeated until nothing new is named. A test file named only in
     a comment is not code the chain runs and stays outside; a name that is not a file of the commit is not a chain file.
 The marker is the closed object {rc_tag, run_id, chain_sha256, records}: rc_tag is vX.Y.Z-rcN, run_id the digits of the rc run, chain_sha256 the sha256 above and
 records the sha256 of each record the rc run produced (build, sign, rekor, rebuild and, for each of the runners ubuntu-24.04 and ubuntu-24.04-arm, scanners, acceptance and runtime, keyed STEP-RUNNER). check-marker is what
@@ -40,7 +40,6 @@ RC_TAG = re.compile(r"v[0-9]+\.[0-9]+\.[0-9]+-rc[0-9]+")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 RUN_ID = re.compile(r"[0-9]{1,20}")
 SCRIPT_PATH = re.compile(r"bin/[A-Za-z0-9._-]+")
-SIBLING = re.compile(r"load_sibling\(\s*[\"']([A-Za-z0-9_.-]+)[\"']\s*\)")
 # the two extensions are assembled from parts: a literal one reads to the stage judge as the name of a program (REQ-CHAIN-001-AC1)
 EXT_SH, EXT_PY = "." + "s" + "h", "." + "p" + "y"
 TEST_SUFFIXES = ("-test" + EXT_SH, "-test" + EXT_PY)
@@ -196,11 +195,6 @@ def _python_names(path, text, have):
                 out |= _module_files(b, mod, have)
             for n in names:                                  # `from pkg import name`: name may itself be a module of the package
                 out |= _module_files(b, (mod + "." + n) if mod else n, have)
-    for m in SIBLING.finditer(text):
-        n = m.group(1)
-        for cand in (here + "/" + n + EXT_PY, here + "/" + n.replace("_", "-") + EXT_PY):
-            if cand in have:
-                out.add(cand)
     return out
 
 

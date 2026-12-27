@@ -6,9 +6,6 @@
 # fixture credential, the one its settings.xml step writes; it protects nothing.
 set -euo pipefail
 source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
-LGROOT=$PWD
-# every request to the cache under test goes through the loopback helper (REQ-SUP-001-AC24)
-lg() { (cd "$LGROOT" && sh bin/loopback-get.sh "$@"); }
 suite=${1:-} what=${2:-}
 mounts=()
 case "$suite:$what" in
@@ -66,7 +63,7 @@ for _ in $(seq 1 20); do
     # the port speaks only TLS: a refused or reset connection is no health answer, so ready is a listening port
     (exec 3<>"/dev/tcp/127.0.0.1/$port") 2> /dev/null && exit 0
   else
-    lg -sf "http://localhost:$port/healthz" && exit 0
+    curl -sf "http://localhost:$port/healthz" && exit 0
   fi
   sleep 0.5
 done

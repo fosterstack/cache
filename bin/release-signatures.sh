@@ -10,13 +10,10 @@
 #   apks/<arch>/<apk>.kms.sig, <apk>.bundle                 the signature of each apk's control stream
 # Exit codes: 0 all signed | 1 a signing step or an input check failed | 2 refused: an unset name.
 set -euo pipefail
-for name in RELEASE_KMS_KEY_REF RUNNER_TEMP RELEASE_TAG RELEASE_COMMIT RELEASE_REF GITHUB_SERVER_URL GITHUB_REPOSITORY \
+for name in RUNNER_TEMP RELEASE_TAG RELEASE_COMMIT RELEASE_REF GITHUB_SERVER_URL GITHUB_REPOSITORY \
   GITHUB_RUN_ID GITHUB_RUN_ATTEMPT GITHUB_WORKFLOW_REF; do
   printenv "$name" > /dev/null || { echo "release-signatures: $name is unset" >&2; exit 2; }
 done
-# the one key-reference check (bin/chain-verify.py key-ref-check): the job's reference is the release key's, byte for
-# byte; exit 2 before anything is made or signed. kms-sign asks the key for its algorithm on every call.
-python3 -I -B bin/chain-verify.py key-ref-check || exit $?
 # the release policy of this tag, made as release-verify makes it for Release: signed below, checked by Release
 python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json \
   --tag "$RELEASE_TAG" --ref "$RELEASE_REF" --out policy.json
@@ -34,7 +31,7 @@ sign_file() {
   local dg
   read -r dg _ < <(sha256sum "$1")
   n=$((n + 1))
-  bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" \
+  bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws \
     --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$scratch/$n.sig" --bundle "$2"
 }
 # checksums.txt has no other producer; the archives in dist are bound to digests.json
@@ -96,7 +93,7 @@ for host in ghcr.io docker.io; do
       '{_type: "https://in-toto.io/Statement/v0.1",
         predicateType: "https://fosterstack.com/attestations/release-manifest/v1",
         subject: [{name: $ref, digest: {sha256: $d}}], predicate: $m[0]}' > "$scratch/$host-$v.statement"
-    bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" \
+    bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws \
       --signing-config "$cfg" --public-key "$pub" --dsse-statement "$scratch/$host-$v.statement" \
       --bundle "$out/images/$host/$v.attestation.bundle"
   done
@@ -143,7 +140,7 @@ for f in "${sel[@]}"; do
   i=$((i + 1))
   python3 -I -B bin/apk-tool.py control "$f" "$scratch/control-$i.gz"
   read -r dg _ < <(sha256sum "$scratch/control-$i.gz")
-  bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws --key-ref "$RELEASE_KMS_KEY_REF" \
+  bash bin/with-aws-token.sh kms-sign --aws /usr/local/bin/aws \
     --signing-config "$cfg" --public-key "$pub" --digest "$dg" --out "$out/apks/$arch/$(basename "$f").kms.sig" \
     --bundle "$out/apks/$arch/$(basename "$f").bundle"
 done

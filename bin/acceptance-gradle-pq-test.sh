@@ -41,13 +41,14 @@ for a in "$@"; do
 done
 exit 0
 SH
+printf '#!/bin/sh\nexit 0\n' >"$S/hostbin/curl"
 chmod +x "$S/hostbin/"*
 
 serve() { # NAME [VAR=VALUE...] -> runs `acceptance-serve.sh gradle pq` (env -i style for PQ_TLS_DIR)
   local n=$1; shift
   export CASE="$S/$n" FAKE_ID=$ID; local t="$CASE/tree"
   mkdir -p "$t/bin" "$CASE/tls"; : >"$CASE/docker.log"; : >"$CASE/openssl.log"
-  cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-err-trap.sh" "$t/bin/"; echo 'exit 0' >"$t/bin/loopback-get.sh"
+  cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-err-trap.sh" "$t/bin/"
   RC=0
   (cd "$t" && env "$@" IMAGE_REF=$ID PATH="$S/hostbin:$PATH" bash bin/acceptance-serve.sh gradle pq \
     >"$CASE/out" 2>"$CASE/err" </dev/null) || RC=$?
@@ -98,7 +99,7 @@ PY
   rm -rf -- "$S/pq_keep"; mkdir -p "$S/pq_keep/tls"; echo OLDCERT >"$S/pq_keep/tls/cert.pem"; echo OLDKEY >"$S/pq_keep/tls/key.pem"
   # placed before the run, so the case is set up by hand
   export CASE="$S/pq_keep" FAKE_ID=$ID; mkdir -p "$CASE/tree/bin"; : >"$CASE/docker.log"; : >"$CASE/openssl.log"
-  cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-err-trap.sh" "$CASE/tree/bin/"; echo 'exit 0' >"$CASE/tree/bin/loopback-get.sh"
+  cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-err-trap.sh" "$CASE/tree/bin/"
   RC=0; (cd "$CASE/tree" && env PQ_TLS_DIR="$CASE/tls" IMAGE_REF=$ID PATH="$S/hostbin:$PATH" bash bin/acceptance-serve.sh gradle pq >/dev/null 2>&1 </dev/null) || RC=$?
   [ "$RC" = 0 ] && [ "$(cat "$CASE/tls/cert.pem")" = OLDCERT ] && [ "$(cat "$CASE/tls/key.pem")" = OLDKEY ] && [ ! -s "$CASE/openssl.log" ] &&
     ok "gradle pq: existing cert.pem and key.pem are not overwritten (openssl not run)" ||
@@ -130,7 +131,7 @@ fi
 
 # stop removes fscache-pq too
 export CASE="$S/stop" FAKE_ID=$ID; mkdir -p "$CASE/tree/bin"; : >"$CASE/docker.log"
-cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-err-trap.sh" "$CASE/tree/bin/"; echo 'exit 0' >"$CASE/tree/bin/loopback-get.sh"
+cp "$root/bin/acceptance-serve.sh" "$root/bin/acceptance-err-trap.sh" "$CASE/tree/bin/"
 RC=0; (cd "$CASE/tree" && env PATH="$S/hostbin:$PATH" bash bin/acceptance-serve.sh gradle stop >/dev/null 2>&1 </dev/null) || RC=$?
 [ "$RC" = 0 ] && grep -q '^docker rm -f .*fscache-pq' "$CASE/docker.log" &&
   ok "gradle stop: removes fscache-pq as well" || bad "gradle stop: removes fscache-pq as well" "exit $RC: $(cat "$CASE/docker.log")"

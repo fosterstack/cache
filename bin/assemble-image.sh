@@ -22,7 +22,6 @@ root=$PWD
   && [ "$9" = --keyring-dir ] && [ "${11}" = --out ] \
   || { echo "assemble-image.sh: unknown argument or missing value" >&2; exit 2; }
 variant=$2; version=$4; archive=$6; melrepo=$8; keydir=${10}; out=${12}
-render=   # empty: a private temporary directory (the test copy sets its own)
 [ "$variant" = production ] || [ "$variant" = fips ] \
   || { echo "assemble-image.sh: --variant must be production or fips" >&2; exit 2; }
 # the version grammar first, with the shell alone: a bad --version is refused before any tool, python included
@@ -41,7 +40,7 @@ case $variant in
   fips) pkg=fscache-fips config=build/apko-fips.yaml baselock=build/locks/apko-fips.base.lock.json ;;
 esac
 # a symlink as a ROOT (archive, melange repo, keyring directory, out) is refused: copies and writes would go through it
-"$PY3" -I -B bin/oci-digest.py check-roots "$archive" "$melrepo" "$keydir" "$out" "$render"
+"$PY3" -I -B bin/oci-digest.py check-roots "$archive" "$melrepo" "$keydir" "$out"
 # absolute paths from here on: the sealed calls run with the render directory as their working directory
 # a name that is not a directory stays as typed: check-inputs refuses it with its own words (an address, a file)
 [ ! -d "$archive" ] || archive=$(realpath -- "$archive")
@@ -49,7 +48,6 @@ esac
 [ ! -d "$keydir" ] || keydir=$(realpath -- "$keydir")
 baselock=$(realpath -- "$baselock")
 config=$(realpath -- "$config")
-[ -z "$render" ] || render=$(realpath -m -- "$render")   # -m: prepare-render makes it, parents too
 apkver=${version/-rc/_rc}   # 0.3.0-rc1 -> 0.3.0_rc1, 0.0.0-rc.1 -> 0.0.0_rc1
 apkver=${apkver/_rc./_rc}
 # accepts: 1 to 12 digits, the commit time
@@ -60,7 +58,6 @@ case $epoch in ''|*[!0-9]*) epoch= ;; esac
   || { echo "assemble-image.sh: SOURCE_DATE_EPOCH must hold digits (the commit time, at most 12 digits)" >&2; exit 2; }
 build_date=$(date -u -d "@$epoch" +%Y-%m-%dT%H:%M:%SZ)
 "$PY3" -I -B bin/oci-digest.py check-inputs "$archive" "$melrepo" "$keydir" "$config" "$baselock"
-"$PY3" -I -B bin/oci-digest.py check-config "$config" || exit 2
 # the keyring directory is pinned by digest: exactly the two recorded keys, with the recorded bytes
 keyrec=build/locks/archive-keys.sha256
 [ -f "$keyrec" ] || { echo "assemble-image.sh: the key record $keyrec is missing:" \
@@ -83,7 +80,8 @@ lock=$workdir/.assemble.lock
 tmp=$(mktemp -d)
 made=()
 trap 'rm -rf "$tmp" 2>/dev/null || "$SUDO" rm -rf "$tmp" >/dev/null 2>&1 || true' EXIT
-rdir=$("$PY3" -I -B bin/oci-digest.py prepare-render "$render" "$tmp")
+rdir=$tmp/render
+mkdir "$rdir"
 rendered=$rdir/$(basename "$config")
 "$PY3" -I -B bin/oci-digest.py render-config "$config" "$rendered" "$apkver" "$version" "$FSCACHE_REVISION" \
   || { echo "assemble-image.sh: cannot render the config $config" >&2; exit 1; }

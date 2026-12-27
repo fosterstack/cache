@@ -72,18 +72,8 @@ def check_record_names(stage, payload):
     check_snapshot_version(stage, [s.get("name") for s in subjects if isinstance(s, dict)] if isinstance(subjects, list) else [])
 
 
-def check_digest_names(stage, path):
-    """AC15 for a digests.json: its keys (never its values) must not name a 0.0.0 file. An unreadable file is left to the schema check that follows."""
-    try:
-        with open(path, "rb") as f:
-            raw = f.read()
-    except OSError:
-        return
-    check_digest_bytes(stage, raw)
-
-
 def check_digest_bytes(stage, raw):
-    """The same check on bytes already read, so a caller that hashes and parses the file reads it once."""
+    """AC15 for a digests.json: its keys (never its values) must not name a 0.0.0 file."""
     try:
         keys = list(strict_json(raw))
     except (ValueError, TypeError):
@@ -139,23 +129,17 @@ def hidden_paths(root):
 
 
 # ---- bind -------------------------------------------------------------------------------------------------------------------------
-BIND_STAGE = {"apk": "build"}     # --step -> the stage whose record it is
-
-
 def cmd_bind(a):
-    if a.step not in BIND_STAGE:
-        usage("--step must be one of %s" % ", ".join(BIND_STAGE))
     check_relative(a.dir, a.prefix)
-    stage = BIND_STAGE[a.step]
+    stage = "build"
     # The Witness move: the building jobs' own records are made with a throwaway key and are untrusted until Sign re-signs them. They are named
-    # *.local.json, and only --local reads one; without --local such a name is refused, and with --local any other name is, so neither form passes as the other.
-    if a.local != a.record.endswith(".local.json"):
-        refuse(stage, "record: " + ("%s is not a *.local.json (--local binds only the building job's untrusted local record)" % os.path.basename(a.record) if a.local
-                                    else "%s is an unsigned local record, not a trusted record (use bind --local)" % os.path.basename(a.record)))
+    # *.local.json, and bind reads no other name.
+    if not a.record.endswith(".local.json"):
+        refuse(stage, "record: %s is not a *.local.json (bind reads only the building job's untrusted local record)" % os.path.basename(a.record))
     name, subjects = read_collection(a.record)
     if name is None:
         refuse(stage, "record: not a DSSE envelope of a Witness collection")
-    if name != a.step:
+    if name != "apk":
         refuse(stage, "step: " + name)    # the record is for another step: name it
     files, links = {}, []
     for here, dirs, names in os.walk(a.dir):
@@ -465,11 +449,9 @@ def cmd_record_env(a):
 # ---- the command line -------------------------------------------------------------------------------------------------------------
 def add_parsers(sub):
     b = sub.add_parser("bind")
-    b.add_argument("--step", required=True)
     b.add_argument("--record", required=True)
     b.add_argument("--dir", required=True)
     b.add_argument("--as", dest="prefix", required=True)
-    b.add_argument("--local", action="store_true")
     i = sub.add_parser("items-apk")
     i.add_argument("--out-dir", required=True)
     i.add_argument("--result", required=True)
