@@ -2,6 +2,7 @@ package cache
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -163,6 +164,31 @@ func TestStatDoesNotAffectEvictionOrdering(t *testing.T) {
 
 	if _, _, err := c.Get(ctx, "a"); err != ErrNotFound {
 		t.Fatalf("expected a to be evicted despite Stat calls, got err = %v", err)
+	}
+}
+
+func TestOversizedPutEvictsNothingFromAStoreOverItsCap(t *testing.T) {
+	c := newTestCache(t)
+	put(t, c, "first", strings.Repeat("a", 60))
+	put(t, c, "second", strings.Repeat("b", 60))
+	c.maxBytes = 100
+	body := io.MultiReader(strings.NewReader(strings.Repeat("c", 101)))
+	if _, err := c.Put(context.Background(), "third", body); !errors.Is(err, ErrEntryTooLarge) {
+		t.Fatalf("Put third err = %v, want ErrEntryTooLarge", err)
+	}
+	for _, k := range []string{"first", "second"} {
+		rc, size, err := c.Get(context.Background(), k)
+		if err != nil {
+			t.Errorf("Get %s: %v, want the stored entry", k, err)
+			continue
+		}
+		_ = rc.Close()
+		if size != 60 {
+			t.Errorf("Get %s size = %d, want 60", k, size)
+		}
+	}
+	if _, err := c.Stat("third"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Stat third = %v, want ErrNotFound", err)
 	}
 }
 
