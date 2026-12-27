@@ -273,7 +273,7 @@ echo x >"$work/sdkfile"
 run filesdk '{"*":{}}' -- --android-sdk "$work/sdkfile"
 # no --port option; a time limit under the minimum; one report that cannot be encrypted
 run noport '{"*":{}}' -- --port 20000
-run short '{"*":{"sleep":1}}' -- --agent-timeout 2 --min-persona-seconds 5
+run short '{"*":{"sleep":1}}' -- --agent-timeout 2 --min-persona-seconds 2.5
 mkdir -p "$work/sslbin"
 cat >"$work/sslbin/openssl" <<SH
 #!/usr/bin/env bash
@@ -526,8 +526,8 @@ def _():
     assert short.rc == 1 and [short.verdict(n) for n in NAMES] == ["fail"] * 5
     for n in NAMES:
         r = short.report(n)
-        assert "2 seconds" in r and "5 seconds" in r and "budget" not in r.lower(), "%s report: %r" % (n, r[:200])
-        said = [l for l in short.err if n in l and "2 seconds" in l and "5 seconds" in l]
+        assert "2 seconds" in r and "2.5 seconds" in r and "budget" not in r.lower(), "%s report: %r" % (n, r[:200])
+        said = [l for l in short.err if n in l and "2 seconds" in l and "2.5 seconds" in l]
         assert said, "%s: no job log line with both limits: %s" % (n, short.err)
     assert not [l for l in short.err if "budget" in l.lower()], short.err
 @case("AC2: a report that cannot be encrypted removes only its own .cms; that agent is blocking and the run fails")
@@ -549,21 +549,14 @@ def _():
         assert c[i + 1] == "/usr/bin/tshark" and c[i + 2].startswith("n/n@sha256:"), c
         v = c[c.index("--network") + 1]
         assert v.startswith("container:") and v.endswith("-holder"), c
+        args = c[i + 3:]
+        assert args[args.index("-f") + 1] == (
+            "(outbound and (ip6 or udp or icmp or (tcp[tcpflags] & (tcp-syn|tcp-ack) == tcp-syn))) "
+            "or (inbound and udp and dst host 127.0.0.11)"), args
+        assert args[args.index("-Y") + 1] == (
+            "icmp or icmpv6 or not tcp or (tcp.flags.syn == 1 and tcp.flags.ack == 0)"), args
     assert len({c[c.index("--network") + 1] for c in caps}) == 5
     assert not any("tcpdump" in x for c in main.dlog for x in c)
-@case("AC2: the capture also admits inbound UDP to Docker's resolver, and no display filter drops it")
-def _():
-    caps = [c for c in main.dlog if c[:2] == ["run", "-d"] and "/usr/bin/tshark" in c]
-    assert len(caps) == 5, len(caps)
-    for c in caps:
-        args = c[c.index("--entrypoint") + 3:]
-        assert "-f" in args and "-Y" in args, args
-        f = args[args.index("-f") + 1]
-        for k in ("outbound", " or ", "udp", "127.0.0.11"):
-            assert k in f, "capture filter lacks %r: %s" % (k, f)
-        y = args[args.index("-Y") + 1].replace(" ", "")
-        for k in ("!=127.", "!(ip.dst==127.", "!(ip.addr==127.", "notip.dst==127.", "notip.addr==127."):
-            assert k not in y, "display filter excludes the resolver: " + args[args.index("-Y") + 1]
 @case("AC2: the report lists the DNS names and addresses of the capture rows, without reverse names, doc hosts "
       "and its own members")
 def _():

@@ -1334,7 +1334,7 @@ class Run:
         a = self.a
         timeout = self.time_limit(p.name)
         if timeout < a.min_persona_seconds:
-            why = ("cannot prove: this persona's time limit (%d seconds) is shorter than the minimum (%d seconds)"
+            why = ("cannot prove: this persona's time limit (%d seconds) is shorter than the minimum (%g seconds)"
                    % (max(timeout, 0), a.min_persona_seconds))
             self.record(p.name, None, "did not run: %s\n" % why, why)
             return
