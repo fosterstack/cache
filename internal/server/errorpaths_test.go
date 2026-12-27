@@ -48,9 +48,15 @@ func captureLogger() (*slog.Logger, *bytes.Buffer) {
 }
 
 // newTestCache builds a real cache backed by temp dirs, closed at cleanup.
-func newTestCache(t *testing.T) *cache.Cache {
+func newTestCache(t *testing.T, opts ...cache.Option) *cache.Cache {
 	t.Helper()
-	blobs, err := blobstore.New(t.TempDir())
+	c, _ := newTestCacheAt(t, t.TempDir(), opts...)
+	return c
+}
+
+func newTestCacheAt(t *testing.T, dir string, opts ...cache.Option) (*cache.Cache, *blobstore.Store) {
+	t.Helper()
+	blobs, err := blobstore.New(dir)
 	if err != nil {
 		t.Fatalf("blobstore.New: %v", err)
 	}
@@ -58,13 +64,24 @@ func newTestCache(t *testing.T) *cache.Cache {
 	if err != nil {
 		t.Fatalf("metadata.Open: %v", err)
 	}
-	c := cache.New(blobs, meta)
+	c := cache.New(blobs, meta, opts...)
 	t.Cleanup(func() {
 		if err := c.Close(); err != nil {
 			t.Errorf("Close: %v", err)
 		}
 	})
-	return c
+	return c, blobs
+}
+
+// newTestServer is New with its own registry and metrics, over a fresh cache unless cfg names one.
+func newTestServer(t *testing.T, cfg Config) http.Handler {
+	t.Helper()
+	if cfg.Cache == nil {
+		cfg.Cache = newTestCache(t)
+	}
+	reg := prometheus.NewRegistry()
+	cfg.Metrics, cfg.Registry = metrics.New(reg), reg
+	return New(cfg)
 }
 
 // gaugeValue reads a gauge's current value through its dto self-report,
@@ -130,15 +147,7 @@ func TestHandleGetLogsShortWriteToClient(t *testing.T) {
 // values as they were and log both failures.
 func TestStoreTotalsReadLogsAndLeavesValuesOnError(t *testing.T) {
 	setGaugesMaxAge(t, 0)
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
-	c := cache.New(blobs, meta)
+	c := newTestCache(t)
 	if _, err := c.Put(t.Context(), "k", strings.NewReader("payload")); err != nil {
 		t.Fatalf("Put: %v", err)
 	}
@@ -272,8 +281,7 @@ type errWriteCounter struct{ prometheus.Counter }
 
 func (errWriteCounter) Write(*dto.Metric) error { return errors.New("write failed") }
 
-// A browser client that disconnects while the status page renders must be
-// logged, not ignored: template.Execute's error is the only signal.
+// A browser client that disconnects while the status page renders must be logged, not ignored.
 func TestHandleStatusLogsTemplateWriteFailure(t *testing.T) {
 	log, buf := captureLogger()
 	s := &statusSource{cfg: Config{Log: log}, started: time.Now()}

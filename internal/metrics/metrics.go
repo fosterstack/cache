@@ -7,8 +7,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promauto"
 )
 
-// Metrics groups every counter/histogram the server records. Constructed
-// once at startup and passed to the HTTP handlers.
+// Metrics groups every counter and histogram the server records.
 type Metrics struct {
 	RequestsTotal   *prometheus.CounterVec
 	CacheHitsTotal  prometheus.Counter

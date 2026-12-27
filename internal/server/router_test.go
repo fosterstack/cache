@@ -6,40 +6,20 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
-	"github.com/fosterstack/cache/internal/blobstore"
 	"github.com/fosterstack/cache/internal/cache"
-	"github.com/fosterstack/cache/internal/metadata"
-	"github.com/fosterstack/cache/internal/metrics"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 // newTestHandlerWithStore returns the handler AND the cache behind it so a
 // test can prove nothing was stored.
 func newTestHandlerWithStore(t *testing.T, auth Credentials) (http.Handler, *cache.Cache) {
 	t.Helper()
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
-	c := cache.New(blobs, meta)
-	t.Cleanup(func() {
-		if err := c.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
-	reg := prometheus.NewRegistry()
-	m := metrics.New(reg)
-	return New(Config{Cache: c, Metrics: m, Registry: reg, Auth: auth, AnonymousLevel: levelFor(auth), MaxBodyBytes: 1 << 20}), c
+	c := newTestCache(t)
+	cfg := Config{Cache: c, Auth: auth, AnonymousLevel: levelFor(auth), MaxBodyBytes: 1 << 20}
+	return newTestServer(t, cfg), c
 }
 
-// noRedirectClient never follows redirects, so a 3xx is observed directly.
 func doReqNoRedirect(t *testing.T, req *http.Request) *http.Response {
 	t.Helper()
 	client := &http.Client{
@@ -169,7 +149,8 @@ func rawStatus(t *testing.T, srv *httptest.Server, method, path string) int {
 		t.Fatal(err)
 	}
 	defer func() { _ = conn.Close() }()
-	if _, err := io.WriteString(conn, method+" "+path+" HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"); err != nil {
+	head := method + " " + path + " HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+	if _, err := io.WriteString(conn, head); err != nil {
 		t.Fatal(err)
 	}
 	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
@@ -185,7 +166,8 @@ func TestEncodedSlashBetweenGoodSegmentsIsTheKey(t *testing.T) {
 	srv := httptest.NewServer(h)
 	defer srv.Close()
 
-	if resp := doReqNoRedirect(t, mustReq(t, http.MethodPut, srv.URL+"/a%2Fb", "payload")); resp.StatusCode != http.StatusCreated {
+	put := mustReq(t, http.MethodPut, srv.URL+"/a%2Fb", "payload")
+	if resp := doReqNoRedirect(t, put); resp.StatusCode != http.StatusCreated {
 		t.Fatalf("PUT /a%%2Fb: status = %d, want 201", resp.StatusCode)
 	}
 	resp := doReqNoRedirect(t, mustReq(t, http.MethodGet, srv.URL+"/a/b", ""))

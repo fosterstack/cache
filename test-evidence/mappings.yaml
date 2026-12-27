@@ -632,7 +632,7 @@ mappings:
       - { type: go-test, ref: "internal/server:TestAuthSurfaceUnchangedWithDiskSignals" }
   - ac: REQ-OBS-003-AC8
     evidence:
-      - { type: go-test, ref: "internal/server:TestGaugesEndAtTheStoreTotalsWhenUploadsOverlap" }
+      - { type: go-test, ref: "internal/server:TestGaugesEndAtTheStoreTotalsWhenScrapesOverlap" }
   # The credited suite plans the guide's commands; it does not prove the empty cannot-run list.
   - ac: REQ-CHAIN-008-AC9
     evidence:

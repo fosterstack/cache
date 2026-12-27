@@ -72,7 +72,8 @@ func diskGauges(t *testing.T, reg *prometheus.Registry) (writable, free float64)
 			continue
 		}
 		if f.GetHelp() != want || f.GetType() != dto.MetricType_GAUGE || len(f.GetMetric()) != 1 {
-			t.Fatalf("%s: type %v, %d series, help %q; want one gauge with help %q", f.GetName(), f.GetType(), len(f.GetMetric()), f.GetHelp(), want)
+			t.Fatalf("%s: type %v, %d series, help %q; want one gauge with help %q",
+				f.GetName(), f.GetType(), len(f.GetMetric()), f.GetHelp(), want)
 		}
 		values[f.GetName()] = f.GetMetric()[0].GetGauge().GetValue()
 	}

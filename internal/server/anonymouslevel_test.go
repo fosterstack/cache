@@ -3,14 +3,7 @@ package server
 import (
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
-
-	"github.com/fosterstack/cache/internal/blobstore"
-	"github.com/fosterstack/cache/internal/cache"
-	"github.com/fosterstack/cache/internal/metadata"
-	"github.com/fosterstack/cache/internal/metrics"
-	"github.com/prometheus/client_golang/prometheus"
 )
 
 var (
@@ -18,29 +11,14 @@ var (
 	levelRO = Credentials{Username: "ro", Password: "ropass"}
 )
 
-// newLevelHandler returns a handler for cfg's login and level over a store
-// that already holds "stored" = "old". The key is put through a separate
-// open server, so the test does not depend on the level under test.
+// newLevelHandler serves a store that already holds "stored" = "old", put through a separate open
+// server so that the test does not depend on the level under test.
 func newLevelHandler(t *testing.T, auth, ro Credentials, level string) http.Handler {
 	t.Helper()
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatalf("blobstore.New: %v", err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatalf("metadata.Open: %v", err)
-	}
-	c := cache.New(blobs, meta)
-	t.Cleanup(func() {
-		if err := c.Close(); err != nil {
-			t.Errorf("Close: %v", err)
-		}
-	})
+	c := newTestCache(t)
 	build := func(cfg Config) http.Handler {
-		reg := prometheus.NewRegistry()
-		cfg.Cache, cfg.Metrics, cfg.Registry, cfg.MaxBodyBytes = c, metrics.New(reg), reg, 1<<20
-		return New(cfg)
+		cfg.Cache, cfg.MaxBodyBytes = c, 1<<20
+		return newTestServer(t, cfg)
 	}
 	seed := httptest.NewRecorder()
 	build(Config{AnonymousLevel: LevelReadWrite}).ServeHTTP(seed, mustReq(t, http.MethodPut, "/stored", "old"))

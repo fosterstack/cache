@@ -2,8 +2,7 @@
 // frontends. Gradle's HttpBuildCache protocol and the Apache Maven Build
 // Cache Extension's remote HTTP mode both reduce to GET/PUT/HEAD against a
 // caller-supplied key — Gradle a single opaque hash, Maven a short path —
-// so one handler set serves both (addendum §8: "Maven needs only a good
-// server," which this is).
+// so one handler set serves both.
 package server
 
 import (
@@ -154,34 +153,24 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.Handle("GET /metrics", metricsEndpoint(cfg, &status.totals))
 
-	// /statusz and the landing page sit behind the same Basic Auth as the
-	// cache when auth is enabled (punch list #8d): they are read-only, so
-	// the client credential — which already lives in every CI runner — is
-	// a fine gate for looking. /healthz and /metrics stay open, matching
-	// what liveness probes and Prometheus scrapers expect.
+	// /statusz and the landing page are read-only, so the cache's own login gates them. /healthz and
+	// /metrics stay open, as liveness probes and Prometheus scrapers expect.
 	statusAnonymous := func(string) bool { return cfg.AnonymousLevel == LevelReadWrite }
-	mux.Handle("GET /statusz", withAuth(cfg.Auth, cfg.ROAuth, statusAnonymous, http.HandlerFunc(status.handleStatus)))
+	statusz := http.HandlerFunc(status.handleStatus)
+	mux.Handle("GET /statusz", withAuth(cfg.Auth, cfg.ROAuth, statusAnonymous, statusz))
 
-	// Exact-match "/{$}" so ONLY the bare root reaches the landing page.
-	// Go's ServeMux gives the longest pattern precedence, so every real
-	// cache key still routes to the cache handler below.
-	mux.Handle("GET /{$}", withAuth(cfg.Auth, cfg.ROAuth, statusAnonymous, withMetrics(cfg.Metrics, http.HandlerFunc(status.handleRoot))))
+	// "/{$}" matches only the bare root, so every cache key still reaches the cache handler.
+	root := withMetrics(cfg.Metrics, http.HandlerFunc(status.handleRoot))
+	mux.Handle("GET /{$}", withAuth(cfg.Auth, cfg.ROAuth, statusAnonymous, root))
 
 	cacheAnonymous := func(method string) bool {
 		return cfg.AnonymousLevel == LevelReadWrite ||
 			cfg.AnonymousLevel == LevelRead && (method == http.MethodGet || method == http.MethodHead)
 	}
-	cacheHandler := withAuth(cfg.Auth, cfg.ROAuth, cacheAnonymous, withMetrics(cfg.Metrics, withUploadBound(cfg, cacheEndpoint(cfg))))
+	cacheHandler := withMetrics(cfg.Metrics, withUploadBound(cfg, cacheEndpoint(cfg)))
+	cacheHandler = withAuth(cfg.Auth, cfg.ROAuth, cacheAnonymous, cacheHandler)
 	mux.Handle("/", cacheHandler)
 
-	// The mux alone is not enough for two contracts (REQ-PROTO-003,
-	// REQ-PROTO-007): http.ServeMux 307-redirects a path that needs
-	// cleaning (dot-segments, doubled slashes) BEFORE any handler runs,
-	// and its method-specific GET routes let a PUT/DELETE fall through to
-	// the cache handler — which would store a blob under "healthz". The
-	// front controller rejects malformed paths with 400 (no redirect)
-	// and reserves the application endpoints across every method, so the
-	// cache handler never sees them.
 	return newFrontController(mux)
 }
 
@@ -200,13 +189,10 @@ var reservedPaths = map[string]bool{
 	"/": true, "/healthz": true, "/metrics": true, "/statusz": true,
 }
 
-// newFrontController wraps the mux with path validation and reserved-
-// path method enforcement that must happen before ServeMux normalizes or
-// routes.
+// newFrontController rejects malformed paths and writes to reserved ones before the mux sees them:
+// ServeMux redirects an unclean path, and lets a PUT to a GET route fall through to the cache handler.
 func newFrontController(mux http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Reserved endpoints: GET/HEAD reach the mux; any other method is
-		// 405 with the read-only Allow set and stores nothing.
 		if reservedPaths[r.URL.Path] {
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				w.Header().Set("Allow", "GET, HEAD")
@@ -431,11 +417,6 @@ func handlePut(w http.ResponseWriter, r *http.Request, cfg Config, key string) {
 	w.WriteHeader(http.StatusCreated)
 }
 
-// gaugesReadHook runs after a gauge refresh has read the totals and before it
-// sets the gauges. Production does nothing there; a test holds the refresh at
-// that point to make an overlapping upload's refresh run inside the window.
-var gaugesReadHook = func() {}
-
 // gaugesMaxAge is how long the store totals are reused.
 var gaugesMaxAge = 5 * time.Second
 
@@ -464,7 +445,6 @@ func (t *storeTotals) read() (bytes int64, entries int) {
 func (t *storeTotals) refresh() {
 	total, totalErr := t.cfg.Cache.TotalSize()
 	n, countErr := t.cfg.Cache.EntryCount()
-	gaugesReadHook()
 	m := t.cfg.Metrics
 	if totalErr != nil {
 		t.cfg.Log.Error("server: store_bytes gauge update failed", "error", totalErr)

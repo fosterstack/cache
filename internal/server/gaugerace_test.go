@@ -17,43 +17,40 @@ import (
 	"github.com/fosterstack/cache/internal/metrics"
 )
 
-// Rule: a scrape of /metrics refreshes store_bytes and store_entries; a
-// PUT never does. When scrapes overlap, the gauges end at the store's totals.
-// The first scrape's refresh is held after it has read the totals and before
-// it sets the gauges (the seam), while a PUT and a second scrape complete.
-func TestGaugesEndAtTheStoreTotalsWhenUploadsOverlap(t *testing.T) {
-	prevAge := gaugesMaxAge
-	gaugesMaxAge = 0
-	t.Cleanup(func() { gaugesMaxAge = prevAge })
-	h, c := newTestHandlerWithStore(t, Credentials{})
-	_ = h
+// Rule: a scrape of /metrics refreshes store_bytes and store_entries; a PUT never does. When scrapes
+// overlap, the gauges end at the store's totals.
+func TestGaugesEndAtTheStoreTotalsWhenScrapesOverlap(t *testing.T) {
+	setGaugesMaxAge(t, 0)
+	c := newTestCache(t)
+	cs := &countingStore{Store: c, entered: make(chan struct{}), release: make(chan struct{})}
 	reg := prometheus.NewRegistry()
 	m := metrics.New(reg)
-	srv := httptest.NewServer(New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: m, Registry: reg, MaxBodyBytes: 1 << 20}))
-	defer srv.Close()
-
-	entered := make(chan struct{})
-	var first atomic.Bool
-	prev := gaugesReadHook
-	gaugesReadHook = func() {
-		if first.CompareAndSwap(false, true) {
-			close(entered)
-			time.Sleep(300 * time.Millisecond)
-		}
-	}
-	t.Cleanup(func() { gaugesReadHook = prev })
+	cfg := Config{AnonymousLevel: LevelReadWrite, Cache: cs, Metrics: m, Registry: reg, MaxBodyBytes: 1 << 20}
+	srv := httptest.NewServer(New(cfg))
+	t.Cleanup(srv.Close)
+	release := sync.OnceFunc(func() { close(cs.release) })
+	t.Cleanup(release)
 
 	put(t, srv.URL, "first", "aaaa")
-	var wg sync.WaitGroup
-	wg.Add(1)
+	cs.hold.Store(true)
+	first, second := make(chan struct{}), make(chan struct{})
 	go func() {
-		defer wg.Done()
+		defer close(first)
 		scrape(t, srv.URL)
 	}()
-	<-entered // the first scrape's refresh has read one entry of 4 bytes and is held
+	<-cs.entered // the first refresh has read one entry of 4 bytes and is held
 	put(t, srv.URL, "second", "bbbbbbbb")
-	scrape(t, srv.URL)
-	wg.Wait()
+	go func() {
+		defer close(second)
+		scrape(t, srv.URL)
+	}()
+	select { // a second refresh that does not wait ends here, and the held one then overwrites it
+	case <-second:
+	case <-time.After(300 * time.Millisecond):
+	}
+	release()
+	<-first
+	<-second
 
 	total, err := c.TotalSize()
 	if err != nil {
@@ -78,10 +75,12 @@ func TestGaugesEndAtTheStoreTotalsWhenUploadsOverlap(t *testing.T) {
 	}
 }
 
-// countingStore counts the reads a PUT must not make.
+// countingStore counts the reads a PUT must not make; set hold to stop the next one after it has read.
 type countingStore struct {
 	Store
-	totals, counts atomic.Int64
+	totals, counts   atomic.Int64
+	hold             atomic.Bool
+	entered, release chan struct{}
 }
 
 func (s *countingStore) TotalSize() (int64, error) {
@@ -91,18 +90,18 @@ func (s *countingStore) TotalSize() (int64, error) {
 
 func (s *countingStore) EntryCount() (int, error) {
 	s.counts.Add(1)
-	return s.Store.EntryCount()
+	n, err := s.Store.EntryCount()
+	if s.hold.CompareAndSwap(true, false) {
+		close(s.entered)
+		<-s.release
+	}
+	return n, err
 }
 
-// Rule: a PUT does not read TotalSize or EntryCount; a scrape shows the
-// stored totals.
+// Rule: a PUT does not read TotalSize or EntryCount; a scrape shows the stored totals.
 func TestPutDoesNotRefreshGaugesScrapeDoes(t *testing.T) {
 	setGaugesMaxAge(t, 0)
-	_, c := newTestHandlerWithStore(t, Credentials{})
-	cs := &countingStore{Store: c}
-	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(New(Config{AnonymousLevel: LevelReadWrite, Cache: cs, Metrics: metrics.New(reg), Registry: reg, MaxBodyBytes: 1 << 20}))
-	defer srv.Close()
+	srv, cs := newCountingServer(t)
 	cs.totals.Store(0) // New seeded the gauges once
 	cs.counts.Store(0)
 
@@ -126,26 +125,26 @@ func TestPutDoesNotRefreshGaugesScrapeDoes(t *testing.T) {
 
 func newCountingServer(t *testing.T) (*httptest.Server, *countingStore) {
 	t.Helper()
-	_, c := newTestHandlerWithStore(t, Credentials{})
-	cs := &countingStore{Store: c}
-	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(New(Config{AnonymousLevel: LevelReadWrite, Cache: cs, Metrics: metrics.New(reg), Registry: reg, MaxBodyBytes: 1 << 20}))
+	cs := &countingStore{Store: newTestCache(t)}
+	cfg := Config{AnonymousLevel: LevelReadWrite, Cache: cs, MaxBodyBytes: 1 << 20}
+	srv := httptest.NewServer(newTestServer(t, cfg))
 	t.Cleanup(srv.Close)
 	return srv, cs
 }
 
 // Rule: concurrent scrapes share one gauge refresh.
 func TestConcurrentScrapesShareOneGaugeRefresh(t *testing.T) {
-	prevAge := gaugesMaxAge
-	gaugesMaxAge = 2 * time.Second
-	t.Cleanup(func() { gaugesMaxAge = prevAge })
-	srv, cs := newCountingServer(t)
+	c := newTestCache(t)
 	for i := 0; i < 3; i++ {
-		put(t, srv.URL, fmt.Sprintf("k%d", i), "xx")
+		if _, err := c.Put(t.Context(), fmt.Sprintf("k%d", i), strings.NewReader("xx")); err != nil {
+			t.Fatal(err)
+		}
 	}
-	time.Sleep(2200 * time.Millisecond) // the seed from New is older than gaugesMaxAge
-	cs.totals.Store(0)
-	cs.counts.Store(0)
+	cs := &countingStore{Store: c}
+	reg := prometheus.NewRegistry()
+	cfg := Config{Cache: cs, Metrics: metrics.New(reg), Registry: reg}
+	srv := httptest.NewServer(metricsEndpoint(cfg, &storeTotals{cfg: cfg})) // totals never read, so stale
+	t.Cleanup(srv.Close)
 
 	const n = 32
 	start := make(chan struct{})
@@ -173,9 +172,7 @@ func TestConcurrentScrapesShareOneGaugeRefresh(t *testing.T) {
 
 // Rule: a scrape within gaugesMaxAge of the last refresh reuses its gauges.
 func TestScrapeReusesGaugesWithinMaxAge(t *testing.T) {
-	prevAge := gaugesMaxAge
-	gaugesMaxAge = 0
-	t.Cleanup(func() { gaugesMaxAge = prevAge })
+	setGaugesMaxAge(t, 0)
 	srv, cs := newCountingServer(t)
 	put(t, srv.URL, "a", "x")
 	if text := scrape(t, srv.URL); !strings.Contains(text, "fscache_store_entries 1\n") {
@@ -217,7 +214,8 @@ func TestStatuszAndMetricsShareOneStoreReading(t *testing.T) {
 			t.Errorf("%s: /statusz = %d entries, %d bytes; want %d, %d", when, st.StoreEntries, st.StoreBytes, entries, bytes)
 		}
 		text := scrape(t, srv.URL)
-		if mval(text, "fscache_store_entries") != fmt.Sprint(entries) || mval(text, "fscache_store_bytes") != fmt.Sprint(bytes) {
+		gotEntries, gotBytes := mval(text, "fscache_store_entries"), mval(text, "fscache_store_bytes")
+		if gotEntries != fmt.Sprint(entries) || gotBytes != fmt.Sprint(bytes) {
 			t.Errorf("%s: /metrics lacks %d entries, %d bytes:\n%s", when, entries, bytes, text)
 		}
 		if a, b := cs.totals.Load(), cs.counts.Load(); a != reads || b != reads {
@@ -242,7 +240,12 @@ func TestStatuszAndMetricsShareOneStoreReading(t *testing.T) {
 
 func scrape(t *testing.T, base string) string {
 	t.Helper()
-	resp := doReq(t, mustReq(t, http.MethodGet, base+"/metrics", ""))
+	resp, err := http.Get(base + "/metrics")
+	if err != nil {
+		t.Errorf("GET /metrics: %v", err)
+		return ""
+	}
+	defer func() { _ = resp.Body.Close() }()
 	b, err := io.ReadAll(resp.Body)
 	if err != nil {
 		t.Errorf("read /metrics: %v", err)

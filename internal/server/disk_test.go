@@ -14,8 +14,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -25,13 +25,12 @@ import (
 
 	"github.com/fosterstack/cache/internal/blobstore"
 	"github.com/fosterstack/cache/internal/cache"
-	"github.com/fosterstack/cache/internal/metadata"
 	"github.com/fosterstack/cache/internal/metrics"
 	"github.com/fosterstack/cache/internal/storesample"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
-// ---- test doubles ---------------------------------------------------------------------------------------------------------------------------
+// ---- test doubles ----
 
 // srvDisk is the injected disk for the shared store sample: every probe and
 // statfs call is counted, any step can fail.
@@ -130,7 +129,10 @@ func newObsEnvSampler(t *testing.T, so storesample.Options, opts ...obsOpt) *obs
 	smp.Start()
 	fs := &faultStore{Store: newTestCache(t)}
 	reg := prometheus.NewRegistry()
-	cfg := Config{AnonymousLevel: LevelReadWrite, Cache: fs, Metrics: metrics.New(reg), Registry: reg, Log: log, MaxBodyBytes: 1 << 20, Sampler: smp}
+	cfg := Config{
+		AnonymousLevel: LevelReadWrite, Cache: fs, Metrics: metrics.New(reg), Registry: reg,
+		Log: log, MaxBodyBytes: 1 << 20, Sampler: smp,
+	}
 	for _, o := range opts {
 		o(&cfg)
 	}
@@ -202,7 +204,7 @@ func statusJSON(t *testing.T, e *obsEnv) map[string]any {
 	return m
 }
 
-// ---- REQ-OBS-001: /healthz is liveness only ---------------------------------------------------------------------------------
+// ---- REQ-OBS-001: /healthz is liveness only ----
 
 func TestHealthzStays200OnReadOnlyAndFullDisk(t *testing.T) {
 	e := newObsEnv(t)
@@ -230,7 +232,8 @@ func TestHealthzTouchesNoFilesystem(t *testing.T) {
 		}
 	}
 	if e.disk.probes.Load() != probes || e.disk.statfs.Load() != stats {
-		t.Fatalf("/healthz touched the disk: probes %d->%d, statfs %d->%d", probes, e.disk.probes.Load(), stats, e.disk.statfs.Load())
+		t.Fatalf("/healthz touched the disk: probes %d->%d, statfs %d->%d",
+			probes, e.disk.probes.Load(), stats, e.disk.statfs.Load())
 	}
 }
 
@@ -241,7 +244,9 @@ func TestDocsSayHealthzIsLivenessOnly(t *testing.T) {
 			t.Fatal(err)
 		}
 		text := string(b)
-		for _, want := range []string{"liveness only", "fscache_store_writable", "fscache_store_free_bytes", "fscache_put_errors_total"} {
+		for _, want := range []string{
+			"liveness only", "fscache_store_writable", "fscache_store_free_bytes", "fscache_put_errors_total",
+		} {
 			if !strings.Contains(text, want) {
 				t.Errorf("%s does not contain %q", f, want)
 			}
@@ -249,7 +254,7 @@ func TestDocsSayHealthzIsLivenessOnly(t *testing.T) {
 	}
 }
 
-// ---- REQ-OBS-002: the gauges ----------------------------------------------------------------------------------------------------
+// ---- REQ-OBS-002: the gauges ----
 
 func TestWritableGaugeHealthyIsOneAndDocumented(t *testing.T) {
 	e := newObsEnv(t)
@@ -260,7 +265,7 @@ func TestWritableGaugeHealthyIsOneAndDocumented(t *testing.T) {
 	if !strings.Contains(body, "# TYPE fscache_store_writable gauge") {
 		t.Error("fscache_store_writable is not a gauge")
 	}
-	if !regexp.MustCompile(`# HELP fscache_store_writable .*create, sync and delete`).MatchString(body) {
+	if !strings.Contains(mval(body, "# HELP fscache_store_writable"), "create, sync and delete") {
 		t.Error("help text does not say create, sync and delete")
 	}
 }
@@ -319,7 +324,8 @@ func TestFreeBytesGaugeAndStatfsFailure(t *testing.T) {
 	e.advance(6)
 	body = e.metrics(t)
 	if mval(body, "fscache_store_free_bytes") != "0" || mval(body, "fscache_store_writable") != "0" {
-		t.Fatalf("statfs failure: free=%q writable=%q; want 0 and 0", mval(body, "fscache_store_free_bytes"), mval(body, "fscache_store_writable"))
+		t.Fatalf("statfs failure: free=%q writable=%q; want 0 and 0",
+			mval(body, "fscache_store_free_bytes"), mval(body, "fscache_store_writable"))
 	}
 }
 
@@ -334,7 +340,7 @@ func TestProbeNotRunWhileSampleFresh(t *testing.T) {
 	}
 }
 
-// ---- REQ-OBS-002: the PUT error counter ------------------------------------------------------------------------------------
+// ---- REQ-OBS-002: the PUT error counter ----
 
 func TestPutErrorSeriesExistAtZeroAndNoOthers(t *testing.T) {
 	e := newObsEnv(t)
@@ -399,7 +405,7 @@ func TestPutErrorsTooLargeByDeclaredChunkedAndBodyLimit(t *testing.T) {
 	e := newObsEnv(t, func(c *Config) {
 		c.MaxBytes = 10
 		c.MaxBodyBytes = 0
-		c.Cache = &faultStore{Store: newCappedCache(t, 10)}
+		c.Cache = &faultStore{Store: newTestCache(t, cache.WithMaxBytes(10))}
 	})
 	big := strings.Repeat("x", 64)
 	if resp := e.put(t, "declared", big); resp.StatusCode != 413 {
@@ -491,6 +497,8 @@ func TestNonStoreRefusalsAndSuccessDoNotCount(t *testing.T) {
 		c.MaxConcurrentUploads = 1
 		c.Cache = &blockingStore{Store: c.Cache, block: block, started: started}
 	})
+	release := sync.OnceFunc(func() { close(block) })
+	t.Cleanup(release)
 	do := func(method, path, user, pass, body string) int {
 		req, _ := http.NewRequest(method, e.srv.URL+path, strings.NewReader(body))
 		if user != "" {
@@ -498,7 +506,8 @@ func TestNonStoreRefusalsAndSuccessDoNotCount(t *testing.T) {
 		}
 		resp, err := http.DefaultClient.Do(req)
 		if err != nil {
-			t.Fatal(err)
+			t.Error(err)
+			return 0
 		}
 		_ = resp.Body.Close()
 		return resp.StatusCode
@@ -514,11 +523,15 @@ func TestNonStoreRefusalsAndSuccessDoNotCount(t *testing.T) {
 	}
 	done := make(chan int, 1)
 	go func() { done <- do("PUT", "/slow", "rw", "pw", "x") }()
-	<-started
+	select {
+	case <-started:
+	case c := <-done:
+		t.Fatalf("slow upload ended early: %d", c)
+	}
 	if c := do("PUT", "/second", "rw", "pw", "x"); c != 429 {
 		t.Fatalf("upload bound: %d", c)
 	}
-	close(block)
+	release()
 	if c := <-done; c != 201 {
 		t.Fatalf("successful PUT: %d", c)
 	}
@@ -556,7 +569,8 @@ func TestClassifyPutErrorTable(t *testing.T) {
 		{syscall.ENOSPC, nil, "no_space", true},
 		{errors.Join(syscall.ENOSPC, syscall.EACCES, cache.ErrEntryTooLarge), nil, "no_space", true},
 		{errors.Join(syscall.EACCES, cache.ErrEntryTooLarge), nil, "read_only", true},
-		{errors.New("x"), context.Canceled, "client_aborted", true}, // the request context is done and the failure is not a disk error
+		// the request context is done and the failure is not a disk error
+		{errors.New("x"), context.Canceled, "client_aborted", true},
 		{syscall.ENOSPC, context.Canceled, "no_space", true},
 		{struct{ error }{errors.New("opaque")}, nil, "other", true},
 	}
@@ -568,20 +582,11 @@ func TestClassifyPutErrorTable(t *testing.T) {
 	}
 }
 
-// ---- REQ-OBS-002: the probe is invisible; startup -------------------------------------------------------------------------
+// ---- REQ-OBS-002: the probe is invisible; startup ----
 
 func TestProbeFileIsNotAKeyNotCountedAndSweptAtStartup(t *testing.T) {
 	dir := t.TempDir()
-	blobs, err := blobstore.New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := cache.New(blobs, meta)
-	t.Cleanup(func() { _ = c.Close() })
+	c, blobs := newTestCacheAt(t, dir)
 	leftName := ""
 	smp := storesample.New(dir, storesample.Deps{
 		OpenProbe: func(path string) (storesample.ProbeFile, error) {
@@ -614,7 +619,7 @@ func TestProbeFileIsNotAKeyNotCountedAndSweptAtStartup(t *testing.T) {
 			t.Errorf("%s of the probe file's name = %d; want 404 (no key reaches it)", m, resp.StatusCode)
 		}
 	}
-	st := statusFrom(t, srv.URL)
+	st := decodeStatus(t, srv.URL, nil)
 	if st.StoreBytes != 0 || st.StoreEntries != 0 {
 		t.Errorf("probe counted: %d bytes, %d entries", st.StoreBytes, st.StoreEntries)
 	}
@@ -633,25 +638,12 @@ func TestProbeFileIsNotAKeyNotCountedAndSweptAtStartup(t *testing.T) {
 	}
 }
 
-func statusFrom(t *testing.T, base string) Status {
-	t.Helper()
-	resp, err := http.Get(base + "/statusz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = resp.Body.Close() }()
-	var st Status
-	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
-		t.Fatal(err)
-	}
-	return st
-}
-
 func TestGaugesSeededAtStartupHealthyAndBroken(t *testing.T) {
 	e := newObsEnv(t)
 	body := e.metrics(t)
-	if mval(body, "fscache_store_writable") != "1" || mval(body, "fscache_store_free_bytes") == "" || mval(body, "fscache_store_free_bytes") == "0" {
-		t.Fatalf("healthy start: writable=%q free=%q", mval(body, "fscache_store_writable"), mval(body, "fscache_store_free_bytes"))
+	free := mval(body, "fscache_store_free_bytes")
+	if mval(body, "fscache_store_writable") != "1" || free == "" || free == "0" {
+		t.Fatalf("healthy start: writable=%q free=%q", mval(body, "fscache_store_writable"), free)
 	}
 	disk := &srvDisk{avail: 4096, openErr: syscall.EROFS}
 	clock := &atomic.Int64{}
@@ -662,14 +654,14 @@ func TestGaugesSeededAtStartupHealthyAndBroken(t *testing.T) {
 	if _, err := c.Put(context.Background(), "present", strings.NewReader("data")); err != nil {
 		t.Fatal(err)
 	}
-	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: metrics.New(reg), Registry: reg, Sampler: smp}))
+	srv := httptest.NewServer(newTestServer(t, Config{AnonymousLevel: LevelReadWrite, Cache: c, Sampler: smp}))
 	defer srv.Close()
 	resp, _ := http.Get(srv.URL + "/metrics")
 	b, _ := io.ReadAll(resp.Body)
 	_ = resp.Body.Close()
-	if mval(string(b), "fscache_store_writable") != "0" || mval(string(b), "fscache_store_free_bytes") != "4096" {
-		t.Fatalf("broken start: writable=%q free=%q; want 0 and 4096", mval(string(b), "fscache_store_writable"), mval(string(b), "fscache_store_free_bytes"))
+	writable, free := mval(string(b), "fscache_store_writable"), mval(string(b), "fscache_store_free_bytes")
+	if writable != "0" || free != "4096" {
+		t.Fatalf("broken start: writable=%q free=%q; want 0 and 4096", writable, free)
 	}
 	g, err := http.Get(srv.URL + "/present")
 	if err != nil {
@@ -681,7 +673,7 @@ func TestGaugesSeededAtStartupHealthyAndBroken(t *testing.T) {
 	}
 }
 
-// ---- REQ-OBS-003: /statusz ---------------------------------------------------------------------------------------------------
+// ---- REQ-OBS-003: /statusz ----
 
 func TestStatuszHasDiskFields(t *testing.T) {
 	e := newObsEnv(t)
@@ -701,7 +693,9 @@ func TestStatuszHasDiskFields(t *testing.T) {
 			t.Errorf("put_errors.%s missing or not a number", r)
 		}
 	}
-	for _, old := range []string{"version", "store_bytes", "store_entries", "cache_hits", "evicted_entries", "auth_enabled"} {
+	for _, old := range []string{
+		"version", "store_bytes", "store_entries", "cache_hits", "evicted_entries", "auth_enabled",
+	} {
 		if _, ok := m[old]; !ok {
 			t.Errorf("the existing field %s is gone", old)
 		}
@@ -717,7 +711,8 @@ func TestStatuszAgreesWithMetricsOnDiskSignalsInEveryState(t *testing.T) {
 			e.advance(6)
 		},
 		"after one failed PUT of each reason": func(e *obsEnv) {
-			for _, err := range []error{syscall.ENOSPC, syscall.EROFS, cache.ErrEntryTooLarge, context.Canceled, errors.New("x")} {
+			fails := []error{syscall.ENOSPC, syscall.EROFS, cache.ErrEntryTooLarge, context.Canceled, errors.New("x")}
+			for _, err := range fails {
 				e.store.fail(err)
 				e.put(t, "k", "v")
 			}
@@ -735,13 +730,15 @@ func TestStatuszAgreesWithMetricsOnDiskSignalsInEveryState(t *testing.T) {
 		if mval(body, "fscache_store_writable") != wantW {
 			t.Errorf("%s: writable gauge %q vs statusz %v", name, mval(body, "fscache_store_writable"), m["store_writable"])
 		}
-		if got, want := fmt.Sprintf("%.0f", m["store_free_bytes"]), mval(body, "fscache_store_free_bytes"); got != want && !strings.Contains(want, "e+") {
-			t.Errorf("%s: free bytes statusz %s vs metrics %s", name, got, want)
+		series := mval(body, "fscache_store_free_bytes")
+		if free, err := strconv.ParseFloat(series, 64); err != nil || m["store_free_bytes"] != free {
+			t.Errorf("%s: free bytes statusz %v vs metrics %q", name, m["store_free_bytes"], series)
 		}
 		pe := m["put_errors"].(map[string]any)
 		for _, r := range reasons {
-			if fmt.Sprintf("%.0f", pe[r]) != mval(body, fmt.Sprintf(`fscache_put_errors_total{reason=%q}`, r)) {
-				t.Errorf("%s: put_errors.%s statusz %v vs metrics %s", name, r, pe[r], mval(body, fmt.Sprintf(`fscache_put_errors_total{reason=%q}`, r)))
+			series := mval(body, fmt.Sprintf(`fscache_put_errors_total{reason=%q}`, r))
+			if fmt.Sprintf("%.0f", pe[r]) != series {
+				t.Errorf("%s: put_errors.%s statusz %v vs metrics %s", name, r, pe[r], series)
 			}
 		}
 	}
@@ -773,7 +770,10 @@ func TestStatuszHTMLShowsDataDirRow(t *testing.T) {
 		want string
 	}{
 		{"healthy", func(*obsEnv) {}, "writable"},
-		{"read-only", func(e *obsEnv) { e.disk.set(func(d *srvDisk) { d.openErr = syscall.EROFS }); e.advance(6) }, "NOT writable"},
+		{"read-only", func(e *obsEnv) {
+			e.disk.set(func(d *srvDisk) { d.openErr = syscall.EROFS })
+			e.advance(6)
+		}, "NOT writable"},
 	} {
 		e := newObsEnv(t)
 		tc.mod(e)
@@ -786,7 +786,8 @@ func TestStatuszHTMLShowsDataDirRow(t *testing.T) {
 		b, _ := io.ReadAll(resp.Body)
 		_ = resp.Body.Close()
 		page := string(b)
-		if !strings.Contains(page, "Data directory") || !strings.Contains(page, tc.want) || !strings.Contains(page, "GiB free") {
+		hasRow := strings.Contains(page, "Data directory") && strings.Contains(page, tc.want)
+		if !hasRow || !strings.Contains(page, "GiB free") {
 			t.Errorf("%s: page lacks the Data directory row (%q, GiB free)", tc.name, tc.want)
 		}
 		if tc.name == "healthy" && strings.Contains(page, "NOT writable") {
@@ -818,22 +819,6 @@ func TestAuthSurfaceUnchangedWithDiskSignals(t *testing.T) {
 	}
 }
 
-// newCappedCache is a real cache with a store cap (the cap lives in the cache; the chunked-body backstop is its capped reader).
-func newCappedCache(t *testing.T, capBytes int64) *cache.Cache {
-	t.Helper()
-	blobs, err := blobstore.New(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := cache.New(blobs, meta, cache.WithMaxBytes(capBytes))
-	t.Cleanup(func() { _ = c.Close() })
-	return c
-}
-
 // free bytes above int64 are clamped for the page, never wrapped negative
 func TestClampInt64(t *testing.T) {
 	if got := clampInt64(1 << 63); got != 1<<63-1 {
@@ -844,25 +829,16 @@ func TestClampInt64(t *testing.T) {
 	}
 }
 
-// A PUT of a key spelled like the probe file never touches the probe file, and the blob is stored (the probe file lives at the blobs root, keys one level down).
+// A PUT of a key spelled like the probe file leaves that file alone, and the blob is stored:
+// the probe file lives at the blobs root, keys one level down.
 func TestPutOfProbeLikeKeysLeavesTheProbeFileAlone(t *testing.T) {
 	dir := t.TempDir()
-	blobs, err := blobstore.New(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	meta, err := metadata.Open(filepath.Join(t.TempDir(), "meta.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := cache.New(blobs, meta)
-	t.Cleanup(func() { _ = c.Close() })
+	c, _ := newTestCacheAt(t, dir)
 	name := ".tmp-probe-0123456789abcdef"
 	if err := os.WriteFile(filepath.Join(dir, name), []byte("probe"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	reg := prometheus.NewRegistry()
-	srv := httptest.NewServer(New(Config{AnonymousLevel: LevelReadWrite, Cache: c, Metrics: metrics.New(reg), Registry: reg}))
+	srv := httptest.NewServer(newTestServer(t, Config{AnonymousLevel: LevelReadWrite, Cache: c}))
 	defer srv.Close()
 	for _, key := range []string{".tmp-x", name, "a/" + name} {
 		req, _ := http.NewRequest(http.MethodPut, srv.URL+"/"+key, strings.NewReader("blob-"+key))
@@ -889,8 +865,8 @@ func TestPutOfProbeLikeKeysLeavesTheProbeFileAlone(t *testing.T) {
 	}
 }
 
-// Counts the goroutines parked in a select inside Sampler.Get, which is the refresh wait. A goroutine blocked on a mutex has another state, so a lock
-// held across the wait would not be counted.
+// Counts the goroutines parked in a select inside Sampler.Get, which is the refresh wait. One blocked
+// on a mutex is in another state, so a lock held across the wait is not counted.
 func scrapesParkedAtRefreshWait(stacks string) int {
 	n := 0
 	for _, g := range strings.Split(stacks, "\n\n") {
@@ -902,9 +878,8 @@ func scrapesParkedAtRefreshWait(stacks string) int {
 	return n
 }
 
-// Scrapes do not queue behind each other while a probe runs. With the probe blocked and no timer able to fire, all 40 scrapes must be parked at the
-// refresh wait in Sampler.Get at once; if they queued, only one could be. Proved by order of events, with no time bound a slow machine can miss
-// (REQ-OBS-002-AC5).
+// With the probe blocked and no timer able to fire, all 40 scrapes must be parked at the refresh wait
+// at once, so no time bound is needed (REQ-OBS-002-AC5).
 func TestConcurrentScrapesDoNotQueueBehindAProbe(t *testing.T) {
 	const scrapes = 40
 	e := newObsEnvSampler(t, storesample.Options{WaitBudget: time.Hour, ProbeLimit: time.Hour})
@@ -917,7 +892,7 @@ func TestConcurrentScrapesDoNotQueueBehindAProbe(t *testing.T) {
 	var wg sync.WaitGroup
 	for i := 0; i < scrapes; i++ {
 		wg.Add(1)
-		go func() { defer wg.Done(); e.metrics(t) }()
+		go func() { defer wg.Done(); scrape(t, e.srv.URL) }()
 	}
 	buf := make([]byte, 8<<20)
 	deadline := time.Now().Add(60 * time.Second) // reached only when the scrapes queue
@@ -925,7 +900,8 @@ func TestConcurrentScrapesDoNotQueueBehindAProbe(t *testing.T) {
 		if time.Now().After(deadline) {
 			release()
 			wg.Wait()
-			t.Fatalf("only %d of %d scrapes reached the sampler while the probe was blocked: they queue behind each other", inGet, scrapes)
+			t.Fatalf("only %d of %d scrapes reached the sampler during the blocked probe: they queue behind each other",
+				inGet, scrapes)
 		}
 		time.Sleep(time.Millisecond)
 		inGet = scrapesParkedAtRefreshWait(string(buf[:runtime.Stack(buf, true)]))

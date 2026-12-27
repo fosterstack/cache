@@ -6,10 +6,8 @@ import (
 	"testing"
 )
 
-// REQ-AUTH-002-AC1 / REQ-AUTH-005-AC4 (release-candidate review, server area): the
-// comparison runs on fixed-size digests, so crypto/subtle.ConstantTimeCompare
-// never sees inputs of differing length and the credential's byte length is
-// not measurable from its early return.
+// REQ-AUTH-002-AC1 / REQ-AUTH-005-AC4: the comparison runs on fixed-size digests, so
+// ConstantTimeCompare's early return cannot reveal the credential's length.
 func TestCredentialDigestIsFixedSize(t *testing.T) {
 	for _, n := range []int{0, 1, 7, 64, 4096} {
 		s := strings.Repeat("x", n)
