@@ -43,6 +43,7 @@ ALLOW_FILES=(
   'bin/check-file-allowlist.sh'
   'bin/check-file-allowlist-test.sh'
   'bin/vex-forms.py'
+  'bin/vex-forms-test.sh'
   'bin/vex-index.py'
   'bin/release-layout.py'
   'bin/check-version-literals.sh'

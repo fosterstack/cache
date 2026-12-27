@@ -188,7 +188,7 @@ def _alias_classes(statements):
     return [root(ids[0]) if ids else None for ids in named]
 
 
-def _by_target(statements):
+def _by_target(statements, package_key):
     """{(alias class, product, subcomponents): [(statement index, product index, timestamp)]}"""
     groups = {}
     for i, (st, vulnerability) in enumerate(zip(statements, _alias_classes(statements))):
@@ -197,19 +197,18 @@ def _by_target(statements):
         for pi, p in enumerate(st.get("products") or []):
             if not isinstance(p, dict):
                 continue
-            subs = frozenset(_package_key(s.get("@id")) for s in p.get("subcomponents") or [] if isinstance(s, dict))
+            subs = frozenset(package_key(s) for s in p.get("subcomponents") or [] if isinstance(s, dict))
             key = (vulnerability, _product_key(product_id(p)), subs)
             groups.setdefault(key, []).append((i, pi, _stamp(st.get("timestamp"))))
     return groups
 
 
-def superseded(statements):
-    """{(statement index, product index)} that a LATER statement for the same vulnerability, product and subcomponent
-    set replaces: the latest statement of such a pair is the current one, whatever its status, so a later `affected`
-    retracts an earlier `not_affected`. 'Later' is one total order per pair: by timestamp when EVERY statement of the
-    pair carries a readable one (equal times: document order), else by document order for the whole pair."""
+def superseded(statements, package_key=lambda sub: _package_key(sub.get("@id"))):
+    """{(statement index, product index)} that a LATER statement replaces: one for the same vulnerability (the whole
+    alias class), product and packages (by package_key). The latest of them stands, whatever its status. 'Later' is by
+    timestamp when every one of them carries a readable one (equal times: document order), else by document order."""
     dead = set()
-    for entries in _by_target(statements).values():
+    for entries in _by_target(statements, package_key).values():
         latest = entries[-1]
         if all(stamp is not None for _, _, stamp in entries):
             latest = max(entries, key=lambda e: (e[2], e[0], e[1]))

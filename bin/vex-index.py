@@ -1,24 +1,30 @@
 #!/usr/bin/env python3
-"""vex-index: derive and check the final image index that carries the release's VEX (REQ-REL-010-AC1: the attestation carries the VEX in the form Docker Scout applies).
+"""vex-index: derive and check the final image index that carries the release's VEX (REQ-REL-010-AC1: the attestation
+carries the VEX in the form Docker Scout applies).
 
 The final index F is the built index D plus one attestation-manifest child per platform; every child carries the
-release's OpenVEX document, in the form Docker Scout applies (scout_form), as an in-toto statement whose subject is that platform's own digest. F is a pure function
-of the bytes of D and of the VEX file: nothing signed or promoted ever names D.
+release's OpenVEX document, in the form Docker Scout applies (scout_form), as an in-toto statement whose subject is that
+platform's own digest. F is a pure function of the bytes of D and of the VEX file: nothing signed or promoted ever names
+D.
 
   compute       --index D.json --vex VEX.json --out-dir DIR           (the pieces, into an empty directory)
   verify        --final F.json --vex VEX.json --blobs DIR/blobs --base D.json
-  layout        --layout DIR --vex VEX.json                           (in place: DIR is an OCI image layout whose index.json names D;
-                                                                       afterwards it names F, every new blob is in blobs/sha256)
-  verify-layout --layout DIR --vex VEX.json --base-digest sha256:.. (F is in the layout, canonical, with its attestations)
-  sidecar       --layout DIR --vex VEX.json --digest-file OUT/V.digest (the digest file Build records follows the layout: D's digest becomes F's)
+  layout        --layout DIR --vex VEX.json     (in place: DIR is an OCI image layout whose index.json names D;
+                                                 afterwards it names F, every new blob is in blobs/sha256)
+  verify-layout --layout DIR --vex VEX.json --base-digest sha256:..
+                                                (F is in the layout, canonical, with its attestations)
+  sidecar       --layout DIR --vex VEX.json --digest-file OUT/V.digest
+                                                (the digest file Build records follows: D's digest becomes F's)
 
 verify always performs the full validation. There is no network code at all: nothing is pushed, nothing is read from a
-registry. Standard library only; nothing in the environment (CI variables, locale, time zone, clock) influences any output.
+registry. Standard library only; nothing in the environment (CI variables, locale, time zone, clock) influences any
+output.
 
-Layout commands: the layout is Build's own directory, owned by the user that runs the tool and not writable by anyone else (refused
-otherwise). The tool checks the whole layout before writing, writes only what it owns and removes it again on failure, and checks the
-layout's exact state before and after the commit; a change by another process fails the run. A process of the same user that writes
-into the layout while the tool runs is outside what the tool can exclude; the chain runs verify-layout as a separate read-only step.
+Layout commands: the layout is Build's own directory, owned by the user that runs the tool and not writable by anyone
+else (refused otherwise). The tool checks the whole layout before writing, writes only what it owns and removes it again
+on failure, and checks the layout's exact state before and after the commit; a change by another process fails the run.
+A process of the same user that writes into the layout while the tool runs is outside what the tool can exclude; the
+chain runs verify-layout as a separate read-only step.
 
 Exit status: 0 success, 2 the input was refused (a plain reason on stderr), 1 an unexpected error.
 """
@@ -55,8 +61,9 @@ MAX_SMALL_BLOB_BYTES = 64 << 10  # an attestation manifest or config
 
 # every digest, port and name below is ASCII only: [0-9] and explicit classes, never \d or \w
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# RFC 3339 section 5.6: T and Z in either case, seconds up to 60 (leap second), at least one fractional digit
-TIMESTAMP = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})[Tt]([0-9]{2}):([0-9]{2}):([0-9]{2})(\.[0-9]+)?([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])")
+# "2026-10-07T09:00:00Z" and "2016-12-31t23:59:60.5+05:30" match; "2026-10-07 09:00:00Z" does not
+TIMESTAMP = re.compile(r"(?P<date>[0-9]{4}-[0-9]{2}-[0-9]{2})[Tt](?P<time>[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]+)?"
+                       r"([Zz]|[+-]([01][0-9]|2[0-3]):[0-5][0-9])")
 
 
 class Refuse(Exception):
@@ -163,11 +170,12 @@ def is_timestamp(value):
     match = TIMESTAMP.fullmatch(value) if isinstance(value, str) else None
     if not match:
         return False
-    hour, minute, second = int(match.group(4)), int(match.group(5)), int(match.group(6))
-    if hour > 23 or minute > 59 or second > 60:
+    year, month, day = map(int, match["date"].split("-"))
+    hour, minute, second = map(int, match["time"].split(":"))
+    if second > 60:
         return False
     try:
-        datetime.datetime(int(match.group(1)), int(match.group(2)), int(match.group(3)), hour, minute, min(second, 59))
+        datetime.datetime(year, month, day, hour, minute, min(second, 59))
     except ValueError:
         return False
     return True
@@ -262,7 +270,8 @@ def check_statement(statement):
         raise Refuse("vex: status must be one of %s" % ", ".join(STATUSES))
     if "justification" in statement and statement["justification"] not in JUSTIFICATIONS:
         raise Refuse("vex: justification is not one the schema defines")
-    if status == "not_affected" and not (non_empty(statement.get("justification")) or non_empty(statement.get("impact_statement"))):
+    explained = non_empty(statement.get("justification")) or non_empty(statement.get("impact_statement"))
+    if status == "not_affected" and not explained:
         raise Refuse("vex: not_affected needs a justification or an impact_statement")
     if status == "affected" and not non_empty(statement.get("action_statement")):
         raise Refuse("vex: affected needs an action_statement")
@@ -293,7 +302,8 @@ def check_vex(data):
 
 # ---------------------------------------------------------------- the index
 def is_string_map(value):
-    return isinstance(value, dict) and all(isinstance(key, str) and isinstance(item, str) for key, item in value.items())
+    return (isinstance(value, dict)
+            and all(isinstance(key, str) and isinstance(item, str) for key, item in value.items()))
 
 
 def is_string_list(value):
@@ -395,11 +405,13 @@ def load_index(data, final):
 
 # ---------------------------------------------------------------- the attestation of one platform
 def scout_form(vex):
-    """the VEX file in the form Docker Scout applies, which is what every attestation carries as its predicate. Scout's own attestation command stores a statement whose
-    products are the vulnerable PACKAGES (the image is the in-toto subject, so the image purl is not repeated): a product that names the attested image (SUBJECT_NAME, as @id
-    or identifiers.purl) and lists subcomponents is replaced by them, in order, once each; every other product stays whole, so a claim about another image is never
-    carried onto this one. Scout read our attestation when it held the VEX file as it is (a product = the image purl, the package as its subcomponent) and did not
-    apply it (rescan run 39978435878, Oct 23 2026; the fixture is Scout's own output, held in its test). The published VEX file itself is not changed;
+    """the VEX file in the form Docker Scout applies, which is what every attestation carries as its predicate. Scout's
+    own attestation command stores a statement whose products are the vulnerable PACKAGES (the image is the in-toto
+    subject, so the image purl is not repeated): a product that names the attested image (SUBJECT_NAME, as @id or
+    identifiers.purl) and lists subcomponents is replaced by them, in order, once each; every other product stays whole,
+    so a claim about another image is never carried onto this one. Scout read our attestation when it held the VEX file
+    as it is (a product = the image purl, the package as its subcomponent) and did not apply it (rescan run 39978435878,
+    Oct 23 2026; the fixture is Scout's own output, held in its test). The published VEX file itself is not changed;
     this is a pure function of its bytes, like everything else here."""
     out = json.loads(json.dumps(vex))
     for statement in out.get("statements", []):
@@ -407,7 +419,8 @@ def scout_form(vex):
         for product in statement.get("products", []):
             subcomponents = product.get("subcomponents")
             names_image = SUBJECT_NAME in (product.get("@id"), (product.get("identifiers") or {}).get("purl"))
-            for item in (subcomponents if names_image and isinstance(subcomponents, list) and subcomponents else [product]):
+            replaced = names_image and isinstance(subcomponents, list) and subcomponents
+            for item in (subcomponents if replaced else [product]):
                 key = canonical(item)
                 if key not in seen:
                     seen.add(key)
@@ -426,7 +439,8 @@ def build_attestation(platform_digest, vex):
     config = canonical({"architecture": "unknown", "created": "1970-01-01T00:00:00Z", "os": "unknown",
                         "rootfs": {"diff_ids": [layer["digest"]], "type": "layers"}})
     config_descriptor = {"mediaType": OCI_CONFIG, "digest": digest_of(config), "size": len(config)}
-    manifest = canonical({"schemaVersion": 2, "mediaType": OCI_MANIFEST, "config": config_descriptor, "layers": [layer]})
+    manifest = canonical({"schemaVersion": 2, "mediaType": OCI_MANIFEST, "config": config_descriptor,
+                          "layers": [layer]})
     descriptor = {
         "mediaType": OCI_MANIFEST, "digest": digest_of(manifest), "size": len(manifest),
         "annotations": {"vnd.docker.reference.digest": platform_digest, "vnd.docker.reference.type": ATTESTATION},
@@ -459,13 +473,14 @@ def check_path(path):
 
 
 def require_trusted_ancestors(path):
-    """every directory above path is owned by this user or by root and cannot be used by others to rename or replace what is below it
-    (not writable by group or others, or sticky)"""
+    """every directory above path is owned by this user or by root and cannot be used by others to rename or replace
+    what is below it (not writable by group or others, or sticky)"""
     here = os.path.dirname(os.path.abspath(path))
     while True:
         info = os.stat(here)
         if info.st_uid not in (os.geteuid(), 0) or (info.st_mode & 0o022 and not info.st_mode & stat.S_ISVTX):
-            raise Refuse("%s, above the layout, could be used by another account to replace it (it must be owned by this user or root and not writable by group or others, or sticky)" % here)
+            raise Refuse("%s, above the layout, could be used by another account to replace it (it must be owned by "
+                         "this user or root and not writable by group or others, or sticky)" % here)
         parent = os.path.dirname(here)
         if parent == here:
             return
@@ -489,8 +504,8 @@ def open_parent(path):
 
 
 def read_regular(dir_fd, name, limit, what, private=False):
-    """the bytes of a regular file inside an open directory, refusing anything else and anything above limit (with private: and a file
-    that another account could change)"""
+    """the bytes of a regular file inside an open directory, refusing anything else and anything above limit (with
+    private: and a file that another account could change)"""
     if name in ("", ".", ".."):
         raise Refuse("%s is not a file name" % what)
     try:
@@ -521,7 +536,7 @@ def read_regular(dir_fd, name, limit, what, private=False):
 def read_path(path, limit):
     parent_fd, name = open_parent(path)
     try:
-        require_trusted_ancestors(path)      # an input file is read only when no other account could have written it or replaced it on the way
+        require_trusted_ancestors(path)      # an input no other account could have written or replaced
         return read_regular(parent_fd, name, limit, path, private=True)
     finally:
         os.close(parent_fd)
@@ -530,7 +545,8 @@ def read_path(path, limit):
 def list_directory(dir_fd, what):
     """{name: file type bits} of every entry (hidden ones too), or a refusal when the directory cannot be listed"""
     try:
-        return {name: stat.S_IFMT(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode) for name in os.listdir(dir_fd)}
+        return {name: stat.S_IFMT(os.stat(name, dir_fd=dir_fd, follow_symlinks=False).st_mode)
+                for name in os.listdir(dir_fd)}
     except OSError as err:
         raise Refuse("cannot list %s: %s" % (what, err.strerror))
 
@@ -557,9 +573,10 @@ def compute(index_bytes, vex_bytes):
     descriptors, blobs, summary = [], {}, {}
     attested = scout_form(vex)
     try:
-        check_vex(canonical(attested))   # verify runs this same check on the attested predicate: refuse here what verify would refuse
+        check_vex(canonical(attested))   # verify checks the attested predicate so: refuse here what it would refuse
     except Refuse as e:
-        raise Refuse("the VEX in the form Docker Scout applies is not a valid VEX (two statements that name the image in two forms are identical there): %s" % e)
+        raise Refuse("the VEX in the form Docker Scout applies is not a valid VEX (two statements that name the image "
+                     "in two forms are identical there): %s" % e)
     for name, entry in platforms:
         descriptor, parts = build_attestation(entry["digest"], attested)
         descriptors.append(descriptor)
@@ -622,7 +639,8 @@ BLOB_CAPS = {"manifest": MAX_SMALL_BLOB_BYTES, "config": MAX_SMALL_BLOB_BYTES, "
 
 
 class Blobs:
-    """a blobs directory (holding sha256/<hex>) opened once; every blob is read bounded and checked against its digest"""
+    """a blobs directory (holding sha256/<hex>) opened once; every blob is read bounded and checked against its
+    digest"""
 
     def __init__(self, path, dir_fd=None):
         self.root_fd = open_directory(path, dir_fd)
@@ -657,8 +675,8 @@ class Blobs:
 
 
 def check_final(final_bytes, blobs, vex, forbidden):
-    """Validate a final index completely: its shape and order, every attestation rebuilt from its predicate and
-    compared byte for byte, the predicates equal to scout_form(vex) and to each other, and no digest of D or F inside a blob.
+    """Validate a final index completely: its shape and order, every attestation rebuilt from its predicate and compared
+    byte for byte, the predicates equal to scout_form(vex) and to each other, and no digest of D or F inside a blob.
     Returns the parsed final index, its attestation descriptors and the digests of the blobs they need."""
     final, platforms = load_index(final_bytes, final=True)
     if final_bytes != canonical(final):
@@ -676,7 +694,8 @@ def check_final(final_bytes, blobs, vex, forbidden):
             raise Refuse("attestation annotations are not exactly the two keys")
         if annotations["vnd.docker.reference.type"] != ATTESTATION:
             raise Refuse("attestation annotations are wrong")
-        if (set(entry) != {"mediaType", "digest", "size", "annotations", "platform"} or entry["mediaType"] != OCI_MANIFEST
+        if (set(entry) != {"mediaType", "digest", "size", "annotations", "platform"}
+                or entry["mediaType"] != OCI_MANIFEST
                 or entry["platform"] != {"architecture": "unknown", "os": "unknown"}):
             raise Refuse("an attestation descriptor is not in the canonical shape")
         reference = annotations["vnd.docker.reference.digest"]
@@ -690,7 +709,8 @@ def check_final(final_bytes, blobs, vex, forbidden):
     needed = set()
     for entry in attestations:
         reference = entry["annotations"]["vnd.docker.reference.digest"]
-        manifest = load_json(blobs.read(entry["digest"], entry["size"], "manifest"), "attestation manifest", limits=False)
+        manifest = load_json(blobs.read(entry["digest"], entry["size"], "manifest"), "attestation manifest",
+                             limits=False)
         try:
             layer = manifest["layers"][0]
             statement = load_json(blobs.read(layer["digest"], layer["size"], "statement"), "statement", limits=False)
@@ -748,30 +768,39 @@ LAYOUT_TOP = {"oci-layout": stat.S_IFREG, "index.json": stat.S_IFREG, "blobs": s
 
 
 def open_layout(layout):
-    """(dir_fd, blobs, top-level index.json, its one descriptor, the bytes of oci-layout and index.json as read) of an OCI image layout directory, or a refusal; the caller closes both"""
+    """(dir_fd, blobs, top-level index.json, its one descriptor, the bytes of oci-layout and index.json as read) of an
+    OCI image layout directory, or a refusal; the caller closes both"""
     layout_fd = open_directory(layout)
     try:
         require_private(layout_fd, "the layout directory")
         require_trusted_ancestors(layout)
         if list_directory(layout_fd, "the layout") != LAYOUT_TOP:
-            raise Refuse("the layout must hold exactly oci-layout, index.json and blobs/ (regular files and a directory, no links)")
+            raise Refuse("the layout must hold exactly oci-layout, index.json and blobs/ (regular files and a "
+                         "directory, no links)")
         marker_bytes = read_regular(layout_fd, "oci-layout", 1024, "oci-layout", private=True)
         marker = load_json(marker_bytes, "oci-layout")
         if marker != {"imageLayoutVersion": "1.0.0"}:
             raise Refuse("oci-layout is not exactly imageLayoutVersion 1.0.0")
-        top_bytes = read_regular(layout_fd, "index.json", MAX_INDEX_BYTES, "index.json", private=True)      # read once: what is parsed is what is compared later
+        top_bytes = read_regular(layout_fd, "index.json", MAX_INDEX_BYTES, "index.json",
+                                 private=True)      # read once: what is parsed is what is compared later
         top = load_json(top_bytes, "the layout's index.json")
         entries = top.get("manifests") if isinstance(top, dict) else None
-        if not isinstance(top, dict) or top.get("schemaVersion") != 2 or not isinstance(entries, list) or len(entries) != 1:
+        if (not isinstance(top, dict) or top.get("schemaVersion") != 2 or not isinstance(entries, list)
+                or len(entries) != 1):
             raise Refuse("the layout's index.json must have schemaVersion 2 and exactly one descriptor")
-        if set(top) - {"schemaVersion", "mediaType", "manifests", "annotations"} or top.get("mediaType", OCI_INDEX) != OCI_INDEX \
+        if set(top) - {"schemaVersion", "mediaType", "manifests", "annotations"} \
+                or top.get("mediaType", OCI_INDEX) != OCI_INDEX \
                 or ("annotations" in top and not is_string_map(top["annotations"])):
-            raise Refuse("the layout's index.json has fields this tool does not handle (mediaType must be the OCI index, annotations strings)")
+            raise Refuse("the layout's index.json has fields this tool does not handle (mediaType must be the OCI "
+                         "index, annotations strings)")
         entry = entries[0]
-        if (not isinstance(entry, dict) or set(entry) - {"mediaType", "digest", "size", "annotations"} or entry.get("mediaType") != OCI_INDEX
-                or not isinstance(entry.get("digest"), str) or not DIGEST.fullmatch(entry["digest"]) or not is_int(entry.get("size"))
-                or not 0 < entry["size"] <= MAX_FINAL_BYTES or ("annotations" in entry and not is_string_map(entry["annotations"]))):
-            raise Refuse("the layout's one descriptor must be an OCI image index (mediaType, digest, size, annotations as strings)")
+        if (not isinstance(entry, dict) or set(entry) - {"mediaType", "digest", "size", "annotations"}
+                or entry.get("mediaType") != OCI_INDEX
+                or not isinstance(entry.get("digest"), str) or not DIGEST.fullmatch(entry["digest"])
+                or not is_int(entry.get("size")) or not 0 < entry["size"] <= MAX_FINAL_BYTES
+                or ("annotations" in entry and not is_string_map(entry["annotations"]))):
+            raise Refuse("the layout's one descriptor must be an OCI image index (mediaType, digest, size, "
+                         "annotations as strings)")
         blobs = Blobs("blobs", layout_fd)
         try:
             require_private(blobs.root_fd, "blobs/")
@@ -788,15 +817,17 @@ def open_layout(layout):
 
 
 def require_private(fd, what):
-    """only this user may change what is at fd: owned by the effective user and not writable by group or others (a layout another account can
-    write to cannot be checked by looking at it, so it is refused)"""
+    """only this user may change what is at fd: owned by the effective user and not writable by group or others (a
+    layout another account can write to cannot be checked by looking at it, so it is refused)"""
     info = os.fstat(fd)
     if info.st_uid != os.geteuid() or info.st_mode & 0o022:
-        raise Refuse("%s is not private to this user (it must be owned by the effective user and not writable by group or others)" % what)
+        raise Refuse("%s is not private to this user (it must be owned by the effective user and not writable by "
+                     "group or others)" % what)
 
 
 def hash_blobs(blobs):
-    """{hex name: size} of every blob in blobs/sha256: each a regular file named by its own sha256 (streamed, any size)"""
+    """{hex name: size} of every blob in blobs/sha256: each a regular file named by its own sha256 (streamed, any
+    size)"""
     found = {}
     for name, kind in list_directory(blobs.sha_fd, "blobs/sha256").items():
         if kind != stat.S_IFREG or not re.fullmatch(r"[0-9a-f]{64}", name):
@@ -827,15 +858,20 @@ def reach_image(blobs, found, entry, where):
         check_descriptor_fields(descriptor, what)
         name = hex_of(descriptor["digest"])
         if found.get(name) != descriptor["size"]:
-            raise Refuse("%s: the blob %s is missing or not the size its descriptor names" % (what, descriptor["digest"]))
+            raise Refuse("%s: the blob %s is missing or not the size its descriptor names"
+                         % (what, descriptor["digest"]))
         names.add(name)
     present(entry, where)
-    manifest = load_json(read_regular(blobs.sha_fd, hex_of(entry["digest"]), MAX_SMALL_BLOB_BYTES, where), where, limits=False)
-    if (not isinstance(manifest, dict) or manifest.get("schemaVersion") != 2 or manifest.get("mediaType") not in (OCI_MANIFEST, DOCKER_MANIFEST)
+    manifest = load_json(read_regular(blobs.sha_fd, hex_of(entry["digest"]), MAX_SMALL_BLOB_BYTES, where), where,
+                         limits=False)
+    if (not isinstance(manifest, dict) or manifest.get("schemaVersion") != 2
+            or manifest.get("mediaType") not in (OCI_MANIFEST, DOCKER_MANIFEST)
             or manifest["mediaType"] != entry["mediaType"] or not isinstance(manifest.get("layers"), list)):
-        raise Refuse("%s is not an image manifest (schemaVersion 2, the media type its descriptor names, a config and layers)" % where)
+        raise Refuse("%s is not an image manifest (schemaVersion 2, the media type its descriptor names, a config "
+                     "and layers)" % where)
     present(manifest.get("config"), where + " config")
-    config = load_json(read_regular(blobs.sha_fd, hex_of(manifest["config"]["digest"]), MAX_CONFIG_BYTES, where + " config"), where + " config", limits=False)
+    config_bytes = read_regular(blobs.sha_fd, hex_of(manifest["config"]["digest"]), MAX_CONFIG_BYTES, where + " config")
+    config = load_json(config_bytes, where + " config", limits=False)
     if not isinstance(config, dict):
         raise Refuse("%s config is not a JSON object" % where)
     for position, layer in enumerate(manifest["layers"]):
@@ -844,14 +880,16 @@ def reach_image(blobs, found, entry, where):
 
 
 def retained_children(index_bytes, final):
-    """[(label, descriptor)] of every child that is not an attestation (also one without a platform): each is an image that must be whole"""
+    """[(label, descriptor)] of every child that is not an attestation (also one without a platform): each is an image
+    that must be whole"""
     index, _ = load_index(index_bytes, final=final)
-    return [("child %d" % position, entry) for position, entry in enumerate(index["manifests"]) if not is_attestation(entry)]
+    return [("child %d" % position, entry) for position, entry in enumerate(index["manifests"])
+            if not is_attestation(entry)]
 
 
 def check_layout_blobs(blobs, children, extra_names):
-    """every blob of the layout is a regular file hashing to its name, every platform's image graph is present and exact,
-    and nothing else is in the directory beyond extra_names (which must also be present)"""
+    """every blob of the layout is a regular file hashing to its name, every platform's image graph is present and
+    exact, and nothing else is in the directory beyond extra_names (which must also be present)"""
     found = hash_blobs(blobs)
     reach = set(extra_names)
     for label, entry in children:
@@ -884,12 +922,14 @@ def directories_held(layout_fd, blobs, root_path):
         root_ok = same_directory(layout_fd, parent_fd, name)
     finally:
         os.close(parent_fd)
-    return root_ok and same_directory(blobs.root_fd, layout_fd, "blobs") and same_directory(blobs.sha_fd, blobs.root_fd, "sha256")
+    return (root_ok and same_directory(blobs.root_fd, layout_fd, "blobs")
+            and same_directory(blobs.sha_fd, blobs.root_fd, "sha256"))
 
 
 def layout_state_problem(layout_fd, blobs, files, blob_sizes, root_path):
-    """why the layout is not exactly the expected state (top-level files by name with their bytes, blobs with their sizes), or None;
-    the blobs are hashed first and every listing and file is read after that, so a change during the hashing is seen too"""
+    """why the layout is not exactly the expected state (top-level files by name with their bytes, blobs with their
+    sizes), or None; the blobs are hashed first and every listing and file is read after that, so a change during the
+    hashing is seen too"""
     if not directories_held(layout_fd, blobs, root_path):
         return "a directory of the layout was replaced while it was open"
     if hash_blobs(blobs) != blob_sizes:
@@ -922,11 +962,13 @@ def command_layout(args):
     try:
         d_bytes = read_index_blob(blobs, entry, MAX_INDEX_BYTES)
         final_bytes, new_blobs, result = compute(d_bytes, vex_bytes)
-        before = check_layout_blobs(blobs, retained_children(d_bytes, False), {hex_of(entry["digest"])})   # the whole layout, before anything is written
+        before = check_layout_blobs(blobs, retained_children(d_bytes, False),
+                                    {hex_of(entry["digest"])})   # the whole layout, before anything is written
         planned = dict(new_blobs)
         planned[digest_of(final_bytes)] = final_bytes
         for digest, data in planned.items():
-            if hex_of(digest) in before and read_regular(blobs.sha_fd, hex_of(digest), len(data), "blob " + digest) != data:
+            if (hex_of(digest) in before
+                    and read_regular(blobs.sha_fd, hex_of(digest), len(data), "blob " + digest) != data):
                 raise Refuse("a blob this run would write already exists with other content: %s" % digest)
         final_top = dict(top)
         descriptor = {"mediaType": OCI_INDEX, "digest": digest_of(final_bytes), "size": len(final_bytes)}
@@ -946,7 +988,8 @@ def command_layout(args):
             raise Refuse("the layout changed while this run was working (%s); nothing was committed" % problem)
         os.rename(tmp, "index.json", src_dir_fd=layout_fd, dst_dir_fd=layout_fd)
         tmp_made = False
-        problem = layout_state_problem(layout_fd, blobs, {"oci-layout": snapshot["oci-layout"], "index.json": top_out}, sizes, args.layout)
+        expected = {"oci-layout": snapshot["oci-layout"], "index.json": top_out}
+        problem = layout_state_problem(layout_fd, blobs, expected, sizes, args.layout)
         if problem:
             raise Refuse("the layout changed during the commit (%s); it is not trustworthy" % problem)
     except BaseException:
@@ -962,7 +1005,8 @@ def command_layout(args):
 
 
 def verify_layout_state(layout, vex_bytes, base_digest):
-    """check that the layout holds the canonical final index of the built index base_digest and the VEX file; returns the final index's digest"""
+    """check that the layout holds the canonical final index of the built index base_digest and the VEX file; returns
+    the final index's digest"""
     if not DIGEST.fullmatch(base_digest):
         raise Refuse("the built index's digest is not sha256:<64 lowercase hex>")
     layout_fd, blobs, top, entry, _snapshot = open_layout(layout)
@@ -978,7 +1022,8 @@ def verify_layout_state(layout, vex_bytes, base_digest):
         stripped["manifests"] = [e for e in final["manifests"] if not is_attestation(e)]
         if canonical(stripped) != canonical(built):
             raise Refuse("the final index minus its attestations differs from the built index")
-        check_layout_blobs(blobs, retained_children(final_bytes, True), {hex_of(entry["digest"]), hex_of(base_digest)} | {hex_of(d) for d in needed})
+        indexes = {hex_of(entry["digest"]), hex_of(base_digest)} | {hex_of(d) for d in needed}
+        check_layout_blobs(blobs, retained_children(final_bytes, True), indexes)
         return entry["digest"]
     finally:
         blobs.close()
@@ -994,8 +1039,9 @@ SIDECAR_LINE = re.compile(rb"sha256:[0-9a-f]{64}\n")
 
 
 def command_sidecar(args):
-    """OUT/<variant>.digest names the built index until layout has run; this moves it to the final index, after checking the layout is the final index of
-    exactly that built index and the VEX file (the one writer of that file besides the image assembly)"""
+    """OUT/<variant>.digest names the built index until layout has run; this moves it to the final index, after checking
+    the layout is the final index of exactly that built index and the VEX file (the one writer of that file besides the
+    image assembly)"""
     vex_bytes = read_path(args.vex, MAX_INDEX_BYTES)
     parent_fd, name = open_parent(args.digest_file)
     tmp, tmp_made = name + ".vex-index.tmp", False
@@ -1003,10 +1049,11 @@ def command_sidecar(args):
         require_trusted_ancestors(args.digest_file)
         current = read_regular(parent_fd, name, 128, args.digest_file, private=True)
         if not SIDECAR_LINE.fullmatch(current):
-            raise Refuse("%s must hold one line, sha256:<64 lowercase hex> and a newline, and nothing else" % args.digest_file)
+            raise Refuse("%s must hold one line, sha256:<64 lowercase hex> and a newline, and nothing else"
+                         % args.digest_file)
         final_digest = verify_layout_state(args.layout, vex_bytes, current[:-1].decode())
         try:
-            create_file(parent_fd, tmp, final_digest.encode() + b"\n")      # claimed exclusively; a temporary file that exists already is refused
+            create_file(parent_fd, tmp, final_digest.encode() + b"\n")   # claimed: an existing one is refused
         except FileExistsError:
             raise Refuse("%s.vex-index.tmp exists already; it is not this run's to remove" % args.digest_file)
         tmp_made = True
@@ -1033,27 +1080,37 @@ def build_parser():
     verify_parser = commands.add_parser("verify", help="check a final index (and, with --blobs, its attestations)")
     verify_parser.add_argument("--final", required=True)
     verify_parser.add_argument("--vex", required=True)
-    verify_parser.add_argument("--blobs", required=True, help="the blobs directory written by compute (holds sha256/<hex>)")
-    verify_parser.add_argument("--base", required=True, help="the built index file (the exclusion of its digest from the attestations is checked against it)")
-    layout_parser = commands.add_parser("layout", help="turn the built index of an OCI image layout into the final index, in place")
+    verify_parser.add_argument("--blobs", required=True,
+                               help="the blobs directory written by compute (holds sha256/<hex>)")
+    verify_parser.add_argument(
+        "--base", required=True,
+        help="the built index file (the exclusion of its digest from the attestations is checked against it)")
+    layout_parser = commands.add_parser(
+        "layout", help="turn the built index of an OCI image layout into the final index, in place")
     layout_parser.add_argument("--layout", required=True)
     layout_parser.add_argument("--vex", required=True)
-    verify_layout = commands.add_parser("verify-layout", help="check that an OCI image layout holds a canonical final index with its attestations")
+    verify_layout = commands.add_parser(
+        "verify-layout", help="check that an OCI image layout holds a canonical final index with its attestations")
     verify_layout.add_argument("--layout", required=True)
     verify_layout.add_argument("--vex", required=True)
-    sidecar_parser = commands.add_parser("sidecar", help="move OUT/<variant>.digest from the built index's digest to the final index's, after checking the layout")
+    sidecar_parser = commands.add_parser(
+        "sidecar",
+        help="move OUT/<variant>.digest from the built index's digest to the final index's, after checking the layout")
     sidecar_parser.add_argument("--layout", required=True)
     sidecar_parser.add_argument("--vex", required=True)
     sidecar_parser.add_argument("--digest-file", required=True)
-    verify_layout.add_argument("--base-digest", required=True, help="the built index's digest: the final index minus its attestations must equal that blob")
+    verify_layout.add_argument(
+        "--base-digest", required=True,
+        help="the built index's digest: the final index minus its attestations must equal that blob")
     return parser
 
 
 def main():
     args = build_parser().parse_args()
     try:
-        {"compute": command_compute, "verify": command_verify, "layout": command_layout, "verify-layout": command_verify_layout,
-         "sidecar": command_sidecar}[args.command](args)
+        run = {"compute": command_compute, "verify": command_verify, "layout": command_layout,
+               "verify-layout": command_verify_layout, "sidecar": command_sidecar}[args.command]
+        run(args)
     except Refuse as err:
         sys.stderr.write("vex-index: refused: %s\n" % err)
         sys.exit(2)
