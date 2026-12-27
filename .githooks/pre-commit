@@ -3,13 +3,8 @@
 # here is world-readable the moment it is pushed, permanently — forks,
 # mirrors and GH Archive keep it, and making the repo private later does
 # not undo it. This hook rejects staged files that don't match the
-# allowlist in bin/check-file-allowlist.sh, so ops runbooks, sprint state,
-# the brief, a stray .env or an editor swap file can't slip in on
-# autopilot.
-#
-# This repo is also the one an agent may push to main autonomously for
-# dependency bumps (brief §0.2(a)), which is exactly why it needs the
-# mechanical backstop rather than relying on judgment alone.
+# allowlist in bin/check-file-allowlist.sh, so ops runbooks, internal notes,
+# a stray .env or an editor swap file can't slip into a commit.
 #
 # Enable once per clone:
 #   git config core.hooksPath .githooks
