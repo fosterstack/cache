@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # bin/acceptance-k8s.sh: the Kubernetes deployment suite (REQ-DEPLOY-003-AC1). CANDIDATE_LOCAL is the candidate's local
-# tag. kind and kubectl come from the runner image (REQ-CHAIN-006-AC14).
+# tag. kind, kubectl and yq come from the runner image (REQ-CHAIN-006-AC14).
 set -euo pipefail
 source "${BASH_SOURCE[0]%/*}/acceptance-err-trap.sh"
 export CLIENT_LOCAL=fscache-client:accept
@@ -18,6 +18,9 @@ kind load docker-image "$CANDIDATE_LOCAL" --name fscache-accept
 
 write_manifests() (
 python3 bin/acceptance-k8s-manifests.py
+yq -i '(select(.kind == "Deployment").spec.template.spec.containers[] | select(.image == "ghcr.io/fosterstack/cache:vX.Y.Z"))
+  |= (.image = strenv(CANDIDATE_LOCAL) | .imagePullPolicy = "Never")' /tmp/fscache-k8s.yaml
+cat /tmp/fscache-k8s.yaml
 )
 
 apply_manifests() (
@@ -31,7 +34,23 @@ kubectl rollout status deploy/fscache --timeout=180s \
 )
 
 write_runner_pod() (
-python3 bin/acceptance-k8s-smoke.py
+cat > /tmp/runner-pod.yaml <<YAML
+apiVersion: v1
+kind: Pod
+metadata:
+  name: fscache-runner
+  labels:
+    app.kubernetes.io/name: fscache-runner
+spec:
+  restartPolicy: Never
+  containers:
+    - name: runner
+      image: $CLIENT_LOCAL
+      imagePullPolicy: Never
+      command: ["sleep", "3600"]
+YAML
+yq -i '.spec.containers[0].env = load("/tmp/runner-spec.yaml").spec.containers[0].env' /tmp/runner-pod.yaml
+cat /tmp/runner-pod.yaml
 )
 
 load_client_image() (
@@ -75,14 +94,7 @@ got=$(kubectl exec fscache-runner -- sh -c \
 )
 
 check_documented_smoke() (
-# Run the documented port-forward verbatim (backgrounded for CI),
-# then the documented smoke commands with their doc-declared
-# expected results.
-bash /tmp/pf-forward >/tmp/pf.log 2>&1 &   # the documented command, written by the step above
-pf=$!
-trap 'kill "$pf" 2>/dev/null || true' EXIT
-for _ in $(seq 1 30); do grep -q "Forwarding from" /tmp/pf.log && break; sleep 1; done
-bash /tmp/smoke-assert
+python3 bin/acceptance-k8s-smoke.py
 echo "REQ-DEPLOY-003-AC1: manifests + runner env block + smoke commands from docs/kubernetes.md pass"
 )
 

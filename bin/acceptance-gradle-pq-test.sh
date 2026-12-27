@@ -30,7 +30,12 @@ echo "openssl $*" >>"$CASE/openssl.log"
 case "${1:-}" in
   s_client)
     case "${S_CLIENT:-refused}" in
-      refused) echo "SSL routines::tlsv1 alert handshake failure"; exit "${S_CLIENT_RC:-1}" ;;
+      refused) echo "40A7753E5E7C0000:error:0A000410:SSL routines:ssl3_read_bytes:sslv3 alert handshake failure:../ssl/record/rec_layer_s3.c:1599:SSL alert number 40" >&2; exit "${S_CLIENT_RC:-1}" ;;
+      refused32) echo "40A7753E5E7C0000:error:0A000410:SSL routines:ssl3_read_bytes:ssl/tls alert handshake failure:ssl/record/rec_layer_s3.c:865:SSL alert number 40" >&2; exit 1 ;;
+      noserver) printf '%s\n' "40A7753E5E7C0000:error:8000006F:system library:BIO_connect:Connection refused:../crypto/bio/bio_sock2.c:114:calling connect()" \
+        "40A7753E5E7C0000:error:10000067:BIO routines:BIO_connect:connect error:../crypto/bio/bio_sock2.c:116:" "connect:errno=111" >&2; exit 1 ;;
+      otheralert) echo "40A7753E5E7C0000:error:0A00042E:SSL routines:ssl3_read_bytes:tlsv1 alert protocol version:../ssl/record/rec_layer_s3.c:1599:SSL alert number 70" >&2; exit 1 ;;
+      silent) exit 1 ;;
       *) echo "CONNECTION ESTABLISHED"; echo "Protocol version: TLSv1.3"; exit "${S_CLIENT_RC:-0}" ;;
     esac ;;
 esac
@@ -162,8 +167,6 @@ echo "BUILD SUCCESSFUL"
 SH
 chmod +x "$S/hostbin/gradlew"
 
-# the shared file the script sources (the error trap), if the script sources one: it is copied into each stand-in tree
-shared=$(sed -nE 's/^(source|\.) +.*[/"]([A-Za-z0-9_.-]+\.sh)"?.*$/\2/p' "$root/bin/acceptance-gradle-pq.sh" | head -1)
 runpq() { # NAME [VAR=VALUE...]
   local n=$1; shift
   export CASE="$S/$n"; local t="$CASE/tree" j="$CASE/jdk"
@@ -172,7 +175,7 @@ runpq() { # NAME [VAR=VALUE...]
   sed -E "s#(^|[ \"'>=(])/tmp/#\1$CASE/tmp/#g" "$root/bin/acceptance-gradle-pq.sh" >"$t/bin/acceptance-gradle-pq.sh"; : >"$t/bin/acceptance-gradle-statusz.java"
   printf ':core:compileJava\n:module-a:compileJava\n:module-c:test\n' >"$t/bench/gradle-sample/expected-from-cache.txt"
   cp "$S/hostbin/gradlew" "$t/bench/gradle-sample/gradlew"
-  if [ -n "$shared" ] && [ -f "$root/bin/$shared" ]; then cp "$root/bin/$shared" "$t/bin/$shared"; fi
+  sed -E "s#(^|[ \"'>=(])/tmp/#\1$CASE/tmp/#g" "$root/bin/acceptance-err-trap.sh" >"$t/bin/acceptance-err-trap.sh"
   echo CACERTS-FAKE >"$j/lib/security/cacerts"; echo PEM-FAKE >"$CASE/tls/cert.pem"
   cat >"$j/bin/keytool" <<'SH'
 #!/usr/bin/env bash
@@ -290,6 +293,20 @@ runpq pq_nobody STATUSZ_BODY=''
 [ "$RC" = 1 ] && errs pq_nobody | grep -q '::error::' && nores pq_nobody &&
   ok "pq script: an empty statusz body exits 1 with ::error::" || bad "pq script: an empty statusz body exits 1 with ::error::" "exit $RC"
 
+for v in 'nested:{"previous":{"tls_key_exchange":"post-quantum key exchange only"}}' \
+  'other_top:{"tls_key_exchange":"default","previous":{"tls_key_exchange":"post-quantum key exchange only"}}' \
+  'not_json:error: "tls_key_exchange":"post-quantum key exchange only"' \
+  'cut_off:{"tls_key_exchange":"post-quantum key exchange only",'; do
+  n=pq_${v%%:*}
+  runpq "$n" "STATUSZ_BODY=${v#*:}"
+  [ "$RC" = 1 ] && errs "$n" | grep -q '::error::' && [ ! -s "$S/$n/openssl.log" ] && nores "$n" &&
+    ok "pq script: statusz ${v%%:*} exits 1 with ::error::, no handshake, no result" ||
+    bad "pq script: statusz ${v%%:*} exits 1 with ::error::" "exit $RC"
+done
+runpq pq_indented STATUSZ_BODY=$'{\n  "previous": {"tls_key_exchange": "default"},\n  "tls_key_exchange": "post-quantum key exchange only"\n}'
+[ "$RC" = 0 ] && [ -s "$S/pq_indented/gh-out" ] && ok "pq script: an indented statusz with the top-level field passes" ||
+  bad "pq script: an indented statusz with the top-level field passes" "exit $RC"
+
 # the refusal: the verdict is the output, never s_client's exit status
 runpq pq_est S_CLIENT=established
 [ "$RC" = 1 ] && errs pq_est | grep -q '::error::' && nores pq_est &&
@@ -301,6 +318,16 @@ runpq pq_est1 S_CLIENT=established S_CLIENT_RC=1
 runpq pq_ref0 S_CLIENT=refused S_CLIENT_RC=0
 [ "$RC" = 0 ] && [ -s "$S/pq_ref0/gh-out" ] &&
   ok "pq script: a refused handshake passes even when s_client exits 0" || bad "pq script: a refused handshake passes even when s_client exits 0" "exit $RC"
+
+runpq pq_ref32 S_CLIENT=refused32
+[ "$RC" = 0 ] && [ -s "$S/pq_ref32/gh-out" ] && ok "pq script: the newer openssl wording of the handshake failure alert is a refusal" ||
+  bad "pq script: the newer openssl wording of the handshake failure alert is a refusal" "exit $RC"
+for m in noserver otheralert silent; do
+  runpq "pq_$m" "S_CLIENT=$m"
+  [ "$RC" = 1 ] && errs "pq_$m" | grep -q '::error::' && nores "pq_$m" &&
+    ok "pq script: s_client $m is no refusal: exit 1 with ::error::, no result" ||
+    bad "pq script: s_client $m is no refusal: exit 1 with ::error::" "exit $RC"
+done
 
 # a result line is appended, never replacing what the file holds
 runpq pq_append
@@ -341,12 +368,8 @@ PRE=strict_keytool runpq pq_loud FAIL_KEYTOOL=loud
 
 PRE=strict_keytool runpq pq_trap FAIL_KEYTOOL=silent
 kline=$(grep -n 'bin/keytool' "$root/bin/acceptance-gradle-pq.sh" | head -1 | cut -d: -f1)
-if [ -z "$shared" ]; then
-  bad "pq script: a silently failing command is named on stderr by an ::error:: line" "the script sources no shared trap file yet (no source or . line), the fix does not exist"
-else
-  ln=$(grep '^::error::' "$S/pq_trap/err" | grep 'acceptance-gradle-pq\.sh' | grep -E "(^|[^0-9])$kline([^0-9]|\$)" | grep 'keytool' | head -1 || true)
-  [ "$RC" != 0 ] && [ -n "$ln" ] &&
-    ok "pq script: a silent keytool failure gives an ::error:: line with the script name, line $kline and the command text" ||
-    bad "pq script: a silent keytool failure gives an ::error:: line with the script name, line $kline and the command text" "exit $RC: $(cat "$S/pq_trap/err" | tail -3 | tr '\n' '|')"
-fi
+ln=$(grep '^::error::' "$S/pq_trap/err" | grep 'acceptance-gradle-pq\.sh' | grep -E "(^|[^0-9])$kline([^0-9]|\$)" | grep 'keytool' | head -1 || true)
+[ "$RC" != 0 ] && [ -n "$ln" ] &&
+  ok "pq script: a silent keytool failure gives an ::error:: line with the script name, line $kline and the command text" ||
+  bad "pq script: a silent keytool failure gives an ::error:: line with the script name, line $kline and the command text" "exit $RC: $(cat "$S/pq_trap/err" | tail -3 | tr '\n' '|')"
 exit $((fails > 0))

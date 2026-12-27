@@ -25,10 +25,6 @@ write_oversized_java() { # target-file, package
   } > "$1"
 }
 
-word_after() {
-  awk -v p="$1" 'i = index($0, p) {split(substr($0, i + length(p)), w, " "); print w[1]; exit}' /tmp/capped-cold.log
-}
-key_of() { word_after "Build cache key for task '$1' is "; }
 head_code() { curl -s -o /dev/null -w '%{http_code}' -I "localhost:18096/$1"; }
 
 cold_build() (
@@ -37,11 +33,11 @@ cold_build() (
   # a = cold, b = warm — both carry the oversized module-a output.
   for copy in a b; do
     cp -r bench/gradle-sample "/tmp/gradle-capped-${copy}"
-    find "/tmp/gradle-capped-${copy}" -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +
+    remove_build_dirs "/tmp/gradle-capped-${copy}"
     cp "$bigsrc" "/tmp/gradle-capped-${copy}/module-a/src/main/java/com/fosterstack/bench/a/BenchBlob.java"
   done
   cp -r bench/gradle-sample /tmp/gradle-recovery
-  find /tmp/gradle-recovery -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +
+  remove_build_dirs /tmp/gradle-recovery
   (cd /tmp/gradle-capped-a && capped_build | tee /tmp/capped-cold.log) \
     || {
       echo "::error::first (cold) build against the capped server failed" \
@@ -52,7 +48,7 @@ cold_build() (
 
 # a small task that finished before the 413 uploaded and is on the server
 check_stored_key() (
-  core_key=$(key_of ':core:compileJava')
+  core_key=$(cache_key ':core:compileJava' /tmp/capped-cold.log)
   [ -n "${core_key}" ] || {
     echo "::error::no cache key logged for :core:compileJava in the cold build" >&2
     exit 1
@@ -67,12 +63,12 @@ check_stored_key() (
 
 # the oversized task's own key is the one the 413 line names, and it is not stored
 check_rejected_key() (
-  a_key=$(key_of ':module-a:compileJava')
+  a_key=$(cache_key ':module-a:compileJava' /tmp/capped-cold.log)
   [ -n "${a_key}" ] || {
     echo "::error::no cache key logged for the oversized task :module-a:compileJava" >&2
     exit 1
   }
-  rej_key=$(word_after "Could not store entry ")
+  rej_key=$(word_after "Could not store entry " /tmp/capped-cold.log)
   [ "${rej_key}" = "${a_key}" ] || {
     echo "::error::the 413'd entry (${rej_key:-none}) is not :module-a:compileJava's key (${a_key})" >&2
     exit 1
@@ -90,7 +86,7 @@ check_rejected_key() (
 check_post_413_tasks() (
   post_found=0
   for t in ':module-b:compileJava' ':module-c:compileJava'; do
-    k=$(key_of "${t}")
+    k=$(cache_key "$t" /tmp/capped-cold.log)
     [ -n "${k}" ] || continue
     post_found=1
     code=$(head_code "${k}")
@@ -133,8 +129,7 @@ warm_build() (
       exit 1
     }
   # the restore list is exactly the small task stored before the 413; module-a re-executes and 413s again
-  awk '$1 == ">" && $2 == "Task" && $4 == "FROM-CACHE" {print $3}' /tmp/capped-warm.log | sort \
-    > /tmp/capped-warm-from-cache.txt
+  from_cache_tasks /tmp/capped-warm.log > /tmp/capped-warm-from-cache.txt
   printf ':core:compileJava\n' > /tmp/capped-warm-expected.txt
   echo "restored FROM-CACHE:"; cat /tmp/capped-warm-from-cache.txt
   if ! diff -u /tmp/capped-warm-expected.txt /tmp/capped-warm-from-cache.txt; then

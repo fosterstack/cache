@@ -42,7 +42,7 @@ python3 bin/check-bind.py --digests "$digests" --images "$images" || exit 1
 d=$(jq -r '."image-production"' "$digests")
 script=$suite; [ "$suite" != android ] || script=gradle   # the Android suite is the Gradle script on another sample
 [ -f "bin/acceptance-$script.sh" ] || fail "the $suite suite script is not in the tree"
-arch=$(uname -m); arch=${arch/x86_64/amd64}; arch=${arch/aarch64/arm64}   # the linux child this runner can run
+arch=$(dpkg --print-architecture)   # the linux child this runner can run
 # the engine reads a docker-save tar, not a bare OCI layout: build it from the layout Build recorded
 bash bin/layout-archive.sh "$images/production" "$arch" "$tmp/production.tar" fscache:production > /dev/null ||
   fail "the production image layout could not be archived"

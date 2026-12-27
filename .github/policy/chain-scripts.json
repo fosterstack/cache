@@ -457,12 +457,6 @@
         },
         {
           "rule": "deny",
-          "line": "find . -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
           "line": "find . -path '*/build/classes/*' -type f -print0 | sort -z | xargs -0 sha256sum > /tmp/warm-outputs.sha256",
           "count": 1,
           "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
@@ -529,18 +523,6 @@
           "line": "if [ \"$(grep -c '' \"$policy\")\" != 1 ] || [ \"$(sed 's/^[0-9a-f]*//' \"$policy\")\" != \"  $jar\" ] ||",
           "count": 1,
           "why": "the wrapper-jar check: a test on the output of a substitution, not a compound assignment or an array subscript (REQ-SUP-001-AC32)"
-        },
-        {
-          "rule": "deny",
-          "line": "  find \"/tmp/gradle-capped-${copy}\" -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
-        },
-        {
-          "rule": "deny",
-          "line": "find /tmp/gradle-recovery -name build -type d -not -path '*/.gradle/*' -exec rm -rf {} +",
-          "count": 1,
-          "why": "removes build outputs or hashes compiled outputs (REQ-CHAIN-006-AC5)"
         },
         {
           "rule": "deny",
@@ -776,19 +758,7 @@
         "bin/acceptance-k8s-smoke.py"
       ],
       "signs": false,
-      "reason": "the Kubernetes acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5, AC14)",
-      "exceptions": [
-        {
-          "rule": "script-name",
-          "text": "bash /tmp/pf-forward >/tmp/pf.log 2>&1",
-          "why": "the documented port-forward command that the previous step extracted from docs/kubernetes.md (REQ-DEPLOY-003-AC1)"
-        },
-        {
-          "rule": "script-name",
-          "text": "bash /tmp/smoke-assert",
-          "why": "the documented smoke commands that the previous step extracted from docs/kubernetes.md (REQ-DEPLOY-003-AC1)"
-        }
-      ]
+      "reason": "the Kubernetes acceptance suite; Promote runs it through bin/check-acceptance.sh (REQ-CHAIN-006-AC5, AC14)"
     },
     {
       "path": "bin/acceptance-serve.sh",
@@ -875,21 +845,7 @@
         "bin/acceptance-k8s.sh"
       ],
       "signs": false,
-      "reason": "step 5 of the Kubernetes suite: extracts the documented runner env block and smoke commands (REQ-CHAIN-006-AC5)",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "open(\"/tmp/pf-forward\", \"w\").write(\"#!/usr/bin/env bash\\n\" + pf_cmd + \"\\n\")",
-          "count": 1,
-          "why": "the shebang line of a script the documented commands are written into under /tmp, which the suite then runs (REQ-DEPLOY-003-AC1)"
-        },
-        {
-          "rule": "deny",
-          "line": "lines = [\"#!/usr/bin/env bash\", \"set -euo pipefail\"]",
-          "count": 1,
-          "why": "the shebang line of a script the documented commands are written into under /tmp, which the suite then runs (REQ-DEPLOY-003-AC1)"
-        }
-      ]
+      "reason": "step 5 of the Kubernetes suite: extracts the documented runner env block and smoke commands (REQ-CHAIN-006-AC5)"
     },
     {
       "path": "bin/analyze-egress-trace.py",

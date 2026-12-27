@@ -45,11 +45,9 @@ NET_SYSCALLS = OUTBOUND + ("socket", "bind", "listen", "accept", "accept4",
 
 # A strace line looks like:  [pid NNN] name(args...) = ret   (pid optional).
 SYSCALL_RE = re.compile(r'^(?:\[pid\s+\d+\]\s*|\d+\s+)?([a-z_][a-z0-9_]*)\(')
-# One AF_INET/AF_INET6 sockaddr block, split point.
-FAMILY_RE = re.compile(r'sa_family=AF_INET6?\b')
-IPV4_RE = re.compile(r'inet_addr\("([0-9.]+)"\)')
-IPV6_RE = re.compile(r'inet_pton\(AF_INET6,\s*"([0-9A-Fa-f:.]+)"')
-PORT_RE = re.compile(r'htons\((\d+)\)')
+IPV4_RE = re.compile(r'inet_addr\("([0-9.]+)"\)')  # inet_addr("10.0.0.1"), not inet_addr(addr)
+IPV6_RE = re.compile(r'inet_pton\(AF_INET6,\s*"([0-9A-Fa-f:.]+)"')  # inet_pton(AF_INET6, "fd00::2"), not "fe80::1%eth0"
+PORT_RE = re.compile(r'htons\((\d+)\)')  # htons(53), not htons(PORT)
 
 
 def join_unfinished(lines):
@@ -125,13 +123,9 @@ def main():
             continue
         # Split the line into per-sockaddr segments so a sendmmsg with
         # several msg_name blocks yields one destination each.
-        starts = [m.start() for m in FAMILY_RE.finditer(line)]
-        if not starts:
-            continue  # an outbound call with no AF_INET(6) sockaddr (e.g. AF_UNIX/AF_NETLINK)
-        for i, s in enumerate(starts):
-            end = starts[i + 1] if i + 1 < len(starts) else len(line)
-            seg = line[s:end]
-            addr, port = destinations_in(seg)
+        # an outbound call with no AF_INET(6) sockaddr (e.g. AF_UNIX/AF_NETLINK) has no segment
+        for segment in line.split("sa_family=AF_INET")[1:]:
+            addr, port = destinations_in(segment)
             if addr is None:
                 # An AF_INET/AF_INET6 outbound attempt whose destination we
                 # cannot parse: fail closed rather than skip it.

@@ -57,7 +57,7 @@ check_shared_key() {
 # runner image (older: "status code: 413 ... Request Entity Too Large", newer: "HTTP Status: 413"); the Maven 413
 # test pins both.
 check_413_on_real_key() (
-  grep -Eq 'status code: 413|HTTP Status: 413|Request Entity Too Large' /tmp/mvn-capped-a.log \
+  grep -Fq -e 'status code: 413' -e 'HTTP Status: 413' -e 'Request Entity Too Large' /tmp/mvn-capped-a.log \
     || { echo "::error::build a logged no 413 - the oversized app upload was not rejected by the server" >&2; exit 1; }
   grep -Fq "app/${app_key}/app.jar" /tmp/mvn-capped-a.log \
     || { echo "::error::build a never attempted the app/${app_key}/app.jar remote save" >&2; exit 1; }
@@ -92,10 +92,10 @@ check_small_module_restore() (
 
 probe_oversized() (
   head -c 524288 /dev/urandom > /tmp/mvn-oversized-probe.bin
-  hdr=$(curl -s -u mvn:acceptance-secret -D - -o /dev/null -X PUT --data-binary @/tmp/mvn-oversized-probe.bin \
-    http://localhost:18099/maven/oversizedprobe)
-  grep -q '^HTTP/[0-9.]* 413' <<<"$hdr" || { echo "::error::oversized probe was not 413" >&2; exit 1; }
-  grep -qi '^X-FSCache-Reject: entry-exceeds-cache-cap' <<<"$hdr" \
+  status=$(curl -s -u mvn:acceptance-secret -D /tmp/mvn-oversized-probe.hdr -o /dev/null -w '%{http_code}' -X PUT \
+    --data-binary @/tmp/mvn-oversized-probe.bin http://localhost:18099/maven/oversizedprobe)
+  test "$status" = 413 || { echo "::error::oversized probe was not 413" >&2; exit 1; }
+  grep -qiF 'X-FSCache-Reject: entry-exceeds-cache-cap' /tmp/mvn-oversized-probe.hdr \
     || { echo "::error::413 lacks the X-FSCache-Reject: entry-exceeds-cache-cap header" >&2; exit 1; }
   code=$(curl -s -u mvn:acceptance-secret -o /dev/null -w '%{http_code}' -I http://localhost:18099/maven/oversizedprobe)
   test "$code" = "404" || { echo "::error::rejected entry is retrievable (${code}) - it was stored" >&2; exit 1; }

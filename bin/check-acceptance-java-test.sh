@@ -26,6 +26,7 @@ cat >"$S/hostbin/python3" <<'SH'
 #!/usr/bin/env bash
 echo "python3 $*" >>"$CASE/docker.log"
 SH
+printf '%s\n' '#!/usr/bin/env bash' '[ "$*" = --print-architecture ] || exit 2' 'echo "${FAKE_ARCH:-amd64}"' >"$S/hostbin/dpkg"
 cat >"$S/hostbin/java" <<'SH'
 #!/usr/bin/env bash
 echo "path-java"
@@ -141,4 +142,10 @@ PQ_FAIL=1 runcase pq_fail $(args gradle pq_fail)
 runcase pq_android $(args android pq_android)
 [ "$RC" = 0 ] && ! grep -q 'gradle pq' "$S/pq_android/calls" && ! grep -q '^acceptance-gradle-pq.sh' "$S/pq_android/calls" &&
   ok "android: starts no pq server and runs no pq script" || bad "android: starts no pq server and runs no pq script" "exit $RC: $(grep pq "$S/pq_android/calls")"
+for a in amd64 arm64; do
+  FAKE_ARCH=$a runcase "arch_$a" $(args gradle "arch_$a")
+  [ "$RC" = 0 ] && grep -q "^layout-archive.sh [^ ]*/imgs/production $a " "$S/arch_$a/calls" &&
+    ok "the image is archived for the architecture dpkg --print-architecture names ($a)" ||
+    bad "the image is archived for the architecture dpkg --print-architecture names ($a)" "exit $RC: $(grep '^layout-archive' "$S/arch_$a/calls")"
+done
 exit $((fails > 0))

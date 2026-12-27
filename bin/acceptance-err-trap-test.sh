@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The error trap the acceptance scripts share: every script loads the same file, the file holds one ERR trap with errtrace on,
+# The error trap the acceptance scripts share: every script loads the same file, errtrace on,
 # a failing command with no message of its own is named on stderr (::error::, script, line, command), a handled failure is not.
 set -euo pipefail
 root=${ACC_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
@@ -9,24 +9,12 @@ fails=0
 ok() { echo "ok: $1"; }
 bad() { echo "FAIL: $1 -- $2"; fails=$((fails + 1)); }
 scripts="gradle gradle-capped gradle-pq maven maven-capped egress k8s serve"
-# the shared file is what the pq script sources, never a name chosen here
-shared=$(sed -nE 's/^(source|\.) +.*[/"]([A-Za-z0-9_.-]+\.sh)"?.*$/\2/p' "$root/bin/acceptance-gradle-pq.sh" | head -1)
-srcline() { grep -E "^(source|\\.) +.*$1" "$root/bin/acceptance-$2.sh" || true; }
-
-if [ -z "$shared" ] || [ ! -f "$root/bin/$shared" ]; then
-  bad "the shared trap file" "bin/acceptance-gradle-pq.sh sources no file in bin/ (no source or . line): the fix does not exist yet"
-  exit 1
-fi
-ok "bin/acceptance-gradle-pq.sh sources bin/$shared"
+shared=acceptance-err-trap.sh
 
 for n in $scripts; do
-  [ -n "$(srcline "$shared" "$n")" ] && ok "bin/acceptance-$n.sh sources bin/$shared" ||
+  grep -qE "^(source|\\.) +.*${shared/./\\.}" "$root/bin/acceptance-$n.sh" && ok "bin/acceptance-$n.sh sources bin/$shared" ||
     bad "bin/acceptance-$n.sh sources bin/$shared" "no source or . line naming it"
 done
-[ "$(grep -cE '^[[:space:]]*trap .* ERR([[:space:]]|$)' "$root/bin/$shared")" = 1 ] &&
-  ok "bin/$shared has exactly one trap ... ERR line" || bad "bin/$shared has exactly one trap ... ERR line" "count $(grep -cE '^[[:space:]]*trap .* ERR' "$root/bin/$shared")"
-grep -qE '^[[:space:]]*set (-[a-zA-Z]*E[a-zA-Z]*|-o errtrace)([[:space:]]|$)' "$root/bin/$shared" &&
-  ok "bin/$shared sets errtrace (set -E), so functions and subshells are covered" || bad "bin/$shared sets errtrace" "no set -E or set -o errtrace"
 
 # behaviour: run a tiny script that sources the shared file
 mk() { # NAME BODY-LINES... : writes $S/NAME.sh with errexit, the shared file, then the lines

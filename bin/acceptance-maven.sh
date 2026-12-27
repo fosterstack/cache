@@ -102,6 +102,8 @@ mvn -B -s /tmp/m2-bad/settings.xml verify \
   -Dmaven.build.cache.remote.save.enabled=true | tee /tmp/bad.log
 grep -q 'Error downloading cache item' /tmp/bad.log \
   || { echo "::error::wrong credentials produced no logged download errors" >&2; exit 1; }
+grep -qF -e 'status code: 401' -e 'HTTP Status: 401' /tmp/bad.log \
+  || { echo "::error::the server answered no 401 to the wrong credentials" >&2; exit 1; }
 
 rm -rf /tmp/mvn-none lib/target app/target
 mvn -B verify \
@@ -110,6 +112,8 @@ mvn -B verify \
   -Dmaven.build.cache.remote.save.enabled=true | tee /tmp/none.log
 grep -q 'Error downloading cache item' /tmp/none.log \
   || { echo "::error::missing credentials produced no logged download errors" >&2; exit 1; }
+grep -qF -e 'status code: 401' -e 'HTTP Status: 401' /tmp/none.log \
+  || { echo "::error::the server answered no 401 to the missing credentials" >&2; exit 1; }
 
 after_puts=$(curl -s -u mvn:acceptance-secret localhost:18098/metrics |
   awk '/^fscache_http_requests_total\{method="PUT",status="201"\}/ {print $2}')

@@ -14,8 +14,28 @@ mkdir -p "$S/hostbin"
 cat >"$S/hostbin/curl" <<'SH'
 #!/usr/bin/env bash
 for a in "$@"; do [ "$a" = -I ] && { printf 200; exit 0; }; done
-if [ "$(cat "$CASE/phase")" = cold ]; then h=$COLD_HITS; else h=$WARM_HITS; fi
-printf 'fscache_cache_hits_total %s\nfscache_http_requests_total{method="PUT",status="201"} 7\n' "$h"
+phase=$(cat "$CASE/phase")
+if [ "$phase" = cold ]; then h=$COLD_HITS; else h=$WARM_HITS; fi
+fail="" out="" w="" prev="" code=200 rc=0 kind=""
+for a in "$@"; do
+  case "$prev" in -o|--output|-[!-]*o) out=$a ;; -w|--write-out|-[!-]*w) w=$a ;; esac
+  case "$a" in --fail) fail=1 ;; --fail-with-body) fail=body ;; --*) ;; -*f*) fail=1 ;; esac
+  prev=$a
+done
+case "${METRICS_BAD:-}" in "$phase":*|both:*) kind=${METRICS_BAD#*:} ;; esac
+case "$kind" in
+  refused) exit 7 ;;
+  partial) rc=18 ;;
+  status) code=503; [ -z "$fail" ] || rc=22; [ "$fail" != 1 ] || exit 22 ;;
+esac
+body() {
+  [ "$kind" = nohits ] || printf 'fscache_cache_hits_total %s\n' "$h"
+  printf 'fscache_http_requests_total{method="GET",status="200"} 3\n'
+  [ "$kind" = noput ] || printf 'fscache_http_requests_total{method="PUT",status="201"} 7\n'
+}
+if [ -n "$out" ]; then body >"$out"; else body; fi
+[ -z "$w" ] || printf "${w//'%{http_code}'/$code}"
+exit $rc
 SH
 cat >"$S/hostbin/gradlew" <<'SH'
 #!/usr/bin/env bash
@@ -40,6 +60,7 @@ if [ "${cold:-}" = 1 ]; then
   done <"$dir/expected-from-cache.txt"
 else
   echo warm >"$CASE/phase"
+  [ -z "${WARM_STDERR:-}" ] || echo "$WARM_STDERR" >&2
   while read -r t; do echo "> Task $t FROM-CACHE"; done <"$dir/expected-from-cache.txt"
 fi
 echo "BUILD SUCCESSFUL"
@@ -51,7 +72,8 @@ runcase() {
   local n=$1; export COLD_HITS=$2 COLD_FC=$3 WARM_HITS=1000 WARM_SUFFIX= CLASS_DIRS=m/build/classes/java/main; shift 3
   export CASE="$S/$n"; local t="$CASE/tree"
   mkdir -p "$t/bin" "$t/.github/policy" "$t/bench/gradle-sample/gradle/wrapper" "$t/bench/android-sample" "$CASE/tmp"
-  sed -E "s#(^|[ \"'>=(])/tmp/#\1$CASE/tmp/#g" "$root/bin/acceptance-gradle.sh" >"$t/bin/acceptance-gradle.sh"; cp "$root/bin/acceptance-err-trap.sh" "$t/bin/"
+  sed -E "s#(^|[ \"'>=(])/tmp/#\1$CASE/tmp/#g" "$root/bin/acceptance-gradle.sh" >"$t/bin/acceptance-gradle.sh"
+  sed -E "s#(^|[ \"'>=(])/tmp/#\1$CASE/tmp/#g" "$root/bin/acceptance-err-trap.sh" >"$t/bin/acceptance-err-trap.sh"
   cp "$root/.github/policy/gradle-wrapper-jar-sha256.txt" "$t/.github/policy/"
   cp "$root/bench/gradle-sample/gradle/wrapper/gradle-wrapper.jar" "$t/bench/gradle-sample/gradle/wrapper/"
   printf ':core:compileJava\n:module-a:compileJava\n:module-b:compileJava\n' >"$t/bench/gradle-sample/expected-from-cache.txt"
@@ -160,6 +182,28 @@ runcase pass_quiet 0 0
 [ "$RC" = 0 ] && ! grep -q 'What went wrong' "$S/pass_quiet/err" &&
   ok "failed build: a passing run prints no failure text" ||
   bad "failed build: a passing run prints no failure text" "exit $RC"
+
+for p in cold warm; do
+  for k in status partial refused; do
+    runcase "m_${p}_$k" 0 0 METRICS_BAD=$p:$k
+    [ "$RC" != 0 ] && grep -q '::error::' "$S/m_${p}_$k/err" &&
+      ok "metrics: a failed $p read (curl $k) fails with ::error::" ||
+      bad "metrics: a failed $p read (curl $k) fails with ::error::" "exit $RC"
+  done
+done
+for v in cold:noput warm:noput both:noput cold:nohits; do
+  runcase "m_${v/:/_}" 0 0 METRICS_BAD=$v
+  [ "$RC" != 0 ] && grep -q '::error::' "$S/m_${v/:/_}/err" &&
+    ok "metrics: a missing counter ($v) fails with ::error::, never read as zero" ||
+    bad "metrics: a missing counter ($v) fails with ::error::, never read as zero" "exit $RC"
+done
+
+for op in load store; do
+  runcase "warm_stderr_$op" 0 0 "WARM_STDERR=Could not $op entry 0f3a9c from remote build cache: Connection refused"
+  [ "$RC" != 0 ] && grep -q '::error::' "$S/warm_stderr_$op/err" && [ "$(grep -c '' "$S/warm_stderr_$op/gradle.log")" = 2 ] &&
+    ok "warm log: 'Could not $op entry' on the warm build's stderr fails with ::error::" ||
+    bad "warm log: 'Could not $op entry' on the warm build's stderr fails with ::error::" "exit $RC"
+done
 
 cd "$root"
 rc=0; err=$(bash bin/check-acceptance.sh android 2>&1 >/dev/null) || rc=$?
