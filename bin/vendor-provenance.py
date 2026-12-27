@@ -15,6 +15,7 @@ has no Origin for takes its origin from the committed, reviewed --recorded-origi
 Exit codes: 0 done | 2 refused (naming the cause) | 1 internal.
 A refusal writes nothing.
 """
+import base64
 import datetime
 import hashlib
 import json
@@ -31,7 +32,6 @@ MAX_EPOCH = 253402300799
 # each may end +incompatible; REV is 12 hex of the commit. A tag that only ends in TS-REV (vX.Y.Z-rc.TS-REV) is a tag.
 PSEUDO = re.compile(r"^v[0-9]+\.(?:0\.0-|[0-9]+\.[0-9]+-(?:[^+]*\.)?0\.)"
                     r"(?P<ts>[0-9]{14})-(?P<rev>[0-9a-f]{12})(?:\+incompatible)?$")
-BASE64 = set("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
 MODULE_KEYS = {"path", "version", "go_sum_hash", "checksum_log", "origin", "license"}
 
 
@@ -44,7 +44,10 @@ def refuse(msg):
 
 
 def is_h1(value):
-    return len(value) == 47 and value.startswith("h1:") and value.endswith("=") and set(value[3:-1]) <= BASE64
+    try:
+        return value.startswith("h1:") and len(base64.b64decode(value[3:], validate=True)) == 32
+    except ValueError:
+        return False
 
 
 def is_commit(value):

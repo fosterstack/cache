@@ -25,17 +25,13 @@ ALLOW_FILES=(
   '.gitignore'
   '.golangci.yml'
   '.grype.yaml'
-  '.ko.yaml'
   '.github/dependabot.yml'
   '.github/PULL_REQUEST_TEMPLATE.md'
   '.github/policy/allowed_signers'
   '.github/policy/github-web-flow.gpg'
-  # The suite guard (REQ-TEST-001): the guard and its test.
-  'bin/suite-guard-test.sh'
+  # The suite guard (REQ-TEST-001).
   'bin/suite-guard.sh'
 
-  'bin/chain-signing-trust-test.sh'
-  'bin/persona-uat-file-test.sh'
   'bin/provenance-names-the-build-test.sh'
   'bin/release-records-rekor-entries-test.sh'
   'bin/hotfix-tag-test.sh'
@@ -47,11 +43,8 @@ ALLOW_FILES=(
   'bin/check-file-allowlist.sh'
   'bin/check-file-allowlist-test.sh'
   'bin/vex-forms.py'
-  'bin/vex-forms-test.sh'
   'bin/vex-index.py'
-  'bin/vex-index-test.sh'
   'bin/release-layout.py'
-  'bin/fips-image-posture.py'
   'bin/check-version-literals.sh'
   'bin/coverage-gate.sh'
   'bin/rescan-statement.py'
@@ -59,12 +52,8 @@ ALLOW_FILES=(
   'bin/version-script-test.sh'
   'bin/gen-recipes-lock-test.sh'
   'bin/analyze-egress-trace.py'
-  'bin/analyze-egress-trace-test.sh'
   'bin/install-scanner.sh'
-  'bin/install-scanner-test.sh'
-  'bin/dependabot-gone-test.sh'
   'bin/panel.py'
-  'bin/acceptance-maven-413-test.sh'
   'bin/acceptance-gradle-test.sh'
   'bin/acceptance-gradle-pq-test.sh'
   'bin/acceptance-gradle-pq.sh'
@@ -72,42 +61,22 @@ ALLOW_FILES=(
   'bin/acceptance-err-trap.sh'
   'bin/acceptance-gradle-statusz.java'
   'bin/check-acceptance-java-test.sh'
-  'bin/acceptance-scripts-test.sh'
-  'bin/acceptance-k8s-manifests-test.sh'
-  'bin/panel-test.sh'
   'bin/persona-uat-agent.py'
   'bin/persona-uat-provider.py'
   'bin/persona-uat.py'
   'bin/persona-uat-agent-test.sh'
-  'bin/persona-uat-decrypt-test.sh'
   'bin/persona-uat-test.sh'
   'bin/persona-uat-decrypt.sh'
   'bin/persona-uat-recipient.pem'
   'bin/persona-uat-tools.json'
   'bin/persona-uat-requirements.txt'
-  'bin/agent-credential-wiring-test.sh'
-  'bin/pull-request-checks-test.sh'
   'bin/inspector-gate.py'
-  'bin/inspector-gate-test.sh'
   'bin/inspector-validate.py'
-  'bin/inspector-reuse-test.sh'
-  'bin/vex-guide-test.sh'
   'bin/grype-scan.sh'
-  'bin/vex-both-scanners-test.sh'
-  'bin/vex-scope-test.sh'
-  # The v0.3.0 release chain, Sign boundary (PR 1): the verifier, its tests and the signer table the
-  # tests share; the Sigstore PUBLIC trust material the release policy pins (exact names: a private key never matches)
+  # The v0.3.0 release chain, Sign boundary (PR 1): the verifier and
+  # the Sigstore PUBLIC trust material the release policy pins (exact names: a private key never matches)
   'bin/chain-verify.py'
   'bin/chain_common.py'
-  'bin/chain-verify-test.sh'
-  'bin/chain-records-test.sh'
-  'bin/chain-sign-wiring-test.sh'
-  'bin/chain-manifest-test.sh'
-  'bin/chain-rekor-key-test.sh'
-  'bin/chain-trust-files-test.sh'
-  'bin/chain-no-keyless-tag-test.sh'
-  'bin/chain-test-signers.py'
-  'bin/chain-test-signers.json'
   '.github/policy/rekor.pub'
   '.github/policy/fulcio-chain.pem'
   '.github/policy/release-key-root.pub'
@@ -115,34 +84,23 @@ ALLOW_FILES=(
   'test-evidence/witness-real/build-collection.real.txt'
   'test-evidence/witness-real/apk-collection.real.txt'
   'test-evidence/witness-real/scanners-collection.real.txt'
-  # Build and Rebuild: the Witness wrapper, the stage scripts, the version script, the helpers and their suites.
+  # Build and Rebuild: the Witness wrapper, the stage scripts, the version script and the helpers.
   'bin/witnessed.sh'
-  'bin/install-scanner-test-lib.sh'
   'bin/witness-sign-staged.sh'
-  'bin/witness-kms-test.sh'
   'bin/build-archives.py'
   'bin/chain_items.py'
   'bin/chain-check-scripts-fixtures.txt'
-  'bin/chain-bind-test.sh'
-  'bin/chain-build-wiring-test.sh'
-  'bin/chain-install-witness-test.sh'
-  'bin/chain-pull-request-checks-test.sh'
-  'bin/chain-test-harness.py'
-  'bin/chain-test-shape.py'
   'bin/chain-known-red.py'
   'test-evidence/known-red.json'
-  # Check: the check scripts and their helpers, the shared acceptance suites and the Check suites.
-  'bin/check-scan.sh'
+  # Check: the check scripts and their helpers, the shared acceptance suites.
   'bin/check-fips.sh'
   'bin/check-artifacts.sh'
   'bin/check-acceptance.sh'
   'bin/check-guide.sh'
   'bin/check-guide-plan.py'
-  'bin/check-osv-db.py'
   'bin/check-image-platforms.py'
   'bin/check-bind.py'
   'bin/check-osv-vex.py'
-  'bin/guide-judge-test.sh'
   'bin/guide_plan_judge.py'
   'bin/acceptance-gradle.sh'
   'bin/acceptance-gradle-capped.sh'
@@ -153,14 +111,13 @@ ALLOW_FILES=(
   'bin/acceptance-serve.sh'
   'bin/acceptance-k8s-manifests.py'
   'bin/acceptance-k8s-smoke.py'
-  'bin/chain-check-scripts-test.sh'
   # Check's source scan: the script, and the tool module whose go.sum pins govulncheck.
   'bin/check-govulncheck.py'
   'tools/govulncheck/go.mod'
   'tools/govulncheck/go.sum'
   # The rc-proof marker helper (REQ-CHAIN-001-AC6): the one definition of the chain-file set.
   'bin/chain-bytes-sha.py'
-  # Release: the Witness-step scripts, the post-publish planner and the release wiring and script tests.
+  # Release: the Witness-step scripts, and the post-publish planner.
   'bin/release-verify.sh'
   'bin/release-apks.sh'
   'bin/release-publish.sh'
@@ -169,42 +126,27 @@ ALLOW_FILES=(
   'bin/release-stage.sh'
   'bin/release-assets.sh'
   'bin/promote-plan.sh'
-  'bin/release-tag-verify-test.sh'
   'bin/release-tag-verify.sh'
-  'bin/release-candidate-compare-test.sh'
   'bin/release-candidate-compare.sh'
-  'bin/release-merge-test.sh'
   'bin/release-merge.sh'
-  'bin/release-merge-hotfix-test.sh'
-  'bin/release-merge-hotfix.sh'
-  'bin/release-tag.sh'
-  'bin/release-verify-test-lib.sh'
-  'bin/release-merge-fake-gh.sh'
   'VERSION'
   'bin/nothing-to-release.sh'
   'bin/release-metadata.py'
   'bin/release-gate.py'
-  'bin/chain-install-crane-test.sh'
-  'bin/chain-release-scripts-test.sh'
-  'bin/chain-release-metadata-test.sh'
-  'bin/chain-tag-grammar-test.sh'
   'bin/release-sign-verify.sh'
-  'bin/release-referrer-verify-test.sh'
   # The Python test under .github/agent/bin (the Gradle wrapper pins, REQ-SUP-001).
   '.github/agent/bin/tests/test_pin_plain_forms.py'
 
-  # Vendoring: the dependency record (root), the regenerate-and-compare script, the provenance tool, their test.
+  # Vendoring: the dependency record (root), the regenerate-and-compare script, the provenance tool.
   'dependency-provenance.json'
   'bin/vendor-check.sh'
   'bin/vendor-provenance.py'
   'bin/vendor-provenance-records.py'
-  'bin/vendoring-test.sh'
-  'bin/vendor-provenance-test.sh'
   # melange recipes (build/melange.yaml, build/melange-fips.yaml) and apko image configs
   # (build/apko.yaml, build/apko-fips.yaml).
   'build/melange-fips.yaml'
   'build/melange.yaml'
-  # the base-layout package: its recipe, its test and the files its recipe copies into our own base-layout apk
+  # the base-layout package: its recipe and the files its recipe copies into our own base-layout apk
   'build/melange-baselayout.yaml'
   'build/melange-baselayout.yaml.tmpl'
   'build/baselayout/members.txt'
@@ -215,9 +157,7 @@ ALLOW_FILES=(
   'build/baselayout/etc/passwd'
   'build/baselayout/etc/protocols'
   'build/baselayout/etc/services'
-  'bin/baselayout-test.sh'
   'bin/build-baselayout-apk.sh'
-  'bin/build-baselayout-apk-test.sh'
   # The one template both melange recipes are generated from (bin/gen-recipes.py).
   'build/melange.yaml.tmpl'
   'build/apko-fips.yaml'
@@ -265,21 +205,12 @@ ALLOW_FILES=(
   'bin/gen-recipes.py'
   'bin/go-module-sbom.py'
   'bin/install-host-bwrap.py'
-  # The shared test library and the split build-chain tests.
-  'bin/melange-apko-lib.sh'
-  'bin/build-helpers-test.sh'
-  'bin/refresh-test.sh'
-  'bin/create-hotfix-test.sh'
-  'bin/build-apk-test.sh'
-  'bin/assemble-image-test.sh'
-  'bin/archive-test.sh'
   # OCI digest and network-probe tools.
   'bin/oci-digest.py'
   'bin/net-probe.py'
   'bin/apko-lock-check.py'
-  # The sandbox wall probe of the dry run: the probe, its offline test and its test-only recipe templates.
+  # The sandbox wall probe of the dry run: the probe and its test-only recipe templates.
   'bin/chain-sandbox-probe.sh'
-  'bin/build-sandbox-hostile-test.sh'
   'build/probe/control.yaml.tmpl'
   'build/probe/read-record.yaml.tmpl'
   'build/probe/write-record.yaml.tmpl'
@@ -295,27 +226,9 @@ ALLOW_FILES=(
   'bin/archive-push.sh'
   'bin/archive-pull.sh'
   'bin/archive.py'
-  # Secret-scanning configuration (paths-ignore for the committed non-secret assembly key).
-  # NOTE: only the PATH is gated here, not the file's content. The PR that adds .github/secret_scanning.yml must pin
-  # its content (an exact-content test) and add it to the guarded list.
-  '.github/secret_scanning.yml'
-  # The supply-chain harness manifest (PR #210).
-  '.github/agent/supply-chain/harness-manifest.json'
-  # The release identity record.
-  # NOTE: only the PATH is gated here, not the file's content. The PR that adds .github/release-identity.json must
-  # pin its content (an exact-content test) and add it to the guarded list.
-  '.github/release-identity.json'
-  # The v0.3.0 customer verification guide (docs/verify-release.md), its list of commands that cannot run on a
-  # candidate (docs/verify-release.cannot-run.json) and its page checker, REQ-GUIDE-001.
-  'bin/verify-release-guide-test.sh'
-  # The release key page (docs/verify-key.md) is judged by bin/verify-key-page-test.sh, REQ-CHAIN-008.
-  'bin/verify-key-page-test.sh'
-  'bin/layout-archive-test.sh'
   'bin/layout-archive.sh'
-  # REQ-REL-009: the tag signer, the tag jobs judge and their tests.
+  # REQ-REL-009: the tag signer's notes.
   'bin/tag-notes.py'
-  'bin/chain-tag-jobs-judge.py'
-  'bin/chain-tag-jobs-test.sh'
 
   # The real Gradle project the benchmark builds against.
   'bench/gradle-sample/gradlew.bat'

@@ -210,8 +210,10 @@ def superseded(statements):
     pair carries a readable one (equal times: document order), else by document order for the whole pair."""
     dead = set()
     for entries in _by_target(statements).values():
-        order = (lambda e: (e[2], e[0], e[1])) if all(e[2] is not None for e in entries) else (lambda e: (e[0], e[1]))
-        winner = max(entries, key=order)[0]
+        latest = entries[-1]
+        if all(stamp is not None for _, _, stamp in entries):
+            latest = max(entries, key=lambda e: (e[2], e[0], e[1]))
+        winner = latest[0]
         dead.update((i, pi) for i, pi, _ in entries if i != winner)
     return dead
 

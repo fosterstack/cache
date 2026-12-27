@@ -21,8 +21,7 @@ src=${1:-.}
 case $src in -*) die "unknown argument $src";; esac
 case ${GOFLAGS:-} in
   ""|-mod=mod) ;;
-  *) die "GOFLAGS is not empty or -mod=mod: a flag such as -modfile, -overlay or -o would change what is judged or" \
-    "where it is written" ;;
+  *) die "GOFLAGS is not empty or -mod=mod: another flag could change what is judged or where it is written" ;;
 esac
 [ -d "$src" ] && [ -r "$src" ] || die "the tree $src is not a readable directory"
 src=$(cd "$src" 2>/dev/null && pwd -P) || die "the tree $src cannot be resolved to a physical directory"
@@ -70,8 +69,7 @@ command -v go >/dev/null 2>&1 || die "go toolchain not found: the vendored tree 
 effflags=$(go env GOFLAGS 2>/dev/null) || die "go env GOFLAGS cannot be read" 1
 case $effflags in
   ""|-mod=mod) ;;
-  *) die "the effective GOFLAGS (environment or go env file) is not empty or -mod=mod: a flag such as -modfile," \
-    "-overlay or -o would change what is judged or where it is written" ;;
+  *) die "go env GOFLAGS is not empty or -mod=mod: it could change what is judged or where it is written" ;;
 esac
 command -v find diff cmp tar mktemp rm head >/dev/null 2>&1 ||
   die "a required tool (find, diff, cmp, tar, mktemp, rm, head) is not found" 1
