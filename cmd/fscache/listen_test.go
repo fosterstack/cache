@@ -79,7 +79,6 @@ func TestBadAddressRefusedAndDataDirNotCreated(t *testing.T) {
 	for _, addr := range badAddrs {
 		t.Run(addr, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			dir := filepath.Join(t.TempDir(), "never-created")
 			t.Setenv("FSCACHE_DATA_DIR", dir)
 			t.Setenv("FSCACHE_ADDR", addr)
@@ -101,7 +100,6 @@ func TestBadAddressRefusedAndDataDirNotCreated(t *testing.T) {
 // every file and directory exactly as found, and writes no marker.
 func TestBadAddressLeavesExistingDataDirIdentical(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := seedExistingDataDir(t)
 	before := snapshotTree(t, dir)
 	t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -131,7 +129,6 @@ func TestInvalidConfigDoesNotCreateDataDir(t *testing.T) {
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			dir := filepath.Join(t.TempDir(), "never-created")
 			t.Setenv("FSCACHE_DATA_DIR", dir)
 			t.Setenv("FSCACHE_ADDR", freePort(t))
@@ -165,7 +162,6 @@ func TestTakenPortRefusedAndDataDirUnchanged(t *testing.T) {
 
 	t.Run("nonexistent", func(t *testing.T) {
 		openEnv(t)
-		freshRegistry(t)
 		dir := filepath.Join(t.TempDir(), "never-created")
 		t.Setenv("FSCACHE_DATA_DIR", dir)
 		t.Setenv("FSCACHE_ADDR", addr)
@@ -179,7 +175,6 @@ func TestTakenPortRefusedAndDataDirUnchanged(t *testing.T) {
 	})
 	t.Run("existing", func(t *testing.T) {
 		openEnv(t)
-		freshRegistry(t)
 		dir := seedExistingDataDir(t)
 		before := snapshotTree(t, dir)
 		t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -197,7 +192,6 @@ func TestTakenPortRefusedAndDataDirUnchanged(t *testing.T) {
 // cannot open), so a failed start does not hold the port.
 func TestListenerReleasedWhenStoreOpenFails(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "blobs"), []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
@@ -219,7 +213,6 @@ func TestListenerReleasedWhenStoreOpenFails(t *testing.T) {
 // blocking forever (the branch ListenAndServe used to exercise).
 func TestServeFailureAfterBindIsReturned(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	orig := httpServe
@@ -234,7 +227,6 @@ func TestServeFailureAfterBindIsReturned(t *testing.T) {
 // FSCACHE_ADDR=127.0.0.1:0 shows the real port, not ":0".
 func TestStartupLineReportsBoundAddress(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	var buf bytes.Buffer
@@ -300,7 +292,6 @@ func (sl *servedListener) requireClosed(t *testing.T) {
 
 func TestServeWaitsForServingGoroutineOnShutdown(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	served := trackServeExit(t)
@@ -318,7 +309,6 @@ func TestServeWaitsForServingGoroutineOnShutdown(t *testing.T) {
 // left behind.
 func TestServeWaitsForServingGoroutineWhenShutdownFails(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	served := trackServeExit(t)

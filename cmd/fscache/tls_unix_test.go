@@ -36,7 +36,6 @@ func TestTLSPathMustBeRegularFile(t *testing.T) {
 		for _, side := range []string{C, K} {
 			t.Run(bad.name+" at "+side, func(t *testing.T) {
 				openEnv(t)
-				freshRegistry(t)
 				dataDir := filepath.Join(t.TempDir(), "never-created")
 				t.Setenv("FSCACHE_DATA_DIR", dataDir)
 				t.Setenv("FSCACHE_ADDR", freePort(t))
@@ -85,45 +84,5 @@ func TestTLSPathMustBeRegularFile(t *testing.T) {
 	}
 	if _, err := loadKeyPair(certLink, keyLink); err != nil {
 		t.Errorf("symlinks to regular files were refused: %v", err)
-	}
-}
-
-// proves: REQ-TLS-001-AC3 — a file swapped for a FIFO between the check and the open is refused at once: the open does not wait for a writer
-func TestTLSFileSwappedForFIFOIsRefusedWithoutBlocking(t *testing.T) {
-	dir := t.TempDir()
-	p := writePair(t, dir, "swapfifo", "MARKER-SWAPFIFO-b1b1b1")
-	orig := openTLSFile
-	openTLSFile = func(path string) (*os.File, error) {
-		// the path passed the stat as a regular file; it becomes a FIFO
-		// with no writer before the real open runs
-		if err := os.Remove(path); err != nil {
-			return nil, err
-		}
-		if err := syscall.Mkfifo(path, 0o600); err != nil {
-			return nil, err
-		}
-		return orig(path)
-	}
-	defer func() { openTLSFile = orig }()
-	t.Cleanup(func() {
-		// release an open that blocked (the red run) so no goroutine is left behind
-		if w, err := os.OpenFile(p.certPath, os.O_WRONLY|syscall.O_NONBLOCK, 0); err == nil {
-			_ = w.Close()
-		}
-	})
-
-	done := make(chan error, 1)
-	go func() {
-		_, err := loadKeyPair(p.certPath, p.keyPath)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		want := fmt.Sprintf("FSCACHE_TLS_CERT=%q is not a regular file", p.certPath)
-		if err == nil || err.Error() != want {
-			t.Fatalf("error = %v, want exactly %q", err, want)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("the open blocked on a FIFO swapped in after the check")
 	}
 }

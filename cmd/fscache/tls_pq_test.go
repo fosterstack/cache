@@ -24,7 +24,6 @@ const (
 func setPostQuantumEnv(t *testing.T, value string, withPair bool) string {
 	t.Helper()
 	openEnv(t)
-	freshRegistry(t)
 	dataDir := filepath.Join(t.TempDir(), "never-created")
 	t.Setenv("FSCACHE_DATA_DIR", dataDir)
 	t.Setenv("FSCACHE_ADDR", freePort(t))

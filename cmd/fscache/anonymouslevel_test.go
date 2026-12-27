@@ -94,7 +94,6 @@ func TestNoLoginNeedsALevel(t *testing.T) {
 // REQ-AUTH-008-AC2
 func TestServeWithNoLoginAndNoLevelCreatesNothing(t *testing.T) {
 	clearEnv(t)
-	freshRegistry(t)
 	dir := filepath.Join(t.TempDir(), "absent")
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -121,7 +120,6 @@ type logRecord struct {
 func startOnce(t *testing.T, level string, withLogin bool) []logRecord {
 	t.Helper()
 	clearEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	t.Setenv("FSCACHE_ANONYMOUS_LEVEL", level)

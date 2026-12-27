@@ -28,7 +28,18 @@ func bannedWording(text string) string {
 // normSpace folds every run of whitespace (and blockquote markers) to one
 // space, so a phrase wrapped across lines still matches.
 func normSpace(s string) string {
-	return regexp.MustCompile(`(?:\s|\n> ?)+`).ReplaceAllString(s, " ")
+	var words []string
+	for _, line := range strings.Split(s, "\n") {
+		words = append(words, strings.Fields(strings.TrimLeft(line, " \t>"))...)
+	}
+	return strings.Join(words, " ")
+}
+
+func TestNormSpaceFoldsBlockquoteMarkers(t *testing.T) {
+	const want = "read only at startup"
+	if got := normSpace("> read only at\n> startup"); got != want {
+		t.Errorf("normSpace = %q, want %q", got, want)
+	}
 }
 
 // proves: REQ-TLS-001-AC7 — the README table lists both variables (required together, default unset); kubernetes.md shows both options with a read-only Secret and HTTPS probes; every page says the files are read only at startup, so a rotation needs a restart

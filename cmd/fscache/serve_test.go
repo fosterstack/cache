@@ -20,8 +20,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-
 	"github.com/fosterstack/cache/internal/blobstore"
 	"github.com/fosterstack/cache/internal/cache"
 	"github.com/fosterstack/cache/internal/metadata"
@@ -38,16 +36,6 @@ var (
 
 func quietLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelError}))
-}
-
-// freshRegistry points the metrics seams at a private registry for this
-// test, so repeated serve() invocations don't collide on the global one.
-func freshRegistry(t *testing.T) {
-	t.Helper()
-	reg := prometheus.NewRegistry()
-	origR, origG := metricsRegisterer, metricsGatherer
-	metricsRegisterer, metricsGatherer = reg, reg
-	t.Cleanup(func() { metricsRegisterer, metricsGatherer = origR, origG })
 }
 
 // freePort grabs an ephemeral port and returns "127.0.0.1:<port>" after
@@ -89,7 +77,6 @@ func boundAddr(t *testing.T, logs fmt.Stringer) string {
 // cancelled via the ready hook, returning nil.
 func TestServeGracefulShutdown(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -116,7 +103,6 @@ func TestServeGracefulShutdown(t *testing.T) {
 // A bad listen address is refused at startup (REQ-CFG-004).
 func TestServeListenError(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "256.256.256.256:99999") // unbindable
 	err := serve(context.Background(), quietLogger(), nil)
@@ -128,7 +114,6 @@ func TestServeListenError(t *testing.T) {
 // A marker present at startup triggers reconciliation before serving.
 func TestServeReconcilesOnUncleanMarker(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -149,18 +134,69 @@ func TestServeReconcilesOnUncleanMarker(t *testing.T) {
 	}
 }
 
+func TestServeOverlappingStartKeepsMarker(t *testing.T) {
+	openEnv(t)
+	dir := t.TempDir()
+	t.Setenv("FSCACHE_DATA_DIR", dir)
+	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
+	marker := uncleanMarkerPath(dir)
+	if err := writeMarker(marker); err != nil {
+		t.Fatalf("seed marker: %v", err)
+	}
+	old, err := metadata.Open(filepath.Join(dir, "meta.db"))
+	if err != nil {
+		t.Fatalf("open the index as the old process: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var atReady bool
+	errc := make(chan error, 1)
+	go func() {
+		errc <- serve(ctx, quietLogger(), func() {
+			atReady, _ = markerPresent(marker)
+			cancel()
+		})
+	}()
+	for deadline := time.Now().Add(4 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		if _, err := os.Stat(filepath.Join(dir, "blobs")); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the new start never created the blobs directory")
+		}
+	}
+	if err := clearMarker(marker); err != nil {
+		t.Fatalf("remove the marker as the old process: %v", err)
+	}
+	if err := old.Close(); err != nil {
+		t.Fatalf("close the old process's index: %v", err)
+	}
+	select {
+	case err := <-errc:
+		if err != nil {
+			t.Fatalf("serve: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("serve did not shut down")
+	}
+	if !atReady {
+		t.Error("no unclean marker while the new server runs: the old process's shutdown removed it")
+	}
+	if present, err := markerPresent(marker); err != nil || present {
+		t.Errorf("unclean marker present = %v (err %v) after a clean shutdown, want false", present, err)
+	}
+}
+
 // Config errors surface before any store is opened.
 func TestServeConfigError(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "not-a-number")
 	if err := serve(context.Background(), quietLogger(), nil); err == nil {
 		t.Fatal("serve accepted an invalid config")
 	}
 }
 
-// An unwritable data dir fails the blob-store open (after the marker
-// write, which also fails first on the same unwritable dir).
+// An unwritable data dir fails the blob-store open.
 func TestServeOpenError(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores directory permissions")
@@ -181,7 +217,6 @@ func TestServeOpenError(t *testing.T) {
 // runMain maps a config error to exit code 1 and logs it.
 func TestRunMainReturnsOneOnError(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "-5")
 	if code := runMain(); code != 1 {
 		t.Fatalf("runMain = %d, want 1", code)
@@ -192,7 +227,6 @@ func TestRunMainReturnsOneOnError(t *testing.T) {
 // covering run's own signal-context path.
 func TestRunMainReturnsZeroOnSignal(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	done := make(chan int, 1)
@@ -218,7 +252,6 @@ func TestRunMainReturnsZeroOnSignal(t *testing.T) {
 // exit seam so the test process survives.
 func TestMainDelegatesToExit(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_MAX_BYTES", "garbage") // force runMain -> 1
 	var got int
 	var once sync.Once
@@ -271,7 +304,6 @@ func TestLoadConfigInvalidUploads(t *testing.T) {
 // blobs directory must be).
 func TestServeBlobOpenError(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, "blobs"), []byte("x"), 0o600); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -288,7 +320,6 @@ func TestServeBlobOpenError(t *testing.T) {
 // where meta.db must be a file).
 func TestServeMetaOpenError(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	if err := os.Mkdir(filepath.Join(dir, "meta.db"), 0o750); err != nil {
 		t.Fatalf("seed: %v", err)
@@ -299,6 +330,9 @@ func TestServeMetaOpenError(t *testing.T) {
 		!strings.Contains(err.Error(), "metadata store") {
 		t.Fatalf("serve error = %v, want a metadata store open error", err)
 	}
+	if present, err := markerPresent(uncleanMarkerPath(dir)); err != nil || present {
+		t.Errorf("unclean marker present = %v (err %v) after a start without the index, want false", present, err)
+	}
 }
 
 // REQ-STORE-005-AC4: an unclean marker plus a reconcile that fails aborts
@@ -307,7 +341,6 @@ func TestServeMetaOpenError(t *testing.T) {
 // reconciles again.
 func TestServeReconcileError(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -353,7 +386,6 @@ func TestServeReconcileError(t *testing.T) {
 // marker is still present, so the next start reconciles again.
 func TestServeReconcilePanicKeepsMarker(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -391,7 +423,6 @@ func TestServeReconcilePanicKeepsMarker(t *testing.T) {
 // and removes the stale temporary file left in +tmp.
 func TestServeReconcileResumesAfterAFailedStart(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -443,7 +474,6 @@ func TestServeReconcileResumesAfterAFailedStart(t *testing.T) {
 	}
 
 	// Second start: the real reconcile runs and adopts the other two.
-	freshRegistry(t)
 	var logs syncBuffer
 	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ctx, cancel := context.WithCancel(context.Background())
@@ -487,7 +517,6 @@ func TestServeReconcileResumesAfterAFailedStart(t *testing.T) {
 // A store Close failure at shutdown is logged and keeps the marker.
 func TestServeCloseErrorKeepsMarker(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -515,7 +544,6 @@ func TestServeCloseErrorKeepsMarker(t *testing.T) {
 // A Shutdown failure surfaces as a shutdown error.
 func TestServeShutdownError(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -551,7 +579,6 @@ func countCloses(t *testing.T) *int {
 // closed once and the marker is still present.
 func TestServeErrorKeepsMarker(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -586,7 +613,6 @@ func TestServeErrorKeepsMarker(t *testing.T) {
 // the handler finishes, and the marker is still present.
 func TestServeShutdownErrorWithUploadInFlightKeepsMarker(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -657,7 +683,6 @@ func TestServeShutdownErrorWithUploadInFlightKeepsMarker(t *testing.T) {
 // (adopted_blobs=1) and, after its clean shutdown, clears the marker.
 func TestServeShutdownErrorOrphanAdoptedOnNextStart(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -693,7 +718,6 @@ func TestServeShutdownErrorOrphanAdoptedOnNextStart(t *testing.T) {
 	}
 
 	// Next start: reconcile adopts the orphan; a clean shutdown clears the marker.
-	freshRegistry(t)
 	var logs syncBuffer
 	log := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	ctx2, cancel2 := context.WithCancel(context.Background())
@@ -751,7 +775,6 @@ func TestServeRealServingErrorWithUploadInFlightThenRestart(t *testing.T) {
 
 func realServingErrorThenRestart(t *testing.T, withTLS bool) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -904,7 +927,6 @@ func realServingErrorThenRestart(t *testing.T, withTLS bool) {
 	_ = held.Close()
 
 	// Second run on the same data directory.
-	freshRegistry(t)
 	var logs syncBuffer
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
 	ctx2, cancel2 := context.WithCancel(context.Background())
@@ -949,6 +971,9 @@ func realServingErrorThenRestart(t *testing.T, withTLS bool) {
 		t.Fatalf("decode /statusz: %v\n%s", err, statusBody)
 	}
 	_, scrape := do(http.MethodGet, "/metrics", "")
+	if metricLine(scrape, "go_goroutines ") == "" {
+		t.Errorf("/metrics of the second run in one process has no go_goroutines:\n%s", scrape)
+	}
 	if st.Entries != 1 || st.Bytes != int64(len(doneBody)) {
 		t.Errorf("/statusz entries=%d bytes=%d, want 1 and %d", st.Entries, st.Bytes, len(doneBody))
 	}
@@ -987,7 +1012,6 @@ func recoverServe(ctx context.Context, ready func()) (r any) {
 // stores are closed once and the marker is still present.
 func TestServePanicInReadyKeepsMarker(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -1007,7 +1031,6 @@ func TestServePanicInReadyKeepsMarker(t *testing.T) {
 // The same for a panic while the HTTP handler is built (server.New).
 func TestServePanicInServerNewKeepsMarker(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -1032,7 +1055,6 @@ func TestServePanicInServerNewKeepsMarker(t *testing.T) {
 // error. The error is not swallowed: serve returns it and the marker stays.
 func TestServeErrorAfterShutdownSignalIsReturned(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -1100,7 +1122,6 @@ func TestServeTLSErrorsKeepMarker(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			dir := t.TempDir()
 			t.Setenv("FSCACHE_DATA_DIR", dir)
 			t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -1188,20 +1209,18 @@ func TestServeTLSErrorsKeepMarker(t *testing.T) {
 	}
 }
 
-// markerPresent failing at startup (a non-directory in the data path)
-// aborts serve before anything is opened.
+// markerPresent failing at startup (a symlink loop at the marker path) aborts serve.
 func TestServeMarkerCheckError(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
-	notDir := filepath.Join(dir, "afile")
-	if err := os.WriteFile(notDir, []byte("x"), 0o600); err != nil {
+	marker := uncleanMarkerPath(dir)
+	if err := os.Symlink(marker, marker); err != nil {
 		t.Fatalf("seed: %v", err)
 	}
-	t.Setenv("FSCACHE_DATA_DIR", filepath.Join(notDir, "data"))
+	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	if err := serve(context.Background(), quietLogger(), nil); err == nil ||
-		!strings.Contains(err.Error(), "shutdown marker") {
+		!strings.Contains(err.Error(), "check shutdown marker") {
 		t.Fatalf("serve error = %v, want a shutdown-marker check error", err)
 	}
 }
@@ -1210,7 +1229,6 @@ func TestServeMarkerCheckError(t *testing.T) {
 // enabled-auth startup line and the onEvict metrics callback.
 func TestServeAuthAndEviction(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -1219,41 +1237,50 @@ func TestServeAuthAndEviction(t *testing.T) {
 	t.Setenv("FSCACHE_MAX_BYTES", "64") // holds one small entry, evicts on the next
 
 	var logs syncBuffer
-	evicted := make(chan bool, 1)
 	ctx, cancel := context.WithCancel(context.Background())
 	errc := make(chan error, 1)
 	go func() {
 		errc <- serve(ctx, slog.New(slog.NewJSONHandler(&logs, nil)), func() {
 			defer cancel()
-			addr := boundAddr(t, &logs)
-			health, err := http.Get("http://" + addr + "/healthz")
-			if err != nil {
-				t.Errorf("healthz: %v", err)
-				evicted <- false
-				return
+			base := "http://" + boundAddr(t, &logs)
+			do := func(method, path, body string) (int, string) {
+				req, err := http.NewRequest(method, base+path, strings.NewReader(body))
+				if err != nil {
+					t.Errorf("request %s %s: %v", method, path, err)
+					return 0, ""
+				}
+				req.SetBasicAuth("u", "p")
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Errorf("%s %s: %v", method, path, err)
+					return 0, ""
+				}
+				defer func() { _ = resp.Body.Close() }()
+				b, err := io.ReadAll(resp.Body)
+				if err != nil {
+					t.Errorf("read %s %s: %v", method, path, err)
+				}
+				return resp.StatusCode, string(b)
 			}
-			_ = health.Body.Close()
 			// Two authenticated 40-byte PUTs against a 64-byte cap: the
 			// second must evict the first, firing the onEvict callback.
-			put := func(k string) {
-				req, _ := http.NewRequest(http.MethodPut, "http://"+addr+"/"+k,
-					strings.NewReader(strings.Repeat("x", 40)))
-				req.SetBasicAuth("u", "p")
-				if resp, err := http.DefaultClient.Do(req); err == nil {
-					_ = resp.Body.Close()
+			blob := strings.Repeat("x", 40)
+			for _, path := range []string{"/k1", "/k2"} {
+				if code, _ := do(http.MethodPut, path, blob); code != http.StatusCreated {
+					t.Errorf("PUT %s answered %d, want 201", path, code)
 				}
 			}
-			put("k1")
-			put("k2")
-			// The oversized-for-the-cap pair must have evicted k1.
-			req, _ := http.NewRequest(http.MethodGet, "http://"+addr+"/k1", nil)
-			req.SetBasicAuth("u", "p")
-			resp, err := http.DefaultClient.Do(req)
-			gone := err == nil && resp.StatusCode == http.StatusNotFound
-			if resp != nil {
-				_ = resp.Body.Close()
+			if code, got := do(http.MethodGet, "/k2", ""); code != http.StatusOK || got != blob {
+				t.Errorf("GET /k2 = %d %q, want 200 and the uploaded bytes", code, got)
 			}
-			evicted <- gone
+			if code, _ := do(http.MethodGet, "/k1", ""); code != http.StatusNotFound {
+				t.Errorf("GET /k1 = %d, want 404: it must be evicted", code)
+			}
+			_, scrape := do(http.MethodGet, "/metrics", "")
+			const want = "fscache_evicted_entries_total 1"
+			if got := metricLine(scrape, "fscache_evicted_entries_total "); got != want {
+				t.Errorf("/metrics shows %q, want %q", got, want)
+			}
 		})
 	}()
 	select {
@@ -1264,15 +1291,11 @@ func TestServeAuthAndEviction(t *testing.T) {
 	case <-time.After(15 * time.Second):
 		t.Fatal("serve did not shut down")
 	}
-	if !<-evicted {
-		t.Fatal("expected k1 to be evicted (onEvict callback path); it was not")
-	}
 }
 
 // A clearMarker failure during a clean shutdown is logged, not returned.
 func TestServeClearMarkerError(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -1296,7 +1319,6 @@ func TestServeClearMarkerError(t *testing.T) {
 // serve() takes the first store sample BEFORE the listener opens: the first scrape, with no request before it, already holds measured values (REQ-OBS-002-AC10).
 func TestServeSeedsTheDiskGaugesBeforeAnyRequest(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	ctx, cancel := context.WithCancel(context.Background())
@@ -1343,7 +1365,6 @@ func TestServeTakesTheFirstSampleBeforeReady(t *testing.T) {
 		t.Skip("root ignores directory permissions")
 	}
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(dir, "blobs"), 0o700); err != nil {
 		t.Fatal(err)
@@ -1390,7 +1411,6 @@ func TestServeHealthyStartThenTheVolumeGoesBadKeepsServingGets(t *testing.T) {
 		t.Skip("a read-only directory does not stop root")
 	}
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
@@ -1477,8 +1497,21 @@ func TestServeStartOnAReadOnlyDirectoryFailsFastAndServesNothing(t *testing.T) {
 		t.Skip("a read-only directory does not stop root")
 	}
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
+	blobs, err := blobstore.New(filepath.Join(dir, "blobs"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := blobs.Close(); err != nil {
+		t.Fatal(err)
+	}
+	meta, err := metadata.Open(filepath.Join(dir, "meta.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := meta.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Chmod(dir, 0o500); err != nil {
 		t.Fatal(err)
 	}
@@ -1491,7 +1524,7 @@ func TestServeStartOnAReadOnlyDirectoryFailsFastAndServesNothing(t *testing.T) {
 	httpServe = func(*http.Server, net.Listener) error { serveCalls.Add(1); return errTestServe }
 	httpServeTLS = func(*http.Server, net.Listener) error { serveCalls.Add(1); return errTestServe }
 	ready := false
-	err := serve(context.Background(), quietLogger(), func() { ready = true })
+	err = serve(context.Background(), quietLogger(), func() { ready = true })
 	if err == nil || !strings.Contains(err.Error(), "write shutdown marker") {
 		t.Fatalf("serve error = %v; want the fatal naming the failed write (write shutdown marker)", err)
 	}

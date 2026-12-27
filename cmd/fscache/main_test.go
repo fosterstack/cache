@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -261,20 +264,66 @@ func TestByteVariablesKeepByteCountWording(t *testing.T) {
 	}
 }
 
-// Backlog R7: the negative-number message reads as a sentence and uses the
-// right article: "an upload count cannot be negative".
+// Backlog R7: the negative-number message reads as a sentence.
 func TestNegativeMessageWording(t *testing.T) {
 	cases := map[string]string{
-		"FSCACHE_MAX_CONCURRENT_UPLOADS": "an upload count cannot be negative",
-		"FSCACHE_MAX_BYTES":              "a byte count cannot be negative",
-		"FSCACHE_MAX_BODY_BYTES":         "a byte count cannot be negative",
+		"FSCACHE_MAX_CONCURRENT_UPLOADS": "upload count",
+		"FSCACHE_MAX_BYTES":              "byte count",
+		"FSCACHE_MAX_BODY_BYTES":         "byte count",
 	}
-	for name, want := range cases {
+	for name, noun := range cases {
 		clearEnv(t)
 		t.Setenv(name, "-1")
-		_, err := loadConfig()
-		if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), `"-1"`) || !strings.Contains(err.Error(), want) {
-			t.Errorf("%s: error = %v, want it to name the variable, the value and %q", name, err, want)
+		want := name + `="-1" is negative: the ` + noun + " cannot be negative"
+		if _, err := loadConfig(); err == nil || err.Error() != want {
+			t.Errorf("%s: error = %v, want exactly %q", name, err, want)
 		}
+	}
+}
+
+func TestColonInUsernameRefused(t *testing.T) {
+	for _, name := range []string{"FSCACHE_USERNAME", "FSCACHE_RO_USERNAME"} {
+		t.Run(name, func(t *testing.T) {
+			clearEnv(t)
+			env := map[string]string{
+				"FSCACHE_USERNAME": "ci", "FSCACHE_PASSWORD": "secret-rw",
+				"FSCACHE_RO_USERNAME": "dev", "FSCACHE_RO_PASSWORD": "secret-ro",
+			}
+			env[name] = "left-part:right-part"
+			for k, v := range env {
+				t.Setenv(k, v)
+			}
+			dir := filepath.Join(t.TempDir(), "never-created")
+			t.Setenv("FSCACHE_DATA_DIR", dir)
+			t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			err := serve(ctx, quietLogger(), cancel)
+			if err == nil {
+				t.Fatal("a username holding a colon was accepted")
+			}
+			if msg := err.Error(); !strings.Contains(msg, name) || !strings.Contains(msg, "colon") {
+				t.Errorf("error %q must name %s and say colon", msg, name)
+			}
+			for _, value := range []string{"left-part", "right-part", "secret-rw", "secret-ro"} {
+				if strings.Contains(err.Error(), value) {
+					t.Errorf("error %q quotes the value %q", err, value)
+				}
+			}
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				t.Errorf("the data directory was created (stat err = %v)", err)
+			}
+		})
+	}
+}
+
+func TestColonInPasswordAccepted(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("FSCACHE_USERNAME", "ci")
+	t.Setenv("FSCACHE_PASSWORD", "a:b")
+	t.Setenv("FSCACHE_RO_USERNAME", "dev")
+	t.Setenv("FSCACHE_RO_PASSWORD", "c:d")
+	if _, err := loadConfig(); err != nil {
+		t.Fatalf("a colon in a password was refused: %v", err)
 	}
 }

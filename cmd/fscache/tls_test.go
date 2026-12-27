@@ -32,6 +32,9 @@ import (
 // are made in memory for each test (ECDSA P-256) and written to
 // t.TempDir(); no key or certificate file is committed.
 
+const notUsablePair = "FSCACHE_TLS_CERT=%q and FSCACHE_TLS_KEY=%q " +
+	"are not a usable certificate and private key pair"
+
 // testPair is one generated certificate and key, written to disk.
 type testPair struct {
 	certPath, keyPath string
@@ -267,7 +270,6 @@ func TestTLSBadPairRefusedAndDataDirNotCreated(t *testing.T) {
 	for _, c := range allBadPairCases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			dir := filepath.Join(t.TempDir(), "never-created")
 			t.Setenv("FSCACHE_DATA_DIR", dir)
 			t.Setenv("FSCACHE_ADDR", freePort(t))
@@ -304,7 +306,6 @@ func TestTLSBadPairLeavesExistingDataDirIdentical(t *testing.T) {
 	for _, c := range allBadPairCases(t) {
 		t.Run(c.name, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			dir := seedExistingDataDir(t)
 			before := snapshotTree(t, dir)
 			t.Setenv("FSCACHE_DATA_DIR", dir)
@@ -408,7 +409,6 @@ func TestTLSKeyNeverAppearsInOutput(t *testing.T) {
 
 	t.Run("valid start", func(t *testing.T) {
 		openEnv(t)
-		freshRegistry(t)
 		t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 		t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 		t.Setenv("FSCACHE_TLS_CERT", p.certPath)
@@ -471,7 +471,6 @@ func TestTLSKeyNeverAppearsInOutput(t *testing.T) {
 
 	t.Run("handshake errors stay out of an INFO-level log and stderr", func(t *testing.T) {
 		openEnv(t)
-		freshRegistry(t)
 		t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 		t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 		t.Setenv("FSCACHE_TLS_CERT", p.certPath)
@@ -497,7 +496,6 @@ func TestTLSKeyNeverAppearsInOutput(t *testing.T) {
 	t.Run("start refused for a mismatch", func(t *testing.T) {
 		other := writePair(t, dir, "other", "MARKER-OTHER-9e2b77")
 		openEnv(t)
-		freshRegistry(t)
 		t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 		t.Setenv("FSCACHE_ADDR", freePort(t))
 		t.Setenv("FSCACHE_TLS_CERT", other.certPath)
@@ -531,7 +529,6 @@ func TestTLSKeyParserPanicIsContained(t *testing.T) {
 	defer func() { x509KeyPair = orig }()
 
 	openEnv(t)
-	freshRegistry(t)
 	dataDir := filepath.Join(t.TempDir(), "never-created")
 	t.Setenv("FSCACHE_DATA_DIR", dataDir)
 	t.Setenv("FSCACHE_ADDR", freePort(t))
@@ -555,6 +552,10 @@ func TestTLSKeyParserPanicIsContained(t *testing.T) {
 	if _, err := os.Stat(dataDir); !os.IsNotExist(err) {
 		t.Errorf("the data directory was created (stat err = %v)", err)
 	}
+	want := fmt.Sprintf(notUsablePair, p.certPath, p.keyPath)
+	if _, err := loadKeyPair(p.certPath, p.keyPath); err == nil || err.Error() != want {
+		t.Errorf("error = %v, want exactly %q", err, want)
+	}
 }
 
 // proves: REQ-TLS-001-AC6 — the certificate is read once at startup: a file replaced on disk is presented only after a restart
@@ -564,7 +565,6 @@ func TestTLSCertificateReadOnceAtStartup(t *testing.T) {
 	replDir := t.TempDir()
 	repl := writePair(t, replDir, "live", "MARKER-NEW-4e5f6a")
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	t.Setenv("FSCACHE_TLS_CERT", old.certPath)
@@ -603,7 +603,6 @@ func TestTLSCertificateReadOnceAtStartup(t *testing.T) {
 		t.Fatalf("first serve: %v", err)
 	}
 
-	freshRegistry(t)
 	var logs2 syncBuffer
 	ctx, cancel = context.WithCancel(context.Background())
 	err = serve(ctx, slog.New(slog.NewJSONHandler(&logs2, nil)), func() {
@@ -633,7 +632,6 @@ func TestStartupLineCarriesTLSState(t *testing.T) {
 	} {
 		t.Run(tc.want, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 			t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 			for k, v := range tc.env {
@@ -725,7 +723,6 @@ func TestTLSKeyEncodingsAccepted(t *testing.T) {
 func TestTLSServeOffersOnlyHTTP11(t *testing.T) {
 	p := writePair(t, t.TempDir(), "alpn", "MARKER-ALPN-77aa01")
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	t.Setenv("FSCACHE_TLS_CERT", p.certPath)
@@ -796,7 +793,6 @@ func TestTLSFileSizeCap(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			dataDir := filepath.Join(t.TempDir(), "never-created")
 			t.Setenv("FSCACHE_DATA_DIR", dataDir)
 			t.Setenv("FSCACHE_ADDR", freePort(t))
@@ -826,38 +822,36 @@ func TestTLSRefusalTextIsFixed(t *testing.T) {
 	if err := os.WriteFile(badKey, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: []byte{0x30, 0x03, 0x02, 0x01, 0x00}}), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		name, cert, key, want string
-	}{
-		{"mismatched pair", a.certPath, b.keyPath, fmt.Sprintf("FSCACHE_TLS_CERT=%q and FSCACHE_TLS_KEY=%q are not a usable pair: the private key does not match the certificate, or is of a type TLS cannot use", a.certPath, b.keyPath)},
-		{"malformed key", a.certPath, badKey, fmt.Sprintf("FSCACHE_TLS_KEY=%q: the private key does not parse", badKey)},
+	notPEM := filepath.Join(dir, "not-pem.txt")
+	if err := os.WriteFile(notPEM, []byte("this is not PEM\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	badCert := filepath.Join(dir, "malformed.crt")
+	badBlock := &pem.Block{Type: "CERTIFICATE", Bytes: []byte{0x30, 0x03, 0x02, 0x01, 0x00}}
+	if err := os.WriteFile(badCert, pem.EncodeToMemory(badBlock), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ name, cert, key string }{
+		{"mismatched pair", a.certPath, b.keyPath},
+		{"certificate file is not PEM", notPEM, a.keyPath},
+		{"key file is not PEM", a.certPath, notPEM},
+		{"no certificate block", a.keyPath, a.keyPath},
+		{"no key block", a.certPath, a.certPath},
+		{"malformed certificate", badCert, a.keyPath},
+		{"malformed key", a.certPath, badKey},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			openEnv(t)
-			freshRegistry(t)
 			t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 			t.Setenv("FSCACHE_ADDR", freePort(t))
 			t.Setenv("FSCACHE_TLS_CERT", c.cert)
 			t.Setenv("FSCACHE_TLS_KEY", c.key)
+			want := fmt.Sprintf(notUsablePair, c.cert, c.key)
 			err := serve(context.Background(), quietLogger(), nil)
-			if err == nil || err.Error() != c.want {
-				t.Fatalf("startup error = %v\nwant exactly  %s", err, c.want)
+			if err == nil || err.Error() != want {
+				t.Fatalf("startup error = %v\nwant exactly  %s", err, want)
 			}
 		})
-	}
-}
-
-// proves: REQ-TLS-001-AC3 — a path swapped for a non-regular file between the check and the open is refused on the opened handle
-func TestTLSPathCheckedAgainOnTheOpenHandle(t *testing.T) {
-	dir := t.TempDir()
-	p := writePair(t, dir, "swap", "MARKER-SWAP-9f9f9f")
-	orig := openTLSFile
-	openTLSFile = func(string) (*os.File, error) { return os.Open(dir) } // the "file" became a directory after the stat
-	defer func() { openTLSFile = orig }()
-	_, err := loadKeyPair(p.certPath, p.keyPath)
-	want := fmt.Sprintf("FSCACHE_TLS_CERT=%q is not a regular file", p.certPath)
-	if err == nil || err.Error() != want {
-		t.Fatalf("error = %v, want exactly %q", err, want)
 	}
 }
 

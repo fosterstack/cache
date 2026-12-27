@@ -29,10 +29,8 @@ type Metrics struct {
 // PutErrorReasons is the closed set of fscache_put_errors_total reasons.
 var PutErrorReasons = []string{"no_space", "read_only", "too_large", "client_aborted", "other"}
 
-// New registers and returns the standard metric set against reg. Pass
-// prometheus.NewRegistry() in tests to avoid global-registry collisions
-// across parallel test packages; pass prometheus.DefaultRegisterer in
-// production so /metrics also gets the Go runtime collectors.
+// New registers and returns the standard metric set against reg, which must
+// not already hold it.
 func New(reg prometheus.Registerer) *Metrics {
 	f := promauto.With(reg)
 	m := &Metrics{

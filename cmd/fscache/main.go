@@ -6,8 +6,6 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -85,6 +83,12 @@ func loadConfig() (config, error) {
 	if (cfg.roUsername == "") != (cfg.roPassword == "") {
 		return cfg, errors.New("FSCACHE_RO_USERNAME and FSCACHE_RO_PASSWORD must both be set or both be empty")
 	}
+	if strings.Contains(cfg.username, ":") {
+		return cfg, errUsernameColon("FSCACHE_USERNAME")
+	}
+	if strings.Contains(cfg.roUsername, ":") {
+		return cfg, errUsernameColon("FSCACHE_RO_USERNAME")
+	}
 	if cfg.roUsername != "" {
 		if cfg.username == "" {
 			return cfg, errors.New("FSCACHE_RO_USERNAME and FSCACHE_RO_PASSWORD require " +
@@ -123,6 +127,11 @@ func loadConfig() (config, error) {
 	return cfg, nil
 }
 
+func errUsernameColon(name string) error {
+	return fmt.Errorf("%s holds a colon: Basic authentication ends the username at the first colon, "+
+		"so this login could never succeed", name)
+}
+
 // x509KeyPair is tls.X509KeyPair behind a seam, so a test can stand in a
 // parser that panics (REQ-TLS-001-AC4). Production keeps the real one.
 var x509KeyPair = tls.X509KeyPair
@@ -148,40 +157,27 @@ func loadKeyPair(certPath, keyPath string) (cert tls.Certificate, err error) {
 	}
 	defer func() {
 		if recover() != nil {
-			cert, err = tls.Certificate{}, fmt.Errorf("FSCACHE_TLS_CERT=%q and FSCACHE_TLS_KEY=%q "+
-				"could not be parsed as a certificate and private key", certPath, keyPath)
+			cert, err = tls.Certificate{}, errUnusablePair(certPath, keyPath)
 		}
 	}()
-	certDER := firstPEMBlock(certPEM, func(typ string) bool { return typ == "CERTIFICATE" })
-	if certDER == nil {
-		return tls.Certificate{}, fmt.Errorf("FSCACHE_TLS_CERT=%q holds no PEM CERTIFICATE block", certPath)
-	}
-	if _, err := x509.ParseCertificate(certDER); err != nil {
-		return tls.Certificate{}, fmt.Errorf("FSCACHE_TLS_CERT=%q: the certificate does not parse", certPath)
-	}
-	keyDER := firstPEMBlock(keyPEM, func(typ string) bool {
-		return typ == "PRIVATE KEY" || strings.HasSuffix(typ, " PRIVATE KEY")
-	})
-	if keyDER == nil {
-		return tls.Certificate{}, fmt.Errorf("FSCACHE_TLS_KEY=%q holds no PEM PRIVATE KEY block", keyPath)
-	}
-	if !parsesAsPrivateKey(keyDER) {
-		return tls.Certificate{}, fmt.Errorf("FSCACHE_TLS_KEY=%q: the private key does not parse", keyPath)
-	}
 	cert, err = x509KeyPair(certPEM, keyPEM)
 	if err != nil {
-		return tls.Certificate{}, fmt.Errorf("FSCACHE_TLS_CERT=%q and FSCACHE_TLS_KEY=%q are not a usable pair: "+
-			"the private key does not match the certificate, or is of a type TLS cannot use", certPath, keyPath)
+		return tls.Certificate{}, errUnusablePair(certPath, keyPath)
 	}
 	return cert, nil
+}
+
+func errUnusablePair(certPath, keyPath string) error {
+	return fmt.Errorf("FSCACHE_TLS_CERT=%q and FSCACHE_TLS_KEY=%q "+
+		"are not a usable certificate and private key pair", certPath, keyPath)
 }
 
 // maxTLSFileBytes caps each TLS file read (1 MiB: room for a long chain).
 // A larger file is refused rather than read whole into memory.
 const maxTLSFileBytes = 1 << 20
 
-// openTLSFile is the non-blocking open behind a seam, so a test can change
-// the path between the check and the open.
+// openTLSFile is the non-blocking open behind a seam, so a test can hand
+// back a handle that cannot be read.
 var openTLSFile = openTLSFileNoWait
 
 // readTLSFile reads the file the variable name points at, at most
@@ -189,20 +185,11 @@ var openTLSFile = openTLSFileNoWait
 // only the operating system's error (which names the path), never content.
 //
 // Only a regular file is read (a symlink to one is followed, as a
-// Kubernetes Secret volume presents its files). The path is checked before
-// the open, because opening a FIFO with no writer would block forever,
-// before the bind and deaf to SIGTERM. The open itself does not wait (see
-// openTLSFileNoWait) and the opened handle is checked again, so a path
-// swapped for a FIFO in between is refused at once too.
+// Kubernetes Secret volume presents its files). The open does not wait,
+// because opening a FIFO with no writer would block forever, before the
+// bind and deaf to SIGTERM; the opened handle is then checked.
 func readTLSFile(name, path string) ([]byte, error) {
 	notRegular := fmt.Errorf("%s=%q is not a regular file", name, path)
-	st, err := os.Stat(path)
-	if err != nil {
-		return nil, fmt.Errorf("%s=%q cannot be read: %w", name, path, err)
-	}
-	if !st.Mode().IsRegular() {
-		return nil, notRegular
-	}
 	f, err := openTLSFile(path)
 	if err != nil {
 		return nil, fmt.Errorf("%s=%q cannot be read: %w", name, path, err)
@@ -219,34 +206,6 @@ func readTLSFile(name, path string) ([]byte, error) {
 		return nil, fmt.Errorf("%s=%q is larger than %d bytes, the most the server reads", name, path, maxTLSFileBytes)
 	}
 	return b, nil
-}
-
-// firstPEMBlock returns the bytes of the first PEM block whose type want
-// accepts, or nil when there is none.
-func firstPEMBlock(data []byte, want func(string) bool) []byte {
-	for {
-		var b *pem.Block
-		b, data = pem.Decode(data)
-		if b == nil {
-			return nil
-		}
-		if want(b.Type) {
-			return b.Bytes
-		}
-	}
-}
-
-// parsesAsPrivateKey reports whether der is a private key in one of the
-// encodings tls.X509KeyPair reads (PKCS #1, PKCS #8, SEC 1).
-func parsesAsPrivateKey(der []byte) bool {
-	if _, err := x509.ParsePKCS1PrivateKey(der); err == nil {
-		return true
-	}
-	if _, err := x509.ParsePKCS8PrivateKey(der); err == nil {
-		return true
-	}
-	_, err := x509.ParseECPrivateKey(der)
-	return err == nil
 }
 
 // knownEnv is the single source of truth for the FSCACHE_ names the
@@ -327,11 +286,6 @@ func levenshtein(a, b string) int {
 	return prev[len(b)]
 }
 
-// reconcileDuration renders a reconcile's elapsed time as a Go duration
-// string rounded to the millisecond ("1.235s"), the format of the
-// duration attribute on the reconciled line.
-func reconcileDuration(d time.Duration) string { return d.Round(time.Millisecond).String() }
-
 // uncleanMarkerPath is the marker's location inside the data directory —
 // beside the stores it speaks for, so it travels with the volume.
 func uncleanMarkerPath(dataDir string) string {
@@ -387,35 +341,15 @@ func envSize(key string, def int64, noun string) (int64, error) {
 		return 0, fmt.Errorf("%s=%q is not a valid %s (whole non-negative decimal number): %w", key, v, noun, err)
 	}
 	if n < 0 {
-		return 0, fmt.Errorf("%s=%q is negative: %s %s cannot be negative", key, v, article(noun), noun)
+		return 0, fmt.Errorf("%s=%q is negative: the %s cannot be negative", key, v, noun)
 	}
 	return n, nil
-}
-
-// article picks "a" or "an" for the noun in an error message.
-func article(noun string) string {
-	if strings.ContainsRune("aeiou", rune(noun[0])) {
-		return "an"
-	}
-	return "a"
 }
 
 // osExit is a seam so main's exit path is testable without ending the
 // test process.
 var osExit = os.Exit
 
-// Metrics registry seams. Production uses Prometheus's process-global
-// default (so the Go/process collectors it pre-registers appear on
-// /metrics); tests swap in a fresh registry per invocation because the
-// global cannot be registered against twice.
-var (
-	metricsRegisterer prometheus.Registerer = prometheus.DefaultRegisterer
-	metricsGatherer   prometheus.Gatherer   = prometheus.DefaultGatherer
-)
-
-// Seams for the two defensive branches that only fire when a
-// post-success operation fails (a store Close error, an HTTP Shutdown
-// timeout). Behavior-preserving: production keeps the real methods.
 var (
 	cacheClose     = (*cache.Cache).Close
 	cacheReconcile = (*cache.Cache).Reconcile
@@ -457,7 +391,7 @@ func reconcileAfterCrash(c *cache.Cache, log *slog.Logger) error {
 		return fmt.Errorf("startup reconciliation: %w", err)
 	}
 	log.Info("fscache: reconciled",
-		"duration", reconcileDuration(time.Since(began)),
+		"duration", time.Since(began).Round(time.Millisecond).String(),
 		"adopted_blobs", stats.AdoptedBlobs,
 		"dropped_records", stats.DroppedRecords,
 		"removed_temp_files", stats.RemovedTempFiles)
@@ -520,28 +454,31 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 	if err != nil {
 		return fmt.Errorf("FSCACHE_ADDR=%q cannot be listened on: %w", cfg.addr, err)
 	}
-	served := false
-	defer func() {
-		if !served {
-			_ = ln.Close()
-		}
-	}()
+	defer func() { _ = ln.Close() }()
 
-	// Unclean-shutdown marker (REQ-STORE-005): present at startup means
-	// the last process did not exit cleanly, so the stores may disagree
-	// and reconciliation must run before serving. It is removed only
-	// after a clean shutdown's successful Close — a crash, a kill, a
-	// panic, a failed reconcile, a serving or shutdown error or a failed
-	// close all leave it in place for the next start to see.
-	marker := uncleanMarkerPath(cfg.dataDir)
-	wasUnclean, err := markerPresent(marker)
-	if err != nil {
-		return fmt.Errorf("check shutdown marker: %w", err)
-	}
-	if err := writeMarker(marker); err != nil {
-		return fmt.Errorf("write shutdown marker: %w", err)
-	}
+	registry := prometheus.NewRegistry()
+	m := metrics.New(registry)
+	return withStores(cfg, log, m, func(c *cache.Cache) error {
+		handler := newHandler(cfg, log, c, m, prometheus.Gatherers{prometheus.DefaultGatherer, registry})
+		httpServer := server.NewHTTPServer(cfg.addr, handler, tlsCfg)
+		// Go's own server errors (TLS handshake failures and the like) go
+		// through the process logger at DEBUG, not as bare lines on stderr: they
+		// carry only client-supplied values, and a client can cause them at will,
+		// so at the default level a flood of them writes nothing. NewErrorLog
+		// also strips the socket addresses from each line (REQ-OBS-006).
+		httpServer.ErrorLog = server.NewErrorLog(log.Handler())
 
+		logStarting(log, ln, cfg, tlsCfg != nil)
+		warnAccess(log, cfg)
+		return serveUntilShutdown(ctx, log, httpServer, ln, ready)
+	})
+}
+
+// withStores opens the stores, reconciles them after an unclean shutdown and
+// calls use with the cache. The unclean-shutdown marker (REQ-STORE-005) is
+// checked, written and cleared here only, and only after the index is open:
+// opening it takes the lock that keeps a second process off the stores.
+func withStores(cfg config, log *slog.Logger, m *metrics.Metrics, use func(*cache.Cache) error) error {
 	blobs, err := blobstore.New(filepath.Join(cfg.dataDir, "blobs"))
 	if err != nil {
 		return fmt.Errorf("open blob store: %w", err)
@@ -552,8 +489,6 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 		return fmt.Errorf("open metadata store: %w", err)
 	}
 
-	m := metrics.New(metricsRegisterer)
-
 	c := cache.New(blobs, meta,
 		cache.WithMaxBytes(cfg.maxBytes),
 		cache.WithLogger(log),
@@ -561,15 +496,21 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 			m.EvictedTotal.Inc()
 		}),
 	)
+
+	marker := uncleanMarkerPath(cfg.dataDir)
+	wasUnclean, err := markRunning(marker)
+	if err != nil {
+		_ = cacheClose(c)
+		return err
+	}
 	// keepMarker fails closed: the marker is kept on every exit (an error,
-	// a panic, an early return) except the single clean return at the end,
-	// after a graceful Shutdown and a serving goroutine that ended without
-	// a serving error. A failed or panicking reconcile may leave the stores
-	// half repaired (REQ-STORE-005-AC4); a serving or shutdown error closes
-	// the HTTP server without waiting for active handlers, so an upload may
-	// leave a blob with no index record (REQ-STORE-005-AC5). The deferred
-	// cleanup clears the marker only when this is false and the stores
-	// closed successfully.
+	// a panic, an early return) except the single clean return at the end.
+	// A failed or panicking reconcile may leave the stores half repaired
+	// (REQ-STORE-005-AC4); a serving or shutdown error closes the HTTP
+	// server without waiting for active handlers, so an upload may leave a
+	// blob with no index record (REQ-STORE-005-AC5). The deferred cleanup
+	// clears the marker only when this is false and the stores closed
+	// successfully.
 	keepMarker := true
 	defer func() {
 		if err := cacheClose(c); err != nil {
@@ -590,18 +531,40 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 			return err
 		}
 	}
+	if err := use(c); err != nil {
+		return err
+	}
+	keepMarker = false // the one clean return
+	return nil
+}
 
+// markRunning writes the marker and reports whether one was already there,
+// which means the last process did not exit cleanly.
+func markRunning(marker string) (bool, error) {
+	wasUnclean, err := markerPresent(marker)
+	if err != nil {
+		return false, fmt.Errorf("check shutdown marker: %w", err)
+	}
+	if err := writeMarker(marker); err != nil {
+		return false, fmt.Errorf("write shutdown marker: %w", err)
+	}
+	return wasUnclean, nil
+}
+
+func newHandler(
+	cfg config, log *slog.Logger, c *cache.Cache, m *metrics.Metrics, gatherer prometheus.Gatherer,
+) http.Handler {
 	// The store sample (writable, free bytes) is taken once here, before the
 	// bound listener is served, and then lazily on read (REQ-OBS-002-AC10). It probes the
 	// blob store's root, on the same volume as the metadata index.
 	sampler := storesample.New(filepath.Join(cfg.dataDir, "blobs"), storesample.Deps{}, storesample.Options{Log: log})
 	sampler.Start()
 
-	handler := serverNew(server.Config{
+	return serverNew(server.Config{
 		Sampler:              sampler,
 		Cache:                c,
 		Metrics:              m,
-		Registry:             metricsGatherer,
+		Registry:             gatherer,
 		Log:                  log,
 		Auth:                 server.Credentials{Username: cfg.username, Password: cfg.password},
 		ROAuth:               server.Credentials{Username: cfg.roUsername, Password: cfg.roPassword},
@@ -611,34 +574,30 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 		MaxBytes:             cfg.maxBytes,
 		MaxConcurrentUploads: int(cfg.maxConcurrentUploads),
 	})
+}
 
-	httpServer := server.NewHTTPServer(cfg.addr, handler, tlsCfg)
-	// Go's own server errors (TLS handshake failures and the like) go
-	// through the process logger at DEBUG, not as bare lines on stderr: they
-	// carry only client-supplied values, and a client can cause them at will,
-	// so at the default level a flood of them writes nothing. NewErrorLog
-	// also strips the socket addresses from each line (REQ-OBS-006).
-	httpServer.ErrorLog = server.NewErrorLog(log.Handler())
-
-	logStarting(log, ln, cfg, tlsCfg != nil)
+func warnAccess(log *slog.Logger, cfg config) {
 	switch {
 	case cfg.anonymousLevel == server.LevelReadWrite:
-		log.Warn("fscache: anonymous read-write access is on: anyone who can reach this server can read and overwrite the cache")
+		log.Warn("fscache: anonymous read-write access is on: anyone who can reach this server " +
+			"can read and overwrite the cache")
 	case cfg.anonymousLevel == server.LevelRead && cfg.username == "":
 		log.Info("fscache: uploads are refused: FSCACHE_ANONYMOUS_LEVEL is read and no login is set")
 	}
+}
 
+// serveUntilShutdown serves ln until ctx ends or serving fails. The serving
+// goroutine is always reaped before it returns: the deferred Close stops
+// Serve whatever path leaves this function, then waits for the goroutine.
+func serveUntilShutdown(
+	ctx context.Context, log *slog.Logger, httpServer *http.Server, ln net.Listener, ready func(),
+) error {
 	errCh := make(chan error, 1)
-	served = true // Serve owns and closes the listener from here on
-	// The serving goroutine gets its own copy of the seam (no later write
-	// to the package variable can race with it) and is always reaped before
-	// serve returns: the deferred Close stops Serve whatever path leaves
-	// this function, then waits for the goroutine to exit.
 	// With TLS on, the listener serves HTTPS only. A plain-HTTP request to
 	// it never reaches the handler: Go's server answers 400 ("Client sent
 	// an HTTP request to an HTTPS server") and closes the connection.
 	serveFn := httpServe
-	if tlsCfg != nil {
+	if httpServer.TLSConfig != nil {
 		serveFn = httpServeTLS
 	}
 	done := make(chan struct{})
@@ -676,6 +635,5 @@ func serve(ctx context.Context, log *slog.Logger, ready func()) error {
 		return fmt.Errorf("serve: %w", err)
 	default:
 	}
-	keepMarker = false // the one clean return
 	return nil
 }

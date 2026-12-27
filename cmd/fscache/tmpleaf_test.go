@@ -18,7 +18,6 @@ import (
 // are removed.
 func TestServeUncleanStartKeepsTmpLeafKeys(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	dir := t.TempDir()
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")

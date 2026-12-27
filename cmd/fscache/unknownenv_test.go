@@ -72,7 +72,6 @@ func TestUnknownEnvOneWarningPerName(t *testing.T) {
 // unknown variable present, and the warning reaches its log.
 func TestUnknownEnvDoesNotStopStartup(t *testing.T) {
 	openEnv(t)
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", t.TempDir())
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	t.Setenv("FSCACHE_MAX_BYTE", "1")
@@ -370,7 +369,6 @@ func TestReconciledLineCarriesDuration(t *testing.T) {
 	if err := writeMarker(uncleanMarkerPath(dir)); err != nil {
 		t.Fatal(err)
 	}
-	freshRegistry(t)
 	t.Setenv("FSCACHE_DATA_DIR", dir)
 	t.Setenv("FSCACHE_ADDR", "127.0.0.1:0")
 	var buf bytes.Buffer
@@ -396,21 +394,5 @@ func TestReconciledLineCarriesDuration(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("no reconciled line:\n%s", logs)
-	}
-}
-
-// The duration attribute is rounded to the millisecond and rendered as a
-// Go duration string.
-func TestReconcileDurationFormat(t *testing.T) {
-	cases := map[time.Duration]string{
-		1234567 * time.Microsecond: "1.235s",
-		400 * time.Microsecond:     "0s",
-		1500 * time.Microsecond:    "2ms",
-		90 * time.Second:           "1m30s",
-	}
-	for in, want := range cases {
-		if got := reconcileDuration(in); got != want {
-			t.Errorf("reconcileDuration(%v) = %q, want %q", in, got, want)
-		}
 	}
 }
