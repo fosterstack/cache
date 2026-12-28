@@ -139,8 +139,6 @@ unmapped:
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-PROMOTE-001-AC8
     reason: "the shape suites were removed on Dec 7 2026"
-  - ac: REQ-PROMOTE-001-AC9
-    reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-CHAIN-002-AC4
     reason: "the shape suites were removed on Dec 7 2026"
   - ac: REQ-CHAIN-004-AC11
