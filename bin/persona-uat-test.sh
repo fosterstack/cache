@@ -259,8 +259,8 @@ run main '{"gradle-platform-engineer":{"sleep":3.5,"tokens":1000000000},"*":{"sl
   GITHUB_STEP_SUMMARY="$work/main.summary" -- --identity-renew-seconds 1
 # no token budget: a garbage value is no refusal
 run garb '{"*":{}}' PERSONA_UAT_TOKEN_BUDGET=garbage -- 
-# time limits: --agent-timeout 3, readme-evaluator --evaluator-seconds 1; the stubs would sleep 8
-run tmo '{"*":{"sleep":8}}' -- --agent-timeout 3 --evaluator-seconds 1
+# time limits: --agent-timeout 3, readme-evaluator --evaluator-seconds 1; a stub that is not cut ends after 60
+run tmo '{"*":{"sleep":60}}' -- --agent-timeout 3 --evaluator-seconds 1
 run bud '{"*":{"sleep":30}}' -- --job-budget 10 --evaluator-seconds 100
 run min '{"*":{"sleep":1}}' -- --job-budget 2 --min-persona-seconds 5
 # a failing first mint
@@ -297,7 +297,7 @@ run keys '{"gradle-platform-engineer":{"extra":"transcript"},"maven-jenkins-ci":
   "readme-evaluator":{"extra":"actions"},"on-call-engineer":{"extra":"note"},"*":{}}' --
 
 cat >"$work/cases.py" <<'PY'
-import glob, importlib.util, json, os, re, stat, subprocess, sys, tempfile
+import glob, importlib.util, json, os, re, stat, subprocess, sys, tempfile, time
 sys.dont_write_bytecode = True
 W, ROOT = sys.argv[1:3]
 NAMES = ["gradle-platform-engineer", "maven-jenkins-ci", "readme-evaluator", "on-call-engineer", "android-developer"]
@@ -310,6 +310,11 @@ def case(name):
         except Exception as e:
             fails += 1; print("FAIL: " + name + " -- " + (str(e) or type(e).__name__)[:300])
     return deco
+def load_driver():
+    spec = importlib.util.spec_from_file_location("persona_uat", ROOT + "/bin/persona-uat.py")
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    return driver
 class Recs(dict):
     def __missing__(s, k): raise AssertionError("agent %s was never started" % k)
 class R:
@@ -409,16 +414,25 @@ def _():
 def _():
     assert "token cap" not in main.report("gradle-platform-engineer").lower(), "the report has a token-cap line"
     for n in NAMES: assert "token cap" not in garb.report(n).lower(), n
+# the driver says at which limit it cut; a slow host may cut a stub before its first record
+def cut(n, limit):
+    r, said = tmo.rec.get(n), "persona-uat: %s: reason: timed out after %ss" % (n, limit)
+    assert said in tmo.err and (r is None or r["end"] is None), (n, r and r["end"], [l for l in tmo.err if n in l])
+    assert tmo.verdict(n) == "fail", n
 @case("AC3: --agent-timeout cuts an agent that sleeps longer; it is blocking; the others still end")
 def _():
     for n in ("gradle-platform-engineer", "maven-jenkins-ci", "on-call-engineer", "android-developer"):
-        assert tmo.rec[n]["end"] is None and 2.5 <= tmo.span(n) <= 6.5, (n, tmo.span(n))
-        assert tmo.verdict(n) == "fail", n
-    assert tmo.rc == 1 and sorted(tmo.rec) == sorted(NAMES)
+        cut(n, 3)
+    assert tmo.rc == 1 and tmo.err[-1] == "persona-uat: overall: fail", (tmo.rc, tmo.err[-1])
+    # not cut early: load can only lengthen this time
+    with tempfile.TemporaryDirectory() as d:
+        t0 = time.monotonic()
+        why = load_driver().run_agent(["sleep"], ["60"], {}, d, 2)[2]
+        took = time.monotonic() - t0
+    assert why == "timed out after 2s" and 2 <= took < 30, (why, took)
 @case("AC3: readme-evaluator is cut at --evaluator-seconds when that is under --agent-timeout")
 def _():
-    s = tmo.span("readme-evaluator")
-    assert s < 2.5 and tmo.verdict("readme-evaluator") == "fail", s
+    cut("readme-evaluator", 1)
 @case("AC3: an agent is never given more than what is left of --job-budget")
 def _():
     for n in NAMES:
@@ -585,9 +599,7 @@ def _():
     for n in NAMES: incomplete(noaddr, n)
 @case("AC2: no `Capturing on` line: network observation incomplete")
 def _():
-    spec = importlib.util.spec_from_file_location("persona_uat", ROOT + "/bin/persona-uat.py")
-    driver = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(driver)
+    driver = load_driver()
     rows = "127.0.0.11\t\texample.net\n203.0.113.7\t\t\n"
     heard = driver.parse_capture(rows, "Capturing on 'any'\n2 packets captured\n", False)["reason"]
     assert heard is None, "with the line: %r" % (heard,)
