@@ -1,21 +1,20 @@
 #!/usr/bin/env python3
-"""Unpack the host tools (bubblewrap and what it needs) from the pulled archive and write the bwrap wrapper.
+"""Unpack the host tools (apko, melange, bubblewrap and what they need) from the pulled archive and install them.
 
-  install-host-bwrap.py --archive DIR --lock build/locks/host-tools.lock --root DIR [--bin DIR]
+  install-host-tools.py --archive DIR --lock build/locks/host-tools.lock --root DIR [--bin DIR]
                         [--arch x86_64|aarch64]
 
-melange's bubblewrap runner needs bwrap, and the hosted images do not ship it: the software lists of
-actions/runner-images Ubuntu2404-Readme.md (image 20261129.29.1) and of the ubuntu-24.04-arm image have no bubblewrap
-(both read 2026-12-09). The packages the lock names (name=version rows) are read from the archive the pull step has
-already checked file by file, and unpacked into the NEW directory --root. The wrapper runs the archive's own loader,
-libraries and bwrap.
-Exit codes: 0 done | 1 a package, the loader or bwrap is missing | 2 refused: bad arguments, an empty lock, an
+The packages the lock names (name=version rows) are read from the archive the pull step has already checked file by
+file, and unpacked into the NEW directory --root. apko and melange are static programs, copied to --bin. bwrap is not:
+--bin gets a wrapper that runs it with the archive's own loader and libraries.
+Exit codes: 0 done | 1 a package, a program or the loader is missing | 2 refused: bad arguments, an empty lock, an
 unsupported architecture, an existing --root.
 """
 import argparse
 import glob
 import os
 import shlex
+import shutil
 import sys
 import tarfile
 
@@ -23,7 +22,7 @@ ARCHS = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "aarch64", "arm64": "
 
 
 def die(msg, code=1):
-    sys.stderr.write("install-host-bwrap.py: %s\n" % msg)
+    sys.stderr.write("install-host-tools.py: %s\n" % msg)
     sys.exit(code)
 
 
@@ -75,8 +74,17 @@ def write_wrapper(root, bin_dir):
     print("wrote the wrapper %s" % wrapper)
 
 
+def install_programs(root, bin_dir):
+    for name in ("apko", "melange"):
+        program = os.path.join(root, "usr/bin", name)
+        if not os.path.isfile(program):
+            die("the unpacked packages hold no usr/bin/%s" % name)
+        shutil.copy(program, os.path.join(bin_dir, name))
+        print("installed %s to %s" % (name, bin_dir))
+
+
 def main(argv):
-    parser = argparse.ArgumentParser(prog="install-host-bwrap.py", allow_abbrev=False)
+    parser = argparse.ArgumentParser(prog="install-host-tools.py", allow_abbrev=False)
     for name in ("--archive", "--lock", "--root"):
         parser.add_argument(name, required=True)
     parser.add_argument("--bin", default="/usr/local/bin")
@@ -88,6 +96,7 @@ def main(argv):
     args.root = os.path.abspath(args.root)
     unpack(args, arch)
     write_wrapper(args.root, args.bin)
+    install_programs(args.root, args.bin)
 
 
 if __name__ == "__main__":

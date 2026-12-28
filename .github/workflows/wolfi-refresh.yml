@@ -37,15 +37,12 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      - name: install apko
-        run: |
-          bash bin/install-build-tools.sh apko
-
       - name: log in to ghcr.io
         env:
           REGISTRY_TOKEN: ${{ github.token }}
         run: skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
 
+      # refresh.sh unpacks apko from the archive. Runner list read 2026-12-28 (ubuntu-26.04 20261129.15.1): no apko.
       # A changed Wolfi signing key exits 3 here and fails the job: a human looks, nothing is stored.
       - name: refresh the inputs
         id: refresh

@@ -3083,10 +3083,11 @@ requirements:
     statement: >
       Once a week a job shall re-make the image lock files and re-resolve melange's build tools against live Wolfi; if anything changed it archives the new packages by digest, updates the locks, raises the patch number of VERSION when a release is needed and opens a hotfix pull request into main, never pushing to develop or main and never merging it; otherwise it does nothing. This job is the only updater of image recipes, apk packages and lock files. If Wolfi's signing key changed the job stops, opens no pull request and flags it for a human. If an old upstream version disappears the job notes it and does not fail. New Wolfi packages get no waiting period; signature and checksum checks and archiving still apply. The job's pull request goes through all normal checks and the rebuild-from-archive test. In the same weekly run it shall also read Go's own certified-module file and, when a newer Go Cryptographic Module is certified, open a pull request that moves the FIPS build to it. The archive's package index shall be kept as the original Wolfi-signed file, versioned by its sha256, verified against the archived key, and an existing file under a digest name must hash to that name or the run fails closed.
     source: [.github/scripts/refresh.sh, .github/scripts/refresh.py, .github/scripts/create-hotfix.sh,
-      build/host-tools.yaml, build/locks/host-tools.lock, .github/workflows/wolfi-refresh.yml, .github/dependabot.yml]
+      build/host-tools.yaml, build/locks/host-tools.lock, bin/install-host-tools.py, .github/workflows/wolfi-refresh.yml,
+      .github/dependabot.yml]
     tier: community
     introduced: v0.3.0
-    origin: v0.3.0 decisions of Oct 9 2026 (no 7-day hold on wolfi); AC45 approved 2026-12-25
+    origin: v0.3.0 decisions of Oct 9 2026 (no 7-day hold on wolfi); AC45 approved 2026-12-25; AC48 to AC51 approved 2026-12-28
     confidence: implementation-only
     notes: >
       Real-run evidence for this group is PENDING the runner proof; the seal is not counted as proven until then; the
@@ -3185,6 +3186,30 @@ requirements:
         given: "the weekly refresh changed files"
         when: "it prepares its pull request"
         then: "The weekly refresh raises the version only when a release is needed."
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-REFRESH-001-AC48
+        given: "a job that builds"
+        when: "it installs the build tools"
+        then: "The build installs apko and melange from Wolfi packages, checked like every other Wolfi package (signed index and checksum)."
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-REFRESH-001-AC49
+        given: "the weekly refresh finds a newer apko or melange in Wolfi"
+        when: "it prepares its pull request"
+        then: "The weekly refresh moves them to Wolfi's latest version in the same pull request as the other packages."
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-REFRESH-001-AC50
+        given: "the refresh moved only apko or melange"
+        when: "the release decision is made"
+        then: "A new apko or melange on its own makes no release; it goes out with the next real release."
+        verification: { method: unit, release_blocking: false }
+        status: approved
+      - id: REQ-REFRESH-001-AC51
+        given: "a tool's package that cannot be read or checked"
+        when: "the weekly refresh runs"
+        then: "If a tool's package cannot be read or checked, the refresh fails, says which tool, and opens no pull request."
         verification: { method: unit, release_blocking: false }
         status: approved
 

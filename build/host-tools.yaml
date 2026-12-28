@@ -1,5 +1,7 @@
-# The packages the apk jobs run on the runner itself (REQ-REFRESH-001-AC35): bubblewrap, which the hosted images do
-# not ship. .github/scripts/refresh.sh resolves this list against live Wolfi, archives every package by digest and
+# The packages the build jobs and the refresh run on the runner itself (REQ-REFRESH-001-AC48): apko, melange and
+# bubblewrap. .github/scripts/refresh.sh resolves this list against live Wolfi, archives every package by digest and
 # writes build/locks/host-tools.lock.
 packages:
+  - apko
   - bubblewrap
+  - melange
