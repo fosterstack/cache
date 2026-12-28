@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# bin/with-aws-token.sh sign-record|sign|kms-sign [ARG...]  --  one signing call of bin/chain-verify.py with a fresh
-# identity token, which reaches curl through a mode 0600 header file, never in a process's arguments.
+# bin/with-aws-token.sh sign-record|sign|sign-blob|attest-blob [ARG...]  --  one signing call with a fresh identity
+# token, which reaches curl through a mode 0600 header file, never in a process's arguments.
 set -euo pipefail
-case "${1:-}" in sign-record|sign|kms-sign) ;; *) echo "with-aws-token: the first argument must be sign-record, sign or kms-sign" >&2; exit 2 ;; esac
+case "${1:-}" in
+  sign-record|sign) signer=(python3 -I -B bin/chain-verify.py) ;;
+  sign-blob|attest-blob) signer=(bash bin/cosign-sign.sh) ;;
+  *) echo "with-aws-token: the first argument must be sign-record, sign, sign-blob or attest-blob" >&2; exit 2 ;;
+esac
 : "${AWS_ROLE_ARN:?with-aws-token: AWS_ROLE_ARN is missing}"
 : "${AWS_REGION:?with-aws-token: AWS_REGION is missing}"
 umask 077
@@ -17,8 +21,5 @@ tok=$(cat "$td/token")
 [ -n "$tok" ] && [ "$tok" != null ] || { echo "with-aws-token: no identity token" >&2; exit 1; }
 echo "::add-mask::$tok"
 rc=0
-# sign-record and sign go through kms-sign, which runs the runner's AWS CLI and compares the public key with the KMS key
-extra=()
-case "$1" in sign-record|sign) extra=(--aws aws --public-key build/keys/release.rsa.pub) ;; esac
-AWS_WEB_IDENTITY_TOKEN_FILE="$td/token" python3 -I -B bin/chain-verify.py "$@" ${extra[@]+"${extra[@]}"} || rc=$?
+AWS_WEB_IDENTITY_TOKEN_FILE="$td/token" "${signer[@]}" "$@" || rc=$?
 exit "$rc"

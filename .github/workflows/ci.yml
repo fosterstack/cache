@@ -124,6 +124,8 @@ jobs:
         run: bash bin/provenance-names-the-build-test.sh
       - name: the release carries every Rekor entry Publish makes
         run: bash bin/release-records-rekor-entries-test.sh
+      - name: the release signing scripts, against a stand-in cosign
+        run: bash bin/release-signing-test.sh
       - name: this workflow file has the shape CI expects
         run: bash .github/agent/tests/ci-workflow-test.sh
       - name: the rescan statement and the VEX forms scripts

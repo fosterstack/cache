@@ -97,12 +97,10 @@ def apko_hex(name):
     return hexd if is_hex64(hexd) else None
 
 
-def check_blob(members, name, hexd, desc, what):
-    """the blob NAME that the descriptor DESC names: in the tar, hashing to its name, of the size DESC says"""
+def check_blob(members, name, desc, what):
+    """the blob NAME that the descriptor DESC names: in the tar, of the size DESC says"""
     if name not in members:
         fail("%s is missing from the layout (%s)" % (name, what))
-    if hashlib.sha256(members[name]).hexdigest() != hexd:
-        fail("%s does not hash to its name (%s)" % (name, what))
     if desc.get("size") != len(members[name]):
         fail("the descriptor of %s (%s) says size %r but the blob holds %d bytes"
              % (name, what, desc.get("size"), len(members[name])))
@@ -114,26 +112,35 @@ def manifest_lines(members, mans):
     for m in mans:
         hexd = sha256_hex(m["digest"], "a per-architecture manifest")
         name = "sha256:" + hexd
-        check_blob(members, name, hexd, m, "a per-architecture manifest")
+        check_blob(members, name, m, "a per-architecture manifest")
         check_manifest_blob(members, members[name], name, m["platform"]["architecture"])
         lines.append("%s %s" % (m["platform"]["architecture"], m["digest"]))
     return lines
 
 
 def check_manifest_blob(members, raw, what, platform_arch):
-    """the manifest's config and layer blobs, where the tar carries them, must hash to their names; a config blob
-    must be present"""
+    """the manifest's own fields, its config blob and its layer blobs; a config blob must be present"""
     try:
         man = json.loads(raw)
     except ValueError:
         fail("%s is not JSON" % what)
+    check_config_blob(members, man, what, platform_arch)
+    if man.get("schemaVersion") != 2:
+        fail("the manifest blob of %s has schemaVersion %r, not 2" % (what, man.get("schemaVersion")))
+    if man.get("mediaType", MANIFEST_MT) != MANIFEST_MT:
+        fail("the manifest blob of %s has the media type %r, not %s (its own media type must agree with its index "
+             "entry)" % (what, man.get("mediaType"), MANIFEST_MT))
+    check_layers(members, man, what)
+
+
+def check_config_blob(members, man, what, platform_arch):
     cfg = man.get("config") if isinstance(man, dict) else None
     cdig = need(cfg, "digest", what + " config")
     hexd = sha256_hex(cdig, what + " config")
     if cfg.get("mediaType") != CONFIG_MT:
         fail("the config descriptor of %s has the media type %r, not %s" % (what, cfg.get("mediaType"), CONFIG_MT))
     cname = "sha256:" + hexd
-    check_blob(members, cname, hexd, cfg, "the config blob of " + what)
+    check_blob(members, cname, cfg, "the config blob of " + what)
     try:
         conf = json.loads(members[cname])
         cfg_arch, cfg_os = conf.get("architecture"), conf.get("os")
@@ -145,11 +152,9 @@ def check_manifest_blob(members, raw, what, platform_arch):
             "(the config must name its architecture)" % (what, cfg_arch, platform_arch))
     if cfg_os != "linux":
         fail("the config of %s says os %r, not linux" % (what, cfg_os))
-    if man.get("schemaVersion") != 2:
-        fail("the manifest blob of %s has schemaVersion %r, not 2" % (what, man.get("schemaVersion")))
-    if man.get("mediaType", MANIFEST_MT) != MANIFEST_MT:
-        fail("the manifest blob of %s has the media type %r, not %s (its own media type must agree with its index "
-             "entry)" % (what, man.get("mediaType"), MANIFEST_MT))
+
+
+def check_layers(members, man, what):
     layers = man.get("layers")   # an empty list is allowed (valid OCI); a missing or non-list value is not
     if not isinstance(layers, list):
         fail("the layers of %s are missing or not a list (a malformed manifest)" % what)
@@ -159,8 +164,6 @@ def check_manifest_blob(members, raw, what, platform_arch):
         found = [n for n in names if n in members]
         if not found:
             fail("the layer blob %s of %s is missing from the tar" % (lhex, what))
-        if hashlib.sha256(members[found[0]]).hexdigest() != lhex:
-            fail("the layer blob %s of %s does not hash to its name" % (found[0], what))
         if layer.get("mediaType") not in LAYER_MTS:
             fail("the layer descriptor %s of %s has the media type %r, not an OCI layer type"
                  % (lhex, what, layer.get("mediaType")))
@@ -331,17 +334,15 @@ def has_hidden_dots(path):
 
 
 def write_layout(members, dest):
-    """write the image as an OCI layout DIRECTORY: oci-layout, index.json, blobs/sha256/<hex> and nothing else, every
-    blob hashing to its name, regular files with mode 0644 in directories 0755, written in sorted order (the same
-    image gives the same bytes and the same listing). The tar real apko writes
-    (blobs named sha256:<hex>, index.json the multi-architecture index itself, no oci-layout) gets a canonical
-    oci-layout and a one-descriptor index.json naming the index blob (the sha256 of apko's index.json)."""
+    """write the image as an OCI layout DIRECTORY: oci-layout, index.json, blobs/sha256/<hex> and nothing else, from
+    members read_digests has checked; regular files with mode 0644 in directories 0755, written in sorted order (the
+    same image gives the same bytes and the same listing). The tar real apko writes (blobs named sha256:<hex>,
+    index.json the multi-architecture index itself, no oci-layout) gets a canonical oci-layout and a one-descriptor
+    index.json naming the index blob (the sha256 of apko's index.json)."""
     blobs = {}
     for name in sorted(members):
         hexd = apko_hex(name)
         if hexd:
-            if hashlib.sha256(members[name]).hexdigest() != hexd:
-                fail("%s does not hash to its name (not written)" % name)
             blobs[hexd] = members[name]
     raw = members["index.json"]
     h = hashlib.sha256(raw).hexdigest()

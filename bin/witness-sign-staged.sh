@@ -20,7 +20,6 @@ while IFS=$'\t' read -r payload final <&3 || [ -n "$payload" ]; do
   mkdir -p "$signed/$name"
   for f in "$dir"/*; do case "$f" in *.payload) ;; *) cat "$f" > "$signed/$name/$(basename "$f")" ;; esac; done
   ACTIONS_ID_TOKEN_REQUEST_TOKEN=$req_tok ACTIONS_ID_TOKEN_REQUEST_URL=$req_url \
-    bash bin/with-aws-token.sh sign-record --payload "$payload" --out "$final" \
-    --template .github/policy/release-policy.template.json
+    bash bin/with-aws-token.sh sign-record --payload "$payload" --out "$final"
   python3 -I -B bin/chain-verify.py verify --policy policy.json --stage build --record "$final"
 done 3< "$plan"
