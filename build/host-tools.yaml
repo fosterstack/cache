@@ -7,3 +7,5 @@
 # manager.
 packages:
   - bubblewrap
+  - apko
+  - melange
