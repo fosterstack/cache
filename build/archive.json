@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "artifact": "ghcr.io/fosterstack/cache-archive@sha256:baf6416c8dd995a6fdaab771cb1ab94a0b55b89a005f0270b66b108925d9c59b",
+ "artifact": "ghcr.io/fosterstack/cache-archive@sha256:7f76be932881e5321a2d5477d95a45bf324237cf26c06eccd67874dd45bc79b1",
  "files": [
   {
    "name": "aarch64/APKINDEX.tar.gz",
-   "sha256": "791abaf01de89d3aba6235888a19f8fe98ab1d225b0f690b7b09a70bde88edce"
+   "sha256": "2be726930b0c6f6c50d1006a48250eeaadd5dd036c18e7caa3c5e1c250a62151"
   },
   {
    "name": "aarch64/PQC-MLDSA-1-r0.apk",
@@ -121,6 +121,10 @@
   {
    "name": "aarch64/git-2.98.0-r0.apk",
    "sha256": "b6e4b01f99a3847c2641919ae3017123a58278ff1f7ecc2fc58b8c6a5dd033e5"
+  },
+  {
+   "name": "aarch64/git-2.98.0-r1.apk",
+   "sha256": "c2d48a53d2e3b7e8ac8029fed68e46953be3c0979e0c1464a56fc6b0bd4ebec4"
   },
   {
    "name": "aarch64/glibc-2.44-2.44-r13.apk",
@@ -357,6 +361,10 @@
   {
    "name": "aarch64/index/APKINDEX-269286134b651efe4023b5ab7a89ab575a4ce44e5662bdc36766c0ac7f312c7d.tar.gz",
    "sha256": "269286134b651efe4023b5ab7a89ab575a4ce44e5662bdc36766c0ac7f312c7d"
+  },
+  {
+   "name": "aarch64/index/APKINDEX-2be726930b0c6f6c50d1006a48250eeaadd5dd036c18e7caa3c5e1c250a62151.tar.gz",
+   "sha256": "2be726930b0c6f6c50d1006a48250eeaadd5dd036c18e7caa3c5e1c250a62151"
   },
   {
    "name": "aarch64/index/APKINDEX-3b6664f782adffeb4652076e331a71959edc9561b4bd7141a77c4d8cb3080235.tar.gz",
@@ -1003,6 +1011,10 @@
    "sha256": "18f19f1b2a1196e85d6181b1b95cd8147949de954c7bf546dd42385f6fbb1f62"
   },
   {
+   "name": "aarch64/ncurses-6.6.20261226-r0.apk",
+   "sha256": "9a661a1491ccc3b1c1a4516e5e3f892e1fe082005ee3e133f9571a2233bcbb3f"
+  },
+  {
    "name": "aarch64/ncurses-terminfo-base-6.6.20260926-r0.apk",
    "sha256": "6f997824b8e74044ad691c1983ec6efea4a08d383f1c1d2496c626009a21b7cc"
   },
@@ -1043,6 +1055,10 @@
    "sha256": "e81a670a30d94dd6e54994ae8724461eae2da4d8ca0cc44e87a57d5746220493"
   },
   {
+   "name": "aarch64/ncurses-terminfo-base-6.6.20261226-r0.apk",
+   "sha256": "1b852b8865f1c9df265578e517bbfb4cbf883a268bfae7bf9b70b8926f797a48"
+  },
+  {
    "name": "aarch64/nghttp3-1.18.0-r1.apk",
    "sha256": "c276c868be30fe59a42b3b7dc695d59e2b5d3433582aebfeaae74fbdec9d4a7d"
   },
@@ -1073,6 +1089,10 @@
   {
    "name": "aarch64/ngtcp2-1.27.0-r0.apk",
    "sha256": "ac399f62660a94f1a3d242227eb03cbedea2e2b075aadd3881edccf40a3a07a7"
+  },
+  {
+   "name": "aarch64/ngtcp2-1.27.1-r0.apk",
+   "sha256": "42a876058d7d55e193bce492deff48c79f30733ae638e626d1adcc5e373e2f91"
   },
   {
    "name": "aarch64/openssl-4.0-libcrypto-4.0.3-r5.apk",
@@ -1296,7 +1316,7 @@
   },
   {
    "name": "x86_64/APKINDEX.tar.gz",
-   "sha256": "c6a81b23757c0b6e4da14b0355ca1e570067f9e777f8b6dffcb7b67ec497571c"
+   "sha256": "87f5a00589925f3edfd0d293491fa3c04d1c051b24461784ade9cd0fc09b1ea8"
   },
   {
    "name": "x86_64/PQC-MLDSA-1-r0.apk",
@@ -1497,6 +1517,10 @@
   {
    "name": "x86_64/git-2.98.0-r0.apk",
    "sha256": "0140a025f9f36c9119340f0f9d0ee8bb27a84598487996bc4a0f669373994726"
+  },
+  {
+   "name": "x86_64/git-2.98.0-r1.apk",
+   "sha256": "e17dff48699032671a9d79132abe83fb86f4d51f1362ef8e9224c5f1b26d74b2"
   },
   {
    "name": "x86_64/glib-2.90.1-r2.apk",
@@ -1789,6 +1813,10 @@
   {
    "name": "x86_64/index/APKINDEX-8101986a163bddd8ba2c67f21d282f3b5bc5430acef8b302bab30e769a3c6c8c.tar.gz",
    "sha256": "8101986a163bddd8ba2c67f21d282f3b5bc5430acef8b302bab30e769a3c6c8c"
+  },
+  {
+   "name": "x86_64/index/APKINDEX-87f5a00589925f3edfd0d293491fa3c04d1c051b24461784ade9cd0fc09b1ea8.tar.gz",
+   "sha256": "87f5a00589925f3edfd0d293491fa3c04d1c051b24461784ade9cd0fc09b1ea8"
   },
   {
    "name": "x86_64/index/APKINDEX-95f9a38c661391f98cce15b9510ba5cac1c79cf0fe9545ddbac27aaf07e2388f.tar.gz",
@@ -2663,6 +2691,10 @@
    "sha256": "88af5323c8b2656938208f5715c4411865f07b88844fd85b0799b5d219640439"
   },
   {
+   "name": "x86_64/ncurses-6.6.20261226-r0.apk",
+   "sha256": "3ffaefa9ab111796ed2caa7b7fe838cb8ae573b2d711dac2a4addcb8af72aa6b"
+  },
+  {
    "name": "x86_64/ncurses-terminfo-base-6.6.20260926-r0.apk",
    "sha256": "c919467024005ce07c442d5fffc4d1789f5cca7afb8d78d091f928b6226c43d9"
   },
@@ -2703,6 +2735,10 @@
    "sha256": "dd7682ae78ca45cf3dc9bf011097b34862f8515a338ea72803a7f6810ba41e70"
   },
   {
+   "name": "x86_64/ncurses-terminfo-base-6.6.20261226-r0.apk",
+   "sha256": "7ed3d7aafcb2eda3a845f7d13325cd76d9aca395b62a7d562c8df1887afd1226"
+  },
+  {
    "name": "x86_64/nettle-3.10.2-r2.apk",
    "sha256": "a780111c22da3563033004b9392958798ee0415bfa52b4dca0df66834a2fc211"
   },
@@ -2737,6 +2773,10 @@
   {
    "name": "x86_64/ngtcp2-1.27.0-r0.apk",
    "sha256": "a37e879c7b2720d600b1d8c5006318c82ba9267a35551547d2c16a57ec392f37"
+  },
+  {
+   "name": "x86_64/ngtcp2-1.27.1-r0.apk",
+   "sha256": "db6e609fcc6601013da462517c1255c9905d5005c1dc3023b73a6c05e0991f1e"
   },
   {
    "name": "x86_64/nsenter-2.42.4-r3.apk",
