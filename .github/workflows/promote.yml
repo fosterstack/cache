@@ -298,7 +298,6 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      # Kept: the tag on the commit the run started on, and every tag outside that commit's history.
       - name: delete the CI tags and candidate packages of the branch's older commits
         env:
           REPO: ${{ github.repository }}
@@ -316,23 +315,26 @@ jobs:
             skopeo inspect --raw --creds "${GITHUB_ACTOR}:${GH_TOKEN}" "docker://${registry}@$1" |
               jq -r '.manifests[]?.digest'
           }
-          # safe: the platform manifests a kept index names; doomed: the versions whose every tag goes
-          safe="" doomed=""
+          kept_digests="" versions_to_delete=""
           while IFS=$'\t' read -r id name vtags; do
             [ -n "$vtags" ] || continue
             go=1
             for t in $vtags; do grep -qxF "${t%-fips}" <<<"$tags" || go=0; done
-            if [ $go = 1 ]; then doomed+="${id} ${name}"$'\n'; else safe+="$(children "$name")"$'\n'; fi
+            if [ $go = 1 ]; then
+              versions_to_delete+="${id} ${name}"$'\n'
+            else
+              kept_digests+="$(children "$name")"$'\n'
+            fi
           done <<<"$versions"
           while read -r id name; do
             [ -n "$id" ] || continue
             kids=$(children "$name")
             for c in $kids; do
-              grep -qxF "$c" <<<"$safe" && continue
+              grep -qxF "$c" <<<"$kept_digests" && continue
               child=$(awk -F'\t' -v n="$c" '$2 == n && $3 == "" { print $1 }' <<<"$versions")
               [ -z "$child" ] || gh api -X DELETE "${package}/${child}"
-              safe+="${c}"$'\n'
+              kept_digests+="${c}"$'\n'
             done
             gh api -X DELETE "${package}/${id}"
-          done <<<"$doomed"
+          done <<<"$versions_to_delete"
           for t in $tags; do gh api -X DELETE "repos/${REPO}/git/refs/tags/${t}"; done

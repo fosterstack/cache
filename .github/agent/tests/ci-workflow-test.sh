@@ -1139,7 +1139,9 @@ if sys.argv[0].endswith("skopeo"):
     digest = a[-1].partition("docker://ghcr.io/fosterstack/cache-candidates@")[2]
     if a[0] != "inspect" or "--raw" not in a: refuse("skopeo call")
     for v in s["versions"]:
-        if v["name"] == digest: end(0, json.dumps({"manifests": [{"digest": d} for d in v["parts"]]} if v["parts"] else {}))
+        if v["name"] != digest: continue
+        parts = [{"digest": d} for d in v["parts"]]
+        end(0, json.dumps({"manifests": parts} if parts else {}))
     end(1)
 paged, method, jq, url = False, "GET", None, None
 if a[:1] != ["api"]: refuse("gh call")
