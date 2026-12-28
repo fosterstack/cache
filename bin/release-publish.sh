@@ -8,10 +8,9 @@ set -euo pipefail
 for name in DOCKERHUB_USERNAME DOCKERHUB_TOKEN GH_TOKEN; do
   if [ -z "${!name:-}" ]; then echo "release-publish: $name is unset" >&2; exit 2; fi
 done
+. bin/release-common.sh
 ver="${RELEASE_TAG#v}"
-repo="fosterstack/cache"
 candidates="ghcr.io/fosterstack/cache-candidates"
-is_digest() { local hex=${1#sha256:}; [[ $1 == "sha256:$hex" && ${#hex} -eq 64 && $hex != *[!0123456789abcdef]* ]]; }
 prod=$(jq -r '."image-production" // empty' witness-build/digests.json)
 fips=$(jq -r '."image-fips" // empty' witness-build/digests.json)
 is_digest "$prod" || { echo "release-publish: the attested image-production digest is missing or malformed" >&2; \

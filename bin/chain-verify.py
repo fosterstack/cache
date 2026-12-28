@@ -1,17 +1,15 @@
 #!/usr/bin/env python3
 """The plain verifier of the v0.3.0 release chain.
 
-Subcommands: policy make, verify, stage-start, bind-items, bind-check, sign, sign-record, sign-records,
-kms-sign (a signature through the aws CLI and one Rekor entry), bundle-check, and the items commands
-of chain_items.
+Subcommands: policy make, verify, stage-start, bind-items, bind-check, sign, sign-record, sign-records, and the
+items commands of chain_items.
 The CLI contract is the header of the verify test.
 
 Every refusal exits 1 and prints, as its FIRST stderr line, `refused at <stage>: <reason>`. Anything else
 (bad usage) is `error: ...` and exits 2 (or 1 where the test says so).
-No network is used (except kms-sign, which calls the aws CLI and posts one Rekor entry): the record's signature, the
-key manifest and the Rekor entries (the signed entry timestamp, the
-inclusion proof and the checkpoint) are verified from files only, with the openssl binary (the fixed path OPENSSL in the
-common helper module). Tokens in the environment are never read, printed or stored here.
+Signing is cosign's (bin/cosign-sign.sh), with the release key in KMS. Verification uses files only and no network:
+cosign checks a record's signature and Rekor entry, openssl the key manifest. Tokens in the environment are never read,
+printed or stored here.
 """
 import argparse
 import base64
@@ -26,12 +24,14 @@ import subprocess
 import unicodedata
 import sys
 import tempfile
-import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+TRUSTED_ROOT = os.path.join(HERE, "..", ".github", "policy", "rekor-trusted-root.json")
 sys.path.insert(0, HERE)
 import chain_items                      # noqa: E402
-from chain_common import OPENSSL, Refuse, b64d, b64e, load_json, refuse, strict_json  # noqa: E402
+from chain_common import (ENV_ATTESTOR, OPENSSL, PRODUCT_PREFIX, Refuse, b64d, is_hex,  # noqa: E402
+                          is_sha256_digest, load_json, refuse, sha256_file, strict_json,
+                          walk_without_links)
 
 PROV = "https://slsa.dev/provenance/v1"
 COLL = "https://witness.testifysec.com/attestation-collection/v0.1"
@@ -41,10 +41,9 @@ PUBLISH_WORKFLOW = ".github/workflows/publish.yml"
 BUILD_WORKFLOW = ".github/workflows/release.yml"
 PUBLISH_REF = "refs/heads/main"
 STMT_TYPES = ("https://in-toto.io/Statement/v0.1", "https://in-toto.io/Statement/v1")
-PRODUCT = "https://witness.dev/attestations/product/v0.1/file:digests.json"
+PRODUCT = PRODUCT_PREFIX + "digests.json"
 STAGES = ("build", "sign", "release")
 WITNESS_STAGES = ("build", "release")
-ENV_ATTESTOR = "https://witness.dev/attestations/environment/v0.1"
 
 
 MANIFEST_FILES = ("release-key-root.pub", "release-key-manifest.json", "release-key-manifest.sig")
@@ -98,11 +97,10 @@ def check_manifest(keys_dir):
         for name, data in (("root.pub", root_raw), ("manifest.json", body), ("manifest.sig", sig)):
             with open(os.path.join(tmp, name), "wb") as f:
                 f.write(data)
-        root_der = subprocess.run([OPENSSL, "pkey", "-pubin", "-in", os.path.join(tmp, "root.pub"), "-outform", "DER"],
-                                  capture_output=True)
-        if root_der.returncode != 0 or not root_der.stdout:
+        held = key_text(os.path.join(tmp, "root.pub"))
+        if not held:
             refuse("manifest", "the root key file is not a public key")
-        if not is_p256_spki(root_der.stdout):
+        if "ASN1 OID: prime256v1" not in held:
             refuse("manifest", "the root key file is not an ECDSA P-256 key")
         verified = subprocess.run([OPENSSL, "dgst", "-sha256", "-verify", os.path.join(tmp, "root.pub"),
                        "-signature", os.path.join(tmp, "manifest.sig"), os.path.join(tmp, "manifest.json")],
@@ -139,30 +137,20 @@ def parse_manifest_body(body):
     return m
 
 
-# SubjectPublicKeyInfo of an ECDSA P-256 key, up to its point
-P256_SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
+def key_text(path):
+    """What openssl says a public key file holds: its type, its size and, for RSA, its exponent."""
+    r = subprocess.run([OPENSSL, "pkey", "-pubin", "-in", path, "-noout", "-text_pub"], capture_output=True, text=True)
+    return r.stdout.splitlines() if r.returncode == 0 else []
 
 
-def is_p256_spki(der):
-    """True for the DER of an ECDSA P-256 public key: the 26-byte SPKI prefix, then the 65-byte uncompressed point
-    (91 bytes in all)."""
-    n = len(P256_SPKI_PREFIX)
-    return len(der) == n + 65 and der.startswith(P256_SPKI_PREFIX) and der[n] == 4
-
-
-# SubjectPublicKeyInfo of an RSA-4096 key with exponent 65537, up to its modulus (512 bytes, high bit set)
-RSA4096_SPKI_PREFIX = bytes.fromhex("30820222300d06092a864886f70d01010105000382020f003082020a0282020100")
-RSA4096_SPKI_SUFFIX = bytes.fromhex("0203010001")
-
-
-def is_rsa4096_spki(der):
-    """True for the DER of an RSA-4096 public key with exponent 65537 (the release key in KMS,
-    RSASSA_PKCS1_V1_5_SHA_256):
-    the 33-byte SPKI prefix, a 512-byte modulus whose top bit is set (so it is 4096 bits, not fewer), the exponent
-    (550 bytes in all)."""
-    n = len(RSA4096_SPKI_PREFIX)
-    return (len(der) == n + 512 + len(RSA4096_SPKI_SUFFIX) and der.startswith(RSA4096_SPKI_PREFIX)
-            and der[n] & 0x80 != 0 and der.endswith(RSA4096_SPKI_SUFFIX))
+def is_rsa4096(pem):
+    """True for an RSA-4096 public key with exponent 65537 (the release key in KMS). An RSA-PSS key is not one."""
+    with tempfile.NamedTemporaryFile("w") as f:
+        f.write(pem)
+        f.flush()
+        text = key_text(f.name)
+    return (text[:2] == ["Public-Key: (4096 bit)", "Modulus:"] and "Exponent: 65537 (0x10001)" in text
+            and not any("PSS" in line for line in text))
 
 
 def manifest_key(m):
@@ -174,30 +162,11 @@ def manifest_key(m):
     der = public_key_der(pem)
     if der is None:
         refuse("manifest", "public_key is not a public key")
-    if not is_rsa4096_spki(der):
+    if not is_rsa4096(pem):
         refuse("manifest", "public_key is not an RSA-4096 key")
     if m["key_id"] != hashlib.sha256(der).hexdigest():
         refuse("manifest", "key_id is not the lower-case sha256 of the public key")
     return {"key_id": m["key_id"], "public_key": pem}
-
-
-def rekor_pin(trust_path, rekor_path):
-    """The Rekor log's public key (PEM text), taken from rekor.pub only when sigstore-trust.json pins it: the sha256 of
-    the key's DER must be the file's rekor_sha256. This is only a drift check, not an authorization: a hash edited in
-    the same pull request authorizes nothing, the boundary is review of these files. rekor_sha256 records the refresh
-    from Sigstore's TUF root. It is the only Sigstore material the key-signed chain trusts."""
-    trust = load_json(trust_path, "trust file")
-    try:
-        with open(rekor_path) as f:
-            text = f.read()
-    except OSError as ex:
-        raise Refuse("policy", "trust: cannot read %s" % ex)
-    der = public_key_der(text)
-    if der is None:
-        refuse("policy", "trust: the rekor key file is not a public key")
-    if trust.get("rekor_sha256") != hashlib.sha256(der).hexdigest():
-        refuse("policy", "trust: rekor_sha256 of the rekor key file does not match the committed trust file")
-    return text
 
 
 def policy_make(template, tag, ref):
@@ -206,13 +175,11 @@ def policy_make(template, tag, ref):
     pol_dir = os.path.dirname(os.path.abspath(template))
     key = check_manifest(pol_dir)
     tpl = load_json(template, "template")
-    rekor_text = rekor_pin(os.path.join(pol_dir, "sigstore-trust.json"), os.path.join(pol_dir, "rekor.pub"))
     if tag == "v0.0.0" or tag.startswith("v0.0.0-"):
         refuse("policy", "snapshot version")
     if not tag or ref != "refs/tags/" + tag:
         refuse("policy", "ref %r is not refs/tags/%s" % (ref, tag))
-    pol = {"tag": tag, "ref": ref, "repository": tpl["repository"], "release_key": key,
-           "rekor_public_key": rekor_text, "stages": tpl["stages"]}
+    pol = {"tag": tag, "ref": ref, "repository": tpl["repository"], "release_key": key, "stages": tpl["stages"]}
     return pol
 
 
@@ -221,10 +188,6 @@ def cmd_policy_make(a):
     with open(a.out, "w") as f:
         json.dump(pol, f, sort_keys=True, indent=1)
         f.write("\n")
-
-
-def pae(t, body):
-    return b"DSSEv1 %d %s %d %s" % (len(t.encode()), t.encode(), len(body), body)
 
 
 def envelope_shape(dsse):
@@ -297,23 +260,25 @@ def release_key_pem(stage, pol):
     return k["public_key"]
 
 
-def check_signature(stage, pol, ptype, payload, sig, tmp):
-    """The record's one signature is the release key's RSASSA-PKCS1-v1_5 SHA-256 signature (RSA-4096) over the DSSE
-    PAE. A record signed by another key, by the building job's throwaway key, or by nobody ends here: one refusal, the
-    same words."""
-    for n, data in (("release.pub", release_key_pem(stage, pol).encode()), ("pae.bin", pae(ptype, payload)),
-                    ("sig.bin", sig)):
-        with open(os.path.join(tmp, n), "wb") as f:
-            f.write(data)
-    r = subprocess.run([OPENSSL, "dgst", "-sha256", "-verify", os.path.join(tmp, "release.pub"), "-signature",
-                        os.path.join(tmp, "sig.bin"), os.path.join(tmp, "pae.bin")], capture_output=True)
-    # the one pass is exit status 0; openssl exits 1 for a bad signature and for an error alike, so what it said is
-    # appended, not matched
+def check_signature(stage, pol, dsse, predicate_type, rekor_path, tmp):
+    """cosign verifies the record's one signature under the release key, with its Rekor entry: the record and the
+    entries of `rekor_path` are handed to it as one bundle, offline, under the pinned Rekor key."""
+    bundle = {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
+              "verificationMaterial": {"publicKey": {}, "tlogEntries": read_rekor_entries(stage, rekor_path)},
+              "dsseEnvelope": {"payloadType": dsse["payloadType"], "payload": dsse["payload"],
+                               "signatures": [{"sig": dsse["signatures"][0]["sig"]}]}}
+    key_path, bundle_path = os.path.join(tmp, "release.pub"), os.path.join(tmp, "record.bundle.json")
+    with open(key_path, "w") as f:
+        f.write(release_key_pem(stage, pol))
+    with open(bundle_path, "w") as f:
+        json.dump(bundle, f)
+    r = subprocess.run(["cosign", "verify-blob-attestation", "--key", key_path, "--bundle", bundle_path,
+                        "--trusted-root", TRUSTED_ROOT, "--type", predicate_type, "--check-claims=false"],
+                       capture_output=True)
     if r.returncode != 0:
         said = " / ".join((r.stdout + r.stderr).decode(errors="replace").strip().splitlines())[:200] or "no output"
-        refuse(stage, "signature does not verify over the payload: the record is not signed by the manifest key "
-                      "(openssl exit %d: %s)" % (r.returncode, said))
-
+        refuse(stage, "signature does not verify over the payload: the record is not signed by the manifest key, or "
+                      "its Rekor entry is not that signature's (cosign exit %d: %s)" % (r.returncode, said))
 
 
 # accepts: https://in-toto.io/Statement/v1; refuses: in-toto, a name with no scheme and colon
@@ -328,24 +293,6 @@ def _type_uri(v):
 
 
 HEX_LEN = {"sha1": 40, "sha256": 64, "sha384": 96, "sha512": 128}
-HEX_DIGITS = "0123456789abcdef"
-
-
-def is_hex(v, n):
-    """Exactly n lowercase hex characters (accepts: 'ab' for n=2; refuses: 'AB', 'a', '٣a')."""
-    return len(v) == n and all(c in HEX_DIGITS for c in v)
-
-
-def is_digits(v):
-    """ASCII digits only, at least one (accepts: '12'; refuses: '', '1x', '-1', '٣')."""
-    return v.isascii() and v.isdigit()
-
-
-def is_sha256_digest(v):
-    """sha256: and 64 lowercase hex characters."""
-    return v.startswith("sha256:") and is_hex(v[len("sha256:"):], 64)
-
-
 def check_subjects(stage, stmt):
     """REQ-CHAIN-001-AC4: every signed in-toto statement, provenance or Witness collection, has a subject list that is a
     non-empty list of objects, each with a non-empty string name and a non-empty digest object whose algorithm names are
@@ -457,7 +404,7 @@ def check_record_type(stage, pol, ptype, payload):
         if workflow != want:
             refuse(stage, "ref: the calling workflow inside the provenance (%s) is not %s"
                    % (json.dumps(workflow), want))
-        # every release is signed by the same workflow on main, so the tag is bound here: the source the provenance names
+        # every release is signed by the same workflow on main, so the tag is bound here, by the source named
         source = "git+https://github.com/%s@refs/tags/%s" % (pol.get("repository"), pol.get("tag"))
         uris = [d.get("uri") for d in predicate["buildDefinition"].get("resolvedDependencies", [])]
         if source not in uris:
@@ -494,206 +441,29 @@ def collection_ref(stage, pol, stmt):
 
 
 def verify_record(pol, stage, rec_path, tmp, rekor_path=None):
-    """Verify one stage's DSSE record against the policy: the envelope, the release key's signature, the record type
-    bound to the stage, and the Rekor entry of that signature (every signature by the release key has one,
-    and Release refuses a signature without it). The entries file is `rekor_path`, else the file beside the record
-    (see rekor_entries_path). No time inside a record is trusted.
-    Returns (statement-or-policy-dict, payload, envelope)."""
+    """Verify one stage's DSSE record against the policy: the envelope, the record type bound to the stage, and the
+    release key's signature with its Rekor entry (every signature by the release key has one, and Release refuses a
+    signature without it). The entries file is `rekor_path`, else the file beside the record (see rekor_entries_path).
+    No time inside a record is trusted. Returns (statement, payload, envelope)."""
     if stage not in STAGES or stage not in pol.get("stages", {}):
         refuse(stage, "stage %r is not in the policy" % stage)
     local_records(stage, rec_path)
     dsse, payload, ptype = read_record(stage, rec_path)
-    try:
-        sig = b64d(dsse["signatures"][0]["sig"])
-    except Exception as ex:
-        refuse(stage, "record is not a DSSE envelope (signature is malformed: %s)"
-                      % (ex if isinstance(ex, ValueError) else type(ex).__name__))
-    check_signature(stage, pol, ptype, payload, sig, tmp)
     stmt = check_record_type(stage, pol, ptype, payload)
-    check_rekor(pol, stage, rekor_path or rekor_entries_path(rec_path, None), payload, sig,
-                public_key_der(release_key_pem(stage, pol)))
-    if isinstance(stmt, dict) and stmt.get("predicateType") == COLL:
+    check_signature(stage, pol, dsse, stmt["predicateType"], rekor_path or rekor_entries_path(rec_path, None), tmp)
+    if stmt["predicateType"] == COLL:
         chain_items.check_record_env(stage, dsse, payload)
     return stmt, payload, dsse
 
 
-# ---- Rekor (v1 log, the DSSE entry kind kms-sign posts)
-# An entry is a protobuf-JSON TransparencyLogEntry as in a Sigstore bundle's tlogEntries (logIndex, integratedTime:
-# decimal strings; logId.keyId, canonicalizedBody: base64; inclusionPromise.signedEntryTimestamp: the log's signature).
-# Its body is a Rekor `dsse` 0.0.1 entry:
-# {"apiVersion","kind":"dsse","spec":{"envelopeHash","payloadHash","signatures":[{"signature","verifier"}]}}.
-# The canonical body carries payloadHash (sha256 of the decoded payload) and envelopeHash (sha256 of the posted
-# envelope).
-# For a key signature the verifier is the base64 PEM of the PUBLIC KEY: the entry is bound to the manifest's KMS key.
-# The signed entry timestamp is the log's ECDSA signature over the canonical JSON {body, integratedTime, ...}.
-# The entry must also be IN the log: its inclusionProof and the checkpoint signed by the same key are checked.
-# No time in the entry is trusted: the log's signature over it is checked; the integrated time is compared with nothing.
-
-
-def is_canonical_decimal(v):
-    """accepts: 0, 7, 10; refuses: 07, +7, ' 7', '', ٣"""
-    return v == "0" or (is_digits(v) and v[0] != "0")
-# seconds between one try and six retries (about 63 s in all); then kms-sign refuses
-REKOR_WAITS = (1, 2, 4, 8, 16, 32)
-
-
-def canonical_int(e, field):
-    """protobuf-JSON writes int64 as a decimal STRING; only its one canonical spelling is accepted: int() would read 7,
-    "+7", " 7", "07"
-    and 7.9 alike, so an edited outer entry would still match the log's signed numbers."""
-    v = e[field]
-    if not isinstance(v, str) or not is_canonical_decimal(v):
-        raise ValueError("%s %r is not a canonical decimal string" % (field, v))
-    return int(v)
-
-
-def rekor_item_numbers_why(item):
-    """None, or the reason a tlogEntries item is not an object with a canonical logIndex and integratedTime."""
-    if not isinstance(item, dict):
-        return "the tlogEntries item is not an object"
-    for k in ("logIndex", "integratedTime"):
-        try:
-            canonical_int(item, k)
-        except (KeyError, ValueError):
-            return "the Rekor entry has no %s" % k
-    return None
-
-
-def rekor_entry_fields(e):
-    return {
-        "body": e["canonicalizedBody"],
-        "integratedTime": canonical_int(e, "integratedTime"),
-        "logID": b64d(e["logId"]["keyId"]).hex(),
-        "logIndex": canonical_int(e, "logIndex"),
-    }
-
-
 def public_key_der(pem):
-    """The DER of one PEM public key (text or bytes), or None when it is not one. Keys are compared as DER, never as
-    PEM text: Rekor canonicalizes the verifier it stores."""
+    """The DER of one PEM public key, or None when it is not one. Keys are compared as DER, never as PEM text."""
     with tempfile.TemporaryDirectory() as d:
         kp = os.path.join(d, "key.pem")
         with open(kp, "w") as f:
-            f.write(pem.decode() if isinstance(pem, bytes) else pem)
+            f.write(pem)
         r = subprocess.run([OPENSSL, "pkey", "-pubin", "-in", kp, "-outform", "DER"], capture_output=True)
     return r.stdout if r.returncode == 0 and r.stdout else None
-
-
-def set_is_valid(e, key_pem):
-    canon = json.dumps(rekor_entry_fields(e), sort_keys=True, separators=(",", ":")).encode()
-    with tempfile.TemporaryDirectory() as d:
-        for name, data in (("key.pem", key_pem.encode()), ("set.bin", canon), ("set.sig",
-            b64d(e["inclusionPromise"]["signedEntryTimestamp"]))):
-            with open(os.path.join(d, name), "wb") as f:
-                f.write(data)
-        r = subprocess.run([OPENSSL, "dgst", "-sha256", "-verify", os.path.join(d, "key.pem"), "-signature",
-            os.path.join(d, "set.sig"), os.path.join(d, "set.bin")], capture_output=True)
-    return r.returncode == 0
-
-
-def merkle_inclusion_ok(index, size, leaf, hashes, root):
-    """RFC 9162 section 2.1.3.2: does `hashes` (32-byte audit path) take the leaf at `index` to `root` in a tree of
-    `size` leaves."""
-    if not 0 <= index < size:
-        return False
-    fn, sn, r = index, size - 1, leaf
-    for p in hashes:
-        if sn == 0:
-            return False
-        if fn & 1 or fn == sn:
-            r = hashlib.sha256(b"\x01" + p + r).digest()
-            while not fn & 1 and fn != 0:
-                fn >>= 1
-                sn >>= 1
-        else:
-            r = hashlib.sha256(b"\x01" + r + p).digest()
-        fn >>= 1
-        sn >>= 1
-    return sn == 0 and r == root
-
-
-def check_inclusion(e, rekor_pem):
-    """None when the entry is IN the log's tree, else the reason it is not: the leaf hash of the canonical body takes
-    the audit path to the root hash at the tree size, and the checkpoint (a signed note) is signed by the policy's
-    Rekor key and names that same size and root."""
-    try:
-        proof = e["inclusionProof"]
-        index, size = canonical_int(proof, "logIndex"), canonical_int(proof, "treeSize")
-        root = b64d(proof["rootHash"])
-        hashes = [b64d(h) for h in proof["hashes"]]
-        envelope = proof["checkpoint"]["envelope"]
-        leaf = hashlib.sha256(b"\x00" + b64d(e["canonicalizedBody"])).digest()
-    except (KeyError, TypeError, ValueError, AttributeError):
-        return "rekor entry has no usable inclusion proof (a signed entry timestamp alone is not enough)"
-    if len(root) != 32 or not all(len(h) == 32 for h in hashes):
-        return "rekor entry inclusion proof: a hash is not 32 bytes"
-    if not merkle_inclusion_ok(index, size, leaf, hashes, root):
-        return "rekor entry is not in the tree: its audit path does not lead to the root hash"
-    if not isinstance(envelope, str) or "\n\n" not in envelope:
-        return "rekor entry checkpoint is not a signed note"
-    text, _, sigs = envelope.partition("\n\n")
-    text += "\n"
-    lines = text.split("\n")
-    if len(lines) < 4 or not lines[0].startswith("rekor.sigstore.dev - ") or lines[1] != str(size):
-        return "rekor entry checkpoint names another log or another tree size"
-    try:
-        if b64d(lines[2]) != root:
-            return "rekor entry checkpoint names another root hash than the inclusion proof"
-    except ValueError:
-        return "rekor entry checkpoint root hash is malformed"
-    rekor_der = public_key_der(rekor_pem)
-    if rekor_der is None:
-        return "rekor entry: the policy's rekor key is not a public key"
-    for line in sigs.split("\n"):
-        if not line.startswith("\u2014 "):
-            continue
-        try:
-            blob = b64d(line.split(" ")[2])
-        except (IndexError, ValueError):
-            continue
-        if blob[:4] != hashlib.sha256(rekor_der).digest()[:4]:
-            continue
-        with tempfile.TemporaryDirectory() as d:
-            for name, data in (("key.pem", rekor_pem.encode()), ("note.bin", text.encode()), ("note.sig", blob[4:])):
-                with open(os.path.join(d, name), "wb") as f:
-                    f.write(data)
-            r = subprocess.run([OPENSSL, "dgst", "-sha256", "-verify", os.path.join(d, "key.pem"), "-signature",
-                                os.path.join(d, "note.sig"), os.path.join(d, "note.bin")], capture_output=True)
-        if r.returncode == 0:
-            return None
-    return "rekor entry checkpoint is not signed by the policy's rekor key"
-
-
-def rekor_body(e):
-    """The decoded canonical body of a dsse entry, or None when the entry is of another kind."""
-    kv = e.get("kindVersion") or {}
-    if kv.get("kind") != "dsse" or kv.get("version") != "0.0.1":
-        return None
-    body = strict_json(b64d(e["canonicalizedBody"]))
-    return body if body.get("kind") == "dsse" and body.get("apiVersion") == "0.0.1" else None
-
-
-def check_rekor_entry(pol, e, body, sig, key_der):
-    """None when the entry is good, else the reason it is not: the log's signed timestamp verifies against the policy's
-    Rekor key, the entry names that log, and its one signature is this record's signature made by the manifest's KMS
-    key (key_der)."""
-    rekor_pem = pol["rekor_public_key"]
-    why = rekor_set_check(e, rekor_pem) or check_inclusion(e, rekor_pem)
-    if why:
-        return why
-    signatures = body["spec"].get("signatures") or []
-    if len(signatures) != 1 or signatures[0].get("signature") != b64e(sig):
-        return "rekor entry body is for another signature than this record's"
-    try:
-        verifier_pem = b64d(signatures[0]["verifier"]).decode()
-        verifier_der = public_key_der(verifier_pem) if ONE_PUBLIC_KEY_PEM.fullmatch(verifier_pem) else None
-    except Exception:
-        verifier_der = None
-    if verifier_der is None:
-        return "rekor entry body has no usable public key (verifier)"
-    if verifier_der != key_der:
-        return "rekor entry body is for another key than the manifest's release key"
-    return None
 
 
 def read_rekor_entries(stage, rekor_path):
@@ -706,36 +476,6 @@ def read_rekor_entries(stage, rekor_path):
     if not isinstance(entries, list) or not all(isinstance(e, dict) for e in entries):
         refuse(stage, "rekor entries file: entries is not a list of entry objects")
     return entries
-
-
-def check_rekor(pol, stage, rekor_path, payload, sig, key_der):
-    """Release refuses a signature without its Rekor entry: some entry in the file must bind this payload's hash and
-    pass check_rekor_entry."""
-    if not rekor_path:
-        refuse(stage, "rekor entry required for this record type but no Rekor entries file was given")
-    entries = read_rekor_entries(stage, rekor_path)
-    payload_hash = hashlib.sha256(payload).hexdigest()
-    candidates = []
-    for e in entries:
-        try:
-            body = rekor_body(e)
-            if (body and body["spec"]["payloadHash"]["value"] == payload_hash
-                    and body["spec"]["payloadHash"]["algorithm"] == "sha256"):
-                candidates.append((e, body))
-        except Exception:
-            continue
-    if not candidates:
-        refuse(stage, "no rekor entry (kind dsse) binds this record's payload hash")
-    first = None
-    for e, body in candidates:
-        try:
-            why = check_rekor_entry(pol, e, body, sig, key_der)
-        except Exception:
-            why = "rekor entry is malformed"
-        if why is None:
-            return
-        first = first or why
-    refuse(stage, first)
 
 
 def product_digest(subs):
@@ -825,13 +565,12 @@ def cmd_stage_start(a):
     print("ok")
 
 
-ITEMS_PRODUCT = "https://witness.dev/attestations/product/v0.1/file:items.json"
+ITEMS_PRODUCT = PRODUCT_PREFIX + "items.json"
 
 
-def _sha256_bytes_of(path, stage, what):
+def hash_of(path, stage, what):
     try:
-        with open(path, "rb") as f:
-            return hashlib.sha256(f.read()).hexdigest()
+        return sha256_file(path)
     except OSError:
         refuse(stage, "%s is missing or unreadable" % what)
 
@@ -840,7 +579,7 @@ def cmd_bind_items(a):
     """items.json is a product of Build's VERIFIED record with the same sha256: its children, locks and SBOMs are
     then not a side channel."""
     pol = load_json(a.policy, "policy")
-    have = _sha256_bytes_of(a.items, "build", "items.json")
+    have = hash_of(a.items, "build", "items.json")
     with tempfile.TemporaryDirectory() as tmp:
         stmt, _payload, dsse = verify_record(pol, "build", a.record, tmp)
     check_product("build", stmt, ITEMS_PRODUCT, have,
@@ -850,7 +589,6 @@ def cmd_bind_items(a):
 
 
 BIND_CHECK_PRODUCT = re.compile(r"check-results/[A-Za-z0-9][A-Za-z0-9._-]*")
-PRODUCT_PREFIX = "https://witness.dev/attestations/product/v0.1/file:"
 
 
 def cmd_bind_check(a):
@@ -862,7 +600,7 @@ def cmd_bind_check(a):
     # accepts: check-results/govulncheck.json; refuses: check-results/a/b.json, govulncheck.json
     if not BIND_CHECK_PRODUCT.fullmatch(a.product):
         refuse("build", "product: %r is not a plain file of check-results/" % a.product)
-    have = _sha256_bytes_of(a.file, "build", a.product)
+    have = hash_of(a.file, "build", a.product)
     with tempfile.TemporaryDirectory() as tmp:
         stmt, _payload, dsse = verify_record(pol, "build", a.record, tmp)
     step = (stmt.get("predicate") or {}).get("name") if isinstance(stmt.get("predicate"), dict) else None
@@ -873,6 +611,11 @@ def cmd_bind_check(a):
                   "%s: the scanners record holds %%d product subjects named file:%s, exactly one is required"
                   % (a.product, a.product), "digest: %s is not the file the scanners record holds" % a.product)
     print("ok")
+
+
+def is_canonical_decimal(v):
+    """accepts: 0, 7, 10; refuses: 07, +7, ' 7', '', ٣"""
+    return v == "0" or (v.isascii() and v.isdigit() and v[0] != "0")
 
 
 def is_release_tag(tag):
@@ -919,8 +662,8 @@ def check_build_record(a):
 # The SBOMs the signed provenance names: their sha256 come from the file --items names, which Sign binds to Build's
 # verified record exactly as Release binds items.json (ITEMS_PRODUCT). A missing, unbound or malformed one is a refusal,
 # never a provenance without them.
-SBOM_ITEMS = ("modules-sbom-fips", "modules-sbom-standard", "sbom-fips-amd64", "sbom-fips-arm64", "sbom-production-amd64",
-              "sbom-production-arm64")   # the byproducts' order
+SBOM_ITEMS = ("modules-sbom-fips", "modules-sbom-standard", "sbom-fips-amd64", "sbom-fips-arm64",
+              "sbom-production-amd64", "sbom-production-arm64")   # the byproducts' order
 
 
 def sbom_byproducts(stmt, items_path):
@@ -946,10 +689,6 @@ def sbom_byproducts(stmt, items_path):
             refuse("sign", "--items: %s is missing or is not sha256:<64 lower-case hex>" % name)
         out.append({"name": name, "digest": {"sha256": v.split(":", 1)[1]}})
     return out
-
-
-# the KMS key, named by its alias and never by an ARN, a token or a file
-RELEASE_KEY_ID = "alias/fosterstack-release-signing"
 
 
 def provenance_statement(pol, obj, byproducts):
@@ -987,532 +726,42 @@ def provenance_statement(pol, obj, byproducts):
     return statement
 
 
-def bundle_certificate_why(vm):
-    """The refusal text when a bundle's verificationMaterial carries a certificate, else None (a key signed it; nothing
-    here is keyless)."""
-    if "certificate" in vm or "x509CertificateChain" in vm:
-        return "the bundle kms-sign wrote carries a certificate: no certificate belongs to this chain"
-    return None
-
-
-# kms-sign names the algorithm on every call, never "the first one the key lists". The name is written here and
-# nowhere else.
-RELEASE_SIGNING_ALGORITHM = "RSASSA_PKCS1_V1_5_SHA_256"
-
-
-def kms_key_file_check(key_file, kms_public_key_b64):
-    """The key compare, in one place for every caller: the DER SubjectPublicKeyInfo of the file named by --public-key
-    (read by `openssl pkey -pubin -outform DER`, never compared as PEM text) must be the DER the KMS answered for the
-    key (get-public-key's PublicKey, base64). A file that differs, is missing or is not a readable public key is one
-    refusal line naming the file; it is made before the KMS Sign call and any Rekor POST."""
-    try:
-        want = base64.b64decode(kms_public_key_b64, validate=True)
-    except (ValueError, TypeError):
-        want = b""
-    if not want:
-        refuse("kms-sign", "get-public-key did not answer with the key's PublicKey (base64)")
-    try:
-        with open(key_file) as f:
-            got = public_key_der(f.read())
-    except (OSError, ValueError):
-        got = None
-    if got != want:
-        refuse("kms-sign", "the key file %s does not match the KMS key" % key_file)
-
-
-def rekor_entry_why(item, kind, spec_why):
-    """None when the item is a Rekor entry of `kind` 0.0.1 with a logIndex and an integratedTime whose spec
-    `spec_why` accepts, else the reason it is not."""
-    why = rekor_item_numbers_why(item)
-    if why:
-        return why
-    try:
-        body = strict_json(b64d(item["canonicalizedBody"]))
-        spec = body["spec"]
-        if body.get("kind") != kind or body.get("apiVersion") != "0.0.1":
-            return "the Rekor entry is not a %s 0.0.1 entry (its kind is %s)" % (kind, json.dumps(body.get("kind")))
-        return spec_why(spec)
-    except (KeyError, TypeError, ValueError, AttributeError):
-        return "the Rekor entry carries no readable %s body" % kind
-
-
-def rekor_entry_check(item, digest_hex, sig, pub_pem):
-    """None when the item is the Rekor entry of THIS signature over `digest_hex` made with the release key `pub_pem`,
-    else the reason it is not."""
-    def spec_why(spec):
-        if spec["data"]["hash"] != {"algorithm": "sha256", "value": digest_hex}:
-            return "the Rekor entry names another digest than the signed control stream"
-        if base64.b64decode(spec["signature"]["content"], validate=True) != sig:
-            return "the Rekor entry names another signature than the one made"
-        if not same_key(base64.b64decode(spec["signature"]["publicKey"]["content"], validate=True), pub_pem):
-            return "the Rekor entry names another public key than build/keys/release.rsa.pub"
-    return rekor_entry_why(item, "hashedrekord", spec_why)
-
-
-def release_pub_pem(pub_path):
-    """The public key file as bytes when it is exactly one PEM public key block and nothing else, else None."""
-    try:
-        with open(pub_path) as f:
-            text = f.read()
-    except (OSError, ValueError):
-        return None
-    return text.encode() if ONE_PUBLIC_KEY_PEM.fullmatch(text) else None
-
-
-def cmd_bundle_check(a):
-    try:
-        bundle_check(a)
-    except Refuse as r:     # bundle-check keeps its own one-line wording
-        if r.stage != "bundle-check":
-            raise
-        print("bundle-check: refused: " + r.reason, file=sys.stderr)
-        sys.exit(1)
-
-
-def bundle_check(a):
-    """The one entry check, called by the apk signer on <apk>.bundle: exactly one tlogEntries item and it is the
-    Rekor entry of this signature, in the pinned log (signed entry timestamp) and in its tree (inclusion proof)."""
-    pem = release_pub_pem(a.public_key)
-    who = "bundle-check"
-    try:
-        with open(a.bundle, "rb") as f:
-            doc = strict_json(f.read())
-        entries = doc["verificationMaterial"]["tlogEntries"]
-        sig = base64.b64decode(doc["messageSignature"]["signature"], validate=True)
-    except (OSError, ValueError, KeyError, TypeError):
-        refuse(who, "the bundle %s is not readable with its signature and tlogEntries" % a.bundle)
-    if pem is None:
-        refuse(who, "cannot read the public key %s" % a.public_key)
-    why = bundle_certificate_why(doc["verificationMaterial"])
-    if why:
-        refuse(who, why)
-    if not (isinstance(entries, list) and len(entries) == 1):
-        refuse(who, "the bundle does not hold exactly one tlogEntries item (Rekor entry)")
-    why = rekor_entry_check(entries[0], a.digest, sig, pem)
-    if why:
-        refuse(who, "tlogEntries: " + why)
-    rekor_pem = pinned_rekor_pem(a.signing_config)
-    why = rekor_set_check(entries[0], rekor_pem) or check_inclusion(entries[0], rekor_pem)
-    if why:
-        refuse(who, "tlogEntries: " + why)
-
-
-def rekor_set_check(item, rekor_pem):
-    """The log's signed entry timestamp over this entry verifies against the pinned Rekor key and the entry names that
-    log (the same two checks check_rekor_entry makes for a record's entry). None or the reason it does not."""
-    try:
-        if not set_is_valid(item, rekor_pem):
-            return "the signed entry timestamp does not verify against the pinned Rekor key"
-        der = public_key_der(rekor_pem)
-        if der is None or rekor_entry_fields(item)["logID"] != hashlib.sha256(der).hexdigest():
-            return "the entry names another log than the pinned Rekor key"
-    except (KeyError, TypeError, ValueError, AttributeError):
-        return "the entry has no readable signed entry timestamp"
-    return None
-
-
-def pinned_rekor_pem(signing_config):
-    """The Rekor key pinned beside the signing config (sigstore-trust.json + rekor.pub), by the same drift check the
-    policy uses."""
-    d = os.path.dirname(os.path.abspath(signing_config))
-    return rekor_pin(os.path.join(d, "sigstore-trust.json"), os.path.join(d, "rekor.pub"))
-
-
-def kms_aws(aws, argv, who="kms-sign"):
-    try:
-        r = subprocess.run([aws] + argv, capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=300)
-    except (OSError, subprocess.SubprocessError) as ex:
-        refuse(who, "cannot run the aws CLI %s (%s)" % (aws, type(ex).__name__))
+def sign_record(statement_path, out_record, bundle_path):
+    """Sign the statement's bytes with the release key (cosign attest-blob), keep the bundle at `bundle_path`, and cut
+    from it `out_record` (a DSSE envelope with exactly one signature) and the entries file beside it."""
+    entries = rekor_entries_path(out_record, None)
+    # both paths are checked before anything is signed: lexists counts a symlink or a directory as taken
+    for path, what in ((out_record, "record"), (entries, "entries file")):
+        if os.path.lexists(path):
+            refuse("sign", "the %s %s exists: it is never overwritten" % (what, os.path.basename(path)))
+    r = subprocess.run(["bash", os.path.join(HERE, "cosign-sign.sh"), "attest-blob", "--statement", statement_path,
+                        "--bundle", bundle_path])
     if r.returncode != 0:
-        # never the stderr text: an AccessDenied message names the assumed-role ARN (the error code is enough)
-        text, code = (r.stderr or "") + (r.stdout or ""), ""
-        k = text.find("An error occurred (")
-        if k >= 0:
-            c = text[k + len("An error occurred ("):].split(")", 1)[0]
-            if 0 < len(c) <= 64 and all(ch.isalnum() or ch in "_.-" for ch in c):
-                code = ", error " + c
-        refuse(who, "aws %s failed (exit %d%s)" % (" ".join(argv[:2]), r.returncode, code))
-    return r.stdout
-
-
-def rekor_open(req):
-    """The one way kms-sign talks to the log, for the POST and for the GET: no redirect is followed (a 3xx is an
-    HTTPError), so no request leaves for any address but the one asked for."""
-    import urllib.request
-
-    class NoRedirect(urllib.request.HTTPRedirectHandler):
-        def redirect_request(self, req, fp, code, msg, headers, newurl):
-            return None
-    return urllib.request.build_opener(NoRedirect).open(req, timeout=60)
-
-
-def rekor_request(request, failed, answered=()):
-    """Send `request` to Rekor: a network error, a 429 or a 5xx is retried on the waits of REKOR_WAITS (1, 2, 4, 8, 16,
-    32 seconds, made by time.sleep looked up at call time); a status in `answered` is returned with no JSON, any other
-    4xx (a 3xx included: no redirect is followed) fails at once, and the last failure is a refusal that starts with
-    `failed`. Returns (the answer's JSON, the status, None); for a status in `answered`, (None, the status, its
-    headers)."""
-    import http.client
-    import urllib.error
-    last = ""
-    for wait in REKOR_WAITS + (None,):
-        try:
-            with rekor_open(request) as resp:
-                code, raw = resp.status, resp.read(1 << 20)
-            return strict_json(raw), code, None
-        except urllib.error.HTTPError as ex:
-            if ex.code in answered:
-                return None, ex.code, ex.headers
-            if ex.code != 429 and ex.code < 500:
-                refuse("kms-sign", "%s (%s, status %d)" % (failed, type(ex).__name__, ex.code))
-            last = "status %d" % ex.code
-        except (urllib.error.URLError, OSError, http.client.HTTPException) as ex:
-            last = type(ex).__name__
-        except Exception as ex:   # a JSON failure on an answer is the same refusal: no entry, no signature
-            refuse("kms-sign", "%s (%s)" % (failed, type(ex).__name__))
-        if wait is None:
-            refuse("kms-sign", "%s after one try and six retries (the last failure: %s)" % (failed, last))
-        time.sleep(wait)
-
-
-def rekor_get_existing(base, location):
-    """HTTP 409 on the POST: the equivalent entry is already in the log (a deterministic signature signs the same
-    hashedrekord again on a retry). Rekor names it in the Location header as the
-    root-relative /api/v1/log/entries/<id> (it builds the header from the request path); the absolute pinned URL
-    is taken too. The id is 64 or 80 lowercase hex characters (a plain length and character
-    test); anything else refuses, nothing fetched. The GET is ALWAYS built from the pinned base and that id, never
-    from the header's text, and goes through rekor_request.
-    Returns the answer's JSON or refuses."""
-    import urllib.request
-    pre = "/api/v1/log/entries/"
-    rest = None
-    if isinstance(location, str):
-        if location.startswith(base + pre):
-            rest = location[len(base + pre):]
-        elif location.startswith(pre):
-            rest = location[len(pre):]
-    if rest is None:
-        refuse("kms-sign", "Rekor answered 409 (the entry exists) with no Location under the pinned Rekor's entries, "
-                           "so it is not fetched")
-    if len(rest) not in (64, 80) or any(c not in "0123456789abcdef" for c in rest):
-        refuse("kms-sign", "Rekor answered 409 (the entry exists) with a Location that is not an entry id, so it is "
-                           "not fetched")
-    request = urllib.request.Request(base + pre + rest, method="GET", headers={"Accept": "application/json"})
-    doc, code, _ = rekor_request(request, "Rekor's existing entry could not be fetched")
-    if code != 200:
-        refuse("kms-sign", "Rekor's existing entry was answered with status %s" % code)
-    return doc
-
-
-def kms_rekor_config(config_path, pub_path):
-    """The pinned Rekor v1 URL of the signing config and the release public key as PEM bytes, or a refusal."""
-    pem_bytes = release_pub_pem(pub_path)
-    try:
-        with open(config_path, "rb") as f:
-            base = strict_json(f.read())["rekorTlogUrls"][0]["url"].rstrip("/")
-    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError):
-        base = None
-    if base is None or pem_bytes is None:
-        refuse("kms-sign", "cannot read the Rekor URL of the signing config %s or the public key %s"
-                           % (config_path, pub_path))
-    return base, pem_bytes
-
-
-def kms_rekor_post(base, body):
-    """POST `body` to the pinned Rekor, whatever the entry kind; HTTP 409 fetches the existing entry. The KMS Sign
-    call is made before this and is never repeated. Returns (the answer's JSON, the status)."""
-    import urllib.request
-    request = urllib.request.Request(base + "/api/v1/log/entries", data=body, method="POST",
-        headers={"Content-Type": "application/json", "Accept": "application/json"})
-    doc, code, headers = rekor_request(request, "Rekor did not accept the entry", answered=(409,))
-    if code == 409:
-        return rekor_get_existing(base, headers.get("Location") if headers is not None else None), 201
-    return doc, code
-
-
-def kms_rekor_item(doc, code, kind):
-    """The one tlogEntries item of a v0.3 bundle from Rekor's answer to a POST (or to the GET of the existing entry):
-    exactly one entry, status 201, with its signed entry timestamp."""
-    if code != 201 or not isinstance(doc, dict) or len(doc) != 1:
-        refuse("kms-sign", "Rekor answered with %s entries and status %s: exactly one entry is required" % (len(doc)
-                    if isinstance(doc, dict) else "no", code))
-    try:
-        e = next(iter(doc.values()))
-        v = e["verification"]
-        item = {"logIndex": str(e["logIndex"]),
-            "logId": {"keyId": base64.b64encode(bytes.fromhex(e["logID"])).decode()},
-                "kindVersion": {"kind": kind, "version": "0.0.1"}, "integratedTime": str(e["integratedTime"]),
-                "inclusionPromise": {"signedEntryTimestamp": v["signedEntryTimestamp"]}, "canonicalizedBody": e["body"]}
-        ip = v.get("inclusionProof")
-        if ip:
-            item["inclusionProof"] = {"logIndex": str(ip["logIndex"]),
-                "rootHash": base64.b64encode(bytes.fromhex(ip["rootHash"])).decode(), "treeSize": str(ip["treeSize"]),
-                                      "hashes": [base64.b64encode(bytes.fromhex(h)).decode() for h in ip["hashes"]],
-                                          "checkpoint": {"envelope": ip["checkpoint"]}}
-    except (KeyError, TypeError, ValueError, AttributeError):
-        refuse("kms-sign", "Rekor's answer is not a %s entry with its signed entry timestamp" % kind)
-    return item
-
-
-def same_key(pem_a, pem_b):
-    """True when both PEM public keys (text or bytes) are keys and have the same DER."""
-    der = public_key_der(pem_a)
-    return der is not None and der == public_key_der(pem_b)
-
-
-def kms_pubkey_hint(pem_bytes):
-    """publicKey.hint of every bundle kind: base64(sha256(DER public key))."""
-    return b64e(hashlib.sha256(public_key_der(pem_bytes)).digest())
-
-
-def kms_rekor_entry(base, rekor_pem, kind, body, entry_why, what):
-    """Post `body` to the pinned Rekor and return the one tlogEntries item of its answer. The answer must be the entry
-    of this `what` (entry_why), signed by the pinned Rekor key and naming that log (rekor_set_check), and IN the log's
-    tree (check_inclusion)."""
-    doc, code = kms_rekor_post(base, json.dumps(body).encode())
-    item = kms_rekor_item(doc, code, kind)
-    why = entry_why(item)
-    if why:
-        refuse("kms-sign", "Rekor's answer is not the entry of this %s: %s" % (what, why))
-    why = rekor_set_check(item, rekor_pem) or check_inclusion(item, rekor_pem)
-    if why:
-        refuse("kms-sign", "Rekor's answer: " + why)
-    return item
-
-
-def rekor_dsse_entry_check(item, envelope_text, payload, sig_b64, pem_bytes):
-    """None when the item is the dsse Rekor entry of THIS envelope: the hash of the envelope text posted, the hash of
-    the statement's bytes, the one signature made and the release key as verifier; else the reason it is not."""
-    def spec_why(spec):
-        if spec["envelopeHash"] != {"algorithm": "sha256", "value": hashlib.sha256(envelope_text.encode()).hexdigest()}:
-            return "the Rekor entry names another envelope than the one signed"
-        if spec["payloadHash"] != {"algorithm": "sha256", "value": hashlib.sha256(payload).hexdigest()}:
-            return "the Rekor entry names another payload than the statement signed"
-        sigs = spec["signatures"]
-        if not isinstance(sigs, list) or len(sigs) != 1 or sigs[0]["signature"] != sig_b64:
-            return "the Rekor entry names another signature than the one made"
-        if not same_key(base64.b64decode(sigs[0]["verifier"], validate=True), pem_bytes):
-            return "the Rekor entry names another public key (verifier) than build/keys/release.rsa.pub"
-    return rekor_entry_why(item, "dsse", spec_why)
-
-
-def kms_usage(reason):
-    print("error: kms-sign: " + reason, file=sys.stderr)
-    sys.exit(2)
-
-
-def kms_public_key(aws, who="kms-sign"):
-    """The one get-public-key call of a signing run: {SigningAlgorithms: [str], PublicKey: base64}, or a refusal."""
-    query = "{SigningAlgorithms:SigningAlgorithms,PublicKey:PublicKey}"
-    try:
-        answer = strict_json(kms_aws(aws, ["kms", "get-public-key", "--key-id", RELEASE_KEY_ID, "--query", query,
-                                           "--output", "json"], who))
-        algs = answer["SigningAlgorithms"]
-        listed = isinstance(algs, list) and all(isinstance(x, str) for x in algs)
-    except (ValueError, KeyError, TypeError):
-        listed = False
-    if not listed:
-        refuse(who, "the release key %s: get-public-key did not answer with a list of SigningAlgorithms"
-                    % RELEASE_KEY_ID)
-    return answer
-
-
-def kms_key_setup(aws, public_key, signing_config, answer=None):
-    """Every KMS signing call starts here: the key lists
-    RELEASE_SIGNING_ALGORITHM, and --public-key is the KMS key (compared as DER) before anything is signed
-    or posted, and the signing config, the key file's PEM and the pinned Rekor key are read. `answer` is the key's
-    get-public-key answer when the caller already asked (sign does, before it makes its output folder); without it
-    this asks once. No DescribeKey, no role change. Returns the pinned Rekor URL, the key file's PEM
-    bytes and the pinned Rekor key."""
-    if answer is None:
-        answer = kms_public_key(aws)
-    algs = answer["SigningAlgorithms"]
-    if RELEASE_SIGNING_ALGORITHM not in algs:
-        refuse("kms-sign", "the release key %s does not support %s (it lists: %s); the release key must be RSA with "
-                           "usage SIGN_VERIFY" % (RELEASE_KEY_ID, RELEASE_SIGNING_ALGORITHM, ", ".join(algs)))
-    # --public-key (the file the Rekor entry carries) must be the KMS key, checked before the KMS Sign call and the
-    # Rekor POST: a refusal leaves no signature, no entry and no bundle
-    kms_key_file_check(public_key, answer.get("PublicKey"))
-    # the reads that can still refuse are made before the KMS Sign call: a refusal after it would leave a signature
-    # no entry carries
-    base, pem_bytes = kms_rekor_config(signing_config, public_key)
-    return base, pem_bytes, pinned_rekor_pem(signing_config)
-
-
-def kms_sign_digest(aws, digest):
-    """The one KMS Sign call: the 32-byte sha256 `digest`, RELEASE_SIGNING_ALGORITHM named, DIGEST message type.
-    Returns the signature bytes. Never repeated for a Rekor failure."""
-    with tempfile.TemporaryDirectory() as td:
-        msg = os.path.join(td, "digest.bin")
-        with open(msg, "wb") as f:
-            f.write(digest)
-        out = kms_aws(aws, ["kms", "sign", "--key-id", RELEASE_KEY_ID, "--message", "fileb://" + msg, "--message-type",
-            "DIGEST",
-                            "--signing-algorithm", RELEASE_SIGNING_ALGORITHM, "--output", "json"])
-    try:
-        ans = strict_json(out)
-        got_alg, sig64 = ans["SigningAlgorithm"], ans["Signature"]
-    except (ValueError, KeyError, TypeError):
-        refuse("kms-sign", "aws kms sign answered with no SigningAlgorithm and Signature")
-    if got_alg != RELEASE_SIGNING_ALGORITHM:
-        refuse("kms-sign", "aws kms sign answered with SigningAlgorithm %s, not %s"
-                           % (got_alg, RELEASE_SIGNING_ALGORITHM))
-    try:
-        sig = base64.b64decode(sig64, validate=True)
-    except (ValueError, TypeError):
-        sig = b""
-    if not sig:
-        refuse("kms-sign", "aws kms sign answered with a Signature that is not base64")
-    return sig
-
-
-def kms_write_files(files, what):
-    """Create each (path, bytes) exclusively, in order; a failure removes what this call made and refuses."""
-    made = []
-    try:
-        for pth, data in files:
-            with open(pth, "xb") as f:
-                made.append(pth)
-                f.write(data)
-    except OSError as ex:
-        for pth in made:
-            if os.path.isfile(pth) and not os.path.islink(pth):
-                os.unlink(pth)
-        refuse("kms-sign", "cannot write %s (%s)" % (what, type(ex).__name__))
-
-
-def kms_dsse_bundle(aws, statement_path, bundle_path, signing_config, public_key, answer=None):
-    """The DSSE kind of kms-sign: the statement file's bytes are the payload, verbatim (the file must hold one JSON
-    object); the envelope is {payloadType application/vnd.in-toto+json, payload (base64), signatures [{sig}]}; KMS
-    signs sha256 of the PAE once; ONE dsse 0.0.1 entry is posted and its answer judged; the v0.3 bundle
-    (dsseEnvelope, one tlogEntries item, publicKey.hint, no certificate) is written exclusively to `bundle_path`."""
-    try:
-        with open(statement_path, "rb") as f:
-            statement = f.read()
-        is_object = isinstance(strict_json(statement), dict)
-    except (OSError, ValueError):
-        is_object = False
-    if not is_object:
-        refuse("kms-sign", "the statement file %s is missing, empty or not one JSON object" % statement_path)
-    if os.path.lexists(bundle_path):
-        refuse("kms-sign", "%s already exists; kms-sign writes only files it makes and removes none of another's"
-                           % bundle_path)
-    base, pem_bytes, rekor_pem = kms_key_setup(aws, public_key, signing_config, answer)
-    sig = kms_sign_digest(aws, hashlib.sha256(pae(DSSE_STMT, statement)).digest())
-    envelope = {"payloadType": DSSE_STMT, "payload": b64e(statement), "signatures": [{"sig": b64e(sig)}]}
-    envelope_text = json.dumps(envelope, sort_keys=True, separators=(",", ":"))
-    body = {"apiVersion": "0.0.1", "kind": "dsse", "spec": {"proposedContent": {"envelope": envelope_text,
-        "verifiers": [base64.b64encode(pem_bytes).decode()]}}}
-    item = kms_rekor_entry(base, rekor_pem, "dsse", body, lambda item: rekor_dsse_entry_check(
-        item, envelope_text, statement, envelope["signatures"][0]["sig"], pem_bytes), "envelope")
-    bundle = {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
-        "verificationMaterial": {"publicKey": {"hint": kms_pubkey_hint(pem_bytes)}, "tlogEntries": [item]},
-        "dsseEnvelope": envelope}
-    kms_write_files([(bundle_path, (json.dumps(bundle) + "\n").encode())], bundle_path)
-    return envelope, item
-
-
-def cmd_kms_sign(a):
-    """Sign with the release key through `aws kms sign` naming RELEASE_SIGNING_ALGORITHM on every call, post the one
-    Rekor entry and write the v0.3 bundle (every signature has one Rekor entry: --bundle, --signing-config and
-    --public-key are required; --public-key must be the KMS key's, compared as DER before anything is signed). Two
-    kinds: a digest (--digest and --out: hashedrekord, the raw signature written too) or a DSSE statement
-    (--dsse-statement, no --digest and no --out: a dsse 0.0.1 entry). A refusal leaves no signature file and no
-    bundle; an existing --out or --bundle is refused before any aws call and never deleted: kms-sign removes only
-    the files it made."""
-    if a.dsse_statement is not None:
-        for opt, val in (("--digest", a.digest), ("--out", a.out)):
-            if val is not None:
-                kms_usage("--dsse-statement takes no %s" % opt)
-        if a.bundle is None:
-            kms_usage("--dsse-statement needs --bundle")
-        kms_dsse_bundle(a.aws, a.dsse_statement, a.bundle, a.signing_config, a.public_key)
-        return
-    for opt, val in (("--digest", a.digest), ("--out", a.out), ("--bundle", a.bundle)):
-        if val is None:
-            kms_usage("needs %s (or --dsse-statement FILE with --bundle)" % opt)
-    if not is_hex(a.digest, 64):
-        kms_usage("needs --digest 64 lowercase hex")
-    for pth in (a.out, a.bundle):
-        if os.path.lexists(pth):
-            refuse("kms-sign", "%s already exists; kms-sign writes only files it makes and removes none of another's"
-                               % pth)
-    base, pem_bytes, rekor_pem = kms_key_setup(a.aws, a.public_key, a.signing_config)
-    sig = kms_sign_digest(a.aws, bytes.fromhex(a.digest))
-    body = {"apiVersion": "0.0.1", "kind": "hashedrekord", "spec": {
-        "data": {"hash": {"algorithm": "sha256", "value": a.digest}},
-        "signature": {"content": base64.b64encode(sig).decode(),
-            "publicKey": {"content": base64.b64encode(pem_bytes).decode()}}}}
-    item = kms_rekor_entry(base, rekor_pem, "hashedrekord", body,
-                           lambda item: rekor_entry_check(item, a.digest, sig, pem_bytes), "signature")
-    bundle = {"mediaType": "application/vnd.dev.sigstore.bundle.v0.3+json",
-        "verificationMaterial": {"publicKey": {"hint": kms_pubkey_hint(pem_bytes)}, "tlogEntries": [item]},
-              "messageSignature": {"messageDigest": {"algorithm": "SHA2_256",
-                  "digest": base64.b64encode(bytes.fromhex(a.digest)).decode()},
-                      "signature": base64.b64encode(sig).decode()}}
-    kms_write_files([(a.out, sig), (a.bundle, (json.dumps(bundle) + "\n").encode())], a.out)
-
-
-def kms_sign(statement_path, out_record, signing_config, aws, public_key, bundle_path=None, answer=None):
-    """The one signing function of the release chain: sign the statement in `statement_path` with the release key held
-    in AWS KMS through the DSSE kind of kms-sign (the aws CLI `aws`, the release key constant), keep its
-    Rekor entry, and write `out_record` (a DSSE envelope with exactly one signature) and the entries file beside it
-    (<out_record minus .json>.rekor.json). Any exit of kms-sign (it has printed its one line), a bundle that signed
-    another payload than the staged one, or a bundle with no Rekor entry is a refusal here, and no record is left.
-    `bundle_path` keeps the bundle at that path (Sign publishes it); without it the bundle is a temporary file.
-    `answer` is the key's get-public-key answer when the caller already has it (see kms_key_setup)."""
-    out_record = os.path.abspath(out_record)
-    out_dir, base = os.path.split(out_record)
-    stem = base[:-len(".json")] if base.endswith(".json") else base
-    entries = os.path.join(out_dir, stem + ".rekor.json")
-    # both paths are checked before KMS is asked: lexists counts a symlink or a directory as taken
-    if os.path.lexists(out_record):
-        refuse("sign", "the record %s exists: a signed record is never overwritten" % os.path.basename(out_record))
-    if os.path.lexists(entries):
-        refuse("sign",
-            "the entries file %s exists: a signed record's entries are never overwritten" % os.path.basename(entries))
-    with tempfile.TemporaryDirectory() as tmp:
-        envelope, item = kms_dsse_bundle(aws, statement_path,
-                                         bundle_path or os.path.join(tmp, "record.bundle.json"), signing_config,
-                                         public_key, answer)
-    record = dict(envelope, signatures=[{"keyid": "", "sig": envelope["signatures"][0]["sig"]}])
-    os.makedirs(out_dir, exist_ok=True)
+        refuse("sign", "cosign did not sign %s (exit %d)" % (os.path.basename(statement_path), r.returncode))
+    bundle = load_json(bundle_path, "bundle")
+    signature = {"keyid": "", "sig": bundle["dsseEnvelope"]["signatures"][0]["sig"]}
+    envelope = dict(bundle["dsseEnvelope"], signatures=[signature])
     # the entries file first, the record last: the record is the commit point, so a failure leaves no record;
     # each file is created exclusively, never through a link; what this call made is removed on a later failure
     made = []
     try:
-        for path, data in ((entries, {"entries": [item]}), (out_record, record)):
+        os.makedirs(os.path.dirname(os.path.abspath(out_record)), exist_ok=True)
+        for path, data in ((entries, {"entries": bundle["verificationMaterial"]["tlogEntries"]}),
+                           (out_record, envelope)):
             fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
             made.append(path)
             with os.fdopen(fd, "w") as f:
                 json.dump(data, f)
     except OSError as ex:
         for path in made:
-            try:
-                os.unlink(path)
-            except OSError:
-                pass
+            os.unlink(path)
         refuse("sign", "cannot write the record and its entries file (%s): nothing is left behind" % type(ex).__name__)
 
 
-def release_key_algorithm_guard(who, aws):
-    """The algorithm guard: the release key must list RELEASE_SIGNING_ALGORITHM (exit 2); only get-public-key is asked,
-    and a failing or missing aws CLI refuses (exit 1). Returns the key's get-public-key answer."""
-    answer = kms_public_key(aws, who)
-    algs = answer["SigningAlgorithms"]
-    if RELEASE_SIGNING_ALGORITHM not in algs:
-        print("%s: refused: the release key does not support %s (it lists: %s)"
-              % (who, RELEASE_SIGNING_ALGORITHM, ", ".join(algs)), file=sys.stderr)
-        sys.exit(2)
-    return answer
-
-
 def cmd_sign_record(a):
-    """Sign one staged Witness payload with the release key (the one signing function), write the record and its
-    entries."""
-    answer = release_key_algorithm_guard("sign-record", a.aws)
-    signing_config = os.path.join(os.path.dirname(os.path.abspath(a.template)), "cosign-signing-config.json")
-    kms_sign(a.payload, a.out, signing_config, a.aws, a.public_key, answer=answer)
+    """Sign one staged Witness payload, write the record and its entries."""
+    with tempfile.TemporaryDirectory() as tmp:
+        sign_record(a.payload, a.out, os.path.join(tmp, "record.bundle.json"))
 
 
 # the files Sign writes into its output folder: on a refusal exactly these, and the folder Sign made, are removed
@@ -1558,20 +807,15 @@ def cmd_sign(a):
     if not is_hex(os.environ.get("RELEASE_COMMIT", ""), 40):
         refuse("sign", "provenance: RELEASE_COMMIT is not a 40-hex commit")
     byproducts = sbom_byproducts(build_stmt, a.items)       # before KMS is asked and before an output folder is made
-    signing_config = os.path.join(os.path.dirname(os.path.abspath(a.template or a.policy)),
-        "cosign-signing-config.json")
     with tempfile.TemporaryDirectory() as tmpd:
         sp = os.path.join(tmpd, "statement.json")
         statement = provenance_statement(pol, obj, byproducts)
         with open(sp, "w") as f:
             json.dump(statement, f, sort_keys=True)
-        # after every other refusal, before the output folder is made and before KMS is asked to sign
-        answer = release_key_algorithm_guard("sign", a.aws)
         make_out(a.out)
         bundle = os.path.join(os.path.abspath(a.out), "provenance.bundle.json")
         try:
-            kms_sign(sp, os.path.join(os.path.abspath(a.out), "provenance.json"), signing_config, a.aws, a.public_key,
-                     bundle_path=bundle, answer=answer)
+            sign_record(sp, os.path.join(os.path.abspath(a.out), "provenance.json"), bundle)
             verify_own_output(a.out, pol, sp, tmpd)
         except Refuse as bad:
             remove_own_out(a.out)   # a failed sign leaves no provenance behind (001-AC2)
@@ -1616,24 +860,17 @@ def sr_received(stage, rec_dir, art_dir, name):
         if n not in SR_DATA:
             refuse(stage, "record: %s holds %s, which is neither the record (<step>-collection.local.json) nor a "
                           "data file (%s)" % (name, n, " ".join(SR_DATA)))
-        got[n] = _sha256_bytes_of(path, stage, n)
+        got[n] = hash_of(path, stage, n)
     if art_dir:
         base = os.path.join(art_dir, name)
         if os.path.lexists(base):
-            links, found = [], []
             def walk_failed(ex):
                 refuse(stage, "unreadable: %s (%s)" % (ex.filename, type(ex).__name__))
-            for here, dirs, files in os.walk(base, onerror=walk_failed):
-                for n in dirs + files:
-                    rel = os.path.relpath(os.path.join(here, n), base)
-                    if os.path.islink(os.path.join(here, n)):
-                        links.append(rel)
-                    elif n in files:
-                        found.append(rel)
+            found, links = walk_without_links(base, walk_failed)
             if links:
-                refuse(stage, "symlink: %s" % " ".join(sorted(links)))
-            for rel in found:
-                have = _sha256_bytes_of(os.path.join(base, rel), stage, rel)
+                refuse(stage, "symlink: %s" % " ".join(links))
+            for rel, path in found.items():
+                have = hash_of(path, stage, rel)
                 if got.setdefault(rel, have) != have:
                     refuse(stage, "digest: %s differs between the record directory and the artifacts" % rel)
     return got
@@ -1777,7 +1014,7 @@ def cmd_sign_records(a):
 
 def verify_own_output(out_dir, pol, statement_path, tmpd):
     """Verify what the one signing function wrote as stage sign exactly as Release will, and require that the payload
-    kms-sign signed IS the statement Sign built, before Sign says ok (REQ-CHAIN-001-AC2, 002-AC1, 002-AC3): Sign never
+    was signed IS the statement Sign built, before Sign says ok (REQ-CHAIN-001-AC2, 002-AC1, 002-AC3): Sign never
     reports success for provenance Release would refuse, nor for a statement it did not make."""
     vdir = os.path.join(tmpd, "verify-own-output")
     os.makedirs(vdir)
@@ -1806,8 +1043,6 @@ def build_parser():
     v.add_argument("--rekor-entries", dest="rekor_entries")
     v.set_defaults(func=cmd_verify)
     s = sub.add_parser("sign")
-    s.add_argument("--aws", required=True)
-    s.add_argument("--public-key", required=True)
     s.add_argument("--out", required=True)
     s.add_argument("--items", required=True)    # the items.json Build's record holds (the SBOM byproducts)
     s.add_argument("--digests", required=True)
@@ -1819,25 +1054,7 @@ def build_parser():
     sg = sub.add_parser("sign-record")
     sg.add_argument("--payload", required=True)      # the staged statement, signed byte for byte
     sg.add_argument("--out", required=True)          # the record to write; its Rekor entries file is written beside it
-    sg.add_argument("--template", required=True)     # the release policy template: the signing config sits beside it
-    sg.add_argument("--aws", required=True)
-    sg.add_argument("--public-key", required=True)   # the release public key (PEM) kms-sign compares with the KMS key
     sg.set_defaults(func=cmd_sign_record)
-    ks = sub.add_parser("kms-sign")
-    ks.add_argument("--digest")
-    ks.add_argument("--out")                          # the raw signature, created exclusively (the digest kind)
-    ks.add_argument("--dsse-statement")
-    ks.add_argument("--aws", required=True)
-    ks.add_argument("--signing-config", required=True)
-    ks.add_argument("--public-key", required=True)
-    ks.add_argument("--bundle")
-    ks.set_defaults(func=cmd_kms_sign)
-    bk = sub.add_parser("bundle-check")
-    bk.add_argument("--bundle", required=True)
-    bk.add_argument("--digest", required=True)        # the sha256 of the signed bytes, 64 lowercase hex
-    bk.add_argument("--public-key", required=True)
-    bk.add_argument("--signing-config", required=True)
-    bk.set_defaults(func=cmd_bundle_check)
     sr = sub.add_parser("sign-records")
     sr.add_argument("--template", required=True)
     sr.add_argument("--out", required=True)

@@ -57,13 +57,14 @@
         "make",
         "at",
         "git",
-        "aws",
         "timeout"
       ],
-      "runs": [],
+      "runs": [
+        "bin/cosign-sign.sh"
+      ],
       "signs": "provenance",
       "sign_subcommand": "sign",
-      "reason": "the verifier; its `sign` subcommand is the provenance signer (it checks Build's record, then has the DSSE kind of kms-sign sign the provenance statement once (the aws CLI its caller names, KMS signing with the algorithm named, one dsse Rekor entry)); listed tools are subcommand and message words the text scan over-reports, not commands it runs; `git` is the name of Witness's git attestor and the prefix of the commit subject that sign-records reads, never a command it runs; `aws` is the aws CLI that the kms-sign subcommand runs at the fixed path its caller gives (kms get-public-key and kms sign, REQ-BUILDAPK-001-AC7), and `timeout` is the keyword argument of its subprocess and urllib calls, not a command; tool choice for aws: it is the one tool present on the runner image that takes the signing algorithm on the call (kms sign --signing-algorithm; cosign 3.1.3 signs with the first algorithm the key lists), boto3 is absent from the runner's python, and hand-made SigV4 requests would be a longer path with more of our own code; the tool is the pinned aws CLI (bin/install-scanner.sh aws-cli, under RUNNER_TEMP) and each signing caller passes its path with --aws"
+      "reason": "the verifier; its `sign` subcommand is the provenance signer (it checks Build's record, then has cosign sign the provenance statement once through bin/cosign-sign.sh, one dsse Rekor entry); listed tools are subcommand and message words the text scan over-reports, not commands it runs; `git` is the name of Witness's git attestor and the prefix of the commit subject that sign-records reads, never a command it runs; signatures and their Rekor entries are checked by cosign (verify-blob-attestation, offline, against the pinned trusted root), and `timeout` is the keyword argument of its subprocess calls, not a command"
     },
     {
       "path": "bin/install-scanner.sh",
@@ -114,7 +115,7 @@
       "tools": [],
       "runs": [],
       "signs": false,
-      "reason": "imported by chain-verify.py: the refusal, base64 and strict JSON",
+      "reason": "imported by chain-verify.py, chain_items.py and check-bind.py: the refusal, base64, strict JSON, digests and the walk that refuses links",
       "exceptions": [
         {
           "rule": "deny",
@@ -234,7 +235,7 @@
         "bin/with-aws-token.sh"
       ],
       "signs": "other",
-      "reason": "Sign's signing step for the building jobs' and the Check jobs' Witness records (REQ-CHAIN-005-AC4, REQ-REL-011-AC1): for each payload that chain-verify.py sign-records has already checked and staged, signs the payload with the release KMS key through the one signing function (bin/chain-verify.py sign-record, which keeps the Rekor entry beside the record), each call run by bin/with-aws-token.sh with a fresh identity token that is removed when the call ends, copies the data files unchanged, then verifies every signed record against the release key; builds nothing and runs no Witness",
+      "reason": "Sign's signing step for the building jobs' and the Check jobs' Witness records (REQ-CHAIN-005-AC4, REQ-REL-011-AC1): for each payload that chain-verify.py sign-records has already checked and staged, signs the payload with the release KMS key through the one signing function (bin/chain-verify.py sign-record, which has cosign sign it and keeps the Rekor entry beside the record), each call run by bin/with-aws-token.sh with a fresh identity token that is removed when the call ends, copies the data files unchanged, then verifies every signed record against the release key; builds nothing and runs no Witness",
       "reads_env": [
         "AWS_ROLE_ARN",
         "AWS_REGION"
@@ -611,31 +612,12 @@
       ],
       "runs": [
         "bin/apk-tool.py",
+        "bin/release-common.sh",
         "bin/release-sign-apks.sh"
       ],
       "signs": false,
       "reason": "Release, step release-apks: checks the four apks against the digests Build attested, then calls cache's bin/release-sign-apks.sh with Sign's signatures (release-signed/apks; it holds no key; comparing them with Rebuild's is bin/release-compare.sh's job) and copies each signed apk with its Rekor bundle (REQ-CHAIN-007-AC6); no key file exists and no stored secret is read",
-      "reads_env": [],
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "    if [ \"${#files[@]}\" = 0 ]; then echo \"release-apks: no apk found for $variant $arch\" >&2; exit 1; fi",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "    if [ \"${#files[@]}\" != 1 ]; then echo \"release-apks: ${#files[@]} $variant apks for $arch, Build attested exactly one\" >&2; exit 1; fi",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "    if [ \"$got\" != \"$want\" ]; then echo \"release-apks: ${files[0]} differs from the digest Build attested for $key ($got, attested $want)\" >&2; exit 1; fi",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        }
-      ]
+      "reads_env": []
     },
     {
       "path": "bin/release-publish.sh",
@@ -648,6 +630,7 @@
         "trap"
       ],
       "runs": [
+        "bin/release-common.sh",
         "bin/release-layout.py",
         "bin/release-sign-verify.sh"
       ],
@@ -684,20 +667,15 @@
       "tools": [
         "bash",
         "cosign",
-        "crane",
-        "skopeo",
-        "git",
         "jq",
-        "python3",
-        "sha256sum",
         "trap"
       ],
       "runs": [
-        "bin/chain-verify.py",
+        "bin/release-common.sh",
         "bin/release-sign-verify.sh"
       ],
       "signs": false,
-      "reason": "Release, step release-sign: holds no key. It checks the detached KMS signatures Sign made (release-signed/, each with its Rekor entry) against build/keys/release.rsa.pub and pushes them: the images signatures (cosign attach signature, then cosign verify --key on each) and the release manifest attestations, Sign's bundles pushed as referrers by digest in both registries (crane push, then cosign verify-attestation --key on each; crane because skopeo does not maintain the referrers fallback tag), the blobs bundles placed beside the blobs (REQ-CHAIN-007-AC8)",
+      "reason": "Release, step release-sign: holds no key. It checks the signatures Sign made (release-signed/, each with its Rekor entry) against build/keys/release.rsa.pub and attaches them: the image signatures (cosign attach signature, then cosign verify --key on each) and the release manifest attestations, Sign's bundles attached as referrers by digest in both registries (cosign attach signature, then cosign verify-attestation --key on each), the blobs bundles placed beside the blobs (REQ-CHAIN-007-AC8)",
       "reads_env": [
         "DOCKERHUB_USERNAME",
         "DOCKERHUB_TOKEN",
@@ -707,13 +685,11 @@
     {
       "path": "bin/release-sign-verify.sh",
       "tools": [
-        "jq",
-        "python3",
-        "sha256sum",
-        "trap"
+        "cosign",
+        "jq"
       ],
       "runs": [
-        "bin/chain-verify.py"
+        "bin/release-common.sh"
       ],
       "signs": false,
       "reason": "Release, before release-publish's login: checks every signature Sign made (release-signed/, each with its Rekor entry) against build/keys/release.rsa.pub and exits 1 naming the file on a bad or missing one (REQ-CHAIN-007-AC7, AC8); it changes nothing and holds no credential"
@@ -1055,6 +1031,7 @@
       "path": "bin/release-sign-apks.sh",
       "tools": [
         "at",
+        "cosign",
         "env",
         "find",
         "jq",
@@ -1062,11 +1039,10 @@
         "trap"
       ],
       "runs": [
-        "bin/apk-tool.py",
-        "bin/chain-verify.py"
+        "bin/apk-tool.py"
       ],
       "signs": false,
-      "reason": "Release, apk signatures: holds no key. Puts the release signatures Sign made (release-signed/apks, each apk's raw kms.sig and its bundle with the one Rekor entry) on the apks of Build: checks the entry (chain-verify.py bundle-check), that the bundle's signature is kms.sig, and kms.sig as RSA PKCS#1 v1.5 SHA-256 under build/keys/release.rsa.pub (REQ-CHAIN-007-AC6); run by bin/release-apks.sh",
+      "reason": "Release, apk signatures: holds no key. Puts the release signatures Sign made (release-signed/apks, each apk's bundle with its one Rekor entry) on the apks of Build: cosign verify-blob checks the bundle over the control stream under build/keys/release.rsa.pub, and the bundle's signature (RSA PKCS#1 v1.5 SHA-256) is attached (REQ-CHAIN-007-AC6); run by bin/release-apks.sh",
       "exceptions": [
         {
           "rule": "script-name",
@@ -1078,36 +1054,6 @@
           "line": "[ ${#apks[@]} -gt 0 ] || die \"no apk in $build_dir\"",
           "count": 1,
           "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver re-bound in cache#758 after a line split (first reviewed as one batch in PR 452), every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$signer\" = release.rsa.pub ] || die \"${rel#./} is signed by '$signer', not release.rsa.pub; $kept\" 1",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line has a quote or backslash inside its brackets and a substitution or parameter expansion later on the line: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated line-bound waiver re-bound in cache#758 after a line split (first reviewed as one batch in PR 452), every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$(\"$PY3\" -I -B bin/apk-tool.py signer \"$build_dir/$rel\")\" = release.rsa.pub ] ||",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver re-bound in cache#758 after a line split (first reviewed as one batch in PR 452), every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  read -r dg _ < <(\"$OPENSSL\" dgst -sha256 -r \"$w/control.gz\") && [ -n \"$dg\" ] || die \"cannot hash the control stream of ${rel#./}; $kept\" 1",
-          "count": 1,
-          "why": "a test command ([ ... ]) on this line holds a quoted expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; line-bound waiver for the P11 signer, the digest of the control stream is read from openssl dgst -sha256 and tested non-empty)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$(\"$PY3\" -I -B bin/apk-tool.py digest \"$copy/$rel\")\" = \"$want\" ] ||",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; line-bound waiver for the P11 signer, every waived line is a real test)"
-        },
-        {
-          "rule": "deny",
-          "line": "  [ \"$(\"$PY3\" -I -B bin/apk-tool.py digest \"$build_dir/$rel\")\" = \"$want\" ] ||",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; line-bound waiver for the P11 signer, every waived line is a real test)"
         }
       ]
     },
@@ -1314,14 +1260,39 @@
         "trap"
       ],
       "runs": [
-        "bin/chain-verify.py"
+        "bin/chain-verify.py",
+        "bin/cosign-sign.sh"
       ],
       "signs": "other",
-      "reason": "Sign's token fetch for one signing call of its own (#822 round 2: the provenance signature and each staged record): fetches a fresh identity token (audience sts.amazonaws.com) into a file in a private directory under RUNNER_TEMP, runs bin/chain-verify.py sign-record, sign or kms-sign (the signing functions, nothing else) with AWS_WEB_IDENTITY_TOKEN_FILE set for that call only, and removes the directory the moment the call ends",
+      "reason": "Sign's token fetch for one signing call of its own (the provenance signature, each staged record and each file): fetches a fresh identity token (audience sts.amazonaws.com) into a file in a private directory under RUNNER_TEMP, runs bin/chain-verify.py sign-record or sign, or bin/cosign-sign.sh sign-blob or attest-blob (nothing else), with AWS_WEB_IDENTITY_TOKEN_FILE set for that call only, and removes the directory the moment the call ends",
       "reads_env": [
         "AWS_ROLE_ARN",
         "AWS_REGION"
       ]
+    },
+    {
+      "path": "bin/cosign-sign.sh",
+      "tools": [
+        "cosign"
+      ],
+      "runs": [],
+      "signs": "other",
+      "reason": "one cosign sign-blob or attest-blob with the release KMS key and its Rekor entry; a Rekor failure is retried on waits of 1, 2, 4, 8, 16 and 32 seconds",
+      "reads_env": []
+    },
+    {
+      "path": "bin/release-common.sh",
+      "tools": [
+        "jq",
+        "python3",
+        "sha256sum"
+      ],
+      "runs": [
+        "bin/apk-tool.py"
+      ],
+      "signs": false,
+      "reason": "sourced by the release's signing scripts: the four apks, the key and trusted root paths, the digest checks",
+      "reads_env": []
     },
     {
       "tools": [
@@ -1338,20 +1309,13 @@
         "bin/vendor-provenance.py",
         "bin/vex-forms.py",
         "bin/apk-tool.py",
-        "bin/with-aws-token.sh"
+        "bin/with-aws-token.sh",
+        "bin/release-common.sh"
       ],
       "signs": "other",
-      "reason": "Sign job, release signatures: the detached KMS signatures of the release (bin/chain-verify.py kms-sign through bin/with-aws-token.sh, one Rekor entry each, made here and shipped to Release) over the image payloads, the release manifest attestations, the SBOMs, lock files, policy, vendor evidence, dependency list, checksums, release-files.sha256 and the apks control streams (REQ-CHAIN-007-AC8); it makes the blobs it signs from Build verified outputs; the Release job holds no key. `bash` is the command that starts with-aws-token.sh",
+      "reason": "Sign job, release signatures: the KMS signatures of the release (cosign sign-blob and attest-blob through bin/with-aws-token.sh, each with its Rekor entry, made here and shipped to Release) over the image payloads, the release manifest attestations, the SBOMs, lock files, policy, vendor evidence, dependency list, checksums, release-files.sha256 and the apks control streams (REQ-CHAIN-007-AC8); it makes the blobs it signs from Build verified outputs; the Release job holds no key. `bash` is the command that starts with-aws-token.sh",
       "reads_env": [],
-      "path": "bin/release-signatures.sh",
-      "exceptions": [
-        {
-          "rule": "deny",
-          "line": "python3 -I -B bin/chain-verify.py policy make --template .github/policy/release-policy.template.json --tag \"$GITHUB_REF_NAME\" --out policy.json",
-          "count": 1,
-          "why": "`make` is the chain-verify.py subcommand `policy make` (the policy is made for the tag), not the make program"
-        }
-      ]
+      "path": "bin/release-signatures.sh"
     }
   ],
   "ambient_env": [

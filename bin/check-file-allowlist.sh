@@ -78,7 +78,6 @@ ALLOW_FILES=(
   # the Sigstore PUBLIC trust material the release policy pins (exact names: a private key never matches)
   'bin/chain-verify.py'
   'bin/chain_common.py'
-  '.github/policy/rekor.pub'
   '.github/policy/fulcio-chain.pem'
   '.github/policy/release-key-root.pub'
   '.github/policy/release-key-manifest.sig'
@@ -135,6 +134,8 @@ ALLOW_FILES=(
   'bin/release-metadata.py'
   'bin/release-gate.py'
   'bin/release-sign-verify.sh'
+  'bin/release-common.sh'
+  'bin/release-signing-test.sh'
   # The Python test under .github/agent/bin (the Gradle wrapper pins, REQ-SUP-001).
   '.github/agent/bin/tests/test_pin_plain_forms.py'
 
@@ -202,6 +203,7 @@ ALLOW_FILES=(
   '.github/scripts/refresh.py'
   # The wrapper that hands the release role and its token file to a release step as AWS variables.
   'bin/with-aws-token.sh'
+  'bin/cosign-sign.sh'
   'bin/apk-tool.py'
   'bin/apk_sections.py'
   'bin/gen-recipes.py'
