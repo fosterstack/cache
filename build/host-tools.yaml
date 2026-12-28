@@ -3,3 +3,5 @@
 # writes build/locks/host-tools.lock.
 packages:
   - bubblewrap
+  - apko
+  - melange
