@@ -2416,11 +2416,11 @@ requirements:
   - id: REQ-PROMOTE-001
     title: Promotion of the develop candidate to a release branch
     statement: >
-      A promotion shall take the candidate images CI built for one commit, run the acceptance suites on its production image without rebuilding it, and have the personas test that same candidate. Started on develop (minor or major), it cuts the release branch release/vX.Y at that commit and opens a pull request that moves develop's VERSION to the next version. Started on a release branch (bugfix), it tests the candidate of that branch's latest commit after a bugfix. Every run then opens the pull request from the release branch into main, unless one is open, and deletes the CI tags and candidate packages of every commit except the latest commit of develop and of each release and hotfix branch, and the commit of every Promote run still going. No step of the promotion builds anything or runs a performance test.
+      A promotion shall take the candidate images CI built for one commit, run the acceptance suites on its production image without rebuilding it, and have the personas test that same candidate. Started on develop (minor or major), it cuts the release branch release/vX.Y at that commit and opens a pull request that moves develop's VERSION to the next version. Started on a release branch (bugfix), it tests the candidate of that branch's latest commit after a bugfix. Every run then opens the pull request from the release branch into main, unless one is open, and deletes every CI tag on the branch Promote runs on, with its candidate image, except the tag on the commit the run started on. No step of the promotion builds anything or runs a performance test.
     source: [.github/workflows/promote.yml, bin/promote-plan.sh]
     tier: community
     introduced: v0.4.0
-    origin: the v0.4 plan (Dec 3 and Dec 4 2026)
+    origin: the v0.4 plan (Dec 3 and Dec 4 2026); the cleanup in AC9 and the statement approved Dec 28 2026
     confidence: implementation-only
     acceptance_criteria:
       - id: REQ-PROMOTE-001-AC1
@@ -2450,7 +2450,7 @@ requirements:
       - id: REQ-PROMOTE-001-AC7
         given: "the file .github/workflows/promote.yml"
         when: "every job and step is read"
-        then: "the workflow has three jobs, promote, personas (needs promote) and finish (needs promote and personas), all on ubuntu-24.04, with one comment line saying why they are three (their environments differ: promote and finish run in agent, personas in persona-uat); the workflow's own permissions are contents read only and each job states its own: promote contents read and packages read, personas contents read, packages read and id-token write, finish actions read, contents write and packages write; no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and the concurrency group is named for the branch the run was started on and never cancels a running run"
+        then: "the workflow has three jobs, promote, personas (needs promote) and finish (needs promote and personas), all on ubuntu-24.04, with one comment line saying why they are three (their environments differ: promote and finish run in agent, personas in persona-uat); the workflow's own permissions are contents read only and each job states its own: promote contents read and packages read, personas contents read, packages read and id-token write, finish contents write and packages write; no step builds an image or binary (no docker build, go build, apko, melange or bin/build.sh), no step names a performance test, and the concurrency group is named for the branch the run was started on and never cancels a running run"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC8
@@ -2462,7 +2462,7 @@ requirements:
       - id: REQ-PROMOTE-001-AC9
         given: "a start of minor, major or bugfix whose promote and personas jobs passed"
         when: "the finish job runs"
-        then: "it opens the pull request from the release branch into main, with a GitHub App token that has pull requests write only, unless one is already open; then its cleanup step deletes every git tag of the form X.Y.Z-g<hash> (no v) whose commit is not the latest commit of develop, of a release/ branch or of a hotfix/ branch, nor the commit of a Promote run that has not completed (the run's head commit), whether or not the tag is behind the promoted commit (feature branches' tags go too), and deletes the candidate package versions in ghcr.io/fosterstack/cache-candidates whose tags are all such deleted tags or their -fips forms, together with the untagged per-platform versions that those versions' image indexes name and no kept index names (a platform version two commits share stays), chosen from the package's own list, so that a rerun after a failed package delete, with the tags already gone, deletes what is left; it leaves the v tags and the tags of the kept commits with their candidates, and a version that carries any other tag; the job needs no checkout; a rerun with nothing left to delete passes"
+        then: "it opens the pull request from the release branch into main, with a GitHub App token that has pull requests write only, unless one is already open; then its cleanup step runs. The cleanup deletes every CI tag on the branch Promote runs on, except the tag on the commit the run started on. For each tag it deletes, it also deletes the candidate image of the same tag. It reads no other branch and no other run. Release tags (v...) are never touched. A rerun after a failed delete finishes the job. A tag's -fips twin goes with it; an image's per-platform parts that no remaining image uses go with it; an image that carries any other tag stays; the job checks out the branch's history"
         verification: { method: ci-workflow, release_blocking: false }
         status: approved
       - id: REQ-PROMOTE-001-AC10
