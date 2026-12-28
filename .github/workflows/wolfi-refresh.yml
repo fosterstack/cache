@@ -42,7 +42,7 @@ jobs:
           REGISTRY_TOKEN: ${{ github.token }}
         run: skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"
 
-      # refresh.sh unpacks apko from the archive. Runner list read 2026-12-28 (ubuntu-26.04 20261129.15.1): no apko.
+      # apko, melange, bubblewrap come from the archive: none on ubuntu-26.04 20261214.36.1 (list read 2026-12-28).
       # A changed Wolfi signing key exits 3 here and fails the job: a human looks, nothing is stored.
       - name: refresh the inputs
         id: refresh

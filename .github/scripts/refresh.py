@@ -80,7 +80,7 @@ def place(src, dest):
 
 
 def pinned_live_key(live):
-    """The live Wolfi key must be the one pinned in build/locks/archive-keys.sha256, else exit 3. Returns its bytes."""
+    """The live Wolfi key must be the one pinned in build/locks/archive-keys.sha256, else exit 3."""
     try:
         rows = [l
                 for l in open(repo + "/build/locks/archive-keys.sha256", "rb").read().decode("utf-8",
@@ -95,7 +95,6 @@ def pinned_live_key(live):
     raw = open(live, "rb").read()
     if hashlib.sha256(raw).hexdigest() != sha:
         stop("the live Wolfi signing key is not the key pinned in build/locks/archive-keys.sha256")
-    return raw
 
 
 def bad_paths(paths, outcome):

@@ -194,19 +194,13 @@ def pointer(repo, registry):
 def git(repo, *args):
     return run(["git", "-C", repo, "-c", "user.name=t", "-c", "user.email=t@t"] + list(args)).stdout
 
-def make_world(name, old, new):
-    """A repository and archive that hold the `old` versions, and a live Wolfi that offers the `new` ones."""
-    world = "%s/%s" % (work, name); repo = world + "/repo"; registry = world + "/registry"
+def make_key():
     subprocess.run(["openssl", "genrsa", "-out", work + "/key.pem", "2048"], check=True, capture_output=True)
-    public = subprocess.run(["openssl", "rsa", "-in", work + "/key.pem", "-pubout"], check=True,
-                            capture_output=True).stdout
-    write(world + "/os/wolfi-signing.rsa.pub", public)
-    write(registry + "/keys/wolfi-signing.rsa.pub", public)
-    shutil.copytree(root + "/build", repo + "/build")
-    shutil.copy(root + "/go.mod", repo + "/go.mod")
-    write(repo + "/build/locks/archive-keys.sha256",
-          "wolfi-signing.rsa.pub sha256:%s\n" % hashlib.sha256(public).hexdigest())
+    subprocess.run(["openssl", "rsa", "-in", work + "/key.pem", "-pubout", "-out", work + "/key.pub"], check=True,
+                   capture_output=True)
 
+def make_packages(world, old, new):
+    registry = world + "/registry"
     live, held = {}, {}
     for package, version in old.items():
         for arch in ARCHS:
@@ -217,15 +211,26 @@ def make_world(name, old, new):
             write("%s/os/%s/%s-%s.apk" % (world, arch, package, new[package]), apk)
             live.setdefault(package, {})[arch] = entry
     write(world + "/world.json", json.dumps(live))
+    return held, live
+
+def make_indexes(world, held, live):
+    """Signs both sides' indexes under the one key and returns the record of the archived ones."""
+    registry = world + "/registry"
+    for folder in (world + "/os", registry + "/keys"):
+        write(folder + "/wolfi-signing.rsa.pub", read(work + "/key.pub"))
     record = ""
     for arch in ARCHS:
-        was = signed_index(world, [held[p][arch] for p in old], work + "/key.pem")
+        was = signed_index(world, [held[p][arch] for p in held], work + "/key.pem")
         write("%s/%s/APKINDEX.tar.gz" % (registry, arch), was)
         record += "%s sha256:%s\n" % (arch, hashlib.sha256(was).hexdigest())
         write("%s/os/%s/APKINDEX.tar.gz" % (world, arch),
-              signed_index(world, [live[p][arch] for p in new], work + "/key.pem"))
-    write(repo + "/build/locks/archive-index.sha256", record)
+              signed_index(world, [live[p][arch] for p in live], work + "/key.pem"))
+    return record
 
+def write_locks(repo, old, held, record):
+    write(repo + "/build/locks/archive-keys.sha256",
+          "wolfi-signing.rsa.pub sha256:%s\n" % hashlib.sha256(read(work + "/key.pub")).hexdigest())
+    write(repo + "/build/locks/archive-index.sha256", record)
     write(repo + "/build/host-tools.yaml", "packages:\n" + "".join("  - %s\n" % p for p in HOST))
     write(repo + "/build/locks/host-tools.lock", "".join("%s=%s\n" % (p, old[p]) for p in sorted(HOST)))
     for lock, package in (("apko.base.lock.json", "tzdata"), ("apko-fips.base.lock.json", "tzdata")):
@@ -236,12 +241,16 @@ def make_world(name, old, new):
                                        for a in ARCHS]
         write(path, json.dumps(doc, indent=2) + "\n")
     write(repo + "/build/locks/melange.lock", "builddep=%s\n" % old["builddep"])
+
+def make_recipes(repo):
     r = run([sys.executable, "-I", tool_tree + "/bin/gen-recipes.py", "--template", repo + "/build/melange.yaml.tmpl",
              "--baselayout-template", repo + "/build/melange-baselayout.yaml.tmpl", "--melange-lock",
              repo + "/build/locks/melange.lock", "--fips-module", repo + "/build/locks/fips-module.txt",
              "--emit", repo + "/build"])
     assert r.returncode == 0, r.stderr
 
+def make_go_stand_ins(world):
+    repo = world + "/repo"; registry = world + "/registry"
     # the recipes' Go toolchains: stand-ins, already archived, and pinned as such
     releases, go_files = {}, []
     for recipe in ("melange.yaml", "melange-fips.yaml"):
@@ -260,6 +269,17 @@ def make_world(name, old, new):
                                                      "arch": go_file.split("linux-")[1].split(".")[0], "sha256": sha}
     write(world + "/go/list.json", json.dumps([{"version": v, "stable": True, "files": list(f.values())}
                                                for v, f in releases.items()]))
+
+def make_world(name, old, new):
+    """A repository and archive that hold the `old` versions, and a live Wolfi that offers the `new` ones."""
+    world = "%s/%s" % (work, name); repo = world + "/repo"; registry = world + "/registry"
+    held, live = make_packages(world, old, new)
+    record = make_indexes(world, held, live)
+    shutil.copytree(root + "/build", repo + "/build")
+    shutil.copy(root + "/go.mod", repo + "/go.mod")
+    write_locks(repo, old, held, record)
+    make_recipes(repo)
+    make_go_stand_ins(world)
     pointer(repo, registry)
     git(repo, "init", "-q"); git(repo, "add", "-A"); git(repo, "commit", "-qm", "base")
     return world
@@ -359,7 +379,8 @@ def no_pointer_test():
           "AC48 a missing build/archive.json is a missing file: refused before any network call",
           "%d %s" % (r.returncode, r.stderr))
 
-for test in (unpack_tests, repository_tests, make_tool_tree, moved_tests, alone_test, refusal_tests, no_pointer_test):
+for test in (unpack_tests, repository_tests, make_tool_tree, make_key, moved_tests, alone_test, refusal_tests,
+             no_pointer_test):
     try:
         test()
     except Exception as e:
