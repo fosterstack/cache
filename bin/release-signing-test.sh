@@ -22,13 +22,18 @@ printf '%s\n' "$@" > "$CALLS/$n"
 env > "$CALLS/$n.env"
 [ -z "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ] || cat "$AWS_WEB_IDENTITY_TOKEN_FILE" > "$CALLS/$n.tok"
 cmd=$1 all="$*"; shift
-bundle='' sigout='' statement='' file='' old=''
+bundle='' sigout='' statement='' file='' old='' key='' root='' payload='' signature='' response=''
 while [ $# -gt 0 ]; do
   case $1 in
     --bundle) bundle=$2; shift;;
     --output-signature) sigout=$2; shift;;
     --statement) statement=$2; shift;;
-    --key|--signing-config|--trusted-root|--type|--payload|--signature|--rekor-response|-u) shift;;
+    --key) key=$2; shift;;
+    --trusted-root) root=$2; shift;;
+    --payload) payload=$2; shift;;
+    --signature) signature=$2; shift;;
+    --rekor-response) response=$2; shift;;
+    --signing-config|--type|-u) shift;;
     --new-bundle-format=false) old=1;;
     -*) ;;
     *) file=$1;;
@@ -42,7 +47,32 @@ if [ -n "$FAIL_ON" ] && [[ "$all" == $FAIL_ON ]]; then
   k=$(($(cat "$CALLS/failures" 2> /dev/null || echo 0) + 1)); echo "$k" > "$CALLS/failures"
   if [ "$k" -le "$FAIL_TIMES" ]; then echo "$FAIL_ERR" >&2; exit "$FAIL_RC"; fi
 fi
-case $cmd in sign-blob|attest-blob) ;; *) exit 0;; esac
+check() {
+  printf %s "$1" | base64 -d > "$CALLS/$n.raw" &&
+    openssl dgst -sha256 -verify "$key" -signature "$CALLS/$n.raw" "$2" > /dev/null
+}
+at=$CALLS/at${file//[^a-z0-9]/_}
+case $cmd in
+  sign-blob|attest-blob) ;;
+  verify-blob)
+    [ -f "$root" ] && jq -e '.verificationMaterial.tlogEntries | length == 1' "$bundle" > /dev/null &&
+      check "$(jq -r .messageSignature.signature "$bundle")" "$file"
+    exit;;
+  attach)
+    if [ -n "$signature" ]; then
+      jq -e --arg s "$(cat "$signature")" '.base64Signature == $s and has("rekorBundle")' "$response" > /dev/null &&
+        cp "$payload" "$at.payload" && cp "$signature" "$at.sig"
+    else
+      jq -e .dsseEnvelope "$payload" > /dev/null && cp "$payload" "$at.dsse"
+    fi
+    exit;;
+  verify) check "$(cat "$at.sig")" "$at.payload"; exit;;
+  verify-attestation)
+    jq -r .dsseEnvelope.payload "$at.dsse" | base64 -d > "$at.statement" &&
+      check "$(jq -r '.dsseEnvelope.signatures[0].sig' "$at.dsse")" "$at.statement"
+    exit;;
+  *) exit 0;;
+esac
 sig=$(openssl dgst -sha256 -sign "$KEY" "$target" | base64 -w0)
 entry='{"logIndex":"7","integratedTime":"1700000000","logId":{"keyId":"wNI9"},"canonicalizedBody":"e30=",
   "inclusionPromise":{"signedEntryTimestamp":"c2V0"}}'
@@ -95,9 +125,6 @@ root=.github/policy/rekor-trusted-root.json
 key_args=(--yes --key awskms:///alias/fosterstack-release-signing
   --signing-config .github/policy/cosign-signing-config.json --trusted-root "$root")
 
-openssl pkey -pubin -in .github/policy/rekor.pub -outform DER > "$tmp/rekor.der"
-jq -r '.tlogs[].publicKey.rawBytes' "$root" | base64 -d > "$tmp/root.der" || true
-ok "trusted root: its one log key is rekor.pub" cmp "$tmp/rekor.der" "$tmp/root.der"
 ok "trusted root: one log, no CA, ct log or TSA" jq -e '(.tlogs | length) == 1 and
   ([.certificateAuthorities, .ctlogs, .timestampAuthorities] | all(. == null or . == []))' "$root"
 
@@ -218,6 +245,8 @@ mk check-results/govulncheck.json
 mk dependency-provenance.json
 mk .vex/fosterstack-cache.openvex.json
 mk witness-build/items.json
+mkdir dist
+openssl genrsa 2048 2> /dev/null | openssl pkey -pubout -out build/keys/assembly.rsa.pub
 prod=sha256:$(printf 'a%.0s' {1..64}) fips=sha256:$(printf 'b%.0s' {1..64})
 digests="{\"image-production\":\"$prod\",\"image-fips\":\"$fips\""
 for row in ubuntu-24.04:x86_64:amd64 ubuntu-24.04-arm:aarch64:arm64; do
@@ -263,43 +292,10 @@ ok "release-signatures: one bundle per apk and nothing else" test "$apk_bundles"
   "./aarch64/fscache-1.0-r0.apk.bundle ./aarch64/fscache-fips-1.0-r0.apk.bundle \
 ./x86_64/fscache-1.0-r0.apk.bundle ./x86_64/fscache-fips-1.0-r0.apk.bundle "
 
-rm -rf -- "$tmp/all/release-signed" "$tmp/all/release-attach"
-signed() { mkdir -p "$(dirname "$2")"; cosign sign-blob --bundle "$2" "$1"; }
 s=release-signed
-mk policy.json
-for f in checksums.txt release-evidence/{vendor-evidence,dependency-list}.json \
-  release-metadata/{release-manifest,fosterstack-cache.openvex}.json release-metadata/release-files.sha256; do
-  mk "$s/$f" '{}'
-done
-for f in checksums.txt release-evidence/{vendor-evidence,dependency-list}.json release-metadata/release-files.sha256
-do signed "$s/$f" "$s/$f.bundle"; done
-for v in production fips; do
-  for a in amd64 arm64; do signed "images/$v-sbom/$a.spdx.json" "$s/release-evidence/$v-$a.sbom.json.bundle"; done
-  signed "images/$v.full.lock.json" "$s/release-evidence/$v.full.lock.json.bundle"
-done
-for m in fscache-modules fscache-modules-fips; do
-  signed "apks/ubuntu-24.04/$m.spdx.json" "$s/release-evidence/$m.spdx.json.bundle"
-done
-signed policy.json "$s/release-evidence/release-policy.bundle"
-mkdir -p dist
-for r in ghcr.io docker.io; do
-  mkdir -p "$s/images/$r" "release-attach/$r"
-  for pair in "production:$prod" "fips:$fips"; do
-    v=${pair%%:*} d=${pair#*:}
-    jq -cj -n --arg ref "$r/fosterstack/cache" --arg d "$d" '{critical: {identity: {"docker-reference": $ref},
-      image: {"docker-manifest-digest": $d}, type: "cosign container image signature"}, optional: null}' \
-      > "$s/images/$r/$v.payload"
-    signed "$s/images/$r/$v.payload" "$s/images/$r/$v.bundle"
-    cosign sign-blob --new-bundle-format=false --bundle "release-attach/$r/$v.rekor.json" \
-      --output-signature "release-attach/$r/$v.sig" "$s/images/$r/$v.payload"
-    jq -n --arg d "${d#sha256:}" '{subject: [{digest: {sha256: $d}}], predicate: {}}' > st.json
-    cosign attest-blob --statement st.json --bundle "$s/images/$r/$v.attestation.bundle"
-  done
-done
-cp -a . "$tmp/signed"
-
+copy() { cd "$tmp"; [ ! -d case ] || rm -rf -- "$tmp/case"; cp -a all case; cd case; reset; }
 verify() { bash bin/release-sign-verify.sh > out 2> err; }
-reset
+copy
 rc=0; verify || rc=$?
 ok "release-sign-verify: exit 0 on a fully signed tree" test "$rc" = 0
 [ "$rc" = 0 ] || tail -n 3 err
@@ -310,23 +306,27 @@ ok "release-sign-verify: verify-blob under the key and pinned root, over develop
 ok "release-sign-verify: each call names a bundle" test "$(count verify-blob)" = "$(
   grep -lx -- --bundle "$CALLS"/[0-9]*[0-9] 2> /dev/null | wc -l)"
 f=$s/release-evidence/vendor-evidence.json
+copy
 rc=0; FAIL_ON="verify-blob *$f" verify || rc=$?
 ok "release-sign-verify: a failing verify exits 1" test "$rc" = 1
 ok "release-sign-verify: a failing verify names the file" grep -qF "$f" err out
-mv "$f.bundle" held
+copy
+rm "$f.bundle"
 rc=0; verify || rc=$?
 ok "release-sign-verify: a missing bundle exits 1" test "$rc" = 1
 ok "release-sign-verify: a missing bundle is named" grep -qF "$f" err out
-mv held "$f.bundle"
-sed -i "s/$fips/$prod/" "$s/images/docker.io/fips.payload"
+copy
+p=$s/images/docker.io/fips.payload
+sed -i "s/$fips/$prod/" "$p"
+cosign sign-blob --bundle "$s/images/docker.io/fips.bundle" "$p"
 rc=0; verify || rc=$?
 ok "release-sign-verify: a payload naming another digest exits 1" test "$rc" = 1
+ok "release-sign-verify: a payload naming another digest is said so" grep -q "$p does not name" err
 
 export DOCKERHUB_USERNAME=u DOCKERHUB_TOKEN=t GH_TOKEN=g GITHUB_ACTOR=a
 pub=build/keys/release.rsa.pub
 push() {
-  cd "$tmp"; [ ! -d "$tmp/push" ] || rm -rf -- "$tmp/push"; cp -a "$tmp/signed" "$tmp/push"; cd "$tmp/push"
-  reset
+  copy
   rc=0; FAIL_ON=$1 bash bin/release-sign.sh > out 2> err || rc=$?
 }
 push ''
@@ -357,41 +357,40 @@ for g in 'attach signature *images/docker.io/*.attestation.bundle *' 'verify-att
   ok "release-sign: a docker.io manifest ${g%% \**} failure warns" grep -q '::warning::' out err
 done
 
-fresh apks
-cp "$tmp/all/bin/apk-tool.py" bin/
-sed -i "/TEST-SUBST/s|/usr/local/bin/cosign|$tmp/fake/cosign|" bin/release-sign-apks.sh
-openssl genrsa 2048 2> /dev/null | openssl pkey -pubout -out build/keys/assembly.rsa.pub
-apks=(x86_64/fscache-1.0-r0.apk aarch64/fscache-fips-1.0-r0.apk)
-for f in "${apks[@]}"; do
-  mk "A/$f" "assembly.rsa.pub"$'\n'"${f%%/*}"
-  echo "control of ${f%%/*}" > control
-  mkdir -p "S/${f%/*}"
-  cosign sign-blob --bundle "S/$f.bundle" control
-done
-cp -a A A.orig
-apks_run() { bash bin/release-sign-apks.sh --build-dir A --signatures S > out 2> err; }
-reset
+apks_copy() {
+  local arch short
+  copy
+  for row in ubuntu-24.04:x86_64 ubuntu-24.04-arm:aarch64; do
+    IFS=: read -r arch short <<< "$row"
+    mkdir -p "A/$short"
+    cp "apks/$arch/$short/"*.apk "A/$short/"
+  done
+  cp -a A A.orig
+}
+apks_run() { bash bin/release-sign-apks.sh --build-dir A --signatures "$s/apks" > out 2> err; }
+apks_copy
 rc=0; FAIL_ON='verify-blob *' apks_run || rc=$?
 ok "apks: a failing verify exits 1 and changes nothing" test "$rc:$(diff -r A A.orig && echo same)" = 1:same
-mv "S/${apks[1]}.bundle" held
+apks_copy
+rm "$s/apks/aarch64/fscache-fips-1.0-r0.apk.bundle"
 rc=0; apks_run || rc=$?
 ok "apks: a missing bundle exits 1 and changes nothing" test "$rc:$(diff -r A A.orig && echo same)" = 1:same
-mv held "S/${apks[1]}.bundle"
-reset
+apks_copy
 rc=0; apks_run || rc=$?
-ok "apks: exit 0 with bundles alone in S" test "$rc" = 0
+ok "apks: exit 0 on release-signatures' bundles" test "$rc" = 0
 [ "$rc" = 0 ] || tail -n 3 err
-for f in "${apks[@]}"; do
-  echo "control of ${f%%/*}" > control
+for row in x86_64:amd64 aarch64:arm64; do for p in standard:fscache-1.0-r0.apk fips:fscache-fips-1.0-r0.apk; do
+  f=${row%%:*}/${p#*:} body=${row#*:}-${p%%:*}
+  echo "control of $body" > control
   got=none
   for n in $(calls verify-blob); do
     [ "$(cat "$CALLS/$n.sha")" != "$(sum control)" ] || got=$n
   done
   ok "apks $f: verify-blob over the control stream, release key and pinned root" \
     bash -c 'grep -q "build/keys/release.rsa.pub$" "$1" && grep -q "rekor-trusted-root.json$" "$1"' _ "$CALLS/$got"
-  ok "apks $f: the bundle's signature is attached" test "$(cat "$CALLS/attached-${f%%/*}" 2> /dev/null)" = \
-    "$(jq -r .messageSignature.signature "S/$f.bundle" | base64 -d | od -An -tx1 | tr -d ' \n')"
-  ok "apks $f: the bundle is kept beside the apk" cmp "S/$f.bundle" "A/$f.bundle"
-done
+  ok "apks $f: the bundle's signature is attached" test "$(cat "$CALLS/attached-$body" 2> /dev/null)" = \
+    "$(jq -r .messageSignature.signature "$s/apks/$f.bundle" | base64 -d | od -An -tx1 | tr -d ' \n')"
+  ok "apks $f: the bundle is kept beside the apk" cmp "$s/apks/$f.bundle" "A/$f.bundle"
+done; done
 
 exit "$failed"

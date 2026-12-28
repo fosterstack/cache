@@ -2,8 +2,7 @@
 # bin/release-tag-verify.sh vX.Y.Z, the name of the tag that started the run, in a clone with the tags and origin's branches.
 # Writes ./candidate.json, or exits 1 with "release-tag-verify: <what>". Needs gh, skopeo and GITHUB_REPOSITORY.
 set -euo pipefail
-die() { echo "release-tag-verify: $*" >&2; exit 1; }
-is_digest() { local hex=${1#sha256:}; [[ $1 == "sha256:$hex" && ${#hex} -eq 64 && $hex != *[!0123456789abcdef]* ]]; }
+. "${BASH_SOURCE%/*}/release-common.sh"
 [ $# = 1 ] || die "usage: release-tag-verify.sh vX.Y.Z"
 registry=ghcr.io/fosterstack/cache-candidates
 

@@ -97,11 +97,10 @@ def check_manifest(keys_dir):
         for name, data in (("root.pub", root_raw), ("manifest.json", body), ("manifest.sig", sig)):
             with open(os.path.join(tmp, name), "wb") as f:
                 f.write(data)
-        root_der = subprocess.run([OPENSSL, "pkey", "-pubin", "-in", os.path.join(tmp, "root.pub"), "-outform", "DER"],
-                                  capture_output=True)
-        if root_der.returncode != 0 or not root_der.stdout:
+        held = key_text(os.path.join(tmp, "root.pub"))
+        if not held:
             refuse("manifest", "the root key file is not a public key")
-        if not is_p256(os.path.join(tmp, "root.pub")):
+        if "ASN1 OID: prime256v1" not in held:
             refuse("manifest", "the root key file is not an ECDSA P-256 key")
         verified = subprocess.run([OPENSSL, "dgst", "-sha256", "-verify", os.path.join(tmp, "root.pub"),
                        "-signature", os.path.join(tmp, "manifest.sig"), os.path.join(tmp, "manifest.json")],
@@ -144,10 +143,6 @@ def key_text(path):
     return r.stdout.splitlines() if r.returncode == 0 else []
 
 
-def is_p256(path):
-    return "ASN1 OID: prime256v1" in key_text(path)
-
-
 def is_rsa4096(pem):
     """True for an RSA-4096 public key with exponent 65537 (the release key in KMS). An RSA-PSS key is not one."""
     with tempfile.NamedTemporaryFile("w") as f:
@@ -174,38 +169,17 @@ def manifest_key(m):
     return {"key_id": m["key_id"], "public_key": pem}
 
 
-def rekor_pin(trust_path, rekor_path):
-    """The Rekor log's public key (PEM text), taken from rekor.pub only when sigstore-trust.json pins it: the sha256 of
-    the key's DER must be the file's rekor_sha256. This is only a drift check, not an authorization: a hash edited in
-    the same pull request authorizes nothing, the boundary is review of these files. rekor_sha256 records the refresh
-    from Sigstore's TUF root. It is the only Sigstore material the key-signed chain trusts."""
-    trust = load_json(trust_path, "trust file")
-    try:
-        with open(rekor_path) as f:
-            text = f.read()
-    except OSError as ex:
-        raise Refuse("policy", "trust: cannot read %s" % ex)
-    der = public_key_der(text)
-    if der is None:
-        refuse("policy", "trust: the rekor key file is not a public key")
-    if trust.get("rekor_sha256") != hashlib.sha256(der).hexdigest():
-        refuse("policy", "trust: rekor_sha256 of the rekor key file does not match the committed trust file")
-    return text
-
-
 def policy_make(template, tag, ref):
     """The policy of one tag, made from a template; the key files sit beside the template: there is no flag that
     points elsewhere."""
     pol_dir = os.path.dirname(os.path.abspath(template))
     key = check_manifest(pol_dir)
     tpl = load_json(template, "template")
-    rekor_text = rekor_pin(os.path.join(pol_dir, "sigstore-trust.json"), os.path.join(pol_dir, "rekor.pub"))
     if tag == "v0.0.0" or tag.startswith("v0.0.0-"):
         refuse("policy", "snapshot version")
     if not tag or ref != "refs/tags/" + tag:
         refuse("policy", "ref %r is not refs/tags/%s" % (ref, tag))
-    pol = {"tag": tag, "ref": ref, "repository": tpl["repository"], "release_key": key,
-           "rekor_public_key": rekor_text, "stages": tpl["stages"]}
+    pol = {"tag": tag, "ref": ref, "repository": tpl["repository"], "release_key": key, "stages": tpl["stages"]}
     return pol
 
 

@@ -21,10 +21,11 @@
         checksums.txt: `<sha256>  <name>` for the four archives, after the checks of bind-archives
 
 Every refusal exits 1 and names the file or the key; an output file is written only after every check passed. Offline."""
-import argparse, hashlib, json, os, re, sys
+import argparse, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import chain_common  # noqa: E402  (the one strict JSON reader)
+from chain_common import sha256_file  # noqa: E402
 
 REPO_GHCR, REPO_HUB = "ghcr.io/fosterstack/cache", "docker.io/fosterstack/cache"
 VARIANTS = ("production", "fips")
@@ -51,11 +52,6 @@ def strict_json(path):
             return chain_common.strict_json(f.read())
     except (OSError, ValueError) as e:
         refuse("%s: unreadable or not JSON (%s)" % (path, e))
-
-
-def sha256_file(path):
-    with open(path, "rb") as f:
-        return hashlib.sha256(f.read()).hexdigest()
 
 
 def write_atomic(path, text):

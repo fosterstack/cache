@@ -630,6 +630,7 @@
         "trap"
       ],
       "runs": [
+        "bin/release-common.sh",
         "bin/release-layout.py",
         "bin/release-sign-verify.sh"
       ],

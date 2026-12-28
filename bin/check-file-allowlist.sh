@@ -78,7 +78,6 @@ ALLOW_FILES=(
   # the Sigstore PUBLIC trust material the release policy pins (exact names: a private key never matches)
   'bin/chain-verify.py'
   'bin/chain_common.py'
-  '.github/policy/rekor.pub'
   '.github/policy/fulcio-chain.pem'
   '.github/policy/release-key-root.pub'
   '.github/policy/release-key-manifest.sig'

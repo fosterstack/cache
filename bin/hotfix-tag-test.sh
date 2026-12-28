@@ -534,7 +534,8 @@ for f in README.md SECURITY.md CONTRIBUTING.md CHANGELOG.md docs/new.md docs/dee
   build/locks/melange.lock build/locks/host-tools.lock build/host-tools.yaml build/melange.yaml \
   build/melange-fips.yaml bin/hotfix-tag-test.sh bin/acceptance-k8s.sh bin/check-fips.sh bin/persona-uat-agent.py \
   bin/release-merge.sh bin/analyze-egress-trace.py bin/archive-push.sh bin/chain-verify.py bin/chain_common.py \
-  bin/coverage-gate.sh bin/docs-only.sh bin/grype-scan.sh bin/guide_plan_judge.py bin/inspector-gate.py \
+  bin/cosign-sign.sh bin/coverage-gate.sh bin/docs-only.sh bin/grype-scan.sh bin/guide_plan_judge.py \
+  bin/inspector-gate.py \
   bin/install-scanner.sh bin/layout-archive.sh bin/lock-proof.sh bin/nothing-to-release.sh \
   bin/panel.py bin/promote-plan.sh bin/rescan-statement.py bin/sealed-proof.sh bin/suite-guard.sh bin/tag-notes.py \
   bin/vendor-check.sh bin/vendor-provenance.py bin/vendor-provenance-records.py \

@@ -103,7 +103,7 @@ jobs:
       # ubuntu-24.04 image 20261129.29.1 lists no cosign (the runner image's published list, read 2026-12-10)
       - name: install cosign (pinned by checksum)
         run: bash bin/install-scanner.sh cosign
-      # ubuntu-24.04 image 20261129.29.1 lists no crane; its skopeo 1.13.3 keeps no referrers tag (list read 2026-12-10)
+      # ubuntu-24.04 image 20261129.29.1 lists no crane; its skopeo 1.13.3 changes the index digest on copy (run 2026-12-28)
       - name: install crane (pinned by checksum)
         run: bash bin/install-scanner.sh crane
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
