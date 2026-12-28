@@ -1,10 +1,10 @@
 {
  "schema": 1,
- "artifact": "ghcr.io/fosterstack/cache-archive@sha256:7f76be932881e5321a2d5477d95a45bf324237cf26c06eccd67874dd45bc79b1",
+ "artifact": "ghcr.io/fosterstack/cache-archive@sha256:ead48f2cf40e26f8c739dd90511f145c492879ab5cd417bb69191b775bb60972",
  "files": [
   {
    "name": "aarch64/APKINDEX.tar.gz",
-   "sha256": "2be726930b0c6f6c50d1006a48250eeaadd5dd036c18e7caa3c5e1c250a62151"
+   "sha256": "ae4ca96e1093a1645ef688a117263a3533762d525ff7c9f9f8298d2aaec91ab4"
   },
   {
    "name": "aarch64/PQC-MLDSA-1-r0.apk",
@@ -21,6 +21,10 @@
   {
    "name": "aarch64/PQC-SLHDSA-1-r0.apk",
    "sha256": "1cc1a6f1c5281774409058813c5ebaa34a5c865d8c85130b08ce256cf53f0a4f"
+  },
+  {
+   "name": "aarch64/apko-1.5.26-r0.apk",
+   "sha256": "a33e0e5ea185ad9df83a73dc4eceae28f418ab4fd5d4c221aafa11545091053f"
   },
   {
    "name": "aarch64/bubblewrap-0.13.1-r0.apk",
@@ -401,6 +405,10 @@
   {
    "name": "aarch64/index/APKINDEX-8cc1fef1699b838810932e0c22e66d4b14e24386c860bdb0c64cc8fa134611a7.tar.gz",
    "sha256": "8cc1fef1699b838810932e0c22e66d4b14e24386c860bdb0c64cc8fa134611a7"
+  },
+  {
+   "name": "aarch64/index/APKINDEX-ae4ca96e1093a1645ef688a117263a3533762d525ff7c9f9f8298d2aaec91ab4.tar.gz",
+   "sha256": "ae4ca96e1093a1645ef688a117263a3533762d525ff7c9f9f8298d2aaec91ab4"
   },
   {
    "name": "aarch64/index/APKINDEX-bda4517180fc27a76467e183fb99fb41d134c335f66b17479d1457416ab7adb8.tar.gz",
@@ -971,6 +979,10 @@
    "sha256": "7210774fee78159777aecbce7d4670c166c89796ba49ce0bdd09fcc9fd6e7f5c"
   },
   {
+   "name": "aarch64/melange-0.67.0-r0.apk",
+   "sha256": "22123b4c817ebe36d2676d1281bc9873827ac0135394846df2fb05ea87b694c9"
+  },
+  {
    "name": "aarch64/ncurses-6.6.20260926-r0.apk",
    "sha256": "0c79c5578a2be405c7949017951923cc299664fd43b2d892fa20f4d6277e3b31"
   },
@@ -1316,7 +1328,7 @@
   },
   {
    "name": "x86_64/APKINDEX.tar.gz",
-   "sha256": "87f5a00589925f3edfd0d293491fa3c04d1c051b24461784ade9cd0fc09b1ea8"
+   "sha256": "c2bd09dd45d4f99f0ccc908b54ca6e69a839c801d41ea467be101b57e73aec6a"
   },
   {
    "name": "x86_64/PQC-MLDSA-1-r0.apk",
@@ -1341,6 +1353,10 @@
   {
    "name": "x86_64/agetty-2.42.4-r4.apk",
    "sha256": "f43887a2f7543701d6511bab81c1d0788f7092fcae120e5ecd1db7c317ed61a0"
+  },
+  {
+   "name": "x86_64/apko-1.5.26-r0.apk",
+   "sha256": "dfe1b2be16a6e2ae6330fe3a9b7716153784df6dad9b6afd4eff1c7f36f27e5b"
   },
   {
    "name": "x86_64/attr-2.6.0-r6.apk",
@@ -1845,6 +1861,10 @@
   {
    "name": "x86_64/index/APKINDEX-bf3b5be37530f50524e27a975d99c5ab7174993f44c045e744d8975820009bd2.tar.gz",
    "sha256": "bf3b5be37530f50524e27a975d99c5ab7174993f44c045e744d8975820009bd2"
+  },
+  {
+   "name": "x86_64/index/APKINDEX-c2bd09dd45d4f99f0ccc908b54ca6e69a839c801d41ea467be101b57e73aec6a.tar.gz",
+   "sha256": "c2bd09dd45d4f99f0ccc908b54ca6e69a839c801d41ea467be101b57e73aec6a"
   },
   {
    "name": "x86_64/index/APKINDEX-c6a81b23757c0b6e4da14b0355ca1e570067f9e777f8b6dffcb7b67ec497571c.tar.gz",
@@ -2637,6 +2657,10 @@
   {
    "name": "x86_64/lz4-1.11.1-r0.apk",
    "sha256": "e691afecc3f5f095b1fe29954722427126b3e44e8417accf8f99db5f216c7f9e"
+  },
+  {
+   "name": "x86_64/melange-0.67.0-r0.apk",
+   "sha256": "1fbf61b3049e77d0d36a39511a5a602b887174091bd9cc7327b5b5c492354242"
   },
   {
    "name": "x86_64/microvm-init-0.0.2-r10.apk",
