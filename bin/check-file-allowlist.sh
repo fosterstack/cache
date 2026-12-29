@@ -51,6 +51,7 @@ ALLOW_FILES=(
   'bin/rescan-statement.py'
   'bin/rescan-statement-test.sh'
   'bin/version-script-test.sh'
+  'bin/host-tools-test.sh'
   'bin/gen-recipes-lock-test.sh'
   'bin/analyze-egress-trace.py'
   'bin/install-scanner.sh'
@@ -186,12 +187,11 @@ ALLOW_FILES=(
   'build/keys/assembly.rsa.pub'
   'build/keys/assembly.rsa'
   'build/keys/release.rsa.pub'
-  # Build-chain scripts: apk-common, build-apk, assemble-image, install-build-tools, release-sign-apks,
+  # Build-chain scripts: apk-common, build-apk, assemble-image, release-sign-apks,
   # sealed-proof, lock-proof (.sh); apk-tool, apk_sections, gen-recipes, go-module-sbom (.py).
   'bin/apk-common.sh'
   'bin/build-apk.sh'
   'bin/assemble-image.sh'
-  'bin/install-build-tools.sh'
   'bin/release-sign-apks.sh'
   'bin/sealed-proof.sh'
   'bin/lock-proof.sh'
@@ -208,7 +208,7 @@ ALLOW_FILES=(
   'bin/apk_sections.py'
   'bin/gen-recipes.py'
   'bin/go-module-sbom.py'
-  'bin/install-host-bwrap.py'
+  'bin/install-host-tools.py'
   # OCI digest and network-probe tools.
   'bin/oci-digest.py'
   'bin/net-probe.py'

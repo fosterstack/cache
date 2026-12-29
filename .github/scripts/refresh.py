@@ -3,7 +3,6 @@
 and downloads what it needs. Run as `python3 -I -B refresh.py MODE REPO ARGS...`; the modes and their arguments:
 
   pinned-key REPO LIVE_KEY                         the live Wolfi key is the pinned one
-  bootstrap REPO LIVE_KEY ARCHIVE                  seed an empty archive with the pinned key
   commit-input REPO SLUG OUT BRANCH BASE HEADLINE BODY PATH...   write the API request that creates the commit
   prepare REPO TMP                                 read the package lists and locks before any network call
   configs REPO TMP                                 write the apko configs that resolve against live Wolfi
@@ -81,7 +80,7 @@ def place(src, dest):
 
 
 def pinned_live_key(live):
-    """The live Wolfi key must be the one pinned in build/locks/archive-keys.sha256, else exit 3. Returns its bytes."""
+    """The live Wolfi key must be the one pinned in build/locks/archive-keys.sha256, else exit 3."""
     try:
         rows = [l
                 for l in open(repo + "/build/locks/archive-keys.sha256", "rb").read().decode("utf-8",
@@ -96,15 +95,6 @@ def pinned_live_key(live):
     raw = open(live, "rb").read()
     if hashlib.sha256(raw).hexdigest() != sha:
         stop("the live Wolfi signing key is not the key pinned in build/locks/archive-keys.sha256")
-    return raw
-
-
-def bootstrap(live, archive):
-    raw = pinned_live_key(live)
-    os.makedirs(archive + "/keys", exist_ok=True)
-    with open(archive + "/keys/wolfi-signing.rsa.pub", "xb") as f:
-        f.write(raw); f.flush(); os.fsync(f.fileno())
-    print("bootstrap: the archive was seeded with the pinned Wolfi signing key")
 
 
 def bad_paths(paths, outcome):
@@ -452,10 +442,6 @@ def load_live(path):
 def local_url(e): return "/work/archive/%s/%s-%s.apk" % (e["architecture"], e["name"], e["version"])
 
 
-def plain_package(name, version):
-    return bool(NAME_RE.fullmatch(name) and VERSION_RE.fullmatch(version) and ".." not in name and ".." not in version)
-
-
 def read_locks():
     """What the repository holds now and what live Wolfi resolves to."""
     base = {}
@@ -524,22 +510,7 @@ def check_archive_files():
             check_signature(cur, arch, "legacy archived")
 
 
-def first_fill_state():
-    """The archive holds exactly the pinned key and main has no pointer: the committed versions are fetched."""
-    if os.path.lexists(POINTER_PATH):
-        return False
-    try:
-        if os.path.islink(archive) or not os.path.isdir(archive) or os.listdir(archive) != ["keys"]:
-            return False
-        kd = archive + "/keys"
-        if os.path.islink(kd) or not os.path.isdir(kd) or os.listdir(kd) != ["wolfi-signing.rsa.pub"]:
-            return False
-        return (os.lstat(archived_key).st_mode & 0o170000) == 0o100000
-    except OSError:
-        return False
-
-
-def check_record(first_fill):
+def check_record():
     """The archive's indexes against build/locks/archive-index.sha256. A pointer newer than the record is the state
     after an earlier run stored the archive and its pull request is not merged: returns those (arch, pointer sha,
     recorded sha), and the run then stores the verified live index and moves the record."""
@@ -559,8 +530,6 @@ def check_record(first_fill):
         rec[arch] = sha
     if sorted(rec) != sorted(ARCHS):
         fail("build/locks/archive-index.sha256 is malformed: it must have exactly the two lines x86_64 and aarch64", 2)
-    if first_fill:
-        return ahead   # a key-only archive has no index for the record to name yet
     for arch in ARCHS:
         cur, idir = "%s/%s/APKINDEX.tar.gz" % (archive, arch), "%s/%s/index" % (archive, arch)
         rf = "%s/APKINDEX-%s.tar.gz" % (idir, rec[arch])
@@ -610,15 +579,13 @@ def merge_live(live):
     return fresh
 
 
-def check_committed(base, old_mel, old_host, fresh, first_fill):
+def check_committed(base, old_mel, old_host, fresh):
     """The archived inputs the committed locks require are checked too: damage to an old version that an upgrade PR
-    leaves behind is found before any guard can return. Returns what the first fill must fetch: the committed
-    entries {key: entry}, and the (name, version, arch) only melange.lock and host-tools.lock name."""
+    leaves behind is found before any guard can return."""
     committed = {}
     for kind in ("production", "fips"):
         for e in base[kind]["doc"]["contents"]["packages"]:
             committed.setdefault((e["name"], e["version"], e["architecture"]), []).append(e)
-    ff_locked = {}
     for k, es in sorted(committed.items()):
         if len({ident(e) for e in es}) != 1:
             fail("the committed production and FIPS locks disagree about %s-%s (%s): the same package has different "
@@ -629,34 +596,22 @@ def check_committed(base, old_mel, old_host, fresh, first_fill):
                      "different checksums; refusing" % k)
             continue   # checked from the live entry
         dest = "%s/%s/%s-%s.apk" % (archive, k[2], k[0], k[1])
-        if not os.path.exists(dest) and first_fill:
-            if not plain_package(k[0], k[1]) or k[2] not in ARCHS:
-                fail("refused: invalid package name, version or architecture %r in the committed lock" % (k,), 2)
-            ff_locked[k] = es[0]
-            continue
         if not os.path.exists(dest):
             fail("the committed lock names %s-%s.apk (%s), which the archive does not hold; an older version the "
                  "archive must keep (restore it from backup): a human must look" % k)
         verify(dest, es[0], damaged(dest))
     # melange.lock and host-tools.lock are name=version rows with no checksums, and name archived packages too
-    ff_mel, ff_host = [], []
-    for lockname, old, ff in (("melange.lock", old_mel, ff_mel), ("host-tools.lock", old_host, ff_host)):
+    for lockname, old in (("melange.lock", old_mel), ("host-tools.lock", old_host)):
         for row in old:
             n, _, v = row.partition("=")
             for a in ARCHS:
                 if (n, v, a) in committed or (n, v, a) in fresh:
                     continue   # checked against its lock checksums
                 dest = "%s/%s/%s-%s.apk" % (archive, a, n, v)
-                if not os.path.exists(dest) and first_fill:
-                    if not plain_package(n, v):
-                        fail("refused: invalid package name or version %r in the committed %s" % (row, lockname), 2)
-                    ff.append((n, v, a))
-                    continue
                 if not os.path.exists(dest):
                     fail("the committed %s names %s-%s.apk (%s), which the archive does not hold; an older version "
                          "the archive must keep (restore it from backup): a human must look" % (lockname, n, v, a))
                 verify_integrity(dest, "%s-%s.apk (%s)" % (n, v, a), damaged(dest))
-    return ff_locked, ff_mel, ff_host
 
 
 # matches "go1.27.2.linux-amd64.tar.gz" and "go1.27.linux-arm64.tar.gz", and refuses "go1.27.2.darwin-amd64.tar.gz"
@@ -779,14 +734,14 @@ def download(url, out, max_bytes, max_seconds, what):
 def download_package(arch, name, ver, part):
     print("refresh.sh: fetching %s/%s-%s.apk" % (arch, name, ver))
     os.makedirs(os.path.dirname(part), exist_ok=True)
-    download("%s%s/%s-%s.apk" % (WOLFI_URL, arch, name, ver), part, 536870912, 900, "a package from live Wolfi")
+    download("%s%s/%s-%s.apk" % (WOLFI_URL, arch, name, ver), part, 536870912, 900,
+             "%s-%s.apk (%s) from live Wolfi" % (name, ver, arch))
 
 
-def plan_packages(fresh, ff_locked, ff_mel, ff_host):
-    """Verify what is archived, and the downloaded rest before it is kept. Returns the files to keep and the
-    first-fill melange and host-tool packages that need the signed index."""
-    keep, ff_mel_parts = [], []
-    for (name, ver, arch), e in sorted(list(fresh.items()) + list(ff_locked.items())):
+def plan_packages(fresh):
+    """Verify what is archived, and the downloaded rest before it is kept. Returns the files to keep."""
+    keep = []
+    for (name, ver, arch), e in sorted(fresh.items()):
         dest = "%s/%s/%s-%s.apk" % (archive, arch, name, ver)
         if os.path.exists(dest):
             verify(dest, e, damaged(dest))   # the same name and version is archived: the bytes must be the same
@@ -795,12 +750,7 @@ def plan_packages(fresh, ff_locked, ff_mel, ff_host):
         download_package(arch, name, ver, part)
         verify(part, e)
         keep.append((part, dest, name, ver, arch))
-    for (name, ver, arch) in sorted(set(ff_mel) | set(ff_host)):
-        part = "%s/%s/%s-%s.apk" % (stage, arch, name, ver)
-        download_package(arch, name, ver, part)
-        verify_integrity(part, "%s-%s.apk (%s)" % (name, ver, arch))
-        ff_mel_parts.append((part, "%s/%s/%s-%s.apk" % (archive, arch, name, ver), name, ver, arch))
-    return keep, ff_mel_parts
+    return keep
 
 
 def plan_go(go_pin, go_missing):
@@ -817,8 +767,8 @@ def plan_go(go_pin, go_missing):
     return keep_go
 
 
-def verify_index(path, arch, live, ff_locked):
-    """The live signed index backs every locked package. Returns the (name, version, checksum) it lists."""
+def verify_index(path, arch, live):
+    """The live signed index backs every locked package."""
     parts = check_signature(path, arch, "live")
     try:
         text = tarfile.open(fileobj=io.BytesIO(parts[1][1])).extractfile("APKINDEX").read().decode()
@@ -829,29 +779,23 @@ def verify_index(path, arch, live, ff_locked):
         f = dict(l.split(":", 1) for l in st.split("\n") if len(l) > 2 and l[1] == ":")
         if "P" in f and "V" in f and "C" in f:
             listed.add((f["P"], f["V"], f["C"]))
-    for (n, v, a), e in sorted(ff_locked.items()):
-        if a == arch and (n, v, e["checksum"]) not in listed:
-            fail("the signed %s package index does not list the committed package %s-%s (%s); it cannot be checked "
-                 "against the index, a human must look" % (arch, n, v, e["checksum"]))
     for lockpk in live.values():
         for e in lockpk:
             if e["architecture"] == arch and (e["name"], e["version"], e["checksum"]) not in listed:
                 fail("the signed %s package index does not list the locked package %s-%s (%s); the lock is not backed "
                      "by the index, refused" % (arch, e["name"], e["version"], e["checksum"]))
-    return listed
 
 
-def fetch_indexes(live, ff_locked):
-    """The live signed index of each architecture. Returns ({arch: (path, sha256)}, {arch: the (name, version,
-    checksum) it lists})."""
-    index_parts, index_listed = {}, {}
+def fetch_indexes(live):
+    """The live signed index of each architecture. Returns {arch: (path, sha256)}."""
+    index_parts = {}
     for arch in ARCHS:
         part = "%s/index/%s/APKINDEX.tar.gz" % (stage, arch)
         os.makedirs(os.path.dirname(part), exist_ok=True)
         download("%s%s/APKINDEX.tar.gz" % (WOLFI_URL, arch), part, 268435456, 600, "the live package index")
-        index_listed[arch] = verify_index(part, arch, live, ff_locked)
+        verify_index(part, arch, live)
         index_parts[arch] = (part, sha256_file(part))
-    return index_parts, index_listed
+    return index_parts
 
 
 def plan_locks(base, old_mel, old_host, live):
@@ -888,23 +832,6 @@ def plan_locks(base, old_mel, old_host, live):
                 notes.append("%s %s is no longer in live Wolfi's resolution (melange build tools); the archived copy "
                              "is kept" % (n, v))
     return changed, notes, new_mel, new_host
-
-
-def first_fill_melange(ff_mel_parts, index_listed):
-    """A first-fill package only melange.lock or host-tools.lock names has no checksum in a lock: its identity
-    checksum must be the one the signed live index lists. Returns the files to keep."""
-    keep = []
-    for part, dest, name, ver, arch in ff_mel_parts:
-        wants = {c for (p, v, c) in index_listed[arch] if p == name and v == ver}
-        if not wants:
-            fail("the signed %s package index has no entry for %s-%s, which only a committed melange.lock or "
-                 "host-tools.lock names; it cannot be checked, a human must look" % (arch, name, ver))
-        parts = members(open(part, "rb").read(), "%s-%s.apk" % (name, ver))
-        if "Q1" + b64(hashlib.sha1(parts[-2][0]).digest()) not in wants:
-            fail("checksum mismatch: %s-%s.apk (%s) does not have the package checksum the signed live index lists "
-                 "for it" % (name, ver, arch))
-        keep.append((part, dest, name, ver, arch))
-    return keep
 
 
 def write_archive(keep, keep_go, index_parts):
@@ -946,12 +873,11 @@ def report_text(changed, notes, keep, keep_go, index_parts, ahead):
 def main():
     base, old_mel, old_host, live = read_locks()
     check_archive_files()
-    first_fill = first_fill_state()
-    ahead = check_record(first_fill)
+    ahead = check_record()
     fresh = merge_live(live)
-    ff_locked, ff_mel, ff_host = check_committed(base, old_mel, old_host, fresh, first_fill)
+    check_committed(base, old_mel, old_host, fresh)
     go_pin, go_missing = check_go()
-    keep, ff_mel_parts = plan_packages(fresh, ff_locked, ff_mel, ff_host)
+    keep = plan_packages(fresh)
     keep_go = plan_go(go_pin, go_missing)
     changed, notes, new_mel, new_host = plan_locks(base, old_mel, old_host, live)
     # the recipes are compared on every run, so a run killed between the lock write and the recipe writes is repaired
@@ -966,15 +892,14 @@ def main():
     if not changed and os.path.exists(RECORD_PATH) and not ahead:
         if keep:   # archived packages that were missing are put back; the archive is not in git
             preflight([dest for _, dest, *_ in keep])
-            fetch_indexes(live, ff_locked)
+            fetch_indexes(live)
         for part, dest, *_ in keep:
             place(part, dest)
         print("nothing changed against live Wolfi; no commit, no pull request"
               + ("; %d missing archived package(s) were fetched again" % len(keep) if keep else ""))
         open(tmp + "/changed", "w").write("")
         return
-    index_parts, index_listed = fetch_indexes(live, ff_locked)
-    keep += first_fill_melange(ff_mel_parts, index_listed)
+    index_parts = fetch_indexes(live)
     record_text = "".join("%s sha256:%s\n" % (a, index_parts[a][1]) for a in ARCHS)
     if not os.path.exists(RECORD_PATH) or open(RECORD_PATH).read() != record_text:
         changed.append(RECORD_PATH)
@@ -999,8 +924,8 @@ def main():
     open(tmp + "/body", "w").write(report_text(changed, notes, keep, keep_go, index_parts, ahead))
 
 
-MODES = {"pinned-key": pinned_live_key, "bootstrap": bootstrap, "commit-input": commit_input, "prepare": prepare,
-         "configs": configs, "fips-module": fips_module}
+MODES = {"pinned-key": pinned_live_key, "commit-input": commit_input, "prepare": prepare, "configs": configs,
+         "fips-module": fips_module}
 if mode != "refresh":
     MODES[mode](*sys.argv[3:])
     sys.exit(0)

@@ -365,11 +365,14 @@ runeach fail "v030: the removed recipe comparer is no longer admitted" "bin/comp
 runeach fail "v030: the removed apko lock wrapper is no longer admitted" "bin/apko-lock.sh"
 passfam "v030: the token wrapper of the release steps" "bin/with-aws-token.sh"
 passfam "v030: the build-chain scripts" "bin/build-apk.sh" "bin/assemble-image.sh" "bin/apk-common.sh" \
-    "bin/install-build-tools.sh" "bin/release-sign-apks.sh" "bin/sealed-proof.sh" "bin/lock-proof.sh" \
+    "bin/release-sign-apks.sh" "bin/sealed-proof.sh" "bin/lock-proof.sh" \
     ".github/scripts/refresh.sh" ".github/scripts/create-hotfix.sh"
 passfam "v030: the build-chain Python tools" "bin/apk-tool.py" "bin/gen-recipes.py" \
   "bin/go-module-sbom.py" \
-  "bin/install-host-bwrap.py" "bin/apk_sections.py" ".github/scripts/refresh.py"
+  "bin/install-host-tools.py" "bin/apk_sections.py" ".github/scripts/refresh.py"
+runeach fail "the removed tool installers are no longer admitted" "bin/install-build-tools.sh" \
+    "bin/install-host-bwrap.py"
+passfam "host tools test: bin/host-tools-test.sh is admitted" "bin/host-tools-test.sh"
 runeach fail "v030: apk_sections near-miss siblings refused" "bin/apk-sections.py" "bin/apk_sections.sh" \
     "bin/apk_section.py" "bin/Apk_sections.py"
 runeach fail "v030: bin/build-apk.py (other extension) refused"   "bin/build-apk.py"

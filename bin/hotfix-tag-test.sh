@@ -551,7 +551,7 @@ for f in main.go sub/README.md sub/SECURITY.md docsx/a.md README.md.sh docs.md s
   bin/build-apk.sh bin/build-apk-helper.py bin/build-baselayout-apk.sh bin/build-archives.py bin/assemble-image.sh \
   bin/apk-common.sh bin/apk_sections.py bin/apk-tool.py bin/apko-lock-check.py bin/archive-pull.sh bin/archive.py \
   bin/gen-recipes.py \
-  bin/go-module-sbom.py bin/install-build-tools.sh bin/install-host-bwrap.py bin/net-probe.py bin/oci-digest.py \
+  bin/go-module-sbom.py bin/install-host-tools.py bin/net-probe.py bin/oci-digest.py \
   bin/vex-index.py bin/vex-forms.py bin/new-tool.sh cmd/server/über.go; do
   n=$((n + 1)); change_repo "no$n"; change "$f"; commit_all; release "AC4 only $f changed" "$f"
   change README.md docs/guide.md; commit_all; release "AC4 $f changed beside README.md and docs/" "$f"

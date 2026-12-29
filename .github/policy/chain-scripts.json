@@ -41,14 +41,14 @@
       "reason": "reads the archive pointer and verifies the archive artifact and each file's sha256 and size against it (run by bin/archive-pull.sh)"
     },
     {
-      "path": "bin/install-host-bwrap.py",
+      "path": "bin/install-host-tools.py",
       "tools": [
         "at",
         "tar"
       ],
       "runs": [],
       "signs": false,
-      "reason": "the apk jobs' host-tools step: unpacks bubblewrap and what it needs (the packages build/locks/host-tools.lock names) from the archive the pull step verified into host-tools/ and writes the bwrap wrapper melange's bubblewrap runner calls; no network, no package manager, no sudo, no other program (REQ-CHAIN-004-AC17); the listed tools are words in its messages and comments that the text scan over-reports",
+      "reason": "the build jobs' host-tools step: unpacks apko, melange, bubblewrap and what they need (the packages build/locks/host-tools.lock names) from the archive the pull step verified into host-tools/ and writes the bwrap wrapper melange's bubblewrap runner calls; no network, no package manager, no sudo, no other program (REQ-CHAIN-004-AC17); the listed tools are words in its messages and comments that the text scan over-reports",
       "exceptions": []
     },
     {
@@ -134,38 +134,6 @@
       "runs": [],
       "signs": false,
       "reason": "the chain-file set defined once (the release and stage workflows, the listed scripts, the policy files but the marker) and the rc-proof marker's local checks; loaded by chain-verify.py rc-proof (the marker gate of ci.yml); reads git objects with git cat-file and ls-tree, runs no listed script and signs nothing; `at` is the word of its `refused at` line"
-    },
-    {
-      "path": "bin/install-build-tools.sh",
-      "tools": [
-        "at",
-        "command",
-        "curl",
-        "find",
-        "tar",
-        "trap"
-      ],
-      "runs": [],
-      "signs": "other",
-      "exceptions": [
-        {
-          "rule": "launcher",
-          "text": "command -v sha256sum >/dev/null 2>&1",
-          "why": "a feature test only: `command -v` prints where sha256sum is and launches nothing; the installer picks sha256sum or shasum for the checksum of the archive it fetched"
-        },
-        {
-          "rule": "script-name",
-          "text": "$(uname -m) in",
-          "why": "the operand of `case $(uname -m) in`: a pattern match on this machine's architecture name (x86_64 or aarch64), never run as a command"
-        },
-        {
-          "rule": "deny",
-          "line": "[ \"$(uname -s)\" = Linux ] || die \"unsupported operating system $(uname -s): the build tools are installed on Linux only\"",
-          "count": 1,
-          "why": "a test command ([ ... ] or [[ ... ]]) on this line holds a quoted substitution or parameter expansion: it is a test, not a subscript (REQ-CHAIN-001-AC1; tool-generated waiver reviewed as one batch in PR 452, every waived line is a real test)"
-        }
-      ],
-      "reason": "installs melange or apko from its exact pinned release (version and sha256 per tool and architecture, compared BEFORE unpacking, fixed destination /usr/local/bin); curl downloads the one archive and tar unpacks it; signs nothing (it names no signing tool); run by Build's and Rebuild's jobs right after the Witness and Go installs, with no secret"
     },
     {
       "path": "bin/vex-index.py",

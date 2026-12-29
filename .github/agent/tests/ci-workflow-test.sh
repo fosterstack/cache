@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# proves: REQ-REFRESH-001-AC45, REQ-PROMOTE-001-AC9
+# proves: REQ-REFRESH-001-AC45, REQ-REFRESH-001-AC51, REQ-PROMOTE-001-AC9
 # Runs steps and scripts of ci.yml and build.sh against stand-ins, instead of reading the workflow's text: the
 # concurrency expressions, the candidate's OSV and tag steps, build.sh's refusals, the two
 # test stages (which packages each runs, with which profile), the two coverage gates and Promote's cleanup.
@@ -632,8 +632,7 @@ def check_r2_tar(d, base):   # the tar step makes the tars and .id files and pri
 
 WOLFI_WF = "/.github/workflows/wolfi-refresh.yml"
 WOLFI_GATE = "${{ steps.refresh.outputs.changed == 'true' }}"
-WOLFI_STEPS = ["clone main", "skopeo is on the runner image", "use the Go that go.mod names", "install apko",
-               "log in to ghcr.io",
+WOLFI_STEPS = ["clone main", "skopeo is on the runner image", "use the Go that go.mod names", "log in to ghcr.io",
                "refresh the inputs", "get the token that pushes the branch and opens the pull request",
                "open the pull request into main"]
 WOLFI_TOKEN = "steps.app-token.outputs.token"
@@ -662,14 +661,14 @@ def check_wolfi_workflow(d, base):   # the shape of the workflow: triggers, perm
     if "actions/checkout" in text: fail("the workflow still uses actions/checkout")
     if "steps.open" in text or "id: open" in text or "number=" in text:
         fail("the open-pull-request step or its output is still there")
-    clone, skopeo, go, apko, login, refresh, mint, branch = steps
+    clone, skopeo, go, login, refresh, mint, branch = steps
     if "uses" in clone or "if" in clone or "env" in clone: fail("the clone step is not a plain run step")
     if set(skopeo) != {"name", "run"} or run_of(skopeo).strip() != "command -v skopeo":
         fail("the skopeo step is not the plain `command -v skopeo` run step: %s" % skopeo)
     if go["uses"].split("@")[0] != "actions/setup-go" or "if" in go or set(go) != {"name", "uses", "with"}:
         fail("the setup-go step is not named, unconditional and made of name, uses and with alone")
     if go["with"] != {"go-version-file": "go.mod", "cache": False}: fail("setup-go with: %s" % go["with"])
-    if "if" in apko or "if" in login: fail("apko or login step has an if")
+    if "if" in login: fail("the login step has an if")
     if login.get("env") != {"REGISTRY_TOKEN": "${{ github.token }}"}:
         fail("the login step's env is not REGISTRY_TOKEN: github.token")
     login_command = 'skopeo login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$REGISTRY_TOKEN"'
@@ -779,6 +778,19 @@ def check_wolfi_open(d, base):   # the open-pull-request check is the first thin
                         fail("%s: refresh.sh was not run after the check as before: %s" % (what, calls[1:3]))
                     if out != ("changed=true\n" if change else ""): fail("%s: GITHUB_OUTPUT is %r" % (what, out))
             finally: shutil.rmtree(scratch, ignore_errors=True)
+
+def check_wolfi_failed(d, base):   # a refresh that fails fails the job, so no pull request step runs
+    step = wolfi_step(base, "refresh the inputs")
+    scratch = tempfile.mkdtemp(prefix="ciw-wfail."); ws = scratch + "/ws"
+    try:
+        os.makedirs(ws + "/.github/scripts")
+        wolfi_stubs(scratch, gh=GH_LIST_STUB, go='echo /goroot\n', git='echo " M build/locks/host-tools.lock"\n')
+        open(ws + "/.github/scripts/refresh.sh", "w").write("#!/bin/bash\nexit 1\n")
+        os.chmod(ws + "/.github/scripts/refresh.sh", 0o755)
+        r, _ = wolfi_run(step, scratch, ws, {"GH_TOKEN": "t", "WANT_TOKEN": "t", "GH_JSON": "[]", "GH_FAIL": ""})
+        if r.returncode == 0: fail("the step succeeded after refresh.sh failed")
+        if open(scratch + "/out").read(): fail("GITHUB_OUTPUT was written after refresh.sh failed")
+    finally: shutil.rmtree(scratch, ignore_errors=True)
 
 def check_wolfi_clone(d, base):   # the first step takes main by a plain shallow clone, with no credential
     step = wolfi_step(base, "clone main"); text = run_of(step)
@@ -1301,8 +1313,9 @@ CHECKS = {"agone": check_a_gone, "alint": check_a_lint, "aems": check_a_ems, "ag
           "codeql": check_codeql, "c9": check_c9, "d3": check_d3, "d6": check_d6, "stages": check_stages,
           "gates": check_gates, "uploads": check_uploads,
           "r3": check_r3, "r2summary": check_r2_summary, "relsummary": check_release_summary, "r2tar": check_r2_tar,
-          "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wclone": check_wolfi_clone,
-          "wbranch": check_wolfi_branch, "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
+          "wshape": check_wolfi_workflow, "wopen": check_wolfi_open, "wfail": check_wolfi_failed,
+          "wclone": check_wolfi_clone, "wbranch": check_wolfi_branch,
+          "r3tripwire": check_r3_tripwire, "r4names": check_r4_names,
           "cranepush": check_crane_candidate_push, "cranecompare": check_crane_release_compare,
           "cranepersona": check_crane_persona_copy,
           "cleancheckout": check_clean_checkout, "cleanchoice": check_clean_choice, "cleanrerun": check_clean_rerun}
@@ -1314,7 +1327,7 @@ if __name__ == "__main__": check(sys.argv[2], sys.argv[3])
 PY
 chk() { python3 -I "$work/ciw.py" chk "$@" 2>&1 | head -c 300; return "${PIPESTATUS[0]}"; }
 for c in agone alint aems agrype codeql c9 d3 d6 stages gates uploads r3 r2summary relsummary r2tar \
-  wshape wopen wclone wbranch r3tripwire r4names cranepush cranecompare cranepersona \
+  wshape wopen wfail wclone wbranch r3tripwire r4names cranepush cranecompare cranepersona \
   cleancheckout cleanchoice cleanrerun; do
   if out=$(chk "$c" "$root"); then ok "real repository: check $c"; else bad "real repository: check $c -> $out"; fi
 done
