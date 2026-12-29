@@ -33,3 +33,7 @@ reason = "A build tool of the Android Gradle Plugin, used only by our Android te
 [[IgnoredVulns]]
 id = "GHSA-r937-wjx7-w2jp"
 reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images."
+
+[[IgnoredVulns]]
+id = "GHSA-cggx-vw4r-j93f"
+reason = "A build tool of the Android Gradle Plugin, used only by our Android test project. It is not in the server or its images. Fixed in bcprov 1.85, which arrives when the plugin moves."
