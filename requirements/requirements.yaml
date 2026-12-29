@@ -1694,7 +1694,7 @@ requirements:
     source: [.github/workflows/ci.yml, bin/install-scanner.sh, bin/inspector-gate.py, bin/inspector-validate.py, .github/policy/required-checks.json, bin/rescan-statement.py]
     tier: community
     introduced: v0.2.1
-    origin: audit-2026-09-15; v0.2.0 release-pipeline scan failure
+    origin: audit-2026-09-15; v0.2.0 release-pipeline scan failure; AC13 change approved 2026-12-28
     confidence: implementation-only
     acceptance_criteria:
       - id: REQ-REL-004-AC1
@@ -1731,7 +1731,7 @@ requirements:
       - id: REQ-REL-004-AC13
         given: "ci.yml's candidate job"
         when: "pin-wiring-test.sh reads its steps"
-        then: "they are exactly these, in this order: the checkout, the install of apko, the pull of the archive, the two apk downloads, the assembly of both images, the installs of grype and osv-scanner, the tar of every variant and platform child, the Grype scan, the OSV-Scanner scan, the check that the -fips image refuses a TLS 1.2 handshake without EMS (AC11), the push of the candidate images to the private package, and last the creation of the candidate's git tag through the API (not a push); a step missing, a step added, or the same steps in another order is refused, and so is a tag made by a push"
+        then: "they are exactly these, in this order: the checkout, the pull of the archive, the install of apko, the two apk downloads, the assembly of both images, the installs of grype and osv-scanner, the tar of every variant and platform child, the Grype scan, the OSV-Scanner scan, the check that the -fips image refuses a TLS 1.2 handshake without EMS (AC11), the push of the candidate images to the private package, and last the creation of the candidate's git tag through the API (not a push); a step missing, a step added, or the same steps in another order is refused, and so is a tag made by a push"
         verification: { method: unit, release_blocking: false }
         status: approved
 
@@ -3087,7 +3087,7 @@ requirements:
       .github/dependabot.yml]
     tier: community
     introduced: v0.3.0
-    origin: v0.3.0 decisions of Oct 9 2026 (no 7-day hold on wolfi); AC45 approved 2026-12-25; AC48 to AC51 approved 2026-12-28
+    origin: v0.3.0 decisions of Oct 9 2026 (no 7-day hold on wolfi); AC45 approved 2026-12-25; AC48 to AC51 approved 2026-12-28; AC44 change approved 2026-12-28
     confidence: implementation-only
     notes: >
       Real-run evidence for this group is PENDING the runner proof; the seal is not counted as proven until then; the
@@ -3179,7 +3179,7 @@ requirements:
       - id: REQ-REFRESH-001-AC44
         given: ".github/workflows/wolfi-refresh.yml"
         when: "the workflow runs"
-        then: "it takes the repository by a plain shallow git clone of main (no checkout action), installs apko only through bin/install-build-tools.sh, gets Go from the runner by actions/setup-go with go-version-file go.mod and the cache off, and an open pull request from a branch of this repository, on a hotfix/wolfi-refresh- branch, stops it with success before anything is stored; otherwise it runs refresh.sh once with --go-root \"$(go env GOROOT)\" and --summary, and, when a release is needed, sets the patch number of VERSION to one above the higher of its own and the highest vX.Y.<patch> tag of its X.Y in the repository (git ls-remote, so a tag a failed release left behind is never reused); when files changed it creates hotfix/wolfi-refresh-<UTC date and time from date -u, to the second, so a rerun on the same day never meets a branch an earlier run left> through the API (the git refs endpoint, no git push) at the commit the clone is at, one signed commit through the API and a pull request into main whose body is the summary; it never merges, never arms auto-merge and never names a merge type; a failed commit or pull request deletes the branch and fails the job"
+        then: "it takes the repository by a plain shallow git clone of main (no checkout action), takes apko from the stored build inputs, gets Go from the runner by actions/setup-go with go-version-file go.mod and the cache off, and an open pull request from a branch of this repository, on a hotfix/wolfi-refresh- branch, stops it with success before anything is stored; otherwise it runs refresh.sh once with --go-root \"$(go env GOROOT)\" and --summary, and, when a release is needed, sets the patch number of VERSION to one above the higher of its own and the highest vX.Y.<patch> tag of its X.Y in the repository (git ls-remote, so a tag a failed release left behind is never reused); when files changed it creates hotfix/wolfi-refresh-<UTC date and time from date -u, to the second, so a rerun on the same day never meets a branch an earlier run left> through the API (the git refs endpoint, no git push) at the commit the clone is at, one signed commit through the API and a pull request into main whose body is the summary; it never merges, never arms auto-merge and never names a merge type; a failed commit or pull request deletes the branch and fails the job"
         verification: { method: unit, release_blocking: false }
         status: approved
       - id: REQ-REFRESH-001-AC45
