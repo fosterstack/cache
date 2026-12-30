@@ -9,7 +9,6 @@ import (
 	"io"
 	"log/slog"
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/fosterstack/cache/internal/blobstore"
@@ -77,12 +76,8 @@ type keyLock struct {
 	refs int
 }
 
-// lockKey takes key's lock and returns the function that releases it. The lock
-// is named by the lower-cased key: keys differing only in case can name one
-// blob on a case-insensitive filesystem (REQ-PROTO-003-AC4). On a
-// case-sensitive one this merely serializes two distinct blobs.
+// lockKey takes key's lock and returns the function that releases it.
 func (c *Cache) lockKey(key string) func() {
-	key = strings.ToLower(key)
 	c.keyMu.Lock()
 	kl := c.keys[key]
 	if kl == nil {
@@ -100,7 +95,6 @@ func (c *Cache) lockKey(key string) func() {
 // eviction must never wait for a client, and a key being rewritten is recent
 // anyway.
 func (c *Cache) tryLockKey(key string) (release func(), ok bool) {
-	key = strings.ToLower(key)
 	c.keyMu.Lock()
 	if c.keys[key] != nil {
 		c.keyMu.Unlock()

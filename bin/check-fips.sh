@@ -45,25 +45,17 @@ trap cleanup EXIT
 # The note is compared WHOLE and with its boolean: a longer version (v1.26.01), another suffix, a note without the
 # certificate line or a contradiction between the two is not the validated-module posture.
 FIPS_NOTE="active (Go validated module v1.26.0, CMVP cert #5581)"
-arch=$(uname -m); arch=${arch/x86_64/amd64}; arch=${arch/aarch64/arm64}   # the chip's own image
+arch=$(dpkg --print-architecture)   # the chip's own image
 failed=0
 results="[]"
 for v in production fips; do
   d=$(jq -r --arg k "image-$v" '.[$k]' "$digests")
   name="fscache-check-$v"
   bash bin/layout-archive.sh "$images/$v" "$arch" "$tmp/$v.tar" "fscache:$v" > /dev/null &&
-    loaded=$(docker load -i "$tmp/$v.tar") ||
+    docker load -i "$tmp/$v.tar" > /dev/null ||
     { echo "check-fips: $v: the image could not be loaded" >&2; failed=1; continue; }
-  ref=$(sed -n 's/^Loaded image: //p; s/^Loaded image ID: //p' <<< "$loaded" | tail -1)
-  [ -n "$ref" ] || { echo "check-fips: $v: docker load named no image" >&2; failed=1; continue; }
-  docker tag "$ref" "localhost/fscache-$v-image"   # a fixed name per image, run with --pull=never
-  if [ "$v" = fips ]; then
-    docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
-      localhost/fscache-fips-image > /dev/null
-  else
-    docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
-      localhost/fscache-production-image > /dev/null
-  fi || {
+  docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
+    "fscache:$v" > /dev/null || {
     echo "check-fips: $v: the image did not start" >&2; failed=1; continue
   }
   port=$(docker port "$name" 8080/tcp | sed -n '1s/.*://p')
@@ -138,15 +130,9 @@ trace_ok() {
 tls="{}"
 for v in production fips; do
   name="fscache-check-$v-tls"
-  if [ "$v" = fips ]; then
-    docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
-      -v "$tmp/tls:/tls:ro" -e FSCACHE_TLS_CERT=/tls/cert.pem -e FSCACHE_TLS_KEY=/tls/key.pem \
-      localhost/fscache-fips-image > /dev/null
-  else
-    docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
-      -v "$tmp/tls:/tls:ro" -e FSCACHE_TLS_CERT=/tls/cert.pem -e FSCACHE_TLS_KEY=/tls/key.pem \
-      localhost/fscache-production-image > /dev/null
-  fi || {
+  docker run --pull=never -d --name "$name" -e FSCACHE_ANONYMOUS_LEVEL=readwrite -p 127.0.0.1::8080 \
+    -v "$tmp/tls:/tls:ro" -e FSCACHE_TLS_CERT=/tls/cert.pem -e FSCACHE_TLS_KEY=/tls/key.pem \
+    "fscache:$v" > /dev/null || {
     echo "check-fips: $v: the image did not start with TLS" >&2; failed=1; continue
   }
   port=$(docker port "$name" 8080/tcp | sed -n '1s/.*://p')

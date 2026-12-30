@@ -333,10 +333,10 @@ push ''
 ok "release-sign: exit 0" test "$rc" = 0
 [ "$rc" = 0 ] || tail -n 3 err
 for r in ghcr.io docker.io; do for pair in "production:$prod" "fips:$fips"; do
-  v=${pair%%:*} ref=$r/fosterstack/cache@${pair#*:} a=release-attach/$r/${pair%%:*}
-  ok "$r $v: the image signature is attached with its Rekor response" test "$(count "attach signature" \
-    "--payload $s/images/$r/$v.payload" "--signature $a.sig" "--rekor-response $a.rekor.json" "$ref")" = 1
-  ok "$r $v: the signature is verified" test "$(count verify "--key $pub" --new-bundle-format=false "$ref")" = 1
+  v=${pair%%:*} ref=$r/fosterstack/cache@${pair#*:}
+  ok "$r $v: release-sign attaches no image signature" test "$rc:$(count "attach signature" \
+    "--payload $s/images/$r/$v.payload" "$ref")" = 0:0
+  ok "$r $v: release-sign verifies no image signature" test "$rc:$(count verify "$ref")" = 0:0
   ok "$r $v: the manifest attestation is attached" test "$(count "attach signature" \
     "--payload $s/images/$r/$v.attestation.bundle" "$ref")" = 1
   ok "$r $v: the manifest attestation is verified" test "$(count verify-attestation "--key $pub" \
@@ -347,7 +347,7 @@ ok "release-sign: every verify-blob comes before the first login" test -n "$last
 ok "release-sign: neither crane nor skopeo" test "$rc" = 0 -a ! -e "$CALLS/forbidden"
 push 'verify-blob *'
 ok "release-sign: a failing verify-blob stops before any login" test "$((rc != 0)):$(count login)" = 1:0
-for g in 'attach signature *ghcr.io/*.payload *' 'verify-attestation *ghcr.io/*'; do
+for g in 'attach signature *ghcr.io/*.attestation.bundle *' 'verify-attestation *ghcr.io/*'; do
   push "$g"
   ok "release-sign: a ghcr.io ${g%% \**} failure stops the step" test "$((rc != 0))" = 1
 done
@@ -355,6 +355,138 @@ for g in 'attach signature *images/docker.io/*.attestation.bundle *' 'verify-att
   push "$g"
   ok "release-sign: a docker.io manifest ${g%% \**} failure does not stop the step" test "$rc" = 0
   ok "release-sign: a docker.io manifest ${g%% \**} failure warns" grep -q '::warning::' out err
+done
+
+mkdir "$tmp/registry"
+cat > "$tmp/registry/record" << 'EOF'
+n=$(($(cat "$CALLS/n" 2> /dev/null || echo 0) + 1)); echo "$n" > "$CALLS/n"
+printf '%s\n' "${0##*/}" "$@" > "$CALLS/$(printf %04d "$n")"
+EOF
+cat > "$tmp/registry/crane" << 'EOF'
+. "${0%/*}/record"
+if [ "$1:$2" = auth:login ]; then cat > /dev/null; exit 0; fi
+digest_at() {
+  local host=${1%%/*}
+  case $1 in
+    */cache-candidates@*) echo "${1##*@}";;
+    */fosterstack/cache@*) [ -f "$REG/$host/manifests/${1##*@}" ] && echo "${1##*@}";;
+    */fosterstack/cache:*) cat "$REG/$host/tags/${1##*:}" 2> /dev/null;;
+    *) return 1;;
+  esac
+}
+case $1 in
+  copy) src=$2 dst=$3;;
+  tag) src=$2 dst=${2%@*}; [[ ${dst##*/} != *:* ]] || dst=${dst%:*}; dst=$dst:$3;;
+  *) echo "crane: unexpected $*" >&2; exit 1;;
+esac
+if [ -n "$CRANE_FAIL" ] && [[ $dst == $CRANE_FAIL ]]; then echo "crane: push refused" >&2; exit 1; fi
+[ -z "$CRANE_LOSE" ] || [[ $dst != $CRANE_LOSE ]] || exit 0
+d=$(digest_at "$src") || { echo "crane: manifest unknown: $src" >&2; exit 1; }
+host=${dst%%/*}
+mkdir -p "$REG/$host/manifests" "$REG/$host/tags"
+case $dst in
+  */fosterstack/cache@*) [ "${dst##*@}" = "$d" ] || { echo "crane: digest mismatch" >&2; exit 1; };;
+  */fosterstack/cache:*) echo "$d" > "$REG/$host/tags/${dst##*:}";;
+  *) echo "crane: unexpected destination $dst" >&2; exit 1;;
+esac
+: > "$REG/$host/manifests/$d"
+EOF
+cat > "$tmp/registry/skopeo" << 'EOF'
+. "${0%/*}/record"
+case $1 in
+  manifest-digest) cat "$2";;
+  list-tags)
+    ref=${2#docker://}; host=${ref%%/*}
+    [ -d "$REG/$host/tags" ] || { echo "name unknown" >&2; exit 1; }
+    ls "$REG/$host/tags" | jq -R . | jq -s '{Tags: .}';;
+  inspect)
+    ref=${3#docker://}; host=${ref%%/*}
+    case $ref in
+      *@*) [ -f "$REG/$host/manifests/${ref##*@}" ] && echo "${ref##*@}";;
+      *) cat "$REG/$host/tags/${ref##*:}" 2> /dev/null;;
+    esac || { echo "manifest unknown" >&2; exit 1; };;
+  *) echo "skopeo: unexpected $*" >&2; exit 1;;
+esac
+EOF
+chmod +x "$tmp/registry/crane" "$tmp/registry/skopeo"
+export REG=$tmp/reg CRANE_FAIL='' CRANE_LOSE=''
+
+empty_registry() { [ ! -d "$REG" ] || rm -rf -- "$REG"; mkdir "$REG"; }
+tags() { (cd "$REG" && grep -r . ./*/tags 2> /dev/null | sort | tr '\n' ' ') || true; }
+publish() {
+  rc=0; PATH=$tmp/registry:$PATH bash bin/release-publish.sh > out 2> err || rc=$?
+}
+tag_calls() {
+  local f
+  for f in $(calls "crane copy") $(calls "crane tag"); do
+    case $(tail -n 1 "$CALLS/$f") in *@sha256:*) ;; *) echo "$f";; esac
+  done | sort
+}
+
+copy
+empty_registry
+publish
+ok "release-publish: exit 0" test "$rc" = 0
+[ "$rc" = 0 ] || tail -n 3 err
+want_tags=''
+for r in docker.io ghcr.io; do
+  for t in "latest:$prod" "v1.2.3-fips:$fips" "v1.2.3:$prod" "v1.2:$prod" "v1:$prod"; do
+    want_tags+="./$r/tags/$t "
+  done
+done
+want_tags=$(tr ' ' '\n' <<< "$want_tags" | sed '/^$/d' | sort | tr '\n' ' ')
+ok "release-publish: both registries end with the release's tags on the attested digests" \
+  test "$(tags)" = "$want_tags"
+first_tag=$(tag_calls | sed -n 1p)
+for r in ghcr.io docker.io; do for pair in "production:$prod" "fips:$fips"; do
+  v=${pair%%:*} d=${pair#*:} a=release-attach/$r/${pair%%:*}
+  ref=$r/fosterstack/cache@$d
+  pushed=$(calls "crane copy ghcr.io/fosterstack/cache-candidates@$d $ref" | sed -n 1p)
+  attached=$(calls "attach signature" "--payload $s/images/$r/$v.payload" \
+    "--signature $a.sig" "--rekor-response $a.rekor.json" "$ref")
+  verified=$(calls verify "--key $pub" --new-bundle-format=false "$ref")
+  read_back=''
+  for n in $(calls "skopeo inspect --raw docker://$ref"); do
+    [[ -n $pushed && -n $attached && $n > $pushed && $n < $attached ]] && read_back=$n
+  done
+  ok "$r $v: the image is pushed by digest" test -n "$pushed"
+  ok "$r $v: the push by digest is read back before the attach" test -n "$read_back"
+  ok "$r $v: the image signature is attached with its Rekor response" test "$(wc -w <<< "$attached")" = 1
+  ok "$r $v: the signature is verified after the attach" test "$(wc -w <<< "$verified")" = 1 -a \
+    -n "$attached" -a "$attached" \< "$verified"
+  ok "$r $v: verified before any tag in either registry" test -n "$verified" -a -n "$first_tag" -a \
+    "$verified" \< "$first_tag"
+done; done
+
+stops_untagged() {
+  ok "release-publish: $1 exits non-zero" test "$rc" != 0
+  ok "release-publish: $1 leaves no tag in either registry" test -z "$(tags)"
+}
+for r in ghcr.io docker.io; do for pair in "production:$prod" "fips:$fips"; do
+  for g in 'attach signature' 'verify --key'; do
+    copy
+    empty_registry
+    FAIL_ON="$g *$r/fosterstack/cache@${pair#*:}" publish
+    stops_untagged "a failed ${g%% -*} of ${pair%%:*} on $r"
+  done
+done; done
+copy
+empty_registry
+CRANE_FAIL="docker.io/*@$fips" publish
+stops_untagged "a failed push by digest to docker.io"
+copy
+empty_registry
+CRANE_LOSE="docker.io/*@$fips" publish
+stops_untagged "a push by digest that docker.io does not show"
+
+for r in ghcr.io docker.io; do
+  copy
+  empty_registry
+  mkdir -p "$REG/$r/tags"
+  echo "sha256:$(printf 'c%.0s' {1..64})" > "$REG/$r/tags/v1.2.3-fips"
+  publish
+  ok "release-publish: a version tag with another digest on $r is refused before any push" \
+    test "$((rc != 0)):$(count "crane copy"):$(count "crane tag"):$(count "attach signature")" = 1:0:0:0
 done
 
 apks_copy() {

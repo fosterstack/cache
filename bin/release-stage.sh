@@ -81,7 +81,7 @@ for leg in ubuntu-24.04:amd64 ubuntu-24.04-arm:arm64; do
   only "$dir" apk-collection.json apk-collection.rekor.json
   for f in apk-collection.json apk-collection.rekor.json; do stage "$dir/$f" "${leg#*:}-$f"; done
 done
-# release-sign put these on the registries; the release carries them too
+# release-publish and release-sign put these on the registries; the release carries them too
 for host in ghcr.io docker.io; do
   for v in production fips; do
     stage "release-signed/images/$host/$v.payload" "$host-$v.payload.json"

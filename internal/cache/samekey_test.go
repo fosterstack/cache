@@ -121,7 +121,7 @@ func TestReconcileReportsSizeCorrectionFailure(t *testing.T) {
 	}
 }
 
-// pauseRecord holds the FIRST Record of key until release() returns and logs the order of every Record, so a test can
+// pauseRecord holds the FIRST Record of key until release() returns, so a test can
 // pin a Put between its blob replace and its index record.
 type pauseRecord struct {
 	metaStore
@@ -129,8 +129,6 @@ type pauseRecord struct {
 	calls   atomic.Int32
 	reached chan struct{}
 	release func()
-	mu      sync.Mutex
-	order   []string
 }
 
 func (p *pauseRecord) Record(key string, size int64) error {
@@ -138,9 +136,6 @@ func (p *pauseRecord) Record(key string, size int64) error {
 		close(p.reached)
 		p.release()
 	}
-	p.mu.Lock()
-	p.order = append(p.order, key)
-	p.mu.Unlock()
 	return p.metaStore.Record(key, size)
 }
 
@@ -257,30 +252,37 @@ func TestPanickingReaderDoesNotLockTheKey(t *testing.T) {
 	}
 }
 
-// Keys that differ only in case can name one blob (REQ-PROTO-003-AC4), so their Puts take ONE lock.
-func TestCaseAliasedKeysShareOneLock(t *testing.T) {
+// Keys that differ only in case are distinct keys: a PUT of one never waits for a PUT of the other.
+func TestCaseDifferingKeysDoNotWaitForEachOther(t *testing.T) {
 	c := newTestCache(t)
+	ctx := context.Background()
 	secondDone := make(chan struct{})
 	p := &pauseRecord{metaStore: c.meta, key: "Abc", reached: make(chan struct{})}
 	p.release = func() {
 		select {
 		case <-secondDone:
-		case <-time.After(400 * time.Millisecond):
+		case <-time.After(3 * time.Second):
+			t.Error("the Put of abc did not complete while the Put of Abc was inside its index record")
 		}
 	}
 	c.meta = p
 	var wg sync.WaitGroup
 	wg.Add(2)
-	go func() { defer wg.Done(); put(t, c, "Abc", "a") }()
+	go func() {
+		defer wg.Done()
+		if _, err := c.Put(ctx, "Abc", strings.NewReader("a")); err != nil {
+			t.Errorf("Put Abc: %v", err)
+		}
+	}()
 	<-p.reached
-	go func() { defer wg.Done(); defer close(secondDone); put(t, c, "abc", strings.Repeat("b", 100)) }()
+	go func() {
+		defer wg.Done()
+		defer close(secondDone)
+		if _, err := c.Put(ctx, "abc", strings.NewReader("bb")); err != nil {
+			t.Errorf("Put abc: %v", err)
+		}
+	}()
 	wg.Wait()
-	p.mu.Lock()
-	order := strings.Join(p.order, ",")
-	p.mu.Unlock()
-	if order != "Abc,abc" {
-		t.Fatalf("Record order = %s; the aliased Puts ran their record steps out of order (want Abc,abc)", order)
-	}
 }
 
 // evictOne refuses an entry that is gone or changed since it was selected, and reports a record it cannot read.
